@@ -317,7 +317,7 @@ the caller releases nothing.
 | generics | `g_generic_syms`, `g_generic_struct_syms`, `g_struct_inst_syms` | stored templates (token streams) and the emitted-instance dedupe; whole run |
 | traits/impls | `g_trait_syms`, `g_impl_ret_syms`, `g_impl_name_syms`, `g_impl_trait_syms`, `g_impl_pos_syms` | method dispatch keys `method##llvm_type` → return type / mangled name / owning trait / declaration site (coherence) |
 | pending trait contracts | `g_trait_pending` | one record per source impl, with source snapshots and per-file diagnostic cursors; resolved by `resolve_trait_impls`, released before body emission |
-| dyn traits | `g_dyn_needed`, `g_dyn_flat_out`, `g_dyn_flat_seen`, `g_super_obligations` | accumulator strings: vtables to emit and supertrait proof obligations |
+| dyn traits | `g_dyn_needed`, `g_dyn_set`, `g_dyn_flat_out`, `g_dyn_flat_seen`, `g_super_obligations` | the traits used as objects (their names in order, and as a set), and accumulator strings: vtables to emit and supertrait proof obligations |
 | closures | `g_closure_defs`, `g_closure_types`, `g_func_count`, `g_type_count`, `g_closure_emit_base`, `g_type_emit_base` | deferred closure bodies and types; the `emit_base` watermarks make the between-items flush idempotent |
 | result types | `g_res_type_syms` | `! T E` lowering metadata for try-propagation checking |
 | borrow walk | `g_bck` (per-function rows), `g_bck_depth`, `g_bck_closure_depth`, `g_bck_errors`, `g_walk_raw_only` | rows recorded during the walk and analysed at the function's end (§2, "The fused walk") |
@@ -907,9 +907,15 @@ generated from.
 | `g_dkr_n` | :2799 | `__dkr_expand`, `__dkr_expand_closure`, `__dkr_expand_slice` | registers the late releases of kept loop bindings (`;dkr` markers) take |
 | `g_dloop` | :2795 | `__dloop_close`, `__dloop_open`, `__gen_closure_expr`, `gen_fn_decl_concrete` | 1 inside the outermost loop whose body registers a `;` defer (a "defer loop") |
 | `g_dloop_exit` | :2796 | `__dexit_top`, `__dloop_close`, `__dloop_open` | 1 once a way out inside the defer loop branched to its label (__dexit_top) |
+| `g_dmrv_fin` | :118980 | `__type_questions_final`, `walk_release` | The answers that are kept past their question (type → 1, 0): from __type_questions_final on, once no fact … |
 | `g_dmrv_memo` | :116462 | `__drop_may_read_view` | Does dropping a value of `ty` run a destructor that may read a view — a value somewhere inside it (as … |
+| `g_dmrv_ring` | :118981 | `__drop_may_read_view` |  |
 | `g_drain_n` | :4952 | `mem_drain_deferred` | How many function exits have emitted the deferred-drop list (mem_drain_deferred) so far: a slot parked after … |
+| `g_drc_gen` | :119105 | `__drop_runs_code` | g_drop_gen when the question being answered was asked |
+| `g_drc_kept` | :119102 | `__drop_runs_code`, `walk_release` | The answers kept past their question, 2 * g_drop_gen + the answer: good until a type is declared or a `% … |
 | `g_drc_memo` | :116576 | `__drop_runs_code` | May dropping a value of `ty` run code of the program's own — and so panic? A `% Drop` impl anywhere inside … |
+| `g_drc_ring` | :119103 | `__drop_runs_code` |  |
+| `g_drc_unk` | :119104 | `__drc_walk`, `__drop_runs_code` |  |
 | `g_drop_base` | :5069 | `main` | Which parameters each safe function may drop or replace the elements of (bck_callee_drops_elems): witnessed … |
 | `g_drop_edges` | :5071 | `main` |  |
 | `g_drop_gen` | :2769 | `__type_facts_changed`, `emit_dyn_drop_fn`, `scan_impl_decl` |  |
@@ -922,7 +928,8 @@ generated from.
 | `g_dyn_dtout` | :2606 | `dyn_method_decltrait` | dyn_method_decltrait's result rides a global too: its callers sit ABOVE its definition, so an owned return … |
 | `g_dyn_flat_out` | :2600 | `__dyn_flat_add`, `__dyn_flat_reset` | Scratch accumulators for dyn_flat_methods (a NURL fn returns one value, so the recursive supertrait walk … |
 | `g_dyn_flat_seen` | :2601 | `__dyn_flat_add`, `__dyn_flat_reset` |  |
-| `g_dyn_needed` | :2597 | `dyn_note_needed` | Dynamic trait objects (`%Trait`, docs/spec.md §4.9). Space-separated set of trait names that appear as a … |
+| `g_dyn_needed` | :2700 | `dyn_note_needed` | …their names, interned, in the order met (a wv; -1: none yet) |
+| `g_dyn_set` | :2701 | `dyn_note_needed` | …and as a set (an im; -1: none yet) |
 | `g_ec` | :416 | `__eng_calls_in`, `__eng_unw_own`, `eng_callees`, `eng_open` | the function the engine is reading: where its words begin in g_ef_code, and how many |
 | `g_ec_f` | :418 | `eng_callees`, `eng_open` | …its number |
 | `g_ec_line` | :876 | `eng_link` | per word of the function being read: the line in effect there (eng_link) |
@@ -1241,10 +1248,13 @@ generated from.
 | `g_hd_vis` | :37633 | `__hown_dyn_walk` | (The functions the last walk met, for __hown_dyn's memo.) |
 | `g_hfb_memo` | :73434 | `resolve_deferred_borrowck`, `walk_release` | __held_fallback's answers while the parked walks run (every summary is final then); 0 otherwise. |
 | `g_hmemo_depth` | :116120 | `__hmemo_close`, `__hmemo_open` |  |
-| `g_hmemo_log` | :116119 | `__hmemo_close`, `__hmemo_open` | `__is_owned_struct_ty` and `__clone_supported` recurse through a type's fields and payloads, and a tree … |
+| `g_hmemo_log` | :118635 | `__hmemo_open` | those answers' keys, interned (a wv; -1: not made yet) |
 | `g_hrp_n` | :1018 | `__hroute_park` | parked holder routes (`hrp#n`), asked once every function's summary is final |
+| `g_hud_below` | :119110 | `__holds_user_drop`, `walk_release` | the exact answers of the types a question passed: 2 * (g_drop_gen + g_reg_gen) + the answer |
+| `g_hud_gen` | :119109 | `__holds_user_drop` | g_drop_gen + g_reg_gen when the question being answered was asked |
 | `g_hud_memo` | :116578 | `__holds_user_drop` | …and __holds_user_drop's, the same way. |
 | `g_hud_pmemo` | :2768 | `__holds_user_drop` | __holds_user_drop's answers across questions, `<generation>:<0\|1>` per type: a `% Drop` impl registered … |
+| `g_hud_ring` | :119108 | `__holds_user_drop`, `__hud_walk` | 1 once the question being answered met a type in progress, or one with no layout yet: a no from then on is … |
 | `g_hv_memo` | :84396 | `__hv_ty`, `walk_release` | Does a value of LLVM type `lty` hold views in its own storage that are no view of it itself - a `Vec` of … |
 | `g_hw_memo` | :527 | `eng_fn_read` | held set → its widened form + 1, for the function being read (held_widen) |
 | `g_ic_cap` | :106134 | `__ic_begin`, `__ic_free` |  |
@@ -1487,6 +1497,8 @@ generated from.
 | `g_rawlit_pending` | :2814 | `__gen_agg_lit_body`, `gen_fn_decl_concrete`, `mem_note_rawlit`, `mem_rawlit_unclaimed` | 1 while `__lit_rawparams__` may be non-empty (gen_agg_lit parked a parameter) |
 | `g_rawret_memo` | :66979 | `__fn_raw_ret`, `walk_release` | callee name → `1` / `0`: __fn_raw_ret's answer |
 | `g_rbv_memo` | :77854 | `main`, `walk_release` | __rv_bare_params' answers, per callee: a callee's declared parameter types do not change once known (one … |
+| `g_rc_below` | :3654 | `__rc_reach`, `walk_release` | …and its answers a walk that meets the type may use, made at g_drop_gen g_rc_below_gen |
+| `g_rc_below_gen` | :3655 | `__rc_reach` |  |
 | `g_rc_depth` | :21776 | `run_cap_invokes` | run_closures nested through the closures captures hold (run_cap_invokes) |
 | `g_rc_direct_memo` | :3550 | `__rc_direct`, `walk_release` |  |
 | `g_rc_idset` | :3565 | `__rc_set_id`, `walk_release` |  |
@@ -1507,6 +1519,7 @@ generated from.
 | `g_rd_at` | :861 | `eng_select` | per function: where the paths of its first parameter its body names begin in g_rd_w + 1, 0 none |
 | `g_rd_given_new` | :755 | `eng_apply_call_do` | the argument eng_read reads is an `inout` one the callee gives a new value before it reads it … |
 | `g_rd_w` | :862 | `eng_select` | …a count, then the paths (0: the parameter whole) |
+| `g_reg_gen` | :119111 | `__handle_drop_ensure`, `gen_enum_decl`, `read_type_layouts` | how many types have been registered as dropped by the compiler field by field (`synthdrop##`) or as an enum … |
 | `g_res_type_syms` | :1581 | `main` | g_res_type_syms is initialized to a new sym handle in main(). parse_type_res stores "__last_res_nurl__" and … |
 | `g_ret_blk_exit` | :9618 | `__ret_blk_exit_flush`, `gen_block_expr`, `gen_ret` | (A lend a return hands back out of a parameter owned by its drop flag is parked while the return compiles … |
 | `g_ret_clo_lit` | :8508 | `__gen_ret`, `gen_ret_term` |  |
@@ -1766,6 +1779,7 @@ generated from.
 | `g_thv_memo` | :2821 | `__ty_holds_view` | __ty_holds_view's per-question memo of named types (2 in progress, 1 holds a view, 0 none); 0 between … |
 | `g_thv_own` | :2820 | `__ty_own_view_p` | 1 while __ty_holds_view answers for a value's own storage: an Arc's or a shared cell's payload is no part of … |
 | `g_thv_precise` | :2818 | `__gen_agg_lit_body`, `__held_fallback`, `__note_vcopy`, `__ret_may_hold_view` +6 | 1 while __ty_holds_view answers for a library handle by its type arguments |
+| `g_thv_ring` | :2926 | `__ty_holds_view` | 1 once the question being answered met a type still in progress: what it answers from then on about a type … |
 | `g_thv_unknown` | :2823 | `__thv_named`, `__ty_holds_view` | 1 while the question being answered met a type whose layout is not known yet (its answer is then not kept in … |
 | `g_trait_pending` | :2590 | `main` | <Trait>__tparam → trait's generic type-var name (e.g. "T") <Trait>__defaults → space-separated method names … |
 | `g_trait_syms` | :2576 | `main` | Trait default implementations. |
@@ -1773,6 +1787,8 @@ generated from.
 | `g_trust_roots` | :66421 | `bck_trusted_file` | the canonical stdlib root, ending in `/` and `\n` (none when it holds no core/vec.nu) |
 | `g_ts_all` | :118618 | `__may_hold_clo` | 1 while __may_hold_clo asks: every library handle's payload is followed, an Rc's and a Weak's too, as what a … |
 | `g_ts_seen` | :118614 | `__ts_walk` | The thread-shared nodes a value of type `ty` holds (`\|` list; `*` for a closure). (A question's walk: each … |
+| `g_ts_taken` | :121254 | `__may_hold_clo` | …the types that walk took, interned (a wv; -1: not made yet) |
+| `g_ts_unk` | :121255 | `__may_hold_clo`, `__ts_walk_r` | …1 once it met one whose answer may change: a library handle, whose state is registered as it is met, or a … |
 | `g_tyalign_unknown` | :5372 | `__ty_align`, `__ty_align_walk`, `gen_mem_align_at_most` | __ty_align's answers by LLVM type (`tyal##<type>` in g_impl_name_syms), kept only for a type whose every name … |
 | `g_tyhw_gen` | :5367 | `__note_struct_field` | __ty_has_wide's answers by type (`tyhw##<type>` in g_impl_name_syms: no table of their own to allocate). A … |
 | `g_type_count` | :2668 | `main`, `store_closure_type` | Count of closure types stored |
