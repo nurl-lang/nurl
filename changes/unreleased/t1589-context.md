@@ -31,6 +31,9 @@
   lost its upper 64 bits, its flags were always written as sampled, and
   tracestate was dropped, which cut the trace for every service after a NURL
   one. `stdlib/ext/cluster.nu` hands the caller's context on as it came.
-- **A panic in the copy of what a thread starts with no longer leaks its
-  handle** (AGORA-1589). `thread_spawn` copies what the closure holds; where a
-  copy hook of the program's panicked, the new thread's handle was left behind.
+- **A panic in the copy of what a thread or a fiber starts with** (AGORA-1589).
+  `thread_spawn` copies what the closure holds; where a copy hook of the
+  program's panicked, the new thread's handle was left behind. And the
+  compiler took a spawn for a call that cannot unwind, so a field taken out of
+  an `inout` parameter could be spawned across before it was given a new value:
+  a panic there left the caller an emptied field. That is refused now.

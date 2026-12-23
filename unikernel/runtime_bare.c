@@ -465,10 +465,10 @@ static void nb_entry(void *arg) {
  * runtime_core.c, which this file is compiled apart from. */
 extern const unsigned long nurl__rctx_bytes;
 
-/* A coroutine of `fn` on `env`. One that owns it (`owns`: a closure's
- * environment) begins with a copy of the local values the running context
- * carries, made first: a panic in a copy hook of the program's then leaves
- * nothing else behind. */
+/* A coroutine of `fn` on `env`, 0 when there is no room for one. One that
+ * owns `env` (`owns`: a closure's environment) drops it then, and begins with
+ * a copy of the local values the running context carries, made first: a panic
+ * in a copy hook of the program's then leaves nothing else behind. */
 static NbCoro *nb_coro_new(void *fn, void *env, int owns, int joinable) {
     void *locals = owns ? nurl__locals_for_new(env) : 0;
     /* A slot smaller than the state is a heap overrun at every switch
@@ -481,7 +481,7 @@ static NbCoro *nb_coro_new(void *fn, void *env, int owns, int joinable) {
         abort();
     }
     NbCoro *c = (NbCoro *)calloc(1, sizeof(NbCoro));
-    if (!c) { nurl_locals_drop(locals); return 0; }
+    if (!c) { nurl__unstarted_drop(locals, owns ? env : 0); return 0; }
 #ifdef NURL_SIM
     static unsigned long long sim_next_id;
     c->sim_id = ++sim_next_id;
@@ -493,7 +493,7 @@ static NbCoro *nb_coro_new(void *fn, void *env, int owns, int joinable) {
 
     void *base = mmap(0, total, NB_PROT_READ | NB_PROT_WRITE,
                       NB_MAP_PRIVATE | NB_MAP_ANONYMOUS, -1, 0);
-    if (!base || base == (void *)-1) { free(c); nurl_locals_drop(locals); return 0; }
+    if (!base || base == (void *)-1) { free(c); nurl__unstarted_drop(locals, owns ? env : 0); return 0; }
     /* A guard page costs one syscall and turns the most common fiber
      * bug — stack overflow — from silent heap corruption into a fault
      * at the instruction that did it. Worth it even here, where a
@@ -1204,9 +1204,8 @@ int pthread_create(void *tp, void *attr, void *start, void *arg) {
  * contract as runtime_ffi.c's nurl_pthread_create_owned. */
 int nurl_pthread_create_owned(void *tp, void *fn, void *env) {
     if (!tp || !fn) return 22;
-    void *own = nurl_closure_own_copy(env);
-    NbCoro *c = nb_coro_new(fn, own, 1, 1);
-    if (!c) { nurl_closure_drop(own); return 11; }   /* EAGAIN */
+    NbCoro *c = nb_coro_new(fn, nurl_closure_own_copy(env), 1, 1);
+    if (!c) return 11;                       /* EAGAIN */
     nb_live++;
     nb_rq_push(c);
     *(void **)tp = c;

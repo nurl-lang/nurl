@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **The built-in table of runtime functions that may stop knows three more** (AGORA-1589): `nurl_rand_id`, `nurl_local_key`, and `nurl_pthread_create_owned`, which runs the copy hooks of what a thread begins with.
 - **A push into a match's payload, or through a cursor, is a change through a borrow** (AGORA-1351). The term wrote it as a change of an owner, and the checker refused every function with one.
 - **An assumed function's stub says that a push into a field, a payload or an element is a change through a borrow** (AGORA-1351), as its body would. It said there was none, so the certificate's premise did not fit the function.
 - **A lent result of a type that holds no view holds none** in every program (AGORA-1351), not only in one with a parameter changed in place.

@@ -3,6 +3,8 @@
 // or panic. The value is out of its Local meanwhile and back in it after,
 // unless the hook set another; a panic in a hook starts nothing and loses
 // nothing. Dropping one runs its destructor, which may do the same.
+//
+// requires: live
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/async.nu`
@@ -13,10 +15,15 @@ $ `stdlib/std/thread.nu`
 // What Tag_clone and Tag_drop do besides: 0 nothing, 1 the hook sets a
 // Local that had no value and one that has, 2 the hook reads and sets its
 // own, 3 the hook panics, 4 the destructor panics, 5 the hook starts a
-// fiber.
+// fiber, 6 the copy's destructor panics.
 : Tag { String name i does }
 
+// A value of no bytes is one all the same.
+: Mark {}
+
 : Big { String text i a i b i c i d i e i f i g }
+
+@ make_mark → ( Local Mark ) { ^ ( local_new [Mark] ) }
 
 @ make_first → ( Local String ) { ^ ( local_new [String] ) }
 
@@ -24,11 +31,15 @@ $ `stdlib/std/thread.nu`
 
 @ make_opt → ( Local ? String ) { ^ ( local_new [? String] ) }
 
+@ make_other → ( Local Tag ) { ^ ( local_new [Tag] ) }
+
 @ make_big → ( Local Big ) { ^ ( local_new [Big] ) }
 
+: ( Local Mark ) g_mark ( make_mark )
 : ( Local String ) g_first ( make_first )
 : ( Local Tag ) g_tag ( make_tag )
 : ( Local ? String ) g_opt ( make_opt )
+: ( Local Tag ) g_other ( make_other )
 : ( Local Big ) g_big ( make_big )
 
 @ tag s name i does → Tag { ^ @ Tag { ( string_from name ) does } }
@@ -58,7 +69,7 @@ $ `stdlib/std/thread.nu`
     } {}
     ? == . t does 3 { ( panic `in a copy hook` ) } {}
     ? == . t does 5 { ( fiber_join ( spawn_joinable \ → v { ( show `a fiber the hook started` ) } ) ) } {}
-    ^ @ Tag { ( string_clone . t name ) 0 }
+    ^ @ Tag { ( string_clone . t name ) ? == . t does 6 4 0 }
 }
 
 @ Tag_drop sink Tag t → v {
@@ -144,6 +155,18 @@ $ `stdlib/std/thread.nu`
         ( show `after it` )
         ( clear )
         ( show `cleared` )
+    } )
+    ( in_a_thread \ → v {
+        ( set_first `the starter's own` )
+        ( set_tag `a copy that is dropped, and panics` 6 )
+        : ?Tag _was ( local_set [Tag] g_other @ ?Tag { T ( tag `the hook after it panics` 3 ) } )
+        ( caught `a fiber` \ → v { ( fiber_join ( spawn_joinable \ → v { ( nurl_println `never` ) } ) ) } )
+        ?? ( local_get [String] g_first ) { T x → { ( nurl_println ( string_data x ) ) } F → { ( nurl_println `lost` ) } }
+    } )
+    ( in_a_thread \ → v {
+        : ?Mark _was ( local_set [Mark] g_mark @ ?Mark { T @ Mark {} } )
+        ( set_first `beside it` )
+        ( nurl_println ?? ( local_get [Mark] g_mark ) { T _ → `the mark is there` F → `the mark is lost` } )
     } )
     ( runtime_shutdown )
     ^ 0

@@ -19,3 +19,7 @@ a hold that ends: drop dropped at the end of its hold
 panicked in a destructor
 after it: left behind by a destructor | - | - | -
 cleared: - | - | - | -
+a fiber: drop a copy that is dropped, and panics
+panicked in a copy hook
+the starter's own
+the mark is there

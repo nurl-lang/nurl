@@ -1,6 +1,8 @@
 // local_values.nu — a Local (stdlib/std/local.nu) has a value per fiber and
 // per thread, copied to what they start, put back on every way out, and
 // dropped with its context.
+//
+// requires: live
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/arc.nu`

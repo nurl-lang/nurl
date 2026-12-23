@@ -63,16 +63,7 @@ void  nurl_closure_drop(void *env);
 static void (*on_env_drop)(void *env);
 void  nurl_closure_drop(void *env) { if (on_env_drop) on_env_drop(env); }
 
-/* The scheduler also exchanges each coroutine's recover chain and panic
- * journal (runtime_core.c's thread-locals) around every switch. Nothing
- * here recovers or panics, so there is no state to exchange. */
-void nurl__rctx_swap(void *ctx);
-void nurl__rctx_swap(void *ctx) { (void)ctx; }
-void nurl__rctx_release(void *ctx);
-void nurl__rctx_release(void *ctx) { (void)ctx; }
-/* …and the size of what the stub swap exchanges: nothing, so any slot
- * fits (runtime_bare.c checks its slot against it at the first coroutine). */
-const unsigned long nurl__rctx_bytes = 0;
+#include "core_stubs.h"
 
 /* runtime_bare.c §9b panics through runtime_core.c's nurl_panic when a
  * holder asks for an RwLocked it already has. Here the panic ends the

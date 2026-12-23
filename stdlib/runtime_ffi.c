@@ -6506,8 +6506,7 @@ static long long nurl__wf_spawn(void *fn, void *env, int joinable) {
         if (g) atomic_fetch_sub(&g->live, 1);
     }
     free(tid); free(f);
-    nurl_locals_drop(locals);
-    nurl_closure_drop(env);
+    nurl__unstarted_drop(locals, env);
     return 0;
 }
 
@@ -6659,7 +6658,7 @@ int nurl_pthread_create_owned(void *t, void *fn, void *env) {
         b->fn = (void (*)(void *))fn; b->env = own; b->locals = locals;
         rc = pthread_create(t, NULL, (void *(*)(void *))nurl__thr_owned_tramp, b);
     }
-    if (rc != 0) { free(b); nurl_locals_drop(locals); nurl_closure_drop(own); }
+    if (rc != 0) { free(b); nurl__unstarted_drop(locals, own); }
     return rc;
 }
 

@@ -127,8 +127,9 @@ NURL_TLS_FN void *nurl_local_place(long long key) {
     long long need = k->off + k->size;
     if (!l || l->room < need) {
         long long had = l ? l->room : 0;
+        int fresh = !l;
         l = (NurlLocals *)nurl_realloc(l, (long long)sizeof *l + need);
-        if (!had) l->has = 0;
+        if (fresh) l->has = 0;
         __builtin_memset(l->at + had, 0, (unsigned long)(need - had));
         l->room = need;
         *home = l;
@@ -175,16 +176,15 @@ NURL_TLS_FN void nurl_locals_end(void) {
  * lends its place meanwhile: the destructors find what they would have
  * found at that context's end, and nothing they set stays with this one. */
 static void nurl__locals_take_back(void *mine) {
+    nurl_journal_push_drop2(mine, 0, nurl__locals_take_back);   /* (again, where a destructor panics) */
     nurl_locals_end();
+    nurl_journal_forget_slot(mine);
     *nurl__locals_home() = *(void **)mine;
 }
 NURL_TLS_FN void nurl_locals_drop(void *block) {
     if (!block) return;
     void *mine = *nurl__locals_home();
-    nurl_journal_push_drop2(&mine, 0, nurl__locals_take_back);
     *nurl__locals_home() = block;
-    nurl_locals_end();
-    nurl_journal_forget_slot(&mine);
     nurl__locals_take_back(&mine);
 }
 
@@ -194,14 +194,14 @@ NURL_TLS_FN void nurl_locals_drop(void *block) {
  * schedulers ask through the two wrappers below, which a program that
  * makes no key does not even call: nothing then writes nurl__local_keys,
  * and the linker's optimiser folds the test.) */
-static void nurl__locals_env_slot(void *slot)  { nurl_closure_drop(*(void **)slot); }
+static void nurl__env_slot(void *slot)         { nurl_closure_drop(*(void **)slot); }
 static void nurl__locals_drop_slot(void *slot) { nurl_locals_drop(*(void **)slot); }
 NURL_TLS_FN void *nurl_locals_copy(void *env) {
     NurlLocals *from = (NurlLocals *)*nurl__locals_home();
     if (__builtin_expect(!from || !from->has, 1)) return 0;
     NurlLocals *to = (NurlLocals *)nurl_zalloc((long long)sizeof *to + from->room);
     to->room = from->room;
-    nurl_journal_push_drop2(&env, 0, nurl__locals_env_slot);
+    nurl_journal_push_drop2(&env, 0, nurl__env_slot);
     nurl_journal_push_drop2(&to, 0, nurl__locals_drop_slot);
     for (unsigned long long todo = from->has; todo; todo &= todo - 1) {
         int key = __builtin_ctzll(todo);
@@ -213,6 +213,15 @@ NURL_TLS_FN void *nurl_locals_copy(void *env) {
     nurl_journal_forget_slot(&to);
     nurl_journal_forget_slot(&env);
     return to;
+}
+
+/* What was made for a context that could not be started, dropped: its values
+ * and its closure's environment. */
+static void nurl__unstarted_drop(void *locals, void *env) {
+    nurl_journal_push_drop2(&env, 0, nurl__env_slot);
+    nurl_locals_drop(locals);
+    nurl_journal_forget_slot(&env);
+    nurl_closure_drop(env);
 }
 static inline void *nurl__locals_for_new(void *env) { return nurl__local_keys ? nurl_locals_copy(env) : 0; }
 static inline void nurl__locals_ended(void) { if (nurl__local_keys) nurl_locals_end(); }

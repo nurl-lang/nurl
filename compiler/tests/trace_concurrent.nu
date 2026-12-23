@@ -1,6 +1,8 @@
 // trace_concurrent.nu — thousands of requests at once, and each one's code
 // sees its own trace: across yields, nested fibers, threads, a channel, and
 // a panic caught in the middle of it.
+//
+// requires: live
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/arc.nu`
