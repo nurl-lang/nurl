@@ -39,7 +39,7 @@ def made_by():
     checker on this nurlc's IR, as one hash."""
     here = os.path.dirname(os.path.abspath(__file__))
     h = hashlib.sha256()
-    for f in ("ir.py", "fromnurlc.py", "derive.py", "check.py"):
+    for f in ("ir.py", "fromnurlc.py", "derive.py", "check.py", "run.py"):
         with open(os.path.join(here, f), "rb") as src:
             h.update(src.read())
     with open(nurlc_binary(), "rb") as src:

@@ -41,8 +41,7 @@ TIMEOUT = int(os.environ.get("NCORE_ENGCMP_TIMEOUT") or "300")
 
 
 def emit(path):
-    nurlc = os.environ.get("NURLC") or os.path.join(ROOT, "build", "nurlc")
-    r = subprocess.run([nurlc, "--emit-core", "--engine", path], cwd=ROOT, capture_output=True, text=True,
+    r = subprocess.run([fromnurlc.nurlc_binary(), "--emit-core", "--engine", path], cwd=ROOT, capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=TIMEOUT)
     return r.returncode, r.stdout, r.stderr
 
@@ -209,6 +208,9 @@ def verdicts(results, jobs):
                 same += 1
             else:
                 differ.append((name, ref[name], verdict, errs[:1]))
+    if made != fromnurlc.made_by():
+        print("engcmp: nurlc or tools/ncore changed during the run: run it again")
+        return 2
     for name, want, got, errs in sorted(differ):
         print(f"{name}: reference {want}, engine {got} {errs[0] if errs else ''}")
     for name, why in sorted(norun):

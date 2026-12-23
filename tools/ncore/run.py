@@ -245,6 +245,9 @@ def main(argv):
     if not (os.path.isfile(nc) and os.access(nc, os.X_OK)):
         print(f"run.py: no nurlc at {nc}: build it (./build.sh) or set NURLC=<binary>", file=sys.stderr)
         return 2
+    # (what the verdicts are of, read before the first and after the last: a
+    # build that replaces nurlc in between leaves verdicts of two compilers)
+    made = fromnurlc.made_by() if len(files) > 3 else None
     work = files
     if jobs > 1 and len(files) > 3:
         import multiprocessing
@@ -287,9 +290,14 @@ def main(argv):
         # (results_nurlc.tsv is the full sweep's: engcmp.py --verdicts reads
         # it as the reference, so a run over some probes writes its own)
         out = "results_clean.tsv" if CLEAN else "results_nurlc.tsv" if whole else "results_subset.tsv"
-        with open(os.path.join(HERE, out), "w", encoding="utf-8") as f:
-            f.write(f"#made-by\t{fromnurlc.made_by()}\n")
+        if fromnurlc.made_by() != made:
+            print(f"run.py: nurlc or tools/ncore changed during the run: {out} is left as it was", file=sys.stderr)
+            return 2
+        tmp = os.path.join(HERE, out + ".new")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(f"#made-by\t{made}\n")
             f.write("".join(f"{n}\t{st}\t{err if err else detail}\n" for n, st, detail, err in done))
+        os.replace(tmp, os.path.join(HERE, out))
     if whole and not CLEAN:
         return disagreements(done, write_list)
     return 0
