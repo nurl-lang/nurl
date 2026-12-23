@@ -156,7 +156,12 @@ if [ "$BACKENDS" != cpu ]; then
     "$PY" $REF make "$WORK/few.gguf" q "" n_exp=64
     ask() { # PORT: the three prompts' texts
         local i
-        for i in 0 700 1400; do curl -s -m 60 "http://127.0.0.1:$1/v1/completions" -H 'Content-Type: application/json' -d "{\"prompt\":\"${LETTERS:$i:2400}\",\"max_tokens\":16,\"temperature\":0}" | sed 's/.*"text"://; s/"finish_reason.*//'; echo; done
+        local r
+        for i in 0 700 1400; do
+            r=$(curl -s -m 60 "http://127.0.0.1:$1/v1/completions" -H 'Content-Type: application/json' -d "{\"prompt\":\"${LETTERS:$i:2400}\",\"max_tokens\":16,\"temperature\":0}")
+            # (no text, or none to speak of: like nothing else)
+            case $r in *'"text":""'*) echo "empty $(date +%s%N)" ;; *'"text":'*) sed 's/.*"text"://; s/"finish_reason.*//' <<<"$r" ;; *) echo "no text $(date +%s%N)" ;; esac
+        done
     }
     prompts() { # ENV…: three prompts' texts, the server's log in $WORK/srv
         local port=$((20000 + RANDOM % 20000)) i
