@@ -579,6 +579,7 @@ $ `stdlib/std/source.nu`
 : i MV_SCOPE 9  // released at its block's end
 : i MV_REL 10  // released here
 : i MV_EXIT 11  // released as the function returned
+: i MV_NAME 12  // moved with a binding that reads it on some runs: that binding
 : ~ i g_el_loops -1  // per loop being run, 3 words: g_el_undo's length when its round began, the records its `break`s and its `continue`s carry (4 words each: the first word, the 3 words - el_end_exit)
 : i EC_NONE 0  // what the effects being applied come from (g_ek_ctx): nothing more known than the effect
 : i EC_CALL 1  // a call's, on an argument
@@ -17599,6 +17600,7 @@ unsafe @ eng_byte s w i k → i {
     ? == how MV_CLO { ^ ( nurl_str_cat `a closure took it over` `` ) } {}
     ? == how MV_LOOP { ^ ( nurl_str_cat `a loop moved it out of the container it walks` `` ) } {}
     ? == how MV_TAKE { ^ ( nurl_str_cat `its value was taken out of it by a match` `` ) } {}
+    ? == how MV_NAME { ^ ( nurl_str_cat3 `the value went with ` ( eng_vname a ) `, which may be a second name of it` ) } {}
     ? == how MV_SEL { ^ ( nurl_str_cat `it is one of the values a join selected between, and the value selected was moved` `` ) } {}
     ? == how MV_RET { ^ ( nurl_str_cat `it was handed back` `` ) } {}
     ? == how MV_SCOPE { ^ ( nurl_str_cat `it went out of scope at the end of its block` `` ) } {}
@@ -20731,7 +20733,7 @@ unsafe @ eng_byte s w i k → i {
             ? == ( st_own st tv ) OW_O {
                 ( eng_effect st ( pl_make tv 0 ) EF_REPLACE line 0 )
                 ( st_put st tv ( av_make OW_X 0 0 0 F ) )
-                ( mv_note tv line MV_TAKE 0 0 )
+                ( mv_note tv line MV_NAME vid 0 )
             } {}
         } { = rest ( sq_add rest l ) }
         = k + k 1
@@ -23283,6 +23285,18 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// …the value of the whole of it, by value?
+@ smb_stores_value i b i k → b {
+    : i ws ( smb b SM_STORES )
+    : ~ i e 0
+    ~ < e ( smw_n ws ) {
+        : i t ( smw_at ws e )
+        ? & & == ( tp_at t 5 2 ) k == ( tp_at t 5 3 ) 0 == ( tp_at t 5 4 ) SK_VALUE { ^ T } {}
+        = e + e 1
+    }
+    ^ F
+}
+
 // The callees of the `call` statements of the `n` words of statements at
 // `base` in g_ef_code (names, interned, onto `out`). Read without making
 // their function the one being read (eng_open): the one being checked
@@ -24955,7 +24969,9 @@ unsafe @ eng_byte s w i k → i {
                     ( eng_err_named line EG_TAKESBORROW ( nurl_str_cat ( nurl_str_cat3 ( eng_fname name ) ` takes ` ( eng_vname ov ) ) `, which is a borrow of another binding's value` ) ( eng_vname ov ) ( eng_fname name ) )
                 } {}
             } {
-                ? & == ( av_own hav ) OW_O | ( smw_has ( smb sb SM_CONSUMES ) e ) ( smb_stores_arg sb e ) {
+                // (…its value, that is: a view of it kept leaves the value,
+                // and the owner, where they are)
+                ? & == ( av_own hav ) OW_O | ( smw_has ( smb sb SM_CONSUMES ) e ) ( smb_stores_value sb e ) {
                     ( eng_ho_goes st ov line )
                     ( wv_put avs e ( st_av st ov ) )
                 } {}
