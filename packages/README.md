@@ -149,6 +149,22 @@ Modes: `spark` (sparkline), `bar` (one `<label> <value>` per line), `hist`
 (`--bins N`), and `line` (`--width`/`--height`). See
 [`chart/README.md`](chart/README.md) for the full CLI and library API.
 
+## `RISC-V-emulator/` — RISC-V machines (installable program **and** library)
+
+An RV64 emulator in pure NURL, published as `riscv-emulator`. The command
+runs static RV64 Linux programs; the library makes any number of machines,
+runs them for an exact number of instructions and reads and writes their
+state. One instruction table generates the decoder, the disassembler, the
+interpreter's loop and the random programs of the tests.
+
+```
+nurlpkg install riscv-emulator
+riscv-emulator ./program arg
+```
+
+See [`RISC-V-emulator/README.md`](RISC-V-emulator/README.md) for what runs
+and the library API.
+
 ## `lsmdb/` — a crash-safe key/value store (installable program **and** library)
 
 A real LSM tree in pure NURL: a write-ahead log, a skip-list memtable over
