@@ -7736,6 +7736,9 @@ unsafe @ __arg_param_lend_root i syms → s {
 @ mem_lent_state i syms s ptr → v {
     ? | == 0 g_lend_np == 0 ( nurl_str_len ptr ) { ^ v } {}
     : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
+    // (An element read through a pointer stays a plain borrow where it has no
+    // copy: what would move it on is refused, `: G a . v k  ( keep a )`.)
+    ? & ( seq sb `elem` ) ! ( __clone_supported ( nurl_sym_get2 syms ptr `__udty` ) syms ) { ^ v } {}
     ? | ( seq sb `1` ) ( seq sb `elem` ) {
         ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__sborrow` ) `dyn` )
         // (…and no field of its own to give up.)
