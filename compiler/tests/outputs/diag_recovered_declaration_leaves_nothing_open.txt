@@ -1,0 +1,16 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_recovered_declaration_leaves_nothing_open.nu:7:1: error: unexpected '}' (the enclosing block ends here) where a value expression is required — the statement starting at line 6 is still being parsed, so operator '+' at 6:7 is short an operand: every NURL operator has fixed arity and no closing bracket, so a missing operand consumes whatever follows. See docs/LIMITATIONS.md -> Grammar.
+}
+^
+compiler/tests/diag_recovered_declaration_leaves_nothing_open.nu:11:1: error: unexpected '}' (the enclosing block ends here) where a value expression is required — the statement starting at line 10 is still being parsed, so a prefix operator is short an argument: every NURL operator has fixed arity and no closing bracket, so a missing operand consumes whatever follows. See docs/LIMITATIONS.md -> Grammar.
+}
+^
+compiler/tests/diag_recovered_declaration_leaves_nothing_open.nu:14:26: error: call to unknown function 'no_such_fn' — it is not defined in this file, not in any '$'-imported file processed so far, and not a known FFI/builtin. Add the missing '$' import (or move it above this file's import in the program), or check the spelling.
+    : i w ( no_such_fn 1 )
+                         ^
+compiler/tests/diag_recovered_declaration_leaves_nothing_open.nu:19:7: error: use of undefined identifier 'w' — no binding, parameter, constant, enum variant, or function with this name is in scope
+    ^ w
+      ^
+error: aborting due to 4 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

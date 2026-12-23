@@ -560,13 +560,17 @@ the same way: an owner moves, a borrow is copied.
   of a loop: `= t a  = a b  = b t` rotates three owners however often it
   runs. An owned slice moves the same way (`= ys zs` leaves `zs` empty).
   A binding that owns its value on some paths only (a fresh value on
-  one, a borrow on another) cannot be handed over by name: give it a
-  value of its own on every path, or hand over a copy. Given a parameter
+  one, a borrow on another) hands on the value where it owns it. Where it
+  does not, `= b a` makes `b` a borrow as `a` is, and what keeps the value
+  (a `sink`, a push, a field, a literal) is given a copy, for a type that
+  has one: `: ~ String a o  ? c { = a ( mk ) } {}  ( keep a )` leaves `o`
+  its value on both paths. Given a parameter
   the caller keeps (`= r p`), `r` is a borrow of `p` from there on, as
   `: ~ ( Vec i ) r p` is: it owns none of the value, so a loop over it
   cannot move its elements out (§2.5). A join that hands a binding its
   own value back (`= x ? c x ( f )`) copies the value in where the join
-  lends.
+  lends, and ends the views of `x` as any other new value does (§2.10):
+  only what hands `x` back whole on every run, `= x ( id x )`, keeps them.
 - A `?` / `??` that selects one of several bindings
   (`: ( Vec i ) chosen ? flag a ( make )`) moves the selected owner on the
   paths that select it. The other paths keep their own owners. It does so
@@ -2558,6 +2562,13 @@ are dropped, moved and copied by the same rules:
   keeping parameter is deep-copied, so the new owner and the old never
   share a buffer. A literal returned as is lends instead, and so does a
   field written back where it was read.
+- **A borrowed value outlives its owner only as a copy.** `= out s`, where
+  `s` is borrowed from something bound in a scope that ends before `out`'s
+  (an element, a payload, a field, what a call lends out of one), copies it
+  in on the runs it is borrowed, and `out` owns the copy. A payload of a
+  value nothing but the match holds, `?? ( mk ) { One a → { = out a } … }`,
+  is moved out of it instead. Where the owner outlives `out`, `out` borrows
+  too: a walk, `= cur n`, copies nothing.
 - **A slice owns its elements.** An owned slice (a slice literal, a
   slice-returning call's result) whose element type owns something owns
   its elements as a `Vec` does, and as a slice of closures owns their

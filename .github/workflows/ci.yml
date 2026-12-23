@@ -657,6 +657,13 @@ jobs:
         # 19 s for the 129 probes of the pre-production hardening.
         run: ./tools/fuzz/holes/check.sh
 
+      - name: Every way to borrow a value, given to every way to take one on
+        # tools/fuzz/lend_forms.py: sources by targets by kinds of value, each
+        # combination clean under ASan/LSan/UBSan with its owner still whole,
+        # or refused and listed, or listed as open with the faults it is
+        # known for (no other fault of it passes). A minute on four cores.
+        run: python3 tools/fuzz/lend_forms.py
+
       - name: Every hole listed as open still is one
         # tools/fuzz/holes/open: docs/LIMITATIONS.md's list is written from
         # the notes there. A change that closes a hole deletes its note and
