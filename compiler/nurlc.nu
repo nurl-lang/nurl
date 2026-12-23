@@ -98443,10 +98443,11 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             : s __tfo ( nurl_sym_get syms `__last_tmp_field_own__` )
             = __fld_tfo ( nurl_str_cat __tfo `` )
             ? ( seq __tfo `true` ) { = fld_lent `` } {
-                ? ( __clone_supported fty syms ) {
+                // (one with no copy: judged at module end, __kept_lent_cond)
+                ? & ! ( __clone_supported fty syms ) ( __nc_held_ty fty ) { = fld_lent `` } {
                     = fld_lent ( nurl_cg_reg cg )
                     ( nurl_print `  ` ) ( nurl_print fld_lent ) ( nurl_print ` = xor i1 ` ) ( nurl_print __tfo ) ( nurl_print `, 1\n` )
-                } { = fld_lent `` }
+                }
             }
         } {}
         // A call's result that cannot be copied, stored into the literal: a
@@ -120084,7 +120085,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
         : s fn ( __next_word rest n p )
         : s sname ( __next_word rest n p )
         ( emit_drop_fields_fn fn sname ( nurl_str_to_int ( __next_word rest n p ) ) syms )
-        ( nurl_print `define linkonce_odr void @` ) ( nurl_print ( llvm_source_fn fn ) ) ( nurl_print `.if(i1 %c, %` ) ( nurl_print sname )
+        ( nurl_print `define internal void @` ) ( nurl_print ( llvm_source_fn fn ) ) ( nurl_print `.if(i1 %c, %` ) ( nurl_print sname )
         ( nurl_print ` %v) alwaysinline {\nentry:\n  br i1 %c, label %d, label %x\nd:\n  call void @` ) ( nurl_print ( llvm_source_fn fn ) )
         ( nurl_print `(%` ) ( nurl_print sname ) ( nurl_print ` %v)\n  br label %x\nx:\n  ret void\n}\n` )
     }
@@ -120110,9 +120111,10 @@ unsafe @ __type_needs_drop s ty i syms → b {
 // the straight-line glue does. A struct with no such field — nearly every
 // struct — gets the one straight-line function it always had.
 @ emit_drop_fields_fn s fname s sname i skip i syms → v {
+    : s dk ? < skip 0 `define void @` `define internal void @`
     ? ! ( __glue_needs_cont sname skip syms ) {
         : ~ i ctr 0
-        ( nurl_print `define void @` ) ( nurl_print ( llvm_source_fn fname ) )
+        ( nurl_print dk ) ( nurl_print ( llvm_source_fn fname ) )
         ( nurl_print `(%` ) ( nurl_print sname ) ( nurl_print ` %v) {\nentry:\n` )
         : s fcs ( nurl_sym_get2 syms sname `__field_count` )
         : i fc ? != 0 ( nurl_str_len fcs ) ( nurl_str_to_int fcs ) 0
@@ -120124,7 +120126,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
         ( nurl_print `  ret void\n}\n` )
         ^ v
     } {}
-    ( nurl_print `define void @` ) ( nurl_print ( llvm_source_fn fname ) )
+    ( nurl_print dk ) ( nurl_print ( llvm_source_fn fname ) )
     ( nurl_print `(%` ) ( nurl_print sname ) ( nurl_print ` %v) {\nentry:\n  %p = alloca %` ) ( nurl_print sname )
     ( nurl_print `\n  store %` ) ( nurl_print sname ) ( nurl_print ` %v, ptr %p\n  call void @` ) ( nurl_print ( __glue_from_name fname 0 ) )
     ( nurl_print `(i8* %p)\n  ret void\n}\n` )
@@ -120138,7 +120140,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
 @ __emit_drop_but_unwind s fname s sname i k i skip i syms → v {
     : s rest ( nurl_str_cat fname `.rest` )
     : ~ i ctr 0
-    ( nurl_print `define void @` ) ( nurl_print ( llvm_source_fn fname ) ) ( nurl_print `.unw` ) ( nurl_print ( nurl_str_int k ) )
+    ( nurl_print `define internal void @` ) ( nurl_print ( llvm_source_fn fname ) ) ( nurl_print `.unw` ) ( nurl_print ( nurl_str_int k ) )
     ( nurl_print `(i8* %p) {\nentry:\n  call void @nurl_journal_push_drop2(ptr %p, ptr null, ptr @` ) ( nurl_print ( __glue_from_name rest k ) ) ( nurl_print `)\n` )
     : s fv ( __dr ctr )
     ( nurl_print ( __wide_load_ir fv ( nurl_str_cat `%` sname ) `%p` ) )
@@ -120195,7 +120197,7 @@ unsafe @ __type_needs_drop s ty i syms → b {
 // continuation; the fields after that one are the next stage's.
 @ __emit_drop_fields_from s fname s sname i k i skip i syms → v {
     : ~ i ctr 0
-    ( nurl_print `define void @` ) ( nurl_print ( __glue_from_name fname k ) ) ( nurl_print `(i8* %p) {\nentry:\n` )
+    ( nurl_print ? < skip 0 `define void @` `define internal void @` ) ( nurl_print ( __glue_from_name fname k ) ) ( nurl_print `(i8* %p) {\nentry:\n` )
     : s fcs ( nurl_sym_get2 syms sname `__field_count` )
     : i fc ? != 0 ( nurl_str_len fcs ) ( nurl_str_to_int fcs ) 0
     : ~ i i k
@@ -126385,7 +126387,8 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // lent it, is refused at module end. Copied always, `= . z f . ( mk ) f` of a
 // String leaked the read's own.)
 @ __kept_lent_cond i syms i cg s ty i tt s val → s {
-    ? & == tt TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) {
+    // (An owned slice is copied by the store itself.)
+    ? & & == tt TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) ! ( __owned_slice_ty ( nurl_llty ty ) ) {
         : s own ( nurl_sym_get syms `__last_tmp_field_own__` )
         ? & ! ( __clone_supported ty syms ) ( __nc_held_ty ty ) { ( __park_nc_lent_store syms g_stmt_lex ty `=` 0 `` ) ^ ( nurl_str_cat `` `` ) } {}
         ? ( seq own `true` ) { ^ ( nurl_str_cat `` `` ) } {}
