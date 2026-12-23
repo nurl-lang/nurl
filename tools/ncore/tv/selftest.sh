@@ -1308,12 +1308,12 @@ vok __nurl_fn.fill "$TMP/da.ll" --sums "$TMP/da.core" --fn __nurl_fn.fill || { e
 # panic journal: its header meets an unregistered state from outside and a
 # registered one along its back-edge; peeled once, it validates. The
 # registration deleted, or the release of the round before: caught
-"$NURLC" "$ROOT/compiler/tests/call_temp_owner_panic.nu" > "$TMP/fl.ll" || exit 1
-"$NURLC" --emit-core "$ROOT/compiler/tests/call_temp_owner_panic.nu" > "$TMP/fl.core" || exit 1
-FLJ=(--sums "$TMP/fl.core" --journal --core "$TMP/fl.core" --nurlc "$NURLC" --fn __nurl_fn.field_loop)
-vok __nurl_fn.field_loop "$TMP/fl.ll" "${FLJ[@]}" || { echo "FAIL: a loop registering each round's temporary does not validate"; fail=1; }
-flbad() {  # flbad <name> <awk program on field_loop's lines>
-  awk '/^define void @__nurl_fn.field_loop\(/{m=1} { if (m) { '"$2"' } else print } m && /^}/ { m = 0 }' "$TMP/fl.ll" > "$TMP/fl_$1.ll"
+"$NURLC" "$D/loop_temporary_with_a_destructor.nu" > "$TMP/fl.ll" || exit 1
+"$NURLC" --emit-core "$D/loop_temporary_with_a_destructor.nu" > "$TMP/fl.core" || exit 1
+FLJ=(--sums "$TMP/fl.core" --journal --core "$TMP/fl.core" --nurlc "$NURLC" --fn __nurl_fn.kept_loop)
+vok __nurl_fn.kept_loop "$TMP/fl.ll" "${FLJ[@]}" || { echo "FAIL: a loop registering each round's temporary does not validate"; fail=1; }
+flbad() {  # flbad <name> <awk program on kept_loop's lines>
+  awk '/^define void @__nurl_fn.kept_loop\(/{m=1} { if (m) { '"$2"' } else print } m && /^}/ { m = 0 }' "$TMP/fl.ll" > "$TMP/fl_$1.ll"
   cmp -s "$TMP/fl.ll" "$TMP/fl_$1.ll" && { echo "FAIL: $1: the edit did not apply"; fail=1; return; }
   case "$("$NURL_CERT" tv "$TMP/fl_$1.ll" "${FLJ[@]}" | tail -1)" in
     *"mismatch "[1-9]*) echo "ok: $1 caught" ;;
@@ -1321,7 +1321,17 @@ flbad() {  # flbad <name> <awk program on field_loop's lines>
   esac
 }
 flbad a_loop_temporary_never_registered_for_a_panic 'if ($0 ~ /nurl_journal_push_drop2/) next; print'
-flbad a_loop_temporary_of_the_round_before_never_released 'if ($0 ~ /^loop_check_/) c = 1; if (c && $0 ~ /call void @__dropif_Plain\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !d++) next; print'
+flbad a_loop_temporary_of_the_round_before_never_released 'if ($0 ~ /^loop_check_/) c = 1; if (c && $0 ~ /call void @__dropif_Kept\(i1 %r[0-9]+, ptr %r[0-9]+\)/ && !d++) next; print'
+# (AGORA-1475) a field with no copy read out of a call's result leaves it, and
+# the other fields are released there by a helper of the type's own
+# (`drop__Pair.but1.if`): a value released in part, which the model has no word
+# for. Refused, not read as a call that only looks at the value
+"$NURLC" "$D/field_with_no_copy_taken_out_of_a_call_s_result.nu" > "$TMP/bf.ll" || exit 1
+"$NURLC" --emit-core "$D/field_with_no_copy_taken_out_of_a_call_s_result.nu" > "$TMP/bf.core" || exit 1
+grep -q 'call void @__nurl_fn.drop__Pair.but1.if(i1 true, %Pair ' "$TMP/bf.ll" || { echo "FAIL: the helper that releases a call's result but for one field is not in the LLVM"; fail=1; }
+if "$NURL_CERT" tv "$TMP/bf.ll" --sums "$TMP/bf.core" -v | grep -qF "unsupported: __nurl_fn.taken: a call's result released but for the field read out of it"; then
+  echo "ok: a_call_s_result_released_but_for_one_field refused"
+else echo "FAIL: a_call_s_result_released_but_for_one_field not refused"; fail=1; fi
 # 2i. (AGORA-1106) a slot given a borrowed parameter's value and its flag
 # cleared: the clear of a flag that is false already changes nothing, and
 # the slot stays a readable view; its release made unconditional: caught

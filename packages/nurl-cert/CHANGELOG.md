@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.18.5] — 2026-12-23
+
+### Changed
+
+- **A function that reads a field with no copy out of a call's result is `unsupported`** (AGORA-1475), where the result's other fields own something. The compiler releases those with a helper of the type's own, `drop__T.but<k>`, and the model has no word for a value released in part (AGORA-1534).
+
 ## [0.18.4] — 2026-12-22
 
 ### Changed
