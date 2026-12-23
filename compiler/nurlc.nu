@@ -63593,6 +63593,7 @@ unsafe @ __src_has_raw_ptr s text → b {
                 ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jlkey` ) ( nurl_sym_get syms `__last_join_lend_key__` ) )
                 ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jlargs` ) ( nurl_sym_get syms `__last_join_lend_args__` ) )
                 ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jalends` ) ( nurl_sym_get syms `__last_join_arm_lends__` ) )
+                ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jlent` ) ? != 0 g_join_lent `1` `` )
             } {}
             // (…and, one of whose arms yielded a payload of an enum this
             // frame keeps, a `sink` it is handed to: __lent_by_join.)
@@ -98625,6 +98626,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // (A block whose tail is a call, or a join, hands on that one's
         // value: __val_eff_tt.)
         : i fld_eff_tt ( __val_eff_tt fld_first_tt )
+        ? && && && && agg_is_wrap ! agg_is_res == idx 1 ! opt_is_none ( __nc_res_ty fty ) {
+            ( __nc_res_payload_check lex syms fty fld_first_tt fld_eff_tt fld_first_val && != 0 ( nurl_str_len __argk ) ! agg_returned agg_line agg_col )
+        } {}
         // (A slice parameter the literal copies, __fpc_slice — the slice-field
         // copy below, its buffer neither moved nor fresh — of elements that
         // hold no view: the copy is a value of its own, holding nothing of
@@ -128186,6 +128190,75 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ( nurl_print m ) ( nurl_print `(ptr ` ) ( nurl_print kflag ) ( nurl_print `, i1 ` ) ( nurl_print ? ( seq lent `1` ) `true` lent )
     ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `)\n` )
     ^ r
+}
+
+@ __nc_res_ty s ty → b {
+    ? == 0 ( nurl_str_starts ty `{ i1, ` ) { ^ F } {}
+    ^ && != 0 ( nurl_str_len ( __wrap_part ty 1 ) ) ( __nc_held_ty ty )
+}
+
+// The payload of an option literal that is a result with no copy: the option
+// owns it, so it takes a value that is its own on every run - one a call or a
+// literal made, a join of such, or a binding's that holds its own. What a
+// value block or a join yields otherwise may be a binding's still, which
+// drops it too; and a literal built as a call's argument only shows the
+// callee what a name holds. (An arm's call that may lend is judged at module
+// end, as a bare call is.)
+@ __nc_res_payload_check i lex i syms s ty i tt i ett s val b arg i line i col → v {
+    ? || || == ett TT_LPAREN == ett TT_AT == tt TT_DOT { ^ v } {}
+    : s tn ( llvm_to_nurl ty )
+    ? ( is_ident_tok tt ) {
+        : s up ( mem_udrop_ptr_of syms val )
+        // (Nor does a parameter that takes the literal over get the value of
+        // a cursor given another one since: which it holds is a flag's to say.)
+        : b moved_on && != 0 ( nurl_sym_len2 syms up `__alias` ) != 0 ( nurl_sym_len2 syms up `__sborrow` )
+        ? && arg || moved_on ! ( __lit_arg_sunk syms ) {
+            ( own_die_pos lex line col ( nurl_str_cat4 ( nurl_str_cat4 `this option is built as a call's argument over '` val `', which keeps its value; a '` tn )
+            `' cannot be copied, and both would release it. Bind the option first (': ?` tn ` o @ …') and pass 'o'` ) )
+        } {}
+        // (A name with no drop slot of its own is a view, a payload of what a
+        // call lent; a parameter goes to what keeps it.)
+        : b view && == 0 ( nurl_str_len up ) < ( nurl_sym_word_index syms `__fn_param_names__` val ) 0
+        ? && ! view == 0 ( nurl_sym_len2 syms up `__jbind` ) { ^ v } {}
+        ? || view != 0 ( nurl_sym_len2 syms up `__jlent` ) {
+            ( own_die_pos lex line col ( nurl_str_cat4 `'` val ( nurl_str_cat3 `' borrows its value, on some runs at least, and a '` tn `' cannot be copied: the option would release what its owner releases too. ` )
+            `Give the option a value of its own on every path (one a call or a literal makes)` ) )
+        } {}
+        ( __nc_arm_lends_park lex ty ( nurl_sym_get2 syms up `__jalends` ) )
+        ^ v
+    } {}
+    ? && == tt TT_LBRACE == g_blk_tail_eff TT_AT { ^ v } {}
+    ? && && | == ett TT_QUEST == ett TT_QUESTQUEST != 0 ( nurl_sym_len syms `__last_join_own__` ) == 0 g_join_lent {
+        ( __nc_arm_lends_park lex ty ( nurl_sym_get syms `__last_join_arm_lends__` ) )
+        ^ v
+    } {}
+    ( own_die_pos lex line col ( nurl_str_cat4 `this option takes what a block or a join yields, which on some path is a name's value; a '` tn
+    `' cannot be copied, and both would release it. ` ( nurl_str_cat3 `Bind the value first (': ` tn ` v …') and give the option 'v'` ) ) )
+}
+
+// Does the call whose argument the literal is (`__agg_arg_call__`) take that
+// argument over? A name's value in the literal goes with it then.
+@ __lit_arg_sunk i syms → b {
+    : s c ( nurl_sym_get syms `__agg_arg_call__` )
+    : s nm ( str_first_word c )
+    ? || == 0 ( nurl_str_len nm ) != 0 ( nurl_sym_len2 syms nm `__ptr` ) { ^ F } {}
+    : s r ( str_skip_word c )
+    : i k ( nurl_str_to_int ( str_first_word r ) )
+    ^ || ( str_has_index ( nurl_sym_get g_fn_sink nm ) k ) ( str_has_index ( nurl_sym_get g_fn_sink ( str_first_word ( str_skip_word r ) ) ) k )
+}
+
+// The calls whose value the arms of a join yielded (`callee generic` and its
+// arguments, a line each: `__last_join_arm_lends__`), stored by a literal.
+@ __nc_arm_lends_park i lex s ty s lends → v {
+    : ~ s rest ( nurl_str_cat lends `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : i nl ( nurl_str_find rest `\n` )
+        : s ent ? < nl 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 nl )
+        = rest ? < nl 0 `` ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
+        : i tb ( nurl_str_find ent `\t` )
+        : s key ? > tb 0 ( nurl_str_slice ent 0 tb ) ``
+        ? & != 0 ( nurl_str_len key ) ! ( seq key `__field__` ) { ( __park_nc_lent_store_k lex ( nurl_lex_line lex ) ty ( str_first_word key ) ( str_first_word ( str_skip_word key ) ) `@` 0 `` ) } {}
+    }
 }
 
 @ mem_emit_cloneif i cg s ty s val s cond0 → s {
