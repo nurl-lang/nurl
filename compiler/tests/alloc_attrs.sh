@@ -81,14 +81,26 @@ IR
 } > "$WORK/s.ll"
 # The control: the same module, its release declared as one.
 sed -E '/^declare .*@nurl_free_nonnull\(/s/.*/declare void @nurl_free_nonnull(i8* allocptr nocapture) allockind("free") "alloc-family"="nurl"/' "$WORK/s.ll" > "$WORK/sc.ll"
+# The wipes are IR, like a NURL module's functions: clang's own functions name
+# the target's CPU (always so on macOS), and LLVM inlines none of those into a
+# function that does not.
+cat > "$WORK/w.ll" <<'IR'
+declare void @llvm.memset.p0i8.i64(i8*, i8, i64, i1)
+define void @wipe(i8* %p) {
+  call void @llvm.memset.p0i8.i64(i8* %p, i8 0, i64 640, i1 false)
+  ret void
+}
+define void @wipe64(i8* %p) {
+  call void @llvm.memset.p0i8.i64(i8* %p, i8 0, i64 64, i1 false)
+  ret void
+}
+IR
 cat > "$WORK/b.c" <<'C'
-void wipe(char *p) { __builtin_memset(p, 0, 640); }
 __attribute__((noinline)) int look(const char *p) {
     int s = 0;
     for (int i = 0; i < 640; i++) s |= p[i];
     return s != 0;
 }
-void wipe64(char *p) { __builtin_memset(p, 0, 64); }
 void fill(unsigned char *p) { __builtin_memset(p, 165, 64); }
 int sum(const unsigned char *p) { int s = 0; for (int i = 0; i < 64; i++) s += p[i]; return s; }
 C
@@ -127,9 +139,10 @@ read -r -a flags < <(cat "$ROOT/stdlib/runtime.cflags" 2>/dev/null; echo)
 
 for lto in thin full; do
     cc -flto=$lto -c "$WORK/a.ll" -o "$WORK/a.o" && cc -flto=$lto -c "$WORK/b.c" -o "$WORK/b.o" \
+        && cc -flto=$lto -c "$WORK/w.ll" -o "$WORK/w.o" \
         || { cat "$WORK/err"; fail "the modules do not compile (-flto=$lto)"; }
     cc -DLATE -c "$WORK/c.c" -o "$WORK/late.o" && cc -c "$WORK/c.c" -o "$WORK/c.o" \
-        && cc -flto=$lto "$WORK/a.o" "$WORK/b.o" "$WORK/late.o" -o "$WORK/control" \
+        && cc -flto=$lto "$WORK/a.o" "$WORK/w.o" "$WORK/b.o" "$WORK/late.o" -o "$WORK/control" \
         || { cat "$WORK/err"; fail "the control does not link (-flto=$lto)"; }
     "$WORK/control"; got=$?
     if [ "${major:-0}" -ge 21 ]; then
@@ -139,11 +152,11 @@ for lto in thin full; do
     # another LLVM.
     cc -flto=$lto "${flags[@]}" -c "$ROOT/stdlib/runtime.c" -o "$WORK/rt.o" \
         || { cat "$WORK/err"; fail "the runtime does not compile (-flto=$lto)"; }
-    cc -flto=$lto "$WORK/a.o" "$WORK/b.o" "$WORK/rt.o" -o "$WORK/prog" "${libs[@]}" \
+    cc -flto=$lto "$WORK/a.o" "$WORK/w.o" "$WORK/b.o" "$WORK/rt.o" -o "$WORK/prog" "${libs[@]}" \
         || { cat "$WORK/err"; fail "the program does not link (-flto=$lto)"; }
     "$WORK/prog" || fail "the block was not clear (-flto=$lto, exit $?)"
     for m in s sc; do
-        cc -flto=$lto -c "$WORK/$m.ll" -o "$WORK/$m.o" && cc -flto=$lto "$WORK/$m.o" "$WORK/b.o" "$WORK/c.o" -o "$WORK/$m" \
+        cc -flto=$lto -c "$WORK/$m.ll" -o "$WORK/$m.o" && cc -flto=$lto "$WORK/$m.o" "$WORK/w.o" "$WORK/b.o" "$WORK/c.o" -o "$WORK/$m" \
             || { cat "$WORK/err"; fail "the wipe case does not build (-flto=$lto)"; }
     done
     "$WORK/s" || fail "a secret wiped just before its block is released is left in it (-flto=$lto, exit $?)"
