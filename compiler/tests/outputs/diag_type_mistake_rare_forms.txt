@@ -12,7 +12,7 @@ compiler/tests/diag_type_mistake_rare_forms.nu:14:45: error: operator '==' takes
 compiler/tests/diag_type_mistake_rare_forms.nu:16:35: error: a float value does not cast to '?i' — only integer targets take a float ('# i x' truncates toward zero). Format to text with ( nurl_str_float x ), or construct the aggregate you mean from its fields.
 @ cast_a_float f x → i { : ?i t # ?i x ^ 0 }
                                 ^
-compiler/tests/diag_type_mistake_rare_forms.nu:20:31: error: 'plain' is not generic, and a '[' right after a function's name opens type arguments. Drop them: '( plain … )'. If the '[' is a slice literal, the first argument, name it first: ': v [ i | 1 2 ]', then pass 'v'.
+compiler/tests/diag_type_mistake_rare_forms.nu:20:31: error: 'plain' is not generic, and a '[' right after a function's name opens type arguments. Drop them: '( plain … )'. If the '[' is a slice literal, the first argument, name it first: ': [i xs [i | 1 2]', then pass 'xs'.
 @ instance_of_plain → i { ^ ( plain [i] 3 ) }
                             ^
 compiler/tests/diag_type_mistake_rare_forms.nu:22:43: error: index 5 is out of range for type '?i': its parts are numbered 0 to 1.

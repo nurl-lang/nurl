@@ -12022,9 +12022,14 @@ unsafe @ __gen_ret i lex i syms i cg → s {
 @ die_val i lex i at s msg → v {
     : i n - ( nurl_lex_cur_start lex ) at
     ? | < at 0 < n 0 { ( die_stmt lex msg ) ^ } {}
-    : i from ? > at 4096 - at 4096 0
+    // (The line's start, a page back at a time: `head` ends at the value.)
+    : ~ i from ? > at 4096 - at 4096 0
+    : ~ s head ( nurl_lex_src_slice lex from - at from )
+    ~ && > from 0 < ( nurl_str_find head `\n` ) 0 {
+        = from ? > from 4096 - from 4096 0
+        = head ( nurl_lex_src_slice lex from - at from )
+    }
     : i bn - at from
-    : s head ( nurl_lex_src_slice lex from bn )
     : s value ( nurl_lex_src_slice lex at n )
     : ( Slice u ) before ( slice_of_str head )
     : ( Slice u ) past ( slice_of_str value )
@@ -20225,6 +20230,19 @@ unsafe @ eng_byte s w i k → i {
     ^ T
 }
 
+// Does a copy of a value of type `t` share nothing with it: no payload of a
+// shared handle, no view? What a callee does inside such a copy is not done
+// to the value.
+@ __eng_copy_apart i t → b {
+    ? == t ET_NONE { ^ F } {}
+    ? ( et_view_capable t ) { ^ F } {}
+    : i out ( wv_new )
+    ( et_shared_in t out )
+    : b none == ( wv_len out ) 0
+    ( wv_drop out )
+    ^ none
+}
+
 // Is place `pa` an element of a slice, or a part of one? With `named`: of
 // any container, or the payload of an enum of the program's, which an arm
 // is lent?
@@ -25275,7 +25293,7 @@ unsafe @ eng_byte s w i k → i {
             : i aty ( eng_ty_of ( wv_at ops ek ) )
             ? & & != aty ET_NONE != ( et_kind aty ) EK_OPT != ( et_kind aty ) EK_RES { = epath ( ep_drop epath 1 ) } {}
         } {}
-        ? & & < ek n ( op_is_place ( wv_at ops ek ) ) ! & ( sq_has copied ek ) == epath 0 {
+        ? & & < ek n ( op_is_place ( wv_at ops ek ) ) ! && ( sq_has copied ek ) || == epath 0 ( __eng_copy_apart ( eng_ty_of ( wv_at ops ek ) ) ) {
             : i ok ( wv_at ops ek )
             // (a parameter the callee gives a new value on some paths only
             // may go back holding what it held)
@@ -112478,7 +112496,7 @@ unsafe @ ensure_struct_instantiated i syms s sname s ta_list → v {
         ? != 0 ( nurl_sym_len2 syms fname `__arity` ) {
             ( die_file_pos caller_file caller_line caller_col ( nurl_str_cat
             ( nurl_str_cat3 `'` fname `' is not generic, and a '[' right after a function's name opens type arguments.` )
-            ( nurl_str_cat3 ` Drop them: '( ` fname ` … )'. If the '[' is a slice literal, the first argument, name it first: ': v [ i | 1 2 ]', then pass 'v'.` ) ) )
+            ( nurl_str_cat3 ` Drop them: '( ` fname ` … )'. If the '[' is a slice literal, the first argument, name it first: ': [i xs [i | 1 2]', then pass 'xs'.` ) ) )
         } {}
         ( die_file_pos caller_file caller_line caller_col ( nurl_str_cat3 `call to generic function '` fname ( __generic_home_tail fname ) ) )
     } {}

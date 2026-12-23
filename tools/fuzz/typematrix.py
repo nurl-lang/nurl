@@ -537,7 +537,8 @@ def cured(src, stderr, texts):
             if r[n] != rows[n]:
                 return ["\n".join(r)]
     # An operator's cure is the whole expression, operator and operands.
-    rest = rows[n][int(hit.group("col")) - 1:] if n < len(rows) else ""
+    # (The column counts bytes.)
+    rest = rows[n].encode()[int(hit.group("col")) - 1:].decode("utf-8", "replace") if n < len(rows) else ""
     if (op := OPERATOR.match(rest)):
         # (Beside the value, a literal of the context: `+ 1.5 1`.)
         words = sorted(set(texts) | set(re.findall(r"Z \w+|[\w.]+", rest)), key=len, reverse=True)
@@ -607,8 +608,13 @@ class Oracle:
                                    cwd=d, env=self.env, timeout=self.timeout)
             err = r.stderr.decode("utf-8", "replace")
             hit = next((m for m in map(ERR.match, err.splitlines()) if m and m.group("sev") == "error"), None)
+            if r.returncode < 0:
+                died.append(f"crash: nurlc died on signal {-r.returncode}")
             return r.returncode, err, hit, ll
+        died = []
         first = errors(src)
+        if died:
+            return "", died[0]
         if first[2] is None and first[0] != 0:
             return "", f"crash: nurlc exit {first[0]} with no error line, where it had one the first time"
         code = CURE.search(first[2].group("msg")) if first[2] else None
@@ -621,6 +627,8 @@ class Oracle:
         left = None
         for t in cured(src, first[1], texts):
             rc, err, hit, ll = errors(t)
+            if died:
+                return "left", died[0] + f", given '{code.group(1)}'"
             if rc == 0:
                 line, _ = self.assembled(ll)
                 if not line:
@@ -693,8 +701,10 @@ class Oracle:
             r = subprocess.run([exe], capture_output=True, cwd=d, timeout=self.timeout)
         except subprocess.TimeoutExpired:
             return "asan: the program did not end"
-        m = re.search(r"ERROR: (\w+: [a-zA-Z -]+)|runtime error: (.*)", r.stderr.decode("utf-8", "replace"))
-        return f"asan: {(m.group(1) or m.group(2)).strip()}" if m else None
+        # (…or a report cut short: its marker alone, as holes/check.sh reads it.)
+        m = re.search(r"ERROR: (\w+: [a-zA-Z -]+)|runtime error: (.*)|(\w+Sanitizer:DEADLYSIGNAL)",
+                      r.stderr.decode("utf-8", "replace"))
+        return f"asan: {(m.group(1) or m.group(2) or m.group(3)).strip()}" if m else None
 
 
 def main():

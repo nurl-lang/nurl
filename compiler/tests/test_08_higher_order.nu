@@ -86,7 +86,7 @@
 
     // HUOMAA TÄMÄ TEMPPU: Koska filtered_data on pre-allokoitu 5 paikkaan,
     // luomme siitä uuden "aliviipaleen" (slice-näkymän), joka on vain match_count pituinen.
-    // NURL-slicen rakenne on { T*, i64 length }. Haetaan alkuperäinen osoitin (. 0).
+    // NURL-slicen rakenne on { T*, i64 length }. Haetaan alkuperäinen osoitin (. ptr).
     : [i final_slice @ [i { . filtered_data ptr match_count }
 
     ( nurl_print `Filtered (x>5):  ` )

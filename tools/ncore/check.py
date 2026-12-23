@@ -3339,6 +3339,13 @@ class FnCheck:
                 aty = self.ty_of_place((ops[k][1], tuple(ops[k][2])))
                 if aty is not None and aty[0] not in ("opt", "res"):
                     path = tuple(path)[1:]
+            if k in copied and path:
+                # (what a callee does inside a copy that shares nothing with
+                # the value - no payload of a shared handle, no view - is not
+                # done to the value)
+                cty = self.ty_of_place((ops[k][1], tuple(ops[k][2])))
+                if cty is not None and not self.T.shared_in(cty) and not self.T.view_capable(cty):
+                    continue
             if k < len(ops) and ops[k][0] == "v" and not (k in copied and not path):
                 # (a parameter the callee gives a new value on some paths
                 # only may go back holding what it held: `keeps`)
