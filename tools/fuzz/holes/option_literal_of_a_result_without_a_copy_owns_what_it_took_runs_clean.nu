@@ -26,17 +26,17 @@ $ `stdlib/core/string.nu`
 
 @ each b p → v {
     : ?!Conn Err a @ ?!Conn Err { T ( mk 1 ) }
-    ( want ( show a ) 21 `a call` )
+    ( want ( show a ) 23 `a call` )
     : ?!Conn Err b @ ?!Conn Err { T ? p ( mk 2 ) @ !Conn Err { F @ Err { 3 } } }
-    ( want ( show b ) ? p 21 3 `a join that makes it` )
+    ( want ( show b ) ? p 23 3 `a join that makes it` )
     : ?!Conn Err c @ ?!Conn Err { T { : i n 4 ( mk n ) } }
-    ( want ( show c ) 21 `a block that makes it` )
+    ( want ( show c ) 23 `a block that makes it` )
     : !Conn Err x ( mk 5 )
     : !Conn Err y ? p x ( mk 6 )
     : ?!Conn Err d @ ?!Conn Err { T y }
-    ( want ( show d ) 21 `a name` )
+    ( want ( show d ) 23 `a name` )
     : !Conn Err z ( mk 7 )
-    ( want ( eat @ ?!Conn Err { T z } ) 21 `a sink` )
+    ( want ( eat @ ?!Conn Err { T z } ) 23 `a sink` )
 }
 
 @ main → i {
