@@ -9,8 +9,14 @@ Requires the NURL release after 0.106.0: its `formal/` (A2's `thru` parameters, 
 - **A function's parameter changed in place may be handed a part of a value** (AGORA-1316). The translator marks such a parameter where some call hands it a borrow (`src/marks.nu`): the term's `thru` and `thruPart`. A program that hands it owners only keeps its term. `examples/jira_manager.nu` is accepted.
 - An assumed function's ledger row names the parameters it changes so (`thru := [0]`).
 
+### Changed
+
+- **A function that reads a field with no copy out of a call's result is `unsupported`** (AGORA-1475), where the result's other fields own something. The compiler releases those with a helper of the type's own, `drop__T.but<k>`, and the model has no word for a value released in part (AGORA-1534).
+
 ### Fixed
 
+- **`nurl-cert tv` no longer reports a false mismatch when it cannot start `nurlc`** (AGORA-1461). It asks `nurlc --may-panic` which runtime functions may stop. With no answer it took every one to, so a function that is right, such as `__set_grow` under a `recover`, was a mismatch. It now uses the table `certify` and `verify` use, and says so on stderr.
+- **The built-in table of runtime functions that may stop agrees with `nurlc --may-panic`** (AGORA-1461). It took `nurl_closure_drop_nonnull`, whose drop may run a destructor that panics, for one that cannot stop, so a call of it needed no journal check in `certify` and `verify`. `nurl_inline_check` was missing too, but a function that holds one is marked already. A test compares every runtime function's name.
 - `verify` reads what an assumed function's `inout` parameters are left holding (`outHolds`) into its signature, as `certify` writes it. It refused a bundle with such a function.
 
 ## [0.18.4] — 2026-12-22
