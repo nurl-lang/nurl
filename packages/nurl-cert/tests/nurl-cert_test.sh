@@ -5561,6 +5561,42 @@ if "$C" report "$FM/fm.cert" > "$R/fm.md" 2> /dev/null && grep -qF -- '- **F.mod
     ok "a bundle with --model reports F.model proved"
 else bad "a bundle with --model reports F.model proved"; fi
 
+echo "== 5z. a lent parameter changed in place (AGORA-1316)"
+MK="$TMP/marks"; mkdir -p "$MK"
+# A payload handed to a function that pushes into it: its parameter is
+# marked, so is the one it hands its own on to, and Cert.elab is about the
+# marked term. `fill`'s own, which only owners are handed to, stays inout.
+"$C" certify tools/ncore/elab/payload_changed_by_a_function_it_is_handed_to.nu "${CA[@]}" --out "$MK/p.cert" > "$MK/cert.out" 2>&1; crc=$?
+"$C" verify "$MK/p.cert" --formal "$ROOT/formal" --rebuild --nurlc "$NURLC" --stdlib "$ROOT" > "$MK/ver.out" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$MK/cert.out" && grep -q "M.leak proved" "$MK/cert.out" \
+    && [ "$(grep -c 'thru := \[0\], thruPart := \[0\]' "$MK/p.cert/Program.lean")" = 2 ] \
+    && grep -q '(.inout .drop), (.sum .int (.vec .int))' "$MK/p.cert/Program.lean" \
+    && grep -q "C.Elab.elabIRMarked ir \[\] false (C.Elab.marksOf P)" "$MK/p.cert/Elab.lean"; then
+    ok "a part handed to a function that changes it: accepted, its parameter marked, Cert.elab proved"
+else bad "a part handed to a function that changes it (certify $crc, verify $vrc)"; tail -5 "$MK/cert.out" "$MK/ver.out" | sed 's/^/        /'; fi
+# A mark of the term's own the words do not bear out (on a parameter only
+# read), the manifest's hash made to agree: it is no term of elabIRMarked,
+# so Lean refuses Cert.elab.
+cp -r "$MK/p.cert" "$MK/bad.cert" \
+    && sed -i 's/thru := \[0\], thruPart := \[0\]/thru := [1], thruPart := [1]/' "$MK/bad.cert/Program.lean" \
+    && python3 - "$MK/bad.cert" <<'EOF9'
+import hashlib, json, sys
+d = sys.argv[1]; m = json.load(open(d + "/manifest.json"))
+m["hashes"]["program_lean"] = hashlib.sha256(open(d + "/Program.lean", "rb").read()).hexdigest()
+open(d + "/manifest.json", "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF9
+"$C" verify "$MK/bad.cert" --formal "$ROOT/formal" > "$MK/bad.out" 2>&1; brc=$?
+if [ "$brc" != 0 ] && grep -q "FAIL  Lean proves Cert.elab" "$MK/bad.out" && ! grep -q "FAIL.*hash" "$MK/bad.out"; then
+    ok "another parameter marked in Program.lean: Lean refuses Cert.elab"
+else bad "another parameter marked in Program.lean (verify $brc)"; grep FAIL "$MK/bad.out" | head -4 | sed 's/^/        /'; fi
+# An assumed function whose inout parameters are left holding something:
+# verify reads its signature as certify wrote it.
+"$C" certify tools/fuzz/holes/inout_struct_of_views_field_kept_in_a_second_holder.nu "${CA[@]}" --out "$MK/oh.cert" > "$MK/oh.out" 2>&1
+if grep -q 'outHolds := \[(' "$MK/oh.cert/Program.lean" \
+    && "$C" verify "$MK/oh.cert" --formal "$ROOT/formal" > "$MK/ohv.out" 2>&1; then
+    ok "an assumed function's outHolds: the refused program's bundle verifies"
+else bad "an assumed function's outHolds: the refused program's bundle verifies"; grep FAIL "$MK/ohv.out" | sed 's/^/        /'; fi
+
 echo "== 6. the architecture map and graph.json (AGORA-1012, level 2)"
 G="$TMP/graph"; mkdir -p "$G"
 TB="$TMP/progs/thread_sends_on_a_channel_main_receives/thread_sends_on_a_channel_main_receives.cert"

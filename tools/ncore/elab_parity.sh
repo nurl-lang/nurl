@@ -22,7 +22,8 @@
 #      the translator's `P` and `entry` (in a namespace of their own), and
 #        match  `elabIR ir = some (P, entry)`, by `C.Elab.elabIs` (sound:
 #               `elabIs_sound`), checked by `decide +kernel` over the words
-#               as a Lean literal (KERNEL=0: by #eval only)
+#               as a Lean literal (KERNEL=0: by #eval only); a term with lent
+#               parameters changed in place by `elabIsMarked` (AGORA-1316)
 #        DIFF   elabIR's term is not the translator's: the file prints
 #               elabIR's functions in the translator's syntax
 #        LAX    the translator refuses the program
@@ -221,7 +222,17 @@ compare_one() {
         sed -e '/^import /d' -e '/^open /d' -e '/^#eval /d' "$W/r/$k.tl"   # the translator's term
         echo "end T"; echo
         cat "$W/r/$k.words"; echo; echo
-        if grep -q '^def spawns ' "$W/r/$k.tl"; then
+        if grep -q ', thru := \[' "$W/r/$k.tl"; then
+        # (AGORA-1316) a program with lent parameters changed in place: its
+        # own marks put on the term the words build
+        thr=false; sp='[]'
+        grep -q '^def spawns ' "$W/r/$k.tl" && { thr=true; sp=T.spawns; }
+        echo "#eval IO.println (if C.Elab.elabIsMarked ir [] false $thr T.P $sp T.entry then \"match\" else"
+        echo "  match C.Elab.elabIRMarked ir [] false (C.Elab.marksOf T.P) with"
+        echo "  | some (_, Q, sq, e) => \"DIFF\\n\" ++ \"\\n\".intercalate (Q.map Show.fn) ++ \"\\nspawns \" ++ toString sq ++ \"\\nentry \" ++ Show.s e"
+        echo "  | none => \"none\")"
+        [ "$KERNEL" = 1 ] && echo "theorem same : C.Elab.elabIRMarked ir [] false (C.Elab.marksOf T.P) = some ($thr, T.P, $sp, T.entry) := C.Elab.elabIsMarked_sound _ _ _ _ _ _ _ (by decide +kernel)"
+        elif grep -q '^def spawns ' "$W/r/$k.tl"; then
         # (step 10) a program that spawns: elabIR3, its spawn wrappers too
         echo "#eval IO.println (if C.Elab.elabIs3 ir T.P T.spawns T.entry then \"match\" else"
         echo "  match C.Elab.elabIR3 ir with"

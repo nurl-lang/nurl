@@ -36,6 +36,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `marks.nu`
 
 : ShapeRes {
     b ok
@@ -71,6 +72,7 @@ $ `stdlib/core/slice.nu`
     != 0 ( nurl_str_eq ws `lends` ) { ^ T } {}
     ? | | | != 0 ( nurl_str_eq ws `rholds` ) != 0 ( nurl_str_eq ws `outHolds` ) != 0 ( nurl_str_eq ws `body` )
     != 0 ( nurl_str_eq ws `nvars` ) { ^ T } {}
+    ? | != 0 ( nurl_str_eq ws `thru` ) != 0 ( nurl_str_eq ws `thruPart` ) { ^ T } {}
     // fn<digits>
     ? & > n 2 ( string_starts_with w `fn` ) {
         : ~ b all T
@@ -393,10 +395,10 @@ $ `stdlib/core/slice.nu`
         ^ @ StubRead { F ( string_new ) ( vec_new [i] ) F }
     } {}
     // l1: `  { params := [...], resTy := ..., resOwn := ..., lends := [...], rholds := [...],`
-    : i s0 ( nurl_str_find ( string_data l1 ) `params := ` )
-    : i s1 ( nurl_str_find ( string_data l1 ) `, rholds := ` )
-    ? | < s0 0 <= s1 s0 { ^ @ StubRead { F ( string_new ) ( vec_new [i] ) F } } {}
-    : String sig ( string_substr l1 s0 - s1 s0 )
+    : String both ( string_clone l1 )
+    ( string_push_str both ( string_data l2 ) )
+    : String sig ( cert_stub_sig ( string_bytes both ) )
+    ? == 0 ( string_len sig ) { ^ @ StubRead { F ( string_new ) ( vec_new [i] ) F } } {}
     // l2: `    outHolds := [], body := (.seq ... .panic), nvars := 0 }`
     : b has_thru ( string_contains l2 `.edit true` )
     : ( Vec i ) callees ( vec_new [i] )
