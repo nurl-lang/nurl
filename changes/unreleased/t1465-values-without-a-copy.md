@@ -5,7 +5,7 @@
   a handle number, counted as a number: read out of a field, bound to a second
   name or pushed to a `Vec`, one value had two owners in safe code, and its
   destructor ran twice. Such a value now has one owner, as one that holds a
-  `String` has.
+  `String` has: after `: N z a`, `z` is the value and `a` is not read again.
 - **The payload of an option read by position drops once** (AGORA-1465).
   `: H x . o 1  ( eat x )`, H a `% Drop` type, left `o` with the payload it
   had handed over: the destructor ran twice, a read after free where H holds
