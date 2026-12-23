@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0] — 2026-12-23
+
+- Zone files (RFC 1035 §5): `$ORIGIN`, `$TTL`, 25 record types in their text
+  form and any type by RFC 3597. A zone that is not good is refused with its
+  line and the reason.
+- The engine answers for the names and types its zones hold, with compressed
+  names and truncation. What a zone does not hold, aliases, wildcards and
+  referrals get SERVFAIL.
+- `src/engine.nu` takes its zones as arguments, so its certificate says that it
+  reads its command line and files.
+- `tests/zone_test.py` and `tests/fuzz.py`.
+
 ## [0.1.0] — 2026-12-23
 
 Requires NURL 0.106.0 (`stdlib/net/dnswire.nu`).
