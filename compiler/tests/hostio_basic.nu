@@ -50,12 +50,57 @@ $ `stdlib/core/vec.nu`
 
 @ byte ( Vec u ) v i k → i { ^ ?? ( vec_get [u] v k ) { T x → # i x F → -1 } }
 
-// Wait until `id` has something: 1 to read, 2 to write.
+// Wait until `id` has something: 1 to read, 2 to write. A poll may come back
+// with nothing when a signal comes, so it is asked again.
 @ wait i id i what → i {
     : ( Vec i ) ids ( numbers 1 id )
     : ( Vec i ) events ( numbers 1 what )
-    : i n ( host_poll ids events 1 5000 )
-    ^ ? > n 0 ( number events 0 ) 0
+    : ~ i left 100
+    ~ > left 0 {
+        : b _w ( vec_set [i] events 0 what )
+        ? > ( host_poll ids events 1 5000 ) 0 { ^ ( number events 0 ) } {}
+        = left - left 1
+    }
+    ^ 0
+}
+
+// `n` bytes over `buf` from `off` on, or those there are before the end. A
+// read may give a part of what there is, and a write take one.
+@ take i id ( Vec u ) buf i off i n → i {
+    : ~ i got 0
+    : ~ b more T
+    ~ & more < got n {
+        : i r ( host_read id buf + off got - n got )
+        ? == r HOST_AGAIN { : i _w ( wait id 1 ) } {}
+        = more | > r 0 == r HOST_AGAIN
+        ? > r 0 { = got + got r } {}
+    }
+    ^ got
+}
+
+@ give i id ( Vec u ) buf i off i n → i {
+    : ~ i gone 0
+    : ~ b more T
+    ~ & more < gone n {
+        : i r ( host_write id buf + off gone - n gone )
+        = more > r 0
+        ? more { = gone + gone r } {}
+    }
+    ^ gone
+}
+
+// The first `n` bytes a TCP client is sent.
+@ client_takes TcpConn c i n → ( Vec u ) {
+    : ( Vec u ) all ( vec_new [u] )
+    : ~ b more T
+    ~ & more < ( vec_len [u] all ) n {
+        = more F
+        ?? ( tcp_read_chunk c 100 ) {
+            T b → { ~ x b { ( vec_push [u] all x ) = more T } }
+            F _ → {}
+        }
+    }
+    ^ all
 }
 
 @ client → UdpSocket {
@@ -152,18 +197,17 @@ $ `stdlib/core/vec.nu`
             ( say `family` ( udp_addr_family peer ) )
             : ( Vec u ) buf ( bytes_of `0123456789` )
             ( say `nothing sent` ( host_read id buf 0 10 ) )
-            ( say `written` ( host_write id buf 2 5 ) )
+            ( say `written` ( give id buf 2 5 ) )
             ( say `written past the end` ( host_write id buf 8 5 ) )
             ( say `written from below 0` ( host_write id buf -1 3 ) )
             ( say `read past the end` ( host_read id buf 8 5 ) )
             ( say `a huge length` ( host_read id buf 8 0x7FFFFFFFFFFFFFFF ) )
-            ?? ( tcp_read_chunk c 100 ) {
-                T b → { ( say `the client got` ( vec_len [u] b ) ) ( say `from` ( byte b 0 ) ) }
-                F e → { ( nurl_println `no bytes` ) }
-            }
+            : ( Vec u ) came ( client_takes c 5 )
+            ( say `the client got` ( vec_len [u] came ) )
+            ( say `from` ( byte came 0 ) )
             : !v NetErr w ( tcp_write_str c `abc` )
             ( say `ready` ( wait id 1 ) )
-            ( say `read` ( host_read id buf 4 6 ) )
+            ( say `read` ( take id buf 4 3 ) )
             ( say `where` ( byte buf 4 ) )
             ( say `beside it` ( byte buf 7 ) )
             ( say `a datagram call on it` ( host_udp_reply id buf ( numbers 1 1 ) ) )
@@ -186,8 +230,8 @@ $ `stdlib/core/vec.nu`
     : i f ( host_file_open path )
     ( yes `opened` > f 0 )
     : ( Vec u ) buf ( bytes 6 )
-    ( say `read` ( host_read f buf 0 6 ) )
-    ( say `read` ( host_read f buf 0 6 ) )
+    ( say `read` ( take f buf 0 6 ) )
+    ( say `read` ( take f buf 0 6 ) )
     ( say `the end` ( host_read f buf 0 6 ) )
     ( say `not to be written` ( host_write f buf 0 6 ) )
     ( say `close` ( host_close f ) )
