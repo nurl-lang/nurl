@@ -3667,7 +3667,7 @@ TR=$(mktemp -d); trok=1
 "$NURLC" -g packages/nurl-cert/tests/temporaries_released_after_the_call_that_reads_them.nu > "$TR/g.ll" 2>/dev/null
 "$NURLC" --emit-core packages/nurl-cert/tests/temporaries_released_after_the_call_that_reads_them.nu > "$TR/p.core" 2>/dev/null
 trt() { "$C" tv "$TR/$1.ll" --core "$TR/p.core" --sums "$TR/p.core" --journal --nurlc "$NURLC" --fn "__nurl_fn.$2" 2>&1 | head -1; }
-for v in n g; do for fn in of_a_vec of_a_slice of_an_element on_one_path; do
+for v in n g; do for fn in of_a_vec of_a_slice of_an_element on_one_path in_a_loop until_a_panic; do
     sed "/@__nurl_fn.$fn(/,/^}/{/^  call void @__dropifv_/d}" "$TR/$v.ll" > "$TR/never.ll"
     sed "/@__nurl_fn.$fn(/,/^}/{/^  call void @__dropifv_/p}" "$TR/$v.ll" > "$TR/twice.ll"
     if cmp -s "$TR/$v.ll" "$TR/never.ll"; then trok=0; echo "        $v $fn: no release to take out"; fi

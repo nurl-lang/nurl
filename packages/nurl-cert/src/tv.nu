@@ -7547,6 +7547,11 @@ $ `tv_core.nu`
                         : i tvs ( ll_map_get vslot_map ( string_data . pc res ) )
                         : TvOp tput @ TvOp { OP_PUT tvs 0 }
                         ? ! ( tv_step_abs abs tput ) {
+                            // (AGORA-1608: one whose every use the walk reads
+                            // was let go of on no way back here)
+                            ? ( ll_map_has eager ( string_data . pc res ) ) {
+                                ^ ( __tv_res_mis_at fname `value leaks where its call runs again` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                            } {}
                             ^ ( __tv_res_unsup fname `a temporary still owned where its call runs again` )
                         } {}
                         ( vec_push [TvOp] ops tput )
