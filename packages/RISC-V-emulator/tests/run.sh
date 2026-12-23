@@ -46,10 +46,12 @@ for want in tests/guest/*.out; do
     [ "$got" = "$(cat "$want")" ] && pass "guest $name" || { fail "guest $name"; diff <(echo "$got") "$want" | head; }
 done
 
-# A guest that writes to a pipe nobody reads gets an error; the emulator
-# goes on and reports the guest's own exit status.
-{ sleep 1; "$EMU" "$OUT/hello.elf" one two; echo $? > "$OUT/pipe.rc"; } 2> /dev/null | true
-[ "$(cat "$OUT/pipe.rc")" = "$(sed -n 's/^exit //p' tests/guest/hello.out)" ] && pass "a closed pipe" || fail "a closed pipe: the emulator ended with $(cat "$OUT/pipe.rc")"
+# A guest that writes to a pipe nobody reads any more: the emulator outlives
+# it, and the guest is told EPIPE, which is 32.
+# shellcheck disable=SC2086
+"$CLANG" $RVI tests/guest/start.S tests/guest/pipe.c -o "$OUT/pipe.elf" > "$OUT/build.log" 2>&1 || cat "$OUT/build.log"
+{ "$EMU" "$OUT/pipe.elf"; echo $? > "$OUT/pipe.rc"; } | head -c 2 > /dev/null
+[ "$(cat "$OUT/pipe.rc")" = 32 ] && pass "a closed pipe" || fail "a closed pipe: the guest ended with $(cat "$OUT/pipe.rc")"
 
 # Random programs whose output QEMU's user mode was recorded printing.
 bad=0 n=0

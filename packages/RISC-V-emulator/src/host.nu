@@ -12,7 +12,14 @@ $ `stdlib/core/vec.nu`
 
 unsafe @ __host_write i fd ( Vec u ) bytes → i {
     : i done ( nurl_fd_write # i32 fd ( vec_data [u] bytes ) ( vec_len [u] bytes ) )
-    ^ ? < done 0 -5 done  // EIO
+    ^ ? < done 0 - 0 ( __linux_error ( nurl_errno_get ) ) done
+}
+
+// Linux's number for what the host says went wrong. Up to ERANGE the numbers
+// are Unix's and the same everywhere; of the later ones EAGAIN matters here.
+@ __linux_error i e → i {
+    ? == e ( posix_const `EAGAIN` ) { ^ 11 } {}
+    ^ ? & >= e 1 <= e 34 e 5  // EIO
 }
 
 // For a whole process that writes to pipes: from now on a write to one

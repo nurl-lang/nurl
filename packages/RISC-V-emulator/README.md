@@ -46,7 +46,7 @@ number of them live in one process and share nothing.
 | `( machine_run m limit )` → `i` | run until `limit` instructions have retired or the machine needs its host, and say why: `STOP_LIMIT`, `STOP_ECALL`, `STOP_EBREAK`, `STOP_TRAP` |
 | `( trap_cause m )`, `( trap_value m )` | which exception it was; pc is the faulting instruction's |
 | `( machine_retired m )` → `i` | instructions retired so far |
-| `( proc_new m output )` → `Proc` | the same machine as a Linux process; `output fd bytes` is called with what it writes and returns how much was taken. `( host_output )` is the host's own standard output and error |
+| `( proc_new m output )` → `Proc` | the same machine as a Linux process; `output fd bytes` is called with what it writes and returns how much was taken. `( host_output )` is the host's own standard output and error; a host that uses it on a pipe calls `( host_outlives_pipes )` once, or a reader that goes away ends it with SIGPIPE |
 | `( proc_load p elf argv envp )`, `( proc_run p limit )` | load a program, once, into a machine with nothing mapped; run it. A file that is no program for the machine leaves it as it was, a program with no room left for its stack does not |
 | `( disasm raw pc )`, `( encode op rd rs1 rs2 imm )` | one instruction as text, and back into bits |
 
