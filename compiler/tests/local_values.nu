@@ -1,13 +1,13 @@
-// local_values.nu — a Local (stdlib/std/local.nu) has a value per fiber and
-// per thread, copied to what they start, put back on every way out, and
-// dropped with its context.
+// local_values.nu — a FiberLocal (stdlib/std/fiber_local.nu) has a value
+// per fiber and per thread, copied to what they start, put back on every
+// way out, and dropped with its context.
 //
 // requires: live
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/async.nu`
-$ `stdlib/std/local.nu`
+$ `stdlib/std/fiber_local.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/thread.nu`
 
@@ -17,12 +17,12 @@ $ `stdlib/std/thread.nu`
 
 : User { String name ( Arc Guard ) guard }
 
-@ make_user → ( Local User ) { ^ ( local_new [User] ) }
+@ make_user → ( FiberLocal User ) { ^ ( fiber_local_new [User] ) }
 
-@ make_depth → ( Local i ) { ^ ( local_new [i] ) }
+@ make_depth → ( FiberLocal i ) { ^ ( fiber_local_new [i] ) }
 
-: ( Local User ) g_user ( make_user )
-: ( Local i ) g_depth ( make_depth )
+: ( FiberLocal User ) g_user ( make_user )
+: ( FiberLocal i ) g_depth ( make_depth )
 
 @ user s name s guard → User {
     ^ @ User { ( string_from name ) ( arc_new [Guard] @ Guard { guard } ) }
@@ -30,23 +30,23 @@ $ `stdlib/std/thread.nu`
 
 @ show s what → v {
     ( nurl_print what ) ( nurl_print `: ` )
-    ?? ( local_get [User] g_user ) { T u → { ( nurl_print ( string_data . u name ) ) } F → { ( nurl_print `nobody` ) } }
+    ?? ( fiber_local_get [User] g_user ) { T u → { ( nurl_print ( string_data . u name ) ) } F → { ( nurl_print `nobody` ) } }
     ( nurl_print ` ` )
-    ( nurl_println_int ?? ( local_get [i] g_depth ) { T d → d F → -1 } )
+    ( nurl_println_int ?? ( fiber_local_get [i] g_depth ) { T d → d F → -1 } )
 }
 
 @ main → i {
     ( runtime_init 2 )
     ( show `at first` )
-    ( local_with [User] g_user ( user `alice, who has a name of some length` `alice` ) \ → v {
-        : ?i _none ( local_set [i] g_depth @ ?i { T 1 } )
+    ( fiber_local_with [User] g_user ( user `alice, who has a name of some length` `alice` ) \ → v {
+        : ?i _none ( fiber_local_set [i] g_depth @ ?i { T 1 } )
         ( show `with alice` )
 
         ( fiber_join ( spawn_joinable \ → v {
             ( show `a fiber` )
-            : ?i one ( local_set [i] g_depth @ ?i { T 2 } )
+            : ?i one ( fiber_local_set [i] g_depth @ ?i { T 2 } )
             ( nurl_print `it had ` ) ( nurl_println_int ?? one { T d → d F → -1 } )
-            ( local_with [User] g_user ( user `bob` `bob` ) \ → v {
+            ( fiber_local_with [User] g_user ( user `bob` `bob` ) \ → v {
                 ( yield )
                 ( show `as bob` )
                 ( fiber_join ( spawn_joinable \ → v { ( show `a fiber of bob's` ) } ) )
@@ -56,7 +56,7 @@ $ `stdlib/std/thread.nu`
         ( show `the starter keeps its own` )
 
         : !v PanicInfo r ( recover \ → v {
-            : ( LocalHold User ) _h ( local_enter [User] g_user ( user `carol` `carol` ) )
+            : ( FiberLocalHold User ) _h ( fiber_local_enter [User] g_user ( user `carol` `carol` ) )
             ( show `as carol` )
             ( panic `out` )
         } )
@@ -64,7 +64,7 @@ $ `stdlib/std/thread.nu`
 
         ?? ( thread_spawn \ → v {
             ( show `a thread` )
-            : ?User was ( local_set [User] g_user @ ?User { F } )
+            : ?User was ( fiber_local_set [User] g_user @ ?User { F } )
             ( show `without a user` )
         } ) { T t → { : i _r ( thread_join t ) } F _ → {} }
         ( show `alice stays` )

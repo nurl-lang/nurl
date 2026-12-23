@@ -23,30 +23,30 @@
 //   …
 //   ( trace_with . job trace \ → v { ( run job ) } )
 
-$ `stdlib/std/local.nu`
+$ `stdlib/std/fiber_local.nu`
 $ `stdlib/std/trace_context.nu`
 
-@ __trace_local → ( Local SpanContext ) { ^ ( local_new [SpanContext] ) }
+@ __trace_local → ( FiberLocal SpanContext ) { ^ ( fiber_local_new [SpanContext] ) }
 
-: ( Local SpanContext ) g_trace ( __trace_local )
+: ( FiberLocal SpanContext ) g_trace ( __trace_local )
 
 // (Read where it stands: copying one counts a share of its state and runs
 // no code of a program's.)
 unsafe @ trace_current → SpanContext {
-    : *SpanContext c ( local_at [SpanContext] g_trace )
+    : *SpanContext c ( fiber_local_at [SpanContext] g_trace )
     ? == 0 # i c { ^ ( span_context_none ) } {}
     ^ ( mem_dup . c 0 )
 }
 
 unsafe @ trace_active → b {
-    : *SpanContext c ( local_at [SpanContext] g_trace )
+    : *SpanContext c ( fiber_local_at [SpanContext] g_trace )
     ^ && != 0 # i c ( span_context_valid . c 0 )
 }
 
-: TraceScope { ( LocalHold SpanContext ) hold }
+: TraceScope { ( FiberLocalHold SpanContext ) hold }
 
 @ trace_enter SpanContext c → TraceScope {
-    ^ @ TraceScope { ( local_enter [SpanContext] g_trace ( mem_dup c ) ) }
+    ^ @ TraceScope { ( fiber_local_enter [SpanContext] g_trace ( mem_dup c ) ) }
 }
 
-@ trace_with SpanContext c ( @ v ) body → v { ( local_with [SpanContext] g_trace ( mem_dup c ) body ) }
+@ trace_with SpanContext c ( @ v ) body → v { ( fiber_local_with [SpanContext] g_trace ( mem_dup c ) body ) }

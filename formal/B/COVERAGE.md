@@ -36,12 +36,12 @@ function has no model at all.
 | `stdlib/std/chacha20poly1305.nu` | yes | 67 | 11 | 56 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
 | `stdlib/std/deque.nu` | no | 23 | 19 | 4 |
+| `stdlib/std/fiber_local.nu` | yes | 8 | 0 | 8 |
 | `stdlib/std/float.nu` | no | 27 | 1 | 26 |
 | `stdlib/std/front.nu` | yes | 27 | 0 | 27 |
 | `stdlib/std/fs.nu` | yes | 93 | 3 | 90 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 30 | 7 | 23 |
-| `stdlib/std/local.nu` | yes | 8 | 0 | 8 |
 | `stdlib/std/mlkem.nu` | yes | 61 | 6 | 55 |
 | `stdlib/std/mmap.nu` | yes | 14 | 14 | 0 |
 | `stdlib/std/net.nu` | yes | 153 | 8 | 145 |
@@ -155,6 +155,12 @@ Named: `__dq_wrap`, `__dq_grow`, `deque_new`, `deque_push_back`, `deque_push_fro
 
 Not named: `deque_len`, `deque_is_empty`, `DqRelease_drop`, `__dq_drop_elems`.
 
+## `stdlib/std/fiber_local.nu`
+
+Named: none.
+
+Not named: `fiber_local_new`, `fiber_local_at`, `FiberLocalLent_drop`, `fiber_local_get`, `fiber_local_set`, `FiberLocalHold_drop`, `fiber_local_enter`, `fiber_local_with`.
+
 ## `stdlib/std/float.nu`
 
 Named: `float_parse`.
@@ -185,12 +191,6 @@ Named: `__map_grow`, `map_set`, `map_remove`, `__map_release`, `MapRelease_drop`
 
 Not named: `hash_string`, `eq_string`, `hash_int`, `eq_int`, `__map_ctl_new`, `map_new`, `map_with_cap`, `map_len`, `map_cap`, `map_is_empty`, `map_get`, `map_get_with`, `map_contains`, `HashMap_trace`, `HashMap_sendck`, `HashMap_clone`, `map_free`, `map_each`, `map_fold`, `map_keys`, `map_iter`, `map_values`, `map_clone`.
 
-## `stdlib/std/local.nu`
-
-Named: none.
-
-Not named: `local_new`, `local_at`, `LocalLent_drop`, `local_get`, `local_set`, `LocalHold_drop`, `local_enter`, `local_with`.
-
 ## `stdlib/std/mlkem.nu`
 
 Named: `__mlkem_ztab`, `__rej_uniform`, `__cbd`, `__enc_poly`, `__dec_poly`, `__byte_encode`.
@@ -219,7 +219,7 @@ Not named: `PFile_share`, `PFile_drop`, `__pfile_fd`, `_pfile_fd`, `__pfile_err`
 
 Named: `rand_hex_str`.
 
-Not named: `__rand_hex_digit`, `rand_u64`, `rand_id`, `rand_bytes`, `rand_range`.
+Not named: `__rand_hex_digit`, `rand_u64`, `rand_id64`, `rand_bytes`, `rand_range`.
 
 ## `stdlib/std/rc.nu`
 

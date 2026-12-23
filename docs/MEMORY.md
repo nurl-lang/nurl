@@ -261,7 +261,7 @@ State that every thread shares and safe code reaches lives in a global
 **set at start** instead: `: ( Locked T ) g ( make )` calls `make`, a
 function of no arguments, once before `main`, and nothing writes `g`
 afterwards. Its type must synchronise itself — the standard library's
-`( Locked T )`, `( Arc T )`, `( Channel T )`, `( Local T )`, `Mutex`,
+`( Locked T )`, `( Arc T )`, `( Channel T )`, `( FiberLocal T )`, `Mutex`,
 `Cond` or `Semaphore`, not a type of the program's own that took one of those
 names — a `( Vec T )` pushed from two threads through it would race, so
 it is rejected. And every thread reads the one value, so it is

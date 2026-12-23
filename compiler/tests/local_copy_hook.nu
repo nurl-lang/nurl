@@ -1,19 +1,20 @@
-// local_copy_hook.nu — copying a Local's value (stdlib/std/local.nu) runs the
-// program's own copy hook, which may read and set any Local, start a fiber
-// or panic. The value is out of its Local meanwhile and back in it after,
-// unless the hook set another; a panic in a hook starts nothing and loses
-// nothing. Dropping one runs its destructor, which may do the same.
+// local_copy_hook.nu — copying a FiberLocal's value
+// (stdlib/std/fiber_local.nu) runs the program's own copy hook, which may
+// read and set any FiberLocal, start a fiber or panic. The value is out of
+// its FiberLocal meanwhile and back in it after, unless the hook set
+// another; a panic in a hook starts nothing and loses nothing. Dropping one
+// runs its destructor, which may do the same.
 //
 // requires: live
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/async.nu`
-$ `stdlib/std/local.nu`
+$ `stdlib/std/fiber_local.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/thread.nu`
 
 // What Tag_clone and Tag_drop do besides: 0 nothing, 1 the hook sets a
-// Local that had no value and one that has, 2 the hook reads and sets its
+// FiberLocal that had no value and one that has, 2 the hook reads and sets its
 // own, 3 the hook panics, 4 the destructor panics, 5 the hook starts a
 // fiber, 6 the copy's destructor panics.
 : Tag { String name i does }
@@ -23,38 +24,38 @@ $ `stdlib/std/thread.nu`
 
 : Big { String text i a i b i c i d i e i f i g }
 
-@ make_mark → ( Local Mark ) { ^ ( local_new [Mark] ) }
+@ make_mark → ( FiberLocal Mark ) { ^ ( fiber_local_new [Mark] ) }
 
-@ make_first → ( Local String ) { ^ ( local_new [String] ) }
+@ make_first → ( FiberLocal String ) { ^ ( fiber_local_new [String] ) }
 
-@ make_tag → ( Local Tag ) { ^ ( local_new [Tag] ) }
+@ make_tag → ( FiberLocal Tag ) { ^ ( fiber_local_new [Tag] ) }
 
-@ make_opt → ( Local ? String ) { ^ ( local_new [? String] ) }
+@ make_opt → ( FiberLocal ? String ) { ^ ( fiber_local_new [? String] ) }
 
-@ make_other → ( Local Tag ) { ^ ( local_new [Tag] ) }
+@ make_other → ( FiberLocal Tag ) { ^ ( fiber_local_new [Tag] ) }
 
-@ make_big → ( Local Big ) { ^ ( local_new [Big] ) }
+@ make_big → ( FiberLocal Big ) { ^ ( fiber_local_new [Big] ) }
 
-: ( Local Mark ) g_mark ( make_mark )
-: ( Local String ) g_first ( make_first )
-: ( Local Tag ) g_tag ( make_tag )
-: ( Local ? String ) g_opt ( make_opt )
-: ( Local Tag ) g_other ( make_other )
-: ( Local Big ) g_big ( make_big )
+: ( FiberLocal Mark ) g_mark ( make_mark )
+: ( FiberLocal String ) g_first ( make_first )
+: ( FiberLocal Tag ) g_tag ( make_tag )
+: ( FiberLocal ? String ) g_opt ( make_opt )
+: ( FiberLocal Tag ) g_other ( make_other )
+: ( FiberLocal Big ) g_big ( make_big )
 
 @ tag s name i does → Tag { ^ @ Tag { ( string_from name ) does } }
 
 @ big s text → Big { ^ @ Big { ( string_from text ) 1 2 3 4 5 6 7 } }
 
-@ set_first s x → v { : ?String _was ( local_set [String] g_first @ ?String { T ( string_from x ) } ) }
+@ set_first s x → v { : ?String _was ( fiber_local_set [String] g_first @ ?String { T ( string_from x ) } ) }
 
-@ set_big s x → v { : ?Big _was ( local_set [Big] g_big @ ?Big { T ( big x ) } ) }
+@ set_big s x → v { : ?Big _was ( fiber_local_set [Big] g_big @ ?Big { T ( big x ) } ) }
 
 @ set_opt s x → v {
-    : ?? String _was ( local_set [? String] g_opt @ ?? String { T @ ?String { T ( string_from x ) } } )
+    : ?? String _was ( fiber_local_set [? String] g_opt @ ?? String { T @ ?String { T ( string_from x ) } } )
 }
 
-@ set_tag s x i does → v { : ?Tag _was ( local_set [Tag] g_tag @ ?Tag { T ( tag x does ) } ) }
+@ set_tag s x i does → v { : ?Tag _was ( fiber_local_set [Tag] g_tag @ ?Tag { T ( tag x does ) } ) }
 
 @ Tag_clone Tag t → Tag {
     ? == . t does 1 {
@@ -64,7 +65,7 @@ $ `stdlib/std/thread.nu`
     } {}
     ? == . t does 2 {
         ( nurl_print `the hook finds ` )
-        ( nurl_println ?? ( local_get [Tag] g_tag ) { T _x → `a tag` F → `no tag` } )
+        ( nurl_println ?? ( fiber_local_get [Tag] g_tag ) { T _x → `a tag` F → `no tag` } )
         ( set_tag `set by its own hook, with a long name of its own` 0 )
     } {}
     ? == . t does 3 { ( panic `in a copy hook` ) } {}
@@ -82,24 +83,24 @@ $ `stdlib/std/thread.nu`
 
 @ show s what → v {
     ( nurl_print what ) ( nurl_print `: ` )
-    ?? ( local_get [String] g_first ) { T x → { ( nurl_print ( string_data x ) ) } F → { ( nurl_print `-` ) } }
+    ?? ( fiber_local_get [String] g_first ) { T x → { ( nurl_print ( string_data x ) ) } F → { ( nurl_print `-` ) } }
     ( nurl_print ` | ` )
-    ?? ( local_get [Tag] g_tag ) { T x → { ( nurl_print ( string_data . x name ) ) } F → { ( nurl_print `-` ) } }
+    ?? ( fiber_local_get [Tag] g_tag ) { T x → { ( nurl_print ( string_data . x name ) ) } F → { ( nurl_print `-` ) } }
     ( nurl_print ` | ` )
-    ?? ( local_get [? String] g_opt ) {
+    ?? ( fiber_local_get [? String] g_opt ) {
         T x → { ?? x { T y → { ( nurl_print ( string_data y ) ) } F → { ( nurl_print `none` ) } } }
         F → { ( nurl_print `-` ) }
     }
     ( nurl_print ` | ` )
-    ?? ( local_get [Big] g_big ) { T x → { ( nurl_print ( string_data . x text ) ) } F → { ( nurl_print `-` ) } }
+    ?? ( fiber_local_get [Big] g_big ) { T x → { ( nurl_print ( string_data . x text ) ) } F → { ( nurl_print `-` ) } }
     ( nurl_print `\n` )
 }
 
 @ clear → v {
-    : ?String _a ( local_set [String] g_first @ ?String { F } )
-    : ?Tag _b ( local_set [Tag] g_tag @ ?Tag { F } )
-    : ?? String _c ( local_set [? String] g_opt @ ?? String { F } )
-    : ?Big _d ( local_set [Big] g_big @ ?Big { F } )
+    : ?String _a ( fiber_local_set [String] g_first @ ?String { F } )
+    : ?Tag _b ( fiber_local_set [Tag] g_tag @ ?Tag { F } )
+    : ?? String _c ( fiber_local_set [? String] g_opt @ ?? String { F } )
+    : ?Big _d ( fiber_local_set [Big] g_big @ ?Big { F } )
 }
 
 @ caught s what ( @ v ) body → v {
@@ -139,7 +140,7 @@ $ `stdlib/std/thread.nu`
         ( caught `a thread` \ → v { ( in_a_thread \ → v { ( nurl_println ( string_data held ) ) } ) } )
         // (Still there: the hook runs, and panics, again.)
         ( caught `a read again` \ → v { ( show `reading` ) } )
-        : ?Tag was ( local_set [Tag] g_tag @ ?Tag { F } )
+        : ?Tag was ( fiber_local_set [Tag] g_tag @ ?Tag { F } )
         ( nurl_println ?? was { T t → ( string_data . t name ) F → `lost` } )
         ( show `without it` )
     } )
@@ -150,7 +151,7 @@ $ `stdlib/std/thread.nu`
     } )
     ( in_a_thread \ → v {
         ( caught `a hold that ends` \ → v {
-            : ( LocalHold Tag ) _h ( local_enter [Tag] g_tag ( tag `dropped at the end of its hold` 4 ) )
+            : ( FiberLocalHold Tag ) _h ( fiber_local_enter [Tag] g_tag ( tag `dropped at the end of its hold` 4 ) )
         } )
         ( show `after it` )
         ( clear )
@@ -159,14 +160,14 @@ $ `stdlib/std/thread.nu`
     ( in_a_thread \ → v {
         ( set_first `the starter's own` )
         ( set_tag `a copy that is dropped, and panics` 6 )
-        : ?Tag _was ( local_set [Tag] g_other @ ?Tag { T ( tag `the hook after it panics` 3 ) } )
+        : ?Tag _was ( fiber_local_set [Tag] g_other @ ?Tag { T ( tag `the hook after it panics` 3 ) } )
         ( caught `a fiber` \ → v { ( fiber_join ( spawn_joinable \ → v { ( nurl_println `never` ) } ) ) } )
-        ?? ( local_get [String] g_first ) { T x → { ( nurl_println ( string_data x ) ) } F → { ( nurl_println `lost` ) } }
+        ?? ( fiber_local_get [String] g_first ) { T x → { ( nurl_println ( string_data x ) ) } F → { ( nurl_println `lost` ) } }
     } )
     ( in_a_thread \ → v {
-        : ?Mark _was ( local_set [Mark] g_mark @ ?Mark { T @ Mark {} } )
+        : ?Mark _was ( fiber_local_set [Mark] g_mark @ ?Mark { T @ Mark {} } )
         ( set_first `beside it` )
-        ( nurl_println ?? ( local_get [Mark] g_mark ) { T _ → `the mark is there` F → `the mark is lost` } )
+        ( nurl_println ?? ( fiber_local_get [Mark] g_mark ) { T _ → `the mark is there` F → `the mark is lost` } )
     } )
     ( runtime_shutdown )
     ^ 0

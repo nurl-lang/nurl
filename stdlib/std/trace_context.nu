@@ -228,14 +228,14 @@ $ `stdlib/std/random.nu`
 
 @ span_context_root → SpanContext {
     ^ @ SpanContext {
-        # u64 ( rand_id ) # u64 ( rand_id ) # u64 ( rand_id )
+        # u64 ( rand_id64 ) # u64 ( rand_id64 ) # u64 ( rand_id64 )
         | TRACE_SAMPLED TRACE_RANDOM
         ( tracestate_none )
     }
 }
 
 @ span_context_child SpanContext c → SpanContext {
-    ^ @ SpanContext { . c hi . c lo # u64 ( rand_id ) & . c flags | TRACE_SAMPLED TRACE_RANDOM . c state }
+    ^ @ SpanContext { . c hi . c lo # u64 ( rand_id64 ) & . c flags | TRACE_SAMPLED TRACE_RANDOM . c state }
 }
 
 @ span_context_valid SpanContext c → b { ^ & | != # i . c hi 0 != # i . c lo 0 != # i . c span 0 }

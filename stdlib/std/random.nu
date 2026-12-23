@@ -9,7 +9,7 @@
 //   ( rand_u64 )                → i        full-range 64-bit signed
 //                                          (interpret as unsigned for
 //                                           round-trips through hex/string)
-//   ( rand_id )                 → i        a random 64-bit identifier, never 0:
+//   ( rand_id64 )                 → i        a random 64-bit identifier, never 0:
 //                                          as random as rand_u64, drawn from
 //                                          a pool of its thread (about 10 ns)
 //   ( rand_range from to )      → i        uniform integer in [from, to)
@@ -64,7 +64,7 @@ $ `stdlib/core/vec.nu`
 // An identifier for a trace, a request, a message: unguessable, and no
 // system call for each. (A key is drawn with rand_bytes, which leaves nothing
 // of it behind in a pool.)
-@ rand_id → i { ^ ( nurl_rand_id ) }
+@ rand_id64 → i { ^ ( nurl_rand_id ) }
 
 // n bytes straight from the OS CSPRNG.
 //

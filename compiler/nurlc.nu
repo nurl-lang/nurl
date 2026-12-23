@@ -119724,7 +119724,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
     ? != 0 ( nurl_str_starts lt `%Locked__` ) { ^ ( __ty_std_named lt `Locked` ) } {}
     ? != 0 ( nurl_str_starts lt `%Arc__` ) { ^ ( __ty_std_named lt `Arc` ) } {}
     ? != 0 ( nurl_str_starts lt `%Channel__` ) { ^ ( __ty_std_named lt `Channel` ) } {}
-    ? != 0 ( nurl_str_starts lt `%Local__` ) { ^ ( __ty_std_named lt `Local` ) } {}
+    ? != 0 ( nurl_str_starts lt `%FiberLocal__` ) { ^ ( __ty_std_named lt `FiberLocal` ) } {}
     ^ ( __ty_std_named lt ( nurl_str_slice lt 1 - ( nurl_str_len lt ) 1 ) )
 }
 
@@ -119756,7 +119756,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
         // and a Channel's value Send, an Arc's payload Sync. Asked here, at
         // the module's end, where every marker and every struct is known.
         ? ( __init_global_ty_std ll ) {} {
-            ( die_file_rec ( nurl_sym_get2 g_root_syms g `__initglobal_at` ) ( nurl_str_cat4 `the global '` g `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( Local T ), Mutex, Cond or Semaphore, the standard library's — and '` ( nurl_str_cat ( __zty_show ll ) `' is this program's own type of that name. Keep changing state in a Locked.` ) ) )
+            ( die_file_rec ( nurl_sym_get2 g_root_syms g `__initglobal_at` ) ( nurl_str_cat4 `the global '` g `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond or Semaphore, the standard library's — and '` ( nurl_str_cat ( __zty_show ll ) `' is this program's own type of that name. Keep changing state in a Locked.` ) ) )
         } {}
         : s nosync ( __thr_check g_root_syms ll 1 )
         ? != 0 ( nurl_str_len nosync ) {
@@ -119775,7 +119775,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
 // name is the library's, and what it holds, is asked at the module's end
 // (emit_global_inits).
 @ __init_global_ty_ok s lt → b {
-    ? | | | != 0 ( nurl_str_starts lt `%Locked__` ) != 0 ( nurl_str_starts lt `%Arc__` ) != 0 ( nurl_str_starts lt `%Channel__` ) != 0 ( nurl_str_starts lt `%Local__` ) { ^ T } {}
+    ? | | | != 0 ( nurl_str_starts lt `%Locked__` ) != 0 ( nurl_str_starts lt `%Arc__` ) != 0 ( nurl_str_starts lt `%Channel__` ) != 0 ( nurl_str_starts lt `%FiberLocal__` ) { ^ T } {}
     ^ ( str_contains_word `%Mutex %Cond %Semaphore` lt )
 }
 
@@ -120590,7 +120590,7 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
             : s __gi_call ? ( priv_is_private __gi_fn ) ( priv_mangle_for __gi_fn ( priv_file_id ) ) __gi_fn
             : s __gi_ll ( nurl_llty lt )
             ? ( __init_global_ty_ok __gi_ll ) {} {
-                ( die lex ( nurl_str_cat3 `the global '` cname ( nurl_str_cat3 `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( Local T ), Mutex, Cond or Semaphore — not '` ( __zty_show __gi_ll ) `'. Keep changing state in a Locked.` ) ) )
+                ( die lex ( nurl_str_cat3 `the global '` cname ( nurl_str_cat3 `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond or Semaphore — not '` ( __zty_show __gi_ll ) `'. Keep changing state in a Locked.` ) ) )
             }
             ( nurl_print `@` ) ( nurl_print cname ) ( nurl_print ` = global ` ) ( nurl_print __gi_ll ) ( nurl_print ` zeroinitializer\n\n` )
             ( nurl_sym_def syms cname lt )
@@ -143742,11 +143742,11 @@ unsafe @ __fold_byte i p → i {
     // what a fiber that never ran was to begin with, where a stop releases
     // it (unikernel/runtime_bare.c).
     ? | ( seq nm `nurl_runtime_run` ) ( seq nm `nurl_runtime_shutdown` ) { ^ T } {}
-    // The system's random source failed; one key of a Local too many
+    // The system's random source failed; one key of a FiberLocal too many
     // (stdlib/runtime_context.c).
     ? | ( seq nm `nurl_rand_id` ) ( seq nm `nurl_local_key` ) { ^ T } {}
     // A thread or a fiber starts with copies of what its closure and its
-    // starter's Locals hold, made on the starter by their copy hooks.
+    // starter's FiberLocals hold, made on the starter by their copy hooks.
     ? | ( seq nm `nurl_pthread_create_owned` ) != 0 ( nurl_str_starts nm `nurl_fiber_spawn` ) { ^ T } {}
     ^ | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` )
 }

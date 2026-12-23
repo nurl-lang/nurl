@@ -20,7 +20,7 @@
  *     and any freestanding target.
  *
  *   • stdlib/runtime_context.c — what a running context carries: the
- *     values of stdlib/std/local.nu, a pool of random identifiers.
+ *     values of stdlib/std/fiber_local.nu, a pool of random identifiers.
  *
  *   • stdlib/runtime_ffi.c — the stdlib FFI shims: HTTP, process,
  *     TCP/TLS + UDP sockets, DNS, thread trampolines, signals, and the

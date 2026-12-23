@@ -25,8 +25,8 @@ that every row names one.
 | `string_len` | `(.letv x (.expr (.len s)) rest)` | `B.string_len_refines` | `proved` | 19 | 6 |
 | `vec_at__*` | `(.letv x (.at v i) rest)` | `B.vec_at_refines` | `proved` | 6 | 17 |
 | `string_push_char` | `(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)` | `B.string_push_char_refines` | `proved` | 5 | 16 |
+| `nurl_println` | `(.letv x (.expr i) rest)` | `B.nurl_println_refines` | `proved` | 15 | 4 |
 | `nurl_println_int` | `(.letv x (.expr i) rest)` | `B.nurl_println_int_refines` | `proved` | 7 | 12 |
-| `nurl_println` | `(.letv x (.expr i) rest)` | `B.nurl_println_refines` | `proved` | 15 | 3 |
 | `nurl_str_to_int` | `(.letv x (.expr .any) rest)` | `B.nurl_str_to_int_refines` | `proved` | 1 | 17 |
 | `vec_get__*` | `(.letv k (.expr i) (.letv c (.expr (.lit 0)) (.letv x (.inl c .int) (seqS (.ite (.lt (.var k) (.len v)) (.letv e (.at v (.var k)) (.assign x (.inr .int e))) .skip) rest))))` | `B.vec_get_refines` | `proved` | 0 | 18 |
 | `vec_put__*` | `(seqS (.ite .any (.letv b (.borrow v) (.edit thru b (.set i e))) .panic) rest)` | `B.vec_put_refines` | `proved` | 2 | 15 |

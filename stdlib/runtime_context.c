@@ -39,7 +39,7 @@ void  nurl_journal_forget_slot(void *slot);
 /* ── Random identifiers ─────────────────────────────────────────────────
  * A 64-bit identifier out of the operating system's random source, never 0.
  * Each thread draws 1 KB at a time, so an identifier costs a copy and not a
- * system call; a byte is handed out once. (std/random.nu: rand_id) */
+ * system call; a byte is handed out once. (std/random.nu: rand_id64) */
 long long nurl_rand_fill(unsigned char *buf, long long n);
 NURL_TLS_FN long long nurl_rand_id(void) {
     static NURL_CTX_TLS struct { long long left; unsigned char b[1024]; } pool;
@@ -56,7 +56,7 @@ NURL_TLS_FN long long nurl_rand_id(void) {
     return id;
 }
 
-/* ── Values a context carries (stdlib/std/local.nu) ─────────────────────
+/* ── Values a context carries (stdlib/std/fiber_local.nu) ─────────────────────
  * A context — a thread outside fibers, a fiber inside one — may carry a
  * value for each key a program made (nurl_local_key). They live in one
  * block the context owns, allocated by the first value put in it: a
@@ -70,9 +70,9 @@ NURL_TLS_FN long long nurl_rand_id(void) {
  * that ends drops what it holds (nurl_locals_end, on the context itself).
  *
  * Copying a value and dropping one may run code of the program's, which
- * may read and set any Local, and panic. So no pointer into a block is
+ * may read and set any FiberLocal, and panic. So no pointer into a block is
  * held across either: a value is out of its place while it is copied
- * (std/local.nu), a block that is released is no context's, and what a
+ * (std/fiber_local.nu), a block that is released is no context's, and what a
  * panic would leave behind is in its journal. */
 #define NURL_LOCAL_KEYS 64
 typedef struct {
@@ -107,7 +107,7 @@ long long nurl_local_key(long long size, void *copy, void *drop) {
     }
     __atomic_store_n(&nurl__local_making, 0, __ATOMIC_RELEASE);
     if (k >= NURL_LOCAL_KEYS)
-        nurl_panic("local_new: a program can make 64 kinds of Local; make them once, at start");
+        nurl_panic("fiber_local_new: a program can make 64 kinds of FiberLocal; make them once, at start");
     return k;
 }
 
