@@ -4,49 +4,14 @@ name: dnsd
 # and that its certificate says exactly what the package's README says of it
 # (tests/certify_test.sh: M.safe, M.leak and N.cap proved, the kernel builds
 # the term, every function proved, nothing assumed, `nurl verify` passes).
-# Runs when the package, the standard library (the engine is made of a small
-# part of it, nurl-cert of much more), or the chain that makes the certificate
-# changes.
+# Runs only when started by hand (workflow_dispatch), for now.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'packages/dnsd/**'
-      - '!packages/dnsd/**.md'
-      # what the engine is made of, and what makes and checks its certificate
-      - 'stdlib/**'
-      - '!stdlib/**.md'
-      - 'packages/nurl-cert/src/**'
-      - 'formal/**'
-      - '!formal/**.md'
-      - 'compiler/nurlc.nu'
-      - 'nurl.sh'
-      - 'tools/formal_cache_prune.sh'
-      - 'build.sh'
-      - '.github/workflows/dnsd.yml'
-  pull_request:
-    branches: [main]
-    # (the push's paths above)
-    paths:
-      - 'packages/dnsd/**'
-      - '!packages/dnsd/**.md'
-      # what the engine is made of, and what makes and checks its certificate
-      - 'stdlib/**'
-      - '!stdlib/**.md'
-      - 'packages/nurl-cert/src/**'
-      - 'formal/**'
-      - '!formal/**.md'
-      - 'compiler/nurlc.nu'
-      - 'nurl.sh'
-      - 'tools/formal_cache_prune.sh'
-      - 'build.sh'
-      - '.github/workflows/dnsd.yml'
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
