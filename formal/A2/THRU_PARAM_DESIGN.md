@@ -495,9 +495,6 @@ Steps:
      `A2/ThruPartWitness.lean`: `call_direct`, `post_direct`, and an owner
      handed over unlent, refused (`owner_refused`).
 
-   `ws_deflate_echo` asks something else: a closure's code hands on a
-   parameter its interface takes `.inp`.
-
 ## Open questions for review
 
 - A bound per parameter (`.realloc`, `.dropIn`) instead of `.drop` for all:
