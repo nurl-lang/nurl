@@ -78,11 +78,21 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packages/psql
+
+      # A run by hand may be of another branch: the package is that branch's,
+      # the compiler main's.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: nurl-main-source
 
       - name: The package on its own
         run: cp -r packages/psql "$RUNNER_TEMP/psql"
 
       - name: NURL from main, and PostgreSQL 19
+        working-directory: nurl-main-source
         run: |
           sudo install -d /etc/postgresql-common/createcluster.d
           echo 'create_main_cluster = false' | sudo tee /etc/postgresql-common/createcluster.d/no-main.conf

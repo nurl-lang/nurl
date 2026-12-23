@@ -117,17 +117,25 @@ start_cluster() {
     )
 }
 
-# The live checks against the server PSQL_TEST_* names.
+# TEXT with every byte percent-encoded, for a part of a URI.
+url_part() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n' | sed 's/../%&/g'; }
+
+# The live checks against the server PSQL_TEST_* names. Each program's exit
+# status is tested by hand: errexit is off in a function an `if` calls.
 live_checks() {
-    "$WORK/live"
-    local out
+    "$WORK/live" || { echo "FAIL live_test exited with $?"; return 1; }
+    local out url
     out="$(PGPASSWORD="${PSQL_TEST_PASSWORD:-}" "$WORK/psql" -h "${PSQL_TEST_HOST:-127.0.0.1}" -p "$PSQL_TEST_PORT" \
-        -U "${PSQL_TEST_USER:-postgres}" -d "${PSQL_TEST_DB:-postgres}" --sslmode require -c "select 41 + 1 as answer")"
+        -U "${PSQL_TEST_USER:-postgres}" -d "${PSQL_TEST_DB:-postgres}" --sslmode require -c "select 41 + 1 as answer")" ||
+        { printf 'FAIL the command exited with an error\n%s\n' "$out"; return 1; }
     case "$out" in
         *answer*42*"(1 row)"*) echo "ok   the command: -c over TLS" ;;
         *) printf 'FAIL the command: -c over TLS\n%s\n' "$out"; return 1 ;;
     esac
-    out="$(DATABASE_URL="postgres://${PSQL_TEST_USER:-postgres}:${PSQL_TEST_PASSWORD:-}@${PSQL_TEST_HOST:-127.0.0.1}:$PSQL_TEST_PORT/${PSQL_TEST_DB:-postgres}?sslmode=require" "$WORK/quickstart")"
+    url="postgres://$(url_part "${PSQL_TEST_USER:-postgres}"):$(url_part "${PSQL_TEST_PASSWORD:-}")"
+    url="$url@${PSQL_TEST_HOST:-127.0.0.1}:$PSQL_TEST_PORT/$(url_part "${PSQL_TEST_DB:-postgres}")?sslmode=require"
+    out="$(DATABASE_URL="$url" "$WORK/quickstart")" ||
+        { printf "FAIL the README's quick start exited with an error\n%s\n" "$out"; return 1; }
     if [ "$out" = "$(printf "1 O'Brien\n2 O'Brien\n3 O'Brien")" ]; then
         echo "ok   the README's quick start runs as written"
     else
