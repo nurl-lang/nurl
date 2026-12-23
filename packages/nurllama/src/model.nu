@@ -572,7 +572,7 @@ $ `stdlib/core/slice.nu`
     GkBuf g8d
     GkBuf g8s
     GkBuf g8p  // the int8 GEMM's split tail tiles' parts (nsm tiles)
-    GkBuf dnsc  // the DeltaNet's per-position scalars (lk_deltanet_prep)
+    GkBuf dnsc  // the DeltaNet's per-position scalars (lk_deltanet_prep, lk_gdp's `ws`)
     GkBuf embq  // a chunk's raw token-table rows, for lk_embd_dequant
     i embq_gt  // their GGUF type (-1: dequantised on the host)
     i embq_rb  // bytes a raw row
@@ -4645,7 +4645,7 @@ $ `stdlib/core/slice.nu`
         = . m qgd ( __lm_scratch m * * LM_CHUNK 2 . m q_dim )
         = . m gated ( __lm_scratch m * LM_CHUNK . m q_dim )
         = . m ssm_pos 0
-        = . m dnsc ( __lm_scratch m * * LM_CHUNK . m ssm_nv 4 )
+        = . m dnsc ( __lm_scratch m * * LM_CHUNK . m ssm_nv ? . . m nc on ( lk_gdp_ws . . m nc r ) 4 )
     } {}
     // Activation scratch is sized for a whole prefill chunk; decode uses
     // the first row of each.
@@ -8601,7 +8601,7 @@ $ `stdlib/core/slice.nu`
     = ok & ok ( lk_ssm_conv kit . m qkvd ( vec_at [GkBuf] . m ssm_conv L ) ( vec_at [GkBuf] . m conv_state L ) . m convd cdim . m ssm_kconv count ( vec_at [GkBuf] . m conv_slots L ) kp . m spec_sin p )
     ? sinp { ( vec_push [i] . m pl_sin ( vec_len [GkLaunch] p ) ) } {}
     = ok & ok ( lk_gdp kit . m convd . m betad . m alphad ( vec_at [GkBuf] . m ssm_dt L ) ( vec_at [GkBuf] . m ssm_a L ) . . m nc dmin
-    ( vec_at [GkBuf] . m rec_state L ) . m dnd nh dk dv r count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin p )
+    ( vec_at [GkBuf] . m rec_state L ) . m dnd . m dnsc nh dk dv r count ( vec_at [GkBuf] . m rec_slots L ) kp . m spec_sin p )
     = ok & ok ( lk_gdp_norm kit . m dnd . m zd ( vec_at [GkBuf] . m ssm_norm L ) . m dnn dv nh . m eps * count nh p )
     ^ & ok ( __lm_mv m ( vec_at [LmW] . m ssm_out L ) 0 . m dnn 0 . m tmpd ne vd_ count p )
 }
