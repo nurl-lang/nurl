@@ -621,9 +621,9 @@ $ `stdlib/std/source.nu`
 : i ST_DEAD 1  // the loans that ended (a set)
 : i ST_GONE 2  // the places a part was taken out of (a set)
 : i ST_DEFERS 3  // the `;` blocks armed, oldest first (a sequence of statement offsets)
-: i ST_PBD 4  // the parameters written back into their slots on this path (a set of indices; agora #870)
+: i ST_DID 4  // what every path here did (a set): the parameters it wrote back into their slots, by index (agora #870), and the parts it gave a second name of a struct through itself, by place
 : ~ i g_f_np 0  // 1: this function has a TG_NP loan
-: ~ i g_f_pbd 0  // 1: a path of this function recorded a write-back (ST_PBD): the joins meet the sets
+: ~ i g_f_did 0  // 1: a path of this function recorded something in ST_DID: the joins meet the sets
 : i ST_COP 5  // the parts a `: ~` struct cursor was given through itself, owned by its copy (a set of places; check.py's cop)
 : i ST_ROOT 6  // the tree of the variables' values (a node's number + 1; 0: every variable holds none) - see st_av
 : i ST_DEPTH 7  // how many levels that tree has: variables 0 .. STN_W^depth - 1 are in its reach
@@ -15741,7 +15741,7 @@ unsafe @ eng_keep_fn → v {
     = g_f_links ( im_new )
     // (made on their first entry: most functions have none)
     ? >= g_f_held_at 0 { ( wv_drop g_f_held_at ) = g_f_held_at -1 } {}
-    = g_f_pbd 0
+    = g_f_did 0
     = g_f_np 0
     ? >= g_f_gone_at 0 { ( wv_drop g_f_gone_at ) = g_f_gone_at -1 } {}
     ? >= g_f_took 0 { ( wv_drop g_f_took ) = g_f_took -1 } {}
@@ -16403,7 +16403,7 @@ unsafe @ eng_keep_fn → v {
 
 @ st_gone i st → i { ^ ( wv_at st ST_GONE ) }
 
-@ st_pbd i st → i { ^ ( wv_at st ST_PBD ) }
+@ st_did i st → i { ^ ( wv_at st ST_DID ) }
 
 // The elements of set `a` that are in `b` too.
 @ sq_isect i a i b → i {
@@ -16421,7 +16421,8 @@ unsafe @ eng_keep_fn → v {
 // the owner too, until that name is given a new one - `: W q ( id m )  ( eat .
 // m a )  ( show q )`, and `: ~ W c m  ( eat . c a )  = . c a ( mk )`. (Not a
 // part of an element, for which one a name reads is not known; nor by a name
-// of the part itself, whose handle ends with the take.)
+// of the part itself, whose handle ends with the take; nor by one that was
+// given a part of its own there on every path, `= . c a ( mk )` before.)
 @ __st_gone_names i st i pl → v {
     : i gv ( pl_var pl )
     : i gp ( pl_path pl )
@@ -16434,12 +16435,38 @@ unsafe @ eng_keep_fn → v {
             : i a ( sq_at al k )
             : i ap ( pl_path a )
             ? && && == ( pl_var a ) gv != ap gp ( ep_prefix ap gp ) {
-                ( wv_put st ST_GONE ( sq_add ( st_gone st ) ( pl_make r ( ep_drop gp ( ep_len ap ) ) ) ) )
+                : i rp ( ep_drop gp ( ep_len ap ) )
+                ? ( __st_own_part st r rp ) {} { ( wv_put st ST_GONE ( sq_add ( st_gone st ) ( pl_make r rp ) ) ) }
             } {}
             = k + k 1
         }
         = r ( st_next st + r 1 )
     }
+}
+
+// Was the part of `vid` at `path`, or one it is in, given through `vid` a
+// value of its own on every path here (ST_DID)?
+@ __st_own_part i st i vid i path → b {
+    : i did ( st_did st )
+    : ~ i a 0
+    ~ < a ( sq_len did ) {
+        : i d ( sq_at did a )
+        ? && && >= d 4294967296 == ( pl_var d ) vid ( ep_prefix ( pl_path d ) path ) { ^ T } {}
+        = a + a 1
+    }
+    ^ F
+}
+
+// `vid` is given a whole new value: what was done to its parts is past.
+@ st_did_anew i st i vid → v {
+    : ~ i did ( st_did st )
+    ? == did 0 { ^ } {}
+    : ~ i a 0
+    ~ < a ( sq_len did ) {
+        : i d ( sq_at did a )
+        ? && >= d 4294967296 == ( pl_var d ) vid { = did ( sq_del did d ) } { = a + a 1 }
+    }
+    ( wv_put st ST_DID did )
 }
 
 // The part of `vid` at `path` is given a new value: it is not gone, nor is
@@ -16900,12 +16927,12 @@ inline @ st_nextv i st i v → i {
     : i ca ( wv_at a ST_COP )
     : i cb ( wv_at b ST_COP )
     ? != ca cb { ( wv_put a ST_COP ( sq_union ca cb ) ) } {}
-    // (a write-back is one where every path made it)
-    // (most functions write nothing back: no set to meet)
-    ? != 0 g_f_pbd {
-        : i pba ( wv_at a ST_PBD )
-        : i pbb ( wv_at b ST_PBD )
-        ? != pba pbb { ( wv_put a ST_PBD ( sq_isect pba pbb ) ) } {}
+    // (done is what every path did; most functions record nothing: no set
+    // to meet)
+    ? != 0 g_f_did {
+        : i pba ( wv_at a ST_DID )
+        : i pbb ( wv_at b ST_DID )
+        ? != pba pbb { ( wv_put a ST_DID ( sq_isect pba pbb ) ) } {}
     } {}
     // a block armed on one path may run: it is checked as if it does
     : i da ( st_defers a )
@@ -26119,8 +26146,8 @@ unsafe @ eng_byte s w i k → i {
             // makes it - not inside a `;` block, which may run on some
             // paths only; check.py's pbd, agora #870)
             ? & & == ( pl_path ( wv_at ops pk ) ) 0 >= ( fv_pidx wv ) 0 == g_chain_on 0 {
-                ( wv_put st ST_PBD ( sq_add ( st_pbd st ) ( fv_pidx wv ) ) )
-                = g_f_pbd 1
+                ( wv_put st ST_DID ( sq_add ( st_did st ) ( fv_pidx wv ) ) )
+                = g_f_did 1
             } {}
         } {}
         = e + e 1
@@ -30059,6 +30086,7 @@ unsafe @ eng_byte s w i k → i {
         ( note_fresh vid rv new )
         : i src ( rv_use_var rv )
         ? >= src 0 { ( closure_moved_into st src vid ) } {}
+        ( st_did_anew st vid )
         : i gone ( st_gone st )
         ? != gone 0 {
             : ~ i left 0
@@ -30159,7 +30187,13 @@ unsafe @ eng_byte s w i k → i {
         ( eng_cursor_handover st vid path cur )
         ? & & & == ( av_own new ) OW_O != fty ET_NONE ( et_owning fty ) ! ( et_is_view fty ) {
             // (the value stored is the copy's own: released with it)
-            ( wv_put st ST_COP ( sq_add ( wv_at st ST_COP ) ( pl_make vid ( ep_take path PATH_MAX ) ) ) )
+            : i cpl ( pl_make vid ( ep_take path PATH_MAX ) )
+            ( wv_put st ST_COP ( sq_add ( wv_at st ST_COP ) cpl ) )
+            // (…on every path, unless a `;` block does it, which may not run)
+            ? && != ( av_alias cur ) 0 == g_chain_on 0 {
+                ( wv_put st ST_DID ( sq_add ( st_did st ) cpl ) )
+                = g_f_did 1
+            } {}
         } {}
         ( st_put st vid ( av_make OW_L ( av_loans cur ) ( av_alias cur ) ( sq_union ( av_held cur ) ( held_root add path ) ) F ) )
         ? rehome { ( rehome_views st src ( pl_make vid ( ep_take path PATH_MAX ) ) ) } {}
@@ -32787,16 +32821,19 @@ unsafe @ eng_byte s w i k → i {
     = r 0
     ~ < r nr {
         : i xs ( wv_at g_fc_rets + * r 2 1 )
-        = pbd ? < pbd 0 ( st_pbd xs ) ( sq_isect pbd ( st_pbd xs ) )
+        = pbd ? < pbd 0 ( st_did xs ) ( sq_isect pbd ( st_did xs ) )
         = r + r 1
     }
     = r 0
     ~ < r ne {
         : i xs ( wv_at g_fc_exits r )
-        = pbd ? < pbd 0 ( st_pbd xs ) ( sq_isect pbd ( st_pbd xs ) )
+        = pbd ? < pbd 0 ( st_did xs ) ( sq_isect pbd ( st_did xs ) )
         = r + r 1
     }
     ? < pbd 0 { = pbd 0 } {}
+    // (its indices: the parts by place are of this function's own names)
+    = r 0
+    ~ < r ( sq_len pbd ) { ? >= ( sq_at pbd r ) 4294967296 { = pbd ( sq_del pbd ( sq_at pbd r ) ) } { = r + r 1 } }
     // the states kept for this are done with
     = r 0
     ~ < r nr { ( st_free ( wv_at g_fc_rets + * r 2 1 ) ) = r + r 1 }
@@ -48280,6 +48317,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 = callee_escapes ( nurl_sym_get g_fn_escapes __impl_cn )
                 = callee_ret_param ( nurl_sym_get g_fn_ret_param __impl_cn )
                 = callee_ret_alias ( nurl_sym_get g_fn_ret_alias __impl_cn )
+                // (…and whether it is taken: who answers for it is settled for
+                // the callee that is called.)
+                ? && != 0 g_jpb_any ! __callee_shadowed { ( __jpb_settle_arg syms cg bck_arg_tt bck_arg_val call_name fname 0 ( str_has_index callee_sink 0 ) ) } {}
             } {}
         } {}
         ? != 0 __sx_me {
@@ -104903,7 +104943,14 @@ unsafe @ __bck_made_from s name → s {
     : ~ s fvs ( __byref_flag_vars captured_vars syms )
     ~ != 0 ( nurl_str_len fvs ) {
         : s fv ( str_first_word fvs ) = fvs ( str_skip_word fvs )
-        : s fl ( nurl_sym_get2 syms ( nurl_sym_get2 syms fv `__ptr` ) `__live` )
+        : s fvp ( nurl_sym_get2 syms fv `__ptr` )
+        // (A join's binding whose flag the body reads answers for its value
+        // whenever the closure runs: __jpb_settle_owners.)
+        ? && != 0 g_jpb_any != 0 ( nurl_sym_len2 syms fvp `__jpb` ) {
+            ( __jpb_settle syms cg fvp )
+            ( nurl_sym_set_deep syms ( nurl_str_cat fvp `__jpbenv` ) `1` )
+        } {}
+        : s fl ( nurl_sym_get2 syms fvp `__live` )
         : s fp ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fp ) ( nurl_print ` = getelementptr ` ) ( nurl_print struct_name )
         ( nurl_print `, ` ) ( nurl_print struct_name ) ( nurl_print `* ` ) ( nurl_print typed_ptr )
@@ -131274,15 +131321,26 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // address: each that a join's binding took over (`__jpb_owners__`, with the
 // closure depth it is at) answers for its value by then. (Not a second name,
 // `: ~ N m n`, of a value with no copy: what reads that value reads on when a
-// closure gives `m` another.)
+// closure gives `m` another. Nor one whose join's binding the closure gives
+// away: that binding answers.)
 @ __jpb_settle_owners i syms i cg → v {
     : s at ( nurl_str_int g_bck_closure_depth )
     : ~ s rest ( nurl_sym_get syms `__jpb_owners__` )
     ~ != 0 ( nurl_str_len rest ) {
         : s src ( str_first_word rest ) = rest ( str_skip_word rest )
         : s d ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? && && ( seq d at ) != 0 ( nurl_sym_len2 syms src `__jpbby` ) == 0 ( nurl_sym_len2 syms src `__ncname` ) { ( __jpb_settle1 syms cg src `` ) } {}
+        ? && && ( seq d at ) == 0 ( nurl_sym_len2 syms src `__ncname` ) ! ( __jpb_env_reads syms src ) { ( __jpb_settle1 syms cg src `` ) } {}
     }
+}
+
+// Did a closure get the drop flag of a binding that took from `src`?
+@ __jpb_env_reads i syms s src → b {
+    : ~ s rest ( nurl_sym_get2 syms src `__jpbby` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s by ( str_first_word rest ) = rest ( str_skip_words rest 2 )
+        ? != 0 ( nurl_sym_len2 syms by `__jpbenv` ) { ^ T } {}
+    }
+    ^ F
 }
 
 @ __jpb_back_held i syms i cg s ptr s src s held → v {
