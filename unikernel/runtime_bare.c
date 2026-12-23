@@ -1328,8 +1328,11 @@ void nurl_runtime_shutdown(void) {
     nb_rq_head = nb_rq_tail = 0;
     while (c) {
         NbCoro *n = c->next;
-        if (nb_over(c)) { c->next = over; over = c; }
-        else            nb_rq_push(c);
+        c->next = 0;
+        if (!nb_over(c))       nb_rq_push(c);
+        else if (!c->joinable) { c->next = over; over = c; }
+        /* (One with a handle goes with the handle, nb_detach or nb_join -
+         * which a closure dropped below may own.) */
         c = n;
     }
     for (NbCoro **pp = &nb_timers; *pp; ) {
@@ -1345,12 +1348,12 @@ void nurl_runtime_shutdown(void) {
         c = n;
     }
     /* Last, for the closures they go with may run a destructor of the
-     * program's own. (One that has a handle goes with the handle.) */
+     * program's own. */
     while (over) {
         c = over;
         over = c->next;
         c->next = 0;
-        if (!c->joinable) nb_abandoned_free(c);
+        nb_abandoned_free(c);
     }
 }
 

@@ -8369,9 +8369,12 @@ void nurl_fiber_join(long long fiber) {
     NurlWorker *w = nurl__tls_worker;
     NurlFiber *me = w ? w->current : NULL;
     if (me) {
-        if (nurl__fiber_over(f)) return;
+        /* (Over, and not released before the stop: it never will be. This
+         * fiber's own run does not end while it runs.) */
+        int over = nurl__fiber_over(f);
         pthread_mutex_lock(&f->join_m);
         while (!f->released) {
+            if (over) { pthread_mutex_unlock(&f->join_m); return; }
             f->joiner = me;
             nurl_fiber_park_with_mutex((long long)(uintptr_t)&f->join_m);
             pthread_mutex_lock(&f->join_m);
