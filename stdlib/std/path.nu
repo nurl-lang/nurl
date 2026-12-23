@@ -322,7 +322,10 @@ $ `stdlib/core/vec.nu`
         = k + k 1
     }
     ? == pn rn { ^ T } {}
-    ^ ( __is_sep ( nurl_str_at pcs pn rn ) )
+    // Where realpath's answers begin with `/`, only `/` separates names: the
+    // file `www\x` lies beside `www`, not in it.
+    : i next ( nurl_str_at pcs pn rn )
+    ^ ? == ( nurl_str_at rcs rn 0 ) 47 == next 47 ( __is_sep next )
 }
 
 @ __collect_segments s p i pos → ( Vec String ) {

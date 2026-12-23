@@ -416,6 +416,7 @@ nurl_tcp_conn_shutdown	net.io	reads, writes, configures or closes a connection t
 nurl_tcp_connect	net.connect+panic	opens a network connection, or sends to an address; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_tcp_connect_ms	net.connect+panic	opens a network connection, or sends to an address; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_tcp_err_kind	net.io	reads, writes, configures or closes a connection the program already holds
+nurl_tcp_finish	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_tcp_get_fd	net.io	reads, writes, configures or closes a connection the program already holds
 nurl_tcp_listen	net.listen	accepts connections or binds a port
 nurl_tcp_listen_opts	net.listen	accepts connections or binds a port

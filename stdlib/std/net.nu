@@ -1706,6 +1706,8 @@ unsafe & `c` @ nurl_tcp_set_send_buffer i handle i bytes → i
 
 unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 
+unsafe & `c` @ nurl_tcp_finish i handle → i
+
 // Shut the connection down — from any thread — without closing it: its
 // read side (a read blocked on it, on a thread or a fiber, returns EOF;
 // writes still go out), or with `both` its write side too (a blocked
@@ -1717,6 +1719,16 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
     ? ( __tc_is_nt c ) { ( nt_shutdown ( __tc_nt c ) both ) ^ v } {}
     ? ( __tc_tls_tt c ) { ( tls_transport_shutdown # TlsConn ( __conn_tlsptr c ) both ) ^ v } {}
     ( nurl_tcp_conn_shutdown ( __conn_fd c ) ? both 1 0 )
+}
+
+// Say that no more bytes follow — the peer reads the end of the stream —
+// and go on reading what it still has to say: a proxy passes on the end of
+// one direction this way. F when this connection cannot say it and nothing
+// has changed: under TLS, over another transport, once it is closed, or
+// where the system has no such call (WebAssembly).
+@ tcp_finish TcpConn c → b {
+    ? | ( __tc_is_nt c ) != ( __conn_tlsptr c ) 0 { ^ F } {}
+    ^ != ( nurl_tcp_finish ( __conn_fd c ) ) 0
 }
 
 // Absolute monotonic nanoseconds; zero clears the write bound. Unlike

@@ -7,6 +7,7 @@ OUTPUT
   ok   GET /leak.txt (link ../) = 404
   ok   GET /abs.txt (absolute link) = 404
   ok   GET /out/also-secret.txt (dir link) = 404
+  ok   GET /side.txt (link to a longer name) = 404
   ok   GET /nope.txt = 404
   ok   GET /ok.txt via linked root = 200
   ok   GET /leak.txt via linked root = 404

@@ -117,6 +117,7 @@ $ `stdlib/core/box.nu`
     b used
     b passive  // arrived through a listener
     i listener  // index of the listener that spawned it, or -1
+    b finished  // its owner has ended its own direction and still reads
 }
 
 : TListener {
@@ -207,11 +208,12 @@ $ `stdlib/core/box.nu`
             = . c tcb ( tcb_new )
             = . c listener -1
             = . c passive F
+            = . c finished F
             ^ k
         } {}
         = k + k 1
     }
-    : ( Box TConn ) cb ( box_new [TConn] @ TConn { ( tcb_new ) 0 0 0 0 1 T F -1 } )
+    : ( Box TConn ) cb ( box_new [TConn] @ TConn { ( tcb_new ) 0 0 0 0 1 T F -1 F } )
     ( vec_push [( Box TConn )] . ts conns cb )
     ^ n
 }
@@ -223,6 +225,21 @@ $ `stdlib/core/box.nu`
     // The slot gives its Tcb up (dropped here) and keeps a null one.
     = . c tcb @ Tcb { ( shared_null [TcbImpl] ) }
     = . c used F
+}
+
+// A connection has come to its end, and its slot is free again. Not so
+// where both directions were ended one by one: the owner has not closed yet,
+// and what the peer sent before its end is still there to be read.
+@ __conn_over * TcpStackImpl ts i idx → v {
+    : *TConn c ( __tconn_ptr ts idx )
+    ? && . c finished ( tcb_fin_rcvd . c tcb ) { ^ } {}
+    ( __conn_release ts idx )
+}
+
+// Is there a connection in this slot that still sends or listens?
+@ __conn_open * TConn c → b {
+    ? || == # i c 0 ! . c used { ^ F } {}
+    ^ != ( tcb_state . c tcb ) ( tcp_closed )
 }
 
 // Generation-checked accessor: the socket layer holds (index, gen)
@@ -369,7 +386,7 @@ $ `stdlib/core/box.nu`
     : ~ i k 0
     ~ < k n {
         : *TConn c ( __tconn_ptr ts k )
-        ? && . c used && == . c local_port local_port && == . c remote_port remote_port && == . c remote_ip remote_ip || == . c local_ip local_ip == . c local_ip 0 {
+        ? && ( __conn_open c ) && == . c local_port local_port && == . c remote_port remote_port && == . c remote_ip remote_ip || == . c local_ip local_ip == . c local_ip 0 {
             ^ k
         } {}
         = k + k 1
@@ -482,7 +499,7 @@ $ `stdlib/core/box.nu`
             ^ ( __trx ( trx_reset ) 0 idx emitted )
         } {}
         ? == st ( tcp_closed ) {
-            ( __conn_release ts idx )
+            ( __conn_over ts idx )
             ^ ( __trx ( trx_closed ) 0 idx emitted )
         } {}
         ? > ( tcb_recv_queue_len . c tcb ) before {
@@ -585,6 +602,21 @@ $ `stdlib/core/box.nu`
     ( __conn_release ts idx )
 }
 
+// Say that no more bytes follow, and go on reading (tcb_finish). F where
+// there is no connection that could say it.
+@ tstack_finish TcpStack ts__h i idx i now PktBuf out → b {
+    : *TcpStackImpl ts ( __TcpStack_ptr ts__h )
+    : *TConn c ( __tconn_ptr ts idx )
+    ? ! ( __conn_open c ) { ^ F } {}
+    : i state ( tcb_state . c tcb )
+    ? || == state ( tcp_syn_sent ) == state ( tcp_syn_rcvd ) { ^ F } {}
+    = . c finished T
+    : PktBuf o ( pktbuf_new )
+    ( tcb_finish . c tcb now o )
+    ( __flush ts idx o now out )
+    ^ T
+}
+
 // ── timers ───────────────────────────────────────────────────────
 //
 // Every connection's retransmit, persist and TIME_WAIT timer, plus the
@@ -599,11 +631,11 @@ $ `stdlib/core/box.nu`
     : ~ i k 0
     ~ < k n {
         : *TConn c ( __tconn_ptr ts k )
-        ? && != # i c 0 . c used {
+        ? ( __conn_open c ) {
             : PktBuf o ( pktbuf_new )
             : i fired ( tcb_tick . c tcb now o )
             = emitted + emitted ( __flush ts k o now out )
-            ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_release ts k ) } {}
+            ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_over ts k ) } {}
         } {}
         = k + k 1
     }
@@ -621,7 +653,7 @@ $ `stdlib/core/box.nu`
     : ~ i k 0
     ~ < k n {
         : *TConn c ( __tconn_ptr ts k )
-        ? && != # i c 0 . c used {
+        ? ( __conn_open c ) {
             : i d ( tcb_next_timeout . c tcb now )
             ? >= d 0 { ? || < best 0 < d best { = best d } {} } {}
         } {}
