@@ -19,6 +19,9 @@
  *     the instruction set, so it works where ucontext does not: musl,
  *     and any freestanding target.
  *
+ *   • stdlib/runtime_context.c — what a running context carries: the
+ *     values of stdlib/std/local.nu, a pool of random identifiers.
+ *
  *   • stdlib/runtime_ffi.c — the stdlib FFI shims: HTTP, process,
  *     TCP/TLS + UDP sockets, DNS, thread trampolines, signals, and the
  *     async fiber runtime + I/O reactor.
@@ -43,6 +46,7 @@
 
 #include "runtime_core.c"
 #include "runtime_ctx.c"
+#include "runtime_context.c"
 #include "runtime_ffi.c"
 
 /* A Locked's lock (stdlib/std/thread.nu), on this runtime's mutex, its

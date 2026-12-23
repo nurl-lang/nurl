@@ -6622,7 +6622,7 @@ int nurl_fcond_broadcast(void *c)          { (void)c; return 0; }
  * discard the return through a throwaway slot on join.
  */
 typedef struct { void (*fn)(void *); void *env; void *locals; } NurlThrOwned;
-/* The block of context-local values (runtime_core.c §20b) of a thread
+/* The block of context-local values (runtime_context.c) of a thread
  * outside fibers. */
 static __thread void *nurl__thread_locals;
 
@@ -7368,7 +7368,7 @@ typedef struct NurlFiber {
      * inline closure (one fiber per accepted connection, say) leaked
      * its env per spawn with no correct place to free it. */
     int              own_env;
-    /* The block of context-local values it carries (runtime_core.c §20b),
+    /* The block of context-local values it carries (runtime_context.c),
      * NULL while it carries none. */
     void            *locals;
     int              done_taken;     /* set after join freed it */

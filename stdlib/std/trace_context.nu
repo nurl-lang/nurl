@@ -246,7 +246,7 @@ $ `stdlib/std/random.nu`
 
 // ── hex ────────────────────────────────────────────────────────────
 
-@ __hex_push String out u64 v i digits → v {
+@ __tctx_hex_push String out u64 v i digits → v {
     : ~ i shift * 4 - digits 1
     ~ >= shift 0 {
         : i d # i & >> v shift # u64 15
@@ -255,18 +255,18 @@ $ `stdlib/std/random.nu`
     }
 }
 
-@ __hex_digit i c → i {
+@ __tctx_digit i c → i {
     ? & >= c 48 <= c 57 { ^ - c 48 } {}
     ? & >= c 97 <= c 102 { ^ - c 87 } {}
     ^ -1
 }
 
 // The number that `n` lower-case hex digits at `off` spell.
-@ __hex_at ( Slice u ) v i off i n → ?u64 {
+@ __tctx_hex_at ( Slice u ) v i off i n → ?u64 {
     : ~ u64 x # u64 0
     : ~ i k 0
     ~ < k n {
-        : i d ( __hex_digit ( slice_byte v + off k ) )
+        : i d ( __tctx_digit ( slice_byte v + off k ) )
         ? < d 0 { ^ @ ?u64 { F } } {}
         = x | << x 4 # u64 d
         = k + k 1
@@ -276,32 +276,32 @@ $ `stdlib/std/random.nu`
 
 @ trace_id_hex SpanContext c → String {
     : String out ( string_with_cap 32 )
-    ( __hex_push out . c hi 16 )
-    ( __hex_push out . c lo 16 )
+    ( __tctx_hex_push out . c hi 16 )
+    ( __tctx_hex_push out . c lo 16 )
     ^ out
 }
 
 @ span_id_hex SpanContext c → String {
     : String out ( string_with_cap 16 )
-    ( __hex_push out . c span 16 )
+    ( __tctx_hex_push out . c span 16 )
     ^ out
 }
 
 // ── headers ────────────────────────────────────────────────────────
 
-: i __TP_LEN 55
+: i __TRACEPARENT_LEN 55
 
 @ traceparent_parse ( Slice u ) v → ?SpanContext {
     : i n . v len
-    ? | | | < n __TP_LEN != 45 ( slice_byte v 2 ) != 45 ( slice_byte v 35 ) != 45 ( slice_byte v 52 ) { ^ @ ?SpanContext { F } } {}
-    : i version # i \ ( __hex_at v 0 2 )
+    ? | | | < n __TRACEPARENT_LEN != 45 ( slice_byte v 2 ) != 45 ( slice_byte v 35 ) != 45 ( slice_byte v 52 ) { ^ @ ?SpanContext { F } } {}
+    : i version # i \ ( __tctx_hex_at v 0 2 )
     ? == version 255 { ^ @ ?SpanContext { F } } {}
     // Version 0 ends here; a later one may go on, after a dash.
-    ? > n __TP_LEN { ? | == version 0 != 45 ( slice_byte v __TP_LEN ) { ^ @ ?SpanContext { F } } {} } {}
-    : u64 hi \ ( __hex_at v 3 16 )
-    : u64 lo \ ( __hex_at v 19 16 )
-    : u64 span \ ( __hex_at v 36 16 )
-    : i flags # i \ ( __hex_at v 53 2 )
+    ? > n __TRACEPARENT_LEN { ? | == version 0 != 45 ( slice_byte v __TRACEPARENT_LEN ) { ^ @ ?SpanContext { F } } {} } {}
+    : u64 hi \ ( __tctx_hex_at v 3 16 )
+    : u64 lo \ ( __tctx_hex_at v 19 16 )
+    : u64 span \ ( __tctx_hex_at v 36 16 )
+    : i flags # i \ ( __tctx_hex_at v 53 2 )
     : SpanContext c @ SpanContext { hi lo span | & flags | TRACE_SAMPLED TRACE_RANDOM TRACE_REMOTE ( tracestate_none ) }
     ? ! ( span_context_valid c ) { ^ @ ?SpanContext { F } } {}
     ^ @ ?SpanContext { T c }
@@ -309,12 +309,12 @@ $ `stdlib/std/random.nu`
 
 @ traceparent_push String out SpanContext c → v {
     ( string_push_str out `00-` )
-    ( __hex_push out . c hi 16 )
-    ( __hex_push out . c lo 16 )
+    ( __tctx_hex_push out . c hi 16 )
+    ( __tctx_hex_push out . c lo 16 )
     ( string_push_char out 45 )
-    ( __hex_push out . c span 16 )
+    ( __tctx_hex_push out . c span 16 )
     ( string_push_char out 45 )
-    ( __hex_push out # u64 & . c flags | TRACE_SAMPLED TRACE_RANDOM 2 )
+    ( __tctx_hex_push out # u64 & . c flags | TRACE_SAMPLED TRACE_RANDOM 2 )
 }
 
 // What the two headers' values name. An absent header is an empty slice; a

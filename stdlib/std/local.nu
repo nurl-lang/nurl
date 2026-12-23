@@ -36,7 +36,7 @@
 
 $ `stdlib/core/mem.nu`
 
-// The runtime keeps the values (runtime_core.c §20b): the place of a key's
+// The runtime keeps the values (runtime_context.c): the place of a key's
 // value in the running context, null while it has none (`at`), or made
 // (`place`), and a key whose value has left it (`unset`).
 & `c` @ nurl_local_key i size *u copy *u drop → i

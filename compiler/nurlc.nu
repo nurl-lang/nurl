@@ -143740,6 +143740,9 @@ unsafe @ __fold_byte i p → i {
     ? | ( seq nm `nurl_mutex_lock` ) ( seq nm `nurl_mutex_unlock` ) { ^ T } {}
     // runtime_run inside a fiber (stdlib/runtime_ffi.c).
     ? ( seq nm `nurl_runtime_run` ) { ^ T } {}
+    // The system's random source failed; one key of a Local too many
+    // (stdlib/runtime_context.c).
+    ? | ( seq nm `nurl_rand_id` ) ( seq nm `nurl_local_key` ) { ^ T } {}
     ^ | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` )
 }
 
