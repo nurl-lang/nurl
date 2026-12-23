@@ -70,7 +70,11 @@ $ `stdlib/ext/csv.nu`
     ?? ( read_file path ) { T t → { ( show ( string_data t ) ) } F _ → { ( nurl_println `no file` ) } }
     // (none of the columns asked for: no table, not one of no rows)
     ( vec_clear [String] row )
-    ( nurl_println ? ( csv_table_ok ( csv_table_select_cols t row ) ) `a table` `no table` )
+    : CSVTable none ( csv_table_select_cols t row )
+    ( nurl_println ? ( csv_table_ok none ) `a table` `no table` )
+    // (…and it is not written over what the file holds)
+    ( nurl_println ? ( csv_table_write none path ( csv_dialect_default ) ) `written` `not written` )
+    ?? ( read_file path ) { T t → { ( show ( string_data t ) ) } F _ → { ( nurl_println `no file` ) } }
     // …and so do rows written into a text
     ?? ( csv_parse ( string_from `a\n""\nb\n"x,1",\n` ) ) { T rows → { ( nurl_print ( string_data ( csv_write rows ) ) ) } F _ → {} }
     // a dialect without a quote says what it cannot hold

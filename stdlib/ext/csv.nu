@@ -479,7 +479,8 @@ $ `stdlib/core/rcbox.nu`
         } ) }
 }
 
-// F for the table a failed `csv_table_load*` returns.
+// F for the table a failed `csv_table_load*` returns, and a
+// `csv_table_select_cols` that found none of its columns.
 @ csv_table_ok CSVTable t → b {
     ? == 0 # i . t ctl { ^ F } {}
     ^ ! . ( __CSVTable_ptr t ) failed
@@ -1104,9 +1105,11 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
 
 // Write the table to `path` using `dia`. Returns T on success, F if
 // the file could not be opened, not all of it could be written, or a cell
-// needs a quote `dia` does not have. Cells are emitted as raw byte ranges
+// needs a quote `dia` does not have. A failed table (`csv_table_ok` F) is
+// not written: F, and what `path` held stays. Cells are emitted as raw byte ranges
 // from `content` (zero-copy) unless RFC 4180 quoting is required.
 @ csv_table_write CSVTable t__h s path CSVDialect dia → b {
+    ? ( csv_table_ok t__h ) {} { ^ F }
     : *CSVTableImpl t ( __CSVTable_ptr t__h )
     : *v fh ( nurl_file_open path `w` )
     ? == # i fh 0 { ^ F } {}
