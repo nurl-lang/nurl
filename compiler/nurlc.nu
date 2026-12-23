@@ -11422,6 +11422,13 @@ unsafe @ __gen_ret i lex i syms i cg → s {
                     ( nurl_print `  ` ) ( nurl_print rfo ) ( nurl_print ` = or i1 ` ) ( nurl_print rf ) ( nurl_print `, ` ) ( nurl_print ret_pl_own ) ( nurl_print `\n` )
                     = rf rfo
                 } {}
+                // (A field of a parameter this function takes over:
+                // __held_params_taken.)
+                : s __fpj ? __rcl ( __held_params_taken syms cg rup ) ``
+                ? != 0 ( nurl_str_len __fpj ) {
+                    = val ( mem_emit_cloneif cg rty val ( __and_not cg __fpj rf ) )
+                    = rf ( __or_i1 cg rf __fpj )
+                } {}
                 ? __rcl {
                     : s rb0 ( nurl_cg_reg cg )
                     ( nurl_print `  ` ) ( nurl_print rb0 ) ( nurl_print ` = xor i1 ` ) ( nurl_print rf ) ( nurl_print `, 1\n` )
@@ -63530,11 +63537,29 @@ unsafe @ __src_has_raw_ptr s text → b {
     ? | == 0 ( nurl_sym_len syms `__assign_name__` ) ! ( __clone_supported ty syms ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) rec ) ^ v } {}
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) `` )
     : i pi ( __param_index syms ( nurl_sym_get2 syms ( str_first_word rec ) `__pname` ) )
-    ? < pi 0 { ^ v } {}
+    ? >= pi 0 { ( __fheldp_add syms ptr ( nurl_str_int pi ) ) } {}
+}
+
+// The binding at `ptr` may hold a field of parameter `pi`.
+@ __fheldp_add i syms s ptr s pi → v {
     : s k ( nurl_str_cat `fheldp##` ( nurl_sym_get syms `__fn_self_name__` ) )
-    : s w ( nurl_str_cat3 ptr `:` ( nurl_str_int pi ) )
+    : s w ( nurl_str_cat3 ptr `:` pi )
     : s ws ( nurl_sym_get g_pending_impl k )
     ? ! ( str_contains_word ws w ) { ( nurl_sym_def g_pending_impl k ( __words_join ws w ) ) = g_fheldp_n + g_fheldp_n 1 } {}
+}
+
+// …and so may one given the value of the binding at `src` by name.
+@ __fheldp_follow i syms s ptr s src → v {
+    ? | == 0 ( nurl_str_len src ) ( seq src ptr ) { ^ v } {}
+    : i fp ( __param_index syms ( nurl_sym_get2 syms ( str_first_word ( nurl_sym_get2 syms src `__fsrc` ) ) `__pname` ) )
+    ? >= fp 0 { ( __fheldp_add syms ptr ( nurl_str_int fp ) ) } {}
+    ? == 0 g_fheldp_n { ^ v } {}
+    : s pre ( nurl_str_cat src `:` )
+    : ~ s rest ( nurl_sym_get g_pending_impl ( nurl_str_cat `fheldp##` ( nurl_sym_get syms `__fn_self_name__` ) ) )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? != 0 ( nurl_str_starts w pre ) { ( __fheldp_add syms ptr ( nurl_str_slice w ( nurl_str_len pre ) - ( nurl_str_len w ) ( nurl_str_len pre ) ) ) } {}
+    }
 }
 
 // An i1: does this function take over a parameter that the binding at `ptr` may
@@ -63566,8 +63591,17 @@ unsafe @ __src_has_raw_ptr s text → b {
 // as __mlent_note says it: the arm's `=` holds after the arm.
 @ __llocal_note i syms s ptr i tt s val → v {
     : i eff ? == tt TT_LBRACE g_blk_tail_eff tt
+    ? ( is_ident_tok eff ) { ( __fheldp_follow syms ptr ( mem_udrop_ptr_of syms ? == tt TT_LBRACE ( nurl_sym_get syms `__tail_name__` ) val ) ) } {}
     : ~ b part F
-    ? | == eff TT_QUEST == eff TT_QUESTQUEST { = part != 0 g_join_flends } {
+    ? | == eff TT_QUEST == eff TT_QUESTQUEST {
+        = part != 0 g_join_flends
+        // (…and what an arm's binding may hold of a parameter.)
+        : ~ s ids ( nurl_sym_get syms `__last_phi_idents__` )
+        ~ != 0 ( nurl_str_len ids ) {
+            : s id ( str_first_word ids ) = ids ( str_skip_word ids )
+            ( __fheldp_follow syms ptr ( mem_udrop_ptr_of syms id ) )
+        }
+    } {
         ? & != 0 g_part_n ( is_ident_tok eff ) {
             = part ( __llocal_of syms ( mem_udrop_ptr_of syms ? == tt TT_LBRACE ( nurl_sym_get syms `__tail_name__` ) val ) )
         } {}
