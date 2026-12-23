@@ -359,7 +359,7 @@ theorem prog_codes : ProgCodes P := by
     premise true. -/
 theorem code_impl : Implements P 1 .int [] 0 :=
   ⟨code, sig, rfl, rfl, rfl, fun h => absurd rfl h, rfl, rfl, fun _ h => h, fun _ h => h, fun _ h => h,
-    fun _ => ⟨sig_thru, rfl, rfl⟩, rfl⟩
+    fun _ => ⟨sig_thru, rfl, rfl, rfl⟩, rfl⟩
 
 theorem pack_codes : CodeOK P [1] .int [0] [] := by
   refine ⟨rfl, fun j f σ hf hσ => ?_⟩

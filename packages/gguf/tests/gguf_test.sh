@@ -203,12 +203,12 @@ PYEOF
     out=$(timeout 5 "$GGUF" export "$WORK/py-unknown.gguf" w -o "$WORK/x.f32" 2>&1)
     [ $? -ne 0 ] && printf '%s' "$out" | grep -q "gguf:" \
         && ok "py: unknown type export fails cleanly" || bad "py: unknown export"
-    # Q2_K / Q3_K / IQ4_NL / IQ4_XS against tests/kquant_ref.py: random
+    # Q2_K / Q3_K / IQ4_NL / IQ4_XS / MXFP4 against tests/kquant_ref.py: random
     # blocks (every bit of every field exercised, the f16 scales — d at the
-    # fifth field, Q2_K's dmin at the sixth — kept finite),
+    # fifth field, Q2_K's dmin at the sixth, none (-1) for MXFP4 — kept finite),
     # written by python, decoded by both, compared bit for bit.
     if python3 -c 'import numpy' 2>/dev/null; then
-        for spec in "Q2_K 10 84 256 80 82" "Q3_K 11 110 256 108" "IQ4_NL 20 18 32 0" "IQ4_XS 23 136 256 0"; do
+        for spec in "Q2_K 10 84 256 80 82" "Q3_K 11 110 256 108" "IQ4_NL 20 18 32 0" "IQ4_XS 23 136 256 0" "MXFP4 39 17 32 -1"; do
             set -- $spec
             python3 - "$WORK" "$2" "$3" "$4" "$5" "${6:--1}" <<'PYEOF3'
 import struct, sys, os
@@ -219,7 +219,8 @@ W, ty, bsz, blk, doff = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys
 rng = np.random.default_rng(1000 + ty)
 nb = 64
 B = rng.integers(0, 256, size=(nb, bsz), dtype=np.uint8)
-B[:, doff:doff+2] = rng.uniform(-0.01, 0.01, nb).astype('<f2').view(np.uint8).reshape(nb, 2)
+if doff >= 0:
+    B[:, doff:doff+2] = rng.uniform(-0.01, 0.01, nb).astype('<f2').view(np.uint8).reshape(nb, 2)
 moff = int(sys.argv[6])
 if moff >= 0:
     B[:, moff:moff+2] = rng.uniform(-0.01, 0.01, nb).astype('<f2').view(np.uint8).reshape(nb, 2)
@@ -236,7 +237,7 @@ PYEOF3
                 && ok "py: $1 dequant bit-identical to the independent decoder" || bad "py: $1 dequant"
         done
     else
-        echo "  SKIP numpy not found — Q2_K / Q3_K / IQ4 dequant battery skipped"
+        echo "  SKIP numpy not found — Q2_K / Q3_K / IQ4 / MXFP4 dequant battery skipped"
     fi
 else
     echo "  SKIP python3 not found — independence battery skipped"

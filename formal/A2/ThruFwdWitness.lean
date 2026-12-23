@@ -64,7 +64,7 @@ theorem thruArgs_t : ThruArgsOK (sigCtxT fwd) [] add [0] := by
   have hte : thruEff (sigCtxT add) 3 .drop = .replace := by simp [thruEff, argE, sig3, Er, vi]
   have hk := kind_t
   rw [root_t, sigCtxT_fwd, hte]
-  refine ⟨Er, sig3, Or.inr rfl, Or.inr ⟨rfl, by simp [Er, vi]⟩, by simp, rfl,
+  refine ⟨Er, sig3, Or.inr rfl, Or.inr ⟨rfl, rfl⟩, by simp, rfl,
     fun w E hw _ _ => by have := calm_sig w E hw; simp_all, fun w E hw hl hex => ?_, fun j hj hjp _ _ => ?_,
     fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_, ?_, ?_, ?_, fun h => absurd hk h, fun _ => ?_⟩
   · rcases sig_cases w with ⟨h, rfl⟩ | ⟨h, rfl⟩ | ⟨h, rfl⟩ | h <;> rw [h] at hw <;> cases hw
@@ -91,7 +91,7 @@ theorem thruArgs_t : ThruArgsOK (sigCtxT fwd) [] add [0] := by
 theorem call_t : CallT P (sigCtxT fwd) [] 0 [0] (callRes (sigCtxT fwd) add [0]) (callPost (sigCtxT fwd) add [0]) := by
   refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
     fun _ => Or.inl (callR_regions_of_nil callR_t),
-    fun _ => ⟨add_thruOK, ?_, rfl, by simp [add], Or.inl rfl, callR_t⟩, thruArgs_t⟩
+    fun _ => ⟨add_thruOK, ?_, rfl, by simp [add], Or.inl rfl, argMemF_nil callR_t⟩, thruArgs_t⟩
   · simp [add] at hi; subst hi
     exact ⟨Ea, by simp [sigCtxT_fwd, sig0], rfl, rfl, fun h => by simp [add, PMode.moves] at h,
       fun h => by simp [add] at h⟩
@@ -158,7 +158,7 @@ theorem call_fwd : CallT P K [] 1 [0] (callRes K fwd [0]) (callPost K fwd [0]) :
   refine ⟨fwd, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
     fun _ => Or.inl (callR_regions_of_nil callR_K),
     fun _ => ⟨fwd_thruOK, fun g hg _ => ?_, rfl, by simp [fwd, add],
-      Or.inr ⟨0, by simp [fwd, Stmt.calls], ThruFn.here rfl rfl⟩, callR_K⟩,
+      Or.inr ⟨0, by simp [fwd, Stmt.calls], ThruFn.here rfl rfl⟩, argMemF_nil callR_K⟩,
     thruArgs_ok⟩
   · simp [fwd, add] at hi; subst hi
     exact ⟨Ev, rfl, rfl, rfl, fun h => by simp [fwd, add, PMode.moves] at h, fun h => by simp [fwd, add] at h⟩

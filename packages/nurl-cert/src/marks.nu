@@ -1,0 +1,430 @@
+// marks.nu — the lent parameters a program's functions change in place
+// (AGORA-1316, formal/A2/THRU_PARAM_DESIGN.md stage 5b).
+//
+// A parameter whose handle the function changes through (`vec_push` of a
+// parameter) is an `inout` one in the term tolean.nu makes: the caller
+// lends an owner. Some callers hold no owner to lend: jira_manager's
+// `( json_arr_push arr s )` changes a part it looked up in a `Json`. Such a
+// parameter is A2's `thru` one: lent, and changed through the borrow
+// (`Fn.thru`, `Fn.thruPart`).
+//
+// Which are, is read off the finished term, each function its text (`{
+// params := …, nvars := n }`), and not off the translation:
+//
+// - a variable is an owner, a borrow (a payload, a field, an element, the
+//   result of a call whose result is not owned), or a parameter's own name;
+// - a call that hands a borrow to an `inout` parameter marks it (today's
+//   checker refuses every such call, so a program it accepts has no mark
+//   and keeps its term);
+// - a call that hands on a marked parameter marks the callee's.
+//
+// The marked functions are then written again (C.Elab's `markFn`, on the
+// terms): the parameter is `.inp`, named in `thru` and `thruPart`, and a
+// change through it is a change through a borrow. In a program with a mark,
+// a borrowed result of a type that holds no view holds none (`rholds`).
+//
+// Nothing here is trusted: a mark says how the checker is to read the
+// parameter, and a wrong one makes it refuse (`C.A2Call.thruCallB`).
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/hashmap.nu`
+
+// A function's header, as far as the marks ask.
+: MkFn {
+    // per parameter: an `inout` one the summary made (no `inout` of the
+    // source, `.replace`), of a type that holds no view and no closure
+    ( Vec b ) may
+    // per parameter: lent
+    ( Vec b ) inp
+    b own
+}
+
+@ __mk_at ( Slice u ) t i k s w → b {
+    : ( Slice u ) ws ( slice_of_str w )
+    : i m ( slice_len [u] ws )
+    ? > + k m ( slice_len [u] t ) { ^ F } {}
+    : ~ i j 0
+    ~ < j m {
+        ? != ( slice_byte t + k j ) ( slice_byte ws j ) { ^ F } {}
+        = j + j 1
+    }
+    ^ T
+}
+
+// The first place at or after `k` where `w` stands, or the text's length.
+@ __mk_find ( Slice u ) t i k s w → i {
+    : i n ( slice_len [u] t )
+    : ~ i j k
+    ~ & < j n ! ( __mk_at t j w ) { = j + j 1 }
+    ^ j
+}
+
+// Past the term at `k`: a word, or a parenthesised or bracketed one.
+@ __mk_skip ( Slice u ) t i k → i {
+    : i n ( slice_len [u] t )
+    : ~ i j k
+    : ~ i d 0
+    ~ < j n {
+        : i c ( slice_byte t j )
+        ? | == c 40 == c 91 { = d + d 1 } {
+            ? | == c 41 == c 93 {
+                ? == d 0 { ^ j } {}
+                = d - d 1
+                ? == d 0 { ^ + j 1 } {}
+            } {
+                ? & == d 0 | == c 32 == c 44 { ^ j } {}
+            }
+        }
+        = j + j 1
+    }
+    ^ n
+}
+
+// The number at `k`, `k` left past it; -1 if none stands there.
+@ __mk_num ( Slice u ) t inout i k → i {
+    : i n ( slice_len [u] t )
+    ~ & < k n == ( slice_byte t k ) 32 { = k + k 1 }
+    : i a k
+    : ~ i v 0
+    ~ & < k n & >= ( slice_byte t k ) 48 <= ( slice_byte t k ) 57 {
+        = v + * v 10 - ( slice_byte t k ) 48
+        = k + k 1
+    }
+    ^ ? == k a -1 v
+}
+
+// Does the type written at `[a, z)` hold a view (A2's `Ty.holdsView`: a
+// slice, or a closure of class `any` or `lent`; an `Arc`'s payload is
+// behind its share), or, `clo`, a closure at all?
+@ __mk_ty_holds ( Slice u ) t i a i z b clo → b {
+    : ~ i k a
+    ~ < k z {
+        ? == ( slice_byte t k ) 40 {
+            ? & ! clo ( __mk_at t k `(.arc ` ) { = k ( __mk_skip t k ) } {
+                ? ( __mk_at t k `(.slice ` ) { ^ T } {}
+                ? ( __mk_at t k `(.fn ` ) {
+                    ? clo { ^ T } {}
+                    : i e ( __mk_skip t k )
+                    ? | ( __mk_at t - e 5 `.any)` ) ( __mk_at t - e 6 `.lent)` ) { ^ T } {}
+                    = k e
+                } { = k + k 1 }
+            }
+        } { = k + k 1 }
+    }
+    ^ F
+}
+
+@ __mk_header ( Slice u ) t → MkFn {
+    : ( Vec b ) may ( vec_new [b] )
+    : ( Vec b ) inp ( vec_new [b] )
+    : i n ( slice_len [u] t )
+    : ~ i k + ( __mk_find t 0 `params := [` ) 11
+    ~ & < k n == ( slice_byte t k ) 40 {
+        : i e ( __mk_skip t k )
+        : i mode + k 1
+        : i me ( __mk_skip t mode )
+        : i ty + me 2
+        : b chg & ( __mk_at t mode `(.inout ` ) ! ( __mk_at t mode `(.inout .replace)` )
+        ( vec_push [b] may & & chg ! ( __mk_ty_holds t ty - e 1 F ) ! ( __mk_ty_holds t ty - e 1 T ) )
+        ( vec_push [b] inp ( __mk_at t mode `.inp` ) )
+        = k e
+        ? ( __mk_at t k `, ` ) { = k + k 2 } {}
+    }
+    : i ro ( __mk_find t k `resOwn := ` )
+    ^ @ MkFn { may inp ( __mk_at t + ro 10 `true` ) }
+}
+
+// What a variable is, in a function's body: an owner (or no value a call
+// is asked about), a borrow, or, from 0, the parameter it names.
+@ __mk_own → i { ^ -2 }
+
+@ __mk_bor → i { ^ -1 }
+
+// (By its number, only where it is no owner: a number may be far past the
+// function's others, and costs no more for it.)
+@ __mk_cls ( HashMap i i ) cls i x → i {
+    ^ ?? ( map_get [i i] cls x \ i k → i { ^ k } \ i a i b → b { ^ == a b } ) { T c → c F _ → ( __mk_own ) }
+}
+
+@ __mk_set ( HashMap i i ) cls i x i c → v {
+    ? & == c ( __mk_own ) == ( __mk_cls cls x ) c { ^ } {}
+    : ?i _old ( map_set [i i] cls x c \ i k → i { ^ k } \ i a i b → b { ^ == a b } )
+}
+
+// The class of what `(.letv x RHS …)` binds, its right-hand side at `k`.
+@ __mk_rhs ( Slice u ) t i k ( HashMap i i ) cls → i {
+    ? ( __mk_at t k `(.var ` ) {
+        : ~ i q + k 6
+        ^ ( __mk_cls cls ( __mk_num t q ) )
+    } {}
+    ? | | ( __mk_at t k `(.getl ` ) ( __mk_at t k `(.getr ` ) ( __mk_at t k `(.fst ` ) { ^ ( __mk_bor ) } {}
+    ? | | ( __mk_at t k `(.snd ` ) ( __mk_at t k `(.at ` ) ( __mk_at t k `(.sat ` ) { ^ ( __mk_bor ) } {}
+    ? ( __mk_at t k `(.borrow ` ) { ^ ( __mk_bor ) } {}
+    ^ ( __mk_own )
+}
+
+// The calls of function `f`'s text `t` that hand a borrow or a parameter
+// of `f` to a parameter that may be marked: a mark at once (`marks`), or an
+// edge `from`, `to` between two parameters (each numbered from its
+// function's `base`).
+@ __mk_calls ( Slice u ) t i f ( Vec MkFn ) hs ( Vec i ) base ( Vec b ) marks ( Vec i ) edges → v {
+    : ( HashMap i i ) cls ( map_new [i i] )
+    : MkFn h ( vec_at [MkFn] hs f )
+    : i np ( vec_len [b] . h may )
+    : ~ i p 0
+    ~ < p np {
+        ( __mk_set cls p ? ( vec_at [b] . h may p ) p ? ( vec_at [b] . h inp p ) ( __mk_bor ) ( __mk_own ) )
+        = p + p 1
+    }
+    : i n ( slice_len [u] t )
+    : ~ i k ( __mk_find t 0 `body := ` )
+    ~ < k n {
+        ? == ( slice_byte t k ) 40 {
+            ? ( __mk_at t k `(.letv ` ) {
+                : ~ i q + k 7
+                : i x ( __mk_num t q )
+                ( __mk_set cls x ( __mk_rhs t + q 1 cls ) )
+            } {}
+            ? ( __mk_at t k `(.letcall ` ) {
+                : ~ i q + k 10
+                : i x ( __mk_num t q )
+                : i g ( __mk_num t q )
+                ? & & >= g 0 < g ( vec_len [MkFn] hs ) ( __mk_at t q ` [` ) {
+                    : MkFn gh ( vec_at [MkFn] hs g )
+                    = q + q 2
+                    : ~ i a 0
+                    : ~ i y ( __mk_num t q )
+                    ~ >= y 0 {
+                        ? & < a ( vec_len [b] . gh may ) ( vec_at [b] . gh may a ) {
+                            : i c ( __mk_cls cls y )
+                            : i to + ( vec_at [i] base g ) a
+                            ? == c ( __mk_bor ) { ( vec_put [b] marks to T ) } {}
+                            ? >= c 0 {
+                                ( vec_push [i] edges + ( vec_at [i] base f ) c )
+                                ( vec_push [i] edges to )
+                            } {}
+                        } {}
+                        = a + a 1
+                        ? ( __mk_at t q `, ` ) { = q + q 2 = y ( __mk_num t q ) } { = y -1 }
+                    }
+                    ( __mk_set cls x ? . gh own ( __mk_own ) ( __mk_bor ) )
+                } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+}
+
+@ __mk_list ( Vec i ) ps → String {
+    : String o ( string_from `[` )
+    : ~ i j 0
+    ~ < j ( vec_len [i] ps ) {
+        ? > j 0 { ( string_push_str o `, ` ) } {}
+        ( string_push_int o ( vec_at [i] ps j ) )
+        = j + j 1
+    }
+    ( string_push_str o `]` )
+    ^ o
+}
+
+@ __mk_has ( Vec i ) ps i p → b {
+    : ~ i j 0
+    ~ < j ( vec_len [i] ps ) {
+        ? == ( vec_at [i] ps j ) p { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// What a stub's record says of the function it stands for, off its term's
+// text `t`: its parameters, its result and what that lends, what its
+// `inout` parameters are left holding and which it changes through a
+// borrow, where there are any. (The assumption's ledger row, which `verify`
+// reads off Program.lean again.)
+@ cert_stub_sig ( Slice u ) t → String {
+    : i n ( slice_len [u] t )
+    : i a ( __mk_find t 0 `params := ` )
+    : i z ( __mk_find t a `, rholds := ` )
+    : String o ( string_new )
+    ? >= z n { ^ o } {}
+    ( string_push_window o t a - z a )
+    : i oh + ( __mk_find t z `outHolds := ` ) 12
+    ? & < oh n ! ( __mk_at t oh `[]` ) {
+        ( string_push_str o `, outHolds := ` )
+        ( string_push_window o t oh - ( __mk_skip t oh ) oh )
+    } {}
+    : i th ( __mk_find t z `, thru := ` )
+    ? < th n { ( string_push_window o t th - ( __mk_skip t + th 10 ) th ) } {}
+    ^ o
+}
+
+// The function `t`, its parameters `ps` marked, or none (C.Elab's `markFn`).
+@ __mk_write ( Slice u ) t ( Vec i ) ps → String {
+    : i n ( slice_len [u] t )
+    : String o ( string_with_cap + n 64 )
+    // the parameters
+    : ~ i k + ( __mk_find t 0 `params := [` ) 11
+    ( string_push_window o t 0 k )
+    : ~ i p 0
+    ~ & < k n == ( slice_byte t k ) 40 {
+        : i e ( __mk_skip t k )
+        ? ( __mk_has ps p ) {
+            : i me ( __mk_skip t + k 1 )
+            ( string_push_str o `(.inp` )
+            ( string_push_window o t me - e me )
+        } { ( string_push_window o t k - e k ) }
+        = k e
+        ? ( __mk_at t k `, ` ) { ( string_push_str o `, ` ) = k + k 2 } {}
+        = p + p 1
+    }
+    // a borrowed result of a type that holds no view: it holds none
+    : i ty + ( __mk_find t k `resTy := ` ) 9
+    : i tz ( __mk_skip t ty )
+    : b lent ( __mk_at t + ( __mk_find t tz `resOwn := ` ) 10 `false` )
+    ? & & lent ! ( __mk_at t ty `.int` ) ! ( __mk_ty_holds t ty tz F ) {
+        : i rh + ( __mk_find t tz `rholds := ` ) 10
+        ( string_push_window o t k - rh k )
+        ( string_push_str o `[]` )
+        = k ( __mk_skip t rh )
+    } {}
+    : i bd ( __mk_find t k `body := ` )
+    ( string_push_window o t k - bd k )
+    = k bd
+    ? == 0 ( vec_len [i] ps ) {
+        ( string_push_window o t k - n k )
+        ^ o
+    } {}
+    : String l ( __mk_list ps )
+    ( string_push_str o `thru := ` )
+    ( string_push_str o ( string_data l ) )
+    ( string_push_str o `, thruPart := ` )
+    ( string_push_str o ( string_data l ) )
+    ( string_push_str o `, ` )
+    // the body: a change through a marked parameter is one through a
+    // borrow, in one step. A stub's body, its statements left out, says so
+    // of the first (`(.seq S .panic)`, `S` its calls)
+    : i se ( __mk_skip t + k 14 )
+    : b stub & ( __mk_at t k `body := (.seq ` ) ( __mk_at t se ` .panic)` )
+    ? & stub >= ( __mk_find t k `(.edit true ` ) n {
+        : b none ( __mk_at t + k 14 `.skip ` )
+        ( string_push_str o ? none `body := (.seq ` `body := (.seq (.seq ` )
+        ? ! none { ( string_push_window o t + k 14 - se + k 14 ) ( string_push_str o ` ` ) } {}
+        ( string_push_str o `(.edit true ` )
+        ( string_push_int o ( vec_at [i] ps 0 ) )
+        ( string_push_str o ? none ` (.trunc (.lit 0)))` ` (.trunc (.lit 0))))` )
+        ( string_push_window o t se - n se )
+        ^ o
+    } {}
+    ~ < k n {
+        : ~ b done F
+        ? == ( slice_byte t k ) 40 {
+            ? ( __mk_at t k `(.letv ` ) {
+                // `(.letv b (.borrow p) (.edit _ b OP))`
+                : ~ i q + k 7
+                : i b1 ( __mk_num t q )
+                ? ( __mk_at t q ` (.borrow ` ) {
+                    = q + q 10
+                    : i y ( __mk_num t q )
+                    ? & ( __mk_has ps y ) ( __mk_at t q `) (.edit ` ) {
+                        = q ( __mk_skip t + q 9 )
+                        : i b2 ( __mk_num t q )
+                        ? == b1 b2 {
+                            : i op + q 1
+                            : i oe ( __mk_skip t op )
+                            ( string_push_str o `(.edit true ` )
+                            ( string_push_int o y )
+                            ( string_push_str o ` ` )
+                            ( string_push_window o t op - oe op )
+                            ( string_push_str o `)` )
+                            = k + oe 2
+                            = done T
+                        } {}
+                    } {}
+                } {}
+            } {
+                // `(.push p y)`, the change of an owner; an edit's own
+                // operation `(.push y)` has the one operand
+                ? ( __mk_at t k `(.push ` ) {
+                    : ~ i q + k 7
+                    : i y ( __mk_num t q )
+                    : i v ( __mk_num t q )
+                    ? & >= v 0 ( __mk_has ps y ) {
+                        ( string_push_str o `(.edit true ` )
+                        ( string_push_int o y )
+                        ( string_push_str o ` (.push ` )
+                        ( string_push_int o v )
+                        ( string_push_str o `))` )
+                        = k + q 1
+                        = done T
+                    } {}
+                } {}
+            }
+        } {}
+        ? ! done {
+            ( string_push_char o ( slice_byte t k ) )
+            = k + k 1
+        } {}
+    }
+    ^ o
+}
+
+// Does a function's text name a `thru` parameter?
+@ cert_marked s text → b { ^ >= ( nurl_str_find text `, thru := [` ) 0 }
+
+// The program's functions `fns`, each its term's text, written again with
+// the parameters they change through a borrow marked. Without one, `fns`
+// is left as it is.
+@ cert_mark_params ( Vec String ) fns → v {
+    : i nf ( vec_len [String] fns )
+    : ( Vec MkFn ) hs ( vec_new [MkFn] )
+    : ( Vec i ) base ( vec_new [i] )
+    : ( Vec b ) marks ( vec_new [b] )
+    : ~ i f 0
+    ~ < f nf {
+        : MkFn h ( __mk_header ( string_bytes ( vec_at [String] fns f ) ) )
+        ( vec_push [i] base ( vec_len [b] marks ) )
+        : ~ i p 0
+        ~ < p ( vec_len [b] . h may ) { ( vec_push [b] marks F ) = p + p 1 }
+        ( vec_push [MkFn] hs h )
+        = f + f 1
+    }
+    : ( Vec i ) edges ( vec_new [i] )
+    = f 0
+    ~ < f nf {
+        ( __mk_calls ( string_bytes ( vec_at [String] fns f ) ) f hs base marks edges )
+        = f + f 1
+    }
+    // closed over the parameters handed on
+    : ~ b any F
+    : ~ i j 0
+    ~ < j ( vec_len [b] marks ) { ? ( vec_at [b] marks j ) { = any T } {} = j + j 1 }
+    ? ! any { ^ } {}
+    : ~ b grew T
+    ~ grew {
+        = grew F
+        = j 0
+        ~ < j ( vec_len [i] edges ) {
+            : i to ( vec_at [i] edges + j 1 )
+            ? & ( vec_at [b] marks ( vec_at [i] edges j ) ) ! ( vec_at [b] marks to ) {
+                ( vec_put [b] marks to T )
+                = grew T
+            } {}
+            = j + j 2
+        }
+    }
+    = f 0
+    ~ < f nf {
+        : ( Vec i ) ps ( vec_new [i] )
+        : i b0 ( vec_at [i] base f )
+        : ~ i p 0
+        ~ < p ( vec_len [b] . ( vec_at [MkFn] hs f ) may ) {
+            ? ( vec_at [b] marks + b0 p ) { ( vec_push [i] ps p ) } {}
+            = p + p 1
+        }
+        : String w ( __mk_write ( string_bytes ( vec_at [String] fns f ) ) ps )
+        ( vec_set [String] fns f w )
+        = f + f 1
+    }
+}

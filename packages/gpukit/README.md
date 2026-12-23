@@ -126,6 +126,10 @@ on the device between kernels:
   off }`), both directions at once and beside running kernels;
   `gk_xfer_wait` finishes them, and a pool block a transfer uses goes back
   to the pool only after it;
+- `gk_pinned_buf kit h off n dtype`: that memory as a buffer kernels read and
+  write over the bus; `gk_mark kit` is the point behind what was launched so
+  far (`gpu_mark_wait` waits for it), and `gk_xfer_after kit mark ups dns` copies
+  from there on, beside the kernels launched since;
 - views that keep their block alive: `gk_buf_view b off n`,
   `gk_buf_view_as b byte_off n dtype`; `gk_buf_none dtype` (empty) and
   `gk_buf_wrap dptr n dtype` (`raw`, an unowned wrapper over foreign device

@@ -108,27 +108,36 @@ theorem isOutRegionB_eq (fn : Fn) (r : Nat) : isOutRegionB fn r = isOutRegion fn
   · simp
   · simp [List.isEmpty_iff.mp h, Fn.thruOn]
 
+/-- `isResRegion`, read off: the result's type is asked first. -/
+def isResRegionB (fn : Fn) (r : Nat) : Bool :=
+  isOutRegionB fn r && !(fn.resFree &&
+    (fn.textAt (r - fn.nvars) && !fn.lendsAt (r - fn.nvars)))
+
+theorem isResRegionB_eq (fn : Fn) (r : Nat) : isResRegionB fn r = isResRegion fn r := by
+  unfold isResRegionB isResRegion
+  rw [isOutRegionB_eq, Bool.and_left_comm fn.resFree]
+
 /-- The result's end: set, of the result type and mode, borrowing and
     holding only what the summary names (or a parameter's region), and an
     owned view-free result holding nothing. -/
 def resEndB (fn : Fn) (Δ : Ctx) : Bool :=
   match Δ fn.params.length with
   | some Er => Er.live && decide (Er.ty = fn.resTy) && decide (Er.mode = resMode fn) &&
-      Er.path.all (fun d => isOutRegionB fn d.root || decide ((d.root, d.kind) ∈ fn.lends)) &&
-      Er.held.all (fun d => isOutRegionB fn d.root || decide ((d.root, d.kind) ∈ fn.rholds)) &&
+      Er.path.all (fun d => isResRegionB fn d.root || decide ((d.root, d.kind) ∈ fn.lends)) &&
+      Er.held.all (fun d => isResRegionB fn d.root || decide ((d.root, d.kind) ∈ fn.rholds)) &&
       (!fn.resOwn || fn.resTy.holdsView || Er.held.isEmpty)
   | none => false
 
 theorem resEndB_sound {fn : Fn} {Δ : Ctx} (h : resEndB fn Δ = true) :
     ∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧ Er.mode = resMode fn ∧
-      (∀ d ∈ Er.path, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
-      (∀ d ∈ Er.held, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (∀ d ∈ Er.path, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = []) := by
   unfold resEndB at h
   split at h
   · rename_i Er hEr
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true',
-      List.all_eq_true, List.isEmpty_iff, isOutRegionB_eq] at h
+      List.all_eq_true, List.isEmpty_iff, isResRegionB_eq] at h
     obtain ⟨⟨⟨⟨⟨hl, ht⟩, hm⟩, hp⟩, hh⟩, he⟩ := h
     refine ⟨Er, hEr, hl, ht, hm, fun d hd => hp d hd, fun d hd => hh d hd, fun ho hv => ?_⟩
     rcases he with (he | he) | he
@@ -280,7 +289,8 @@ theorem dtorParamsB_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) 
     environment as the receiver and the captures after, and what it lends
     and holds is within the interface's; and it changes no elements through
     a borrow (`noThruB`), or the interface is code that does too
-    (`thruSet`), with an environment that holds no views, taken lent. -/
+    (`thruSet`) and has no `thru` parameter, with an environment that holds
+    no views, taken lent. -/
 def implementsB (P : Prog) (f : Nat) (te : Ty) (cs : List (Var × PMode × Ty)) (σ : Nat) : Bool :=
   match P[f]?, P[σ]? with
   | some fn, some sig =>
@@ -289,7 +299,8 @@ def implementsB (P : Prog) (f : Nat) (te : Ty) (cs : List (Var × PMode × Ty)) 
     decide (fn.resTy = sig.resTy) && decide (fn.resOwn = sig.resOwn) &&
     fn.lends.all (fun x => decide (x ∈ sig.lends)) && fn.rholds.all (fun x => decide (x ∈ sig.rholds)) &&
     fn.outHolds.all (fun x => decide (x ∈ sig.outHolds)) &&
-    (noThruB P f || (decide (σ ∈ thruSet P) && !te.holdsView && decide (sig.recvMode = .inp))) &&
+    (noThruB P f || (decide (σ ∈ thruSet P) && !te.holdsView && decide (sig.recvMode = .inp) &&
+      sig.thruOn.isEmpty)) &&
     decide (fn.thruOn = [])
   | _, _ => false
 
@@ -306,9 +317,9 @@ theorem implementsB_sound {P : Prog} {f : Nat} {te : Ty} {cs : List (Var × PMod
     · rcases hcs with h0 | h0
       · exact absurd h0 hne
       · exact h0
-    · rcases hnt with hnt | ⟨⟨hre, hv⟩, hm⟩
+    · rcases hnt with hnt | ⟨⟨⟨hre, hv⟩, hm⟩, hst⟩
       · exact absurd ht (noThruB_sound hnt)
-      · exact ⟨thruSet_sound hre, hv, hm⟩
+      · exact ⟨thruSet_sound hre, hv, hm, hst⟩
   · cases h
 
 /-- `CodeOK`, decided method by method. -/

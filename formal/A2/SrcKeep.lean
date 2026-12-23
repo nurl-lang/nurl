@@ -89,7 +89,7 @@ theorem CtxRel.anchRS {Γ Γ' : Ctx} (h : CtxRel Γ Γ') {F V : List Var} (hanch
     obtain ⟨E1, h1⟩ := Option.isSome_iff_exists.mp hs
     obtain ⟨E0', h0', hm1, ht1⟩ := h.mode d.root E1 h1
     rw [hEr] at h0'; cases h0'
-    exact Or.inr (Or.inl ⟨hk, E1, h1, hm1.trans hr, ht1.trans ht⟩)
+    exact Or.inr (Or.inl ⟨hk, E1, h1, hm1.trans hr, by rw [ht1]; exact ht⟩)
   · have hs := h.dom d.root
     rw [hEr] at hs
     obtain ⟨E1, h1⟩ := Option.isSome_iff_exists.mp hs

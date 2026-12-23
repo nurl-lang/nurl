@@ -148,8 +148,8 @@ theorem D_end {Γ0 : Ctx} (h : NoRootb Γ0) :
     (∀ v E, D Γ0 v = some E → E.dtor = false ∧ E.dbind = false) ∧
     (∃ Er, D Γ0 wrap.params.length = some Er ∧ Er.live = true ∧ Er.ty = wrap.resTy ∧
       Er.mode = resMode wrap ∧
-      (∀ d ∈ Er.path, isRegionIdx wrap d.root ∨ (d.root, d.kind) ∈ wrap.lends) ∧
-      (∀ d ∈ Er.held, isRegionIdx wrap d.root ∨ (d.root, d.kind) ∈ wrap.rholds) ∧
+      (∀ d ∈ Er.path, isResRegion wrap d.root ∨ (d.root, d.kind) ∈ wrap.lends) ∧
+      (∀ d ∈ Er.held, isResRegion wrap d.root ∨ (d.root, d.kind) ∈ wrap.rholds) ∧
       (wrap.resOwn = true → wrap.resTy.holdsView = false → Er.held = [])) ∧
     (∀ i (h : i < wrap.params.length) b, wrap.params[i].1 = .inout b →
       ∃ Ei, D Γ0 i = some Ei ∧ Ei.live = true ∧
@@ -231,7 +231,7 @@ def K4 : Ctx := setE K2 2 (ghostE .int 0)
 def Ew : Entry := ⟨.prod (.vec .int) .int, .own, true, [], [], false, false, false, false⟩
 
 theorem callRes_eq : callRes K4 wrap [0] = Ew := by
-  simp [callRes, wrap, argE, K4, K2, K1, setE, upd, heldOfArgs, argMem, coarseMem, compAll, comp, memDeps,
+  simp [callRes, wrap, argE, K4, K2, K1, setE, upd, heldOfRes_eq, resArgs, resArgsAux, Ty.isText, Fn.resFree, argMem, coarseMem, compAll, comp, memDeps,
     argNames, nameDeps, Entry.vdeps, Mode.ownSlot, ownHeld, resMode, Ew, Ea]
 
 theorem K4_noRootb : NoRootb K4 :=

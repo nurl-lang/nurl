@@ -1589,9 +1589,10 @@ kills a region at `.view` (`RegionSpared`). A frame binds no region
 (`MInv.noRegion`), so there `RootbAnch` is all that is asked. -/
 
 /-- A dependency on a region by its handle (what a lent parameter holding
-    views holds of its region, `regionP`). -/
+    views holds of its region, `regionP`): an ordinary one, or a sealed one,
+    of no owning type (AGORA-1316). -/
 def RegionView (Γ : Ctx) (d : Dep) : Prop :=
-  d.kind = .self ∧ ∃ Er, Γ d.root = some Er ∧ Er.mode = .region ∧ Er.ty = .int
+  d.kind = .self ∧ ∃ Er, Γ d.root = some Er ∧ Er.mode = .region ∧ Er.ty.owning = false
 
 /-- Anchored in `F`, or through a view of a region. -/
 def AnchoredIn (Γ : Ctx) (E : Entry) (F : List Var) : Prop :=
@@ -1626,8 +1627,8 @@ theorem RootbAnchR.toAnchF {Γ : Ctx} {F : List Var} (h : RootbAnchR Γ F)
 /-- An anchoring through `Γ` holds through `Γ'` where every region of `Γ`
     is still one. -/
 theorem AnchoredIn.of_regions {Γ Γ' : Ctx} {E : Entry} {F : List Var} (h : AnchoredIn Γ E F)
-    (hreg : ∀ v Er, Γ v = some Er → Er.mode = .region → Er.ty = .int →
-      ∃ Er', Γ' v = some Er' ∧ Er'.mode = .region ∧ Er'.ty = .int) :
+    (hreg : ∀ v Er, Γ v = some Er → Er.mode = .region → Er.ty.owning = false →
+      ∃ Er', Γ' v = some Er' ∧ Er'.mode = .region ∧ Er'.ty.owning = false) :
     AnchoredIn Γ' E F := fun d hd hb =>
   (h d hd hb).imp id fun ⟨hk, _, hEr, hr, ht⟩ => ⟨hk, hreg _ _ hEr hr ht⟩
 
@@ -3477,8 +3478,8 @@ def KeepOK (P : Prog) (fn : Fn) (j : Nat) : Prop :=
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     (∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧
       Er.mode = resMode fn ∧
-      (∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
-      (∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (∀ d ∈ Er.path, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = [])) ∧
     (∀ i (h : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
@@ -3520,8 +3521,8 @@ def FnOK (P : Prog) (fn : Fn) : Prop :=
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     (∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧
       Er.mode = resMode fn ∧
-      (∀ d ∈ Er.path, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
-      (∀ d ∈ Er.held, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (∀ d ∈ Er.path, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = [])) ∧
     (∀ i (h : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isOutRegion fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
@@ -3600,7 +3601,7 @@ theorem CallT.res_sink_free {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args
   have hd' : d ∈ fn.rholds.flatMap (argDeps Γ args) ++ heldOfArgs Γ args := by
     simp only [callRes] at hd; unfold ownHeld at hd; split at hd
     · cases hd
-    · exact hd
+    · exact (List.mem_append.mp hd).elim (List.mem_append_left _) fun h => List.mem_append_right _ (heldOfRes_sub h)
   rcases List.mem_append.mp hd' with hd | hd
   · obtain ⟨jk, hjk, hd⟩ := List.mem_flatMap.mp hd
     obtain ⟨hlt, hmode⟩ := hrh jk hjk
@@ -3690,8 +3691,9 @@ def Implements (P : Prog) (f : Nat) (te : Ty) (cs : List (Var × PMode × Ty)) (
     -- views, and it takes it lent (AGORA-395; an environment handed over,
     -- `StmtT.callcE`, goes to no such code); what it captures by name holds nothing
     -- (`CapsOK`), so every borrow its body changes through is rooted in its
-    -- own frame or in what the call passed
-    (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) ∧
+    -- own frame or in what the call passed; and the interface has no `thru`
+    -- parameter, whose call may pass views (AGORA-1316, stage 4c)
+    (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp ∧ sig.thruOn = []) ∧
     -- (AGORA-1316, stage 2: it changes no lent parameter through, as no call
     -- may hand one an argument, `CallT`)
     fn.thruOn = []

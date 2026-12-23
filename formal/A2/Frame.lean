@@ -704,7 +704,7 @@ theorem killE_rootb {Γ : Ctx} {F : List Var}
     borrowed parameter holds it: a change through it ends every dependency
     on it, `thruEff`, `A2/THRU_PARAM_DESIGN.md`.) -/
 def RegionSpared (Γ : Ctx) (e : Eff) (hv : Bool) (x : Var) : Prop :=
-  (∃ Ex, Γ x = some Ex ∧ Ex.mode = .region ∧ Ex.ty = .int) → e.kills hv .self = false
+  (∃ Ex, Γ x = some Ex ∧ Ex.mode = .region ∧ Ex.ty.owning = false) → e.kills hv .self = false
 
 /-- An effect that spares a view spares the handle too (AGORA-937: a lent
     parameter holds its region by its handle, `regionP`). -/

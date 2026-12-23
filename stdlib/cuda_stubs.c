@@ -70,6 +70,7 @@ int cuMemHostAlloc(void *pp) { if (pp) *(void **)pp = 0; return CUDA_ERROR_NO_DE
 int cuMemFreeHost()          { return CUDA_ERROR_NO_DEVICE; }
 int cuMemHostRegister_v2()   { return CUDA_ERROR_NO_DEVICE; }
 int cuMemHostUnregister()    { return CUDA_ERROR_NO_DEVICE; }
+int cuMemHostGetDevicePointer_v2(void *pd) { if (pd) *(void **)pd = 0; return CUDA_ERROR_NO_DEVICE; }
 
 /* ── streams ─────────────────────────────────────────────────── */
 int cuStreamCreate(void *o)  { if (o) *(void **)o = 0; return CUDA_ERROR_NO_DEVICE; }

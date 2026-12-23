@@ -34,6 +34,14 @@ flowchart LR
   Threads use `C.Elab.elabIR3`, conditional certificates
   `C.Elab.elabIRCond` and `C.Elab.elabIR3Cond`, which build the stubs from
   the assumed functions' records and read none of their statements.
+  A term that says which lent parameters its functions change in place
+  (`Fn.thru`, AGORA-1316) uses `C.Elab.elabIRMarked`: the term the words
+  build, with those marks (`C.Elab.marksOf P`) put on it by `C.Elab.markFn`.
+  The translator infers the marks (`packages/nurl-cert/src/marks.nu`), and
+  nothing trusts them. A mark is taken only on a parameter the summary says
+  the function changes in place, and both ways the callee gets the caller's
+  handle; it says how the checker types the change, and a wrong one is
+  refused.
 
 What stays trusted with Elab.lean is what the ledger names in place of
 `translation`:

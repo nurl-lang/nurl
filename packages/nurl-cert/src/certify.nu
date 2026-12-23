@@ -976,7 +976,7 @@ open A2 C
 // words (`core-ir-words`), and the encodings the term uses (`enc`,
 // cert_enc_ids), each a row (AGORA-1029). `assumed_rows`: one row per
 // assumed function (AGORA-1033).
-@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b elab ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model → Json {
+@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model → Json {
     // the claims a shared row backs: M.race too, for a threaded program
     : s mc ? threads `M.safe M.leak M.race` `M.safe M.leak`
     : s muc ? threads `M.unsafe M.safe M.leak M.race` `M.unsafe M.safe M.leak`
@@ -1001,10 +1001,12 @@ open A2 C
     `formal/CLAIM.md, formal/A2/Semantics.lean` `the NURL formal model (claude-formal)` mc ) )
     ? elab {
         // (a program that spawns: Cert.elab is about C.Elab.elabIR3 / elabIR3Cond;
-        // a conditional program: C.Elab.elabIRCond / elabIR3Cond)
+        // a conditional program: C.Elab.elabIRCond / elabIR3Cond; one with
+        // marked parameters, any of them: C.Elab.elabIRMarked)
         : b has_a > ( vec_len [AssumedRow] assumed_rows ) 0
         : String what ( string_from `the core IR and its words, the part of the translation the kernel does not check: nurlc --emit-core, and the core IR as words (packages/nurl-cert/src/words.nu); the term is checked by the kernel (Elab.lean, theorem Cert.elab: ` )
-        ( string_push_str what ? & threads has_a `C.Elab.elabIR3Cond builds P (with stubs at assumed), its spawn wrappers (spawns) and entry`
+        ( string_push_str what ? marked `C.Elab.elabIRMarked builds P (with stubs at assumed, if any, and the parameters it changes through a borrow marked), its spawn wrappers and entry`
+        ? & threads has_a `C.Elab.elabIR3Cond builds P (with stubs at assumed), its spawn wrappers (spawns) and entry`
         ? threads `C.Elab.elabIR3 builds P, its spawn wrappers (spawns) and entry`
         ? has_a `C.Elab.elabIRCond builds P (with stubs at assumed) and entry`
         `C.Elab.elabIR builds P and entry` )
@@ -1809,7 +1811,7 @@ open A2 C
         // stubs) get no Elab.lean in this step (AGORA-1033).
         : ~ b try_elab F
         ? ( cert_elab_candidate ( string_data . tr lean ) ) {
-            ?? ( cert_elab_lean . r1 out threads cond ( cert_rec_depth . tr lean ) ( cert_lib_names tr ) ) {
+            ?? ( cert_elab_lean . r1 out threads cond ( cert_marked ( string_data . tr lean ) ) ( cert_rec_depth . tr lean ) ( cert_lib_names tr ) ) {
                 T el → { = try_elab ( nc_write ( string_data elab_path ) ( string_data el ) ) }
                 F → {}
             }
@@ -2302,7 +2304,7 @@ open A2 C
     ( mj_str vs `lean_toolchain` ( string_data tc ) )
     ( mj_set m `versions` vs )
 
-    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads elab enc assumed_rows lib_sums caps drops model ) )
+    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ) )
 
     : String text ( json_pretty m )
     ( string_push_char text 10 )

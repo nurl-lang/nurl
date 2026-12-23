@@ -2,8 +2,8 @@
 
 ## Status
 
-Stages 1, 2, 3a, 3b, 4a and 4b have landed (below); 5 is to come. Each
-lands with its full proof, and none weakens a theorem. In place:
+Stages 1, 2, 3a, 3b, 4a, 4b, 4c, 5a and 5b have landed (below); 4d is to
+come. Each lands with its full proof, and none weakens a theorem. In place:
 - `Fn.thru`, `Fn.thruOn` (the entries that name a lent parameter), and
   `thruOK`: a `thru` parameter is lent, of an owning type that holds no
   views, stored into no `inout` parameter (`outHolds`) and lent by no result
@@ -20,19 +20,24 @@ lands with its full proof, and none weakens a theorem. In place:
   by its argument;
 - the call (stage 3b): `CallT` asks `ThruCallOK` of the callee and each
   argument (`thruOK`, through-changing code called only in `thru`
-  functions, no views passed, no kept view, `ThruArgsOK`), and preservation
+  functions, nothing frozen, no kept view, `ThruArgsOK`), and preservation
   holds for such a call (`callCase`, with
   `CallH.typedT`, `CallH.invT`, `CallH.keepT` and `CallH.heldZT`). The
   checker decides it (stage 5a): `fnOK2B` checks a `thru` function's body
   in its view `sigCtxT`, `callB2` a call into one (`thruCallB`, `thruArgsB`),
   and `thruOKRB` a change through a `thru` region. `implementsB` and
   `dtorOKB` still refuse one, as `DtorOK`, `Implements` and A3's
-  `DupFn`/`LockFn` ask `thruOn = []`. The translator puts no parameter in
-  `thru` yet, so nothing changes for any program today. The rule is met:
-  `A2/ThruAddWitness.lean` types `add` below and its call on an owner;
+  `DupFn`/`LockFn` ask `thruOn = []`. The translator marks the parameters (stage 5b).
+  Witness: `A2/ThruAddWitness.lean` types `add` below and its call on an
+  owner;
 - a part-lend at a part parameter (stage 4b, `Fn.thruPart`, below):
   `A2/ThruPartWitness.lean` types `put` and its call on a part of an owner,
-  after which the part is dead.
+  after which the part is dead;
+- what `jira_manager`'s own term asks beside the rule (stage 4c, below): a
+  part looked up by a text borrows the value, not the text; a call ends a
+  stale borrow of the value it changes, and may pass a text beside it.
+  With the `thru` lists and the view-free results' `rholds` set by hand as
+  stage 5b will set them, the checker accepts every function of that term.
 
 ## The program A2 cannot type
 
@@ -284,17 +289,21 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
        ends.
      The plain view is chosen once per function, so the kernel's check of a
      program with no `thru` function costs what it did. `C/ThruWitness.lean`:
-     the kernel accepts `add`, `fwd`, `put` and their calls, and refuses the
-     call beside a second live view.
-   - (5b) The translator and C.Elab:
-     - put a changed handle parameter in `thru` where some call hands it a
-       borrow; `jira_manager`'s `__jira_arr_add_unique` is handed a part of
-       `transitions`;
-     - set `thruPart` where some call hands a part, closed down the calls of
-       part functions;
-     - translate a change through a `thru` parameter directly (`.edit true p
-       op`).
-     Examples measured: jira_manager, smtp_send, ws_deflate_echo.
+     the kernel accepts `add`, `fwd`, `put` and their calls, and refuses a
+     second view of the changed value read after the call.
+   - (5b, landed) The translator and C.Elab. nurl-cert infers the marks
+     from the finished term (`packages/nurl-cert/src/marks.nu`): a parameter
+     the summary says is changed in place (`.inout e`, not a declared
+     `inout`), of a type with no view and no closure, is marked where a call
+     hands it a borrow (a payload, a field, an element, a lent result) or
+     another marked parameter, closed over the calls. A marked parameter is
+     `.inp`, in `thru` and `thruPart`; a change through it is `.edit true p
+     op`; and a borrowed result of a type that holds no view has `rholds =
+     []`. A program with no such call keeps its term. `C.Elab` infers
+     nothing: `markFn` puts the term's own marks (`marksOf`) on the one the
+     core IR's words build, and `Cert.elab` is about that
+     (`elabIRMarked`). `jira_manager` is accepted. `smtp_send` and
+     `ws_deflate_echo` are refused, each for one function (stage 4d, below).
 
 ## Stage 4: a borrowed argument
 
@@ -381,8 +390,8 @@ Steps:
    case). The lift (`callT_ren`) places it at the root the region stands for,
    the caller's owner, from `T_ent` and `T_held` (it holds nothing, unarmed).
    A `thru` callee may call through-changing code, in `thru` functions only.
-   A `thru` call passes no views (`ThruCallOK`'s `callR = []`, lifted by
-   `callR_canon_nil`). `ThruOrReady` allows an inner through-changing callee
+   A `thru` call freezes nothing (`ThruCallOK`'s `argMemF = []`, lifted by
+   `argMemF_canon_nil`; stage 4c below). `ThruOrReady` allows an inner through-changing callee
    that is a `thru` one. An owner root holds nothing (`ThruRootDo`). Witness:
    `A2/ThruFwdWitness.lean`, `fwd` handing its `thru` parameter on to `add`
    (`fwd_ok`, `call_fwd`).
@@ -413,6 +422,52 @@ Steps:
    - its call on `arr`, a part of the owner `t`, is typed (`call_put`);
    - `arr` is dead after the call, `t` live (`post_arr`);
    - a second live view of `t`'s elements beside `arr` is refused (`refused`).
+
+4. (4c) What `jira_manager`'s term asks beside the rule, found by marking
+   `thru` and `thruPart` in it by hand.
+   - (4c-1, landed) **A part looked up by a text.** `json_obj_get t name`
+     lends a `Json` out of `t`. `callRes` said it might also reach what `name`
+     views, so its root was not one (`argRootOf`) and `ThruArgsOK` refused it.
+     A value that holds no view is no part of what a text (`Ty.isText`, a
+     slice of numbers) views, so a borrowed result of such a type
+     (`Fn.resFree`; a number is excluded, as it may be read out of a text, and
+     an owned one borrows and holds nothing) reaches the memory of every
+     argument but the texts (`resArgs`, `heldOfRes`; which are texts is read
+     off the callee's signature, `Fn.textAt`). A summary that
+     does lend it out of a text parameter keeps that one (`Fn.lendsAt`).
+     `FnOK` holds the callee to it: its result reaches no region of a text
+     (`isResRegion`), unless `lends`/`rholds` name it.
+   - (4c-1, landed) **A stale borrow.** `trans_add` still has the
+     `json_obj_get` result it copied `arr` out of when it hands `arr` over.
+     The checker ends such a borrow before the call (`preThruT`): the call is
+     typed from a weaker context (`CallPre`, one `StmtT.sub` step). No rule
+     changes. A borrow read after the call is refused where it is read
+     (`C.ThruWitness.put_old_used`).
+   - (4c-2, landed) **A text handed along.** `add_unique arr name` passes a
+     view beside the value it changes. `ThruCallOK` lets a call pass views to
+     every parameter that has a region (of a type that holds views), and asks
+     only that it freezes nothing (`argMemF Γ fn.params args = []`: no other
+     argument holds memory). In a function with `thru` parameters every
+     ordinary region is **sealed** (`regionS`, in `sigCtxT`): of a type that
+     is neither `.int` (an ordinary region's) nor owning (a `thru` one's), so
+     `ThruCanDo` allows no change through it, not even inside its elements.
+     The memory the views reach is then only read, `ThruArgsOK` keeps the
+     changed root out of it, and the lift needs `S.Rf = []` where it asked
+     `S.R = []`. A closure's interface that changes through a borrow has no
+     `thru` parameter (`Implements`).
+
+5. (4d, to come) **The argument lives on.** A call ends the part it was
+   handed: `arr` is dead after `( put arr )`, and a `thru` parameter handed
+   on is dead in its function (`callPost`'s end at a part parameter's root,
+   which spares no way of reaching it but the root's handle). So a function
+   may hand a part on once. `smtp_send`'s `run` hands its connection, a
+   match's payload, to eight functions in turn, and is refused. An edit
+   through a borrow keeps that borrow (`StmtT.editB`'s `setE … x Ex1`), and a
+   call may keep its argument the same way, where the callee's typing ends
+   with the parameter live (`FnOK`'s final context): its handle is then
+   still the node the argument reaches. `ws_deflate_echo` asks something
+   else beside: a closure's code hands on a parameter its interface takes
+   `.inp`.
 
 ## Open questions for review
 
