@@ -10,7 +10,7 @@
 - **An owner gets back what a join's binding took from it only while it
   still holds that value** (AGORA-1451). After `: String e ? c m ( mk )`,
   `= m ? d e ( mk )` or any other new value for `m` leaked the old one, and
-  `= m ( vec_at v 0 )` released the Vec's element twice.
+  `= m ( vec_at v 0 )` released the Vec's element twice (AGORA-1504).
 
 ### Changed
 
