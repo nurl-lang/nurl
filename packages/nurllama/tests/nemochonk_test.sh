@@ -133,12 +133,14 @@ if [ "$BACKENDS" != cpu ]; then
     for e in NURLLAMA_LAYER_MAJOR=0 NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_RAM=64 "NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_WINDOW=1" "NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_WINDOW=2"; do for sl in 610 700 1100; do
         env NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=$sl $e "$NL" logits "$WORK/q.gguf" "$LETTERS" --ctx 4096 > "$WORK/o" 2>"$WORK/err"
         W=$(sed -n 's/.*\[experts\].* waits=\([0-9]*\).*/\1/p' "$WORK/err")
-        # (4 layers of 2048 · 5 picks in tiles of 64, and one more an expert)
+        # (4 layers of 2048 · 5 picks in tiles of 64, and one more an expert,
+        # once for all four chunks — or, the window shorter, once a window)
+        G=1; lo=640; case $e in *WINDOW=1) G=4; lo=1841 ;; *WINDOW=2) G=2; lo=1841 ;; esac
         T=$(sed -n 's/.*\[experts\].* tiles=\([0-9]*\).*/\1/p' "$WORK/err")
         if ! grep -q "routed experts: $sl of 1200" "$WORK/err"; then bad "2053 positions, $sl slots, $e: not streamed"
         elif ! cmp -s "$WORK/whole" "$WORK/o"; then bad "2053 positions, $sl slots, $e: logits differ from the resident run's"
         elif [ "$e" != NURLLAMA_LAYER_MAJOR=0 ] && [ "$W" != 4 ]; then bad "2053 positions, $sl slots, $e: $W routings waited for, not one a layer"
-        elif [ "$e" != NURLLAMA_LAYER_MAJOR=0 ] && { [ "${T:-0}" -lt 640 ] || [ "$T" -gt 1840 ]; }; then bad "2053 positions, $sl slots, $e: experts decoded $T times"
+        elif [ "$e" != NURLLAMA_LAYER_MAJOR=0 ] && { [ "${T:-0}" -lt $lo ] || [ "$T" -gt $((640 + 1200 * G)) ]; }; then bad "2053 positions, $sl slots, $e: experts decoded $T times"
         elif grep -q 'loaded one after another' "$WORK/err"; then bad "2053 positions, $sl slots, $e: a load failed and was repaired"
         else ok "2053 positions, $sl slots, $e: the resident run's logits, $W routings waited for"; fi
     done; done

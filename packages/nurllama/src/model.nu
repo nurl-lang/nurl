@@ -9846,12 +9846,14 @@ $ `stdlib/core/slice.nu`
 // … and layer L's?
 @ __lm_flow_can LlmImpl m i L → b { ^ & & > L 0 ( __lm_is_moe m L ) > . . . m xc flow grp 0 }
 
-// The chunks that share their rounds in a pass of `nc`: no more than K, for a
+// The chunks that share their rounds in a pass of `nc`: no more than have
+// their mixers run before their experts (__lm_flow_win), nor than K, for a
 // round has room for a chunk's picks, and one expert's of the whole group — a
 // pick a position at most — must fit it.
 @ __lm_flow_grp LlmImpl m i nc → i {
     : i k . m n_expert_used
-    : i g ? < nc LM_FLOW_GRP nc LM_FLOW_GRP
+    : i w ( __lm_flow_win m nc )
+    : i g ? < w LM_FLOW_GRP w LM_FLOW_GRP
     ^ ? < g k g k
 }
 
