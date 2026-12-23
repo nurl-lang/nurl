@@ -18,7 +18,12 @@ if os.environ.get("GGUF_PY"):
     sys.path.insert(0, os.environ["GGUF_PY"])
 import gguf  # noqa: E402
 from PIL import Image  # noqa: E402
-from transformers.models.qwen2_vl.image_processing_qwen2_vl import Qwen2VLImageProcessor  # noqa: E402
+# (nurllama resizes as Pillow does; from version 5 on that is a class of its
+# own, and the plain name resizes with torchvision, a few parts in a thousand off)
+try:
+    from transformers.models.qwen2_vl.image_processing_pil_qwen2_vl import Qwen2VLImageProcessorPil as Qwen2VLImageProcessor  # noqa: E402
+except ImportError:
+    from transformers.models.qwen2_vl.image_processing_qwen2_vl import Qwen2VLImageProcessor  # noqa: E402
 from transformers.models.qwen3_vl.configuration_qwen3_vl import Qwen3VLVisionConfig  # noqa: E402
 from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLVisionModel  # noqa: E402
 
