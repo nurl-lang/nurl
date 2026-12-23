@@ -1,0 +1,223 @@
+// hostio_basic.nu — stdlib/std/hostio.nu (runtime §21b) over the loopback:
+// a batch of datagrams and its answers, a connection, a file, signals, and
+// that a number naming nothing open, or a wrong length, is an error and
+// never memory or a descriptor of somebody else. The clients are std/udp.nu
+// and std/net.nu.
+// requires: live
+
+$ `stdlib/std/hostio.nu`
+$ `stdlib/std/udp.nu`
+$ `stdlib/std/net.nu`
+$ `stdlib/std/fs.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/vec.nu`
+
+@ say s what i x → v {
+    ( nurl_print what )
+    ( nurl_print `=` )
+    ( nurl_println_int x )
+}
+
+@ yes s what b x → v {
+    ( nurl_print what )
+    ( nurl_println ? x `: yes` `: NO` )
+}
+
+@ bytes i n → ( Vec u ) {
+    : ( Vec u ) v ( vec_new [u] )
+    : ~ i k 0
+    ~ < k n { ( vec_push [u] v 0 ) = k + k 1 }
+    ^ v
+}
+
+@ bytes_of s text → ( Vec u ) {
+    : ( Vec u ) v ( vec_new [u] )
+    : ( Slice u ) t ( slice_of_str text )
+    : ~ i k 0
+    ~ < k ( slice_len [u] t ) { ( vec_push [u] v # u ( slice_byte t k ) ) = k + k 1 }
+    ^ v
+}
+
+@ numbers i n i x → ( Vec i ) {
+    : ( Vec i ) v ( vec_new [i] )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v x ) = k + k 1 }
+    ^ v
+}
+
+@ number ( Vec i ) v i k → i { ^ ?? ( vec_get [i] v k ) { T x → x F → -1 } }
+
+@ byte ( Vec u ) v i k → i { ^ ?? ( vec_get [u] v k ) { T x → # i x F → -1 } }
+
+// Wait until `id` has something: 1 to read, 2 to write.
+@ wait i id i what → i {
+    : ( Vec i ) ids ( numbers 1 id )
+    : ( Vec i ) events ( numbers 1 what )
+    : i n ( host_poll ids events 1 5000 )
+    ^ ? > n 0 ( number events 0 ) 0
+}
+
+@ datagrams → v {
+    ( nurl_println `-- datagrams` )
+    : i sk ( host_udp_open `127.0.0.1` 0 F )
+    ( yes `opened` > sk 0 )
+    : i port ( host_port sk )
+    ( yes `a port` > port 0 )
+    : i again ( host_udp_open `127.0.0.1` port F )
+    ( nurl_println ( host_open_error again ) )
+    : i no ( host_udp_open `localhost` port F )
+    ( yes `a name is no address` < no 0 )
+    : ( Vec u ) buf ( bytes 200 )
+    : ( Vec i ) lens ( numbers 3 0 )
+    : ( Vec u ) peers ( bytes 72 )
+    ( say `nothing there` ( host_udp_recv sk buf 50 lens peers ) )
+    : !UdpSocket NetErr cr ( udp_bind `127.0.0.1` 0 )
+    ?? cr {
+        T c → {
+            : !i NetErr s1 ( udp_send_str_to c `one` `127.0.0.1` port )
+            : !i NetErr s2 ( udp_send_str_to c `two two` `127.0.0.1` port )
+            : !i NetErr s3 ( udp_send_str_to c `` `127.0.0.1` port )
+            : !i NetErr s4 ( udp_send_str_to c `four` `127.0.0.1` port )
+            ( say `ready` ( wait sk 1 ) )
+            // three places, so the fourth waits
+            ( say `batch` ( host_udp_recv sk buf 50 lens peers ) )
+            ( say `length 0` ( number lens 0 ) )
+            ( say `length 1` ( number lens 1 ) )
+            ( say `length 2` ( number lens 2 ) )
+            ( say `first byte of 1` ( byte buf 50 ) )
+            ( say `family` ( udp_addr_family peers ) )
+            ( yes `the sender's port` == ( udp_addr_port peers ) ( udp_local_port c ) )
+            // answers: the first and the third, none for the second
+            : ( Vec u ) out ( bytes_of `ONEempty` )
+            : b _a ( vec_set [i] lens 0 3 )
+            : b _b ( vec_set [i] lens 1 0 )
+            : b _c ( vec_set [i] lens 2 5 )
+            ( say `answered` ( host_udp_reply sk out lens ) )
+            ( say `a batch is answered once` ( host_udp_reply sk out lens ) )
+            : ~ i k 0
+            ~ < k 2 {
+                ?? ( udp_recv_from c 100 ) {
+                    T p → {
+                        ( say `got` ( vec_len [u] . p data ) )
+                    }
+                    F e → { ( nurl_println `no answer` ) }
+                }
+                = k + k 1
+            }
+            ( say `the fourth` ( host_udp_recv sk buf 50 lens peers ) )
+            // lengths past what `out` holds: nothing is sent
+            : b _d ( vec_set [i] lens 0 9 )
+            ( say `too long an answer` ( host_udp_reply sk out lens ) )
+        }
+        F e → { ( nurl_println `no client` ) }
+    }
+    ( say `a slot of 0` ( host_udp_recv sk buf 0 lens peers ) )
+    ( say `a slot larger than the buffer` ( host_udp_recv sk buf 201 lens peers ) )
+    ( say `close` ( host_close sk ) )
+    ( say `close again` ( host_close sk ) )
+    ( say `recv when closed` ( host_udp_recv sk buf 50 lens peers ) )
+}
+
+@ connection → v {
+    ( nurl_println `-- a connection` )
+    : i l ( host_tcp_open `127.0.0.1` 0 F )
+    ( yes `listens` > l 0 )
+    : ( Vec u ) peer ( bytes 24 )
+    ( say `nobody there` ( host_accept l peer ) )
+    : ( Vec u ) small ( bytes 23 )
+    ( say `no room for the peer` ( host_accept l small ) )
+    : !TcpConn NetErr cr ( tcp_connect `127.0.0.1` ( host_port l ) )
+    ?? cr {
+        T c → {
+            ( say `ready` ( wait l 1 ) )
+            : i id ( host_accept l peer )
+            ( yes `accepted` > id 0 )
+            ( say `family` ( udp_addr_family peer ) )
+            : ( Vec u ) buf ( bytes_of `0123456789` )
+            ( say `nothing sent` ( host_read id buf 0 10 ) )
+            ( say `written` ( host_write id buf 2 5 ) )
+            ( say `written past the end` ( host_write id buf 8 5 ) )
+            ( say `written from below 0` ( host_write id buf -1 3 ) )
+            ( say `read past the end` ( host_read id buf 8 5 ) )
+            ( say `a huge length` ( host_read id buf 8 0x7FFFFFFFFFFFFFFF ) )
+            ?? ( tcp_read_chunk c 100 ) {
+                T b → { ( say `the client got` ( vec_len [u] b ) ) ( say `from` ( byte b 0 ) ) }
+                F e → { ( nurl_println `no bytes` ) }
+            }
+            : !v NetErr w ( tcp_write_str c `abc` )
+            ( say `ready` ( wait id 1 ) )
+            ( say `read` ( host_read id buf 4 6 ) )
+            ( say `where` ( byte buf 4 ) )
+            ( say `beside it` ( byte buf 7 ) )
+            ( say `a datagram call on it` ( host_udp_reply id buf ( numbers 1 1 ) ) )
+            ( tcp_close_conn c )
+            ( say `ready` ( wait id 1 ) )
+            ( say `the end` ( host_read id buf 0 10 ) )
+            ( say `close` ( host_close id ) )
+            : i old id
+            ( say `read when closed` ( host_read old buf 0 10 ) )
+        }
+        F e → { ( nurl_println `no client` ) }
+    }
+    ( say `close` ( host_close l ) )
+}
+
+@ files → v {
+    ( nurl_println `-- a file` )
+    : s path `hostio_basic.tmp`
+    ?? ( write_file path `some words` ) { T _w → {} F e → { ( nurl_println `not written` ) } }
+    : i f ( host_file_open path )
+    ( yes `opened` > f 0 )
+    : ( Vec u ) buf ( bytes 6 )
+    ( say `read` ( host_read f buf 0 6 ) )
+    ( say `read` ( host_read f buf 0 6 ) )
+    ( say `the end` ( host_read f buf 0 6 ) )
+    ( say `not to be written` ( host_write f buf 0 6 ) )
+    ( say `close` ( host_close f ) )
+    ( yes `a directory is no file` < ( host_file_open `.` ) 0 )
+    ( yes `nor is what is not there` < ( host_file_open `hostio_basic.none` ) 0 )
+    ?? ( file_delete path ) { T _r → {} F e → {} }
+}
+
+@ numbers_of_nothing → v {
+    ( nurl_println `-- numbers of nothing` )
+    : ( Vec u ) buf ( bytes 10 )
+    : ( Vec i ) bad ( vec_new [i] )
+    ( vec_push [i] bad 0 )
+    ( vec_push [i] bad 1 )
+    ( vec_push [i] bad 2 )
+    ( vec_push [i] bad -1 )
+    ( vec_push [i] bad 0x7FFFFFFFFFFFFFFF )
+    ( vec_push [i] bad 0x100001 )
+    : ~ i k 0
+    ~ < k ( vec_len [i] bad ) {
+        : i id ( number bad k )
+        : i sum + + ( host_read id buf 0 10 ) ( host_write id buf 0 10 ) + ( host_close id ) ( host_port id )
+        ( say `error` sum )
+        = k + k 1
+    }
+    : ( Vec i ) events ( numbers 6 1 )
+    ( say `poll of more than there are` ( host_poll bad events 7 0 ) )
+    ( say `poll of none` ( host_poll bad events 0 0 ) )
+}
+
+@ others → v {
+    ( nurl_println `-- signals, users, random` )
+    ( say `no signal is caught yet` ( host_signal ) )
+    ( say `catch` ( host_catch_signals ) )
+    ( say `none came` ( host_signal ) )
+    ( yes `no such user` != ( host_run_as `no-such-user-here` ) 0 )
+    : i a ( host_random )
+    : i b1 ( host_random )
+    ( yes `random` & & >= a 0 >= b1 0 != a b1 )
+}
+
+@ main → i {
+    ( datagrams )
+    ( connection )
+    ( files )
+    ( numbers_of_nothing )
+    ( others )
+    ^ 0
+}

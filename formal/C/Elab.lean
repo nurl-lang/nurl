@@ -1697,6 +1697,59 @@ def hostNumB : List (List Nat × Nat) := [(canvasSleepB, 1), (canvasShouldCloseB
   (audioFreqOfB, 1), (audioSampleRateB, 0), (audioIsSilentB, 1), (audioReadyB, 0),
   (audioOutOpenB, 2)]
 
+/-! #### The host by number (AGORA-1615)
+
+`stdlib/std/hostio.nu` over the C runtime's table of sockets and files
+(`__host_call` in the translator). A row names the call and what each operand
+is; `hostArgsS` makes the term from that, so another call of the kind is
+another row here, in the translator and in `B.summaryTable`. The host reads
+or writes over what it is handed for the call alone and keeps nothing. -/
+
+/-- An operand of a host call: a number; a text it reads; a `Vec` of numbers
+    it reads; one whose elements it writes over, its length unchanged. -/
+inductive HostArg where
+  | num | text | vec | fill
+  deriving DecidableEq
+
+def hostUdpOpenB : List Nat := [104, 111, 115, 116, 95, 117, 100, 112, 95, 111, 112, 101, 110]
+def hostTcpOpenB : List Nat := [104, 111, 115, 116, 95, 116, 99, 112, 95, 111, 112, 101, 110]
+def hostPortB : List Nat := [104, 111, 115, 116, 95, 112, 111, 114, 116]
+def hostUdpRecvB : List Nat := [104, 111, 115, 116, 95, 117, 100, 112, 95, 114, 101, 99, 118]
+def hostUdpReplyB : List Nat := [104, 111, 115, 116, 95, 117, 100, 112, 95, 114, 101, 112, 108, 121]
+def hostAcceptB : List Nat := [104, 111, 115, 116, 95, 97, 99, 99, 101, 112, 116]
+def hostFileOpenB : List Nat := [104, 111, 115, 116, 95, 102, 105, 108, 101, 95, 111, 112, 101, 110]
+def hostReadB : List Nat := [104, 111, 115, 116, 95, 114, 101, 97, 100]
+def hostWriteB : List Nat := [104, 111, 115, 116, 95, 119, 114, 105, 116, 101]
+def hostCloseB : List Nat := [104, 111, 115, 116, 95, 99, 108, 111, 115, 101]
+def hostPollB : List Nat := [104, 111, 115, 116, 95, 112, 111, 108, 108]
+def hostCatchSignalsB : List Nat := [104, 111, 115, 116, 95, 99, 97, 116, 99, 104, 95, 115, 105, 103, 110, 97, 108, 115]
+def hostSignalB : List Nat := [104, 111, 115, 116, 95, 115, 105, 103, 110, 97, 108]
+def hostRunAsB : List Nat := [104, 111, 115, 116, 95, 114, 117, 110, 95, 97, 115]
+def hostRandomB : List Nat := [104, 111, 115, 116, 95, 114, 97, 110, 100, 111, 109]
+/-- The calls and their operands (a call of one with another count is no
+    construct). -/
+def hostCallB : List (List Nat × List HostArg) := [
+  (hostUdpOpenB, [.text, .num, .num]),
+  (hostTcpOpenB, [.text, .num, .num]),
+  (hostPortB, [.num]),
+  (hostUdpRecvB, [.num, .fill, .num, .fill, .fill]),
+  (hostUdpReplyB, [.num, .vec, .vec]),
+  (hostAcceptB, [.num, .fill]),
+  (hostFileOpenB, [.text]),
+  (hostReadB, [.num, .fill, .num, .num]),
+  (hostWriteB, [.num, .vec, .num, .num]),
+  (hostCloseB, [.num]),
+  (hostPollB, [.vec, .fill, .num, .num]),
+  (hostCatchSignalsB, []),
+  (hostSignalB, []),
+  (hostRunAsB, [.text]),
+  (hostRandomB, [])]
+example : hostCallB.map (·.1) = ["host_udp_open", "host_tcp_open", "host_port", "host_udp_recv", "host_udp_reply", "host_accept", "host_file_open", "host_read", "host_write", "host_close", "host_poll", "host_catch_signals", "host_signal", "host_run_as", "host_random"].map bytesOf := by decide +kernel
+
+/-- Does the host write over a `Vec` of the call's (`__host_fills`)? -/
+def hostFillsB (f : List Nat) : Bool :=
+  hostCallB.any fun e => e.1 == f && e.2.contains .fill
+
 /-! #### Channels (step 9)
 
 A `Channel T` (`%Channel__T`) is A2's lock share whose payload is its queue
@@ -1756,7 +1809,8 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     audioFreqOfB, audioSampleRateB, audioIsSilentB, audioReadyB, audioOutOpenB, audioOutPushB], []),
   (0x73747570, [putsB], []),
   (0x5f786f62, [], [boxNewB, boxGetB]),
-  (0x646e6172, [randHexStrB], [])]
+  (0x646e6172, [randHexStrB], []),
+  (0x74736f68, [hostUdpOpenB, hostTcpOpenB, hostPortB, hostUdpRecvB, hostUdpReplyB, hostAcceptB, hostFileOpenB, hostReadB, hostWriteB, hostCloseB, hostPollB, hostCatchSignalsB, hostSignalB, hostRunAsB, hostRandomB], [])]
 
 /-- The exact names, and the prefixes, of every family. -/
 def intrinsicExact : List (List Nat) := intrinsicFam.flatMap (·.2.1)
@@ -1769,7 +1823,7 @@ def lo4 : List Nat → Nat
 
 /-- The families' keys are their names' first four bytes, and the two
     lists are the names `__intrinsic_` tests. -/
-example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi", "puts", "box_", "rand"].map
+example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi", "puts", "box_", "rand", "host"].map
     (fun w => lo4 (bytesOf w)) := by decide +kernel
 example : intrinsicExact = [
     "nurl_println", "nurl_println_int", "nurl_str_cat", "nurl_str_len", "nurl_print",
@@ -1783,7 +1837,8 @@ example : intrinsicExact = [
     "canvas_open", "canvas_present", "canvas_sleep", "canvas_should_close", "canvas_close",
     "canvas_mouse_x", "canvas_mouse_y", "canvas_mouse_btn", "audio_level", "audio_bin",
     "audio_bin_count", "audio_peak_bin", "audio_centroid", "audio_freq_of", "audio_sample_rate",
-    "audio_is_silent", "audio_ready", "audio_out_open", "audio_out_push", "puts", "rand_hex_str"].map bytesOf := by
+    "audio_is_silent", "audio_ready", "audio_out_open", "audio_out_push", "puts", "rand_hex_str",
+    "host_udp_open", "host_tcp_open", "host_port", "host_udp_recv", "host_udp_reply", "host_accept", "host_file_open", "host_read", "host_write", "host_close", "host_poll", "host_catch_signals", "host_signal", "host_run_as", "host_random"].map bytesOf := by
   decide +kernel
 example : intrinsicPrefix = [
     "vec_push__", "vec_len__", "vec_at__", "vec_new__", "vec_free__", "vec_clear__",
@@ -6149,6 +6204,42 @@ def intrHostP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
   else if fb == canvasPresentB || fb == audioOutPushB then textOutP c ops x0 rest
   else M.fail
 
+/-- A host call's operands in order around `st` (`__host_args`): a number
+    read; a text's or a `Vec`'s length read; a `Vec` changed through a
+    borrow, an element of it any number (as `vec_set`'s, `editS`). A literal
+    number or text is nothing to read. -/
+def hostArgsS (c : Ctx) : List (HostArg × W) → Stmt → M (List (Nat × Rhs) × Stmt)
+  | [], st => pure ([], st)
+  | (.num, o) :: r, st => if o == kC then hostArgsS c r st else do
+      let (pre, e) ← operandP c o
+      let y ← M.fresh
+      let (fp, st') ← hostArgsS c r st
+      pure (fp, wrapPre pre (.letv y (.expr e) st'))
+  | (.text, o) :: r, st => if o == kC then hostArgsS c r st else do
+      let tt ← M.fresh
+      let (p0, e) ← readP c o
+      let (fp, st') ← hostArgsS c r st
+      pure (p0 ++ fp, .letv tt (.expr e) st')
+  | (.vec, o) :: r, st => if o == kC then M.fail else do
+      let tt ← M.fresh
+      let (p0, e) ← readP c o
+      let (fp, st') ← hostArgsS c r st
+      pure (p0 ++ fp, .letv tt (.expr e) st')
+  | (.fill, o) :: r, st => if o == kC then M.fail else do
+      let cc ← M.litTemp
+      let (p0, y) ← rdF c o
+      let ed ← editS c o y (.set .any cc)
+      let (fp, st') ← hostArgsS c r st
+      pure (p0 ++ fp, seqS ed st')
+
+/-- A call of the host by number (`intrP`; AGORA-1615): what it does with
+    each operand, then a number the model does not track. -/
+def intrHostioP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  match hostCallB.find? (·.1 == fb) with
+  | some e => if e.2.length == ops.length then hostArgsS c (e.2.zip ops) (anyS x0 rest) else M.fail
+  | none => M.fail
+
 /-! #### Foreign functions of numbers alone (AGORA-1307)
 
 The C library's mathematics (libm) and the C runtime's clocks, sleep, fiber questions and
@@ -6309,6 +6400,7 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   -- (AGORA-1187) libc's `puts`: `nurl_println`'s write (`B.puts_refines`)
   else if k == 0x73747570 then (if wordOf f == putsB then textOutP c ops x0 rest else M.fail)
   else if k == 0x5f786f62 then intrBoxP c (wordOf f) ops x0 rest
+  else if k == 0x74736f68 then intrHostioP c (wordOf f) ops x0 rest
   -- (AGORA-1327) `rand_hex_str`: a fresh String of hex digits, after its
   -- count's read (a number: a field's projection, checked live), or the
   -- panic where the C runtime's CSPRNG fails; it reads nothing of the
@@ -8276,7 +8368,7 @@ def stubThruB (f : W) : Bool :=
   let cs := wordOf f
   cs == stringPushStrB || cs == stringPushCharB || prefixN vecClearB cs || prefixN vecTruncB cs ||
     prefixN vecReserveB cs || prefixN vecShrinkB cs || prefixN vecSetB cs || prefixN vecPutB cs ||
-    cs == stringPushIntB
+    cs == stringPushIntB || hostFillsB cs
 
 
 /-- (AGORA-1074) Is the value an `assign` gives a global a number or a

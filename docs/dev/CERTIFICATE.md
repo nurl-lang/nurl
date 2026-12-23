@@ -342,7 +342,7 @@ runs that do not exhaust the machine.
 
 The classes outside the process are `stdio.out`, `stdio.err`, `stdio.in`,
 `fs.read`, `fs.write`, `fs.meta`, `net.connect`, `net.listen`, `net.dns`,
-`net.io`, `fd`, `fd.std`, `proc.exec`, `proc.signal`, `sys.info`, `env`,
+`net.io`, `fd`, `fd.std`, `proc.exec`, `proc.signal`, `proc.user`, `sys.info`, `env`,
 `args`, `clock`, `random`, `thread`, `device`, `exit` and `panic`, and
 `ffi.unknown` for a runtime function the table has no row for. `compute`
 and `mem` stay inside the process.

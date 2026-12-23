@@ -1,9 +1,13 @@
 # Changelog
 
-## [Unreleased]
+## [0.20.0] — 2026-12-23
+
+Requires NURL 0.107.0.
 
 ### Added
 
+- **The calls of `stdlib/std/hostio.nu` have terms** (AGORA-1615): sockets and files by number. `__host_call` in the translator and `hostCallB` in `C.Elab` say what each operand is (a number, a text or a Vec that is read, a Vec that is written over), and the term follows from that: another call of the kind is another row. Each is an assumed row of `B.summaryTable`, so a server over them is certified whole, and its ledger names the calls it uses and nothing else of the library.
+- **Capability class `proc.user`** (AGORA-1615): a program that can change the user it runs as.
 - **A slice of numbers (`[i`) is an owned value** (AGORA-1573): made by a literal, handed back by a function, bound, given to a variable that held another, chosen by `? c a b`, viewed, looped over, and taken over by a `sink` parameter. Its term is A2's owned `.vec .int`, and `C.Elab` builds the same one, so `Cert.elab` holds for it. A number of one (an element, its length) may be bound, computed with, handed back or handed to a function, though not yet to a closure, and one may be stored into it, also through a parameter that lends it. Before, only a literal that stayed where it was bound had a term. Not translated yet, as before: a slice that is only lent (a parameter handed back, or copied into a struct's field), and a call's slice given straight to a struct's field.
 
 ### Fixed
