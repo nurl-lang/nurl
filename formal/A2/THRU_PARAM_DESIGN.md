@@ -2,8 +2,8 @@
 
 ## Status
 
-Stages 1, 2, 3a, 3b, 4a, 4b, 4c-1 and 5a have landed (below); 4c-2 and 5b
-are to come. Each lands with its full proof, and none weakens a theorem. In place:
+Stages 1, 2, 3a, 3b, 4a, 4b, 4c and 5a have landed (below); 5b
+is to come. Each lands with its full proof, and none weakens a theorem. In place:
 - `Fn.thru`, `Fn.thruOn` (the entries that name a lent parameter), and
   `thruOK`: a `thru` parameter is lent, of an owning type that holds no
   views, stored into no `inout` parameter (`outHolds`) and lent by no result
@@ -20,7 +20,7 @@ are to come. Each lands with its full proof, and none weakens a theorem. In plac
   by its argument;
 - the call (stage 3b): `CallT` asks `ThruCallOK` of the callee and each
   argument (`thruOK`, through-changing code called only in `thru`
-  functions, no views passed, no kept view, `ThruArgsOK`), and preservation
+  functions, nothing frozen, no kept view, `ThruArgsOK`), and preservation
   holds for such a call (`callCase`, with
   `CallH.typedT`, `CallH.invT`, `CallH.keepT` and `CallH.heldZT`). The
   checker decides it (stage 5a): `fnOK2B` checks a `thru` function's body
@@ -34,8 +34,10 @@ are to come. Each lands with its full proof, and none weakens a theorem. In plac
   `A2/ThruPartWitness.lean` types `put` and its call on a part of an owner,
   after which the part is dead;
 - what `jira_manager`'s own term asks beside the rule (stage 4c, below): a
-  part looked up by a text borrows the value, not the text, and a call ends a
-  stale borrow of the value it changes.
+  part looked up by a text borrows the value, not the text; a call ends a
+  stale borrow of the value it changes, and may pass a text beside it.
+  With the `thru` lists and the view-free results' `rholds` set by hand as
+  stage 5b will set them, the checker accepts every function of that term.
 
 ## The program A2 cannot type
 
@@ -384,8 +386,8 @@ Steps:
    case). The lift (`callT_ren`) places it at the root the region stands for,
    the caller's owner, from `T_ent` and `T_held` (it holds nothing, unarmed).
    A `thru` callee may call through-changing code, in `thru` functions only.
-   A `thru` call passes no views (`ThruCallOK`'s `callR = []`, lifted by
-   `callR_canon_nil`). `ThruOrReady` allows an inner through-changing callee
+   A `thru` call freezes nothing (`ThruCallOK`'s `argMemF = []`, lifted by
+   `argMemF_canon_nil`; stage 4c below). `ThruOrReady` allows an inner through-changing callee
    that is a `thru` one. An owner root holds nothing (`ThruRootDo`). Witness:
    `A2/ThruFwdWitness.lean`, `fwd` handing its `thru` parameter on to `add`
    (`fwd_ok`, `call_fwd`).
@@ -437,10 +439,18 @@ Steps:
      typed from a weaker context (`CallPre`, one `StmtT.sub` step). No rule
      changes. A borrow read after the call is refused where it is read
      (`C.ThruWitness.put_old_used`).
-   - (4c-2) **A text handed along.** `ThruCallOK` asks that the call passes
-     no views (`callR Γ args = []`); `add_unique arr name` passes one. No
-     change goes through a text's region, and `ThruArgsOK` already keeps the
-     changed root apart from what the other arguments reach.
+   - (4c-2, landed) **A text handed along.** `add_unique arr name` passes a
+     view beside the value it changes. `ThruCallOK` lets a call pass views to
+     every parameter that has a region (of a type that holds views), and asks
+     only that it freezes nothing (`argMemF Γ fn.params args = []`: no other
+     argument holds memory). In a function with `thru` parameters every
+     ordinary region is **sealed** (`regionS`, in `sigCtxT`): of a type that
+     is neither `.int` (an ordinary region's) nor owning (a `thru` one's), so
+     `ThruCanDo` allows no change through it, not even inside its elements.
+     The memory the views reach is then only read, `ThruArgsOK` keeps the
+     changed root out of it, and the lift needs `S.Rf = []` where it asked
+     `S.R = []`. A closure's interface that changes through a borrow has no
+     `thru` parameter (`Implements`).
 
 ## Open questions for review
 

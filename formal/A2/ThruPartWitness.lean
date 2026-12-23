@@ -116,7 +116,7 @@ theorem thruArgs_put : ThruArgsOK K [] put [1] := by
 theorem call_put : CallT P K [] 0 [1] (callRes K put [1]) (callPost K put [1]) := by
   refine ⟨put, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
     fun _ => Or.inl (callR_regions_of_nil callR_K),
-    fun _ => ⟨put_thruOK, ?_, rfl, by simp [put, add, Fn.thruOn], Or.inl rfl, callR_K⟩, thruArgs_put⟩
+    fun _ => ⟨put_thruOK, ?_, rfl, by simp [put, add, Fn.thruOn], Or.inl rfl, argMemF_nil callR_K⟩, thruArgs_put⟩
   · simp [put, add] at hi; subst hi
     exact ⟨Earr, rfl, rfl, rfl, fun h => by simp [put, add, PMode.moves] at h, fun h => by simp [put, add] at h⟩
   · intro d hd; rw [mutNames_K] at hd; cases hd

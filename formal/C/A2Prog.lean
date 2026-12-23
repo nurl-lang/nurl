@@ -289,7 +289,8 @@ theorem dtorParamsB_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) 
     environment as the receiver and the captures after, and what it lends
     and holds is within the interface's; and it changes no elements through
     a borrow (`noThruB`), or the interface is code that does too
-    (`thruSet`), with an environment that holds no views, taken lent. -/
+    (`thruSet`) and has no `thru` parameter, with an environment that holds
+    no views, taken lent. -/
 def implementsB (P : Prog) (f : Nat) (te : Ty) (cs : List (Var × PMode × Ty)) (σ : Nat) : Bool :=
   match P[f]?, P[σ]? with
   | some fn, some sig =>
@@ -298,7 +299,8 @@ def implementsB (P : Prog) (f : Nat) (te : Ty) (cs : List (Var × PMode × Ty)) 
     decide (fn.resTy = sig.resTy) && decide (fn.resOwn = sig.resOwn) &&
     fn.lends.all (fun x => decide (x ∈ sig.lends)) && fn.rholds.all (fun x => decide (x ∈ sig.rholds)) &&
     fn.outHolds.all (fun x => decide (x ∈ sig.outHolds)) &&
-    (noThruB P f || (decide (σ ∈ thruSet P) && !te.holdsView && decide (sig.recvMode = .inp))) &&
+    (noThruB P f || (decide (σ ∈ thruSet P) && !te.holdsView && decide (sig.recvMode = .inp) &&
+      sig.thruOn.isEmpty)) &&
     decide (fn.thruOn = [])
   | _, _ => false
 
@@ -315,9 +317,9 @@ theorem implementsB_sound {P : Prog} {f : Nat} {te : Ty} {cs : List (Var × PMod
     · rcases hcs with h0 | h0
       · exact absurd h0 hne
       · exact h0
-    · rcases hnt with hnt | ⟨⟨hre, hv⟩, hm⟩
+    · rcases hnt with hnt | ⟨⟨⟨hre, hv⟩, hm⟩, hst⟩
       · exact absurd ht (noThruB_sound hnt)
-      · exact ⟨thruSet_sound hre, hv, hm⟩
+      · exact ⟨thruSet_sound hre, hv, hm, hst⟩
   · cases h
 
 /-- `CodeOK`, decided method by method. -/

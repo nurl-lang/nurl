@@ -1804,7 +1804,7 @@ theorem thruOKRB_sound {T1 : CtxT Entry} {F : List Var} {op : Edit} {tx : Ty} {P
       fun hm ht => ?_⟩
     · rcases hc with (hc | hc) | hc
       · exact Or.inl (canDoB2_sound hc)
-      · exact Or.inr (Or.inl ⟨hc.1.1, hc.2⟩)
+      · exact Or.inr (Or.inl ⟨hc.1.1, hc.1.2, hc.2⟩)
       · refine Or.inr (Or.inr ⟨hc.1.1.1, hc.1.1.2, hc.1.2, fun i he => ?_⟩)
         have := hc.2; rw [he] at this; cases this
     · rcases hfree with hf | ⟨hnr, hdr⟩
