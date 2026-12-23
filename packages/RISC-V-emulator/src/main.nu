@@ -13,6 +13,7 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/env.nu`
 $ `linux.nu`
+$ `host.nu`
 
 : Options { i fuel b count i first ( Vec String ) env }
 
@@ -96,6 +97,7 @@ $ `linux.nu`
 }
 
 @ main → i {
+    ( host_outlives_pipes )
     : ( Vec String ) argv ( env_args_list )
     : Options o ( parse argv )
     ? < . o first 0 { ^ ( usage ) } {}
@@ -107,7 +109,7 @@ $ `linux.nu`
     : ( Vec String ) guest ( vec_new [String] )
     : ~ i k . o first
     ~ < k ( vec_len [String] argv ) { ( vec_push [String] guest ( string_clone ( vec_at [String] argv k ) ) ) = k + k 1 }
-    : Proc p ( proc_new ( machine_new ( machine_user_bits ) 1048576 ) )
+    : Proc p ( proc_new ( machine_new ( machine_user_bits ) 1048576 ) ( host_output ) )
     : ProcEnd e ?? ( proc_load p ( slice_from_vec [u] file ) guest . o env ) {
         T _ → ( proc_run p . o fuel )
         F err → @ ProcEnd { Unloadable err }

@@ -239,7 +239,7 @@ $ `../src/encode.nu`
 
 // system calls with arguments made to break them
 @ test_calls Tally t → v {
-    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) )
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( half_taken ) )
     ( pset p P_BRK + DATA 8192 )
     ( pset p P_BRK_MIN + DATA 8192 )
     ( eq t `brk past everything` ( call p 214 9223372036854775807 0 0 ) + DATA 8192 )
@@ -248,8 +248,13 @@ $ `../src/encode.nu`
     ( eq t `write from nowhere` ( call p 64 1 8 8 ) -14 )
     ( eq t `write of a negative length` ( call p 64 1 DATA -1 ) -22 )
     ( eq t `write of nothing` ( call p 64 1 DATA 0 ) 0 )
+    ( eq t `as much as the host took` ( call p 64 1 DATA 100 ) 50 )
+    ( eq t `the host's error` ( call p 64 2 DATA 100 ) -5 )
     ( eq t `a call nobody knows` ( call p 9999 0 0 0 ) -38 )
 }
+
+// an output that takes half of what it is given, and nothing on descriptor 2
+@ half_taken → ( @ i i ( Vec u ) ) { ^ \ i fd ( Vec u ) bytes → i { ? == fd 2 -5 / ( vec_len [u] bytes ) 2 } }
 
 @ call Proc p i nr i a i c i d → i {
     ( reg_set . p m 17 nr ) ( reg_set . p m 10 a ) ( reg_set . p m 11 c ) ( reg_set . p m 12 d )
@@ -280,6 +285,15 @@ $ `../src/encode.nu`
     ^ ?? ( elf_load m ( slice_from_vec [u] file ) 0 ) { T _ → T F e → F }
 }
 
+// 0 when a process with n arguments starts from the file
+@ started ( Vec u ) file i n → i {
+    : Proc p ( proc_new ( machine_new 30 4096 ) ( half_taken ) )
+    : ( Vec String ) argv ( vec_new [String] )
+    : ~ i k 0
+    ~ < k n { ( vec_push [String] argv ( string_from `argument` ) ) = k + k 1 }
+    ^ ?? ( proc_load p ( slice_from_vec [u] file ) argv ( vec_new [String] ) ) { T _ → 0 F _ → 1 }
+}
+
 @ test_elf Tally t → v {
     ( check t `a sound file loads` ( loads ( with_segment 0 CODE 120 120 ) ) )
     ( check t `an empty file` ! ( loads ( vec_new [u] ) ) )
@@ -300,13 +314,21 @@ $ `../src/encode.nu`
     ( check t `address that wraps with the base` ! ?? ( elf_load low ( slice_from_vec [u] pie ) 1073741824 ) { T _ → T F e → F } )
     ( eq t `and nothing is mapped` ( ctl low M_MAPPED ) 0 )
     // a segment of half the address space is refused before anybody counts
-    // its pages: where the host can reserve 2^46 bytes that would take
-    // minutes
-    : i bits ? ( host_reserves ) 46 30
+    // its pages
+    : i bits ? ( host_reserves ) 38 30
     : Machine wide ( machine_new bits 4 )
     : ( Vec u ) huge ( with_segment 0 0 0 << 1 & - bits 1 63 )
     ( check t `more pages than anybody could count` ! ?? ( elf_load wide ( slice_from_vec [u] huge ) 0 ) { T _ → T F e → F } )
     ( check t `a machine that refused a file takes another` ?? ( elf_load wide ( slice_from_vec [u] ( with_segment 0 CODE 120 120 ) ) 0 ) { T _ → T F e → F } )
+    // where it starts has to be an address too
+    : ( Vec u ) astray ( with_segment 0 CODE 120 120 )
+    ( vec_put [u] astray 31 255 )
+    ( check t `a start outside the address space` ! ( loads astray ) )
+    // the process around it
+    : ( Vec u ) sound ( with_segment 0 CODE 120 120 )
+    ( eq t `a process starts` ( started sound 1 ) 0 )
+    ( eq t `more arguments than fit` ( started sound 300000 ) 1 )
+    ( eq t `a segment where the stack goes` ( started ( with_segment 0 1069547520 120 120 ) 1 ) 1 )
     // every truncation of a sound file is refused or loads, and never more
     : ( Vec u ) whole ( with_segment 0 CODE 120 120 )
     : ~ i n 0

@@ -5,7 +5,6 @@
 // answers ENOSYS, as an old kernel would, and is counted so that the caller
 // can report it.
 
-$ `stdlib/core/posix.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -25,6 +24,9 @@ $ `elf.nu`
     Machine m
     ( Vec i ) st  // the words below
     ( Vec i ) unknown  // numbers of the system calls nobody answered
+    // What the program writes goes here, with the descriptor it chose, 1 or
+    // 2. Returns how many bytes were taken, or a negative error number.
+    ( @ i i ( Vec u ) ) output
 }
 
 // the words of a process
@@ -35,12 +37,13 @@ $ `elf.nu`
 : i P_WORDS 8
 
 : i ENOSYS 38
-: i EIO 5
 : i EBADF 9
 : i EFAULT 14
 : i EINVAL 22
 
-@ proc_new Machine m → Proc { ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) ( vec_new [i] ) } }
+@ proc_new Machine m ( @ i i ( Vec u ) ) output → Proc {
+    ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) ( vec_new [i] ) output }
+}
 
 @ pst Proc p i k → i { ^ ( vec_at [i] . p st k ) }
 
@@ -50,6 +53,9 @@ $ `elf.nu`
 
 : i STACK_SIZE 8388608
 
+// Arguments and environment may take a quarter of the stack, as in Linux.
+: i ARG_MAX 2097152
+
 @ __push_str Machine m i at s t → i {
     : ( Vec u ) bytes ( bytes_from_str t )
     ( vec_push [u] bytes 0 )
@@ -58,15 +64,25 @@ $ `elf.nu`
     ^ to
 }
 
+// what strings take on the stack, their pointers included
+@ __room ( Vec String ) list → i {
+    : ~ i n 8
+    ~ x list { = n + n + ( string_len x ) 9 }
+    ^ n
+}
+
 // Load a program and lay out its first stack frame: argc, argv, envp and
 // the auxiliary vector, as the kernel does.
 @ proc_load Proc p ( Slice u ) elf ( Vec String ) argv ( Vec String ) envp → !v ElfErr {
     : Machine m . p m
+    ? > + ( __room argv ) ( __room envp ) ARG_MAX { ^ @ !v ElfErr { F @ ElfErr { ArgsTooLong } } } {}
     : ElfImage img \ ( elf_load m elf 1073741824 )
     ( pset p P_BRK . img top )
     ( pset p P_BRK_MIN . img top )
     // one page is left free at the top of the address space
     : i top - << 1 & ( ctl m M_BITS ) 63 PAGE_SIZE
+    // a segment may have been put where the stack goes
+    ? ( __any_mapped m - top STACK_SIZE STACK_SIZE ) { ^ @ !v ElfErr { F @ ElfErr { BadLayout } } } {}
     ? ! ( mem_map m - top STACK_SIZE STACK_SIZE | PG_R PG_W ) { ^ @ !v ElfErr { F @ ElfErr { TooBig } } } {}
     : ~ i at - top 16
     // sixteen bytes for AT_RANDOM; the caller's entropy goes in later
@@ -88,6 +104,12 @@ $ `elf.nu`
     ( reg_set m 2 sp )
     ( reg_pc_set m . img entry )
     ^ @ !v ElfErr { T }
+}
+
+@ __any_mapped Machine m i va i len → b {
+    : ~ i at va
+    ~ < at + va len { ? != & ( cg . m pages >> at PAGE_LOG2 ) PG_MAP 0 { ^ T } {} = at + at PAGE_SIZE }
+    ^ F
 }
 
 // ── system calls ────────────────────────────────────────────────
@@ -137,16 +159,11 @@ $ `elf.nu`
     : i k ? > n IO_CHUNK IO_CHUNK n
     : ( Vec u ) bytes ( vec_new [u] )
     ? ! ( mem_read . p m buf k bytes ) { ^ - 0 EFAULT } {}
-    // as many bytes as the host took: a short write is an answer
-    : i done ( __host_write fd bytes )
-    ^ ? < done 0 - 0 EIO done
+    // a short write is an answer; more than there was is none
+    : ( @ i i ( Vec u ) ) output . p output
+    : i done ( output fd bytes )
+    ^ ? > done k k done
 }
-
-unsafe @ __host_write i fd ( Vec u ) bytes → i {
-    ^ ( nurl_fd_write # i32 fd ( vec_data [u] bytes ) ( vec_len [u] bytes ) )
-}
-
-& `c` @ nurl_fd_write i32 fd in * u buf i n → i
 
 @ __sys_writev Proc p i fd i iov i cnt → i {
     ? & != fd 1 != fd 2 { ^ - 0 EBADF } {}
@@ -192,24 +209,8 @@ unsafe @ __host_write i fd ( Vec u ) bytes → i {
 
 // ── running ─────────────────────────────────────────────────────
 
-// What becomes of SIGPIPE: `how` is a handler as the C library takes and
-// returns them. Nothing is done with the value but to give it back.
-unsafe @ __on_closed_pipe i how → i {
-    : i sig ( posix_const `SIGPIPE` )
-    ^ ? < sig 0 how # i ( signal # i32 sig # *u how )
-}
-
-// Run the process until it ends or `limit` instructions have retired. A
-// guest that writes to a pipe nobody reads any more gets an error; the
-// signal that goes with it would end the host.
+// Run the process until it ends or `limit` instructions have retired.
 @ proc_run Proc p i limit → ProcEnd {
-    : i old ( __on_closed_pipe ( posix_const `SIG_IGN` ) )
-    : ProcEnd r ( __proc_run p limit )
-    ( __on_closed_pipe old )
-    ^ r
-}
-
-@ __proc_run Proc p i limit → ProcEnd {
     : Machine m . p m
     : i stop_at + ( machine_retired m ) limit
     ~ T {

@@ -16,6 +16,7 @@ $ `mem.nu`
     BadLayout  // a header or segment that lies outside the file or the address space
     TooBig  // more memory than the machine may map
     InUse  // the machine already has something mapped
+    ArgsTooLong  // the arguments and environment do not fit on the stack
 }
 
 @ elf_err_text ElfErr e → s {
@@ -26,6 +27,7 @@ $ `mem.nu`
         BadLayout → `the file's headers do not make sense`
         TooBig → `the program needs more memory than the machine has`
         InUse → `the machine already holds a program`
+        ArgsTooLong → `the argument list is too long`
     }
 }
 
@@ -83,6 +85,8 @@ $ `mem.nu`
     : i phoff ( __u64 f 32 )
     : i phent ( __u16 f 54 )
     : i phnum ( __u16 f 56 )
+    : i start ( __u64 f 24 )
+    ? ! & ( va_ok m start ) ( va_ok m + base start ) { ^ @ !ElfImage ElfErr { F @ ElfErr { BadLayout } } } {}
     ? | | != phent 56 > * phent phnum PHDR_MAX ! ( __inside phoff * phent phnum size ) { ^ @ !ElfImage ElfErr { F @ ElfErr { BadLayout } } } {}
     : ~ i top 0
     : ~ i phdr 0
@@ -125,7 +129,7 @@ $ `mem.nu`
         ? & <= off phoff <= + phoff * phnum phent + off filesz { = phdr + va - phoff off } {}
     }
     ? == top 0 { ^ @ !ElfImage ElfErr { F @ ElfErr { BadLayout } } } {}
-    ^ @ !ElfImage ElfErr { T @ ElfImage { + base ( __u64 f 24 ) phdr phnum phent top } }
+    ^ @ !ElfImage ElfErr { T @ ElfImage { + base start phdr phnum phent top } }
 }
 
 // Map a segment's pages, and note in `done` what was mapped. Two segments
