@@ -571,6 +571,7 @@ class Oracle:
     def __init__(self, nurlc, work, backend, timeout, cures=False, sanitize=False):
         self.nurlc, self.work, self.backend, self.timeout = nurlc, work, backend, timeout
         self.cures, self.sanitize = cures, sanitize
+        self.ran = []  # a mark for each program the sanitizer ran
         self.env = dict(os.environ, NURL_STDLIB=ROOT)
 
     def run(self, item):
@@ -638,7 +639,8 @@ class Oracle:
             # The next mistake of the same program: another message, or the
             # same one further on.
             if depth < 3 and hit and CURE.search(hit.group("msg")):
-                then, bad = self.follow(d, t, texts, depth + 1)
+                # (What the first cure wrote is a value of the program now.)
+                then, bad = self.follow(d, t, [*texts, code.group(1)], depth + 1)
                 if then and not bad and then != "unused":
                     return then, None
             if hit and hit.group("msg") in others:
@@ -701,6 +703,7 @@ class Oracle:
             r = subprocess.run([exe], capture_output=True, cwd=d, timeout=self.timeout)
         except subprocess.TimeoutExpired:
             return "asan: the program did not end"
+        self.ran.append(1)
         # (…or a report cut short: its marker alone, as holes/check.sh reads it.)
         m = re.search(r"ERROR: (\w+: [a-zA-Z -]+)|runtime error: (.*)|(\w+Sanitizer:DEADLYSIGNAL)",
                       r.stderr.decode("utf-8", "replace"))
@@ -733,7 +736,11 @@ def main():
         print("typematrix: --run builds with nurl.sh, which takes build/nurlc", file=sys.stderr)
         return 2
     k, n = map(int, a.shard.split("/"))
+    if not 1 <= k <= n:
+        ap.error(f"--shard {a.shard}: K/N with 1 <= K <= N")
     todo = [c for j, c in enumerate(cases(a.only, a.forms.split(","))) if j % n == k - 1]
+    if not todo:
+        ap.error("no program selected: nothing would be checked")
     if a.show:
         print(todo[0][0] + "\n" + todo[0][1])
         return 0
@@ -786,7 +793,7 @@ def main():
             json.dump({"family": "type-matrix", "shard": a.shard, "executions": len(todo), "pass": len(todo) - total,
                        "findings": total, "accepted": tally["accept"], "rejected": tally["reject"],
                        "cures": {k or "none": v for k, v in cure.items()} if a.cures else None,
-                       "san_runs": tally["accept"] if a.run else 0}, f, indent=2)
+                       "san_runs": len(orc.ran)}, f, indent=2)
     return 1 if groups else 0
 
 

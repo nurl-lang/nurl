@@ -44993,7 +44993,7 @@ unsafe @ __has_pct_token s ll s name → b {
 // A default is one token: the literal of the type, or none.
 @ __default_cure s ty s pname s got s x i syms → s {
     : s k ( __ty_kind ty syms )
-    : s lit ? ( seq k `f` ) ? ( seq ( nurl_llty got ) `i64` ) ( nurl_str_cat x `.0` ) `0.0`
+    : s lit ? ( seq k `f` ) ? ( seq ( nurl_llty got ) `i64` ) ( nurl_str_cat ( __norm_int_lit x ) `.0` ) `0.0`
     ? ( seq k `i` ) `0`
     ? ( seq k `b` ) `F`
     ? ( seq k `s` ) ( __diag_lit x ) ``
@@ -101786,7 +101786,7 @@ unsafe @ __l2n_list s lst → s {
     } {}
     ? != 0 ( nurl_str_len code ) {
         ? & == place CURE_FIRST ( seq tk `l` ) {
-            ^ ( nurl_str_cat3 ` Name the slice first — right after a function's name a '[' opens type arguments: ': v ` code `', then pass 'v'.` )
+            ^ ( nurl_str_cat3 ` Name the slice first — right after a function's name a '[' opens type arguments: ': xs ` code `', then pass 'xs'.` )
         } {}
         ^ ( nurl_str_cat4 ` Write '` code `'` ( nurl_str_cat3 ( __conv_note from to x syms ) `.` ( __code_imports syms code ) ) )
     } {}
@@ -101804,8 +101804,8 @@ unsafe @ __l2n_list s lst → s {
         ^ ( nurl_str_cat ( nurl_str_cat4 ` A '` ( llvm_to_nurl to ) `' is the address of one, and this is the value itself: a place declared '` ( llvm_to_nurl from ) ) `', without the '*', holds it.` )
     } {}
     ? | != 0 ( nurl_str_starts x `@` ) & & ( seq fk `t` ) ( seq tk `t` ) != 0 ( nurl_str_starts x `( ` ) {
-        : s named ( __conv_code from to `v` syms 0 )
-        ? != 0 ( nurl_str_len named ) { ^ ( nurl_str_cat ( nurl_str_cat4 ` Name the value first: ': v ` x `', then write '` named ) `'.` ) } {}
+        : s named ( __conv_code from to `x` syms 0 )
+        ? != 0 ( nurl_str_len named ) { ^ ( nurl_str_cat ( nurl_str_cat4 ` Name the value first: ': x ` x `', then write '` named ) `'.` ) } {}
     } {}
     ? & | ( seq fk `o` ) ( seq fk `r` ) != 0 ( nurl_str_len ( __conv_code ( compound_field_type ( nurl_llty from ) 1 ) to `v` syms 0 ) ) {
         ^ ( nurl_str_cat4 ` Match it, and use the value inside the arm: '?? ` x ? ( seq fk `r` ) ` { T v → … F e → … }'` ` { T v → … F → … }'` `.` )
