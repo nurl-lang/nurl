@@ -179,11 +179,19 @@ def verdicts(results, jobs):
     """The engine's verdict on every program of a `run.py` results
     file against the reference's verdict in it."""
     ref = {}
+    made = None
     for line in open(results, encoding="utf-8"):
         f = line.rstrip("\n").split("\t")
+        if f[0] == "#made-by":
+            made = f[1]
         if len(f) < 3:
             continue
         ref[f[0]] = "runs-clean" if f[2] == "runs-clean" else ("skip" if f[1] == "skip" else "rejected")
+    if made != fromnurlc.made_by():
+        # (a verdict of another reference checker, or on another nurlc's IR,
+        # says nothing of this one)
+        print(f"engcmp: {results} was not made by this nurlc and this tools/ncore: run tools/ncore/run.py first")
+        return 2
     holes = os.path.join(ROOT, "tools", "fuzz", "holes")
     work = []
     for name in sorted(ref):

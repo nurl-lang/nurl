@@ -16,7 +16,7 @@ compiler/tests/diag_closure_assign_ends_borrows.nu:47:5: error: 'v' uses a view 
     ( nurl_println v )
     ^
   note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
-compiler/tests/diag_closure_assign_ends_borrows.nu:55:5: error: 'g' holds 's', which it, or a closure it holds, took over when it was made and gave away when it ran at line 54: another run has none to give. Run 'g' once, make it anew before each run, or have its body hand over a copy: ( mem_dup s ).
+compiler/tests/diag_closure_assign_ends_borrows.nu:55:5: error: 'g' holds 's', which it, or a closure it holds, took over when it was made and gave away when it ran at line 54: another run has none to give. Run 'g' once, or let the closure whose body gives it away give a copy: ( mem_dup s ).
     ( g )
     ^
   note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)

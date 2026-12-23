@@ -4964,7 +4964,12 @@ class FnCheck:
                         break
             for (k, path, eff) in sm["effects"]:
                 if k < ncap:
-                    for place, pdt in zip(caps.get(k, ()), capdeep.get(k, ())):
+                    for place, pdt, cl in zip(caps.get(k, ()), capdeep.get(k, ()), caploans.get(k, ())):
+                        # (what the env took over is its own: the body changes
+                        # that, and nothing of the binding it came from, whose
+                        # views ended with the move)
+                        if self.loans[cl][1] == "share":
+                            continue
                         cur = st.vals.get(place[0])
                         if (eff == "replace" and not path and not place[1] and cur is not None and cur.own == "L"
                                 and self.fn.vars[place[0]].kind == "local"):
@@ -5031,7 +5036,9 @@ class FnCheck:
                 # (…and where the panic of one that gave a capture away is
                 # caught, the binding may have none, AGORA-1507)
                 for k, unw in sm.get("gives", ()):
-                    for place in caps.get(k, ()) if unw else ():
+                    for place, cl in zip(caps.get(k, ()), caploans.get(k, ())) if unw else ():
+                        if self.loans[cl][1] == "share":
+                            continue
                         cur = st.vals.get(place[0])
                         if cur is not None and cur.own in ("O", "P") and not place[1]:
                             st.vals[place[0]] = AV("X")

@@ -288,6 +288,7 @@ def main(argv):
         # it as the reference, so a run over some probes writes its own)
         out = "results_clean.tsv" if CLEAN else "results_nurlc.tsv" if whole else "results_subset.tsv"
         with open(os.path.join(HERE, out), "w", encoding="utf-8") as f:
+            f.write(f"#made-by\t{fromnurlc.made_by()}\n")
             f.write("".join(f"{n}\t{st}\t{err if err else detail}\n" for n, st, detail, err in done))
     if whole and not CLEAN:
         return disagreements(done, write_list)

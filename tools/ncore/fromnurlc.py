@@ -15,6 +15,7 @@ checker the way the compiler lowered it.
   ty    type  class  drops[c]  base  A n targ…  F n (name type)…  V n (variant npay ptype…)…
   virt  callee  impl…
 """
+import hashlib
 import os
 import subprocess
 
@@ -32,6 +33,20 @@ SCALAR_NAMES = {"i64": "i", "i1": "b", "double": "f", "float": "f32", "void": "v
 # Library handles over one payload, and the ones whose copies share it.
 SHARED_HANDLES = {"Rc", "Arc", "Shared"}
 HANDLES_OF_ONE = SHARED_HANDLES | {"Channel", "Locked", "RwLocked", "Deque", "Set"}
+
+def made_by():
+    """What a results file of run.py holds the verdicts of: this reference
+    checker on this nurlc's IR, as one hash."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    h = hashlib.sha256()
+    for f in ("ir.py", "fromnurlc.py", "derive.py", "check.py"):
+        with open(os.path.join(here, f), "rb") as src:
+            h.update(src.read())
+    with open(nurlc_binary(), "rb") as src:
+        h.update(src.read())
+    return h.hexdigest()
+
+
 KINDS = {0: "param", 1: "local", 2: "temp", 3: "param"}
 VF_KNOWN = (1 << 16) - 1  # the flags of a variable docs/dev/CORE_IR.md lists
 

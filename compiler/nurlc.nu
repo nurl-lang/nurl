@@ -19617,7 +19617,7 @@ unsafe @ eng_byte s w i k → i {
         ^ ( nurl_str_cat4
         ( nurl_str_cat4 what ` holds ` src `, which it, or a closure it holds, took over when it was made ` )
         ( nurl_str_cat3 `and gave away when it ran at line ` ( nurl_str_int ( el_end_line l ) ) `: another run has none to give. ` )
-        ( nurl_str_cat3 `Run ` what ` once, make it anew before each run, or have its body hand over a copy` )
+        ( nurl_str_cat3 `Run ` what ` once, or let the closure whose body gives it away give a copy` )
         ? == 0 ( nurl_str_len b ) `.` ( nurl_str_cat3 `: ( mem_dup ` b ` ).` ) )
     } {}
     : s ended ( nurl_str_cat4 ` ended at line ` ( nurl_str_int ( el_end_line l ) ) ` — ` ( eng_end_why l ) )
@@ -23364,7 +23364,10 @@ unsafe @ eng_byte s w i k → i {
                 ? < pk ncap {
                     = k 0
                     ~ < k ( wv_len caps ) {
-                        ? == ( wv_at caps k ) pk {
+                        // (what the env took over is its own: the body
+                        // changes that, and nothing of the binding it came
+                        // from, whose views ended with the move)
+                        ? & == ( wv_at caps k ) pk != ( el_kind ( wv_at capl / k 2 ) ) LK_SHARE {
                             : i place ( wv_at caps + k 1 )
                             : i cv ( pl_var place )
                             : i cav ( st_av st cv )
@@ -23487,7 +23490,7 @@ unsafe @ eng_byte s w i k → i {
                 ~ < k ( wv_len caps ) {
                     : i place ( wv_at caps + k 1 )
                     : i cown ( st_own st ( pl_var place ) )
-                    ? && && ( sm_has f SM_GIVES ( tp2 ( wv_at caps k ) 1 ) ) == ( pl_path place ) 0 || == cown OW_O == cown OW_P {
+                    ? && && && ( sm_has f SM_GIVES ( tp2 ( wv_at caps k ) 1 ) ) == ( pl_path place ) 0 || == cown OW_O == cown OW_P != ( el_kind ( wv_at capl / k 2 ) ) LK_SHARE {
                         ( st_put st ( pl_var place ) ( av_make OW_X 0 0 0 F ) )
                         ( mv_note ( pl_var place ) line MV_CLO 0 0 )
                     } {}
