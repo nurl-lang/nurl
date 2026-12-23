@@ -35413,8 +35413,10 @@ unsafe @ gen_ident i lex i syms i cg → s {
 
 // A vector register beside a scalar operator: the operation by its name.
 @ __vector_op_die i lex i tt s lt s rt i line i col → v {
-    : s cure ? | == tt TT_EQEQ == tt TT_NE
-    `compare two registers byte by byte with '( nurl_v128_eqmask8 a b )', a 16-bit mask that is 65535 where they are equal ('== ( nurl_v128_eqmask8 a b ) 65535')`
+    : s cure ? == tt TT_EQEQ
+    `compare two registers byte by byte with '( nurl_v128_eqmask8 a b )', a 16-bit mask that is 65535 when they are equal: '== ( nurl_v128_eqmask8 a b ) 65535'`
+    ? == tt TT_NE
+    `compare two registers byte by byte with '( nurl_v128_eqmask8 a b )', a 16-bit mask that is 65535 when they are equal: '!= ( nurl_v128_eqmask8 a b ) 65535' when they differ`
     ? == tt TT_PLUS `add lanes with '( nurl_v128_add32 a b )', '( nurl_v128_add64 a b )' or '( nurl_v128_add8 a b )'`
     ? == tt TT_MINUS `subtract lanes with '( nurl_v128_sub32 a b )'`
     ? == tt TT_AMP `and two registers with '( nurl_v128_and a b )'`
@@ -97784,20 +97786,22 @@ inline unsafe @ __gen_member_any i lex i syms i cg → s {
 }
 
 // The binding a slice's element is asked at, `. xs k`: one in scope, an
-// integer. The lexer is at it.
-@ __index_name_check i lex i syms s nm → v {
+// integer. The lexer is at it; the slice is written at offset `at`.
+@ __index_name_check i lex i syms s nm i at → v {
     : s ty ( nurl_sym_get syms nm )
     ? | == 0 ( nurl_str_len ty ) & & == 0 ( nurl_sym_len2 syms nm `__ptr` ) == 0 ( nurl_sym_len2 syms nm `__global` ) == 0 ( nurl_sym_len2 syms nm `__param` ) {
         : s near ( __suggest_ident syms nm )
-        ( die lex ( nurl_str_cat3 ( nurl_str_cat3
-        `'` nm `' names no field of a slice and no binding in scope. A slice has 'ptr' and 'length'; an element is read at a literal or at an integer binding ('. xs 0', '. xs k').` )
+        : s xs ( __expr_text lex at )
+        ( die lex ( nurl_str_cat3 ( nurl_str_cat4
+        `'` nm `' names no field of a slice and no binding in scope. A slice has 'ptr' and 'length'; an element is read at a literal or at an integer binding: '. ` ( nurl_str_cat4 xs ` 0', '. ` xs ` k'.` ) )
         ? != 0 ( nurl_str_len near ) ( nurl_str_cat3 ` Did you mean '` near `'?` ) ``
         ` An index that is an expression is bound first: ': i k + n 1'.` ) )
     } {}
     ? & > ( int_width ( nurl_llty ty ) ) 0 ! ( seq ( nurl_llty ty ) `i1` ) { ^ } {}
     : s code ( __conv_code ty `i64` nm syms 0 )
+    : s xs ( __expr_text lex at )
     ( die lex ( nurl_str_cat ( nurl_str_cat4 `'` nm `' is ` ( __ty_named ty syms ) )
-    ( nurl_str_cat `, and an index is an integer.` ? == 0 ( nurl_str_len code ) `` ( nurl_str_cat3 ` Bind it as one first: ': i at ` code `', then read '. xs at'.` ) ) ) )
+    ( nurl_str_cat `, and an index is an integer.` ? == 0 ( nurl_str_len code ) `` ( nurl_str_cat4 ` Bind it as one first: ': i at ` code `', then read '. ` ( nurl_str_cat xs ` at'.` ) ) ) ) )
 }
 
 unsafe @ __gen_member_body i lex i syms i cg → s {
@@ -98083,9 +98087,12 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
             : i idx ( nurl_lex_inum lex )
             : i __sn_l ( nurl_lex_line lex )
             : i __sn_c ( nurl_lex_col lex )
+            ? & __mb_slice < idx 0 {
+                : s xs ( __expr_text lex __mb_at )
+                ( die lex ( nurl_str_cat4 `a slice's elements are numbered from 0, and this index is ` ( nurl_str_int idx ) `. The last one is '. ` ( nurl_str_cat4 xs ` k' with ': i k - . ` xs ` length 1'.` ) ) )
+            } {}
             ( nurl_lex_advance lex )
             ? __mb_slice {
-                ? < idx 0 { ( die_pos lex __sn_l __sn_c ( nurl_str_cat3 `a slice's elements are numbered from 0, and this index is ` ( nurl_str_int idx ) `. The last one is '. xs k' with ': i k - . xs length 1'.` ) ) } {}
                 ^ ( __mb_slice_elem lex syms cg ot ov ( nurl_str_int idx ) `i64` __sn_l __sn_c __mb_tobj __mb_tt __mb_inner_tfo __mb_inner_rk )
             } {
                 // A part of an option or a result, by its number.
@@ -98125,7 +98132,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                 // bounds check; the text is built only for a slice)
                 : i __si_l ( nurl_lex_line lex )
                 : i __si_c ( nurl_lex_col lex )
-                ? & __mb_slice ! | ( seq fname `length` ) ( seq fname `ptr` ) { ( __index_name_check lex syms fname ) } {}
+                ? & __mb_slice ! | ( seq fname `length` ) ( seq fname `ptr` ) { ( __index_name_check lex syms fname __mb_at ) } {}
                 ( nurl_lex_advance lex )
                 // Lint: a slice variable-index access `. slice i` loads the
                 // index binding directly below (not via gen_ident), so mark
@@ -101364,7 +101371,7 @@ unsafe @ __l2n_list s lst → s {
     : s x ( __expr_text lex at )
     ( die_val lex at ( nurl_str_cat ( nurl_str_cat4 `the ` ctx ` index is ` ( __ty_named idx_type g_root_syms ) )
     ( nurl_str_cat3 `, and an index is an integer.` ( __conv_cure idx_type `i64` x CURE_PASSED g_root_syms )
-    ( nurl_str_cat3 ` If '` x `' is the value to store, the index is what is missing: '= . xs <index> <value>' takes both, and the value is one of the element's type.` ) ) ) )
+    ( nurl_str_cat3 ` If '` x `' is the value to store, the index is what is missing: '= . <slice> <index> <value>' takes both, and the value is one of the element's type.` ) ) ) )
 }
 
 // `. x part` of a number, a bool or a float.
@@ -101688,7 +101695,7 @@ unsafe @ __l2n_list s lst → s {
         ? || < d 0 && == c 44 == d 0 {
             ? > k st {
                 : s ty ( llvm_to_nurl ( nurl_str_slice ll + st 1 - - k st 1 ) )
-                = out ? named ( nurl_str_cat4 out ` ` ty ( nurl_str_cat ` ` ( nurl_str_slice `abcdefgh` ? > nth 7 7 nth 1 ) ) ) ( nurl_str_cat4 out ` <` ty `>` )
+                = out ? named ( nurl_str_cat4 out ` ` ty ( nurl_str_cat ` ` ? > nth 7 ( nurl_str_cat `p` ( nurl_str_int + nth 1 ) ) ( nurl_str_slice `abcdefgh` nth 1 ) ) ) ( nurl_str_cat4 out ` <` ty `>` )
                 = nth + nth 1
             } {}
             = st + k 1
@@ -101760,12 +101767,16 @@ unsafe @ __l2n_list s lst → s {
     ^ ( nurl_str_slice x 1 n )
 }
 
-// A text literal that starts with no number: read as one, it is 0.
-@ __text_no_number s x → b {
+// A text literal that starts with no number: read as one, it is 0. (`real`:
+// read as a float, which takes `.5`, `inf` and `nan` too. Either skips
+// blanks.)
+@ __text_no_number s x b real → b {
     ? < ( nurl_str_len x ) 2 { ^ F } {}
     : ( Slice u ) xv ( slice_of_str x )
     : i c ( slice_byte xv 1 )
-    ^ && && && == ( slice_byte xv 0 ) 96 != c 43 && != c 45 != c 32 || < c 48 > c 57
+    ? || != ( slice_byte xv 0 ) 96 || && >= c 48 <= c 57 || == c 43 == c 45 { ^ F } {}
+    ? || == c 32 && >= c 9 <= c 13 { ^ F } {}
+    ^ ! && real || == c 46 || || == c 105 == c 73 || == c 110 == c 78
 }
 
 // The cure of "a `from` stands where a `to` belongs": the code that makes
@@ -101788,7 +101799,7 @@ unsafe @ __l2n_list s lst → s {
         } {}
     } {}
     : s code ( __conv_code from to x syms 0 )
-    ? && ( __text_no_number x ) | ( seq tk `i` ) ( seq tk `f` ) {
+    ? && | ( seq tk `i` ) ( seq tk `f` ) ( __text_no_number x ( seq tk `f` ) ) {
         ^ ( nurl_str_cat ( nurl_str_cat4 ` This text starts with no number, so read as one ('` code `') it is 0. Put the number itself here, or read a text that holds one: '( `
         ( nurl_str_cat ? ( seq tk `f` ) `nurl_str_to_float` `nurl_str_to_int` ` <text> )'.` ) ) ( __code_imports syms code ) )
     } {}
@@ -118703,7 +118714,7 @@ unsafe @ __check_fnty_types_defined i lex i syms s flt → v {
     }
     : s from ? == tt TT_INT ( nurl_str_cat `i64` `` ) ( nurl_str_cat got `` )
     : s src ? == tt TT_STR ( nurl_str_cat ( __diag_lit val ) `` ) ( nurl_str_cat val `` )
-    : s cure ? & == tt TT_INT ( is_float_ty lt ) ( nurl_str_cat3 ` Write it as a float: '` ( __norm_int_lit val ) `.0'.` ) ( __const_retype from cname src is_mutable )
+    : s cure ? & == tt TT_INT ( is_float_ty lt ) ( nurl_str_cat3 ` Write '` ( __norm_int_lit val ) `.0'.` ) ( __const_retype from cname src is_mutable )
     ( die lex ( nurl_str_cat3 ( nurl_str_cat4
     `the global '` cname `' is declared ` ( __ty_named lt syms ) )
     ( nurl_str_cat3 `, and this is ` ( __ty_named from syms ) `.` ) cure ) )

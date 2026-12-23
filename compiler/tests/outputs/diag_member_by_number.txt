@@ -21,7 +21,7 @@ compiler/tests/diag_member_by_number.nu:24:58: error: '.' reads a field of a str
 compiler/tests/diag_member_by_number.nu:26:47: error: a slice's elements are numbered from 0, and this index is -1. The last one is '. xs k' with ': i k - . xs length 1'.
 @ below_zero → i { : [i xs [i | 1 2] ^ . xs -1 }
                                             ^
-compiler/tests/diag_member_by_number.nu:27:49: error: 'count' names no field of a slice and no binding in scope. A slice has 'ptr' and 'length'; an element is read at a literal or at an integer binding ('. xs 0', '. xs k'). An index that is an expression is bound first: ': i k + n 1'.
+compiler/tests/diag_member_by_number.nu:27:49: error: 'count' names no field of a slice and no binding in scope. A slice has 'ptr' and 'length'; an element is read at a literal or at an integer binding: '. xs 0', '. xs k'. An index that is an expression is bound first: ': i k + n 1'.
 @ unknown_name → i { : [i xs [i | 1 2] ^ . xs count }
                                               ^
 compiler/tests/diag_member_by_number.nu:28:52: error: '.' reads a field of a struct, an element of a slice, or through a pointer, and this is '?i' (an option). Its value is reached by matching it: '?? o { T v → … F → … }'.

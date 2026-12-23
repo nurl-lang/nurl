@@ -6,10 +6,10 @@ compiler/tests/diag_type_mistake_patterns.nu:9:10: error: the literal 300 is out
 compiler/tests/diag_type_mistake_patterns.nu:10:12: error: the literal 5000000000 is outside the values of the declared type 'i32' (-2147483648..2147483647). Declare the literal's own type, ': i wide 5000000000', or write a value of the declared one.
 : i32 wide 5000000000
            ^
-compiler/tests/diag_type_mistake_patterns.nu:11:10: error: the global 'half' is declared 'f', and this is 'i'. Write it as a float: '3.0'.
+compiler/tests/diag_type_mistake_patterns.nu:11:10: error: the global 'half' is declared 'f', and this is 'i'. Write '3.0'.
 : f half 3
          ^
-compiler/tests/diag_type_mistake_patterns.nu:12:13: error: the global 'sixteen' is declared 'f', and this is 'i'. Write it as a float: '16.0'.
+compiler/tests/diag_type_mistake_patterns.nu:12:13: error: the global 'sixteen' is declared 'f', and this is 'i'. Write '16.0'.
 : f sixteen 0x10
             ^
 compiler/tests/diag_type_mistake_patterns.nu:13:12: error: the literal 1.0e39 is outside the values of 'f32', whose largest is 3.4028235e38. Declare the global 'f'.
