@@ -98,10 +98,8 @@ $ `linux_file.nu`
     ? ! anon {
         // a private copy of the file's bytes
         : i got ( file_read_into p fd off va len T )
-        // zeroes follow the file's end, but stand for nothing before it
-        : i there - . ( stat_of p fd ) size off
-        ? | < got 0 & < got len < got there { ( mem_unmap . p m va len ) ^ ? < got 0 got - 0 EIO } {}
-        ( mem_mark . p m va len PG_FILE )
+        ? < got 0 { ( mem_unmap . p m va len ) ^ got } {}
+        ( mem_mark . p m va len ? != 0 & flags MAP_SHARED | PG_FILE PG_SHARED PG_FILE )
     } {}
     ^ va
 }
@@ -114,15 +112,17 @@ $ `linux_file.nu`
 @ sys_mprotect Proc p i va i len i prot → i {
     ? != & va PAGE_MASK 0 { ^ - 0 EINVAL } {}
     ? == len 0 { ^ 0 } {}
+    ? ! ( mem_allows . p m va ( page_up len ) PG_MAP ) { ^ - 0 ENOMEM } {}
+    ? & != 0 & prot 2 ( __any_page p va ( page_up len ) PG_SHARED ) { ^ - 0 EACCES } {}
     ^ ? ( mem_protect . p m va ( page_up len ) ( prot_flags prot ) ) 0 - 0 ENOMEM
 }
 
-// Does a page of [va, va + len) come from a file?
-@ __of_a_file Proc p i va i len → b {
+// Has a page of [va, va + len) the flag?
+@ __any_page Proc p i va i len i flag → b {
     : ~ i pg >> va PAGE_LOG2
     : i end + pg >> len PAGE_LOG2
     ~ < pg end {
-        ? != 0 & ( cg . . p m pages pg ) PG_FILE { ^ T } {}
+        ? != 0 & ( cg . . p m pages pg ) flag { ^ T } {}
         = pg + pg 1
     }
     ^ F
@@ -140,7 +140,7 @@ $ `linux_file.nu`
         ? < new old { ( mem_unmap . p m + va new - old new ) } {}
         ^ va
     } {}
-    ? ( __of_a_file p va old ) { ^ - 0 ENOMEM } {}
+    ? ( __any_page p va old PG_FILE ) { ^ - 0 ENOMEM } {}
     : i prot & ( cg . . p m pages >> va PAGE_LOG2 ) 7
     ? ( range_free p + va old - new old ) {
         ^ ? ( mem_map . p m + va old - new old prot ) va - 0 ENOMEM

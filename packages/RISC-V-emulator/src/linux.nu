@@ -100,8 +100,13 @@ $ `linux_file.nu`
     ^ o
 }
 
-// CLOCK_REALTIME 0, CLOCK_MONOTONIC 1 and their relatives, in nanoseconds.
-// Without the host's clock, a nanosecond is an instruction.
+// Clocks 0 to 7: CLOCK_REALTIME 0 and its coarse form 5; CLOCK_MONOTONIC 1,
+// 4, 6, 7; the time of the process and the thread, 2 and 3, which is counted
+// as if they always ran. The others are not here.
+@ __is_clock i clock → b { ^ & >= clock 0 <= clock 7 }
+
+// What such a clock shows, in nanoseconds. Without the host's clock, a
+// nanosecond is an instruction.
 @ clock_ns Proc p i clock → i {
     ? == ( pst p P_HOST ) 0 { ^ ( machine_retired . p m ) } {}
     ^ ? | == clock 0 == clock 5 ( nurl_realtime_ns ) ( monotonic_ns )
@@ -131,7 +136,9 @@ $ `linux_file.nu`
     ? ! ( mem_read . p m req 16 raw ) { ^ - 0 EFAULT } {}
     : i sec ( slice_u64_le ( slice_from_vec [u] raw ) 0 )
     : i ns ( slice_u64_le ( slice_from_vec [u] raw ) 8 )
-    ? | | < sec 0 < ns 0 >= ns 1000000000 { ^ - 0 EINVAL } {}
+    ? | | | < sec 0 < ns 0 >= ns 1000000000 ! ( __is_clock clock ) { ^ - 0 EINVAL } {}
+    // the clocks that go on while everybody sleeps
+    ? ! | | == clock 0 == clock 1 == clock 7 { ^ - 0 ENOTSUP } {}
     ? == ( pst p P_HOST ) 0 { ^ 0 } {}
     // later than any clock comes to is as good as never
     : i want + * ? > sec SLEEP_MOST SLEEP_MOST sec 1000000000 ns
@@ -179,8 +186,8 @@ $ `linux_file.nu`
         98 → ( __sys_futex p a c d )
         99 → 0  // set_robust_list
         101 → ( __sys_sleep p a 1 F )
-        113 → ( __put_time p c ( clock_ns p a ) 1 )
-        114 → ( __put_time p c 1 1 )  // clock_getres
+        113 → ? ( __is_clock a ) ( __put_time p c ( clock_ns p a ) 1 ) - 0 EINVAL
+        114 → ? ( __is_clock a ) ( __put_time p c 1 1 ) - 0 EINVAL  // clock_getres
         115 → ( __sys_sleep p d a != & c 1 0 )  // TIMER_ABSTIME
         123 → ( __sys_affinity p c d )
         124 → 0  // sched_yield

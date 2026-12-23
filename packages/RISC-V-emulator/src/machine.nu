@@ -43,6 +43,8 @@ $ `layout.nu`
 : i PG_USED 16
 // the page began as a copy of a part of a file
 : i PG_FILE 64
+// the page shows a file that others see, too: it is never to be written
+: i PG_SHARED 128
 
 : i PG_FLAGS 255
 

@@ -33,9 +33,10 @@ $ `proc.nu`
 }
 
 // Read up to n bytes of a file at `off` to guest address `buf`; the count,
-// or a negative error. `force` writes to pages the guest may not. An error
-// after some of it is a short read; the next one finds it again.
-@ file_read_into Proc p i fd i off i buf i n b force → i {
+// or a negative error. An error after some of it is a short read, and the
+// next one finds it again; but `mapping` has no next one, so there it is an
+// error. It also writes to pages the guest may not.
+@ file_read_into Proc p i fd i off i buf i n b mapping → i {
     ? < off 0 { ^ - 0 EINVAL } {}
     ?? . ( vec_at [GFile] . p files fd ) f {
         T file → {
@@ -44,11 +45,11 @@ $ `proc.nu`
                 : i k ? > - n done IO_CHUNK IO_CHUNK - n done
                 : ( Vec u ) got ?? ( pfile_read_vec_at file + off done k ) {
                     T bytes → bytes
-                    F _ → { ^ ? > done 0 done - 0 EIO }
+                    F _ → { ^ ? & > done 0 ! mapping done - 0 EIO }
                 }
                 : i len ( vec_len [u] got )
                 ? == len 0 { ^ done } {}
-                ? ! ( mem_write . p m + buf done ( slice_from_vec [u] got ) force ) { ^ ? > done 0 done - 0 EFAULT } {}
+                ? ! ( mem_write . p m + buf done ( slice_from_vec [u] got ) mapping ) { ^ ? > done 0 done - 0 EFAULT } {}
                 = done + done len
             }
             ^ done

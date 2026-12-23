@@ -62,6 +62,7 @@ $ `run.nu`
 : i ESPIPE 29
 : i EAGAIN 11
 : i ENOSYS 38
+: i ENOTSUP 95
 
 @ std_stream i kind → GFile { ^ @ GFile { kind @ ?PFile { F } 0 } }
 

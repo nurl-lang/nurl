@@ -395,9 +395,8 @@ $ `../src/encode.nu`
     : String here ( string_concat dir ( string_from `/inside` ) )
     : String out ( string_concat dir ( string_from `/out` ) )
     : String in ( string_concat dir ( string_from `/in` ) )
-    ?? ( write_file ( string_data here ) `0123456789` ) { T _ → {} F _ → {} }
-    ?? ( fs_symlink `/etc/passwd` ( string_data out ) ) { T _ → {} F _ → {} }
-    ?? ( fs_symlink `inside` ( string_data in ) ) { T _ → {} F _ → {} }
+    : String away ?? ( fs_tempdir `` `rv` ) { T d → ( string_concat d ( string_from `/secret` ) ) F _ → { ( check t `another directory` F ) ^ v } }
+    ? ! & & & ( made t here `0123456789` ) ( made t away `secret` ) ( linked t `inside` in ) ( linked t ( string_data away ) out ) { ^ v } {}
     ( proc_allow_dir p ( string_data dir ) )
     ( put_name p out )
     ( eq t `a link that leads outside` ( call p 56 -100 DATA 0 ) -2 )
@@ -411,7 +410,7 @@ $ `../src/encode.nu`
     : FileStat st ?? ( fs_stat ( string_data here ) ) { T s1 → s1 F _ → ( _fs_stat_zero ) }
     ( eq t `the file's number` ( load_bytes . p m + DATA 520 8 ) . st ino )
     ( eq t `the file's size` ( load_bytes . p m + DATA 560 8 ) 10 )
-    ?? ( write_file ( string_data here ) `0123456789abcdef` ) { T _ → {} F _ → {} }
+    ? ! ( made t here `0123456789abcdef` ) { ^ v } {}
     ( call p 80 a + DATA 512 0 )
     ( eq t `the file has grown` ( load_bytes . p m + DATA 560 8 ) 16 )
     ( eq t `its new end` ( call p 62 a 0 2 ) 16 )
@@ -419,7 +418,7 @@ $ `../src/encode.nu`
     // a name beside the directory that only another system would take for one
     // inside it
     : String odd ( string_concat dir ( string_from `\\x` ) )
-    ?? ( write_file ( string_data odd ) `secret` ) { T _ → {} F _ → {} }
+    ? ! ( made t odd `secret` ) { ^ v } {}
     ( put_name p odd )
     ( eq t `a backslash is part of a name` ( call p 56 -100 DATA 0 ) -2 )
 
@@ -435,6 +434,62 @@ $ `../src/encode.nu`
     ( eq t `its bytes` ( load_bytes . p m + at 10 2 ) 25185 )
     ( eq t `it does not grow` ( call4 p 216 at 4096 8192 1 ) -12 )
     ( eq t `it shrinks` ( call4 p 216 at 4096 4096 1 ) at )
+    ( eq t `a copy may be written to` ( call p 226 at 4096 3 ) 0 )
+    : i seen ( map_file p 0 4096 1 a 0 )
+    ( eq t `what others see may not` ( call p 226 seen 4096 3 ) -13 )
+    ( eq t `only be read` ( call p 226 seen 4096 1 ) 0 )
+}
+
+// A file that can be read up to a point and not from there on: memory of
+// this very process, with a hole behind it. Only Linux has it.
+@ test_read_error Tally t → v {
+    : String maps ?? ( read_file `/proc/self/maps` ) { T x → x F _ → { ^ v } }
+    : ( Vec String ) lines ( string_split maps `\n` )
+    : ~ i end 0
+    ~ line lines {
+        : ( Vec String ) ends ( string_split ( vec_at [String] ( string_split line ` ` ) 0 ) `-` )
+        ? == ( vec_len [String] ends ) 2 {
+            // the first run of regions without a hole
+            ? | == end 0 == ( hex_of ( vec_at [String] ends 0 ) ) end { = end ( hex_of ( vec_at [String] ends 1 ) ) } {}
+        } {}
+    }
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( proc_allow_dir p `/proc/self` )
+    ( put_name p ( string_from `/proc/self/mem` ) )
+    : i fd ( call p 56 -100 DATA 0 )
+    ( check t `a file that breaks off` >= fd 3 )
+    ( pset p P_MAP_MAX 8388608 )
+    ( pset p P_MAP_TOP 8388608 )
+    ( check t `up to there it can be mapped` > ( map_file p 0 4096 2 fd - end 4096 ) 0 )
+    : i held ( ctl . p m M_MAPPED )
+    ( eq t `a mapping of more fails` ( map_file p 0 8192 2 fd - end 4096 ) -5 )
+    ( eq t `and leaves nothing` ( ctl . p m M_MAPPED ) held )
+}
+
+@ hex_of String t → i {
+    : ( Slice u ) c ( slice_of_str ( string_data t ) )
+    : i n ( slice_len [u] c )
+    : ~ i x 0
+    : ~ i k 0
+    ~ < k n {
+        : i d # i ( slice_byte c k )
+        = x + * x 16 ? >= d 97 - d 87 - d 48
+        = k + k 1
+    }
+    ^ x
+}
+
+// Make a file, or a link; a test that could not is a failed one.
+@ made Tally t String name s text → b {
+    : b ok ?? ( write_file ( string_data name ) text ) { T _ → T F _ → F }
+    ( check t `a file for the test` ok )
+    ^ ok
+}
+
+@ linked Tally t s to String name → b {
+    : b ok ?? ( fs_symlink to ( string_data name ) ) { T _ → T F _ → F }
+    ( check t `a link for the test` ok )
+    ^ ok
 }
 
 // mmap with PROT_READ
@@ -500,6 +555,12 @@ $ `../src/encode.nu`
     ( check t `it slept that long` & >= took 9000000 < took 5000000000 )
     ( store_bytes . p m + DATA 8 8 1000000000 )
     ( eq t `no such time` ( call p 115 0 0 DATA ) -22 )
+    // clocks that are not there, and one that stands still in a sleep
+    ( store_bytes . p m + DATA 8 8 0 )
+    ( eq t `sleep by CLOCK_TAI` ( call p 115 11 1 DATA ) -22 )
+    ( eq t `read CLOCK_TAI` ( call p 113 11 DATA 0 ) -22 )
+    ( eq t `sleep by the process's own time` ( call p 115 2 1 DATA ) -95 )
+    ( eq t `read it` ( call p 113 2 DATA 0 ) 0 )
 }
 
 // system calls with arguments made to break them
@@ -646,6 +707,7 @@ $ `../src/encode.nu`
     ( test_files t )
     ( test_calls t )
     ( test_input t )
+    ( test_read_error t )
     ( test_sleep t )
     ( test_self_modifying t )
     ( test_pages t )
