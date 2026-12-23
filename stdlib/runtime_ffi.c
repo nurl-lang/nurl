@@ -9306,6 +9306,9 @@ static void nurl__np_poke_if_sleeping(void) {
 #if defined(_WIN32)
 static void nurl__np_open(void) {
     if (!nurl__net_wsa_init()) return;
+    /* A wake packet still queued when the runtime was stopped went with
+     * its port: left "poked", no wake reached a port opened after it. */
+    __atomic_store_n(&nurl__np.poked, 0, __ATOMIC_RELEASE);
     /* No concurrency cap: the lease lets one worker at a time dequeue, and
      * a cap at the CPU count would hold that one back whenever more
      * workers than CPUs (runtime_init N) were running. */
