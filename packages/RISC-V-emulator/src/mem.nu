@@ -1,0 +1,235 @@
+// src/mem.nu — the guest's memory: pages, the software TLB, the slow paths.
+//
+// In user mode a guest address is an offset into the window, and the page
+// words say what the guest may do there. An access goes through the hart's
+// software TLB; what the TLB does not answer (a first access, a misaligned
+// one, a page that holds decoded code, a fault) comes here.
+
+$ `machine.nu`
+$ `code.nu`
+
+// The window offset of an access of n bytes at ea, or -1 when the TLB `tb`
+// has no answer: another page, no permission, or not aligned to its size.
+inline @ tlb_find Cells h i tb i ea i n → i {
+    : i k + tb & >> ea 11 510
+    ^ ? == ( cg h k ) & ea | -4096 - n 1 + ea ( cg h + k 1 ) -1
+}
+
+@ tlb_put Machine m i tb i va i off → v {
+    : i k + tb & >> va 11 510
+    ( cs . m hart k & va -4096 )
+    ( cs . m hart + k 1 - off & va -4096 )
+}
+
+@ tlb_clear Machine m i tb → v {
+    : ~ i k 0
+    ~ < k 512 { ( cs . m hart + tb k TLB_NONE ) = k + k 2 }
+}
+
+@ tlb_clear_all Machine m → v {
+    ( tlb_clear m H_TLB_R )
+    ( tlb_clear m H_TLB_W )
+    ( tlb_clear m H_TLB_X )
+}
+
+// Is va an address of the guest's address space?
+inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS ) 63 }
+
+// The window offset of the page holding va when all of `need` (PG_*) is
+// allowed there, else -1.
+@ page_for Machine m i va i need → i {
+    ? ! ( va_ok m va ) { ^ -1 } {}
+    : i pg >> va PAGE_LOG2
+    ? != & ( cg . m pages pg ) need need { ^ -1 } {}
+    ^ << pg PAGE_LOG2
+}
+
+// ── the slow paths ──────────────────────────────────────────────
+
+@ load_slow Machine m i ea i n → i {
+    : i off ( page_for m ea PG_R )
+    ? < off 0 { ( raise m EXC_LOAD_PAGE ea ) ^ 0 } {}
+    : i at & ea PAGE_MASK
+    ? <= + at n PAGE_SIZE {
+        ( tlb_put m H_TLB_R ea off )
+        ^ ( load_bytes m + off at n )
+    } {}
+    // the access runs into the next page
+    : i ea2 + | ea PAGE_MASK 1
+    : i off2 ( page_for m ea2 PG_R )
+    ? < off2 0 { ( raise m EXC_LOAD_PAGE ea2 ) ^ 0 } {}
+    : i n1 - PAGE_SIZE at
+    ^ | ( load_bytes m + off at n1 ) << ( load_bytes m off2 - n n1 ) * n1 8
+}
+
+// n bytes (1 to 8) at a window offset, zero-extended
+@ load_bytes Machine m i off i n → i {
+    : Win w . m win
+    ?? n {
+        8 → { ^ ( win_ld8s w off ) }
+        4 → { ^ ( win_ld4u w off ) }
+        2 → { ^ ( win_ld2u w off ) }
+        1 → { ^ ( win_ld1u w off ) }
+        _ → {}
+    }
+    : ~ i x 0
+    : ~ i k 0
+    ~ < k n { = x | x << ( win_ld1u w + off k ) & * k 8 63 = k + k 1 }
+    ^ x
+}
+
+@ store_bytes Machine m i off i n i x → v {
+    : Win w . m win
+    ?? n {
+        8 → { ( win_st8 w off x ) ^ v }
+        4 → { ( win_st4 w off x ) ^ v }
+        2 → { ( win_st2 w off x ) ^ v }
+        1 → { ( win_st1 w off x ) ^ v }
+        _ → {}
+    }
+    : ~ i k 0
+    ~ < k n { ( win_st1 w + off k >> x & * k 8 63 ) = k + k 1 }
+}
+
+// A page that holds decoded code gets no entry in the write TLB, so every
+// store to it comes here and drops the records it changes.
+@ store_slow Machine m i ea i n i x → v {
+    : i off ( page_for m ea PG_W )
+    ? < off 0 { ( raise m EXC_STORE_PAGE ea ) ^ v } {}
+    : i at & ea PAGE_MASK
+    ? <= + at n PAGE_SIZE {
+        ? ( code_in_page m off ) { ( code_changed m + off at n ) } { ( tlb_put m H_TLB_W ea off ) }
+        ( store_bytes m + off at n x )
+        ^ v
+    } {}
+    : i ea2 + | ea PAGE_MASK 1
+    : i off2 ( page_for m ea2 PG_W )
+    ? < off2 0 { ( raise m EXC_STORE_PAGE ea2 ) ^ v } {}
+    : i n1 - PAGE_SIZE at
+    ( code_changed m + off at n1 )
+    ( code_changed m off2 - n n1 )
+    ( store_bytes m + off at n1 x )
+    ( store_bytes m off2 - n n1 >> x & * n1 8 63 )
+}
+
+// ── mapping ─────────────────────────────────────────────────────
+
+// Is [va, va + len) whole pages inside the address space?
+@ range_ok Machine m i va i len → b {
+    : i top << 1 & ( ctl m M_BITS ) 63
+    ^ & & & & >= va 0 > len 0 == & | va len PAGE_MASK 0 <= len top <= va - top len
+}
+
+// Map whole pages with the permissions `prot` (PG_R | PG_W | PG_X), zeroed.
+// F when the range is not in the address space or the machine may not hold
+// that many pages; then nothing has changed.
+@ mem_map Machine m i va i len i prot → b {
+    ? ! ( range_ok m va len ) { ^ F } {}
+    : i first >> va PAGE_LOG2
+    : i n >> len PAGE_LOG2
+    : Cells pages . m pages
+    ? > n ( ctl m M_PAGE_LIMIT ) { ^ F } {}
+    : ~ i fresh 0
+    : ~ i k 0
+    ~ < k n { ? == & ( cg pages + first k ) PG_MAP 0 { = fresh + fresh 1 } {} = k + k 1 }
+    ? > + ( ctl m M_MAPPED ) fresh ( ctl m M_PAGE_LIMIT ) { ^ F } {}
+    = k 0
+    ~ < k n {
+        : i old ( cg pages + first k )
+        ? != & old PG_USED 0 { ( win_zero . m win << + first k PAGE_LOG2 PAGE_SIZE ) } {}
+        ( cs pages + first k | & prot 7 | PG_MAP PG_USED )
+        = k + k 1
+    }
+    ( ctl_set m M_MAPPED + ( ctl m M_MAPPED ) fresh )
+    ( tlb_clear_all m )
+    ^ T
+}
+
+// Take whole pages away. Pages that are not mapped are left alone.
+@ mem_unmap Machine m i va i len → b {
+    ? ! ( range_ok m va len ) { ^ F } {}
+    : i first >> va PAGE_LOG2
+    : i n >> len PAGE_LOG2
+    : ~ i gone 0
+    : ~ i k 0
+    ~ < k n {
+        : i old ( cg . m pages + first k )
+        ? != & old PG_MAP 0 { = gone + gone 1 } {}
+        ? != old 0 { ( cs . m pages + first k & old PG_USED ) } {}
+        = k + k 1
+    }
+    ( ctl_set m M_MAPPED - ( ctl m M_MAPPED ) gone )
+    ( tlb_clear_all m )
+    ^ T
+}
+
+// Zero [va, va + n) in mapped pages.
+@ mem_zero Machine m i va i n → v {
+    ? ! ( mem_allows m va n PG_MAP ) { ^ v } {}
+    : ~ i done 0
+    ~ < done n {
+        : i rest - n done
+        : i room - PAGE_SIZE & + va done PAGE_MASK
+        : i k ? < room rest room rest
+        ( code_changed m + va done k )
+        = done + done k
+    }
+    ( win_zero . m win va n )
+}
+
+// Copy bytes out of guest memory, appended to `out`. F, with nothing
+// appended, when any page of the range may not be read.
+@ mem_read Machine m i va i n ( Vec u ) out → b {
+    ? ! ( mem_allows m va n PG_R ) { ^ F } {}
+    ( win_read . m win va n out )
+    ^ T
+}
+
+// Copy a slice into guest memory, whatever the pages allow the guest
+// itself when `force`. F, with nothing written, when a page is missing.
+@ mem_write Machine m i va ( Slice u ) src b force → b {
+    : i n ( slice_len [u] src )
+    ? ! ( mem_allows m va n ? force PG_MAP PG_W ) { ^ F } {}
+    : ~ i done 0
+    ~ < done n {
+        : i at & + va done PAGE_MASK
+        : i rest - n done
+        : i k ? < - PAGE_SIZE at rest - PAGE_SIZE at rest
+        ( code_changed m + va done k )
+        ( win_write . m win + va done src done k )
+        = done + done k
+    }
+    ^ T
+}
+
+// Does every page of [va, va + n) allow `need`?
+@ mem_allows Machine m i va i n i need → b {
+    ? < n 0 { ^ F } {}
+    ? == n 0 { ^ T } {}
+    ? | ! ( va_ok m va ) ! ( va_ok m + va - n 1 ) { ^ F } {}
+    ? > n << 1 & ( ctl m M_BITS ) 63 { ^ F } {}
+    : ~ i pg >> va PAGE_LOG2
+    : i last >> + va - n 1 PAGE_LOG2
+    ~ <= pg last {
+        ? != & ( cg . m pages pg ) need need { ^ F } {}
+        = pg + pg 1
+    }
+    ^ T
+}
+
+// Give mapped pages other permissions. F, with nothing changed, when a page
+// of the range is not mapped.
+@ mem_protect Machine m i va i len i prot → b {
+    ? ! ( range_ok m va len ) { ^ F } {}
+    : i first >> va PAGE_LOG2
+    : i n >> len PAGE_LOG2
+    : ~ i k 0
+    ~ < k n { ? == & ( cg . m pages + first k ) PG_MAP 0 { ^ F } {} = k + k 1 }
+    = k 0
+    ~ < k n {
+        ( cs . m pages + first k | & prot 7 & ( cg . m pages + first k ) -8 )
+        = k + k 1
+    }
+    ( tlb_clear_all m )
+    ^ T
+}

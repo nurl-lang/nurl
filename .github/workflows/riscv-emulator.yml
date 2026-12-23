@@ -1,0 +1,102 @@
+name: riscv-emulator
+
+# The RISC-V emulator (packages/RISC-V-emulator): its machine tests, hostile
+# ELF files, guest programs, and random programs against what QEMU's user
+# mode was recorded printing — then all of it again under AddressSanitizer
+# and UBSan. Runs when the package, this workflow or the runtime primitives
+# it stands on change.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/RISC-V-emulator/**'
+      - 'stdlib/runtime_core.c'
+      - '.github/workflows/riscv-emulator.yml'
+  # No `paths:` here, as in certify.yml: `changes` decides, and the gate job
+  # reports for every pull request and queue group.
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: does the change touch the RISC-V emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.touches.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Do the tests run?
+        id: touches
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          case "$EVENT" in
+            pull_request|merge_group)
+              git fetch --no-tags --depth=1 origin "$BASE" || true
+              # (the push's `paths:` above, kept in step with them)
+              run="$(python3 tools/ci_touches.py --base "$BASE" \
+                'packages/RISC-V-emulator/**' 'stdlib/runtime_core.c' \
+                '.github/workflows/riscv-emulator.yml')" ;;
+            *) run=true ;;
+          esac
+          case "$run" in true|false) ;; *) run=true ;; esac
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "the emulator's tests run: $run"
+
+  tests:
+    name: riscv-emulator ${{ matrix.mode }}
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [tests, sanitizers]
+    container:
+      # The image ci.yml's build jobs use (containers/ci/Dockerfile): its
+      # clang also builds the RISC-V guest programs.
+      image: nurllang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the toolchain
+        run: ./build.sh --no-tests
+      - name: Test
+        if: matrix.mode == 'tests'
+        run: packages/RISC-V-emulator/tests/run.sh
+      - name: Test under AddressSanitizer and UBSan
+        if: matrix.mode == 'sanitizers'
+        run: NURL_SAN=1 packages/RISC-V-emulator/tests/run.sh
+
+  gate:
+    name: riscv-emulator gate
+    needs: [changes, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The tests passed, or the change does not touch them
+        run: |
+          echo "changes: ${{ needs.changes.result }}, tests: ${{ needs.tests.result }}"
+          [ "${{ needs.changes.result }}" = success ]
+          case "${{ needs.tests.result }}" in
+            success) ;;
+            skipped) [ "${{ needs.changes.outputs.run }}" = false ] ;;
+            *) exit 1 ;;
+          esac
