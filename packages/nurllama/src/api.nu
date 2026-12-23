@@ -65,6 +65,7 @@ $ `remote.nu`
 $ `assets.nu`
 $ `webui.nu`
 $ `stdlib/ext/uuid.nu`
+$ `stdlib/std/hash.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/utf8.nu`
@@ -209,7 +210,7 @@ $ `deps/hub/src/hub.nu`
 // the new default (`nurllama start` sets g_api_persist; a plain `serve`
 // does not write the config).
 @ __api_nlcfg0 → ( Locked NlConfig ) {
-    ^ ( locked_new [NlConfig] @ NlConfig { ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) 0 ( string_from `f16` ) ( string_new ) ( string_new ) ( string_new ) } )
+    ^ ( locked_new [NlConfig] @ NlConfig { ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) 0 ( string_from `f16` ) ( string_new ) ( string_new ) ( string_new ) F } )
 }
 
 : ( Locked NlConfig ) g_api_nlcfg ( __api_nlcfg0 )
@@ -293,12 +294,97 @@ $ `deps/hub/src/hub.nu`
 @ api_set_root String root → v { ( __api_cfg_set 1 ( string_data root ) ) }
 
 @ __api_unload → v {
+    ( __api_heat_save )
     ( __api_prefix_clear )
     ( locked_set [? Vis] g_api_vis @ ?Vis { F } )
     // (an image's rows are the projector's: another model's differ)
     ( locked_set [( Vec VisMemo )] g_api_vismemo ( vec_new [VisMemo] ) )
     ( locked_set [? Llm] g_api_llm @ ?Llm { F } )
     ( __api_set_loaded `` F )
+}
+
+// ── before the first request ────────────────────────────────────────
+//
+// `nurllama start` loads its model as the server starts, and a model that
+// streams its experts has its cache filled while no request runs (model.nu:
+// llm_warm), so the first prompt finds what a later one would. (The config's
+// `preload` false: nothing before somebody asks.)
+
+// What a model's prompts used of its experts, kept from one run to the next:
+// a file a model under the store — the end of its name, as far as a file's may
+// say it and be long, and a part of that name's hash: two names never share one.
+@ __api_heat_path s name → String {
+    : String file ( string_new )
+    : String nm ( string_from name )
+    : ~ i k ? > ( string_len nm ) 120 - ( string_len nm ) 120 0
+    ~ < k ( string_len nm ) {
+        : i c ( string_get nm k )
+        ( string_push_char file ? | | & >= c 48 <= c 57 & >= c 65 <= c 90 | & >= c 97 <= c 122 | == c 45 == c 46 c 95 )
+        = k + k 1
+    }
+    ( string_push_char file 45 )
+    ( string_push_str file ( string_data ( string_substr ( sha256_hex name ) 0 16 ) ) )
+    ( string_push_str file `.heat` )
+    : String dir ( path_join ( string_data ( __api_cfg_root ) ) `heat` )
+    ^ ( path_join ( string_data dir ) ( string_data file ) )
+}
+
+@ __api_heat_save → v {
+    ?? ( __api_llm_opt ) {
+        T m → {
+            ? > ( llm_expert_slots m ) 0 {
+                : String dir ( path_join ( string_data ( __api_cfg_root ) ) `heat` )
+                : !v IoErr _d ( dir_create_all ( string_data dir ) )
+                : b _s ( llm_heat_save m ( string_data ( __api_heat_path ( string_data ( __api_cfg_name ) ) ) ) )
+            } {}
+        }
+        F → {}
+    }
+}
+
+// The thread that does it: the model, then its cache a step at a time, each
+// under g_api_gen — a request waits for one step, a tenth of a second at the
+// most — until the cache is full, a prompt has said better what it is to hold
+// (experts.nu: xc_plan_over), or somebody chose another model.
+@ __api_warm_due String model → b {
+    ? ( nurl_str_eq ( string_data ( __api_cfg_model ) ) ( string_data model ) ) {} { ^ F }
+    ^ | ! ( __api_resident ) != 0 ( nurl_str_eq ( string_data ( __api_cfg_name ) ) ( string_data model ) )
+}
+
+@ __api_warmer String model → v {
+    : i t0 ( monotonic_ns )
+    : ~ i st LM_WARM_MORE
+    : ~ i steps 0
+    ~ & != st LM_WARM_DONE != st LM_WARM_OFF {
+        : ( Locked i ) box ( locked_new [i] LM_WARM_OFF )
+        : ( Locked i ) out ( Locked_share [i] box )
+        : ApiGenEnd _e ( __api_gen_locked \ → v {
+            ? ( __api_warm_due model ) {} { ^ }
+            ? | > steps 0 == ( string_len ( __api_ensure ( string_data model ) ) ) 0 {
+                ?? ( __api_llm_opt ) {
+                    T m → {
+                        : b _b ( llm_bind_thread m )
+                        ( locked_set [i] out ( llm_warm m ) )
+                    }
+                    F → {}
+                }
+            } {}
+        } )
+        = st ( locked_get [i] box )
+        ? == st LM_WARM_MORE { = steps + steps 1 } {}
+        ( sleep_ms ? == st LM_WARM_WAIT 50 2 )
+    }
+    ? & > steps 0 == st LM_WARM_DONE {
+        : String m ( string_from `the expert cache is filled: ` )
+        ( __api_push_secs m ( elapsed_ms_since t0 ) )
+        ( string_push_str m ` s` )
+        ( weblog ( string_data m ) )
+    } {}
+}
+
+@ __api_warm_start String model → v {
+    : ( @ v ) body \ → v { ( __api_warmer model ) }
+    ?? ( thread_spawn_owned body ) { T t → { ( thread_detach t ) } F _ → {} }
 }
 
 // serve --weights: when set, every model this server opens takes its
@@ -453,6 +539,7 @@ $ `deps/hub/src/hub.nu`
                     = g_api_tfmt tfmt
                     = g_api_tools takes
                     ( __api_set_loaded name takes )
+                    : b _ht ( llm_heat_load m ( string_data ( __api_heat_path name ) ) )
                     ^ ( string_new )
                 }
                 F e → {
@@ -5384,7 +5471,7 @@ $ `deps/hub/src/hub.nu`
 @ api_serve String root s host i port s model i ctx → i {
     : NlConfig cfg @ NlConfig {
         ( string_from model ) ( string_from host ) port
-        ( string_from `open` ) ( string_new ) ( string_new ) ctx ( string_from `f16` ) ( string_new ) ( string_new ) ( string_new )
+        ( string_from `open` ) ( string_new ) ( string_new ) ctx ( string_from `f16` ) ( string_new ) ( string_new ) ( string_new ) F
     }
     : i rc ( api_serve_cfg root cfg )
     ^ rc
@@ -5397,7 +5484,7 @@ $ `deps/hub/src/hub.nu`
     ( locked_set [NlConfig] g_api_nlcfg @ NlConfig {
         ( string_clone . cfg model ) ( string_clone . cfg host ) . cfg port
         ( string_clone . cfg auth ) ( string_clone . cfg token ) ( string_clone . cfg models_dir ) . cfg ctx ( string_clone . cfg kv )
-        ( string_clone . cfg gpus ) ( string_clone . cfg split ) ( string_clone . cfg mtp )
+        ( string_clone . cfg gpus ) ( string_clone . cfg split ) ( string_clone . cfg mtp ) . cfg preload
     } )
     = g_api_auth ? ( nurl_str_eq ( string_data . cfg auth ) `token` ) 1 0
     = g_api_loopback ( __api_host_loopback ( string_data . cfg host ) )
@@ -5477,6 +5564,9 @@ $ `deps/hub/src/hub.nu`
     ( string_push_char msg 58 )
     ( string_push_int msg . cfg port )
     ( weblog ( string_data msg ) )
+    ? > ( string_len . cfg model ) 0 {
+        ? . cfg preload { ( __api_warm_start ( string_clone . cfg model ) ) } { ( weblog `the model is loaded at the first request` ) }
+    } {}
     : i rc ( http_app_listen a ( string_data . cfg host ) . cfg port )
     ( __api_unload )
     ( hist_close )

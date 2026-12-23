@@ -54,6 +54,7 @@ $ `stdlib/ext/json.nu`
     String gpus  // the devices a model may use (llm_set_gpus): "" = auto
     String split  // how its layers divide across them (llm_set_split): "" = by free memory
     String mtp  // a qwen4exp model's MTP file (sidecar.nu: nl_set_mtp): "" = the one found with it, off = none
+    b preload  // the server loads the model as it starts, not at the first request, and fills its expert cache while nobody asks (api.nu: __api_warmer)
 }
 
 @ cfg_path String root → String {
@@ -149,6 +150,14 @@ $ `stdlib/ext/json.nu`
     ^ def
 }
 
+@ __cfg_bool Json j s key b def → b {
+    ?? ( json_obj_get j key ) {
+        T v → { ? ( json_is_bool v ) { ^ ( json_as_bool v ) } {} }
+        F → {}
+    }
+    ^ def
+}
+
 // Load the config, or None when it is absent or unparseable.
 @ cfg_load String root → ?NlConfig {
     : String p ( cfg_path root )
@@ -168,6 +177,7 @@ $ `stdlib/ext/json.nu`
                             ( __cfg_str j `gpus` `` )
                             ( __cfg_str j `split` `` )
                             ( __cfg_str j `mtp` `` )
+                            ( __cfg_bool j `preload` T )
                         } }
                 }
                 F _e → {}
@@ -204,6 +214,7 @@ $ `stdlib/ext/json.nu`
     : b _9 ( json_obj_set j `gpus` ( json_str_lit ( string_data . c gpus ) ) )
     : b _10 ( json_obj_set j `split` ( json_str_lit ( string_data . c split ) ) )
     : b _11 ( json_obj_set j `mtp` ( json_str_lit ( string_data . c mtp ) ) )
+    : b _12 ( json_obj_set j `preload` ( json_bool . c preload ) )
     : b ok ( __cfg_write root j )
     ( mutex_unlock g_cfg_mu )
     ^ ok

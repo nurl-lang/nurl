@@ -341,7 +341,18 @@ $ `stdlib/core/slice.nu`
                     F → { = more F }
                 }
             }
-            ? == fh_ok 1 { ( file_close f ) } {}
+            ? == fh_ok 1 {
+                // (the last bytes may be in the file's buffer still: a disk that
+                // is full says so here, and to nobody when it is closed)
+                ?? ( file_flush f ) {
+                    T _ → {}
+                    F _ → {
+                        ? failed {} { = ferr ( string_from `nurllama: disk write failed at the end of the download` ) }
+                        = failed T
+                    }
+                }
+                ( file_close f )
+            } {}
             ( progress_done pg )
 
             // did the transfer itself fail?

@@ -4915,6 +4915,134 @@ $ `stdlib/core/slice.nu`
     ^ r
 }
 
+// ── before anybody asks ─────────────────────────────────────────────
+//
+// An expert cache starts empty, and the first prompt reads what it needs from
+// the disk, layer by layer: 40 GB and twenty seconds for NemoChonk. A server
+// that has nothing to do fills it instead (llm_warm), a step at a time, with
+// the experts the prompts of the last run used most (llm_heat_save).
+
+// The experts a step loads: a tenth of a second's reading.
+: i LM_WARM_STEP 64
+
+// One step of it: LM_WARM_DONE, LM_WARM_MORE, LM_WARM_WAIT — the RAM level is
+// still being made ready, and there is nowhere to put what the slots hold —, or
+// LM_WARM_OFF: it ends short of a full cache (somebody asked, a load failed,
+// there is no cache to fill).
+: i LM_WARM_DONE 0
+
+: i LM_WARM_MORE 1
+
+: i LM_WARM_WAIT 2
+
+: i LM_WARM_OFF 3
+
+@ llm_warm Llm h → i {
+    : ~ i r LM_WARM_OFF
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_warm_step m ) } )
+    ^ r
+}
+
+@ __lm_warm_step inout LlmImpl m → i {
+    ? & . . m xc on > . . m xc nexp 0 {} { ^ LM_WARM_OFF }
+    ( __lm_ram_tend m )
+    ( xc_fill_plan . m xc )
+    // (no more than there are empty slots, and places in RAM for what the
+    // others hold: with fewer, wait for the level's next chunk rather than
+    // give up what was read)
+    : ~ i most ( __lm_xc_empty m LM_WARM_STEP )
+    ? < most LM_WARM_STEP {
+        : ~ b more T
+        ~ & more < + most ( vec_len [i] . . . m xc ram free ) LM_WARM_STEP { = more ( __lm_ram_grow m ) }
+        = most + most ( vec_len [i] . . . m xc ram free )
+    } {}
+    ? > most ( xc_room . m xc ) { = most ( xc_room . m xc ) } {}
+    ? < most 1 {
+        : b soon ?? ( vec_get [XcFill] . . . m xc ram fill 0 ) { T f → ( xc_fill_busy f ) F → F }
+        ^ ? soon LM_WARM_WAIT LM_WARM_DONE
+    } {}
+    : ( Vec i ) ks ( xc_fill_next . m xc ? < most LM_WARM_STEP most LM_WARM_STEP )
+    : i n ( vec_len [i] ks )
+    ? == n 0 { ^ ? == ( __lm_xc_empty m 1 ) 0 LM_WARM_DONE LM_WARM_OFF } {}
+    ( xc_next_pass . m xc )
+    ( __lm_ram_join m )
+    : i nx . m n_expert
+    : i L / ( vec_at [i] ks 0 ) nx
+    : ( Vec i ) es ( vec_new [i] )
+    : ~ i j 0
+    ~ < j n { ( vec_push [i] es % ( vec_at [i] ks j ) nx ) = j + j 1 }
+    : ( Vec i ) ss ( xc_fill_victims . m xc n )
+    ? < ( vec_len [i] ss ) n { ^ LM_WARM_OFF } {}
+    = j 0
+    ~ < j n { ( xc_pin . m xc ( vec_at [i] ss j ) ) = j + j 1 }
+    ? ( __lm_xp_fill m L es ss ) {} {
+        ( __lm_xc_drop m ss )
+        ^ LM_WARM_OFF
+    }
+    = j 0
+    ~ < j n { ( xc_bind . m xc ( vec_at [i] ss j ) ( vec_at [i] ks j ) ) = j + j 1 }
+    ( xc_next_pass . m xc )
+    ^ LM_WARM_MORE
+}
+
+// How many of the cache's slots are empty, up to `n`?
+@ __lm_xc_empty LlmImpl m i n → i {
+    : ~ i got 0
+    : ~ i s 0
+    ~ & < got n < s . . m xc slots {
+        ? & < ( vec_at [i] . . m xc key s ) 0 != ( vec_at [i] . . m xc pin s ) XC_LENT { = got + got 1 } {}
+        = s + s 1
+    }
+    ^ got
+}
+
+// `NLH1`
+: i LM_HEAT_MAGIC 826821710
+
+// The counts of what the prompts used, into file `path` for the next run (F:
+// there are none, or it cannot be written) …
+@ llm_heat_save Llm h s path → b {
+    : ( Vec u ) raw ( vec_new [u] )
+    ( __lm_with h \ inout LlmImpl m → v {
+        ? . . m xc on {
+            ( bytes_push_u32_le raw # u32 LM_HEAT_MAGIC )
+            ( bytes_push_u32_le raw # u32 . . m xc nexp )
+            : ~ i k 0
+            ~ < k ( vec_len [i] . . m xc cnt ) {
+                : i c ( vec_at [i] . . m xc cnt k )
+                ( bytes_push_u32_le raw # u32 ? > c 4294967295 4294967295 c )
+                = k + k 1
+            }
+        } {}
+    } )
+    ? < ( vec_len [u] raw ) 12 { ^ F } {}
+    // (whole or not at all: a reader never sees half a file)
+    : String tmp ( string_from path )
+    ( string_push_str tmp `.new` )
+    ^ ?? ( write_file_bytes ( string_data tmp ) raw ) {
+        T _ → ?? ( fs_rename ( string_data tmp ) path ) { T _r → T F _e → F }
+        F _ → F
+    }
+}
+
+// … and from it. F: no such file, or another model's: the counts stay 0.
+@ llm_heat_load Llm h s path → b {
+    : ( Vec u ) raw ?? ( read_file_bytes path ) { T b → b F _ → { ^ F } }
+    : ~ b ok F
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i nk ( vec_len [i] . . m xc cnt )
+        : ( Slice u ) b ( slice_from_vec [u] raw )
+        ? & & . . m xc on > nk 0 == ( vec_len [u] raw ) + 8 * 4 nk {
+            ? & == # i ( slice_u32_le b 0 ) LM_HEAT_MAGIC == # i ( slice_u32_le b 4 ) . . m xc nexp {
+                : ~ i k 0
+                ~ < k nk { : b _c ( vec_set [i] . . m xc cnt k # i ( slice_u32_le b + 8 * 4 k ) ) = k + k 1 }
+                = ok T
+            } {}
+        } {}
+    } )
+    ^ ok
+}
+
 // What the expert cache has done since the model loaded: its slots, the
 // routed picks it held and the experts it loaded — of these, how many out of
 // RAM's level rather than the file — the experts it copied back to RAM, the
@@ -9247,6 +9375,7 @@ $ `stdlib/core/slice.nu`
 
 @ __lm_eval_core inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
     ? < count 1 { ^ } {}
+    ( xc_plan_over . m xc )
     : i ne . m n_embd
     // a layer-major prefill's pass (__lm_prefill_lm): some layers only —
     // the embedding when they start at 0, never a kept plan, and the
