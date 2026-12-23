@@ -12,13 +12,13 @@
   memory mapping, files for reading below `--dir`, clocks, random bytes,
   and the calls that need no more than an answer.
 - `--dir` and `--deterministic`.
-- Tests: the 25 programs of `bench/`, riscv-tests' user-level suites, and
+- Tests: 25 C programs (`tests/bench/`), riscv-tests' user-level suites, and
   random programs over every instruction.
 
 ### Changed
 
 - The interpreter's loop holds the usual cases only and leaves with a reason
-  for the others. The programs of `bench/` take it 0.70 times what they take
+  for the others. Those programs take it 0.70 times what they take
   Spike and 1.8 times what they take libriscv's interpreter (geometric
   means).
 

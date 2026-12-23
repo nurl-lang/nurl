@@ -117,7 +117,7 @@ $ `proc.nu`
 @ sys_lseek Proc p i fd i off i whence → i {
     ? ! ( file_open_at p fd ) { ^ ? == ( fd_kind p fd ) FD_FREE - 0 EBADF - 0 ESPIPE } {}
     : i pos . ( vec_at [GFile] . p files fd ) pos
-    : i base ?? whence { 0 → 0 1 → pos 2 → . ( __stat_of p fd ) size _ → -1 }
+    : i base ?? whence { 0 → 0 1 → pos 2 → . ( stat_of p fd ) size _ → -1 }
     ? | < base 0 & > off 0 > base - 9223372036854775807 off { ^ - 0 EINVAL } {}
     ? < + base off 0 { ^ - 0 EINVAL } {}
     ( __set_pos p fd + base off )
@@ -145,14 +145,25 @@ $ `proc.nu`
 }
 
 // Does the path lead to somewhere the process may read? Links and `..` are
-// followed first.
+// followed first. Only `/` separates names: a file `data\x` is not in `data`.
 @ path_allowed Proc p s path → b {
-    ~ r . p roots { ? ( path_within ( string_data r ) path ) { ^ T } {} }
+    : String at ?? ( path_canonical ( path_new path ) ) { T c → ( string_from ( path_str c ) ) F _ → { ^ F } }
+    ~ r . p roots {
+        ?? ( path_canonical ( path_new ( string_data r ) ) ) {
+            T c → {
+                : String root ( string_from ( path_str c ) )
+                ? ( string_eq root at ) { ^ T } {}
+                ? ! ( string_ends_with root `/` ) { ( string_push_str root `/` ) } {}
+                ? ( string_starts_with at ( string_data root ) ) { ^ T } {}
+            }
+            F _ → {}
+        }
+    }
     ^ F
 }
 
 // Open what a path names, for reading, when it lies under an allowed
-// directory. The path is looked at first, so that nothing outside is even
+// directory; so the guest hears of no file it could not read either. The path is looked at first, so that nothing outside is even
 // opened; but a name can lead elsewhere a moment later, so what counts is
 // where the opened file is.
 @ __open_allowed Proc p s name → !PFile i {
@@ -213,7 +224,7 @@ $ `proc.nu`
 }
 
 // what the host says of an open file now, all zero for a stream
-@ __stat_of Proc p i fd → FileStat {
+@ stat_of Proc p i fd → FileStat {
     ?? . ( vec_at [GFile] . p files fd ) f {
         T f → { ^ ?? ( pfile_stat f ) { T st → st F _ → ( _fs_stat_zero ) } }
         F _ → { ^ ( _fs_stat_zero ) }
@@ -223,7 +234,7 @@ $ `proc.nu`
 @ sys_fstat Proc p i fd i buf → i {
     : i kind ( fd_kind p fd )
     ? == kind FD_FREE { ^ - 0 EBADF } {}
-    ^ ( __put_stat p buf ? == kind FD_FILE | S_IFREG 292 | S_IFCHR 400 ( __stat_of p fd ) )
+    ^ ( __put_stat p buf ? == kind FD_FILE | S_IFREG 292 | S_IFCHR 400 ( stat_of p fd ) )
 }
 
 @ sys_fstatat Proc p i dir i path i buf i flags → i {

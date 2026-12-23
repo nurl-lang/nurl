@@ -3,6 +3,7 @@
 $ `proc.nu`
 $ `linux_file.nu`
 
+: i MAP_SHARED 1
 : i MAP_FIXED 16
 : i MAP_ANONYMOUS 32
 : i MAP_FIXED_NOREPLACE 1048576
@@ -77,6 +78,8 @@ $ `linux_file.nu`
     : b anon != & flags MAP_ANONYMOUS 0
     ? & ! anon ! ( file_open_at p fd ) { ^ - 0 EBADF } {}
     ? & ! anon | < off 0 != & off PAGE_MASK 0 { ^ - 0 EINVAL } {}
+    // files are for reading: no writes that others are to see
+    ? & ! anon & != 0 & flags MAP_SHARED != 0 & prot 2 { ^ - 0 EACCES } {}
     ? & fixed != & addr PAGE_MASK 0 { ^ - 0 EINVAL } {}
     : ~ i va addr
     ? fixed {
@@ -95,7 +98,9 @@ $ `linux_file.nu`
     ? ! anon {
         // a private copy of the file's bytes
         : i got ( file_read_into p fd off va len T )
-        ? < got 0 { ( mem_unmap . p m va len ) ^ got } {}
+        // zeroes follow the file's end, but stand for nothing before it
+        : i there - . ( stat_of p fd ) size off
+        ? | < got 0 & < got len < got there { ( mem_unmap . p m va len ) ^ ? < got 0 got - 0 EIO } {}
         ( mem_mark . p m va len PG_FILE )
     } {}
     ^ va

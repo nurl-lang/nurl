@@ -9,10 +9,18 @@
 # it the recorded ones (tests/golden/) stand in for QEMU.
 set -uo pipefail
 PKG=$(cd "$(dirname "$0")/.." && pwd)
-ROOT=$(cd "$PKG/../.." && pwd)
 cd "$PKG"
-export NURL_STDLIB=${NURL_STDLIB:-$ROOT}
-OUT=${RV_TEST_OUT:-$ROOT/build/riscv-emulator${NURL_SAN:+-san}}
+# In the language's repository its own toolchain builds the package; anywhere
+# else, or with NURL set, an installed one does.
+if [ -z "${NURL:-}" ]; then
+    if [ -x ../../nurl.sh ]; then
+        NURL=$(cd ../.. && pwd)/nurl.sh
+        export NURL_STDLIB=${NURL_STDLIB:-$(cd ../.. && pwd)}
+    else
+        NURL=nurl
+    fi
+fi
+OUT=${RV_TEST_OUT:-$PKG/build${NURL_SAN:+-san}}
 CLANG=${CLANG:-clang}
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || exit 1
 fails=0
@@ -21,7 +29,7 @@ fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 
 build() { # source output
     local log="$OUT/build.log"
-    if ! NURL_SPLIT=0 "$ROOT/nurl.sh" "$1" "$2" > "$log" 2>&1; then
+    if ! NURL_SPLIT=0 "$NURL" "$1" "$2" > "$log" 2>&1; then
         cat "$log"; echo "FAIL $1 does not build"; exit 1
     fi
 }
@@ -46,7 +54,7 @@ for want in tests/guest/*.out; do
     [ "$got" = "$(cat "$want")" ] && pass "guest $name" || { fail "guest $name"; diff <(echo "$got") "$want" | head; }
 done
 
-# The benchmark programs of bench/, against a real C library, compared with
+# The benchmark programs, against a real C library, compared with
 # what QEMU was recorded printing. zig brings the compiler and the library.
 ZIG=${NURL_ZIG:-$(command -v zig || echo /opt/zig/zig)}
 if [ -x "$ZIG" ]; then
@@ -55,21 +63,21 @@ if [ -x "$ZIG" ]; then
     # the sanitizers make a run a hundred times longer
     [ -z "${NURL_SAN:-}" ] || names="json_parse collatz bloom_filter"
     mkdir -p "$OUT/bench"
-    [ -f "$ROOT/bench/data.json" ] || python3 "$ROOT/bench/gen_data.py" > "$OUT/build.log" 2>&1
+    [ -f tests/bench/data.json ] || python3 tests/bench/gen_data.py > "$OUT/build.log" 2>&1
     bad=0 n=0
     for name in $names; do
         n=$((n + 1))
-        if ! "$ZIG" cc -target riscv64-linux-musl -mcpu=baseline_rv64 -O2 -static "$ROOT/bench/$name.c" -lm -o "$OUT/bench/$name" > "$OUT/build.log" 2>&1; then
+        if ! "$ZIG" cc -target riscv64-linux-musl -mcpu=baseline_rv64 -O2 -static "tests/bench/$name.c" -lm -o "$OUT/bench/$name" > "$OUT/build.log" 2>&1; then
             cat "$OUT/build.log"; bad=$((bad + 1)); continue
         fi
-        got=$(cd "$ROOT" && "$EMU" --dir bench "$OUT/bench/$name" 2>&1; echo "exit $?")
+        got=$(cd tests && "$EMU" --dir bench "$OUT/bench/$name" 2>&1; echo "exit $?")
         want=$(grep "^$name	" tests/golden/bench.txt | cut -f2)
         [ "$got" = "$want
 exit 0" ] || { bad=$((bad + 1)); echo "$name printed: $got"; echo "expected: $want"; }
     done
-    [ $bad = 0 ] && pass "$n programs of bench/" || fail "$bad of $n programs of bench/"
+    [ $bad = 0 ] && pass "$n benchmark programs" || fail "$bad of $n benchmark programs"
 else
-    echo "SKIP bench/: no zig (NURL_ZIG)"
+    echo "SKIP the benchmark programs: no zig (NURL_ZIG)"
 fi
 
 # A guest that writes to a pipe nobody reads any more: the emulator outlives

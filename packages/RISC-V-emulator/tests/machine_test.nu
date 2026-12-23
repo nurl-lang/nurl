@@ -416,12 +416,21 @@ $ `../src/encode.nu`
     ( eq t `the file has grown` ( load_bytes . p m + DATA 560 8 ) 16 )
     ( eq t `its new end` ( call p 62 a 0 2 ) 16 )
 
+    // a name beside the directory that only another system would take for one
+    // inside it
+    : String odd ( string_concat dir ( string_from `\\x` ) )
+    ?? ( write_file ( string_data odd ) `secret` ) { T _ → {} F _ → {} }
+    ( put_name p odd )
+    ( eq t `a backslash is part of a name` ( call p 56 -100 DATA 0 ) -2 )
+
     // a mapping of it: a bad offset changes nothing, and it does not grow
     ( pset p P_MAP_MAX 8388608 )
     ( pset p P_MAP_TOP 8388608 )
     ( eq t `offset -1` ( map_file p DATA 4096 | MAP_FIXED 2 a -1 ) -22 )
     ( eq t `offset inside a page` ( map_file p DATA 4096 | MAP_FIXED 2 a 8 ) -22 )
     ( check t `the old mapping stays` ( mem_allows . p m DATA 4096 PG_W ) )
+    ( pset p P_MAP_TOP 8388608 )
+    ( eq t `not for writing to all` ( map_shared p 4096 a ) -13 )
     : i at ( map_file p 0 4096 2 a 0 )
     ( eq t `its bytes` ( load_bytes . p m + at 10 2 ) 25185 )
     ( eq t `it does not grow` ( call4 p 216 at 4096 8192 1 ) -12 )
@@ -433,6 +442,14 @@ $ `../src/encode.nu`
     ( reg_set . p m 14 fd )
     ( reg_set . p m 15 off )
     ^ ( call4 p 222 va len 1 flags )
+}
+
+// mmap with PROT_READ and PROT_WRITE, MAP_SHARED
+@ map_shared Proc p i len i fd → i {
+    ( reg_set . p m 14 fd )
+    ( reg_set . p m 15 0 )
+    ( reg_set . p m 13 1 )
+    ^ ( call p 222 0 len 3 )
 }
 
 @ call4 Proc p i nr i a i c i d i e → i {

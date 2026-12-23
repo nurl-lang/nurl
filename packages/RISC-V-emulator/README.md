@@ -13,7 +13,8 @@ riscv-emulator --dir data ./program data/in.json
 riscv-emulator --deterministic ./program
 ```
 
-The program sees no environment but what `--env` gives it: `NAME=VALUE`, or
+The program reads the standard input the command was started with. It sees no
+environment but what `--env` gives it: `NAME=VALUE`, or
 `NAME` for the value it has here. It can open files for reading, and only
 those that lie under a `--dir`: what counts is where the opened file is, after
 links and `..` have been followed. With `--deterministic` its clocks count instructions and its random
@@ -93,7 +94,7 @@ tests/riscv_tests.sh EMULATOR CHECKOUT   # riscv-tests' user-level suites
 ```
 
 The tests cover exact traps, instruction limits, self-modifying code and
-hostile ELF files, run the C programs of the repository's `bench/`, and run
+hostile ELF files, run the C programs of `tests/bench/`, and run
 random programs made from the instruction table. What `qemu-riscv64` prints
 for the programs and for 200 random ones is recorded; where it is installed,
 new random programs are compared as well.

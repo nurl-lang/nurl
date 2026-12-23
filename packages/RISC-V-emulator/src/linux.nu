@@ -135,8 +135,12 @@ $ `linux_file.nu`
     ? == ( pst p P_HOST ) 0 { ^ 0 } {}
     // later than any clock comes to is as good as never
     : i want + * ? > sec SLEEP_MOST SLEEP_MOST sec 1000000000 ns
-    : i left ? until - want ( clock_ns p clock ) want
-    ? > left 0 { ( sleep_ms / + left 999999 1000000 ) } {}
+    ? ! until { ( sleep_ms / + want 999999 1000000 ) ^ 0 } {}
+    // somebody may set the clock meanwhile: look at it now and then
+    ~ > want ( clock_ns p clock ) {
+        : i left - want ( clock_ns p clock )
+        ( sleep_ms ? > left 100000000 100 / + ? < left 0 0 left 999999 1000000 )
+    }
     ^ 0
 }
 
