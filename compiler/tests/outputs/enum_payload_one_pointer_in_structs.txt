@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+7/7 -
+1/1 -
+1/1 -
+2/2 -
+10/10 right!
+105/105 later
+a panic
+2
+an empty map in an enum, 1 block: ok
+an empty deque in an enum, 1 block: ok
+two wrapped texts in an enum, 4 blocks: ok
