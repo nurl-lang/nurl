@@ -2,7 +2,9 @@
 // started without waiting (gpu_graph_start), marks between them (gk_mark),
 // transfers behind a mark (gk_xfer_after) and page-locked memory as a
 // kernel's buffer (gk_pinned_buf). Every ordinary operation waits for the
-// graphs started before it; a transfer behind a mark does not.
+// graphs started before it; a transfer behind a mark does not. And work
+// behind a transfer that is not waited for: a graph that reads what it brings
+// (gk_graph_behind), a second one over what it was read from (gk_xfer_behind).
 //   besidecheck  → "beside|ok …" (or what failed), SKIP with no device
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
@@ -52,6 +54,13 @@ $ `src/dev.nu`
 }` ( gk_grid n 64 ) 64 )
 }
 
+// All of `b` against the memory from byte `off` on.
+@ one_copy GkBuf b GpuPinned h i off → ( Vec GkPinCopy ) {
+    : ( Vec GkPinCopy ) v ( vec_new [GkPinCopy] )
+    ( vec_push [GkPinCopy] v @ GkPinCopy { ( mem_dup b ) ( gpu_pinned_share h ) off } )
+    ^ v
+}
+
 @ graph_of GpuKit kit GkLaunch l → GpuGraph {
     ? ( gpu_graph_begin ( gk_gpu kit ) ) {} { ^ ( gpu_graph_none ) }
     : b ok ( gk_replay l )
@@ -84,7 +93,49 @@ $ `src/dev.nu`
     ~ < j n { ? != ( gpu_pinned_i64 h * 8 + n j ) + * 3 j 5 { = same F } {} = j + j 1 }
     ( expect same `the kernel read what the host put, and the host reads what it wrote` )
 
+    // a transfer behind another's uploads: down over what they were read from
+    : i big 4194304
+    : GpuPinned hb ( gk_pinned kit * 8 big )
+    ( expect ( gpu_pinned_ok hb ) `32 MiB of page-locked memory` )
+    : GkBuf far ( filled kit big 0 )
+    : GkBuf nines ( filled kit big 9 )
+    = j 0
+    ~ < j big { ( gpu_pinned_put_i64 hb * 8 j 40 ) = j + j 1 }
+    : GkXfer x0 ( gk_xfer kit ( one_copy far hb 0 ) ( vec_new [GkPinCopy] ) )
+    : GkXfer x1 ( gk_xfer_behind kit x0 ( vec_new [GkPinCopy] ) ( one_copy nines hb 0 ) )
+    ( expect & ( gk_xfer_wait x1 ) ( gk_xfer_wait x0 ) `one transfer behind another` )
+    ( expect & == ( gpu_pinned_i64 hb 0 ) 9 == ( gpu_pinned_i64 hb * 8 - big 1 ) 9 `the second one's bytes` )
+    ( expect ( all_are kit far big 40 ) `the first one read its own before that` )
+    // (one that did not start: nothing goes behind it)
+    : GkXfer bad ( gk_xfer kit ( one_copy far hb 8 ) ( vec_new [GkPinCopy] ) )
+    ( expect ! ( gk_xfer_wait bad ) `a copy past the memory's end` )
+    ( expect ! ( gk_graph_behind kit bad ) `no graph behind it` )
+    ( expect ! ( gk_xfer_wait ( gk_xfer_behind kit bad ( vec_new [GkPinCopy] ) ( one_copy nines hb 0 ) ) ) `no transfer behind it` )
+
     ? cuda {
+        // a graph that reads the last of what a transfer brings, started at
+        // once; the host's memory written over behind it
+        : GkBuf last ( gk_buf_view far - big n n )
+        ( gk_async kit T )
+        : GpuGraph tail ( graph_of kit ( count_rec kit last hout n 1 ) )
+        ( gk_async kit F )
+        ( expect ( gpu_graph_ok tail ) `its graph` )
+        : ~ b saw T
+        : ~ i turn 0
+        ~ < turn 8 {
+            = j 0
+            ~ < j n { ( gpu_pinned_put_i64 hb * 8 + - big n j + 100 turn ) ( gpu_pinned_put_i64 h * 8 + n j -1 ) = j + j 1 }
+            : GkXfer u ( gk_xfer kit ( one_copy far hb 0 ) ( vec_new [GkPinCopy] ) )
+            = saw & saw ( gk_graph_behind kit u )
+            = saw & saw == 0 ( gpu_graph_start ( gk_gpu kit ) tail )
+            : GkXfer w ( gk_xfer_behind kit u ( vec_new [GkPinCopy] ) ( one_copy nines hb 0 ) )
+            = saw & saw ( gpu_graph_wait ( gk_gpu kit ) )
+            = saw & saw & == ( gpu_pinned_i64 h * 8 n ) + 101 turn == ( gpu_pinned_i64 h * 8 - * 2 n 1 ) + 101 turn
+            = saw & saw & ( gk_xfer_wait w ) == ( gpu_pinned_i64 hb * 8 - big 1 ) 9
+            = turn + turn 1
+        }
+        ( expect saw `a graph behind a transfer reads what it brought` )
+
         : GkBuf a ( filled kit n 10 )
         : GkBuf b ( filled kit n 0 )
         : GkBuf c ( filled kit n 0 )

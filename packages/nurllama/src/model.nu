@@ -866,7 +866,13 @@ $ `stdlib/core/slice.nu`
     : !v PanicInfo pr ( recover \ → v { ( locked_update [LlmImpl] . h l f ) } )
     ?? pr { T _ → {} F _ → {
             ( lk_prm_off )
-            ( locked_update [LlmImpl] . h l \ inout LlmImpl m → v { = . m ssm_pos -1 } )
+            // (and no turn of the host's is under way any more: the next load
+            // is waited for)
+            ( locked_update [LlmImpl] . h l \ inout LlmImpl m → v {
+                = . m ssm_pos -1
+                = . . m xc gated F
+                = . . m xc beside F
+            } )
         } }
     : String why ( locked_take [String] g_lm_fail )
     ( locked_restore [String] g_lm_fail ( string_new ) )
@@ -6306,7 +6312,11 @@ $ `stdlib/core/slice.nu`
         = a + a 1
     }
     ? == ( vec_len [GkPinCopy] dns ) 0 { ^ } {}
-    ( vec_push [GkXfer] . . . m xc ram wb ( __lm_xfer m ( vec_new [GkPinCopy] ) dns ) )
+    // (behind the uploads that read those places, if they are not over)
+    ?? ( vec_get [GkXfer] . . m xc arr 0 ) {
+        T x0 → { ( vec_push [GkXfer] . . . m xc ram wb ( gk_xfer_behind . m kit x0 ( vec_new [GkPinCopy] ) dns ) ) }
+        F → { ( vec_push [GkXfer] . . . m xc ram wb ( __lm_xfer m ( vec_new [GkPinCopy] ) dns ) ) }
+    }
 }
 
 // Experts `es` of layer L into slots `ss` (pinned, unbound): from their
@@ -6348,10 +6358,24 @@ $ `stdlib/core/slice.nu`
     }
     // (the disk reads while the bus is busy with the copies)
     ( __lm_xp_ask m L fe )
+    : i w0 ( vec_len [i] . . . m xc ram wbk )
     : GkXfer x0 ( __lm_ram_start m dirty now F )
+    // (what other slots' copies out are still under way for is not ours)
+    : b outs > ( vec_len [i] . . . m xc ram wbk ) w0
+    // all of them in RAM, into slots with nothing to save, and a graph to run
+    // over them: it is what waits, on the device
+    ? & & & . . m xc gated ! outs == ( vec_len [i] fe ) 0 == ( vec_len [GkPinCopy] later ) 0 {
+        ? ( gk_graph_behind . m kit x0 ) {
+            ( vec_push [GkXfer] . . m xc arr x0 )
+            = j 0
+            ~ < j n { ( vec_push [i] . . m xc arrs ( vec_at [i] ss j ) ) = j + j 1 }
+            = . . m xc load_ns + . . m xc load_ns - ( monotonic_ns ) t0
+            ^ T
+        } {}
+    } {}
     : ( Vec XcRead ) rd ( vec_new [XcRead] )
     ? > ( vec_len [PFile] . . . m xc xd files ) 0 { : i _j ( __lm_xd_more m L fe 0 ( vec_len [GpuPinned] . . . m xc xd buf ) rd ) } {}
-    : ~ b ok ( __lm_ram_done m x0 )
+    : ~ b ok ? outs ( __lm_ram_done m x0 ) ( gk_xfer_wait x0 )
     ? & ok > ( vec_len [GkPinCopy] later ) 0 {
         : GkXfer x ( __lm_xfer m later ( vec_new [GkPinCopy] ) )
         = ok ( gk_xfer_wait x )
@@ -7087,6 +7111,16 @@ $ `stdlib/core/slice.nu`
     ^ ( xc_victims . m xc n )
 }
 
+// The last turn's uploads are over (the graph behind them, or whoever asks,
+// has seen to it): F when they failed, and then their slots hold nothing.
+@ __lm_xc_arrived inout LlmImpl m → b {
+    : b ok ?? ( vec_get [GkXfer] . . m xc arr 0 ) { T x → ( gk_xfer_wait x ) F → T }
+    ( vec_clear [GkXfer] . . m xc arr )
+    ? ok {} { ( __lm_xc_drop m . . m xc arrs ) }
+    ( vec_clear [i] . . m xc arrs )
+    ^ ok
+}
+
 // The first half of the host's turn: the point the device answers at. What
 // it does next, it does while the host waits for that point (__lm_xc_step).
 @ __lm_xc_ask inout LlmImpl m → v {
@@ -7110,6 +7144,7 @@ $ `stdlib/core/slice.nu`
 @ __lm_xc_step1 inout LlmImpl m i L i nasn → b {
     : GpuKit kit . m kit
     ?? ( vec_get [GpuMark] . . m xc ask 0 ) { T k → { ? ( gpu_mark_wait k ) {} { ^ F } } F → { ^ F } }
+    ? ( __lm_xc_arrived m ) {} { ^ F }
     = . . m xc asks + . . m xc asks 1
     : i ne . m n_expert
     // where the layer's answer is: its assignments, and their slots
@@ -8110,7 +8145,11 @@ $ `stdlib/core/slice.nu`
                 }
             } {}
             ? < sg - nseg 1 {
-                ? ( __lm_cut_take m ( vec_at [i] . q cdev sg ) ( vec_at [GkBuf] . q cdst sg ) ( vec_at [GkBuf] . q csrc sg ) ) {} { ^ F }
+                // (the next one is a graph already: it can wait for itself)
+                = . . m xc gated & . q gtry ( gpu_graph_ok ( vec_at [GpuGraph] . q grs + sg 1 ) )
+                : b took ( __lm_cut_take m ( vec_at [i] . q cdev sg ) ( vec_at [GkBuf] . q cdst sg ) ( vec_at [GkBuf] . q csrc sg ) )
+                = . . m xc gated F
+                ? took {} { ^ F }
             } {}
             = from to
             = sg + sg 1
