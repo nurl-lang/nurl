@@ -118,7 +118,8 @@ $ `proc.nu`
 @ sys_lseek Proc p i fd i off i whence → i {
     ? ! ( file_open_at p fd ) { ^ ? == ( fd_kind p fd ) FD_FREE - 0 EBADF - 0 ESPIPE } {}
     : i pos . ( vec_at [GFile] . p files fd ) pos
-    : i base ?? whence { 0 → 0 1 → pos 2 → . ( stat_of p fd ) size _ → -1 }
+    : ~ i base ?? whence { 0 → 0 1 → pos _ → -1 }
+    ? == whence 2 { ?? ( stat_of p fd ) { T st → { = base . st size } F _ → { ^ - 0 EIO } } } {}
     ? | < base 0 & > off 0 > base - 9223372036854775807 off { ^ - 0 EINVAL } {}
     ? < + base off 0 { ^ - 0 EINVAL } {}
     ( __set_pos p fd + base off )
@@ -174,6 +175,14 @@ $ `proc.nu`
     ^ @ !PFile i { T f }
 }
 
+// Where does a path start? 0 when it is at the root or, with AT_FDCWD (-100),
+// in the working directory; else an error, for no descriptor of the guest's is
+// a directory.
+@ __starts_at Proc p i dir String name → i {
+    ? | == dir -100 == ( string_get name 0 ) 47 { ^ 0 } {}
+    ^ ? == ( fd_kind p dir ) FD_FREE - 0 EBADF - 0 ENOTDIR
+}
+
 @ __is_allowed Proc p s name PFile f → b {
     : String self ( string_from `/proc/self/fd/` )
     ( string_push_int self ( _pfile_fd f ) )
@@ -191,6 +200,8 @@ $ `proc.nu`
 
 @ sys_openat Proc p i dir i path i flags → i {
     : String name ?? ( guest_string p path ) { T t → t F _ → { ^ - 0 EFAULT } }
+    : i from ( __starts_at p dir name )
+    ? < from 0 { ^ from } {}
     // O_ACCMODE: only reading
     ? != & flags 3 0 { ^ - 0 EACCES } {}
     : ~ i fd 0
@@ -224,24 +235,27 @@ $ `proc.nu`
     ^ ? ( mem_write . p m buf ( slice_from_vec [u] o ) F ) 0 - 0 EFAULT
 }
 
-// what the host says of an open file now, all zero for a stream
-@ stat_of Proc p i fd → FileStat {
+// what the host says of an open file now; F when it cannot
+@ stat_of Proc p i fd → ?FileStat {
     ?? . ( vec_at [GFile] . p files fd ) f {
-        T f → { ^ ?? ( pfile_stat f ) { T st → st F _ → ( _fs_stat_zero ) } }
-        F _ → { ^ ( _fs_stat_zero ) }
+        T f → { ^ ?? ( pfile_stat f ) { T st → @ ?FileStat { T st } F _ → @ ?FileStat { F } } }
+        F _ → { ^ @ ?FileStat { F } }
     }
 }
 
 @ sys_fstat Proc p i fd i buf → i {
     : i kind ( fd_kind p fd )
     ? == kind FD_FREE { ^ - 0 EBADF } {}
-    ^ ( __put_stat p buf ? == kind FD_FILE | S_IFREG 292 | S_IFCHR 400 ( stat_of p fd ) )
+    ? != kind FD_FILE { ^ ( __put_stat p buf | S_IFCHR 400 ( _fs_stat_zero ) ) } {}
+    ^ ?? ( stat_of p fd ) { T st → ( __put_stat p buf | S_IFREG 292 st ) F _ → - 0 EIO }
 }
 
 @ sys_fstatat Proc p i dir i path i buf i flags → i {
     : String name ?? ( guest_string p path ) { T t → t F _ → { ^ - 0 EFAULT } }
     // AT_EMPTY_PATH: the descriptor itself
     ? & == ( string_len name ) 0 != & flags 4096 0 { ^ ( sys_fstat p dir buf ) } {}
+    : i from ( __starts_at p dir name )
+    ? < from 0 { ^ from } {}
     : PFile f ?? ( __open_allowed p ( string_data name ) ) { T got → got F e → { ^ e } }
     ^ ?? ( pfile_stat f ) {
         T st → ? ( stat_is_file st ) ( __put_stat p buf | S_IFREG 292 st ) ? ( stat_is_dir st ) ( __put_stat p buf | S_IFDIR 365 st ) - 0 EACCES

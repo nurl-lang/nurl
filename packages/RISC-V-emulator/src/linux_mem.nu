@@ -128,8 +128,22 @@ $ `linux_file.nu`
     ^ F
 }
 
+// Do all pages of [va, va + len) allow the same?
+@ __one_mapping Proc p i va i len → b {
+    : ~ i pg >> va PAGE_LOG2
+    : i end + pg >> len PAGE_LOG2
+    : i prot & ( cg . . p m pages pg ) 7
+    ~ < pg end {
+        ? != prot & ( cg . . p m pages pg ) 7 { ^ F } {}
+        = pg + pg 1
+    }
+    ^ T
+}
+
 // mremap: shrink in place, or move to a new range (MREMAP_MAYMOVE 1). A copy
-// of a file does not grow: which part comes next is known to nobody.
+// of a file does not grow: which part comes next is known to nobody. Nor do
+// pages with different permissions, which are more than one mapping: EFAULT,
+// as Linux says it.
 @ sys_mremap Proc p i va i old0 i new0 i flags → i {
     ? | | != & va PAGE_MASK 0 <= new0 0 <= old0 0 { ^ - 0 EINVAL } {}
     ? | > new0 ( pst p P_MAP_MAX ) > old0 ( pst p P_MAP_MAX ) { ^ - 0 ENOMEM } {}
@@ -141,6 +155,7 @@ $ `linux_file.nu`
         ^ va
     } {}
     ? ( __any_page p va old PG_FILE ) { ^ - 0 ENOMEM } {}
+    ? ! ( __one_mapping p va old ) { ^ - 0 EFAULT } {}
     : i prot & ( cg . . p m pages >> va PAGE_LOG2 ) 7
     ? ( range_free p + va old - new old ) {
         ^ ? ( mem_map . p m + va old - new old prot ) va - 0 ENOMEM

@@ -384,6 +384,9 @@ $ `../src/encode.nu`
     ( eq t `read` ( call p 63 fd + DATA 1024 10 ) 10 )
     ( eq t `its first bytes` ( load_bytes . p m + DATA 1024 2 ) 12079 )
     ( eq t `not for writing` ( call p 56 -100 DATA 1 ) -13 )
+    ( eq t `relative to no descriptor` ( call p 56 77 DATA 0 ) -9 )
+    ( eq t `relative to a file` ( call p 56 fd DATA 0 ) -20 )
+    ( eq t `its status, relative to a file` ( call p 79 fd DATA + DATA 1024 ) -20 )
     ( eq t `closed` ( call p 57 fd 0 0 ) 0 )
     ( eq t `closed twice` ( call p 57 fd 0 0 ) -9 )
     ( mem_write . p m DATA ( slice_from_vec [u] ( bytes_from_str `tests/env/../run.sh` ) ) T )
@@ -561,6 +564,34 @@ $ `../src/encode.nu`
     ( eq t `read CLOCK_TAI` ( call p 113 11 DATA 0 ) -22 )
     ( eq t `sleep by the process's own time` ( call p 115 2 1 DATA ) -95 )
     ( eq t `read it` ( call p 113 2 DATA 0 ) 0 )
+    // a process that is a moment old, and asleep for most of it
+    ( store_bytes . p m DATA 8 0 )
+    ( store_bytes . p m + DATA 8 8 30000000 )
+    ( eq t `thirty milliseconds` ( call p 101 DATA 0 0 ) 0 )
+    : i awake ( clock_ns p 2 )
+    ( check t `sleep is not the process's time` & > awake 0 < awake - ( monotonic_ns ) + ( pst p P_SINCE ) 30000000 )
+    ( check t `which began with it` < ( clock_ns p 2 ) - ( monotonic_ns ) t0 )
+}
+
+// mremap: what grows is one mapping, and a guard page stays one
+@ test_grow Tally t → v {
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( pset p P_MAP_MAX 8388608 )
+    ( pset p P_MAP_TOP 8388608 )
+    ( reg_set . p m 14 -1 )
+    ( reg_set . p m 15 0 )
+    : i at ( call4 p 222 0 8192 3 34 )
+    ( check t `two pages` > at 0 )
+    ( eq t `the second is a guard` ( call p 226 + at 4096 4096 0 ) 0 )
+    ( eq t `they do not grow together` ( call4 p 216 at 8192 12288 1 ) -14 )
+    ( check t `the guard stays` ! ( mem_allows . p m + at 4096 1 PG_R ) )
+    ( store_bytes . p m at 8 4711 )
+    // the guard is in the way of the first
+    : i to ( call4 p 216 at 4096 8192 1 )
+    ( check t `the first moves` & > to 0 != to at )
+    ( eq t `with what it holds` ( load_bytes . p m to 8 ) 4711 )
+    ( check t `and may be written to throughout` ( mem_allows . p m to 8192 PG_W ) )
+    ( check t `its old place is free` ! ( mem_allows . p m at 1 PG_MAP ) )
 }
 
 // system calls with arguments made to break them
@@ -576,6 +607,13 @@ $ `../src/encode.nu`
     ( eq t `write of nothing` ( call p 64 1 DATA 0 ) 0 )
     ( eq t `as much as the host took` ( call p 64 1 DATA 100 ) 50 )
     ( eq t `the host's error` ( call p 64 2 DATA 100 ) -5 )
+    ( eq t `a signal to somebody else` ( call p 129 2 15 0 ) -3 )
+    ( eq t `a signal there is not` ( call p 129 1 65 0 ) -22 )
+    ( eq t `SIGCHLD to itself` ( call p 129 1 17 0 ) 0 )
+    ( check t `passes by` == ( pst p P_DONE ) 0 )
+    ( call p 131 1 1 6 )
+    ( check t `SIGABRT ends it` & == ( pst p P_DONE ) 1 == ( pst p P_SIGNAL ) 6 )
+    ( pset p P_DONE 0 )
     ( eq t `a call nobody knows` ( call p 9999 0 0 0 ) -38 )
 }
 
@@ -706,6 +744,7 @@ $ `../src/encode.nu`
     ( test_extensions t )
     ( test_files t )
     ( test_calls t )
+    ( test_grow t )
     ( test_input t )
     ( test_read_error t )
     ( test_sleep t )

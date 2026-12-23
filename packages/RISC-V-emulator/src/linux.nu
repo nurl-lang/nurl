@@ -101,14 +101,15 @@ $ `linux_file.nu`
 }
 
 // Clocks 0 to 7: CLOCK_REALTIME 0 and its coarse form 5; CLOCK_MONOTONIC 1,
-// 4, 6, 7; the time of the process and the thread, 2 and 3, which is counted
-// as if they always ran. The others are not here.
+// 4, 6, 7; the time of the process and of its one thread, 2 and 3: how long it
+// has been there without sleeping. The others are not here.
 @ __is_clock i clock → b { ^ & >= clock 0 <= clock 7 }
 
 // What such a clock shows, in nanoseconds. Without the host's clock, a
 // nanosecond is an instruction.
 @ clock_ns Proc p i clock → i {
     ? == ( pst p P_HOST ) 0 { ^ ( machine_retired . p m ) } {}
+    ? | == clock 2 == clock 3 { ^ - - ( monotonic_ns ) ( pst p P_SINCE ) ( pst p P_SLEPT ) } {}
     ^ ? | == clock 0 == clock 5 ( nurl_realtime_ns ) ( monotonic_ns )
 }
 
@@ -142,12 +143,14 @@ $ `linux_file.nu`
     ? == ( pst p P_HOST ) 0 { ^ 0 } {}
     // later than any clock comes to is as good as never
     : i want + * ? > sec SLEEP_MOST SLEEP_MOST sec 1000000000 ns
-    ? ! until { ( sleep_ms / + want 999999 1000000 ) ^ 0 } {}
+    : i began ( monotonic_ns )
+    ? ! until { ( sleep_ms / + want 999999 1000000 ) } {}
     // somebody may set the clock meanwhile: look at it now and then
-    ~ > want ( clock_ns p clock ) {
+    ~ & until > want ( clock_ns p clock ) {
         : i left - want ( clock_ns p clock )
         ( sleep_ms ? > left 100000000 100 / + ? < left 0 0 left 999999 1000000 )
     }
+    ( pset p P_SLEPT + ( pst p P_SLEPT ) - ( monotonic_ns ) began )
     ^ 0
 }
 
@@ -235,10 +238,13 @@ $ `linux_file.nu`
     ^ 0
 }
 
-// a signal to itself ends the process, as an uncaught one would
+// A signal to itself ends the process, as an uncaught one would; but SIGCHLD
+// 17, SIGCONT 18, SIGURG 23 and SIGWINCH 28 pass by one that does not wait
+// for them.
 @ __sys_kill Proc p i pid i sig → i {
     ? != pid 1 { ^ -3 } {}
-    ? == sig 0 { ^ 0 } {}
+    ? | < sig 0 > sig 64 { ^ - 0 EINVAL } {}
+    ? | | | | == sig 0 == sig 17 == sig 18 == sig 23 == sig 28 { ^ 0 } {}
     ( pset p P_SIGNAL & sig 127 )
     ( pset p P_DONE 1 )
     ^ 0

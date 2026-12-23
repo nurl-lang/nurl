@@ -47,7 +47,10 @@ $ `run.nu`
 // 1: clocks and random bytes come from the host. 0: from the instruction
 // count and a fixed seed, so that every run is the same.
 : i P_HOST 7
-: i P_WORDS 8
+// the host's clock when the process got it, and how long it has slept since
+: i P_SINCE 8
+: i P_SLEPT 9
+: i P_WORDS 10
 
 // error numbers, as Linux numbers them
 : i ENOENT 2
@@ -56,6 +59,7 @@ $ `run.nu`
 : i ENOMEM 12
 : i EACCES 13
 : i EFAULT 14
+: i ENOTDIR 20
 : i EINVAL 22
 : i EMFILE 24
 : i ENOTTY 25
@@ -80,7 +84,10 @@ $ `run.nu`
 
 // Take clocks and random bytes from the host. A process that does not is
 // deterministic.
-@ proc_use_host Proc p → v { ( pset p P_HOST 1 ) }
+@ proc_use_host Proc p → v {
+    ( pset p P_HOST 1 )
+    ( pset p P_SINCE ( monotonic_ns ) )
+}
 
 @ pst Proc p i k → i { ^ ( vec_at [i] . p st k ) }
 
