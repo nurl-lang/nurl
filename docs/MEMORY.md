@@ -805,6 +805,13 @@ $ `stdlib/core/vec.nu`
 ~ y xs { ( string_push_str y `more` ) }  // error: 'xs' is used after it was moved
 ```
 
+Another name of the element, `: String y x`, or a part read out of it,
+`: String y . x s`, is a borrow of what the container keeps: a call that
+takes `y` is handed a copy, and the loop takes nothing over. The same
+holds for another name of an arm's payload that its holder keeps (a
+`vec_get`'s, an enum's, an option field's). A value that cannot be copied
+is refused there.
+
 To keep the container, hand the call a copy of the element, `( mem_dup x
 )`. To empty a container the function does not own, make it the function's
 own first: take it as a `sink` parameter, or take a field with a sink and

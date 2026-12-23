@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_field_int_to_ptr.nu:13:17: error: field 0 ('q') of struct literal 'P' is '*i' (a pointer), and the value is 'i'. A '*i' is the address of one, and this is the value itself: a place declared 'i', without the '*', holds it.
+compiler/tests/diag_field_int_to_ptr.nu:13:17: error: field 0 ('q') of struct literal 'P' is '*i' (a pointer), and the value is 'i'. Write '# *i 0' (null: it points at nothing).
     : P a @ P { 0 }
                 ^
 error: aborting due to 1 previous error

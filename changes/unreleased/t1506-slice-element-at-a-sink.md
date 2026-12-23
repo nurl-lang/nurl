@@ -10,3 +10,11 @@
   `% Drop`) is refused. Migration: declare the parameter without `sink`,
   or keep the elements in a Vec and take this one out with `vec_remove` or
   `vec_pop`.
+- **Another name of a loop's element handed to a `sink` parameter is a
+  copy** (AGORA-1506). `~ x xs { : String y x  ( eat y ) }`, over a Vec or
+  a slice, gave the callee the element its container released again, and
+  so did another name of an arm's payload of a `vec_get`, of an enum or of
+  an option field, and a part read out of the element (`: String y . x s`).
+  The callee now gets a copy and the container keeps its element; a value
+  that cannot be copied is refused. `( eat x )`, the loop's own name, takes
+  the element out of its container as before.

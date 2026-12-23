@@ -9,9 +9,11 @@ confusion is a pair — this construct, that type — so the pairs are listed
 and all of them are compiled, instead of hoping a random program holds the
 one that breaks:
 
-  * CONTEXTS: a construct with one place (`: i r $`, `( take_s $ )`,
+  * ONE: a construct with one place (`: i r $`, `( take_s $ )`,
     `?? $ { … }`), compiled with a value of each type;
-  * PAIRS: a construct with two places (`+ $ $`, `? c $ $`, `= m $`),
+  * DECLARED: a place of a declared type (a field, a parameter, a return)
+    for every type, given a value of every type;
+  * TWO: a construct with two places (`+ $ $`, `? c $ $`, `= m $`),
     compiled with every ordered pair of types;
   * OWN: a value in uses of its own type (stored, replaced, read back,
     handed over), nearly all valid: worth running (--run).
@@ -27,19 +29,24 @@ For every program:
             caret, and must not show the compiler's own spellings
             (`i8*`, `%r4`, `{ i1, … }`): else `diag: …`;
   a signal, a time-out, an empty stderr, an `internal error`: `crash: …`;
+  with --cures, the program must compile (llvm-as included) once the code
+            of the message's `Write '…'` stands in the value's place: else
+            `cure: …`. The summary counts what that was asked of;
   with --run, what AddressSanitizer says of the program: `asan: …`.
 
-    python3 tools/fuzz/typematrix.py                 # contexts and pairs
+    python3 tools/fuzz/typematrix.py                 # all of them
     python3 tools/fuzz/typematrix.py --only 'cast'   # contexts whose name matches
     python3 tools/fuzz/typematrix.py --shard 1/4 --backend
     python3 tools/fuzz/typematrix.py --only '^own ' --run    # and run them
 
 Findings are grouped by what was said with the names and numbers taken
 out, and one program of each group is written to --out. Exit 1 on any.
+FUZZ_SUMMARY=path.json writes the counts for tools/fuzz/report.py.
 """
 import argparse
 import collections
 import concurrent.futures as cf
+import json
 import os
 import re
 import shutil
@@ -54,7 +61,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 IMPORTS = {
     "string": "$ `stdlib/core/string.nu`",
     "vec": "$ `stdlib/core/vec.nu`",
-    "rc": "$ `stdlib/core/rc.nu`",
+    "rc": "$ `stdlib/std/rc.nu`",
 }
 
 # name -> its declaration; a program holds the ones it (or one it holds) names.
@@ -569,56 +576,83 @@ class Oracle:
         d = os.path.join(self.work, "w" + str(os.getpid()) + "_" + str(id(src)))
         os.makedirs(d, exist_ok=True)
         try:
-            kind, verdict, detail = self.judge(d, src)
-            # (`# T x 0` is written wrong twice for all but a closure.)
-            if self.cures and kind == "reject" and not verdict and not name.startswith("cast-idx"):
-                verdict = self.follow(d, src, texts)
-            return name, src, kind, verdict, detail
+            cure = ""
+            try:
+                kind, verdict, detail = self.judge(d, src)
+                # (`# T x 0` is written wrong twice for all but a closure.)
+                if self.cures and kind == "reject" and not verdict and not name.startswith("cast-idx"):
+                    cure, verdict = self.follow(d, src, texts)
+            except subprocess.TimeoutExpired as e:
+                kind, verdict, detail = "hang", f"crash: no answer in {self.timeout} s from {os.path.basename(e.cmd[0])}", ""
+            return name, src, kind, verdict, detail, cure
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
     def follow(self, d, src, texts, depth=0):
         """Does writing what the messages say to write mend the program?
-        A program wrong in two places takes two of them."""
+        A program wrong in two places takes two of them. What came of it, and
+        the finding:
+          ""        the message names no code to write;
+          "mended"  the program compiles, and llvm-as takes the module;
+          "beside"  what is left was reported beside it from the start;
+          "unused"  the value the code replaces was not found in the line;
+          "left"    another error, or a module LLVM refuses: a finding."""
         def errors(text):
             with open(os.path.join(d, "a.nu"), "w") as f:
                 f.write(text)
-            r = subprocess.run([self.nurlc, "a.nu"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                               cwd=d, env=self.env, timeout=self.timeout)
-            hit = next((m for m in map(ERR.match, r.stderr.decode("utf-8", "replace").splitlines())
-                        if m and m.group("sev") == "error"), None)
-            return r.returncode, r.stderr.decode("utf-8", "replace"), hit
+            ll = os.path.join(d, "c.ll")
+            with open(ll, "wb") as out:
+                r = subprocess.run([self.nurlc, "a.nu"], stdout=out, stderr=subprocess.PIPE,
+                                   cwd=d, env=self.env, timeout=self.timeout)
+            err = r.stderr.decode("utf-8", "replace")
+            hit = next((m for m in map(ERR.match, err.splitlines()) if m and m.group("sev") == "error"), None)
+            return r.returncode, err, hit, ll
         first = errors(src)
+        code = CURE.search(first[2].group("msg")) if first[2] else None
+        if not code or "…" in code.group(1):
+            return "", None
         # What another declaration was refused for all along (the probe's
         # caller, by the probe's type) is not what the cure left.
         others = {m.group("msg") for m in map(ERR.match, first[1].splitlines())
-                  if m and m.group("sev") == "error" and (not first[2] or m.group("msg") != first[2].group("msg"))}
+                  if m and m.group("sev") == "error" and m.group("msg") != first[2].group("msg")}
         left = None
         for t in cured(src, first[1], texts):
-            rc, err, hit = errors(t)
+            rc, err, hit, ll = errors(t)
             if rc == 0:
-                return None
+                line, _ = self.assembled(ll)
+                if not line:
+                    return "mended", None
+                left = left or "llvm: " + line
+                continue
             # The next mistake of the same program: another message, or the
             # same one further on.
-            if depth < 3 and hit and CURE.search(hit.group("msg")) and not self.follow(d, t, texts, depth + 1):
-                return None
+            if depth < 3 and hit and CURE.search(hit.group("msg")):
+                then, bad = self.follow(d, t, texts, depth + 1)
+                if then and not bad and then != "unused":
+                    return then, None
             if hit and hit.group("msg") in others:
-                return None
+                return "beside", None
             left = left or (hit.group("msg") if hit else "?")
         if not left:
-            return None if depth == 0 or not CURE.search(first[2].group("msg")) else "cure: nothing to put it in"
-        return f"cure: '{CURE.search(first[1]).group(1)}' leaves: {left[:260]}"
+            return "unused", None if depth == 0 else "cure: nothing to put it in"
+        return "left", f"cure: '{code.group(1)}' leaves: {left[:260]}"
+
+    def assembled(self, ll):
+        """What llvm-as has against a module: its line, and the whole."""
+        a = subprocess.run(["llvm-as", "-o", os.devnull, ll], capture_output=True, timeout=self.timeout)
+        if a.returncode == 0:
+            return None, ""
+        e = a.stderr.decode("utf-8", "replace").strip().splitlines()
+        line = next((x for x in e if "error:" in x or "Error" in x), e[0] if e else "?")
+        return re.sub(r"^.*?\.ll:\d+:\d+: ", "", line)[:240], "\n".join(e[:4])
 
     def judge(self, d, src):
         with open(os.path.join(d, "a.nu"), "w") as f:
             f.write(src)
         ll = os.path.join(d, "a.ll")
-        try:
-            with open(ll, "wb") as out:
-                r = subprocess.run([self.nurlc, "a.nu"], stdout=out, stderr=subprocess.PIPE,
-                                   cwd=d, env=self.env, timeout=self.timeout)
-        except subprocess.TimeoutExpired:
-            return "hang", "crash: nurlc did not answer", ""
+        with open(ll, "wb") as out:
+            r = subprocess.run([self.nurlc, "a.nu"], stdout=out, stderr=subprocess.PIPE,
+                               cwd=d, env=self.env, timeout=self.timeout)
         err = r.stderr.decode("utf-8", "replace")
         if r.returncode < 0:
             return "crash", f"crash: nurlc died on signal {-r.returncode}", err
@@ -626,14 +660,12 @@ class Oracle:
             first = next((m.group("msg") for m in map(ERR.match, err.splitlines())
                           if m and m.group("sev") == "error"), "")
             return "reject", judge_diag(err, "a.nu", src), first
-        a = subprocess.run(["llvm-as", "-o", os.devnull, ll], capture_output=True)
-        if a.returncode != 0:
-            e = a.stderr.decode("utf-8", "replace").strip().splitlines()
-            line = next((x for x in e if "error:" in x or "Error" in x), e[0] if e else "?")
-            return "accept", "llvm: " + re.sub(r"^.*?a\.ll:\d+:\d+: ", "", line)[:240], "\n".join(e[:4])
+        line, whole = self.assembled(ll)
+        if line:
+            return "accept", "llvm: " + line, whole
         if self.backend:
             c = subprocess.run(["clang", "-O1", "-c", "-Wno-override-module", ll, "-o",
-                                os.path.join(d, "a.o")], capture_output=True)
+                                os.path.join(d, "a.o")], capture_output=True, timeout=self.timeout)
             if c.returncode != 0:
                 e = c.stderr.decode("utf-8", "replace").strip().splitlines()
                 line = next((x for x in e if "error" in x), e[0] if e else "?")
@@ -644,7 +676,7 @@ class Oracle:
         """What AddressSanitizer says of the program when it runs."""
         exe = os.path.join(d, "a.x")
         b = subprocess.run([os.path.join(ROOT, "nurl.sh"), os.path.join(d, "a.nu"), exe],
-                           capture_output=True, cwd=d, env=dict(self.env, NURL_SAN="1"))
+                           capture_output=True, cwd=d, env=dict(self.env, NURL_SAN="1"), timeout=4 * self.timeout)
         if b.returncode != 0:
             return "asan: does not build: " + b.stderr.decode("utf-8", "replace").strip()[-240:]
         try:
@@ -686,7 +718,7 @@ def main():
         print(todo[0][0] + "\n" + todo[0][1])
         return 0
     work = tempfile.mkdtemp(prefix="typematrix-")
-    tally = collections.Counter()
+    tally, cure = collections.Counter(), collections.Counter()
     groups = collections.OrderedDict()
     messages = collections.OrderedDict()
     try:
@@ -694,8 +726,9 @@ def main():
         shutil.copy2(a.nurlc, nurlc)
         orc = Oracle(nurlc, work, a.backend, a.timeout, a.cures, a.run)
         with cf.ThreadPoolExecutor(a.jobs) as ex:
-            for name, src, kind, verdict, detail in ex.map(orc.run, todo, chunksize=1):
+            for name, src, kind, verdict, detail, came in ex.map(orc.run, todo, chunksize=1):
                 tally[kind] += 1
+                cure[came] += 1
                 if kind == "reject" and detail:
                     messages.setdefault(fingerprint(detail), []).append((name, src, detail))
                 if verdict and verdict.split(":")[0] in a.kinds.split(","):
@@ -723,6 +756,17 @@ def main():
                 f.write(f"=== {len(hits)} × {detail}\n--- {name}\n{src}\n")
     print(f"typematrix: {len(todo)} programs, {tally['accept']} accepted, {tally['reject']} rejected, "
           f"{len(groups)} kinds of finding in {total} programs")
+    if a.cures:
+        print(f"typematrix: cures: {cure['mended']} mended the program, {cure['beside']} their own error "
+              f"(another declaration's is left), {cure['unused']} not tried (the value is not in the line), "
+              f"{cure['left']} did not mend it; {cure['']} messages with no code to write")
+    if os.environ.get("FUZZ_SUMMARY"):
+        os.makedirs(os.path.dirname(os.path.abspath(os.environ["FUZZ_SUMMARY"])), exist_ok=True)
+        with open(os.environ["FUZZ_SUMMARY"], "w") as f:
+            json.dump({"family": "type-matrix", "shard": a.shard, "executions": len(todo), "pass": len(todo) - total,
+                       "findings": total, "accepted": tally["accept"], "rejected": tally["reject"],
+                       "cures": {k or "none": v for k, v in cure.items()} if a.cures else None,
+                       "san_runs": tally["accept"] if a.run else 0}, f, indent=2)
     return 1 if groups else 0
 
 

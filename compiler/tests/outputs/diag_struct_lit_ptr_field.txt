@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_struct_lit_ptr_field.nu:10:17: error: field 0 ('x') of struct literal 'P' is 'i', and the value is 's' (a raw string). Write '( nurl_str_to_int `hi` )'. 'nurl_str_to_int' is not imported here. It is defined in stdlib/core/string.nu — add this line at the top of the file:  $ `stdlib/core/string.nu`
+compiler/tests/diag_struct_lit_ptr_field.nu:10:17: error: field 0 ('x') of struct literal 'P' is 'i', and the value is 's' (a raw string). This text starts with no number, so read as one ('( nurl_str_to_int `hi` )') it is 0. Put the number itself here, or a text that holds one.
     : P p @ P { `hi` 2 }
                 ^
 error: aborting due to 1 previous error

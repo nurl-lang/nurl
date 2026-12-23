@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_bool_plus_bool.nu:6:11: error: '+' takes two numbers, and these are both 'b'. Bools are joined by '&' (and), '|' (or) and '^^' (xor). Write '+ # i a # i b'.
+compiler/tests/diag_bool_plus_bool.nu:6:11: error: '+' takes two numbers, and these are both 'b'. Bools are joined by '&' (and), '|' (or) and '^^' (xor). Write '+ # i a # i b' to work with them as the numbers 0 and 1; the result is an 'i'.
     : b c + a b
           ^
 error: aborting due to 1 previous error

@@ -208,7 +208,9 @@ jobs:
         # The whole matrix ci.yml takes a 1/23 of: what nurlc accepts,
         # llvm-as and clang must; what it refuses, the code its message says
         # to write must mend. A finding's program is in the artifact.
-        run: python3 tools/fuzz/typematrix.py --cures --backend
+        run: |
+          FUZZ_SUMMARY="$RUNNER_TEMP/fuzz-summaries/typematrix.json" \
+            python3 tools/fuzz/typematrix.py --cures --backend
 
       - name: Parser fuzzer (ASan + UBSan)
         if: success() || failure()
@@ -242,7 +244,9 @@ jobs:
       - name: Render FUZZRESULTS.md
         if: always()
         run: |
-          python3 tools/fuzz/report.py "$RUNNER_TEMP"/fuzz-summaries/*.json
+          python3 tools/fuzz/report.py --expect differential-int --expect differential-struct \
+            --expect reject-inverse --expect type-matrix --expect parser-mutational \
+            "$RUNNER_TEMP"/fuzz-summaries/*.json
           cat FUZZRESULTS.md
 
       - name: Upload reproducers on failure

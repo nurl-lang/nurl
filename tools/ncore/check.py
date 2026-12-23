@@ -783,11 +783,23 @@ class FnCheck:
     def ty_at(self, ty, path):
         return self.T.at(ty, path)
 
-    def in_slice(self, place):
-        """Is `place` an element of a slice, or a part of one?"""
+    def names_kept(self, st, vid):
+        """Is `vid` another name of what a container keeps: a binding that is
+        neither a getter's payload (its slot is emptied through it) nor a
+        copy of what a call lent, nor read out of one?"""
+        if self.fn.vars[vid].kind != "local" or vid in self.slot_vars or st.vals.get(vid) is None or st.vals[vid].call:
+            return False
+        src = st.vals.get(self.view_src[vid]) if vid in self.view_src else None
+        return not (src is not None and src.own == "L" and src.call)
+
+    def kept_element(self, place, named):
+        """Is `place` an element of a slice, or a part of one? With `named`:
+        of any container?"""
         vid, path = place
         for k, e in enumerate(path):
             if e == "*":
+                if named:
+                    return True
                 ty = self.ty_at(self.fn.vars[vid].ty, tuple(path[:k]))
                 if ty is not None and ty[0] == "slice":
                     return True
@@ -3085,10 +3097,14 @@ class FnCheck:
                 copied.add(k)
                 continue
             if (avs[k].own == "L" and not avs[k].call and op[0] == "v" and op[1] not in self.fe_vars
-                    and avs[k].alias and all(self.in_slice(a) for a in avs[k].alias)):
-                # an element of a slice, or a part of one: the slice keeps it
-                # and releases it, and a callee that takes it is handed a
-                # copy (MEMORY.md §7.6; nurlc's eng_of_slice_elements)
+                    and avs[k].alias
+                    and all(self.kept_element(a, self.names_kept(st, op[1])) for a in avs[k].alias)):
+                # an element of a slice, or a part of one, and another name
+                # of any container's element (the loop's own name, or a
+                # getter's payload, is where it is taken out of its slot):
+                # the container keeps it and releases it, and a callee that
+                # takes it is handed a copy (MEMORY.md §7.6; nurlc's
+                # eng_of_kept_elements)
                 ty = self.ty_of_place((op[1], op[2]))
                 if ty is not None and self.T.owns_handle(ty):
                     if not self.T.copyable(ty):

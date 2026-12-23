@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_cast_float_to_bool.nu:5:11: error: '# b' of a float is not a truth test: which numbers would count as true? Write the comparison you mean: '!= x 0.0' (non-zero), '> x 0.5' (a threshold).
+compiler/tests/diag_cast_float_to_bool.nu:5:11: error: '# b' of a float is not a truth test: which numbers would count as true? Write the comparison you mean: '!= 3.5 0.0' (non-zero), '> 3.5 0.5' (a threshold).
     : b z # b 3.5
           ^
 error: aborting due to 1 previous error

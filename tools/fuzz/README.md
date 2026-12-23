@@ -95,8 +95,9 @@ of real bugs lives in [`FINDINGS.json`](FINDINGS.json).
    python3 tools/fuzz/typematrix.py --cures --out /tmp/matrix
    ```
 
-   A new construct or type of the language is a line in `CONTEXTS`,
-   `PAIRS` or `TYPES`.
+   A new construct is a line in `ONE` (one place), `DECLARED` (a place of a
+   declared type), `TWO` (two places) or `OWN` (a value in uses of its own
+   type); a new type is a line in `TYPES`.
 
 4. **Mutational parser fuzzer** (`fuzz_parsers.sh` + `fuzz_parsers.py` +
    `parse_harness.nu`) — the untrusted-input parsers, data formats and

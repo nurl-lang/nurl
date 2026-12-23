@@ -30,7 +30,7 @@ compiler/tests/diag_type_mistake_patterns.nu:23:52: error: a number after 'Mid' 
 compiler/tests/diag_type_mistake_patterns.nu:25:54: error: a number after 'T' is compared with its payload, and that is 'String'. Bind the payload and test it in a guard: 'T v ? ( nurl_str_eq ( string_data v ) `3` ) → …'.
 @ match_a_string ? String o → i { ^ ?? o { T 3 → 1 _ → 0 } }
                                                      ^
-compiler/tests/diag_type_mistake_patterns.nu:27:37: error: an integer pattern matches an integer, and this '??' is over 's' (a raw string). Compare text: '? ( nurl_str_eq x `3` ) { … } { … }'.
+compiler/tests/diag_type_mistake_patterns.nu:27:37: error: an integer pattern matches an integer, and this '??' is over 's' (a raw string). Compare text: '? ( nurl_str_eq t `3` ) { … } { … }'.
 @ match_a_text s t → i { ^ ?? t { 3 → 1 _ → 0 } }
                                     ^
 compiler/tests/diag_type_mistake_patterns.nu:29:41: error: an integer pattern matches an integer, and this '??' is over 'f'. Compare a float: '? == x 3.0 { … } { … }'.

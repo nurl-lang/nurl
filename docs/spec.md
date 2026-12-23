@@ -2168,7 +2168,7 @@ The compilation rule is chosen by the LLVM type of `obj`:
 | raw pointer `T*` | expr | array slot, computed index (inside `unsafe` only) |
 | `{ i1, T }` (opt `?T`) | 0 / 1 | tag / payload |
 | `{ i1, T, E }` (res `!T E`) | 0 / 1 / 2 | tag / Ok payload / Err payload |
-| slice `{ T*, i64 }` | INT, or IDENT (an index binding) | the element at that index, checked against the length: an index past it, or below 0, panics as `slice_at` does |
+| slice `{ T*, i64 }` | INT, or IDENT (an index binding) | the element at that index, checked against the length: an index past it, or a binding below 0, panics as `slice_at` does; a negative literal does not compile |
 | slice `{ T*, i64 }` | `ptr` / `length` | data ptr / length |
 | named struct `%T` | IDENT | extractvalue by registered field idx |
 

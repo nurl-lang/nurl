@@ -9,7 +9,7 @@ compiler/tests/diag_type_mistake_cures.nu:23:59: error: value of type 'Pt' (a st
 compiler/tests/diag_type_mistake_cures.nu:25:39: error: value of type '?i' (an option) cannot initialise / assign a binding of type 'i'. Write '?? ( some 3 ) { T v → v F → 0 }' (what the F arm gives is yours to choose).
 @ bind_option_to_number → i { : i n ( some 3 ) ^ n }
                                       ^
-compiler/tests/diag_type_mistake_cures.nu:27:39: error: value of type 's' (a raw string) cannot initialise / assign a binding of type 'i'. Write '( nurl_str_to_int `12` )'.
+compiler/tests/diag_type_mistake_cures.nu:27:39: error: value of type 's' (a raw string) cannot initialise / assign a binding of type 'i'. Write '12'.
 @ bind_string_to_number → i { : i n `12` ^ n }
                                       ^
 compiler/tests/diag_type_mistake_cures.nu:29:38: error: cannot assign a value of type 'f' to 'n' of type 'i'. Write '# i 1.5' (it truncates toward zero).
@@ -33,25 +33,25 @@ compiler/tests/diag_type_mistake_cures.nu:39:39: error: argument 1 ('p') to 'tak
 compiler/tests/diag_type_mistake_cures.nu:41:41: error: field 0 ('p') of struct literal 'Two' is 'Pt' (a struct), and the value is 'i'. Nothing converts 'i' into 'Pt'. 'Pt' is written '@ Pt { <x: i> <y: i> }'.
 @ literal_field → i { : Two t @ Two { 5 `a` } ^ 0 }
                                         ^
-compiler/tests/diag_type_mistake_cures.nu:43:54: error: payload 1 of enum variant 'Circle' is 'f', and the value is 's' (a raw string). Write '( nurl_str_to_float `x` )'.
+compiler/tests/diag_type_mistake_cures.nu:43:54: error: payload 1 of enum variant 'Circle' is 'f', and the value is 's' (a raw string). This text starts with no number, so read as one ('( nurl_str_to_float `x` )') it is 0. Put the number itself here, or a text that holds one.
 @ literal_payload → i { : Shape c @ Shape { Circle `x` } ^ 0 }
                                                      ^
 compiler/tests/diag_type_mistake_cures.nu:45:60: error: payload 1 of enum variant 'Named' is 'String', and the value is 'i'. Write '( string_from ( nurl_str_int 5 ) )'.
 @ literal_string_payload → i { : Shape c @ Shape { Named 5 } ^ 0 }
                                                            ^
-compiler/tests/diag_type_mistake_cures.nu:47:42: error: the payload of this '?i' is 'i', and the value is 's' (a raw string). Write '( nurl_str_to_int `x` )'.
+compiler/tests/diag_type_mistake_cures.nu:47:42: error: the payload of this '?i' is 'i', and the value is 's' (a raw string). This text starts with no number, so read as one ('( nurl_str_to_int `x` )') it is 0. Put the number itself here, or a text that holds one.
 @ literal_option → i { : ?i o @ ?i { T `x` } ^ 0 }
                                          ^
-compiler/tests/diag_type_mistake_cures.nu:49:40: error: element 2 of this slice literal is 's' (a raw string), and the slice's declared element type is 'i'. Write '( nurl_str_to_int `2` )'.
+compiler/tests/diag_type_mistake_cures.nu:49:40: error: element 2 of this slice literal is 's' (a raw string), and the slice's declared element type is 'i'. Write '2'.
 @ slice_element → i { : [i xs [i | 1 `2` 3] ^ 0 }
                                        ^
-compiler/tests/diag_type_mistake_cures.nu:50:22: error: this function returns 'i', and the value is 'String'. Write '( nurl_str_to_int ( string_data ( text ) ) )'. If the declaration is what is wrong, it is '→ String'.
+compiler/tests/diag_type_mistake_cures.nu:50:22: error: this function returns 'i', and the value is 'String'. Write '( nurl_str_to_int ( string_data ( text ) ) )' (0 where the text starts with no number). If the declaration is what is wrong, it is '→ String'.
 @ returned → i { ^ ( text ) }
                      ^
 compiler/tests/diag_type_mistake_cures.nu:51:37: error: argument 2 ('b') to 'take' is 'f', and the parameter is 'i'. Write '# i 1.5' (it truncates toward zero).
 @ call_by_name → i { ^ ( take b : 1.5 a : 2 ) }
                                     ^
-compiler/tests/diag_type_mistake_cures.nu:52:68: error: argument 1 to 'f' is 's' (a raw string), and the parameter is 'i'. Write '( nurl_str_to_int `3` )'.
+compiler/tests/diag_type_mistake_cures.nu:52:68: error: argument 1 to 'f' is 's' (a raw string), and the parameter is 'i'. Write '3'.
 @ closure_argument → i { : ( @ i i ) f \ i n → i { ^ n } ^ ( f `3` ) }
                                                                    ^
 compiler/tests/diag_type_mistake_cures.nu:53:13: error: the global 'g_limit' is declared 'i', and this is 's' (a raw string). Declare the literal's own type, ': s g_limit `ten`', or write a value of the declared one.

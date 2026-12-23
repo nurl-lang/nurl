@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_bind_int_to_ptr.nu:8:12: error: value of type 'i' cannot initialise / assign a binding of type '*i' (a pointer). A '*i' is the address of one, and this is the value itself: a place declared 'i', without the '*', holds it.
+compiler/tests/diag_bind_int_to_ptr.nu:8:12: error: value of type 'i' cannot initialise / assign a binding of type '*i' (a pointer). Write '# *i 0' (null: it points at nothing).
     : *i p 0
            ^
 error: aborting due to 1 previous error
