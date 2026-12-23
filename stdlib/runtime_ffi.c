@@ -6885,7 +6885,13 @@ NURL_TLS_FN long long nurl_rwlock_trywrlock(void *l) {
 
 typedef struct { void *fn; void *env; } NurlSignalSlot;
 static volatile NurlSignalSlot g_signal_slots[NURL_SIG_MAX];
-static volatile sig_atomic_t   g_signal_pending[NURL_SIG_MAX];
+/* Which signals came and are not taken yet. A handler on one thread sets a
+ * flag that another takes, so each access is atomic; lock-free, as a
+ * handler's must be. */
+static int g_signal_pending[NURL_SIG_MAX];
+static void nurl__signal_set(int s)  { __atomic_store_n(&g_signal_pending[s], 1, __ATOMIC_SEQ_CST); }
+static int  nurl__signal_is(int s)   { return __atomic_load_n(&g_signal_pending[s], __ATOMIC_SEQ_CST); }
+static int  nurl__signal_take(int s) { return __atomic_exchange_n(&g_signal_pending[s], 0, __ATOMIC_SEQ_CST); }
 
 /* Legacy listener slot — set by nurl_signal_install_shutdown, read by
  * the OS handler in async-signal context. shutdown(2) on the fd is
@@ -6931,12 +6937,12 @@ static void nurl__signal_stop_listener(void) {
         nurl__signal_raise(h->wake_rfd, h->wake_wfd);
 }
 
-/* OS-level handler. Async-signal-safe: only sig_atomic_t writes,
+/* OS-level handler. Async-signal-safe: only a lock-free atomic store,
  * a non-blocking single-byte write(2), and the listener stop above
  * if SIGINT/SIGTERM fired. */
 static void nurl__signal_os_handler(int sig) {
     if (sig > 0 && sig < NURL_SIG_MAX) {
-        g_signal_pending[sig] = 1;
+        nurl__signal_set(sig);
     }
 #  ifndef _WIN32
     if (g_signal_pipe[1] >= 0) {
@@ -7058,7 +7064,7 @@ void nurl_signal_unregister(long long signum) {
     void *old = g_signal_slots[signum].env;
     g_signal_slots[signum].fn  = NULL;
     g_signal_slots[signum].env = NULL;
-    g_signal_pending[signum]   = 0;
+    (void)nurl__signal_take((int)signum);
     nurl__signal_disarm((int)signum);
     nurl_closure_drop(old);
 }
@@ -7067,15 +7073,14 @@ void nurl_signal_unregister(long long signum) {
  * since the last `dispatch` or matching `_poll`. */
 long long nurl_signal_pending(long long signum) {
     if (signum <= 0 || signum >= NURL_SIG_MAX) return 0;
-    return g_signal_pending[signum] ? 1 : 0;
+    return nurl__signal_is((int)signum);
 }
 
 /* Destructive single-signum probe. Returns the lowest pending
  * signum and clears its flag, or -1 if none are pending. */
 long long nurl_signal_poll(void) {
     for (int s = 1; s < NURL_SIG_MAX; s++) {
-        if (g_signal_pending[s]) {
-            g_signal_pending[s] = 0;
+        if (nurl__signal_take(s)) {
             return s;
         }
     }
@@ -7088,8 +7093,7 @@ long long nurl_signal_poll(void) {
  * same signal inside a handler is observed on the next dispatch. */
 void nurl_signal_dispatch(void) {
     for (int s = 1; s < NURL_SIG_MAX; s++) {
-        if (!g_signal_pending[s]) continue;
-        g_signal_pending[s] = 0;
+        if (!nurl__signal_take(s)) continue;
         NurlSignalSlot slot = g_signal_slots[s];
         if (slot.fn) {
             ((void (*)(void *, long long))slot.fn)(slot.env, (long long)s);
@@ -7727,12 +7731,8 @@ long long nurl_host_signal(void) {
         char d[64];
         while (read(g_signal_pipe[0], d, sizeof d) > 0) {}  /* raw: does not block */
     }
-    if (g_signal_pending[SIGINT] || g_signal_pending[SIGTERM]) {
-        g_signal_pending[SIGINT] = g_signal_pending[SIGTERM] = 0;
-        return 1;
-    }
-    if (g_signal_pending[SIGHUP]) { g_signal_pending[SIGHUP] = 0; return 2; }
-    return 0;
+    if (nurl__signal_take(SIGINT) | nurl__signal_take(SIGTERM)) return 1;
+    return nurl__signal_take(SIGHUP) ? 2 : 0;
 }
 
 /* Become `user` for good: its groups, its group, its user, and on Linux no
