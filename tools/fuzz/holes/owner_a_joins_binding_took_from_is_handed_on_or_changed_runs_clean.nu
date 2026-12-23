@@ -217,6 +217,27 @@ $ `stdlib/core/vec.nu`
 
 @ eat_d sink D x → v {}
 
+: Pd { String a i n }
+
+: P { Pd x Pd y }
+
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+// …to a trait's method: which one is known once its receiver's type is.
+% Taker [T] { @ take_in sink T x → v }
+
+% Taker Pd { @ take_in sink Pd x → v {} }
+
+@ field_given_to_a_method b c b d → v {
+    : ~ P m @ P { @ Pd { ( text ) 1 } @ Pd { ( text ) 2 } }
+    ? d {
+        : P e ? c m @ P { @ Pd { ( text ) 1 } @ Pd { ( text ) 2 } }
+        ( check == ( string_len . . e x a ) ( string_len . . m x a ) `e` )
+        ( take_in . m x )
+        ( check != ( string_len . . e y a ) 0 `the part that stays` )
+    } {}
+}
+
 @ given_by_a_closure b c b d b r → v {
     : ~ D m ( mkd )
     ? d {
@@ -229,6 +250,7 @@ $ `stdlib/core/vec.nu`
 
 @ all b c b d b r → v {
     ( given_by_a_closure c d r )
+    ( field_given_to_a_method c d )
     ( a_sink c d r )
     ( a_forward_sink c d r )
     ( a_push c d r )

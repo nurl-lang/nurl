@@ -410,10 +410,10 @@ def join_own(a, b):
 
 
 class State:
-    __slots__ = ("vals", "dead", "bottom", "defers", "gone", "pb", "pbd", "cop")
+    __slots__ = ("vals", "dead", "bottom", "defers", "gone", "pb", "pbd", "cop", "did")
 
     def __init__(self, vals=None, dead=frozenset(), bottom=False, defers=(), gone=frozenset(), pb=frozenset(),
-                 pbd=frozenset(), cop=frozenset()):
+                 pbd=frozenset(), cop=frozenset(), did=frozenset()):
         self.vals = dict(vals or {})
         self.dead = frozenset(dead)
         self.bottom = bottom
@@ -430,12 +430,15 @@ class State:
         # own, released where the cursor is given a new value or its scope
         # ends (the walk's BCK_MAYBE_OWNED)
         self.cop = frozenset(cop)
+        # (variable, path): …on every path here: that part is not the one the
+        # variable was a second name of
+        self.did = frozenset(did)
 
     def copy(self):
-        return State(self.vals, self.dead, self.bottom, self.defers, self.gone, self.pb, self.pbd, self.cop)
+        return State(self.vals, self.dead, self.bottom, self.defers, self.gone, self.pb, self.pbd, self.cop, self.did)
 
     def key(self):
-        return (self.bottom, self.dead, self.defers, self.gone, self.pb, self.pbd, self.cop,
+        return (self.bottom, self.dead, self.defers, self.gone, self.pb, self.pbd, self.cop, self.did,
                 tuple(sorted(((k, v.key()) for k, v in self.vals.items()), key=repr)))
 
 
@@ -469,7 +472,7 @@ def join(a, b, fc=None):
     # a block armed on one path may run: it is checked as if it does
     defers = a.defers + tuple(d for d in b.defers if d not in a.defers)
     return State(vals, a.dead | b.dead, defers=defers, gone=a.gone | b.gone, pb=a.pb | b.pb, pbd=a.pbd & b.pbd,
-                 cop=a.cop | b.cop)
+                 cop=a.cop | b.cop, did=a.did & b.did)
 
 
 VIEW_TYPES = ("s", "slice")
@@ -4190,7 +4193,8 @@ class FnCheck:
         """Part `place` was taken out of its owner: it is gone by each second
         name of the owner too, until that name is given a new one.  (Not a
         part of an element, for which one a name reads is not known; nor by a
-        name of the part itself, whose handle ends with the take.)"""
+        name of the part itself, whose handle ends with the take; nor by one
+        that was given a part of its own there on every path.)"""
         gv, gp = place
         add = {place}
         if gp and "*" not in gp:
@@ -4198,6 +4202,7 @@ class FnCheck:
                 if r != gv:
                     add |= {(r, gp[len(a[1]):]) for a in av.alias
                             if a[0] == gv and a[1] != gp and prefix(a[1], gp)}
+        add = {g for g in add if g == place or not any(d[0] == g[0] and prefix(d[1], g[1]) for d in st.did)}
         st.gone = st.gone | add
 
     def store_sibling_view(self, st, vid, add):
@@ -6951,6 +6956,8 @@ class FnCheck:
                 self.closure_moved_into(st, rv, vid)
                 if st.gone:
                     st.gone = frozenset(g for g in st.gone if g[0] != vid)
+                if st.did:
+                    st.did = frozenset(d for d in st.did if d[0] != vid)
                 return st
             fty = self.ty_of_place((vid, path))
             if (fty is not None and path[0] not in ("*",) and not path[0].startswith(("#", "^"))
@@ -7056,6 +7063,10 @@ class FnCheck:
                 if new.own == "O" and fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES:
                     # (the value stored is the copy's own: released with it)
                     st.cop = st.cop | {(vid, tuple(path)[:PATH_MAX])}
+                    if cur.alias and not self.in_defer:
+                        # (…on every path, unless a `;` block does it, which
+                        # may not run)
+                        st.did = st.did | {(vid, tuple(path)[:PATH_MAX])}
                 st.vals[vid] = AV("L", cur.loans, cur.alias, cur.held | hroot(add, path))
                 if st.gone:
                     st.gone = frozenset(g for g in st.gone if not (g[0] == vid and prefix(path, g[1])))
