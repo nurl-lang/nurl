@@ -47,6 +47,7 @@ $ `stdlib/std/trace.nu`
     ( runtime_init 0 )
     ^ ?? ( tcp_listen `127.0.0.1` port ) {
         T listener → {
+            ( nurl_eprintln `listening` )
             : HttpServer server ( server_new listener \ HttpRequest req → HttpResponse { ^ ( serve req ) } )
             ?? ( server_run_async server ) { T _ → 0 F _ → 1 }
         }

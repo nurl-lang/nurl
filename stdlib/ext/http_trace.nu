@@ -35,7 +35,7 @@ $ `stdlib/std/trace_context.nu`
 @ http_trace_context ( Vec Header ) headers → SpanContext {
     : ~ i parent -1
     : ~ i states 0
-    : ~ i state -1
+    : ~ i first -1
     : i n ( vec_len [Header] headers )
     : ~ i k 0
     ~ < k n {
@@ -45,8 +45,8 @@ $ `stdlib/std/trace_context.nu`
             = parent k
         } {
             ? ( __trace_header_is . h name `tracestate` 10 ) {
+                ? == states 0 { = first k } {}
                 = states + states 1
-                = state k
             } {}
         }
         = k + k 1
@@ -55,7 +55,7 @@ $ `stdlib/std/trace_context.nu`
     : Header p ( vec_at [Header] headers parent )
     ? == states 0 { ^ ( trace_context_parse ( string_bytes . p value ) ( slice_empty [u] ) ) } {}
     ? == states 1 {
-        : Header one ( vec_at [Header] headers state )
+        : Header one ( vec_at [Header] headers first )
         ^ ( trace_context_parse ( string_bytes . p value ) ( string_bytes . one value ) )
     } {}
     : String all ( string_new )
@@ -63,8 +63,8 @@ $ `stdlib/std/trace_context.nu`
     ~ < k n {
         : Header h ( vec_at [Header] headers k )
         ? ( __trace_header_is . h name `tracestate` 10 ) {
+            ? > k first { ( string_push_char all 44 ) } {}
             ( string_append all . h value )
-            ( string_push_char all 44 )
         } {}
         = k + k 1
     }

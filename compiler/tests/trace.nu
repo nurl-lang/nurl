@@ -30,6 +30,18 @@ $ `stdlib/std/trace.nu`
 
 @ repeated s unit i n → String { ^ ( string_repeat ( string_from unit ) n ) }
 
+// Sixteen members, the last value `last` bytes long and the others 253.
+@ half_list i last → String {
+    : String out ( string_new )
+    : ~ i k 1
+    ~ <= k 16 {
+        ( string_push_str out ? == k 1 `a=` `,a=` )
+        ( string_append out ( repeated `v` ? == k 16 last 253 ) )
+        = k + k 1
+    }
+    ^ out
+}
+
 @ keeps s label String v → v {
     ( yes label ( string_eq v ( string_from ( tracestate_text ( tracestate_parse ( string_bytes v ) ) ) ) ) )
 }
@@ -104,6 +116,9 @@ $ `stdlib/std/trace.nu`
     ( nurl_println ( tracestate_text ( tracestate_del t `a` ) ) )
     ( nurl_println ( tracestate_text ( tracestate_del t `x` ) ) )
     ( yes `the last one gone, empty:` ( tracestate_is_empty ( tracestate_del ( tracestate_parse ( slice_of_str `a=1` ) ) `a` ) ) )
+    : TraceState twice ( tracestate_parse ( slice_of_str `a=1,ab=0,a=2,b=3,a=4` ) )
+    ( nurl_println ( tracestate_text ( tracestate_put twice `a` `9` ) ) )
+    ( nurl_println ( tracestate_text ( tracestate_del twice `a` ) ) )
     ?? ( tracestate_get t `c` ) { T v → { ( nurl_println ( string_data v ) ) } F → {} }
     ( yes `no such key:` ?? ( tracestate_get t `cc` ) { T _ → F F → T } )
 
@@ -122,6 +137,19 @@ $ `stdlib/std/trace.nu`
     ( carried `a bad state` hs )
     ( vec_push [Header] hs ( header `traceparent` tp ) )
     ( carried `two parents` hs )
+
+    // A list as long as one may be, 8192 bytes: whole, and in two headers.
+    : ( Vec Header ) long ( vec_new [Header] )
+    ( vec_push [Header] long ( header `traceparent` tp ) )
+    : String whole ( half_list 253 )
+    ( string_push_char whole 44 )
+    ( string_append whole ( half_list 254 ) )
+    ( vec_push [Header] long ( header `tracestate` ( string_data whole ) ) )
+    ( yes `8192 bytes in one header:` == 8192 ( nurl_str_len ( tracestate_text . ( http_trace_context long ) state ) ) )
+    : ?Header _one ( vec_pop [Header] long )
+    ( vec_push [Header] long ( header `tracestate` ( string_data ( half_list 253 ) ) ) )
+    ( vec_push [Header] long ( header `tracestate` ( string_data ( half_list 254 ) ) ) )
+    ( yes `and in two:` == 8192 ( nurl_str_len ( tracestate_text . ( http_trace_context long ) state ) ) )
 
     // New ids, and a child's.
     : SpanContext root ( span_context_root )

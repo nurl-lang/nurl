@@ -33,6 +33,10 @@
 // read costs a call and four loads. A context that ends drops its values. A
 // program may make 64 Locals; a Local is a name, copied freely and never
 // given back.
+//
+// Copying a value may run code of the program's own, a handle's `S_clone`.
+// The value is out of its Local meanwhile: that code finds none there, and
+// one it sets stays.
 
 $ `stdlib/core/mem.nu`
 
@@ -55,7 +59,12 @@ $ `stdlib/core/mem.nu`
 // may run: a value that must stay on its thread, or one whose copies are one
 // state with no lock, is refused.
 @ local_new [A : Send : Sync] → ( Local A ) {
-    : ( @ v * A * A ) copy \ * A from * A to → v { = . to 0 ( mem_dup . from 0 ) }
+    : ( @ v i * A ) copy \ i key * A to → v {
+        ?? ( local_get [A] @ ( Local A ) { # *A key } ) {
+            T x → { = . to 0 x }
+            F → {}
+        }
+    }
     : ( @ v * A ) drop \ * A at → v {
         : A x . at 0
         ( mem_take x )
@@ -63,14 +72,33 @@ $ `stdlib/core/mem.nu`
     ^ @ ( Local A ) { # *A ( nurl_local_key Z A # *u copy 0 # *u drop 0 ) }
 }
 
+// Where this context's value stands, null while it has none: good until
+// anything sets a Local here. For library code that reads a part of a
+// value, or copies one whose copy hook is no program's.
+unsafe @ local_at [A] ( Local A ) l → *A { ^ # *A ( nurl_local_at # i . l key ) }
+
+// A value out of its Local while it is copied; it goes back when this is
+// dropped, after a panic too, unless another stands there by then.
+: LocalLent [A] { ( Local A ) l ? A v }
+
+@ LocalLent_drop [A] sink ( LocalLent A ) o → v {
+    ? != 0 # i ( local_at [A] . o l ) { ^ } {}
+    : ?A _none ( local_set [A] . o l . o v )
+}
+
 @ local_get [A] ( Local A ) l → ?A {
-    : *A p # *A ( nurl_local_at # i . l key )
+    : *A p ( local_at [A] l )
     ? == 0 # i p { ^ @ ?A { F } } {}
-    ^ @ ?A { T ( mem_dup . p 0 ) }
+    ? ( mem_drop_runs_code [A] ) {
+        : ( LocalLent A ) o @ ( LocalLent A ) { l ( local_set [A] l @ ?A { F } ) }
+        ^ ?? . o v { T x → @ ?A { T ( mem_dup x ) } F → @ ?A { F } }
+    } {
+        ^ @ ?A { T ( mem_dup . p 0 ) }
+    }
 }
 
 @ local_set [A] ( Local A ) l sink ? A x → ?A {
-    : *A was # *A ( nurl_local_at # i . l key )
+    : *A was ( local_at [A] l )
     : ~ ? A old @ ?A { F }
     ? != 0 # i was {
         : A v . was 0

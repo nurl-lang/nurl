@@ -290,18 +290,17 @@ $ `stdlib/core/rcbox.nu`
 // of the env (the runtime clones it, or adopts a closure written in the
 // call, and drops it when the body returns — docs/MEMORY.md §7.4), so
 // the spawner's closure stays the
-// spawner's to drop. F when the thread could not be had (its handle is
-// then marked settled, so dropping it detaches nothing).
+// spawner's to drop. F when the thread could not be had. (The handle is
+// settled until it can: dropped before — a panic in a copy of what the
+// closure holds, too — it detaches nothing.)
 @ __thread_start * u fnp * u env inout Thread out → b {
     : ~ i sz ( nurl_native_sizeof `pthread_t` )
     ? < sz 8 { = sz 8 } {}
     : RawBlock tid ( raw_block_zero sz )
     : *u tp ( raw_block_ptr tid )
-    = out @ Thread { ( shared_new [ThreadImpl] @ ThreadImpl { 0 tid } ) }
-    ? != 0 ( nurl_pthread_create_owned tp fnp env ) {
-        = . ( __thi out ) settled 1
-        ^ F
-    } {}
+    = out @ Thread { ( shared_new [ThreadImpl] @ ThreadImpl { 1 tid } ) }
+    ? != 0 ( nurl_pthread_create_owned tp fnp env ) { ^ F } {}
+    = . ( __thi out ) settled 0
     ^ T
 }
 

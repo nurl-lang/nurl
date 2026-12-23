@@ -30,6 +30,11 @@ void *nurl_zalloc(long long bytes);
 void *nurl_realloc(void *ptr, long long bytes);
 void  nurl_free(void *ptr);
 void  nurl_panic(const char *msg);
+/* A closure's environment, and a panic's journal (runtime_core.c): `drop`
+ * runs on `slot` when a panic leaves the frame before it is forgotten. */
+void  nurl_closure_drop(void *env);
+void  nurl_journal_push_drop2(void *slot, void *flag, void (*drop)(void *));
+void  nurl_journal_forget_slot(void *slot);
 
 /* ── Random identifiers ─────────────────────────────────────────────────
  * A 64-bit identifier out of the operating system's random source, never 0.
@@ -62,12 +67,17 @@ NURL_TLS_FN long long nurl_rand_id(void) {
  *
  * What a context starts, a fiber or a thread, begins with a copy of what
  * its starter carries (nurl_locals_copy, on the starter), and a context
- * that ends drops what it holds (nurl_locals_end, on the context itself,
- * where a destructor may do whatever code of the program may). */
+ * that ends drops what it holds (nurl_locals_end, on the context itself).
+ *
+ * Copying a value and dropping one may run code of the program's, which
+ * may read and set any Local, and panic. So no pointer into a block is
+ * held across either: a value is out of its place while it is copied
+ * (std/local.nu), a block that is released is no context's, and what a
+ * panic would leave behind is in its journal. */
 #define NURL_LOCAL_KEYS 64
 typedef struct {
     long long off, size;
-    void (*copy)(void *env, void *from, void *to);  /* a value of its own into `to` */
+    void (*copy)(void *env, long long key, void *to);  /* the running context's value, a copy, into `to` */
     void (*drop)(void *env, void *at);
 } NurlLocalKey;
 static NurlLocalKey nurl__local_key[NURL_LOCAL_KEYS];
@@ -91,7 +101,7 @@ long long nurl_local_key(long long size, void *copy, void *drop) {
         NurlLocalKey *key = &nurl__local_key[k];
         key->off  = k ? (key[-1].off + key[-1].size + 15) & ~15LL : 0;
         key->size = size;
-        key->copy = (void (*)(void *, void *, void *))copy;
+        key->copy = (void (*)(void *, long long, void *))copy;
         key->drop = (void (*)(void *, void *))drop;
         __atomic_store_n(&nurl__local_keys, k + 1, __ATOMIC_RELEASE);
     }
@@ -135,43 +145,74 @@ NURL_TLS_FN void nurl_local_unset(long long key) {
     if (l) l->has &= ~(1ULL << key);
 }
 
-/* What a context started here begins with: 0 when this one carries
- * nothing. (The schedulers ask through the two wrappers below, which a
- * program that makes no key does not even call: nothing then writes
- * nurl__local_keys, and the linker's optimiser folds the test.) */
-NURL_TLS_FN void *nurl_locals_copy(void) {
-    NurlLocals *from = (NurlLocals *)*nurl__locals_home();
-    if (__builtin_expect(!from || !from->has, 1)) return 0;
-    NurlLocals *to = (NurlLocals *)nurl_zalloc((long long)sizeof *to + from->room);
-    to->room = from->room;
-    for (unsigned long long todo = from->has; todo; todo &= todo - 1) {
-        const NurlLocalKey *k = &nurl__local_key[__builtin_ctzll(todo)];
-        k->copy(0, from->at + k->off, to->at + k->off);
-        to->has |= todo & -todo;
-    }
-    return to;
-}
-
-/* Drops the values of a block nobody runs with. */
-void nurl_locals_drop(void *block) {
-    NurlLocals *l = (NurlLocals *)block;
-    if (!l) return;
+/* The values of a block no context has any more, dropped, and the block with
+ * them. A value leaves the block before its destructor runs: where that
+ * panics, the panic's drain goes on with the ones left. */
+static void nurl__locals_release_slot(void *slot);
+static void nurl__locals_release(NurlLocals *l) {
+    nurl_journal_push_drop2(&l, 0, nurl__locals_release_slot);
     while (l->has) {
         int key = __builtin_ctzll(l->has);
         l->has &= l->has - 1;
         nurl__local_key[key].drop(0, l->at + nurl__local_key[key].off);
     }
+    nurl_journal_forget_slot(&l);
     nurl_free(l);
 }
+static void nurl__locals_release_slot(void *slot) { nurl__locals_release(*(NurlLocals **)slot); }
 
-/* The running context ends. A destructor may put a value back; whatever it
- * leaves is dropped as well. */
+/* The running context ends: its destructors find no values, and what one
+ * puts back is dropped as well. */
 NURL_TLS_FN void nurl_locals_end(void) {
     for (void **home = nurl__locals_home(); *home; home = nurl__locals_home()) {
-        void *l = *home;
+        NurlLocals *l = (NurlLocals *)*home;
         *home = 0;
-        nurl_locals_drop(l);
+        nurl__locals_release(l);
     }
 }
-static inline void *nurl__locals_for_new(void) { return nurl__local_keys ? nurl_locals_copy() : 0; }
-static inline void nurl__locals_ended(void)    { if (nurl__local_keys) nurl_locals_end(); }
+
+/* The block of a context that never ran, dropped by the running one, which
+ * lends its place meanwhile: the destructors find what they would have
+ * found at that context's end, and nothing they set stays with this one. */
+static void nurl__locals_take_back(void *mine) {
+    nurl_locals_end();
+    *nurl__locals_home() = *(void **)mine;
+}
+NURL_TLS_FN void nurl_locals_drop(void *block) {
+    if (!block) return;
+    void *mine = *nurl__locals_home();
+    nurl_journal_push_drop2(&mine, 0, nurl__locals_take_back);
+    *nurl__locals_home() = block;
+    nurl_locals_end();
+    nurl_journal_forget_slot(&mine);
+    nurl__locals_take_back(&mine);
+}
+
+/* What a context started here begins with: 0 when this one carries
+ * nothing. `env` is the new context's closure environment, already its
+ * own: a panic in a value's copy hook starts nothing and drops both. (The
+ * schedulers ask through the two wrappers below, which a program that
+ * makes no key does not even call: nothing then writes nurl__local_keys,
+ * and the linker's optimiser folds the test.) */
+static void nurl__locals_env_slot(void *slot)  { nurl_closure_drop(*(void **)slot); }
+static void nurl__locals_drop_slot(void *slot) { nurl_locals_drop(*(void **)slot); }
+NURL_TLS_FN void *nurl_locals_copy(void *env) {
+    NurlLocals *from = (NurlLocals *)*nurl__locals_home();
+    if (__builtin_expect(!from || !from->has, 1)) return 0;
+    NurlLocals *to = (NurlLocals *)nurl_zalloc((long long)sizeof *to + from->room);
+    to->room = from->room;
+    nurl_journal_push_drop2(&env, 0, nurl__locals_env_slot);
+    nurl_journal_push_drop2(&to, 0, nurl__locals_drop_slot);
+    for (unsigned long long todo = from->has; todo; todo &= todo - 1) {
+        int key = __builtin_ctzll(todo);
+        /* (Asked again for each: the hook before may have changed them.) */
+        if (!nurl_local_at(key)) continue;
+        nurl__local_key[key].copy(0, key, to->at + nurl__local_key[key].off);
+        to->has |= todo & -todo;
+    }
+    nurl_journal_forget_slot(&to);
+    nurl_journal_forget_slot(&env);
+    return to;
+}
+static inline void *nurl__locals_for_new(void *env) { return nurl__local_keys ? nurl_locals_copy(env) : 0; }
+static inline void nurl__locals_ended(void) { if (nurl__local_keys) nurl_locals_end(); }

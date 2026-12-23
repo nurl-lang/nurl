@@ -30,11 +30,18 @@ $ `stdlib/std/trace_context.nu`
 
 : ( Local SpanContext ) g_trace ( __trace_local )
 
-@ trace_current → SpanContext {
-    ^ ?? ( local_get [SpanContext] g_trace ) { T c → c F → ( span_context_none ) }
+// (Read where it stands: copying one counts a share of its state and runs
+// no code of a program's.)
+unsafe @ trace_current → SpanContext {
+    : *SpanContext c ( local_at [SpanContext] g_trace )
+    ? == 0 # i c { ^ ( span_context_none ) } {}
+    ^ ( mem_dup . c 0 )
 }
 
-@ trace_active → b { ^ ( span_context_valid ( trace_current ) ) }
+unsafe @ trace_active → b {
+    : *SpanContext c ( local_at [SpanContext] g_trace )
+    ^ && != 0 # i c ( span_context_valid . c 0 )
+}
 
 : TraceScope { ( LocalHold SpanContext ) hold }
 

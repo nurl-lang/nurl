@@ -143743,6 +143743,10 @@ unsafe @ __fold_byte i p → i {
     // The system's random source failed; one key of a Local too many
     // (stdlib/runtime_context.c).
     ? | ( seq nm `nurl_rand_id` ) ( seq nm `nurl_local_key` ) { ^ T } {}
+    // A thread starts with copies of what its closure and its starter's
+    // Locals hold, made here by their copy hooks. (A fiber too:
+    // __mp_runtime_panics knows those by name.)
+    ? ( seq nm `nurl_pthread_create_owned` ) { ^ T } {}
     ^ | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` )
 }
 

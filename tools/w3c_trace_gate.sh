@@ -44,13 +44,21 @@ have="$(git -C "$SUITE" rev-parse HEAD 2>/dev/null)"
     || { echo "w3c_trace_gate: building the service failed:" >&2; cat "$WORK/build.log" >&2; exit 2; }
 "$WORK/service" "$PORT" 2>"$WORK/service.log" &
 SERVICE=$!
+# (Its own word that it listens, not an answer on the port: another process
+# may hold that one.)
 for _ in $(seq 1 100); do
-    (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break
+    grep -qs "^listening" "$WORK/service.log" && break
+    kill -0 "$SERVICE" 2>/dev/null || break
     sleep 0.05
 done
+if ! grep -qs "^listening" "$WORK/service.log"; then
+    echo "w3c_trace_gate: the service did not start on port $PORT:" >&2
+    cat "$WORK/service.log" >&2
+    exit 1
+fi
 
 SPEC_LEVEL=2 STRICT_LEVEL=2 HARNESS_PORT="$HARNESS" python3 "$SUITE/test/test.py" "http://127.0.0.1:$PORT/test" >"$WORK/suite.log" 2>&1
-if grep -qx "Ran $SUITE_TESTS tests in .*" "$WORK/suite.log" && grep -qx "OK" "$WORK/suite.log"; then
+if kill -0 "$SERVICE" 2>/dev/null && grep -qx "Ran $SUITE_TESTS tests in .*" "$WORK/suite.log" && grep -qx "OK" "$WORK/suite.log"; then
     echo "w3c_trace_gate: $SUITE_TESTS of $SUITE_TESTS tests pass"
 else
     echo "w3c_trace_gate: FAIL" >&2

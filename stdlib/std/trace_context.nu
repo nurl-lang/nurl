@@ -153,14 +153,18 @@ $ `stdlib/std/random.nu`
     ^ ( __ts_make out )
 }
 
-// Where the member `key` begins in a checked list, or -1.
+// Is the member that begins at `at` of a checked list `key`'s?
+@ __ts_member_is ( Slice u ) v i at ( Slice u ) key → b {
+    ? != - ( __ts_byte_index v at . v len 61 ) at . key len { ^ F } {}
+    ^ ( slice_bytes_eq ( slice_window [u] v at . key len ) key )
+}
+
+// Where the first member `key` begins in a checked list, or -1.
 @ __ts_find ( Slice u ) v ( Slice u ) key → i {
-    : i n . v len
     : ~ i at 0
-    ~ < at n {
-        : i eq ( __ts_byte_index v at n 61 )
-        ? & == - eq at . key len ( slice_bytes_eq ( slice_window [u] v at . key len ) key ) { ^ at } {}
-        = at + 1 ( __ts_byte_index v at n 44 )
+    ~ < at . v len {
+        ? ( __ts_member_is v at key ) { ^ at } {}
+        = at + 1 ( __ts_byte_index v at . v len 44 )
     }
     ^ -1
 }
@@ -173,15 +177,15 @@ $ `stdlib/std/random.nu`
     ^ @ ?String { T ( string_from_slice v from - ( __ts_byte_index v from . v len 44 ) from ) }
 }
 
-// `out` gets the members of `v` but `key`'s, at most `room` of them, each
-// after a comma where something is there already.
+// `out` gets the members of `v` but `key`'s (a list may name a key twice),
+// at most `room` of them, each after a comma where something is there
+// already.
 @ __ts_push_others String out ( Slice u ) v ( Slice u ) key i room → v {
-    : i skip ( __ts_find v key )
     : ~ i left room
     : ~ i at 0
     ~ & < at . v len > left 0 {
         : i end ( __ts_byte_index v at . v len 44 )
-        ? != at skip {
+        ? ! ( __ts_member_is v at key ) {
             ? > ( string_len out ) 0 { ( string_push_char out 44 ) } {}
             ( string_push_window out v at - end at )
             = left - left 1
