@@ -68,6 +68,14 @@ $ `stdlib/std/unicat.nu`
 // a pre-token that is a whole piece is that piece (its tokenizer.json
 // says so where Qwen3.5's does not: `anjutnya` is one id, not three).
 : i PRE_QWEN4 5
+// Mistral's (llama.cpp `tekken`): words split where the case turns from
+// lower to upper as well (`camelCase` is two), no contractions, one digit a
+// pre-token, a `/` among the newlines that end a punctuation run; and the
+// BPE's `ignore_merges`.
+: i PRE_TEKKEN 6
+// … `tekken-num3`: digits in groups of three from the right (`1234567` is
+// 1, 234, 567).
+: i PRE_TEKKEN3 7
 
 : TokImpl {
     i mode
@@ -182,7 +190,7 @@ $ `stdlib/std/unicat.nu`
 // Everything a vocabulary needs to say about itself, whatever file it came in.
 : TokSpec {
     i mode  // TOK_SPM | TOK_BPE
-    i pre  // PRE_DEFAULT | PRE_QWEN2 | PRE_QWEN35 | PRE_LLAMA3 | PRE_GEMMA4 | PRE_QWEN4
+    i pre  // PRE_DEFAULT | PRE_QWEN2 | PRE_QWEN35 | PRE_LLAMA3 | PRE_GEMMA4 | PRE_QWEN4 | PRE_TEKKEN | PRE_TEKKEN3
     i bos
     i eos
     i unk
@@ -658,26 +666,146 @@ $ `stdlib/std/unicat.nu`
     } {}
 
     // 5/6/7 — whitespace
-    ? ( __tk_ws_at text_v p n ) {
-        : ~ i r p
-        ~ & < r n ( __tk_ws_at text_v r n ) { = r + r 1 }
-        // 5: through the LAST newline inside the run, if any
-        : ~ i nl -1
-        : ~ i k p
-        ~ < k r {
-            : i cc ( slice_byte text_v k )
-            ? | == cc 10 == cc 13 { = nl k } {}
-            = k + k 1
+    : i ws ( __tk_ws_len text_v p n )
+    ? > ws 0 { ^ ws } {}
+
+    ^ 1
+}
+
+// The word class of tekken's split the codepoint at byte r is in: 1 an
+// upper-case letter (\p{Lu}, \p{Lt}), 2 a lower-case one (\p{Ll}), 3 a letter
+// without case or a combining mark (\p{Lm}, \p{Lo}, \p{M}), 0 none.
+@ __tk_case_at ( Slice u ) t i r i n → i {
+    : i b ( slice_byte t r )
+    ? < b 128 { ^ ? & >= b 65 <= b 90 1 ? & >= b 97 <= b 122 2 0 } {}
+    : i c ( __tk_cp_at t r n )
+    ? ( uc_is_lower c ) { ^ 2 } {}
+    ? ( uc_is_upper c ) { ^ 1 } {}
+    ^ ? | ( uc_is_letter c ) ( uc_is_mark c ) 3 0
+}
+
+// The end of a word of tekken's split that starts at q (q: none does). With
+// U = [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}] and L = [\p{Ll}\p{Lm}\p{Lo}\p{M}]:
+//   `low`    U*L+   U* takes all it can; where no L follows it gives back
+//                   down to its last caseless character, which is one
+//   ! `low`  U+L*
+@ __tk_tekken_word ( Slice u ) t i q i n b low → i {
+    : ~ i r q
+    : ~ i last q  // the end of the last caseless character of U*
+    : ~ i c ? < r n ( __tk_case_at t r n ) 0
+    ~ | == c 1 == c 3 {
+        = r + r ( __tk_cp_len t r n )
+        ? == c 3 { = last r } {}
+        = c ? < r n ( __tk_case_at t r n ) 0
+    }
+    ? & ! low == r q { ^ q } {}
+    ? & low != c 2 { ^ last } {}
+    ~ | == c 2 == c 3 {
+        = r + r ( __tk_cp_len t r n )
+        = c ? < r n ( __tk_case_at t r n ) 0
+    }
+    ^ r
+}
+
+// Mistral's pre-tokenizer (tekken), alternation by alternation:
+//
+//   1  [^\r\n\p{L}\p{N}]?U*L+            (U, L: __tk_tekken_word)
+//   2  [^\r\n\p{L}\p{N}]?U+L*
+//   3  \p{N}                             or, `num3`,
+//      \p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))  what leaves threes to its right
+//   4   ?[^\s\p{L}\p{N}]+[\r\n/]*
+//   5  \s*[\r\n]+|\s+(?!\S)|\s+
+//
+// `digits`: how many digits the run at p has, where a group before p counted
+// them (0: not known) — a caller that walks a text passes the same one on,
+// and a long run is counted once, not once a group.
+@ __tk_pretoken_len_tekken ( Slice u ) text_v i p i n b num3 inout i digits → i {
+    : i b0 ( slice_byte text_v p )
+    : b dig ( __tk_digit_at text_v p n )
+    // 1, 2 — each with a lead character first, where the character at p can
+    // be one, then without
+    ? dig {} {
+        : i q ? | | == b0 10 == b0 13 ( __tk_letter_at text_v p n ) p + p ( __tk_cp_len text_v p n )
+        : ~ i alt 0
+        ~ < alt 2 {
+            ? > q p {
+                : i e ( __tk_tekken_word text_v q n == alt 0 )
+                ? > e q { ^ - e p } {}
+            } {}
+            : i e ( __tk_tekken_word text_v p n == alt 0 )
+            ? > e p { ^ - e p } {}
+            = alt + alt 1
         }
-        ? >= nl 0 { ^ - + nl 1 p } {}
-        // 6: a run followed by a non-space yields all but its last char —
-        // rule 2 (or 4) picks that one up as its leading character
-        ? & < r n > - r p 1 { ^ - - r p 1 } {}
-        // 7
+    }
+
+    // 3
+    ? dig {
+        : i one ( __tk_cp_len text_v p n )
+        ? num3 {} { ^ one }
+        : ~ i r p
+        ? == digits 0 {
+            ~ & < r n ( __tk_digit_at text_v r n ) {
+                = r + r ( __tk_cp_len text_v r n )
+                = digits + digits 1
+            }
+        } {}
+        : ~ i take ? == 0 % digits 3 3 % digits 3
+        = digits - digits take
+        = r p
+        ~ > take 0 { = r + r ( __tk_cp_len text_v r n ) = take - take 1 }
         ^ - r p
     } {}
 
-    ^ 1
+    // 4
+    : ~ i r p
+    ? & == b0 32 < + p 1 n { = r + p 1 } {}
+    : i q0 r
+    ~ & < r n ! | | ( __tk_ws_at text_v r n ) ( __tk_letter_at text_v r n ) ( __tk_digit_at text_v r n ) { = r + r ( __tk_cp_len text_v r n ) }
+    ? > r q0 {
+        ~ & < r n | | == ( slice_byte text_v r ) 10 == ( slice_byte text_v r ) 13 == ( slice_byte text_v r ) 47 { = r + r 1 }
+        ^ - r p
+    } {}
+
+    // 5
+    : i ws ( __tk_ws_len text_v p n )
+    ^ ? > ws 0 ws ( __tk_cp_len text_v p n )
+}
+
+// Rules 5, 6 and 7 of qwen2's split, which every split here ends with: the
+// white space at p, 0 when there is none.
+@ __tk_ws_len ( Slice u ) text_v i p i n → i {
+    ? ( __tk_ws_at text_v p n ) {} { ^ 0 }
+    : ~ i r p
+    ~ & < r n ( __tk_ws_at text_v r n ) { = r + r 1 }
+    // 5: through the LAST newline inside the run, if any
+    : ~ i nl -1
+    : ~ i k p
+    ~ < k r {
+        : i cc ( slice_byte text_v k )
+        ? | == cc 10 == cc 13 { = nl k } {}
+        = k + k 1
+    }
+    ? >= nl 0 { ^ - + nl 1 p } {}
+    // 6: a run followed by a non-space yields all but its last char —
+    // a word rule (or the punctuation one) picks that one up as its
+    // leading character
+    // 7: else all of it
+    ^ - ( __tk_ws_back text_v r p n ) p
+}
+
+// Where a white-space run [p, r) ends as a pre-token: before its last
+// character when a non-space follows and it has another, else at r.
+@ __tk_ws_back ( Slice u ) t i r i p i n → i {
+    ? >= r n { ^ r } {}
+    : i lastc ( __tk_cp_start t - r 1 p )
+    ^ ? > lastc p lastc r
+}
+
+// The byte the character byte r belongs to starts at (not before p).
+@ __tk_cp_start ( Slice u ) t i r i p → i {
+    : ~ i k r
+    ~ & > k p == & ( slice_byte t k ) 192 128 { = k - k 1 }
+    ^ k
 }
 
 // Case-insensitive contraction after the apostrophe at text[p]
@@ -738,8 +866,7 @@ $ `stdlib/std/unicat.nu`
         // double space came along.)
         : ~ i r q
         ~ & < r n ( __tk_ws_at text_v r n ) { = r + r 1 }
-        ? & < r n > - r q 1 { ^ - - r q 1 } {}
-        ^ - r q
+        ^ - ( __tk_ws_back text_v r q n ) q
     } {}
     // punct run: neither ws nor letterish nor digit
     : ~ i r q
@@ -764,8 +891,8 @@ $ `stdlib/std/unicat.nu`
         }
         = j + j 1
     }
-    // ignore_merges (llama3, glm4, qwen4): a pre-token that is a whole piece is that piece
-    ? | == . t pre PRE_LLAMA3 == . t pre PRE_QWEN4 {
+    // ignore_merges (llama3, glm4, qwen4, tekken): a pre-token that is a whole piece is that piece
+    ? | | == . t pre PRE_LLAMA3 == . t pre PRE_QWEN4 | == . t pre PRE_TEKKEN == . t pre PRE_TEKKEN3 {
         : String whole ( string_new )
         : ~ i w 0
         ~ < w ( vec_len [String] word ) {
@@ -850,9 +977,12 @@ $ `stdlib/std/unicat.nu`
     // (qwen35 and qwen4 split alike: combining marks in the word class)
     : b marks | == . t pre PRE_QWEN35 == . t pre PRE_QWEN4
     : b q2 | | == . t pre PRE_QWEN2 marks == . t pre PRE_LLAMA3
+    : b num3 == . t pre PRE_TEKKEN3
+    : b tk | num3 == . t pre PRE_TEKKEN
     : ~ i p 0
+    : ~ i digits 0
     ~ < p n {
-        : i len ? q2
+        : i len ? tk ( __tk_pretoken_len_tekken text_v p n num3 digits ) ? q2
         ( __tk_pretoken_len_qwen2 text_v p n marks ? == . t pre PRE_LLAMA3 3 1 ) ( __tk_pretoken_len text_v p n )
         ( __tk_bpe_word t text_v p ? < len 1 1 len out )
         = p + p ? < len 1 1 len
