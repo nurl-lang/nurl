@@ -512,8 +512,10 @@ loop; one the body declares is fresh every round).
 Every route to the taken field counts: a path under or over the taken
 one, the struct handed on whole through a store, a literal, a value block
 or a join's arm (`? c h h2`), a field given the taken path's value
-(`= . g buf . h buf`), and a closure made after the take that reads or
-changes the field, run while it is taken or handed back. A field that the
+(`= . g buf . h buf`), a second name of the struct (`: Holder g ( id h )`,
+or a binding of a `?` that selected it), and a closure made after the take
+that reads or changes the field, run while it is taken or handed back. A
+field that the
 struct's own `% Drop` reads cannot be taken at all: the destructor would
 read it empty.
 
@@ -2619,11 +2621,13 @@ are dropped, moved and copied by the same rules:
 - **A borrowed value outlives its owner only as a copy.** `= out s`, where
   `s` is borrowed from something bound in a scope that ends before `out`'s
   (an element, a payload, a field, what a call lends out of one), copies it
-  in on the runs it is borrowed, and `out` owns the copy. A payload of a
-  value nothing but the match holds, `?? ( mk ) { One a → { = out a } … }`,
-  is moved out of it instead, and so is a field of a struct that owns it and
-  ends first (one with no empty value to leave there, a result whose two
-  sides have destructors and no copy, is refused). Where the owner outlives `out`, `out` borrows
+  in on the runs it is borrowed, and `out` owns the copy. (A `: ~` binding
+  that holds a borrow already goes on borrowing: read after what it borrows
+  ended, it is refused.) A payload of a value nothing but the match holds,
+  `?? ( mk ) { One a → { = out a } … }`, is moved out of it instead, and so
+  is a field of a struct that owns it and ends first (one with no empty
+  value to leave there, a result whose two sides have destructors and no
+  copy, is refused). Where the owner outlives `out`, `out` borrows
   too: a walk, `= cur n`, copies nothing.
 - **A slice owns its elements.** An owned slice (a slice literal, a
   slice-returning call's result) whose element type owns something owns
