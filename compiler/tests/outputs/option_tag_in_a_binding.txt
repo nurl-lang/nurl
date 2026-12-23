@@ -1,0 +1,34 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a text long enough to live on the heap
+none
+another text long enough for the heap
+none
+a third one that is long enough
+none
+ok one of two, long enough for the heap
+err one of two, long enough for the heap
+none
+some
+drop 1
+drop 1
+none
+some
+none
+some
+none
+some
+none
+39
+none
+some
+none
+ok
+drop 5
+err
+drop 5
+drop 9
+none
+none

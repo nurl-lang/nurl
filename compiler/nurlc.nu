@@ -70150,6 +70150,18 @@ inline @ __bck_raw_call_rules i lex i syms s call_name → v {
 
 @ __sealed_die i lex s ty s what → v { ( die lex ( __sealed_msg ty what ) ) }
 
+// A slice or a closure put together from its parts, outside `unsafe`.
+@ __raw_parts_die i lex s ty i syms → v {
+    : b sl ( mem_is_slice_ty ty )
+    ( die lex ( nurl_str_cat4 `a literal of ` ( __ty_named ty syms )
+    ? sl
+    ` from a pointer and a length is raw memory, which only an 'unsafe' function may touch: nothing says that the pointer has that many elements behind it, or that they live as long. `
+    ` from a code and an environment is raw memory, which only an 'unsafe' function may touch: nothing says that the code was made for that environment. `
+    ? sl
+    `Write the elements, '[T | a b c ]'; a part of a Vec is a view, '( slice_window [T] ( slice_from_vec [T] v ) from n )' of stdlib/core/slice.nu.`
+    `Write the closure, '\\ i x → i { … }', or use the one you have under its name.` ) )
+}
+
 @ __sealed_msg s ty s what → s {
     ^ ( nurl_str_cat4 what ` '` ( llvm_to_nurl ty )
     `' is raw memory, which only an 'unsafe' function may touch: its representation (a raw-pointer field, a library handle's control block or the state behind one, or a 'raw' struct's fields) carries an invariant the code managing it relies on, so a value built or changed field by field could point anywhere. Build and change it through its API — its constructors and accessors (slice_from_vec / slice_empty / slice_len, vec_new / vec_len, …) — or, if this function genuinely manages that memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` )
@@ -96011,7 +96023,12 @@ unsafe @ gen_assign i lex i syms i cg → v {
 @ __fs_raw_assign i syms s obj s ftype → b {
     ? ( seq ( nurl_sym_get syms `__last_store_wb__` ) `1` ) { ^ F } {}
     ? & != 0 ( nurl_str_len obj ) ( seq ( nurl_sym_get2 syms obj `__fresh` ) `1` ) { ^ F } {}
-    ^ | | ( __type_needs_drop ftype syms ) ( __is_closure_llty ftype ) != 0 ( nurl_str_len ( __nc_opt_payload ftype ) )
+    ^ ( __fs_owns ftype syms )
+}
+
+// Does a value of this type own anything, whatever drops it?
+@ __fs_owns s ty i syms → b {
+    ^ | | ( __type_needs_drop ty syms ) ( __is_closure_llty ty ) != 0 ( nurl_str_len ( __nc_opt_payload ty ) )
 }
 
 // `__nurl_rawdrop.<n>(ptr p)` drops the `ty` stored at p — one helper per
@@ -99052,6 +99069,30 @@ inline unsafe @ gen_agg_lit i lex i syms i cg → s {
     ` If the payload is there but the variant's name is not, every value has shifted one place left.` ) ) )
 }
 
+@ __i1_not i cg s v → s {
+    : s r ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = xor i1 ` ) ( nurl_print v ) ( nurl_print `, true` ) ( emit_dbg_eol )
+    ^ r
+}
+
+// `a` and `b`, two i1 values; an empty `b` says nothing.
+@ __i1_and i cg s a s b → s {
+    ? == 0 ( nurl_str_len b ) { ^ ( nurl_str_cat a `` ) } {}
+    : s r ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = and i1 ` ) ( nurl_print a ) ( nurl_print `, ` ) ( nurl_print b ) ( emit_dbg_eol )
+    ^ r
+}
+
+// `val` where the i1 `tag` is `when`, zero bytes where it is not.
+@ __sel_or_zero i cg s tag s ty s val b when → s {
+    : s r ( nurl_cg_reg cg )
+    : s lt ( nurl_llty ty )
+    ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = select i1 ` ) ( nurl_print tag )
+    ( nurl_print `, ` ) ( nurl_print lt ) ( nurl_print ` ` ) ( nurl_print ? when val `zeroinitializer` )
+    ( nurl_print `, ` ) ( nurl_print lt ) ( nurl_print ` ` ) ( nurl_print ? when `zeroinitializer` val ) ( emit_dbg_eol )
+    ^ r
+}
+
 // The word of a list one edit from `want`, else "".
 @ __near_word s list s want → s {
     : ~ s rest ( nurl_str_cat list `` )
@@ -99131,6 +99172,10 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     : *u agg_ty_p # *u agg_ty
     // A sealed representation is built by its API, not field by field.
     ? & & ( bck_sound ) ( __ty_sealed agg_ty ) ! ( bck_unsafe_ctx ) { ( __sealed_die lex agg_ty `a literal of` ) } {}
+    // …and neither is a slice or a closure, whose parts the compiler itself
+    // keeps true to each other: any length went over any pointer, and any code
+    // over any environment (AGORA-1566).
+    ? & & | ( mem_is_slice_ty agg_ty ) ( __is_closure_llty agg_ty ) ( bck_sound ) ! ( bck_unsafe_ctx ) { ( __raw_parts_die lex agg_ty syms ) } {}
     // A POINTER target has no fields to insert into: `@ *T { … }` reads
     // as "heap-allocate a T with these fields", which NURL does not
     // have. Left alone, the field loop below inserted into a pointer
@@ -99226,6 +99271,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     // dropping an option releases the payload only when present — so a
     // payload that owns something is released where it is built.
     : ~ b opt_is_none F
+    // The tag's register, where the tag is not written out (`@ ?String { c x
+    // }`): whether the payload is there is known when it runs.
+    : ~ s dyn_tag ``
     // Phase 2C/2D: collect indices of fields populated by a fresh allocating
     // call (i8* via nurl_str_cat et al, or slice via `[T | ...]` literal /
     // slice-returning call), AND nested owned subfields from inner struct
@@ -99381,6 +99429,8 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // call only if that call can lend, below.)
         : ~ s __fld_rpair ``
         : ~ s __fld_rreg ``
+        // (What the call's list held before an option's payload.)
+        : s __ao_before ? & & agg_is_wrap ! agg_is_res == idx 1 ( nurl_str_cat ( nurl_sym_get syms `__agg_arg_own__` ) `` ) ``
         ? ( is_ident_tok fld_first_tt )
         { = g_lc_want 1
             = fld_lent ( __kept_lent_cond syms cg ( nurl_sym_get syms fld_first_val ) fld_first_tt fld_first_val )
@@ -100526,13 +100576,48 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // ) } }`) leaked: released here, and the slot left zero. Not when
         // the literal lends a parameter's value (the caller still owns it),
         // nor for a cast (`F # T 0`): that owns nothing.
-        ? & & & & opt_is_none == idx 1 != 0 g_auto_drop_strings & ( __is_handle_ty fty ) ! & agg_moves_fields ( seq fld_lent `1` )
+        ? & & & & & ! __ao_ctx opt_is_none == idx 1 != 0 g_auto_drop_strings & ( __is_handle_ty fty ) ! & agg_moves_fields ( seq fld_lent `1` )
         != fld_first_tt TT_HASH {
             ( __handle_drop_ensure fty )
             ( __dropifv_request fty )
             ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle fty ) ) ( nurl_print `(i1 true, ` )
             ( nurl_print ( nurl_llty fty ) ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `)` ) ( emit_dbg_eol )
             = fval ( nurl_str_cat `zeroinitializer` `` )
+        } {}
+        ? & agg_is_wrap == idx 0 { ? | ( seq fld_first_val `T` ) ( seq fld_first_val `F` ) {} { = dyn_tag ( nurl_str_cat fval `` ) } } {}
+        // A value lent to a literal whose tag is known only when it runs: the
+        // literal holds it on some runs and nothing on others, and nobody
+        // could say whose it is. A `?` over two literals does, path by path.
+        ? & & & & != 0 ( nurl_str_len dyn_tag ) == idx 1 ( seq fld_lent `1` ) ( bck_sound ) ( __type_needs_drop fty syms ) {
+            ( die_pos lex agg_line agg_col ( nurl_str_cat3 `this literal holds a value that something else owns, or nothing, as its tag turns out when the program runs. Write one literal for each: '? c @ ` ( llvm_to_nurl agg_ty ) ? agg_is_res ` { T value } @ … { F error }'.` ` { T value } @ … { F }'.` ) )
+        } {}
+        // The same of any other value that owns something, and where the tag
+        // says so when it runs: released if the option holds nothing, and the
+        // slot left zero. In a literal that is a call's argument, whose parts
+        // the call's own list releases after it unless the callee keeps them,
+        // the entry goes by the tag too; the payload that is a binding's
+        // value stays the binding's there.
+        ? & & & & & & ! agg_is_res == idx 1 != 0 g_auto_drop_strings | opt_is_none != 0 ( nurl_str_len dyn_tag )
+        ( __fs_owns fty syms ) ! ( seq fld_lent `1` ) ! & __ao_ctx ( is_ident_tok fld_first_tt ) {
+            ? | | __ao_ctx ! opt_is_none & ! ( __is_handle_ty fty ) != fld_first_tt TT_HASH {
+                // (…and if it was the literal's: a binding that may only hold
+                // a loan says so in a register.)
+                : s __dt_own ? | == 0 ( nurl_str_len fld_lent ) ( seq fld_lent `0` ) `` ( __i1_not cg fld_lent )
+                : s __dt_no ( __i1_and cg ? opt_is_none `true` ( __i1_not cg dyn_tag ) __dt_own )
+                : s __dt_id ( __rawdrop_request fty )
+                : s __dt_sl ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print __dt_sl ) ( nurl_print ` = alloca ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `\n  store ` )
+                ( nurl_print ( nurl_llty fty ) ) ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print `, ptr ` ) ( nurl_print __dt_sl ) ( emit_dbg_eol )
+                ( nurl_print `  call void @__nurl_rawdrop.` ) ( nurl_print __dt_id ) ( nurl_print `(i1 ` ) ( nurl_print __dt_no ) ( nurl_print `, ptr ` ) ( nurl_print __dt_sl ) ( nurl_print `)` ) ( emit_dbg_eol )
+                ? __ao_ctx {
+                    ( nurl_sym_def syms `__agg_arg_own__` __ao_before )
+                    ? opt_is_none {} {
+                        : s __dt_e ( nurl_str_cat4 fty `|` ( __i1_and cg dyn_tag __dt_own ) ( nurl_str_cat `|` fval ) )
+                        ( nurl_sym_def syms `__agg_arg_own__` ? == 0 ( nurl_str_len __ao_before ) __dt_e ( nurl_str_cat3 __ao_before `;` __dt_e ) )
+                    }
+                } {}
+                = fval ? opt_is_none ( nurl_str_cat `zeroinitializer` `` ) ( __sel_or_zero cg dyn_tag fty fval T )
+            } {}
         } {}
         // For payload fields (idx > 0): conversion depends on aggregate type.
         // opt/res types ({ i1, ... }) need i64 coercion; enum types need ptr coercion.
@@ -100548,11 +100633,25 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         ? & agg_is_res == idx 1
         { : i res_tgt ? res_is_ok 1 2
             : s res_tgt_ty ( compound_field_type agg_ty res_tgt )
+            // A tag that is not written out: which side the value is for is
+            // known when it runs, so it has to fit both.
+            : b __res_dyn != 0 ( nurl_str_len dyn_tag )
+            ? & __res_dyn ! ( seq res_tgt_ty ( compound_field_type agg_ty 1 ) ) {
+                ( die_pos lex agg_line agg_col ( nurl_str_cat3 `the tag of this ` ( __ty_named agg_ty syms ) ` is known only when the program runs, and its two sides are of different types, so the value after it fits one of them at most. Write one literal for each: '? c { @ … { T value } } { @ … { F error } }'.` ) )
+            } {}
             ? | & res_is_ok ( seq res_tgt_ty `i1` ) ( __ty_stores fty res_tgt_ty syms ) {}
             { ( __lit_payload_ty_die lex syms agg_ty res_tgt_ty fty fld_at ) }
             = g_val_at fld_at
             = actual_fval ( coerce_store_val lex fval fty res_tgt_ty syms cg )
             = actual_fty ( nurl_str_cat res_tgt_ty `` )
+            ? __res_dyn {
+                : s __rd_ok ( __sel_or_zero cg dyn_tag res_tgt_ty actual_fval T )
+                : s __rd_r ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print __rd_r ) ( nurl_print ` = insertvalue ` ) ( nurl_print ( nurl_llty agg_ty ) ) ( nurl_print ` ` ) ( nurl_print result )
+                ( nurl_print `, ` ) ( nurl_print ( nurl_llty res_tgt_ty ) ) ( nurl_print ` ` ) ( nurl_print __rd_ok ) ( nurl_print `, 1` ) ( emit_dbg_eol )
+                = result ( nurl_str_cat __rd_r `` )
+                = actual_fval ( __sel_or_zero cg dyn_tag res_tgt_ty actual_fval F )
+            } {}
             = ins_idx res_tgt }
         {}
         ? & > idx 0 ! agg_is_res
@@ -101322,6 +101421,11 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         ? ( __zero_invalid __wtl syms ) {
             ( die_pos lex agg_line agg_col ( nurl_str_cat3 `this literal gives its tag only, which leaves the value it holds zero bytes — and zero bytes are not a '` ( __zty_show __wtl ) `': a String or a Vec needs its control block, a library handle its shared block, a closure its code, so code using it reads through null or calls it. Give the value ('@ ?T { T value }', '@ !T E { F error }').` ) )
         } {}
+    } {}
+    // An enum literal with nothing in it: the tag of the first variant, and
+    // zero bytes for what it holds.
+    ? & & & & == idx 0 == ( nurl_str_at agg_ty_p agg_ty_n 0 ) 37 != 0 ( nurl_sym_len2 syms cur_sname `__variants` ) ( bck_sound ) ! ( bck_unsafe_ctx ) {
+        ( die_pos lex agg_line agg_col ( nurl_str_cat4 `this literal of the enum '` cur_sname `' names no variant. Its variants are: ` ( nurl_str_cat ( nurl_sym_get2 syms cur_sname `__variants` ) `.` ) ) )
     } {}
     // …and the payloads an enum literal leaves out, the same way (h183).
     ? & & & >= enum_paycount 0 < - idx 1 enum_paycount ( bck_sound ) ! ( bck_unsafe_ctx ) {

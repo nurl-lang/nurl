@@ -1624,8 +1624,18 @@ The rules that carry it:
 - **Zero values.** Outside `unsafe` code nothing is made from zero bytes
   that are not a value of its type: a struct or enum literal that leaves
   out a `Vec`, a library handle or a closure, an option or result literal
-  that gives only its tag, `vec_zeroed` / `rc_zero` of such a type, or a
-  number where one is expected (spec §4.1).
+  that gives only its tag, an enum literal that names no variant,
+  `vec_zeroed` / `rc_zero` of such a type, or a number where one is
+  expected (spec §4.1).
+- **No value is put together from its raw parts.** Outside `unsafe` code
+  a slice is written `[T | …]` and a closure `\ … → … { … }`:
+  `@ [T { pointer length }` and `@ ( @ R … ) { code environment }` are raw
+  memory, as a literal of a library handle is. A part of a Vec is a view,
+  `slice_window`.
+- **The tag of an option or a result may be a binding,** `@ ?T { c x }`: x
+  is released where the option turns out to hold nothing. It is refused
+  over a value something else owns, and for a result whose two sides are of
+  different types; a `?` over two literals says those.
 - **Raw entry points are `unsafe`.** A library function that takes a
   runtime handle, an address or a C stream as a plain value is raw:
   `tcp_conn_view`, `nurl_tcp_close`, `nurl_udp_close`, the `nurl_sym_*`
