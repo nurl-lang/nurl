@@ -1811,10 +1811,14 @@ unsafe @ nurl_llty s t → s {
     // `u`) or a vector (`v…`) is rewritten — everything else is a copy.
     : i __uat ( nurl_str_find t `u` )
     ? & < __uat 0 < ( nurl_str_find t `v` ) 0 { ^ # s ( nurl_strdup t ) } {}
-    ? ( seq t `u8` ) { ^ # s ( nurl_strdup `i8` ) } {}
-    ? ( seq t `u16` ) { ^ # s ( nurl_strdup `i16` ) } {}
-    ? ( seq t `u32` ) { ^ # s ( nurl_strdup `i32` ) } {}
-    ? ( seq t `u64` ) { ^ # s ( nurl_strdup `i64` ) } {}
+    // (A type that is one of these words whole begins with its letter: most
+    // that hold a `u` or a `v`, `%Vec__u8`, do not.)
+    : i __c0 ( nurl_str_get t 0 )
+    : b __word | == __c0 117 == __c0 118
+    ? && __word ( seq t `u8` ) { ^ # s ( nurl_strdup `i8` ) } {}
+    ? && __word ( seq t `u16` ) { ^ # s ( nurl_strdup `i16` ) } {}
+    ? && __word ( seq t `u32` ) { ^ # s ( nurl_strdup `i32` ) } {}
+    ? && __word ( seq t `u64` ) { ^ # s ( nurl_strdup `i64` ) } {}
     // ── The SIMD lane type ────────────────────────────────────────
     //
     // `v128` is the language's vector register: one 128-bit value, held
@@ -1840,7 +1844,7 @@ unsafe @ nurl_llty s t → s {
     // NURL's operators — every operation is a `v128_*` primitive
     // (stdlib/std/simd.nu), because `+` on a vector must say WHICH lane
     // width it adds and an operator cannot; the primitive names do.
-    ? ( seq t `v128` ) { ^ # s ( nurl_strdup `<4 x i32>` ) } {}
+    ? && __word ( seq t `v128` ) { ^ # s ( nurl_strdup `<4 x i32>` ) } {}
     // `v256` — the same idea one register wider, and carried as
     // `<4 x i64>` because the one kernel that needs 256 bits at all
     // needs 64-bit lanes: four independent Keccak states advanced in
@@ -1855,12 +1859,12 @@ unsafe @ nurl_llty s t → s {
     // ones on AArch64) — it is only FAST where AVX2 exists. Put the
     // kernel behind the `simd` prefix (§3.3b) and the wide clone gets
     // real `vpxor`/`vpsllq` while the baseline clone keeps working.
-    ? ( seq t `v256` ) { ^ # s ( nurl_strdup `<4 x i64>` ) } {}
+    ? && __word ( seq t `v256` ) { ^ # s ( nurl_strdup `<4 x i64>` ) } {}
     // `v512` — four 128-bit lanes, `<8 x i64>`: what AVX-512's zmm
     // registers hold, and two ymm or four xmm registers everywhere else.
     // It exists for the AVX-512 VAES tier's four blocks per instruction
     // (§4.1d); its generic primitives legalise anywhere, as v256's do.
-    ? ( seq t `v512` ) { ^ # s ( nurl_strdup `<8 x i64>` ) } {}
+    ? && __word ( seq t `v512` ) { ^ # s ( nurl_strdup `<8 x i64>` ) } {}
     : i tl ( nurl_str_len t )
     : *u t_p # *u t
     : ~ i p 0
@@ -52483,7 +52487,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // …and whatever else it may lend of the arm's own is copied: nothing the
     // arm made backs what it hands on, and it ends with the arm (mem_arm_out).
     : ~ s t_out ``
-    ? & == 0 g_did_ret | c_inarm ( __arm_made_any syms old_user_t old_structs_t old_slices_t ) {
+    ? && == 0 g_did_ret || c_inarm ( __arm_made_any syms old_user_t old_structs_t old_slices_t ) {
         = t_out ( mem_arm_out syms cg tt2 t_tt0 t_v0 t_froot t_hown & ! c_inarm ( __arm_made_only syms t_tt0 t_v0 old_user_t old_structs_t old_slices_t ) c_ascope )
         ? ( __arm_copies syms tt2 t_out ) {
             ? | < c_at 0 ( __join_value_taken lex syms c_at ) {
@@ -52762,7 +52766,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // …and whatever else it may lend of the arm's own is copied: nothing the
     // arm made backs what it hands on, and it ends with the arm (mem_arm_out).
     : ~ s e_out ``
-    ? & == 0 g_did_ret | c_inarm ( __arm_made_any syms old_user_e old_structs_e old_slices_e ) {
+    ? && == 0 g_did_ret || c_inarm ( __arm_made_any syms old_user_e old_structs_e old_slices_e ) {
         = e_out ( mem_arm_out syms cg et2 e_tt0 e_v0 e_froot e_hown & ! c_inarm ( __arm_made_only syms e_tt0 e_v0 old_user_e old_structs_e old_slices_e ) c_ascope )
         ? ( __arm_copies syms et2 e_out ) {
             ? | < c_at 0 ( __join_value_taken lex syms c_at ) {
@@ -55462,7 +55466,7 @@ unsafe @ gen_match i lex i syms i cg → s {
             // …and whatever else it may lend of the arm's own is copied, as in
             // gen_cond's arms.
             : ~ s arm_out ``
-            ? & == 0 g_did_ret | m_inarm ( __arm_made_any syms old_user_m old_structs_m old_slices_m ) {
+            ? && == 0 g_did_ret || m_inarm ( __arm_made_any syms old_user_m old_structs_m old_slices_m ) {
                 = arm_out ( mem_arm_out syms cg arm_type arm_tt0 arm_v0 arm_froot arm_hown & ! m_inarm ( __arm_made_only syms arm_tt0 arm_v0 old_user_m old_structs_m old_slices_m ) m_ascope )
                 ? ( __arm_copies syms arm_type arm_out ) {
                     ? | < m_at 0 ( __join_value_taken lex syms m_at ) {

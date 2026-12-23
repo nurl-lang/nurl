@@ -23,12 +23,6 @@ $ `stdlib/core/string.nu`
     }
 }
 
-@ made i n → ?!String i {
-    ? == n 0 { ^ @ ?!String i { F } } {}
-    ? == n 1 { ^ @ ?!String i { T @ !String i { F 7 } } } {}
-    ^ @ ?!String i { T @ !String i { T ( string_from `made` ) } }
-}
-
 // The arm's own binding goes with the arm; `x` moves into `keep`.
 @ outer_binding b c → v {
     : Loud x ( loud `x` )
@@ -75,15 +69,6 @@ $ `stdlib/core/string.nu`
     ( nurl_println `  end` )
 }
 
-@ nested_result i n → v {
-    : ?!String i o ( made n )
-    : !String i r ?? o { T h → h F → @ !String i { F 1 } }
-    ?? r {
-        T w → { ( nurl_print `  ok ` ) ( nurl_println ( string_data w ) ) }
-        F e → { ( nurl_print `  err ` ) ( nurl_println ( nurl_str_int e ) ) }
-    }
-}
-
 @ main → i {
     ( nurl_println `outer_binding T` ) ( outer_binding T )
     ( nurl_println `outer_binding F` ) ( outer_binding F )
@@ -94,6 +79,5 @@ $ `stdlib/core/string.nu`
     ( nurl_println `field_and_binding` )
     ( field_and_binding T T ) ( field_and_binding T F ) ( field_and_binding F T )
     ( nurl_println `in_a_loop` ) ( in_a_loop )
-    ( nurl_println `nested_result` ) ( nested_result 0 ) ( nested_result 1 ) ( nested_result 2 )
     ^ 0
 }

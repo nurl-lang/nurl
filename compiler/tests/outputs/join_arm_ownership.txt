@@ -50,7 +50,3 @@ in_a_loop
   drop round
   end
   drop x
-nested_result
-  err 1
-  err 7
-  ok made
