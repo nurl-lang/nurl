@@ -1,0 +1,90 @@
+# The instruction table of the RISC-V emulator: every encoding the emulator
+# knows is one row here, and nowhere else. tools/gen.nu reads this file and
+# writes src/gen/: the operation numbers, the decoder, the disassembler's
+# and the test generator's tables, and the interpreter's dispatch arms.
+#
+# [NAME]  starts an extension.
+#
+# imm NAME s|u BITS
+#   An immediate format. BITS says which bit of the immediate each `i` of a
+#   pattern is, from the pattern's most significant one down; `a:b` is a run.
+#   Bits that are not named are zero. `s` sign-extends from the highest bit.
+#
+# name | pattern | imm | operands | class | semantics
+#   pattern    the encoding, most significant bit first. 0 and 1 are fixed;
+#              d rd, a rs1, b rs2, c rs3, m rounding mode, i immediate,
+#              `.` a bit the hart ignores; `_` only groups. 32 bits, or 16 for
+#              a compressed instruction. A three-bit register field of a
+#              compressed instruction names x8 to x15.
+#   operands   how the disassembler writes the instruction
+#   class      what the instruction is to an engine, with its parameters
+#              (docs/ISA_TABLE.md lists the classes)
+#   semantics  for the classes that compute a value, the NURL expression the
+#              interpreter evaluates: x, y and z are the registers rs1, rs2
+#              and rs3, imm the immediate
+#
+# A compressed row ends `| = base rd rs1 rs2 imm | condition` instead: the
+# instruction it stands for, and what its fields must satisfy.
+
+imm I     s 11:0
+imm S     s 11:0
+imm B     s 12,10:5,4:1,11
+imm U     s 31:12
+imm J     s 20,10:1,11,19:12
+imm SH6   u 5:0
+imm SH5   u 4:0
+imm CSR   u 11:0
+
+[I]
+lui       | iiiiiiiiiiiiiiiiiiii_ddddd_0110111         | U   | rd,hi      | const      |
+auipc     | iiiiiiiiiiiiiiiiiiii_ddddd_0010111         | U   | rd,hi      | pcrel      |
+jal       | iiiiiiiiiiiiiiiiiiii_ddddd_1101111         | J   | rd,target  | jal        |
+jalr      | iiiiiiiiiiii_aaaaa_000_ddddd_1100111       | I   | rd,mem     | jalr       |
+beq       | iiiiiii_bbbbb_aaaaa_000_iiiii_1100011      | B   | rs1,rs2,target | branch eq  | == x y
+bne       | iiiiiii_bbbbb_aaaaa_001_iiiii_1100011      | B   | rs1,rs2,target | branch ne  | != x y
+blt       | iiiiiii_bbbbb_aaaaa_100_iiiii_1100011      | B   | rs1,rs2,target | branch lt  | < x y
+bge       | iiiiiii_bbbbb_aaaaa_101_iiiii_1100011      | B   | rs1,rs2,target | branch ge  | >= x y
+bltu      | iiiiiii_bbbbb_aaaaa_110_iiiii_1100011      | B   | rs1,rs2,target | branch ltu | < # u64 x # u64 y
+bgeu      | iiiiiii_bbbbb_aaaaa_111_iiiii_1100011      | B   | rs1,rs2,target | branch geu | >= # u64 x # u64 y
+lb        | iiiiiiiiiiii_aaaaa_000_ddddd_0000011       | I   | rd,mem     | load 1 s   |
+lh        | iiiiiiiiiiii_aaaaa_001_ddddd_0000011       | I   | rd,mem     | load 2 s   |
+lw        | iiiiiiiiiiii_aaaaa_010_ddddd_0000011       | I   | rd,mem     | load 4 s   |
+ld        | iiiiiiiiiiii_aaaaa_011_ddddd_0000011       | I   | rd,mem     | load 8 s   |
+lbu       | iiiiiiiiiiii_aaaaa_100_ddddd_0000011       | I   | rd,mem     | load 1 u   |
+lhu       | iiiiiiiiiiii_aaaaa_101_ddddd_0000011       | I   | rd,mem     | load 2 u   |
+lwu       | iiiiiiiiiiii_aaaaa_110_ddddd_0000011       | I   | rd,mem     | load 4 u   |
+sb        | iiiiiii_bbbbb_aaaaa_000_iiiii_0100011      | S   | rs2,mem    | store 1    |
+sh        | iiiiiii_bbbbb_aaaaa_001_iiiii_0100011      | S   | rs2,mem    | store 2    |
+sw        | iiiiiii_bbbbb_aaaaa_010_iiiii_0100011      | S   | rs2,mem    | store 4    |
+sd        | iiiiiii_bbbbb_aaaaa_011_iiiii_0100011      | S   | rs2,mem    | store 8    |
+addi      | iiiiiiiiiiii_aaaaa_000_ddddd_0010011       | I   | rd,rs1,imm | alui add   | + x imm
+slti      | iiiiiiiiiiii_aaaaa_010_ddddd_0010011       | I   | rd,rs1,imm | alui slt   | # i < x imm
+sltiu     | iiiiiiiiiiii_aaaaa_011_ddddd_0010011       | I   | rd,rs1,imm | alui sltu  | # i < # u64 x # u64 imm
+xori      | iiiiiiiiiiii_aaaaa_100_ddddd_0010011       | I   | rd,rs1,imm | alui xor   | ^^ x imm
+ori       | iiiiiiiiiiii_aaaaa_110_ddddd_0010011       | I   | rd,rs1,imm | alui or    | \| x imm
+andi      | iiiiiiiiiiii_aaaaa_111_ddddd_0010011       | I   | rd,rs1,imm | alui and   | & x imm
+slli      | 000000_iiiiii_aaaaa_001_ddddd_0010011      | SH6 | rd,rs1,imm | alui sll   | << x & imm 63
+srli      | 000000_iiiiii_aaaaa_101_ddddd_0010011      | SH6 | rd,rs1,imm | alui srl   | # i >> # u64 x & imm 63
+srai      | 010000_iiiiii_aaaaa_101_ddddd_0010011      | SH6 | rd,rs1,imm | alui sra   | >> x & imm 63
+addiw     | iiiiiiiiiiii_aaaaa_000_ddddd_0011011       | I   | rd,rs1,imm | aluwi add  | ( sx32 + x imm )
+slliw     | 0000000_iiiii_aaaaa_001_ddddd_0011011      | SH5 | rd,rs1,imm | aluwi sll  | ( sx32 << x & imm 31 )
+srliw     | 0000000_iiiii_aaaaa_101_ddddd_0011011      | SH5 | rd,rs1,imm | aluwi srl  | ( sx32 >> ( zx32 x ) & imm 31 )
+sraiw     | 0100000_iiiii_aaaaa_101_ddddd_0011011      | SH5 | rd,rs1,imm | aluwi sra  | >> ( sx32 x ) & imm 31
+add       | 0000000_bbbbb_aaaaa_000_ddddd_0110011      |     | rd,rs1,rs2 | alu add    | + x y
+sub       | 0100000_bbbbb_aaaaa_000_ddddd_0110011      |     | rd,rs1,rs2 | alu sub    | - x y
+sll       | 0000000_bbbbb_aaaaa_001_ddddd_0110011      |     | rd,rs1,rs2 | alu sll    | << x & y 63
+slt       | 0000000_bbbbb_aaaaa_010_ddddd_0110011      |     | rd,rs1,rs2 | alu slt    | # i < x y
+sltu      | 0000000_bbbbb_aaaaa_011_ddddd_0110011      |     | rd,rs1,rs2 | alu sltu   | # i < # u64 x # u64 y
+xor       | 0000000_bbbbb_aaaaa_100_ddddd_0110011      |     | rd,rs1,rs2 | alu xor    | ^^ x y
+srl       | 0000000_bbbbb_aaaaa_101_ddddd_0110011      |     | rd,rs1,rs2 | alu srl    | # i >> # u64 x & y 63
+sra       | 0100000_bbbbb_aaaaa_101_ddddd_0110011      |     | rd,rs1,rs2 | alu sra    | >> x & y 63
+or        | 0000000_bbbbb_aaaaa_110_ddddd_0110011      |     | rd,rs1,rs2 | alu or     | \| x y
+and       | 0000000_bbbbb_aaaaa_111_ddddd_0110011      |     | rd,rs1,rs2 | alu and    | & x y
+addw      | 0000000_bbbbb_aaaaa_000_ddddd_0111011      |     | rd,rs1,rs2 | aluw add   | ( sx32 + x y )
+subw      | 0100000_bbbbb_aaaaa_000_ddddd_0111011      |     | rd,rs1,rs2 | aluw sub   | ( sx32 - x y )
+sllw      | 0000000_bbbbb_aaaaa_001_ddddd_0111011      |     | rd,rs1,rs2 | aluw sll   | ( sx32 << x & y 31 )
+srlw      | 0000000_bbbbb_aaaaa_101_ddddd_0111011      |     | rd,rs1,rs2 | aluw srl   | ( sx32 >> ( zx32 x ) & y 31 )
+sraw      | 0100000_bbbbb_aaaaa_101_ddddd_0111011      |     | rd,rs1,rs2 | aluw sra   | >> ( sx32 x ) & y 31
+fence     | ............_....._000_....._0001111       |     |            | fence      |
+ecall     | 000000000000_00000_000_00000_1110011       |     |            | ecall      |
+ebreak    | 000000000001_00000_000_00000_1110011       |     |            | ebreak     |
