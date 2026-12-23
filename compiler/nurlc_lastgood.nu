@@ -8103,8 +8103,23 @@ unsafe @ __arg_param_lend_root i syms → s {
 // answered "owned" and the enum freed the String under the caller).
 @ __payload_of_frame i syms s nm → b {
     ? & == 0 g_etake_n == 0 g_epl_n { ^ F } {}
-    ? != 0 ( nurl_str_len ( __etake_rec syms nm ) ) { ^ T } {}
+    : s rec ( __etake_rec syms nm )
+    ? != 0 ( nurl_str_len rec ) { ^ ! ( __etake_callers syms rec ) } {}
     ^ ( __payload_lent_of_frame syms nm )
+}
+
+// Is the enum of take record `rec` the caller's on every run: a second name of
+// parameters this function only borrows (`: En b p  ?? b { … }`)?
+@ __etake_callers i syms s rec → b {
+    : ~ s al ( nurl_sym_get2 syms ( str_first_word rec ) `__alias` )
+    // (Not one an `=` gave a parameter's value on some run: it owns its own on
+    // the others.)
+    ? | == 0 ( nurl_str_len al ) ( __cursor_turned syms ( str_first_word rec ) ) { ^ F } {}
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        ? | & == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) ( __param_owned_slot syms w ) { ^ F } {}
+    }
+    ^ T
 }
 
 // Where the enum the payload `nm` came out of is this frame's to release, as
@@ -8122,10 +8137,11 @@ unsafe @ __arg_param_lend_root i syms → s {
         ^ kf
     } {}
     : s slot ( str_first_word rec )
-    // (A cursor over an option binding's payload: the option's flag.)
+    // (A cursor over an option binding's payload: the option's flag, and its
+    // own where an `=` may have given it another value.)
     : ~ s al ( nurl_str_cat ( nurl_sym_get2 syms slot `__alias` ) `` )
     ? != 0 ( nurl_str_len al ) {
-        : ~ s acc ``
+        : ~ s acc ? ( __cursor_turned syms slot ) ( mem_udrop_flag_get syms cg slot ) ``
         ~ != 0 ( nurl_str_len al ) {
             : s w ( str_first_word al ) = al ( str_skip_word al )
             ? | & == 0 ( nurl_sym_len2 syms w `__pname` ) == 0 ( nurl_sym_len2 syms w `__optparam` ) ( __param_owned_slot syms w ) {
