@@ -174,7 +174,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
     vec_numbers_stored_by_index \
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
-    slice_handed_back_joined_and_taken_over slice_written_through_a_parameter bool_matched_by_its_two_values \
+    slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
@@ -208,8 +208,11 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     literal_bound_in_a_recursive_function \
     literal_in_a_function_that_calls_itself_twice \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 82 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 82 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+# (their number is the list's: written out, two changes that each add a
+# program merge cleanly into a wrong one)
+n_accepted=$(printf '%s' "$want_elab" | wc -w | tr -d ' ')
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the $n_accepted accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the $n_accepted accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -3385,9 +3388,10 @@ echo "== 3h. Phase D (Drops.lean, binary status, tamper, and B.bind, AGORA-1017)
 #     and llvm-path-extractor; total own proved-path-model >= 53, unsupported <= 12
 #     (matching Python's 46 validated + 12 unsupported + 1 timeout with 0 timeouts);
 #     joins_each_freeing_a_different_vec (2^22 paths) is proved-path-model.
-if python3 - "$TMP/progs" <<'EOF3'
+if python3 - "$TMP/progs" "$n_accepted" <<'EOF3'
 import glob, json, os, sys
 root = sys.argv[1]
+want_acc = int(sys.argv[2])
 acc = 0
 with_drops = 0
 own_proved = 0
@@ -3429,7 +3433,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 82, f"expected 82 accepted certify programs, got {acc}"
+assert acc == want_acc, f"expected {want_acc} accepted certify programs, got {acc}"
 assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
@@ -3456,7 +3460,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 82 accepted certify programs verified (>=58 own proved-path-model, <=14 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=14 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
