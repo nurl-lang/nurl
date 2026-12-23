@@ -21,12 +21,14 @@ response:
 |---|---|
 | fewer than 12 bytes, or a response itself (QR set) | none |
 | an opcode other than QUERY | NOTIMP |
-| a question count other than 1 (RFC 9619), records in the answer or authority section, a name that is malformed, longer than 255 bytes or compressed, a record that ends past the message, a second or malformed OPT record | FORMERR |
+| a question count other than 1 (RFC 9619), records in the answer or authority section, a question name that is malformed, longer than 255 bytes or compressed, a record that ends past the message, a second or malformed OPT record | FORMERR |
 | an EDNS version other than 0 | BADVERS (RFC 6891) |
 | anything else | REFUSED |
 
-The question comes back byte for byte, so its case is kept. A request with an
-OPT record gets one back, with the DO bit it had (RFC 3225).
+A question that could be read comes back byte for byte, so its case is kept; a
+response to an opcode that is not served, or to a malformed question, holds
+none. An OPT record that could be read gets one back, with the DO bit it had
+(RFC 3225).
 
 ## What is proved
 
@@ -62,10 +64,14 @@ tool, not a theorem.
 
 ### Check it yourself
 
-With the repository's toolchain built (`./build.sh`), Lean installed, and
-`formal/` built as `packages/nurl-cert/README.md` says:
+In a checkout of the repository, with Lean installed
+([`packages/nurl-cert/README.md`](https://github.com/nurl-lang/nurl/blob/main/packages/nurl-cert/README.md)
+says which):
 
 ```sh
+./build.sh --no-tests
+(cd formal && lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert)
+(cd packages/nurl-cert && NURL_STDLIB="$PWD/../.." ../../nurl.sh src/main.nu ../../build/nurl-cert)
 packages/dnsd/tests/certify_test.sh
 ```
 

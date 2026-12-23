@@ -12,6 +12,7 @@ ROOT="$(cd "$PKG/../.." && pwd)"
 OUT="${OUT:-$(mktemp -d)}"
 export NURL_STDLIB="$ROOT" NURL_FORMAL="$ROOT/formal" NURL_CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"  # nurl.sh runs from the package
 cd "$PKG"
 
 "$ROOT/nurl.sh" --certify src/engine.nu "$OUT/engine"

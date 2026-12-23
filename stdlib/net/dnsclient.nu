@@ -133,13 +133,14 @@ $ `stdlib/net/dnswire.nu`
     // reassigned when a CNAME for it appears. Owned copy per hop.
     : ~ String want ( string_new )
     {
-        // lowercase the query name once, so every comparison below is
-        // the case-folded one dns_name_text already produces
+        // the query name once in the form dns_name_text gives the others:
+        // lower case, odd bytes escaped. A dot of it parts two labels, as
+        // __dns_push_qname reads it.
         : i qn ( nurl_str_len qname )
         : ~ i qk 0
         ~ < qk qn {
             : i c ( nurl_str_at qname qn qk )
-            ( string_push_char want ( dns_fold c ) )
+            ? == c 46 { ( string_push_char want c ) } { ( _dns_text_byte want ( dns_fold c ) ) }
             = qk + qk 1
         }
     }

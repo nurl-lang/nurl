@@ -177,6 +177,14 @@ $ `stdlib/core/slice.nu`
     ( vec_extend [u] r3b ( bytes_from_str `bad` ) )
     ( vec_push [u] r3b 0 )
     ( __push_rr_body r3b 1 167837962 )
+    // a name with a byte that text escapes is still its own name, and what
+    // its escape spells is another
+    : ( Vec u ) r3c ( __hdr 13 33152 1 1 )
+    ( __push_q r3c `a b.io` )
+    ( __push_name r3c `A b.io` )
+    ( __push_rr_body r3c 1 16909060 )
+    ( pb `odd byte in a name:     ` != 0 ( nurl_str_eq ( err_of ( dns_parse_a r3c 13 `a b.io` ) ) `ok` ) )
+    ( pb `its escape is not it:   ` != 0 ( nurl_str_eq ( err_of ( dns_parse_a r3c 13 `a\\032b.io` ) ) `no-answer` ) )
     ( pb `lookalike names ignored:` != 0 ( nurl_str_eq ( err_of ( dns_parse_a r3b 12 `www.abc.io` ) ) `no-answer` ) )
 
     // ── envelope errors ─────────────────────────────────────────

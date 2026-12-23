@@ -13,12 +13,17 @@ on:
     paths:
       - 'packages/dnsd/**'
       - '!packages/dnsd/**.md'
+      # what the engine is made of, and what makes and checks its certificate
       - 'stdlib/net/dnswire.nu'
-      - 'stdlib/core/vec.nu'
+      - 'stdlib/core/**'
+      - 'stdlib/runtime*.c'
       - 'stdlib/caps.tsv'
       - 'packages/nurl-cert/src/**'
-      - 'formal/**.lean'
+      - 'formal/**'
+      - '!formal/**.md'
       - 'compiler/nurlc.nu'
+      - 'nurl.sh'
+      - 'build.sh'
       - '.github/workflows/dnsd.yml'
   pull_request:
     branches: [main]
@@ -26,12 +31,17 @@ on:
     paths:
       - 'packages/dnsd/**'
       - '!packages/dnsd/**.md'
+      # what the engine is made of, and what makes and checks its certificate
       - 'stdlib/net/dnswire.nu'
-      - 'stdlib/core/vec.nu'
+      - 'stdlib/core/**'
+      - 'stdlib/runtime*.c'
       - 'stdlib/caps.tsv'
       - 'packages/nurl-cert/src/**'
-      - 'formal/**.lean'
+      - 'formal/**'
+      - '!formal/**.md'
       - 'compiler/nurlc.nu'
+      - 'nurl.sh'
+      - 'build.sh'
       - '.github/workflows/dnsd.yml'
   workflow_dispatch:
 
