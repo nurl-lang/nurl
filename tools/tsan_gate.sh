@@ -32,7 +32,7 @@ export LIMIT="${TSAN_LIMIT:-120}"
 WORK="$(mktemp -d -t tsan-gate.XXXXXX)"; export WORK
 trap 'rm -rf "$WORK"' EXIT
 
-NAMES="runtime_started_by_many_threads runtime_restarted_sleeps runtime_stop_ends_fibers async_basic async_chan async_mn async_sleep async_udp
+NAMES="runtime_started_by_many_threads runtime_restarted_sleeps runtime_stop_ends_fibers runtime_stop_against_spawns async_basic async_chan async_mn async_sleep async_udp
 async_http_server cond_fiber_park fiber_sleep_timer_not_lost net_full_duplex_fibers http3_streams
 http_server_dos signal_basic println_whole_lines print_buf_two_threads"
 

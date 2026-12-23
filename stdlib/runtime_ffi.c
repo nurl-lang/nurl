@@ -7740,12 +7740,15 @@ static int nurl__rq_push_global(NurlFiber *f) {
 }
 
 /* A new one, spawned off a worker: counted and queued as one step, so that
- * a stop finds it in both or in neither. */
-static void nurl__rq_push_global_new(NurlFiber *f) {
+ * a stop finds it in both or in neither. 0, and the fiber still the
+ * caller's, when a stop has begun: a stop raises `shutdown` before it takes
+ * the lock to end its run, so no fiber enters a run that is over. */
+static int nurl__rq_push_global_new(NurlFiber *f) {
     pthread_mutex_lock(&nurl__sched.global_lock);
-    nurl__pending_inc(f);
-    nurl__global_append(f);
+    int runs = !NURL_SCHED_STOPPING();
+    if (runs) { nurl__pending_inc(f); nurl__global_append(f); }
     pthread_mutex_unlock(&nurl__sched.global_lock);
+    return runs;
 }
 
 /* Append a pre-linked chain of n fibers in one lock acquisition — the
@@ -8250,21 +8253,22 @@ static void nurl__fiber_free(NurlFiber *f) {
     free(f);
 }
 
-/* Enqueue a fresh fiber — local queue if on a worker, else global.
- * Bumps pending and wakes one idle worker. */
-static void nurl__enqueue_new(NurlFiber *f) {
-    NurlWorker *w = nurl__tls_worker;
-    if (w) { nurl__pending_inc(f); nurl__rq_push_local(w, f); }
-    else   nurl__rq_push_global_new(f);
-    nurl__wake_one();
-}
-
 /* The runtime, running: started now if no thread has, or if the last one
  * was stopped. A fiber spawns into the runtime it runs on, even one that is
  * stopping. */
 static void nurl__sched_ensure(void) {
     if (__builtin_expect(__atomic_load_n(&nurl__sched.initialized, __ATOMIC_ACQUIRE) && !NURL_SCHED_STOPPING(), 1)) return;
     if (!nurl__tls_worker) nurl_runtime_init(0);
+}
+
+/* Enqueue a fresh fiber — local queue if on a worker, else global, of a
+ * runtime that runs: one that another thread stops meanwhile is started
+ * anew. Bumps pending and wakes one idle worker. */
+static void nurl__enqueue_new(NurlFiber *f) {
+    NurlWorker *w = nurl__tls_worker;
+    if (w) { nurl__pending_inc(f); nurl__rq_push_local(w, f); }
+    else   while (!nurl__rq_push_global_new(f)) nurl_runtime_init(0);
+    nurl__wake_one();
 }
 
 /* A fiber that could not be created cannot be handed back. `spawn` in
@@ -8865,9 +8869,9 @@ long long nurl_runtime_worker_count(void) {
     return __atomic_load_n(&nurl__sched.initialized, __ATOMIC_ACQUIRE) ? (long long)nurl__sched.worker_count : 0;
 }
 
-/* Start the workers. nurl__sched_life held, the runtime not running. The
- * global queue and `pending` are left as they are: a thread that spawned as
- * the last runtime stopped may have put a fiber there, and it runs now. */
+/* Start the workers. nurl__sched_life held, the runtime not running. From
+ * `shutdown` on another thread may spawn into this run, so the global queue
+ * and `pending`, which the last stop left empty, are not set here. */
 static void nurl__sched_start(long long worker_count) {
     NURL_SCHED_PUT(nurl__sched.shutdown, 0);
     nurl__reactor_rearm();
@@ -8972,7 +8976,6 @@ static void nurl__sched_stop(void) {
     nurl__wake_waiting_threads();
     pthread_mutex_unlock(&nurl__sched.pending_lock);
     pthread_mutex_unlock(&nurl__sched.global_lock);
-    nurl__sched.idle_waiters = 0;
     __atomic_store_n(&nurl__sched.initialized, 0, __ATOMIC_RELEASE);
 }
 
@@ -9323,6 +9326,11 @@ static struct {
 #else
 } nurl__np = { .ep = -1, .evfd = -1, .lock = PTHREAD_MUTEX_INITIALIZER };
 #endif
+/* Held while the poller's queue is opened, closed or woken: a thread outside
+ * the runtime may do the first or the last while a stop closes it. (Taken
+ * under `lock`, never the other way round. An eventfd is never closed, and
+ * its wake needs none.) */
+static pthread_mutex_t nurl__np_life = PTHREAD_MUTEX_INITIALIZER;
 #define NURL_NP_STARTED()  __atomic_load_n(&nurl__np.started, __ATOMIC_ACQUIRE)
 #define NURL_NP_STOPPING() __atomic_load_n(&nurl__np.shutdown, __ATOMIC_RELAXED)
 
@@ -9339,19 +9347,21 @@ static long long nurl__now_ms_internal(void) {
  * re-checks the run queues after every pass, so a poke coalesced into the
  * queued packet is never lost. */
 static void nurl__np_poke(void) {
-    if (!nurl__np.iocp) return;
-    if (__atomic_exchange_n(&nurl__np.poked, 1, __ATOMIC_ACQ_REL)) return;
-    if (!PostQueuedCompletionStatus(nurl__np.iocp, 0, NURL_NP_KEY_WAKE, NULL))
+    pthread_mutex_lock(&nurl__np_life);
+    if (nurl__np.iocp && !__atomic_exchange_n(&nurl__np.poked, 1, __ATOMIC_ACQ_REL) &&
+        !PostQueuedCompletionStatus(nurl__np.iocp, 0, NURL_NP_KEY_WAKE, NULL))
         __atomic_store_n(&nurl__np.poked, 0, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&nurl__np_life);
 }
 #elif defined(NURL_NP_KQUEUE)
 /* EVFILT_USER with EV_CLEAR: triggers coalesce until the poller takes
  * the event, as eventfd's counter does. */
 static void nurl__np_poke(void) {
-    if (nurl__np.kq < 0) return;
     struct kevent ev;
     EV_SET(&ev, 0, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
-    (void)kevent(nurl__np.kq, &ev, 1, NULL, 0, NULL);
+    pthread_mutex_lock(&nurl__np_life);
+    if (nurl__np.kq >= 0) (void)kevent(nurl__np.kq, &ev, 1, NULL, 0, NULL);
+    pthread_mutex_unlock(&nurl__np_life);
 }
 #else
 static void nurl__np_poke(void) {
@@ -9429,11 +9439,10 @@ static void nurl__np_open(void) {
 /* Open, by whichever fiber waits first; again after the runtime was
  * stopped (nurl__reactor_cleanup) and started anew. */
 static void nurl__np_start_if_needed(void) {
-    static pthread_mutex_t opening = PTHREAD_MUTEX_INITIALIZER;
     if (__builtin_expect(NURL_NP_STARTED(), 1)) return;
-    pthread_mutex_lock(&opening);
+    pthread_mutex_lock(&nurl__np_life);
     if (!NURL_NP_STARTED()) nurl__np_open();
-    pthread_mutex_unlock(&opening);
+    pthread_mutex_unlock(&nurl__np_life);
 }
 
 /* ── timer heap (lock held) ── */
@@ -10560,6 +10569,7 @@ void nurl__reactor_cleanup(void) {
     /* (Under the lock: a thread outside the runtime may be waking a fiber
      * parked here, nurl_fiber_wake, or closing a socket.) */
     pthread_mutex_lock(&nurl__np.lock);
+    pthread_mutex_lock(&nurl__np_life);
     __atomic_store_n(&nurl__np.started, 0, __ATOMIC_RELAXED);
 #if defined(_WIN32)
     CloseHandle(nurl__np.iocp);
@@ -10574,6 +10584,7 @@ void nurl__reactor_cleanup(void) {
      * asleep may be about to poke it, and must not write into a file that
      * was given the same number since.) */
 #endif
+    pthread_mutex_unlock(&nurl__np_life);
     /* A fiber still parked here at shutdown leaves its entry behind: a
      * timer-only one in the heap alone, a socket wait on its fd's chain —
      * and, with a deadline, in the heap as well. So the heap is read

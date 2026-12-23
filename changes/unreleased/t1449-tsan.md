@@ -5,6 +5,7 @@
 ### Fixed
 
 - **Threads that spawn their first fiber at the same time start one runtime** (AGORA-1515). Each could start its own over the other's: 3 in 100 runs of such a program hung, crashed or lost a fiber.
+- **A thread that spawns while another stops the runtime gets one that runs** (AGORA-1515). The fiber could be queued just after the stop, in a run that was over: its join never returned, on one core at full load. On Windows, a connection shut down from a thread during the stop could close the poller's completion port that had just been opened.
 - **A fiber runtime started again after `runtime_shutdown` sleeps and waits** (AGORA-1515). Every `sleep_ms` and socket wait in it returned at once. On Windows it could also hang: a wake still queued at the stop kept every later one from being sent.
 - **A fiber that `runtime_shutdown` abandoned stays ended** (AGORA-1515). A channel send, a signal or a closed channel put it back to run in the next runtime, which had not counted it, so `runtime_run` returned with fibers still running; one that waited with a deadline was reached through freed memory. Such a wake goes to the next waiter now, and joining the fiber returns instead of waiting for good. A stop on the unikernel no longer ends detached threads, nor cuts a sleeping thread's sleep short.
 - **`fiber_join` inside a fiber parks it** (AGORA-1515). It blocked the worker, so a fiber that joined another on the only worker waited for good.
