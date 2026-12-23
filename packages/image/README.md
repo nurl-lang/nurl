@@ -124,8 +124,8 @@ format most web JPEGs use), with or without Huffman tables of its own. The
 inverse DCT, the chroma upsampling and the colour conversion are libjpeg's
 defaults in integers, so the pixels are the ones libjpeg-turbo and Pillow
 give, bit for bit. **Encode** — baseline JFIF, Annex K
-tables, libjpeg-style quality 1–100, 4:4:4 / 4:2:2 / 4:2:0; loss profile
-matches Pillow's encoder on the same content.
+tables, libjpeg-style quality 1–100, 4:4:4 / 4:2:2 / 4:2:0. The coded data
+is what libjpeg-turbo and Pillow write for the same pixels, byte for byte.
 
 Not supported (clean `None` + `image_error` reason, never an out-of-bounds
 read): JPEG arithmetic coding, 12-bit, lossless/hierarchical, CMYK/YCCK;
@@ -147,8 +147,8 @@ allocated for it) keep hostile files from costing gigabytes.
 then against Pillow: PNG/PPM round-trips pixel-exact, a 16-case
 hand-crafted PNG feature matrix (Pillow can't even write most of them)
 pixel-exact, JPEG decode identical over 272 files (sizes, subsampling,
-sequential and progressive, restart intervals), JPEG encode re-decoded by
-Pillow, CLI smoke tests, the fuzz sweeps, and an ASan
+sequential and progressive, restart intervals), JPEG encode compared with
+Pillow's coded data over 240 pictures, CLI smoke tests, the fuzz sweeps, and an ASan
 pass over everything. Skips the reference parts cleanly without Pillow.
 
 ## Consumers

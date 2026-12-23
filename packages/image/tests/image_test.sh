@@ -204,6 +204,11 @@ for n in ("x1","x2","x3","x4"):
 sys.exit(1 if f else 0)
 PY
 [ $? = 0 ] || V=1
+if python3 -c "from PIL import features; import sys; sys.exit(not features.check_feature('libjpeg_turbo'))" 2>/dev/null; then
+    python3 tests/jpegenc_matrix.py "$WORK/jpegenc" "$WORK" 2>/dev/null || V=1
+else
+    echo "  (this Pillow is not built on libjpeg-turbo: coded data not compared)"
+fi
 
 echo "[cli] img info / convert / resize"
 if ! $NURL src/main.nu "$WORK/img" >/dev/null 2>"$WORK/cbuild.err"; then

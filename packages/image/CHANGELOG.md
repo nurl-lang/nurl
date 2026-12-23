@@ -13,11 +13,13 @@ Requires NURL 0.105.0.
 ### Changed
 
 - JPEG decode gives the pixels libjpeg-turbo and Pillow give, bit for bit (it was within 3 or 4 of them): the inverse DCT and the colour conversion are the reference library's, in integers.
+- JPEG encode writes the coded data libjpeg-turbo writes for the same pixels, quality and subsampling, byte for byte: its integer transform, colour conversion, averaging and rounding.
 - A JPEG whose file is too short for the picture it names is refused before anything is allocated, and so is one with more than 100 scans.
 
 ### Performance
 
 - JPEG decode is about eight times as fast: a 1024 × 576 photo of 174 KB takes 9 ms where it took 69, a 1920 × 1080 one of 527 KB 29 ms where it took 243 (2.8 GHz Xeon, one thread, median of 3). Codes are looked up nine bits at a time, bits are taken in by words, and the inverse DCT, the upsampling and the colour conversion are vector code.
+- JPEG encode is about seven times as fast: 13 ms for 1024 × 576 at quality 95 where it took 100, 44 ms for 1920 × 1080 where it took 336 (same machine, best of 15).
 
 ## [0.7.9] — 2026-12-02
 
