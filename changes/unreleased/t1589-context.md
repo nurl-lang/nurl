@@ -37,3 +37,7 @@
   compiler took a spawn for a call that cannot unwind, so a field taken out of
   an `inout` parameter could be spawned across before it was given a new value:
   a panic there left the caller an emptied field. That is refused now.
+- **A program's own generic called `Box` is a type of its own** (AGORA-1589).
+  The compiler took it for `stdlib/core/box.nu`'s where it asks what dropping
+  a value runs: a `Vec` of them left the elements after a destructor that
+  panicked undropped.
