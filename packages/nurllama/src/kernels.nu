@@ -5091,11 +5091,42 @@ for (long long i = tid; i < n; i += 256) { ST(y, row * ys + i, LD(x, row * xs + 
 }
 
 // LayerNorm with weight and bias, one row of n per batch element: the DSA
-// indexer's key norm. A thread per row (the rows are few and short).
+// indexer's norms, a vision tower's. The mean and the variance are sums from
+// the first element to the last. On CUDA a block of 256 threads takes a row:
+// all read it into shared memory, one adds it up there — each sum waits for
+// the last, but not for global memory — and all write it: the same bits as a
+// thread a row, which is what the CPU backend and a longer row get.
+: i LN_ROW_MAX 4096
+
 @ lk_layernorm GpuKit kit GkBuf x GkBuf w GkBuf bias GkBuf y i n f eps i batch inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev_in c `bias` bias ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `n` n ) ( gk_call_f64 c `eps` eps ) ( gk_call_i64 c `batch` batch )
+    ? & & != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) > n 64 <= n LN_ROW_MAX {
+        ^ ( _lk_rec kit c `nl_layernorm_b` `SHARED_F(xs, 4096);
+SHARED_F(ms, 2);
+WIN(xr, x, bid * n, n);
+WIN(wr, w, 0, n);
+WIN(br, bias, 0, n);
+WIN(yr, y, bid * n, n);
+for (int i = (int)tid; i < LEN(xr); i += 256) { ST(xs, i, LD(xr, i)); }
+SYNC();
+if (tid == 0) {
+    float mean = 0.0f;
+    for (int j = 0; j < LEN(xr); j++) { mean += LD(xs, j); }
+    mean = mean / n;
+    float var = 0.0f;
+    for (int j = 0; j < LEN(xr); j++) { float d = LD(xs, j) - mean; var += d * d; }
+    ST(ms, 0, mean);
+    ST(ms, 1, rsqrtf(var / n + (float)eps));
+}
+SYNC();
+float mean = LD(ms, 0);
+float inv = LD(ms, 1);
+for (int i = (int)tid; i < LEN(xr) && i < LEN(wr) && i < LEN(br) && i < LEN(yr); i += 256) {
+    ST(yr, i, (LD(xs, i) - mean) * inv * LD(wr, i) + LD(br, i));
+}` batch 256 plan )
+    } {}
     ^ ( _lk_rec kit c `nl_layernorm` `if (gid < batch) {
     WIN(xr, x, gid * n, n);
     WIN(wr, w, 0, n);
