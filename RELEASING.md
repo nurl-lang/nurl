@@ -57,8 +57,9 @@ test covers:
   stale sentence is installed on every user's machine.
 - The open soundness holes: `python3 tools/fuzz/holes/open_list.py --write`
   regenerates the list in `docs/LIMITATIONS.md` from
-  `tools/fuzz/holes/open/t<N>.md`, one file per open hole (a pull request
-  adds or deletes a file instead of editing the list). release.yml checks
+  `tools/fuzz/holes/open/t<N>.md`, one note per open hole (a pull request
+  adds or deletes a note, and the program beside it, instead of editing the
+  list; CI runs the programs, `open_check.sh`). release.yml checks
   the list on the tag. `open_list.py --known-issues "AGORA-A, AGORA-B …"`
   prints the release's Known issues entry from the same files (the
   argument names the holes the release closed); paste it under
