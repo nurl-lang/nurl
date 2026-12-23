@@ -104903,7 +104903,14 @@ unsafe @ __bck_made_from s name → s {
     : ~ s fvs ( __byref_flag_vars captured_vars syms )
     ~ != 0 ( nurl_str_len fvs ) {
         : s fv ( str_first_word fvs ) = fvs ( str_skip_word fvs )
-        : s fl ( nurl_sym_get2 syms ( nurl_sym_get2 syms fv `__ptr` ) `__live` )
+        : s fvp ( nurl_sym_get2 syms fv `__ptr` )
+        // (A join's binding whose flag the body reads answers for its value
+        // whenever the closure runs: __jpb_settle_owners.)
+        ? && != 0 g_jpb_any != 0 ( nurl_sym_len2 syms fvp `__jpb` ) {
+            ( __jpb_settle syms cg fvp )
+            ( nurl_sym_set_deep syms ( nurl_str_cat fvp `__jpbenv` ) `1` )
+        } {}
+        : s fl ( nurl_sym_get2 syms fvp `__live` )
         : s fp ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fp ) ( nurl_print ` = getelementptr ` ) ( nurl_print struct_name )
         ( nurl_print `, ` ) ( nurl_print struct_name ) ( nurl_print `* ` ) ( nurl_print typed_ptr )
@@ -131274,15 +131281,26 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // address: each that a join's binding took over (`__jpb_owners__`, with the
 // closure depth it is at) answers for its value by then. (Not a second name,
 // `: ~ N m n`, of a value with no copy: what reads that value reads on when a
-// closure gives `m` another.)
+// closure gives `m` another. Nor one whose join's binding the closure gives
+// away: that binding answers.)
 @ __jpb_settle_owners i syms i cg → v {
     : s at ( nurl_str_int g_bck_closure_depth )
     : ~ s rest ( nurl_sym_get syms `__jpb_owners__` )
     ~ != 0 ( nurl_str_len rest ) {
         : s src ( str_first_word rest ) = rest ( str_skip_word rest )
         : s d ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? && && ( seq d at ) != 0 ( nurl_sym_len2 syms src `__jpbby` ) == 0 ( nurl_sym_len2 syms src `__ncname` ) { ( __jpb_settle1 syms cg src `` ) } {}
+        ? && && ( seq d at ) == 0 ( nurl_sym_len2 syms src `__ncname` ) ! ( __jpb_env_reads syms src ) { ( __jpb_settle1 syms cg src `` ) } {}
     }
+}
+
+// Did a closure get the drop flag of a binding that took from `src`?
+@ __jpb_env_reads i syms s src → b {
+    : ~ s rest ( nurl_sym_get2 syms src `__jpbby` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s by ( str_first_word rest ) = rest ( str_skip_words rest 2 )
+        ? != 0 ( nurl_sym_len2 syms by `__jpbenv` ) { ^ T } {}
+    }
+    ^ F
 }
 
 @ __jpb_back_held i syms i cg s ptr s src s held → v {

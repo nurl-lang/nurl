@@ -208,7 +208,27 @@ $ `stdlib/core/vec.nu`
 
 @ late W x → v { ( eat x ) }
 
+// …and of a type with no copy, which a closure gives away: 'e' answers when it runs.
+: D { String a i n }
+
+% Drop D { @ drop sink D x → v {} }
+
+@ mkd → D { ^ @ D { ( text ) 1 } }
+
+@ eat_d sink D x → v {}
+
+@ given_by_a_closure b c b d b r → v {
+    : ~ D m ( mkd )
+    ? d {
+        : D e ? c m ( mkd )
+        : ( @ v ) g \ → v { ( eat_d e ) }
+        ( g )
+        ? r { = m ( mkd ) } {}
+    } {}
+}
+
 @ all b c b d b r → v {
+    ( given_by_a_closure c d r )
     ( a_sink c d r )
     ( a_forward_sink c d r )
     ( a_push c d r )
