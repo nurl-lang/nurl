@@ -7386,6 +7386,13 @@ typedef struct NurlFiber {
      * released, so a waker (which must hold that mutex to find the
      * fiber) never sees a stale value. */
     struct NurlReactorWait *timed_park;
+#ifdef NURL_FIBER_STACK_ASAN
+    /* (nurl__san_fiber_born: its neighbours, hidden from LeakSanitizer; and
+     * the next fiber a stop abandoned.) */
+    uintptr_t        san_prev, san_next;
+    struct NurlFiber *san_kept;
+    int              san_over;
+#endif
     /* This fiber's recover-frame chain and panic journal, exchanged with
      * the worker thread's around every switch (nurl__rctx_swap in
      * runtime_core.c, which asserts the size). Zero = no extent open. */
@@ -8044,6 +8051,60 @@ static void *nurl__stack_map(size_t total, size_t guard) {
 #endif
 }
 
+#ifdef NURL_FIBER_STACK_ASAN
+/* What a stop abandons, LeakSanitizer has to be told: the fiber stays where
+ * it stands, and with it whatever its frames hold, but its stack is a
+ * mapping LSan does not read, and nothing need point at the fiber. So a
+ * sanitized build keeps a list of the fibers there are, by addresses LSan
+ * does not take for any - one that is lost is still a leak - and at a stop
+ * those that are over go on a plain list, their stacks named as roots. */
+void __lsan_register_root_region(const void *p, size_t size) __attribute__((weak));
+void __lsan_unregister_root_region(const void *p, size_t size) __attribute__((weak));
+static pthread_mutex_t nurl__san_lock = PTHREAD_MUTEX_INITIALIZER;
+static uintptr_t       nurl__san_fibers = ~(uintptr_t)0;
+static NurlFiber      *nurl__san_abandoned;
+#define NURL_SAN_HIDE(f) (~(uintptr_t)(f))
+#define NURL_SAN_SHOW(u) ((NurlFiber *)~(u))
+
+static void nurl__san_fiber_born(NurlFiber *f) {
+    pthread_mutex_lock(&nurl__san_lock);
+    f->san_prev = NURL_SAN_HIDE(NULL);
+    f->san_next = nurl__san_fibers;
+    if (NURL_SAN_SHOW(nurl__san_fibers)) NURL_SAN_SHOW(nurl__san_fibers)->san_prev = NURL_SAN_HIDE(f);
+    nurl__san_fibers = NURL_SAN_HIDE(f);
+    pthread_mutex_unlock(&nurl__san_lock);
+}
+
+static void nurl__san_fiber_gone(NurlFiber *f) {
+    pthread_mutex_lock(&nurl__san_lock);
+    NurlFiber *p = NURL_SAN_SHOW(f->san_prev), *n = NURL_SAN_SHOW(f->san_next);
+    if (p) p->san_next = f->san_next;
+    else   nurl__san_fibers = f->san_next;
+    if (n) n->san_prev = f->san_prev;
+    if (f->san_over) {
+        NurlFiber **pp = &nurl__san_abandoned;
+        while (*pp != f) pp = &(*pp)->san_kept;
+        *pp = f->san_kept;
+        if (__lsan_unregister_root_region) __lsan_unregister_root_region(f->stack_lo, f->stack_usable);
+    }
+    pthread_mutex_unlock(&nurl__san_lock);
+}
+
+/* The run numbered `run` has been stopped. (One that ended before is a
+ * handle's to free, and no exception.) */
+static void nurl__san_run_over(unsigned long long run) {
+    pthread_mutex_lock(&nurl__san_lock);
+    for (NurlFiber *f = NURL_SAN_SHOW(nurl__san_fibers); f; f = NURL_SAN_SHOW(f->san_next)) {
+        if (f->run != run || f->san_over || f->state == NF_DONE) continue;
+        f->san_over = 1;
+        f->san_kept = nurl__san_abandoned;
+        nurl__san_abandoned = f;
+        if (__lsan_register_root_region) __lsan_register_root_region(f->stack_lo, f->stack_usable);
+    }
+    pthread_mutex_unlock(&nurl__san_lock);
+}
+#endif
+
 static NurlFiber *nurl__fiber_alloc(void *fn, void *env, int joinable) {
     NurlFiber *f = (NurlFiber*)calloc(1, sizeof(NurlFiber));
     if (!f) return NULL;
@@ -8108,6 +8169,10 @@ static NurlFiber *nurl__fiber_alloc(void *fn, void *env, int joinable) {
     makecontext(&f->ctx, (void(*)(void))nurl__fiber_entry, 2,
                 (int)hi, (int)lo);
 #endif
+#ifdef NURL_FIBER_STACK_ASAN
+    f->run = ~0ULL;   /* of none yet (nurl__pending_inc) */
+    nurl__san_fiber_born(f);
+#endif
     return f;
 }
 
@@ -8156,6 +8221,9 @@ static int nurl__stack_recycle(NurlFiber *f) {
 
 static void nurl__fiber_free(NurlFiber *f) {
     if (!f) return;
+#ifdef NURL_FIBER_STACK_ASAN
+    nurl__san_fiber_gone(f);
+#endif
 #ifdef NURL_TSAN
     if (f->tsan) __tsan_destroy_fiber(f->tsan);
 #endif
@@ -8897,6 +8965,9 @@ static void nurl__sched_stop(void) {
     nurl__global_head_publish();
     pthread_mutex_lock(&nurl__sched.pending_lock);
     NURL_SCHED_PUT(nurl__sched.pending, 0);
+#ifdef NURL_FIBER_STACK_ASAN
+    nurl__san_run_over(nurl__sched.run);
+#endif
     NURL_SCHED_PUT(nurl__sched.run, nurl__sched.run + 1);
     nurl__wake_waiting_threads();
     pthread_mutex_unlock(&nurl__sched.pending_lock);
