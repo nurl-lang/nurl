@@ -2,6 +2,32 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.3] — 2026-12-23
+
+### Performance
+
+- A prompt of NemoChonk's streamed experts keeps the disk, the bus and the
+  kernels busy at once (AGORA-1529). Its router reads the residual before the
+  layer's mixer, so a layer-major prefill now routes every chunk of a layer
+  first, gives the missing experts their slots in one go and loads them in the
+  order the chunks need them, beside the kernels; a chunk's expert kernels
+  wait for their own weights only. The host waits for one routing a layer
+  instead of one a chunk (`waits=` in the `[experts]` line under
+  `NURLLAMA_VERBOSE`). On an RTX 4090 with 31 GB of RAM, warm, time to first
+  token over HTTP, the same text to the letter:
+
+  | prompt | 0.46.2 | 0.46.3 |
+  |---|---|---|
+  | 700 tokens | 2.25 s | 1.81 s |
+  | 2000 | 4.26 s | 2.65 s |
+  | 8000 | 8.97 s | 6.09 s |
+  | 16 000 | 14.7 s | 10.6 s |
+  | 64 000 | 41.0 s | 34.5 s |
+  | 128 000 | 78.9 s | 69.6 s |
+
+  Of a 2000-token prompt's 4.7 s of device time 1.4 s were idle; of its 2.7 s
+  now, 0.07.
+
 ## [0.46.2] — 2026-12-23
 
 ### Performance
