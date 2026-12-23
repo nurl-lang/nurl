@@ -1098,7 +1098,7 @@ $ `stdlib/core/slice.nu`
 // kernel-vs-oracle equivalence test flips. `cols`: the weight's row length —
 // an mxfp4 row is native when it is whole words (17 bytes a block of 32: 128
 // columns are 68), so that rows, experts and stacks of them all begin at one.
-@ __lm_native i gt i cols → b {
+@ _lm_native i gt i cols → b {
     ?? ( env_get `NURLLAMA_DEQUANT` ) {
         T v → {
             : b host ( string_eq_raw v `host` )
@@ -1107,7 +1107,7 @@ $ `stdlib/core/slice.nu`
         F → {}
     }
     ? == gt 39 { ^ == 0 % cols 128 } {}
-    ^ | | | | | | | | | | | | == gt 0 == gt 1 == gt 2 == gt 6 == gt 7 == gt 8 == gt 10 == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 == gt 30
+    ^ | | | | | | | | | | | | | == gt 0 == gt 1 == gt 2 == gt 6 == gt 7 == gt 8 == gt 10 == gt 11 == gt 12 == gt 13 == gt 14 == gt 20 == gt 23 == gt 30
 }
 
 @ string_eq_raw String a s raw → b {
@@ -1229,7 +1229,7 @@ $ `stdlib/core/slice.nu`
         }
         F → {}
     }
-    ? & ( __lm_native gt ne0 ) > nb 0 {
+    ? & ( _lm_native gt ne0 ) > nb 0 {
         // (a repacked type — q8_0, mxfp4 — goes up as stored into a
         // temporary, not the arena's)
         : b rpk & ( lk_repacked gt ) & > ne0 0 == % ne0 32 0
@@ -2491,7 +2491,7 @@ $ `stdlib/core/slice.nu`
         ( vec_push [GgufTensor] ts t )
         = k + k 1
     }
-    ? & & & same ( lk_repacked gt ) ( __lm_native gt . m n_embd ) & == 0 % . m n_embd 32 ! ( __lm_has_st m ) {
+    ? & & & same ( lk_repacked gt ) ( _lm_native gt . m n_embd ) & == 0 % . m n_embd 32 ! ( __lm_has_st m ) {
         : GkBuf dst ( __lm_block m total )
         ? ( gk_buf_ok dst ) {} { ^ ( __lm_w_none ) }
         : ~ i off 0
@@ -3032,7 +3032,7 @@ $ `stdlib/core/slice.nu`
     ? < ti 0 { ^ ( __lm_w_none ) } {}
     : ~ i cols 0
     : i gt ?? ( gguf_tensor_at gg ti ) { T t → { = cols . t d0 . t gtype } F → -1 }
-    ? & ( lk_experts_supported . m kit gt ) ( __lm_native gt cols ) { ^ @ LmW { ( __lm_upload m gg ( string_data nm ) ) 0 } } {}
+    ? & ( lk_experts_supported . m kit gt ) ( _lm_native gt cols ) { ^ @ LmW { ( __lm_upload m gg ( string_data nm ) ) 0 } } {}
     ?? ( gguf_dequant gg ti ) {
         T raw → { ^ @ LmW { ( __lm_up_f32 m raw ) 0 } }
         F e → { ^ ( __lm_w_none ) }
@@ -5556,9 +5556,9 @@ $ `stdlib/core/slice.nu`
                 : i ti ( gguf_find_tensor gg ( string_data ( __lm_tname L ( __lm_xp_gguf fused ( __lm_xp_kind m p ) ) ) ) )
                 ? < ti 0 { ^ @ !LmXcShape String { F ( string_from `nurllama: a MoE layer has no routed expert stack` ) } } {}
                 : GgufTensor t ( __lm_tensor gg ti )
-                : i gt ? ( __lm_native . t gtype cols ) . t gtype 0
+                : i gt ? ( _lm_native . t gtype cols ) . t gtype 0
                 // (a fused stack's projection: half an expert's bytes)
-                : i nbe ? ( __lm_native . t gtype cols ) / / . t nbytes ne ? & fused < p 2 2 1 * * rows cols 4
+                : i nbe ? ( _lm_native . t gtype cols ) / / . t nbytes ne ? & fused < p 2 2 1 * * rows cols 4
                 ? > nbe st_b { = st_b nbe } {}
                 ? < gt0 0 { = gt0 gt } {}
                 ? != gt gt0 { = batched F } {}
@@ -5818,7 +5818,7 @@ $ `stdlib/core/slice.nu`
         : ~ i gtp 0
         ? == src XC_GGUF {
             : GgufTensor t ( __lm_tensor gg ( gguf_find_tensor gg ( string_data ( __lm_tname L0 ( __lm_xp_gguf fused ( __lm_xp_kind m p ) ) ) ) ) )
-            = gtp ? ( __lm_native . t gtype . t d0 ) . t gtype 0
+            = gtp ? ( _lm_native . t gtype . t d0 ) . t gtype 0
             // (behind a ReLU² most of a down projection's columns are not
             // needed: it lies by columns, downkern.nu)
             ? & & & . . m nc on . c batched ! fused == p - . m xp_np 1 {
@@ -5986,7 +5986,7 @@ $ `stdlib/core/slice.nu`
     ? < ti 0 { ^ F } {}
     : GgufTensor t ( __lm_tensor gg ti )
     : i gt . t gtype
-    ? ( __lm_native gt cols ) {} {
+    ? ( _lm_native gt cols ) {} {
         ?? ( gguf_dequant_range gg ti ? fz + * * e 2 nf ? == p 1 nf 0 * e nf nf ) {
             T raw → { ^ ( __lm_xp_put m raw s p ) }
             F _ → { ^ F }
@@ -6513,7 +6513,7 @@ $ `stdlib/core/slice.nu`
         : i ti ( gguf_find_tensor gg ( string_data ( __lm_tname L ( __lm_xp_gguf F ( __lm_xp_kind m p ) ) ) ) )
         ? < ti 0 { ^ ( vec_new [GgufTensor] ) } {}
         : GgufTensor t ( __lm_tensor gg ti )
-        ? | | | ! ( lk_repacked . t gtype ) ! ( __lm_native . t gtype . t d0 ) != % . t d0 32 0 != % / . t nbytes . m n_expert 4 0 { ^ ( vec_new [GgufTensor] ) } {}
+        ? | | | ! ( lk_repacked . t gtype ) ! ( _lm_native . t gtype . t d0 ) != % . t d0 32 0 != % / . t nbytes . m n_expert 4 0 { ^ ( vec_new [GgufTensor] ) } {}
         ( vec_push [GgufTensor] ts t )
         = p + p 1
     }

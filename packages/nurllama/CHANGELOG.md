@@ -2,6 +2,18 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.13] — 2026-12-23
+
+### Fixed
+
+- BF16 matrices stay BF16 on the device again (AGORA-1617). Since 0.46.0 they
+  went up as f32 and ran the plain product: Qwen4's prompts took four times as
+  long, its replies a sixth longer, and the model 685 MiB more. Qwen4-35B-A3B
+  Q4_K_M on an RTX 4090 and a GTX 970: 9000 tokens in 5.7 s for 24.4, 1900 in
+  1.3 for 5.2, as in 0.45.4 and with its replies to the letter. An operator was
+  missing in the list of the types kept; `tests/native_types_test.sh` holds the
+  list now, and that nurlc has nothing to warn about in the model's sources.
+
 ## [0.46.12] — 2026-12-23
 
 ### Performance
