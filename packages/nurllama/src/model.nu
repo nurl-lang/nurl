@@ -1224,8 +1224,7 @@ $ `stdlib/core/slice.nu`
         : GkBuf bq ? rpk ( __lm_block_own m nb ) ( __lm_block m nb )
         ? ( gk_buf_ok bq ) {} { ^ ( lk_w_none ) }
         : i _t0 ( monotonic_ns )
-        // every native type is a whole number of 16-bit words: up as halves
-        : b up ?? ( gguf_tensor_at gg ti ) { T t → ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) ) F → F }
+        : b up ?? ( gguf_tensor_at gg ti ) { T t → ( __lm_put_tensor m gg t bq ) F → F }
         = __lm_up_ns + __lm_up_ns - ( monotonic_ns ) _t0
         ? up {} { ^ ( lk_w_none ) }
         // (on the device: its pages leave the resident set — not the token
@@ -1276,6 +1275,15 @@ $ `stdlib/core/slice.nu`
     : i sz ( gguf_type_size gt )
     ? | == b 0 == sz 0 { ^ 0 } {}
     ^ * / cols b sz
+}
+
+// Tensor `name`'s three first dimensions (none: it is not there).
+@ __lm_tensor_dims Gguf gg s name → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : i ti ( gguf_find_tensor gg name )
+    ? < ti 0 { ^ out } {}
+    ?? ( gguf_tensor_at gg ti ) { T t → { ( vec_push [i] out . t d0 ) ( vec_push [i] out . t d1 ) ( vec_push [i] out . t d2 ) } F → {} }
+    ^ out
 }
 
 // The row count (ne1) of a tensor, or -1 when it is absent.
@@ -2461,19 +2469,24 @@ $ `stdlib/core/slice.nu`
     ^ @ LmW { ( __lm_up_f32 m all ) 0 }
 }
 
+// Tensor `t`'s bytes into the block `bq` (whole f32 words, as many as hold
+// them): up as halves — every native type but mxfp4 is a whole number of
+// them — and an odd number of bytes with padding after.
+@ __lm_put_tensor LlmImpl m Gguf gg GgufTensor t GkBuf bq → b {
+    : i nb . t nbytes
+    ? == 0 % nb 2 { ^ ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) ) } {}
+    : ( Vec u ) raw ( slice_to_vec [u] ( gguf_tensor_bytes gg t ) )
+    ~ != 0 % ( vec_len [u] raw ) 4 { ( vec_push [u] raw 0 ) }
+    ^ ( gk_dbuf_upload_bytes . m kit bq ( slice_from_vec [u] raw ) )
+}
+
 // Tensor `t`, of a type the device holds repacked, into `dst` from byte
 // `off` on: its blocks go up as stored, and are repacked there.
 @ __lm_up_repacked inout LlmImpl m Gguf gg GgufTensor t GkBuf dst i off → b {
     : i nb . t nbytes
     : GkBuf bq ( gk_dbuf_new . m kit / + nb 3 4 GK_F32 )
     ? ( gk_buf_ok bq ) {} { = . m alloc_failed T ^ F }
-    // (whole f32 words: an odd tail's last bytes are padding)
-    : ~ b ok F
-    ? == 0 % nb 2 { = ok ( gk_hbuf_upload_bytes . m kit ( gk_hbuf_of bq 0 / nb 2 F ) ( gguf_tensor_bytes gg t ) ) } {
-        : ( Vec u ) raw ( slice_to_vec [u] ( gguf_tensor_bytes gg t ) )
-        ~ != 0 % ( vec_len [u] raw ) 4 { ( vec_push [u] raw 0 ) }
-        = ok ( gk_dbuf_upload_bytes . m kit bq ( slice_from_vec [u] raw ) )
-    }
+    : ~ b ok ( __lm_put_tensor m gg t bq )
     ? ok {} { ^ F }
     ( gguf_tensor_dontneed gg t 0 nb )
     : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
@@ -2889,6 +2902,30 @@ $ `stdlib/core/slice.nu`
             ( string_push_str why key )
             ( string_push_str why ` than the model's` )
             ^ why
+        }
+        = k + k 1
+    }
+    // (its FFN's tensors have the shapes of a main MoE layer's — as far as
+    // the model's own file holds one)
+    : ~ i Lm 0
+    ~ & < Lm nl < ( gguf_find_tensor gg ( string_data ( __lm_tname Lm `ffn_down_exps.weight` ) ) ) 0 { = Lm + Lm 1 }
+    : ( Vec s ) ffn ( vec_new [s] )
+    ( vec_push [s] ffn `ffn_gate_exps.weight` ) ( vec_push [s] ffn `ffn_up_exps.weight` ) ( vec_push [s] ffn `ffn_down_exps.weight` )
+    ( vec_push [s] ffn `ffn_gate_shexp.weight` ) ( vec_push [s] ffn `ffn_up_shexp.weight` ) ( vec_push [s] ffn `ffn_down_shexp.weight` )
+    = k 0
+    ~ & < Lm nl < k ( vec_len [s] ffn ) {
+        : s nm ( vec_at [s] ffn k )
+        : ( Vec i ) mine ( __lm_tensor_dims gg ( string_data ( __lm_tname Lm nm ) ) )
+        : ( Vec i ) its ( __lm_tensor_dims g2 ( string_data ( __lm_tname nl nm ) ) )
+        : ~ i q 0
+        ~ & < q ( vec_len [i] mine ) < q ( vec_len [i] its ) {
+            ? != ( vec_at [i] mine q ) ( vec_at [i] its q ) {
+                : String why ( string_from `its ` )
+                ( string_push_str why nm )
+                ( string_push_str why ` has another shape than the model's` )
+                ^ why
+            } {}
+            = q + q 1
         }
         = k + k 1
     }
@@ -3507,6 +3544,9 @@ $ `stdlib/core/slice.nu`
         : String why ( __lm_nc_params m gg )
         ? > ( string_len why ) 0 { ^ ( __lm_err ( string_data why ) ) } {}
     } {}
+    // (the file's last nextn_predict_layers blocks are GLM's
+    // multi-token-prediction head, which plain decoding does not run)
+    ? is_glm { = . m n_layer - . m n_layer ( __lm_kv_i gg arch `nextn_predict_layers` 0 ) } {}
     // which layers are recurrent (the hybrids' pattern), and which MoE ones
     // (the MTP block, a layer behind the last, attends, and is MoE where
     // the last one is)
@@ -3528,12 +3568,9 @@ $ `stdlib/core/slice.nu`
     // key_length = kv_lora + rope (the cache row), head_count_kv = 1; the
     // per-head query/key width before absorption is key_length_mla, and its
     // rope part rope.dimension_count — rotated NORM-style (adjacent pairs:
-    // GLM's interleaved rotary), with the scale of that width. The file's
-    // last nextn_predict_layers blocks are the multi-token-prediction head,
-    // which plain decoding does not run.
+    // GLM's interleaved rotary), with the scale of that width.
     = . m mla is_glm
     ? is_glm {
-        = . m n_layer - . m n_layer ( __lm_kv_i gg arch `nextn_predict_layers` 0 )
         = . m q_lora ( __lm_kv_i gg arch `attention.q_lora_rank` 0 )
         = . m kv_lora ( __lm_kv_i gg arch `attention.kv_lora_rank` 0 )
         : i kmla ( __lm_kv_i gg arch `attention.key_length_mla` 0 )

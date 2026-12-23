@@ -52,7 +52,7 @@ for (int k = 0; k < 8; k++) { tot += LD(red, k); }
 float inv = rsqrtf(tot / n + (float)eps);
 for (long long i = tid; i < n; i += 256) { ST(y, p * n + i, LD(y, p * n + i) * inv * LD(g, i)); }` count 256 plan )
     } {}
-    ^ ( __lk_ew kit c `nl_hc_read` `if (gid < count) {
+    ^ ( _lk_ew kit c `nl_hc_read` `if (gid < count) {
     WIN(gr, g, 0, n);
     WIN(yr, y, gid * n, n);
     for (int i = 0; i < LEN(yr); i++) { ST(yr, i, 0.0f); }
@@ -80,7 +80,7 @@ for (long long i = tid; i < n; i += 256) { ST(y, p * n + i, LD(y, p * n + i) * i
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x ) ( gk_call_dev_in c `u` u ) ( gk_call_dev_in c `w` w )
     ( gk_call_i64 c `moff` moff ) ( gk_call_i64 c `woff` woff ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
-    ^ ( __lk_ew kit c `nl_hc_write` `LOCAL_F(v, 8);
+    ^ ( _lk_ew kit c `nl_hc_write` `LOCAL_F(v, 8);
 if (gid < count * n) {
     long long p = gid / n;
     long long e = gid % n;
@@ -101,7 +101,7 @@ if (gid < count * n) {
 @ lk_relu2 GpuKit kit GkBuf g f lim i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `g` g ) ( gk_call_f64 c `lim` lim ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_relu2` `if (gid < n) {
+    ^ ( _lk_ew kit c `nl_relu2` `if (gid < n) {
     float l = (float)lim;
     float v = LD(g, gid);
     v = l > 0.0f ? l * tanhf(v / l) : v;
@@ -143,13 +143,13 @@ if (gid < count * n) {
     ( gk_call_i64 c `nh` h ) ( gk_call_i64 c `dk` dk ) ( gk_call_i64 c `dv` dv ) ( gk_call_i64 c `nr` r )
     ( gk_call_i64 c `batch` batch ) ( gk_call_f64 c `dmin` dmin )
     ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-    : String psf ( __lk_psfrom c sk sfrom )
+    : String psf ( _lk_psfrom c sk sfrom )
     ? & == dk 128 != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
         : String nm ( string_from `nl_gdp4_` )
         ( string_push_int nm r )
         ^ ( _lk_rec kit c ( string_data nm ) ( string_data ( string_concat psf ( __lk_gdp_body r ) ) ) ( gk_grid * * h dv 4 128 ) 128 plan )
     } {}
-    ^ ( __lk_ew kit c `nl_gdp` ( string_data ( string_concat psf ( string_from `if (gid < nh * dv) {
+    ^ ( _lk_ew kit c `nl_gdp` ( string_data ( string_concat psf ( string_from `if (gid < nh * dv) {
     long long hd = gid / dv;
     long long j = gid % dv;
     long long C = nh * dk * (1 + nr) + nr * nh * dv;
@@ -349,7 +349,7 @@ if (live) {
     }
 }` ( gk_grid * rows 32 128 ) 128 plan )
     } {}
-    ^ ( __lk_ew kit c `nl_gdp_norm` `if (gid < rows) {
+    ^ ( _lk_ew kit c `nl_gdp_norm` `if (gid < rows) {
     WIN(xr, x, gid * n, n);
     WIN(zr, z, gid * n, n);
     WIN(gr, g, (gid % nh) * n, n);

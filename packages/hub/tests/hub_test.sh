@@ -225,5 +225,9 @@ GOT="$(HF_ENDPOINT=http://127.0.0.1:9 "$HUB" file "$REPO/$F" 2>"$WORK/e" | tail 
 [ "$(basename "$GOT")" = "sha256-$TRUESHA" ] || { cat "$WORK/e"; fail "a cached file with no answer: got '$GOT'"; }
 grep -q "the cached file is used" "$WORK/e" || fail "the cached file was used without a word"
 HF_ENDPOINT=http://127.0.0.1:9 "$HUB" file "$REPO/config.json" >/dev/null 2>&1 && fail "a file that is not cached was found with no answer"
+# (two handles whose manifests share a file name: only the one named is cached)
+A="$NURL_MODELS/manifests/$(ls "$NURL_MODELS/manifests" | head -1)"
+cp "$A" "$(dirname "$A")/$(basename "$A" | sed "s/_${F}\$/_sub_${F}/")"
+HF_ENDPOINT=http://127.0.0.1:9 "$HUB" file "$REPO/sub/$F" >/dev/null 2>&1 && fail "another handle's file was taken for the one asked"
 
 echo "PASS: all hub online gates"

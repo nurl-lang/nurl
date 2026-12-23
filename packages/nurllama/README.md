@@ -1017,7 +1017,8 @@ templates' default is to reason.
 Mistral's reasoning models (a template with `[MODEL_SETTINGS]`) get the
 system prompt, the tools and the reasoning effort in tags of their own; the
 model opens `[THINK]` itself, and its reasoning and `[TOOL_CALLS]` come out of
-the APIs as every other dialect's do. The template knows the efforts `low`,
+the APIs as every other dialect's do. Tool results go to it in the order of
+the calls they answer (`tool_call_id`), whatever order the request has them in. The template knows the efforts `low`,
 `high` (the default) and `max`: a request's `none`, `minimal` or thinking
 switched off is `low`, `medium` is `high`, `xhigh` is `max`. Checked byte
 for byte against the model's own template (`tests/nemochonk_test.sh`).

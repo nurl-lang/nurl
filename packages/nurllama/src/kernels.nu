@@ -139,7 +139,7 @@ $ `stdlib/ext/env.nu`
 
 // sfrom (lk_ssm_conv / lk_deltanet): from PRM[2] while PRM is on and the
 // call has slots; -1 without them.
-@ __lk_psfrom inout GkCall c GkBuf sk i sfrom → String {
+@ _lk_psfrom inout GkCall c GkBuf sk i sfrom → String {
     ? ( gk_buf_ok sk ) { ^ ( _lk_pscalar c `sfrom` sfrom 2 1 ) } {}
     ( gk_call_i64 c `sfrom` -1 )
     ^ ( string_new )
@@ -2993,7 +2993,7 @@ if (tid < 128) {
     ( gk_call_i64 c `xoff` xoff ) ( gk_call_i64 c `yoff` yoff ) ( gk_call_i64 c `soff` soff )
     ( gk_call_i64 c `xs` xs ) ( gk_call_i64 c `ys` ys ) ( gk_call_i64 c `ylim` ylim )
     ( gk_call_i64 c `pre` pre ) ( gk_call_i64 c `post` post ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `batch` batch )
-    ^ ( __lk_ew kit c `nl_exl3_had` `if (gid < ylim * batch) {
+    ^ ( _lk_ew kit c `nl_exl3_had` `if (gid < ylim * batch) {
     long long b = gid / ylim;
     long long i = gid % ylim;
     long long blk = i / 128;
@@ -3041,7 +3041,7 @@ if (gid < n) {
     }
     for (long long b = 0; b < batch; b++) { ST(out, ooff + b * n + nn, LD(acc, b)); }
 }` )
-    ^ ( __lk_ew kit c `nl_exl3_mv` ( string_data body ) n plan )
+    ^ ( _lk_ew kit c `nl_exl3_mv` ( string_data body ) n plan )
 }
 
 // Ŵ itself, k×n row-major f32 — what the tests compare with exllamav3's
@@ -3060,7 +3060,7 @@ if (gid < n) {
     ( string_push_str body `
     ST(out, gid, w);
 }` )
-    ^ ( __lk_ew kit c `nl_exl3_dequant` ( string_data body ) * k n plan )
+    ^ ( _lk_ew kit c `nl_exl3_dequant` ( string_data body ) * k n plan )
 }
 
 // The width an EXL3 linear stores a dimension at: exllamav3 pads both to
@@ -5217,7 +5217,7 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
     ST(K, bo + 3, h >> 24);
 }` )
     : String kb2 ( string_concat poff kb )
-    ^ ( __lk_ew kit c `nl_kv_put16` ( string_data kb2 ) / + n 1 2 plan )
+    ^ ( _lk_ew kit c `nl_kv_put16` ( string_data kb2 ) / + n 1 2 plan )
 }
 
 // Bytes a cache row of `kvdim` elements takes: f16 pairs (kvt 16); or per
@@ -5278,7 +5278,7 @@ ST(out, b * nh * hd + h * hd + tid, acc / sum);` * nh batch hd plan )
 }` )
     }
     : String o2 ( string_concat poff o )
-    ^ ( __lk_ew kit c ? == kvt 8 `nl_kv_putq8` `nl_kv_putq4` ( string_data o2 ) / n 32 plan )
+    ^ ( _lk_ew kit c ? == kvt 8 `nl_kv_putq8` `nl_kv_putq4` ( string_data o2 ) / n 32 plan )
 }
 
 // Splits of the key range a (position, kv head) takes: enough warps to fill
@@ -5527,7 +5527,7 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
     ( gk_call_i64 c2 `causal` causal ) ( gk_call_i64 c2 `window` window ) ( gk_call_i64 c2 `minspan` g_lk_fa_span )
     ? sel { ( gk_call_dev_in c2 `IDX` idx ) ( gk_call_i64 c2 `lmax` lmax ) } {}
     ? sel {
-        ^ ( __lk_ew kit c2 `nl_fattn_join_sel` ( string_data ( string_concat pnp2 ( string_from `if (gid < batch * nh * hd) {
+        ^ ( _lk_ew kit c2 `nl_fattn_join_sel` ( string_data ( string_concat pnp2 ( string_from `if (gid < batch * nh * hd) {
     long long d = gid % hd;
     long long bh = gid / hd;
     long long b = bh / nh;
@@ -5553,7 +5553,7 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
     ST(out, gid, sum > 0.0f ? acc / sum : 0.0f);
 }` ) ) ) * * batch nh hd plan )
     } {}
-    ^ ( __lk_ew kit c2 `nl_fattn_join` ( string_data ( string_concat pnp2 ( string_from `if (gid < batch * nh * hd) {
+    ^ ( _lk_ew kit c2 `nl_fattn_join` ( string_data ( string_concat pnp2 ( string_from `if (gid < batch * nh * hd) {
     long long d = gid % hd;
     long long bh = gid / hd;
     long long b = bh / nh;
@@ -5581,7 +5581,7 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
 
 // ── elementwise ─────────────────────────────────────────────────────
 
-@ __lk_ew GpuKit kit inout GkCall c s name s body i n inout ( Vec GkLaunch ) plan → b {
+@ _lk_ew GpuKit kit inout GkCall c s name s body i n inout ( Vec GkLaunch ) plan → b {
     ^ ( _lk_rec kit c name body ( gk_grid n 256 ) 256 plan )
 }
 
@@ -5591,14 +5591,14 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `y` y ) ( gk_call_dev_in c `x` x ) ( gk_call_i64 c `yoff` yoff ) ( gk_call_i64 c `xoff` xoff )
     ( gk_call_f64 c `a` a ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_axpy` `if (gid < n) { ST(y, yoff + gid, LD(y, yoff + gid) + (float)a * LD(x, xoff + gid)); }` n plan )
+    ^ ( _lk_ew kit c `nl_axpy` `if (gid < n) { ST(y, yoff + gid, LD(y, yoff + gid) + (float)a * LD(x, xoff + gid)); }` n plan )
 }
 
 // SwiGLU gate: g = silu(g) · u, in place on g.
 @ lk_silumul GpuKit kit GkBuf g GkBuf u i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `g` g ) ( gk_call_dev_in c `u` u ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_silumul` `if (gid < n) { float v = LD(g, gid); ST(g, gid, (v / (1.0f + expf(-v))) * LD(u, gid)); }` n plan )
+    ^ ( _lk_ew kit c `nl_silumul` `if (gid < n) { float v = LD(g, gid); ST(g, gid, (v / (1.0f + expf(-v))) * LD(u, gid)); }` n plan )
 }
 
 // GeGLU — gemma's FFN gate. The tanh approximation is what gemma was
@@ -5607,7 +5607,7 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
 @ lk_gelumul GpuKit kit GkBuf g GkBuf u i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `g` g ) ( gk_call_dev_in c `u` u ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_gelumul` `if (gid < n) {
+    ^ ( _lk_ew kit c `nl_gelumul` `if (gid < n) {
     float v = LD(g, gid);
     float cc = 0.7978845608028654f * (v + 0.044715f * v * v * v);
     ST(g, gid, (0.5f * v * (1.0f + tanhf(cc))) * LD(u, gid));
@@ -5618,28 +5618,28 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
 @ lk_scale GpuKit kit GkBuf x f s i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x ) ( gk_call_f64 c `s` s ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_scale` `if (gid < n) { ST(x, gid, LD(x, gid) * (float)s); }` n plan )
+    ^ ( _lk_ew kit c `nl_scale` `if (gid < n) { ST(x, gid, LD(x, gid) * (float)s); }` n plan )
 }
 
 // x ← cap · tanh(x / cap): gemma's final-logit soft-capping.
 @ lk_softcap GpuKit kit GkBuf x f cap i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x ) ( gk_call_f64 c `cap` cap ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_softcap` `if (gid < n) { ST(x, gid, (float)cap * tanhf(LD(x, gid) / (float)cap)); }` n plan )
+    ^ ( _lk_ew kit c `nl_softcap` `if (gid < n) { ST(x, gid, (float)cap * tanhf(LD(x, gid) / (float)cap)); }` n plan )
 }
 
 // Residual add, in place: a += b.
 @ lk_addv GpuKit kit GkBuf a GkBuf b i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `a` a ) ( gk_call_dev_in c `b` b ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_addv` `if (gid < n) { ST(a, gid, LD(a, gid) + LD(b, gid)); }` n plan )
+    ^ ( _lk_ew kit c `nl_addv` `if (gid < n) { ST(a, gid, LD(a, gid) + LD(b, gid)); }` n plan )
 }
 
 // Broadcast add: every row of a batch gets the same vector (a bias).
 @ lk_addrow GpuKit kit GkBuf a GkBuf v i n i batch inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `a` a ) ( gk_call_dev_in c `v` v ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `batch` batch )
-    ^ ( __lk_ew kit c `nl_addrow` `if (gid < n * batch) { ST(a, gid, LD(a, gid) + LD(v, gid % n)); }` * n batch plan )
+    ^ ( _lk_ew kit c `nl_addrow` `if (gid < n * batch) { ST(a, gid, LD(a, gid) + LD(v, gid % n)); }` * n batch plan )
 }
 
 // Element copy into an offset — appends k/v rows into the cache (`off`
@@ -5647,7 +5647,7 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
 @ lk_copyat GpuKit kit GkBuf dst GkBuf src i off i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `dst` dst ) ( gk_call_dev_in c `src` src ) ( gk_call_i64 c `off` off ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_copyat` `if (gid < n) { ST(dst, off + gid, LD(src, gid)); }` n plan )
+    ^ ( _lk_ew kit c `nl_copyat` `if (gid < n) { ST(dst, off + gid, LD(src, gid)); }` n plan )
 }
 
 // Strided block copy: `rows` rows of `width` floats, row r from
@@ -5658,7 +5658,7 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
     ( gk_call_dev c `dst` dst ) ( gk_call_dev_in c `src` src )
     ( gk_call_i64 c `doff` doff ) ( gk_call_i64 c `ds` ds ) ( gk_call_i64 c `soff` soff ) ( gk_call_i64 c `ss` ss )
     ( gk_call_i64 c `width` width ) ( gk_call_i64 c `rows` rows )
-    ^ ( __lk_ew kit c `nl_copy2d` `if (gid < width * rows) {
+    ^ ( _lk_ew kit c `nl_copy2d` `if (gid < width * rows) {
     long long r = gid / width;
     long long j = gid % width;
     ST(dst, doff + r * ds + j, LD(src, soff + r * ss + j));
@@ -5682,7 +5682,7 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
     ( gk_call_dev_in c `iq` iq ) ( gk_call_dev_in c `ik` ik ) ( gk_call_dev_in c `iw` iw ) ( gk_call_dev c `isc` isc )
     ( gk_call_i64 c `nhi` nhi ) ( gk_call_i64 c `dhi` dhi ) ( gk_call_f64 c `scale` scale ) ( gk_call_i64 c `npos0` npos0 )
     ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `maxpos` maxpos ) ( gk_call_i64 c `topk` topk )
-    ^ ( __lk_ew kit c `nl_dsa_score` `if (gid < batch * maxpos) {
+    ^ ( _lk_ew kit c `nl_dsa_score` `if (gid < batch * maxpos) {
     long long b = gid / maxpos;
     long long t = gid % maxpos;
     long long npos = npos0 + b;
@@ -5723,7 +5723,7 @@ long long t1 = t0 + span < nk ? t0 + span : nk;` )
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `isc` isc ) ( gk_call_dev c `sel` sel )
     ( gk_call_i64 c `npos0` npos0 ) ( gk_call_i64 c `batch` batch ) ( gk_call_i64 c `maxpos` maxpos ) ( gk_call_i64 c `topk` topk )
-    ? ! coop { ^ ( __lk_ew kit c `nl_dsa_select_q` `if (gid < batch) {
+    ? ! coop { ^ ( _lk_ew kit c `nl_dsa_select_q` `if (gid < batch) {
     long long npos = npos0 + gid < maxpos ? npos0 + gid : maxpos;
     WIN(sr, isc, gid * maxpos, npos);
     WIN(out, sel, gid * maxpos, maxpos);
@@ -5851,7 +5851,7 @@ if (npos <= topk) {
 @ lk_zero GpuKit kit GkBuf x i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_zero` `if (gid < n) { ST(x, gid, 0.0f); }` n plan )
+    ^ ( _lk_ew kit c `nl_zero` `if (gid < n) { ST(x, gid, 0.0f); }` n plan )
 }
 
 // The causal depthwise convolution of a DeltaNet layer, then SiLU. `x` holds
@@ -5872,7 +5872,7 @@ if (npos <= topk) {
         : ~ GkCall c1 ( gk_call_new )
         ( gk_call_dev_in c1 `x` x ) ( gk_call_dev_in c1 `w` w ) ( gk_call_dev_in c1 `st` st ) ( gk_call_dev c1 `y` y )
         ( gk_call_i64 c1 `C` C ) ( gk_call_i64 c1 `K` K ) ( gk_call_i64 c1 `batch` batch )
-        ? ( __lk_ew kit c1 `nl_ssm_conv_p` `if (gid < batch * C) {
+        ? ( _lk_ew kit c1 `nl_ssm_conv_p` `if (gid < batch * C) {
     long long t = gid / C;
     long long ch = gid % C;
     float acc = 0.0f;
@@ -5885,7 +5885,7 @@ if (npos <= topk) {
 }` * batch C plan ) {} { ^ F }
         : ~ GkCall c2 ( gk_call_new )
         ( gk_call_dev_in c2 `x` x ) ( gk_call_dev c2 `st` st ) ( gk_call_i64 c2 `C` C ) ( gk_call_i64 c2 `K` K ) ( gk_call_i64 c2 `batch` batch )
-        ^ ( __lk_ew kit c2 `nl_ssm_conv_st` `if (gid < C) {
+        ^ ( _lk_ew kit c2 `nl_ssm_conv_st` `if (gid < C) {
     long long ch = gid;
     // (batch > K - 1: the new state is all inputs of this chunk)
     for (long long j = 0; j < K - 1; j++) { ST(st, j * C + ch, LD(x, (batch - (K - 1) + j) * C + ch)); }
@@ -5895,8 +5895,8 @@ if (npos <= topk) {
     ( gk_call_dev_in c `x` x ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `st` st ) ( gk_call_dev c `y` y )
     ( gk_call_i64 c `C` C ) ( gk_call_i64 c `K` K ) ( gk_call_i64 c `batch` batch )
     ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-    : String psf ( __lk_psfrom c sk sfrom )
-    ^ ( __lk_ew kit c `nl_ssm_conv` ( string_data ( string_concat psf ( string_from `if (gid < C) {
+    : String psf ( _lk_psfrom c sk sfrom )
+    ^ ( _lk_ew kit c `nl_ssm_conv` ( string_data ( string_concat psf ( string_from `if (gid < C) {
     long long ch = gid;
     // (sfrom >= 0: the state starts from slot sfrom, as lk_deltanet's)
     if (sfrom >= 0) {
@@ -6059,7 +6059,7 @@ if (live && lane < nv / nk) {
         ( gk_call_i64 c `nk` nk ) ( gk_call_i64 c `nv` nv ) ( gk_call_i64 c `dk` dk ) ( gk_call_i64 c `dv` dv )
         ( gk_call_i64 c `batch` batch )
         ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-        : String psf8 ( __lk_psfrom c sk sfrom )
+        : String psf8 ( _lk_psfrom c sk sfrom )
         // (a prefill chunk's form — lk_deltanet_prep ran, no per-position
         // states kept: a block of 128 threads takes 16 columns of one
         // head, eight threads a column, 16 rows each. Every column reads
@@ -6272,7 +6272,7 @@ if (live0) {
         // (`keep`: the state after each position but the last into slot t
         // of `sk`, as lk_ssm_conv does)
         ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-        : String psf ( __lk_psfrom c sk sfrom )
+        : String psf ( _lk_psfrom c sk sfrom )
         ^ ( _lk_rec kit c `nl_deltanet4` ( string_data ( string_concat psf ( string_from `LOCAL_F(sr, 32);
 long long col = gid >> 2;
 int p = (int)(gid & 3);
@@ -6338,8 +6338,8 @@ if (live) {
     // Without the parameter the patch failed and the CPU backend's replayed
     // decode ran on a stale plan: AGORA-1147.)
     ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-    : String psf ( __lk_psfrom c sk sfrom )
-    ^ ( __lk_ew kit c `nl_deltanet` ( string_data ( string_concat psf ( string_from `if (gid < nv * dv) {
+    : String psf ( _lk_psfrom c sk sfrom )
+    ^ ( _lk_ew kit c `nl_deltanet` ( string_data ( string_concat psf ( string_from `if (gid < nv * dv) {
     long long h = gid / dv;
     long long j = gid % dv;
     long long kh = h % nk;
@@ -6411,7 +6411,7 @@ if (live) {
     }
 }` ( gk_grid * rows 32 128 ) 128 plan )
     } {}
-    ^ ( __lk_ew kit c `nl_gnorm` `if (gid < rows) {
+    ^ ( _lk_ew kit c `nl_gnorm` `if (gid < rows) {
     WIN(xr, x, gid * n, n);
     WIN(zr, z, gid * n, n);
     WIN(wr, w, 0, n);
@@ -6473,7 +6473,7 @@ if (ok) { ST(a, e, v); }
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `src` src ) ( gk_call_dev c `q` q ) ( gk_call_dev c `g` g )
     ( gk_call_i64 c `nh` nh ) ( gk_call_i64 c `hd` hd ) ( gk_call_i64 c `batch` batch )
-    ^ ( __lk_ew kit c `nl_qgate_split` `if (gid < batch * nh * hd) {
+    ^ ( _lk_ew kit c `nl_qgate_split` `if (gid < batch * nh * hd) {
     long long d = gid % hd;
     long long th = gid / hd;
     ST(q, gid, LD(src, th * 2 * hd + d));
@@ -6485,7 +6485,7 @@ if (ok) { ST(a, e, v); }
 @ lk_sigmul GpuKit kit GkBuf a GkBuf g i n inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `a` a ) ( gk_call_dev_in c `g` g ) ( gk_call_i64 c `n` n )
-    ^ ( __lk_ew kit c `nl_sigmul` `if (gid < n) { ST(a, gid, LD(a, gid) / (1.0f + expf(-LD(g, gid)))); }` n plan )
+    ^ ( _lk_ew kit c `nl_sigmul` `if (gid < n) { ST(a, gid, LD(a, gid) / (1.0f + expf(-LD(g, gid)))); }` n plan )
 }
 
 // Repack an uploaded q8_0 tensor from ggml's interleaved 34-byte blocks
@@ -6608,7 +6608,7 @@ if (live) {
     for (long long i = lane; i < n; i += 32) { ST(y, row * n + i, LD(x, row * n + i) * inv * LD(w, wo + i)); }
 }` ( gk_grid * rows 32 128 ) 128 plan )
     } {}
-    ^ ( __lk_ew kit c `nl_rmsnorm_g` `if (gid < rows) {
+    ^ ( _lk_ew kit c `nl_rmsnorm_g` `if (gid < rows) {
     WIN(xr, x, gid * n, n);
     WIN(wr, w, (gid % g) * n, n);
     WIN(yr, y, gid * n, n);
@@ -6626,7 +6626,7 @@ if (live) {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `li` li ) ( gk_call_dev c `lo` lo ) ( gk_call_dev c `inj` inj )
     ( gk_call_i64 c `lr` lr ) ( gk_call_i64 c `ni` ni ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
-    ^ ( __lk_ew kit c `nl_hc_act` `if (gid < count * (lr + ni)) {
+    ^ ( _lk_ew kit c `nl_hc_act` `if (gid < count * (lr + ni)) {
     long long p = gid / (lr + ni);
     long long j = gid % (lr + ni);
     float v = LD(li, gid) / (float)hc;
@@ -6640,7 +6640,7 @@ if (live) {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `xn` xn ) ( gk_call_dev_in c `gate` gate ) ( gk_call_dev c `out` out )
     ( gk_call_i64 c `n` n ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
-    ^ ( __lk_ew kit c `nl_hc_pre` `if (gid < count * n) {
+    ^ ( _lk_ew kit c `nl_hc_pre` `if (gid < count * n) {
     long long p = gid / n;
     long long e = gid % n;
     float s = 0.0f;
@@ -6658,7 +6658,7 @@ if (live) {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `x` x ) ( gk_call_dev_in c `o` o ) ( gk_call_dev_in c `inj` inj )
     ( gk_call_i64 c `n` n ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
-    ^ ( __lk_ew kit c `nl_hc_post` `if (gid < count * hc * n) {
+    ^ ( _lk_ew kit c `nl_hc_post` `if (gid < count * hc * n) {
     long long ps = gid / n;
     long long p = ps / hc;
     float w = 2.0f / (1.0f + expf(-LD(inj, ps)));
@@ -6671,14 +6671,14 @@ if (live) {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev_in c `e` e ) ( gk_call_dev c `x` x )
     ( gk_call_i64 c `n` n ) ( gk_call_i64 c `hc` hc ) ( gk_call_i64 c `count` count )
-    ^ ( __lk_ew kit c `nl_hc_init` `if (gid < count * hc * n) { ST(x, gid, LD(e, (gid / (hc * n)) * n + gid % n)); }` * * count hc n plan )
+    ^ ( _lk_ew kit c `nl_hc_init` `if (gid < count * hc * n) { ST(x, gid, LD(e, (gid / (hc * n)) * n + gid % n)); }` * * count hc n plan )
 }
 
 // y[p, :] ← y[p, :] · sigmoid(s[p]): the shared expert through its gate.
 @ lk_rowsig GpuKit kit GkBuf y GkBuf s i n i count inout ( Vec GkLaunch ) plan → b {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `y` y ) ( gk_call_dev_in c `s` s ) ( gk_call_i64 c `n` n ) ( gk_call_i64 c `count` count )
-    ^ ( __lk_ew kit c `nl_rowsig` `if (gid < count * n) { ST(y, gid, LD(y, gid) / (1.0f + expf(-LD(s, gid / n)))); }` * count n plan )
+    ^ ( _lk_ew kit c `nl_rowsig` `if (gid < count * n) { ST(y, gid, LD(y, gid) / (1.0f + expf(-LD(s, gid / n)))); }` * count n plan )
 }
 
 // A Gated DeltaNet head's output norm with a SIGMOID gate (Qwen4: the one
@@ -6703,7 +6703,7 @@ if (live) {
     }
 }` ( gk_grid * rows 32 128 ) 128 plan )
     } {}
-    ^ ( __lk_ew kit c `nl_gnorm_s` `if (gid < rows) {
+    ^ ( _lk_ew kit c `nl_gnorm_s` `if (gid < rows) {
     WIN(xr, x, gid * n, n);
     WIN(zr, z, gid * n, n);
     WIN(wr, w, 0, n);
@@ -6743,7 +6743,7 @@ if (live) {
     for (long long i = lane; i < n; i += 32) { ST(out, ps * n + i, g * LD(v, p * n + i)); }
 }` ( gk_grid * * count hc 32 128 ) 128 plan )
     } {}
-    ^ ( __lk_ew kit c `nl_ple_gate` `if (gid < count * hc) {
+    ^ ( _lk_ew kit c `nl_ple_gate` `if (gid < count * hc) {
     long long p = gid / hc;
     float d = 0.0f;
     for (long long i = 0; i < n; i++) { d += LD(kn, gid * n + i) * LD(qn, gid * n + i); }
@@ -6769,8 +6769,8 @@ if (live) {
     ( gk_call_dev_in c `xin` xin ) ( gk_call_dev_in c `gv` gv ) ( gk_call_dev_in c `w` w ) ( gk_call_dev c `st` st ) ( gk_call_dev c `x` x )
     ( gk_call_i64 c `C` C ) ( gk_call_i64 c `K` K ) ( gk_call_i64 c `D` D ) ( gk_call_i64 c `batch` batch )
     ( gk_call_dev c `sk` ? ( gk_buf_ok sk ) sk st ) ( gk_call_i64 c `keep` ? ( gk_buf_ok sk ) keep 0 )
-    : String psf ( __lk_psfrom c sk sfrom )
-    ^ ( __lk_ew kit c `nl_ple_conv` ( string_data ( string_concat psf ( string_from `if (gid < C) {
+    : String psf ( _lk_psfrom c sk sfrom )
+    ^ ( _lk_ew kit c `nl_ple_conv` ( string_data ( string_concat psf ( string_from `if (gid < C) {
     long long ch = gid;
     long long H = (K - 1) * D;
     if (sfrom >= 0) {
@@ -6945,7 +6945,7 @@ if (active && lane == 0) { ST(isc, b * maxblk + k, s / sqrtf((float)DEN)); }
     } {
         // the CPU backend, and indexer shapes past the shared cap, keep the
         // serial body
-        ^ ( __lk_ew kit c `nl_qsa_score` ( string_data serial ) * batch maxblk plan )
+        ^ ( _lk_ew kit c `nl_qsa_score` ( string_data serial ) * batch maxblk plan )
     }
 }
 
@@ -7254,7 +7254,7 @@ if (most > topkb && k0 < most) {
         // (and rows that cannot be read four scores at a time — the caller
         // makes them so, __lm_qsa_blocks — or are longer than the counts
         // hold)
-        ^ ( __lk_ew kit c `nl_qsa_select` ( string_data sel_serial ) batch plan )
+        ^ ( _lk_ew kit c `nl_qsa_select` ( string_data sel_serial ) batch plan )
     } {
         // CUDA with a quantised cache: a 256-thread block a position. The
         // kept set is exactly the serial walk's — the topkb largest scores,
@@ -7530,7 +7530,7 @@ if (ncb <= topkb) {
     : ~ GkCall c ( gk_call_new )
     ( gk_call_dev c `dst` dst ) ( gk_call_dev_in c `src` src ) ( gk_call_i64 c `n` n )
     : String poff ( _lk_pscalar c `off` off 0 offw )
-    ^ ( __lk_ew kit c `nl_copyat_pos` ( string_data ( string_concat poff ( string_from `if (gid < n) { ST(dst, off + gid, LD(src, gid)); }` ) ) ) n plan )
+    ^ ( _lk_ew kit c `nl_copyat_pos` ( string_data ( string_concat poff ( string_from `if (gid < n) { ST(dst, off + gid, LD(src, gid)); }` ) ) ) n plan )
 }
 
 // ── a MoE prefill chunk: the experts' rows as GEMMs ──────────────────

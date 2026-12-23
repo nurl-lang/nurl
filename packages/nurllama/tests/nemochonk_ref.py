@@ -3,17 +3,22 @@
 """The nemochonk architecture (Mistral's NemoChonk) in numpy, on a tiny
 random model this script writes itself.
 
-    make OUT.gguf TYPE [mtp.gguf]   a model with random weights; TYPE f32, or
+    make OUT.gguf TYPE [mtp.gguf [KEY=N …]]
+                                    a model with random weights; TYPE f32, or
                                     q (projections q8_0, experts mxfp4, as
                                     the published files are); with a second
-                                    path, its MTP block in a file of its own
+                                    path, its MTP block in a file of its own;
+                                    KEY=N changes the shape (CFG below)
     logits MODEL "id id …"          the last position's logits, one a line
     greedy MODEL "id id …" N        N greedy ids
     mtplogits MODEL MTP "id … idn"  the MTP block's logits: the trunk reads
                                     ids up to id n-1, the block every row
                                     paired with the id after it
-    chat TEMPLATE CHATS K OUT.json  conversation K of CHATS as the Jinja
-                                    TEMPLATE renders it; the request into OUT
+    chat CHATS K OUT.json [TEMPLATE]
+                                    conversation K of CHATS as the model's
+                                    template renders it (its `want`; checked
+                                    against TEMPLATE, the Jinja, when given);
+                                    the request into OUT
 
 The forward pass is written from the published description of the model and
 llama.cpp's graph of it (src/models/nemochonk.cpp), in float64, one position at
@@ -456,6 +461,8 @@ class Model:
 def main():
     cmd = sys.argv[1]
     if cmd == 'make':
+        for kv in sys.argv[5:]:
+            CFG[kv.split('=')[0]] = int(kv.split('=')[1])
         make(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
     elif cmd == 'logits':
         for v in Model(sys.argv[2]).logits([int(x) for x in sys.argv[3].split()]):
@@ -472,18 +479,22 @@ def main():
             print(repr(float(v)))
     elif cmd == 'chat':
         import json
-        from jinja2.sandbox import ImmutableSandboxedEnvironment
-        env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
-        env.filters['tojson'] = lambda x: json.dumps(x, ensure_ascii=False)
+        chat = json.load(open(sys.argv[2], encoding='utf-8'))[int(sys.argv[3])]
+        want = chat.pop('want')
+        json.dump(chat, open(sys.argv[4], 'w', encoding='utf-8'), ensure_ascii=False)
+        if len(sys.argv) > 5:
+            from jinja2.sandbox import ImmutableSandboxedEnvironment
+            env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
+            env.filters['tojson'] = lambda x: json.dumps(x, ensure_ascii=False)
 
-        def refuse(m):
-            raise ValueError(m)
-        env.globals['raise_exception'] = refuse
-        chat = json.load(open(sys.argv[3], encoding='utf-8'))[int(sys.argv[4])]
-        json.dump(chat, open(sys.argv[5], 'w', encoding='utf-8'), ensure_ascii=False)
-        t = env.from_string(open(sys.argv[2], encoding='utf-8').read())
-        # (the tokenizer adds BOS)
-        sys.stdout.buffer.write(t.render(bos_token='', eos_token='</s>', add_generation_prompt=True, **chat).encode())
+            def refuse(m):
+                raise ValueError(m)
+            env.globals['raise_exception'] = refuse
+            t = env.from_string(open(sys.argv[5], encoding='utf-8').read())
+            # (the tokenizer adds BOS)
+            if t.render(bos_token='', eos_token='</s>', add_generation_prompt=True, **chat) != want:
+                sys.exit("the template renders conversation %s otherwise than its `want`" % sys.argv[3])
+        sys.stdout.buffer.write(want.encode())
     else:
         sys.exit(__doc__)
 

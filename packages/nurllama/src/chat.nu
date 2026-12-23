@@ -107,15 +107,16 @@ $ `deps/gguf/src/gguf.nu`
     b has_reasoning
     String reasoning
     ( Vec ToolCall ) calls  // an assistant turn's function calls
+    String call_id  // a tool result's: the id of the call it answers ("" not said)
 }
 
 @ chat_msg s role s content → ChatMsg {
-    ^ @ ChatMsg { ( string_from role ) ( string_from content ) F ( string_new ) ( vec_new [ToolCall] ) }
+    ^ @ ChatMsg { ( string_from role ) ( string_from content ) F ( string_new ) ( vec_new [ToolCall] ) ( string_new ) }
 }
 
 // An assistant message with its reasoning given apart from its text.
 @ chat_msg_r s role s content s reasoning → ChatMsg {
-    ^ @ ChatMsg { ( string_from role ) ( string_from content ) T ( string_from reasoning ) ( vec_new [ToolCall] ) }
+    ^ @ ChatMsg { ( string_from role ) ( string_from content ) T ( string_from reasoning ) ( vec_new [ToolCall] ) ( string_new ) }
 }
 
 // The template's switches, and the functions the model may call:
@@ -637,16 +638,59 @@ $ `deps/gguf/src/gguf.nu`
     ( string_push_str out `][/AVAILABLE_TOOLS]` )
 }
 
+@ __chat_mi_result ChatMsg m inout String out → v {
+    ( string_push_str out `[TOOL_RESULTS]` )
+    ( string_push_str out ( __chat_text m ) )
+    ( string_push_str out `[/TOOL_RESULTS]` )
+}
+
+// The run of tool results msgs[a … b]: a result says nothing of the call it
+// answers, the model pairs them by position — so they go in the order of
+// the calls of the assistant's turn before them, those that answer none of
+// its ids after.
+@ __chat_mi_results ( Vec ChatMsg ) msgs i a i b inout String out → v {
+    // (that turn: the last run of assistant messages since other results)
+    : ~ i e - a 1
+    ~ & >= e 0 ! | ( __chat_is ( vec_at [ChatMsg] msgs e ) `assistant` ) ( __chat_is ( vec_at [ChatMsg] msgs e ) `tool` ) { = e - e 1 }
+    : ~ i f e
+    ~ & >= f 0 ( __chat_is ( vec_at [ChatMsg] msgs f ) `assistant` ) { = f - f 1 }
+    : ( Vec i ) done ( vec_zeroed [i] + - b a 1 )
+    : ~ i t + f 1
+    ~ <= t e {
+        : ChatMsg turn ( vec_at [ChatMsg] msgs t )
+        : ~ i c 0
+        ~ < c ( vec_len [ToolCall] . turn calls ) {
+            : ToolCall tc ( vec_at [ToolCall] . turn calls c )
+            : ~ i j a
+            ~ & <= j b > ( string_len . tc id ) 0 {
+                : ChatMsg r ( vec_at [ChatMsg] msgs j )
+                ? & == 0 ( vec_at [i] done - j a ) ( string_eq . r call_id . tc id ) {
+                    ( __chat_mi_result r out )
+                    : b _d ( vec_set [i] done - j a 1 )
+                } {}
+                = j + j 1
+            }
+            = c + c 1
+        }
+        = t + t 1
+    }
+    : ~ i j a
+    ~ <= j b {
+        ? == 0 ( vec_at [i] done - j a ) { ( __chat_mi_result ( vec_at [ChatMsg] msgs j ) out ) } {}
+        = j + j 1
+    }
+}
+
 // Mistral's reasoning models (the tokenizer v15 template): each system
 // message in [SYSTEM_PROMPT] tags; before the first user turn the tools and
 // [MODEL_SETTINGS] with the effort; a run of user messages one
 // [INST]…[/INST], their texts a blank line apart; a run of assistant ones a
 // turn that ends with </s>, each message its reasoning in [THINK] tags and
 // its text, the run's calls after them; each tool result in [TOOL_RESULTS]
-// tags. The model opens its own reasoning: the prompt ends with the turn
-// before the reply. The template's bos_token is the tokenizer's (it adds
-// it), so it is not written here; results are kept in the order given (the
-// template sorts them by the calls' ids).
+// tags, in the order of the calls (__chat_mi_results). The model opens its
+// own reasoning: the prompt ends with the turn before the reply. The
+// template's bos_token is the tokenizer's (it adds it), so it is not written
+// here.
 @ __chat_mistral ( Vec ChatMsg ) msgs ChatOpts o → String {
     : ~ String out ( string_new )
     : i n ( vec_len [ChatMsg] msgs )
@@ -667,11 +711,7 @@ $ `deps/gguf/src/gguf.nu`
             ( string_push_str out ( __chat_text m ) )
             ( string_push_str out `[/SYSTEM_PROMPT]` )
         } {}
-        ? ( __chat_is m `tool` ) {
-            ( string_push_str out `[TOOL_RESULTS]` )
-            ( string_push_str out ( __chat_text m ) )
-            ( string_push_str out `[/TOOL_RESULTS]` )
-        } {}
+        ? & last ( __chat_is m `tool` ) { ( __chat_mi_results msgs run k out ) } {}
         ? ( __chat_is m `user` ) {
             ? set {} {
                 = set T
@@ -1061,7 +1101,7 @@ $ `deps/gguf/src/gguf.nu`
 }
 
 @ __chat_copy ChatMsg m → ChatMsg {
-    ^ @ ChatMsg { ( string_clone . m role ) ( string_clone . m content ) . m has_reasoning ( string_clone . m reasoning ) ( vec_new [ToolCall] ) }
+    ^ @ ChatMsg { ( string_clone . m role ) ( string_clone . m content ) . m has_reasoning ( string_clone . m reasoning ) ( vec_new [ToolCall] ) ( string_clone . m call_id ) }
 }
 
 // Whether the messages need lowering: tools offered, a tool result, or an

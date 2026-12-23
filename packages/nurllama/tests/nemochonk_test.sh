@@ -18,9 +18,10 @@
 #                  leaves the greedy text as it is; a block of another shape
 #                  is left off, said so
 #    5. chat       the conversations of tests/mistral_chats.json, byte for
-#                  byte as the model's own Jinja template renders them
-#                  (NEMOCHONK_TEMPLATE=<chat_template.jinja>, or
-#                  NURL_NET_TESTS=1 to fetch it; python3 with jinja2)
+#                  byte as the model's own Jinja template renders them (their
+#                  `want`; held to the template itself given
+#                  NEMOCHONK_TEMPLATE=<chat_template.jinja>, or
+#                  NURL_NET_TESTS=1 to fetch it, and python3 with jinja2)
 #
 #  Needs python3 with numpy (PYTHON=…). SKIPs without it.
 #  Run from the package dir:  ./tests/nemochonk_test.sh
@@ -141,6 +142,10 @@ open(sys.argv[2], 'wb').write(b)
 PYEOF
     "$NL" run "$WORK/q.gguf" "$SHORT" -n 2 --temp 0 --ctx 1024 --mtp "$WORK/mtp-other.gguf" >"$WORK/o" 2>"$WORK/err" && grep -q "another moe_latent_size than the model's" "$WORK/err" \
         && ok "a block of another shape is left off, said so" || { bad "a block of another shape"; tail -2 "$WORK/err"; }
+    # (one whose experts are twice as wide, its metadata the model's)
+    "$PY" $REF make "$WORK/x.gguf" q "$WORK/mtp-wide.gguf" ff_exp=256
+    "$NL" run "$WORK/q.gguf" "$SHORT" -n 2 --temp 0 --ctx 1024 --mtp "$WORK/mtp-wide.gguf" >"$WORK/o" 2>"$WORK/err" && grep -q "its ffn_up_exps.weight has another shape than the model's" "$WORK/err" \
+        && ok "a block of wider experts is left off, said so" || { bad "a block of wider experts"; tail -2 "$WORK/err"; }
 fi
 
 echo "[6/6] the chat template"
@@ -148,17 +153,17 @@ TPL="${NEMOCHONK_TEMPLATE:-}"
 if [ -z "$TPL" ] && [ "${NURL_NET_TESTS:-0}" = 1 ] && command -v curl >/dev/null 2>&1; then
     curl -sfL --max-time 60 -o "$WORK/tpl.jinja" "https://huggingface.co/unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF/resolve/main/chat_template.jinja" && TPL="$WORK/tpl.jinja"
 fi
-if [ -z "$TPL" ] || [ ! -f "$TPL" ]; then echo "  SKIP (set NEMOCHONK_TEMPLATE, or NURL_NET_TESTS=1 with curl)";
-elif ! "$PY" -c 'import jinja2' >/dev/null 2>&1; then echo "  SKIP (python3 jinja2)"; else
-    n=0; same=0
-    while [ $n -lt "$("$PY" -c 'import json;print(len(json.load(open("tests/mistral_chats.json"))))')" ]; do
-        "$PY" $REF chat "$TPL" tests/mistral_chats.json $n "$WORK/chat.json" > "$WORK/chat.ref" 2>"$WORK/chat.err"
-        "$NL" chat-template mistral "$WORK/chat.json" > "$WORK/chat.our" 2>>"$WORK/chat.err"
-        if [ -s "$WORK/chat.ref" ] && cmp -s "$WORK/chat.ref" "$WORK/chat.our"; then same=$((same+1)); else echo "    conversation $n differs"; tail -2 "$WORK/chat.err"; fi
-        n=$((n+1))
-    done
-    [ $n -gt 0 ] && [ $same = $n ] && ok "$n conversations byte for byte" || bad "the template ($same of $n)"
-fi
+"$PY" -c 'import jinja2' >/dev/null 2>&1 || TPL=""
+[ -n "$TPL" ] && [ -f "$TPL" ] || { TPL=""; echo "  (the expected texts are not checked against the template itself: NEMOCHONK_TEMPLATE, or NURL_NET_TESTS=1 with curl; python3 jinja2)"; }
+NC=$("$PY" -c 'import json;print(len(json.load(open("tests/mistral_chats.json"))))')
+n=0; same=0
+while [ $n -lt "$NC" ]; do
+    "$PY" $REF chat tests/mistral_chats.json $n "$WORK/chat.json" $TPL > "$WORK/chat.ref" 2>"$WORK/chat.err"
+    "$NL" chat-template mistral "$WORK/chat.json" > "$WORK/chat.our" 2>>"$WORK/chat.err"
+    if [ -s "$WORK/chat.ref" ] && cmp -s "$WORK/chat.ref" "$WORK/chat.our"; then same=$((same+1)); else echo "    conversation $n differs"; tail -2 "$WORK/chat.err"; fi
+    n=$((n+1))
+done
+[ $n -gt 0 ] && [ $same = $n ] && ok "$n conversations byte for byte" || bad "the template ($same of $n)"
 echo '[]' > "$WORK/tools.json"
 r=$("$NL" tool-parse "$WORK/tools.json" 'Hi. [TOOL_CALLS]f[ARGS]{"a": "x [TOOL_CALLS]g[ARGS]{}"}[TOOL_CALLS]g[ARGS]{} [TOOL_CALLS]h' mistral)
 [ "$r" = '{"content":"Hi.\n\n[TOOL_CALLS]h","calls":[["f","{\"a\":\"x [TOOL_CALLS]g[ARGS]{}\"}"],["g","{}"]]}' ] && ok "its calls parsed, tags inside an argument and a broken call kept" || bad "the calls: $r"

@@ -2388,7 +2388,7 @@ $ `deps/hub/src/hub.nu`
     ~ < k ( vec_len [ChatMsg] msgs ) {
         ?? ( vec_get [ChatMsg] msgs k ) {
             T m → {
-                : ~ ChatMsg c @ ChatMsg { ( string_clone . m role ) ( string_clone . m content ) . m has_reasoning ( string_clone . m reasoning ) ( vec_clone_with [ToolCall] . m calls \ ToolCall x → ToolCall { ^ @ ToolCall { ( string_clone . x id ) ( string_clone . x name ) ( string_clone . x args ) } } ) }
+                : ~ ChatMsg c @ ChatMsg { ( string_clone . m role ) ( string_clone . m content ) . m has_reasoning ( string_clone . m reasoning ) ( vec_clone_with [ToolCall] . m calls \ ToolCall x → ToolCall { ^ @ ToolCall { ( string_clone . x id ) ( string_clone . x name ) ( string_clone . x args ) } } ) ( string_clone . m call_id ) }
                 ? & & add first == 0 k {
                     ? ( nurl_str_eq ( string_data . m role ) `system` ) {
                         ( string_push_str . c content `\n\n` )
@@ -2415,7 +2415,7 @@ $ `deps/hub/src/hub.nu`
 // best_of other than n, an image part.
 // A chat message from a request: its role, its text, and an assistant
 // message's reasoning when the request gives it apart (`rkey`: OpenAI's
-// reasoning_content, ollama's thinking).
+// reasoning_content, ollama's thinking), a tool result's call.
 @ _api_chat_msg s role String content Json mo s rkey → ChatMsg {
     ?? ( json_obj_get mo rkey ) {
         T rv → {
@@ -2423,7 +2423,9 @@ $ `deps/hub/src/hub.nu`
         }
         F → {}
     }
-    ^ ( chat_msg role ( string_data content ) )
+    : ~ ChatMsg m ( chat_msg role ( string_data content ) )
+    = . m call_id ( __api_str mo `tool_call_id` `` )
+    ^ m
 }
 
 // The template switches a request may set (ChatOpts): OpenAI's top-level
@@ -3897,7 +3899,7 @@ $ `deps/hub/src/hub.nu`
         : String ans ( __api_utf8 . ps answer )
         : ToolParse tp ( __api_reply_tools rq ans )
         ( __web_step rq `assistant` ( string_data . tp content ) )
-        ( vec_push [ChatMsg] msgs @ ChatMsg { ( string_from `assistant` ) ( string_clone . tp content ) F ( string_new ) ( __web_calls . tp calls ) } )
+        ( vec_push [ChatMsg] msgs @ ChatMsg { ( string_from `assistant` ) ( string_clone . tp content ) F ( string_new ) ( __web_calls . tp calls ) ( string_new ) } )
         : ~ i k 0
         ~ < k ( vec_len [ToolCall] . tp calls ) {
             : ToolCall tc ( vec_at [ToolCall] . tp calls k )

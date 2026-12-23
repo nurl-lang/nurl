@@ -8,6 +8,8 @@
   (AGORA-1480). Without the listing its published sha256 is unknown, and
   `hub file` / `hub_get` took the cached copy for no copy: it fetched the
   whole file again, tens of gigabytes for a model. It says so on stderr.
+- `hub path` answered for a file that is not cached with one whose handle
+  makes the same manifest name (`org/repo/a/b.json` and `org/repo/a_b.json`).
 
 ## [0.3.1] — 2026-12-01
 
