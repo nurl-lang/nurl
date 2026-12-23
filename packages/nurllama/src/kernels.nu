@@ -7770,6 +7770,16 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
     ^ ( string_replace o `if (rr < rows && pp < batch) { ST(y, yoff + pp * rows + rr, ` `if (rr < rows && pp < segn) { ST(y, LD(XPERM, seg0 + pp) * gys + rr, ` )
 }
 
+// The same over slots with one side in the order of the places (an
+// assignment's index in XPERM) instead of the assignments': the outputs
+// (`out`), or the inputs. Between the two projections of an expert its hidden
+// rows then need only the places of a round (lk_gemm_experts_rd).
+@ __lk_gemm_placed String gen b out → String {
+    : String o ( __lk_gemm_grouped_sl gen T )
+    ? out { ^ ( string_replace o `ST(y, LD(XPERM, seg0 + pp) * gys + rr, ` `ST(y, (seg0 + pp) * gys + rr, ` ) } {}
+    ^ ( string_replace o `long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` `long long xrow = (xlive ? seg0 + gpos : 0) * gxs;` )
+}
+
 // lk_matvec_experts_r for a chunk, as GEMMs over the experts' segments
 // (lk_moe_sort's perm / seg / toff). F when the type has no GEMM (the
 // caller keeps the warp form).
@@ -7785,10 +7795,36 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
     ^ & | | | == gt 12 == gt 13 == gt 14 == gt 23 == 0 % cols 256
 }
 
+// The forms of the grouped GEMM: the experts' own stack, slots, a round's
+// projection up and down.
+: i LK_GEXP_OWN 0
+
+: i LK_GEXP_SLOTS 1
+
+: i LK_GEXP_UP 2
+
+: i LK_GEXP_DOWN 3
+
 // … over the expert cache's slots: `xslot` (i64, n_expert) names the slot
 // of each expert, its rows at slot · rstride of `w` (the slots' stack). No
 // slot table (gk_buf_none): the experts' own stack.
 @ lk_gemm_experts_sl GpuKit kit LkW w i boff GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff GkBuf xslot i rows i rstride i cols i xk i n_assign i n_expert inout ( Vec GkLaunch ) plan → b {
+    : i tn ( lk_gemm_experts_tn kit )
+    ^ ( __lk_gemm_experts kit w boff x xs y ys perm seg toff xslot rows rstride cols xk + / + n_assign - tn 1 tn n_expert n_expert ? ( gk_buf_ok xslot ) LK_GEXP_SLOTS LK_GEXP_OWN plan )
+}
+
+// One projection of a round: `n_expert` of the experts, the k-th in slot
+// xslot[k], its assignments perm[seg[k] … seg[k + 1]) and its tiles from
+// toff[k] on, `tiles` in all. An assignment has two numbers: its own (perm's
+// value: the position it belongs to times xk, and its row among the outputs
+// of all rounds) and its place in the round (perm's index: its hidden row).
+// The projection up reads the first and writes the second (`up`), the one
+// down reads the second and writes the first.
+@ lk_gemm_experts_rd GpuKit kit b up LkW w GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff GkBuf xslot i rows i cols i xk i tiles i n_expert inout ( Vec GkLaunch ) plan → b {
+    ^ ( __lk_gemm_experts kit w 0 x xs y ys perm seg toff xslot rows rows cols xk tiles n_expert ? up LK_GEXP_UP LK_GEXP_DOWN plan )
+}
+
+@ __lk_gemm_experts GpuKit kit LkW w i boff GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff GkBuf xslot i rows i rstride i cols i xk i tiles i n_expert i form inout ( Vec GkLaunch ) plan → b {
     ( _lk_env )
     : i gt . w gt
     ? ( lk_gemm_experts_ok kit gt cols ) {} { ^ F }
@@ -7796,20 +7832,20 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
     ( gk_call_bytes_in c `W` . w q )
     ( gk_call_dev_in c `x` x ) ( gk_call_dev c `y` y )
     ( gk_call_dev_in c `XPERM` perm ) ( gk_call_dev_in c `XSEG` seg ) ( gk_call_dev_in c `XTOFF` toff )
-    : b sl ( gk_buf_ok xslot )
-    ? sl { ( gk_call_dev_in c `XSLOT` xslot ) } {}
+    ? == form LK_GEXP_OWN {} { ( gk_call_dev_in c `XSLOT` xslot ) }
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `xk` xk ) ( gk_call_i64 c `n_expert` n_expert )
     ( gk_call_i64 c `gxs` xs ) ( gk_call_i64 c `gys` ys ) ( gk_call_i64 c `rstride` rstride ) ( gk_call_i64 c `woff` boff )
-    : i tn ( lk_gemm_experts_tn kit )
-    : i tiles + / + n_assign - tn 1 tn n_expert
-    : i ggrid * / + rows 127 128 tiles
-    ? == gt 39 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_mxfp4` `nl_gemm_exp_mxfp4` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 17 32 ( string_data ( __lk_gemm_dq_mx4 ) ) ) sl ) ) ggrid 256 plan ) } {}
-    ? == gt 8 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q8_0` `nl_gemm_exp_q8_0` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) ) sl ) ) ggrid 256 plan ) } {}
-    ? == gt 12 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q4_k` `nl_gemm_exp_q4_k` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) ) sl ) ) ggrid 256 plan ) } {}
-    ? == gt 13 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q5_k` `nl_gemm_exp_q5_k` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) ) sl ) ) ggrid 256 plan ) } {}
-    ? == gt 14 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_q6_k` `nl_gemm_exp_q6_k` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) ) sl ) ) ggrid 256 plan ) } {}
-    ? == gt 20 { ^ ( _lk_rec kit c ? sl `nl_gemm_exps_iq4_nl` `nl_gemm_exp_iq4_nl` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) ) sl ) ) ggrid 256 plan ) } {}
-    ^ ( _lk_rec kit c ? sl `nl_gemm_exps_iq4_xs` `nl_gemm_exp_iq4_xs` ( string_data ( __lk_gemm_grouped_sl ( __lk_gemm_xfor kit 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) ) sl ) ) ggrid 256 plan )
+    : ~ String name ( string_from ? == form LK_GEXP_OWN `nl_gemm_exp_` ? == form LK_GEXP_SLOTS `nl_gemm_exps_` ? == form LK_GEXP_UP `nl_gemm_expu_` `nl_gemm_expd_` )
+    ( string_push_str name ? == gt 39 `mxfp4` ? == gt 8 `q8_0` ? == gt 12 `q4_k` ? == gt 13 `q5_k` ? == gt 14 `q6_k` ? == gt 20 `iq4_nl` `iq4_xs` )
+    : String gen ? == gt 39 ( __lk_gemm_xfor kit 17 32 ( string_data ( __lk_gemm_dq_mx4 ) ) )
+    ? == gt 8 ( __lk_gemm_xfor kit 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) )
+    ? == gt 12 ( __lk_gemm_xfor kit 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) )
+    ? == gt 13 ( __lk_gemm_xfor kit 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) )
+    ? == gt 14 ( __lk_gemm_xfor kit 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) )
+    ? == gt 20 ( __lk_gemm_xfor kit 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) )
+    ( __lk_gemm_xfor kit 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) )
+    : String text ? >= form LK_GEXP_UP ( __lk_gemm_placed gen == form LK_GEXP_UP ) ( __lk_gemm_grouped_sl gen == form LK_GEXP_SLOTS )
+    ^ ( _lk_rec kit c ( string_data name ) ( string_data text ) * / + rows 127 128 tiles 256 plan )
 }
 
 // The batch from which a matvec becomes a GEMM (NURLLAMA_GEMM_MIN).
