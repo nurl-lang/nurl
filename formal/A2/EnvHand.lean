@@ -589,7 +589,7 @@ theorem HandRel.set2 {Γ : Ctx} {X : List Var} {Γd Γs : Ctx} (h : HandRel Γ X
     receiver, of the same entries; each side moves and changes them alike, the
     run-time form's handing each `inout` one no more than the source's. -/
 theorem handRel_tail {Γ : Ctx} {X : List Var} {Γ0d Γ0s : Ctx} {fd fs' : Fn} {ad as' : List Var}
-    (hod : fd.outHolds = []) (hos : fs'.outHolds = [])
+    (hfd : fd.thruOn = []) (hod : fd.outHolds = []) (hos : fs'.outHolds = [])
     (hH : heldOfArgs Γ0d ad ⊆ heldOfArgs Γ0s as')
     (hHR : ∀ d ∈ heldOfArgs Γ0d ad, (Γ d.root).isSome) :
     ∀ (ps : List (PMode × Ty)) (zs : List Var) (i : Nat) (Γd Γs : Ctx),
@@ -598,31 +598,46 @@ theorem handRel_tail {Γ : Ctx} {X : List Var} {Γ0d Γ0s : Ctx} {fd fs' : Fn} {
         (∀ d ∈ (argE Γ0d pa.2).vdeps, (Γ d.root).isSome) ∧
         ∀ b, (pa.1.1 = .sink ∧ b = .replace ∨ pa.1.1 = .inout b) → ∀ hb v E, Γ v = some E → E.fixed →
           killE b hb pa.2 E = E) →
+      -- (AGORA-1316 stage 4b) the interface's ends at its part parameters'
+      -- arguments' roots leave every fixed binding as it is
+      (∀ k a, zs[k]? = some a → fs'.thruOn.contains (i + k) = true → fs'.thruPart.contains (i + k) = true →
+        ∀ v E, Γ v = some E → E.fixed →
+          killE (thruEff Γ0s (argRootOf Γ0s a) .drop) false (argRootOf Γ0s a) E = E) →
       HandRel Γ X Γd Γs →
       HandRel Γ X (callPostAux Γ0d fd ad ps zs i Γd) (callPostAux Γ0s fs' as' ps zs i Γs) := by
   intro ps
   induction ps with
-  | nil => intro zs i Γd Γs _ h; cases zs <;> exact h
+  | nil => intro zs i Γd Γs _ _ h; cases zs <;> exact h
   | cons p ps ih =>
-    intro zs i Γd Γs hz h
+    intro zs i Γd Γs hz hT h
     obtain ⟨pm, t⟩ := p
     cases zs with
     | nil => cases pm <;> exact h
     | cons a zs =>
       have hz' := fun pa (hpa : pa ∈ ps.zip zs) => hz pa (by simp [hpa])
+      have hT' : ∀ k a', zs[k]? = some a' → fs'.thruOn.contains (i + 1 + k) = true →
+          fs'.thruPart.contains (i + 1 + k) = true → ∀ v E, Γ v = some E → E.fixed →
+          killE (thruEff Γ0s (argRootOf Γ0s a') .drop) false (argRootOf Γ0s a') E = E :=
+        fun k a' ha h1 h2 => hT (k + 1) a' (by simpa using ha) (by rwa [show i + (k + 1) = i + 1 + k by omega])
+          (by rwa [show i + (k + 1) = i + 1 + k by omega])
       cases pm with
-      | inp => exact ih zs (i + 1) Γd Γs hz' h
+      | inp =>
+        simp only [callPostAux, hfd, List.contains_nil, Bool.false_eq_true, false_and, ↓reduceIte]
+        by_cases hc : fs'.thruOn.contains i = true ∧ fs'.thruPart.contains i = true
+        · rw [if_pos hc]
+          exact ih zs (i + 1) _ _ hz' hT' (h.killS _ _ _ (hT 0 a rfl (by simpa using hc.1) (by simpa using hc.2)))
+        · rw [if_neg hc]; exact ih zs (i + 1) Γd Γs hz' hT' h
       | sink =>
         obtain ⟨hX, hEq, hnf, _, _, hfix⟩ := hz ((.sink, t), a) (by simp) rfl
         simp only [callPostAux]
-        refine ih zs (i + 1) _ _ hz' ?_
+        refine ih zs (i + 1) _ _ hz' hT' ?_
         rw [← hEq]
         exact (h.kill2 .replace false a (hfix .replace (Or.inl ⟨rfl, rfl⟩) false)).set2 hX (EntryWeaker.refl _)
           (Rooted.of_dead rfl) (fun hf => hnf hf)
       | inout b =>
         obtain ⟨hX, hEq, hnf, hdb, hR, hfix⟩ := hz ((.inout b, t), a) (by simp) rfl
         simp only [callPostAux]
-        refine ih zs (i + 1) _ _ hz' ?_
+        refine ih zs (i + 1) _ _ hz' hT' ?_
         rw [← hEq, outHeld_nil hod, outHeld_nil hos]
         have hdb0 := hdb b rfl
         refine (h.kill2 b t.elem.holdsView a (hfix b (Or.inr rfl) _)).set2 hX ?_ ?_ (fun hf => hnf hf)
@@ -647,7 +662,8 @@ theorem handRel_tail {Γ : Ctx} {X : List Var} {Γ0d Γ0s : Ctx} {fd fs' : Fn} {
             exact hR d hd
 
 /-- What no parameter the call moves or changes ends, it leaves as it was. -/
-theorem callPostAux_keepAt {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} {o : Option Entry} :
+theorem callPostAux_keepAt {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} {o : Option Entry}
+    (hft : fn.thruOn = []) :
     ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (Γ : Ctx),
       (∀ pa ∈ ps.zip as, pa.1.1.moves = true → pa.2 ≠ y ∧
         ∀ b, (pa.1.1 = .sink ∧ b = .replace ∨ pa.1.1 = .inout b) → ∀ hb, o.map (killE b hb pa.2) = o) →
@@ -663,7 +679,9 @@ theorem callPostAux_keepAt {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} {o 
     | cons a as =>
       have hz' := fun pa (hpa : pa ∈ ps.zip as) => hz pa (by simp [hpa])
       cases pm with
-      | inp => exact ih as (i + 1) Γ hz' hp
+      | inp =>
+        simp only [callPostAux, hft, List.contains_nil, Bool.false_eq_true, false_and, ↓reduceIte]
+        exact ih as (i + 1) Γ hz' hp
       | sink =>
         obtain ⟨hay, hk⟩ := hz ((.sink, t), a) (by simp) rfl
         apply ih as (i + 1) _ hz'
@@ -694,7 +712,13 @@ theorem callPostAux_weakR {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} {Ed 
     | cons a as =>
       have hz' := fun pa (hpa : pa ∈ ps.zip as) => hz pa (by simp [hpa])
       cases pm with
-      | inp => exact ih as (i + 1) Γ hz' E0 hp hw
+      | inp =>
+        simp only [callPostAux]; split
+        · -- (a binding not fixed, as `Ed` is, survives any end as a weaker one)
+          have hnf0 : ¬ E0.fixed := fun hf => hnf (by
+            unfold Entry.fixed at hf ⊢; rw [← hw.ty, ← hw.mode]; exact hf)
+          refine ih as (i + 1) _ hz' _ (by simp [A2.kill, hp]; rfl) (hw.trans (entryWeaker_killE fun hf => absurd hf hnf0))
+        · exact ih as (i + 1) Γ hz' E0 hp hw
       | sink =>
         have hay := hz ((.sink, t), a) (by simp) rfl
         exact ih as (i + 1) _ hz' (killE .replace false a E0)
@@ -727,7 +751,7 @@ theorem mem_heldOfArgs {Γ : Ctx} {args : List Var} {d : Dep} (h : d ∈ heldOfA
 /-- The pins, destructors and `letd` bindings past the receiver: a call's
     parameters beside it move or change no borrowed parameter, and what they
     leave is no destructor binding but one the store had as it is. -/
-theorem FrameOK.callPostAux_tail {Γ Γ0 : Ctx} {fn : Fn} {args : List Var} :
+theorem FrameOK.callPostAux_tail {Γ Γ0 : Ctx} {fn : Fn} {args : List Var} (hft : fn.thruOn = []) :
     ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat) (Γ' : Ctx),
       (∀ pa ∈ ps.zip as, pa.1.1.moves = true → (argE Γ0 pa.2).mode ≠ .rootb ∧
         (∀ b, pa.1.1 = .inout b → (argE Γ0 pa.2).dbind = false ∧ (argE Γ0 pa.2).dtor = false) ∧
@@ -747,7 +771,9 @@ theorem FrameOK.callPostAux_tail {Γ Γ0 : Ctx} {fn : Fn} {args : List Var} :
     | cons a as =>
       have hz' := fun pa (hpa : pa ∈ ps.zip as) => hz pa (by simp [hpa])
       cases pm with
-      | inp => exact ih as (i + 1) Γ' hz' h
+      | inp =>
+        simp only [callPostAux, hft, List.contains_nil, Bool.false_eq_true, false_and, ↓reduceIte]
+        exact ih as (i + 1) Γ' hz' h
       | sink =>
         obtain ⟨hm, _, hdb, hfix⟩ := hz ((.sink, t), a) (by simp) rfl
         simp only [callPostAux]
@@ -1448,6 +1474,40 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     cases hn : d'.kind.isName
     · exact Or.inl ⟨rfl, d', List.mem_filter.mpr ⟨hd', by simp [hn]⟩, rfl⟩
     · exact Or.inr ⟨rfl, hd'⟩
+  have hsubN : argNames Γh (m.nv :: zs) ⊆ argNames (kill .replace false c Γ) (c :: zs) := by
+    intro d h
+    simp only [argNames, List.flatMap_cons, List.mem_append, List.mem_flatMap] at h ⊢
+    rcases h with h | ⟨z, hz, hdz⟩
+    · left
+      rw [hyE] at h; simp only [hEyt, ↓reduceIte] at h; rw [hck]; simp only [hτ, ↓reduceIte]
+      exact List.mem_filter.mpr ⟨hEyv (List.mem_filter.mp h).1, (List.mem_filter.mp h).2⟩
+    · right; exact ⟨z, hz, by rw [← hzE z hz]; exact hdz⟩
+  -- (AGORA-1316 stage 4c: ... and of what the result may reach: the two
+  -- signatures say alike which arguments are texts, and the package is none)
+  have hsubHR : heldOfRes Γh fn (m.nv :: zs) ⊆ heldOfRes (kill .replace false c Γ) sig (c :: zs) := by
+    rw [heldOfRes_eq, heldOfRes_eq]
+    intro d hd
+    rcases List.mem_append.mp hd with h | h
+    · refine List.mem_append_left _ (compAll_mono (fun d0 hd0 => ?_) h)
+      obtain ⟨b, hb, hty, hm⟩ := mem_argMem.mp hd0
+      obtain ⟨j, hj, hf⟩ := mem_resArgs_iff.mp hb
+      cases j with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hj; subst hj
+        refine mem_argMem.mpr ⟨c, mem_resArgs_iff.mpr ⟨0, rfl, ?_⟩, by rw [hck]; exact hτ, ?_⟩
+        · unfold Fn.textAt; rw [hsp]; rfl
+        · rw [hyE] at hm; rw [hck]
+          exact coarseMem_mono (fun d hd => by rw [← hEch]; exact hyh hd) hm
+      | succ j =>
+        have hz : b ∈ zs := List.mem_of_getElem? (by simpa using hj)
+        rw [hzE b hz] at hty hm
+        refine mem_argMem.mpr ⟨b, mem_resArgs_iff.mpr ⟨j + 1, by simpa using hj, ?_⟩, hty, hm⟩
+        have hrf : sig.resFree = fn.resFree := by unfold Fn.resFree; rw [hrt, hro]
+        have h1 : sig.lendsAt (j + 1) = fn.lendsAt (j + 1) := by
+          simp [Fn.lendsAt, hfl0, hfr0, hsl, hsr]
+        have h2 : sig.textAt (j + 1) = fn.textAt (j + 1) := by unfold Fn.textAt; rw [hsp, hps]; simp
+        rw [hrf, h1, h2]; exact hf
+    · exact List.mem_append_right _ (hsubN h)
   have hsubH : heldOfArgs Γh (m.nv :: zs) ⊆ heldOfArgs (kill .replace false c Γ) (c :: zs) := by
     intro d hd
     simp only [heldOfArgs, argNames, List.flatMap_cons, List.mem_append] at hd ⊢
@@ -1622,27 +1682,27 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     rw [RSetup.hits_false_of fun d' hd' hr' => (hHyR d' (hEy1v ▸ hd')).2.2.2 k hk hm hr' b' hb' hb]; rfl
   have h1y : callPost Γh fn (m.nv :: zs) m.nv = some Ey1 := by
     rw [hΓ1', RSetup.killNames_eq,
-      callPostAux_keepAt (Γ0 := Γh) (fn := fn) (args := m.nv :: zs) (y := m.nv) (o := some Ey1) ps zs 1 _ hzy
+      callPostAux_keepAt (Γ0 := Γh) (fn := fn) (args := m.nv :: zs) hton (y := m.nv) (o := some Ey1) ps zs 1 _ hzy
         (by simp [setE])]
     simp [hkeepy]
   have h1x : callPost Γh fn (m.nv :: zs) x = some (callX fn) := by
     have hkx : ∀ e hb w, killE e hb w (callX fn) = callX fn := fun e hb w => by
       unfold killE; rw [RSetup.hits_false_of fun d hd _ => by rw [callX_vdeps] at hd; cases hd]; rfl
     rw [hΓ1', RSetup.killNames_eq,
-      callPostAux_keepAt (Γ0 := Γh) (fn := fn) (args := m.nv :: zs) (y := x) (o := some (callX fn)) ps zs 1 _
+      callPostAux_keepAt (Γ0 := Γh) (fn := fn) (args := m.nv :: zs) hton (y := x) (o := some (callX fn)) ps zs 1 _
         (fun pa hpa _ => ⟨(hzX pa hpa).1, fun b' _ hb => by show some _ = _; rw [hkx]⟩)
         (by simp only [setE, upd_ne _ _ hxy, hhx])]
     simp only [Option.map_some, Option.some.injEq]
     exact killAll_id fun d _ => by unfold hits; simp [callX_vdeps]
   have h1r : callPost Γh fn (m.nv :: zs) (m.nv + 1) = none := by
     rw [hΓ1', RSetup.killNames_eq,
-      callPostAux_keepAt (Γ0 := Γh) (fn := fn) (args := m.nv :: zs) (y := m.nv + 1) (o := none) ps zs 1 _
+      callPostAux_keepAt (Γ0 := Γh) (fn := fn) (args := m.nv :: zs) hton (y := m.nv + 1) (o := none) ps zs 1 _
         (fun pa hpa _ => ⟨(hzX pa hpa).2.2.1, fun _ _ _ => rfl⟩) (by simp only [setE, upd_ne _ _ hry, hhr])]
     rfl
   let Ecd1 := RSetup.killAll (mutNames Γh (m.nv :: zs)) { Ec with live := false, dtor := false }
   have h1c : callPost Γh fn (m.nv :: zs) c = some Ecd1 := by
     rw [hΓ1', RSetup.killNames_eq,
-      callPostAux_keepAt (Γ0 := Γh) (fn := fn) (args := m.nv :: zs) (y := c)
+      callPostAux_keepAt (Γ0 := Γh) (fn := fn) (args := m.nv :: zs) hton (y := c)
         (o := some { Ec with live := false, dtor := false }) ps zs 1 _
         (fun pa hpa _ => ⟨(hzX pa hpa).2.2.2, fun _ _ _ => by show some (killE _ _ _ _) = _; rw [killE_dead rfl]⟩)
         (by simp only [setE, upd_ne _ _ hyc.symm, hhc])]
@@ -1685,8 +1745,26 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
       (setE (kill b (Ty.fn ms q).elem.holdsView c (kill .replace false c Γ)) c Ec1) :=
     ((h0.killS b (Ty.fn ms q).elem.holdsView c fun v E0 hv hf => hrootb_c v E0 hv hf _ _).setD
       (by simp) Ey1).setS (by simp) Ec1
+  -- (AGORA-1316 stage 4b: the interface's ends at its part parameters'
+  -- arguments' roots spare every fixed binding, live or not)
+  have hTk : ∀ k a, zs[k]? = some a → sig.thruOn.contains (1 + k) = true → sig.thruPart.contains (1 + k) = true →
+      ∀ v E, Γ v = some E → E.fixed →
+        killE (thruEff (kill .replace false c Γ) (argRootOf (kill .replace false c Γ) a) .drop) false
+          (argRootOf (kill .replace false c Γ) a) E = E := by
+    intro k a ha h1 _ v E hv hf
+    cases hl : E.live
+    · exact killE_of_not (Or.inl hl)
+    · obtain ⟨_, hσ2, _, _, _, _, _, _, _, htonS⟩ := hcT0
+      rw [hσ] at hσ2; cases hσ2
+      have hv0 : kill .replace false c Γ v = some E := by
+        simp only [kill, hv, Option.map_some, hrootb_c v E hv hf .replace false]
+      have hka : (c :: zs).getD (1 + k) 0 = a := by simp [List.getD, Nat.add_comm 1 k, ha]
+      have := htonS.2.fixed hv0 hf hl (j := 1 + k) (by simpa using h1)
+      rw [hka] at this
+      exact killE_of_not (Or.inr this)
   have hT3 := handRel_tail (X := [x, m.nv, m.nv + 1, c]) (Γ0d := Γh) (Γ0s := kill .replace false c Γ) (fd := fn)
-      (fs' := sig) (ad := m.nv :: zs) (as' := c :: zs) hfo0 hso hsubH hHR ps zs 1 _ _ htz hA
+      (fs' := sig) (ad := m.nv :: zs) (as' := c :: zs) hton hfo0 hso hsubH hHR ps zs 1 _ _ htz
+      hTk hA
   have h3 : HandRel Γ [x, m.nv, m.nv + 1, c] (callPost Γh fn (m.nv :: zs))
       (callPost (kill .replace false c Γ) sig (c :: zs)) := by
     rw [hΓ1', hΓ1]
@@ -1707,7 +1785,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
       | some Es => exact (hr E0 Es hv hs).2.1
   have hfr1 : FrameOK Γ (callPost Γh fn (m.nv :: zs)) := by
     rw [hΓ1']
-    have hft := FrameOK.callPostAux_tail (Γ0 := Γh) (fn := fn) (args := m.nv :: zs) ps zs 1 _ htzF
+    have hft := FrameOK.callPostAux_tail (Γ0 := Γh) (fn := fn) (args := m.nv :: zs) hton ps zs 1 _ htzF
       (hfrh.setE (E := Ey1) (w := m.nv) (by simp [Ey1, hEy]) (by simp [Ey1, hEy]) (by simp [Ey1, hEy]))
     refine hft.killNames _ ?_
     intro p E0 hp hm
@@ -1718,8 +1796,8 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     have hd' : d ∈ heldOfArgs Γh (m.nv :: zs) := by
       simp only [callRes, hfl0, hfr0, List.flatMap_nil, List.nil_append, List.mem_append] at hd
       rcases hd with hd | hd
-      · exact hd
-      · exact ownHeld_sub _ _ _ hd
+      · exact heldOfRes_sub hd
+      · exact heldOfRes_sub (ownHeld_sub _ _ _ hd)
     exact hHR d hd'
   have hE'R : Rooted Γ (callRes Γh fn (m.nv :: zs)) := Rooted.of_roots fun d hd => by
     apply hE'r
@@ -1866,11 +1944,11 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     · intro d hd
       have := hErp hd
       simp only [callRes, hfl0, hsl, List.flatMap_nil, List.nil_append] at this ⊢
-      exact hsubH this
+      exact hsubHR this
     · intro d hd
       have := hErh hd
       simp only [callRes, hfr0, hsr, List.flatMap_nil, List.nil_append, hro, hrt] at this ⊢
-      exact hown_sub _ _ hsubH this
+      exact hown_sub _ _ hsubHR this
   -- the package says no less than the interface's receiver
   have hEpkF : ¬ Epk.fixed := by
     unfold Entry.fixed; simp only [Epk, hEcd1.1, hmo]; simp
@@ -2111,8 +2189,9 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
     rw [hΓ1']; exact hfrh.setE (by simp [Eyd, hEy]) rfl (by simp [Eyd, hEy])
   -- the inner call's result holds nothing
   have hres : callRes Γh fn [m.nv] = ⟨fn.resTy, resMode fn, true, [], [], false, false, false, false⟩ := by
-    simp [callRes, hfl0, hfr0, heldOfArgs, argNames, hyE, hEy, Entry.vdeps, nameDeps, memDeps, argMem, coarseMem, compAll,
-      ownHeld, Mode.ownSlot]
+    have hh : heldOfArgs Γh [m.nv] = [] := by
+      simp [heldOfArgs, argNames, hyE, hEy, Entry.vdeps, nameDeps, memDeps, argMem, coarseMem, compAll, Mode.ownSlot]
+    simp [callRes, hfl0, hfr0, heldOfRes_nil hh, ownHeld]
   have hE'R : Rooted Γ (callRes Γh fn [m.nv]) := Rooted.of_roots fun d hd => by
     rw [hres] at hd; simp [Entry.vdeps] at hd
   have hE'm : (callRes Γh fn [m.nv]).mode = .own ∨ (callRes Γh fn [m.nv]).mode = .bor := by
@@ -2196,8 +2275,9 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
       setE (kill .replace false c (kill .replace false c Γ)) c { Ec with live := false, dtor := false } := by
     simp [callPost, hnmS, killNames, hsp, callPostAux, hck]
   have hEs : callRes (kill .replace false c Γ) sig [c] = ⟨sig.resTy, resMode sig, true, [], [], false, false, false, false⟩ := by
-    simp [callRes, hsl, hsr, heldOfArgs, argNames, hck, hEh, Entry.vdeps, nameDeps, memDeps, argMem, coarseMem, compAll,
-      ownHeld, hos]
+    have hh : heldOfArgs (kill .replace false c Γ) [c] = [] := by
+      simp [heldOfArgs, argNames, hck, hEh, Entry.vdeps, nameDeps, memDeps, argMem, coarseMem, compAll, hos]
+    simp [callRes, hsl, hsr, heldOfRes_nil hh, ownHeld]
   have hwx : EntryWeaker Ex1 (callRes (kill .replace false c Γ) sig [c]) := by
     have hEx1m : Ex1.mode = resMode fn := by simp [Ex1, callX]
     have hEx1v : Ex1.path = [] ∧ Ex1.held = [] := by

@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.7.0] — 2026-12-23
+
+Requires NURL 0.106.0 (`uc_is_upper`, `uc_is_lower`); an older toolchain keeps
+0.6.4, which `^0.6` goes on selecting.
+
+### Added
+
+- `PRE_TEKKEN` and `PRE_TEKKEN3` (AGORA-1480): the pre-splits of Mistral's
+  tokenizers, `tekken` and `tekken-num3` in a GGUF. A word also ends where
+  the case turns from lower to upper (`camelCase` is two pre-tokens), a
+  punctuation run takes a `/` among the newlines after it, a digit is a
+  pre-token of its own, or with `PRE_TEKKEN3` digits go in threes from the
+  right (`1234567` is 1, 234, 567). A pre-token that is a whole vocabulary
+  piece is that piece.
+
+### Fixed
+
+- White space of more than one byte (U+3000, U+00A0) before a word: every
+  pre-split cut the last byte off the run, in the middle of the character, where
+  the regex leaves the whole last character to the word.
+
+### Changed
+
+- A program with this package links in seconds rather than minutes: the
+  Unicode tables it reads are text in NURL 0.106.0 (AGORA-1513).
+
 ## [0.6.4] — 2026-12-07
 
 ### Added

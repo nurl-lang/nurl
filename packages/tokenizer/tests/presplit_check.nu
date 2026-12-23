@@ -1,7 +1,8 @@
 // tests/presplit_check.nu — the byte-level BPE pre-split of each line of a
-// file, three lines out per line in: the pre-tokens joined by `|`, by
-// qwen2's split, llama3's (digits in threes) and qwen35's (marks in the
-// word class). tests/presplit_test.sh holds it against the
+// file, six lines out per line in: the pre-tokens joined by `|`, by
+// qwen2's split, llama3's (digits in threes), qwen35's (marks in the
+// word class), Mistral's two (tekken: a digit at a time, and in threes
+// from the right) and GPT-2's. tests/presplit_test.sh holds it against the
 // same regexes run by Python's `regex` module.
 //   presplit_check <lines.txt>
 $ `stdlib/core/io.nu`
@@ -16,6 +17,27 @@ $ `src/tokenizer.nu`
     : ~ i p ls
     ~ < p le {
         : i k ( __tk_pretoken_len_qwen2 d_v p le marks maxdig )
+        ? > p ls { ( string_push_str out `|` ) } {}
+        ( string_push_window out d_v p k )
+        = p + p k
+    }
+}
+
+@ split_tekken String out ( Slice u ) d_v i ls i le b num3 → v {
+    : ~ i p ls
+    : ~ i digits 0
+    ~ < p le {
+        : i k ( __tk_pretoken_len_tekken d_v p le num3 digits )
+        ? > p ls { ( string_push_str out `|` ) } {}
+        ( string_push_window out d_v p k )
+        = p + p k
+    }
+}
+
+@ split_gpt2 String out ( Slice u ) d_v i ls i le → v {
+    : ~ i p ls
+    ~ < p le {
+        : i k ( __tk_pretoken_len d_v p le )
         ? > p ls { ( string_push_str out `|` ) } {}
         ( string_push_window out d_v p k )
         = p + p k
@@ -44,6 +66,15 @@ $ `src/tokenizer.nu`
                         : String c ( string_new )
                         ( split c d_v ls p T 1 )
                         ( nurl_println ( string_data c ) )
+                        : String d ( string_new )
+                        ( split_tekken d d_v ls p F )
+                        ( nurl_println ( string_data d ) )
+                        : String e ( string_new )
+                        ( split_tekken e d_v ls p T )
+                        ( nurl_println ( string_data e ) )
+                        : String g ( string_new )
+                        ( split_gpt2 g d_v ls p )
+                        ( nurl_println ( string_data g ) )
                     } {}
                     = ls + p 1
                 } {}

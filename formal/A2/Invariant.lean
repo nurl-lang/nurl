@@ -1591,7 +1591,7 @@ kills a region at `.view` (`RegionSpared`). A frame binds no region
 /-- A dependency on a region by its handle (what a lent parameter holding
     views holds of its region, `regionP`). -/
 def RegionView (Γ : Ctx) (d : Dep) : Prop :=
-  d.kind = .self ∧ ∃ Er, Γ d.root = some Er ∧ Er.mode = .region
+  d.kind = .self ∧ ∃ Er, Γ d.root = some Er ∧ Er.mode = .region ∧ Er.ty = .int
 
 /-- Anchored in `F`, or through a view of a region. -/
 def AnchoredIn (Γ : Ctx) (E : Entry) (F : List Var) : Prop :=
@@ -1614,21 +1614,22 @@ theorem RootbAnchR.toAnch {Γ : Ctx} {F : List Var} (h : RootbAnchR Γ F)
     (hnr : ∀ v E, Γ v = some E → E.mode ≠ .region) : RootbAnch Γ F := fun p E hp hm d hd hb => by
   rcases h p E hp hm d hd hb with h | ⟨_, Er, hEr, hr⟩
   · exact Or.inl h
-  · exact absurd hr (hnr _ _ hEr)
+  · exact absurd hr.1 (hnr _ _ hEr)
 
 /-- ... in `F` itself. -/
 theorem RootbAnchR.toAnchF {Γ : Ctx} {F : List Var} (h : RootbAnchR Γ F)
     (hnr : ∀ v E, Γ v = some E → E.mode ≠ .region) : RootbAnchF Γ F := fun p E hp hm d hd hb => by
   rcases h p E hp hm d hd hb with h | ⟨_, Er, hEr, hr⟩
   · exact h
-  · exact absurd hr (hnr _ _ hEr)
+  · exact absurd hr.1 (hnr _ _ hEr)
 
 /-- An anchoring through `Γ` holds through `Γ'` where every region of `Γ`
     is still one. -/
 theorem AnchoredIn.of_regions {Γ Γ' : Ctx} {E : Entry} {F : List Var} (h : AnchoredIn Γ E F)
-    (hreg : ∀ v Er, Γ v = some Er → Er.mode = .region → ∃ Er', Γ' v = some Er' ∧ Er'.mode = .region) :
+    (hreg : ∀ v Er, Γ v = some Er → Er.mode = .region → Er.ty = .int →
+      ∃ Er', Γ' v = some Er' ∧ Er'.mode = .region ∧ Er'.ty = .int) :
     AnchoredIn Γ' E F := fun d hd hb =>
-  (h d hd hb).imp id fun ⟨hk, _, hEr, hr⟩ => ⟨hk, hreg _ _ hEr hr⟩
+  (h d hd hb).imp id fun ⟨hk, _, hEr, hr, ht⟩ => ⟨hk, hreg _ _ hEr hr ht⟩
 
 /-- AGORA-937 (3d, route U, PR B2): the borrowed parameters' anchors where a
     kill's context is typed at a leaf: in `F`, a view of a region, or a lent
@@ -1687,7 +1688,7 @@ theorem RootbAnchRS.toS {Γ : Ctx} {F V : List Var} (h : RootbAnchRS Γ F V)
     (hnr : ∀ v E, Γ v = some E → E.mode ≠ .region) : RootbAnchS Γ F V := fun p E hp hm d hd hb => by
   rcases h p E hp hm d hd hb with h | ⟨_, Er, hEr, hr⟩ | h
   · exact Or.inl h
-  · exact absurd hr (hnr _ _ hEr)
+  · exact absurd hr.1 (hnr _ _ hEr)
   · exact Or.inr h
 
 
@@ -3476,8 +3477,8 @@ def KeepOK (P : Prog) (fn : Fn) (j : Nat) : Prop :=
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     (∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧
       Er.mode = resMode fn ∧
-      (∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
-      (∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (∀ d ∈ Er.path, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = [])) ∧
     (∀ i (h : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
@@ -3519,8 +3520,8 @@ def FnOK (P : Prog) (fn : Fn) : Prop :=
     (∀ v E, Δ v = some E → E.dtor = false ∧ E.dbind = false) ∧
     (∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧
       Er.mode = resMode fn ∧
-      (∀ d ∈ Er.path, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
-      (∀ d ∈ Er.held, isOutRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (∀ d ∈ Er.path, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = [])) ∧
     (∀ i (h : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧ (∀ d ∈ Ei.held, isOutRegion fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
@@ -3599,7 +3600,7 @@ theorem CallT.res_sink_free {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args
   have hd' : d ∈ fn.rholds.flatMap (argDeps Γ args) ++ heldOfArgs Γ args := by
     simp only [callRes] at hd; unfold ownHeld at hd; split at hd
     · cases hd
-    · exact hd
+    · exact (List.mem_append.mp hd).elim (List.mem_append_left _) fun h => List.mem_append_right _ (heldOfRes_sub h)
   rcases List.mem_append.mp hd' with hd | hd
   · obtain ⟨jk, hjk, hd⟩ := List.mem_flatMap.mp hd
     obtain ⟨hlt, hmode⟩ := hrh jk hjk

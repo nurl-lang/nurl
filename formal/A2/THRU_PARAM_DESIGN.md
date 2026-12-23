@@ -2,9 +2,8 @@
 
 ## Status
 
-Stages 1, 2, 3a, 3b and 4a have landed (below); the rest of 4, and 5, are
-to come. Each
-lands with its full proof, and none weakens a theorem. In place:
+Stages 1, 2, 3a, 3b, 4a, 4b, 4c-1 and 5a have landed (below); 4c-2 and 5b
+are to come. Each lands with its full proof, and none weakens a theorem. In place:
 - `Fn.thru`, `Fn.thruOn` (the entries that name a lent parameter), and
   `thruOK`: a `thru` parameter is lent, of an owning type that holds no
   views, stored into no `inout` parameter (`outHolds`) and lent by no result
@@ -20,14 +19,23 @@ lands with its full proof, and none weakens a theorem. In place:
   (`RSetup.T`), and the call's setting `callS` substitutes each `thru` region
   by its argument;
 - the call (stage 3b): `CallT` asks `ThruCallOK` of the callee and each
-  argument (`thruOK`, no call into through-changing code, no kept view,
-  `ThruArgsOK`), and preservation holds for such a call (`callCase`, with
+  argument (`thruOK`, through-changing code called only in `thru`
+  functions, no views passed, no kept view, `ThruArgsOK`), and preservation
+  holds for such a call (`callCase`, with
   `CallH.typedT`, `CallH.invT`, `CallH.keepT` and `CallH.heldZT`). The
-  checker's deciders (`fnOK2B`, `callB2`, `implementsB`, `dtorOKB`) still
-  refuse a `thru` function, as `DtorOK`, `Implements` and A3's
-  `DupFn`/`LockFn` ask `thruOn = []`, and the translator puts no parameter in
-  `thru`. Nothing changes for any program today. The rule is met:
-  `A2/ThruAddWitness.lean` types `add` below and its call on an owner.
+  checker decides it (stage 5a): `fnOK2B` checks a `thru` function's body
+  in its view `sigCtxT`, `callB2` a call into one (`thruCallB`, `thruArgsB`),
+  and `thruOKRB` a change through a `thru` region. `implementsB` and
+  `dtorOKB` still refuse one, as `DtorOK`, `Implements` and A3's
+  `DupFn`/`LockFn` ask `thruOn = []`. The translator puts no parameter in
+  `thru` yet, so nothing changes for any program today. The rule is met:
+  `A2/ThruAddWitness.lean` types `add` below and its call on an owner;
+- a part-lend at a part parameter (stage 4b, `Fn.thruPart`, below):
+  `A2/ThruPartWitness.lean` types `put` and its call on a part of an owner,
+  after which the part is dead;
+- what `jira_manager`'s own term asks beside the rule (stage 4c, below): a
+  part looked up by a text borrows the value, not the text, and a call ends a
+  stale borrow of the value it changes.
 
 ## The program A2 cannot type
 
@@ -225,8 +233,9 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
   `.dropInAt`, the change that spares the other elements.
 - A route-U inner call (a `ThruFn` callee handed views of the body's
   regions) is lifted only where no root is changed through a `thru` region
-  (`ThruOrReady`): a `thru` callee calls no through-changing code
-  (`ThruCallOK`, `CallH.thruOrReadyT`).
+  (`ThruOrReady`): a `thru` callee calls through-changing code only in
+  `thru` functions, which are passed no views (`ThruCallOK`,
+  `CallH.thruOrReadyT`, stage 4a).
 - The call scopes a `thru` parameter's slot as a plain scope (`Fn.wps`: its
   wrap is `.scope`, where a borrowed parameter's is `.rbind`): the slot holds
   a borrow, which owns nothing. Where the call places the body, the slot is a
@@ -269,11 +278,26 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
 4. **Callers handing a borrow** (case 2). The kinds-composed lift of the
    argument's path, the exit `killThru`. The witness: `put` above, typed,
    and `put` with a second live view of `t`'s element, refused.
-5. **The checker and the translator.** `C.A2Call`'s decider for the
-   argument rule, with its soundness proof. The translator and C.Elab put
-   a changed handle parameter in `thru` where nurlc's flags do not say
-   `inout`, and translate its changes through a borrow (`__edit_through`).
-   Examples measured: jira_manager, smtp_send, ws_deflate_echo.
+5. **The checker and the translator.**
+   - (5a, landed) The deciders, each with its soundness proof:
+     - `thruArgsB` (`ThruArgsOK`) and `thruCallB` (`ThruCallOK`) in
+       `callB2`;
+     - `thruOKRB`'s `thru`-region case (`ThruCanDo`, `ThruFree`);
+     - `fnOK2B` checking the body in `sigCtxT`, with `isOutRegionB` at its
+       ends.
+     The plain view is chosen once per function, so the kernel's check of a
+     program with no `thru` function costs what it did. `C/ThruWitness.lean`:
+     the kernel accepts `add`, `fwd`, `put` and their calls, and refuses a
+     second view of the changed value read after the call.
+   - (5b) The translator and C.Elab:
+     - put a changed handle parameter in `thru` where some call hands it a
+       borrow; `jira_manager`'s `__jira_arr_add_unique` is handed a part of
+       `transitions`;
+     - set `thruPart` where some call hands a part, closed down the calls of
+       part functions;
+     - translate a change through a `thru` parameter directly (`.edit true p
+       op`).
+     Examples measured: jira_manager, smtp_send, ws_deflate_echo.
 
 ## Stage 4: a borrowed argument
 
@@ -294,38 +318,51 @@ node), as for an owner. This case needs no change to the callee's typing.
 `statuses` and `transitions` on) is such a borrow where its callee is typed,
 but its root there is the parameter's `thru` region, which is no live
 binding, so `T_ent` does not hold for it as stated. Such a call is typed in a
-`thru` callee's body. The lift places it where the region stands for the
-caller's owner, and there it is the owner case above. What the callee's
-typing asks of a region root, and how the lift turns it into the caller's
-`T_ent`, is unresolved; so is a `thru` callee calling through-changing code
-at all (`ThruCallOK` asks none today).
+`thru` callee's body, with a region root (`ThruRootDo`'s region case). The
+lift places it where the region stands for the caller's owner, and there it
+is the owner case above (`callT_ren`, from `T_ent` and `T_held`). A `thru`
+callee calls through-changing code only in `thru` functions (`ThruCallOK`).
+Step 1 below records this; the witness is `A2/ThruFwdWitness.lean`.
 
 **A part-lend (`⟨t, .inner⟩`).** `arr` reaches `t` only as "inside its
-elements". Substituting `π p` by `⟨t, .inner⟩` maps every way the callee
-reaches its region to `⟨t, .inner⟩` (`comp .inner k`). The callee's
-reallocation through its parameter keeps its handle copies and its elements'
-nodes live, but the caller's change inside `t`'s elements (`.dropIn`) ends
-them all. So the lift of the body does not type. This is AGORA-933's over-kill
-(`A2/ThruLiftKinds.lean`: `comp_inner_push_overkills`), met here through a
-`thru` region.
+elements". The call substitutes `π p` by `⟨t, .inner⟩`, the argument's own
+dependency (`σ q = [a]`, of any kind). Every way the callee reaches its region
+then reaches `t` as `⟨t, .inner⟩` (`comp .inner k`). The caller sees the
+callee's change at that kind, and it ends every dependency inside `t`'s
+elements: the argument, and any handle copy of the parameter the callee kept
+(AGORA-933's over-kill, `A2/ThruLiftKinds.lean`). Neither a finer kind nor a
+ghost region removes it. Two handles to one node look the same as a handle to
+a node and one to a node inside its buffer. A ghost region does not exist at
+run time (`MInv.noRegion`).
 
-Making the callee kill as coarsely as the caller does not work. The
-translator lowers a change through `p` as
-`(.letv b (.borrow p) (.edit true b op))` (`C/Elab.lean`, `editS`), so a
-callee ending every dependency on its region at a change would end `p`
-itself. It could then change its parameter only once, which breaks
-usability. (Tried and withdrawn: AGORA-1316 stage 4, step 1 of
-github#3266, after review.)
+So a part-lend is typed by what the over-kill leaves:
+- **The parameter says so.** `Fn.thruPart ⊆ thruOn` lists the `thru`
+  parameters that may take a part (`json_arr_push`, `__jira_arr_add_unique`).
+  A part-lend (`argKindOf ≠ .self`) is handed only to one of these
+  (`ThruArgsOK`). A whole owner, or a borrow of the whole of one, is handed
+  to either kind of parameter, as in 4a.
+- **The argument ends at the call.** A part-lend, or a `thru` parameter
+  handed on, at a part parameter is dead after the call (`callPostAux`).
+  Where the call places the body, either is reached at a kind the callee's
+  changes end. jira's `arr` and `__jira_arr_add_unique`'s parameter are used
+  once. An owner handed to a part parameter stays live (`para_content` in
+  `__jira_adf_doc`), as does a `thru` parameter handed to a whole one
+  (`__jira_collect_status` hands `transitions` to `__jira_trans_add` in a
+  loop).
+- **Nothing else live is hit.** At a `thru` region a call's frame condition
+  takes the change at its coarsest (`thruEff`: `.replace`), as step 1 does for
+  a change through a borrow. The argument itself is left out when it is a
+  part-lend or a `thru` parameter handed on.
+- **A part callee calls only part callees.** A function with a part
+  parameter calls through-changing code only in functions all of whose `thru`
+  parameters are part ones (`ThruCallOK`). Where the call places its body,
+  anything it hands on may be a part-lend.
 
-A part-lend gets a precise lift instead, as route U lifts an ordinary region
-(AGORA-937 stage 3, `ghostify`):
-- the `thru` region stays a binding of its own where the call places the
-  body, so the body types there unchanged;
-- the frame bears the change: no live binding but the argument is hit, at
-  `t`, by what a change inside `t`'s elements ends (the task's rule: never a
-  change through a lend that another live view shares);
-- the argument is valid after the call, its node changed in place, as
-  `StmtT.editB` keeps the borrow it changes through (`MInv.editB_rest`).
+A change through a `thru` parameter ends every other dependency on its region
+(`thruEff`, step 1 of github#3266, back). The translator then changes a
+borrowed parameter directly (`.edit true p op`), not through a fresh borrow of
+it, so `p` itself is kept (`StmtT.editB` resets the borrow it changes
+through). That is stage 5's change to `C/Elab.lean`'s `editS`.
 
 Steps:
 1. (4a, landed) A borrow of the whole of an owner. `ThruArgsOK` speaks of
@@ -352,10 +389,58 @@ Steps:
    that is a `thru` one. An owner root holds nothing (`ThruRootDo`). Witness:
    `A2/ThruFwdWitness.lean`, `fwd` handing its `thru` parameter on to `add`
    (`fwd_ok`, `call_fwd`).
-2. The ghost lift of a `thru` region for a part-lend; the frame's
-   condition; the argument kept live after the call.
-3. The witness: `put` typed; `put` with a second live view of `t`'s
-   element refused.
+2. (4b, landed) Part parameters (`Fn.thruPart`).
+   - The region stands for a dependency of any kind: the call substitutes
+     `⟨root, (argKindOf).coarse⟩` (`callS`, `σ q = [a]`, `RegOK`,
+     `RSetup.OK.σ_T_pay`).
+   - At a part parameter the call ends what the change at the argument's
+     root ends (`callPostAux`, `kill (thruEff .drop)` at `argRootOf`). By the
+     frame condition (`ThruArgsOK`, at `thruEff`, the argument left out when
+     it is a part, `argPart`) that is the argument alone. A live fixed binding
+     is never it (`ThruArgsOK.fixed`, `CallA.thruRb`). A call through a
+     closure is typed against its interface, which may have part
+     parameters while the code has none: the interface's ends spare every
+     fixed binding (`post_rel`, `handRel_tail`).
+   - The lift of that end (`RSetup.callT_ren`'s `hTk`): at an owner root it
+     is the image's (`thru_root_own`, `canon_kill`); at a `thru` region, the
+     change at the root it stands for (`thru_root_T`, `canon_kill_T_pw`),
+     which needs no borrowed parameter on the region (`ThruArgsOK`'s
+     `NoRootbOn` clause).
+   - A part callee calls through-changing code only in functions whose
+     `thru` parameters are all part ones (`ThruCallOK`, `RSetup.Part`,
+     `ThruOrReady`).
+   - An owner root's type holds no view and is no integer (`ThruRootDo`,
+     `RSetup.OK.T_vf`).
+3. (4b, landed) The witness, `A2/ThruPartWitness.lean`:
+   - `put` (`add` with a part parameter) is typed (`put_ok`);
+   - its call on `arr`, a part of the owner `t`, is typed (`call_put`);
+   - `arr` is dead after the call, `t` live (`post_arr`);
+   - a second live view of `t`'s elements beside `arr` is refused (`refused`).
+
+4. (4c) What `jira_manager`'s term asks beside the rule, found by marking
+   `thru` and `thruPart` in it by hand.
+   - (4c-1, landed) **A part looked up by a text.** `json_obj_get t name`
+     lends a `Json` out of `t`. `callRes` said it might also reach what `name`
+     views, so its root was not one (`argRootOf`) and `ThruArgsOK` refused it.
+     A value that holds no view is no part of what a text (`Ty.isText`, a
+     slice of numbers) views, so a borrowed result of such a type
+     (`Fn.resFree`; a number is excluded, as it may be read out of a text, and
+     an owned one borrows and holds nothing) reaches the memory of every
+     argument but the texts (`resArgs`, `heldOfRes`; which are texts is read
+     off the callee's signature, `Fn.textAt`). A summary that
+     does lend it out of a text parameter keeps that one (`Fn.lendsAt`).
+     `FnOK` holds the callee to it: its result reaches no region of a text
+     (`isResRegion`), unless `lends`/`rholds` name it.
+   - (4c-1, landed) **A stale borrow.** `trans_add` still has the
+     `json_obj_get` result it copied `arr` out of when it hands `arr` over.
+     The checker ends such a borrow before the call (`preThruT`): the call is
+     typed from a weaker context (`CallPre`, one `StmtT.sub` step). No rule
+     changes. A borrow read after the call is refused where it is read
+     (`C.ThruWitness.put_old_used`).
+   - (4c-2) **A text handed along.** `ThruCallOK` asks that the call passes
+     no views (`callR Γ args = []`); `add_unique arr name` passes one. No
+     change goes through a text's region, and `ThruArgsOK` already keeps the
+     changed root apart from what the other arguments reach.
 
 ## Open questions for review
 

@@ -110,7 +110,8 @@ theorem push_ok : ThruOKR G2 [] (.push 2) vi [⟨3, .self⟩] := by
   subst hd
   have h3 : G2 3 = some Er := by simp [G2, A2.setE, upd, sig3]
   refine ⟨by simp, fun y hy => ?_, Er, h3, Or.inr rfl, ?_, calm_G2.dtor _ _ _, by decide,
-    fun q E hq hm => absurd hm (G2_noRootb q E hq), fun d hd => by simp [Er] at hd⟩
+    fun q E hq hm => absurd hm (G2_noRootb q E hq), fun d hd => by simp [Er] at hd,
+    fun _ _ => ⟨fun q E hq hm => absurd hm (G2_noRootb q E hq), calm_G2.dtor _ _ _⟩⟩
   · simp [Edit.stored] at hy; subst hy; decide
   · refine Or.inr (Or.inr ⟨rfl, rfl, ?_, ?_⟩) <;> simp [Edit.effAt, Er, vi, Eff.le, Eff.leb]
 
@@ -176,12 +177,16 @@ theorem thruArgs_ok : ThruArgsOK K [] add [0] := by
   rw [add_thruOn] at hp; simp at hp; subst hp
   -- (`v` is an owner: its own root)
   have hr0 : argRootOf K ([0].getD 0 0) = 0 := argRootOf_of_ne (by simp [argE_v, Ev])
-  rw [hr0]
+  have hk0 : argKindOf K ([0].getD 0 0) = .self := argKindOf_of_ne (by simp [argE_v, Ev])
+  have hte : thruEff K 0 .drop = .drop := by simp [thruEff, argE_v, Ev]
+  rw [hr0, hte]
   have hno : ∀ w E, K w = some E → E = Ev := fun w E hw => by
     simp only [K] at hw; split at hw <;> cases hw; rfl
-  refine ⟨Ev, rfl, Or.inl rfl, Or.inl ⟨Or.inl rfl, rfl⟩, by simp, rfl, DtorSafe.of_none (fun w E hw => by rw [hno w E hw]; rfl) _ _ _,
-    fun w E hw _ => ?_, fun j hj hjp _ _ => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_,
-    by simp [argE_v, Ev, roots], fun d hd => by simp [argE_v, Ev] at hd, Or.inl rfl⟩
+  refine ⟨Ev, rfl, Or.inl rfl, Or.inl ⟨Or.inl rfl, rfl, rfl, by simp [Ev, vi]⟩, by simp, rfl,
+    DtorSafe.of_none (fun w E hw => by rw [hno w E hw]; rfl) _ _ _,
+    fun w E hw _ _ => ?_, fun j hj hjp _ _ => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_,
+    by simp [argE_v, Ev, roots], fun d hd => by simp [argE_v, Ev] at hd, Or.inl ⟨rfl, hk0⟩,
+    fun h => absurd hk0 h, fun hm => by simp [Ev] at hm⟩
   · rw [hno w E hw]; simp [hits, Ev, Entry.vdeps, Mode.ownSlot]
   · simp at hj; omega
   · simp at hj; omega
@@ -192,7 +197,8 @@ theorem thruArgs_ok : ThruArgsOK K [] add [0] := by
     parameter (`ThruCallOK`). -/
 theorem call_ok : CallT P K [] 0 [0] (callRes K add [0]) (callPost K add [0]) := by
   refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
-    fun _ => Or.inl (callR_regions_of_nil callR_K), fun _ => ⟨add_thruOK, ?_, rfl, Or.inl rfl, callR_K⟩, thruArgs_ok⟩
+    fun _ => Or.inl (callR_regions_of_nil callR_K),
+    fun _ => ⟨add_thruOK, ?_, rfl, by simp [add], Or.inl rfl, callR_K⟩, thruArgs_ok⟩
   · simp [add] at hi; subst hi
     exact ⟨Ev, rfl, rfl, rfl, fun h => by simp [add, PMode.moves] at h, fun h => by simp [add] at h⟩
   · intro d hd; rw [mutNames_K] at hd; cases hd
@@ -213,7 +219,7 @@ theorem argE_v2 : argE K2 0 = Ev := rfl
 
 /-- `b`'s root is `v` (`argRootOf`). -/
 theorem root_b : argRootOf K2 ([1].getD 0 0) = 0 :=
-  argRootOf_eq_of (by simp [argE_b, Eb]) (by simp [argE_b, Eb, memDeps, Kind.isName])
+  argRootOf_eq_of (k := .self) (by simp [argE_b, Eb]) (by simp [argE_b, Eb, memDeps, Kind.isName])
 
 theorem mutNames_K2 : mutNames K2 [1] = [] := by
   simp [mutNames, argNames, argE_b, Eb, Entry.vdeps, Mode.ownSlot, nameDeps, Kind.isName]
@@ -227,17 +233,22 @@ theorem callR_K2 : callR K2 [1] = [] := by
 theorem thruArgs_ok2 : ThruArgsOK K2 [] add [1] := by
   intro p hp
   rw [add_thruOn] at hp; simp at hp; subst hp
-  rw [root_b]
+  have hkb : argKindOf K2 ([1].getD 0 0) = .self :=
+    argKindOf_eq_of (r := 0) (by simp [argE_b, Eb]) (by simp [argE_b, Eb, memDeps, Kind.isName])
+  have hte : thruEff K2 0 .drop = .drop := by simp [thruEff, argE_v2, Ev]
+  rw [root_b, hte]
   have hcases : ∀ w E, K2 w = some E → E = Ev ∨ E = Eb := fun w E hw => by
     simp only [K2] at hw; split at hw
     · cases hw; exact Or.inl rfl
     · split at hw
       · cases hw; exact Or.inr rfl
       · cases hw
-  refine ⟨Ev, rfl, Or.inl rfl, Or.inl ⟨Or.inl rfl, rfl⟩, by simp, rfl,
+  refine ⟨Ev, rfl, Or.inl rfl, Or.inl ⟨Or.inl rfl, rfl, rfl, by simp [Ev, vi]⟩, by simp, rfl,
     DtorSafe.of_none (fun w E hw => by rcases hcases w E hw with rfl | rfl <;> rfl) _ _ _,
-    fun w E hw _ => ?_, fun j hj hjp _ _ => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_,
-    by simp [argE_b, Eb, roots], fun d hd hdr => ?_, Or.inr ⟨Eb, rfl, rfl, rfl, by simp [Eb, memDeps], by simp [Eb, vi]⟩⟩
+    fun w E hw _ _ => ?_, fun j hj hjp _ _ => ?_, fun j hj hjp => ?_, fun i hi => ?_, fun d hd => ?_,
+    by simp [argE_b, Eb, roots], fun d hd hdr => ?_,
+    Or.inr ⟨Eb, rfl, rfl, fun _ => rfl, by simp [Eb, memDeps], by simp [Eb, vi], by rw [hkb]; simp [Kind.viaPay]⟩,
+    fun h => absurd hkb h, fun hm => by simp [Ev] at hm⟩
   · rcases hcases w E hw with rfl | rfl <;> simp [hits, Ev, Eb, Entry.vdeps, Mode.ownSlot, Eff.kills]
   · simp at hj; omega
   · simp at hj; omega
@@ -249,7 +260,8 @@ theorem thruArgs_ok2 : ThruArgsOK K2 [] add [1] := by
     owner at a `thru` parameter, the call changing the owner through it. -/
 theorem call_ok2 : CallT P K2 [] 0 [1] (callRes K2 add [1]) (callPost K2 add [1]) := by
   refine ⟨add, rfl, rfl, fun i hi => ?_, ?_, ?_, rfl, rfl,
-    fun _ => Or.inl (callR_regions_of_nil callR_K2), fun _ => ⟨add_thruOK, ?_, rfl, Or.inl rfl, callR_K2⟩, thruArgs_ok2⟩
+    fun _ => Or.inl (callR_regions_of_nil callR_K2),
+    fun _ => ⟨add_thruOK, ?_, rfl, by simp [add], Or.inl rfl, callR_K2⟩, thruArgs_ok2⟩
   · simp [add] at hi; subst hi
     exact ⟨Eb, rfl, rfl, rfl, fun h => by simp [add, PMode.moves] at h, fun h => by simp [add] at h⟩
   · intro d hd; rw [mutNames_K2] at hd; cases hd

@@ -654,16 +654,23 @@ theorem MInv.editB_rest {m' : Mem} {Γ1 : Ctx} {F : List Var} (hw : CtxWF Γ1) (
     {c : Nat} (hxs : m'.st x = some ⟨false, some (.href c)⟩) (hhref : HrefAt m' dep c t Ex.held)
     (hpf : ∀ i, PkgNames m' Γ1 Ex (.href c) i → PkgFreeId m' i) :
     MInv m' (A2.setE (killThru op Ex.ty Ex.path Γ1) x Ex) := by
+  -- (a store's context binds no region: a change has its effect at each root)
+  have hnr : ∀ v E, Γ1 v = some E → E.mode ≠ .region := fun v E hv hm =>
+    hown.noRegion v (killE (op.effAt dep.kind (decide ((argE Γ1 dep.root).ty = Ex.ty)) (argE Γ1 dep.root).rvec)
+      false dep.root E) (by simp [A2.kill, hv]) (by rw [killE_mode]; exact hm)
   have hd0 : (⟨dep.root, .name (op.effAt dep.kind (decide ((argE Γ1 dep.root).ty = Ex.ty)) (argE Γ1 dep.root).rvec) .int⟩ : Dep) ∈
-      thruDeps op Γ1 Ex.ty Ex.path := mem_thruDeps.mpr ⟨dep, hdep, rfl⟩
+      thruDeps op Γ1 Ex.ty Ex.path := by
+    rw [thruDeps_noRegion hnr]; exact List.mem_map.mpr ⟨dep, hdep, rfl⟩
   have hall : ∀ d ∈ thruDeps op Γ1 Ex.ty Ex.path, d.root ∉ F ∧ d.kind.bound ≠ .replace ∧
       HeldSpared (A2.kill (op.effAt dep.kind (decide ((argE Γ1 dep.root).ty = Ex.ty)) (argE Γ1 dep.root).rvec) false
         dep.root Γ1) d.kind.bound false d.root := by
     intro d hd
-    refine ⟨?_, (thruDeps_bound hd).1, ?_⟩
-    · obtain ⟨d0, hd0', rfl⟩ := mem_thruDeps.mp hd
+    refine ⟨?_, (thruDeps_bound hnr hd).1, ?_⟩
+    · rw [thruDeps_noRegion hnr] at hd
+      obtain ⟨d0, hd0', rfl⟩ := List.mem_map.mp hd
       exact (hthru d0 hd0').1
-    · obtain ⟨d0, hd0', rfl⟩ := mem_thruDeps.mp hd
+    · rw [thruDeps_noRegion hnr] at hd
+      obtain ⟨d0, hd0', rfl⟩ := List.mem_map.mp hd
       exact (hts d0 hd0').of_kill _ _ _
   have h1 := hown.killNames_more (hanch.kill _ _ _) _ hall
   rw [killNames_absorb' hd0] at h1

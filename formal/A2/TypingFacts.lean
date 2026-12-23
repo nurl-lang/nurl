@@ -78,7 +78,10 @@ theorem KillsOnly.callPostAux {Γ0 : Ctx} {fn : Fn} {args : List Var} {y : Var} 
       have hya : y ≠ a := fun e => hy (by simp [e])
       have hy' : y ∉ as := fun hm => hy (List.mem_cons_of_mem _ hm)
       cases pm with
-      | inp => simpa [A2.callPostAux] using ih as (i + 1) Γ hy' h
+      | inp =>
+        simp only [A2.callPostAux]; split
+        · exact ih as (i + 1) _ hy' (h.kill _ _ _)
+        · exact ih as (i + 1) Γ hy' h
       | sink => exact ih as (i + 1) _ hy' ((h.kill _ _ _).setE_ne hya _)
       | inout b => exact ih as (i + 1) _ hy' ((h.kill _ _ _).setE_ne hya _)
 
@@ -1040,7 +1043,10 @@ theorem DKeep.callPostAux {Γ0 : Ctx} {fn : Fn} {args : List Var} :
         have := hv (j + 1) (by simp; omega) b (by simpa using hb) Ea (by simpa using ha) hd
         simpa using this
       cases pm with
-      | inp => simpa [A2.callPostAux] using ih as (i + 1) Γ h hv'
+      | inp =>
+        simp only [A2.callPostAux]; split
+        · exact ih as (i + 1) _ (h.kill _ _ _) hv'
+        · exact ih as (i + 1) Γ h hv'
       | sink =>
         simp only [A2.callPostAux]
         refine ih as (i + 1) _ ((h.kill _ _ _).setE fun hd hos hn _ => ?_) hv'
@@ -1340,7 +1346,10 @@ theorem DStay.callPostAux {Γ0 : Ctx} {fn : Fn} {args : List Var} :
     | nil => cases pm <;> simpa [A2.callPostAux] using h
     | cons a as =>
       cases pm with
-      | inp => simpa [A2.callPostAux] using ih as (i + 1) Γ h
+      | inp =>
+        simp only [A2.callPostAux]; split
+        · exact ih as (i + 1) _ (h.kill _ _ _)
+        · exact ih as (i + 1) Γ h
       | sink =>
         simp only [A2.callPostAux]
         refine ih as (i + 1) _ ((h.kill _ _ _).setE fun E0 h0 hd hos _ => ?_)

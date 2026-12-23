@@ -793,7 +793,7 @@ theorem glue2_body : ∃ Δ, StmtT P ξ (sigCtx glue2) [] glue2.body Δ ∧
     simp [mutNames, argNames, argE, hb2, hEW, Entry.vdeps, nameDeps, Mode.ownSlot]
   have hcall : CallT P Kb [] 5 [2] (callRes Kb impl [2]) Kb := by
     refine ⟨impl, rfl, by simp [impl], fun i hi => ?_, fun d hd => ?_,
-      CallDtorSafe.of_inp (by simp [impl]) hnm, rfl, (callPost_dtor (t := GDT) rfl hnm).symm,
+      CallDtorSafe.of_inp (by simp [impl]) hnm, rfl, (callPost_dtor (t := GDT) rfl hnm rfl).symm,
       fun h => absurd h impl_not_thru, ThruCallOK.nil rfl⟩
     · have hi0 : i = 0 := by simp [impl] at hi; omega
       subst hi0
@@ -1482,7 +1482,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
     simp [mutNames, argNames, argE, hb2, hEW, Entry.vdeps, nameDeps, Mode.ownSlot, Kind.isName]
   have hcall : CallT P Kb [] 10 [2] (callRes Kb implS [2]) Kb := by
     refine ⟨implS, rfl, by simp [implS], fun i hi => ?_, fun d hd => ?_,
-      CallDtorSafe.of_inp (by simp [implS]) hnm, rfl, (callPost_dtor (t := GSD) rfl hnm).symm,
+      CallDtorSafe.of_inp (by simp [implS]) hnm, rfl, (callPost_dtor (t := GSD) rfl hnm rfl).symm,
       fun h => absurd h implS_not_thru, ThruCallOK.nil rfl⟩
     · have hi0 : i = 0 := by simp [implS] at hi; omega
       subst hi0
@@ -1493,7 +1493,7 @@ theorem glueS2_body : ∃ Δ, StmtT P ξ (sigCtx glueS2) [] glueS2.body Δ ∧
     · rw [hnm] at hd; cases hd
   have hER : (callRes Kb implS [2]).mode ≠ .rootb ∧
       ∀ d ∈ (callRes Kb implS [2]).vdeps, d.root = 4 ∧ d.kind.isName = false := by
-    simp [callRes, resMode, implS, heldOfArgs, argNames, argE, hb2, hEW, Entry.vdeps, ownHeld, Mode.ownSlot,
+    simp [callRes, resMode, implS, heldOfRes_eq, resArgs, resArgsAux, Ty.isText, Fn.resFree, argNames, argE, hb2, hEW, Entry.vdeps, ownHeld, Mode.ownSlot,
       memDeps, nameDeps, Kind.isName, argMem, coarseMem, Dep.coarse, Kind.coarse, compAll, comp]
     intro d _ hd
     rcases hd with rfl | rfl | rfl | rfl | rfl <;> exact ⟨rfl, rfl⟩
@@ -1732,7 +1732,7 @@ theorem main2_typed : ∃ Δ, StmtT P ξ (fun _ => none) [] main2 Δ := by
   have hpost : callPost (fun _ => none) mk [] = fun _ => none := by
     funext v; simp [callPost, callPostAux, mk, killNames, mutNames, argNames]
   have hres : callRes (fun _ => none) mk [] = Ecr := by
-    simp [callRes, mk, resMode, Ecr, heldOfArgs, ownHeld, argNames, argMem, coarseMem, compAll]
+    simp [callRes, mk, resMode, Ecr, heldOfRes_nil (show heldOfArgs _ [] = [] from rfl), ownHeld]
   have hc : CallT P (fun _ => none) [] 1 [] Ecr (fun _ => none) := by
     refine ⟨mk, rfl, rfl, fun i hi => by simp [mk] at hi, ?_, CallDtorSafe.of_none (fun _ _ h => by cases h) _ _,
       hres.symm, hpost.symm, fun _ => by simp [callR], ThruCallOK.nil rfl⟩

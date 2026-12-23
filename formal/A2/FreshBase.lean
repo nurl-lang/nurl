@@ -385,7 +385,14 @@ theorem callPostAux_fresh {Γ0 : Ctx} {fn : Fn} {args : List Var} :
         simp only [argE, h0, Option.getD_some] at hl' hn hb hf ⊢
         exact ⟨E0, rfl, hl', hn, hb, hf, List.Subset.refl _, List.Subset.refl _⟩
     · exact (hk.trans (KeepsFrame.kill _ _ _ _)).of_src (fun Ex hEx hm => by simp [argE, hEx, hm])
-  | (.inp, _) :: ps, _ :: as, i, Γ, hl, hk => callPostAux_fresh ps as (i + 1) Γ hl hk
+  | (.inp, _) :: ps, a :: as, i, Γ, hl, hk => by
+    apply callPostAux_fresh ps as (i + 1)
+    · split
+      · exact hl.trans (FreshLe.kill _ _ _ _)
+      · exact hl
+    · split
+      · exact hk.trans (KeepsFrame.kill _ _ _ _)
+      · exact hk
   | [], _, _, _, hl, hk => ⟨hl, hk⟩
   | (.sink, _) :: _, [], _, _, hl, hk => ⟨hl, hk⟩
   | (.inout _, _) :: _, [], _, _, hl, hk => ⟨hl, hk⟩

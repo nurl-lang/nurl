@@ -116,6 +116,7 @@ $ `stdlib/std/tls_server.nu`
 $ `stdlib/std/pkey.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/time.nu`
 $ `stdlib/std/waker.nu`
 
 : | NetErr {
@@ -2423,7 +2424,12 @@ unsafe & `c` @ nurl_tcp_unref i handle → v
                 // shouldn't recur — bail to NetAccept.
                 ? < rc 0 { ^ @ !TcpConn NetErr { F # NetErr NetAccept } } {}
             } {
-                ^ @ !TcpConn NetErr { F ( _net_err_of ek ) }
+                // 13: no descriptor or memory for the connection that waits.
+                // It stays queued and its socket stays readable, so the wait
+                // is for time, not for the socket; the next accept finds a
+                // free descriptor, or that the listener was stopped.
+                ? != ek 13 { ^ @ !TcpConn NetErr { F ( _net_err_of ek ) } } {}
+                ( sleep_ms 50 )
             }
         }
     }

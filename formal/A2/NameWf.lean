@@ -581,16 +581,19 @@ theorem callPostAux_names {Γ0 : Ctx} {fn : Fn} {args : List Var} (S : List Var)
       have has' : ∀ p a', (p, a') ∈ ps.zip as → _ := fun p a' h' => has p a' (by simp [h'])
       have hargE : argE Γ0 a = E0 := by unfold argE; rw [h0]; rfl
       -- killing keeps the invariant
-      have hIk : ∀ e hv, ∀ v E, A2.kill e hv a Γ v = some E → E.live = true →
+      have hIk : ∀ e hv x, ∀ v E, A2.kill e hv x Γ v = some E → E.live = true →
           (E.ty ≠ .int ∨ E.mode = .rootb) →
           DepsNamed Γ0 E.vdeps ∧ ∀ d ∈ E.vdeps, d.kind.isName = true → d.root ∉ X := by
-        intro e hv v E hv' hl hn
+        intro e hv x v E hv' hl hn
         simp only [A2.kill] at hv'
         obtain ⟨E1, h1, rfl⟩ := Option.map_eq_some_iff.mp hv'
         rw [killE_ty, killE_mode] at hn
         rw [killE_vdeps]; exact hI v E1 h1 (killE_live_dep hl hn).1 hn
       cases pm with
-      | inp => exact ih as (i + 1) Γ X has' hX hk hI
+      | inp =>
+        simp only [callPostAux]; split
+        · exact ih as (i + 1) _ X has' hX (hk.kill _ _ _) (hIk _ _ _)
+        · exact ih as (i + 1) Γ X has' hX hk hI
       | sink =>
         simp only [callPostAux]
         refine ih as (i + 1) _ (a :: X) has'
@@ -600,7 +603,7 @@ theorem callPostAux_names {Γ0 : Ctx} {fn : Fn} {args : List Var} (S : List Var)
         by_cases hva : v = a
         · subst hva; simp only [A2.setE, upd_same, Option.some.injEq] at hv; subst hv; simp at hl
         · simp only [A2.setE, upd_ne _ _ hva] at hv
-          obtain ⟨hd, hnX⟩ := hIk _ _ v E hv hl hn
+          obtain ⟨hd, hnX⟩ := hIk _ _ _ v E hv hl hn
           refine ⟨hd, fun d hd' hk' hm => ?_⟩
           rcases List.mem_cons.mp hm with h | h
           · exact kill_ends hv hl hn d hd' h
@@ -641,7 +644,7 @@ theorem callPostAux_names {Γ0 : Ctx} {fn : Fn} {args : List Var} (S : List Var)
                   · exact hNS d (List.mem_append_right _ hd) hk'
               exact hS (hX hm)
           · simp only [A2.setE, upd_ne _ _ hva] at hv
-            exact hIk _ _ v E hv hl hn
+            exact hIk _ _ _ v E hv hl hn
 
 /-- A call keeps what contexts hold by name valid, and so is its result. -/
 theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f : Nat}
@@ -752,11 +755,11 @@ theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f 
         · simp only [callRes] at hd
           rcases List.mem_append.mp hd with hd | hd
           · exact Or.inl hd
-          · exact Or.inr (Or.inl hd)
+          · exact Or.inr (Or.inl (heldOfRes_sub hd))
       · simp only [callRes] at hd
         rcases List.mem_append.mp (ownHeld_sub _ _ _ hd) with hd | hd
         · exact Or.inr (Or.inr hd)
-        · exact Or.inr (Or.inl hd)
+        · exact Or.inr (Or.inl (heldOfRes_sub hd))
     refine NameOK.keeps (Γ0 := Γ) (fun d hd => ?_) hk (fun d hd hn' hY => ?_)
     · rcases hsub d hd with hd | hd | hd
       · exact hl d hd

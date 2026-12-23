@@ -135,14 +135,14 @@ theorem CtxRel.anchR {Γ Γ' : Ctx} (h : CtxRel Γ Γ') {F : List Var}
   have h1 := h.rootb p E0 h0 (hm0 ▸ hm)
   rw [hp] at h1
   cases h1
-  refine (hanch p _ h0 hm).of_regions fun v Er hEr hr => ?_
+  refine (hanch p _ h0 hm).of_regions fun v Er hEr hr ht => ?_
   -- AGORA-937: a region stays a region
   have hs := h.dom v
   rw [hEr] at hs
   obtain ⟨E1, h1⟩ := Option.isSome_iff_exists.mp hs
-  obtain ⟨E0', h0', hm1, _⟩ := h.mode v E1 h1
+  obtain ⟨E0', h0', hm1, ht1⟩ := h.mode v E1 h1
   rw [hEr] at h0'; cases h0'
-  exact ⟨E1, h1, hm1.trans hr⟩
+  exact ⟨E1, h1, hm1.trans hr, ht1.trans ht⟩
 
 theorem CtxRel.anchRH {Γ Γ' : Ctx} (h : CtxRel Γ Γ') {F : List Var}
     (hanch : RootbAnchRH Γ F) : RootbAnchRH Γ' F := by
@@ -151,14 +151,14 @@ theorem CtxRel.anchRH {Γ Γ' : Ctx} (h : CtxRel Γ Γ') {F : List Var}
   have h1 := h.rootb p E0 h0 (hm0 ▸ hm)
   rw [hp] at h1
   cases h1
-  refine fun d hd hb => (hanch p _ h0 hm d hd hb).imp id (Or.imp (fun ⟨hk, Er, hEr, hr⟩ => ⟨hk, ?_⟩) id)
+  refine fun d hd hb => (hanch p _ h0 hm d hd hb).imp id (Or.imp (fun ⟨hk, Er, hEr, hr, ht⟩ => ⟨hk, ?_⟩) id)
   -- AGORA-937: a region stays a region
   have hs := h.dom d.root
   rw [hEr] at hs
   obtain ⟨E1, h1⟩ := Option.isSome_iff_exists.mp hs
-  obtain ⟨E0', h0', hm1, _⟩ := h.mode d.root E1 h1
+  obtain ⟨E0', h0', hm1, ht1⟩ := h.mode d.root E1 h1
   rw [hEr] at h0'; cases h0'
-  exact ⟨E1, h1, hm1.trans hr⟩
+  exact ⟨E1, h1, hm1.trans hr, ht1.trans ht⟩
 
 /-- ... and a kill's sparing of the held anchors at `x`, where every
     borrowed parameter keeps its entry. -/
@@ -234,20 +234,45 @@ theorem EditArg.ctxRelH {Γ Γ1 : Ctx} {F : List Var} {op : Edit} {t : Ty} {D : 
   | trunc _ => exact CtxRel.refl _
   | set _ hy _ _ hpa => exact hpa.ctxRelH hy hanch (fun hyF hr => hyh _ rfl hyF (fun Ey' h' => by rw [hy] at h'; cases h'; exact hr))
 
+/-- A kill keeps every binding's mode and dependencies. -/
+theorem NoRootbOn.kill {Γ : Ctx} {r : Var} (h : NoRootbOn Γ r) (e : Eff) (hv : Bool) (x : Var) :
+    NoRootbOn (A2.kill e hv x Γ) r := by
+  intro p E hp hm d hd
+  simp only [A2.kill] at hp
+  obtain ⟨E0, h0, rfl⟩ := Option.map_eq_some_iff.mp hp
+  rw [killE_mode] at hm; rw [killE_vdeps] at hd
+  exact h p E0 h0 hm d hd
+
+theorem NoRootbOn.killNames {Γ : Ctx} {r : Var} (h : NoRootbOn Γ r) :
+    ∀ L : List Dep, NoRootbOn (A2.killNames L Γ) r
+  | [] => h
+  | _ :: L => (NoRootbOn.killNames h L).kill _ _ _
+
+/-- A borrowed parameter keeps its entry, so what none of them depends on
+    stays so. -/
+theorem NoRootbOn.of_rel {Γ Γ' : Ctx} {r : Var} (hno : NoRootbOn Γ r) (h : CtxRel Γ Γ') : NoRootbOn Γ' r := by
+  intro p E hp hm
+  obtain ⟨E0, h0, hm0, _⟩ := h.mode p E hp
+  have h1 := h.rootb p E0 h0 (hm0 ▸ hm)
+  rw [hp] at h1; cases h1
+  exact hno p E h0 (hm0 ▸ hm)
+
 /-- Effects below `replace` on roots that are not lent out keep every borrowed
-    parameter's entry. -/
+    parameter's entry (AGORA-1316: or a `replace` at a root none of them
+    depends on). -/
 theorem CtxRel.killNames {Γ : Ctx} {F : List Var} (hanch : RootbAnchR Γ F) :
-    ∀ ds : List Dep, (∀ d ∈ ds, d.root ∉ F ∧ d.kind.bound ≠ .replace) →
+    ∀ ds : List Dep, (∀ d ∈ ds, d.root ∉ F ∧ (d.kind.bound ≠ .replace ∨ NoRootbOn Γ d.root)) →
       (∀ d ∈ ds, RegionSpared Γ d.kind.bound false d.root) → CtxRel Γ (A2.killNames ds Γ)
   | [], _, _ => CtxRel.refl _
   | d :: ds, h, hr => by
     have h1 := CtxRel.killNames hanch ds (fun d' hd' => h d' (List.mem_cons_of_mem _ hd'))
       (fun d' hd' => hr d' (List.mem_cons_of_mem _ hd'))
     exact h1.trans (CtxRel.kill (h1.anchR hanch) (h d (by simp)).1 _ _
-      (hmn_of_ne_replace _ (h d (by simp)).2 _) ((hr d (by simp)).of_killNames ds))
+      (((h d (by simp)).2.imp (fun hb => hmn_of_ne_replace _ hb _)
+        (fun hno => ((hno.of_rel h1).noPin.kills _ _))).elim id id) ((hr d (by simp)).of_killNames ds))
 
 theorem CtxRel.killNamesH {Γ : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) :
-    ∀ ds : List Dep, (∀ d ∈ ds, d.root ∉ F ∧ d.kind.bound ≠ .replace) →
+    ∀ ds : List Dep, (∀ d ∈ ds, d.root ∉ F ∧ (d.kind.bound ≠ .replace ∨ NoRootbOn Γ d.root)) →
       (∀ d ∈ ds, RegionSpared Γ d.kind.bound false d.root) →
       (∀ d ∈ ds, HeldSpared Γ d.kind.bound false d.root) → CtxRel Γ (A2.killNames ds Γ)
   | [], _, _, _ => CtxRel.refl _
@@ -255,7 +280,8 @@ theorem CtxRel.killNamesH {Γ : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) :
     have h1 := CtxRel.killNamesH hanch ds (fun d' hd' => h d' (List.mem_cons_of_mem _ hd'))
       (fun d' hd' => hr d' (List.mem_cons_of_mem _ hd')) (fun d' hd' => hh d' (List.mem_cons_of_mem _ hd'))
     exact h1.trans (CtxRel.killH (h1.anchRH hanch) (h d (by simp)).1 _ _
-      (hmn_of_ne_replace _ (h d (by simp)).2 _) ((hr d (by simp)).of_killNames ds)
+      (((h d (by simp)).2.imp (fun hb => hmn_of_ne_replace _ hb _)
+        (fun hno => ((hno.of_rel h1).noPin.kills _ _))).elim id id) ((hr d (by simp)).of_killNames ds)
       ((hh d (by simp)).of_killNames ds))
 
 /-- AGORA-937 (item 3): a root a change may reach spares a borrowed
@@ -280,17 +306,28 @@ theorem CtxRel.editB {Γ Γ1 : Ctx} {F : List Var} (hanch : RootbAnchR Γ F) {x 
   have hE1 : Ex1 = Ex := harg.at_ne hyx hx hx1 hl1
   rw [hE1] at hx1 hthru ⊢
   have h2 : CtxRel Γ1 (killThru op Ex.ty Ex.path Γ1) := by
-    refine CtxRel.killNames (h1.anchR hanch) _ (fun d hd => ⟨?_, (thruDeps_bound hd).1⟩) fun d hd => ?_
+    refine CtxRel.killNames (h1.anchR hanch) _ (fun d hd => ?_) fun d hd => ?_
     · obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd
-      exact (hthru d0 hd0).1
+      obtain ⟨hF, _, Er, hEr, _, _, _, _, _, _, hno⟩ := hthru d0 hd0
+      have hae : argE Γ1 d0.root = Er := by unfold argE; rw [hEr]; rfl
+      refine ⟨hF, ?_⟩
+      rcases thruEff_cases Γ1 d0.root (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
+        with he | ⟨_, hm, ht⟩
+      · exact Or.inl (by simp only [Kind.bound]; rw [he]; exact Edit.effAt_ne_replace _ _ _ _)
+      · rw [hae] at hm ht; exact Or.inr (hno hm ht).1
     · -- AGORA-937: a memory root a change goes through owns its slot, or is a
-      -- region the change ends no view of
+      -- region the change ends no view of (AGORA-1316: or a `thru` region,
+      -- which no borrowed parameter holds)
       obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d0 hd0
       have hae : argE Γ1 d0.root = Er := by unfold argE; rw [hEr]; rfl
-      show RegionSpared Γ1 (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
-        false d0.root
-      rw [hae]; exact hcan.spared hEr
+      rcases thruEff_cases Γ1 d0.root (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
+        with he | ⟨_, _, ht⟩
+      · show RegionSpared Γ1 (thruEff Γ1 d0.root
+          (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)) false d0.root
+        rw [he, hae]; exact hcan.spared hEr
+      · rintro ⟨E', hE', _, ht'⟩
+        rw [hae] at ht; rw [hEr] at hE'; cases hE'; exact absurd ht' ht
   obtain ⟨E', hE', hE'c⟩ := killNames_entry (thruDeps op Γ1 Ex.ty Ex.path) hx1
   have hm' : E'.mode = Ex.mode := by rcases hE'c with rfl | rfl <;> rfl
   have ht' : E'.ty = Ex.ty := by rcases hE'c with rfl | rfl <;> rfl
@@ -309,26 +346,41 @@ theorem CtxRel.editBH {Γ Γ1 : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) {
   have hE1 : Ex1 = Ex := harg.at_ne hyx hx hx1 hl1
   rw [hE1] at hx1 hthru ⊢
   have h2 : CtxRel Γ1 (killThru op Ex.ty Ex.path Γ1) := by
-    refine CtxRel.killNamesH (h1.anchRH hanch) _ (fun d hd => ⟨?_, (thruDeps_bound hd).1⟩) (fun d hd => ?_)
-      fun d hd => ?_
+    refine CtxRel.killNamesH (h1.anchRH hanch) _ (fun d hd => ?_) (fun d hd => ?_) fun d hd => ?_
     · obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd
-      exact (hthru d0 hd0).1
+      obtain ⟨hF, _, Er, hEr, _, _, _, _, _, _, hno⟩ := hthru d0 hd0
+      have hae : argE Γ1 d0.root = Er := by unfold argE; rw [hEr]; rfl
+      refine ⟨hF, ?_⟩
+      rcases thruEff_cases Γ1 d0.root (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
+        with he | ⟨_, hm, ht⟩
+      · exact Or.inl (by simp only [Kind.bound]; rw [he]; exact Edit.effAt_ne_replace _ _ _ _)
+      · rw [hae] at hm ht; exact Or.inr (hno hm ht).1
     · -- AGORA-937: a memory root a change goes through owns its slot, or is a
-      -- region the change ends no view of
+      -- region the change ends no view of (AGORA-1316: or a `thru` region,
+      -- which no borrowed parameter holds)
       obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd
       obtain ⟨_, _, Er, hEr, _, hcan, _⟩ := hthru d0 hd0
       have hae : argE Γ1 d0.root = Er := by unfold argE; rw [hEr]; rfl
-      show RegionSpared Γ1 (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
-        false d0.root
-      rw [hae]; exact hcan.spared hEr
+      rcases thruEff_cases Γ1 d0.root (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
+        with he | ⟨_, _, ht⟩
+      · show RegionSpared Γ1 (thruEff Γ1 d0.root
+          (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)) false d0.root
+        rw [he, hae]; exact hcan.spared hEr
+      · rintro ⟨E', hE', _, ht'⟩
+        rw [hae] at ht; rw [hEr] at hE'; cases hE'; exact absurd ht' ht
     · -- AGORA-937 (route U, B2): and spares every lent `Vec`'s held anchor
-      -- there (the rule's `HeldOK`)
+      -- there (the rule's `HeldOK`; at a `thru` region, held by none)
       obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd
-      obtain ⟨_, _, Er, hEr, _, _, _, _, hho, _⟩ := hthru d0 hd0
+      obtain ⟨_, _, Er, hEr, _, _, _, _, hho, _, hno⟩ := hthru d0 hd0
       have hae : argE Γ1 d0.root = Er := by unfold argE; rw [hEr]; rfl
-      show HeldSpared Γ1 (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
-        false d0.root
-      rw [hae]; exact HeldSpared.of_heldOK hho
+      rcases thruEff_cases Γ1 d0.root (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)
+        with he | ⟨he, hm, ht⟩
+      · show HeldSpared Γ1 (thruEff Γ1 d0.root
+          (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)) false d0.root
+        rw [he, hae]; exact HeldSpared.of_heldOK hho
+      · show HeldSpared Γ1 (thruEff Γ1 d0.root
+          (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)) false d0.root
+        rw [he]; rw [hae] at hm ht; exact HeldSpared.of_heldOK ((hno hm ht).1.heldOK _)
   obtain ⟨E', hE', hE'c⟩ := killNames_entry (thruDeps op Γ1 Ex.ty Ex.path) hx1
   have hm' : E'.mode = Ex.mode := by rcases hE'c with rfl | rfl <;> rfl
   have ht' : E'.ty = Ex.ty := by rcases hE'c with rfl | rfl <;> rfl
@@ -2101,8 +2153,8 @@ theorem exitScope_kill (e : Eff) (hv : Bool) (x : Var) (Γ : Ctx) :
 /-- A destructor's call changes nothing in its caller's context: its one
     parameter is borrowed, and its argument hands it no closure. -/
 theorem callPost_dtor {Γ : Ctx} {fn : Fn} {t : Ty} {x : Var} (hps : fn.params = [(.inp, t)])
-    (hnm : mutNames Γ [x] = []) : callPost Γ fn [x] = Γ := by
-  simp [callPost, hnm, killNames, hps, callPostAux]
+    (hnm : mutNames Γ [x] = []) (hth : fn.thruOn = []) : callPost Γ fn [x] = Γ := by
+  simp [callPost, hnm, killNames, hps, callPostAux, hth]
 
 /-! ### A2-drop.1: what a panic leaves at a destructor's frame -/
 
@@ -2678,7 +2730,7 @@ theorem dtorCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
     simp [mutNames, argNames, argE, hx, hnd]
   have hcall : CallT P Γ0 F f [x] (callRes Γ0 fn [x]) Γ0 := by
     refine ⟨fn, hfn, by simp [hps], fun i hi => ?_, fun d hd => ?_,
-      CallDtorSafe.of_inp (by simp [hps]) hnm, rfl, (callPost_dtor hps hnm).symm,
+      CallDtorSafe.of_inp (by simp [hps]) hnm, rfl, (callPost_dtor hps hnm hth).symm,
       fun h => absurd h hnt, ThruCallOK.nil hth⟩
     · have hi0 : i = 0 := by simp [hps] at hi; omega
       subst hi0
@@ -3482,7 +3534,7 @@ theorem RootbAnchRS.noRoot {Γ : Ctx} {F V : List Var} (hanch : RootbAnchRS Γ F
   by_cases hb : d.kind.bound = .none
   · rcases hanch p Ep hp hm d hd hb with h | ⟨_, Er, hEr, hrg⟩ | ⟨_, hV, _⟩
     · exact hyF (hr ▸ h)
-    · rw [hr, hy] at hEr; cases hEr; exact hyr hrg
+    · rw [hr, hy] at hEr; cases hEr; exact hyr hrg.1
     · exact hV (hr ▸ hyV)
   · exact hpin p Ep hp hm d hd hb hr
 
@@ -5521,7 +5573,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
               (callRes (setE Γ x (Ex.revive x)) fn [x])
               (setE Γ x (Ex.revive x)) := by
             refine ⟨fn, hfn, by simp [hps], fun i hi => ?_, fun d hd => ?_,
-          CallDtorSafe.of_inp (by simp [hps]) hnm, rfl, (callPost_dtor hps hnm).symm,
+          CallDtorSafe.of_inp (by simp [hps]) hnm, rfl, (callPost_dtor hps hnm hth).symm,
           fun h => ?_, ThruCallOK.nil hth⟩
             · have hi0 : i = 0 := by simp [hps] at hi; omega
               subst hi0

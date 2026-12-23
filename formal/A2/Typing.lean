@@ -3445,12 +3445,138 @@ theorem recvDeps_root {c : Var} {Ec : Entry} {d : Dep} (hd : d ∈ recvDeps c Ec
     simp only at hn ⊢
     rcases hk with rfl | rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
 
+/-- AGORA-1316 (stage 4c): a text: a view of numbers alone. No value with
+    memory of its own that holds no view lies in what it reaches. -/
+def Ty.isText : Ty → Bool
+  | .slice .int => true
+  | _ => false
+
+/-- A closure is no text. -/
+theorem Ty.isText_of_undtor_fn {t : Ty} {ms : List Nat} {q : Cross} (h : t.undtor = .fn ms q) : t.isText = false := by
+  unfold Ty.isText; split
+  · cases h
+  · rfl
+
+/-- AGORA-1316 (stage 4c): a function's result is a borrow of a value with
+    memory that holds no view (a `Json`, a `Vec` of numbers). A number is none:
+    it may be read out of a text. (An owned one needs no rule: it borrows
+    nothing, and holds nothing, `ownHeld`.) -/
+def Fn.resFree (fn : Fn) : Bool := !fn.resOwn && match fn.resTy with | .int => false | t => !t.holdsView
+
+/-- Does the summary lend the result out of parameter `i`? -/
+def Fn.lendsAt (fn : Fn) (i : Nat) : Bool := (fn.lends ++ fn.rholds).any fun jk => jk.1 == i
+
+theorem Fn.lendsAt_of {fn : Fn} {jk : Nat × Kind} (h : jk ∈ fn.lends ++ fn.rholds) : fn.lendsAt jk.1 = true :=
+  List.any_eq_true.mpr ⟨jk, h, by simp⟩
+
+/-- Is parameter `i` a text (`Ty.isText`)? -/
+def Fn.textAt (fn : Fn) (i : Nat) : Bool := (fn.params[i]?.map (·.2.isText)).getD false
+
+/-- AGORA-1316 (stage 4c): the arguments whose memory a call's result may
+    reach: every one, but for a borrowed result that holds no view
+    (`Fn.resFree`), which is no part of what a text views, unless the summary
+    lends it out of that very one. Which are texts is read off the signature
+    (an argument is of its parameter's type), so no argument is looked up. -/
+def resArgsAux (fn : Fn) : Nat → List (PMode × Ty) → List Var → List Var
+  | _, _, [] => []
+  | _, [], as => as
+  | i, pt :: ps, a :: as => if pt.2.isText && !fn.lendsAt i then resArgsAux fn (i + 1) ps as
+      else a :: resArgsAux fn (i + 1) ps as
+
+def resArgs (fn : Fn) (args : List Var) : List Var :=
+  if fn.resFree then resArgsAux fn 0 fn.params args else args
+
+theorem resArgsAux_congr {fn fn' : Fn} (hl : fn'.lendsAt = fn.lendsAt) :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat), resArgsAux fn' i ps as = resArgsAux fn i ps as
+  | _, [], _ => by simp only [resArgsAux]
+  | [], _ :: _, _ => by simp only [resArgsAux]
+  | _ :: ps, _ :: as, i => by simp only [resArgsAux]; rw [hl, resArgsAux_congr hl ps as (i + 1)]
+
+theorem resArgsAux_map (fn : Fn) (ρ : Var → Var) :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat), resArgsAux fn i ps (as.map ρ) = (resArgsAux fn i ps as).map ρ
+  | _, [], _ => by simp only [resArgsAux, List.map_nil]
+  | [], _ :: _, _ => by simp only [resArgsAux, List.map_cons]
+  | _ :: ps, _ :: as, i => by
+    simp only [resArgsAux, List.map_cons]; rw [resArgsAux_map fn ρ ps as (i + 1)]; split <;> rfl
+
+theorem resArgs_map (fn : Fn) (ρ : Var → Var) (as : List Var) : resArgs fn (as.map ρ) = (resArgs fn as).map ρ := by
+  unfold resArgs; split
+  · exact resArgsAux_map ..
+  · rfl
+
+theorem mem_resArgsAux {fn : Fn} {a : Var} : ∀ {ps : List (PMode × Ty)} {as : List Var} {i : Nat},
+    a ∈ resArgsAux fn i ps as ↔
+      ∃ j, as[j]? = some a ∧ ((ps[j]?.map (·.2.isText)).getD false && !fn.lendsAt (i + j)) = false
+  | _, [], i => by simp [resArgsAux]
+  | [], b :: as, i => by simp [resArgsAux, List.mem_iff_getElem?]
+  | pt :: ps, b :: as, i => by
+    have ih := mem_resArgsAux (fn := fn) (a := a) (ps := ps) (as := as) (i := i + 1)
+    have hsh : ∀ j, i + 1 + j = i + (j + 1) := fun j => by omega
+    unfold resArgsAux
+    split
+    · rename_i hb
+      rw [ih]
+      constructor
+      · rintro ⟨j, h1, h2⟩
+        exact ⟨j + 1, by simpa using h1, by rw [← hsh, List.getElem?_cons_succ]; exact h2⟩
+      · rintro ⟨j, h1, h2⟩
+        cases j with
+        | zero => simp only [List.getElem?_cons_zero, Option.map_some, Option.getD_some, Nat.add_zero, hb] at h2; cases h2
+        | succ j => exact ⟨j, by simpa using h1, by rw [hsh]; rw [List.getElem?_cons_succ] at h2; exact h2⟩
+    · rename_i hb
+      rw [List.mem_cons, ih]
+      constructor
+      · rintro (rfl | ⟨j, h1, h2⟩)
+        · exact ⟨0, rfl, by simpa using hb⟩
+        · exact ⟨j + 1, by simpa using h1, by rw [← hsh, List.getElem?_cons_succ]; exact h2⟩
+      · rintro ⟨j, h1, h2⟩
+        cases j with
+        | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at h1; exact Or.inl h1.symm
+        | succ j => exact Or.inr ⟨j, by simpa using h1, by rw [hsh]; rw [List.getElem?_cons_succ] at h2; exact h2⟩
+
+theorem mem_resArgs_iff {fn : Fn} {args : List Var} {a : Var} : a ∈ resArgs fn args ↔
+    ∃ j, args[j]? = some a ∧ (fn.textAt j && (fn.resFree && !fn.lendsAt j)) = false := by
+  unfold resArgs Fn.textAt
+  split
+  · rename_i h; rw [mem_resArgsAux, h]; simp only [Nat.zero_add, Bool.true_and]
+  · rename_i h
+    rw [Bool.not_eq_true] at h
+    simp only [h, Bool.false_and, Bool.and_false, and_true]
+    exact List.mem_iff_getElem?
+
+theorem resArgs_sub (fn : Fn) (args : List Var) : resArgs fn args ⊆ args := fun _ h => by
+  obtain ⟨j, hj, _⟩ := mem_resArgs_iff.mp h; exact List.mem_of_getElem? hj
+
+/-- What the arguments held that the result may reach: `heldOfArgs`, of the
+    memory of `resArgs` (`heldOfRes_eq`). Where the rule leaves no argument out
+    it is `heldOfArgs` itself, which the checker has evaluated for the call's
+    `inout` arguments. -/
+def heldOfRes (Γ : Ctx) (fn : Fn) (args : List Var) : List Dep :=
+  if fn.resFree then compAll (argMem Γ (resArgsAux fn 0 fn.params args)) ++ argNames Γ args else heldOfArgs Γ args
+
+theorem heldOfRes_eq (Γ : Ctx) (fn : Fn) (args : List Var) :
+    heldOfRes Γ fn args = compAll (argMem Γ (resArgs fn args)) ++ argNames Γ args := by
+  unfold heldOfRes resArgs heldOfArgs
+  cases fn.resFree <;> rfl
+
+theorem heldOfRes_sub {Γ : Ctx} {fn : Fn} {args : List Var} : heldOfRes Γ fn args ⊆ heldOfArgs Γ args := by
+  intro d hd
+  rw [heldOfRes_eq] at hd; unfold heldOfArgs
+  rcases List.mem_append.mp hd with hd | hd
+  · refine List.mem_append_left _ (compAll_mono (fun e he => ?_) hd)
+    obtain ⟨a, ha, he⟩ := List.mem_flatMap.mp he
+    exact List.mem_flatMap.mpr ⟨a, resArgs_sub _ _ ha, he⟩
+  · exact List.mem_append_right _ hd
+
+theorem heldOfRes_nil {Γ : Ctx} {fn : Fn} {args : List Var} (h : heldOfArgs Γ args = []) :
+    heldOfRes Γ fn args = [] := List.eq_nil_of_subset_nil (h ▸ heldOfRes_sub)
+
 /-- The call's result: it borrows what the summary says it borrows, and
-    may hold whatever the arguments held. -/
+    may hold whatever the arguments held that it may reach (`heldOfRes`). -/
 def callRes (Γ : Ctx) (fn : Fn) (args : List Var) : Entry :=
   ⟨fn.resTy, resMode fn, true,
-   fn.lends.flatMap (argDeps Γ args) ++ heldOfArgs Γ args,
-   ownHeld fn.resOwn fn.resTy (fn.rholds.flatMap (argDeps Γ args) ++ heldOfArgs Γ args), false, false, false, false⟩
+   fn.lends.flatMap (argDeps Γ args) ++ heldOfRes Γ fn args,
+   ownHeld fn.resOwn fn.resTy (fn.rholds.flatMap (argDeps Γ args) ++ heldOfRes Γ fn args), false, false, false, false⟩
 
 @[simp] theorem callRes_dtor (Γ : Ctx) (fn : Fn) (args : List Var) : (callRes Γ fn args).dtor = false := rfl
 @[simp] theorem recvRes_dtor (c : Var) (Ec E : Entry) : (recvRes c Ec E).dtor = E.dtor := rfl
@@ -3461,9 +3587,135 @@ def callRes (Γ : Ctx) (fn : Fn) (args : List Var) : Entry :=
 def outHeld (Γ : Ctx) (fn : Fn) (args : List Var) (i : Nat) : List Dep :=
   (fn.outHolds.filter (fun o => o.1 == i)).flatMap (fun o => argDeps Γ args (o.2.1, o.2.2))
 
+/-- AGORA-1316 (stage 4a): the binding whose tree a `thru` argument hands
+    the callee: the argument itself, or, for a borrow of the whole of a
+    binding (`⟨r, .self⟩` its only dependency in memory), that binding. -/
+def argRootOf (Γ : Ctx) (a : Var) : Var :=
+  if (argE Γ a).mode = .bor then
+    match memDeps (argE Γ a).path with
+    | [d] => d.root
+    | _ => a
+  else a
+
+/-- ... and the way the borrow reaches it (`.self` for the whole of it, stage
+    4a; `.inner` for a part lent out of it, stage 4b). -/
+def argKindOf (Γ : Ctx) (a : Var) : Kind :=
+  if (argE Γ a).mode = .bor then
+    match memDeps (argE Γ a).path with
+    | [d] => d.kind
+    | _ => .self
+  else .self
+
+theorem argKindOf_of_ne {Γ : Ctx} {a : Var} (h : (argE Γ a).mode ≠ .bor) : argKindOf Γ a = .self := by
+  unfold argKindOf; rw [if_neg h]
+
+/-- AGORA-1316 stage 4b: an argument at a `thru` parameter that the callee's
+    changes may end, where the call places the body: a part-lend, or a
+    `thru` parameter handed on (its root a `thru` region, which may stand for
+    a part). -/
+def argPart (Γ : Ctx) (a : Var) : Prop :=
+  argKindOf Γ a ≠ .self ∨
+    ((argE Γ (argRootOf Γ a)).mode = .region ∧ (argE Γ (argRootOf Γ a)).ty ≠ .int)
+
+instance (Γ : Ctx) (a : Var) : Decidable (argPart Γ a) := by unfold argPart; infer_instance
+
+/-- ... it is bound. -/
+theorem argPart_some {Γ : Ctx} {a : Var} (h : argPart Γ a) : ∃ E, Γ a = some E := by
+  cases ha : Γ a with
+  | some E => exact ⟨E, rfl⟩
+  | none =>
+    exfalso
+    have he : argE Γ a = intE := by unfold argE; rw [ha]; rfl
+    have hk : argKindOf Γ a = .self := by unfold argKindOf; rw [he]; simp [intE, memDeps]
+    have hr : argRootOf Γ a = a := by unfold argRootOf; rw [he]; simp [intE, memDeps]
+    rcases h with h | ⟨hm, _⟩
+    · exact h hk
+    · rw [hr, he] at hm; cases hm
+
+/-- An argument reached otherwise than whole is a borrow. -/
+theorem argKindOf_bor {Γ : Ctx} {a : Var} (h : argKindOf Γ a ≠ .self) : (argE Γ a).mode = .bor :=
+  Classical.byContradiction fun hb => h (argKindOf_of_ne hb)
+
+theorem argKindOf_congr {Γ Γ' : Ctx} {a : Var} (h : argE Γ a = argE Γ' a) : argKindOf Γ a = argKindOf Γ' a := by
+  unfold argKindOf; rw [h]
+
+/-- An argument that is no borrow is its own root. -/
+theorem argRootOf_of_ne {Γ : Ctx} {a : Var} (h : (argE Γ a).mode ≠ .bor) : argRootOf Γ a = a := by
+  unfold argRootOf; rw [if_neg h]
+
+/-- ... it owns no slot: a borrow, or a region. -/
+theorem argPart_mode {Γ : Ctx} {a : Var} (h : argPart Γ a) :
+    (argE Γ a).mode = .bor ∨ (argE Γ a).mode = .region := by
+  by_cases hb : (argE Γ a).mode = .bor
+  · exact Or.inl hb
+  · rcases h with h | ⟨hm, _⟩
+    · exact absurd (argKindOf_of_ne hb) h
+    · rw [argRootOf_of_ne hb] at hm; exact Or.inr hm
+
+theorem argPart_ownSlot {Γ : Ctx} {a : Var} (h : argPart Γ a) : (argE Γ a).mode.ownSlot = false := by
+  rcases argPart_mode h with hm | hm <;> rw [hm] <;> rfl
+
+theorem argPart_not_rootb {Γ : Ctx} {a : Var} (h : argPart Γ a) : (argE Γ a).mode ≠ .rootb := by
+  rcases argPart_mode h with hm | hm <;> rw [hm] <;> simp
+
+theorem argPart_not_fixed {Γ : Ctx} {a : Var} (h : argPart Γ a) : ¬ (argE Γ a).fixed := by
+  rcases argPart_mode h with hm | hm <;> simp [Entry.fixed, hm]
+
+/-- The root depends on the context only through the argument's entry. -/
+theorem argRootOf_congr {Γ Γ' : Ctx} {a : Var} (h : argE Γ a = argE Γ' a) : argRootOf Γ a = argRootOf Γ' a := by
+  unfold argRootOf; rw [h]
+
+/-- A borrow reaching one binding, in one way, has it as its root. -/
+theorem argRootOf_eq_of {Γ : Ctx} {a r : Var} {k : Kind} (hb : (argE Γ a).mode = .bor)
+    (hm : memDeps (argE Γ a).path = [⟨r, k⟩]) : argRootOf Γ a = r := by
+  unfold argRootOf; rw [if_pos hb, hm]
+
+theorem argKindOf_eq_of {Γ : Ctx} {a r : Var} {k : Kind} (hb : (argE Γ a).mode = .bor)
+    (hm : memDeps (argE Γ a).path = [⟨r, k⟩]) : argKindOf Γ a = k := by
+  unfold argKindOf; rw [if_pos hb, hm]
+
+/-- A borrow's root is its one dependency in memory, reached its way, or
+    the argument is its own root. -/
+theorem argRootOf_cases (Γ : Ctx) (a : Var) :
+    (argRootOf Γ a = a ∧ argKindOf Γ a = .self) ∨
+      ((argE Γ a).mode = .bor ∧ memDeps (argE Γ a).path = [⟨argRootOf Γ a, argKindOf Γ a⟩]) := by
+  unfold argRootOf argKindOf
+  by_cases hb : (argE Γ a).mode = .bor
+  · rw [if_pos hb, if_pos hb]
+    split
+    · rename_i d h; exact Or.inr ⟨hb, by rw [h]⟩
+    · exact Or.inl ⟨rfl, rfl⟩
+  · rw [if_neg hb, if_neg hb]; exact Or.inl ⟨rfl, rfl⟩
+
+/-- AGORA-1316 (stage 4): the effect a change through a borrow has at a
+    root: at a `thru` parameter's region (a region of an owning type), every
+    dependency on it ends, as the caller's change at the argument's roots,
+    seeing kinds coarse, will end them; elsewhere its effect there. -/
+def thruEff (Γ : Ctx) (r : Var) (e : Eff) : Eff :=
+  if (argE Γ r).mode = .region ∧ (argE Γ r).ty ≠ .int then .replace else e
+
+theorem argE_noRegion {Γ : Ctx} (hnr : ∀ v E, Γ v = some E → E.mode ≠ .region) {r : Var} :
+    ¬ ((argE Γ r).mode = .region ∧ (argE Γ r).ty ≠ .int) := fun ⟨hm, _⟩ => by
+  unfold argE at hm
+  cases h : Γ r with
+  | none => rw [h] at hm; cases hm
+  | some E => rw [h] at hm; exact hnr r E h hm
+
+theorem thruEff_cases (Γ : Ctx) (r : Var) (e : Eff) :
+    thruEff Γ r e = e ∨ (thruEff Γ r e = .replace ∧ (argE Γ r).mode = .region ∧ (argE Γ r).ty ≠ .int) := by
+  unfold thruEff
+  by_cases h : (argE Γ r).mode = .region ∧ (argE Γ r).ty ≠ .int
+  · exact Or.inr ⟨by rw [if_pos h], h⟩
+  · exact Or.inl (by rw [if_neg h])
+
+theorem thruEff_of {Γ : Ctx} {r : Var} {e : Eff} (h : ¬ ((argE Γ r).mode = .region ∧ (argE Γ r).ty ≠ .int)) :
+    thruEff Γ r e = e := by
+  unfold thruEff; rw [if_neg h]
+
 /-- The context after the call, parameter by parameter (from index `i`):
     a `sink` argument is moved, an `inout` argument is changed as the
-    summary allows, and holds what the callee stored into it. -/
+    summary allows, and holds what the callee stored into it; a part lent
+    out of a root, at a `thru` parameter, ends (stage 4b). -/
 def callPostAux (Γ0 : Ctx) (fn : Fn) (args : List Var) :
     List (PMode × Ty) → List Var → Nat → Ctx → Ctx
   | (.sink, _) :: ps, a :: as, i, Γ =>
@@ -3474,7 +3726,15 @@ def callPostAux (Γ0 : Ctx) (fn : Fn) (args : List Var) :
         (setE (kill b t.elem.holdsView a Γ) a
           { argE Γ0 a with heldFresh := (if t.holdsView then false else (argE Γ0 a).heldFresh), held := if t.holdsView then
               (argE Γ0 a).held ++ outHeld Γ0 fn args i ++ heldOfArgs Γ0 args else (argE Γ0 a).held })
-  | (.inp, _) :: ps, _ :: as, i, Γ => callPostAux Γ0 fn args ps as (i + 1) Γ
+  -- (AGORA-1316 stage 4b: at a part parameter, what the callee's change at
+  -- the argument's root ends where the call places the body ends: the
+  -- argument, when it is a part-lend or a `thru` parameter handed on;
+  -- nothing else live, `ThruArgsOK`)
+  | (.inp, _) :: ps, a :: as, i, Γ =>
+      callPostAux Γ0 fn args ps as (i + 1)
+        (if fn.thruOn.contains i ∧ fn.thruPart.contains i then
+            kill (thruEff Γ0 (argRootOf Γ0 a) .drop) false (argRootOf Γ0 a) Γ
+          else Γ)
   | _, _, _, Γ => Γ
 
 /-- Running the closures handed to a call ends what their changes end (a
@@ -3661,6 +3921,18 @@ theorem Eff.kills_drop {e : Eff} {hv : Bool} {k : Kind} (he : e.le .drop) (h : e
     Eff.drop.kills hv k = true := by
   cases e <;> cases k <;> simp_all [Eff.kills, Eff.le, Eff.leb]
 
+/-- A kill hits what a narrower one hits. -/
+theorem hits_monoE {e e' : Eff} {hv : Bool} {x : Var} {E : Entry} (hk : ∀ k, e.kills hv k = true → e'.kills hv k = true)
+    (h : hits e hv x E = true) : hits e' hv x E = true := by
+  unfold hits at h ⊢
+  simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at h ⊢
+  obtain ⟨hg, d, hd, hr, hke⟩ := h
+  exact ⟨hg, d, hd, hr, hk _ hke⟩
+
+/-- `.replace` ends every kind. -/
+theorem Eff.kills_replace (hv : Bool) (k : Kind) : Eff.replace.kills hv k = true := by
+  cases k <;> rfl
+
 /-- What a `.drop` hits not, a change up to `.drop` hits not. -/
 theorem hits_of_drop {e : Eff} {hv : Bool} {x : Var} {E : Entry} (he : e.le .drop)
     (h : hits .drop hv x E = false) : hits e hv x E = false := by
@@ -3723,7 +3995,7 @@ theorem Edit.effAt_not_realloc {op : Edit} {k : Kind} {s rv : Bool} (h : op.effA
     on `r`, whose changed node's elements hold no views. So the kills of a
     change through a borrow are `killNames`, and its lemmas apply. -/
 def thruDeps (op : Edit) (Γ : Ctx) (tx : Ty) (P : List Dep) : List Dep :=
-  (memDeps P).map fun d => ⟨d.root, .name (op.effAt d.kind (decide ((argE Γ d.root).ty = tx)) (argE Γ d.root).rvec) .int⟩
+  (memDeps P).map fun d => ⟨d.root, .name (thruEff Γ d.root (op.effAt d.kind (decide ((argE Γ d.root).ty = tx)) (argE Γ d.root).rvec)) .int⟩
 
 /-- What a change through a borrow (of type `tx`, path `P`) ends: on each
     memory root, what its effect there ends. -/
@@ -3732,7 +4004,7 @@ def killThru (op : Edit) (tx : Ty) (P : List Dep) (Γ : Ctx) : Ctx :=
 
 theorem mem_thruDeps {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} {d : Dep} :
     d ∈ thruDeps op Γ tx P ↔ ∃ d0 ∈ memDeps P, d = ⟨d0.root,
-      .name (op.effAt d0.kind (decide ((argE Γ d0.root).ty = tx)) (argE Γ d0.root).rvec) .int⟩ := by
+      .name (thruEff Γ d0.root (op.effAt d0.kind (decide ((argE Γ d0.root).ty = tx)) (argE Γ d0.root).rvec)) .int⟩ := by
   unfold thruDeps
   simp only [List.mem_map]
   constructor
@@ -3742,10 +4014,31 @@ theorem mem_thruDeps {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} {d : Dep} :
 /-- The kills of a change through a borrow are effects below `.replace`,
     with no views among the elements. -/
 theorem thruDeps_bound {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep} {d : Dep}
+    (hnr : ∀ v E, Γ v = some E → E.mode ≠ .region)
     (hd : d ∈ thruDeps op Γ tx P) : d.kind.bound ≠ .replace ∧ d.kind.bound ≠ .none ∧
       d.kind.bound.le .drop ∧ d.kind.isName = true := by
   obtain ⟨d0, _, rfl⟩ := mem_thruDeps.mp hd
+  rw [thruEff_of (argE_noRegion hnr)]
   exact ⟨Edit.effAt_ne_replace _ _ _ _, Edit.effAt_ne_none _ _ _ _, Edit.effAt_le_drop _ _ _ _, rfl⟩
+
+/-- Where no root of the path is a `thru` region, a change through a
+    borrow has its effect at every root. -/
+theorem thruDeps_eq {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep}
+    (h : ∀ d ∈ memDeps P, ¬((argE Γ d.root).mode = .region ∧ (argE Γ d.root).ty ≠ .int)) :
+    thruDeps op Γ tx P = (memDeps P).map fun d =>
+      ⟨d.root, .name (op.effAt d.kind (decide ((argE Γ d.root).ty = tx)) (argE Γ d.root).rvec) .int⟩ := by
+  unfold thruDeps
+  exact List.map_congr_left fun d hd => by rw [thruEff_of (h d hd)]
+
+/-- Where no binding is a region (a store's context, `MInv.noRegion`), a
+    change through a borrow has its effect at every root. -/
+theorem thruDeps_noRegion {op : Edit} {Γ : Ctx} {tx : Ty} {P : List Dep}
+    (hnr : ∀ v E, Γ v = some E → E.mode ≠ .region) :
+    thruDeps op Γ tx P = (memDeps P).map fun d =>
+      ⟨d.root, .name (op.effAt d.kind (decide ((argE Γ d.root).ty = tx)) (argE Γ d.root).rvec) .int⟩ := by
+  unfold thruDeps
+  refine List.map_congr_left fun d _ => ?_
+  rw [thruEff_of (argE_noRegion hnr)]
 
 /-- AGORA-937 (item 3): a root a change may reach: a live binding, or a
     region (`regionE`, never live: it has no slot of its own). -/
@@ -3782,6 +4075,18 @@ theorem HeldAnch.of_eq {E E' : Entry} {d : Dep} (hp : E'.path = E.path) (hh : E'
   obtain ⟨h1, h2, h3, h4⟩ := h
   exact ⟨hp ▸ h1, hh ▸ h2, ht ▸ h3, h4⟩
 
+/-- AGORA-1316 (stage 4): no borrowed parameter depends on `r` at all. -/
+def NoRootbOn (Γ : Ctx) (r : Var) : Prop :=
+  ∀ p E, Γ p = some E → E.mode = .rootb → ∀ d ∈ E.vdeps, d.root ≠ r
+
+/-- AGORA-1316 (stage 4): what ending every dependency on `r` asks: no
+    borrowed parameter depends on it, and no binding that may run a
+    destructor views it in memory. -/
+def ThruFree (Γ : Ctx) (r : Var) : Prop := NoRootbOn Γ r ∧ DtorSafe Γ .replace false r
+
+theorem NoRootbOn.noPin {Γ : Ctx} {r : Var} (h : NoRootbOn Γ r) : NoPin Γ r :=
+  fun p E hp hm d hd _ => h p E hp hm d hd
+
 /-- AGORA-937 (3d, route U): a change at `r` by effect `e` (`hv = false`)
     ends no lent `Vec`'s held anchor there. -/
 def HeldOK (Γ : Ctx) (e : Eff) (r : Var) : Prop :=
@@ -3789,6 +4094,9 @@ def HeldOK (Γ : Ctx) (e : Eff) (r : Var) : Prop :=
     e.kills false d.kind = false
 
 /-- A change that ends no view and no handle is one. -/
+theorem NoRootbOn.heldOK {Γ : Ctx} {r : Var} (h : NoRootbOn Γ r) (e : Eff) : HeldOK Γ e r :=
+  fun p E hp hm d hd hr _ => absurd hr (h p E hp hm d (by simp [Entry.vdeps, hd]))
+
 theorem HeldOK.of_kills {Γ : Ctx} {e : Eff} (r : Var) (hk : e.kills false .view = false)
     (hks : e.kills false .self = false) : HeldOK Γ e r := by
   intro _ _ _ _ d _ _ h; rcases h with h | h <;> rw [h] <;> assumption
@@ -3832,19 +4140,24 @@ def ThruOKR (Γ1 : Ctx) (F : List Var) (op : Edit) (tx : Ty) (P : List Dep) : Pr
       ThruCanDo Er (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) ∧
       DtorSafe Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) false d.root ∧
       d.kind.viaPay ≠ true ∧ HeldOK Γ1 (op.effAt d.kind (decide (Er.ty = tx)) Er.rvec) d.root ∧
-      OwnFree d.root Er
+      OwnFree d.root Er ∧
+      -- AGORA-1316 (stage 4): a change through a `thru` parameter ends every
+      -- dependency on its region (`thruEff`), which no borrowed parameter
+      -- holds and no binding that may run a destructor views (`ThruFree`)
+      (Er.mode = .region → Er.ty ≠ .int → ThruFree Γ1 d.root)
 
 theorem ThruOK.toR {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
     (h : ThruOK Γ1 F op tx P) : ThruOKR Γ1 F op tx P := fun d hd => by
-  obtain ⟨h1, h2, Er, hEr, hl, hc, hds, hsh⟩ := h d hd
-  exact ⟨h1, h2, Er, hEr, Or.inl hl, Or.inl hc, hds, hsh⟩
+  obtain ⟨h1, h2, Er, hEr, hl, hc, hds, hvp, hho, hof⟩ := h d hd
+  exact ⟨h1, h2, Er, hEr, Or.inl hl, Or.inl hc, hds, hvp, hho, hof,
+    fun hm => absurd hc.ownSlot (by rw [hm]; simp [Mode.ownSlot])⟩
 
 /-- With no region bound, the two agree. -/
 theorem ThruOKR.toOK {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
     (h : ThruOKR Γ1 F op tx P) (hnr : ∀ v E, Γ1 v = some E → E.mode ≠ .region) : ThruOK Γ1 F op tx P :=
   fun d hd => by
-    obtain ⟨h1, h2, Er, hEr, hl, hc, hds, hsh⟩ := h d hd
-    exact ⟨h1, h2, Er, hEr, hl.live (hnr _ _ hEr), hc.toCanDo (hnr _ _ hEr), hds, hsh⟩
+    obtain ⟨h1, h2, Er, hEr, hl, hc, hds, hvp, hho, hof, _⟩ := h d hd
+    exact ⟨h1, h2, Er, hEr, hl.live (hnr _ _ hEr), hc.toCanDo (hnr _ _ hEr), hds, hvp, hho, hof⟩
 
 theorem ThruOKR.noShare {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
     (h : ThruOKR Γ1 F op tx P) : ∀ d ∈ memDeps P, d.kind.viaPay ≠ true := fun d hd => by
@@ -3862,7 +4175,7 @@ theorem ThruOK.ownFree {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : Lis
 theorem ThruOKR.ownFree {Γ1 : Ctx} {F : List Var} {op : Edit} {tx : Ty} {P : List Dep}
     (h : ThruOKR Γ1 F op tx P) : ∀ d ∈ memDeps P, ∃ Er, Γ1 d.root = some Er ∧ ThruLive Er ∧
       OwnFree d.root Er := fun d hd => by
-  obtain ⟨_, _, Er, hEr, hl, _, _, _, _, hof⟩ := h d hd
+  obtain ⟨_, _, Er, hEr, hl, _, _, _, _, hof, _⟩ := h d hd
   exact ⟨Er, hEr, hl, hof⟩
 
 /-! #### A view stored through a borrow (Agora #295, `StmtT.editBV`) -/
@@ -4280,42 +4593,14 @@ def thruOK (fn : Fn) : Prop :=
     where a `thru` callee is typed, a `thru` region (of an owning type): a
     `thru` parameter passed on, which the lift places at its caller's root. -/
 def ThruRootDo (Ea : Entry) : Prop :=
-  (canDo Ea.mode .drop ∧ Ea.held = []) ∨ (Ea.mode = .region ∧ Ea.ty ≠ .int)
+  (canDo Ea.mode .drop ∧ Ea.held = [] ∧ Ea.ty.holdsView = false ∧ Ea.ty ≠ .int) ∨
+    (Ea.mode = .region ∧ Ea.ty ≠ .int)
 
-/-- AGORA-1316 (stage 4a): the binding whose tree a `thru` argument hands
-    the callee: the argument itself, or, for a borrow of the whole of a
-    binding (`⟨r, .self⟩` its only dependency in memory), that binding. -/
-def argRootOf (Γ : Ctx) (a : Var) : Var :=
-  if (argE Γ a).mode = .bor then
-    match memDeps (argE Γ a).path with
-    | [⟨r, .self⟩] => r
-    | _ => a
-  else a
-
-/-- An argument that is no borrow is its own root. -/
-theorem argRootOf_of_ne {Γ : Ctx} {a : Var} (h : (argE Γ a).mode ≠ .bor) : argRootOf Γ a = a := by
-  unfold argRootOf; rw [if_neg h]
-
-/-- The root depends on the context only through the argument's entry. -/
-theorem argRootOf_congr {Γ Γ' : Ctx} {a : Var} (h : argE Γ a = argE Γ' a) : argRootOf Γ a = argRootOf Γ' a := by
-  unfold argRootOf; rw [h]
-
-/-- A borrow reaching one binding by `.self` alone has it as its root. -/
-theorem argRootOf_eq_of {Γ : Ctx} {a r : Var} (hb : (argE Γ a).mode = .bor)
-    (hm : memDeps (argE Γ a).path = [⟨r, .self⟩]) : argRootOf Γ a = r := by
-  unfold argRootOf; rw [if_pos hb, hm]
-
-/-- A borrow's root is what it reaches by `.self`, its one dependency in
-    memory, or itself. -/
-theorem argRootOf_cases (Γ : Ctx) (a : Var) :
-    argRootOf Γ a = a ∨ ((argE Γ a).mode = .bor ∧ memDeps (argE Γ a).path = [⟨argRootOf Γ a, .self⟩]) := by
-  unfold argRootOf
-  by_cases hb : (argE Γ a).mode = .bor
-  · rw [if_pos hb]
-    split
-    · rename_i r h; exact Or.inr ⟨hb, by rw [h]⟩
-    · exact Or.inl rfl
-  · rw [if_neg hb]; exact Or.inl rfl
+/-- AGORA-1316 (stage 4b): a `.drop` ends every way of reaching a root but
+    its handle, by name, or through a share. -/
+theorem Eff.drop_kills_of {k : Kind} (h1 : k ≠ .self) (h2 : k.isName = false) (h3 : k.viaPay ≠ true) :
+    Eff.drop.kills false k = true := by
+  cases k <;> simp_all [Eff.kills, Kind.isName, Kind.viaPay]
 
 /-- AGORA-1316 (A2/THRU_PARAM_DESIGN.md, stages 3 and 4a): what a call asks
     of the argument at each `thru` parameter of the callee, and of its root
@@ -4333,10 +4618,12 @@ theorem argRootOf_cases (Γ : Ctx) (a : Var) :
     holds it, an `href` to the root's node (`lendSlot`). -/
 def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
   ∀ p ∈ fn.thruOn, ∃ Ea, Γ (argRootOf Γ (args.getD p 0)) = some Ea ∧ ThruLive Ea ∧ ThruRootDo Ea ∧
-    argRootOf Γ (args.getD p 0) ∉ F ∧ Ea.dbind = false ∧ DtorSafe Γ .drop false (argRootOf Γ (args.getD p 0)) ∧
+    argRootOf Γ (args.getD p 0) ∉ F ∧ Ea.dbind = false ∧
+    DtorSafe Γ (thruEff Γ (argRootOf Γ (args.getD p 0)) .drop) false (argRootOf Γ (args.getD p 0)) ∧
     -- (no live binding is hit by a `.drop` of it: what depends on it by
     -- name, or on its handle alone, stays; no other argument depends on it)
-    (∀ v E, Γ v = some E → E.live = true → hits .drop false (argRootOf Γ (args.getD p 0)) E = false) ∧
+    (∀ v E, Γ v = some E → E.live = true → (v ≠ args.getD p 0 ∨ ¬ argPart Γ (args.getD p 0)) →
+      hits (thruEff Γ (argRootOf Γ (args.getD p 0)) .drop) false (argRootOf Γ (args.getD p 0)) E = false) ∧
     (∀ j < args.length, j ≠ p → ∀ Eb, Γ (args.getD j 0) = some Eb →
       argRootOf Γ (args.getD p 0) ∉ roots Eb.vdeps) ∧
     (∀ j < args.length, j ≠ p → args.getD j 0 ≠ argRootOf Γ (args.getD p 0) ∧
@@ -4350,13 +4637,49 @@ def ThruArgsOK (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
     -- (stage 4a) the argument: the root itself, or a live borrow of the
     -- whole of it, of its type, depending on it by its path alone
     argRootOf Γ (args.getD p 0) ∉ roots (argE Γ (args.getD p 0)).held ∧
-    (∀ d ∈ (argE Γ (args.getD p 0)).path, d.root = argRootOf Γ (args.getD p 0) → d.kind = .self) ∧
-    (argRootOf Γ (args.getD p 0) = args.getD p 0 ∨
-      ∃ Eb, Γ (args.getD p 0) = some Eb ∧ Eb.live = true ∧ Eb.ty = Ea.ty ∧ memDeps Eb.held = [] ∧
-        Eb.ty ≠ .int)
+    (∀ d ∈ (argE Γ (args.getD p 0)).path, d.root = argRootOf Γ (args.getD p 0) → d.kind.isName = false) ∧
+    ((argRootOf Γ (args.getD p 0) = args.getD p 0 ∧ argKindOf Γ (args.getD p 0) = .self) ∨
+      ∃ Eb, Γ (args.getD p 0) = some Eb ∧ Eb.live = true ∧
+        (argKindOf Γ (args.getD p 0) = .self → Eb.ty = Ea.ty) ∧ memDeps Eb.held = [] ∧
+        Eb.ty ≠ .int ∧ (argKindOf Γ (args.getD p 0)).viaPay ≠ true) ∧
+    -- (stage 4b) a part-lend only at a part parameter
+    (argKindOf Γ (args.getD p 0) ≠ .self → p ∈ fn.thruPart) ∧
+    -- ... and a `thru` parameter handed on, on whose region no borrowed
+    -- parameter depends (the call's end at a part parameter ends every
+    -- dependency on it, as step 1's change does: `ThruFree`)
+    (Ea.mode = .region → NoRootbOn Γ (argRootOf Γ (args.getD p 0)))
 
 theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : fn.thruOn = []) :
     ThruArgsOK Γ F fn args := fun p hp => by rw [h] at hp; cases hp
+
+/-- AGORA-1316 (stage 4b): ... and every live fixed binding (a borrowed or an
+    `inout` parameter): none is the argument. -/
+theorem ThruArgsOK.fixed {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : ThruArgsOK Γ F fn args)
+    {p : Var} {Ep : Entry} (hp : Γ p = some Ep) (hf : Ep.fixed) (hl : Ep.live = true)
+    {j : Nat} (hj : j ∈ fn.thruOn) :
+    hits (thruEff Γ (argRootOf Γ (args.getD j 0)) .drop) false (argRootOf Γ (args.getD j 0)) Ep = false := by
+  obtain ⟨_, _, _, _, _, _, _, hno, _⟩ := h j hj
+  refine hno p Ep hp hl ?_
+  by_cases hpa : argPart Γ (args.getD j 0)
+  · refine Or.inl fun he => ?_
+    have hm := argPart_mode hpa
+    rw [← he] at hm; unfold argE at hm; rw [hp] at hm; simp only [Option.getD_some] at hm
+    rcases hf with h' | ⟨_, h', _⟩ <;> rw [h'] at hm <;> simp at hm
+  · exact Or.inr hpa
+
+/-- AGORA-1316 (stage 4b): the end at a part parameter's argument's root
+    spares every live borrowed parameter: none is the argument (a borrow or
+    a region), so none is hit (`ThruArgsOK`'s frame clause). -/
+theorem ThruArgsOK.rootb {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h : ThruArgsOK Γ F fn args)
+    {p : Var} {Ep : Entry} (hp : Γ p = some Ep) (hrb : Ep.mode = .rootb) (hl : Ep.live = true)
+    {j : Nat} (hj : j ∈ fn.thruOn) :
+    hits (thruEff Γ (argRootOf Γ (args.getD j 0)) .drop) false (argRootOf Γ (args.getD j 0)) Ep = false := by
+  obtain ⟨_, _, _, _, _, _, _, hno, _⟩ := h j hj
+  refine hno p Ep hp hl ?_
+  by_cases hpa : argPart Γ (args.getD j 0)
+  · refine Or.inl fun he => argPart_not_rootb hpa ?_
+    rw [← he]; unfold argE; rw [hp]; exact hrb
+  · exact Or.inr hpa
 
 /-- AGORA-1316 (stage 3b): what a call asks of a callee with `thru`
     parameters: its `thru` list well formed (`thruOK`), its body making no
@@ -4370,7 +4693,8 @@ theorem ThruArgsOK.nil {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var} (h 
     argument at a `thru` parameter fit (`ThruArgsOK`). -/
 def ThruCallOK (P : Prog) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Prop :=
   (fn.thruOn ≠ [] → thruOK fn ∧
-    (∀ g ∈ fn.body.calls, ThruFn P g → ∃ fg, P[g]? = some fg ∧ fg.thruOn ≠ []) ∧ fn.keeps = [] ∧
+    (∀ g ∈ fn.body.calls, ThruFn P g → ∃ fg, P[g]? = some fg ∧ fg.thruOn ≠ [] ∧
+      (fn.thruPart ≠ [] → fg.thruPart = fg.thruOn)) ∧ fn.keeps = [] ∧ fn.thruPart ⊆ fn.thruOn ∧
     fn.body.Thru P ∧ callR Γ args = []) ∧
     ThruArgsOK Γ F fn args
 
@@ -4705,6 +5029,19 @@ def isRegionIdx (fn : Fn) (r : Nat) : Bool :=
 def isOutRegion (fn : Fn) (r : Nat) : Bool :=
   isRegionIdx fn r && !fn.thruOn.contains (r - fn.nvars)
 
+/-- AGORA-1316 (stage 4c): a region a view may leave the call through in the
+    result: a text's only for a result that may reach one (`resArgs`). -/
+def isResRegion (fn : Fn) (r : Nat) : Bool :=
+  isOutRegion fn r && !(fn.textAt (r - fn.nvars) &&
+    (fn.resFree && !fn.lendsAt (r - fn.nvars)))
+
+theorem isResRegion.out {fn : Fn} {r : Nat} (h : isResRegion fn r = true) : isOutRegion fn r = true := by
+  unfold isResRegion at h; simp only [Bool.and_eq_true] at h; exact h.1
+
+/-- ... every region there is, where the result may reach a text's. -/
+theorem isResRegion_eq {fn : Fn} (hf : fn.resFree = false) (r : Nat) : isResRegion fn r = isOutRegion fn r := by
+  simp [isResRegion, hf]
+
 theorem isOutRegion.of_nil {fn : Fn} {r : Nat} {Q : Prop} (h : fn.thruOn = []) :
     isRegionIdx fn r = true ∨ Q → isOutRegion fn r = true ∨ Q := by
   unfold isOutRegion; rw [h]; simp
@@ -4734,6 +5071,9 @@ theorem isRegionIdx_iff_nil {fn : Fn} {r : Nat} (ht : fn.thruOn = []) :
     fn.nvars`, `FnOK`). -/
 theorem isRegionIdx_ge {fn : Fn} {r : Nat} (h : isRegionIdx fn r = true) : fn.nvars ≤ r :=
   (isRegionIdx_iff.mp h).1
+
+theorem isRegionIdx_lt {fn : Fn} {r : Nat} (h : isRegionIdx fn r = true) : r - fn.nvars < fn.params.length :=
+  (isRegionIdx_iff.mp h).2.1
 
 /-- ... its entry: a root of the callee's typing only, holding nothing, never
     live and never named by the body. -/

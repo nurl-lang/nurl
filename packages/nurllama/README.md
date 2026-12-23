@@ -54,7 +54,7 @@ resident at a time.
 | | |
 |---|---|
 | `start [-y]` | interactive setup wizard → config + a **web chat server** (below). `-y` reuses the saved config. |
-| `pull <src> [--name N]` | `hf.co/ORG/REPO/FILE.gguf` (`$HF_ENDPOINT` for a mirror) or any URL. Resumes an interrupted download. A Qwen4 model's MTP file comes along, recorded in N's manifest (not a model of its own; `rm N` removes it with N). |
+| `pull <src> [--name N]` | `hf.co/ORG/REPO/FILE.gguf` (`$HF_ENDPOINT` for a mirror) or any URL. Resumes an interrupted download. A Qwen4 or NemoChonk model's MTP file comes along, recorded in N's manifest (not a model of its own; `rm N` removes it with N). |
 | `run <model> "<prompt>"` | `-n` tokens, `--temp` (0 = greedy), `--topk`, `--topp`, `--seed`, `--ctx` |
 | `chat <model>` | interactive; uses the model's own chat template |
 | `serve [model] [--host] [--port] [--weights F]` | ollama- and OpenAI-compatible APIs + web chat UI on 11434; `model` is the default the web UI and the APIs use |
@@ -243,7 +243,7 @@ opens uses these weights — serve one model when using it.
 
 ## What it runs
 
-**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen35moe`, `qwen4exp`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
+**Architectures:** `llama`, `qwen2`, `qwen3`, `qwen35`, `qwen35moe`, `qwen4exp`, `nemochonk`, `gemma3`, `gemma4`, `phi3`, `llada2` and `glm-dsa`. Each model's own
 metadata decides the details that actually change the output — get one
 wrong and the model still runs while quietly producing nonsense, so
 nurllama reads them from the file rather than guessing:
@@ -338,10 +338,10 @@ nurllama reads them from the file rather than guessing:
   The file's MTP block is a full-attention layer with that MoE, and
   drafts one token a step. Tokenizer, chat template and vision projector
   are qwen35's. Qwen3.6-35B-A3B at Q6_K (28.5 GB) does not fit an RTX
-  4090: its routed experts go through the expert cache (below), 7409 of
-  10240 resident (21.1 GB of device memory in all), and it decodes at ~14
-  tok/s, ~26 with the MTP drafts (0.93 kept a step), and prefills 512
-  tokens at ~830 tok/s. It gives llama.cpp's greedy text and top-5 on the
+  4090: its routed experts go through the expert cache (below), 8400 of
+  10240 resident under `--ctx max`, and over HTTP it answers a 2000-token
+  prompt at ~140 tok/s, ~180 with the MTP drafts (0.9 kept a step), the
+  first token after 2.4 s. It gives llama.cpp's greedy text and top-5 on the
   same file; a split over a second card does not help (a split keeps each
   device's experts whole, and the GTX 970 beside it holds too few).
 
@@ -361,15 +361,41 @@ nurllama reads them from the file rather than guessing:
   - The FFN is a softmax-routed MoE (256 experts, 8 a token, renormalised)
     with a sigmoid-gated shared expert.
   - Layer 1 adds **per-layer embeddings**: an n-gram hash of the recent
-    tokens picks rows of a 14 GB table that stays in host memory (only the
-    rows a chunk needs go up); they gate a value into every stream, and a
-    dilated convolution over the recent history adds local context.
+    tokens picks rows of a table (14 GB at Q4_K_M, 21 GB at Q8_0) that stays
+    in the file: a thread reads a prompt's rows ahead of it, page by page,
+    and the device dequantises them. They gate a value into every stream,
+    and a dilated convolution over the recent history adds local context.
   The tokenizer split is Qwen3.5's. On an RTX 4090 with the last layer on
   a GTX 970 (the Q4_K_M needs both cards' memory) it prefills at ~2370
   tok/s and decodes at ~130 tok/s, ~170 with the drafts of its
   multi-token-prediction block (`mtp-*.gguf`, a file of its own: see
   *Drafts* below); llama.cpp on the 4090 alone, four layers' experts on
   the CPU, measured 47–77 tok/s decode and ~1400 prefill.
+
+* **nemochonk** — Mistral's NemoChonk (NemoChonk-Nano-95B-A7B and its
+  finetunes), a hybrid whose experts come in a 4-bit floating-point type.
+  - The residual is three streams with constant weights: a block reads one
+    weighted sum of them, RMSNormed, and writes back through a small
+    mixing matrix (the output reads them the same way).
+  - Most layers mix tokens by a **Gated DeltaProduct**: qwen35's Gated
+    DeltaNet with three key/value pairs a position instead of one, applied
+    to the recurrent state in turn. One kernel pass does all three.
+  - The others are **multi-query attention** without a rotary, each
+    position attending the 2048 keys GLM-5's kind of lightning indexer ranks
+    highest: a position of context takes 12 KB over the whole model, 6 KB
+    with `q4` KV rows.
+  - The MoE (512 experts, 10 a token, sigmoid-routed) works in a **latent**
+    space a quarter of the residual's width, its activation a squared,
+    softly clamped ReLU without a gate. The router reads the streams *before*
+    the layer's token mixer, the shared expert after it.
+  - The published files hold the experts as **MXFP4** (GGUF type 39: an
+    exponent for 32 four-bit floats, decoded inside the matvec); 48 GB of
+    them stream through the expert cache (below), and the full 1 048 576
+    positions fit a 24 GB card beside it.
+  Its MTP block, `mtp-*.gguf`, drafts as Qwen4's does (*Drafts* below), and
+  its chat is Mistral's reasoning dialect, tools and effort included.
+  The vision projector its repositories carry is not read: an image sent
+  to the model is refused.
 
 * **llada2** — LLaDA2.x, a **diffusion** MoE, and a different *decode*,
   not just a different shape. Attention is bidirectional; generation
@@ -506,7 +532,7 @@ the same kernels run over the slots — only the expert table changes,
 expert → slot — so the **logits are those of the all-resident run, byte
 for byte**, with any number of slots: a prefill chunk whose experts are
 more than the slots runs them in rounds. Every way experts are stored
-streams: a GGUF's stacks (f32 and q8_0 through the batched expert matvec,
+streams: a GGUF's stacks (f32, q8_0 and mxfp4 through the batched expert matvec,
 the other types one matvec per position and expert, a type without a
 device kernel as f32), a checkpoint's per-expert or fused tensors, and
 **EXL3** tensor groups — whole, or cut by whole tiles into tensor-parallel
@@ -537,8 +563,18 @@ experts go through a queue: the next batches are read while one is on its way
 to the device.
 On an RTX 4090 with 31 GB of RAM, Qwen4-35B-A3B Q8_0 — 40 GB, half its
 experts on the device — answers 2000- and 16 000-token prompts it has not
-seen at 60–70 tok/s over HTTP once warm; `nurllama bench`, whose tokens
-repeat, reads 2190 tok/s of prefill at 2048 tokens and 90 of decode.
+seen at 75–85 tok/s over HTTP once warm:
+
+| prompt | time to first token | decode, tok/s | … with drafts |
+|---|---|---|---|
+| 2000 tokens | 2.0 s | 82 | 99 |
+| 16 000 | 7.8 s | 79 | 91 |
+| 64 000 | 27 s | 76 | 91 |
+| 128 000 | 53 s | 70 | |
+| follow-up question, short | 0.25 s | 86 | |
+
+`nurllama bench`, whose tokens repeat, reads 3300 tok/s of prefill at 2048
+tokens and 91 of decode.
 
 The cache takes what is free once the rest is up (less a margin) — the
 context included: under `--ctx max` (`"ctx": -1` in `nurllama start`'s
@@ -548,13 +584,18 @@ experts, whole, would leave less than 4096 positions gets a **context
 that grows**: on CUDA (f16 or quantised KV rows) its window is the
 model's own — Qwen4-35B-A3B's 1 048 576 positions — its buffers holding
 the first 4096 at first, and the cache gets the rest; a longer sequence
-doubles them, made anew with their rows copied in, the expert cache giving
-its memory for them and coming back in what is left (a prompt grows them
-before its prefill, while the cache is read anew anyway, with room for
-2048 positions of reply). Elsewhere the
+doubles them, made anew with their rows copied in. The expert cache **lends
+its slots**: a growth takes as many from one end as the new buffers need,
+their experts copied to RAM first where it has room, and the rest of the
+cache stays as it was; a prompt takes slots from the other end for its
+chunks' residuals, and they come back when it is over (a prompt grows the
+context before its prefill, with room for 2048 positions of reply). So the
+large window costs nothing until it is used: a short conversation has no
+fewer experts on the device than under a small `--ctx`. Elsewhere the
 context is reserved first, 32768 positions (or the model's own, if
 smaller), and the cache gets the rest; where that leaves too few slots,
-the context gives, down to 4096, and below that the load is refused. `nurllama serve` logs the split, for example `context 32768, experts
+the context gives, down to 4096, and below that the load is refused.
+`nurllama serve` logs the split, for example `context 32768, experts
 7375/10240 on the device` for a 35B-A3B Q6_K on a 24 GB card. A cache
 size set by hand keeps it: the context is then what is left beside it.
 `NURLLAMA_EXPERT_CACHE` (MiB) or `NURLLAMA_EXPERT_SLOTS` (experts) sets it,
@@ -599,20 +640,20 @@ stay whole on their layers' devices (the expert cache streams through one).
 
 ### Drafts: the model's own multi-token-prediction block
 
-Qwen3.5/3.6/3.8 and Qwen4 carry a multi-token-prediction (MTP) block: one more
+Qwen3.5/3.6/3.8, Qwen4 and NemoChonk carry a multi-token-prediction (MTP) block: one more
 layer that reads the trunk's last hidden state and the next token and
 predicts the token after it. `run`, `chat`, `spec` and the server decode
 speculatively with it: each step the block drafts, the model verifies the
 drafts in one batch, and the rejection rule of speculative sampling keeps
 the model's own distribution — greedy text is the plain decode's byte for
 byte. A Qwen3.5 GGUF holds the block itself, and so do some of Qwen4's;
-other Qwen4 repositories ship it as a file of its own,
+other Qwen4 repositories and NemoChonk's ship it as a file of its own,
 `mtp-<model>-<quant>.gguf`. nurllama loads the file named by `--mtp FILE`
 (or the `mtp` key of `nurllama start`'s config), else the block inside the
 model's file, else the file pulled with a store name (recorded in its
 manifest), else one beside a local model file, else one hub has cached
 from the model's repository and revision — of the files that fit the
-model, Q8_0 first, then BF16, F16, F32. Fetching a Qwen4 GGUF that has no
+model, Q8_0 first, then BF16, F16, F32. Fetching such a GGUF that has no
 block inside, by its hub ref or with `nurllama pull hf.co/…`, fetches its
 MTP file too. The file's own output and token tables equal the model's up
 to rounding and are not loaded.
@@ -636,7 +677,10 @@ A step drafts `NURLLAMA_DRAFT` tokens (`--draft N` for `run` and `spec`;
 verification batch of Qwen4-35B-A3B reads every position's own experts,
 so 4 positions cost ~2.1 single steps, and on an RTX 4090 one draft a step
 (~0.85 of them kept, greedy) gives ~170 tok/s against ~130 without, where
-three give no gain.
+three give no gain. With its experts streamed (Q8_0 on that card alone) a
+draft a step gives 99 tok/s against 82 after a 2000-token prompt and 91
+against 76 after a 64 000-token one, in a less even flow: the slowest
+hundredth of the tokens takes 35 ms instead of 23.
 
 ### Images: a vision projector beside the model
 
@@ -666,14 +710,15 @@ which is what `tests/vision_test.sh` compares with HF transformers.
 ## Against llama.cpp, ollama and vLLM
 
 Qwen4-35B-A3B Q8_0 (nokeepai/Qwen4-35B-A3B-Unbound-GGUF, 60 GB in two
-files) on one RTX 4090 (24 GB) with 31 GB of RAM and an i7-5930K, measured
-2026-12-18. The model is larger than the device: nurllama streams its routed
-experts through the expert cache.
+files) on one RTX 4090 (24 GB) with 31 GB of RAM and an i7-5930K; nurllama
+measured 2026-12-22, the others 2026-12-18. The model is larger than the
+device: nurllama streams its routed experts through the expert cache.
 
 | engine | context | pp2048 tok/s | tg128 tok/s | peak RSS |
 |---|---|---|---|---|
-| nurllama 0.41 (`--ctx max`) | 1 048 576 | 1290–1310 | 65 | ~3.8 GB |
-| nurllama 0.41 | 2184 | 1120–1170 | 65 | ~3.8 GB |
+| nurllama 0.45.4 (`--ctx max`) | 1 048 576 | 3180–3380 | 90–94 | ~17 GB |
+| nurllama 0.45.4 | 2184 | 2420–2460 | 88–93 | ~19 GB |
+| nurllama 0.45.4, no RAM level (`NURLLAMA_EXPERT_RAM=0`) | 1 048 576 | 1790–1880 | 88–93 | 0.9 GB |
 | llama.cpp (master, `-ncmoe 20 -ub 2048`, its best) | 2048 | 466–621 | 26–30 | 13–19 GB |
 | ollama 0.40.23 | 2048 | 118–273 | 24–27 | 20.2 GB (with its llama-server) |
 | vLLM 0.36 nightly | — | does not run | — | — |
@@ -684,8 +729,13 @@ loaded on this machine: NVFP4 (47 GB) with 26 GB of CPU offload took the
 whole machine's memory, and AWQ W4A16 (36 GB) with 14–16 GB of offload was
 killed for memory inside a 24 GB and then a 27 GB cgroup while it built the
 per-layer embedding tables in host memory. nurllama runs the larger Q8_0
-file with its weights mapped and only ~180 MB of its own memory beside the
-model's pages.
+file. Nearly all the memory it takes is the experts' level in RAM, sized to
+what the machine has to spare. Every prompt looks at that again, and gives
+memory back when other programs have come to need it; an idle server keeps
+what it has.
+The bench decodes the same tokens over, so its decode column does not show
+what that level is for: on text the server has not seen, an expert comes
+from RAM instead of the disk, which doubled decode when it came (0.44.0).
 
 ## Configuration
 
@@ -704,7 +754,7 @@ model's pages.
 | `NURLLAMA_DEVICE_MIB=N` | size the context and the expert cache as if the device had N MiB (tests) |
 | `NURLLAMA_DEQUANT=host` | force the f32 reference path (debugging) |
 | `NURLLAMA_MMPROJ=FILE` | the vision projector to load with the model (`off`: none; default: found beside the model or in hub's cache) |
-| `--mtp FILE` | a Qwen4 model's MTP file (`off`: none; default: found beside the model, pulled with it or in hub's cache); `NURLLAMA_MTP=0` turns any MTP block off |
+| `--mtp FILE` | a Qwen4 or NemoChonk model's MTP file (`off`: none; default: found beside the model, pulled with it or in hub's cache); `NURLLAMA_MTP=0` turns any MTP block off |
 | `NURLLAMA_DRAFT=N` | drafts a step under speculative decoding (default 3, 1 for a MoE MTP block; 0 is off) |
 | `NURLLAMA_IMAGE_TOKENS=N` | the most tokens an image takes (default 1024) |
 | `NURL_GPU_CACHE=off` | disable the compiled-kernel cache |
@@ -950,8 +1000,8 @@ the last 40 sessions in memory.
 ## Chat templates
 
 The template comes from the model's own metadata
-(`tokenizer.chat_template` → ChatML, llama3, llama2, gemma, phi3,
-bailing or GLM; a ChatML template that thinks only when `enable_thinking` is
+(`tokenizer.chat_template` → ChatML, llama3, llama2, Mistral's reasoning
+dialect, gemma, phi3, bailing or GLM; a ChatML template that thinks only when `enable_thinking` is
 true — Qwen3.5's — gets its default empty `<think></think>` block). A model with no
 template is a **base** model, and nurllama will not invent turns for it
 — it completes your text, which is what such a model was trained to do.
@@ -963,6 +1013,16 @@ bare `</think>`). Both are checked byte for byte against HF's
 `apply_chat_template` on the models' own templates
 (`tests/glm_dsa_test.sh`), and both open the reply with `<think>` — the
 templates' default is to reason.
+
+Mistral's reasoning models (a template with `[MODEL_SETTINGS]`) get the
+system prompt, the tools and the reasoning effort in tags of their own; the
+model opens `[THINK]` itself, and its reasoning and `[TOOL_CALLS]` come out of
+the APIs as every other dialect's do. In `/v1/chat/completions`, tool
+results go to it in the order of the calls they answer (`tool_call_id`),
+whatever order the request has them in. The template knows the efforts `low`,
+`high` (the default) and `max`: a request's `none`, `minimal` or thinking
+switched off is `low`, `medium` is `high`, `xhigh` is `max`. Checked byte
+for byte against the model's own template (`tests/nemochonk_test.sh`).
 
 A generation ends on any of the model's end-of-generation ids — its eos,
 and its end-of-turn and end-of-message ids where the GGUF states them
@@ -1079,6 +1139,14 @@ Not by trusting itself:
   `tests/qwen35_test.sh` checks the CPU backend's decode on every host). The real Qwen4-35B-A3B Q4_K_M gives llama.cpp's
   greedy text, a 2980-token prompt with the indexer selecting blocks
   included.
+- The nemochonk path is checked against an independent numpy forward pass
+  (`tests/nemochonk_ref.py`, itself held to llama.cpp's logits) on a tiny
+  random model it writes: logits within 1e-5 of the span and the same
+  greedy text at f32 and at q8_0 with mxfp4 experts, inside the indexer's
+  budget and past it across a prefill chunk, streamed through 40 and 200
+  expert slots, on CUDA and the CPU backend, and the MTP block's logits
+  (`tests/nemochonk_test.sh`). The real NemoChonk-Nano-95B-A7B gives
+  llama.cpp's greedy text.
 - The qwen35moe path is checked against HF transformers' own
   Qwen3_5MoeForCausalLM the same way (`tests/qwen35moe_ref.py`,
   `tests/qwen35moe_test.sh`): f32 logits within 1e-5 of the span and
@@ -1106,6 +1174,7 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/qwen4_test.sh    # qwen4exp: a tiny random checkpoint against HF transformers (PYTHON=… with torch + transformers, LLAMA_CPP=…,
                          # QWEN4_TOKENIZER_DIR=… holding Qwen4's tokenizer.json + tokenizer_config.json, or NURL_NET_TESTS=1 with curl to fetch them)
 ./tests/qwen35moe_test.sh # qwen35moe: the same against HF transformers' Qwen3_5Moe (QWEN35_TOKENIZER_DIR=…; QWEN35MOE_MODEL=… adds a real model's MTP drafts)
+./tests/nemochonk_test.sh # nemochonk: a tiny random model against numpy (PYTHON=…; NEMOCHONK_TEMPLATE=… or NURL_NET_TESTS=1 adds the chat template)
 ./tests/ple_test.sh      # qwen4exp's PLE rows: the hash, and the thread that reads them ahead of a prompt
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
 ./tests/vision_test.sh   # the vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=…, PYTHON=… with numpy, torch,

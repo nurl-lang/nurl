@@ -69,7 +69,7 @@ theorem set_keeps_other {ξ : Exits} :
     (thru_ok G_noRootb rfl (fun y hy => by simp [Edit.stored] at hy; subst hy; decide) rfl (by decide)).toR
     (fun _ => rfl)
   refine ⟨_, h, ?_, ?_⟩ <;>
-  simp [A2.setE, upd, A2.killThru, A2.killNames, thruDeps, memDeps, argE, G, E0, Eb0, Eb1, Kind.isName,
+  simp [A2.setE, upd, A2.killThru, A2.killNames, thruDeps, thruEff, memDeps, argE, G, E0, Eb0, Eb1, Kind.isName,
     Kind.bound, A2.kill, killE, hits, Entry.vdeps, Mode.ownSlot, Eff.kills, Entry.rvec, Ty.isVec,
     vstr, str, Edit.effAt, Edit.inEff]
 

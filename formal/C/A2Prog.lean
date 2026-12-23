@@ -70,6 +70,22 @@ theorem sigCtx_supported2 {fn : Fn} (h : fn.params.length < fn.nvars) :
       exact absurd hlt (Nat.not_lt.mpr (Nat.le_sub_of_add_le (Nat.add_comm _ _ ▸ hv')))
   simp [sigCtx, h1, h2, h3]
 
+/-- AGORA-1316 (stage 5): ... and the callee's view with `thru` regions, whose
+    indices are below `fnDom`'s end. -/
+theorem sigCtxT_supported2 {fn : Fn} (h : fn.params.length < fn.nvars) :
+    Supported2 (sigCtxT fn) (fnDom fn) := by
+  intro v hv
+  have hv' : fn.nvars + fn.params.length ≤ v := by simpa [fnDom] using hv
+  unfold sigCtxT
+  split
+  · exact sigCtx_supported2 h v hv
+  · have h1 : ¬ v < fn.params.length := fun hlt =>
+      Nat.lt_irrefl _ (Nat.lt_of_lt_of_le hlt (Nat.le_trans (Nat.le_of_lt h) (Nat.le_trans (Nat.le_add_right _ _) hv')))
+    have h2 : ¬ (fn.nvars ≤ v ∧ v - fn.nvars < fn.params.length) := fun ⟨_, h3⟩ =>
+      Nat.lt_irrefl _ (Nat.lt_of_lt_of_le h3 (Nat.le_sub_of_add_le (by rw [Nat.add_comm]; exact hv')))
+    simp only [h1, h2, dite_false]
+    exact sigCtx_supported2 h v hv
+
 /-- No destructor binding is left at the body's end (over the domain). -/
 def noDtorEndB (D : List Var) (Δ : Ctx) : Bool :=
   D.all fun v => match Δ v with | some E => !E.dtor && !E.dbind | none => true
@@ -81,27 +97,47 @@ theorem noDtorEndB_sound {D : List Var} {Δ : Ctx} (hs : Supported2 Δ D) (h : n
   simp only [hE, Bool.and_eq_true, Bool.not_eq_true'] at this
   exact this
 
+/-- `isOutRegion`, read off with no `thru` list first (AGORA-1316 stage 5:
+    the common case costs what `isRegionIdx` did). -/
+def isOutRegionB (fn : Fn) (r : Nat) : Bool :=
+  isRegionIdx fn r && (fn.thru.isEmpty || !fn.thruOn.contains (r - fn.nvars))
+
+theorem isOutRegionB_eq (fn : Fn) (r : Nat) : isOutRegionB fn r = isOutRegion fn r := by
+  unfold isOutRegionB isOutRegion
+  cases h : fn.thru.isEmpty
+  · simp
+  · simp [List.isEmpty_iff.mp h, Fn.thruOn]
+
+/-- `isResRegion`, read off: the result's type is asked first. -/
+def isResRegionB (fn : Fn) (r : Nat) : Bool :=
+  isOutRegionB fn r && !(fn.resFree &&
+    (fn.textAt (r - fn.nvars) && !fn.lendsAt (r - fn.nvars)))
+
+theorem isResRegionB_eq (fn : Fn) (r : Nat) : isResRegionB fn r = isResRegion fn r := by
+  unfold isResRegionB isResRegion
+  rw [isOutRegionB_eq, Bool.and_left_comm fn.resFree]
+
 /-- The result's end: set, of the result type and mode, borrowing and
     holding only what the summary names (or a parameter's region), and an
     owned view-free result holding nothing. -/
 def resEndB (fn : Fn) (Δ : Ctx) : Bool :=
   match Δ fn.params.length with
   | some Er => Er.live && decide (Er.ty = fn.resTy) && decide (Er.mode = resMode fn) &&
-      Er.path.all (fun d => isRegionIdx fn d.root || decide ((d.root, d.kind) ∈ fn.lends)) &&
-      Er.held.all (fun d => isRegionIdx fn d.root || decide ((d.root, d.kind) ∈ fn.rholds)) &&
+      Er.path.all (fun d => isResRegionB fn d.root || decide ((d.root, d.kind) ∈ fn.lends)) &&
+      Er.held.all (fun d => isResRegionB fn d.root || decide ((d.root, d.kind) ∈ fn.rholds)) &&
       (!fn.resOwn || fn.resTy.holdsView || Er.held.isEmpty)
   | none => false
 
 theorem resEndB_sound {fn : Fn} {Δ : Ctx} (h : resEndB fn Δ = true) :
     ∃ Er, Δ fn.params.length = some Er ∧ Er.live = true ∧ Er.ty = fn.resTy ∧ Er.mode = resMode fn ∧
-      (∀ d ∈ Er.path, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
-      (∀ d ∈ Er.held, isRegionIdx fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
+      (∀ d ∈ Er.path, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.lends) ∧
+      (∀ d ∈ Er.held, isResRegion fn d.root ∨ (d.root, d.kind) ∈ fn.rholds) ∧
       (fn.resOwn = true → fn.resTy.holdsView = false → Er.held = []) := by
   unfold resEndB at h
   split at h
   · rename_i Er hEr
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true',
-      List.all_eq_true, List.isEmpty_iff] at h
+      List.all_eq_true, List.isEmpty_iff, isResRegionB_eq] at h
     obtain ⟨⟨⟨⟨⟨hl, ht⟩, hm⟩, hp⟩, hh⟩, he⟩ := h
     refine ⟨Er, hEr, hl, ht, hm, fun d hd => hp d hd, fun d hd => hh d hd, fun ho hv => ?_⟩
     rcases he with (he | he) | he
@@ -117,7 +153,7 @@ def inoutEndB (fn : Fn) (Δ : Ctx) : Bool :=
     match fn.params[i]? with
     | some (.inout _, t) => (match Δ i with
         | some Ei => Ei.live &&
-            Ei.held.all (fun d => isRegionIdx fn d.root || decide ((i, d.root, d.kind) ∈ fn.outHolds)) &&
+            Ei.held.all (fun d => isOutRegionB fn d.root || decide ((i, d.root, d.kind) ∈ fn.outHolds)) &&
             (t.holdsView || Ei.held.isEmpty)
         | none => false)
     | _ => true
@@ -125,7 +161,7 @@ def inoutEndB (fn : Fn) (Δ : Ctx) : Bool :=
 theorem inoutEndB_sound {fn : Fn} {Δ : Ctx} (h : inoutEndB fn Δ = true) :
     ∀ i (hi : i < fn.params.length) b, fn.params[i].1 = .inout b →
       ∃ Ei, Δ i = some Ei ∧ Ei.live = true ∧
-        (∀ d ∈ Ei.held, isRegionIdx fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
+        (∀ d ∈ Ei.held, isOutRegion fn d.root ∨ (i, d.root, d.kind) ∈ fn.outHolds) ∧
         (fn.params[i].2.holdsView = false → Ei.held = []) := by
   intro i hi b hb
   have := List.all_eq_true.mp h i (List.mem_range.mpr hi)
@@ -135,7 +171,7 @@ theorem inoutEndB_sound {fn : Fn} {Δ : Ctx} (h : inoutEndB fn Δ = true) :
   simp only at this
   split at this
   · rename_i Ei hEi
-    simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, List.isEmpty_iff] at this
+    simp only [Bool.and_eq_true, Bool.or_eq_true, List.all_eq_true, List.isEmpty_iff, isOutRegionB_eq] at this
     obtain ⟨⟨hl, hh⟩, he⟩ := this
     refine ⟨Ei, hEi, hl, fun d hd => by simpa using hh d hd, fun hv => ?_⟩
     rcases he with he | he
@@ -248,49 +284,6 @@ theorem dtorParamsB_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) 
         obtain ⟨⟨hv, hf⟩, hdf⟩ := hm
         exact ⟨ha, g, t, resDTyOf_sound ht, hv, hf, dropFnOKB_sound hdf⟩
       · cases hm
-
-/-- One round of the through-changing set: every function whose body
-    changes elements through a borrow, or calls one of `S`. -/
-def thruStep (P : Prog) (S : List Nat) : List Nat :=
-  (List.range P.length).filter fun f => match P[f]? with
-    | some fn => fn.body.hasThru || fn.body.calls.any (· ∈ S)
-    | none => false
-
-/-- The through-changing set, grown round by round from nothing until a
-    round adds nothing (at most one round per function). A search of every
-    call chain (`n` calls deep from each function) was exponential in the
-    depth. -/
-def thruIter (P : Prog) : Nat → List Nat → List Nat
-  | 0, S => S
-  | n + 1, S => let S' := thruStep P S; if S' = S then S else thruIter P n S'
-
-def thruSet (P : Prog) : List Nat := thruIter P P.length []
-
-theorem thruStep_sound {P : Prog} {S : List Nat} (hS : ∀ g ∈ S, ThruFn P g) :
-    ∀ f ∈ thruStep P S, ThruFn P f := by
-  intro f hf
-  simp only [thruStep, List.mem_filter] at hf
-  obtain ⟨_, h⟩ := hf
-  split at h
-  · rename_i fn hfn
-    simp only [Bool.or_eq_true, List.any_eq_true, decide_eq_true_eq] at h
-    rcases h with h | ⟨g, hg, hgS⟩
-    · exact .here hfn h
-    · exact .call hfn hg (hS g hgS)
-  · cases h
-
-theorem thruIter_sound {P : Prog} : ∀ {n : Nat} {S : List Nat}, (∀ g ∈ S, ThruFn P g) →
-    ∀ f ∈ thruIter P n S, ThruFn P f
-  | 0, _, hS => hS
-  | n + 1, S, hS => by
-    simp only [thruIter]
-    split
-    · exact hS
-    · exact thruIter_sound (thruStep_sound hS)
-
-/-- `ThruFn P f`, found: `f` is in the through-changing set. -/
-theorem thruSet_sound {P : Prog} {f : Nat} (h : f ∈ thruSet P) : ThruFn P f :=
-  thruIter_sound (fun _ h => by cases h) f h
 
 /-- `Implements`, decided: its signature is the interface's with the
     environment as the receiver and the captures after, and what it lends
@@ -413,11 +406,13 @@ def fnOK2B (P : Prog) (f : Nat) (fn : Fn) : Bool :=
   (fn.lends ++ fn.rholds).all (fun jk => kindFitsB fn jk.1 jk.2) &&
   fn.outHolds.all (fun o => kindFitsB fn o.2.1 o.2.2) &&
   dtorParamsB P f fn &&
-  -- (AGORA-1316, stage 2: no `thru` parameter, so the body is checked in
-  -- `sigCtx`, `sigCtxT_nil`)
-  decide (fn.thruOn = []) &&
-  (match checkXT P (rhsTreeFast (fnDom fn) (inferRhs2p P (fnDom fn)))
-      (inferRhs2p P (fnDom fn)) (callB2T P (fnDom fn)) (fnDom fn) (sigCtx fn) [] fn.body with
+  -- (AGORA-1316, stage 5: the body is checked in the callee's view, its
+  -- `thru` parameters' regions set up, `sigCtxT`)
+  (match (if fn.thru.isEmpty then
+      checkXT P (rhsTreeFast (fnDom fn) (inferRhs2p P (fnDom fn)))
+        (inferRhs2p P (fnDom fn)) (callB2T P (fnDom fn)) (fnDom fn) (sigCtx fn) [] fn.body
+    else checkXT P (rhsTreeFast (fnDom fn) (inferRhs2p P (fnDom fn)))
+        (inferRhs2p P (fnDom fn)) (callB2T P (fnDom fn)) (fnDom fn) (sigCtxT fn) [] fn.body) with
    | some r => r.E.isEmpty && noDtorEndB (fnDom fn) r.Δ && resEndB fn r.Δ && inoutEndB fn r.Δ
    | none => false)
 
@@ -425,7 +420,7 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
     FnOK P fn := by
   simp only [fnOK2B, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true',
     List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsrc, hlen⟩, hvars⟩, hres⟩, hkeep⟩, hown⟩, hps⟩, hl⟩, hr⟩, ho⟩, hkf⟩, hkfo⟩, hdp⟩, hton⟩, hchk⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsrc, hlen⟩, hvars⟩, hres⟩, hkeep⟩, hown⟩, hps⟩, hl⟩, hr⟩, ho⟩, hkf⟩, hkfo⟩, hdp⟩, hchk⟩ := h
   refine ⟨hsrc, hlen, fun v hv => hvars v hv, hres, KeepOK.nil (by simpa using hkeep), fun e => ?_, fun pt hpt => ?_,
     fun jk hjk => ?_, fun jk hjk => ?_, fun o hoo => ?_,
     fun jk hjk => kindFitsB_sound (hkf jk hjk), fun o hoo => kindFitsB_sound (hkfo o hoo),
@@ -447,24 +442,28 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
     exact ⟨lendable2B_sound this.1, this.2⟩
   · have := ho o hoo
     exact ⟨lendable2B_sound this.1.1, this.1.2, of_decide_eq_false this.2⟩
-  · rw [sigCtxT_nil hton]
+  · have hsig : (if fn.thru.isEmpty then
+          checkXT P (rhsTreeFast (fnDom fn) (inferRhs2p P (fnDom fn)))
+            (inferRhs2p P (fnDom fn)) (callB2T P (fnDom fn)) (fnDom fn) (sigCtx fn) [] fn.body
+        else checkXT P (rhsTreeFast (fnDom fn) (inferRhs2p P (fnDom fn)))
+            (inferRhs2p P (fnDom fn)) (callB2T P (fnDom fn)) (fnDom fn) (sigCtxT fn) [] fn.body) =
+        checkXT P (rhsTreeFast (fnDom fn) (inferRhs2p P (fnDom fn)))
+            (inferRhs2p P (fnDom fn)) (callB2T P (fnDom fn)) (fnDom fn) (sigCtxT fn) [] fn.body := by
+      split
+      · rename_i he
+        rw [sigCtxT_nil (by simp only [Fn.thruOn, List.isEmpty_iff.mp he, List.filter_nil])]
+      · rfl
+    rw [hsig] at hchk
     split at hchk
     · rename_i r hr
       have hD : ∀ v ∈ fn.body.vars, v ∈ fnDom fn := fun v hv =>
         List.mem_range.mpr (Nat.lt_of_lt_of_le (hvars v hv) (Nat.le_add_right _ _))
       obtain ⟨hsΔ, _, ht, _⟩ := checkXT_sound (rhsTreeFast_OK (inferRhs2p_OK P _))
-        (inferRhs2p_OK P _) (callB2T_OK P _) (sigCtx_supported2 hlen) hD hr
+        (inferRhs2p_OK P _) (callB2T_OK P _) (sigCtxT_supported2 hlen) hD hr
       simp only [Bool.and_eq_true, List.isEmpty_iff] at hchk
       obtain ⟨⟨⟨hE, hnd⟩, hre⟩, hie⟩ := hchk
-      -- (a function with no `thru` parameter: a region a view leaves through is
-      -- any region, `isOutRegion_nil`)
-      obtain ⟨Er, h1, h2, h3, h4, h5, h6, h7⟩ := resEndB_sound hre
       exact ⟨r.Δ, ht .none (by rw [hE]; intro e he; cases he), noDtorEndB_sound hsΔ hnd,
-        ⟨Er, h1, h2, h3, h4, fun d hd => isOutRegion.of_nil hton (h5 d hd),
-          fun d hd => isOutRegion.of_nil hton (h6 d hd), h7⟩,
-        fun i hi b hb => by
-          obtain ⟨Ei, a1, a2, a3, a4⟩ := inoutEndB_sound hie i hi b hb
-          exact ⟨Ei, a1, a2, fun d hd => isOutRegion.of_nil hton (a3 d hd), a4⟩⟩
+        resEndB_sound hre, inoutEndB_sound hie⟩
     · cases hchk
 
 /-- `ProgOK` and `ProgCodes` (A2), decided function by function, each at

@@ -196,10 +196,25 @@ def deq_iq4_xs(blk, n):
         out[:, ib*32+16:ib*32+32] = dl[:, None] * KV_IQ4NL[q >> 4]
     return out.reshape(-1)
 
-DEQ = {6: deq_q5_0, 8: deq_q8_0, 10: deq_q2_k, 11: deq_q3_k, 12: deq_q4_k, 13: deq_q5_k, 14: deq_q6_k,
+# MXFP4 (OCP microscaling, ggml's table): twice the E2M1 floats under one
+# E8M0 exponent a block, 2^(e - 128)
+KV_MXFP4 = np.array([0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12], dtype=np.float32)
+def deq_mxfp4(blk, n):
+    nb = n // 32
+    B = np.frombuffer(blk, dtype=np.uint8, count=nb*17).reshape(nb, 17)
+    d = np.ldexp(np.float32(1.0), B[:, 0:1].astype(np.int32) - 128).astype(np.float32)
+    qs = B[:, 1:17]
+    out = np.zeros((nb, 32), dtype=np.float32)
+    with np.errstate(over='ignore'):
+        out[:, 0:16] = d * KV_MXFP4[qs & 0xF]
+        out[:, 16:32] = d * KV_MXFP4[qs >> 4]
+    # (ggml's zeros of the negative nibbles are plain zeros)
+    return (out + np.float32(0.0)).reshape(-1)
+
+DEQ = {39: deq_mxfp4, 6: deq_q5_0, 8: deq_q8_0, 10: deq_q2_k, 11: deq_q3_k, 12: deq_q4_k, 13: deq_q5_k, 14: deq_q6_k,
        20: deq_iq4_nl, 23: deq_iq4_xs}
-BSZ = {6: 22, 8: 34, 10: 84, 11: 110, 12: 144, 13: 176, 14: 210, 20: 18, 23: 136}
-BLK = {6: 32, 8: 32, 10: 256, 11: 256, 12: 256, 13: 256, 14: 256, 20: 32, 23: 256}
+BSZ = {39: 17, 6: 22, 8: 34, 10: 84, 11: 110, 12: 144, 13: 176, 14: 210, 20: 18, 23: 136}
+BLK = {39: 32, 6: 32, 8: 32, 10: 256, 11: 256, 12: 256, 13: 256, 14: 256, 20: 32, 23: 256}
 
 # Importable: the decoders above are reused by other references (the numpy
 # forward pass reads K-quant weights through them), so the CLI entry point
