@@ -5,4 +5,4 @@
 ### Fixed
 
 - **`nurl-cert` accepts a match on a bool** (AGORA-1573). `?? ready { T → … F → … }` was read as a match on an option, and the checker refused every function with one.
-- **`nurl-cert certify` no longer stops with "by-value release of already-released" on a temporary handed to a call that may panic inside a `recover`** (AGORA-1573). `( recover \ → v { : i n ( f ( make ) ) } )` got no certificate at all, though the compiled program was right.
+- **`nurl-cert certify` no longer stops with "by-value release of already-released" on a temporary handed to a call that may panic inside a `recover`** (AGORA-1573). `( recover \ → v { : i n ( f ( make ) ) } )` got no certificate at all, though the compiled program was right. The same goes for a struct literal whose later field may panic. A temporary the compiled code registers for a panic and then never releases is now reported; it was missed.

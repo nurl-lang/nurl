@@ -3621,25 +3621,35 @@ rm -rf "$LN"
 if [ $lnok = 1 ]; then ok "tv: a function whose literal name begins like a runtime function's is read as any other (AGORA-1385)"
 else bad "tv: a literal name that begins like a runtime function's (AGORA-1385)"; fi
 # (AGORA-1573) a call's named temporary registered with the panic journal for
-# the call it is handed to: the journal's slot owns nothing, so the release
-# by value after the call is the value's one release (certify failed on it,
-# "by-value release of already-released"). Released twice, or left
-# registered at the return, it is still a mismatch.
+# the call it is handed to: the journal's slot is a second name of the value,
+# so the release by value after the call is its one release (certify failed
+# on it, "by-value release of already-released"). Released twice or never,
+# left registered at the return, or released while registered with a call
+# that may panic to come, it is a mismatch. (--slot-names: the names certify
+# reads.) And one a struct literal carries already, registered while the
+# literal's later fields are made, is the literal's.
 TJ=$(mktemp -d); tjok=1
 cp packages/nurl-cert/tests/temporary_handed_to_a_panicking_call.nu "$NC/"
 "$C" certify "$NC/temporary_handed_to_a_panicking_call.nu" "${CA[@]}" > "$TJ/c.out" 2>&1 && head -1 "$TJ/c.out" | grep -q "^accepted" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["binary"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("__closure_1")=="proved-path-model" else 1)' "$NC/temporary_handed_to_a_panicking_call.cert/manifest.json" || tjok=0
-"$NURLC" -g packages/nurl-cert/tests/temporary_handed_to_a_panicking_call.nu > "$TJ/as.ll" 2>/dev/null
+"$NURLC" --slot-names packages/nurl-cert/tests/temporary_handed_to_a_panicking_call.nu > "$TJ/as.ll" 2>/dev/null
 "$NURLC" --emit-core packages/nurl-cert/tests/temporary_handed_to_a_panicking_call.nu > "$TJ/p.core" 2>/dev/null
 sed '/define void @__closure_1(/,/^}/{/@__dropifv_Vec__i64(/{p}}' "$TJ/as.ll" > "$TJ/twice.ll"
 sed '/define void @__closure_1(/,/^}/{/@nurl_journal_forget_slot/d}' "$TJ/as.ll" > "$TJ/kept.ll"
-cmp -s "$TJ/as.ll" "$TJ/twice.ll" && tjok=0; cmp -s "$TJ/as.ll" "$TJ/kept.ll" && tjok=0
+sed '/define void @__closure_1(/,/^}/{/@__dropifv_Vec__i64(/d}' "$TJ/as.ll" > "$TJ/never.ll"
+awk '/define void @__closure_1\(/{c=1} /^}/{c=0} c&&/@nurl_journal_forget_slot/{f=$0; next} c&&/@__dropifv_Vec__i64\(/{print; print "  %r99 = call i64 @__nurl_fn.boom(%Vec__i64 zeroinitializer, i64 1)"; print f; next} {print}' "$TJ/as.ll" > "$TJ/late.ll"
+for x in twice kept never late; do cmp -s "$TJ/as.ll" "$TJ/$x.ll" && tjok=0; done
 tjt() { "$C" tv "$TJ/$1.ll" --core "$TJ/p.core" --sums "$TJ/p.core" --journal --nurlc "$NURLC" --fn __closure_1 2>&1; }
 [[ "$(tjt as)" == *"validated 1, unsupported 0, mismatch 0"* ]] || tjok=0
 [[ "$(tjt twice)" == *"by-value release of already-released"* ]] || tjok=0
 [[ "$(tjt kept)" == *"value leaks or remains journaled at return"* ]] || tjok=0
-if [ $tjok = 1 ]; then ok "tv: a temporary journaled for a call that may panic: released once by value; twice, or left registered, a mismatch (AGORA-1573)"
-else bad "tv: a temporary journaled for a call that may panic (AGORA-1573)"; head -3 "$TJ/c.out"; for x in as twice kept; do tjt $x | head -2; done; fi
+[[ "$(tjt never)" == *"value leaks or remains journaled at return"* ]] || tjok=0
+[[ "$(tjt late)" == *"panic journal invariant violated at a call that may panic"* ]] || tjok=0
+SL=tools/fuzz/holes/struct_literal_whose_later_field_panics_drops_the_earlier_ones_runs_clean.nu
+"$NURLC" --slot-names "$SL" > "$TJ/sl.ll" 2>/dev/null; "$NURLC" --emit-core "$SL" > "$TJ/sl.core" 2>/dev/null
+[[ "$("$C" tv "$TJ/sl.ll" --core "$TJ/sl.core" --sums "$TJ/sl.core" --journal --nurlc "$NURLC" 2>&1 | tail -1)" == "validated "*", mismatch 0"* ]] || tjok=0
+if [ $tjok = 1 ]; then ok "tv: a temporary journaled for a call that may panic: released once by value; twice, never, late, or left registered, a mismatch (AGORA-1573)"
+else bad "tv: a temporary journaled for a call that may panic (AGORA-1573)"; head -3 "$TJ/c.out"; for x in as twice kept never late; do tjt $x | head -2; done; fi
 rm -rf "$TJ"
 # (AGORA-1251) a callee that publishes "not owned" as its last act on every
 # return: the caller's select on the bit right after the call picks null, no

@@ -3536,15 +3536,28 @@ def eltPathB (f : List Nat) : Bool :=
   | 35 :: d :: ds => (digitsN (d :: ds) 0).isSome
   | _ => false
 
+/-- (AGORA-1573) The number the digits `ds` write: one digit at least, no
+    leading zero but in `0` alone, as nurlc prints an id. -/
+def canonId (ds : List Nat) : Option Nat :=
+  match ds with
+  | [] => none
+  | [48] => some 0
+  | 48 :: _ => none
+  | _ => digitsN ds 0
+
+example : canonId [] = none ∧ canonId [48] = some 0 ∧ canonId [48, 48] = none ∧ canonId [49, 50] = some 12 ∧
+    canonId [49, 120] = none := by decide
+
 /-- (AGORA-1187, AGORA-1573) The right-hand side that reads the number `w`
     out of a slice of numbers (`__slice_num_rhs`): the length of an owned
     one's buffer (`Ctx.slo`) or of the view a parameter is (`Ctx.slp`), or an
-    element, bounds-checked at any index; none for any other word. -/
+    element, bounds-checked at any index; none for any other word (`v/…`,
+    `v00/…`: `canonId`). -/
 def sliceNumR (c : Ctx) (w : W) : Option Rhs :=
   if c.slo.isEmpty && c.slp.isEmpty then none else
   let cs := wordOf w
   match cs.dropWhile (· != 47), cs with
-  | _ :: f, 118 :: ds => match digitsN (ds.takeWhile (· != 47)) 0 with
+  | _ :: f, 118 :: ds => match canonId (ds.takeWhile (· != 47)) with
     | some k =>
       let own := c.slo.contains k
       if !(own || c.slp.contains k) then none

@@ -4,12 +4,12 @@
 
 ### Added
 
-- **A slice of numbers (`[i`) is an owned value** (AGORA-1573): made by a literal, handed back by a function, bound, given to a variable that held another, chosen by `? c a b`, viewed, looped over, and taken over by a `sink` parameter. Its term is A2's owned `.vec .int`, and `C.Elab` builds the same one, so `Cert.elab` holds for it. A number is read out of one wherever a number goes, and stored into one, also through a parameter that lends it. Before, only a literal that stayed where it was bound had a term. Not translated yet, as before: a slice that is only lent (a parameter handed back, or copied into a struct's field), and a call's slice given straight to a struct's field.
+- **A slice of numbers (`[i`) is an owned value** (AGORA-1573): made by a literal, handed back by a function, bound, given to a variable that held another, chosen by `? c a b`, viewed, looped over, and taken over by a `sink` parameter. Its term is A2's owned `.vec .int`, and `C.Elab` builds the same one, so `Cert.elab` holds for it. A number of one (an element, its length) may be bound, computed with, handed back or handed to a function, though not yet to a closure, and one may be stored into it, also through a parameter that lends it. Before, only a literal that stayed where it was bound had a term. Not translated yet, as before: a slice that is only lent (a parameter handed back, or copied into a struct's field), and a call's slice given straight to a struct's field.
 
 ### Fixed
 
 - **A match on a bool by `T`, `F` and `_` is a choice of its arms** (AGORA-1573), as a match on a number is. It was read as an option's, and the function refused.
-- **`tv` reads a temporary registered with the panic journal for one call as its register's own** (AGORA-1573). `certify` stopped with "by-value release of already-released, sunk, or borrowed value" on such a function.
+- **`tv` follows a temporary registered with the panic journal for one call** (AGORA-1573). The journal's slot is a second name of the value, which stays its register's, or the struct literal's that carries it already. `certify` stopped with "by-value release of already-released, sunk, or borrowed value" or "returns a value it released or handed on" on such a function. A temporary that is journaled and then never released is now a mismatch; it was missed.
 - **A push into a match's payload, or through a cursor, is a change through a borrow** (AGORA-1351). The term wrote it as a change of an owner, and the checker refused every function with one.
 - **An assumed function's stub says that a push into a field, a payload or an element is a change through a borrow** (AGORA-1351), as its body would. It said there was none, so the certificate's premise did not fit the function.
 - **A lent result of a type that holds no view holds none** in every program (AGORA-1351), not only in one with a parameter changed in place.

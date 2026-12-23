@@ -7939,6 +7939,8 @@ $ `marks.nu`
         ? & & ! slit ! & >= xid 0 ( __in . t slp xid ) ! ( __sw ( __vtyd m p xid `` ) `%Vec__` ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `foreach over %` xs ) ) ) } } {}
         : ~ String lt ( string_new )
         : b spar & >= xid 0 ( __in . t slp xid )
+        // (the value layer has no read of a view's element, `.sat`)
+        ? & spar g_tl_vals { ^ @ !b String { F ( __u m p `foreach over a slice parameter (values)` ) } } {}
         ? | slit spar { = lt \ ( __vlean m t xid ) } { = lt \ ( __lean_ty m t ( __vty m p xid ) ) }
         ? & ! spar ( __has ( string_data lt ) `(.slice` ) { ^ @ !b String { F ( __u m p `foreach over a Vec of views` ) } } {}
         : i v \ ( __pvar m t xs )

@@ -5933,10 +5933,21 @@ $ `tv_core.nu`
                                             : TvOp tcop @ TvOp { OP_COPY si tvs }
                                             ( vec_push [TvOp] ops tcop )
                                             ? ! ( tv_step_abs abs tcop ) { ( __tv_soft_last abs ops lax_mis `slot overwritten while it owns a value` ) } {}
-                                            : TvOp toop @ TvOp { OP_OFF tvs 0 }
-                                            ( vec_push [TvOp] ops toop )
-                                            : b _to ( tv_step_abs abs toop )
-                                            ( __tv_moved_to meta tvs si )
+                                            ? ( vec_at [b] slot_jonly si ) {
+                                                // (AGORA-1573) a journal-only slot
+                                                // registers the temporary for a panic in
+                                                // the call that reads it and owns
+                                                // nothing: a second name of the value,
+                                                // which stays its register's. Released
+                                                // by value once the slot is forgotten,
+                                                // it is owed until then.
+                                                ( ll_map_set . meta reg_slot ( string_data tr ) tvs )
+                                            } {
+                                                : TvOp toop @ TvOp { OP_OFF tvs 0 }
+                                                ( vec_push [TvOp] ops toop )
+                                                : b _to ( tv_step_abs abs toop )
+                                                ( __tv_moved_to meta tvs si )
+                                            }
                                         } {
                                             // Fresh value stored into slot `si` now owned
                                             : TvOp nop @ TvOp { OP_NEW si 0 }
@@ -6735,11 +6746,12 @@ $ `tv_core.nu`
                                         // (AGORA-1261) a call's result nurlc names as a core
                                         // temporary: made on its register, then moved here
                                         // once the flag is set, as for a slot with no flag
-                                        // (AGORA-1263). Not into a journal-only slot, which
-                                        // registers the value for a panic in the call that
-                                        // reads it and owns nothing: the register still does,
-                                        // and its release is by value (AGORA-1573)
-                                        ? & & & & sv_reg < vs 0 ! ( vec_at [b] slot_jonly si ) ( __tv_tmp_named f sv ) ! | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
+                                        // (AGORA-1263). Not one a literal carries already
+                                        // (`tmp_roots` 2), registered with the journal while
+                                        // the literal's later fields are made: the literal's
+                                        // (AGORA-1573)
+                                        : b jcar & ( vec_at [b] slot_jonly si ) == ( ll_map_get tmp_roots ( string_data ( __tv_tmp_root tmp_alias tmp_src sv ) ) ) 2
+                                        ? & & & & sv_reg < vs 0 ! jcar ( __tv_tmp_named f sv ) ! | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
                                             ( vec_set [i] pend_tk si ( vec_len [String] treg_names ) )
                                             ( vec_push [String] treg_names ( string_from sv ) )
                                         } {}
