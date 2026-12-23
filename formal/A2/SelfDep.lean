@@ -240,6 +240,18 @@ theorem CallT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var}
     rw [hpk] at hok; obtain ⟨ht, _, ho⟩ := hok
     intro he; rw [he] at ht; rw [← ht] at ho; cases ho
 
+/-- ... and an argument written back reaches in memory another binding. -/
+theorem CallBT.noSelfDep {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f : Nat}
+    {args : List Var} {E : Entry} (h : CallBT P Γ F f args E Γ1) (hs : NoSelfDep Γ) : NoSelfDep Γ1 := by
+  obtain ⟨fn, Γ2, hf, hc, hb, rfl⟩ := h
+  refine backC_ind (Q := NoSelfDep) (hc.noSelfDep hP hs) fun a ha Γ2 h2 => h2.setE fun _ _ d hd hnm _ => ?_
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hne⟩ := hc.bk hf hb ha
+  simp only [backE, Entry.vdeps, Mode.ownSlot, Bool.false_eq_true, ↓reduceIte, List.cons_append, List.mem_cons,
+    List.mem_append, or_self] at hd
+  rcases hd with rfl | hd
+  · exact hne
+  · obtain ⟨_, _, _, _, hn⟩ := argNames_mem hd; rw [hn] at hnm; cases hnm
+
 /-! ### The contexts a rule's body starts from -/
 
 /-- `unpair`'s fields, each holding what the struct held: bound roots, not

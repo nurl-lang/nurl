@@ -134,7 +134,7 @@ theorem dfn_ok : FnOK P dfn := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, dfn], rfl, rfl, by simp [R0, resMode, dfn],
       by simp [intE], by simp [intE], by simp [dfn]⟩
-  · intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb; simp [dfn] at hi; subst hi; simp [dfn] at hb
 
 theorem sig_ufn_flags : ∀ v E, sigCtx ufn v = some E → E.dtor = false ∧ E.dbind = false := by
   intro v E h
@@ -158,7 +158,7 @@ theorem ufn_ok : FnOK P ufn := by
       subst h <;> exact ⟨rfl, rfl⟩
   · exact ⟨{ intE with mode := R0.mode }, by simp [setE, upd, ufn], rfl, rfl, by simp [R0, resMode, ufn],
       by simp [intE], by simp [intE], by simp [ufn]⟩
-  · intro i hi b hb
+  · refine ⟨?_, fun _ hp => by cases hp⟩; intro i hi b hb
     simp [ufn] at hi; subst hi
     refine ⟨paramE ufn.params (.inout .replace, DT), ?_, rfl, ?_, ?_⟩
     · simp [setE, upd, kill, killE, ↓sigCtx_noRegion (fn := ufn) (by decide) rfl, ufn, paramE, Entry.vdeps, hits, Mode.ownSlot, DT, T, Ty.hasFn]

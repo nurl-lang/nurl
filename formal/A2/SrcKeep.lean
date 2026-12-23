@@ -278,6 +278,26 @@ theorem CallT.ctxRelS {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : Lis
   obtain ⟨fn, _, ha, _, rfl⟩ := hc.toA hn hanch
   exact CtxRel.ofDomTy hdt (fun p Ep hp hrb => ha.post_rootb hp hrb) hdk
 
+theorem CallBT.toRes {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
+    {Γ' : Ctx} (h : CallBT P Γ F f args E Γ') : ∃ fn, P[f]? = some fn ∧ E = callRes Γ fn args := by
+  obtain ⟨_, _, _, hc, _⟩ := h
+  obtain ⟨fn, hf, hE, _⟩ := hc.toRes; exact ⟨fn, hf, hE⟩
+
+/-- ... and an argument written back is no borrowed parameter. -/
+theorem CallBT.ctxRelS {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
+    {Γ' : Ctx} (h : CallBT P Γ F f args E Γ') (hn : NameWF Γ) (hanch : RootbAnchRS Γ F args) :
+    CtxRel Γ Γ' := by
+  obtain ⟨fn, Γ2, hf, hc, hb, rfl⟩ := h
+  refine (backC_ind (Q := fun Γ2 => CtxRel Γ Γ2 ∧ DomTy Γ Γ2) ⟨hc.ctxRelS hn hanch, hc.domTy⟩ fun a ha Γ2 ⟨h1, h2⟩ => ?_).1
+  obtain ⟨_, _, Ea, _, _, _, _, _, _, hEa, _, hm, _⟩ := hc.bk hf hb ha
+  have hs : ∃ Ex, Γ2 a = some Ex := by
+    have := h2.1 a; rw [hEa] at this; exact Option.isSome_iff_exists.mp this
+  obtain ⟨Ex, hEx⟩ := hs
+  obtain ⟨E0, h0, hm0, ht0⟩ := h2.2 a Ex hEx
+  rw [hEa] at h0; cases h0
+  exact ⟨h1.trans (CtxRel.setE_bor hEx (by rw [hm0, hm]; rfl) (by simp [backE, argE, hEa, ht0])
+    (by rw [hm0, hm]; simp) rfl), h2.setE ⟨Ea, hEa, hm.symm, by simp [backE, argE, hEa]⟩⟩
+
 /-- **Source typing keeps the borrowed parameters**: every binding stays with
     its mode and type, nothing new is bound, and a borrowed parameter keeps
     its entry where what it borrows from is lent out, a region, or (AGORA-937
@@ -452,15 +472,15 @@ theorem StmtT.ctxRelS {P : Prog} (hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : 
       (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
   | @letcall _ Γ Γ1 Δ F x f args k E hks hx hxF hc _ hpin _ _ ih =>
     intro _ hanch hn
-    obtain ⟨hn1, hE, _⟩ := hc.names hP hn
+    obtain ⟨hn1, hE⟩ := hc.names hP hn
     have hx1 : Γ1 x = none := by
       have := (hc.domMode).1 x; rw [hx] at this; cases h : Γ1 x <;> simp_all
     have hnx := NameWF.setE hn1 (fun Ex h => by rw [hx1] at h; cases h)
       (fun Ex h => by rw [hx1] at h; cases h) hE
     have hnrb : E.mode ≠ .rootb := by
-      obtain ⟨fn, _, hE', _⟩ := hc.toRes; rw [hE']; exact resMode_ne' fn
+      obtain ⟨fn, _, hE'⟩ := hc.toRes; rw [hE']; exact resMode_ne' fn
     exact CtxRel.bindS hanch (by simp [Stmt.killVars]) hx hxF (hc.ctxRelS hn (hanch.anti (fun v hv => by simp [Stmt.killVars, hv]))) hnrb (by
-      obtain ⟨fn', _, hE', _⟩ := hc.toRes; rw [hE']; exact resMode_region fn') (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
+      obtain ⟨fn', _, hE'⟩ := hc.toRes; rw [hE']; exact resMode_region fn') (fun ha => ih hks (ha.anti (fun v hv => by simp [Stmt.killVars, hv])) hnx) hpin.1
   | @letcallk _ Γ Γ1 Δ F x f args k E j u sv hks hx hxF hc hkc _ hpin _ ih =>
     intro _ hanch hn
     obtain ⟨hn1, hE, _⟩ := hc.names hP hn

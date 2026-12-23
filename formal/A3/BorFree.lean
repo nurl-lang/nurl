@@ -86,7 +86,7 @@ theorem EvalR.borFree {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r
   | fold _ => exact ⟨hb.set _ (SlotFree.own _), fun h => by cases h⟩
   | take _ => exact ⟨(hb.of_st (m' := { m with alloc := _, nid := _ }) rfl).set _ (SlotFree.own _), fun h => by cases h⟩
   | copy hy => exact ⟨hb, fun _ => hb _ _ hy⟩
-  | borrowOwn _ => exact ⟨hb, fun _ => rfl⟩
+  | borrowOwn _ => exact ⟨hb, fun _ => lendOf_ids _⟩
   | borrowBor hy => exact ⟨hb, fun _ => hb _ _ hy⟩
   | «at» _ _ _ => exact ⟨hb, fun _ => lendOf_ids _⟩
   | view _ => exact ⟨hb, fun _ => rfl⟩

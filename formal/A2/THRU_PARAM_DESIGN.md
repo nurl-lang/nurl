@@ -2,8 +2,8 @@
 
 ## Status
 
-Stages 1, 2, 3a, 3b, 4a, 4b, 4c, 5a and 5b have landed (below); 4d is to
-come. Each lands with its full proof, and none weakens a theorem. In place:
+Every stage has landed (below), each with its full proof, and none weakens a
+theorem. In place:
 - `Fn.thru`, `Fn.thruOn` (the entries that name a lent parameter), and
   `thruOK`: a `thru` parameter is lent, of an owning type that holds no
   views, stored into no `inout` parameter (`outHolds`) and lent by no result
@@ -31,8 +31,10 @@ come. Each lands with its full proof, and none weakens a theorem. In place:
   Witness: `A2/ThruAddWitness.lean` types `add` below and its call on an
   owner;
 - a part-lend at a part parameter (stage 4b, `Fn.thruPart`, below):
-  `A2/ThruPartWitness.lean` types `put` and its call on a part of an owner,
-  after which the part is dead;
+  `A2/ThruPartWitness.lean` types `put` and its call on a part of an owner;
+- the argument at a part parameter lives on after the call (stage 4d,
+  AGORA-1528, below): a direct call writes the parameter's slot back to it
+  (`backS`), so a function may hand one part on as often as it likes;
 - what `jira_manager`'s own term asks beside the rule (stage 4c, below): a
   part looked up by a text borrows the value, not the text; a call ends a
   stale borrow of the value it changes, and may pass a text beside it.
@@ -302,8 +304,9 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
      []`. A program with no such call keeps its term. `C.Elab` infers
      nothing: `markFn` puts the term's own marks (`marksOf`) on the one the
      core IR's words build, and `Cert.elab` is about that
-     (`elabIRMarked`). `jira_manager` is accepted. `smtp_send` and
-     `ws_deflate_echo` are refused, each for one function (stage 4d, below).
+     (`elabIRMarked`). An owner handed to a marked parameter is lent first,
+     in a binding of its own (`lendS`, stage 4d). `jira_manager` and
+     `smtp_send` are accepted.
 
 ## Stage 4: a borrowed argument
 
@@ -347,14 +350,12 @@ So a part-lend is typed by what the over-kill leaves:
   A part-lend (`argKindOf ≠ .self`) is handed only to one of these
   (`ThruArgsOK`). A whole owner, or a borrow of the whole of one, is handed
   to either kind of parameter, as in 4a.
-- **The argument ends at the call.** A part-lend, or a `thru` parameter
-  handed on, at a part parameter is dead after the call (`callPostAux`).
-  Where the call places the body, either is reached at a kind the callee's
-  changes end. jira's `arr` and `__jira_arr_add_unique`'s parameter are used
-  once. An owner handed to a part parameter stays live (`para_content` in
-  `__jira_adf_doc`), as does a `thru` parameter handed to a whole one
-  (`__jira_collect_status` hands `transitions` to `__jira_trans_add` in a
-  loop).
+- **The callee's change ends the argument.** A part-lend, or a `thru`
+  parameter handed on, at a part parameter is dead where the callee's body
+  ends (`callPostAux`): where the call places the body, either is reached at
+  a kind the callee's changes end. A direct call then writes the parameter's
+  slot back to it, which makes it live again (stage 4d). A `thru` parameter
+  handed to a whole one is never ended.
 - **Nothing else live is hit.** At a `thru` region a call's frame condition
   takes the change at its coarsest (`thruEff`: `.replace`), as step 1 does for
   a change through a borrow. The argument itself is left out when it is a
@@ -420,7 +421,8 @@ Steps:
 3. (4b, landed) The witness, `A2/ThruPartWitness.lean`:
    - `put` (`add` with a part parameter) is typed (`put_ok`);
    - its call on `arr`, a part of the owner `t`, is typed (`call_put`);
-   - `arr` is dead after the call, `t` live (`post_arr`);
+   - where the callee's body ends `arr` is dead and `t` live (`post_arr`),
+     and after a direct call `arr` is live again (`post_direct`);
    - a second live view of `t`'s elements beside `arr` is refused (`refused`).
 
 4. (4c) What `jira_manager`'s term asks beside the rule, found by marking
@@ -456,18 +458,45 @@ Steps:
      `S.R = []`. A closure's interface that changes through a borrow has no
      `thru` parameter (`Implements`).
 
-5. (4d, to come) **The argument lives on.** A call ends the part it was
-   handed: `arr` is dead after `( put arr )`, and a `thru` parameter handed
-   on is dead in its function (`callPost`'s end at a part parameter's root,
-   which spares no way of reaching it but the root's handle). So a function
-   may hand a part on once. `smtp_send`'s `run` hands its connection, a
-   match's payload, to eight functions in turn, and is refused. An edit
-   through a borrow keeps that borrow (`StmtT.editB`'s `setE … x Ex1`), and a
-   call may keep its argument the same way, where the callee's typing ends
-   with the parameter live (`FnOK`'s final context): its handle is then
-   still the node the argument reaches. `ws_deflate_echo` asks something
-   else beside: a closure's code hands on a parameter its interface takes
-   `.inp`.
+5. (4d, landed, AGORA-1528) **The argument lives on.** The callee's changes
+   end the part it was handed, though the handle still names the node it did.
+   `smtp_send`'s `run` hands its connection, a match's payload, to eight
+   functions in turn.
+   - **The step.** A direct call's inside ends, within the parameters'
+     scopes, with each part parameter's slot stored back to its argument
+     (`backS`, `Fn.inB`): `assign a (.var slot)`. The slot holds what the
+     argument does, a borrow of the same node, so the store changes no value.
+     At run time there is nothing to do: the caller's handle is in place.
+     What it is for is the typing: the argument's own path is dead, and the
+     slot's is not, as `FnOK` types the callee's body with a written-back
+     parameter as it was at the start (`PartEnd`).
+   - **The rule.** `CallBT` is `CallT` and `BackOK`: an argument at a part
+     parameter is a borrow, frozen by nobody. After the call it is a borrow
+     of its root at the kind it had (`backE`), which holds what the call's
+     arguments hold by name. An owner is lent to such a parameter first, in a
+     binding (`RhsT.borrow`, of any owning type with no view and no closure:
+     `Ty.lendWhole`). Only `StmtT.letcall` asks it: a closure's code has no
+     `thru` parameter (`Implements`), and a call that keeps a view
+     (`StmtT.letcallk`) none either.
+   - **The proof.** The context where the callee's body ends in its call's
+     place is computed (`bkCtx`), and the write-backs are typed from it
+     (`backS_typed`, `inB_typed`). In D the write-back has no operation: a
+     borrow's slot has no drop flag and no journal entry. A record is checked
+     against the body as it is, and holds of the body with the write-back
+     (`D.Tie.FnEmb.ok_sound`, `emb_back`), the arguments slots of their own
+     (`FnEmb.run`). While the callee runs, a caller's borrow stays one
+     (`D.Tie.Step.borKeep`), where any other slot is kept as before
+     (`MidCall`).
+   - **The text.** nurl-cert lends the owners (`__mk_lend`), and so does
+     `C.Elab` on the words' term (`lendS`), so the kernel builds the same one.
+   - **Witnesses.** `C/ThruWitness.lean`: a part handed on twice, and read
+     between (`get_put_twice`, `get_view_put`), is accepted; a view into the
+     part held over the call (`get_put_view`) is refused.
+     `A2/ThruPartWitness.lean`: `call_direct`, `post_direct`, and an owner
+     handed over unlent, refused (`owner_refused`).
+
+   `ws_deflate_echo` asks something else: a closure's code hands on a
+   parameter its interface takes `.inp`.
 
 ## Open questions for review
 

@@ -1865,7 +1865,7 @@ theorem hand_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Var
     rw [hΔr]; exact hfr2.setE (resMode_ne' fn) hErd hErdb
   have hTcall : StmtT P (ξ.under m.nv) Γh F (.letcall (m.nv + 1) f (m.nv :: zs) (.assign x (.var (m.nv + 1))))
       (exitScope (m.nv + 1) (setE (kill .replace false x Γ2) x Ex1)) :=
-    StmtT.letcall rfl hhr hrF hcT' hTasg (hfrΔ.endOK_fresh hi hΓr)
+    StmtT.letcall rfl hhr hrF (hcT'.back fun _ h' => by rw [hf] at h'; cases h'; exact hton) hTasg (hfrΔ.endOK_fresh hi hΓr)
       -- (A2-drop.3a: the code's result moves into `x` at once, whose
       -- binder, the call through the package, answers for it)
       (fun _ _ _ _ => by simp [Stmt.movedFirst, Stmt.assigns]; exact hrx)
@@ -2244,7 +2244,7 @@ theorem handD_typed {P : Prog} (hP : ProgOK P) {m : Mem} {Γ : Ctx} {F : List Va
     rw [hΔr]; exact hfr2.setE (resMode_ne' fn) hErd hErdb
   have hTcall : StmtT P (ξ.under m.nv) Γh F (.letcall (m.nv + 1) f [m.nv] (.assign x (.var (m.nv + 1))))
       (exitScope (m.nv + 1) (setE (kill .replace false x Γ2) x Ex1)) :=
-    StmtT.letcall rfl hhr hrF hcT' hTasg (hfrΔ.endOK_fresh hi hΓr)
+    StmtT.letcall rfl hhr hrF (hcT'.back fun _ h' => by rw [hf] at h'; cases h'; exact Fn.thruOn_nil (by simp [hps])) hTasg (hfrΔ.endOK_fresh hi hΓr)
       -- (A2-drop.3a: the code's result moves into `x` at once, whose
       -- binder, the call through the package, answers for it)
       (fun _ _ _ _ => by simp [Stmt.movedFirst, Stmt.assigns]; exact hrx)

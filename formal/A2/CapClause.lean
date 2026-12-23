@@ -50,7 +50,7 @@ theorem CapInoutH.not_held {P : Prog} {m : Mem} {Γ : Ctx} {s : Stmt}
     {p : Var} {E : Entry} {d : Dep} (hp : Γ p = some E) (hm : E.mode = .rootb) (hps : p ∉ s.spine)
     (hd : d ∈ E.vdeps) (hb : d.kind.bound = .none) (hh : HeldAnch E d) :
     ¬ CapInoutH P m s d.root := by
-  rintro ⟨c, hcs, o, fs, te, ms, env, cs, j, f, fn, zs, i, b, t, hc, hj, hf, hl, hi, hai, hpi⟩
+  rintro ⟨c, hcs, o, fs, te, ms, env, cs, j, f, fn, zs, i, hc, hj, hf, hl, hi, hai, hpi⟩
   obtain ⟨Ec, hEc, hlc⟩ := hlive c hcs
   have hcode := hcodes.1 c o _ fs te ms env cs hc (Sub.refl _)
   obtain ⟨hlen, himpl⟩ := hcode
@@ -59,8 +59,10 @@ theorem CapInoutH.not_held {P : Prog} {m : Mem} {Γ : Ctx} {s : Stmt}
     rcases Nat.lt_or_ge j fs.length with h | h
     · exact h
     · rw [List.getElem?_eq_none h] at hj; cases hj
-  obtain ⟨fn', sig, hf', hsig, hpar, -⟩ := himpl j f ms[j] hj (List.getElem?_eq_getElem hjl)
+  obtain ⟨fn', sig, hf', hsig, hpar, hrest⟩ := himpl j f ms[j] hj (List.getElem?_eq_getElem hjl)
   rw [hf] at hf'; cases hf'
+  -- (a closure's code has no `thru` parameter, so writes none back)
+  obtain ⟨b, t, hpi⟩ := hpi.resolve_right (by rw [Fn.thruBk_nil hrest.2.2.2.2.2.2.2]; simp)
   rw [hpar] at hpi hl
   have hlen' : sig.params.tail.length = zs.length := by
     simp only [List.length_cons, List.length_append, List.length_map] at hl; omega

@@ -586,7 +586,7 @@ theorem typedIn_ofK {j : Nat} {u : Ty} {sv : Var} (h : CallH P Γ F x fn args ba
       (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))
         (.assign x (.var (base + fn.params.length)))) := by
     show resFrame fn _ (.seq (.frozen _ _ (wrapParams fn.wps base 0 _)) _) = _
-    rw [Fn.wps_nil hton]; rfl
+    rw [Fn.wps_nil hton, Fn.inB_nil hton, show (fun v => !(fn.ownArgs args).contains v) = _ from rfl]; rfl
   rw [hci]
   rcases resFrame_cases fn (base + fn.params.length)
       (.seq (.frozen (zOf fn args base) (inoutArgs fn.params args) (wrapParams fn.params base 0 (fn.body.rename (callRen fn.params args base))))

@@ -389,8 +389,7 @@ theorem EvalR.run {m m1 : Mem} {Γ : Ctx} (hi : MInv m Γ) {O : Var → Prop} (h
   | fold hs =>
     exact ⟨h _ (hy1 (by simp [Rhs.vars])) _ _ hs, h.set (fun _ h' => by cases h')⟩
   | copy hs => exact ⟨h _ (hy1 (by simp [Rhs.vars])) _ _ hs, h⟩
-  | borrowOwn hs =>
-    exact ⟨Good.href (hh.run_ids (hy1 (by simp [Rhs.vars])) hs _ (by simp [Val.ids])), h⟩
+  | borrowOwn hs => exact ⟨(h _ (hy1 (by simp [Rhs.vars])) _ _ hs).lendOf, h⟩
   | borrowBor hs => exact ⟨h _ (hy1 (by simp [Rhs.vars])) _ _ hs, h⟩
   | @«at» y i t c d n es hn hvec _ =>
     have hyN : O y := hy1 (by simp [Rhs.vars])
@@ -870,7 +869,7 @@ theorem Stmt.headCallc_sub (s : Stmt) : ∀ v ∈ s.headCallc, v ∈ s.killVars 
 /-- An inout capture a call binds is a name the package captured. -/
 theorem CapInoutAt.mem {P : Prog} {m : Mem} {c v : Var} (h : CapInoutAt P m c v) :
     ∃ o fs te ms env cs, m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩ ∧ v ∈ cs.map (·.1) := by
-  obtain ⟨o, fs, te, ms, env, cs, j, f, fn, zs, i, b, t, hc, -, -, -, hi, hv, -⟩ := h
+  obtain ⟨o, fs, te, ms, env, cs, j, f, fn, zs, i, hc, -, -, -, hi, hv, -⟩ := h
   refine ⟨o, fs, te, ms, env, cs, hc, ?_⟩
   obtain ⟨k, rfl⟩ : ∃ k, i = zs.length + 1 + k := ⟨i - (zs.length + 1), by omega⟩
   rw [List.getElem?_append_right (by simp)] at hv

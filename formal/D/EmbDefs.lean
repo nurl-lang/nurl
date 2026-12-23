@@ -1505,7 +1505,9 @@ def SK.callsHlB (P : Prog) (S R : List Var) (own : Var → Bool) (hl : List Var)
       (match P[f]? with
        | some fn => (own x == fn.resOwn || (!own x && fn.resTy.isHeapless)) &&
            (sinkArgs fn.params args).all own &&
-           (inoutArgsK fn.params args).all (fun a => (!S.contains a || own a) && !hl.contains a)
+           (inoutArgsK fn.params args).all (fun a => (!S.contains a || own a) && !hl.contains a) &&
+           -- (AGORA-1528: a channel no block tracks is no argument written back)
+           fn.thruBk.all (fun p => args[p]?.all fun a => !hl.contains a)
        | none => false) &&
         rs.length == args.length && decide rs.Nodup && rs.all (fun r => R.contains r) &&
         k.callsHlB P S R own hl

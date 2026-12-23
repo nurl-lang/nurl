@@ -23,6 +23,10 @@
 // change through it is a change through a borrow. In a program with a mark,
 // a borrowed result of a type that holds no view holds none (`rholds`).
 //
+// A call ends its writes by storing the parameter's handle back to its
+// argument (AGORA-1528, `A2.backS`), which is a borrow then: an owner is
+// lent first, in a binding of its own (`__mk_lend`, C.Elab's `lendS`).
+//
 // Nothing here is trusted: a mark says how the checker is to read the
 // parameter, and a wrong one makes it refuse (`C.A2Call.thruCallB`).
 
@@ -370,6 +374,96 @@ $ `stdlib/std/hashmap.nu`
     ^ o
 }
 
+// The function `t` with every owner it hands to a marked parameter lent for
+// the call, `(.letv b (.borrow a) (.letcall …))`, `b` a new variable; or no
+// text, where it hands none (C.Elab's `lendFn`).
+@ __mk_lend ( Slice u ) t ( Vec MkFn ) hs ( Vec i ) base ( Vec b ) marks → ?String {
+    : ( HashMap i i ) cls ( map_new [i i] )
+    : MkFn h ( __mk_header t )
+    : i np ( vec_len [b] . h inp )
+    : ~ i p 0
+    ~ < p np {
+        ( __mk_set cls p ? ( vec_at [b] . h inp p ) ( __mk_bor ) ( __mk_own ) )
+        = p + p 1
+    }
+    : i n ( slice_len [u] t )
+    : i nvw ( __mk_find t 0 `, nvars := ` )
+    : ~ i nvq + nvw 11
+    : i nv0 ( __mk_num t nvq )
+    : ~ i nv nv0
+    : String o ( string_with_cap + n 64 )
+    // where each call with lent arguments ends, and how many it has
+    : ( Vec i ) ends ( vec_new [i] )
+    : ~ i k ( __mk_find t 0 `body := ` )
+    ( string_push_window o t 0 k )
+    ~ < k n {
+        ~ & > ( vec_len [i] ends ) 0 == ( vec_at [i] ends - ( vec_len [i] ends ) 1 ) k {
+            ( vec_truncate [i] ends - ( vec_len [i] ends ) 1 )
+            ( string_push_char o 41 )
+        }
+        : ~ b done F
+        ? == ( slice_byte t k ) 40 {
+            ? ( __mk_at t k `(.letv ` ) {
+                : ~ i q + k 7
+                : i x ( __mk_num t q )
+                ( __mk_set cls x ( __mk_rhs t + q 1 cls ) )
+            } {}
+            ? ( __mk_at t k `(.letcall ` ) {
+                : ~ i q + k 10
+                : i x ( __mk_num t q )
+                : i g ( __mk_num t q )
+                ? & & >= g 0 < g ( vec_len [MkFn] hs ) ( __mk_at t q ` [` ) {
+                    : MkFn gh ( vec_at [MkFn] hs g )
+                    : i call q
+                    : String as ( string_new )
+                    : i nv1 nv
+                    : i ng ( vec_len [b] . gh may )
+                    = q + q 2
+                    : ~ i a 0
+                    : ~ i y ( __mk_num t q )
+                    ~ >= y 0 {
+                        ? > a 0 { ( string_push_str as `, ` ) } {}
+                        ? & & < a ng ( vec_at [b] marks + ( vec_at [i] base g ) a ) != ( __mk_cls cls y ) ( __mk_bor ) {
+                            ( string_push_str o `(.letv ` )
+                            ( string_push_int o nv )
+                            ( string_push_str o ` (.borrow ` )
+                            ( string_push_int o y )
+                            ( string_push_str o `) ` )
+                            ( string_push_int as nv )
+                            = nv + nv 1
+                        } { ( string_push_int as y ) }
+                        = a + a 1
+                        ? ( __mk_at t q `, ` ) { = q + q 2 = y ( __mk_num t q ) } { = y -1 }
+                    }
+                    ? > nv nv1 {
+                        : i e ( __mk_skip t k )
+                        : ~ i j nv1
+                        ~ < j nv { ( vec_push [i] ends e ) = j + j 1 }
+                        ( string_push_window o t k - call k )
+                        ( string_push_str o ` [` )
+                        ( string_push_str o ( string_data as ) )
+                        = k q
+                        = done T
+                    } {}
+                    ( __mk_set cls x ? . gh own ( __mk_own ) ( __mk_bor ) )
+                } {}
+            } {}
+        } {}
+        ? ! done {
+            ? & > nv nv0 == k nvw {
+                ( string_push_str o `, nvars := ` )
+                ( string_push_int o nv )
+                = k nvq
+            } {
+                ( string_push_char o ( slice_byte t k ) )
+                = k + k 1
+            }
+        } {}
+    }
+    ? == nv nv0 { ^ @ ?String { F } } {}
+    ^ @ ?String { T o }
+}
+
 // Does a function's text name a `thru` parameter?
 @ cert_marked s text → b { ^ >= ( nurl_str_find text `, thru := [` ) 0 }
 
@@ -424,7 +518,10 @@ $ `stdlib/std/hashmap.nu`
             = p + p 1
         }
         : String w ( __mk_write ( string_bytes ( vec_at [String] fns f ) ) ps )
-        ( vec_set [String] fns f w )
+        ?? ( __mk_lend ( string_bytes w ) hs base marks ) {
+            T l → { ( vec_set [String] fns f l ) }
+            F → { ( vec_set [String] fns f w ) }
+        }
         = f + f 1
     }
 }

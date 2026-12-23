@@ -33,6 +33,26 @@ theorem FreshOK.kept {Γ1 : Ctx} {x sv : Var} {E : Entry} {u : Ty} {G : Entry} (
       simp only [A2.setE, upd_ne _ _ hsvx, hG, Option.some.injEq] at h; subst h
       rw [hGm] at hm; rcases hm with hm | ⟨b, hm⟩ <;> cases hm)
 
+theorem CallBT.freshOK {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
+    (h : CallBT P Γ F f args E Γ1) (hw : FreshOK Γ) : FreshOK Γ1 ∧ FreshE Γ1 E ∧ KeepsFrame Γ Γ1 := by
+  obtain ⟨fn, Γ2, hf, hc, hb, rfl⟩ := h
+  have hE : E.fresh = false := by obtain ⟨_, _, _, _, _, _, rfl, _⟩ := hc; rfl
+  -- (an argument written back is a borrow, no binding of the frame's own)
+  refine And.imp_right (And.imp_left fun _ => FreshE.of_fresh hE)
+    (backC_ind (Q := fun Γ2 => FreshOK Γ2 ∧ True ∧ KeepsFrame Γ Γ2 ∧ ∀ a ∈ fn.bkArgs args, ∀ Ex, Γ2 a = some Ex → Ex.mode = .bor)
+      ?_ ?_ |> fun h => ⟨h.1, h.2.1, h.2.2.1⟩)
+  · obtain ⟨h1, _, h3⟩ := hc.freshOK hw
+    refine ⟨h1, trivial, h3, fun a ha Ex hEx => ?_⟩
+    obtain ⟨_, _, Ea, _, _, _, _, _, _, hEa, _, hm, _⟩ := hc.bk hf hb ha
+    obtain ⟨E0, h0, hm0⟩ := hc.domMode.2 a Ex hEx
+    rw [hEa] at h0; cases h0; rw [hm0, hm]
+  · intro a ha Γ2 ⟨h1, _, h3, h4⟩
+    refine ⟨h1.setE_same (Or.inl rfl) fun Ex hEx => h4 a ha Ex hEx, trivial,
+      h3.trans (KeepsFrame.setE fun Ex hEx hm => by rw [h4 a ha Ex hEx] at hm; simp [Mode.frame] at hm), fun b hb' Ex hEx => ?_⟩
+    by_cases hba : b = a
+    · subst hba; simp only [setE, upd_same, Option.some.injEq] at hEx; subst hEx; rfl
+    · simp only [setE, upd_ne _ _ hba] at hEx; exact h4 b hb' Ex hEx
+
 theorem StmtT.freshOK {P : Prog} (_hP : ProgOK P) {Γ : Ctx} {F : List Var} {s : Stmt} {Δ : Ctx}
     (ht : StmtT P ξ Γ F s Δ) : s.src = true → FreshOK Γ → FreshOK Δ := by
   induction ht with

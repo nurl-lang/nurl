@@ -198,60 +198,62 @@ theorem Redex.inFrozen {s : Stmt} {K : Stmt → Stmt} {z io : List Var} {B : Stm
 theorem FnEmb.ok_inflight {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hok : E.ok P cfgs maps ix fn = true) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) (args : List Var) (base : Nat)
-    (hσ : ∀ v ∈ (fnRun fn).vars, ∀ w ∈ (fnRun fn).vars,
-      callRen fn.params args base v = callRen fn.params args base w → v = w) :
-    ∃ s f sm as β, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    (hσ : ∀ v ∈ (E.run fn).vars, ∀ w ∈ (E.run fn).vars,
+      E.callR fn args base v = E.callR fn args base w → v = w) :
+    ∃ s f sm as β, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some s ∧ s.stmt = E.run fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
-      startB fn (ownOf E.own) E.J (s.ovars P) as = true ∧
-      D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args base v) ∧
-      ∀ (_hP : ProgOK P) (_hPc : ProgCodes P) {t : Stmt} {K : Stmt → Stmt} {z io : List Var}
-        (_hR : Redex t K (.frozen z io (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))))
+      (∀ a ∈ as, a.1 ∈ s.ovars P) ∧ startB fn (ownOf E.own) E.J (s.ovars P) as = true ∧
+      D.SlotInj β ∧ (∀ v ∈ (E.run fn).vars, β v = E.callR fn args base v) ∧
+      ∀ (_hP : ProgOK P) (_hPc : ProgCodes P) (_hfn : fn ∈ P) {t : Stmt} {K : Stmt → Stmt} {z io : List Var}
+        (_hR : Redex t K (.frozen z io (wrapParams fn.wps base 0 (fn.inB args base))))
         {ξ Γ F Δ} {m m' : Mem}
         (_ht : StmtT P ξ Γ F t Δ) (_hi : A2.Inv m Γ F t) (_hc : Closed Γ t)
         (_hcd : MemCodes P m) (_hsc : t.codesOK P) (_hz : HZ m Γ t)
-        (_hrun : Steps P m (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))) (.ok m' .skip))
-        (_hsk : ∀ p ∈ sinksOf as, ∃ v, m.st (callRen fn.params args base p) = some ⟨true, some v⟩ ∧
+        (_hrun : Steps P m (wrapParams fn.wps base 0 (fn.inB args base)) (.ok m' .skip))
+        (_hsk : ∀ p ∈ sinksOf as, ∃ v, m.st (E.callR fn args base p) = some ⟨true, some v⟩ ∧
           ownOf E.own p = true ∧ ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q →
-          ∀ i ∈ idsAt m (callRen fn.params args base p), i ∉ idsAt m (callRen fn.params args base q))
+          ∀ i ∈ idsAt m (E.callR fn args base p), i ∉ idsAt m (E.callR fn args base q))
         (_hm : ∀ y ∈ s.ovars P, y ∉ sinksOf as → ∀ sl,
-          m.st (callRen fn.params args base y) = some sl →
+          m.st (E.callR fn args base y) = some sl →
           (ownOf E.own y = true → sl.own = true) ∧ (sl.own = true → sl.val = none))
         (_hJ : E.J = false ∨ ∀ y ∈ s.ovars P, y ∉ sinksOf as →
-          (m.st (callRen fn.params args base y)).isSome = true → ownOf E.own y = false),
+          (m.st (E.callR fn args base y)).isSome = true → ownOf E.own y = false),
         ∃ o b' ownMap' Dd, D.PathPre f.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
-          FrameRelR ((s.ovars P).map (callRen fn.params args base)) (E.R.map β) m'
+          FrameRelR ((s.ovars P).map (E.callR fn args base)) (E.R.map β) m'
             (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' ∧
           (∀ q C', E.fin = some (q, C') → fn.params.length ∈ s.ovars P ∧
-            HandRun f.cfg (fun x => β (sm.φ x)) ((s.ovars P).map (callRen fn.params args base))
-              (E.R.map β) (callRen fn.params args base fn.params.length) m') := by
-  let σ := callRen fn.params args base
-  obtain ⟨L, hL⟩ := swps_ext σ (fnRun fn).vars hσ
+            HandRun f.cfg (fun x => β (sm.φ x)) ((s.ovars P).map (E.callR fn args base))
+              (E.R.map β) (E.callR fn args base fn.params.length) m') := by
+  let σ := E.callR fn args base
+  obtain ⟨L, hL⟩ := swps_ext σ (E.run fn).vars hσ
   have hβ := swps_bij L
   obtain ⟨s, f, sm, as, hs, hst, hf, hsm, hb, hmid, has, hstB, hsim⟩ :=
     (FnEmb.ok_sound hok).sim_ren hchk hl hβ
   have hsv : ∀ v ∈ s.ovars P, swps L v = σ v := fun v hv =>
     hL v (hst ▸ SK.vars_sub s v (SK.ovars_sub P s v hv))
-  have hbody : (fnRun fn).rename (swps L) = wrapParams fn.wps base 0 (fn.body.rename σ) := by
-    rw [← fnRun_callRen, ← hst]
+  have hbody (hsrc : fn.body.src = true) (hvars : ∀ v ∈ fn.body.vars, v < fn.nvars) :
+      (E.run fn).rename (swps L) = wrapParams fn.wps base 0 (fn.inB args base) := by
+    rw [← E.run_callR hsrc hvars, ← hst]
     exact SK.stmt_ren_congr s hmid (fun v hv => hL v (hst ▸ hv))
   have hsink : ∀ p ∈ sinksOf as, swps L p = σ p := fun p hp => by
     obtain ⟨r, hr⟩ := mem_sinksOf.mp hp
     exact hsv p (has _ hr)
-  refine ⟨s, f, sm, as, swps L, hs, hst, hf, hsm, hb, hstB, hβ.inj, hL, ?_⟩
-  intro hP hPc t K z io hR ξ Γ F Δ m m' ht hi hc hcd hsc hz hrun hsk hdj hm hJ
+  refine ⟨s, f, sm, as, swps L, hs, hst, hf, hsm, hb, has, hstB, hβ.inj, hL, ?_⟩
+  intro hP hPc hfn t K z io hR ξ Γ F Δ m m' ht hi hc hcd hsc hz hrun hsk hdj hm hJ
+  have hbody := hbody (hP fn hfn).1 (hP fn hfn).2.2.1
   have hRc := Redex.inFrozen hR
-  have hK : K (.frozen z io (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))) = t := hR.eq.symm
+  have hK : K (.frozen z io (wrapParams fn.wps base 0 (fn.inB args base))) = t := hR.eq.symm
   let S := (s.ovars P).map (swps L)
   have hS : ∀ y ∈ S, y < m.nv := by
     intro y hy
-    obtain ⟨ξ', Γ', F', Δ', -, hiB⟩ := (hRc (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))).typed ξ Γ F Δ (hK ▸ ht) (hK ▸ hi)
+    obtain ⟨ξ', Γ', F', Δ', -, hiB⟩ := (hRc (wrapParams fn.wps base 0 (fn.inB args base))).typed ξ Γ F Δ (hK ▸ ht) (hK ▸ hi)
     refine hiB.nvS y ?_
     obtain ⟨y0, h0, rfl⟩ := List.mem_map.mp hy
-    have : swps L y0 ∈ ((fnRun fn).rename (swps L)).vars := by
+    have : swps L y0 ∈ ((E.run fn).rename (swps L)).vars := by
       rw [Stmt.vars_rename, ← hst]
       exact List.mem_map_of_mem (SK.vars_sub s y0 (SK.ovars_sub P s y0 h0))
     rwa [hbody] at this
@@ -301,6 +303,7 @@ theorem letcall_moves_ne {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List V
   induction ht with
   | letcall _ _ _ h4 =>
     cases hs
+    obtain ⟨_, _, _, h4, _⟩ := h4
     obtain ⟨fn', hf', hlen, harg, -⟩ := h4
     rw [hf] at hf'; cases hf'
     refine ⟨hlen, fun i hi hm j hj hji => ?_⟩
@@ -592,13 +595,128 @@ theorem callStart_frame {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List
         exact ⟨fun ht => (by rw [ho] at ht; cases ht), fun h => (by cases h),
           fun ht => (by rw [ho] at ht; cases ht)⟩
 
+/-- An argument written back is passed as no other argument (`ThruArgsOK`). -/
+theorem letcall_bk_other {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List Var} {k : Stmt} {fn : Fn}
+    (ht : TypedAt P m (.letcall x f args k)) (hf : P[f]? = some fn) :
+    ∀ p ∈ fn.thruBk, ∀ j < args.length, j ≠ p → args.getD j 0 ≠ args.getD p 0 := by
+  intro p hp
+  obtain ⟨_, Γ, F, Δ, ht, -⟩ := ht
+  generalize hs : Stmt.letcall x f args k = s0 at ht
+  induction ht with
+  | letcall _ _ _ h4 =>
+    cases hs
+    obtain ⟨_, _, _, h4, _⟩ := h4
+    obtain ⟨fn', hf', _, _, _, _, _, _, _, hthr⟩ := h4
+    rw [hf] at hf'; cases hf'
+    obtain ⟨_, _, _, _, _, _, _, _, _, hd, _⟩ := hthr.2 p (Fn.mem_thruBk.mp hp).1
+    exact fun j hj hjp => (hd j hj hjp).2
+  | letcallk _ _ _ h4 =>
+    cases hs
+    obtain ⟨fn', hf', _, _, _, _, _, _, _, hthr⟩ := h4
+    rw [hf] at hf'; cases hf'
+    obtain ⟨_, _, _, _, _, _, _, _, _, hd, _⟩ := hthr.2 p (Fn.mem_thruBk.mp hp).1
+    exact fun j hj hjp => (hd j hj hjp).2
+  | sub hw _ _ ih => exact ih hs
+  | _ => cases hs
+
+/-- What a direct call runs of its callee names a slot of the callee, or one
+    of its write-back's. -/
+theorem FnEmb.run_vars {E : FnEmb} {fn : Fn} (hvars : ∀ v ∈ fn.body.vars, v < fn.nvars) :
+    ∀ v ∈ (E.run fn).vars, v < E.gb fn ∨ ∃ p ∈ fn.thruBk, v = E.gb fn + p := by
+  have hgb := E.nvars_lt_gb fn
+  have hw : ∀ (ps : List (PMode × Ty)) (i : Nat) (s : Stmt), ∀ v ∈ (wrapParams ps 0 i s).vars,
+      v ∈ s.vars ∨ v < i + ps.length := by
+    intro ps
+    induction ps with
+    | nil => intro i s v h; exact .inl h
+    | cons p ps ih =>
+      intro i s v h
+      obtain ⟨v, rfl⟩ : ∃ w : Nat, w = v := ⟨_, rfl⟩
+      rcases p with ⟨_ | _ | _, t⟩ <;> simp only [wrapParams, Stmt.vars, List.mem_cons] at h
+      all_goals first
+        | (rcases h with h | h
+           · right; have h' : v = 0 + i := h; show v < i + (ps.length + 1); omega
+           · exact (ih (i + 1) s v h).imp id fun h => by
+               have h' : v < i + 1 + ps.length := h; show v < i + (ps.length + 1); omega)
+        | exact (ih (i + 1) s v h).imp id fun h => by
+            have h' : v < i + 1 + ps.length := h; show v < i + (ps.length + 1); omega
+  intro v hv
+  rcases hw _ _ _ v hv with h | h
+  · rcases vars_backS _ _ v h with h | ⟨q, hq, h⟩
+    · exact .inl (Nat.lt_trans (Nat.lt_of_lt_of_le (hvars v h) (Nat.le_add_left _ _)) hgb)
+    · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
+      rcases h with rfl | rfl
+      · exact .inr ⟨p, hp, rfl⟩
+      · obtain ⟨t, ht⟩ := Fn.mem_thruOn (Fn.mem_thruBk.mp hp).1
+        exact .inl (Nat.lt_trans (Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp ht).1 (Nat.le_add_right _ _)) hgb)
+  · rw [Nat.zero_add, Fn.length_wps] at h
+    exact .inl (Nat.lt_trans (Nat.lt_of_lt_of_le h (Nat.le_add_right _ _)) hgb)
+
+/-- **The renaming of a direct call's inside tells its variables apart**
+    (`letcall_callRen_inj`, and the arguments written back). -/
+theorem letcall_callR_inj {P : Prog} (hP : ProgOK P) {m : Mem} {x : Var} {f : Nat} {args : List Var}
+    {k : Stmt} {fn : Fn} (ht : TypedAt P m (.letcall x f args k)) (hf : P[f]? = some fn) (E : FnEmb) :
+    ∀ v ∈ (E.run fn).vars, ∀ w ∈ (E.run fn).vars, E.callR fn args m.nv v = E.callR fn args m.nv w → v = w := by
+  have hvars := (hP fn (List.mem_of_getElem? hf)).2.2.1
+  obtain ⟨hlen, -⟩ := letcall_moves_ne ht hf
+  have hlt := letcall_args_lt ht
+  have hoth := letcall_bk_other ht hf
+  have hpl : ∀ p ∈ fn.thruBk, p < args.length := fun p hp => by
+    obtain ⟨t, h⟩ := Fn.mem_thruOn (Fn.mem_thruBk.mp hp).1
+    exact hlen ▸ (List.getElem?_eq_some_iff.mp h).1
+  have hal : ∀ p, p < args.length → args.getD p 0 < m.nv := fun p hp => hlt _ (by
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hp]; exact List.getElem_mem _)
+  -- (a slot of the frame is no argument written back)
+  have hmix : ∀ v < E.gb fn, ∀ p ∈ fn.thruBk, E.callR fn args m.nv v ≠ E.callR fn args m.nv (E.gb fn + p) := by
+    intro v hv p hp e
+    rw [E.callR_lt hv, E.callR_gb] at e
+    rcases A2.callRen_cases fn.params args m.nv v with ⟨b, t, hvp, h⟩ | ⟨_, h⟩ <;> rw [h] at e
+    · refine hoth p hp v (hlen ▸ (List.getElem?_eq_some_iff.mp hvp).1) (fun e' => ?_) e
+      obtain ⟨t', h'⟩ := Fn.mem_thruOn (Fn.mem_thruBk.mp hp).1
+      rw [e', h'] at hvp; cases hvp
+    · exact absurd (e ▸ hal p (hpl p hp)) (Nat.not_lt.mpr (Nat.le_add_right _ _))
+  intro v hv w hw h
+  rcases E.run_vars hvars v hv with hv | ⟨p, hp, rfl⟩ <;> rcases E.run_vars hvars w hw with hw | ⟨q, hq, rfl⟩
+  · rw [E.callR_lt hv, E.callR_lt hw] at h; exact letcall_callRen_inj ht hf v w h
+  · exact absurd h (hmix v hv q hq)
+  · exact absurd h.symm (hmix w hw p hp)
+  · rw [E.callR_gb, E.callR_gb] at h
+    by_cases e : p = q
+    · rw [e]
+    · exact absurd h (hoth q hq p (hpl p hp) e)
+
+/-- `callStart_frame`, on the slots of what a direct call runs (`E.run`): an
+    argument written back is a borrow. -/
+theorem callStart_frameR {P : Prog} (hP : ProgOK P) {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
+    {k : Stmt} {fn : Fn} (ht : TypedAt P m (.letcall x f args k)) (hf : P[f]? = some fn) (hxn : m.st x = none)
+    (hb : BindParams m fn.params args m.nv 0 m1) (hx : x < m.nv)
+    {E : FnEmb} {J : Bool} {ov : List Var} {as : List (Var × Option Var)}
+    (hsb : startB fn (ownOf E.own) J ov as = true)
+    (hov : ∀ y ∈ ov, y < E.gb fn ∨ ∃ p ∈ fn.thruBk, y = E.gb fn + p) :
+    (∀ p ∈ sinksOf as, ∃ v, (callStart m m1 fn x).st (E.callR fn args m.nv p) =
+        some ⟨true, some v⟩ ∧ ownOf E.own p = true) ∧
+    (∀ y ∈ ov, y ∉ sinksOf as → ∀ sl, (callStart m m1 fn x).st (E.callR fn args m.nv y) = some sl →
+        (ownOf E.own y = true → sl.own = true) ∧ (sl.own = true → sl.val = none) ∧
+        (ownOf E.own y = true → y = fn.params.length)) := by
+  obtain ⟨h1, h2⟩ := callStart_frame ht hb hx hsb
+  refine ⟨fun p hp => ?_, fun y hy hys sl hsl => ?_⟩
+  · have hpl := (startB_sound hsb).1 p hp
+    rw [E.callR_lt (Nat.lt_trans (Nat.lt_of_lt_of_le hpl (Nat.le_add_right _ _)) (E.nvars_lt_gb fn))]
+    exact h1 p hp
+  · rcases hov y hy with h | ⟨p, hp, rfl⟩
+    · rw [E.callR_lt h] at hsl; exact h2 y hy hys sl hsl
+    · rw [E.callR_gb] at hsl
+      obtain ⟨v, hv⟩ := letcall_bk_start ht hf hxn hb (args.getD p 0) (List.mem_map.mpr ⟨p, hp, rfl⟩)
+      rw [hsl] at hv; cases hv
+      exact ⟨fun h => (by rw [E.own_gb] at h; cases h), fun h => (by cases h), fun h => (by rw [E.own_gb] at h; cases h)⟩
+
 /-- The callee's body is the redex of what a call becomes, inside its
     parameters' scopes and the frozen caller (`A2.callStmt`). -/
 theorem callStmt_redex (fn : Fn) (args : List Var) (base : Nat) (x : Var) (k : Stmt) :
     ∃ K0, Redex (callStmt fn args base x k) K0
-      (.frozen ((List.range base).filter (fun v => !(inoutArgs fn.params args).contains v))
+      (.frozen ((List.range base).filter (fun v => !(fn.ownArgs args).contains v))
         (inoutArgs fn.params args)
-        (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base)))) := by
+        (wrapParams fn.wps base 0 (fn.inB args base))) := by
   unfold callStmt callIn resFrame
   split
   · exact ⟨_, .scope (.seq (.scopeD (.seq .here)))⟩
@@ -767,20 +885,20 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
     (hcd : MemCodes P m) (hsc : t.codesOK P) (hz : HZ m Γ t)
     (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
     (hrun : Steps P (callStart m m1 fn x).sweepD
-      (wrapParams fn.wps m.nv 0 (fn.body.rename (callRen fn.params args m.nv))) (.ok m' .skip)) :
+      (wrapParams fn.wps m.nv 0 (fn.inB args m.nv)) (.ok m' .skip)) :
     ∃ s fc sm, ∃ as : List (Var × Option Var), ∃ β o b' ownMap' Dd,
-      SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧
+      SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some s ∧
       cfgs[ix]? = some fc ∧ maps[ix]? = some sm ∧
       (∃ b, (fc.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
-      D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args m.nv v) ∧
+      D.SlotInj β ∧ (∀ v ∈ (E.run fn).vars, β v = E.callR fn args m.nv v) ∧
       D.PathPre fc.cfg 0 o ∧
       runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
       (∀ d ∈ Dd, d ∉ E.R.map β) ∧
-      FrameRelR ((s.ovars P).map (callRen fn.params args m.nv)) (E.R.map β) m'
+      FrameRelR ((s.ovars P).map (E.callR fn args m.nv)) (E.R.map β) m'
         (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' ∧
       (∀ q C', E.fin = some (q, C') → fn.params.length ∈ s.ovars P ∧
-        HandRun fc.cfg (fun x => β (sm.φ x)) ((s.ovars P).map (callRen fn.params args m.nv))
-          (E.R.map β) (callRen fn.params args m.nv fn.params.length) m') := by
+        HandRun fc.cfg (fun x => β (sm.φ x)) ((s.ovars P).map (E.callR fn args m.nv))
+          (E.R.map β) (E.callR fn args m.nv fn.params.length) m') := by
   obtain ⟨ξ0, Γ0, F0, Δ0, ht0, hi0⟩ := hR.typed ξ Γ F Δ ht hi
   have hT : TypedAt P m (.letcall x f args k) := ⟨ξ0, Γ0, F0, Δ0, ht0, hi0.toMInv⟩
   have hxl : x < m.nv := hi0.nvS x (by simp [Stmt.vars])
@@ -790,12 +908,17 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
     RunInvS.pres (S := []) hP hPc ⟨ξ, Γ, F, Δ, ht, hi, hc, hcd, hsc, hz, by simp⟩ hst
   obtain ⟨K0, hK0⟩ := callStmt_redex fn args m.nv x k
   have hR' := Redex.trans (Redex.rehole hR (callStmt fn args m.nv x k)) hK0
-  obtain ⟨s, fc, sm, as, β, hs, -, hfc, hsm, hb0, hstB, hβ, hβv, hgo⟩ :=
+  obtain ⟨s, fc, sm, as, β, hs, hst', hfc, hsm, hb0, has, hstB, hβ, hβv, hgo⟩ :=
     FnEmb.ok_inflight hok hchk hl args m.nv
-      (fun v _ w _ h => letcall_callRen_inj hT hf v w h)
-  obtain ⟨hsk, hfr⟩ := callStart_frame hT hb hxl hstB
+      (letcall_callR_inj hP hT hf E)
+  have hmem := List.mem_of_getElem? hf
+  have hsinkv : ∀ p ∈ sinksOf as, p ∈ (E.run fn).vars := fun p hp => by
+    obtain ⟨r, hr⟩ := mem_sinksOf.mp hp
+    exact hst' ▸ SK.vars_sub s p (SK.ovars_sub P s p (has _ hr))
+  obtain ⟨hsk, hfr⟩ := callStart_frameR hP hT hf hx hb hxl hstB
+    (fun y hy => FnEmb.run_vars (E := E) (hP fn hmem).2.2.1 y (hst' ▸ SK.vars_sub s y (SK.ovars_sub P s y hy)))
   have hheap : HeapOK (callStart m m1 fn x).sweepD := hi'.heap
-  obtain ⟨o, b', ow, Dd, h1, h2, h3, h4⟩ := hgo hP hPc hR' ht' hi' hc' hcd' hsc' hz' hrun
+  obtain ⟨o, b', ow, Dd, h1, h2, h3, h4⟩ := hgo hP hPc hmem hR' ht' hi' hc' hcd' hsc' hz' hrun
     (fun p hp => by
       obtain ⟨v, hv, hown⟩ := hsk p hp
       exact ⟨v, by simpa using hv, hown,
@@ -803,8 +926,8 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
     (fun p hp q hq hpq => by
       obtain ⟨v, hv, -⟩ := hsk p hp
       obtain ⟨w, hw, -⟩ := hsk q hq
-      have hne : callRen fn.params args m.nv p ≠ callRen fn.params args m.nv q :=
-        fun e => hpq (letcall_callRen_inj hT hf p q e)
+      have hne : E.callR fn args m.nv p ≠ E.callR fn args m.nv q :=
+        fun e => hpq (letcall_callR_inj hP hT hf E p (hsinkv p hp) q (hsinkv q hq) e)
       simp only [idsAt, Mem.sweepD_st, hv, hw]
       exact hheap.disj _ _ v w hne (by simpa [OwnedAt] using hv) (by simpa [OwnedAt] using hw))
     (fun y hy hys sl hsl => by
@@ -814,7 +937,7 @@ theorem FnEmb.ok_at_call {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : Li
       cases hJ : E.J
       · exact Or.inl rfl
       · refine Or.inr fun y hy hys hs => ?_
-        cases hmy : (callStart m m1 fn x).sweepD.st (callRen fn.params args m.nv y) with
+        cases hmy : (callStart m m1 fn x).sweepD.st (E.callR fn args m.nv y) with
         | none => rw [hmy] at hs; cases hs
         | some sl =>
           cases ho : ownOf E.own y
@@ -865,21 +988,21 @@ theorem FnEmb.ok_program {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap
       (∀ m2 s2, Settle P (callStart m1 mb fn x).sweepD (C (callStmt fn args m1.nv x k)) m2 s2 →
         m2 = (callStart m1 mb fn x).sweepD ∧ s2 = C (callStmt fn args m1.nv x k)) ∧
       ∀ m', Steps P (callStart m1 mb fn x).sweepD
-          (wrapParams fn.wps m1.nv 0 (fn.body.rename (callRen fn.params args m1.nv)))
+          (wrapParams fn.wps m1.nv 0 (fn.inB args m1.nv))
           (.ok m' .skip) →
         ∃ s fc sm, ∃ as : List (Var × Option Var), ∃ β o b' ownMap' Dd,
-          SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧
+          SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some s ∧
           cfgs[ix]? = some fc ∧ maps[ix]? = some sm ∧
           (∃ b, (fc.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
-          D.SlotInj β ∧ (∀ v ∈ (fnRun fn).vars, β v = callRen fn.params args m1.nv v) ∧
+          D.SlotInj β ∧ (∀ v ∈ (E.run fn).vars, β v = E.callR fn args m1.nv v) ∧
           D.PathPre fc.cfg 0 o ∧
           runJOps (o.map (D.JOp.ren (fun x => β (sm.φ x)))) D.JState.init = some b' ∧
           (∀ d ∈ Dd, d ∉ E.R.map β) ∧
-          FrameRelR ((s.ovars P).map (callRen fn.params args m1.nv)) (E.R.map β) m'
+          FrameRelR ((s.ovars P).map (E.callR fn args m1.nv)) (E.R.map β) m'
             (regsOff (E.R.map β) (wipeSt Dd b')) ownMap' ∧
           (∀ q C', E.fin = some (q, C') → fn.params.length ∈ s.ovars P ∧
-            HandRun fc.cfg (fun x => β (sm.φ x)) ((s.ovars P).map (callRen fn.params args m1.nv))
-              (E.R.map β) (callRen fn.params args m1.nv fn.params.length) m') := by
+            HandRun fc.cfg (fun x => β (sm.φ x)) ((s.ovars P).map (E.callR fn args m1.nv))
+              (E.R.map β) (E.callR fn args m1.nv fn.params.length) m') := by
   obtain ⟨fn, hf, hok⟩ := hemb _ he
   refine ⟨fn, hf, fun mb hb => ?_⟩
   obtain ⟨Γ1, ht1, hi1, hc1, hcd1, hsc1, hz1⟩ := reach_ok hP hPc ht hcd hsc hi hc hz hs

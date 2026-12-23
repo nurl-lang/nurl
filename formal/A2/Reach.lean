@@ -283,16 +283,20 @@ theorem wrapParams_fns {s : Stmt} (hs : s.fnsIn A) :
     obtain ⟨pm, t⟩ := p
     cases pm <;> simp only [wrapParams, Stmt.fnsIn] <;> exact ih base (i + 1)
 
+theorem backS_fns {A : Nat → Prop} : ∀ (l : List (Var × Var)) {s : Stmt}, s.fnsIn A → (backS l s).fnsIn A
+  | [], _, hs => hs
+  | (_, _) :: l, _, hs => backS_fns l ⟨hs, trivial⟩
+
 /-- The inside of a call of a function that names only `A`. -/
 theorem callIn_fns {fn : Fn} (hfn : fn.fnsIn A) (args : List Var) (base : Nat) (x : Var) :
     (callIn fn args base x).fnsIn A := by
   have hb : (fn.body.rename (callRen fn.params args base)).fnsIn A :=
     (Stmt.fnsIn_rename _ _).mpr hfn.1
   have hin : (Stmt.seq (.frozen ((List.range base).filter
-      (fun v => !(inoutArgs fn.params args).contains v)) (inoutArgs fn.params args)
-        (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))))
+      (fun v => !(fn.ownArgs args).contains v)) (inoutArgs fn.params args)
+        (wrapParams fn.wps base 0 (fn.inB args base)))
       (.assign x (.var (base + fn.params.length)))).fnsIn A :=
-    ⟨wrapParams_fns hb _ _ _, trivial⟩
+    ⟨wrapParams_fns (backS_fns _ hb) _ _ _, trivial⟩
   unfold callIn resFrame
   split
   · next g _ hg => exact ⟨hfn.2 g hg, hin⟩
@@ -323,7 +327,7 @@ theorem EvalR.fns {m m1 : Mem} {r : Rhs} {v : Val} {o : Bool} (he : EvalR m r (.
     cases e; exact pkgFns_node (fun e he => by simp at he)
   | copy hv => exact ⟨h.slot hv, h⟩
   | dup hv => exact ⟨h.slot hv, h⟩
-  | borrowOwn _ => exact ⟨pkgFns_href A _, h⟩
+  | borrowOwn hv => exact ⟨pkgFns_lend (h.slot hv), h⟩
   | borrowBor hv => exact ⟨h.slot hv, h⟩
   | «at» hn hv _ => exact ⟨pkgFns_lend (pkgFns_elem (h.vecOf hv) (List.getElem_mem hn)), h⟩
   | view _ => exact ⟨pkgFns_view A _ _ _, h⟩

@@ -240,13 +240,13 @@ theorem RunInv.pres {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {S : List Var
 theorem FnEmb.ok_run {E : FnEmb} {P : Prog} {cfgs : List D.FnCFG} {maps : List D.SlotMap}
     {ix : Nat} {fn : Fn} (hok : E.ok P cfgs maps ix fn = true) (hchk : D.checkCFGs cfgs = true)
     (hl : maps.all D.Lowers = true) :
-    ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (fnRun fn) = some s ∧ s.stmt = fnRun fn ∧
+    ∃ s f sm as, SK.ofStmt (regsOf E.regs) (fregOf E.fregs) (E.run fn) = some s ∧ s.stmt = E.run fn ∧
       cfgs[ix]? = some f ∧ maps[ix]? = some sm ∧
       (∃ b, (f.cfg.ren sm.φ)[0]? = some b ∧ b.ops.take E.k0 = as.flatMap arrOps) ∧
       ∀ (_hP : ProgOK P) (_hPc : ProgCodes P) {ξ Γ F Δ} {m m' : Mem}
-        (_ht : StmtT P ξ Γ F (fnRun fn) Δ) (_hi : A2.Inv m Γ F (fnRun fn)) (_hc : Closed Γ (fnRun fn))
-        (_hcd : MemCodes P m) (_hsc : (fnRun fn).codesOK P) (_hz : HZ m Γ (fnRun fn))
-        (_hrun : Steps P m (fnRun fn) (.ok m' .skip))
+        (_ht : StmtT P ξ Γ F (E.run fn) Δ) (_hi : A2.Inv m Γ F (E.run fn)) (_hc : Closed Γ (E.run fn))
+        (_hcd : MemCodes P m) (_hsc : (E.run fn).codesOK P) (_hz : HZ m Γ (E.run fn))
+        (_hrun : Steps P m (E.run fn) (.ok m' .skip))
         (_hsk : ∀ p ∈ sinksOf as, ∃ v, m.st p = some ⟨true, some v⟩ ∧ ownOf E.own p = true ∧
           ∀ i ∈ v.ids, m.alloc i = true ∧ i < m.nid)
         (_hdj : ∀ p ∈ sinksOf as, ∀ q ∈ sinksOf as, p ≠ q → ∀ i ∈ idsAt m p, i ∉ idsAt m q)

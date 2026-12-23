@@ -237,7 +237,7 @@ theorem EvalR.keys {m m' : Mem} {r : Rhs} {v : Val} {o : Bool} (h : EvalR m r (.
     exact ⟨(hk.withAN _ (n := m.nid + 2) (by omega)).set _ (fun _ h => by cases h; exact .node fun _ h => by cases h),
       (hk.st _ _ _ hy).mono (by show m.nid ≤ m.nid + 2; omega)⟩
   | copy hy => exact ⟨hk, hk.st _ _ _ hy⟩
-  | borrowOwn _ => exact ⟨hk, .href⟩
+  | borrowOwn hy => exact ⟨hk, (hk.st _ _ _ hy).lendOf⟩
   | borrowBor hy => exact ⟨hk, hk.st _ _ _ hy⟩
   | «at» h hv _ => exact ⟨hk, ((hk.vecOf hv).node_elem (List.getElem_mem h)).lendOf⟩
   | view _ => exact ⟨hk, .view⟩

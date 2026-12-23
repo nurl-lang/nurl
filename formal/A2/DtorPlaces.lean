@@ -222,10 +222,18 @@ theorem wrapParams_dFrames (B : Stmt) : ∀ (ps : List (PMode × Ty)) (base i : 
     simp only [Stmt.dFrames] at this ⊢; simp [wrapParams, Stmt.collect, dFrameAt, this]
   | (.inout _, _) :: ps, base, i => by simp [wrapParams, wrapParams_dFrames B ps]
 
+theorem src_backS' : ∀ (l : List (Var × Var)) (s : Stmt), (backS l s).src = s.src
+  | [], _ => rfl
+  | (_, _) :: l, s => by rw [backS, src_backS' l]; simp [Stmt.src]
+
+theorem Fn.src_inB' {fn : Fn} (hb : fn.body.src = true) (args : List Var) (base : Nat) :
+    (fn.inB args base).src = true := by
+  unfold Fn.inB; rw [src_backS', Stmt.src_rename']; exact hb
+
 theorem callIn_spined {fn : Fn} (hb : fn.body.src = true) (args : List Var) (base : Nat) (x : Var) :
     (callIn fn args base x).spined = true := by
-  have hB : (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))).spined = true := by
-    rw [wrapParams_spined]; exact Stmt.spined_of_src (by rw [Stmt.src_rename']; exact hb)
+  have hB : (wrapParams fn.wps base 0 (fn.inB args base)).spined = true := by
+    rw [wrapParams_spined]; exact Stmt.spined_of_src (Fn.src_inB' hb args base)
   unfold callIn resFrame; split <;> simp [Stmt.spined, Stmt.src, hB]
 
 /-- A call's inside has one destructor frame at most: its result's, of a
@@ -233,10 +241,10 @@ theorem callIn_spined {fn : Fn} (hb : fn.body.src = true) (args : List Var) (bas
 theorem callIn_dFrames {fn : Fn} (hb : fn.body.src = true) (args : List Var) (base : Nat) (x : Var) :
     ∀ p ∈ (callIn fn args base x).dFrames,
       fn.resOwn = true ∧ fn.resTy.dhead = some p.2 ∧ p.1 = base + fn.params.length := by
-  have hB : (wrapParams fn.wps base 0 (fn.body.rename (callRen fn.params args base))).collect dFrameAt = [] := by
-    have := wrapParams_dFrames (fn.body.rename (callRen fn.params args base)) fn.wps base 0
+  have hB : (wrapParams fn.wps base 0 (fn.inB args base)).collect dFrameAt = [] := by
+    have := wrapParams_dFrames (fn.inB args base) fn.wps base 0
     simp only [Stmt.dFrames] at this; rw [this]
-    exact collect_dFrameAt_src (by rw [Stmt.src_rename']; exact hb)
+    exact collect_dFrameAt_src (Fn.src_inB' hb args base)
   intro p hp
   unfold callIn resFrame at hp
   split at hp

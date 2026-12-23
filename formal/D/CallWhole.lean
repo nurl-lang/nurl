@@ -1,6 +1,6 @@
 module
 
-public import D.RunCov
+public import D.OwnBorrow
 public import D.EmbDefs
 
 @[expose] public section
@@ -71,6 +71,7 @@ theorem letcall_inout_not_sink {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : 
   induction ht with
   | letcall _ _ _ h4 =>
     cases hs
+    obtain ⟨_, _, _, h4, _⟩ := h4
     obtain ⟨fn', hf', hlen, harg, -⟩ := h4
     rw [hf] at hf'; cases hf'
     intro v hv p hp hps hpv
@@ -134,6 +135,7 @@ theorem letcall_args_lt {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List Va
   induction ht with
   | letcall _ _ _ h4 =>
     cases hs
+    obtain ⟨_, _, _, h4, _⟩ := h4
     obtain ⟨fn', -, hlen, harg, -⟩ := h4
     exact key hi ⟨fn', hlen, fun i h => (harg i h).imp fun _ h => h.1⟩
   | letcallk _ _ _ h4 =>
@@ -189,7 +191,7 @@ theorem letcall_inout_start {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : 
       generalize hs : Stmt.letcall x f args k = s0 at ht
       induction ht with
       | letcall _ _ _ h4 =>
-        cases hs; obtain ⟨fn', hf', hlen, -⟩ := h4; rw [hf] at hf'; cases hf'; exact hlen
+        cases hs; obtain ⟨_, _, _, h4, _⟩ := h4; obtain ⟨fn', hf', hlen, -⟩ := h4; rw [hf] at hf'; cases hf'; exact hlen
       | letcallk _ _ _ h4 =>
         cases hs; obtain ⟨fn', hf', hlen, -⟩ := h4; rw [hf] at hf'; cases hf'; exact hlen
       | sub _ _ _ ih => exact ih hs
@@ -278,13 +280,16 @@ theorem callStart_covA {P : Prog} {any : Bool} {m m1 : Mem} {x : Var} {f : Nat} 
     {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
     (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
     (hlt : ∀ a ∈ args, a < m.nv) {y : Var} (hyb : y < m.nv) (hyx : y ≠ x)
+    -- (AGORA-1528: but for an argument the call writes back, `letcall_bk_bor`)
+    (hyk : y ∉ fn.bkArgs args)
     (hio : y ∈ inoutArgs fn.params args → any = true) :
     CovA any (callStart m m1 fn x) y (callStart m m1 fn x) (callIn fn args m.nv x) ∧
       y ∉ (callIn fn args m.nv x).nmx :=
   ⟨covA_callIn (body_src hP hf) _ _ _
     (fun hv => let ⟨T, hT⟩ := letcall_inout_start htl hf hx hb hlt y hv; ⟨T, hT, .inl (hio hv)⟩)
     (Or.inl rfl),
-    fun h => (nmx_callIn h).elim (fun h => absurd hyb (Nat.not_lt.mpr h)) hyx⟩
+    fun h => (nmx_callIn h).elim (fun h => absurd hyb (Nat.not_lt.mpr h)) fun h => h.elim hyx fun ⟨p, hp, he⟩ =>
+      hyk (List.mem_map.mpr ⟨p, hp, he⟩)⟩
 
 /-- **The cover at a closure call's start** (AGORA-1244): A2's `Step.callc`
     runs the callee's inside `callIn` under the environment's binding
@@ -296,7 +301,7 @@ theorem callStart_covA {P : Prog} {any : Bool} {m m1 : Mem} {x : Var} {f : Nat} 
 theorem callcIn_covA {any : Bool} {M m : Mem} {y : Var} {fn : Fn} (hb : fn.body.src = true)
     (held args : List Var) (base : Nat) (x : Var)
     (hio : y ∈ inoutArgs fn.params args → ∃ T, M.st y = some ⟨true, some T⟩ ∧ (any = true ∨ T.ids ≠ []))
-    (hk : KOA any (M.st y) (m.st y)) (hyb : y < base) (hyx : y ≠ x) :
+    (hk : KOA any (M.st y) (m.st y)) (hyb : y < base) (hyx : y ≠ x) (hyk : y ∉ fn.bkArgs args) :
     CovA any M y m (.frozen held [] (.rbind base (callIn fn args (base + 1) x))) ∧
       y ∉ (Stmt.frozen held [] (.rbind base (callIn fn args (base + 1) x))).nmx := by
   refine ⟨⟨fun h => absurd h List.not_mem_nil, .inr (covA_callIn hb args (base + 1) x hio hk)⟩,
@@ -305,17 +310,18 @@ theorem callcIn_covA {any : Bool} {M m : Mem} {y : Var} {fn : Fn} (hb : fn.body.
     List.mem_cons] at h
   rcases h with h | h
   · exact Nat.lt_irrefl _ (h ▸ hyb)
-  · rcases nmx_callIn h with h' | h'
+  · rcases nmx_callIn h with h' | h' | ⟨p, hp, he⟩
     · exact Nat.lt_asymm hyb (Nat.lt_of_succ_le h')
     · exact hyx h'
+    · exact hyk (List.mem_map.mpr ⟨p, hp, he⟩)
 
 theorem callStart_cov {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var}
     {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
     (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
-    (hlt : ∀ a ∈ args, a < m.nv) {y : Var} (hyb : y < m.nv) (hyx : y ≠ x) :
+    (hlt : ∀ a ∈ args, a < m.nv) {y : Var} (hyb : y < m.nv) (hyx : y ≠ x) (hyk : y ∉ fn.bkArgs args) :
     Cov (callStart m m1 fn x) y (callStart m m1 fn x) (callIn fn args m.nv x) ∧
       y ∉ (callIn fn args m.nv x).nmx :=
-  callStart_covA hP htl hf hx hb hlt hyb hyx (fun _ => rfl)
+  callStart_covA hP htl hf hx hb hlt hyb hyx hyk (fun _ => rfl)
 
 /-- The result binding owns nothing when the call's inside starts. -/
 theorem callStart_x_not_owns {m m1 : Mem} {fn : Fn} {x : Var} (hx : x < m.nv) :
@@ -464,6 +470,7 @@ theorem call_frame {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {m m1 : Mem} {
     {st : D.JState} {ownMap : Nat → List Nat} (hr : FrameRel S m st.fr st.live ownMap)
     (hflg : ∀ p ∈ fn.params.zip args, p.1.1 = .sink → st.fr.flg p.2 = true)
     (hio_flg : ∀ y ∈ S, st.fr.flg y = false → y ∉ inoutArgs fn.params args)
+    (hbk : ∀ y ∈ S, y ∉ fn.bkArgs args)
     {Γ : Ctx} {F : List Var} {Δ : Ctx} (ht : StmtT P ξ Γ F (callIn fn args m.nv x) Δ)
     (hcd : MemCodes P (callStart m m1 fn x)) (hsc : (callIn fn args m.nv x).codesOK P)
     (hi : A2.Inv (callStart m m1 fn x) Γ F (callIn fn args m.nv x))
@@ -478,11 +485,12 @@ theorem call_frame {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {m m1 : Mem} {
     exact hi'.heap
   have hio := letcall_inout_start htl hf hx hb (fun a ha => hlt a (hargs a ha))
   refine frame_of_ko hx hb hargs hlt hxS hr hflg (fun y hy hyx =>
-    callIn_keeps_owned hP hPc (body_src hP hf) ht hcd hsc hi hz hio hs (hlt y hy) hyx
+    callIn_keeps_owned hP hPc (body_src hP hf) ht hcd hsc hi hz hio hs (hlt y hy) hyx (hbk y hy)
       (Nat.le_add_right _ _)) (fun y hy hyx hfy v hv => ?_) hh
   have hk0 : KOA false ((callStart m m1 fn x).st y) (m'.st y) :=
     steps_covA_end (any := false) hP hPc ht hcd hsc hi hz hs
-      (fun h => (nmx_callIn h).elim (fun h => absurd (hlt y hy) (Nat.not_lt.mpr h)) hyx)
+      (fun h => (nmx_callIn h).elim (fun h => absurd (hlt y hy) (Nat.not_lt.mpr h)) fun h => h.elim hyx fun ⟨p, hp, he⟩ =>
+        hbk y hy (List.mem_map.mpr ⟨p, hp, he⟩))
       (Nat.lt_of_lt_of_le (hlt y hy) (Nat.le_add_right _ _))
       (covA_callIn (body_src hP hf) _ _ _ (fun hmem => absurd hmem (hio_flg y hy hfy)) (Or.inl rfl))
   have hstM : (callStart m m1 fn x).st y = m.st y := by
@@ -576,17 +584,15 @@ theorem frameRelR_new_owner {S R : List Var} {m m' : Mem} {st : D.JState}
 /-- **The caller's frame at the call's end, with registers**: the frame
     related to the call's start `M` (after the `sink` hand-overs) is related
     to the store `m'` after it, through `new x` if `x` comes to own a value,
-    when every other variable is kept (`KOA`) and `x` owned nothing at the
+    when every other variable owns what it did and `x` owned nothing at the
     start. -/
 theorem frameR_of_ko {S R : List Var} {M m' : Mem} {st : D.JState} {ownMap : Nat → List Nat}
     (hr : FrameRelR S R M st ownMap) {x : Var} (hxS : x ∈ S) (hnx : ¬ Owns M x)
-    (hko : ∀ y ∈ S, y ≠ x → KOA true (M.st y) (m'.st y))
+    (hiff : ∀ y ∈ S, y ≠ x → (Owns M y ↔ Owns m' y))
     (hhl : ∀ y ∈ S, y ≠ x → st.fr.flg y = false → ∀ v, m'.st y = some ⟨true, some v⟩ → v.ids = [])
     (hh : HeapOK m') :
     ∃ st2, (st2 = st ∨ D.stepJC st (.new x) = some st2) ∧
       st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' := by
-  have hiff : ∀ y ∈ S, y ≠ x → (Owns M y ↔ Owns m' y) := fun y hy hyx =>
-    owns_iff_of_koa (hko y hy hyx)
   by_cases hox : Owns m' x
   · obtain ⟨st2, hnew, hl, hj, hr2⟩ := frameRelR_new_owner hr hxS hnx hox hiff hhl hh
     exact ⟨st2, .inr hnew, hl, hj, hr2⟩
@@ -608,7 +614,99 @@ each step (`midCall_step`) and the sweep after it (`midCall_sweepD`),
 and reads the frame off it when `c` is `skip` (`midCall_end`). -/
 
 def MidCall (own : Var → Bool) (S : List Var) (x : Var) (M m : Mem) (c : Stmt) : Prop :=
+  ∀ y ∈ S, y ≠ x → (CovA (own y) M y m c ∧ y ∉ c.nmx ∧ y < m.nv) ∨
+    -- (AGORA-1528) or a borrow, at the start as now: an argument the call
+    -- writes back, which its inside names (`Step.borKeep`)
+    (BorSl (M.st y) ∧ BorSl (m.st y) ∧ y ∉ c.spine ∧ y < m.nv)
+
+/-- ... with every slot covered: where the call writes none back. -/
+def MidCov (own : Var → Bool) (S : List Var) (x : Var) (M m : Mem) (c : Stmt) : Prop :=
   ∀ y ∈ S, y ≠ x → CovA (own y) M y m c ∧ y ∉ c.nmx ∧ y < m.nv
+
+theorem MidCov.toMid {own : Var → Bool} {S : List Var} {x : Var} {M m : Mem} {c : Stmt} (h : MidCov own S x M m c) :
+    MidCall own S x M m c := fun y hy hyx => .inl (h y hy hyx)
+
+/-- One step of the call's inside keeps it. -/
+theorem MidCall.step {P : Prog} (hP : ProgOK P) {own : Var → Bool} {S : List Var} {x : Var} {M m m' : Mem} {c c' : Stmt}
+    (hmc : MidCall own S x M m c) (hst : Step P m c (.ok m' c')) (hcd : MemCodes P m) (ht : TypedAt P m c)
+    (hck : CatchOK m c) (hnv : m.nv ≤ m'.nv) : MidCall own S x M m' c' := by
+  intro y hy hyx
+  rcases hmc y hy hyx with ⟨hco, hyn, hlt⟩ | ⟨h1, h2, h3, hlt⟩
+  · obtain ⟨hc', hy'⟩ := Step.covA hP hst hcd ht hck hyn hlt hco
+    exact .inl ⟨hc', hy', Nat.lt_of_lt_of_le hlt hnv⟩
+  · obtain ⟨h4, h5⟩ := Step.borKeep hP hst ht h2 h3 hlt
+    exact .inr ⟨h1, h4, h5 _ _ rfl, Nat.lt_of_lt_of_le hlt hnv⟩
+
+/-- At the call's end each slot owns what it did: the same value, one it
+    still owns, or nothing, a borrow's. -/
+theorem MidCall.end_kept {own : Var → Bool} {S : List Var} {x : Var} {M m : Mem}
+    (h : MidCall own S x M m .skip) {y : Var} (hy : y ∈ S) (hyx : y ≠ x) :
+    KOA (own y) (M.st y) (m.st y) ∨ BorSl (M.st y) ∧ BorSl (m.st y) :=
+  (h y hy hyx).imp (·.1) fun h => ⟨h.1, h.2.1⟩
+
+theorem MidCall.end_owns {own : Var → Bool} {S : List Var} {x : Var} {M m : Mem}
+    (h : MidCall own S x M m .skip) {y : Var} (hy : y ∈ S) (hyx : y ≠ x) : Owns M y ↔ Owns m y := by
+  rcases h.end_kept hy hyx with h | ⟨h1, h2⟩
+  · exact owns_iff_of_koa h
+  · exact ⟨fun ⟨_, h⟩ => (h1.not_owned h).elim, fun ⟨_, h⟩ => (h2.not_owned h).elim⟩
+
+theorem MidCall.end_isSome {own : Var → Bool} {S : List Var} {x : Var} {M m : Mem}
+    (h : MidCall own S x M m .skip) {y : Var} (hy : y ∈ S) (hyx : y ≠ x) :
+    (M.st y).isSome ↔ (m.st y).isSome := by
+  rcases h.end_kept hy hyx with h | ⟨⟨_, h1⟩, ⟨_, h2⟩⟩
+  · rcases h with h | ⟨_, _, h1, h2, _⟩
+    · rw [h]
+    · rw [h1, h2]; simp
+  · rw [h1, h2]; simp
+
+/-- **An argument a typed call writes back is a borrow** (`BackOK`). -/
+theorem letcall_bk_bor {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List Var} {k : Stmt} {fn : Fn}
+    (htl : TypedAt P m (.letcall x f args k)) (hf : P[f]? = some fn) :
+    ∀ y ∈ fn.bkArgs args, BorSl (m.st y) ∧ y < m.nv := by
+  intro y hy
+  have h0 : BorSl (m.st y) ∧ y < m.nv := by
+    obtain ⟨_, Γ, F, Δ, ht, hi⟩ := htl
+    generalize hs : Stmt.letcall x f args k = s0 at ht
+    induction ht with
+    | letcall _ _ _ h4 =>
+      cases hs
+      obtain ⟨fn', _, hf', hc, hbk, _⟩ := h4
+      rw [hf] at hf'; cases hf'
+      obtain ⟨_, _, Ea, _, _, _, _, _, _, hEa, hl, hm, _⟩ := hc.bk hf hbk hy
+      obtain ⟨v, hv, _⟩ := hi.bor_val hEa hl (by rw [hm]; rfl) (by rw [hm]; simp)
+      exact ⟨⟨_, hv⟩, hi.nvSt _ (by rw [hv]; rfl)⟩
+    | letcallk _ _ _ h4 hkc =>
+      -- (a call that keeps a view writes none back, `ThruCallOK`)
+      cases hs
+      exfalso
+      obtain ⟨fn', hf', _, _, _, _, _, _, _, hton⟩ := h4
+      rw [hf] at hf'; cases hf'
+      obtain ⟨fnk, hfk, _, _, _, hjk, _⟩ := hkc
+      rw [hf] at hfk; cases hfk
+      obtain ⟨p, hp, _⟩ := List.mem_map.mp hy
+      have := (hton.1 (List.ne_nil_of_mem (Fn.mem_thruBk.mp hp).1)).2.2.1
+      rw [this] at hjk; cases hjk
+    | sub hw _ _ ih => exact ih (hi.weaker hw) hs
+    | _ => cases hs
+  exact h0
+
+/-- ... so its result's binding is none. -/
+theorem letcall_bk_ne {P : Prog} {m : Mem} {x : Var} {f : Nat} {args : List Var} {k : Stmt} {fn : Fn}
+    (htl : TypedAt P m (.letcall x f args k)) (hf : P[f]? = some fn) (hx : m.st x = none) :
+    x ∉ fn.bkArgs args := fun h => by
+  obtain ⟨⟨v, hv⟩, _⟩ := letcall_bk_bor htl hf x h; rw [hx] at hv; cases hv
+
+/-- ... still when its inside starts. -/
+theorem letcall_bk_start {P : Prog} {m m1 : Mem} {x : Var} {f : Nat} {args : List Var} {k : Stmt} {fn : Fn}
+    (htl : TypedAt P m (.letcall x f args k)) (hf : P[f]? = some fn) (hx : m.st x = none)
+    (hb : BindParams m fn.params args m.nv 0 m1) :
+    ∀ y ∈ fn.bkArgs args, BorSl ((callStart m m1 fn x).st y) := by
+  intro y hy
+  obtain ⟨h0, hlt⟩ := letcall_bk_bor htl hf y hy
+  show BorSl (((m1.set x _).set (m.nv + fn.params.length) _).st y)
+  refine borSl_set (borSl_set (BindParams.borSl hb hlt h0) fun e => ?_) fun e => ?_
+  · obtain ⟨v, hv⟩ := h0; rw [e, hx] at hv; cases hv
+  · exact absurd hlt (Nat.not_lt.mpr (e ▸ Nat.le_add_right _ _))
 
 /-- At the call's start. -/
 theorem midCall_start {P : Prog} {own : Var → Bool} {m m1 : Mem} {x : Var} {f : Nat}
@@ -618,7 +716,21 @@ theorem midCall_start {P : Prog} {own : Var → Bool} {m m1 : Mem} {x : Var} {f 
     (hio : ∀ y ∈ S, y ∈ inoutArgs fn.params args → own y = true) :
     MidCall own S x (callStart m m1 fn x) (callStart m m1 fn x) (callIn fn args m.nv x) := by
   intro y hy hyx
-  obtain ⟨hc, hn⟩ := callStart_covA hP htl hf hx hb (letcall_args_lt htl) (hlt y hy) hyx (hio y hy)
+  have hnv := Nat.lt_of_lt_of_le (hlt y hy) (Nat.le_add_right m.nv fn.nvars)
+  by_cases hyk : y ∈ fn.bkArgs args
+  · have h1 := letcall_bk_start htl hf hx hb y hyk
+    exact .inr ⟨h1, h1, fun h => absurd (hlt y hy) (Nat.not_lt.mpr (callIn_spine_ge (body_src hP hf) _ _ _ _ h)), hnv⟩
+  · obtain ⟨hc, hn⟩ := callStart_covA hP htl hf hx hb (letcall_args_lt htl) (hlt y hy) hyx hyk (hio y hy)
+    exact .inl ⟨hc, hn, hnv⟩
+
+theorem midCov_start {P : Prog} {own : Var → Bool} {m m1 : Mem} {x : Var} {f : Nat}
+    {args : List Var} {k : Stmt} {fn : Fn} (hP : ProgOK P) (htl : TypedAt P m (.letcall x f args k))
+    (hf : P[f]? = some fn) (hx : m.st x = none) (hb : BindParams m fn.params args m.nv 0 m1)
+    {S : List Var} (hlt : ∀ y ∈ S, y < m.nv) (hbk : ∀ y ∈ S, y ∉ fn.bkArgs args)
+    (hio : ∀ y ∈ S, y ∈ inoutArgs fn.params args → own y = true) :
+    MidCov own S x (callStart m m1 fn x) (callStart m m1 fn x) (callIn fn args m.nv x) := by
+  intro y hy hyx
+  obtain ⟨hc, hn⟩ := callStart_covA hP htl hf hx hb (letcall_args_lt htl) (hlt y hy) hyx (hbk y hy) (hio y hy)
   exact ⟨hc, hn, Nat.lt_of_lt_of_le (hlt y hy) (Nat.le_add_right _ _)⟩
 
 /-- **Over a typed step of the caller**, while the inside is a frame. -/
@@ -633,20 +745,22 @@ theorem midCall_step {P : Prog} (hP : ProgOK P) (hPc : ProgCodes P) {own : Var �
       ∃ Γ', StmtT P ξ Γ' F t Δ ∧ A2.Inv m' Γ' F t ∧ MemCodes P m' ∧ t.codesOK P ∧ HZ m' Γ' t ∧
         MidCall own S x M m' c' := by
   obtain ⟨c', rfl, hstc⟩ := callStmt_step hst hc
+  have hta : TypedAt P m c := (TypedAt.scope ⟨_, Γ, F, Δ, ht, hi.toMInv⟩).seq
+  have hmc' := hmc.step hP hstc hcd hta hi.catchOK (preservation_nv hP ht hcd hi hst hz)
   obtain ⟨Γ', ht', hi', _, hz', _⟩ := preservation_frz hP ht hcd hi hst hz
   obtain ⟨hcd', hsc'⟩ := (codes_step hPc hst hcd hcd.blk.1 hsc).1 _ _ rfl
-  refine ⟨c', rfl, Γ', ht', hi', hcd', hsc', hz', fun y hy hyx => ?_⟩
-  obtain ⟨hco, hyn, hlt⟩ := hmc y hy hyx
-  obtain ⟨c'', he, -, -, -, -, -, -, hc', hy', hlt'⟩ :=
-    step_covEA hP hPc ht hcd hsc hi hz hst hc hyn hlt hco
-  cases he
-  exact ⟨hc', hy', hlt'⟩
+  exact ⟨c', rfl, Γ', ht', hi', hcd', hsc', hz', hmc'⟩
+
+theorem midCov_sweepD {own : Var → Bool} {S : List Var} {x : Var} {M m : Mem} {c : Stmt}
+    (h : MidCov own S x M m c) : MidCov own S x M m.sweepD c := fun y hy hyx => by
+  obtain ⟨hc, hn, hl⟩ := h y hy hyx
+  exact ⟨covA_st (by rw [Mem.sweepD_st]) hc, hn, by simpa using hl⟩
 
 /-- **Over the sweep** after a step: it keeps every slot. -/
 theorem midCall_sweepD {own : Var → Bool} {S : List Var} {x : Var} {M m : Mem} {c : Stmt}
     (h : MidCall own S x M m c) : MidCall own S x M m.sweepD c := fun y hy hyx =>
-  have ⟨hc, hn, hl⟩ := h y hy hyx
-  ⟨covA_st (by rw [Mem.sweepD_st]) hc, hn, by simpa using hl⟩
+  (h y hy hyx).imp (fun ⟨hc, hn, hl⟩ => ⟨covA_st (by rw [Mem.sweepD_st]) hc, hn, by simpa using hl⟩)
+    fun ⟨h1, h2, h3, hl⟩ => ⟨h1, by rw [Mem.sweepD_st]; exact h2, h3, by simpa using hl⟩
 
 /-- An unflagged caller slot in `S` kept by `MidCall` remains heapless at the
     call's end. -/
@@ -656,7 +770,7 @@ theorem midCall_end_heapless {own : Var → Bool} {S R : List Var} {M m' : Mem} 
     (hownF : ∀ y ∈ S, y ≠ x → Owns M y → st.fr.flg y = false → own y = false) :
     ∀ y ∈ S, y ≠ x → st.fr.flg y = false → ∀ v, m'.st y = some ⟨true, some v⟩ → v.ids = [] := by
   intro y hy hyx hfy v hv
-  have hk := (hmc y hy hyx).1
+  have hk := (hmc.end_kept hy hyx).resolve_right fun h => h.2.not_owned hv
   have hownM := owns_of_koa hk ⟨v, hv⟩
   have hof := hownF y hy hyx hownM hfy
   rw [hof] at hk
@@ -673,8 +787,7 @@ theorem midCall_end {own : Var → Bool} {S R : List Var} {M m' : Mem} {st : D.J
     (hh : HeapOK m') :
     ∃ st2, (st2 = st ∨ D.stepJC st (.new x) = some st2) ∧
       st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' :=
-  frameR_of_ko hr hxS hnx (fun y hy hyx =>
-      (hmc y hy hyx).1.imp id (fun ⟨T, T', h1, h2, _⟩ => ⟨T, T', h1, h2, .inl rfl⟩))
+  frameR_of_ko hr hxS hnx (fun y hy hyx => hmc.end_owns hy hyx)
     (midCall_end_heapless hr hmc hownF) hh
 
 /-! ## The call's first step with the extractor's registers
@@ -989,10 +1102,7 @@ theorem midCall_stepC {P : Prog} (hP : ProgOK P) {own : Var → Bool} {x : Var} 
   obtain ⟨c', rfl, hstc⟩ := ctx_call_step hc C hst
   have hta : TypedAt P m c := ((ECtx.typedAt C ht).scope).seq
   have hckc : CatchOK m c := ECtx.catchOK (s := .scope x (.seq c k)) C hck
-  refine ⟨c', rfl, fun y hy hyx => ?_⟩
-  obtain ⟨hco, hyn, hlt⟩ := hmc y hy hyx
-  obtain ⟨hc', hy'⟩ := Step.covA hP hstc hcd hta hckc hyn hlt hco
-  exact ⟨hc', hy', Nat.lt_of_lt_of_le hlt hnv⟩
+  exact ⟨c', rfl, hmc.step hP hstc hcd hta hckc hnv⟩
 
 
 /-- **The call's end, with a static result op**: when `x` owns a value after
@@ -1010,7 +1120,7 @@ theorem midCall_end_res {own : Var → Bool} {S R : List Var} {M m' : Mem} {st :
     ∃ st2, runJOps (resOps resOwn x) st = some st2 ∧
       st2.lentB = st.lentB ∧ st2.jr = st.jr ∧ ∃ ownMap', FrameRelR S R m' st2 ownMap' := by
   have hiff : ∀ y ∈ S, y ≠ x → (Owns M y ↔ Owns m' y) := fun y hy hyx =>
-    owns_iff_of_koa (hmc y hy hyx).1
+    hmc.end_owns hy hyx
   have hhl := midCall_end_heapless hr hmc hownF
   cases ho : resOwn
   · have hox : ¬ Owns m' x := fun h => by rw [ho] at hres; exact absurd (hres.mp h) (by simp)
@@ -1038,7 +1148,7 @@ theorem midCall_end_unflagged {own : Var → Bool} {S R : List Var} {M m' : Mem}
     (hh : HeapOK m') (hxhl : ∀ v, m'.st x = some ⟨true, some v⟩ → v.ids = []) :
     ∃ ownMap', FrameRelR S R m' st ownMap' := by
   have hiff : ∀ y ∈ S, y ≠ x → (Owns M y ↔ Owns m' y) := fun y hy hyx =>
-    owns_iff_of_koa (hmc y hy hyx).1
+    hmc.end_owns hy hyx
   have hhl := midCall_end_heapless hr hmc hownF
   have hfx : st.fr.flg x = false := by
     have hxR : x ∉ R := fun h => hr.disj x h hxS

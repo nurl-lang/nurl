@@ -926,7 +926,7 @@ theorem reap_or {P : Prog} {m m' : Mem} {s s' : Stmt} (_ : Step P m s (.ok m' s'
 def CallCase (P : Prog) : Prop :=
   ∀ {ξ : Exits} {Γ : Ctx} {F : List Var} {x : Var} {f : Nat} {args : List Var} {k : Stmt} {E : Entry}
     {Γ1 Δ : Ctx} {m m' : Mem} {s' : Stmt},
-    k.src = true → Γ x = none → x ∉ F → CallT P Γ F f args E Γ1 → StmtT P (ξ.under x) (setE Γ1 x E) F k Δ →
+    k.src = true → Γ x = none → x ∉ F → CallBT P Γ F f args E Γ1 → StmtT P (ξ.under x) (setE Γ1 x E) F k Δ →
     EndOK Δ x → NoRepl Γ args → Inv m Γ F (.letcall x f args k) → Step P m (.letcall x f args k) (.ok m' s') →
     ¬ IsReap m (.letcall x f args k) m' s' →
     ∀ (Z : Var → List Var), HeldZ m Γ Z (.letcall x f args k) →
@@ -2751,7 +2751,7 @@ theorem dtorCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
   have hEndR : EndOK (setE Γ0 m.nv (callRes Γ0 fn [x])) m.nv :=
     ⟨hNoPinR, (DtorSafe.of_fresh hm.wf hrΓ _ _).setE_off rfl, (DbindSafe.of_fresh hm.wf hrΓ).setE_off rfl⟩
   have hlc := StmtT.letcall (P := P) (ξ := ξ.under x) (F := F) (x := m.nv) (f := f) (args := [x]) (s := .skip)
-    rfl hrΓ hnF hcall StmtT.skip hEndR
+    rfl hrΓ hnF (hcall.back fun _ h => by rw [hfn] at h; cases h; exact hth) StmtT.skip hEndR
     (fun fn' hf' ho _ => by rw [hfn] at hf'; cases hf'; rw [hro] at ho; cases ho)
     (fun d hd => by rw [hnm] at hd; cases hd)
   rw [exitScope_setE_fresh hm.wf hrΓ] at hlc
@@ -2879,7 +2879,7 @@ theorem glueCall_typed {P : Prog} {m : Mem} {Γ0 : Ctx} {F : List Var} {x : Var}
   have hEndR : EndOK (setE Γp m.nv (callRes Γ0 fn [x])) m.nv :=
     endOK_bind (endOK_of_same hsame hE0) hrp (by simp [callRes, resMode, hro]) rfl rfl
   have hlc := StmtT.letcall (P := P) (ξ := ξ.under x) (F := F) (x := m.nv) (f := f) (args := [x]) (s := .skip)
-    rfl hrΓ hnF hcall StmtT.skip hEndR
+    rfl hrΓ hnF (hcall.back fun _ h => by rw [hfn] at h; cases h; exact Fn.thruOn_nil (by simp [hps])) StmtT.skip hEndR
     (fun fn' hf' ho _ => by rw [hfn] at hf'; cases hf'; rw [hro] at ho; cases ho)
     (fun d hd => by rw [hnm] at hd; cases hd)
   rw [exitScope_setE_fresh' hwp hrp] at hlc
@@ -5612,7 +5612,7 @@ theorem preserve {P : Prog} (hcall : CallCase P) (hrec : RecCase P) (hclo : CloC
             ⟨hNoPinR, (DtorSafe.of_fresh hm1.wf hrΓ' _ _).setE_off rfl,
               (DbindSafe.of_fresh hm1.wf hrΓ').setE_off rfl⟩
           have hlc := StmtT.letcall (P := P) (ξ := ξ.under x) (F := F) (x := m.nv) (f := f) (args := [x]) (s := .skip)
-            rfl hrΓ' hrF hcall StmtT.skip hEndR
+            rfl hrΓ' hrF (hcall.back fun _ h => by rw [hfn] at h; cases h; exact hth) StmtT.skip hEndR
             (fun fn' hf' ho _ => by rw [hfn] at hf'; cases hf'; rw [hro] at ho; cases ho)
           rw [exitScope_setE_fresh hm1.wf hrΓ'] at hlc
           have hsc := StmtT.scope (P := P) (F := F) (x := x) (s := .letcall m.nv f [x] .skip)
