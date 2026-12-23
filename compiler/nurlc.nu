@@ -62807,6 +62807,17 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ^ | | | | | | ( seq t `i1` ) ( seq t `i8` ) ( seq t `i16` ) ( seq t `i32` ) ( seq t `i64` ) ( seq t `double` ) ( seq t `float` )
 }
 
+// …and for `= o ? d e ( mk )`: the runs the join lends what it selected, which
+// may be o's own value under any name an arm has for it. e, bound by
+// `? c o ( mk )`, gives o its value back as the arm hands it on, and the store
+// released it under o.
+@ mem_ud_join_lend_cond i syms i cg i tt → s {
+    : i jt ? == tt TT_LBRACE g_blk_tail_eff tt
+    : s own ( nurl_sym_get syms `__last_join_own__` )
+    ? || || && != jt TT_QUEST != jt TT_QUESTQUEST == 0 ( nurl_str_len own ) ( seq own `true` ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ? ( seq own `false` ) ( nurl_str_cat `1` `` ) ( __not_i1 cg own )
+}
+
 @ __ud_keyable s vt → b {
     : s ll ( nurl_llty vt )
     // (An option or a result by its active side, as mem_ud_ident_key keys
@@ -96025,6 +96036,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // `( rc_clone r )`, has the old share's block. Kept as the old one,
         // the new share was never released — agora #475.)
         ? & __ud_unk_lend == 0 ( nurl_str_len __ud_kcond ) { = __ud_kcond ( nurl_str_cat `1` `` ) } {}
+        ? && __ud_kgo == 0 ( nurl_str_len __ud_kcond ) { = __ud_kcond ( mem_ud_join_lend_cond syms cg bck_rhs_tt ) } {}
         : s __ud_lco ( nurl_sym_get syms `__last_call_own__` )
         ? & & & != 0 ( nurl_str_len __ud_kcond ) == __ud_tt TT_LPAREN != 0 ( nurl_str_len __ud_lco ) ! ( seq __ud_lco `false` ) {
             : s __ud_nl ( nurl_cg_reg cg )
