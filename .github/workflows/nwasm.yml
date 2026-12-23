@@ -27,6 +27,15 @@ on:
       fuzz_n:
         description: structured fuzz programs
         default: '4000'
+      compare_with:
+        description: 'Measure instead of testing: this ref''s nwasm against the one of this commit or branch, and wasmtime'
+        default: ''
+      rows:
+        description: 'rows of bench/manifest.tsv to measure (empty: all)'
+        default: ''
+      hosts:
+        description: 'runners to measure on, as a JSON list; each may have another CPU'
+        default: '[1, 2, 3, 4]'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -38,42 +47,14 @@ permissions:
 jobs:
   tests:
     name: nwasm tests
+    if: ${{ !inputs.compare_with }}
     # the plain runner: it pulls no image
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Install build deps (FFI libs)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config zstd \
-            libcurl4-openssl-dev libssl-dev libsqlite3-dev \
-            libpq-dev zlib1g-dev libzstd-dev
-      - name: Install clang (LLVM release, pinned)
-        run: |
-          sudo ./tools/install-llvm.sh --link /usr/local/bin
-          clang --version
-      - name: Install zig, wasmtime and wasm-tools (pinned by content)
-        # zig and wasmtime as fuzz.yml pins them
-        run: |
-          mkdir -p "$HOME/zig" "$HOME/bin" /tmp/dl
-          get() { # url sha256 file
-            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "/tmp/dl/$3" "$1"
-            echo "$2  /tmp/dl/$3" | sha256sum -c -
-          }
-          get https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz \
-            3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a zig.tar.xz
-          tar -xf /tmp/dl/zig.tar.xz -C "$HOME/zig" --strip-components=1
-          get https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.2/wasmtime-v48.0.2-x86_64-linux.tar.xz \
-            f2b0ad1ce9253f2f9a38793c2c42cd1cba4e90b27dc40d685eaf723dc8438d94 wasmtime.tar.xz
-          tar -xf /tmp/dl/wasmtime.tar.xz -C "$HOME/bin" --strip-components=1
-          get https://github.com/bytecodealliance/wasm-tools/releases/download/v1.264.0/wasm-tools-1.264.0-x86_64-linux.tar.gz \
-            cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1 wasm-tools.tar.gz
-          tar -xf /tmp/dl/wasm-tools.tar.gz -C "$HOME/bin" --strip-components=1
-          echo "$HOME/bin" >> "$GITHUB_PATH"
-          echo "$HOME/zig" >> "$GITHUB_PATH"
-          echo "NURL_ZIG=$HOME/zig/zig" >> "$GITHUB_ENV"
+      - name: Install the toolchain
+        uses: ./.github/actions/nwasm-tools
       - name: Build the toolchain
         run: ./build.sh --no-tests
       - name: Test
@@ -87,3 +68,41 @@ jobs:
           name: nwasm-diverged
           path: build/nwasm-tests/bad
           if-no-files-found: ignore
+
+  # The effect of a change on the CPUs GitHub's runners have (AMD and Intel,
+  # the luck of the draw): both builds and wasmtime on the same modules, each
+  # table from one host. A manual run; nothing is published.
+  compare:
+    name: measure on runner ${{ matrix.host }}
+    if: ${{ inputs.compare_with }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ${{ fromJSON(inputs.hosts || '[1]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install the toolchain
+        uses: ./.github/actions/nwasm-tools
+        with:
+          rust: 'true'
+      - name: Build both
+        env:
+          BASE: ${{ inputs.compare_with }}
+        run: |
+          ./build.sh --no-tests
+          export NURL_STDLIB="$PWD"
+          env -u NURL_ZIG ./nurl.sh packages/nwasm/src/main.nu "$RUNNER_TEMP/new"
+          git fetch -q origin "$BASE" || true
+          git checkout -q "$(git rev-parse --verify -q "origin/$BASE" || git rev-parse --verify "$BASE")" -- packages/nwasm/src
+          env -u NURL_ZIG ./nurl.sh packages/nwasm/src/main.nu "$RUNNER_TEMP/base"
+          git checkout -q HEAD -- packages/nwasm/src
+      - name: Measure
+        env:
+          ROWS: ${{ inputs.rows }}
+        run: |
+          python3 bench/nwasm_ab.py --engine base="$RUNNER_TEMP/base" --engine new="$RUNNER_TEMP/new" \
+            --wasmtime --rows "$ROWS" --work "$RUNNER_TEMP/ab" --md "$GITHUB_STEP_SUMMARY"
