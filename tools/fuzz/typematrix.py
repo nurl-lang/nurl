@@ -699,11 +699,11 @@ class Oracle:
             raise
         if b.returncode != 0:
             return "asan: does not build: " + err.decode("utf-8", "replace").strip()[-240:]
+        self.ran.append(1)
         try:
             r = subprocess.run([exe], capture_output=True, cwd=d, timeout=self.timeout)
         except subprocess.TimeoutExpired:
             return "asan: the program did not end"
-        self.ran.append(1)
         # (…or a report cut short: its marker alone, as holes/check.sh reads it.)
         m = re.search(r"ERROR: (\w+: [a-zA-Z -]+)|runtime error: (.*)|(\w+Sanitizer:DEADLYSIGNAL)",
                       r.stderr.decode("utf-8", "replace"))
