@@ -949,10 +949,14 @@ generated from.
 | `g_ef_vars_n` | :394 | `eng_keep_fn`, `eng_release` |  |
 | `g_eff_const` | :550 | `stmt_assign` | 1 while a store of a constant is applied: it puts no pointer anywhere (rawf_handover) |
 | `g_eff_edit` | :934 | `eng_apply_call_do` | 1 while the effects of a call that changes its argument as A2's `Edit` does are applied (__eng_ix_edit_callee) |
+| `g_eff_first` | :968 | `__eff_made` | per variable: that effect's number * 2^24 + its first entry in g_eff_seen + 1 |
 | `g_eff_ix` | :928 | `eng_effect`, `eng_fn_begin` | the element index of the place the next eng_effect is made on, where it was reached through a lend of one … |
 | `g_eff_keep` | :896 | `take_payload` | Loans an effect leaves alive (a sequence; 0 none): what a value taken whole out of its place holds of itself, … |
 | `g_eff_rc_memo` | :2819 | `__eff_rc_note` | type → 1 when it reaches an Rc (__eff_rc_note) |
 | `g_eff_scalar_pl` | :927 | `stmt_assign` | the place a store of a value that owns nothing is made to (stmt_assign, g_eng_rawwalk): the effect from there … |
+| `g_eff_seen` | :966 | `__eff_made` | the places that effect was made at, past its first (__eff_made): the place, and the variable's next entry + 1 |
+| `g_eff_seen_of` | :967 | `__eff_made` | …the effect g_eff_seen is of |
+| `g_eff_serial` | :965 | `eng_cop_release`, `eng_effect`, `eng_effect_in_views` | the number of the effect being applied, counted where one begins |
 | `g_ek_arg` | :586 | `clo_opaque_run`, `closure_arg_effects`, `eng_apply_call_do`, `eng_effect_as` +2 | …the argument (a place), for EC_CALL; 0 none |
 | `g_ek_ctx` | :584 | `clo_opaque_run`, `closure_arg_effects`, `eng_apply_call_do`, `eng_cop_release` +3 | EC_*: where the effects being applied come from |
 | `g_ek_fn` | :585 | `eng_apply_call_do`, `eng_fn_begin` | …the callee (interned), for EC_CALL |
@@ -1324,7 +1328,6 @@ generated from.
 | `g_last_closure_cs` | :2634 | `__gen_closure_expr` | what the closure literal just built can capture (thread-shared cycles, __clo_cs_caps) |
 | `g_last_closure_fn` | :1013 | `__gen_closure_expr` | the literal just built |
 | `g_last_closure_nonsend` | :2617 | `__gen_closure_expr` | record per impl block, verified after scan_fn_sigs once every impl across the program (incl. imports) is … |
-| `g_last_ty` | :1658 | `gen_call_body`, `gen_let_or_struct`, `parse_type`, `parse_type_opt` +2 | What the type parse_type last read is, by its outermost constructor: a result (1), whose parts are … |
 | `g_last_type_ptr` | :39168 | `nurl_set_last_type` |  |
 | `g_layout_line` | :268 | `read_type_layouts` | The line of the declaration read_type_layouts reparses: on it the reconstructed body starts at the … |
 | `g_layout_ord` | :269 | `read_type_layouts` | …and how many tokens precede its `{` on that line (the same count in a module an alias rewrote) |

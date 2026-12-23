@@ -6,4 +6,6 @@
   does not hold, and a view of `y` read freed memory. It is refused now,
   as the same push through `k` was. The same for `keep` bound
   through a join or a value block, and after a store that hands a join's
-  binding a field's old value.
+  binding a field's old value. It does so however many names lead there: a
+  push through the ninth name in a row, each of which reads the one before
+  it or owns a value of its own, was accepted.

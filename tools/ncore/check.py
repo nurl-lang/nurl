@@ -513,6 +513,7 @@ class FnCheck:
         self.el_sib = set()
         self.rr_now = set()
         self.eff_ix = None       # the element index of the place the next effect is made on (alias forwarding)
+        self.eff_seen = set()  # the places the current effect was made at
         self.kill_ix = None      # ...of the effect `kills` is asked about
         self.kill_spared = False  # `kills` left a loan by its element index
         self.loan_rely = set()   # loans an effect inside another element left by index: A2 typed them `.innerAt n`, which a realloc ends
@@ -1422,9 +1423,24 @@ class FnCheck:
         may still hold."""
         vid, path = place
         eix, self.eff_ix = self.eff_ix, None
+        if depth == 0:
+            self.eff_seen = set()
         av = st.vals.get(vid)
-        if av is None or depth > 8:
+        if av is None:
             return
+        if depth:
+            # (names that name each other could make a path longer with every
+            # step: far out one is cut as a loan's place is)
+            if depth > 8:
+                path = path[:PATH_MAX]
+                place, eix = (vid, path), None
+            # the effect goes on from a binding to what the binding may name:
+            # a place is reached through each of the names that lead there,
+            # and the change is one
+            if eix is None:
+                if (vid, tuple(path), weak) in self.eff_seen:
+                    return
+                self.eff_seen.add((vid, tuple(path), weak))
         if vid == self.ret_watch and eff != "end":
             self.ret_changed = True
         if av.own == "L" and eff != "end":
@@ -1593,6 +1609,8 @@ class FnCheck:
         (`held`: what the value holds, `(part, loan)`): it is done to what the
         view points into. `base`: the field path of `vid` the value is, when
         it is a field's (agora #949)."""
+        if depth == 0:
+            self.eff_seen = set()
         for hp, l in held:
             if (hp and len(hp) < len(path) and path[:len(hp)] == hp and l in self.loans
                     and self.loans[l][1] == "view"):

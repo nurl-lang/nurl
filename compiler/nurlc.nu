@@ -962,6 +962,10 @@ $ `stdlib/std/source.nu`
 : ~ i g_el_newidx 0  // the element index the loan being made gets (eng_loan_ix)
 : ~ i g_eff_scalar_pl 0  // the place a store of a value that owns nothing is made to (stmt_assign, g_eng_rawwalk): the effect from there ends no view or handle (AGORA-869)
 : ~ i g_eff_ix 0  // the element index of the place the next eng_effect is made on, where it was reached through a lend of one element (alias forwarding)
+: ~ i g_eff_serial 0  // the number of the effect being applied, counted where one begins
+: ~ i g_eff_seen -1  // the places that effect was made at, past its first (__eff_made): the place, and the variable's next entry + 1
+: ~ i g_eff_seen_of 0  // …the effect g_eff_seen is of
+: ~ i g_eff_first -1  // per variable: that effect's number * 2^24 + its first entry in g_eff_seen + 1
 : ~ i g_kill_ix 0  // …of the effect whose loans eng_kills is asked about
 : ~ i g_f_ix 0  // 1: this function made a loan with an element index
 : ~ i g_el_cap -1  // per loan: 1 if a closure captured it (counted in g_fc_cap_n; as long as the last loan marked)
@@ -1652,16 +1656,6 @@ unsafe @ __norm_int_lit s txt → s {
 // g_res_type_syms is initialized to a new sym handle in main().
 // parse_type_res stores "__last_res_nurl__" and "__last_res_err_llvm__" here.
 : ~ i g_res_type_syms 0
-// What the type parse_type last read is, by its outermost constructor: a
-// result (1), whose parts are g_res_type_syms' `__last_res_*`, or an option
-// (2), whose payload is its `__last_opt_nurl_t__`. 0: neither, and what is
-// recorded there is an older type's (__last_ty).
-: ~ i g_last_ty 0
-
-@ __last_ty i kind s key → s {
-    ? == 0 & g_last_ty kind { ^ `` } {}
-    ^ ( nurl_sym_get g_res_type_syms key )
-}
 
 // ── Type parsing ──────────────────────────────────────────────────
 
@@ -1928,11 +1922,7 @@ unsafe @ __strip_spaces s t → s {
 // recurses here once per level, and ran out of stack the same way.
 @ parse_type i lex → s {
     ( __nest_enter lex )
-    : i tt ( nurl_lex_type lex )
     : s t ( __parse_type_level lex )
-    // What a result or an option inside this type left recorded is its own,
-    // not this one's: `?!String i` is an option, whose payload is the result.
-    ? != 0 g_last_ty { = g_last_ty & g_last_ty ? == tt TT_BANG 1 ? | == tt TT_QUEST == tt TT_QUESTQUEST 2 0 } {}
     = g_nest_depth - g_nest_depth 1
     ^ t
 }
@@ -2401,7 +2391,7 @@ unsafe @ agg_field_count i syms s ot → i {
     : s inner_tok ( nurl_lex_val lex )
     : s inner ( parse_type lex )
     ( nurl_sym_def g_res_type_syms `__last_opt_nurl_t__` inner_tok )
-    = g_last_ty 2
+    ( nurl_sym_def g_res_type_syms `__last_opt_t_llvm__` inner )
     ( nurl_str_cat `{ i1, ` ( nurl_str_cat inner ` }` ) )
 }
 
@@ -2416,7 +2406,7 @@ unsafe @ agg_field_count i syms s ot → i {
     : s inner ( parse_type lex )
     : s inner_opt ( nurl_str_cat `{ i1, ` ( nurl_str_cat inner ` }` ) )
     ( nurl_sym_def g_res_type_syms `__last_opt_nurl_t__` inner_tok )
-    = g_last_ty 2
+    ( nurl_sym_def g_res_type_syms `__last_opt_t_llvm__` inner_opt )
     ^ ( nurl_str_cat `{ i1, ` ( nurl_str_cat inner_opt ` }` ) )
 }
 
@@ -2527,7 +2517,6 @@ unsafe @ agg_field_count i syms s ot → i {
     ( nurl_sym_def g_res_type_syms `__last_res_nurl__` ( nurl_str_cat4 `! ` lt_tok ` ` le_tok ) )
     ( nurl_sym_def g_res_type_syms `__last_res_err_llvm__` le )
     ( nurl_sym_def g_res_type_syms `__last_res_t_llvm__` lt )
-    = g_last_ty 1
     // Result is `{ i1, T, E }` — Ok payload by value in field 1, Err payload
     // by value in field 2 (the tag in field 0 selects which slot is live).
     // A `void` payload cannot sit in an LLVM struct, so a `!v E` Ok slot
@@ -18899,6 +18888,7 @@ unsafe @ eng_byte s w i k → i {
 // into. `base`: the field path of `vid` the value is, when it is a field's
 // (agora #949). (check.py's effect_in_views.)
 @ eng_effect_in_views i st i vid i hd i path i eff i line i depth i base → v {
+    ? == depth 0 { = g_eff_serial + g_eff_serial 1 } {}
     : ~ i k 0
     ~ < k ( sq_len hd ) {
         : i he ( sq_at hd k )
@@ -19172,6 +19162,27 @@ unsafe @ eng_byte s w i k → i {
     }
 }
 
+// Has the effect being applied (g_eff_serial) been made at `place`, a part of
+// variable `vid`? It has from now on. An effect goes on from a binding to
+// what the binding may name: a place is reached through each of the names
+// that lead there, and the change is one.
+@ __eff_made i place i vid → b {
+    ? < g_eff_seen 0 { = g_eff_seen ( wv_new ) = g_eff_first ( wv_new ) } {}
+    ? != g_eff_seen_of g_eff_serial { ( wv_trunc g_eff_seen 0 ) = g_eff_seen_of g_eff_serial } {}
+    ~ <= ( wv_len g_eff_first ) vid { ( wv_push g_eff_first 0 ) }
+    : i m ( wv_at g_eff_first vid )
+    : i head ? == / m 16777216 g_eff_serial % m 16777216 0
+    : ~ i x head
+    ~ != x 0 {
+        ? == ( wv_at g_eff_seen * - x 1 2 ) place { ^ T } {}
+        = x ( wv_at g_eff_seen + * - x 1 2 1 )
+    }
+    ( wv_push g_eff_seen place )
+    ( wv_push g_eff_seen head )
+    ( wv_put g_eff_first vid + * g_eff_serial 16777216 / ( wv_len g_eff_seen ) 2 )
+    ^ F
+}
+
 // eng_effect at depth 0, applied where `ctx` (EC_*) says: what it ends
 // ended there (eng_end_why), at line `eline` (0: `line`).
 @ eng_effect_as i st i place i eff i line i ctx i eline → v {
@@ -19186,13 +19197,22 @@ unsafe @ eng_byte s w i k → i {
 @ eng_effect i st i place i eff i line i depth → v {
     // (the element index of the place, where it was reached through a lend
     // of one element by its index - AGORA-1120)
-    : i eix g_eff_ix
+    : i eix ? > depth 8 0 g_eff_ix
     = g_eff_ix 0
-    ? == depth 0 { = g_ek_top place } {}
+    ? == depth 0 { = g_ek_top place = g_eff_serial + g_eff_serial 1 } {}
     : i vid ( pl_var place )
     : i path ( pl_path place )
     : i av ( st_av st vid )
-    ? | == av 0 > depth 8 { ^ } {}
+    ? == av 0 { ^ } {}
+    ? != depth 0 {
+        // (names that name each other could make a path longer with every
+        // step: far out one is cut as a loan's place is)
+        ? & > depth 8 > ( ep_len path ) PATH_MAX {
+            ( eng_effect st ( pl_make vid ( ep_take path PATH_MAX ) ) eff line depth )
+            ^
+        } {}
+        ? & == eix 0 ( __eff_made place vid ) { ^ } {}
+    } {}
     ? & | == vid g_fc_ret_watch ( sq_has g_fc_ret_ws vid ) != eff EF_END { = g_fc_ret_changed 1 } {}
     // (…but, where the engine reads raw bodies, a binding of a type that
     // owns nothing - a struct of numbers and views, a raw pointer - given
@@ -22481,9 +22501,11 @@ unsafe @ eng_byte s w i k → i {
             : ~ i j 0
             ~ < j ( sq_len al ) {
                 : i a ( sq_at al j )
+                = g_eff_serial + g_eff_serial 1
                 ( eng_effect st ( pl_make ( pl_var a ) ( ep_cat ( pl_path a ) p ) ) EF_REPLACE line 1 )
                 = j + j 1
             }
+            = g_eff_serial + g_eff_serial 1
             ( eng_effect st pl EF_REPLACE line 1 )
             = rest ( sq_del rest pl )
         } {}
@@ -45960,7 +45982,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // match can recover signedness. The dedup-skip path runs neither
         // compute, leaving the marker empty — so guard the store and keep
         // the value recorded on this instance's first call in scope.
-        = g_last_ty 0
+        ( nurl_sym_def g_res_type_syms `__last_opt_nurl_t__` `` )
         ? == 0 ( nurl_str_len g_already )
         { ( defer_instantiation_at fname mangled type_args syms ( nurl_lex_filename lex ) __call_line __call_col `` )
             ( nurl_sym_def g_generic_syms gkey `1` ) }
@@ -45969,7 +45991,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             { : s rt ( compute_generic_ret_ty fname type_args syms )
                 ( nurl_sym_def syms mangled rt ) }
             {} }
-        : s mont ( __last_ty 2 `__last_opt_nurl_t__` )
+        : s mont ( nurl_sym_get g_res_type_syms `__last_opt_nurl_t__` )
         ? != 0 ( nurl_str_len mont )
         { ( nurl_sym_def syms ( nurl_str_cat mangled `__opt_nurl_t` ) mont ) }
         {}
@@ -63609,7 +63631,6 @@ unsafe @ __src_has_raw_ptr s text → b {
                 ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jlkey` ) ( nurl_sym_get syms `__last_join_lend_key__` ) )
                 ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jlargs` ) ( nurl_sym_get syms `__last_join_lend_args__` ) )
                 ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jalends` ) ( nurl_sym_get syms `__last_join_arm_lends__` ) )
-                ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jlent` ) ? != 0 g_join_lent `1` `` )
             } {}
             // (…and, one of whose arms yielded a payload of an enum this
             // frame keeps, a `sink` it is handed to: __lent_by_join.)
@@ -92193,7 +92214,8 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
         ^ val
     }
     // Explicit type annotation.
-    { : i __bt_line ( nurl_lex_line lex )
+    { ( nurl_sym_def g_res_type_syms `__last_res_nurl__` `` )
+        : i __bt_line ( nurl_lex_line lex )
         : i __bt_col ( nurl_lex_col lex )
         // A bare IDENT here named a type (__names_type): kept for the
         // "expected a binding name" report, where it is the whole story.
@@ -92210,7 +92232,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
         // parse_type's recursive descent through parse_type_res leaves the
         // outermost `! T E` form here; nested ones get overwritten but only
         // the outer one matters at this binding.
-        : s let_res_nurl ( __last_ty 1 `__last_res_nurl__` )
+        : s let_res_nurl ( nurl_sym_get g_res_type_syms `__last_res_nurl__` )
         ? ( is_ident_tok ( nurl_lex_type lex ) )
         { : s name ( nurl_lex_val lex )
             : i __ob_line g_stmt_line
@@ -92245,14 +92267,14 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
             // whose NURL source is a parenthesised compound like
             // `( Vec u )` — `inner_t` above is just `(` in that case
             // and won't look up to anything useful.
-            : s let_res_t_llvm ( __last_ty 1 `__last_res_t_llvm__` )
+            : s let_res_t_llvm ( nurl_sym_get g_res_type_syms `__last_res_t_llvm__` )
             ? != 0 ( nurl_str_len let_res_t_llvm )
             { ( nurl_sym_def syms ( nurl_str_cat name `__res_t_llvm` ) let_res_t_llvm ) }
             {}
             // Same for E, so a bound `?? r { F e → e }` with a bare-pointer
             // error type reconstructs the F-arm payload (enum E resolves by
             // its NURL name and doesn't reach this fallback).
-            : s let_res_e_llvm ( __last_ty 1 `__last_res_err_llvm__` )
+            : s let_res_e_llvm ( nurl_sym_get g_res_type_syms `__last_res_err_llvm__` )
             ? != 0 ( nurl_str_len let_res_e_llvm )
             { ( nurl_sym_def syms ( nurl_str_cat name `__res_e_llvm` ) let_res_e_llvm ) }
             {}
@@ -92262,10 +92284,10 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
             // `?u64` matches. Without this the alloca drops the flag
             // and a downstream `# i b` cast sign-extends high-bit-set
             // bytes (bit us in bytes_to_hex over SHA-1 digests).
-            : s let_opt_nurl_t ( __last_ty 2 `__last_opt_nurl_t__` )
+            : s let_opt_nurl_t ( nurl_sym_get g_res_type_syms `__last_opt_nurl_t__` )
             ? != 0 ( nurl_str_len let_opt_nurl_t )
             { ( nurl_sym_def syms ( nurl_str_cat name `__opt_nurl_T` ) let_opt_nurl_t )
-                = g_last_ty 0 }
+                ( nurl_sym_def g_res_type_syms `__last_opt_nurl_t__` `` ) }
             {}
             : b rhs_is_slice_lit == ( nurl_lex_type lex ) TT_LBRACK
             // Borrow checker (Phase 2): snapshot the RHS's first
@@ -98642,9 +98664,6 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // (A block whose tail is a call, or a join, hands on that one's
         // value: __val_eff_tt.)
         : i fld_eff_tt ( __val_eff_tt fld_first_tt )
-        ? && && && && agg_is_wrap ! agg_is_res == idx 1 ! opt_is_none ( __nc_res_ty fty ) {
-            ( __nc_res_payload_check lex syms fty fld_first_tt fld_eff_tt fld_first_val && != 0 ( nurl_str_len __argk ) ! agg_returned agg_line agg_col )
-        } {}
         // (A slice parameter the literal copies, __fpc_slice — the slice-field
         // copy below, its buffer neither moved nor fresh — of elements that
         // hold no view: the copy is a value of its own, holding nothing of
@@ -115223,26 +115242,32 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
         ( nurl_sym_def syms `__fn_hparams__` `` )
     } {}
     ( expect lex TT_ARROW )
+    // Reset last_res_nurl / last_res_t_llvm so we can detect if
+    // parse_type_res ran for this return type (only result types set them).
+    ( nurl_sym_def g_res_type_syms `__last_res_nurl__` `` )
+    ( nurl_sym_def g_res_type_syms `__last_res_t_llvm__` `` )
+    ( nurl_sym_def g_res_type_syms `__last_res_err_llvm__` `` )
+    ( nurl_sym_def g_res_type_syms `__last_opt_nurl_t__` `` )
     : i __rt_line ( nurl_lex_line lex )
     : i __rt_col ( nurl_lex_col lex )
     : s ret_ty ( parse_type lex )
     ( check_type_known lex syms ret_ty `the return type` __rt_line __rt_col )
-    : s nurl_ret ( __last_ty 1 `__last_res_nurl__` )
+    : s nurl_ret ( nurl_sym_get g_res_type_syms `__last_res_nurl__` )
     // LLVM type of the Ok-payload T (e.g. `%Vec__i8` for `! ( Vec u ) s`,
     // `i8*` for `! s E`). Recorded per-function — mirrors `<fname>__nurl_ret`
     // — so a `?? ( call ) { … }` whose scrutinee is a DIRECT CALL (no
     // binding to hang `<name>__res_t_llvm` off, the way gen_let_or_struct
     // does for `?? r`) can still reconstruct a single-pointer-handle or
     // pointer payload in the T-arm. Empty for non-result returns.
-    : s res_t_llvm ( __last_ty 1 `__last_res_t_llvm__` )
+    : s res_t_llvm ( nurl_sym_get g_res_type_syms `__last_res_t_llvm__` )
     // LLVM type of the Err-payload E — the F-arm counterpart of res_t_llvm,
     // for an `F e → e` arm whose E is a bare pointer (`! T s`). Enum errors
     // resolve via their NURL name and don't need this; it only fills the
     // gap for pointer / paren-compound error payloads.
-    : s res_e_llvm ( __last_ty 1 `__last_res_err_llvm__` )
+    : s res_e_llvm ( nurl_sym_get g_res_type_syms `__last_res_err_llvm__` )
     // Inner NURL type token of a `? T` return (e.g. `u`), for the direct-
     // call option-match signedness path. Empty for non-option returns.
-    : s opt_nurl_t ( __last_ty 2 `__last_opt_nurl_t__` )
+    : s opt_nurl_t ( nurl_sym_get g_res_type_syms `__last_opt_nurl_t__` )
     ( nurl_sym_def syms fname ret_ty )
     ( nurl_sym_def syms `__fn_ret_ty__` ret_ty )
     ? != 0 g_core_live { ( core_fn_ret ret_ty ) } {}
@@ -116198,6 +116223,14 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // gen_call move-marks the argument), so it needs no special
     // handling here beyond the side-channel below.
     : ~ i pconv ( parse_param_marker lex )
+    // Reset the result/option side-channels so a `! T E` / `? T` parameter
+    // type leaves fresh metadata here (and a non-result param doesn't
+    // inherit a previous param's stale values). Mirrors the resets
+    // gen_fn_decl_concrete does before parsing the return type.
+    ( nurl_sym_def g_res_type_syms `__last_res_nurl__` `` )
+    ( nurl_sym_def g_res_type_syms `__last_res_t_llvm__` `` )
+    ( nurl_sym_def g_res_type_syms `__last_res_err_llvm__` `` )
+    ( nurl_sym_def g_res_type_syms `__last_opt_nurl_t__` `` )
     : i __pt_line ( nurl_lex_line lex )
     : i __pt_col ( nurl_lex_col lex )
     : s lt ( parse_type lex )
@@ -116216,10 +116249,10 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // payload from its i64 slot — exactly as gen_let_or_struct does for a
     // let-bound result var. Without this a struct-typed T-arm binding on a
     // result PARAMETER stayed a raw i64 (miscompiled `^ x` to `ret i64`).
-    : s p_res_nurl ( __last_ty 1 `__last_res_nurl__` )
-    : s p_res_t_llvm ( __last_ty 1 `__last_res_t_llvm__` )
-    : s p_res_e_llvm ( __last_ty 1 `__last_res_err_llvm__` )
-    : s p_opt_nurl_t ( __last_ty 2 `__last_opt_nurl_t__` )
+    : s p_res_nurl ( nurl_sym_get g_res_type_syms `__last_res_nurl__` )
+    : s p_res_t_llvm ( nurl_sym_get g_res_type_syms `__last_res_t_llvm__` )
+    : s p_res_e_llvm ( nurl_sym_get g_res_type_syms `__last_res_err_llvm__` )
+    : s p_opt_nurl_t ( nurl_sym_get g_res_type_syms `__last_opt_nurl_t__` )
     ? ( is_ident_tok ( nurl_lex_type lex ) )
     { : s pname ( nurl_lex_val lex )
         // Reject parameter names that collide with LLVM reserved basic-
@@ -128206,75 +128239,6 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ( nurl_print m ) ( nurl_print `(ptr ` ) ( nurl_print kflag ) ( nurl_print `, i1 ` ) ( nurl_print ? ( seq lent `1` ) `true` lent )
     ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `)\n` )
     ^ r
-}
-
-@ __nc_res_ty s ty → b {
-    ? == 0 ( nurl_str_starts ty `{ i1, ` ) { ^ F } {}
-    ^ && != 0 ( nurl_str_len ( __wrap_part ty 1 ) ) ( __nc_held_ty ty )
-}
-
-// The payload of an option literal that is a result with no copy: the option
-// owns it, so it takes a value that is its own on every run - one a call or a
-// literal made, a join of such, or a binding's that holds its own. What a
-// value block or a join yields otherwise may be a binding's still, which
-// drops it too; and a literal built as a call's argument only shows the
-// callee what a name holds. (An arm's call that may lend is judged at module
-// end, as a bare call is.)
-@ __nc_res_payload_check i lex i syms s ty i tt i ett s val b arg i line i col → v {
-    ? || || == ett TT_LPAREN == ett TT_AT == tt TT_DOT { ^ v } {}
-    : s tn ( llvm_to_nurl ty )
-    ? ( is_ident_tok tt ) {
-        : s up ( mem_udrop_ptr_of syms val )
-        // (Nor does a parameter that takes the literal over get the value of
-        // a cursor given another one since: which it holds is a flag's to say.)
-        : b moved_on && != 0 ( nurl_sym_len2 syms up `__alias` ) != 0 ( nurl_sym_len2 syms up `__sborrow` )
-        ? && arg || moved_on ! ( __lit_arg_sunk syms ) {
-            ( own_die_pos lex line col ( nurl_str_cat4 ( nurl_str_cat4 `this option is built as a call's argument over '` val `', which keeps its value; a '` tn )
-            `' cannot be copied, and both would release it. Bind the option first (': ?` tn ` o @ …') and pass 'o'` ) )
-        } {}
-        // (A name with no drop slot of its own is a view, a payload of what a
-        // call lent; a parameter goes to what keeps it.)
-        : b view && == 0 ( nurl_str_len up ) < ( nurl_sym_word_index syms `__fn_param_names__` val ) 0
-        ? && ! view == 0 ( nurl_sym_len2 syms up `__jbind` ) { ^ v } {}
-        ? || view != 0 ( nurl_sym_len2 syms up `__jlent` ) {
-            ( own_die_pos lex line col ( nurl_str_cat4 `'` val ( nurl_str_cat3 `' borrows its value, on some runs at least, and a '` tn `' cannot be copied: the option would release what its owner releases too. ` )
-            `Give the option a value of its own on every path (one a call or a literal makes)` ) )
-        } {}
-        ( __nc_arm_lends_park lex ty ( nurl_sym_get2 syms up `__jalends` ) )
-        ^ v
-    } {}
-    ? && == tt TT_LBRACE == g_blk_tail_eff TT_AT { ^ v } {}
-    ? && && | == ett TT_QUEST == ett TT_QUESTQUEST != 0 ( nurl_sym_len syms `__last_join_own__` ) == 0 g_join_lent {
-        ( __nc_arm_lends_park lex ty ( nurl_sym_get syms `__last_join_arm_lends__` ) )
-        ^ v
-    } {}
-    ( own_die_pos lex line col ( nurl_str_cat4 `this option takes what a block or a join yields, which on some path is a name's value; a '` tn
-    `' cannot be copied, and both would release it. ` ( nurl_str_cat3 `Bind the value first (': ` tn ` v …') and give the option 'v'` ) ) )
-}
-
-// Does the call whose argument the literal is (`__agg_arg_call__`) take that
-// argument over? A name's value in the literal goes with it then.
-@ __lit_arg_sunk i syms → b {
-    : s c ( nurl_sym_get syms `__agg_arg_call__` )
-    : s nm ( str_first_word c )
-    ? || == 0 ( nurl_str_len nm ) != 0 ( nurl_sym_len2 syms nm `__ptr` ) { ^ F } {}
-    : s r ( str_skip_word c )
-    : i k ( nurl_str_to_int ( str_first_word r ) )
-    ^ || ( str_has_index ( nurl_sym_get g_fn_sink nm ) k ) ( str_has_index ( nurl_sym_get g_fn_sink ( str_first_word ( str_skip_word r ) ) ) k )
-}
-
-// The calls whose value the arms of a join yielded (`callee generic` and its
-// arguments, a line each: `__last_join_arm_lends__`), stored by a literal.
-@ __nc_arm_lends_park i lex s ty s lends → v {
-    : ~ s rest ( nurl_str_cat lends `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : i nl ( nurl_str_find rest `\n` )
-        : s ent ? < nl 0 ( nurl_str_cat rest `` ) ( nurl_str_slice rest 0 nl )
-        = rest ? < nl 0 `` ( nurl_str_slice rest + nl 1 - - ( nurl_str_len rest ) nl 1 )
-        : i tb ( nurl_str_find ent `\t` )
-        : s key ? > tb 0 ( nurl_str_slice ent 0 tb ) ``
-        ? & != 0 ( nurl_str_len key ) ! ( seq key `__field__` ) { ( __park_nc_lent_store_k lex ( nurl_lex_line lex ) ty ( str_first_word key ) ( str_first_word ( str_skip_word key ) ) `@` 0 `` ) } {}
-    }
 }
 
 @ mem_emit_cloneif i cg s ty s val s cond0 → s {
