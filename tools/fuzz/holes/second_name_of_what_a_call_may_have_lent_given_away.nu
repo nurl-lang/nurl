@@ -24,15 +24,6 @@ $ `stdlib/core/vec.nu`
     ^ ( len a )
 }
 
-@ in_an_option b c → i {
-    : ?? String a @ ?? String { T ( mk ) }
-    : ( Vec ?? String ) v ( vec_new [?? String] )
-    : ?? String x a
-    ( vec_push [?? String] v x )
-    ? c { ^ 1 } {}
-    ^ ( vec_len [?? String] v )
-}
-
 @ kept b c → i {
     : String a ( txt )
     : String b ( picks c a )
@@ -44,7 +35,6 @@ $ `stdlib/core/vec.nu`
 
 @ main → i {
     ( nurl_println_int + ( an_option T ) ( an_option F ) )
-    ( nurl_println_int + ( in_an_option T ) ( in_an_option F ) )
     ( nurl_println_int + ( kept T ) ( kept F ) )
     ^ 0
 }

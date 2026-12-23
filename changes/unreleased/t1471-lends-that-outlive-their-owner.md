@@ -45,9 +45,28 @@
   picked both releasing the value. `: ?String a { : ?String z …  ( pick z o ) }`
   is copied where the call picks the block's own `z`; it was refused.
 
+- **What a function hands back never dies with it, however it is written**
+  (AGORA-1456). These read freed memory in safe code, or leaked, and now hand
+  back the value or a copy:
+  - a returned literal whose field is a block or a join over a local or a field
+    of one: `^ @ B { { a } 1 }`, `^ @ B { ? c a b 1 }`, `^ @ B { ? c . w s . w s
+    1 }`;
+  - an element of an owned slice, straight, by name, in a literal, through a
+    join, or given to a binding that outlives the slice: `: [ String v [ String
+    | ( mk ) ] ^ . v k`;
+  - a binding of a join of fields, and a second name of one: `: String x ? c .
+    w s . u s  ^ x`;
+  - `^ ? c p a`, `p` a parameter and `a` a local: the copy of `p` and the value
+    of `a` both leaked, since the caller was told it was lent `p`.
+
+  `= s { : B w ( mk ) . w f }`, whose block ends before `s`, left `s` reading
+  what `w` released; the field moves out of `w`, as it does in `: String s { … }`.
+
 - **The owner of what a call lent keeps it when a copy is pushed** (AGORA-1521).
   `: String a ( same o )  ( vec_push v a )` gave the Vec a copy and dropped `o`
-  from its scope: `o`'s value leaked.
+  from its scope: `o`'s value leaked. So did `: String x a` given to a `sink`
+  or pushed, on the runs `a` was not `o`'s; on the others `o`'s value was
+  released under it.
 
 - **What a `: ~` cursor hands on is the value it holds** (AGORA-1521). `: ~
   String a o` given another value by `=`, on some path or in some round of a

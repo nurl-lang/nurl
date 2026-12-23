@@ -5070,6 +5070,9 @@ unsafe @ note_unsafe_item s pos s what → v {
 // of a value (`__alias_part`) or may hold a join's lend of a local
 // (`__llocal`): none, and nothing need ask (__part_src, agora #195).
 : ~ i g_part_n 0
+// How many cursors reach an owner through a binding that borrows from it
+// (`__lentvia`, __lent_via).
+: ~ i g_lentvia_n 0
 // How many bindings of the function being compiled took over a `% Drop`
 // parameter's own value (`: R q p`, `__pmove`): none, and the summary
 // recorders need not ask whose value a name holds (agora #759).
@@ -7162,7 +7165,7 @@ unsafe @ __arg_param_lend_root i syms → s {
     // the parameter's elements view, so the lend stays (formal's #1610).
     ? ( __ty_holds_view rty 0 ) { ^ F } {}
     : s rsb ( nurl_sym_get2 syms rup `__sborrow` )
-    ^ | | == 0 ( nurl_str_len rsb ) ( seq rsb `local` ) ( seq rsb `dyn` )
+    ^ | | | == 0 ( nurl_str_len rsb ) ( seq rsb `local` ) ( seq rsb `dyn` ) ( __llocal_of syms rup )
 }
 
 // …for every (call, roots) pair a binding's value may be a lend of (`__pljk`
@@ -7194,7 +7197,9 @@ unsafe @ __arg_param_lend_root i syms → s {
 // the pairs of every value it is assigned later (mem_note_assign_lend).
 // Without them each of those shapes handed a lend of a local out of the
 // frame that drops it (agora #300).
-@ mem_note_bound_lend i syms s name i rhs_tt s rhs_val → v {
+@ mem_note_bound_lend i syms s name i rhs_tt0 s rhs_val → v {
+    // (A value block that ends in a field read is that read, __blk_bind_tt.)
+    : i rhs_tt ? & == rhs_tt0 TT_LBRACE == g_blk_tail_eff TT_DOT TT_DOT rhs_tt0
     // (A value with no owner slot of its own is part of what it was bound out
     // of: __lend_lines.)
     : s ls ( __lend_src syms rhs_tt rhs_val )
@@ -7636,7 +7641,7 @@ unsafe @ __arg_param_lend_root i syms → s {
         // (A raw pointer: what it leads to is no part of what holds it.)
         ? | ( is_ptr_ty ( nurl_sym_get syms cur ) ) ( str_contains_word seen cur ) { break } {}
         = seen ( nurl_str_cat3 seen ` ` cur )
-        ? & ( __bound_by syms cur td ) ( __payload_of_frame syms cur ) { = out ( __lines_union out ( nurl_str_cat `__field__\t` cur ) ) } {}
+        ? & ( __bound_by syms cur td ) | ( __payload_of_frame syms cur ) ( mem_slice_owned syms cur ) { = out ( __lines_union out ( nurl_str_cat `__field__\t` cur ) ) } {}
         ? != 0 ( nurl_sym_len2 syms cur `__pljk` ) {
             : s own ( __pairs_zip ( nurl_sym_get2 syms cur `__pljk` ) ( __recd syms cur `__pljr` ) )
             = out ( __lines_union out ? < td 0 own ( __lines_at syms own td seen ) )
@@ -8204,12 +8209,13 @@ unsafe @ __arg_lend_root i syms → s {
 }
 
 // Does local binding `name` own the fields its literal gave it (a struct
-// held by value, not a parameter, a cursor or a view)?
+// held by value, not a parameter, a cursor or a view), or the elements of a
+// slice?
 @ __local_owns_fields i syms s name → b {
     ? >= ( __param_index syms name ) 0 { ^ F } {}
     : s p ( nurl_sym_get2 syms name `__ptr` )
     ? == 0 ( nurl_str_len p ) { ^ F } {}
-    ^ ( nurl_sym_has_word syms `__owned_struct_fields__` p )
+    ^ | ( nurl_sym_has_word syms `__owned_struct_fields__` p ) ( mem_slice_owned syms name )
 }
 
 // The local-lend triples `a` (`callee generic index`, mem_local_lend_of)
@@ -10943,8 +10949,9 @@ unsafe @ __gen_ret i lex i syms i cg → s {
             } { = val ( mem_emit_cloneif cg rft val `1` ) }
             = ret_field_copy T
         } {
-            // …and out of a closure's parameter: its caller's.
-            ? & ( __is_clo_param syms ret_first_root ) ( __clone_supported rft syms )
+            // …and out of a closure's parameter: its caller's; or out of a
+            // slice of this function's, dropped on the way out.
+            ? & | ( __is_clo_param syms ret_first_root ) ( __read_own_slice_elem syms ) ( __clone_supported rft syms )
             { = val ( mem_emit_cloneif cg rft val `1` ) = ret_field_copy T } {}
         }
     } {}
@@ -11383,13 +11390,14 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         // the join's lends of this frame's values are refused as the join's
         // own are when it is handed back directly, AGORA-953.)
         ? & & ! __rcl ( seq rsb `dyn` ) != 0 ( nurl_str_len rup ) { ( __nc_bound_join_local_lend syms lex rup rty ) } {}
-        : b __rdyn_nc & & ! __rcl ( seq rsb `dyn` ) == 0 ( nurl_sym_len2 syms rup `__llocal` )
+        : b __rdyn_nc & & ! __rcl ( seq rsb `dyn` ) ! ( __llocal_of syms rup )
         ? & & & & & != 0 ( nurl_str_len rup ) == 0 ( nurl_sym_len2 syms rup `__pname` ) == 0 ( nurl_sym_len2 syms rup `__optparam` )
         == 0 ( nurl_sym_len2 syms rup `__alias` ) | __rcl __rdyn_nc
         // Only a binding that may hold ANOTHER LOCAL's value — a join, a
-        // field of a local struct. A payload or element alias keeps the
-        // older contract (its owner is not tracked here).
-        | | == 0 ( nurl_str_len rsb ) ( seq rsb `local` ) ( seq rsb `dyn` ) {
+        // field of a local struct, an element of a local slice (`__llocal`).
+        // A payload or any other element's alias keeps the older contract
+        // (its owner is not tracked here).
+        | | | == 0 ( nurl_str_len rsb ) ( seq rsb `local` ) ( seq rsb `dyn` ) ( __llocal_of syms rup ) {
             // (A copy made above where the call lent out of a local is the
             // caller's already: not copied again, agora #300.)
             ? ( seq ( nurl_sym_get2 syms rup `__sborrow` ) `local` )
@@ -11428,7 +11436,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
                     // the join handed back directly does: the function
                     // answers per call by the binding's flag, and nothing is
                     // copied (D4c, AGORA-995).)
-                    : b __rjp & & & & ( seq rsb `dyn` ) != 0 ( nurl_sym_len2 syms rup `__jbind` ) == 0 ( nurl_sym_len2 syms rup `__llocal` ) == 0 g_bck_closure_depth == 0 ( nurl_str_len __bh )
+                    : b __rjp & & & & ( seq rsb `dyn` ) != 0 ( nurl_sym_len2 syms rup `__jbind` ) ! ( __llocal_of syms rup ) == 0 g_bck_closure_depth == 0 ( nurl_str_len __bh )
                     : s __one ? __rjp `` ( mem_hown_one_answer syms cg )
                     ? __rjp { ( mem_hown_mark_dyn syms ) } { ? == 0 ( nurl_str_len __one ) {
                             = val ( mem_emit_cloneif cg rty val rb )
@@ -11491,7 +11499,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         : s csb ( nurl_sym_get2 syms cup `__sborrow` )
         // (A binding that may hold another local's value is copied by the
         // rule above; this one is a cursor, or bound to a borrow.)
-        : b cother & == 0 ( nurl_sym_len2 syms cup `__alias` ) | | == 0 ( nurl_str_len csb ) ( seq csb `local` ) ( seq csb `dyn` )
+        : b cother & == 0 ( nurl_sym_len2 syms cup `__alias` ) | | | == 0 ( nurl_str_len csb ) ( seq csb `local` ) ( seq csb `dyn` ) ( __llocal_of syms cup )
         // (…and one that cannot be copied — a struct with a `% Drop` of its
         // own: it answers per call, always, with no copy to fall back on.
         // Left out, `= best x` of a loop element then `^ best` answered
@@ -11540,30 +11548,38 @@ unsafe @ __gen_ret i lex i syms i cg → s {
             } {}
             : s nb ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print nb ) ( nurl_print ` = xor i1 ` ) ( nurl_print acc ) ( nurl_print `, 1\n` )
-            : s c ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = and i1 ` ) ( nurl_print kv ) ( nurl_print `, ` ) ( nurl_print nb ) ( nurl_print `\n` )
-            // …or, better, answers per call: no copy, the caller is told
-            // this invocation lent (mem_publish_hown). (Bound straight from a
-            // call — `: String s ( string_from … ) … ^ s` — it lends only if
-            // that call can: settled at module end, so a function whose every
-            // path owns answers statically.)
-            : s __cpair ? & == 0 ( nurl_sym_len2 syms cup `__alias` ) == ( nurl_str_get csb 0 ) 64
-            ( __retown_pair ( nurl_sym_get2 syms ( nurl_str_slice csb 1 - ( nurl_str_len csb ) 1 ) `__sbcn` ) ) ``
-            ? & __c_cp != 0 ( nurl_str_len __cpair ) { ( mem_hown_dyn_if syms __cpair ) } { ( mem_hown_mark_dyn syms ) }
-            ? __c_cp { = val ( mem_emit_cloneif cg cty val ( mem_hown_static syms cg c ) ) } {}
-            = hbit acc
-            = __rost_reg ( nurl_str_cat hbit `` )
-            = __rost ? ret_pl_copied ( nurl_str_cat `!` `` ) ( __ost_of_ident syms ret_first_val )
-            // (When that flag is a call's own answer — the binding is bound
-            // straight from the call, or a cursor over one that is — it
-            // says exactly where the value is a lend of what the call may
-            // lend from, a parameter as much as a local: the binding hands
-            // back what the call did, as `^ ( g x )` does, and no rule below
-            // turns it into "lent" throughout. Answered "lent" on every run,
-            // a forwarder of a call that hands over on some runs, `: A x (
-            // ug [A] o d ) ^ x`, had its caller copy what it was handed,
-            // which leaked: agora #459.)
-            ? != 0 ( nurl_str_len __cid ) { = ret_bind_bit T } {}
+            // (A second name of a binding that may hold part of what this frame
+            // drops, `: String k x  ^ k` with x an element of a slice: a copy
+            // where neither owns it, as `^ x` makes.)
+            ? & __c_cp ( __llocal_of syms cup ) {
+                = val ( mem_emit_cloneif cg cty val nb )
+                = hbit ( nurl_str_cat `true` `` )
+            } {
+                : s c ( nurl_cg_reg cg )
+                ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = and i1 ` ) ( nurl_print kv ) ( nurl_print `, ` ) ( nurl_print nb ) ( nurl_print `\n` )
+                // …or, better, answers per call: no copy, the caller is told
+                // this invocation lent (mem_publish_hown). (Bound straight from a
+                // call — `: String s ( string_from … ) … ^ s` — it lends only if
+                // that call can: settled at module end, so a function whose every
+                // path owns answers statically.)
+                : s __cpair ? & == 0 ( nurl_sym_len2 syms cup `__alias` ) == ( nurl_str_get csb 0 ) 64
+                ( __retown_pair ( nurl_sym_get2 syms ( nurl_str_slice csb 1 - ( nurl_str_len csb ) 1 ) `__sbcn` ) ) ``
+                ? & __c_cp != 0 ( nurl_str_len __cpair ) { ( mem_hown_dyn_if syms __cpair ) } { ( mem_hown_mark_dyn syms ) }
+                ? __c_cp { = val ( mem_emit_cloneif cg cty val ( mem_hown_static syms cg c ) ) } {}
+                = hbit acc
+                = __rost_reg ( nurl_str_cat hbit `` )
+                = __rost ? ret_pl_copied ( nurl_str_cat `!` `` ) ( __ost_of_ident syms ret_first_val )
+                // (When that flag is a call's own answer — the binding is bound
+                // straight from the call, or a cursor over one that is — it
+                // says exactly where the value is a lend of what the call may
+                // lend from, a parameter as much as a local: the binding hands
+                // back what the call did, as `^ ( g x )` does, and no rule below
+                // turns it into "lent" throughout. Answered "lent" on every run,
+                // a forwarder of a call that hands over on some runs, `: A x (
+                // ug [A] o d ) ^ x`, had its caller copy what it was handed,
+                // which leaked: agora #459.)
+                ? != 0 ( nurl_str_len __cid ) { = ret_bind_bit T } {}
+            }
         } {}
         // A local that owns nothing at all (never registered: bound to a
         // literal that carries nothing, then assigned a borrow) likewise.
@@ -11651,6 +11667,15 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         : s __rjb ( str_first_word __rj )
         : s __rjh ? ret_join_bit ? | == 0 ( nurl_str_len __rj ) ( seq __rjb `false` ) ( nurl_str_cat hbit `` ) ( __or_i1 cg hbit __rjb ) ( nurl_str_cat __rjb `` )
         ? != 0 ( nurl_str_len __rj ) { = hbit __rjh = val ( str_skip_word __rj ) } {}
+        // (Copied on every run it lent, the result is this function's own: it
+        // hands back no parameter an arm named - as after a call copied so,
+        // below - and the engine reads the copy. Named, `^ ? c p a` told its
+        // callers they were lent p, and no one released the copy, nor a.)
+        ? & ( seq __rjb `true` ) ! ( seq __jo0 `true` ) {
+            = ret_call_owned_all T
+            = __ir_dup T
+            = __ir_dupc ? ( __ty_holds_view ( nurl_get_last_type ) 0 ) `__nurl_ret_copy_v` `nurl_strdup`
+        } {}
         ? ( seq hbit __jo0 ) { = __rost_reg ( nurl_str_cat __jo0 `` ) = __rost ( nurl_str_cat __jost `` ) } {}
     } {}
     // What a returned closure can capture: the function's answer at every
@@ -58408,6 +58433,14 @@ unsafe @ __bck_fall_ret_record i lex i syms i first_tt s first_val i sxn0 i line
     ^ ( nurl_str_cat name `` )
 }
 
+// Is the field just read an element of a slice this function owns (`. xs k`)?
+// The slice drops its elements with it, so what leaves it is a copy.
+@ __read_own_slice_elem i syms → b {
+    ? | == 0 ( nurl_sym_len syms `__owned_slices__` ) != 0 ( nurl_sym_len syms `__last_field_read__` ) { ^ F } {}
+    : s root ( nurl_sym_get syms `__last_member_root__` )
+    ^ & != 0 ( nurl_str_len root ) ( mem_slice_owned syms root )
+}
+
 // Does the binding `name` own a slice buffer here?
 @ mem_slice_owned i syms s name → b {
     ? == 0 ( nurl_sym_len syms `__owned_slices__` ) { ^ F } {}
@@ -61562,6 +61595,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         { = set ? == 0 ( nurl_str_len set ) ( nurl_str_cat w `` ) ( nurl_str_cat3 set ` ` w ) } {}
     }
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__alias` ) set )
+    ( __lentvia_note syms ptr src )
     // (A cursor over a binding whose owners are a join's arms, one per run
     // (`__jalias`), is over one of them too: whoever takes its value over
     // takes over that one only, AGORA-953.)
@@ -63471,11 +63505,40 @@ unsafe @ __src_has_raw_ptr s text → b {
     ^ ( nurl_sym_get syms `__last_value_borrow__` )
 }
 
+// The binding at `ptr` is given what `tt` / `val` spells: where that is a join
+// an arm of which lends part of a value this frame drops (g_join_flends), or a
+// binding that may hold such a part, it holds this frame's own value on the
+// runs it does not own one (`__llocal`): handed back, it is copied there. Said
+// for the function (`llocal##<f>`) when an `=` in an inner scope gives it one,
+// as __mlent_note says it: the arm's `=` holds after the arm.
+@ __llocal_note i syms s ptr i tt s val → v {
+    : i eff ? == tt TT_LBRACE g_blk_tail_eff tt
+    : ~ b part F
+    ? | == eff TT_QUEST == eff TT_QUESTQUEST { = part != 0 g_join_flends } {
+        ? & != 0 g_part_n ( is_ident_tok eff ) {
+            = part ( __llocal_of syms ( mem_udrop_ptr_of syms ? == tt TT_LBRACE ( nurl_sym_get syms `__tail_name__` ) val ) )
+        } {}
+    }
+    ? | ! part ( __llocal_of syms ptr ) { ^ v } {}
+    = g_part_n + g_part_n 1
+    ? == 0 ( nurl_sym_len syms `__assign_name__` ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__llocal` ) `1` ) ^ v } {}
+    : s k ( nurl_str_cat `llocal##` ( nurl_sym_get syms `__fn_self_name__` ) )
+    : s ls ( nurl_sym_get g_pending_impl k )
+    ( nurl_sym_def g_pending_impl k ? == 0 ( nurl_str_len ls ) ( nurl_str_cat ptr `` ) ( nurl_str_cat3 ls ` ` ptr ) )
+}
+
+@ __llocal_of i syms s ptr → b {
+    ? | == 0 g_part_n == 0 ( nurl_str_len ptr ) { ^ F } {}
+    ? != 0 ( nurl_sym_len2 syms ptr `__llocal` ) { ^ T } {}
+    ^ ( str_contains_word ( nurl_sym_get g_pending_impl ( nurl_str_cat `llocal##` ( nurl_sym_get syms `__fn_self_name__` ) ) ) ptr )
+}
+
 // `rhs_reg` is the value's register: a `( dyn … )` box just made is this
 // binding's own, whatever the calls before it (in its operand, or earlier
 // in the function) said of their results. Read off those, the box was
 // taken for lent after a lending call and leaked (agora #687).
 @ mem_udrop_bind_flag i syms i cg s ptr s vty i rhs_tt s rhs_val s rhs_borrow s rhs_reg → v {
+    ( __llocal_note syms ptr rhs_tt rhs_val )
     // (A payload matched out of an option field, `?? . r o { T x → = out x }`:
     // it leaves a struct that is dropped before this binding, as `= out . r
     // name` does; of one that outlives it, this binding views it.)
@@ -65511,7 +65574,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // field read of `froot`, or the join it is or ends with (`inner`:
 // g_join_flends after it)? Asked while the arm's bindings are in scope.
 @ __arm_flends i syms i tt0 s froot i inner → i {
-    ? != 0 ( nurl_str_len froot ) { ^ ? ( __froot_lends_frame syms froot ) 1 0 } {}
+    ? != 0 ( nurl_str_len froot ) { ^ ? | ( __froot_lends_frame syms froot ) ( __read_own_slice_elem syms ) 1 0 } {}
     // (…or a payload of an enum this frame keeps whole, by name or as its
     // block's tail: __payload_lent_of_frame.)
     ? & != 0 g_epl_n ( is_ident_tok tt0 ) { ? ( __lent_payload_owns syms ( nurl_sym_get syms `__last_ident_name__` ) ( nurl_get_last_type ) ) { = g_join_pkept 1 ^ 1 } {} } {}
@@ -99461,6 +99524,18 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 = fld_lent ``
             } {}
         } {}
+        // …and a value block's or a join's (`{ a }`, `? c a b`, `{ . w f }`)
+        // that may be a local's of this frame, whole or in part, or an element
+        // of a slice this frame drops: copied, as `^` of it copies it or moves
+        // it out.
+        ? & & & agg_moves_fields ( seq fld_lent `1` ) == g_bck_closure_depth 0 ( __clone_supported fty syms ) {
+            ? | ( __joined_lends_local syms cg fld_first_tt fld_eff_tt ) & == fld_first_tt TT_DOT ( __read_own_slice_elem syms ) {
+                = fval ( mem_emit_cloneif cg fty fval `1` )
+                = fld_lent ``
+                // (…and hands back none of the bindings its arms name.)
+                ( nurl_sym_def syms `__last_phi_idents__` `` )
+            } {}
+        } {}
         // …and a binding's that may be part of a local of this frame (`:
         // String s ( gets w )`, w dropped on the way out): copied, as `^ s`
         // copies it (agora #195).
@@ -116148,6 +116223,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_fn_replaces_witness ``
     = g_fn_arcseen 0
     = g_part_n 0
+    = g_lentvia_n 0
     = g_pmove_n 0
     = g_ncl_n 0
     = g_lview_n 0
@@ -127125,7 +127201,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 @ __bind_lends_local i syms s up → b {
     ? == 0 g_part_n { ^ F } {}
     ? | | == 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__pname` ) != 0 ( nurl_sym_len2 syms up `__optparam` ) { ^ F } {}
-    ? ( seq ( nurl_sym_get2 syms up `__llocal` ) `1` ) { ^ T } {}
+    ? ( __llocal_of syms up ) { ^ T } {}
     ^ ( __bind_part_of_local syms up )
 }
 
@@ -127192,6 +127268,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // src leaked, or src dropped what the store then held (agora #195). (An
 // option the cursor is a payload of is no such whole.)
 @ __part_src i syms s ptr s src → b {
+    ? ( __lent_via syms ptr src ) { ^ T } {}
     ? == 0 g_part_n { ^ F } {}
     ? ! ( seq ( nurl_sym_get2 syms ptr `__alias_part` ) `1` ) { ^ F } {}
     ? | != 0 ( nurl_sym_len2 syms src `__pname` ) != 0 ( nurl_sym_len2 syms src `__optparam` ) { ^ F } {}
@@ -127202,6 +127279,26 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     : s pt ( nurl_sym_get2 syms ptr `__udty` )
     ? | | == 0 ( nurl_str_len st ) ( seq st pt ) != 0 ( nurl_str_starts st `%__opt.` ) { ^ F } {}
     ^ ( __clone_supported pt syms )
+}
+
+// Does the cursor `ptr` reach `src` only through a binding that borrows from it
+// - of a call that lent it, on every run or some (`: String b ( pick c a )  :
+// String x b`)? What x hands on is b's own value or a copy, as `( eat b )`
+// hands on, and never src's.
+@ __lent_via i syms s ptr s src → b {
+    ? == 0 g_lentvia_n { ^ F } {}
+    ^ & ( nurl_sym_has_word2 syms ptr `__lentvia` src ) ( __clone_supported ( nurl_sym_get2 syms ptr `__udty` ) syms )
+}
+
+// …noted where `ptr` is made a cursor over `by`.
+@ __lentvia_note i syms s ptr s by → v {
+    : s al ( nurl_sym_get2 syms by `__alias` )
+    ? == 0 ( nurl_str_len al ) { ^ v } {}
+    : b lends | ( seq ( nurl_sym_get2 syms by `__sborrow` ) `1` ) ( __lent_by_bit syms by )
+    : s via ( __word_union ( nurl_sym_get2 syms by `__lentvia` ) ? lends al `` )
+    ? == 0 ( nurl_str_len via ) { ^ v } {}
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__lentvia` ) ( __word_union ( nurl_sym_get2 syms ptr `__lentvia` ) via ) )
+    = g_lentvia_n + g_lentvia_n 1
 }
 
 // …or does `src` go on owning its value whatever `ptr` does with its own:
@@ -127434,7 +127531,9 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // handed its result over, `__last_tmp_field_own__`; one with no copy, where it
 // lent it, is refused at module end. Copied always, `= . z f . ( mk ) f` of a
 // String leaked the read's own.)
-@ __kept_lent_cond i syms i cg s ty i tt s val → s {
+@ __kept_lent_cond i syms i cg s ty i tt0 s val → s {
+    // (A value block that ends in a field read is that read, __blk_bind_tt.)
+    : i tt ? & == tt0 TT_LBRACE == g_blk_tail_eff TT_DOT TT_DOT tt0
     // (An owned slice is copied by the store itself.)
     ? & & == tt TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) ! ( __owned_slice_ty ( nurl_llty ty ) ) {
         : s own ( nurl_sym_get syms `__last_tmp_field_own__` )
@@ -128037,6 +128136,19 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         : i tb ( nurl_str_find ent `\t` )
         ? > tb 0 { ( mem_ret_param_lend_via syms ( nurl_str_slice ent 0 tb ) ( nurl_str_slice ent + tb 1 - - ( nurl_str_len ent ) tb 1 ) ) } {}
     }
+}
+
+// May the value of a `?` / `??` or a value block (first token `tt`, judged by
+// `eff`, __val_eff_tt) be one of this frame's locals, or part of one? All but
+// what is known to be the caller's: a parameter only borrowed, or a field of
+// one.
+@ __joined_lends_local i syms i cg i tt i eff → b {
+    ? | == eff TT_QUEST == eff TT_QUESTQUEST {
+        ? ! ( __phi_lends_params_only syms ) { ^ T } {}
+        ^ != 0 ( nurl_str_len ( mem_join_local_lend syms cg ) )
+    } {}
+    ? | != tt TT_LBRACE == eff TT_LPAREN { ^ F } {}
+    ^ ! ( __borrowed_param_name syms ? == g_blk_tail_eff TT_DOT ( nurl_sym_get syms `__last_member_root__` ) ( nurl_sym_get syms `__tail_name__` ) )
 }
 
 // …and what a join lends out of a local of this frame, as
