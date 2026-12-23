@@ -2106,6 +2106,20 @@ $ `tv_core.nu`
     ^ res
 }
 
+// Every name of the temporary whose root is `root` reads the slot `vs`: the
+// root's own, and each alias of it.
+@ __tv_tmp_names TvMeta meta ( HashMap String i ) tmp_alias ( Vec String ) tmp_src s root i vs → v {
+    ( ll_map_set . meta reg_slot root vs )
+    : ( Vec String ) aks ( map_keys [String i] tmp_alias )
+    : i nak ( vec_len [String] aks )
+    : ~ i k 0
+    ~ < k nak {
+        : s ak ( string_data ( vec_at [String] aks k ) )
+        ? ( nc_is ( __tv_tmp_root tmp_alias tmp_src ak ) root ) { ( ll_map_set . meta reg_slot ak vs ) } {}
+        = k + k 1
+    }
+}
+
 @ __tv_tmp_slot TvCtx ctx TvPtrInfo pi ( HashMap String i ) vslot_map inout i total_slots ( HashMap String i ) tmp_alias ( Vec String ) tmp_src ( HashMap String i ) tmp_roots inout TvAbs abs ( Vec TvOp ) ops TvMeta meta s reg → i {
     : String root ( __tv_tmp_root tmp_alias tmp_src reg )
     : i mark ( ll_map_get tmp_roots ( string_data root ) )
@@ -2120,17 +2134,8 @@ $ `tv_core.nu`
         ? ! ( tv_step_abs abs nop ) { ^ -1 } {}
         ( vec_push [TvOp] ops nop )
     } {}
-    ( ll_map_set . meta reg_slot ( string_data root ) vs )
     ( ll_map_set . meta reg_slot reg vs )
-    // every other name of the value reads the same slot
-    : ( Vec String ) aks ( map_keys [String i] tmp_alias )
-    : i nak ( vec_len [String] aks )
-    : ~ i k 0
-    ~ < k nak {
-        : s ak ( string_data ( vec_at [String] aks k ) )
-        ? ( nc_is ( __tv_tmp_root tmp_alias tmp_src ak ) ( string_data root ) ) { ( ll_map_set . meta reg_slot ak vs ) } {}
-        = k + k 1
-    }
+    ( __tv_tmp_names meta tmp_alias tmp_src ( string_data root ) vs )
     ^ vs
 }
 
@@ -5942,6 +5947,7 @@ $ `tv_core.nu`
                                                 // by value once the slot is forgotten,
                                                 // it is owed until then.
                                                 ( ll_map_set . meta reg_slot ( string_data tr ) tvs )
+                                                ( __tv_tmp_names meta tmp_alias tmp_src ( string_data ( __tv_tmp_root tmp_alias tmp_src ( string_data tr ) ) ) tvs )
                                             } {
                                                 : TvOp toop @ TvOp { OP_OFF tvs 0 }
                                                 ( vec_push [TvOp] ops toop )

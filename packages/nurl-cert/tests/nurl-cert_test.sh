@@ -3638,18 +3638,22 @@ sed '/define void @__closure_1(/,/^}/{/@__dropifv_Vec__i64(/{p}}' "$TJ/as.ll" > 
 sed '/define void @__closure_1(/,/^}/{/@nurl_journal_forget_slot/d}' "$TJ/as.ll" > "$TJ/kept.ll"
 sed '/define void @__closure_1(/,/^}/{/@__dropifv_Vec__i64(/d}' "$TJ/as.ll" > "$TJ/never.ll"
 awk '/define void @__closure_1\(/{c=1} /^}/{c=0} c&&/@nurl_journal_forget_slot/{f=$0; next} c&&/@__dropifv_Vec__i64\(/{print; print "  %r99 = call i64 @__nurl_fn.boom(%Vec__i64 zeroinitializer, i64 1)"; print f; next} {print}' "$TJ/as.ll" > "$TJ/late.ll"
-for x in twice kept never late; do cmp -s "$TJ/as.ll" "$TJ/$x.ll" && tjok=0; done
+# (read through a second name of it after its release: not validated either)
+awk '/define void @__closure_1\(/{c=1} /^}/{c=0} c&&/store %Vec__i64 %r0, ptr/{print "  %r90 = call %Vec__i64 @__nurl_cloneif_Vec__i64(i1 false, %Vec__i64 %r0)"} {print} c&&/@__dropifv_Vec__i64\(/{print "  %r91 = call i64 @__nurl_fn.vec_len__i64(%Vec__i64 %r90)"}' "$TJ/as.ll" > "$TJ/alias.ll"
+grep -q 'r90 = ' "$TJ/alias.ll" || tjok=0
+for x in twice kept never late alias; do cmp -s "$TJ/as.ll" "$TJ/$x.ll" && tjok=0; done
 tjt() { "$C" tv "$TJ/$1.ll" --core "$TJ/p.core" --sums "$TJ/p.core" --journal --nurlc "$NURLC" --fn __closure_1 2>&1; }
 [[ "$(tjt as)" == *"validated 1, unsupported 0, mismatch 0"* ]] || tjok=0
 [[ "$(tjt twice)" == *"by-value release of already-released"* ]] || tjok=0
 [[ "$(tjt kept)" == *"value leaks or remains journaled at return"* ]] || tjok=0
 [[ "$(tjt never)" == *"value leaks or remains journaled at return"* ]] || tjok=0
 [[ "$(tjt late)" == *"panic journal invariant violated at a call that may panic"* ]] || tjok=0
+[[ "$(tjt alias)" == *"validated 0, "* ]] || tjok=0
 SL=tools/fuzz/holes/struct_literal_whose_later_field_panics_drops_the_earlier_ones_runs_clean.nu
 "$NURLC" --slot-names "$SL" > "$TJ/sl.ll" 2>/dev/null; "$NURLC" --emit-core "$SL" > "$TJ/sl.core" 2>/dev/null
 [[ "$("$C" tv "$TJ/sl.ll" --core "$TJ/sl.core" --sums "$TJ/sl.core" --journal --nurlc "$NURLC" 2>&1 | tail -1)" == "validated "*", mismatch 0"* ]] || tjok=0
 if [ $tjok = 1 ]; then ok "tv: a temporary journaled for a call that may panic: released once by value; twice, never, late, or left registered, a mismatch (AGORA-1573)"
-else bad "tv: a temporary journaled for a call that may panic (AGORA-1573)"; head -3 "$TJ/c.out"; for x in as twice kept never late; do tjt $x | head -2; done; fi
+else bad "tv: a temporary journaled for a call that may panic (AGORA-1573)"; head -3 "$TJ/c.out"; for x in as twice kept never late alias; do tjt $x | head -2; done; fi
 rm -rf "$TJ"
 # (AGORA-1251) a callee that publishes "not owned" as its last act on every
 # return: the caller's select on the bit right after the call picks null, no
@@ -5687,6 +5691,12 @@ else bad "a left-out function that pushes into a payload (AGORA-1351, certify $c
 if [ "$erc" = 0 ] && [ "$vrc" = 2 ] && grep -q "a push through a borrow (values)" "$MK/pv.out"; then
     ok "a push through a borrow is no term of the value layer: vterm says so (AGORA-1351)"
 else bad "a push through a borrow in values mode (emit $erc, vterm $vrc)"; head -3 "$MK/pv.out" | cut -c1-200 | sed 's/^/        /'; fi
+# (nor has it a loop over a Vec, whose elements it would read by a view)
+"$NURLC" --emit-core=values tools/ncore/certify/foreach_summing_a_vec.nu > "$MK/fv.core" 2> /dev/null; erc=$?
+"$C" vterm "$MK/fv.core" > "$MK/fv.out" 2>&1; vrc=$?
+if [ "$erc" = 0 ] && [ "$vrc" = 2 ] && grep -q "foreach (values)" "$MK/fv.out"; then
+    ok "a loop over a Vec is no term of the value layer: vterm says so (AGORA-1573)"
+else bad "a loop over a Vec in values mode (emit $erc, vterm $vrc)"; head -3 "$MK/fv.out" | cut -c1-200 | sed 's/^/        /'; fi
 # A mark of the term's own the words do not bear out (on a parameter only
 # read), the manifest's hash made to agree: it is no term of elabIRMarked,
 # so Lean refuses Cert.elab.

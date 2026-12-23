@@ -7929,7 +7929,9 @@ $ `marks.nu`
         // `foreach x v … end` over a Vec: the loop holds a borrow of the
         // container for its whole run (a view of it), and lends each
         // element through it (`sat`); an index counts up, stepped before
-        // the body so `continue` keeps it; the blocks as `loop`'s
+        // the body so `continue` keeps it; the blocks as `loop`'s (the
+        // value layer has no read of a view's element, so no such loop)
+        ? g_tl_vals { ^ @ !b String { F ( __u m p `foreach (values)` ) } } {}
         : i k ( __block_of m p ls + a 1 b )
         ( __need m p r0 3 )
         : s xs h2
@@ -7939,8 +7941,6 @@ $ `marks.nu`
         ? & & ! slit ! & >= xid 0 ( __in . t slp xid ) ! ( __sw ( __vtyd m p xid `` ) `%Vec__` ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `foreach over %` xs ) ) ) } } {}
         : ~ String lt ( string_new )
         : b spar & >= xid 0 ( __in . t slp xid )
-        // (the value layer has no read of a view's element, `.sat`)
-        ? & spar g_tl_vals { ^ @ !b String { F ( __u m p `foreach over a slice parameter (values)` ) } } {}
         ? | slit spar { = lt \ ( __vlean m t xid ) } { = lt \ ( __lean_ty m t ( __vty m p xid ) ) }
         ? & ! spar ( __has ( string_data lt ) `(.slice` ) { ^ @ !b String { F ( __u m p `foreach over a Vec of views` ) } } {}
         : i v \ ( __pvar m t xs )
