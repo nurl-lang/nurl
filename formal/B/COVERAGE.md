@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 35, of which 25 hold raw code; with at least one named function: 33; with none: 2.
-- **Functions in those files**: 1468; named in `formal/B/`: 300.
+- **Files listed**: 36, of which 26 hold raw code; with at least one named function: 33; with none: 3.
+- **Functions in those files**: 1495; named in `formal/B/`: 300.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -37,6 +37,7 @@ function has no model at all.
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
 | `stdlib/std/deque.nu` | no | 23 | 19 | 4 |
 | `stdlib/std/float.nu` | no | 27 | 1 | 26 |
+| `stdlib/std/front.nu` | yes | 27 | 0 | 27 |
 | `stdlib/std/fs.nu` | yes | 93 | 3 | 90 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 30 | 7 | 23 |
@@ -157,6 +158,12 @@ Not named: `deque_len`, `deque_is_empty`, `DqRelease_drop`, `__dq_drop_elems`.
 Named: `float_parse`.
 
 Not named: `float_abs`, `float_sqrt`, `float_floor`, `float_ceil`, `float_round`, `float_round_even`, `float_log`, `float_exp`, `float_sin`, `float_cos`, `float_tan`, `float_pow`, `float_atan2`, `float_trunc`, `float_cbrt`, `float_erf`, `float_erfc`, `float_hypot`, `float_log2`, `float_log10`, `float_sign`, `float_is_nan`, `float_is_inf`, `float_nan`, `float_inf`, `float_to_string`.
+
+## `stdlib/std/front.nu`
+
+Named: none.
+
+Not named: `front_pool`, `front_pool_take`, `__front_pool_give`, `Front_share`, `__front_let_go`, `Front_drop`, `__front_wake`, `FrontView_drop`, `FrontWriter_drop`, `__front_make`, `front_new`, `front_new_in`, `__front_wdata`, `__front_vdata`, `__front_at`, `__front_size`, `__front_mark`, `__front_total`, `front_rest`, `front_publish`, `front_reader`, `front_units`, `front_ready`, `front_wait`, `front_view`, `front_seen`, `front_lane`.
 
 ## `stdlib/std/fs.nu`
 
