@@ -52,7 +52,7 @@ $ `stdlib/ext/http3_server.nu`
         ? == 0 % k 4 { ( vec_push [( Vec u )] again d ) } {}
         // (the server handles one while the next is made: no socket buffer
         // fills; what is sent again finds its connection alive)
-        ? == 0 % k 20 {
+        ? == 19 % k 20 {
             ( sleep_ms 5 )
             ~ d again { ?? ( udp_send_addr sock d to ) { T _ → {} F _ → {} } }
             ( vec_clear [( Vec u )] again )
