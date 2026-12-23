@@ -109,6 +109,7 @@ $ `kernels.nu`
     // what it did (NURLLAMA_PROF / NURLLAMA_VERBOSE)
     i loads
     i hits
+    i asks  // how often the host waited for a routing
     i load_ns
     i load_bytes
     XcRam ram  // the second level
@@ -121,6 +122,7 @@ $ `kernels.nu`
     i qtick  // the step they are of
     i stick  // the step being run: the tick its uses are marked with
     XcDirect xd  // the file read past the page cache
+    XcFlow flow  // a layer's experts for a whole prompt
 }
 
 // The experts' file read straight into page-locked memory, where the page
@@ -144,6 +146,60 @@ $ `kernels.nu`
 // … and on their way into slots `ss`, which hold nothing meanwhile: `rp`,
 // the repacks into them from the device's stage.
 : XcLand { i L ( Vec i ) es ( Vec i ) ss ( Vec GkLaunch ) rp }
+
+// ── a layer's experts for a whole prompt ─────────────────────────────
+//
+// Where a layer's router reads the residual as it is before the layer's
+// mixer, a layer-major prefill knows the picks of every chunk before it runs
+// one. What the layer's chunks want and the device has not got is then given
+// slots at once and comes in the order the chunks need it: read from the
+// file, copied up, what it replaces copied out, all at the same time and
+// beside the kernels: the mixers, which need none of them, run first — of
+// `win` chunks at a time — and a chunk's expert kernels wait for its own
+// experts, no more (model.nu: __lm_flow_begin).
+: XcFlow {
+    b on
+    b ok
+    i why  // what failed first, when not ok: XC_BAD_…
+    i L
+    i part  // of the layer: 1 its mixer, 2 its experts and the FFN beside them; 0: all of it
+    i chunk  // the one being run
+    ( Vec i ) es  // from RAM: the experts, …
+    ( Vec i ) ss  // … their slots, …
+    ( Vec i ) sv  // … and how many batches of copies out must be over before each slot is written
+    ( Vec i ) fe  // from the file, the same
+    ( Vec i ) fs
+    ( Vec i ) fv
+    ( Vec i ) need  // per chunk: how many of `es` its kernels wait for, how many of `fe`
+    i sent  // of `es`: on their way or there
+    i got  // … there
+    i asked  // of `fe`: being read, or further
+    i left  // … on their way or there
+    i read  // … there
+    ( Vec XcRead ) rd
+    ( Vec XcLand ) up  // the file's batch on its way (one: they share the stage)
+    ( Vec GkXfer ) fx  // what is on its way, the oldest first; …
+    ( Vec i ) fn  // … its experts from RAM, or 0: `up`
+    ( Vec GpuMark ) from  // what the copies start behind: the routing; the stage's last repacks
+    GkBuf ids  // the picks of the pass's positions, …
+    GkBuf wts  // … and their weights
+    GkBuf lat  // the experts' input of `win` chunks, a chunk's at its number mod `win`
+    i win
+    GkBuf map  // a short chunk's picks as slots
+}
+
+: i XC_BAD_UP 0  // a copy onto the device
+
+: i XC_BAD_OUT 1  // a copy out, to RAM
+
+: i XC_BAD_FILE 2  // a read of the file
+
+: i XC_BAD_LOAD 3  // the load through its mapping (__lm_xp_fill)
+
+@ xc_flow_none → XcFlow {
+    ^ @ XcFlow { F T 0 0 0 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0
+        ( vec_new [XcRead] ) ( vec_new [XcLand] ) ( vec_new [GkXfer] ) ( vec_new [i] ) ( vec_new [GpuMark] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 1 ( gk_buf_none GK_I64 ) }
+}
 
 @ xc_direct_none → XcDirect { ^ @ XcDirect { ( vec_new [PFile] ) ( vec_new [GpuPinned] ) 0 F 0 } }
 
@@ -449,6 +505,21 @@ $ `kernels.nu`
     ^ out
 }
 
+// Slots `v`, those with nothing to copy out first.
+@ xc_clean_first LmExp c ( Vec i ) v → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ( Vec i ) dirty ( vec_new [i] )
+    : ~ i j 0
+    ~ < j ( vec_len [i] v ) {
+        : i s ( vec_at [i] v j )
+        : i k ( vec_at [i] . c key s )
+        ( vec_push [i] ? & >= k 0 == ( xc_ram_at c k ) -1 dirty out s )
+        = j + j 1
+    }
+    ( vec_extend [i] out dirty )
+    ^ out
+}
+
 @ xc_ahead_over inout LmExp c ( Vec i ) sp → v {
     = . c done - . c done . c nexp
     = . c pass - . c pass 1
@@ -639,7 +710,7 @@ $ `kernels.nu`
 @ xc_none → LmExp {
     ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
-        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) }
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) }
 }
 
 // `slots` empty slots, and no key (of nkeys) on the device.
@@ -681,7 +752,7 @@ $ `kernels.nu`
 }
 
 // Slot `s` is used now, by the pass being recorded.
-@ __xc_use inout LmExp c i s → v {
+@ _xc_use inout LmExp c i s → v {
     = . c tick + . c tick 1
     : b _a ( vec_set [i] . c last s . c tick )
     : b _b ( vec_set [i] . c pin s . c pass )
@@ -691,7 +762,7 @@ $ `kernels.nu`
 @ xc_find inout LmExp c i key → i {
     : i s ?? ( vec_get [i] . c at key ) { T x → x F → -1 }
     ? >= s 0 {
-        ( __xc_use c s )
+        ( _xc_use c s )
         = . c hits + . c hits 1
     } {}
     ^ s
@@ -729,7 +800,7 @@ $ `kernels.nu`
     ( __xc_chg c old )
     ( __xc_chg c key )
     = . c loads + . c loads 1
-    ( __xc_use c s )
+    ( _xc_use c s )
 }
 
 @ __xc_ram_cold inout LmExp c i key i t → v {

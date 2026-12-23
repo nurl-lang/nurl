@@ -2,6 +2,33 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.3] — 2026-12-23
+
+### Performance
+
+- A prompt of NemoChonk's streamed experts keeps the disk, the bus and the
+  kernels busy at once (AGORA-1529). Its router reads the residual before the
+  layer's mixer, so a layer-major prefill now routes every chunk of a layer
+  first, gives the missing experts their slots in one go and loads them in the
+  order the chunks need them. The mixers, which need no expert, run meanwhile,
+  those of up to 32 chunks (`NURLLAMA_EXPERT_WINDOW`), and a chunk's expert
+  kernels wait for their own weights only. The host waits for one routing a
+  layer instead of one a chunk (`waits=` in the `[experts]` line under
+  `NURLLAMA_VERBOSE`). On an RTX 4090 with 31 GB of RAM, warm, time to first
+  token over HTTP, medians, the same text to the letter:
+
+  | prompt | 0.46.2 | 0.46.3 |
+  |---|---|---|
+  | 700 tokens | 2.25 s | 1.89 s |
+  | 2000 | 4.26 s | 2.70 s |
+  | 8000 | 8.97 s | 5.09 s |
+  | 16 000 | 14.7 s | 9.07 s |
+  | 64 000 | 41.0 s | 32.4 s |
+  | 128 000 (one run) | 78.9 s | 66.6 s |
+
+- A layer-major prefill of any model changes the residuals where they are kept:
+  two copies less a chunk and layer.
+
 ## [0.46.2] — 2026-12-23
 
 ### Performance

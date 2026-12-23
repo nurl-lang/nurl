@@ -4867,6 +4867,9 @@ $ `stdlib/core/slice.nu`
             // (and those a layer-major prefill read before it had to)
             ( string_push_str xm ` queued=` )
             ( string_push_int xm . . . m xc xd queued )
+            // (routings the host waited for)
+            ( string_push_str xm ` waits=` )
+            ( string_push_int xm . . m xc asks )
             ( string_push_str xm ` read=` )
             ( string_push_int xm / . . m xc load_bytes 1048576 )
             ( string_push_str xm `MiB in ` )
@@ -6050,31 +6053,38 @@ $ `stdlib/core/slice.nu`
 // __lm_ram_done says T.
 @ __lm_ram_start inout LlmImpl m ( Vec i ) ss sink ( Vec GkPinCopy ) ups b spare → GkXfer {
     : ( Vec GkPinCopy ) dns ( vec_new [GkPinCopy] )
-    ? > . . . m xc ram nmax 0 {
-        : ( Vec i ) dirty ( vec_new [i] )
-        : ~ i j 0
-        ~ < j ( vec_len [i] ss ) {
-            : i s ( vec_at [i] ss j )
-            : i k ( vec_at [i] . . m xc key s )
-            ? & >= k 0 == ( xc_ram_at . m xc k ) -1 { ( vec_push [i] dirty s ) } {}
-            = j + j 1
-        }
-        : i nd ( vec_len [i] dirty )
-        ? > nd 0 {
-            : ~ b more T
-            ~ & more < ( vec_len [i] . . . m xc ram free ) nd { = more ( __lm_ram_grow m ) }
-            : ( Vec i ) sp ( xc_ram_saves . m xc dirty spare )
-            = j 0
-            ~ < j ( vec_len [i] sp ) {
-                : i s ( vec_at [i] sp j )
-                : i p ( vec_at [i] sp + j 1 )
-                ( xc_ram_leaving . m xc ( vec_at [i] . . m xc key s ) p )
-                ( __lm_ram_pair m s p dns )
-                = j + j 2
-            }
-        } {}
-    } {}
+    : ( Vec i ) sp ( __lm_ram_places m ss spare )
+    : ~ i j 0
+    ~ < j ( vec_len [i] sp ) {
+        ( __lm_ram_out m ( vec_at [i] sp j ) ( vec_at [i] sp + j 1 ) dns )
+        = j + j 2
+    }
     ^ ( __lm_xfer m ups dns )
+}
+
+// The copy of slot `s`'s expert to place `p`, onto `dns`.
+@ __lm_ram_out inout LlmImpl m i s i p ( Vec GkPinCopy ) dns → v {
+    ( xc_ram_leaving . m xc ( vec_at [i] . . m xc key s ) p )
+    ( __lm_ram_pair m s p dns )
+}
+
+// The slots of `ss` whose expert has no copy and gets one, each followed by
+// its place (xc_ram_saves).
+@ __lm_ram_places inout LlmImpl m ( Vec i ) ss b spare → ( Vec i ) {
+    : ( Vec i ) dirty ( vec_new [i] )
+    ? == . . . m xc ram nmax 0 { ^ dirty } {}
+    : ~ i j 0
+    ~ < j ( vec_len [i] ss ) {
+        : i s ( vec_at [i] ss j )
+        : i k ( vec_at [i] . . m xc key s )
+        ? & >= k 0 == ( xc_ram_at . m xc k ) -1 { ( vec_push [i] dirty s ) } {}
+        = j + j 1
+    }
+    : i nd ( vec_len [i] dirty )
+    ? == nd 0 { ^ dirty } {}
+    : ~ b more T
+    ~ & more < ( vec_len [i] . . . m xc ram free ) nd { = more ( __lm_ram_grow m ) }
+    ^ ( xc_ram_saves . m xc dirty spare )
 }
 
 @ __lm_ram_done inout LlmImpl m sink GkXfer x → b {
@@ -6930,6 +6940,7 @@ $ `stdlib/core/slice.nu`
 @ __lm_xc_step1 inout LlmImpl m i L i nasn → b {
     : GpuKit kit . m kit
     ?? ( vec_get [GpuMark] . . m xc ask 0 ) { T k → { ? ( gpu_mark_wait k ) {} { ^ F } } F → { ^ F } }
+    = . . m xc asks + . . m xc asks 1
     : i ne . m n_expert
     // where the layer's answer is: its assignments, and their slots
     : i nsa * + LM_MTP_MAX 1 . m n_expert_used
@@ -7022,6 +7033,7 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( __lm_route_dev m L count p )
         ( __lm_flush m p keep )
         : b _s ( gk_sync kit )
+        = . . m xc asks + . . m xc asks 1
         ( xc_next_pass . m xc )
         : ( Vec i ) ids ( vec_zeroed [i] ( gk_buf_len . m moe_expid ) )
         ? ( gk_dbuf_download_i kit . m moe_expid ids ) {} { ^ F }
@@ -8698,27 +8710,39 @@ $ `stdlib/core/slice.nu`
     : i hc . m hc
     : GkBuf w ( mem_dup ( vec_at [GkBuf] . . m nc hcw L ) )
     : b moe ( __lm_is_moe m L )
-    : b late & moe ( __lm_drs_ok m L count )
+    // (a layer-major prefill's: routed already, its experts on their way
+    // while the mixers of all its chunks run)
+    : b flow . . . m xc flow on
+    : i part ? flow . . . m xc flow part 0
+    : b late & & moe ! flow ( __lm_drs_ok m L count )
     : ~ b ok T
-    ? moe {
+    ? & moe ! flow {
         = ok ( lk_hc_read kit . m xd w ( __lm_nc_at m NC_READ_M ) ( vec_at [GkBuf] . m moe_pre_norm L ) . m xnd ne hc . m eps count p )
         ? late {
             = ok & ok ( __lm_nc_route m p L count )
             = ok & ok ( __lm_drs_map m p L count XC_ASK )
         } { = ok & ok ( __lm_nc_experts m p L count keep ) }
     } {}
-    = ok & ok ( lk_hc_read kit . m xd w ( __lm_nc_at m NC_READ_A ) ( vec_at [GkBuf] . m attn_norm L ) . m xnd ne hc . m eps count p )
-    = ok & ok ? ( __lm_lin m L ) ( __lm_nc_gdp m p L count ) ( __lm_nc_attn m p L count pos0 )
-    = ok & ok ( lk_hc_write kit . m xd . m tmpd w ( __lm_nc_at m NC_MIX_A ) ( __lm_nc_at m NC_WRITE_A ) ne hc count p )
-    ? ( gk_buf_ok ( vec_at [GkBuf] . m ffn_norm L ) ) {} { ^ ok }
+    ? == part 1 {
+        = ok & ok ( lk_hc_read kit . m xd w ( __lm_nc_at m NC_READ_M ) ( vec_at [GkBuf] . m moe_pre_norm L ) . m xnd ne hc . m eps count p )
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . . m nc lat_d L ) 0 . m xnd 0 ( __lm_flow_lat m count ) . m moe_d ne count p )
+    } {}
+    ? != part 2 {
+        = ok & ok ( lk_hc_read kit . m xd w ( __lm_nc_at m NC_READ_A ) ( vec_at [GkBuf] . m attn_norm L ) . m xnd ne hc . m eps count p )
+        = ok & ok ? ( __lm_lin m L ) ( __lm_nc_gdp m p L count ) ( __lm_nc_attn m p L count pos0 )
+        = ok & ok ( lk_hc_write kit . m xd . m tmpd w ( __lm_nc_at m NC_MIX_A ) ( __lm_nc_at m NC_WRITE_A ) ne hc count p )
+    } {}
+    ? | == part 1 ! ( gk_buf_ok ( vec_at [GkBuf] . m ffn_norm L ) ) { ^ ok } {}
+    ? flow { = ok & ok ( __lm_flow_until m ) } {}
     = ok & ok ( lk_hc_read kit . m xd w ( __lm_nc_at m NC_READ_F ) ( vec_at [GkBuf] . m ffn_norm L ) . m xnd ne hc . m eps count p )
     ? moe {
         = ok & ok ( __lm_nc_ffn m p ( vec_at [LmW] . m up_shexp L ) ( vec_at [LmW] . m down_shexp L ) . m shexp_ff count )
         ? late {
             ( __lm_hcut m p L count XC_SERVE )
             = ok & ok ( __lm_drs_run m p L count ( mem_dup . m moe_y ) )
-            = ok & ok ( __lm_nc_out m p L count )
         } {}
+        ? flow { = ok & ok ( __lm_flow_run m p count ( mem_dup . m moe_y ) ) } {}
+        ? | late flow { = ok & ok ( __lm_nc_out m p L count ) } {}
         = ok & ok ( lk_addv kit . m tmpd . m nco * ne count p )
     } { = ok & ok ( __lm_nc_ffn m p ( vec_at [LmW] . m w_up L ) ( vec_at [LmW] . m w_down L ) ( vec_at [i] . . m nc ff L ) count ) }
     ^ & ok ( lk_hc_write kit . m xd . m tmpd w ( __lm_nc_at m NC_MIX_F ) ( __lm_nc_at m NC_WRITE_F ) ne hc count p )
@@ -9779,6 +9803,481 @@ $ `stdlib/core/slice.nu`
     ^ > ( __lm_lm_cap m count ) 0
 }
 
+// ── a layer's experts for a whole prompt (experts.nu: XcFlow) ───────────
+
+// What goes over the bus at once, and how much of it is under way: enough
+// that the bus does not wait for the host, little enough that a batch the
+// disk has delivered does not queue long.
+: i LM_FLOW_PER 8
+
+: i LM_FLOW_DEPTH 4
+
+// Copies out go in batches of so many.
+: i LM_FLOW_SAVE 16
+
+// Experts the file is read for at once — a batch, a buffer each: small, so
+// that the first chunk's are not in one that ends with the last chunk's.
+: i LM_FLOW_READ 8
+
+// The most chunks whose mixers run before their experts do
+// (NURLLAMA_EXPERT_WINDOW: another number).
+: i LM_FLOW_WIN 32
+
+// Does a layer-major pass load layer L's experts so? The router reads the
+// residual before the mixer (nemochonk), and the grouped GEMM takes the slots.
+@ __lm_flow_can LlmImpl m i L → b {
+    ? & & & & . . m nc on > L 0 ( __lm_is_moe m L ) . . m xc on . . m xc batched {} { ^ F }
+    ? & & ( gk_buf_ok . . m q4s xperm ) ( gk_buf_ok . . m xc esld ) ( gk_buf_ok . . . m xc flow map ) {} { ^ F }
+    ^ & ( lk_moe_sort_ok * LM_CHUNK . m n_expert_used . m n_expert ) ( __lm_xp_sorted m ( __lm_xp_pools m ) )
+}
+
+// Room for a pass's picks, and none.
+@ __lm_flow_room inout LlmImpl m i count → v {
+    ? & . . m nc on . . m xc batched {} { ^ }
+    : i n * count . m n_expert_used
+    = . . . m xc flow ids ( gk_dbuf_new . m kit n GK_I64 )
+    = . . . m xc flow wts ( gk_dbuf_new . m kit n GK_F32 )
+    // (as many chunks' as there is room for: the more, the more kernels run
+    // while the experts come)
+    : ~ i w / + count - LM_CHUNK 1 LM_CHUNK
+    : i most ( __lm_env_int `NURLLAMA_EXPERT_WINDOW` LM_FLOW_WIN )
+    ? & > most 0 > w most { = w most } {}
+    = . . . m xc flow lat ( gk_dbuf_new . m kit * * w LM_CHUNK . m moe_d GK_F32 )
+    ~ & > w 1 ! ( gk_buf_ok . . . m xc flow lat ) {
+        = w / w 2
+        = . . . m xc flow lat ( gk_dbuf_new . m kit * * w LM_CHUNK . m moe_d GK_F32 )
+    }
+    = . . . m xc flow win w
+    = . . . m xc flow map ( gk_dbuf_new . m kit * LM_CHUNK . m n_expert_used GK_I64 )
+    ? & & ( gk_buf_ok . . . m xc flow ids ) ( gk_buf_ok . . . m xc flow wts ) ( gk_buf_ok . . . m xc flow lat ) {} { = . . . m xc flow map ( gk_buf_none GK_I64 ) }
+}
+
+// Layer L's picks for the pass's `count` positions, read off the residuals in
+// the store: launched.
+@ __lm_flow_route inout LlmImpl m i L i count → b {
+    : GpuKit kit . m kit
+    : i ne . m n_embd
+    : i nx . m n_expert
+    : i K . m n_expert_used
+    : GkBuf w ( mem_dup ( vec_at [GkBuf] . . m nc hcw L ) )
+    : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+    : ~ b ok T
+    : ~ i c 0
+    ~ & ok < c count {
+        : i n ? < - count c LM_CHUNK - count c LM_CHUNK
+        = ok ( lk_hc_read kit ( __lm_store_at m c n ) w ( __lm_nc_at m NC_READ_M ) ( vec_at [GkBuf] . m moe_pre_norm L ) . m xnd ne . m hc . m eps n p )
+        = ok & ok ( __lm_mv m ( vec_at [LmW] . m gate_inp L ) 0 . m xnd 0 . m rlogitsd nx ne n p )
+        = ok & ok ( __lm_route_dev m L n p )
+        = ok & ok ( lk_copy_i kit . m moe_expid ( gk_buf_view . . . m xc flow ids * c K * n K ) * n K p )
+        = ok & ok ( lk_copyat kit . . . m xc flow wts . m moe_wts * c K * n K p )
+        = c + c n
+    }
+    ^ & ok ( lk_run p )
+}
+
+// For each of the slots `ss`: the place in RAM its expert is to be copied to
+// before the slot is written, or -1 — it has a copy, or gets none.
+@ __lm_flow_places inout LlmImpl m ( Vec i ) ss → ( Vec i ) {
+    : ( Vec i ) sp ( __lm_ram_places m ss F )
+    : ( Vec i ) at ( vec_zeroed [i] . . m xc slots )
+    : ~ i j 0
+    ~ < j ( vec_len [i] sp ) {
+        : b _a ( vec_set [i] at ( vec_at [i] sp j ) + 1 ( vec_at [i] sp + j 1 ) )
+        = j + j 2
+    }
+    : ( Vec i ) out ( vec_new [i] )
+    = j 0
+    ~ < j ( vec_len [i] ss ) { ( vec_push [i] out - ( vec_at [i] at ( vec_at [i] ss j ) ) 1 ) = j + j 1 }
+    ^ out
+}
+
+// The first `n` transfers out are over. F: one of them failed.
+@ __lm_ram_over LlmImpl m i n → b {
+    : ~ b ok T
+    : ~ i j 0
+    ~ & < j n < j ( vec_len [GkXfer] . . . m xc ram wb ) {
+        ?? ( vec_get [GkXfer] . . . m xc ram wb j ) { T x → { = ok & ( gk_xfer_wait x ) ok } F → {} }
+        = j + j 1
+    }
+    ^ ok
+}
+
+// Layer L's picks, and what they need on its way. F, and nothing was begun:
+// the chunks load their experts one after another, as they come.
+@ __lm_flow_begin inout LlmImpl m i L i count → b {
+    : GpuKit kit . m kit
+    : i nx . m n_expert
+    : i K . m n_expert_used
+    ? ( __lm_flow_route m L count ) {} { ^ F }
+    : ( Vec i ) ids ( vec_zeroed [i] * count K )
+    ? ( gk_dbuf_download_i kit ( gk_buf_view . . . m xc flow ids 0 * count K ) ids ) {} { ^ F }
+    = . . m xc asks + . . m xc asks 1
+    // the experts wanted, in the order the chunks come to need them, and how
+    // many of them each chunk waits for
+    ( __lm_ram_join m )
+    ( xc_next_pass . m xc )
+    : ( Vec i ) esl ( vec_new [i] )
+    : ~ i e 0
+    ~ < e nx { ( vec_push [i] esl -1 ) = e + e 1 }
+    : ( Vec i ) es ( vec_new [i] )
+    : ( Vec i ) fe ( vec_new [i] )
+    : ( Vec i ) need ( vec_new [i] )
+    : ( Vec i ) seen ( vec_zeroed [i] nx )
+    : ~ i uses 0
+    : ~ i c 0
+    ~ < c count {
+        : i n ? < - count c LM_CHUNK - count c LM_CHUNK
+        : ( Vec i ) picks ( vec_zeroed [i] nx )
+        : ~ i a * c K
+        : i a1 * + c n K
+        ~ < a a1 {
+            : i x ( vec_at [i] ids a )
+            : i had ( vec_at [i] picks x )
+            : b _p ( vec_set [i] picks x + had 1 )
+            ? == had 0 {
+                = uses + uses 1
+                ? == ( vec_at [i] seen x ) 0 {
+                    : b _s ( vec_set [i] seen x 1 )
+                    : i key + * L nx x
+                    : i s ( vec_at [i] . . m xc at key )
+                    ? >= s 0 {
+                        ( _xc_use . m xc s )
+                        : b _e ( vec_set [i] esl x s )
+                    } { ? >= ( xc_ram_at . m xc key ) 0 { ( vec_push [i] es x ) } { ( vec_push [i] fe x ) } }
+                } {}
+            } {}
+            = a + a 1
+        }
+        ( vec_push [i] need ( vec_len [i] es ) )
+        ( vec_push [i] need ( vec_len [i] fe ) )
+        ( xc_count . m xc L picks n )
+        = c + c n
+    }
+    : i nr ( vec_len [i] es )
+    : i nf ( vec_len [i] fe )
+    // slots for all of them: those with nothing to copy out for the first
+    // ones needed, those of the file's — the last to arrive — from the end
+    : ( Vec i ) vs ( xc_victims . m xc + nr nf )
+    ? < ( vec_len [i] vs ) + nr nf { ^ F } {}
+    : ( Vec i ) sl ( xc_clean_first . m xc vs )
+    : ~ i j 0
+    ~ < j + nr nf {
+        : b _e ( vec_set [i] esl ? < j nr ( vec_at [i] es j ) ( vec_at [i] fe - j nr ) ( vec_at [i] sl j ) )
+        = j + j 1
+    }
+    // (the kernels read the slots off this table: without it, nothing)
+    ? ( gk_dbuf_upload_i kit . . m xc esld esl ) {} { ^ F }
+    = . . m xc hits - + . . m xc hits uses + nr nf
+    = j 0
+    ~ < j nr { ( xc_ram_wanted . m xc + * L nx ( vec_at [i] es j ) ) = j + j 1 }
+    = j 0
+    ~ < j ( vec_len [i] sl ) { ( xc_pin . m xc ( vec_at [i] sl j ) ) = j + j 1 }
+    // what they hold and RAM has not got goes there, in the slots' order
+    : GpuMark from ( gk_mark kit )
+    : ( Vec i ) at ( __lm_flow_places m sl )
+    : ( Vec i ) sv ( vec_new [i] )
+    : ~ ( Vec GkPinCopy ) dns ( vec_new [GkPinCopy] )
+    : ~ i nd 0
+    = j 0
+    ~ < j ( vec_len [i] sl ) {
+        : i s ( vec_at [i] sl j )
+        : i pl ( vec_at [i] at j )
+        ? >= pl 0 {
+            ( __lm_ram_out m s pl dns )
+            = nd + nd 1
+            ? == % nd LM_FLOW_SAVE 0 {
+                : ( Vec GkPinCopy ) out ( mem_replace [( Vec GkPinCopy )] dns ( vec_new [GkPinCopy] ) )
+                ( vec_push [GkXfer] . . . m xc ram wb ( gk_xfer_after kit from ( vec_new [GkPinCopy] ) out ) )
+            } {}
+        } {}
+        ( vec_push [i] sv / + nd - LM_FLOW_SAVE 1 LM_FLOW_SAVE )
+        ( xc_vacate . m xc s )
+        = j + j 1
+    }
+    ? != % nd LM_FLOW_SAVE 0 { ( vec_push [GkXfer] . . . m xc ram wb ( gk_xfer_after kit from ( vec_new [GkPinCopy] ) dns ) ) } {}
+    = . . . m xc flow on T
+    = . . . m xc flow ok T
+    = . . . m xc flow L L
+    = . . . m xc flow chunk 0
+    ( vec_clear [i] . . . m xc flow ss ) ( vec_clear [i] . . . m xc flow sv ) ( vec_clear [i] . . . m xc flow fs ) ( vec_clear [i] . . . m xc flow fv )
+    = j 0
+    ~ < j ( vec_len [i] sl ) {
+        ( vec_push [i] ? < j nr . . . m xc flow ss . . . m xc flow fs ( vec_at [i] sl j ) )
+        ( vec_push [i] ? < j nr . . . m xc flow sv . . . m xc flow fv ( vec_at [i] sv j ) )
+        = j + j 1
+    }
+    = . . . m xc flow es es
+    = . . . m xc flow fe fe
+    = . . . m xc flow need need
+    = . . . m xc flow sent 0
+    = . . . m xc flow got 0
+    = . . . m xc flow asked 0
+    = . . . m xc flow left 0
+    = . . . m xc flow read 0
+    ( vec_clear [GpuMark] . . . m xc flow from )
+    ( vec_push [GpuMark] . . . m xc flow from from )
+    // (a file that is read through the mapping: now, as ever)
+    ? & > nf 0 ! ( __lm_xd_can m L ) { ( __lm_flow_mapped m ) } {}
+    ~ ( __lm_flow_send m F ) {}
+    ^ T
+}
+
+// Something of the layer's failed, `why`: __lm_flow_mend sees to it.
+@ __lm_flow_bad inout LlmImpl m i why → v {
+    ? . . . m xc flow ok { = . . . m xc flow why why } {}
+    = . . . m xc flow ok F
+}
+
+// The file's experts, read through the mapping.
+@ __lm_flow_mapped inout LlmImpl m → v {
+    : i L . . . m xc flow L
+    : ( Vec i ) es ( mem_dup . . . m xc flow fe )
+    : ( Vec i ) ss ( mem_dup . . . m xc flow fs )
+    : i n ( vec_len [i] es )
+    ? ( __lm_ram_over m ( vec_len [GkXfer] . . . m xc ram wb ) ) {} { ( __lm_flow_bad m XC_BAD_OUT ) }
+    ( __lm_ram_join m )
+    ? & . . . m xc flow ok ( __lm_xp_fill m L es ss ) {
+        : ~ i j 0
+        ~ < j n { ( xc_bind . m xc ( vec_at [i] ss j ) + * L . m n_expert ( vec_at [i] es j ) ) = j + j 1 }
+        = . . . m xc flow asked n
+        = . . . m xc flow left n
+        = . . . m xc flow read n
+    } { ( __lm_flow_bad m XC_BAD_LOAD ) }
+}
+
+// Something more on its way, if there is room and it is ready: a batch the
+// disk has delivered, else the next from RAM. `wait`: nothing is under way —
+// the disk is waited for. F when nothing was sent.
+@ __lm_flow_send inout LlmImpl m b wait → b {
+    : i L . . . m xc flow L
+    ? & . . . m xc flow ok < ( vec_len [GkXfer] . . . m xc flow fx ) LM_FLOW_DEPTH {} { ^ F }
+    // (a buffer a batch, the one on its way over the bus included)
+    : i nfe ( vec_len [i] . . . m xc flow fe )
+    : i nb ( vec_len [GpuPinned] . . . m xc xd buf )
+    ~ & < . . . m xc flow asked nfe < + ( vec_len [XcRead] . . . m xc flow rd ) ( vec_len [XcLand] . . . m xc flow up ) nb {
+        : i a0 . . . m xc flow asked
+        : ( Vec i ) b ( vec_new [i] )
+        ~ & < + a0 ( vec_len [i] b ) nfe < ( vec_len [i] b ) LM_FLOW_READ { ( vec_push [i] b ( vec_at [i] . . . m xc flow fe + a0 ( vec_len [i] b ) ) ) }
+        ( vec_push [XcRead] . . . m xc flow rd ( __lm_xd_begin m L b % / a0 LM_FLOW_READ nb ) )
+        = . . . m xc flow asked + a0 ( vec_len [i] b )
+    }
+    ? & > ( vec_len [XcRead] . . . m xc flow rd ) 0 == ( vec_len [XcLand] . . . m xc flow up ) 0 {
+        : b over ?? ( vec_get [XcRead] . . . m xc flow rd 0 ) { T r → ( gpu_pinned_read_over . r r ) F → F }
+        ? | over & wait == . . . m xc flow sent ( vec_len [i] . . . m xc flow es ) {
+            ?? ( vec_remove [XcRead] . . . m xc flow rd 0 ) { T r → { ^ ( __lm_flow_file m r ) } F → {} }
+        } {}
+    } {}
+    : i j0 . . . m xc flow sent
+    : i n0 - ( vec_len [i] . . . m xc flow es ) j0
+    : i n ? < n0 LM_FLOW_PER n0 LM_FLOW_PER
+    ? < n 1 { ^ F } {}
+    ? ( __lm_ram_over m ( vec_at [i] . . . m xc flow sv - + j0 n 1 ) ) {} { ( __lm_flow_bad m XC_BAD_OUT ) }
+    : ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
+    : ~ i j j0
+    ~ < j + j0 n {
+        ( __lm_ram_pair m ( vec_at [i] . . . m xc flow ss j ) ( xc_ram_at . m xc + * L . m n_expert ( vec_at [i] . . . m xc flow es j ) ) ups )
+        = j + j 1
+    }
+    = . . . m xc flow sent + j0 n
+    = . . . m xc ram ins + . . . m xc ram ins n
+    = . . m xc load_bytes + . . m xc load_bytes * n . . . m xc ram per
+    ( __lm_flow_go m 0 ups n )
+    ^ T
+}
+
+// `ups` on their way behind mark `k` (n experts from RAM, 0: the file's).
+@ __lm_flow_go inout LlmImpl m i k sink ( Vec GkPinCopy ) ups i n → v {
+    : GpuMark from ( gpu_mark_share ( vec_at [GpuMark] . . . m xc flow from k ) )
+    ( vec_push [GkXfer] . . . m xc flow fx ( gk_xfer_after . m kit from ups ( vec_new [GkPinCopy] ) ) )
+    ( vec_push [i] . . . m xc flow fn n )
+}
+
+// Batch `r` of the file's, read, on its way: onto the stage, once the repacks
+// of the last one are done with it.
+@ __lm_flow_file inout LlmImpl m XcRead r → b {
+    : i n ( vec_len [i] . r es )
+    : i j0 . . . m xc flow left
+    ? ( __lm_ram_over m ( vec_at [i] . . . m xc flow fv - + j0 n 1 ) ) {} { ( __lm_flow_bad m XC_BAD_OUT ) }
+    : ( Vec i ) ss ( vec_new [i] )
+    : ~ i j j0
+    ~ < j + j0 n { ( vec_push [i] ss ( vec_at [i] . . . m xc flow fs j ) ) = j + j 1 }
+    : ( Vec GkPinCopy ) ups ( vec_new [GkPinCopy] )
+    : ~ ( Vec GkLaunch ) rp ( vec_new [GkLaunch] )
+    ? & ( __lm_xd_got r ) ( __lm_xd_place m r ss ups rp ) {} {
+        ( __lm_flow_bad m XC_BAD_FILE )
+        ^ F
+    }
+    = . . . m xc flow left + j0 n
+    ( vec_push [XcLand] . . . m xc flow up @ XcLand { . r L ( mem_dup . r es ) ss rp } )
+    ( __lm_flow_go m - ( vec_len [GpuMark] . . . m xc flow from ) 1 ups 0 )
+    ^ T
+}
+
+// What went first is there: its experts are bound.
+@ __lm_flow_land inout LlmImpl m → v {
+    : i nx . m n_expert
+    : i L . . . m xc flow L
+    : i n ?? ( vec_remove [i] . . . m xc flow fn 0 ) { T x → x F → 0 }
+    : b ok ?? ( vec_remove [GkXfer] . . . m xc flow fx 0 ) { T x → ( gk_xfer_wait x ) F → F }
+    ? ok {} {
+        ( __lm_flow_bad m XC_BAD_UP )
+        ^
+    }
+    ? > n 0 {
+        : i j0 . . . m xc flow got
+        : ~ i j j0
+        ~ < j + j0 n {
+            ( xc_bind . m xc ( vec_at [i] . . . m xc flow ss j ) + * L nx ( vec_at [i] . . . m xc flow es j ) )
+            = j + j 1
+        }
+        = . . . m xc flow got + j0 n
+        ^
+    } {}
+    ?? ( vec_pop [XcLand] . . . m xc flow up ) {
+        T u → {
+            ? ( lk_run . u rp ) {} {
+                ( __lm_flow_bad m XC_BAD_UP )
+                ^
+            }
+            : b _t ( vec_truncate [GpuMark] . . . m xc flow from 1 )
+            ( vec_push [GpuMark] . . . m xc flow from ( gk_mark . m kit ) )
+            : i m1 ( vec_len [i] . u es )
+            : ~ i j 0
+            ~ < j m1 {
+                ( xc_bind . m xc ( vec_at [i] . u ss j ) + * L nx ( vec_at [i] . u es j ) )
+                = j + j 1
+            }
+            = . . . m xc flow read + . . . m xc flow read m1
+            = . . . m xc xd queued + . . . m xc xd queued m1
+        }
+        F → { ( __lm_flow_bad m XC_BAD_UP ) }
+    }
+}
+
+// The experts of the chunk being run are in their slots (F: one could not be
+// loaded), and the ones after them on their way.
+@ __lm_flow_until inout LlmImpl m → b {
+    : i t0 ( monotonic_ns )
+    : i c . . . m xc flow chunk
+    : i nr ( vec_at [i] . . . m xc flow need * 2 c )
+    : i nf ( vec_at [i] . . . m xc flow need + * 2 c 1 )
+    ~ & . . . m xc flow ok | < . . . m xc flow got nr < . . . m xc flow read nf {
+        ~ ( __lm_flow_send m F ) {}
+        ? > ( vec_len [GkXfer] . . . m xc flow fx ) 0 { ( __lm_flow_land m ) } { ? ( __lm_flow_send m T ) {} { ( __lm_flow_bad m XC_BAD_UP ) } }
+    }
+    : ~ b ok . . . m xc flow ok
+    ? ok { ~ ( __lm_flow_send m F ) {} } { = ok ( __lm_flow_mend m ) }
+    = . . m xc load_ns + . . m xc load_ns - ( monotonic_ns ) t0
+    ^ ok
+}
+
+// A copy or a read failed: what is not in its slot is loaded one after
+// another, which tells why it cannot be.
+@ __lm_flow_mend inout LlmImpl m → b {
+    : i L . . . m xc flow L
+    : String bm ( string_from `nurllama: layer ` )
+    ( string_push_int bm L )
+    : i why . . . m xc flow why
+    ( string_push_str bm ? == why XC_BAD_OUT `: a copy of an expert to RAM failed` ? == why XC_BAD_FILE `: reading an expert from the file failed` ? == why XC_BAD_LOAD `: loading experts through the file's mapping failed` `: copying an expert to the device failed` )
+    ( string_push_str bm ` — the ones still missing are loaded one after another` )
+    ( nurl_eprintln ( string_data bm ) )
+    ( __lm_flow_quiet m )
+    ( __lm_ram_join m )
+    : ( Vec i ) es ( vec_new [i] )
+    : ( Vec i ) ss ( vec_new [i] )
+    : ~ i j . . . m xc flow got
+    ~ < j ( vec_len [i] . . . m xc flow es ) {
+        ( vec_push [i] es ( vec_at [i] . . . m xc flow es j ) )
+        ( vec_push [i] ss ( vec_at [i] . . . m xc flow ss j ) )
+        = j + j 1
+    }
+    = j . . . m xc flow read
+    ~ < j ( vec_len [i] . . . m xc flow fe ) {
+        ( vec_push [i] es ( vec_at [i] . . . m xc flow fe j ) )
+        ( vec_push [i] ss ( vec_at [i] . . . m xc flow fs j ) )
+        = j + j 1
+    }
+    ? ( __lm_xp_fill m L es ss ) {} { ^ F }
+    = j 0
+    ~ < j ( vec_len [i] es ) { ( xc_bind . m xc ( vec_at [i] ss j ) + * L . m n_expert ( vec_at [i] es j ) ) = j + j 1 }
+    = . . . m xc flow got ( vec_len [i] . . . m xc flow es )
+    = . . . m xc flow sent . . . m xc flow got
+    = . . . m xc flow read ( vec_len [i] . . . m xc flow fe )
+    = . . . m xc flow asked . . . m xc flow read
+    = . . . m xc flow left . . . m xc flow read
+    = . . . m xc flow ok T
+    ^ T
+}
+
+// Nothing of the layer's is under way any more.
+@ __lm_flow_quiet inout LlmImpl m → v {
+    ( vec_clear [GkXfer] . . . m xc flow fx )
+    ( vec_clear [i] . . . m xc flow fn )
+    ( vec_clear [XcRead] . . . m xc flow rd )
+    ( vec_clear [XcLand] . . . m xc flow up )
+}
+
+// The layer is over, or was given up.
+@ __lm_flow_end inout LlmImpl m → v {
+    ( __lm_flow_quiet m )
+    = . . . m xc flow on F
+}
+
+// Where the experts' input of the chunk being run is kept from its mixer's
+// turn, which changes what it is read off, to its experts'.
+@ __lm_flow_lat LlmImpl m i count → GkBuf {
+    : i d . m moe_d
+    ^ ( gk_buf_view . . . m xc flow lat * * % . . . m xc flow chunk . . . m xc flow win LM_CHUNK d * count d )
+}
+
+// The chunk's expert kernels, its experts in their slots: their weighted sums
+// onto `dst`.
+@ __lm_flow_run inout LlmImpl m inout ( Vec GkLaunch ) p i count GkBuf dst → b {
+    : GpuKit kit . m kit
+    : i K . m n_expert_used
+    : i nx . m n_expert
+    : i ff . m moe_ff
+    : i nasn * count K
+    : i a0 * * . . . m xc flow chunk LM_CHUNK K
+    : GkBuf ids ( gk_buf_view . . . m xc flow ids a0 nasn )
+    : ( Vec LmW ) pws ( __lm_xp_pools m )
+    : i d . m moe_d
+    : ~ b ok ( lk_copyat kit . m moe_wts ( gk_buf_view . . . m xc flow wts a0 nasn ) 0 nasn p )
+    = ok & ok ( lk_copyat kit . m tn2d ( __lm_flow_lat m count ) 0 * count d p )
+    = ok & ok ( lk_zero kit . m moe_y * count d p )
+    ? >= count ( lk_gemm_min ) {
+        = ok & ok ( lk_copy_i kit ids . m moe_expid nasn p )
+        = ok & ok ( lk_moe_sort kit . m moe_expid . . m q4s xperm . . m q4s xseg . . m q4s xtoff nasn nx ( lk_gemm_experts_tn kit ) p )
+        : ~ b gok T
+        = ok & ok ( __lm_xp_gemm m pws ( mem_dup . . m xc esld ) ( mem_dup . m moe_expid ) ff nasn gok p )
+        = ok & ok gok
+    } {
+        = ok & ok ( lk_moe_slotmap kit ids . . m xc esld 0 . m moe_expid . . . m xc flow map nasn p )
+        = ok & ok ( __lm_xp_mlp m pws ( mem_dup . . . m xc flow map ) ff nasn p )
+    }
+    ^ & ok ( lk_moe_scatter kit . m moe_downb . m moe_wts dst K . m moe_d count p )
+}
+
+// Layer L (or `part` of it: XcFlow) over the pass's positions w0 … w1 − 1,
+// chunk after chunk, their residuals changed where they are kept.
+@ __lm_lm_chunks inout LlmImpl m ( Vec i ) ids i first i count i pos0 i L i w0 i w1 i part → b {
+    = . . . m xc flow part part
+    : ~ i c w0
+    ~ < c w1 {
+        : i n ? < - count c LM_CHUNK - count c LM_CHUNK
+        = . m lm_L0 L
+        = . m lm_L1 + L 1
+        = . . . m xc flow chunk / c LM_CHUNK
+        : GkBuf xv ( mem_dup . m xd )
+        = . m xd ( __lm_store_at m c n )
+        ( __lm_eval_core m ids + first c n + pos0 c 0 T 0 )
+        = . m xd xv
+        ? ( __lm_failing ) { ^ F } {}
+        = c + c n
+    }
+    ^ T
+}
+
 // The layers of positions [first, first + count) at pos0…, a pass a
 // (layer, chunk), each chunk's residual left in the store. F on a failure.
 @ __lm_lm_layers inout LlmImpl m ( Vec i ) ids i first i count i pos0 → b {
@@ -9818,25 +10317,26 @@ $ `stdlib/core/slice.nu`
         ? ( __lm_ple_rows m ids first count pos0 T F ) { ( __lm_ple_prefetch m pos0 count ) } {}
     } {}
     : i sbase ( llm_stage_done )
+    ( __lm_flow_room m count )
     ~ & & ok < L . m n_layer ! ( llm_aborted ) {
         // (the batch's positions, a layer at a time: done as far as its
         // layers have gone)
         ( llm_stage_at + sbase / * count L . m n_layer + L 1 . m n_layer )
-        : ~ i c 0
-        ~ & ok < c count {
-            : i n ? < - count c LM_CHUNK - count c LM_CHUNK
-            : GkBuf xv ( gk_buf_view . m xd 0 * n xw )
-            : GkBuf sv ( __lm_store_at m c n )
-            ? > L 0 { = ok & ok ( gk_dbuf_copy . m kit xv sv ) } {}
-            = . m lm_L0 L
-            = . m lm_L1 + L 1
-            = . . m xc done * L . m n_expert
-            ( __lm_eval_core m ids + first c n + pos0 c 0 T 0 )
-            = ok & & ok ! ( __lm_failing ) ( gk_dbuf_copy . m kit sv xv )
-            = c + c n
+        = . . m xc done * L . m n_expert
+        : b flow & ( __lm_flow_can m L ) ( __lm_flow_begin m L count )
+        // (a window of chunks after another: its mixers, then its experts)
+        : i win ? flow * . . . m xc flow win LM_CHUNK count
+        : ~ i w0 0
+        ~ & ok < w0 count {
+            : i w1 ? < + w0 win count + w0 win count
+            = ok ( __lm_lm_chunks m ids first count pos0 L w0 w1 ? flow 1 0 )
+            ? flow { = ok & ok ( __lm_lm_chunks m ids first count pos0 L w0 w1 2 ) } {}
+            = w0 w1
         }
+        ( __lm_flow_end m )
         = L + L 1
     }
+    = . . m xc flow ( xc_flow_none )
     // (stopped or failed before the PLE layer, the pass leaves rows unread:
     // the next evaluation at these positions is another prompt's)
     = . m ple_rd ( ple_reader0 )
