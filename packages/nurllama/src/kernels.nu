@@ -232,6 +232,96 @@ if (tid == 0) { ST(y, yoff + b * rows + r, LD(red4, 0) + LD(red4, 1) + LD(red4, 
     for (long long c = lane; c < cols; c += 32) { acc += LD(W, w0 + c) * LD(x, x0 + c); }` )
 }
 
+// The same for a chunk of positions: a warp takes four rows by eight of
+// them. Its lanes stride through the rows as a warp a (row, position) does
+// — each of the 32 sums is made of the same products in the same order, so
+// the result is that kernel's to the bit — but a weight and an x element are
+// each read once for the tile, not once a sum. (The last tile of either kind
+// is moved back to lie inside, and writes some sums twice, the same.) At
+// least 4 rows and 8 positions.
+@ __lk_mv_f32_wt → String {
+    : ~ String o ( string_from `long long warp = gid >> 5;
+int lane = (int)(gid & 31);
+long long nrt = (rows + 3) / 4;
+long long r0 = min(4 * (warp % nrt), rows - 4);
+long long b0 = min(8 * (warp / nrt), batch - 8);
+` )
+    : ~ i r 0
+    ~ < r 4 {
+        : ~ i b 0
+        ~ < b 8 { ( __lk_wt_acc o r b `float ` ` = 0.0f; ` ) = b + b 1 }
+        ( string_push_str o `
+` )
+        = r + r 1
+    }
+    ( string_push_str o `WIN2(ww, W, woff + r0 * cols, 4, cols, cols);
+WIN2(xw, x, xoff + b0 * cols, 8, cols, cols);
+if (ROWS(ww) == 4 && ROWS(xw) == 8 && COLS(ww) == COLS(xw)) {
+    for (int c = lane; c < COLS(ww); c += 32) {
+` )
+    = r 0
+    ~ < r 4 {
+        ( string_push_str o `        float w` ) ( string_push_int o r ) ( string_push_str o ` = LD2(ww, ` ) ( string_push_int o r ) ( string_push_str o `, c);
+` )
+        = r + r 1
+    }
+    : ~ i b 0
+    ~ < b 8 {
+        ( string_push_str o `        float x` ) ( string_push_int o b ) ( string_push_str o ` = LD2(xw, ` ) ( string_push_int o b ) ( string_push_str o `, c);
+` )
+        = b + b 1
+    }
+    = r 0
+    ~ < r 4 {
+        ( string_push_str o `        ` )
+        = b 0
+        ~ < b 8 {
+            ( __lk_wt_acc o r b `` ` += w` )
+            ( string_push_int o r ) ( string_push_str o ` * x` ) ( string_push_int o b ) ( string_push_str o `; ` )
+            = b + b 1
+        }
+        ( string_push_str o `
+` )
+        = r + r 1
+    }
+    ( string_push_str o `    }
+}
+for (int off = 16; off > 0; off >>= 1) {
+` )
+    = r 0
+    ~ < r 4 {
+        = b 0
+        ~ < b 8 {
+            ( __lk_wt_acc o r b `    ` ` += SHFL_DOWN(` )
+            ( __lk_wt_acc o r b `` `, off);
+` )
+            = b + b 1
+        }
+        = r + r 1
+    }
+    ( string_push_str o `}
+if (lane == 0) {
+` )
+    = r 0
+    ~ < r 4 {
+        = b 0
+        ~ < b 8 {
+            ( string_push_str o `    ST(y, yoff + (b0 + ` ) ( string_push_int o b ) ( string_push_str o `) * rows + r0 + ` ) ( string_push_int o r )
+            ( __lk_wt_acc o r b `, ` `);
+` )
+            = b + b 1
+        }
+        = r + r 1
+    }
+    ( string_push_str o `}` )
+    ^ o
+}
+
+// The tile's sum of row r and position b, between `pre` and `post`.
+@ __lk_wt_acc inout String o i r i b s pre s post → v {
+    ( string_push_str o pre ) ( string_push_str o `a` ) ( string_push_int o r ) ( string_push_str o `_` ) ( string_push_int o b ) ( string_push_str o post )
+}
+
 // Batch-reuse matvecs: one thread per output ROW, looping over the batch
 // positions in register tiles, so each weight element is read from DRAM
 // once per 32-position tile instead of once per position. The per-output
@@ -3277,6 +3367,7 @@ if (tid == 0) {
     ? & warp != which 5 {
         // 128 threads = 4 warps per block, one row each
         : i wg ( gk_grid * * rows batch 32 128 )
+        ? & & & == which 0 >= batch 8 >= rows 4 == % cols 32 0 { ^ ( _lk_rec kit c `nl_mv_f32_wt` ( string_data ( __lk_mv_f32_wt ) ) ( gk_grid * 32 * / + rows 3 4 / + batch 7 8 256 ) 256 plan ) } {}
         ? == which 0 { ^ ( _lk_rec kit c `nl_mv_f32_w` ( string_data ( __lk_mv_f32_w ) ) wg 128 plan ) } {}
         ? == which 1 { ^ ( _lk_rec kit c `nl_mv_q4_0_w` ( string_data ( __lk_mv_q4_0_w ) ) wg 128 plan ) } {}
         ? == which 2 { ^ ( _lk_rec kit c `nl_mv_q8_0_w` ( string_data ( __lk_mv_q8_0_w ) ) wg 128 plan ) } {}
@@ -7588,12 +7679,12 @@ if (ncb <= topkb) {
 // routed to it rather than once a (position, expert) matvec: perm holds
 // the assignments in expert order (each expert's in assignment order),
 // seg[e] where expert e's start (seg[n_expert] the total), toff[e] the
-// GEMM tiles before expert e's (tn assignments a tile). One block: the
-// assignments copied to shared memory, then a thread an expert counts and
-// places its own — no atomics, the same order every time. At most
-// LK_MOE_SORT_MAX assignments and 512 experts (lk_moe_sort_ok); past 4096
-// or 256 the tables are 32-bit (exact: every number is below 2^24) and a
-// thread has two experts.
+// GEMM tiles before expert e's (tn assignments a tile). Two launches: a
+// thread an assignment counts those that come before its own — the order is
+// by (expert, assignment), one number each (exact in f32: below 2^24) — which
+// is its place; then a thread an expert finds the first place that is its
+// own. No atomics, the same order every time. At most LK_MOE_SORT_MAX
+// assignments and 512 experts (lk_moe_sort_ok).
 : i LK_MOE_SORT_MAX 8192
 
 @ lk_moe_sort_ok i nasn i n_expert → b { ^ & <= nasn LK_MOE_SORT_MAX <= n_expert 512 }
@@ -7601,79 +7692,50 @@ if (ncb <= topkb) {
 @ lk_moe_sort GpuKit kit GkBuf expid GkBuf perm GkBuf seg GkBuf toff i nasn i n_expert i tn inout ( Vec GkLaunch ) plan → b {
     ? ( lk_moe_sort_ok nasn n_expert ) {} { ^ F }
     : ~ GkCall c ( gk_call_new )
-    ( gk_call_dev_in c `expid` expid ) ( gk_call_dev c `perm` perm ) ( gk_call_dev c `seg` seg ) ( gk_call_dev c `toff` toff )
-    ( gk_call_i64 c `nasn` nasn ) ( gk_call_i64 c `n_expert` n_expert ) ( gk_call_i64 c `tn` tn )
-    ? | > nasn 4096 > n_expert 256 {
-        ^ ( _lk_rec kit c `nl_moe_sort2` `SHARED_F(ex, 8192);
-SHARED_F(cnt, 512);
-SHARED_F(st, 513);
-SHARED_F(tt, 513);
-for (long long a = tid; a < nasn; a += 256) { ST(ex, a, (float)LD(expid, a)); }
+    ( gk_call_dev_in c `expid` expid ) ( gk_call_dev c `perm` perm ) ( gk_call_i64 c `nasn` nasn )
+    ? ( _lk_rec kit c `nl_moe_rank` `SHARED_F(key, 8192);
+for (long long a = tid; a < nasn; a += 256) { ST(key, a, (float)(LD(expid, a) * 8192 + a)); }
 SYNC();
-for (int h = 0; h < 2; h++) {
-    long long e = tid + 256 * h;
-    float fe = (float)e;
-    long long n = 0;
-    for (long long a = 0; a < nasn; a++) { if (LD(ex, a) == fe) { n++; } }
-    ST(cnt, e, e < n_expert ? (float)n : 0.0f);
+long long me = bid * 256 + tid;
+if (me < nasn) {
+    float mine = LD(key, me);
+    WIN(all, key, 0, nasn);
+    int before = 0;
+    for (int a = 0; a < LEN(all); a++) { before += LD(all, a) < mine ? 1 : 0; }
+    ST(perm, before, me);
+}` / + nasn 255 256 256 plan ) {} { ^ F }
+    : ~ GkCall d ( gk_call_new )
+    ( gk_call_dev_in d `expid` expid ) ( gk_call_dev_in d `perm` perm ) ( gk_call_dev d `seg` seg ) ( gk_call_dev d `toff` toff )
+    ( gk_call_i64 d `nasn` nasn ) ( gk_call_i64 d `n_expert` n_expert ) ( gk_call_i64 d `tn` tn )
+    ^ ( _lk_rec kit d `nl_moe_segs` `SHARED_F(st, 513);
+SHARED_F(tt, 513);
+long long lo = 0;
+long long hi = tid < n_expert ? nasn : 0;
+while (lo < hi) {
+    long long mid = (lo + hi) >> 1;
+    if (LD(expid, LD(perm, mid)) < tid) { lo = mid + 1; } else { hi = mid; }
+}
+if (tid < n_expert) { ST(st, tid, (float)lo); }
+if (tid == 0) { ST(st, n_expert, (float)nasn); }
+SYNC();
+long long n = 0;
+if (tid < n_expert) {
+    n = (long long)LD(st, tid + 1) - lo;
+    ST(tt, tid, (float)((n + tn - 1) / tn));
 }
 SYNC();
 if (tid == 0) {
-    long long s = 0;
-    long long t = 0;
-    for (long long q = 0; q < n_expert; q++) {
-        long long n = (long long)LD(cnt, q);
-        ST(st, q, (float)s);
-        ST(tt, q, (float)t);
-        s += n;
-        t += (n + tn - 1) / tn;
-    }
-    ST(st, n_expert, (float)s);
-    ST(tt, n_expert, (float)t);
-}
-SYNC();
-if (tid == 0) { ST(seg, n_expert, (long long)LD(st, n_expert)); ST(toff, n_expert, (long long)LD(tt, n_expert)); }
-for (int h = 0; h < 2; h++) {
-    long long e = tid + 256 * h;
-    if (e < n_expert) {
-        float fe = (float)e;
-        long long w = (long long)LD(st, e);
-        ST(seg, e, w);
-        ST(toff, e, (long long)LD(tt, e));
-        for (long long a = 0; a < nasn; a++) { if (LD(ex, a) == fe) { ST(perm, w, a); w++; } }
-    }
-}` 1 256 plan )
-    } {}
-    ^ ( _lk_rec kit c `nl_moe_sort` `SHARED_L(ex, 4096);
-SHARED_L(cnt, 256);
-SHARED_L(st, 257);
-SHARED_L(tt, 257);
-long long e = (long long)tid;
-for (long long a = e; a < nasn; a += 256) { ST(ex, a, LD(expid, a)); }
-SYNC();
-long long n = 0;
-for (long long a = 0; a < nasn; a++) { if (LD(ex, a) == e) { n++; } }
-ST(cnt, e, e < n_expert ? n : 0);
-SYNC();
-if (e == 0) {
-    long long s = 0;
-    long long t = 0;
-    for (long long q = 0; q < n_expert; q++) {
-        ST(st, q, s);
+    float t = 0.0f;
+    for (int q = 0; q < n_expert; q++) {
+        float k = LD(tt, q);
         ST(tt, q, t);
-        s += LD(cnt, q);
-        t += (LD(cnt, q) + tn - 1) / tn;
+        t += k;
     }
-    ST(st, n_expert, s);
     ST(tt, n_expert, t);
 }
 SYNC();
-if (e <= n_expert) { ST(seg, e, LD(st, e)); ST(toff, e, LD(tt, e)); }
-if (e == 255 && n_expert == 256) { ST(seg, 256, LD(st, 256)); ST(toff, 256, LD(tt, 256)); }
-if (e < n_expert) {
-    long long w = LD(st, e);
-    for (long long a = 0; a < nasn; a++) { if (LD(ex, a) == e) { ST(perm, w, a); w++; } }
-}` 1 256 plan )
+if (tid < n_expert) { ST(seg, tid, lo); ST(toff, tid, (long long)LD(tt, tid)); }
+if (tid == 0) { ST(seg, n_expert, nasn); ST(toff, n_expert, (long long)LD(tt, n_expert)); }` 1 512 plan )
 }
 
 // The tensor-core GEMM (__lk_gemm) over the experts' segments: block
