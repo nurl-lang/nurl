@@ -173,14 +173,8 @@ opatt.mleat str enu stc vec opt
 optt.mleat str enu stc vec opt
 otherarm.mleat str enu stc vec opt
 par.deat str enu stc vec opt
-par.leat str enu stc vec opt
-par.lleat str enu stc vec opt
-par.mleat str enu stc vec opt
 parlet.mleat str enu stc vec opt
 parloop.deat str enu stc vec opt
-parloop.leat str enu stc vec opt
-parloop.lleat str enu stc vec opt
-parloop.mleat str enu stc vec opt
 parq.mleat str enu stc vec opt
 patat.deat str enu stc vec opt
 patat.leat str enu stc vec opt
