@@ -34,6 +34,8 @@ $ `stdlib/hal/blockdev.nu`
 
 & `c` @ nurl_fd_sync i32 fd → i
 
+& `c` @ nurl_fd_open in s path i32 flags i32 mode → i32
+
 // The attached files, by device number. Four is more images than any
 // test opens at once; a fifth `blkfile_open` is refused rather than
 // silently closing one somebody else is using.
@@ -120,13 +122,24 @@ $ `stdlib/hal/blockdev.nu`
 @ blkfile_open s path b writable → i {
     : i o_rdonly ( posix_const `O_RDONLY` )
     : i o_rdwr ( posix_const `O_RDWR` )
-    : i fd # i ( open path # i32 | ( posix_const `O_BINARY` ) ? writable o_rdwr o_rdonly )
+    : i fd # i ( nurl_fd_open path # i32 | ( posix_const `O_BINARY` ) ? writable o_rdwr o_rdonly # i32 0 )
     ? < fd 0 { ^ - 0 1 } {}
     : i size ( lseek # i32 fd 0 # i32 2 )
     ? < size 0 { : i32 _c ( close # i32 fd ) ^ - 0 1 } {}
     : i secs / size ( blk_sector_size )
     ? <= secs 0 { : i32 _c2 ( close # i32 fd ) ^ - 0 1 } {}
     ^ ( __blkf_attach fd secs ! writable )
+}
+
+// All `n` bytes of `p` to the file at `off`; F when the file took no more.
+@ __blkf_put i fd * u p i n i off → b {
+    : ~ i put 0
+    ~ < put n {
+        : i w ( nurl_pwrite # i32 fd # *u + # i p put - n put + off put )
+        ? <= w 0 { ^ F } {}
+        = put + put w
+    }
+    ^ T
 }
 
 // Create (or re-create) a file of exactly `sectors` sectors and attach
@@ -141,7 +154,7 @@ $ `stdlib/hal/blockdev.nu`
     ~ & < free ( blkfile_max ) >= ( __blkf_fd free ) 0 { = free + free 1 }
     ? >= free ( blkfile_max ) { ^ - 0 1 } {}
     : i flags | | | ( posix_const `O_RDWR` ) ( posix_const `O_CREAT` ) ( posix_const `O_TRUNC` ) ( posix_const `O_BINARY` )
-    : i fd # i ( open path # i32 flags # i32 420 )
+    : i fd # i ( nurl_fd_open path # i32 flags # i32 420 )
     ? < fd 0 { ^ - 0 1 } {}
     // One zero sector written at the very end gives the file its full
     // length; the holes in between read as zeros, which is what a fresh
@@ -150,8 +163,7 @@ $ `stdlib/hal/blockdev.nu`
     : ~ i k 0
     ~ < k ( blk_sector_size ) { ( vec_push [u] z # u 0 ) = k + k 1 }
     : i want ( blk_sector_size )
-    : i wrote ( nurl_pwrite # i32 fd # *u ( vec_data [u] z ) want * - sectors 1 want )
-    ? != wrote want { : i32 _c ( close # i32 fd ) ^ - 0 1 } {}
+    ? ! ( __blkf_put fd # *u ( vec_data [u] z ) want * - sectors 1 want ) { : i32 _c ( close # i32 fd ) ^ - 0 1 } {}
     ^ ( __blkf_attach fd sectors F )
 }
 
@@ -173,8 +185,13 @@ $ `stdlib/hal/blockdev.nu`
     : i fd ( __blkf_fd dev )
     ? < fd 0 { ^ - 0 1 } {}
     : i want * nsec ( blk_sector_size )
-    : i got ( nurl_pread # i32 fd # *u buf want * lba ( blk_sector_size ) )
-    ? != got want { ^ - 0 1 } {}
+    : ~ i got 0
+    ~ < got want {
+        : i r ( nurl_pread # i32 fd # *u + # i buf got - want got + * lba ( blk_sector_size ) got )
+        // (0: past the end of the file, which the device does not have)
+        ? <= r 0 { ^ - 0 1 } {}
+        = got + got r
+    }
     ^ nsec
 }
 
@@ -185,8 +202,7 @@ $ `stdlib/hal/blockdev.nu`
     = g_blk_writes + g_blk_writes 1
     ? ( __blkf_cut ) { ^ nsec } {}
     : i want * nsec ( blk_sector_size )
-    : i put ( nurl_pwrite # i32 fd # *u buf want * lba ( blk_sector_size ) )
-    ? != put want { ^ - 0 1 } {}
+    ? ! ( __blkf_put fd # *u buf want * lba ( blk_sector_size ) ) { ^ - 0 1 } {}
     ^ nsec
 }
 

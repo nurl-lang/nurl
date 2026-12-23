@@ -42,12 +42,13 @@ $ `stdlib/std/thread.nu`
     i n
     i ascii
     i cnt_off  // where the count field starts, for the patch at the end
+    b lost  // a write failed, on the way or at the end: the file is not to be trusted
     String abuf
     ( Vec u ) bbuf
 }
 
 // Finish a writer nobody finished: flush, patch the count, close.
-% Drop PlyWImpl { @ drop PlyWImpl w → v { : b _ok ( __ply_close . w f . w ascii . w abuf . w bbuf . w cnt_off . w n ) } }
+% Drop PlyWImpl { @ drop PlyWImpl w → v { : b _ok ( __ply_close . w f . w ascii . w abuf . w bbuf . w cnt_off . w n . w lost ) } }
 
 : PlyW { ( Locked PlyWImpl ) st }
 
@@ -108,7 +109,7 @@ $ `stdlib/std/thread.nu`
                 ( file_close f )
                 ^ @ !PlyW String { F ( string_from `ply: cannot write the header` ) }
             }
-            : PlyWImpl w @ PlyWImpl { f 0 ascii off ( string_new ) ( vec_new [u] ) }
+            : PlyWImpl w @ PlyWImpl { f 0 ascii off F ( string_new ) ( vec_new [u] ) }
             ^ @ !PlyW String { T @ PlyW { ( locked_new [PlyWImpl] w ) } }
         }
     }
@@ -146,7 +147,11 @@ $ `stdlib/std/thread.nu`
 }
 
 @ __ply_flush inout PlyWImpl w → b {
-    : b ok ( __ply_flush_bufs . w f . w ascii . w abuf . w bbuf )
+    // (A writer finished already takes nothing more, and what it said of its
+    // file stands.)
+    : b open ( file_is_open . w f )
+    : b ok & open ( __ply_flush_bufs . w f . w ascii . w abuf . w bbuf )
+    ? & open ! ok { = . w lost T } {}
     // the buffer keeps its capacity for the next PLY_FLUSH_AT bytes
     ? != . w ascii 0 { ( string_clear . w abuf ) } { ( vec_clear [u] . w bbuf ) }
     ^ ok
@@ -168,10 +173,10 @@ $ `stdlib/std/thread.nu`
 }
 
 // Flush what is buffered, rewind to the count field, overwrite it in
-// place, close. Nothing to do for a writer finished already.
-@ __ply_close File f i ascii String abuf ( Vec u ) bbuf i cnt_off i n → b {
-    ? ( file_is_open f ) {} { ^ T }
-    : ~ b ok ( __ply_flush_bufs f ascii abuf bbuf )
+// place, close. A writer finished already is as it was finished.
+@ __ply_close File f i ascii String abuf ( Vec u ) bbuf i cnt_off i n b lost → b {
+    ? ( file_is_open f ) {} { ^ ! lost }
+    : ~ b ok & ! lost ( __ply_flush_bufs f ascii abuf bbuf )
     ? ok {
         ?? ( file_seek f cnt_off 0 ) {
             T _o → {
@@ -181,7 +186,9 @@ $ `stdlib/std/thread.nu`
             F _e → { = ok F }
         }
     } {}
-    ( file_close f )
+    // (the last bytes may still be in the file's buffer: a full disk shows
+    // when they go, and on some file systems not before the close)
+    ?? ( file_close f ) { T _ → {} F _ → { = ok F } }
     ^ ok
 }
 
@@ -193,6 +200,8 @@ $ `stdlib/std/thread.nu`
 }
 
 @ __ply_vertex inout PlyWImpl w f x f y f z i r i g i b → v {
+    // (A writer finished already takes nothing more: its count is its file's.)
+    ? ! ( file_is_open . w f ) { ^ v } {}
     : i rr ( __ply_clamp_u8 r )
     : i gg ( __ply_clamp_u8 g )
     : i bb ( __ply_clamp_u8 b )
@@ -227,9 +236,10 @@ $ `stdlib/std/thread.nu`
 // Flush, rewind to the count field, overwrite it in place, close. The
 // buffers go with the handle's last owner.
 @ ply_finish PlyW w__h → b {
-    : PlyWImpl w ( locked_take [PlyWImpl] . w__h st )
+    : ~ PlyWImpl w ( locked_take [PlyWImpl] . w__h st )
     // Closes the file: the writer's drop then finds nothing left to do.
-    : b ok ( __ply_close . w f . w ascii . w abuf . w bbuf . w cnt_off . w n )
+    : b ok ( __ply_close . w f . w ascii . w abuf . w bbuf . w cnt_off . w n . w lost )
+    = . w lost ! ok  // (asked again, by whoever shares it: the same answer)
     ( locked_restore [PlyWImpl] . w__h st w )
     ^ ok
 }

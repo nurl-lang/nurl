@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.2] — 2026-12-23
+
+### Fixed
+
+- **`sc_finish` answers F when the scene's last bytes did not reach the disk** (AGORA-1567). They were still in the file's buffer, and a full disk went unsaid.
+
 ## [0.1.1] — 2026-12-02
 
 Requires NURL 0.96.0 (std/pfile descriptors close-on-exec, AGORA-1089).

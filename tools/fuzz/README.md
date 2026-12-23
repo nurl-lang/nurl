@@ -55,6 +55,21 @@ of real bugs lives in [`FINDINGS.json`](FINDINGS.json).
    holes it found (§ Bugs found 2026-08-26) had been silent for as long as
    the constructs existed.
 
+**Not random: `lend_forms.py`.** A table rather than a generator: every way a
+value comes to be borrowed (an element, a payload, a field, a parameter, what a
+call or a join lends, each also under a name that hides its owner's) by every
+way one is taken on (stored in a binding that outlives the owner, handed back,
+put in a literal, given to a `sink`, captured), for five kinds of value. Each
+combination must run clean under the sanitizers, with its owner still holding its
+value or, where the value was taken out of a slot, that slot empty; or it must be
+refused and listed in `lend_forms.refused`. A form that is neither yet is
+listed there as `open`, with its task and the faults it is known for: it passes
+with those and with no other (one with `aborted` among them ended its run at the
+fault, so its leaks are not known). It takes about a minute, so CI's
+`build-gates` job runs it, on every change that touches code and on everything
+that goes through the merge queue (`--only REGEX` for some of it, `--keep DIR` to
+look at the programs).
+
 2b. **Reducer** (`reduce.py`) — not a fuzzer: the thing that makes a finding
    usable. Called automatically by `fuzz.sh` on every finding; see
    [Reducing a finding](#reducing-a-finding-reducepy) below.
@@ -268,6 +283,19 @@ python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5 --oracle   # expected output
 
 Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
 `seed_N.expected` + `seed_N.out0/.out2` + `seed_N.diff_o0` for triage.
+
+## Fault injection (`faults.sh`)
+
+`tools/fuzz/faults.sh [--all] [--seeds "1 2 3"] [NAME…]` runs tests of the
+corpus with `faults.c` preloaded, which gives one call in three an answer the
+kernel may give but seldom does: a part of a read or a write (`short`), EINTR
+from a call that sleeps on a socket, a pipe or a terminal (`eintr`), the same
+from a file as on NFS or FUSE (`slowfs`). The oracle is the test's own golden.
+Only legal answers count, or a failure proves nothing: the head of `faults.c`
+lists what is left alone and why. libc's own calls (`printf`, `getline`) do not
+pass through a preloaded library; `tools/tests/test_signals_io.py` sends real
+signals to programs asleep in those. Not covered: failed calls (a full disk, no
+memory) and other systems than Linux with glibc.
 
 ## Probe dimensions
 

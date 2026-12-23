@@ -41,7 +41,7 @@ import kquant_ref  # noqa: E402
 # than one warp takes, a budget a short prompt is past)
 CFG = dict(n_embd=256, layers=['M-', 'ME', '*E', 'M', 'ME', '*E', 'M-'], n_head=12, head_dim=128, n_ff=512,
            n_exp=300, n_used=5, ff_exp=128, latent=128, scale=1.7, idx_h=4, idx_d=64, topk=24,
-           groups=2, dk=128, dv=64, r=3, kconv=4, hc=3, clamp=16.0, eps=1e-5, idx_eps=1e-6)
+           groups=2, dk=128, dv=64, r=3, kconv=4, hc=3, ctx=8192, clamp=16.0, eps=1e-5, idx_eps=1e-6)
 SPECIAL = ['<unk>', '<s>', '</s>', '[INST]', '[/INST]', '[AVAILABLE_TOOLS]', '[/AVAILABLE_TOOLS]', '[TOOL_RESULTS]',
            '[/TOOL_RESULTS]', '[TOOL_CALLS]', '[IMG]', '<pad>', '[IMG_BREAK]', '[IMG_END]', '[SYSTEM_PROMPT]',
            '[/SYSTEM_PROMPT]', '[ARGS]', '[THINK]', '[/THINK]', '[MODEL_SETTINGS]', '[/MODEL_SETTINGS]']
@@ -131,7 +131,7 @@ def header(w, c, mtp):
     w.str('general.architecture', A)
     w.str('general.name', 'tiny nemochonk')
     w.u32(A + '.block_count', len(kinds))
-    w.u32(A + '.context_length', 8192)
+    w.u32(A + '.context_length', c['ctx'])
     w.u32(A + '.embedding_length', c['n_embd'])
     w.u32s(A + '.feed_forward_length', [c['n_ff'] if '-' in k else 0 for k in kinds])
     w.u32(A + '.attention.head_count', c['n_head'])

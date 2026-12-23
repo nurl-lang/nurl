@@ -300,8 +300,9 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
      hands it a borrow (a payload, a field, an element, a lent result) or
      another marked parameter, closed over the calls. A marked parameter is
      `.inp`, in `thru` and `thruPart`; a change through it is `.edit true p
-     op`; and a borrowed result of a type that holds no view has `rholds =
-     []`. A program with no such call keeps its term. `C.Elab` infers
+     op`. A program with no such call keeps its term. (In every program a
+     borrowed result of a type that holds no view has `rholds = []`:
+     `freeHolds`, AGORA-1351.) `C.Elab` infers
      nothing: `markFn` puts the term's own marks (`marksOf`) on the one the
      core IR's words build, and `Cert.elab` is about that
      (`elabIRMarked`). An owner handed to a marked parameter is lent first,

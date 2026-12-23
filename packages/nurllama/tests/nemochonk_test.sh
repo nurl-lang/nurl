@@ -156,11 +156,16 @@ if [ "$BACKENDS" != cpu ]; then
     "$PY" $REF make "$WORK/few.gguf" q "" n_exp=64
     ask() { # PORT: the three prompts' texts
         local i
-        for i in 0 700 1400; do curl -s -m 60 "http://127.0.0.1:$1/v1/completions" -H 'Content-Type: application/json' -d "{\"prompt\":\"${LETTERS:$i:2400}\",\"max_tokens\":16,\"temperature\":0}" | sed 's/.*"text"://; s/"finish_reason.*//'; echo; done
+        local r
+        for i in 0 700 1400; do
+            r=$(curl -s -m 60 "http://127.0.0.1:$1/v1/completions" -H 'Content-Type: application/json' -d "{\"prompt\":\"${LETTERS:$i:2400}\",\"max_tokens\":16,\"temperature\":0}")
+            # (no text, or none to speak of: like nothing else)
+            case $r in *'"text":""'*) echo "empty $(date +%s%N)" ;; *'"text":'*) sed 's/.*"text"://; s/"finish_reason.*//' <<<"$r" ;; *) echo "no text $(date +%s%N)" ;; esac
+        done
     }
     prompts() { # ENV…: three prompts' texts, the server's log in $WORK/srv
         local port=$((20000 + RANDOM % 20000)) i
-        env NURLLAMA_HOME="$WORK/home" NURLLAMA_VERBOSE=1 "$@" "$NL" serve "$WORK/few.gguf" --port $port --ctx 4096 --mtp off > "$WORK/srv" 2>&1 &
+        env NURLLAMA_HOME="$WORK/home" NURLLAMA_VERBOSE=1 "$@" "$NL" serve "$WORK/${MODEL:-few}.gguf" --port $port --ctx ${CTX:-4096} --mtp off > "$WORK/srv" 2>&1 &
         local pid=$!
         for i in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/api/tags" && break; sleep 0.1; done
         ask $port
@@ -172,6 +177,11 @@ if [ "$BACKENDS" != cpu ]; then
         n=$(grep -c 'layer-major prefill' "$WORK/srv"); r=$(sed -n 's/.*prompt .* loads (\([0-9]*\) from RAM.*reply.*/\1/p' "$WORK/srv" | awk '{ n += $1 } END { print n + 0 }')
         [ -n "$want" ] && [ "$want" = "$got" ] && [ "$n" -ge 3 ] && [ "$r" -gt 0 ] && ! grep -q 'loaded one after another' "$WORK/srv" && ok "three prompts through one server, $e: the resident server's texts ($r experts from RAM)" || bad "three prompts through one server, $e: $n layer-major, $r experts from RAM"
     done
+    # (a window whose rows of scores are long enough to be sifted: a step's
+    # plan is kept and run again a position on, as a graph or launch by launch)
+    "$PY" $REF make "$WORK/long.gguf" q "" n_exp=64 ctx=65536
+    long=$(MODEL=long CTX=65536 prompts); got=$(MODEL=long CTX=65536 prompts NURLLAMA_GRAPH=0)
+    [ -n "$long" ] && [ "$long" = "$got" ] && ok "a window of 65536: the same texts with graphs and without" || bad "a window of 65536: other texts without graphs"
     # (`start` loads the model as it starts and fills the cache while nobody
     # asks: the first prompt reads nothing from the file; what the prompts
     # used goes into a file and is what the next start fills it with first)

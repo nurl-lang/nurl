@@ -29,6 +29,7 @@ $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
 $ `stdlib/ext/env.nu`
+$ `siftkern.nu`
 
 // A weight tensor on the device, in its GGUF form: `gt` the ggml type and
 // `q` its bytes (the quantised blocks — or, for the float types, the f32 /
@@ -7276,7 +7277,9 @@ if (most > topkb && k0 < most) {
 // The longest row the block selection counts (__lk_qsa_sel_body): a warp's
 // keys by their part of the range in 16 bits. Of 256 threads each reads every
 // 256th group of four, so 511 groups a thread, 65 408 keys a warp: one group
-// more and a warp of equal keys counts 0, and one in the part above.
+// more and a warp of equal keys counts 0, and one in the part above. (512
+// threads take twice as many, and counting each half of a warp by itself
+// twice as many again: a window of 1 048 576 positions, one a block.)
 : i QSA_SEL_MAX 523264
 
 // QSA's selection: for position b the keys it attends, as a row of
@@ -7388,7 +7391,7 @@ if (most > topkb && k0 < most) {
     }
 }` ) )
     : b fours & & == 0 % maxblk 4 == 0 % . isc dptr 16 == 0 % . scr dptr 16
-    ? | | | != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) != mask 0 ! fours > maxblk * 2 QSA_SEL_MAX {
+    ? | | | != 0 ( nurl_str_eq ( gk_backend kit ) `cpu` ) != mask 0 ! fours > maxblk * 4 QSA_SEL_MAX {
         // the CPU backend and the f32 cache's sel mask keep the serial walk
         // (and rows that cannot be read four scores at a time — the caller
         // makes them so, __lm_qsa_blocks — or are longer than the counts
@@ -7403,9 +7406,14 @@ if (most > topkb && k0 < most) {
         // more of memory's latency. A chunk's blocks hide each other's.
         // (… and one of 512 counts rows twice as long)
         : i nt ? | > maxblk QSA_SEL_MAX & < batch 16 > maxblk 32768 512 256
+        : b halves > maxblk * 2 QSA_SEL_MAX
+        // (a long row: picked from the few its sample leaves, siftkern.nu; what
+        // follows is for the positions that did not work out)
+        : b sifted ( lk_sel_sift kit isc scr idx kp topkb lmax pos0 b0 batch maxblk plan )
         : ~ String tag ( string_new )
-        ( string_push_int tag nt ) ( string_push_char tag 46 ) ( string_push_int tag kp ) ( string_push_str tag ( string_data ppos ) )
-        ^ ( _lk_rec_tag kit c `nl_qsa_select_w` ( string_data tag ) \ → String { ^ ( string_concat ppos ( __lk_qsa_sel_body nt kp ) ) } batch nt plan )
+        ( string_push_int tag nt ) ( string_push_char tag ? halves 104 46 ) ( string_push_str tag ? sifted `s` `` ) ( string_push_int tag kp ) ( string_push_str tag ( string_data ppos ) )
+        ^ ( _lk_rec_tag kit c `nl_qsa_select_w` ( string_data tag ) \ → String { ^ ( string_concat ppos ? sifted ( string_replace ( __lk_qsa_sel_body nt kp halves ) `if (ncb <= topkb) {` ( string_data ( string_concat ( string_concat ( string_from `if (` ) ( string_from ( lk_sel_done ) ) ) ( string_from `) {
+} else if (ncb <= topkb) {` ) ) ) ) ( __lk_qsa_sel_body nt kp halves ) ) } batch nt plan )
     }
 }
 
@@ -7419,10 +7427,13 @@ if (most > topkb && k0 < most) {
 // are needed. The incomplete tail comes after them. A thread reads sixteen
 // keys at a time, as four aligned groups: what a block waits for is memory's
 // latency, and it has few warps to fill the wait with.
-@ __lk_qsa_sel_body i nt i kp → String {
+@ __lk_qsa_sel_body i nt i kp b halves → String {
     : i nw / nt 32
+    // (the words of counts a warp leaves: four, or four of each half — its even
+    // lanes and its odd ones, which the last fold would add)
+    : i cw ? halves 8 4
     : ~ String o ( string_from `SHARED_L(red, ` )
-    ( string_push_int o + * 4 nw 16 )
+    ( string_push_int o + * cw nw 16 )
     ( string_push_str o `);
 long long b = bid;
 long long pos = pos0 + b0 + b;
@@ -7461,25 +7472,26 @@ if (ncb <= topkb) {
 ` )
     ( __lk_qsa_sel_scan o nt 2 )
     ( string_push_str o `        }
-        for (int off = 16; off > 0; off >>= 1) {
+        for (int off = 16; off > FOLD; off >>= 1) {
             w0 += SHFL_XOR(w0, off);
             w1 += SHFL_XOR(w1, off);
             w2 += SHFL_XOR(w2, off);
             w3 += SHFL_XOR(w3, off);
         }
-        if (lane < 4) { ST(red, wv * 4 + lane, lane < 2 ? (lane == 0 ? w0 : w1) : (lane == 2 ? w2 : w3)); }
+        int cword = lane / (CW / 4);
+        if (lane < CW) { ST(red, wv * CW + lane, cword < 2 ? (cword == 0 ? w0 : w1) : (cword == 2 ? w2 : w3)); }
         SYNC();
         if (tid < 16) {
             long long all = 0;
-            for (int w = 0; w < NW; w++) { all += (LD(red, w * 4 + (tid >> 2)) >> ((tid & 3) * 16)) & 65535; }
-            ST(red, NW * 4 + tid, all);
+            for (int w = 0; w < NW * (CW / 4); w++) { all += (LD(red, WORD) >> ((tid & 3) * 16)) & 65535; }
+            ST(red, NW * CW + tid, all);
         }
         SYNC();
         if (done == 0) {
             unsigned int part = 0;
             int found = 0;
             for (int d = 15; d >= 0; d--) {
-                long long nd = LD(red, NW * 4 + d);
+                long long nd = LD(red, NW * CW + d);
                 if (found == 0) {
                     if (above + nd >= topkb) {
                         found = 1;
@@ -7555,7 +7567,9 @@ if (ncb <= topkb) {
         = o ( string_replace o ? == v 0 `NTH` ? == v 1 `GSTEP` ? == v 2 `NW` `KP` ( string_data x ) )
         = v + v 1
     }
-    ^ o
+    // (word tid / 4 of warp w; of a half: warp w / 2's, lanes 2 · word and the next)
+    = o ( string_replace ( string_replace o `FOLD` ? halves `1` `0` ) `WORD` ? halves `(w >> 1) * 8 + 2 * (tid >> 2) + (w & 1)` `w * 4 + (tid >> 2)` )
+    ^ ( string_replace o `CW` ? halves `8` `4` )
 }
 
 // A pass over a thread's keys, counted into w0 … w3 by their part of the

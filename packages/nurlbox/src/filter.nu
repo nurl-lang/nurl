@@ -823,7 +823,9 @@ $ `stdlib/core/slice.nu`
         : ~ i k 0
         ~ < k no {
             ?? ( vec_get [File] outs k ) {
-                T f → { ( file_close f ) }
+                T f → {
+                    ?? ( file_close f ) { T _ → {} F _ → { = rc 1 } }
+                }
                 F _ → {}
             }
             = k + k 1

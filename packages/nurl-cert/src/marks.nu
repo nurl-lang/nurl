@@ -20,8 +20,7 @@
 //
 // The marked functions are then written again (C.Elab's `markFn`, on the
 // terms): the parameter is `.inp`, named in `thru` and `thruPart`, and a
-// change through it is a change through a borrow. In a program with a mark,
-// a borrowed result of a type that holds no view holds none (`rholds`).
+// change through it is a change through a borrow.
 //
 // A call ends its writes by storing the parameter's handle back to its
 // argument (AGORA-1528, `A2.backS`), which is a borrow then: an owner is
@@ -119,6 +118,9 @@ $ `stdlib/std/hashmap.nu`
     }
     ^ F
 }
+
+// Does the type `t`, written out, hold a view?
+@ cert_ty_holds_view ( Slice u ) t → b { ^ ( __mk_ty_holds t 0 ( slice_len [u] t ) F ) }
 
 @ __mk_header ( Slice u ) t → MkFn {
     : ( Vec b ) may ( vec_new [b] )
@@ -283,16 +285,6 @@ $ `stdlib/std/hashmap.nu`
         ? ( __mk_at t k `, ` ) { ( string_push_str o `, ` ) = k + k 2 } {}
         = p + p 1
     }
-    // a borrowed result of a type that holds no view: it holds none
-    : i ty + ( __mk_find t k `resTy := ` ) 9
-    : i tz ( __mk_skip t ty )
-    : b lent ( __mk_at t + ( __mk_find t tz `resOwn := ` ) 10 `false` )
-    ? & & lent ! ( __mk_at t ty `.int` ) ! ( __mk_ty_holds t ty tz F ) {
-        : i rh + ( __mk_find t tz `rholds := ` ) 10
-        ( string_push_window o t k - rh k )
-        ( string_push_str o `[]` )
-        = k ( __mk_skip t rh )
-    } {}
     : i bd ( __mk_find t k `body := ` )
     ( string_push_window o t k - bd k )
     = k bd
