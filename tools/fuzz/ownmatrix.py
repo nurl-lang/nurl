@@ -4,8 +4,9 @@
 """ownmatrix.py: who owns a value, over every way to reach it and to hand it on.
 
 A program of the matrix is one safe function: it reaches a value of TYPE by
-SOURCE, hands it to a CONSUMER, does something AFTER with where it came from,
-in a CONTEXT, and leaves by an EXIT. Every value carries a number, so the
+SOURCE, perhaps VIA something that hands it on (a call that lends its argument
+back, a block, a join, a name), hands it to a CONSUMER, does something AFTER
+with where it came from, in a CONTEXT, and leaves by an EXIT. Every value carries a number, so the
 program knows what each read must give. nurlc may refuse the function; one it
 accepts must
 
@@ -17,8 +18,9 @@ The functions are independent, so many are compiled into one binary and each
 is run in a process of its own: about 100 programs a second on 4 cores.
 
   ownmatrix.py                          a sample (--count N, --seed S)
-  ownmatrix.py --all                    the whole matrix (850,000: hours; with
-                                        --context top --exit end 66,000)
+  ownmatrix.py --all --via none         every program with no VIA (850,000:
+                                        hours; with --context top --exit end
+                                        66,000), and eight times that with
   ownmatrix.py --type H,String --source payload --consumer sink
   ownmatrix.py --show TYPE/SOURCE/CONSUMER/AFTER/CONTEXT/EXIT
                                         print that one program
@@ -27,7 +29,8 @@ is run in a process of its own: about 100 programs a second on 4 cores.
                                         one has not counts (what CI runs)
   ownmatrix.py --known FILE             cells known to fail: only others count
 
-A cell is TYPE/SOURCE/CONSUMER/AFTER/CONTEXT/EXIT. The verdicts are refused,
+A cell is TYPE/SOURCE/CONSUMER/AFTER/CONTEXT/EXIT, SOURCE+VIA where there is
+one (`param_name2+id`). The verdicts are refused,
 clean, uaf, leak, value (a wrong number read), drops (a destructor run twice,
 never, or on nothing), badir (LLVM refuses what nurlc accepted), crash (nurlc
 itself), noinst (the library's code does not compile for the type), hang.
@@ -36,12 +39,14 @@ The exit status is 1 when a cell fails.
 With --base a program that REF compiles to a clean run and this compiler
 refuses is listed too, but does not fail the run: a refusal may be right.
 
-What the matrix does not have: two values in one expression, a source within a
-source, values that go through more than one function, threads. A clean run
-says nothing about those.
+What the matrix does not have: two values in one expression, more than one VIA
+in a row (but for `id2`, two calls), threads; and whether a value handed on is
+the one it came from or a copy of it, where both are clean. A clean run says
+nothing about those.
 """
 import argparse
 import collections
+import copy
 import concurrent.futures as cf
 import itertools
 import os
@@ -152,6 +157,8 @@ def tdecl(t):
 @ mkb_{k} i n → B_{k} {{ ^ @ B_{k} {{ ( mk_{k} n ) 1 }} }}
 @ lendb_{k} B_{k} w → B_{k} {{ ^ w }}
 : BB_{k} {{ B_{k} b i k }}
+: BR_{k} {{ {ty} f ( Vec String ) rest }}
+@ mkbr_{k} i n → BR_{k} {{ : ( Vec String ) v ( vec_new [String] ) ( vec_push [String] v ( text 1 ) ) ^ @ BR_{k} {{ ( mk_{k} n ) v }} }}
 @ keep_{k} [A] A x → i {{ : ( Vec A ) v ( vec_new [A] ) ( vec_push [A] v x ) ^ ( vec_len [A] v ) }}
 {cp}'''
 
@@ -198,6 +205,9 @@ def sources(t):
         'field_mut': S(pre=f': ~ B_{k} w ( mkb_{k} 1 ) : ~ {ty} a . w f', expr='a', place='. w f', asg=True),
         'field2': S(pre=f': ~ BB_{k} w @ BB_{k} {{ ( mkb_{k} 1 ) 1 }}', expr='. . w b f', place='. . w b f', asg=True),
         'fieldparam': S(expr='. w f', sig=f'B_{k} w', place='. w f', cpre=f': B_{k} pa ( mkb_{k} 1 )', cpost='. pa f'),
+        # (a struct taken over: what is not handed on is released here)
+        'fieldsink': S(expr='. w f', sig=f'sink BR_{k} w', call=f'( mkbr_{k} 1 )', place='. w f'),
+        'fieldinout': S(expr='. w f', sig=f'inout B_{k} w', place='. w f', asg=True, cpre=f': ~ B_{k} pa ( mkb_{k} 1 )', cpost='. pa f'),
         'fieldtmp': S(expr=f'. ( mkb_{k} 1 ) f'),
         'fieldtmp_name': S(pre=f': {ty} a . ( mkb_{k} 1 ) f', expr='a', place='a'),
         'fieldlent': S(pre=f': B_{k} w ( mkb_{k} 1 )', expr=f'. ( lendb_{k} w ) f', place='. w f'),
@@ -238,6 +248,30 @@ def sources(t):
         'tmp_dup': S(pre=f': ~ {ty} a {mk}', expr=f'( mem_dup a )', place='a', asg=True, need='copy'),
     }
     return d
+
+
+# ── Vias ────────────────────────────────────────────────────────────────
+# What a source's value goes through on its way to the consumer. Each hands on
+# what it is given; whose the result is follows from whose that was.
+VIAS = ['id', 'id2', 'block', 'name', 'nameid', 'set', 'pick', 'or']
+
+
+def through(s, via, t):
+    k, ty, e = t.key, t.ty, s.expr
+    r = copy.copy(s)
+    bind = {'name': f' : {ty} vv {e}', 'nameid': f' : {ty} vv ( id_{k} {e} )', 'set': f' : ~ {ty} vv ( mk_{k} 9 ) = vv {e}'}.get(via)
+    if bind:
+        r.expr = 'vv'
+        if s.open:
+            r.open = s.open + bind
+        else:
+            r.pre = s.pre + bind
+        return r
+    r.expr = {'id': f'( id_{k} {e} )', 'id2': f'( id_{k} ( id_{k} {e} ) )', 'block': f'{{ {e} }}',
+              'pick': f'( pick_{k} c {e} )', 'or': f'? c {e} ( mk_{k} 2 )'}[via]
+    if via in ('pick', 'or'):
+        r.idf = {'pick': 5, 'or': 2}[via]
+    return r
 
 
 # ── Consumers ───────────────────────────────────────────────────────────
@@ -323,9 +357,13 @@ def build(cell, name):
     tk, sk, ck, ak, xk, ek = cell
     t = TBY[tk]
     k, ty, o = t.key, t.ty, opt_of(t)
+    sk, _, via = sk.partition('+')
     if k == 's' and (sk not in S_SOURCES or ck not in S_CONSUMERS):
         raise Skip
     s = sources(t)[sk]
+    from_ = (s.idt, s.idf)
+    if via:
+        s = through(s, via, t)
     cstm, live = consumers(t)[ck]
     if s.need == 'copy' and (not t.copy or k in ('s', 'slI', 'slS', 'clo', 'C')):
         raise Skip
@@ -375,7 +413,7 @@ def build(cell, name):
     # gave the source a new one (never here)
     pl = ''
     src_id = {'cursor_set': (1, 1), 'cursor_maybe': (1, 1), 'pick': (1, 1), 'pick_name': (1, 1), 'join': (1, 1), 'join_fresh': (1, 1),
-              'join_name': (1, 1), 'join_field': (1, 1)}.get(sk, me)
+              'join_name': (1, 1), 'join_field': (1, 1)}.get(sk, from_)
     order = []
     if ak == 'read':
         pl = f' = r + * r 100 ( ck ( us_{k} {s.place} ) )'
@@ -433,7 +471,7 @@ def build(cell, name):
     if ek == 'panic':
         rd = f'?? ( recover \\ → v {{ {rd} }} ) {{ T u → {{}} F e → {{ = r -5 }} }}'
     post = ''
-    if s.cpost and (sk in ('param', 'param_name2', 'fieldparam', 'inoutp')):
+    if s.cpost and (sk in ('param', 'param_name2', 'fieldparam', 'inoutp', 'fieldinout')):
         # the caller reads what it still owns: the parameter only lent it
         post = f' = r + * r 100 ( ck ( us_{k} {s.cpost} ) )'
     fn += f'@ rn_{name} b c → i {{ : ~ i r 0 {s.cpre} {rd}{post} ^ r }}\n'
@@ -446,7 +484,7 @@ def build(cell, name):
             for v in seq:
                 # (a caller's value given a new one in the first turn of the
                 # loop is that one in the second)
-                r = r * 100 + (3 if turn and v == 1 and sk == 'inoutp' and ak in ('set', 'set_read') else v)
+                r = r * 100 + (3 if turn and v == 1 and sk in ('inoutp', 'fieldinout') and ak in ('set', 'set_read') else v)
         if ek == 'panic' and ix == 0:
             r = -5
         if post:
@@ -597,7 +635,10 @@ def axes_of(a):
                 sys.exit(f'ownmatrix.py: no such name {x!r}; one of: {" ".join(names)}')
         return w
     ts = sel(a.type, [t.key for t in TYPES])
-    ss = sel(a.source, list(sources(TYPES[0])))
+    base = list(sources(TYPES[0]))
+    vias = [] if a.via == 'none' or (a.via is None and a.source) else sel(a.via, VIAS)
+    every = base + [f'{s}+{v}' for s in base for v in VIAS]
+    ss = [f'{s}+{v}' if v else s for s in sel(a.source, every) for v in [''] + vias if not (v and '+' in s)]
     cs = sel(a.consumer, list(consumers(TYPES[0])))
     return ts, ss, cs, sel(a.after, AFTERS), sel(a.context, CONTEXTS), sel(a.exit, EXITS)
 
@@ -631,6 +672,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for n in ('type', 'source', 'consumer', 'after', 'context', 'exit'):
         ap.add_argument('--' + n)
+    ap.add_argument('--via', help='names, or `none`; without --source: all')
     ap.add_argument('--all', action='store_true')
     ap.add_argument('--count', type=int, default=4000)
     ap.add_argument('--seed', type=int, default=1)

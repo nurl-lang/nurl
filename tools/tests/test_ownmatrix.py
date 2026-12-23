@@ -14,7 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'fuzz'))
 import ownmatrix as om  # noqa: E402
 
-ALL = argparse.Namespace(type=None, source=None, consumer=None, after=None, context=None, exit=None)
+ALL = argparse.Namespace(type=None, source=None, via=None, consumer=None, after=None, context=None, exit=None)
 
 
 class OwnMatrix(unittest.TestCase):
@@ -43,6 +43,9 @@ class OwnMatrix(unittest.TestCase):
         self.assertEqual(self.right('H/local/sink/none/top/end'), (1, 1))
         # one of two values, by the condition
         self.assertEqual(self.right('H/join/sink/none/top/end'), (1, 2))
+        # handed on by a call that may give another (5): the source keeps its own
+        self.assertEqual(self.right('H/mut+pick/in/read/top/end'), (101, 501))
+        self.assertEqual(self.right('H/param_name2+id/ret/none/top/end'), (101, 101))
         # consumed, given a new value (3), read
         self.assertEqual(self.right('H/mut/sink/set_read/top/end'), (103, 103))
         # a caller's value: new from the loop's second turn on, and at the end
