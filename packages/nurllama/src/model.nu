@@ -3058,9 +3058,17 @@ $ `stdlib/core/slice.nu`
 
 : ( Locked String ) g_lm_mtp_file ( __lm_mtpf0 )
 
+: ~ b g_lm_mtp_asked F
+
 // The MTP block a qwen4exp model drafts with: the file it is in, "" for the
 // one in the model's own file (none when it has none), `off` for none.
-@ llm_set_mtp_file s path → v { ( locked_set [String] g_lm_mtp_file ( string_from path ) ) }
+// `asked`: somebody named it, or wants drafts whatever they cost — a block
+// only found is left off where it would slow the model down
+// (__lm_drafts_pay).
+@ llm_set_mtp_file s path b asked → v {
+    ( locked_set [String] g_lm_mtp_file ( string_from path ) )
+    = g_lm_mtp_asked asked
+}
 
 // Is no MTP block to be loaded, whatever a model carries (NURLLAMA_MTP=0,
 // --mtp off)?
@@ -4154,6 +4162,10 @@ $ `stdlib/core/slice.nu`
         ? & & mwant ctx_max ! ( __lm_xp_streamed m ) {
             = mwant F
             ? ( _lm_verbose ) { ( __lm_mtp_note ( string_data mtpf ) `left off: --ctx max gives the context its room (an explicit --ctx loads it)` ) } {}
+        } {}
+        ? & mwant ! ( __lm_drafts_pay m ) {
+            = mwant F
+            ( __lm_mtp_note ? > ( string_len mtpf ) 0 ( string_data mtpf ) `the model's own` `left off: less than half of the experts fit the device, and a draft's would cost more than it gains (--mtp FILE loads it all the same)` )
         } {}
         ? mwant { ( __lm_mtp_load m gg ( string_data mtpf ) ) } {}
     } {}
@@ -5459,6 +5471,27 @@ $ `stdlib/core/slice.nu`
             ^ > * all ( __lm_xc_per x ) ( __lm_xp_budget ( __lm_mem_free m ) . m ctx_grow )
         }
         F _ → { ^ F }
+    }
+}
+
+// Do drafts pay? A verification reads the experts of every position it
+// checks, the refused ones' too. Where most of the experts are on the device
+// that is cheap beside a step of its own; where they are not, the step waits
+// for twice the loads: Qwen4-35B-A3B Q8_0 with 57 % of its experts resident
+// decodes a fifth faster with drafts, NemoChonk-Nano-95B with 35 % a fifth
+// slower. So: when half of them fit what is free now, or are not streamed.
+@ __lm_drafts_pay inout LlmImpl m → b {
+    ? | g_lm_mtp_asked ! ( __lm_xp_streamed m ) { ^ T } {}
+    ?? ( __lm_xc_shape m ) {
+        T x → {
+            // (as many slots as __lm_experts will make, or was told to)
+            : i forced ( __lm_env_int `NURLLAMA_EXPERT_SLOTS` 0 )
+            : i mib ( __lm_env_int `NURLLAMA_EXPERT_CACHE` 0 )
+            : i room ? > mib 0 * mib 1048576 ( __lm_xp_budget ( __lm_mem_free m ) . m ctx_grow )
+            : i fit ? > forced 0 forced / room ( __lm_xc_per x )
+            ^ >= * 2 fit * . m n_moe . m n_expert
+        }
+        F _ → { ^ T }
     }
 }
 

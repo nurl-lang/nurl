@@ -313,7 +313,7 @@ grep -q "loaded again without it" "$WORK/mtp-tight.err" && [ -s "$WORK/mtp-tight
 # streamed — then the expert cache gives it
 NURLLAMA_VERBOSE=1 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx max 2>"$WORK/mtp-max.err" >"$WORK/mtp-max.txt"
 grep -q "left off: --ctx max" "$WORK/mtp-max.err" && ok "--ctx max leaves the block off" || { bad "--ctx max: the block"; grep "MTP file" "$WORK/mtp-max.err" | tail -2; }
-NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=24 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx max 2>"$WORK/mtp-maxs.err" >"$WORK/mtp-maxs.txt"
+NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=24 "$NL" run "$MI" "$SHORT" -n 8 --temp 0 --ctx max --draft 1 2>"$WORK/mtp-maxs.err" >"$WORK/mtp-maxs.txt"
 grep -q "the MTP block drafts" "$WORK/mtp-maxs.err" && ok "--ctx max with the experts streamed drafts" || { bad "--ctx max, experts streamed: no drafts"; grep "MTP file" "$WORK/mtp-maxs.err" | tail -2; }
 [ -s "$WORK/mtp-max.txt" ] && cmp -s "$WORK/mtp-max.txt" "$WORK/mtp-maxs.txt" && ok "… and gives the same greedy text" || bad "--ctx max, experts streamed: another text"
 
