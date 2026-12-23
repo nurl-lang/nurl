@@ -30280,11 +30280,12 @@ unsafe @ eng_byte s w i k → i {
         // the copy; the value it replaced stays the owner's - unless a
         // binding read out of the field takes it over
         ( eng_cursor_handover st vid path cur )
-        ? & & & == ( av_own new ) OW_O != fty ET_NONE ( et_owning fty ) ! ( et_is_view fty ) {
-            // (the value stored is the copy's own: released with it)
+        ? & & != fty ET_NONE ( et_owning fty ) ! ( et_is_view fty ) {
             : i cpl ( pl_make vid ( ep_take path PATH_MAX ) )
-            ( wv_put st ST_COP ( sq_add ( wv_at st ST_COP ) cpl ) )
-            // (…on every path, unless a `;` block does it, which may not run)
+            // (the value stored is the copy's own: released with it)
+            ? == ( av_own new ) OW_O { ( wv_put st ST_COP ( sq_add ( wv_at st ST_COP ) cpl ) ) } {}
+            // (…and, one it borrows too, not the part it was a second name of:
+            // on every path, unless a `;` block does it, which may not run)
             ? && != ( av_alias cur ) 0 == g_chain_on 0 {
                 ( wv_put st ST_DID ( sq_add ( st_did st ) cpl ) )
                 = g_f_did 1
@@ -131354,6 +131355,13 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ^ v
 }
 
+@ __bits_of i cg s ll s val s bits → s {
+    : s v ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print v ) ( nurl_print ` = bitcast ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print ` to ` ) ( nurl_print bits ) ( nurl_print `
+` )
+    ^ v
+}
+
 @ __icmp_eq i cg s ll s a s b → s {
     : s v ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print v ) ( nurl_print ` = icmp eq ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print a ) ( nurl_print `, ` ) ( nurl_print b ) ( nurl_print `\n` )
@@ -131385,6 +131393,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? ( __owned_slice_ty ty ) { ^ ( __icmp_eq cg `ptr` ( __part_of cg ll a 0 ) ( __part_of cg ll b 0 ) ) } {}
     ? != ( nurl_str_get ll 0 ) 37 {
         ? && all != 0 ( nurl_str_starts ll `i` ) { ^ ( __icmp_eq cg ll a b ) } {}
+        // (a float by its bits: a NaN is the value it was, and -0 is not 0)
+        : s bits ? ( seq ll `double` ) `i64` ? ( seq ll `float` ) `i32` ``
+        ? && all != 0 ( nurl_str_len bits ) { ^ ( __icmp_eq cg bits ( __bits_of cg ll a bits ) ( __bits_of cg ll b bits ) ) } {}
         ^ ( nurl_str_cat `` `` )
     } {}
     : s nm ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )

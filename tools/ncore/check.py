@@ -7072,12 +7072,14 @@ class FnCheck:
                         ov is not None and ov.own == "L" and self.fn.vars[ow].kind != "temp" and ov.alias in rd
                         for ow, ov in st.vals.items() if ow != vid):
                     st.pb = st.pb | {(vid, ln, tuple(path))}
-                if new.own == "O" and fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES:
-                    # (the value stored is the copy's own: released with it)
-                    st.cop = st.cop | {(vid, tuple(path)[:PATH_MAX])}
+                if fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES:
+                    if new.own == "O":
+                        # (the value stored is the copy's own: released with it)
+                        st.cop = st.cop | {(vid, tuple(path)[:PATH_MAX])}
                     if cur.alias and not self.in_defer:
-                        # (…on every path, unless a `;` block does it, which
-                        # may not run)
+                        # (…and, one it borrows too, not the part it was a
+                        # second name of: on every path, unless a `;` block
+                        # does it, which may not run)
                         st.did = st.did | {(vid, tuple(path)[:PATH_MAX])}
                 st.vals[vid] = AV("L", cur.loans, cur.alias, cur.held | hroot(add, path))
                 if st.gone:

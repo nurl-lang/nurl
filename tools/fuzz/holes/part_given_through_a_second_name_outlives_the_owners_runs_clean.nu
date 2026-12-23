@@ -34,4 +34,15 @@ $ `stdlib/core/string.nu`
     ( check == ( nurl_str_get ( string_data . . c in a ) 0 ) ? k 99 100 `the part inside` )
 }
 
-@ main → i { ( given T ) ( given F ) ( given_inside T ) ( given_inside F ) ^ 0 }
+// …and so is one that borrows another owner's: it is not the part taken.
+@ lent_another sink String p b k → v {
+    : W o @ W { ( text `o` ) ( text `p` ) 1 }
+    : ~ W m @ W { ( text `m` ) ( text `b` ) 1 }
+    : ~ W c m
+    ? k { = . c a . o a } { = . c a p }
+    ( eat . m a )
+    ( check == ( nurl_str_get ( string_data . c a ) 0 ) ? k 111 112 `the part lent` )
+    ( check == ( nurl_str_get ( string_data . o a ) 0 ) 111 `the part it was lent from` )
+}
+
+@ main → i { ( given T ) ( given F ) ( lent_another ( text `p` ) T ) ( lent_another ( text `p` ) F ) ( given_inside T ) ( given_inside F ) ^ 0 }
