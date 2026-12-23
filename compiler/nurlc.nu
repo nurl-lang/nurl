@@ -101481,7 +101481,8 @@ unsafe @ __l2n_list s lst → s {
     } {}
     : s code ( __conv_code from to x syms 0 )
     ? && ( __text_no_number x ) | ( seq tk `i` ) ( seq tk `f` ) {
-        ^ ( nurl_str_cat3 ` This text starts with no number, so read as one ('` code `') it is 0. Put the number itself here, or read a text that holds one: '( nurl_str_to_int <text> )'.` )
+        ^ ( nurl_str_cat4 ` This text starts with no number, so read as one ('` code `') it is 0. Put the number itself here, or read a text that holds one: '( `
+        ( nurl_str_cat ? ( seq tk `f` ) `nurl_str_to_float` `nurl_str_to_int` ` <text> )'.` ) )
     } {}
     ? != 0 ( nurl_str_len code ) {
         ? & == place CURE_FIRST ( seq tk `l` ) {

@@ -33,7 +33,7 @@ compiler/tests/diag_type_mistake_cures.nu:39:39: error: argument 1 ('p') to 'tak
 compiler/tests/diag_type_mistake_cures.nu:41:41: error: field 0 ('p') of struct literal 'Two' is 'Pt' (a struct), and the value is 'i'. Nothing converts 'i' into 'Pt'. 'Pt' is written '@ Pt { <x: i> <y: i> }'.
 @ literal_field → i { : Two t @ Two { 5 `a` } ^ 0 }
                                       ^
-compiler/tests/diag_type_mistake_cures.nu:43:54: error: payload 1 of enum variant 'Circle' is 'f', and the value is 's' (a raw string). This text starts with no number, so read as one ('( nurl_str_to_float `x` )') it is 0. Put the number itself here, or read a text that holds one: '( nurl_str_to_int <text> )'.
+compiler/tests/diag_type_mistake_cures.nu:43:54: error: payload 1 of enum variant 'Circle' is 'f', and the value is 's' (a raw string). This text starts with no number, so read as one ('( nurl_str_to_float `x` )') it is 0. Put the number itself here, or read a text that holds one: '( nurl_str_to_float <text> )'.
 @ literal_payload → i { : Shape c @ Shape { Circle `x` } ^ 0 }
                                                    ^
 compiler/tests/diag_type_mistake_cures.nu:45:60: error: payload 1 of enum variant 'Named' is 'String', and the value is 'i'. Write '( string_from ( nurl_str_int 5 ) )'.
