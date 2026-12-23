@@ -8651,8 +8651,9 @@ $ `stdlib/core/slice.nu`
             : i nb ? < - count b0 rows - count b0 rows
             ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
             = ok & ok ( lk_qsa_score_w kit . q iqn ( gk_buf_none GK_F32 ) ( vec_at [GkBuf] . m qpool L ) . q qisc nhi dhi kp topkb pos0 b0 nb maxblk p )
-            ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+            : i j0 ( vec_len [GkLaunch] p )
             = ok & ok ( lk_qsa_select_b kit . q qisc . q qscr . q qidx . m seld ? . m kv16 0 1 kp topkb lmax pos0 b0 nb maxblk . m n_ctx p )
+            ( __lm_rope_from m p j0 )
             = b0 + b0 nb
         }
         ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
@@ -8667,6 +8668,13 @@ $ `stdlib/core/slice.nu`
     }
     = ok & ok ( lk_sigmul kit . m aod . m gated * qd_ count p )
     ^ & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qd_ count p )
+}
+
+// The plan's launches from `j0` on all take the position (`pos0`): a plan that
+// is kept and run again at another one gives it to each (pl_rope).
+@ __lm_rope_from inout LlmImpl m ( Vec GkLaunch ) p i j0 → v {
+    : ~ i j j0
+    ~ < j ( vec_len [GkLaunch] p ) { ( vec_push [i] . m pl_rope j ) = j + j 1 }
 }
 
 // A Gated DeltaNet layer's token mixer over xnd, into tmpd (qwen35's, with
@@ -8823,8 +8831,9 @@ $ `stdlib/core/slice.nu`
             : i nb ? < - count b0 rows - count b0 rows
             ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
             = ok & ok ( lk_qsa_score_w kit . m iqd . m iwd keys . q qisc nhi dhi 1 topk pos0 b0 nb maxblk p )
-            ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+            : i j0 ( vec_len [GkLaunch] p )
             = ok & ok ( lk_qsa_select_b kit . q qisc . q qscr . q qidx . m seld ? . m kv16 0 1 1 topk lmax pos0 b0 nb maxblk . m n_ctx p )
+            ( __lm_rope_from m p j0 )
             = b0 + b0 nb
         }
         ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
