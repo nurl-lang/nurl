@@ -351,7 +351,7 @@ theorem pkg_code_recv {P : Prog} {m : Mem} (hcd : MemCodes P m) {c : Var} {o : B
       (sig.recvMode ≠ .inp → cs = []) ∧
       fn.resTy = sig.resTy ∧ fn.resOwn = sig.resOwn ∧ fn.lends ⊆ sig.lends ∧
       fn.rholds ⊆ sig.rholds ∧ fn.outHolds ⊆ sig.outHolds ∧
-      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) ∧
+      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp ∧ sig.thruOn = []) ∧
       fn.thruOn = [] := by
   obtain ⟨hlen, himpl⟩ := hcd.1 c o _ fs te ms env cs hslot (Sub.refl _)
   have hjl : j < fs.length := by rw [hlen]; exact (List.getElem?_eq_some_iff.mp hj).1
@@ -371,7 +371,7 @@ theorem pkg_code {P : Prog} {m : Mem} (hcd : MemCodes P m) {c : Var} {o : Bool} 
       fn.params = (.inp, te) :: sig.params.tail ++ cs.map (·.2) ∧
       fn.resTy = sig.resTy ∧ fn.resOwn = sig.resOwn ∧ fn.lends ⊆ sig.lends ∧
       fn.rholds ⊆ sig.rholds ∧ fn.outHolds ⊆ sig.outHolds ∧
-      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) ∧
+      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp ∧ sig.thruOn = []) ∧
       fn.thruOn = [] := by
   obtain ⟨f, fn, hfs, hf, hps, _, h⟩ := pkg_code_recv hcd hslot hj hσ
   rw [Fn.recvMode_of_head hhd (by simp)] at hps
@@ -574,6 +574,18 @@ theorem callR_clean_nil {Γ : Ctx} {args : List Var} (h : callR Γ args = []) :
   rw [argE_clean] at hr
   have : r ∈ callR Γ args :=
     mem_callR.mpr ⟨a, ha, hty, roots_subset (memDeps_mono (clean_held_sub _)) hr⟩
+  rw [h] at this; exact this
+
+/-- ... nor one that is frozen for the call (`argMemF`, AGORA-1316). -/
+theorem argMemF_clean_nil {Γ : Ctx} {ps : List (PMode × Ty)} {args : List Var} (h : argMemF Γ ps args = []) :
+    argMemF (cleanC Γ) ps args = [] := by
+  refine List.eq_nil_of_subset_nil fun d hd => ?_
+  obtain ⟨i, hi, hr, hty, hd⟩ := mem_argMemF.mp hd
+  rw [argE_clean, clean_ty] at hty
+  rw [argE_clean] at hd
+  obtain ⟨d0, hd0, rfl⟩ := List.mem_map.mp hd
+  have : d0.coarse ∈ argMemF Γ ps args :=
+    mem_argMemF.mpr ⟨i, hi, hr, hty, List.mem_map_of_mem (memDeps_mono (clean_held_sub _) hd0)⟩
   rw [h] at this; exact this
 
 /-- AGORA-937: ... and what they hold views of stays a region. -/
@@ -970,11 +982,11 @@ theorem CallT.clean {P : Prog} {Γ Γ1 : Ctx} {F : List Var} {f : Nat} {args : L
   rw [hf] at hf'; cases hf'
   refine ⟨fn, hf, hlen, fun i hi => ?_, fun d hd => ?_, hds.clean, rfl, rfl,
     fun ht => (hg ht).imp callR_clean_regions
-      (fun hc => absurd hc fun hc => by
+      (Or.imp_left fun hc => absurd hc fun hc => by
         obtain ⟨a, ha, ms, q, h⟩ := hrecv
         exact hc.2.1 a ha ms q h),
       ⟨fun hne => ⟨(hton.1 hne).1, (hton.1 hne).2.1, (hton.1 hne).2.2.1, (hton.1 hne).2.2.2.1,
-        (hton.1 hne).2.2.2.2.1, callR_clean_nil (hton.1 hne).2.2.2.2.2⟩, hton.2.clean⟩⟩
+        (hton.1 hne).2.2.2.2.1, argMemF_clean_nil (hton.1 hne).2.2.2.2.2⟩, hton.2.clean⟩⟩
   rotate_left
   · simp only [argE_clean, clean_mode, clean_ty]
     obtain ⟨hcan, hvec, hnF, hnA, huniq, hnh, hpinR⟩ := hnf d (mutNames_clean Γ args hd)
@@ -2582,12 +2594,13 @@ theorem mutNames_open {Γ : Ctx} {e c : Var} {Ec : Entry} {te : Ty} {zs : List V
     into code that changes elements through a borrow, either no argument
     holds views (the regions-only branch, `callR = []`) or the call meets
     route U's `CallThruOK`, whose `callR` may not be empty
-    (`HeldViewThruWitness.call_ok`, `callR = [0]`). A package call rules
-    out the second branch by its function-typed receiver. -/
+    (`HeldViewThruWitness.call_ok`, `callR = [0]`), or the callee has `thru`
+    parameters (`ThruCallOK`). A package call rules out the second branch by
+    its function-typed receiver, the third as no closure's code has one. -/
 theorem CallT.thru {P : Prog} {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var} {E : Entry}
     {Γ' : Ctx} (h : CallT P Γ F f args E Γ') (hnr : ∀ v E, Γ v = some E → E.mode ≠ .region)
     {fn : Fn} (hf : P[f]? = some fn) :
-    ThruFn P f → callR Γ args = [] ∨ CallThruOK P Γ F fn args := by
+    ThruFn P f → callR Γ args = [] ∨ CallThruOK P Γ F fn args ∨ fn.thruOn ≠ [] := by
   obtain ⟨fn', hf', _, _, _, _, _, _, h, _⟩ := h
   rw [hf] at hf'; cases hf'
   exact fun ht => (h ht).imp_left (callR_nil_of_regions hnr)
@@ -2645,7 +2658,7 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
     (hslot : m.st c = some ⟨o, some (.pkg fs te ms env cs)⟩)
     {f : Nat} {fn : Fn} (hf : P[f]? = some fn)
     (hps : fn.params = (.inp, te) :: sig.params.tail ++ cs.map (·.2))
-    (hthr : ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp)
+    (hthr : ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp ∧ sig.thruOn = [])
     (hton : fn.thruOn = []) :
     MInv (envMem m env) (setE Γ m.nv (envE c Ec te cs)) ∧
     (∀ d ∈ (envE c Ec te cs).vdeps, d.kind.bound = .none →
@@ -2950,7 +2963,9 @@ theorem open_pkg {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {x c :
     fun ht => open_pkg_callR hc hnint hEe hargE hze hkne hcapv
       (((CallT.thru hcT0 hi.noRegion hσ (hthr ht).1)).resolve_right
         -- (route U's `CallThruOK` takes no closure argument, and the receiver is one)
-        (fun hc => hc.2.1 c List.mem_cons_self _ _ (by rw [hae]; exact htc)))
+        -- (and the interface has no `thru` parameter, `Implements`)
+        (fun hc => hc.elim (fun hc => hc.2.1 c List.mem_cons_self _ _ (by rw [hae]; exact htc))
+          (absurd (hthr ht).2.2.2)))
   refine ⟨hie, hZ, fn, hf, ?_, fun i hil => ?_, ?_, ?_, rfl, rfl, fun ht => Or.inl (callR_regions_of_nil (hthru ht)), ThruCallOK.nil hton⟩
   · simp [hplen]; omega
   rotate_left

@@ -57,7 +57,7 @@ theorem thru_region : ThruOKR K [] (.push 4) Ee.ty Ee.path := by
   subst hd
   refine ⟨by simp, fun y hy => ?_, regionE, rfl, Or.inr rfl, Or.inr (Or.inl ⟨rfl, ?_⟩), ?_, by decide, ?_⟩
   · simp [Edit.stored] at hy; subst hy; decide
-  · exact eff_dropIn
+  · exact ⟨rfl, eff_dropIn⟩
   · intro v E hE hd _
     unfold K at hE
     repeat' split at hE

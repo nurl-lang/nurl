@@ -142,7 +142,7 @@ theorem CtxRel.anchR {Γ Γ' : Ctx} (h : CtxRel Γ Γ') {F : List Var}
   obtain ⟨E1, h1⟩ := Option.isSome_iff_exists.mp hs
   obtain ⟨E0', h0', hm1, ht1⟩ := h.mode v E1 h1
   rw [hEr] at h0'; cases h0'
-  exact ⟨E1, h1, hm1.trans hr, ht1.trans ht⟩
+  exact ⟨E1, h1, hm1.trans hr, by rw [ht1]; exact ht⟩
 
 theorem CtxRel.anchRH {Γ Γ' : Ctx} (h : CtxRel Γ Γ') {F : List Var}
     (hanch : RootbAnchRH Γ F) : RootbAnchRH Γ' F := by
@@ -158,7 +158,7 @@ theorem CtxRel.anchRH {Γ Γ' : Ctx} (h : CtxRel Γ Γ') {F : List Var}
   obtain ⟨E1, h1⟩ := Option.isSome_iff_exists.mp hs
   obtain ⟨E0', h0', hm1, ht1⟩ := h.mode d.root E1 h1
   rw [hEr] at h0'; cases h0'
-  exact ⟨E1, h1, hm1.trans hr, ht1.trans ht⟩
+  exact ⟨E1, h1, hm1.trans hr, by rw [ht1]; exact ht⟩
 
 /-- ... and a kill's sparing of the held anchors at `x`, where every
     borrowed parameter keeps its entry. -/
@@ -290,7 +290,7 @@ theorem CtxRel.killNamesH {Γ : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) :
     `.drop`). -/
 theorem ThruCanDo.spared {Γ : Ctx} {r : Var} {Er : Entry} {e : Eff} (hEr : Γ r = some Er)
     (h : ThruCanDo Er e) : RegionSpared Γ e false r := by
-  rcases h with h | ⟨_, rfl⟩ | ⟨_, _, hle, _⟩
+  rcases h with h | ⟨_, _, rfl⟩ | ⟨_, _, hle, _⟩
   · exact RegionSpared.of_ne hEr (fun hr => by have := h.ownSlot; rw [hr] at this; cases this) _ _
   · exact fun _ => rfl
   · exact fun _ => by cases e <;> simp_all [Eff.kills, Eff.le, Eff.leb]
@@ -326,8 +326,8 @@ theorem CtxRel.editB {Γ Γ1 : Ctx} {F : List Var} (hanch : RootbAnchR Γ F) {x 
       · show RegionSpared Γ1 (thruEff Γ1 d0.root
           (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)) false d0.root
         rw [he, hae]; exact hcan.spared hEr
-      · rintro ⟨E', hE', _, ht'⟩
-        rw [hae] at ht; rw [hEr] at hE'; cases hE'; exact absurd ht' ht
+      · rintro ⟨E', hE', hrg, ht'⟩
+        rw [hae] at ht; rw [hEr] at hE'; cases hE'; exact absurd (hcan.ordinary hrg ht') ht
   obtain ⟨E', hE', hE'c⟩ := killNames_entry (thruDeps op Γ1 Ex.ty Ex.path) hx1
   have hm' : E'.mode = Ex.mode := by rcases hE'c with rfl | rfl <;> rfl
   have ht' : E'.ty = Ex.ty := by rcases hE'c with rfl | rfl <;> rfl
@@ -366,8 +366,8 @@ theorem CtxRel.editBH {Γ Γ1 : Ctx} {F : List Var} (hanch : RootbAnchRH Γ F) {
       · show RegionSpared Γ1 (thruEff Γ1 d0.root
           (op.effAt d0.kind (decide ((argE Γ1 d0.root).ty = Ex.ty)) (argE Γ1 d0.root).rvec)) false d0.root
         rw [he, hae]; exact hcan.spared hEr
-      · rintro ⟨E', hE', _, ht'⟩
-        rw [hae] at ht; rw [hEr] at hE'; cases hE'; exact absurd ht' ht
+      · rintro ⟨E', hE', hrg, ht'⟩
+        rw [hae] at ht; rw [hEr] at hE'; cases hE'; exact absurd (hcan.ordinary hrg ht') ht
     · -- AGORA-937 (route U, B2): and spares every lent `Vec`'s held anchor
       -- there (the rule's `HeldOK`; at a `thru` region, held by none)
       obtain ⟨d0, hd0, rfl⟩ := mem_thruDeps.mp hd

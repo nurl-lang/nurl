@@ -333,7 +333,7 @@ theorem callThruOKB_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {f
 def thruRootB (Ea : Entry) : Bool :=
   (Ea.live || decide (Ea.mode = .region)) &&
   ((canDoB2 Ea.mode .drop && Ea.held.isEmpty && !Ea.ty.holdsView && decide (Ea.ty ≠ .int)) ||
-    (decide (Ea.mode = .region) && decide (Ea.ty ≠ .int)))
+    (decide (Ea.mode = .region) && Ea.ty.owning))
 
 theorem thruRootB_sound {Ea : Entry} (h : thruRootB Ea = true) : ThruLive Ea ∧ ThruRootDo Ea := by
   unfold thruRootB at h
@@ -486,8 +486,8 @@ theorem thruOKFnB_sound {fn : Fn} (h : thruOKFnB fn = true) : thruOK fn := by
 /-- `ThruCallOK`, decided: the callee's `thru` list well formed, its body
     calling through-changing code only in `thru` functions (all of whose
     `thru` parameters are part ones, when the callee has one), keeping no view,
-    changing something through a borrow (`thruSet`), the call passing no
-    views; and each argument at a `thru` parameter as `ThruArgsOK` asks. -/
+    changing something through a borrow (`thruSet`), the call handing views
+    only to parameters with a region (`argMemF`); and each argument at a `thru` parameter as `ThruArgsOK` asks. -/
 def thruCallB (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Bool :=
   (fn.thruOn.isEmpty ||
     (thruOKFnB fn &&
@@ -495,7 +495,7 @@ def thruCallB (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (fn : Fn) (arg
         | some fg => !fg.thruOn.isEmpty && (fn.thruPart.isEmpty || decide (fg.thruPart = fg.thruOn))
         | none => false) &&
       fn.keeps.isEmpty && fn.thruPart.all (· ∈ fn.thruOn) &&
-      (fn.body.hasThru || fn.body.calls.any (· ∈ thruSet P)) && (callR Γ args).isEmpty)) &&
+      (fn.body.hasThru || fn.body.calls.any (· ∈ thruSet P)) && (argMemF Γ fn.params args).isEmpty)) &&
   thruArgsB D Γ F fn args
 
 theorem thruCallB_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
@@ -535,7 +535,8 @@ def callOKB (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (f : Nat) (fn : 
     -- (CallT asks the region premise of a through-changing callee only:
     -- one in the thru-free set, `noThruB`, needs none)
     -- (AGORA-1316: or route U's CallThruOK, `callThruOKB`)
-    (noThruB P f || regionsB Γ args || callThruOKB P D Γ F fn args) &&
+    -- (stage 4c: or a callee with `thru` parameters, whose regions are sealed)
+    (noThruB P f || !fn.thruOn.isEmpty || regionsB Γ args || callThruOKB P D Γ F fn args) &&
     -- (AGORA-1316, A2/THRU_PARAM_DESIGN.md stage 5: a callee with `thru`
     -- parameters as `ThruCallOK` asks)
     (fn.thru.isEmpty || thruCallB P D Γ F fn args)
@@ -558,10 +559,11 @@ theorem callOKB_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {f : N
   refine ⟨fn, hfn, hlen, fun i hi => ?_, namesFreeB_sound hs hnf, callDtorSafeB_sound hs hcd, rfl, rfl,
     fun ht => (by
       simp only [Bool.or_eq_true] at hrg
-      rcases hrg with (h0 | h0) | h0
+      rcases hrg with ((h0 | h0) | h0) | h0
       · exact absurd ht (noThruB_sound h0)
+      · exact Or.inr (Or.inr fun he => by rw [he] at h0; cases h0)
       · exact Or.inl (regionsB_sound h0)
-      · exact Or.inr (callThruOKB_sound hs h0)), by
+      · exact Or.inr (Or.inl (callThruOKB_sound hs h0))), by
         simp only [Bool.or_eq_true, List.isEmpty_iff] at hton
         rcases hton with h0 | h0
         · exact ThruCallOK.nil (by simp only [Fn.thruOn, h0, List.filter_nil])

@@ -1473,7 +1473,7 @@ theorem spawn_not_any {P : Prog} {spawn : Nat → Bool} (hS : SpawnOK P spawn) {
 theorem _root_.A2.Implements.env_recv {P : Prog} {f : Nat} {te : Ty} {cs : List (Var × PMode × Ty)}
     {σ : Nat} (h : Implements P f te cs σ) : ∃ fn sig, P[f]? = some fn ∧ P[σ]? = some sig ∧
       fn.params.head? = some (sig.recvMode, te) ∧
-      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp) := by
+      (ThruFn P f → ThruFn P σ ∧ te.holdsView = false ∧ sig.recvMode = .inp ∧ sig.thruOn = []) := by
   obtain ⟨fn, sig, hf, hσ, hps, _, _, _, _, _, _, hnt, _⟩ := h
   exact ⟨fn, sig, hf, hσ, by rw [hps]; rfl, hnt⟩
 
@@ -1921,7 +1921,7 @@ theorem _root_.A2.CodeOK.env_recv {P : Prog} {fs : List Nat} {te : Ty} {ms : Lis
       (ThruFn P f → te.holdsView = false ∧ pm = .inp) := by
   have hj : j < ms.length := h.1 ▸ (List.getElem?_eq_some_iff.mp hf).1
   obtain ⟨fn, sig, hfn, _, hhd, hnt⟩ := (h.2 j f ms[j] hf (List.getElem?_eq_getElem hj)).env_recv
-  exact ⟨fn, sig.recvMode, hfn, hhd, fun ht => (hnt ht).2⟩
+  exact ⟨fn, sig.recvMode, hfn, hhd, fun ht => ⟨(hnt ht).2.1, (hnt ht).2.2.1⟩⟩
 
 /-- An impl's code fixes the type of the box it is packed with: its first
     method takes it, as its receiver. -/
