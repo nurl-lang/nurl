@@ -284,6 +284,25 @@ python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5 --oracle   # expected output
 Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
 `seed_N.expected` + `seed_N.out0/.out2` + `seed_N.diff_o0` for triage.
 
+## Whose is what a function hands back (`handback.py`)
+
+`python3 tools/fuzz/handback.py [--only TEXT] [--show NAME]` compiles 18,749
+functions that hand a value back and runs each under ASan and LSan. The value is
+a part of a parameter (a field, an element, a payload …), of one the function
+takes over, or one it made, reached directly or through a second name, an inner
+block, an arm or a call; it goes back in 53 ways: `^`, a call, a block, a join, a
+name `=` pointed elsewhere, falling off the end. The way must not matter. The
+caller pushes into the result and then looks at the original, so a lend that
+became a copy is found too: the sanitizers see nothing wrong with one. A second
+family hands back literals: a struct, bare, in an option, an enum or an arm, over
+every pair of 16 ways to name a field. One with a value of its own must own every
+field, one without must lend them all. A third hands back a `: ~` name that
+begins as one of 12 things, the function's own or lent to it, and is given two
+others under two conditions: the result is whose the value is that the name
+holds on that path, not whose the last `=` in the text gave it. It says
+nothing of types without a copy, whose returns are often refused
+(`tools/fuzz/holes/`), of raw strings and slices, and of closures.
+
 ## Fault injection (`faults.sh`)
 
 `tools/fuzz/faults.sh [--all] [--seeds "1 2 3"] [NAME…]` runs tests of the

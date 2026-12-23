@@ -33,7 +33,7 @@ SCALARS = {"i", "u", "f", "b", "i8", "i16", "i32", "u16", "u32", "u64", "f32",
 
 class Var:
     __slots__ = ("id", "name", "ty", "kind", "line", "depth", "mut", "blk", "byref", "carried",
-                 "handon", "slot", "kept", "cpcopy", "taken", "agglend", "envown", "unlinked", "owned_slice")
+                 "handon", "slot", "kept", "cpcopy", "taken", "agglend", "aggcopy", "aggpcopy", "aggdyn", "envown", "unlinked", "owned_slice")
 
     def __init__(self, vid, name, ty, kind, line, depth):
         self.id, self.name, self.ty, self.kind, self.line, self.depth = vid, name, ty, kind, line, depth
@@ -46,6 +46,9 @@ class Var:
         self.unlinked = False  # a binding of a call's result codegen linked to no owner (nurlc's IR only, AGORA-1005)
         self.cpcopy = False   # a value codegen copied into a by-pointer capture where its call lent (nurlc's IR only, agora #884)
         self.taken = False    # a capture the closure's env takes over (nurlc's IR only: capture flag 4, agora #868, #887)
+        self.aggcopy = False  # a literal codegen copied every field into that it was given lent (nurlc's IR only, AGORA-1577)
+        self.aggpcopy = False  # …and the parameters it names whole
+        self.aggdyn = False  # a returned literal over a parameter named whole and other lends: codegen copied those where the function takes that one over
         self.agglend = False  # a returned literal codegen built without copying a field it was given lent (nurlc's IR only, agora #907)
         self.envown = False   # a handle capture a returned closure's env owns (nurlc's IR only: capture flag 2048, AGORA-978); the engine does not ask it
 

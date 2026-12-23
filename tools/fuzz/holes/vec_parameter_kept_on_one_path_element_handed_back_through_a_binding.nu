@@ -1,7 +1,8 @@
 // vec_parameter_kept_on_one_path_element_handed_back_through_a_binding: `: String e ( vec_at [String] p 0 )  ^ e`, p a `( Vec String )` pushed into a Vec on another path
 // Closed: a `:` binding's lend out of a parameter the function takes over on another path is judged at `^` as the returned call is (agora #743): parked, refused at module end (__pfo_bind_lends, agora #765).
 // main 9052104: AddressSanitizer: heap-use-after-free.
-// map: §7.6 | A2 | rejected | - | agora #765: a vec_at element of a kept parameter handed back through a binding
+// Since AGORA-1577 accepted: what a return lends out of a parameter the function takes over is copied, however it is reached.
+// map: §7.6 | A2 | runs-clean | - | agora #765: a vec_at element of a kept parameter handed back through a binding
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
