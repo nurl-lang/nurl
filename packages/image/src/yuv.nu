@@ -284,40 +284,40 @@ simd @ __yuv_rgb ( Slice u ) ly ( Slice u ) lb ( Slice u ) lr ( Slice u ) out i 
 }
 
 // One row across: each output the weighted sum of its box, in 1/4096.
-@ __yuv_box_across ( Slice u ) row ( Slice YuvBox ) spans ( Slice i32 ) out → v {
+@ __yuv_box_across ( Slice u ) row ( Slice YuvBox ) spans ( Slice i ) out → v {
     : ~ i k 0
     : i n ( slice_len [YuvBox] spans )
     ~ < k n {
         : YuvBox s ( slice_at [YuvBox] spans k )
-        : ~ i32 sum * # i32 ( slice_at [u] row . s first ) . s head
+        : ~ i sum * # i ( slice_at [u] row . s first ) # i . s head
         ? > . s n 1 {
             : i last - + . s first . s n 1
             : ~ i32 whole 0
             : ~ i x + . s first 1
             ~ < x last { = whole + whole # i32 ( slice_at [u] row x ) = x + x 1 }
-            = sum + + sum * whole 4096 * # i32 ( slice_at [u] row last ) . s tail
+            = sum + + sum * # i whole 4096 * # i ( slice_at [u] row last ) # i . s tail
         } {}
-        ( slice_put [i32] out k sum )
+        ( slice_put [i] out k sum )
         = k + k 1
     }
 }
 
 // `acc` += row · weight, for the pass down.
-simd @ __yuv_box_add ( Slice i ) acc ( Slice i32 ) row i weight → v {
-    : i n ( slice_len [i32] row )
+simd @ __yuv_box_add ( Slice i ) acc ( Slice i ) row i weight → v {
+    : i n ( slice_len [i] row )
     : ( Slice i ) a ( slice_prefix [i] acc n )
     : ~ i x 0
-    ~ < x n { ( slice_put [i] a x + ( slice_at [i] a x ) * # i ( slice_at [i32] row x ) weight ) = x + x 1 }
+    ~ < x n { ( slice_put [i] a x + ( slice_at [i] a x ) * ( slice_at [i] row x ) weight ) = x + x 1 }
 }
 
 // Plane `p` of a picture `f`, averaged to w × h, into `out`.
 @ __yuv_box ( Slice u ) data YuvPic f YuvPlane p i w i h ( Slice u ) out → v {
     : ( Vec YuvBox ) xs ( __yuv_spans . p width w )
     : ( Vec YuvBox ) ys ( __yuv_spans . p height h )
-    : ( Vec i32 ) line_v ( vec_zeroed [i32] w )
+    : ( Vec i ) line_v ( vec_zeroed [i] w )
     : ( Vec i ) acc_v ( vec_zeroed [i] w )
     : ( Vec u ) keep_v ( vec_zeroed [u] . p width )
-    : ( Slice i32 ) line ( slice_from_vec [i32] line_v )
+    : ( Slice i ) line ( slice_from_vec [i] line_v )
     : ( Slice i ) acc ( slice_from_vec [i] acc_v )
     // the area of a box, in the same units as the sums
     : ~ i row 0

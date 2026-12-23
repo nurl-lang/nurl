@@ -117,10 +117,11 @@ Image.fromarray((rng.random((29,37,3))*255).astype(np.uint8),"RGB").save(
 PY
 
 echo "[3/5] PNG/PPM round-trip (pixel-exact)"
+V=0
 for n in rgb rgba gray pal; do
-    "$WORK/roundtrip" "$WORK/$n.png" "$WORK/$n.out.png" "$WORK/$n.out.ppm" >/dev/null 2>&1
+    "$WORK/roundtrip" "$WORK/$n.png" "$WORK/$n.out.png" "$WORK/$n.out.ppm" >/dev/null 2>&1 || { echo "  FAIL $n: roundtrip"; V=1; }
 done
-python3 - "$WORK" <<'PY'
+python3 - "$WORK" <<'PY' || V=1
 import sys; from PIL import Image
 W=sys.argv[1]; f=0
 for n in ("rgb","rgba","gray","pal"):
@@ -132,19 +133,18 @@ for n in ("rgb","rgba","gray","pal"):
     print(f"  {'PASS' if list(ref.convert('RGB').getdata())==list(oppm.getdata()) else 'FAIL'} {n}: decode→PPM");  f+= list(ref.convert('RGB').getdata())!=list(oppm.getdata())
 sys.exit(1 if f else 0)
 PY
-V=$?
 
 echo "[3b/5] PNG feature matrix (bit depths, 16-bit, tRNS, Adam7 — pixel-exact)"
 mkdir -p "$WORK/pm"
-python3 tests/png_matrix.py gen "$WORK/pm"
+python3 tests/png_matrix.py gen "$WORK/pm" || V=1
 for n in $(cat "$WORK/pm/cases.txt"); do
-    "$WORK/roundtrip" "$WORK/pm/$n.png" "$WORK/pm/$n.out.png" "$WORK/pm/$n.out.ppm" >/dev/null 2>&1 || true
+    "$WORK/roundtrip" "$WORK/pm/$n.png" "$WORK/pm/$n.out.png" "$WORK/pm/$n.out.ppm" >/dev/null 2>&1 || { echo "  FAIL $n: roundtrip"; V=1; }
 done
 python3 tests/png_matrix.py check "$WORK/pm" || V=1
 
 echo "[4/5] JPEG decode, sequential + progressive (identical to Pillow's)"
 for n in j444 j420 jgray p444 p420 pgray pnoise; do
-    "$WORK/roundtrip" "$WORK/$n.jpg" "$WORK/$n.d.png" "$WORK/$n.out.ppm" >/dev/null 2>&1
+    "$WORK/roundtrip" "$WORK/$n.jpg" "$WORK/$n.d.png" "$WORK/$n.out.ppm" >/dev/null 2>&1 || { echo "  FAIL $n: roundtrip"; V=1; }
 done
 python3 - "$WORK" <<'PY'
 import sys, numpy as np; from PIL import Image
@@ -159,11 +159,17 @@ sys.exit(1 if f else 0)
 PY
 [ $? = 0 ] || V=1
 mkdir -p "$WORK/jm"
-python3 tests/jpeg_matrix.py gen "$WORK/jm"
+python3 tests/jpeg_matrix.py gen "$WORK/jm" || V=1
 for n in $(cat "$WORK/jm/cases.txt"); do
-    "$WORK/roundtrip" "$WORK/jm/$n.jpg" "$WORK/jm/$n.out.png" "$WORK/jm/$n.out.ppm" >/dev/null 2>&1 || true
+    "$WORK/roundtrip" "$WORK/jm/$n.jpg" "$WORK/jm/$n.out.png" "$WORK/jm/$n.out.ppm" >/dev/null 2>&1 || { echo "  FAIL $n: roundtrip"; V=1; }
 done
 python3 tests/jpeg_matrix.py check "$WORK/jm" || V=1
+# a component no scan comes for is missing, not decoded
+if $NURL tests/jpeg_whole.nu "$WORK/whole" >/dev/null 2>"$WORK/build.err"; then
+    got=$("$WORK/whole" "$WORK/jm/three_scans.jpg" "$WORK/jm/one_scan_of_three.jpg" "$WORK/j420.jpg" | tr '\n' ' ')
+    if [ "$got" = "1 2 1 " ]; then echo "  PASS a missing component is reported"
+    else echo "  FAIL a missing component is reported: $got"; V=1; fi
+else echo "  FAIL could not build jpeg_whole:"; tail -8 "$WORK/build.err"; V=1; fi
 
 echo "[5/5] JPEG encode (444/420/422/gray; self-decode + Pillow re-decode)"
 python3 - "$WORK" <<'PY'

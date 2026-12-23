@@ -70,6 +70,7 @@ $ `yuv.nu`
     i ss i se i ah i al
     i eobrun
     b short  // some scan's data ended before its blocks did
+    i seen  // bit k: some scan coded component k
 }
 
 @ __jpg_u16 ( Slice u ) d i p → i { ^ | << ( slice_byte d p ) 8 ( slice_byte d + p 1 ) }
@@ -123,6 +124,19 @@ $ `yuv.nu`
     ^ @ ?JpegInfo { T @ JpegInfo { f size progressive } }
 }
 
+// The blocks any JPEG of the picture has. A scan of several components codes
+// some more, the padding, and scans of one do not.
+@ __jpg_blocks YuvPic f → i {
+    : ~ i n 0
+    : ~ i k 0
+    ~ < k . f planes {
+        : YuvPlane p ( yuv_plane f k )
+        = n + n * / + . p width 7 8 / + . p height 7 8
+        = k + k 1
+    }
+    ^ n
+}
+
 // ── Walking the segments ────────────────────────────────────────────
 
 // The segment at or after `p`: its marker, payload and end. `code` 0: the
@@ -162,7 +176,7 @@ $ `yuv.nu`
                 T x → {
                     // Every block takes at least a bit, so a few bytes that
                     // name a huge picture allocate nothing.
-                    ? > / . x size 64 * ( slice_len [u] d ) 8 {
+                    ? > ( __jpg_blocks . x pic ) * ( slice_len [u] d ) 8 {
                         = __img_err `JPEG: too little data for the size it names`
                         ^ @ ?JpegInfo { F }
                     } {}
@@ -255,6 +269,7 @@ $ `yuv.nu`
         = . c pred 0
         ( vec_put [JComp] . j comp ci c )
         ( vec_push [i] . j scomp ci )
+        = . j seen | . j seen << 1 ci
         = s + s 1
     }
     ^ T
@@ -585,7 +600,7 @@ inline @ __jpg_prog_fix inout JBits b ( Slice i16 ) blk i at i one → v {
         ( vec_zeroed [i32] 256 ) ( vec_zeroed [i32] * 8 JHUFF_WORDS ) 0
         ( jpeg_zigzag ) ( vec_new [i16] ) 0
         ( vec_new [i] ) 0 63 0 0
-        0 F
+        0 F 0
     }
 }
 
@@ -655,7 +670,8 @@ inline @ __jpg_prog_fix inout JBits b ( Slice i16 ) blk i at i one → v {
     ? == scans 0 { ^ 0 } {}
     ? . f progressive { ( __jpg_prog_finish j dst ) } {}
     = __img_err ``
-    ^ ? . j short 2 1
+    // a component no scan came for is missing as well
+    ^ ? | . j short != . j seen - << 1 . . f pic planes 1 2 1
 }
 
 // What a block no scan reaches reads as.

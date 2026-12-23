@@ -109,6 +109,13 @@ $ `src/yuv.nu`
     : YuvSmall one ( yuv_shrink q g g g 1 1 )
     ( is t `4 to 1: the mean of all` # i ( vec_at [u] . one data 0 ) 75 )
 
+    : i long 70000
+    : ( Vec u ) row ( vec_new [u] )
+    ~ < ( vec_len [u] row ) long { ( vec_push [u] row # u 255 ) }
+    : ( Slice u ) l ( slice_from_vec [u] row )
+    : YuvSmall dot ( yuv_shrink ( grey_pic long 1 ) l l l 1 1 )
+    ( is t `70000 white samples to 1: white` # i ( vec_at [u] . dot data 0 ) 255 )
+
     ( nurl_print `more than eight bits\n` )
     // 1023 and 512 and 2 of 10 bits, low byte first
     : ( Vec u ) deep ( bytes `255 3 0 2 2 0` )
