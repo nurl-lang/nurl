@@ -282,6 +282,10 @@ $ `stdlib/core/slice.nu`
     ( llm_set_mtp_file ( string_data f ) | asked named )
 }
 
+@ __nl_draft_asked ArgParser p → b {
+    ^ ( dec_k_asked ?? ( string_to_int ( args_value_or p `draft` `-1` ) ) { T k → k F _ → -1 } )
+}
+
 @ __nl_print_ids ( Vec i ) ids → v {
     : String m ( string_new )
     : ~ i k 0
@@ -1239,7 +1243,7 @@ $ `stdlib/core/slice.nu`
             // __nl_resolve_or_fetch already reported why
             ^ 1
         }
-        ( __nl_mtp_set carg ( string_data cres ) ( args_present p `draft` ) )
+        ( __nl_mtp_set carg ( string_data cres ) ( __nl_draft_asked p ) )
         : i rc ( __nl_chat ( string_data cres ) p )
         ^ rc
     } {}
@@ -1487,7 +1491,7 @@ $ `stdlib/core/slice.nu`
         : ~ String bres ( string_new )
         ?? ( __nl_resolve_or_fetch broot bmarg ) { T pth → { = bres pth } F → {} }
         ? > ( string_len bres ) 0 {} { ^ 1 }
-        ( __nl_mtp_set bmarg ( string_data bres ) F )
+        ( __nl_mtp_set bmarg ( string_data bres ) ( dec_k_asked -1 ) )
         ?? ( llm_open ( string_data bres ) bwant ) {
             T m → {
                 // (the context the device gave must hold the prompt and the
@@ -1575,7 +1579,7 @@ $ `stdlib/core/slice.nu`
         ? ( nurl_str_eq ( string_data sctx ) `max` ) { = want_ctx -1 } {}
         : ~ i rc2 0
         : String wpath ( args_value_or p `weights` `` )
-        ( __nl_mtp_set mparg mp ( args_present p `draft` ) )
+        ( __nl_mtp_set mparg mp ( __nl_draft_asked p ) )
         ?? ( llm_open_st mp ( string_data wpath ) want_ctx ) {
             T m → {
                 : Tok t ( Tok_share ( llm_tok m ) )

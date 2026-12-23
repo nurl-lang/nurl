@@ -70,12 +70,22 @@ $ `lproc.nu`
 // drafts 1 (~0.85 of it survives greedy: +30 % tokens a second, where 3
 // drafts gain ~0).
 @ dec_k_for Llm m → i {
+    : i n ( __dec_k_env )
+    ^ ? >= n 0 n ? ( llm_mtp_moe m ) 1 3
+}
+
+// NURLLAMA_DRAFT, -1 when it is not set (or no number).
+@ __dec_k_env → i {
     ?? ( env_get `NURLLAMA_DRAFT` ) {
-        T v → { ?? ( string_to_int v ) { T n → { ^ n } F _ → {} } }
+        T v → { ?? ( string_to_int v ) { T n → { ^ ? < n 0 -1 n } F _ → {} } }
         F → {}
     }
-    ^ ? ( llm_mtp_moe m ) 1 3
+    ^ -1
 }
+
+// Did somebody ask for drafts — the command line's `k` (-1: it says nothing),
+// else NURLLAMA_DRAFT?
+@ dec_k_asked i k → b { ^ > ? < k 0 ( __dec_k_env ) k 0 }
 
 // A step drafts no further than a draft the MTP block itself gives less
 // than this probability (NURLLAMA_DRAFT_PMIN): the next one would hang on

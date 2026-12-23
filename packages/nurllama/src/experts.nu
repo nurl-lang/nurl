@@ -194,6 +194,8 @@ $ `kernels.nu`
 
 : i XC_BAD_FILE 2  // a read of the file
 
+: i XC_BAD_LOAD 3  // the load through its mapping (__lm_xp_fill)
+
 @ xc_flow_none → XcFlow {
     ^ @ XcFlow { F T 0 0 0 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0
         ( vec_new [XcRead] ) ( vec_new [XcLand] ) ( vec_new [GkXfer] ) ( vec_new [i] ) ( vec_new [GpuMark] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 1 ( gk_buf_none GK_I64 ) }

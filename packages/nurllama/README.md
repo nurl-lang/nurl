@@ -679,7 +679,7 @@ experts fit the device. With fewer, a draft's own experts cost more loads
 than the draft saves (NemoChonk-Nano-95B on a 24 GB card, 35 % of its experts
 resident: 47 tok/s with drafts, 62 without), and a block that was only found
 is left off; one named by `--mtp FILE` or the config, or asked for with
-`--draft`, is used all the same. `--mtp off` (or `NURLLAMA_MTP=0`) runs
+`--draft` or `NURLLAMA_DRAFT`, is used all the same. `--mtp off` (or `NURLLAMA_MTP=0`) runs
 without the block.
 
 Drafting runs on CUDA only: its verification keeps every drafted

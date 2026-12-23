@@ -9891,11 +9891,15 @@ $ `stdlib/core/slice.nu`
     ^ out
 }
 
-// The first `n` transfers out are over (they go one after another: the last
-// of them last). F: one failed.
+// The first `n` transfers out are over. F: one of them failed.
 @ __lm_ram_over LlmImpl m i n → b {
-    ? | == n 0 < ( vec_len [GkXfer] . . . m xc ram wb ) n { ^ T } {}
-    ^ ?? ( vec_get [GkXfer] . . . m xc ram wb - n 1 ) { T x → ( gk_xfer_wait x ) F → T }
+    : ~ b ok T
+    : ~ i j 0
+    ~ & < j n < j ( vec_len [GkXfer] . . . m xc ram wb ) {
+        ?? ( vec_get [GkXfer] . . . m xc ram wb j ) { T x → { = ok & ( gk_xfer_wait x ) ok } F → {} }
+        = j + j 1
+    }
+    ^ ok
 }
 
 // Layer L's picks, and what they need on its way. F, and nothing was begun:
@@ -9957,18 +9961,15 @@ $ `stdlib/core/slice.nu`
     ? < ( vec_len [i] vs ) + nr nf { ^ F } {}
     : ( Vec i ) sl ( xc_clean_first . m xc vs )
     : ~ i j 0
+    ~ < j + nr nf {
+        : b _e ( vec_set [i] esl ? < j nr ( vec_at [i] es j ) ( vec_at [i] fe - j nr ) ( vec_at [i] sl j ) )
+        = j + j 1
+    }
+    // (the kernels read the slots off this table: without it, nothing)
+    ? ( gk_dbuf_upload_i kit . . m xc esld esl ) {} { ^ F }
     = . . m xc hits - + . . m xc hits uses + nr nf
     = j 0
-    ~ < j nr {
-        ( xc_ram_wanted . m xc + * L nx ( vec_at [i] es j ) )
-        : b _e ( vec_set [i] esl ( vec_at [i] es j ) ( vec_at [i] sl j ) )
-        = j + j 1
-    }
-    = j 0
-    ~ < j nf {
-        : b _e ( vec_set [i] esl ( vec_at [i] fe j ) ( vec_at [i] sl + nr j ) )
-        = j + j 1
-    }
+    ~ < j nr { ( xc_ram_wanted . m xc + * L nx ( vec_at [i] es j ) ) = j + j 1 }
     = j 0
     ~ < j ( vec_len [i] sl ) { ( xc_pin . m xc ( vec_at [i] sl j ) ) = j + j 1 }
     // what they hold and RAM has not got goes there, in the slots' order
@@ -9995,7 +9996,7 @@ $ `stdlib/core/slice.nu`
     }
     ? != % nd LM_FLOW_SAVE 0 { ( vec_push [GkXfer] . . . m xc ram wb ( gk_xfer_after kit from ( vec_new [GkPinCopy] ) dns ) ) } {}
     = . . . m xc flow on T
-    = . . . m xc flow ok ( gk_dbuf_upload_i kit . . m xc esld esl )
+    = . . . m xc flow ok T
     = . . . m xc flow L L
     = . . . m xc flow chunk 0
     ( vec_clear [i] . . . m xc flow ss ) ( vec_clear [i] . . . m xc flow sv ) ( vec_clear [i] . . . m xc flow fs ) ( vec_clear [i] . . . m xc flow fv )
@@ -10033,6 +10034,7 @@ $ `stdlib/core/slice.nu`
     : ( Vec i ) es ( mem_dup . . . m xc flow fe )
     : ( Vec i ) ss ( mem_dup . . . m xc flow fs )
     : i n ( vec_len [i] es )
+    ? ( __lm_ram_over m ( vec_len [GkXfer] . . . m xc ram wb ) ) {} { ( __lm_flow_bad m XC_BAD_OUT ) }
     ( __lm_ram_join m )
     ? & . . . m xc flow ok ( __lm_xp_fill m L es ss ) {
         : ~ i j 0
@@ -10040,7 +10042,7 @@ $ `stdlib/core/slice.nu`
         = . . . m xc flow asked n
         = . . . m xc flow left n
         = . . . m xc flow read n
-    } { ( __lm_flow_bad m XC_BAD_FILE ) }
+    } { ( __lm_flow_bad m XC_BAD_LOAD ) }
 }
 
 // Something more on its way, if there is room and it is ready: a batch the
@@ -10176,7 +10178,7 @@ $ `stdlib/core/slice.nu`
     : String bm ( string_from `nurllama: layer ` )
     ( string_push_int bm L )
     : i why . . . m xc flow why
-    ( string_push_str bm ? == why XC_BAD_OUT `: a copy of an expert to RAM failed` ? == why XC_BAD_FILE `: reading an expert from the file failed` `: copying an expert to the device failed` )
+    ( string_push_str bm ? == why XC_BAD_OUT `: a copy of an expert to RAM failed` ? == why XC_BAD_FILE `: reading an expert from the file failed` ? == why XC_BAD_LOAD `: loading experts through the file's mapping failed` `: copying an expert to the device failed` )
     ( string_push_str bm ` — the ones still missing are loaded one after another` )
     ( nurl_eprintln ( string_data bm ) )
     ( __lm_flow_quiet m )

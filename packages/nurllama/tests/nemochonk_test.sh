@@ -136,6 +136,7 @@ if [ "$BACKENDS" != cpu ]; then
         if ! grep -q "routed experts: $sl of 1200" "$WORK/err"; then bad "2053 positions, $sl slots, $e: not streamed"
         elif ! cmp -s "$WORK/whole" "$WORK/o"; then bad "2053 positions, $sl slots, $e: logits differ from the resident run's"
         elif [ "$e" != NURLLAMA_LAYER_MAJOR=0 ] && [ "$W" != 4 ]; then bad "2053 positions, $sl slots, $e: $W routings waited for, not one a layer"
+        elif grep -q 'loaded one after another' "$WORK/err"; then bad "2053 positions, $sl slots, $e: a load failed and was repaired"
         else ok "2053 positions, $sl slots, $e: the resident run's logits, $W routings waited for"; fi
     done; done
     # (… and prompt after prompt through one server, more experts than slots,
@@ -153,7 +154,7 @@ if [ "$BACKENDS" != cpu ]; then
     for e in NURLLAMA_EXPERT_RAM=3 NURLLAMA_EXPERT_RAM=64 "NURLLAMA_EXPERT_RAM=3 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_DIRECT=1"; do
         got=$(prompts NURLLAMA_EXPERT_SLOTS=130 $e)
         n=$(grep -c 'layer-major prefill' "$WORK/srv"); r=$(sed -n 's/.*prompt .* loads (\([0-9]*\) from RAM.*reply.*/\1/p' "$WORK/srv" | awk '{ n += $1 } END { print n + 0 }')
-        [ -n "$want" ] && [ "$want" = "$got" ] && [ "$n" -ge 3 ] && [ "$r" -gt 0 ] && ok "three prompts through one server, $e: the resident server's texts ($r experts from RAM)" || bad "three prompts through one server, $e: $n layer-major, $r experts from RAM"
+        [ -n "$want" ] && [ "$want" = "$got" ] && [ "$n" -ge 3 ] && [ "$r" -gt 0 ] && ! grep -q 'loaded one after another' "$WORK/srv" && ok "three prompts through one server, $e: the resident server's texts ($r experts from RAM)" || bad "three prompts through one server, $e: $n layer-major, $r experts from RAM"
     done
 fi
 
@@ -190,8 +191,8 @@ if [ "$BACKENDS" = cpu ]; then echo "  SKIP (CUDA only)"; else
     # when fewer do — unless it is named, or drafts are asked for)
     mkdir "$WORK/beside"; ln -s "$WORK/q.gguf" "$WORK/beside/tiny-Q8_0.gguf"; ln -s "$WORK/mtp.gguf" "$WORK/beside/mtp-tiny-Q8_0.gguf"
     drafts() { env NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=$1 "$NL" run "$WORK/beside/tiny-Q8_0.gguf" "$SHORT" -n 2 --temp 0 --ctx max "${@:2}" >/dev/null 2>"$WORK/err" || { printf 'rc%s' $?; return; }; grep -c 'the MTP block drafts for this model' "$WORK/err"; }
-    r="$(drafts 700)$(drafts 500)$(drafts 500 --mtp "$WORK/mtp.gguf")$(drafts 500 --draft 1)"
-    [ "$r" = 1011 ] && ok "a block found is used when half of the experts fit; one named, or drafts asked for, always" || bad "drafts by the experts that fit: $r"
+    r="$(drafts 700)$(drafts 500)$(drafts 500 --mtp "$WORK/mtp.gguf")$(drafts 500 --draft 1)$(NURLLAMA_DRAFT=1 drafts 500)$(NURLLAMA_DRAFT=1 drafts 500 --draft 0)"
+    [ "$r" = 101110 ] && ok "a block found is used when half of the experts fit; one named, or drafts asked for, always" || bad "drafts by the experts that fit: $r"
     # (a block with another latent width)
     "$PY" - "$WORK/mtp.gguf" "$WORK/mtp-other.gguf" <<'PYEOF'
 import sys
