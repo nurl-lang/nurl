@@ -46,7 +46,8 @@
 // same reader / writer / table, and the last owner releases it (a writer's
 // last owner closes its file). `csv_reader_free` / `csv_dict_reader_free`
 // / `csv_table_free` are early releases (optional); `csv_writer_close` /
-// `csv_dict_writer_close` close the file now. A failed `csv_table_load*` returns an empty
+// `csv_dict_writer_close` close the file now and say whether every row
+// reached it; `csv_writer_ok` asks before that. A failed `csv_table_load*` returns an empty
 // table that `csv_table_ok` answers F for (every accessor reads it as a table of no rows).
 
 $ `stdlib/core/string.nu`
@@ -367,12 +368,22 @@ $ `stdlib/core/rcbox.nu`
     ? . w crlf_terminator { ( nurl_file_write file `\r\n` ) } { ( nurl_file_write file `\n` ) }
 }
 
-// Close the file now (a later write is a no-op); the writer itself goes
-// with its last owner.
-@ csv_writer_close CSVWriter w__h → v {
+// Is the file open, and every row so far on its way to it? F for a path that
+// could not be opened, after a write that failed, and once it is closed.
+@ csv_writer_ok CSVWriter w__h → b {
     : *CSVWriterImpl w ( __CSVWriter_ptr w__h )
-    ? != 0 # i . w f { ( nurl_file_close . w f ) } {}
+    ^ & != 0 # i . w f == 0 # i ( ferror # *u . w f )
+}
+
+// Close the file now (a later row goes nowhere); the writer itself goes with
+// its last owner. T when every row reached the file: it was open, and no
+// write failed, the last one included. F for one that is closed already.
+@ csv_writer_close CSVWriter w__h → b {
+    : *CSVWriterImpl w ( __CSVWriter_ptr w__h )
+    ? == 0 # i . w f { ^ F } {}
+    : i rc ( nurl_file_close . w f )
     = . w f # *v 0
+    ^ == 0 rc
 }
 
 // ── CSVDictWriter ──────────────────────────────────────────────────
@@ -427,10 +438,10 @@ $ `stdlib/core/rcbox.nu`
     ( csv_writer_writerow . dw writer line )
 }
 
-// Close the underlying file now (as csv_writer_close does).
-@ csv_dict_writer_close CSVDictWriter dw__h → v {
+// Close the underlying file now, with csv_writer_close's answer.
+@ csv_dict_writer_close CSVDictWriter dw__h → b {
     : *CSVDictWriterImpl dw ( __CSVDictWriter_ptr dw__h )
-    ( csv_writer_close . dw writer )
+    ^ ( csv_writer_close . dw writer )
 }
 
 // ── CSVTable: arena-backed bulk container ──────────────────────────
@@ -1105,7 +1116,7 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
 }
 
 // Write the table to `path` using `dia`. Returns T on success, F if
-// the file could not be opened. Cells are emitted as raw byte ranges
+// the file could not be opened or not all of it could be written. Cells are emitted as raw byte ranges
 // from `content` (zero-copy) unless RFC 4180 quoting is required.
 @ csv_table_write CSVTable t__h s path CSVDialect dia → b {
     : *CSVTableImpl t ( __CSVTable_ptr t__h )
@@ -1157,8 +1168,7 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
         ( nurl_file_write_byte fh 10 )
         = ri + ri 1
     }
-    ( nurl_file_close fh )
-    ^ T
+    ^ == 0 ( nurl_file_close fh )
 }
 
 // ── Sort / filter / truncate ───────────────────────────────────────

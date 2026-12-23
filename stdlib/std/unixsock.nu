@@ -164,8 +164,12 @@ $ `stdlib/core/slice.nu`
     ^ ( unix_listen_with_backlog path 128 )
 }
 
+// Did a signal interrupt the call that just failed? It is made again then.
+@ __un_again → b { ^ == ( nurl_errno_get ) ( posix_const `EINTR` ) }
+
 @ unix_accept UnixListener l → !UnixConn UnixErr {
-    : i32 cfd ( accept # i32 . l fd # s 0 # s 0 )
+    : ~ i32 cfd ( accept # i32 . l fd # s 0 # s 0 )
+    ~ & < # i cfd 0 ( __un_again ) { = cfd ( accept # i32 . l fd # s 0 # s 0 ) }
     ? < # i cfd 0 { ^ @ !UnixConn UnixErr { F UnixAccept } } {}
     ^ @ !UnixConn UnixErr { T @ UnixConn { # i cfd } }
 }
@@ -181,8 +185,10 @@ $ `stdlib/core/slice.nu`
     : i32 fd ( socket # i32 ( posix_const `AF_UNIX` ) # i32 ( posix_const `SOCK_STREAM` ) # i32 0 )
     ? < # i fd 0 { ^ @ !UnixConn UnixErr { F UnixSocket } } {}
     : ( Vec u ) addr ( __un_addr path )
-    : i32 cr ( connect fd # *u ( vec_data [u] addr ) # i32 ( __un_socklen path ) )
-    ? < # i cr 0 {
+    : ~ i32 cr ( connect fd # *u ( vec_data [u] addr ) # i32 ( __un_socklen path ) )
+    ~ & < # i cr 0 ( __un_again ) { = cr ( connect fd # *u ( vec_data [u] addr ) # i32 ( __un_socklen path ) ) }
+    // (EISCONN: the interrupted one had connected)
+    ? & < # i cr 0 != ( nurl_errno_get ) ( posix_const `EISCONN` ) {
         : i _c ( close # i fd )
         ^ @ !UnixConn UnixErr { F UnixConnect }
     } {}
@@ -204,7 +210,7 @@ $ `stdlib/core/slice.nu`
     ? <= max 0 { ^ @ !( Vec u ) UnixErr { T ( vec_new [u] ) } } {}
     : ( Vec u ) buf ( vec_with_cap [u] max )
     : *u dst ( vec_data [u] buf )
-    : i n ( read . c fd dst max )
+    : i n ( nurl_fd_read . c fd dst max )
     ? < n 0 {
         ^ @ !( Vec u ) UnixErr { F UnixRead }
     } {}
@@ -217,7 +223,7 @@ $ `stdlib/core/slice.nu`
     : *u data ( vec_data [u] bytes )
     : ~ i off 0
     ~ < off total {
-        : i n ( write . c fd # *u + # i data off - total off )
+        : i n ( nurl_fd_write . c fd # *u + # i data off - total off )
         ? < n 0 { ^ @ !v UnixErr { F UnixWrite } } {}
         ? == n 0 { ^ @ !v UnixErr { F UnixClosed } } {}
         = off + off n
@@ -230,7 +236,7 @@ $ `stdlib/core/slice.nu`
     : ~ i off 0
     : *u data # *u text
     ~ < off len {
-        : i n ( write . c fd # *u + # i data off - len off )
+        : i n ( nurl_fd_write . c fd # *u + # i data off - len off )
         ? < n 0 { ^ @ !v UnixErr { F UnixWrite } } {}
         ? == n 0 { ^ @ !v UnixErr { F UnixClosed } } {}
         = off + off n

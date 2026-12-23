@@ -149,7 +149,7 @@ $ `stdlib/core/rcbox.nu`
     : *FsWatchImpl st ( __fsw w )
     ? < . st fd 0 { ^ @ !FsWatchEvent FsWatchErr { F FwClosed } } {}
     ~ >= . st pos . st lim {
-        : i n ( read . st fd ( vec_data [u] . st buf ) FSW_BUF_CAP )
+        : i n ( nurl_fd_read . st fd ( vec_data [u] . st buf ) FSW_BUF_CAP )
         ? == n 0 { ^ @ !FsWatchEvent FsWatchErr { F FwClosed } } {}
         ? < n 0 { ^ @ !FsWatchEvent FsWatchErr { F FwRead } } {}
         = . st pos 0

@@ -196,7 +196,7 @@ raw : TermState { i fd ( Vec u ) saved }
 
 // read(2) of one byte into the caller's `b` (its place, for the call).
 @ __term_read_byte inout u b → i {
-    ^ ( read 0 # *u ( mem_addr b ) 1 )
+    ^ ( nurl_fd_read 0 # *u ( mem_addr b ) 1 )
 }
 
 // Terminal display width of one Unicode scalar (0 for controls and combining
