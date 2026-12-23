@@ -5079,7 +5079,7 @@ unsafe @ note_unsafe_item s pos s what → v {
 // (`__lentvia`, __lent_via).
 : ~ i g_lentvia_n 0
 // How many bindings of the function being compiled may hold a field of a
-// parameter that an `=` gave them (__fsrc_set).
+// parameter (__fsrc_set).
 : ~ i g_fheldp_n 0
 // How many bindings of the function being compiled took over a `% Drop`
 // parameter's own value (`: R q p`, `__pmove`): none, and the summary
@@ -63580,9 +63580,13 @@ unsafe @ __src_has_raw_ptr s text → b {
 // other runs. What it may hold of a parameter is noted for the function
 // (`fheldp##<f>`), whose return answers for it: __held_params_taken.
 @ __fsrc_set i syms s ptr s ty s rec → v {
-    ? | == 0 ( nurl_sym_len syms `__assign_name__` ) ! ( __clone_supported ty syms ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) rec ) ^ v } {}
-    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) `` )
     : i pi ( __param_index syms ( nurl_sym_get2 syms ( str_first_word rec ) `__pname` ) )
+    ? | == 0 ( nurl_sym_len syms `__assign_name__` ) ! ( __clone_supported ty syms ) {
+        ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) rec )
+        ? >= pi 0 { = g_fheldp_n + g_fheldp_n 1 } {}
+        ^ v
+    } {}
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) `` )
     ? >= pi 0 { ( __fheldp_add syms ptr ( nurl_str_int pi ) ) } {}
 }
 
@@ -63615,7 +63619,10 @@ unsafe @ __src_has_raw_ptr s text → b {
     ? == 0 g_fheldp_n { ^ ( nurl_str_cat `` `` ) } {}
     : s self ( nurl_sym_get syms `__fn_self_name__` )
     : s pre ( nurl_str_cat ptr `:` )
+    // (…the one a `:` bound it to, too.)
+    : i fp ( __param_index syms ( nurl_sym_get2 syms ( str_first_word ( nurl_sym_get2 syms ptr `__fsrc` ) ) `__pname` ) )
     : ~ s rest ( nurl_sym_get g_pending_impl ( nurl_str_cat `fheldp##` self ) )
+    ? >= fp 0 { = rest ( __words_join rest ( nurl_str_cat pre ( nurl_str_int fp ) ) ) } {}
     : ~ s acc ``
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -63637,16 +63644,25 @@ unsafe @ __src_has_raw_ptr s text → b {
 // as __mlent_note says it: the arm's `=` holds after the arm.
 @ __llocal_note i syms s ptr i tt s val → v {
     : i eff ? == tt TT_LBRACE g_blk_tail_eff tt
-    ? ( is_ident_tok eff ) { ( __fheldp_follow syms ptr ( mem_udrop_ptr_of syms ? == tt TT_LBRACE ( nurl_sym_get syms `__tail_name__` ) val ) ) } {}
+    // (`: String m m`: by name the source is this binding itself, and is the one
+    // it shadows, g_let_self_src.)
+    ? ( is_ident_tok eff ) {
+        : s src0 ( mem_udrop_ptr_of syms ? == tt TT_LBRACE ( nurl_sym_get syms `__tail_name__` ) val )
+        ( __fheldp_follow syms ptr ? & ( seq src0 ptr ) != 0 ( nurl_str_len g_let_self_src ) ( mem_udrop_reg_of syms g_let_self_src ) src0 )
+    } {}
     : ~ b part F
     ? | == eff TT_QUEST == eff TT_QUESTQUEST {
         = part != 0 g_join_flends
         // (…and what an arm's binding may hold of a parameter.)
-        : ~ s ids ( nurl_sym_get syms `__last_phi_idents__` )
+        : ~ s ids ( __phi_ids_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
         ~ != 0 ( nurl_str_len ids ) {
             : s id ( str_first_word ids ) = ids ( str_skip_word ids )
             ( __fheldp_follow syms ptr ( mem_udrop_ptr_of syms id ) )
         }
+        // (…or a field an arm reads itself, `? c . p s ( mk )`: of this join, or
+        // of one before it in the function.)
+        : ~ s ps ? == 0 g_fheldp_n `` ( nurl_sym_get g_pending_impl ( nurl_str_cat `joinfp##` ( nurl_sym_get syms `__fn_self_name__` ) ) )
+        ~ != 0 ( nurl_str_len ps ) { ( __fheldp_add syms ptr ( str_first_word ps ) ) = ps ( str_skip_word ps ) }
     } {
         ? & != 0 g_part_n ( is_ident_tok eff ) {
             = part ( __llocal_of syms ( mem_udrop_ptr_of syms ? == tt TT_LBRACE ( nurl_sym_get syms `__tail_name__` ) val ) )
@@ -65589,7 +65605,13 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 
 @ mem_note_field_part i syms s root s ty → v {
     ? == 0 ( nurl_str_len root ) { ^ v } {}
-    ? ( __is_param syms root ) { ( __record_param_idx syms `__fn_retpart__` root ) ^ v } {}
+    ? ( __is_param syms root ) {
+        ( __record_param_idx syms `__fn_retpart__` root )
+        // (…and for a binding of the join, what it may hold: __llocal_note.)
+        = g_fheldp_n + g_fheldp_n 1
+        ( nurl_sym_append_word g_pending_impl ( nurl_str_cat `joinfp##` ( nurl_sym_get syms `__fn_self_name__` ) ) ( nurl_str_int ( __param_index syms root ) ) )
+        ^ v
+    } {}
     ( mem_note_payload_part syms root )
     // (A cursor over a parameter: `T p → . p s` over an option one.)
     : s up ( mem_udrop_ptr_of syms root )
@@ -99116,7 +99138,14 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // with none, by identity is by its flag, which fld_lent says.)
             // (…an owner re-pointed at a parameter, `= r a`, included: its
             // own flag says, __call_owned_by - AGORA-1234.)
-            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) { = fld_idown ( __own_by_identity syms cg __iup F ) } {}
+            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) { = fld_idown ( __own_by_identity syms cg __iup F ) } {
+                // (…and one an `=` gave another binding's value, `= n m`: the
+                // literal takes that value from whichever owns it.)
+                ? & != 0 ( nurl_str_len fld_lent ) != 0 ( nurl_str_len ( __cursor_givers syms __iup ) ) {
+                    = fld_idown ( __own_by_identity syms cg __iup F )
+                    ? != 0 ( nurl_str_len fld_idown ) { = fld_lent ? ( seq fld_lent `1` ) ( __not_i1 cg fld_idown ) ( __and_not cg fld_lent fld_idown ) } {}
+                } {}
+            }
             // (…and lent wherever it does not own its value by identity: a
             // cursor over a parameter, `: ~ String r ( mk )  : String s (
             // either a c )  = r s`, holds the caller's value on the runs s
@@ -99732,6 +99761,16 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                     ( nurl_print `  ` ) ( nurl_print fld_lent ) ( nurl_print ` = xor i1 ` ) ( nurl_print __fpl ) ( nurl_print `, 1\n` )
                 } {}
             }
+        } {}
+        // …and a name's that may hold a field of a parameter this function
+        // takes over: copied on the runs it does (__held_params_taken).
+        ? & & & & & agg_moves_fields ( is_ident_tok fld_first_tt ) != 0 g_fheldp_n != 0 ( nurl_str_len fld_lent ) == g_bck_closure_depth 0 ( __clone_supported fty syms ) {
+            : s __fpa ( __held_params_taken syms cg ( mem_udrop_ptr_of syms fld_first_val ) )
+            ? != 0 ( nurl_str_len __fpa ) {
+                : b __fps ( seq fld_lent `1` )
+                = fval ( mem_emit_cloneif cg fty fval ? __fps __fpa ( __and_i1 cg fld_lent __fpa ) )
+                = fld_lent ? __fps ( __not_i1 cg __fpa ) ( __and_not cg fld_lent __fpa )
+            } {}
         } {}
         // …and a field of a value bound with no owner of its own - `~ e v { ^
         // @ P { 1 . e s } }` - that is part of such a local: copied where it is,
@@ -125833,8 +125872,10 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     : s givers ( __cursor_givers syms up )
     ? != 0 ( nurl_str_len givers ) { ^ ( __not_i1 cg ( __givers_own syms cg up givers ) ) } {}
     : ~ s al ( nurl_sym_get2 syms up `__alias` )
+    // (…and one an `=` gave a borrow, a field say, has nothing to give up on
+    // those runs either.)
     ? == 0 ( nurl_str_len al ) {
-        ^ ? == 0 ( nurl_sym_len2 syms val `__pljk` ) ( nurl_str_cat `` `` ) ( nurl_str_cat lent `` )
+        ^ ? & == 0 ( nurl_sym_len2 syms val `__pljk` ) ! ( __mut_borrow syms up ) ( nurl_str_cat `` `` ) ( nurl_str_cat lent `` )
     } {}
     : ~ s own ``
     ~ != 0 ( nurl_str_len al ) {
@@ -128458,6 +128499,18 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ^ acc
 }
 
+// __held_params_taken for whichever binding an arm of the last join names.
+@ __join_held_params_taken i syms i cg → s {
+    : ~ s acc ``
+    : ~ s ids ( __phi_ids_union ( nurl_sym_get syms `__last_phi_idents__` ) ( nurl_sym_get syms `__last_join_tails__` ) )
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
+        : s t ( __held_params_taken syms cg ( mem_udrop_ptr_of syms id ) )
+        ? != 0 ( nurl_str_len t ) { = acc ( __or_i1 cg acc t ) } {}
+    }
+    ^ acc
+}
+
 // What a returned `?` / `??` join of type `rty` hands its caller — `^`'s
 // and a body's fall-off value's alike: `<ownership bit> <value>`, `` when
 // it is no value a return copies or answers for.
@@ -128471,11 +128524,19 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // local an arm selects moved out on that path (g_join_rdepth, `jmove`),
 // what is left lent is the caller's (agora #186). A join none of whose arms
 // owns what it yields lends it, the same way.
-@ mem_ret_join_own i lex i syms i cg s rty s val b jmove → s {
+@ mem_ret_join_own i lex i syms i cg s rty s val0 b jmove → s {
     : b rcl ( __clone_supported rty syms )
-    : s jo ( nurl_sym_get syms `__last_join_own__` )
+    : ~ s jo ( nurl_str_cat ( nurl_sym_get syms `__last_join_own__` ) `` )
+    ? ! ? != 0 ( nurl_str_len jo ) | rcl ( __is_hown_ty rty ) ( __is_hown_ty rty ) { ^ ( nurl_str_cat `` `` ) } {}
+    // (An arm's name that may hold a field of a parameter this function takes
+    // over: copied on the runs it does, and owned there.)
+    : ~ s val ( nurl_str_cat val0 `` )
+    : s fp ? & rcl != 0 g_fheldp_n ( __join_held_params_taken syms cg ) ``
+    ? != 0 ( nurl_str_len fp ) {
+        = val ( mem_emit_cloneif cg rty val ? == 0 ( nurl_str_len jo ) fp ( __and_not cg fp jo ) )
+        = jo ( __or_i1 cg jo fp )
+    } {}
     : b some_own != 0 ( nurl_str_len jo )
-    ? ! ? some_own | rcl ( __is_hown_ty rty ) ( __is_hown_ty rty ) { ^ ( nurl_str_cat `` `` ) } {}
     : s rb ? some_own ( nurl_cg_reg cg ) ``
     ? some_own { ( nurl_print `  ` ) ( nurl_print rb ) ( nurl_print ` = xor i1 ` ) ( nurl_print jo ) ( nurl_print `, 1\n` ) } {}
     ? ! | & & some_own ! rcl jmove ( __phi_lends_params_only syms ) {

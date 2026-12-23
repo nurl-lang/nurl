@@ -30,6 +30,18 @@ $ `stdlib/core/vec.nu`
 
 @ joined b c sink B p → String { : ~ String m ( txt ) ? c { = m . p s } {} : String w ? c m ( txt ) ^ w }
 
+@ by_a_block_arm b c sink B p → String { : ~ String m ( txt ) ? c { = m . p s } {} : String w ? c { m } { ( txt ) } ^ w }
+
+@ joined_straight b c sink B p → String { : String m ? c . p s ( txt ) ^ m }
+
+@ under_its_own_name b c sink B p → String { : ~ String m ( txt ) ? c { = m . p s } {} { : String m m ^ m } }
+
+@ in_an_option b c sink B p → ?String { : ~ String m ( txt ) = m . p s ^ @ ?String { T m } }
+
+@ taken sink String x → i { ^ ( string_len x ) }
+
+@ to_a_sink b c sink B p → i { : ~ String m ( txt ) = m . p s ^ ( taken m ) }
+
 @ kept_elsewhere ( Vec R ) l b keep R p → String {
     ? keep { ( vec_push [R] l p ) ^ ( txt ) } {}
     : String a . p s
@@ -45,6 +57,9 @@ $ `stdlib/core/vec.nu`
     = n + n + ( len ( an_option c p ) ) ( string_len ( of_a_local c ) )
     = n + n ( string_len ( of_a_sink c ( mkb ) ) )
     = n + n + ( string_len ( named_twice c ( mkb ) ) ) ( string_len ( joined c ( mkb ) ) )
+    = n + n + ( string_len ( by_a_block_arm c ( mkb ) ) ) ( string_len ( joined_straight c ( mkb ) ) )
+    = n + n + ( string_len ( under_its_own_name c ( mkb ) ) ) ( len ( in_an_option c ( mkb ) ) )
+    = n + n ( to_a_sink c ( mkb ) )
     : ~ ( Vec R ) l ( vec_new [R] )
     : R r @ R { ( txt ) 1 }
     = n + n ( string_len ( kept_elsewhere l c r ) )
