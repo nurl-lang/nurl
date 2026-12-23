@@ -467,6 +467,17 @@ def held_new(a, b):
     return frozenset((hp, l) for hp, l in b if (hp, l) in a or not any(prefix(p, hp) for p in at.get(l, ())))
 
 
+def did_both(a, b):
+    """The parts two paths both gave a value of their own (State.did): one
+    inside a part the other gave whole was given on both."""
+    if not a or not b:
+        return frozenset()
+
+    def within(x, y):
+        return any(d[0] == x[0] and prefix(d[1], x[1]) for d in y)
+    return frozenset({x for x in a if within(x, b)} | {x for x in b if within(x, a)})
+
+
 def join(a, b, fc=None, head=False):
     """`fc` (the function's checker): a loan ended on one path only stays
     ended, but a value that differs between the paths holds, from the path
@@ -498,7 +509,7 @@ def join(a, b, fc=None, head=False):
     # a block armed on one path may run: it is checked as if it does
     defers = a.defers + tuple(d for d in b.defers if d not in a.defers)
     return State(vals, a.dead | b.dead, defers=defers, gone=a.gone | b.gone, pb=a.pb | b.pb, pbd=a.pbd & b.pbd,
-                 cop=a.cop | b.cop, did=a.did & b.did)
+                 cop=a.cop | b.cop, did=did_both(a.did, b.did))
 
 
 VIEW_TYPES = ("s", "slice")

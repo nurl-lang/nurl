@@ -23,4 +23,15 @@ $ `stdlib/core/string.nu`
     ( check == ( nurl_str_get ( string_data . m a ) 0 ) 110 `the owner's new part` )
 }
 
-@ main → i { ( given T ) ( given F ) ^ 0 }
+// A part inside one the other path gave whole was given on both.
+: V { W in i n }
+
+@ given_inside b k → v {
+    : ~ V m @ V { @ W { ( text `m` ) ( text `b` ) 1 } 1 }
+    : ~ V c m
+    ? k { = . c in @ W { ( text `c` ) ( text `e` ) 1 } } { = . . c in a ( text `d` ) }
+    ( eat . . m in a )
+    ( check == ( nurl_str_get ( string_data . . c in a ) 0 ) ? k 99 100 `the part inside` )
+}
+
+@ main → i { ( given T ) ( given F ) ( given_inside T ) ( given_inside F ) ^ 0 }

@@ -16437,6 +16437,31 @@ unsafe @ eng_keep_fn → v {
     }
 }
 
+// What two paths both did (ST_DID): a part one of them gave, inside one the
+// other gave whole, was given on both.
+@ __st_did_both i a i b → i {
+    ^ ? || == a 0 == b 0 0 ( sq_union ( __st_did_in a b ) ( __st_did_in b a ) )
+}
+
+// …the entries of `a` that `b` has too, or has a part around.
+@ __st_did_in i a i b → i {
+    : ~ i out a
+    : ~ i k 0
+    ~ < k ( sq_len a ) {
+        : i x ( sq_at a k )
+        : ~ b in ( sq_has b x )
+        : ~ i j 0
+        ~ && && ! in >= x 4294967296 < j ( sq_len b ) {
+            : i y ( sq_at b j )
+            ? && && >= y 4294967296 == ( pl_var y ) ( pl_var x ) ( ep_prefix ( pl_path y ) ( pl_path x ) ) { = in T } {}
+            = j + j 1
+        }
+        ? ! in { = out ( sq_del out x ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 // Was the part of `vid` at `path`, or one it is in, given through `vid` a
 // value of its own on every path here (ST_DID)?
 @ __st_own_part i st i vid i path → b {
@@ -16925,7 +16950,7 @@ inline @ st_nextv i st i v → i {
     ? != 0 g_f_did {
         : i pba ( wv_at a ST_DID )
         : i pbb ( wv_at b ST_DID )
-        ? != pba pbb { ( wv_put a ST_DID ( sq_isect pba pbb ) ) } {}
+        ? != pba pbb { ( wv_put a ST_DID ( __st_did_both pba pbb ) ) } {}
     } {}
     // a block armed on one path may run: it is checked as if it does
     : i da ( st_defers a )
