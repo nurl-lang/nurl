@@ -813,6 +813,11 @@ jobs:
         # a library function the tests never call that breaks a rule is
         # refused here, not in the first program that calls it.
         run: ./tools/stdlib_eager.sh
+      # …and every generic one, at a plain, an owning and a no-copy type:
+      # nurlc checks a template's body only where it is instantiated.
+      # 2 to 3 min.
+      - name: every generic stdlib function compiles
+        run: python3 tools/stdlib_generics.py
 
       - name: stdlib symbol-collision gate
         # NURL's flat namespace makes two stdlib modules that define the

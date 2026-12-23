@@ -12,14 +12,12 @@
 #  or touch raw memory the scan that decides it did not see, and only the
 #  first program that calls it would be told. This compiles each library
 #  file with --no-dce, every function of it and of what it imports, and
-#  fails on any refusal.
+#  fails on any refusal, and on a module LLVM's verifier refuses (clang
+#  does not run it on a module it is given).
 #
-#  A generic function is not covered: nurlc keeps its body as a template
-#  and compiles and checks it only once it is instantiated, here only at
-#  the type arguments the library itself instantiates it with. Each
-#  instantiation a program makes is checked when that program compiles,
-#  so nothing unchecked is run; this check just does not report those
-#  bodies ahead of the first program that uses them.
+#  A generic function is compiled here only at the type arguments the
+#  library itself instantiates it with; tools/stdlib_generics.py makes the
+#  instances nobody makes.
 #
 #  Usage: tools/stdlib_eager.sh [-j N]     (NURLC overrides build/nurlc)
 #  Exit 0 iff every file compiles.
@@ -38,7 +36,9 @@ cd "$ROOT" || exit 2
 export NURLC NURL_STDLIB="$ROOT" WORK
 find stdlib -name '*.nu' | sort | xargs -P "$JOBS" -I{} sh -c '
     out="$WORK/$(echo "{}" | tr / _).err"
-    if ! "$NURLC" --no-dce "{}" > /dev/null 2> "$out"; then echo "{}" >> "$WORK/failed.$$"; else rm -f "$out"; fi
+    ll="${out%.err}.ll"
+    if "$NURLC" --no-dce "{}" > "$ll" 2> "$out" && llvm-as "$ll" -o /dev/null 2>> "$out"; then rm -f "$out"; else echo "{}" >> "$WORK/failed.$$"; fi
+    rm -f "$ll"
 '
 # (A refusal is a failed.* marker; anything else that stops the pipeline —
 # xargs given a bad -j, a worker that could not start — fails it too.)

@@ -44,9 +44,7 @@ $ `stdlib/core/vec.nu`
     : ~ i hi n
     ~ < lo hi {
         : i mid / + lo hi 2
-        : ?K kmo ( vec_get [K] keys mid )
-        : K km ?? kmo { T x → x F → k }
-        ? < ( cmp km k ) 0 { = lo + mid 1 } { = hi mid }
+        ? < ( cmp ( vec_at [K] keys mid ) k ) 0 { = lo + mid 1 } { = hi mid }
     }
     ^ lo
 }
@@ -67,9 +65,7 @@ $ `stdlib/core/vec.nu`
     : i idx ( __om_lb [K V] . m keys k cmp )
     : i n ( vec_len [K] . m keys )
     ? >= idx n { ^ @ ?V { F # V 0 } } {}
-    : ?K kmo ( vec_get [K] . m keys idx )
-    : K km ?? kmo { T x → x F → k }
-    ? == ( cmp km k ) 0 { ^ ( vec_get [V] . m vals idx ) } {}
+    ? == ( cmp ( vec_at [K] . m keys idx ) k ) 0 { ^ ( vec_get [V] . m vals idx ) } {}
     ^ @ ?V { F # V 0 }
 }
 
@@ -81,9 +77,7 @@ $ `stdlib/core/vec.nu`
     : i idx ( __om_lb [K V] . m keys k cmp )
     : i n ( vec_len [K] . m keys )
     ? < idx n {
-        : ?K kmo ( vec_get [K] . m keys idx )
-        : K km ?? kmo { T x → x F → k }
-        ? == ( cmp km k ) 0 {
+        ? == ( cmp ( vec_at [K] . m keys idx ) k ) 0 {
             ^ ( vec_replace [V] . m vals idx val )
         } {}
     } {}
@@ -96,9 +90,7 @@ $ `stdlib/core/vec.nu`
     : i idx ( __om_lb [K V] . m keys k cmp )
     : i n ( vec_len [K] . m keys )
     ? >= idx n { ^ @ ?V { F # V 0 } } {}
-    : ?K kmo ( vec_get [K] . m keys idx )
-    : K km ?? kmo { T x → x F → k }
-    ? == ( cmp km k ) 0 {
+    ? == ( cmp ( vec_at [K] . m keys idx ) k ) 0 {
         // Both leave the map before the key is dropped: a key whose drop runs
         // code of the program's own may panic, and the map is whole then
         // (AGORA-1083; the key dropped first left `keys` one shorter than

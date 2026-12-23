@@ -119114,15 +119114,21 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // Inner NURL type token of a `? T` return (e.g. `u`), for the direct-
     // call option-match signedness path. Empty for non-option returns.
     : s opt_nurl_t ( nurl_sym_get g_res_type_syms `__last_opt_nurl_t__` )
-    ( nurl_sym_def syms fname ret_ty )
+    // (A parameter of the function's own name means the parameter in here:
+    // its type and its `??` types stay its own. Defined over it, a `u32 c`
+    // of an `@ c … → i32` was compared signed - AGORA-1549.)
+    : b __own_pn ( nurl_sym_has_word syms `__fn_param_names__` fname )
+    ? ! __own_pn { ( nurl_sym_def syms fname ret_ty ) } {}
     ( nurl_sym_def syms `__fn_ret_ty__` ret_ty )
     ? != 0 g_core_live { ( core_fn_ret ret_ty ) } {}
     // Store NURL return type for try-propagation type checking
     ( nurl_sym_def syms `__fn_nurl_ret__` nurl_ret )
-    ( nurl_sym_def syms ( nurl_str_cat fname `__nurl_ret` ) nurl_ret )
-    ( nurl_sym_def syms ( nurl_str_cat fname `__res_t_llvm` ) res_t_llvm )
-    ( nurl_sym_def syms ( nurl_str_cat fname `__res_e_llvm` ) res_e_llvm )
-    ( nurl_sym_def syms ( nurl_str_cat fname `__opt_nurl_t` ) opt_nurl_t )
+    ? ! __own_pn {
+        ( nurl_sym_def syms ( nurl_str_cat fname `__nurl_ret` ) nurl_ret )
+        ( nurl_sym_def syms ( nurl_str_cat fname `__res_t_llvm` ) res_t_llvm )
+        ( nurl_sym_def syms ( nurl_str_cat fname `__res_e_llvm` ) res_e_llvm )
+        ( nurl_sym_def syms ( nurl_str_cat fname `__opt_nurl_t` ) opt_nurl_t )
+    } {}
     : s lname ( llvm_source_fn fname )
     ( nurl_sym_def g_fn_link_sources fname `1` )
     ( __check_ffi_definition lex syms fname

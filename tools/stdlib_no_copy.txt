@@ -1,0 +1,29 @@
+# Generic library functions that refuse a type with no copy (a `% Drop` of its
+# own). Written by tools/stdlib_generics.py --update.
+box_clone
+dchan_recv
+iter_from_vec
+locked_get
+map_clone
+map_keys
+map_values
+opt_ok_or
+opt_unwrap_or
+par_map_index
+pool_get
+pool_get_ms
+res_and_then
+res_map
+res_map_err
+res_ok
+rw_get
+set_diff
+set_intersect
+set_union
+slice_copy
+slice_move
+slice_to_vec
+vec_clone
+vec_extend
+vec_extend_range
+vec_filter

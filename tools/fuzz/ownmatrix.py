@@ -539,15 +539,20 @@ class Runner:
         b = f[:-3]
         with open(b + '.ll', 'wb') as h:
             h.write(ll)
-        p = subprocess.run(['clang', self.opt, '-Wno-override-module', '-fsanitize=address,undefined', b + '.ll',
-                            os.path.join(self.root, 'stdlib/runtime_san.o'), '-o', b, '-lm', '-lpthread', '-ldl', '-lsqlite3',
-                            '-Wl,--as-needed', '-Wl,--gc-sections'], capture_output=True)
+        # (llvm-as first: clang does not run the verifier over a module it
+        # is given, and compiles one that names a block as a predecessor
+        # that is none)
+        p = subprocess.run(['llvm-as', b + '.ll', '-o', os.devnull], capture_output=True)
+        if not p.returncode:
+            p = subprocess.run(['clang', self.opt, '-Wno-override-module', '-fsanitize=address,undefined', b + '.ll',
+                                os.path.join(self.root, 'stdlib/runtime_san.o'), '-o', b, '-lm', '-lpthread', '-ldl',
+                                '-lsqlite3', '-Wl,--as-needed', '-Wl,--gc-sections'], capture_output=True)
         for x in (b + '.ll', f):
             os.unlink(x)
         if p.returncode:
             e = p.stderr.decode('utf8', 'replace')
             if len(cells) == 1:
-                m = re.search(r'error: (.*)', e)
+                m = re.search(r'error: (.*)', e) or re.search(r'verify as correct!\s*(.*)', e)
                 res[cells[0]] = ('badir', m.group(1) if m else e[:200])
                 return [(c, *v) for c, v in res.items()]
             h = len(cells) // 2

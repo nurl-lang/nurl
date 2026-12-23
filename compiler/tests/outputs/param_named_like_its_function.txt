@@ -1,0 +1,16 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+1
+201
+1
+4
+many
+6
+8
+no text
+called
+42
+4
+9
