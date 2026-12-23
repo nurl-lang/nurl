@@ -18,6 +18,17 @@ $ `stdlib/std/atomic.nu`
 $ `stdlib/net/membership.nu`
 $ `stdlib/dist/heartbeat.nu`
 
+// The message in `w`; a test that sends itself something it cannot read says so.
+@ decoded ( Vec u ) w → PkMsg {
+    ?? ( pkmsg_decode w ) {
+        T m → { ^ m }
+        F → {
+            ( nurl_print `did not decode\n` )
+            ^ @ PkMsg { 0 0 ( vec_new [u] ) ( vec_new [PkMember] ) }
+        }
+    }
+}
+
 @ pb s label b v → v { ( nurl_print label ) ( nurl_print ? v `YES\n` `NO\n` ) }
 
 @ mkpk i seed → ( Vec u ) {
@@ -50,7 +61,7 @@ $ `stdlib/dist/heartbeat.nu`
         ~ more {
             = more == ( atomic_load done ) 0
             : ( Vec u ) p ( heartbeat_payload_of lv )
-            : PkMsg m ( pkmsg_decode p )
+            : PkMsg m ( decoded p )
             ?? ( vec_get [PkMember] . m gossip 0 ) {
                 T f → {
                     ? | | != . f state ( pk_alive ) < . f incarnation last != ( vec_len [u] . f pubkey ) 32 { : i _b ( atomic_add bad 1 ) } {}

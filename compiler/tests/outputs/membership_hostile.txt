@@ -1,0 +1,19 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+cut and refused, all but: 0
+the whole one has: 2
+the liar: none
+taken over the limit: 0
+size over the limit: 0
+the last one taken is: 0
+places of the dead: 3
+the dead are gone: -3
+the one that came back is: 0
+the new one is: 0
+swept: 1
+its place is taken
+a long name: no member
+a fourth state: no member
+heard of: 40

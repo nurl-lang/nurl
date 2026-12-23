@@ -517,6 +517,27 @@ s host i port
     }
 }
 
+// The refusal, with the same id: this session holds as many subscriptions
+// as one may (mcp_session_subscribe).
+@ __mcp_subscribe_full Json req → Json {
+    ^ ( mcp_response_error ?? ( json_obj_get req `id` ) { T j → j F → ( json_null ) } -32000 `too many subscriptions in this session` )
+}
+
+// Carry out a resources/(un)subscribe for session `sid` (`` for none), and
+// its answer.
+@ __mcp_subscribe_act McpSessionStore store s sid Json req b is_sub → Json {
+    : String uri ?? ( json_obj_get req `params` ) {
+        T pj → ?? ( json_obj_get pj `uri` ) { T x → ( string_from ( json_as_str x ) ) F _ → ( string_new ) }
+        F _ → ( string_new )
+    }
+    ? & > ( nurl_str_len sid ) 0 > ( string_len uri ) 0 {
+        ? is_sub {
+            ? & ! ( mcp_session_subscribe store sid ( string_data uri ) ) ( mcp_session_valid store sid ) { ^ ( __mcp_subscribe_full req ) } {}
+        } { ( mcp_session_unsubscribe store sid ( string_data uri ) ) }
+    } {}
+    ^ ( __mcp_subscribe_reply req )
+}
+
 // The SESSION transport supports resources/subscribe (the per-session
 // SSE stream is the delivery channel for notifications/resources/
 // updated), so an initialize reply that advertises a `resources`
@@ -569,22 +590,7 @@ s host i port
     : b is_sub ( nurl_str_eq method `resources/subscribe` )
     : b is_unsub ( nurl_str_eq method `resources/unsubscribe` )
     ? | is_sub is_unsub {
-        : ~ s sub_uri ``
-        : ?Json prm ( json_obj_get elem `params` )
-        ?? prm {
-            T pj → {
-                : ?Json uj ( json_obj_get pj `uri` )
-                ?? uj { T x → { = sub_uri ( json_as_str x ) } F _ → {} }
-            }
-            F _ → {}
-        }
-        ? > ( nurl_str_len sid ) 0 {
-            ? & is_sub != 0 ( nurl_str_len sub_uri )
-            { ( mcp_session_subscribe store sid sub_uri ) } {}
-            ? & is_unsub != 0 ( nurl_str_len sub_uri )
-            { ( mcp_session_unsubscribe store sid sub_uri ) } {}
-        } {}
-        ^ @ ?Json { T ( __mcp_subscribe_reply elem ) }
+        ^ @ ?Json { T ( __mcp_subscribe_act store sid elem is_sub ) }
     } {}
     ^ ( dispatch elem )
 }
@@ -804,26 +810,8 @@ McpSessionStore store
                 : b is_sub ( nurl_str_eq method `resources/subscribe` )
                 : b is_unsub ( nurl_str_eq method `resources/unsubscribe` )
                 ? | is_sub is_unsub {
-                    : ~ s sub_uri ``
-                    : ?Json prm ( json_obj_get jreq `params` )
-                    ?? prm {
-                        T pj → {
-                            : ?Json uj ( json_obj_get pj `uri` )
-                            ?? uj { T x → { = sub_uri ( json_as_str x ) } F _ → {} }
-                        }
-                        F _ → {}
-                    }
-                    : ?String ssid ( header_get . req headers `Mcp-Session-Id` )
-                    ?? ssid {
-                        T s → {
-                            ? & is_sub != 0 ( nurl_str_len sub_uri )
-                            { ( mcp_session_subscribe store ( string_data s ) sub_uri ) } {}
-                            ? & is_unsub != 0 ( nurl_str_len sub_uri )
-                            { ( mcp_session_unsubscribe store ( string_data s ) sub_uri ) } {}
-                        }
-                        F _ → {}
-                    }
-                    : Json env ( __mcp_subscribe_reply jreq )
+                    : String ssid ?? ( header_get . req headers `Mcp-Session-Id` ) { T s → s F _ → ( string_new ) }
+                    : Json env ( __mcp_subscribe_act store ( string_data ssid ) jreq is_sub )
                     : HttpResponse r ( __mcp_http_response_for_json req env )
                     ( __mcp_http_echo_session req r )
                     ( __mcp_http_apply_cors r )

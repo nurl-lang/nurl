@@ -32,7 +32,8 @@
 $ `stdlib/core/box.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
-$ `stdlib/std/hashmap.nu`  // HashMap, map_*, hash_string, eq_string
+$ `stdlib/std/hashmap.nu`  // HashMap, map_*, eq_string
+$ `stdlib/std/hash_keyed.nu`
 
 // The cache's three control words: the head and tail slots (both -1 when
 // empty) and the live count.
@@ -79,24 +80,25 @@ $ `stdlib/std/hashmap.nu`  // HashMap, map_*, hash_string, eq_string
 }
 
 // ── index (HashMap) wrappers: the map key is the slot's owned-key
-// bytes; hash/eq closures are non-capturing so creating them per call
+// bytes, hashed under the process's own key — what a cache is asked for is
+// often a stranger's choice, and no order here follows the hash; hash/eq closures are non-capturing so creating them per call
 // does not allocate. ──────────────────────────────────────────────────
 
 @ __lru_idx_get ( HashMap s i ) index s key → ?i {
-    : ( @ i s ) hf \ s str → i { ^ ( hash_string str ) }
+    : ( @ i s ) hf \ s str → i { ^ ( hash_untrusted str ) }
     : ( @ b s s ) ef \ s a s b → b { ^ ( eq_string a b ) }
     ^ ( map_get [s i] index key hf ef )
 }
 
 @ __lru_idx_set ( HashMap s i ) index s key i slot → v {
-    : ( @ i s ) hf \ s str → i { ^ ( hash_string str ) }
+    : ( @ i s ) hf \ s str → i { ^ ( hash_untrusted str ) }
     : ( @ b s s ) ef \ s a s b → b { ^ ( eq_string a b ) }
     : ?i _old ( map_set [s i] index key slot hf ef )
     ?? _old { T _ → {} F _ → {} }
 }
 
 @ __lru_idx_remove ( HashMap s i ) index s key → v {
-    : ( @ i s ) hf \ s str → i { ^ ( hash_string str ) }
+    : ( @ i s ) hf \ s str → i { ^ ( hash_untrusted str ) }
     : ( @ b s s ) ef \ s a s b → b { ^ ( eq_string a b ) }
     : ?i _old ( map_remove [s i] index key hf ef )
     ?? _old { T _ → {} F _ → {} }

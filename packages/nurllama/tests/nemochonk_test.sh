@@ -147,12 +147,16 @@ if [ "$BACKENDS" != cpu ]; then
     # (… and prompt after prompt through one server, more experts than slots,
     # the later prompts' out of the RAM level the earlier ones filled)
     "$PY" $REF make "$WORK/few.gguf" q "" n_exp=64
+    ask() { # PORT: the three prompts' texts
+        local i
+        for i in 0 700 1400; do curl -s -m 60 "http://127.0.0.1:$1/v1/completions" -H 'Content-Type: application/json' -d "{\"prompt\":\"${LETTERS:$i:2400}\",\"max_tokens\":16,\"temperature\":0}" | sed 's/.*"text"://; s/"finish_reason.*//'; echo; done
+    }
     prompts() { # ENV…: three prompts' texts, the server's log in $WORK/srv
         local port=$((20000 + RANDOM % 20000)) i
         env NURLLAMA_HOME="$WORK/home" NURLLAMA_VERBOSE=1 "$@" "$NL" serve "$WORK/few.gguf" --port $port --ctx 4096 --mtp off > "$WORK/srv" 2>&1 &
         local pid=$!
         for i in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/api/tags" && break; sleep 0.1; done
-        for i in 0 700 1400; do curl -s -m 60 "http://127.0.0.1:$port/v1/completions" -H 'Content-Type: application/json' -d "{\"prompt\":\"${LETTERS:$i:2400}\",\"max_tokens\":16,\"temperature\":0}" | sed 's/.*"text"://; s/"finish_reason.*//'; echo; done
+        ask $port
         kill $pid; wait $pid 2>/dev/null
     }
     want=$(prompts NURLLAMA_EXPERT_CACHE=0)
@@ -161,6 +165,37 @@ if [ "$BACKENDS" != cpu ]; then
         n=$(grep -c 'layer-major prefill' "$WORK/srv"); r=$(sed -n 's/.*prompt .* loads (\([0-9]*\) from RAM.*reply.*/\1/p' "$WORK/srv" | awk '{ n += $1 } END { print n + 0 }')
         [ -n "$want" ] && [ "$want" = "$got" ] && [ "$n" -ge 3 ] && [ "$r" -gt 0 ] && ! grep -q 'loaded one after another' "$WORK/srv" && ok "three prompts through one server, $e: the resident server's texts ($r experts from RAM)" || bad "three prompts through one server, $e: $n layer-major, $r experts from RAM"
     done
+    # (`start` loads the model as it starts and fills the cache while nobody
+    # asks: the first prompt reads nothing from the file; what the prompts
+    # used goes into a file and is what the next start fills it with first)
+    warm() { # NAME: a `start -y` whose cache is full, the three prompts' texts, its log in $WORK/$1.log
+        local port=$((20000 + RANDOM % 20000)) i
+        mkdir -p "$WORK/whome"
+        printf '{"model":"%s","host":"127.0.0.1","port":%s,"auth":"open","ctx":4096,"mtp":"off"%s}' "$WORK/few.gguf" $port "${2:-}" > "$WORK/whome/config.json"
+        env NURLLAMA_HOME="$WORK/whome" NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=${SLOTS:-130} NURLLAMA_EXPERT_RAM=64 "$NL" start -y > "$WORK/$1.log" 2>&1 &
+        local pid=$!
+        for i in $(seq 1 100); do curl -s -m 1 -o /dev/null "http://127.0.0.1:$port/api/tags" && break; sleep 0.1; done
+        if [ -z "${2:-}" ]; then for i in $(seq 1 100); do grep -q 'cache is filled' "$WORK/$1.log" && break; sleep 0.1; done; else for i in $(seq 1 100); do grep -q 'loaded at the first request' "$WORK/$1.log" && break; sleep 0.1; done; grep -q 'loaded at the first request' "$WORK/$1.log" || echo 'no word on it'; fi
+        grep -c ' loaded .*few.gguf' "$WORK/$1.log" > "$WORK/$1.early"
+        grep -c 'cache is filled' "$WORK/$1.log" > "$WORK/$1.full"
+        ask $port
+        kill $pid; wait $pid 2>/dev/null
+    }
+    first() { sed -n 's/.*prompt [0-9]* hits, \([0-9]*\) loads (\([0-9]*\) from RAM.*/\1 \2/p' "$WORK/$1.log" | head -1; }
+    got=$(warm w1); read -r l r <<<"$(first w1)"
+    [ "$want" = "$got" ] && [ "$(cat "$WORK/w1.early")" = 1 ] && [ "$(cat "$WORK/w1.full")" = 1 ] && [ "${l:-x}" = "${r:-y}" ] && ok "start: the cache full before the first prompt ($l loads, all from RAM), the resident server's texts" || bad "start: ${l:-?} loads, ${r:-?} from RAM, loaded early: $(cat "$WORK/w1.early")"
+    heat=$(ls "$WORK/whome/heat/"*.heat 2>/dev/null)
+    [ -n "$heat" ] && [ "$(od -An -c -N4 "$heat" | tr -d ' ')" = NLH1 ] && ok "start: what the prompts used is kept" || bad "start: no counts kept"
+    got=$(warm w2); read -r l r <<<"$(first w2)"
+    [ "$want" = "$got" ] && [ "$(cat "$WORK/w2.full")" = 1 ] && [ "${l:-x}" = "${r:-y}" ] && [ "$l" -lt "$(first w1 | cut -d' ' -f1)" ] && ok "start again: $l loads for the first prompt, from the counts of the last run" || bad "start again: ${l:-?} loads for the first prompt, $(first w1) before"
+    head -c 100 "$heat" > "$heat.cut"; mv "$heat.cut" "$heat"; got=$(warm w3)
+    [ "$want" = "$got" ] && ok "start: a damaged file of counts is none" || bad "start: a damaged file of counts"
+    # (fewer slots than a step of the filling takes; a layer's experts then go
+    # in rounds, whose texts are their own)
+    few=$(prompts NURLLAMA_EXPERT_SLOTS=40 NURLLAMA_EXPERT_RAM=64); got=$(SLOTS=40 warm w5); f=$(cat "$WORK/w5.full"); read -r l r <<<"$(first w5)"
+    [ -n "$few" ] && [ "$few" = "$got" ] && [ "$f" = 1 ] && [ "${l:-x}" = "${r:-y}" ] && ok "start: 40 slots filled, and RAM ($l loads for the first prompt, none from the file)" || bad "start: 40 slots: filled before the first prompt: ${f:-0}, ${l:-?} loads, ${r:-?} from RAM"
+    got=$(warm w4 ',"preload":false')
+    [ "$want" = "$got" ] && [ "$(cat "$WORK/w4.early")" = 0 ] && ok "\"preload\": false: nothing before the first request" || bad "\"preload\": false: loaded early: $(cat "$WORK/w4.early")"
 fi
 
 echo "[5/6] the MTP block, a file of its own"
