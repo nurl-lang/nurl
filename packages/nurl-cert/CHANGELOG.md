@@ -12,6 +12,7 @@ Requires the NURL release after 0.106.0: its `formal/` (A2's `thru` parameters, 
 ### Fixed
 
 - **`nurl-cert tv` no longer reports a false mismatch when it cannot start `nurlc`** (AGORA-1461). It asks `nurlc --may-panic` which runtime functions may stop. With no answer it took every one to, so a function that is right, such as `__set_grow` under a `recover`, was a mismatch. It now uses the table `certify` and `verify` use, and says so on stderr.
+- **The built-in table of runtime functions that may stop agrees with `nurlc --may-panic`** (AGORA-1461). It took `nurl_closure_drop_nonnull`, whose drop may run a destructor that panics, for one that cannot stop, so a call of it needed no journal check in `certify` and `verify`. `nurl_inline_check` was missing too, but a function that holds one is marked already. A test compares every runtime function's name.
 - `verify` reads what an assumed function's `inout` parameters are left holding (`outHolds`) into its signature, as `certify` writes it. It refused a bundle with such a function.
 
 ## [0.18.4] — 2026-12-22

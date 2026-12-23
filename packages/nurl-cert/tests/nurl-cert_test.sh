@@ -3634,6 +3634,20 @@ if [ "$wrc" = 0 ] && [ "$nrc" = 0 ] && grep -q "mismatch 0" "$SG/with.out" && gr
     && grep -q "using the built-in table" "$SG/without.out" && ! grep -q "using the built-in table" "$SG/with.out"; then
     ok "tv: a Set grown under a recover validates, with nurlc and with none to ask (AGORA-1461)"
 else bad "tv: a Set grown under a recover (with nurlc $wrc, without $nrc)"; grep -h mismatch "$SG"/*.out | head -4 | sed 's/^/        /'; fi
+# … and the table says what nurlc says, of every runtime function's name:
+# one it takes for a function that cannot stop, and that can, would leave a
+# journal check out of certify and verify, which use the table.
+grep -rhoE --include='*.nu' --include='*.c' '\bnurl_[A-Za-z0-9_]+' stdlib compiler/nurlc.nu | sort -u > "$SG/names"
+"$NURLC" --may-panic="$(paste -sd, "$SG/names")" 2> /dev/null | sed 's/ T$/ 1/; s/ F$/ 0/; s/ ?$/ -1/' > "$SG/nurlc.ans"
+{ echo '$ `stdlib/core/string.nu`'
+  awk '/^@ __tv_rt_may_panic /{p=1} p{print} p&&/^}/{exit}' packages/nurl-cert/src/tv_core.nu
+  echo '@ main → i {'
+  sed 's/.*/    ( nurl_print `& ` ) ( nurl_println_int ( __tv_rt_may_panic `&` ) )/' "$SG/names"
+  echo '    ^ 0'; echo '}'; } > "$SG/table.nu"
+if "$ROOT/nurl.sh" -O0 "$SG/table.nu" "$SG/table" > "$SG/table.log" 2>&1 && "$SG/table" > "$SG/table.ans" \
+    && [ "$(wc -l < "$SG/table.ans")" -gt 1000 ] && cmp -s "$SG/nurlc.ans" "$SG/table.ans"; then
+    ok "the table of runtime functions that may stop is nurlc's --may-panic, name by name (AGORA-1461)"
+else bad "the table of runtime functions that may stop differs from nurlc's --may-panic"; diff "$SG/nurlc.ans" "$SG/table.ans" | head -6 | sed 's/^/        /'; fi
 # (AGORA-1281) nurlc's closure frame table registered with the panic journal
 # (a recover program): read as each binding registered under its owner slot,
 # forgotten before its release and registered again after, as the table's
