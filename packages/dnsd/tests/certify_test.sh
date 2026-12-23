@@ -7,12 +7,12 @@
 # stop with an error. Needs the repository's toolchain (./build.sh),
 # build/nurl-cert, Lean, formal/ built, and python3. OUT keeps the files.
 set -euo pipefail
-PKG="$(cd "$(dirname "$0")/.." && pwd)"
-ROOT="$(cd "$PKG/../.." && pwd)"
+PKG="$(CDPATH= cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(CDPATH= cd "$PKG/../.." && pwd)"
 OUT="${OUT:-$(mktemp -d)}"
 export NURL_STDLIB="$ROOT" NURL_FORMAL="$ROOT/formal" NURL_CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
 mkdir -p "$OUT"
-OUT="$(cd "$OUT" && pwd)"  # nurl.sh runs from the package
+OUT="$(CDPATH= cd "$OUT" && pwd)"  # nurl.sh runs from the package
 cd "$PKG"
 
 "$ROOT/nurl.sh" --certify src/engine.nu "$OUT/engine"

@@ -21,7 +21,7 @@ response:
 |---|---|
 | fewer than 12 bytes, or a response itself (QR set) | none |
 | an opcode other than QUERY | NOTIMP |
-| a question count other than 1 (RFC 9619), records in the answer or authority section, a question name that is malformed, longer than 255 bytes or compressed, a record that ends past the message, a second or malformed OPT record | FORMERR |
+| a question count other than 1 (RFC 9619), records in the answer or authority section, a question name that is malformed, longer than 255 bytes or compressed, another record's name that is malformed or longer than 255 bytes, a record that ends past the message, a second or malformed OPT record | FORMERR |
 | an EDNS version other than 0 | BADVERS (RFC 6891) |
 | anything else | REFUSED |
 
