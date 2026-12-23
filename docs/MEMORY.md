@@ -2667,8 +2667,10 @@ are dropped, moved and copied by the same rules:
   (`: D x . ( mk ) f  ( eat x )`). A struct with a `% Drop` of its own runs
   it on the whole value, so a field that owns something stays: the temporary
   gets an owner for the rest of the scope, which drops it, and the field is
-  lent out of it. Handed on or stored, it is copied, and one that cannot be
-  copied is an error; so is one of a result the call only lent.
+  lent out of it. So is a field that cannot be copied and may hold a view: it
+  may view another field of the result. Handed on or stored, a lent field is
+  copied, and one that cannot be copied is an error; so is one of a result the
+  call only lent.
 - **A slice a call made, read for a field** (`. ( mk ) 1`, `. ( mk )
   length`, `. ( mk ) k`), is released after the read where the call's own
   answer says the slice is the caller's. A read of a String or Vec

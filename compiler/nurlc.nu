@@ -989,6 +989,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_f_links -1  // (reader, variable) → the offset of the first statement codegen links the reader to the variable at: a `let`, or `=` by name (eng_handover, agora #881, #886)
 : ~ i g_f_alias_over 0  // 1: a place's variable was out of that range - every variable counts as aliased
 : i CORE_VW 7
+: i CORE_VF_KEPT 16384  // a variable's flag: a call's temporary codegen gives an owner to the end of the scope: a field with no copy read out of it is a lend of it (core_member, AGORA-1475)
 : i CORE_VF_CARRIED 16  // a variable's flag: a temporary of a join's arm that the enclosing statement releases (core_arm_end)
 : i CORE_VF_TAKEN 64  // a capture's flag: the body marks it taken in its env when it gives it away; a later run panics (core_capture_taken)
 : i CORE_VF_SECOND 32  // a variable's flag: a closure binding given an owner's closure that the walk does not move: a second name of it (core_second_name)
@@ -15123,6 +15124,8 @@ unsafe @ eng_keep_fn → v {
 // from, where a consumer takes the payload (CORE_VF_SLOT).
 @ fv_cpcopy i vid → b { ? < vid 0 { ^ F } {} ^ != 0 & ( ev vid 4 ) CORE_VF_CPCOPY }
 
+@ fv_kept i vid → b { ? < vid 0 { ^ F } {} ^ != 0 & ( ev vid 4 ) CORE_VF_KEPT }
+
 @ fv_agglend i vid → b { ? < vid 0 { ^ F } {} ^ != 0 & ( ev vid 4 ) CORE_VF_AGGLEND }
 
 @ fv_slot i vid → b { ? < vid 0 { ^ F } {} ^ != 0 & ( ev vid 4 ) CORE_VF_SLOT }
@@ -21058,9 +21061,10 @@ unsafe @ eng_byte s w i k → i {
 
 // `av`, the value read at `op`: a field read off a temporary leaves it.
 // Whatever takes the read owns it, and the temporary's rest is released where
-// its statement ends. (Not one with no copy out of a struct with a destructor
-// of its own, which runs on the whole value: the field is a lend of the
-// temporary, which lives to the end of the scope - AGORA-1475.)
+// its statement ends. (Not one with no copy where codegen keeps the temporary
+// to the end of the scope, CORE_VF_KEPT - a struct with a destructor of its own,
+// which runs on the whole value, or a field that may view another: a lend of
+// the temporary. AGORA-1475)
 @ eng_temp_part i st i av i op → i {
     : i vid ( pl_var op )
     ? | | | == ( pl_path op ) 0 != ( av_own av ) OW_L ( ep_has_star ( pl_path op ) ) | != ( fv_kind vid ) VK_TEMP != ( st_own st vid ) OW_O { ^ av } {}
@@ -21068,7 +21072,7 @@ unsafe @ eng_byte s w i k → i {
     ? | == pty ET_NONE ( et_is_view pty ) { ^ av } {}
     : b clo == ( et_kind pty ) EK_CLOSURE
     ? & ! ( et_owning pty ) ! clo { ^ av } {}
-    ? & & ! clo ! ( et_copyable pty ) ( eng_own_dtor ( fv_ty vid ) ) { ^ av } {}
+    ? & & ! clo ! ( et_copyable pty ) ( fv_kept vid ) { ^ av } {}
     : i loans ( av_loans av )
     : ~ i rest 0
     : ~ i k 0
@@ -33216,6 +33220,23 @@ unsafe @ eng_print_types → v {
     } {}
 }
 
+// Is temporary `var` still to be released where its statement ends?
+@ __core_tmp_pending i var → b {
+    : ~ i k 0
+    ~ < k g_core_tmp_n { ? == ( __ct_get CT_TMPS k ) var { ^ T } {} = k + k 1 }
+    ^ F
+}
+
+// …no longer: it is dropped now (`drop`), or goes with its scope.
+@ __core_tmp_gone i var b drop → v {
+    ? ! ( __core_tmp_pending var ) { ^ } {}
+    : ~ i k 0
+    ~ != ( __ct_get CT_TMPS k ) var { = k + k 1 }
+    ~ < k - g_core_tmp_n 1 { ( __ct_set CT_TMPS k ( __ct_get CT_TMPS + k 1 ) ) = k + k 1 }
+    = g_core_tmp_n - g_core_tmp_n 1
+    ? drop { ( core_w CO_DROP ) ( core_w var ) } {}
+}
+
 // `. obj x`: the object is the operand at `h0`; operands above it are an
 // index expression's, read.
 @ core_member i h0 i elem → v {
@@ -33239,21 +33260,22 @@ unsafe @ eng_print_types → v {
         ? & == rel 3 == ( __ct_get CT_VARS + * var CORE_VW 2 ) 2 {
             : i t ( core_temp ( nurl_get_last_type ) )
             ( core_w CO_LET ) ( core_w t ) ( core_w RV_USE ) ( core_w ( __core_ext_elem base elem ) )
+            ( __core_tmp_gone var T )
             ( core_push ( core_op_var t ) )
             ^
         } {}
         ? & & != rel 3 == ( __ct_get CT_PL + * p 3 1 ) -1 == ( __ct_get CT_VARS + * var CORE_VW 2 ) 2 {
-            : ~ i j -1
-            : ~ i k 0
-            ~ < k g_core_tmp_n { ? == ( __ct_get CT_TMPS k ) var { = j k } {} = k + k 1 }
-            ? >= j 0 {
-                ? == rel 1 { ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( core_w 1 ) ( core_w ( __core_ext_elem base elem ) ) } {}
-                = k j
-                ~ < k - g_core_tmp_n 1 { ( __ct_set CT_TMPS k ( __ct_get CT_TMPS + k 1 ) ) = k + k 1 }
-                = g_core_tmp_n - g_core_tmp_n 1
-                // (…no drop here: it goes with its scope)
-                ? == rel 2 { ( core_push ( __core_ext_elem base elem ) ) ^ } {}
-                ( core_w CO_DROP ) ( core_w var )
+            // (…or lent out of one codegen keeps: no drop here, it goes with
+            // its scope)
+            ? == rel 2 {
+                ( core_var_or_flag var CORE_VF_KEPT )
+                ( __core_tmp_gone var F )
+                ( core_push ( __core_ext_elem base elem ) )
+                ^
+            } {}
+            ? ( __core_tmp_pending var ) {
+                ( core_w CO_EVAL ) ( core_w RV_SCALAR ) ( core_w 1 ) ( core_w ( __core_ext_elem base elem ) )
+                ( __core_tmp_gone var T )
                 ( core_push 0 )
                 ^
             } {}
@@ -70700,6 +70722,12 @@ unsafe @ resolve_arc_mut → v {
     ^ hv
 }
 
+// …where a type whose layout is not known yet may hold one.
+@ __ty_may_hold_view s ty → b {
+    = g_thv_unknown 0
+    ^ | ( __ty_holds_view_p ty ) != 0 g_thv_unknown
+}
+
 // …of what a value of type `ty` holds in its own storage (g_thv_own,
 // precisely): a Vec of views, a struct with a view field — what a copy of
 // its handle still holds — not what an Arc's or a shared cell's payload
@@ -97660,8 +97688,10 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                     // fields are dropped (`drop__T.but<k>`). Given an owner of
                     // its own to be read, the temporary dropped the field a
                     // binding of it had handed on (AGORA-1475).
+                    // (Not one that may hold a view: it may view another field,
+                    // which goes with the temporary.)
                     ? & & & & & ! __tf_taken __mb_tobj != 0 g_auto_drop_strings ( __type_needs_drop ot syms ) ! ( __has_user_drop ot )
-                    & ( __nc_held_ty ftype ) ! ( __clone_supported ftype syms ) {
+                    & & ( __nc_held_ty ftype ) ! ( __clone_supported ftype syms ) ! ( __ty_may_hold_view ftype ) {
                         : s tro5 ( __mb_tmp_flag syms cg __mb_tt __mb_inner_tfo )
                         ? != 0 ( nurl_str_len tro5 ) {
                             = __tf_taken T
@@ -97673,7 +97703,8 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                     } {}
                     // …and a field the read cannot take out of the temporary:
                     // the struct has a `% Drop` of its own, which would see the
-                    // field gone. The temporary gets an owner
+                    // field gone, or the field has no copy and may view another.
+                    // The temporary gets an owner
                     // of its own for the rest of the scope, as an enum a match
                     // takes does (h233), and the field is read out of it — lent,
                     // as a local's field is. Nothing released the temporary: it

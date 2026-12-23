@@ -2096,13 +2096,14 @@ class FnCheck:
                     and pty is not None and pty[0] not in VIEW_TYPES
                     and (self.T.owning(pty) or pty[0] == "closure")
                     and (pty[0] == "closure" or self.T.copyable(pty)
-                         or not self.own_dtor(self.fn.vars[op[1]].ty))):
+                         or not getattr(self.fn.vars[op[1]], "kept", False))):
                 # a field read off a temporary leaves it: whatever takes the
                 # read owns it, and the temporary's rest is released where
                 # its statement ends (MEMORY.md §7.5 table, h323). Not one
-                # with no copy out of a struct with a destructor of its own,
-                # which runs on the whole value: the field is a lend of the
-                # temporary, which lives to the end of the scope (AGORA-1475)
+                # with no copy where codegen keeps the temporary to the end
+                # of the scope (a struct with a destructor of its own, which
+                # runs on the whole value, or a field that may view another):
+                # a lend of the temporary (AGORA-1475)
                 mine = {l for l in av.loans if self.loans.get(l, (None,))[0] == (op[1], op[2])}
                 av = AV("O", av.loans - mine, (), av.held)
         if op[0] == "v" and not op[2] and av.own in ("O", "P"):
@@ -4109,10 +4110,6 @@ class FnCheck:
                 self.err(self.cur_line, f"{v.name} is given a view of {src.name}, which was declared after it "
                                         f"and is released first")
                 return
-
-    def own_dtor(self, ty):
-        """Has the named type `ty` a `% Drop` of its own?"""
-        return ty is not None and ty[0] == "named" and f"drop__{ty[1]}" in self.prog.fns
 
     # -- closures (MEMORY.md §2.11, §7.5) -----------------------------------------
     def make_closure(self, st, rv, line):

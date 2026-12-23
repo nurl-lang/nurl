@@ -3,7 +3,9 @@ LINK OK
 EXIT 0
 OUTPUT
 4
+drop conn chain
 4
+drop conn arg
 4
 copy
 drop wrap ret
@@ -12,11 +14,9 @@ stored
 7
 drop conn loop
 drop conn loop
+drop conn loop
 4
 end
-drop conn loop
 drop wrap stored
 drop wrap copy
-drop conn arg
-drop conn chain
 drop conn bound
