@@ -116,6 +116,7 @@ class Reader:
     def __init__(self, text):
         self.prog = Program()
         self.prog.fn_flags = {}        # name -> flags (bit 0: raw memory allowed)
+        self.prog.unknown_flags = 0    # variable flags of a newer nurlc
         self.prog.fn_tmpl = {}         # name -> the generic it is an instance of
         self.prog.fn_file = {}
         self.prog.clonable = set()     # named types nurlc can copy a value of
@@ -392,8 +393,7 @@ class Reader:
         fn.ret = self.conv(raw["ret"])
         fn.ret_owned_slice = isinstance(raw["ret"], str) and raw["ret"].startswith("{") and fn.ret is not None and fn.ret[0] == "slice"
         for vid, kind, depth, flags, line, blk, name, ty in raw["vars"]:
-            if flags & ~VF_KNOWN:
-                raise Unsupported(f"variable flag {flags & ~VF_KNOWN}: this nurlc is newer than tools/ncore")
+            self.prog.unknown_flags |= flags & ~VF_KNOWN  # (check_program judges no such program)
             v = Var(vid, name or f"%t{vid}", self.conv(ty) if ty else None, KINDS.get(kind, "local"),
                     line, depth)
             v.mut = bool(flags & 1)

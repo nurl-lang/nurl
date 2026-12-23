@@ -7898,6 +7898,10 @@ def initial_summary(prog, fn):
 
 
 def check_program(prog):
+    if getattr(prog, "unknown_flags", 0):
+        # (what the flag says of the ownership is not known here)
+        from ir import Unsupported
+        raise Unsupported(f"variable flag {prog.unknown_flags}: this nurlc is newer than tools/ncore")
     PRIMS.clear()
     PRIMS.update(getattr(prog, "prims", {}))
     summ = {name: initial_summary(prog, fn) for name, fn in prog.fns.items()}

@@ -267,8 +267,9 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   records cannot be told from one of a program that needs none, so a
   reader that relies on them refuses an IR of an older version, as
   nurl-cert's certify does (`cert_core_version_ok`). A new flag of a `v`
-  line leaves the version as it is: a function with a flag that
-  tools/ncore does not know is one it does not check (`VF_KNOWN`).
+  line leaves the version as it is: a program with a flag that
+  tools/ncore does not know is one it does not check (`VF_KNOWN`); its
+  types are compared all the same.
 
 ### Statements
 
