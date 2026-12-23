@@ -25,6 +25,10 @@ response:
 | an EDNS version other than 0 | BADVERS (RFC 6891) |
 | anything else | REFUSED |
 
+Another record's name is read for its form only: its labels and its length are
+checked, and a compression pointer ends it. The engine does not follow the
+pointer or check where it points, since it uses no name but the question's.
+
 A question that could be read comes back byte for byte, so its case is kept; a
 response to an opcode that is not served, or to a malformed question, holds
 none. An OPT record that could be read gets one back, with the DO bit it had
