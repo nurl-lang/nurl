@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 35, of which 25 hold raw code; with at least one named function: 33; with none: 2.
-- **Functions in those files**: 1466; named in `formal/B/`: 300.
+- **Functions in those files**: 1468; named in `formal/B/`: 300.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -24,11 +24,11 @@ function has no model at all.
 | `stdlib/core/builtins.nu` | yes | 0 | 0 | 0 |
 | `stdlib/core/cell.nu` | yes | 15 | 15 | 0 |
 | `stdlib/core/mem.nu` | yes | 8 | 5 | 3 |
-| `stdlib/core/rcbox.nu` | yes | 16 | 7 | 9 |
+| `stdlib/core/rcbox.nu` | yes | 17 | 7 | 10 |
 | `stdlib/core/slice.nu` | no | 34 | 6 | 28 |
 | `stdlib/core/string.nu` | yes | 77 | 33 | 44 |
 | `stdlib/core/symtab.nu` | yes | 11 | 10 | 1 |
-| `stdlib/core/vec.nu` | yes | 81 | 38 | 43 |
+| `stdlib/core/vec.nu` | yes | 82 | 38 | 44 |
 | `stdlib/std/aes_gcm.nu` | yes | 97 | 8 | 89 |
 | `stdlib/std/arc.nu` | yes | 19 | 10 | 9 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
@@ -84,7 +84,7 @@ Not named: `zalloc`, `raw_block_ptr`, `mem_release_rest`.
 
 Named: `rcbox_new`, `rcbox_ptr`, `rcbox_share`, `rcbox_release`, `shared_new`, `shared_clone`, `Shared_drop`.
 
-Not named: `rcbox_zero`, `shared_zero`, `shared_null`, `shared_ptr`, `shared_addr`, `Shared_share`, `shared_into_word`, `shared_from_word`, `shared_publish_once`.
+Not named: `rcbox_zero`, `shared_zero`, `shared_null`, `shared_ptr`, `shared_addr`, `Shared_share`, `shared_into_word`, `shared_from_word`, `shared_publish_once`, `shared_published`.
 
 ## `stdlib/core/slice.nu`
 
@@ -108,7 +108,7 @@ Not named: `__sym_hash_n`.
 
 Named: `alloc_size`, `alloc_count_add`, `alloc_grow_cap`, `alloc_grow_pow2`, `__vec_grow_cap`, `__vec_place`, `__vec_grow`, `__vec_grow_to`, `vec_new`, `vec_with_cap`, `_vec_with_room`, `vec_borrow_raw`, `vec_zeroed`, `vec_len`, `vec_data`, `vec_get`, `vec_at`, `vec_put`, `vec_set`, `vec_push`, `vec_insert`, `vec_remove`, `vec_pop`, `vec_clear`, `__vec_release_from`, `vec_truncate`, `vec_set_len`, `vec_swap`, `vec_reserve`, `_vec_reserve_more`, `vec_shrink_to_fit`, `__vec_extend_move`, `vec_append`, `vec_split_off_packed`, `vec_with_cap_packed`, `__vec_pack_new`, `vec_free`, `vec_clone`.
 
-Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowed`, `__alloc_size_panic`, `__alloc_count_panic`, `vec_borrow_into`, `__vec_point_at`, `_vec_ctl_reserve`, `_vec_ctl_reserve_to`, `vec_unstash`, `vec_stash`, `vec_cap`, `vec_is_empty`, `__vec_index_panic`, `__vec_index_panic_at`, `vec_at_loc`, `vec_put_loc`, `vec_update`, `vec_apply`, `vec_replace`, `vec_push_word_u8`, `vec_iota`, `vec_reverse`, `vec_resize_zeroed`, `vec_extend_range`, `vec_extend`, `vec_free_with`, `vec_clone_with`, `vec_each`, `vec_fold`, `vec_map`, `vec_filter`, `vec_filter_with`, `vec_find`, `vec_any`, `vec_contains`, `vec_index_of`, `vec_eq`, `vec_all`, `vec_retain`, `vec_put_back`, `vec_publish_once`.
+Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowed`, `__alloc_size_panic`, `__alloc_count_panic`, `vec_borrow_into`, `__vec_point_at`, `_vec_ctl_reserve`, `_vec_ctl_reserve_to`, `vec_unstash`, `vec_stash`, `vec_cap`, `vec_is_empty`, `__vec_index_panic`, `__vec_index_panic_at`, `vec_at_loc`, `vec_put_loc`, `vec_update`, `vec_apply`, `vec_replace`, `vec_push_word_u8`, `vec_iota`, `vec_reverse`, `vec_resize_zeroed`, `vec_extend_range`, `vec_extend`, `vec_free_with`, `vec_clone_with`, `vec_each`, `vec_fold`, `vec_map`, `vec_filter`, `vec_filter_with`, `vec_find`, `vec_any`, `vec_contains`, `vec_index_of`, `vec_eq`, `vec_all`, `vec_retain`, `vec_put_back`, `once_published`, `vec_publish_once`.
 
 ## `stdlib/std/aes_gcm.nu`
 
