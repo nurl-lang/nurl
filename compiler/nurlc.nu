@@ -5077,6 +5077,9 @@ unsafe @ note_unsafe_item s pos s what → v {
 // How many cursors reach an owner through a binding that borrows from it
 // (`__lentvia`, __lent_via).
 : ~ i g_lentvia_n 0
+// How many bindings of the function being compiled may hold a field of a
+// parameter that an `=` gave them (__fsrc_set).
+: ~ i g_fheldp_n 0
 // How many bindings of the function being compiled took over a `% Drop`
 // parameter's own value (`: R q p`, `__pmove`): none, and the summary
 // recorders need not ask whose value a name holds (agora #759).
@@ -11550,6 +11553,13 @@ unsafe @ __gen_ret i lex i syms i cg → s {
                 ( nurl_print `  ` ) ( nurl_print po ) ( nurl_print ` = or i1 ` ) ( nurl_print acc ) ( nurl_print `, ` ) ( nurl_print ret_pl_own ) ( nurl_print `\n` )
                 = acc po
             } {}
+            // (…and a field of a parameter this function takes over: a copy,
+            // __held_params_taken.)
+            : s __fpt ? __c_cp ( __held_params_taken syms cg cup ) ``
+            ? != 0 ( nurl_str_len __fpt ) {
+                = val ( mem_emit_cloneif cg cty val ( __and_not cg __fpt acc ) )
+                = acc ( __or_i1 cg acc __fpt )
+            } {}
             : s nb ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print nb ) ( nurl_print ` = xor i1 ` ) ( nurl_print acc ) ( nurl_print `, 1\n` )
             // (A second name of a binding that may hold part of what this frame
@@ -11675,7 +11685,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         // hands back no parameter an arm named - as after a call copied so,
         // below - and the engine reads the copy. Named, `^ ? c p a` told its
         // callers they were lent p, and no one released the copy, nor a.)
-        ? & ( seq __rjb `true` ) ! ( seq __jo0 `true` ) {
+        ? & & ( seq __rjb `true` ) ! ( seq __jo0 `true` ) ( __clone_supported ( nurl_get_last_type ) syms ) {
             = ret_call_owned_all T
             = __ir_dup T
             = __ir_dupc ? ( __ty_holds_view ( nurl_get_last_type ) 0 ) `__nurl_ret_copy_v` `nurl_strdup`
@@ -61140,7 +61150,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         // (Not the whole the cursor's value is part of: __part_src.)
         // (…by the identity key when the cursor's flag is a call's answer, as
         // its return answers: __src_leaves_by_identity.)
-        ? | | __settled __copied1 ( __part_src syms ptr src ) {} { ? __pcall { ( __src_leaves_by_identity syms cg src ptr __cp ) } { ( mem_alias_src_leaves syms cg src ptr __cp ) } }
+        ? | | __settled __copied1 ( __part_of_src syms ptr src ) {} { ? __pcall { ( __src_leaves_by_identity syms cg src ptr __cp ) } { ( mem_alias_src_leaves syms cg src ptr __cp ) } }
     }
 }
 
@@ -63509,6 +63519,45 @@ unsafe @ __src_has_raw_ptr s text → b {
     ^ ( nurl_sym_get syms `__last_value_borrow__` )
 }
 
+// The binding at `ptr` holds the field `rec` (`<slot> <sty> <idx> <fty>`) says:
+// whoever takes it over takes it out of that struct. Not one an `=` gave: on a
+// run past it the binding may hold another value, its own or another field, so
+// it goes by its flag, and is copied where it owns none. Taken for that field,
+// `? c { = m . p f } {}  ^ m` released m's own value under the caller on the
+// other runs. What it may hold of a parameter is noted for the function
+// (`fheldp##<f>`), whose return answers for it: __held_params_taken.
+@ __fsrc_set i syms s ptr s ty s rec → v {
+    ? | == 0 ( nurl_sym_len syms `__assign_name__` ) ! ( __clone_supported ty syms ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) rec ) ^ v } {}
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) `` )
+    : i pi ( __param_index syms ( nurl_sym_get2 syms ( str_first_word rec ) `__pname` ) )
+    ? < pi 0 { ^ v } {}
+    : s k ( nurl_str_cat `fheldp##` ( nurl_sym_get syms `__fn_self_name__` ) )
+    : s w ( nurl_str_cat3 ptr `:` ( nurl_str_int pi ) )
+    : s ws ( nurl_sym_get g_pending_impl k )
+    ? ! ( str_contains_word ws w ) { ( nurl_sym_def g_pending_impl k ( __words_join ws w ) ) = g_fheldp_n + g_fheldp_n 1 } {}
+}
+
+// An i1: does this function take over a parameter that the binding at `ptr` may
+// hold a field of (__fsrc_set)? Then that field goes with the parameter on the
+// way out, and what is handed back is a copy. `` when there is none.
+@ __held_params_taken i syms i cg s ptr → s {
+    ? == 0 g_fheldp_n { ^ ( nurl_str_cat `` `` ) } {}
+    : s self ( nurl_sym_get syms `__fn_self_name__` )
+    : s pre ( nurl_str_cat ptr `:` )
+    : ~ s rest ( nurl_sym_get g_pending_impl ( nurl_str_cat `fheldp##` self ) )
+    : ~ s acc ``
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? != 0 ( nurl_str_starts w pre ) {
+            : i pi ( nurl_str_to_int ( nurl_str_slice w ( nurl_str_len pre ) - ( nurl_str_len w ) ( nurl_str_len pre ) ) )
+            : s t ( nurl_cg_reg cg )
+            ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag self self pi ) ) ) t )
+            = acc ( __or_i1 cg acc t )
+        } {}
+    }
+    ^ acc
+}
+
 // The binding at `ptr` is given what `tt` / `val` spells: where that is a join
 // an arm of which lends part of a value this frame drops (g_join_flends), or a
 // binding that may hold such a part, it holds this frame's own value on the
@@ -63669,7 +63718,7 @@ unsafe @ __src_has_raw_ptr s text → b {
                 : s f ( mem_udrop_flag_get syms cg src )
                 ( mem_udrop_flag_set syms cg ptr f )
                 ( mem_udrop_flag_set syms cg src `0` )
-                ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) fsrc )
+                ( __fsrc_set syms ptr ty fsrc )
                 ? != 0 ( nurl_sym_len2 syms src `__ostcur` ) { ( __payload_cursor syms ptr ty fsrc ) } {}
                 // (…and one a store replacing that field may have handed the old
                 // value to hands it on: its flag says which. Read as a plain
@@ -64146,13 +64195,9 @@ unsafe @ __src_has_raw_ptr s text → b {
         // Read through a pointer (`: item . p k`): an element of a buffer.
         { ( __sb syms ptr ? & == rhs_tt TT_DOT == 0 ( nurl_str_len rfp ) `elem` `1` ) }
         ? & == rhs_tt TT_DOT != 0 ( nurl_str_len rfp ) { ( __payload_cursor syms ptr ty ( nurl_sym_get syms `__last_field_read__` ) ) } {}
-        // Whose field it is, for a consumer that takes it over. (Not one an `=`
-        // gave: on a run past it the binding may hold another value, its own
-        // or another field, and is copied where it owns none. Taken for that
-        // field, `? c { = m . p f } {}  ^ m` released m's own value under the
-        // caller on the other runs.)
+        // Whose field it is, for a consumer that takes it over.
         ? & == rhs_tt TT_DOT != 0 ( nurl_str_len rfp )
-        { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) ? & != 0 ( nurl_sym_len syms `__assign_name__` ) ( __clone_supported ty syms ) `` ( nurl_sym_get syms `__last_field_read__` ) )
+        { ( __fsrc_set syms ptr ty ( nurl_sym_get syms `__last_field_read__` ) )
             // …and, on the field's side: a binding holds its value (a store
             // replacing it later does not leave the old value to the slot —
             // mem_ff_orig's record).
@@ -116268,6 +116313,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_fn_arcseen 0
     = g_part_n 0
     = g_lentvia_n 0
+    = g_fheldp_n 0
     = g_pmove_n 0
     = g_ncl_n 0
     = g_lview_n 0
@@ -127366,8 +127412,12 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // (mem_lent_cond), never src's to hand over. Taken for src's, the rest of
 // src leaked, or src dropped what the store then held (agora #195). (An
 // option the cursor is a payload of is no such whole.)
-@ __part_src i syms s ptr s src → b {
-    ? ( __lent_via syms ptr src ) { ^ T } {}
+@ __part_src i syms s ptr s src → b { ^ | ( __lent_via syms ptr src ) ( __part_of_src syms ptr src ) }
+
+// …the first of the two alone: a return hands over whatever local's value the
+// cursor turns out to hold, by its identity, since nothing reads that local
+// after it.
+@ __part_of_src i syms s ptr s src → b {
     ? == 0 g_part_n { ^ F } {}
     ? ! ( seq ( nurl_sym_get2 syms ptr `__alias_part` ) `1` ) { ^ F } {}
     ? | != 0 ( nurl_sym_len2 syms src `__pname` ) != 0 ( nurl_sym_len2 syms src `__optparam` ) { ^ F } {}

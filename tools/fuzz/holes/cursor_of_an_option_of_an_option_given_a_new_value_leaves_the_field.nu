@@ -1,6 +1,6 @@
 // cursor_of_an_option_of_an_option_given_a_new_value_leaves_the_field: `: ~ ??D q . w r  = q ( mk )`, on every run and on one path
-// q borrows the field; the value it is given is its own and is released once, and the field's by its struct, unless q hands it on. Given to a `sink`, q's own value was never released.
-// map: §7.6 | A2 | runs-clean | - | AGORA-1499: a wrap in a wrap that cannot be copied was taken for one that can
+// q may hold the field, which has no copy, when it is given to a `sink`: refused, as `( eat . w r )` is. A wrap in a wrap that cannot be copied was taken for one that can, and q's own value was never released.
+// map: §7.6 | A2 | rejected | - | AGORA-1493: a wrap in a wrap that cannot be copied was taken for one that can
 $ `stdlib/core/string.nu`
 
 : D { i n String t }
