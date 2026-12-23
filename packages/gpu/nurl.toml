@@ -1,6 +1,6 @@
 [package]
 name = "gpu"
-version = "0.19.6"
+version = "0.19.7"
 nurl-version = "0.106.0"
 description = "GPU compute for NURL: one backend-neutral interface (Gpu, GpuKernel, GpuBuffer: open, compile, alloc, upload/download, launch, sync, timers, CUDA graphs) over four backends. CUDA compiles CUDA-C kernels at run time with NVRTC to device-specific CUBINs and runs them through the Driver API, bound from NURL with no C bridge; the CPU backend runs the same CUDA-C kernels on the host, compiled by the system C++ compiler and parallelised with OpenMP, with deterministic float transcendentals; the static backend runs precompiled kernels linked into the binary; the WebGPU backend runs WGSL kernels through a JavaScript host in wasm. gpu_open picks CUDA when a device, its context and NVRTC are available and the CPU backend otherwise; WebGPU (gpu_force_webgpu or NURL_GPU=webgpu), static (gpu_force_static or NURL_GPU=static) and CPU (NURL_GPU=cpu) can be forced, checked in that order; NURL_GPU=cuda keeps CUDA on a device without NVRTC; gpu_best_device picks the strongest GPU ($NURL_GPU_DEVICE overrides). Compiled kernels are cached on disk by source hash and target (NURL_GPU_CACHE). Requires NURL 0.106.0."
 license = "MIT OR Apache-2.0"

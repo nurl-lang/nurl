@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.13.9] — 2026-12-23
+
+Requires gpu 0.19.7.
+
+### Added
+
+- `gk_graph_behind kit x` and `gk_xfer_behind kit first ups dns` (AGORA-1565):
+  graphs, or another transfer, that the device begins when a transfer's uploads
+  are over.
+
 ## [0.13.8] — 2026-12-23
 
 Requires NURL 0.106.0 and gpu 0.19.6.

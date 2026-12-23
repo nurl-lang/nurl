@@ -1252,7 +1252,8 @@ unsafe @ __gpu_read_lane GpuPinned h ( Vec GpuPinRead ) rs i first i step ( Lock
 // at the same time and beside whatever kernels run. They begin after the
 // work already submitted to the device — so a download reads what that work
 // wrote — but nothing submitted later waits for them: gpu_xfer_wait before
-// launching a kernel that reads what an upload brings, before starting an
+// launching a kernel that reads what an upload brings (or gpu_graph_behind,
+// for graphs), before starting an
 // upload over what a download takes, and before a kernel writes it. F from
 // gpu_xfer_wait (and nothing started) when a copy does not fit its sides or
 // lives on another device than `g`, or when an upload and a download touch
@@ -1267,6 +1268,28 @@ unsafe @ gpu_xfer Gpu g sink ( Vec GpuPinCopy ) ups sink ( Vec GpuPinCopy ) dns 
 unsafe @ gpu_xfer_after Gpu g GpuMark m sink ( Vec GpuPinCopy ) ups sink ( Vec GpuPinCopy ) dns → GpuXfer {
     ? & . m ok | != __gpu_backend 0 & != . m ev 0 == . m ctx . g ctx {} { ^ @ GpuXfer { ( arc_new [GpuXferImpl] @ GpuXferImpl { 0 0 . g ctx F ups dns } ) } }
     ^ ( __gpu_xfer_start g . m ev ups dns )
+}
+
+// The same behind the uploads of `first`: a download over what one of them
+// was read from, say. (It has none: behind the work submitted so far.)
+unsafe @ gpu_xfer_behind Gpu g GpuXfer first sink ( Vec GpuPinCopy ) ups sink ( Vec GpuPinCopy ) dns → GpuXfer {
+    : *GpuXferImpl p ( arc_ptr [GpuXferImpl] . first a )
+    ? & . p ok | != __gpu_backend 0 == . p ctx . g ctx {} { ^ @ GpuXfer { ( arc_new [GpuXferImpl] @ GpuXferImpl { 0 0 . g ctx F ups dns } ) } }
+    ^ ( __gpu_xfer_start g . p up ups dns )
+}
+
+// Every graph started on `g` from here on (gpu_graph_start) begins, on the
+// device, once the uploads of `x` are over, and the host waits for neither.
+// F when they will not: the transfer did not start, or is another device's.
+// Graphs only: gpu_xfer_wait before a launch, a copy or a capture that reads
+// what the transfer brings.
+unsafe @ gpu_graph_behind Gpu g GpuXfer x → b {
+    : *GpuXferImpl p ( arc_ptr [GpuXferImpl] . x a )
+    ? . p ok {} { ^ F }
+    ? == __gpu_backend 0 {} { ^ T }
+    ? == . p ctx . g ctx {} { ^ F }
+    ? == . p up 0 { ^ T } {}
+    ^ & ( cuda_ctx_bind . g ctx ) ( cuda_graphs_after . p up )
 }
 
 // (after: the event they begin behind; 0: the launch streams' work so far)
