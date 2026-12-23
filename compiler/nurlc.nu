@@ -17468,8 +17468,7 @@ unsafe @ eng_byte s w i k → i {
     ? == g EG_MOVED {
         // (`via`: the value's type, where it has no copy)
         ? hv {
-            : s re ? hb ( nurl_str_cat3 ` (= ` b ` …)` ) ( nurl_str_cat `` `` )
-            ^ ( nurl_str_cat4 `After that ` it ` is dead, and a '` ( nurl_str_cat4 via ? == ( nurl_str_get via 0 ) 37 `' object cannot be copied: use ` `' cannot be copied: use ` it ( nurl_str_cat3 ` before it is handed on, or give it a fresh value first` re `.` ) ) )
+            ^ ( nurl_str_cat4 `After that ` it ` is dead, and a '` ( nurl_str_cat4 via ? == ( nurl_str_get via 0 ) 37 `' object cannot be copied: use ` `' cannot be copied: use ` it ` before it is handed on, or make another value for the second use.` ) )
         } {}
         ? hb {
             ^ ( nurl_str_cat4 `After that ` who ` is dead: free or read the value through whatever owns it now, rebind ` ( nurl_str_cat4 who ` to a fresh value (= ` b ( nurl_str_cat3 ` …), or hand on a copy and keep the original: ( mem_dup ` b ` ).` ) ) )

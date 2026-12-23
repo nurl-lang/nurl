@@ -17,6 +17,7 @@ checker the way the compiler lowered it.
 """
 import hashlib
 import os
+import shutil
 import subprocess
 
 from ir import Unsupported, FnIR, Program, Var
@@ -72,11 +73,16 @@ class TypeInfo:
 
 def nurlc_binary():
     """The compiler every probe is run through, as an absolute path: NURLC
-    (a relative one from the directory the run was started in), else the
-    repository's build/nurlc. The check that it exists and the launch (with
-    cwd=ROOT) then name the same file."""
+    (a name on PATH, or a path from the directory the run was started in or
+    from the repository's root), else the repository's build/nurlc. The check
+    that it exists and the launch (with cwd=ROOT) then name the same file."""
     env = os.environ.get("NURLC")
-    return os.path.abspath(env) if env else os.path.join(ROOT, "build", "nurlc")
+    if not env:
+        return os.path.join(ROOT, "build", "nurlc")
+    if os.path.basename(env) == env and not os.path.exists(env) and (found := shutil.which(env)):
+        return os.path.abspath(found)
+    from_root = os.path.join(ROOT, env)
+    return from_root if not os.path.exists(env) and os.path.exists(from_root) else os.path.abspath(env)
 
 
 def emit_core(path):

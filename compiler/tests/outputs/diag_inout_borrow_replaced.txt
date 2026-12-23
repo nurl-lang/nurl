@@ -20,7 +20,7 @@ compiler/tests/diag_inout_borrow_replaced.nu:56:5: error: 'cur' does not own its
     ( reset_vec cur )
     ^
   note: the callee gives what it is handed 'inout' a new value, releasing the old one; this binding only borrows its value, whose owner would release it again (docs/MEMORY.md §2.4)
-compiler/tests/diag_inout_borrow_replaced.nu:70:5: error: 's0' is used after it was moved: at line 69 it was handed to 'rename_res', which takes it over. After that 's0' is dead, and a 'Res' cannot be copied: use 's0' before it is handed on, or give it a fresh value first (= s0 …).
+compiler/tests/diag_inout_borrow_replaced.nu:70:5: error: 's0' is used after it was moved: at line 69 it was handed to 'rename_res', which takes it over. After that 's0' is dead, and a 'Res' cannot be copied: use 's0' before it is handed on, or make another value for the second use.
     ^ ( string_len . s0 name )
     ^
   note: a value has exactly one owner: handed on by name (bound, assigned, stored, given to a 'sink' or to a closure) it moves, and the old name holds nothing after that (docs/MEMORY.md §2.1)

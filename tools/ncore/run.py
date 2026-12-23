@@ -260,8 +260,7 @@ def main(argv):
             done = pool.map(one, work, chunksize=8)
     else:
         done = [one(w) for w in work]
-    marks = {row[0]: row[4] for row in done}
-    done = [row[:4] for row in done]
+    rows, done = done, [row[:4] for row in done]
     counts = collections.Counter()
     skips = collections.Counter()
     mism = {"false_accept": [], "false_reject": []}
@@ -302,7 +301,7 @@ def main(argv):
         try:
             with open(fd, "w", encoding="utf-8") as f:
                 f.write(f"#made-by\t{made}\n")
-                f.write("".join(f"{n}\t{st}\t{err if err else detail}\t{marks[n]}\n" for n, st, detail, err in done))
+                f.write("".join(f"{n}\t{st}\t{err if err else detail}\t{mark}\n" for n, st, detail, err, mark in rows))
             os.replace(tmp, os.path.join(HERE, out))
         except BaseException:
             os.unlink(tmp)

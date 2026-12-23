@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_thread_closure_capture_used_after.nu:19:5: error: 'r' is used after it was moved: at line 18 a closure took it over. After that 'r' is dead, and a 'Res' cannot be copied: use 'r' before it is handed on, or give it a fresh value first (= r …).
+compiler/tests/diag_thread_closure_capture_used_after.nu:19:5: error: 'r' is used after it was moved: at line 18 a closure took it over. After that 'r' is dead, and a 'Res' cannot be copied: use 'r' before it is handed on, or make another value for the second use.
     ( eat r )
     ^
   note: a value has exactly one owner: handed on by name (bound, assigned, stored, given to a 'sink' or to a closure) it moves, and the old name holds nothing after that (docs/MEMORY.md §2.1)

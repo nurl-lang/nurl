@@ -184,7 +184,7 @@ def _verdict_job(job):
 def verdicts(results, jobs):
     """The engine's verdict on every program of a `run.py` results
     file against the reference's verdict in it."""
-    ref, marks = {}, {}
+    ref, marks, unread = {}, {}, {}
     made = None
     for line in open(results, encoding="utf-8"):
         f = line.rstrip("\n").split("\t")
@@ -193,6 +193,9 @@ def verdicts(results, jobs):
         if len(f) < 3:
             continue
         marks[f[0]] = f[-1]
+        if f[1] == "crash" or "did not finish" in f[2]:
+            unread[f[0]] = f[2]
+            continue
         ref[f[0]] = "runs-clean" if f[2] == "runs-clean" else ("skip" if f[1] == "skip" else "rejected")
     if made != fromnurlc.made_by():
         # (a verdict of another reference checker says nothing of this one)
@@ -206,7 +209,8 @@ def verdicts(results, jobs):
             if not os.path.exists(path):
                 path = os.path.join(ROOT, *sub, name)
         work.append((name, path))
-    same, differ, norun = 0, [], []
+    # (a program the reference checker gave up on has no verdict to compare)
+    same, differ, norun = 0, [], [(name, "the reference checker: " + why) for name, why in unread.items()]
     with ProcessPoolExecutor(max_workers=jobs) as ex:
         for name, verdict, errs, mark in ex.map(_verdict_job, work):
             if verdict.startswith(NORUN):

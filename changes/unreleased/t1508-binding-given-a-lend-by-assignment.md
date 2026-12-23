@@ -6,8 +6,8 @@
   element, a payload, a `vec_at` lend and a second name, for a struct and
   an option as for a String, in a loop, and for `vec_push`, a literal's
   field and a field store in the place of the `sink`. The callee now gets
-  a copy on the runs the value is another's, by `w`'s drop flag, and `w`
-  still releases what is its own on the others. A value that cannot be
+  a copy on the runs the value is another's, by `w`'s drop flag, and `w`'s
+  own value on the others. A value that cannot be
   copied (its type has a `% Drop` and no `% Clone`) is refused there: give
   `w` only values of its own, taken out of a container with `vec_remove`
   or `vec_pop`.
