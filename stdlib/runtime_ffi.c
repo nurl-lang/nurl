@@ -7307,6 +7307,18 @@ static int nurl__host_any(const struct sockaddr *a) {
     return 0;
 }
 
+/* Where the system can, a socket is born close-on-exec: a program started by
+ * another thread at that moment must not inherit it. */
+#if defined(SOCK_CLOEXEC) && !defined(__APPLE__)
+#define NURL__HOST_CLOEXEC SOCK_CLOEXEC
+#define nurl__host_accept4(fd, a, n) accept4((fd), (a), (n), SOCK_CLOEXEC)
+static int nurl__host_cloexec(int fd) { (void)fd; return 0; }
+#else
+#define NURL__HOST_CLOEXEC 0
+#define nurl__host_accept4(fd, a, n) accept((fd), (a), (n))
+static int nurl__host_cloexec(int fd) { return fcntl(fd, F_SETFD, FD_CLOEXEC); }
+#endif
+
 static int nurl__host_nonblock(int fd) {
     int fl = fcntl(fd, F_GETFL);
     return fl < 0 ? -1 : fcntl(fd, F_SETFL, fl | O_NONBLOCK);
@@ -7328,10 +7340,10 @@ static int nurl__host_bind(const char *addr, long long port, int type, long long
         h.ai_socktype = type;
         h.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV | AI_PASSIVE;
         if (getaddrinfo(tries[t], ps, &h, &ai) != 0 || !ai) continue;
-        int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        int fd = socket(ai->ai_family, ai->ai_socktype | NURL__HOST_CLOEXEC, ai->ai_protocol);
         int on = 1, off = 0;
+        if (fd >= 0 && nurl__host_cloexec(fd) < 0) { close(fd); fd = -1; }
         if (fd >= 0) {
-            fcntl(fd, F_SETFD, FD_CLOEXEC);
             if (ai->ai_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, any ? &off : &on, sizeof on);
             if (type == SOCK_STREAM) setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
 #if defined(SO_REUSEPORT)
@@ -7576,18 +7588,17 @@ long long nurl_host_accept(long long id, char *peer, long long npeer) {
     struct sockaddr_storage a;
     socklen_t n = sizeof a;
     int fd;
-    NURL__AGAIN(fd, accept(e->fd, (struct sockaddr *)&a, &n));
+    NURL__AGAIN(fd, nurl__host_accept4(e->fd, (struct sockaddr *)&a, &n));
     int why = errno;
     nurl__host_put(e);
     if (fd < 0)
         return why == EAGAIN || why == EWOULDBLOCK || why == ECONNABORTED ? NURL_HOST_AGAIN : NURL_HOST_ERR;
     int on = 1;
-    fcntl(fd, F_SETFD, FD_CLOEXEC);
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
 #if defined(SO_NOSIGPIPE)
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
 #endif
-    if (nurl__host_nonblock(fd) < 0) { close(fd); return NURL_HOST_ERR; }
+    if (nurl__host_cloexec(fd) < 0 || nurl__host_nonblock(fd) < 0) { close(fd); return NURL_HOST_ERR; }
     if (nurl__udp_addr_from_sa((struct sockaddr *)&a, n, (unsigned char *)peer) < 0) memset(peer, 0, 24);
     return nurl__host_add(fd, NURL_HOST_CONN);
 }
