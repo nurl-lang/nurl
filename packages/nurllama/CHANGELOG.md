@@ -2,6 +2,15 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.45.5] — 2026-12-23
+
+### Changed
+
+- Requires tokenizer 0.7: the program links in
+  seconds, not minutes, and a word after multibyte white space (U+3000,
+  U+00A0) is split where the reference splits it. No code changed in this
+  package.
+
 ## [0.45.4] — 2026-12-22
 
 ### Changed
