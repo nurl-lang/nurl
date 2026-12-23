@@ -169,19 +169,16 @@ $ `stdlib/ext/regex.nu`
     : ~ i lineno 1
     ~ T {
         : s line ( nurl_read_line )
-        ? == 0 # i line { = lineno -1 } {}
-        ? < lineno 0 {} {
-            ? ( test line ) {
-                ( nurl_print `<stdin>:` )
-                ( nurl_print ( nurl_str_int lineno ) )
-                ( nurl_print `:` )
-                ( nurl_print line )
-                ( nurl_print `\n` )
-                = hits + hits 1
-            } {}
-            = lineno + lineno 1
-        }
-        ? < lineno 0 { ^ hits } {}
+        ? ( stdin_eof ) { ^ hits } {}
+        ? ( test line ) {
+            ( nurl_print `<stdin>:` )
+            ( nurl_print ( nurl_str_int lineno ) )
+            ( nurl_print `:` )
+            ( nurl_print line )
+            ( nurl_print `\n` )
+            = hits + hits 1
+        } {}
+        = lineno + lineno 1
     }
     ^ hits
 }
