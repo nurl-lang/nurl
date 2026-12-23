@@ -40,6 +40,12 @@ a value of 257: no
 32 members: yes
 the 33rd pushes the last out: yes
 33 members: no
+512 bytes: a128 b128 c128 d125, in all 512
+…and one put in it: n3 a128 b128 c128, in all 390
+…and a long one: a128 b128 c128 d125, in all 512
+513 bytes: a128 b128 c128, in all 386
+long and short ones: a200 b100 d100, in all 402
+the first one long: b128 c128 d128, in all 386
 b=9,a=1,c=3
 d=4,a=1,b=2,c=3
 a=1,b=2,c=3
@@ -59,8 +65,9 @@ two states: traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 tracestate: a=1,b=2
 a bad state: traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 two parents: none
-8192 bytes in one header: yes
-and in two: yes
+8192 bytes in one header: a255 a255, in all 511
+and in two: a255 a255, in all 511
+one byte more, no list: yes
 a root is valid and sampled: yes
 a child is in its trace: yes
 two roots differ: yes

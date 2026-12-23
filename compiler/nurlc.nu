@@ -52643,7 +52643,7 @@ unsafe @ __ty_no_address s ty0 i depth → b {
     // a value-bearing arm whose value is a Box kept its own Box locals past
     // its exit: they leaked, AGORA-1166. A lent Box is the value's
     // ownership bit's to answer, as a lent Vec's is.)
-    ? & != 0 ( nurl_str_starts ty `%Box__` ) ( __ty_std_named ty `Box` ) {
+    ? ( __std_box_ty ty ) {
         ^ ( __ty_no_address ( nurl_llty ( __inst_targ ty 0 ) ) depth )
     } {}
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
@@ -73360,6 +73360,10 @@ unsafe @ bck_stash_move s name i line s cause → v {
     ^ ( nurl_str_starts t `%Vec__` )
 }
 
+// Is `ty` the standard library's Box of something? A program's own type of
+// that name is a type like any other.
+@ __std_box_ty s ty → b { ^ && != 0 ( nurl_str_starts ty `%Box__` ) ( __ty_std_named ty `Box` ) }
+
 // Is `f` the standard library's core/vec.nu, the one file whose generic
 // `Vec` is the library's? Asked by the file's canonical key against the
 // selected root's (__trust_key, as bck_trusted_file asks): a path the file
@@ -86280,7 +86284,7 @@ unsafe @ __rc_direct s lty → s {
             ? & != 0 ( nurl_str_starts item `%Weak__` ) ( __ty_std_named item `Weak` ) {
                 = out ( __bar_add out ( nurl_str_cat `%Rc__` ( nurl_str_slice item 7 - ( nurl_str_len item ) 7 ) ) )
             } {
-                : b boxed & != 0 ( nurl_str_starts item `%Box__` ) ( __ty_std_named item `Box` )
+                : b boxed ( __std_box_ty item )
                 // (…as a trait object's boxed value is: agora #738.)
                 ( __tw_kids walk ? boxed ( nurl_llty ( __inst_targ item 0 ) ) ? != 0 ( nurl_str_starts item `%dyn.` ) ( __dyn_impl_tys item ) ( __ty_kids g_root_syms item F ) )
             }
@@ -121972,7 +121976,8 @@ unsafe @ __hmemo_open s key → i {
     // A trait object runs the destructor of what it boxes: one of the
     // trait's impls (`implsof##`, known from the signature scan).
     ? != 0 ( nurl_str_starts ty `%dyn.` ) { ^ ( __dyn_drop_may_read_view ( nurl_str_slice ty 5 - ( nurl_str_len ty ) 5 ) ) } {}
-    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? & ( __has_user_drop ty ) ( __ty_holds_view ty 0 ) { ^ T } {}
+    ? || != 0 ( __vec_sp ty ) ( __std_box_ty ty ) {
         ^ ( __drop_may_read_view ( __vec_elem_llvm ty ) )
     } {}
     // An option's payload (__opt_payload: an option or a result of one
@@ -122005,7 +122010,6 @@ unsafe @ __hmemo_open s key → i {
         }
         ^ F
     } {}
-    ? & ( __has_user_drop ty ) ( __ty_holds_view ty 0 ) { ^ T } {}
     ? | == 0 g_root_syms != ( nurl_str_get ty 0 ) 37 { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
@@ -122112,7 +122116,8 @@ unsafe @ __hmemo_open s key → i {
     ? == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ F } {}
     ? | ( __is_closure_llty ty ) != 0 ( nurl_str_starts ty `%dyn.` ) { ^ T } {}
     ? ( seq ty `%String` ) { ^ F } {}
-    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? ( __has_user_drop ty ) { ^ T } {}
+    ? || != 0 ( __vec_sp ty ) ( __std_box_ty ty ) {
         ^ ( __drop_runs_code ( __vec_elem_llvm ty ) )
     } {}
     // An owned slice (a struct's field, an option's payload) runs what its
@@ -122128,7 +122133,7 @@ unsafe @ __hmemo_open s key → i {
         ? != 0 ( nurl_str_len ( __opt_clo_payload ty ) ) { ^ T } {}
         ^ || ( __drop_runs_code ( __opt_payload ty ) ) ( __drop_runs_code ( __wrap_part ty 1 ) )
     } {}
-    ? | ( __is_libh ty ) ( __has_user_drop ty ) { ^ T } {}
+    ? ( __is_libh ty ) { ^ T } {}
     ? | == 0 g_root_syms != ( nurl_str_get ty 0 ) 37 { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
@@ -122227,7 +122232,7 @@ unsafe @ __hmemo_open s key → i {
     ? ( seq ty `%String` ) { ^ T } {}
     ? ! ( __core_lib_ty ty ) { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - n 1 )
-    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? || != 0 ( __vec_sp ty ) ( __std_box_ty ty ) {
         ^ ( __lib_state_closed ( __vec_elem_llvm ty ) lib )
     } {}
     ? ( __owned_slice_ty ty ) { ^ ( __lib_state_closed ( __owned_slice_elem ty ) lib ) } {}
@@ -122377,7 +122382,7 @@ unsafe @ __holds_user_drop s ty i depth → b {
 
 @ __hud_walk s ty i depth → b {
     ? | | ( __has_user_drop ty ) != 0 ( nurl_sym_len2 g_impl_name_syms `synthdrop##` ty ) ( __is_moveonly_libh ty ) { ^ T } {}
-    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? || != 0 ( __vec_sp ty ) ( __std_box_ty ty ) {
         ^ ( __holds_user_drop ( __vec_elem_llvm ty ) + depth 1 )
     } {}
     // (…a result's error too: `! i Res` with Res a `% Drop` held nobody's

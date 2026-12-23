@@ -54,7 +54,14 @@ $ `stdlib/std/random.nu`
 // ── tracestate ─────────────────────────────────────────────────────
 
 : i TRACESTATE_MAX_MEMBERS 32
-: i TRACESTATE_MAX_BYTES 8192
+
+// The longest list, commas included: what the format asks everyone to hand
+// on. It is a stranger's, and goes with every request a program makes in
+// turn, so it must not be what makes one too long for its receiver.
+: i TRACESTATE_MAX_BYTES 512
+
+// …and the longest header that is looked at.
+: i __TS_MAX_HEADER 8192
 
 // A checked list, shared by every span of the trace that did not change it.
 // No block: the empty list, which most traces carry.
@@ -84,7 +91,35 @@ $ `stdlib/std/random.nu`
 
 @ __ts_make sink String text → TraceState {
     ? == 0 ( string_len text ) { ^ ( tracestate_none ) } {}
-    ^ @ TraceState { ( shared_new [TraceStateText] @ TraceStateText { text } ) }
+    ^ @ TraceState { ( shared_new [TraceStateText] @ TraceStateText { ( __ts_cut text ) } ) }
+}
+
+// A list that is too long loses whole members, as the format has it: first
+// those over 128 bytes, then any, each time the last there is.
+@ __ts_cut sink String text → String {
+    : ~ String t text
+    : ~ i over 128
+    ~ > ( string_len t ) TRACESTATE_MAX_BYTES {
+        : ~ i from -1
+        : ~ i to 0
+        : ~ i at 0
+        ~ < at ( string_len t ) {
+            : i end ( __ts_byte_index ( string_bytes t ) at ( string_len t ) 44 )
+            ? > - end at over { = from at = to end } {}
+            = at + end 1
+        }
+        ? < from 0 { = over 0 } { = t ( __ts_without ( string_bytes t ) from to ) }
+    }
+    ^ t
+}
+
+// The list without its member at [from, to), and without a comma of its.
+@ __ts_without ( Slice u ) v i from i to → String {
+    : i rest ? == from 0 + to 1 to
+    : String out ( string_with_cap . v len )
+    ? > from 0 { ( string_push_window out v 0 - from 1 ) } {}
+    ? < rest . v len { ( string_push_window out v rest - . v len rest ) } {}
+    ^ out
 }
 
 @ __ts_lower_digit i c → b { ^ | & >= c 97 <= c 122 & >= c 48 <= c 57 }
@@ -129,7 +164,7 @@ $ `stdlib/std/random.nu`
 // Blank around a member and empty members are not part of the list.
 @ tracestate_parse ( Slice u ) v → TraceState {
     : i n . v len
-    ? | == n 0 > n TRACESTATE_MAX_BYTES { ^ ( tracestate_none ) } {}
+    ? | == n 0 > n __TS_MAX_HEADER { ^ ( tracestate_none ) } {}
     : String out ( string_with_cap n )
     : ~ i members 0
     : ~ i at 0
@@ -195,7 +230,8 @@ $ `stdlib/std/random.nu`
 }
 
 // The list with `key` first, its old value gone. A key or a value the
-// format does not allow changes nothing; a 33rd member pushes the last out.
+// format does not allow changes nothing; a 33rd member, or one too long for
+// the rest, pushes the last out.
 @ tracestate_put TraceState t s key s value → TraceState {
     : ( Slice u ) k ( slice_of_str key )
     : ( Slice u ) x ( slice_of_str value )

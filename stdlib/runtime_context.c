@@ -13,7 +13,8 @@
  *
  * starts a context with nurl__locals_for_new() as that block, and calls
  * nurl__locals_ended() on a context whose body has returned. Its random
- * source is nurl_rand_fill. */
+ * source is nurl_rand_fill. Where a process can fork it defines
+ * NURL_CTX_FORK, with <pthread.h> included. */
 
 #ifndef NURL_TLS_FN
 #  define NURL_TLS_FN __attribute__((noinline))
@@ -39,19 +40,29 @@ void  nurl_journal_forget_slot(void *slot);
 /* ── Random identifiers ─────────────────────────────────────────────────
  * A 64-bit identifier out of the operating system's random source, never 0.
  * Each thread draws 1 KB at a time, so an identifier costs a copy and not a
- * system call; a byte is handed out once. (std/random.nu: rand_id64) */
+ * system call; a byte is handed out once, and a forked child, which has its
+ * parent's bytes, draws its own. (std/random.nu: rand_id64) */
 long long nurl_rand_fill(unsigned char *buf, long long n);
+static NURL_CTX_TLS struct { long long left; unsigned char b[1024]; } nurl__ids;
+#ifdef NURL_CTX_FORK
+/* (In the child, on the thread that forked: the only one there is.) */
+NURL_TLS_FN static void nurl__ids_atfork_child(void) { nurl__ids.left = 0; }
+static void nurl__ids_fork_aware(void) { pthread_atfork(NULL, NULL, nurl__ids_atfork_child); }
+#endif
 NURL_TLS_FN long long nurl_rand_id(void) {
-    static NURL_CTX_TLS struct { long long left; unsigned char b[1024]; } pool;
     long long id = 0;
     while (id == 0) {
-        if (pool.left == 0) {
-            if (!nurl_rand_fill(pool.b, sizeof pool.b))
+        if (nurl__ids.left == 0) {
+#ifdef NURL_CTX_FORK
+            static pthread_once_t once = PTHREAD_ONCE_INIT;
+            pthread_once(&once, nurl__ids_fork_aware);
+#endif
+            if (!nurl_rand_fill(nurl__ids.b, sizeof nurl__ids.b))
                 nurl_panic("random: CSPRNG (nurl_rand_fill) failed");
-            pool.left = sizeof pool.b;
+            nurl__ids.left = sizeof nurl__ids.b;
         }
-        pool.left -= (long long)sizeof id;
-        __builtin_memcpy(&id, pool.b + pool.left, sizeof id);
+        nurl__ids.left -= (long long)sizeof id;
+        __builtin_memcpy(&id, nurl__ids.b + nurl__ids.left, sizeof id);
     }
     return id;
 }

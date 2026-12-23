@@ -46,6 +46,10 @@
 
 #include "runtime_core.c"
 #include "runtime_ctx.c"
+#if !defined(_WIN32) && !defined(__wasi__)
+#  include <pthread.h>
+#  define NURL_CTX_FORK
+#endif
 #include "runtime_context.c"
 #include "runtime_ffi.c"
 

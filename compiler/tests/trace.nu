@@ -46,6 +46,29 @@ $ `stdlib/std/trace.nu`
     ( yes label ( string_eq v ( string_from ( tracestate_text ( tracestate_parse ( string_bytes v ) ) ) ) ) )
 }
 
+// A member `key=vvv…` of `n` bytes at the end of `list`.
+@ add String list s key i n → v {
+    ? > ( string_len list ) 0 { ( string_push_char list 44 ) } {}
+    ( string_push_str list key )
+    ( string_push_char list 61 )
+    ( string_append list ( repeated `v` - - n ( nurl_str_len key ) 1 ) )
+}
+
+// Each member's key and length, and the whole list's.
+@ members s label TraceState t → v {
+    ( nurl_print label )
+    : ( Vec String ) all ( string_split ( string_from ( tracestate_text t ) ) `,` )
+    ~ m all {
+        ( nurl_print ` ` )
+        ( nurl_print ( string_data ( string_substr m 0 1 ) ) )
+        ( nurl_print ( nurl_str_int ( string_len m ) ) )
+    }
+    ( nurl_print `, in all ` )
+    ( nurl_println_int ( nurl_str_len ( tracestate_text t ) ) )
+}
+
+@ parsed String list → TraceState { ^ ( tracestate_parse ( string_bytes list ) ) }
+
 @ header s name s value → Header { ^ @ Header { ( string_from name ) ( string_from value ) } }
 
 @ carried s label ( Vec Header ) hs → v {
@@ -107,6 +130,22 @@ $ `stdlib/std/trace.nu`
     ( string_push_str m32 `,b=1` )
     ( keeps `33 members:` m32 )
 
+    // A list is 512 bytes long at most. A longer one loses whole members:
+    // those over 128 bytes first, each time the last.
+    : String fits ( string_new )
+    ( add fits `a` 128 ) ( add fits `b` 128 ) ( add fits `c` 128 ) ( add fits `d` 125 )
+    ( members `512 bytes:` ( parsed fits ) )
+    ( members `…and one put in it:` ( tracestate_put ( parsed fits ) `n` `1` ) )
+    ( members `…and a long one:` ( tracestate_put ( parsed fits ) `n` ( string_data ( repeated `v` 127 ) ) ) )
+    ( string_push_str fits `v` )
+    ( members `513 bytes:` ( parsed fits ) )
+    : String mixed ( string_new )
+    ( add mixed `a` 200 ) ( add mixed `b` 100 ) ( add mixed `c` 200 ) ( add mixed `d` 100 )
+    ( members `long and short ones:` ( parsed mixed ) )
+    : String front ( string_new )
+    ( add front `a` 129 ) ( add front `b` 128 ) ( add front `c` 128 ) ( add front `d` 128 )
+    ( members `the first one long:` ( parsed front ) )
+
     // An entry changed goes first; a bad one changes nothing.
     : TraceState t ( tracestate_parse ( slice_of_str `a=1,b=2,c=3` ) )
     ( nurl_println ( tracestate_text ( tracestate_put t `b` `9` ) ) )
@@ -138,18 +177,21 @@ $ `stdlib/std/trace.nu`
     ( vec_push [Header] hs ( header `traceparent` tp ) )
     ( carried `two parents` hs )
 
-    // A list as long as one may be, 8192 bytes: whole, and in two headers.
+    // The longest that is looked at, 8192 bytes, in one header and in two; a
+    // byte more, and there is no list.
     : ( Vec Header ) long ( vec_new [Header] )
     ( vec_push [Header] long ( header `traceparent` tp ) )
     : String whole ( half_list 253 )
     ( string_push_char whole 44 )
     ( string_append whole ( half_list 254 ) )
     ( vec_push [Header] long ( header `tracestate` ( string_data whole ) ) )
-    ( yes `8192 bytes in one header:` == 8192 ( nurl_str_len ( tracestate_text . ( http_trace_context long ) state ) ) )
+    ( members `8192 bytes in one header:` . ( http_trace_context long ) state )
     : ?Header _one ( vec_pop [Header] long )
     ( vec_push [Header] long ( header `tracestate` ( string_data ( half_list 253 ) ) ) )
     ( vec_push [Header] long ( header `tracestate` ( string_data ( half_list 254 ) ) ) )
-    ( yes `and in two:` == 8192 ( nurl_str_len ( tracestate_text . ( http_trace_context long ) state ) ) )
+    ( members `and in two:` . ( http_trace_context long ) state )
+    ( vec_push [Header] long ( header `tracestate` `` ) )
+    ( yes `one byte more, no list:` ( tracestate_is_empty . ( http_trace_context long ) state ) )
 
     // New ids, and a child's.
     : SpanContext root ( span_context_root )

@@ -215,7 +215,7 @@ type_params = '[' ( IDENT ( ':' IDENT )* )+ ']' ;
    A parameter name may not be `r` followed only by digits (`r0`, `r12`).
    A by-value parameter keeps its source name as its LLVM SSA register and
    the code generator's temporaries are `%r0`, `%r1`, … in the same local
-   namespace, so the two would collide. FiberLocals carry no such rule: the
+   namespace, so the two would collide. Locals carry no such rule: the
    generator names them. Closure parameter lists follow the same rule.
    Example:  @ add i a i b → i { ^ + a b }
    Example:  @ id [T] T x → T { ^ x }          — generic
