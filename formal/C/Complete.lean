@@ -64,7 +64,13 @@ theorem SameSig.eq_with {f f' : Fn} (h : SameSig f f') : f' = { f with body := f
 
 theorem callRes_sig {Γ : Ctx} {f f' : Fn} {args : List Var} (h : SameSig f f') :
     callRes Γ f' args = callRes Γ f args := by
-  rw [h.eq_with]; cases f; rfl
+  have hr : resArgs f' args = resArgs f args :=
+    by
+      have h1 : f'.resFree = f.resFree := by unfold Fn.resFree; rw [h.resTy, h.resOwn]
+      unfold resArgs
+      rw [h1, ← h.params, resArgsAux_congr (by funext i; unfold Fn.lendsAt; rw [h.lends, h.rholds]) f.params args 0]
+  unfold callRes resMode
+  rw [heldOfRes_eq, heldOfRes_eq, hr, h.resTy, h.resOwn, h.lends, h.rholds]
 
 theorem outHeld_congr {Γ : Ctx} {f f' : Fn} {args : List Var} {i : Nat} (h : f.outHolds = f'.outHolds) :
     outHeld Γ f args i = outHeld Γ f' args i := by

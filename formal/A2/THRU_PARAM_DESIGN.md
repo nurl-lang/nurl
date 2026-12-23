@@ -2,8 +2,8 @@
 
 ## Status
 
-Stages 1, 2, 3a, 3b, 4a and 4b have landed (below); 5 is to come. Each
-lands with its full proof, and none weakens a theorem. In place:
+Stages 1, 2, 3a, 3b, 4a, 4b, 4c-1 and 5a have landed (below); 4c-2 and 5b
+are to come. Each lands with its full proof, and none weakens a theorem. In place:
 - `Fn.thru`, `Fn.thruOn` (the entries that name a lent parameter), and
   `thruOK`: a `thru` parameter is lent, of an owning type that holds no
   views, stored into no `inout` parameter (`outHolds`) and lent by no result
@@ -32,7 +32,10 @@ lands with its full proof, and none weakens a theorem. In place:
   `A2/ThruAddWitness.lean` types `add` below and its call on an owner;
 - a part-lend at a part parameter (stage 4b, `Fn.thruPart`, below):
   `A2/ThruPartWitness.lean` types `put` and its call on a part of an owner,
-  after which the part is dead.
+  after which the part is dead;
+- what `jira_manager`'s own term asks beside the rule (stage 4c, below): a
+  part looked up by a text borrows the value, not the text, and a call ends a
+  stale borrow of the value it changes.
 
 ## The program A2 cannot type
 
@@ -284,8 +287,8 @@ A call is proved by typing the body where it is placed (`RSetup.StmtT.ren`,
        ends.
      The plain view is chosen once per function, so the kernel's check of a
      program with no `thru` function costs what it did. `C/ThruWitness.lean`:
-     the kernel accepts `add`, `fwd`, `put` and their calls, and refuses the
-     call beside a second live view.
+     the kernel accepts `add`, `fwd`, `put` and their calls, and refuses a
+     second view of the changed value read after the call.
    - (5b) The translator and C.Elab:
      - put a changed handle parameter in `thru` where some call hands it a
        borrow; `jira_manager`'s `__jira_arr_add_unique` is handed a part of
@@ -413,6 +416,31 @@ Steps:
    - its call on `arr`, a part of the owner `t`, is typed (`call_put`);
    - `arr` is dead after the call, `t` live (`post_arr`);
    - a second live view of `t`'s elements beside `arr` is refused (`refused`).
+
+4. (4c) What `jira_manager`'s term asks beside the rule, found by marking
+   `thru` and `thruPart` in it by hand.
+   - (4c-1, landed) **A part looked up by a text.** `json_obj_get t name`
+     lends a `Json` out of `t`. `callRes` said it might also reach what `name`
+     views, so its root was not one (`argRootOf`) and `ThruArgsOK` refused it.
+     A value that holds no view is no part of what a text (`Ty.isText`, a
+     slice of numbers) views, so a borrowed result of such a type
+     (`Fn.resFree`; a number is excluded, as it may be read out of a text, and
+     an owned one borrows and holds nothing) reaches the memory of every
+     argument but the texts (`resArgs`, `heldOfRes`; which are texts is read
+     off the callee's signature, `Fn.textAt`). A summary that
+     does lend it out of a text parameter keeps that one (`Fn.lendsAt`).
+     `FnOK` holds the callee to it: its result reaches no region of a text
+     (`isResRegion`), unless `lends`/`rholds` name it.
+   - (4c-1, landed) **A stale borrow.** `trans_add` still has the
+     `json_obj_get` result it copied `arr` out of when it hands `arr` over.
+     The checker ends such a borrow before the call (`preThruT`): the call is
+     typed from a weaker context (`CallPre`, one `StmtT.sub` step). No rule
+     changes. A borrow read after the call is refused where it is read
+     (`C.ThruWitness.put_old_used`).
+   - (4c-2) **A text handed along.** `ThruCallOK` asks that the call passes
+     no views (`callR Γ args = []`); `add_unique arr name` passes one. No
+     change goes through a text's region, and `ThruArgsOK` already keeps the
+     changed root apart from what the other arguments reach.
 
 ## Open questions for review
 

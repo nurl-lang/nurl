@@ -3445,12 +3445,138 @@ theorem recvDeps_root {c : Var} {Ec : Entry} {d : Dep} (hd : d ∈ recvDeps c Ec
     simp only at hn ⊢
     rcases hk with rfl | rfl | rfl | rfl | rfl <;> cases a <;> simp_all [comp, Kind.isName]
 
+/-- AGORA-1316 (stage 4c): a text: a view of numbers alone. No value with
+    memory of its own that holds no view lies in what it reaches. -/
+def Ty.isText : Ty → Bool
+  | .slice .int => true
+  | _ => false
+
+/-- A closure is no text. -/
+theorem Ty.isText_of_undtor_fn {t : Ty} {ms : List Nat} {q : Cross} (h : t.undtor = .fn ms q) : t.isText = false := by
+  unfold Ty.isText; split
+  · cases h
+  · rfl
+
+/-- AGORA-1316 (stage 4c): a function's result is a borrow of a value with
+    memory that holds no view (a `Json`, a `Vec` of numbers). A number is none:
+    it may be read out of a text. (An owned one needs no rule: it borrows
+    nothing, and holds nothing, `ownHeld`.) -/
+def Fn.resFree (fn : Fn) : Bool := !fn.resOwn && match fn.resTy with | .int => false | t => !t.holdsView
+
+/-- Does the summary lend the result out of parameter `i`? -/
+def Fn.lendsAt (fn : Fn) (i : Nat) : Bool := (fn.lends ++ fn.rholds).any fun jk => jk.1 == i
+
+theorem Fn.lendsAt_of {fn : Fn} {jk : Nat × Kind} (h : jk ∈ fn.lends ++ fn.rholds) : fn.lendsAt jk.1 = true :=
+  List.any_eq_true.mpr ⟨jk, h, by simp⟩
+
+/-- Is parameter `i` a text (`Ty.isText`)? -/
+def Fn.textAt (fn : Fn) (i : Nat) : Bool := (fn.params[i]?.map (·.2.isText)).getD false
+
+/-- AGORA-1316 (stage 4c): the arguments whose memory a call's result may
+    reach: every one, but for a borrowed result that holds no view
+    (`Fn.resFree`), which is no part of what a text views, unless the summary
+    lends it out of that very one. Which are texts is read off the signature
+    (an argument is of its parameter's type), so no argument is looked up. -/
+def resArgsAux (fn : Fn) : Nat → List (PMode × Ty) → List Var → List Var
+  | _, _, [] => []
+  | _, [], as => as
+  | i, pt :: ps, a :: as => if pt.2.isText && !fn.lendsAt i then resArgsAux fn (i + 1) ps as
+      else a :: resArgsAux fn (i + 1) ps as
+
+def resArgs (fn : Fn) (args : List Var) : List Var :=
+  if fn.resFree then resArgsAux fn 0 fn.params args else args
+
+theorem resArgsAux_congr {fn fn' : Fn} (hl : fn'.lendsAt = fn.lendsAt) :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat), resArgsAux fn' i ps as = resArgsAux fn i ps as
+  | _, [], _ => by simp only [resArgsAux]
+  | [], _ :: _, _ => by simp only [resArgsAux]
+  | _ :: ps, _ :: as, i => by simp only [resArgsAux]; rw [hl, resArgsAux_congr hl ps as (i + 1)]
+
+theorem resArgsAux_map (fn : Fn) (ρ : Var → Var) :
+    ∀ (ps : List (PMode × Ty)) (as : List Var) (i : Nat), resArgsAux fn i ps (as.map ρ) = (resArgsAux fn i ps as).map ρ
+  | _, [], _ => by simp only [resArgsAux, List.map_nil]
+  | [], _ :: _, _ => by simp only [resArgsAux, List.map_cons]
+  | _ :: ps, _ :: as, i => by
+    simp only [resArgsAux, List.map_cons]; rw [resArgsAux_map fn ρ ps as (i + 1)]; split <;> rfl
+
+theorem resArgs_map (fn : Fn) (ρ : Var → Var) (as : List Var) : resArgs fn (as.map ρ) = (resArgs fn as).map ρ := by
+  unfold resArgs; split
+  · exact resArgsAux_map ..
+  · rfl
+
+theorem mem_resArgsAux {fn : Fn} {a : Var} : ∀ {ps : List (PMode × Ty)} {as : List Var} {i : Nat},
+    a ∈ resArgsAux fn i ps as ↔
+      ∃ j, as[j]? = some a ∧ ((ps[j]?.map (·.2.isText)).getD false && !fn.lendsAt (i + j)) = false
+  | _, [], i => by simp [resArgsAux]
+  | [], b :: as, i => by simp [resArgsAux, List.mem_iff_getElem?]
+  | pt :: ps, b :: as, i => by
+    have ih := mem_resArgsAux (fn := fn) (a := a) (ps := ps) (as := as) (i := i + 1)
+    have hsh : ∀ j, i + 1 + j = i + (j + 1) := fun j => by omega
+    unfold resArgsAux
+    split
+    · rename_i hb
+      rw [ih]
+      constructor
+      · rintro ⟨j, h1, h2⟩
+        exact ⟨j + 1, by simpa using h1, by rw [← hsh, List.getElem?_cons_succ]; exact h2⟩
+      · rintro ⟨j, h1, h2⟩
+        cases j with
+        | zero => simp only [List.getElem?_cons_zero, Option.map_some, Option.getD_some, Nat.add_zero, hb] at h2; cases h2
+        | succ j => exact ⟨j, by simpa using h1, by rw [hsh]; rw [List.getElem?_cons_succ] at h2; exact h2⟩
+    · rename_i hb
+      rw [List.mem_cons, ih]
+      constructor
+      · rintro (rfl | ⟨j, h1, h2⟩)
+        · exact ⟨0, rfl, by simpa using hb⟩
+        · exact ⟨j + 1, by simpa using h1, by rw [← hsh, List.getElem?_cons_succ]; exact h2⟩
+      · rintro ⟨j, h1, h2⟩
+        cases j with
+        | zero => simp only [List.getElem?_cons_zero, Option.some.injEq] at h1; exact Or.inl h1.symm
+        | succ j => exact Or.inr ⟨j, by simpa using h1, by rw [hsh]; rw [List.getElem?_cons_succ] at h2; exact h2⟩
+
+theorem mem_resArgs_iff {fn : Fn} {args : List Var} {a : Var} : a ∈ resArgs fn args ↔
+    ∃ j, args[j]? = some a ∧ (fn.textAt j && (fn.resFree && !fn.lendsAt j)) = false := by
+  unfold resArgs Fn.textAt
+  split
+  · rename_i h; rw [mem_resArgsAux, h]; simp only [Nat.zero_add, Bool.true_and]
+  · rename_i h
+    rw [Bool.not_eq_true] at h
+    simp only [h, Bool.false_and, Bool.and_false, and_true]
+    exact List.mem_iff_getElem?
+
+theorem resArgs_sub (fn : Fn) (args : List Var) : resArgs fn args ⊆ args := fun _ h => by
+  obtain ⟨j, hj, _⟩ := mem_resArgs_iff.mp h; exact List.mem_of_getElem? hj
+
+/-- What the arguments held that the result may reach: `heldOfArgs`, of the
+    memory of `resArgs` (`heldOfRes_eq`). Where the rule leaves no argument out
+    it is `heldOfArgs` itself, which the checker has evaluated for the call's
+    `inout` arguments. -/
+def heldOfRes (Γ : Ctx) (fn : Fn) (args : List Var) : List Dep :=
+  if fn.resFree then compAll (argMem Γ (resArgsAux fn 0 fn.params args)) ++ argNames Γ args else heldOfArgs Γ args
+
+theorem heldOfRes_eq (Γ : Ctx) (fn : Fn) (args : List Var) :
+    heldOfRes Γ fn args = compAll (argMem Γ (resArgs fn args)) ++ argNames Γ args := by
+  unfold heldOfRes resArgs heldOfArgs
+  cases fn.resFree <;> rfl
+
+theorem heldOfRes_sub {Γ : Ctx} {fn : Fn} {args : List Var} : heldOfRes Γ fn args ⊆ heldOfArgs Γ args := by
+  intro d hd
+  rw [heldOfRes_eq] at hd; unfold heldOfArgs
+  rcases List.mem_append.mp hd with hd | hd
+  · refine List.mem_append_left _ (compAll_mono (fun e he => ?_) hd)
+    obtain ⟨a, ha, he⟩ := List.mem_flatMap.mp he
+    exact List.mem_flatMap.mpr ⟨a, resArgs_sub _ _ ha, he⟩
+  · exact List.mem_append_right _ hd
+
+theorem heldOfRes_nil {Γ : Ctx} {fn : Fn} {args : List Var} (h : heldOfArgs Γ args = []) :
+    heldOfRes Γ fn args = [] := List.eq_nil_of_subset_nil (h ▸ heldOfRes_sub)
+
 /-- The call's result: it borrows what the summary says it borrows, and
-    may hold whatever the arguments held. -/
+    may hold whatever the arguments held that it may reach (`heldOfRes`). -/
 def callRes (Γ : Ctx) (fn : Fn) (args : List Var) : Entry :=
   ⟨fn.resTy, resMode fn, true,
-   fn.lends.flatMap (argDeps Γ args) ++ heldOfArgs Γ args,
-   ownHeld fn.resOwn fn.resTy (fn.rholds.flatMap (argDeps Γ args) ++ heldOfArgs Γ args), false, false, false, false⟩
+   fn.lends.flatMap (argDeps Γ args) ++ heldOfRes Γ fn args,
+   ownHeld fn.resOwn fn.resTy (fn.rholds.flatMap (argDeps Γ args) ++ heldOfRes Γ fn args), false, false, false, false⟩
 
 @[simp] theorem callRes_dtor (Γ : Ctx) (fn : Fn) (args : List Var) : (callRes Γ fn args).dtor = false := rfl
 @[simp] theorem recvRes_dtor (c : Var) (Ec E : Entry) : (recvRes c Ec E).dtor = E.dtor := rfl
@@ -4903,6 +5029,19 @@ def isRegionIdx (fn : Fn) (r : Nat) : Bool :=
 def isOutRegion (fn : Fn) (r : Nat) : Bool :=
   isRegionIdx fn r && !fn.thruOn.contains (r - fn.nvars)
 
+/-- AGORA-1316 (stage 4c): a region a view may leave the call through in the
+    result: a text's only for a result that may reach one (`resArgs`). -/
+def isResRegion (fn : Fn) (r : Nat) : Bool :=
+  isOutRegion fn r && !(fn.textAt (r - fn.nvars) &&
+    (fn.resFree && !fn.lendsAt (r - fn.nvars)))
+
+theorem isResRegion.out {fn : Fn} {r : Nat} (h : isResRegion fn r = true) : isOutRegion fn r = true := by
+  unfold isResRegion at h; simp only [Bool.and_eq_true] at h; exact h.1
+
+/-- ... every region there is, where the result may reach a text's. -/
+theorem isResRegion_eq {fn : Fn} (hf : fn.resFree = false) (r : Nat) : isResRegion fn r = isOutRegion fn r := by
+  simp [isResRegion, hf]
+
 theorem isOutRegion.of_nil {fn : Fn} {r : Nat} {Q : Prop} (h : fn.thruOn = []) :
     isRegionIdx fn r = true ∨ Q → isOutRegion fn r = true ∨ Q := by
   unfold isOutRegion; rw [h]; simp
@@ -4932,6 +5071,9 @@ theorem isRegionIdx_iff_nil {fn : Fn} {r : Nat} (ht : fn.thruOn = []) :
     fn.nvars`, `FnOK`). -/
 theorem isRegionIdx_ge {fn : Fn} {r : Nat} (h : isRegionIdx fn r = true) : fn.nvars ≤ r :=
   (isRegionIdx_iff.mp h).1
+
+theorem isRegionIdx_lt {fn : Fn} {r : Nat} (h : isRegionIdx fn r = true) : r - fn.nvars < fn.params.length :=
+  (isRegionIdx_iff.mp h).2.1
 
 /-- ... its entry: a root of the callee's typing only, holding nothing, never
     live and never named by the body. -/

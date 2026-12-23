@@ -755,11 +755,11 @@ theorem CallT.names {P : Prog} (hP : ProgOK P) {Γ Γ1 : Ctx} {F : List Var} {f 
         · simp only [callRes] at hd
           rcases List.mem_append.mp hd with hd | hd
           · exact Or.inl hd
-          · exact Or.inr (Or.inl hd)
+          · exact Or.inr (Or.inl (heldOfRes_sub hd))
       · simp only [callRes] at hd
         rcases List.mem_append.mp (ownHeld_sub _ _ _ hd) with hd | hd
         · exact Or.inr (Or.inr hd)
-        · exact Or.inr (Or.inl hd)
+        · exact Or.inr (Or.inl (heldOfRes_sub hd))
     refine NameOK.keeps (Γ0 := Γ) (fun d hd => ?_) hk (fun d hd hn' hY => ?_)
     · rcases hsub d hd with hd | hd | hd
       · exact hl d hd

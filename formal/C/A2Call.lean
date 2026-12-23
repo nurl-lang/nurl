@@ -1,6 +1,7 @@
 module
 
 public import C.A2Pack
+import A2.Ctx
 
 @[expose] public section
 
@@ -527,72 +528,80 @@ theorem thruCallB_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {fn 
     · exact Or.inr ⟨g, hg, thruSet_sound hgS⟩
 
 
+/-- What `CallT` asks of a call of `fn` (`P`'s function `f`), decided. -/
+def callOKB (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (f : Nat) (fn : Fn) (args : List Var) : Bool :=
+  decide (args.length = fn.params.length) && (List.range fn.params.length).all (argOK2 D Γ F fn args) &&
+    namesFreeB D Γ F fn.params args && callDtorSafeB D Γ fn.params args &&
+    -- (CallT asks the region premise of a through-changing callee only:
+    -- one in the thru-free set, `noThruB`, needs none)
+    -- (AGORA-1316: or route U's CallThruOK, `callThruOKB`)
+    (noThruB P f || regionsB Γ args || callThruOKB P D Γ F fn args) &&
+    -- (AGORA-1316, A2/THRU_PARAM_DESIGN.md stage 5: a callee with `thru`
+    -- parameters as `ThruCallOK` asks)
+    (fn.thru.isEmpty || thruCallB P D Γ F fn args)
+
 /-- A2's `CallT`, decided: the result entry and the context after. Sound,
     not complete. For a through-changing callee it checks the regions-only
     branch of the `ThruFn` premise or (AGORA-1316) route U's `CallThruOK`
     (`callThruOKB`). -/
 def callB2 (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) : Option (Entry × Ctx) :=
   match P[f]? with
-  | some fn =>
-    if args.length = fn.params.length ∧ (List.range fn.params.length).all (argOK2 D Γ F fn args) ∧
-        namesFreeB D Γ F fn.params args ∧ callDtorSafeB D Γ fn.params args ∧
-        -- (CallT asks the region premise of a through-changing callee only:
-        -- one in the thru-free set, `noThruB`, needs none)
-        -- (AGORA-1316: or route U's CallThruOK, `callThruOKB`)
-        (noThruB P f || regionsB Γ args || callThruOKB P D Γ F fn args) ∧
-        -- (AGORA-1316, A2/THRU_PARAM_DESIGN.md stage 5: a callee with `thru`
-        -- parameters as `ThruCallOK` asks)
-        (fn.thru.isEmpty || thruCallB P D Γ F fn args) = true then
-      some (callRes Γ fn args, callPost Γ fn args)
-    else none
+  | some fn => if callOKB P D Γ F f fn args then some (callRes Γ fn args, callPost Γ fn args) else none
   | none => none
+
+theorem callOKB_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {f : Nat} {fn : Fn} {args : List Var}
+    (hfn : P[f]? = some fn) (hs : Supported2 Γ D) (hc : callOKB P D Γ F f fn args = true) :
+    CallT P Γ F f args (callRes Γ fn args) (callPost Γ fn args) := by
+  unfold callOKB at hc
+  rw [Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc
+  obtain ⟨⟨⟨⟨⟨hlen, hall⟩, hnf⟩, hcd⟩, hrg⟩, hton⟩ := hc
+  refine ⟨fn, hfn, hlen, fun i hi => ?_, namesFreeB_sound hs hnf, callDtorSafeB_sound hs hcd, rfl, rfl,
+    fun ht => (by
+      simp only [Bool.or_eq_true] at hrg
+      rcases hrg with (h0 | h0) | h0
+      · exact absurd ht (noThruB_sound h0)
+      · exact Or.inl (regionsB_sound h0)
+      · exact Or.inr (callThruOKB_sound hs h0)), by
+        simp only [Bool.or_eq_true, List.isEmpty_iff] at hton
+        rcases hton with h0 | h0
+        · exact ThruCallOK.nil (by simp only [Fn.thruOn, h0, List.filter_nil])
+        · exact thruCallB_sound hs h0⟩
+  have ha := List.all_eq_true.mp hall i (List.mem_range.mpr hi)
+  unfold argOK2 at ha
+  rw [List.getElem?_eq_getElem hi] at ha
+  split at ha
+  · rename_i m t Ea hp hEa
+    simp only [Option.some.injEq] at hp
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
+      decide_eq_true_eq] at ha
+    obtain ⟨⟨⟨hl, hpo⟩, hmv⟩, hpin⟩ := ha
+    refine ⟨Ea, hEa, hl, by rw [hp]; exact paramOKB2_sound hpo, fun hm => ?_, fun hsr => ?_⟩
+    · rw [hp] at hm
+      rcases hmv with hmv | ⟨⟨⟨⟨hF, hr⟩, hsk⟩, hio⟩, hj⟩
+      · simp only at hm; rw [hm] at hmv; cases hmv
+      · refine ⟨hF, hr, by rw [hp]; exact hsk, by rw [hp]; exact inoutOK_sound hio, fun j hj' hne => ?_⟩
+        have := List.all_eq_true.mp hj j (List.mem_range.mpr hj')
+        simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at this
+        rcases this with e | ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
+        · exact absurd e hne
+        · exact ⟨h1, h2, by rw [hp]; exact h3, by rw [hp]; exact inoutOK_sound h4⟩
+    · rw [hp] at hsr
+      rcases hpin with h0 | h0
+      · exact absurd hsr h0
+      · exact noPinB_sound hs h0
+  · cases ha
 
 theorem callB2_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {f : Nat} {args : List Var}
     {E : Entry} {Γ' : Ctx} (hs : Supported2 Γ D) (h : callB2 P D Γ F f args = some (E, Γ')) :
-    CallT P Γ F f args E Γ' ∧ ∃ fn, P[f]? = some fn ∧ Γ' = callPost Γ fn args := by
+    CallT P Γ F f args E Γ' := by
   unfold callB2 at h
   split at h
   · rename_i fn hfn
     split at h
     · rename_i hc
-      obtain ⟨hlen, hall, hnf, hcd, hrg, hton⟩ := hc
       simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      refine ⟨⟨fn, hfn, hlen, fun i hi => ?_, namesFreeB_sound hs hnf, callDtorSafeB_sound hs hcd, rfl, rfl,
-        fun ht => (by
-          simp only [Bool.or_eq_true] at hrg
-          rcases hrg with (h0 | h0) | h0
-          · exact absurd ht (noThruB_sound h0)
-          · exact Or.inl (regionsB_sound h0)
-          · exact Or.inr (callThruOKB_sound hs h0)), by
-            simp only [Bool.or_eq_true, List.isEmpty_iff] at hton
-            rcases hton with h0 | h0
-            · exact ThruCallOK.nil (by simp only [Fn.thruOn, h0, List.filter_nil])
-            · exact thruCallB_sound hs h0⟩, fn, hfn, rfl⟩
-      have ha := List.all_eq_true.mp hall i (List.mem_range.mpr hi)
-      unfold argOK2 at ha
-      rw [List.getElem?_eq_getElem hi] at ha
-      split at ha
-      · rename_i m t Ea hp hEa
-        simp only [Option.some.injEq] at hp
-        simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
-          decide_eq_true_eq] at ha
-        obtain ⟨⟨⟨hl, hpo⟩, hmv⟩, hpin⟩ := ha
-        refine ⟨Ea, hEa, hl, by rw [hp]; exact paramOKB2_sound hpo, fun hm => ?_, fun hsr => ?_⟩
-        · rw [hp] at hm
-          rcases hmv with hmv | ⟨⟨⟨⟨hF, hr⟩, hsk⟩, hio⟩, hj⟩
-          · simp only at hm; rw [hm] at hmv; cases hmv
-          · refine ⟨hF, hr, by rw [hp]; exact hsk, by rw [hp]; exact inoutOK_sound hio, fun j hj' hne => ?_⟩
-            have := List.all_eq_true.mp hj j (List.mem_range.mpr hj')
-            simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at this
-            rcases this with e | ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
-            · exact absurd e hne
-            · exact ⟨h1, h2, by rw [hp]; exact h3, by rw [hp]; exact inoutOK_sound h4⟩
-        · rw [hp] at hsr
-          rcases hpin with h0 | h0
-          · exact absurd hsr h0
-          · exact noPinB_sound hs h0
-      · cases ha
+      exact callOKB_sound hfn hs hc
     · cases h
   · cases h
 
@@ -708,25 +717,175 @@ theorem callPostT_get (T : CtxT Entry) (fn : Fn) (args : List Var) :
     (callPostT T fn args).get = callPost T.get fn args := by
   unfold callPostT callPost
   rw [killNamesT_get, callPostAuxT_get]
-/-- A2's `CallT` decided on the tree: `callB2`'s verdict and result, the
-    context after the call as a tree. -/
-def callB2T (P : Prog) (D : List Var) : CallDec := fun T F f args =>
-  match callB2 P D T.get F f args, P[f]? with
-  | some (E, _), some fn => some (E, callPostT T fn args)
-  | _, _ => none
+/-! AGORA-1316 (stage 4c): a call that changes a value through a borrow ends
+what the change ends *before* the call: a borrow into the value the caller
+still has, but uses no more, is no reason to refuse it. It is a weakening of
+the caller's context (`StmtT.sub`): a borrow it ends is dead, and nothing else
+changes. One still used after the call is refused where it is used. -/
 
-theorem callB2T_OK (P : Prog) (D : List Var) : CallDec.OK P D (callB2T P D) := by
-  intro T F f args E T1 hs hD h
-  unfold callB2T at h
+/-- What a change of `r` by `e` ends, ended: every live borrow it hits, but a
+    parameter (`Entry.fixed`: `ThruArgsOK` refuses the call there) and the
+    argument it goes through, `a`. -/
+def preThruE (e : Eff) (r : Var) (E : Entry) : Entry :=
+  match E.mode with
+  | .rootb | .inout _ => E
+  | _ => killE e false r E
+
+def preThruStep (args : List Var) (T : CtxT Entry) (p : Nat) : CtxT Entry :=
+  match T.get (args.getD p 0) with
+  | none => T
+  | some Ea => (T.map (preThruE (thruEff T.get (argRootOf T.get (args.getD p 0)) .drop) (argRootOf T.get (args.getD p 0)))).set
+      (args.getD p 0) (some Ea)
+
+/-- The tree a call is decided from. -/
+def preThruT (T : CtxT Entry) (fn : Fn) (args : List Var) : CtxT Entry :=
+  if fn.thru.isEmpty then T else
+    let T' := fn.thruOn.foldl (preThruStep args) T
+    if ctxWF2BTree T' && nameWFBTree T' then T' else T
+
+/-- What the step leaves of an entry: itself, or itself dead. -/
+def PreE (o o' : Option Entry) : Prop :=
+  o' = o ∨ ∃ E, o = some E ∧ o' = some { E with live := false } ∧ ¬ E.fixed
+
+theorem PreE.trans {o o' o'' : Option Entry} (h : PreE o o') (h' : PreE o' o'') : PreE o o'' := by
+  rcases h with rfl | ⟨E, rfl, rfl, hf⟩
+  · exact h'
+  · rcases h' with rfl | ⟨E', he, rfl, _⟩
+    · exact Or.inr ⟨E, rfl, rfl, hf⟩
+    · simp only [Option.some.injEq] at he; subst he; exact Or.inr ⟨E, rfl, rfl, hf⟩
+
+theorem preThruStep_pre (args : List Var) (T : CtxT Entry) (p : Nat) (v : Var) :
+    PreE (T.get v) ((preThruStep args T p).get v) := by
+  unfold preThruStep
+  split
+  · exact Or.inl rfl
+  · rename_i Ea hEa
+    rw [set_get_eq_upd]
+    by_cases hv : v = args.getD p 0
+    · subst hv; exact Or.inl (by simp only [upd, ite_true]; exact hEa.symm)
+    · simp only [upd, if_neg hv]; rw [CtxT.get_map]
+      cases h : T.get v with
+      | none => exact Or.inl rfl
+      | some E =>
+        simp only [Option.map_some, preThruE]
+        split
+        · exact Or.inl rfl
+        · exact Or.inl rfl
+        · rename_i h1 h2
+          unfold killE; split
+          · exact Or.inr ⟨E, rfl, rfl, fun hf => hf.elim h1 fun ⟨b, hb, _⟩ => h2 b hb⟩
+          · exact Or.inl rfl
+
+theorem preThruFold_pre (args : List Var) : ∀ (ps : List Nat) (T : CtxT Entry) (v : Var),
+    PreE (T.get v) ((ps.foldl (preThruStep args) T).get v)
+  | [], _, _ => Or.inl rfl
+  | p :: ps, T, v => (preThruStep_pre args T p v).trans (preThruFold_pre args ps _ v)
+
+theorem PreE.weaker {E E' : Entry} (h : PreE (some E) (some E')) : EntryWeaker E E' := by
+  rcases h with h | ⟨E0, h0, h1, hf⟩
+  · cases h; exact EntryWeaker.refl E
+  · cases h0; cases h1
+    exact ⟨rfl, rfl, fun h => absurd h hf, fun h => by simp at h,
+      fun h => ⟨h, List.Subset.refl _⟩, rfl, fun h => Or.inl h, fun _ _ _ _ _ => Iff.rfl,
+      fun h => by simp at h, fun _ _ h => h⟩
+
+/-- The tree a call is decided from is one it may be typed from. -/
+theorem preThruT_pre (T : CtxT Entry) (fn : Fn) (args : List Var) : CallPre T.get (preThruT T fn args).get args := by
+  unfold preThruT
+  split
+  · exact Or.inl rfl
+  · simp only; split
+    · rename_i _ hc
+      simp only [Bool.and_eq_true] at hc
+      have hp := preThruFold_pre args fn.thruOn T
+      refine Or.inr ⟨⟨fun v => ⟨?_, fun E E' h h' => ?_⟩, ctxWF2BTree_sound hc.1, nameWFBTree_sound hc.2,
+        NewNoReach.of_le fun v E' hv => ?_⟩, ?_⟩
+      · rcases hp v with h | ⟨E, h, h', _⟩
+        · rw [h]
+        · rw [h, h']; simp
+      · have := hp v; rw [h, h'] at this; exact this.weaker
+      · rcases hp v with h | ⟨E, h, h', _⟩
+        · exact ⟨E', by rw [← h]; exact hv, fun _ hd => hd⟩
+        · rw [h'] at hv; cases hv; exact ⟨E, h, fun _ hd => hd⟩
+      · have harg : ∀ a, (argE (fn.thruOn.foldl (preThruStep args) T).get a).ty = (argE T.get a).ty ∧
+            (argE (fn.thruOn.foldl (preThruStep args) T).get a).vdeps = (argE T.get a).vdeps := fun a => by
+          unfold argE
+          rcases hp a with h | ⟨E, h, h', _⟩
+          · rw [h]; exact ⟨rfl, rfl⟩
+          · rw [h, h']; exact ⟨rfl, rfl⟩
+        unfold mutNames argNames
+        congr 2; funext a; rw [(harg a).1, (harg a).2]
+    · exact Or.inl rfl
+
+theorem CallPre.supported {Γ Γ0 : Ctx} {args D : List Var} (h : CallPre Γ Γ0 args) (hs : Supported2 Γ D) :
+    Supported2 Γ0 D := by
+  rcases h with rfl | ⟨hw, _⟩
+  · exact hs
+  · exact fun v hv => (hw.1 v).1.mp (hs v hv)
+
+/-- `callRes` where no argument is left out (`Fn.resFree`): it holds what the
+    arguments do. -/
+def callResAll (Γ : Ctx) (fn : Fn) (args : List Var) : Entry :=
+  ⟨fn.resTy, resMode fn, true,
+   fn.lends.flatMap (argDeps Γ args) ++ heldOfArgs Γ args,
+   ownHeld fn.resOwn fn.resTy (fn.rholds.flatMap (argDeps Γ args) ++ heldOfArgs Γ args), false, false, false, false⟩
+
+/-- `callRes`, its case chosen once: the entry's fields are read many times. -/
+def callResB (Γ : Ctx) (fn : Fn) (args : List Var) : Option Entry :=
+  match fn.resFree with
+  | false => some (callResAll Γ fn args)
+  | true => some (callRes Γ fn args)
+
+theorem callResB_eq (Γ : Ctx) (fn : Fn) (args : List Var) : callResB Γ fn args = some (callRes Γ fn args) := by
+  unfold callResB
+  split
+  · rename_i h; unfold callRes callResAll heldOfRes; rw [h]; rfl
+  · rfl
+
+/-- `callB2` on the tree `T0`, of a callee already looked up. -/
+def callB2At (P : Prog) (D : List Var) (T0 : CtxT Entry) (F : List Var) (f : Nat) (fn : Fn) (args : List Var) :
+    Option (Entry × CtxT Entry) :=
+  if callOKB P D T0.get F f fn args then
+    match callResB T0.get fn args with
+    | some E => some (E, callPostT T0 fn args)
+    | none => none
+  else none
+
+theorem callB2At_sound {P : Prog} {D : List Var} {T0 : CtxT Entry} {F : List Var} {f : Nat} {fn : Fn} {args : List Var}
+    {E : Entry} {T1 : CtxT Entry} (hfn : P[f]? = some fn) (hs : Supported2 T0.get D) (hD : ∀ a ∈ args, a ∈ D)
+    (h : callB2At P D T0 F f fn args = some (E, T1)) : CallT P T0.get F f args E T1.get ∧ Supported2 T1.get D := by
+  unfold callB2At at h
   split at h
-  · rename_i E0 Γ1 fn hcall hfn
+  · rename_i hc
+    rw [callResB_eq] at h
     simp only [Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    obtain ⟨hct, fn', hfn', hpost⟩ := callB2_sound hs hcall
-    rw [hfn] at hfn'
-    cases hfn'
-    rw [callPostT_get, ← hpost]
-    exact ⟨hct, by rw [hpost]; exact callPost2_supported hs hD⟩
+    exact ⟨by rw [callPostT_get]; exact callOKB_sound hfn hs hc, by rw [callPostT_get]; exact callPost2_supported hs hD⟩
+  · cases h
+
+/-- A2's `CallT` decided on the tree: `callB2`'s verdict and result, the
+    context after the call as a tree. Only a call that changes something
+    through a borrow is decided from another tree than the caller's: any
+    other reads the caller's own, which the kernel has evaluated. -/
+def callB2T (P : Prog) (D : List Var) : CallDec := fun pre T F f args =>
+  match P[f]? with
+  | some fn =>
+    if fn.thru.isEmpty || !pre then callB2At P D T F f fn args
+    else callB2At P D (preThruT T fn args) F f fn args
+  | none => none
+
+theorem callB2T_OK (P : Prog) (D : List Var) : CallDec.OK P D (callB2T P D) := by
+  intro pre T F f args E T1 hs hD h
+  unfold callB2T at h
+  split at h
+  · rename_i fn hfn
+    split at h
+    · obtain ⟨h1, h2⟩ := callB2At_sound hfn hs hD h
+      exact ⟨_, Or.inl rfl, fun _ => rfl, h1, h2⟩
+    · rename_i hc
+      have hpre := preThruT_pre T fn args
+      obtain ⟨h1, h2⟩ := callB2At_sound hfn (hpre.supported hs) hD h
+      exact ⟨_, hpre, fun h0 => by subst h0; simp at hc, h1, h2⟩
   · cases h
 
 /-- A2's checker so far: core, data, lock, channel and closure right-hand sides,
