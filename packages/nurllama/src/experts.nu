@@ -124,6 +124,8 @@ $ `kernels.nu`
     i stick  // the step being run: the tick its uses are marked with
     XcDirect xd  // the file read past the page cache
     XcFlow flow  // a layer's experts for a whole prompt
+    ( Vec i ) todo  // keys the cache is to be filled with, the next at the end (xc_fill_plan)
+    b planned
 }
 
 // The experts' file read straight into page-locked memory, where the page
@@ -563,7 +565,10 @@ $ `kernels.nu`
 
 // `picks` of each expert of layer L in a chunk of `n` positions, on the
 // running count of them (. c cnt): 512 positions halve what it had.
+// (And what the cache was to be filled with is no plan any more: what a
+// prompt uses comes by itself, and goes before what others used once.)
 @ xc_count inout LmExp c i L ( Vec i ) picks i n → v {
+    ( vec_clear [i] . c todo )
     : i w ? < n 512 n 512
     : ~ i e 0
     ~ < e ( vec_len [i] picks ) {
@@ -597,6 +602,75 @@ $ `kernels.nu`
         ( __xc_ram_cold c q . c tick )
         = j + j 1
     }
+}
+
+// What the cache is to hold before anybody asks (llm_warm): as many experts
+// as the device's slots and the RAM level take, the most picked in the
+// prompts so far (`cnt`; the counts of an earlier run: llm_heat_load), and
+// those first: whoever asks before it is done finds the best of them. In
+// parts of XC_FILL_PART, layer by layer within one, for the file's sake.
+// `todo` has the next one last.
+: i XC_FILL_PART 2048
+
+@ xc_fill_plan inout LmExp c → v {
+    ? . c planned { ^ } {}
+    = . c planned T
+    : i nk ( vec_len [i] . c cnt )
+    : i keys 16777216
+    : ( Vec i ) ord ( vec_new [i] )
+    : ~ i k 0
+    ~ < k nk {
+        : i L / k . c nexp
+        ? > ( vec_at [i] . c lmoe + L 1 ) ( vec_at [i] . c lmoe L ) { ( vec_push [i] ord + * ( vec_at [i] . c cnt k ) keys k ) } {}
+        = k + k 1
+    }
+    ( sort_by [i] ord \ i a i b → i { ^ ? > a b -1 ? < a b 1 0 } )
+    : i room + ( xc_room c ) . . c ram nmax
+    : i all ? < room ( vec_len [i] ord ) room ( vec_len [i] ord )
+    // (its part and its key: the last of the last part first)
+    : ( Vec i ) at ( vec_new [i] )
+    : ~ i j 0
+    ~ < j all { ( vec_push [i] at + * / j XC_FILL_PART keys % ( vec_at [i] ord j ) keys ) = j + j 1 }
+    ( sort_by [i] at \ i a i b → i { ^ ? > a b -1 ? < a b 1 0 } )
+    ( vec_clear [i] . c todo )
+    = j 0
+    ~ < j all { ( vec_push [i] . c todo % ( vec_at [i] at j ) keys ) = j + j 1 }
+}
+
+// `n` slots for them: empty ones, then those whose experts the prompts picked
+// least — the ones that came last, on their way to RAM.
+@ xc_fill_victims LmExp c i n → ( Vec i ) {
+    : ~ ( Vec i ) rk ( vec_new [i] )
+    : ~ ( Vec i ) out ( vec_new [i] )
+    : ~ i s 0
+    ~ < s . c slots {
+        : i k ( vec_at [i] . c key s )
+        ? & < ( vec_at [i] . c pin s ) . c pass != ( xc_ram_at c k ) XC_LEAVING { ( __xc_keep rk out n ? < k 0 -1 ( vec_at [i] . c cnt k ) s ) } {}
+        = s + s 1
+    }
+    ^ out
+}
+
+// The next experts of the plan to load, all of one layer: at most `n` that
+// neither level has. Empty: the plan is done.
+@ xc_fill_next inout LmExp c i n → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ~ i L -1
+    : ~ b go T
+    ~ & go < ( vec_len [i] out ) n {
+        : i at - ( vec_len [i] . c todo ) 1
+        ? < at 0 { = go F } {
+            : i k ( vec_at [i] . c todo at )
+            ? | >= ( vec_at [i] . c at k ) 0 != ( xc_ram_at c k ) -1 { : ?i _d ( vec_pop [i] . c todo ) } {
+                ? & >= L 0 != / k . c nexp L { = go F } {
+                    = L / k . c nexp
+                    ( vec_push [i] out k )
+                    : ?i _t ( vec_pop [i] . c todo )
+                }
+            }
+        }
+    }
+    ^ out
 }
 
 // A decode step's queues, once a step (its first miss): the clean slots coldest first, and the coldest
@@ -729,7 +803,7 @@ $ `kernels.nu`
 @ xc_none → LmExp {
     ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
-        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) }
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) ( vec_new [i] ) F }
 }
 
 // `slots` empty slots, and no key (of nkeys) on the device.
