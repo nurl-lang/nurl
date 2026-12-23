@@ -174,7 +174,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
     vec_numbers_stored_by_index \
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
-    slice_handed_back_joined_and_taken_over \
+    slice_handed_back_joined_and_taken_over slice_written_through_a_parameter bool_matched_by_its_two_values \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -207,8 +207,8 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     literal_bound_in_a_recursive_function \
     literal_in_a_function_that_calls_itself_twice \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 79 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 79 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 81 accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the 81 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -3428,7 +3428,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 79, f"expected 79 accepted certify programs, got {acc}"
+assert acc == 81, f"expected 81 accepted certify programs, got {acc}"
 assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
@@ -3453,7 +3453,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 79 accepted certify programs verified (>=58 own proved-path-model, <=13 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all 81 accepted certify programs verified (>=58 own proved-path-model, <=13 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -3620,6 +3620,27 @@ done
 rm -rf "$LN"
 if [ $lnok = 1 ]; then ok "tv: a function whose literal name begins like a runtime function's is read as any other (AGORA-1385)"
 else bad "tv: a literal name that begins like a runtime function's (AGORA-1385)"; fi
+# (AGORA-1573) a call's named temporary registered with the panic journal for
+# the call it is handed to: the journal's slot owns nothing, so the release
+# by value after the call is the value's one release (certify failed on it,
+# "by-value release of already-released"). Released twice, or left
+# registered at the return, it is still a mismatch.
+TJ=$(mktemp -d); tjok=1
+cp packages/nurl-cert/tests/temporary_handed_to_a_panicking_call.nu "$NC/"
+"$C" certify "$NC/temporary_handed_to_a_panicking_call.nu" "${CA[@]}" > "$TJ/c.out" 2>&1 && head -1 "$TJ/c.out" | grep -q "^accepted" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["binary"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("__closure_1")=="proved-path-model" else 1)' "$NC/temporary_handed_to_a_panicking_call.cert/manifest.json" || tjok=0
+"$NURLC" -g packages/nurl-cert/tests/temporary_handed_to_a_panicking_call.nu > "$TJ/as.ll" 2>/dev/null
+"$NURLC" --emit-core packages/nurl-cert/tests/temporary_handed_to_a_panicking_call.nu > "$TJ/p.core" 2>/dev/null
+sed '/define void @__closure_1(/,/^}/{/@__dropifv_Vec__i64(/{p}}' "$TJ/as.ll" > "$TJ/twice.ll"
+sed '/define void @__closure_1(/,/^}/{/@nurl_journal_forget_slot/d}' "$TJ/as.ll" > "$TJ/kept.ll"
+cmp -s "$TJ/as.ll" "$TJ/twice.ll" && tjok=0; cmp -s "$TJ/as.ll" "$TJ/kept.ll" && tjok=0
+tjt() { "$C" tv "$TJ/$1.ll" --core "$TJ/p.core" --sums "$TJ/p.core" --journal --nurlc "$NURLC" --fn __closure_1 2>&1; }
+[[ "$(tjt as)" == *"validated 1, unsupported 0, mismatch 0"* ]] || tjok=0
+[[ "$(tjt twice)" == *"by-value release of already-released"* ]] || tjok=0
+[[ "$(tjt kept)" == *"value leaks or remains journaled at return"* ]] || tjok=0
+if [ $tjok = 1 ]; then ok "tv: a temporary journaled for a call that may panic: released once by value; twice, or left registered, a mismatch (AGORA-1573)"
+else bad "tv: a temporary journaled for a call that may panic (AGORA-1573)"; head -3 "$TJ/c.out"; for x in as twice kept; do tjt $x | head -2; done; fi
+rm -rf "$TJ"
 # (AGORA-1251) a callee that publishes "not owned" as its last act on every
 # return: the caller's select on the bit right after the call picks null, no
 # run-time hand-over owner; one that may publish "owned" stays a hand-over

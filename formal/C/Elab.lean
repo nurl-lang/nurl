@@ -3528,6 +3528,14 @@ def fieldTemp (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) := do
     needed anyway, so the kernel has it, and scans no such word. -/
 def hasSlash (w : W) : Bool := (vref w).isNone && (wordOf w).contains 47
 
+/-- (AGORA-1573) Is the path `f` past a slice's `/` an element's: `*`, or a
+    literal index `#k`, digits to its end (`__slice_elt`)? -/
+def eltPathB (f : List Nat) : Bool :=
+  match f with
+  | [42] => true
+  | 35 :: d :: ds => (digitsN (d :: ds) 0).isSome
+  | _ => false
+
 /-- (AGORA-1187, AGORA-1573) The right-hand side that reads the number `w`
     out of a slice of numbers (`__slice_num_rhs`): the length of an owned
     one's buffer (`Ctx.slo`) or of the view a parameter is (`Ctx.slp`), or an
@@ -3538,9 +3546,10 @@ def sliceNumR (c : Ctx) (w : W) : Option Rhs :=
   match cs.dropWhile (· != 47), cs with
   | _ :: f, 118 :: ds => match digitsN (ds.takeWhile (· != 47)) 0 with
     | some k =>
-      let len := f.drop (f.length - 6) == [108, 101, 110, 103, 116, 104]
-      if c.slo.contains k then some (if len then .expr (.len (c.var k)) else .at (c.var k) .any)
-      else if c.slp.contains k then some (if len then .expr (.slen (c.var k)) else .sat (c.var k) .any)
+      let own := c.slo.contains k
+      if !(own || c.slp.contains k) then none
+      else if f == [108, 101, 110, 103, 116, 104] then some (.expr (if own then .len (c.var k) else .slen (c.var k)))
+      else if eltPathB f then some (if own then .at (c.var k) .any else .sat (c.var k) .any)
       else none
     | none => none
   | _, _ => none
@@ -3633,10 +3642,12 @@ example : lenW 3 = enc "v3/length" ∧ eltW 3 = enc "v3/*" := by decide +kernel
 def slicePlaceB (b : Nat) (w : W) : Bool :=
   w == lenW b || w == eltW b || (
     let cs := wordOf w
-    let p := placeW b ++ [35]
-    cs.take p.length == p && match cs.drop p.length with
-      | d :: _ => decide (48 ≤ d ∧ d ≤ 57)
-      | [] => false)
+    let p := placeW b
+    cs.take p.length == p && eltPathB (cs.drop p.length))
+
+example : slicePlaceB 0 (enc "v0/#0") = true ∧ slicePlaceB 0 (enc "v0/#12") = true ∧ slicePlaceB 0 (enc "v0/length") = true ∧
+    slicePlaceB 0 (enc "v0/#") = false ∧ slicePlaceB 0 (enc "v0/#0oops") = false ∧ slicePlaceB 0 (enc "v0/xs") = false ∧
+    slicePlaceB 1 (enc "v0/#0") = false := by decide +kernel
 
 /-- (AGORA-1187) `{ T*, i64 }` with `T` a number type (AGORA-1343: or an
     enum of numbers, `numElB`): a slice of numbers (`__num_slice_ty`). -/
@@ -4277,26 +4288,36 @@ def rootOf (w : W) : Option Nat :=
     if ds.isEmpty then none else digitsN ds 0
   | _ => none
 
-/-- (AGORA-1573) Does line `l` name the slice of numbers `b` only to read a
-    number out of it (`slicePlaceB`): bound or given to a number, computed
-    with, written out, or handed back (`__slice_num_read`)? -/
-def sliceNumLine (cl : CloTab) (rvs : VTab) (b : Nat) (l : List W) : Bool :=
-  let numV : Option Nat → Bool := fun x => match x with
-    | some x => (lastVar rvs x).isSome && numElB cl (wordOf (tyD rvs x kEmpty))
+/-- (AGORA-1573) Is `w`, what an `assign` stores into, a number of the
+    function's: a variable of a number type, or an element of a slice of
+    numbers (`__num_dst`)? -/
+def numDstB (cl : CloTab) (rvs : VTab) (w : W) : Bool :=
+  match vref w with
+  | some x => (lastVar rvs x).isSome && numElB cl (wordOf (tyD rvs x kEmpty))
+  | none => match rootOf w with
+    | some y => slicePlaceB y w && w != lenW y && numSliceW cl (tyD rvs y kEmpty)
     | none => false
+
+/-- (AGORA-1573) Does line `l` name the slice of numbers `b` only for its
+    numbers (`slicePlaceB`, `__slice_num_read`): its length or an element
+    read where a number goes (bound or given to one, computed with, handed
+    to a call, or handed back), or an element given one? -/
+def sliceNumLine (cl : CloTab) (rvs : VTab) (b : Nat) (l : List W) : Bool :=
+  let ok : W → Bool := fun o => rootOf o != some b || slicePlaceB b o
   match l with
   | [w0, w] => (w0 == kRet || w0 == kRetnx) && slicePlaceB b w
   | w0 :: w1 :: r =>
-    if w0 == kEval && w1 == kScalar then r.all fun o => rootOf o != some b || slicePlaceB b o
+    if w0 == kEval && w1 == kScalar then r.all ok
     else if w0 == kEval && w1 == kCall then
       match r with
-      | [f, _, w] => (f == encB printlnIntB || f == encB printIntB || f == encB eprintIntB || f == encB eprintlnIntB) &&
-          slicePlaceB b w
+      | _ :: _ :: ops => ops.all ok
       | _ => false
-    else match r with
-      | k2 :: _ :: o :: os => w0 == kLet && k2 == kScalar && (o :: os).all fun o => rootOf o != some b || slicePlaceB b o
-      | [k2, w] => k2 == kUse && slicePlaceB b w &&
-          (if w0 == kLet then numV (idOf w1) else w0 == kAssign && numV (vref w1))
+    else if w0 != kLet && w0 != kAssign then false
+    else (w0 == kLet || numDstB cl rvs w1) && match r with
+      | k2 :: _ :: o :: os => (k2 == kScalar && (o :: os).all ok) || (w0 == kLet && k2 == kCall && os.all ok)
+      | [k2, w] => k2 == kUse && ok w && (w0 == kAssign || match idOf w1 with
+          | some x => (lastVar rvs x).isSome && numElB cl (wordOf (tyD rvs x kEmpty))
+          | none => false)
       | _ => false
   | _ => false
 
@@ -5014,6 +5035,12 @@ def argsS (c : Ctx) (callee : CoreFn) :
   | j, op :: ops => do
     let vp := viewParamB c.cl (sumOf c.tops callee.name) callee j
     let (a, cp, fp) ← (if hasSlash op then
+               -- (AGORA-1573: a number read out of a slice)
+               match sliceNumR c op with
+               | some rv => do
+                 let y ← M.fresh
+                 pure (⟨y, none, none, false, none, none⟩, [], [(y, rv)])
+               | none =>
                -- (the field's own type: a number, or an enum of numbers with
                -- no destructor, as `__int_ty` / `__scalar_enum` read it)
                (if (match fieldAt c.cl c.rvars op with
@@ -5077,9 +5104,9 @@ def sliceReadLine (cl : CloTab) (argOk : W → Nat → Bool) (rvs : VTab) (b : N
   (num && sliceNumLine cl rvs b l) || match l with
   | [kForeach, _, w'] => vref w' == some b
   | kEval :: kCall :: f :: _ :: ops => (idxFrom 0 ops).all fun (i, o) =>
-      rootOf o != some b || (o == varW b && argOk f i)
+      rootOf o != some b || (o == varW b && argOk f i) || (num && slicePlaceB b o)
   | kLet :: _ :: kCall :: f :: _ :: ops => (idxFrom 0 ops).all fun (i, o) =>
-      rootOf o != some b || (o == varW b && argOk f i)
+      rootOf o != some b || (o == varW b && argOk f i) || (num && slicePlaceB b o)
   | kLet :: wx :: kAgg :: kDash :: _ :: ops => match idOf wx with
     | some x =>
       let xt := tyD rvs x kEmpty
@@ -5207,9 +5234,9 @@ def sliceOwnedLines (cl : CloTab) (argOk sinkOk : W → Nat → Bool) (ownCall :
               ls.all fun q => !(lineIds q).contains k || q == [kAssign, w1, kUse, varW k]))
           | none => false)
       | kEval :: kCall :: f :: _ :: ops => (idxFrom 0 ops).all fun (i, o) =>
-          rootOf o != some k || (o == varW k && (argOk f i || sinkOk f i))
+          rootOf o != some k || slicePlaceB k o || (o == varW k && (argOk f i || sinkOk f i))
       | kLet :: _ :: kCall :: f :: _ :: ops => (idxFrom 0 ops).all fun (i, o) =>
-          rootOf o != some k || (o == varW k && (argOk f i || sinkOk f i))
+          rootOf o != some k || slicePlaceB k o || (o == varW k && (argOk f i || sinkOk f i))
       | _ => false)) && sliceOwnedLines cl argOk sinkOk ownCall rvs fname c k kd ls
 
 /-- (AGORA-1573) The slices of numbers function `fn` owns among its variables
@@ -5323,7 +5350,14 @@ def rdS (c : Ctx) (op : W) : M Nat := M.lift ((vref op).map c.var)
     the pairs into a temporary (its bindings, `fpre`, bound around the
     call's construct: `__intrinsic`), or a whole variable. -/
 def rdF (c : Ctx) (op : W) : M (List (Nat × Rhs) × Nat) :=
-  if hasSlash op then fieldTemp c op else do
+  if hasSlash op then
+    -- (AGORA-1573: a number read out of a slice)
+    match sliceNumR c op with
+    | some rv => do
+      let x ← M.fresh
+      pure ([(x, rv)], x)
+    | none => fieldTemp c op
+  else do
     let y ← rdS c op
     pure ([], y)
 
@@ -7026,6 +7060,20 @@ def fstoreChain (y k n : Nat) : M Stmt := do
   pure ((List.range m).foldr (fun jj b => .unpair (rv.getD jj 0) (av.getD jj 0) (rv.getD (jj + 1) 0) b)
     (.letv v (.expr .any) body))
 
+/-- (AGORA-1573) A number stored into an element of a slice (`assign vS/*
+    rhs`): the right-hand side evaluated, then the element reached as a read
+    of it is, live and in bounds. A2 tracks no number a buffer holds, so the
+    store is no more than that. -/
+def goSliceStore (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more : List W) : M Stmt := do
+  match more with
+  | h2 :: more2 =>
+    let at_ ← M.lift (if (h2 == kScalar || h2 == kUse) && (rootOf h1).any (fun y => h1 != lenW y) then sliceNumR c h1 else none)
+    let ev ← evalRest c h2 more2 .skip
+    let x ← M.fresh
+    let r ← g c false rest tail
+    pure (seqS (.seq ev (.letv x at_ .skip)) r)
+  | [] => M.fail
+
 /-- `assign h1 more…`. -/
 def goAssign (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more : List W) : M Stmt := do
   -- (AGORA-1323) a number stored into a struct's field: the right-hand
@@ -7051,7 +7099,9 @@ def goAssign (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more
         evalRest c h2 more2 r
       | [] => M.fail
     else
-    let y ← M.lift (vref h1)
+    match vref h1 with
+    | none => goSliceStore c g rest tail h1 more
+    | some y =>
     if (lastVar c.rvars y).map (·.2.2.2) == some kVoid then g c false rest tail
     -- (step 8) a destructor binding is given no other value
     else if (c.cl.dtorF (tyD c.rvars y kEmpty)).isSome then M.fail
@@ -7333,18 +7383,22 @@ def goOmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W)
 
 /-- (AGORA-1187) The arms of a match on a number (`__int_arms`): two or
     more, distinct, `_` the last, every other an integer literal (digits, a
-    `-` before them). -/
+    `-` before them); or (AGORA-1573) a bool's, `T` and `F`, either of them
+    last in place of `_`. -/
 def intArmsB (arms : List W) : Bool :=
   let lit : List Nat → Bool := fun cs =>
     let ds := match cs with
       | 45 :: r => r
       | _ => cs
     !ds.isEmpty && ds.all fun b => 48 ≤ b && b ≤ 57
-  arms.length ≥ 2 && nodupB arms && arms.getLast? == some kUnder &&
-    arms.dropLast.all fun a => lit (wordOf a)
+  arms.length ≥ 2 && nodupB arms &&
+    ((arms.dropLast.all fun a => a == kT || a == kF) && (arms.getLast?.any fun a => a == kUnder || a == kT || a == kF) ||
+      arms.getLast? == some kUnder && arms.dropLast.all fun a => lit (wordOf a))
 
 example : intArmsB ([enc "0", enc "-7", enc "12", kUnder]) = true ∧ intArmsB ([enc "0", kUnder, enc "1"]) = false ∧
-    intArmsB ([enc "0", enc "0", kUnder]) = false ∧ intArmsB ([enc "-", kUnder]) = false := by decide +kernel
+    intArmsB ([enc "0", enc "0", kUnder]) = false ∧ intArmsB ([enc "-", kUnder]) = false ∧
+    intArmsB [kF, kT] = true ∧ intArmsB [kT, kUnder] = true ∧ intArmsB [kUnder, kT] = false ∧
+    intArmsB [kT, kT] = false ∧ intArmsB [enc "0", kT] = false := by decide +kernel
 
 /-- (AGORA-1187) A match on a number, a variable's or one computed (`c`),
     against integer literals, then `_`

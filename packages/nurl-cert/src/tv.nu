@@ -6735,8 +6735,11 @@ $ `tv_core.nu`
                                         // (AGORA-1261) a call's result nurlc names as a core
                                         // temporary: made on its register, then moved here
                                         // once the flag is set, as for a slot with no flag
-                                        // (AGORA-1263)
-                                        ? & & & sv_reg < vs 0 ( __tv_tmp_named f sv ) ! | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
+                                        // (AGORA-1263). Not into a journal-only slot, which
+                                        // registers the value for a panic in the call that
+                                        // reads it and owns nothing: the register still does,
+                                        // and its release is by value (AGORA-1573)
+                                        ? & & & & sv_reg < vs 0 ! ( vec_at [b] slot_jonly si ) ( __tv_tmp_named f sv ) ! | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
                                             ( vec_set [i] pend_tk si ( vec_len [String] treg_names ) )
                                             ( vec_push [String] treg_names ( string_from sv ) )
                                         } {}

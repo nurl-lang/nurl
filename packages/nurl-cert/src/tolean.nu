@@ -283,10 +283,19 @@ $ `marks.nu`
 
 // (AGORA-1187) The arms of a match on a number: two or more, `_` the
 // last, every other an integer literal (digits, a `-` before them), as
-// nurlc prints a literal pattern (C.Elab's intArmsB).
+// nurlc prints a literal pattern; or (AGORA-1573) a bool's, `T` and `F`,
+// either of them last in place of `_` (C.Elab's intArmsB).
 @ __int_arms ( Vec String ) arms → b {
     : i na ( vec_len [String] arms )
     ? < na 2 { ^ F } {}
+    : ~ b tf T
+    : ~ i z 0
+    ~ < z na {
+        : s an ( string_data ( vec_at [String] arms z ) )
+        ? ! | | ( __eq an `T` ) ( __eq an `F` ) & == z - na 1 ( __eq an `_` ) { = tf F } {}
+        = z + z 1
+    }
+    ? tf { ^ T } {}
     ? ! ( __eq ( string_data ( vec_at [String] arms - na 1 ) ) `_` ) { ^ F } {}
     : ~ i q 0
     ~ < q - na 1 {
@@ -5184,7 +5193,8 @@ $ `marks.nu`
     : b own ( __in . t slo k )
     ? ! | own ( __in . t slp k ) { ^ ( string_new ) } {}
     : String y ( __ns ( __var t k ) )
-    ? ( __ew op `/length` ) { ^ ( __f1 ? own `.expr (.len %)` `.expr (.slen %)` ( string_data y ) ) } {}
+    ? ( __eq ( string_data ( __from op ( nurl_str_find op `/` ) ) ) `/length` ) { ^ ( __f1 ? own `.expr (.len %)` `.expr (.slen %)` ( string_data y ) ) } {}
+    ? ! ( __slice_elt op k ) { ^ ( string_new ) } {}
     ^ ( __f1 ? own `.at % .any` `.sat % .any` ( string_data y ) )
 }
 
@@ -6526,25 +6536,51 @@ $ `marks.nu`
     ^ out
 }
 
-// (AGORA-1573) Is word `j` of line `l` a number read out of the slice of
-// numbers `b`: its length `v<b>/length` or an element, `v<b>/*` or at a
-// literal index `v<b>/#k`, bound or given to a number, computed with,
-// written out, or handed back? (C.Elab's
-// sliceNumLine.)
+// (AGORA-1573) Is `w` an element of the slice variable `b`: `v<b>/*`, or at
+// a literal index, `v<b>/#k`? (C.Elab's slicePlaceB, but for the length.)
+@ __slice_elt s w i b → b {
+    ? ! ( __is_place_under w b ) { ^ F } {}
+    : String f ( __from w + 1 ( nurl_str_find w `/` ) )
+    ^ | ( __eq ( string_data f ) `*` ) & ( __sw ( string_data f ) `#` ) ( __isdig ( string_data ( __from ( string_data f ) 1 ) ) )
+}
+
+// (AGORA-1573) Is `w`, what an `assign` stores into, a number of the
+// function's: a variable of a number type, or an element of a slice of
+// numbers? (C.Elab's numDstB.)
+@ __num_dst TlMod m i p s w → b {
+    : i x ( __var_id w )
+    ? >= x 0 { ^ & ( __vhas m p x ) ( __num_el m ( __vty m p x ) ) } {}
+    : i y ( __place_id w )
+    ^ & & >= y 0 ( __slice_elt w y ) ( __num_slice_ty m ( __vtyd m p y `` ) )
+}
+
+// (AGORA-1573) Is word `j` of line `l` a number of the slice of numbers
+// `b`: its length `v<b>/length` or an element, read where a number goes
+// (bound or given to one, computed with, handed to a call, or handed back),
+// or an element given one? (C.Elab's sliceNumLine.)
 @ __slice_num_read TlMod m i p i l i j i b → b {
     : s w ( __wd m p l j )
     ? ! ( __is_place_under w b ) { ^ F } {}
-    : String f ( __from w + 1 ( nurl_str_find w `/` ) )
-    ? ! | | ( __eq ( string_data f ) `length` ) ( __eq ( string_data f ) `*` ) & ( __sw ( string_data f ) `#` ) ( __isdig ( string_data ( __from ( string_data f ) 1 ) ) ) { ^ F } {}
+    : b elt ( __slice_elt w b )
+    ? ! | elt ( __ew w `/length` ) { ^ F } {}
     : i nw ( __nw m p l )
     : s w0 ( __wd m p l 0 )
     : s w1 ( __wd m p l 1 )
     ? & == nw 2 | ( __eq w0 `ret` ) ( __eq w0 `retnx` ) { ^ T } {}
+    ? < nw 4 { ^ F } {}
+    : s w2 ( __wd m p l 2 )
     ? & & ( __eq w0 `eval` ) ( __eq w1 `scalar` ) >= j 3 { ^ T } {}
-    ? & & ( __eq w0 `let` ) >= j 4 ( __eq ( __wd m p l 2 ) `scalar` ) { ^ T } {}
-    ? & & & & == nw 5 == j 4 ( __eq w0 `eval` ) ( __eq w1 `call` ) ( __rt_num_out ( __wd m p l 2 ) ) { ^ T } {}
-    ? ! & & == nw 4 == j 3 ( __eq ( __wd m p l 2 ) `use` ) { ^ F } {}
-    : i x ? ( __eq w0 `let` ) ? ( __isdig w1 ) ( __pint w1 ) -1 ? ( __eq w0 `assign` ) ( __var_id w1 ) -1
+    ? & & ( __eq w0 `eval` ) ( __eq w1 `call` ) >= j 4 { ^ T } {}
+    ? & & ( __eq w0 `let` ) ( __eq w2 `call` ) >= j 5 { ^ T } {}
+    : b asg ( __eq w0 `assign` )
+    ? ! | asg ( __eq w0 `let` ) { ^ F } {}
+    ? & asg ! ( __num_dst m p w1 ) { ^ F } {}
+    : b sca & ( __eq w2 `scalar` ) >= nw 5
+    ? ! | sca & ( __eq w2 `use` ) == nw 4 { ^ F } {}
+    ? == j 1 { ^ & asg elt } {}
+    ? sca { ^ >= j 4 } {}
+    ? asg { ^ T } {}
+    : i x ? ( __isdig w1 ) ( __pint w1 ) -1
     ^ & & >= x 0 ( __vhas m p x ) ( __num_el m ( __vty m p x ) )
 }
 
@@ -7161,7 +7197,10 @@ $ `marks.nu`
                 // read where it is handed on; any other field is not
                 // translated (a part of a value handed on whole)
                 : ~ b numf F
-                ? ( __has op `/` ) {
+                // (AGORA-1573: or a number read out of a slice)
+                : b snum & ! g_tl_vals > ( string_len ( __slice_num_rhs t op ) ) 0
+                ? snum { = a \ ( __rd m t op fpre ) } {}
+                ? & ! snum ( __has op `/` ) {
                     : String fty \ ( __vty_place m t op )
                     : b fnum | ( __int_ty ( string_data fty ) ) & ( __scalar_enum m ( string_data fty ) ) ! ( __dtor_has m ( string_data fty ) )
                     // (AGORA-1187) any other field handed to a parameter the
@@ -8424,6 +8463,23 @@ $ `marks.nu`
             : String ev ( __wrap pre ( string_data ( __guarded ( string_data ( __f2 `(.letv % (%) .skip)` ( string_data ( __ns xe ) ) ( string_data rv ) ) ) ) ) )
             : String ch ( __fstore_chain t ( __var t y ) fk nfs )
             ( vec_push [String] . r sv ( __f2 `(.seq % %)` ( string_data ev ) ( string_data ch ) ) )
+            ( vec_push [i] . r fr 2 )
+            ( __rcall r li + a 1 b ti )
+            ^ @ !b String { T T }
+        } {}
+    } {}
+    // (AGORA-1573) a number stored into an element of a slice (`assign vS/*
+    // rhs`): the right-hand side evaluated, then the element reached as a
+    // read of it is, live and in bounds. A2 tracks no number a buffer
+    // holds, so the store is no more than that; the values mode does.
+    ? & & & ( __eq w `assign` ) ( __has h1 `/` ) > ( __lnw m p r0 ) 3 & ! g_tl_vals | ( __eq h2 `scalar` ) ( __eq h2 `use` ) {
+        : String at ? ( __ew h1 `/length` ) ( string_new ) ( __slice_num_rhs t h1 )
+        ? > ( string_len at ) 0 {
+            : i xe ( __fresh t )
+            : Pre pre ( __pre_new )
+            : String rv \ ( __rhs m t r0 2 ( __nil ) T pre F )
+            : String ev ( __wrap pre ( string_data ( __guarded ( string_data ( __f2 `(.letv % (%) .skip)` ( string_data ( __ns xe ) ) ( string_data rv ) ) ) ) ) )
+            ( vec_push [String] . r sv ( __f3 `(.seq % (.letv % (%) .skip))` ( string_data ev ) ( string_data ( __ns ( __fresh t ) ) ) ( string_data at ) ) )
             ( vec_push [i] . r fr 2 )
             ( __rcall r li + a 1 b ti )
             ^ @ !b String { T T }
