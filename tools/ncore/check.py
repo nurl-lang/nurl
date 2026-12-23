@@ -2094,10 +2094,15 @@ class FnCheck:
             pty = self.ty_of_place((op[1], op[2]))
             if (root is not None and root.own == "O" and self.fn.vars[op[1]].kind == "temp"
                     and pty is not None and pty[0] not in VIEW_TYPES
-                    and (self.T.owning(pty) or pty[0] == "closure")):
+                    and (self.T.owning(pty) or pty[0] == "closure")
+                    and (pty[0] == "closure" or self.T.copyable(pty)
+                         or not self.own_dtor(self.fn.vars[op[1]].ty))):
                 # a field read off a temporary leaves it: whatever takes the
                 # read owns it, and the temporary's rest is released where
-                # its statement ends (MEMORY.md §7.5 table, h323)
+                # its statement ends (MEMORY.md §7.5 table, h323). Not one
+                # with no copy out of a struct with a destructor of its own,
+                # which runs on the whole value: the field is a lend of the
+                # temporary, which lives to the end of the scope (AGORA-1475)
                 mine = {l for l in av.loans if self.loans.get(l, (None,))[0] == (op[1], op[2])}
                 av = AV("O", av.loans - mine, (), av.held)
         if op[0] == "v" and not op[2] and av.own in ("O", "P"):
@@ -4105,6 +4110,10 @@ class FnCheck:
                                         f"and is released first")
                 return
 
+    def own_dtor(self, ty):
+        """Has the named type `ty` a `% Drop` of its own?"""
+        return ty is not None and ty[0] == "named" and f"drop__{ty[1]}" in self.prog.fns
+
     # -- closures (MEMORY.md §2.11, §7.5) -----------------------------------------
     def make_closure(self, st, rv, line):
         """A closure literal holds what it captures: a copy of the handle of
@@ -4145,12 +4154,23 @@ class FnCheck:
             # - the engine's make_closure, agora #868, #887)
             taken = body is not None and i < len(body.params) and getattr(body.vars[body.params[i]], "taken", False)
             moved_in = False
+            part = av.own == "L" and any(a[1] for a in av.alias)
             if (taken and op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "local"
-                    and (av.call or op[1] in self.call_binds) and av.loans):
+                    and (av.call or op[1] in self.call_binds or part) and av.loans):
                 # (a binding of what a call lent, on some runs: the env would
                 # keep or release it while its owner still holds it, as a
-                # `sink` given it would - refused as there, agora #899)
+                # `sink` given it would - refused as there, agora #899. And of
+                # a part a holder keeps, `: H x . r o` or a match's payload:
+                # the holder releases it too - AGORA-1492)
                 self.err(line, "a closure takes over a borrowed value that cannot be copied")
+            elif not taken and body is not None and op[0] == "v" and i in sm.get("consumes", ()):
+                # (…nor what the body hands on where the env does not take the
+                # capture: such a part, or an option or a result with no copy,
+                # which the binding releases too)
+                cty = self.ty_of_place((op[1], op[2]))
+                if (cty is not None and cty[0] not in VIEW_TYPES and self.T.owning(cty) and not self.T.copyable(cty)
+                        and (part or cty[0] in ("opt", "res"))):
+                    self.err(line, "a closure takes over a borrowed value that cannot be copied")
             if taken and op[0] == "v" and not op[2]:
                 okind = self.fn.vars[op[1]].kind
                 if (okind == "local" and av.own == "O") or (okind == "param" and av.own in ("O", "P")):
@@ -6811,12 +6831,12 @@ class FnCheck:
                 new = AV("O", (), (), self.closure_owned(new.held))
             if (new.own == "L" and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure"
                     and self.T.owning(fty) and not self.T.copyable(fty) and not new.call
-                    and rv[0] == "use" and rv[1][0] == "v" and rv[1][2]
-                    and self.fn.vars[rv[1][1]].kind != "temp"):
-                # a field of a binding stored into a field: a borrow of it,
-                # which the holder would own - it has to be copied, and it
-                # cannot be (MEMORY.md §7.6; a `sink` or the owner itself
-                # hands a value over)
+                    and rv[0] == "use" and rv[1][0] == "v"
+                    and (rv[1][2] or self.fn.vars[rv[1][1]].kind != "temp")):
+                # a borrowed value stored into a field - a field of a
+                # binding, a parameter, a name of either: the holder would
+                # own it, so it has to be copied, and it cannot be (MEMORY.md
+                # §7.6; a `sink` or the owner itself hands a value over)
                 self.err(ln, f"{self.pname((vid, path))}: a borrowed value would have to be copied here, "
                              f"and it cannot be copied")
             if cur is not None and cur.own in ("M", "X", "D"):
