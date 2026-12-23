@@ -271,6 +271,12 @@ $ `src/kernels.nu`
     ? ( same_bits kit 900 18 4 256 4 16 ) {} { = fails + fails 1 }
     ? ( same_bits kit 0 512 4 128 4 16 ) {} { = fails + fails 1 }
     = cases + cases 9
+    // so many keys that a block takes several groups of positions for a run
+    // of them (QSA_BLOCKS): even shares, and a last one that is smaller, with
+    // a part group and a budget that ends inside the chunk
+    ? ( same_bits kit 20000 64 1 32 1 2048 ) {} { = fails + fails 1 }
+    ? ( same_bits kit 19900 300 4 32 1 20000 ) {} { = fails + fails 1 }
+    = cases + cases 2
     ( nurl_print `scores: ` ) ( nurl_print_int - cases fails ) ( nurl_print ` of ` ) ( nurl_print_int cases ) ( nurl_println ` cases as the host recomputation` )
     ^ ? == fails 0 0 1
 }
