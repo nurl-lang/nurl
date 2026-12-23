@@ -128386,7 +128386,7 @@ unsafe @ __clo_payload_taken i syms i cg s name → v {
 // `fnk`, the function that tells whether a closure body gives a capture away,
 // from what does (`by`, __clo_brf_given): constants all, so it folds away.
 @ __clo_gives_def s fnk s by → s {
-    : s head ( nurl_str_cat3 `\ndefine internal i1 ` fnk `() alwaysinline {\nentry:\n` )
+    : s head ( nurl_str_cat3 `\ndefine linkonce_odr i1 ` fnk `() alwaysinline {\nentry:\n` )
     ? == 0 ( nurl_str_len by ) { ^ ( nurl_str_cat head `  ret i1 false\n}\n` ) } {}
     ? ( str_contains_word by `1` ) { ^ ( nurl_str_cat head `  ret i1 true\n}\n` ) } {}
     : ~ s out head
