@@ -2,6 +2,18 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.2] — 2026-12-23
+
+### Performance
+
+- A streamed MoE drafts with an MTP block it only found when at least half of
+  its experts fit the device (AGORA-1527). A verification loads the experts of
+  every position it checks. NemoChonk-Nano-95B on an RTX 4090, 35 % of its
+  experts resident with the block and 39 % without, decodes at 47 tok/s with
+  drafts and at 62 without; Qwen4-35B Q8_0, 57 %, at 110 with and 92 without.
+  A block that is named (`--mtp FILE`, the config's `mtp`) or asked for
+  (`--draft`) is used as before.
+
 ## [0.46.1] — 2026-12-23
 
 Requires gpu 0.19.6 and gpukit 0.13.8.

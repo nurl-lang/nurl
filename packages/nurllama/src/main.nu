@@ -274,10 +274,12 @@ $ `stdlib/core/slice.nu`
 
 // The MTP file the model `name` (at `path`) opens with, for llm_open —
 // a model that has its MTP block apart drafts with it (sidecar.nu: nl_mtp_for).
-@ __nl_mtp_set s name s path → v {
+// `asked`: the command is about its drafts.
+@ __nl_mtp_set s name s path b asked → v {
     : ~ String disp ( string_new )
-    : String f ( nl_mtp_for name ( string_from path ) `` disp )
-    ( llm_set_mtp_file ( string_data f ) )
+    : ~ b named F
+    : String f ( nl_mtp_for name ( string_from path ) `` disp named )
+    ( llm_set_mtp_file ( string_data f ) | asked named )
 }
 
 @ __nl_print_ids ( Vec i ) ids → v {
@@ -1237,7 +1239,7 @@ $ `stdlib/core/slice.nu`
             // __nl_resolve_or_fetch already reported why
             ^ 1
         }
-        ( __nl_mtp_set carg ( string_data cres ) )
+        ( __nl_mtp_set carg ( string_data cres ) ( args_present p `draft` ) )
         : i rc ( __nl_chat ( string_data cres ) p )
         ^ rc
     } {}
@@ -1304,7 +1306,7 @@ $ `stdlib/core/slice.nu`
         }
         : i nm ( vec_len [i] mids )
         ? < nm 2 { ^ ( __nl_err ( string_from `nurllama: mtplogits needs at least 2 token ids` ) ) } {}
-        ( __nl_mtp_set mparg mparg )
+        ( __nl_mtp_set mparg mparg T )
         ?? ( llm_open mparg ? > nm 2000 + nm 48 2048 ) {
             T mm → {
                 ? ( llm_mtp_on mm ) {} { ^ ( __nl_err ( string_from `nurllama: mtplogits: the model has no MTP block loaded` ) ) }
@@ -1408,7 +1410,7 @@ $ `stdlib/core/slice.nu`
         : ~ String sres ( string_new )
         ?? ( __nl_resolve_or_fetch sroot smarg ) { T pth → { = sres pth } F → {} }
         ? > ( string_len sres ) 0 {} { ^ 1 }
-        ( __nl_mtp_set smarg ( string_data sres ) )
+        ( __nl_mtp_set smarg ( string_data sres ) T )
         ?? ( llm_open ( string_data sres ) 0 ) {
             T m → {
                 ? ( llm_mtp_on m ) {} { ( nurl_eprintln `spec: the model has no MTP block` ) ^ 1 }
@@ -1485,7 +1487,7 @@ $ `stdlib/core/slice.nu`
         : ~ String bres ( string_new )
         ?? ( __nl_resolve_or_fetch broot bmarg ) { T pth → { = bres pth } F → {} }
         ? > ( string_len bres ) 0 {} { ^ 1 }
-        ( __nl_mtp_set bmarg ( string_data bres ) )
+        ( __nl_mtp_set bmarg ( string_data bres ) F )
         ?? ( llm_open ( string_data bres ) bwant ) {
             T m → {
                 // (the context the device gave must hold the prompt and the
@@ -1573,7 +1575,7 @@ $ `stdlib/core/slice.nu`
         ? ( nurl_str_eq ( string_data sctx ) `max` ) { = want_ctx -1 } {}
         : ~ i rc2 0
         : String wpath ( args_value_or p `weights` `` )
-        ( __nl_mtp_set mparg mp )
+        ( __nl_mtp_set mparg mp ( args_present p `draft` ) )
         ?? ( llm_open_st mp ( string_data wpath ) want_ctx ) {
             T m → {
                 : Tok t ( Tok_share ( llm_tok m ) )

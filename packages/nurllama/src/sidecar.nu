@@ -10,8 +10,9 @@
 // (store.nu: nl_store_set_mtp), a blob, not a model of its own.
 //
 //   ( nl_sidecar name path prefix disp )  → ?String  the best such file
-//   ( nl_mtp_for name path cfgc disp )    → String   the MTP file the model
-//                                                    opens with ("" none)
+//   ( nl_mtp_for name path cfgc disp asked ) → String  the MTP file the model
+//                                                    opens with ("" none);
+//                                                    asked: it was named
 //   ( nl_set_mtp choice )                 --mtp / the config's `mtp`: ""
 //                                         finds one, `off` takes none, else
 //                                         the file to use
@@ -178,9 +179,10 @@ $ `model.nu`
 // one named does not exist): --mtp's file, else `cfgc` (the config's), else "" for a model with its block
 // inside, else the one found with it ("" none). Only an architecture whose
 // block is apart (llm_mtp_apart) reads it (llm_set_mtp_file).
-@ nl_mtp_for s name String path s cfgc inout String disp → String {
+@ nl_mtp_for s name String path s cfgc inout String disp inout b asked → String {
     : ~ String c ( locked_get [String] g_nl_mtp )
     ? == ( string_len c ) 0 { = c ( string_from cfgc ) } {}
+    = asked > ( string_len c ) 0
     ? ( nurl_str_eq ( string_data c ) `off` ) { ^ c } {}
     ? > ( string_len c ) 0 {
         ? ( file_exists ( string_data c ) ) {

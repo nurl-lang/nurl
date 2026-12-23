@@ -414,8 +414,9 @@ $ `deps/hub/src/hub.nu`
             // the MTP block of a model that has it apart: --mtp's, the
             // config's, else the one beside it or pulled with it
             : ~ String mtpdisp ( string_new )
-            : String mtpf ( nl_mtp_for name path ( string_data . ncf mtp ) mtpdisp )
-            ( llm_set_mtp_file ( string_data mtpf ) )
+            : ~ b mtpasked F
+            : String mtpf ( nl_mtp_for name path ( string_data . ncf mtp ) mtpdisp mtpasked )
+            ( llm_set_mtp_file ( string_data mtpf ) mtpasked )
             ( llm_stage_set LM_LOADING 0 ( string_data ( __api_disp name ) ) )
             : !Llm String lr ? > ( nurl_str_len ( string_data ( __api_cfg_weights ) ) ) 0
             ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) wctx )
