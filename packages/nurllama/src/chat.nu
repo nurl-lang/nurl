@@ -1384,6 +1384,28 @@ $ `deps/gguf/src/gguf.nu`
     ^ -1
 }
 
+// Where a call can begin again at or after `from` (inside a call's
+// arguments, that did not parse): the next [TOOL_CALLS] that no JSON string
+// holds; -1 when there is none.
+@ __chat_mi_again String text i from → i {
+    : ( Slice u ) tv ( slice_of_str ( string_data text ) )
+    : i n ( string_len text )
+    : ~ i mk ( nurl_str_find_from ( string_data text ) from `[TOOL_CALLS]` )
+    : ~ b instr F
+    : ~ b esc F
+    : ~ i k from
+    ~ & >= mk 0 < k n {
+        ? == k mk {
+            ? instr {} { ^ k }
+            = mk ( nurl_str_find_from ( string_data text ) + k 1 `[TOOL_CALLS]` )
+        } {}
+        : i c ( slice_byte tv k )
+        ? esc { = esc F } { ? & instr == c 92 { = esc T } { ? == c 34 { = instr ! instr } {} } }
+        = k + k 1
+    }
+    ^ -1
+}
+
 // Mistral's calls, `[TOOL_CALLS]NAME[ARGS]{…}` one after another, into `r`:
 // chat_parse_tools' rules — the text before the first is the answer, other
 // text joins it, and what is not a call stays in it.
@@ -1420,7 +1442,9 @@ $ `deps/gguf/src/gguf.nu`
             } { = ok F }
         } {}
         : ~ i rest at
-        : ~ i next nx
+        // (a call that is not one goes on to the next: past its object, or
+        // where one can begin outside the strings of an unfinished one)
+        : ~ i next ? >= je 0 ( nurl_str_find_from ts je `[TOOL_CALLS]` ) ? & >= as 0 < as upto ( __chat_mi_again text + as 6 ) nx
         ? ok {
             = rest je
             = next ( nurl_str_find_from ts je `[TOOL_CALLS]` )

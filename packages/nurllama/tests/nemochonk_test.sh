@@ -96,6 +96,13 @@ for be in $BACKENDS; do for m in f32 q; do for w in short long; do
     env "$(on $be)" "${F32X[@]}" "$NL" logits "$WORK/$m.gguf" "$P" --ctx 2048 > "$WORK/o" 2>"$WORK/err" || tail -2 "$WORK/err"
     close "$WORK/o" "$WORK/$m.$w" 2e-5 && ok "$m, $w prompt, $be" || bad "$m, $w prompt, $be"
 done; done; done
+# (dense layers narrower than the experts, and a latent width whose mxfp4
+# rows are not whole words: those go up as f32)
+"$PY" $REF make "$WORK/odd.gguf" q "" n_ff=128 ff_exp=256 latent=64 && "$PY" $REF logits "$WORK/odd.gguf" "$IL" > "$WORK/odd.long"
+for be in $BACKENDS; do for sl in 0 40; do
+    env "$(on $be)" "${F32X[@]}" NURLLAMA_EXPERT_SLOTS=$sl "$NL" logits "$WORK/odd.gguf" "$LONG" --ctx 2048 > "$WORK/o" 2>"$WORK/err" || tail -2 "$WORK/err"
+    close "$WORK/o" "$WORK/odd.long" 2e-5 && ok "other widths, $sl expert slots (0: all resident), $be" || bad "other widths, $sl expert slots, $be"
+done; done
 # (f32 weights leave only the flash attention and its f16 cache in the way)
 if [ "$BACKENDS" != cpu ]; then
     "$NL" logits "$WORK/f32.gguf" "$LONG" --ctx 2048 > "$WORK/o" 2>"$WORK/err"
@@ -158,7 +165,7 @@ fi
 NC=$("$PY" -c 'import json;print(len(json.load(open("tests/mistral_chats.json"))))')
 n=0; same=0
 while [ $n -lt "$NC" ]; do
-    "$PY" $REF chat tests/mistral_chats.json $n "$WORK/chat.json" $TPL > "$WORK/chat.ref" 2>"$WORK/chat.err"
+    "$PY" $REF chat tests/mistral_chats.json $n "$WORK/chat.json" ${TPL:+"$TPL"} > "$WORK/chat.ref" 2>"$WORK/chat.err"
     "$NL" chat-template mistral "$WORK/chat.json" > "$WORK/chat.our" 2>>"$WORK/chat.err"
     if [ -s "$WORK/chat.ref" ] && cmp -s "$WORK/chat.ref" "$WORK/chat.our"; then same=$((same+1)); else echo "    conversation $n differs"; tail -2 "$WORK/chat.err"; fi
     n=$((n+1))
@@ -167,6 +174,9 @@ done
 echo '[]' > "$WORK/tools.json"
 r=$("$NL" tool-parse "$WORK/tools.json" 'Hi. [TOOL_CALLS]f[ARGS]{"a": "x [TOOL_CALLS]g[ARGS]{}"}[TOOL_CALLS]g[ARGS]{} [TOOL_CALLS]h' mistral)
 [ "$r" = '{"content":"Hi.\n\n[TOOL_CALLS]h","calls":[["f","{\"a\":\"x [TOOL_CALLS]g[ARGS]{}\"}"],["g","{}"]]}' ] && ok "its calls parsed, tags inside an argument and a broken call kept" || bad "the calls: $r"
+
+r=$("$NL" tool-parse "$WORK/tools.json" '[TOOL_CALLS]f[ARGS]{"x":"[TOOL_CALLS]g[ARGS]{}' mistral)$("$NL" tool-parse "$WORK/tools.json" '[TOOL_CALLS]f[ARGS]{"x": [TOOL_CALLS]g[ARGS]{}' mistral)
+[ "$r" = '{"content":"[TOOL_CALLS]f[ARGS]{\"x\":\"[TOOL_CALLS]g[ARGS]{}","calls":[]}{"content":"[TOOL_CALLS]f[ARGS]{\"x\":","calls":[["g","{}"]]}' ] && ok "a cut call: none read out of its open string, one after it is" || bad "a cut call: $r"
 
 echo "== nurllama nemochonk tests: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" = 0 ]

@@ -463,7 +463,7 @@ def main():
     if cmd == 'make':
         for kv in sys.argv[5:]:
             CFG[kv.split('=')[0]] = int(kv.split('=')[1])
-        make(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None)
+        make(sys.argv[2], sys.argv[3], (sys.argv[4] if len(sys.argv) > 4 else '') or None)
     elif cmd == 'logits':
         for v in Model(sys.argv[2]).logits([int(x) for x in sys.argv[3].split()]):
             print(repr(float(v)))
