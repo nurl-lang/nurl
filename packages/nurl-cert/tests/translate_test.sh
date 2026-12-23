@@ -600,6 +600,9 @@ for k in th4 th5 th6; do "$NURLC" --emit-core "$TMP/$k.nu" > "$TMP/$k.core" 2> /
 expect_unsupported "a spawned closure called after its spawn" "$TMP/th4.core" "main: a spawned closure used again after its spawn (thread_spawn_owned copies the environment; the copy is not translated yet)"
 expect_unsupported "a closure spawned twice" "$TMP/th5.core" "main: a spawned closure used again after its spawn"
 expect_unsupported "a spawned closure passed to a helper" "$TMP/th6.core" "main: a spawned closure passed to a function that takes the ordinary closure type"
+# A type is written out in full; this one has 8^10 parts.
+"$NURLC" --emit-core compiler/tests/held_roomless_wide_deep_type_answers_once.nu > "$TMP/wide.core"
+expect_unsupported "a type too large to write out" "$TMP/wide.core" "type %Vec__L4: too large to write out"
 # Only operands count as a use: a callee and a field named like the spawned
 # closure's variable (`v2` here) are not one, and the program translates.
 cat > "$TMP/th7.nu" <<'NU'
