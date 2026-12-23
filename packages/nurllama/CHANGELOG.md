@@ -2,6 +2,31 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.8] — 2026-12-23
+
+### Performance
+
+- The keys a position attends to in a long context (Qwen4's QSA, NemoChonk's
+  sparse attention) are picked by the whole device (AGORA-1562,
+  `src/siftkern.nu`). One block a position read its row of scores six times
+  over. Now a sample of a row past 32 768 blocks tells about where its last
+  pick lies, every score clearly below that is ruled out, 4096 a block, and one
+  block picks among the few thousand left: the same picks. Where a sample
+  misleads, the row is done as before. Random scores, one position, RTX 4090:
+
+  | blocks | before | now |
+  |---|---|---|
+  | 65 000 | 94 µs | 61 µs |
+  | 262 000 | 267 µs | 67 µs |
+  | 1 048 000 | 288 ms | 77 µs |
+
+  NemoChonk-Nano-95B replies in 54.7 tok/s after 245 000 tokens for 51.9, its
+  text the same.
+- The last row is a cliff that is gone twice over: the counts of the block that
+  did it alone held 1 046 528 blocks, and a context whose buffers are made for
+  more, a window of 1 048 576 positions say, went to a walk of one thread a
+  position. They hold 2 093 056 now.
+
 ## [0.46.7] — 2026-12-23
 
 ### Fixed

@@ -38,19 +38,36 @@ $ `src/kernels.nu`
     ^ % >> g_seed 17 m
 }
 
-// How many of the row's ncb blocks beat block k: a higher score, or an
-// equal one at a lower index — counted up to topkb: k is kept when this is
-// below it.
-@ rank ( Vec f32 ) sc i row i ncb i k i topkb → i {
-    : f32 sk ( vec_at [f32] sc + row k )
-    : ~ i beat 0
-    : ~ i j 0
-    ~ & < j ncb < beat topkb {
-        : f32 sj ( vec_at [f32] sc + row j )
-        ? | > sj sk & == sj sk < j k { = beat + beat 1 } {}
-        = j + j 1
+// Long rows picked from what their sample left (siftkern.nu), and those the
+// whole-row kernel had to do.
+: ~ i g_sifted 0
+
+: ~ i g_whole 0
+
+// How many of the row's ncb blocks beat each of them: a higher score, or an
+// equal one at a lower index. The scores are the integers from −(distinct / 2)
+// up (one, below), so they are counted by value.
+@ ranks ( Vec f32 ) sc i row i ncb i distinct → ( Vec i ) {
+    : ( Vec i ) over ( vec_zeroed [i] + distinct 1 )
+    : ~ i k 0
+    ~ < k ncb {
+        : i v + # i ( vec_at [f32] sc + row k ) / distinct 2
+        : b _a ( vec_set [i] over v + ( vec_at [i] over v ) 1 )
+        = k + k 1
     }
-    ^ beat
+    // (… and by value, the ones above it)
+    : ~ i v - distinct 1
+    ~ >= v 0 { : b _b ( vec_set [i] over v + ( vec_at [i] over v ) ( vec_at [i] over + v 1 ) ) = v - v 1 }
+    : ( Vec i ) equal ( vec_zeroed [i] distinct )
+    : ( Vec i ) out ( vec_new [i] )
+    = k 0
+    ~ < k ncb {
+        : i x + # i ( vec_at [f32] sc + row k ) / distinct 2
+        ( vec_push [i] out + ( vec_at [i] over + x 1 ) ( vec_at [i] equal x ) )
+        : b _c ( vec_set [i] equal x + ( vec_at [i] equal x ) 1 )
+        = k + k 1
+    }
+    ^ out
 }
 
 // The f32 a downloaded word holds, as bits, against an expected integer.
@@ -84,6 +101,15 @@ $ `src/kernels.nu`
     : b ok ( lk_qsa_select kit isc scr idx sel mask kp topkb lmax pos0 batch maxblk maxpos p )
     : b run_ok ( lk_run p )
     ? & ok run_ok {} { ( nurl_println `  FAIL the kernel did not run` ) ^ F }
+    ? & & == mask 0 > maxblk SEL_MIN != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
+        : ~ i r 0
+        ~ < r batch {
+            : ( Vec u ) mark ( vec_zeroed [u] 4 )
+            : b _m ( gk_dbuf_download_bytes kit ( gk_buf_view isc - * + r 1 maxblk 1 1 ) ( slice_from_vec [u] mark ) )
+            ? == ( slice_u32_le ( slice_from_vec [u] mark ) 0 ) ( f32_to_bits 1.0 ) { = g_sifted + g_sifted 1 } { = g_whole + g_whole 1 }
+            = r + r 1
+        }
+    } {}
     : ( Vec u ) got ( vec_zeroed [u] * * batch + lmax 1 4 )
     : b down_ok ( gk_dbuf_download_bytes kit idx ( slice_from_vec [u] got ) )
     ? down_ok {} { ( nurl_println `  FAIL the idx download failed` ) ^ F }
@@ -123,9 +149,10 @@ $ `src/kernels.nu`
             // past the budget: the kept blocks' tokens, then the tail
             : ( Vec i ) toks ( vec_new [i] )
             : ( Vec i ) kept ( vec_new [i] )
+            : ( Vec i ) rk ( ranks sc * b maxblk ncb distinct )
             : ~ i k 0
             ~ < k ncb {
-                ? < ( rank sc * b maxblk ncb k topkb ) topkb {
+                ? < ( vec_at [i] rk k ) topkb {
                     ( vec_push [i] kept k )
                     : ~ i j 0
                     ~ < j kp { ( vec_push [i] toks + * k kp j ) = j + j 1 }
@@ -243,13 +270,31 @@ $ `src/kernels.nu`
         = cases + cases 3
         = di + di 1
     }
-    // the longest rows the block kernel takes, and the first it does not,
-    // sixteen at once, every score the same: one digit counts a whole warp's
-    // keys
+    // the longest rows a block of 256 threads takes, and the first it does
+    // not, sixteen at once, every score the same: one digit counts a whole
+    // warp's keys
     ? ( one kit - * QSA_SEL_MAX 4 20 16 4 512 1 0 ) {} { = fails + fails 1 }
     ? ( one kit * QSA_SEL_MAX 4 16 4 512 1 0 ) {} { = fails + fails 1 }
-    = cases + cases 2
+    // … and of blocks of one position: the longest whose warps count whole,
+    // the first counted by halves, a window of 1 048 576, the longest there
+    // is, and the first the serial walk takes; equal scores, then others
+    = di 0
+    ~ < di 2 {
+        : i d ? == di 0 1 1000000
+        ? ( one kit - * 2 QSA_SEL_MAX 8 2 1 2048 d 0 ) {} { = fails + fails 1 }
+        ? ( one kit * 2 QSA_SEL_MAX 2 1 2048 d 0 ) {} { = fails + fails 1 }
+        ? ( one kit 1048574 2 1 2048 d 0 ) {} { = fails + fails 1 }
+        = di + di 1
+    }
+    ? ( one kit - * 4 QSA_SEL_MAX 8 1 1 2048 1 0 ) {} { = fails + fails 1 }
+    ? ( one kit * 4 QSA_SEL_MAX 1 1 2048 1 0 ) {} { = fails + fails 1 }
+    = cases + cases 10
     ( nurl_print `selections: ` ) ( nurl_print_int - cases fails ) ( nurl_print ` of ` ) ( nurl_print_int cases ) ( nurl_println ` cases as the rule` )
+    // (both ways taken: rows of many scores, and of one, whose sample says nothing)
+    ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {
+        ( nurl_print `long rows: ` ) ( nurl_print_int g_sifted ) ( nurl_print ` picked from what a sample left, ` ) ( nurl_print_int g_whole ) ( nurl_println ` whole` )
+        ? | < g_sifted 4 < g_whole 4 { = fails + fails 1 ( nurl_println `  FAIL one of the two ways was not taken` ) } {}
+    } {}
     // decode-shaped (one position) and prefill-shaped launches, kp 4
     : ( Vec i ) ps ( vec_new [i] ) ( vec_push [i] ps 16384 ) ( vec_push [i] ps 65536 ) ( vec_push [i] ps 262144 )
     : ~ i pi 0
@@ -258,5 +303,12 @@ $ `src/kernels.nu`
         ( timed kit ( vec_at [i] ps pi ) 64 4 512 )
         = pi + pi 1
     }
+    // … and blocks of one position, up to a window of 1 048 576
+    ( timed kit 40000 1 1 2048 )
+    ( timed kit 65000 1 1 2048 )
+    ( timed kit 131000 1 1 2048 )
+    ( timed kit 262000 1 1 2048 )
+    ( timed kit 1048000 1 1 2048 )
+    ( timed kit 1048000 32 1 2048 )
     ^ ? == fails 0 0 1
 }
