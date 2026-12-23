@@ -5160,7 +5160,8 @@ unsafe @ note_unsafe_item s pos s what → v {
 // registered: those owners are its own now, no lend (__phi_lends_params_only).
 : ~ s g_jpb_last ``
 
-// Did a `:` binding of a join take an owner over yet (__jpb_attach)?
+// Did a `:` binding of a join take an owner over yet, in this function
+// (__jpb_attach)?
 : ~ i g_jpb_any 0
 // What the function being compiled hands back when it answers "owned"
 // (agora #594, mem_ost_note) — per function, gen_fn_decl_concrete:
@@ -16416,6 +16417,46 @@ unsafe @ eng_keep_fn → v {
     ^ out
 }
 
+// The part `pl` was taken out of its owner: it is gone by each second name of
+// the owner too, until that name is given a new one - `: W q ( id m )  ( eat .
+// m a )  ( show q )`, and `: ~ W c m  ( eat . c a )  = . c a ( mk )`. (Not a
+// part of an element, for which one a name reads is not known; nor by a name
+// of the part itself, whose handle ends with the take.)
+@ __st_gone_names i st i pl → v {
+    : i gv ( pl_var pl )
+    : i gp ( pl_path pl )
+    ? | | == gp 0 ( ep_has_star gp ) ! ( av_var_aliased gv ) { ^ } {}
+    : ~ i r ( st_next st 0 )
+    ~ >= r 0 {
+        : i al ? == r gv 0 ( av_alias ( st_av st r ) )
+        : ~ i k 0
+        ~ < k ( sq_len al ) {
+            : i a ( sq_at al k )
+            : i ap ( pl_path a )
+            ? && && == ( pl_var a ) gv != ap gp ( ep_prefix ap gp ) {
+                ( wv_put st ST_GONE ( sq_add ( st_gone st ) ( pl_make r ( ep_drop gp ( ep_len ap ) ) ) ) )
+            } {}
+            = k + k 1
+        }
+        = r ( st_next st + r 1 )
+    }
+}
+
+// The part of `vid` at `path` is given a new value: it is not gone, nor is
+// anything under it.
+@ st_gone_given i st i vid i path → v {
+    : i gone ( st_gone st )
+    ? == gone 0 { ^ } {}
+    : ~ i left 0
+    : ~ i a 0
+    ~ < a ( sq_len gone ) {
+        : i g ( sq_at gone a )
+        ? ! & == ( pl_var g ) vid ( ep_prefix path ( pl_path g ) ) { = left ( sq_add left g ) } {}
+        = a + a 1
+    }
+    ( wv_put st ST_GONE left )
+}
+
 // A part `pl` is taken out of its place in `st`. The line of the
 // statement that first took it is kept (g_f_gone_at): a finding at a way
 // out about a part the caller does not get back names the take.
@@ -16425,6 +16466,7 @@ unsafe @ eng_keep_fn → v {
         ? < g_f_gone_at 0 { = g_f_gone_at ( im_new ) } {}
         ? == 0 ( im_get g_f_gone_at pl 0 ) { ( im_put g_f_gone_at pl g_fc_line ) } {}
     } {}
+    ( __st_gone_names st pl )
 }
 
 // Where `pl` was first taken out of its place: 0 if not known.
@@ -20460,35 +20502,6 @@ unsafe @ eng_byte s w i k → i {
     ^ h
 }
 
-// `vid` is read at `path`, a second name of what `av` aliases: does it read a
-// part taken out of that owner? (Not of an element: which one a name reads is
-// not known. Nor a name of the part itself, whose handle ends with the take,
-// or of what the part became.) `: W e ? c m ( mk )  ( eat . m a )  ( show e )`.
-@ eng_gone_through i gone i av i vid i path i line → b {
-    : i al ( av_alias av )
-    : ~ i g 0
-    ~ < g ( sq_len gone ) {
-        : i gp ( sq_at gone g )
-        : i gv ( pl_var gp )
-        ? && != gv vid ! ( ep_has_star ( pl_path gp ) ) {
-            : ~ i k 0
-            ~ < k ( sq_len al ) {
-                : i a ( sq_at al k )
-                ? && && == ( pl_var a ) gv != ( pl_path a ) ( pl_path gp ) ( ep_prefix ( pl_path a ) ( pl_path gp ) ) {
-                    : i p ( ep_cat ( pl_path a ) path )
-                    ? | ( ep_prefix ( pl_path gp ) p ) ( ep_prefix p ( pl_path gp ) ) {
-                        ( eng_err_h line EG_TAKEN ( nurl_str_cat ( nurl_str_cat4 ( eng_vname vid ) ` is a second name of ` ( eng_vname gv ) ` and reads ` ) ( nurl_str_cat4 ( eng_pname gp ) `, which was taken out of ` ( eng_vname gv ) `. Read it before that, or give the part away as a copy: ( mem_dup . x f ).` ) ) )
-                        ^ T
-                    } {}
-                } {}
-                = k + k 1
-            }
-        } {}
-        = g + g 1
-    }
-    ^ F
-}
-
 // The value of operand `op`, read. The key for a loan the read makes is
 // (`ktag`, `ka`): the caller's, so each read in a statement makes its own.
 @ eng_read i st i op i line i ktag i ka → i {
@@ -20532,7 +20545,6 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = g + g 1
     }
-    ? & != gone 0 ( eng_gone_through gone av vid path line ) { ^ g_av_none } {}
     : i ty ( eng_ty_of op )
     ? & != ty ET_NONE ( et_scalar ty ) {
         ? != path 0 { ( check_live st 0 ( held_sub held path ) WK_VAR vid line ) } {}
@@ -30151,6 +30163,7 @@ unsafe @ eng_byte s w i k → i {
         } {}
         ( st_put st vid ( av_make OW_L ( av_loans cur ) ( av_alias cur ) ( sq_union ( av_held cur ) ( held_root add path ) ) F ) )
         ? rehome { ( rehome_views st src ( pl_make vid ( ep_take path PATH_MAX ) ) ) } {}
+        ( st_gone_given st vid path )
         ^
     } {}
     ? | == cown OW_O == cown OW_P {
@@ -30196,17 +30209,7 @@ unsafe @ eng_byte s w i k → i {
         = radd ( av_held ( eng_reroot st ( av_make OW_O 0 0 add F ) vid ( ep_take path PATH_MAX ) ) )
     } {}
     ( store_into st target radd 0 F 0 )
-    : i gone ( st_gone st )
-    ? != gone 0 {
-        : ~ i left 0
-        : ~ i a 0
-        ~ < a ( sq_len gone ) {
-            : i g ( sq_at gone a )
-            ? ! & == ( pl_var g ) vid ( ep_prefix path ( pl_path g ) ) { = left ( sq_add left g ) } {}
-            = a + a 1
-        }
-        ( wv_put st ST_GONE left )
-    } {}
+    ( st_gone_given st vid path )
 }
 
 // The `;` blocks of a `ret` whose join or value block moved owners of this
@@ -42128,6 +42131,7 @@ unsafe @ __sym_def_n i h s name i nl s type i tl → v {
     : *i32 hashes0 # *i32 # s ( nurl_peek t 12 )
     : *i32 lens0 # *i32 # s ( nurl_peek t 11 )
     : i dnow ( nurl_peek t 1 )
+    : ~ i seen -1
     : ~ i cur # i . buckets bh
     ~ != cur 0 {
         : i idx - cur 1
@@ -42141,12 +42145,14 @@ unsafe @ __sym_def_n i h s name i nl s type i tl → v {
                     ( __sym_put t idx type tl )
                     ^
                 } {}
+                = seen idx
                 = cur 0
             } { = cur # i . prev idx }
         }
     }
-    = . names count ( nurl_intern_n name nl & hn 2147483647 )
-    = . types count ( nurl_intern_n type tl -1 )
+    // (An entry of an outer scope has the interned name already.)
+    = . names count ? >= seen 0 . names seen ( nurl_intern_n name nl & hn 2147483647 )
+    = . types count ? && && != tl 0 >= seen 0 && == 0 # i . # *i32 # s ( nurl_peek t 13 ) seen && == tl ( __sym_vlen t types seen ) == 0 # i ( memcmp . types seen type tl ) . types seen ( nurl_intern_n type tl -1 )
     : *i32 owns # *i32 # s ( nurl_peek t 13 )
     = . owns count # i32 0
     = . depths count # i32 ( nurl_peek t 1 )
@@ -46663,7 +46669,7 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
             ( __clo_capture_gone syms cg bck_arg_val )
         } {}
         : s uptr ( mem_udrop_ptr_of syms bck_arg_val )
-        ? ! positional { ( __jpb_settle_arg syms cg bck_arg_tt bck_arg_val call_name fname arg_idx ( str_has_index callee_sink arg_idx ) ) } {}
+        ? && != 0 g_jpb_any ! positional { ( __jpb_settle_arg syms cg bck_arg_tt bck_arg_val call_name fname arg_idx ( str_has_index callee_sink arg_idx ) ) } {}
         ? != 0 ( nurl_str_len uptr ) {
             ? ( str_has_index callee_sink arg_idx )
             { : s __own0 ( mem_cursor_own0 syms cg uptr )
@@ -48170,7 +48176,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // ( mk 3 ) t } )` hands on t, a binding of the scope the block is
             // in — agora #830.)
             ? & == bck_arg_tt TT_LBRACE ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) { = __call_jphi ( __word_union __call_jphi ( nurl_sym_get syms `__tail_first_val__` ) ) } {}
-            ? ! __callee_shadowed { ( __jpb_settle_arg syms cg bck_arg_tt bck_arg_val call_name fname arg_idx ( str_has_index callee_sink arg_idx ) ) } {}
+            ? && != 0 g_jpb_any ! __callee_shadowed { ( __jpb_settle_arg syms cg bck_arg_tt bck_arg_val call_name fname arg_idx ( str_has_index callee_sink arg_idx ) ) } {}
             = arg_lent ( mem_lent_cond syms cg at arg_eff_tt bck_arg_val )
             // (A call that may lend its result — by name, as a view, or on
             // some paths — for a value no copy can stand in for, h228.)
@@ -49855,7 +49861,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     : s fr_cown ( __cursor_owners syms fr_ptr fr_sty )
                     : s fr_ck ? != 0 ( nurl_str_len fr_cown ) ( __move_key cg fr_fty av ) ``
                     ? & != 0 ( nurl_str_len fr_cown ) != 0 ( nurl_str_len fr_ck ) {
-                        : s fr_took ( __cursor_owner_take syms cg fr_cown fr_sty fr_idx fr_fty fr_ck zc_own )
+                        : s fr_took ( __cursor_owner_take syms cg fr_cown fr_sty fr_idx fr_fty fr_ck zc_own T )
                         : ~ s fr_cw ( nurl_str_cat fr_cown `` )
                         ~ != 0 ( nurl_str_len fr_cw ) {
                             : s fr_w ( str_first_word fr_cw ) = fr_cw ( str_skip_word fr_cw )
@@ -64811,7 +64817,7 @@ unsafe @ __src_has_raw_ptr s text → b {
         : b __self & != 0 ( nurl_str_len g_let_self_src ) ( seq ( nurl_sym_get2 syms rhs_val `__ptr` ) ptr )
         : s src ? __self ( mem_udrop_reg_of syms g_let_self_src ) ( mem_udrop_ptr_of syms rhs_val )
         // (A `:` binding of it only borrows.)
-        ? && ! ( seq src ptr ) != 0 ( nurl_sym_len2 syms ptr `__live` ) { ( __jpb_settle syms cg src ) } {}
+        ? && && != 0 g_jpb_any ! ( seq src ptr ) != 0 ( nurl_sym_len2 syms ptr `__live` ) { ( __jpb_settle syms cg src ) } {}
         // (An element of a slice, or a part of one, under another name: the
         // slice's still - gen_call's `sink`.)
         ? & != 0 ( nurl_str_len src ) != 0 ( nurl_sym_len2 syms src `__slel` ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__slel` ) ( nurl_sym_get2 syms src `__slel` ) ) } {
@@ -95351,7 +95357,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // as a binding's, agora #849.)
         : s __ud_iop ? & __tg_io != 0 ( nurl_sym_len2 syms __ud_ptr0 `__sinkflag` ) ( nurl_str_cat __ud_ptr0 `` ) ``
         : s __ud_ptr ? != 0 ( nurl_str_len __ud_iop ) `` ( nurl_str_cat __ud_ptr0 `` )
-        ( __jpb_settle syms cg __ud_ptr0 )
+        ? != 0 g_jpb_any { ( __jpb_settle syms cg __ud_ptr0 ) } {}
         // (A binding of a call that lends only the caller's values (`__plp`)
         // given anything by `=` holds a value of its own from here, on the
         // runs the `=` ran, unless that is such a lend again, which marks it
@@ -96096,7 +96102,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // (An old value whose drop runs code of the program's own leaves
         // its slot before that code runs: mem_udrop_take_old.)
         : ~ s __ud_late ``
-        ? ! ( seq bck_rhs_val name ) { ( __jpb_leave syms cg __ud_ptr ) } {}
+        ? && != 0 g_jpb_any ! ( seq bck_rhs_val name ) { ( __jpb_leave syms cg __ud_ptr ) } {}
         ? & & & != 0 ( nurl_str_len __ud_ptr ) ! ( seq bck_rhs_val name ) | | == 0 ( nurl_str_len __ud_borrow ) __ud_self_lend __ud_other_lend ! __ud_same
         {  // (By the type the binding was registered with: an option /
             // result binding's drop is its twin `%__opt.T` — the value type
@@ -100960,7 +100966,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 }
                 : b __fs_mcopy & & ! __fs_optpay ! ( seq __tk `1` ) ( __clone_supported fty syms )
                 : s __fk ? | __fs_mcopy != 0 ( nurl_str_len __cown ) ( __move_key cg fty fval ) ``
-                : s __ftook ? | == 0 ( nurl_str_len __cown ) == 0 ( nurl_str_len __fk ) ( nurl_str_cat `false` `` ) ( __cursor_owner_take syms cg __cown fs_sty fs_idx fs_fty __fk `1` )
+                : s __ftook ? | == 0 ( nurl_str_len __cown ) == 0 ( nurl_str_len __fk ) ( nurl_str_cat `false` `` ) ( __cursor_owner_take syms cg __cown fs_sty fs_idx fs_fty __fk `1` F )
                 ? & __fs_mcopy | != 0 ( nurl_str_len __fk ) == fld_first_tt TT_DOT {
                     : s __fown ( nurl_cg_reg cg )
                     ( nurl_print `  ` ) ( nurl_print __fown ) ( nurl_print ` = or i1 ` ) ( nurl_print __tk ) ( nurl_print `, ` ) ( nurl_print __ftook ) ( nurl_print `\n` )
@@ -117842,6 +117848,7 @@ unsafe @ lazy_flush i syms i cg → v {
 unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_vctl_seen 0
     ( nurl_cg_reset cg )
+    = g_jpb_any 0
     ( nurl_sym_def g_ost `none` `` ) ( nurl_sym_def g_ost `rk` `` ) ( nurl_sym_def g_ost `join` `` ) ( nurl_sym_def g_ost `fl` `` )
     = g_most_n 0
     // (Registers restart here: a copied call result named in the last
@@ -122865,13 +122872,15 @@ unsafe @ __type_needs_drop s ty i syms → b {
 // Field `idx` (type `fty`) of `sty` moves out through a cursor: each local
 // owner in `owners` that holds the very handle keyed `key` there — and
 // owns it, and `cond` holds — has the field emptied, so its drop skips
-// it (h191). The i1 answer: whether one gave it up.
-@ __cursor_owner_take i syms i cg s owners s sty s idx s fty s key s cond → s {
+// it (h191). The i1 answer: whether one gave it up. (A parameter only where
+// the function takes it over with the field, `params`: it drops the rest.
+// Its caller does otherwise.)
+@ __cursor_owner_take i syms i cg s owners s sty s idx s fty s key s cond b params → s {
     : ~ s took ( nurl_str_cat `false` `` )
     : ~ s ow ( nurl_str_cat owners `` )
     ~ != 0 ( nurl_str_len ow ) {
         : s w ( str_first_word ow ) = ow ( str_skip_word ow )
-        ? == 0 ( nurl_sym_len2 syms w `__pname` ) {
+        ? || params == 0 ( nurl_sym_len2 syms w `__pname` ) {
             : s g ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print g ) ( nurl_print ` = getelementptr ` ) ( nurl_print sty ) ( nurl_print `, ptr ` ) ( nurl_print w ) ( nurl_print `, i32 0` ) ( nurl_print ( __ff_gep_path idx ) ) ( nurl_print `\n` )
             : s v ( nurl_cg_reg cg )
@@ -131105,11 +131114,26 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? == tt TT_DOT { ( __jpb_settle_of syms cg ( str_first_word ( nurl_sym_get syms `__last_field_read__` ) ) F cond ) } {}
 }
 
+// May `up`, or an owner it is a cursor over, share the answer for its value?
+@ __jpb_shares i syms s up → b {
+    ? == 0 ( nurl_str_len up ) { ^ F } {}
+    ? | != 0 ( nurl_sym_len2 syms up `__jpbby` ) != 0 ( nurl_sym_len2 syms up `__jpb` ) { ^ T } {}
+    : ~ s al ( nurl_sym_get2 syms up `__alias` )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        ? | != 0 ( nurl_sym_len2 syms w `__jpbby` ) != 0 ( nurl_sym_len2 syms w `__jpb` ) { ^ T } {}
+    }
+    ^ F
+}
+
 // …as an argument of a call: on the runs the callee takes it.
 @ __jpb_settle_arg i syms i cg i tt s val s cn s fn i k b sunk → v {
     ? || == 0 g_jpb_any && ! ( is_ident_tok tt ) != tt TT_DOT { ^ v } {}
+    ? == 0 ( nurl_sym_len syms `__jpb_owners__` ) { ^ v } {}
     ? sunk { ( __jpb_settle_val syms cg tt val `` ) ^ v } {}
     ? ! ( __summarised_callee syms fn cn ) { ^ v } {}
+    : s up ? == tt TT_DOT ( str_first_word ( nurl_sym_get syms `__last_field_read__` ) ) ( mem_udrop_ptr_of syms val )
+    ? ! ( __jpb_shares syms up ) { ? ! ( __jpb_shares syms ( str_first_word ( nurl_sym_get2 syms up `__fsrc` ) ) ) { ^ v } {} } {}
     : s taken ( nurl_cg_reg cg )
     ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag cn fn k ) ) ) taken )
     ( __jpb_settle_val syms cg tt val taken )
