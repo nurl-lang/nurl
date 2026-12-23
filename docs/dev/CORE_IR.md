@@ -202,6 +202,7 @@ temporary of the value block it was bound in, -1 for none. `<flags>`
 | 4096 | a `:` binding of a call's result that codegen linked to no owner, because the callee is not compiled yet (defined below, a generic instance) |
 | 8192 | a capture of a value its binding owns that cannot be copied, by a closure that stays in the frame: the env carries the binding's drop flag, so the body takes the value over only where it moves it out, the frame releases it otherwise, and releasing the closure releases nothing of it |
 | 16384 | a call's temporary codegen gives an owner to the end of the scope, so no `drop` ends it: its type has a destructor of its own, or the field read out of it has no copy and may view another field. A field with no copy read out of it is a lend of it |
+| 32768 | a capture of an `inout` parameter of the function that makes the closure, or of a capture of one, whose type has a copy: what the body hands on of it is a copy, so the value stays the caller's and the closure may run again |
 
 ### The `ty` line
 
@@ -265,7 +266,9 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   knows, and the eighth flag `l`. Without it an IR that has no such
   records cannot be told from one of a program that needs none, so a
   reader that relies on them refuses an IR of an older version, as
-  nurl-cert's certify does (`cert_core_version_ok`).
+  nurl-cert's certify does (`cert_core_version_ok`). A new flag of a `v`
+  line leaves the version as it is: a function with a flag that
+  tools/ncore does not know is one it does not check (`VF_KNOWN`).
 
 ### Statements
 

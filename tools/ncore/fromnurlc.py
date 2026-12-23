@@ -33,6 +33,7 @@ SCALAR_NAMES = {"i64": "i", "i1": "b", "double": "f", "float": "f32", "void": "v
 SHARED_HANDLES = {"Rc", "Arc", "Shared"}
 HANDLES_OF_ONE = SHARED_HANDLES | {"Channel", "Locked", "RwLocked", "Deque", "Set"}
 KINDS = {0: "param", 1: "local", 2: "temp", 3: "param"}
+VF_KNOWN = (1 << 16) - 1  # the flags of a variable docs/dev/CORE_IR.md lists
 
 
 class TypeInfo:
@@ -391,6 +392,8 @@ class Reader:
         fn.ret = self.conv(raw["ret"])
         fn.ret_owned_slice = isinstance(raw["ret"], str) and raw["ret"].startswith("{") and fn.ret is not None and fn.ret[0] == "slice"
         for vid, kind, depth, flags, line, blk, name, ty in raw["vars"]:
+            if flags & ~VF_KNOWN:
+                raise Unsupported(f"variable flag {flags & ~VF_KNOWN}: this nurlc is newer than tools/ncore")
             v = Var(vid, name or f"%t{vid}", self.conv(ty) if ty else None, KINDS.get(kind, "local"),
                     line, depth)
             v.mut = bool(flags & 1)
