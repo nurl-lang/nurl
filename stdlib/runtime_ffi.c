@@ -1585,6 +1585,10 @@ long long nurl_rand_fill(unsigned char *buf, long long n) {
 #define NURL_NET_ERR_TLS_CERT_LOAD  10
 #define NURL_NET_ERR_TLS_KEY_LOAD   11
 #define NURL_NET_ERR_TLS_HANDSHAKE  12
+/* An accept on a non-blocking listener found the process or the machine out
+ * of descriptors or memory: the connection waits in the queue, and so does
+ * the caller (tcp_accept_async), which never passes this on. */
+#define NURL_NET_ERR_ACCEPT_FULL    13
 
 
 #define NURL_TCP_KIND_LISTENER  0
@@ -2771,6 +2775,71 @@ static int nurl__accept_reclaim(NurlTcp *l) {
     return r && !__atomic_load_n(&l->shutting_down, __ATOMIC_SEQ_CST);
 }
 
+/* What a failed accept(2) says. An accept loop reads an error as "the
+ * listener was stopped" and ends, so an accept fails only when the listener
+ * is stopped or broken:
+ *   NURL_ACCEPT_NEXT  it was one connection's own (reset or refused while it
+ *                     waited, its network gone): that connection is off the
+ *                     queue, and the next accept is the next one's;
+ *   NURL_ACCEPT_FULL  no descriptor or memory for the connection, which
+ *                     stays in the queue until something is released;
+ *   NURL_ACCEPT_WAIT  nothing to accept (a sibling was faster);
+ *   NURL_ACCEPT_FAIL  the listener itself. */
+enum { NURL_ACCEPT_FAIL, NURL_ACCEPT_NEXT, NURL_ACCEPT_FULL, NURL_ACCEPT_WAIT };
+
+static int nurl__accept_verdict(int e) {
+    switch (e) {
+#ifdef _WIN32
+    case WSAEWOULDBLOCK:  return NURL_ACCEPT_WAIT;
+    case WSAECONNRESET:
+    case WSAEINTR:        return NURL_ACCEPT_NEXT;
+    case WSAEMFILE:
+    case WSAENOBUFS:      return NURL_ACCEPT_FULL;
+#else
+    case EAGAIN:
+#  if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
+    case EWOULDBLOCK:
+#  endif
+                          return NURL_ACCEPT_WAIT;
+    /* accept(2): Linux passes on what is pending on the new socket. */
+    case EINTR:
+    case ECONNABORTED:
+    case ECONNRESET:
+    case ETIMEDOUT:
+    case EPERM:
+    case EPROTO:
+    case ENOPROTOOPT:
+    case ENETDOWN:
+    case ENETUNREACH:
+    case EHOSTDOWN:
+    case EHOSTUNREACH:
+#  ifdef ENONET
+    case ENONET:
+#  endif
+                          return NURL_ACCEPT_NEXT;
+    case EMFILE:
+    case ENFILE:
+    case ENOBUFS:
+    case ENOMEM:          return NURL_ACCEPT_FULL;
+#endif
+    default:              return NURL_ACCEPT_FAIL;
+    }
+}
+
+/* The blocking path's wait while the process is full: a moment, or the
+ * listener's stop. */
+#define NURL_ACCEPT_FULL_MS 50
+long long nurl_sleep_blocking_ms(long long ms);
+static void nurl__accept_wait_full(NurlTcp *l) {
+    if (l->wake_rfd != NURL_INVALID_SOCK) {
+        nurl_pollfd_t p;
+        p.fd = l->wake_rfd; p.events = POLLIN; p.revents = 0;
+        (void)nurl__poll(&p, 1, NURL_ACCEPT_FULL_MS);
+        return;
+    }
+    nurl_sleep_blocking_ms(NURL_ACCEPT_FULL_MS);
+}
+
 static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c);
 
 long long nurl_tcp_accept(long long listener) {
@@ -2811,10 +2880,14 @@ static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c) {
      * frees the handle number for reuse while that accept may still be
      * entering — the wake channel stops it without touching the fd. */
     if (l->nonblock) {
-        fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
-        if (fd == NURL_INVALID_SOCK && nurl__accept_reclaim(l)) fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
-        if (fd == NURL_INVALID_SOCK) {
-            c->err_kind = nurl__net_map_wsa(WSAGetLastError(), NURL_NET_ERR_ACCEPT);
+        for (;;) {
+            fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
+            if (fd == NURL_INVALID_SOCK && nurl__accept_reclaim(l)) fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
+            if (fd != NURL_INVALID_SOCK) break;
+            int e = WSAGetLastError(), v = nurl__accept_verdict(e);
+            if (v == NURL_ACCEPT_NEXT) continue;
+            c->err_kind = v == NURL_ACCEPT_FULL ? NURL_NET_ERR_ACCEPT_FULL
+                                                : nurl__net_map_wsa(e, NURL_NET_ERR_ACCEPT);
             return;
         }
         c->fd       = fd;
@@ -2850,10 +2923,9 @@ static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c) {
         fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
         if (fd == NURL_INVALID_SOCK && nurl__accept_reclaim(l)) fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
         if (fd == NURL_INVALID_SOCK) {
-            int we = WSAGetLastError();
-            /* A sibling worker took the connection, or the peer reset it
-             * while it was queued: poll again. */
-            if (we == WSAEWOULDBLOCK || we == WSAECONNRESET || we == WSAEINTR) continue;
+            int we = WSAGetLastError(), v = nurl__accept_verdict(we);
+            if (v == NURL_ACCEPT_FULL) nurl__accept_wait_full(l);
+            if (v != NURL_ACCEPT_FAIL) continue;
             c->err_kind = nurl__net_map_wsa(we, NURL_NET_ERR_ACCEPT);
             return;
         }
@@ -2878,21 +2950,25 @@ static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c) {
          * accept4 with SOCK_NONBLOCK folds it into the accept itself;
          * where accept4 does not exist (macOS) the flag is set once,
          * still ahead of the memo. */
+        for (;;) {
 #  if defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
-        fd = accept4(l->fd, (struct sockaddr*)&peer, &peerlen,
-                     SOCK_NONBLOCK | SOCK_CLOEXEC);
-        if (fd == NURL_INVALID_SOCK && nurl__accept_reclaim(l))
-            fd = accept4(l->fd, (struct sockaddr*)&peer, &peerlen, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            fd = accept4(l->fd, (struct sockaddr*)&peer, &peerlen,
+                         SOCK_NONBLOCK | SOCK_CLOEXEC);
+            if (fd == NURL_INVALID_SOCK && nurl__accept_reclaim(l))
+                fd = accept4(l->fd, (struct sockaddr*)&peer, &peerlen, SOCK_NONBLOCK | SOCK_CLOEXEC);
 #  else
-        fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
-        if (fd == NURL_INVALID_SOCK && nurl__accept_reclaim(l)) fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
-        if (fd != NURL_INVALID_SOCK) {
-            int fl = fcntl(fd, F_GETFL, 0);
-            if (fl >= 0 && !(fl & O_NONBLOCK)) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-        }
+            fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
+            if (fd == NURL_INVALID_SOCK && nurl__accept_reclaim(l)) fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
+            if (fd != NURL_INVALID_SOCK) {
+                int fl = fcntl(fd, F_GETFL, 0);
+                if (fl >= 0 && !(fl & O_NONBLOCK)) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+            }
 #  endif
-        if (fd == NURL_INVALID_SOCK) {
-            c->err_kind = nurl__net_map_errno(errno, NURL_NET_ERR_ACCEPT);
+            if (fd != NURL_INVALID_SOCK) break;
+            int e = errno, v = nurl__accept_verdict(e);
+            if (v == NURL_ACCEPT_NEXT) continue;
+            c->err_kind = v == NURL_ACCEPT_FULL ? NURL_NET_ERR_ACCEPT_FULL
+                                                : nurl__net_map_errno(e, NURL_NET_ERR_ACCEPT);
             return;
         }
         c->fd       = fd;
@@ -2938,14 +3014,12 @@ static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c) {
         fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
         if (fd == NURL_INVALID_SOCK && nurl__accept_reclaim(l)) fd = accept(l->fd, (struct sockaddr*)&peer, &peerlen);
         if (fd == NURL_INVALID_SOCK) {
-            if (errno == EINTR || errno == ECONNABORTED ||
-                errno == EAGAIN || errno == EWOULDBLOCK) {
-                /* Spurious wake or sibling stole the connection — re-poll.
-                 * (A blocking listener without a wakeup pipe never reports
-                 * EAGAIN, so this cannot spin there.) */
-                continue;
-            }
-            c->err_kind = nurl__net_map_errno(errno, NURL_NET_ERR_ACCEPT);
+            /* (A blocking listener without a wakeup pipe never reports
+             * EAGAIN, so polling again cannot spin there.) */
+            int e = errno, v = nurl__accept_verdict(e);
+            if (v == NURL_ACCEPT_FULL) nurl__accept_wait_full(l);
+            if (v != NURL_ACCEPT_FAIL) continue;
+            c->err_kind = nurl__net_map_errno(e, NURL_NET_ERR_ACCEPT);
             return;
         }
         break;

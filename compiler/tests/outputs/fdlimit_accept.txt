@@ -1,0 +1,7 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+fibers: runs on, hello, stopped while full
+one thread: runs on, hello, stopped while full
+three threads: runs on, hello, stopped while full
