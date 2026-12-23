@@ -50,10 +50,15 @@ $ `stdlib/net/failuredetector.nu`
     ~ more {
         ?? ( transport_recv tr 50 ) {
             T msg → {
-                : PkMsg m ( pkmsg_decode . msg payload )
-                ( fd_on_gossip fd m now )
-                ? == . m mtype ( pk_ack ) { ( fd_on_ack fd . m seq now ) } {}
-                ? == . m mtype ( pk_ping ) { ( send_msg tr . msg src ( pk_ack ) . m seq tbl ) } {}
+                // (Bytes that are no whole message are nobody's news.)
+                ?? ( pkmsg_decode . msg payload ) {
+                    T m → {
+                        ( fd_on_gossip fd m now )
+                        ? == . m mtype ( pk_ack ) { ( fd_on_ack fd . m seq now ) } {}
+                        ? == . m mtype ( pk_ping ) { ( send_msg tr . msg src ( pk_ack ) . m seq tbl ) } {}
+                    }
+                    F → {}
+                }
             }
             F → { = more F }
         }

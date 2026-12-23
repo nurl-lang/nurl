@@ -15,6 +15,7 @@ $ `stdlib/ext/lockfile.nu`
 $ `stdlib/ext/registry_fetch.nu`
 $ `stdlib/ext/registry_id.nu`
 $ `stdlib/ext/semver.nu`
+$ `stdlib/std/hash_keyed.nu`
 $ `stdlib/std/hashmap.nu`
 $ `stdlib/std/sort.nu`
 $ `stdlib/std/cmp.nu`
@@ -31,7 +32,15 @@ $ `stdlib/core/mem.nu`
     ResolveBadRegistry
     ResolveBadPackage
     ResolveBadRequirement
+    ResolveTooHard
 }
+
+// How many versions one resolve may try. The search jumps back past what a
+// conflict does not depend on, but an index can still be written (packages
+// that need one slot each, and a slot too few) for which every combination
+// is tried, and the index is somebody else's data. A resolve of a real
+// graph tries a few versions for each package.
+: i RESOLVE_MAX_TRIES 1000000
 
 @ resolve_err_name ResolveErr error → s {
     ^ ?? error {
@@ -43,6 +52,7 @@ $ `stdlib/core/mem.nu`
         ResolveBadRegistry → `ResolveBadRegistry`
         ResolveBadPackage → `ResolveBadPackage`
         ResolveBadRequirement → `ResolveBadRequirement`
+        ResolveTooHard → `ResolveTooHard`
     }
 }
 
@@ -59,6 +69,7 @@ $ `stdlib/core/mem.nu`
             : String cause ( registry_fetch_err_text . failure cause )
             ( string_push_str text ( string_data cause ) )
         }
+        ResolveTooHard → { ( string_push_str text `: no answer after ` ) ( string_push_int text RESOLVE_MAX_TRIES ) ( string_push_str text ` versions tried; ask for narrower versions of the packages that exclude each other` ) }
         _ → {}
     }
     ^ text
@@ -87,7 +98,7 @@ $ `stdlib/core/mem.nu`
     ( Vec i ) trail ( Vec __SolveFrame ) frames ( Vec i ) pending ( Vec i ) conflict
 }
 
-@ __solve_key_hash __SolveKey key → i { ^ ^^ ( hash_string . key name ) ( hash_int . key registry ) }
+@ __solve_key_hash __SolveKey key → i { ^ ^^ ( hash_untrusted . key name ) ( hash_int . key registry ) }
 
 @ __solve_key_eq __SolveKey a __SolveKey b → b { ^ & == . a registry . b registry ( eq_string . a name . b name ) }
 
@@ -102,7 +113,7 @@ $ `stdlib/core/mem.nu`
 
 @ __solver_registry __Solver solver String normalized → i {
     : s key ( string_data normalized )
-    ?? ( map_get [s i] . solver registry_ids key \ s text → i { ^ ( hash_string text ) } \ s a s b → b { ^ ( eq_string a b ) } ) {
+    ?? ( map_get [s i] . solver registry_ids key \ s text → i { ^ ( hash_untrusted text ) } \ s a s b → b { ^ ( eq_string a b ) } ) {
         T id → { ^ id }
         F _ → {}
     }
@@ -111,7 +122,7 @@ $ `stdlib/core/mem.nu`
     // The map's key is a view of the string the registry list owns (the
     // list only grows, so the view lives as long as the solver).
     : s owned_key ?? ( vec_get [String] . solver registries id ) { T o → ( string_data o ) F _ → `` }
-    ( map_set [s i] . solver registry_ids owned_key id \ s text → i { ^ ( hash_string text ) } \ s a s b → b { ^ ( eq_string a b ) } )
+    ( map_set [s i] . solver registry_ids owned_key id \ s text → i { ^ ( hash_untrusted text ) } \ s a s b → b { ^ ( eq_string a b ) } )
     ^ id
 }
 
@@ -136,7 +147,7 @@ $ `stdlib/core/mem.nu`
 }
 
 @ __solver_requirement __Solver solver s text → !i ResolveErr {
-    ?? ( map_get [s i] . solver requirement_ids text \ s text → i { ^ ( hash_string text ) } \ s a s b → b { ^ ( eq_string a b ) } ) {
+    ?? ( map_get [s i] . solver requirement_ids text \ s text → i { ^ ( hash_untrusted text ) } \ s a s b → b { ^ ( eq_string a b ) } ) {
         T id → { ^ @ !i ResolveErr { T id } }
         F _ → {}
     }
@@ -147,7 +158,7 @@ $ `stdlib/core/mem.nu`
             ( vec_push [__SolveReq] . solver requirements @ __SolveReq { ( string_from text ) value } )
             // A view of the requirement's own text (the list only grows).
             : s req_text ?? ( vec_get [__SolveReq] . solver requirements id ) { T rq → ( string_data . rq text ) F _ → `` }
-            ( map_set [s i] . solver requirement_ids req_text id \ s text → i { ^ ( hash_string text ) } \ s a s b → b { ^ ( eq_string a b ) } )
+            ( map_set [s i] . solver requirement_ids req_text id \ s text → i { ^ ( hash_untrusted text ) } \ s a s b → b { ^ ( eq_string a b ) } )
             ^ @ !i ResolveErr { T id }
         }
     }
@@ -559,6 +570,7 @@ $ `stdlib/core/mem.nu`
         T _ → {}
     }
     : ~ ResolveErr failure ResolveConflict
+    : ~ i tries 0
     : ~ b searching T
     ~ searching {
         : ~ b jumping F
@@ -584,6 +596,8 @@ $ `stdlib/core/mem.nu`
                     T old → {
                         : ~ __SolveFrame frame old
                         ? < . frame next ( vec_len [i] . frame candidates ) {
+                            = tries + tries 1
+                            ? > tries RESOLVE_MAX_TRIES { ^ @ !( Vec LockPkg ) ResolveErr { F ResolveTooHard } } {}
                             : i chosen . ( vec_data [i] . frame candidates ) . frame next
                             = . frame next + . frame next 1
                             // (The frame goes back on the stack: what is read of

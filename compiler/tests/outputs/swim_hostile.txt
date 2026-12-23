@@ -1,0 +1,19 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+cut and refused, all but: 0
+the liar: SwShort
+the long host is refused
+taken over the limit: 0
+size over the limit: 0
+nobody died
+places of the dead: 3
+the dead are gone: -3
+the new one is: 0
+heard of: 41
+every message fits
+members told, at least: 7
+ACKs kept that nobody waits for: 0
+the one that counts came
+kept: 1

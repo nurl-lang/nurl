@@ -73,6 +73,7 @@
 //     `boundary` parameters with embedded `;` or escaped quotes are not.
 
 $ `stdlib/core/string.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/http_request.nu`
 
@@ -122,29 +123,13 @@ $ `stdlib/ext/http_request.nu`
 // no shadowing needed. The helpers below add buffer-substring search
 // and bounded CRLF-CRLF detection on top of the existing primitives.
 
-// Find the first byte index `i ∈ [start, vec_len(buf))` where the
-// `nlen` bytes at `(needle, nlen)` match `buf[i..i+nlen]`. Returns
-// -1 if the needle never occurs at-or-after `start`. Naive O(n*m) —
-// fine for the boundary-search workload (boundaries are 30–60 bytes
-// and bodies are bounded by the parser's body cap).
-@ __find_in_buf ( Vec u ) buf s needle i nlen i start → i {
-    ? <= nlen 0 { ^ -1 } {}
-    : i n ( vec_len [u] buf )
-    ? < start 0 { ^ -1 } {}
-    ? > + start nlen n { ^ -1 } {}
-    : ~ i i start
-    : i stop - n nlen
-    ~ <= i stop {
-        : ~ b match T
-        : ~ i j 0
-        ~ & match < j nlen {
-            ? != ( _bbyte buf + i j ) ( nurl_str_at needle nlen j ) { = match F } {}
-            = j + j 1
-        }
-        ? match { ^ i } {}
-        = i + i 1
-    }
-    ^ -1
+// The first index at or past `start` where the bytes of `needle` occur in
+// `buf`, or -1. Linear in the body whatever the boundary is (memmem): a
+// body and a boundary made of one byte cost body × boundary when every
+// position was compared.
+@ __find_in_buf ( Vec u ) buf String needle i start → i {
+    ? == 0 ( string_len needle ) { ^ -1 } {}
+    ^ ( slice_find_bytes ( slice_from_vec [u] buf ) start ( string_bytes needle ) )
 }
 
 // Bounded variant of `__find_head_end`: search for `\r\n\r\n` only
@@ -171,77 +156,63 @@ $ `stdlib/ext/http_request.nu`
     ^ -1
 }
 
-// Walk a semicolon-separated parameter list (e.g. the value of
-// Content-Type or Content-Disposition) and append the value of the
-// parameter named `key` (case-insensitive) into `out`. If the
-// parameter is absent, `out` is left untouched. Quoted values
-// (`key="value with spaces"`) have their surrounding double-quotes
-// stripped — escapes inside the quoted string are NOT honoured
-// (acceptable for filenames in practice; pathological clients that
-// embed `\"` would need RFC 6266 / 5987 decoding).
+// Append to `out` the value of the parameter `key` (case-insensitive) in a
+// `;`-separated list: the value of Content-Type or Content-Disposition.
+// `out` stays as it is when the parameter is absent. A quoted value
+// (`filename="report;final.pdf"`) goes to its closing quote, `;` and `\"`
+// inside it included, and loses the two quotes; what is between them is
+// handed over as it is written, `\"` too.
 @ __extract_param s text s key String out → v {
     : i n ( nurl_str_len text )
     : i klen ( nurl_str_len key )
-    : ~ i seg_start 0
-    : ~ i k 0
-    : ~ b found F
-    ~ & ! found <= k n {
-        : ~ b at_end F
-        ? == k n { = at_end T } {
-            ? == ( nurl_str_at text n k ) 59 { = at_end T } {}
+    : ~ i at 0
+    ~ < at n {
+        // One segment, [at, end): to the next `;` outside quotes.
+        : ~ i end at
+        : ~ b quoted F
+        ~ & < end n | quoted != ( nurl_str_at text n end ) 59 {
+            : i c ( nurl_str_at text n end )
+            ? & quoted == c 92 { = end + end 1 } { ? == c 34 { = quoted ! quoted } {} }
+            = end + end 1
         }
-        ? at_end {
-            // Trim leading whitespace from segment.
-            : ~ i sp seg_start
-            : ~ b sp_done F
-            ~ & ! sp_done < sp k {
-                : i c ( nurl_str_at text n sp )
-                ? | == c 32 == c 9 { = sp + sp 1 } { = sp_done T }
-            }
-            // Locate '=' inside [sp, k).
-            : ~ i eq -1
-            : ~ i j sp
-            ~ & == eq -1 < j k {
-                ? == ( nurl_str_at text n j ) 61 { = eq j } {}
-                = j + j 1
-            }
-            ? >= eq 0 {
-                : i name_len - eq sp
-                ? == name_len klen {
-                    // Case-insensitive name compare.
-                    : ~ b match T
-                    : ~ i ci 0
-                    ~ & match < ci klen {
-                        : ~ i a ( nurl_str_at text n + sp ci )
-                        : ~ i b ( nurl_str_at key klen ci )
-                        ? & >= a 65 <= a 90 { = a + a 32 } {}
-                        ? & >= b 65 <= b 90 { = b + b 32 } {}
-                        ? != a b { = match F } {}
-                        = ci + ci 1
-                    }
-                    ? match {
-                        : ~ i v_start + eq 1
-                        : ~ i v_end k
-                        // Strip surrounding double quotes.
-                        ? & < v_start v_end == ( nurl_str_at text n v_start ) 34 {
-                            = v_start + v_start 1
-                            ? & < v_start v_end == ( nurl_str_at text n - v_end 1 ) 34 {
-                                = v_end - v_end 1
-                            } {}
-                        } {}
-                        : ~ i copy_i v_start
-                        ~ < copy_i v_end {
-                            ( string_push_char out ( nurl_str_at text n copy_i ) )
-                            = copy_i + copy_i 1
-                        }
-                        = found T
-                    } {}
-                } {}
-            } {}
-            = seg_start + k 1
+        ? > end n { = end n } {}
+        : ~ i eq at
+        ~ & < eq end != ( nurl_str_at text n eq ) 61 { = eq + eq 1 }
+        ? & < eq end ( __param_named text n at eq key klen ) {
+            ( __push_param_value text n + eq 1 end out )
+            ^
         } {}
+        = at + end 1
+    }
+}
+
+@ __is_blank i c → b { ^ | == c 32 == c 9 }
+
+// Is `text[from, to)`, without the blanks around it, the name `key`?
+@ __param_named s text i n i from i to s key i klen → b {
+    : ~ i a from
+    : ~ i b to
+    ~ & < a b ( __is_blank ( nurl_str_at text n a ) ) { = a + a 1 }
+    ~ & < a b ( __is_blank ( nurl_str_at text n - b 1 ) ) { = b - b 1 }
+    ? != - b a klen { ^ F } {}
+    : ~ i k 0
+    ~ < k klen {
+        : i c ( nurl_str_at text n + a k )
+        : i lc ? & >= c 65 <= c 90 + c 32 c
+        ? != lc ( nurl_str_at key klen k ) { ^ F } {}
         = k + k 1
     }
+    ^ T
+}
+
+// `text[from, to)` without the blanks and the quotes around it.
+@ __push_param_value s text i n i from i to String out → v {
+    : ~ i a from
+    : ~ i b to
+    ~ & < a b ( __is_blank ( nurl_str_at text n a ) ) { = a + a 1 }
+    ~ & < a b ( __is_blank ( nurl_str_at text n - b 1 ) ) { = b - b 1 }
+    ? & & > - b a 1 == ( nurl_str_at text n a ) 34 == ( nurl_str_at text n - b 1 ) 34 { = a + a 1 = b - b 1 } {}
+    ~ < a b { ( string_push_char out ( nurl_str_at text n a ) ) = a + a 1 }
 }
 
 // ── Per-part header parsing ──────────────────────────────────────────
@@ -349,7 +320,8 @@ $ `stdlib/ext/http_request.nu`
 @ parse_multipart_form ( Vec u ) body s boundary → ( Vec MultipartPart ) {
     : ( Vec MultipartPart ) parts ( vec_new [MultipartPart] )
     : i blen ( nurl_str_len boundary )
-    ? <= blen 0 { ^ parts } {}
+    // (A boundary is 1 to 70 characters, RFC 2046 §5.1.1.)
+    ? | <= blen 0 > blen 70 { ^ parts } {}
     : i n ( vec_len [u] body )
     ? <= n 0 { ^ parts } {}
 
@@ -367,7 +339,7 @@ $ `stdlib/ext/http_request.nu`
     // Find the opening boundary marker. Per RFC 2046, the body MAY have
     // a "preamble" before this — anything up to (and not including) the
     // first `--BOUNDARY` is ignored.
-    : i first ( __find_in_buf body ( string_data marker ) mlen 0 )
+    : i first ( __find_in_buf body marker 0 )
     ? < first 0 {
         ^ parts
     } {}
@@ -388,7 +360,7 @@ $ `stdlib/ext/http_request.nu`
             } {
                 ? & == a 13 == b 10 {
                     = pos + pos 2
-                    : i next_b ( __find_in_buf body ( string_data inner ) ilen pos )
+                    : i next_b ( __find_in_buf body inner pos )
                     ? < next_b 0 {
                         // Truncated body: no closing boundary. Drop the half-
                         // parsed tail and stop.

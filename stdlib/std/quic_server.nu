@@ -54,8 +54,8 @@
 // The socket stays the caller's.
 //
 // The loop is one fiber (or thread) per socket: park on the socket
-// with the earliest connection deadline as the timeout, drain every
-// datagram that is ready, run timers, send what became ready, reap
+// with the earliest connection deadline as the timeout, drain the
+// datagrams that are ready, run timers, send what became ready, let go of
 // closed connections. Datagrams that name no connection open one when
 // they are a well-formed, 1200-byte Initial for version 1; an unknown
 // version gets a Version Negotiation packet; everything else is
@@ -65,6 +65,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/udp.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/hash_keyed.nu`
 $ `stdlib/std/hashmap.nu`
 $ `stdlib/std/quic_packet.nu`
 $ `stdlib/std/quic_tp.nu`
@@ -75,6 +76,18 @@ $ `stdlib/core/mem.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/waker.nu`
 
+// A connection and when the loop has to look at it: its next deadline, 0
+// once it is over. A connection changes in its own turns only, and each ends
+// in __qs_pump, which puts it in its place: so a turn of the loop costs what
+// the connections it touches cost, not what the open ones do.
+: QsSlot { QuicConn c i due }
+
+: i __QS_NEVER 9223372036854775807
+
+// Open connections one loop has at most: an Initial past that is dropped,
+// and its client tries again.
+: i QUIC_MAX_CONNS 65536
+
 // The routing table maps the first 8 bytes of every connection ID a
 // connection answers to onto the connection (one owner per entry).
 : QuicServerImpl {
@@ -84,7 +97,7 @@ $ `stdlib/std/waker.nu`
     QuicTp tp
     ( @ v QuicConn i ) on_event
     ( HashMap i QuicConn ) by_cid
-    ( Vec QuicConn ) conns
+    ( Vec QsSlot ) conns  // a heap: the earliest deadline first
     Atomic running  // 0 not yet run · 1 the loop runs · 2 stopped
     Atomic accepted
     i rejected
@@ -250,7 +263,7 @@ $ `stdlib/std/waker.nu`
     = . s tp ( QuicTp_share tp )
     = . s on_event on_event
     = . s by_cid ( map_new [i QuicConn] )
-    = . s conns ( vec_new [QuicConn] )
+    = . s conns ( vec_new [QsSlot] )
     = . s running ( atomic_new 0 )
     = . s accepted ( atomic_new 0 )
     = . s rejected 0
@@ -290,7 +303,7 @@ $ `stdlib/std/waker.nu`
 // what that queued. A key whose connection is gone is skipped.
 @ quic_server_post QuicServer s__h i key → v {
     : *QuicServerImpl s ( __QuicServer_ptr s__h )
-    : ( @ i i ) hf \ i x → i { ^ ( hash_int x ) }
+    : ( @ i i ) hf \ i x → i { ^ ( hash_untrusted_int x ) }
     : ( @ b i i ) ef \ i a i b → b { ^ ( eq_int a b ) }
     ( mutex_lock . s pm )
     // (each connection listed once per turn, however often it is posted)
@@ -362,11 +375,10 @@ $ `stdlib/std/waker.nu`
         // waiting for every GOAWAY to be out waited that long.
         : ~ i pass 0
         ~ < pass 2 {
-            : ~ i a 0
-            ~ < a ( vec_len [QuicConn] . s conns ) {
-                ?? ( vec_get [QuicConn] . s conns a ) { T c → { ( __qs_turn s c ) } F → {} }
-                = a + a 1
-            }
+            // (from a list of its own: a turn moves its connection in the heap)
+            : ( Vec QuicConn ) all ( vec_with_cap [QuicConn] ( vec_len [QsSlot] . s conns ) )
+            ~ e . s conns { ( vec_push [QuicConn] all ( QuicConn_share . e c ) ) }
+            ~ c all { ( __qs_turn s c ) }
             = pass + pass 1
         }
         ( mutex_lock . s pm )
@@ -389,7 +401,9 @@ $ `stdlib/std/waker.nu`
     ^ ( atomic_load . s accepted )
 }
 
-// The first 8 bytes of a connection id as the map key.
+// The first 8 bytes of a connection id as the map key. The client chooses
+// the first id of a connection, so the map hashes it under a key of the
+// process's own (std/hash_keyed.nu).
 @ __qs_key ( Vec u ) cid i off → i {
     : ~ i k 0
     : ~ i v 0
@@ -403,26 +417,26 @@ $ `stdlib/std/waker.nu`
 
 // The connection `key` routes to, one more owner of it; null for none.
 @ __qs_map_get ( HashMap i QuicConn ) m i key → QuicConn {
-    : ( @ i i ) hf \ i x → i { ^ ( hash_int x ) }
+    : ( @ i i ) hf \ i x → i { ^ ( hash_untrusted_int x ) }
     : ( @ b i i ) ef \ i a i b → b { ^ ( eq_int a b ) }
     ^ ?? ( map_get [i QuicConn] m key hf ef ) { T c → ( QuicConn_share c ) F → @ QuicConn { ( shared_null [QuicConnImpl] ) } }
 }
 
 @ __qs_map_has ( HashMap i QuicConn ) m i key → b {
-    : ( @ i i ) hf \ i x → i { ^ ( hash_int x ) }
+    : ( @ i i ) hf \ i x → i { ^ ( hash_untrusted_int x ) }
     : ( @ b i i ) ef \ i a i b → b { ^ ( eq_int a b ) }
     ^ ( map_contains [i QuicConn] m key hf ef )
 }
 
 @ __qs_map_set ( HashMap i QuicConn ) m i key QuicConn c → v {
-    : ( @ i i ) hf \ i x → i { ^ ( hash_int x ) }
+    : ( @ i i ) hf \ i x → i { ^ ( hash_untrusted_int x ) }
     : ( @ b i i ) ef \ i a i b → b { ^ ( eq_int a b ) }
     : ?QuicConn _old ( map_set [i QuicConn] m key ( QuicConn_share c ) hf ef )
     ?? _old { T _ → {} F _ → {} }
 }
 
 @ __qs_map_del ( HashMap i QuicConn ) m i key → v {
-    : ( @ i i ) hf \ i x → i { ^ ( hash_int x ) }
+    : ( @ i i ) hf \ i x → i { ^ ( hash_untrusted_int x ) }
     : ( @ b i i ) ef \ i a i b → b { ^ ( eq_int a b ) }
     : ?QuicConn _old ( map_remove [i QuicConn] m key hf ef )
     ?? _old { T _ → {} F _ → {} }
@@ -462,6 +476,78 @@ $ `stdlib/std/waker.nu`
     }
 }
 
+// ── The deadline heap ──────────────────────────────────────────────
+
+@ __qs_due inout QuicServerImpl s i k → i { ^ . ( vec_at [QsSlot] . s conns k ) due }
+
+@ __qs_swap inout QuicServerImpl s i a i b → v {
+    ( vec_swap [QsSlot] . s conns a b )
+    ( _quic_conn_set_place . ( vec_at [QsSlot] . s conns a ) c a )
+    ( _quic_conn_set_place . ( vec_at [QsSlot] . s conns b ) c b )
+}
+
+// Slot `k` to where its deadline belongs.
+@ __qs_sift inout QuicServerImpl s i k → v {
+    : i n ( vec_len [QsSlot] . s conns )
+    : ~ i at k
+    ~ & > at 0 < ( __qs_due s at ) ( __qs_due s / - at 1 2 ) {
+        ( __qs_swap s at / - at 1 2 )
+        = at / - at 1 2
+    }
+    : ~ b more T
+    ~ more {
+        : i l + 1 * 2 at
+        : ~ i m at
+        ? & < l n < ( __qs_due s l ) ( __qs_due s m ) { = m l } {}
+        ? & < + l 1 n < ( __qs_due s + l 1 ) ( __qs_due s m ) { = m + l 1 } {}
+        ? == m at { = more F } { ( __qs_swap s at m ) = at m }
+    }
+}
+
+// Is every connection due no later than those below it, and does each know
+// its place? For a test, from inside the loop (an event).
+@ _quic_server_heap_ok QuicServer s__h → b {
+    : ~ * QuicServerImpl s ( __QuicServer_ptr s__h )
+    : ~ i k 0
+    ~ < k ( vec_len [QsSlot] . s conns ) {
+        ? != k ( _quic_conn_place . ( vec_at [QsSlot] . s conns k ) c ) { ^ F } {}
+        ? & > k 0 < ( __qs_due . s 0 k ) ( __qs_due . s 0 / - k 1 2 ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// After a turn of `c`: when the loop has to look at it next.
+@ __qs_reschedule inout QuicServerImpl s QuicConn c → v {
+    : i t ? >= ( quic_conn_state c ) 4 0 ( quic_conn_next_timeout c )
+    : i due ? & == t 0 < ( quic_conn_state c ) 4 __QS_NEVER t
+    : i k ( _quic_conn_place c )
+    ? == due ( __qs_due s k ) { ^ } {}
+    ( vec_set [QsSlot] . s conns k @ QsSlot { ( QuicConn_share c ) due } )
+    ( __qs_sift s k )
+}
+
+@ __qs_add inout QuicServerImpl s QuicConn c → v {
+    : i k ( vec_len [QsSlot] . s conns )
+    ( _quic_conn_set_place c k )
+    ( vec_push [QsSlot] . s conns @ QsSlot { ( QuicConn_share c ) __QS_NEVER } )
+}
+
+// The connection at the heap's top is over: event 3 to its application,
+// then out of the tables.
+@ __qs_drop_top inout QuicServerImpl s → v {
+    : QuicConn c ( QuicConn_share . ( vec_at [QsSlot] . s conns 0 ) c )
+    : ( @ v QuicConn i ) ev . s on_event
+    ( ev c 3 )
+    ( __qs_unregister . s by_cid c )
+    : ( Vec u ) od ( quic_conn_odcid c )
+    ? >= ( vec_len [u] od ) 8 { ( __qs_map_del . s by_cid ( __qs_key od 0 ) ) } {}
+    : i last - ( vec_len [QsSlot] . s conns ) 1
+    ? > last 0 { ( __qs_swap s 0 last ) } {}
+    : ?QsSlot _gone ( vec_pop [QsSlot] . s conns )
+    ? > last 1 { ( __qs_sift s 0 ) } {}
+}
+
 // The batch out, then empty. What the socket would not take is dropped:
 // QUIC resends it, as it would one a full buffer refused alone.
 @ __qs_flush inout QuicServerImpl s → v {
@@ -489,8 +575,9 @@ $ `stdlib/std/waker.nu`
     // sent): from its start, sent means submitted, not batched for the
     // turn's end (only this loop writes all_taken)
     ? > . s all_taken 0 { ( __qs_flush s ) } {}
-    // issued connection ids may have grown
+    // issued connection ids may have grown, and the deadline moved
     ( __qs_register . s by_cid c )
+    ( __qs_reschedule s c )
 }
 
 // `fwd`: a datagram with no connection here goes to the loop its
@@ -529,11 +616,11 @@ $ `stdlib/std/waker.nu`
             } {}
         } {
             // A new connection: a client Initial of at least 1200 bytes (§14.1)
-            ? & & == . h ptype 0 >= n 1200 >= ( vec_len [u] dcid ) 8 {
+            ? & & & == . h ptype 0 >= n 1200 >= ( vec_len [u] dcid ) 8 < ( vec_len [QsSlot] . s conns ) QUIC_MAX_CONNS {
                 : ( Vec u ) scid ( __qs_new_scid s )
                 = c ( quic_conn_new_server scid dcid from . s creds . s alpn_prefs . s tp now )
                 ? >= . s idx 0 { ( quic_conn_set_cid_lead c . s idx ) } {}
-                ( vec_push [QuicConn] . s conns ( QuicConn_share c ) )
+                ( __qs_add s c )
                 ( __qs_map_set . s by_cid ( __qs_key dcid 0 ) c )
                 ( __qs_register . s by_cid c )
                 : i _n ( atomic_add . s accepted 1 )
@@ -578,53 +665,16 @@ $ `stdlib/std/waker.nu`
     ( __qs_pump s c now )
 }
 
-// Closed connections leave the table (from the end, so the indexes still
-// to visit stay put); a turn without one rebuilds nothing.
-@ __qs_reap inout QuicServerImpl s → v {
-    : ~ i k - ( vec_len [QuicConn] . s conns ) 1
-    ~ >= k 0 {
-        : ~ b gone F
-        ?? ( vec_get [QuicConn] . s conns k ) {
-            T c → {
-                ? >= ( quic_conn_state c ) 4 {
-                    : ( @ v QuicConn i ) ev . s on_event
-                    ( ev c 3 )
-                    ( __qs_unregister . s by_cid c )
-                    : ( Vec u ) od ( quic_conn_odcid c )
-                    ? >= ( vec_len [u] od ) 8 { ( __qs_map_del . s by_cid ( __qs_key od 0 ) ) } {}
-                    = gone T
-                } {}
-            }
-            F → {}
-        }
-        ? gone { : ?QuicConn _r ( vec_remove [QuicConn] . s conns k ) } {}
-        = k - k 1
-    }
-}
-
 @ quic_server_run QuicServer s__h → v {
     : ~ * QuicServerImpl s ( __QuicServer_ptr s__h )
     ? ! ( atomic_cas . s running 0 1 ) { ^ } {}
     : ( Vec u ) buf ( vec_with_cap [u] 65536 )
     : ( Vec u ) from ( udp_addr_new )
     ~ == ( atomic_load . s running ) 1 {
-        // the earliest deadline over all connections
+        // until the earliest deadline, or a second
         : i now0 ( __qs_now )
-        : ~ i wait 1000
-        : ~ i k 0
-        ~ < k ( vec_len [QuicConn] . s conns ) {
-            ?? ( vec_get [QuicConn] . s conns k ) {
-                T c → {
-                    : i t ( quic_conn_next_timeout c )
-                    ? > t 0 {
-                        : i d - t now0
-                        ? < d wait { = wait ? < d 0 0 d } {}
-                    } {}
-                }
-                F → {}
-            }
-            = k + k 1
-        }
+        : i first ? > ( vec_len [QsSlot] . s conns ) 0 ( __qs_due . s 0 0 ) __QS_NEVER
+        : i wait ? <= first now0 0 ? < first + now0 1000 - first now0 1000
         // a datagram, posted work (T -1), or the deadline
         : !i NetErr r ( udp_recv_into_wake . s sock buf from wait . s w )
         : i now ( __qs_now )
@@ -634,51 +684,33 @@ $ `stdlib/std/waker.nu`
         }
         ( __qs_take_inbox . s 0 )
         ( __qs_run_posted . s 0 )
-        // drain what else is ready without blocking
-        : ~ i more 1
-        ~ != more 0 {
+        // drain what else is ready without blocking, up to a bound: under a
+        // flood the timers and the output below still get their turn
+        : ~ i more 1024
+        ~ > more 0 {
+            = more - more 1
             : !i NetErr r2 ( udp_recv_into_deadline . s sock buf from 0 )
             ?? r2 {
                 T n → { ( __qs_dispatch . s 0 buf from ( __qs_now ) T ) }
                 F e → { = more 0 }
             }
         }
-        // timers
+        // timers, and the connections that are over
         : i now2 ( __qs_now )
-        = k 0
-        ~ < k ( vec_len [QuicConn] . s conns ) {
-            ?? ( vec_get [QuicConn] . s conns k ) {
-                T c → {
-                    : i t ( quic_conn_next_timeout c )
-                    ? & > t 0 <= t now2 {
-                        : i before ( quic_conn_state c )
-                        ( quic_conn_on_timeout c now2 )
-                        ( __qs_after c . s 0 now2 before )
-                    } {}
-                }
-                F → {}
+        : ~ i left + 1 ( vec_len [QsSlot] . s conns )
+        ~ & & > left 0 > ( vec_len [QsSlot] . s conns ) 0 <= ( __qs_due . s 0 0 ) now2 {
+            = left - left 1
+            : QuicConn c ( QuicConn_share . ( vec_at [QsSlot] . s conns 0 ) c )
+            : i before ( quic_conn_state c )
+            ? >= before 4 { ( __qs_drop_top . s 0 ) } {
+                ( quic_conn_on_timeout c now2 )
+                ( __qs_after c . s 0 now2 before )
             }
-            = k + k 1
         }
         // what this turn sent, out together
         ( __qs_flush . s 0 )
-        ( __qs_reap . s 0 )
     }
     // Stopped: the connections still open are over for their application
     // too (event 3, as a closed one gets), and leave the table.
-    : ~ i r - ( vec_len [QuicConn] . s conns ) 1
-    ~ >= r 0 {
-        ?? ( vec_get [QuicConn] . s conns r ) {
-            T c → {
-                : ( @ v QuicConn i ) ev . s on_event
-                ( ev c 3 )
-                ( __qs_unregister . s by_cid c )
-                : ( Vec u ) od ( quic_conn_odcid c )
-                ? >= ( vec_len [u] od ) 8 { ( __qs_map_del . s by_cid ( __qs_key od 0 ) ) } {}
-            }
-            F → {}
-        }
-        : ?QuicConn _r ( vec_remove [QuicConn] . s conns r )
-        = r - r 1
-    }
+    ~ > ( vec_len [QsSlot] . s conns ) 0 { ( __qs_drop_top . s 0 ) }
 }

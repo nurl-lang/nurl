@@ -11033,6 +11033,32 @@ void nurl_vec_slot_take_if(_Bool cond, void *ctl, long long idx, long long esize
     }
 }
 
+/* …for a value with padding, whose padding bytes say nothing (`{ i1, ptr }`
+ * as an option of a handle has seven of them): compared part by part. `parts`
+ * holds the offset, within [off, off+n), and the size of each, a pair of
+ * zeroes behind the last. */
+static int nurl__same_parts(const char *p, const char *v, const long long *parts) {
+    for (; parts[1] > 0; parts += 2)
+        if (memcmp(p + parts[0], v + parts[0], (size_t)parts[1]) != 0) return 0;
+    return 1;
+}
+void nurl_vec_slot_take_parts_if(_Bool cond, void *ctl, long long idx, long long esize,
+                                 long long off, long long n, const void *val,
+                                 const long long *parts) {
+    if (!cond || !ctl || !val || !parts || esize <= 0 || off < 0 || n <= 0 || off + n > esize) return;
+    long long *c = (long long*)ctl;
+    char *base = (char*)(intptr_t)c[0];
+    long long len = c[1];
+    if (idx >= 0 && idx < len && nurl__same_parts(base + idx * esize + off, val, parts)) {
+        memset(base + idx * esize + off, 0, (size_t)n);
+        return;
+    }
+    for (long long i = 0; i < len; i++) {
+        char *p = base + i * esize + off;
+        if (i != idx && nurl__same_parts(p, val, parts)) { memset(p, 0, (size_t)n); return; }
+    }
+}
+
 /* Deep copy of a Vec / String control block (docs/MEMORY.md §7.6): the
  * compiler stores a COPY when a borrowed handle is put somewhere that owns
  * it (a struct field, a container element), so the new owner and the old

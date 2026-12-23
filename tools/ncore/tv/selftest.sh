@@ -1332,16 +1332,14 @@ grep -q 'call void @__nurl_fn.drop__Pair.but1.if(i1 true, %Pair ' "$TMP/bf.ll" |
 if "$NURL_CERT" tv "$TMP/bf.ll" --sums "$TMP/bf.core" -v | grep -qF "unsupported: __nurl_fn.taken: a call's result released but for the field read out of it"; then
   echo "ok: a_call_s_result_released_but_for_one_field refused"
 else echo "FAIL: a_call_s_result_released_but_for_one_field not refused"; fail=1; fi
-# 2i. (AGORA-1106) a slot given a borrowed parameter's value and its flag
-# cleared: the clear of a flag that is false already changes nothing, and
-# the slot stays a readable view; its release made unconditional: caught
+# 2i. (AGORA-1106) a slot given a borrowed parameter's value, which nothing
+# releases: the slot stays a readable view; a release put in: caught
 "$NURLC" "$ROOT/compiler/tests/ownership_hand_memory.nu" > "$TMP/hm.ll" || exit 1
 "$NURLC" --emit-core "$ROOT/compiler/tests/ownership_hand_memory.nu" > "$TMP/hm.core" || exit 1
-vok __nurl_fn.jobs_run "$TMP/hm.ll" --sums "$TMP/hm.core" --fn __nurl_fn.jobs_run || { echo "FAIL: a slot holding a borrowed parameter with its flag cleared does not validate"; fail=1; }
-# (the release on the path that keeps the parameter in the slot, the
-# fall-through's, the second; the first arm's is refused as unsupported,
-# released under two flags)
-awk '/^define i64 @__nurl_fn.jobs_run\(/{m=1} { if (m && /call void @__dropif_Vec__i64\(i1 %r[0-9]+, ptr %r0\)/ && c++ == 1) sub(/i1 %r[0-9]+/, "i1 true"); print } m && /^}/ { m = 0 }' "$TMP/hm.ll" > "$TMP/hm_rel.ll"
+vok __nurl_fn.jobs_run "$TMP/hm.ll" --sums "$TMP/hm.core" --fn __nurl_fn.jobs_run || { echo "FAIL: a slot holding a borrowed parameter does not validate"; fail=1; }
+# (on the path that keeps the parameter in the slot, the fall-through's,
+# whose return is the second)
+awk '/^define i64 @__nurl_fn.jobs_run\(/{m=1} { if (m && /^  ret i64 / && c++ == 1) print "  call void @__dropif_Vec__i64(i1 true, ptr %r0)"; print } m && /^}/ { m = 0 }' "$TMP/hm.ll" > "$TMP/hm_rel.ll"
 cmp -s "$TMP/hm.ll" "$TMP/hm_rel.ll" && { echo "FAIL: hm's edit did not apply"; fail=1; }
 case "$("$NURL_CERT" tv "$TMP/hm_rel.ll" --sums "$TMP/hm.core" --fn __nurl_fn.jobs_run | tail -1)" in
   *"mismatch "[1-9]*) echo "ok: a_borrowed_parameter_released_by_its_holder caught" ;;

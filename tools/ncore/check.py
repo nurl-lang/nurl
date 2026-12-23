@@ -5839,6 +5839,20 @@ class FnCheck:
         if src in self.call_mixed:
             self.call_mixed.add(vid)
 
+    def hands_back(self, st, op, vid):
+        """Is `op` the result of a call that hands the binding `vid` back
+        whole on every run, `( id o )`, `( id ( id o ) )`, or a binding of
+        one, `: T n ( id o )`? (Not one that owns its value on some run by
+        now: `= o X` on that run left it o's old value.)"""
+        while (op[0] == "v" and not op[2] and op[1] not in self.call_mixed
+               and (self.fn.vars[op[1]].kind == "temp"
+                    or (st.vals.get(op[1]) is not None and st.vals[op[1]].own == "L"))
+               and (self.call_lent_only.get(op[1]) or op[1] in self.bind_lent)):
+            op = (self.call_lent if self.call_lent_only.get(op[1]) else self.bind_lent)[op[1]][0]
+            if op == ("v", vid, ()):
+                return True
+        return False
+
     def carry_bind_lent(self, vid, rv):
         """`: K k ( g x )`: a binding never given another value, of a call
         that lends `x` back whole and nothing else, is handed back as the
@@ -6729,6 +6743,7 @@ class FnCheck:
                         if sv is not None and (sv.kind != "temp" or (sav is not None and sav.own == "L")):
                             self.enum_lent.add(vid)
             self.carry_call_lent(vid, rv)
+            self.carry_bind_lent(vid, rv)
             if (rv is not None and rv[0] == "use" and rv[1][0] == "v" and rv[1][2] and v.kind == "local"
                     and not v.mut):
                 # (a binding read out of a field of another: which one)
@@ -6929,7 +6944,6 @@ class FnCheck:
                                               and st.vals[x].own == "O" and not st.vals[x].loans)
                 psrc = rv[1][1] if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] else None
                 self.carry_call_lent(vid, rv)
-                self.carry_bind_lent(vid, rv)
                 if (v.kind != "temp" and psrc is not None and self.fn.vars[psrc].kind == "local"
                         and not self.fn.vars[psrc].mut
                         and v.ty is not None and v.ty[0] not in VIEW_TYPES and v.ty[0] != "closure"
@@ -7028,11 +7042,17 @@ class FnCheck:
                         # value over: agora #412, #425.)
                         self.err(ln, f"{v.name} is given back what this call may lend out of itself "
                                      f"or out of another argument")
-                    if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and rv[1][1] in self.call_mixed:
-                        # (…on the calls it answers with a value of its own,
-                        # the old one goes - nurlc tells them apart by key:
-                        # what was lent out of it ends; what it held it may
-                        # still hold)
+                    mixed = rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and rv[1][1] in self.call_mixed
+                    # (`= o ( id o )` hands o's value back whole, whoever lent
+                    # it that: `rest` is then what o borrowed before)
+                    other = rest and not (rv[0] == "use" and self.hands_back(st, rv[1], vid))
+                    if other or any(pl[1] for pl in mine) or new.own == "O" or mixed:
+                        # On the runs X is anything but o's own value whole -
+                        # another binding's, a part of o copied in, a fresh one
+                        # (a join's arm, the payload of a result, a call that
+                        # answers so on some runs) - the old one goes, nurlc
+                        # tells them apart by key: what was lent out of it
+                        # ends; what it held it may still hold (AGORA-1481)
                         self.effect(st, (vid, ()), "replace", ln, weak=True)
                     st.vals[vid] = AV(cur.own, () if cur.own == "P" else rest, frozenset(),
                                       cur.held | new.held | (hfrom(rest) if cur.own == "P" else frozenset()))

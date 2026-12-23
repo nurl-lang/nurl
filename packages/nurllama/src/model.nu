@@ -1367,12 +1367,23 @@ $ `stdlib/core/slice.nu`
 // positions are scored and their keys picked a part at a time.
 : i LM_SCORE_MAX 33554432
 
-// The positions of a chunk scored at once, `blocks` keys each (a step's
-// few, always).
+// The positions of a chunk to score at once, `blocks` keys each (a step's
+// few, always). NURLLAMA_SCORE_ROWS: no more than that.
 @ __lm_score_rows LlmImpl m i blocks → i {
-    ? . m q4 { ^ LM_CHUNK } {}
-    : i r / LM_SCORE_MAX ? < blocks 1 1 blocks
-    ^ ? > r LM_CHUNK LM_CHUNK ? < r 16 16 * / r 16 16
+    : i most ( __lm_env_int `NURLLAMA_SCORE_ROWS` LM_CHUNK )
+    : i r ? . m q4 LM_CHUNK / LM_SCORE_MAX ? < blocks 1 1 blocks
+    ^ ( __lm_rows16 ? < most r most r )
+}
+
+// … in whole sixteens (a tile of the scores), a chunk at most.
+@ __lm_rows16 i r → i { ^ ? > r LM_CHUNK LM_CHUNK ? < r 16 16 * / r 16 16 }
+
+// … and those the score buffers there are have room for: fewer, where the
+// device had no more memory when the context grew (__lm_qsa_fit).
+@ __lm_score_rows_now LlmImpl m i blocks → i {
+    : i want ( __lm_score_rows m blocks )
+    : i have / ( gk_buf_len . . m q4s qisc ) ? < blocks 1 1 blocks
+    ^ ? >= have want want ( __lm_rows16 have )
 }
 
 // A score buffer (a row of blocks floats for each position scored at once):
@@ -1578,21 +1589,48 @@ $ `stdlib/core/slice.nu`
     ^ T
 }
 
-// QSA's score buffers for `cap` positions (scratch: nothing to copy).
+// The indexer's score buffers for `cap` positions. They are scratch, with
+// nothing to copy, and may be a quarter of a gigabyte that the experts' slots
+// do not lend: so the old ones go first, and where the device has no room for
+// a chunk's scores, the new ones are for fewer positions at a time. F when not
+// even a tile of them fits: then buffers for the context there is, or, if
+// something else took that memory meanwhile, none until the next call that
+// needs them (__lm_qsa_there).
 @ __lm_qsa_fit inout LlmImpl m i cap → b {
-    ? & ( __lm_picks m ) ( gk_buf_ok . . m q4s qisc ) {} { ^ T }
+    ? ( __lm_picks m ) {} { ^ T }
     : i nblk ( __lm_qsa_blocks_at m cap )
-    : i qold * 2 ( gk_buf_len . . m q4s qisc )
-    ? <= * 2 * ( __lm_score_rows m nblk ) nblk qold { ^ T } {}
-    : GkBuf qa ( __lm_qsa_buf m nblk )
-    : GkBuf qb ( __lm_qsa_buf m nblk )
-    ? & ( gk_buf_ok qa ) ( gk_buf_ok qb ) {} {
-        = . m dev_bytes - . m dev_bytes * 4 + ( gk_buf_len qa ) ( gk_buf_len qb )
-        ^ F
+    : i old ( gk_buf_len . . m q4s qisc )
+    ? & > old 0 <= * ( __lm_score_rows m nblk ) nblk old { ^ T } {}
+    = . . m q4s qisc ( gk_buf_none GK_F32 )
+    = . . m q4s qscr ( gk_buf_none GK_F32 )
+    = . m dev_bytes - . m dev_bytes * 8 old
+    ? ( __lm_qsa_make m nblk ) { ^ T } {}
+    : b _o ( __lm_qsa_make m ( __lm_qsa_blocks_at m . m ctx_cap ) )
+    ^ F
+}
+
+// Has a model that picks its keys by score the buffers for it?
+@ __lm_qsa_there LlmImpl m → b { ^ | ! ( __lm_picks m ) ( gk_buf_ok . . m q4s qisc ) }
+
+// Score buffers for rows of `nblk`, as many rows as the device has room for.
+@ __lm_qsa_make inout LlmImpl m i nblk → b {
+    : ~ i rows ( __lm_score_rows m nblk )
+    ~ T {
+        ? ( __lm_qsa_pair m * rows nblk ) { ^ T } {}
+        ? <= rows 16 { ^ F } {}
+        = rows ( __lm_rows16 / rows 2 )
     }
-    = . m dev_bytes - . m dev_bytes * 4 qold
+    ^ F
+}
+
+// Two score buffers of `n` floats, or none.
+@ __lm_qsa_pair inout LlmImpl m i n → b {
+    : GkBuf qa ( gk_dbuf_new . m kit n GK_F32 )
+    : GkBuf qb ( gk_dbuf_new . m kit n GK_F32 )
+    ? & ( gk_buf_ok qa ) ( gk_buf_ok qb ) {} { ^ F }
     = . . m q4s qisc qa
     = . . m q4s qscr qb
+    = . m dev_bytes + . m dev_bytes * 8 n
     ^ T
 }
 
@@ -1640,10 +1678,11 @@ $ `stdlib/core/slice.nu`
 // (they hold the old addresses). F, the context as it was, when even `need`
 // positions do not fit.
 @ __lm_ctx_ensure inout LlmImpl m i need → b {
-    ? | ! . m ctx_grow <= need . m ctx_cap { ^ T } {}
+    ? | ! . m ctx_grow & <= need . m ctx_cap ( __lm_qsa_there m ) { ^ T } {}
     ? > need . m n_ctx { ^ F } {}
     : b _s ( gk_sync . m kit )
     ( vec_clear [LmPlan] . m plans )
+    ? <= need . m ctx_cap { ^ ( __lm_qsa_fit m . m ctx_cap ) } {}
     : ~ i cap ? > * . m ctx_cap 2 need * . m ctx_cap 2 need
     ? > cap . m n_ctx { = cap . m n_ctx } {}
     : ~ b grown F
@@ -4913,6 +4952,134 @@ $ `stdlib/core/slice.nu`
     : ~ i r 0
     ( __lm_with h \ inout LlmImpl m → v { = r ? . . m xc on ( xc_room . m xc ) 0 } )
     ^ r
+}
+
+// ── before anybody asks ─────────────────────────────────────────────
+//
+// An expert cache starts empty, and the first prompt reads what it needs from
+// the disk, layer by layer: 40 GB and twenty seconds for NemoChonk. A server
+// that has nothing to do fills it instead (llm_warm), a step at a time, with
+// the experts the prompts of the last run used most (llm_heat_save).
+
+// The experts a step loads: a tenth of a second's reading.
+: i LM_WARM_STEP 64
+
+// One step of it: LM_WARM_DONE, LM_WARM_MORE, LM_WARM_WAIT — the RAM level is
+// still being made ready, and there is nowhere to put what the slots hold —, or
+// LM_WARM_OFF: it ends short of a full cache (somebody asked, a load failed,
+// there is no cache to fill).
+: i LM_WARM_DONE 0
+
+: i LM_WARM_MORE 1
+
+: i LM_WARM_WAIT 2
+
+: i LM_WARM_OFF 3
+
+@ llm_warm Llm h → i {
+    : ~ i r LM_WARM_OFF
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_warm_step m ) } )
+    ^ r
+}
+
+@ __lm_warm_step inout LlmImpl m → i {
+    ? & . . m xc on > . . m xc nexp 0 {} { ^ LM_WARM_OFF }
+    ( __lm_ram_tend m )
+    ( xc_fill_plan . m xc )
+    // (no more than there are empty slots, and places in RAM for what the
+    // others hold: with fewer, wait for the level's next chunk rather than
+    // give up what was read)
+    : ~ i most ( __lm_xc_empty m LM_WARM_STEP )
+    ? < most LM_WARM_STEP {
+        : ~ b more T
+        ~ & more < + most ( vec_len [i] . . . m xc ram free ) LM_WARM_STEP { = more ( __lm_ram_grow m ) }
+        = most + most ( vec_len [i] . . . m xc ram free )
+    } {}
+    ? > most ( xc_room . m xc ) { = most ( xc_room . m xc ) } {}
+    ? < most 1 {
+        : b soon ?? ( vec_get [XcFill] . . . m xc ram fill 0 ) { T f → ( xc_fill_busy f ) F → F }
+        ^ ? soon LM_WARM_WAIT LM_WARM_DONE
+    } {}
+    : ( Vec i ) ks ( xc_fill_next . m xc ? < most LM_WARM_STEP most LM_WARM_STEP )
+    : i n ( vec_len [i] ks )
+    ? == n 0 { ^ ? == ( __lm_xc_empty m 1 ) 0 LM_WARM_DONE LM_WARM_OFF } {}
+    ( xc_next_pass . m xc )
+    ( __lm_ram_join m )
+    : i nx . m n_expert
+    : i L / ( vec_at [i] ks 0 ) nx
+    : ( Vec i ) es ( vec_new [i] )
+    : ~ i j 0
+    ~ < j n { ( vec_push [i] es % ( vec_at [i] ks j ) nx ) = j + j 1 }
+    : ( Vec i ) ss ( xc_fill_victims . m xc n )
+    ? < ( vec_len [i] ss ) n { ^ LM_WARM_OFF } {}
+    = j 0
+    ~ < j n { ( xc_pin . m xc ( vec_at [i] ss j ) ) = j + j 1 }
+    ? ( __lm_xp_fill m L es ss ) {} {
+        ( __lm_xc_drop m ss )
+        ^ LM_WARM_OFF
+    }
+    = j 0
+    ~ < j n { ( xc_bind . m xc ( vec_at [i] ss j ) ( vec_at [i] ks j ) ) = j + j 1 }
+    ( xc_next_pass . m xc )
+    ^ LM_WARM_MORE
+}
+
+// How many of the cache's slots are empty, up to `n`?
+@ __lm_xc_empty LlmImpl m i n → i {
+    : ~ i got 0
+    : ~ i s 0
+    ~ & < got n < s . . m xc slots {
+        ? & < ( vec_at [i] . . m xc key s ) 0 != ( vec_at [i] . . m xc pin s ) XC_LENT { = got + got 1 } {}
+        = s + s 1
+    }
+    ^ got
+}
+
+// `NLH1`
+: i LM_HEAT_MAGIC 826821710
+
+// The counts of what the prompts used, into file `path` for the next run (F:
+// there are none, or it cannot be written) …
+@ llm_heat_save Llm h s path → b {
+    : ( Vec u ) raw ( vec_new [u] )
+    ( __lm_with h \ inout LlmImpl m → v {
+        ? . . m xc on {
+            ( bytes_push_u32_le raw # u32 LM_HEAT_MAGIC )
+            ( bytes_push_u32_le raw # u32 . . m xc nexp )
+            : ~ i k 0
+            ~ < k ( vec_len [i] . . m xc cnt ) {
+                : i c ( vec_at [i] . . m xc cnt k )
+                ( bytes_push_u32_le raw # u32 ? > c 4294967295 4294967295 c )
+                = k + k 1
+            }
+        } {}
+    } )
+    ? < ( vec_len [u] raw ) 12 { ^ F } {}
+    // (whole or not at all: a reader never sees half a file)
+    : String tmp ( string_from path )
+    ( string_push_str tmp `.new` )
+    ^ ?? ( write_file_bytes ( string_data tmp ) raw ) {
+        T _ → ?? ( fs_rename ( string_data tmp ) path ) { T _r → T F _e → F }
+        F _ → F
+    }
+}
+
+// … and from it. F: no such file, or another model's: the counts stay 0.
+@ llm_heat_load Llm h s path → b {
+    : ( Vec u ) raw ?? ( read_file_bytes path ) { T b → b F _ → { ^ F } }
+    : ~ b ok F
+    ( __lm_with h \ inout LlmImpl m → v {
+        : i nk ( vec_len [i] . . m xc cnt )
+        : ( Slice u ) b ( slice_from_vec [u] raw )
+        ? & & . . m xc on > nk 0 == ( vec_len [u] raw ) + 8 * 4 nk {
+            ? & == # i ( slice_u32_le b 0 ) LM_HEAT_MAGIC == # i ( slice_u32_le b 4 ) . . m xc nexp {
+                : ~ i k 0
+                ~ < k nk { : b _c ( vec_set [i] . . m xc cnt k # i ( slice_u32_le b + 8 * 4 k ) ) = k + k 1 }
+                = ok T
+            } {}
+        } {}
+    } )
+    ^ ok
 }
 
 // What the expert cache has done since the model loaded: its slots, the
@@ -8478,10 +8645,17 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( lk_rmsnorm kit . m iqd ( vec_at [GkBuf] . m qidx_qn L ) . q iqn dhi . m eps * nhi count p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
         = ok & ok ( __lm_rope_m m kit . q iqn nhi dhi count pos0 p )
-        ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_qsa_score kit . q iqn ( vec_at [GkBuf] . m qpool L ) . q qisc nhi dhi kp topkb pos0 count maxblk p )
-        ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_qsa_select kit . q qisc . q qscr . q qidx . m seld ? . m kv16 0 1 kp topkb lmax pos0 count maxblk . m n_ctx p )
+        : i rows ( __lm_score_rows_now m maxblk )
+        : ~ i b0 0
+        ~ < b0 count {
+            : i nb ? < - count b0 rows - count b0 rows
+            ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+            = ok & ok ( lk_qsa_score_w kit . q iqn ( gk_buf_none GK_F32 ) ( vec_at [GkBuf] . m qpool L ) . q qisc nhi dhi kp topkb pos0 b0 nb maxblk p )
+            : i j0 ( vec_len [GkLaunch] p )
+            = ok & ok ( lk_qsa_select_b kit . q qisc . q qscr . q qidx . m seld ? . m kv16 0 1 kp topkb lmax pos0 b0 nb maxblk . m n_ctx p )
+            ( __lm_rope_from m p j0 )
+            = b0 + b0 nb
+        }
         ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
         ? . m kv16 {
             = ok & ok ( lk_fattn_sel kit . m kvt . m qn2d ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) . m aod . m fpart nh nkv hd + pos0 1 count . m attn_scale . q qidx lmax p )
@@ -8494,6 +8668,13 @@ $ `stdlib/core/slice.nu`
     }
     = ok & ok ( lk_sigmul kit . m aod . m gated * qd_ count p )
     ^ & ok ( __lm_mv m ( vec_at [LmW] . m wo L ) 0 . m aod 0 . m tmpd ne qd_ count p )
+}
+
+// The plan's launches from `j0` on all take the position (`pos0`): a plan that
+// is kept and run again at another one gives it to each (pl_rope).
+@ __lm_rope_from inout LlmImpl m ( Vec GkLaunch ) p i j0 → v {
+    : ~ i j j0
+    ~ < j ( vec_len [GkLaunch] p ) { ( vec_push [i] . m pl_rope j ) = j + j 1 }
 }
 
 // A Gated DeltaNet layer's token mixer over xnd, into tmpd (qwen35's, with
@@ -8644,14 +8825,15 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( __lm_mv m ( vec_at [LmW] . m idx_proj L ) 0 . m xnd 0 . m iwd nhi ne count p )
         = ok & ok ( lk_layernorm kit . m xnd ( vec_at [GkBuf] . . m nc iqn_w L ) ( vec_at [GkBuf] . . m nc iqn_b L ) . m tmpd ne . m idx_eps count p )
         = ok & ok ( __lm_mv m ( vec_at [LmW] . m idx_qb L ) 0 . m tmpd 0 . m iqd * nhi dhi ne count p )
-        : i rows ( __lm_score_rows m maxblk )
+        : i rows ( __lm_score_rows_now m maxblk )
         : ~ i b0 0
         ~ < b0 count {
             : i nb ? < - count b0 rows - count b0 rows
             ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
             = ok & ok ( lk_qsa_score_w kit . m iqd . m iwd keys . q qisc nhi dhi 1 topk pos0 b0 nb maxblk p )
-            ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+            : i j0 ( vec_len [GkLaunch] p )
             = ok & ok ( lk_qsa_select_b kit . q qisc . q qscr . q qidx . m seld ? . m kv16 0 1 1 topk lmax pos0 b0 nb maxblk . m n_ctx p )
+            ( __lm_rope_from m p j0 )
             = b0 + b0 nb
         }
         ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
@@ -9247,6 +9429,7 @@ $ `stdlib/core/slice.nu`
 
 @ __lm_eval_core inout LlmImpl m ( Vec i ) ids i first i count i pos0 i kvlen b causal i logits_mode → v {
     ? < count 1 { ^ } {}
+    ( xc_plan_over . m xc )
     : i ne . m n_embd
     // a layer-major prefill's pass (__lm_prefill_lm): some layers only —
     // the embedding when they start at 0, never a kept plan, and the

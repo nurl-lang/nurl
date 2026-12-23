@@ -116,6 +116,7 @@ $ `stdlib/std/arc.nu`
 //   10  Keccak-f[1600] round constants (std/hash_sha3.nu)
 //   11  P-256 affine odd multiples 1·G, 3·G … 127·G for signature verification (std/ecdsa_p256.nu)
 //   12  ML-KEM NTT zeta tables, scalar and per-lane (std/mlkem.nu)
+//   13  the key of the hash for untrusted map keys (std/hash_keyed.nu)
 
 @ _tls_ticket_key_ensure → i {
     : i made ( once_published 1 )

@@ -6,7 +6,8 @@
 //   ( quic_rxbuf_new cap )              → QuicRxBuf    refuse data past `cap` bytes of stream offset
 //   ( quic_rxbuf_free r )               → v            early release (optional: the last owner
 //                                                      of a QuicRxBuf releases it)
-//   ( quic_rxbuf_add r off data )       → b            F when off+len exceeds the cap
+//   ( quic_rxbuf_add r off data )       → b            F when off+len exceeds the cap, or
+//                                                      the data has QUIC_RX_MAX_RANGES gaps
 //   ( quic_rxbuf_avail r )              → i            bytes contiguous from the read position
 //   ( quic_rxbuf_read r n )             → ( Vec u )    OWNED, up to n bytes from the read position
 //   ( quic_rxbuf_peek_u8 r k )          → i            byte k past the read position (0 if absent)
@@ -23,6 +24,10 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/core/rcbox.nu`
+
+// How many separate pieces of a stream are kept. Loss and reordering leave a
+// few; the connection of a peer that leaves this many is closed.
+: i QUIC_RX_MAX_RANGES 1024
 
 // Sealed (`raw`): `base` and `consumed` place the stream in `buf`, and
 // the copy into it trusts them.
@@ -101,38 +106,67 @@ raw : QuicRxBufImpl {
     : ~ i s off
     : ~ i copy_from 0
     ? < s . r consumed { = copy_from - . r consumed s = s . r consumed } {}
+    // A peer that fills its window with single bytes a byte apart would have
+    // us keep, search and move a range for each of them. (A chunk that joins
+    // pieces, or lies in one, makes no more of them.)
+    : i pieces / ( vec_len [i] . r ranges ) 2
+    ? & >= pieces QUIC_RX_MAX_RANGES >= ( __qrb_ends_from . r ranges pieces s ) ( __qrb_starts_past . r ranges pieces end ) { ^ F } {}
     : i rel - s . r base
     : i rel_end - end . r base
     ? > rel_end ( vec_len [u] . r buf ) { : b _g ( vec_resize_zeroed [u] . r buf rel_end ) } {}
     : *u dst ( vec_data [u] . r buf )
     : *u src ( vec_data [u] data )
     ( nurl_memcpy # s + # i dst rel # s + # i src copy_from - end s )
-    // Merge [s,end) into the sorted range list.
-    : ( Vec i ) merged ( vec_new [i] )
-    : ~ i e end
-    : ~ b placed F
-    : ~ i k 0
-    : i cnt ( vec_len [i] . r ranges )
-    ~ < k cnt {
-        : i rs ( __qrb_ri . r ranges k )
-        : i re ( __qrb_ri . r ranges + k 1 )
-        ? < re s {
-            ( vec_push [i] merged rs ) ( vec_push [i] merged re )
-        } {
-            ? > rs e {
-                ? ! placed { ( vec_push [i] merged s ) ( vec_push [i] merged e ) = placed T } {}
-                ( vec_push [i] merged rs ) ( vec_push [i] merged re )
-            } {
-                // overlap or adjacency: absorb
-                ? < rs s { = s rs } {}
-                ? > re e { = e re } {}
-            }
-        }
-        = k + k 2
-    }
-    ? ! placed { ( vec_push [i] merged s ) ( vec_push [i] merged e ) } {}
-    = . r ranges merged
+    ( __qrb_merge . r ranges s end )
     ^ T
+}
+
+// The first range that ends at `x` or later: `n` ranges, two words each.
+@ __qrb_ends_from ( Vec i ) ranges i n i x → i {
+    : ~ i lo 0
+    : ~ i hi n
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        ? < ( vec_at [i] ranges + * mid 2 1 ) x { = lo + mid 1 } { = hi mid }
+    }
+    ^ lo
+}
+
+// The first range that starts past `x`.
+@ __qrb_starts_past ( Vec i ) ranges i n i x → i {
+    : ~ i lo 0
+    : ~ i hi n
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        ? > ( vec_at [i] ranges * mid 2 ) x { = hi mid } { = lo + mid 1 }
+    }
+    ^ lo
+}
+
+// Put [s, e) into the sorted, merged ranges, in place: the ranges it
+// overlaps or touches become one.
+@ __qrb_merge ( Vec i ) ranges i s i e → v {
+    : i n / ( vec_len [i] ranges ) 2
+    : i from ( __qrb_ends_from ranges n s )
+    : i to ( __qrb_starts_past ranges n e )
+    ? >= from to {
+        ( vec_insert [i] ranges * from 2 e )
+        ( vec_insert [i] ranges * from 2 s )
+        ^
+    } {}
+    : i first ( vec_at [i] ranges * from 2 )
+    : i last ( vec_at [i] ranges - * to 2 1 )
+    ( vec_set [i] ranges * from 2 ? < s first s first )
+    ( vec_set [i] ranges + * from 2 1 ? > e last e last )
+    // Close the gap the absorbed ranges leave.
+    : i gone * - - to from 1 2
+    ? == gone 0 { ^ } {}
+    : ~ i k * to 2
+    ~ < k * n 2 {
+        ( vec_set [i] ranges - k gone ( vec_at [i] ranges k ) )
+        = k + k 1
+    }
+    ( vec_truncate [i] ranges - * n 2 gone )
 }
 
 @ __qrb_avail inout QuicRxBufImpl r → i {

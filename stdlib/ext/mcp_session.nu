@@ -39,7 +39,7 @@
 //   ( mcp_session_drain_frames store sid )          → ( Vec String ) owned id-tagged SSE frames
 //   ( mcp_session_replay store sid last_event_id )  → ( Vec String ) owned, backlog frames id > last_event_id
 //   ( mcp_session_backlog_cap )                     → i   replay backlog bound (64)
-//   ( mcp_session_subscribe store sid uri )         → b
+//   ( mcp_session_subscribe store sid uri )         → b   F: unknown session, or its list is full (1024)
 //   ( mcp_session_unsubscribe store sid uri )       → b
 //   ( mcp_session_is_subscribed store sid uri )     → b
 //   ( mcp_session_notify_resource_updated store uri ) → i   sessions notified
@@ -208,7 +208,7 @@ $ `stdlib/core/vec.nu`
         T se → {
             // Push rides the session's Vec ctl (heap-stable), so it
             // persists through the struct copy without a vec_set.
-            ( vec_push [Json] . se notify msg )
+            ( __mcp_enqueue se msg )
             ^ T
         }
         F → { ^ F }
@@ -342,8 +342,36 @@ $ `stdlib/core/vec.nu`
     ^ res
 }
 
+// What one session may hold: a client asks for subscriptions as fast as it
+// can send, and one that never reads its stream leaves the queue to grow.
+@ mcp_session_max_subscriptions → i { ^ 1024 }
+
+@ mcp_session_max_queued → i { ^ 4096 }
+
+// Put `msg` on a session's outbound queue; the oldest message goes where
+// the client has not read `mcp_session_max_queued` of them. A request that
+// goes is answered here, with an error: its caller waits for an answer the
+// client cannot give any more.
+@ __mcp_enqueue McpSession se sink Json msg → v {
+    ? >= ( vec_len [Json] . se notify ) ( mcp_session_max_queued ) {
+        ?? ( vec_remove [Json] . se notify 0 ) {
+            T oldest → {
+                : i id ?? ( json_obj_get oldest `id` ) { T j → ( json_as_int j ) F → -1 }
+                : i at ( __mcp_pending_index . se pending_ids id )
+                ? >= at 0 {
+                    ( vec_remove [i] . se pending_ids at )
+                    ( vec_push [Json] . se results ( mcp_response_error ( json_int id ) -32000 `the client did not read its messages, and this request was dropped` ) )
+                } {}
+            }
+            F → {}
+        }
+    } {}
+    ( vec_push [Json] . se notify msg )
+}
+
 // Subscribe `sid` to `uri`. Idempotent: a duplicate URI is a no-op.
-// Returns F if the session is unknown.
+// Returns F if the session is unknown, or holds as many subscriptions as
+// one may.
 @ mcp_session_subscribe McpSessionStore store s sid s uri → b {
     : i idx ( __mcp_session_find store sid )
     ? < idx 0 { ^ F } {}
@@ -352,9 +380,9 @@ $ `stdlib/core/vec.nu`
         T se → {
             // Subscriptions ride the heap-stable Vec ctl, so a push
             // persists through the struct copy without a vec_set.
-            ? >= ( __mcp_sub_index . se subscriptions uri ) 0
-            {}
-            { ( vec_push [String] . se subscriptions ( string_from uri ) ) }
+            ? >= ( __mcp_sub_index . se subscriptions uri ) 0 { ^ T } {}
+            ? >= ( vec_len [String] . se subscriptions ) ( mcp_session_max_subscriptions ) { ^ F } {}
+            ( vec_push [String] . se subscriptions ( string_from uri ) )
             ^ T
         }
         F → { ^ F }
@@ -408,7 +436,7 @@ $ `stdlib/core/vec.nu`
         ?? so {
             T se → {
                 ? >= ( __mcp_sub_index . se subscriptions uri ) 0 {
-                    ( vec_push [Json] . se notify ( mcp_resource_updated_notification uri ) )
+                    ( __mcp_enqueue se ( mcp_resource_updated_notification uri ) )
                     = count + count 1
                 } {}
             }
@@ -441,7 +469,7 @@ $ `stdlib/core/vec.nu`
         T se → {
             : i id . se next_rpc_id
             : Json env ( __mcp_rpc_envelope id method params )
-            ( vec_push [Json] . se notify env )
+            ( __mcp_enqueue se env )
             ( vec_push [i] . se pending_ids id )
             = . se next_rpc_id + id 1
             ( __mcp_session_put store idx se )

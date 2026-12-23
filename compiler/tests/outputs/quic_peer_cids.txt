@@ -1,0 +1,16 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+still the first: yes
+on to number 1: yes
+retired: 0
+an old number: 0 0
+the same again: yes
+held: 2
+another id for number 2 fails: yes
+one more than our limit fails: yes
+rotations: 100000
+held: 2
+sends to the last but one: yes
+the queue has a limit: yes
