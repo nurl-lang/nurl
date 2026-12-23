@@ -1738,11 +1738,15 @@ ideas that are genuinely analogous, but the mechanics differ:
   (`mem::forget`, `Rc` cycles); in NURL `mem_forget` is `unsafe` and `Rc`
   cycles are collected.
 
-**Shared mutable state.** Three handles carry it between threads, each
+**Shared mutable state.** Four handles carry it between threads, each
 `Send` and `Sync`: a `Locked T` (one thread at a time; `locked_await`
 waits on it until a closure says it is done), an `RwLocked T` (many
-readers or one writer) and an `Atomic` (one word, changed only with atomic
-instructions). A read guard is `% Frozen`: what it lends — the value, a
+readers or one writer), a `Front A` (a buffer one thread fills from the
+front while others read what is finished) and an `Atomic` (one word,
+changed only with atomic instructions). A front's one `FrontWriter`, which
+has no copy, lends what lies behind its mark, and `front_publish` ends
+those views; a `FrontView` lends what lies before it and is frozen as a
+read guard is. A read guard is `% Frozen`: what it lends — the value, a
 `Slice` of a `Vec` in it — is read-only, checked as an `Arc`'s payload is
 (§9.13 of the spec), and a struct holding one is frozen in the same way.
 A holder — a thread, or a fiber, which may move between threads — may
@@ -1897,8 +1901,8 @@ plain flag that two threads would read together, so the closure is
 refused where several threads may run it. A thread's own
 closure, which one thread runs once, may give its captures away. Share
 handles used on both sides are the ones asserted
-`% Sync` — `Channel`, `Mutex`, `Arc`, `Locked`, `RwLocked`, `Atomic`,
-`PFile`, `Pool`, and the handles servers share (`TcpListener`,
+`% Sync` — `Channel`, `Mutex`, `Arc`, `Locked`, `RwLocked`, `Front`,
+`Atomic`, `PFile`, `Pool`, and the handles servers share (`TcpListener`,
 `HttpServer`, `QuicServer`, `H3Server`, a router's `Route`, a cluster's
 `RpcEntry`, an MCP `McpTaskStore` and its `McpTask`s), each with the reason beside its
 marker — and a handle made only of `Arc`s and such handles (nurldb's
