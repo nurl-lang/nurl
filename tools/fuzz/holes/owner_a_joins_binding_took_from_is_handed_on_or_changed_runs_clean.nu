@@ -70,6 +70,21 @@ $ `stdlib/core/vec.nu`
     } {}
 }
 
+@ itself b c b d b r → v {
+    : ~ ( Vec W ) v ( vec_new [W] )
+    : ~ X x @ X { ( mk ) }
+    : ~ W m ( mk )
+    ? d {
+        : W e ? c m ( mk )
+        ( want e `the binding, before itself` )
+        = m m
+        ? r {
+            = m ( mk )
+            ( want m `the owner, after itself` )
+        } {}
+    } {}
+}
+
 @ a_literal b c b d b r → v {
     : ~ ( Vec W ) v ( vec_new [W] )
     : ~ X x @ X { ( mk ) }
@@ -197,6 +212,7 @@ $ `stdlib/core/vec.nu`
     ( a_sink c d r )
     ( a_forward_sink c d r )
     ( a_push c d r )
+    ( itself c d r )
     ( a_literal c d r )
     ( a_field c d r )
     ( an_inout c d r )

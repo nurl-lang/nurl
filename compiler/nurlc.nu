@@ -19944,7 +19944,8 @@ unsafe @ eng_byte s w i k → i {
 
 // `vid` is read at `path`, a second name of what `av` aliases: does it read a
 // part taken out of that owner? (Not of an element: which one a name reads is
-// not known.) `: W e ? c m ( mk )  ( eat . m a )  ( show e )`.
+// not known. Nor a name of the part itself, whose handle ends with the take,
+// or of what the part became.) `: W e ? c m ( mk )  ( eat . m a )  ( show e )`.
 @ eng_gone_through i gone i av i vid i path i line → b {
     : i al ( av_alias av )
     : ~ i g 0
@@ -19955,7 +19956,7 @@ unsafe @ eng_byte s w i k → i {
             : ~ i k 0
             ~ < k ( sq_len al ) {
                 : i a ( sq_at al k )
-                ? == ( pl_var a ) gv {
+                ? && && == ( pl_var a ) gv != ( pl_path a ) ( pl_path gp ) ( ep_prefix ( pl_path a ) ( pl_path gp ) ) {
                     : i p ( ep_cat ( pl_path a ) path )
                     ? | ( ep_prefix ( pl_path gp ) p ) ( ep_prefix p ( pl_path gp ) ) {
                         ( eng_err_h line EG_TAKEN ( nurl_str_cat ( nurl_str_cat4 ( eng_vname vid ) ` is a second name of ` ( eng_vname gv ) ` and reads ` ) ( nurl_str_cat4 ( eng_pname gp ) `, which was taken out of ` ( eng_vname gv ) `. Read it before that, or give the part away as a copy: ( mem_dup . x f ).` ) ) )
@@ -95151,7 +95152,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // (An old value whose drop runs code of the program's own leaves
         // its slot before that code runs: mem_udrop_take_old.)
         : ~ s __ud_late ``
-        ( __jpb_leave syms cg __ud_ptr )
+        ? ! ( seq bck_rhs_val name ) { ( __jpb_leave syms cg __ud_ptr ) } {}
         ? & & & != 0 ( nurl_str_len __ud_ptr ) ! ( seq bck_rhs_val name ) | | == 0 ( nurl_str_len __ud_borrow ) __ud_self_lend __ud_other_lend ! __ud_same
         {  // (By the type the binding was registered with: an option /
             // result binding's drop is its twin `%__opt.T` — the value type
@@ -129629,7 +129630,15 @@ unsafe @ __jpb_note i cg s up s bit → v {
 }
 
 // The binding `ptr` is registered: what its join moved into it.
-@ __jpb_attach i syms s ptr s moved → v {
+// (Not an arm's own binding: it is gone.)
+@ __jpb_attach i syms s ptr s all → v {
+    : ~ s moved ``
+    : ~ s from ( nurl_str_cat all `` )
+    ~ != 0 ( nurl_str_len from ) {
+        : s src ( str_first_word from ) = from ( str_skip_word from )
+        : s slot ( str_first_word from ) = from ( str_skip_word from )
+        ? ( nurl_sym_has_word syms `__user_drops__` src ) { = moved ( nurl_str_cat4 moved src ` ` ( nurl_str_cat slot ` ` ) ) } {}
+    }
     ? == 0 ( nurl_str_len moved ) { ^ v } {}
     = g_jpb_any 1
     ( nurl_sym_def syms ( nurl_str_cat ptr `__jpb` ) moved )
@@ -129796,12 +129805,14 @@ unsafe @ __jpb_note i cg s up s bit → v {
     } {}
     ? == ( nurl_str_get ll - n 1 ) 42 { ^ ( __icmp_eq cg ll a b ) } {}
     ? ( __is_closure_llty ty ) { ^ ( __icmp_eq cg `i8*` ( __part_of cg ll a 1 ) ( __part_of cg ll b 1 ) ) } {}
+    ? ( __owned_slice_ty ty ) { ^ ( __icmp_eq cg `ptr` ( __part_of cg ll a 0 ) ( __part_of cg ll b 0 ) ) } {}
     ? != ( nurl_str_get ll 0 ) 37 {
         ? && all != 0 ( nurl_str_starts ll `i` ) { ^ ( __icmp_eq cg ll a b ) } {}
         ^ ( nurl_str_cat `` `` )
     } {}
     : s nm ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     // (An enum is only ever changed whole: by what its variant owns.)
+    ? != 0 ( nurl_str_starts ty `%dyn.` ) { ^ ( __icmp_eq cg `i8*` ( mem_dyn_key cg ty a ) ( mem_dyn_key cg ty b ) ) } {}
     ? || || ( seq ty `%String` ) != 0 ( __vec_sp ty ) != 0 ( nurl_sym_len2 g_root_syms nm `__variants` ) {
         : s ka ( mem_ud_ident_key cg ty a )
         ? == 0 ( nurl_str_len ka ) { ^ ( nurl_str_cat `` `` ) } {}

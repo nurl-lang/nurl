@@ -1890,9 +1890,12 @@ class FnCheck:
                     self.err(line, f"{self.pname((vid, gp))} is used after it was taken out of {name}")
                     return NONE
                 # (…nor through a second name of the owner. Not an element:
-                # which one a name reads is not known)
+                # which one a name reads is not known; nor by a name of the
+                # part itself, whose handle ends with the take, or of what
+                # the part became)
                 if gv != vid and "*" not in gp and any(
-                        a[0] == gv and (prefix(gp, a[1] + path) or prefix(a[1] + path, gp)) for a in av.alias):
+                        a[0] == gv and a[1] != gp and prefix(a[1], gp)
+                        and (prefix(gp, a[1] + path) or prefix(a[1] + path, gp)) for a in av.alias):
                     self.err(line, f"{name} reads {self.pname((gv, gp))}, which was taken out of {self.vname(gv)}")
                     return NONE
         ty = self.ty_of_place((vid, path))
