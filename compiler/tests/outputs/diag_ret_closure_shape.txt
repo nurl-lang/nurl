@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_ret_closure_shape.nu:8:5: error: return value type '{ double (i8*, double)*, i8* }' does not match the declared return type '{ i64 (i8*, i64)*, i8* }' — the payload/signature inside the aggregate differs, and NURL has no implicit conversions between option/result/slice/closure shapes. Construct the declared shape ('@ ? i { T … }' for '→ ?i'), or fix the declaration.
+compiler/tests/diag_ret_closure_shape.nu:8:7: error: this function returns '( @ i i )' (a closure), and the value is '( @ f f )' (a closure). Nothing converts '( @ f f )' into '( @ i i )'. '( @ i i )' is written '\ i a → i { … }'. If the declaration is what is wrong, it is '→ ( @ f f )'.
     ^ g
-    ^
+      ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

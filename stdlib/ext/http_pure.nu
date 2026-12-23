@@ -116,7 +116,7 @@ raw : HttpConnImpl {
 // hosts. Guarded by a mutex — clients run from several threads and
 // fibers — and created on first use through the runtime's publish-once
 // slot (shared_publish_once, id 2), so concurrent first users agree on
-// one cache without a lock to bootstrap. The global caches its address.
+// one cache without a lock to bootstrap.
 : HpSess {
     String key
     ( Vec u ) blob
@@ -127,15 +127,12 @@ raw : HttpConnImpl {
     ( Vec HpSess ) items
 }
 
-: ~ i g_hp_sess 0
-
 @ __hp_sess_cache → *HpSessCache {
-    ? != g_hp_sess 0 { ^ # *HpSessCache g_hp_sess } {}
+    : *HpSessCache made ( shared_published [HpSessCache] 2 )
+    ? != # i made 0 { ^ made } {}
     // A thread that loses the race to publish releases its own candidate;
     // the winner's is the process's for good.
-    : *HpSessCache p ( shared_publish_once [HpSessCache] 2 ( shared_new [HpSessCache] @ HpSessCache { ( mutex_new ) ( vec_new [HpSess] ) } ) )
-    = g_hp_sess # i p
-    ^ p
+    ^ ( shared_publish_once [HpSessCache] 2 ( shared_new [HpSessCache] @ HpSessCache { ( mutex_new ) ( vec_new [HpSess] ) } ) )
 }
 
 @ __hp_sess_key s host i port → String {

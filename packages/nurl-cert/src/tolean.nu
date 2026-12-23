@@ -9823,9 +9823,10 @@ $ `marks.nu`
 }
 
 // The mode a closure code's parameter `j` takes, of A2 type `vl`, from
-// its type's union of changes `mk` (`__summary_change`'s rule on it).
+// its type's union of changes `mk` (`__summary_change`'s rule on it, for a
+// `Vec`, a struct or an enum, as a function's parameter: AGORA-1434).
 @ __cu_mode ( Vec i ) mk i j s vl → String {
-    ? ! ( __sw vl `(.vec` ) { ^ ( string_from `.inp` ) } {}
+    ? ! | | ( __sw vl `(.vec ` ) ( __sw vl `(.prod ` ) ( __sw vl `(.sum ` ) { ^ ( string_from `.inp` ) } {}
     : i b ? < j ( vec_len [i] mk ) ( vec_at [i] mk j ) 0
     ? | | != 0 & b 1 != 0 & b 8 == 6 & b 6 { ^ ( string_from `(.inout .drop)` ) } {}
     ? != 0 & b 2 { ^ ( string_from `(.inout .realloc)` ) } {}

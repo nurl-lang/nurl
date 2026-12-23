@@ -7,5 +7,5 @@ $ `stdlib/core/slice.nu`
 
 : Bag { [i s i n }
 
-@ run b fresh → v { : [i a [i | 1 2] : ( @ [i [i b ) pk \ [i x b f → [i { ? f { ^ [i | 7 8 9] } {} ^ x } : Bag g @ Bag { ( pk a fresh ) 2 } ( nurl_println_int . . g s 1 ) }
+@ run b fresh → v { : [i a [i | 1 2] : ( @ [i [i b ) pk \ [i x b f → [i { ? f { ^ [i | 7 8 9] } {} ^ x } : Bag g @ Bag { ( pk a fresh ) 2 } ( nurl_println_int . . g s length ) }
 @ main → i { ( run T ) ( run F ) ^ 0 }

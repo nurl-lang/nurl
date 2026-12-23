@@ -469,7 +469,17 @@ python3 tools/sanitizer_controls.py
 ./tools/leakgate.sh
 # Or instrument a single program with an ordinary built compiler:
 NURL_SAN=1 ./nurl.sh -O0 --debug examples/fizzbuzz.nu
+# …or for data races between threads and fibers:
+NURL_SAN=thread ./nurl.sh -g prog.nu
+./tools/tsan_gate.sh
 ```
+
+`NURL_SAN=thread` instruments the generated code (`nurlc
+--sanitize-thread`) and the C runtime with ThreadSanitizer, with no other
+sanitizer beside it, and links `stdlib/runtime_tsan.o`. The allocator's
+size-class cache is off in such a build, and the runtime tells TSan which
+fiber runs where. `tools/tsan_gate.sh` runs corpus tests under it (CI:
+twelve; weekly: `--all`).
 
 A sanitized build needs a clang with compiler-rt, the library that holds
 the ASan runtime. `NURL_SAN=1` never builds with the bundled zig, even on an
@@ -690,6 +700,7 @@ request body, one entry per undone commit.
 | `nurlfmt --check` | the whole tree is in canonical format (no drift) |
 | HTTP leak + HTTP/2 & HTTP/3 conformance | `tools/leakcheck/run.sh`, `tools/h2spec_gate.sh` (h2spec), and `tools/h3spec_gate.sh` (49/49 h3spec over QUIC) |
 | AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | `build.sh --san` + the whole corpus under ASan/UBSan/LSan (CI: targeted controls in one job, the corpus in three parallel shards via `NURL_SAN_SHARD=i/n`) |
+| ThreadSanitizer | `tools/tsan_gate.sh`: programs with threads and fibers, after a control program whose race must be reported |
 | FreeBSD (VM) | full build + bootstrap + corpus on a real FreeBSD 14.2 guest (`vmactions/freebsd-vm`) — a hard gate that keeps libc/`sh` portability honest |
 | unikernel: the corpus with no libc (shard 1/2, 2/2) | the corpus built with no libc at all, plus the nolibc/runtime_bare unit gates — and the x86_64 PVH image under cloud-hypervisor as a second loader |
 | unikernel: the guest under QEMU | the guest **booted** under QEMU on x86_64, AArch64 *and* RISC-V64 — devices, network demos, TLS, DNS, disk |

@@ -208,6 +208,10 @@ struct NbCoro {
     int          is_fiber;        /* spawned through the fiber API: what
                                    * runtime_run waits for (threads are
                                    * not — as in the hosted runtime)    */
+    int          started;         /* it has run: something may name it  */
+    unsigned long long run;       /* a fiber's run of the runtime (nb_over) */
+    NbCoro      *joined_prev;     /* among the fibers somebody joins    */
+    NbCoro      *joined_next;     /* (nb_joined)                        */
     int          rw_want;         /* in an rwlock's queue: what for (§9b);
                                    * 0 once an unlock has granted it    */
     NbRwHolder  *rwh;             /* the RwLocked locks it reads (§9b),
@@ -240,6 +244,17 @@ static long long nb_fibers_live;       /* …of which spawned as fibers   */
 static NbCoro   *nb_drain_waiters;     /* coroutines in runtime_run, via
                                         * ->next, until no fiber is live */
 static int       nb_initialized;
+static NbCoro   *nb_joined;            /* fibers coroutines join, via
+                                        * ->joined_next                 */
+static int       nb_stopped;           /* a stop, and no spawn since    */
+
+/* A fiber belongs to the run of the runtime it was spawned in. A stop ends
+ * the run, and with it every fiber that has not ended, where it stands:
+ * whatever finds one of them later — a wait queue, a timer, a waker, a join
+ * — passes it by, as the hosted runtime does (nurl__fiber_over). A thread is
+ * a coroutine here too, and no stop of the fiber runtime ends one. */
+static unsigned long long nb_run;
+static int nb_over(const NbCoro *c) { return c->is_fiber && c->run != nb_run; }
 
 /* Coroutines allocated minus coroutines freed. There is no LSan in a
  * world with no libc, so the runtime keeps the one number a leak would
@@ -502,6 +517,16 @@ static void nb_coro_free(NbCoro *c) {
     nurl__bare_live_coros--;
 }
 
+/* A fiber a stop abandoned, with no handle left to it. One that never ran
+ * is known to nobody, and goes back with what its closure holds. One that
+ * did stays where it stands: what it waits for may name it, and what its
+ * frames own cannot be dropped from here. */
+static void nb_abandoned_free(NbCoro *c) {
+    if (c->started) return;
+    if (c->owns_env && c->env) { nurl_closure_drop(c->env); c->env = 0; }
+    nb_coro_free(c);
+}
+
 /* The running coroutine's usable stack, or 0 on the main context.
  * Exported for unikernel/tests/sched_gate.c, which needs an address it
  * can prove is below the stack in order to show the guard page is
@@ -513,10 +538,15 @@ void *nurl__bare_stack_lo(void) {
     return nb_current ? nb_current->stack_lo : 0;
 }
 
-/* Wake everything blocked in join() on `c`. */
 /* A fiber ended: runtime_run's waiters go on once none is left. */
+static void nb_wake_drainers(void);
 static void nb_fiber_ended(void) {
     if (--nb_fibers_live > 0) return;
+    nb_wake_drainers();
+}
+
+/* (Threads, all of them: runtime_run in a fiber panics.) */
+static void nb_wake_drainers(void) {
     NbCoro *w = nb_drain_waiters;
     nb_drain_waiters = 0;
     while (w) {
@@ -528,14 +558,18 @@ static void nb_fiber_ended(void) {
     }
 }
 
+/* Wake everything blocked in join() on `c`. */
 static void nb_wake_joiners(NbCoro *c) {
     NbCoro *j = c->joiners;
+    if (!j) return;
     c->joiners = 0;
+    if (c->joined_prev) c->joined_prev->joined_next = c->joined_next;
+    else                nb_joined = c->joined_next;
+    if (c->joined_next) c->joined_next->joined_prev = c->joined_prev;
     while (j) {
         NbCoro *n = j->next;
         j->next = 0;
-        j->state = NB_RUNNABLE;
-        nb_rq_push(j);
+        if (!nb_over(j)) { j->state = NB_RUNNABLE; nb_rq_push(j); }
         j = n;
     }
 }
@@ -600,6 +634,7 @@ static int nb_step_bounded(long long budget_ms) {
     }
 
     c->state = NB_RUNNING;
+    c->started = 1;
     nb_current = c;
     nurl__rctx_swap(c->rctx);
     nb_swap_to_coro(c);
@@ -679,8 +714,20 @@ static void nb_wq_push(NbCoro **head, NbCoro **tail, NbCoro *c) {
     *tail = c;
 }
 
+/* The first of a wait queue that can still be woken; the fibers a stop
+ * abandoned in it go off its front. */
+static NbCoro *nb_wq_head(NbCoro **head, NbCoro **tail) {
+    while (*head && nb_over(*head)) {
+        NbCoro *c = *head;
+        *head = c->next;
+        if (!*head) *tail = 0;
+        c->next = 0;
+    }
+    return *head;
+}
+
 static NbCoro *nb_wq_pop(NbCoro **head, NbCoro **tail) {
-    NbCoro *c = *head;
+    NbCoro *c = nb_wq_head(head, tail);
     if (!c) return 0;
     *head = c->next;
     if (!*head) *tail = 0;
@@ -743,7 +790,7 @@ int pthread_mutex_unlock(void *mp) {
 int pthread_mutex_destroy(void *mp) {
     NbMutex *m = (NbMutex *)mp;
     if (!m) return 22;
-    if (m->wq_head) return 16;               /* EBUSY — waiters remain */
+    if (nb_wq_head(&m->wq_head, &m->wq_tail)) return 16;   /* EBUSY — waiters remain */
     m->locked = 0;
     return 0;
 }
@@ -788,7 +835,7 @@ int pthread_cond_init(void *cp, void *attr) {
 int pthread_cond_destroy(void *cp) {
     NbCond *c = (NbCond *)cp;
     if (!c) return 22;
-    if (c->wq_head || c->main_waiters) return 16;   /* EBUSY */
+    if (nb_wq_head(&c->wq_head, &c->wq_tail) || c->main_waiters) return 16;   /* EBUSY */
     return 0;
 }
 
@@ -996,7 +1043,7 @@ __attribute__((noinline, cold)) static void nb_rw_failed(const char *msg) { nurl
 /* Let in what the head of the queue can have. */
 static void nb_rw_grant(NbRw *r) {
     NbCoro *c;
-    while ((c = r->wq_head) != 0) {
+    while ((c = nb_wq_head(&r->wq_head, &r->wq_tail)) != 0) {
         int write = c->rw_want == NB_RW_WRITE;
         if (r->writing || (write && r->readers)) return;
         nb_wq_pop(&r->wq_head, &r->wq_tail);
@@ -1007,6 +1054,9 @@ static void nb_rw_grant(NbRw *r) {
         if (write) return;
     }
 }
+
+/* Does anyone wait who still can? */
+static int nb_rw_queued(NbRw *r) { return nb_wq_head(&r->wq_head, &r->wq_tail) != 0; }
 
 static int nb_rw_main_granted(void *u) { (void)u; return nb_rw_main.rw_want == 0; }
 
@@ -1042,8 +1092,8 @@ void nurl_rwlock_rdlock(void *l) {
     NbRwEnt *e = nb_rw_find(me, l);
     if (e) { e->c++; return; }
     if (r->writer == me) nb_rw_failed(NB_RW_RD_HAS_W);
-    if (!r->writing && !r->wq_head) r->readers++;
-    else                            nb_rw_wait(r, NB_RW_READ);
+    if (!r->writing && !nb_rw_queued(r)) r->readers++;
+    else                                 nb_rw_wait(r, NB_RW_READ);
     nb_rw_add(me, l);
 }
 
@@ -1063,8 +1113,8 @@ void nurl_rwlock_wrlock(void *l) {
     NbRwHolder *me = nb_rw_me();
     if (r->writer == me) nb_rw_failed(NB_RW_WR_HAS_W);
     if (nb_rw_find(me, l)) nb_rw_failed(NB_RW_WR_HAS_R);
-    if (!r->writing && !r->readers && !r->wq_head) r->writing = 1;
-    else                                           nb_rw_wait(r, NB_RW_WRITE);
+    if (!r->writing && !r->readers && !nb_rw_queued(r)) r->writing = 1;
+    else                                                nb_rw_wait(r, NB_RW_WRITE);
     r->writer = me;
 }
 
@@ -1081,7 +1131,7 @@ long long nurl_rwlock_tryrdlock(void *l) {
     NbRwHolder *me = nb_rw_me();
     NbRwEnt *e = nb_rw_find(me, l);
     if (e) { e->c++; return 1; }
-    if (r->writing || r->wq_head) return 0;
+    if (r->writing || nb_rw_queued(r)) return 0;
     r->readers++;
     nb_rw_add(me, l);
     return 1;
@@ -1090,7 +1140,7 @@ long long nurl_rwlock_tryrdlock(void *l) {
 long long nurl_rwlock_trywrlock(void *l) {
     NbRw *r = (NbRw *)l;
     NbRwHolder *me = nb_rw_me();
-    if (r->writing || r->readers || r->wq_head || nb_rw_find(me, l)) return 0;
+    if (r->writing || r->readers || nb_rw_queued(r) || nb_rw_find(me, l)) return 0;
     r->writing = 1;
     r->writer = me;
     return 1;
@@ -1134,15 +1184,21 @@ int nurl_pthread_create_owned(void *tp, void *fn, void *env) {
     return 0;
 }
 
-static int nb_coro_finished(void *cp) { return ((NbCoro *)cp)->finished; }
+static int nb_coro_finished(void *cp) { return ((NbCoro *)cp)->finished || nb_over((NbCoro *)cp); }
 
 static int nb_join(NbCoro *c) {
     if (!c) return 22;
-    if (!c->finished) {
+    if (!nb_coro_finished(c)) {
         if (nb_current) {
             /* Head push: POSIX leaves the order among joiners
              * unspecified, and joining one thread from two places is
              * already undefined, so a tail pointer would buy nothing. */
+            if (!c->joiners) {
+                c->joined_prev = 0;
+                c->joined_next = nb_joined;
+                if (nb_joined) nb_joined->joined_prev = c;
+                nb_joined = c;
+            }
             nb_current->next = c->joiners;
             c->joiners = nb_current;
             nb_park();
@@ -1150,7 +1206,8 @@ static int nb_join(NbCoro *c) {
             nb_drive_until(nb_coro_finished, c, "thread_join");
         }
     }
-    nb_coro_free(c);
+    if (c->finished) nb_coro_free(c);
+    else             nb_abandoned_free(c);
     return 0;
 }
 
@@ -1170,8 +1227,9 @@ int nurl_pthread_join_ptr(void *tp) {
  * sitting DONE and joinable, waiting for exactly this. */
 static void nb_detach(NbCoro *c) {
     if (!c) return;
-    if (c->finished) nb_coro_free(c);
-    else             c->joinable = 0;
+    if (c->finished)     nb_coro_free(c);
+    else if (nb_over(c)) nb_abandoned_free(c);
+    else                 c->joinable = 0;
 }
 
 int pthread_detach(void *t) { nb_detach((NbCoro *)t); return 0; }
@@ -1213,9 +1271,8 @@ void nurl_runtime_init(long long worker_count) {
      * program runs on both targets. */
     (void)worker_count;
     nb_initialized = 1;
+    nb_stopped = 0;
 }
-
-static int nb_no_live(void *unused) { (void)unused; return nb_live <= 0; }
 
 /* From the main context: until every coroutine has ended, detached
  * threads included — on one thread they run only while main is parked,
@@ -1230,49 +1287,74 @@ static int nb_no_live(void *unused) { (void)unused; return nb_live <= 0; }
  * coroutine, waiting for a count that included the caller itself, and
  * the server never finished (agora #273). */
 void nurl_runtime_run(void) {
-    if (!nb_initialized) nurl_runtime_init(0);
+    if (nb_current && nb_current->is_fiber)
+        nurl_panic("runtime_run called inside a fiber: it waits until every fiber has ended, the caller too");
+    unsigned long long run = nb_run;
     if (nb_current) {
-        while (nb_fibers_live > 0) {
+        while (nb_fibers_live > 0 && nb_run == run) {
             nb_current->next = nb_drain_waiters;
             nb_drain_waiters = nb_current;
             nb_park();
         }
         return;
     }
-    nb_drive_until(nb_no_live, 0, "runtime_run");
+    /* (After a stop, what is left are threads, and those that wait for good
+     * are not waited for: no deadlock, as it is none for the hosted
+     * runtime's runtime_run, which returns at the stop.) */
+    int stopped = nb_stopped;
+    nb_drive_depth++;
+    while (nb_live > 0) {
+        if (nurl__bare_step()) continue;
+        if (stopped || nb_run != run) break;
+        nurl__bare_deadlock("runtime_run");
+        break;
+    }
+    nb_drive_depth--;
 }
 
+/* Stop the runtime: this run of it is over, and the fibers that have not
+ * ended with it (nb_over). They come off the run queue and the timers here;
+ * a wait queue passes them by when it reaches them. The fiber that asks goes
+ * on until it ends, in the run that comes next. */
 void nurl_runtime_shutdown(void) {
-    /* Drop whatever never ran. A coroutine still queued when the
-     * program says it is done is not an error, but its 64 KB stack
-     * should go back.
-     *
-     * Joinable ones are left alone: their handle is still in a NURL
-     * value somewhere and join() frees them, so reclaiming here would
-     * be the double free. Coroutines parked on a mutex or condvar are
-     * left too — they are reachable only from the object they wait on,
-     * and walking every such object to reclaim 64 KB during teardown
-     * would cost more than it returns. The hosted runtime abandons
-     * both classes as well; the difference is only that this one says
-     * so. */
-    NbCoro *c, *keep = 0;
-    while ((c = nb_rq_pop()) != 0) {
-        if (c->joinable) { c->next = keep; keep = c; }
-        else             nb_coro_free(c);
-    }
-    while (keep) { c = keep; keep = keep->next; nb_rq_push(c); }
-    NbCoro *t = nb_timers;
-    nb_timers = 0;
-    while (t) {
-        NbCoro *n = t->tnext;
-        t->tnext = 0;
-        if (t->joinable) nb_rq_push(t);
-        else             nb_coro_free(t);
-        t = n;
-    }
-    nb_live = 0;
-    nb_fibers_live = 0;
+    nb_run++;
+    long long own = nb_current && nb_current->is_fiber ? 1 : 0;
+    if (own) nb_current->run = nb_run;
+    nb_live -= nb_fibers_live - own;
+    nb_fibers_live = own;
     nb_initialized = 0;
+    nb_stopped = 1;
+    NbCoro *c = nb_rq_head, *over = 0;
+    nb_rq_head = nb_rq_tail = 0;
+    while (c) {
+        NbCoro *n = c->next;
+        c->next = 0;
+        if (!nb_over(c))       nb_rq_push(c);
+        else if (!c->joinable) { c->next = over; over = c; }
+        /* (One with a handle goes with the handle, nb_detach or nb_join -
+         * which a closure dropped below may own.) */
+        c = n;
+    }
+    for (NbCoro **pp = &nb_timers; *pp; ) {
+        NbCoro *t = *pp;
+        if (nb_over(t)) { *pp = t->tnext; t->tnext = 0; }
+        else            pp = &t->tnext;
+    }
+    /* Whoever waits for one of them goes on: a runtime_run, a join. */
+    nb_wake_drainers();
+    for (c = nb_joined; c; ) {
+        NbCoro *n = c->joined_next;
+        if (nb_over(c)) nb_wake_joiners(c);
+        c = n;
+    }
+    /* Last, for the closures they go with may run a destructor of the
+     * program's own. */
+    while (over) {
+        c = over;
+        over = c->next;
+        c->next = 0;
+        nb_abandoned_free(c);
+    }
 }
 
 /* A fiber that could not be created is not a fiber the caller can be
@@ -1304,6 +1386,7 @@ long long nurl_fiber_spawn(void *fn, void *env) {
     if (!c) nb_spawn_failed();
     c->owns_env = 1;
     c->is_fiber = 1;
+    c->run = nb_run;
     nb_live++;
     nb_fibers_live++;
     nb_rq_push(c);
@@ -1323,6 +1406,7 @@ long long nurl_fiber_spawn_owned(void *fn, void *env) {
     if (!c) nb_spawn_failed();
     c->owns_env = 1;
     c->is_fiber = 1;
+    c->run = nb_run;
     nb_live++;
     nb_fibers_live++;
     nb_rq_push(c);
@@ -1336,6 +1420,7 @@ long long nurl_fiber_spawn_joinable(void *fn, void *env) {
     if (!c) nb_spawn_failed();
     c->owns_env = 1;
     c->is_fiber = 1;
+    c->run = nb_run;
     nb_live++;
     nb_fibers_live++;
     nb_rq_push(c);
@@ -1374,9 +1459,11 @@ void nurl_fiber_park_with_mutex(long long mutex_h) {
     nb_park();
 }
 
-static void nb_unpark(long long h, int front) {
+/* 1 when the coroutine runs again (or, awake already, will not park), 0
+ * when it never will: a stop abandoned it (nb_over). */
+static long long nb_unpark(long long h, int front) {
     NbCoro *c = (NbCoro *)(unsigned long)h;
-    if (!c) return;
+    if (!c || nb_over(c)) return 0;
     /* Only a PARKED coroutine goes back on the run queue. Unparking one
      * that is already runnable (or running) would enqueue it twice — the
      * same object running in two places as far as the scheduler is
@@ -1389,15 +1476,16 @@ static void nb_unpark(long long h, int front) {
      * not park at all. Without that, "decide to wait" and "wait" are two
      * steps with a window between them, which is the lost-wakeup hang
      * every park/unpark pair has to answer for. */
-    if (c->state != NB_PARKED) { c->wake_pending = 1; return; }
+    if (c->state != NB_PARKED) { c->wake_pending = 1; return 1; }
     nb_timer_remove(c);               /* it may have parked with a deadline */
     c->last_park_result = 1;          /* woken, not timed out */
     c->state = NB_RUNNABLE;
     if (front) nb_rq_push_front(c);
     else       nb_rq_push(c);
+    return 1;
 }
 
-void nurl_fiber_unpark(long long h) { nb_unpark(h, 0); }
+long long nurl_fiber_unpark(long long h) { return nb_unpark(h, 0); }
 
 /* Unpark a coroutine parked in an accept: it runs next, ahead of
  * everything queued (Admission, stdlib/runtime_ffi.c under "Service
@@ -1460,8 +1548,7 @@ long long nurl_fiber_wake(long long h) {
      * at this moment (net/sockets.nu __wait_k looks before each park) */
     if (c && c->io_wakeable) c->io_woken = 1;
     if (!c || c->state != NB_PARKED) return 0;
-    nurl_fiber_unpark(h);
-    return 1;
+    return nurl_fiber_unpark(h);
 }
 
 /* The socket wait's half of nurl_fiber_park_io_with_mutex_ms: has a

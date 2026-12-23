@@ -110,6 +110,7 @@ $ `kernels.nu`
     i loads
     i hits
     i asks  // how often the host waited for a routing
+    i tiles  // the grouped GEMM's tiles of a prompt's rounds (XcFlow): how often it decoded an expert
     i load_ns
     i load_bytes
     XcRam ram  // the second level
@@ -155,8 +156,13 @@ $ `kernels.nu`
 // slots at once and comes in the order the chunks need it: read from the
 // file, copied up, what it replaces copied out, all at the same time and
 // beside the kernels: the mixers, which need none of them, run first — of
-// `win` chunks at a time — and a chunk's expert kernels wait for its own
-// experts, no more (model.nu: __lm_flow_begin).
+// `win` chunks at a time.
+//
+// And the experts run for `grp` chunks at a time: to run one is to decode its
+// weights, whether for the dozen positions of a chunk that picked it or for
+// the 64 a tile of the GEMM takes. They go in rounds of as many picks as there
+// is room for hidden rows, each when its experts are in their slots: those the
+// device had at once, the others as they come (model.nu: __lm_flow_begin).
 : XcFlow {
     b on
     b ok
@@ -186,6 +192,13 @@ $ `kernels.nu`
     GkBuf lat  // the experts' input of `win` chunks, a chunk's at its number mod `win`
     i win
     GkBuf map  // a short chunk's picks as slots
+    ( Vec GkBuf ) mem  // what these are views of, when not of lent slots
+    i grp  // chunks that share their rounds (0: there is no room for a flow)
+    GkBuf perm  // the rounds' picks, an expert's together: each its number in its group
+    GkBuf tab  // per round: its experts' segments, tiles and slots (lk_gemm_experts_rd)
+    GkBuf down  // a group's picks' outputs
+    ( Vec i ) rnd  // XC_RND numbers a round: see there
+    ( Vec i ) rnd0  // per group its first round, and the end
 }
 
 : i XC_BAD_UP 0  // a copy onto the device
@@ -196,9 +209,15 @@ $ `kernels.nu`
 
 : i XC_BAD_LOAD 3  // the load through its mapping (__lm_xp_fill)
 
+// A round: where its picks start in `perm`, their number, where its tables
+// start in `tab`, its experts, its tiles, how many of `es` and of `fe` it
+// waits for.
+: i XC_RND 7
+
 @ xc_flow_none → XcFlow {
     ^ @ XcFlow { F T 0 0 0 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0
-        ( vec_new [XcRead] ) ( vec_new [XcLand] ) ( vec_new [GkXfer] ) ( vec_new [i] ) ( vec_new [GpuMark] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 1 ( gk_buf_none GK_I64 ) }
+        ( vec_new [XcRead] ) ( vec_new [XcLand] ) ( vec_new [GkXfer] ) ( vec_new [i] ) ( vec_new [GpuMark] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 1 ( gk_buf_none GK_I64 )
+        ( vec_new [GkBuf] ) 0 ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) }
 }
 
 @ xc_direct_none → XcDirect { ^ @ XcDirect { ( vec_new [PFile] ) ( vec_new [GpuPinned] ) 0 F 0 } }
@@ -710,7 +729,7 @@ $ `kernels.nu`
 @ xc_none → LmExp {
     ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
-        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) }
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) }
 }
 
 // `slots` empty slots, and no key (of nkeys) on the device.

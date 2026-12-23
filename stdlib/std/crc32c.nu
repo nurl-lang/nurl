@@ -18,8 +18,6 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 
-: ~ i g_crc32c_tab 0
-
 @ __crc32c_tab_build → ( Vec u32 ) {
     : ( Vec u32 ) t ( vec_with_cap [u32] 2048 )
     : b _l ( vec_set_len [u32] t 2048 )
@@ -45,13 +43,11 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __crc32c_tab → ( Vec u32 ) {
-    ? == g_crc32c_tab 0 {
-        // Publish-once slot 6; the registry of slots is in
-        // stdlib/std/tls_server.nu. The winner lives as long as the
-        // program, through the global.
-        = g_crc32c_tab ( vec_publish_once [u32] 6 ( __crc32c_tab_build ) )
-    } {}
-    ^ @ ( Vec u32 ) { # s g_crc32c_tab }
+    // Publish-once slot 6; the registry of slots is in
+    // stdlib/std/tls_server.nu. The winner lives as long as the program.
+    : ~ i w ( once_published 6 )
+    ? == w 0 { = w ( vec_publish_once [u32] 6 ( __crc32c_tab_build ) ) } {}
+    ^ # ( Vec u32 ) w
 }
 
 @ __crc32c_run i crc0 ( Slice u ) data → i {

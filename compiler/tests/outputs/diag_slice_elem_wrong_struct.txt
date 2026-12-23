@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_slice_elem_wrong_struct.nu:9:21: error: element 2 of this slice literal has type 'B' but the slice's declared element type is 'A' — a value of one named struct type where a different one is declared; the store would silently reinterpret its fields.
+compiler/tests/diag_slice_elem_wrong_struct.nu:9:20: error: element 2 of this slice literal is 'B' (a struct), and the slice's declared element type is 'A' (a struct). Nothing converts 'B' into 'A'. 'A' is written '@ A { <x: i> }'.
     : [A xs [A | a b]
-                    ^
+                   ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

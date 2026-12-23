@@ -3,6 +3,6 @@
 // main 85a31ca: LeakSanitizer reported the slice never released.
 // map: §7.6 | A2 | runs-clean | - | agora #903: @ f b c [i a → [i { ^ ? c ( mk ) a }, : [i x ( f T a ): the returned join's fresh slice is the caller's
 @ mk → [i { ^ [i | 7 8 9] }
-@ ln [i a → i { ^ . a 1 }
+@ ln [i a → i { ^ . a length }
 @ f b c [i a → [i { ^ ? c ( mk ) a }
-@ main → i { : [i a [i | 1 2] : [i x ( f T a ) ( nurl_println_int . x 1 ) ^ 0 }
+@ main → i { : [i a [i | 1 2] : [i x ( f T a ) ( nurl_println_int . x length ) ^ 0 }

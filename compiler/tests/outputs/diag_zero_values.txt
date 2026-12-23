@@ -27,8 +27,8 @@ compiler/tests/diag_zero_values.nu:48:5: error: a number cannot become a '( Vec 
 compiler/tests/diag_zero_values.nu:53:25: error: field 1 of struct literal 'Bag' is a '( Vec i )', and a number cannot become one: it would be its control block's address. Give it a value from its constructor (string_new, vec_new, …).
     : Bag b @ Bag { 1 0 }
                         ^
-compiler/tests/diag_zero_values.nu:60:20: error: argument 1 to 'take_vec': a number passed where the parameter is a '( Vec i )' — no number converts into a struct, and for a String, a Vec or a library handle the number would be its control block's address. Pass a value of the declared type (its constructor: string_new, vec_new, …).
+compiler/tests/diag_zero_values.nu:60:18: error: argument 1 ('v') to 'take_vec' is 'i', and the parameter is '( Vec i )'. Nothing converts 'i' into '( Vec i )'. '( Vec i )' is made by '( vec_new [i] )' and filled with 'vec_push'.
     ^ ( take_vec 0 )
-                   ^
+                 ^
 error: aborting due to 10 previous errors
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

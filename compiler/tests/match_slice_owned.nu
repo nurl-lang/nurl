@@ -15,19 +15,19 @@ unsafe @ main → i {
     // Some → T-arm, a fresh slice literal
     : ?i o1 @ ?i { T 5 }
     : r1 ?? o1 { T v → [i | 1 2 3] F → [i | 40 50 60] }
-    : *i p1 . r1 0
+    : *i p1 . r1 ptr
     = acc + acc . p1 0  // +1
 
     // None → F-arm, element 2
     : ?i o2 @ ?i { F }
     : r2 ?? o2 { T v → [i | 4 5 6] F → [i | 7 8 9] }
-    : *i p2 . r2 0
+    : *i p2 . r2 ptr
     = acc + acc . p2 2  // +9
 
     // block arm whose VALUE is a fresh literal (flag must survive the block,
     // and NOT be confused with a slice literal bound earlier in the block)
     : r3 ?? o1 { T v → { : ~ i z + v 15 [i | z z] } F → [i | 0] }
-    : *i p3 . r3 0
+    : *i p3 . r3 ptr
     = acc + acc . p3 0  // +20
 
     // 1 + 9 + 20 = 30

@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a string made in the argument
+the same, read by the program
+22
+Ada, a name of some length
+nobody, as far as this knows

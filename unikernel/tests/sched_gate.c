@@ -45,6 +45,8 @@ int  pthread_cond_destroy(void *c);
 int  pthread_create(void *t, void *attr, void *start, void *arg);
 int  nurl_pthread_join_ptr(void *t);
 void nurl_pthread_detach_ptr(void *t);
+int  clock_gettime(int clk, void *ts);
+struct ts { long s, ns; };
 
 /* The bare runtime runs every spawn on its own copy of the closure env
  * (nurl_closure_own_copy) and drops that copy when the body returns
@@ -57,7 +59,9 @@ void nurl_pthread_detach_ptr(void *t);
 void *nurl_closure_own_copy(void *env);
 void *nurl_closure_own_copy(void *env) { return env; }
 void  nurl_closure_drop(void *env);
-void  nurl_closure_drop(void *env) { (void)env; }
+/* (Set by a test whose env stands for a closure that owns something.) */
+static void (*on_env_drop)(void *env);
+void  nurl_closure_drop(void *env) { if (on_env_drop) on_env_drop(env); }
 
 /* The scheduler also exchanges each coroutine's recover chain and panic
  * journal (runtime_core.c's thread-locals) around every switch. Nothing
@@ -81,11 +85,12 @@ void nurl_panic(const char *msg) { printf("%s\n", msg); exit(3); }
 long long nurl_fiber_spawn(void *fn, void *env);
 long long nurl_fiber_spawn_joinable(void *fn, void *env);
 void      nurl_fiber_join(long long h);
+void      nurl_fiber_detach(long long h);
 void      nurl_fiber_yield(void);
 long long nurl_fiber_current(void);
 long long nurl_fiber_worker_id(void);
 void      nurl_fiber_park_with_mutex(long long m);
-void      nurl_fiber_unpark(long long h);
+long long nurl_fiber_unpark(long long h);
 long long nurl_fiber_sleep_ms(long long ms);
 void      nurl_runtime_init(long long workers);
 void      nurl_runtime_run(void);
@@ -507,6 +512,125 @@ static void test_rwlock(void) {
     nurl_rwlock_destroy(&rw1);
 }
 
+/* ── 6c. what a stop ends: the fibers of its run, and nothing else ──
+ *
+ * A fiber abandoned in a wait queue is passed by when its turn comes, a
+ * thread in the same queue is not, and a thread that sleeps wakes when it
+ * meant to. The corpus cannot see most of it: hosted, a fiber blocked in a
+ * mutex blocks its worker, so no queue ever holds an abandoned one. */
+static rw_store rw2;
+
+static void mark_only(void *env) { mark((char)(long)env); }
+static void *lock_thread(void *env) {
+    pthread_mutex_lock(&m1);
+    mark((char)(long)env);
+    pthread_mutex_unlock(&m1);
+    return 0;
+}
+static void lock_fiber(void *env) { (void)lock_thread(env); }
+static void rw_write_fiber(void *env) { nurl_rwlock_wrlock(&rw2); mark((char)(long)env); nurl_rwlock_wrunlock(&rw2); }
+static void *rw_read_thread(void *env) {
+    if (nurl_rwlock_tryrdlock(&rw2)) nurl_rwlock_rdunlock(&rw2);
+    else                             mark('!');
+    nurl_rwlock_rdlock(&rw2);
+    mark((char)(long)env);
+    nurl_rwlock_rdunlock(&rw2);
+    return 0;
+}
+/* Marks `id` when it slept its 40 ms out, '!' when it was woken early. */
+static void *nap_thread(void *env) {
+    struct ts a = { 0, 0 }, b = { 0, 0 };
+    clock_gettime(1 /* monotonic */, &a);
+    nurl_fiber_sleep_ms(40);
+    clock_gettime(1, &b);
+    long long ms = (long long)(b.s - a.s) * 1000 + (b.ns - a.ns) / 1000000;
+    mark(ms >= 39 ? (char)(long)env : '!');
+    return 0;
+}
+static void drops_handle(void *env) {
+    on_env_drop = 0;
+    nurl_fiber_detach((long long)(unsigned long)env);
+    /* (What it freed is given out again, filled: whoever still reads it is
+     * seen.) */
+    for (unsigned long n = 128; n <= 2048; n += 16) {
+        void *p = malloc(n);
+        if (p) memset(p, 0xEE, n);
+    }
+}
+static void stopper(void *env) {
+    mark((char)(long)env);
+    nurl_runtime_shutdown();
+    nurl_fiber_yield();                  /* it goes on until it ends */
+    mark('S');
+}
+
+static void test_stop(void) {
+    long long before = nurl__bare_live_coros;
+    void *t[1];
+    pthread_mutex_init(&m1, 0);
+    nurl_rwlock_init(&rw2);
+
+    /* Never run: gone with the stop, its stack too. */
+    trace_reset();
+    nurl_fiber_spawn(mark_only, (void *)'x');
+    nurl_runtime_shutdown();
+    ck(nurl__bare_live_coros == before, "a fiber that never ran goes back at the stop");
+    nurl_runtime_run();
+    ck_str(trace, "", "and does not run in the next");
+
+    /* Never run either, and its closure owns the handle of one like it:
+     * the handle's drop frees that one, on the way through the stop. */
+    long long b = nurl_fiber_spawn_joinable(mark_only, (void *)'x');
+    on_env_drop = drops_handle;
+    nurl_fiber_spawn(mark_only, (void *)(unsigned long)b);
+    nurl_runtime_shutdown();
+    ck(nurl__bare_live_coros == before, "a fiber's closure that owns another's handle takes it along");
+
+    /* A fiber, then a thread, in a mutex's queue. */
+    pthread_mutex_lock(&m1);
+    nurl_fiber_spawn(lock_fiber, (void *)'x');
+    pthread_create(&t[0], 0, (void *)lock_thread, (void *)'T');
+    nurl_fiber_yield();
+    nurl_fiber_yield();
+    nurl_runtime_shutdown();
+    pthread_mutex_unlock(&m1);
+    nurl_pthread_join_ptr(&t[0]);
+    ck_str(trace, "T", "an unlock passes an abandoned fiber by");
+    ck(pthread_mutex_destroy(&m1) == 0, "and its queue is empty");
+
+    /* A fiber that waits to write is no reason for a reader to wait. */
+    trace_reset();
+    nurl_rwlock_rdlock(&rw2);
+    nurl_fiber_spawn(rw_write_fiber, (void *)'x');
+    nurl_fiber_yield();
+    nurl_runtime_shutdown();
+    pthread_create(&t[0], 0, (void *)rw_read_thread, (void *)'R');
+    nurl_pthread_join_ptr(&t[0]);
+    nurl_rwlock_rdunlock(&rw2);
+    ck_str(trace, "R", "a reader does not queue behind an abandoned writer");
+
+    /* Threads sleep on, and runtime_run waits for them. */
+    trace_reset();
+    pthread_create(&t[0], 0, (void *)nap_thread, (void *)'N');
+    nurl_pthread_detach_ptr(&t[0]);
+    nurl_fiber_yield();
+    nurl_runtime_shutdown();
+    nurl_runtime_run();
+    ck_str(trace, "N", "a detached thread outlives the fiber runtime's stop, and sleeps as long as it meant to");
+
+    /* The fiber that asks goes on; the one that was parked does not. */
+    trace_reset();
+    parked_h = 0;
+    nurl_fiber_spawn(parker, 0);
+    nurl_fiber_spawn(stopper, (void *)'s');
+    nurl_runtime_run();
+    ck_str(trace, "psS", "a fiber's own stop leaves it running");
+    ck(nurl_fiber_unpark(parked_h) == 0, "a waker is told of an abandoned fiber");
+    nurl_runtime_run();
+    ck_str(trace, "psS", "which nothing runs again");
+    nurl_rwlock_destroy(&rw2);
+}
+
 /* ── 7. entropy ─────────────────────────────────────────────────── */
 
 static void test_entropy(void) {
@@ -663,6 +787,10 @@ int main(int argc, char **argv) {
     ck(nurl__bare_live_coros == 0, "no coroutine outlived the tests");
     if (nurl__bare_live_coros != 0)
         printf("       %lld coroutine(s) still allocated\n", nurl__bare_live_coros);
+
+    /* (After that count: a stop leaves the fibers it abandons, once they have
+     * run, where they stand.) */
+    test_stop();
 
     if (failures) { printf("sched_gate: %d of %d checks FAILED\n", failures, checks); return 1; }
     printf("sched_gate: %d checks ok\n", checks);

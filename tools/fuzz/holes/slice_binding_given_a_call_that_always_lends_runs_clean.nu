@@ -7,4 +7,4 @@ $ `stdlib/core/slice.nu`
 
 @ mk → [i { ^ [i | 7 8 9] }
 @ id [i a → [i { ^ a }
-@ main → i { : ~ [i x [i | 5] : [i t ( mk ) = x ( id t ) ( nurl_println_int . x 1 ) ^ 0 }
+@ main → i { : ~ [i x [i | 5] : [i t ( mk ) = x ( id t ) ( nurl_println_int . x length ) ^ 0 }

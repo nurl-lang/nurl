@@ -5,4 +5,4 @@
 @ mk → [i { ^ [i | 7 8 9] }
 @ f b c [i a → [i { ^ ? c ( mk ) a }
 @ g b c → [i { : [i l [i | 4 5] ^ ? c ( mk ) l }
-@ main → i { : [i a [i | 1 2] : [i x ( f T a ) : [i y ( f F a ) ( nurl_println_int . x 1 ) ( nurl_println_int . y 1 ) : [i z ( g F ) : [i w ( g T ) ( nurl_println_int . z 1 ) ( nurl_println_int . w 1 ) ( nurl_println_int . a 1 ) ^ 0 }
+@ main → i { : [i a [i | 1 2] : [i x ( f T a ) : [i y ( f F a ) ( nurl_println_int . x length ) ( nurl_println_int . y length ) : [i z ( g F ) : [i w ( g T ) ( nurl_println_int . z length ) ( nurl_println_int . w length ) ( nurl_println_int . a length ) ^ 0 }

@@ -2259,10 +2259,11 @@ def orMasks : List Nat → List Nat → List Nat
   | x :: xs, y :: ys => (x ||| y) :: orMasks xs ys
 
 /-- The mode a closure code's parameter `j` of type `vl` takes from its
-    type's union of changes `mk` (`__cu_mode`: `__summary_change`'s rule). -/
+    type's union of changes `mk` (`__cu_mode`: `__summary_change`'s rule, for
+    a `Vec`, a struct or an enum, as a function's parameter, `modeOf`). -/
 def cuMode (mk : List Nat) (j : Nat) (vl : Ty) : PMode :=
   match vl with
-  | .vec _ =>
+  | .vec _ | .prod _ _ | .sum _ _ =>
     let b := mk.getD j 0
     if b % 2 == 1 || (b / 8) % 2 == 1 || (b / 2) % 4 == 3 then .inout .drop
     else if (b / 2) % 2 == 1 then .inout .realloc

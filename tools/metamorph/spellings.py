@@ -237,7 +237,7 @@ CLASSES = [
         # Either site is a correct catch: the option-literal check, or the
         # general binding type-check the value hits on its way in. What
         # must NOT count is a syntax error in the template.
-        "expect_msg": ["payload of this option/result literal",
+        "expect_msg": ["the payload of this '",
                        "cannot initialise / assign a binding"],
         "spellings": {
             "int-into-string": prog("    : ?s o @ ?s { T 42 }\n"

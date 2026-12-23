@@ -670,6 +670,14 @@ jobs:
         # its program; this names the ones it forgot (7 s for 67 programs).
         run: ./tools/fuzz/holes/open_check.sh
 
+      - name: Threads and fibers under ThreadSanitizer
+        # Twelve corpus programs over the scheduler, channels, locks, the
+        # netpoller and a TLS + HTTP/3 pair: no data race in the runtime, in
+        # the library or in the program, after a control program with a race
+        # that must be reported (AGORA-1449; 34 s on 4 cores). The weekly
+        # fuzz run takes every test with threads (--all).
+        run: ./tools/tsan_gate.sh
+
       - name: A fiber's stack holds the deepest JSON in a plain -O0 build
         # -O0 colours no stack slot, so walking a JSON document at
         # JSON_MAX_DEPTH needs ~256 KB of stack there: four times what a
@@ -1133,6 +1141,14 @@ jobs:
         # and, worse, would have absorbed the regression if it came back.
         # Two seconds, and it uses the build/nurlc from ./build.sh above.
         run: ./tools/metamorph/spellings.py
+
+      - name: Type matrix (what nurlc accepts, LLVM accepts; what it refuses, it mends)
+        # tools/fuzz/typematrix.py: every construct with a value of every
+        # type in its places. A fixed 1/23 of the 140 000 programs here,
+        # about a minute; fuzz.yml compiles all of them every week. An
+        # accepted module goes through llvm-as; a refusal must point into
+        # the source, and the code it says to write must compile.
+        run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
 
       - name: trait declaration-order and method ABI gate
         run: ./tools/metamorph/trait_order.py
@@ -1751,6 +1767,9 @@ jobs:
 
       - name: panic journal nested-scope and owner-model controls
         run: python3 tools/tests/test_panic_journal.py
+
+      - name: a stop of the fiber runtime against another thread, each order
+        run: python3 tools/tests/test_runtime_stop_order.py
 
       - name: what a control group's memory limit leaves, wherever it is mounted
         run: python3 tools/tests/test_cgroup_mem.py

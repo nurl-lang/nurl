@@ -242,7 +242,7 @@ double special(long long which) { return which == 0 ? NAN : which == 1 ? INFINIT
                 run = subprocess.run([str(self.compiler), '--check', str(source)],
                     env=self.env, capture_output=True, timeout=60)
                 self.assertEqual(run.returncode, 1, run.stderr.decode(errors='replace'))
-                self.assertIn(b"'# b' of a float value", run.stderr)
+                self.assertIn(b"'# b' of a float is not a truth test", run.stderr)
 
 
 if __name__ == '__main__':

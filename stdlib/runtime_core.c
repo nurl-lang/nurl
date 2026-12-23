@@ -652,6 +652,29 @@ static inline void nurl__io_unlock(int held) { if (held) funlockfile(stdout); }
 #  define NURL_IO_UNLOCK() funlockfile(stdout)
 #endif
 
+/* A ThreadSanitizer build: the runtime tells it of the locks and the
+ * context switches it cannot see, and keeps the allocator cache off. */
+#if defined(__SANITIZE_THREAD__)
+#  define NURL_TSAN 1
+#elif defined(__has_feature)
+#  if __has_feature(thread_sanitizer)
+#    define NURL_TSAN 1
+#  endif
+#endif
+
+#ifdef NURL_TSAN
+/* ThreadSanitizer does not know stdout's FILE lock for a lock: tell it what
+ * one holder leaves to the next. */
+void __tsan_acquire(void *addr);
+void __tsan_release(void *addr);
+static inline void nurl__io_lock_tsan(void) { flockfile(stdout); __tsan_acquire(stdout); }
+static inline void nurl__io_unlock_tsan(void) { __tsan_release(stdout); funlockfile(stdout); }
+#  undef NURL_IO_LOCK
+#  undef NURL_IO_UNLOCK
+#  define NURL_IO_LOCK()   nurl__io_lock_tsan()
+#  define NURL_IO_UNLOCK() nurl__io_unlock_tsan()
+#endif
+
 #ifdef _WIN32
 /* ── A Windows console: text in and out as UTF-8 (AGORA-1134) ───────
  *
@@ -1174,21 +1197,23 @@ static void outbuf_reserve(size_t extra) {
 
 /* Push a buffering frame anchored at the current write position. */
 void nurl_print_buf_start(void) {
+    NURL_IO_LOCK();
     outbuf_init();
     if (g_outbuf_sp >= OUTBUF_STACK_MAX) {
         fputs("nurl_print_buf_start: stack overflow\n", stderr);
-        return;
+    } else {
+        struct OutbufFrame *f = &g_outbuf_stack[g_outbuf_sp++];
+        f->mode  = g_outbuf_mode;
+        f->start = g_outbuf_len;
+        g_outbuf_mode = 1;
     }
-    struct OutbufFrame *f = &g_outbuf_stack[g_outbuf_sp++];
-    f->mode  = g_outbuf_mode;
-    f->start = g_outbuf_len;
-    g_outbuf_mode = 1;
+    NURL_IO_UNLOCK();
 }
 
 static char *nurl__outbuf_adopt(char *p);  /* below the allocation counters */
 
 /* Hand back this frame's bytes as an owned copy; truncate to its start. */
-const char* nurl_print_buf_stop(void) {
+static char *nurl__print_buf_stop_locked(void) {
     outbuf_init();
     size_t start = 0;
     int    mode  = 0;   /* bottom of the stack falls back to stdout mode */
@@ -1220,6 +1245,12 @@ const char* nurl_print_buf_stop(void) {
     g_outbuf[start] = '\0';
     g_outbuf_mode = mode;
     return ret;
+}
+const char* nurl_print_buf_stop(void) {
+    NURL_IO_LOCK();
+    char *text = nurl__print_buf_stop_locked();
+    NURL_IO_UNLOCK();
+    return text;
 }
 
 /* The buffered output so far, for a reader that scans it while it grows
@@ -1261,11 +1292,13 @@ void nurl_print_buf_insert(long long frame, const char *s) {
 /* Clear ONLY when no buffering frame is active — preserves the parent
  * frame's bytes when called from inside a nested gen_closure_expr. */
 void nurl_print_buf_reset(void) {
+    NURL_IO_LOCK();
     outbuf_init();
     if (g_outbuf_sp == 0) {
         g_outbuf_len = 0;
         g_outbuf[0] = '\0';
     }
+    NURL_IO_UNLOCK();
 }
 
 /* Hard-unwind the whole buffering stack back to stdout mode. For
@@ -4490,8 +4523,11 @@ static unsigned long long nurl__actr_total(int freed) {
  * Per-thread heads mean no locking; a block may migrate threads through
  * the cache, which is fine — it stays an ordinary libc chunk. The cache
  * is compiled out under AddressSanitizer (recycling would blind ASan's
- * use-after-free and leak checks) and on libcs with no usable-size
- * query; NURL_ALLOC_CACHE=0 disables it at run time. */
+ * use-after-free and leak checks) and ThreadSanitizer (whose allocator
+ * starts a block at the start of a mapping, so there is no header word to
+ * probe, and which would take a block's next user for its last one), and
+ * on libcs with no usable-size query; NURL_ALLOC_CACHE=0 disables it at
+ * run time. */
 #if defined(__SANITIZE_ADDRESS__)
 #  define NURL__SC_ASAN 1
 #elif defined(__has_feature)
@@ -4499,7 +4535,7 @@ static unsigned long long nurl__actr_total(int freed) {
 #    define NURL__SC_ASAN 1
 #  endif
 #endif
-#if !defined(NURL__SC_ASAN) && !defined(__wasi__) && \
+#if !defined(NURL__SC_ASAN) && !defined(NURL_TSAN) && !defined(__wasi__) && \
     (defined(__GLIBC__) || defined(__APPLE__) || defined(_WIN32) || defined(__linux__))
 #  define NURL__SC_ENABLED 1
 #  if defined(__APPLE__)
@@ -4552,7 +4588,11 @@ enum {
 static NURL__SC_TLS void     *nurl__sc_head [NURL__SC_CLASSES];
 static NURL__SC_TLS unsigned  nurl__sc_count[NURL__SC_CLASSES];
 static NURL__SC_TLS int       nurl__sc_registered;
-static int nurl__sc_on = -1;   /* -1 unknown, 0 off, 1 on; benign race */
+/* -1 unknown, 0 off, 1 on. Any thread may be the first to ask, and each
+ * finds the same answer, so the accesses are relaxed atomics: a plain load
+ * on every target. (nurl__sc_hdr too: a thread that does not see it set yet
+ * asks the library, which gives the same size.) */
+static int nurl__sc_on = -1;
 
 #ifdef NURL__SC_ONE_THREAD
 static void nurl__sc_register(void) { nurl__sc_registered = 1; }
@@ -4592,7 +4632,7 @@ static void nurl__sc_register(void) {
 #  define NURL__SC_HDR_FAST 1
 static int nurl__sc_hdr = 0;
 static inline size_t nurl__sc_usable_fast(void *p) {
-    if (__builtin_expect(nurl__sc_hdr, 1)) {
+    if (__builtin_expect(__atomic_load_n(&nurl__sc_hdr, __ATOMIC_RELAXED), 1)) {
         /* volatile: the word lies before the object malloc returned, and
          * an optimiser may fold an ordinary read of it away. */
         size_t h = *(volatile size_t *)((char *)p - sizeof(size_t));
@@ -4631,7 +4671,7 @@ static int nurl__sc_on_valgrind(void) {
 static void nurl__sc_probe_hdr(void) {
     static const size_t sizes[] = { 1, 8, 16, 24, 25, 40, 64, 100, 200, 500, 1000, 4000 };
     int ok = 1;
-    if (nurl__sc_on_valgrind()) { nurl__sc_hdr = 0; return; }
+    if (nurl__sc_on_valgrind()) return;
     for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
         void *p = malloc(sizes[i]);
         if (!p) { ok = 0; break; }
@@ -4641,7 +4681,7 @@ static void nurl__sc_probe_hdr(void) {
         if ((h & 2) || (h & ~(size_t)7) - sizeof(size_t) != malloc_usable_size(p)) ok = 0;
         free(p);
     }
-    nurl__sc_hdr = ok;
+    __atomic_store_n(&nurl__sc_hdr, ok, __ATOMIC_RELAXED);
 }
 #  undef nurl__sc_usable
 #  define nurl__sc_usable(p) nurl__sc_usable_fast(p)
@@ -4652,12 +4692,13 @@ static void nurl__sc_probe_hdr(void) {}
 __attribute__((noinline, cold))
 static int nurl__sc_init(void) {
     const char *e = getenv("NURL_ALLOC_CACHE");
-    nurl__sc_on = !(e && e[0] == '0' && e[1] == '\0');
-    if (nurl__sc_on) nurl__sc_probe_hdr();
-    return nurl__sc_on;
+    int on = !(e && e[0] == '0' && e[1] == '\0');
+    if (on) nurl__sc_probe_hdr();
+    __atomic_store_n(&nurl__sc_on, on, __ATOMIC_RELAXED);
+    return on;
 }
 static inline int nurl__sc_live(void) {
-    int on = nurl__sc_on;
+    int on = __atomic_load_n(&nurl__sc_on, __ATOMIC_RELAXED);
     return __builtin_expect(on >= 0, 1) ? on : nurl__sc_init();
 }
 /* Floor size class of n (clamped to class 0 below 16), or -1 above the
@@ -5733,7 +5774,7 @@ static void nurl__free_draining(void *ptr) {
 static __thread struct nurl__actr *nurl__free_slot = NULL;
 /* A push registers the thread, and it pushes only with the cache on. */
 static inline void nurl__free_slot_open(void) {
-    if (nurl__sc_registered && nurl__sc_hdr) nurl__free_slot = nurl__actr_self;
+    if (nurl__sc_registered && __atomic_load_n(&nurl__sc_hdr, __ATOMIC_RELAXED)) nurl__free_slot = nurl__actr_self;
 }
 #else
 static inline void nurl__free_slot_open(void) {}
@@ -5846,7 +5887,7 @@ NURL_TLS_FN void nurl_free_nonnull(void *ptr) {
 static NURL__STASH_TLS void *nurl__stash[NURL__STASH_KINDS][NURL__STASH_DEPTH];
 static NURL__STASH_TLS int   nurl__stash_n[NURL__STASH_KINDS];
 static NURL__STASH_TLS int   nurl__stash_registered;
-static int nurl__stash_on = -1;   /* -1 unknown, 0 off, 1 on; benign race */
+static int nurl__stash_on = -1;   /* -1 unknown, 0 off, 1 on (atomic: threads that ask first find the same) */
 /* A parked block back to libc. free, not nurl_free: this runs from a
  * thread-exit destructor, after which the allocator cache's own flush may
  * already have run (destructor order is unspecified), and nothing parked is
@@ -5874,8 +5915,9 @@ static void nurl__stash_make_key(void) {
 __attribute__((noinline, cold))
 static int nurl__stash_init(void) {
     const char *e = getenv("NURL_STASH");
-    nurl__stash_on = !(e && e[0] == '0' && e[1] == '\0');
-    return nurl__stash_on;
+    int on = !(e && e[0] == '0' && e[1] == '\0');
+    __atomic_store_n(&nurl__stash_on, on, __ATOMIC_RELAXED);
+    return on;
 }
 __attribute__((noinline, cold))
 static void nurl__stash_register(void) {
@@ -5897,7 +5939,7 @@ NURL_TLS_FN void *nurl_stash_pop(long long kind) {
  * stash took it, 0 when the caller keeps it (kind full, stash off). */
 NURL_TLS_FN long long nurl_stash_push(long long kind, void *ctl) {
     if (!ctl || (unsigned long long)kind >= NURL__STASH_KINDS) return 0;
-    int on = nurl__stash_on;
+    int on = __atomic_load_n(&nurl__stash_on, __ATOMIC_RELAXED);
     if (__builtin_expect(on < 0, 0)) on = nurl__stash_init();
     if (!on) return 0;
     int n = nurl__stash_n[kind];
@@ -12046,6 +12088,14 @@ long long nurl_once_slot(long long id, long long candidate) {
                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return candidate;
     return expect;   /* the value already published */
 #endif
+}
+/* The value published in slot `id`, 0 while there is none: what a user asks
+ * first, on every use. Acquire, so that what the value points at is seen as
+ * it was when it was published; a copy of the value kept in a NURL global,
+ * whose accesses are relaxed, does not give that on a weakly ordered CPU. */
+long long nurl_once_get(long long id) {
+    if (id < 0 || id >= NURL_ONCE_SLOTS) return 0;
+    return __atomic_load_n(&nurl__once_slots[id], __ATOMIC_ACQUIRE);
 }
 
 /* A Weak's upgrade (stdlib/std/arc.nu): one more strong owner, but only

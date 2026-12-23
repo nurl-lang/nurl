@@ -16,6 +16,6 @@ $ `stdlib/core/string.nu`
 
 @ es sink ! D X q → v {}
 
-@ run i n → v { : W w @ W { n ( mk n ) } ( es . w r ) }
+@ run i n → v { : W w @ W { n ( mk n ) } : !D X q . w r ( es q ) }
 
 @ main → i { ( run 1 ) ^ 0 }

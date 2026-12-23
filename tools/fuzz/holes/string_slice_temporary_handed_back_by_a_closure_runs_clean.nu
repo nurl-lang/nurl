@@ -9,6 +9,6 @@ $ `stdlib/core/string.nu`
 @ main → i {
     : ( @ [String [String ) f \ [String a → [String { ^ a }
     : [String x ( f ( mks ) )
-    ( nurl_println_int . x 1 )
+    ( nurl_println_int . x length )
     ^ 0
 }

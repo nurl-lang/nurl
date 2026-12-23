@@ -9,7 +9,9 @@
 // asleep, and until when. A sleep armed in between found it awake, poked
 // nobody, and the poller slept in epoll_wait(-1) past the timer: the
 // sleeper never woke, and the seven waiting on what it held waited with it
-// (about 13 runs in 100 of one round hung on main; this runs thirty rounds, about 3 s).
+// (about 13 rounds in 100 hung). As many rounds as fit in eight seconds,
+// three at least and thirty at most: a round is 320 sleeps, one after the
+// other, and a millisecond's sleep takes 15 on Windows.
 // Work queued in that same window was slept through the same way.
 // requires: live fibers
 
@@ -42,10 +44,10 @@ $ `stdlib/std/time.nu`
 }
 
 @ main → i {
+    : i t0 ( monotonic_ms )
     : ~ i r 0
     : ~ i ok 0
-    ~ < r 30 { ? == ( __round ) 64000 { = ok + ok 1 } {} = r + r 1 }
-    ( nurl_print `rounds finished whole: ` )
-    ( nurl_println_int ok )
-    ^ 0
+    ~ & < r 30 | < r 3 < - ( monotonic_ms ) t0 8000 { ? == ( __round ) 64000 { = ok + ok 1 } {} = r + r 1 }
+    ( nurl_println ? == ok r `every round finished whole` `a round did not` )
+    ^ ? == ok r 0 1
 }

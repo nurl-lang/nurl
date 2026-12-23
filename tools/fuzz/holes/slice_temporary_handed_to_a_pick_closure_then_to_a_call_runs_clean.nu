@@ -3,7 +3,7 @@
 // main 977a74c: LeakSanitizer reported three slices never released.
 // map: §7.6 | A2 | runs-clean | - | agora #894: ( ln ( f ( mk ) T ) ): a pick-shaped closure's result handed straight on, and the same over a named slice
 @ mk → [i { ^ [i | 7 8 9] }
-@ ln [i a → i { ^ . a 1 }
+@ ln [i a → i { ^ . a length }
 
 @ main → i {
     : ( @ [i [i b ) f \ [i a b c → [i { ? c { ^ a } {} ^ [i | 1 2 3] }
@@ -14,6 +14,6 @@
     : [i t ( mk )
     ( nurl_println_int ( ln ( f t T ) ) )
     ( nurl_println_int ( ln ( f t F ) ) )
-    ( nurl_println_int . t 1 )
+    ( nurl_println_int . t length )
     ^ 0
 }

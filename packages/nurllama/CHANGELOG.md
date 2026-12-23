@@ -2,6 +2,31 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.5] — 2026-12-23
+
+### Performance
+
+- A long prompt of NemoChonk's streamed experts decodes an expert's weights
+  once for up to eight chunks, not once a chunk (AGORA-1544). A tile of the
+  experts' GEMM takes 64 positions, and what it costs is the decoding; a chunk
+  of 512 positions gives an expert a dozen. The picks of a layer are known
+  before its experts run, so the host now sorts those of eight chunks together
+  and the device runs them in rounds: the experts it holds while the others
+  load, then those as they come. The buffers are in the slots a prompt borrows
+  anyway. `tiles=` in the `[experts]` line under `NURLLAMA_VERBOSE` counts the
+  experts decoded. On an RTX 4090, warm, time to first token over HTTP, the
+  same text to the letter:
+
+  | prompt | 0.46.4 | 0.46.5 |
+  |---|---|---|
+  | 700 tokens | 1.85 s | 1.76 s |
+  | 1100 | 2.02 s | 1.93 s |
+  | 2000 | 2.60 s | 2.44 s |
+  | 8000 | 4.49 s | 3.61 s |
+  | 16 000 | 7.80 s | 5.88 s |
+  | 64 000 | 27.9 s | 19.6 s |
+  | 128 000 (one run) | 58.4 s | 39.8 s |
+
 ## [0.46.4] — 2026-12-23
 
 ### Performance

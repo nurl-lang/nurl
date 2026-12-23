@@ -30,7 +30,9 @@ unsafe & `c` @ nurl_fiber_detach i fiber → v
 
 unsafe & `c` @ nurl_fiber_park_with_mutex i mutex_h → v
 
-unsafe & `c` @ nurl_fiber_unpark i fiber_h → v
+// 1 when the fiber runs again; 0 when it never will, for a runtime_shutdown
+// abandoned it where it waits: a waker with more waiters takes the next one.
+unsafe & `c` @ nurl_fiber_unpark i fiber_h → i
 
 // A park with a deadline that a waker can race safely (runtime_ffi.c
 // §25): the fiber parks on a mutex its caller holds, released after the
@@ -39,7 +41,7 @@ unsafe & `c` @ nurl_fiber_unpark i fiber_h → v
 // write). 1 woken (no fd) or ready, 2 woken (with an fd), 0 timed out;
 // -1 not on a fiber (the mutex is still held). nurl_fiber_wake answers 1
 // when it woke the fiber, 0 when the deadline or the fd claimed it
-// first. A waiter woken either way relocks and re-checks.
+// first, or a runtime_shutdown abandoned it. A waiter woken either way relocks and re-checks.
 unsafe & `c` @ nurl_fiber_park_io_with_mutex_ms i mutex_h i fd i events i timeout_ms → i
 
 unsafe & `c` @ nurl_fiber_wake i fiber_h → i

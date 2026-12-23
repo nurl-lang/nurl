@@ -73,8 +73,6 @@ $ `stdlib/core/slice.nu`
 // independent lookups instead of eight dependent ones. 8 × 256 u32 entries,
 // 8 KiB, built once per process and shared (publish-once slot 7, the
 // registry is in stdlib/std/tls_server.nu).
-: ~ i g_crc32_tab8 0
-
 @ __crc32_tab8_build → ( Vec u32 ) {
     : ( Vec i ) t0 ( __crc32_table )
     : *i t0p ( vec_data [i] t0 )
@@ -92,11 +90,10 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __crc32_tab8 → ( Vec u32 ) {
-    ? == g_crc32_tab8 0 {
-        // The winner lives for the rest of the program, through the global.
-        = g_crc32_tab8 ( vec_publish_once [u32] 7 ( __crc32_tab8_build ) )
-    } {}
-    ^ @ ( Vec u32 ) { # s g_crc32_tab8 }
+    : ~ i w ( once_published 7 )
+    // The winner lives for the rest of the program.
+    ? == w 0 { = w ( vec_publish_once [u32] 7 ( __crc32_tab8_build ) ) } {}
+    ^ # ( Vec u32 ) w
 }
 
 // CRC-32 (IEEE, reflected, poly 0xEDB88320).

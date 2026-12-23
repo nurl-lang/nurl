@@ -7,5 +7,5 @@ $ `stdlib/core/slice.nu`
 
 @ mk → [i { ^ [i | 7 8 9] }
 @ pick [i a b fresh → [i { ? fresh { ^ [i | 4 5] } {} ^ a }
-@ run b fresh → v { : [i x ( pick ( mk ) fresh ) ( nurl_println_int . x 1 ) }
+@ run b fresh → v { : [i x ( pick ( mk ) fresh ) ( nurl_println_int . x length ) }
 @ main → i { ( run T ) ( run F ) ^ 0 }

@@ -96,6 +96,24 @@ look at the programs).
    copy of `build/nurlc`, so a concurrent `./build.sh` cannot replace the
    binary underneath it and a mutant can never be left in `compiler/tests/`.
 
+3c. **Type matrix** (`typematrix.py`) — every construct with a value of
+   every type in every one of its places, instead of random programs: a
+   type confusion is a pair, this construct and that type, and the pairs
+   can be listed. What nurlc accepts, LLVM must accept; what it refuses
+   must have a position, the source line and a caret, and none of the
+   compiler's own spellings (`i8*`, `%r4`). With `--cures` the code of the
+   error's "Write '…'" is put in the value's place, and the program must
+   compile. All 140 000 programs take about 25 minutes on 4 cores;
+   `--shard K/N` runs a part and `--only REGEX` one construct.
+
+   ```bash
+   python3 tools/fuzz/typematrix.py --cures --out /tmp/matrix
+   ```
+
+   A new construct is a line in `ONE` (one place), `DECLARED` (a place of a
+   declared type), `TWO` (two places) or `OWN` (a value in uses of its own
+   type); a new type is a line in `TYPES`.
+
 4. **Mutational parser fuzzer** (`fuzz_parsers.sh` + `fuzz_parsers.py` +
    `parse_harness.nu`) — the untrusted-input parsers, data formats and
    network protocols, against an ASan+UBSan+LSan harness; a crash /

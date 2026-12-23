@@ -1,0 +1,55 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_type_mistake_patterns.nu:9:10: error: the literal 300 is outside the values of the declared type 'u' (0..255). Declare the literal's own type, ': i byte 300', or write a value of the declared one.
+: u byte 300
+         ^
+compiler/tests/diag_type_mistake_patterns.nu:10:12: error: the literal 5000000000 is outside the values of the declared type 'i32' (-2147483648..2147483647). Declare the literal's own type, ': i wide 5000000000', or write a value of the declared one.
+: i32 wide 5000000000
+           ^
+compiler/tests/diag_type_mistake_patterns.nu:11:10: error: the global 'half' is declared 'f', and this is 'i'. Write '3.0'.
+: f half 3
+         ^
+compiler/tests/diag_type_mistake_patterns.nu:12:13: error: the global 'sixteen' is declared 'f', and this is 'i'. Write '16.0'.
+: f sixteen 0x10
+            ^
+compiler/tests/diag_type_mistake_patterns.nu:13:12: error: the literal 1.0e39 is outside the values of 'f32', whose largest is 3.4028235e38. Declare the global 'f'.
+: f32 huge 1.0e39
+           ^
+compiler/tests/diag_type_mistake_patterns.nu:16:37: error: the pattern 300 is outside the values of the matched type 'u' (0..255), so this arm could never be taken. Write a value it can hold, or remove the arm.
+@ match_a_byte u b → i { ^ ?? b { 300 → 1 _ → 0 } }
+                                  ^
+compiler/tests/diag_type_mistake_patterns.nu:21:49: error: the literal 300 is outside the values of the payload's type 'u' (0..255), so this arm could never be taken. Write a value it can hold, or remove the arm.
+@ match_a_payload Shape e → i { ^ ?? e { Side 300 → 1 _ → 0 } }
+                                              ^
+compiler/tests/diag_type_mistake_patterns.nu:23:46: error: a number after 'Name' is compared with its payload, and that is 's' (a raw string). Bind the payload and test it in a guard: 'Name v ? ( nurl_str_eq v `3` ) → …'.
+@ match_a_name Shape e → i { ^ ?? e { Name 3 → 1 _ → 0 } }
+                                           ^
+compiler/tests/diag_type_mistake_patterns.nu:25:45: error: a number after 'Off' is compared with its payload, and that is 'b'. Bind the payload and test it in a guard: 'Off v ? v → …'.
+@ match_a_flag Shape e → i { ^ ?? e { Off 1 → 1 _ → 0 } }
+                                          ^
+compiler/tests/diag_type_mistake_patterns.nu:27:46: error: a number after 'Off' is compared with its payload, and that is 'b'. Bind the payload and test it in a guard: 'Off v ? ! v → …'.
+@ match_no_flag Shape e → i { ^ ?? e { Off 0 → 1 _ → 0 } }
+                                           ^
+compiler/tests/diag_type_mistake_patterns.nu:29:46: error: a number after 'Mid' is compared with its payload, and that is 'f'. Bind the payload and test it in a guard: 'Mid v ? == v 1.0 → …'.
+@ match_a_float Shape e → i { ^ ?? e { Mid 1 → 1 _ → 0 } }
+                                           ^
+compiler/tests/diag_type_mistake_patterns.nu:31:48: error: a number after 'T' is compared with its payload, and that is 'String'. Bind the payload and test it in a guard: 'T v ? ( nurl_str_eq ( string_data v ) `3` ) → …'.
+@ match_a_string ? String o → i { ^ ?? o { T 3 → 1 _ → 0 } }
+                                             ^
+compiler/tests/diag_type_mistake_patterns.nu:33:37: error: an integer pattern matches an integer, and this '??' is over 's' (a raw string). Compare text: '? ( nurl_str_eq t `3` ) { … } { … }'.
+@ match_a_text s t → i { ^ ?? t { 3 → 1 _ → 0 } }
+                                  ^
+compiler/tests/diag_type_mistake_patterns.nu:35:41: error: an integer pattern matches an integer, and this '??' is over 'f'. Compare a float: '? == x 3.0 { … } { … }'.
+@ match_a_fraction f x → i { ^ ?? x { 3 → 1 _ → 0 } }
+                                      ^
+compiler/tests/diag_type_mistake_patterns.nu:37:42: error: an integer pattern matches an integer, and this '??' is over 'Shape' (an enum). An enum is matched by its variants: Dot Side Name Off Mid.
+@ match_a_shape Shape e → i { ^ ?? e { 3 → 1 _ → 0 } }
+                                       ^
+compiler/tests/diag_type_mistake_patterns.nu:39:44: error: 'Sde' is no variant of an enum in scope, and this '??' is over an integer. Did you mean 'Side'? An arm over an integer is a literal ('3 → …'), a variant's tag, or '_ → …' for every other value; to compare with a binding, write '? == n x { … } { … }'.
+@ match_a_misspelling i n → i { ^ ?? n { Sde → 1 _ → 0 } }
+                                         ^
+compiler/tests/diag_type_mistake_patterns.nu:43:48: error: 'Side' names a variant of enum 'Shape', and this '??' is over 's' (a raw string), which has none. Compare text with '( nurl_str_eq a b )' or '( string_eq a b )'.
+@ match_a_text_by_variant s t → i { ^ ?? t { Side → 1 _ → 0 } }
+                                             ^
+error: aborting due to 17 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

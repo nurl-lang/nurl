@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_opt_payload_type_mismatch.nu:26:24: error: payload of this option/result literal has type 'i' but the declared payload type is 's' — NURL does not convert between them implicitly. Declare the option/result over the type you are storing, or convert the value first.
+compiler/tests/diag_opt_payload_type_mismatch.nu:26:21: error: the payload of this '?s' is 's' (a raw string), and the value is 'i'. A raw 's' kept here is a view of text something else owns, and nothing would own a number's text: make its type 'String', in the declaration and in the literal, and write '( string_from ( nurl_str_int 42 ) )'. 'string_from' is not imported here. It is defined in stdlib/core/string.nu — add this line at the top of the file:  $ `stdlib/core/string.nu`
     : ?s o @ ?s { T 42 }
-                       ^
+                    ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.10] — 2026-12-22
+
+### Fixed
+
+- `pqc kat` corrupts the ciphertext by the byte that is there: the
+  rejection check flips the low bit of byte 0. It wrote the low byte of
+  the buffer's address, flipped, which differs from run to run and in one
+  run out of 256 is the byte itself, so that nothing was corrupted and the
+  check failed.
+
 ## [0.2.9] — 2026-12-15
 
 ### Fixed

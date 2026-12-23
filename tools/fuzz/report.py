@@ -13,6 +13,7 @@
 # Usage:  report.py [--out FUZZRESULTS.md] summary1.json [summary2.json ...]
 
 import argparse
+import collections
 import datetime
 import json
 import os
@@ -46,6 +47,12 @@ FAMILY_DESC = {
         "closure bodies) and nested. Each MUST be rejected, with the "
         "diagnostic that violation deserves — a program that compiles, or "
         "one rejected for an unrelated reason, is the finding",
+    "type-matrix":
+        "`typematrix.py` — every construct with a value of every type in "
+        "every one of its places: what nurlc accepts, `llvm-as` and clang "
+        "accept; what it refuses has a position, the source line and a "
+        "caret, and the program compiles once the code its message says to "
+        "write stands in the value's place",
     "parser-mutational":
         "`fuzz_parsers.py` — mutated seeds, real captures and generated "
         "message streams for the untrusted-input parsers against an "
@@ -68,6 +75,9 @@ def sh(cmd):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(ROOT, "FUZZRESULTS.md"))
+    ap.add_argument("--expect", action="append", default=[],
+                    help="FAMILY or FAMILY=N: a family that must have a summary, or N of them: "
+                         "with fewer the run is reported as incomplete")
     ap.add_argument("summaries", nargs="*")
     args = ap.parse_args()
 
@@ -87,8 +97,14 @@ def main():
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
 
     total_findings = sum(r.get("findings", 0) + r.get("buildfail", 0) for r in runs)
+    # (A leg that did not end wrote no summary: it was not clean.)
+    got = collections.Counter(r.get("family") for r in runs)
+    absent = [f for f, _, n in (e.partition("=") for e in args.expect) if got[f] < int(n or 1)]
     status = "✅ **clean** — no findings" if total_findings == 0 else \
         f"❌ **{total_findings} finding(s)** — reproducers in `tools/fuzz/failures/` (workflow artifact)"
+    if absent:
+        status = (f"❌ **incomplete** — no result from a leg of {', '.join(f'`{f}`' for f in absent)}; "
+                  f"{total_findings} finding(s) in the rest")
 
     lines = []
     a = lines.append
@@ -114,6 +130,10 @@ def main():
             else:
                 cfg = f"iters={r.get('size')} rng-seed={r.get('seed_start')}"
             execs = r.get("size", 0)
+        elif fam == "type-matrix":
+            cures = r.get("cures") or {}
+            cfg = f"{r.get('accepted')} accepted, {r.get('rejected')} rejected, {cures.get('mended', 0)} mended"
+            execs = r.get("executions", 0)
         elif fam == "reject-inverse":
             cfg = (f"seeds {r.get('seed_start')}–"
                    f"{r.get('seed_start', 1) + r.get('seed_count', 0) - 1}, "
