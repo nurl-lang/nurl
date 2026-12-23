@@ -26,6 +26,17 @@ $ `stdlib/net/rendezvous.nu`
     }
 }
 
+@ record_of ( Vec u ) b → PeerRecord {
+    // One byte more is no record.
+    : ( Vec u ) longer ( vec_clone [u] b )
+    ( vec_push [u] longer # u 0 )
+    ?? ( rz_record_decode longer ) { T _ → { ( nurl_println `a record and a byte: believed` ) } F → {} }
+    ?? ( rz_record_decode b ) {
+        T r → { ^ r }
+        F → { ( nurl_print `did not decode\n` ) ^ ( peer_record_new ( vec_new [u] ) `` 0 ) }
+    }
+}
+
 @ check_record PeerRecord r ( Vec u ) wantpk → v {
     ( pb `  pubkey matches: ` ( veq ( peer_record_pubkey r ) wantpk ) )
     ( pb `  relay host: ` & != 0 ( nurl_str_eq ( string_data ( peer_record_relay_host r ) ) `relay.example` ) == ( peer_record_relay_port r ) 8443 )
@@ -44,7 +55,7 @@ $ `stdlib/net/rendezvous.nu`
     // ── record codec round trip ──────────────────────────────────
     ( nurl_print `record codec:\n` )
     : ( Vec u ) enc ( rz_record_encode r )
-    : PeerRecord dp ( rz_record_decode enc )
+    : PeerRecord dp ( record_of enc )
     ( check_record dp pk )
     ( peer_record_free dp )
     ( vec_free [u] enc )
@@ -54,7 +65,7 @@ $ `stdlib/net/rendezvous.nu`
     ?? ( rz_parse reg ) {
         T f → {
             ( pb `register type: ` == . f ftype ( rz_register ) )
-            : PeerRecord d2 ( rz_record_decode . f body )
+            : PeerRecord d2 ( record_of . f body )
             ( nurl_print `register record:\n` ) ( check_record d2 pk )
             ( peer_record_free d2 )
             ( rz_frame_free f )

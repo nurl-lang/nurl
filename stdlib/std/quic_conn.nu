@@ -211,6 +211,13 @@ $ `stdlib/std/thread.nu`
 
 // ── the connection ───────────────────────────────────────────────
 
+// A connection ID the peer gave us, with its sequence number.
+: QcPeerCid { i seq ( Vec u ) cid }
+
+// Control frames of ours that wait for the congestion window, at most: a
+// peer that asks for answers and acknowledges none would grow the queue.
+: i QC_MAX_CONTROL 65536
+
 : QuicConnImpl {
     i state
     i now
@@ -226,9 +233,10 @@ $ `stdlib/std/thread.nu`
     i cid_next_seq
     i cid_extra_issued
     i cid_lead1  // 0, or 1 + the byte every ID this endpoint issues starts with (quic_conn_set_cid_lead)
-    ( Vec u ) peer_cids
-    ( Vec i ) peer_cid_seqs
-    i peer_cid_retire_prior
+    i place  // the listener's (_quic_conn_place)
+    ( Vec QcPeerCid ) peer_cids  // the IDs of the peer's we may send to; empty until it issues one
+    i peer_cid_cur  // the sequence number of the one we send to (`dcid`)
+    i peer_cid_retire_prior  // it asked us to retire every one below this
     i validated
     i bytes_recv
     i bytes_sent
@@ -341,6 +349,18 @@ $ `stdlib/std/thread.nu`
 
 @ quic_conn_default_max_streams_uni → i { ^ 3 }
 
+// The state itself, for a test that feeds it frames.
+@ _quic_conn_ptr QuicConn h → *QuicConnImpl { ^ ( __QuicConn_ptr h ) }
+
+// The listener's place for this connection in its deadline heap
+// (std/quic_server.nu); nothing here reads it.
+@ _quic_conn_place QuicConn c__h → i { ^ . ( __QuicConn_ptr c__h ) place }
+
+@ _quic_conn_set_place QuicConn c__h i k → v {
+    : *QuicConnImpl c ( __QuicConn_ptr c__h )
+    = . c place k
+}
+
 // Every connection ID this endpoint issues from now on starts with
 // `lead` (0..255): a listener with a loop per worker names the loop that
 // owns the connection in its IDs (quic_server_steer), so a datagram that
@@ -380,8 +400,8 @@ $ `stdlib/std/thread.nu`
     ( vec_push [i] . c cid_seqs 0 )
     = . c cid_next_seq 1
     = . c cid_extra_issued 0
-    = . c peer_cids ( vec_new [u] )
-    = . c peer_cid_seqs ( vec_new [i] )
+    = . c peer_cids ( vec_new [QcPeerCid] )
+    = . c peer_cid_cur 0
     = . c peer_cid_retire_prior 0
     = . c validated 0
     = . c bytes_recv 0
@@ -1234,6 +1254,52 @@ $ `stdlib/std/thread.nu`
     ^ 0
 }
 
+// NEW_CONNECTION_ID (§19.15, §5.1). The peer's IDs we hold are the ones it
+// has not asked us to retire, so there are never more than our
+// active_connection_id_limit of them; the ID it began with is number 0.
+@ _qc_new_peer_cid inout QuicConnImpl c i seq i rpt ( Vec u ) cid → i {
+    // the peer chose a zero-length connection id: it may not then send us more
+    ? == ( vec_len [u] . c dcid ) 0 { ( __qc_fail c 0 ( quic_err_protocol_violation ) 24 ) ^ 1 } {}
+    ? > rpt seq { ( __qc_fail c 0 ( quic_err_frame_encoding ) 24 ) ^ 1 } {}
+    ? > ( vec_len [u] . c ctl2 ) QC_MAX_CONTROL { ( __qc_fail c 0 ( quic_err_connection_id_limit ) 24 ) ^ 1 } {}
+    ? == 0 ( vec_len [QcPeerCid] . c peer_cids ) {
+        ( vec_push [QcPeerCid] . c peer_cids @ QcPeerCid { 0 ( bytes_slice . c dcid 0 ( vec_len [u] . c dcid ) ) } )
+    } {}
+    // one it has asked us to retire already: retired as it comes
+    ? < seq . c peer_cid_retire_prior { ( quic_push_retire_connection_id . c ctl2 seq ) ^ 0 } {}
+    // a number we know repeats the same id
+    : ~ b known F
+    : ~ b clash F
+    ~ p . c peer_cids { ? == . p seq seq { = known T = clash ! ( bytes_eq . p cid cid ) } {} }
+    ? clash { ( __qc_fail c 0 ( quic_err_protocol_violation ) 24 ) ^ 1 } {}
+    ? ! known { ( vec_push [QcPeerCid] . c peer_cids @ QcPeerCid { seq ( bytes_slice cid 0 ( vec_len [u] cid ) ) } ) } {}
+    ? > rpt . c peer_cid_retire_prior {
+        = . c peer_cid_retire_prior rpt
+        : ~ i k 0
+        ~ < k ( vec_len [QcPeerCid] . c peer_cids ) {
+            : i s . ( vec_at [QcPeerCid] . c peer_cids k ) seq
+            ? < s rpt {
+                ( quic_push_retire_connection_id . c ctl2 s )
+                : ?QcPeerCid _gone ( vec_remove [QcPeerCid] . c peer_cids k )
+            } { = k + k 1 }
+        }
+        // the one we send to is retired: on to the next
+        ? < . c peer_cid_cur rpt {
+            : ~ i lo -1
+            ~ p . c peer_cids { ? | < lo 0 < . p seq lo { = lo . p seq } {} }
+            ~ p . c peer_cids {
+                ? == . p seq lo {
+                    ( vec_clear [u] . c dcid )
+                    ( bytes_extend_bytes . c dcid . p cid )
+                } {}
+            }
+            = . c peer_cid_cur lo
+        } {}
+    } {}
+    ? > ( vec_len [QcPeerCid] . c peer_cids ) ( quic_tp_active_connection_id_limit . c local_tp ) { ( __qc_fail c 0 ( quic_err_connection_id_limit ) 24 ) ^ 1 } {}
+    ^ 0
+}
+
 @ __qc_on_frame inout QuicConnImpl c i space QuicFrame f → i {
     : i ft ( quic_frame_type f )
     ? | == ft 0 == ft 1 { ^ 0 } {}
@@ -1324,54 +1390,7 @@ $ `stdlib/std/thread.nu`
         ^ 0
     } {}
     ? == ft 24 {
-        // the peer chose a zero-length connection id: it may not then send us more
-        ? == ( vec_len [u] . c dcid ) 0 { ( __qc_fail c 0 10 ft ) ^ 1 } {}
-        : i seq ( quic_frame_a f )
-        : i rpt ( quic_frame_b f )
-        : i cl ( quic_frame_c f )
-        : ( Vec u ) cid ( bytes_slice ( quic_frame_bytes f ) 0 cl )
-        // known sequence number: must repeat the same id
-        : ~ i k 0
-        : ~ b known F
-        ~ < k ( vec_len [i] . c peer_cid_seqs ) {
-            ? == ( __qc_ri . c peer_cid_seqs k ) seq { = known T } {}
-            = k + k 1
-        }
-        ? ! known {
-            ( vec_push [i] . c peer_cid_seqs seq )
-            ( bytes_extend_bytes . c peer_cids cid )
-        } {}
-        // RFC 9000 §19.15 — Retire Prior To MUST NOT exceed the Sequence
-        // Number. Without this a single frame with rpt = seq = 2^60 drove
-        // the retire loop ~4.6e18 iterations (CPU hang + OOM building
-        // RETIRE_CONNECTION_ID frames). This bounds rpt to this frame's
-        // seq, and the loop below is bounded independently by the number
-        // of peer CIDs we actually hold.
-        ? > rpt seq { ( __qc_fail c 0 ( quic_err_frame_encoding ) ft ) ^ 1 } {}
-        // Retire the peer CIDs the request covers. We iterate the CIDs we
-        // TRACK (peer_cid_seqs), retiring those with a sequence below rpt
-        // and at or above the previous retire mark — never the raw integer
-        // range [old_rpt, rpt), so the work is bounded by how many CIDs the
-        // peer has actually issued us, not by the attacker-chosen rpt.
-        ? > rpt . c peer_cid_retire_prior {
-            : ~ i rk 0
-            ~ < rk ( vec_len [i] . c peer_cid_seqs ) {
-                : i rseq ( __qc_ri . c peer_cid_seqs rk )
-                ? & >= rseq . c peer_cid_retire_prior < rseq rpt {
-                    ( quic_push_retire_connection_id . c ctl2 rseq )
-                } {}
-                = rk + rk 1
-            }
-            = . c peer_cid_retire_prior rpt
-        } {}
-        : ~ i active 0
-        = k 0
-        ~ < k ( vec_len [i] . c peer_cid_seqs ) {
-            ? >= ( __qc_ri . c peer_cid_seqs k ) . c peer_cid_retire_prior { = active + active 1 } {}
-            = k + k 1
-        }
-        ? > active ( quic_tp_active_connection_id_limit . c local_tp ) { ( __qc_fail c 0 ( quic_err_connection_id_limit ) ft ) ^ 1 } {}
-        ^ 0
+        ^ ( _qc_new_peer_cid c ( quic_frame_a f ) ( quic_frame_b f ) ( bytes_slice ( quic_frame_bytes f ) 0 ( quic_frame_c f ) ) )
     } {}
     ? == ft 25 {
         : i seq ( quic_frame_a f )
@@ -1395,7 +1414,8 @@ $ `stdlib/std/thread.nu`
         }
         ^ 0
     } {}
-    ? == ft 26 { ( quic_push_path_response . c ctl2 ( quic_frame_bytes f ) ) ^ 0 } {}
+    // (a challenge the queue has no room for goes unanswered, as a lost one)
+    ? == ft 26 { ? < ( vec_len [u] . c ctl2 ) QC_MAX_CONTROL { ( quic_push_path_response . c ctl2 ( quic_frame_bytes f ) ) } {} ^ 0 } {}
     ? == ft 27 { ^ 0 } {}
     ? | == ft 28 == ft 29 {
         // the peer is closing: drain (§10.2.2); its code and reason are

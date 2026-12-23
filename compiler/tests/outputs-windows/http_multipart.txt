@@ -50,3 +50,8 @@ OUTPUT
   username=0
   role=1
   missing=-1
+filename report;final.pdf (4 bytes)
+filename a \"b;c\" d.txt (4 bytes)
+filename plain.txt (4 bytes)
+boundary of 70: parts=1
+boundary of 71: parts=0

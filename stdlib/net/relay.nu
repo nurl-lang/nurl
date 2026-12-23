@@ -40,7 +40,11 @@
 // for table work, never across I/O), and each connection's outbound
 // stream by having exactly one writer — a fiber per registered connection
 // draining that connection's queue. Every other fiber only enqueues, so
-// two frames can never interleave on one socket. Path-upgrade (start relayed,
+// two frames can never interleave on one socket. A queue holds
+// RELAY_MAX_QUEUED bytes at most: a frame for a peer that does not read is
+// dropped then, as a datagram is. Whoever can reach the port can register, so
+// the tables have limits too, and a peer leaves nothing in them when its
+// connection ends. Path-upgrade (start relayed,
 // punch in the background, promote to direct, demote when direct goes quiet)
 // is wired at the transport seam in Phase 4 — this module is the relay leg.
 //
@@ -55,8 +59,10 @@ $ `stdlib/std/net.nu`
 $ `stdlib/std/async.nu`
 $ `stdlib/std/channel.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/atomic.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
 $ `stdlib/core/rcbox.nu`
-$ `stdlib/core/box.nu`
 
 // runtime client dial (the listen/accept/read/write/close ops are nurlc
 // builtins reached via std/net.nu; only the dial needs an extern decl).
@@ -83,11 +89,10 @@ $ `stdlib/core/box.nu`
 // single relayed message. Group/unicast audio and gossip frames are tiny; this
 // is only an upper bound, so they are unaffected.
 
-@ __rcpy ( Vec u ) v → ( Vec u ) {
-    : ( Vec u ) o ( vec_with_cap [u] ( vec_len [u] v ) )
-    ( vec_extend [u] o v )
-    ^ o
-}
+// A peer's name: a static X25519 public key.
+: i RELAY_PK_LEN 32
+
+@ __rcpy ( Vec u ) v → ( Vec u ) { ^ ( bytes_slice v 0 ( vec_len [u] v ) ) }
 
 @ __rveq ( Vec u ) a ( Vec u ) b → b {
     : i n ( vec_len [u] a )
@@ -161,37 +166,22 @@ $ `stdlib/core/box.nu`
 // gid of a length-delimited GROUP-SEND body.
 @ relay_gsend_gid ( Vec u ) body → ( Vec u ) {
     : i glen ?? ( bytes_read_u16_be body 0 ) { T x → # i x F → 0 }
-    : ( Vec u ) gid ( vec_with_cap [u] glen )
-    : ~ i k 0
-    ~ < k glen { ?? ( vec_get [u] body + 2 k ) { T b → ( vec_push [u] gid b ) F → {} } = k + k 1 }
-    ^ gid
+    ^ ( bytes_slice body 2 + 2 glen )
 }
 
 // payload of a length-delimited GROUP-SEND body (everything past the gid).
 @ relay_gsend_payload ( Vec u ) body → ( Vec u ) {
     : i glen ?? ( bytes_read_u16_be body 0 ) { T x → # i x F → 0 }
-    : i start + 2 glen
-    : i n ( vec_len [u] body )
-    : ( Vec u ) pl ( vec_new [u] )
-    : ~ i k start
-    ~ < k n { ?? ( vec_get [u] body k ) { T b → ( vec_push [u] pl b ) F → {} } = k + k 1 }
-    ^ pl
+    ^ ( bytes_slice body + 2 glen ( vec_len [u] body ) )
 }
 
 // First 32 bytes of a FORWARD/DELIVER body = the peer pubkey.
 @ relay_body_pk ( Vec u ) body → ( Vec u ) {
-    : ( Vec u ) pk ( vec_with_cap [u] 32 )
-    : ~ i k 0
-    ~ < k 32 { ?? ( vec_get [u] body k ) { T b → ( vec_push [u] pk b ) F → {} } = k + k 1 }
-    ^ pk
+    ^ ( bytes_slice body 0 RELAY_PK_LEN )
 }
 // Remaining bytes = the opaque payload.
 @ relay_body_payload ( Vec u ) body → ( Vec u ) {
-    : i n ( vec_len [u] body )
-    : ( Vec u ) pl ( vec_new [u] )
-    : ~ i k 32
-    ~ < k n { ?? ( vec_get [u] body k ) { T b → ( vec_push [u] pl b ) F → {} } = k + k 1 }
-    ^ pl
+    ^ ( bytes_slice body RELAY_PK_LEN ( vec_len [u] body ) )
 }
 
 // Parse one frame from the front of a buffer. None if incomplete / oversize.
@@ -202,10 +192,7 @@ $ `stdlib/core/box.nu`
     : i len ?? ( bytes_read_u32_be buf 1 ) { T x → # i x F → -1 }
     ? > len ( _relay_max ) { ^ @ ?RelayFrame { F # RelayFrame 0 } } {}
     ? < n + 5 len { ^ @ ?RelayFrame { F # RelayFrame 0 } } {}
-    : ( Vec u ) body ( vec_with_cap [u] len )
-    : ~ i k 0
-    ~ < k len { ?? ( vec_get [u] buf + 5 k ) { T b → ( vec_push [u] body b ) F → {} } = k + k 1 }
-    ^ @ ?RelayFrame { T @ RelayFrame { ftype body } }
+    ^ @ ?RelayFrame { T @ RelayFrame { ftype ( bytes_slice buf 5 + 5 len ) } }
 }
 
 // ── streaming frame reader (TcpConn) ─────────────────────────────
@@ -221,7 +208,8 @@ $ `stdlib/core/box.nu`
 // close/error always fails. A generous retry bound stops a peer that dies
 // mid-frame from spinning forever.
 @ __read_exact TcpConn c i n → ?( Vec u ) {
-    : ( Vec u ) buf ( vec_with_cap [u] n )
+    // (The length is the peer's word: room for the first bytes, not for 16 MiB.)
+    : ( Vec u ) buf ( vec_with_cap [u] ? < n 65536 n 65536 )
     : ~ b fail F
     : ~ i got 0
     : ~ i idle 0
@@ -271,29 +259,53 @@ $ `stdlib/core/box.nu`
 // Relay SERVER — pubkey → connection table, opaque forwarding.
 // ════════════════════════════════════════════════════════════════
 
+: i RELAY_MAX_CLIENTS 16384  // registered connections
+
+: i RELAY_MAX_PER_KEY 16  // connections registered under one pubkey
+
+: i RELAY_MAX_GROUPS 256  // groups one connection is in
+
+: i RELAY_MAX_GID 256  // bytes of a group id
+
+: i RELAY_MAX_QUEUED 67108864  // bytes waiting for one connection
+
+// One registered connection. Its reader and its writer each hold it, and the
+// tables do for as long as it is live.
 : RelayEntry {
-    ( Vec u ) pubkey
+    i id  // the server's number for the connection
+    ( Vec u ) pubkey  // written by the reader, under the table lock
     TcpConn conn
-    i live  // 1 = registered + connected, 0 = gone (written under the table lock)
-    ( Channel ( Vec u ) ) outq  // frames for this conn; its writer fiber is the only reader
+    Atomic live  // 1 = registered + connected, 0 = gone
+    ( Channel RelayOut ) outq  // frames for this conn; its writer fiber is the only reader
+    Atomic queued  // bytes in outq
+    ( Vec ( Vec u ) ) groups  // the ids of the groups it is in (under the table lock)
 }
 
-: GroupEntry {
-    ( Vec u ) gid  // 32-byte group id
-    ( Vec s ) members  // *RelayEntry, NON-owning (entries owned via clients)
-}
+// A frame on its way out. One frame may wait in many queues, so they share
+// its bytes, which nobody changes.
+: RelayOut { ( Shared RelayBytes ) frame }
+
+: RelayBytes { ( Vec u ) bytes }
+
+: GroupEntry { ( HashMap i ( Shared RelayEntry ) ) members }
 
 : RelayServerImpl {
     TcpListener lst
-    ( Vec ( Box RelayEntry ) ) clients
-    ( Vec ( Box GroupEntry ) ) groups
-    i verbose  // 1 = log peer connect/disconnect to stdout
-    Mutex tlock  // guards clients, groups and every entry's live flag
+    ( HashMap ( Vec u ) ( Vec ( Shared RelayEntry ) ) ) clients  // by pubkey, first come first
+    ( HashMap ( Vec u ) ( Shared GroupEntry ) ) groups
+    i nclients
+    i next_id
+    Atomic verbose  // 1 = log peer connect/disconnect to stdout
+    Mutex tlock  // guards the tables and the counts
 }
 
 // A RelayServer is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
 // every copy is the same server, and the last owner releases it.
 : RelayServer { ( Shared RelayServerImpl ) ctl }
+
+// Its tables are changed under its lock and the rest is atomic, so a copy
+// may stop the server that another thread runs.
+% Sync RelayServer {}
 
 @ RelayServer_share RelayServer h → RelayServer { ^ @ RelayServer { ( shared_clone [RelayServerImpl] . h ctl ) } }
 
@@ -303,17 +315,40 @@ $ `stdlib/core/box.nu`
 
 @ relay_server_start s host i port → !RelayServer NetErr {
     : !TcpListener NetErr lr ( tcp_listen host port )
-    : !RelayServer NetErr out ?? lr {
-        T l → @ !RelayServer NetErr { T @ RelayServer { ( shared_new [RelayServerImpl] @ RelayServerImpl { l ( vec_new [( Box RelayEntry )] ) ( vec_new [( Box GroupEntry )] ) 0 ( mutex_new ) } ) } }
+    ^ ?? lr {
+        T l → @ !RelayServer NetErr { T @ RelayServer { ( shared_new [RelayServerImpl] @ RelayServerImpl {
+                    l ( map_new [( Vec u ) ( Vec ( Shared RelayEntry ) )] ) ( map_new [( Vec u ) ( Shared GroupEntry )] ) 0 0 ( atomic_new 0 ) ( mutex_new ) } ) } }
         F e → @ !RelayServer NetErr { F e }
     }
-    ^ out
 }
 
 // Enable/disable connect/disconnect logging (off by default).
 @ relay_server_set_verbose RelayServer rs__h i v → v {
     : *RelayServerImpl rs ( __RelayServer_ptr rs__h )
-    = . rs verbose v
+    ( atomic_store . rs verbose v )
+}
+
+// The connections registered now, and the groups that have a member.
+@ relay_server_clients RelayServer rs__h → i {
+    : *RelayServerImpl rs ( __RelayServer_ptr rs__h )
+    ( mutex_lock . rs tlock )
+    : i n . rs nclients
+    ( mutex_unlock . rs tlock )
+    ^ n
+}
+
+@ relay_server_groups RelayServer rs__h → i {
+    : *RelayServerImpl rs ( __RelayServer_ptr rs__h )
+    ( mutex_lock . rs tlock )
+    : i n ( map_len [( Vec u ) ( Shared GroupEntry )] . rs groups )
+    ( mutex_unlock . rs tlock )
+    ^ n
+}
+
+// The port the server listens on (the one the system chose for port 0).
+@ relay_server_port RelayServer rs__h → i {
+    : *RelayServerImpl rs ( __RelayServer_ptr rs__h )
+    ^ ( tcp_local_port . rs lst )
 }
 
 // Log a short, readable peer id (first 4 pubkey bytes as hex) with a sign.
@@ -325,63 +360,180 @@ $ `stdlib/core/box.nu`
     ( nurl_print ( string_data hex ) ) ( nurl_print `\n` )
 }
 
-// A new entry for connection `c`. Caller holds the table lock.
-@ __relay_register_conn * RelayServerImpl rs TcpConn c ( Vec u ) pk → s {
-    : ( Box RelayEntry ) e__b ( box_zero [RelayEntry] )
-    : *RelayEntry e # *RelayEntry ( box_ptr [RelayEntry] e__b )
-    = . e pubkey ( __rcpy pk )
-    = . e conn c
-    = . e live 1
-    = . e outq ( chan_new [( Vec u )] )
-    ( vec_push [( Box RelayEntry )] . rs clients e__b )
-    ^ # s e
+// Both tables are keyed by bytes a stranger chose.
+@ __rk_hash ( Vec u ) k → i { ^ ( hash_untrusted_bytes ( slice_from_vec [u] k ) ) }
+
+@ __rk_get [V] ( HashMap ( Vec u ) V ) m ( Vec u ) k → ?V {
+    ^ ( map_get [( Vec u ) V] m k \ ( Vec u ) x → i { ^ ( __rk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __rveq x y ) } )
 }
 
-// The live entry registered under `pk`, or 0. Caller holds the table lock.
-@ __relay_find * RelayServerImpl rs ( Vec u ) pk → s {
-    : i n ( vec_len [( Box RelayEntry )] . rs clients )
-    : ~ s found # s 0
+@ __rk_set [V] ( HashMap ( Vec u ) V ) m ( Vec u ) k sink V v → v {
+    ( map_set [( Vec u ) V] m k v \ ( Vec u ) x → i { ^ ( __rk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __rveq x y ) } )
+}
+
+@ __rk_remove [V] ( HashMap ( Vec u ) V ) m ( Vec u ) k → v {
+    ( map_remove [( Vec u ) V] m k \ ( Vec u ) x → i { ^ ( __rk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __rveq x y ) } )
+}
+
+@ __relay_ent ( Shared RelayEntry ) e → *RelayEntry { ^ ( shared_ptr [RelayEntry] e ) }
+
+// Everything from here to __relay_group_of reads or edits the tables:
+// callers hold the table lock.
+
+// Register `e` under `pk`. F when the server or the key has no room.
+@ __relay_bind * RelayServerImpl rs ( Shared RelayEntry ) e ( Vec u ) pk → b {
+    ?? ( __rk_get [( Vec ( Shared RelayEntry ) )] . rs clients pk ) {
+        T same → {
+            ? >= ( vec_len [( Shared RelayEntry )] same ) RELAY_MAX_PER_KEY { ^ F } {}
+            ( vec_push [( Shared RelayEntry )] same ( shared_clone [RelayEntry] e ) )
+        }
+        F → {
+            : ( Vec ( Shared RelayEntry ) ) one ( vec_new [( Shared RelayEntry )] )
+            ( vec_push [( Shared RelayEntry )] one ( shared_clone [RelayEntry] e ) )
+            ( __rk_set [( Vec ( Shared RelayEntry ) )] . rs clients ( __rcpy pk ) one )
+        }
+    }
+    = . ( __relay_ent e ) pubkey ( __rcpy pk )
+    ^ T
+}
+
+@ __relay_unbind * RelayServerImpl rs ( Shared RelayEntry ) e → v {
+    : *RelayEntry me ( __relay_ent e )
+    : ~ b empty F
+    ?? ( __rk_get [( Vec ( Shared RelayEntry ) )] . rs clients . me pubkey ) {
+        T same → {
+            : ~ i k 0
+            ~ < k ( vec_len [( Shared RelayEntry )] same ) {
+                ? == . ( __relay_ent ( vec_at [( Shared RelayEntry )] same k ) ) id . me id {
+                    : ?( Shared RelayEntry ) _gone ( vec_remove [( Shared RelayEntry )] same k )
+                } { = k + k 1 }
+            }
+            = empty == 0 ( vec_len [( Shared RelayEntry )] same )
+        }
+        F → {}
+    }
+    ? empty { ( __rk_remove [( Vec ( Shared RelayEntry ) )] . rs clients . me pubkey ) } {}
+}
+
+// The live connection registered longest under `pk`.
+@ __relay_find * RelayServerImpl rs ( Vec u ) pk → ?( Shared RelayEntry ) {
+    ?? ( __rk_get [( Vec ( Shared RelayEntry ) )] . rs clients pk ) {
+        T same → {
+            ~ e same {
+                ? == 1 ( atomic_load . ( __relay_ent e ) live ) { ^ @ ?( Shared RelayEntry ) { T ( shared_clone [RelayEntry] e ) } } {}
+            }
+        }
+        F → {}
+    }
+    ^ @ ?( Shared RelayEntry ) { F }
+}
+
+// F when it is one group too many for this connection.
+@ __relay_group_join * RelayServerImpl rs ( Shared RelayEntry ) e ( Vec u ) gid → b {
+    : *RelayEntry me ( __relay_ent e )
+    ?? ( __relay_group_of rs gid ) {
+        T g → { ? ( map_contains [i ( Shared RelayEntry )] . ( shared_ptr [GroupEntry] g ) members . me id \ i x → i { ^ ( hash_int x ) } \ i x i y → b { ^ == x y } ) { ^ T } {} }
+        F → {}
+    }
+    ? >= ( vec_len [( Vec u )] . me groups ) RELAY_MAX_GROUPS { ^ F } {}
+    ? ?? ( __relay_group_of rs gid ) { T _ → F F → T } {
+        ( __rk_set [( Shared GroupEntry )] . rs groups ( __rcpy gid ) ( shared_new [GroupEntry] @ GroupEntry { ( map_new [i ( Shared RelayEntry )] ) } ) )
+    } {}
+    ?? ( __relay_group_of rs gid ) {
+        T g → {
+            ( map_set [i ( Shared RelayEntry )] . ( shared_ptr [GroupEntry] g ) members . me id ( shared_clone [RelayEntry] e )
+            \ i x → i { ^ ( hash_int x ) } \ i x i y → b { ^ == x y } )
+            ( vec_push [( Vec u )] . me groups ( __rcpy gid ) )
+        }
+        F → {}
+    }
+    ^ T
+}
+
+// Out of the group's table; a group with nobody left goes.
+@ __relay_group_part * RelayServerImpl rs i id ( Vec u ) gid → v {
+    : ~ b empty F
+    ?? ( __rk_get [( Shared GroupEntry )] . rs groups gid ) {
+        T g → {
+            : *GroupEntry gp ( shared_ptr [GroupEntry] g )
+            ( map_remove [i ( Shared RelayEntry )] . gp members id \ i x → i { ^ ( hash_int x ) } \ i x i y → b { ^ == x y } )
+            = empty ( map_is_empty [i ( Shared RelayEntry )] . gp members )
+        }
+        F → {}
+    }
+    ? empty { ( __rk_remove [( Shared GroupEntry )] . rs groups gid ) } {}
+}
+
+@ __relay_group_leave * RelayServerImpl rs ( Shared RelayEntry ) e ( Vec u ) gid → v {
+    : *RelayEntry me ( __relay_ent e )
     : ~ i k 0
-    ~ & == # i found 0 < k n {
-        : s pp # s ( box_ptr [RelayEntry] ( vec_at [( Box RelayEntry )] . rs clients k ) )
-        ? != # i pp 0 {
-            : *RelayEntry e # *RelayEntry pp
-            ? & == . e live 1 ( __rveq . e pubkey pk ) { = found pp } {}
+    ~ < k ( vec_len [( Vec u )] . me groups ) {
+        ? ( __rveq ( vec_at [( Vec u )] . me groups k ) gid ) {
+            ( vec_remove [( Vec u )] . me groups k )
+            ( __relay_group_part rs . me id gid )
+            ^
         } {}
         = k + k 1
     }
-    ^ found
 }
+
+@ __relay_group_of * RelayServerImpl rs ( Vec u ) gid → ?( Shared GroupEntry ) {
+    ^ ?? ( __rk_get [( Shared GroupEntry )] . rs groups gid ) {
+        T g → @ ?( Shared GroupEntry ) { T ( shared_clone [GroupEntry] g ) }
+        F → @ ?( Shared GroupEntry ) { F }
+    }
+}
+
+// The payload from byte `from` of `body` on, as a DELIVER from `src`. None
+// when no peer would take the frame (a GSEND with a short group id has room
+// for a payload that is longer than a DELIVER may be).
+@ __relay_deliver ( Vec u ) src ( Vec u ) body i from → ?RelayOut {
+    : i n - ( vec_len [u] body ) from
+    ? | < n 0 > + ( vec_len [u] src ) n ( _relay_max ) { ^ @ ?RelayOut { F } } {}
+    : ( Vec u ) f ( vec_with_cap [u] + + 5 ( vec_len [u] src ) n )
+    ( vec_push [u] f # u ( relay_del ) )
+    ( bytes_push_u32_be f # u32 + ( vec_len [u] src ) n )
+    ( vec_extend [u] f src )
+    ( vec_extend_range [u] f body from n )
+    ^ @ ?RelayOut { T @ RelayOut { ( shared_new [RelayBytes] @ RelayBytes { f } ) } }
+}
+
+@ __relay_out_bytes RelayOut o → ( Vec u ) { ^ . ( shared_ptr [RelayBytes] . o frame ) bytes }
+
+// What a queued frame counts for: its bytes, and the place it takes.
+@ __relay_cost RelayOut o → i { ^ + 256 ( vec_len [u] ( __relay_out_bytes o ) ) }
 
 // Queue a frame for a destination conn. Never blocks and never writes:
 // the destination's writer fiber does the I/O, so a slow receiver cannot
 // stall the sender's read loop, and frames to one conn stay whole and in
-// order. A frame for a conn that has since gone is dropped.
-@ __relay_enqueue * RelayEntry de ( Vec u ) frame → v {
-    : b _queued ( chan_send [( Vec u )] . de outq frame )
+// order. A frame for a conn that has since gone, or whose queue is full, is
+// dropped.
+@ __relay_enqueue * RelayEntry de RelayOut o → v {
+    ? == 0 ( atomic_load . de live ) { ^ } {}
+    : i cost ( __relay_cost o )
+    ? > + cost ( atomic_add . de queued cost ) RELAY_MAX_QUEUED {
+        ( atomic_sub . de queued cost )
+        ^
+    } {}
+    ( chan_send [RelayOut] . de outq @ RelayOut { ( shared_clone [RelayBytes] . o frame ) } )
 }
 
 // The one writer of a registered conn: drains its queue onto the socket
 // until the reader side closes the queue, then closes the conn. After a
 // failed write the conn is marked gone and the rest of the queue is
 // discarded (the reader sees the close and ends the session).
-@ __relay_writer * RelayServerImpl rs * RelayEntry de → v {
+@ __relay_writer * RelayEntry de → v {
     : ~ b more T
-    : ~ b ok T
     ~ more {
-        ?? ( chan_recv [( Vec u )] . de outq ) {
-            T fr → {
-                ? ok {
-                    ?? ( tcp_write_all . de conn fr ) {
+        ?? ( chan_recv [RelayOut] . de outq ) {
+            T o → {
+                ? == 1 ( atomic_load . de live ) {
+                    ?? ( tcp_write_all . de conn ( __relay_out_bytes o ) ) {
                         T _ → {}
-                        F _ → {
-                            = ok F
-                            ( mutex_lock . rs tlock )
-                            = . de live 0
-                            ( mutex_unlock . rs tlock )
-                        }
+                        F _ → ( atomic_store . de live 0 )
                     }
                 } {}
+                ( atomic_sub . de queued ( __relay_cost o ) )
             }
             F → { = more F }
         }
@@ -389,188 +541,126 @@ $ `stdlib/core/box.nu`
     ( tcp_close_conn . de conn )
 }
 
-// ── group multicast tables ───────────────────────────────────────
-// Every function below reads or edits the group table: callers hold the
-// table lock.
-
-@ __relay_group_find * RelayServerImpl rs ( Vec u ) gid → s {
-    : i n ( vec_len [( Box GroupEntry )] . rs groups )
-    : ~ s found # s 0
-    : ~ i k 0
-    ~ & == # i found 0 < k n {
-        : s pp # s ( box_ptr [GroupEntry] ( vec_at [( Box GroupEntry )] . rs groups k ) )
-        ? != # i pp 0 {
-            : *GroupEntry g # *GroupEntry pp
-            ? ( __rveq . g gid gid ) { = found pp } {}
-        } {}
-        = k + k 1
-    }
-    ^ found
+// The first REGISTER of a connection: its entry, and its writer's start.
+@ __relay_register * RelayServerImpl rs TcpConn c ( Vec u ) pk → ?( Shared RelayEntry ) {
+    ( mutex_lock . rs tlock )
+    ? >= . rs nclients RELAY_MAX_CLIENTS { ( mutex_unlock . rs tlock ) ^ @ ?( Shared RelayEntry ) { F } } {}
+    = . rs next_id + . rs next_id 1
+    : ( Shared RelayEntry ) e ( shared_new [RelayEntry] @ RelayEntry {
+        . rs next_id ( vec_new [u] ) c ( atomic_new 1 ) ( chan_new [RelayOut] ) ( atomic_new 0 ) ( vec_new [( Vec u )] ) } )
+    : b ok ( __relay_bind rs e pk )
+    ? ok { = . rs nclients + . rs nclients 1 } {}
+    ( mutex_unlock . rs tlock )
+    ? ! ok { ^ @ ?( Shared RelayEntry ) { F } } {}
+    : ( Shared RelayEntry ) mine ( shared_clone [RelayEntry] e )
+    ( spawn \ → v { ( __relay_writer ( __relay_ent mine ) ) } )
+    ^ @ ?( Shared RelayEntry ) { T e }
 }
 
-@ __relay_group_ensure * RelayServerImpl rs ( Vec u ) gid → s {
-    : s ex ( __relay_group_find rs gid )
-    ? != # i ex 0 { ^ ex } {}
-    : ( Box GroupEntry ) g__b ( box_zero [GroupEntry] )
-    : *GroupEntry g # *GroupEntry ( box_ptr [GroupEntry] g__b )
-    = . g gid ( __rcpy gid )
-    = . g members ( vec_new [s] )
-    ( vec_push [( Box GroupEntry )] . rs groups g__b )
-    ^ # s g
+// Another REGISTER on the same connection renames it: a second entry would
+// mean a second writer on the same socket.
+@ __relay_rename * RelayServerImpl rs ( Shared RelayEntry ) e ( Vec u ) pk → b {
+    ( mutex_lock . rs tlock )
+    ( __relay_unbind rs e )
+    : b ok ( __relay_bind rs e pk )
+    ( mutex_unlock . rs tlock )
+    ^ ok
 }
 
-// Remove an entry pointer from a group's member list (compacted in place,
-// order kept; the list owns none of the entries it points at).
-@ __grp_remove_member * GroupEntry g s entry_ptr → v {
-    : ( Vec s ) ms . g members
-    : i n ( vec_len [s] ms )
-    : ~ i keep 0
-    : ~ i k 0
-    ~ < k n {
-        : s mp ?? ( vec_get [s] ms k ) { T x → x F → # s 0 }
-        ? != # i mp # i entry_ptr {
-            ? != keep k { : b _sw ( vec_swap [s] ms keep k ) } {}
-            = keep + keep 1
-        } {}
-        = k + k 1
-    }
-    : b _cut ( vec_set_len [s] ms keep )
+// The connection has ended: out of every table.
+@ __relay_retire * RelayServerImpl rs ( Shared RelayEntry ) e → v {
+    : *RelayEntry me ( __relay_ent e )
+    ( atomic_store . me live 0 )
+    ( mutex_lock . rs tlock )
+    ( __relay_unbind rs e )
+    ~ gid . me groups { ( __relay_group_part rs . me id gid ) }
+    ( vec_clear [( Vec u )] . me groups )
+    = . rs nclients - . rs nclients 1
+    ( mutex_unlock . rs tlock )
+    ? == 1 ( atomic_load . rs verbose ) { ( __relay_log `-` . me pubkey ) } {}
+    // The writer drains what is queued, then closes the conn.
+    ( chan_close [RelayOut] . me outq )
 }
 
-@ __relay_group_join * RelayServerImpl rs s entry_ptr ( Vec u ) gid → v {
-    ? == # i entry_ptr 0 { ^ v } {}
-    : s gp ( __relay_group_ensure rs gid )
-    : *GroupEntry g # *GroupEntry gp
-    : i n ( vec_len [s] . g members )
-    : ~ b have F : ~ i k 0
-    ~ & ! have < k n {
-        : s mp ?? ( vec_get [s] . g members k ) { T x → x F → # s 0 }
-        ? == # i mp # i entry_ptr { = have T } {}
-        = k + k 1
-    }
-    ? ! have { ( vec_push [s] . g members entry_ptr ) } {}
-}
-
-@ __relay_group_leave * RelayServerImpl rs s entry_ptr ( Vec u ) gid → v {
-    : s gp ( __relay_group_find rs gid )
-    ? == # i gp 0 { ^ v } {}
-    : *GroupEntry g # *GroupEntry gp
-    ( __grp_remove_member g entry_ptr )
-}
-
-@ __relay_drop_from_groups * RelayServerImpl rs s entry_ptr → v {
-    : i gn ( vec_len [( Box GroupEntry )] . rs groups )
-    : ~ i gi 0
-    ~ < gi gn {
-        : s gp # s ( box_ptr [GroupEntry] ( vec_at [( Box GroupEntry )] . rs groups gi ) )
-        ? != # i gp 0 { : *GroupEntry g # *GroupEntry gp ( __grp_remove_member g entry_ptr ) } {}
-        = gi + gi 1
-    }
-}
-
-// Fan an opaque payload to every live member of a group except the sender,
-// as a DELIVER carrying the sender's pubkey as src. One uplink → N down.
-@ __relay_group_fanout * RelayServerImpl rs s sender_ptr ( Vec u ) gid ( Vec u ) payload → v {
-    ? == # i sender_ptr 0 { ^ v } {}
-    : s gp ( __relay_group_find rs gid )
-    ? == # i gp 0 { ^ v } {}
-    : *GroupEntry g # *GroupEntry gp
-    : *RelayEntry se # *RelayEntry sender_ptr
-    : i n ( vec_len [s] . g members )
-    : ~ i k 0
-    ~ < k n {
-        : s mp ?? ( vec_get [s] . g members k ) { T x → x F → # s 0 }
-        ? & != # i mp 0 != # i mp # i sender_ptr {
-            : *RelayEntry de # *RelayEntry mp
-            ? == . de live 1 {
-                : ( Vec u ) out ( relay_build_deliver . se pubkey payload )
-                ( __relay_enqueue de out )
-            } {}
-        } {}
-        = k + k 1
-    }
-}
-
-// One connection's reader. Table work happens under the table lock; the
-// conn is written only by its writer fiber, started at registration, which
-// also closes it. A conn that never registered has no writer and is closed
-// here.
-@ __relay_handle_conn * RelayServerImpl rs TcpConn c → v {
-    : ~ s self_entry # s 0
-    : ~ b done F
-    ~ ! done {
-        : ?RelayFrame fr ( relay_read_frame c )
-        ?? fr {
-            T f → {
-                : i ft . f ftype
-                ? == ft ( relay_reg ) {
-                    ( mutex_lock . rs tlock )
-                    ? == # i self_entry 0 {
-                        = self_entry ( __relay_register_conn rs c . f body )
-                        ( mutex_unlock . rs tlock )
-                        : *RelayEntry ne # *RelayEntry self_entry
-                        ( spawn \ → v { ( __relay_writer rs ne ) } )
-                    } {
-                        // Re-registration on the same conn renames its entry:
-                        // a second entry would mean a second writer on the
-                        // same socket.
-                        : *RelayEntry re # *RelayEntry self_entry
-                        ( vec_free [u] . re pubkey )
-                        = . re pubkey ( __rcpy . f body )
-                        ( mutex_unlock . rs tlock )
+// One frame of a registered connection. F ends the session.
+@ __relay_serve * RelayServerImpl rs ( Shared RelayEntry ) e RelayFrame f → b {
+    : *RelayEntry me ( __relay_ent e )
+    : i ft . f ftype
+    ? == ft ( relay_reg ) { ^ & == RELAY_PK_LEN ( vec_len [u] . f body ) ( __relay_rename rs e . f body ) } {}
+    ? == ft ( relay_fwd ) {
+        ?? ( __relay_deliver . me pubkey . f body RELAY_PK_LEN ) {
+            T out → {
+                : ( Vec u ) dst ( relay_body_pk . f body )
+                ( mutex_lock . rs tlock )
+                : ?( Shared RelayEntry ) to ( __relay_find rs dst )
+                ( mutex_unlock . rs tlock )
+                ?? to { T de → ( __relay_enqueue ( __relay_ent de ) out ) F → {} }
+            }
+            F → {}
+        }
+        ^ T
+    } {}
+    ? | == ft ( relay_gjoin ) == ft ( relay_gleave ) {
+        ? > ( vec_len [u] . f body ) RELAY_MAX_GID { ^ F } {}
+        ( mutex_lock . rs tlock )
+        : ~ b ok T
+        ? == ft ( relay_gjoin ) { = ok ( __relay_group_join rs e . f body ) } { ( __relay_group_leave rs e . f body ) }
+        ( mutex_unlock . rs tlock )
+        ^ ok
+    } {}
+    ? == ft ( relay_gsend ) {
+        // To every live member but the sender, one frame shared by all.
+        : ( Vec u ) gid ( relay_gsend_gid . f body )
+        ?? ( __relay_deliver . me pubkey . f body + 2 ( vec_len [u] gid ) ) {
+            T out → {
+                ( mutex_lock . rs tlock )
+                ?? ( __relay_group_of rs gid ) {
+                    T g → {
+                        ( map_each [i ( Shared RelayEntry )] . ( shared_ptr [GroupEntry] g ) members \ i id ( Shared RelayEntry ) de → v {
+                            ? != id . me id { ( __relay_enqueue ( __relay_ent de ) out ) } {}
+                        } )
                     }
-                    ? == . rs verbose 1 { ( __relay_log `+` . f body ) } {}
-                } {}
-                ? == ft ( relay_fwd ) {
-                    ? != # i self_entry 0 {
-                        : *RelayEntry se # *RelayEntry self_entry
-                        : ( Vec u ) dst ( relay_body_pk . f body )
-                        : ( Vec u ) pl ( relay_body_payload . f body )
-                        ( mutex_lock . rs tlock )
-                        : s dp ( __relay_find rs dst )
-                        ? != # i dp 0 {
-                            : *RelayEntry de # *RelayEntry dp
-                            : ( Vec u ) out ( relay_build_deliver . se pubkey pl )
-                            ( __relay_enqueue de out )
-                        } {}
-                        ( mutex_unlock . rs tlock )
-                    } {}
-                } {}
-                ? == ft ( relay_gjoin ) {
-                    ( mutex_lock . rs tlock )
-                    ( __relay_group_join rs self_entry . f body )
-                    ( mutex_unlock . rs tlock )
-                } {}
-                ? == ft ( relay_gleave ) {
-                    ( mutex_lock . rs tlock )
-                    ( __relay_group_leave rs self_entry . f body )
-                    ( mutex_unlock . rs tlock )
-                } {}
-                ? == ft ( relay_gsend ) {
-                    ? != # i self_entry 0 {
-                        : ( Vec u ) gid ( relay_gsend_gid . f body )
-                        : ( Vec u ) pl ( relay_gsend_payload . f body )
-                        ( mutex_lock . rs tlock )
-                        ( __relay_group_fanout rs self_entry gid pl )
-                        ( mutex_unlock . rs tlock )
-                    } {}
+                    F → {}
+                }
+                ( mutex_unlock . rs tlock )
+            }
+            F → {}
+        }
+    } {}
+    ^ T
+}
+
+// One connection's reader. The conn is written only by its writer fiber,
+// started at registration, which also closes it. A conn that never
+// registered has no writer and is closed here; what it sends before its
+// REGISTER goes nowhere.
+@ __relay_handle_conn * RelayServerImpl rs TcpConn c → v {
+    ~ T {
+        ?? ( relay_read_frame c ) {
+            T f → {
+                ? == . f ftype ( relay_reg ) {
+                    ? != RELAY_PK_LEN ( vec_len [u] . f body ) { ( tcp_close_conn c ) ^ } {}
+                    ?? ( __relay_register rs c . f body ) {
+                        T e → {
+                            ? == 1 ( atomic_load . rs verbose ) { ( __relay_log `+` . f body ) } {}
+                            ( __relay_session rs e )
+                            ^
+                        }
+                        F → { ( tcp_close_conn c ) ^ }
+                    }
                 } {}
             }
-            F → { = done T }
+            F → { ( tcp_close_conn c ) ^ }
         }
     }
-    ? != # i self_entry 0 {
-        : *RelayEntry se # *RelayEntry self_entry
-        ( mutex_lock . rs tlock )
-        = . se live 0
-        ( __relay_drop_from_groups rs self_entry )
-        ( mutex_unlock . rs tlock )
-        ? == . rs verbose 1 { ( __relay_log `-` . se pubkey ) } {}
-        // The writer drains what is queued, then closes the conn.
-        ( chan_close [( Vec u )] . se outq )
-    } {
-        ( tcp_close_conn c )
+}
+
+@ __relay_session * RelayServerImpl rs ( Shared RelayEntry ) e → v {
+    : ~ b more T
+    ~ more {
+        = more ?? ( relay_read_frame . ( __relay_ent e ) conn ) { T f → ( __relay_serve rs e f ) F → F }
     }
+    ( __relay_retire rs e )
 }
 
 @ __relay_accept_loop * RelayServerImpl rs → v {

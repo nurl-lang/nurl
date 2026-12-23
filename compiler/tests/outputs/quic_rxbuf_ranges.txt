@@ -1,0 +1,13 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+random streams, wrong: 0
+pieces kept: 1024
+one there: T
+one apart: F
+one between: T
+one over all: T
+all of it
+joined
+4001

@@ -9,6 +9,17 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/net/membership.nu`
 $ `stdlib/dist/sim.nu`
 
+// The message in `w`; a test that sends itself something it cannot read says so.
+@ decoded ( Vec u ) w → PkMsg {
+    ?? ( pkmsg_decode w ) {
+        T m → { ^ m }
+        F → {
+            ( nurl_print `did not decode\n` )
+            ^ @ PkMsg { 0 0 ( vec_new [u] ) ( vec_new [PkMember] ) }
+        }
+    }
+}
+
 @ pb s label b v → v { ( nurl_print label ) ( nurl_print ? v `YES\n` `NO\n` ) }
 
 @ pk i id → ( Vec u ) { : ( Vec u ) v ( vec_new [u] ) : ~ i k 0 ~ < k 32 { ( vec_push [u] v # u + id k ) = k + k 1 } ^ v }
@@ -32,7 +43,7 @@ $ `stdlib/dist/sim.nu`
     ~ < k dn {
         ?? ( vec_get [SimMsg] due k ) {
             T msg → {
-                : PkMsg pm ( pkmsg_decode ( sim_msg_bytes msg ) )
+                : PkMsg pm ( decoded ( sim_msg_bytes msg ) )
                 ( pktable_apply_gossip ( node tables ( sim_msg_dst msg ) ) pm now )
                 ( pkmsg_free pm )
             }

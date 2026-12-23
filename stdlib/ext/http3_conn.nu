@@ -37,6 +37,7 @@ $ `stdlib/ext/server_stream.nu`
     i id
     i kind
     ( Vec u ) buf
+    i at  // what of `buf` has been read (__h3_left)
     i state
     ( Vec Header ) headers
     ( Vec u ) body
@@ -74,19 +75,27 @@ $ `stdlib/ext/server_stream.nu`
 
 @ __h3_stream_new i id i kind → H3StreamBox {
     ^ @ H3StreamBox { ( shared_new [H3Stream] @ H3Stream {
-            id kind ( vec_new [u] ) 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0 0 -1 0 0
+            id kind ( vec_new [u] ) 0 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0 0 -1 0 0
         } ) }
 }
 
-// Drop the first `n` bytes of a stream buffer, in place.
-@ __h3_consume ( Vec u ) buf i n → v {
-    : i total ( vec_len [u] buf )
-    ? >= n total { ( vec_clear [u] buf ) } {
-        : i remaining - total n
-        : *u p ( vec_data [u] buf )
-        ( nurl_memmove # s p # s # *u + # i p n remaining )
-        ( vec_set_len [u] buf remaining )
-    }
+// What has arrived on a stream and is not read yet: `buf` from `at` on.
+// Reading only moves `at`; the bytes read go when more arrive (__h3_more).
+// Taking each frame off the buffer's front moved the rest of it down once a
+// frame, and a peer's frames may be two bytes long.
+@ __h3_left * H3Stream s → i { ^ - ( vec_len [u] . s buf ) . s at }
+
+@ __h3_take * H3Stream s i n → v { = . s at + . s at ? < n ( __h3_left s ) n ( __h3_left s ) }
+
+@ __h3_more * H3Stream s ( Vec u ) part → v {
+    ? > . s at 0 {
+        : i left ( __h3_left s )
+        : *u p ( vec_data [u] . s buf )
+        ( nurl_memmove # s p # s # *u + # i p . s at left )
+        ( vec_set_len [u] . s buf left )
+        = . s at 0
+    } {}
+    ( bytes_extend_bytes . s buf part )
 }
 
 : H3ConnImpl {
@@ -495,13 +504,13 @@ $ `stdlib/ext/server_stream.nu`
     ? | | | | == ft ( h3_ft_settings ) == ft ( h3_ft_goaway ) == ft ( h3_ft_max_push_id ) == ft ( h3_ft_cancel_push ) == ft ( h3_ft_push_promise ) { ( __h3_fail h ( h3_err_frame_unexpected ) ) ^ F } {}
     ? & == ft ( h3_ft_data ) == . s state 0 { ( __h3_fail h ( h3_err_frame_unexpected ) ) ^ F } {}
     ? > flen + ( h3_default_max_field_section ) . h body_max { ( __h3_fail h ( h3_err_excessive_load ) ) ^ F } {}
-    : i have - ( vec_len [u] . s buf ) hl
+    : i have - ( __h3_left s ) hl
     ? < have flen {
         ? fin { ( __h3_fail h ( h3_err_frame_error ) ) } {}
         ^ F
     } {}
-    : ( Vec u ) payload ( bytes_slice . s buf hl + hl flen )
-    ( __h3_consume . s buf + hl flen )
+    : ( Vec u ) payload ( bytes_slice . s buf + . s at hl + . s at + hl flen )
+    ( __h3_take s + hl flen )
     ? == ft ( h3_ft_headers ) {
         ? == . s state 2 { ( __h3_fail h ( h3_err_frame_unexpected ) ) ^ F } {}
         ? > flen . h max_field_section { ( __h3_fail h ( h3_err_excessive_load ) ) ^ F } {}
@@ -538,16 +547,16 @@ $ `stdlib/ext/server_stream.nu`
 @ __h3_request_stream * H3ConnImpl h * H3Stream s b fin ( @ HttpResponse HttpRequest ) handler → v {
     : ~ b more T
     ~ & & more == . s done 0 == . h failed 0 {
-        : H3FrameHead fh ( h3_frame_peek . s buf 0 )
+        : H3FrameHead fh ( h3_frame_peek . s buf . s at )
         ? < . fh ftype 0 {
-            ? & fin > ( vec_len [u] . s buf ) 0 { ( __h3_fail h ( h3_err_frame_error ) ) } {}
+            ? & fin > ( __h3_left s ) 0 { ( __h3_fail h ( h3_err_frame_error ) ) } {}
             = more F
         } {
             ? ! ( __h3_request_frame h s fin fh ) { = more F } {}
         }
     }
     ? & & fin == . s done 0 == . h failed 0 {
-        ? == ( vec_len [u] . s buf ) 0 {
+        ? == ( __h3_left s ) 0 {
             ? >= . s state 1 { ( __h3_dispatch h s handler ) } { ( __h3_stream_error h s ( h3_err_request_incomplete ) ) }
         } {}
     } {}
@@ -557,7 +566,7 @@ $ `stdlib/ext/server_stream.nu`
 
 @ __h3_control_stream * H3ConnImpl h * H3Stream s b fin → v {
     ~ & == . h failed 0 T {
-        : H3FrameHead fh ( h3_frame_peek . s buf 0 )
+        : H3FrameHead fh ( h3_frame_peek . s buf . s at )
         ? < . fh ftype 0 { ? fin { ( __h3_fail h ( h3_err_closed_critical_stream ) ) } {} ^ } {}
         : i ft . fh ftype
         : i flen . fh length
@@ -566,10 +575,10 @@ $ `stdlib/ext/server_stream.nu`
         ? & != . h peer_settings 0 == ft ( h3_ft_settings ) { ( __h3_fail h ( h3_err_frame_unexpected ) ) ^ } {}
         ? | | == ft ( h3_ft_data ) == ft ( h3_ft_headers ) == ft ( h3_ft_push_promise ) { ( __h3_fail h ( h3_err_frame_unexpected ) ) ^ } {}
         ? > flen 65536 { ( __h3_fail h ( h3_err_excessive_load ) ) ^ } {}
-        : i have - ( vec_len [u] . s buf ) hl
+        : i have - ( __h3_left s ) hl
         ? < have flen { ? fin { ( __h3_fail h ( h3_err_closed_critical_stream ) ) } {} ^ } {}
-        : ( Vec u ) payload ( bytes_slice . s buf hl + hl flen )
-        ( __h3_consume . s buf + hl flen )
+        : ( Vec u ) payload ( bytes_slice . s buf + . s at hl + . s at + hl flen )
+        ( __h3_take s + hl flen )
         ? == ft ( h3_ft_settings ) {
             : i bad ( h3_settings_parse payload )
             ? != bad 0 { ( __h3_fail h bad ) ^ } {}
@@ -584,21 +593,21 @@ $ `stdlib/ext/server_stream.nu`
 }
 
 @ __h3_qpack_stream * H3ConnImpl h * H3Stream s b fin b encoder → v {
-    ~ & == . h failed 0 > ( vec_len [u] . s buf ) 0 {
-        : i r ? encoder ( qpack_encoder_instruction . s buf 0 ) ( qpack_decoder_instruction . s buf 0 )
+    ~ & == . h failed 0 > ( __h3_left s ) 0 {
+        : i r ? encoder ( qpack_encoder_instruction . s buf . s at ) ( qpack_decoder_instruction . s buf . s at )
         ? == r -1 { ? fin { ( __h3_fail h ( h3_err_closed_critical_stream ) ) } {} ^ } {}
         ? == r -2 { ( __h3_fail h ? encoder ( qpack_err_encoder_stream ) ( qpack_err_decoder_stream ) ) ^ } {}
-        ( __h3_consume . s buf r )
+        ( __h3_take s r )
     }
     ? & fin == . h failed 0 { ( __h3_fail h ( h3_err_closed_critical_stream ) ) } {}
 }
 
 // Classify a unidirectional stream by its first varint (§6.2).
 @ __h3_classify * H3ConnImpl h * H3Stream s → v {
-    : i t ( quic_varint_read . s buf 0 )
+    : i t ( quic_varint_read . s buf . s at )
     ? < t 0 { ^ } {}
-    : i tl ( quic_varint_len_at . s buf 0 )
-    ( __h3_consume . s buf tl )
+    : i tl ( quic_varint_len_at . s buf . s at )
+    ( __h3_take s tl )
     ? == t ( h3_st_control ) {
         ? >= . h peer_control 0 { ( __h3_fail h ( h3_err_stream_creation ) ) ^ } {}
         = . h peer_control . s id
@@ -623,6 +632,7 @@ $ `stdlib/ext/server_stream.nu`
     // are drained and discarded, never accumulated.
     = . s kind ( h3_kind_ignored )
     ( vec_clear [u] . s buf )
+    = . s at 0
     ( quic_conn_stream_stop_sending . h qc . s id ( h3_err_stream_creation ) )
 }
 
@@ -677,7 +687,7 @@ $ `stdlib/ext/server_stream.nu`
     : ~ i budget + . h cap 16384
     ? & == . s drem 0 < budget + . h max_field_section 16 { = budget + . h max_field_section 16 } {}
     ~ more {
-        ? & bounded >= ( vec_len [u] . s buf ) budget {
+        ? & bounded >= ( __h3_left s ) budget {
             ( __h3s_pend h id )
             break
         } {}
@@ -688,7 +698,7 @@ $ `stdlib/ext/server_stream.nu`
             // STOP_SENDING could otherwise grow . s buf without bound. Drain
             // and discard its bytes instead of accumulating them.
             ? == . s kind ( h3_kind_ignored ) {} {
-                ( bytes_extend_bytes . s buf d )
+                ( __h3_more s d )
             }
         }
     }
@@ -743,7 +753,7 @@ $ `stdlib/ext/server_stream.nu`
         // far as the box has room (a frame may be larger than the box)
         ? > . s drem 0 {
             ? < at 0 { ^ } {}
-            : i avail ( vec_len [u] . s buf )
+            : i avail ( __h3_left s )
             ? == avail 0 { break } {}
             : *SsImpl k ( _ss_ptr ( vec_at [ServerStream] . h active at ) )
             ( mutex_lock . k m )
@@ -755,25 +765,25 @@ $ `stdlib/ext/server_stream.nu`
                 ( __h3s_pend h . s id )
                 ^
             } {}
-            ( bytes_extend_slice . k rx ( slice_window [u] ( slice_from_vec [u] . s buf ) 0 take ) )
+            ( bytes_extend_slice . k rx ( slice_window [u] ( slice_from_vec [u] . s buf ) . s at take ) )
             ( waker_wake . k w )
             ( mutex_unlock . k m )
-            ( __h3_consume . s buf take )
+            ( __h3_take s take )
             = . s drem - . s drem take
             continue
         } {}
         // an unknown frame's payload is skipped as it comes, never held
         ? > . s srem 0 {
-            : i avail ( vec_len [u] . s buf )
+            : i avail ( __h3_left s )
             ? == avail 0 { break } {}
             : i take ? < avail . s srem avail . s srem
-            ( __h3_consume . s buf take )
+            ( __h3_take s take )
             = . s srem - . s srem take
             continue
         } {}
-        : H3FrameHead fh ( h3_frame_peek . s buf 0 )
+        : H3FrameHead fh ( h3_frame_peek . s buf . s at )
         ? < . fh ftype 0 {
-            ? & fin > ( vec_len [u] . s buf ) 0 { ( __h3_fail h ( h3_err_frame_error ) ) } {}
+            ? & fin > ( __h3_left s ) 0 { ( __h3_fail h ( h3_err_frame_error ) ) } {}
             break
         } {}
         : i ft . fh ftype
@@ -784,34 +794,34 @@ $ `stdlib/ext/server_stream.nu`
         ? == ft ( h3_ft_data ) {
             ? == . s state 2 { ( __h3_fail h ( h3_err_frame_unexpected ) ) ^ } {}
             // its header now, its payload as it comes (above)
-            ? < ( vec_len [u] . s buf ) hl { break } {}
+            ? < ( __h3_left s ) hl { break } {}
             : i total + . s body_seen flen
             // (a tunnel's bytes are no body: flow control bounds them)
             ? & & > . h body_max 0 > total . h body_max ! ( __h3s_tunnel h at ) { ( __h3s_reject h s at ( h3_err_excessive_load ) ) ^ } {}
             // more body than its content-length said: malformed (§4.1.2)
             ? & >= . s clen 0 > total . s clen { ( __h3s_reject h s at ( h3_err_message_error ) ) ^ } {}
             = . s body_seen total
-            ( __h3_consume . s buf hl )
+            ( __h3_take s hl )
             = . s drem flen
             continue
         } {}
         ? != ft ( h3_ft_headers ) {
             // reserved / unknown types: skipped (§7.2.8, §9), whatever
             // their length
-            ? < ( vec_len [u] . s buf ) hl { break } {}
-            ( __h3_consume . s buf hl )
+            ? < ( __h3_left s ) hl { break } {}
+            ( __h3_take s hl )
             = . s srem flen
             continue
         } {}
         // a head (or trailers) is taken whole, so one over the limit is
         // refused before it is waited for: the read budget holds the limit
         ? > flen . h max_field_section { ( __h3_fail h ( h3_err_excessive_load ) ) ^ } {}
-        ? < - ( vec_len [u] . s buf ) hl flen {
+        ? < - ( __h3_left s ) hl flen {
             ? fin { ( __h3_fail h ( h3_err_frame_error ) ) } {}
             break
         } {}
-        : ( Vec u ) payload ( bytes_slice . s buf hl + hl flen )
-        ( __h3_consume . s buf + hl flen )
+        : ( Vec u ) payload ( bytes_slice . s buf + . s at hl + . s at + hl flen )
+        ( __h3_take s + hl flen )
         ? == ft ( h3_ft_headers ) {
             ? == . s state 2 { ( __h3_fail h ( h3_err_frame_unexpected ) ) ^ } {}
             ? > flen . h max_field_section { ( __h3_fail h ( h3_err_excessive_load ) ) ^ } {}
@@ -832,7 +842,7 @@ $ `stdlib/ext/server_stream.nu`
                         = . s state 1
                         // a request that ends with its head has no body,
                         // known before its handler asks (sstream_has_body)
-                        : b whole & & fin == ( vec_len [u] . s buf ) 0 < cl 1
+                        : b whole & & fin == ( __h3_left s ) 0 < cl 1
                         : ServerStream st ( _ss_new ( SsQueue_share . h q ) . s id hs whole . h cap ( udp_addr_format ( quic_conn_peer . h qc ) ) )
                         ( vec_push [ServerStream] . h active ( ServerStream_share st ) )
                         = at - ( vec_len [ServerStream] . h active ) 1
@@ -850,13 +860,13 @@ $ `stdlib/ext/server_stream.nu`
         } {}
     }
     // the whole request has arrived
-    ? & fin & | > . s drem 0 > . s srem 0 == ( vec_len [u] . s buf ) 0 { ( __h3_fail h ( h3_err_frame_error ) ) ^ } {}
+    ? & fin & | > . s drem 0 > . s srem 0 == ( __h3_left s ) 0 { ( __h3_fail h ( h3_err_frame_error ) ) ^ } {}
     // less body than its content-length said: malformed (§4.1.2)
-    ? & & & & fin == ( vec_len [u] . s buf ) 0 == . s drem 0 == . s done 0 & >= . s clen 0 != . s body_seen . s clen {
+    ? & & & & fin == ( __h3_left s ) 0 == . s drem 0 == . s done 0 & >= . s clen 0 != . s body_seen . s clen {
         ( __h3s_reject h s at ( h3_err_message_error ) )
         ^
     } {}
-    ? & & & & fin == ( vec_len [u] . s buf ) 0 == . s drem 0 == . s done 0 >= at 0 {
+    ? & & & & fin == ( __h3_left s ) 0 == . s drem 0 == . s done 0 >= at 0 {
         : *SsImpl k ( _ss_ptr ( vec_at [ServerStream] . h active at ) )
         ( mutex_lock . k m )
         = . k rx_end T
