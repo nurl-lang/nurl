@@ -8148,7 +8148,9 @@ def stubPushB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : Co
       match fn.body.find? (fun l => match l with | w0 :: w1 :: _ :: _ :: _ => w0 == kLet && w1 == o / 256 | _ => false) with
       | some (_ :: _ :: w2 :: w3 :: rest) =>
         if w2 == kCall then
-          prefixN vecAtB (wordOf w3) || prefixN boxGetB (wordOf w3) || borrowedB (sumOf tops w3)
+          -- (a struct holding views of raw text it was handed is owned)
+          prefixN vecAtB (wordOf w3) || prefixN boxGetB (wordOf w3) ||
+            (borrowedB (sumOf tops w3) && !svrCalleeB tops prog w3)
         else if w2 != kPayload && w2 != kUse then false
         else if hasSlash w3 then true
         else match vref w3 with

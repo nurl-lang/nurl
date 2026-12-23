@@ -5639,6 +5639,13 @@ if [ "$crc" = 0 ] && grep -q "term: Cert.elab" "$MK/stub.out" && grep -q '^def a
     && grep -A2 '^def fn1 ' "$MK/stub.cert/Program.lean" | grep -q '(.edit true 0 (.trunc (.lit 0)))'; then
     ok "a left-out function that pushes into a payload: its stub says so, Cert.elab proved (AGORA-1351)"
 else bad "a left-out function that pushes into a payload (AGORA-1351, certify $crc)"; tail -5 "$MK/stub.out" | sed 's/^/        /'; fi
+# …and the value layer, which has no change through a borrow, refuses one by
+# name, as it does whatever else it has no term for.
+"$NURLC" --emit-core=values tools/ncore/certify/payload_pushed_into_where_it_is_matched.nu > "$MK/pv.core" 2> /dev/null; erc=$?
+"$C" vterm "$MK/pv.core" > "$MK/pv.out" 2>&1; vrc=$?
+if [ "$erc" = 0 ] && [ "$vrc" = 2 ] && grep -q "a push through a borrow (values)" "$MK/pv.out"; then
+    ok "a push through a borrow is no term of the value layer: vterm says so (AGORA-1351)"
+else bad "a push through a borrow in values mode (emit $erc, vterm $vrc)"; head -3 "$MK/pv.out" | cut -c1-200 | sed 's/^/        /'; fi
 # A mark of the term's own the words do not bear out (on a parameter only
 # read), the manifest's hash made to agree: it is no term of elabIRMarked,
 # so Lean refuses Cert.elab.

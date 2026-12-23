@@ -2939,7 +2939,8 @@ $ `marks.nu`
             : s w2 ( __wd m p l 2 )
             : s w3 ( __wd m p l 3 )
             ? ( __eq w2 `call` ) {
-                ^ | | ( __sw w3 `vec_at__` ) ( __sw w3 `box_get__` ) ( __borrowed m w3 )
+                // (a struct holding views of raw text it was handed is owned)
+                ^ | | ( __sw w3 `vec_at__` ) ( __sw w3 `box_get__` ) & ( __borrowed m w3 ) ! ( __svr_fn m w3 )
             } {}
             ? ! | ( __eq w2 `payload` ) ( __eq w2 `use` ) { ^ F } {}
             ? ( __has w3 `/` ) { ^ T } {}
@@ -6021,8 +6022,11 @@ $ `marks.nu`
         : ~ i y 0
         ? ( __vref yop ) { = y \ ( __mv_operand m t yop ? < r 0 - -1 r r ) } { = y \ ( __argvar m t yop ) }
         : String vs ( __ns v )
-        // (AGORA-1351: through the borrow it is, if it is one)
-        : s pfm ? ( __bound_lent m t ( __opw m t r off 3 n 0 ) ) `(.edit true % (.push %))` `(.push % %)`
+        // (AGORA-1351: through the borrow it is, if it is one; the value
+        // layer has no change through a borrow)
+        : b thru ( __bound_lent m t ( __opw m t r off 3 n 0 ) )
+        ? & thru g_tl_vals { ^ @ !String String { F ( __u m p `a push through a borrow (values)` ) } } {}
+        : s pfm ? thru `(.edit true % (.push %))` `(.push % %)`
         : ~ String st ( __seq ( string_data ( __f2 pfm ( string_data vs ) ( string_data ( __ns y ) ) ) ) rest )
         : String el \ ( __vec_elem m t f `vec_push__` )
         // (AGORA-1187) a library handle's share a match lends (its payload
