@@ -4925,22 +4925,26 @@ $ `stdlib/core/slice.nu`
 // The experts a step loads: a tenth of a second's reading.
 : i LM_WARM_STEP 64
 
-// One step of it: LM_WARM_DONE, LM_WARM_MORE, or LM_WARM_WAIT — the RAM level
-// is still being made ready, and there is nowhere to put what the slots hold.
+// One step of it: LM_WARM_DONE, LM_WARM_MORE, LM_WARM_WAIT — the RAM level is
+// still being made ready, and there is nowhere to put what the slots hold —, or
+// LM_WARM_OFF: it ends short of a full cache (somebody asked, a load failed,
+// there is no cache to fill).
 : i LM_WARM_DONE 0
 
 : i LM_WARM_MORE 1
 
 : i LM_WARM_WAIT 2
 
+: i LM_WARM_OFF 3
+
 @ llm_warm Llm h → i {
-    : ~ i r LM_WARM_DONE
+    : ~ i r LM_WARM_OFF
     ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_warm_step m ) } )
     ^ r
 }
 
 @ __lm_warm_step inout LlmImpl m → i {
-    ? & . . m xc on > . . m xc nexp 0 {} { ^ LM_WARM_DONE }
+    ? & . . m xc on > . . m xc nexp 0 {} { ^ LM_WARM_OFF }
     ( __lm_ram_tend m )
     ( xc_fill_plan . m xc )
     // (no more than there are empty slots, and places in RAM for what the
@@ -4959,7 +4963,7 @@ $ `stdlib/core/slice.nu`
     } {}
     : ( Vec i ) ks ( xc_fill_next . m xc ? < most LM_WARM_STEP most LM_WARM_STEP )
     : i n ( vec_len [i] ks )
-    ? == n 0 { ^ LM_WARM_DONE } {}
+    ? == n 0 { ^ ? == ( __lm_xc_empty m 1 ) 0 LM_WARM_DONE LM_WARM_OFF } {}
     ( xc_next_pass . m xc )
     ( __lm_ram_join m )
     : i nx . m n_expert
@@ -4968,12 +4972,12 @@ $ `stdlib/core/slice.nu`
     : ~ i j 0
     ~ < j n { ( vec_push [i] es % ( vec_at [i] ks j ) nx ) = j + j 1 }
     : ( Vec i ) ss ( xc_fill_victims . m xc n )
-    ? < ( vec_len [i] ss ) n { ^ LM_WARM_DONE } {}
+    ? < ( vec_len [i] ss ) n { ^ LM_WARM_OFF } {}
     = j 0
     ~ < j n { ( xc_pin . m xc ( vec_at [i] ss j ) ) = j + j 1 }
     ? ( __lm_xp_fill m L es ss ) {} {
         ( __lm_xc_drop m ss )
-        ^ LM_WARM_DONE
+        ^ LM_WARM_OFF
     }
     = j 0
     ~ < j n { ( xc_bind . m xc ( vec_at [i] ss j ) ( vec_at [i] ks j ) ) = j + j 1 }

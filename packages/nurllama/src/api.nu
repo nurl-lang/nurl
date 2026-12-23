@@ -355,8 +355,8 @@ $ `deps/hub/src/hub.nu`
     : i t0 ( monotonic_ns )
     : ~ i st LM_WARM_MORE
     : ~ i steps 0
-    ~ != st LM_WARM_DONE {
-        : ( Locked i ) box ( locked_new [i] LM_WARM_DONE )
+    ~ & != st LM_WARM_DONE != st LM_WARM_OFF {
+        : ( Locked i ) box ( locked_new [i] LM_WARM_OFF )
         : ( Locked i ) out ( Locked_share [i] box )
         : ApiGenEnd _e ( __api_gen_locked \ → v {
             ? ( __api_warm_due model ) {} { ^ }
@@ -374,7 +374,7 @@ $ `deps/hub/src/hub.nu`
         ? == st LM_WARM_MORE { = steps + steps 1 } {}
         ( sleep_ms ? == st LM_WARM_WAIT 50 2 )
     }
-    ? > steps 0 {
+    ? & > steps 0 == st LM_WARM_DONE {
         : String m ( string_from `the expert cache is filled: ` )
         ( __api_push_secs m ( elapsed_ms_since t0 ) )
         ( string_push_str m ` s` )
