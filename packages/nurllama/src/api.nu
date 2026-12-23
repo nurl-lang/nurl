@@ -311,12 +311,12 @@ $ `deps/hub/src/hub.nu`
 // `preload` false: nothing before somebody asks.)
 
 // What a model's prompts used of its experts, kept from one run to the next:
-// a file a model under the store — its name, as far as a file's may say it,
-// and a part of that name's hash: two names never share one.
+// a file a model under the store — the end of its name, as far as a file's may
+// say it and be long, and a part of that name's hash: two names never share one.
 @ __api_heat_path s name → String {
     : String file ( string_new )
     : String nm ( string_from name )
-    : ~ i k 0
+    : ~ i k ? > ( string_len nm ) 120 - ( string_len nm ) 120 0
     ~ < k ( string_len nm ) {
         : i c ( string_get nm k )
         ( string_push_char file ? | | & >= c 48 <= c 57 & >= c 65 <= c 90 | & >= c 97 <= c 122 | == c 45 == c 46 c 95 )

@@ -649,9 +649,12 @@ $ `kernels.nu`
 }
 
 // Somebody asked (__lm_eval_core): what the cache was to be filled with is no
-// plan any more. What a prompt uses comes by itself, and goes before what
-// others used once.
-@ xc_plan_over inout LmExp c → v { ? > ( vec_len [i] . c todo ) 0 { ( vec_clear [i] . c todo ) } {} }
+// plan any more, nor will there be one. What a prompt uses comes by itself,
+// and goes before what others used once.
+@ xc_plan_over inout LmExp c → v {
+    = . c planned T
+    ? > ( vec_len [i] . c todo ) 0 { ( vec_clear [i] . c todo ) } {}
+}
 
 // The next experts of the plan to load, all of one layer: at most `n` that
 // neither level has. Empty: the plan is done.
