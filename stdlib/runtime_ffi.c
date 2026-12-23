@@ -10584,7 +10584,12 @@ static void nurl__reactor_wake(void) {
 }
 
 void nurl__reactor_wake_if_started(void) {
-    if (__atomic_load_n(&nurl__reactor.started, __ATOMIC_ACQUIRE)) nurl__reactor_wake();
+    /* (Under the lock a stop closes the channel under: from a thread outside
+     * the runtime, the byte would go into whatever got its number next. The
+     * write does not block.) */
+    pthread_mutex_lock(&nurl__reactor.lock);
+    if (nurl__reactor.started) nurl__reactor_wake();
+    pthread_mutex_unlock(&nurl__reactor.lock);
 }
 
 /* Reactor loop: build pollfd[], compute min-deadline, poll, wake
@@ -11011,12 +11016,12 @@ void nurl__reactor_cleanup(void) {
     __atomic_store_n(&nurl__reactor.shutdown, 1, __ATOMIC_RELEASE);
     nurl__reactor_wake();
     pthread_join(nurl__reactor.thread, NULL);
+    /* (Under the lock: a thread outside the runtime may be waking the
+     * reactor, or a fiber parked here - nurl_fiber_wake. Its entry goes, and
+     * the fiber's word for it.) */
+    pthread_mutex_lock(&nurl__reactor.lock);
     __atomic_store_n(&nurl__reactor.started, 0, __ATOMIC_RELEASE);
     nurl__signal_close(nurl__reactor.wake_pipe[0], nurl__reactor.wake_pipe[1]);
-    /* (Under the lock: a thread outside the runtime may be waking a fiber
-     * parked here, nurl_fiber_wake. Its entry goes, and the fiber's word for
-     * it.) */
-    pthread_mutex_lock(&nurl__reactor.lock);
     NurlReactorWait *w = nurl__reactor.waits;
     while (w) {
         NurlReactorWait *n = w->next;
