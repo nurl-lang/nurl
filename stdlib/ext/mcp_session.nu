@@ -208,7 +208,7 @@ $ `stdlib/core/vec.nu`
         T se → {
             // Push rides the session's Vec ctl (heap-stable), so it
             // persists through the struct copy without a vec_set.
-            ( __mcp_enqueue . se notify msg )
+            ( __mcp_enqueue se msg )
             ^ T
         }
         F → { ^ F }
@@ -349,10 +349,24 @@ $ `stdlib/core/vec.nu`
 @ mcp_session_max_queued → i { ^ 4096 }
 
 // Put `msg` on a session's outbound queue; the oldest message goes where
-// the client has not read `mcp_session_max_queued` of them.
-@ __mcp_enqueue ( Vec Json ) notify sink Json msg → v {
-    ? >= ( vec_len [Json] notify ) ( mcp_session_max_queued ) { : ?Json _oldest ( vec_remove [Json] notify 0 ) } {}
-    ( vec_push [Json] notify msg )
+// the client has not read `mcp_session_max_queued` of them. A request that
+// goes is answered here, with an error: its caller waits for an answer the
+// client cannot give any more.
+@ __mcp_enqueue McpSession se sink Json msg → v {
+    ? >= ( vec_len [Json] . se notify ) ( mcp_session_max_queued ) {
+        ?? ( vec_remove [Json] . se notify 0 ) {
+            T oldest → {
+                : i id ?? ( json_obj_get oldest `id` ) { T j → ( json_as_int j ) F → -1 }
+                : i at ( __mcp_pending_index . se pending_ids id )
+                ? >= at 0 {
+                    ( vec_remove [i] . se pending_ids at )
+                    ( vec_push [Json] . se results ( mcp_response_error ( json_int id ) -32000 `the client did not read its messages, and this request was dropped` ) )
+                } {}
+            }
+            F → {}
+        }
+    } {}
+    ( vec_push [Json] . se notify msg )
 }
 
 // Subscribe `sid` to `uri`. Idempotent: a duplicate URI is a no-op.
@@ -422,7 +436,7 @@ $ `stdlib/core/vec.nu`
         ?? so {
             T se → {
                 ? >= ( __mcp_sub_index . se subscriptions uri ) 0 {
-                    ( __mcp_enqueue . se notify ( mcp_resource_updated_notification uri ) )
+                    ( __mcp_enqueue se ( mcp_resource_updated_notification uri ) )
                     = count + count 1
                 } {}
             }
@@ -455,7 +469,7 @@ $ `stdlib/core/vec.nu`
         T se → {
             : i id . se next_rpc_id
             : Json env ( __mcp_rpc_envelope id method params )
-            ( __mcp_enqueue . se notify env )
+            ( __mcp_enqueue se env )
             ( vec_push [i] . se pending_ids id )
             = . se next_rpc_id + id 1
             ( __mcp_session_put store idx se )

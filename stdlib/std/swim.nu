@@ -120,7 +120,7 @@ $ `stdlib/core/rcbox.nu`
 // ── Wire codec ───────────────────────────────────────────────────────
 
 : | SwimErr {
-    SwShort  // truncated datagram
+    SwShort  // truncated datagram, or a host longer than SWIM_MAX_HOST
     SwBadType  // unknown message type byte
 }
 
@@ -134,11 +134,14 @@ $ `stdlib/core/rcbox.nu`
     ( bytes_extend_str b text )
 }
 
+// The longest host: a DNS name has 253 characters.
+: i SWIM_MAX_HOST 255
+
 // The u16-prefixed string at `off`; none when the datagram ends before it
 // does. The caller advances `off` by 2 + its byte length.
 @ __sw_get_str ( Vec u ) b i off → ?String {
     : i n ?? ( bytes_read_u16_be b off ) { T x → # i x F → -1 }
-    ? | < n 0 > n - - ( vec_len [u] b ) off 2 { ^ @ ?String { F } } {}
+    ? | | < n 0 > n SWIM_MAX_HOST > n - - ( vec_len [u] b ) off 2 { ^ @ ?String { F } } {}
     : String s ( string_with_cap n )
     ( string_push_window s ( slice_from_vec [u] b ) + off 2 n )
     ^ @ ?String { T s }
@@ -175,6 +178,9 @@ $ `stdlib/core/rcbox.nu`
 // A member on the wire takes 9 bytes at least: state, incarnation, the
 // host's length, port.
 : i SWIM_MEMBER_MIN 9
+
+// The longest datagram a node reads, and so the longest one it sends.
+: i SWIM_MAX_DATAGRAM 2048
 
 // Every field has to be there: a datagram that ends early is SwShort, never
 // a message with zeros in the rest (which put a member `:0` in the table).
@@ -243,8 +249,8 @@ $ `stdlib/core/rcbox.nu`
     Mutex m
     ( Vec Member ) members
     ( HashMap __MKey i ) index
-    i dead  // how many of them are Dead
-    i evict_at  // where the search for a dead one goes on
+    ( Vec i ) dead_at  // the places of the dead, and of some who came back
+    ( Vec b ) dead_listed  // is a place in `dead_at`
     String self_host
     i self_port
     i self_incarnation
@@ -268,8 +274,8 @@ $ `stdlib/core/rcbox.nu`
     = . t m ( mutex_new )
     = . t members ( vec_new [Member] )
     = . t index ( map_new [__MKey i] )
-    = . t dead 0
-    = . t evict_at 0
+    = . t dead_at ( vec_new [i] )
+    = . t dead_listed ( vec_new [b] )
     = . t self_host ( string_from self_host )
     = . t self_port self_port
     = . t self_incarnation 0
@@ -311,12 +317,27 @@ $ `stdlib/core/rcbox.nu`
 // Give place `at` the member `m`, which has the address of the one there or
 // a new one (`fresh`). Caller holds the lock.
 @ __mtable_put * MemberTableImpl t i at sink Member m → v {
-    : i code ( __state_code . m state )
-    ?? ( vec_replace [Member] . t members at m ) {
-        T old → { ? == ( __state_code . old state ) 2 { = . t dead - . t dead 1 } {} }
-        F → {}
+    : b is_dead == ( __state_code . m state ) 2
+    ( vec_set [Member] . t members at m )
+    ? is_dead { ( __mtable_note_dead t at ) } {}
+}
+
+// The member at `at` is dead: its place may be another's. Listed once, so
+// the list is no longer than the table however often one dies.
+@ __mtable_note_dead * MemberTableImpl t i at → v {
+    ? ( vec_at [b] . t dead_listed at ) { ^ } {}
+    ( vec_set [b] . t dead_listed at T )
+    ( vec_push [i] . t dead_at at )
+}
+
+// The place of a dead member, off the list, or -1.
+@ __mtable_take_dead * MemberTableImpl t → i {
+    ~ T {
+        : i at ?? ( vec_pop [i] . t dead_at ) { T x → x F → { ^ -1 } }
+        ( vec_set [b] . t dead_listed at F )
+        ? == 2 ( __state_code . ( vec_at [Member] . t members at ) state ) { ^ at } {}
     }
-    ? == code 2 { = . t dead + . t dead 1 } {}
+    ^ -1
 }
 
 // Take a member nobody knew. F where the table is full of living ones.
@@ -325,14 +346,13 @@ $ `stdlib/core/rcbox.nu`
     : i n ( vec_len [Member] . t members )
     ? < n SWIM_MAX_MEMBERS {
         ( __mtable_index t host . up port n )
-        ? == ( __state_code . up state ) 2 { = . t dead + . t dead 1 } {}
         ( vec_push [Member] . t members ( __member_copy up ) )
+        ( vec_push [b] . t dead_listed F )
+        ? == ( __state_code . up state ) 2 { ( __mtable_note_dead t n ) } {}
         ^ T
     } {}
-    ? == . t dead 0 { ^ F } {}
-    : ~ i at . t evict_at
-    ~ != 2 ( __state_code . ( vec_at [Member] . t members at ) state ) { = at % + at 1 n }
-    = . t evict_at % + at 1 n
+    : i at ( __mtable_take_dead t )
+    ? < at 0 { ^ F } {}
     : Member gone ( __member_copy ( vec_at [Member] . t members at ) )
     ( __mtable_unindex t . gone host . gone port )
     ( __mtable_index t host . up port at )
@@ -589,8 +609,8 @@ $ `stdlib/core/rcbox.nu`
     i created_ms
 }
 
-// How many ACKs and relayed probes are remembered between two sweeps. A
-// round of ours waits for a handful; what comes past this is dropped.
+// How many relayed probes are remembered between two sweeps; what comes past
+// this is dropped.
 : i SWIM_MAX_PENDING 1024
 
 : SwimNodeImpl {
@@ -599,7 +619,8 @@ $ `stdlib/core/rcbox.nu`
     String host
     i port
     Mutex ack_m
-    ( Vec i ) acked  // ACK seqs seen since the last sweep, SWIM_MAX_PENDING at most
+    ( Vec i ) awaited  // the probes of this round of ours, two at most
+    ( Vec i ) acked  // those of them an ACK came for
     Atomic seq_ctr  // both loops take from it
     i period_ms
     i ping_timeout_ms
@@ -637,6 +658,7 @@ $ `stdlib/core/rcbox.nu`
             = . n host ( string_from host )
             = . n port port
             = . n ack_m ( mutex_new )
+            = . n awaited ( vec_new [i] )
             = . n acked ( vec_new [i] )
             = . n seq_ctr ( atomic_new 0 )
             = . n period_ms period_ms
@@ -667,8 +689,16 @@ $ `stdlib/core/rcbox.nu`
 }
 
 // Build a message of `ty` carrying a fresh gossip sample.
+// Members come from anyone's gossip, their hosts as long as a host may be,
+// so what is told is what fits a datagram.
 @ __mk_msg * SwimNodeImpl n SwimMsgType ty i seq s th i tp → SwimMsg {
-    : ( Vec Member ) g ( mtable_gossip . n table 6 )
+    : ( Vec Member ) all ( mtable_gossip . n table 6 )
+    : ( Vec Member ) g ( vec_new [Member] )
+    : ~ i left - - SWIM_MAX_DATAGRAM 15 + ( string_len . n host ) ( nurl_str_len th )
+    ~ m all {
+        : i size + SWIM_MEMBER_MIN ( string_len . m host )
+        ? <= size left { ( vec_push [Member] g ( __member_copy m ) ) = left - left size } {}
+    }
     ^ @ SwimMsg { ty seq ( string_from ( string_data . n host ) ) . n port ( string_from th ) tp g }
 }
 
@@ -686,6 +716,20 @@ $ `stdlib/core/rcbox.nu`
 
 @ __next_seq * SwimNodeImpl n → i { ^ + ( atomic_add . n seq_ctr 1 ) 1 }
 
+@ __has_seq ( Vec i ) v i seq → b {
+    ~ x v { ? == x seq { ^ T } {} }
+    ^ F
+}
+
+// The seq of a probe of our own, whose ACK is waited for from now on.
+@ __await_seq * SwimNodeImpl n → i {
+    : i seq ( __next_seq n )
+    ( mutex_lock . n ack_m )
+    ( vec_push [i] . n awaited seq )
+    ( mutex_unlock . n ack_m )
+    ^ seq
+}
+
 @ __handle * SwimNodeImpl n SwimMsg m → v {
     ( __apply_gossip n . m gossip )
     : i ty ( _mtype_code . m mtype )
@@ -694,8 +738,10 @@ $ `stdlib/core/rcbox.nu`
         ( __node_send n ( string_data . m from_host ) . m from_port ack )
     } {}
     ? == ty 2 {  // ACK → record seq
+        // Only of a probe we wait for, and once: anyone can send an ACK, and
+        // a flood of them must not take the room of the one that counts.
         ( mutex_lock . n ack_m )
-        ? < ( vec_len [i] . n acked ) SWIM_MAX_PENDING { ( vec_push [i] . n acked . m seq ) } {}
+        ? & ( __has_seq . n awaited . m seq ) ! ( __has_seq . n acked . m seq ) { ( vec_push [i] . n acked . m seq ) } {}
         ( mutex_unlock . n ack_m )
         // If this ACK completes an indirect probe we are relaying, forward
         // it to the original requester.
@@ -771,7 +817,7 @@ $ `stdlib/core/rcbox.nu`
 
 @ __recv_loop * SwimNodeImpl n → v {
     ~ != 0 . n running {
-        : !UdpPacket NetErr r ( udp_recv_from . n sock 2048 )
+        : !UdpPacket NetErr r ( udp_recv_from . n sock SWIM_MAX_DATAGRAM )
         ?? r {
             T pkt → {
                 : !SwimMsg SwimErr d ( swim_msg_decode . pkt data )
@@ -787,13 +833,7 @@ $ `stdlib/core/rcbox.nu`
 
 @ __got_ack * SwimNodeImpl n i seq → b {
     ( mutex_lock . n ack_m )
-    : i nn ( vec_len [i] . n acked )
-    : ~ b found F
-    : ~ i k 0
-    ~ & ! found < k nn {
-        ?? ( vec_get [i] . n acked k ) { T x → ? == x seq { = found T } {} F → {} }
-        = k + k 1
-    }
+    : b found ( __has_seq . n acked seq )
     ( mutex_unlock . n ack_m )
     ^ found
 }
@@ -803,7 +843,7 @@ $ `stdlib/core/rcbox.nu`
 // target is alive via some path). F when no relay answers — or when there
 // are no relays to ask.
 @ __indirect_probe * SwimNodeImpl n String thost i tport → b {
-    : i iseq ( __next_seq n )
+    : i iseq ( __await_seq n )
     : ( Vec Member ) relays ( mtable_pick_relays . n table . n indirect_k ( string_data thost ) tport )
     : i rn ( vec_len [Member] relays )
     : ~ i ri 0
@@ -834,7 +874,7 @@ $ `stdlib/core/rcbox.nu`
         : ?Member tgt ( mtable_pick_probe . n table )
         ?? tgt {
             T mm → {
-                : i seq ( __next_seq n )
+                : i seq ( __await_seq n )
                 : SwimMsg ping ( __mk_msg n @ SwimMsgType { MtPing } seq `` 0 )
                 ( __node_send n ( string_data . mm host ) . mm port ping )
                 : ~ b ok F
@@ -860,6 +900,7 @@ $ `stdlib/core/rcbox.nu`
         : ( Vec Member ) dead ( mtable_sweep . n table )
         ( __prune_fwd n )
         ( mutex_lock . n ack_m )
+        ( vec_clear [i] . n awaited )
         ( vec_clear [i] . n acked )
         ( mutex_unlock . n ack_m )
     }

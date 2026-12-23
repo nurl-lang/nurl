@@ -57,7 +57,10 @@ $ `stdlib/net/rendezvous.nu`
     : RzClient c ( client port )
     ?? ( tcp_write_all . c conn f ) { T _ → {} F _ → {} }
     ( nurl_print label )
-    ( nurl_println ?? ( rz_read_frame . c conn ) { T _ → `: ANSWERED` F → `: closed` } )
+    ( nurl_println ?? ( tcp_read_chunk . c conn 1 ) {
+        T b → ? == 0 ( vec_len [u] b ) `: closed` `: ANSWERED`
+        F e → ?? # NetErr e { NetTimeout → `: STILL OPEN` _ → `: closed` }
+    } )
 }
 
 @ rounds RzServer rs → v {

@@ -184,6 +184,22 @@ $ `stdlib/core/vec.nu`
     ( mcp_session_delete store sid2 )
     ( string_free id2 )
 
+    // ── A request that falls out of a full queue ──
+    // Its caller gets an error; it waited for good, since the client never saw
+    // the request and the session went on calling it pending.
+    : ( Vec String ) _seen ( mcp_session_drain_frames store sid )
+    : i lost ( mcp_session_begin_rpc store sid `roots/list` ( json_obj_new ) )
+    : ~ i q 0
+    ~ < q ( mcp_session_max_queued ) { ( mcp_session_push_notify store sid ( mcp_notification `notifications/message` ( json_obj_new ) ) ) = q + q 1 }
+    ? ( mcp_session_is_pending store sid lost ) { ( nurl_print `  FAIL dropped-request-pending
+` ) = fails + fails 1 } {}
+    ?? ( mcp_session_take_result store sid lost ) {
+        T r → { ?? ( json_obj_get r `error` ) { T _ → {} F → { ( nurl_print `  FAIL dropped-request-no-error
+` ) = fails + fails 1 } } }
+        F → { ( nurl_print `  FAIL dropped-request-no-answer
+` ) = fails + fails 1 }
+    }
+
     // ── Delete ──
     ? ! ( mcp_session_delete store sid ) { ( nurl_print `  FAIL delete\n` ) = fails + fails 1 } {}
     ? != ( mcp_session_count store ) 0 { ( nurl_print `  FAIL count-after-delete\n` ) = fails + fails 1 } {}

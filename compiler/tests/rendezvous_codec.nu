@@ -27,6 +27,10 @@ $ `stdlib/net/rendezvous.nu`
 }
 
 @ record_of ( Vec u ) b → PeerRecord {
+    // One byte more is no record.
+    : ( Vec u ) longer ( vec_clone [u] b )
+    ( vec_push [u] longer # u 0 )
+    ?? ( rz_record_decode longer ) { T _ → { ( nurl_println `a record and a byte: believed` ) } F → {} }
     ?? ( rz_record_decode b ) {
         T r → { ^ r }
         F → { ( nurl_print `did not decode\n` ) ^ ( peer_record_new ( vec_new [u] ) `` 0 ) }

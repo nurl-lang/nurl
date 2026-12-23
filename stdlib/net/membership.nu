@@ -104,8 +104,8 @@ $ `stdlib/core/marker.nu`
     Atomic self_incarnation  // shared with pktable_liveness's holders
     ( Vec PkMember ) members  // excludes self
     ( HashMap ( Vec u ) i ) index  // a member's place in `members`, which it keeps
-    i dead  // how many of them are dead
-    i evict_at  // where the search for a dead one goes on
+    ( Vec i ) dead_at  // the places of the dead, and of some who came back
+    ( Vec b ) dead_listed  // is a place in `dead_at`
     i gossip_at  // where the next gossip starts
     LocalHealth health
     i suspect_min_ns  // Lifeguard suspicion floor (corroborated)
@@ -136,8 +136,8 @@ $ `stdlib/core/marker.nu`
     = . t self_incarnation ( atomic_new 0 )
     = . t members ( vec_new [PkMember] )
     = . t index ( map_new [( Vec u ) i] )
-    = . t dead 0
-    = . t evict_at 0
+    = . t dead_at ( vec_new [i] )
+    = . t dead_listed ( vec_new [b] )
     = . t gossip_at 0
     = . t health ( local_health_new lhm_max )
     = . t suspect_min_ns suspect_min_ns
@@ -170,11 +170,30 @@ $ `stdlib/core/marker.nu`
     }
 }
 
-// A state changes in one place, which keeps the count of the dead.
-@ __pk_set_state * PkMemberTableImpl t * PkMember m i st → v {
-    ? == . m state 2 { = . t dead - . t dead 1 } {}
-    ? == st 2 { = . t dead + . t dead 1 } {}
+// The member at `at` is dead: its place may be another's. Listed once, so
+// the list is no longer than the table however often one dies.
+@ __pk_note_dead * PkMemberTableImpl t i at → v {
+    ? ( vec_at [b] . t dead_listed at ) { ^ } {}
+    ( vec_set [b] . t dead_listed at T )
+    ( vec_push [i] . t dead_at at )
+}
+
+// A state changes in one place, which knows the dead.
+@ __pk_set_state * PkMemberTableImpl t i at i st → v {
+    : *PkMember m ( __pk_at . t members at )
     = . m state st
+    ? == st 2 { ( __pk_note_dead t at ) } {}
+}
+
+// The place of a dead member, off the list, or -1.
+@ __pk_take_dead * PkMemberTableImpl t → i {
+    ~ T {
+        : i at ?? ( vec_pop [i] . t dead_at ) { T x → x F → { ^ -1 } }
+        ( vec_set [b] . t dead_listed at F )
+        : *PkMember m ( __pk_at . t members at )
+        ? == . m state 2 { ^ at } {}
+    }
+    ^ -1
 }
 
 // Take a member nobody knew. F where the table is full of living ones.
@@ -182,18 +201,16 @@ $ `stdlib/core/marker.nu`
     : i n ( vec_len [PkMember] . t members )
     : ~ i at n
     ? >= n PK_MAX_MEMBERS {
-        ? == . t dead 0 { ^ F } {}
-        = at . t evict_at
-        ~ != 2 . ( __pk_at . t members at ) state { = at % + at 1 n }
-        = . t evict_at % + at 1 n
-        = . t dead - . t dead 1
+        = at ( __pk_take_dead t )
+        ? < at 0 { ^ F } {}
         ( map_remove [( Vec u ) i] . t index . ( __pk_at . t members at ) pubkey
         \ ( Vec u ) x → i { ^ ( __pk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __pk_veq x y ) } )
     } {}
-    ? == . m state 2 { = . t dead + . t dead 1 } {}
+    : b is_dead == . m state 2
     ( map_set [( Vec u ) i] . t index ( __pk_cpy . m pubkey ) at
     \ ( Vec u ) x → i { ^ ( __pk_hash x ) } \ ( Vec u ) x ( Vec u ) y → b { ^ ( __pk_veq x y ) } )
-    ? == at n { ( vec_push [PkMember] . t members m ) } { ( vec_set [PkMember] . t members at m ) }
+    ? == at n { ( vec_push [PkMember] . t members m ) ( vec_push [b] . t dead_listed F ) } { ( vec_set [PkMember] . t members at m ) }
+    ? is_dead { ( __pk_note_dead t at ) } {}
     ^ T
 }
 
@@ -224,13 +241,13 @@ $ `stdlib/core/marker.nu`
     : ~ b changed F
     ? > inc . m incarnation {
         = . m incarnation inc
-        ( __pk_set_state t m nst )
+        ( __pk_set_state t idx nst )
         = . m last_ns now_ns
         ? == nst 1 { = . m susp_start_ns now_ns = . m susp_confirms 0 } { = . m susp_start_ns 0 = . m susp_confirms 0 }
         = changed T
     } {
         ? & == inc . m incarnation > nst . m state {
-            ( __pk_set_state t m nst )
+            ( __pk_set_state t idx nst )
             = . m last_ns now_ns
             ? == nst 1 { = . m susp_start_ns now_ns = . m susp_confirms 0 } {}
             = changed T
@@ -246,7 +263,7 @@ $ `stdlib/core/marker.nu`
     ? < idx 0 { ^ F } {}
     : *PkMember m ( __pk_at . t members idx )
     ? == . m state 0 {
-        ( __pk_set_state t m 1 )
+        ( __pk_set_state t idx 1 )
         = . m susp_start_ns now_ns
         = . m susp_confirms 0
         ^ T
@@ -283,7 +300,7 @@ $ `stdlib/core/marker.nu`
     : *PkMember m ( __pk_at . t members idx )
     = . m last_ns now_ns
     ? == . m state 1 {
-        ( __pk_set_state t m 0 )
+        ( __pk_set_state t idx 0 )
         = . m susp_start_ns 0
         = . m susp_confirms 0
         ^ T
@@ -369,7 +386,7 @@ $ `stdlib/core/marker.nu`
         ? == . m state 1 {
             : Suspicion s ( __pk_suspicion t m )
             ? ( suspicion_expired s now_ns ) {
-                ( __pk_set_state t m 2 )
+                ( __pk_set_state t k 2 )
                 ( vec_push [PkMember] dead ( __pk_snap m ) )
             } {}
         } {}

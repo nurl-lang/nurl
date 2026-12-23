@@ -65,6 +65,14 @@ $ `stdlib/std/quic_rxbuf.nu`
     ~ ( quic_rxbuf_add up * taken 2 ( chunk 0 1 ) ) { = taken + taken 1 }
     ( nurl_print `pieces kept: ` )
     ( nurl_println_int taken )
+    // At the limit a piece more is refused, and a chunk that makes no more of
+    // them is not: one there already, one that joins two, one over them all.
+    : i last * 2 - taken 1
+    ( nurl_print `one there: ` ) ( nurl_println ? ( quic_rxbuf_add up last ( chunk 0 1 ) ) `T` `F` )
+    ( nurl_print `one apart: ` ) ( nurl_println ? ( quic_rxbuf_add up + last 10 ( chunk 0 1 ) ) `T` `F` )
+    ( nurl_print `one between: ` ) ( nurl_println ? ( quic_rxbuf_add up 1 ( chunk 0 1 ) ) `T` `F` )
+    ( nurl_print `one over all: ` ) ( nurl_println ? ( quic_rxbuf_add up 0 ( chunk 0 + last 1 ) ) `T` `F` )
+    ( nurl_println ? == ( quic_rxbuf_avail up ) + last 1 `all of it` `not all` )
     : QuicRxBuf down ( quic_rxbuf_new cap )
     : ~ i k 0
     ~ < k 1000 { : b ok ( quic_rxbuf_add down - 4000 * k 2 ( chunk 0 1 ) ) = k + k 1 }

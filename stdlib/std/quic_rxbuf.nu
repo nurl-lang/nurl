@@ -103,12 +103,14 @@ raw : QuicRxBufImpl {
     ? == n 0 { ^ T } {}
     // Bytes already consumed are a retransmission of what was read.
     ? <= end . r consumed { ^ T } {}
-    // A peer that fills its window with single bytes a byte apart would have
-    // us keep, search and move a range for each of them.
-    ? >= ( vec_len [i] . r ranges ) * 2 QUIC_RX_MAX_RANGES { ^ F } {}
     : ~ i s off
     : ~ i copy_from 0
     ? < s . r consumed { = copy_from - . r consumed s = s . r consumed } {}
+    // A peer that fills its window with single bytes a byte apart would have
+    // us keep, search and move a range for each of them. (A chunk that joins
+    // pieces, or lies in one, makes no more of them.)
+    : i pieces / ( vec_len [i] . r ranges ) 2
+    ? & >= pieces QUIC_RX_MAX_RANGES >= ( __qrb_ends_from . r ranges pieces s ) ( __qrb_starts_past . r ranges pieces end ) { ^ F } {}
     : i rel - s . r base
     : i rel_end - end . r base
     ? > rel_end ( vec_len [u] . r buf ) { : b _g ( vec_resize_zeroed [u] . r buf rel_end ) } {}

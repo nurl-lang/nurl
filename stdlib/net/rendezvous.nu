@@ -215,7 +215,9 @@ $ `stdlib/core/rcbox.nu`
 // it is not one.
 @ rz_record_decode ( Vec u ) buf → ?PeerRecord {
     : ~ i off 0
-    ^ ( __rz_get_record buf off )
+    : ?PeerRecord r ( __rz_get_record buf off )
+    ? != off ( vec_len [u] buf ) { ^ @ ?PeerRecord { F } } {}
+    ^ r
 }
 
 // ── frame codec ──────────────────────────────────────────────────
