@@ -476,6 +476,7 @@ generated from.
 | `g_arm_call` | :5013 | `gen_match`, `mem_arm_hown`, `mem_arm_hown0` | The call whose answer mem_arm_hown last handed back as the arm's bit (`callee`, a non-generic call's own … |
 | `g_arm_fresh` | :5009 | `mem_arm_hown`, `mem_arm_hown0` |  |
 | `g_arm_qval` | :5144 | `gen_cond`, `gen_match` | 1 from gen_match to the `?` / `??` that is an arm's whole value, in a match whose value is taken: that join's … |
+| `g_arm_sure` | :5144 | `mem_arm_hown`, `mem_arm_hown0` | Did it hand on a binding that owned its value from where it was made? The arm's flag of it is then set, … |
 | `g_arm_val` | :3613 | `gen_block_expr`, `gen_cond`, `gen_match` | Whether the arm about to be generated hands its value on (gen_cond / gen_match set it before each arm; the … |
 | `g_arm_valu` | :5140 | `gen_cond`, `gen_match` | 1 while mem_arm_hown asks about an arm of a join whose value is taken (gen_cond's c_valu, gen_match's m_val): … |
 | `g_at` | :138021 | `__ext_compute` | i64[n]: 1 when function n's address is taken |
@@ -955,10 +956,14 @@ generated from.
 | `g_ef_vars_n` | :394 | `eng_keep_fn`, `eng_release` |  |
 | `g_eff_const` | :550 | `stmt_assign` | 1 while a store of a constant is applied: it puts no pointer anywhere (rawf_handover) |
 | `g_eff_edit` | :934 | `eng_apply_call_do` | 1 while the effects of a call that changes its argument as A2's `Edit` does are applied (__eng_ix_edit_callee) |
+| `g_eff_first` | :968 | `__eff_made` | per variable: that effect's number * 2^24 + its first entry in g_eff_seen + 1 |
 | `g_eff_ix` | :928 | `eng_effect`, `eng_fn_begin` | the element index of the place the next eng_effect is made on, where it was reached through a lend of one … |
 | `g_eff_keep` | :896 | `take_payload` | Loans an effect leaves alive (a sequence; 0 none): what a value taken whole out of its place holds of itself, … |
 | `g_eff_rc_memo` | :2819 | `__eff_rc_note` | type → 1 when it reaches an Rc (__eff_rc_note) |
 | `g_eff_scalar_pl` | :927 | `stmt_assign` | the place a store of a value that owns nothing is made to (stmt_assign, g_eng_rawwalk): the effect from there … |
+| `g_eff_seen` | :966 | `__eff_made` | the places that effect was made at, past its first (__eff_made): the place, and the variable's next entry + 1 |
+| `g_eff_seen_of` | :967 | `__eff_made` | …the effect g_eff_seen is of |
+| `g_eff_serial` | :965 | `eng_cop_release`, `eng_effect`, `eng_effect_in_views` | the number of the effect being applied, counted where one begins |
 | `g_ek_arg` | :586 | `clo_opaque_run`, `closure_arg_effects`, `eng_apply_call_do`, `eng_effect_as` +2 | …the argument (a place), for EC_CALL; 0 none |
 | `g_ek_ctx` | :584 | `clo_opaque_run`, `closure_arg_effects`, `eng_apply_call_do`, `eng_cop_release` +3 | EC_*: where the effects being applied come from |
 | `g_ek_fn` | :585 | `eng_apply_call_do`, `eng_fn_begin` | …the callee (interned), for EC_CALL |
@@ -1307,19 +1312,24 @@ generated from.
 | `g_iter_cur_pend` | :54193 | `__iter_emit_or_hold`, `resolve_pending_iter_mut`, `walk_release` | The walk's messages held back so: under `*recs` one a line, in order — `<file>:<line>` of the change, the … |
 | `g_iter_refused` | :54180 | `__iter_refused_note`, `walk_release` | Where a closure that changes a container a `~` loop iterates was refused, run inside that loop … |
 | `g_iter_resolved` | :54196 | `resolve_pending_iter_mut` | 1 once resolve_pending_iter_mut has run: the by-name answers are known, and a walk parked until the summaries … |
+| `g_join_aat` | :5101 | `__join_arm_enter` | …where that join starts, when only its text says whether its value is taken (it heads a statement: … |
+| `g_join_adepth` | :5096 | `__join_arm_enter`, `gen_block_expr`, `gen_cond`, `gen_match` | The arm of a join the next `?` / `??` — or the block it ends — is the value of: `g_join_adepth` the depth … |
+| `g_join_ascope` | :5097 | `__join_arm_enter` |  |
+| `g_join_auser` | :5098 | `__join_arm_enter` |  |
 | `g_join_calls` | :5016 | `gen_cond`, `gen_match` | …and the calls (or `!`) of the `?` / `??` join last compiled, when each of its live arms answers by one; `` … |
 | `g_join_deep` | :5026 | `__gen_ret`, `gen_assign`, `gen_cond`, `gen_match` | …and whether one of those arms lent what it bound there (a view, a field of one): the assignment copies the … |
 | `g_join_droot` | :5028 | `gen_cond`, `gen_match` | (…and the binding that arm read: what a refusal names.) |
+| `g_join_fall` | :5104 | `gen_block_expr`, `gen_block_ret`, `gen_cond`, `gen_match` | The next `?` / `??` heads a statement of a body whose value may fall off: what its arms hand over is the … |
 | `g_join_flends` | :4936 | `__gen_ret`, `gen_cond`, `gen_match` | Whether a lending arm of the last `?` / `??` lent a field of this frame's own value (`? c . p s ( mk )`, p a … |
 | `g_join_ldepth` | :5035 | `__gen_ret`, `gen_assign`, `gen_cond`, `gen_match` | …and, for a join bound by `:` (whose arms are no deeper than the binding, so nothing is copied there), how … |
 | `g_join_ldroot` | :5036 | `gen_cond`, `gen_match` |  |
 | `g_join_lent` | :5023 | `__vb_tail_takes`, `gen_cond`, `gen_match` | Did an arm of the join that last published its ownership (`__last_join_own__`) lend what it yields — the … |
 | `g_join_pkept` | :5160 | `__arm_flends`, `__gen_ret`, `__mem_udrop_bind_flag`, `gen_fn_decl_concrete` | 1 once an arm of the join being compiled yielded such a payload (__arm_flends): the `:` binding the join's … |
 | `g_join_rdepth` | :4973 | `__gen_ret`, `__jpb_begin`, `gen_assign`, `gen_cond` +1 | The scope depth of the binding the next `?` / `??` hands its value to, when that binding is assigned (`= t ? … |
-| `g_jpb_depth0` | :4988 | `__jpb_begin` |  |
-| `g_jpb_last` | :4991 | `gen_let_or_struct` | What the `:` binding being made took over from its join, while it is registered: those owners are its own … |
-| `g_jpb_list` | :4987 | `__jpb_begin`, `__jpb_note`, `gen_let_or_struct` |  |
-| `g_jpb_on` | :4986 | `__jpb_begin`, `gen_let_or_struct` | A `:` binding of a `?` / `??` (docs/MEMORY.md §2.2): the owner an arm selects moves into the binding on that … |
+| `g_jpb_depth0` | :5119 | `__jpb_begin`, `gen_let_or_struct` |  |
+| `g_jpb_last` | :5122 | `gen_let_or_struct` | What the `:` binding being made took over from its join, while it is registered: those owners are its own … |
+| `g_jpb_list` | :5118 | `__jpb_begin`, `__jpb_note`, `gen_let_or_struct` |  |
+| `g_jpb_on` | :5117 | `__jpb_begin`, `gen_let_or_struct` | A `:` binding of a `?` / `??` (docs/MEMORY.md §2.2): the owner an arm selects moves into the binding on that … |
 | `g_kill_ix` | :929 | `eng_effect`, `eng_fn_begin` | …of the effect whose loans eng_kills is asked about |
 | `g_kill_spared` | :933 | `eng_effect`, `eng_kills` | set by eng_kills when it left a loan by its element index |
 | `g_last_alloc_reg` | :2903 | `gen_assign`, `gen_call_body`, `gen_cast`, `gen_closure_expr` +2 | The register a fresh allocation's address is in (nurl_alloc, nurl_zalloc, malloc, calloc, alloc, zalloc — … |
@@ -1469,7 +1479,7 @@ generated from.
 | `g_pl_seen` | :3500 | `gen_fn_decl_concrete`, `gen_foreach`, `mem_note_plend`, `mem_note_plroot` | …and whether a `??` payload or a `~` loop element has been bound in it (`__plend` / `__plroot` / `__econt`): … |
 | `g_place_got` | :2813 | `__gen_field_store_body`, `__gen_member_body`, `gen_ident` |  |
 | `g_place_want` | :2812 | `__gen_field_store_body`, `__gen_member_body`, `gen_ident` | A field read or written in place (__gen_member_body, __gen_field_store_body): set just before the object is … |
-| `g_plf_n` | :5254 | `gen_fn_decl_concrete`, `gen_match` | Payload bindings of an option field in the function being compiled (`__plfsrc`, gen_match): while 0, no name is … |
+| `g_plf_n` | :5291 | `gen_fn_decl_concrete`, `gen_match` | Payload bindings of an option field in the function being compiled (`__plfsrc`, gen_match): while 0, no name … |
 | `g_plp_n` | :4744 | `__mem_udrop_bind_flag` | bindings __call_lends_params_only marked `__plp` in this module; 0: __plp_of looks nothing up |
 | `g_pmove_n` | :4960 | `__mem_udrop_bind_flag`, `gen_fn_decl_concrete` | How many bindings of the function being compiled took over a `% Drop` parameter's own value (`: R q p`, … |
 | `g_pp` | :786 | `__pp_init` | tuples kept for the module: pairs, 2 words each (a tuple of n is a pair of a tuple of n-1 and its last) |

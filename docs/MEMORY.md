@@ -569,7 +569,12 @@ the same way: an owner moves, a borrow is copied.
   lends.
 - A `?` / `??` that selects one of several bindings
   (`: ( Vec i ) chosen ? flag a ( make )`) moves the selected owner on the
-  paths that select it. The other paths keep their own owners.
+  paths that select it. The other paths keep their own owners. It does so
+  wherever the join stands in what the binding is given: alone, as an arm
+  of another join, or at the end of an arm or of a value block.
+  An arm that reads a field (`? flag . t name a`) moves nothing: the
+  field stays in its struct, and the binding borrows it on that path. The
+  other arm still moves the owner it selects.
 - A call whose callee takes one of its arguments over to return it takes
   that argument as `sink` (§1), so the caller's binding is consumed rather
   than aliased. A callee that only hands an `in` argument back — `^ p`, or
@@ -2617,7 +2622,11 @@ are dropped, moved and copied by the same rules:
   given a field (`: ~ H u y  ? c { = u z } {}`) is only read. A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
-  in.
+  in. An option or a result of one does have such a state, a `F` or a
+  side that has one (`!Conn String`: an empty String), and moves out of a
+  field as a String does. A result neither of whose sides has one (`!Conn
+  Fault`, both with a `% Drop` and no copy) stays in its field, as a plain
+  field of such a type does.
 - **Views.** A `~` loop's element, a binding of a field read
   (`: D e . h inner`), a binding of a binding that owns nothing
   (`: D e p`) and a `??` payload of any of them are views: the value
@@ -2678,9 +2687,18 @@ are dropped, moved and copied by the same rules:
   A read of `ptr` keeps the slice, since what it reads points into
   it.
 - **Joins.** A `?` / `??` yielding an owning value hands its binding what
-  the chosen arm owned; an arm that yields an outer binding lends it, and
-  an arm that ends in a lending call lends what that call does — returned
-  from a function, the function lends it.
+  the chosen arm owned; an arm that yields an outer binding moves it into
+  a `:` binding (§2.2) and lends it to anything else, and an arm that ends
+  in a lending call lends what that call does — returned from a function,
+  the function lends it. What an arm binds itself is released where the
+  arm ends. A value that reads one of those bindings leaves first: a
+  field of a struct the arm made moves out of it, and anything else that
+  is only lent (a call's lend, a cursor) is copied. An arm that yields a
+  raw string releases nothing it bound, since the text may be a view of
+  it: what the arm made leaks there. A join
+  at the end of an arm is judged with the arm: `? c { : String z ( mk )
+  ? d z x } y` yields a value of its own where `d` holds, and `x` itself
+  where it does not.
 - **Returns.** A returned binding that does not own what it holds is
   copied on the way out, so the caller always owns the result.
 
