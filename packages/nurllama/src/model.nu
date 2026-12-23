@@ -1367,12 +1367,23 @@ $ `stdlib/core/slice.nu`
 // positions are scored and their keys picked a part at a time.
 : i LM_SCORE_MAX 33554432
 
-// The positions of a chunk scored at once, `blocks` keys each (a step's
-// few, always).
+// The positions of a chunk to score at once, `blocks` keys each (a step's
+// few, always). NURLLAMA_SCORE_ROWS: no more than that.
 @ __lm_score_rows LlmImpl m i blocks → i {
-    ? . m q4 { ^ LM_CHUNK } {}
-    : i r / LM_SCORE_MAX ? < blocks 1 1 blocks
-    ^ ? > r LM_CHUNK LM_CHUNK ? < r 16 16 * / r 16 16
+    : i most ( __lm_env_int `NURLLAMA_SCORE_ROWS` LM_CHUNK )
+    : i r ? . m q4 LM_CHUNK / LM_SCORE_MAX ? < blocks 1 1 blocks
+    ^ ( __lm_rows16 ? < most r most r )
+}
+
+// … in whole sixteens (a tile of the scores), a chunk at most.
+@ __lm_rows16 i r → i { ^ ? > r LM_CHUNK LM_CHUNK ? < r 16 16 * / r 16 16 }
+
+// … and those the score buffers there are have room for: fewer, where the
+// device had no more memory when the context grew (__lm_qsa_fit).
+@ __lm_score_rows_now LlmImpl m i blocks → i {
+    : i want ( __lm_score_rows m blocks )
+    : i have / ( gk_buf_len . . m q4s qisc ) ? < blocks 1 1 blocks
+    ^ ? >= have want want ( __lm_rows16 have )
 }
 
 // A score buffer (a row of blocks floats for each position scored at once):
@@ -1578,21 +1589,39 @@ $ `stdlib/core/slice.nu`
     ^ T
 }
 
-// QSA's score buffers for `cap` positions (scratch: nothing to copy).
+// The indexer's score buffers for `cap` positions. They are scratch, with
+// nothing to copy, and may be a quarter of a gigabyte that the experts' slots
+// do not lend: so the old ones go first, and where the device has no room for
+// a chunk's scores, the new ones are for fewer positions at a time. F, with
+// buffers as before, when not even a tile of them fits.
 @ __lm_qsa_fit inout LlmImpl m i cap → b {
     ? & ( __lm_picks m ) ( gk_buf_ok . . m q4s qisc ) {} { ^ T }
     : i nblk ( __lm_qsa_blocks_at m cap )
-    : i qold * 2 ( gk_buf_len . . m q4s qisc )
-    ? <= * 2 * ( __lm_score_rows m nblk ) nblk qold { ^ T } {}
-    : GkBuf qa ( __lm_qsa_buf m nblk )
-    : GkBuf qb ( __lm_qsa_buf m nblk )
-    ? & ( gk_buf_ok qa ) ( gk_buf_ok qb ) {} {
-        = . m dev_bytes - . m dev_bytes * 4 + ( gk_buf_len qa ) ( gk_buf_len qb )
-        ^ F
+    : i old ( gk_buf_len . . m q4s qisc )
+    : ~ i rows ( __lm_score_rows m nblk )
+    ? <= * rows nblk old { ^ T } {}
+    = . . m q4s qisc ( gk_buf_none GK_F32 )
+    = . . m q4s qscr ( gk_buf_none GK_F32 )
+    = . m dev_bytes - . m dev_bytes * 8 old
+    ~ T {
+        ? ( __lm_qsa_pair m * rows nblk ) { ^ T } {}
+        ? <= rows 16 {
+            : b _o ( __lm_qsa_pair m old )
+            ^ F
+        } {}
+        = rows ( __lm_rows16 / rows 2 )
     }
-    = . m dev_bytes - . m dev_bytes * 4 qold
+    ^ F
+}
+
+// Two score buffers of `n` floats, or none.
+@ __lm_qsa_pair inout LlmImpl m i n → b {
+    : GkBuf qa ( gk_dbuf_new . m kit n GK_F32 )
+    : GkBuf qb ( gk_dbuf_new . m kit n GK_F32 )
+    ? & ( gk_buf_ok qa ) ( gk_buf_ok qb ) {} { ^ F }
     = . . m q4s qisc qa
     = . . m q4s qscr qb
+    = . m dev_bytes + . m dev_bytes * 8 n
     ^ T
 }
 
@@ -8606,10 +8635,16 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( lk_rmsnorm kit . m iqd ( vec_at [GkBuf] . m qidx_qn L ) . q iqn dhi . m eps * nhi count p )
         ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
         = ok & ok ( __lm_rope_m m kit . q iqn nhi dhi count pos0 p )
-        ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_qsa_score kit . q iqn ( vec_at [GkBuf] . m qpool L ) . q qisc nhi dhi kp topkb pos0 count maxblk p )
-        ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
-        = ok & ok ( lk_qsa_select kit . q qisc . q qscr . q qidx . m seld ? . m kv16 0 1 kp topkb lmax pos0 count maxblk . m n_ctx p )
+        : i rows ( __lm_score_rows_now m maxblk )
+        : ~ i b0 0
+        ~ < b0 count {
+            : i nb ? < - count b0 rows - count b0 rows
+            ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+            = ok & ok ( lk_qsa_score_w kit . q iqn ( gk_buf_none GK_F32 ) ( vec_at [GkBuf] . m qpool L ) . q qisc nhi dhi kp topkb pos0 b0 nb maxblk p )
+            ( vec_push [i] . m pl_rope ( vec_len [GkLaunch] p ) )
+            = ok & ok ( lk_qsa_select_b kit . q qisc . q qscr . q qidx . m seld ? . m kv16 0 1 kp topkb lmax pos0 b0 nb maxblk . m n_ctx p )
+            = b0 + b0 nb
+        }
         ( vec_push [i] . m pl_attn ( vec_len [GkLaunch] p ) )
         ? . m kv16 {
             = ok & ok ( lk_fattn_sel kit . m kvt . m qn2d ( vec_at [GkBuf] . m kcache L ) ( vec_at [GkBuf] . m vcache L ) . m aod . m fpart nh nkv hd + pos0 1 count . m attn_scale . q qidx lmax p )
@@ -8772,7 +8807,7 @@ $ `stdlib/core/slice.nu`
         = ok & ok ( __lm_mv m ( vec_at [LmW] . m idx_proj L ) 0 . m xnd 0 . m iwd nhi ne count p )
         = ok & ok ( lk_layernorm kit . m xnd ( vec_at [GkBuf] . . m nc iqn_w L ) ( vec_at [GkBuf] . . m nc iqn_b L ) . m tmpd ne . m idx_eps count p )
         = ok & ok ( __lm_mv m ( vec_at [LmW] . m idx_qb L ) 0 . m tmpd 0 . m iqd * nhi dhi ne count p )
-        : i rows ( __lm_score_rows m maxblk )
+        : i rows ( __lm_score_rows_now m maxblk )
         : ~ i b0 0
         ~ < b0 count {
             : i nb ? < - count b0 rows - count b0 rows

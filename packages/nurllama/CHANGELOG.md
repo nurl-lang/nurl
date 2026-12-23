@@ -2,6 +2,18 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.7] — 2026-12-23
+
+### Fixed
+
+- A chat with a sparse attention model (NemoChonk, Qwen4) under `--ctx max` no
+  longer fails with "the context is full" while the experts still have slots to
+  lend (AGORA-1574). The buffers its keys are scored in grow with the context,
+  and were made anew beside the old ones: two of 134 MB for 95 000 positions,
+  on a device with 70 MB left. The old ones go first now, and where the device
+  has no room for a chunk's scores, the new ones take fewer positions at a time,
+  with the same picks. `NURLLAMA_SCORE_ROWS=N` sets how many at most.
+
 ## [0.46.6] — 2026-12-23
 
 ### Performance
