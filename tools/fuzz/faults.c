@@ -123,9 +123,12 @@ ssize_t readv(int fd, const struct iovec *v, int n) {
 ssize_t writev(int fd, const struct iovec *v, int n) {
     REAL(ssize_t, "writev", int, const struct iovec *, int);
     if (interrupted(fd)) return -1;
-    if (n > 0 && a_part(fd, (size_t)PIPE_BUF + 1, 1) <= PIPE_BUF) {
-        struct iovec w = v[0];
-        if (w.iov_len > 1) w.iov_len = 1 + draw() % (w.iov_len - 1);
+    size_t all = 0;
+    for (int k = 0; k < n; k++) all += v[k].iov_len;
+    size_t some = a_part(fd, all, 1);
+    if (some < all) {   /* of the first vector that has bytes */
+        while (v->iov_len == 0) v++;
+        struct iovec w = { v->iov_base, v->iov_len < some ? v->iov_len : some };
         return real(fd, &w, 1);
     }
     return real(fd, v, n);
@@ -200,7 +203,8 @@ int clock_nanosleep(clockid_t c, int f, const struct timespec *t, struct timespe
     int name(const char *p, int f, ...) { \
         REAL(int, #name, const char *, int, ...); \
         va_list a; va_start(a, f); \
-        int m = f & (O_CREAT | O_TMPFILE) ? va_arg(a, int) : 0; \
+        /* (O_TMPFILE has O_DIRECTORY's bit in it) */ \
+        int m = (f & O_CREAT) || (f & O_TMPFILE) == O_TMPFILE ? va_arg(a, int) : 0; \
         va_end(a); \
         return on_slow_fs() ? -1 : real(p, f, m); \
     }

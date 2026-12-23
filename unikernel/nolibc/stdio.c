@@ -71,6 +71,14 @@ int fflush(FILE *f) {
     return 0;
 }
 
+/* Bytes that go past the buffer. A failure is the stream's, as in fflush:
+ * whoever asks ferror later must hear of it. */
+static int nl_direct(FILE *f, const unsigned char *b, nl_size_t n) {
+    if (nl_write_all(f->fd, b, n) >= 0) return 0;
+    f->flags |= NL_F_ERR;
+    return -1;
+}
+
 /* Drop read-ahead before writing: the kernel offset is ahead of the
  * caller's position by whatever we prefetched, and writing there would
  * land the bytes in the wrong place. */
@@ -110,7 +118,7 @@ int fputs(const char *s, FILE *f) {
      * a time is the single hottest thing this file could do wrong. */
     if (n >= NL_BUFSZ) {
         if (fflush(f) < 0) return -1;
-        return nl_write_all(f->fd, (const unsigned char *)s, n) < 0 ? -1 : 0;
+        return nl_direct(f, (const unsigned char *)s, n);
     }
     if (f->bufpos + n > NL_BUFSZ && fflush(f) < 0) return -1;
     for (i = 0; i < n; i++) f->buf[f->bufpos + i] = (unsigned char)s[i];
@@ -132,7 +140,7 @@ nl_size_t fwrite(const void *p, nl_size_t sz, nl_size_t n, FILE *f) {
     if (sz == 0 || n == 0) return 0;
     if (total >= NL_BUFSZ) {
         if (fflush(f) < 0) return 0;
-        return nl_write_all(f->fd, b, total) < 0 ? 0 : n;
+        return nl_direct(f, b, total) < 0 ? 0 : n;
     }
     if (f->bufpos + total > NL_BUFSZ && fflush(f) < 0) return 0;
     for (i = 0; i < total; i++) f->buf[f->bufpos + i] = b[i];

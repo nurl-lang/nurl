@@ -42,12 +42,13 @@ $ `stdlib/std/thread.nu`
     i n
     i ascii
     i cnt_off  // where the count field starts, for the patch at the end
+    b lost  // a write on the way failed: the file is short, whatever comes after
     String abuf
     ( Vec u ) bbuf
 }
 
 // Finish a writer nobody finished: flush, patch the count, close.
-% Drop PlyWImpl { @ drop PlyWImpl w → v { : b _ok ( __ply_close . w f . w ascii . w abuf . w bbuf . w cnt_off . w n ) } }
+% Drop PlyWImpl { @ drop PlyWImpl w → v { : b _ok ( __ply_close . w f . w ascii . w abuf . w bbuf . w cnt_off . w n . w lost ) } }
 
 : PlyW { ( Locked PlyWImpl ) st }
 
@@ -108,7 +109,7 @@ $ `stdlib/std/thread.nu`
                 ( file_close f )
                 ^ @ !PlyW String { F ( string_from `ply: cannot write the header` ) }
             }
-            : PlyWImpl w @ PlyWImpl { f 0 ascii off ( string_new ) ( vec_new [u] ) }
+            : PlyWImpl w @ PlyWImpl { f 0 ascii off F ( string_new ) ( vec_new [u] ) }
             ^ @ !PlyW String { T @ PlyW { ( locked_new [PlyWImpl] w ) } }
         }
     }
@@ -147,6 +148,7 @@ $ `stdlib/std/thread.nu`
 
 @ __ply_flush inout PlyWImpl w → b {
     : b ok ( __ply_flush_bufs . w f . w ascii . w abuf . w bbuf )
+    ? ! ok { = . w lost T } {}
     // the buffer keeps its capacity for the next PLY_FLUSH_AT bytes
     ? != . w ascii 0 { ( string_clear . w abuf ) } { ( vec_clear [u] . w bbuf ) }
     ^ ok
@@ -169,9 +171,9 @@ $ `stdlib/std/thread.nu`
 
 // Flush what is buffered, rewind to the count field, overwrite it in
 // place, close. Nothing to do for a writer finished already.
-@ __ply_close File f i ascii String abuf ( Vec u ) bbuf i cnt_off i n → b {
+@ __ply_close File f i ascii String abuf ( Vec u ) bbuf i cnt_off i n b lost → b {
     ? ( file_is_open f ) {} { ^ T }
-    : ~ b ok ( __ply_flush_bufs f ascii abuf bbuf )
+    : ~ b ok & ! lost ( __ply_flush_bufs f ascii abuf bbuf )
     ? ok {
         ?? ( file_seek f cnt_off 0 ) {
             T _o → {
@@ -232,7 +234,7 @@ $ `stdlib/std/thread.nu`
 @ ply_finish PlyW w__h → b {
     : PlyWImpl w ( locked_take [PlyWImpl] . w__h st )
     // Closes the file: the writer's drop then finds nothing left to do.
-    : b ok ( __ply_close . w f . w ascii . w abuf . w bbuf . w cnt_off . w n )
+    : b ok ( __ply_close . w f . w ascii . w abuf . w bbuf . w cnt_off . w n . w lost )
     ( locked_restore [PlyWImpl] . w__h st w )
     ^ ok
 }

@@ -39,8 +39,9 @@ BODY = {
     'int': ': i a ( nurl_read_int ) : i b ( nurl_read_int ) ( nurl_println_int + * a 1000 b )',
     'print': ': ~ i k 0 ~ < k 40000 { ( nurl_println_int + 100000 k ) = k + k 1 }',
     'fifo': '?? ( read_file `a_pipe` ) { T t → { ( nurl_println_int ( string_len t ) ) } F e → { ( nurl_println `error` ) } }',
+    # (cat has the program's stdin: it runs until the test closes that)
     'child': ''': ( Vec String ) argv ( vec_new [String] )
-    ( vec_push [String] argv ( string_from `sleep` ) ) ( vec_push [String] argv ( string_from `0.6` ) )
+    ( vec_push [String] argv ( string_from `cat` ) )
     ( nurl_println_int ( process_run_inherit argv 0 ) )''',
     'unix': '''?? ( unix_listen `sock` ) { T l → {
         ?? ( unix_accept l ) { T c → { ?? ( unix_read_chunk c 10 ) { T v → { ( nurl_println_int ( vec_len [u] v ) ) } F e → { ( nurl_println `read error` ) } } }
@@ -62,6 +63,7 @@ class Run:
     def __init__(self, binary, tmp):
         self.p = subprocess.Popen([binary], cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         assert self.p.stderr.readline().strip() == b'ready'
+        self.missed = 0             # signals there was no program left to take
         self.asleep()
 
     def asleep(self):
@@ -77,6 +79,8 @@ class Run:
             if self.p.poll() is None:
                 self.p.send_signal(signal.SIGUSR1)
                 self.asleep()
+            else:
+                self.missed += 1
 
     def say(self, b, end=False):
         try:
@@ -140,7 +144,8 @@ def fifo(r, tmp):
 
 
 def child(r, tmp):
-    r.hit(3)
+    r.hit(3)                        # asleep in waitpid
+    r.say(b'', True)
     return b'0\n'
 
 
@@ -173,9 +178,10 @@ def main():
             r = Run(build(tmp, name), tmp)
             want = play(r, tmp)
             got = r.out()
-            ok = got == want
+            ok = got == want and not r.missed
             bad += not ok
-            print('%-6s %s' % (name, 'ok' if ok else 'FAIL: %d bytes %r, wanted %d %r' % (len(got), got[:60], len(want), want[:60])))
+            print('%-6s %s' % (name, 'ok' if ok else 'FAIL: %d bytes %r, wanted %d %r%s' % (
+                len(got), got[:60], len(want), want[:60], ', %d signals too late' % r.missed if r.missed else '')))
     print('test_signals_io: %s' % ('%d failed' % bad if bad else 'ok'))
     return 1 if bad else 0
 

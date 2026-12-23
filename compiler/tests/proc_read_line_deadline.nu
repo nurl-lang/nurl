@@ -3,13 +3,26 @@
 // until the line was done. What had come is there for the next call.
 $ `stdlib/std/process.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/core/io.nu`
+
+// The child is this program again: eight parts of a line, 250 ms apart.
+@ trickle → v {
+    : ~ i k 0
+    ~ < k 8 {
+        ( nurl_print `x` )
+        ( flush )
+        ( sleep_ms 250 )
+        = k + k 1
+    }
+    ( nurl_println `` )
+}
 
 @ main → i {
-    ? == ( posix_const `O_NONBLOCK` ) -1 { ( nurl_println `no line in time` ) ( nurl_println `xxxxxxxx` ) ^ 0 } {}
+    ? > ( nurl_argc ) 1 { ( trickle ) ^ 0 } {}
     : ( Vec s ) args ( vec_new [s] )
-    ( vec_push [s] args `-c` )
-    ( vec_push [s] args `for i in 1 2 3 4 5 6 7 8; do printf x; sleep 0.25; done; echo` )
-    ?? ( process_spawn `sh` args ) {
+    ( vec_push [s] args `child` )
+    : String self ( string_from ( nurl_argv 0 ) )
+    ?? ( process_spawn ( string_data self ) args ) {
         T p → {
             : i t0 ( monotonic_ns )
             ?? ( proc_read_line p 600 ) {

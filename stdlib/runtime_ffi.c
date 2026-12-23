@@ -1219,6 +1219,8 @@ const char* nurl_proc_spawn_read_line(long long h, long long timeout_ms) {
     if (nurl__pc_drain_line(c)) return (const char*)(uintptr_t)c->line_buf;
     if (!c->h_out) { c->eof = 1; return ""; }
 
+    /* One deadline for the line, however many parts it comes in. */
+    ULONGLONG began = GetTickCount64();
     for (;;) {
         DWORD nread   = 0;
         int   hit_eof = 0;
@@ -1245,8 +1247,14 @@ const char* nurl_proc_spawn_read_line(long long h, long long timeout_ms) {
         }
 
         if (!hit_eof && c->read_pending) {
-            DWORD w = WaitForSingleObject(
-                c->h_ev, timeout_ms > 0 ? (DWORD)timeout_ms : INFINITE);
+            DWORD left = INFINITE;
+            if (timeout_ms > 0) {
+                ULONGLONG gone = GetTickCount64() - began;
+                left = gone >= (ULONGLONG)timeout_ms ? 0
+                     : (ULONGLONG)timeout_ms - gone >= INFINITE ? INFINITE - 1
+                     : (DWORD)((ULONGLONG)timeout_ms - gone);
+            }
+            DWORD w = WaitForSingleObject(c->h_ev, left);
             if (w == WAIT_TIMEOUT) return "";   /* read stays in flight */
             if (w != WAIT_OBJECT_0) {
                 c->err_kind    = NURL_PROC_ERR_IO;
@@ -2040,7 +2048,7 @@ static void nurl__signal_raise(nurl_sockfd_t rd, nurl_sockfd_t wr) {
     send(wr, "w", 1, 0);
 #else
     unsigned long long one = 1;
-    ssize_t w = write(wr, &one, wr == rd ? sizeof one : 1);
+    ssize_t w = write(wr, &one, wr == rd ? sizeof one : 1);  /* raw: does not block */
     (void)w;
 #endif
 }
@@ -2051,7 +2059,7 @@ static void nurl__signal_drain(nurl_sockfd_t rd) {
 #if defined(_WIN32)
     while (recv(rd, buf, sizeof buf, 0) > 0) {}
 #else
-    while (read(rd, buf, sizeof buf) > 0) {}
+    while (read(rd, buf, sizeof buf) > 0) {}  /* raw: does not block */
 #endif
 }
 
@@ -6930,7 +6938,7 @@ static void nurl__signal_os_handler(int sig) {
         /* Pipe is non-blocking; EAGAIN means the reader hasn't
          * drained yet but the pending flag still records the
          * signal, so a missed pipe byte is harmless. */
-        ssize_t r = write(g_signal_pipe[1], &b, 1);
+        ssize_t r = write(g_signal_pipe[1], &b, 1);  /* raw: does not block */
         (void)r;
     }
 #  endif
@@ -7085,7 +7093,7 @@ void nurl_signal_dispatch(void) {
     /* Drain any queued wake bytes — the flags have been observed. */
     if (g_signal_pipe[0] >= 0) {
         char buf[64];
-        while (read(g_signal_pipe[0], buf, sizeof buf) > 0) {}
+        while (read(g_signal_pipe[0], buf, sizeof buf) > 0) {}  /* raw: does not block */
     }
 #  endif
 }
@@ -9370,7 +9378,7 @@ static void nurl__np_poke(void) {
 static void nurl__np_poke(void) {
     if (nurl__np.evfd >= 0) {
         unsigned long long one = 1;
-        ssize_t r = write(nurl__np.evfd, &one, sizeof one);
+        ssize_t r = write(nurl__np.evfd, &one, sizeof one);  /* raw: does not block */
         (void)r;
     }
 }
@@ -10045,7 +10053,7 @@ static NurlFiber *nurl__np_poll_at(NurlWorker *w, int *held, int block) {
             int fd = evs[i].data.fd;
             if (fd == nurl__np.evfd) {
                 unsigned long long junk;
-                while (read(nurl__np.evfd, &junk, sizeof junk) > 0) {}
+                while (read(nurl__np.evfd, &junk, sizeof junk) > 0) {}  /* raw: does not block */
                 continue;
             }
             unsigned got = evs[i].events;

@@ -3270,11 +3270,11 @@ char *nurl_proc_cmdlines(void) {
         memcpy(path, "/proc/", 6);
         memcpy(path + 6, nm, nl);
         memcpy(path + 6 + nl, "/cmdline", 9);
-        int fd = open(path, O_RDONLY);
+        int fd = open(path, O_RDONLY);  /* raw: /proc does not sleep */
         if (fd < 0) continue;
         size_t got = 0;
         for (;;) {
-            long long r = (long long)read(fd, line + got, 65536 - got);
+            long long r = (long long)read(fd, line + got, 65536 - got);  /* raw: /proc */
             if (r <= 0) break;
             got += (size_t)r;
             if (got == 65536) break;
@@ -3545,11 +3545,11 @@ long long nurl_host_os(void) {
  * its length, -1 when it cannot be opened. open/read only: every Linux
  * runtime this file is linked into supplies them. */
 static long long nurl__read_small(const char *path, char *buf, size_t n) {
-    int fd = open(path, O_RDONLY);
+    int fd = open(path, O_RDONLY);  /* raw: /proc, /sys */
     if (fd < 0) return -1;
     size_t got = 0;
     while (got < n - 1) {
-        long long r = (long long)read(fd, buf + got, n - 1 - got);
+        long long r = (long long)read(fd, buf + got, n - 1 - got);  /* raw: /proc, /sys */
         if (r <= 0) break;
         got += (size_t)r;
     }
@@ -3668,10 +3668,10 @@ static size_t nurl__cgroup_dir(const char *mounts, int v2, const char *at, size_
                                char *path, size_t cap, size_t *bl) {
     char line[4096], buf[4096];
     size_t ll = 0, end = 0, above = 0; /* (`above`: the taken mount's root, when `at` is under it) */
-    int over = 0, found = 0, fd = open(mounts, O_RDONLY);
+    int over = 0, found = 0, fd = open(mounts, O_RDONLY);  /* raw: /proc */
     long long got;
     *bl = 0;
-    while (fd >= 0 && (got = (long long)read(fd, buf, sizeof buf)) > 0) {
+    while (fd >= 0 && (got = (long long)read(fd, buf, sizeof buf)) > 0) {  /* raw: /proc */
         for (long long i = 0; i < got; i++) {
             char *root, *mnt;
             if (buf[i] != '\n') {
@@ -4090,7 +4090,7 @@ long long nurl_pread(int fd, void *buf, long long n, long long off) {
     return (long long)got;
 #elif defined(__wasi__)
     if (lseek(fd, (off_t)off, SEEK_SET) < 0) return -1;
-    return (long long)read(fd, buf, (size_t)n);
+    return (long long)read(fd, buf, (size_t)n);  /* raw: WASI has no signals */
 #else
     long long r;
     NURL__AGAIN(r, (long long)pread(fd, buf, (size_t)n, (off_t)off));
@@ -4110,7 +4110,7 @@ long long nurl_pwrite(int fd, const void *buf, long long n, long long off) {
     return (long long)put;
 #elif defined(__wasi__)
     if (lseek(fd, (off_t)off, SEEK_SET) < 0) return -1;
-    return (long long)write(fd, buf, (size_t)n);
+    return (long long)write(fd, buf, (size_t)n);  /* raw: WASI has no signals */
 #else
     long long r;
     NURL__AGAIN(r, (long long)pwrite(fd, buf, (size_t)n, (off_t)off));

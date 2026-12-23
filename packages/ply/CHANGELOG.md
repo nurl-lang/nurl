@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **`ply_finish` (and the writer's close) answers F when the last bytes did not reach the disk** (AGORA-1567). They were still in the file's buffer, and a full disk went unsaid.
+- **`ply_finish` answers F when any of the file did not reach the disk** (AGORA-1567). The last bytes were still in the file's buffer, and a full disk went unsaid; a write that failed on the way, while vertices were added, was forgotten.
 
 ## [0.4.1] — 2026-11-24
 
