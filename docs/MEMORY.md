@@ -2427,7 +2427,11 @@ fixed:
   the closure is made, whatever the closure is used for: `z` is moved from
   there on, and the environment releases it if the closure never runs. A
   binding that only borrows its value gives the environment a copy. To go
-  on using `z`, hand over a copy: `( eat ( mem_dup z ) )`;
+  on using `z`, hand over a copy, `( eat ( mem_dup z ) )`, or give `z` a
+  new value (`= z …`): that one is the binding's own, and the closure runs
+  on the value it took. This is the rule for a capture taken by value; one
+  captured by pointer (a `: ~` binding the body assigns, below) keeps its
+  value until the closure runs;
 - an `inout` parameter of the function that makes the closure stays the
   caller's: what the body hands on of it is a copy, so the closure may run
   again, and one with no copy is refused;
@@ -2449,7 +2453,10 @@ mutable as its binding.
 
 **A closure that gives such a binding's value away takes it from the
 binding.** The body clears the binding's drop flag where it hands the
-value to a `sink`, stores it or moves it into another owner:
+value to a `sink`, stores it or moves it into another owner. (A struct,
+option or result literal built in the body takes a copy of a value that
+has one, `@ Box { z 1 }`: the binding keeps its own, and the closure may
+run again.)
 
 - The binding owns its value from where the closure is made: one that
   only borrows it (an element, a field, a parameter) gets a copy there,

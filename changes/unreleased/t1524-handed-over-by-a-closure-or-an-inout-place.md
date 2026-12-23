@@ -5,9 +5,10 @@
   into `g`'s environment, and the checker let `z` be used until `g` ran:
   `( eat z )` after `( run g )`, a read after the block of `g`, and a
   struct given `g` released `z` twice. Using `z` after `g` was made is an
-  error now.
+  error now. (A `: ~` binding the body also assigns is captured by
+  pointer, and keeps its value until `g` runs.)
   Migration: hand over a copy, `( eat ( mem_dup z ) )`, or give `z` a new
-  value first.
+  value first: `g` runs on the value it took, and `z` keeps the new one.
 - **An `inout` option, result or slice handed on whole is emptied in the
   caller** (AGORA-1525), as a String is. `( eat z )  = z …` released the
   old value again; a value handed over on one path only leaked on the

@@ -23449,12 +23449,17 @@ unsafe @ eng_byte s w i k → i {
                         ? == ( wv_at caps k ) pk {
                             // the body releases its capture when it runs
                             : i place ( wv_at caps + k 1 )
+                            : i cl ( wv_at capl / k 2 )
+                            // (…its own, where the env took the value over: the
+                            // binding it came from was moved then, and what it
+                            // was given since is not the closure's)
+                            : b env == ( el_kind cl ) LK_SHARE
                             : i was_weak g_fc_weak
                             = g_fc_weak 0
-                            ( eng_effect st place EF_REPLACE line 0 )
+                            ? ! env { ( eng_effect st place EF_REPLACE line 0 ) } {}
                             = g_fc_weak was_weak
                             : i cown ( st_own st ( pl_var place ) )
-                            ? & | == cown OW_O == cown OW_P == ( pl_path place ) 0 {
+                            ? & & ! env | == cown OW_O == cown OW_P == ( pl_path place ) 0 {
                                 // (a capture by pointer of the body
                                 // walked: stale_capture_check)
                                 ? && == cown OW_P ! ( fv_byref ( pl_var place ) ) { = g_s_consumes ( sq_add g_s_consumes ( fv_pidx ( pl_var place ) ) ) } {}
@@ -23465,8 +23470,7 @@ unsafe @ eng_byte s w i k → i {
                             // made: what still holds this closure's captures
                             // holds one that is gone. A closure run by its
                             // name holds none from here, clo_gave_away.)
-                            : i cl ( wv_at capl / k 2 )
-                            ? && != 0 & ( efp_flags f pk ) CORE_VF_TAKEN == ( el_kind cl ) LK_SHARE {
+                            ? && env != 0 & ( efp_flags f pk ) CORE_VF_TAKEN {
                                 ( wv_put st ST_DEAD ( sq_add ( st_dead st ) cl ) )
                                 ( el_end_note cl line EF_REPLACE place 0 )
                             } {}

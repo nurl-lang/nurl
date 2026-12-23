@@ -5003,7 +5003,12 @@ class FnCheck:
                 self.region_effect(st, ty, tuple(tail), eff)
             for k in sm["consumes"]:
                 if k < ncap:
-                    for place in caps.get(k, ()):
+                    for place, cl in zip(caps.get(k, ()), caploans.get(k, ())):
+                        # (…its own, where the env took the value over: the
+                        # binding it came from was moved then, and what it was
+                        # given since is not the closure's)
+                        if self.loans[cl][1] == "share":
+                            continue
                         # the body releases its capture when it runs
                         self.effect(st, place, "replace", line)
                         cur = st.vals.get(place[0])
@@ -6422,7 +6427,7 @@ class FnCheck:
                     continue
                 for c in body.params[:getattr(body, "ncap", 0)]:
                     cv = body.vars.get(c)
-                    if cv is not None and getattr(cv, "taken", False):
+                    if cv is not None and (getattr(cv, "taken", False) or getattr(cv, "given", False)):
                         if self.dtor_unw_ty(st, cv.ty, line, None, frozenset()):
                             return
         self.dtor_unw_ty(st, ty, line, (place, frozenset()), frozenset())
@@ -6495,7 +6500,7 @@ class FnCheck:
                         continue
                     for c in body.params[:getattr(body, "ncap", 0)]:
                         cv = body.vars.get(c)
-                        if cv is not None and getattr(cv, "taken", False):
+                        if cv is not None and (getattr(cv, "taken", False) or getattr(cv, "given", False)):
                             self.dtor_regions(st, cv.ty)
         if ty is None or k == "closure":
             return
