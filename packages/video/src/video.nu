@@ -474,7 +474,7 @@ $ `convert.nu`
         ?? ( vid_open path ) {
             T r → {
                 ?? ( __vd_spread r path count maxside outdir verbose ) {
-                    T n → { ^ @ !i String { T n } }
+                    T n → { ? > n 0 { ^ @ !i String { T n } } {} }
                     // such as a codec of JPEG that is not decoded here
                     F _ → {}
                 }

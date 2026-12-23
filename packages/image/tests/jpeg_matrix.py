@@ -51,8 +51,8 @@ def without(b, marker):
 
 
 def flat(w, h, factors, scans):
-    """A picture of nothing but zero blocks, each component in a scan of its
-    own, two bits a block: the least a sequential file can be."""
+    """A picture of nothing but zero blocks, two bits a block: the least a
+    sequential file can be. Each scan codes the one component named."""
     def seg(marker, body):
         return bytes([0xFF, marker]) + (len(body) + 2).to_bytes(2, "big") + bytes(body)
 
@@ -64,7 +64,7 @@ def flat(w, h, factors, scans):
     out += seg(0xC0, frame)
     for table in (0x00, 0x10):
         out += seg(0xC4, [table, 1] + [0] * 15 + [0])  # one code, "0": nothing more
-    for k in range(scans):
+    for k in scans:
         fh, fv = factors[k]
         across, down = -(-w * fh // hmax), -(-h * fv // vmax)
         blocks = -(-across // 8) * -(-down // 8)
@@ -112,11 +112,13 @@ def gen(d):
     im = picture(64, 48, 1, rng)
     plain = save("standard_tables", im, quality=80)
     add("no_tables", without(plain, 0xC4))
-    add("three_scans", flat(1, 16000, [(4, 2), (1, 1), (1, 1)], 3))
-    add("three_scans_wide", flat(333, 77, [(2, 2), (1, 1), (1, 1)], 3))
-    # for tests/jpeg_whole.nu: one component is all there is
-    with open(os.path.join(d, "one_scan_of_three.jpg"), "wb") as f:
-        f.write(flat(333, 77, [(2, 2), (1, 1), (1, 1)], 1))
+    add("three_scans", flat(1, 16000, [(4, 2), (1, 1), (1, 1)], (0, 1, 2)))
+    add("three_scans_wide", flat(333, 77, [(2, 2), (1, 1), (1, 1)], (2, 0, 1)))
+    # for tests/jpeg_whole.nu: one component is all there is, or one comes
+    # twice and the last is a scan too many
+    for name, scans in (("one_scan_of_three", (0,)), ("a_scan_twice", (0, 0, 1, 2))):
+        with open(os.path.join(d, name + ".jpg"), "wb") as f:
+            f.write(flat(333, 77, [(2, 2), (1, 1), (1, 1)], scans))
     with open(os.path.join(d, "cases.txt"), "w") as f:
         f.write("\n".join(names) + "\n")
 

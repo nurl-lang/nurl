@@ -70,7 +70,7 @@ $ `yuv.nu`
     i ss i se i ah i al
     i eobrun
     b short  // some scan's data ended before its blocks did
-    i seen  // bit k: some scan coded component k
+    i seen  // bit k: some scan of component k was decoded
 }
 
 @ __jpg_u16 ( Slice u ) d i p → i { ^ | << ( slice_byte d p ) 8 ( slice_byte d + p 1 ) }
@@ -269,7 +269,6 @@ $ `yuv.nu`
         = . c pred 0
         ( vec_put [JComp] . j comp ci c )
         ( vec_push [i] . j scomp ci )
-        = . j seen | . j seen << 1 ci
         = s + s 1
     }
     ^ T
@@ -662,6 +661,7 @@ inline @ __jpg_prog_fix inout JBits b ( Slice i16 ) blk i at i one → v {
             ? == scans 1 { ( __jpg_grey dst . f size ) } {}
             : i after ? . f progressive ( __jpg_prog_scan j . g dend ) ( __jpg_scan j . g dend dst )
             ? == after 0 { ^ 0 } {}
+            ~ c . j scomp { = . j seen | . j seen << 1 c }
             : ~ JBits b ( jbits_at data after )
             ? == 217 ( jbits_to_marker b ) { break } {}
             = p . b pos
