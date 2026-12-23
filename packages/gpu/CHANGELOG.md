@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.19.7] — 2026-12-23
+
+### Added
+
+- `gpu_graph_behind g x` (AGORA-1565): the graphs started from here on begin,
+  on the device, once the transfer's uploads are there. The host launches them
+  while the copies run and waits for neither.
+- `gpu_xfer_behind g first ups dns`: a `gpu_xfer` that begins behind another's
+  uploads, whatever else is under way.
+
 ## [0.19.6] — 2026-12-23
 
 Requires NURL 0.106.0 (a CUDA stub for `cuMemHostGetDevicePointer`).

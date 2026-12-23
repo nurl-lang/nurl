@@ -90,6 +90,9 @@ $ `kernels.nu`
     GkBuf slotd
     ( Vec GpuMark ) ask  // where the device answered last (one at most: __lm_xc_ask)
     b beside  // the host's turn under way runs beside kernels (__lm_xc_step, asked)
+    b gated  // … and a graph is what comes after it: it can wait for the turn's uploads, not the host
+    ( Vec GkXfer ) arr  // those uploads (one at most): over before the next turn's answer is
+    ( Vec i ) arrs  // … and the slots they fill: bound already, empty again if the uploads fail
     GkBuf esld  // a prefill chunk's layer: each expert's slot (the grouped GEMM's XSLOT)
     b dirty
     ( Vec i ) chg
@@ -808,7 +811,7 @@ $ `kernels.nu`
 @ xc_none → LmExp {
     ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
-        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) ( vec_new [i] ) F }
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F F ( vec_new [GkXfer] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) ( vec_new [i] ) F }
 }
 
 // `slots` empty slots, and no key (of nkeys) on the device.
