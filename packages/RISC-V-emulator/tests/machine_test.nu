@@ -221,6 +221,43 @@ $ `../src/encode.nu`
     ( eq t `second machine` ( reg_get e 7 ) 2 )
 }
 
+// A guest that uses memory at ever new addresses, never much at a time,
+// costs the host no more than what it has.
+@ test_give_back Tally t → v {
+    ? ! ( host_reserves ) { ^ v } {}
+    : i size 16777216
+    : Machine m ( machine_new 34 4096 )
+    : i before ( resident )
+    : ~ i k 0
+    ~ < k 32 {
+        : i va * k size
+        ? ! ( mem_map m va size | PG_R PG_W ) { ( check t `mapping round after round` F ) ^ v } {}
+        : ~ i at va
+        ~ < at + va size { ( store_bytes m at 8 1 ) = at + at PAGE_SIZE }
+        ( mem_unmap m va size )
+        = k + k 1
+    }
+    // 512 MB went by, 16 MB at a time; the page words are 8 bytes each
+    ( check t `memory given up goes back to the host` < - ( resident ) before 100663296 )
+    ( mem_map m 0 4096 PG_R )
+    ( eq t `and comes back empty` ( load_bytes m 0 8 ) 0 )
+}
+
+// what this process has in memory, in bytes (Linux; 0 elsewhere)
+@ resident → i {
+    ^ ?? ( read_file_bytes `/proc/self/statm` ) {
+        T bytes → {
+            : ~ i k 0
+            ~ & < k ( vec_len [u] bytes ) != # i ( vec_at [u] bytes k ) 32 { = k + k 1 }
+            = k + k 1
+            : ~ i n 0
+            ~ & < k ( vec_len [u] bytes ) >= # i ( vec_at [u] bytes k ) 48 { = n + * n 10 - # i ( vec_at [u] bytes k ) 48 = k + k 1 }
+            * n PAGE_SIZE
+        }
+        F _ → 0
+    }
+}
+
 // more pages of code than the decoder has slots for, run twice
 @ test_code_pool Tally t → v {
     : i pages 3000
@@ -378,6 +415,7 @@ $ `../src/encode.nu`
     ( test_calls t )
     ( test_self_modifying t )
     ( test_pages t )
+    ( test_give_back t )
     ( test_code_pool t )
     ( test_elf t )
     : i bad ( vec_at [i] . t n 1 )

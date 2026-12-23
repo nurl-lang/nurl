@@ -38,8 +38,8 @@ $ `layout.nu`
 : i PG_X 4
 // the guest has mapped the page, with whatever permissions, none included
 : i PG_MAP 8
-// the host memory behind the page has been used, so mapping it again
-// clears it first
+// the host memory behind the page has been used and is still there, so
+// mapping it again clears it first
 : i PG_USED 16
 
 : i PG_FLAGS 255

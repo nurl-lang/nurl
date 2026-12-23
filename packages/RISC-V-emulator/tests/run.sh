@@ -49,9 +49,12 @@ done
 # A guest that writes to a pipe nobody reads any more: the emulator outlives
 # it, and the guest is told EPIPE, which is 32.
 # shellcheck disable=SC2086
-"$CLANG" $RVI tests/guest/start.S tests/guest/pipe.c -o "$OUT/pipe.elf" > "$OUT/build.log" 2>&1 || cat "$OUT/build.log"
-{ "$EMU" "$OUT/pipe.elf"; echo $? > "$OUT/pipe.rc"; } | head -c 2 > /dev/null
-[ "$(cat "$OUT/pipe.rc")" = 32 ] && pass "a closed pipe" || fail "a closed pipe: the guest ended with $(cat "$OUT/pipe.rc")"
+if "$CLANG" $RVI tests/guest/start.S tests/guest/pipe.c -o "$OUT/pipe.elf" > "$OUT/build.log" 2>&1; then
+    { "$EMU" "$OUT/pipe.elf"; echo $? > "$OUT/pipe.rc"; } | head -c 2 > /dev/null
+    [ "$(cat "$OUT/pipe.rc")" = 32 ] && pass "a closed pipe" || fail "a closed pipe: the guest ended with $(cat "$OUT/pipe.rc")"
+else
+    cat "$OUT/build.log"; fail "guest pipe does not build"
+fi
 
 # Random programs whose output QEMU's user mode was recorded printing.
 bad=0 n=0

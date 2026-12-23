@@ -151,12 +151,15 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ? ! ( range_ok m va len ) { ^ F } {}
     : i first >> va PAGE_LOG2
     : i n >> len PAGE_LOG2
+    // The host gets its memory back: what a guest maps, uses and gives up
+    // elsewhere again and again would otherwise add up past its limit.
+    : i keep ? ( win_discard . m win va len ) 0 PG_USED
     : ~ i gone 0
     : ~ i k 0
     ~ < k n {
         : i old ( cg . m pages + first k )
         ? != & old PG_MAP 0 { = gone + gone 1 } {}
-        ? != old 0 { ( cs . m pages + first k & old PG_USED ) } {}
+        ? != old 0 { ( cs . m pages + first k & old keep ) } {}
         = k + k 1
     }
     ( ctl_set m M_MAPPED - ( ctl m M_MAPPED ) gone )

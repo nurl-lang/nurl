@@ -22,6 +22,8 @@ $ `stdlib/core/slice.nu`
 
 & `c` @ nurl_vmem_release *u base i span → v
 
+& `c` @ nurl_vmem_discard *u base i off i len → i
+
 // `span` is the reservation's size in bytes, 0 for heap memory.
 raw : Cells { * i p i mask i span }
 
@@ -156,6 +158,13 @@ unsafe inline @ win_st8 Win w i o i x → v {
     ? | | < o 0 < n 0 > o mask { ^ 0 } {}
     : i room - + mask 1 o
     ^ ? > n room room n
+}
+
+// Give the host back the memory behind whole pages of the window, which are
+// then zero. F, and nothing changes, where the host has no such thing.
+unsafe @ win_discard Win w i o i n → b {
+    ? | | | == . w span 0 < o 0 < n 0 > o - + . w mask 1 n { ^ F } {}
+    ^ == ( nurl_vmem_discard . w p o n ) 0
 }
 
 // n zero bytes at o, cut at the window's end
