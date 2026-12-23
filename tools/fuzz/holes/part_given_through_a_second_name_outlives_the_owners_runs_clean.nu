@@ -45,4 +45,15 @@ $ `stdlib/core/string.nu`
     ( check == ( nurl_str_get ( string_data . o a ) 0 ) 111 `the part it was lent from` )
 }
 
-@ main → i { ( given T ) ( given F ) ( lent_another ( text `p` ) T ) ( lent_another ( text `p` ) F ) ( given_inside T ) ( given_inside F ) ^ 0 }
+// …and a second name of the second name has it too.
+@ handed_on b k → v {
+    : ~ W m @ W { ( text `m` ) ( text `b` ) 1 }
+    : ~ W c m
+    = . c a ( text `c` )
+    : ~ W d c
+    ? k { = d c } {}
+    ( eat . m a )
+    ( check == ( nurl_str_get ( string_data . d a ) 0 ) 99 `the part handed on` )
+}
+
+@ main → i { ( given T ) ( given F ) ( lent_another ( text `p` ) T ) ( lent_another ( text `p` ) F ) ( handed_on T ) ( handed_on F ) ( given_inside T ) ( given_inside F ) ^ 0 }

@@ -2516,7 +2516,13 @@ are dropped, moved and copied by the same rules:
   borrows that field: `s` moved, consumed or given a new value ends it,
   a call changing another field of `s` does not — a callee
   handed `s` `inout` ends it only when it may replace that field. A store
-  replacing that very field hands the binding the value it held, and a
+  replacing that very field hands the binding the value it held, whatever
+  its type and however the binding came by it: read by name, through a
+  `?` or a `??`, or out of a call that lends the field. A copy that
+  borrows (`: ~ P b p` of a parameter `p`) has nothing to hand over: the
+  value stays with `p`'s owner, and the binding goes on reading it. The
+  program tells it by what the value owns, so of several bindings that
+  may hold it, the first one made that does takes it. A
   `sink` handed the binding takes the field over (a String, Vec or
   handle field, emptied where it lives). The field is then moved, as one
   handed to the `sink` directly is (§2.1): using it is an error until it

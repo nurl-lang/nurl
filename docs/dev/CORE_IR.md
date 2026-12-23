@@ -207,7 +207,7 @@ temporary of the value block it was bound in, -1 for none. `<flags>`
 
 `ty` lists every type the IR mentions, and the types those hold
 (`core_print_types`). `<class>` is the borrow walk's binding class
-(`bck_bind_class`). Then one digit and eight letters, each letter its own
+(`bck_bind_class`). Then one digit and nine letters, each letter its own
 or `-`:
 
 | position | meaning |

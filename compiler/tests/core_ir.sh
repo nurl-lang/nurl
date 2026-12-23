@@ -272,12 +272,12 @@ fi
 # `( Shared MutexImpl )` inside it; an `Rc` of a struct the program wrote is
 # not (AGORA-1304).
 (cd "$ROOT" && "$NURLC" --emit-core compiler/tests/library_handle_state.nu) 2> /dev/null | grep -E '^ty	' > "$WORK/ls.core"
-if grep -qE '^ty	%Mutex	[0-9]+	[^	]*s	' "$WORK/ls.core" && grep -qE '^ty	%Shared__MutexImpl	[0-9]+	[^	]*s	' "$WORK/ls.core"; then
+if grep -qE '^ty	%Mutex	[0-9]+	[^	]*s[^	]*	' "$WORK/ls.core" && grep -qE '^ty	%Shared__MutexImpl	[0-9]+	[^	]*s[^	]*	' "$WORK/ls.core"; then
     note "a library handle's own state is marked s" "ok"
 else
     bad "a library handle's own state is marked s" "$(grep -E 'Mutex' "$WORK/ls.core")"
 fi
-if grep -qE '^ty	%Rc__Tally	[0-9]+	[^	]*s	' "$WORK/ls.core"; then
+if grep -qE '^ty	%Rc__Tally	[0-9]+	[^	]*s[^	]*	' "$WORK/ls.core"; then
     bad "a handle over the program's own state is not marked s" "$(grep -E 'Rc__Tally' "$WORK/ls.core")"
 else
     note "a handle over the program's own state is not marked s" "ok"
@@ -285,7 +285,7 @@ fi
 # …nor one whose state holds a value with a `% Drop` the program wrote for
 # a type the library declares (the impl's file decides, not the type's).
 (cd "$ROOT" && "$NURLC" --emit-core compiler/tests/program_drop_of_a_library_type.nu) 2> /dev/null | grep -E '^ty	%Rc__Mutex	' > "$WORK/pdl.core"
-if [ -s "$WORK/pdl.core" ] && ! grep -qE '^ty	%Rc__Mutex	[0-9]+	[^	]*s	' "$WORK/pdl.core"; then
+if [ -s "$WORK/pdl.core" ] && ! grep -qE '^ty	%Rc__Mutex	[0-9]+	[^	]*s[^	]*	' "$WORK/pdl.core"; then
     note "a state holding a program-written % Drop is not marked s" "ok"
 else
     bad "a state holding a program-written % Drop is not marked s" "$(cat "$WORK/pdl.core")"
@@ -293,7 +293,7 @@ fi
 # …nor one given raw text as its type argument (a view of the program's
 # memory): `( Shared s )`.
 (cd "$ROOT" && "$NURLC" --emit-core packages/nurl-cert/tests/shared_handle_of_a_view_left_out.nu) 2> /dev/null | grep -E '^ty	%Shared__str	' > "$WORK/lsr.core"
-if [ -s "$WORK/lsr.core" ] && ! grep -qE '^ty	%Shared__str	[0-9]+	[^	]*s	' "$WORK/lsr.core"; then
+if [ -s "$WORK/lsr.core" ] && ! grep -qE '^ty	%Shared__str	[0-9]+	[^	]*s[^	]*	' "$WORK/lsr.core"; then
     note "a handle given raw text as its type argument is not marked s" "ok"
 else
     bad "a handle given raw text as its type argument is not marked s" "$(cat "$WORK/lsr.core")"
