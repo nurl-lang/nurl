@@ -3,7 +3,7 @@ ERRORS
 compiler/tests/diag_type_mistake_rare_forms.nu:10:24: error: there is no value to bind to 'r': a call returning 'v', an assignment, a loop, and a block or a join that ends without a value give none. Write it as a statement of its own, without ': '; or have it end with the value.
 @ bind_nothing → i { : r ( nothing 3 ) ^ 0 }
                      ^
-compiler/tests/diag_type_mistake_rare_forms.nu:12:44: error: operator '+' takes numbers and bools, and a vector register is neither: left is 'v128', right is 'v128'. For a v128, add lanes with '( nurl_v128_add32 a b )', '( nurl_v128_add64 a b )' or '( nurl_v128_add8 a b )'.
+compiler/tests/diag_type_mistake_rare_forms.nu:12:44: error: operator '+' takes numbers and bools, and a vector register is neither: left is 'v128', right is 'v128'. For a v128, add lanes with '( nurl_v128_add32 a b )' or '( nurl_v128_add64 a b )' or '( nurl_v128_add8 a b )'.
 @ add_registers v128 a v128 b → v128 { ^ + a b }
                                          ^
 compiler/tests/diag_type_mistake_rare_forms.nu:14:45: error: operator '==' takes numbers and bools, and a vector register is neither: left is 'v128', right is 'v128'. For a v128, compare two registers byte by byte with '( nurl_v128_eqmask8 a b )', a 16-bit mask that is 65535 when they are equal: '== ( nurl_v128_eqmask8 a b ) 65535'.

@@ -13,13 +13,17 @@ $ `stdlib/core/string.nu`
     : i k 1
     : i z 0
     ( nurl_println_int . ( id t ) length )
+    ( nurl_println_int . ( id t ) 1 )
     ( nurl_println_int . ( id t ) k )
     ( nurl_println_int ( string_len . ( ids ts ) k ) )
     : String e . ( ids ts ) z
     ( nurl_println_int ( string_len e ) )
     ( nurl_println_int . ( pick t T ) length )
+    ( nurl_println_int . ( pick t T ) 1 )
     ( nurl_println_int . ( pick t F ) length )
+    ( nurl_println_int . ( pick t F ) 1 )
     ( nurl_println_int . t length )
+    ( nurl_println_int . t 1 )
     ( nurl_println_int ( string_len . ts z ) )
     ^ 0
 }

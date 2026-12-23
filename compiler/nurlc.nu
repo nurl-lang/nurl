@@ -35454,21 +35454,40 @@ unsafe @ gen_ident i lex i syms i cg → s {
     ^ & | == c 60 != ( nurl_str_get t 1 ) 111 ! ( is_ptr_ty t )
 }
 
+// The primitives of a vector type's scalar operator, for operands `a`, `b`:
+// not every width has every one.
+@ __vector_op_cure i tt s ty → s {
+    : i bits ( nurl_str_to_int ( nurl_str_slice ty 1 3 ) )
+    : s pre ( nurl_str_cat3 `( nurl_` ty `_` )
+    ? | == tt TT_EQEQ == tt TT_NE {
+        ? > bits 128 {
+            : s half ( nurl_str_int / bits 2 )
+            ^ ( nurl_str_cat ( nurl_str_cat4 `compare its halves, '` pre `lo` half ) ( nurl_str_cat4 ` a )' and '` pre `hi` ( nurl_str_cat half ` a )': a v128 is compared with '( nurl_v128_eqmask8 a b )'` ) ) )
+        } {}
+        ^ ( nurl_str_cat4 `compare two registers byte by byte with '( nurl_v128_eqmask8 a b )', a 16-bit mask that is 65535 when they are equal: '` ? == tt TT_NE `!=` `==`
+        ` ( nurl_v128_eqmask8 a b ) 65535'` `` )
+    } {}
+    ? == tt TT_PLUS {
+        : s wide ( nurl_str_cat4 `add lanes with '` pre `add32 a b )' or '` ( nurl_str_cat pre `add64 a b )'` ) )
+        ^ ? == bits 512 wide ( nurl_str_cat4 wide ` or '` pre ? == bits 128 `add8 a b )'` `add16 a b )'` )
+    } {}
+    ? == tt TT_MINUS {
+        ^ ? == bits 512 ( nurl_str_cat `subtract its halves, '( nurl_v512_lo256 a )' and '( nurl_v512_hi256 a )', with '( nurl_v256_sub16 a b )'` `` )
+        ( nurl_str_cat4 `subtract lanes with '` pre ? == bits 128 `sub32` `sub16` ` a b )'` )
+    } {}
+    : s bitwise ? == tt TT_AMP `and` ? == tt TT_PIPE `or` ? == tt TT_CARETCARET `xor` ``
+    ? != 0 ( nurl_str_len bitwise ) { ^ ( nurl_str_cat ( nurl_str_cat4 bitwise ` two registers with '` pre bitwise ) ` a b )'` ) } {}
+    ? == bits 128 { ^ ( nurl_str_cat `read a lane as a number first: '( nurl_v128_get32 a 0 )' or '( nurl_v128_get64 a 0 )'` `` ) } {}
+    ? == bits 256 { ^ ( nurl_str_cat `read a lane as a number first: '( nurl_v256_get64 a 0 )'` `` ) } {}
+    ^ ( nurl_str_cat `read a lane as a number first, out of a half: '( nurl_v256_get64 ( nurl_v512_lo256 a ) 0 )'` `` )
+}
+
 // A vector register beside a scalar operator: the operation by its name.
 @ __vector_op_die i lex i tt s lt s rt i line i col → v {
-    : s cure ? == tt TT_EQEQ
-    `compare two registers byte by byte with '( nurl_v128_eqmask8 a b )', a 16-bit mask that is 65535 when they are equal: '== ( nurl_v128_eqmask8 a b ) 65535'`
-    ? == tt TT_NE
-    `compare two registers byte by byte with '( nurl_v128_eqmask8 a b )', a 16-bit mask that is 65535 when they are equal: '!= ( nurl_v128_eqmask8 a b ) 65535' when they differ`
-    ? == tt TT_PLUS `add lanes with '( nurl_v128_add32 a b )', '( nurl_v128_add64 a b )' or '( nurl_v128_add8 a b )'`
-    ? == tt TT_MINUS `subtract lanes with '( nurl_v128_sub32 a b )'`
-    ? == tt TT_AMP `and two registers with '( nurl_v128_and a b )'`
-    ? == tt TT_PIPE `or two registers with '( nurl_v128_or a b )'`
-    ? == tt TT_CARETCARET `xor two registers with '( nurl_v128_xor a b )'`
-    `read a lane as a number first: '( nurl_v128_get32 a 0 )' or '( nurl_v128_get64 a 0 )'`
+    : s ty ( llvm_to_nurl ? ( __is_vec_ty lt ) lt rt )
     ( die_pos lex line col ( nurl_str_cat ( nurl_str_cat4
     `operator '` ( __binop_spell tt ) `' takes numbers and bools, and a vector register is neither: left is '` ( llvm_to_nurl lt ) )
-    ( nurl_str_cat4 `', right is '` ( llvm_to_nurl rt ) `'. For a v128, ` ( nurl_str_cat cure `.` ) ) ) )
+    ( nurl_str_cat4 `', right is '` ( llvm_to_nurl rt ) `'. For a ` ( nurl_str_cat4 ty `, ` ( __vector_op_cure tt ty ) `.` ) ) ) )
 }
 
 @ binop_instr i tt b isf b isu → s {
@@ -97828,6 +97847,17 @@ inline unsafe @ __gen_member_any i lex i syms i cg → s {
     ^ res
 }
 
+// A name for a binding that advice adds: the first of `names` nothing in
+// scope has.
+@ __fresh_name i syms s names → s {
+    : ~ s rest ( nurl_str_cat names `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? == 0 ( nurl_sym_len syms w ) { ^ ( nurl_str_cat w `` ) } {}
+    }
+    ^ ( nurl_str_cat ( str_first_word names ) `_2` )
+}
+
 // The binding a slice's element is asked at, `. xs k`: one in scope, an
 // integer. The lexer is at it; the slice is written at offset `at`.
 @ __index_name_check i lex i syms s nm i at → v {
@@ -97835,16 +97865,18 @@ inline unsafe @ __gen_member_any i lex i syms i cg → s {
     ? | == 0 ( nurl_str_len ty ) & & == 0 ( nurl_sym_len2 syms nm `__ptr` ) == 0 ( nurl_sym_len2 syms nm `__global` ) == 0 ( nurl_sym_len2 syms nm `__param` ) {
         : s near ( __suggest_ident syms nm )
         : s xs ( __expr_text lex at )
+        : s k ( __fresh_name syms `k at ix pos` )
         ( die lex ( nurl_str_cat3 ( nurl_str_cat4
-        `'` nm `' names no field of a slice and no binding in scope. A slice has 'ptr' and 'length'; an element is read at a literal or at an integer binding: '. ` ( nurl_str_cat4 xs ` 0', '. ` xs ` k'.` ) )
+        `'` nm `' names no field of a slice and no binding in scope. A slice has 'ptr' and 'length'; an element is read at a literal or at an integer binding: '. ` ( nurl_str_cat4 xs ` 0', '. ` xs ( nurl_str_cat3 ` ` k `'.` ) ) )
         ? != 0 ( nurl_str_len near ) ( nurl_str_cat3 ` Did you mean '` near `'?` ) ``
-        ` An index that is an expression is bound first: ': i k + n 1'.` ) )
+        ( nurl_str_cat3 ` An index that is an expression is bound first: ': i ` k ` + n 1'.` ) ) )
     } {}
     ? & > ( int_width ( nurl_llty ty ) ) 0 ! ( seq ( nurl_llty ty ) `i1` ) { ^ } {}
     : s code ( __conv_code ty `i64` nm syms 0 )
     : s xs ( __expr_text lex at )
+    : s ix ( __fresh_name syms `at ix pos k` )
     ( die lex ( nurl_str_cat ( nurl_str_cat4 `'` nm `' is ` ( __ty_named ty syms ) )
-    ( nurl_str_cat `, and an index is an integer.` ? == 0 ( nurl_str_len code ) `` ( nurl_str_cat4 ` Bind it as one first: ': i at ` code `', then read '. ` ( nurl_str_cat xs ` at'.` ) ) ) ) )
+    ( nurl_str_cat `, and an index is an integer.` ? == 0 ( nurl_str_len code ) `` ( nurl_str_cat ( nurl_str_cat4 ` Bind it as one first: ': i ` ix ` ` code ) ( nurl_str_cat4 `', then read '. ` xs ` ` ( nurl_str_cat ix `'.` ) ) ) ) ) )
 }
 
 unsafe @ __gen_member_body i lex i syms i cg → s {
@@ -98132,7 +98164,9 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
             : i __sn_c ( nurl_lex_col lex )
             ? & __mb_slice < idx 0 {
                 : s xs ( __expr_text lex __mb_at )
-                ( die lex ( nurl_str_cat4 `a slice's elements are numbered from 0, and this index is ` ( nurl_str_int idx ) `. The last one is '. ` ( nurl_str_cat4 xs ` k' with ': i k - . ` xs ` length 1'.` ) ) )
+                : s k ( __fresh_name syms `k at ix pos` )
+                ( die lex ( nurl_str_cat4 `a slice's elements are numbered from 0, and this index is ` ( nurl_str_int idx ) `. The last one is '. `
+                ( nurl_str_cat4 xs ` ` k ( nurl_str_cat ( nurl_str_cat4 `' with ': i ` k ` - . ` xs ) ` length 1'.` ) ) ) )
             } {}
             ( nurl_lex_advance lex )
             ? __mb_slice {
@@ -101478,6 +101512,8 @@ unsafe @ __l2n_list s lst → s {
     : s t ( nurl_llty to )
     : s tn ( llvm_to_nurl to )
     ? ( __ptrs_differ from to ) { ^ ( nurl_str_cat4 `# ` tn ` ` x ) } {}
+    // (One width of the other sign, `i` and `u64`: the cast says so.)
+    ? & & > ( int_width from ) 0 == ( int_width from ) ( int_width to ) ! ( seq from to ) { ^ ( nurl_str_cat4 `# ` tn ` ` x ) } {}
     ? ( __ty_fits from to ) { ^ ( nurl_str_cat x `` ) } {}
     ? > depth 2 { ^ ( nurl_str_cat `` `` ) } {}
     : s fk ( __ty_kind from syms )
@@ -101855,7 +101891,7 @@ unsafe @ __l2n_list s lst → s {
     // A closure whose result is the value: called.
     ? ( seq fk `c` ) {
         : s call ( __clo_call_code from to x syms )
-        ? != 0 ( nurl_str_len call ) { ^ ( nurl_str_cat3 ` A closure gives its value when it is called: '` call `'.` ) } {}
+        ? != 0 ( nurl_str_len call ) { ^ ( nurl_str_cat3 ` A closure gives its value when it is called: '` call `'. What it is given stands inside those parentheses, not in a pair of its own behind the name.` ) } {}
     } {}
     ? ( seq ( nurl_llty to ) ( nurl_str_cat ( nurl_llty from ) `*` ) ) {
         : i n - ( nurl_str_len x ) 2

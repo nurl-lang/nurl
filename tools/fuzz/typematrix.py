@@ -589,7 +589,7 @@ class Oracle:
         d = os.path.join(self.work, "w" + str(os.getpid()) + "_" + str(id(src)))
         os.makedirs(d, exist_ok=True)
         try:
-            cure = ""
+            cure = None  # what came of the cure of the message looked at
             try:
                 kind, verdict, detail = self.judge(d, src)
                 # (`# T x 0` is written wrong twice for all but a closure.)
@@ -765,7 +765,8 @@ def main():
         with cf.ThreadPoolExecutor(a.jobs) as ex:
             for name, src, kind, verdict, detail, came in ex.map(orc.run, todo, chunksize=1):
                 tally[kind] += 1
-                cure[came] += 1
+                if came is not None:
+                    cure[came] += 1
                 if kind == "reject" and detail:
                     messages.setdefault(fingerprint(detail), []).append((name, src, detail))
                 if verdict and verdict.split(":")[0] in a.kinds.split(","):
