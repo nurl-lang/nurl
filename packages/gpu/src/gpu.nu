@@ -1286,8 +1286,9 @@ unsafe @ gpu_xfer_behind Gpu g GpuXfer first sink ( Vec GpuPinCopy ) ups sink ( 
 unsafe @ gpu_graph_behind Gpu g GpuXfer x → b {
     : *GpuXferImpl p ( arc_ptr [GpuXferImpl] . x a )
     ? . p ok {} { ^ F }
-    ? | != __gpu_backend 0 == . p up 0 { ^ T } {}
+    ? == __gpu_backend 0 {} { ^ T }
     ? == . p ctx . g ctx {} { ^ F }
+    ? == . p up 0 { ^ T } {}
     ^ & ( cuda_ctx_bind . g ctx ) ( cuda_graphs_after . p up )
 }
 

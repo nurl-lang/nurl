@@ -872,6 +872,7 @@ $ `stdlib/core/slice.nu`
                 = . m ssm_pos -1
                 = . . m xc gated F
                 = . . m xc beside F
+                : b _a ( __lm_xc_arrived m )
             } )
         } }
     : String why ( locked_take [String] g_lm_fail )
@@ -8108,57 +8109,64 @@ $ `stdlib/core/slice.nu`
     ^ T
 }
 
+// A PRM plan: its launches read the uploaded scalars — as one graph a segment,
+// or (no graph) launch by launch, never patched.
+@ __lm_plan_graphs inout LlmImpl m inout LmPlan q b prm_up ( Vec Gpu ) dgpu → b {
+    ? prm_up {} { ^ F }
+    : i nseg + ( vec_len [i] . q cut ) 1
+    : ~ i from 0
+    : ~ i sg 0
+    ~ < sg nseg {
+        : i to ? < sg - nseg 1 ( vec_at [i] . q cut sg ) ( vec_len [GkLaunch] . q l )
+        : i sd ( __lm_seg_dev . q cdev . q dev0 sg )
+        : Gpu sgpu ( vec_at [Gpu] dgpu ? < sd ( vec_len [Gpu] dgpu ) sd 0 )
+        ? < from to {
+            ? & . q gtry ! ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {
+                ? ( gpu_graph_begin sgpu ) {
+                    : b rec ( __lm_run_range . q l from to )
+                    : GpuGraph g1 ( gpu_graph_end sgpu )
+                    // (a recording that failed part way: no graph)
+                    ( vec_set [GpuGraph] . q grs sg ? rec g1 ( gpu_graph_none ) )
+                } {}
+                // (no capture: never tried again; the plan runs as is)
+                ? ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {} { = . q gtry F }
+            } {}
+            ? ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {
+                // (the host goes on: what it does next on the device
+                // waits for it — but the answers and the experts that
+                // come beside a layer's mixer, __lm_xc_ask)
+                ? == 0 ( gpu_graph_start sgpu ( vec_at [GpuGraph] . q grs sg ) ) {} { ^ F }
+            } {
+                ? ( __lm_run_range . q l from to ) {} { ^ F }
+            }
+        } {}
+        ? < sg - nseg 1 {
+            // (the next one is a graph already: it can wait for itself)
+            = . . m xc gated & . q gtry ( gpu_graph_ok ( vec_at [GpuGraph] . q grs + sg 1 ) )
+            : b took ( __lm_cut_take m ( vec_at [i] . q cdev sg ) ( vec_at [GkBuf] . q cdst sg ) ( vec_at [GkBuf] . q csrc sg ) )
+            = . . m xc gated F
+            ? took {} { ^ F }
+        } {}
+        = from to
+        = sg + sg 1
+    }
+    // (one that failed on the device says so here)
+    : ~ b over T
+    : ~ i d 0
+    ~ < d ( vec_len [Gpu] dgpu ) { = over & over ( gpu_graph_wait ( vec_at [Gpu] dgpu d ) ) = d + d 1 }
+    ^ over
+}
+
 // Replay plan q (recorded for this call's shape): PRM's scalars uploaded
 // (prm_up) or its launches patched with this call's positions, segment by
 // segment — as graphs where captured — with each cut's copy or host's turn
 // between them.
 @ __lm_plan_run inout LlmImpl m inout LmPlan q b prm_up ( Vec Gpu ) dgpu i pos0 i npos0 i ssin → b {
-    // A PRM plan: its launches read the uploaded scalars — as one
-    // graph a segment, or (no graph) launch by launch, never patched
     ? . q prm {
-        ? prm_up {} { ^ F }
-        : i nseg + ( vec_len [i] . q cut ) 1
-        : ~ i from 0
-        : ~ i sg 0
-        ~ < sg nseg {
-            : i to ? < sg - nseg 1 ( vec_at [i] . q cut sg ) ( vec_len [GkLaunch] . q l )
-            : i sd ( __lm_seg_dev . q cdev . q dev0 sg )
-            : Gpu sgpu ( vec_at [Gpu] dgpu ? < sd ( vec_len [Gpu] dgpu ) sd 0 )
-            ? < from to {
-                ? & . q gtry ! ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {
-                    ? ( gpu_graph_begin sgpu ) {
-                        : b rec ( __lm_run_range . q l from to )
-                        : GpuGraph g1 ( gpu_graph_end sgpu )
-                        // (a recording that failed part way: no graph)
-                        ( vec_set [GpuGraph] . q grs sg ? rec g1 ( gpu_graph_none ) )
-                    } {}
-                    // (no capture: never tried again; the plan runs as is)
-                    ? ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {} { = . q gtry F }
-                } {}
-                ? ( gpu_graph_ok ( vec_at [GpuGraph] . q grs sg ) ) {
-                    // (the host goes on: what it does next on the device
-                    // waits for it — but the answers and the experts that
-                    // come beside a layer's mixer, __lm_xc_ask)
-                    ? == 0 ( gpu_graph_start sgpu ( vec_at [GpuGraph] . q grs sg ) ) {} { ^ F }
-                } {
-                    ? ( __lm_run_range . q l from to ) {} { ^ F }
-                }
-            } {}
-            ? < sg - nseg 1 {
-                // (the next one is a graph already: it can wait for itself)
-                = . . m xc gated & . q gtry ( gpu_graph_ok ( vec_at [GpuGraph] . q grs + sg 1 ) )
-                : b took ( __lm_cut_take m ( vec_at [i] . q cdev sg ) ( vec_at [GkBuf] . q cdst sg ) ( vec_at [GkBuf] . q csrc sg ) )
-                = . . m xc gated F
-                ? took {} { ^ F }
-            } {}
-            = from to
-            = sg + sg 1
-        }
-        // (one that failed on the device says so here)
-        : ~ b over T
-        : ~ i d 0
-        ~ < d ( vec_len [Gpu] dgpu ) { = over & over ( gpu_graph_wait ( vec_at [Gpu] dgpu d ) ) = d + d 1 }
-        ^ over
+        // (the experts its last turn sent for are over with it: whoever asked
+        // for them hears of a failure, not a request after it)
+        : b ran ( __lm_plan_graphs m q prm_up dgpu )
+        ^ & ( __lm_xc_arrived m ) ran
     } {}
     : ~ b ok T
     : ~ i j 0

@@ -112,6 +112,20 @@ $ `src/dev.nu`
     ( expect ! ( gk_graph_behind kit bad ) `no graph behind it` )
     ( expect ! ( gk_xfer_wait ( gk_xfer_behind kit bad ( vec_new [GkPinCopy] ) ( one_copy nines hb 0 ) ) ) `no transfer behind it` )
 
+    // (one that brings nothing: there is nothing to wait for — on its own
+    // device; another device's is refused, whatever it carries)
+    : GkXfer dn ( gk_xfer kit ( vec_new [GkPinCopy] ) ( one_copy nines hb 0 ) )
+    ( expect & ( gk_graph_behind kit dn ) ( gk_xfer_wait dn ) `a graph behind a transfer with no upload` )
+    ? & cuda > ( gpu_device_count ) 1 {
+        : GpuKit k0 ( gk_open 0 )
+        : GpuKit k1 ( gk_open 1 )
+        : GkBuf b1 ( filled k1 n 9 )
+        : GpuPinned h1 ( gk_pinned k1 * 8 n )
+        : GkXfer x1 ( gk_xfer k1 ( vec_new [GkPinCopy] ) ( one_copy b1 h1 0 ) )
+        ( expect & ( gk_graph_behind k1 x1 ) ! ( gk_graph_behind k0 x1 ) `another device's transfer is refused` )
+        ( expect ( gk_xfer_wait x1 ) `it ended all the same` )
+    } {}
+
     ? cuda {
         // a graph that reads the last of what a transfer brings, started at
         // once; the host's memory written over behind it
