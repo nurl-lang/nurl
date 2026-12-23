@@ -29,6 +29,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/hashmap.nu`
 
 // A function's header, as far as the marks ask.
 : MkFn {
@@ -141,19 +142,19 @@ $ `stdlib/core/slice.nu`
 
 @ __mk_bor → i { ^ -1 }
 
-@ __mk_cls ( Vec i ) cls i x → i {
-    ? | < x 0 >= x ( vec_len [i] cls ) { ^ ( __mk_own ) } {}
-    ^ ( vec_at [i] cls x )
+// (By its number, only where it is no owner: a number may be far past the
+// function's others, and costs no more for it.)
+@ __mk_cls ( HashMap i i ) cls i x → i {
+    ^ ?? ( map_get [i i] cls x \ i k → i { ^ k } \ i a i b → b { ^ == a b } ) { T c → c F _ → ( __mk_own ) }
 }
 
-@ __mk_set ( Vec i ) cls i x i c → v {
-    ? < x 0 { ^ } {}
-    ~ <= ( vec_len [i] cls ) x { ( vec_push [i] cls ( __mk_own ) ) }
-    ( vec_put [i] cls x c )
+@ __mk_set ( HashMap i i ) cls i x i c → v {
+    ? & == c ( __mk_own ) == ( __mk_cls cls x ) c { ^ } {}
+    : ?i _old ( map_set [i i] cls x c \ i k → i { ^ k } \ i a i b → b { ^ == a b } )
 }
 
 // The class of what `(.letv x RHS …)` binds, its right-hand side at `k`.
-@ __mk_rhs ( Slice u ) t i k ( Vec i ) cls → i {
+@ __mk_rhs ( Slice u ) t i k ( HashMap i i ) cls → i {
     ? ( __mk_at t k `(.var ` ) {
         : ~ i q + k 6
         ^ ( __mk_cls cls ( __mk_num t q ) )
@@ -169,12 +170,12 @@ $ `stdlib/core/slice.nu`
 // edge `from`, `to` between two parameters (each numbered from its
 // function's `base`).
 @ __mk_calls ( Slice u ) t i f ( Vec MkFn ) hs ( Vec i ) base ( Vec b ) marks ( Vec i ) edges → v {
-    : ( Vec i ) cls ( vec_new [i] )
+    : ( HashMap i i ) cls ( map_new [i i] )
     : MkFn h ( vec_at [MkFn] hs f )
     : i np ( vec_len [b] . h may )
     : ~ i p 0
     ~ < p np {
-        ( vec_push [i] cls ? ( vec_at [b] . h may p ) p ? ( vec_at [b] . h inp p ) ( __mk_bor ) ( __mk_own ) )
+        ( __mk_set cls p ? ( vec_at [b] . h may p ) p ? ( vec_at [b] . h inp p ) ( __mk_bor ) ( __mk_own ) )
         = p + p 1
     }
     : i n ( slice_len [u] t )

@@ -5575,12 +5575,20 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$MK/cert.out" &&
     ok "a part handed to a function that changes it: accepted, its parameter marked, Cert.elab proved"
 else bad "a part handed to a function that changes it (certify $crc, verify $vrc)"; tail -5 "$MK/cert.out" "$MK/ver.out" | sed 's/^/        /'; fi
 # A mark of the term's own the words do not bear out (on a parameter only
-# read) is no elabIR term: the kernel refuses Cert.elab.
-mkdir -p "$MK/bad.cert" && cp "$MK/p.cert"/* "$MK/bad.cert/" \
-    && sed -i 's/thru := \[0\], thruPart := \[0\]/thru := [1], thruPart := [1]/' "$MK/bad.cert/Program.lean"
-if ! "$C" verify "$MK/bad.cert" --formal "$ROOT/formal" > "$MK/bad.out" 2>&1; then
-    ok "another parameter marked in Program.lean: not verified"
-else bad "another parameter marked in Program.lean: verified"; fi
+# read), the manifest's hash made to agree: it is no term of elabIRMarked,
+# so Lean refuses Cert.elab.
+cp -r "$MK/p.cert" "$MK/bad.cert" \
+    && sed -i 's/thru := \[0\], thruPart := \[0\]/thru := [1], thruPart := [1]/' "$MK/bad.cert/Program.lean" \
+    && python3 - "$MK/bad.cert" <<'EOF9'
+import hashlib, json, sys
+d = sys.argv[1]; m = json.load(open(d + "/manifest.json"))
+m["hashes"]["program_lean"] = hashlib.sha256(open(d + "/Program.lean", "rb").read()).hexdigest()
+open(d + "/manifest.json", "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+EOF9
+"$C" verify "$MK/bad.cert" --formal "$ROOT/formal" > "$MK/bad.out" 2>&1; brc=$?
+if [ "$brc" != 0 ] && grep -q "FAIL  Lean proves Cert.elab" "$MK/bad.out" && ! grep -q "FAIL.*hash" "$MK/bad.out"; then
+    ok "another parameter marked in Program.lean: Lean refuses Cert.elab"
+else bad "another parameter marked in Program.lean (verify $brc)"; grep FAIL "$MK/bad.out" | head -4 | sed 's/^/        /'; fi
 # An assumed function whose inout parameters are left holding something:
 # verify reads its signature as certify wrote it.
 "$C" certify tools/fuzz/holes/inout_struct_of_views_field_kept_in_a_second_holder.nu "${CA[@]}" --out "$MK/oh.cert" > "$MK/oh.out" 2>&1
