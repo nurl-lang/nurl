@@ -130,7 +130,7 @@ done; done
 if [ "$BACKENDS" != cpu ]; then
     LETTERS=$(awk 'BEGIN { x = 7; for (i = 0; i < 2052; i++) { x = (x * 1103 + 12345) % 65536; printf "%s%c", i ? " " : "", 97 + int(x / 64) % 26 } }')
     "$NL" logits "$WORK/q.gguf" "$LETTERS" --ctx 4096 > "$WORK/whole" 2>"$WORK/err"
-    for e in NURLLAMA_LAYER_MAJOR=0 NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_RAM=64 "NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_DIRECT=1"; do for sl in 610 700 1100; do
+    for e in NURLLAMA_LAYER_MAJOR=0 NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_RAM=64 "NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=1 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_DIRECT=1" "NURLLAMA_EXPERT_RAM=64 NURLLAMA_EXPERT_WINDOW=1" "NURLLAMA_EXPERT_RAM=0 NURLLAMA_EXPERT_WINDOW=2"; do for sl in 610 700 1100; do
         env NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=$sl $e "$NL" logits "$WORK/q.gguf" "$LETTERS" --ctx 4096 > "$WORK/o" 2>"$WORK/err"
         W=$(sed -n 's/.*\[experts\].* waits=\([0-9]*\).*/\1/p' "$WORK/err")
         if ! grep -q "routed experts: $sl of 1200" "$WORK/err"; then bad "2053 positions, $sl slots, $e: not streamed"

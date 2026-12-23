@@ -154,12 +154,15 @@ $ `kernels.nu`
 // one. What the layer's chunks want and the device has not got is then given
 // slots at once and comes in the order the chunks need it: read from the
 // file, copied up, what it replaces copied out, all at the same time and
-// beside the kernels. A chunk's expert kernels wait for its own experts, no
-// more (model.nu: __lm_flow_begin).
+// beside the kernels: the mixers, which need none of them, run first — of
+// `win` chunks at a time — and a chunk's expert kernels wait for its own
+// experts, no more (model.nu: __lm_flow_begin).
 : XcFlow {
     b on
     b ok
+    i why  // what failed first, when not ok: XC_BAD_…
     i L
+    i part  // of the layer: 1 its mixer, 2 its experts and the FFN beside them; 0: all of it
     i chunk  // the one being run
     ( Vec i ) es  // from RAM: the experts, …
     ( Vec i ) ss  // … their slots, …
@@ -179,13 +182,21 @@ $ `kernels.nu`
     ( Vec i ) fn  // … its experts from RAM, or 0: `up`
     ( Vec GpuMark ) from  // what the copies start behind: the routing; the stage's last repacks
     GkBuf ids  // the picks of the pass's positions, …
-    GkBuf wts  // … their weights
+    GkBuf wts  // … and their weights
+    GkBuf lat  // the experts' input of `win` chunks, a chunk's at its number mod `win`
+    i win
     GkBuf map  // a short chunk's picks as slots
 }
 
+: i XC_BAD_UP 0  // a copy onto the device
+
+: i XC_BAD_OUT 1  // a copy out, to RAM
+
+: i XC_BAD_FILE 2  // a read of the file
+
 @ xc_flow_none → XcFlow {
-    ^ @ XcFlow { F T 0 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0
-        ( vec_new [XcRead] ) ( vec_new [XcLand] ) ( vec_new [GkXfer] ) ( vec_new [i] ) ( vec_new [GpuMark] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_I64 ) }
+    ^ @ XcFlow { F T 0 0 0 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0
+        ( vec_new [XcRead] ) ( vec_new [XcLand] ) ( vec_new [GkXfer] ) ( vec_new [i] ) ( vec_new [GpuMark] ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) 1 ( gk_buf_none GK_I64 ) }
 }
 
 @ xc_direct_none → XcDirect { ^ @ XcDirect { ( vec_new [PFile] ) ( vec_new [GpuPinned] ) 0 F 0 } }
@@ -489,6 +500,21 @@ $ `kernels.nu`
         ( xc_pin c s )
         = j + j 1
     }
+    ^ out
+}
+
+// Slots `v`, those with nothing to copy out first.
+@ xc_clean_first LmExp c ( Vec i ) v → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    : ( Vec i ) dirty ( vec_new [i] )
+    : ~ i j 0
+    ~ < j ( vec_len [i] v ) {
+        : i s ( vec_at [i] v j )
+        : i k ( vec_at [i] . c key s )
+        ( vec_push [i] ? & >= k 0 == ( xc_ram_at c k ) -1 dirty out s )
+        = j + j 1
+    }
+    ( vec_extend [i] out dirty )
     ^ out
 }
 
