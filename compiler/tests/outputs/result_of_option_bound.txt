@@ -3,8 +3,11 @@ LINK OK
 EXIT 0
 OUTPUT
 zero
+no text
 none
+a text long enough to lie on the heap
 22
+a text long enough to lie on the heap
 zero
 none
 22

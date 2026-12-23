@@ -121374,9 +121374,11 @@ unsafe @ __brace_close s s → i {
 // Vec / owning struct owns its payload; its type `{ i1, T }` has spaces,
 // which the space-separated drop registry cannot carry, so it registers
 // under a named twin `%__opt.<T>` (same layout, declared at module end).
-// An error type (or a result's payload) as part of a twin's name: `%`
-// dropped, each `*` spelled `P` (`i8*` → `i8P`), so the name stays an
-// identifier and not a pointer.
+// An error type (or a result's payload) as part of a twin's name: a type's
+// own name as it is, and what is no identifier — a pointer, an option or
+// result of plain words such as `{ i1, %P }` — with each such character
+// spelled `$` and a letter. No name has a `$`, so two types never share a
+// twin.
 unsafe @ __opt_err_mangle s e → s {
     : s m ( __drop_mangle e )
     : i m_n ( nurl_str_len m )
@@ -121385,10 +121387,8 @@ unsafe @ __opt_err_mangle s e → s {
     : ~ i k 0
     ~ < k ( nurl_str_len m ) {
         : i ch ( nurl_str_at m_p m_n k )
-        // (…and an option or result of plain words, `{ i1, i64 }`, by its
-        // shape: `{` `L`, `}` `R`, `,` `_`, spaces dropped — agora #158 —
-        // and the `%` of a struct in it, `{ i1, %P }`, AGORA-1600.)
-        = out ( nurl_str_cat out ? == ch 42 `P` ? == ch 123 `L` ? == ch 125 `R` ? == ch 44 `_` ? | == ch 32 == ch 37 `` ( nurl_str_slice m k 1 ) )
+        : s as ? == ch 42 `$P` ? == ch 123 `$L` ? == ch 125 `$R` ? == ch 44 `$C` ? == ch 37 `$S` ? == ch 32 `` ( nurl_str_slice m k 1 )
+        = out ( nurl_str_cat out as )
         = k + k 1
     }
     ^ out
