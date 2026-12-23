@@ -121380,8 +121380,9 @@ unsafe @ __opt_err_mangle s e → s {
     ~ < k ( nurl_str_len m ) {
         : i ch ( nurl_str_at m_p m_n k )
         // (…and an option or result of plain words, `{ i1, i64 }`, by its
-        // shape: `{` `L`, `}` `R`, `,` `_`, spaces dropped — agora #158.)
-        = out ( nurl_str_cat out ? == ch 42 `P` ? == ch 123 `L` ? == ch 125 `R` ? == ch 44 `_` ? == ch 32 `` ( nurl_str_slice m k 1 ) )
+        // shape: `{` `L`, `}` `R`, `,` `_`, spaces dropped — agora #158 —
+        // and the `%` of a struct in it, `{ i1, %P }`, AGORA-1600.)
+        = out ( nurl_str_cat out ? == ch 42 `P` ? == ch 123 `L` ? == ch 125 `R` ? == ch 44 `_` ? | == ch 32 == ch 37 `` ( nurl_str_slice m k 1 ) )
         = k + k 1
     }
     ^ out

@@ -1,0 +1,59 @@
+// result_of_option_bound.nu — a result whose payload is an option of a
+// struct that owns nothing, bound to a name (AGORA-1601).
+//
+// The error owns a String, so the binding is dropped through a type of its
+// own, named after both sides of the result. The name kept the `%` of the
+// struct inside the option, which is no identifier. Every path is bound,
+// matched and dropped here: a value, no value, an error, and an error that
+// is dropped unread; then the same through a trait object.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: Point { i x i y }
+
+: | Err { Bad String }
+
+@ make i n → !?Point Err {
+    ? == n 0 { ^ @ !?Point Err { F @ Err { Bad ( string_from `zero` ) } } } {}
+    ? == n 1 { ^ @ !?Point Err { T @ ?Point { F } } } {}
+    ^ @ !?Point Err { T @ ?Point { T @ Point { n * n 10 } } }
+}
+
+@ say ! ? Point Err r → v {
+    ?? r {
+        F e → { ?? e { Bad m → { ( nurl_print ( string_data m ) ) } } }
+        T o → { ?? o { T p → { ( nurl_print ( nurl_str_int + . p x . p y ) ) } F → { ( nurl_print `none` ) } } }
+    }
+    ( nurl_print `\n` )
+}
+
+% Source [T] { @ pull inout T self → !?Point Err }
+
+: Counter { i n }
+
+% Source Counter {
+    @ pull inout Counter self → !?Point Err {
+        : i n . self n
+        = . self n + n 1
+        ^ ( make n )
+    }
+}
+
+@ main → i {
+    : ~ i k 0
+    ~ < k 3 {
+        : !?Point Err r ( make k )
+        ( say r )
+        = k + k 1
+    }
+    : !?Point Err _unread ( make 0 )
+    : ~ % Source src ( dyn Source @ Counter { 0 } )
+    = k 0
+    ~ < k 3 {
+        : !?Point Err r ( pull src )
+        ( say r )
+        = k + k 1
+    }
+    ^ 0
+}
