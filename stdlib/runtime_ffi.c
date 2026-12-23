@@ -7534,13 +7534,19 @@ static size_t nurl__host_from(const unsigned char *in, size_t in_len, unsigned c
 /* Answers to the last batch, back to back in `buf`: answer k has lens[k]
  * bytes and goes to the sender of datagram k; 0 is no answer. How many went.
  * A batch is answered once. One the kernel does not take is dropped, as the
- * network may drop any datagram. */
+ * network may drop any datagram. HOST_ERR for a length below 0 or more than
+ * `buf` has left: then nothing went, and the batch can still be answered. */
 long long nurl_host_udp_reply(long long id, const char *buf, long long n, const long long *lens, long long nlens) {
-    if (!buf || !lens) return NURL_HOST_ERR;
+    if ((n > 0 && !buf) || (nlens > 0 && !lens)) return NURL_HOST_ERR;  /* (an empty Vec has no storage) */
     NurlHostEnt *e = nurl__host_batch(id);
     if (!e) return NURL_HOST_ERR;
     NurlHostBatch *b = e->batch;
     int count = b->count < nlens ? b->count : (int)nlens;
+    long long left = n;
+    for (int k = 0; k < count; k++) {
+        if (lens[k] < 0 || lens[k] > left) { nurl__host_batch_end(e); return NURL_HOST_ERR; }
+        left -= lens[k];
+    }
     b->count = 0;
     struct iovec iov[NURL_HOST_BATCH];
     unsigned char from[NURL_HOST_BATCH][64];
@@ -7553,7 +7559,6 @@ long long nurl_host_udp_reply(long long id, const char *buf, long long n, const 
 #endif
     for (int k = 0; k < count; k++) {
         long long len = lens[k];
-        if (len < 0 || len > n - at) break;
         if (len > 0) {
             iov[m].iov_base = (void *)(buf + at);
             iov[m].iov_len = (size_t)len;

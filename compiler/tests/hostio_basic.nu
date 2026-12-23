@@ -122,6 +122,11 @@ $ `stdlib/core/vec.nu`
     // lengths past what `out` holds: nothing is sent
     : b _d ( vec_set [i] lens 0 9 )
     ( say `too long an answer` ( host_udp_reply sk out lens ) )
+    : b _e ( vec_set [i] lens 0 -1 )
+    ( say `an answer of -1 bytes` ( host_udp_reply sk out lens ) )
+    ( gets `its client` a )
+    : b _f ( vec_set [i] lens 0 3 )
+    ( say `the batch is still there` ( host_udp_reply sk out lens ) )
     ( gets `its client` a )
     ( say `a slot of 0` ( host_udp_recv sk buf 0 lens peers ) )
     ( say `a slot larger than the buffer` ( host_udp_recv sk buf 201 lens peers ) )

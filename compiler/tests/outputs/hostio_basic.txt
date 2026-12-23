@@ -22,8 +22,11 @@ the first gets ONE
 the second gets nothing
 the third gets empty
 the fourth=1
-too long an answer=0
+too long an answer=-2
+an answer of -1 bytes=-2
 its client gets nothing
+the batch is still there=1
+its client gets ONE
 a slot of 0=-2
 a slot larger than the buffer=-2
 close=0

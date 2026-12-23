@@ -26,17 +26,19 @@
 //        most 64, `buf` / `slot`, `lens`' length and `peers`' / 24.
 //   ( host_udp_reply    i id ( Vec u ) out ( Vec i ) lens ) → i
 //        answers to that batch, back to back in `out`: answer k has
-//        `lens[k]` bytes, 0 is none. How many went. Once for a batch, and
-//        before the next host_udp_recv of the socket, which forgets it.
+//        `lens[k]` bytes, 0 is none. How many went; HOST_ERR and none when
+//        `out` is shorter than the lengths say. Once for a batch, and before
+//        the next host_udp_recv of the socket, which forgets it.
 //   ( host_accept       i id ( Vec u ) peer )         → i  a connection, its peer in 24 bytes
 //   ( host_file_open    s path )                      → i  a regular file, to be read
 //   ( host_read         i id ( Vec u ) buf i off i n ) → i  bytes read over `buf` from `off` on; 0: the end
 //   ( host_write        i id ( Vec u ) buf i off i n ) → i  bytes of `buf` taken
 //   ( host_close        i id )                        → i  0
 //   ( host_poll         ( Vec i ) ids ( Vec i ) events i count i ms ) → i
-//        wait for the first `count` of `ids`: `events` says what for (1
-//        read, 2 write) and then what came (4: closed or broken), at most
-//        `ms` milliseconds (below 0: for ever) or until a signal. How many.
+//        wait for the first `count` of `ids`, each of them there once:
+//        `events` says what for (1 read, 2 write) and then what came (4:
+//        closed or broken), at most `ms` milliseconds (below 0: for ever) or
+//        until a signal. How many.
 //   ( host_catch_signals )                            → i  0; not beside std/signal.nu: each takes the
 //        signals the other waits for
 //   ( host_signal )                                   → i  1 stop (SIGINT, SIGTERM), 2 read again (SIGHUP), 0 none
