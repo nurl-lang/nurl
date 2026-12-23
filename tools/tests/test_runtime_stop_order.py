@@ -64,7 +64,7 @@ int main(void) {
 with tempfile.TemporaryDirectory(prefix='stoporder.') as tmp:
     src, exe = Path(tmp, 'probe.c'), Path(tmp, 'probe')
     src.write_text(PROBE)
-    for flags in (['-O2'], ['-O1', '-g', '-fsanitize=address,undefined']):
+    for flags in (['-O2'], ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']):
         built = subprocess.run([os.environ.get('CC', 'clang'), *flags, '-w', '-I', str(ROOT), str(src), '-o', str(exe),
                                 '-lm', '-lpthread', '-ldl'], capture_output=True, text=True)
         if built.returncode:
