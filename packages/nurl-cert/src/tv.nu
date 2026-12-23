@@ -80,6 +80,14 @@ $ `tv_core.nu`
     | ( string_contains l `indirectbr` ) ( string_contains l `resume ` )
 }
 
+// A call's result released but for the field read out of it, whose value has
+// no empty state to leave behind (`drop__T.but<k>.if(i1 fl, T v)`, AGORA-1475):
+// a value released in part, which the model has no word for. Read as a call that
+// only reads its argument, a second release of the rest would go unseen.
+@ __tv_is_drop_but String l → b {
+    ^ & ( string_contains l `.but` ) & ( string_contains l `drop__` ) ( string_contains l `.if(i1 ` )
+}
+
 @ __tv_is_switch s line → b {
     : ( Slice u ) t ( slice_of_str line )
     : i n ( slice_len [u] t )
@@ -3823,6 +3831,9 @@ $ `tv_core.nu`
             } {}
             ? ( __tv_is_switch ls ) {
                 ^ ( __tv_res_unsup fname `a switch` )
+            } {}
+            ? ( __tv_is_drop_but l ) {
+                ^ ( __tv_res_unsup fname `a call's result released but for the field read out of it` )
             } {}
             // Fail-closed parse checks
             // (each parser answers a line of its own kind only - an alloca

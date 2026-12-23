@@ -1,8 +1,9 @@
-// A field read out of a call's result that the read cannot take apart —
-// the struct has a `% Drop` of its own, or the field cannot be copied —
-// is lent by the result, which gets an owner of its own for the rest of
-// the scope (h329, h330): its destructors run there, once. Before, the
-// temporary had no owner at all: it leaked, and they never ran.
+// A field read out of a call's result. One of a struct with a `% Drop` of
+// its own is lent by the result, which gets an owner of its own for the rest
+// of the scope (h329): its destructor runs there, once. Any other field leaves
+// the result, one that cannot be copied too (AGORA-1475): it is dropped by what
+// takes the read, a temporary right after its use. Before, the result had no
+// owner at all: it leaked, and the destructors never ran.
 $ `stdlib/core/string.nu`
 
 : Conn {
@@ -45,7 +46,7 @@ $ `stdlib/core/string.nu`
 : Box { String s }
 
 @ main → i {
-    // a binding lent by the result
+    // a binding that owns the field
     : Conn a . ( mkp `bound` ) c
     ( nurl_println ( nurl_str_int . a fd ) )
     // a number read through a field that cannot be copied

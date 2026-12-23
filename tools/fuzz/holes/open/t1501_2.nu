@@ -1,16 +1,10 @@
-// right: dropA 5
-$ `stdlib/core/string.nu`
-$ `stdlib/core/vec.nu`
+// right: 1
+: B { i n }
 
-: A { i n }
+% Drop B { @ drop B a → v { ( nurl_print `dropB ` ) ( nurl_println_int . a n ) } }
 
-% Drop A { @ drop A a → v { ( nurl_print `dropA ` ) ( nurl_println_int . a n ) } }
+@ mkn → ?!i B { ^ @ ?!i B { F } }
 
-: H { ? A f i k }
+@ eat sink ! i B x → i { ^ 1 }
 
-@ main → i {
-    : ( Vec ? A ) w ( vec_new [? A] )
-    : H h @ H { @ ?A { T @ A { 5 } } 1 }
-    ( vec_push [? A] w . h f )
-    ^ 0
-}
+@ main → i { ( nurl_println_int ( eat . ( mkn ) 1 ) ) ^ 0 }

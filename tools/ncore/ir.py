@@ -33,7 +33,7 @@ SCALARS = {"i", "u", "f", "b", "i8", "i16", "i32", "u16", "u32", "u64", "f32",
 
 class Var:
     __slots__ = ("id", "name", "ty", "kind", "line", "depth", "mut", "blk", "byref", "carried",
-                 "handon", "slot", "cpcopy", "taken", "agglend", "envown", "unlinked", "owned_slice")
+                 "handon", "slot", "kept", "cpcopy", "taken", "agglend", "envown", "unlinked", "owned_slice")
 
     def __init__(self, vid, name, ty, kind, line, depth):
         self.id, self.name, self.ty, self.kind, self.line, self.depth = vid, name, ty, kind, line, depth
@@ -177,17 +177,37 @@ class Types:
         k = ty[0]
         if k in SCALARS or k == "ptr":
             return True
-        if k == "named" and ty[1] in self.prog.enums:
-            return self._named("scalar", ty[1], seen, False, lambda ns: all(
-                all(self.is_scalar(t, ns) for t in tys) for _, tys in self.prog.enums[ty[1]]))
-        if k == "named" and ty[1] in self.prog.structs:
-            return self._named("scalar", ty[1], seen, False, lambda ns: all(
-                self.is_scalar(t, ns) for t, _ in self.prog.structs[ty[1]]))
+        if k == "named" and self.drops(ty[1]):
+            return False      # one that drops has an owner, numbers only or not (AGORA-1465)
+        if k == "named":
+            return self.all_scalar(ty[1], seen)
         if k == "opt":
             return self.is_scalar(ty[1], seen)
         if k == "tvar":
             return False
         return False
+
+    def all_scalar(self, name, seen=()):
+        """Are the fields (or the variants' payloads) of this type all numbers?"""
+        if name in self.prog.enums:
+            return self._named("scalar", name, seen, False, lambda ns: all(
+                all(self.is_scalar(t, ns) for t in tys) for _, tys in self.prog.enums[name]))
+        if name in self.prog.structs:
+            return self._named("scalar", name, seen, False, lambda ns: all(
+                self.is_scalar(t, ns) for t, _ in self.prog.structs[name]))
+        return False
+
+    def drops(self, name):
+        """Has a value of this named type something to release?  nurlc's own
+        answer; a type nurlc said nothing of has not."""
+        known = getattr(self.prog, "clonable", ()), getattr(self.prog, "unclonable", ())
+        return any(name in k for k in known) and name not in getattr(self.prog, "nodrop", ())
+
+    def owns_itself(self, name):
+        """Is a value of this named type something to release whatever its
+        fields hold: a destructor of its own, which runs once per value?  It
+        drops and has no copy, or its fields are numbers only (AGORA-1465)."""
+        return self.drops(name) and (name in getattr(self.prog, "unclonable", ()) or self.all_scalar(name))
 
     def copyable(self, ty, seen=()):
         """May a lent value of this type be copied implicitly where it escapes
@@ -240,6 +260,8 @@ class Types:
             return False      # nurlc's own answer: it has nothing to release
         if k == "named" and ty[1] in getattr(self.prog, "handle_elem", ()):
             return True       # a library handle owns its block
+        if k == "named" and self.owns_itself(ty[1]):
+            return True
         if k == "named" and ty[1] in self.prog.structs:
             return self._named("owning", ty[1], seen, False, lambda ns: any(
                 self.owning(t, ns) for t, _ in self.prog.structs[ty[1]]))
@@ -262,6 +284,8 @@ class Types:
             return self.owns_handle(ty[1], seen)
         if k == "res":
             return self.owns_handle(ty[1], seen) or self.owns_handle(ty[2], seen)
+        if k == "named" and ty[1] not in getattr(self.prog, "handle_elem", ()) and self.owns_itself(ty[1]):
+            return True
         # (a type met again answers as an owner does)
         if k == "named" and ty[1] not in getattr(self.prog, "handle_elem", ()):
             cyc = self.owning(ty) if ty[1] in seen else False

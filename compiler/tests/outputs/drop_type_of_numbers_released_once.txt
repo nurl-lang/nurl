@@ -1,0 +1,24 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+field read: [drop 1] 1, made 1 dropped 1
+field replaced: [drop 1] [drop 2] 3, made 2 dropped 2
+field of a temporary: [drop 1] 1, made 1 dropped 1
+option payload: [drop 1] 1, made 1 dropped 1
+option field: [drop 1] 1, made 1 dropped 1
+by position, taken: [drop 1] 1, made 1 dropped 1
+by position, kept: [drop 1] 1, made 1 dropped 1
+second name, taken: [drop 1] 1, made 1 dropped 1
+second name, kept: [drop 1] 1, made 1 dropped 1
+literal: [drop 1] 1, made 1 dropped 1
+moved: [drop 1] 1, made 1 dropped 1
+through a sink: [drop 1] 1, made 1 dropped 1
+lent: [drop 1] 2, made 1 dropped 1
+picked: [drop 2] [drop 1] 1, made 2 dropped 2
+joined: [drop 1] [drop 2] 1, made 2 dropped 2
+renewed: [drop 1] [drop 2] 2, made 2 dropped 2
+renewed field: [drop 1] [drop 2] 2, made 2 dropped 2
+captured: [drop 1] 2, made 1 dropped 1
+elements: [drop 1] [drop 2] 4, made 2 dropped 2
+popped: [drop 2] [drop 1] 2, made 2 dropped 2
