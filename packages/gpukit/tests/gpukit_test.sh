@@ -331,6 +331,12 @@ else
     bad "besidecheck build"; tail -4 "$WORK/besidebuild.err"
 fi
 
+if $NURL tests/piecescheck.nu "$WORK/piecescheck" >/dev/null 2>"$WORK/piecesbuild.err"; then
+    two_backends pieces "$WORK/piecescheck" "page-locked memory in pieces, read as one row of bytes"
+else
+    bad "piecescheck build"; tail -4 "$WORK/piecesbuild.err"
+fi
+
 # PERM: byte selection from two words (__byte_perm), against a host
 # recomputation — the C build and the device.
 if $NURL tests/permcheck.nu "$WORK/permcheck" >/dev/null 2>"$WORK/permbuild.err"; then
