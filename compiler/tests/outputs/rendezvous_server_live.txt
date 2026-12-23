@@ -1,0 +1,19 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a: registered
+b finds a: relay-one, endpoints 2
+b finds nobody: not found
+a again: registered
+b finds a: relay-two, endpoints 0
+b, as many endpoints as may be: registered
+records: 2
+one endpoint too many: refused
+a host name too long: refused
+a record cut short: closed
+a lookup of a short name: closed
+an answer instead of a question: closed
+records: 2
+b still finds a: relay-two, endpoints 0
+stopped

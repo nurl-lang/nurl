@@ -73,6 +73,7 @@ $ `stdlib/core/mem.nu`
     i id
     i kind  // 0 request · 1 control · 3 QPACK encoder · 4 QPACK decoder · 5 ignored · -1 unknown yet
     ( Vec u ) buf
+    i at  // what of `buf` has been read (__h3c_left)
     i state  // request: 0 awaiting HEADERS · 1 headers seen · 2 trailers seen
     i status
     ( Vec Header ) headers
@@ -141,19 +142,27 @@ $ `stdlib/core/mem.nu`
 
 @ __h3c_stream_new i id i kind → H3CStreamBox {
     ^ @ H3CStreamBox { ( shared_new [H3CStream] @ H3CStream {
-            id kind ( vec_new [u] ) 0 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0
+            id kind ( vec_new [u] ) 0 0 0 ( vec_new [Header] ) ( vec_new [u] ) 0 0
         } ) }
 }
 
-// Drop the first `n` bytes of a stream buffer, in place.
-@ __h3c_consume ( Vec u ) buf i n → v {
-    : i total ( vec_len [u] buf )
-    ? >= n total { ( vec_clear [u] buf ) } {
-        : i remaining - total n
-        : *u p ( vec_data [u] buf )
-        ( nurl_memmove # s p # s # *u + # i p n remaining )
-        ( vec_set_len [u] buf remaining )
-    }
+// What has arrived on a stream and is not read yet: `buf` from `at` on.
+// Reading only moves `at`; the bytes read go when more arrive (__h3c_more).
+// Taking each frame off the buffer's front moved the rest of it down once a
+// frame, and a peer's frames may be two bytes long.
+@ __h3c_left * H3CStream s → i { ^ - ( vec_len [u] . s buf ) . s at }
+
+@ __h3c_take * H3CStream s i n → v { = . s at + . s at ? < n ( __h3c_left s ) n ( __h3c_left s ) }
+
+@ __h3c_more * H3CStream s ( Vec u ) part → v {
+    ? > . s at 0 {
+        : i left ( __h3c_left s )
+        : *u p ( vec_data [u] . s buf )
+        ( nurl_memmove # s p # s # *u + # i p . s at left )
+        ( vec_set_len [u] . s buf left )
+        = . s at 0
+    } {}
+    ( bytes_extend_bytes . s buf part )
 }
 
 @ __h3c_ri ( Vec i ) v i k → i {
@@ -383,13 +392,13 @@ $ `stdlib/core/mem.nu`
     ? == ft ( h3_ft_push_promise ) { ( __h3c_fail h ( h3_err_id_error ) ) = . s err 3 ^ F } {}
     ? & == ft ( h3_ft_data ) == . s state 0 { ( __h3c_fail h ( h3_err_frame_unexpected ) ) = . s err 3 ^ F } {}
     ? > flen + ( h3c_default_max_field_section ) . h body_max { ( __h3c_fail h ( h3_err_excessive_load ) ) = . s err 4 ^ F } {}
-    : i have - ( vec_len [u] . s buf ) hl
+    : i have - ( __h3c_left s ) hl
     ? < have flen {
         ? fin { ( __h3c_fail h ( h3_err_frame_error ) ) = . s err 3 } {}
         ^ F
     } {}
-    : ( Vec u ) payload ( bytes_slice . s buf hl + hl flen )
-    ( __h3c_consume . s buf + hl flen )
+    : ( Vec u ) payload ( bytes_slice . s buf + . s at hl + . s at + hl flen )
+    ( __h3c_take s + hl flen )
     ? == ft ( h3_ft_headers ) {
         ? == . s state 2 { ( __h3c_fail h ( h3_err_frame_unexpected ) ) = . s err 3 ^ F } {}
         ? > flen . h max_field_section { ( __h3c_fail h ( h3_err_excessive_load ) ) = . s err 4 ^ F } {}
@@ -450,16 +459,16 @@ $ `stdlib/core/mem.nu`
 @ __h3c_response_stream * H3ClientImpl h * H3CStream s b fin → v {
     : ~ b more T
     ~ & & more == . s done 0 == . h failed 0 {
-        : H3FrameHead fh ( h3_frame_peek . s buf 0 )
+        : H3FrameHead fh ( h3_frame_peek . s buf . s at )
         ? < . fh ftype 0 {
-            ? & fin > ( vec_len [u] . s buf ) 0 { ( __h3c_fail h ( h3_err_frame_error ) ) = . s err 3 } {}
+            ? & fin > ( __h3c_left s ) 0 { ( __h3c_fail h ( h3_err_frame_error ) ) = . s err 3 } {}
             = more F
         } {
             ? ! ( __h3c_response_frame h s fin fh ) { = more F } {}
         }
     }
     ? & & fin == . s done 0 == . h failed 0 {
-        ? == ( vec_len [u] . s buf ) 0 {
+        ? == ( __h3c_left s ) 0 {
             ? >= . s state 1 { = . s done 1 } { = . s err 3 = . s done 1 }
         } {}
     } {}
@@ -469,7 +478,7 @@ $ `stdlib/core/mem.nu`
 
 @ __h3c_control_stream * H3ClientImpl h * H3CStream s b fin → v {
     ~ & == . h failed 0 T {
-        : H3FrameHead fh ( h3_frame_peek . s buf 0 )
+        : H3FrameHead fh ( h3_frame_peek . s buf . s at )
         ? < . fh ftype 0 { ? fin { ( __h3c_fail h ( h3_err_closed_critical_stream ) ) } {} ^ } {}
         : i ft . fh ftype
         : i flen . fh length
@@ -478,10 +487,10 @@ $ `stdlib/core/mem.nu`
         ? & != . h peer_settings 0 == ft ( h3_ft_settings ) { ( __h3c_fail h ( h3_err_frame_unexpected ) ) ^ } {}
         ? | | | == ft ( h3_ft_data ) == ft ( h3_ft_headers ) == ft ( h3_ft_push_promise ) == ft ( h3_ft_max_push_id ) { ( __h3c_fail h ( h3_err_frame_unexpected ) ) ^ } {}
         ? > flen 65536 { ( __h3c_fail h ( h3_err_excessive_load ) ) ^ } {}
-        : i have - ( vec_len [u] . s buf ) hl
+        : i have - ( __h3c_left s ) hl
         ? < have flen { ? fin { ( __h3c_fail h ( h3_err_closed_critical_stream ) ) } {} ^ } {}
-        : ( Vec u ) payload ( bytes_slice . s buf hl + hl flen )
-        ( __h3c_consume . s buf + hl flen )
+        : ( Vec u ) payload ( bytes_slice . s buf + . s at hl + . s at + hl flen )
+        ( __h3c_take s + hl flen )
         ? == ft ( h3_ft_settings ) {
             : i bad ( h3_settings_parse payload )
             ? != bad 0 { ( __h3c_fail h bad ) ^ } {}
@@ -503,21 +512,21 @@ $ `stdlib/core/mem.nu`
 }
 
 @ __h3c_qpack_stream * H3ClientImpl h * H3CStream s b fin b encoder → v {
-    ~ & == . h failed 0 > ( vec_len [u] . s buf ) 0 {
-        : i r ? encoder ( qpack_encoder_instruction . s buf 0 ) ( qpack_decoder_instruction . s buf 0 )
+    ~ & == . h failed 0 > ( __h3c_left s ) 0 {
+        : i r ? encoder ( qpack_encoder_instruction . s buf . s at ) ( qpack_decoder_instruction . s buf . s at )
         ? == r -1 { ? fin { ( __h3c_fail h ( h3_err_closed_critical_stream ) ) } {} ^ } {}
         ? == r -2 { ( __h3c_fail h ? encoder ( qpack_err_encoder_stream ) ( qpack_err_decoder_stream ) ) ^ } {}
-        ( __h3c_consume . s buf r )
+        ( __h3c_take s r )
     }
     ? & fin == . h failed 0 { ( __h3c_fail h ( h3_err_closed_critical_stream ) ) } {}
 }
 
 // Classify a server unidirectional stream by its first varint (§6.2).
 @ __h3c_classify * H3ClientImpl h * H3CStream s → v {
-    : i t ( quic_varint_read . s buf 0 )
+    : i t ( quic_varint_read . s buf . s at )
     ? < t 0 { ^ } {}
-    : i tl ( quic_varint_len_at . s buf 0 )
-    ( __h3c_consume . s buf tl )
+    : i tl ( quic_varint_len_at . s buf . s at )
+    ( __h3c_take s tl )
     ? == t ( h3_st_control ) {
         ? >= . h peer_control 0 { ( __h3c_fail h ( h3_err_stream_creation ) ) ^ } {}
         = . h peer_control . s id
@@ -540,6 +549,7 @@ $ `stdlib/core/mem.nu`
     ? == t ( h3_st_push ) { ( __h3c_fail h ( h3_err_id_error ) ) ^ } {}
     = . s kind 5
     ( vec_clear [u] . s buf )
+    = . s at 0
     ( quic_conn_stream_stop_sending . h c . s id ( h3_err_stream_creation ) )
 }
 
@@ -573,7 +583,7 @@ $ `stdlib/core/mem.nu`
     ~ more {
         : ( Vec u ) d ( quic_conn_stream_recv c id 65536 )
         ? == ( vec_len [u] d ) 0 { = more F } {
-            ? == . s kind 5 {} { ( bytes_extend_bytes . s buf d ) }
+            ? == . s kind 5 {} { ( __h3c_more s d ) }
         }
     }
     : b fin ( quic_conn_stream_fin c id )

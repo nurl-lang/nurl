@@ -2118,6 +2118,9 @@ $ `marks.nu`
         ( vec_push [String] . t expanding ( string_from `[vec` ) )
         : String x \ ( __lean_ty m t ( string_data inner ) )
         ( __exp_pop t )
+        // (A type is written out in full: eight Vecs of the level below at
+        // each of ten levels are 8^10 parts, more than any memory holds.)
+        ? > ( string_len x ) 65536 { ^ @ !String String { F ( __f1 `type %: too large to write out` t2 ) } } {}
         ^ @ !String String { T ( __f1 `(.vec %)` ( string_data x ) ) }
     } {}
     ? ( __sw t2 `%Channel__` ) {

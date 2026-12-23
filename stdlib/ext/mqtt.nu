@@ -178,6 +178,7 @@ $ `stdlib/ext/websocket.nu`
 //                            out to satisfy the broker's keep-alive
 //   ctl[MQTT_CTL_NEXT_PID] — rotating 1..65535 packet-identifier
 //                            allocator (0 is reserved by the spec)
+//   ctl[MQTT_CTL_RX_AT]    — how much of `rxbuf` has been taken
 : MqttClient {
     TcpConn conn
     ( Vec u ) rxbuf
@@ -189,11 +190,13 @@ $ `stdlib/ext/websocket.nu`
 
 : i MQTT_CTL_DEADLINE 0
 : i MQTT_CTL_NEXT_PID 1
+: i MQTT_CTL_RX_AT 2
 
 @ __mqtt_ctl_new i deadline → ( Vec i ) {
-    : ( Vec i ) c ( vec_with_cap [i] 2 )
+    : ( Vec i ) c ( vec_with_cap [i] 3 )
     ( vec_push [i] c deadline )
     ( vec_push [i] c 1 )
+    ( vec_push [i] c 0 )
     ^ c
 }
 
@@ -421,21 +424,20 @@ $ `stdlib/ext/websocket.nu`
 
 // ── framed packet reader ─────────────────────────────────────────────
 
-// Drop the first `n` bytes of `v` (clamped to [0, len]).
-@ __mqtt_drain_front ( Vec u ) v i n → v {
-    : i len ( vec_len [u] v )
-    : ~ i start n
-    ? < start 0 { = start 0 } {}
-    ? > start len { = start len } {}
-    : ( Vec u ) tmp ( vec_new [u] )
-    : *u d ( vec_data [u] v )
-    : ~ i k start
-    ~ < k len {
-        ( vec_push [u] tmp . d k )
-        = k + k 1
-    }
-    ( vec_clear [u] v )
-    ( vec_extend [u] v tmp )
+// What has arrived and is not taken yet: `rxbuf` from ctl[MQTT_CTL_RX_AT]
+// on. Taking a packet moves the position; the bytes taken go when more
+// arrive. (Off the buffer's front after each packet, a WebSocket frame full
+// of two-byte packets was moved down once for each of them.)
+@ __mqtt_rx_at MqttClient cl → i { ^ ( __mqtt_ctl_get cl MQTT_CTL_RX_AT ) }
+
+@ __mqtt_rx_left MqttClient cl → i { ^ - ( vec_len [u] . cl rxbuf ) ( __mqtt_rx_at cl ) }
+
+@ __mqtt_rx_more MqttClient cl ( Vec u ) part → v {
+    ? > ( __mqtt_rx_at cl ) 0 {
+        ( bytes_drop_front . cl rxbuf ( __mqtt_rx_at cl ) )
+        ( __mqtt_ctl_set cl MQTT_CTL_RX_AT 0 )
+    } {}
+    ( vec_extend [u] . cl rxbuf part )
 }
 
 // ── transport: raw TCP/TLS or MQTT-over-WebSocket ────────────────────
@@ -469,7 +471,7 @@ $ `stdlib/ext/websocket.nu`
 // then either pings successfully (idle) or trips the real fault on its
 // next write.
 @ __mqtt_ws_fill MqttClient cl i need → !v MqttErr {
-    ~ < ( vec_len [u] . cl rxbuf ) need {
+    ~ < ( __mqtt_rx_left cl ) need {
         : !WsFrame WsErr fr ( ws_client_read_frame . cl conn ( ws_default_limits ) )
         ?? fr {
             T f → {
@@ -484,7 +486,7 @@ $ `stdlib/ext/websocket.nu`
                     ? == op ( ws_opcode_pong ) {
                     } {
                         // continuation / binary / text → MQTT byte stream
-                        ( vec_extend [u] . cl rxbuf . f payload )
+                        ( __mqtt_rx_more cl . f payload )
                     }
                 }
             }
@@ -503,12 +505,12 @@ $ `stdlib/ext/websocket.nu`
 // Read from the connection until `rxbuf` holds at least `need` bytes.
 @ __mqtt_fill MqttClient cl i need → !v MqttErr {
     ? . cl ws { ^ ( __mqtt_ws_fill cl need ) } {}
-    ~ < ( vec_len [u] . cl rxbuf ) need {
+    ~ < ( __mqtt_rx_left cl ) need {
         : !( Vec u ) NetErr rd ( tcp_read_chunk . cl conn 4096 )
         ?? rd {
             T chunk → {
                 : i got ( vec_len [u] chunk )
-                ( vec_extend [u] . cl rxbuf chunk )
+                ( __mqtt_rx_more cl chunk )
                 ? <= got 0 { ^ @ !v MqttErr { F # MqttErr MqttClosed } } {}
             }
             F e → { ^ @ !v MqttErr { F ( __mqtt_of_net e ) } }
@@ -525,29 +527,24 @@ $ `stdlib/ext/websocket.nu`
     : !v MqttErr f1 ( __mqtt_fill cl 2 )
     ?? f1 { T → {} F e → { ^ @ !( Vec u ) MqttErr { F e } } }
 
-    : ~ i vlen ( _mqtt_varint_len . cl rxbuf 1 )
+    : ~ i vlen ( _mqtt_varint_len . cl rxbuf + ( __mqtt_rx_at cl ) 1 )
     : ~ i probe 3
     ~ == vlen 0 {
         ? > probe 6 { ^ @ !( Vec u ) MqttErr { F # MqttErr MqttProtocol } } {}
         : !v MqttErr fp ( __mqtt_fill cl probe )
         ?? fp { T → {} F e → { ^ @ !( Vec u ) MqttErr { F e } } }
-        = vlen ( _mqtt_varint_len . cl rxbuf 1 )
+        = vlen ( _mqtt_varint_len . cl rxbuf + ( __mqtt_rx_at cl ) 1 )
         = probe + probe 1
     }
 
-    : MqttVarint mv ( _mqtt_decode_varint . cl rxbuf 1 )
+    : MqttVarint mv ( _mqtt_decode_varint . cl rxbuf + ( __mqtt_rx_at cl ) 1 )
     : i total + + 1 vlen . mv value
     : !v MqttErr f2 ( __mqtt_fill cl total )
     ?? f2 { T → {} F e → { ^ @ !( Vec u ) MqttErr { F e } } }
 
-    : ( Vec u ) pkt ( vec_with_cap [u] total )
-    : *u d ( vec_data [u] . cl rxbuf )
-    : ~ i k 0
-    ~ < k total {
-        ( vec_push [u] pkt . d k )
-        = k + k 1
-    }
-    ( __mqtt_drain_front . cl rxbuf total )
+    : i at ( __mqtt_rx_at cl )
+    : ( Vec u ) pkt ( bytes_slice . cl rxbuf at + at total )
+    ( __mqtt_ctl_set cl MQTT_CTL_RX_AT + at total )
     ^ @ !( Vec u ) MqttErr { T pkt }
 }
 
@@ -1015,6 +1012,7 @@ $ `stdlib/ext/websocket.nu`
             ( tcp_set_timeout nc 15000 )
             = . cl conn nc
             ( vec_clear [u] . cl rxbuf )
+            ( __mqtt_ctl_set cl MQTT_CTL_RX_AT 0 )
             // New session → fresh inbound QoS 2 window; drop stale ids.
             ( vec_clear [i] . cl qos2_rx )
 

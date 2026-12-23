@@ -7,6 +7,17 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/net/membership.nu`
 
+// The message in `w`; a test that sends itself something it cannot read says so.
+@ decoded ( Vec u ) w → PkMsg {
+    ?? ( pkmsg_decode w ) {
+        T m → { ^ m }
+        F → {
+            ( nurl_print `did not decode\n` )
+            ^ @ PkMsg { 0 0 ( vec_new [u] ) ( vec_new [PkMember] ) }
+        }
+    }
+}
+
 @ pb s label b v → v { ( nurl_print label ) ( nurl_print ? v `YES\n` `NO\n` ) }
 
 @ mkpk i seed → ( Vec u ) { : ( Vec u ) v ( vec_new [u] ) : ~ i k 0 ~ < k 32 { ( vec_push [u] v # u + seed k ) = k + k 1 } ^ v }
@@ -99,7 +110,7 @@ $ `stdlib/net/membership.nu`
     : ( Vec PkMember ) g ( pktable_gossip t6 8 )
     : PkMsg msg @ PkMsg { ( pk_ping ) 12345 ( mkpk 200 ) g }
     : ( Vec u ) wire ( pkmsg_encode msg )
-    : PkMsg dec ( pkmsg_decode wire )
+    : PkMsg dec ( decoded wire )
     : ( Vec u ) want_target ( mkpk 200 )
     ( pb `msg type ping: ` == . dec mtype ( pk_ping ) )
     ( pb `msg seq: ` == . dec seq 12345 )

@@ -767,6 +767,7 @@ from RAM instead of the disk, which doubled decode when it came (0.44.0).
 | `NURLLAMA_EXPERT_CACHE=MiB` | stream a MoE's routed experts through a device cache of this size |
 | `NURLLAMA_EXPERT_SLOTS=N` | …or of N experts (by default: only when they do not fit) |
 | `NURLLAMA_EXPERT_RAM=MiB` | the most page-locked RAM the experts' second level may take (0: none; by default what the machine can spare) |
+| `NURLLAMA_SCORE_ROWS=N` | the positions of a prompt whose keys a sparse attention scores at once, at most (512; the picks are the same) |
 | `NURLLAMA_EXPERT_WINDOW=N` | in a prompt of NemoChonk's streamed experts, the chunks whose mixers run before their experts do (32) |
 | `NURLLAMA_EXPERT_DIRECT=0\|1` | read the experts' file through the page cache, or past it (by default: past it when RAM cannot hold them) |
 | `NURLLAMA_DEVICE_MIB=N` | size the context and the expert cache as if the device had N MiB (tests) |
@@ -813,6 +814,14 @@ The wizard's answers are written to `$NURLLAMA_HOME/config.json`. A second
 `nurllama start` offers to reuse them; `nurllama start -y` reuses them
 without asking. Everything the wizard asks — model, bind scope, access,
 port — you can also just edit in the JSON.
+
+The server loads the model as it starts. One that streams its routed experts
+also has their cache filled while no request runs — the device's slots and the
+RAM level, the experts the last run's prompts used most first (counted in
+`$NURLLAMA_HOME/heat`) — so that the first prompt does not wait for the disk:
+NemoChonk-Nano-95B answers it in 2.5 s instead of 26, from half a minute after
+the start on. `"preload": false` leaves the device and the RAM alone until the
+first request.
 
 The model list holds `.gguf` files **and** Hugging Face checkpoint
 *directories* (a folder with `config.json` and `*.safetensors`). A bare

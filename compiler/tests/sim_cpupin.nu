@@ -25,6 +25,17 @@ $ `stdlib/net/failuredetector.nu`
 $ `stdlib/dist/heartbeat.nu`
 $ `stdlib/dist/sim.nu`
 
+// The message in `w`; a test that sends itself something it cannot read says so.
+@ decoded ( Vec u ) w → PkMsg {
+    ?? ( pkmsg_decode w ) {
+        T m → { ^ m }
+        F → {
+            ( nurl_print `did not decode\n` )
+            ^ @ PkMsg { 0 0 ( vec_new [u] ) ( vec_new [PkMember] ) }
+        }
+    }
+}
+
 @ pb s label b v → v { ( nurl_print label ) ( nurl_print ? v `YES\n` `NO\n` ) }
 
 @ pk i id → ( Vec u ) { : ( Vec u ) v ( vec_new [u] ) : ~ i k 0 ~ < k 32 { ( vec_push [u] v # u + id k ) = k + k 1 } ^ v }
@@ -53,7 +64,7 @@ $ `stdlib/dist/sim.nu`
     ~ < k dn {
         ?? ( vec_get [SimMsg] due k ) {
             T sm → {
-                : PkMsg pm ( pkmsg_decode ( sim_msg_bytes sm ) )
+                : PkMsg pm ( decoded ( sim_msg_bytes sm ) )
                 ? == ( sim_msg_dst sm ) 0 { ( fd_on_gossip fd pm now ) } { ( pktable_apply_gossip tb pm now ) }
                 ( pkmsg_free pm )
             }

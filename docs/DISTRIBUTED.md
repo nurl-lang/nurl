@@ -162,7 +162,14 @@ Frames: `REGISTER` · `FORWARD(dest_pk, payload)` → `DELIVER(src_pk, payload)`
 fans one opaque payload out to every other member of a group: **one uplink, N
 downlinks**, the bandwidth shape mobile broadcast and group audio need.
 
-Server: `relay_server_start` / `_run` / `_stop` (the last owner releases it). Client: `relay_dial`
+Whoever can reach the port can register, so the relay has limits: 16,384
+connections, 16 under one key, 256 groups for one connection, and 64 MiB of
+frames waiting for a peer that does not read, past which its frames are dropped.
+A peer leaves nothing behind when its connection ends. Of two connections under
+one key the first gets the frames, and the second takes over when it goes.
+
+Server: `relay_server_start` / `_run` / `_stop` (the last owner releases it),
+`relay_server_port` / `_clients` / `_groups`. Client: `relay_dial`
 · `relay_register` · `relay_send` · `relay_recv` → `?RelayMsg{src, payload}` ·
 `relay_group_join` / `relay_broadcast` · `relay_keepalive` · `relay_close`.
 
@@ -176,7 +183,12 @@ currently is*. A peer **registers** `pubkey → {candidate endpoints, chosen
 relay}`; any peer **looks** another up by pubkey. This is **control plane only**
 — the offer/answer of endpoints, never application data or media.
 
-Server: `rz_server_start` / `_run` / `_stop` (the last owner releases it). Client:
+The directory holds 16,384 records and forgets the one registered or looked up
+longest ago. A record has at most 64 endpoints; one that ends early or holds
+more ends the connection.
+
+Server: `rz_server_start` / `_run` / `_stop` (the last owner releases it),
+`rz_server_port` / `_records`. Client:
 `rz_client_connect` · `peer_record_new` / `peer_record_add_endpoint` ·
 `rz_register_self` · `rz_lookup_peer` → `?PeerRecord` · `rz_client_close`.
 
@@ -252,7 +264,10 @@ fact with SWIM precedence (higher incarnation wins; at equal incarnation a
 worse state wins; dead is sticky; self facts ignored). `pktable_suspect` /
 `confirm_suspect` / `sweep` apply the Lifeguard-scaled deadline.
 `pktable_pick_probe` / `pktable_pick_relays` / `pktable_gossip` drive the
-detector, and `pkmsg_encode` / `pkmsg_decode` carry gossip over the transport.
+detector, and `pkmsg_encode` / `pkmsg_decode` carry gossip over the transport
+(`pkmsg_decode` → `?PkMsg`: bytes that end early are no message). The table
+holds 8,192 members; a new one takes the place of a dead one then, and is not
+taken where none is dead.
 
 ### `net/failuredetector.nu` — the probe loop
 
