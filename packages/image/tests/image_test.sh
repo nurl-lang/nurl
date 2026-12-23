@@ -3,8 +3,8 @@
 #  tests/image_test.sh — build tests/roundtrip.nu and check the codecs
 #  against Pillow.
 #    PNG/PPM (lossless): decode → re-encode → assert pixel-exact.
-#    JPEG (lossy): decode → assert within an IDCT/upsampling tolerance of
-#      Pillow's own decode (4:4:4 / 4:2:0 / greyscale).
+#    JPEG: decode → assert the pixels are Pillow's (libjpeg-turbo's) own, over
+#      sizes, subsampling, sequential and progressive, restart intervals.
 #  Then re-runs the decode/encode paths under AddressSanitizer.
 #
 #  Run from the package dir:  ./tests/image_test.sh
@@ -33,6 +33,14 @@ if NURL_SAN=1 $NURL tests/ops.nu "$WORK/ops_san" >/dev/null 2>&1; then
     else
         echo "  FAIL ops under ASan"; tail -5 "$WORK/ops_san.out"; exit 1
     fi
+fi
+
+echo "[yuv] build + run tests/yuv.nu (planes to pictures, values by hand)"
+if ! $NURL tests/yuv.nu "$WORK/yuv" >/dev/null 2>"$WORK/yuv_build.err"; then
+    echo "FAIL: could not build yuv:"; tail -8 "$WORK/yuv_build.err"; exit 1
+fi
+if "$WORK/yuv" > "$WORK/yuv.out"; then echo "  PASS yuv ($(grep -c '^  ok' "$WORK/yuv.out") checks)"; else
+    grep FAIL "$WORK/yuv.out"; echo "== image tests: FAIL"; exit 1
 fi
 
 echo "[bicubic] image_resize_bicubic vs Pillow, byte for byte"
@@ -134,25 +142,28 @@ for n in $(cat "$WORK/pm/cases.txt"); do
 done
 python3 tests/png_matrix.py check "$WORK/pm" || V=1
 
-echo "[4/5] JPEG decode, baseline + progressive (within tolerance of Pillow)"
+echo "[4/5] JPEG decode, sequential + progressive (identical to Pillow's)"
 for n in j444 j420 jgray p444 p420 pgray pnoise; do
     "$WORK/roundtrip" "$WORK/$n.jpg" "$WORK/$n.d.png" "$WORK/$n.out.ppm" >/dev/null 2>&1
 done
 python3 - "$WORK" <<'PY'
 import sys, numpy as np; from PIL import Image
 W=sys.argv[1]; f=0
-# (name, max-abs-diff tolerance) — IDCT rounding only: chroma upsampling is
-# libjpeg-identical "fancy" (triangular), so 4:2:0 is nearly as tight as 4:4:4
-for n,tol in (("j444",3),("j420",4),("jgray",3),("p444",3),("p420",4),("pgray",3),("pnoise",3)):
+for n in ("j444","j420","jgray","p444","p420","pgray","pnoise"):
     ref=np.asarray(Image.open(f"{W}/{n}.jpg").convert("RGB"),dtype=int)
     ours=np.asarray(Image.open(f"{W}/{n}.out.ppm").convert("RGB"),dtype=int)
     if ref.shape!=ours.shape: print(f"  FAIL {n}: shape {ref.shape} vs {ours.shape}"); f+=1; continue
-    d=int(np.abs(ref-ours).max()); m=float(np.abs(ref-ours).mean())
-    ok = d<=tol
-    print(f"  {'PASS' if ok else 'FAIL'} {n}: max_diff={d} (≤{tol}) mean={m:.3f}"); f += (0 if ok else 1)
+    d=int(np.abs(ref-ours).max())
+    print(f"  {'FAIL' if d else 'PASS'} {n}: max_diff={d}"); f += d != 0
 sys.exit(1 if f else 0)
 PY
 [ $? = 0 ] || V=1
+mkdir -p "$WORK/jm"
+python3 tests/jpeg_matrix.py gen "$WORK/jm"
+for n in $(cat "$WORK/jm/cases.txt"); do
+    "$WORK/roundtrip" "$WORK/jm/$n.jpg" "$WORK/jm/$n.out.png" "$WORK/jm/$n.out.ppm" >/dev/null 2>&1 || true
+done
+python3 tests/jpeg_matrix.py check "$WORK/jm" || V=1
 
 echo "[5/5] JPEG encode (444/420/422/gray; self-decode + Pillow re-decode)"
 python3 - "$WORK" <<'PY'

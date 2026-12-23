@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.8.0] — 2026-12-23
+
+Requires NURL 0.105.0.
+
+### Added
+
+- `yuv.nu`: planes of luma and chroma to a picture. `yuv_image` turns 4:2:0, 4:2:2, 4:4:4 or grey planes of 8 to 16 bits into RGB by an H.273 colour matrix and range, turned and mirrored on the way; `yuv_shrink` box-averages the planes first. The JPEG decoder and `packages/video` share it.
+- `jpeg_info`, `jpeg_decode_into`, `jpeg_planes_image`: a JPEG's size without decoding, its YCbCr planes into a buffer the caller keeps, and those planes as a picture.
+- A JPEG that leaves its Huffman tables out, as many webcams' Motion JPEG frames do, decodes with the standard ones. So does a sequential JPEG coded in several scans.
+
+### Changed
+
+- JPEG decode gives the pixels libjpeg-turbo and Pillow give, bit for bit (it was within 3 or 4 of them): the inverse DCT and the colour conversion are the reference library's, in integers.
+- A JPEG whose file is too short for the picture it names is refused before anything is allocated, and so is one with more than 100 scans.
+
+### Performance
+
+- JPEG decode is about eight times as fast: a 1024 × 576 photo of 174 KB takes 9 ms where it took 69, a 1920 × 1080 one of 527 KB 29 ms where it took 243 (2.8 GHz Xeon, one thread, median of 3). Codes are looked up nine bits at a time, bits are taken in by words, and the inverse DCT, the upsampling and the colour conversion are vector code.
+
 ## [0.7.9] — 2026-12-02
 
 ### Changed

@@ -19,59 +19,51 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `core.nu`
-$ `jpeg.nu`
+$ `jpeg_std.nu`
 
-// Parse a space-separated decimal list into a Vec i (table literals).
-@ __jpe_ints s txt → ( Vec i ) {
-    : ( Vec u ) b ( vec_new [u] )
-    ( bytes_extend_str b txt )
-    : i n ( vec_len [u] b )
-    : ( Vec i ) out ( vec_new [i] )
-    : ~ i p 0
-    ~ < p n {
-        : i c ( _byte b p )
-        ? & >= c 48 <= c 57 {
-            : ~ i v 0
-            ~ & < p n & >= ( _byte b p ) 48 <= ( _byte b p ) 57 {
-                = v + * v 10 - ( _byte b p ) 48
-                = p + p 1
-            }
-            ( vec_push [i] out v )
-        } { = p + p 1 }
-    }
-    ^ out
+// ── Tables and reads ───────────────────────────────────────────────
+
+// A Vec element, 0 outside it.
+@ __jpe_b_i ( Vec i ) v i p → i {
+    ?? ( vec_get [i] v p ) { T x → { ^ x } F _ → { ^ 0 } }
+}
+
+@ __jpe_b_f ( Vec f ) v i p → f {
+    ?? ( vec_get [f] v p ) { T x → { ^ x } F _ → { ^ 0.0 } }
+}
+
+@ __jpe_ivec i n i fill → ( Vec i ) {
+    : ( Vec i ) v ( vec_with_cap [i] n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [i] v fill ) = k + k 1 }
+    ^ v
+}
+
+@ __jpe_idct_basis → ( Vec f ) {
+    : ( Vec f ) a ( vec_with_cap [f] 64 )
+    ( vec_push [f] a 0.70710678118654746 ) ( vec_push [f] a 0.70710678118654746 ) ( vec_push [f] a 0.70710678118654746 ) ( vec_push [f] a 0.70710678118654746 ) ( vec_push [f] a 0.70710678118654746 ) ( vec_push [f] a 0.70710678118654746 ) ( vec_push [f] a 0.70710678118654746 ) ( vec_push [f] a 0.70710678118654746 )
+    ( vec_push [f] a 0.98078528040323043 ) ( vec_push [f] a 0.83146961230254524 ) ( vec_push [f] a 0.55557023301960229 ) ( vec_push [f] a 0.19509032201612833 ) ( vec_push [f] a -0.19509032201612819 ) ( vec_push [f] a -0.55557023301960196 ) ( vec_push [f] a -0.83146961230254535 ) ( vec_push [f] a -0.98078528040323043 )
+    ( vec_push [f] a 0.92387953251128674 ) ( vec_push [f] a 0.38268343236508984 ) ( vec_push [f] a -0.38268343236508973 ) ( vec_push [f] a -0.92387953251128674 ) ( vec_push [f] a -0.92387953251128685 ) ( vec_push [f] a -0.38268343236509034 ) ( vec_push [f] a 0.38268343236509 ) ( vec_push [f] a 0.92387953251128652 )
+    ( vec_push [f] a 0.83146961230254524 ) ( vec_push [f] a -0.19509032201612819 ) ( vec_push [f] a -0.98078528040323043 ) ( vec_push [f] a -0.55557023301960218 ) ( vec_push [f] a 0.55557023301960184 ) ( vec_push [f] a 0.98078528040323043 ) ( vec_push [f] a 0.19509032201612878 ) ( vec_push [f] a -0.83146961230254512 )
+    ( vec_push [f] a 0.70710678118654757 ) ( vec_push [f] a -0.70710678118654746 ) ( vec_push [f] a -0.70710678118654768 ) ( vec_push [f] a 0.70710678118654735 ) ( vec_push [f] a 0.70710678118654768 ) ( vec_push [f] a -0.70710678118654668 ) ( vec_push [f] a -0.70710678118654713 ) ( vec_push [f] a 0.70710678118654657 )
+    ( vec_push [f] a 0.55557023301960229 ) ( vec_push [f] a -0.98078528040323043 ) ( vec_push [f] a 0.1950903220161283 ) ( vec_push [f] a 0.83146961230254546 ) ( vec_push [f] a -0.83146961230254512 ) ( vec_push [f] a -0.19509032201612803 ) ( vec_push [f] a 0.98078528040323065 ) ( vec_push [f] a -0.55557023301960151 )
+    ( vec_push [f] a 0.38268343236508984 ) ( vec_push [f] a -0.92387953251128685 ) ( vec_push [f] a 0.92387953251128652 ) ( vec_push [f] a -0.38268343236508989 ) ( vec_push [f] a -0.38268343236509056 ) ( vec_push [f] a 0.92387953251128674 ) ( vec_push [f] a -0.92387953251128641 ) ( vec_push [f] a 0.38268343236508956 )
+    ( vec_push [f] a 0.19509032201612833 ) ( vec_push [f] a -0.55557023301960218 ) ( vec_push [f] a 0.83146961230254546 ) ( vec_push [f] a -0.98078528040323065 ) ( vec_push [f] a 0.98078528040323043 ) ( vec_push [f] a -0.83146961230254501 ) ( vec_push [f] a 0.55557023301960151 ) ( vec_push [f] a -0.19509032201612858 )
+    ^ a
 }
 
 // ── Annex K tables ────────────────────────────────────────────────────
 
 // Base quantisation tables, natural (row-major) order.
 @ __jpe_qbase_luma → ( Vec i ) {
-    ^ ( __jpe_ints `16 11 10 16 24 40 51 61 12 12 14 19 26 58 60 55 14 13 16 24 40 57 69 56 14 17 22 29 51 87 80 62 18 22 37 56 68 109 103 77 24 35 55 64 81 104 113 92 49 64 78 87 103 121 120 101 72 92 95 98 112 100 103 99` )
+    ^ ( jpeg_ints `16 11 10 16 24 40 51 61 12 12 14 19 26 58 60 55 14 13 16 24 40 57 69 56 14 17 22 29 51 87 80 62 18 22 37 56 68 109 103 77 24 35 55 64 81 104 113 92 49 64 78 87 103 121 120 101 72 92 95 98 112 100 103 99` )
 }
 
 @ __jpe_qbase_chroma → ( Vec i ) {
-    ^ ( __jpe_ints `17 18 24 47 99 99 99 99 18 21 26 66 99 99 99 99 24 26 56 99 99 99 99 99 47 66 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99` )
+    ^ ( jpeg_ints `17 18 24 47 99 99 99 99 18 21 26 66 99 99 99 99 24 26 56 99 99 99 99 99 47 66 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99 99` )
 }
 
 // Standard Huffman specs: 16 length counts, then the symbol list.
-@ __jpe_hbits_dc_l → ( Vec i ) { ^ ( __jpe_ints `0 1 5 1 1 1 1 1 1 0 0 0 0 0 0 0` ) }
-
-@ __jpe_hvals_dc → ( Vec i ) { ^ ( __jpe_ints `0 1 2 3 4 5 6 7 8 9 10 11` ) }
-
-@ __jpe_hbits_dc_c → ( Vec i ) { ^ ( __jpe_ints `0 3 1 1 1 1 1 1 1 1 1 0 0 0 0 0` ) }
-
-@ __jpe_hbits_ac_l → ( Vec i ) { ^ ( __jpe_ints `0 2 1 3 3 2 4 3 5 5 4 4 0 0 1 125` ) }
-
-@ __jpe_hvals_ac_l → ( Vec i ) {
-    ^ ( __jpe_ints `1 2 3 0 4 17 5 18 33 49 65 6 19 81 97 7 34 113 20 50 129 145 161 8 35 66 177 193 21 82 209 240 36 51 98 114 130 9 10 22 23 24 25 26 37 38 39 40 41 42 52 53 54 55 56 57 58 67 68 69 70 71 72 73 74 83 84 85 86 87 88 89 90 99 100 101 102 103 104 105 106 115 116 117 118 119 120 121 122 131 132 133 134 135 136 137 138 146 147 148 149 150 151 152 153 154 162 163 164 165 166 167 168 169 170 178 179 180 181 182 183 184 185 186 194 195 196 197 198 199 200 201 202 210 211 212 213 214 215 216 217 218 225 226 227 228 229 230 231 232 233 234 241 242 243 244 245 246 247 248 249 250` )
-}
-
-@ __jpe_hbits_ac_c → ( Vec i ) { ^ ( __jpe_ints `0 2 1 2 4 4 3 4 7 5 4 4 0 1 2 119` ) }
-
-@ __jpe_hvals_ac_c → ( Vec i ) {
-    ^ ( __jpe_ints `0 1 2 3 17 4 5 33 49 6 18 65 81 7 97 113 19 34 50 129 8 20 66 145 161 177 193 9 35 51 82 240 21 98 114 209 10 22 36 52 225 37 241 23 24 25 26 38 39 40 41 42 53 54 55 56 57 58 67 68 69 70 71 72 73 74 83 84 85 86 87 88 89 90 99 100 101 102 103 104 105 106 115 116 117 118 119 120 121 122 130 131 132 133 134 135 136 137 138 146 147 148 149 150 151 152 153 154 162 163 164 165 166 167 168 169 170 178 179 180 181 182 183 184 185 186 194 195 196 197 198 199 200 201 202 210 211 212 213 214 215 216 217 218 226 227 228 229 230 231 232 233 234 242 243 244 245 246 247 248 249 250` )
-}
-
 // Canonical code assignment: co[sym] = code, si[sym] = length.
 @ __jpe_huff_build ( Vec i ) bits ( Vec i ) vals ( Vec i ) co ( Vec i ) si → v {
     : ~ i code 0
@@ -79,8 +71,8 @@ $ `jpeg.nu`
     : ~ i L 1
     ~ <= L 16 {
         : ~ i c 0
-        ~ < c ( _b_i bits - L 1 ) {
-            : i sym ( _b_i vals k )
+        ~ < c ( __jpe_b_i bits - L 1 ) {
+            : i sym ( __jpe_b_i vals k )
             ( vec_set [i] co sym code )
             ( vec_set [i] si sym L )
             = code + code 1
@@ -117,7 +109,7 @@ $ `jpeg.nu`
     : ( Vec i ) out ( vec_with_cap [i] 64 )
     : ~ i z 0
     ~ < z 64 {
-        : ~ i v / + * ( _b_i base ( _b_i zz z ) ) sf 50 100
+        : ~ i v / + * ( __jpe_b_i base ( __jpe_b_i zz z ) ) sf 50 100
         ? < v 1 { = v 1 } {}
         ? > v 255 { = v 255 } {}
         ( vec_push [i] out v )
@@ -127,27 +119,27 @@ $ `jpeg.nu`
 }
 
 @ __jpe_new i quality → JEnc {
-    : ( Vec i ) zz ( _zigzag )
+    : ( Vec i ) zz ( jpeg_zigzag )
     : ( Vec i ) bl ( __jpe_qbase_luma )
     : ( Vec i ) bc ( __jpe_qbase_chroma )
     : ( Vec i ) qy ( __jpe_scale_q bl quality zz )
     : ( Vec i ) qc ( __jpe_scale_q bc quality zz )
     : ~ JEnc e @ JEnc {
         ( vec_new [u] ) 0 0 qy qc
-        ( _ivec 256 0 ) ( _ivec 256 0 ) ( _ivec 256 0 ) ( _ivec 256 0 )
-        ( _ivec 256 0 ) ( _ivec 256 0 ) ( _ivec 256 0 ) ( _ivec 256 0 )
-        ( _idct_basis ) zz
+        ( __jpe_ivec 256 0 ) ( __jpe_ivec 256 0 ) ( __jpe_ivec 256 0 ) ( __jpe_ivec 256 0 )
+        ( __jpe_ivec 256 0 ) ( __jpe_ivec 256 0 ) ( __jpe_ivec 256 0 ) ( __jpe_ivec 256 0 )
+        ( __jpe_idct_basis ) zz
     }
-    : ( Vec i ) b1 ( __jpe_hbits_dc_l )
-    : ( Vec i ) v1 ( __jpe_hvals_dc )
+    : ( Vec i ) b1 ( jpeg_std_bits 0 )
+    : ( Vec i ) v1 ( jpeg_std_symbols 0 )
     ( __jpe_huff_build b1 v1 . e ydc_co . e ydc_si )
-    : ( Vec i ) b2 ( __jpe_hbits_ac_l )
-    : ( Vec i ) v2 ( __jpe_hvals_ac_l )
+    : ( Vec i ) b2 ( jpeg_std_bits 4 )
+    : ( Vec i ) v2 ( jpeg_std_symbols 4 )
     ( __jpe_huff_build b2 v2 . e yac_co . e yac_si )
-    : ( Vec i ) b3 ( __jpe_hbits_dc_c )
+    : ( Vec i ) b3 ( jpeg_std_bits 1 )
     ( __jpe_huff_build b3 v1 . e cdc_co . e cdc_si )
-    : ( Vec i ) b4 ( __jpe_hbits_ac_c )
-    : ( Vec i ) v4 ( __jpe_hvals_ac_c )
+    : ( Vec i ) b4 ( jpeg_std_bits 5 )
+    : ( Vec i ) v4 ( jpeg_std_symbols 5 )
     ( __jpe_huff_build b4 v4 . e cac_co . e cac_si )
     ^ e
 }
@@ -195,7 +187,7 @@ $ `jpeg.nu`
         ~ < u 8 {
             : ~ f s 0.0
             : ~ i x 0
-            ~ < x 8 { = s + s * # f - ( _b_i px + * y 8 x ) 128 ( _b_f A + * u 8 x ) = x + x 1 }
+            ~ < x 8 { = s + s * # f - ( __jpe_b_i px + * y 8 x ) 128 ( __jpe_b_f A + * u 8 x ) = x + x 1 }
             ( vec_set [f] tmp + * y 8 u s )
             = u + u 1
         }
@@ -205,14 +197,14 @@ $ `jpeg.nu`
     : ( Vec i ) qt ? chroma { . e qc } { . e qy }
     : ~ i z 0
     ~ < z 64 {
-        : i nat ( _b_i . e zz z )
+        : i nat ( __jpe_b_i . e zz z )
         : i u & nat 7
         : i vv >> nat 3
         : ~ f s2 0.0
         : ~ i yy 0
-        ~ < yy 8 { = s2 + s2 * ( _b_f tmp + * yy 8 u ) ( _b_f A + * vv 8 yy ) = yy + yy 1 }
+        ~ < yy 8 { = s2 + s2 * ( __jpe_b_f tmp + * yy 8 u ) ( __jpe_b_f A + * vv 8 yy ) = yy + yy 1 }
         : f coef * s2 0.25
-        : f qf # f ( _b_i qt z )
+        : f qf # f ( __jpe_b_i qt z )
         : f r / coef qf
         ( vec_set [i] out z ? >= r 0.0 { # i + r 0.5 } { - 0 # i + - 0.0 r 0.5 } )
         = z + z 1
@@ -227,10 +219,10 @@ $ `jpeg.nu`
     : ( Vec i ) dc_si ? chroma { . e cdc_si } { . e ydc_si }
     : ( Vec i ) ac_co ? chroma { . e cac_co } { . e yac_co }
     : ( Vec i ) ac_si ? chroma { . e cac_si } { . e yac_si }
-    : i dc ( _b_i zq 0 )
+    : i dc ( __jpe_b_i zq 0 )
     : i diff - dc pred
     : i ds ( __jpe_nbits diff )
-    ( __jpe_bits e ( _b_i dc_co ds ) ( _b_i dc_si ds ) )
+    ( __jpe_bits e ( __jpe_b_i dc_co ds ) ( __jpe_b_i dc_si ds ) )
     ? > ds 0 {
         : i dbits ? < diff 0 { + diff - << 1 ds 1 } { diff }
         ( __jpe_bits e dbits ds )
@@ -238,15 +230,15 @@ $ `jpeg.nu`
     : ~ i run 0
     : ~ i z 1
     ~ < z 64 {
-        : i v ( _b_i zq z )
+        : i v ( __jpe_b_i zq z )
         ? == v 0 { = run + run 1 } {
             ~ >= run 16 {
-                ( __jpe_bits e ( _b_i ac_co 240 ) ( _b_i ac_si 240 ) )  // ZRL
+                ( __jpe_bits e ( __jpe_b_i ac_co 240 ) ( __jpe_b_i ac_si 240 ) )  // ZRL
                 = run - run 16
             }
             : i sz ( __jpe_nbits v )
             : i sym | << run 4 sz
-            ( __jpe_bits e ( _b_i ac_co sym ) ( _b_i ac_si sym ) )
+            ( __jpe_bits e ( __jpe_b_i ac_co sym ) ( __jpe_b_i ac_si sym ) )
             : i vbits ? < v 0 { + v - << 1 sz 1 } { v }
             ( __jpe_bits e vbits sz )
             = run 0
@@ -254,7 +246,7 @@ $ `jpeg.nu`
         = z + z 1
     }
     ? > run 0 {
-        ( __jpe_bits e ( _b_i ac_co 0 ) ( _b_i ac_si 0 ) )  // EOB
+        ( __jpe_bits e ( __jpe_b_i ac_co 0 ) ( __jpe_b_i ac_si 0 ) )  // EOB
     } {}
     ^ dc
 }
@@ -281,11 +273,11 @@ $ `jpeg.nu`
     ( _push_u16be out + 2 * + 1 64 ? == nc 3 { 2 } { 1 } )
     ( vec_push [u] out 0 )
     : ~ i z 0
-    ~ < z 64 { ( vec_push [u] out ( _b_i . e qy z ) ) = z + z 1 }
+    ~ < z 64 { ( vec_push [u] out ( __jpe_b_i . e qy z ) ) = z + z 1 }
     ? == nc 3 {
         ( vec_push [u] out 1 )
         : ~ i z2 0
-        ~ < z2 64 { ( vec_push [u] out ( _b_i . e qc z2 ) ) = z2 + z2 1 }
+        ~ < z2 64 { ( vec_push [u] out ( __jpe_b_i . e qc z2 ) ) = z2 + z2 1 }
     } {}
     // SOF0
     ( __jpe_marker out 192 )
@@ -302,11 +294,11 @@ $ `jpeg.nu`
         ( vec_push [u] out 3 ) ( vec_push [u] out 17 ) ( vec_push [u] out 1 )
     } {}
     // DHT
-    ( __jpe_dht e 0 0 ( __jpe_hbits_dc_l ) ( __jpe_hvals_dc ) )
-    ( __jpe_dht e 1 0 ( __jpe_hbits_ac_l ) ( __jpe_hvals_ac_l ) )
+    ( __jpe_dht e 0 0 ( jpeg_std_bits 0 ) ( jpeg_std_symbols 0 ) )
+    ( __jpe_dht e 1 0 ( jpeg_std_bits 4 ) ( jpeg_std_symbols 4 ) )
     ? == nc 3 {
-        ( __jpe_dht e 0 1 ( __jpe_hbits_dc_c ) ( __jpe_hvals_dc ) )
-        ( __jpe_dht e 1 1 ( __jpe_hbits_ac_c ) ( __jpe_hvals_ac_c ) )
+        ( __jpe_dht e 0 1 ( jpeg_std_bits 1 ) ( jpeg_std_symbols 0 ) )
+        ( __jpe_dht e 1 1 ( jpeg_std_bits 5 ) ( jpeg_std_symbols 5 ) )
     } {}
     // SOS
     ( __jpe_marker out 218 )
@@ -328,9 +320,9 @@ $ `jpeg.nu`
     ( _push_u16be out + + 2 17 nv )
     ( vec_push [u] out | << class 4 id )
     : ~ i L 0
-    ~ < L 16 { ( vec_push [u] out ( _b_i bits L ) ) = L + L 1 }
+    ~ < L 16 { ( vec_push [u] out ( __jpe_b_i bits L ) ) = L + L 1 }
     : ~ i k 0
-    ~ < k nv { ( vec_push [u] out ( _b_i vals k ) ) = k + k 1 }
+    ~ < k nv { ( vec_push [u] out ( __jpe_b_i vals k ) ) = k + k 1 }
 }
 
 // ── Planes ────────────────────────────────────────────────────────────
@@ -396,7 +388,7 @@ $ `jpeg.nu`
         ~ < x 8 {
             : ~ i sx + * bx 8 x
             ? >= sx pw { = sx - pw 1 } {}
-            ( vec_set [i] px + * y 8 x ( _b_i pl + * sy pw sx ) )
+            ( vec_set [i] px + * y 8 x ( __jpe_b_i pl + * sy pw sx ) )
             = x + x 1
         }
         = y + y 1
@@ -434,8 +426,8 @@ $ `jpeg.nu`
         = pcr ( __jpe_plane im 2 hs vs cpw cph )
     } {}
 
-    : ( Vec i ) blk ( _ivec 64 0 )
-    : ( Vec i ) zq ( _ivec 64 0 )
+    : ( Vec i ) blk ( __jpe_ivec 64 0 )
+    : ( Vec i ) zq ( __jpe_ivec 64 0 )
     : ( Vec f ) tmp ( vec_with_cap [f] 64 )
     : ~ i tz 0
     ~ < tz 64 { ( vec_push [f] tmp 0.0 ) = tz + tz 1 }
