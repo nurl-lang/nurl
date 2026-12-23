@@ -113,6 +113,18 @@ jobs:
         run: packages/dnsd/tests/certify_test.sh
       - name: Requests and their responses, byte for byte (tests/engine_test.py)
         run: python3 packages/dnsd/tests/engine_test.py build/dnsd/engine
+      - name: Zone files (tests/zone_test.py)
+        run: python3 packages/dnsd/tests/zone_test.py build/dnsd/engine
+      - name: Broken requests and zone files under the sanitizers (tests/fuzz.py)
+        shell: bash
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+        run: |
+          python3 -m pip install --quiet --break-system-packages dnspython==2.7.0
+          (cd packages/dnsd && NURL_SAN=1 ../../nurl.sh src/engine.nu ../../build/dnsd/engine_san)
+          python3 packages/dnsd/tests/zone_test.py build/dnsd/engine_san
+          python3 packages/dnsd/tests/fuzz.py --engine build/dnsd/engine_san --requests 100000 --zones 2000
       - name: Keep the bundle
         if: ${{ !cancelled() && hashFiles('build/dnsd/engine.cert/manifest.json') != '' }}
         uses: actions/upload-artifact@v4
