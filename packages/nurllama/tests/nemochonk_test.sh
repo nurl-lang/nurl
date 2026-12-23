@@ -45,8 +45,8 @@ for d in gguf safetensor tokenizer gpu http grad nn gpukit tensor hub nurldb htt
     [ -e "deps/$d" ] || { mkdir -p deps && ln -s "../../$d" "deps/$d"; }
 done
 if ! "$PY" -c 'import numpy' >/dev/null 2>&1; then echo "  SKIP (python3 with numpy required — PYTHON=…)"; exit 0; fi
-# (the user's own settings are not the test's)
-unset NURLLAMA_KV NURLLAMA_X8 NURLLAMA_G8 NURLLAMA_TC NURLLAMA_EXPERT_SLOTS NURLLAMA_EXPERT_CACHE NURLLAMA_EXPERT_RAM NURLLAMA_MTP NURLLAMA_WEB_MTP
+# (the user's own settings are not the test's: each case names its own)
+unset ${!NURLLAMA_@}
 
 echo "[1/6] build nurllama, make the model"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
