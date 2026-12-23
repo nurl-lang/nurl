@@ -11372,7 +11372,9 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     ? & ( is_ident_tok ret_first_tt ) ! ret_field_copy {
         : s rup ( mem_udrop_ptr_of syms ret_first_val )
         : s rty ( nurl_get_last_type )
-        : s rsb ( nurl_sym_get2 syms rup `__sborrow` )
+        // (read as the rule for a cursor or a borrow below reads it, so that
+        // one of the two copies)
+        : s rsb ( __sborrow_ret syms rup )
         // A payload of an option / result parameter: handing it back
         // keeps the parameter (the caller hands the option over).
         ? != 0 ( nurl_sym_len2 syms rup `__optparam` ) { ( mem_udrop_optparam_taken syms rup ) } {}
@@ -130398,7 +130400,8 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // not such a binding. (Asked of a type with a copy: one without is never lent
 // to what takes it, so its own flag says whether the value was the other's.)
 @ __alias_gone_by_identity i syms i cg s name s ptr s kflag → b {
-    ? || == 0 ( nurl_sym_len2 syms ptr `__alias` ) ! ( __lent_by_flag syms name ptr ) { ^ F } {}
+    // (One whose givers are known goes by them: __cursor_givers.)
+    ? || || == 0 ( nurl_sym_len2 syms ptr `__alias` ) ! ( __lent_by_flag syms name ptr ) != 0 ( nurl_str_len ( __cursor_givers syms ptr ) ) { ^ F } {}
     : ~ s nk ``
     ? != 0 ( nurl_str_len kflag ) {
         : s k ( nurl_cg_reg cg )
@@ -130511,7 +130514,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         // the value over — it moves in rather than being copied.
         ? & == 0 ( nurl_str_len up ) >= ( __param_index syms val ) 0 { ^ ( nurl_str_cat `` `` ) } {}
         ? == 0 ( nurl_str_len up ) { ^ ( nurl_str_cat `1` `` ) } {}
-        ? ( __lent_by_flag syms val up ) {
+        ? && ( __lent_by_flag syms val up ) == 0 ( nurl_str_len ( __cursor_givers syms up ) ) {
             : s own ? == 0 ( nurl_sym_len2 syms up `__alias` ) ( mem_udrop_flag_get syms cg up ) ( __own_by_identity syms cg up T -1 )
             ? != 0 ( nurl_str_len own ) { = g_lc_byflag 1 ^ ( __not_i1 cg own ) } {}
         } {}
