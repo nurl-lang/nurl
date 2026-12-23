@@ -200,6 +200,8 @@ $ `stdlib/std/thread.nu`
 }
 
 @ __ply_vertex inout PlyWImpl w f x f y f z i r i g i b → v {
+    // (A writer finished already takes nothing more: its count is its file's.)
+    ? ! ( file_is_open . w f ) { ^ v } {}
     : i rr ( __ply_clamp_u8 r )
     : i gg ( __ply_clamp_u8 g )
     : i bb ( __ply_clamp_u8 b )

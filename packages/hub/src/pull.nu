@@ -1012,8 +1012,11 @@ $ `hf.nu`
             }
             F → { ( sleep_ms 100 ) }
         }
-        // (what is on disk: had + received − dropped; it can go down)
-        : i g - ( atomic_load got ) ( atomic_load dropped )
+        // (what is on disk: had + received − dropped; it can go down.
+        // `dropped` first: bytes are counted as received before they are
+        // counted as dropped, so what is subtracted was added.)
+        : i gone ( atomic_load dropped )
+        : i g - ( atomic_load got ) gone
         ? != g seen {
             = seen g
             ( progress_set pg + have g )
