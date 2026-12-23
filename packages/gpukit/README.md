@@ -130,6 +130,9 @@ on the device between kernels:
   write over the bus; `gk_mark kit` is the point behind what was launched so
   far (`gpu_mark_wait` waits for it), and `gk_xfer_after kit mark ups dns` copies
   from there on, beside the kernels launched since;
+- `gk_graph_behind kit x` and `gk_xfer_behind kit first ups dns`: graphs, or
+  another transfer, that the device begins when a transfer's uploads are over,
+  with no wait on the host;
 - views that keep their block alive: `gk_buf_view b off n`,
   `gk_buf_view_as b byte_off n dtype`; `gk_buf_none dtype` (empty) and
   `gk_buf_wrap dptr n dtype` (`raw`, an unowned wrapper over foreign device

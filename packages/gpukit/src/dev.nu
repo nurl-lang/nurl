@@ -502,6 +502,20 @@ unsafe @ gk_xfer_after GpuKit kit GpuMark m sink ( Vec GkPinCopy ) ups sink ( Ve
     ^ @ GkXfer { x ups }
 }
 
+// The same behind the uploads of `first`, whatever else is under way.
+unsafe @ gk_xfer_behind GpuKit kit GkXfer first sink ( Vec GkPinCopy ) ups sink ( Vec GkPinCopy ) dns → GkXfer {
+    : ( Vec GpuPinCopy ) gu ( __gk_pin_copies kit ups )
+    : ( Vec GpuPinCopy ) gd ( __gk_pin_copies kit dns )
+    : GpuXfer x ( gpu_xfer_behind ( gk_gpu kit ) . first x gu gd )
+    ( vec_append [GkPinCopy] ups dns )
+    ^ @ GkXfer { x ups }
+}
+
+// Graphs started on the kit from here on begin once `x`'s uploads are there
+// (gpu.nu: gpu_graph_behind); the host does not wait. Keep `x` until they are
+// over: dropping it waits for it.
+unsafe @ gk_graph_behind GpuKit kit GkXfer x → b { ^ ( gpu_graph_behind ( gk_gpu kit ) . x x ) }
+
 unsafe @ __gk_pin_copies GpuKit kit ( Vec GkPinCopy ) cs → ( Vec GpuPinCopy ) {
     : ~ ( Vec GpuPinCopy ) q ( vec_new [GpuPinCopy] )
     : ~ i k 0

@@ -2,6 +2,19 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.11] — 2026-12-23
+
+### Performance
+
+- A decode step over streamed experts no longer stands still once they have
+  arrived (AGORA-1565). The host waited for the uploads, set up the copies out
+  and only then launched the experts, 80 to 550 µs a layer in which the device
+  did nothing; it also waited for copies out that belonged to the layer before.
+  Now it launches them while the uploads run, and the device begins when they
+  are there, 9 to 15 µs after the last. Same text, same logits.
+  An upload that fails under such a graph costs its own request: the slots it
+  was to fill are empty again for the next one.
+
 ## [0.46.10] — 2026-12-23
 
 ### Performance
