@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A push into a match's payload, or through a cursor, is a change through a borrow** (AGORA-1351). The term wrote it as a change of an owner, and the checker refused every function with one.
+- **An assumed function's stub says that a push into a field, a payload or an element is a change through a borrow** (AGORA-1351), as its body would. It said there was none, so the certificate's premise did not fit the function.
+- **A lent result of a type that holds no view holds none** in every program (AGORA-1351), not only in one with a parameter changed in place.
+
 ## [0.19.0] — 2026-12-23
 
 Requires NURL 0.107.0, the release after 0.106.0: its `formal/` (A2's `thru` parameters and the write-back of a call, `C.Elab.elabIRMarked`).
