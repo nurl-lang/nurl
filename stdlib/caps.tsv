@@ -228,6 +228,7 @@ nurl_float_parse_strict	compute	computes on its arguments and memory the program
 nurl_float_scanned	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_flush_stderr	stdio.err	writes to the process's standard error
 nurl_flush_stdout	stdio.out	writes to the process's standard output
+nurl_stdout_ok	stdio.out	writes to the process's standard output
 nurl_free	mem	allocates, shares or releases memory of the process
 nurl_fs_rename	fs.write	creates, writes, renames, removes or changes a file or directory (or opens one in a mode that may)
 nurl_fs_tempdir	fs.meta	reads names and metadata of files and directories, or watches them

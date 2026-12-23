@@ -811,6 +811,12 @@ jobs:
         # fail a read (AGORA-1555): real signals, 20 s.
         run: python3 tools/tests/test_signals_io.py
 
+      - name: a full disk is heard
+        # A program whose output did not all reach standard output ends with
+        # 1 and says so, nurlc too; every write of the library that fails has
+        # an answer (AGORA-1567). 10 s.
+        run: python3 tools/tests/test_full_disk.py
+
       - name: file, pipe and process tests while the kernel gives its rare answers
         # A part of a read or a write, a call a signal interrupted
         # (tools/fuzz/faults.c); the weekly run does the network tests too.

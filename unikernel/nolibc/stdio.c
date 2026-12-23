@@ -97,6 +97,7 @@ static int nl_putb(FILE *f, unsigned char c) {
  * and the process is single-threaded for good (glibc's flag of that
  * name, which the runtime reads when built against glibc's headers). */
 void flockfile(FILE *f) { (void)f; }
+int ftrylockfile(FILE *f) { (void)f; return 0; }
 void funlockfile(FILE *f) { (void)f; }
 char __libc_single_threaded = 1;
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.3] — 2026-12-23
+
+### Fixed
+
+- **`tee` exits 1 when a file's last bytes did not reach the disk** (AGORA-1567).
+
 ## [0.5.2] — 2026-11-11
 
 ### Changed

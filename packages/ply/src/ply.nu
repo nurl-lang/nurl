@@ -181,6 +181,9 @@ $ `stdlib/std/thread.nu`
             F _e → { = ok F }
         }
     } {}
+    // (the last bytes may still be in the file's buffer: a full disk shows
+    // when they go)
+    ?? ( file_flush f ) { T _ → {} F _ → { = ok F } }
     ( file_close f )
     ^ ok
 }

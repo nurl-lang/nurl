@@ -1,5 +1,11 @@
 # hub changelog
 
+## [0.3.3] — 2026-12-23
+
+### Fixed
+
+- **A download whose last bytes did not reach the disk is an error** (AGORA-1567). The hash is of what came over the network, so a disk that filled up at the end left a short file in the store under the right name.
+
 ## [0.3.2] — 2026-12-23
 
 ### Fixed

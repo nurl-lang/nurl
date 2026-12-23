@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.2] — 2026-12-23
+
+### Fixed
+
+- **`ply_finish` (and the writer's close) answers F when the last bytes did not reach the disk** (AGORA-1567). They were still in the file's buffer, and a full disk went unsaid.
+
 ## [0.4.1] — 2026-11-24
 
 ### Added

@@ -794,7 +794,14 @@ $ `hf.nu`
                     F → { = more F }
                 }
             }
+            // The hash is of what came, not of what is on the disk: the last
+            // bytes may be in the file's buffer, and a full disk shows here.
+            : b written ?? fo { T f → ?? ( file_flush f ) { T _ → T F _ → F } F → T }
             ?? fo { T f → ( file_close f ) F → {} }
+            ? | failed written {} {
+                = failed T
+                = ferr ( string_from `hub: disk write failed at the end of the download` )
+            }
 
             ? failed {} {
                 : ?HttpErr he ( http_stream_err st )

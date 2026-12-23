@@ -2584,8 +2584,47 @@ static void __cdecl nurl__invalid_parameter_noop(const wchar_t *expression, cons
 }
 #endif
 
+/* Has all that was printed reached standard output? Flushes it. A write that
+ * failed before is known by the stream's mark alone: libc dropped its bytes,
+ * and the last flush may have nothing left to fail on. */
+long long nurl_stdout_ok(void) {
+    NURL_IO_LOCK();
+    int ok = fflush(stdout) == 0 && !ferror(stdout);
+    NURL_IO_UNLOCK();
+    return ok;
+}
+
+/* The end of every program that ends by itself: one whose output is not all
+ * there says so and does not end with 0. Not when standard output is closed,
+ * or a pipe or a socket: there the reader has left, as `prog | head` does. */
+static void nurl__stdout_at_exit(void) {
+#if defined(__GLIBC__) || defined(__APPLE__) || defined(__FreeBSD__)
+    /* (A detached thread may hold the stream for good, asleep in a write.) */
+    if (ftrylockfile(stdout) != 0) return;
+    int ok = (int)nurl_stdout_ok();
+    funlockfile(stdout);
+#else
+    int ok = (int)nurl_stdout_ok();
+#endif
+    if (ok) return;
+#if !(defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+    struct stat st;
+    if (fstat(1, &st) != 0) return;
+#  ifdef _WIN32
+    if ((st.st_mode & _S_IFMT) == _S_IFIFO) return;
+#  else
+    if (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode)) return;
+#  endif
+#endif
+    fputs("nurl: what was printed did not all reach standard output: a write to it failed (is the disk full?)\n", stderr);
+    fflush(stderr);
+    _exit(1);
+}
+
 void nurl_init(int argc, char **argv) {
     g_argc = argc; g_argv = argv;
+    /* (Registered before anything of the program's, so it runs after it.) */
+    atexit(nurl__stdout_at_exit);
 #ifdef _WIN32
     {
         _invalid_parameter_handler old_handler = _set_invalid_parameter_handler(nurl__invalid_parameter_noop);
