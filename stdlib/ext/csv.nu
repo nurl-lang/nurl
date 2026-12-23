@@ -18,8 +18,7 @@
 // Both layers share `CSVDialect` (delimiter, line terminator, quote
 // byte). All readers and writers in this module honour RFC 4180
 // quoting when `dialect.quote_char != 0`. Use `csv_dialect_unquoted`
-// (`quote_char = 0`) on data known to be quote-free to bypass the
-// per-cell quote-byte branch in both reader and writer.
+// (`quote_char = 0`) for data known to be quote-free.
 //
 // CSVTable layout:
 //
@@ -77,8 +76,10 @@ $ `stdlib/core/rcbox.nu`
 @ csv_dialect_unix → CSVDialect { ^ @ CSVDialect { 44 F 34 } }
 
 // Unquoted dialect: every byte except delim/CR/LF is content. Use for
-// data sets that NEVER contain quoted fields — skips the per-cell
-// branch on the quote byte and matches the raw-write speed exactly.
+// data sets that NEVER contain quoted fields. A writer given a cell that
+// needs a quote after all (a delimiter or a line break in it, or an empty
+// one alone in its row) writes it as it is and says so: `csv_writer_ok`,
+// `csv_writer_close` and `csv_table_write` answer F.
 @ csv_dialect_unquoted → CSVDialect { ^ @ CSVDialect { 44 F 0 } }
 
 // ── Shared row-vec helpers (streaming API) ─────────────────────────
@@ -303,6 +304,7 @@ $ `stdlib/core/rcbox.nu`
     i delimiter
     b crlf_terminator
     i quote_char
+    b lost  // a cell was written that the dialect cannot hold
 }
 
 // The file is the one part the compiler does not manage: the last owner
@@ -329,41 +331,7 @@ $ `stdlib/core/rcbox.nu`
 
 @ csv_writer_new_with s path CSVDialect dia → CSVWriter {
     : *v f ( nurl_file_open path `w` )
-    ^ @ CSVWriter { ( shared_new [CSVWriterImpl] @ CSVWriterImpl { f . dia delimiter . dia crlf_terminator . dia quote_char } ) }
-}
-
-@ __csv_write_field * v file s data i delim i quote → v {
-    : ~ b need_quote F
-    ? != quote 0 {
-        : i len ( nurl_str_len data )
-        : ~ i i 0
-        ~ & ! need_quote < i len {
-            : i c ( nurl_str_at data len i )
-            ? | | | == c delim == c quote == c 10 == c 13 { = need_quote T } {}
-            = i + i 1
-        }
-    } {}
-
-    ? need_quote {
-        ( nurl_file_write_byte file quote )
-        : i len ( nurl_str_len data )
-        : ~ i i 0
-        ~ < i len {
-            : i c ( nurl_str_at data len i )
-            ? == c quote { ( nurl_file_write_byte file quote ) } {}
-            ( nurl_file_write_byte file c )
-            = i + i 1
-        }
-        ( nurl_file_write_byte file quote )
-    } {
-        ( nurl_file_write file data )
-    }
-}
-
-// One empty cell alone would be a blank line, which is no row: it is written
-// as `""` (where the dialect has a quote).
-@ __csv_write_lone * v file i quote → v {
-    ? != quote 0 { ( nurl_file_write_byte file quote ) ( nurl_file_write_byte file quote ) } {}
+    ^ @ CSVWriter { ( shared_new [CSVWriterImpl] @ CSVWriterImpl { f . dia delimiter . dia crlf_terminator . dia quote_char F } ) }
 }
 
 @ csv_writer_writerow CSVWriter w__h ( Vec String ) row → v {
@@ -373,14 +341,10 @@ $ `stdlib/core/rcbox.nu`
     : i n ( vec_len [String] row )
     : i delim . w delimiter
     : i quote . w quote_char
-    ? & == n 1 == 0 ( string_len ( vec_at [String] row 0 ) ) { ( __csv_write_lone file quote ) } {}
     : ~ i i 0
     ~ < i n {
-        : ?String s ( vec_get [String] row i )
-        ?? s {
-            T ss → ( __csv_write_field file ( string_data ss ) delim quote )
-            F → {}
-        }
+        : String cell ( vec_at [String] row i )
+        ? ! ( __csv_write_cell file # *u ( string_data cell ) ( string_len cell ) delim quote == n 1 ) { = . w lost T } {}
         ? < i - n 1 { ( nurl_file_write_byte file delim ) } {}
         = i + i 1
     }
@@ -388,21 +352,23 @@ $ `stdlib/core/rcbox.nu`
 }
 
 // Is the file open, and every row so far on its way to it? F for a path that
-// could not be opened, after a write that failed, and once it is closed.
+// could not be opened, after a write that failed or a cell that needs a quote
+// the dialect does not have, and once it is closed.
 @ csv_writer_ok CSVWriter w__h → b {
     : *CSVWriterImpl w ( __CSVWriter_ptr w__h )
-    ^ & != 0 # i . w f == 0 # i ( ferror # *u . w f )
+    ^ & & != 0 # i . w f ! . w lost == 0 # i ( ferror # *u . w f )
 }
 
 // Close the file now (a later row goes nowhere); the writer itself goes with
-// its last owner. T when every row reached the file: it was open, and no
-// write failed, the last one included. F for one that is closed already.
+// its last owner. T when every row reached the file: it was open, no write
+// failed, the last one included, and no cell needed a quote the dialect does
+// not have. F for one that is closed already.
 @ csv_writer_close CSVWriter w__h → b {
     : *CSVWriterImpl w ( __CSVWriter_ptr w__h )
     ? == 0 # i . w f { ^ F } {}
     : i rc ( nurl_file_close . w f )
     = . w f # *v 0
-    ^ == 0 rc
+    ^ & == 0 rc ! . w lost
 }
 
 // ── CSVDictWriter ──────────────────────────────────────────────────
@@ -1089,57 +1055,48 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
 
 // ── Writing ────────────────────────────────────────────────────────
 
-// Internal: write a single cell to `fh`, applying RFC 4180 quoting if
-// the cell contains delim, quote_char, CR, or LF. Cells whose bytes
-// live in `escape_buf` (off < 0, only produced by the parser for
-// cells that contained `""` escapes) are always emitted quoted —
-// they had embedded quotes by definition.
-@ __csv_write_cell * v fh * u src i len i delim i quote → v {
-    ? == quote 0 {
+// Internal: write a single cell to `fh`, quoted (RFC 4180) if it holds the
+// delimiter, the quote, CR or LF, or is empty and `lone` - all of its row: a
+// blank line is no row. Is it there to be read back? Not if the dialect has no
+// quote (0) and the cell needs one: it is written as it is.
+@ __csv_write_cell * v fh * u src i len i delim i quote b lone → b {
+    : ~ b plain ! & lone == len 0
+    : ~ i j 0
+    ~ & plain < j len {
+        : i c # i . src j
+        ? | | == c delim == c 10 | == c 13 & == c quote != quote 0 { = plain F } { = j + j 1 }
+    }
+    ? | plain == quote 0 {
         ( nurl_file_write_range fh # s src len )
-    } {
-        : ~ b needs_quote F
-        : ~ i j 0
-        ~ & ! needs_quote < j len {
-            : i c # i . src j
-            ? == c delim { = needs_quote T } {
-                ? == c quote { = needs_quote T } {
-                    ? == c 10 { = needs_quote T } {
-                        ? == c 13 { = needs_quote T } { = j + j 1 }
-                    }
-                }
-            }
-        }
-        ? ! needs_quote {
-            ( nurl_file_write_range fh # s src len )
-        } {
-            ( nurl_file_write_byte fh quote )
-            : ~ i k 0
-            : ~ i run_start 0
-            ~ < k len {
-                : i c # i . src k
-                ? == c quote {
-                    ? > k run_start {
-                        : *u rp # *u + # i src run_start
-                        ( nurl_file_write_range fh # s rp - k run_start )
-                    } {}
-                    ( nurl_file_write_byte fh quote )
-                    ( nurl_file_write_byte fh quote )
-                    = k + k 1
-                    = run_start k
-                } { = k + k 1 }
-            }
-            ? > len run_start {
+        ^ plain
+    } {}
+    ( nurl_file_write_byte fh quote )
+    : ~ i k 0
+    : ~ i run_start 0
+    ~ < k len {
+        : i c # i . src k
+        ? == c quote {
+            ? > k run_start {
                 : *u rp # *u + # i src run_start
-                ( nurl_file_write_range fh # s rp - len run_start )
+                ( nurl_file_write_range fh # s rp - k run_start )
             } {}
             ( nurl_file_write_byte fh quote )
-        }
+            ( nurl_file_write_byte fh quote )
+            = k + k 1
+            = run_start k
+        } { = k + k 1 }
     }
+    ? > len run_start {
+        : *u rp # *u + # i src run_start
+        ( nurl_file_write_range fh # s rp - len run_start )
+    } {}
+    ( nurl_file_write_byte fh quote )
+    ^ T
 }
 
 // Write the table to `path` using `dia`. Returns T on success, F if
-// the file could not be opened or not all of it could be written. Cells are emitted as raw byte ranges
+// the file could not be opened, not all of it could be written, or a cell
+// needs a quote `dia` does not have. Cells are emitted as raw byte ranges
 // from `content` (zero-copy) unless RFC 4180 quoting is required.
 @ csv_table_write CSVTable t__h s path CSVDialect dia → b {
     : *CSVTableImpl t ( __CSVTable_ptr t__h )
@@ -1148,6 +1105,7 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
     : i delim . dia delimiter
     : b crlf . dia crlf_terminator
     : i quote . dia quote_char
+    : ~ b held T
 
     // headers
     : ( Vec String ) hs . t headers
@@ -1158,7 +1116,7 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
         : String h . hp hi
         : *u hsrc # *u ( string_data h )
         : i hlen ( string_len h )
-        ? & == nh 1 == hlen 0 { ( __csv_write_lone fh quote ) } { ( __csv_write_cell fh hsrc hlen delim quote ) }
+        ? ! ( __csv_write_cell fh hsrc hlen delim quote == nh 1 ) { = held F } {}
         ? < hi - nh 1 { ( nurl_file_write_byte fh delim ) } {}
         = hi + hi 1
     }
@@ -1183,7 +1141,7 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
             : ~ * u sp # *u 0
             ? >= off 0 { = sp # *u + # i cd off }
             { = sp # *u + # i eb - 0 + off 1 }
-            ? & == row_count 1 == len 0 { ( __csv_write_lone fh quote ) } { ( __csv_write_cell fh sp len delim quote ) }
+            ? ! ( __csv_write_cell fh sp len delim quote == row_count 1 ) { = held F } {}
             ? < ci - row_count 1 { ( nurl_file_write_byte fh delim ) } {}
             = ci + ci 1
         }
@@ -1191,7 +1149,7 @@ inline @ __csv_pair_idx * CSVTableImpl t i row i col → i {
         ( nurl_file_write_byte fh 10 )
         = ri + ri 1
     }
-    ^ == 0 ( nurl_file_close fh )
+    ^ & == 0 ( nurl_file_close fh ) held
 }
 
 // ── Sort / filter / truncate ───────────────────────────────────────

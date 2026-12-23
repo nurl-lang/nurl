@@ -517,6 +517,7 @@ def toml_text(g):
             if math.isinf(x) or x == 0 and re.search("[1-9]", m[1]): return True
         return '"""' in t or re.search(r"""(?mx) ' | \b0[xob] | \b(?:inf|nan)\b | \d{4}-\d\d-\d\d | \d\d:\d\d
             | (?:^|[{,]) \s* ["\w-]+ \s* (?:\.\s*["\w-]+\s*)+ = """, bare)
+    late_comma = re.compile(r"""("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\#[^\n]*)|,(\s*)(?=\})""")
     for _ in range(g.n * 3):
         t = document()
         if t and r.random() < 0.35:
@@ -524,7 +525,7 @@ def toml_text(g):
             t = t[:i] + r.choice(["", '"', "'", "=", "[", "]", ".", ",", "\n", "#", "_", "0", "-", "{", "}", "\\"]) + t[i + r.randrange(2):]
         if re.search("\r(?!\n)", t): continue  # (a lone CR is white space to toml.nu)
         want = read(t)
-        if want is None: want = read(re.sub(r",(\s*)}", r"\1}", t))  # (`{a = 1,}` is TOML 1.1)
+        if want is None: want = read(late_comma.sub(lambda m: m[1] or m[2] or "", t))  # (`{a = 1,}` is TOML 1.1)
 
         def check(a, want=want, t=t):
             if want is None: return a == "!"
@@ -703,7 +704,7 @@ def build(out, sanitize):
 
 
 def run(program, name, cases):
-    """the cases' answers; findings as (operation, note, answer)"""
+    """findings as (operation, note, answer), and how many cases were answered"""
     env = {"PATH": os.environ.get("PATH", ""), "LSAN_OPTIONS": "use_stacks=0:use_registers=0"}
     text_in = "".join(line + "\n" for _, line, _, _ in cases)
     p = subprocess.run([program], input=text_in.encode(), capture_output=True, env=env)
@@ -722,7 +723,7 @@ def run(program, name, cases):
         except Exception as e:  # the answer is not of the form a check reads
             ok, a = False, "%s  (%s: %s)" % (a[:200], type(e).__name__, str(e)[:80])
         if not ok: found.append((op, note, a))
-    return found
+    return found, min(len(cases), len(answers) - 1)
 
 
 def readable(a):
@@ -749,14 +750,15 @@ def main():
     names = [n for n in a.only.split(",") if n] or list(GROUPS)
     for n in names:
         if n not in GROUPS: ap.error("no group %r (--list)" % n)
-    counts, findings = {}, []
+    counts, findings, answered = {}, [], 0
     with tempfile.TemporaryDirectory() as tmp:
         program = a.program or os.path.join(tmp, "libdiff")
         if not a.program: build(program, not a.no_sanitize)
         for name in names:
             g = Gen("%d/%s" % (a.seed, name), a.n)
             GROUPS[name](g)
-            found = run(program, name, g.cases)
+            found, done = run(program, name, g.cases)
+            answered += done
             counts[name] = len(g.cases)
             findings += found
             print("%-13s %7d cases  %s" % (name, len(g.cases), "%d WRONG" % len(found) if found else "ok"), flush=True)
@@ -769,11 +771,10 @@ def main():
     if MISSING: print("not installed, so not compared with: " + ", ".join(MISSING))
     print("libdiff: seed %d, %d cases, %d finding(s)" % (a.seed, sum(counts.values()), len(findings)))
     if a.summary:
-        total = sum(counts.values())
         pathlib.Path(a.summary).parent.mkdir(parents=True, exist_ok=True)
         pathlib.Path(a.summary).write_text(json.dumps({
-            "family": "library-differential", "seed_start": a.seed, "seed_count": 1, "size": a.n, "executions": total, "pass": total - len(findings),
-            "findings": len(findings), "san_runs": 0 if a.no_sanitize or a.program else total, "groups": counts, "missing": MISSING}, indent=2))
+            "family": "library-differential", "seed_start": a.seed, "seed_count": 1, "size": a.n, "cases": sum(counts.values()), "executions": answered,
+            "pass": max(0, answered - len(findings)), "findings": len(findings), "san_runs": 0 if a.no_sanitize or a.program else answered, "groups": counts, "missing": MISSING}, indent=2))
     return 1 if findings else 0
 
 

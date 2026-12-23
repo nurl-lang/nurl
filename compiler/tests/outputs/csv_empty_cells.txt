@@ -14,3 +14,8 @@ written
 2
 written
 <> <> <x> | <> <> <x> 
+not written
+written
+held
+not held
+not written

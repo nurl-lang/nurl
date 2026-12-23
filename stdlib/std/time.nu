@@ -1155,14 +1155,15 @@ $ `stdlib/std/async_ffi.nu`
     ? == . tz has_dst 0 { ^ F } {}
     : Time u ( time_from_unix utc )
     // (A rule in January or December may come due in the year before or
-    // after, `M1.1.0/-1`: then the last change of the three years counts.)
+    // after, `M1.1.0/-1`: then the last change so far counts.)
     ? | | | == . tz s_mon 1 == . tz s_mon 12 == . tz e_mon 1 == . tz e_mon 12 {
-        : ~ i last ( __tz_trans_utc tz - . u year 1 0 )
-        : ~ b dst T
-        : ~ i k 1
-        ~ < k 6 {
-            : i at ( __tz_trans_utc tz + - . u year 1 / k 2 % k 2 )
-            ? & <= at utc >= at last { = last at = dst == 0 % k 2 } {}
+        : ~ b any F
+        : ~ i last 0
+        : ~ b dst F
+        : ~ i k 0
+        ~ < k 8 {
+            : i at ( __tz_trans_utc tz + - . u year 2 / k 2 % k 2 )
+            ? & <= at utc | ! any >= at last { = any T = last at = dst == 0 % k 2 } {}
             = k + k 1
         }
         ^ dst

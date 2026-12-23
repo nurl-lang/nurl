@@ -35,6 +35,10 @@ $ `stdlib/std/time.nu`
     ( zone `AAA0BBB,M1.1.0/-1,M6.1.0/2` 1672527600 )
     ( zone `AAA0BBB,M1.1.0/-1,M6.1.0/2` 1685840399 )
     ( zone `AAA0BBB,M1.1.0/-1,M6.1.0/2` 1685840400 )
+    // …and one of December's that falls in January
+    ( zone `AAA0BBB,M12.5.0/+167,M6.1.0/2` 1704067200 )
+    ( zone `AAA0BBB,M12.5.0/+167,M6.1.0/2` 1704581999 )
+    ( zone `AAA0BBB,M12.5.0/+167,M6.1.0/2` 1704582000 )
     ( zone `EST5EDT,M3.2.0/167:59:59,M11.1.0` 0 )
     ( zone `EST5EDT,M3.2.0/168,M11.1.0` 0 )
     ( zone `EST5:60EDT,M3.2.0,M11.1.0` 0 )
