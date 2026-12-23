@@ -53,3 +53,8 @@
   write mends the program. With `--run` it builds the programs with
   AddressSanitizer and runs them. CI compiles a part of it for every
   change, and the fuzz workflow all of it.
+- **An option of a library handle no longer makes a module LLVM refuses**
+  (AGORA-1379). `@ f → ?( Rc i ) { : r \ …  ^ @ ?( Rc i ) { F } }` in a
+  program that drops no other `( Rc i )` called `Rc_drop` and never wrote
+  it (`use of undefined value`), and so did a nested option, a result or a
+  slice of an `Rc`, a `Box`, a `Deque` or an `Arc`.

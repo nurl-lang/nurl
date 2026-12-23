@@ -36784,6 +36784,7 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
         : s __de ( __owned_slice_elem ( nurl_llty vt ) )
         ? & ! ( __is_closure_ty __de ) ( __slice_owns_elems __de ) { ( __slice_drop_request __de ) } {}
     } {}
+    ( __libh_walk vt g_root_syms )
     ( __park_append g_impl_name_syms `__pending_dropifvs__` ( __park_ty vt ) )
 }
 
@@ -58559,6 +58560,7 @@ unsafe @ __slice_len_comma s t → b {
     : s key ( nurl_str_cat `slicedrop##` m )
     ? == 0 ( nurl_sym_len g_impl_name_syms key ) {
         ( nurl_sym_def g_impl_name_syms key `1` )
+        ( __libh_walk elem g_root_syms )
         ( __park_append g_impl_name_syms `__pending_slicedrops__` ( __park_ty elem ) )
     } {}
     ^ ( nurl_str_cat `__slice_drop__` m )
@@ -58573,6 +58575,7 @@ unsafe @ __slice_len_comma s t → b {
     : s key ( nurl_str_cat `elemdrop##` m )
     ? == 0 ( nurl_sym_len g_impl_name_syms key ) {
         ( nurl_sym_def g_impl_name_syms key `1` )
+        ( __libh_walk elem g_root_syms )
         ( __park_append g_impl_name_syms `__pending_elemdrops__` ( __park_ty elem ) )
     } {}
     ^ ( nurl_str_cat `__elem_drop__` m )
@@ -65944,6 +65947,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     : s key ( nurl_str_cat `dropif##` mangle )
     ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ v } {}
     ( nurl_sym_def g_impl_name_syms key `1` )
+    ( __libh_walk vt g_root_syms )
     ( __park_append g_impl_name_syms `__pending_dropifs__` ( nurl_str_cat3 ( __park_ty vt ) ` ` mangle ) )
 }
 
@@ -119628,10 +119632,11 @@ unsafe @ __hmemo_close s key i mark b r → v {
     ? != 0 ( nurl_sym_len g_impl_name_syms key ) { ^ v } {}
     ( nurl_sym_def g_impl_name_syms key `1` )
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
-        ( __libh_walk ( __wrap_part ty 0 ) syms )
-        ( __libh_walk ( __wrap_part ty 1 ) syms )
+        ( __libh_walk ( __wrap_part_key ty 0 ) syms )
+        ( __libh_walk ( __wrap_part_key ty 1 ) syms )
         ^ v
     } {}
+    ? ( __is_slice_ll ty ) { ( __libh_walk ( __owned_slice_elem ty ) syms ) ^ v } {}
     ? != ( nurl_str_get ty 0 ) 37 { ^ v } {}
     ? ( __is_libh ty ) {
         ( __libh_defer ty `drop` )
@@ -119639,6 +119644,12 @@ unsafe @ __hmemo_close s key i mark b r → v {
         ^ v
     } {}
     ? != 0 ( __vec_sp ty ) { ( __libh_walk ( __vec_elem_llvm ty ) syms ) ^ v } {}
+    // (An option or a result by the name its drop goes by: its two sides.)
+    ? != 0 ( nurl_str_starts ty `%__opt.` ) {
+        ( __libh_walk ( nurl_sym_get2 g_impl_name_syms `optof##` ty ) syms )
+        ( __libh_walk ( nurl_sym_get2 g_impl_name_syms `opterr##` ty ) syms )
+        ^ v
+    } {}
     : s sname ( nurl_str_slice ty 1 - n 1 )
     : s vlist ( nurl_sym_get2 syms sname `__variants` )
     ? != 0 ( nurl_str_len vlist ) {
