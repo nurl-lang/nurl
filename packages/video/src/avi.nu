@@ -247,7 +247,8 @@ $ `demux.nu`
     @ vid_demux_next inout VidAviFile self i k → !?VidPacket VideoErr {
         : ~ VidAviCursor c ( vec_at [VidAviCursor] . self at k )
         : !?VidPacket VideoErr r ( __avi_step self k c )
-        ( vec_put [VidAviCursor] . self at k c )
+        // after a failed read the packet is still to come
+        ? & ! . . self page failed ! . . self idx_page failed { ( vec_put [VidAviCursor] . self at k c ) } {}
         ^ r
     }
     @ vid_demux_tell VidAviFile self i k → VidPlace {
