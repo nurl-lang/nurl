@@ -1889,70 +1889,46 @@ $ `tv_core.nu`
     ^ out
 }
 
-// (AGORA-1608) Per block of `f`, can a `ret` be reached from it, by the
-// successors `succs`?
-@ __tv_can_ret LlFn f ( Vec ( Vec i ) ) succs → ( Vec b ) {
-    : i nb ( vec_len [LlBlock] . f blocks )
-    : ( Vec b ) out ( vec_new [b] )
-    : ~ i k 0
-    ~ < k nb {
-        : LlBlock bk ( vec_at [LlBlock] . f blocks k )
-        : i nl ( vec_len [String] . bk lines )
-        : ~ b rt F
-        : ~ i j 0
-        ~ < j nl {
-            : String l ( string_trim ( vec_at [String] . bk lines j ) )
-            ? ( string_starts_with l `ret ` ) { = rt T } {}
-            = j + j 1
-        }
-        ( vec_push [b] out rt )
-        = k + k 1
-    }
-    : ~ b more T
-    ~ more {
-        = more F
-        = k - nb 1
-        ~ >= k 0 {
-            ? ! ( vec_at [b] out k ) {
-                : ( Vec i ) sc ( vec_at [( Vec i )] succs k )
-                : ~ i j 0
-                ~ < j ( vec_len [i] sc ) {
-                    ? & ! ( vec_at [b] out k ) ( vec_at [b] out ( vec_at [i] sc j ) ) { ( vec_set [b] out k T ) = more T } {}
-                    = j + j 1
-                }
-            } {}
-            = k - k 1
-        }
-    }
-    ^ out
-}
-
 // (AGORA-1608) Is the register line `ls` defines read by nothing but
-// `getelementptr`s?
+// `getelementptr`s, and by casts of it read by nothing else either? `todo`:
+// the registers to ask about, each once (a type's name reads as a register
+// does, `%P*`, and casts in code never run may name each other).
 @ __tv_only_indexed TvPtrInfo pi s ls → b {
+    : ( Vec String ) todo ( vec_new [String] )
     : ~ i srs 0
     ?? ( ll_lhs_reg ( slice_of_str ls ) srs ) {
-        T rn → {
-            : i nl ( vec_len [String] . pi all_lines )
-            : ~ i k 0
-            ~ < k nl {
-                : s l2 ( string_data ( vec_at [String] . pi all_lines k ) )
-                : ( Vec String ) rg ( vec_new [String] )
-                ( ll_find_regs l2 rg )
-                : ~ i j ? >= ( ll_rhs_pos ( slice_of_str l2 ) ) 0 1 0
-                ~ < j ( vec_len [String] rg ) {
-                    ? & ( eq_string ( string_data ( vec_at [String] rg j ) ) ( string_data rn ) ) < ( nurl_str_find l2 ` = getelementptr ` ) 0 {
-                        // (a cast of it, read by nothing else either)
-                        ? | < ( nurl_str_find l2 ` = bitcast ` ) 0 ! ( __tv_only_indexed pi l2 ) { ^ F } {}
-                    } {}
-                    = j + j 1
-                }
-                = k + k 1
-            }
-            ^ T
-        }
+        T rn → { ( vec_push [String] todo rn ) }
         F → { ^ F }
     }
+    : i nl ( vec_len [String] . pi all_lines )
+    : ~ i q 0
+    ~ < q ( vec_len [String] todo ) {
+        : String rn ( string_clone ( vec_at [String] todo q ) )
+        : ~ i k 0
+        ~ < k nl {
+            : s l2 ( string_data ( vec_at [String] . pi all_lines k ) )
+            : ( Vec String ) rg ( vec_new [String] )
+            ( ll_find_regs l2 rg )
+            : ~ i j ? >= ( ll_rhs_pos ( slice_of_str l2 ) ) 0 1 0
+            ~ < j ( vec_len [String] rg ) {
+                ? & ( eq_string ( string_data ( vec_at [String] rg j ) ) ( string_data rn ) ) < ( nurl_str_find l2 ` = getelementptr ` ) 0 {
+                    ? < ( nurl_str_find l2 ` = bitcast ` ) 0 { ^ F } {}
+                    : String to ( string_clone ( vec_at [String] rg 0 ) )
+                    : ~ b seen F
+                    : ~ i e 0
+                    ~ < e ( vec_len [String] todo ) {
+                        ? ( eq_string ( string_data ( vec_at [String] todo e ) ) ( string_data to ) ) { = seen T } {}
+                        = e + e 1
+                    }
+                    ? ! seen { ( vec_push [String] todo to ) } {}
+                } {}
+                = j + j 1
+            }
+            = k + k 1
+        }
+        = q + q 1
+    }
+    ^ T
 }
 
 // (AGORA-1608) The type a call's right-hand side `rhs` names, between
@@ -4962,9 +4938,6 @@ $ `tv_core.nu`
     : ( HashMap String i ) tmp_alias ( map_new [String i] )
     : ( Vec String ) tmp_src ( vec_new [String] )
     : ( HashMap String i ) tmp_roots ( map_new [String i] )
-    // (AGORA-1608) (`eager`: the results taken up at the call that makes
-    // them, above; and the blocks a `ret` can be reached from, asked only of them)
-    : ( Vec b ) can_ret ? > ( map_len [String i] eager ) 0 ( __tv_can_ret f cfg_succs ) ( vec_new [b] )
     // (a literal no tracked member of which the walk holds, `tmp_roots` 3,
     // that carries no fresh value either: scalars only; as a base it adds
     // no fresh value to what is built on it, review of github#2533)
@@ -8283,13 +8256,14 @@ $ `tv_core.nu`
             ~ < ri nrk {
                 : s rn ( string_data ( vec_at [String] rks ri ) )
                 : i vs ( ll_map_get . meta reg_slot rn )
-                // (AGORA-1608: a value taken up at its call and owned still, on
-                // a path that ends in a panic: no return leaks it, and what a
-                // `recover` frees is the journal's to answer. It keeps its slot.)
+                // (AGORA-1608: a value taken up at its call and owned still
+                // stays owed: the return that is reached without letting go of
+                // it is where it leaks, or the call that makes it again. A path
+                // that ends in a panic reaches neither: what a `recover` frees
+                // is the journal's to answer.)
                 : b eowed & & > ( map_len [String i] eager ) 0 ( ll_map_has eager rn ) & >= vs n_fixed >= ( tv_ss_grp abs vs ) 0
-                : b doomed & eowed ! ( vec_at [b] can_ret cur )
-                ? & doomed ! ( __tv_live pinfo live_out lob rn ) { ( ll_map_del . meta reg_slot rn ) } {}
-                ? & & >= vs n_fixed ! doomed ! ( __tv_live pinfo live_out lob rn ) {
+                ? & eowed ! ( __tv_live pinfo live_out lob rn ) { ( ll_map_del . meta reg_slot rn ) } {}
+                ? & & >= vs n_fixed ! eowed ! ( __tv_live pinfo live_out lob rn ) {
                     ? & ! ( __tv_slot_in_live_agg meta vs pinfo live_out lob ) ! ( tv_vec_has_i live_vs vs ) {
                         : i sk ( vec_at [i] . abs sk vs )
                         ? & != sk SS_EMPTY != sk SS_CLEARED {

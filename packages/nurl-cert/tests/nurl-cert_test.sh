@@ -3675,8 +3675,32 @@ for v in n g; do for fn in of_a_vec of_a_slice of_an_element on_one_path; do
     [[ "$(trt never $fn)" == "mismatch: "*"leaks"* ]] || { trok=0; echo "        $v $fn, never released: $(trt never $fn)"; }
     [[ "$(trt twice $fn)" == "mismatch: "*"by-value release of already-released"* ]] || { trok=0; echo "        $v $fn, released twice: $(trt twice $fn)"; }
 done; done
+# (a cast of the element pointer whose type is named as the cast's register
+# is; the release replaced by a branch only a panic takes, or only a return)
+python3 - "$TR" <<'EOF3'
+import re, sys
+d = sys.argv[1]; s = open(d + "/n.ll", encoding="utf-8").read()
+def edit(fn, out, change):
+    i = s.rindex("\n", 0, s.index("@__nurl_fn." + fn + "(")) + 1
+    j = s.index("\n}", i) + 2
+    open(d + "/" + out, "w", encoding="utf-8").write(s[:i] + change(s[i:j]) + s[j:])
+def cast(f):
+    m = re.search(r"\n  (%[\w.]+) = extractvalue [^\n]*, 0\n", f)
+    return f[:m.end()] + "  %P = bitcast %P* " + m.group(1) + " to i8*\n" + f[m.end():]
+def branch(cond):
+    def go(f):
+        m = re.search(r"\n  call void @__dropifv_[^\n]*\n", f)
+        return f[:m.start() + 1] + "  br i1 " + cond + ", label %px, label %rx\npx:\n  unreachable\nrx:\n" + f[m.end():]
+    return go
+edit("of_an_element", "cast.ll", cast)
+edit("of_a_vec", "panics.ll", branch("true"))
+edit("of_a_vec", "returns.ll", branch("false"))
+EOF3
+[[ "$(trt cast of_an_element)" == "validated 1,"* ]] || { trok=0; echo "        a cast named as its type: $(trt cast of_an_element)"; }
+[[ "$(trt panics of_a_vec)" == "validated 1,"* ]] || { trok=0; echo "        only a panic follows: $(trt panics of_a_vec)"; }
+[[ "$(trt returns of_a_vec)" == "mismatch: "*"leaks"* ]] || { trok=0; echo "        only a return follows: $(trt returns of_a_vec)"; }
 rm -rf "$TR"
-if [ $trok = 1 ]; then ok "tv: a call's result nobody binds, released once; its release taken out or doubled, a mismatch (AGORA-1608)"
+if [ $trok = 1 ]; then ok "tv: a call's result nobody binds, released once; its release taken out or doubled, a mismatch; none owed where only a panic follows (AGORA-1608)"
 else bad "tv: a call's result nobody binds (AGORA-1608)"; fi
 # (AGORA-1251) a callee that publishes "not owned" as its last act on every
 # return: the caller's select on the bit right after the call picks null, no
