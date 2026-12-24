@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_drop_reads_a_sibling_element.nu:15:5: error: an element of a '( Vec L )' is given a view of another element of it, which may be released first, and the destructor of 'L' reads that view. Have the element hold a copy that owns its data (string_from, slice_to_vec), or view a value that outlives them both.
+    ( vec_push [L] t @ L { ( string_from `another` ) w } )
+    ^
+  note: a value is released part by part: its own destructor ('% Drop') first, then those of its fields in the order they are declared, a container's elements one after the other. A destructor reads what its part holds, and a view of a part released before it would be read after it is gone (docs/MEMORY.md §2.14)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

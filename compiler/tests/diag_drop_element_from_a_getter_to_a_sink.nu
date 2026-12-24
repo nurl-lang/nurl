@@ -1,4 +1,4 @@
-// right: drop 1 | 1
+// An element whose emptied slot would run its destructor again is only lent by vec_get (AGORA-1489).
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

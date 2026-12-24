@@ -1,3 +1,4 @@
+// A '% Drop' for a type the standard library declares ran in place of the library's release (AGORA-1463).
 $ `stdlib/core/string.nu`
 
 % Drop String { @ drop String self → v { ( nurl_println `dropped` ) } }
