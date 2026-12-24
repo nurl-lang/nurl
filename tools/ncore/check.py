@@ -2498,6 +2498,8 @@ class FnCheck:
                     self.part_lent_gone(st, b, line)
                     if self.join_lends(st, b):
                         self.err(line, f"{self.vname(b)} borrows its value on some paths, and it cannot be copied")
+                    if vid not in self.ret_aggs and self.call_lends(b, cur):
+                        self.err(line, f"{self.vname(b)} borrows its value on some paths, and it cannot be copied")
                     self.owners_given(st, b, line)
                     cur = st.vals[b]
                     # (a binding that is a call's lend on some calls goes in as
@@ -2690,7 +2692,8 @@ class FnCheck:
                 av = AV("L", {self.loan(st, site, (vid, ()), "view" if raw else "handle")} | set(more),
                         {(vid, ())}, src.held)
             else:
-                if (stored or is_ret and self.fn.vars[vid].kind != "temp" or named and dest_vid is None) and self.join_lends(st, vid, 1 if is_ret else 2):
+                if ((stored or is_ret and self.fn.vars[vid].kind != "temp" or named and dest_vid is None) and self.join_lends(st, vid, 1 if is_ret else 2)
+                        or stored and not is_ret and self.call_lends(vid, st.vals[vid])):
                     self.err(line, f"{what}: a borrowed value would have to be copied here, and it cannot be copied")
                     return av
                 if stored and not is_ret and self.maybe_lent(st, vid):
@@ -7958,7 +7961,8 @@ class FnCheck:
                 self.err(ln, f"{self.pname((vid, path))}: a borrowed value would have to be copied here, "
                              f"and it cannot be copied")
             self.moved_from = None
-            if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and self.sel_taken(st, rv[1][1], ln):
+            if (rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
+                    and (self.sel_taken(st, rv[1][1], ln) or self.call_lends(rv[1][1], st.vals[rv[1][1]]))):
                 self.err(ln, f"{self.pname((vid, path))}: a borrowed value would have to be copied here, and it cannot be copied")
                 return st
             new = self.rvalue(st, rv, ln, ddepth, fty, self.pname((vid, path)), copy_ok=fcopy, named=True)
@@ -8004,9 +8008,9 @@ class FnCheck:
                 # borrow of where that one sits (MEMORY.md §7.5)
                 new = AV("O", (), (), self.closure_owned(new.held))
             if (new.own == "L" and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure"
-                    and self.T.owning(fty) and not self.T.copyable(fty) and not new.call
+                    and self.T.owning(fty) and not self.T.copyable(fty)
                     and rv[0] == "use" and rv[1][0] == "v"
-                    and (rv[1][2] or self.fn.vars[rv[1][1]].kind != "temp")):
+                    and (new.call or rv[1][2] or self.fn.vars[rv[1][1]].kind != "temp")):
                 # a borrowed value stored into a field - a field of a
                 # binding, a parameter, a name of either: the holder would
                 # own it, so it has to be copied, and it cannot be (MEMORY.md

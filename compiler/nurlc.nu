@@ -22260,6 +22260,7 @@ unsafe @ eng_byte s w i k → i {
                 ? == ( st_own st b ) OW_O { ( eng_ho_goes st b line ) } {}
                 ? != 0 g_f_np { ( part_lent_gone st b line ) } {}
                 ( eng_lent_given st b 0 line )
+                ? && ! ( fx_has vid FX_RET_AGG ) ( eng_call_lends st b ) { ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_vname b ) ` borrows its value on some paths, and it cannot be copied` ) ( eng_vname b ) `` ) } {}
                 ( eng_owners_given st b line )
                 : ~ i bls ( av_loans ( st_av st b ) )
                 // (…in a literal handed back, or nested in one, which keeps
@@ -23140,7 +23141,7 @@ unsafe @ eng_byte s w i k → i {
                                     ( el_key2 ktag ka )
                                     = av ( av_make OW_L ( sq_add more ( eng_loan st op ? raw LK_VIEW LK_HANDLE ) ) ( sq_add 0 op ) ( av_held src ) F )
                                 } {
-                                    ? && || || stored && is_ret != vkind VK_TEMP && named ! have_dv ( eng_join_lends st vid ? is_ret 1 2 ) {
+                                    ? || && || || stored && is_ret != vkind VK_TEMP && named ! have_dv ( eng_join_lends st vid ? is_ret 1 2 ) && && stored ! is_ret ( eng_call_lends st vid ) {
                                         ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_what wk wa ) `: a borrowed value would have to be copied here, and it cannot be copied` ) ( eng_vname vid ) `` )
                                         ^ av
                                     } {}
@@ -31988,7 +31989,7 @@ unsafe @ eng_byte s w i k → i {
     // in, where the field's type has a copy)
     : b fcopy & & & & != fty ET_NONE ! ( et_is_view fty ) != ( et_kind fty ) EK_CLOSURE ( et_copyable fty ) ! ( et_scalar fty )
     ? && >= src 0 == ( pl_path ( eng_op ( ec + rv 1 ) ) ) 0 {
-        ? ( eng_sel_taken st src F ln ) {
+        ? || ( eng_sel_taken st src F ln ) && ( eng_call_lends st src ) != ( eng_ty_of target ) ET_NONE {
             ( eng_err_named ln EG_NOCOPY ( nurl_str_cat ( eng_pname target ) `: a borrowed value would have to be copied here, and it cannot be copied` ) ( eng_pname target ) `` )
             ^
         } {}
@@ -32034,14 +32035,15 @@ unsafe @ eng_byte s w i k → i {
         // literal's env in place, a binding's in a copy - h195)
         = new ( av_make OW_O 0 0 ( closure_owned ( av_held new ) ) F )
     } {}
-    ? & & & & == ( av_own new ) OW_L != fty ET_NONE ! ( et_is_view fty ) != ( et_kind fty ) EK_CLOSURE & & ( et_owning fty ) ! ( et_copyable fty ) ! ( av_call new ) {
+    ? & & & & == ( av_own new ) OW_L != fty ET_NONE ! ( et_is_view fty ) != ( et_kind fty ) EK_CLOSURE & ( et_owning fty ) ! ( et_copyable fty ) {
         // a borrowed value stored into a field - a field of a binding, a
         // parameter, a name of either: the holder would own it, so it has to
         // be copied, and it cannot be (a `sink` or the owner itself hands a
         // value over)
         ? == ( ec rv ) RV_USE {
             : i rop ( eng_op ( ec + rv 1 ) )
-            ? & ( op_is_place rop ) | != ( pl_path rop ) 0 != ( fv_kind ( pl_var rop ) ) VK_TEMP {
+            // (…or what a call hands back of its argument)
+            ? & ( op_is_place rop ) | | ( av_call new ) != ( pl_path rop ) 0 != ( fv_kind ( pl_var rop ) ) VK_TEMP {
                 ( eng_err_named ln EG_NOCOPY ( nurl_str_cat ( eng_pname target ) `: a borrowed value would have to be copied here, and it cannot be copied` ) ( eng_pname target ) `` )
             } {}
         } {}
@@ -50727,6 +50729,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ? & == bck_arg_tt TT_LBRACE ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) { = __call_jphi ( __word_union __call_jphi ( nurl_sym_get syms `__tail_first_val__` ) ) } {}
             ? && != 0 g_jpb_any ! __callee_shadowed { ( __jpb_settle_arg syms cg bck_arg_tt bck_arg_val call_name fname arg_idx ( str_has_index callee_sink arg_idx ) ) } {}
             = arg_lent ( mem_lent_cond syms cg at arg_eff_tt bck_arg_val )
+            ? & & == 0 ( nurl_str_len arg_lent ) ( is_ident_tok bck_arg_tt ) ! ( str_has_index callee_sink arg_idx ) { = arg_lent ( __param_second_lent syms cg bck_arg_val at ) } {}
             : b arg_byflag && != 0 g_lc_byflag ( __clone_supported at syms )
             // (A call that may lend its result — by name, as a view, or on
             // some paths — for a value no copy can stand in for, h228.)
@@ -103960,7 +103963,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             ( nurl_sym_set_deep syms `__lit_rawparams__` ? == 0 ( nurl_str_len __rlp ) ( nurl_str_cat fld_first_val `` ) ( nurl_str_cat3 __rlp ` ` fld_first_val ) )
             = g_rawlit_pending 1
         } {}
-        ? & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned != 0 ( nurl_str_len __argk )
+        // (Copied for certain, `: String k ( id a )  ( eat @ G { k } )`: what
+        // `k` is lent out of keeps its value.)
+        ? & & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned != 0 ( nurl_str_len __argk ) ! ( seq fld_lent `1` )
         { ( mem_note_kept_arg syms cg fld_first_val __argk ) } {}
         // (…and when the callee hands the literal back whole: the result is
         // the literal, and owns what the binding held — a local's, agora
@@ -133963,6 +133968,40 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ? == 0 ( nurl_str_len up ) { ^ || ( __is_clo_param syms val ) && != 0 g_lview_n != 0 ( nurl_str_len ( __lent_view_root syms val T ) ) } {}
     : s sb ( nurl_sym_get2 syms up `__sborrow` )
     ^ || || ( seq sb `1` ) ( seq sb `local` ) ( seq sb `elem` )
+}
+
+// `: String k p`, p a parameter: is `k` lent what it holds where a callee keeps
+// it? Where this function does not take p over, which the module's end tells
+// (`@.__nurl_sink`): its caller keeps the value, and the callee is given a copy
+// (AGORA-1473). So is a second name of `k`. An i1, or `` for another name.
+@ __param_second_lent i syms i cg s k s ty → s {
+    : s up ( mem_udrop_ptr_of syms k )
+    ? | == 0 ( nurl_str_len up ) >= ( __param_index syms k ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+    : s all ( nurl_sym_get2 syms up `__alias` )
+    : ~ s rest ( nurl_str_cat all `` )
+    : ~ i pi -1
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        : s pn ( nurl_sym_get2 syms w `__pname` )
+        ? != 0 ( nurl_str_len pn ) {
+            // (One parameter, which its caller may keep.)
+            ? | >= pi 0 | ( __param_owned_slot syms w ) ( seq ( nurl_sym_get2 syms pn `__inout` ) `1` ) { ^ ( nurl_str_cat `` `` ) } {}
+            = pi ( __param_index syms pn )
+        } {}
+    }
+    ? | < pi 0 ! ( __clone_supported ty syms ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s self ( nurl_sym_get syms `__fn_self_name__` )
+    : ~ s own ( nurl_cg_reg cg )
+    ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag self self pi ) ) ) own )
+    // (…or a value of its own that an `=` gave it, or the name before it.)
+    = rest ( nurl_str_cat3 up ` ` all )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        ? & == 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__live` ) { = own ( __or_i1 cg own ( mem_udrop_flag_get syms cg w ) ) } {}
+    }
+    ^ ( __not_i1 cg own )
 }
 
 // Lentness of a value about to be stored, from how it was spelled: `` —
