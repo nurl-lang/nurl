@@ -120,6 +120,7 @@ $ `stdlib/ext/websocket.nu`
         NetRead → # MqttErr MqttTransport
         NetWrite → # MqttErr MqttTransport
         NetClosed → # MqttErr MqttClosed
+        NetReset → # MqttErr MqttClosed
         NetTimeout → # MqttErr MqttTimeout
         NetOther → # MqttErr MqttTransport
         NetTlsCtxInit → # MqttErr MqttTransport

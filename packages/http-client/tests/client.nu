@@ -102,6 +102,75 @@ $ `../src/http_client.nu`
     ( check_get c `after_compression_error` scheme port `/gzip` 200 `lazy dog` proto )
 }
 
+// ── a kept connection that ends ──────────────────────────────────────
+//
+// A server that plays a script: a word per connection, a letter per thing it
+// does there, then it closes. `a`: it answers a request; `x`: it reads one
+// and says nothing; `s`: it sends something nobody asked for and waits for
+// the client to leave. It hands back how many requests it was sent.
+
+@ play TcpListener l String script → i {
+    : ~ i requests 0
+    : ( Vec String ) words ( string_split script ` ` )
+    ~ word words {
+        : TcpConn c ?? ( tcp_accept l ) { T x → x F _ → { ^ -1 } }
+        ( tcp_set_timeout c 5000 )
+        : ( Vec u ) steps ( bytes_from_str ( string_data word ) )
+        ~ step steps {
+            ? == step 115 {
+                ?? ( tcp_write_str c `HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\n\r\n` ) { T _ → {} F _ → {} }
+                : ( Vec u ) rest ( vec_new [u] )
+                ?? ( tcp_read_into c rest 4096 ) { T _ → { = requests + requests 1 } F _ → {} }
+            } {
+                : ( Vec u ) request ( vec_new [u] )
+                ~ < ( nurl_str_find ( string_data ( bytes_to_str request ) ) `\r\n\r\n` ) 0 {
+                    ?? ( tcp_read_into c request 4096 ) { T _ → {} F _ → { ^ requests } }
+                }
+                = requests + requests 1
+                ? == step 97 { ?? ( tcp_write_str c `HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nhere` ) { T _ → {} F _ → {} } } {}
+            }
+        }
+        ( tcp_close_conn c )
+    }
+    ^ requests
+}
+
+// `asks` against the script, a method a letter (g, p for POST), a moment
+// apart: what each got (`.` an answer, `!` an error), then how many requests
+// the server saw.
+@ check_kept s name b tls s cert s key s script s asks s want → v {
+    : !TcpListener NetErr made ? tls ( tcp_listen_tls `127.0.0.1` 0 cert key ) ( tcp_listen `127.0.0.1` 0 )
+    : TcpListener l ?? made { T x → x F _ → { ( bad name `no listener` ) ^ } }
+    : TcpListener served ( TcpListener_share l )
+    : String part ( string_from script )
+    : Atomic seen ( atomic_new 0 )
+    : !Thread ThreadErr th ( thread_spawn \ → v { ( atomic_store seen ( play served part ) ) } )
+    : HttpClient c ( http_client_new )
+    ( http_client_set_verify c F )
+    ( http_client_set_h3 c 2 )
+    : String url ( base ? tls `https` `http` ( tcp_local_port l ) `/` )
+    : String got ( string_new )
+    : ( Vec u ) each ( bytes_from_str asks )
+    ~ ask each {
+        : !HttpResponse HttpClientErr r ( http_client_request c ? == ask 103 `GET` `POST` ( string_data url ) ( vec_new [Header] ) ( vec_new [u] ) )
+        ( string_push_str got ?? r { T _ → `.` F _ → `!` } )
+        ( sleep_ms 100 )
+    }
+    ( http_client_free c )
+    ?? th { T h → { : i _j ( thread_join h ) } F _ → {} }
+    ( string_push_int got ( atomic_load seen ) )
+    ? ( string_eq got ( string_from want ) ) { ( ok name ) } { ( bad name ( string_data got ) ) }
+}
+
+@ run_kept b tls s cert s key → v {
+    ( check_kept `kept_connection_is_used_again` tls cert key `aa` `gg` `..2` )
+    ( check_kept `closed_while_idle` tls cert key `a a a` `gpg` `...3` )
+    ( check_kept `bytes_nobody_asked_for` tls cert key `as a` `gg` `..2` )
+    ( check_kept `ends_under_a_get_which_goes_again` tls cert key `ax a` `gg` `..3` )
+    ( check_kept `ends_under_a_post_which_does_not` tls cert key `ax a` `gpg` `.!.3` )
+    ( check_kept `a_new_connection_that_ends_is_an_error` tls cert key `x a` `gg` `!.2` )
+}
+
 // Each client below belongs to its own function and closes its pooled
 // connections when that returns — before the next one dials the
 // (single-threaded) test servers.
@@ -339,6 +408,8 @@ $ `../src/http_client.nu`
     ( args_free ap )
     ( run hp sp )
     ( slow_readers cert key )
+    ( run_kept F `` `` )
+    ( run_kept T ( string_data cert ) ( string_data key ) )
     ( nurl_print `== client tests: PASS=` ) ( nurl_print_int pass )
     ( nurl_print ` FAIL=` ) ( nurl_print_int fail ) ( nurl_print `\n` )
     ^ ? == fail 0 0 1

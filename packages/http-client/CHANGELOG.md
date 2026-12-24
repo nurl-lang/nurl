@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.12] — 2026-12-24
+
+Requires NURL 0.106.0 (stdlib/ext/http_pure.nu's `hp_conn_reusable` and `hp_stream_unanswered`).
+
+### Fixed
+
+- **A request no longer fails because the server closed the kept HTTP/1.1 connection while it was idle** (AGORA-1643). The connection is looked at before it is used: one that has ended, or has bytes on it that nobody asked for, is let go and a new one is dialed. When the server closes it under the request, before a byte of an answer, a GET, HEAD, PUT, DELETE, OPTIONS or TRACE goes once more on a new connection. A POST never does. Such a request answered `HcProtocol`.
+- **A body that ends with its connection is an error when a reset cut it** (AGORA-1737). It was handed over as whole.
+
 ## [0.3.11] — 2026-12-24
 
 Requires NURL 0.106.0 (`stdlib/ext/http_span.nu`).

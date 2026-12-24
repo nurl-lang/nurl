@@ -244,6 +244,9 @@ expect "chunked response" "$(curl -s "$H/chunked")" "hello chunked world"
 expect "chunked, decoded for HTTP/1.0" "$(curl -s --http1.0 "$H/chunked")" "hello chunked world"
 expect "response to the close" "$(curl -s "$H/close")" "until close"
 contains "to the close: chunked for HTTP/1.1" "$(curl -s -D - -o /dev/null "$H/close")" "Transfer-Encoding: chunked"
+# …and a reset is no close: the half that came is not passed off as whole
+RST=$(head -c 100000 /dev/zero | curl -s --data-binary @- "$H/cut" && echo " whole" || echo " cut")
+expect "reset upstream: the client is told the body is cut" "$RST" "half cut"
 expect "chunked body over the limit" "$(head -c 1100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' -H 'Transfer-Encoding: chunked' --data-binary @- "$H/echo")" "413"
 expect "body over the limit, fixed answer" "$(head -c 1100000 /dev/zero | curl -s -o /dev/null -w '%{http_code}' --data-binary @- "$H/health")" "413"
 NOHOST=$(printf 'GET /headers HTTP/1.0\r\n\r\n' | curl -s --max-time 3 telnet://127.0.0.1:$P_HTTP || true)
@@ -322,6 +325,7 @@ if curl --version | grep -q HTTP2; then
     contains "h2c: …whole" "$CH2" "stream body"
     expect "h2c: chunked response" "$(H2 "$H/chunked")" "hello chunked world"
     expect "h2c: response to the close" "$(H2 "$H/close")" "until close"
+    contains "h2c: reset upstream: the body is cut" "$(head -c 100000 /dev/zero | H2 --data-binary @- "$H/cut" && echo " whole" || echo " cut")" " cut"
     expect "h2c: 2 MiB response" "$(H2 "$H/big" | wc -c | tr -d ' ')" "2097152"
     expect "h2c: upstream status" "$(H2 -o /dev/null -w '%{http_code}' "$H/status/418")" "418"
     expect "h2c: dead upstream" "$(H2 -o /dev/null -w '%{http_code}' "$H/dead/x")" "502"

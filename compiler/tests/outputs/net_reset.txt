@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+sockets: closed, what was sent: all of it
+sockets: …then: NetClosed
+sockets: reset: NetReset
+sockets: shut both ways, what was sent: the last word
+sockets: …then: NetClosed
+sockets: …and nothing more goes out: refused
+simulated: closed, what was sent: all of it
+simulated: …then: NetClosed
+simulated: reset: NetReset
+simulated: shut both ways, what was sent: the last word
+simulated: …then: NetClosed
+simulated: …and nothing more goes out: refused
+http: a body to the close: half
+http: …that was cut: an error

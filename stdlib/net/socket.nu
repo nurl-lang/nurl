@@ -93,6 +93,10 @@ $ `stdlib/core/mem.nu`
 
 @ sock_err_other → i { ^ 8 }
 
+// The connection was reset by the peer, or lost: its end was not said, so
+// what was read of it may be cut short.
+@ sock_err_reset → i { ^ 14 }
+
 // ── fd kinds ─────────────────────────────────────────────────────
 
 @ sock_kind_free → i { ^ 0 }
@@ -1061,8 +1065,8 @@ $ `stdlib/core/mem.nu`
     } {}
     ? ! ( __live st s ) {
         ? . s eof { ^ 0 } {}
-        = . s err ( sock_err_closed )
-        ^ - 0 ( sock_err_closed )
+        = . s err ( sock_err_reset )
+        ^ - 0 ( sock_err_reset )
     } {}
     ? <= max 0 { ^ 0 } {}
     : i n ( tstack_read . st ts . s idx dst max now . st out )
@@ -1097,8 +1101,8 @@ $ `stdlib/core/mem.nu`
         ^ - 0 ( sock_err_write )
     } {}
     ? ! ( __live st s ) {
-        = . s err ( sock_err_closed )
-        ^ - 0 ( sock_err_closed )
+        = . s err ? . s eof ( sock_err_closed ) ( sock_err_reset )
+        ^ - 0 . s err
     } {}
     : i state ( tstack_conn_state . st ts . s idx )
     ? || == state ( tcp_syn_sent ) == state ( tcp_syn_rcvd ) {

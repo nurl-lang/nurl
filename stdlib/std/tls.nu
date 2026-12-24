@@ -978,6 +978,33 @@ raw @ _tls_conn_new i raw → TlsConn {
     ^ ( _tls_read_into_in . c 0 0 dst max )
 }
 
+// What has come, without waiting for more: up to `max` decrypted bytes
+// appended to `dst`. Ok(0): nothing yet (a session ticket, a key update or a
+// part of a record may have been taken in); TlsClosed: the end.
+@ tls_try_read_into TlsConn c__h ( Vec u ) dst i max → !i TlsErr {
+    : ~ * TlsConnImpl c ( __TlsConn_ptr c__h )
+    ^ ( _tls_try_read_into_in . c 0 0 dst max )
+}
+
+@ _tls_try_read_into_in inout TlsConnImpl c i peer ( Vec u ) dst i max → !i TlsErr {
+    ? <= max 0 { ^ @ !i TlsErr { T 0 } } {}
+    : i previous . c read_nowait
+    = . c read_nowait 1
+    : !i TlsErr got ( _tls_read_into_in c peer dst max )
+    = . c read_nowait previous
+    ?? got {
+        T n → { ^ ? == n 0 @ !i TlsErr { F TlsClosed } @ !i TlsErr { T n } }
+        F e → {
+            : b nothing ?? e {
+                TlsRead → | != . c update_pending 0 ? != . c tw 0 == . c read_timed_out 2 == ( nurl_tcp_err_kind . c fd ) 7
+                TlsProtocol → != . c fatal_alert 0
+                _ → F
+            }
+            ^ ? nothing @ !i TlsErr { T 0 } @ !i TlsErr { F e }
+        }
+    }
+}
+
 // Strip TLS 1.3 inner padding: trailing zeros then the real content type.
 // Returns the content type; truncates `inner` to the real content length.
 @ _inner_type ( Vec u ) inner → i {

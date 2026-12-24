@@ -790,9 +790,10 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
 @ nurl_tcp_unref i handle → v { ( nurl_tcp_close handle ) }
 
 // A connection shut from another context (the HTTP server's drain): the
-// same shut as a listener's — both ways, whichever `both` asks — and the
-// same wake.
+// same shut as a listener's, and the same wake; with `both` the peer is told
+// the end first, after what was written.
 @ nurl_tcp_conn_shutdown i handle i both → v {
+    ? != both 0 { : b _f ( sock_finish ( __tab ) handle ( __ms ) ) ( __drive ( __ms ) ) } {}
     ( sock_shutdown ( __tab ) handle )
     ( __wake_ready )
 }

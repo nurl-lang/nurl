@@ -90,7 +90,8 @@
 // Error codes reuse the NetErr enum from `stdlib/std/net.nu` (NetBind,
 // NetRead, NetWrite, NetClosed, NetTimeout, NetOther, …). NetClosed
 // here means the FD has been freed (use-after-close), NOT a TCP-style
-// peer EOF — UDP has no connection.
+// peer EOF — UDP has no connection. NetReset is Windows saying that nobody
+// listened where an earlier datagram of this socket went.
 
 $ `stdlib/std/waker.nu`
 $ `stdlib/core/marker.nu`

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-24
+
+Requires NURL 0.106.0 (std/net's `NetReset`).
+
+### Fixed
+
+- **A response that an upstream's reset cut short is not passed off as whole** (AGORA-1737). A body without a length ends with the upstream's connection. After a reset, too, an HTTP/1.1 client got the last chunk, an HTTP/2 client the end of the stream, and the cache an object. The client's connection or stream is now ended without them, and nothing is stored.
+
 ## [0.3.0] — 2026-12-15
 
 ### Changed

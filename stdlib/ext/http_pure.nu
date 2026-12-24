@@ -413,6 +413,21 @@ raw : HttpConnImpl {
     }
 }
 
+// Can a connection that has waited carry another request? Not one the server
+// has closed meanwhile, nor one with bytes on it that nobody asked for: the
+// next request would take them for its answer. (A TLS session ticket is
+// neither, and is taken in here.) Waits for nothing.
+@ hp_conn_reusable HttpConn c__h → b {
+    ? == 0 # i . c__h ctl { ^ F } {}
+    : *HttpConnImpl c ( __HttpConn_ptr c__h )
+    : ( Vec u ) stray ( vec_new [u] )
+    ? != . c is_tls 0 {
+        ? == 0 # i . . c tc ctl { ^ F } {}
+        ^ ?? ( tls_try_read_into . c tc stray 1 ) { T n → == n 0 F _ → F }
+    } {}
+    ^ & . c live ?? ( tcp_try_read_into . c tcp stray 1 ) { T n → == n 0 F _ → F }
+}
+
 // Close the transport now (every copy of the handle sees it closed)
 // rather than with its last owner. Closing twice is harmless.
 @ hp_conn_close HttpConn c__h → v {
@@ -1511,6 +1526,15 @@ i follow i maxredir i verify s ua i timeout_ms → HpResult {
 @ hp_stream_err_kind HttpStreamState st__h → i {
     : *HttpStreamStateImpl st ( __HttpStreamState_ptr st__h )
     ^ . st err_kind
+}
+
+// Did the connection fail before a byte of the answer came? A request on a
+// connection that was used before meets this when the server closed it at the
+// same moment (RFC 9112 §9.3.1); one that may be sent twice is sent again on
+// a new connection.
+@ hp_stream_unanswered HttpStreamState st__h → b {
+    : *HttpStreamStateImpl st ( __HttpStreamState_ptr st__h )
+    ^ & == . st err_kind 6 == ( vec_len [u] . st raw ) 0
 }
 
 @ hp_stream_finished HttpStreamState st__h → i {

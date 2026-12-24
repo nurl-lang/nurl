@@ -10,6 +10,8 @@
 //              a chunked one, with `X-Framing: chunked`
 //   /chunked   a chunked response, three chunks
 //   /close     no length: the body runs to the close
+//   /cut       the same, but a reset cuts the body: it closes with the end
+//              of the request unread (POST 100 kB to it)
 //   /big       2 MiB of `a`
 //   /conn      which accepted connection served this (keep-alive reuse)
 //   /status/N  an empty response with status N
@@ -85,6 +87,13 @@ $ `../../src/chunked.nu`
         }
         : ( Slice u ) b0 ( slice_from_vec [u] rb )
         : ReqHead h ?? ( hd_parse_request b0 end hs ) { T x → x F _ → { ^ v } }
+        ? ( __is b0 . h t_off . h t_len `/cut` ) {
+            : !v NetErr _w ( tcp_write_str c `HTTP/1.1 200 X\r\nConnection: close\r\n\r\nhalf` )
+            // (until the rest of the request is here, and the half there)
+            ( sleep_ms 200 )
+            ( tcp_close_conn c )
+            ^ v
+        } {}
         // the body, whole
         : ~ i bend end
         ? . h chunked {

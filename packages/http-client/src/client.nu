@@ -526,17 +526,38 @@ $ `stdlib/core/slice.nu`
             = . o h3_failed 1
         } {}
     } {}
-    : i ce ( __hc_ensure_conn c o )
-    ? != ce 0 {
-        ( __hc_free_headers user )
-        ^ @ !HttpResponse HttpClientErr { F ( __hc_conn_err ce ) }
-    } {}
-    = . c last_proto . o proto
-    = . c last_pq . o pq_tcp
-    ? == . o proto 2 {
-        ^ ( __hc_do_h2 c o method path user ( __hc_joined body ) )
-    } {}
-    ^ ( __hc_do_h1 c o method path user body )
+    // A kept connection may have ended while it waited: it is looked at
+    // before it is used. One that ends just then takes the request with it,
+    // which goes once more, on a new connection, if doing it twice is doing
+    // it once.
+    : ~ b kept ?? . o h1 { T x → ( hp_conn_reusable x ) F → F }
+    ? & ( opt_is_some [HttpConn] . o h1 ) ! kept { ( __hc_origin_drop_conn o ) } {}
+    ~ T {
+        : i ce ( __hc_ensure_conn c o )
+        ? != ce 0 {
+            ( __hc_free_headers user )
+            ^ @ !HttpResponse HttpClientErr { F ( __hc_conn_err ce ) }
+        } {}
+        = . c last_proto . o proto
+        = . c last_pq . o pq_tcp
+        ? == . o proto 2 {
+            ^ ( __hc_do_h2 c o method path user ( __hc_joined body ) )
+        } {}
+        : ~ b unanswered F
+        : !HttpResponse HttpClientErr r ( __hc_do_h1 c o method path user body unanswered )
+        ? ! & & kept unanswered ( __hc_idempotent method ) {
+            ( __hc_free_headers user )
+            ^ r
+        } {}
+        = kept F
+    }
+}
+
+// Does asking twice do what asking once does (RFC 9110 §9.2.2)?
+@ __hc_idempotent s method → b {
+    ? | != 0 ( nurl_str_eq method `GET` ) != 0 ( nurl_str_eq method `HEAD` ) { ^ T } {}
+    ? | != 0 ( nurl_str_eq method `PUT` ) != 0 ( nurl_str_eq method `DELETE` ) { ^ T } {}
+    ^ | != 0 ( nurl_str_eq method `OPTIONS` ) != 0 ( nurl_str_eq method `TRACE` )
 }
 
 // ── HTTP/3 ────────────────────────────────────────────────────────────
@@ -643,10 +664,10 @@ $ `stdlib/core/slice.nu`
     ( vec_free [Header] user )
 }
 
-// HTTP/1.1 over the pooled keep-alive connection.
-@ __hc_do_h1 HttpClientImpl c inout HcOriginImpl o s method s path ( Vec Header ) user ( Vec ( Slice u ) ) body → !HttpResponse HttpClientErr {
+// HTTP/1.1 over the pooled keep-alive connection. `unanswered`: it failed
+// before a byte of an answer came.
+@ __hc_do_h1 HttpClientImpl c inout HcOriginImpl o s method s path ( Vec Header ) user ( Vec ( Slice u ) ) body inout b unanswered → !HttpResponse HttpClientErr {
     : String blob ( __hc_h1_headers c ( string_data . o host ) path . o is_https user )
-    ( __hc_free_headers user )
     // Detach the pooled conn; hp_stream_release re-pools it if reusable.
     // The stream owns it from here (hp_stream_close closes it), so the
     // record's field is emptied: its drop must not see it again.
@@ -662,6 +683,7 @@ $ `stdlib/core/slice.nu`
     ~ == ( hp_stream_finished st ) 0 { ( hp_stream_pump st ) }
     : i ek ( hp_stream_err_kind st )
     ? != ek 0 {
+        = unanswered ( hp_stream_unanswered st )
         ( hp_stream_close st )
         = . o proto 0
         ^ @ !HttpResponse HttpClientErr { F ( __hc_stream_err ek ) }
