@@ -1260,8 +1260,8 @@ theorem NoSelf.of_new {Γ Γ' : Ctx} (h : NoSelf Γ)
 /-- AGORA-1179: `E`, the entry of `y`, holds no view of `y`'s own tree
     (`Kind.own`). A rule that moves `y` out, or changes it and keeps its
     entry, asks it: A2 keeps such a view where a literal makes it
-    (`StmtT.letk`) and through reads of the holder, not across a move or a
-    change of the holder. -/
+    (`StmtT.letks`) and through reads of the holder, not across a move of the
+    holder, but into an `Arc` (`RhsT.arcNewS`), or a change of it. -/
 def OwnFree (y : Var) (E : Entry) : Prop := ∀ d ∈ E.held, d.kind = .own → d.root ≠ y
 
 theorem OwnFree.of_noOwn {y : Var} {E : Entry} (h : ∀ d ∈ E.held, d.kind ≠ .own) : OwnFree y E :=
