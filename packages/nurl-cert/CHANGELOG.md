@@ -35,6 +35,7 @@ Requires NURL 0.107.0.
 - **A match on a bool by `T`, `F` and `_` is a choice of its arms** (AGORA-1573), as a match on a number is. It was read as an option's, and the function refused.
 - **`tv` follows a temporary registered with the panic journal for one call** (AGORA-1573). The journal's slot is a second name of the value, which stays its register's, or the struct literal's that carries it already. `certify` stopped with "by-value release of already-released, sunk, or borrowed value" or "returns a value it released or handed on" on such a function. A temporary that is journaled and then never released is now a mismatch; it was missed.
 - **`vterm` refuses a loop over a Vec or a slice by name** (AGORA-1573): `foreach (values)`. It printed Lean text that does not elaborate, and exited 0.
+- **A value of a recursive type reached through a struct is translated** (AGORA-1416): `( Dict Json )`, a dictionary of values that may hold such a dictionary. A program that called a function of one was `unsupported`.
 
 ## [0.19.1] — 2026-12-23
 

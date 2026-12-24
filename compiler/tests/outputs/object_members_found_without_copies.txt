@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+members: 5
+  get, blocks: 0
+  has not, blocks: 0
+  set again, blocks: 3
+  twice the members, twice the blocks: yes
+members: 500
+  get, blocks: 0
+  has not, blocks: 0
+  set again, blocks: 3
+  twice the members, twice the blocks: yes

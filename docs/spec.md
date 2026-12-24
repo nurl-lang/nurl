@@ -1273,8 +1273,8 @@ pointer, or a struct that is one in its turn, as a `String`, a `Vec`, a
 `Box`, a `HashMap` and a library handle are. Every other struct, an enum
 with payloads, an option, a result, a slice and a closure lies in a heap
 block the enum owns, and so does a one-pointer struct with a destructor the
-program wrote (`% Drop`, or a handle's own `S_drop` that does something), its
-own or that of a struct it wraps.
+program wrote (`% Drop`, or a handle's own `S_drop` with a body that is not
+empty), its own or that of a struct it wraps.
 
 A variant whose payload is a struct or enum declared *later* in the file
 parses correctly via a name pre-pass. Pattern matching binds one variable
@@ -2558,8 +2558,8 @@ outlive it (§9.3).
 
 `String`, `Vec T`, every enum and plain struct whose fields own one, and
 the library handles (a generic struct whose module defines `S_drop`:
-`HashMap`, `Set`, `Deque`, `BTree`, `Box`, `Rc`, `Arc` — docs/MEMORY.md
-§7.6) are dropped like any other owned value; no program needs
+`HashMap`, `Dict`, `Set`, `Deque`, `BTree`, `Box`, `Rc`, `Arc` —
+docs/MEMORY.md §7.6) are dropped like any other owned value; no program needs
 `string_free` / `vec_free` / `map_free`, which remain as an explicit early
 release. Each owning
 binding carries a drop flag, so a value is released exactly once
