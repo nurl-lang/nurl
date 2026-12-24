@@ -2,14 +2,79 @@ COMPILE OK
 LINK OK
 EXIT 0
 OUTPUT
-hex(255)=00000000000000ff
-tp=00-00000000000000000000000012345678-00000000beefcafe-01
-parsed ok=1 trace=305419896 span=3203386110
-round-trip: true
-active (fresh): false
-active (set): true
-cur trace=305419896
-active (cleared): false
-tp(big)=00-0000000000000000ffffffffffffffff-ffffffffffffffff-01
-high-bit round-trip: true
-bad ok=0
+00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01 → 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00 → 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00
+00-ffffffffffffffffffffffffffffffff-ffffffffffffffff-ff → 00-ffffffffffffffffffffffffffffffff-ffffffffffffffff-03
+00-00000000000000000000000000000000-00f067aa0ba902b7-01 → none
+00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01 → none
+00-0000000000000000a3ce929d0e0e4736-00f067aa0ba902b7-01 → 00-0000000000000000a3ce929d0e0e4736-00f067aa0ba902b7-01
+00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01 → none
+00-4bf92f3577b34da6a3ce929d0e0e473-00f067aa0ba902b7-01 → none
+00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-more → none
+00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1 → none
+00_4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01 → none
+ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01 → none
+cc-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01 → 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+cc-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-more → 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+cc-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01.more → none
+ → none
+congo=t61rcWkgMzE,rojo=00f067aa0ba902b7 → [congo=t61rcWkgMzE,rojo=00f067aa0ba902b7]
+ a=1 ,	b=2,, c=x y , → [a=1,b=2,c=x y]
+a=1,a=2 → [a=1,a=2]
+tenant@vendor=1 → [tenant@vendor=1]
+0a@v=1 → [0a@v=1]
+0a=1 → [0a=1]
+a@0=1 → [a@0=1]
+a@b@c=1 → [a@b@c=1]
+@v=1 → []
+A=1 → []
+a → []
+a= → []
+=1 → []
+a=1=2 → []
+a=1,b,c=3 → []
+a key of 256: yes
+a key of 257: no
+a value of 256: yes
+a value of 257: no
+32 members: yes
+the 33rd pushes the last out: yes
+33 members: no
+512 bytes: a128 b128 c128 d125, in all 512
+…and one put in it: n3 a128 b128 c128, in all 390
+…and a long one: a128 b128 c128 d125, in all 512
+513 bytes: a128 b128 c128, in all 386
+long and short ones: a200 b100 d100, in all 402
+the first one long: b128 c128 d128, in all 386
+one of 513 bytes, an empty list: yes
+b=9,a=1,c=3
+d=4,a=1,b=2,c=3
+a=1,b=2,c=3
+a=1,b=2,c=3
+b=2,c=3
+a=1,b=2,c=3
+the last one gone, empty: yes
+a=9,ab=0,b=3
+ab=0,b=3
+3
+no such key: yes
+no headers: none
+a state alone: none
+both: traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+tracestate: a=1
+two states: traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+tracestate: a=1,b=2
+a bad state: traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+two parents: none
+8192 bytes in one header: a255 a255, in all 511
+and in two: a255 a255, in all 511
+one byte more, no list: yes
+a root is valid and sampled: yes
+a child is in its trace: yes
+two roots differ: yes
+the ids have their digits: yes
+none at first: yes
+root is current: yes
+child is current: yes
+root again after a panic: yes
+none at the end: yes

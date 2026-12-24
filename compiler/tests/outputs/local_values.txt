@@ -1,0 +1,21 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+at first: nobody -1
+with alice: alice, who has a name of some length 1
+a fiber: alice, who has a name of some length 1
+it had 1
+as bob: bob 2
+a fiber of bob's: bob 2
+drop bob
+alice again: alice, who has a name of some length 2
+the starter keeps its own: alice, who has a name of some length 1
+as carol: carol 1
+drop carol
+after a panic: alice, who has a name of some length 1
+a thread: alice, who has a name of some length 1
+without a user: nobody 1
+alice stays: alice, who has a name of some length 1
+drop alice
+at the end: nobody 1

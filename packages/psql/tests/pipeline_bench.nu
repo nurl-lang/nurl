@@ -41,11 +41,9 @@ $ `src/pg.nu`
     : ~ i k 0
     ~ < k n {
         : i x + base k
-        : ( Vec PgVal ) ps ( vec_new [PgVal] )
-        ( vec_push [PgVal] ps @ PgVal { PgInt x } )
-        ?? ( pg_query_params c `SELECT $1::int4 + 1` ps ) {
+        ?? ( pg_query c `SELECT $1::int4 + 1` [PgVal | ( pg_i x )] ) {
             T r → {
-                : i got ?? ( pg_row_i r 0 0 ) { T v → v F → -1 }
+                : i got ?? ( pg_get_i ( pg_row r 0 ) 0 ) { T o → ?? o { T v → v F → -1 } F _ → -1 }
                 ? != got + x 1 { : i _w ( atomic_add wrong 1 ) } {}
             }
             F _ → { : i _e ( atomic_add wrong 1 ) }
@@ -67,7 +65,14 @@ $ `src/pg.nu`
     : String db ( env_or `PSQL_TEST_DB` `postgres` )
     : String fibers_s ( env_or `PSQL_BENCH_FIBERS` `1 8 32 128` )
     : i per ( env_int `PSQL_BENCH_QUERIES` 2000 )
-    : PgConn c ?? ( pg_connect ( string_data host ) port ( string_data user ) ( string_data pw ) ( string_data db ) 0 ) {
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host host
+    = . cfg port port
+    = . cfg user user
+    = . cfg password pw
+    = . cfg database db
+    = . cfg sslmode # PgSslMode PgSslDisable
+    : PgConn c ?? ( pg_connect cfg ) {
         T x → x
         F e → { ( nurl_print `connect failed: ` ) ( nurl_print ( pg_err_name e ) ) ( nurl_print `\n` ) ^ 1 }
     }

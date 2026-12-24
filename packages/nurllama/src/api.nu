@@ -135,10 +135,11 @@ $ `deps/hub/src/hub.nu`
     String model
     String weights  // serve --weights (empty = none)
     b tools  // the loaded model (`name`) takes tools: set with its name
+    b sees  // … and has its vision tower: a PNG or JPEG is an image to it
 }
 
 @ __api_cfg0 → ( Locked ApiCfg ) {
-    ^ ( locked_new [ApiCfg] @ ApiCfg { ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) F } )
+    ^ ( locked_new [ApiCfg] @ ApiCfg { ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) F F } )
 }
 
 : ( Locked ApiCfg ) g_api_cfg ( __api_cfg0 )
@@ -256,13 +257,21 @@ $ `deps/hub/src/hub.nu`
 
 @ __api_set_model s m → v { ( __api_cfg_set 3 m ) }
 
-// The model loaded now (`name`, "" none) and whether its template takes
-// tools, set together.
-@ __api_set_loaded s name b takes → v {
+// The model loaded now (`name`, "" none), whether its template takes tools
+// and whether it has its vision tower, set together.
+@ __api_set_loaded s name b takes b sees → v {
     : ~ ApiCfg c ( locked_take [ApiCfg] g_api_cfg )
     = . c name ( string_from name )
     = . c tools takes
+    = . c sees sees
     ( locked_restore [ApiCfg] g_api_cfg c )
+}
+
+// … its name and whether it sees, as they were at one moment.
+: ApiLoaded { String name b sees }
+
+@ __api_loaded → ApiLoaded {
+    ^ ( locked_apply [ApiCfg ApiLoaded] g_api_cfg \ inout ApiCfg c → ApiLoaded { ^ @ ApiLoaded { ( string_clone . c name ) . c sees } } )
 }
 
 // Whether a chat with `model` may be offered tools, asked before the
@@ -300,7 +309,7 @@ $ `deps/hub/src/hub.nu`
     // (an image's rows are the projector's: another model's differ)
     ( locked_set [( Vec VisMemo )] g_api_vismemo ( vec_new [VisMemo] ) )
     ( locked_set [? Llm] g_api_llm @ ?Llm { F } )
-    ( __api_set_loaded `` F )
+    ( __api_set_loaded `` F F )
 }
 
 // ── before the first request ────────────────────────────────────────
@@ -480,7 +489,9 @@ $ `deps/hub/src/hub.nu`
             // a vision projector for it: on a device the model does not use
             // when one has room (loaded first, so a model that spreads out
             // sees what is left), else on the model's — its memory then
-            // comes off the context
+            // comes off the context. One that wants memory only while it
+            // reads an image (`lent`) works beside the model, whose expert
+            // cache lends it
             // (none looked for when the model reads no images: an unrelated
             // mmproj beside it takes nothing off its context)
             : ~ String mmdisp ( string_new )
@@ -488,12 +499,14 @@ $ `deps/hub/src/hub.nu`
             : ~ b vis_done F
             ?? mmp {
                 T mp → {
-                    : i need ( vis_reserve ( string_data mp ) ( vis_max_tokens ) )
-                    : GpuKit sk ( llm_spare_kit + need 268435456 )
-                    // (a spare device that cannot take it after all: the
-                    // model's device, its memory off the context)
-                    ? ( gk_ok sk ) { = vis_done ( __api_vis_open sk T mp mmdisp ) } {}
-                    ? vis_done {} { ( llm_set_reserve need ) }
+                    : VisNeed need ( vis_need ( string_data mp ) )
+                    ? . need lent {} {
+                        : GpuKit sk ( llm_spare_kit + . need bytes 268435456 )
+                        // (a spare device that cannot take it after all: the
+                        // model's device, its memory off the context)
+                        ? ( gk_ok sk ) { = vis_done ( __api_vis_open sk T mp mmdisp ) } {}
+                    }
+                    ? vis_done {} { ( llm_set_reserve . need bytes . need lent ) }
                 }
                 F → {}
             }
@@ -508,7 +521,7 @@ $ `deps/hub/src/hub.nu`
             ( llm_open_st ( string_data path ) ( string_data ( __api_cfg_weights ) ) wctx )
             ( llm_open ( string_data path ) wctx )
             ( llm_stage_set LM_IDLE 0 `` )
-            ( llm_set_reserve 0 )
+            ( llm_set_reserve 0 F )
             ?? lr {
                 T m → {
                     : String dm ( string_from `loaded ` )
@@ -538,7 +551,7 @@ $ `deps/hub/src/hub.nu`
                     = g_api_style style
                     = g_api_tfmt tfmt
                     = g_api_tools takes
-                    ( __api_set_loaded name takes )
+                    ( __api_set_loaded name takes ( __api_vision_on ) )
                     : b _ht ( llm_heat_load m ( string_data ( __api_heat_path name ) ) )
                     ^ ( string_new )
                 }
@@ -895,7 +908,7 @@ $ `deps/hub/src/hub.nu`
     i t_req
     i load_ns
     i prompt_ns
-    // the images the prompt's <|image_pad|> placeholders stand for, in
+    // the images the prompt's placeholders (ImgToks) stand for, in
     // order (their files' bytes: PNG or JPEG)
     ( Vec ( Vec u ) ) images
     // the web chat's MCP tools (__web_stream_gen): `more` a reply's calls
@@ -1687,22 +1700,62 @@ $ `deps/hub/src/hub.nu`
     ^ start
 }
 
-// The token a prompt's image placeholder is (<|image_pad|>), -1 when the
-// vocabulary has none.
-@ __api_pad_id Tok t → i { ^ ( tok_id_of t `<|image_pad|>` ) }
+// How a prompt spells an image, by the model's vocabulary: `pad` once for
+// each of its tokens — and it is the one placeholder the image has in the
+// prompt (-1: the model has none). Qwen's is <|image_pad|>; Mistral's [IMG],
+// with [IMG_BREAK] behind each of the image's rows but the last and [IMG_END]
+// behind that one (`brk` ≥ 0).
+: ImgToks { i pad i brk i end }
 
-// `ids` with its first image placeholders each repeated as many times as
-// its image has tokens (`counts`, in order; placeholders past them kept).
-@ __api_expand_pads ( Vec i ) ids i pad ( Vec i ) counts → ( Vec i ) {
+@ __api_img_toks Tok t → ImgToks {
+    : i q ( tok_id_of t `<|image_pad|>` )
+    ? >= q 0 { ^ @ ImgToks { q -1 -1 } } {}
+    : i p ( tok_id_of t `[IMG]` )
+    : i b ( tok_id_of t `[IMG_BREAK]` )
+    : i e ( tok_id_of t `[IMG_END]` )
+    ^ ? & & >= p 0 >= b 0 >= e 0 @ ImgToks { p b e } @ ImgToks { -1 -1 -1 }
+}
+
+// The prompt tokens an image of nx × ny is.
+@ __api_img_len ImgToks it i nx i ny → i { ^ + * nx ny ? >= . it brk 0 ny 0 }
+
+// Those tokens, onto `o`.
+@ __api_img_push ImgToks it i nx i ny inout ( Vec i ) o → v {
+    : ~ i y 0
+    ~ < y ny {
+        : ~ i x 0
+        ~ < x nx { ( vec_push [i] o . it pad ) = x + x 1 }
+        ? >= . it brk 0 { ( vec_push [i] o ? == + y 1 ny . it end . it brk ) } {}
+        = y + y 1
+    }
+}
+
+// A prompt's tokens, and for each image placeholder among them the number of
+// the image behind it, -1 for none (chat_spell_images): the same word in
+// somebody's text is a word.
+: ImgPrompt { ( Vec i ) ids ( Vec i ) pads }
+
+@ __api_prompt_ids Tok t String marked i nimg → ImgPrompt {
+    ? == nimg 0 { ^ @ ImgPrompt { ( tok_encode t ( string_data marked ) T ) ( vec_new [i] ) } } {}
+    : ChatSpelled sp ( chat_spell_images >= . ( __api_img_toks t ) brk 0 marked )
+    ^ @ ImgPrompt { ( tok_encode t ( string_data . sp text ) T ) ( vec_clone [i] . sp pads ) }
+}
+
+// The tokens with each image's placeholder made its image's (`grids`: two
+// numbers an image, across and down, in order; placeholders past them kept).
+@ __api_expand_pads ImgPrompt pr ImgToks it ( Vec i ) grids → ( Vec i ) {
+    : ( Vec i ) ids . pr ids
     : ~ ( Vec i ) o ( vec_with_cap [i] ( vec_len [i] ids ) )
     : ~ i ii 0
+    : ~ i np 0
     : ~ i k 0
     ~ < k ( vec_len [i] ids ) {
         : i id ( vec_at [i] ids k )
-        ? & == id pad < ii ( vec_len [i] counts ) {
-            : ~ i r 0
-            ~ < r ( vec_at [i] counts ii ) { ( vec_push [i] o pad ) = r + r 1 }
-            = ii + ii 1
+        : b here & == id . it pad ( __api_pad_real pr np )
+        ? == id . it pad { = np + np 1 } {}
+        ? & here < ii ( vec_len [i] grids ) {
+            ( __api_img_push it ( vec_at [i] grids ii ) ( vec_at [i] grids + ii 1 ) o )
+            = ii + ii 2
         } { ( vec_push [i] o id ) }
         = k + k 1
     }
@@ -1727,30 +1780,39 @@ $ `deps/hub/src/hub.nu`
     ^ o
 }
 
-// The tokens image `b` takes, when the memo knows it; -1 when not.
-@ __api_vis_memo_tokens ( Vec u ) b → i {
+@ __api_pad_real ImgPrompt pr i k → b { ^ ?? ( vec_get [i] . pr pads k ) { T r → >= r 0 F → F } }
+
+// The tokens image `b` takes in a prompt, when the memo knows it; -1 when not.
+@ __api_vis_memo_tokens ImgToks it ( Vec u ) b → i {
     : ( Vec i ) h ( __api_img_hash b )
     : ( Vec VisMemo ) memo ( locked_take [( Vec VisMemo )] g_api_vismemo )
     : ~ i r -1
     : ~ i k 0
     ~ < k ( vec_len [VisMemo] memo ) {
         : VisMemo e ( vec_at [VisMemo] memo k )
-        ? & == . e h1 ( vec_at [i] h 0 ) == . e h2 ( vec_at [i] h 1 ) { = r * . . e o nx . . e o ny } {}
+        ? & == . e h1 ( vec_at [i] h 0 ) == . e h2 ( vec_at [i] h 1 ) { = r ( __api_img_len it . . e o nx . . e o ny ) } {}
         = k + k 1
     }
     ( locked_restore [( Vec VisMemo )] g_api_vismemo memo )
     ^ r
 }
 
-// Why prompt `ids` cannot carry `nimg` images ("" it can): one image
-// placeholder each (a prompt without images may spell any).
-@ __api_pad_check Tok t ( Vec i ) ids i nimg → String {
+// Why prompt `pr` cannot carry `nimg` images ("" it can): the model's
+// vocabulary has no word for an image, or the marks are not one an image.
+@ __api_pad_check Tok t ImgPrompt pr i nimg → String {
     ? == nimg 0 { ^ ( string_new ) } {}
-    : i pad ( __api_pad_id t )
+    : i pad . ( __api_img_toks t ) pad
     : ~ i np 0
+    : ~ i seen 0
     : ~ i k 0
-    ~ < k ( vec_len [i] ids ) { ? == ( vec_at [i] ids k ) pad { = np + np 1 } {} = k + k 1 }
-    ? == np nimg { ^ ( string_new ) } {}
+    ~ < k ( vec_len [i] . pr ids ) {
+        ? == ( vec_at [i] . pr ids k ) pad {
+            ? ( __api_pad_real pr seen ) { = np + np 1 } {}
+            = seen + seen 1
+        } {}
+        = k + k 1
+    }
+    ? & == np nimg == seen ( vec_len [i] . pr pads ) { ^ ( string_new ) } {}
     : String em ( string_from `the prompt has ` ) ( string_push_int em np ) ( string_push_str em ` image placeholder(s) for ` )
     ( string_push_int em nimg ) ( string_push_str em ` image(s)` )
     ^ em
@@ -1761,12 +1823,13 @@ $ `deps/hub/src/hub.nu`
 // generation that follows; under g_api_gen). Negative: an image could not
 // be read — `err` says why.
 @ __api_img_extra Llm m ( Vec ( Vec u ) ) imgs inout String err → i {
+    : ImgToks it ( __api_img_toks ( llm_tok m ) )
     : ~ i extra 0
     : ~ i k 0
     ~ < k ( vec_len [( Vec u )] imgs ) {
         : ( Vec u ) b ( vec_at [( Vec u )] imgs k )
         ?? ( __api_vis_rows m b ( __api_img_hash b ) ) {
-            T o → { = extra + extra - * . o nx . o ny 1 }
+            T o → { = extra + extra - ( __api_img_len it . o nx . o ny ) 1 }
             F e → {
                 = err ( string_from `image ` ) ( string_push_int err + k 1 ) ( string_push_str err `: ` ) ( string_push_str err ( string_data e ) )
                 ^ -1
@@ -1775,6 +1838,24 @@ $ `deps/hub/src/hub.nu`
         = k + k 1
     }
     ^ extra
+}
+
+// Image `im` through the tower, when there is one.
+@ __api_vis_run Llm m ? Vis cur Image im → !VisOut String {
+    ?? cur {
+        T v → {
+            // (the memory it works in from the model's expert cache, when it
+            // streams its experts)
+            : ( Vec GkBuf ) lent ( llm_lend m ( vis_scratch v . im width . im height ) )
+            : ~ ! VisOut String res @ !VisOut String { F ( string_new ) }
+            // (given back whatever happens)
+            : !v PanicInfo pr ( recover \ → v { = res ( vis_encode v im lent ) } )
+            ( llm_lend_back m lent )
+            ?? pr { T _ → {} F pi → { = res @ !VisOut String { F ( string_from ( string_data . pi msg ) ) } } }
+            ^ res
+        }
+        F → { ^ @ !VisOut String { F ( string_from `this model has no vision projector, so it cannot see images (put its mmproj-*.gguf beside the model, or pull it from the model's repository)` ) } }
+    }
 }
 
 // The rows of image `b`: from the memo, or through the vision tower.
@@ -1798,10 +1879,9 @@ $ `deps/hub/src/hub.nu`
     ( locked_restore [( Vec VisMemo )] g_api_vismemo memo )
     ?? ( image_decode b ) {
         T im → {
-            : ?Vis cur ( locked_take [? Vis] g_api_vis )
-            : ~ ! VisOut String res @ !VisOut String { F ( string_from `this model has no vision projector, so it cannot see images (put its mmproj-*.gguf beside the model, or pull it from the model's repository)` ) }
-            ?? cur { T v → { = res ( vis_encode v im ) } F → {} }
-            ( locked_restore [? Vis] g_api_vis cur )
+            : ~ ! VisOut String res @ !VisOut String { F ( string_from `the vision tower did not run` ) }
+            // (in place: a panic on the way leaves the tower where it is)
+            ( locked_update [? Vis] g_api_vis \ inout ? Vis cur → v { = res ( __api_vis_run m cur im ) } )
             // (the model's device current again: the tower's may be another)
             : b _rb ( llm_bind_thread m )
             ?? res {
@@ -1822,30 +1902,38 @@ $ `deps/hub/src/hub.nu`
     }
 }
 
-// The request's images into the model: each image placeholder of `ids`
-// (the template's one <|image_pad|> an image) becomes as many as the image
-// has tokens, the tokens' rows and places go to the model (llm_set_media),
-// `keys` is `ids` with each image's tokens standing for that image, and
-// `counts` its tokens an image. No images: a text-only sequence. Empty:
-// done; else why not.
-@ __api_media Llm m Tok t inout ( Vec i ) ids inout ( Vec i ) keys inout ( Vec i ) counts ( Vec ( Vec u ) ) imgs → String {
+// The request's images into the model: `ids` is prompt `pr` with each image's
+// placeholder (the template writes one an image) made the image's tokens, whose
+// rows and places go to the model (llm_set_media), `keys` is `ids` with each
+// image's tokens standing for that image, and `grids` its tokens across and
+// down. No images: a text-only sequence. Empty: done; else why not.
+@ __api_media Llm m Tok t ImgPrompt pr inout ( Vec i ) ids inout ( Vec i ) keys inout ( Vec i ) grids ( Vec ( Vec u ) ) imgs → String {
     : i nimg ( vec_len [( Vec u )] imgs )
+    = ids ( vec_clone [i] . pr ids )
     ? == nimg 0 {
         = keys ( vec_clone [i] ids )
         : b _m ( llm_set_media m ( vec_new [i] ) ( vec_new [u] ) )
         ^ ( string_new )
     } {}
     ? ( llm_media_ok m ) {} { ^ ( string_from `this model cannot see images` ) }
-    : String pe ( __api_pad_check t ids nimg )
+    : String pe ( __api_pad_check t pr nimg )
     ? > ( string_len pe ) 0 { ^ pe } {}
-    : i pad ( __api_pad_id t )
+    : ImgToks it ( __api_img_toks t )
     : ~ i k 0
     : ~ ( Vec u ) rows ( vec_new [u] )
     : ~ ( Vec i ) grid ( vec_new [i] )
     : ~ ( Vec i ) hs ( vec_new [i] )
+    // (in the order the prompt has them: a template may have moved a message)
+    : ( Vec i ) order ( vec_new [i] )
+    ~ < k ( vec_len [i] . pr pads ) {
+        : i num ( vec_at [i] . pr pads k )
+        ? & >= num 0 < num nimg { ( vec_push [i] order num ) } {}
+        = k + k 1
+    }
+    ? == nimg ( vec_len [i] order ) {} { ^ ( string_from `the prompt's images are not the request's` ) }
     = k 0
     ~ < k nimg {
-        : ( Vec u ) b ( vec_at [( Vec u )] imgs k )
+        : ( Vec u ) b ( vec_at [( Vec u )] imgs ( vec_at [i] order k ) )
         : ( Vec i ) h ( __api_img_hash b )
         ?? ( __api_vis_rows m b h ) {
             T o → {
@@ -1863,21 +1951,31 @@ $ `deps/hub/src/hub.nu`
     : ~ ( Vec i ) nids ( vec_with_cap [i] ( vec_len [i] ids ) )
     : ~ ( Vec i ) nkeys ( vec_with_cap [i] ( vec_len [i] ids ) )
     : ~ ( Vec i ) spans ( vec_new [i] )
-    = counts ( vec_new [i] )
     : ~ i ii 0
+    : ~ i np 0
     = k 0
     ~ < k ( vec_len [i] ids ) {
         : i id ( vec_at [i] ids k )
-        ? & == id pad < ii nimg {
+        : b here & == id . it pad ( __api_pad_real pr np )
+        ? == id . it pad { = np + np 1 } {}
+        ? & here < ii nimg {
             : i nx ( vec_at [i] grid * ii 2 )
             : i ny ( vec_at [i] grid + * ii 2 1 )
-            : i nt * nx ny
+            : i at ( vec_len [i] nids )
             // (the key: negative, so no token id is one)
             : i key - -1 + ( vec_at [i] hs * ii 2 ) * 2147483648 % ( vec_at [i] hs + * ii 2 1 ) 1048576
-            ( vec_push [i] spans ( vec_len [i] nids ) ) ( vec_push [i] spans nt ) ( vec_push [i] spans nx ) ( vec_push [i] spans ny )
-            ( vec_push [i] counts nt )
-            : ~ i r 0
-            ~ < r nt { ( vec_push [i] nids pad ) ( vec_push [i] nkeys key ) = r + r 1 }
+            // (one span, or one a row where a token of the prompt's own
+            // stands behind each)
+            : i ns ? >= . it brk 0 ny 1
+            : i sl / * nx ny ns
+            : ~ i y 0
+            ~ < y ns {
+                ( vec_push [i] spans + at * y + sl 1 ) ( vec_push [i] spans sl ) ( vec_push [i] spans nx ) ( vec_push [i] spans / ny ns )
+                = y + y 1
+            }
+            ( __api_img_push it nx ny nids )
+            : ~ i r at
+            ~ < r ( vec_len [i] nids ) { ( vec_push [i] nkeys key ) = r + r 1 }
             = ii + ii 1
         } {
             ( vec_push [i] nids id ) ( vec_push [i] nkeys id )
@@ -1886,6 +1984,7 @@ $ `deps/hub/src/hub.nu`
     }
     = ids nids
     = keys nkeys
+    = grids grid
     ? ( llm_set_media m spans rows ) {} { ^ ( string_from `the vision tower's rows do not fit this model` ) }
     ^ ( string_new )
 }
@@ -1971,16 +2070,18 @@ $ `deps/hub/src/hub.nu`
     ( __api_set_last `` )
     : Llm m ( __api_llm )
     : Tok t ( Tok_share ( llm_tok m ) )
-    : ~ ( Vec i ) ids ( tok_encode t ( string_data . rq prompt ) T )
+    : i nimg ( vec_len [( Vec u )] . rq images )
+    : ImgPrompt pr ( __api_prompt_ids t . rq prompt nimg )
+    : ~ ( Vec i ) ids ( vec_new [i] )
     // the images: each placeholder becomes its image's tokens
     : ~ ( Vec i ) keys ( vec_new [i] )
-    : ~ ( Vec i ) icounts ( vec_new [i] )
+    : ~ ( Vec i ) igrids ( vec_new [i] )
     : i tm0 ( monotonic_ns )
-    : String merr ( __api_media m t ids keys icounts . rq images )
+    : String merr ( __api_media m t pr ids keys igrids . rq images )
     ? > ( string_len merr ) 0 { ^ ( __api_fail c rq 400 ( string_data merr ) `` ) } {}
-    ? > ( vec_len [i] icounts ) 0 {
+    ? > ( vec_len [i] igrids ) 0 {
         : String vm ( string_from `  (` )
-        ( string_push_int vm ( vec_len [i] icounts ) ) ( string_push_str vm ` image(s) read in ` )
+        ( string_push_int vm / ( vec_len [i] igrids ) 2 ) ( string_push_str vm ` image(s) read in ` )
         ( string_push_int vm / - ( monotonic_ns ) tm0 1000000 ) ( string_push_str vm ` ms)` )
         ( weblog ( string_data vm ) )
     } {}
@@ -2048,7 +2149,7 @@ $ `deps/hub/src/hub.nu`
                 : i he ( chat_history_end g_api_style . rq prompt )
                 ? > he 0 {
                     : String hp ( string_substr . rq prompt 0 he )
-                    : ( Vec i ) hids ( __api_expand_pads ( tok_encode t ( string_data hp ) T ) ( __api_pad_id t ) icounts )
+                    : ( Vec i ) hids ( __api_expand_pads ( __api_prompt_ids t hp nimg ) ( __api_img_toks t ) igrids )
                     : i hn ( vec_len [i] hids )
                     : ~ b pre < hn nprompt
                     : ~ i k 0
@@ -2224,10 +2325,6 @@ $ `deps/hub/src/hub.nu`
     } {}
 }
 
-// An image's placeholder in a prompt, as Qwen-VL's template writes it: the
-// one <|image_pad|> becomes the image's tokens (__api_media).
-: s API_IMG_MARK `<|vision_start|><|image_pad|><|vision_end|>`
-
 // An image a request carries inline: a data: URL (`data:image/png;base64,…`)
 // or bare base64 — its bytes, or why not.
 @ __api_img_data s url inout ( Vec ( Vec u ) ) imgs → String {
@@ -2278,7 +2375,7 @@ $ `deps/hub/src/hub.nu`
                                 }
                                 : String ie ( __api_img_data ( string_data url ) imgs )
                                 ? > ( string_len ie ) 0 { ^ ie } {}
-                                ( string_push_str out API_IMG_MARK )
+                                ( string_push_str out ( string_data ( chat_image_mark - ( vec_len [( Vec u )] imgs ) 1 ) ) )
                                 = last_text F
                             } {
                                 ? ( nurl_str_eq tys `text` ) {} {
@@ -2728,7 +2825,7 @@ $ `deps/hub/src/hub.nu`
                                 ( string_push_str m ( string_data e ) )
                                 ^ m
                             } {}
-                            ( string_push_str out API_IMG_MARK )
+                            ( string_push_str out ( string_data ( chat_image_mark - ( vec_len [( Vec u )] imgs ) 1 ) ) )
                         }
                         F → {}
                     }
@@ -2777,7 +2874,7 @@ $ `deps/hub/src/hub.nu`
         // ollama's `think` is the template's enable_thinking
         : ~ ChatOpts opts ( chat_opts_none )
         ?? ( json_obj_get j `think` ) { T v → { ? ( json_is_bool v ) { = . opts thinking ? ( json_bool_val v ) 1 0 } {} } F → {} }
-        = . rq prompt ( chat_render_opts g_api_style msgs opts )
+        = . rq prompt ( chat_render_marked g_api_style msgs opts )
     }
     = . rq stream ( __api_bool j `stream` T )
     = . rq npredict ( __api_opt_i j `num_predict` 128 )
@@ -3042,7 +3139,7 @@ $ `deps/hub/src/hub.nu`
     ? oai {
         ? == proto API_OAI_CHAT {
             = . opts tfmt g_api_tfmt
-            = . rq prompt ( chat_render_opts g_api_style msgs opts )
+            = . rq prompt ( chat_render_marked g_api_style msgs opts )
             // a forced call: the reply is begun with it
             ? . rq tools_on {
                 = . rq prefill ( chat_tool_prefill opts . rq prompt )
@@ -3943,17 +4040,17 @@ $ `deps/hub/src/hub.nu`
         } { = note ( string_from `this model's chat template takes no tools: the MCP servers' tools are not offered to it` ) }
     } {}
     : b tools_on > ( json_arr_len . opts tools ) 0
-    : String prompt ( chat_render_opts g_api_style msgs opts )
+    : String prompt ( chat_render_marked g_api_style msgs opts )
     ?? ( __api_llm_opt ) {
         T m → {
             : Tok t ( Tok_share ( llm_tok m ) )
             : ~ String ierr ( string_new )
-            : ( Vec i ) pids ( tok_encode t ( string_data prompt ) T )
-            // (an image placeholder typed into the text: refused before the
-            // turn is stored, so it can be sent again with its files)
-            : String pe ( __api_pad_check t pids ( vec_len [( Vec u )] imgs ) )
+            : ImgPrompt pr ( __api_prompt_ids t prompt ( vec_len [( Vec u )] imgs ) )
+            : ( Vec i ) pids ( vec_clone [i] . pr ids )
+            // (refused before the turn is stored, so it can be sent again
+            // with its files)
+            : String pe ( __api_pad_check t pr ( vec_len [( Vec u )] imgs ) )
             ? > ( string_len pe ) 0 {
-                ( string_push_str pe ` — the text spells an image placeholder (<|image_pad|>); take it out` )
                 ^ ( __api_error_chunked c API_WEB 400 ( string_data pe ) `` )
             } {}
             : i extra ( __api_img_extra m imgs ierr )
@@ -4044,7 +4141,7 @@ $ `deps/hub/src/hub.nu`
             : b _n2 ( json_obj_set fn `text` ( json_str_lit ( string_data nt ) ) )
             ? ( __api_write_str c ( __web_frame fn ) ) {} { ^ T }
         } {}
-        = . rq prompt ( chat_render_opts g_api_style msgs opts )
+        = . rq prompt ( chat_render_marked g_api_style msgs opts )
         = . rq think_open ( chat_think_opened g_api_style . rq prompt )
         = r ( __api_generate c rq )
     }
@@ -4236,7 +4333,7 @@ $ `deps/hub/src/hub.nu`
                                             ? ( __web_is_image bs ) {
                                                 ? == mode 1 {
                                                     ( vec_push [( Vec u )] imgs bs )
-                                                    ( string_push_str pre API_IMG_MARK )
+                                                    ( string_push_str pre ( string_data ( chat_image_mark - ( vec_len [( Vec u )] imgs ) 1 ) ) )
                                                 } {}
                                                 = seen T
                                             } {}
@@ -4327,6 +4424,7 @@ $ `deps/hub/src/hub.nu`
     : ~ String mime ?? ( header_get . req headers `Content-Type` ) { T v → v F → ( string_new ) }
     = mime ( string_trim mime )
     ? | == 0 ( string_len mime ) > ( string_len mime ) 200 { = mime ( string_from `application/octet-stream` ) } {}
+    = mime ( __web_type_of . req body mime )
     : String dir ( __web_uploads_dir )
     : !v IoErr _d ( dir_create_all ( string_data dir ) )
     : String file ( uuid_v4 )
@@ -4353,6 +4451,21 @@ $ `deps/hub/src/hub.nu`
     : b _4 ( json_obj_set o `size` ( json_int size ) )
     : String txt ( json_stringify o )
     ^ ( __web_json resp ( string_data txt ) )
+}
+
+// The type of an uploaded file labelled `mime`, by its bytes where the label
+// says a picture, video or sound, or nothing: what the page tells of a file —
+// whether the model sees it — goes by the type. A PNG or a JPEG is one; what
+// says so and is not is some file; and a text the model is given whole is a
+// text (browsers call TypeScript's .ts a video).
+@ __web_type_of ( Vec u ) body String mime → String {
+    : s m ( string_data mime )
+    : b svg != 0 ( nurl_str_starts m `image/svg` )
+    ? & ( __web_may_be_image m ) ( __web_is_image body ) { ^ ( string_from ? == ( vec_at [u] body 0 ) 137 `image/png` `image/jpeg` ) } {}
+    : b media & ! svg | | != 0 ( nurl_str_starts m `image/` ) != 0 ( nurl_str_starts m `video/` ) != 0 ( nurl_str_starts m `audio/` )
+    ? & & media <= ( vec_len [u] body ) WEB_TEXT_MAX ( opt_is_some [String] ( __web_as_text body ) ) { ^ ( string_from `text/plain` ) } {}
+    ? | != 0 ( nurl_str_eq m `image/png` ) != 0 ( nurl_str_eq m `image/jpeg` ) { ^ ( string_from `application/octet-stream` ) } {}
+    ^ ( string_clone mime )
 }
 
 // The type a browser may show `m0` in place as ("": it downloads): the
@@ -4495,13 +4608,14 @@ $ `deps/hub/src/hub.nu`
                 = . opts tools . ( mcp_offer ) tools
                 = . opts tfmt g_api_tfmt
             } {}
-            : String prompt ( chat_render_opts g_api_style msgs opts )
-            : ( Vec i ) ids ( tok_encode t ( string_data prompt ) T )
+            : String prompt ( chat_render_marked g_api_style msgs opts )
+            : ( Vec i ) ids ( vec_clone [i] . ( __api_prompt_ids t prompt ( vec_len [( Vec u )] imgs ) ) ids )
+            : ImgToks it ( __api_img_toks t )
             : ~ i extra 0
             : ~ b exact T
             : ~ i k 0
             ~ < k ( vec_len [( Vec u )] imgs ) {
-                : i nt ( __api_vis_memo_tokens ( vec_at [( Vec u )] imgs k ) )
+                : i nt ( __api_vis_memo_tokens it ( vec_at [( Vec u )] imgs k ) )
                 ? >= nt 0 { = extra + extra - nt 1 } { = extra + extra 255 = exact F }
                 = k + k 1
             }
@@ -4623,9 +4737,12 @@ $ `deps/hub/src/hub.nu`
     }
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `current` ( json_str_lit ( string_data ( __api_cfg_model ) ) ) )
-    : b _2 ( json_obj_set o `resident` ( json_str_lit ( string_data ( __api_cfg_name ) ) ) )
+    : ApiLoaded now ( __api_loaded )
+    : b _2 ( json_obj_set o `resident` ( json_str_lit ( string_data . now name ) ) )
     : b _3 ( json_obj_set o `models` arr )
     : b _4 ( json_obj_set o `efforts` ( __api_efforts ( string_data ( __api_cfg_model ) ) ) )
+    // (whether the loaded model sees images; not known of one not loaded)
+    ? > ( string_len . now name ) 0 { : b _5 ( json_obj_set o `sees` ( json_bool . now sees ) ) } {}
     : HttpResponse resp ( response_new 200 )
     : String txt ( json_stringify o )
     ^ ( __web_json resp ( string_data txt ) )

@@ -1,0 +1,218 @@
+// stdlib/std/uninorm.nu — Unicode normalization: the four forms of a text.
+//
+//   ( utf8_nfc text )   → ?String   "é" as one code point: to compare and to store
+//   ( utf8_nfd text )   → ?String   "é" as e and an accent
+//   ( utf8_nfkc text )  → ?String   and "ﬁ" as fi, "①" as 1: to search, to compare names
+//   ( utf8_nfkd text )  → ?String
+//   ( uninorm_cps cps compat compose )  → ( Vec i )   any of the four, over code points
+//
+// F for bytes that are not UTF-8. A form of a text in that form is the text
+// itself; joining two texts in a form can give one that is not.
+//
+// Written by tools/gen_uninorm.py from tools/uninorm.nu.in and Unicode
+// @VERSION@: change those. The tables are read where they lie, as text: a
+// program does nothing for them at its start, and has them only when it calls
+// one of these. A mark is put in its place in a time linear in the text,
+// however many follow one letter.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/utf8.nu`
+
+// ── The tables ──────────────────────────────────────────────────────
+//
+// Numbers in base 64, the highest digit first, a line end after every 96
+// digits. The digits are the characters from # on, but for \ and those up to
+// the backtick. Every table is sorted by what it is searched by.
+
+@DATA@
+
+// The number of `n` digits at digit `at`.
+@ __un_num ( Slice u ) t i at i n → i {
+    : ~ i x 0
+    : ~ i k at
+    ~ < k + at n {
+        : i c ( slice_byte t + k / k 96 )
+        = x + * x 64 - c ? < c 92 35 40
+        = k + k 1
+    }
+    ^ x
+}
+
+// Which record of `size` digits starts with the code point `c`; -1: none.
+@ __un_find ( Slice u ) t i n i size i c → i {
+    : ~ i lo 0
+    : ~ i hi n
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        : i x ( __un_num t * mid size 3 )
+        ? == x c { ^ mid } {}
+        ? < x c { = lo + mid 1 } { = hi mid }
+    }
+    ^ -1
+}
+
+// The canonical combining class: 0 for a letter, more for a mark.
+@ __un_class ( Slice u ) t i c → i {
+    ? < c 768 { ^ 0 } {}
+    : ~ i lo 0
+    : ~ i hi __UN_CLASS_N
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        : i at * mid 8
+        ? < c ( __un_num t at 3 ) { = hi mid } {
+            ? > c ( __un_num t + at 3 3 ) { = lo + mid 1 } { ^ ( __un_num t + at 6 2 ) }
+        }
+    }
+    ^ 0
+}
+
+// What the starter `a` and `b` after it make; -1: nothing.
+@ __un_pair ( Slice u ) t i a i b → i {
+    // Hangul: a leading consonant and a vowel, or the two and a trailing one.
+    ? & & >= a 4352 < a 4371 & >= b 4449 < b 4470 { ^ + 44032 * 28 + * 21 - a 4352 - b 4449 } {}
+    ? & & >= a 44032 <= a 55203 & > b 4519 < b 4547 { ^ ? == 0 % - a 44032 28 + a - b 4519 -1 } {}
+    : ~ i lo 0
+    : ~ i hi __UN_PAIR_N
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        : i at * mid 9
+        : i x ( __un_num t at 3 )
+        : i y ( __un_num t + at 3 3 )
+        ? & == x a == y b { ^ ( __un_num t + at 6 3 ) } {}
+        ? | < x a & == x a < y b { = lo + mid 1 } { = hi mid }
+    }
+    ^ -1
+}
+
+// The marks from `from` to the end, a mark of a lower class first, those of
+// one class as they came.
+@ __un_order ( Vec i ) cps ( Vec i ) classes i from → v {
+    : i n - ( vec_len [i] cps ) from
+    ? < n 2 { ^ } {}
+    : ( Vec i ) c ( vec_with_cap [i] n )
+    : ( Vec i ) k ( vec_with_cap [i] n )
+    : ( Vec i ) many ( vec_with_cap [i] 256 )
+    : ~ i j 0
+    ~ < j 256 { ( vec_push [i] many 0 ) = j + j 1 }
+    = j 0
+    ~ < j n {
+        : i class ( slice_at [i] ( slice_from_vec [i] classes ) + from j )
+        ( vec_push [i] c ( slice_at [i] ( slice_from_vec [i] cps ) + from j ) )
+        ( vec_push [i] k class )
+        ( vec_set [i] many class + 1 ( slice_at [i] ( slice_from_vec [i] many ) class ) )
+        = j + j 1
+    }
+    // Where the marks of each class begin.
+    : ~ i at from
+    = j 0
+    ~ < j 256 {
+        : i here ( slice_at [i] ( slice_from_vec [i] many ) j )
+        ( vec_set [i] many j at )
+        = at + at here
+        = j + j 1
+    }
+    = j 0
+    ~ < j n {
+        : i class ( slice_at [i] ( slice_from_vec [i] k ) j )
+        : i to ( slice_at [i] ( slice_from_vec [i] many ) class )
+        ( vec_set [i] many class + to 1 )
+        ( vec_set [i] cps to ( slice_at [i] ( slice_from_vec [i] c ) j ) )
+        ( vec_set [i] classes to class )
+        = j + j 1
+    }
+}
+
+// The form of a text of code points: `compat` for the K forms, `compose` for
+// the C forms.
+@ uninorm_cps ( Vec i ) cps b compat b compose → ( Vec i ) {
+    : ( Slice u ) canon ( slice_of_str __UN_CANON )
+    : ( Slice u ) other ( slice_of_str __UN_COMPAT )
+    : ( Slice u ) pool ( slice_of_str __UN_POOL )
+    : ( Slice u ) class ( slice_of_str __UN_CLASS )
+    : ( Vec i ) out ( vec_with_cap [i] ( vec_len [i] cps ) )
+    : ( Vec i ) classes ( vec_with_cap [i] ( vec_len [i] cps ) )
+    // The marks since the last letter begin at `marks`; `sorted` until one has
+    // a lower class than the one before it.
+    : ~ i marks 0
+    : ~ b sorted T
+    ~ c cps {
+        : ~ i at 0
+        : ~ i len 0
+        ? >= c 160 {
+            : ~ i r -1
+            ? compat {
+                = r ( __un_find other __UN_COMPAT_N 7 c )
+                ? >= r 0 { = at ( __un_num other + * r 7 3 3 ) = len ( __un_num other + * r 7 6 1 ) } {}
+            } {}
+            ? < r 0 {
+                = r ( __un_find canon __UN_CANON_N 7 c )
+                ? >= r 0 { = at ( __un_num canon + * r 7 3 3 ) = len ( __un_num canon + * r 7 6 1 ) } {}
+            } {}
+        } {}
+        : b hangul & >= c 44032 <= c 55203
+        : i index - c 44032
+        ? hangul { = len ? == 0 % index 28 2 3 } {}
+        : ~ i k 0
+        ~ < k ? == len 0 1 len {
+            : i x ? hangul ? == k 0 + 4352 / index 588 ? == k 1 + 4449 / % index 588 28 + 4519 % index 28
+            ? == len 0 c ( __un_num pool * + at k 3 3 )
+            : i cls ( __un_class class x )
+            ? == cls 0 {
+                ? ! sorted { ( __un_order out classes marks ) } {}
+                = sorted T
+            } {
+                ? & > ( vec_len [i] out ) marks > ( slice_at [i] ( slice_from_vec [i] classes ) - ( vec_len [i] classes ) 1 ) cls { = sorted F } {}
+            }
+            ( vec_push [i] out x )
+            ( vec_push [i] classes cls )
+            ? == cls 0 { = marks ( vec_len [i] out ) } {}
+            = k + k 1
+        }
+    }
+    ? ! sorted { ( __un_order out classes marks ) } {}
+    ? ! compose { ^ out } {}
+
+    // Each code point goes into the last letter, if the two make one and
+    // nothing of its class or a higher one stands between.
+    : ( Slice u ) pair ( slice_of_str __UN_PAIR )
+    : ( Slice i ) from ( slice_from_vec [i] out )
+    : ( Slice i ) cls ( slice_from_vec [i] classes )
+    : ( Vec i ) made ( vec_with_cap [i] ( vec_len [i] out ) )
+    : ~ i letter -1  // where in `made`
+    : ~ i last 0  // the class of what was put after it; -1: nothing was
+    : ~ i k 0
+    ~ < k ( slice_len [i] from ) {
+        : i x ( slice_at [i] from k )
+        : i c ( slice_at [i] cls k )
+        : i one ? & >= letter 0 < last ? == c 0 1 c ( __un_pair pair ( slice_at [i] ( slice_from_vec [i] made ) letter ) x ) -1
+        ? >= one 0 { ( vec_set [i] made letter one ) } {
+            ? == c 0 { = letter ( vec_len [i] made ) = last -1 } { = last c }
+            ( vec_push [i] made x )
+        }
+        = k + k 1
+    }
+    ^ made
+}
+
+@ __un_form s text b compat b compose → ?String {
+    ? ! ( utf8_valid text ) { ^ @ ?String { F } } {}
+    // ASCII is every form of itself.
+    : ( Slice u ) t ( slice_of_str text )
+    : i n ( slice_len [u] t )
+    : ~ i k 0
+    ~ & < k n < ( slice_byte t k ) 128 { = k + k 1 }
+    ? == k n { ^ @ ?String { T ( string_from text ) } } {}
+    : ( Vec i ) cps ( utf8_codepoints text )
+    : ( Vec i ) form ( uninorm_cps cps compat compose )
+    ^ @ ?String { T ( utf8_from_codepoints form ) }
+}
+
+@ utf8_nfc s text → ?String { ^ ( __un_form text F T ) }
+
+@ utf8_nfd s text → ?String { ^ ( __un_form text F F ) }
+
+@ utf8_nfkc s text → ?String { ^ ( __un_form text T T ) }
+
+@ utf8_nfkd s text → ?String { ^ ( __un_form text T F ) }

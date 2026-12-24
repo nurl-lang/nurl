@@ -67,7 +67,9 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/option.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/char.nu`
+$ `stdlib/std/thread.nu`
 $ `stdlib/ext/json.nu`
+$ `stdlib/ext/uuid.nu`
 $ `deps/gguf/src/gguf.nu`
 
 : i CHAT_PLAIN 0
@@ -198,6 +200,77 @@ $ `deps/gguf/src/gguf.nu`
 @ __chat_role ChatMsg m → s { ^ ( string_data . m role ) }
 
 @ __chat_text ChatMsg m → s { ^ ( string_data . m content ) }
+
+// What stands for image `k` of a request in a message's text until a prompt
+// is made of it (chat_spell_images): its number between two words of this
+// process's own, each a random one beside U+FDD0 (a code point Unicode keeps
+// for a program's own use) — so no text that comes in has it, and an image
+// stays its message's wherever a template puts that. The words a dialect has
+// for an image may well be what somebody asks about.
+@ __chat_mark0 → ( Locked String ) { ^ ( locked_new [String] ( uuid_v4 ) ) }
+
+: ( Locked String ) g_chat_mark ( __chat_mark0 )
+
+@ __chat_mark_open → String {
+    : String o ( string_from `﷐` )
+    ( string_push_str o ( string_data ( locked_get [String] g_chat_mark ) ) )
+    ( string_push_char o 58 )
+    ^ o
+}
+
+@ __chat_mark_close → String {
+    : String o ( string_from `:` )
+    ( string_push_str o ( string_data ( locked_get [String] g_chat_mark ) ) )
+    ( string_push_str o `﷐` )
+    ^ o
+}
+
+@ chat_image_mark i k → String {
+    : String o ( __chat_mark_open )
+    ( string_push_int o k )
+    ( string_push_str o ( string_data ( __chat_mark_close ) ) )
+    ^ o
+}
+
+// A text with its images as the model spells them — `tekken`: Mistral's [IMG],
+// else Qwen-VL's words; its vocabulary's matter, whatever the chat template —
+// and the placeholders in it, in order: the number of the image behind each, -1 for one somebody
+// wrote — the token is the same.
+: ChatSpelled { String text ( Vec i ) pads }
+
+@ chat_spell_images b tekken String marked → ChatSpelled {
+    : ( Vec i ) pads ( vec_new [i] )
+    : String open ( __chat_mark_open )
+    : String close ( __chat_mark_close )
+    : s pad ? tekken `[IMG]` `<|image_pad|>`
+    : ( Slice u ) tv ( slice_of_str ( string_data marked ) )
+    : ( Slice u ) pv ( slice_of_str pad )
+    : ( Slice u ) ov ( slice_of_str ( string_data open ) )
+    : i n ( slice_len [u] tv )
+    : i np ( slice_len [u] pv )
+    : i no ( slice_len [u] ov )
+    : i nc ( string_len close )
+    : i p0 ( slice_byte pv 0 )
+    : i o0 ( slice_byte ov 0 )
+    : String out ( string_with_cap + n 64 )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte tv k )
+        ? & & == c o0 <= + k no n ( slice_bytes_eq ( slice_window [u] tv k no ) ov ) {
+            : ~ i num 0
+            = k + k no
+            ~ & < k n != ( slice_byte tv k ) 58 { = num + * num 10 - ( slice_byte tv k ) 48 = k + k 1 }
+            = k + k nc
+            ( vec_push [i] pads num )
+            ( string_push_str out ? tekken `[IMG]` `<|vision_start|><|image_pad|><|vision_end|>` )
+        } {
+            ? & & == c p0 <= + k np n ( slice_bytes_eq ( slice_window [u] tv k np ) pv ) { ( vec_push [i] pads -1 ) } {}
+            ( string_push_char out c )
+            = k + k 1
+        }
+    }
+    ^ @ ChatSpelled { out pads }
+}
 
 @ __chat_is ChatMsg m s want → b { ^ ? ( nurl_str_eq ( __chat_role m ) want ) T F }
 
@@ -684,16 +757,18 @@ $ `deps/gguf/src/gguf.nu`
 // Mistral's reasoning models (the tokenizer v15 template): each system
 // message in [SYSTEM_PROMPT] tags; before the first user turn the tools and
 // [MODEL_SETTINGS] with the effort; a run of user messages one
-// [INST]…[/INST], their texts a blank line apart; a run of assistant ones a
-// turn that ends with </s>, each message its reasoning in [THINK] tags and
-// its text, the run's calls after them; each tool result in [TOOL_RESULTS]
-// tags, in the order of the calls (__chat_mi_results). The model opens its
-// own reasoning: the prompt ends with the turn before the reply. The
-// template's bos_token is the tokenizer's (it adds it), so it is not written
-// here.
+// [INST]…[/INST], their texts a blank line apart (an image is [IMG], with no
+// line before or behind it); a run of assistant ones a turn that ends with
+// </s>, each message its reasoning in [THINK] tags and its text, the run's
+// calls after them; each tool result in [TOOL_RESULTS] tags, in the order of
+// the calls (__chat_mi_results). The model opens its own reasoning: the
+// prompt ends with the turn before the reply. The template's bos_token is the
+// tokenizer's (it adds it), so it is not written here.
 @ __chat_mistral ( Vec ChatMsg ) msgs ChatOpts o → String {
     : ~ String out ( string_new )
     : i n ( vec_len [ChatMsg] msgs )
+    : String mopen ( __chat_mark_open )
+    : String mclose ( __chat_mark_close )
     : ~ b set F
     : ~ b text F  // the run has text the next message's is set apart from
     : ~ i strip -1  // the assistant message whose trailing spaces go
@@ -722,9 +797,9 @@ $ `deps/gguf/src/gguf.nu`
             }
             ? first { ( string_push_str out `[INST]` ) } {}
             ? > ( string_len . m content ) 0 {
-                ? text { ( string_push_str out `\n\n` ) } {}
+                ? & text ! ( string_starts_with . m content ( string_data mopen ) ) { ( string_push_str out `\n\n` ) } {}
                 ( string_push_str out ( __chat_text m ) )
-                = text T
+                = text ! ( string_ends_with . m content ( string_data mclose ) )
             } {}
             ? last { ( string_push_str out `[/INST]` ) } {}
         } {}
@@ -1495,13 +1570,19 @@ $ `deps/gguf/src/gguf.nu`
 // The same, with the template's switches (see ChatOpts); a style without
 // such a switch ignores it, as its template does.
 @ chat_render_opts i style ( Vec ChatMsg ) msgs ChatOpts o → String {
+    : ChatSpelled sp ( chat_spell_images == style CHAT_MISTRAL ( chat_render_marked style msgs o ) )
+    ^ ( string_clone . sp text )
+}
+
+// … its images still marked (chat_image_mark), for a caller that has them.
+@ chat_render_marked i style ( Vec ChatMsg ) msgs ChatOpts o → String {
     // (these templates write tools and their results themselves)
     ? == style CHAT_QWEN4 { ^ ( __chat_qwen4 msgs o ) } {}
     ? == style CHAT_MISTRAL { ^ ( __chat_mistral msgs o ) } {}
     ? ( __chat_has_tools msgs o ) {
         : ( Vec ChatMsg ) low ( __chat_lower msgs o )
         : ChatOpts plain @ ChatOpts { ( string_clone . o effort ) . o thinking ( json_arr_new ) . o tfmt ( string_new ) }
-        ^ ( chat_render_opts style low plain )
+        ^ ( chat_render_marked style low plain )
     } {}
     ? == style CHAT_LLAMA3 { ^ ( __chat_llama3 msgs ) } {}
     ? == style CHAT_CHATML { ^ ( __chat_chatml msgs F ) } {}

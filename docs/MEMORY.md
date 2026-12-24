@@ -261,8 +261,8 @@ State that every thread shares and safe code reaches lives in a global
 **set at start** instead: `: ( Locked T ) g ( make )` calls `make`, a
 function of no arguments, once before `main`, and nothing writes `g`
 afterwards. Its type must synchronise itself — the standard library's
-`( Locked T )`, `( Arc T )`, `( Channel T )`, `Mutex`, `Cond` or
-`Semaphore`, not a type of the program's own that took one of those
+`( Locked T )`, `( Arc T )`, `( Channel T )`, `( FiberLocal T )`, `Mutex`,
+`Cond` or `Semaphore`, not a type of the program's own that took one of those
 names — a `( Vec T )` pushed from two threads through it would race, so
 it is rejected. And every thread reads the one value, so it is
 shared as a handle a thread's closure captured is (§6.5): what a
@@ -2302,6 +2302,15 @@ which drops it:
 | another closure's captures | that closure's environment (nested environments form a tree) |
 | a `?` / `??` join | whatever consumes the join |
 | a fiber, a thread, a signal handler, a sqlite authorizer | the runtime, which keeps its own copy |
+
+A closure literal that is handed back owns what its frame releases: the
+String, the Vec or the option it captured moves into its environment (or is
+copied in, where the frame still needs it), while a parameter the function only
+borrows stays the caller's, viewed. That holds for a literal written in the
+`^`, in an arm of a `?` or `??` there, and handed to the call the `^` hands
+back: `^ ( id \ → i { ^ ( string_len s ) } )` is as good as
+`^ \ → i { ^ ( string_len s ) }`. A closure bound to a name first holds only
+the handle, and returning it past `s` is rejected either way.
 
 Three rules make this sound without reference counting:
 

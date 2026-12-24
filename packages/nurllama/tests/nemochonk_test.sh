@@ -17,7 +17,10 @@
 #    4. MTP        the block's logits, inside top_k and past it; drafting
 #                  leaves the greedy text as it is; a block of another shape
 #                  is left off, said so
-#    5. chat       the conversations of tests/mistral_chats.json, byte for
+#    5. images     a tiny Pixtral projector: the tower's rows, then a
+#                  reply about an image over the server, its experts all
+#                  resident, lending the tower their slots, and too few to lend
+#    6. chat       the conversations of tests/mistral_chats.json, byte for
 #                  byte as the model's own Jinja template renders them (their
 #                  `want`; held to the template itself given
 #                  NEMOCHONK_TEMPLATE=<chat_template.jinja>, or
@@ -48,7 +51,7 @@ if ! "$PY" -c 'import numpy' >/dev/null 2>&1; then echo "  SKIP (python3 with nu
 # (the user's own settings are not the test's: each case names its own)
 unset ${!NURLLAMA_@}
 
-echo "[1/6] build nurllama, make the model"
+echo "[1/7] build nurllama, make the model"
 if ! $NURL src/main.nu "$WORK/nurllama" >/dev/null 2>"$WORK/build.err"; then
     echo "FAIL: could not build nurllama:"; tail -5 "$WORK/build.err"; exit 1
 fi
@@ -63,7 +66,7 @@ IS=$("$NL" tokenize "$WORK/f32.gguf" "$SHORT"); IL=$("$NL" tokenize "$WORK/f32.g
 NS=$(wc -w <<<"$IS"); NL_=$(wc -w <<<"$IL")
 [ "$NS" -le 24 ] && [ "$NL_" -gt 520 ] && ok "a prompt of $NS tokens (top_k is 24) and one of $NL_ (a chunk is 512)" || bad "prompts of $NS and $NL_ tokens"
 
-echo "[2/6] logits against numpy"
+echo "[2/7] logits against numpy"
 for m in f32 q; do
     "$PY" $REF logits "$WORK/$m.gguf" "$IS" > "$WORK/$m.short" &
     "$PY" $REF logits "$WORK/$m.gguf" "$IL" > "$WORK/$m.long" &
@@ -118,14 +121,14 @@ if [ "$BACKENDS" != cpu ]; then
     close "$WORK/o" "$WORK/f32.long" 3e-3 && ok "f32, long prompt, the default kernels" || bad "f32, long prompt, the default kernels"
 fi
 
-echo "[3/6] greedy text"
+echo "[3/7] greedy text"
 text() { env "${@:3}" "$NL" run "$WORK/$1.gguf" "$2" -n 24 --temp 0 --ctx 1024 --mtp off 2>/dev/null; }
 for be in $BACKENDS; do for m in f32 q; do
     want=$("$NL" detok "$WORK/$m.gguf" $(cat "$WORK/$m.greedy"))
     [ "$(text $m "$SHORT" "$(on $be)" "${F32X[@]}")" = "$want" ] && ok "$m, 24 tokens, $be" || bad "$m, 24 tokens, $be"
 done; done
 
-echo "[4/6] the experts streamed (5 used of 300 a layer, 4 such layers)"
+echo "[4/7] the experts streamed (5 used of 300 a layer, 4 such layers)"
 for be in $BACKENDS; do for sl in 40 200; do
     env "$(on $be)" "${F32X[@]}" NURLLAMA_EXPERT_SLOTS=$sl NURLLAMA_VERBOSE=1 "$NL" logits "$WORK/q.gguf" "$LONG" --ctx 2048 > "$WORK/o" 2>"$WORK/err"
     if grep -q "routed experts: $sl of 1200" "$WORK/err"; then
@@ -243,7 +246,7 @@ if [ "$BACKENDS" != cpu ]; then
     [ "$want" = "$got" ] && [ "$(cat "$WORK/w4.early")" = 0 ] && ok "\"preload\": false: nothing before the first request" || bad "\"preload\": false: loaded early: $(cat "$WORK/w4.early")"
 fi
 
-echo "[5/6] the MTP block, a file of its own"
+echo "[5/7] the MTP block, a file of its own"
 if [ "$BACKENDS" = cpu ]; then echo "  SKIP (CUDA only)"; else
     for w in short long; do
         [ $w = short ] && I="$IS" || I="$IL"
@@ -294,7 +297,94 @@ PYEOF
         && ok "a block of wider experts is left off, said so" || { bad "a block of wider experts"; tail -2 "$WORK/err"; }
 fi
 
-echo "[6/6] the chat template"
+echo "[6/7] images"
+if [ "$BACKENDS" = cpu ]; then echo "  SKIP (CUDA only)"; else
+    "$PY" $REF mmproj "$WORK/mm.gguf"; "$PY" $REF make "$WORK/chat.gguf" q "" chat=1
+    # (made larger, over white and smaller, to a token budget, one token)
+    n=0
+    for c in "100 60 rgb 1024" "300 200 rgba 1024" "300 200 rgb 8" "5 9 rgba 1024"; do
+        read -r w h mode most <<<"$c"
+        "$PY" $REF picture $w $h $mode "$WORK/p.png"; "$PY" $REF vision "$WORK/mm.gguf" $w $h $mode $most > "$WORK/vis.ref"
+        NURLLAMA_IMAGE_TOKENS=$most "$NL" vision-embed "$WORK/mm.gguf" "$WORK/p.png" "$WORK/vis.f32" 2>"$WORK/err" | cut -d' ' -f1,2 > "$WORK/vis.grid" || tail -2 "$WORK/err"
+        "$PY" - "$WORK" <<'PYEOF' && n=$((n+1)) || echo "    $c"
+import sys, numpy as np
+w = sys.argv[1]
+grid, rows = open(w + '/vis.ref').read().split('\n', 1)
+a, b = np.fromfile(w + '/vis.f32', '<f4'), np.array(rows.split(), float)
+if open(w + '/vis.grid').read().strip() != grid or a.size != b.size: sys.exit("    another grid than " + grid)
+rel = np.linalg.norm(a - b) / np.linalg.norm(b)
+print("    %s tokens, off by %.3g" % (grid, rel))
+sys.exit(not rel < 1e-5)
+PYEOF
+    done
+    [ $n = 4 ] && ok "four images through the tower" || bad "the tower ($n of 4 images)"
+    head='[MODEL_SETTINGS]{"reasoning_effort": "low"}[/MODEL_SETTINGS][INST]'
+    "$PY" $REF picture 300 200 rgba "$WORK/p.png"
+    "$PY" $REF see "$WORK/chat.gguf" "$WORK/mm.gguf" 300 200 rgba "$("$NL" tokenize "$WORK/chat.gguf" "$head[IMG]$SHORT[/INST]")" 12 > "$WORK/see.ids" &
+    "$PY" $REF greedy "$WORK/chat.gguf" "$("$NL" tokenize "$WORK/chat.gguf" "$head$SHORT[/INST]")" 12 > "$WORK/blind.ids" &
+    "$PY" $REF see "$WORK/chat.gguf" "$WORK/mm.gguf" 300 200 rgba "$("$NL" tokenize "$WORK/chat.gguf" "[IMG]$SHORT")" 12 > "$WORK/raw.ids" &
+    wait
+    "$PY" $REF see "$WORK/chat.gguf" "$WORK/mm.gguf" 300 200 rgba "$("$NL" tokenize "$WORK/chat.gguf" "$head[IMG]An [IMG] is[/INST]")" 12 > "$WORK/word.ids"
+    # (two calls' results, each an image, sent in the other order: the template
+    # puts them in the calls', and each keeps its own)
+    "$PY" $REF picture 100 60 rgb "$WORK/a.png"
+    "$PY" $REF see2 "$WORK/chat.gguf" "$WORK/mm.gguf" "$("$NL" tokenize "$WORK/chat.gguf" "${head}go[/INST][TOOL_CALLS]f[ARGS]{}[TOOL_CALLS]g[ARGS]{}</s>[TOOL_RESULTS][IMG][/TOOL_RESULTS][TOOL_RESULTS][IMG][/TOOL_RESULTS]")" 12 > "$WORK/tools.ids"
+    for w in see blind raw word tools; do "$NL" detok "$WORK/chat.gguf" $(cat "$WORK/$w.ids") > "$WORK/$w.txt"; done
+    mkdir -p "$WORK/home"
+    # look <port>: the same words without the image, with it, without; the image
+    # and a text that says [IMG] itself; two tools' images; and the image past
+    # the chat template, over ollama's generate (`raw`: that alone)
+    look() {
+        "$PY" - "$1" "$SHORT" "$WORK" "${2:-all}" <<'PYEOF'
+import base64, json, re, sys, urllib.request
+port, text, w, what = sys.argv[1:]
+# (a random model writes bytes that are no UTF-8, and NULs: how many marks
+# stand for a run of them is the decoder's own)
+def same(a, b):
+    a, b = (re.sub('[\ufffd\0]+', '\ufffd', x).strip() for x in (a, b))
+    return a == b
+img = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(open(w + '/p.png', 'rb').read()).decode()}}
+if what == 'all':
+    for want, parts, say in (('blind', [], text), ('see', [img], text), ('blind', [], text), ('word', [img], 'An [IMG] is')):
+        b = dict(messages=[dict(role='user', content=parts + [dict(type='text', text=say)])], max_tokens=12, temperature=0, reasoning_effort='low')
+        r = urllib.request.Request('http://127.0.0.1:%s/v1/chat/completions' % port, json.dumps(b).encode(), {'Content-Type': 'application/json'})
+        m = json.load(urllib.request.urlopen(r, timeout=120))['choices'][0]['message']
+        ref = open('%s/%s.txt' % (w, want), 'rb').read().decode('utf-8', 'replace')
+        if not same(m['content'], ref): sys.exit("    %s: %r, the reference %r" % (want, m['content'], ref))
+    pic = lambda f: [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(open(w + f, 'rb').read()).decode()}}]
+    call = lambda i, n: dict(id=i, type='function', function=dict(name=n, arguments='{}'))
+    b = dict(messages=[dict(role='user', content='go'), dict(role='assistant', content=None, tool_calls=[call('1', 'f'), call('2', 'g')]),
+                       dict(role='tool', tool_call_id='2', content=pic('/p.png')), dict(role='tool', tool_call_id='1', content=pic('/a.png'))],
+             max_tokens=12, temperature=0, reasoning_effort='low')
+    r = urllib.request.Request('http://127.0.0.1:%s/v1/chat/completions' % port, json.dumps(b).encode(), {'Content-Type': 'application/json'})
+    got, ref = json.load(urllib.request.urlopen(r, timeout=120))['choices'][0]['message']['content'], open(w + '/tools.txt', 'rb').read().decode('utf-8', 'replace')
+    if not same(got, ref): sys.exit("    two tools' images: %r, the reference %r" % (got, ref))
+b = dict(model='', prompt=text, images=[img['image_url']['url'].split(',')[1]], stream=False, options=dict(temperature=0, num_predict=12))
+r = urllib.request.Request('http://127.0.0.1:%s/api/generate' % port, json.dumps(b).encode(), {'Content-Type': 'application/json'})
+got, ref = json.load(urllib.request.urlopen(r, timeout=120))['response'], open(w + '/raw.txt', 'rb').read().decode('utf-8', 'replace')
+if not same(got, ref): sys.exit("    generate: %r, the reference %r" % (got, ref))
+PYEOF
+    }
+    for sl in 0 1000 60; do
+        port=$("$PY" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+        env "${F32X[@]}" HOME="$WORK/home" NURLLAMA_VERBOSE=1 NURLLAMA_EXPERT_SLOTS=$sl NURLLAMA_MMPROJ="$WORK/mm.gguf" "$NL" serve "$WORK/chat.gguf" --port "$port" --ctx 1024 --mtp off > "$WORK/srv" 2>&1 &
+        srv=$!
+        for _ in $(seq 1 100); do curl -s -m 2 -o /dev/null "http://127.0.0.1:$port/api/tags" && break; sleep 0.1; done
+        look "$port" && r=1 || r=0
+        kill $srv; wait $srv 2>/dev/null
+        [ "$(grep -c 'expert slots lent' "$WORK/srv")" = $([ $sl = 1000 ] && echo 2 || echo 0) ] || { r=0; echo "    lent, or not, otherwise than expected"; }
+        [ $r = 1 ] && ok "a reply about an image, and the ones around it, $sl expert slots (0: all resident)" || { bad "a reply about an image, $sl expert slots"; tail -3 "$WORK/srv"; }
+    done
+    # (a file without a chat template: the model still has a word for an image)
+    port=$("$PY" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    env "${F32X[@]}" HOME="$WORK/home" NURLLAMA_MMPROJ="$WORK/mm.gguf" "$NL" serve "$WORK/q.gguf" --port "$port" --ctx 1024 --mtp off > "$WORK/srv" 2>&1 &
+    srv=$!
+    for _ in $(seq 1 100); do curl -s -m 2 -o /dev/null "http://127.0.0.1:$port/api/tags" && break; sleep 0.1; done
+    look "$port" raw && ok "an image for a model file without a chat template" || { bad "an image without a chat template"; tail -3 "$WORK/srv"; }
+    kill $srv; wait $srv 2>/dev/null
+fi
+
+echo "[7/7] the chat template"
 TPL="${NEMOCHONK_TEMPLATE:-}"
 if [ -z "$TPL" ] && [ "${NURL_NET_TESTS:-0}" = 1 ] && command -v curl >/dev/null 2>&1; then
     curl -sfL --max-time 60 -o "$WORK/tpl.jinja" "https://huggingface.co/unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF/resolve/main/chat_template.jinja" && TPL="$WORK/tpl.jinja"
@@ -310,6 +400,8 @@ while [ $n -lt "$NC" ]; do
     n=$((n+1))
 done
 [ $n -gt 0 ] && [ $same = $n ] && ok "$n conversations byte for byte" || bad "the template ($same of $n)"
+echo '[{"role":"user","content":[{"type":"text","text":""},{"type":"text","text":"a"},{"type":"image"}]}]' > "$WORK/chat.json"
+[ "$("$NL" chat-template "$WORK/q.gguf" "$WORK/chat.json")" = 'a[IMG]' ] && ok "a model file without a template: its vocabulary's word for an image" || bad "no template: $("$NL" chat-template "$WORK/q.gguf" "$WORK/chat.json")"
 echo '[]' > "$WORK/tools.json"
 r=$("$NL" tool-parse "$WORK/tools.json" 'Hi. [TOOL_CALLS]f[ARGS]{"a": "x [TOOL_CALLS]g[ARGS]{}"}[TOOL_CALLS]g[ARGS]{} [TOOL_CALLS]h' mistral)
 [ "$r" = '{"content":"Hi.\n\n[TOOL_CALLS]h","calls":[["f","{\"a\":\"x [TOOL_CALLS]g[ARGS]{}\"}"],["g","{}"]]}' ] && ok "its calls parsed, tags inside an argument and a broken call kept" || bad "the calls: $r"

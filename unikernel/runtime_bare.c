@@ -216,6 +216,8 @@ struct NbCoro {
                                    * 0 once an unlock has granted it    */
     NbRwHolder  *rwh;             /* the RwLocked locks it reads (§9b),
                                    * allocated on its first             */
+    void        *locals;          /* the context-local values it carries
+                                   * (runtime_context.c), NULL: none  */
     void        *rctx[NURL_RCTX_WORDS];  /* recover chain + journal    */
 };
 
@@ -227,6 +229,9 @@ struct NbCoro {
  * because this file has no libc to include it from. */
 extern void *nurl_closure_own_copy(void *env);
 extern void  nurl_closure_drop(void *env);
+
+/* What each coroutine carries for the library. */
+#include "../stdlib/runtime_context.c"
 
 /* Defined in §8 — named here because §7's scheduler step performs the
  * parked-with-mutex handoff. A forward declaration, not an `extern`
@@ -427,6 +432,13 @@ static void nb_park(void) {
 
 /* ── §6  Coroutine lifecycle ──────────────────────────────────────── */
 
+/* The running context's local values: the coroutine's, or the main
+ * context's. */
+void **nurl__locals_home(void) {
+    static void *on_main;
+    return nb_current ? &nb_current->locals : &on_main;
+}
+
 static void nb_entry(void *arg) {
     NbCoro *c = (NbCoro *)arg;
 #ifdef NURL_BARE_ASAN
@@ -439,6 +451,7 @@ static void nb_entry(void *arg) {
      * heap environment nobody else holds, so "nobody frees it" is one
      * leak per request. */
     if (c->owns_env && c->env) { nurl_closure_drop(c->env); c->env = 0; }
+    nurl__context_ended();
     c->finished = 1;
     c->state = NB_DONE;
 #ifdef NURL_BARE_ASAN
@@ -452,7 +465,12 @@ static void nb_entry(void *arg) {
  * runtime_core.c, which this file is compiled apart from. */
 extern const unsigned long nurl__rctx_bytes;
 
-static NbCoro *nb_coro_new(void *fn, void *env, int joinable) {
+/* A coroutine of `fn` on `env`, 0 when there is no room for one. One that
+ * owns `env` (`owns`: a closure's environment) drops it then, and begins with
+ * a copy of the local values the running context carries, made first: a panic
+ * in a copy hook of the program's then leaves nothing else behind. */
+static NbCoro *nb_coro_new(void *fn, void *env, int owns, int joinable) {
+    void *locals = owns ? nurl__locals_for_new(env) : 0;
     /* A slot smaller than the state is a heap overrun at every switch
      * inside a recover extent, seen only now and then (agora #880): stop
      * at the first coroutine instead, every run. */
@@ -463,7 +481,7 @@ static NbCoro *nb_coro_new(void *fn, void *env, int joinable) {
         abort();
     }
     NbCoro *c = (NbCoro *)calloc(1, sizeof(NbCoro));
-    if (!c) return 0;
+    if (!c) { nurl__unstarted_drop(locals, owns ? env : 0); return 0; }
 #ifdef NURL_SIM
     static unsigned long long sim_next_id;
     c->sim_id = ++sim_next_id;
@@ -475,7 +493,7 @@ static NbCoro *nb_coro_new(void *fn, void *env, int joinable) {
 
     void *base = mmap(0, total, NB_PROT_READ | NB_PROT_WRITE,
                       NB_MAP_PRIVATE | NB_MAP_ANONYMOUS, -1, 0);
-    if (!base || base == (void *)-1) { free(c); return 0; }
+    if (!base || base == (void *)-1) { free(c); nurl__unstarted_drop(locals, owns ? env : 0); return 0; }
     /* A guard page costs one syscall and turns the most common fiber
      * bug — stack overflow — from silent heap corruption into a fault
      * at the instruction that did it. Worth it even here, where a
@@ -501,6 +519,8 @@ static NbCoro *nb_coro_new(void *fn, void *env, int joinable) {
     c->env          = env;
     c->state        = NB_RUNNABLE;
     c->joinable     = joinable;
+    c->owns_env     = owns;
+    c->locals       = locals;
     nurl_ctx_init(&c->ctx, c->stack_lo, usable, nb_entry, c);
     nurl__bare_live_coros++;
     return c;
@@ -520,11 +540,34 @@ static void nb_coro_free(NbCoro *c) {
 /* A fiber a stop abandoned, with no handle left to it. One that never ran
  * is known to nobody, and goes back with what its closure holds. One that
  * did stays where it stands: what it waits for may name it, and what its
- * frames own cannot be dropped from here. */
+ * frames own cannot be dropped from here. (A destructor that panics leaves
+ * the rest to the panic's drain.) */
+static void nb_abandoned_slot(void *slot);
 static void nb_abandoned_free(NbCoro *c) {
     if (c->started) return;
-    if (c->owns_env && c->env) { nurl_closure_drop(c->env); c->env = 0; }
+    nurl_journal_push_drop2(&c, 0, nb_abandoned_slot);
+    void *env = c->owns_env ? c->env : 0;
+    c->env = 0;
+    nurl_closure_drop(env);
+    void *locals = c->locals;
+    c->locals = 0;
+    nurl_locals_drop(locals);
+    nurl_journal_forget_slot(&c);
     nb_coro_free(c);
+}
+static void nb_abandoned_slot(void *slot) { nb_abandoned_free(*(NbCoro **)slot); }
+
+/* …and a list of them. */
+static void nb_abandoned_free_all(void *list) {
+    NbCoro **over = (NbCoro **)list;
+    nurl_journal_push_drop2(over, 0, nb_abandoned_free_all);
+    while (*over) {
+        NbCoro *c = *over;
+        *over = c->next;
+        c->next = 0;
+        nb_abandoned_free(c);
+    }
+    nurl_journal_forget_slot(over);
 }
 
 /* The running coroutine's usable stack, or 0 on the main context.
@@ -1161,7 +1204,7 @@ long long nurl_rwlock_trywrlock(void *l) {
 int pthread_create(void *tp, void *attr, void *start, void *arg) {
     (void)attr;
     if (!tp || !start) return 22;
-    NbCoro *c = nb_coro_new(start, arg, 1);
+    NbCoro *c = nb_coro_new(start, arg, 0, 1);
     if (!c) return 11;                       /* EAGAIN */
     nb_live++;
     nb_rq_push(c);
@@ -1174,10 +1217,8 @@ int pthread_create(void *tp, void *attr, void *start, void *arg) {
  * contract as runtime_ffi.c's nurl_pthread_create_owned. */
 int nurl_pthread_create_owned(void *tp, void *fn, void *env) {
     if (!tp || !fn) return 22;
-    void *own = nurl_closure_own_copy(env);
-    NbCoro *c = nb_coro_new(fn, own, 1);
-    if (!c) { nurl_closure_drop(own); return 11; }   /* EAGAIN */
-    c->owns_env = 1;
+    NbCoro *c = nb_coro_new(fn, nurl_closure_own_copy(env), 1, 1);
+    if (!c) return 11;                       /* EAGAIN */
     nb_live++;
     nb_rq_push(c);
     *(void **)tp = c;
@@ -1349,12 +1390,7 @@ void nurl_runtime_shutdown(void) {
     }
     /* Last, for the closures they go with may run a destructor of the
      * program's own. */
-    while (over) {
-        c = over;
-        over = c->next;
-        c->next = 0;
-        nb_abandoned_free(c);
-    }
+    nb_abandoned_free_all(&over);
 }
 
 /* A fiber that could not be created is not a fiber the caller can be
@@ -1382,9 +1418,8 @@ static void nb_spawn_failed(void) {
 long long nurl_fiber_spawn(void *fn, void *env) {
     if (!fn) return 0;
     if (!nb_initialized) nurl_runtime_init(0);
-    NbCoro *c = nb_coro_new(fn, nurl_closure_own_copy(env), 0);
+    NbCoro *c = nb_coro_new(fn, nurl_closure_own_copy(env), 1, 0);
     if (!c) nb_spawn_failed();
-    c->owns_env = 1;
     c->is_fiber = 1;
     c->run = nb_run;
     nb_live++;
@@ -1402,9 +1437,8 @@ long long nurl_fiber_spawn(void *fn, void *env) {
 long long nurl_fiber_spawn_owned(void *fn, void *env) {
     if (!fn) return 0;
     if (!nb_initialized) nurl_runtime_init(0);
-    NbCoro *c = nb_coro_new(fn, nurl_closure_own_copy(env), 0);
+    NbCoro *c = nb_coro_new(fn, nurl_closure_own_copy(env), 1, 0);
     if (!c) nb_spawn_failed();
-    c->owns_env = 1;
     c->is_fiber = 1;
     c->run = nb_run;
     nb_live++;
@@ -1416,9 +1450,8 @@ long long nurl_fiber_spawn_owned(void *fn, void *env) {
 long long nurl_fiber_spawn_joinable(void *fn, void *env) {
     if (!fn) return 0;
     if (!nb_initialized) nurl_runtime_init(0);
-    NbCoro *c = nb_coro_new(fn, nurl_closure_own_copy(env), 1);
+    NbCoro *c = nb_coro_new(fn, nurl_closure_own_copy(env), 1, 1);
     if (!c) nb_spawn_failed();
-    c->owns_env = 1;
     c->is_fiber = 1;
     c->run = nb_run;
     nb_live++;
@@ -1426,6 +1459,9 @@ long long nurl_fiber_spawn_joinable(void *fn, void *env) {
     nb_rq_push(c);
     return (long long)(unsigned long)c;
 }
+
+/* No code is generated here, and nobody asks (stdlib/runtime_ffi.c). */
+long long nurl_stack_left(void) { return 0; }
 
 void nurl_fiber_yield(void) {
     if (nb_current) {

@@ -1,0 +1,11 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+drop 1
+drop 2
+drop 3
+caught
+runs code
+runs code
+runs none
