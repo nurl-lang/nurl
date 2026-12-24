@@ -581,6 +581,8 @@ nurl_mac_*	compute	a multiply-accumulate
 nurl_umulhi	compute	the high half of a product
 nurl_smulhi	compute	the high half of a signed product
 nurl_ctz	compute	counts trailing zero bits
+nurl_popcnt	compute	counts the bits that are set
+nurl_clz	compute	counts leading zero bits
 nurl_p256_*	compute	P-256 field arithmetic
 nurl_x25519_*	compute	X25519 field arithmetic
 rand	compute	the C library's pseudo-random sequence (its own state, no OS randomness)

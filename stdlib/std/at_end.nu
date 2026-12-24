@@ -14,12 +14,13 @@
 // a file to take away.
 //
 // At the program's end the newest runs first. After a signal the code runs
-// on a thread of its own while the others still work, so what it captures
-// must be safe there, as for a thread. A second signal ends the program at
+// on a thread of its own while the others still work, so what it captures is
+// held to what a thread's is (Send and Sync). A second signal ends the program at
 // once: code that hangs does not keep it alive.
 
 $ `stdlib/core/mem.nu`
 $ `stdlib/core/string.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/panic.nu`
 
 & `c` @ nurl_end_add in *u fn in *u env → i
@@ -58,7 +59,11 @@ unsafe @ AtEnd_drop sink AtEnd h → v {
 
 unsafe @ at_end sink ( @ v ) body → AtEnd {
     ( mem_send_check [( @ v )] body `at_end` )
-    : ( @ v ) last \ → v { ( __at_end_run body ) }
+    // (In an Arc, which only takes what two threads may have. The scope keeps a
+    // copy of its own: it may be cut off by exit, with nothing to give back.)
+    : ( @ v ) own ( mem_dup body )
+    : ( Arc ( @ v ) ) kept ( arc_new [( @ v )] body )
+    : ( @ v ) last \ → v { ( __at_end_run ( arc_get [( @ v )] kept ) ) }
     : i id ( nurl_end_add # *u last 0 # *u last 1 )
-    ^ @ AtEnd { id body }
+    ^ @ AtEnd { id own }
 }

@@ -2,9 +2,9 @@
 // span by OpenTelemetry's conventions
 // (opentelemetry.io/docs/specs/semconv/http/http-spans).
 //
-// The servers (http_server.nu for HTTP/1.1 and 2, http3_conn.nu) call it; a
-// program has nothing to do but install an SDK (packages/otel). Without one a
-// request pays one test.
+// It listens to the servers and clients of the library (http_watch.nu) once
+// ( http_telemetry_on ) is called, which packages/otel does. A program that
+// does not hold this module pays a test or two a request.
 //
 // What a stranger sends is not to be trusted, and what a person sends is not
 // ours to keep. Never recorded: a query string, a body, and the value of
@@ -34,6 +34,8 @@ $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
 $ `stdlib/ext/http_span.nu`
 $ `stdlib/ext/http_trace.nu`
+$ `stdlib/ext/http_watch.nu`
+$ `stdlib/ext/http_watch_server.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/otel_scope.nu`
 $ `stdlib/std/semconv.nu`
@@ -251,18 +253,8 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
     } {}
 }
 
-// The span of a request that has been read, or none while telemetry is off.
-// It is current while its handler runs, and the handler's own spans and calls
-// are under it. `served` is the connection's, none until its first span.
-inline @ http_server_span inout HttpServed served TcpConn conn s protocol HttpRequest req → TraceSpan {
-    ^ ? ( trace_on ) ( __server_span_over served conn protocol req ) ( trace_span_none )
-}
-
-@ __server_span_over inout HttpServed served TcpConn conn s protocol HttpRequest req → TraceSpan {
-    ? ( http_served_is_none served ) { = served ( http_served ( tcp_is_tls conn ) protocol ( tcp_peer_addr conn ) ) } {}
-    ^ ( http_server_span_of served req )
-}
-
+// The span of a request that has been read. It is current while its handler
+// runs, and the handler's own spans and calls are under it.
 @ http_server_span_of HttpServed h HttpRequest req → TraceSpan {
     : *HttpServedImpl c ( __served h )
     : s known ( http_method_known ( string_data . req method ) )
@@ -293,25 +285,39 @@ inline @ http_server_span inout HttpServed served TcpConn conn s protocol HttpRe
 
 // The route a router found for the request, `/users/:id`: what makes the
 // spans of a thousand paths one kind of request.
-inline @ http_route HttpRequest req s route → v { ? ( trace_on ) { ( __route req ( slice_of_str route ) ) } {} }
-
-inline @ _http_route_of HttpRequest req String route → v { ? ( trace_on ) { ( __route req ( string_bytes route ) ) } {} }
-
-@ __route HttpRequest req ( Slice u ) route → v {
+@ __routed ( Slice u ) route → v {
     : *TraceSpanData d ( _span_nearest_fill TRACE_SERVER )
     ? == 0 # i d { ^ } {}
     ( otel_attr_text . d attrs ATTR_HTTP_ROUTE route )
-    ( _span_name_words d ( slice_of_str ( http_method_word ( http_method_known ( string_data . req method ) ) ) ) route )
+    ( _span_name_words d ( __method_of d ) route )
     ( _span_nearest_filled d )
+}
+
+// (A server's span is called by its request's method until then.)
+@ __method_of * TraceSpanData d → ( Slice u ) {
+    : ( Slice u ) all ( slice_from_vec [u] . . d attrs bytes )
+    : ~ i at + . d name_at 1
+    : i n ( _wire_varint_at all at )
+    : ( Slice u ) name ( slice_window [u] all at n )
+    : ~ i k 0
+    ~ && < k n != 32 ( slice_byte name k ) { = k + k 1 }
+    ^ ( slice_window [u] name 0 k )
+}
+
+@ __answers i status → v {
+    : *TraceSpanData d ( _span_nearest_fill TRACE_SERVER )
+    ? == 0 # i d { ^ } {}
+    ( otel_attr_int . d attrs ATTR_HTTP_RESPONSE_STATUS_CODE status )
+    ( _span_nearest_filled d )
+    ? >= status 500 { ( trace_error ( trace_span_nearest TRACE_SERVER ) ( nurl_str_int status ) `` ) } {}
 }
 
 // What was answered. A server has failed where that is 5xx; a 4xx is the
 // client's error.
-inline @ http_server_span_done TraceSpan s HttpServed served HttpResponse r → v {
-    ? ( http_served_is_none served ) {} { ( __server_span_answered s ( __served served ) r ) }
-}
-
-@ __server_span_answered TraceSpan s * HttpServedImpl c HttpResponse r → v {
+@ __request_answered i at HttpResponse r → v {
+    : TraceSpan s . # *HttpSeen at served
+    : HttpServed h ( __peer . # *HttpSeen at peer )
+    : *HttpServedImpl c ( __served h )
     : *TraceSpanData d ( trace_fill s )
     ? == 0 # i d { ^ } {}
     ( otel_attr_int . d attrs ATTR_HTTP_RESPONSE_STATUS_CODE . r status )
@@ -320,4 +326,147 @@ inline @ http_server_span_done TraceSpan s HttpServed served HttpResponse r → 
     } {}
     ( trace_filled s )
     ? >= . r status 500 { ( trace_error s ( nurl_str_int . r status ) `` ) } {}
+}
+
+// ── listening ──────────────────────────────────────────────────────
+
+// What is kept of a request while it is under way: a server's span or a
+// client's, and the number of the server's connection. Its block goes to the
+// next one of its thread (core/vec.nu's stash).
+: HttpSeen { TraceSpan served TraceAsyncSpan sent i peer }
+
+: i __SEEN_STASH 7
+
+@ __seen_new → *HttpSeen {
+    : s old ( nurl_stash_pop __SEEN_STASH )
+    ^ # *HttpSeen ? != 0 # i old old ( nurl_zalloc Z HttpSeen )
+}
+
+@ __seen_over i at → v {
+    : *HttpSeen r # *HttpSeen at
+    {
+        : HttpSeen whole . r 0
+        ( mem_take whole )
+    }
+    ? == 0 ( nurl_stash_push __SEEN_STASH # s at ) { ( nurl_free # s at ) } {}
+}
+
+@ __asked i peer HttpRequest req → i {
+    ? ! ( trace_on ) { ^ 0 } {}
+    : HttpServed h ( __peer peer )
+    : TraceSpan s ( http_server_span_of h req )
+    ? == 0 . s does { ^ 0 } {}
+    : *HttpSeen r ( __seen_new )
+    = . r served s
+    = . r peer peer
+    ^ # i r
+}
+
+// A connection's number is its HttpServed's word: it owns one share.
+@ __met b tls s protocol String address → i {
+    : HttpServed h ( http_served tls protocol ( string_data address ) )
+    ^ ( shared_into_word [HttpServedImpl] ( shared_clone [HttpServedImpl] . h ctl ) )
+}
+
+@ __left i peer → v { : ( Shared HttpServedImpl ) _last ( shared_from_word [HttpServedImpl] peer ) }
+
+@ __peer i peer → HttpServed {
+    : ( Shared HttpServedImpl ) theirs ( shared_from_word [HttpServedImpl] peer )
+    : HttpServed mine @ HttpServed { ( shared_clone [HttpServedImpl] theirs ) }
+    ( mem_forget theirs )
+    ^ mine
+}
+
+@ __call_begins s method s scheme s host i port s target i resend → i {
+    ? ! ( trace_on ) { ^ 0 } {}
+    : TraceAsyncSpan a ( http_client_span method scheme host port target resend )
+    ? ! ( span_context_valid . a ctx ) { ^ 0 } {}
+    : *HttpSeen r ( __seen_new )
+    = . r sent a
+    ^ # i r
+}
+
+// The trace goes along: the request's own, or the one the code works for.
+@ __along i at s lines → String {
+    : b given ( _http_names_a_trace lines )
+    : TraceAsyncSpan none ( trace_async_none )
+    : SpanContext c ? == at 0 ( http_client_context none given ) ( http_client_context . # *HttpSeen at sent given )
+    ^ ? ( span_context_valid c ) ( _http_lines_traced lines c ) ( string_new )
+}
+
+// Do the header lines name a trace?
+@ _http_names_a_trace s lines → b {
+    : ( Slice u ) all ( slice_of_str lines )
+    : ~ i at 0
+    ~ <= + at 12 . all len {
+        ? && == 116 | 32 ( slice_byte all at ) ( string_starts_with ( string_to_lower ( string_from_slice all at 12 ) ) `traceparent:` ) { ^ T } {}
+        ~ && < at . all len != 10 ( slice_byte all at ) { = at + at 1 }
+        = at + at 1
+    }
+    ^ F
+}
+
+// The header lines with those of trace `c` instead of any that are there.
+@ _http_lines_traced s lines SpanContext c → String {
+    : ( Slice u ) all ( slice_of_str lines )
+    : String out ( string_with_cap + . all len 80 )
+    : ~ i at 0
+    ~ < at . all len {
+        : ~ i end at
+        ~ && < end . all len != 10 ( slice_byte all end ) { = end + end 1 }
+        : i next ? < end . all len + end 1 end
+        : String line ( string_to_lower ( string_from_slice all at ? < - next at 12 - next at 12 ) )
+        ? || ( string_starts_with line `traceparent:` ) ( string_starts_with line `tracestate:` ) {} {
+            ( string_push_window out all at - next at )
+        }
+        = at next
+    }
+    // (The last line may come without its end.)
+    ? && > ( string_len out ) 0 != 10 ( string_get out - ( string_len out ) 1 ) { ( string_push_str out `\r\n` ) } {}
+    ( trace_context_push_headers out c )
+    ^ out
+}
+
+// What a client's error is called in a span (HTTP_FAILED's numbers).
+@ __error_word i error → s {
+    ^ ? == error 1 `connect` ? == error 2 `timeout` ? == error 3 `tls` ? == error 4 `dns`
+    ? == error 7 `too_large` ? == error 9 `decode` ? == error 10 `protocol` `_OTHER`
+}
+
+@ __told i what i at i n s word → v {
+    ? == what HTTP_OVER { ( __seen_over at ) ^ } {}
+    ? == what HTTP_ROUTED { ( __routed ( slice_of_str word ) ) ^ } {}
+    ? == what HTTP_ANSWERS { ( __answers n ) ^ } {}
+    ? == what HTTP_CAME { ( http_client_span_done . . # *HttpSeen at sent span n word ) ^ } {}
+    ? == what HTTP_FAILED { ( http_client_span_failed . . # *HttpSeen at sent span ( __error_word n ) ) } {}
+}
+
+// 1: this module listens. 2: another one does.
+: ~ i g_http_telemetry_on 0
+
+// Every request of the program's HTTP servers and clients has a span from here
+// on, while an SDK keeps spans, and takes the trace it belongs to along.
+// packages/otel turns it on. F: they have another listener.
+@ http_telemetry_on → b {
+    : *u on # *u ( mem_addr g_http_telemetry_on )
+    ? && == 0 ( nurl_atomic_i64_cas on 0 1 ) ! && ( __watch_calls ) ( __watch_servers ) { ( nurl_atomic_i64_store on 2 ) } {}
+    ^ == 1 ( nurl_atomic_i64_load on )
+}
+
+@ __watch_calls → b {
+    ^ ( http_watch @ HttpWatch {
+        \ s method s scheme s host i port s target i resend → i { ^ ( __call_begins method scheme host port target resend ) }
+        \ i at s lines → String { ^ ( __along at lines ) }
+        \ i what i at i n s word → v { ( __told what at n word ) }
+    } )
+}
+
+@ __watch_servers → b {
+    ^ ( http_watch_servers @ HttpServerWatch {
+        \ b tls s protocol String address → i { ^ ( __met tls protocol address ) }
+        \ i peer → v { ( __left peer ) }
+        \ i peer HttpRequest req → i { ^ ( __asked peer req ) }
+        \ i at s message → v { ( trace_panicked . # *HttpSeen at served message ) }
+        \ i at HttpResponse r → v { ( __request_answered at r ) }
+    } )
 }

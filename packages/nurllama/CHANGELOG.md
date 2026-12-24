@@ -2,6 +2,15 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.47.1] — 2026-12-24
+
+### Changed
+
+- The web chat's history is kept by nurldb 0.4: what a conversation's changes
+  leave behind is taken out again, so the database grows with the
+  conversations and not with their updates. A database of an earlier version
+  opens as it is; an earlier nurllama no longer opens it afterwards.
+
 ## [0.47.0] — 2026-12-24
 
 ### Added

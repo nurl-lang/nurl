@@ -128,7 +128,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
-$ `stdlib/ext/http_telemetry.nu`
+$ `stdlib/ext/http_watch_server.nu`
 $ `stdlib/ext/http2_conn.nu`
 $ `stdlib/core/slice.nu`
 
@@ -1154,7 +1154,7 @@ $ `stdlib/core/slice.nu`
     // tells the two apart.
     : ( @ HttpResponse HttpRequest ) f . ( __srv s ) handler
     : ~ ? HttpResponse handed @ ?HttpResponse { F }
-    : ~ HttpServed served ( http_served_none )
+    : ~ HttpPeer peer ( http_peer_none )
     : ( @ v ) call_handler \ → v { = handed @ ?HttpResponse { T ( f req ) } }
     : ~ b done F
     : ~ i n_served 0
@@ -1176,9 +1176,9 @@ $ `stdlib/core/slice.nu`
                     : i req_start_ms ? > req_timeout_ms 0 ( now_ms ) 0
                     : b body_ok ( _finish_body conn req carry body_max )
                     ? body_ok {
-                        // (Its span lasts until the response is written, or as
-                        // long as whoever takes the connection over keeps it.)
-                        : TraceSpan span ( http_server_span served conn `1.1` req )
+                        // (Under way until the response is written, or as long
+                        // as whoever takes the connection over keeps it.)
+                        : HttpWatched watched ( http_asked peer conn `1.1` req )
                         // Upgrade hook (e.g. WebSocket) gets first crack. If it takes
                         // over the connection, run nothing else and let the loop end
                         // so the server closes the finished conn.
@@ -1204,7 +1204,7 @@ $ `stdlib/core/slice.nu`
                                 T _ → {}
                                 F p → {
                                     ( nurl_eprintln ( nurl_str_cat `[panic] HTTP handler: ` ( string_data . p msg ) ) )
-                                    ( trace_panicked span ( string_data . p msg ) )
+                                    ( http_panicked watched ( string_data . p msg ) )
                                 }
                             }
                             : ?HttpResponse got ( mem_replace [? HttpResponse] handed @ ?HttpResponse { F } )
@@ -1227,7 +1227,7 @@ $ `stdlib/core/slice.nu`
                             : b at_cap ? > max_req 0 >= n_served max_req == max_req 0
                             // A draining server closes the connection after this response.
                             : b should_close | | | | req_close resp_close at_cap timed_out ( server_draining s )
-                            ( http_server_span_done span served final_resp )
+                            ( http_answered watched final_resp )
                             : !v NetErr wr ( __write_response conn final_resp should_close wire )
                             // The written response goes back to this thread's
                             // stash: the next response_new reuses its header Vec,

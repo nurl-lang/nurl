@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.6] — 2026-12-23
+
+### Performance
+
+- **A long line converts in time proportional to its length** (AGORA-1426). Each
+  `[` and `<http` searched the rest of the line for its closing, and each bold
+  text and link measured the whole line again. 20 000 `[a](` in one line took 0.43
+  seconds, and a line of 20 000 links, code spans and bold words 0.98: both take
+  under ten milliseconds. The HTML is the same.
+
 ## [0.1.5] — 2026-10-21
 
 ### Fixed
