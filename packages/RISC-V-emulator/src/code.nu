@@ -8,6 +8,7 @@
 // generation moves on and every slot is free again, without a sweep.
 
 $ `machine.nu`
+$ `translate.nu`
 $ `decode.nu`
 $ `gen/exec_codes.nu`
 
@@ -67,8 +68,12 @@ inline @ code_in_page Machine m i off → b {
     : i w ( cg . m pages pg )
     ? | == ( ctl m M_HOST_PROT ) 0 != 0 & w PG_WATCH { ^ v } {}
     ( cs . m pages pg | w PG_WATCH )
-    ? != 0 & w PG_W { ( host_protect m pg 1 1 ) ( tlb_clear m H_TLB_W TLB_WORDS ) } {}
+    ? ( __writable m w ) { ( host_protect m pg 1 1 ) ( tlb_clear m H_TLB_W TLB_WORDS ) } {}
 }
+
+// May generated code write to a page with these flags, but for the watch? On
+// a system machine the page tables say so, and pages have no flags of it.
+@ __writable Machine m i w → b { ^ | != ( ctl m M_SYSTEM ) 0 != 0 & w PG_W }
 
 // Nothing that was made from page pg is good any more, and nobody watches
 // it. The caller sets the host's permissions.
@@ -92,8 +97,8 @@ inline @ code_find Hart h i pc → i {
 }
 
 @ code_enter_slow Machine m i pc → i {
-    : i off ( fetch_page m pc )
-    ? < off 0 { ( raise m EXC_FETCH_PAGE pc ) ^ -1 } {}
+    : i off ( va_route m pc FOR_FETCH )
+    ? < off 0 { ( raise m ( refused_cause off ) pc ) ^ -1 } {}
     : i pg >> off PAGE_LOG2
     : ~ i slot ( code_slot m pg )
     ? < slot 0 { = slot ( code_give_slot m pg ) } {}
@@ -104,12 +109,26 @@ inline @ code_find Hart h i pc → i {
     ^ + base & pc PAGE_MASK
 }
 
-// the window offset of the page pc lies in when it may be executed, else -1
+// The window offset of the page pc lies in when it may be executed, else -1.
+// Asking leaves no trace: a page nobody has run from yet is not found on a
+// machine that notes such things in its page tables.
 @ fetch_page Machine m i pc → i {
-    ? >= # u64 pc # u64 << 1 & ( ctl m M_BITS ) 63 { ^ -1 } {}
-    : i pg >> pc PAGE_LOG2
-    ? == & ( cg . m pages pg ) PG_X 0 { ^ -1 } {}
-    ^ << pg PAGE_LOG2
+    // most often it has been run from
+    : i rp ( code_find . m hart pc )
+    ? >= rp 0 { ^ ( cg . m code + & rp - 0 CODE_STRIDE CODE_HOME ) } {}
+    ? != ( ctl m M_SYSTEM ) 0 { ^ ( code_seen m pc ( hg . m hart H_PRIV ) ) } {}
+    : i off ( va_route m pc FOR_FETCH )
+    ^ ? < off 0 -1 off
+}
+
+// Has the interpreter ever come to the instruction at pc? Generated code only
+// goes where that is so, and an instruction may be forgotten: then it is met
+// anew.
+@ code_met Machine m i pc → b {
+    : i off ( fetch_page m pc )
+    ? < off 0 { ^ F } {}
+    : i slot ( code_slot m >> off PAGE_LOG2 )
+    ^ & >= slot 0 != ( cg . m code + << slot CODE_STRIDE_LOG2 & pc PAGE_MASK ) 0
 }
 
 // Write the record of an instruction. `far` asks for the form that does not
@@ -128,9 +147,9 @@ inline @ code_find Hart h i pc → i {
     : i base & rp -8192
     : i at & rp PAGE_MASK
     : i off + ( cg . m code + base CODE_HOME ) at
-    : i half ( win_ld2u . m win off )
+    : i half ( win_ld2u . . m bus win off )
     ? & == at 4094 == & half 3 3 { ( cs . m code rp CODE_CROSS ) ^ v } {}
-    : Ins n ( decode ? == & half 3 3 ( win_ld4u . m win off ) half )
+    : Ins n ( decode ? == & half 3 3 ( win_ld4u . . m bus win off ) half )
     ? == ( ins_op n ) 0 { ( cs . m code rp CODE_ILLEGAL ) ^ v } {}
     : i t + at . n imm
     ( code_put m rp n | < t 0 >= t PAGE_SIZE )
@@ -139,11 +158,11 @@ inline @ code_find Hart h i pc → i {
 // Decode the instruction at pc, whose second half is on the next page, into
 // slot 0. F when it cannot be fetched or is illegal, with that raised.
 @ code_fill_astride Machine m i pc → b {
-    : i o1 ( fetch_page m pc )
-    ? < o1 0 { ( raise m EXC_FETCH_PAGE pc ) ^ F } {}
-    : i o2 ( fetch_page m + pc 2 )
-    ? < o2 0 { ( raise m EXC_FETCH_PAGE + pc 2 ) ^ F } {}
-    : Ins n ( decode | ( win_ld2u . m win + o1 4094 ) << ( win_ld2u . m win o2 ) 16 )
+    : i o1 ( va_route m pc FOR_FETCH )
+    ? < o1 0 { ( raise m ( refused_cause o1 ) pc ) ^ F } {}
+    : i o2 ( va_route m + pc 2 FOR_FETCH )
+    ? < o2 0 { ( raise m ( refused_cause o2 ) + pc 2 ) ^ F } {}
+    : Ins n ( decode | ( win_ld2u . . m bus win + o1 4094 ) << ( win_ld2u . . m bus win o2 ) 16 )
     ? == ( ins_op n ) 0 { ( raise_illegal m ) ^ F } {}
     ( code_put m 0 n T )
     ( cs . m code 4 CODE_PAGE_END )
@@ -158,11 +177,11 @@ inline @ code_find Hart h i pc → i {
     : i o1 ( fetch_page m pc )
     ? < o1 0 { ^ 0 } {}
     : i at & pc PAGE_MASK
-    : i half ( win_ld2u . m win + o1 at )
+    : i half ( win_ld2u . . m bus win + o1 at )
     ? != & half 3 3 { ^ half } {}
-    ? < at 4093 { ^ ( win_ld4u . m win + o1 at ) } {}
+    ? < at 4093 { ^ ( win_ld4u . . m bus win + o1 at ) } {}
     : i o2 ( fetch_page m + pc 2 )
-    ^ ? < o2 0 half | half << ( win_ld2u . m win o2 ) 16
+    ^ ? < o2 0 half | half << ( win_ld2u . . m bus win o2 ) 16
 }
 
 // n bytes at window offset `off`, inside one page, are about to change:
@@ -174,7 +193,7 @@ inline @ code_find Hart h i pc → i {
     : i pg >> off PAGE_LOG2
     ? != & ( cg . m pages pg ) PG_WATCH 0 {
         ( code_drop m pg )
-        ? != & ( cg . m pages pg ) PG_W 0 { ( host_protect m pg 1 3 ) } {}
+        ? ( __writable m ( cg . m pages pg ) ) { ( host_protect m pg 1 3 ) } {}
         ^ v
     } {}
     : i slot ( code_slot m pg )

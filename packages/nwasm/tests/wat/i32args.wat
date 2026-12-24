@@ -1,0 +1,26 @@
+;; i32 arguments and results through every kind of call: read whole, read as
+;; an address, handed on, and one value in two arguments of either width.
+(module
+  (type $t (func (param i32 i64 i32) (result i32)))
+  (table 2 funcref) (elem (i32.const 0) $f $g)
+  (memory 1)
+  (func $f (type $t)  ;; its high halves count
+    (i32.wrap_i64 (i64.shr_s (i64.add (i64.add (i64.extend_i32_s (local.get 0)) (local.get 1)) (i64.extend_i32_u (local.get 2))) (i64.const 1))))
+  (func $g (type $t)
+    (i32.store offset=16 (local.get 2) (local.get 0))
+    (i32.load16_s offset=16 (local.get 2)))
+  (func $six (param i32 i32 i32 i32 i32 i32) (result i32)
+    (i32.sub (local.get 5) (i32.xor (local.get 0) (local.get 3))))
+  (func $down (param i32 i32) (result i32)
+    (if (result i32) (i32.lt_s (local.get 0) (i32.const -4))
+      (then (local.get 1))
+      (else (call $down (i32.sub (local.get 0) (i32.const 1)) (i32.add (local.get 1) (local.get 0))))))
+  (func (export "run") (param $x i32) (result i64) (local $h i64)
+    (local.set $h (i64.extend_i32_s (call $f (local.get $x) (i64.extend_i32_s (local.get $x)) (local.get $x))))
+    (local.set $h (i64.add (i64.mul (local.get $h) (i64.const 1000003))
+      (i64.extend_i32_s (call $g (local.get $x) (i64.const 0) (i32.and (local.get $x) (i32.const 255))))))
+    (local.set $h (i64.add (i64.mul (local.get $h) (i64.const 1000003))
+      (i64.extend_i32_u (call_indirect (type $t) (local.get $x) (i64.extend_i32_u (local.get $x)) (local.get $x) (i32.const 0)))))
+    (local.set $h (i64.add (i64.mul (local.get $h) (i64.const 1000003))
+      (i64.extend_i32_s (call $six (local.get $x) (i32.const 1) (local.get $x) (i32.const -7) (local.get $x) (i32.const 3)))))
+    (i64.add (i64.mul (local.get $h) (i64.const 1000003)) (i64.extend_i32_s (call $down (i32.const 3) (local.get $x))))))

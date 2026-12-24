@@ -96,10 +96,25 @@ else
     echo "Note: build/nurlfmt.ll absent — not relinking nurlfmt."
 fi
 
+# nurl-cert is libc-only too: it starts nurlc and Lean as processes and hashes
+# files, in NURL. Built separately (tools/nurl-cert/build.sh), so relinked only
+# when its IR is there.
+HAVE_NURL_CERT=0
+if [[ -f "$ROOT/build/nurl-cert.ll" ]]; then
+    echo "Relinking nurl-cert → $TARGET"
+    "$ZIG" cc -O2 -target "$TARGET" -Wl,--as-needed \
+        "$ROOT/build/nurl-cert.ll" "$TMP/rt-nurlc.o" -lm -lpthread \
+        -o "$ROOT/build/nurl-cert"
+    HAVE_NURL_CERT=1
+else
+    echo "Note: build/nurl-cert.ll absent — not relinking nurl-cert."
+fi
+
 # Report the resulting glibc floor (highest versioned symbol referenced).
 echo "Resulting glibc floors:"
 RELINKED="nurlc nurlpkg"
 [[ "$HAVE_NURLFMT" == "1" ]] && RELINKED="$RELINKED nurlfmt"
+[[ "$HAVE_NURL_CERT" == "1" ]] && RELINKED="$RELINKED nurl-cert"
 for b in $RELINKED; do
     v="$(readelf -V "$ROOT/build/$b" 2>/dev/null | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -V | tail -1)"
     echo "  $b: ${v:-none}"

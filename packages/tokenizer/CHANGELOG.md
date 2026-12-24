@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.7.1] — 2026-12-23
+
+Requires NURL 0.106.0.
+
+### Performance
+
+- **BPE encoding takes time in proportion to the text, however long a word is**
+  (AGORA-1419). Every merge looked up all the pairs of its word again, by the
+  text of each: a run of 8 000 letters took 0.8 seconds, and takes about
+  a millisecond now. Ordinary text encodes four to five times faster with the
+  splits of qwen2, llama3 and tekken, three times with gemma4's, since a rule is
+  found by the numbers of its two pieces and not by their text. The ids are the
+  same.
+- The merge rules take less memory: some 110 bytes less each, 30 MB for a
+  vocabulary with 280 000 of them.
+
 ## [0.7.0] — 2026-12-23
 
 Requires NURL 0.106.0 (`uc_is_upper`, `uc_is_lower`); an older toolchain keeps

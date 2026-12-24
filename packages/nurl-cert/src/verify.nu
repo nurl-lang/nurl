@@ -401,7 +401,7 @@ $ `summaries.nu`
                                             ? ( string_eq oh owant ) {
                                                 = bind_ok T
                                             } {
-                                                = bind_err ( string_from `re-compiled object sha256 differs from hashes.object` )
+                                                = bind_err ( string_from `re-compiled object sha256 differs from hashes.object (another version of clang writes other bytes: is the one PATH finds first, which a Lean release may bring, the one that built the program?)` )
                                             }
                                         }
                                         F → { = bind_err ( string_from `compiler produced no object file` ) }

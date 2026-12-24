@@ -4,8 +4,10 @@
 
 @ first → !v FirstError { ^ @ !v FirstError { F First } }
 
-@ main → !v SecondError {
+@ second → !v SecondError {
     \
     ( first )
     ^ @ !v SecondError { T 0 }
 }
+
+@ main → i { ^ 0 }

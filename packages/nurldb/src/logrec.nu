@@ -18,6 +18,9 @@
 //   R_BT_INSERT    u32 pid  u16 pos  u32 child  u16 n  n bytes
 //                                                  an index entry put in
 //   R_BT_DELETE    u32 pid  u16 pos               an index entry taken out
+//   R_HEAP_FREE    u32 pid  u16 n  n times u16 slot   dead versions taken out
+//   R_HEAP_PACK    u32 pid                        a page's versions moved
+//                                                  together
 //
 // Redo (recovery.nu) applies a page record only to a page whose LSN is
 // below the record's: a change the page already holds is skipped, so
@@ -37,6 +40,8 @@ $ `stdlib/core/slice.nu`
 : i R_META 9
 : i R_BT_INSERT 10
 : i R_BT_DELETE 11
+: i R_HEAP_FREE 12
+: i R_HEAP_PACK 13
 
 @ rec_new i kind i cap → ( Vec u ) {
     : ( Vec u ) r ( vec_with_cap [u] cap )

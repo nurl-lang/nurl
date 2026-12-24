@@ -986,6 +986,16 @@ vec_at p 0 )`, then `( vec_push [u] e 1 )`) ends, at the call, the
 caller's views into that element's buffer, as the same push written in
 place does; its handles of the elements stay.
 
+A function whose body uses raw memory is not followed statement by
+statement. What it does to a parameter is taken for all of the buffers in
+the fields it names: `unsafe @ grow Res r → v { … ( string_push_str . r name
+x ) }` ends the caller's views of `r`'s `name`, and not those of another
+field the body does not name. A body that names `r` whole ends them all.
+
+A borrow of a place shares what is stored there later through another name.
+After `: ~ P k . o p` and `: ~ P y . o p`, a view put into `. k v` is one `y`
+holds too, and it must outlive every read of `y`.
+
 The same holds wherever the element comes from. A value lent out of a
 binding and handed straight to a callee that grows or clears it — an
 element of an element (`( vec_reserve [u] ( vec_at ( vec_at w 0 ) 0 ) n
@@ -3028,6 +3038,10 @@ to the three ways it might not:
   then `( mem_take x )` empties `p f`, as handing `. p f` to a consumer
   (`( vec_free [u] . p buf )`) does: a later store there replaces nothing
   `x` owns.
+  A field whose type has a destructor and no empty value (a `% Drop` type,
+  a `!A B` with one on both sides) cannot be taken so, and is refused: the
+  struct would run the destructor again. A whole element, `: T x . p k`, is
+  a slot its container gives up, and is taken whatever its type.
 
 A value written back into the slot it was read from (`mem_put_back`, or
 `: item . p k … = . p k item`) replaces nothing either: the slot still

@@ -25,8 +25,8 @@ fi
 OUT=${RV_TEST_OUT:-$PKG/build${NURL_SAN:+-san}}
 CLANG=${CLANG:-clang}
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || exit 1
-# a sanitized emulator's address space ends at 256 MB
-[ -z "${NURL_SAN:-}" ] || export FUZZ_LOW=1
+# a sanitized emulator's address space ends at 256 MB, and each costs as much
+[ -z "${NURL_SAN:-}" ] || export FUZZ_LOW=1 RV_ENTRY_N="${RV_ENTRY_N:-24}"
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -41,17 +41,26 @@ build tools/gen.nu "$OUT/gen"
 build src/main.nu "$OUT/riscv-emulator"
 build tests/machine_test.nu "$OUT/machine_test"
 build tests/jit_test.nu "$OUT/jit_test"
+build tests/entry_test.nu "$OUT/entry_test"
 build tests/facts_test.nu "$OUT/facts_test"
+build tests/walk_test.nu "$OUT/walk_test"
 build tests/emit_test.nu "$OUT/emit_test"
 build tests/lockstep.nu "$OUT/lockstep"
 build tests/fuzz_gen.nu "$OUT/fuzz_gen"
+build tests/device_test.nu "$OUT/device_test"
+build tests/bare_lockstep.nu "$OUT/bare_lockstep"
+build tests/bare.nu "$OUT/bare"
+build tests/fuzz_system.nu "$OUT/fuzz_system"
 EMU="$OUT/riscv-emulator"
 
 "$OUT/gen" . --check && pass "src/gen is what isa/ says" || fail "src/gen is not what isa/ says"
 "$OUT/machine_test" && pass "machine_test" || fail "machine_test"
 RV_JIT=1 "$OUT/machine_test" && pass "machine_test on generated code" || fail "machine_test on generated code"
 "$OUT/jit_test" && pass "jit_test" || fail "jit_test"
+"$OUT/entry_test" && pass "entry_test" || fail "entry_test"
+"$OUT/device_test" && pass "device_test" || fail "device_test"
 "$OUT/facts_test" && pass "facts_test" || fail "facts_test"
+"$OUT/walk_test" && pass "walk_test" || fail "walk_test"
 
 # Guest programs, compared with their recorded output and exit status.
 RVI="--target=riscv64-unknown-elf -march=rv64i -mabi=lp64 -mno-relax -O2 -ffreestanding -fno-builtin -nostdlib -static -fuse-ld=lld -Wno-unused-command-line-argument"
@@ -140,5 +149,11 @@ tests/lockstep.sh "$OUT" "$fresh" "${RV_LOCKSTEP_N:-100}" && pass "fresh program
 if command -v qemu-riscv64 > /dev/null; then
     FUZZ_WORK="$OUT/fuzz" tests/fuzz.sh "$EMU" "$OUT/fuzz_gen" "${RV_FUZZ_N:-200}" "$fresh" 500 && pass "fresh random programs" || fail "fresh random programs"
 fi
+
+# Programs about privilege on a bare machine: the same ones every time, whose
+# output QEMU's machine was recorded printing, and new ones.
+export FUZZ_WORK="$OUT/system"
+tests/fuzz_system.sh "$OUT" 1 "${RV_SYSTEM_N:-50}" && pass "recorded privileged programs" || fail "recorded privileged programs"
+tests/fuzz_system.sh "$OUT" "$fresh" "${RV_SYSTEM_N:-50}" && pass "fresh privileged programs" || fail "fresh privileged programs"
 [ $fails = 0 ] && echo "riscv-emulator: all tests pass" || echo "riscv-emulator: $fails failed"
 [ $fails = 0 ]

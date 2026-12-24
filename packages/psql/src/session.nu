@@ -54,7 +54,7 @@ $ `pool.nu`
 % PgRun PgSession {
     @ pg_run PgSession self s sql PgArgs args → !PgResult PgError {
         : i effect ( _pg_effect sql )
-        ? == effect 3 { ^ @ !PgResult PgError { F ( _pg_no_copy ) } } {}
+        ? >= effect 3 { ^ @ !PgResult PgError { F ( _pg_not_as_query effect ) } } {}
         ? & == effect 1 ( _pg_scoped . self conn ) { ^ @ !PgResult PgError { F ( __pg_in_closure ) } } {}
         ? != effect 0 { ( _pg_mark . self conn ) } {}
         ^ ( _pg_extended . self conn sql args )
@@ -62,7 +62,7 @@ $ `pool.nu`
 
     @ pg_query_many PgSession self s sql ( Vec ( Vec PgVal ) ) sets → !( Vec PgResult ) PgError {
         : i effect ( _pg_effect sql )
-        ? == effect 3 { ^ @ !( Vec PgResult ) PgError { F ( _pg_no_copy ) } } {}
+        ? >= effect 3 { ^ @ !( Vec PgResult ) PgError { F ( _pg_not_as_query effect ) } } {}
         ? & == effect 1 ( _pg_scoped . self conn ) { ^ @ !( Vec PgResult ) PgError { F ( __pg_in_closure ) } } {}
         ? != effect 0 { ( _pg_mark . self conn ) } {}
         ^ ( _pg_many . self conn sql sets )
@@ -187,7 +187,7 @@ $ `pool.nu`
     ? == now - 0 . t id { ^ `a COPY is open in this transaction: end it before anything else` } {}
     ? != now . t id { ^ ? > ? < now 0 - 0 now now . t id `a savepoint is open in this transaction: use the one its closure was given` `this transaction has ended` } {}
     ? == effect 1 { ^ `the transaction ends with its closure: answer T to commit, an error to roll back, and use pg_savepoint for a part of it` } {}
-    ? == effect 3 { ^ `COPY does not run as a query: use pg_copy_rows, pg_copy_in or pg_copy_out` } {}
+    ? >= effect 3 { ^ ( _pg_as_query effect ) } {}
     ^ ``
 }
 

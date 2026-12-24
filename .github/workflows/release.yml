@@ -281,10 +281,11 @@ jobs:
           mv "vendor/zig-${ZA}-linux-${ZIG_VER}" vendor/zig
           vendor/zig/zig version
 
-      - name: Build toolchain (nurlc + nurlpkg)
+      - name: Build toolchain (nurlc + nurlpkg + nurl-cert)
         run: |
           ./build.sh --no-tests
           ./tools/nurlpkg/build.sh
+          ./tools/nurl-cert/build.sh
 
       # The CI runner's glibc (2.39) is newer than many target boxes (e.g.
       # Raspberry Pi OS bullseye = 2.31), and glibc is not forward-compatible
@@ -322,6 +323,10 @@ jobs:
           printf '$ `stdlib/core/io.nu`\n@ main \xe2\x86\x92 i { ( nurl_print `ok\\n` ) ^ 0 }\n' > /tmp/s.nu
           CLANG=/nonexistent/clang ./dist/nurl/bin/nurl /tmp/s.nu /tmp/s
           [ "$(/tmp/s)" = "ok" ]
+          # nurl-cert ships with it, and with the proof's sources it checks a
+          # program against; the shim finds both by itself.
+          ./dist/nurl/bin/nurl-cert --version
+          test -f dist/nurl/formal/lean-toolchain && test -f dist/nurl/formal/C/Cert.lean
 
       - name: Package
         run: |
@@ -396,6 +401,7 @@ jobs:
             "$CLANG" --version | grep -q "clang version ${want%%.*}\." || { echo "llvm23 is not LLVM ${want%%.*}" >&2; exit 1; }
             ./build.sh --no-tests
             ./tools/nurlpkg/build.sh
+            ./tools/nurl-cert/build.sh
             NURL_HOME="$PWD/dist/nurl" ./tools/install-toolchain.sh
             # Smoke: the assembled toolchain must build + run a trivial program.
             printf '$ `stdlib/core/io.nu`\n@ main \xe2\x86\x92 i { ( nurl_print `ok\\n` ) ^ 0 }\n' > /tmp/s.nu
@@ -404,6 +410,8 @@ jobs:
             # bitcode in runtime.o; nurl.sh builds that clang a runtime of
             # its own. Prove it on the archive itself.
             rm -f /tmp/s && CLANG=/usr/bin/clang ./dist/nurl/bin/nurl /tmp/s.nu /tmp/s && [ "$(/tmp/s)" = ok ]
+            ./dist/nurl/bin/nurl-cert --version
+            test -f dist/nurl/formal/lean-toolchain
             PKG="nurl-${NURL_TAG}-freebsd-x86_64.tar.gz"
             tar czf "$PKG" -C dist nurl
             # FreeBSD base has `sha256 -q` (no coreutils sha256sum). get-nurl.sh
@@ -482,11 +490,13 @@ jobs:
           Move-Item "vendor/zig-x86_64-windows-$zigVer" vendor/zig
           & vendor/zig/zig.exe version
 
-      - name: Build toolchain (nurlc + nurlpkg)
+      - name: Build toolchain (nurlc + nurlfmt + nurlpkg + nurl-cert)
         shell: cmd
         run: |
           call build.bat --no-tests || exit /b 1
+          call tools\nurlfmt\build.bat || exit /b 1
           call tools\nurlpkg\build.bat || exit /b 1
+          call tools\nurl-cert\build.bat || exit /b 1
 
       - name: Assemble relocatable prefix
         shell: cmd
@@ -540,6 +550,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$mode : the built program failed" }
             if ($out -ne "ok") { throw "$mode : unexpected output: $out" }
             Write-Host "$mode OK"
+          }
+          & cmd /c "call dist\nurl\bin\nurlfmt.bat `"$dir\s.nu`" > nul"
+          if ($LASTEXITCODE -ne 0) { throw "nurlfmt does not format a program" }
+          # nurl-cert ships with it, and with the proof's sources it checks a
+          # program against; the shim finds both by itself.
+          & cmd /c "call dist\nurl\bin\nurl-cert.bat --version"
+          if ($LASTEXITCODE -ne 0) { throw "nurl-cert does not start" }
+          foreach ($f in "lean-toolchain", "C\Cert.lean") {
+            if (-not (Test-Path "dist\nurl\formal\$f")) { throw "archive has no formal\$f" }
           }
 
       - name: Package
