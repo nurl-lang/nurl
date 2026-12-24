@@ -187,52 +187,62 @@ def main():
         port = free_port()
         err = open(os.path.join(d, "err"), "w+")
         p = subprocess.Popen([o.dnsd, "--listen", "127.0.0.1", "--port", str(port), "--tcp-idle", "20" if o.loss else "2", "example.com", z], stderr=err)
-        with loss(port, o.loss):
-            time.sleep(1)
-            end = time.time() + o.seconds
-            out = multiprocessing.Queue()
-            crowd = [multiprocessing.Process(target=flood, args=(port, end, k, o.flood / 2)) for k in range(2)]
-            crowd += [multiprocessing.Process(target=slow_clients, args=(port, end, k)) for k in range(2)]
-            good = [multiprocessing.Process(target=good_client, args=(port, end, tcp, out, 30 if o.loss else 3)) for tcp in (0, 1)]
-            for c in crowd + good:
-                c.start()
-            seen = []
-            while time.time() < end and p.poll() is None:
+        workers = []
+        try:
+            with loss(port, o.loss):
                 time.sleep(1)
-                p.send_signal(signal.SIGHUP)
-                seen.append(rss(p.pid))
-            if p.poll() is not None:
-                bad.append(f"the server ended with {p.returncode}")
-            for _ in good:
-                tcp, asked, took = out.get(timeout=90)
-                took.sort()
-                name = "TCP" if tcp else "UDP"
-                if not took:
-                    bad.append(f"{name}: no answer at all")
-                    continue
-                p50, p99 = (took[int(len(took) * q)] * 1000 for q in (0.5, 0.99))
-                print(f"{name}: {asked} asked, {len(took)} answered, median {p50:.2f} ms, 99% within {p99:.2f} ms, slowest {took[-1] * 1000:.1f} ms")
-                through = (1 - o.loss) ** 2  # there and back; what is left of it by chance is within 5 standard deviations
-                if len(took) < (asked if tcp else 0.99 * asked * through - 5 * (asked * through * (1 - through)) ** 0.5):
-                    bad.append(f"{name}: {asked - len(took)} questions of {asked} had no answer")
-                if p99 > o.p99 and not o.loss:
-                    bad.append(f"{name}: slower than {o.p99} ms for 1%")
-            for c in crowd + good:
-                c.join()
-        early = seen[len(seen) // 5]
-        print(f"memory: {early} KiB after a fifth of the run, {seen[-1]} KiB at its end, {max(seen)} KiB at most")
-        with open(o.dnsd, "rb") as f:
-            checked = b"__asan_init" in f.read()  # it keeps freed memory for a while
-        if not checked and seen[-1] > early * 1.1 + 512:
-            bad.append("memory grows")
-        if p.poll() is None:
-            p.send_signal(signal.SIGTERM)
-            if p.wait(20) != 0:
-                bad.append(f"it ends with {p.returncode}")
-        err.seek(0)
-        said = err.read()
-        if "Sanitizer" in said or "stay as they were" in said:
-            bad.append(said[-3000:])
+                end = time.time() + o.seconds
+                out = multiprocessing.Queue()
+                crowd = [multiprocessing.Process(target=flood, args=(port, end, k, o.flood / 2)) for k in range(2)]
+                crowd += [multiprocessing.Process(target=slow_clients, args=(port, end, k)) for k in range(2)]
+                good = [multiprocessing.Process(target=good_client, args=(port, end, tcp, out, 30 if o.loss else 3)) for tcp in (0, 1)]
+                for c in crowd + good:
+                    workers.append(c)
+                    c.start()
+                seen = []
+                while time.time() < end and p.poll() is None:
+                    time.sleep(1)
+                    p.send_signal(signal.SIGHUP)
+                    seen.append(rss(p.pid))
+                for _ in good:
+                    tcp, asked, took = out.get(timeout=90)
+                    took.sort()
+                    name = "TCP" if tcp else "UDP"
+                    if not took:
+                        bad.append(f"{name}: no answer at all")
+                        continue
+                    p50, p99 = (took[int(len(took) * q)] * 1000 for q in (0.5, 0.99))
+                    print(f"{name}: {asked} asked, {len(took)} answered, median {p50:.2f} ms, 99% within {p99:.2f} ms, slowest {took[-1] * 1000:.1f} ms")
+                    through = (1 - o.loss) ** 2  # there and back; what is left of it by chance is within 5 standard deviations
+                    if len(took) < (asked if tcp else 0.99 * asked * through - 5 * (asked * through * (1 - through)) ** 0.5):
+                        bad.append(f"{name}: {asked - len(took)} questions of {asked} had no answer")
+                    if p99 > o.p99 and not o.loss:
+                        bad.append(f"{name}: slower than {o.p99} ms for 1%")
+                for c in crowd + good:
+                    c.join()
+            early = seen[len(seen) // 5]
+            print(f"memory: {early} KiB after a fifth of the run, {seen[-1]} KiB at its end, {max(seen)} KiB at most")
+            with open(o.dnsd, "rb") as f:
+                checked = b"__asan_init" in f.read()  # it keeps freed memory for a while
+            if not checked and seen[-1] > early * 1.1 + 512:
+                bad.append("memory grows")
+            by_itself = p.poll() is not None
+            if not by_itself:
+                p.send_signal(signal.SIGTERM)
+            if p.wait(20) != 0 or by_itself:
+                bad.append(f"the server ended{' by itself' if by_itself else ''} with {p.returncode}")
+            err.seek(0)
+            said = err.read()
+            if "Sanitizer" in said or "stay as they were" in said:
+                bad.append(said[-3000:])
+        finally:
+            for c in workers:
+                if c.is_alive():
+                    c.terminate()
+                    c.join()
+            p.kill()
+            p.wait()
+            err.close()
     for b in bad:
         print("FAIL " + b)
     print(f"load_test: {len(bad)} failures")

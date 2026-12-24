@@ -9,6 +9,7 @@
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/hostio.nu`
+$ `stdlib/std/time.nu`
 $ `stdlib/net/dnswire.nu`
 $ `nums.nu`
 $ `zone.nu`
@@ -33,7 +34,7 @@ $ `peer.nu`
 : i TL_ROWS 0  // connections at once
 : i TL_NET 1  // of one network
 : i TL_IDLE 2  // nanoseconds
-: i TL_NOW 3
+: i TL_NOW 3  // when host_poll last came back: what was there then is not late
 
 @ conn_count ( Vec i ) conns → i { ^ / ( vec_len [i] conns ) CONN }
 
@@ -79,12 +80,16 @@ $ `peer.nu`
     ^ ? >= mine ( num lim TL_NET ) own any
 }
 
+// Row `r` has the whole of its time from now on. (Not from when the round
+// began: a round with many connections in it is long.)
+@ _new_time ( Vec i ) conns ( Vec i ) lim i r → v { ( _conn_put conns r T_DUE + ( monotonic_ns ) ( num lim TL_IDLE ) ) }
+
 @ _conn_start ( Vec i ) conns ( Vec i ) lim i r i id i net → v {
     ( _conn_put conns r T_ID id )
     ( _conn_put conns r T_HAVE 0 )
     ( _conn_put conns r T_LEFT 0 )
     ( _conn_put conns r T_END 0 )
-    ( _conn_put conns r T_DUE + ( num lim TL_NOW ) ( num lim TL_IDLE ) )
+    ( _new_time conns lim r )
     ( _conn_put conns r T_NET net )
 }
 
@@ -138,7 +143,7 @@ $ `peer.nu`
     ? < n 0 { ^ F } {}
     ( _conn_put conns r T_LEFT + left n )
     // the response is taken: the time for the next request starts
-    ? == + left n end { ( _conn_put conns r T_DUE + ( num lim TL_NOW ) ( num lim TL_IDLE ) ) } {}
+    ? == + left n end { ( _new_time conns lim r ) } {}
     ^ T
 }
 
@@ -155,7 +160,7 @@ $ `peer.nu`
     }
     ( _conn_put conns r T_LEFT 0 )
     ( _conn_put conns r T_END + n 2 )
-    ( _conn_put conns r T_DUE + ( num lim TL_NOW ) ( num lim TL_IDLE ) )
+    ( _new_time conns lim r )
     ^ ( _send conns lim r outb )
 }
 
