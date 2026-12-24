@@ -1,0 +1,65 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+-- datagrams
+opened: NO
+a port: NO
+it cannot be opened on this system
+a name is no address: yes
+nothing there=-2
+ready=0
+batch=-2
+length 0=0
+length 1=0
+length 2=0
+first byte of 1=0
+family=0
+the sender's port: NO
+answered=-2
+a batch is answered once=-2
+the first gets nothing
+the second gets nothing
+the third gets nothing
+the fourth=-2
+too long an answer=-2
+an answer of -1 bytes=-2
+its client gets nothing
+the batch is still there=-2
+its client gets nothing
+a slot of 0=-2
+a slot larger than the buffer=-2
+close=-2
+close again=-2
+recv when closed=-2
+-- a connection
+listens: NO
+nobody there=-2
+no room for the peer=-2
+no client
+close=-2
+-- a file
+opened: NO
+read=0
+read=0
+the end=-2
+not to be written=-2
+close=-2
+a directory is no file: yes
+nor is what is not there: yes
+-- numbers of nothing
+error=-8
+error=-8
+error=-8
+error=-8
+error=-8
+error=-8
+poll of more than there are=-2
+poll of none=-2
+poll of empty Vecs=-2
+-- signals, users, random
+no signal is caught yet=0
+catch=-2
+none came=0
+no such user: yes
+random: NO
