@@ -55,6 +55,24 @@ $ `stdlib/core/string.nu`
     ( want sum ? c 30 0 `the enum replaced` )
 }
 
+// (…an enum that no destructor runs on, in a struct that has one)
+: | Plain { P1 i P2 i i PT String }
+
+: Holder { Plain p }
+
+% Drop Holder { @ drop Holder h → v { = sum + sum ?? . h p { P1 x → x P2 x y → + x y PT s → ( string_len s ) } } }
+
+: Holders { Holder a Holder b }
+
+@ held b c → v {
+    : ~ Holders h @ Holders { @ Holder { @ Plain { P1 1 } } @ Holder { @ Plain { P2 10 20 } } }
+    = sum 0
+    : Holder keep ? c . h a . h b
+    = . h b @ Holder { @ Plain { P1 5 } }
+    ( want sum ? c 30 0 `the store over a plain enum` )
+    ( want ?? . keep p { P1 x → x P2 x y → + x y PT s → 0 } ? c 1 30 `the holder kept` )
+}
+
 @ main → i {
     ( enums T )
     ( want sum 331 `an enum of the other field` )
@@ -67,5 +85,6 @@ $ `stdlib/core/string.nu`
     = sum 0
     ( f T F )
     ( want sum 33 `an empty one` )
+    ( held T ) ( held F )
     ^ 0
 }

@@ -131996,8 +131996,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
         : b slots != 0 ( nurl_sym_len2 g_root_syms nm `__variants` )
         // (One a `% Drop` runs on whatever its variant holds, by the variant
         // and all its slots: a variant of numbers has no pointer to tell. So
-        // is one that two values may share a handle in.)
-        : s ka ? && slots || ( __holds_user_drop ty 0 ) ( __enum_share ty 1 ) `null` ( __own_key cg ty a )
+        // is one that two values may share a handle in, and one with a variant
+        // that has no pointer.)
+        : s ka ? && slots || || ( __holds_user_drop ty 0 ) ( __enum_share ty 1 ) ! ( __enum_keyed ty T ) `null` ( __own_key cg ty a )
         ? || == 0 ( nurl_str_len ka ) ( seq ka `null` ) {
             ? ! slots { ^ ( nurl_str_cat `` `` ) } {}
             : i n + 1 ( nurl_str_to_int ( nurl_sym_get2 g_root_syms nm `__max_payloads` ) )
