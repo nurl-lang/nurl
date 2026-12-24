@@ -2042,6 +2042,10 @@ $ `stdlib/std/int.nu`
 }
 ```
 
+`\ e` is the match `?? e { T v → v  F x → ^ @ !T E { F x } }`, or for an
+option `?? e { T v → v  F → ^ @ ?T { F } }`: whose the payload is, and the
+error, is what it is in that match (docs/MEMORY.md §2.2).
+
 `\` propagation requires the **enclosing function** to return a
 compatible `?` / `!` shape (same error type for results). At a site
 that cannot propagate — a `→ i` `main`, a callback with a fixed
