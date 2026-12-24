@@ -1,4 +1,4 @@
-// examples/cluster_trace.nu — distributed trace-id propagation (TODO §7.2).
+// examples/cluster_trace.nu — one trace across two programs.
 //
 // The server registers `trace_echo`, a handler that returns the trace id
 // it is CURRENTLY running under — i.e. the id the client put in the
@@ -22,7 +22,7 @@ $ `stdlib/ext/cluster.nu`
     // Echo back the trace id this handler runs under (set from the
     // incoming traceparent by registry_handler).
     ( registry_register reg `trace_echo`
-    \ Json a → !Json ClusterErr { ^ @ !Json ClusterErr { T ( json_int ( trace_current_trace ) ) } } )
+    \ Json a → !Json ClusterErr { ^ @ !Json ClusterErr { T ( json_str_lit ( string_data ( trace_id_hex ( trace_current ) ) ) ) } } )
     ( nurl_print `trace server on 127.0.0.1:` ) ( nurl_println_int port )
     : !v NetErr sr ( cluster_serve `127.0.0.1` port reg )
     ?? sr { T _ → {} F _ → {} }
@@ -30,25 +30,21 @@ $ `stdlib/ext/cluster.nu`
 }
 
 @ run_client i port → i {
-    ( trace_start )
-    : i mine ( trace_current_trace )
-    : String mh ( trace_hex16 mine )
-    ( nurl_print `client trace = ` ) ( nurl_print ( string_data mh ) ) ( nurl_print `\n` )
+    : TraceScope _trace ( trace_enter ( span_context_root ) )
+    : String mine ( trace_id_hex ( trace_current ) )
+    ( nurl_print `client trace = ` ) ( nurl_println ( string_data mine ) )
 
     : Node n ( node_new `127.0.0.1` port )
-    : !Json ClusterErr r ( call_remote n `trace_echo` ( json_null ) )
-    : i rc ?? r {
+    ^ ?? ( call_remote n `trace_echo` ( json_null ) ) {
         T res → {
-            : i seen ( json_as_int res )
-            : String sh ( trace_hex16 seen )
-            ( nurl_print `server saw  = ` ) ( nurl_print ( string_data sh ) ) ( nurl_print `\n` )
+            : s seen ( json_str_data res )
+            ( nurl_print `server saw  = ` ) ( nurl_println seen )
             ( nurl_print `propagated: ` )
-            ( nurl_print ? == seen mine `YES\n` `NO\n` )
+            ( nurl_println ? != 0 ( nurl_str_eq seen ( string_data mine ) ) `YES` `NO` )
             0
         }
-        F e → { ( nurl_print `call failed\n` ) 1 }
+        F _ → { ( nurl_println `call failed` ) 1 }
     }
-    ^ rc
 }
 
 @ main → i {

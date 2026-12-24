@@ -44,6 +44,10 @@ $ `stdlib/core/slice.nu`
 
 & `c` @ nurl_code_trap_addr → i
 
+// What is left of the stack this runs on, in bytes; 0 where the host cannot
+// say.
+& `c` @ nurl_stack_left → i
+
 & `c` @ nurl_call_code_at2 *u fn i off *u a *u b → i
 
 & `c` @ nurl_code_free *u p i n → v
@@ -3977,7 +3981,7 @@ unsafe @ __jit_ctx_put inout InterpImpl it * i b → v {
 // The ops beyond the original tier set: extend/wrap, select, and the
 // fused memory/f64 records the predecoder emits. Falls through to the
 // plain ALU emitter for everything else.
-@ __jit_ext ( Vec u ) buf ( Vec i ) pmap ( Vec i ) pins i npin ( Vec i ) xmap ( Vec i ) xpins ( Vec i ) cvals ( Vec i ) pat_at ( Vec i ) pat_rec i trap_rec i op i a i b i c i d i w5 i raxslot ( Vec i ) auxv ( Vec i ) pta_off ( Vec i ) pta_stub i spcell i cofn i coenv i nsl9 i guard i xmmslot → v {
+@ __jit_ext ( Vec u ) buf ( Vec i ) pmap ( Vec i ) pins i npin ( Vec i ) xmap ( Vec i ) xpins ( Vec i ) cvals ( Vec i ) pat_at ( Vec i ) pat_rec i trap_rec i op i a i b i c i d i w5 i raxslot ( Vec i ) auxv ( Vec i ) pta_off ( Vec i ) pta_stub i spcell i cofn i coenv i step9 i guard i xmmslot → v {
     ? == op 36 {  // i32.wrap_i64: dst = sign-extended low 32 of src
         ? == raxslot b { ( __jit_movslq buf ) } {  // rax already holds the slot
             : i pw ( __jit_pr pmap b )
@@ -4248,7 +4252,7 @@ unsafe @ __jit_ctx_put inout InterpImpl it * i b → v {
         ( __jit_b buf 137 ) ( __jit_b buf 192 )  // mov eax,eax — keep ctx[4]'s upper bytes zero
         ( __jit_b buf 72 ) ( __jit_b buf 137 ) ( __jit_b buf 71 ) ( __jit_b buf 32 )  // mov [rdi+32], rax
         ( __jit_b buf 72 ) ( __jit_b buf 199 ) ( __jit_b buf 71 ) ( __jit_b buf 56 ) ( __jit_d buf a )  // mov qword[rdi+56], dst slot
-        ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * nsl9 8 )  // lea rcx,[rbx+nslots*8]
+        ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * step9 8 )  // lea rcx,[rbx+step*8]
         ( __jit_b buf 73 ) ( __jit_b buf 137 ) ( __jit_b buf 8 )  // mov [r8],rcx — the driver may run guest code above this frame
         ( __jit_inline_call buf pat_at pat_rec trap_rec 18 spcell cofn coenv )
         ( __jit_reload_pins buf pins 0 ) ( __jit_reload_xpins buf xpins )  // the dst slot may be pinned; memory is fresher
@@ -4289,7 +4293,7 @@ unsafe @ __jit_ctx_put inout InterpImpl it * i b → v {
         ( __jit_b buf 72 ) ( __jit_b buf 199 ) ( __jit_b buf 71 ) ( __jit_b buf 40 ) ( __jit_d buf b )  // mov qword[rdi+40], b
         ( __jit_b buf 199 ) ( __jit_b buf 71 ) ( __jit_b buf 56 ) ( __jit_d buf c )  // mov dword[rdi+56], srcbase
         ( __jit_b buf 199 ) ( __jit_b buf 71 ) ( __jit_b buf 60 ) ( __jit_d buf d )  // mov dword[rdi+60], pops<<1|push
-        ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * nsl9 8 )  // lea rcx,[rbx+nslots*8]
+        ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * step9 8 )  // lea rcx,[rbx+step*8]
         ( __jit_b buf 73 ) ( __jit_b buf 137 ) ( __jit_b buf 8 )  // mov [r8],rcx — the driver may run guest code above this frame
         ( __jit_inline_call buf pat_at pat_rec trap_rec 19 spcell cofn coenv )
         ( __jit_reload_pins buf pins 0 ) ( __jit_reload_xpins buf xpins )  // the dst slot may be pinned; memory is fresher
@@ -4303,7 +4307,7 @@ unsafe @ __jit_ctx_put inout InterpImpl it * i b → v {
         ( __jit_b buf 72 ) ( __jit_b buf 137 ) ( __jit_b buf 71 ) ( __jit_b buf 32 )  // mov [rdi+32], rax
         ( __jit_b buf 72 ) ( __jit_b buf 199 ) ( __jit_b buf 71 ) ( __jit_b buf 40 ) ( __jit_d buf b )  // mov qword[rdi+40], argbase
         ( __jit_b buf 72 ) ( __jit_b buf 199 ) ( __jit_b buf 71 ) ( __jit_b buf 56 ) ( __jit_d buf a )  // mov qword[rdi+56], typeidx
-        ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * nsl9 8 )  // lea rcx,[rbx+nslots*8]
+        ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * step9 8 )  // lea rcx,[rbx+step*8]
         ( __jit_b buf 73 ) ( __jit_b buf 137 ) ( __jit_b buf 8 )  // mov [r8],rcx — the driver may run guest code above this frame
         ( __jit_inline_call buf pat_at pat_rec trap_rec 17 spcell cofn coenv )
         ( __jit_reload_pins buf pins 0 ) ( __jit_reload_xpins buf xpins )  // result slots were written in memory
@@ -4380,6 +4384,11 @@ unsafe @ __jit_sigcanon inout ModuleImpl m s ftp → i {
     }
     ^ -1
 }
+
+// The slots a template frame steps up the slab: its own, or the return
+// address, rbx, rsi and the pins its entry pushes when those are more
+// (__jit_run reads one bound off the other).
+@ __jit_step i nslots i npin → i { ^ ? > nslots + npin 3 nslots + npin 3 }
 
 unsafe @ __jit_state_init inout InterpImpl it inout ModuleImpl m → v {
     ? != 0 . it jit_slab { ^ v } {}
@@ -4939,6 +4948,7 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
     : ( Vec i ) xpins ( vec_new [i] )
     : ( Vec i ) pins ( __jit_pin_select pf xpins guard )
     : i npin ( vec_len [i] pins )
+    : i step ( __jit_step . pf nslots npin )
     : i nxpin ( vec_len [i] xpins )
     : ( Vec i ) pmap ( vec_new [i] )
     : ( Vec i ) xmap ( vec_new [i] )
@@ -5036,7 +5046,7 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
     ( __jit_b buf 83 )  // push rbx
     ( __jit_b buf 86 )  // push rsi (args pointer, read back at RET)
     ( __jit_b buf 72 ) ( __jit_b buf 137 ) ( __jit_b buf 203 )  // mov rbx,rcx — the frame base rides the call in a register
-    ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * . pf nslots 8 )  // lea rcx,[rbx+nslots*8]
+    ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * step 8 )  // lea rcx,[rbx+step*8]
     ( __jit_b buf 73 ) ( __jit_b buf 59 ) ( __jit_b buf 72 ) ( __jit_b buf 8 )  // cmp rcx,[r8+8] — slab end
     ( __jit_jmp buf pat_at pat_rec 135 + n 3 )  // ja overflow stub (nothing allocated)
     // Small counts unroll to plain moves — `rep` has a fixed start-up
@@ -5228,7 +5238,7 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
                                             ? != 0 hasup9 { ( __jit_b buf 76 ) ( __jit_b buf 139 ) ( __jit_b buf 79 ) ( __jit_b buf 24 ) } {}  // mov r9,[rdi+24]
                                             ( __jit_sync_xpins buf xpins )
                                             ? == op 210 {  // import: call the bridge closure inline — no parking
-                                                ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * . pf nslots 8 )  // lea rcx,[rbx+nslots*8]
+                                                ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * step 8 )  // lea rcx,[rbx+step*8]
                                                 ( __jit_b buf 73 ) ( __jit_b buf 137 ) ( __jit_b buf 8 )  // mov [r8],rcx — the driver may run guest code
                                                 ( __jit_inline_callout buf pat_at pat_rec n a b 16 spcell cofn9 coenv9 npin )
                                                 ? != 0 pinw { ( __jit_reload_pins buf pins 0 ) } { ( __jit_reload_pins buf pins 4 ) }
@@ -5242,7 +5252,7 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
                                                 : ~ i jz_at -1
                                                 : ~ i jok_at -1
                                                 ? >= a nimp {
-                                                    ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * . pf nslots 8 )  // lea rcx,[rbx+nslots*8] — the callee's frame base
+                                                    ( __jit_b buf 72 ) ( __jit_b buf 141 ) ( __jit_b buf 139 ) ( __jit_d buf * step 8 )  // lea rcx,[rbx+step*8] — the callee's frame base
                                                     : i fto + 16 * - a nimp 8  // anchor offset of ftab[di]
                                                     ? <= fto 127 { ( __jit_b buf 73 ) ( __jit_b buf 139 ) ( __jit_b buf 64 ) ( __jit_b buf fto ) } {  // mov rax,[r8+fto]
                                                         ( __jit_b buf 73 ) ( __jit_b buf 139 ) ( __jit_b buf 128 ) ( __jit_d buf fto ) }
@@ -5483,7 +5493,7 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
                                                                                         ( __jit_b buf 59 ) ( __jit_b buf 131 ) ( __jit_d buf * rhs 8 ) } }  // cmp eax,[rbx+rhs]
                                                                             }
                                                                             ( __jit_jmp buf pat_at pat_rec ( __jit_jcc cctab cmpop ) / a 6 )
-                                                                        } { ( __jit_ext buf pmap pins npin xmap xpins cvals pat_at pat_rec n op a b c d w5 raxslot auxe pta_off pta_stub spcell cofn9 coenv9 . pf nslots guard xmmslot ) }
+                                                                        } { ( __jit_ext buf pmap pins npin xmap xpins cvals pat_at pat_rec n op a b c d w5 raxslot auxe pta_off pta_stub spcell cofn9 coenv9 step guard xmmslot ) }
                                                                     }
                                                                 }
                                                             }
@@ -5636,18 +5646,28 @@ unsafe @ __jit_run inout InterpImpl it inout ModuleImpl m inout PFunc pfj i args
     : *i cd ( __jit_ctx_get it )
     : *i spc # *i . it jit_spcell
     : i sp0 . spc 0
+    // Generated code calls on the host's stack and checks only the slab. A
+    // frame's step in the slab is at least what its entry pushes there
+    // (__jit_step, rj_frame_end), so a slab no longer than the stack that is
+    // left bounds both. The reserve is for what guest code calls: the
+    // call-outs, the interpreter, the host functions.
+    : i end0 . spc 1
+    : i room - ( nurl_stack_left ) 131072
+    : i lim ? < room - end0 sp0 + sp0 ? > room 0 room 0 end0
+    = . spc 1 lim
     = . cd 0 0
     = . cd 1 ( __mem_base it )
     = . cd 2 . it mem_bytes
     = . cd 3 # i ( vec_data [i] . it globals )
     = . cd 4 0 = . cd 5 0 = . cd 6 0 = . cd 7 0
-    = . cd 8 . it jit_slab_end  // tier 8's frame check reads it here (no anchor register needed)
+    = . cd 8 lim  // tier 8's frame check reads it here (no anchor register needed)
     : i occ0 . it jit_cur_cd
     = . it jit_cur_cd # i cd
     : i status ( nurl_call_code2_sj # *u jh # *u cd # *u argsp )
     = . it jit_cur_cd occ0
     // whatever this invocation allocated is reclaimed here
     = . spc 0 sp0
+    = . spc 1 end0
     ( __jit_ctx_put it cd )
     ^ status
 }

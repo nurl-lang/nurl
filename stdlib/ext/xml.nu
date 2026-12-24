@@ -501,6 +501,11 @@ $ `stdlib/core/vec.nu`
     ^ res
 }
 
+// A parsed child goes into its parent as it is: a field given to a `sink`
+// leaves its struct, where a push of `. nd node` would copy the child, once
+// for every element around it.
+@ __xml_push ( Vec Xml ) children sink Xml node → v { ( vec_push [Xml] children node ) }
+
 // Parse one element starting at the '<' at pos. `depth` is the current
 // element-nesting depth; exceeding XML_MAX_DEPTH fails the parse (ok = -1)
 // rather than recursing into a C-stack overflow.
@@ -554,7 +559,7 @@ $ `stdlib/core/vec.nu`
                         = cp . nd endpos
                         = cdone T
                     } {
-                        ( vec_push [Xml] children . nd node )
+                        ( __xml_push children . nd node )
                         = cp . nd endpos
                     }
                 }

@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+{"a":["c\u0000d"]} equal
+not equal
+{"a":"b\u0000c"}
+YamlSyntax
+YamlSyntax

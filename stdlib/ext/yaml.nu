@@ -48,8 +48,6 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/char.nu`
 $ `stdlib/std/utf8.nu`
-$ `stdlib/std/set.nu`
-$ `stdlib/std/hash_keyed.nu`
 
 : | YamlErr { YamlSyntax YamlBadIndent YamlUnterminated YamlOther }
 
@@ -434,50 +432,12 @@ $ `stdlib/std/hash_keyed.nu`
 
 // ── Mappings ──────────────────────────────────────────────────────────
 
-// The keys of a mapping being read, once it has more than a few.
-: __YKeys { ( Set String ) seen b filled }
-
-@ __ykeys_new → __YKeys { ^ @ __YKeys { ( set_new [String] ) F } }
-
-@ __ykeys_add inout __YKeys ks String key → b {
-    ^ ( set_add [String] . ks seen ( string_clone key ) \ String k → i { ^ ( hash_untrusted_bytes ( string_bytes k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
-}
-
 // Adds the pair to `obj`; F for a key it has already (YAML 1.2 §3.2.1.3: the
 // keys of a mapping are unique), where one of the two values would be lost.
-@ __yaml_put Json obj inout __YKeys ks String key Json val → b {
-    ?? obj {
-        JObj v → {
-            : i n ( vec_len [Json] v )
-            ? & ! . ks filled < n 16 {
-                : ~ i k 0
-                ~ < k n {
-                    ?? ( vec_get [Json] v k ) {
-                        T old → { ?? old { JStr s → { ? ( string_eq s key ) { ^ F } {} } _ → {} } }
-                        F → {}
-                    }
-                    = k + k 2
-                }
-            } {
-                ? ! . ks filled {
-                    : ~ i k 0
-                    ~ < k n {
-                        ?? ( vec_get [Json] v k ) {
-                            T old → { ?? old { JStr s → { : b _a ( __ykeys_add ks s ) } _ → {} } }
-                            F → {}
-                        }
-                        = k + k 2
-                    }
-                    = . ks filled T
-                } {}
-                ? ! ( __ykeys_add ks key ) { ^ F } {}
-            }
-            ( vec_push [Json] v @ Json { JStr ( string_clone key ) } )
-            ( vec_push [Json] v val )
-        }
-        _ → {}
-    }
-    ^ T
+@ __yaml_put Json obj String key Json val → b {
+    : s name ( string_data key )
+    ? ( json_obj_has obj name ) { ^ F } {}
+    ^ ( json_obj_set obj name val )
 }
 
 // ── Flow collections ([..] / {..]}) ───────────────────────────────────
@@ -545,6 +505,11 @@ $ `stdlib/std/hash_keyed.nu`
     ^ ( __yaml_flow_scalar text n p F )
 }
 
+// A parsed value goes into its list or map as it is: a field given to a
+// `sink` leaves its struct, where a store of `. ev val` would copy it, once
+// for every value around it.
+@ __yaml_push Json arr sink Json val → v { ( json_arr_push arr val ) }
+
 @ __yaml_flow_seq s text i n i pos i depth → __YFlow {
     : Json arr ( json_arr_new )
     : ~ i p + pos 1
@@ -555,7 +520,7 @@ $ `stdlib/std/hash_keyed.nu`
     ~ & ! done ok {
         : __YFlow ev ( __yaml_flow_value text n p + depth 1 )
         ? ! . ev ok { = ok F = done T } {
-            ( json_arr_push arr . ev val )
+            ( __yaml_push arr . ev val )
             = p ( __yaml_skip_sp text . ev pos n )
             ? >= p n { = ok F = done T } {
                 : i c ( nurl_str_at text n p )
@@ -576,7 +541,6 @@ $ `stdlib/std/hash_keyed.nu`
 
 @ __yaml_flow_map s text i n i pos i depth → __YFlow {
     : Json obj ( json_obj_new )
-    : ~ __YKeys ks ( __ykeys_new )
     : ~ i p + pos 1
     : ~ b done F
     : ~ b ok T
@@ -593,7 +557,7 @@ $ `stdlib/std/hash_keyed.nu`
                 = p ( __yaml_skip_sp text + p 1 n )
                 : __YFlow vv ( __yaml_flow_value text n p + depth 1 )
                 ? ! . vv ok { = ok F = done T } {
-                    ? ! ( __yaml_put obj ks keystr . vv val ) { ^ @ __YFlow { obj p F } } {}
+                    ? ! ( __yaml_put obj keystr . vv val ) { ^ @ __YFlow { obj p F } } {}
                     = p ( __yaml_skip_sp text . vv pos n )
                     ? >= p n { = ok F = done T } {
                         : i c ( nurl_str_at text n p )
@@ -677,7 +641,6 @@ $ `stdlib/std/hash_keyed.nu`
 
 @ __yaml_parse_map inout YamlParser p i ind → Json {
     : Json obj ( json_obj_new )
-    : ~ __YKeys ks ( __ykeys_new )
     : ~ b more T
     ~ more {
         : i idx . p cur
@@ -703,7 +666,7 @@ $ `stdlib/std/hash_keyed.nu`
                         : b seqsame & == nind ind ( __yaml_is_seq_item ntext )
                         ? seqsame { = val ( __yaml_parse_seq p ind ) } { = val ( __yaml_parse_node p + ind 1 ) }
                     }
-                    ? ! ( __yaml_put obj ks key val ) { = . p err 1 } {}
+                    ? ! ( __yaml_put obj key val ) { = . p err 1 } {}
                 }
             }
         }
@@ -900,7 +863,7 @@ $ `stdlib/std/hash_keyed.nu`
             }
         }
         JObj v → {
-            ? == 0 ( vec_len [Json] v ) { ( string_push_str out ` {}` ) ( string_push_char out 10 ) } {
+            ? == 0 ( dict_len [Json] v ) { ( string_push_str out ` {}` ) ( string_push_char out 10 ) } {
                 ( string_push_char out 10 )
                 ( __yaml_emit_map out v child )
             }
@@ -913,21 +876,16 @@ $ `stdlib/std/hash_keyed.nu`
     }
 }
 
-@ __yaml_emit_map String out ( Vec Json ) v i indent → v {
-    : i n ( vec_len [Json] v )
+@ __yaml_emit_map String out ( Dict Json ) v i indent → v {
+    : i n ( dict_len [Json] v )
     : ~ i k 0
     ~ < k n {
         ( __yaml_indent out indent )
-        : ?Json ek ( vec_get [Json] v k )
-        ?? ek { T jk → ( __yaml_render_scalar out jk ) F → {} }
+        : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
+        ( __yaml_render_string out . e key )
         ( string_push_char out 58 )
-        ? < + k 1 n {
-            : ?Json ev ( vec_get [Json] v + k 1 )
-            ?? ev { T jv → ( __yaml_emit_valpart out jv + indent 2 ) F → ( string_push_char out 10 ) }
-        } {
-            ( string_push_char out 10 )
-        }
-        = k + k 2
+        ( __yaml_emit_valpart out . e val + indent 2 )
+        = k + k 1
     }
 }
 
@@ -949,7 +907,7 @@ $ `stdlib/std/hash_keyed.nu`
             ? == 0 ( vec_len [Json] v ) { ( __yaml_indent out indent ) ( string_push_str out `[]` ) ( string_push_char out 10 ) } { ( __yaml_emit_seq out v indent ) }
         }
         JObj v → {
-            ? == 0 ( vec_len [Json] v ) { ( __yaml_indent out indent ) ( string_push_str out `{}` ) ( string_push_char out 10 ) } { ( __yaml_emit_map out v indent ) }
+            ? == 0 ( dict_len [Json] v ) { ( __yaml_indent out indent ) ( string_push_str out `{}` ) ( string_push_char out 10 ) } { ( __yaml_emit_map out v indent ) }
         }
         _ → {
             ( __yaml_indent out indent )

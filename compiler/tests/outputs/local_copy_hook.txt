@@ -1,0 +1,25 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+started while they changed: the first | a tag whose copy sets the others | - | -
+the starter after it: the first, set by a copy hook that ran in the middle | a tag whose copy sets the others | an option, set by the hook | a big one, which makes the block grow
+read: - | the hook finds no tag
+a tag whose copy sets itself | - | -
+read again: - | set by its own hook, with a long name of its own | - | -
+a read: reading: kept | panicked in a copy hook
+a fiber: panicked in a copy hook
+a thread: panicked in a copy hook
+a read again: reading: kept | panicked in a copy hook
+a tag that cannot be copied today
+without it: kept | - | - | kept too
+and its copy: the thread's | a fiber the hook started: the thread's | - | - | -
+a tag that starts a fiber when copied | - | -
+a hold that ends: drop dropped at the end of its hold
+panicked in a destructor
+after it: left behind by a destructor | - | - | -
+cleared: - | - | - | -
+a fiber: drop a copy that is dropped, and panics
+panicked in a copy hook
+the starter's own
+the mark is there

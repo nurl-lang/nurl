@@ -44,6 +44,6 @@ YamlSyntax
 - on call
   read back
 "\x01": "\x00x\x7F"
-"a\x00b": 1
-"a\x00c": 2
+"a\x02b": 1
+"a\x03c": 2
   read back

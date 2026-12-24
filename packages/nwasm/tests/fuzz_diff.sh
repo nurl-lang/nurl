@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Differential fuzz for nwasm: random wasm modules (wasm-tools smith),
-# every no-param exported function invoked under nwasm's register-allocating
-# JIT (tier 8, the default) / template JIT / template JIT without pins /
-# interpreter and the reference wasmtime.
+# Differential fuzz for nwasm: random wasm modules (wasm-tools smith), every
+# exported function invoked, with arguments fuzz_sigs.py draws, under nwasm's
+# register-allocating JIT (tier 8, the default) / template JIT / template JIT
+# without pins / interpreter and the reference wasmtime.
 #
 #   tests/fuzz_diff.sh <nwasm-binary> [N-modules] [first-seed]
 #
-# Result classes must agree everywhere (value vs trap); exact values are
-# compared for all-integer signatures (float formatting and trap message
-# text are engine-specific). Modules that reproduce a divergence are
-# saved next to the work dir as bad_<seed>_<fn>.wasm / ref_<seed>_<fn>.wasm.
+# Result classes must agree everywhere (value vs trap; a crash or a timeout
+# is neither and never passes); exact values are compared for all-integer
+# signatures (float formatting and trap message text are engine-specific).
+# Modules that reproduce a divergence are saved in the work dir as
+# bad_<seed>_<fn>.wasm / ref_<seed>_<fn>.wasm.
 # Needs: wasm-tools (smith/print), wasmtime, python3.
 set -u
 NW=${1:?usage: fuzz_diff.sh <nwasm-binary> [N] [seed0]}
@@ -31,22 +32,29 @@ for ((i=0;i<N;i++)); do
     --memory64-enabled false --custom-page-sizes-enabled false --wide-arithmetic-enabled false --extended-const-enabled false \
     "$WORK/rnd.bin" -o "$WORK/m.wasm" 2>/dev/null || continue
   nmod=$((nmod+1))
-  while IFS=$'\t' read -r f flag; do
-    [ "$flag" = N ] && continue
+  if ! python3 "$HERE/fuzz_sigs.py" "$WORK/m.wasm" "$seed" > "$WORK/calls"; then
+    echo "REWRITE-FAILED seed=$seed"; cp "$WORK/m.wasm" "$WORK/bad_${seed}_rewrite.wasm"; fail=1; continue
+  fi
+  # shellcheck disable=SC2086  # $args: the call's arguments, one word each
+  while IFS=$'\t' read -r flag f args; do
     [ -z "$f" ] && continue
-    [[ "$f" == -* ]] && continue  # both CLIs would read the export's name as an option
-    ref=$(timeout 10 wasmtime run -C cache=n -W trap-on-grow-failure=y --invoke "$f" "$WORK/m.wasm" 2>&1); rrc=$?
-    a=$(timeout 10 "$NW" run --invoke "$f" "$WORK/m.wasm" 2>&1); arc=$?
-    b=$(timeout 10 env NURL_NWASM_RJIT=0 NURL_NWASM_PIN=0 "$NW" run --invoke "$f" "$WORK/m.wasm" 2>&1); brc=$?
-    d=$(timeout 10 env NURL_NWASM_RJIT=0 "$NW" run --invoke "$f" "$WORK/m.wasm" 2>&1); drc=$?
-    c=$(timeout 10 env NURL_NWASM_JIT=0 "$NW" run --invoke "$f" "$WORK/m.wasm" 2>&1); crc=$?
+    ref=$(timeout 10 wasmtime run -C cache=n --invoke "$f" "$WORK/m.wasm" $args 2>&1); rrc=$?
+    a=$(timeout 10 "$NW" run --invoke "$f" "$WORK/m.wasm" $args 2>&1); arc=$?
+    b=$(timeout 10 env NURL_NWASM_RJIT=0 NURL_NWASM_PIN=0 "$NW" run --invoke "$f" "$WORK/m.wasm" $args 2>&1); brc=$?
+    d=$(timeout 10 env NURL_NWASM_RJIT=0 "$NW" run --invoke "$f" "$WORK/m.wasm" $args 2>&1); drc=$?
+    c=$(timeout 10 env NURL_NWASM_JIT=0 "$NW" run --invoke "$f" "$WORK/m.wasm" $args 2>&1); crc=$?
     refv=$(grep -v '^warning:' <<<"$ref")
-    cls() { if [ "$1" = 0 ]; then echo "V:$2"; else echo "T"; fi; }
+    # a value, a trap, or X: a crash, a timeout, an error of its own
+    cls() {
+      if [ "$1" = 0 ]; then echo "V:$2"
+      elif grep -qE '^nwasm: (trap: |(data|element) segment does not fit)|^ *([0-9]+: )?wasm trap: ' <<<"$2" && ! grep -q panic <<<"$2"; then echo T
+      else echo X; fi
+    }
     ca=$(cls $arc "$a"); cb=$(cls $brc "$b"); cc=$(cls $crc "$c"); cd=$(cls $drc "$d")
     cr=$(cls $rrc "$refv")
     ninv=$((ninv+1)); [ "$arc" = 0 ] && nval=$((nval+1))
     if [ "$ca" != "$cb" ] || [ "$ca" != "$cc" ] || [ "$ca" != "$cd" ]; then
-      echo "INTERNAL-DIVERGE seed=$seed f=$f rjit=[$arc:$a] tmpl=[$drc:$d] nopin=[$brc:$b] interp=[$crc:$c]"
+      echo "INTERNAL-DIVERGE seed=$seed f=$f $args rjit=[$arc:$a] tmpl=[$drc:$d] nopin=[$brc:$b] interp=[$crc:$c]"
       cp "$WORK/m.wasm" "$WORK/bad_${seed}_$f.wasm"; fail=1
     else
       ok=1
@@ -54,14 +62,14 @@ for ((i=0;i<N;i++)); do
       if [ "$arc" = 0 ] && [ "$rrc" = 0 ]; then
         if [ "$flag" = I ]; then [ "$an" = "$refv" ] || ok=0; fi
       else
-        [ "$ca" = "$cr" ] || ok=0
+        [ "$ca" = "$cr" ] && [ "$ca" != X ] || ok=0
       fi
       if [ "$ok" = 0 ]; then
-        echo "REF-DIVERGE seed=$seed f=$f nwasm=[$arc:$a] ref=[$rrc:$refv]"
+        echo "REF-DIVERGE seed=$seed f=$f $args nwasm=[$arc:$a] ref=[$rrc:$refv]"
         cp "$WORK/m.wasm" "$WORK/ref_${seed}_$f.wasm"; fail=1
       fi
     fi
-  done < <(python3 "$HERE/fuzz_sigs.py" "$WORK/m.wasm" 2>/dev/null | head -8)
+  done < "$WORK/calls"
 done
 echo "coverage: modules=$nmod invocations=$ninv value-returning=$nval (work dir: $WORK)"
 [ $fail = 0 ] && [ $ninv -gt 0 ] && echo "FUZZ-CLEAN"

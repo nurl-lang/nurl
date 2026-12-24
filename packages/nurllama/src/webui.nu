@@ -180,6 +180,7 @@
   #attbtn:hover { background:var(--btnh); }
   #pending { max-width:848px; margin:0 auto 8px; display:flex; flex-wrap:wrap; gap:8px; }
   #pending:empty { display:none; }
+  .unseen { flex-basis:100%; color:var(--muted); font-size:12px; }
   .pchip { position:relative; display:flex; gap:8px; align-items:center; border:1px solid var(--b2); background:var(--chip); border-radius:8px; padding:4px 6px 4px 6px; font-size:13px; max-width:260px; overflow:hidden; }
   .pchip img { width:34px; height:34px; object-fit:cover; border-radius:5px; }
   .pchip .pn { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
@@ -852,6 +853,29 @@
     return u;
   }
   function isImg(m) { return m.startsWith("image/") && m !== "image/svg+xml"; }
+  // Which of these files the model learns only the name, type and size of,
+  // said before they are sent and at the message: pictures and video, but
+  // for a PNG or JPEG when the model sees (sees: null until it is loaded).
+  // A remote session's files go to an agent with a model of its own.
+  var sees = null;
+  function unseen(files) {
+    if (remCur !== null) return null;
+    var l = files.filter(function (f) {
+      var m = f.mime || "";
+      return m.startsWith("video/") || (isImg(m) && !(sees !== false && (m === "image/png" || m === "image/jpeg")));
+    });
+    return l.length ? el("div", "unseen", "The model does not see " + l.map(function (f) { return f.name; }).join(", ") + ": it learns only the name, type and size.") : null;
+  }
+  function setSees(m) {
+    var was = sees; sees = m.resident && m.resident === m.current && "sees" in m ? m.sees : null;
+    if (was === sees) return;
+    drawPending(); g("chat").querySelectorAll(".msg.user .col").forEach(noteUnseen);
+  }
+  // … at a message of this browser's own chat, for the model there is now
+  function noteUnseen(col) {
+    var o = col.querySelector(".unseen"); if (o) o.remove();
+    var n = col.atts && apiCur === null ? unseen(col.atts) : null; if (n) col.appendChild(n);
+  }
   function renderAtts(col, atts) {
     if (!atts || !atts.length) return;
     var box = el("div", "atts");
@@ -921,6 +945,7 @@
       if (!p.id && !p.err) { var pr = el("div", "prog"); pr.style.width = p.pct + "%"; c.appendChild(pr); }
       box.appendChild(c);
     });
+    var no = unseen(pending); if (no) box.appendChild(no);
   }
 
   // ── chat ──
@@ -935,7 +960,7 @@
   function userMsg(text, atts, id) {
     var c = addMsg("user"); if (id) c.parentNode.dataset.id = id;
     if (text) c.appendChild(el("div", "body", text));
-    renderAtts(c, atts);
+    renderAtts(c, atts); c.atts = atts; noteUnseen(c);
     scroll(true); return c;
   }
   function addActions(col, text, id) {
@@ -994,7 +1019,7 @@
   function readOnly(on) { g("composer").classList.toggle("ro", on); }
   function leaveApi() {
     apiCur = null; apiVer = -1; clearTimeout(apiTimer); readOnly(false); drawApis();
-    remCur = null; remVer = -1; remMcp = null; remMcpTxt = ""; closeMcp(); clearTimeout(remTimer); g("composer").classList.remove("rem"); g("inp").placeholder = "Message the model…" + enterHint(); drawRems();
+    remCur = null; remVer = -1; remMcp = null; remMcpTxt = ""; closeMcp(); clearTimeout(remTimer); g("composer").classList.remove("rem"); g("inp").placeholder = "Message the model…" + enterHint(); drawRems(); drawPending();
   }
   async function openConv(id) {
     leaveApi();
@@ -1301,7 +1326,7 @@
   }
   function openRem(id) {
     leaveApi();
-    cur = null; remCur = id; remVer = -1; remHead = null;
+    cur = null; remCur = id; remVer = -1; remHead = null; drawPending();
     g("chat").innerHTML = "<div id='empty'>loading…</div>";
     g("composer").classList.add("rem"); g("inp").placeholder = "Write to ncode…" + (coarse() ? "" : "  (Enter sends; it takes the message when it is free)");
     drawConvs(); drawRems(); setCtx(null); pollRem(); g("inp").focus();
@@ -1475,7 +1500,7 @@
     var my = ++modelsSeq;
     var m = await api("GET", "/web/models");
     if (my !== modelsSeq) return;
-    models = m.models; current = m.current;
+    models = m.models; current = m.current; setSees(m);
     drawEfforts(m.efforts || []);
     var sel = g("modelsel"); sel.innerHTML = "";
     if (!current) { var o0 = el("option", "", "— pick a model —"); o0.value = ""; sel.appendChild(o0); }
@@ -1508,6 +1533,7 @@
       var my = ++modelsSeq;
       api("GET", "/web/models").then(function (m) {
         if (my !== modelsSeq) return;
+        setSees(m);
         if (m.current !== current || JSON.stringify(m.efforts || []) !== JSON.stringify(efforts)) loadModels(); else refreshStatus(m.resident);
       }).catch(function () {});
       return;

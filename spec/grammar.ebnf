@@ -308,7 +308,7 @@ enum_variant = IDENT type* ;
 
    A global SET AT START takes `( f )`, a function of no arguments run
    once before `main`; its type synchronises itself (`Locked`, `Arc`,
-   `Channel`, `Mutex`, `Cond`, `Semaphore`) and nothing assigns it
+   `Channel`, `FiberLocal`, `Mutex`, `Cond`, `Semaphore`) and nothing assigns it
    afterwards (docs/spec.md §3.4). `( pkg_version )` in that position is
    the package's version string (docs/spec.md §6.5).
    Example:  : ( Locked Registry ) g_registry ( make_registry ) *)

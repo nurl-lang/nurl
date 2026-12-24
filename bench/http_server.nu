@@ -129,12 +129,12 @@ $ `packages/psql/src/pg.nu`
 // A random World id, 1..10000.
 @ world_id Rng g → i { ^ + 1 ( rng_below g 10000 ) }
 
+@ int_at PgRow w i col → i { ^ ?? ( pg_get_i w col ) { T o → ?? o { T v → v F → 0 } F _ → 0 } }
+
 // One World row's randomNumber.
 @ world_get PgConn c i id → !i PgError {
-    : ( Vec PgVal ) ps ( vec_with_cap [PgVal] 1 )
-    ( vec_push [PgVal] ps @ PgVal { PgInt id } )
-    ?? ( pg_query_params c `SELECT id, randomnumber FROM world WHERE id = $1` ps ) {
-        T r → { ^ @ !i PgError { T ?? ( pg_row_i r 0 1 ) { T v → v F → 0 } } }
+    ?? ( pg_query c `SELECT id, randomnumber FROM world WHERE id = $1` [PgVal | ( pg_i id )] ) {
+        T r → { ^ @ !i PgError { T ?? ( pg_first r ) { T row → ( int_at row 1 ) F → 0 } } }
         F e → { ^ @ !i PgError { F e } }
     }
 }
@@ -184,7 +184,7 @@ $ `packages/psql/src/pg.nu`
             : ( Vec i ) rns ( vec_with_cap [i] n )
             : ~ i k 0
             ~ < k n {
-                ( vec_push [i] rns ?? ( pg_row_i ( vec_at [PgResult] rs k ) 0 1 ) { T v → v F → 0 } )
+                ( vec_push [i] rns ?? ( pg_first ( vec_at [PgResult] rs k ) ) { T row → ( int_at row 1 ) F → 0 } )
                 = k + k 1
             }
             ^ @ !( Vec i ) PgError { T rns }
@@ -239,7 +239,7 @@ $ `packages/psql/src/pg.nu`
     : ( Vec PgVal ) ps ( vec_with_cap [PgVal] 2 )
     ( vec_push [PgVal] ps @ PgVal { PgText ( pg_int_array sids ) } )
     ( vec_push [PgVal] ps @ PgVal { PgText ( pg_int_array srns ) } )
-    ?? ( pg_query_params c `UPDATE world SET randomnumber = v.rn FROM (SELECT unnest($1::int[]) AS id, unnest($2::int[]) AS rn) AS v WHERE world.id = v.id` ps ) {
+    ?? ( pg_query_vec c `UPDATE world SET randomnumber = v.rn FROM (SELECT unnest($1::int[]) AS id, unnest($2::int[]) AS rn) AS v WHERE world.id = v.id` ps ) {
         T _ → {}
         F e → { ^ ( db_error e ) }
     }
@@ -266,8 +266,7 @@ $ `packages/psql/src/pg.nu`
 }
 
 @ h_fortunes PgConn c → HttpResponse {
-    : ( Vec PgVal ) none ( vec_new [PgVal] )
-    : PgResult r ?? ( pg_query_params c `SELECT id, message FROM fortune` none ) {
+    : PgResult r ?? ( pg_query c `SELECT id, message FROM fortune` [PgVal |] ) {
         T x → x
         F e → { ^ ( db_error e ) }
     }
@@ -275,8 +274,9 @@ $ `packages/psql/src/pg.nu`
     : ( Vec Fortune ) fs ( vec_with_cap [Fortune] + n 1 )
     : ~ i k 0
     ~ < k n {
-        : i id ?? ( pg_row_i r k 0 ) { T v → v F → 0 }
-        : String m ?? ( pg_row_s r k 1 ) { T v → v F → ( string_new ) }
+        : PgRow row ( pg_row r k )
+        : i id ( int_at row 0 )
+        : String m ?? ( pg_get_s row 1 ) { T o → ?? o { T v → v F → ( string_new ) } F _ → ( string_new ) }
         ( vec_push [Fortune] fs @ Fortune { id m } )
         = k + k 1
     }
@@ -307,10 +307,15 @@ $ `packages/psql/src/pg.nu`
 
 // A text cell as a JSON string, escaped straight from the row's bytes;
 // null when the cell is.
-@ cell_str_write JsonWriter w ( Vec u ) out PgResult r i k i col → v {
-    ?? ( pg_row_view r k col ) {
-        T t → ( jw_str_slice w out t )
-        F → ( jw_null w out )
+@ cell_str_write JsonWriter w ( Vec u ) out PgRow row i col → v {
+    ?? ( pg_get_view row col ) {
+        T o → {
+            ?? o {
+                T t → ( jw_str_slice w out t )
+                F → ( jw_null w out )
+            }
+        }
+        F _ → ( jw_null w out )
     }
 }
 
@@ -318,36 +323,41 @@ $ `packages/psql/src/pg.nu`
 // "active":…,"tags":[…],"rating":{"score":…,"count":…}}. `tags` is jsonb:
 // parsed into a Json value and written back, as the Rust peer does with
 // a serde_json::Value.
-@ item_write JsonWriter w ( Vec u ) out PgResult r i k → v {
+@ item_write JsonWriter w ( Vec u ) out PgRow row → v {
     ( jw_obj w out )
     ( jw_key w out `id` )
-    ( jw_int w out ?? ( pg_row_i r k 0 ) { T v → v F → 0 } )
+    ( jw_int w out ( int_at row 0 ) )
     ( jw_key w out `name` )
-    ( cell_str_write w out r k 1 )
+    ( cell_str_write w out row 1 )
     ( jw_key w out `category` )
-    ( cell_str_write w out r k 2 )
+    ( cell_str_write w out row 2 )
     ( jw_key w out `price` )
-    ( jw_int w out ?? ( pg_row_i r k 3 ) { T v → v F → 0 } )
+    ( jw_int w out ( int_at row 3 ) )
     ( jw_key w out `quantity` )
-    ( jw_int w out ?? ( pg_row_i r k 4 ) { T v → v F → 0 } )
+    ( jw_int w out ( int_at row 4 ) )
     ( jw_key w out `active` )
-    ( jw_bool w out ?? ( pg_row_b r k 5 ) { T v → v F → F } )
+    ( jw_bool w out ?? ( pg_get_b row 5 ) { T o → ?? o { T v → v F → F } F _ → F } )
     ( jw_key w out `tags` )
-    ?? ( pg_row_view r k 6 ) {
-        T t → {
-            ?? ( json_parse_slice t ) {
-                T j → ( jw_json w out j )
-                F _ → ( jw_null w out )
+    ?? ( pg_get_view row 6 ) {
+        T o → {
+            ?? o {
+                T t → {
+                    ?? ( json_parse_slice t ) {
+                        T j → ( jw_json w out j )
+                        F _ → ( jw_null w out )
+                    }
+                }
+                F → ( jw_null w out )
             }
         }
-        F → ( jw_null w out )
+        F _ → ( jw_null w out )
     }
     ( jw_key w out `rating` )
     ( jw_obj w out )
     ( jw_key w out `score` )
-    ( jw_int w out ?? ( pg_row_i r k 7 ) { T v → v F → 0 } )
+    ( jw_int w out ( int_at row 7 ) )
     ( jw_key w out `count` )
-    ( jw_int w out ?? ( pg_row_i r k 8 ) { T v → v F → 0 } )
+    ( jw_int w out ( int_at row 8 ) )
     ( jw_end w out )
     ( jw_end w out )
 }
@@ -367,11 +377,11 @@ $ `packages/psql/src/pg.nu`
     ( jw_key w out `items` )
     ( jw_arr w out )
     : ~ i n 0
-    ?? ( pg_query_params c `SELECT id, name, category, price, quantity, active, tags, rating_score, rating_count FROM items WHERE price BETWEEN $1 AND $2 LIMIT $3` ps ) {
+    ?? ( pg_query_vec c `SELECT id, name, category, price, quantity, active, tags, rating_score, rating_count FROM items WHERE price BETWEEN $1 AND $2 LIMIT $3` ps ) {
         T r → {
             = n ( pg_result_nrows r )
             : ~ i k 0
-            ~ < k n { ( item_write w out r k ) = k + k 1 }
+            ~ < k n { ( item_write w out ( pg_row r k ) ) = k + k 1 }
         }
         // HttpArena: a database that is down answers an empty list.
         F _ → {}
@@ -402,6 +412,11 @@ $ `packages/psql/src/pg.nu`
     ^ ( http_app_listen a `127.0.0.1` 18080 )
 }
 
+@ connect s url → !PgConn PgError {
+    : PgConfig cfg \ ( pg_config url )
+    ^ ( pg_connect cfg )
+}
+
 @ main → i {
     : HttpApp a ( http_app_new )
     ( http_app_get a `/` \ HttpRequest req Params params → HttpResponse {
@@ -417,7 +432,7 @@ $ `packages/psql/src/pg.nu`
     // The routes capture the connection, so the server runs inside its
     // scope.
     : String url ?? ( env_get `DATABASE_URL` ) { T x → x F → { ^ ( listen a ) } }
-    : PgConn c ?? ( pg_connect_url ( string_data url ) ) {
+    : PgConn c ?? ( connect ( string_data url ) ) {
         T x → x
         F e → {
             ( nurl_eprint `http_server: DATABASE_URL: ` )

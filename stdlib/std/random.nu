@@ -9,10 +9,14 @@
 //   ( rand_u64 )                → i        full-range 64-bit signed
 //                                          (interpret as unsigned for
 //                                           round-trips through hex/string)
+//   ( rand_id64 )                 → i        a random 64-bit identifier, never 0:
+//                                          as random as rand_u64, drawn from
+//                                          a pool of its thread (about 10 ns)
 //   ( rand_range from to )      → i        uniform integer in [from, to)
 //                                          when from < to; otherwise from.
 //                                          Rejection-sampled, so unbiased.
 //   ( rand_bytes n )            → ( Vec u ) n CSPRNG bytes, any n ≥ 0
+//   ( rand_try_bytes n )        → ?( Vec u ) the same, none when there are none
 //   ( rand_hex_str n )          → String   2*n lowercase hex chars from
 //                                          n random bytes (n clamped to
 //                                          [0, 4096])
@@ -30,6 +34,8 @@ $ `stdlib/core/vec.nu`
 // getrandom(2) on Linux, arc4random_buf on macOS, BCryptGenRandom on
 // Windows, /dev/urandom otherwise.
 & `c` @ nurl_rand_fill *u buf i n → i
+
+& `c` @ nurl_rand_id → i
 
 // 0..9 → '0' (48), 10..15 → 'a' (97).
 @ __rand_hex_digit i n → i {
@@ -56,6 +62,11 @@ $ `stdlib/core/vec.nu`
     ^ v
 }
 
+// An identifier for a trace, a request, a message: unguessable, and no
+// system call for each. (A key is drawn with rand_bytes, which leaves nothing
+// of it behind in a pool.)
+@ rand_id64 → i { ^ ( nurl_rand_id ) }
+
 // n bytes straight from the OS CSPRNG.
 //
 // The raw draw every key-generating caller actually wants: seeds, nonces,
@@ -68,12 +79,20 @@ $ `stdlib/core/vec.nu`
 // when every OS entropy source failed, and handing back predictable bytes
 // to a caller who asked for unpredictable ones is worse than stopping.
 @ rand_bytes i n → ( Vec u ) {
+    ^ ?? ( rand_try_bytes n ) {
+        T v → v
+        F → { ( nurl_panic `random: CSPRNG (nurl_rand_fill) failed` ) ^ ( vec_new [u] ) }
+    }
+}
+
+// The same, or none when every OS entropy source failed: for a caller that
+// can do without them.
+@ rand_try_bytes i n → ?( Vec u ) {
     : ( Vec u ) v ( vec_with_cap [u] ? > n 0 n 1 )
-    ? <= n 0 { ^ v } {}
+    ? <= n 0 { ^ @ ?( Vec u ) { T v } } {}
     : b _l ( vec_set_len [u] v n )
-    : i r ( nurl_rand_fill # *u ( vec_data [u] v ) n )
-    ? == r 0 { ( nurl_panic `random: CSPRNG (nurl_rand_fill) failed` ) } {}
-    ^ v
+    ? == ( nurl_rand_fill # *u ( vec_data [u] v ) n ) 0 { ^ @ ?( Vec u ) { F } } {}
+    ^ @ ?( Vec u ) { T v }
 }
 
 // Uniform integer in [from, to). Empty / inverted range → returns from.

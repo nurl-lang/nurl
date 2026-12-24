@@ -270,6 +270,10 @@ class Gen:
             bound = [f"local.get {b}"]
         else:
             bound = [f"{t}.const {n * step}"]
+        # counted down to zero, and often read between its start and the loop
+        down = r.random() < 0.25
+        if down:
+            head = [f"{t}.const {n * step}", f"local.set {c}"] + self.block(r.randint(0, 2), depth + 1)
         old = self.mult
         self.mult *= n
         self.charge(6)
@@ -281,7 +285,10 @@ class Gen:
         self.brk.pop()
         inc = [f"local.get {c}", f"{t}.const {step}", f"{t}.add"]
         form = r.random()
-        if form < 0.65:
+        if down:
+            zero = r.choice([[f"{t}.const 0", f"{t}.ne"], [f"{t}.eqz", "i32.eqz"]] + ([[]] if t == "i32" else []))
+            tail = [f"local.get {c}", f"{t}.const -{step}", f"{t}.add", f"local.tee {c}"] + zero + [f"br_if {lab}"]
+        elif form < 0.65:
             tail = inc + [f"local.tee {c}"] + bound + [f"{t}.{r.choice(['lt_s', 'lt_u', 'ne'])}", f"br_if {lab}"]
         elif form < 0.8:
             tail = inc + [f"local.set {c}"] + bound + [f"local.get {c}", f"{t}.gt_u", f"br_if {lab}"]
@@ -452,7 +459,7 @@ WASMTIME_SAYS = {"wasm `unreachable` instruction executed": "unreachable",
 
 def run(cmd, env=None):
     try:
-        p = subprocess.run(cmd, env=dict(os.environ, **(env or {})), capture_output=True, text=True, timeout=60)
+        p = subprocess.run(cmd, env=dict(os.environ, **(env or {})), capture_output=True, text=True, timeout=20)
     except subprocess.TimeoutExpired:
         return "TIMEOUT", ""
     if p.returncode == 0:

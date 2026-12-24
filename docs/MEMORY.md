@@ -11,8 +11,8 @@ specified in spec §3.3d.
   exactly one owner, and the compiler releases it when the owner's scope
   ends. There is no garbage collector. `String`, `Vec`, the structs and
   enums that hold them, closures and the library containers (`HashMap`,
-  `Set`, `Deque`, `BTree`, `Box`, `Rc`, `Arc`) are dropped by the compiler
-  (§7.6). Opaque library state (`Mutex`, `Channel`, `Regex`, `File`,
+  `Dict`, `Set`, `Deque`, `BTree`, `Box`, `Rc`, `Arc`) are dropped by the
+  compiler (§7.6). Opaque library state (`Mutex`, `Channel`, `Regex`, `File`,
   `TlsConn`, …) is a handle over a counted block that its last copy
   releases.
 - **Nothing is released by hand.** `vec_free`, `string_free`, `*_close`
@@ -261,8 +261,8 @@ State that every thread shares and safe code reaches lives in a global
 **set at start** instead: `: ( Locked T ) g ( make )` calls `make`, a
 function of no arguments, once before `main`, and nothing writes `g`
 afterwards. Its type must synchronise itself — the standard library's
-`( Locked T )`, `( Arc T )`, `( Channel T )`, `Mutex`, `Cond` or
-`Semaphore`, not a type of the program's own that took one of those
+`( Locked T )`, `( Arc T )`, `( Channel T )`, `( FiberLocal T )`, `Mutex`,
+`Cond` or `Semaphore`, not a type of the program's own that took one of those
 names — a `( Vec T )` pushed from two threads through it would race, so
 it is rejected. And every thread reads the one value, so it is
 shared as a handle a thread's closure captured is (§6.5): what a
@@ -1933,7 +1933,7 @@ made by any store of a borrowed handle into an owner — a literal storing
 `PNCounter_share`, so the checker cannot follow every one to the move.
 The crossing checks at run time instead: `( mem_send_check
 [T] x what )` walks T's graph — fields, payloads, `Vec` elements, a
-container's contents through its `S_sendck` hook (`HashMap`, `Set`,
+container's contents through its `S_sendck` hook (`HashMap`, `Dict`, `Set`,
 `Deque`, `BTree`, `Box` have one), a closure's captures through its
 environment's descriptor, a trait object's box through its vtable, a
 handle's state — counting how many places in
@@ -2302,6 +2302,15 @@ which drops it:
 | another closure's captures | that closure's environment (nested environments form a tree) |
 | a `?` / `??` join | whatever consumes the join |
 | a fiber, a thread, a signal handler, a sqlite authorizer | the runtime, which keeps its own copy |
+
+A closure literal that is handed back owns what its frame releases: the
+String, the Vec or the option it captured moves into its environment (or is
+copied in, where the frame still needs it), while a parameter the function only
+borrows stays the caller's, viewed. That holds for a literal written in the
+`^`, in an arm of a `?` or `??` there, and handed to the call the `^` hands
+back: `^ ( id \ → i { ^ ( string_len s ) } )` is as good as
+`^ \ → i { ^ ( string_len s ) }`. A closure bound to a name first holds only
+the handle, and returning it past `s` is rejected either way.
 
 Three rules make this sound without reference counting:
 
@@ -2773,7 +2782,7 @@ elements, and `vec_append` moves them from one `Vec` to another
 `S_drop [..] sink ( S .. ) x` is a library handle. Defining `S_clone` (an
 owner of copied contents) or `S_share` (another owner of the same value)
 makes it copyable. Every instance is owned, dropped and copied like a
-`Vec`, and the module keeps its layout private. `HashMap`, `Set`,
+`Vec`, and the module keeps its layout private. `HashMap`, `Dict`, `Set`,
 `Deque`, `BTree`, `Box`, `Rc`, `Arc` and `Channel` are library handles. A
 non-generic struct with `S_drop sink S x` is one too: `Mutex`, `Cond`
 and `Semaphore` are each one reference-counted object, and every copy is

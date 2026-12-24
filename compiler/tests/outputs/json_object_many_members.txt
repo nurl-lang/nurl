@@ -1,0 +1,23 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+built: ok
+JSON: ok
+JSON, indented: ok
+CBOR: ok
+MessagePack: ok
+YAML: ok
+a copy is its own: ok
+built: ok
+JSON: ok
+JSON, indented: ok
+CBOR: ok
+MessagePack: ok
+YAML: ok
+a copy is its own: ok
+a name that repeats, few members: ok
+a name that repeats, many: ok
+a zero byte in a name, few members: ok
+a zero byte in a name, many: ok
+a zero byte in a text, and in a name of every format: ok
