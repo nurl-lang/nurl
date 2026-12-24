@@ -1898,15 +1898,19 @@ class FnCheck:
         return [a for a in sorted(ps, key=repr) if a[0] != vid and a[0] in self.fn.vars
                 and (len(a[1]) >= PATH_MAX or self.is_value_place(self.fn.vars[vid].ty, a))]
 
-    def would_kill(self, st, place, eff, loans, depth=0):
+    def would_kill(self, st, place, eff, loans, depth=0, seen=None):
+        """The `loans` that `eff` on `place` would end.  Asked of a place once,
+        however many names lead there (by a shorter way it may lead further)."""
         vid, path = place
         av = st.vals.get(vid)
-        if av is None or depth > 8:
+        seen = {} if seen is None else seen
+        if av is None or depth > 8 or seen.get(place, 9) <= depth:
             return set()
+        seen[place] = depth
         if av.own == "L":
             out = set()
             for a in av.alias:
-                out |= self.would_kill(st, (a[0], a[1] + path), eff, loans, depth + 1)
+                out |= self.would_kill(st, (a[0], a[1] + path), eff, loans, depth + 1, seen)
             return out
         also = set()
         swap = eff in ("replace", "take")
@@ -1916,7 +1920,7 @@ class FnCheck:
             if not swap or "*" in path:
                 more += self.lent_handles(vid, av)
             for a in more:
-                also |= self.would_kill(st, (a[0], a[1] + path), eff, loans, depth + 1)
+                also |= self.would_kill(st, (a[0], a[1] + path), eff, loans, depth + 1, seen)
         return also | {l for l in loans if l not in st.dead and l not in PSELF and l in self.loans and self.kills(eff, place, l)}
 
     # -- reads ------------------------------------------------------------------

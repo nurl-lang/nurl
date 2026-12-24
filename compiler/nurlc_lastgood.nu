@@ -967,6 +967,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_eff_scalar_pl 0  // the place a store of a value that owns nothing is made to (stmt_assign, g_eng_rawwalk): the effect from there ends no view or handle (AGORA-869)
 : ~ i g_eff_ix 0  // the element index of the place the next eng_effect is made on, where it was reached through a lend of one element (alias forwarding)
 : ~ i g_eff_serial 0  // the number of the effect being applied, counted where one begins
+: ~ i g_wk_seen -1  // the places would_kill has asked, each with how many names it came by
 : ~ i g_eff_seen -1  // the places that effect was made at, past its first (__eff_made): the place, and the variable's next entry + 1
 : ~ i g_eff_seen_of 0  // …the effect g_eff_seen is of
 : ~ i g_eff_first -1  // per variable: that effect's number * 2^24 + its first entry in g_eff_seen + 1
@@ -20289,11 +20290,30 @@ unsafe @ eng_byte s w i k → i {
     ^ | == path 0 & & == ( fv_kind vid ) VK_LOCAL ( fv_mut vid ) ! ( ep_has_star path )
 }
 
-// Would `eff` on `place` end one of `loans`?
+// Would `eff` on `place` end one of `loans`? Asked of a place once, however many
+// names lead there: 48 readers of one field that each borrow from every one
+// before it have more ways between them than can be walked.
 @ would_kill i st i place i eff i loans i depth → b {
     : i vid ( pl_var place )
     : i av ( st_av st vid )
     ? | == av 0 > depth 8 { ^ F } {}
+    ? || != ( av_alias av ) 0 != ( av_loans av ) 0 {
+        ? < g_wk_seen 0 { = g_wk_seen ( wv_new ) } {}
+        ? == depth 0 { ( wv_trunc g_wk_seen 0 ) } {
+            : i n ( wv_len g_wk_seen )
+            : ~ i k 0
+            ~ < k n {
+                ? == ( wv_at g_wk_seen k ) place {
+                    // (…by a shorter way it may lead further)
+                    ? <= ( wv_at g_wk_seen + k 1 ) depth { ^ F } {}
+                    ( wv_put g_wk_seen + k 1 depth )
+                    = k n
+                } {}
+                = k + k 2
+            }
+            ? == k n { ( wv_push g_wk_seen place ) ( wv_push g_wk_seen depth ) } {}
+        }
+    } {}
     ? == ( av_own av ) OW_L {
         : i al ( av_alias av )
         : ~ i k 0

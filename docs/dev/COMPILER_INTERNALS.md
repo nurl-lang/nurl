@@ -1886,6 +1886,7 @@ generated from.
 | `g_walk_raw_only` | :3010 | `main` | 1 (`--walk-raw-only`): g_bck_rec_off is set per function, rows recorded only in a body that may use raw … |
 | `g_wide_struct` | :5537 | `__note_struct_field`, `__udrop_regty` | Set once a struct field is itself a wide vector: from then on every function is looked at for indirect calls … |
 | `g_win_done` | :3534 | `__gen_closure_expr`, `bck_flush_moves`, `gen_call`, `gen_fn_decl_concrete` | Calls completed since the walk last recorded a statement's effects. |
+| `g_wk_seen` | :970 | `would_kill` | the places would_kill has asked, each with how many names it came by |
 | `g_wl_n` | :112547 | `__wl_open` |  |
 | `g_wl_syms` | :112546 | `__wl_open` | A list built in place: a scope of g_wl_syms whose one entry `l` grows in its own buffer, where a list rebuilt … |
 | `g_word_sets` | :112510 | `sym_word_set` | The words of the value `base suffix` has in table `h` (a space-separated list: an enum's `__variants`) as a … |
