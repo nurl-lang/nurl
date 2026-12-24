@@ -209,6 +209,7 @@ live_checks() {
     limited "$WORK/session" || { echo "FAIL session_test exited with $?"; return 1; }
     limited "$WORK/copy" || { echo "FAIL copy_test exited with $?"; return 1; }
     limited "$WORK/types" || { echo "FAIL types_test exited with $?"; return 1; }
+    limited "$WORK/codec" || { echo "FAIL codec_test exited with $?"; return 1; }
     limited "$WORK/listen" || { echo "FAIL listen_test exited with $?"; return 1; }
     limited "$WORK/pool" || { echo "FAIL pool_test exited with $?"; return 1; }
     limited "$WORK/secure" || { echo "FAIL secure_test exited with $?"; return 1; }
@@ -285,6 +286,7 @@ live() {
     build listen tests/listen_test.nu 1 & pids+=($!)
     build pool tests/pool_test.nu 1 & pids+=($!)
     build secure tests/secure_test.nu 1 & pids+=($!)
+    build codec tests/codec_test.nu 1 & pids+=($!)
     build cut tests/cut_test.nu & pids+=($!)
     build fuzz tests/fuzz_test.nu 1 & pids+=($!)
     build soak tests/soak_test.nu & pids+=($!)

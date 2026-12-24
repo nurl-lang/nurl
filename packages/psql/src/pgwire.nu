@@ -31,6 +31,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/floatbits.nu`
+$ `floattext.nu`
 $ `stdlib/std/arc.nu`
 
 // ── type OIDs (pg_type.oid) ───────────────────────────────────────
@@ -1096,57 +1097,6 @@ $ `stdlib/std/arc.nu`
     ^ -1
 }
 
-// A double as PostgreSQL writes one: the shortest digits that round-trip,
-// NaN / Infinity / -Infinity spelled its way.
-@ pgw_float_text f x → String {
-    : String out ( string_with_cap 24 )
-    ? != x x { ( string_push_str out `NaN` ) ^ out } {}
-    ? > x 1.7976931348623157e308 { ( string_push_str out `Infinity` ) ^ out } {}
-    ? < x -1.7976931348623157e308 { ( string_push_str out `-Infinity` ) ^ out } {}
-    ( string_push_float out x )
-    ^ out
-}
-
-// The shortest decimal (at most 9 significant digits) that reads back as
-// the same single-precision float.
-@ __pgw_float4_text i bits → String {
-    : f32 v ( bits_to_f32 bits )
-    : f x # f v
-    ? | != x x | > x 3.4028234663852886e38 < x -3.4028234663852886e38 { ^ ( pgw_float_text x ) } {}
-    ? == x 0.0 { ^ ( pgw_float_text x ) } {}
-    : ~ i p 1
-    ~ < p 9 {
-        : String t ( string_with_cap 24 )
-        ( string_push_float t ( __pgw_round_sig x p ) )
-        : ?f back ( string_to_float t )
-        ?? back {
-            T y → { ? == ( f32_to_bits # f32 y ) ( f32_to_bits v ) { ^ t } {} }
-            F → {}
-        }
-        = p + p 1
-    }
-    ^ ( pgw_float_text x )
-}
-
-// x rounded to p significant decimal digits (as a double).
-@ __pgw_round_sig f x i p → f {
-    : f ax ? < x 0.0 - 0.0 x x
-    : ~ i e 0
-    : ~ f s ax
-    ~ >= s 10.0 { = s / s 10.0 = e + e 1 }
-    ~ < s 1.0 { = s * s 10.0 = e - e 1 }
-    // x = s * 10^e, 1 <= s < 10; keep p digits of s.
-    : ~ f scale 1.0
-    : ~ i k 1
-    ~ < k p { = scale * scale 10.0 = k + k 1 }
-    : f m # f # i + * s scale 0.5
-    : ~ f r / m scale
-    : ~ i j e
-    ~ > j 0 { = r * r 10.0 = j - j 1 }
-    ~ < j 0 { = r / r 10.0 = j + j 1 }
-    ^ ? < x 0.0 - 0.0 r r
-}
-
 // A binary cell of type `oid` in PostgreSQL's text form.
 @ pgw_render i oid ( Slice u ) b → String {
     : i n ( slice_len [u] b )
@@ -1157,7 +1107,7 @@ $ `stdlib/std/arc.nu`
     ? & == oid PG_OID == n 4 { ( string_push_int out ( pgw_u32 b 0 ) ) ^ out } {}
     ? & == oid PG_INT8 == n 8 { ( string_push_int out ( pgw_i64 b 0 ) ) ^ out } {}
     ? & == oid PG_FLOAT8 == n 8 { ^ ( pgw_float_text ( bits_to_f64 ( pgw_i64 b 0 ) ) ) } {}
-    ? & == oid PG_FLOAT4 == n 4 { ^ ( __pgw_float4_text ( pgw_u32 b 0 ) ) } {}
+    ? & == oid PG_FLOAT4 == n 4 { ^ ( _pgw_float4_text ( pgw_u32 b 0 ) ) } {}
     ? & == oid PG_DATE == n 4 {
         : i d ( pgw_i32 b 0 )
         ? == d 2147483647 { ( string_push_str out `infinity` ) ^ out } {}
