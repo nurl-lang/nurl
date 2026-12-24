@@ -2464,26 +2464,26 @@ closure cannot leave the frame. Any other capture is taken by value, as
 mutable as its binding.
 
 **A closure that gives such a binding's value away takes it from the
-binding.** The body clears the binding's drop flag where it hands the
-value to a `sink`, stores it or moves it into another owner. (A struct,
+binding.** Where the body hands the value to a `sink`, stores it or moves
+it into another owner, it leaves the binding's place empty. (A struct,
 option or result literal built in the body takes a copy of a value that
 has one, `@ Box { z 1 }`: the binding keeps its own, and the closure may
 run again.)
 
-- The binding owns its value from where the closure is made: one that
-  only borrows it (an element, a field, a parameter) gets a copy there,
-  and so does one that `=` gives another's value later. A value that
-  cannot be copied and that the binding only borrows is refused where the
-  closure runs.
+- Of a value the binding only borrows where the closure runs (an element,
+  a field, a parameter) the body hands on a copy, and the binding goes on
+  borrowing. One that cannot be copied is refused there.
 - After a run the binding may have no value: reading it is an error until
-  it is given a new one, and so is running, or making, a closure that
-  reads it, the same one a second time included. A body that gives the
-  binding a new value before it ends leaves it whole; where a `recover`
-  catches a panic between the two, the binding counts as given away.
+  it is given a new one, and so is running a closure that reads it, the
+  same one a second time included. (A closure may be made while the
+  binding has no value: it finds the one the binding is given before it
+  runs.) A body that gives the binding a new value before it ends leaves
+  it whole; where a `recover` catches a panic between the two, the binding
+  counts as given away.
 - Where the checker cannot see how often a closure runs (it was handed to
   a function, or kept in a struct), a run that finds the value gone stops
   the program: `a closure that gave away a value it captured was run
-  again`.
+  again`. An option that was given away is found `F`.
 
 ### 7.6 Drop flags, handles and copies
 

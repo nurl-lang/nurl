@@ -4843,7 +4843,9 @@ class FnCheck:
         if cur is None:
             return
         reads = [sp for (k, sp) in sm.get("stale", ()) if k == i]
-        if cur.own in ("M", "X", "D") and reads:
+        # (made while its binding has no value, a closure finds the one the
+        # binding is given before it runs)
+        if runs and cur.own in ("M", "X", "D") and reads:
             name = self.vname(place[0])
             self.err(line, f"{name} is used, by a closure that holds it, after it was "
                            f"{'released' if cur.own == 'D' else 'moved'}")
@@ -4860,7 +4862,7 @@ class FnCheck:
         for sp in reads:
             at = place[1] + tuple(sp)
             # (…gone from it, a part the body reads)
-            for gv, gp in st.gone:
+            for gv, gp in st.gone if runs else ():
                 if gv == place[0] and (prefix(gp, at) or prefix(at, gp)):
                     self.err(line, f"{self.pname((gv, gp))} is used, by a closure that holds it, after it was taken out")
                     return

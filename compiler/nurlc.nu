@@ -3178,7 +3178,6 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ i g_clo_brf_n 0
 : ~ i g_clo_brf_asn -1  // the number of the slot an assignment gives a value, its right-hand side done (gen_assign, __reg_no)
 : ~ b g_clo_gone_asked F
-: ~ i g_clo_gives_n 0  // the bindings a closure holds by pointer and gives away, so far (__clogives_key)
 : ~ i g_use_argxfer 0
 : ~ i g_use_hown 0
 // A vec_get payload taken out by its own bytes (nurl_vec_slot_take_if): its
@@ -23721,15 +23720,15 @@ unsafe @ eng_byte s w i k → i {
 
 // Variable `vid`, which a closure holds by pointer and reads or gives away,
 // has no value of its own (`own`: moved, moved on some paths, released)
-// where the closure runs, or is made (AGORA-1507).
-@ eng_capture_lost_err i vid i own i line b runs → v {
+// where the closure runs (AGORA-1507).
+@ eng_capture_lost_err i vid i own i line → v {
     : s how ( eng_gone_msg vid own )
     : s who ( eng_vname vid )
     : i nw ( nurl_str_len who )
     // (the finding a use of the name here would be, `'z' is used after …`)
     : i at + nw 8
     ( eng_err_named_r line ? == own OW_D EG_RELEASED EG_MOVED
-    ( nurl_str_cat4 who ` is used, by a closure ` ? runs `that runs here,` `made here,` ( nurl_str_slice how at - ( nurl_str_len how ) at ) ) who ( __eng_nocopy_ty vid ) vid )
+    ( nurl_str_cat3 who ` is used, by a closure that runs here,` ( nurl_str_slice how at - ( nurl_str_len how ) at ) ) who ( __eng_nocopy_ty vid ) vid )
 }
 
 // Closure body `f` reads, through its by-pointer capture `i` (the
@@ -23745,7 +23744,9 @@ unsafe @ eng_byte s w i k → i {
     : i dead ( st_dead st )
     : i gone ( st_gone st )
     : i own ( av_own cur )
-    : b lost | | == own OW_M == own OW_X == own OW_D
+    // (made while its binding has no value, a closure finds the one the binding
+    // is given before it runs)
+    : b lost && runs | | == own OW_M == own OW_X == own OW_D
     // (where the body gives that value away, one with no copy is not a
     // borrow's to give; and a closure body that runs it gives it away too)
     ? && && runs == ( pl_path place ) 0 ( sm_has f SM_GIVES ( tp2 i 0 ) ) {
@@ -23760,9 +23761,9 @@ unsafe @ eng_byte s w i k → i {
     ~ < s n {
         : i t ( sm_at f SM_STALE s )
         ? == ( tp_at t 2 0 ) i {
-            ? lost { ( eng_capture_lost_err vid own line runs ) ^ } {}
+            ? lost { ( eng_capture_lost_err vid own line ) ^ } {}
             : i at ( ep_cat ( pl_path place ) ( tp_at t 2 1 ) )
-            ? != gone 0 {
+            ? && runs != gone 0 {
                 : ~ i g 0
                 ~ < g ( sq_len gone ) {
                     : i gp ( sq_at gone g )
@@ -62285,7 +62286,10 @@ unsafe @ mem_path_to_indices s path → s {
         ( nurl_print `  ` ) ( nurl_print flag ) ( nurl_print ` = alloca i1\n` )
         ( nurl_sym_def syms ( nurl_str_cat ptr `__live` ) flag ) }
     {}
-    ? && && != 0 g_clo_brf_n ! || ( seq val `1` ) ( seq val `true` ) != ( __reg_no ptr ) g_clo_brf_asn { ( __clo_brf_given syms ptr `1` ) } {}
+    ? && && != 0 g_clo_brf_n ! || ( seq val `1` ) ( seq val `true` ) != ( __reg_no ptr ) g_clo_brf_asn {
+        ( __clo_brf_given syms ptr `1` )
+        ( __clo_brf_empty syms cg ptr flag ? ( seq val `0` ) `` ( __not_i1 cg val ) )
+    } {}
     ( nurl_print `  store i1 ` ) ( nurl_print val ) ( nurl_print `, i1* ` ) ( nurl_print flag ) ( nurl_print `\n` )
 }
 
@@ -62424,7 +62428,12 @@ unsafe @ mem_path_to_indices s path → s {
         ( nurl_sym_def syms ( nurl_str_cat ptr `__live` ) flag ) }
     {}
     = g_use_clear_if 1
-    ? != 0 g_clo_brf_n { ( __clo_brf_given syms ptr kflag ) } {}
+    ? && != 0 g_clo_brf_n != 0 ( nurl_str_len ( __clo_brf_no syms ptr ) ) {
+        ( __clo_brf_given syms ptr kflag )
+        : s goes ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print goes ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print kflag ) ( nurl_print `\n` )
+        ( __clo_brf_empty syms cg ptr flag goes )
+    } {}
     ( nurl_print `  call void @__nurl_clear_if(ptr ` ) ( nurl_print kflag ) ( nurl_print `, ptr ` ) ( nurl_print flag ) ( nurl_print `)\n` )
 }
 
@@ -96857,12 +96866,6 @@ unsafe @ gen_assign i lex i syms i cg → v {
                     ? __as_blk { ( mem_blk_tail_call_own syms cg __ud_ptr ) } {}
                     ( __asg_lend_note syms __ud_ptr vt __ud_sb0 __ud_fs0 ( __asg_for_good syms name ) ) } {} }
         }
-        // (…a closure made before gives the binding's value away when it
-        // runs: AGORA-1507.)
-        ? && != 0 g_clo_gives_n != 0 ( nurl_str_len __ud_ptr ) {
-            : s __ud_gv ( nurl_sym_get g_pending_impl ( __clogives_key syms __ud_ptr ) )
-            ? != 0 ( nurl_str_len __ud_gv ) { ( __own_in_place syms cg __ud_ptr vt __ud_gv ) } {}
-        } {}
         // (…and owns it again past whatever the call's answer said.)
         ? != 0 ( nurl_str_len __ud_kept ) { ( mem_udrop_keep_settle syms cg __ud_ptr __ud_kept ) } {}
         // (…a closure parameter copied in over a by-pointer capture is the
@@ -105578,13 +105581,9 @@ unsafe @ __bck_made_from s name → s {
         ? ( seq ( str_first_word givens ) fv ) {
             = givens ( str_skip_word givens )
             : s by ( str_first_word givens ) = givens ( str_skip_word givens )
-            ? && != 0 g_clo_brf_n != 0 ( nurl_str_len ( __clo_brf_no syms fvp ) ) { ( __clo_brf_given syms fvp by ) } {
-                : s gkey ( __clogives_key syms fvp )
-                ? ! ( nurl_sym_has_word g_pending_impl gkey by ) { ( nurl_sym_append_word g_pending_impl gkey by ) } {}
-                = g_clo_gives_n + g_clo_gives_n 1
-                ( __own_in_place syms cg fvp ( nurl_sym_get syms fv ) by )
-            }
+            ? != 0 g_clo_brf_n { ( __clo_brf_given syms fvp by ) } {}
         } {}
+        ( __by_flag_now syms fvp ( nurl_sym_get syms fv ) )
         : s fl ( nurl_sym_get2 syms fvp `__live` )
         : s fp ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fp ) ( nurl_print ` = getelementptr ` ) ( nurl_print struct_name )
@@ -107491,12 +107490,16 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
             : s bp ( nurl_sym_get2 body_syms fv `__ptr` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__live` ) fptr )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__brf` ) ( nurl_str_cat3 closure_fn_name ` ` ( nurl_str_int ( str_word_index clo_brf fv ) ) ) )
+            ( nurl_sym_def body_syms ( nurl_str_cat bp `__brfty` ) ( nurl_sym_get body_syms fv ) )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__outer_owned` ) `1` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__udty` ) fvty )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__sborrow` ) `` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__alias` ) `` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__borrowers` ) `` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__fsrc` ) `` )
+            // (the binding may only borrow where the closure runs: its flag
+            // tells, and what takes the value takes a copy there)
+            ? ( __clone_supported ( nurl_sym_get body_syms fv ) body_syms ) { ( __mlent_note body_syms bp `0` T ) } {}
             = cap_idx + cap_idx 1
         }
         // A capture the env owns under its own flag (g_nc_own_caps): the
@@ -129952,10 +129955,69 @@ unsafe @ __clo_payload_taken i syms i cg s name → v {
     ^ ? != 0 ( nurl_str_starts w `@__clobr.` ) ( nurl_str_cat3 ` = call i1 ` w `()\n` ) ( nurl_str_cat3 ` = load i1, ptr ` w `\n` )
 }
 
-// A use of a capture held by pointer: where this closure gives it away
-// (`@__clobr.<fn>.<k>`), its binding owns the value while there is one - it is
-// made to where the closure is made and where `=` gives it another
-// (__own_in_place) - so a clear flag says that it is gone.
+// The binding with drop slot `ptr` (type `ty`) is held by pointer by a closure
+// made here, whose body gives it values of its own: whether it owns what it
+// holds is its flag's to say from here on, not a mark that says it borrows (and
+// it is a cursor over another binding no more than one that an `=` gave a
+// value is, __cursor_turned).
+@ __by_flag_now i syms s ptr s ty → v {
+    ? ! ( __clone_supported ty syms ) { ^ v } {}
+    ? && == 0 ( nurl_sym_len2 syms ptr `__sborrow` ) == 0 ( nurl_sym_len2 syms ptr `__alias` ) { ^ v } {}
+    ( __mlent_note syms ptr `0` T )
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__mutsl` ) `t` )
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__sborrow` ) `` )
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) `` )
+    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__slel` ) `` )
+}
+
+// A capture held by pointer whose value the body gives away (on the runs
+// `goes` says, `` on every one) where its binding owned it: the place is left
+// empty, before the flag at `flag` is cleared. A clear flag alone does not say
+// that the value is gone, the binding may only borrow one (AGORA-1507). (A
+// type with no copy borrows nothing where a body gives it away: refused.)
+@ __clo_brf_empty i syms i cg s ptr s flag s goes → v {
+    ? == 0 ( nurl_str_len ( __clo_brf_no syms ptr ) ) { ^ v } {}
+    : s ty ( nurl_sym_get2 syms ptr `__brfty` )
+    : s none ( __empty_value ( nurl_llty ty ) )
+    ? || ! ( __clone_supported ty syms ) == 0 ( nurl_str_len none ) { ^ v } {}
+    : s ll ( nurl_llty ty )
+    : s own ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print own ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print flag ) ( nurl_print `\n` )
+    : s gone ? == 0 ( nurl_str_len goes ) own ( __and_i1 cg own goes )
+    : s held ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print held ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
+    : s left ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print left ) ( nurl_print ` = select i1 ` ) ( nurl_print gone ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print ` ` )
+    ( nurl_print none ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print held ) ( nurl_print `\n  store ` )
+    ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print left ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
+}
+
+// Where a value of type `ty` holds a String, a Vec or a library handle of its
+// own, as `extractvalue` reads its pointer (`, 0`, `, 1, 0`): null there only
+// where the value was given away. `` where there is none, or only one that may
+// be missing (in an option, an enum, a slice).
+@ __first_handle_in i syms s ty → s {
+    : s ll ( nurl_llty ty )
+    ? || == 0 ( nurl_str_starts ll `%` ) != 0 ( nurl_str_starts ll `%__opt.` ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s nm ( nurl_str_slice ll 1 - ( nurl_str_len ll ) 1 )
+    ? | ( seq ll `%String` ) != 0 ( __vec_sp ll ) { ^ ( nurl_str_cat `, 0` `` ) } {}
+    // (a library handle's own field, a raw pointer)
+    ? && ( __is_handle_ty ll ) != 0 ( nurl_str_ends ( nurl_sym_get syms ( nurl_str_cat nm `__idx_0__type` ) ) `*` ) { ^ ( nurl_str_cat `, 0` `` ) } {}
+    ? != 0 ( nurl_sym_len2 syms nm `__variants` ) { ^ ( nurl_str_cat `` `` ) } {}
+    : i n ( nurl_str_to_int ( nurl_sym_get2 syms nm `__field_count` ) )
+    : ~ i k 0
+    ~ < k n {
+        : s below ( __first_handle_in syms ( nurl_sym_get syms ( nurl_str_cat3 nm `__idx_` ( nurl_str_cat ( nurl_str_int k ) `__type` ) ) ) )
+        ? != 0 ( nurl_str_len below ) { ^ ( nurl_str_cat3 `, ` ( nurl_str_int k ) below ) } {}
+        = k + k 1
+    }
+    ^ ( nurl_str_cat `` `` )
+}
+
+// A use of a capture held by pointer: a closure whose earlier run gave its
+// binding's value away finds none (the flag is clear and the place empty,
+// __clo_brf_empty), and the program stops. A clear flag with a value there is
+// a binding that only borrows it, and what takes it takes a copy.
 @ __clo_gone_check i syms i cg s ptr s no → v {
     : s fnn ( nurl_sym_get syms `__clo_fn__` )
     = g_use_taken_check 1
@@ -129965,57 +130027,24 @@ unsafe @ __clo_payload_taken i syms i cg s name → v {
     : s gone ( __not_i1 cg ( mem_udrop_flag_get syms cg ptr ) )
     : s g ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print g ) ( nurl_print ( __clo_gives_read ( nurl_str_cat4 `@__clobr.` fnn `.` no ) ) )
-    : s stop ( __and_i1 cg g gone )
+    : ~ s stop ( __and_i1 cg g gone )
+    // (…one that can be copied may be a lend: gone where its place is empty)
+    : s ty ( nurl_sym_get2 syms ptr `__brfty` )
+    ? ( __clone_supported ty syms ) {
+        : s at ( __first_handle_in syms ty )
+        ? == 0 ( nurl_str_len at ) { ^ v } {}
+        : s ll ( nurl_llty ty )
+        : s held ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print held ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `\n` )
+        : s h ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print h ) ( nurl_print ` = extractvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print held ) ( nurl_print at ) ( nurl_print `\n` )
+        : s none ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print none ) ( nurl_print ` = icmp eq i8* ` ) ( nurl_print h ) ( nurl_print `, null\n` )
+        = stop ( __and_i1 cg stop none )
+    } {}
     ( nurl_print `  call void @__nurl_taken_check(i1 ` ) ( nurl_print stop ) ( nurl_print `, ptr @__ctaken.` ) ( nurl_print fnn ) ( nurl_print `)\n` )
     ( core_note_panic_point )
 }
-
-// The binding with drop slot `ptr` (type `ty`) owns what it holds from here
-// on: what it only borrows is copied in, on the runs it does. `by`: what tells
-// that a closure gives it away (__clo_brf_given's words); where none does,
-// nothing is copied and the binding stays what it was. (One with no copy that
-// may be a borrow is refused where such a closure runs, eng_clo_lent_err.)
-@ __own_in_place i syms i cg s ptr s ty s by → v {
-    ? || == 0 ( nurl_sym_len2 syms ptr `__live` ) ! ( __clone_supported ty syms ) { ^ v } {}
-    ? && && == 0 ( nurl_sym_len2 syms ptr `__sborrow` ) == 0 ( nurl_sym_len2 syms ptr `__alias` ) ! ( __mlent_ever syms ptr ) { ^ v } {}
-    : b sure ( str_contains_word by `1` )
-    : s own ( mem_udrop_flag_get syms cg ptr )
-    : ~ s gives ``
-    ? ! sure {
-        : ~ s rest ( nurl_str_cat by `` )
-        ~ != 0 ( nurl_str_len rest ) {
-            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-            : s g ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print g ) ( nurl_print ( __clo_gives_read w ) )
-            = gives ? == 0 ( nurl_str_len gives ) g ( __or_i1 cg gives g )
-        }
-    } {}
-    : ~ s lent ( __not_i1 cg own )
-    ? ! sure { = lent ( __and_i1 cg lent gives ) } {}
-    : s ll ( nurl_llty ty )
-    : s held ( nurl_cg_reg cg )
-    ( nurl_print `  ` ) ( nurl_print held ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print `* ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-    : s c ( mem_emit_cloneif cg ty held lent )
-    ( nurl_print `  store ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print c ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print `* ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-    ( mem_udrop_flag_set syms cg ptr ? sure `1` ( __or_i1 cg own lent ) )
-    // (The closure may be made on one path only, `? c { : g \ → i { … } } {}`,
-    // or give the value to a function that takes it over or not, which is
-    // known when that one is compiled (`by`): there the binding still holds
-    // the lend. What it is from here is
-    // its flag's to say, not that of a mark that speaks for every path.)
-    // (…and it is a cursor over another binding no more than one that an `=`
-    // gave a value is, __cursor_turned.)
-    ( __mlent_note syms ptr `0` T )
-    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__mutsl` ) `t` )
-    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__sborrow` ) `` )
-    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) `` )
-    ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__slel` ) `` )
-}
-
-// What tells whether a closure of this function gives away the binding with
-// drop slot `ptr`, which it holds by pointer (__clo_brf_given's words): kept
-// under this key.
-@ __clogives_key i syms s ptr → s { ^ ( nurl_str_cat4 `clogives##` ( nurl_sym_get syms `__fn_self_name__` ) `##` ptr ) }
 
 // A use of `name`, in a closure body, that is a capture its env may mark
 // taken (`__capk`): read on a run after an earlier one gave it away, it

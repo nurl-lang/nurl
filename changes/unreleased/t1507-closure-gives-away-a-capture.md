@@ -5,9 +5,9 @@
   `P` a struct of two fields or more: running `g` twice, running it after
   `z` was handed on, or reading `z` in another closure afterwards used
   the released value, and where `z` only borrowed (`vec_at`, a field, a
-  parameter) its owner released it as well. The binding now gets a copy
-  of what it borrows, once. A second run, and a read of what is gone, is
-  an error that names the binding and where it went; where the checker
+  parameter) its owner released it as well. Of what the binding only borrows the
+  closure hands on a copy now. A second run, and a read of what is gone,
+  is an error that names the binding and where it went; where the checker
   cannot see how often the closure runs, the second run stops the
   program.
   A struct, an option or an enum the closure builds over the binding,
