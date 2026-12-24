@@ -3,72 +3,65 @@
 @@
 @@ In an arm: $x $y the values of rs1 and rs2, $d the register written, $imm
 @@ the immediate, $rs1 $rs2 $rs3 $rm the bare fields, $sem the table's
-@@ expression, $1 $2 $3 the class parameters, $len the instruction's length.
-@@ `@arm CLASS far` is the form whose target lies on another page. A jump
-@@ that uses up the budget does not look its target up: whether the next
-@@ instruction can be fetched is the next run's question.
+@@ expression, $1 $2 $3 the class parameters, $len the instruction's length;
+@@ $fx $fy $fz and $fd the same for the floating-point registers.
+@@ One arm may serve several classes, with commas between them;
+@@ `@arm CLASS far` is the form whose target lies on another page.
+@@
+@@ An arm holds the usual case only. Anything else sets `why` and leaves with
+@@ `break`, the instruction not yet carried out: src/interp.nu does it. That
+@@ keeps every rarely needed call, and the registers it would cost, out of
+@@ the loop.
 $ `../mem.nu`
 $ `../code.nu`
 $ `../ops_int.nu`
+$ `../fp.nu`
 
-// Run from H_PC until H_CNT instructions have retired or something needs
-// the caller: then H_PC is exact and H_STOP says why.
-@ interp_loop Machine m → v {
-    : Cells h . m hart
-    : Cells c . m code
-    : Win w . m win
-    : ~ i cnt ( cg h H_CNT )
-    // the record of the instruction at pc, and what turns it into a pc
-    // (-1: nowhere; with no instruction left, nothing is fetched)
-    : ~ i rp ? > cnt 0 ( code_enter m ( cg h H_PC ) ) -1
-    : ~ i pcb - ( cg h H_PC ) rp
-    ~ & > cnt 0 >= rp 0 {
+// Run records from `start` on, `pcb` being what turns a record's index into
+// its instruction's address, while H_CNT lasts. Returns why it stopped
+// (WHY_*), with H_PC at the next instruction to run.
+@ interp_loop Hart h Cells c Win w i start i start_pcb → i {
+    : ~ i cnt ( hg h H_CNT )
+    : ~ i rp start
+    : ~ i pcb start_pcb
+    : ~ i why WHY_LIMIT
+    ~ > cnt 0 {
         : i w0 ( cg c rp )
         : i w1 ( cg c + rp 1 )
         ?? & w0 65535 {
-            0 → {  // seen for the first time
-                ( code_fill m rp + rp pcb )
-                continue
-            }
 @arms
-            _ → {  // the page ends, or the record is not an operation's
-                ( cs h H_PC + rp pcb )
-                = rp ( code_odd m w0 )
-                = pcb - ( cg h H_PC ) rp
+            65535 → {  // the page ends
+                : i pc + rp pcb
+                : i to ( code_find h pc )
+                ? < to 0 { = why WHY_ENTER break } {}
+                = rp to
+                = pcb - pc to
                 continue
             }
+            _ → { = why WHY_RECORD break }
         }
         = cnt - cnt 1
     }
-    ? >= rp 0 { ( cs h H_PC + rp pcb ) } {}
-    ( cs h H_CNT cnt )
+    ? >= rp 0 { ( hs h H_PC + rp pcb ) } {}
+    ( hs h H_CNT cnt )
+    ^ why
 }
 @end
 @arm const
-( cs h $d $imm )
+( hs h $d $imm )
 = rp + rp $len
 @arm pcrel
-( cs h $d + + rp pcb $imm )
+( hs h $d + + rp pcb $imm )
 = rp + rp $len
-@arm alu
+@arm alu,aluw,mul,mulw,div,divw,rem,remw
 : i x $x
 : i y $y
-( cs h $d $sem )
+( hs h $d $sem )
 = rp + rp $len
-@arm aluw
-: i x $x
-: i y $y
-( cs h $d $sem )
-= rp + rp $len
-@arm alui
+@arm alui,aluwi
 : i x $x
 : i imm $imm
-( cs h $d $sem )
-= rp + rp $len
-@arm aluwi
-: i x $x
-: i imm $imm
-( cs h $d $sem )
+( hs h $d $sem )
 = rp + rp $len
 @arm branch
 : i x $x
@@ -78,46 +71,138 @@ $ `../ops_int.nu`
 : i x $x
 : i y $y
 ? $sem {
-    ( cs h H_PC + + rp pcb $imm )
-    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
-    = pcb - ( cg h H_PC ) rp
+    : i pc + + rp pcb $imm
+    = rp ( code_find h pc )
+    ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+    = pcb - pc rp
 } { = rp + rp & >> w0 48 255 }
 @arm jal
-( cs h $d + + rp pcb $len )
+( hs h $d + + rp pcb $len )
 = rp + rp $imm
 @arm jal far
-( cs h $d + + rp pcb & >> w0 48 255 )
-( cs h H_PC + + rp pcb $imm )
-= rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
-= pcb - ( cg h H_PC ) rp
+: i pc + + rp pcb $imm
+( hs h $d + + rp pcb & >> w0 48 255 )
+= rp ( code_find h pc )
+? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+= pcb - pc rp
 @arm jalr
-: i t & + $x $imm -2
-( cs h $d + + rp pcb $len )
-( cs h H_PC t )
-= rp ? > cnt 1 ( code_enter m t ) -1
-= pcb - t rp
+: i pc & + $x $imm -2
+( hs h $d + + rp pcb $len )
+= rp ( code_find h pc )
+? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+= pcb - pc rp
 @arm load
-: i ea + $x $imm
-: i t ( tlb_find h H_TLB_R ea $1 )
-? >= t 0 { ( cs h $d ( win_ld$1$2 w t ) ) } {
-    : i got ( load_slow m ea $1 )
-    ? != ( cg h H_STOP ) 0 { break } {}
-    ( cs h $d ( ext$1$2 got ) )
-}
+: i t ( tlb_find h H_TLB_R + $x $imm $1 )
+? < t 0 { = why WHY_SLOW break } {}
+( hs h $d ( win_ld$1$2 w t ) )
 = rp + rp $len
 @arm store
-: i ea + $x $imm
+: i t ( tlb_find h H_TLB_W + $x $imm $1 )
+? < t 0 { = why WHY_SLOW break } {}
+( win_st$1 w t $y )
+= rp + rp $len
+@arm fence,fence_i
+= rp + rp $len
+@arm ecall,ebreak,csr,csri
+= why WHY_SLOW
+break
+@arm lr
+: i ea $x
+: i t ( tlb_find h H_TLB_R ea $1 )
+? | < t 0 != & ea - $1 1 0 { = why WHY_SLOW break } {}
+( hs h H_RES t )
+( hs h H_RES_SIZE $1 )
+( hs h $d ( win_ld$1s w t ) )
+= rp + rp $len
+@arm sc
+: i ea $x
 : i t ( tlb_find h H_TLB_W ea $1 )
-? >= t 0 { ( win_st$1 w t $y ) } {
-    ( store_slow m ea $1 $y )
-    ? != ( cg h H_STOP ) 0 { break } {}
-}
+? | < t 0 != & ea - $1 1 0 { = why WHY_SLOW break } {}
+: b held & == ( hg h H_RES ) t == ( hg h H_RES_SIZE ) $1
+? held { ( win_st$1 w t $y ) } {}
+( hs h H_RES -1 )
+( hs h $d ? held 0 1 )
 = rp + rp $len
-@arm fence
+@arm amo
+: i ea $x
+: i t ( tlb_find h H_TLB_W ea $1 )
+? | < t 0 != & ea - $1 1 0 { = why WHY_SLOW break } {}
+: i x ( win_ld$1s w t )
+: i y ( amo$1 $y )
+( win_st$1 w t $sem )
+( hs h $d x )
 = rp + rp $len
-@arm ecall
-( cs h H_STOP STOP_ECALL )
-break
-@arm ebreak
-( cs h H_STOP STOP_EBREAK )
-break
+@arm fload
+: i t ( tlb_find h H_TLB_R + $x $imm $1 )
+? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+( hs h $fd ( box$1 ( win_ld$1s w t ) ) )
+( hs h H_FS 3 )
+= rp + rp $len
+@arm fstore
+: i t ( tlb_find h H_TLB_W + $x $imm $1 )
+? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+( win_st$1 w t $fy )
+= rp + rp $len
+@arm fma
+: i rm ( fp_rm h $rm )
+? < rm 0 { = why WHY_SLOW break } {}
+: i x $fx
+: i y $fy
+: i z $fz
+( hs h $fd $sem )
+( hs h H_FS 3 )
+= rp + rp $len
+@arm fop
+: i rm ( fp_rm h $rm )
+? < rm 0 { = why WHY_SLOW break } {}
+: i x $fx
+: i y $fy
+( hs h $fd $sem )
+( hs h H_FS 3 )
+= rp + rp $len
+@arm fsqrt,fcvt_ff
+: i rm ( fp_rm h $rm )
+? < rm 0 { = why WHY_SLOW break } {}
+: i x $fx
+( hs h $fd $sem )
+( hs h H_FS 3 )
+= rp + rp $len
+@arm fsgn,fminmax
+? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+: i x $fx
+: i y $fy
+( hs h $fd $sem )
+( hs h H_FS 3 )
+= rp + rp $len
+@arm fcmp
+? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+: i x $fx
+: i y $fy
+( hs h $d $sem )
+( hs h H_FS 3 )
+= rp + rp $len
+@arm fcvt_if
+: i rm ( fp_rm h $rm )
+? < rm 0 { = why WHY_SLOW break } {}
+: i x $fx
+( hs h $d $sem )
+( hs h H_FS 3 )
+= rp + rp $len
+@arm fcvt_fi
+: i rm ( fp_rm h $rm )
+? < rm 0 { = why WHY_SLOW break } {}
+: i x $x
+( hs h $fd $sem )
+( hs h H_FS 3 )
+= rp + rp $len
+@arm fclass,fmv_xf
+? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+: i x $fx
+( hs h $d $sem )
+= rp + rp $len
+@arm fmv_fx
+? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+: i x $x
+( hs h $fd $sem )
+( hs h H_FS 3 )
+= rp + rp $len

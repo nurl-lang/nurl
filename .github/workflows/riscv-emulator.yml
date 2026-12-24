@@ -1,12 +1,21 @@
 name: riscv-emulator
 
-# The RISC-V emulator (packages/RISC-V-emulator): its machine tests, hostile
-# ELF files, guest programs, and random programs against what QEMU's user
-# mode was recorded printing — then all of it again under AddressSanitizer
-# and UBSan. Runs only when started by hand (workflow_dispatch), for now.
+# packages/RISC-V-emulator: its machine tests, hostile ELF files, guest
+# programs, random programs against qemu-riscv64, riscv-tests — then all but
+# the last again under AddressSanitizer and UBSan. Runs only when started by
+# hand (workflow_dispatch), for now.
+#
+# It takes the latest released toolchain when that is new enough for the
+# package (`nurl-version` in its manifest), and builds this tree's otherwise,
+# or when asked to.
 
 on:
   workflow_dispatch:
+    inputs:
+      this_tree:
+        description: test with the toolchain of this tree, whatever is released
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -14,31 +23,77 @@ concurrency:
 
 permissions:
   contents: read
-  packages: read  # the CI image, from ghcr.io
 
 jobs:
   tests:
-    name: riscv-emulator ${{ matrix.mode }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [tests, sanitizers]
-    container:
-      # The image ci.yml's build jobs use (containers/ci/Dockerfile): its
-      # clang also builds the RISC-V guest programs.
-      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Build the toolchain
+
+      - name: Which toolchain?
+        id: which
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          need=$(sed -n 's/^nurl-version = "\(.*\)"/\1/p' packages/RISC-V-emulator/nurl.toml)
+          tag=$(gh api repos/nurl-lang/nurl/releases/latest --jq .tag_name)
+          use=main
+          if [ "${{ inputs.this_tree }}" != true ] &&
+             [ "$(printf '%s\n' "$need" "${tag#v}" | sort -V | head -1)" = "$need" ]; then use=$tag; fi
+          echo "the package wants NURL $need, the latest release is $tag: testing with $use"
+          echo "use=$use" >> "$GITHUB_OUTPUT"
+
+      - name: LLVM, QEMU's user mode and what the toolchain links with
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user pkg-config zstd \
+            libcurl4-openssl-dev libssl-dev libsqlite3-dev libpq-dev zlib1g-dev libzstd-dev
+          # its clang builds the RISC-V guest programs too
+          sudo ./tools/install-llvm.sh --link /usr/local/bin
+
+      - name: zig, whose C library the benchmark programs are linked with
+        run: |
+          ZIG_VER=0.17.1
+          ZIG_SHA=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://ziglang.org/download/${ZIG_VER}/zig-x86_64-linux-${ZIG_VER}.tar.xz" -o /tmp/zig.tar.xz
+          echo "$ZIG_SHA  /tmp/zig.tar.xz" | sha256sum -c -
+          mkdir -p "$HOME/zig"
+          tar -xf /tmp/zig.tar.xz -C "$HOME/zig" --strip-components=1
+          # not on the path: the toolchain is to go on using clang
+          echo "NURL_ZIG=$HOME/zig/zig" >> "$GITHUB_ENV"
+
+      - name: The toolchain, built from this tree
+        if: steps.which.outputs.use == 'main'
         run: ./build.sh --no-tests
+
+      - name: The toolchain, as released
+        if: steps.which.outputs.use != 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.which.outputs.use }}
+        run: |
+          cd "$RUNNER_TEMP"
+          name=nurl-$TAG-linux-x86_64-glibc.tar.gz
+          gh release download "$TAG" --repo nurl-lang/nurl --pattern "$name" --pattern "$name.sha256"
+          sha256sum -c "$name.sha256"
+          mkdir nurl && tar -xzf "$name" -C nurl --strip-components=1
+          echo "NURL=$PWD/nurl/nurl.sh" >> "$GITHUB_ENV"
+          echo "NURL_STDLIB=$PWD/nurl" >> "$GITHUB_ENV"
+
       - name: Test
-        if: matrix.mode == 'tests'
         run: packages/RISC-V-emulator/tests/run.sh
+
+      - name: riscv-tests, the user-level suites
+        env:
+          # riscv-software-src/riscv-tests, pinned by content
+          RISCV_TESTS: d11abcf43810c3f3abcb3e033d4b7de165cd07e7
+        run: |
+          git init -q /tmp/riscv-tests
+          git -C /tmp/riscv-tests fetch -q --depth 1 https://github.com/riscv-software-src/riscv-tests "$RISCV_TESTS"
+          git -C /tmp/riscv-tests checkout -q FETCH_HEAD
+          packages/RISC-V-emulator/tests/riscv_tests.sh packages/RISC-V-emulator/build/riscv-emulator /tmp/riscv-tests
+
       - name: Test under AddressSanitizer and UBSan
-        if: matrix.mode == 'sanitizers'
+        if: always() && steps.which.outputs.use == 'main'
         run: NURL_SAN=1 packages/RISC-V-emulator/tests/run.sh

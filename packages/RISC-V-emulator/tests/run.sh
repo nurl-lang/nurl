@@ -1,27 +1,35 @@
 #!/usr/bin/env bash
 # The emulator's tests.
 #
-#   tests/run.sh            everything
-#   NURL_SAN=1 tests/run.sh the same under AddressSanitizer and UBSan
+#   tests/run.sh            all of them but riscv-tests (riscv_tests.sh)
+#   NURL_SAN=1 tests/run.sh under AddressSanitizer and UBSan, with fewer programs
 #
 # Needs the NURL toolchain (./build.sh) and a clang that can target RISC-V.
 # With qemu-riscv64 on the path the fuzzer also runs new programs; without
 # it the recorded ones (tests/golden/) stand in for QEMU.
 set -uo pipefail
 PKG=$(cd "$(dirname "$0")/.." && pwd)
-ROOT=$(cd "$PKG/../.." && pwd)
 cd "$PKG"
-export NURL_STDLIB=${NURL_STDLIB:-$ROOT}
-OUT=${RV_TEST_OUT:-$ROOT/build/riscv-emulator${NURL_SAN:+-san}}
+# In the language's repository its own toolchain builds the package; anywhere
+# else, or with NURL set, an installed one does.
+if [ -z "${NURL:-}" ]; then
+    if [ -x ../../nurl.sh ]; then
+        NURL=$(cd ../.. && pwd)/nurl.sh
+        export NURL_STDLIB=${NURL_STDLIB:-$(cd ../.. && pwd)}
+    else
+        NURL=nurl
+    fi
+fi
+OUT=${RV_TEST_OUT:-$PKG/build${NURL_SAN:+-san}}
 CLANG=${CLANG:-clang}
-mkdir -p "$OUT"
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || exit 1
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 
 build() { # source output
     local log="$OUT/build.log"
-    if ! NURL_SPLIT=0 "$ROOT/nurl.sh" "$1" "$2" > "$log" 2>&1; then
+    if ! NURL_SPLIT=0 "$NURL" "$1" "$2" > "$log" 2>&1; then
         cat "$log"; echo "FAIL $1 does not build"; exit 1
     fi
 }
@@ -45,6 +53,49 @@ for want in tests/guest/*.out; do
     got=$("$EMU" "$OUT/$name.elf" one two; echo "exit $?")
     [ "$got" = "$(cat "$want")" ] && pass "guest $name" || { fail "guest $name"; diff <(echo "$got") "$want" | head; }
 done
+
+# The benchmark programs, against a real C library, compared with
+# what QEMU was recorded printing. zig brings the compiler and the library.
+ZIG=${NURL_ZIG:-$(command -v zig || echo /opt/zig/zig)}
+if [ -x "$ZIG" ]; then
+    names=$(cut -f1 tests/golden/bench.txt)
+    [ -n "$names" ] || { echo "FAIL tests/golden/bench.txt names no programs"; exit 1; }
+    # the sanitizers make a run a hundred times longer
+    [ -z "${NURL_SAN:-}" ] || names="json_parse collatz bloom_filter"
+    mkdir -p "$OUT/bench"
+    [ -f tests/bench/data.json ] || python3 tests/bench/gen_data.py > "$OUT/build.log" 2>&1
+    bad=0 n=0
+    for name in $names; do
+        n=$((n + 1))
+        if ! "$ZIG" cc -target riscv64-linux-musl -mcpu=baseline_rv64 -O2 -static "tests/bench/$name.c" -lm -o "$OUT/bench/$name" > "$OUT/build.log" 2>&1; then
+            cat "$OUT/build.log"; bad=$((bad + 1)); continue
+        fi
+        got=$(cd tests && "$EMU" --dir bench "$OUT/bench/$name" 2>&1; echo "exit $?")
+        want=$(grep "^$name	" tests/golden/bench.txt | cut -f2)
+        [ "$got" = "$want
+exit 0" ] || { bad=$((bad + 1)); echo "$name printed: $got"; echo "expected: $want"; }
+    done
+    [ $bad = 0 ] && pass "$n benchmark programs" || fail "$bad of $n benchmark programs"
+else
+    echo "SKIP the benchmark programs: no zig (NURL_ZIG)"
+fi
+
+# System calls with odd arguments: what Linux was recorded answering.
+if [ -x "$ZIG" ]; then
+    if "$ZIG" cc -target riscv64-linux-musl -mcpu=baseline_rv64 -O1 -static tests/calls.c -o "$OUT/calls" > "$OUT/build.log" 2>&1; then
+        # The sanitizers leave the guest a small address space, in which some
+        # lengths of the clocks' and files' calls are out of reach.
+        groups=wskcmbf
+        [ -z "${NURL_SAN:-}" ] || groups=wskmb
+        tests/calls.sh "$EMU" --dir dir "$OUT/calls" > "$OUT/calls.txt" &&
+            diff <(grep "^[$groups]" tests/golden/calls.txt) <(grep "^[$groups]" "$OUT/calls.txt") \
+            && pass "28000 system calls" || fail "system calls: tests/calls.sh shows the answers with CALLS_SHOW=1"
+    else
+        cat "$OUT/build.log"; fail "tests/calls.c does not build"
+    fi
+else
+    echo "SKIP the system calls: no zig (NURL_ZIG)"
+fi
 
 # A guest that writes to a pipe nobody reads any more: the emulator outlives
 # it, and the guest is told EPIPE, which is 32.

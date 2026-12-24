@@ -5,6 +5,7 @@
 //   conn.nu     PgConn, one connection shared by any number of fibers
 //   pool.nu     PgPool, connections lent one at a time
 //   session.nu  PgSession, a connection of one's own, and PgTxn, a transaction
+//   stream.nu   pg_stream, a long result row by row
 //   query.nu    pg_query, pg_exec, …: the same on all four
 //   row.nu      reading what came back
 //   err.nu      PgError
@@ -20,5 +21,6 @@ $ `conn.nu`
 $ `pool.nu`
 $ `session.nu`
 $ `query.nu`
+$ `stream.nu`
 $ `row.nu`
 $ `err.nu`

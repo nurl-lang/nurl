@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.2] — 2026-12-23
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- Requires video 0.4 and image 0.8: frames and photos load about eight times as fast, and `--max-views` spreads the views over an MJPEG AVI as it does over any other video.
+
 ## [0.11.1] — 2026-12-07
 
 ### Changed

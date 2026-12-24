@@ -89,6 +89,9 @@ PROGRAMS=(
     compiler/tests/simd_dispatch.nu       # `simd` clones + an unmarked callee
     compiler/tests/chacha20_simd_agree.nu # the stdlib's wide kernels
     compiler/tests/split_small_accessor.nu # small accessors, every part a copy
+    compiler/tests/closure_gives_away_captured_struct.nu # what tells that a closure gave its capture away
+    compiler/tests/closure_capture_assigned.nu # …and the constant it reads, in every part
+    compiler/tests/wide_struct_recursive_from_simd.nu # a constant only a helper copied to every part reads
 )
 PARTS=${NURL_SPLIT_TEST_PARTS:-4}
 fails=0

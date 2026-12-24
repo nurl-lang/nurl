@@ -30,6 +30,62 @@
 
 @ imm_put_SH5 i val → i { ^ << & val 31 20 }
 
+@ imm_get_CSR i w → i { ^ & >> w 20 4095 }
+
+@ imm_put_CSR i val → i { ^ << & val 4095 20 }
+
+@ imm_get_C4SPN i w → i { ^ | | | << & >> w 11 3 4 << & >> w 7 15 6 << & >> w 6 1 2 << & >> w 5 1 3 }
+
+@ imm_put_C4SPN i val → i { ^ | | | << & >> val 4 3 11 << & >> val 6 15 7 << & >> val 2 1 6 << & >> val 3 1 5 }
+
+@ imm_get_CLW i w → i { ^ | | << & >> w 10 7 3 << & >> w 6 1 2 << & >> w 5 1 6 }
+
+@ imm_put_CLW i val → i { ^ | | << & >> val 3 7 10 << & >> val 2 1 6 << & >> val 6 1 5 }
+
+@ imm_get_CLD i w → i { ^ | << & >> w 10 7 3 << & >> w 5 3 6 }
+
+@ imm_put_CLD i val → i { ^ | << & >> val 3 7 10 << & >> val 6 3 5 }
+
+@ imm_get_CI i w → i { ^ >> << | << & >> w 12 1 5 & >> w 2 31 58 58 }
+
+@ imm_put_CI i val → i { ^ | << & >> val 5 1 12 << & val 31 2 }
+
+@ imm_get_CSH i w → i { ^ | << & >> w 12 1 5 & >> w 2 31 }
+
+@ imm_put_CSH i val → i { ^ | << & >> val 5 1 12 << & val 31 2 }
+
+@ imm_get_C16SP i w → i { ^ >> << | | | | << & >> w 12 1 9 << & >> w 6 1 4 << & >> w 5 1 6 << & >> w 3 3 7 << & >> w 2 1 5 54 54 }
+
+@ imm_put_C16SP i val → i { ^ | | | | << & >> val 9 1 12 << & >> val 4 1 6 << & >> val 6 1 5 << & >> val 7 3 3 << & >> val 5 1 2 }
+
+@ imm_get_CLUI i w → i { ^ >> << | << & >> w 12 1 17 << & >> w 2 31 12 46 46 }
+
+@ imm_put_CLUI i val → i { ^ | << & >> val 17 1 12 << & >> val 12 31 2 }
+
+@ imm_get_CJ i w → i { ^ >> << | | | | | | | << & >> w 12 1 11 << & >> w 11 1 4 << & >> w 9 3 8 << & >> w 8 1 10 << & >> w 7 1 6 << & >> w 6 1 7 << & >> w 3 7 1 << & >> w 2 1 5 52 52 }
+
+@ imm_put_CJ i val → i { ^ | | | | | | | << & >> val 11 1 12 << & >> val 4 1 11 << & >> val 8 3 9 << & >> val 10 1 8 << & >> val 6 1 7 << & >> val 7 1 6 << & >> val 1 7 3 << & >> val 5 1 2 }
+
+@ imm_get_CB i w → i { ^ >> << | | | | << & >> w 12 1 8 << & >> w 10 3 3 << & >> w 5 3 6 << & >> w 3 3 1 << & >> w 2 1 5 55 55 }
+
+@ imm_put_CB i val → i { ^ | | | | << & >> val 8 1 12 << & >> val 3 3 10 << & >> val 6 3 5 << & >> val 1 3 3 << & >> val 5 1 2 }
+
+@ imm_get_CLDSP i w → i { ^ | | << & >> w 12 1 5 << & >> w 5 3 3 << & >> w 2 7 6 }
+
+@ imm_put_CLDSP i val → i { ^ | | << & >> val 5 1 12 << & >> val 3 3 5 << & >> val 6 7 2 }
+
+@ imm_get_CLWSP i w → i { ^ | | << & >> w 12 1 5 << & >> w 4 7 2 << & >> w 2 3 6 }
+
+@ imm_put_CLWSP i val → i { ^ | | << & >> val 5 1 12 << & >> val 2 7 4 << & >> val 6 3 2 }
+
+@ imm_get_CSDSP i w → i { ^ | << & >> w 10 7 3 << & >> w 7 7 6 }
+
+@ imm_put_CSDSP i val → i { ^ | << & >> val 3 7 10 << & >> val 6 7 7 }
+
+@ imm_get_CSWSP i w → i { ^ | << & >> w 9 15 2 << & >> w 7 3 6 }
+
+@ imm_put_CSWSP i val → i { ^ | << & >> val 2 15 9 << & >> val 6 3 7 }
+
 // the immediate of a 32-bit instruction, by its format's number
 @ isa_imm i fmt i w → i {
     ?? fmt {
@@ -40,6 +96,7 @@
         5 → { ^ ( imm_get_J w ) }
         6 → { ^ ( imm_get_SH6 w ) }
         7 → { ^ ( imm_get_SH5 w ) }
+        8 → { ^ ( imm_get_CSR w ) }
         _ → { ^ 0 }
     }
 }
@@ -53,6 +110,7 @@
         5 → { ^ ( imm_put_J val ) }
         6 → { ^ ( imm_put_SH6 val ) }
         7 → { ^ ( imm_put_SH5 val ) }
+        8 → { ^ ( imm_put_CSR val ) }
         _ → { ^ 0 }
     }
 }

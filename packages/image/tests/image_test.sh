@@ -3,8 +3,8 @@
 #  tests/image_test.sh — build tests/roundtrip.nu and check the codecs
 #  against Pillow.
 #    PNG/PPM (lossless): decode → re-encode → assert pixel-exact.
-#    JPEG (lossy): decode → assert within an IDCT/upsampling tolerance of
-#      Pillow's own decode (4:4:4 / 4:2:0 / greyscale).
+#    JPEG: decode → assert the pixels are Pillow's (libjpeg-turbo's) own, over
+#      sizes, subsampling, sequential and progressive, restart intervals.
 #  Then re-runs the decode/encode paths under AddressSanitizer.
 #
 #  Run from the package dir:  ./tests/image_test.sh
@@ -26,13 +26,22 @@ echo "[ops] build + run tests/ops.nu (deterministic, no references)"
 if ! $NURL tests/ops.nu "$WORK/ops" >/dev/null 2>"$WORK/ops_build.err"; then
     echo "FAIL: could not build ops:"; tail -8 "$WORK/ops_build.err"; exit 1
 fi
-if ! "$WORK/ops" | sed 's/^/  /'; then echo "== image tests: FAIL"; exit 1; fi
+"$WORK/ops" | sed 's/^/  /'
+if [ "${PIPESTATUS[0]}" -ne 0 ]; then echo "== image tests: FAIL"; exit 1; fi
 if NURL_SAN=1 $NURL tests/ops.nu "$WORK/ops_san" >/dev/null 2>&1; then
     if "$WORK/ops_san" >"$WORK/ops_san.out" 2>&1 && ! grep -qE "ERROR: AddressSanitizer|detected memory leaks" "$WORK/ops_san.out"; then
         echo "  PASS ops ASan clean"
     else
         echo "  FAIL ops under ASan"; tail -5 "$WORK/ops_san.out"; exit 1
     fi
+fi
+
+echo "[yuv] build + run tests/yuv.nu (planes to pictures, values by hand)"
+if ! $NURL tests/yuv.nu "$WORK/yuv" >/dev/null 2>"$WORK/yuv_build.err"; then
+    echo "FAIL: could not build yuv:"; tail -8 "$WORK/yuv_build.err"; exit 1
+fi
+if "$WORK/yuv" > "$WORK/yuv.out"; then echo "  PASS yuv ($(grep -c '^  ok' "$WORK/yuv.out") checks)"; else
+    grep FAIL "$WORK/yuv.out"; echo "== image tests: FAIL"; exit 1
 fi
 
 echo "[bicubic] image_resize_bicubic vs Pillow, byte for byte"
@@ -109,10 +118,11 @@ Image.fromarray((rng.random((29,37,3))*255).astype(np.uint8),"RGB").save(
 PY
 
 echo "[3/5] PNG/PPM round-trip (pixel-exact)"
+V=0
 for n in rgb rgba gray pal; do
-    "$WORK/roundtrip" "$WORK/$n.png" "$WORK/$n.out.png" "$WORK/$n.out.ppm" >/dev/null 2>&1
+    "$WORK/roundtrip" "$WORK/$n.png" "$WORK/$n.out.png" "$WORK/$n.out.ppm" >/dev/null 2>&1 || { echo "  FAIL $n: roundtrip"; V=1; }
 done
-python3 - "$WORK" <<'PY'
+python3 - "$WORK" <<'PY' || V=1
 import sys; from PIL import Image
 W=sys.argv[1]; f=0
 for n in ("rgb","rgba","gray","pal"):
@@ -124,35 +134,43 @@ for n in ("rgb","rgba","gray","pal"):
     print(f"  {'PASS' if list(ref.convert('RGB').getdata())==list(oppm.getdata()) else 'FAIL'} {n}: decode→PPM");  f+= list(ref.convert('RGB').getdata())!=list(oppm.getdata())
 sys.exit(1 if f else 0)
 PY
-V=$?
 
 echo "[3b/5] PNG feature matrix (bit depths, 16-bit, tRNS, Adam7 — pixel-exact)"
 mkdir -p "$WORK/pm"
-python3 tests/png_matrix.py gen "$WORK/pm"
+python3 tests/png_matrix.py gen "$WORK/pm" || V=1
 for n in $(cat "$WORK/pm/cases.txt"); do
-    "$WORK/roundtrip" "$WORK/pm/$n.png" "$WORK/pm/$n.out.png" "$WORK/pm/$n.out.ppm" >/dev/null 2>&1 || true
+    "$WORK/roundtrip" "$WORK/pm/$n.png" "$WORK/pm/$n.out.png" "$WORK/pm/$n.out.ppm" >/dev/null 2>&1 || { echo "  FAIL $n: roundtrip"; V=1; }
 done
 python3 tests/png_matrix.py check "$WORK/pm" || V=1
 
-echo "[4/5] JPEG decode, baseline + progressive (within tolerance of Pillow)"
+echo "[4/5] JPEG decode, sequential + progressive (identical to Pillow's)"
 for n in j444 j420 jgray p444 p420 pgray pnoise; do
-    "$WORK/roundtrip" "$WORK/$n.jpg" "$WORK/$n.d.png" "$WORK/$n.out.ppm" >/dev/null 2>&1
+    "$WORK/roundtrip" "$WORK/$n.jpg" "$WORK/$n.d.png" "$WORK/$n.out.ppm" >/dev/null 2>&1 || { echo "  FAIL $n: roundtrip"; V=1; }
 done
 python3 - "$WORK" <<'PY'
 import sys, numpy as np; from PIL import Image
 W=sys.argv[1]; f=0
-# (name, max-abs-diff tolerance) — IDCT rounding only: chroma upsampling is
-# libjpeg-identical "fancy" (triangular), so 4:2:0 is nearly as tight as 4:4:4
-for n,tol in (("j444",3),("j420",4),("jgray",3),("p444",3),("p420",4),("pgray",3),("pnoise",3)):
+for n in ("j444","j420","jgray","p444","p420","pgray","pnoise"):
     ref=np.asarray(Image.open(f"{W}/{n}.jpg").convert("RGB"),dtype=int)
     ours=np.asarray(Image.open(f"{W}/{n}.out.ppm").convert("RGB"),dtype=int)
     if ref.shape!=ours.shape: print(f"  FAIL {n}: shape {ref.shape} vs {ours.shape}"); f+=1; continue
-    d=int(np.abs(ref-ours).max()); m=float(np.abs(ref-ours).mean())
-    ok = d<=tol
-    print(f"  {'PASS' if ok else 'FAIL'} {n}: max_diff={d} (≤{tol}) mean={m:.3f}"); f += (0 if ok else 1)
+    d=int(np.abs(ref-ours).max())
+    print(f"  {'FAIL' if d else 'PASS'} {n}: max_diff={d}"); f += d != 0
 sys.exit(1 if f else 0)
 PY
 [ $? = 0 ] || V=1
+mkdir -p "$WORK/jm"
+python3 tests/jpeg_matrix.py gen "$WORK/jm" || V=1
+for n in $(cat "$WORK/jm/cases.txt"); do
+    "$WORK/roundtrip" "$WORK/jm/$n.jpg" "$WORK/jm/$n.out.png" "$WORK/jm/$n.out.ppm" >/dev/null 2>&1 || { echo "  FAIL $n: roundtrip"; V=1; }
+done
+python3 tests/jpeg_matrix.py check "$WORK/jm" || V=1
+# a component no scan comes for is missing, not decoded
+if $NURL tests/jpeg_whole.nu "$WORK/whole" >/dev/null 2>"$WORK/build.err"; then
+    got=$("$WORK/whole" "$WORK/jm/three_scans.jpg" "$WORK/jm/one_scan_of_three.jpg" "$WORK/jm/a_scan_twice.jpg" "$WORK/j420.jpg"); rc=$?
+    if [ "$rc" = 0 ] && [ "$(echo $got)" = "1 2 2 1" ]; then echo "  PASS a missing component is reported"
+    else echo "  FAIL a missing component is reported: $got"; V=1; fi
+else echo "  FAIL could not build jpeg_whole:"; tail -8 "$WORK/build.err"; V=1; fi
 
 echo "[5/5] JPEG encode (444/420/422/gray; self-decode + Pillow re-decode)"
 python3 - "$WORK" <<'PY'
@@ -166,7 +184,8 @@ Image.fromarray(a,"RGB").save(f"{W}/grad.png")
 rng=np.random.default_rng(7)
 Image.fromarray((rng.random((29,37,3))*255).astype(np.uint8),"RGB").save(f"{W}/noise.png")
 PY
-if ! "$WORK/jpegenc" "$WORK/grad.png" "$WORK/e444.jpg" "$WORK/e420.jpg" "$WORK/e422.jpg" "$WORK/egray.jpg" | sed 's/^/  /'; then
+"$WORK/jpegenc" "$WORK/grad.png" "$WORK/e444.jpg" "$WORK/e420.jpg" "$WORK/e422.jpg" "$WORK/egray.jpg" | sed 's/^/  /'
+if [ "${PIPESTATUS[0]}" -ne 0 ]; then
     echo "  FAIL jpegenc (smooth)"; V=1
 fi
 # odd-size noise: structural health only (chroma subsampling loss is inherent)
@@ -193,6 +212,11 @@ for n in ("x1","x2","x3","x4"):
 sys.exit(1 if f else 0)
 PY
 [ $? = 0 ] || V=1
+if python3 -c "from PIL import features; import sys; sys.exit(not features.check_feature('libjpeg_turbo'))" 2>/dev/null; then
+    python3 tests/jpegenc_matrix.py "$WORK/jpegenc" "$WORK" 2>/dev/null || V=1
+else
+    echo "  (this Pillow is not built on libjpeg-turbo: coded data not compared)"
+fi
 
 echo "[cli] img info / convert / resize"
 if ! $NURL src/main.nu "$WORK/img" >/dev/null 2>"$WORK/cbuild.err"; then

@@ -1,9 +1,9 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_nc_local_field_stored.nu:27:5: error: a borrowed 'Conn' would have to be copied here, and it cannot be copied — pass or return the value its owner gives up (a 'sink' parameter, or the owner itself), not a borrow of it
+compiler/tests/diag_nc_local_field_stored.nu:27:5: error: this takes over a part of 'p', which 'p' still owns and releases. A 'Conn' cannot be copied, so it would be released twice. Hand over 'p' whole, or read the part where it is.
     : Box b @ Box { . p c 1 }
     ^
-compiler/tests/diag_nc_local_field_stored.nu:34:5: error: a borrowed 'Conn' would have to be copied here, and it cannot be copied — pass or return the value its owner gives up (a 'sink' parameter, or the owner itself), not a borrow of it
+compiler/tests/diag_nc_local_field_stored.nu:34:5: error: this takes over a part of 'p', which 'p' still owns and releases. A 'Conn' cannot be copied, so it would be released twice. Hand over 'p' whole, or read the part where it is.
     = . b c . p c
     ^
 error: aborting due to 2 previous errors

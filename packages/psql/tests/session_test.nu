@@ -144,6 +144,15 @@ $ `src/pg.nu`
     ( ok `…keep what they should` & == ( rows db ) 6 == ( int_of ( pg_query db `SELECT sum(a) FROM nurl_tx` [PgVal |] ) ) 32 )
 }
 
+@ made_in_stream PgPool db → !i PgError {
+    : PgSession s \ ( pg_session db )
+    ^ ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : ~ PgRows rs \ ( pg_stream t `CREATE TEMP TABLE nurl_left AS SELECT 1 AS a` [PgVal |] )
+        : b _n \ ( pg_next rs )
+        ^ @ !i PgError { T 1 }
+    } )
+}
+
 @ refusals PgPool db PgSession s → v {
     ?? ( pg_transaction [PgTxn] s \ PgTxn t → !PgTxn PgError { ^ @ !PgTxn PgError { T t } } ) {
         T old → { ( ok `a transaction kept after its end` ( how [i] ( put old 12 ) `PgMisuse` ) ) }
@@ -190,6 +199,7 @@ $ `src/pg.nu`
     : ( Vec ( Vec PgVal ) ) none ( vec_new [( Vec PgVal )] )
     ( vec_push [( Vec PgVal )] none ( vec_new [PgVal] ) )
     ( ok `pool: …in a batch` & ( did [( Vec PgResult )] ( pg_query_many db `SELECT 1 AS a INTO TEMP nurl_left` none ) ) ( gone db ) )
+    ( ok `pool: …through a stream` & ( did [i] ( made_in_stream db ) ) ( gone db ) )
     ( ok `pool: EXPLAIN of a query` ( did [i] ( pg_exec db `EXPLAIN ANALYZE SELECT 1` [PgVal |] ) ) )
     ?? ( pg_script s `SELECT 1; COPY nurl_tx FROM STDIN; SELECT 2` ) {
         T _ → { ( ok `script: COPY FROM STDIN fails, and does not hang` F ) }
@@ -229,6 +239,90 @@ $ `src/pg.nu`
         T _ → { ( ok `options: read only refuses a write` F ) }
         F e → { ( ok `options: read only refuses a write` ( pg_err_is e `25006` ) ) }
     }
+}
+
+// The rows of `sql` counted and summed by their first cell, at most `stop`.
+@ drain PgTxn t s sql i stop → !i PgError {
+    : ~ PgRows rs \ ( pg_stream t sql [PgVal |] )
+    : ~ i n 0
+    : ~ i sum 0
+    ~ & < n stop \ ( pg_next rs ) {
+        = n + n 1
+        = sum + sum ?? \ ( pg_get_i ( pg_current rs ) 0 ) { T x → x F → 0 }
+    }
+    ^ @ !i PgError { T sum }
+}
+
+@ sums PgSession s s name s sql i stop i want → v {
+    ?? ( pg_transaction [i] s \ PgTxn t → !i PgError { ^ ( drain t sql stop ) } ) {
+        T x → { ( ok name == x want ) }
+        F e → { ( said e ) ( ok name F ) }
+    }
+}
+
+@ cursors PgTxn t → i { ^ ( int_of ( pg_query t `SELECT count(*) FROM pg_cursors WHERE name LIKE 'nurl_p%'` [PgVal |] ) ) }
+
+@ streams PgConfig cfg PgSession s → v {
+    ( ok `stream: 200000 rows in order, each once` ?? ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : ~ PgRows rs \ ( pg_stream t `SELECT g FROM generate_series(1, 200000) g` [PgVal |] )
+        : ~ i n 0
+        : ~ b each T
+        ~ \ ( pg_next rs ) {
+            = n + n 1
+            = each & each == n ?? \ ( pg_get_i ( pg_current rs ) 0 ) { T x → x F → 0 }
+        }
+        ^ @ !i PgError { T ? each n -1 }
+    } ) { T n → == n 200000 F _ → F } )
+    ( sums s `stream: none` `SELECT 1 WHERE false` 1000 0 )
+    ( sums s `stream: just one batch` `SELECT g FROM generate_series(1, 64) g` 1000 2080 )
+    ( sums s `stream: one more than a batch` `SELECT g FROM generate_series(1, 65) g` 1000 2145 )
+    ( sums s `stream: left early` `SELECT g FROM generate_series(1, 200000) g` 100 5050 )
+    ( sums s `stream: wide rows` `SELECT g, repeat('x', 300000) FROM generate_series(1, 300) g` 1000 45150 )
+    ( sums s `stream: a statement that returns no rows` `CREATE TEMP TABLE nurl_st AS SELECT g FROM generate_series(1, 5) g` 10 0 )
+    ( sums s `stream: DELETE … RETURNING` `DELETE FROM nurl_st RETURNING g` 10 15 )
+    ( ok `stream: …after them the session is idle, no portal open` ( idle s ) )
+    ( ok `stream: with values, two at once, and a statement between` ( did [i] ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : ~ PgRows a \ ( pg_stream t `SELECT g FROM generate_series(1, $1::int4) g` [PgVal | ( pg_i 1000 )] )
+        : ( Vec PgVal ) v ( vec_new [PgVal] )
+        ( vec_push [PgVal] v ( pg_i 1000 ) )
+        : ~ PgRows b \ ( pg_stream_vec t `SELECT -g FROM generate_series(1, $1::int4) g` v )
+        : ~ i sum 0
+        : ~ i n 0
+        ~ & \ ( pg_next a ) \ ( pg_next b ) {
+            = n + n 1
+            = sum + sum ?? \ ( pg_get_i ( pg_current a ) 0 ) { T x → x F → 0 }
+            = sum + sum ?? \ ( pg_get_i ( pg_current b ) 0 ) { T x → x F → 0 }
+            ? == % n 100 0 { : PgResult r \ ( pg_query t `SELECT 1` [PgVal |] ) } {}
+        }
+        ( ok `stream: …each its own rows` & == n 1000 == sum 0 )
+        ^ @ !i PgError { T 0 }
+    } ) ) )
+    ( ok `stream: closed when left early` ( did [i] ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : i sum \ ( drain t `SELECT g FROM generate_series(1, 200000) g` 100 )
+        ( ok `stream: …no cursor of it` == 0 ( cursors t ) )
+        : i one \ ( drain t `SELECT 1` 10 )
+        : i more \ ( drain t `SELECT g FROM generate_series(1, 5000) g` 10000 )
+        ( ok `stream: …nor of one read to its end` == 0 ( cursors t ) )
+        ^ @ !i PgError { T sum }
+    } ) ) )
+    ?? ( pg_transaction [i] s \ PgTxn t → !i PgError { ^ ( drain t `SELECT 100 / (1500 - g) FROM generate_series(1, 2000) g` 5000 ) } ) {
+        T _ → { ( ok `stream: an error among the rows` F ) }
+        F e → { ( ok `stream: an error among the rows` & ( pg_err_is e `22012` ) ( idle s ) ) }
+    }
+    ?? ( pg_transaction [PgRows] s \ PgTxn t → !PgRows PgError { ^ ( pg_stream t `SELECT g FROM generate_series(1, 200) g` [PgVal |] ) } ) {
+        T old → {
+            : ~ PgRows rs old
+            : ~ i n 0
+            : ~ b misuse F
+            ~ T { ?? ( pg_next rs ) { T more → { ? more { = n + n 1 } { break } } F e → { = misuse != 0 ( nurl_str_eq ( pg_err_name e ) `PgMisuse` ) break } } }
+            ( ok `stream: kept after its transaction, it says so and does not end early` & misuse == n 64 )
+        }
+        F e → { ( said e ) ( ok `stream: kept after its transaction, it says so and does not end early` F ) }
+    }
+    // The statement is closed as soon as it has run: its portal stays.
+    : ~ PgConfig bare ( pg_config_clone cfg )
+    = . bare stmt_cache 0
+    ?? ( pg_session bare ) { T s0 → { ( sums s0 `stream: without a statement cache` `SELECT g FROM generate_series(1, 5000) g` 10000 12502500 ) } F e → { ( said e ) ( ok `stream: without a statement cache` F ) } }
 }
 
 // A thread that ends backend `pid` once it is in a pg_sleep.
@@ -349,6 +443,7 @@ $ `src/pg.nu`
             ( savepoints db s )
             ( refusals db s )
             ( options db s )
+            ( streams cfg s )
             ( lost db )
             ( carried cfg )
             ( kept_prepared cfg )

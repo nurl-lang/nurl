@@ -284,6 +284,13 @@ def prefix(p, q):
     return len(p) <= len(q) and q[:len(p)] == p
 
 
+def stale_of(l):
+    """The capture by pointer whose value, as the closure was run with it,
+    loan `l` stands for (kind "stale"): what another capture was given of it
+    is this one's. -1: no such loan."""
+    return -1 - l[1][0] if isinstance(l, tuple) and len(l) == 3 and l[2] == "stale" else -1
+
+
 # The loans that are a `sink` parameter's stand-in for what its value views
 # of its own parts (nurlc's LK_PSELF), and every loan made for one where the
 # value goes: never a finding, never in a summary as a loan; where one
@@ -578,6 +585,7 @@ class FnCheck:
         # reads it after the unwind, as after a normal exit (nurlc's
         # g_s_unw_stores): it goes into the summary's `stores`
         self.s_unw_stores = set()
+        self.s_gives = set()     # (capture by pointer, 0): its entry value given away; (…, 1): gone where the body may unwind
         self.s_unw_sclos = set()  # ...and the closure bodies it holds there (CodeRabbit on github#2569)
         self.s_consumes = set()
         self.s_twice = set()     # parameters a returned literal names more than once
@@ -660,6 +668,7 @@ class FnCheck:
         # the `: T x` bindings of a part of a value read in place, `. o 1`, and
         # their second names (FX_PART_NAME, AGORA-1496)
         self.part_names = set()
+        self.asg_part = set()    # bindings an `=` gave a part of what another value keeps (AGORA-1508)
         self.enum_lent = set()  # …those that are a program enum's payload, lent to the arm
         self.chain_scopes = None    # while the `;` chain runs: its blocks' scopes (their bindings outlive them)
         self.chain_kept = []
@@ -1947,7 +1956,7 @@ class FnCheck:
             # (a by-pointer capture read before the body gave that part a
             # value: it reads what the binding held when the closure runs)
             for hp, l in av.held:
-                if (isinstance(l, tuple) and len(l) == 3 and l[2] == "stale"
+                if (stale_of(l) == vid
                         and (prefix(path, hp) or prefix(hp, path))):
                     self.s_stale.add((self.pidx[vid], hp[:3]))
         self.check_live(st, av, line, name)
@@ -2078,6 +2087,91 @@ class FnCheck:
                 d = max(d, v.depth)
         return d
 
+    def captured_slice(self, st, vid):
+        """The slice capture a closure body names by `vid`, itself or a second
+        name of it: the environment holds a view of it, and what made the
+        closure owns and releases it (AGORA-1526)."""
+        ty = self.fn.vars[vid].ty
+        if not self.ncap or ty is None or ty[0] != "slice":
+            return None
+        if vid in self.pidx:
+            return vid if self.pidx[vid] < self.ncap else None
+        av = st.vals.get(vid)
+        return next((a[0] for a in (av.alias if av is not None else ())
+                     if not a[1] and self.pidx.get(a[0], self.ncap) < self.ncap), None)
+
+    def inout_empties(self, vid):
+        """Is `vid` an `inout` parameter whose place in the caller codegen
+        empties where the function hands its value on (`__nurl_zero_if`,
+        nurlc's __place_empties)?"""
+        ty = self.fn.vars[vid].ty
+        if vid not in self.pidx or self.fn.modes[self.pidx[vid]] != "inout" or ty is None:
+            return False
+        if ty[0] in VIEW_TYPES:
+            # (a slice `[T` is a view of its buffer, and the binding's own)
+            return ty[0] == "slice" and getattr(self.fn.vars[vid], "owned_slice", False)
+        # (an owner of a buffer or of a control block has an empty value,
+        # whatever it holds)
+        handle = ty[0] in ("vec", "box") or (ty[0] == "named" and ty[1] in getattr(self.prog, "handle_elem", {}))
+        return self.T.copyable(ty) or (self.T.owning(ty) and (handle or (ty[0] in ("opt", "res") and self.T.has_empty(ty))))
+
+    def maybe_lent(self, st, vid, always=False):
+        """Does `vid`, a binding of a value with no copy, hold on some paths
+        what another value still owns a part of - a field, an element, a
+        payload - given it by `=` there (`: ~ D w ( mk )  ? c { = w . h d }
+        {}`)? Its drop flag tells at run time, and a value that copies goes
+        on as a copy where it is lent; one that does not can only be read or
+        handed back, which answers per call (AGORA-1508). `always`: or,
+        for a closure that holds the binding by pointer and gives its value
+        away where it runs, on every path, and of a whole value too, which
+        nothing hands over through the closure's pointer (AGORA-1507)."""
+        v, av = self.fn.vars[vid], st.vals.get(vid)
+        if av is None or av.own not in "OL" or v.kind != "local" or v.ty is None or v.ty[0] in VIEW_TYPES:
+            return False
+        if av.own == "L" and not always and all(a[1] for a in av.alias):
+            # (a borrow on every path is its own rule's: what takes it takes
+            # the value it names over, or is refused. Here a second name of
+            # a whole value, `: ~ D w w2`, that is a part's on some paths)
+            return False
+        if not (av.loans or av.alias) or not self.T.owns_handle(v.ty) or self.T.copyable(v.ty):
+            return False
+        # (a parameter keeps the value a binding holds whole, unless it is a
+        # `sink`; what names one local was given its value where it was
+        # bound - codegen moves the drop flag -, what a join chose was not)
+        lent = lambda p: (p[1] and not self.arm_payload(st, vid, p)) or (always and (
+            self.fn.modes[self.pidx[p[0]]] != "sink" if p[0] in self.pidx
+            else av.own == "O" or len(av.alias) > 1))
+        return (any(lent(a) for a in av.alias)
+                or any(l in self.loans and self.loans[l][1] == "handle" and lent(self.loans[l][0]) for l in av.loans))
+
+    def arm_payload(self, st, vid, place):
+        """Is `place` the payload of an option or a result this function has,
+        which the binding `vid` was bound to where a `??` arm took it out? It
+        goes on by that name, and its option goes with it (part_lent)."""
+        root = st.vals.get(place[0])
+        if vid in self.asg_part or root is None or root.own not in ("O", "P"):
+            return False
+        for n in range(len(place[1])):
+            parent = self.ty_of_place((place[0], tuple(place[1][:n])))
+            if not place[1][n].startswith("#") or parent is None or parent[0] not in ("opt", "res"):
+                return False
+        return True
+
+    def param_given(self, st, vid):
+        """Parameter `vid` gives away the value it had on entry: the function
+        takes that over. A closure's capture held by pointer may be given
+        another before the body ends, so what its binding is left with is read
+        off the states at the exits; that it gave away the one it was run with
+        - some part of it, not given a new value first (`stale`) - is kept
+        beside it (`gives`, AGORA-1507)."""
+        if vid in self.stale_caps:
+            # (what it holds may be another capture's by now, `= t a`)
+            for _, l in st.vals[vid].held:
+                if stale_of(l) >= 0:
+                    self.s_gives.add((self.pidx[stale_of(l)], 0))
+        else:
+            self.s_consumes.add(self.pidx[vid])
+
     def part_lent_gone(self, st, vid, line):
         """A binding gives its value up that is its own on some runs and a part
         lent under a `: ~` name on the others (part_lent)."""
@@ -2086,6 +2180,9 @@ class FnCheck:
                            f"and it cannot be copied")
 
     def move_out(self, st, vid, line):
+        if getattr(self.fn.vars[vid], "iocap", False):
+            # (a capture of an `inout` parameter is handed on as a copy)
+            return AV("O", held=st.vals[vid].held)
         self.part_lent_gone(st, vid, line)
         src = st.vals[vid]
         named = self.agg_lends.pop(vid, None)
@@ -2096,6 +2193,9 @@ class FnCheck:
             ext = set()
             for fname, b in named.items():
                 cur = st.vals.get(b)
+                if vid not in self.ret_aggs and self.maybe_lent(st, b):
+                    self.err(line, f"field {fname}: a borrowed value would have to be copied here, "
+                                   f"and it cannot be copied")
                 if cur is not None and (cur.own == "O" or (cur.own == "P" and b in self.pidx)):
                     self.part_lent_gone(st, b, line)
                     # (a binding that is a call's lend on some calls goes in as
@@ -2132,7 +2232,7 @@ class FnCheck:
                      {(hp, moved.get(l, l)) for hp, l in src.held if l not in gone} | ext, src.call)
             st.vals[vid] = src
         if src.own == "P":
-            self.s_consumes.add(self.pidx[vid])
+            self.param_given(st, vid)
         # (what the value holds of its own parts - an index field viewing
         # its arena field - goes with it: those loans are re-rooted at its
         # new holder, reroot)
@@ -2277,6 +2377,8 @@ class FnCheck:
                 av = AV("L", {self.loan(st, site, (vid, ()), "view" if raw else "handle")} | set(more),
                         {(vid, ())}, src.held)
             else:
+                if stored and not is_ret and self.maybe_lent(st, vid):
+                    self.err(line, f"{what}: a borrowed value would have to be copied here, and it cannot be copied")
                 av = self.move_out(st, vid, line)
                 if is_ret and self.moved_from:
                     # (its views of its own parts leave with it: they are no
@@ -2600,6 +2702,8 @@ class FnCheck:
             av = st.vals.get(vid)
             if av is None:
                 continue
+            if vid in self.stale_caps and av.own in ("M", "X"):
+                self.s_gives.add((j, 1))
             for hp, lid in av.held:
                 if lid in st.dead:
                     continue
@@ -3102,6 +3206,11 @@ class FnCheck:
                         self.err(line, f"{name} takes {self.vname(op[1])} while argument {m + 1} still reads it")
                 cur = st.vals.get(op[1])
                 cv = self.fn.vars[op[1]]
+                cs = self.captured_slice(st, op[1])
+                if cs is not None:
+                    self.err(line, f"{name} takes {self.vname(cs)}, a slice this closure captured, which what made "
+                                   f"the closure owns")
+                    continue
                 if cur and cur.own in ("O", "P") and cv.kind != "temp" and cv.ty is not None and cv.ty[0] == "closure":
                     # a closure binding handed to a keeper: the keeper has a
                     # copy, the binding keeps its own (MEMORY.md §7.5)
@@ -3121,10 +3230,11 @@ class FnCheck:
                     copied.add(k)
                     continue
                 if (cur and cur.own == "P" and op[1] in self.pidx and self.fn.modes[self.pidx[op[1]]] == "inout"
-                        and cv.ty is not None and self.T.copyable(cv.ty) and not self.T.is_scalar(cv.ty)):
+                        and self.inout_empties(op[1]) and not self.T.is_scalar(cv.ty)):
                     # an `inout` parameter handed whole to a consumer goes
                     # with it: codegen hands the value over and leaves the
-                    # caller's slot empty (a null handle, __nurl_zero_if) -
+                    # caller's slot empty (a null handle, an option's `F`:
+                    # __nurl_zero_if, __place_empties) -
                     # taken out of the caller's binding until it is given a
                     # value again; a caller reading it after the call reads
                     # the empty slot (h977-h983, AGORA-877; it was a copy,
@@ -3141,13 +3251,16 @@ class FnCheck:
                     copied.add(k)
                     continue
                 if (cur and cur.own == "P" and op[1] in self.pidx and self.pidx[op[1]] < self.ncap
-                        and not getattr(cv, "byref", False) and cv.ty is not None
+                        and (getattr(cv, "iocap", False) or not getattr(cv, "byref", False)) and cv.ty is not None
                         and self.T.copyable(cv.ty) and not self.T.is_scalar(cv.ty)
-                        and k < len(sm["modes"]) and sm["modes"][k] == "in"):
+                        and (getattr(cv, "iocap", False) or k < len(sm["modes"]) and sm["modes"][k] == "in")):
                     # a closure's capture that has a copy, handed to a
                     # function that keeps its `in` parameter: it is given a
                     # copy, and the closure keeps its own (MEMORY.md §7.5,
-                    # agora #796). (A `sink` takes the capture itself.)
+                    # agora #796). (A `sink` takes the capture itself - save
+                    # an `inout` parameter's of the function that made the
+                    # closure, which stays the caller's: a copy too,
+                    # AGORA-1526.)
                     copied.add(k)
                     continue
                 if cur and cur.own in ("O", "P"):
@@ -3170,6 +3283,8 @@ class FnCheck:
                                   and self.fn.vars[a[0]].depth >= self.fn.vars[op[1]].depth):
                                 self.effect(st, (a[0], ()), "replace", line)
                                 st.vals[a[0]] = AV("X")
+                    if self.maybe_lent(st, op[1]):
+                        self.err(line, f"{name} takes {self.vname(op[1])}, which is a borrow on some paths")
                     moved = self.move_out(st, op[1], line)
                     # (what the value holds of its own parts goes into the
                     # call with it: re-rooted at the result where the callee
@@ -3220,6 +3335,8 @@ class FnCheck:
                         self.err(line, f"{name} takes a borrowed value that cannot be copied")
                     copied.add(k)
                     continue
+            if avs[k].own == "L" and op[0] == "v" and not op[2] and self.maybe_lent(st, op[1]):
+                self.err(line, f"{name} takes {self.vname(op[1])}, which is a borrow on some paths")
             if avs[k].own == "L" and name == "dyn" and op[0] == "v":
                 ty = self.ty_of_place((op[1], op[2]))
                 if ty is not None and self.T.copyable(ty):
@@ -3656,12 +3773,24 @@ class FnCheck:
                     add = hroot(self.closure_owned(src.held), dpath)
                 elif src.own in ("O", "P") and op[0] == "v" and not op[2]:
                     self.fresh_string_kept(st, op, src, line, f"{name}, which keeps it")
+                    if self.maybe_lent(st, op[1]):
+                        self.err(line, f"{name} takes {self.vname(op[1])}, which is a borrow on some paths")
                     if k in cmoved:
                         # (…already gone into the call, which takes it as well
                         # as stores it: as it was then)
                         moved, self.moved_from = cmoved[k]
                     else:
+                        # (an `inout` parameter's place is left empty, as where a
+                        # consumer takes it: it goes out of the caller's binding,
+                        # and is no parameter this function takes over, AGORA-1525)
+                        emptied = src.own == "P" and self.inout_empties(op[1])
+                        cons0 = set(self.s_consumes)
                         moved = self.move_out(st, op[1], line)
+                        if emptied:
+                            self.s_consumes = cons0
+                            self.s_effects.add((self.pidx[op[1]], (), "replace"))
+                            st.vals[op[1]] = AV("P")
+                            st.gone = st.gone | {(op[1], ())}
                     moved = self.reroot(st, moved, ops[j][1], ops[j][2] + dpath)
                     self.rehome_views(st, op[1], (ops[j][1], (ops[j][2] + dpath)[:PATH_MAX]))
                     add = hroot(self.closure_owned(moved.held), dpath)
@@ -4210,14 +4339,19 @@ class FnCheck:
                     if xa is not None and any(a[0] == vid and tuple(path[:len(a[1])]) == tuple(a[1])
                                               for a in xa.alias):
                         self.fe_note_moved(x, line)
-            self.effect(st, (vid, path), "take" if part else "replace", line)
             if root.own == "P" and not (path and self.fn.modes[self.pidx[vid]] == "inout") and "*" not in path:
                 # (a part taken out of an `inout` parameter is a change to
                 # the caller's binding, which stays the caller's; an element
                 # taken out of a container parameter is a change to its
                 # elements, which ends what the caller lent out of them and
-                # leaves the container the caller's: agora #588)
-                self.s_consumes.add(self.pidx[vid])
+                # leaves the container the caller's: agora #588. A part of a
+                # capture held by pointer: nothing outside reads or releases
+                # the binding without it)
+                if path and vid in self.stale_caps:
+                    self.s_consumes.add(self.pidx[vid])
+                else:
+                    self.param_given(st, vid)
+            self.effect(st, (vid, path), "take" if part else "replace", line)
             if not path:
                 st.vals[vid] = AV("M" if sure else "X")
             elif "*" not in path and (direct or (path[-1].startswith("#") and (
@@ -4395,7 +4529,11 @@ class FnCheck:
                 if (cty is not None and cty[0] not in VIEW_TYPES and self.T.owning(cty) and not self.T.copyable(cty)
                         and (part or cty[0] in ("opt", "res"))):
                     self.err(line, "a closure takes over a borrowed value that cannot be copied")
-            if taken and op[0] == "v" and not op[2]:
+            # (…and a handle the body gives away: codegen moves it into the env
+            # where the closure is made, whatever the closure's use, and a
+            # binding that only borrows it gives a copy - AGORA-1524)
+            gives = body is not None and i < len(body.params) and getattr(body.vars[body.params[i]], "given", False)
+            if (taken or gives) and op[0] == "v" and not op[2]:
                 okind = self.fn.vars[op[1]].kind
                 if (okind == "local" and av.own == "O") or (okind == "param" and av.own in ("O", "P")):
                     moved = self.move_out(st, op[1], line)
@@ -4725,18 +4863,48 @@ class FnCheck:
             held |= hroot(moved.held, hp)
         return AV(av.own, av.loans, av.alias, held, av.call)
 
-    def stale_capture_check(self, st, fname, i, place, line):
+    def stale_capture_check(self, st, fname, i, place, line, runs=False):
         """Closure body `fname` reads, through its by-pointer capture `i`
         (the binding at `place`), a part the body did not give a value
-        first: what the binding holds there now must still be live."""
+        first: what the binding holds there now must still be live, and
+        the binding's own (AGORA-1507). `runs`: it runs here; it is made
+        here otherwise."""
         sm = self.summ.get(fname) or {}
         cur = st.vals.get(place[0])
         if cur is None:
             return
-        for (k, sp) in sm.get("stale", ()):
-            if k != i:
-                continue
+        reads = [sp for (k, sp) in sm.get("stale", ()) if k == i]
+        # (made while its binding has no value, a closure finds the one the
+        # binding is given before it runs)
+        if runs and cur.own in ("M", "X", "D") and reads:
+            name = self.vname(place[0])
+            self.err(line, f"{name} is used, by a closure that holds it, after it was "
+                           f"{'released' if cur.own == 'D' else 'moved'}")
+            return
+        if runs and not place[1] and (i, 0) in map(tuple, sm.get("gives", ())):
+            # (…and where the body gives that value away, one with no copy is
+            # not a borrow's to give; a closure body that runs it gives it
+            # away too)
+            if self.maybe_lent(st, place[0], always=True):
+                self.err(line, f"the closure gives away {self.vname(place[0])}, a borrowed value that cannot be copied")
+                return
+            if place[0] in self.stale_caps:
+                self.param_given(st, place[0])
+        for sp in reads:
             at = place[1] + tuple(sp)
+            # (…gone from it, a part the body reads)
+            for gv, gp in st.gone if runs else ():
+                if gv == place[0] and (prefix(gp, at) or prefix(at, gp)):
+                    self.err(line, f"{self.pname((gv, gp))} is used, by a closure that holds it, after it was taken out")
+                    return
+            if place[0] in self.stale_caps:
+                # (a closure a closure body makes, over a capture of its own
+                # held by pointer: it reads what the binding outside holds
+                # when that body runs)
+                for hp, l in cur.held:
+                    if (stale_of(l) == place[0]
+                            and (prefix(at, hp) or prefix(hp, at))):
+                        self.s_stale.add((self.pidx[place[0]], hp[:3]))
             for hp, l in cur.held:
                 if l in st.dead and (prefix(at, hp) or prefix(hp, at)):
                     self.err(line, f"a closure reads, through {self.pname(place)}, a view of a value that has ended")
@@ -4770,7 +4938,14 @@ class FnCheck:
             for hp, l in held:
                 if hp[:n] != base or len(hp) != n + 1 or not hp[n].startswith("^") or hp[n] == "^f":
                     continue
-                if l not in self.loans or self.loans[l][1] != "handle":
+                # (…or that its environment took over where it was made: the
+                # copy has one of its own, and running it leaves the other's)
+                if l not in self.loans or self.loans[l][1] not in ("handle", "share"):
+                    continue
+                # (A share a kept copy has already is what a copy of that one
+                # gets: named anew it would be another name in every round of
+                # a loop.)
+                if isinstance(l, tuple) and l[0] == "share":
                     continue
                 if ret and self.loans[l][0][0] in self.pidx:
                     continue
@@ -4808,13 +4983,15 @@ class FnCheck:
             caps = {}
             # (…and what the cut of each one's place left out, AGORA-1122)
             capdeep = {}
+            caploans = {}
             for hp, l in av.held:
                 if hp[:n] == base and len(hp) == n + 1 and hp[n].startswith("^") and hp[n] != "^f" and l in self.loans:
                     caps.setdefault(int(hp[n][1:]), []).append(self.loans[l][0])
+                    caploans.setdefault(int(hp[n][1:]), []).append(l)
                     capdeep.setdefault(int(hp[n][1:]), []).append(self.deep.get(l, frozenset()))
             for k, places in caps.items():
                 for place in places:
-                    self.stale_capture_check(st, fname, k, place, line)
+                    self.stale_capture_check(st, fname, k, place, line, runs=True)
             # (what the body leaves a capture taken by pointer holding of
             # another capture: the binding it points at holds it here, as an
             # argument a call leaves holding another does - what the source
@@ -4860,7 +5037,28 @@ class FnCheck:
                         break
             for (k, path, eff) in sm["effects"]:
                 if k < ncap:
-                    for place, pdt in zip(caps.get(k, ()), capdeep.get(k, ())):
+                    # (what the capture's value views, where the value is the
+                    # environment's own: a change of a part of it that is a
+                    # view is one of what that views)
+                    if path and all(self.loans[cl][1] == "share" for cl in caploans.get(k, ())):
+                        for hp, l in av.held:
+                            if (hp[:n] == base and len(hp) > n + 1 and hp[n] == f"^{k}" and l in self.loans
+                                    and self.loans[l][1] == "view" and len(hp) - n - 1 < len(path)
+                                    and prefix(hp[n + 1:], tuple(path))):
+                                q = self.loans[l][0]
+                                if q[0] >= 0 and q[0] in st.vals:
+                                    rest = tuple(path)[len(hp) - n - 1:]
+                                    self.effect(st, (q[0], (q[1] + rest)[:PATH_MAX]), eff, line, 0, weak)
+                                    self.effect_deep(st, self.deep.get(l), rest, eff, line, q)
+                    for place, pdt, cl in zip(caps.get(k, ()), capdeep.get(k, ()), caploans.get(k, ())):
+                        # (what the env took over is its own: the body changes
+                        # that, and nothing of the binding it came from, whose
+                        # views ended with the move. Not a payload that
+                        # another handle may reach)
+                        if self.loans[cl][1] == "share":
+                            ty = self.ty_of_place(place)
+                            if ty is not None and not self.T.shared_in(ty):
+                                continue
                         cur = st.vals.get(place[0])
                         if (eff == "replace" and not path and not place[1] and cur is not None and cur.own == "L"
                                 and self.fn.vars[place[0]].kind == "local"):
@@ -4899,13 +5097,41 @@ class FnCheck:
                 self.region_effect(st, ty, tuple(tail), eff)
             for k in sm["consumes"]:
                 if k < ncap:
-                    for place in caps.get(k, ()):
+                    for place, cl in zip(caps.get(k, ()), caploans.get(k, ())):
+                        # (…its own, where the env took the value over: the
+                        # binding it came from was moved then, and what it was
+                        # given since is not the closure's)
+                        if self.loans[cl][1] == "share":
+                            continue
                         # the body releases its capture when it runs
                         self.effect(st, place, "replace", line)
                         cur = st.vals.get(place[0])
                         if cur is not None and cur.own in ("O", "P") and not place[1]:
-                            if cur.own == "P":
+                            if cur.own == "P" and place[0] not in self.stale_caps:
+                                # (a capture by pointer of the body walked:
+                                # stale_capture_check)
                                 self.s_consumes.add(self.pidx[place[0]])
+                            st.vals[place[0]] = AV("X")
+                    if k < len(fn.params) and getattr(fn.vars[fn.params[k]], "given", False):
+                        # (…one the env took over where the closure was made:
+                        # what still holds this closure's captures holds one
+                        # that is gone. A closure run by its name holds none
+                        # from here. A copy an owner keeps has a share of its
+                        # own, and other copies have theirs, all named alike:
+                        # its second run is stopped by the environment.)
+                        for l in caploans.get(k, ()):
+                            if self.loans[l][1] == "share" and not (isinstance(l, tuple) and l[0] == "share"):
+                                st.dead = st.dead | {l}
+                                self.end_set(l, (line, "replace"))
+            if weak:
+                # (…and where the panic of one that gave a capture away is
+                # caught, the binding may have none, AGORA-1507)
+                for k, unw in sm.get("gives", ()):
+                    for place, cl in zip(caps.get(k, ()), caploans.get(k, ())) if unw else ():
+                        if self.loans[cl][1] == "share":
+                            continue
+                        cur = st.vals.get(place[0])
+                        if cur is not None and cur.own in ("O", "P") and not place[1]:
                             st.vals[place[0]] = AV("X")
             self.run_cap_invokes(st, fname, sm, ncap, caps, line, what, weak)
 
@@ -5071,6 +5297,11 @@ class FnCheck:
             caps = {}
             for hp, l in cav.held:
                 if hp[:n] == base and len(hp) == n + 1 and hp[n].startswith("^") and hp[n] != "^f" and l in self.loans:
+                    # (…not what the env took over: the body changes its own,
+                    # and the binding it came from holds a new value, unless
+                    # both reach one shared payload)
+                    if self.loans[l][1] == "share" and not self.T.shared_in(self.ty_of_place(self.loans[l][0])):
+                        continue
                     caps.setdefault(int(hp[n][1:]), []).append(self.loans[l][0])
             hit = False
             capl = [p for ps in caps.values() for p in ps]
@@ -5114,7 +5345,18 @@ class FnCheck:
                             break
                     if hit:
                         break
+        dead0, seen0 = st.dead, len(self.errors)
         self.run_closures(st, cav, line, "the closure called here")
+        # (…nor by a way that no capture's place shows: an element replaced
+        # through a slice that a capture holds)
+        if len(self.errors) == seen0:
+            for i, a in enumerate(avs):
+                holds = [l for _, l in a.held if l in self.loans and self.loans[l][1] in ("view", "handle")]
+                ended = [l for l in [*a.loans, *holds] if l in self.loans and l in st.dead and l not in dead0]
+                if ended:
+                    self.err(line, f"argument {i + 1} is reached by this call through the closure it calls, "
+                                   f"which gives {self.pname(self.loans[ended[0]][0])} a new value when it runs here")
+                    break
         known = self.closures_in(cav)
         # what the body does to its parameters it does to these arguments
         for _, fname in known:
@@ -5366,7 +5608,21 @@ class FnCheck:
                 for hp, l in av.held:
                     if hp[:n] == base and len(hp) == n + 1 and hp[n] == f"^{k}" and l in self.loans:
                         place = self.loans[l][0]
+                        # (what the env took over is its own, and none of the
+                        # binding it came from: run_closures. Not a payload
+                        # that another handle reaches too: that one goes on)
+                        if self.loans[l][1] == "share":
+                            ty = self.ty_of_place(place)
+                            if ty is not None and not self.T.shared_in(ty):
+                                continue
                         out.append(((place[0], place[1] + tuple(path)), eff))
+                    # (…and through a view that the capture holds, what that
+                    # views)
+                    elif (hp[:n] == base and len(hp) > n + 1 and hp[n] == f"^{k}" and l in self.loans
+                            and self.loans[l][1] == "view" and len(hp) - n - 1 < len(path)
+                            and prefix(hp[n + 1:], tuple(path))):
+                        q = self.loans[l][0]
+                        out.append(((q[0], (q[1] + tuple(path)[len(hp) - n - 1:])[:PATH_MAX]), eff))
         return out
 
     def clo_opaque_run(self, st, ops, avs, line):
@@ -6321,7 +6577,7 @@ class FnCheck:
                     continue
                 for c in body.params[:getattr(body, "ncap", 0)]:
                     cv = body.vars.get(c)
-                    if cv is not None and getattr(cv, "taken", False):
+                    if cv is not None and (getattr(cv, "taken", False) or getattr(cv, "given", False)):
                         if self.dtor_unw_ty(st, cv.ty, line, None, frozenset()):
                             return
         self.dtor_unw_ty(st, ty, line, (place, frozenset()), frozenset())
@@ -6394,7 +6650,7 @@ class FnCheck:
                         continue
                     for c in body.params[:getattr(body, "ncap", 0)]:
                         cv = body.vars.get(c)
-                        if cv is not None and getattr(cv, "taken", False):
+                        if cv is not None and (getattr(cv, "taken", False) or getattr(cv, "given", False)):
                             self.dtor_regions(st, cv.ty)
         if ty is None or k == "closure":
             return
@@ -6861,6 +7117,8 @@ class FnCheck:
                                   lend_owner=outer if v.kind == "temp" else (cursor_lends if v.mut and repoint else (lambda x: False)),
                                   keep_lend=cp_given or (not repoint and v.kind != "temp" and self.kept_lend(st, psrc)),
                                   cursor=v.mut and repoint)
+                if any(a[1] for a in new.alias):
+                    self.asg_part.add(vid)
                 new = self.part_lent(st, vid, rv, new)
                 if ijalias and new.own == "O" and not new.alias:
                     new = AV("O", new.loans, ijalias, new.held, new.call)
@@ -6995,7 +7253,10 @@ class FnCheck:
                 elif cur is not None and cur.own == "O" and new.own == "L" and new.call:
                     # (an owner given a call's lend holds its own copy of
                     # the handle from here on: no longer "what a call lent")
-                    st.vals[vid] = AV("L", new.loans, new.alias, new.held)
+                    # (one with no copy has none of its own: what it holds
+                    # stays the lender's, AGORA-1508)
+                    st.vals[vid] = AV("L", new.loans, new.alias, new.held,
+                                      self.T.owns_handle(v.ty) and not self.T.copyable(v.ty))
                 else:
                     st.vals[vid] = new
                 self.younger_views(vid, hfrom(new.loans) | new.held)
@@ -7047,6 +7308,9 @@ class FnCheck:
             # "borrowed values are copied into owners")
             fcopy = (fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure"
                      and self.T.copyable(fty) and not self.T.is_scalar(fty))
+            if src is not None and self.maybe_lent(st, src):
+                self.err(ln, f"{self.pname((vid, path))}: a borrowed value would have to be copied here, "
+                             f"and it cannot be copied")
             self.moved_from = None
             new = self.rvalue(st, rv, ln, ddepth, fty, self.pname((vid, path)), copy_ok=fcopy, named=True)
             mf, self.moved_from = self.moved_from, None
@@ -7328,7 +7592,7 @@ class FnCheck:
                         lp = []
                     for b in lp:
                         if st.vals[b].own == "P":
-                            self.s_consumes.add(self.pidx[b])
+                            self.param_given(st, b)
                             self.effect(st, (b, ()), "replace", ln)
                             st.vals[b] = AV("M")
                             # (the result owns it: it is no lend of the
@@ -7757,6 +8021,10 @@ class FnCheck:
                 av = st.vals.get(vid)
                 if av is None:
                     continue
+                if vid in self.stale_caps and av.own in ("M", "X"):
+                    # (a capture taken by pointer that goes back moved on
+                    # some way out: the body takes the binding's value over)
+                    self.s_consumes.add(j)
                 for hp, lid in av.held:
                     if isinstance(lid, tuple) and len(lid) == 2 and lid[0] == "clo":
                         sclos.add((j, clo_path(hp), lid[1]))
@@ -7787,6 +8055,7 @@ class FnCheck:
                 "deep": sorted(self.s_deep, key=repr),
                 "rclos": sorted(rclos), "sclos": sorted(sclos), "calllends": sorted(calllends),
                 "gone": sorted(left_gone), "mixed": [1] if mixed else [], "stale": sorted(self.s_stale),
+                "gives": sorted(self.s_gives),
                 "credits": sorted(self.s_credits), "keeps": sorted(keeps), "catches": sorted(self.s_catches),
                 "putback": sorted(self.putback_on_every_exit()), "rmoves": sorted(self.s_rmoves, key=repr)}
 
@@ -7804,6 +8073,13 @@ def initial_summary(prog, fn):
 
 
 def check_program(prog):
+    if getattr(prog, "unknown_flags", 0):
+        # (what the flag says of the ownership is not known here)
+        from ir import Unsupported
+        raise Unsupported(f"variable flag {prog.unknown_flags}: this nurlc is newer than tools/ncore")
+    if getattr(prog, "old_ir", False):
+        from ir import Unsupported
+        raise Unsupported("the core IR of an older nurlc: build the one of this tree")
     PRIMS.clear()
     PRIMS.update(getattr(prog, "prims", {}))
     summ = {name: initial_summary(prog, fn) for name, fn in prog.fns.items()}
@@ -7944,6 +8220,6 @@ def merge_summary(a, b):
     """Summaries only grow, so the fixpoint terminates."""
     order = {"none": 0, "own": 1, "lent": 2}
     out = {"modes": a["modes"], "res": a["res"] if order[a["res"]] >= order[b["res"]] else b["res"]}
-    for key in ("lends", "rholds", "effects", "stores", "consumes", "elems", "invokes", "cloargs", "regions", "selfholds", "rclos", "sclos", "calllends", "detaches", "shares", "gone", "mixed", "stale", "credits", "keeps", "catches", "putback", "twice", "deep", "rmoves"):
+    for key in ("lends", "rholds", "effects", "stores", "consumes", "elems", "invokes", "cloargs", "regions", "selfholds", "rclos", "sclos", "calllends", "detaches", "shares", "gone", "mixed", "stale", "credits", "keeps", "catches", "putback", "twice", "deep", "rmoves", "gives"):
         out[key] = sorted(set(map(tuple_ify, a.get(key, ()))) | set(map(tuple_ify, b.get(key, ()))), key=repr)
     return out

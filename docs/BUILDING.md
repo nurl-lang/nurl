@@ -627,15 +627,25 @@ runs no `ci.yml` jobs. The queue's `merge_group` run already tested that
 exact commit, and `release.yml` accepts that run. A push that did not
 come through the queue still runs everything.
 When the queue rebuilds its groups (one failed, or main moved), it
-deletes the old group branches. The first job of each new group's run
-cancels the queue runs whose branch is gone, so they stop holding
-runners.
+deletes the old group branches. The first job of each new group's
+`ci.yml` run cancels the runs of `ci.yml`, `certify.yml` and
+`formal.yml` whose branch is gone, so they stop holding runners.
+
+**A change of packages alone** runs the two gate jobs, in a pull request
+and in the queue, when nothing outside `packages/` uses the packages it
+changes (`tools/ci_package_only.py`: no import, no script, no dependency
+of a package that is used). The gate jobs compile the packages; the
+corpus, the sanitizer corpus, FreeBSD and the unikernel jobs do not.
 
 **The proof and the certificates in the queue** (AGORA-1070).
 `formal.yml` and `certify.yml` start for every pull request and every
 queue group. Their first job reads the diff (`tools/ci_touches.py`) and
 the expensive jobs run only for a change that touches `formal/` or the
 certificate chain; a diff that cannot be read counts as touching it.
+A change of `compiler/tests/` alone runs the interpreter gate
+(`tools/ncore/interp.sh`), the only part of the chain that reads the
+corpus, and none of the four certify jobs, unless it changes one of the
+programs that the chain's own scripts name.
 Each workflow ends in a job that always reports: **`formal gate`** and
 **`certify gate`**. A gate passes when its jobs passed, or when the
 change does not touch them, and fails on anything else (a failed, a

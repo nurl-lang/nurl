@@ -21,7 +21,6 @@ open hid.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hid.mflp str enu stc vec opt : AGORA-1473 leak
 open hid.mlit str enu stc vec opt : AGORA-1473 leak
 open hid.molit str enu stc vec opt : AGORA-1473 leak
-open hid.mq str enu stc vec opt : AGORA-1473 leak
 open selfor.mflp str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
 open selfor.mlit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
 open selfor.molit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free

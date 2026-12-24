@@ -245,6 +245,9 @@ def main(argv):
     if not (os.path.isfile(nc) and os.access(nc, os.X_OK)):
         print(f"run.py: no nurlc at {nc}: build it (./build.sh) or set NURLC=<binary>", file=sys.stderr)
         return 2
+    if fromnurlc.writes_old_ir(nc):
+        print(f"run.py: {nc} writes the core IR of an older nurlc: build the one of this tree (./build.sh)", file=sys.stderr)
+        return 2
     work = files
     if jobs > 1 and len(files) > 3:
         import multiprocessing

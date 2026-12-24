@@ -7,29 +7,31 @@
 
 $ `machine.nu`
 $ `code.nu`
+$ `room.nu`
 
 // The window offset of an access of n bytes at ea, or -1 when the TLB `tb`
-// has no answer: another page, no permission, or not aligned to its size.
-inline @ tlb_find Cells h i tb i ea i n → i {
-    : i k + tb & >> ea 11 510
-    ^ ? == ( cg h k ) & ea | -4096 - n 1 + ea ( cg h + k 1 ) -1
+// has no answer: another page, a page boundary inside the access, or no
+// permission.
+inline @ tlb_find Hart h i tb i ea i n → i {
+    : i k + tb & >> ea 11 - TLB_WORDS 2
+    ^ ? == ( hg h k ) & + ea - n 1 -4096 + ea ( hg h + k 1 ) -1
 }
 
 @ tlb_put Machine m i tb i va i off → v {
-    : i k + tb & >> va 11 510
-    ( cs . m hart k & va -4096 )
-    ( cs . m hart + k 1 - off & va -4096 )
+    : i k + tb & >> va 11 - TLB_WORDS 2
+    ( hs . m hart k & va -4096 )
+    ( hs . m hart + k 1 - off & va -4096 )
 }
 
-@ tlb_clear Machine m i tb → v {
+@ tlb_clear Machine m i tb i words → v {
     : ~ i k 0
-    ~ < k 512 { ( cs . m hart + tb k TLB_NONE ) = k + k 2 }
+    ~ < k words { ( hs . m hart + tb k TLB_NONE ) = k + k 2 }
 }
 
 @ tlb_clear_all Machine m → v {
-    ( tlb_clear m H_TLB_R )
-    ( tlb_clear m H_TLB_W )
-    ( tlb_clear m H_TLB_X )
+    ( tlb_clear m H_TLB_R TLB_WORDS )
+    ( tlb_clear m H_TLB_W TLB_WORDS )
+    ( tlb_clear m H_TLB_X TLB_X_WORDS )
 }
 
 // Is va an address of the guest's address space?
@@ -112,6 +114,23 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ( store_bytes m off2 - n n1 >> x & * n1 8 63 )
 }
 
+// ── atomics ─────────────────────────────────────────────────────
+
+// The window offset of an aligned access of n bytes, or -1 with the
+// exception raised. Everything but a load reserved needs write permission,
+// and faults as a store does.
+@ amo_at Machine m i ea i n b lr → i {
+    ? != & ea - n 1 0 { ( raise m ? lr EXC_LOAD_MISALIGNED EXC_STORE_MISALIGNED ea ) ^ -1 } {}
+    : i t ( tlb_find . m hart ? lr H_TLB_R H_TLB_W ea n )
+    ? >= t 0 { ^ t } {}
+    : i off ( page_for m ea ? lr PG_R | PG_R PG_W )
+    ? < off 0 { ( raise m ? lr EXC_LOAD_PAGE EXC_STORE_PAGE ea ) ^ -1 } {}
+    : i at + off & ea PAGE_MASK
+    ? lr { ( tlb_put m H_TLB_R ea off ) ^ at } {}
+    ? ( code_in_page m off ) { ( code_changed m at n ) } { ( tlb_put m H_TLB_W ea off ) }
+    ^ at
+}
+
 // ── mapping ─────────────────────────────────────────────────────
 
 // Is [va, va + len) whole pages inside the address space?
@@ -120,13 +139,18 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ^ & & & & >= va 0 > len 0 == & | va len PAGE_MASK 0 <= len top <= va - top len
 }
 
+// A page that may be written or executed may be read, as Linux has it on
+// every hart that translates addresses.
+@ __full_prot i prot → i { ^ & 7 | prot ? != 0 & prot | PG_W PG_X PG_R 0 }
+
 // Map whole pages with the permissions `prot` (PG_R | PG_W | PG_X), zeroed.
 // F when the range is not in the address space or the machine may not hold
 // that many pages; then nothing has changed.
-@ mem_map Machine m i va i len i prot → b {
+@ mem_map Machine m i va i len i prot0 → b {
     ? ! ( range_ok m va len ) { ^ F } {}
     : i first >> va PAGE_LOG2
     : i n >> len PAGE_LOG2
+    : i prot ( __full_prot prot0 )
     : Cells pages . m pages
     ? > n ( ctl m M_PAGE_LIMIT ) { ^ F } {}
     : ~ i fresh 0
@@ -137,13 +161,26 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ~ < k n {
         : i old ( cg pages + first k )
         ? != & old PG_USED 0 { ( win_zero . m win << + first k PAGE_LOG2 PAGE_SIZE ) } {}
-        ( cs pages + first k | & prot 7 | PG_MAP PG_USED )
+        ( cs pages + first k | prot | PG_MAP PG_USED )
         = k + k 1
     }
-    ( ctl_set m M_MAPPED + ( ctl m M_MAPPED ) fresh )
+    ? > fresh 0 { ( ctl_set m M_MAPPED + ( ctl m M_MAPPED ) fresh ) ( room_changed m first n ) } {}
     // the TLB never holds a page that is not mapped
     ? != fresh n { ( tlb_clear_all m ) } {}
+    // what LR reserved may have been there
+    ( hs . m hart H_RES -1 )
     ^ T
+}
+
+// May [va, va + len) be mapped, over whatever is there, without the machine
+// holding more pages than it may?
+@ mem_fits Machine m i va i len → b {
+    : i n >> len PAGE_LOG2
+    ? | ! ( range_ok m va len ) > n ( ctl m M_PAGE_LIMIT ) { ^ F } {}
+    : ~ i there 0
+    : ~ i k 0
+    ~ < k n { ? != & ( cg . m pages + >> va PAGE_LOG2 k ) PG_MAP 0 { = there + there 1 } {} = k + k 1 }
+    ^ <= - + ( ctl m M_MAPPED ) n there ( ctl m M_PAGE_LIMIT )
 }
 
 // Take whole pages away. Pages that are not mapped are left alone.
@@ -157,13 +194,27 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     : ~ i gone 0
     : ~ i k 0
     ~ < k n {
-        : i old ( cg . m pages + first k )
-        ? != & old PG_MAP 0 { = gone + gone 1 } {}
-        ? != old 0 { ( cs . m pages + first k & old keep ) } {}
-        = k + k 1
+        // as many pages as one word of `rooms` is about, and past them in one
+        // step when they are free: a guest may give up all there is
+        : i pg + first k
+        : i edge - ROOM_PAGES & pg - ROOM_PAGES 1
+        : i part ? < edge - n k edge - n k
+        ? != ( cg . m rooms >> pg ROOM_LOG2 ) 0 {
+            : ~ i j 0
+            ~ < j part {
+                : i old ( cg . m pages + pg j )
+                ? != & old PG_MAP 0 { = gone + gone 1 } {}
+                ? != old 0 { ( cs . m pages + pg j & old keep ) } {}
+                = j + j 1
+            }
+            ( cs . m rooms >> pg ROOM_LOG2 ? == part ROOM_PAGES 0 ROOM_ASK )
+        } {}
+        = k + k part
     }
     ( ctl_set m M_MAPPED - ( ctl m M_MAPPED ) gone )
     ( tlb_clear_all m )
+    // what LR reserved may have been there
+    ( hs . m hart H_RES -1 )
     ^ T
 }
 
@@ -179,6 +230,18 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
         = done + done k
     }
     ( win_zero . m win va n )
+}
+
+// Copy n bytes between two mapped ranges that do not overlap.
+@ mem_copy Machine m i to i from i n → v {
+    : ~ i done 0
+    ~ < done n {
+        : i k ? > - n done 65536 65536 - n done
+        : ( Vec u ) part ( vec_new [u] )
+        ( win_read . m win + from done k part )
+        ? ! ( mem_write m + to done ( slice_from_vec [u] part ) T ) { ^ v } {}
+        = done + done k
+    }
 }
 
 // Copy bytes out of guest memory, appended to `out`. F, with nothing
@@ -221,17 +284,34 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ^ T
 }
 
-// Give mapped pages other permissions. F, with nothing changed, when a page
-// of the range is not mapped.
-@ mem_protect Machine m i va i len i prot → b {
+// How many bytes from va on, up to n, lie in pages that allow `need`?
+@ mem_reach Machine m i va i n i need → i {
+    : ~ i done 0
+    ~ & < done n ( mem_allows m + va done 1 need ) { = done + done - PAGE_SIZE & + va done PAGE_MASK }
+    ^ ? < done n done n
+}
+
+// Set a flag of PG_* on mapped pages.
+@ mem_mark Machine m i va i len i flag → v {
+    ? ! ( mem_allows m va len PG_MAP ) { ^ v } {}
+    : ~ i pg >> va PAGE_LOG2
+    : i end + pg >> len PAGE_LOG2
+    ~ < pg end { ( cs . m pages pg | flag ( cg . m pages pg ) ) = pg + pg 1 }
+}
+
+// Give mapped pages other permissions; those of PG_LOST have none for good.
+// F, with nothing changed, when a page of the range is not mapped.
+@ mem_protect Machine m i va i len i prot0 → b {
     ? ! ( range_ok m va len ) { ^ F } {}
     : i first >> va PAGE_LOG2
     : i n >> len PAGE_LOG2
+    : i prot ( __full_prot prot0 )
     : ~ i k 0
     ~ < k n { ? == & ( cg . m pages + first k ) PG_MAP 0 { ^ F } {} = k + k 1 }
     = k 0
     ~ < k n {
-        ( cs . m pages + first k | & prot 7 & ( cg . m pages + first k ) -8 )
+        : i old ( cg . m pages + first k )
+        ( cs . m pages + first k | & old -8 ? == & old PG_LOST 0 prot 0 )
         = k + k 1
     }
     ( tlb_clear_all m )

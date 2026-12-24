@@ -26,7 +26,7 @@ open A2 A3
 /-- `SpawnOK`, decided for the spawned functions `sp`: each returns an
     integer and takes only view-free, destructor-free `sink` parameters. -/
 def spawnOKB (P : Prog) (sp : List Nat) : Bool :=
-  sp.all fun f => match P[f]? with
+  sp.all fun f => match fnOf P f with
     | some fn => decide (fn.resTy = .int) &&
         fn.params.all (fun pt => decide (pt.1 = .sink) && !pt.2.holdsView && !pt.2.holdsDtor)
     | none => false
@@ -36,6 +36,7 @@ theorem spawnOKB_sound {P : Prog} {sp : List Nat} (h : spawnOKB P sp = true) :
   intro f hf
   simp only [decide_eq_true_eq] at hf
   have := List.all_eq_true.mp h f hf
+  rw [fnOf_eq] at this
   revert this
   cases hP : P[f]? with
   | none => intro h; cases h
@@ -47,7 +48,7 @@ theorem spawnOKB_sound {P : Prog} {sp : List Nat} (h : spawnOKB P sp = true) :
 /-- `DeclsOK`, decided: each global's type synchronises itself, and its
     `make` takes no parameter and hands back an owned value of that type. -/
 def declsOKB (P : Prog) (D : List Decl) : Bool :=
-  D.all fun d => d.ty.sync && match P[d.make]? with
+  D.all fun d => d.ty.sync && match fnOf P d.make with
     | some fn => decide (fn.params = []) && decide (fn.resTy = d.ty) && fn.resOwn
     | none => false
 
@@ -57,6 +58,7 @@ theorem declsOKB_sound {P : Prog} {D : List Decl} (h : declsOKB P D = true) : De
   simp only [Bool.and_eq_true] at this
   obtain ⟨hs, hm⟩ := this
   refine ⟨hs, ?_⟩
+  rw [fnOf_eq] at hm
   revert hm
   cases hP : P[d.make]? with
   | none => intro h; cases h

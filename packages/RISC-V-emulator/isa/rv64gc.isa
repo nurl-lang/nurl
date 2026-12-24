@@ -23,8 +23,13 @@
 #              interpreter evaluates: x, y and z are the registers rs1, rs2
 #              and rs3, imm the immediate
 #
-# A compressed row ends `| = base rd rs1 rs2 imm | condition` instead: the
-# instruction it stands for, and what its fields must satisfy.
+# A compressed row is
+#
+# name | pattern | imm | base rd rs1 rs2 | condition
+#   base       the instruction it stands for, with the field letter, a fixed
+#              register (x2) or `_` for each of its registers; the immediate
+#              carries over
+#   condition  what the fields must satisfy, with commas between
 
 imm I     s 11:0
 imm S     s 11:0
@@ -34,6 +39,21 @@ imm J     s 20,10:1,11,19:12
 imm SH6   u 5:0
 imm SH5   u 4:0
 imm CSR   u 11:0
+
+# the compressed instructions' immediates
+imm C4SPN u 5:4,9:6,2,3
+imm CLW   u 5:3,2,6
+imm CLD   u 5:3,7:6
+imm CI    s 5,4:0
+imm CSH   u 5,4:0
+imm C16SP s 9,4,6,8:7,5
+imm CLUI  s 17,16:12
+imm CJ    s 11,4,9:8,10,6,7,3:1,5
+imm CB    s 8,4:3,7:6,2:1,5
+imm CLDSP u 5,4:3,8:6
+imm CLWSP u 5,4:2,7:6
+imm CSDSP u 5:3,8:6
+imm CSWSP u 5:2,7:6
 
 [I]
 lui       | iiiiiiiiiiiiiiiiiiii_ddddd_0110111         | U   | rd,hi      | const      |
@@ -88,3 +108,157 @@ sraw      | 0100000_bbbbb_aaaaa_101_ddddd_0111011      |     | rd,rs1,rs2 | aluw
 fence     | ............_....._000_....._0001111       |     |            | fence      |
 ecall     | 000000000000_00000_000_00000_1110011       |     |            | ecall      |
 ebreak    | 000000000001_00000_000_00000_1110011       |     |            | ebreak     |
+
+[Zifencei]
+fence.i   | ............_....._001_....._0001111       |     |                | fence_i     | 
+
+[Zicsr]
+csrrw     | iiiiiiiiiiii_aaaaa_001_ddddd_1110011       | CSR | rd,csr,rs1     | csr rw      | 
+csrrs     | iiiiiiiiiiii_aaaaa_010_ddddd_1110011       | CSR | rd,csr,rs1     | csr rs      | 
+csrrc     | iiiiiiiiiiii_aaaaa_011_ddddd_1110011       | CSR | rd,csr,rs1     | csr rc      | 
+csrrwi    | iiiiiiiiiiii_aaaaa_101_ddddd_1110011       | CSR | rd,csr,uimm    | csri rw     | 
+csrrsi    | iiiiiiiiiiii_aaaaa_110_ddddd_1110011       | CSR | rd,csr,uimm    | csri rs     | 
+csrrci    | iiiiiiiiiiii_aaaaa_111_ddddd_1110011       | CSR | rd,csr,uimm    | csri rc     | 
+
+[M]
+mul       | 0000001_bbbbb_aaaaa_000_ddddd_0110011      |     | rd,rs1,rs2     | mul lo      | * x y
+mulh      | 0000001_bbbbb_aaaaa_001_ddddd_0110011      |     | rd,rs1,rs2     | mul ss      | ( mulh_ss x y )
+mulhsu    | 0000001_bbbbb_aaaaa_010_ddddd_0110011      |     | rd,rs1,rs2     | mul su      | ( mulh_su x y )
+mulhu     | 0000001_bbbbb_aaaaa_011_ddddd_0110011      |     | rd,rs1,rs2     | mul uu      | ( mulh_uu x y )
+div       | 0000001_bbbbb_aaaaa_100_ddddd_0110011      |     | rd,rs1,rs2     | div s       | ( div_s x y )
+divu      | 0000001_bbbbb_aaaaa_101_ddddd_0110011      |     | rd,rs1,rs2     | div u       | ( div_u x y )
+rem       | 0000001_bbbbb_aaaaa_110_ddddd_0110011      |     | rd,rs1,rs2     | rem s       | ( rem_s x y )
+remu      | 0000001_bbbbb_aaaaa_111_ddddd_0110011      |     | rd,rs1,rs2     | rem u       | ( rem_u x y )
+mulw      | 0000001_bbbbb_aaaaa_000_ddddd_0111011      |     | rd,rs1,rs2     | mulw lo     | ( sx32 * x y )
+divw      | 0000001_bbbbb_aaaaa_100_ddddd_0111011      |     | rd,rs1,rs2     | divw s      | ( div_sw x y )
+divuw     | 0000001_bbbbb_aaaaa_101_ddddd_0111011      |     | rd,rs1,rs2     | divw u      | ( div_uw x y )
+remw      | 0000001_bbbbb_aaaaa_110_ddddd_0111011      |     | rd,rs1,rs2     | remw s      | ( rem_sw x y )
+remuw     | 0000001_bbbbb_aaaaa_111_ddddd_0111011      |     | rd,rs1,rs2     | remw u      | ( rem_uw x y )
+
+[A]
+lr.w      | 00010.._00000_aaaaa_010_ddddd_0101111      |     | rd,addr        | lr 4        | 
+sc.w      | 00011.._bbbbb_aaaaa_010_ddddd_0101111      |     | rd,rs2,addr    | sc 4        | 
+amoswap.w | 00001.._bbbbb_aaaaa_010_ddddd_0101111      |     | rd,rs2,addr    | amo 4 swap  | y
+amoadd.w  | 00000.._bbbbb_aaaaa_010_ddddd_0101111      |     | rd,rs2,addr    | amo 4 add   | + x y
+amoxor.w  | 00100.._bbbbb_aaaaa_010_ddddd_0101111      |     | rd,rs2,addr    | amo 4 xor   | ^^ x y
+amoand.w  | 01100.._bbbbb_aaaaa_010_ddddd_0101111      |     | rd,rs2,addr    | amo 4 and   | & x y
+amoor.w   | 01000.._bbbbb_aaaaa_010_ddddd_0101111      |     | rd,rs2,addr    | amo 4 or    | \| x y
+amomin.w  | 10000.._bbbbb_aaaaa_010_ddddd_0101111      |     | rd,rs2,addr    | amo 4 min   | ? < x y x y
+amomax.w  | 10100.._bbbbb_aaaaa_010_ddddd_0101111      |     | rd,rs2,addr    | amo 4 max   | ? > x y x y
+amominu.w | 11000.._bbbbb_aaaaa_010_ddddd_0101111      |     | rd,rs2,addr    | amo 4 minu  | ? < # u64 x # u64 y x y
+amomaxu.w | 11100.._bbbbb_aaaaa_010_ddddd_0101111      |     | rd,rs2,addr    | amo 4 maxu  | ? > # u64 x # u64 y x y
+lr.d      | 00010.._00000_aaaaa_011_ddddd_0101111      |     | rd,addr        | lr 8        | 
+sc.d      | 00011.._bbbbb_aaaaa_011_ddddd_0101111      |     | rd,rs2,addr    | sc 8        | 
+amoswap.d | 00001.._bbbbb_aaaaa_011_ddddd_0101111      |     | rd,rs2,addr    | amo 8 swap  | y
+amoadd.d  | 00000.._bbbbb_aaaaa_011_ddddd_0101111      |     | rd,rs2,addr    | amo 8 add   | + x y
+amoxor.d  | 00100.._bbbbb_aaaaa_011_ddddd_0101111      |     | rd,rs2,addr    | amo 8 xor   | ^^ x y
+amoand.d  | 01100.._bbbbb_aaaaa_011_ddddd_0101111      |     | rd,rs2,addr    | amo 8 and   | & x y
+amoor.d   | 01000.._bbbbb_aaaaa_011_ddddd_0101111      |     | rd,rs2,addr    | amo 8 or    | \| x y
+amomin.d  | 10000.._bbbbb_aaaaa_011_ddddd_0101111      |     | rd,rs2,addr    | amo 8 min   | ? < x y x y
+amomax.d  | 10100.._bbbbb_aaaaa_011_ddddd_0101111      |     | rd,rs2,addr    | amo 8 max   | ? > x y x y
+amominu.d | 11000.._bbbbb_aaaaa_011_ddddd_0101111      |     | rd,rs2,addr    | amo 8 minu  | ? < # u64 x # u64 y x y
+amomaxu.d | 11100.._bbbbb_aaaaa_011_ddddd_0101111      |     | rd,rs2,addr    | amo 8 maxu  | ? > # u64 x # u64 y x y
+
+[F]
+flw       | iiiiiiiiiiii_aaaaa_010_ddddd_0000111       | I   | fd,mem         | fload 4     | 
+fsw       | iiiiiii_bbbbb_aaaaa_010_iiiii_0100111      | S   | fs2,mem        | fstore 4    | 
+fmadd.s   | ccccc_00_bbbbb_aaaaa_mmm_ddddd_1000011     |     | fd,fs1,fs2,fs3 | fma 4 madd  | ( f32_fma h rm x y z 0 0 )
+fmsub.s   | ccccc_00_bbbbb_aaaaa_mmm_ddddd_1000111     |     | fd,fs1,fs2,fs3 | fma 4 msub  | ( f32_fma h rm x y z 0 1 )
+fnmsub.s  | ccccc_00_bbbbb_aaaaa_mmm_ddddd_1001011     |     | fd,fs1,fs2,fs3 | fma 4 nmsub | ( f32_fma h rm x y z 1 0 )
+fnmadd.s  | ccccc_00_bbbbb_aaaaa_mmm_ddddd_1001111     |     | fd,fs1,fs2,fs3 | fma 4 nmadd | ( f32_fma h rm x y z 1 1 )
+fadd.s    | 0000000_bbbbb_aaaaa_mmm_ddddd_1010011      |     | fd,fs1,fs2     | fop 4 add   | ( f32_add h rm x y )
+fsub.s    | 0000100_bbbbb_aaaaa_mmm_ddddd_1010011      |     | fd,fs1,fs2     | fop 4 sub   | ( f32_sub h rm x y )
+fmul.s    | 0001000_bbbbb_aaaaa_mmm_ddddd_1010011      |     | fd,fs1,fs2     | fop 4 mul   | ( f32_mul h rm x y )
+fdiv.s    | 0001100_bbbbb_aaaaa_mmm_ddddd_1010011      |     | fd,fs1,fs2     | fop 4 div   | ( f32_div h rm x y )
+fsqrt.s   | 0101100_00000_aaaaa_mmm_ddddd_1010011      |     | fd,fs1         | fsqrt 4     | ( f32_sqrt h rm x )
+fsgnj.s   | 0010000_bbbbb_aaaaa_000_ddddd_1010011      |     | fd,fs1,fs2     | fsgn 4 j    | ( f32_sgnj x y )
+fsgnjn.s  | 0010000_bbbbb_aaaaa_001_ddddd_1010011      |     | fd,fs1,fs2     | fsgn 4 jn   | ( f32_sgnjn x y )
+fsgnjx.s  | 0010000_bbbbb_aaaaa_010_ddddd_1010011      |     | fd,fs1,fs2     | fsgn 4 jx   | ( f32_sgnjx x y )
+fmin.s    | 0010100_bbbbb_aaaaa_000_ddddd_1010011      |     | fd,fs1,fs2     | fminmax 4 fmin | ( f32_min h x y )
+fmax.s    | 0010100_bbbbb_aaaaa_001_ddddd_1010011      |     | fd,fs1,fs2     | fminmax 4 fmax | ( f32_max h x y )
+fle.s     | 1010000_bbbbb_aaaaa_000_ddddd_1010011      |     | rd,fs1,fs2     | fcmp 4 fle  | ( f32_le h x y )
+flt.s     | 1010000_bbbbb_aaaaa_001_ddddd_1010011      |     | rd,fs1,fs2     | fcmp 4 flt  | ( f32_lt h x y )
+feq.s     | 1010000_bbbbb_aaaaa_010_ddddd_1010011      |     | rd,fs1,fs2     | fcmp 4 feq  | ( f32_eq h x y )
+fcvt.w.s  | 1100000_00000_aaaaa_mmm_ddddd_1010011      |     | rd,fs1         | fcvt_if 4 w | ( f32_to_w h rm x )
+fcvt.wu.s | 1100000_00001_aaaaa_mmm_ddddd_1010011      |     | rd,fs1         | fcvt_if 4 wu | ( f32_to_wu h rm x )
+fcvt.l.s  | 1100000_00010_aaaaa_mmm_ddddd_1010011      |     | rd,fs1         | fcvt_if 4 l | ( f32_to_l h rm x )
+fcvt.lu.s | 1100000_00011_aaaaa_mmm_ddddd_1010011      |     | rd,fs1         | fcvt_if 4 lu | ( f32_to_lu h rm x )
+fcvt.s.w  | 1101000_00000_aaaaa_mmm_ddddd_1010011      |     | fd,rs1         | fcvt_fi 4 w | ( f32_from_w h rm x )
+fcvt.s.wu | 1101000_00001_aaaaa_mmm_ddddd_1010011      |     | fd,rs1         | fcvt_fi 4 wu | ( f32_from_wu h rm x )
+fcvt.s.l  | 1101000_00010_aaaaa_mmm_ddddd_1010011      |     | fd,rs1         | fcvt_fi 4 l | ( f32_from_l h rm x )
+fcvt.s.lu | 1101000_00011_aaaaa_mmm_ddddd_1010011      |     | fd,rs1         | fcvt_fi 4 lu | ( f32_from_lu h rm x )
+fclass.s  | 1110000_00000_aaaaa_001_ddddd_1010011      |     | rd,fs1         | fclass 4    | ( f32_class x )
+fmv.x.w   | 1110000_00000_aaaaa_000_ddddd_1010011      |     | rd,fs1         | fmv_xf 4    | ( sx32 x )
+fmv.w.x   | 1111000_00000_aaaaa_000_ddddd_1010011      |     | fd,rs1         | fmv_fx 4    | ( box32 x )
+
+[D]
+fld       | iiiiiiiiiiii_aaaaa_011_ddddd_0000111       | I   | fd,mem         | fload 8     | 
+fsd       | iiiiiii_bbbbb_aaaaa_011_iiiii_0100111      | S   | fs2,mem        | fstore 8    | 
+fmadd.d   | ccccc_01_bbbbb_aaaaa_mmm_ddddd_1000011     |     | fd,fs1,fs2,fs3 | fma 8 madd  | ( f64_fma h rm x y z 0 0 )
+fmsub.d   | ccccc_01_bbbbb_aaaaa_mmm_ddddd_1000111     |     | fd,fs1,fs2,fs3 | fma 8 msub  | ( f64_fma h rm x y z 0 1 )
+fnmsub.d  | ccccc_01_bbbbb_aaaaa_mmm_ddddd_1001011     |     | fd,fs1,fs2,fs3 | fma 8 nmsub | ( f64_fma h rm x y z 1 0 )
+fnmadd.d  | ccccc_01_bbbbb_aaaaa_mmm_ddddd_1001111     |     | fd,fs1,fs2,fs3 | fma 8 nmadd | ( f64_fma h rm x y z 1 1 )
+fadd.d    | 0000001_bbbbb_aaaaa_mmm_ddddd_1010011      |     | fd,fs1,fs2     | fop 8 add   | ( f64_add h rm x y )
+fsub.d    | 0000101_bbbbb_aaaaa_mmm_ddddd_1010011      |     | fd,fs1,fs2     | fop 8 sub   | ( f64_sub h rm x y )
+fmul.d    | 0001001_bbbbb_aaaaa_mmm_ddddd_1010011      |     | fd,fs1,fs2     | fop 8 mul   | ( f64_mul h rm x y )
+fdiv.d    | 0001101_bbbbb_aaaaa_mmm_ddddd_1010011      |     | fd,fs1,fs2     | fop 8 div   | ( f64_div h rm x y )
+fsqrt.d   | 0101101_00000_aaaaa_mmm_ddddd_1010011      |     | fd,fs1         | fsqrt 8     | ( f64_sqrt h rm x )
+fsgnj.d   | 0010001_bbbbb_aaaaa_000_ddddd_1010011      |     | fd,fs1,fs2     | fsgn 8 j    | ( f64_sgnj x y )
+fsgnjn.d  | 0010001_bbbbb_aaaaa_001_ddddd_1010011      |     | fd,fs1,fs2     | fsgn 8 jn   | ( f64_sgnjn x y )
+fsgnjx.d  | 0010001_bbbbb_aaaaa_010_ddddd_1010011      |     | fd,fs1,fs2     | fsgn 8 jx   | ( f64_sgnjx x y )
+fmin.d    | 0010101_bbbbb_aaaaa_000_ddddd_1010011      |     | fd,fs1,fs2     | fminmax 8 fmin | ( f64_min h x y )
+fmax.d    | 0010101_bbbbb_aaaaa_001_ddddd_1010011      |     | fd,fs1,fs2     | fminmax 8 fmax | ( f64_max h x y )
+fle.d     | 1010001_bbbbb_aaaaa_000_ddddd_1010011      |     | rd,fs1,fs2     | fcmp 8 fle  | ( f64_le h x y )
+flt.d     | 1010001_bbbbb_aaaaa_001_ddddd_1010011      |     | rd,fs1,fs2     | fcmp 8 flt  | ( f64_lt h x y )
+feq.d     | 1010001_bbbbb_aaaaa_010_ddddd_1010011      |     | rd,fs1,fs2     | fcmp 8 feq  | ( f64_eq h x y )
+fcvt.w.d  | 1100001_00000_aaaaa_mmm_ddddd_1010011      |     | rd,fs1         | fcvt_if 8 w | ( f64_to_w h rm x )
+fcvt.wu.d | 1100001_00001_aaaaa_mmm_ddddd_1010011      |     | rd,fs1         | fcvt_if 8 wu | ( f64_to_wu h rm x )
+fcvt.l.d  | 1100001_00010_aaaaa_mmm_ddddd_1010011      |     | rd,fs1         | fcvt_if 8 l | ( f64_to_l h rm x )
+fcvt.lu.d | 1100001_00011_aaaaa_mmm_ddddd_1010011      |     | rd,fs1         | fcvt_if 8 lu | ( f64_to_lu h rm x )
+fcvt.d.w  | 1101001_00000_aaaaa_mmm_ddddd_1010011      |     | fd,rs1         | fcvt_fi 8 w | ( f64_from_w h rm x )
+fcvt.d.wu | 1101001_00001_aaaaa_mmm_ddddd_1010011      |     | fd,rs1         | fcvt_fi 8 wu | ( f64_from_wu h rm x )
+fcvt.d.l  | 1101001_00010_aaaaa_mmm_ddddd_1010011      |     | fd,rs1         | fcvt_fi 8 l | ( f64_from_l h rm x )
+fcvt.d.lu | 1101001_00011_aaaaa_mmm_ddddd_1010011      |     | fd,rs1         | fcvt_fi 8 lu | ( f64_from_lu h rm x )
+fclass.d  | 1110001_00000_aaaaa_001_ddddd_1010011      |     | rd,fs1         | fclass 8    | ( f64_class x )
+fcvt.s.d  | 0100000_00001_aaaaa_mmm_ddddd_1010011      |     | fd,fs1         | fcvt_ff 4   | ( f32_from_f64 h rm x )
+fcvt.d.s  | 0100001_00000_aaaaa_mmm_ddddd_1010011      |     | fd,fs1         | fcvt_ff 8   | ( f64_from_f32 h x )
+fmv.x.d   | 1110001_00000_aaaaa_000_ddddd_1010011      |     | rd,fs1         | fmv_xf 8    | x
+fmv.d.x   | 1111001_00000_aaaaa_000_ddddd_1010011      |     | fd,rs1         | fmv_fx 8    | x
+
+[C]
+c.addi4spn | 000_iiiiiiii_ddd_00      | C4SPN | addi d x2 _ | i!=0
+c.fld      | 001_iii_aaa_ii_ddd_00    | CLD   | fld d a _ |
+c.lw       | 010_iii_aaa_ii_ddd_00    | CLW   | lw d a _ |
+c.ld       | 011_iii_aaa_ii_ddd_00    | CLD   | ld d a _ |
+c.fsd      | 101_iii_aaa_ii_bbb_00    | CLD   | fsd _ a b |
+c.sw       | 110_iii_aaa_ii_bbb_00    | CLW   | sw _ a b |
+c.sd       | 111_iii_aaa_ii_bbb_00    | CLD   | sd _ a b |
+c.addi     | 000_i_ddddd_iiiii_01     | CI    | addi d d _ |
+c.addiw    | 001_i_ddddd_iiiii_01     | CI    | addiw d d _ | d!=0
+c.li       | 010_i_ddddd_iiiii_01     | CI    | addi d x0 _ |
+c.addi16sp | 011_i_00010_iiiii_01     | C16SP | addi x2 x2 _ | i!=0
+c.lui      | 011_i_ddddd_iiiii_01     | CLUI  | lui d _ _ | i!=0,d!=2
+c.srli     | 100_i_00_ddd_iiiii_01    | CSH   | srli d d _ |
+c.srai     | 100_i_01_ddd_iiiii_01    | CSH   | srai d d _ |
+c.andi     | 100_i_10_ddd_iiiii_01    | CI    | andi d d _ |
+c.sub      | 100_0_11_ddd_00_bbb_01   |       | sub d d b |
+c.xor      | 100_0_11_ddd_01_bbb_01   |       | xor d d b |
+c.or       | 100_0_11_ddd_10_bbb_01   |       | or d d b |
+c.and      | 100_0_11_ddd_11_bbb_01   |       | and d d b |
+c.subw     | 100_1_11_ddd_00_bbb_01   |       | subw d d b |
+c.addw     | 100_1_11_ddd_01_bbb_01   |       | addw d d b |
+c.j        | 101_iiiiiiiiiii_01       | CJ    | jal x0 _ _ |
+c.beqz     | 110_iii_aaa_iiiii_01     | CB    | beq _ a x0 |
+c.bnez     | 111_iii_aaa_iiiii_01     | CB    | bne _ a x0 |
+c.slli     | 000_i_ddddd_iiiii_10     | CSH   | slli d d _ |
+c.fldsp    | 001_i_ddddd_iiiii_10     | CLDSP | fld d x2 _ |
+c.lwsp     | 010_i_ddddd_iiiii_10     | CLWSP | lw d x2 _ | d!=0
+c.ldsp     | 011_i_ddddd_iiiii_10     | CLDSP | ld d x2 _ | d!=0
+c.jr       | 100_0_aaaaa_00000_10     |       | jalr x0 a _ | a!=0
+c.mv       | 100_0_ddddd_bbbbb_10     |       | add d x0 b | b!=0
+c.ebreak   | 100_1_00000_00000_10     |       | ebreak _ _ _ |
+c.jalr     | 100_1_aaaaa_00000_10     |       | jalr x1 a _ | a!=0
+c.add      | 100_1_ddddd_bbbbb_10     |       | add d d b | b!=0
+c.fsdsp    | 101_iiiiii_bbbbb_10      | CSDSP | fsd _ x2 b |
+c.swsp     | 110_iiiiii_bbbbb_10      | CSWSP | sw _ x2 b |
+c.sdsp     | 111_iiiiii_bbbbb_10      | CSDSP | sd _ x2 b |

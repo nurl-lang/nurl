@@ -116,7 +116,7 @@ def closeFns (P : Prog) : Nat → List Nat → List Nat → List Nat
   | _, [], seen => seen
   | n + 1, f :: w, seen =>
     if seen.contains f then closeFns P n w seen
-    else closeFns P n ((match P[f]? with | some fn => fnNames fn | none => []) ++ w) (f :: seen)
+    else closeFns P n ((match fnOf P f with | some fn => fnNames fn | none => []) ++ w) (f :: seen)
 
 /-- The functions a run of a `make` of `D` can enter. -/
 def makeFns (P : Prog) (D : List A3.Decl) : List Nat := closeFns P 1000000 (D.map (·.make)) []

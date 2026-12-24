@@ -12,3 +12,9 @@ $ `gen/ops.nu`
     : i holes ( isa_imm_put fmt -1 )
     ^ | | ( isa_match op ) & f & free ~ holes ( isa_imm_put fmt imm )
 }
+
+// The same for an operation with a third source and a rounding mode.
+@ encode_fp i op i rd i rs1 i rs2 i rs3 i rm → i {
+    : i free & ~ ( isa_mask op ) 4294967295
+    ^ | ( encode op rd rs1 rs2 0 ) & free | << & rs3 31 27 << & rm 7 12
+}

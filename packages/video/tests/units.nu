@@ -1,0 +1,235 @@
+// packages/video/tests/units.nu — the parts every container and codec
+// stand on, checked against values worked out by hand. One line a check,
+// FAIL where one is wrong; exits 1 then.
+
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/front.nu`
+$ `stdlib/std/atomic.nu`
+$ `stdlib/std/arc.nu`
+$ `stdlib/std/fs.nu`
+$ `deps/image/src/core.nu`
+$ `../src/err.nu`
+$ `../src/timebase.nu`
+$ `../src/source.nu`
+$ `../src/sparse.nu`
+$ `../src/demux.nu`
+$ `../src/frame.nu`
+$ `../src/convert.nu`
+$ `../src/reader.nu`
+$ `../src/mjpeg.nu`
+
+: Tally { i bad }
+
+@ is inout Tally t s what i got i want → v {
+    ( nurl_print ? == got want `  ok   ` `  FAIL ` )
+    ( nurl_print what )
+    ? != got want {
+        ( nurl_print `: ` ) ( nurl_print ( nurl_str_int got ) )
+        ( nurl_print `, wanted ` ) ( nurl_print ( nurl_str_int want ) )
+        = . t bad + . t bad 1
+    } {}
+    ( nurl_print `\n` )
+}
+
+@ times inout Tally t → v {
+    ( nurl_print `time\n` )
+    : VidTimebase ntsc ( vid_timebase 1001 30000 )
+    : VidTimebase ms ( vid_timebase 1 1000 )
+    : VidTimebase tick ( vid_timebase 1 90000 )
+    ( is t `lowest terms` . ( vid_timebase 50 100 ) den 2 )
+    ( is t `no usable fraction is 1/1` + . ( vid_timebase 0 5 ) num . ( vid_timebase 0 5 ) den 2 )
+    ( is t `frame 30 000 of 29.97 is 1001 s` ( vid_ts_rescale 30000 ntsc ms ) 1001000 )
+    ( is t `one 90 kHz tick rounds to 0 ms` ( vid_ts_rescale 1 tick ms ) 0 )
+    ( is t `half rounds away from zero` ( vid_ts_scale 1 1 2 ) 1 )
+    ( is t `and below zero too` ( vid_ts_scale -1 1 2 ) -1 )
+    ( is t `a third rounds down` ( vid_ts_scale 1 1 3 ) 0 )
+    ( is t `no timestamp stays none` ( vid_ts_rescale VID_TS_NONE tick ms ) VID_TS_NONE )
+    // 2^62 · 3 / 7 needs the 128-bit product
+    ( is t `past 64 bits on the way` ( vid_ts_scale 4611686018427387904 3 7 ) 1976436865040309102 )
+    ( is t `a result past the range is held` ( vid_ts_scale 4611686018427387904 9 1 ) 9223372036854775807 )
+    : ~ i wrong 0
+    : ~ i k 0
+    ~ < k 100000 {
+        ? != k ( vid_ts_from_ns ( vid_ts_to_ns k ntsc ) ntsc ) { = wrong + wrong 1 } {}
+        = k + k 7
+    }
+    ( is t `to nanoseconds and back` wrong 0 )
+}
+
+@ indexes inout Tally t → v {
+    ( nurl_print `the sparse index\n` )
+    : ~ ( VidSparse i ) l ( vid_sparse_new [i] )
+    ( is t `empty` ?? ( vid_sparse_find [i] l 5 ) { T _ → 1 F → 0 } 0 )
+    : ~ i k 0
+    ~ < k 1000000 { ( vid_sparse_note [i] l k * k 2 ) = k + k 1 }
+    : i held ( vec_len [i] . l at )
+    ( is t `never more than SPARSE_MAX` ? < held VID_SPARSE_MAX 1 0 1 )
+    ( is t `and at least a quarter of that` ? >= * held 4 VID_SPARSE_MAX 1 0 1 )
+    : ~ i far 0
+    : ~ i wrong 0
+    = k 0
+    ~ < k 1000000 {
+        ?? ( vid_sparse_find [i] l k ) {
+            T c → {
+                : i at / c 2
+                ? > at k { = wrong + wrong 1 } {}
+                ? > - k at far { = far - k at } {}
+            }
+            F → { = wrong + wrong 1 }
+        }
+        = k + k 997
+    }
+    ( is t `always one at or before` wrong 0 )
+    ( is t `less than one step away` ? < far . l every 1 0 1 )
+}
+
+@ sources inout Tally t → v {
+    ( nurl_print `reading\n` )
+    : ( Vec u ) data ( vec_new [u] )
+    : ~ i k 0
+    ~ < k 10000 { ( vec_push [u] data # u & k 255 ) = k + k 1 }
+    : %VidSource src ( vid_source_bytes data )
+    : ~ VidPager p ( vid_pager_new )
+    ( is t `big-endian` ( vid_pager_u32be p src 1 ) 16909060 )
+    ( is t `little-endian` ( vid_pager_u32le p src 1 ) 67305985 )
+    ( is t `across a page's end` ( vid_pager_u32be p src 4094 ) 4278124545 )
+    ( is t `back again` ( vid_pager_u16be p src 0 ) 1 )
+    ( is t `the last byte` ( vid_pager_u8 p src 9999 ) 15 )
+    ( is t `half past the end` ( vid_pager_u32be p src 9998 ) 235864064 )
+    ( is t `past the end` ( vid_pager_u64be p src 20000 ) 0 )
+    ( is t `before the start` ( vid_pager_u32be p src -4 ) 0 )
+    ( is t `a run` ?? ( vid_source_take src 9990 10 ) { T v → ( vec_len [u] v ) F _ → -1 } 10 )
+    ( is t `one byte too many` ?? ( vid_source_take src 9990 11 ) { T v → ( vec_len [u] v ) F _ → -1 } -1 )
+    ( is t `a length that wraps` ?? ( vid_source_take src 10 9223372036854775807 ) { T v → ( vec_len [u] v ) F _ → -1 } -1 )
+}
+
+// A 4 × 2 frame of 10 bits, 4:2:0, its luma plane one sample in.
+@ deep → VidFrame {
+    : ( Vec u ) buf ( vec_zeroed [u] 40 )
+    : ( Slice u ) s ( slice_from_vec [u] buf )
+    : ~ i k 0
+    ~ < k 12 { ( slice_put_u16_le s * k 2 * k 80 ) = k + k 1 }
+    ( slice_put_u16_le s 24 512 ) ( slice_put_u16_le s 26 512 )
+    ( slice_put_u16_le s 32 512 ) ( slice_put_u16_le s 34 512 )
+    : ( Vec i ) per ( vec_new [i] )
+    ( vec_push [i] per 24 ) ( vec_push [i] per 8 ) ( vec_push [i] per 8 )
+    : ~ ( FrontWriter u ) w ( front_new [u] buf 1 per )
+    ( front_publish [u] w 1 )
+    ^ @ VidFrame {
+        ( front_reader [u] w )
+        @ VidLayout { 3 10 1 1 @ VidPlane { 0 2 12 4 2 } @ VidPlane { 1 0 4 2 1 } @ VidPlane { 2 0 4 2 1 } ( vid_plane_none ) }
+        4 2 0 1 ( vid_timebase 1 25 ) 1 F 1 1 @ VidColour { 1 2 2 T } T F F
+    }
+}
+
+// A file somebody cuts while it is read: `left` bytes are still there.
+: Cut { ( Arc ( Vec u ) ) data Atomic left }
+
+% VidSource Cut {
+    @ vid_source_size Cut self → i { ^ ( vec_len [u] ( arc_get [( Vec u )] . self data ) ) }
+    @ vid_source_read Cut self ( Slice u ) dst i off → !i VideoErr {
+        : i left - ( atomic_load . self left ) off
+        ? <= left 0 { ^ @ !i VideoErr { T 0 } } {}
+        : i n ? < left ( slice_len [u] dst ) left ( slice_len [u] dst )
+        ^ @ !i VideoErr { T ( slice_copy [u] dst ( slice_window [u] ( slice_from_vec [u] ( arc_get [( Vec u )] . self data ) ) off n ) ) }
+    }
+}
+
+@ frames_left inout VidReader r → i {
+    : ~ i n 0
+    ~ T { ?? ( vid_next r ) { T f → { ?? f { T _ → { = n + n 1 } F → { ^ n } } } F _ → { ^ n } } }
+    ^ n
+}
+
+// A source that became shorter than it was when its size was asked.
+: Shrunk { i size }
+
+% VidSource Shrunk {
+    @ vid_source_size Shrunk self → i { ^ . self size }
+    @ vid_source_read Shrunk self ( Slice u ) dst i off → !i VideoErr {
+        : i left - 100 off
+        ^ @ !i VideoErr { T ? < left 0 0 ? < left ( slice_len [u] dst ) left ( slice_len [u] dst ) }
+    }
+}
+
+@ shrinking inout Tally t → v {
+    ( nurl_print `files that are not whole\n` )
+    : ~ VidPager p ( vid_pager_new )
+    : %VidSource whole ( dyn VidSource @ Shrunk { 100 } )
+    : i _a ( vid_pager_u32be p whole 90 )
+    ( is t `a short last page is no failure` ? . p failed 1 0 0 )
+    : %VidSource cut ( dyn VidSource @ Shrunk { 10000 } )
+    : ~ VidPager q ( vid_pager_new )
+    : i _b ( vid_pager_u32be q cut 5000 )
+    ( is t `bytes that went away are one` ? . q failed 1 0 1 )
+
+    // An AVI that does not say how long it is, cut off in the middle: its
+    // length cannot be told, and what there is can still be read.
+    : ( Vec u ) clip ?? ( read_file_bytes `tests/data/mjpeg_422.avi` ) { T b → b F _ → ( vec_new [u] ) }
+    : ~ i at 0
+    ~ & < at 4096 != ( _vd_be32 ( slice_from_vec [u] clip ) at ) ( _vd_fourcc `strh` ) { = at + at 1 }
+    : ~ i k 0
+    ~ < k 4 { ( vec_put [u] clip + + at 40 k # u 0 ) = k + k 1 }
+    // and one that is cut only after it was opened
+    : Atomic left ( atomic_new ( vec_len [u] clip ) )
+    : %VidSource cutting ( dyn VidSource @ Cut { ( arc_new [( Vec u )] ( vec_clone [u] clip ) ) ( Atomic_share left ) } )
+    ( vec_truncate [u] clip 12000 )
+    : ~ VidCodecs all ( vid_codecs_new )
+    ( vid_codecs_add all ( vid_mjpeg_codec ) )
+    ?? ( vid_reader ( vid_source_bytes clip ) all 1 ) {
+        F _ → { ( is t `the cut AVI opens` 0 1 ) }
+        T got → {
+            : ~ VidReader r got
+            ( is t `no length` ?? ( vid_length r ) { T n → n F _ → -1 } -1 )
+            ( is t `its first frames all the same` ? > ( frames_left r ) 3 1 0 1 )
+        }
+    }
+    : ~ VidCodecs again ( vid_codecs_new )
+    ( vid_codecs_add again ( vid_mjpeg_codec ) )
+    ?? ( vid_reader cutting again 1 ) {
+        F _ → { ( is t `the AVI opens` 0 1 ) }
+        T got → {
+            : ~ VidReader r got
+            ( atomic_store left 12000 )
+            ( is t `cut since: no length` ?? ( vid_length r ) { T n → n F _ → -1 } -1 )
+            ( is t `its first frames all the same` ? > ( frames_left r ) 3 1 0 1 )
+        }
+    }
+}
+
+@ frames inout Tally t → v {
+    ( nurl_print `frames\n` )
+    : VidFrame f ( deep )
+    ( is t `upright width` ( vid_frame_width f ) 2 )
+    ( is t `upright height` ( vid_frame_height f ) 4 )
+    : VidFrameView v ( vid_frame_view f )
+    : ( Slice u ) y ( vid_frame_plane v 0 )
+    ( is t `a plane starts at its first visible sample` ( slice_u16_le y 0 ) 80 )
+    ( is t `and ends at its last` ( slice_len [u] y ) 20 )
+    ( is t `the next row` ( slice_u16_le y 12 ) 560 )
+    // turned clockwise: the bottom left sample comes to the top left
+    : Image im ( vid_frame_image f 0 )
+    ( is t `turned size` + * . im width 10 . im height 24 )
+    ( is t `10 bits to 8, turned` ( image_get im 0 0 1 ) 140 )
+    ( is t `one more to the right` ( image_get im 1 0 1 ) 20 )
+    : VidSize a ( vid_fit 1920 1080 1024 )
+    ( is t `1080p within 1024` + * . a w 10000 . a h 10240576 )
+    : VidSize b ( vid_fit 640 480 1024 )
+    ( is t `never larger` + * . b w 10000 . b h 6400480 )
+    : VidSize c ( vid_fit 9000 2 100 )
+    ( is t `never nothing` . c h 1 )
+    ( is t `too wide a picture` ? ( vid_size_ok 16385 2 ) 1 0 0 )
+    ( is t `too many samples` ? ( vid_size_ok 16384 16385 ) 1 0 0 )
+}
+
+@ main → i {
+    : ~ Tally t @ Tally { 0 }
+    ( times t )
+    ( indexes t )
+    ( sources t )
+    ( shrinking t )
+    ( frames t )
+    ^ ? > . t bad 0 1 0
+}
