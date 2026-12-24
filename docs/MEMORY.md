@@ -589,6 +589,18 @@ the same way: an owner moves, a borrow is copied.
   An arm that reads a field (`? flag . t name a`) moves nothing: the
   field stays in its struct, and the binding borrows it on that path. The
   other arm still moves the owner it selects.
+- What takes a value over - a literal's field, a field store, a push, a
+  `sink` - takes one with no copy out of a `?` / `??` or a value block as it
+  takes the name written there: `( eat ? c a ( make ) )` moves `a` on the
+  paths where its arm runs, and `@ Box { { : T l ( make ) l } 1 }` moves
+  `l`. An arm that only lends (a field, a parameter the function reads, what
+  a call hands back of its argument) is refused there: nothing can be
+  copied, and the owner keeps the value. One with a copy is copied where an
+  arm names it.
+- A `:` binding of a join whose arms name payloads or cursors,
+  `: T z ? c w x`, is lent the one its arm names, and handing `z` on hands
+  that one on: the option it was matched out of is moved, and the other
+  keeps its value.
 - A binding of a join with a fresh arm, `: String e ? c m ( mk )`, in a
   block inside that of `m` is `m` under another name where `c` holds: `m`
   may be read, changed or given another value while `e` lives, and the

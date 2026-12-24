@@ -2417,15 +2417,17 @@ class FnCheck:
         call, so there only a local an arm selected counts.  What a call or a
         field lent of a local is no value to hand back anyhow.  2, stored or
         kept by a callee: a parameter that an arm names whole counts, too,
-        which a `sink` takes over.)"""
+        which a `sink` takes over.  3, given to a `sink`: as 2, but an `inout`
+        parameter's value goes there, its place left empty.)"""
         av, ty = st.vals.get(vid), self.fn.vars[vid].ty
         if (av is None or av.own != "O" or ty is None or ty[0] in VIEW_TYPES or not self.T.owns_handle(ty)
                 or self.T.copyable(ty)):
             return False
         mut = vid in self.join_lent
-        if (mut or how == 2 and vid in self.join_bound) and any(
+        if (mut or how >= 2 and vid in self.join_bound) and any(
                 a[0] != vid and (mut if self.fn.vars[a[0]].kind == "local" else
-                                 how != 1 and a[0] in st.vals and st.vals[a[0]].own == "P" and not self.sink_pay(st, a))
+                                 how != 1 and a[0] in st.vals and st.vals[a[0]].own == "P" and not self.sink_pay(st, a)
+                                 and not (how == 3 and self.inout_empties(a[0])))
                 for a in self.selected(av)):
             return True
         return how != 1 and (vid in self.join_lent or vid in self.join_bound) and any(
@@ -2441,6 +2443,32 @@ class FnCheck:
             if not a[1] and a[0] in self.fn.vars and self.join_lends(st, a[0]):
                 self.err(line, f"{self.vname(a[0])} borrows its value on some paths, and it cannot be copied")
         return True
+
+    def sel_taken(self, st, vid, line, io=False):
+        """A join's temporary `vid`, of a type with no copy, goes to what will
+        own its value - a literal's field, a store, a callee that releases or
+        keeps it: as a `:` binding of the join handed on there does.  The
+        owners its arms name whole go with it, each on the runs its arm did.
+        Answers whether an arm lends it what cannot be given.  (`io`: to a
+        `sink`, which is given an `inout` parameter's value too, its place
+        left empty.)"""
+        ty, av = self.fn.vars[vid].ty, st.vals.get(vid)
+        if (self.fn.vars[vid].kind != "temp" or vid not in self.join_temps or ty is None or av is None
+                or self.T.copyable(ty) or ty[0] in VIEW_TYPES):
+            return False
+        self.join_bound.add(vid)
+
+        def whole_local(a):
+            return not a[1] and self.fn.vars[a[0]].kind == "local" and a[0] in st.vals and st.vals[a[0]].own == "O"
+
+        if (av.own == "L" and not av.call and av.alias and all(whole_local(a) for a in av.alias)
+                and all(l in self.loans and self.loans[l][1] == "handle" and whole_local(self.loans[l][0]) for l in av.loans)):
+            # (every arm selects a local that owns its value)
+            st.vals[vid] = AV("O", av.loans, av.alias, av.held)
+        if self.join_lends(st, vid, 3 if io else 2):
+            return True
+        self.owners_given(st, vid, line)
+        return False
 
     def give(self, st, vid, line):
         """Binding `vid` goes to what takes it over, with what it selected."""
@@ -2554,6 +2582,11 @@ class FnCheck:
         outlive a local it borrows from - deep-copied (a join's value, a
         return) or refused."""
         av = self.read(st, op, line, site, what)
+        if stored and not is_ret and op[0] == "v" and not op[2]:
+            if self.sel_taken(st, op[1], line):
+                self.err(line, f"{what}: a borrowed value would have to be copied here, and it cannot be copied")
+                return st.vals[op[1]]
+            av = st.vals[op[1]]
         # (a join's temporary given it - `^ ?? o { T s → @ W { s } … }` -
         # carries it on as it is: what takes the join decides)
         to_temp = dest_vid is not None and self.fn.vars[dest_vid].kind == "temp"
@@ -3491,6 +3524,12 @@ class FnCheck:
             elif avs[k].own == "O" and (k in sm["consumes"] or any(x[2] == k and not x[3] and x[4] == "value"
                                                                    for x in sm.get("stores", ()))):
                 avs[k] = self.ho_goes(st, op[1], line)
+        for k, op in enumerate(ops):
+            if op[0] == "v" and not op[2] and op[1] in self.join_temps and (
+                    k in sm["consumes"] or any(x[2] == k and not x[3] and x[4] == "value" for x in sm.get("stores", ()))):
+                if self.sel_taken(st, op[1], line, k < len(sm["modes"]) and sm["modes"][k] == "sink"):
+                    self.err(line, f"{name} takes a borrowed value that cannot be copied")
+                avs[k] = st.vals[op[1]]
         # consumed arguments
         copied = set()
         # (…and the ones moved into it here: what they held is in `avs`; what
@@ -7387,7 +7426,8 @@ class FnCheck:
         if src is None or src not in self.fn.vars:
             return False
         v = self.fn.vars[src]
-        jv = v.kind == "local" and src in self.join_vars
+        # (a value block's join too, of a type with no copy: no copy is made)
+        jv = v.kind == "local" and (src in self.join_vars or src in self.join_bound and v.ty is not None and not self.T.copyable(v.ty))
         cl = v.kind == "temp" and src not in self.join_temps
         if not (jv or cl):
             return False
@@ -7918,6 +7958,9 @@ class FnCheck:
                 self.err(ln, f"{self.pname((vid, path))}: a borrowed value would have to be copied here, "
                              f"and it cannot be copied")
             self.moved_from = None
+            if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and self.sel_taken(st, rv[1][1], ln):
+                self.err(ln, f"{self.pname((vid, path))}: a borrowed value would have to be copied here, and it cannot be copied")
+                return st
             new = self.rvalue(st, rv, ln, ddepth, fty, self.pname((vid, path)), copy_ok=fcopy, named=True)
             mf, self.moved_from = self.moved_from, None
             if (new.own == "L" and fcopy and v.kind == "local" and self.T.has_udrop(v.ty)
