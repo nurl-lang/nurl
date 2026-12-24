@@ -211,6 +211,25 @@ $ `stdlib/std/arc.nu`
     ^ ? > v 59 -1 v
 }
 
+// YYYY-MM-DD[ BC] → days since 1970, for all the days PostgreSQL has: more than
+// 64 bits of microseconds hold. F for `infinity`.
+@ pgw_parse_date ( Slice u ) b → ?i {
+    : ~ i n ( slice_len [u] b )
+    : b bc & > n 3 ( slice_bytes_eq ( slice_window [u] b - n 3 3 ) ( slice_of_str ` BC` ) )
+    ? bc { = n - n 3 } {}
+    : i yd ( __pgw_digit_run b 0 )
+    ? | < yd 4 | > yd 7 != n + yd 6 { ^ @ ?i { F 0 } } {}
+    : i yr ( __pgw_digits_at b 0 yd )
+    : i mo ( __pgw_digits_at b + yd 1 2 )
+    : i d ( __pgw_digits_at b + yd 4 2 )
+    ? | | != ( slice_byte b yd ) 45 != ( slice_byte b + yd 3 ) 45 | < yr 1 | < mo 1 < d 1 { ^ @ ?i { F 0 } } {}
+    : i y ? bc - 1 yr yr
+    : i days ( pgw_days_from_civil y mo d )
+    : PgCivil back ( pgw_civil days )
+    ? | != . back y y | != . back m mo != . back d d { ^ @ ?i { F 0 } } {}
+    ^ @ ?i { T + days PG_EPOCH_DAYS }
+}
+
 // YYYY-MM-DD[( |T)HH:MM[:SS[.ffffff]][Z|±HH[:MM[:SS]]]][ BC], the server's
 // ISO style, → µs since 1970 UTC. All of the view has to be the time: F for
 // anything else, `infinity` and a time past 64 bits included.
