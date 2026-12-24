@@ -2606,9 +2606,17 @@ are dropped, moved and copied by the same rules:
   its type and however the binding came by it: read by name, through a
   `?` or a `??`, or out of a call that lends the field. A copy that
   borrows (`: ~ P b p` of a parameter `p`) has nothing to hand over: the
-  value stays with `p`'s owner, and the binding goes on reading it. The
-  program tells it by what the value owns, so of several bindings that
-  may hold it, the first one made that does takes it. A
+  value stays with `p`'s owner, and the binding goes on reading it. So
+  does what reads a field of a copy a call lent (`: ~ P b ( id q )`)
+  through a call or a `?`, or by a `: ~` name; a binding that names the
+  field (`: String r . b name`) takes the value over there, and the copy
+  has to be written back. The same holds on the runs a copy borrows
+  where it owns its value on others (`? c { = b ( mk ) } {}`). The new
+  value of the field is the copy's own on every run, and is released
+  with it; a closure may not store one into a copy, which nothing would
+  release. The program tells the binding that holds the old value by
+  what the value owns, so of several bindings that may hold it, the
+  first one made that does takes it. A
   `sink` handed the binding takes the field over (a String, Vec or
   handle field, emptied where it lives). The field is then moved, as one
   handed to the `sink` directly is (§2.1): using it is an error until it
