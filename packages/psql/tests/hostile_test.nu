@@ -186,7 +186,7 @@ $ `src/pg.nu`
     ( ready ran )
     : ( Vec u ) half ( vec_new [u] )
     : i bad ( pgw_begin half 69 )
-    ( pgw_put_cstr half `SERROR` ) ( pgw_put_cstr half `C0A000` ) ( pgw_put_cstr half `Mcached plan must not change result type` )
+    ( pgw_put_cstr half `SERROR` ) ( pgw_put_cstr half `C0A000` ) ( pgw_put_cstr half `Mcached plan must not change result type` ) ( pgw_put_cstr half `RRevalidateCachedQuery` )
     ( vec_push [u] half # u 0 )
     ( pgw_end half bad )
     ( ready half )

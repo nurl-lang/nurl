@@ -472,6 +472,28 @@ $ `stdlib/std/arc.nu`
     ^ n
 }
 
+// Whether this ErrorResponse says that the server no longer has a prepared
+// statement as it was described: it was deallocated (26000), or a table it reads
+// changed shape under it (0A000, "cached plan must not change result type"). A
+// function can raise both codes, and a domain's check does so as early as Bind;
+// what it did would be done twice. So the server's own routine is asked for, `R`,
+// which no user can set and no language changes. (A PgBouncer that has lost the
+// statement names no routine.)
+@ __pgw_says_stale ( Vec u ) buf i off i end s code → b {
+    : b gone != 0 ( nurl_str_eq code `26000` )
+    ? | gone != 0 ( nurl_str_eq code `0A000` ) {} { ^ F }
+    : ( Slice u ) b ( slice_from_vec [u] buf )
+    : ~ i k off
+    ~ < k end {
+        : i field ( slice_byte b k )
+        ? == field 0 { break } {}
+        : i e ( __pgw_cstr_end b + k 1 end )
+        ? == field 82 { ^ ( slice_bytes_eq ( slice_window [u] b + k 1 - e + k 1 ) ( slice_of_str ? gone `FetchPreparedStatement` `RevalidateCachedQuery` ) ) } {}
+        = k + e 1
+    }
+    ^ gone
+}
+
 // RowDescription: the columns, with the format each will arrive in.
 @ pgw_row_desc ( Vec u ) buf i off i end → ( Vec PgCol ) {
     : ( Slice u ) b ( slice_from_vec [u] buf )
@@ -522,6 +544,7 @@ $ `stdlib/std/arc.nu`
     i ended  // statements completed: 0 none, 1 some, 2 one whose work a rollback leaves in place, too (__pgw_stays)
     i copy  // a COPY began: 0 none, 1 from this side, 2 from the server
     b bound  // a BindComplete came: the statement may have run
+    b stale  // the server found the prepared statement gone or out of date, and ran nothing
 }
 
 // Whether the statement with this command tag did what a later rollback does
@@ -546,7 +569,7 @@ $ `stdlib/std/arc.nu`
 // statement, executed without a Describe (pgw_result_with) — or in the
 // columns its own RowDescription will say.
 @ pgw_collect_for sink PgResult res → PgCollect {
-    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 0 F }
+    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 0 F F }
 }
 
 // One backend message, type `mtype`, body [off, end) of `buf`.
@@ -577,7 +600,9 @@ $ `stdlib/std/arc.nu`
         ^
     } {}
     ? == mtype 69 {
-        = . c err @ ?PgNotice { T ( pgw_notice buf off end ) }
+        : PgNotice n ( pgw_notice buf off end )
+        = . c stale & ! . c bound ( __pgw_says_stale buf off end ( string_data . n code ) )
+        = . c err @ ?PgNotice { T n }
         = . c rc 3
         ^
     } {}
