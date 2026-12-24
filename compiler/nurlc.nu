@@ -35368,7 +35368,12 @@ unsafe @ __ws_syncd s f i np → s {
     ( __core_sum_kv `retcap` ( __core_tab g_pending_impl ( nurl_str_cat `retcap##` f ) ) )
     ( __core_sum_kv `retcloeff` ( __core_tab g_pending_impl ( nurl_str_cat `retcloeff##` f ) ) )
     ( __core_sum_kv `ret_owned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_owned` ) `` ) )
-    ( __core_sum_kv `ret_borrow` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_borrow` ) `` ) )
+    // (…and where the function hands back, as is, what a callee lends:
+    // mem_fn_lends, which codegen asks whether a call's result is its
+    // caller's. Not one that answers per call, `retdyn`, nor a raw text handed
+    // through, `retpass`, whose other path may hand back a fresh one:
+    // AGORA-1664)
+    ( __core_sum_kv `ret_borrow` ? & & & == 0 ( nurl_sym_len2 syms f `__ret_borrow` ) ! ( __core_ret_dyn syms f ) == 0 ( nurl_sym_len2 g_pending_impl `retpass##` f ) ( mem_fn_lends syms f 0 ) ( nurl_str_cat `1` `` ) ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_borrow` ) `` ) )
     ( __core_sum_kv `ret_unowned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_unowned` ) `` ) )
     ( __core_sum_kv `body_done` ( nurl_str_cat ( nurl_sym_get2 syms f `__body_done` ) `` ) )
     // (`ffi`: a foreign function nurlc holds no body of. A NURL function

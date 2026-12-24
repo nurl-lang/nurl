@@ -32,3 +32,6 @@ void  nurl_journal_push_drop2(void *slot, void *flag, void (*drop)(void *));
 void  nurl_journal_push_drop2(void *slot, void *flag, void (*drop)(void *)) { (void)slot; (void)flag; (void)drop; }
 void  nurl_journal_forget_slot(void *slot);
 void  nurl_journal_forget_slot(void *slot) { (void)slot; }
+/* …and no coroutine leaves refcount cycles. */
+void nurl_cc_context_end(void);
+void nurl_cc_context_end(void) {}

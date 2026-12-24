@@ -25,6 +25,7 @@
 // span in the column's format; a NULL, or a value the accessor's type
 // does not hold, is F.
 
+$ `err.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -96,15 +97,6 @@ $ `stdlib/std/arc.nu`
     i tag_len  // bytes [tag_off, tag_off + tag_len) of data
 }
 
-// An ErrorResponse / NoticeResponse, the fields a caller acts on.
-: PgNotice {
-    String severity  // ERROR, FATAL, …
-    String code  // SQLSTATE
-    String message
-    String detail
-    String hint
-}
-
 @ pg_result_empty → PgResult {
     ^ ( pgw_result_with ( arc_new [( Vec PgCol )] ( vec_new [PgCol] ) ) )
 }
@@ -118,10 +110,6 @@ $ `stdlib/std/arc.nu`
 
 // The result's columns, lent.
 @ _pg_cols PgResult r → ( Vec PgCol ) { ^ ( arc_get [( Vec PgCol )] . r cols ) }
-
-@ pgw_notice_empty → PgNotice {
-    ^ @ PgNotice { ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) }
-}
 
 // ── byte helpers ──────────────────────────────────────────────────
 @ pgw_put16 ( Vec u ) v i n → v {
@@ -403,6 +391,16 @@ $ `stdlib/std/arc.nu`
 }
 
 // ── backend message bodies ────────────────────────────────────────
+// The fields that say where: the position in the SQL, and the names of what
+// a constraint or a type was violated in.
+@ __pgw_notice_place inout PgNotice n i field String val → v {
+    ? == field 80 { = . n position ?? ( pgw_parse_int ( string_bytes val ) ) { T x → x F → 0 } ^ } {}
+    ? == field 115 { = . n schema ( string_clone val ) ^ } {}
+    ? == field 116 { = . n table ( string_clone val ) ^ } {}
+    ? == field 99 { = . n column ( string_clone val ) ^ } {}
+    ? == field 110 { = . n constraint ( string_clone val ) } {}
+}
+
 // ErrorResponse / NoticeResponse: (code byte, C string)* then a 0.
 @ pgw_notice ( Vec u ) buf i off i end → PgNotice {
     : ( Slice u ) b ( slice_from_vec [u] buf )
@@ -418,7 +416,7 @@ $ `stdlib/std/arc.nu`
                 ? == field 67 { = . n code val } {
                     ? == field 77 { = . n message val } {
                         ? == field 68 { = . n detail val } {
-                            ? == field 72 { = . n hint val } {}
+                            ? == field 72 { = . n hint val } { ( __pgw_notice_place n field val ) }
                         }
                     }
                 }
@@ -427,26 +425,6 @@ $ `stdlib/std/arc.nu`
         = k + e 1
     }
     ^ n
-}
-
-@ pgw_notice_clone PgNotice n → PgNotice {
-    ^ @ PgNotice {
-        ( string_clone . n severity )
-        ( string_clone . n code )
-        ( string_clone . n message )
-        ( string_clone . n detail )
-        ( string_clone . n hint )
-    }
-}
-
-// "[SQLSTATE] message" — the one-line form lasterr keeps.
-@ pgw_notice_text PgNotice n → String {
-    : String out ( string_with_cap + 16 ( string_len . n message ) )
-    ( string_push_str out `[` )
-    ( string_append out . n code )
-    ( string_push_str out `] ` )
-    ( string_append out . n message )
-    ^ out
 }
 
 // RowDescription: the columns, with the format each will arrive in.
@@ -496,6 +474,16 @@ $ `stdlib/std/arc.nu`
     ? PgNotice err  // the ErrorResponse, when rc is 3
     i txn  // ReadyForQuery's status: 73 'I' idle, 84 'T' in a transaction, 69 'E' failed one
     b done
+    i ended  // statements completed: 0 none, 1 some, 2 one whose work a rollback leaves in place, too (__pgw_stays)
+}
+
+// Whether the statement with this command tag did what a later rollback does
+// not undo: it committed, or made or dropped a prepared statement.
+@ __pgw_stays ( Slice u ) b i off i len → b {
+    : ( Slice u ) tag ( slice_window [u] b off len )
+    ? | == len 6 == len 19 { ^ | ( slice_bytes_eq tag ( slice_of_str `COMMIT` ) ) ( slice_bytes_eq tag ( slice_of_str `PREPARE TRANSACTION` ) ) } {}
+    ? | | == len 7 == len 10 == len 14 { ^ | | ( slice_bytes_eq tag ( slice_of_str `PREPARE` ) ) ( slice_bytes_eq tag ( slice_of_str `DEALLOCATE` ) ) ( slice_bytes_eq tag ( slice_of_str `DEALLOCATE ALL` ) ) } {}
+    ^ F
 }
 
 @ pgw_collect_new → PgCollect { ^ ( pgw_collect_for ( pg_result_empty ) ) }
@@ -504,7 +492,7 @@ $ `stdlib/std/arc.nu`
 // statement, executed without a Describe (pgw_result_with) — or in the
 // columns its own RowDescription will say.
 @ pgw_collect_for sink PgResult res → PgCollect {
-    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F }
+    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 }
 }
 
 // One backend message, type `mtype`, body [off, end) of `buf`.
@@ -526,6 +514,7 @@ $ `stdlib/std/arc.nu`
         = . . c res tag_off ( vec_len [u] . . c res data )
         = . . c res tag_len - e off
         ( vec_extend_range [u] . . c res data buf off - e off )
+        = . c ended ? | == . c ended 2 ( __pgw_stays ( slice_from_vec [u] buf ) off - e off ) 2 1
         ^
     } {}
     ? == mtype 90 {
