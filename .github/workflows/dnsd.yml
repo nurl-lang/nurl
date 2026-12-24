@@ -1,12 +1,11 @@
 name: dnsd
 
-# packages/dnsd, the DNS server with a certificate: what its engine answers,
-# and that its certificate says exactly what the package's README says of it
-# (tests/certify_test.sh: M.safe, M.leak and N.cap proved, the kernel builds
-# the term, every function proved, nothing assumed, `nurl verify` passes).
-# Runs when the package, the standard library (the engine is made of a small
-# part of it, nurl-cert of much more), or the chain that makes the certificate
-# changes.
+# packages/dnsd, the DNS server with a certificate: what it answers, how its
+# sockets behave, and that the certificates of the engine and of the server say
+# exactly what the package's README says of them (tests/certify_test.sh).
+# Runs when the package changes, and every night against main: what changes
+# in the language, the standard library or the certifier is seen there, and
+# holds up nobody's pull request.
 
 on:
   push:
@@ -14,34 +13,15 @@ on:
     paths:
       - 'packages/dnsd/**'
       - '!packages/dnsd/**.md'
-      # what the engine is made of, and what makes and checks its certificate
-      - 'stdlib/**'
-      - '!stdlib/**.md'
-      - 'packages/nurl-cert/src/**'
-      - 'formal/**'
-      - '!formal/**.md'
-      - 'compiler/nurlc.nu'
-      - 'nurl.sh'
-      - 'tools/formal_cache_prune.sh'
-      - 'build.sh'
       - '.github/workflows/dnsd.yml'
   pull_request:
     branches: [main]
-    # (the push's paths above)
     paths:
       - 'packages/dnsd/**'
       - '!packages/dnsd/**.md'
-      # what the engine is made of, and what makes and checks its certificate
-      - 'stdlib/**'
-      - '!stdlib/**.md'
-      - 'packages/nurl-cert/src/**'
-      - 'formal/**'
-      - '!formal/**.md'
-      - 'compiler/nurlc.nu'
-      - 'nurl.sh'
-      - 'tools/formal_cache_prune.sh'
-      - 'build.sh'
       - '.github/workflows/dnsd.yml'
+  schedule:
+    - cron: '23 2 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -53,47 +33,12 @@ permissions:
 
 jobs:
   engine:
-    name: the engine's answers and its certificate
-    # The plain runner, not the image certify.yml uses: one pull less of it
-    # from Docker Hub, which counts them.
+    name: the answers, the sockets, the certificates
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - name: Install build deps (FFI libs)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config zstd python3-pip \
-            libcurl4-openssl-dev libssl-dev libsqlite3-dev \
-            libpq-dev zlib1g-dev libzstd-dev
-      - name: Install clang (LLVM release, pinned)
-        run: |
-          sudo ./tools/install-llvm.sh --link /usr/local/bin
-          clang --version
-      - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
-        # As certify.yml: bumping lean-toolchain means bumping this too.
-        env:
-          LEAN_VERSION: "4.35.0"
-          LEAN_SHA256: "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
-        run: |
-          want="leanprover/lean4:v${LEAN_VERSION}"
-          have="$(tr -d '[:space:]' < formal/lean-toolchain)"
-          if [ "$have" != "$want" ]; then
-            echo "formal/lean-toolchain says $have; this step pins $want: update LEAN_VERSION and LEAN_SHA256" >&2
-            exit 1
-          fi
-          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/lean.tar.zst \
-            "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/lean-${LEAN_VERSION}-linux.tar.zst"
-          echo "${LEAN_SHA256}  /tmp/lean.tar.zst" | sha256sum -c -
-          mkdir -p "$HOME/lean" "$HOME/leanbin"
-          tar --zstd -xf /tmp/lean.tar.zst -C "$HOME/lean"
-          for t in lake lean; do
-            printf '#!/bin/sh\nexec "%s" "$@"\n' "$HOME/lean/lean-${LEAN_VERSION}-linux/bin/$t" > "$HOME/leanbin/$t"
-            chmod +x "$HOME/leanbin/$t"
-          done
-          echo "$HOME/leanbin" >> "$GITHUB_PATH"
-      # (main's build, as certify.yml restores it; lake builds what changed)
+      # (main's build of the proofs, as certify.yml saves it; lake builds what changed)
       - name: Restore formal/'s Lake build
         uses: actions/cache/restore@v4
         with:
@@ -101,19 +46,16 @@ jobs:
           key: formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
           restore-keys: |
             formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
-      - name: Drop the build of a module with no source
-        shell: bash
-        run: tools/formal_cache_prune.sh
-      - name: Build the checker's modules
-        working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert
-      - name: Build the toolchain
-        run: ./build.sh --no-tests
-      - name: Build nurl-cert
-        env:
-          NURL_STDLIB: ${{ github.workspace }}
-        run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
-      - name: The certificate (tests/certify_test.sh)
+      - name: Clang, Lean, the checker's proofs, the toolchain, nurl-cert (tests/ci_setup.sh)
+        run: packages/dnsd/tests/ci_setup.sh
+      - name: Swap, since the server's certificate takes 14 of the machine's 16 GB
+        run: |
+          sudo fallocate -l 8G /swap.dnsd
+          sudo chmod 600 /swap.dnsd
+          sudo mkswap -q /swap.dnsd
+          sudo swapon /swap.dnsd
+          free -m
+      - name: The certificates (tests/certify_test.sh)
         shell: bash
         env:
           OUT: ${{ github.workspace }}/build/dnsd
@@ -122,23 +64,93 @@ jobs:
         run: python3 packages/dnsd/tests/engine_test.py build/dnsd/engine
       - name: Zone files (tests/zone_test.py)
         run: python3 packages/dnsd/tests/zone_test.py build/dnsd/engine
-      - name: Broken requests and zone files under the sanitizers (tests/fuzz.py)
+      - name: Answers (tests/answer_test.py)
+        run: python3 packages/dnsd/tests/answer_test.py build/dnsd/engine
+      - name: The same answers as NSD and Knot (tests/differential.py)
+        shell: bash
+        run: |
+          python3 -m pip install --quiet --break-system-packages dnspython==2.7.0
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends nsd knot
+          sudo systemctl stop nsd knot || true  # the test runs its own
+          nsd -v 2>&1 | head -1
+          knotd --version
+          python3 packages/dnsd/tests/differential.py --engine build/dnsd/engine --zones 60 --seed "$GITHUB_RUN_NUMBER"
+      - name: The same answers as NSD and Knot about the root zone (every night)
+        if: ${{ github.event_name != 'pull_request' }}
+        run: |
+          curl -fsS --retry 5 --retry-delay 10 -o root.zone https://www.internic.net/domain/root.zone
+          python3 packages/dnsd/tests/differential.py --engine build/dnsd/engine --zone . root.zone
+      - name: The server's sockets (tests/server_test.py), as root for --user and port 0
+        run: sudo python3 packages/dnsd/tests/server_test.py build/dnsd/server
+      - name: Floods, slow clients and packet loss (tests/load_test.py)
+        run: |
+          python3 packages/dnsd/tests/load_test.py build/dnsd/server --seconds 30 --p99 200
+          sudo python3 packages/dnsd/tests/load_test.py build/dnsd/server --seconds 20 --loss 0.05
+      - name: All of it under the sanitizers, and broken requests, zone files and TCP streams (tests/fuzz.py)
         shell: bash
         env:
           NURL_STDLIB: ${{ github.workspace }}
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
         run: |
-          python3 -m pip install --quiet --break-system-packages dnspython==2.7.0
-          (cd packages/dnsd && NURL_SAN=1 ../../nurl.sh src/engine.nu ../../build/dnsd/engine_san)
-          python3 packages/dnsd/tests/zone_test.py build/dnsd/engine_san
-          python3 packages/dnsd/tests/fuzz.py --engine build/dnsd/engine_san --requests 100000 --zones 2000
-      - name: Keep the bundle
-        if: ${{ !cancelled() && hashFiles('build/dnsd/engine.cert/manifest.json') != '' }}
+          cd packages/dnsd
+          NURL_SAN=1 ../../nurl.sh src/engine.nu ../../build/dnsd/engine_san
+          NURL_SAN=1 ../../nurl.sh src/main.nu ../../build/dnsd/server_san
+          python3 tests/zone_test.py ../../build/dnsd/engine_san
+          python3 tests/answer_test.py ../../build/dnsd/engine_san
+          python3 tests/server_test.py ../../build/dnsd/server_san
+          python3 tests/fuzz.py --engine ../../build/dnsd/engine_san --server ../../build/dnsd/server_san \
+              --requests 100000 --zones 2000 --connections 5000
+      - name: Mistakes put in on purpose are refused (tests/mutants.py)
+        run: python3 packages/dnsd/tests/mutants.py
+      - name: Pack the binaries and their bundles
+        if: ${{ !cancelled() && hashFiles('build/dnsd/server.cert/manifest.json') != '' }}
+        run: tar -C build/dnsd -czf dnsd-certificate.tar.gz engine engine.cert server server.cert
+      - name: Ship them
+        if: ${{ !cancelled() && hashFiles('dnsd-certificate.tar.gz') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: dnsd-engine-certificate
-          path: |
-            build/dnsd/engine
-            build/dnsd/engine.cert
-          retention-days: 30
+          name: dnsd-certificate
+          path: dnsd-certificate.tar.gz
+          retention-days: 90
           if-no-files-found: error
+
+  verify:
+    # What anybody can do with what is shipped: a machine that did not make the
+    # certificate checks the bundle and the binary.
+    name: the shipped bundles and binaries, verified on another machine
+    needs: engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # (main's build of the proofs, as certify.yml saves it; lake builds what changed)
+      - name: Restore formal/'s Lake build
+        uses: actions/cache/restore@v4
+        with:
+          path: formal/.lake
+          key: formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
+          restore-keys: |
+            formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
+      - name: Clang, Lean, the checker's proofs, the toolchain, nurl-cert (tests/ci_setup.sh)
+        run: packages/dnsd/tests/ci_setup.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: dnsd-certificate
+          path: shipped
+      - name: Swap, as above
+        run: |
+          sudo fallocate -l 8G /swap.dnsd
+          sudo chmod 600 /swap.dnsd
+          sudo mkswap -q /swap.dnsd
+          sudo swapon /swap.dnsd
+      - name: nurl verify
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+          NURL_FORMAL: ${{ github.workspace }}/formal
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+        run: |
+          tar -C shipped -xzf shipped/dnsd-certificate.tar.gz
+          cd packages/dnsd
+          ../../nurl.sh verify ../../shipped/engine.cert --binary ../../shipped/engine
+          ../../nurl.sh verify ../../shipped/server.cert --binary ../../shipped/server

@@ -198,8 +198,19 @@ theorem Cert.m_race : ∀ C, A3.Reach … C → ¬ A3.Race P C
 - `M.leak` for a threaded program is A3's leak clause: once every thread
   has finished, nothing is allocated. It says nothing of a run a panic
   ends.
-- A program with a module global set at start by a function is
-  `unsupported` (below, "Code outside `main`").
+- A module global set at start by a function (`: ( Channel i ) g ( make )`)
+  is one of the term's `globals` (A3.6, AGORA-1639): the function that makes
+  it and its type. Program.lean names `spawns` too then, empty where the
+  program spawns nothing, and the claims come from `C.certOKGB`
+  (`formal/C/CertG.lean`): each `make`, run in order before `main`, and
+  `main` from every start they can leave. The binary never releases what
+  such a global holds, nor does the model, and the leak claim says so ("but
+  what its module globals hold"). A use of the global is a share of its own.
+  Not certified: a global whose type does not synchronise itself in the
+  model, and one made by a function that can start a thread or a fiber
+  (`cert_make_starts_thread`, asked again by `verify`): the model makes the
+  globals on one thread. (A thread that may run the program's code: the
+  runtime's own helpers, the name lookup's and the reactor's, run none.)
 
 ### M.unsafe
 
@@ -221,8 +232,9 @@ only when nurlc compiled no LLVM IR.
 A program with functions the translation does not cover still gets claims,
 conditional on those functions. A program gets a conditional certificate
 when every function the translation leaves out can be stubbed and at least
-one of its own functions is translated; otherwise it is `unsupported`, with
-the first function's reason. Let `A` be the indices of the assumed
+one of its own functions is translated; otherwise it is `unsupported`, and
+the reason names the first of its own functions that is neither translated
+nor assumed, with why (AGORA-1644). Let `A` be the indices of the assumed
 functions: the program's own functions the translation does not cover
 (every `unsafe` one among them), and each library function a function of
 the program calls that the translation can stub. `Program.lean` holds, at
@@ -230,7 +242,14 @@ each index in `A`, a **stub**: the function's signature, with a body
 `.seq s .panic` in which `s` calls exactly the real body's callees and
 changes elements through a borrow (`Stmt.hasThru`) exactly when the real
 body does. Signature, callees and `hasThru` come from the core IR's `fn`,
-`v` and `sum` lines, without translating the body. `Program.lean` lists
+`v` and `sum` lines, without translating the body. A call of a function the
+program does not hold (a foreign one, or the library's with no stub of its
+own) is one a completion runs in place (AGORA-1644): the closures it is
+handed are among the callees, and it counts as a change through a borrow
+unless its summary shows that it changes nothing but what the body itself
+made. One that may call the program back in another way (a method through a
+`dyn` value, an instance over a type whose traits the program implements)
+is not answered for, and its caller is not assumed. `Program.lean` lists
 `A` as `def assumed : List Nat := […]`.
 
 This works because the typing of one function reads of the others only
@@ -342,7 +361,7 @@ runs that do not exhaust the machine.
 
 The classes outside the process are `stdio.out`, `stdio.err`, `stdio.in`,
 `fs.read`, `fs.write`, `fs.meta`, `net.connect`, `net.listen`, `net.dns`,
-`net.io`, `fd`, `fd.std`, `proc.exec`, `proc.signal`, `sys.info`, `env`,
+`net.io`, `fd`, `fd.std`, `proc.exec`, `proc.signal`, `proc.user`, `sys.info`, `env`,
 `args`, `clock`, `random`, `thread`, `device`, `exit` and `panic`, and
 `ffi.unknown` for a runtime function the table has no row for. `compute`
 and `mem` stay inside the process.
@@ -432,11 +451,13 @@ tested (`tools/ncore/interp.sh`), not proved.
 
 ### Code outside `main`
 
-The term's entry is a call of `main`, and every claim is about its runs.
-Code the binary runs where the core IR shows no call refuses the program
-rather than being passed over: a global's start-up initialiser (the core
-IR's `init` record), and a handle type of the program's own with a copy,
-share, trace or thread-crossing hook (`X_clone`, `X_share`, `X_trace`,
+The term's entry is a call of `main`, and every claim is about its runs,
+and about what runs before it: the functions that make the module globals
+set at start (the core IR's `init` records), which the term declares in
+`globals` and the claims run first, in order (`A3.Made`). Other code the
+binary runs where the core IR shows no call refuses the program rather than
+being passed over: a handle type of the program's own with a copy, share,
+trace or thread-crossing hook (`X_clone`, `X_share`, `X_trace`,
 `X_sendck`; nurlc marks the type's `ty` line `k`), which makes every
 function with a value of the type `unsupported`.
 [`TRANSLATION_TRUST.md`](TRANSLATION_TRUST.md#code-the-binary-runs-that-no-statement-of-the-core-ir-shows)
@@ -765,7 +786,7 @@ One row per thing the claims rest on and do not prove, in this order:
 | `claim-definitions` | the claims' definitions: A2's semantics (A3's over A2's for a threaded program); [`formal/CLAIM.md`](../../formal/CLAIM.md) is their review document |
 | `translation` | (without Elab.lean) `nurlc --emit-core`, then the translator `tolean.nu` |
 | `core-ir-words` | (with Elab.lean, in place of `translation`) `nurlc --emit-core` and the split of Program.core into words (`words.nu`); verify makes Elab.lean again from Program.core |
-| `enc-…` | (with Elab.lean) one row per encoding the term uses, how a part of the core IR is read as the calculus: `enc-numbers` (always), `enc-raw-text`, `enc-shapes`, `enc-destructors`, `enc-closures`, `enc-threads`, `enc-channels`, `enc-cells`, `enc-summaries`. Read off Program.lean's constructors (`cert_enc_ids`), generously: a row may be named where its encoding is not used, never left out where it is ([`TRANSLATION_TRUST.md`](TRANSLATION_TRUST.md#the-encodings)) |
+| `enc-…` | (with Elab.lean) one row per encoding the term uses, how a part of the core IR is read as the calculus: `enc-numbers` (always), `enc-raw-text`, `enc-shapes`, `enc-destructors`, `enc-closures`, `enc-threads`, `enc-channels`, `enc-cells`, `enc-summaries`, `enc-globals`. Read off Program.lean's constructors (`cert_enc_ids`), generously: a row may be named where its encoding is not used, never left out where it is ([`TRANSLATION_TRUST.md`](TRANSLATION_TRUST.md#the-encodings)) |
 | `library-summaries` | the standard library as the term has it: A2 primitives and declared summaries |
 | `lib-summary:<name>` | one row per library summary the program's non-assumed functions use, read from `formal/B/Summaries.lean`: `proved` (the row holds a refinement, `B.Refines`), `model` or `assumed`. An `assumed` or `model` row is also a premise of `M.safe`, `M.leak` and `M.race`. verify fails a summary with no row or a mismatched one |
 | `llvm-path-extractor` | (with Drops.lean) the extractor from Program.ll to `D.FnCFG`, and that a function's graph is its A2 body's |
@@ -895,8 +916,8 @@ base"), and:
   linker, the operating system and the C runtime; Drops.lean checks the
   LLVM IR's drop paths only.
 - A program that uses a form the translation does not cover is
-  `unsupported`, or conditional on the functions that use it. Module
-  globals set at start by a function, a handle type of the program's own
+  `unsupported`, or conditional on the functions that use it. A module
+  global made by a function that can start a thread, a handle type of the program's own
   with a copy, share, trace or crossing hook, a spawned closure used again
   after its spawn, and the forms [`formal/CLAIM.md`](../../formal/CLAIM.md)
   lists as outside A2 and A3 are among them.
