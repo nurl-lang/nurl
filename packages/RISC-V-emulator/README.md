@@ -23,8 +23,12 @@ runs. A file it maps is a copy of what the file held then. With
 `--deterministic` its clocks count instructions and its random bytes come from
 a fixed seed, so every run is the same.
 
-`--fuel` counts instructions, not time: a program that sleeps or waits for its
-input uses none. Under `--deterministic` it does not sleep.
+`--fuel` counts instructions, not time: a program that sleeps, waits for its
+input or reads a file uses none while it does. Under `--deterministic` it does
+not sleep. A file is read on the thread that runs the machine and takes as
+long as its storage does, so a `--dir` on a network mount that may hang can
+hold the emulator up; a host that must not wait gives the machine a thread of
+its own.
 
 The exit status is the program's own. When the program faults it is 128 plus
 the number of the signal Linux would have sent, 124 when the fuel runs out,

@@ -97,6 +97,7 @@ $ `run.nu`
 
 // Let the process read what lies under a directory; without one it can open
 // no file at all. F, with nothing allowed, when there is none of that name.
+// Its reads wait for the storage there, on the thread that runs the machine.
 @ proc_allow_dir Proc p s dir → b {
     : String path ?? ( path_canonical ( path_new dir ) ) { T c → ( string_from ( path_str c ) ) F _ → { ^ F } }
     : FileStat st ?? ( fs_stat ( string_data path ) ) { T x → x F _ → { ^ F } }
