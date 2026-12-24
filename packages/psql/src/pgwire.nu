@@ -50,6 +50,7 @@ $ `stdlib/std/arc.nu`
 : i PG_TIMESTAMPTZ 1184
 : i PG_NUMERIC 1700
 : i PG_UUID 2950
+: i PG_JSONB 3802
 
 // Microseconds and days between the Unix epoch and PostgreSQL's
 // (2000-01-01), the origin of its binary date and timestamp.
@@ -124,29 +125,13 @@ $ `stdlib/std/arc.nu`
 @ _pg_cols PgResult r → ( Vec PgCol ) { ^ ( arc_get [( Vec PgCol )] . r cols ) }
 
 // ── byte helpers ──────────────────────────────────────────────────
-@ pgw_put16 ( Vec u ) v i n → v {
-    ( vec_push [u] v # u & >> n 8 255 )
-    ( vec_push [u] v # u & n 255 )
-}
+@ pgw_put16 ( Vec u ) v i n → v { ( bytes_push_u16_be v # u16 & n 65535 ) }
 
-@ pgw_put32 ( Vec u ) v i n → v {
-    ( vec_push [u] v # u & >> n 24 255 )
-    ( vec_push [u] v # u & >> n 16 255 )
-    ( vec_push [u] v # u & >> n 8 255 )
-    ( vec_push [u] v # u & n 255 )
-}
+@ pgw_put32 ( Vec u ) v i n → v { ( bytes_push_u32_be v # u32 & n 4294967295 ) }
 
-@ pgw_put64 ( Vec u ) v i n → v {
-    ( pgw_put32 v & >> n 32 4294967295 )
-    ( pgw_put32 v & n 4294967295 )
-}
+@ pgw_put64 ( Vec u ) v i n → v { ( bytes_push_u64_be v # u64 n ) }
 
-@ pgw_put_slice ( Vec u ) v ( Slice u ) b → v {
-    : i n ( slice_len [u] b )
-    ( vec_reserve [u] v n )
-    : ~ i k 0
-    ~ < k n { ( vec_push [u] v # u ( slice_byte b k ) ) = k + k 1 }
-}
+@ pgw_put_slice ( Vec u ) v ( Slice u ) b → v { ( bytes_extend_slice v b ) }
 
 @ pgw_put_raw ( Vec u ) v s raw → v { ( pgw_put_slice v ( slice_of_str raw ) ) }
 
@@ -255,6 +240,17 @@ $ `stdlib/std/arc.nu`
 
 @ pgw_sync ( Vec u ) out → v {
     ( vec_push [u] out # u 83 )
+    ( pgw_put32 out 4 )
+}
+
+// What came so far is to be sent, though no Sync ends it.
+@ pgw_flush ( Vec u ) out → v {
+    ( vec_push [u] out # u 72 )
+    ( pgw_put32 out 4 )
+}
+
+@ pgw_copy_done ( Vec u ) out → v {
+    ( vec_push [u] out # u 99 )
     ( pgw_put32 out 4 )
 }
 

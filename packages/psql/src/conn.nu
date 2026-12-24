@@ -135,6 +135,7 @@ $ `stdlib/std/arc.nu`
     i sent_id  // the requests below it were handed to the socket
     b driving  // a request is driving the socket
     b broken  // the stream is lost: every request fails at once
+    b copying  // a COPY has the connection to itself: every other request fails at once
     b dirty  // a statement ran that changes more than data (_pg_mark)
     b scoped  // a transaction's closure is running (session.nu)
     i txn  // the last ReadyForQuery status: 73 idle, 84 in a transaction, 69 failed one
@@ -280,7 +281,7 @@ $ `stdlib/std/arc.nu`
 
 // One read onto rxbuf, first dropping the bytes already read when they
 // are the larger part of it. F on EOF or error.
-@ __pg_fill inout PgConnImpl c → b {
+@ _pg_fill inout PgConnImpl c → b {
     ? > . c rpos 0 {
         ? | >= . c rpos ( vec_len [u] . c rxbuf ) >= * . c rpos 2 ( vec_len [u] . c rxbuf ) {
             ( bytes_drop_front . c rxbuf . c rpos )
@@ -312,9 +313,16 @@ $ `stdlib/std/arc.nu`
     ^ id
 }
 
+// Why no request may be queued now. One beside a COPY could only wait for its
+// end, and on the fiber the COPY is on, that is for ever.
+@ _pg_shut inout PgTx t → PgError {
+    ? . t broken { ^ ( pg_error # PgErrKind PgConnFail ) } {}
+    ^ ( pg_error_text # PgErrKind PgMisuse `a COPY is open on this connection: end it before anything else` )
+}
+
 // Take the socket if nobody drives it (send side held): T when this
 // request is now the driver.
-@ __pg_claim inout PgTx t → b {
+@ _pg_claim inout PgTx t → b {
     ? . t driving { ^ F } {}
     = . t driving T
     ^ T
@@ -352,7 +360,7 @@ $ `stdlib/std/arc.nu`
 // given before, and neither buffer is ever moved. A buffer a very large
 // batch grew is let go, so its size is not kept for the connection's
 // life. F when the write failed.
-@ __pg_send_queued PgConn h inout PgConnImpl c → b {
+@ _pg_send_queued PgConn h inout PgConnImpl c → b {
     : ~ PgTx t ( locked_take [PgTx] . h tx )
     ( bytes_extend_bytes . c txbuf . t buf )
     ( vec_clear [u] . t buf )
@@ -366,6 +374,35 @@ $ `stdlib/std/arc.nu`
     ( vec_clear [u] . c txbuf )
     ? > ( vec_cap [u] . c txbuf ) PG_BUF_KEEP { = . c txbuf ( vec_with_cap [u] 1024 ) } {}
     ^ ok
+}
+
+// The driver goes. The socket goes to the next waiting request, or nobody
+// drives. A lost stream fails every request still on its way but `id`, whose
+// caller knows. The answer: whether `id` had been sent.
+@ _pg_leave PgConn h i id b lost → b {
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    ? lost {
+        = . t broken T
+        = . t driving F
+        ~ > ( vec_len [PgSlot] . t pending ) 0 {
+            ?? ( vec_remove [PgSlot] . t pending 0 ) {
+                T sl → {
+                    ? != . sl id id {
+                        : b _sent ( chan_send [PgReply] . sl ch @ PgReply { F ( __pg_lost < . sl id . t sent_id ) } )
+                    } {}
+                }
+                F → {}
+            }
+        }
+    } {
+        ?? ( vec_get [PgSlot] . t pending 0 ) {
+            T sl → { : b _sent ( chan_send [PgReply] . sl ch @ PgReply { T ( pgw_collect_for ( pgw_result_with . t nocols ) ) } ) }
+            F → { = . t driving F }
+        }
+    }
+    : b sent < id . t sent_id
+    ( locked_restore [PgTx] . h tx t )
+    ^ sent
 }
 
 // Drive the socket until the answer to request `id` is in: write what is
@@ -419,42 +456,19 @@ $ `stdlib/std/arc.nu`
         }
         ? & ! have ! lost {
             // What was queued goes out, then the next answer is read.
-            ? ! ( __pg_send_queued h c ) { = . c broken T = lost T } {}
-            ? ! lost { ? ! ( __pg_fill c ) { = lost T } {} } {}
+            ? ! ( _pg_send_queued h c ) { = . c broken T = lost T } {}
+            ? ! lost { ? ! ( _pg_fill c ) { = lost T } {} } {}
         } {}
     }
     // Leaving with its own answer: what was queued meanwhile goes out
     // first, so the next requests are on the wire while the socket
     // changes hands rather than after.
     ? & have ! lost {
-        ? ! ( __pg_send_queued h c ) { = . c broken T = lost T } {}
+        ? ! ( _pg_send_queued h c ) { = . c broken T = lost T } {}
     } {}
     ? lost { = . c broken T } {}
     ( locked_restore [PgConnImpl] . h io c )
-    // The socket goes to the next waiting request, or nobody drives. A lost
-    // stream fails every request still on its way, this one included.
-    : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? lost {
-        = . t broken T
-        = . t driving F
-        ~ > ( vec_len [PgSlot] . t pending ) 0 {
-            ?? ( vec_remove [PgSlot] . t pending 0 ) {
-                T sl → {
-                    ? != . sl id id {
-                        : b _sent ( chan_send [PgReply] . sl ch @ PgReply { F ( __pg_lost < . sl id . t sent_id ) } )
-                    } {}
-                }
-                F → {}
-            }
-        }
-    } {
-        ?? ( vec_get [PgSlot] . t pending 0 ) {
-            T sl → { : b _sent ( chan_send [PgReply] . sl ch @ PgReply { T ( pgw_collect_for ( pgw_result_with . t nocols ) ) } ) }
-            F → { = . t driving F }
-        }
-    }
-    : b sent < id . t sent_id
-    ( locked_restore [PgTx] . h tx t )
+    : b sent ( _pg_leave h id lost )
     // Its own answer — or, when the stream was lost before it came, the
     // lost stream's.
     ^ ?? mine { T x → x F → ( __pg_lost sent ) }
@@ -506,7 +520,7 @@ $ `stdlib/std/arc.nu`
         ( pgw_collect_feed col mtype . c rxbuf + at 5 + at n )
         = . c rpos + at n
         // A COPY in a script: the server waits for data that nobody brings.
-        ? == mtype 71 { ( pgw_copy_fail . c txbuf `a script has no data for COPY FROM STDIN` ) } {}
+        ? == mtype 71 { ( pgw_copy_fail . c txbuf `a script has no data for COPY FROM STDIN: use pg_copy_in` ) } {}
         ? . col done { ^ @ !PgCollect i { T col } } {}
     }
     ^ @ !PgCollect i { F -1 }
@@ -518,7 +532,7 @@ $ `stdlib/std/arc.nu`
 // The answer is lent: a caller whose answer succeeded moves its rows out
 // itself (`. col res`), so a result is never copied on its way to the
 // caller.
-@ __pg_fail PgCollect col i kept → PgError {
+@ _pg_fail PgCollect col i kept → PgError {
     ? == . col rc 3 {
         ?? . col err {
             T n → {
@@ -566,7 +580,7 @@ $ `stdlib/std/arc.nu`
             = . c rpos + at n
             ^ @ !PgMsg PgError { T @ PgMsg { mtype payload } }
         } {}
-        ? ! ( __pg_fill c ) { ^ @ !PgMsg PgError { F ( pg_error_text # PgErrKind PgConnFail `the server hung up during the login` ) } } {}
+        ? ! ( _pg_fill c ) { ^ @ !PgMsg PgError { F ( pg_error_text # PgErrKind PgConnFail `the server hung up during the login` ) } } {}
     }
 }
 
@@ -866,6 +880,7 @@ $ `stdlib/std/arc.nu`
         0
         F
         F
+        F  // copying
         F
         F
         . c txn
@@ -890,20 +905,21 @@ $ `stdlib/std/arc.nu`
 @ _pg_script PgConn h s sql → !PgResult PgError {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken {
+    ? | . t broken . t copying {
+        : PgError why ( _pg_shut t )
         ( locked_restore [PgTx] . h tx t )
-        ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+        ^ @ !PgResult PgError { F why }
     } {}
     ( pgw_query . t buf sql )
     : i id ( __pg_slot_plain t ch )
-    : b drive ( __pg_claim t )
+    : b drive ( _pg_claim t )
     ( locked_restore [PgTx] . h tx t )
     : PgCollect col ( __pg_wait h ch id drive )
     ? & == . col rc 0 == . col copy 2 {
-        ^ @ !PgResult PgError { F ( pg_error_text # PgErrKind PgMisuse `the script ran, but the data of its COPY TO STDOUT went nowhere` ) }
+        ^ @ !PgResult PgError { F ( pg_error_text # PgErrKind PgMisuse `the script ran, but the data of its COPY TO STDOUT went nowhere: use pg_copy_out` ) }
     } {}
     ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
-    ^ @ !PgResult PgError { F ( __pg_fail col ( __pg_script_kept col sql ) ) }
+    ^ @ !PgResult PgError { F ( _pg_fail col ( __pg_script_kept col sql ) ) }
 }
 
 // ── extended query: parameters, binary cells, the statement cache ──
@@ -968,25 +984,39 @@ $ `stdlib/std/arc.nu`
     }
 }
 
+// Parse `sql` under that name; the answer has its parameters and columns.
+@ _pg_describe PgConn h s name s sql → !PgCollect PgError {
+    : ( Channel PgReply ) ch ( chan_new [PgReply] )
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    ? | . t broken . t copying {
+        : PgError why ( _pg_shut t )
+        ( locked_restore [PgTx] . h tx t )
+        ^ @ !PgCollect PgError { F why }
+    } {}
+    ( pgw_parse . t buf name sql )
+    ( pgw_describe . t buf 83 name )
+    ( pgw_sync . t buf )
+    : i id ( __pg_slot_plain t ch )
+    : b drive ( _pg_claim t )
+    ( locked_restore [PgTx] . h tx t )
+    : PgCollect col ( __pg_wait h ch id drive )
+    ? != . col rc 0 { ^ @ !PgCollect PgError { F ( _pg_fail col 0 ) } } {}
+    ^ @ !PgCollect PgError { T col }
+}
+
+@ __pg_clock PgConn h → i {
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    : i now . t clock
+    ( locked_restore [PgTx] . h tx t )
+    ^ now
+}
+
 // Parse + Describe + Sync under `name`: the statement as the server sees
 // it, the formats its results will be asked in decided from the columns.
 @ __pg_prepare PgConn h s sql i seq → !PgStmt PgError {
     : String name ( __pg_stmt_name seq )
-    : ( Channel PgReply ) ch ( chan_new [PgReply] )
-    : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken {
-        ( locked_restore [PgTx] . h tx t )
-        ^ @ !PgStmt PgError { F ( pg_error # PgErrKind PgConnFail ) }
-    } {}
-    ( pgw_parse . t buf ( string_data name ) sql )
-    ( pgw_describe . t buf 83 ( string_data name ) )
-    ( pgw_sync . t buf )
-    : i id ( __pg_slot_plain t ch )
-    : b drive ( __pg_claim t )
-    : i clock . t clock
-    ( locked_restore [PgTx] . h tx t )
-    : PgCollect col ( __pg_wait h ch id drive )
-    ? != . col rc 0 { ^ @ !PgStmt PgError { F ( __pg_fail col 0 ) } } {}
+    : PgCollect col \ ( _pg_describe h ( string_data name ) sql )
+    : i clock ( __pg_clock h )
     // The columns, each in the format it will be asked in.
     : ( Vec PgCol ) desc ( _pg_cols . col res )
     : i nc ( vec_len [PgCol] desc )
@@ -1052,9 +1082,10 @@ $ `stdlib/std/arc.nu`
     ~ T {
         : ( Channel PgReply ) ch ( chan_new [PgReply] )
         : ~ PgTx t ( locked_take [PgTx] . h tx )
-        ? . t broken {
+        ? | . t broken . t copying {
+            : PgError why ( _pg_shut t )
             ( locked_restore [PgTx] . h tx t )
-            ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+            ^ @ !PgResult PgError { F why }
         } {}
         = . t clock + . t clock 1
         : i at ? > . t stmt_cap 0 ( __pg_stmt_find t sql hsh ) -1
@@ -1075,7 +1106,7 @@ $ `stdlib/std/arc.nu`
             : i id ( __pg_slot t ch . st cols )
             : i sseq . st seq
             ( vec_push [PgStmt] . t stmts st )
-            : b drive ( __pg_claim t )
+            : b drive ( _pg_claim t )
             ( locked_restore [PgTx] . h tx t )
             : PgCollect col ( __pg_wait h ch id drive )
             // A stale statement outside a transaction failed before it did
@@ -1085,7 +1116,7 @@ $ `stdlib/std/arc.nu`
                 ( __pg_forget h ( __pg_stmt_name sseq ) )
             } {
                 ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
-                ^ @ !PgResult PgError { F ( __pg_fail col ( __pg_kept col sql ) ) }
+                ^ @ !PgResult PgError { F ( _pg_fail col ( __pg_kept col sql ) ) }
             }
         } {
             // Not cached, or no cache: prepare under a name of its own (an
@@ -1096,9 +1127,12 @@ $ `stdlib/std/arc.nu`
             ( locked_restore [PgTx] . h tx t )
             : PgStmt st \ ( __pg_prepare h sql seq )
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
-            ? . t2 broken {
+            ? | . t2 broken . t2 copying {
+                : PgError why ( _pg_shut t2 )
+                // The server has the statement: kept, it is closed like any other.
+                ( vec_push [PgStmt] . t2 stmts st )
                 ( locked_restore [PgTx] . h tx t2 )
-                ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+                ^ @ !PgResult PgError { F why }
             } {}
             ( pgw_bind . t2 buf portal ( string_data . st name ) args . st param_oids . st rfmts )
             ( pgw_execute . t2 buf portal max )
@@ -1115,11 +1149,11 @@ $ `stdlib/std/arc.nu`
                 ? <= . t2 stmt_cap 0 { ( __pg_stmt_trim t2 1 ) } {}
             }
             ( pgw_sync . t2 buf )
-            : b drive ( __pg_claim t2 )
+            : b drive ( _pg_claim t2 )
             ( locked_restore [PgTx] . h tx t2 )
             : PgCollect col ( __pg_wait h ch id drive )
             ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
-            ^ @ !PgResult PgError { F ( __pg_fail col ( __pg_kept col sql ) ) }
+            ^ @ !PgResult PgError { F ( _pg_fail col ( __pg_kept col sql ) ) }
         }
     }
     ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgProtocol ) }
@@ -1129,29 +1163,31 @@ $ `stdlib/std/arc.nu`
 @ _pg_fetch PgConn h s portal i max ( Arc ( Vec PgCol ) ) cols → !PgResult PgError {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken {
+    ? | . t broken . t copying {
+        : PgError why ( _pg_shut t )
         ( locked_restore [PgTx] . h tx t )
-        ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+        ^ @ !PgResult PgError { F why }
     } {}
     ( pgw_execute . t buf portal max )
     ( pgw_sync . t buf )
     : i id ( __pg_slot t ch cols )
-    : b drive ( __pg_claim t )
+    : b drive ( _pg_claim t )
     ( locked_restore [PgTx] . h tx t )
     : PgCollect col ( __pg_wait h ch id drive )
     ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
-    ^ @ !PgResult PgError { F ( __pg_fail col 0 ) }
+    ^ @ !PgResult PgError { F ( _pg_fail col 0 ) }
 }
 
 // Close a portal. An error is a lost connection, and the portal is gone with it.
 @ _pg_close_portal PgConn h s portal → v {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken { ( locked_restore [PgTx] . h tx t ) ^ } {}
+    // (A COPY has the connection to itself: the portal ends with the transaction.)
+    ? | . t broken . t copying { ( locked_restore [PgTx] . h tx t ) ^ } {}
     ( pgw_close . t buf 80 portal )
     ( pgw_sync . t buf )
     : i id ( __pg_slot_plain t ch )
-    : b drive ( __pg_claim t )
+    : b drive ( _pg_claim t )
     ( locked_restore [PgTx] . h tx t )
     : PgCollect _col ( __pg_wait h ch id drive )
 }
@@ -1177,9 +1213,10 @@ $ `stdlib/std/arc.nu`
         // One channel for the lot: the answers come back in order.
         : ( Channel PgReply ) ch ( chan_new [PgReply] )
         : ~ PgTx t ( locked_take [PgTx] . h tx )
-        ? . t broken {
+        ? | . t broken . t copying {
+            : PgError why ( _pg_shut t )
             ( locked_restore [PgTx] . h tx t )
-            ^ @ !( Vec PgResult ) PgError { F ( pg_error # PgErrKind PgConnFail ) }
+            ^ @ !( Vec PgResult ) PgError { F why }
         } {}
         = . t clock + . t clock 1
         : i at ? > . t stmt_cap 0 ( __pg_stmt_find t sql hsh ) -1
@@ -1203,7 +1240,7 @@ $ `stdlib/std/arc.nu`
             }
             : i sseq . st seq
             ( vec_push [PgStmt] . t stmts st )
-            : b drive ( __pg_claim t )
+            : b drive ( _pg_claim t )
             ( locked_restore [PgTx] . h tx t )
             ?? ( __pg_wait_all h sql ch first n drive == tries 0 out ) {
                 T retry → {
@@ -1224,9 +1261,12 @@ $ `stdlib/std/arc.nu`
                 F e → { ^ @ !( Vec PgResult ) PgError { F e } }
             }
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
-            ? . t2 broken {
+            ? | . t2 broken . t2 copying {
+                : PgError why ( _pg_shut t2 )
+                // The server has the statement: kept, it is closed like any other.
+                ( vec_push [PgStmt] . t2 stmts st )
                 ( locked_restore [PgTx] . h tx t2 )
-                ^ @ !( Vec PgResult ) PgError { F ( pg_error # PgErrKind PgConnFail ) }
+                ^ @ !( Vec PgResult ) PgError { F why }
             } {}
             // Into the cache, as _pg_extended does — or, with no room or
             // a twin prepared meanwhile, closed by the last run, before its
@@ -1249,7 +1289,7 @@ $ `stdlib/std/arc.nu`
                 ( __pg_stmt_trim t2 . t2 stmt_cap )
                 ( vec_push [PgStmt] . t2 stmts st )
             } {}
-            : b drive ( __pg_claim t2 )
+            : b drive ( _pg_claim t2 )
             ( locked_restore [PgTx] . h tx t2 )
             ?? ( __pg_wait_all h sql ch first n drive F out ) {
                 T _ → { ^ @ !( Vec PgResult ) PgError { T out } }
@@ -1283,7 +1323,7 @@ $ `stdlib/std/arc.nu`
             ? ! failed { ( vec_push [PgResult] out . col res ) } {}
         } {
             ? & & & may_retry == k 0 == . col rc 3 & == . col txn 73 . col stale { = stale T } {}
-            : PgError e ( __pg_fail col ( __pg_kept col sql ) )
+            : PgError e ( _pg_fail col ( __pg_kept col sql ) )
             ?? ( pg_err_retry e ) { PgRetryUnknown → { = partial T } _ → {} }
             ? ! failed {
                 = failed T

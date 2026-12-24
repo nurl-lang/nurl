@@ -128,4 +128,4 @@ $ `err.nu`
     `this statement changes the session for whoever uses the connection next: take one of your own (pg_session)` )
 }
 
-@ _pg_no_copy → PgError { ^ ( pg_error_text # PgErrKind PgMisuse `COPY does not run as a query` ) }
+@ _pg_no_copy → PgError { ^ ( pg_error_text # PgErrKind PgMisuse `COPY does not run as a query: use pg_copy_rows, pg_copy_in or pg_copy_out` ) }
