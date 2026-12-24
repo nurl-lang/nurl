@@ -363,7 +363,12 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   the memory entry every other caller uses. Call sites are `call rel32`,
   linked to the callee when it is compiled — every function's code lives in
   one address-space reservation, so every link reaches. Leaves that need no
-  frame get none. `call_indirect` checks the signature inline.
+  frame get none. `call_indirect` passes its arguments in registers as well:
+  every function has a two-word descriptor, its signature's id and its
+  register entry, and the id is filled in only once the entry exists. One
+  comparison therefore stands for null entry, signature, import and "not
+  compiled yet"; whatever it refuses goes through the memory entry or the
+  bridge, which traps with the interpreter's message.
 - **Instruction selection.** Division and remainder by a constant become
   shifts or a multiply by the reciprocal; `memory.copy` / `memory.fill` run
   inline when the ranges are in bounds; a compare feeding the selects behind
