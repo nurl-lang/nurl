@@ -176,7 +176,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
-    closure_reads_a_borrowed_parameter numbers_taken_inout fields_pushed_into_and_read_out elements_of_a_fields_vec_read arc_payload_read cursor_over_a_vec_handed_back \
+    closure_reads_a_borrowed_parameter numbers_taken_inout fields_pushed_into_and_read_out elements_of_a_fields_vec_read arc_payload_read cursor_over_a_vec_handed_back scalar_instructions \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
