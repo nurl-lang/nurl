@@ -71,6 +71,25 @@ unsafe @ vec_field ( Vec RecV ) a → v {
     = . p 0 c
 }
 
+// Three fields replaced: each old value is released once, whichever one's
+// destructor panics.
+: Three { ? E a ( Vec E ) b ? E d i k }
+
+unsafe @ three_fields ( Vec Three ) v b by_call → v {
+    : *Three p ( vec_data [Three] v )
+    : ~ Three c . p 0
+    = . c a ( opt 7 )
+    = . c b ( vec 8 )
+    = . c d ( opt 9 )
+    ? by_call { ( vec_put_back [Three] v 0 c ) } { = . p 0 c }
+}
+
+@ three i x i y i z b by_call → v {
+    : ( Vec Three ) v ( vec_new [Three] )
+    ( vec_push [Three] v @ Three { ( opt x ) ( vec y ) ( opt z ) 1 } )
+    ( say `three fields` ( recover \ → v { ( three_fields v by_call ) } ) )
+}
+
 @ say s name ! v PanicInfo r → v {
     ( nurl_print name )
     ( nurl_println ?? r { T _ → `: no panic` F _ → `: panicked` } )
@@ -100,5 +119,12 @@ unsafe @ vec_field ( Vec RecV ) a → v {
     : ( Vec RecV ) a ( vec_new [RecV] )
     ( vec_push [RecV] a @ RecV { ( vec 4 ) 1 } )
     ( say `a Vec's field` ( recover \ → v { ( vec_field a ) } ) )
+    ( three 3 4 5 F )
+    ( three 4 3 5 F )
+    ( three 4 5 3 F )
+    ( three 4 5 6 F )
+    ( three 3 4 5 T )
+    ( three 4 3 5 T )
+    ( three 4 5 6 T )
     ^ 0
 }

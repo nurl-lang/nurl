@@ -31,5 +31,54 @@ drop 7
 not replaced: no panic
 drop 4
 a Vec's field: no panic
+drop 3
+drop 4
+drop 5
+three fields: panicked
+drop 7
+drop 8
+drop 9
+drop 4
+drop 3
+drop 5
+three fields: panicked
+drop 7
+drop 8
+drop 9
+drop 4
+drop 5
+drop 3
+three fields: panicked
+drop 7
+drop 8
+drop 9
+drop 4
+drop 5
+drop 6
+three fields: no panic
+drop 7
+drop 8
+drop 9
+drop 3
+drop 4
+drop 5
+three fields: panicked
+drop 7
+drop 8
+drop 9
+drop 4
+drop 3
+drop 5
+three fields: panicked
+drop 7
+drop 8
+drop 9
+drop 4
+drop 5
+drop 6
+three fields: no panic
+drop 7
+drop 8
+drop 9
 drop 7
 drop 4

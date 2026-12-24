@@ -6,3 +6,5 @@
   panic in its destructor left the slot holding the released value, and the
   slot's owner released it again. A drop that runs no code of the program's
   own stays where it was.
+  Where one store drops several old values, a panic in one's destructor
+  leaves the rest to the unwind; they leaked.
