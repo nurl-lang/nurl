@@ -93,12 +93,8 @@ scene(40, 30).save(f"{w}/tiny.png")
 scene(640, 480).save(f"{w}/photo.jpg", quality=92)
 PY
 
-# (a Pixtral of 1024 tokens takes the reference minutes on a CPU. It carries
-# what the JPEG decoders round apart — a fortieth of the values, by three at
-# most — much further than Qwen's tower: on one decoder's pixels and the
-# other's the reference itself is 0.06 apart)
-BUDGET=1024; JPEG="5e-2 0.95"
-[ $PIX = 1 ] && { BUDGET=256; JPEG="1e-1 0.75"; }
+# (an image of 1024 tokens takes a Pixtral reference minutes on a CPU)
+BUDGET=1024; [ $PIX = 1 ] && BUDGET=256
 # (no CUDA device: a skip, not four failures; any other error of the
 # probe is a failure of its own)
 if ! NURLLAMA_IMAGE_TOKENS=$BUDGET "$WORK/nurllama" vision-embed "$MM" "$WORK/tiny.png" "$WORK/probe.f32" >/dev/null 2>"$WORK/probe.err"; then
@@ -144,7 +140,7 @@ PY
 check "square PNG" "$WORK/square.png" 1e-4 0.9999
 check "wide RGBA PNG, scaled down to the budget" "$WORK/wide.png" 1e-4 0.9999
 check "tiny PNG, scaled up to the minimum" "$WORK/tiny.png" 1e-4 0.9999
-check "JPEG (decoders round apart)" "$WORK/photo.jpg" $JPEG
+check "JPEG (decoders round apart)" "$WORK/photo.jpg" 5e-2 0.95
 
 echo "vision_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
