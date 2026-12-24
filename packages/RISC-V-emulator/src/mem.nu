@@ -1,12 +1,12 @@
 // src/mem.nu — the guest's memory: pages, the software TLB, the slow paths.
 //
-// In user mode a guest address is an offset into the window, and the page
-// words say what the guest may do there. An access goes through the hart's
-// software TLB; what the TLB does not answer (a first access, a misaligned
-// one, a page that holds decoded code, a fault) comes here.
+// An access goes through the hart's software TLB; what the TLB does not
+// answer (a first access, a page boundary, a page that holds decoded code, a
+// device, a fault) comes here, and translate.nu says where it leads.
 
 $ `machine.nu`
 $ `code.nu`
+$ `mmio.nu`
 $ `room.nu`
 
 : i MOVE_CHUNK 1048576
@@ -39,36 +39,29 @@ inline @ tlb_find Hart h i tb i ea i n → i {
 // Is va an address of the guest's address space?
 inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS ) 63 }
 
-// The window offset of the page holding va when all of `need` (PG_*) is
-// allowed there, else -1.
-@ page_for Machine m i va i need → i {
-    ? ! ( va_ok m va ) { ^ -1 } {}
-    : i pg >> va PAGE_LOG2
-    ? != & ( cg . m pages pg ) need need { ^ -1 } {}
-    ^ << pg PAGE_LOG2
-}
-
 // ── the slow paths ──────────────────────────────────────────────
 
 @ load_slow Machine m i ea i n → i {
-    : i off ( page_for m ea PG_R )
-    ? < off 0 { ( raise m EXC_LOAD_PAGE ea ) ^ 0 } {}
+    : i to ( va_route m ea FOR_LOAD )
+    ? ( is_refused to ) { ( raise m ( refused_cause to ) ea ) ^ 0 } {}
     : i at & ea PAGE_MASK
     ? <= + at n PAGE_SIZE {
-        ( tlb_put m H_TLB_R ea off )
-        ^ ( load_bytes m + off at n )
+        ? ( is_device to ) { ^ ( device_load m ea ( device_address to ) n ) } {}
+        ( tlb_put m H_TLB_R ea to )
+        ^ ( load_bytes m + to at n )
     } {}
     // the access runs into the next page
     : i ea2 + | ea PAGE_MASK 1
-    : i off2 ( page_for m ea2 PG_R )
-    ? < off2 0 { ( raise m EXC_LOAD_PAGE ea2 ) ^ 0 } {}
+    : i to2 ( va_route m ea2 FOR_LOAD )
+    ? ( is_refused to2 ) { ( raise m ( refused_cause to2 ) ea2 ) ^ 0 } {}
+    ? | ( is_device to ) ( is_device to2 ) { ( raise m EXC_LOAD_ACCESS ea ) ^ 0 } {}
     : i n1 - PAGE_SIZE at
-    ^ | ( load_bytes m + off at n1 ) << ( load_bytes m off2 - n n1 ) * n1 8
+    ^ | ( load_bytes m + to at n1 ) << ( load_bytes m to2 - n n1 ) * n1 8
 }
 
 // n bytes (1 to 8) at a window offset, zero-extended
 @ load_bytes Machine m i off i n → i {
-    : Win w . m win
+    : Win w . . m bus win
     ?? n {
         8 → { ^ ( win_ld8s w off ) }
         4 → { ^ ( win_ld4u w off ) }
@@ -83,7 +76,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
 }
 
 @ store_bytes Machine m i off i n i x → v {
-    : Win w . m win
+    : Win w . . m bus win
     ?? n {
         8 → { ( win_st8 w off x ) ^ v }
         4 → { ( win_st4 w off x ) ^ v }
@@ -98,22 +91,24 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
 // A page that holds decoded code gets no entry in the write TLB, so every
 // store to it comes here and drops the records it changes.
 @ store_slow Machine m i ea i n i x → v {
-    : i off ( page_for m ea PG_W )
-    ? < off 0 { ( raise m EXC_STORE_PAGE ea ) ^ v } {}
+    : i to ( va_route m ea FOR_STORE )
+    ? ( is_refused to ) { ( raise m ( refused_cause to ) ea ) ^ v } {}
     : i at & ea PAGE_MASK
     ? <= + at n PAGE_SIZE {
-        ? ( code_in_page m off ) { ( code_changed m + off at n ) } { ( tlb_put m H_TLB_W ea off ) }
-        ( store_bytes m + off at n x )
+        ? ( is_device to ) { ( device_store m ea ( device_address to ) n x ) ^ v } {}
+        ? ( code_in_page m to ) { ( code_changed m + to at n ) } { ( tlb_put m H_TLB_W ea to ) }
+        ( store_bytes m + to at n x )
         ^ v
     } {}
     : i ea2 + | ea PAGE_MASK 1
-    : i off2 ( page_for m ea2 PG_W )
-    ? < off2 0 { ( raise m EXC_STORE_PAGE ea2 ) ^ v } {}
+    : i to2 ( va_route m ea2 FOR_STORE )
+    ? ( is_refused to2 ) { ( raise m ( refused_cause to2 ) ea2 ) ^ v } {}
+    ? | ( is_device to ) ( is_device to2 ) { ( raise m EXC_STORE_ACCESS ea ) ^ v } {}
     : i n1 - PAGE_SIZE at
-    ( code_changed m + off at n1 )
-    ( code_changed m off2 - n n1 )
-    ( store_bytes m + off at n1 x )
-    ( store_bytes m off2 - n n1 >> x & * n1 8 63 )
+    ( code_changed m + to at n1 )
+    ( code_changed m to2 - n n1 )
+    ( store_bytes m + to at n1 x )
+    ( store_bytes m to2 - n n1 >> x & * n1 8 63 )
 }
 
 // ── atomics ─────────────────────────────────────────────────────
@@ -122,11 +117,14 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
 // exception raised. Everything but a load reserved needs write permission,
 // and faults as a store does.
 @ amo_at Machine m i ea i n b lr → i {
-    ? != & ea - n 1 0 { ( raise m ? lr EXC_LOAD_MISALIGNED EXC_STORE_MISALIGNED ea ) ^ -1 } {}
+    : b aligned == & ea - n 1 0
     : i t ( tlb_find . m hart ? lr H_TLB_R H_TLB_W ea n )
-    ? >= t 0 { ^ t } {}
-    : i off ( page_for m ea ? lr PG_R | PG_R PG_W )
-    ? < off 0 { ( raise m ? lr EXC_LOAD_PAGE EXC_STORE_PAGE ea ) ^ -1 } {}
+    ? & aligned >= t 0 { ^ t } {}
+    : i off ( va_route m ea ? lr FOR_LOAD FOR_STORE )
+    ? ( is_refused off ) { ( raise m ( refused_cause off ) ea ) ^ -1 } {}
+    // no device takes part in atomic operations
+    ? ( is_device off ) { ( raise m ? lr EXC_LOAD_ACCESS EXC_STORE_ACCESS ea ) ^ -1 } {}
+    ? ! aligned { ( raise m ? lr EXC_LOAD_MISALIGNED EXC_STORE_MISALIGNED ea ) ^ -1 } {}
     : i at + off & ea PAGE_MASK
     ? lr { ( tlb_put m H_TLB_R ea off ) ^ at } {}
     // a page that something was made from has no entry; the caller sees to it
@@ -147,10 +145,12 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
 
 // Tell the host what may be done with n pages from `first` on, where its
 // permissions follow the guest's at all. A host that has no room for one
-// more range of pages takes the generated code with it.
+// more range of pages takes the generated code with it. On a system machine n
+// is 1, and this is about what the views show.
 @ host_protect Machine m i first i n i how → v {
     ? == ( ctl m M_HOST_PROT ) 0 { ^ v } {}
-    ? ! ( win_protect . m win << first PAGE_LOG2 << n PAGE_LOG2 how ) { ( jit_stop m ) } {}
+    ? != ( ctl m M_SYSTEM ) 0 { ( space_protect m first how ) ^ v } {}
+    ? ! ( win_protect . . m bus win << first PAGE_LOG2 << n PAGE_LOG2 how ) { ( jit_stop m ) } {}
 }
 
 // A page that may be written or executed may be read, as Linux has it on
@@ -177,7 +177,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ~ < k n {
         : i old ( cg pages + first k )
         ? != & old PG_WATCH 0 { ( code_drop m + first k ) } {}
-        ? != & old PG_USED 0 { ( win_zero . m win << + first k PAGE_LOG2 PAGE_SIZE ) } {}
+        ? != & old PG_USED 0 { ( win_zero . . m bus win << + first k PAGE_LOG2 PAGE_SIZE ) } {}
         ( cs pages + first k | prot | PG_MAP PG_USED )
         = k + k 1
     }
@@ -208,7 +208,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     : i n >> len PAGE_LOG2
     // The host gets its memory back: what a guest maps, uses and gives up
     // elsewhere again and again would otherwise add up past its limit.
-    : i keep ? ( win_discard . m win va len ) 0 PG_USED
+    : i keep ? ( win_discard . . m bus win va len ) 0 PG_USED
     : ~ i gone 0
     : ~ i k 0
     ~ < k n {
@@ -249,7 +249,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
         : i pg >> + va done PAGE_LOG2
         ( code_changed m + va done k )
         ( host_open m pg )
-        ( win_zero . m win + va done k )
+        ( win_zero . . m bus win + va done k )
         ( host_shut m pg )
         = done + done k
     }
@@ -277,7 +277,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
 // appended, when any page of the range may not be read.
 @ mem_read Machine m i va i n ( Vec u ) out → b {
     ? ! ( mem_allows m va n PG_R ) { ^ F } {}
-    ( win_read . m win va n out )
+    ( win_read . . m bus win va n out )
     ^ T
 }
 
@@ -294,7 +294,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
         : i pg >> + va done PAGE_LOG2
         ( code_changed m + va done k )
         ( host_open m pg )
-        ( win_write . m win + va done src done k )
+        ( win_write . . m bus win + va done src done k )
         ( host_shut m pg )
         = done + done k
     }
@@ -361,6 +361,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
 // The host may write to the page at `pg` for a moment, whatever the guest
 // may do there; the way back is host_shut.
 @ host_open Machine m i pg → v {
+    ? != ( ctl m M_SYSTEM ) 0 { ^ v } {}
     ? != ( __host_how ( cg . m pages pg ) ) 3 { ( host_protect m pg 1 3 ) } {}
 }
 

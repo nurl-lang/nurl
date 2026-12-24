@@ -9,7 +9,8 @@
 //
 // Host registers: rbp the hart block, r15 the guest's memory, r11 the
 // budget, rsp the stack of return addresses, rax and rcx scratch. The
-// other ten hold guest registers.
+// other ten hold guest registers, and in a loop that has no use for a second
+// scratch register rcx does, too.
 
 $ `stdlib/core/vec.nu`
 $ `deps/x64/src/x64.nu`
@@ -41,7 +42,11 @@ $ `facts.nu`
 : i G_DONE 14  // instructions ahead that came with an earlier one, bit 0 the next
 : i G_TURN 15  // the instruction that becomes a rotation, -1 for none …
 : i G_TURN_OR 16  // … and the one that completes it
-: i G_WORDS 17
+: i G_HOMED 17  // the integer registers the enclosing loop keeps at home, as a set
+: i G_CARRY_AT 18  // the host's carry is that of an addition whose code ends here …
+: i G_CARRY_INS 19  // … and this is the instruction
+: i G_SPARE 20  // 1 while rcx is one of those that hold guest registers
+: i G_WORDS 21
 
 : Em {
     Region r
@@ -55,6 +60,7 @@ $ `facts.nu`
     ( Vec i ) known  // what is known where each block starts (facts.nu)
     ( Vec i ) facts  // … and here
     ( Vec ( Vec i ) ) maps  // per block: the table at its start, empty when open
+    ( Vec i ) spare  // per block: 1 when rcx holds guest registers there
     ( Vec i ) label  // per block: where its code starts
     ( Vec i ) fix  // jumps to blocks: site, block
     ( Vec i ) ext  // calls and jumps to the arena's own code: site, which (X_*)
@@ -117,6 +123,11 @@ $ `facts.nu`
     }
 }
 
+// those of them a call hands on: all but the return address, as a set
+: i EDGE_SAVED 327428
+// and those every callee gives back as they were: sp and s0 to s2
+: i EDGE_KEPT 262916
+
 @ em_canon_guest i h → i {
     ^ ?? h { 1 → 1 3 → 2 7 → 10 6 → 11 2 → 12 8 → 13 9 → 14 10 → 15 12 → 8 13 → 9 14 → 18 _ → -1 }
 }
@@ -124,8 +135,14 @@ $ `facts.nu`
 // rbx rdx rsi rdi r8 r9 r10 r12 r13 r14
 : i ALLOCATABLE 30668
 
+// the host registers that may hold guest registers now, as a set
+@ em_hosts Em e → i { ^ ? == ( em_gw e G_SPARE ) 0 ALLOCATABLE | ALLOCATABLE << 1 RCX }
+
 // may code between two instructions keep a guest register in h?
-@ em_allocatable i h → b { ^ != 0 & >> ALLOCATABLE h 1 }
+@ em_allocatable Em e i h → b { ^ != 0 & >> ( em_hosts e ) h 1 }
+
+// Is h rcx, and only by chance somebody's?
+@ em_passing Em e i h → b { ^ & == h RCX == ( em_gw e G_SPARE ) 0 }
 
 @ em_home i v → i { ^ * 8 ? < v 32 v + v 32 }
 
@@ -145,6 +162,36 @@ inline @ em_t_kv ( Vec i ) t i v → i { ^ ( vec_at [i] t + 64 v ) }
     ( vec_put [i] t + 64 v k )
 }
 
+// The blocks where rcx may hold a guest register: those of loops in which
+// no instruction wants it as a scratch register.
+@ __spare Region r → ( Vec i ) {
+    : i n ( rg_blocks r )
+    : ( Vec i ) out ( vec_zeroed [i] n )
+    : ~ i h 0
+    ~ < h n {
+        : i e ( iv_at . r loop_end h )
+        ? >= e 0 {
+            : ~ b plain T
+            : ~ i k ( iv_at . r first h )
+            ~ & plain < k ( iv_at . r last e ) { = plain ( __leaves_rcx ( rg_ins r k ) ) = k + k 1 }
+            : ~ i b0 h
+            // an inner loop's word comes after the outer one's
+            ~ <= b0 e { ( vec_put [i] out b0 ? plain 1 0 ) = b0 + b0 1 }
+        } {}
+        = h + h 1
+    }
+    ^ out
+}
+
+// Does the code of this instruction do without rcx?
+@ __leaves_rcx Ins n → b {
+    : i op ( ins_op n )
+    : i cl ( isa_class op )
+    ? == cl CL_MUL { ^ == ( isa_p1 op ) P_LO } {}
+    ? == cl CL_JAL { ^ == ( ins_rd n ) H_SINK } {}
+    ^ | | | <= cl CL_PCREL & >= cl CL_BRANCH <= cl CL_FENCE == cl CL_MULW | == cl CL_FLOAD == cl CL_FSTORE
+}
+
 @ em_new Region r → Em {
     : i n ( rg_blocks r )
     : ( Vec ( Vec i ) ) maps ( vec_new [( Vec i )] )
@@ -152,11 +199,12 @@ inline @ em_t_kv ( Vec i ) t i v → i { ^ ( vec_at [i] t + 64 v ) }
     ~ < k n { ( vec_push [( Vec i )] maps ( vec_new [i] ) ) = k + k 1 }
     : Em e @ Em {
         r ( vec_new [u] ) ( vec_zeroed [i] TABLE_WORDS ) ( vec_zeroed [i] 32 ) ( vec_zeroed [i] 64 )
-        ( vec_zeroed [i] G_WORDS ) ( region_facts r ) ( vec_zeroed [i] FA_SETS ) maps ( vec_zeroed [i] n ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] )
+        ( vec_zeroed [i] G_WORDS ) ( region_facts r ) ( vec_zeroed [i] FA_SETS ) maps ( __spare r ) ( vec_zeroed [i] n ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [( Vec i )] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
     }
     ( em_gw_set e G_EDGE -1 )
     ( em_gw_set e G_FLAGS_AT -1 )
+    ( em_gw_set e G_CARRY_AT -1 )
     ( em_gw_set e G_TURN -1 )
     ( em_gw_set e G_FLOATS ? ( rg_floats r ) 1 0 )
     = k 0
@@ -302,7 +350,7 @@ inline @ em_own_at i gr i h → i { ^ + h ? < gr 32 0 16 }
 // A free host register, `pref` when that is one; else the one whose value
 // is needed last is freed.
 @ em_free_host Em e i pref → i {
-    ? & >= pref 0 ( em_allocatable pref ) { ? & == ( vec_at [i] . e own pref ) -1 ! ( em_pinned e pref ) { ^ pref } {} } {}
+    ? & >= pref 0 ( em_allocatable e pref ) { ? & == ( vec_at [i] . e own pref ) -1 ! ( em_pinned e pref ) { ^ pref } {} } {}
     : i h ( em_victim e )
     ( em_evict e h )
     ^ h
@@ -319,7 +367,7 @@ inline @ em_own_at i gr i h → i { ^ + h ? < gr 32 0 16 }
     : ~ i asked 0
     : ~ i h 0
     ~ < h 16 {
-        ? & ( em_allocatable h ) ! ( em_pinned e h ) {
+        ? & ( em_allocatable e h ) ! ( em_pinned e h ) {
             : i v ( vec_at [i] . e own h )
             ? == v -1 { ^ | << h 8 100 } {}
             = asked | asked ( rg_bit v )
@@ -357,8 +405,9 @@ inline @ em_own_at i gr i h → i { ^ + h ? < gr 32 0 16 }
     ^ ( __pick e last ? > away 60 60 away )
 }
 
-// Of several as good as each other: one that is not where the enclosing
-// loop wants it, then one whose home is up to date.
+// Of several as good as each other: one that is not where the enclosing loop
+// wants it, or that it has at home, then one whose home is up to date; the
+// stack pointer last.
 @ __pick Em e i among i away → i {
     : ~ i best -1
     : ~ i points -1
@@ -366,7 +415,7 @@ inline @ em_own_at i gr i h → i { ^ + h ? < gr 32 0 16 }
     ~ != m 0 {
         : i v ( nurl_ctz m )
         = m & m - m 1
-        : i p + ? != ( vec_at [i] . e want v ) ( em_loc e v ) 2 0 ? == 0 & ( em_fl e v ) F_DIRTY 1 0
+        : i p | | ? | != ( vec_at [i] . e want v ) ( em_loc e v ) != 0 & ( em_gw e G_HOMED ) ( rg_bit v ) 4 0 ? == 0 & ( em_fl e v ) F_DIRTY 2 0 ? != v 2 1 0
         ? > p points { = points p = best v } {}
     }
     ^ | << ( em_loc e best ) 8 away
@@ -379,7 +428,7 @@ inline @ em_own_at i gr i h → i { ^ + h ? < gr 32 0 16 }
     ? | | == v 0 >= ( em_loc e v ) 0 ( em_is_const e v ) { ^ F } {}
     : i d ( em_next_use e v )
     // a loop that has a register for it wants it there
-    ? ( em_allocatable & ( vec_at [i] . e want v ) 31 ) { ? < d 3000 { ^ F } {} } {}
+    ? & == 0 & ( em_gw e G_HOMED ) ( rg_bit v ) ( em_allocatable e & ( vec_at [i] . e want v ) 31 ) { ? < d 3000 { ^ F } {} } {}
     ? >= d 1000 { ^ T } {}
     ^ >= d & ( em_cheapest e ) 255
 }
@@ -389,6 +438,7 @@ inline @ em_own_at i gr i h → i { ^ + h ? < gr 32 0 16 }
 @ em_before_block Em e i b0 → v {
     ( em_no_pins e )
     ( em_gw_set e G_ENTRY 1 )
+    ( em_gw_set e G_SPARE 0 )
     ( em_gw_set e G_BLOCK b0 )
     ( em_gw_set e G_INS - ( iv_at . . e r first b0 ) 1 )
     ( em_gw_set e G_END ( iv_at . . e r last b0 ) )
@@ -426,9 +476,14 @@ inline @ em_own_at i gr i h → i { ^ + h ? < gr 32 0 16 }
 // The host register that holds v, its low half at least; pinned for the
 // rest of the instruction. x0 is loaded into rcx.
 @ em_use32 Em e i v → i {
-    ? == v 0 { ( em_scratch_rcx e ) ( x64_mov_ri . e o RCX 0 1 ) ^ RCX } {}
+    ? == v 0 {
+        : ~ i h RCX
+        ? == ( em_gw e G_SPARE ) 0 { ( em_scratch_rcx e ) } { = h ( em_free_host e -1 ) ( em_pin e h ) }
+        ( x64_mov_ri . e o h 0 1 )
+        ^ h
+    } {}
     : i now ( em_loc e v )
-    ? == now RCX {
+    ? ( em_passing e now ) {
         // the return address, about to be worked with: out of rcx
         : i to ( em_free_host e -1 )
         ( em_pin e to )
@@ -465,9 +520,9 @@ inline @ em_own_at i gr i h → i { ^ + h ? < gr 32 0 16 }
 // one, else a free one. The table still shows the old value until `wrote`.
 @ em_dest Em e i rd → i {
     : i now ( em_loc e rd )
-    ? & >= now 0 != now RCX { ( em_pin e now ) ^ now } {}
+    ? & >= now 0 ! ( em_passing e now ) { ( em_pin e now ) ^ now } {}
     : i want ( vec_at [i] . e want rd )
-    : i pref ? == want RCX -1 want
+    : i pref ? ( em_passing e want ) -1 want
     // nobody in the block wants it and every register is taken: it goes home
     // at once, through rax
     ? & < pref 0 >= ( em_next_use e rd ) 1000 { ? >= ( vec_at [i] . e own ( em_victim e ) ) 0 { ^ RAX } {} } {}
@@ -479,6 +534,11 @@ inline @ em_own_at i gr i h → i { ^ + h ? < gr 32 0 16 }
 // The instruction just written left in the flags whether host register h is
 // zero. That holds until the next one.
 @ em_flags_tell Em e i h → v { ( em_gw_set e G_FLAGS_AT ( em_here e ) ) ( em_gw_set e G_FLAGS_OF h ) }
+
+// It was an addition of 64 bits, and its carry is the guest's.
+@ em_carry_tells Em e i w i op → v {
+    ? & == w 1 == op ALU_ADD { ( em_gw_set e G_CARRY_AT ( em_here e ) ) ( em_gw_set e G_CARRY_INS ( em_gw e G_INS ) ) } {}
+}
 
 @ em_wrote Em e i rd i h i f → v {
     ? == h RAX {

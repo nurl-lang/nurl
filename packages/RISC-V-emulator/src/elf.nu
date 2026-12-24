@@ -7,6 +7,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `machine.nu`
+$ `board.nu`
 $ `mem.nu`
 
 : | ElfErr {
@@ -74,20 +75,67 @@ $ `mem.nu`
 // a file can have the same pages gone over.
 : i PHDR_MAX 4096
 
-@ __load Machine m ( Slice u ) f i pie_base ( Vec i ) done → !ElfImage ElfErr {
+// what the ELF header says: 2 for a program at a fixed address or 3, where
+// it starts, and its program headers, which are inside the file
+: ElfHead { i kind i start i phoff i phent i phnum }
+
+@ elf_head ( Slice u ) f → !ElfHead ElfErr {
     : i size ( slice_len [u] f )
-    ? < size 64 { ^ @ !ElfImage ElfErr { F @ ElfErr { NotElf } } } {}
-    ? != ( __u32 f 0 ) 1179403647 { ^ @ !ElfImage ElfErr { F @ ElfErr { NotElf } } } {}  // 7f 'E' 'L' 'F'
-    ? | != & ( __u16 f 4 ) 65535 258 != ( __u16 f 18 ) 243 { ^ @ !ElfImage ElfErr { F @ ElfErr { NotRiscv64 } } } {}  // 64-bit, little-endian, EM_RISCV
+    ? < size 64 { ^ @ !ElfHead ElfErr { F @ ElfErr { NotElf } } } {}
+    ? != ( __u32 f 0 ) 1179403647 { ^ @ !ElfHead ElfErr { F @ ElfErr { NotElf } } } {}  // 7f 'E' 'L' 'F'
+    ? | != & ( __u16 f 4 ) 65535 258 != ( __u16 f 18 ) 243 { ^ @ !ElfHead ElfErr { F @ ElfErr { NotRiscv64 } } } {}  // 64-bit, little-endian, EM_RISCV
     : i kind ( __u16 f 16 )
-    ? & != kind 2 != kind 3 { ^ @ !ElfImage ElfErr { F @ ElfErr { NotStatic } } } {}
-    : i base ? == kind 3 pie_base 0
+    ? & != kind 2 != kind 3 { ^ @ !ElfHead ElfErr { F @ ElfErr { NotStatic } } } {}
     : i phoff ( __u64 f 32 )
     : i phent ( __u16 f 54 )
     : i phnum ( __u16 f 56 )
-    : i start ( __u64 f 24 )
+    ? | | != phent 56 > * phent phnum PHDR_MAX ! ( __inside phoff * phent phnum size ) { ^ @ !ElfHead ElfErr { F @ ElfErr { BadLayout } } } {}
+    ^ @ !ElfHead ElfErr { T @ ElfHead { kind ( __u64 f 24 ) phoff phent phnum } }
+}
+
+// Copy a program's segments to the physical addresses they name, all of
+// them memory. The result is where it starts, as a physical address.
+@ elf_load_physical Bus bus ( Slice u ) f → !i ElfErr {
+    : ElfHead h ?? ( elf_head f ) { T h → h F e → { ^ @ !i ElfErr { F e } } }
+    : i size ( slice_len [u] f )
+    : ~ i start . h start
+    : ~ i found 0
+    // all of them are checked before one is copied
+    : ~ i pass 0
+    ~ < pass 2 {
+        : ~ i k 0
+        ~ < k . h phnum {
+            : i ph + . h phoff * k . h phent
+            = k + k 1
+            ? != ( __u32 f ph ) PT_LOAD { continue } {}
+            : i off ( __u64 f + ph 8 )
+            : i vaddr ( __u64 f + ph 16 )
+            : i paddr ( __u64 f + ph 24 )
+            : i filesz ( __u64 f + ph 32 )
+            : i memsz ( __u64 f + ph 40 )
+            ? == memsz 0 { continue } {}
+            ? | ! ( __inside off filesz size ) < memsz filesz { ^ @ !i ElfErr { F @ ElfErr { BadLayout } } } {}
+            ? ! ( bus_has bus paddr memsz ) { ^ @ !i ElfErr { F @ ElfErr { TooBig } } } {}
+            ? == pass 1 { ( bus_write bus paddr f off filesz ) ( bus_zero bus + paddr filesz - memsz filesz ) } {}
+            : i into - . h start vaddr
+            ? & & == pass 1 >= into 0 < into memsz { = start + paddr into } {}
+            = found 1
+        }
+        = pass + pass 1
+    }
+    ? | == found 0 ! ( bus_has bus start 2 ) { ^ @ !i ElfErr { F @ ElfErr { BadLayout } } } {}
+    ^ @ !i ElfErr { T start }
+}
+
+@ __load Machine m ( Slice u ) f i pie_base ( Vec i ) done → !ElfImage ElfErr {
+    : ElfHead h ?? ( elf_head f ) { T h → h F e → { ^ @ !ElfImage ElfErr { F e } } }
+    : i base ? == . h kind 3 pie_base 0
+    : i phoff . h phoff
+    : i phent . h phent
+    : i phnum . h phnum
+    : i start . h start
+    : i size ( slice_len [u] f )
     ? ! & ( va_ok m start ) ( va_ok m + base start ) { ^ @ !ElfImage ElfErr { F @ ElfErr { BadLayout } } } {}
-    ? | | != phent 56 > * phent phnum PHDR_MAX ! ( __inside phoff * phent phnum size ) { ^ @ !ElfImage ElfErr { F @ ElfErr { BadLayout } } } {}
     : ~ i top 0
     : ~ i phdr 0
     : ~ i k 0

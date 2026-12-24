@@ -21,6 +21,11 @@ $ `../src/run.nu`
     ( check t ( nurl_str_cat4 what `: got ` ( nurl_str_int got ) ( nurl_str_cat `, want ` ( nurl_str_int want ) ) ) F )
 }
 
+// a number from the environment, or the usual one
+@ setting s name i usual → i {
+    ^ ?? ( env_get name ) { T x → ?? ( string_to_int x ) { T k → k F _ → usual } F _ → usual }
+}
+
 : i CODE 65536
 : i DATA 131072
 
