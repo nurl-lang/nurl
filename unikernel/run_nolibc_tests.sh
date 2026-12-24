@@ -68,7 +68,7 @@ fi
 # sorted names keeps the shards close in cost, and the n shards together
 # are exactly the unsharded set.
 if [ -n "${NOLIBC_SHARD:-}" ]; then
-    if [[ ! "$NOLIBC_SHARD" =~ ^([0-9]+)/([0-9]+)$ ]] \
+    if [[ ! "$NOLIBC_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] \
         || (( BASH_REMATCH[2] < 1 || BASH_REMATCH[1] < 1 || BASH_REMATCH[1] > BASH_REMATCH[2] )); then
         echo "NOLIBC_SHARD must be i/n with 1 <= i <= n (got '$NOLIBC_SHARD')" >&2; exit 2
     fi

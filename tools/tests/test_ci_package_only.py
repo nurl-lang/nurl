@@ -46,6 +46,17 @@ class Files(unittest.TestCase):
         self.assertFalse(self.only("packages/index.toml"))
 
 
+class ThisTree(unittest.TestCase):
+    """The examples above are no use of the packages they name."""
+
+    def test_the_controls_use_nothing(self):
+        used = c.used_packages(ROOT)
+        self.assertIn("http", used)      # a corpus test imports it
+        self.assertIn("swarm-mcp", used)  # the unikernel's gate builds it
+        for example in ("comment", "deep", "free", "other", "said", "script"):
+            self.assertNotIn(example, used)
+
+
 class Tree(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
