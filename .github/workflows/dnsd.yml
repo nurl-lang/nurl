@@ -4,9 +4,9 @@ name: dnsd
 # and that its certificate says exactly what the package's README says of it
 # (tests/certify_test.sh: M.safe, M.leak and N.cap proved, the kernel builds
 # the term, every function proved, nothing assumed, `nurl verify` passes).
-# Runs when the package, the standard library (the engine is made of a small
-# part of it, nurl-cert of much more), or the chain that makes the certificate
-# changes.
+# Runs when the package changes, and every night against main: what changes
+# in the language, the standard library or the certifier is seen there, and
+# holds up nobody's pull request.
 
 on:
   push:
@@ -14,34 +14,15 @@ on:
     paths:
       - 'packages/dnsd/**'
       - '!packages/dnsd/**.md'
-      # what the engine is made of, and what makes and checks its certificate
-      - 'stdlib/**'
-      - '!stdlib/**.md'
-      - 'packages/nurl-cert/src/**'
-      - 'formal/**'
-      - '!formal/**.md'
-      - 'compiler/nurlc.nu'
-      - 'nurl.sh'
-      - 'tools/formal_cache_prune.sh'
-      - 'build.sh'
       - '.github/workflows/dnsd.yml'
   pull_request:
     branches: [main]
-    # (the push's paths above)
     paths:
       - 'packages/dnsd/**'
       - '!packages/dnsd/**.md'
-      # what the engine is made of, and what makes and checks its certificate
-      - 'stdlib/**'
-      - '!stdlib/**.md'
-      - 'packages/nurl-cert/src/**'
-      - 'formal/**'
-      - '!formal/**.md'
-      - 'compiler/nurlc.nu'
-      - 'nurl.sh'
-      - 'tools/formal_cache_prune.sh'
-      - 'build.sh'
       - '.github/workflows/dnsd.yml'
+  schedule:
+    - cron: '23 2 * * *'
   workflow_dispatch:
 
 concurrency:
