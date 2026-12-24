@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a field
+an option
+none
+a payload
+another
+10
+a capture
+a trait

@@ -2121,7 +2121,7 @@ return it (spec §5.3).
 A defer body's names are its own, as an arm's are. It reads the bindings
 in scope at its `;`, and a name it binds is visible inside the body only.
 What it binds is released after the whole defer chain has run, with the
-values registered before the defer: a defer registered inside the body,
+values registered before the defer and ahead of them (newest first, §1): a defer registered inside the body,
 or an older defer reading a holder the body pointed at one of its
 locals, still finds it. A path that leaves the function without having
 run a binding (an early `^` above it, an arm that was not taken, a defer
