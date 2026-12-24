@@ -130,30 +130,44 @@ Backslash meta-commands (when no statement is pending):
 nurlpkg add psql
 ```
 
-```
+```nurl
+$ `stdlib/core/io.nu`
+$ `stdlib/ext/env.nu`
 $ `deps/psql/src/pg.nu`
 
 @ main → i {
-    : PgConn c ?? ( pg_connect `db.example.com` 5432 `me` `secret` `mydb` 3 ) {
+    // postgres://user:password@host:5432/database?sslmode=verify-full
+    : String url ?? ( env_get `DATABASE_URL` ) {
+        T u → u
+        F → { ( nurl_eprint `set DATABASE_URL\n` ) ^ 1 }
+    }
+    : PgConn c ?? ( pg_connect_url ( string_data url ) ) {
         T x → x
-        F e → { ( nurl_eprint `connect failed\n` ) ^ 1 }
+        F e → { ( nurl_eprint ( pg_err_name e ) ) ( nurl_eprint `\n` ) ^ 1 }
     }
     : ( Vec PgVal ) ps ( vec_new [PgVal] )
-    ( vec_push [PgVal] ps @ PgVal { PgInt 42 } )
+    ( vec_push [PgVal] ps @ PgVal { PgInt 3 } )
     ( vec_push [PgVal] ps @ PgVal { PgText ( string_from `O'Brien` ) } )
-    ?? ( pg_query_params c `SELECT id, name, created FROM t WHERE id = $1 OR name = $2` ps ) {
+    ?? ( pg_query_params c `SELECT id, $2::text AS name FROM generate_series(1, $1::int4) AS id` ps ) {
         T r → {
             : ~ i k 0
             ~ < k . r nrows {
-                : i id ?? ( pg_row_i r k 0 ) { T x → x F → -1 }            // int4, binary
+                : i id ?? ( pg_row_i r k 0 ) { T x → x F → -1 }  // F: NULL
                 : String name ?? ( pg_row_s r k 1 ) { T s → s F → ( string_from `NULL` ) }
-                : i created ?? ( pg_row_ts r k 2 ) { T us → us F → 0 }     // µs since 1970, UTC
+                ( nurl_print ( nurl_str_int id ) )
+                ( nurl_print ` ` )
+                ( nurl_print ( string_data name ) )
+                ( nurl_print `\n` )
                 = k + k 1
             }
         }
-        F e → { ( nurl_eprint ( string_data ( pg_conn_lasterr c ) ) ) }   // `[SQLSTATE] message`
+        F e → {
+            ( nurl_eprint ( string_data ( pg_conn_lasterr c ) ) )  // [SQLSTATE] message
+            ( nurl_eprint `\n` )
+            ^ 1
+        }
     }
-    ^ 0  // c's last owner closes the connection
+    ^ 0  // the connection closes with its last owner
 }
 ```
 
@@ -163,9 +177,12 @@ A pool, shared by fibers and threads (`stdlib/std/pool.nu`):
 : ( Pool PgConn PgErr ) pool ( pg_pool_new `db` 5432 `me` `secret` `mydb` 3 @ PoolCfg { 1 16 5000 60000 } )
 // PoolCfg { min max wait_ms idle_ms }
 ?? ( pg_pool_get pool ) {
-    T g → { ( pg_query_params ( pooled_get [PgConn PgErr] g ) `UPDATE t SET n = n + 1 WHERE id = $1` ps ) }
-    F e → { … }   // PgPoolTimeout after wait_ms, or the connect error
-}                 // the connection goes back here
+    T g → {
+        : PgConn c ( pooled_get [PgConn PgErr] g )
+        ?? ( pg_query_params c `UPDATE t SET n = n + 1 WHERE id = $1` ps ) { T r → {} F e → {} }
+    }             // the connection goes back here
+    F e → {}      // PgPoolTimeout after wait_ms, or the connect error
+}
 ```
 
 API:
@@ -216,23 +233,25 @@ session (a transaction).
 The protocol codec (`src/pgwire.nu`) holds no socket and no lock:
 frontend messages are appended to a buffer, backend messages framed out of
 one and folded by a collector into a result — the layer the connection
-runs over, and the one a pipelining connection reuses.
+runs over.
 
 ## Limitations
 
-* One request at a time per connection: requests from several fibers on
-  one `PgConn` take turns (each holds it for its round trip) rather than
-  being pipelined. Use a pool for concurrency.
+* A transaction belongs to the connection, not to the fiber that began it:
+  other fibers' requests on the same `PgConn` run inside it. Take a
+  connection from the pool for a transaction.
+* Every result is read whole into memory.
 * `SCRAM-SHA-256-PLUS` (channel binding) is not offered; SASLprep is the
   identity map (fine for the ASCII passwords used in practice).
-* No `COPY`, `LISTEN`/`NOTIFY`, cursors / portal suspension (`Execute`
-  fetches every row), or cancel requests.
-* `verify-full` trusts the system store only (no `sslrootcert`).
+* No `COPY`, `LISTEN`/`NOTIFY`, cursors, or cancel requests.
+* `verify-full` trusts the system store only (no `sslrootcert`), and there
+  are no client certificates. A TLS connection fails when the server asks
+  for a client certificate, as PostgreSQL does when `ssl_ca_file` is set.
 * A binary timestamptz is rendered in UTC by `pg_row_s` (the session's
   `TimeZone` is not applied); numeric, interval, arrays, json and the
   other types come as text.
-* TLS inherits the `tls` package's scope: TLS 1.3 (and 1.2 fallback), ECDHE
-  over X25519 / P-256, RSA + ECDSA P-256/P-384 certificate chains.
+* TLS is the standard library's client: TLS 1.3 and 1.2, ECDHE over X25519
+  and P-256, RSA and ECDSA P-256 / P-384 certificate chains.
 
 ## Tests
 
@@ -243,6 +262,12 @@ runs over, and the one a pipelining connection reuses.
   `_HOST` / `_USER` / `_PASSWORD` / `_DB`): sslmode's verdicts and SCRAM,
   both protocols, typed round trips through real columns, the statement
   cache, errors and transactions, the pool on fibers and threads.
-* `tests/live_smoke.sh` — both, the live one under AddressSanitizer; with
-  no `PSQL_TEST_PORT` it starts a throwaway cluster (SCRAM, a self-signed
-  certificate) from the PostgreSQL server binaries it finds.
+* `tests/run.sh` builds and runs them under AddressSanitizer with the NURL
+  toolchain on `PATH` (or in `$NURL_HOME`): `wire`, `live [MAJOR…]`, or both.
+  Without `PSQL_TEST_PORT` it starts a cluster of its own (SCRAM, a
+  self-signed certificate) for each PostgreSQL major it finds or is given,
+  and it runs the command and the quick start above against each.
+
+The package's CI (`.github/workflows/psql.yml`) runs them on a copy of the
+package directory with the latest NURL release, against every PostgreSQL
+major version upstream supports: 15 to 19.
