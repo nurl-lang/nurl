@@ -2790,8 +2790,9 @@ are dropped, moved and copied by the same rules:
   closure, or one given in an earlier round of a loop makes the function
   answer per call, and a binding whose every value is a lend, or holds
   nothing, still lends. A borrowed binding handed back by name (`: S e (
-  vec_at [S] va 0 )`, then `^ e`) is lent where what it borrows is a
-  parameter's, and copied where it is the function's own.
+  vec_at [S] va 0 )`, then `^ e`) goes out as it is only from a function
+  whose own returns answer per call; from any other the caller gets a
+  copy.
 - **Values that cannot be copied.** A `% Drop` value with no clone (a
   sqlite `Database`, a `Statement`, a struct of plain numbers with a
   destructor of its own, such as a file descriptor), or an option or a
@@ -2889,9 +2890,8 @@ are dropped, moved and copied by the same rules:
   at the end of an arm is judged with the arm: `? c { : String z ( mk )
   ? d z x } y` yields a value of its own where `d` holds, and `x` itself
   where it does not.
-- **Returns.** A returned binding that borrows from something the function
-  releases is copied on the way out; one that borrows from a parameter the
-  caller keeps is lent (Views, above).
+- **Returns.** A returned binding that does not own what it holds is
+  copied on the way out, so the caller always owns the result.
 
 **Ownership primitives** for library code:
 

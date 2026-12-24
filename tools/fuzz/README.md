@@ -28,25 +28,9 @@ The generators are deterministic per seed, so a finding reproduces. Seed
 corpora are in the tree: the generators themselves, `fuzz_parsers.py`'s
 `TEXT_SEEDS`/`BINARY_SEEDS` and its protocol generators, and `corpus/`.
 
-## Usage
+## Settings of `fuzz.sh`
 
-```sh
-# Build the compiler first (needs build/nurlc + stdlib/runtime.o).
-./build.sh
-
-# Run 200 seeds (default), 12 expressions each, depth 4:
-tools/fuzz/fuzz.sh
-
-# Custom: START COUNT EXPRS DEPTH
-tools/fuzz/fuzz.sh 1 1000 16 6
-
-# Inspect / reproduce one seed:
-python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5            # the program
-python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5 --oracle   # expected output
-```
-
-Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
-`seed_N.expected` + `seed_N.out0/.out2` + `seed_N.diff_o0` for triage.
+How to run it: [Usage](#usage).
 
 | Variable of `fuzz.sh` | Effect |
 |---|---|
@@ -56,38 +40,7 @@ Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
 | `FUZZ_REDUCE=0`, `FUZZ_REDUCE_TESTS` | no reduction; the reducer's budget per finding |
 | `FUZZ_RUN_TIMEOUT` | seconds one program may run (default 40) |
 
-## Differential fuzzer — how it works
-
-`gen.py` builds a random **integer expression tree** over NURL's sized
-types (`i8 i16 i32 i64 u u16 u32 u64`) and operators (`+ - * / % & | ^^ << >>`
-and width casts `# T`). It then does two things from the *same* tree:
-
-1. **Emits a self-contained NURL program** that computes each expression
-   and prints its exact 64-bit pattern (16 hex digits, MSB first — robust
-   to arithmetic-vs-logical shift, so the print path can't mask a bug).
-2. **Computes the expected output itself**, in Python, with explicit
-   two's-complement / width / signedness semantics (the *oracle*).
-
-`fuzz.sh` compiles each program at **`-O0` and `-O2`** and requires:
-
-```
-stdout(-O0) == stdout(-O2) == oracle      (value correctness)
-exit(-O0)   == exit(-O2)   == 0           (no crash)
-```
-
-Any divergence is a compiler bug. Because the oracle is an independent
-implementation, this catches miscompiles that are wrong at *every*
-optimisation level (frontend codegen bugs) — not just opt-sensitive ones.
-
-The generator is biased toward the fragile surface: width
-coercions (`# T` trunc/sext/zext), unsigned arithmetic
-(udiv/urem/lshr/icmp-u), and mixed signed/unsigned operands.
-
-No UB is generated: divisors are positive literals (no `/0`, no
-`INT_MIN/-1`), shift amounts are `< width`, and `nurlc` emits plain
-wrapping `add`/`mul` (no `nsw`/`nuw`), so signed overflow is defined.
-
-### What `gen.py` covers
+## What `gen.py` covers
 
 - Integer expression trees: `+ - * / % & | ^^ << >>` and `# T` width casts.
 - Float arithmetic: `# i64 OP # f a # f b` (fadd/fsub/fmul/fdiv) over
@@ -110,7 +63,7 @@ NURL's signedness**, so the compiler carries it beside the value, and any path
 that forgets to set or clear it miscompiles. Every new path that loads,
 stores, casts or converts an integer must keep it.
 
-### Structural programs (`genprog.py`)
+## Structural programs (`genprog.py`)
 
 Whole programs, with the same script as the statement-level oracle: enums with
 mixed payloads, match with guards, literal constraints and or-patterns, struct
@@ -285,6 +238,58 @@ what it has.
 `FUZZ_REDUCE=0` turns reduction off, `FUZZ_REDUCE_TESTS` sets the budget. The
 wasm leg is not reduced — its property needs wasmbuilder and wasmtime in the
 loop — so those findings keep the full program only.
+
+## Differential fuzzer — how it works
+
+`gen.py` builds a random **integer expression tree** over NURL's sized
+types (`i8 i16 i32 i64 u u16 u32 u64`) and operators (`+ - * / % & | ^^ << >>`
+and width casts `# T`). It then does two things from the *same* tree:
+
+1. **Emits a self-contained NURL program** that computes each expression
+   and prints its exact 64-bit pattern (16 hex digits, MSB first — robust
+   to arithmetic-vs-logical shift, so the print path can't mask a bug).
+2. **Computes the expected output itself**, in Python, with explicit
+   two's-complement / width / signedness semantics (the *oracle*).
+
+`fuzz.sh` compiles each program at **`-O0` and `-O2`** and requires:
+
+```
+stdout(-O0) == stdout(-O2) == oracle      (value correctness)
+exit(-O0)   == exit(-O2)   == 0           (no crash)
+```
+
+Any divergence is a compiler bug. Because the oracle is an independent
+implementation, this catches miscompiles that are wrong at *every*
+optimisation level (frontend codegen bugs) — not just opt-sensitive ones.
+
+The generator is deterministic per seed, so every failure reproduces
+exactly, and is biased toward the fragile surface: width
+coercions (`# T` trunc/sext/zext), unsigned arithmetic
+(udiv/urem/lshr/icmp-u), and mixed signed/unsigned operands.
+
+No UB is generated: divisors are positive literals (no `/0`, no
+`INT_MIN/-1`), shift amounts are `< width`, and `nurlc` emits plain
+wrapping `add`/`mul` (no `nsw`/`nuw`), so signed overflow is defined.
+
+## Usage
+
+```sh
+# Build the compiler first (needs build/nurlc + stdlib/runtime.o).
+./build.sh
+
+# Run 200 seeds (default), 12 expressions each, depth 4:
+tools/fuzz/fuzz.sh
+
+# Custom: START COUNT EXPRS DEPTH
+tools/fuzz/fuzz.sh 1 1000 16 6
+
+# Inspect / reproduce one seed:
+python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5            # the program
+python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5 --oracle   # expected output
+```
+
+Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
+`seed_N.expected` + `seed_N.out0/.out2` + `seed_N.diff_o0` for triage.
 
 ## Fault injection (`faults.sh`)
 
