@@ -756,7 +756,7 @@ $ `stdlib/core/vec.nu`
 @ ra_inplace inout Rj c inout Ra a i w i r → i {
     : i op ( rj_rw c r 0 )
     // (36, 37: wrap and extend, a copy or one instruction on the register)
-    ? ! | | == op 36 == op 37 | ( rj_isalu op ) | ( rj_isfused op ) | | == op 46 == op 1024 | == op ( mid_fwd ) == op ( mid_adc ) { ^ -1 } {}
+    ? ! | | == op 36 == op 37 | ( rj_isalu op ) | ( rj_isfused op ) | | == op 46 == op 1024 & >= op ( mid_fwd ) <= op ( mid_swap64 ) { ^ -1 } {}
     : i open & ( ra_open c a ( vec_at [i] . c wcls w ) 0 ) ^^ -1 ( ra_get a ( ras_occ ) )
     ? == open 0 { ^ -1 } {}
     : i h ( ra_headreg c a w r )

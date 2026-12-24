@@ -731,6 +731,7 @@ $ `vec.nu`
     ? == op 186 { ( rj_use c b ) ( rj_use c cc ) ( rj_def c a ) ^ v } {}  // MULHU64
     ? ( mid_isnew op ) {
         ? == op ( mid_mulw ) { ( rj_use c b ) ( rj_use c cc ) ( rj_def c a ) ( rj_def c d ) ^ v } {}
+        ? | == op ( mid_swap32 ) == op ( mid_swap64 ) { ( rj_use c b ) ( rj_def c a ) ^ v } {}
         ? == op ( mid_fwd ) { ( rj_use c b ) ? != d 0 { ( rj_use c cc ) } {} ( rj_def c a ) ^ v } {}
         ? == op ( mid_adc ) {
             ( rj_use c b ) ( rj_use c cc ) ( rj_use c d )
@@ -1348,6 +1349,7 @@ $ `vec.nu`
     ? | | == op 211 == op 212 & >= op 194 <= op 197 { ^ ? == k 0 F T } {}  // the base wraps; x is a full value
     ? == op 46 { ^ F } {}  // SEL: the condition is an i32 (tested 32-bit); the values are copies
     ? == op ( mid_fwd ) { ^ == k 0 } {}  // the address it tests is an i32
+    ? == op ( mid_swap32 ) { ^ F } {}
     ^ T
 }
 
@@ -1509,7 +1511,7 @@ $ `vec.nu`
         // copy hints: a MOV's or a two-address op's dst would like its source's register
         : i d0 ( vec_at [i] . c doff r )
         ? & < d0 de < u0 oe {
-            ? | | ( rj_isalu op ) ( rj_isfused op ) | | == op 47 == op 1024 | == op ( mid_fwd ) == op ( mid_adc ) {
+            ? | | ( rj_isalu op ) ( rj_isfused op ) | | == op 47 == op 1024 & >= op ( mid_fwd ) <= op ( mid_swap64 ) {
                 ( rj_hint c ( vec_at [i] . c dweb d0 ) ( vec_at [i] . c uweb u0 ) )
             } {}
         } {}
@@ -1706,6 +1708,7 @@ $ `vec.nu`
     ? == op 51 { : i kq ( rj_rw c r 2 ) ^ ? & >= kq 0 <= kq 4294967295 1 0 } {}  // mov r32, imm32
     ? == op 47 { ^ 2 } {}
     ? == op 46 { ^ 3 } {}
+    ? == op ( mid_swap32 ) { ^ ? & & canon == 1 ( rj_rw c r 3 ) == 0 ( rj_rw c r 4 ) 0 1 } {}
     // a call's one result, a global: copied out of rax or memory as a 32-bit
     // value when nobody reads the high half (rj_result, rj_e_gget)
     ? | | == op 50 == op 170 == op 52 { ^ ? canon 0 1 } {}
@@ -3585,6 +3588,23 @@ $ `vec.nu`
     ? != tr dl { ( rj_stg c dl ( rj_ds c od ) tr ) } {}
 }
 
+// SWAP: dst = bswap(src) >> D
+@ rj_e_swap inout Rj c i r → v {
+    : i od ( rj_dd c r 0 )
+    ? ! ( rj_dlive c od ) { ^ v } {}
+    : i w ? == ( rj_rw c r 0 ) ( mid_swap64 ) 1 0
+    : i down ( rj_rw c r 4 )
+    : i ob ( rj_u c r 0 )
+    : i dl ( rj_dloc c od )
+    : i tr ? ( rj_isg dl ) dl 0
+    ( rj_ldg c tr ( rj_uloc c ob ) ( rj_us c ob ) 0 )
+    ( rj_rex c w 0 0 tr 0 ) ( rj_b c 15 ) ( rj_b c + 200 & tr 7 )
+    ? > down 0 { ( rj_shift_ri c w 5 tr down ) } {}
+    // (as an i32: what is shifted down out of the low four bytes is not negative)
+    ? & & == 1 ( rj_rw c r 3 ) ( rj_dcanon c od ) | == w 1 == down 0 { ( rj_movsxd c tr tr ) } {}
+    ? != tr dl { ( rj_stg c dl ( rj_ds c od ) tr ) } {}
+}
+
 @ rj_e_div inout Rj c i r → v {
     ? ( rj_e_divk c r ) { ^ v } {}
     : i op ( rj_rw c r 0 )
@@ -4221,6 +4241,7 @@ $ `vec.nu`
     ? == op ( mid_mulw ) { ( rj_e_mulw c r ) ^ v } {}
     ? == op ( mid_fwd ) { ( rj_e_fwd c r ) ^ v } {}
     ? == op ( mid_adc ) { ( rj_e_adc c r ) ^ v } {}
+    ? | == op ( mid_swap32 ) == op ( mid_swap64 ) { ( rj_e_swap c r ) ^ v } {}
     ? == op ( mid_nop ) { ^ v } {}
     ? == op 93 { ( rj_e_clz c r ) ^ v } {}
     ? ( rj_isfbin op ) { ( rj_e_fbin c r ) ^ v } {}
@@ -4413,6 +4434,9 @@ $ `vec.nu`
     : ~ i forbid 0
     : ~ b wide F
     : ~ b carry F
+    : ( Vec i ) ors ( vec_new [i] )  // the ors a byte moved up and one moved down come close before
+    : ~ i up -99
+    : ~ i down -99
     ? != 0 | ( rj_get c ( rjs_pv ) ) ( rj_get c ( rjs_rv ) ) { ( rj_set c ( rjs_vb ) + ( rj_get c ( rjs_ns ) ) ( mid_extra ) ) } {}
     : ~ i r 0
     ~ < r n {
@@ -4433,6 +4457,16 @@ $ `vec.nu`
         ? | | == op 52 == op 53 >= op 1026 { = forbid | forbid 512 ( rj_set c ( rjs_glob ) 1 ) } {}  // r9 is the globals base
         ? == op 186 { = wide T } {}
         ? | == op 69 == op 71 { = carry T } {}  // i64.lt_u, i64.gt_u
+        ? | == op 7 == op 184 { ? & < - r up 64 < - r down 64 { ( vec_push [i] ors r ) } {} } {}
+        ? | | | == op 8 == op 10 | == op 3 == op 12 | == op 17 ( rj_isrot op ) {
+            : i ks ( rj_rw c r 3 )
+            ? ( rj_isconst c ks ) {
+                ? == 0 & ( rj_kval c ks ) 7 {
+                    ? | | == op 3 == op 12 | == op 17 ( rj_isrot op ) { = down r } {}
+                    ? | | == op 8 == op 10 ( rj_isrot op ) { = up r } {}
+                } {}
+            } {}
+        } {}
         ( vec_push [i] . c rsig ? < r ( vec_len [i] rsig ) ( vec_at [i] rsig r ) -1 )
         = r + r 1
     }
@@ -4445,6 +4479,13 @@ $ `vec.nu`
     ( rj_mid c wide )
     ( rj_live c )
     ? & carry == 0 & g_rjmid 4 { ? ( mid_carry c ) { ( rj_redecode c ) } {} } {}
+    ? & > ( vec_len [i] ors ) 0 == 0 & g_rjmid 16 {
+        ? ( mid_swap c ors ) {  // what it dropped may have been the last to read a slot
+            ( rj_redecode c )
+            ( vec_clear [i] . c lin ) ( vec_clear [i] . c lout )
+            ( rj_live c )
+        } {}
+    } {}
     ( rj_webs c )
     ? ( rj_failed c ) { ^ F } {}
     ( rj_canon c )

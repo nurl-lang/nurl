@@ -18,8 +18,9 @@
 //                value from its register: the 128-bit results come back
 //                through the guest's stack
 //   mid_carry    x + (p <u q) is a compare and an add with carry
+//   mid_swap     bytes put together in reverse order are a bswap
 //
-// NURL_NWASM_MID=<mask> leaves passes out (1, 2, 4), for comparison.
+// NURL_NWASM_MID=<mask> leaves passes out (1, 2, 4, 16), for comparison.
 
 $ `stdlib/core/vec.nu`
 
@@ -36,7 +37,13 @@ $ `stdlib/core/vec.nu`
 // ADC: A = B + (C <u D ? 1 : 0)
 @ mid_adc → i { ^ 216 }
 
-@ mid_isnew i op → b { ^ & >= op 213 <= op 216 }
+// SWAP: A = the bytes of B in reverse order, all eight or the low four,
+// shifted down by D bits. C ≠ 0: the result is an i32.
+@ mid_swap32 → i { ^ 217 }
+
+@ mid_swap64 → i { ^ 218 }
+
+@ mid_isnew i op → b { ^ & >= op 213 <= op 218 }
 
 // slots a function gets for values mid_forward keeps, when it multiplies wide
 @ mid_extra → i { ^ 64 }
@@ -433,6 +440,253 @@ $ `stdlib/core/vec.nu`
             = r + r 1
         }
         = k + k 1
+    }
+    ^ any
+}
+
+// ── byte order ──────────────────────────────────────────────────
+// Wasm has no byte swap: a program that reads big-endian data shifts, masks
+// and ors the bytes into place, some thirty instructions for eight of them,
+// in whatever tree its compiler chose. mid_swap does not look at the tree.
+// It follows the bytes: for every value, which byte of which other value
+// each of its own is, or zero. A value whose bytes are another's, reversed,
+// is a bswap of that one, and what led to it alone is dropped.
+
+// A value is known by the number of its def (an index of c.dslot); -2 - s is
+// what slot s held when the block began. A map has four bits for each byte,
+// the lowest first: 0..7 that byte of `from`, 8 zero, 9 neither.
+: Bytes {
+    i base  // the block's first value
+    ( Vec i ) from  // per value from there: the one its bytes are of
+    ( Vec i ) map  // per value from there
+    ( Vec i ) copy  // per value from there: the slot that last took a copy of it, -1
+    ( Vec i ) held  // per slot: the value in it, once the block has written it
+}
+
+@ mid_nib i m i k → i { ^ & >> m * 4 k 15 }
+
+// every byte in its place
+@ mid_self → i { ^ 1985229328 }
+
+// Bytes 0..w of m moved up by `by`, with `fill` where none comes from; the
+// ones from w on are neither.
+@ mid_moved i m i w i by i fill → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k 8 {
+        : i s - k by
+        = out | out << ? >= k w 9 ? & >= s 0 < s w ( mid_nib m s ) fill * 4 k
+        = k + k 1
+    }
+    ^ out
+}
+
+@ mid_turned i m i w i by → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k 8 { = out | out << ? >= k w 9 ( mid_nib m % - + k w by w ) * 4 k = k + k 1 }
+    ^ out
+}
+
+@ mid_masked i m i w i mask → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k 8 {
+        : i b0 & >> mask * 8 k 255
+        = out | out << ? >= k w 9 ? == b0 0 8 ? == b0 255 ( mid_nib m k ) 9 * 4 k
+        = k + k 1
+    }
+    ^ out
+}
+
+// two values of one source, or-ed, xor-ed or added: each byte is one's where
+// the other has none; -1 when an addition may carry
+@ mid_joined i m1 i m2 i w b adds → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k 8 {
+        : i a ( mid_nib m1 k )
+        : i b0 ( mid_nib m2 k )
+        ? & & adds < k w & != a 8 != b0 8 { ^ -1 } {}
+        = out | out << ? >= k w 9 ? == a 8 b0 ? == b0 8 a 9 * 4 k
+        = k + k 1
+    }
+    ^ out
+}
+
+// The source's byte that ends up lowest when the w bytes of m are the
+// source's from there down to byte 0, and zeros behind: a bswap, shifted
+// down if that is not its highest byte. -1: they are not.
+@ mid_reversed i m i w → i {
+    : i t ( mid_nib m 0 )
+    ? | < t 1 > t 7 { ^ -1 } {}
+    : ~ i k 1
+    ~ < k w {
+        ? != ( mid_nib m k ) ? <= k t - t k 8 { ^ -1 } {}
+        = k + k 1
+    }
+    ^ t
+}
+
+// the value in slot s in front of the record looked at
+@ mid_value inout Bytes t ( Vec i ) at i s i top → i { ^ ? >= ( vec_at [i] at s ) top ( vec_at [i] . t held s ) - -2 s }
+
+@ mid_from inout Bytes t i v1 → i { ^ ? < v1 0 v1 ( vec_at [i] . t from - v1 . t base ) }
+
+@ mid_map inout Bytes t i v1 → i { ^ ? < v1 0 ( mid_self ) ( vec_at [i] . t map - v1 . t base ) }
+
+@ mid_isof inout Bytes t i v1 i src i m → v { ( vec_put [i] . t from - v1 . t base src ) ( vec_put [i] . t map - v1 . t base m ) }
+
+// a slot that holds value v1, -1 when none is known to
+@ mid_holder inout Rj c inout Bytes t ( Vec i ) at i v1 i top → i {
+    ? < v1 0 { : i s - -2 v1 ^ ? < ( vec_at [i] at s ) top s -1 } {}
+    : i s ( vec_at [i] . c dslot v1 )
+    ? == v1 ( mid_value t at s top ) { ^ s } {}
+    : i s2 ( vec_at [i] . t copy - v1 . t base )
+    ^ ? & >= s2 0 == v1 ( mid_value t at s2 top ) s2 -1
+}
+
+// The bytes of record r's value: (its source, the map) in `t` for value o.
+// True when a bswap may make it: the record puts bytes together.
+@ mid_bytes inout Rj c inout Bytes t ( Vec i ) at i top i r i o → b {
+    : i op ( rj_rw c r 0 )
+    : i b0 ( rj_rw c r 2 )
+    : i c0 ( rj_rw c r 3 )
+    ? | == op 36 == op 37 {  // wrap, extend_i32_u
+        ? ( rj_isconst c b0 ) { ^ F } {}
+        : i x ( mid_value t at b0 top )
+        ( mid_isof t o ( mid_from t x ) | & ( mid_map t x ) 65535 ? == op 36 2576941056 2290614272 )
+        ^ == op 36
+    } {}
+    ? & != op 17 ! | ( rj_isalu op ) ( rj_isrot op ) { ^ F } {}
+    : i w ? | <= op 8 | == op 17 | == op 109 == op 110 8 4
+    : b kb ( rj_isconst c b0 )
+    : b kc ( rj_isconst c c0 )
+    ? & kb kc { ^ F } {}
+    ? | kb kc {
+        : i x ( mid_value t at ? kb c0 b0 top )
+        : i k ( rj_kval c ? kb b0 c0 )
+        : i m ( mid_map t x )
+        : i by & k - * 8 w 1
+        : ~ i m2 -1
+        ? | == op 2 == op 11 { = m2 ( mid_masked m w k ) } {}
+        ? & ! kb == 0 & by 7 {
+            : i n / by 8
+            ? | == op 8 == op 10 { = m2 ( mid_moved m w n 8 ) } {}
+            ? | == op 3 == op 12 { = m2 ( mid_moved m w - 0 n 8 ) } {}
+            ? | == op 6 == op 179 { = m2 ( mid_moved m w - 0 n 9 ) } {}
+            ? | == op 100 == op 109 { = m2 ( mid_turned m w n ) } {}
+            ? | == op 101 == op 110 { = m2 ( mid_turned m w - w n ) } {}
+            ? == op 17 {
+                : i d ( rj_rw c r 4 )
+                ? ( rj_isconst c d ) { = m2 ( mid_masked ( mid_moved m 8 - 0 n 8 ) 8 ( rj_kval c d ) ) } {}
+            } {}
+        } {}
+        ? < m2 0 { ^ F } {}
+        ( mid_isof t o ( mid_from t x ) m2 )
+        ^ | == op 2 == op 11
+    } {}
+    : b adds | == op 0 == op 9
+    ? ! | adds | | == op 7 == op 184 | == op 4 == op 180 { ^ F } {}
+    : i x ( mid_value t at b0 top )
+    : i y ( mid_value t at c0 top )
+    ? != ( mid_from t x ) ( mid_from t y ) { ^ F } {}
+    : i m2 ( mid_joined ( mid_map t x ) ( mid_map t y ) w adds )
+    ? < m2 0 { ^ F } {}
+    ( mid_isof t o ( mid_from t x ) m2 )
+    ^ T
+}
+
+// Is record r all in its result? (it writes nothing else and cannot trap)
+@ mid_pure i op → b {
+    ? | | ( rj_isalu op ) ( rj_isrot op ) ( rj_isfused op ) { ^ T } {}
+    ^ | | | == op 36 == op 37 & >= op 157 <= op 161 | | == op 47 == op 51 | == op ( mid_swap32 ) == op ( mid_swap64 )
+}
+
+// The records of block k nobody reads go, last first. `state`: per slot 2k
+// (not read again) or 2k + 1 as of the record looked at, less when the scan
+// has not met the slot yet.
+@ mid_sweep inout Rj c i k ( Vec i ) state → v {
+    : i top ( vec_at [i] . c bfirst k )
+    : i lbase * k ( rj_get c ( rjs_w ) )
+    : ~ i r - ( vec_at [i] . c blast k ) 1
+    ~ >= r top {
+        : i d0 ( vec_at [i] . c doff r )
+        : i d1 ( vec_at [i] . c doff + r 1 )
+        : ~ b dead F
+        ? & == + d0 1 d1 ( mid_pure ( rj_rw c r 0 ) ) {
+            : i s ( vec_at [i] . c dslot d0 )
+            : i st ( vec_at [i] state s )
+            = dead ? >= st * 2 k == st * 2 k ! ( rj_bit . c lout lbase s )
+        } {}
+        ? dead { ( mid_drop c r ) } {
+            : ~ i o d0
+            ~ < o d1 { ( vec_put [i] state ( vec_at [i] . c dslot o ) * 2 k ) = o + o 1 }
+            ? | == ( rj_rw c r 0 ) ( mid_swap32 ) == ( rj_rw c r 0 ) ( mid_swap64 ) {
+                ( vec_put [i] state ( rj_rw c r 2 ) + * 2 k 1 )  // its uses are not decoded yet
+            } {
+                = o ( vec_at [i] . c uoff r )
+                : i u1 ( vec_at [i] . c uoff + r 1 )
+                ~ < o u1 {
+                    : i s ( vec_at [i] . c uslot o )
+                    ? ( rj_isconst c s ) {} { ( vec_put [i] state s + * 2 k 1 ) }
+                    = o + o 1
+                }
+            }
+        }
+        = r - r 1
+    }
+}
+
+// In the blocks with one of the records `ors`. True when there was one.
+@ mid_swap inout Rj c ( Vec i ) ors → b {
+    : ( Vec i ) at ( mid_slots c )
+    : ( Vec i ) state ( mid_slots c )
+    : ~ Bytes t @ Bytes { 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( mid_slots c ) }
+    : ~ b any F
+    : ~ i done -1
+    : ~ i h 0
+    ~ < h ( vec_len [i] ors ) {
+        : i k ( vec_at [i] . c rblk ( vec_at [i] ors h ) )
+        ? > k done { = done k ? ( mid_swapin c t at k ) { ( mid_sweep c k state ) = any T } {} } {}
+        = h + h 1
+    }
+    ^ any
+}
+
+@ mid_swapin inout Rj c inout Bytes t ( Vec i ) at i k → b {
+    : i top ( vec_at [i] . c bfirst k )
+    : i end ( vec_at [i] . c blast k )
+    = . t base ( vec_at [i] . c doff top )
+    ( vec_clear [i] . t from ) ( vec_clear [i] . t map ) ( vec_clear [i] . t copy )
+    : ~ b any F
+    : ~ i r top
+    ~ < r end {
+        : i d0 ( vec_at [i] . c doff r )
+        : i d1 ( vec_at [i] . c doff + r 1 )
+        : ~ i o d0
+        ~ < o d1 { ( vec_push [i] . t from o ) ( vec_push [i] . t map ( mid_self ) ) ( vec_push [i] . t copy -1 ) = o + o 1 }
+        : i op ( rj_rw c r 0 )
+        : ~ i made d0
+        ? & == op 47 ! ( rj_isconst c ( rj_rw c r 2 ) ) {  // a copy of a value is that value
+            = made ( mid_value t at ( rj_rw c r 2 ) top )
+            ? >= made 0 { ( vec_put [i] . t copy - made . t base ( rj_rw c r 1 ) ) } {}
+        } {
+            ? & == + d0 1 d1 ( mid_bytes c t at top r d0 ) {
+                : b long | <= op 8 == op 109
+                : i last ( mid_reversed ( mid_map t d0 ) ? long 8 4 )
+                : i s ? > last 0 ( mid_holder c t at ( mid_from t d0 ) top ) -1
+                ? >= s 0 {
+                    : b wide > last 3
+                    ( mid_put c r ? wide ( mid_swap64 ) ( mid_swap32 ) ( rj_rw c r 1 ) s ? long 0 1 * 8 - ? wide 7 3 last )
+                    = any T
+                } {}
+            } {}
+        }
+        ( mid_step c at r )
+        = o d0
+        ~ < o d1 { ( vec_put [i] . t held ( vec_at [i] . c dslot o ) ? == op 47 made o ) = o + o 1 }
+        = r + r 1
     }
     ^ any
 }

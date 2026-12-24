@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.10.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A byte swap written out by hand is one instruction** (AGORA-1721). Wasm
+  has none, so a program that reads big-endian data shifts, masks and ors the
+  bytes into place, some thirty instructions for eight of them. Tier 8 follows
+  every byte of a value to the one it comes from, whatever the tree of shifts,
+  rotates and masks, and makes a `bswap` where they turn out reversed. sha512
+  spent 9 % of its time there: instructions of its generated code against
+  3.9.0 are 0.91, 0.93 and 0.93 for NURL, C and Rust. No other benchmark row changes.
+- `tests/fuzz_prog.py` writes such trees, near misses and moving sources among
+  them.
+
 ## [3.9.0] — 2026-12-24
 
 Requires NURL 0.106.0.

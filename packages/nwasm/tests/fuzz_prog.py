@@ -8,11 +8,12 @@ little structure. This one writes the code compilers write, and more of it
 than there are registers: functions that call each other with values waiting
 on the operand stack, nested counted loops over many live locals, loop
 counters compared against spilled bounds, selects, br_table, branches that
-carry values, bulk memory, indirect calls, 128-bit vectors of every
-instruction. Every module exports `run`, which folds each function's results,
-the globals and the memory into one i64; that number must be the same on tier
-8, tier 8 without AVX-512 and without BMI2, tier 7, tier 7 with bounds checks,
-the interpreter and wasmtime (a trap must be the same trap everywhere).
+carry values, bulk memory, indirect calls, byte orders put together by hand,
+128-bit vectors of every instruction. Every module exports `run`, which folds
+each function's results, the globals and the memory into one i64; that number
+must be the same on tier 8, tier 8 without AVX-512 and without BMI2, tier 7,
+tier 7 with bounds checks, the interpreter and wasmtime (a trap must be the
+same trap everywhere).
 
 Needs wasm-tools and wasmtime on PATH.
 """
@@ -120,6 +121,7 @@ class Gen:
         self.calls = self.r.random() < 0.85
         self.risky = self.r.random() < 0.12       # may trap: unmasked divisors, addresses, conversions
         self.wides = self.r.random() < 0.3        # 128-bit products
+        self.bytes = self.r.random() < 0.3        # byte orders put together by hand
         self.budget = 400_000
 
     # ── expressions ─────────────────────────────────────────────
@@ -248,6 +250,10 @@ class Gen:
             return self.scalar_of(t, d)
         if t in FLOATS:
             return self.fexpr(t, d, k)
+        if self.bytes and r.random() < 0.12:
+            c = self.byteorder(t, d)
+            if c:
+                return c
         b = BITS[t]
         if k < 0.40:
             ld = r.choice(["load", "load8_u", "load8_s", "load16_u", "load16_s"] + (["load32_u", "load32_s"] if b == 64 else []))
@@ -294,6 +300,73 @@ class Gen:
         if k < 0.55:
             return out + self.expr("i32", d - 1) + [f"br_table {lab} {lab}", "end"]
         return out + self.cond(d - 1) + [f"br_if {lab}"] + ["drop"] * (len(under) + 1) + self.expr(t, d - 1) + ["end"]
+
+    def byteorder(self, t, d):
+        """The bytes of one value, or nearly, put together in another order:
+        reversed most of the time, by any tree of shifts, rotates and masks."""
+        r = self.r
+        st = r.choice(INTS)                       # the source's type
+        ks = [k for k, x in enumerate(self.f.locals) if x == st and k not in self.busy]
+        ts = [k for k, x in enumerate(self.f.locals) if x == t and k not in self.busy]
+        if not ks:
+            return None
+        k = r.choice(ks)
+        w, sw = BITS[t] // 8, BITS[st] // 8
+        top = r.choice((min(w, sw) - 1,) * 4 + (sw - 1, 1, r.randrange(1, sw)))
+        order = [top - i if i <= top else None for i in range(w)]
+        j = r.random()
+        if j < 0.15:
+            order[r.randrange(w)] = r.choice([None] + list(range(sw)))
+        elif j < 0.2:
+            order = [r.choice([None] + list(range(sw))) for _ in range(w)]
+        pieces = {}                               # by how far a byte moves
+        for i, b in enumerate(order):
+            if b is not None:
+                pieces.setdefault((b - i, r.randrange(3) if r.random() < 0.3 else 0), []).append(i)
+        if not pieces:
+            return None
+        ct = "i64" if "i64" in (t, st) else "i32"  # what it is computed in
+        cw = BITS[ct] // 8
+        x = [f"local.get {k}"]
+        if ct != st:
+            x += [r.choice(("i64.extend_i32_u", "i64.extend_i32_s"))]
+        pre = self.expr(st, d - 1) + [f"local.set {k}"] if r.random() < 0.5 else []
+        if r.random() < 0.15 and len(ks) > 1:     # the source moves while it is read
+            k2 = r.choice(ks)
+            pre += [f"local.get {k}", f"local.set {k2}"]
+            x[0] = f"local.get {k2}"
+        out = []
+        for (by, _), to in r.sample(sorted(pieces.items()), len(pieces)):
+            mask = sum(255 << 8 * i for i in to)
+            sh, n = ("shr_u" if by > 0 else "shl"), abs(by) * 8
+            src = sum(255 << 8 * (i + by) for i in to)
+            if r.random() < 0.15:
+                sh, n = r.choice((("rotr", by * 8 % (8 * cw)), ("rotl", -by * 8 % (8 * cw))))
+            signed = lambda m: m - (1 << 8 * cw) if m >> (8 * cw - 1) else m
+            move = [f"{ct}.const {n}", f"{ct}.{sh}"] if n or r.random() < 0.1 else []
+            lost = (1 << 8 * cw) - 1 & (((1 << 8 * cw) - 1) << n if sh == "shl" else ((1 << 8 * cw) - 1) >> n)
+            c = list(x)
+            if mask == lost and sh in ("shl", "shr_u"):
+                c += move                         # what the shift drops needs no mask
+            elif r.random() < 0.5:
+                c += [f"{ct}.const {signed(src)}", f"{ct}.and"] + move
+            else:
+                c += move + [f"{ct}.const {signed(mask)}", f"{ct}.and"]
+            out.append(c)
+        while len(out) > 1:                       # any tree
+            a = out.pop(r.randrange(len(out)))
+            q = r.randrange(len(out))
+            c = a + out[q] + [f"{ct}.{r.choice(('or', 'or', 'or', 'xor', 'add'))}"]
+            if ts and ct == t and r.random() < 0.15:
+                c.append(f"local.tee {r.choice(ts)}")
+            if r.random() < 0.03:                 # another value from here on
+                c += [f"local.get {k}", f"{st}.const 1", f"{st}.add", f"local.set {k}"]
+            out[q] = c
+        self.charge(8 * w)
+        c = pre + out[0]
+        if ct != t:
+            c.append("i32.wrap_i64")
+        return c
 
     def fexpr(self, t, d, k):
         r = self.r
