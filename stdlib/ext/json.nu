@@ -756,7 +756,7 @@ inline @ __jp_value inout JsonParser p → Json {
                     = . p pos + . p pos 1
                     : Json val ( __jp_value p )
                     ? >= . p epos 0 { ^ @ Json { JNull } } {}
-                    ( vec_push [( DictEntry Json )] . p members ? plain @ ( DictEntry Json ) { key 0 val } ( dict_entry [Json] key val ) )
+                    ( vec_push [( DictEntry Json )] . p members ? plain ( dict_entry_plain [Json] key val ) ( dict_entry [Json] key val ) )
                 }
                 F _ → { ^ @ Json { JNull } }
             }
