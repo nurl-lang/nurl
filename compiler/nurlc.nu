@@ -4828,6 +4828,10 @@ unsafe @ emit_coverage_modules s module → b {
 : ~ i g_const_pred 0
 : ~ b g_skip_dead_block F
 : ~ i g_unsafe_report 0
+
+// `--lib-classes` (tools/stdlib_eager.sh): 1 while each library function's
+// class, safe code or raw (__lib_body_raw), is listed on stderr.
+: ~ i g_lib_classes 0
 : ~ s g_unsafe_list ``
 // The report's lines so far, as keys: one asked twice is listed once.
 : ~ i g_unsafe_seen 0
@@ -4887,6 +4891,9 @@ unsafe @ note_unsafe_item s pos s what → v {
 // the structs that have one so named (__lib_body_raw asks whether one of
 // them is sealed: reading or writing such a field is raw memory).
 : ~ i g_lib_fields 0
+: ~ i g_imp_files 0  // which file imports which (__imp_note)
+: ~ i g_imp_n 0
+: ~ i g_imp_edges 0
 // Raw provenance is followed in this body (__rprov_note): it is raw code,
 // an `unsafe` function or the trusted standard library. Decided once per
 // function, where g_in_unsafe is.
@@ -74289,6 +74296,15 @@ unsafe @ bck_core_file_name s path → s {
     }
 }
 
+// Can the library file `f` name the struct `sn` of g_lib_fields (`[Name`, a
+// generic one)? What it says of a struct whose file is not known: yes.
+@ __lib_struct_named s f s sn → b {
+    : s df ? == ( nurl_str_get sn 0 ) 91
+    ( nurl_sym_get2 g_generic_struct_syms ( nurl_str_slice sn 1 - ( nurl_str_len sn ) 1 ) `__sfile` )
+    ( nurl_sym_get2 g_vis_syms sn `__src_file` )
+    ^ || == 0 ( nurl_str_len df ) ( __imp_reaches f df )
+}
+
 // Does a word written against a `*` in a library body name a type, so
 // that the `*` makes a pointer type of it (__lib_body_raw)? A type the
 // program or the library declares (scan_type_names put it in syms as
@@ -74308,6 +74324,7 @@ unsafe @ bck_core_file_name s path → s {
 }
 
 @ __lib_body_raw i lex i syms → b {
+    : s here_file ( nurl_str_cat ( nurl_lex_filename lex ) `` )
     : i here ( nurl_lex_cur_start lex )
     : i probe0 g_raw_probe
     : ~ b raw F
@@ -74445,7 +74462,11 @@ unsafe @ bck_core_file_name s path → s {
                 = kobj ``
                 ~ & ! raw != 0 ( nurl_str_len ss ) {
                     : s sn ( str_first_word ss ) = ss ( str_skip_word ss )
-                    ? | == ( nurl_str_get sn 0 ) 91 ( __ty_sealed ( nurl_str_cat `%` sn ) ) { = raw T } {}
+                    // (…of a struct this file can name: what else the
+                    // program imports is no part of the answer, AGORA-1582)
+                    ? ( __lib_struct_named here_file sn ) {
+                        ? | == ( nurl_str_get sn 0 ) 91 ( __ty_sealed ( nurl_str_cat `%` sn ) ) { = raw T } {}
+                    } {}
                 }
                 = nf - nf 1
                 = prev2 prev = prev tt = pv tv
@@ -122143,6 +122164,9 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
         // (the memo holds only trusted files' private names: a hit is one)
         : s __lrm ? & != 0 g_libraw_memo != 0 ( nurl_str_starts fname `__` ) ( nurl_sym_get g_libraw_memo fname ) ``
         ? != 0 ( nurl_str_len __lrm ) { = g_lib_safe ? ( seq __lrm `0` ) 1 0 } { = g_lib_safe ? ( __lib_body_raw lex syms ) 0 1 }
+        ? != 0 g_lib_classes {
+            ( nurl_eprintln ( nurl_str_cat4 ( nurl_str_cat4 `lib-class ` ( nurl_lex_filename lex ) `:` ( nurl_str_int ( nurl_lex_line lex ) ) ) ` ` fname ? == 1 g_lib_safe ` safe` ` raw` ) )
+        } {}
     } {}
     // (AGORA-1332: the answer, for a call of it from safe library code,
     // __priv_helper_safe)
@@ -138184,6 +138208,69 @@ unsafe @ __ar_mark_cur i lx i flags → v {
     ^ out
 }
 
+// The files a file can name: its own imports, and theirs. Files go by a
+// number, one for each canonical path (`id##<key>`, and `p##<path>` for each
+// spelling met):
+//   `e##<number>` → the numbers of the files it imports, blank-separated
+//   `r##<number>` → those it reaches, itself among them (made when asked for,
+//                   after the last edge: `rn##<number>` counts the edges then)
+// Every pass meets every `$`, so the table is whole before the first body is
+// compiled.
+@ __imp_file_id s path → s {
+    : s pk ( nurl_str_cat `p##` path )
+    ? != 0 ( nurl_sym_len g_imp_files pk ) { ^ ( nurl_sym_get g_imp_files pk ) } {}
+    : s id ( __imp_key_id ( __canon_import_key path ) )
+    ( nurl_sym_def g_imp_files pk id )
+    ^ id
+}
+
+@ __imp_key_id s key → s {
+    : s kk ( nurl_str_cat `id##` key )
+    ? != 0 ( nurl_sym_len g_imp_files kk ) { ^ ( nurl_sym_get g_imp_files kk ) } {}
+    = g_imp_n + g_imp_n 1
+    : s id ( nurl_str_int g_imp_n )
+    ( nurl_sym_def g_imp_files kk id )
+    ^ id
+}
+
+@ __imp_note s from s path s key → v {
+    ? == g_imp_files 0 { = g_imp_files ( nurl_sym_new ) } {}
+    : s pk ( nurl_str_cat `p##` path )
+    ? == 0 ( nurl_sym_len g_imp_files pk ) { ( nurl_sym_def g_imp_files pk ( __imp_key_id key ) ) } {}
+    : s to ( nurl_sym_get g_imp_files pk )
+    : s ek ( nurl_str_cat `e##` ( __imp_file_id from ) )
+    ? ( nurl_sym_has_word g_imp_files ek to ) { ^ v } {}
+    ( nurl_sym_append_word g_imp_files ek to )
+    = g_imp_edges + g_imp_edges 1
+}
+
+// Can the file `from` name what the file `to` declares: is it that file, or
+// does it import it, on its own or through another?
+@ __imp_reaches s from s to → b {
+    ? || ( seq from to ) == g_imp_files 0 { ^ T } {}
+    : s fi ( __imp_file_id from )
+    : s rk ( nurl_str_cat `r##` fi )
+    : s nk ( nurl_str_cat `rn##` fi )
+    : s now ( nurl_str_int g_imp_edges )
+    ? ! ( seq ( nurl_sym_get g_imp_files nk ) now ) {
+        ( nurl_sym_def g_imp_files rk fi )
+        : ~ s rest ( nurl_str_cat fi `` )
+        ~ != 0 ( nurl_str_len rest ) {
+            : s f ( str_first_word rest ) = rest ( str_skip_word rest )
+            : ~ s out ( nurl_str_cat ( nurl_sym_get g_imp_files ( nurl_str_cat `e##` f ) ) `` )
+            ~ != 0 ( nurl_str_len out ) {
+                : s o ( str_first_word out ) = out ( str_skip_word out )
+                ? ! ( nurl_sym_has_word g_imp_files rk o ) {
+                    ( nurl_sym_append_word g_imp_files rk o )
+                    = rest ? == 0 ( nurl_str_len rest ) ( nurl_str_cat o `` ) ( nurl_str_cat3 rest ` ` o )
+                } {}
+            }
+        }
+        ( nurl_sym_def g_imp_files nk now )
+    } {}
+    ^ ( nurl_sym_has_word g_imp_files rk ( __imp_file_id to ) )
+}
+
 // One module, one set of names (agora #694). A file is compiled once, under
 // the spelling its first import gave it: plain, or `m` (its names then
 // `m__x`). A later `$ path n` — in the same file or another — is that same
@@ -138196,6 +138283,7 @@ unsafe @ __ar_mark_cur i lx i flags → v {
 // after the import, and its lookahead is read again when a spelling is
 // registered, so the very next token already sees it.
 @ __import_spelling i lex s key s path s alias i line i col → v {
+    ( __imp_note ( nurl_lex_filename lex ) path key )
     : i tab ( __alias_tab )
     : s fk ( nurl_str_cat `first##` key )
     : s here ( nurl_str_cat3 ( nurl_lex_filename lex ) `:` ( nurl_str_int line ) )
@@ -153639,6 +153727,7 @@ unsafe @ main → i {
             } {}
             = ai + ai 1 continue
         } {}
+        ? ( seq a `--lib-classes` ) { = g_lib_classes 1 = ai + ai 1 continue } {}
         ? ( seq a `--unsafe-report` ) { = g_unsafe_report 1 = ai + ai 1 continue } {}
         ? != 0 ( nurl_str_starts a `--list-sources=` ) {
             = g_list_tag ( nurl_str_slice a 15 - ( nurl_str_len a ) 15 )
