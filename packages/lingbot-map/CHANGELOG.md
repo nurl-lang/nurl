@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.14.1] — 2026-12-25
+
+### Changed
+
+- Requires video 0.7, which decodes H.264: a phone's video is read without ffmpeg.
+
 ## [0.14.0] — 2026-12-24
 
 ### Changed

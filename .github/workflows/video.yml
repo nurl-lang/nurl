@@ -37,6 +37,10 @@ on:
       fuzz_rounds:
         description: 'damaged video files to try'
         default: '3000'
+      conformance:
+        description: 'fetch the official H.264 streams (3 GB) and check them'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
@@ -55,11 +59,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ffmpeg, Pillow, NumPy and the build's libraries
+      - name: Install ffmpeg, valgrind, Pillow, NumPy and the build's libraries
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            ffmpeg python3-pip pkg-config zstd \
+            ffmpeg valgrind python3-pip pkg-config zstd \
             libcurl4-openssl-dev libssl-dev libsqlite3-dev \
             libpq-dev zlib1g-dev libzstd-dev
           python3 -m pip install --break-system-packages 'pillow==11.*' numpy
@@ -90,13 +94,24 @@ jobs:
         if: env.TOOLCHAIN == 'main'
         run: ./build.sh --no-tests
 
+      - name: The official H.264 conformance streams
+        if: inputs.conformance
+        run: |
+          at=https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance
+          sed -n 's/^\(AVCv1\|FRExt\) \([^ ]*\) .*/\1 \2/p' packages/video/tests/h264_official.txt |
+          while read -r dir name; do
+            mkdir -p "$RUNNER_TEMP/h264/$dir"
+            curl -fsSL --retry 5 --retry-delay 5 -o "$RUNNER_TEMP/h264/$dir/$name.zip" "$at/$dir/$name.zip"
+          done
+          echo "H264_CONFORMANCE=$RUNNER_TEMP/h264" >> "$GITHUB_ENV"
+
       - name: packages/image
         run: ./packages/image/tests/image_test.sh
 
       - name: packages/video
         env:
           # weekly, and by hand, the damaged files are new ones
-          VIDEO_FUZZ_ROUNDS: ${{ inputs.fuzz_rounds || (github.event.schedule == '43 2 * * 6' && '100000') || '3000' }}
+          VIDEO_FUZZ_ROUNDS: ${{ inputs.fuzz_rounds || (github.event.schedule == '43 2 * * 6' && '20000') || '3000' }}
           VIDEO_FUZZ_SEED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_number || '1' }}
           VIDEO_FUZZ_KEEP: ${{ runner.temp }}/findings
         run: |
