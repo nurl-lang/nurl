@@ -1,0 +1,111 @@
+name: nwasm
+
+# The WebAssembly runtime (packages/nwasm): its unit suites on every engine,
+# random programs against the reference wasmtime, and nurlc.wasm compiling
+# programs of the compiler's own corpus (packages/nwasm/tests/run.sh). Runs
+# when the package changes, and every night against main, where it reports
+# what a change elsewhere did to it and blocks nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/nwasm/**'
+      - '!packages/nwasm/**.md'
+      - '.github/workflows/nwasm.yml'
+  pull_request:
+    branches: [main]
+    # (the push's paths above)
+    paths:
+      - 'packages/nwasm/**'
+      - '!packages/nwasm/**.md'
+      - '.github/workflows/nwasm.yml'
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+    inputs:
+      fuzz_n:
+        description: structured fuzz programs
+        default: '4000'
+      compare_with:
+        description: 'Measure instead of testing: this ref''s nwasm against the one of this commit or branch, and wasmtime'
+        default: ''
+      rows:
+        description: 'rows of bench/manifest.tsv to measure (empty: all)'
+        default: ''
+      hosts:
+        description: 'runners to measure on, as a JSON list; each may have another CPU'
+        default: '[1, 2, 3, 4]'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: nwasm tests
+    if: ${{ !inputs.compare_with }}
+    # the plain runner: it pulls no image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain
+        uses: ./.github/actions/nwasm-tools
+      - name: Build the toolchain
+        run: ./build.sh --no-tests
+      - name: Test
+        env:
+          NWASM_FUZZ_N: ${{ inputs.fuzz_n || (github.event_name == 'schedule' && '40000') || '4000' }}
+        run: packages/nwasm/tests/run.sh
+      - name: Keep the programs that diverged
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nwasm-diverged
+          path: |
+            build/nwasm-tests/bad
+            build/nwasm-tests/smith/bad_*.wasm
+            build/nwasm-tests/smith/ref_*.wasm
+          if-no-files-found: ignore
+
+  # The effect of a change on the CPUs GitHub's runners have (AMD and Intel,
+  # the luck of the draw): both builds and wasmtime on the same modules, each
+  # table from one host. A manual run; nothing is published.
+  compare:
+    name: measure on runner ${{ matrix.host }}
+    if: ${{ inputs.compare_with }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ${{ fromJSON(inputs.hosts || '[1]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install the toolchain
+        uses: ./.github/actions/nwasm-tools
+        with:
+          rust: 'true'
+      - name: Build both
+        env:
+          BASE: ${{ inputs.compare_with }}
+        run: |
+          ./build.sh --no-tests
+          export NURL_STDLIB="$PWD"
+          env -u NURL_ZIG ./nurl.sh packages/nwasm/src/main.nu "$RUNNER_TEMP/new"
+          git fetch -q origin "$BASE" || true
+          git checkout -q "$(git rev-parse --verify -q "origin/$BASE" || git rev-parse --verify "$BASE")" -- packages/nwasm/src
+          env -u NURL_ZIG ./nurl.sh packages/nwasm/src/main.nu "$RUNNER_TEMP/base"
+          git checkout -q HEAD -- packages/nwasm/src
+      - name: Measure
+        env:
+          ROWS: ${{ inputs.rows }}
+        run: |
+          python3 bench/nwasm_ab.py --engine base="$RUNNER_TEMP/base" --engine new="$RUNNER_TEMP/new" \
+            --wasmtime --rows "$ROWS" --work "$RUNNER_TEMP/ab" --md "$GITHUB_STEP_SUMMARY"

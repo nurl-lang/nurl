@@ -2,6 +2,17 @@
 
 All notable changes to this package are documented here.
 
+## [0.3.12] — 2026-12-23
+
+### Fixed
+
+- Programs with a value whose fields are released one after another build
+  again. The compiler ends such a release function with a guaranteed tail
+  call, which LLVM refuses for wasm32 without the tail-call feature:
+  "WebAssembly 'tail-call' feature not enabled". The chain is as long as the
+  type has fields, so a plain call does the same, and the module still runs
+  on an engine without tail calls (AGORA-1638).
+
 ## [0.3.11] — 2026-12-22
 
 ### Fixed

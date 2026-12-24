@@ -1,0 +1,58 @@
+name: nwasm-tools
+description: >-
+  What packages/nwasm's workflow needs on a plain Ubuntu runner: the FFI
+  libraries' headers, the pinned clang, zig, wasmtime and wasm-tools, and on
+  request Rust with the wasm target.
+inputs:
+  rust:
+    description: "'true': install rustc with wasm32-wasip1"
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install build deps (FFI libs)
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends \
+          pkg-config zstd \
+          libcurl4-openssl-dev libssl-dev libsqlite3-dev \
+          libpq-dev zlib1g-dev libzstd-dev
+    - name: Install clang (LLVM release, pinned)
+      shell: bash
+      run: |
+        sudo ./tools/install-llvm.sh --link /usr/local/bin
+        clang --version
+    - name: Install zig, wasmtime and wasm-tools (pinned by content)
+      # zig and wasmtime as fuzz.yml pins them
+      shell: bash
+      run: |
+        mkdir -p "$HOME/zig" "$HOME/bin" /tmp/dl
+        get() { # url sha256 file
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "/tmp/dl/$3" "$1"
+          echo "$2  /tmp/dl/$3" | sha256sum -c -
+        }
+        get https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz \
+          3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a zig.tar.xz
+        tar -xf /tmp/dl/zig.tar.xz -C "$HOME/zig" --strip-components=1
+        get https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.2/wasmtime-v48.0.2-x86_64-linux.tar.xz \
+          f2b0ad1ce9253f2f9a38793c2c42cd1cba4e90b27dc40d685eaf723dc8438d94 wasmtime.tar.xz
+        tar -xf /tmp/dl/wasmtime.tar.xz -C "$HOME/bin" --strip-components=1
+        get https://github.com/bytecodealliance/wasm-tools/releases/download/v1.264.0/wasm-tools-1.264.0-x86_64-linux.tar.gz \
+          cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1 wasm-tools.tar.gz
+        tar -xf /tmp/dl/wasm-tools.tar.gz -C "$HOME/bin" --strip-components=1
+        echo "$HOME/bin" >> "$GITHUB_PATH"
+        echo "$HOME/zig" >> "$GITHUB_PATH"
+        echo "NURL_ZIG=$HOME/zig/zig" >> "$GITHUB_ENV"
+    - name: Install Rust and the wasm target
+      if: inputs.rust == 'true'
+      shell: bash
+      run: |
+        # pinned as wasm-raw-bench.yml pins it
+        curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/rustup-init \
+          https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init
+        echo "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71  /tmp/rustup-init" | sha256sum -c -
+        chmod +x /tmp/rustup-init
+        /tmp/rustup-init -y --default-toolchain stable --profile minimal
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        "$HOME/.cargo/bin/rustup" target add wasm32-wasip1
