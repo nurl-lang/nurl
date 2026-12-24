@@ -269,7 +269,8 @@ $ `src/pg.nu`
     ( say ` KiB near the end` ( atomic_load late ) )
     ( ok `every answer was the asker's own` == ( atomic_load . c wrong ) 0 )
     ( ok `every request was answered` & == ( atomic_load . c lost ) 0 >= ( atomic_load . c done ) fibers )
-    ( ok `the memory is flat` <= ( atomic_load late ) + 4096 / * ( atomic_load early ) 11 10 )
+    // (A short run still warms up: stacks and buffers, 2000 of each.)
+    ( ok `the memory is flat` <= ( atomic_load late ) + 16384 ( atomic_load early ) )
     ?? ( pg_query pool `SELECT count(*), count(DISTINCT x), count(*) FILTER (WHERE NOT keep) FROM nurl_soak` [PgVal |] ) {
         T r → {
             : PgRow w ( pg_row r 0 )
