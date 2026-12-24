@@ -33,6 +33,11 @@ $ `stdlib/ext/toml.nu`
     ( show `a = 0_22\n` )
     // control characters are written as escapes
     ( show `"k\\u0000l" = "\\u0001\\u001f\\u007f\\u0000z"\n"k\\u0000m" = 0\n` )
+    // a name is all of its bytes: the first of these is not `a`
+    ?? ( toml_parse `"a\u0000b" = 1\na = 2\n` ) {
+        T v → { ( nurl_println ?? ( toml_get v `a` ) { T x → ?? x { TInt n → ? == n 2 `a is 2` `a is another` _ → `a is no number` } F → `no a` } ) }
+        F e → { ( nurl_println ( toml_err_name e ) ) }
+    }
     // tables are found by their name, not by a look at all of them
     : String many ( string_new )
     : ~ i k 0

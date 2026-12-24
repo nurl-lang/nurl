@@ -31,9 +31,8 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/dict.nu`
 $ `stdlib/std/float.nu`
-$ `stdlib/std/hashmap.nu`
-$ `stdlib/std/hash_keyed.nu`
 
 : TomlEntry {
     String key
@@ -144,8 +143,7 @@ $ `stdlib/std/hash_keyed.nu`
 // ── What the document has defined ────────────────────────────────
 //
 // Every table and every array of tables is a node with a number, the root 0,
-// and every key of every table has one slot in the index (hashed under a key
-// of the process: the document is a stranger's). A key given twice, or a
+// and every key of every table has one slot in the index. A key given twice, or a
 // table opened twice, is an error: one of two values would be lost, or two
 // tables would become one, without a word. The nodes become one value at the
 // end (__t_assemble): a pair goes straight to its table, however deep.
@@ -170,7 +168,7 @@ $ `stdlib/std/hash_keyed.nu`
 }
 
 : __TIndex {
-    ( HashMap String __TSlot ) slots
+    ( Dict __TSlot ) slots
     i tables  // how many inline tables have a number
 }
 
@@ -183,14 +181,16 @@ $ `stdlib/std/hash_keyed.nu`
 }
 
 @ __t_slot inout __TIndex idx i table String key → __TSlot {
-    ^ ?? ( map_get [String __TSlot] . idx slots ( __t_slot_key table key ) \ String k → i { ^ ( hash_untrusted_bytes ( string_bytes k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+    : String k ( __t_slot_key table key )
+    ^ ?? ( dict_get_bytes [__TSlot] . idx slots ( string_bytes k ) ) {
         T at → at
         F → @ __TSlot { -1 -1 -1 }
     }
 }
 
 @ __t_slot_set inout __TIndex idx i table String key __TSlot at → v {
-    ( map_set [String __TSlot] . idx slots ( __t_slot_key table key ) at \ String k → i { ^ ( hash_untrusted_bytes ( string_bytes k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+    : String k ( __t_slot_key table key )
+    : b _new ( dict_set_bytes [__TSlot] . idx slots ( string_bytes k ) at )
 }
 
 // Takes `key` of table `table` for a value; F when it is taken already.
@@ -773,7 +773,7 @@ $ `stdlib/std/hash_keyed.nu`
     : i n ( nurl_str_len src )
     : ( Vec __TNode ) nodes ( vec_new [__TNode] )
     : ~ i table ( __t_node nodes F -1 0 )
-    : ~ __TIndex idx @ __TIndex { ( map_new [String __TSlot] ) 0 }
+    : ~ __TIndex idx @ __TIndex { ( dict_new [__TSlot] ) 0 }
     : ~ i pos 0
     : ~ b err F
     : ~ TomlErr ek # TomlErr TomlOther
@@ -825,16 +825,19 @@ $ `stdlib/std/hash_keyed.nu`
 
 // ── Query helpers ────────────────────────────────────────────────
 
+// The value of the first entry of a table whose key is `key`, all of it: a key
+// with a zero byte in it is not the shorter one.
 @ toml_get TomlValue v s key → ?TomlValue {
     ?? v {
         TTable entries → {
+            : ( Slice u ) name ( slice_of_str key )
             : i n ( vec_len [TomlEntry] entries )
             : ~ i k 0
             ~ < k n {
                 : ?TomlEntry ek ( vec_get [TomlEntry] entries k )
                 ?? ek {
                     T ev → {
-                        ? ( nurl_str_eq ( string_data . ev key ) key ) {
+                        ? ( slice_bytes_eq ( string_bytes . ev key ) name ) {
                             ^ @ ?TomlValue { T . ev value }
                         } {}
                     }

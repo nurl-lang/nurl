@@ -35,7 +35,8 @@
 //   ( dict_has          [V] d key )       → b
 //   ( dict_set          [V] d key val )   → b            T: a new key, at the end; F: replaced in place
 //   ( dict_get_bytes    [V] d bytes )     → ? V          dict_get for a key as a ( Slice u )
-//   ( dict_add          [V] d key val )   → b            a String key; F: it was there, nothing is changed
+//   ( dict_set_bytes    [V] d bytes val ) → b            dict_set for a key as a ( Slice u )
+//   ( dict_add          [V] d key val )   → b            a String key, takes val; F: the key was there, nothing is changed
 //   ( dict_key_at       [V] d k )         → String       the key of entry k, in order
 //   ( dict_val_at       [V] d k )         → V            its value
 //   ( dict_entry_at     [V] d k )         → ( DictEntry V )   both, with one check: `. e key`, `. e val`
@@ -186,19 +187,21 @@ $ `stdlib/std/hash_keyed.nu`
 
 @ dict_has [V] ( Dict V ) d s key → b { ^ >= ( _dict_find [V] d ( slice_of_str key ) ) 0 }
 
-@ dict_set [V] ( Dict V ) d s key V val → b {
+@ dict_set [V] ( Dict V ) d s key V val → b { ^ ( dict_set_bytes [V] d ( slice_of_str key ) val ) }
+
+@ dict_set_bytes [V] ( Dict V ) d ( Slice u ) key V val → b {
     : ( Vec ( DictEntry V ) ) v . d entries
-    : i at ( _dict_find [V] d ( slice_of_str key ) )
+    : i at ( _dict_find [V] d key )
     ? >= at 0 {
         : *( DictEntry V ) e ( _dict_slot [V] v at )
         = . e val val
         ^ F
     } {}
-    ( _dict_push [V] v ( dict_entry [V] ( string_from key ) val ) )
+    ( _dict_push [V] v ( dict_entry [V] ( string_from_slice key 0 . key len ) val ) )
     ^ T
 }
 
-@ dict_add [V] ( Dict V ) d String key V val → b {
+@ dict_add [V] ( Dict V ) d String key sink V val → b {
     ? >= ( _dict_find [V] d ( string_bytes key ) ) 0 { ^ F } {}
     ( _dict_push [V] . d entries ( dict_entry [V] ( string_clone key ) val ) )
     ^ T
