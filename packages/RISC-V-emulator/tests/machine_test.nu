@@ -477,15 +477,40 @@ $ `../src/encode.nu`
     ( put_name p ( string_concat dir ( string_from `/.//inside` ) ) )
     ( eq t `the long way round` ( call p 57 ( call p 56 -100 DATA 0 ) 0 0 ) 0 )
 
-    // Past a link that leads out nothing is looked up, so whatever is behind it,
-    // the answer is the same; past one that stays inside `..` is where it leads.
+    // A way out through a link and back in: whether the directory it passes
+    // outside is there makes the difference for the host, and none for a guest.
     : String far ( path_dirname ( string_data away ) )
-    ? ! ( linked t ( string_data far ) ( string_concat dir ( string_from `/far` ) ) ) { ^ v } {}
-    ( check t `a directory outside` ?? ( dir_create_all ( string_data ( string_concat far ( string_from `/probe` ) ) ) ) { T _ → T F _ → F } )
-    ( put_name p ( string_concat dir ( string_from `/far/probe/../../inside` ) ) )
-    ( eq t `out through a link and back by text` ( call p 56 -100 DATA 0 ) -2 )
-    ( put_name p ( string_concat dir ( string_from `/far/none/../../inside` ) ) )
-    ( eq t `the same without it` ( call p 56 -100 DATA 0 ) -2 )
+    : String probe ( string_concat far ( string_from `/probe` ) )
+    : String home ( path_basename ( string_data dir ) )
+    : String home_in ( string_concat home ( string_from `/inside` ) )
+    : String detour ( string_concat ( string_from `/probe/../../` ) home_in )
+    ? ! & & ( linked t ( string_data far ) ( string_concat dir ( string_from `/far` ) ) ) ( linked t ( string_data ( string_concat far detour ) ) ( string_concat dir ( string_from `/whole` ) ) ) ( linked t ( string_data ( string_concat ( string_concat ( string_from `../` ) ( path_basename ( string_data far ) ) ) detour ) ) ( string_concat dir ( string_from `/part` ) ) ) { ^ v } {}
+    : [s ways [s | `/far/probe/../../` `/whole` `/part`]
+    : ~ i there 0
+    ~ < there 2 {
+        ? == there 1 { ( check t `a directory outside` ?? ( dir_create_all ( string_data probe ) ) { T _ → T F _ → F } ) } {}
+        ~ way ways {
+            : ~ String full ( string_concat dir ( string_from way ) )
+            ? ( string_ends_with full `/` ) { = full ( string_concat full home_in ) } {}
+            ( check t `the host's answer depends on it` == ( string_eq ( real full ) here ) == there 1 )
+            ( put_name p full )
+            ( eq t `the guest's does not` ( call p 56 -100 DATA 0 ) -2 )
+        }
+        = there + there 1
+    }
+
+    // links inside: one through another, relative and whole, and one to itself
+    ? ! & & ( linked t `one/../in` ( string_concat dir ( string_from `/two` ) ) ) ( linked t `loop` ( string_concat dir ( string_from `/loop` ) ) ) ( linked t ( string_data in ) ( string_concat dir ( string_from `/three` ) ) ) { ^ v } {}
+    ( put_name p ( string_concat dir ( string_from `/two` ) ) )
+    ( eq t `through a directory that is not there` ( call p 56 -100 DATA 0 ) -2 )
+    ( check t `now it is` ?? ( dir_create_all ( string_data ( string_concat dir ( string_from `/one` ) ) ) ) { T _ → T F _ → F } )
+    ( eq t `a link to a link` ( call p 57 ( call p 56 -100 DATA 0 ) 0 0 ) 0 )
+    ( put_name p ( string_concat dir ( string_from `/three` ) ) )
+    ( eq t `by its whole name` ( call p 57 ( call p 56 -100 DATA 0 ) 0 0 ) 0 )
+    ( put_name p ( string_concat dir ( string_from `/three/` ) ) )
+    ( eq t `a file is no directory` ( call p 56 -100 DATA 0 ) -2 )
+    ( put_name p ( string_concat dir ( string_from `/loop` ) ) )
+    ( eq t `a link to itself` ( call p 56 -100 DATA 0 ) -2 )
 
     // given by a name whose `..` means one thing behind a link and another as
     // text: only the first counts

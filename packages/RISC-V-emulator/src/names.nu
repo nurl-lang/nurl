@@ -1,12 +1,12 @@
 // src/names.nu — directories a process was given, and the names a guest has
 // for what lies in them.
 //
-// The host never sees a guest's name. The name is walked by its text: from
+// The host never follows a guest's name. The name is walked by its text: from
 // the root or the working directory it has to come to a directory that was
 // given, straight, and from there on it may not leave it. The rest is then
-// followed from that directory, one part at a time, and a part that leads out,
-// as a link can, ends it. So nothing outside is looked up for the guest, waited
-// for or heard of, whatever the name says.
+// followed from that directory one part at a time, and where a part is a link,
+// what the link says is walked by the same rule. So nothing outside is looked
+// up for the guest, waited for or heard of, whatever the name or a link says.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/fs.nu`
@@ -102,37 +102,55 @@ $ `stdlib/std/path.nu`
     ^ ? < depth 0 @ ?String { F } @ ?String { T rest }
 }
 
-// The place that a guest calls `name`, without links; nothing when the name
-// comes to none of the directories, or leads to nothing in them.
-@ roots_find ( Vec Root ) roots String name → ?String {
+// how many links one name may lead through, as in Linux
+: i LINKS_MAX 40
+
+// The place that a guest calls `name`, without links and ending in `/`; nothing
+// when the name comes to none of the directories, or leads to nothing in them.
+@ roots_find ( Vec Root ) roots String name → ?String { ^ ( __enter roots name 0 ) }
+
+@ __enter ( Vec Root ) roots String name i links → ?String {
     ~ r roots {
-        ?? ( root_rest r name ) { T rest → { ^ ( __follow roots r rest ) } F _ → {} }
+        ?? ( root_rest r name ) { T rest → { ^ ( __follow roots . r path rest links ) } F _ → {} }
     }
     ^ @ ?String { F }
 }
 
-// Follow `rest` from directory r, one part at a time. At the first that is not
-// there, or lies outside of all the directories, it is over: what comes after
-// such a part is not looked at.
-@ __follow ( Vec Root ) roots Root r String rest → ?String {
-    : ~ String at ( string_clone . r path )
+// Follow `rest` from `from`, a place inside, one part at a time. It is over
+// where a part is not there, or `..` or a link leads out of the directories:
+// what comes after is not looked at.
+@ __follow ( Vec Root ) roots String from String rest i links → ?String {
+    : ~ String at ( string_clone from )
     : ~ i k 0
     ~ < k ( string_len rest ) {
         : String part ( __part rest k )
         = k + + k ( string_len part ) 1
         ? | == ( string_len part ) 0 ( __is part `.` ) { continue } {}
-        ? ( __is part `..` ) { = at ( __above at ) } {
-            ( string_append at part )
-            // what a `/` follows is a directory, or the host says no
-            ? <= k ( string_len rest ) { ( string_push_char at 47 ) } {}
-            ?? ( path_canonical ( path_new ( string_data at ) ) ) {
-                T c → { = at ( __closed ( path_str c ) ) }
-                F _ → { ^ @ ?String { F } }
-            }
-        }
-        ? ! ( roots_hold roots at ) { ^ @ ?String { F } } {}
+        ? ( __is part `..` ) {
+            = at ( __above at )
+            ? ! ( roots_hold roots at ) { ^ @ ?String { F } } {}
+            continue
+        } {}
+        ( string_append at part )
+        : FileStat st ?? ( fs_lstat ( string_data at ) ) { T x → x F _ → { ^ @ ?String { F } } }
+        // what a `/` follows has to be a directory
+        : b more <= k ( string_len rest )
+        ? ( stat_is_symlink st ) {
+            ? >= links LINKS_MAX { ^ @ ?String { F } } {}
+            : String to ?? ( fs_readlink ( string_data at ) ) { T x → x F _ → { ^ @ ?String { F } } }
+            ? more {
+                ( string_push_char to 47 )
+                : String after ( string_substr rest k - ( string_len rest ) k )
+                ( string_append to after )
+            } {}
+            ? ( string_starts_with to `/` ) { ^ ( __enter roots to + links 1 ) } {}
+            : String here ( string_substr at 0 - ( string_len at ) ( string_len part ) )
+            ^ ( __follow roots here to + links 1 )
+        } {}
+        ? & more ! ( stat_is_dir st ) { ^ @ ?String { F } } {}
+        ( string_push_char at 47 )
     }
-    ^ @ ?String { T at }
+    ^ ? ( roots_hold roots at ) @ ?String { T at } @ ?String { F }
 }
 
 // Is a place, without links and ending in `/`, in one of the directories? Only
