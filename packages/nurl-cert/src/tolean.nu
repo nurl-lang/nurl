@@ -1779,29 +1779,55 @@ $ `marks.nu`
     ^ cnt
 }
 
+// Does statement `l` of function `p` move variable `k` whole, and name it
+// nowhere else: into another binding (`let j use vk`, `assign vj use vk`;
+// not a `: ~` cursor `j`, which borrows it), into a literal (`let j agg T 1
+// vk`), or (AGORA-1644) back to the caller (`ret vk`)? (C.Elab's
+// movesWholeB.)
+@ __moves_whole TlMod m i p i k i l → b {
+    : i nw ( __nw m p l )
+    : s w0 ( __wd m p l 0 )
+    ? == nw 2 { ^ & | ( __eq w0 `ret` ) ( __eq w0 `retnx` ) ( __is_var ( __wd m p l 1 ) k ) } {}
+    ? == nw 4 {
+        ? ! & | ( __eq w0 `let` ) ( __eq w0 `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_var ( __wd m p l 3 ) k ) { ^ F } {}
+        // (…but not a `: ~` cursor bound to it, `let j use vk` of a named
+        // mutable `j`: a borrow of it, as __rhs binds one, the option left
+        // whole)
+        : i dj ( __nid ( __wd m p l 1 ) )
+        : i kk ( __vkind m p k )
+        ^ ! & & & ( __eq w0 `let` ) == ( __vkind m p dj ) 1 != 0 & ( __vflags_raw m p dj ) 1 | == kk 0 == kk 1
+    } {}
+    ? | < nw 5 ! & ( __eq w0 `let` ) ( __eq ( __wd m p l 2 ) `agg` ) { ^ F } {}
+    : i n ( __pcount ( __wd m p l 4 ) )
+    : ~ i hits 0
+    : ~ i j 0
+    ~ & < j n < + 5 j nw {
+        : s o ( __wd m p l + 5 j )
+        ? == ( __root_id o ) k {
+            ? ! ( __is_var o k ) { ^ F } {}
+            = hits + hits 1
+        } {}
+        = j + j 1
+    }
+    ^ == hits 1
+}
+
 // (AGORA-1304) Is variable `k` of function `p`, of a type that has
-// something to release (its `ty` line's drops start `1`), named by exactly
-// one statement but the `let` that binds it, and does that one move it
-// whole: into another binding (`let j use vk`, `assign vj use vk`; not a
-// `: ~` cursor `j`, which borrows it) or into an option's or a result's
-// literal (`let j agg T 1 vk`)? No `drop k`, no
-// other word `vk` or `vk/…`. (AGORA-1326) Or is the last statement naming
-// it a call handing it whole, once, to a parameter taken over (a `sink`),
-// and every statement before it a call lending it whole (__args_of), with
-// no `drop k`? nurlc moves such a payload out of its enum (its own slot,
-// its drop flag set down at the call), A2's match by value. (C.Elab's
+// something to release (its `ty` line's drops start `1`), taken over whole
+// by the last statement naming it: a move (__moves_whole), or (AGORA-1326) a
+// call handing it whole, once, to a parameter taken over (a `sink`); and is
+// every statement before it but the `let` that binds it a call lending it
+// whole (__args_of)? nurlc moves such a payload out of its enum (its own
+// slot, its drop flag set down there), A2's match by value. (C.Elab's
 // payloadTakenB.)
 @ __payload_taken TlMod m i p i k → b {
     : i ti ( core_ty_index . m ir ( __vtyd m p k `` ) )
     ? < ti 0 { ^ F } {}
     ? ! ( __sw ( string_data . ( vec_at [CoreTy] . . m ir tys ti ) drops ) `1` ) { ^ F } {}
     : i nl ( __nl m p )
-    : ~ i named 0
-    : ~ b moved F
-    // (AGORA-1326) the last statement naming it, and whether every one
-    // before it lends it whole to a call (__args_of): no list kept
+    // (the last statement naming it, and whether every one before it lends
+    // it whole to a call: no list kept)
     : ~ i last -1
-    : ~ b lent T
     : ~ i l 0
     ~ < l nl {
         : i nw ( __nw m p l )
@@ -1813,27 +1839,13 @@ $ `marks.nu`
             = j + j 1
         }
         ? hit {
-            = named + named 1
-            ? & lent >= last 0 { ? < ( __args_of m p k 0 last ) 1 { = lent F } {} } {}
+            ? >= last 0 { ? < ( __args_of m p k 0 last ) 1 { ^ F } {} } {}
             = last l
-            ? & & == nw 4 | ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 0 ) `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) & ( __vref ( __wd m p l 3 ) ) == ( __pint_from ( __wd m p l 3 ) 1 ) k {
-                // (…but not a `: ~` cursor bound to it, `let j use vk` of a
-                // named mutable `j`: a borrow of it, as __rhs binds one, the
-                // option left whole)
-                : i dj ( __nid ( __wd m p l 1 ) )
-                : i kk ( __vkind m p k )
-                : b cur & & & ( __eq ( __wd m p l 0 ) `let` ) == ( __vkind m p dj ) 1 != 0 & ( __vflags_raw m p dj ) 1 | == kk 0 == kk 1
-                ? ! cur { = moved T } {}
-            } {}
-            ? & & >= nw 6 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `agg` ) & & ( __eq ( __wd m p l 3 ) `T` ) ( __eq ( __wd m p l 4 ) `1` ) & ( __vref ( __wd m p l 5 ) ) == ( __pint_from ( __wd m p l 5 ) 1 ) k { = moved T } {}
         } {}
         = l + l 1
     }
-    ? & == named 1 moved { ^ T } {}
-    // (AGORA-1326) the last a call handing it whole, once, to a parameter
-    // taken over (C.Elab's payloadTakenB, its `sunk`)
-    ? | < last 0 ! lent { ^ F } {}
-    ^ == ( __args_of m p k 1 last ) 1
+    ? < last 0 { ^ F } {}
+    ^ | ( __moves_whole m p k last ) == ( __args_of m p k 1 last ) 1
 }
 
 // (AGORA-1187) Is variable `k` of function `p` an option's or a result's
@@ -4035,6 +4047,16 @@ $ `marks.nu`
             = j + j 1
         }
         ? < n 2 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `struct of % field(s)` ( string_data ( __ns n ) ) ) ) ) } } {}
+        // (AGORA-1644) the last fields a literal leaves out are zero:
+        // numbers of its own; any other left out is not translated
+        ? >= dfs 0 {
+            : i nf ( __nf m dfs )
+            ~ < j nf {
+                ? ! ( __int_ty ( __fty m dfs j ) ) { ^ @ !String String { F ( __u m p `a literal that leaves out a field that is no number` ) } } {}
+                ( vec_push [i] vs ( __lit_temp t ) )
+                = j + j 1
+            }
+        } {}
         : i nv ( vec_len [i] vs )
         : ~ i acc ( vec_at [i] vs - nv 1 )
         : ~ i q - nv 2
@@ -11641,6 +11663,64 @@ $ `marks.nu`
     ^ own
 }
 
+// A reason without the `<name>: ` it starts with, and without `stub: `.
+@ __after_name String e s name → String {
+    : ~ i k 0
+    : String pre ( __f1 `%: ` name )
+    ? ( string_starts_with e ( string_data pre ) ) { = k ( string_len pre ) } {}
+    ? ( string_starts_with ( string_substr e k - ( string_len e ) k ) `stub: ` ) { = k + k 6 } {}
+    ^ ( string_substr e k - ( string_len e ) k )
+}
+
+// (AGORA-1644) Is `f`, no function of the program's (`si`: its summary's
+// index), one that calls the program back only through the closures it is
+// handed: a foreign one, or the library's whose summary finished its body, no
+// generic's instance or one over numbers and `String`s alone? (C.Elab's
+// plainCalleeB.)
+@ __plain_callee TlMod m s f i si → b {
+    ? < si 0 { ^ F } {}
+    ? ( __eq ( __sval m f `ffi` `` ) `1` ) { ^ T } {}
+    ? ! ( __eq ( __sval m f `body_done` `` ) `1` ) { ^ F } {}
+    : i at ( nurl_str_find f `__` )
+    ? < at 0 { ^ T } {}
+    : ( Vec String ) ws ( string_split ( string_from f ) `__` )
+    : ~ i k 1
+    ~ < k ( vec_len [String] ws ) {
+        : s w ( string_data ( vec_at [String] ws k ) )
+        ? ! | ( __int_ty w ) | ( __eq w `String` ) ( __eq w `f64` ) { ^ F } {}
+        = k + k 1
+    }
+    ^ > ( vec_len [String] ws ) 1
+}
+
+// (AGORA-1644) Does the call at word offset `off` of line `l`, of a function
+// `f` outside the program, change nothing through a borrow of function `p`'s:
+// a foreign one whose declaration says it writes to none of its arguments (no
+// `ffi_writes`), or one whose summary finished its body, moves no element's
+// buffer, and is handed at each parameter it changes a buffer of the frame's
+// own (`__own_fresh`)? (C.Elab's leftOutNoThruB.)
+@ __left_out_nothru TlMod m i p i l i off s f b ffi → b {
+    ? ffi { ^ ! ( __shas m f `ffi_writes` ) } {}
+    ? | ! ( __eq ( __sval m f `body_done` `` ) `1` ) ( __shas m f `ireallocs` ) { ^ F } {}
+    : i na ( __pcount ( __wd m p l + off 2 ) )
+    : ( Vec String ) keys ( string_split ( string_from `mutates reallocs drops inout` ) ` ` )
+    : ~ i q 0
+    ~ < q ( vec_len [String] keys ) {
+        : s key ( string_data ( vec_at [String] keys q ) )
+        ? ( __shas m f key ) {
+            // (a word that is no parameter's number, `0.__x`: a part of one)
+            ? ! ( __sum_words_below m f key na ) { ^ F } {}
+            : ~ i j 0
+            ~ < j na {
+                ? & ( __sum_has_word m f key j ) ! ( __own_fresh m p ( __wd m p l + + off 3 j ) ) { ^ F } {}
+                = j + j 1
+            }
+        } {}
+        = q + q 1
+    }
+    ^ T
+}
+
 // Classify rvalue at word offset `off` of line `l` in function `p` for a stub:
 // records own callees / closure interfaces in `callees` and sets `has_thru`
 // when an intrinsic changes elements through a borrow. Refuses (F) any
@@ -11705,7 +11785,41 @@ $ `marks.nu`
         & ! ( __shas m f `ireallocs` ) & ! ( __shas m f `drops` ) ! ( __shas m f `inout` ) {
             ^ @ !v String { T }
         } {}
-        ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: cannot classify call of % for hasThru` f ) ) ) }
+        // (AGORA-1644) any other callee outside the program: a foreign one, or
+        // the library's with no stub of its own. A completion runs it in place,
+        // so what it may change through a borrow is this body's change, and a
+        // closure it is handed is one this body may call. One that could call
+        // the program in another way, a method through a `dyn` value or an
+        // instance over a type whose traits the program implements, is not
+        // answered for (`__plain_callee`).
+        ? ! ( __plain_callee m f si ) { ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: cannot classify call of % for hasThru` f ) ) ) } } {}
+        : i na ( __pcount ( __wd m p l + off 2 ) )
+        : b ffi & >= si 0 ( __eq ( __sval m f `ffi` `` ) `1` )
+        : ~ i j 0
+        ~ < j na {
+            : s op ( __wd m p l + + off 3 j )
+            ? & ( __vref op ) ! | ffi ( __int_ty ( __vtyd m p ( __pint_from op 1 ) `` ) ) {
+                : String at \ ( __vlean m t ( __pint_from op 1 ) )
+                ? ( __sw ( string_data at ) `(.fn [` ) {
+                    : i sg \ ( __fn_sigma ( string_data at ) )
+                    ? ! ( __in callees sg ) {
+                        ( vec_push [i] callees sg )
+                        ( vec_push [String] callee_names ( __f1 `fn%` ( string_data ( __ns sg ) ) ) )
+                    } {}
+                } {
+                    ? ( __has ( string_data at ) `(.fn [` ) {
+                        ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: a value holding closures handed to %` f ) ) ) }
+                    } {}
+                }
+            } {}
+            = j + j 1
+        }
+        // (yes is always a body's: one may change a buffer of its own through
+        // a borrow. No is said only where the callee's summary shows it: a
+        // foreign function that writes nothing, or a library one that changes
+        // parameters handed only what this frame made)
+        ? ( __left_out_nothru m p l off f ffi ) {} { = has_thru T }
+        ^ @ !v String { T }
     } {}
     ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: cannot classify rvalue %` rw ) ) ) }
 }
@@ -13030,6 +13144,7 @@ $ `marks.nu`
     : ~ i p 0
     : ~ String first ( string_new )
     : ~ String first_own ( string_new )
+    : ~ String no_stub ( string_new )
     : ~ b failed F
     : ~ b stub_ok all
     : ( Vec i ) assumed ( vec_new [i] )
@@ -13075,7 +13190,18 @@ $ `marks.nu`
                             ( vec_set [String] texts p ( string_clone sl ) )
                             ( vec_push [i] assumed p )
                         }
-                        F _se → {
+                        F se → {
+                            // (AGORA-1644: the first own function that is
+                            // neither translated nor assumed is why the
+                            // program has no term: it is named, with both
+                            // reasons)
+                            ? & == 0 ( string_len no_stub ) ! ( __sw ( __file mm p ) `stdlib/` ) {
+                                : String w0 ( __after_name e ( __name mm p ) )
+                                : String w1 ( __after_name se ( __name mm p ) )
+                                = no_stub ? ( eq_string ( string_data w0 ) ( string_data w1 ) )
+                                ( __f2 `%: %; neither translated nor assumed` ( __name mm p ) ( string_data w0 ) )
+                                ( __f3 `%: not translated (%), and it can not be assumed either (%)` ( __name mm p ) ( string_data w0 ) ( string_data w1 ) )
+                            } {}
                             : b _c ( vec_truncate [String] . t clo_list nclo0 )
                             : b _d ( vec_truncate [String] . t expanding nexp0 )
                             : b _s ( vec_truncate [b] . t rvhit nrv0 )
@@ -13108,6 +13234,7 @@ $ `marks.nu`
     : b cond & & & failed stub_ok > na 0 < na nfn
     ? & failed ! cond {
         ( vec_clear [TlStub] stubs )
+        ? > ( string_len no_stub ) 0 { ^ @ !String String { F no_stub } } {}
         ? > ( string_len first_own ) 0 { ^ @ !String String { F first_own } } {}
         ^ @ !String String { F first }
     } {}
