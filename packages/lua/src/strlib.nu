@@ -193,6 +193,7 @@ $ `dump.nu`
     : b anchor == ( slice_byte p 0 ) 94
     : ~ i si init
     ~ T {
+        : b _i ( interrupted vm )
         ( matcher_reset m )
         : i e ( do_match m si ? anchor 1 0 )
         ? > ( string_len . m err ) 0 { ^ ( fail [Ret] co ( string_data . m err ) ) } {}
@@ -235,6 +236,7 @@ $ `dump.nu`
     : ~ Matcher m ( matcher_new t ( text_of y ) )
     : ~ i si ( __up_int co b 2 )
     ~ <= si len {
+        : b _i ( interrupted vm )
         ( matcher_reset m )
         : i e ( do_match m si 0 )
         ? > ( string_len . m err ) 0 { ^ ( fail [Ret] co ( string_data . m err ) ) } {}
@@ -274,6 +276,7 @@ $ `dump.nu`
     : ~ i count 0
     : ~ b changed F
     ~ < count max {
+        : b _i ( interrupted vm )
         ( matcher_reset m )
         : i e ( do_match m si ? anchor 1 0 )
         ? > ( string_len . m err ) 0 { ^ ( fail [Ret] co ( string_data . m err ) ) } {}

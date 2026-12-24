@@ -12,6 +12,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/rc.nu`
+$ `stdlib/std/signal.nu`
 $ `value.nu`
 $ `code.nu`
 $ `arith.nu`
@@ -83,7 +84,10 @@ $ `file.nu`
 : i VO_LIVE 5  // objects that the last round reached
 : i VO_COLLECTING 6
 : i VO_DUE 7  // steps left in a round that `step` began
-: i VO_FIELDS 8
+: i VO_CLOSING 8  // the state is being closed
+: i VO_INTERRUPT 9  // the signal that interrupts what runs, 0 for none; -1: it has come
+: i VO_CATCH 10  // … and that is to interrupt each `lua_call`
+: i VO_FIELDS 11
 
 : i T_NIL 0
 : i T_BOOL 1
@@ -812,7 +816,9 @@ $ `file.nu`
                     : ( Vec Value ) args ( vec_new [Value] )
                     ( vec_push [Value] args . vm err )
                     ( co_put co CO_TOP ( stack_end co ) )
-                    ?? ( call_value vm co hv args 1 ) {
+                    // (Not from a level of its own: it is as if the code that failed
+                    // had called it.)
+                    ?? ( call_unframed vm co hv args 1 0 ) {
                         T at → { = . vm err ( mem_dup ( slot co at ) ) }
                         F e → { = . vm err e }
                     }
@@ -2035,6 +2041,13 @@ inline @ __op_tail_call inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure
     ^ GO_ON
 }
 
+// Close the variable in slot t, after which the instruction runs again
+// for the next one: also when a library function has closed it at once.
+@ __close_next inout Vm vm Coroutine co i t i at → i {
+    : i sig ( __sig vm ( __call_close vm co t at @ Value { Nil } K_VOID ) )
+    ^ ? == sig GO_ON NEW_FRAME sig
+}
+
 inline @ __op_return inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : i r + base . q a
     : i n ? < . q b 0 - ( co_get co CO_OPEN ) r . q b
@@ -2050,14 +2063,13 @@ inline @ __op_return inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) 
             : i t ( vec_at [i] . co tbc - nt 1 )
             ( vec_truncate [i] . co tbc - nt 1 )
             : i above ? > + r m ( co_get co CO_TOP ) + r m ( co_get co CO_TOP )
-            ^ ( __sig vm ( __call_close vm co t above @ Value { Nil } K_VOID ) )
+            ^ ( __close_next vm co t above )
         } {}
         ( __leave_lua co r m )
         ^ NEW_FRAME
     } {}
     ( __leave_lua co r n )
     ^ NEW_FRAME
-    ^ GO_ON
 }
 
 inline @ __op_return0 inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -2112,15 +2124,36 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
         ( frame_put co top F_PC - pc 1 )
         : i t ( vec_at [i] . co tbc - nt 1 )
         ( vec_truncate [i] . co tbc - nt 1 )
-        ^ ( __sig vm ( __call_close vm co t ( co_get co CO_TOP ) @ Value { Nil } K_VOID ) )
+        ^ ( __close_next vm co t ( co_get co CO_TOP ) )
     } {}
     ^ GO_ON
+}
+
+// An interrupt (^C) is an error in the code that runs, at its next jump
+// back: T when there is one. Once it is seen, the next ends the process.
+// (Long library functions look too.)
+@ interrupted Vm vm → b {
+    : i sig ( vec_at [i] . vm opts VO_INTERRUPT )
+    ? <= sig 0 { ^ < sig 0 } {}
+    ? ! ( signal_pending sig ) { ^ F } {}
+    ( signal_clear sig )
+    ( vec_put [i] . vm opts VO_INTERRUPT -1 )
+    ^ T
+}
+
+@ __poll inout Vm vm Coroutine co i top i pc → i {
+    ? ! ( interrupted vm ) { ^ GO_ON } {}
+    ( vec_put [i] . vm opts VO_INTERRUPT 0 )
+    ( frame_put co top F_PC + pc 1 )
+    ^ ( __sig vm ( fail [i] co `interrupted!` ) )
 }
 
 // Run the frames of a coroutine down to `floor`: 0 when they are done, 1
 // when the coroutine yielded. `start` is what the call before came to.
 @ run inout Vm vm Coroutine co i floor i start → !i Value {
     : ~ i sig start
+    // Jumps back, of which every 1024th looks for an interrupt.
+    : ~ i turns 0
     ~ T {
         ? == sig YIELDED { ^ @ !i Value { T 1 } } {}
         ? == sig FAILED {
@@ -2243,8 +2276,16 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
                 Not → { ( vec_put [Value] . co st + base . q a @ Value { Bool ! ( truthy ( vec_at [Value] . co st + base . q b ) ) } ) }
                 Len → { = sig ( __op_len vm co ks hc base top pc q ) }
                 Concat → { = sig ( __op_concat vm co ks hc base top pc q ) }
-                Jmp → { = pc . q d }
-                Test → { ? == ( truthy ( vec_at [Value] . co st + base . q a ) ) != 0 . q b { = pc . q d } {} }
+                Jmp → {
+                    ? < . q d pc { = turns + turns 1 ? == 0 & turns 1023 { = sig ( __poll vm co top . q d ) } {} } {}
+                    = pc . q d
+                }
+                Test → {
+                    ? == ( truthy ( vec_at [Value] . co st + base . q a ) ) != 0 . q b {
+                        ? < . q d pc { = turns + turns 1 ? == 0 & turns 1023 { = sig ( __poll vm co top . q d ) } {} } {}
+                        = pc . q d
+                    } {}
+                }
                 TestSet → {
                     ? == ( truthy ( vec_at [Value] . co st + base . q b ) ) != 0 . q c {
                         ( vec_put [Value] . co st + base . q a ( vec_at [Value] . co st + base . q b ) )
@@ -2286,6 +2327,8 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
                                     ? != n 0 {
                                         ?? ( vec_at [Value] . co st + r 2 ) {
                                             Int s2 → {
+                                                = turns + turns 1
+                                                ? == 0 & turns 1023 { = sig ( __poll vm co top . q d ) } {}
                                                 ( vec_put [Value] . co st + r 1 @ Value { Int - n 1 } )
                                                 ( vec_put [Value] . co st r @ Value { Int + x s2 } )
                                                 ( vec_put [Value] . co st + r 3 @ Value { Int + x s2 } )
@@ -2437,7 +2480,7 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
     ( room co + ? > open top open top 8 )
     ( co_put co CO_TOP ? > open top open top )
     ( vec_put [i] hk HK_BUSY 1 )
-    : !i Value r ( call_unframed vm co f args IN_HOOK )
+    : !i Value r ( call_unframed vm co f args 0 IN_HOOK )
     ( vec_put [i] . co hook HK_BUSY 0 )
     ( co_put co CO_TOP top )
     ( co_put co CO_OPEN open )
@@ -2449,7 +2492,7 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
 }
 
 // As call_value, without a level of its own for the caller.
-@ call_unframed inout Vm vm Coroutine co Value f ( Vec Value ) args i mark → !i Value {
+@ call_unframed inout Vm vm Coroutine co Value f ( Vec Value ) args i want i mark → !i Value {
     ? >= . vm depth MAX_NATIVE { ^ ( fail [i] co `C stack overflow` ) } {}
     : i at ( co_get co CO_TOP )
     : i n ( vec_len [Value] args )
@@ -2463,12 +2506,12 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
     : i floor ( co_get co CO_DEPTH )
     = . vm depth + . vm depth 1
     ( co_put co CO_NNY + ( co_get co CO_NNY ) 1 )
-    : i go ( __sig vm ( call_at vm co at n 0 K_LUA 0 0 0 ) )
+    : i go ( __sig vm ( call_at vm co at n want K_LUA 0 0 0 ) )
     ? == go NEW_FRAME { ( frame_put co floor F_Z mark ) } {}
     : !i Value r ? == go GO_ON @ !i Value { T 0 } ( run vm co floor go )
     ( co_put co CO_NNY - ( co_get co CO_NNY ) 1 )
     = . vm depth - . vm depth 1
-    ^ r
+    ?? r { T _x → { ^ @ !i Value { T at } } F e → { ^ @ !i Value { F e } } }
 }
 
 // The values that a call or a return hands over: the first one, counted

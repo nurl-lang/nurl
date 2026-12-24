@@ -57,8 +57,10 @@ $ `vm.nu`
                 Nil → {}
                 _ → { = code \ ( arg_int vm co b n 1 ) }
             }
-            ( flush_files vm )
-            ( flush )
+            ? ( truthy ( arg co b n 2 ) ) { ( close_state vm ) } {
+                ( flush_files vm )
+                ( flush )
+            }
             ( nurl_exit code )
             ^ ( none )
         }
@@ -380,6 +382,45 @@ $ `vm.nu`
     }
 }
 
+// A line of the standard input without its newline, and all that is left
+// of it.
+@ stdin_line inout Vm vm → ?String {
+    : ( Rc OpenFile ) h ( rc_clone [OpenFile] ( vec_at [( Rc OpenFile )] . vm files 0 ) )
+    : ~ OpenFile o ( rc_take [OpenFile] h )
+    : String t ( string_new )
+    : !b IoErr r ( of_read_line o F t )
+    ( rc_restore [OpenFile] h o )
+    ?? r {
+        T some → { ? some { ^ @ ?String { T t } } {} }
+        F _e → {}
+    }
+    ^ @ ?String { F }
+}
+
+@ stdin_rest inout Vm vm → String {
+    : ( Rc OpenFile ) h ( rc_clone [OpenFile] ( vec_at [( Rc OpenFile )] . vm files 0 ) )
+    : ~ OpenFile o ( rc_take [OpenFile] h )
+    : String t ( string_new )
+    : ~ b more T
+    ~ more { = more ?? ( of_read_line o T t ) { T some → some F _e → F } }
+    ( rc_restore [OpenFile] h o )
+    ^ t
+}
+
+// Close the pending variables of the main coroutine and finalize what is
+// left; then what is buffered goes out.
+@ close_state inout Vm vm → v {
+    : ( Rc Coroutine ) h ( rc_clone [Coroutine] ( vec_at [( Rc Coroutine )] . vm running 0 ) )
+    ?? ( close_coroutine vm h @ Value { Nil } ) { T _x → {} F _x → {} }
+    : Coroutine co ( rc_get [Coroutine] h )
+    ( co_put co CO_STATUS ST_RUNNING )
+    ( co_put co CO_NNY 1 )
+    ( vec_put [i] . vm opts VO_CLOSING 1 )
+    ( finalize_all vm co )
+    ( flush_files vm )
+    ( flush )
+}
+
 // Files whose Lua value is gone are closed.
 @ sweep_files inout Vm vm → v {
     : ~ i k 3
@@ -397,12 +438,45 @@ $ `vm.nu`
 
 @ __close_file ( Rc OpenFile ) h → !v IoErr {
     : ~ OpenFile o ( rc_take [OpenFile] h )
+    ? == . o kind FK_PIPE_READ {
+        : i _c ( __end_command o )
+        ( rc_restore [OpenFile] h o )
+        ^ @ !v IoErr { T 0 }
+    } {}
     : !v IoErr r ( of_flush o )
     = . o kind FK_CLOSED
     = . o f @ ?PFile { F }
     ( vec_clear [u] . o rbuf )
     ( rc_restore [OpenFile] h o )
     ^ r
+}
+
+// Wait for the command whose output was read: its exit code.
+@ __end_command inout OpenFile o → i {
+    = . o kind FK_CLOSED
+    ( vec_clear [u] . o rbuf )
+    : ?ProcChild was . o child
+    = . o child @ ?ProcChild { F }
+    ?? was {
+        F → { ^ 0 }
+        T p → {
+            // (AGORA-1801: a child's output cannot be closed by itself. What
+            // it still writes is read away; one that goes on and on is told
+            // that nobody reads.)
+            : ~ i rest 0
+            ~ T {
+                ?? ( proc_read_chunk p BLOCK ) {
+                    F _e → { break }
+                    T got → {
+                        ? == 0 ( vec_len [u] got ) { break } {}
+                        = rest + rest ( vec_len [u] got )
+                    }
+                }
+                ? > rest 65536 { : i _k ( proc_kill p 13 ) break } {}
+            }
+            ^ ( proc_wait p )
+        }
+    }
 }
 
 // Run the command a written pipe fed: its exit code.
@@ -649,8 +723,9 @@ $ `vm.nu`
         ^ ( __exit_values vm code )
     } {}
     ? == kind FK_PIPE_READ {
-        : i code . ( rc_get [OpenFile] h ) wfrom
-        : !v IoErr _r ( __close_file h )
+        : ~ OpenFile o ( rc_take [OpenFile] h )
+        : i code ( __end_command o )
+        ( rc_restore [OpenFile] h o )
         ^ ( __exit_values vm code )
     } {}
     ^ ( __done vm ( string_new ) ( __close_file h ) )
@@ -826,15 +901,14 @@ $ `vm.nu`
             ? == 0 ( nurl_str_eq ( string_data mode ) `r` ) { ^ ( arg_error [Ret] vm co 2 `invalid mode` ) } {}
             ( flush_files vm )
             ( flush )
-            // (AGORA-1791: `process_run_shell` is said to change its argument.)
-            ?? ( process_run_shell_ex ( string_data cmd ) `` `` 0 ) {
+            : ( Vec s ) args ( vec_new [s] )
+            ( vec_push [s] args `-c` )
+            ( vec_push [s] args ( string_data cmd ) )
+            ?? ( process_spawn `/bin/sh` args ) {
                 F _e → { ^ ( nil_and vm ( string_from `cannot run the command` ) ) }
-                T out → {
-                    ( nurl_eprint ( output_stderr out ) )
-                    : ( Vec u ) bytes ( slice_to_vec [u] ( slice_window [u] ( slice_of_str ( output_stdout out ) ) 0 ( nurl_str_len ( output_stdout out ) ) ) )
-                    : ~ OpenFile o ( of_command_output bytes ( string_clone cmd ) )
-                    = . o wfrom ( output_exit_code out )
-                    ^ ( one ( new_file vm o ) )
+                T p → {
+                    ( proc_close_stdin p )
+                    ^ ( one ( new_file vm ( of_command_output p ) ) )
                 }
             }
         }

@@ -28,5 +28,7 @@
     // debug
     DbgTraceback DbgGetinfo DbgGetlocal DbgSetlocal DbgGetupvalue DbgSetupvalue
     DbgUpvalueid DbgUpvaluejoin DbgSethook DbgGethook DbgGetmetatable DbgSetmetatable
-    DbgGetregistry DbgGetuservalue DbgSetuservalue
+    DbgGetregistry DbgGetuservalue DbgSetuservalue DbgDebug
+    // The message handler of `lua_call`.
+    LuaMessage
 }

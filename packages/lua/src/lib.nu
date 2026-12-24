@@ -286,9 +286,11 @@ $ `dbglib.nu`
     }
 }
 
+// (An empty path is the standard input.)
 @ load_file inout Vm vm String path String mode Value env → !Value String {
-    : String src \ ( read_source path )
-    : String name ( string_from `@` )
+    : b std == 0 ( string_len path )
+    : String src ? std ( stdin_rest vm ) \ ( read_source path )
+    : String name ( string_from ? std `=stdin` `@` )
     ( string_append name path )
     // A byte order mark, and a first line that starts with # before a
     // binary chunk, are not the chunk's.
@@ -306,7 +308,7 @@ $ `dbglib.nu`
 
 // `dofile`'s function, or the message of what is wrong with the file.
 @ file_function inout Vm vm Coroutine co i b i n → !!Value String Value {
-    : ~ String path ( string_from `/dev/stdin` )
+    : ~ String path ( string_new )
     ? ! ( is_nil ( arg co b n 1 ) ) {
         : ( Rc LStr ) x \ ( arg_str vm co b n 1 )
         = path ( string_clone . ( rc_get [LStr] x ) text )
@@ -333,6 +335,7 @@ $ `dbglib.nu`
                 = k + k 1
             }
             ( nurl_print `\n` )
+            ( flush )
             ^ ( none )
         }
         ToString → {
@@ -394,7 +397,7 @@ $ `dbglib.nu`
             ?? m {
                 Tab x → {
                     ? ! ( is_nil ( table_mm vm x EV_MODE ) ) { ( vec_put [i] . vm opts VO_GC 1 ) } {}
-                    ? & ! ( is_nil ( table_mm vm x EV_GC ) ) == 0 . ( rc_get [Table] t ) flags {
+                    ? & & ! ( is_nil ( table_mm vm x EV_GC ) ) == 0 . ( rc_get [Table] t ) flags == 0 ( vec_at [i] . vm opts VO_CLOSING ) {
                         ( vec_put [i] . vm opts VO_GC 1 )
                         ( set_finalized t T )
                         ( vec_push [( Rc Table )] . vm finalize ( rc_clone [Table] t ) )
@@ -478,7 +481,7 @@ $ `dbglib.nu`
         }
         Load → { ^ ( __load vm co b n ) }
         LoadFile → {
-            : ~ String path ( string_from `/dev/stdin` )
+            : ~ String path ( string_new )
             ? ! ( is_nil ( arg co b n 1 ) ) {
                 : ( Rc LStr ) x \ ( arg_str vm co b n 1 )
                 = path ( string_clone . ( rc_get [LStr] x ) text )
@@ -583,7 +586,8 @@ $ `dbglib.nu`
         = what ( string_clone . ( rc_get [LStr] x ) text )
     } {}
     : s w ( string_data what )
-    ? != 0 ( vec_at [i] . vm opts VO_COLLECTING ) { ^ ( yes_no F ) } {}
+    // (Not from a finalizer, nor while the state is closed.)
+    ? != 0 + ( vec_at [i] . vm opts VO_COLLECTING ) ( vec_at [i] . vm opts VO_CLOSING ) { ^ ( one @ Value { Nil } ) } {}
     ? != 0 ( nurl_str_eq w `step` ) { ^ ( yes_no ( step vm co \ ( opt_int vm co b n 2 0 ) ) ) } {}
     ? != 0 ( nurl_str_eq w `collect` ) {
         ( vec_put [i] . vm opts VO_DUE 0 )

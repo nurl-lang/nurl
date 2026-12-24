@@ -2,7 +2,10 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/rc.nu`
+$ `stdlib/std/signal.nu`
+$ `stdlib/ext/env.nu`
 $ `value.nu`
 $ `vm.nu`
 $ `lib.nu`
@@ -32,7 +35,36 @@ $ `lib.nu`
     ^ out
 }
 
-@ lua_new → Lua {
+: s LUA_PATH_DEFAULT `/usr/local/share/lua/5.4/?.lua;/usr/local/share/lua/5.4/?/init.lua;/usr/local/lib/lua/5.4/?.lua;/usr/local/lib/lua/5.4/?/init.lua;./?.lua;./?/init.lua`
+: s LUA_CPATH_DEFAULT `/usr/local/lib/lua/5.4/?.so;/usr/local/lib/lua/5.4/loadall.so;./?.so`
+
+// A search path: the variable NAME_5_4, or NAME, in which an empty
+// template stands for the default path; else the default.
+@ __path_of s name s default b noenv → Value {
+    ? noenv { ^ ( str_lit default ) } {}
+    : String versioned ( string_from name )
+    ( string_push_str versioned `_5_4` )
+    : String v ?? ( env_get ( string_data versioned ) ) {
+        T x → x
+        F → ?? ( env_get name ) { T x → x F → ( string_from default ) }
+    }
+    : i at ( nurl_str_find ( string_data v ) `;;` )
+    ? < at 0 { ^ ( str_of v ) } {}
+    : ( Slice u ) t ( string_bytes v )
+    : String o ( string_new )
+    ( string_push_window o t 0 at )
+    ? > at 0 { ( string_push_char o 59 ) } {}
+    ( string_push_str o default )
+    : i rest - - ( string_len v ) at 2
+    ? > rest 0 {
+        ( string_push_char o 59 )
+        ( string_push_window o t + at 2 rest )
+    } {}
+    ^ ( str_of o )
+}
+
+// A state. The library reads LUA_PATH and LUA_CPATH unless `noenv`.
+@ lua_new b noenv → Lua {
     : ( Vec ? ( Rc Table ) ) metas ( vec_new [? ( Rc Table )] )
     : ~ i k 0
     ~ < k 8 { ( vec_push [? ( Rc Table )] metas @ ?( Rc Table ) { F } ) = k + k 1 }
@@ -48,11 +80,11 @@ $ `lib.nu`
         @ Value { Nil } F 0 ( monotonic_ns ) seed ( vec_zeroed [i] VO_FIELDS ) ( vec_new [( Rc OpenFile )] ) ( vec_new [( Weak LuaFile )] )
         @ Value { Nil } @ Value { Nil } ( vec_new [( Rc Table )] )
     }
-    ( __open_libs vm )
+    ( __open_libs vm noenv )
     ^ @ Lua { vm main }
 }
 
-@ __open_libs inout Vm vm → v {
+@ __open_libs inout Vm vm b noenv → v {
     : ( Rc Table ) g ( rc_clone [Table] . vm globals )
     ( tab_set ( rc_get [Table] g ) ( str_lit `_G` ) @ Value { Tab ( rc_clone [Table] g ) } )
     ( tab_set ( rc_get [Table] . vm loaded ) ( str_lit `_G` ) @ Value { Tab ( rc_clone [Table] g ) } )
@@ -224,6 +256,7 @@ $ `lib.nu`
     ( tab_set ( rc_get [Table] io ) ( str_lit `stderr` ) err )
 
     : ( Rc Table ) d ( __lib vm `debug` )
+    ( __reg d `debug` @ Fn { DbgDebug } )
     ( __reg d `getinfo` @ Fn { DbgGetinfo } )
     ( __reg d `getlocal` @ Fn { DbgGetlocal } )
     ( __reg d `getmetatable` @ Fn { DbgGetmetatable } )
@@ -250,7 +283,7 @@ $ `lib.nu`
     : ( Rc Table ) p ( __lib vm `package` )
     ( tab_set ( rc_get [Table] p ) ( str_lit `loaded` ) @ Value { Tab ( rc_clone [Table] . vm loaded ) } )
     ( tab_set ( rc_get [Table] p ) ( str_lit `preload` ) @ Value { Tab ( tab_new 0 0 ) } )
-    ( tab_set ( rc_get [Table] p ) ( str_lit `path` ) ( str_lit `./?.lua;./?/init.lua` ) )
+    ( tab_set ( rc_get [Table] p ) ( str_lit `path` ) ( __path_of `LUA_PATH` LUA_PATH_DEFAULT noenv ) )
     : ( Rc Table ) sr ( tab_new 2 0 )
     ( tab_set_int ( rc_get [Table] sr ) 1 @ Value { Nat @ Fn { SearchPreload } } )
     ( tab_set_int ( rc_get [Table] sr ) 2 @ Value { Nat @ Fn { SearchLua } } )
@@ -259,62 +292,108 @@ $ `lib.nu`
     ( tab_set ( rc_get [Table] p ) ( str_lit `searchers` ) @ Value { Tab sr } )
     ( __reg p `searchpath` @ Fn { SearchPath } )
     ( __reg p `loadlib` @ Fn { LoadLib } )
-    ( tab_set ( rc_get [Table] p ) ( str_lit `cpath` ) ( str_lit `./?.so` ) )
+    ( tab_set ( rc_get [Table] p ) ( str_lit `cpath` ) ( __path_of `LUA_CPATH` LUA_CPATH_DEFAULT noenv ) )
     ( tab_set ( rc_get [Table] p ) ( str_lit `config` ) ( str_lit `/\n;\n?\n!\n-\n` ) )
 }
 
-// Run a chunk of source text: its error as text, if it has one.
-@ lua_run inout Lua l String src String name → !v String {
+// Run a chunk of source text; `name` as `load` takes it, `=(command line)`.
+@ lua_run inout Lua l String src String name → !( Vec Value ) String {
     : Value env ( globals_value . l vm )
     : Value f \ ( compile . l vm ( string_clone src ) name env )
-    : ( Vec Value ) args ( vec_new [Value] )
-    ( vec_push [Value] args @ Value { Nil } )
-    ^ ( lua_call l f args )
+    ^ ( lua_call l f ( vec_new [Value] ) )
 }
 
-// Call a function; an error comes back as text, with a traceback.
-@ lua_call inout Lua l Value f ( Vec Value ) args → !v String {
+// Call a function: its results, or the error as text with a traceback.
+@ lua_call inout Lua l Value f sink ( Vec Value ) args → !( Vec Value ) String {
     : ( Rc Coroutine ) h ( rc_clone [Coroutine] . l main )
     : Coroutine co ( rc_get [Coroutine] h )
-    ( vec_push [Value] . co st @ Value { Nil } )
+    : i n ( vec_len [Value] args )
+    // As `xpcall`: the handler is below the function.
+    ( room co + n 4 )
+    ( vec_put [Value] . co st 1 @ Value { Nat @ Fn { LuaMessage } } )
+    ( vec_put [Value] . co st 2 ( mem_dup f ) )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_put [Value] . co st + 3 k ( vec_at [Value] args k ) )
+        = k + k 1
+    }
+    ( co_put co CO_TOP + 3 n )
+    ( co_put co CO_DEPTH 0 )
+    : ( Vec Value ) out ( vec_new [Value] )
+    : i sig ( vec_at [i] . . l vm opts VO_CATCH )
+    ? != sig 0 {
+        : i _r ( signal_install sig \ i _s → v {} )
+        ( vec_put [i] . . l vm opts VO_INTERRUPT sig )
+    } {}
+    : !i Value r ( through . l vm co 0 ( call_at . l vm co 2 n -1 K_PCALL 0 -1 1 ) )
+    ? != sig 0 {
+        ( signal_clear sig )
+        ( vec_put [i] . . l vm opts VO_INTERRUPT 0 )
+    } {}
+    ?? r {
+        T _x → {}
+        F e → { ^ @ !( Vec Value ) String { F ( to_text e ) } }
+    }
+    ? ! ( truthy ( slot co 0 ) ) { ^ @ !( Vec Value ) String { F ( to_text ( slot co 1 ) ) } } {}
+    : i end ( co_get co CO_OPEN )
+    = k 1
+    ~ < k end {
+        ( vec_push [Value] out ( mem_dup ( slot co k ) ) )
+        = k + k 1
+    }
+    ^ @ !( Vec Value ) String { T out }
+}
+
+// Finalize what is left; what is buffered goes out.
+@ lua_close inout Lua l → v { ( close_state . l vm ) }
+
+// Call a function for its effect: the error as it is, without a
+// traceback.
+@ lua_call_plain inout Lua l Value f ( Vec Value ) args → !v String {
+    : ( Rc Coroutine ) h ( rc_clone [Coroutine] . l main )
+    : Coroutine co ( rc_get [Coroutine] h )
     ( co_put co CO_TOP 1 )
     ( co_put co CO_DEPTH 0 )
-    ?? ( call_value . l vm co f args 0 ) {
-        T _at → { ^ @ !v String { T 0 } }
-        F e0 → {
-            // The frames of the error are still there.
-            : String trace ( string_new )
-            ( traceback . l vm co 0 trace )
-            : ( Rc Coroutine ) t ( rc_clone [Coroutine] h )
-            : ~ Value e ( mem_dup e0 )
-            = . . l vm handled F
-            ( co_put co CO_DEPTH 0 )
-            ?? ( close_coroutine . l vm t e ) { T x → { = e x } F x → { = e x } }
-            ( co_put co CO_STATUS ST_RUNNING )
-            ( co_put co CO_NNY 1 )
-            : ~ String text ( string_new )
-            ?? e {
-                Str x → { = text ( string_clone . ( rc_get [LStr] x ) text ) }
-                _ → {
-                    ? ! ( is_nil ( metamethod . l vm e EV_TOSTRING ) ) {
-                        ?? ( tostring . l vm co e ) { T s2 → { ^ @ !v String { F s2 } } F _e → {} }
-                    } {}
-                    ( string_push_str text `(error object is a ` )
-                    ( string_push_str text ( type_name e ) )
-                    ( string_push_str text ` value)` )
-                }
-            }
-            ( string_push_char text 10 )
-            ( string_append text trace )
-            ^ @ !v String { F text }
-        }
+    ?? ( try_value . l vm co f args 0 ) {
+        T _x → { ^ @ !v String { T 0 } }
+        F e → { ^ @ !v String { F ( to_text e ) } }
     }
 }
 
-// What is buffered goes out.
-@ lua_close inout Lua l → v {
-    : ( Rc Coroutine ) h ( rc_clone [Coroutine] . l main )
-    ( finalize_all . l vm ( rc_get [Coroutine] h ) )
-    ( flush_files . l vm )
-    ( flush )
+// ── What an embedder asks of a state ────────────────────────────────
+
+@ lua_get_global Lua l s name → Value { ^ ( mem_dup ( tab_get ( rc_get [Table] . . l vm globals ) ( str_lit name ) ) ) }
+
+@ lua_set_global Lua l s name sink Value v → v { ( tab_set ( rc_get [Table] . . l vm globals ) ( str_lit name ) v ) }
+
+// A chunk as a function that has not run.
+@ lua_compile inout Lua l String src String name → !Value String {
+    : Value env ( globals_value . l vm )
+    ^ ( compile . l vm ( string_clone src ) ( string_clone name ) env )
 }
+
+// A file's chunk; the standard input's when the path is empty.
+@ lua_load_file inout Lua l String path → !Value String {
+    : Value env ( globals_value . l vm )
+    ^ ( load_file . l vm path ( string_from `bt` ) env )
+}
+
+// From now on the interrupt signal (^C) is an error in the code that
+// `lua_call` runs, instead of the end of the process.
+@ lua_catch_interrupt Lua l → v { ( vec_put [i] . . l vm opts VO_CATCH ( signal_constant `SIGINT` ) ) }
+
+// A value as `tostring` gives it.
+@ lua_text inout Lua l Value v → !String String {
+    : ( Rc Coroutine ) h ( rc_clone [Coroutine] . l main )
+    : Coroutine co ( rc_get [Coroutine] h )
+    ( co_put co CO_TOP 1 )
+    ( co_put co CO_DEPTH 0 )
+    ?? ( tostring . l vm co v ) {
+        T t → { ^ @ !String String { T t } }
+        F e → { ^ @ !String String { F ( to_text e ) } }
+    }
+}
+
+@ lua_warnings Lua l b on → v { ( vec_put [i] . . l vm opts VO_WARN ? on 1 0 ) }
+
+@ lua_stdin_line inout Lua l → ?String { ^ ( stdin_line . l vm ) }

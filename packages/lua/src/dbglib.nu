@@ -51,7 +51,6 @@ $ `vm.nu`
     } {}
     : i kind ( frame_get co f F_KIND )
     ? | == kind K_STORE | == kind K_JUMP | == kind K_VOID == kind K_CONCAT { = mm T = f - f 1 } {}
-    ? == kind K_ERRCLOSE { ^ @ VarName { `metamethod` ( string_from `close` ) } } {}
     ? | < f 0 != K_LUA ( frame_get co f F_KIND ) { ^ @ VarName { `` ( string_new ) } } {}
     : ( Rc Closure ) c ( frame_closure co f )
     : Proto p ( rc_get [Proto] . ( rc_get [Closure] c ) proto )
@@ -118,7 +117,14 @@ $ `vm.nu`
 
 @ __frame_function Coroutine co i f → Value {
     : i kind ( frame_get co f F_KIND )
-    ? == kind K_PCALL { ^ @ Value { Nat ? > ( frame_get co f F_Z ) 0 @ Fn { XPCall } @ Fn { PCall } } } {}
+    ? == kind K_PCALL {
+        // (The program's own call is not `xpcall`'s.)
+        ?? ( slot co ( frame_get co f F_Z ) ) {
+            Nat h → { ? == # i h # i @ Fn { LuaMessage } { ^ @ Value { Nil } } {} }
+            _ → {}
+        }
+        ^ @ Value { Nat ? > ( frame_get co f F_Z ) 0 @ Fn { XPCall } @ Fn { PCall } }
+    } {}
     : i at ? == kind K_LUA - ( frame_get co f F_BASE ) 1 ( frame_get co f F_BASE )
     ^ ( mem_dup ( slot co at ) )
 }
@@ -622,8 +628,55 @@ $ `vm.nu`
             ( push_ret vm @ Value { Int ( vec_at [i] . tc hook HK_COUNT ) } )
             ^ ( many )
         }
+        DbgDebug → { ^ ( __debug_loop vm co ) }
+        LuaMessage → { ^ ( __message vm co b n ) }
         _ → { ^ ( none ) }
     }
+}
+
+// Commands from the standard input, until `cont`.
+@ __debug_loop inout Vm vm Coroutine co → !Ret Value {
+    ~ T {
+        ( nurl_eprint `lua_debug> ` )
+        ?? ( stdin_line vm ) {
+            F → { ^ ( none ) }
+            T t → {
+                ? != 0 ( nurl_str_eq ( string_data t ) `cont` ) { ^ ( none ) } {}
+                : ~ Value e @ Value { Nil }
+                : Value env ( globals_value vm )
+                ?? ( compile vm t ( string_from `=(debug command)` ) env ) {
+                    F m → { = e ( str_of m ) }
+                    T f → { ?? ( try_value vm co f ( vec_new [Value] ) 0 ) { T _x → {} F x → { = e x } } }
+                }
+                ? ! ( is_nil e ) {
+                    : String m \ ( tostring vm co e )
+                    ( nurl_eprintln ( string_data m ) )
+                } {}
+            }
+        }
+    }
+    ^ ( none )
+}
+
+// An error as the text that the program ends with: a value that is not a
+// string says what it is, unless it can say so itself.
+@ __message inout Vm vm Coroutine co i b i n → !Ret Value {
+    : Value e ( mem_dup ( arg co b n 1 ) )
+    : ~ String o ( string_new )
+    ?? e {
+        Str x → { ( string_append o . ( rc_get [LStr] x ) text ) }
+        Int _x → { = o ( to_text e ) }
+        Num _x → { = o ( to_text e ) }
+        _ → {
+            ? ! ( is_nil ( metamethod vm e EV_TOSTRING ) ) { ^ ( str_ret \ ( tostring vm co e ) ) } {}
+            ( string_push_str o `(error object is a ` )
+            ( string_push_str o ( type_name e ) )
+            ( string_push_str o ` value)` )
+        }
+    }
+    ( string_push_char o 10 )
+    ( traceback vm co 0 o )
+    ^ ( str_ret o )
 }
 
 @ copy_hook Coroutine to Coroutine from → v {

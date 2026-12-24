@@ -230,6 +230,7 @@ $ `number.nu`
             ( push_utf8 o v )
             continue
         } {}
+        ? >= + at 1 n { ^ @ !v String { F ( lex_error x . x line `unfinished string` `<eof>` ) } } {}
         ^ ( __esc_fail x `invalid escape sequence` + at 2 )
     }
     = . x text o

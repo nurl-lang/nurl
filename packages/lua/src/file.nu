@@ -5,6 +5,7 @@
 // list, not the value, holds the operating system's handle, so the graph
 // of Lua values holds no resource (docs/MEMORY.md §7.7).
 
+$ `stdlib/std/process.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
@@ -19,7 +20,7 @@ $ `value.nu`
 : i FK_STDIN 2
 : i FK_STDOUT 3
 : i FK_STDERR 4
-: i FK_PIPE_READ 5  // a command's output, all there
+: i FK_PIPE_READ 5  // a command's output
 : i FK_PIPE_WRITE 6  // a command's input, handed over at the close
 
 : OpenFile {
@@ -38,13 +39,15 @@ $ `value.nu`
     i wfrom
     // 0: write through, 1: at each line, 2: when the buffer is full.
     i mode
+    // The command of a pipe, and the process while it is read from.
     String cmd
+    ? ProcChild child
 }
 
 : i BLOCK 16384
 
 @ __file i kind ? PFile f b reads b writes b append → OpenFile {
-    ^ @ OpenFile { kind f reads writes append 0 ( vec_new [u] ) 0 ( vec_new [u] ) 0 2 ( string_new ) }
+    ^ @ OpenFile { kind f reads writes append 0 ( vec_new [u] ) 0 ( vec_new [u] ) 0 2 ( string_new ) @ ?ProcChild { F } }
 }
 
 @ of_std i kind → OpenFile {
@@ -60,10 +63,9 @@ $ `value.nu`
     }
 }
 
-@ of_command_output sink ( Vec u ) out sink String cmd → OpenFile {
+@ of_command_output sink ProcChild child → OpenFile {
     : ~ OpenFile o ( __file FK_PIPE_READ @ ?PFile { F } T F F )
-    = . o rbuf out
-    = . o cmd cmd
+    = . o child @ ?ProcChild { T child }
     ^ o
 }
 
@@ -120,7 +122,24 @@ $ `value.nu`
 @ of_peek inout OpenFile o → !i IoErr {
     : i at - . o pos . o rfrom
     ? & >= at 0 < at ( vec_len [u] . o rbuf ) { ^ @ !i IoErr { T # i ( vec_at [u] . o rbuf at ) } } {}
-    ? == . o kind FK_PIPE_READ { ^ @ !i IoErr { T -1 } } {}
+    ? == . o kind FK_PIPE_READ {
+        ?? . o child {
+            F → {}
+            T p → {
+                ?? ( proc_read_chunk p BLOCK ) {
+                    F _e → { ^ @ !i IoErr { F @ IoErr { ReadFailed } } }
+                    T got → {
+                        = . o rfrom . o pos
+                        : ~ i c -1
+                        ? > ( vec_len [u] got ) 0 { = c # i ( vec_at [u] got 0 ) } {}
+                        = . o rbuf got
+                        ^ @ !i IoErr { T c }
+                    }
+                }
+            }
+        }
+        ^ @ !i IoErr { T -1 }
+    } {}
     ? == . o kind FK_STDIN {
         : ( Vec u ) one ( read_n_bytes 1 )
         ? == 0 ( vec_len [u] one ) { ^ @ !i IoErr { T -1 } } {}

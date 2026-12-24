@@ -343,7 +343,7 @@ $ `vm.nu`
     ( vec_append [Value] rets ( vec_split_off_packed [Value] . vm rets 0 ) )
     : i depth ( co_get co CO_DEPTH )
     : i fnslot ( co_get co CO_FN )
-    ?? ( call_unframed vm co f args IN_GC ) {
+    ?? ( call_unframed vm co f args 0 IN_GC ) {
         T _x → {}
         F e → {
             ( co_put co CO_DEPTH depth )
