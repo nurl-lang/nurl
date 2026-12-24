@@ -8,10 +8,11 @@ little structure. This one writes the code compilers write, and more of it
 than there are registers: functions that call each other with values waiting
 on the operand stack, nested counted loops over many live locals, loop
 counters compared against spilled bounds, selects, br_table, bulk memory,
-indirect calls. Every module exports `run`, which folds each function's
-results, the globals and the memory into one i64; that number must be the
-same on tier 8, tier 8 without BMI2, tier 7, tier 7 with bounds checks, the
-interpreter and wasmtime (a trap must be the same trap everywhere).
+indirect calls, 128-bit vectors of every instruction. Every module exports
+`run`, which folds each function's results, the globals and the memory into
+one i64; that number must be the same on tier 8, tier 8 without AVX-512 and
+without BMI2, tier 7, tier 7 with bounds checks, the interpreter and wasmtime
+(a trap must be the same trap everywhere).
 
 Needs wasm-tools and wasmtime on PATH.
 """
@@ -36,6 +37,32 @@ EDGE = {
 }
 FEDGE = ["0", "-0", "1", "-1", "0.5", "1.5", "2.5", "-3.75", "1e10", "-1e10", "3.4e37",
          "inf", "-inf", "1e-30", "255", "4294967296"]
+VINT = ("i8x16", "i16x8", "i32x4", "i64x2")
+VBIN = [f"{v}.{o}" for v, w in zip(VINT, (8, 16, 32, 64))
+        for o in ["add", "sub"] + ["eq", "ne", "lt_s", "gt_s", "le_s", "ge_s"]
+        + (["mul"] if w > 8 else []) + (["min_s", "min_u", "max_s", "max_u", "lt_u", "gt_u", "le_u", "ge_u"] if w < 64 else [])
+        + (["add_sat_s", "add_sat_u", "sub_sat_s", "sub_sat_u", "avgr_u"] if w < 32 else [])] \
+    + [f"{a}.extmul_{h}_{b}_{s}" for a, b in (("i16x8", "i8x16"), ("i32x4", "i16x8"), ("i64x2", "i32x4"))
+       for h in ("low", "high") for s in "su"] \
+    + [f"{a}.narrow_{b}_{s}" for a, b in (("i8x16", "i16x8"), ("i16x8", "i32x4")) for s in "su"] \
+    + ["i16x8.q15mulr_sat_s", "i32x4.dot_i16x8_s", "i8x16.swizzle"] + ["v128." + o for o in ("and", "andnot", "or", "xor")] * 3
+VUN = [f"{v}.{o}" for v in VINT for o in ("abs", "neg")] \
+    + [f"{a}.extend_{h}_{b}_{s}" for a, b in (("i16x8", "i8x16"), ("i32x4", "i16x8"), ("i64x2", "i32x4"))
+       for h in ("low", "high") for s in "su"] \
+    + [f"{a}.extadd_pairwise_{b}_{s}" for a, b in (("i16x8", "i8x16"), ("i32x4", "i16x8")) for s in "su"] \
+    + ["i8x16.popcnt", "v128.not"]
+# float lanes: a result that can be a NaN is made one with the engine's choices taken out
+VFBIN = [f"{v}.{o}" for v in ("f32x4", "f64x2") for o in ("add", "sub", "mul", "div", "min", "max", "pmin", "pmax")]
+VFUN = [f"{v}.{o}" for v in ("f32x4", "f64x2") for o in ("sqrt", "ceil", "floor", "trunc", "nearest", "abs", "neg")] \
+    + ["f32x4.demote_f64x2_zero", "f64x2.promote_low_f32x4"]
+VFCMP = [f"{v}.{o}" for v in ("f32x4", "f64x2") for o in ("eq", "ne", "lt", "gt", "le", "ge")]
+VCVT = ["f32x4.convert_i32x4_s", "f32x4.convert_i32x4_u", "f64x2.convert_low_i32x4_s", "f64x2.convert_low_i32x4_u"]
+VTRUNC = ["i32x4.trunc_sat_f32x4_s", "i32x4.trunc_sat_f32x4_u", "i32x4.trunc_sat_f64x2_s_zero", "i32x4.trunc_sat_f64x2_u_zero"]
+VLOAD = [("load", 16)] + [(f"load{a}x{b}_{s}", 8) for a, b in ((8, 8), (16, 4), (32, 2)) for s in "su"] \
+    + [(f"load{w}_splat", w // 8) for w in (8, 16, 32, 64)] + [("load32_zero", 4), ("load64_zero", 8)]
+# shuffles compilers make: interleaves, one 32-bit lane order, a slide
+SHUF = [[k // 2 + (16 if k & 1 else 0) + h for k in range(16)] for h in (0, 8)] \
+    + [[(k // w // 2) * w + k % w + (16 if k // w & 1 else 0) + h for k in range(16)] for w in (2, 4, 8) for h in (0, 8)]
 CMPS = ("eq", "ne", "lt_s", "lt_u", "gt_s", "gt_u", "le_s", "le_u", "ge_s", "ge_u")
 PAGE = 65536
 
@@ -86,7 +113,10 @@ class Gen:
         self.nglob = self.r.randint(1, 4)
         self.gty = [self.r.choice(INTS) for _ in range(self.nglob)]
         self.fp = self.r.random() < 0.45          # floats in this module at all
-        self.types = INTS + (FLOATS if self.fp else ())
+        self.vec = self.r.random() < 0.4          # vectors
+        self.types = INTS + (FLOATS if self.fp else ()) + (("v128",) * self.r.randint(1, 4) if self.vec else ())
+        if self.vec and self.r.random() < 0.5:
+            self.gty[0] = "v128"
         self.calls = self.r.random() < 0.85
         self.risky = self.r.random() < 0.12       # may trap: unmasked divisors, addresses, conversions
         self.wides = self.r.random() < 0.3        # 128-bit products
@@ -102,6 +132,18 @@ class Gen:
             else:
                 v = r.getrandbits(b) - (1 << (b - 1))
             return [f"{t}.const {v}"]
+        if t == "v128":
+            k = r.random()
+            if k < 0.15:
+                return ["v128.const i32x4 " + " ".join([r.choice(("0", "-1"))] * 4)]
+            if k < 0.35:
+                v = r.choice(("f32x4", "f64x2"))
+                return [f"v128.const {v} " + " ".join(r.choice(FEDGE) for _ in range(int(v[-1])))]
+            w = r.choice((8, 16, 32, 64))
+            pool = [x for x in EDGE.get(w, EDGE[32]) if -(1 << (w - 1)) <= x < 1 << w] + [r.getrandbits(w) for _ in range(4)]
+            n = 128 // w
+            lanes = [r.choice(pool)] * n if k < 0.5 else [r.choice(pool) for _ in range(n)]
+            return [f"v128.const i{w}x{n} " + " ".join(map(str, lanes))]
         return [f"{t}.const {r.choice(FEDGE)}"]
 
     def leaf(self, t):
@@ -144,6 +186,8 @@ class Gen:
         if k < 0.6:
             t = r.choice(self.types)
             a, b = self.expr(t, d - 1), self.expr(t, d - 1)
+            if t == "v128":
+                return self.scalar_of("i32", d)
             op = r.choice(CMPS) if t in INTS else r.choice(("eq", "ne", "lt", "gt", "le", "ge"))
             return a + b + [f"{t}.{op}"]
         t = r.choice(INTS)
@@ -196,6 +240,10 @@ class Gen:
             return self.expr(t, d - 1) + self.expr(t, d - 1) + self.cond(d - 1) + ["select"]
         if k < 0.28:
             return self.cond(d - 1) + [f"if (result {t})"] + self.expr(t, d - 1) + ["else"] + self.expr(t, d - 1) + ["end"]
+        if t == "v128":
+            return self.vexpr(d)
+        if self.vec and k > 0.28 and r.random() < 0.18:
+            return self.scalar_of(t, d)
         if t in FLOATS:
             return self.fexpr(t, d, k)
         b = BITS[t]
@@ -244,6 +292,78 @@ class Gen:
         op = r.choice(["add", "sub", "mul"] * 3 + ["div", "min", "max"])
         return self.expr(t, d - 1) + self.expr(t, d - 1) + [f"{t}.{op}"]
 
+    def scalar_of(self, t, d):
+        """A scalar out of a vector."""
+        r = self.r
+        self.charge(3)
+        x = self.expr("v128", d - 1)
+        if t in FLOATS:
+            v = "f32x4" if t == "f32" else "f64x2"
+            return x + [f"{v}.extract_lane {r.randrange(int(v[-1]))}"] + self.canon(t)
+        if t == "i64":
+            return x + [f"i64x2.extract_lane {r.randrange(2)}"]
+        if r.random() < 0.4:
+            return x + [r.choice(["v128.any_true"] + [f"{v}.{o}" for v in VINT for o in ("all_true", "bitmask")])]
+        v, n, s = r.choice((("i8x16", 16, "_s"), ("i8x16", 16, "_u"), ("i16x8", 8, "_s"), ("i16x8", 8, "_u"), ("i32x4", 4, "")))
+        return x + [f"{v}.extract_lane{s} {r.randrange(n)}"]
+
+    def vcanon(self, lanes):
+        # a NaN lane becomes 0: x & (x == x)
+        return ["local.tee $cv", "local.get $cv", "local.get $cv", f"{lanes}.eq", "v128.and"]
+
+    def vexpr(self, d):
+        r = self.r
+        k = r.random()
+        self.charge(3)
+        if k < 0.34:
+            return self.expr("v128", d - 1) + self.expr("v128", d - 1) + [r.choice(VBIN)]
+        if k < 0.42:
+            return self.expr("v128", d - 1) + [r.choice(VUN)]
+        if k < 0.52:
+            v = r.choice(VINT)
+            n = self.expr("i32", d - 1) if r.random() < 0.5 else [f"i32.const {r.choice((0, 1, 3, 7, 8, 15, 16, 31, 33, 63, 64, 100, -1))}"]
+            return self.expr("v128", d - 1) + n + [f"{v}.{r.choice(('shl', 'shr_s', 'shr_u'))}"]
+        if k < 0.62:
+            a, b = self.expr("v128", d - 1), self.expr("v128", d - 1)
+            j = r.random()
+            if j < 0.35:
+                q = r.choice(SHUF)
+                q = [x ^ 16 for x in q] if r.random() < 0.3 else q
+            elif j < 0.5:
+                z = r.randrange(16)
+                q = [z + x for x in range(16)]
+            elif j < 0.8:
+                w = r.choice((2, 4, 4, 8))
+                top = r.choice((16 // w, 32 // w))
+                q = [x * w + y for x in (r.randrange(top) for _ in range(16 // w)) for y in range(w)]
+            else:
+                q = [r.randrange(32) for _ in range(16)]
+            return a + b + ["i8x16.shuffle " + " ".join(map(str, q))]
+        if k < 0.66:
+            return self.expr("v128", d - 1) + self.expr("v128", d - 1) + self.expr("v128", d - 1) + ["v128.bitselect"]
+        if k < 0.72:
+            v, t = r.choice((("i8x16", "i32"), ("i16x8", "i32"), ("i32x4", "i32"), ("i64x2", "i64"), ("f32x4", "f32"), ("f64x2", "f64")))
+            return self.expr(t, d - 1) + (self.canon(t) if t in FLOATS else []) + [f"{v}.splat"]
+        if k < 0.77:
+            v, t = r.choice((("i8x16", "i32"), ("i16x8", "i32"), ("i32x4", "i32"), ("i64x2", "i64"), ("f32x4", "f32"), ("f64x2", "f64")))
+            return self.expr("v128", d - 1) + self.expr(t, d - 1) + (self.canon(t) if t in FLOATS else []) \
+                + [f"{v}.replace_lane {r.randrange(int(v.split('x')[1]))}"]
+        if k < 0.87:
+            if r.random() < 0.25:
+                w = r.choice((8, 16, 32, 64))
+                return self.addr(d) + self.expr("v128", d - 1) + [f"v128.load{w}_lane{self.off()} {r.randrange(128 // w)}"]
+            return self.addr(d) + [f"v128.{r.choice(VLOAD)[0]}{self.off()}"]
+        j = r.random()
+        if j < 0.45:
+            o = r.choice(VFBIN)
+            return self.expr("v128", d - 1) + self.expr("v128", d - 1) + [o] + self.vcanon(o[:5])
+        if j < 0.65:
+            o = r.choice(VFUN)
+            return self.expr("v128", d - 1) + [o] + self.vcanon(o[:5])
+        if j < 0.8:
+            return self.expr("v128", d - 1) + self.expr("v128", d - 1) + [r.choice(VFCMP)]
+        return self.expr("v128", d - 1) + [r.choice(VCVT + VTRUNC)]
+
     def canon(self, t):
         # a NaN's sign and payload are the engine's choice: make it one
         return [f"call $canon_{t}"]
@@ -279,6 +399,10 @@ class Gen:
         t = r.choice(self.types)
         if t in FLOATS:
             return self.addr(d) + self.expr(t, d) + self.canon(t) + [f"{t}.store{self.off()}"]
+        if t == "v128":
+            w = r.choice((8, 16, 32, 64, 128, 128, 128, 128))
+            op = f"store{self.off()}" if w == 128 else f"store{w}_lane{self.off()} {r.randrange(128 // w)}"
+            return self.addr(d) + self.expr(t, d) + [f"v128.{op}"]
         st = r.choice(["store", "store", "store8", "store16"] + (["store32"] if t == "i64" else []))
         return self.addr(d) + self.expr(t, d) + [f"{t}.{st}{self.off()}"]
 
@@ -462,6 +586,8 @@ class Gen:
             return []
         if t == "i32":
             return ["i64.extend_i32_s"]
+        if t == "v128":
+            return ["call $fold_v"]
         c = [f"call $canon_{t}"]
         return c + (["i32.reinterpret_f32", "i64.extend_i32_u"] if t == "f32" else ["i64.reinterpret_f64"])
 
@@ -489,7 +615,8 @@ class Gen:
             body += ["end"] + self.block(r.randint(0, 3), 0)
         sig = "".join(f" (param {t})" for t in f.params) + "".join(f" (result {t})" for t in f.results)
         self.out.append(f"(type $t{idx} (func{sig}))")
-        lines = [f"(func $f{idx} (type $t{idx})" + "".join(f" (local {t})" for t in f.locals[np:])] + body
+        lines = [f"(func $f{idx} (type $t{idx})" + "".join(f" (local {t})" for t in f.locals[np:])
+                 + (" (local $cv v128)" if self.vec else "")] + body
         # every local reaches a global, so no wrong value stays unseen
         if not leaf:
             lines += ["global.get $chk"]
@@ -526,17 +653,21 @@ class Gen:
         data = "".join(f"\\{r2.randrange(256):02x}" for _ in range(256))
         head = ["(module", "(memory 1)", f'(data (i32.const 0) "{data}")', f"(table {nf + 1} funcref)",
                 "(elem (i32.const 0) " + " ".join(f"$f{k}" for k in range(nf)) + ")"]
-        head += [f"(global (mut {t}) ({t}.const {k + 3}))" for k, t in enumerate(self.gty)]
+        head += [f"(global (mut {t}) ({t}.const {'i32x4 5 -6 7 ' if t == 'v128' else ''}{k + 3}))" for k, t in enumerate(self.gty)]
         head += ["(global $chk (mut i64) (i64.const 14695981039346656))"]
         for t in FLOATS:
             head += [f"(func $canon_{t} (param {t}) (result {t}) ({t}.const 7) (local.get 0) "
                      f"({t}.ne (local.get 0) (local.get 0)) select)"]
+        if self.vec:
+            head += ["(func $fold_v (param v128) (result i64) (i64x2.extract_lane 0 (local.get 0)) "
+                     "(i64.const 6364136223846793005) i64.mul (i64x2.extract_lane 1 (local.get 0)) i64.xor)"]
         if self.wides:
             head += ["(func $__multi3 (param i32 i64 i64 i64 i64) " + r.choice(MULTI3) + ")"]
         return "\n".join(head + self.out + main + [")"])
 
 
-ENGINES = (("rjit", {}), ("rjit-nobmi", {"NURL_NWASM_BMI2": "0"}), ("tmpl", {"NURL_NWASM_RJIT": "0"}),
+ENGINES = (("rjit", {}), ("rjit-v3", {"NURL_CPU_V4": "0"}), ("rjit-nobmi", {"NURL_NWASM_BMI2": "0"}),
+           ("tmpl", {"NURL_NWASM_RJIT": "0"}),
            ("tmpl-checks", {"NURL_NWASM_GUARD": "0"}), ("interp", {"NURL_NWASM_JIT": "0"}))
 
 

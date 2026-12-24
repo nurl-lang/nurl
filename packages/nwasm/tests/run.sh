@@ -84,7 +84,7 @@ if [ "${1:-}" != quick ]; then
             && tar -xzf "$OUT/suite.crate" -C "$OUT"
     fi
     build tests/spec_run.nu "$OUT/spec_run"
-    PROPOSALS="sign-extension-ops nontrapping-float-to-int-conversions multi-value mutable-global threads"
+    PROPOSALS="sign-extension-ops nontrapping-float-to-int-conversions multi-value mutable-global threads simd"
     # shellcheck disable=SC2086
     python3 tests/spec.py "$OUT/spec_run" "$SUITE/wasm-v1" "$SUITE/wasm-v2" $(printf "$SUITE/proposals/%s " $PROPOSALS) \
         && pass "official test suite" || fail "official test suite"
