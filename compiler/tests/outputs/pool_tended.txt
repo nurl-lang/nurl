@@ -28,6 +28,8 @@ one eviction at its drops: ok
 …and min stay: ok
 a check that panics: ok
 …keeps no place: ok
+a resource that a copy was kept of: ok
+…keeps no place: ok
 three are out: not in time: ok
 closed meanwhile: ok
 …and with time, all are back: ok

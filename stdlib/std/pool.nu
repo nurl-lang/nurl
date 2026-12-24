@@ -415,15 +415,15 @@ $ `stdlib/std/time.nu`
 // the check, too old, or the pool closed — dropped at the end, with no lock held
 // (its drop may do I/O), its place freed. The pool owner `sh` goes last.
 @ __pool_return [A E] sink ( Shared ( PoolImpl A E ) ) sh sink A x i dies b gone → v {
-    // The next thread to check it out gets it: a handle in it whose copies
-    // are one state may have no owner left with this one (docs/MEMORY.md
-    // §6.5) — a copy the borrower kept of what pooled_get lent.
-    ( mem_send_check [A] x `pool return` )
     : *( PoolImpl A E ) p ( shared_ptr [( PoolImpl A E )] sh )
-    // (Its place, should the check or the drop panic; bound before the resource,
+    // (Its place, should a check or the drop panic; bound before the resource,
     // so that it goes back after it.)
     : ~ ( PoolSlot A E ) place @ ( PoolSlot A E ) { p 1 F }
     : A back x
+    // The next thread to check it out gets it: a handle in it whose copies
+    // are one state may have no owner left with this one (docs/MEMORY.md
+    // §6.5) — a copy the borrower kept of what pooled_get lent.
+    ( mem_send_check [A] back `pool return` )
     : ~ b keep ! gone
     ? keep {
         : ( @ b A ) ck . p check
@@ -518,14 +518,17 @@ $ `stdlib/std/time.nu`
     ( __pool_bury [A E] p dead )
 }
 
-// Close the pool and wait, `ms` milliseconds at most (< 0: no bound), until
-// every lent resource has come back and is dropped: T when none is left. What
+// Close the pool and wait until every lent resource has come back and is
+// dropped: T when none is left. The idle ones are dropped first, here, as
+// pool_close does it: a drop cannot be left half done, so one that blocks holds
+// up the caller. What is left of `ms` milliseconds then (< 0: no bound) is the
+// most it waits for the lent ones. What
 // a program does before it ends, so that work under way is finished. A caller
 // that holds a checkout itself waits for its own.
 @ pool_drain [A E] ( Pool A E ) pool i ms → b {
+    : i deadline ? < ms 0 -1 + ( __pool_now ) ms
     ( pool_close [A E] pool )
     : *( PoolImpl A E ) p ( shared_ptr [( PoolImpl A E )] . pool ctl )
-    : i deadline ? < ms 0 -1 + ( __pool_now ) ms
     ( mutex_lock . p m )
     ~ > . p live 0 {
         : i now ( __pool_now )

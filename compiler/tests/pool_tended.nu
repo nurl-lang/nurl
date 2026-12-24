@@ -4,6 +4,7 @@
 // says in order what was made, probed and dropped.
 // requires: live fibers
 
+$ `stdlib/core/cell.nu`
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/async.nu`
@@ -131,16 +132,17 @@ $ `stdlib/std/time.nu`
 }
 
 // Wait, ten seconds or so at most, until `a` is set.
-@ until Atomic a → v {
+@ until Atomic a → b {
     : ~ i waited 0
     ~ & == ( atomic_load a ) 0 < waited 10000 { ( sleep_ms 1 ) = waited + waited 1 }
+    ^ < waited 10000
 }
 
-// A resource whose drop waits for a gate.
+// A resource whose drop waits for a gate; only one that saw it open counts.
 : Held { Atomic entered Atomic gate Atomic drops }
 
 % Drop Held {
-    @ drop Held r → v { : i _e ( atomic_add . r entered 1 ) ( until . r gate ) : i _d ( atomic_add . r drops 1 ) }
+    @ drop Held r → v { : i _e ( atomic_add . r entered 1 ) ? ( until . r gate ) { : i _d ( atomic_add . r drops 1 ) } {} }
 }
 
 // A second eviction while the first is at its drops: `min` stay all the same.
@@ -165,7 +167,7 @@ $ `stdlib/std/time.nu`
     ( sleep_ms 80 )
     : Atomic first ( atomic_new 0 )
     : Thread th ?? ( thread_spawn \ → v { ( atomic_store first ( pool_evict_idle [Held PoolErr] p ) ) } ) { T x → x F _ → { ( say `a thread` F ) ^ } }
-    ( until entered )
+    : b _in ( until entered )
     ( say `one eviction at its drops` & == ( atomic_load entered ) 1 == ( atomic_load drops ) 0 )
     : i second ( pool_evict_idle [Held PoolErr] p )
     ( say `…a second finds none to drop` & == second 0 == ( atomic_load drops ) 0 )
@@ -180,7 +182,7 @@ $ `stdlib/std/time.nu`
     : Atomic making ( atomic_new 0 )
     : Atomic gate ( atomic_new 0 )
     : ( Pool Slow PoolErr ) p ( pool_new [Slow PoolErr]
-    \ → !Slow PoolErr { : i _m ( atomic_add making 1 ) ( until gate ) ^ @ !Slow PoolErr { T @ Slow { drops } } }
+    \ → !Slow PoolErr { : i _m ( atomic_add making 1 ) : b _open ( until gate ) ^ @ !Slow PoolErr { T @ Slow { drops } } }
     \ Slow r → b { ^ T }
     @ PoolCfg { 1 2 0 0 }
     # PoolErr PoolTimeout
@@ -227,6 +229,27 @@ $ `stdlib/std/time.nu`
     ( say `…keeps no place` & == ( pool_live [i PoolErr] p ) 0 ( pool_drain [i PoolErr] p 0 ) )
 }
 
+// A resource that cannot go to the pool, as its borrower keeps a copy of a
+// cell in it: the panic takes the resource, and its place is free.
+: Shelf { Cell c }
+
+@ kept_copy → v {
+    : ( Pool Shelf PoolErr ) p ( pool_new [Shelf PoolErr]
+    \ → !Shelf PoolErr { ^ @ !Shelf PoolErr { T @ Shelf { ( cell_zero 8 ) } } }
+    \ Shelf r → b { ^ T }
+    @ PoolCfg { 0 1 0 0 }
+    # PoolErr PoolTimeout
+    # PoolErr PoolClosed )
+    : ( Vec Cell ) mine ( vec_new [Cell] )
+    ( say `a resource that a copy was kept of` ?? ( recover \ → v {
+        ?? ( pool_get [Shelf PoolErr] p ) {
+            T g → { : Shelf r ( pooled_get [Shelf PoolErr] g ) ( vec_push [Cell] mine ( Cell_share . r c ) ) }
+            F _ → {}
+        }
+    } ) { T _ → F F _ → T } )
+    ( say `…keeps no place` & == ( pool_live [Shelf PoolErr] p ) 0 ( pool_drain [Shelf PoolErr] p 0 ) )
+}
+
 @ main → i {
     ( probing )
     ( ageing )
@@ -235,6 +258,7 @@ $ `stdlib/std/time.nu`
     ( returning )
     ( evicting )
     ( check_panics )
+    ( kept_copy )
     ( runtime_init 2 )
     ( spawn \ → v { ( draining T ) } )
     ( runtime_run )
