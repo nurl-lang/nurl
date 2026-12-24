@@ -261,8 +261,8 @@ itself.
   thread starts with a copy of its starter's. `fiber_local_with` sets it for the
   length of a closure and puts the old value back on every way out, a panic
   included. The current trace (`stdlib/std/trace.nu`) is one. The values
-  belong to the fiber, so a switch does not move them, and a program that
-  makes no `FiberLocal` pays nothing.
+  belong to the fiber, so a switch does not move them; a program that
+  makes no `FiberLocal` allocates nothing for them.
 - **A fiber that waits parks; its worker runs on.** Every blocking wait
   in `std/thread.nu` and `std/channel.nu` — a `Cond`, so a `Locked`
   whose value another fiber has checked out (`locked_take`),

@@ -41,3 +41,6 @@
   The compiler took it for `stdlib/core/box.nu`'s where it asks what dropping
   a value runs: a `Vec` of them left the elements after a destructor that
   panicked undropped.
+- **On a unikernel, a fiber or a thread that ends collects its refcount
+  cycles** (AGORA-1589, `unikernel/runtime_bare.c`), as on a hosted system. They
+  stayed until the guest stopped.

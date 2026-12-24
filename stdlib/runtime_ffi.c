@@ -6467,8 +6467,7 @@ static void nurl__wf_body(void *arg) {
      * intermittently, depending on whether the block had come from a
      * cache. The M:N backend frees it exactly this way. */
     if (f->own_env && f->env) { nurl_closure_drop(f->env); f->env = NULL; }
-    nurl__locals_ended();
-    nurl_cc_context_end();   /* the fiber's refcount cycles, if any */
+    nurl__context_ended();
     atomic_store(&f->done, 1);
     nurl__wake(&f->done, -1);
     {
@@ -6638,8 +6637,7 @@ static void nurl__thr_owned_tramp(void *p) {
     nurl__thread_locals = b.locals;
     b.fn(b.env);
     if (b.env) nurl_closure_drop(b.env);
-    nurl__locals_ended();
-    nurl_cc_context_end();   /* the thread's refcount cycles, if any */
+    nurl__context_ended();
     nurl__journal_thread_exit();
     nurl__panic_thread_exit();
 }
@@ -8618,8 +8616,7 @@ static void nurl__fiber_entry(void *arg) {
 #endif
     if (f && f->fn) f->fn(f->env);
     if (f && f->own_env && f->env) { nurl_closure_drop(f->env); f->env = NULL; }
-    nurl__locals_ended();
-    nurl_cc_context_end();   /* the fiber's refcount cycles, if any */
+    nurl__context_ended();
     if (f) f->state = NF_DONE;
 #if defined(_WIN32) && defined(__x86_64__)
     /* How far down this stack is committed: the kernel moved StackLimit
@@ -8648,8 +8645,7 @@ static void nurl__fiber_entry(unsigned hi, unsigned lo) {
     NurlFiber *f = (NurlFiber*)p;
     if (f && f->fn) f->fn(f->env);
     if (f && f->own_env && f->env) { nurl_closure_drop(f->env); f->env = NULL; }
-    nurl__locals_ended();
-    nurl_cc_context_end();   /* the fiber's refcount cycles, if any */
+    nurl__context_ended();
     if (f) f->state = NF_DONE;
     NurlWorker *w = nurl__tls_worker;
     if (w) { NURL_TSAN_SWITCH(w->tsan); setcontext(&w->loop_ctx); }

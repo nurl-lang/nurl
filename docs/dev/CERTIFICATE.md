@@ -336,7 +336,10 @@ has, joined by `+`: `nurl_read_file` is `fs.read+panic`, because it reads
 a file and stops the process with an error when it cannot.
 `tools/check_caps_stops.py` keeps that true: clang compiles the runtime to
 LLVM IR, and every runtime function whose call graph reaches `exit`,
-`abort` or `nurl_panic` must have `panic` in its row. The exceptions are
+`abort` or `nurl_panic` must have `panic` in its row. Code of the
+program's own that a runtime function calls back, a destructor or a copy
+hook, is no class of that function: it is in the list itself, with what it
+does. The exceptions are
 `nurl_exit` and `_exit`, whose stop is the program's own request to end:
 they are `exit` alone. The graph is the compiling host's, so CI runs the
 check on Linux and on Windows; an `#ifdef` branch only another platform

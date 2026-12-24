@@ -31,9 +31,9 @@
 // Two contexts never share a value: what a new one starts with is a copy,
 // made as `mem_dup` makes one (a handle inside it is the same handle), and
 // what either sets later the other does not see. So there is no lock, and a
-// read costs a call and four loads. A context that ends drops its values. A
-// program may make 64 FiberLocals; a FiberLocal is a name, copied freely
-// and never given back.
+// read costs a call and four loads. A context that ends drops its values, the
+// main one when the program exits. A program may make 64 FiberLocals; a
+// FiberLocal is a name, copied freely and never given back.
 //
 // Copying a value may run code of the program's own, a handle's `S_clone`.
 // The value is out of its FiberLocal meanwhile: that code finds none there,

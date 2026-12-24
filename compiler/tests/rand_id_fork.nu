@@ -20,6 +20,13 @@ unsafe @ main → i {
     : i32 from # i32 & both 4294967295
     : i32 to # i32 >> both 32
     : i32 pid ( fork )
+    ? < # i pid 0 {
+        : i32 _a ( close from )
+        : i32 _b ( close to )
+        ( nurl_free # s fds )
+        ( nurl_println `no fork` )
+        ^ 1
+    } {}
     : *i id ( zalloc [i] 1 )
     ? == # i pid 0 {
         = . id 0 ( rand_id64 )

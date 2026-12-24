@@ -12,7 +12,7 @@
  *                                    block of values
  *
  * starts a context with nurl__locals_for_new() as that block, and calls
- * nurl__locals_ended() on a context whose body has returned. Its random
+ * nurl__context_ended() on a context whose body has returned. Its random
  * source is nurl_rand_fill. Where a process can fork it defines
  * NURL_CTX_FORK, with <pthread.h> included. */
 
@@ -36,6 +36,8 @@ void  nurl_panic(const char *msg);
 void  nurl_closure_drop(void *env);
 void  nurl_journal_push_drop2(void *slot, void *flag, void (*drop)(void *));
 void  nurl_journal_forget_slot(void *slot);
+void  nurl_cc_context_end(void);           /* its refcount cycles (runtime_core.c) */
+int   atexit(void (*fn)(void));
 
 /* ── Random identifiers ─────────────────────────────────────────────────
  * A 64-bit identifier out of the operating system's random source, never 0.
@@ -44,9 +46,10 @@ void  nurl_journal_forget_slot(void *slot);
  * parent's bytes, draws its own. (std/random.nu: rand_id64) */
 long long nurl_rand_fill(unsigned char *buf, long long n);
 static NURL_CTX_TLS struct { long long left; unsigned char b[1024]; } nurl__ids;
+/* (In the child, on the thread that forked: the only one there is. Where
+ * there is no pthread_atfork, unikernel/nolibc's fork calls it.) */
+NURL_TLS_FN void nurl__ids_atfork_child(void) { nurl__ids.left = 0; }
 #ifdef NURL_CTX_FORK
-/* (In the child, on the thread that forked: the only one there is.) */
-NURL_TLS_FN static void nurl__ids_atfork_child(void) { nurl__ids.left = 0; }
 static void nurl__ids_fork_aware(void) { pthread_atfork(NULL, NULL, nurl__ids_atfork_child); }
 #endif
 NURL_TLS_FN long long nurl_rand_id(void) {
@@ -78,7 +81,8 @@ NURL_TLS_FN long long nurl_rand_id(void) {
  *
  * What a context starts, a fiber or a thread, begins with a copy of what
  * its starter carries (nurl_locals_copy, on the starter), and a context
- * that ends drops what it holds (nurl_locals_end, on the context itself).
+ * that ends drops what it holds (nurl_locals_end, on the context itself),
+ * the program's main one at exit.
  *
  * Copying a value and dropping one may run code of the program's, which
  * may read and set any FiberLocal, and panic. So no pointer into a block is
@@ -128,6 +132,8 @@ NURL_TLS_FN void *nurl_local_at(long long key) {
     return l && (l->has >> key & 1) ? l->at + nurl__local_key[key].off : 0;
 }
 
+void nurl_context_end(void);
+
 /* The same place, made now if the context has no value there (all zero). It
  * stays where it is until the context makes room for another key. */
 NURL_TLS_FN void *nurl_local_place(long long key) {
@@ -139,6 +145,9 @@ NURL_TLS_FN void *nurl_local_place(long long key) {
     if (!l || l->room < need) {
         long long had = l ? l->room : 0;
         int fresh = !l;
+        static int at_exit;
+        if (fresh && !__atomic_load_n(&at_exit, __ATOMIC_RELAXED)
+            && !__atomic_exchange_n(&at_exit, 1, __ATOMIC_RELAXED)) atexit(nurl_context_end);
         l = (NurlLocals *)nurl_realloc(l, (long long)sizeof *l + need);
         if (fresh) l->has = 0;
         __builtin_memset(l->at + had, 0, (unsigned long)(need - had));
@@ -236,4 +245,17 @@ static void nurl__unstarted_drop(void *locals, void *env) {
 }
 static inline int   nurl__locals_any(void)          { return __atomic_load_n(&nurl__local_keys, __ATOMIC_RELAXED) != 0; }
 static inline void *nurl__locals_for_new(void *env) { return nurl__locals_any() ? nurl_locals_copy(env) : 0; }
-static inline void  nurl__locals_ended(void)        { if (nurl__locals_any()) nurl_locals_end(); }
+
+/* The running context is over: its values go, and its refcount cycles. A
+ * destructor of either may leave more of the other. */
+NURL_TLS_FN void nurl_context_end(void) {
+    do {
+        nurl_locals_end();
+        nurl_cc_context_end();
+    } while (*nurl__locals_home());
+}
+/* (A program that makes no key calls neither function here.) */
+static inline void nurl__context_ended(void) {
+    if (nurl__locals_any()) nurl_context_end();
+    else                    nurl_cc_context_end();
+}

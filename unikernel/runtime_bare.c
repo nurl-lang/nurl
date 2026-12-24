@@ -451,7 +451,7 @@ static void nb_entry(void *arg) {
      * heap environment nobody else holds, so "nobody frees it" is one
      * leak per request. */
     if (c->owns_env && c->env) { nurl_closure_drop(c->env); c->env = 0; }
-    nurl__locals_ended();
+    nurl__context_ended();
     c->finished = 1;
     c->state = NB_DONE;
 #ifdef NURL_BARE_ASAN
