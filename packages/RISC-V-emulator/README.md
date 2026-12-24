@@ -21,7 +21,9 @@ links and `..` have been followed. That holds against the program, not
 against others on the host who may rename or replace the directory while it
 runs. A file it maps is a copy of what the file held then. With
 `--deterministic` its clocks count instructions and its random bytes come from
-a fixed seed, so every run is the same.
+a fixed seed, so runs with the same arguments, input and files are the same;
+`fstat` names a file by the host's device and inode number, and a copy of a
+file has another.
 
 `--fuel` counts instructions, not time: a program that sleeps, waits for its
 input or reads a file uses none while it does. Under `--deterministic` it does
@@ -32,7 +34,8 @@ its own.
 
 The exit status is the program's own. When the program faults it is 128 plus
 the number of the signal Linux would have sent, 124 when the fuel runs out,
-126 when the file cannot be loaded.
+126 when the file cannot be loaded or a `--dir` is none, 2 when an option is
+wrong.
 
 ## What runs
 
@@ -41,10 +44,11 @@ the number of the signal Linux would have sent, 124 when the fuel runs out,
   rounding modes, exact flags, canonical NaNs, boxed single precision.
 - User mode, for programs statically linked against glibc, musl or nothing:
   memory mapping, standard streams, files for reading, clocks, random
-  bytes. A system call that is missing answers `ENOSYS` and is named on
-  standard error when the program ends.
-- One thread. `clone` is missing, and no signal is delivered: a fault, or a
-  signal the program sends itself, ends it.
+  bytes. A system call that is missing answers `ENOSYS`, and when the
+  program ends the first 64 different ones are named on standard error.
+- One thread. `clone` is missing, and no handler of a signal is ever run. A
+  fault ends the program, and so does a signal that it sends itself, unless it
+  ignores that signal or Linux would do nothing about it, as with SIGCHLD.
 
 An instruction outside this list raises the illegal-instruction exception.
 
@@ -71,7 +75,9 @@ number of them live in one process and share nothing.
 | `( disasm raw pc )`, `( encode op rd rs1 rs2 imm )` | one instruction as text, and back into bits |
 
 A run is deterministic: the same machine and the same input give the same
-instruction count and the same state, however the run is cut into pieces.
+instruction count and the same state, however the run is cut into pieces. A
+process is so, too, until `( proc_use_host p )` gives it the host's clocks and
+random bytes.
 
 ## How it is built
 
@@ -90,7 +96,8 @@ modifies itself is noticed without cost to any other page.
 
 Everything that touches raw memory is in `src/raw.nu`: two kinds of block
 whose accessors mask the index into the block, so no guest value can reach
-outside. The rest is safe NURL.
+outside. `src/host.nu` has the calls that read and write the host's standard
+streams. The rest is safe NURL.
 
 ## Tests
 
