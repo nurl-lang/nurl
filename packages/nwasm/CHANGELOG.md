@@ -22,6 +22,13 @@ Requires NURL 0.106.0 (`nurl_stack_left`).
   read the count from before the loop. The compiler as a guest failed on
   `packages/nwasm/src/module.nu` with an out-of-bounds trap.
 
+- **Tier 8 trusted a table entry to be a function.** nwasm does not type-check
+  bodies, and a module that is not valid can put any number into a table; tier
+  8's inline `call_indirect` then looked past the end of its own tables. The
+  number is compared with the count of functions now, in the place of the null
+  test, and the call ends in the interpreter's trap (`call_indirect: bad type
+  index`). 3.1.8 and earlier are affected; `NURL_NWASM_RJIT=0` avoids it.
+
 ### Changed
 
 - `tests/fuzz_prog.py` counts loops down as well, and finds the above when its
