@@ -229,15 +229,21 @@ $ `stdlib/std/time.nu`
     ^ lo
 }
 
+@ __cookie_dead Cookie c i now → b { ^ & != . c expires -1 <= . c expires now }
+
 @ cookie_jar_set CookieJar j s setcookie s host s path i now → b {
     ^ ?? ( cookie_parse setcookie host path now ) {
         F _ → F
         T c → {
-            : i at ( __jar_find j c )
-            ? & != . c expires -1 <= . c expires now {
-                // already expired → deletion only
-                ? >= at 0 { : ?Cookie _gone ( vec_remove [Cookie] . j cookies at ) } {}
-            } {
+            : ~ i at ( __jar_find j c )
+            : b dies ( __cookie_dead c now )
+            // (one that has expired is no longer in the jar, §5.3, and leaves
+            // nothing to the cookie that follows it)
+            ? && >= at 0 || dies ( __cookie_dead ( vec_at [Cookie] . j cookies at ) now ) {
+                : ?Cookie _gone ( vec_remove [Cookie] . j cookies at )
+                = at -1
+            } {}
+            ? dies {} {
                 // (a cookie given again keeps its place: its creation time is
                 // the old one's, §5.3)
                 ? >= at 0 { ( vec_put [Cookie] . j cookies at c ) } { : b _in ( vec_insert [Cookie] . j cookies ( __jar_place j ( string_len . c path ) ) c ) }
@@ -254,7 +260,7 @@ $ `stdlib/std/time.nu`
     : ~ i k 0
     ~ < k ( vec_len [Cookie] . j cookies ) {
         : Cookie c ( vec_at [Cookie] . j cookies k )
-        : b dead | & != . c expires -1 <= . c expires now & . c secure ! secure
+        : b dead | ( __cookie_dead c now ) & . c secure ! secure
         ? & & ! dead ( __domain_match h ( string_bytes . c domain ) . c host_only ) ( __path_match p ( string_bytes . c path ) ) {
             ? > ( string_len out ) 0 { ( string_push_str out `; ` ) } {}
             ( string_append out . c name )

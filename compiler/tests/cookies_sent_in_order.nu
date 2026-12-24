@@ -1,6 +1,6 @@
 // The order a request's cookies go in (RFC 6265 §5.4): the longer path first,
 // and of two paths of one length the cookie the jar had first. A cookie given
-// again keeps its place, one deleted and given again goes behind.
+// again keeps its place; one deleted, or run out, and given again goes behind.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/ext/cookies.nu`
@@ -33,5 +33,12 @@ $ `stdlib/ext/cookies.nu`
     ( show j `shop.example` `/` )
     ( show j `badexample` `/` )
     ( nurl_println_int ( cookie_jar_count j ) )
+    // a cookie that ran out is no longer there when it is given again
+    : CookieJar k ( cookie_jar_new )
+    ( set k `a=1; Path=/; Max-Age=1` )
+    ( set k `b=2; Path=/` )
+    ? ( cookie_jar_set k `a=3; Path=/` `Shop.Example` `/` 1002 ) {} { ( nurl_println `refused` ) }
+    ( show k `shop.example` `/` )
+    ( nurl_println_int ( cookie_jar_count k ) )
     ^ 0
 }

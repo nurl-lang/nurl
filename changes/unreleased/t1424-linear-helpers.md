@@ -2,7 +2,8 @@
 
 - **A cookie jar sends its cookies in the order RFC 6265 gives** (AGORA-1424): of
   two with paths of one length the one it had first, and a cookie given again
-  keeps its place. A cookie given again or deleted moved others about.
+  keeps its place, unless the first had run out. A cookie given again or deleted moved
+  others about.
 
 ### Performance
 
