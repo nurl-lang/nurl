@@ -39,33 +39,37 @@ $ `src/pg.nu`
 
 @ gate_share Gate g → Gate { ^ @ Gate { ( Atomic_share . g up ) ( Atomic_share . g down ) ( Atomic_share . g went_up ) ( Atomic_share . g went_down ) } }
 
-// Pass on what `a` has sent. False when the gate is shut or a side has ended.
-@ pass TcpConn a TcpConn b2 Atomic left Atomic went → b {
+// Pass on what `a` has sent. False when nothing more may pass or a side has ended.
+@ pass TcpConn a TcpConn b2 inout i left Atomic went → b {
     ?? ( tcp_read_chunk a 65536 ) {
         F _ → { ^ F }
         T got → {
             : i n ( vec_len [u] got )
-            : i may ( atomic_load left )
-            : i m ? | < may 0 > may n n may
+            : i m ? | < left 0 > left n n left
             ? == n 0 { ^ F } {}
-            ?? ( tcp_write_all b2 ( bytes_slice got 0 m ) ) { T _ → {} F _ → { ^ F } }
+            // Counted first: who gets these bytes may ask at once.
             : i _w ( atomic_add went m )
-            ? < may 0 { ^ T } {}
-            ( atomic_store left - may m )
-            ^ < m may
+            ?? ( tcp_write_all b2 ( bytes_slice got 0 m ) ) { T _ → {} F _ → { ^ F } }
+            ? < left 0 { ^ T } {}
+            = left - left m
+            ^ > left 0
         }
     }
 }
 
-// One client's traffic, both ways on this thread, until the cut.
+// One client's traffic, both ways on this thread, until the cut. What may pass is
+// read once, for this client: the gate may be set for the next one before this
+// one's last bytes are through.
 @ relay_one TcpConn client s host i port Gate g → v {
     ?? ( tcp_connect host port ) {
         F _ → {}
         T server → {
-            : ~ b open & != 0 ( atomic_load . g up ) != 0 ( atomic_load . g down )
+            : ~ i up ( atomic_load . g up )
+            : ~ i down ( atomic_load . g down )
+            : ~ b open & != 0 up != 0 down
             ~ open {
-                ? > ( tcp_wait_io client T F 1 ) 0 { = open ( pass client server . g up . g went_up ) } {}
-                ? & open > ( tcp_wait_io server T F 1 ) 0 { = open ( pass server client . g down . g went_down ) } {}
+                ? > ( tcp_wait_io client T F 1 ) 0 { = open ( pass client server up . g went_up ) } {}
+                ? & open > ( tcp_wait_io server T F 1 ) 0 { = open ( pass server client down . g went_down ) } {}
             }
             ( tcp_conn_shutdown server T )
         }
