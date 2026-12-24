@@ -678,7 +678,7 @@ jobs:
         run: clang --version | head -1
 
       - name: Build the toolchain (the corpus runs in build-corpus)
-        run: ./build.sh --no-tests
+        run: ./build.sh --no-tests --quick
 
       - name: Soundness hole probes (every one rejected, or clean under ASan/LSan)
         # tools/fuzz/holes: each probe is a way safe code once broke the
@@ -1052,7 +1052,7 @@ jobs:
         run: clang --version | head -1
 
       - name: Build the toolchain (the corpus runs in build-corpus)
-        run: ./build.sh --no-tests
+        run: ./build.sh --no-tests --quick
 
       - name: nurlfmt --check (canonical-form gate)
         # Every first-party .nu file must be in canonical nurlfmt
@@ -1451,7 +1451,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build the compiler
-        run: ./build.sh --no-tests
+        run: ./build.sh --no-tests --quick
 
       - name: The corpus, with no libc at all
         # A FAIL here is a nolibc or runtime_bare bug: the program
@@ -1504,7 +1504,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build the compiler
-        run: ./build.sh --no-tests
+        run: ./build.sh --no-tests --quick
 
       - name: The guest, under QEMU
         # TCG, because a runner may or may not have /dev/kvm and the
@@ -1583,7 +1583,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build the compiler
-        run: ./build.sh --no-tests
+        run: ./build.sh --no-tests --quick
 
       - name: The compiler itself, as wasm, in the guest
         # nurlc.wasm compiles corpus programs inside the machine; the IR
@@ -1619,11 +1619,20 @@ jobs:
         run: ./tools/nurlpkg/test-sim.sh
 
   freebsd:
-    name: FreeBSD (build + bootstrap fixed point + tests, in a VM)
+    name: "FreeBSD in a VM (shard ${{ matrix.shard }}/2)"
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      # Both halves are worth reading on the same push.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    # Each shard builds, checks the fixed point and runs half of the corpus
+    # (NURL_TEST_SHARD). In one VM the corpus alone took 16 of the job's 26
+    # minutes, the queue's longest path. `freebsd-result` is the required
+    # check over the two.
     # GitHub has no native FreeBSD runners, so run a real FreeBSD VM inside
     # the Linux runner (QEMU). This builds nurlc/nurlpkg, checks the
     # self-hosting fixed point, and runs the test corpus on genuine
@@ -1637,8 +1646,8 @@ jobs:
     # sentinel-aware harness when their lib is absent.
     #
     # Promoted to a hard gate 2026-06-27 after a confirmed-green run on main
-    # (run 28295173147): a FreeBSD failure now fails CI. Add `freebsd` to the
-    # branch-protection required-check set so it blocks merges too.
+    # (run 28295173147): a FreeBSD failure fails CI, and `freebsd-result` is
+    # a required check.
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -1672,8 +1681,25 @@ jobs:
             want="$(sed -n 's/^LLVM_VERSION=//p' tools/install-llvm.sh)"
             "$CLANG" --version | head -1
             "$CLANG" --version | grep -q "clang version ${want%%.*}\." || { echo "llvm23 is not LLVM ${want%%.*}" >&2; exit 1; }
-            ./build.sh
-            ./tools/check_examples.sh
+            NURL_TEST_SHARD="${{ matrix.shard }}/2" ./build.sh
+            [ "${{ matrix.shard }}" != 1 ] || ./tools/check_examples.sh
+
+  freebsd-result:
+    name: FreeBSD (build + bootstrap fixed point + tests, in a VM)
+    needs: [changes, freebsd]
+    # The shards' one required check, as `sanitizers-corpus-result` is for
+    # its own: skipped exactly when they are, and failed unless both passed.
+    if: ${{ always() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: both FreeBSD shards passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SHARDS: ${{ needs.freebsd.result }}
+        run: |
+          echo "changes=$CHANGES freebsd=$SHARDS"
+          [ "$CHANGES" = success ] && [ "$SHARDS" = success ]
 
   sanitizers:
     name: AddressSanitizer + UndefinedBehaviorSanitizer
