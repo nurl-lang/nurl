@@ -152,8 +152,8 @@ line 10
 drop 3
 end
 endfn
-ty	%Point	1	0--------	Point	A	0	F	2	x	i64	y	i64	V	0
-ty	i64	1	0--------		A	0	F	0	V	0
+ty	%Point	1	0---------	Point	A	0	F	2	x	i64	y	i64	V	0
+ty	i64	1	0---------		A	0	F	0	V	0
 sum	shift	2	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
 sum	main	0	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
 version	4
@@ -266,21 +266,19 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   it: an `unsafe` function, an `unsafe % Send` / `% Sync` assertion, a
   foreign function's `in` / `sync` / `nocapture` claim, each at its file
   and line (`core_print_unsafe`). The standard library's are not listed.
-- `version` is the format's version. Version 2 added the `init` and
-  `unsafe` records and seven flags on a `ty` line; version 3 added the
-  `c<n>` operand, which a reader of version 2 takes for no operand it
-  knows, and the eighth flag `l`. Version 4 has the lines of version 3
-  and means more by one: a call leaves nothing in an `inout` argument
-  that the callee hands on whole, for an option, a slice and a result one
-  of whose arms has an empty value as for a handle; the callee takes any
-  other result over (docs/MEMORY.md §7.6). Without the line an IR that
-  has no such records cannot be told from one of a program that needs
-  none, so a reader refuses an IR older than what it relies on:
-  nurl-cert's certify one below version 2 (`cert_core_version_ok`),
-  tools/ncore one below version 4 (`IR_VERSION`). A new flag of a `v`
-  line leaves the version as it is: a program with a flag that
-  tools/ncore does not know is one it does not check (`VF_KNOWN`); its
-  types are compared all the same.
+- `version` is the format's version. It says what a reader may rely on:
+  from version 2 the `init` and `unsafe` records and seven letters of a `ty`
+  line; from version 3 the `c<n>` operand and the letter `l`; from version 4
+  that a call leaves nothing in an `inout` argument that the callee hands on
+  whole, for an option, a slice and a result one of whose arms has an empty
+  value as for a handle, and that the callee takes any other result over
+  (docs/MEMORY.md §7.6). Without the line, an IR that lacks such records
+  cannot be told from one of a program that needs none, so a reader refuses
+  an IR older than what it relies on: nurl-cert's certify one below version
+  2 (`cert_core_version_ok`), tools/ncore one below version 4
+  (`IR_VERSION`). A new flag of a `v` line leaves the version as it is: a
+  program with a flag that tools/ncore does not know is one it does not
+  check (`VF_KNOWN`); its types are compared all the same.
 
 ### Statements
 

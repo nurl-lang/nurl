@@ -33,7 +33,7 @@ A struct parameter arrives by value: the function receives a copy, a write to on
 
 ### Sealed structs: `raw :`
 
-A struct declared with `raw` in front keeps its fields to `unsafe` and `raw` code. Safe code can hold, pass and drop such a value, but cannot read or write its fields or build one with `@ Name { … }`; it goes through the functions the defining module provides. The standard library's containers and handles are sealed this way, so safe code cannot forge a pointer or a length.
+A struct declared with `raw` in front keeps the writing of its fields to `unsafe` and `raw` code. Safe code can hold, pass, read and drop such a value, but cannot write its fields or build one with `@ Name { … }`; it goes through the functions the defining module provides. The standard library's containers and handles are sealed this way, so safe code cannot forge a pointer or a length.
 
 ```nurl expect-error="only an 'unsafe' function may touch"
 raw : Counter { i hits }

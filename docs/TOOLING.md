@@ -298,10 +298,10 @@ candidate's dependencies conflict. It tries non-yanked versions in descending
 SemVer order, choosing the package with the fewest remaining candidates first.
 Package name and normalized registry URL break package ties; descending lexical
 build metadata breaks equal SemVer precedence ties. Input order does not select
-the result. This policy finds a compatible selection when one exists in the
-finite fetched graph; it does not promise to maximize every package's version.
-Cycles are checked against existing assignments, and long chains have no
-arbitrary iteration limit. Indexes and distinct requirements are parsed once
+the result. The search ends with an error after 1,000,000 tries; within that it
+finds a compatible selection when one exists in the fetched graph. It does not
+promise to maximize every package's version. Cycles are checked against
+existing assignments. Indexes and distinct requirements are parsed once
 per resolution. Invalid versions, dependency requirements and duplicate version
 identities make an index invalid, including metadata of unselected versions.
 
@@ -316,7 +316,7 @@ any of them, since a published version can be yanked but never replaced:
 the manifest parses and carries a name + version; every `deps/…` import
 is declared in `[dependencies]`; path-deps carry a version requirement
 and match the local copies you built against; and **every packaged NURL module at the root or under `src/` typechecks against the INSTALLED toolchain**,
-not the checkout you developed in. The last gate compiles with
+not the checkout you developed in. That gate, which runs before the two about path-deps, compiles with
 `$NURL_STDLIB`'s (or `~/.nurl`'s) compiler and stdlib, front-end only,
 because a package can import stdlib files that have shipped for years
 while calling a function added to one of them last week: every path

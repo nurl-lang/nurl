@@ -109,7 +109,7 @@ peers. Full design: [`docs/DISTRIBUTED.md`](../docs/DISTRIBUTED.md).
 |---|---|---|
 | [`stun.nu`](stun.nu) | Discover this host's public (server-reflexive) UDP endpoint via a STUN server (`stdlib/net/stun.nu`, RFC 8489). | local (network) |
 | [`nat.nu`](nat.nu) | Gather connection candidates (host + reflexive) and probe the NAT mapping type (cone → punchable vs symmetric → relay) against two public STUN servers. | local (network) |
-| [`relay.nu`](relay.nu) | A deployable DERP-style relay daemon: forwards opaque datagrams by destination pubkey and fans group multicasts out — never decrypts (E2E stays in the peers). | local (server listener) |
+| [`relay.nu`](relay.nu) | A deployable DERP-style relay daemon: forwards opaque datagrams by destination pubkey and fans group multicasts out — does not look into them, and does not encrypt them. | local (server listener) |
 | [`rendezvous.nu`](rendezvous.nu) | A signaling server: peers register `pubkey → candidate endpoints + relay`, others look them up by pubkey. Control plane only. | local (server listener) |
 | [`transport.nu`](transport.nu) | The transport seam in use — open a pubkey-addressed transport over a relay, join a group, broadcast, receive. | local (needs a relay) |
 | [`membership.nu`](membership.nu) | A SWIM membership node over the overlay: the failure detector drives the pubkey member table, probes/acks/gossip ride the transport. | local (needs a relay) |

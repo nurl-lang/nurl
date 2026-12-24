@@ -169,7 +169,7 @@ declaration is one of:
 
 | Form | Decl kind |
 |---|---|
-| `$ "path" IDENT?` | import |
+| ``$ `path` IDENT?`` | import |
 | `('pub')? ('unsafe')? & "lib" @ name params → ('sink')? type` | FFI (`unsafe` = only `unsafe` code may call it, §3.3d) |
 | `(prefix)* @ name [T]? params → type { body }` | function (prefixes `pub`, `simd`, `inline`, `unsafe`, `raw`, in any order; §3.3–§3.3e) |
 | `('pub')? ('raw')? : Name [T]? { fields }` | struct (`raw` seals it, §3.3e) |
@@ -184,7 +184,7 @@ which case the process exits `0`.
 
 ### 3.2 `$`-imports
 
-A `$ "path"` declaration inline-compiles the `.nu` file at `path` into
+A ``$ `path` `` declaration inline-compiles the `.nu` file at `path` into
 the current module.
 
 A path that names the standard library, `stdlib/…`, resolves in the
@@ -1813,8 +1813,9 @@ Every expression is in **prefix notation**: operator first, operands
 after. Every operator has fixed, known *arity*, and there is no grouping
 or closing delimiter: an expression's shape is fixed by the arities, so
 the grammar has no precedence table. Parentheses appear only in function
-calls `( f a b )`, function-type literals `(@ R P)`, and generic-type
-instantiation `( Name A )`.
+calls `( f a b )`, function-type literals `(@ R P)`, generic-type
+instantiation `( Name A )`, and the making of a trait object
+`( dyn Trait value )`.
 
 An operator short an operand consumes whatever follows; the compiler's
 dead-value and arity diagnostics report the common shapes of that mistake
@@ -2909,5 +2910,5 @@ regression. The procedure is in
   programmer's guide.
 - [`docs/FORMAT.md`](FORMAT.md) — `nurlfmt` rules.
 - [`docs/ASYNC.md`](ASYNC.md) — async runtime design.
-- [`README.md`](../README.md) — project overview and tutorials.
+- [`README.md`](../README.md) — project overview.
 - [`CHANGELOG.md`](../CHANGELOG.md) — release notes.

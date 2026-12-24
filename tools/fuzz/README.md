@@ -59,7 +59,7 @@ Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
 ## Differential fuzzer — how it works
 
 `gen.py` builds a random **integer expression tree** over NURL's sized
-types (`i8 i16 i32 i64 u u16 u32 u64`) and operators (`+ - * / % & | << >>`
+types (`i8 i16 i32 i64 u u16 u32 u64`) and operators (`+ - * / % & | ^^ << >>`
 and width casts `# T`). It then does two things from the *same* tree:
 
 1. **Emits a self-contained NURL program** that computes each expression

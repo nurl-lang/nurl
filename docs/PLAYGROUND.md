@@ -110,8 +110,8 @@ image at build time.
 
 ## The compiler as wasm
 
-`compiler/nurlc.nu` is a NURL program, so it builds to wasm too. The source is
-larger than the build endpoint's request limit (8 MiB); the local builder,
+`compiler/nurlc.nu` is a NURL program, so it builds to wasm too. As a JSON
+request its source is larger than the build endpoint's limit (8 MiB); the local builder,
 [`packages/wasmbuilder`](../packages/wasmbuilder/README.md), makes it, and any
 WASI runtime runs it, such as `wasmtime` or
 [`packages/nwasm`](../packages/nwasm/README.md):
@@ -184,7 +184,7 @@ a space-separated string of nurlc flags from a fixed allow-list:
 | Flag | What it does |
 |---|---|
 | `--lint` | report unused symbols and imports, and release calls the compiler makes redundant (`[redundant-free]`, docs/MEMORY.md §1) |
-| `--strict-borrowck` | the stricter §2.4 argument rules |
+| `--strict-borrowck` | three more borrow checks (docs/MEMORY.md §2.9) |
 | `--no-strict-arity` | accept the n-ary `&` / `\|` spellings |
 | `--no-cpu-dispatch` | no x86-64-v3 clone for `simd` functions, no hardware crypto tier |
 

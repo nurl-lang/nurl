@@ -15,7 +15,7 @@ An ordinary program does not need it. For a client or a server, use the plain [N
 ## Three invariants
 
 - **A peer is a public key, not an address.** Every layer above the wire names a peer by its X25519 public key. The transport keeps track of the address the key is at.
-- **Direct when possible, relayed when not.** A pair tries an encrypted UDP path through both NATs. If that fails, traffic goes through a relay, and the layers above do not see the difference.
+- **Direct when possible, relayed when not.** A pair starts on a relay and moves to an encrypted UDP path where the program finds one. The layers above send the same way on both. The library does not encrypt what goes over a relay.
 - **State converges; there is no consensus.** No Raft, no Paxos. Replicas exchange state and merge it with operations that give the same result in any order.
 
 ## The stack, bottom to top
@@ -43,7 +43,7 @@ $ `stdlib/net/transport.nu`
 : ?TransportMsg msg ( transport_recv t 65536 )                // the next message, if any
 ```
 
-The transport moves a peer to the direct path when direct data arrives from it, and back to the relay when the path goes quiet.
+The transport moves a peer to the direct path when direct data arrives from it. It does not move it back when that path goes quiet.
 
 ### Distributed data: CRDTs
 
@@ -55,7 +55,7 @@ The transport moves a peer to the direct path when direct data arrives from it, 
 
 `dist/ring.nu` maps each key to the peers that own it by consistent hashing, so a key's state travels between its replicas only.
 
-### Distributed compute (the Crown)
+### Distributed compute
 
 `dist/job.nu` submits a task with a key. The peer that owns the key runs it and sends the result back. A peer that receives a task for a key it does not own passes it to the owner, so when a worker leaves, its keys move to other peers and the job still completes. A task runs at least once. For a task with an outside effect, the handler asks `lease_admit` in `dist/lease.nu` first, which lets the effect happen at most once even while two peers both believe they own the key.
 

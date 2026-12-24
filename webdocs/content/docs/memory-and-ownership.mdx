@@ -79,7 +79,7 @@ Nothing, in safe code. The compiler releases `String`, `Vec`, owning structs and
 
 Release functions such as `string_free`, `vec_free` or `file_close` remain for releasing a value early, before its scope ends. `nurlc --lint` reports one that sits where the scope ends anyway (`[redundant-free]`).
 
-Memory managed by hand exists only inside `unsafe` functions: raw allocations from `nurl_alloc` behind a `*T` pointer (released with `nurl_free`), and values given up with `( mem_forget x )`. See [spec §3.3d](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33d-unsafe--the-raw-memory-boundary-grammar-v28).
+Memory managed by hand exists only inside `unsafe` functions: raw allocations from `nurl_alloc` behind a `*T` pointer (released with `nurl_free`), and values given up with `( mem_forget x )`. See [spec §3.3d](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33d-unsafe--the-raw-memory-boundary).
 
 ## Views
 

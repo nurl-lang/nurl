@@ -87,7 +87,7 @@ that breaks any of them is rejected with a diagnostic.
 | An associated type has **no projection**: it cannot be named as `A::Elem` at a generic call site, only inside the declaring trait's own method signatures and bodies | Make the element an explicit type parameter of the function (`[A E]`) |
 | An associated-type binding (`type Elem Concrete`) must be a **single simple type name** (an identifier or a type keyword); a compound type (`* T`, `( Vec T )`, `?T`) is rejected | Bind a named struct that wraps the compound type |
 | The trait named by an impl is not checked against declared traits (the built-in protocols `Drop`, `Ord` and `Show` have no declaration), so `% Frobnicate P { … }` compiles with `Frobnicate` declared nowhere. An impl of a declared trait is checked against it, except that method signatures are not compared for a trait with a type parameter implemented for a compound type (`* T`, `( Counter )`), and a parameter's `sink` is never compared: an impl method that drops the trait's `sink` is accepted | Check the trait name's spelling; the impl's methods are dispatched by their own names |
-| Two type spellings with one LLVM lowering (`i`/`i64`, `u`/`u8`, `f`/`f64`) cannot both implement the same trait method: they share one dispatch key and are reported as a duplicate impl | Implement the trait once, under one spelling |
+| Two type spellings with one LLVM lowering (`i`/`i64`, `u`/`u8`) cannot both implement the same trait method: they share one dispatch key and are reported as a duplicate impl | Implement the trait once, under one spelling |
 
 ## Concurrency and thread safety
 

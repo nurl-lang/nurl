@@ -390,7 +390,7 @@ accepts a few memory-safe programs the walk refuses.
 without the checker is not held to the rules, so nothing guarantees it is
 memory-safe. A correct program the rules reject is a bug worth reporting.
 
-The rules are proven sound in Lean 4. What the proof states, and the
+A calculus that models the rules is proven sound in Lean 4. What the proof states, and the
 forms it does not cover, are in [`formal/CLAIM.md`](../formal/CLAIM.md);
 [`formal/RULES.md`](../formal/RULES.md) gives the formal rule for each
 rule below.
@@ -1961,8 +1961,8 @@ over, can run once, and its environment marks the value taken with a
 plain flag that two threads would read together, so the closure is
 refused where several threads may run it. A thread's own
 closure, which one thread runs once, may give its captures away. Share
-handles used on both sides are the ones asserted
-`% Sync` — `Channel`, `Mutex`, `Arc`, `Locked`, `RwLocked`, `Front`,
+handles used on both sides are `Arc`, whose payload answers for it, and the ones asserted
+`% Sync` — `Channel`, `Mutex`, `Locked`, `RwLocked`, `Front`,
 `Atomic`, `Cond`, `Semaphore`, `Thread`, `PFile`, `MappedFile`, `Pool`,
 and the handles servers share (`TcpListener`,
 `HttpServer`, `QuicServer`, `H3Server`, a router's `Route`, a cluster's
