@@ -30451,6 +30451,26 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
+// The binding `vid`, which its scope's end left to the `;` chain, is released
+// there, at the function's exit (line `xl`), as a scope's end releases one
+// (scope_end): its destructor may read the views it holds - a use of what they
+// point into, on the paths that did not move it too - and does what it does,
+// then the value and the binding are gone.
+@ eng_chain_release i st i vid i xl → v {
+    : i av ( st_av st vid )
+    : i own ( av_own av )
+    : i line ( fv_line vid )
+    : i pl ( pl_make vid 0 )
+    ? | == own OW_O == own OW_X {
+        : i ty ( fv_ty vid )
+        ? & & != ( av_held av ) 0 == ( et_kind ty ) EK_NAMED & != ty ET_NONE ( et_flag ty ETF_UDROP ) { ( check_live st 0 ( av_held av ) WK_DROP vid line ) } {}
+        ( eng_dtor_release st pl ty line 0 )
+    } {}
+    ? == own OW_O { ( eng_effect_as st pl EF_REPLACE line EC_RET xl ) } {}
+    ( eng_effect_as st pl EF_END line EC_RET xl )
+    ? != own OW_M { ( st_put st vid ( av_make OW_D 0 0 0 F ) ) } {}
+}
+
 // A function's exit (at line `xl`) runs the `;` blocks armed on the way,
 // newest first. (`st` is changed in place; it may come back with no path
 // open.)
@@ -30477,11 +30497,7 @@ unsafe @ eng_byte s w i k → i {
         : ~ i vid - g_f_nv 1
         ~ >= vid 0 {
             : i av ( st_av st vid )
-            ? & & & & & & != av 0 ! ( sq_has seen vid ) == ( av_own av ) OW_O == ( fv_kind vid ) VK_LOCAL != vid g_fc_ret_watch ! ( sq_has reads vid ) & ! ( __wv_has g_chain_kept vid ) ! ( sq_has g_fc_ret_ws vid ) {
-                ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE ( fv_line vid ) EC_RET xl )
-                ( eng_effect_as st ( pl_make vid 0 ) EF_END ( fv_line vid ) EC_RET xl )
-                ( st_put st vid ( av_make OW_D 0 0 0 F ) )
-            } {}
+            ? & & & & & & != av 0 ! ( sq_has seen vid ) | == ( av_own av ) OW_O == ( av_own av ) OW_X == ( fv_kind vid ) VK_LOCAL != vid g_fc_ret_watch ! ( sq_has reads vid ) & ! ( __wv_has g_chain_kept vid ) ! ( sq_has g_fc_ret_ws vid ) { ( eng_chain_release st vid xl ) } {}
             = vid - vid 1
         }
         // (a loop's element read there is read outside every round: the
@@ -30509,9 +30525,8 @@ unsafe @ eng_byte s w i k → i {
                 : i vid ( wv_at kept j )
                 : i av ( st_av st vid )
                 ? != av 0 {
-                    ? == ( av_own av ) OW_O { ( eng_effect_as st ( pl_make vid 0 ) EF_REPLACE ( fv_line vid ) EC_RET xl ) } {}
-                    ( eng_effect_as st ( pl_make vid 0 ) EF_END ( fv_line vid ) EC_RET xl )
-                    ? != ( av_own av ) OW_M { ( st_put st vid ( av_make OW_D 0 0 0 F ) ) ( mv_note vid xl MV_EXIT 0 0 ) } {}
+                    ( eng_chain_release st vid xl )
+                    ? != ( av_own av ) OW_M { ( mv_note vid xl MV_EXIT 0 0 ) } {}
                 } {}
                 = j - j 1
             }
@@ -103807,6 +103822,41 @@ inline unsafe @ gen_agg_lit i lex i syms i cg → s {
     ` If the payload is there but the variant's name is not, every value has shifted one place left.` ) ) )
 }
 
+// `@ [T { p n }`, `@ ( @ R P… ) { f e }`: a slice or a closure put together
+// from its parts. A slice's length is what every index is checked against and
+// a closure's code and environment belong together, so outside `unsafe` code
+// each is made by its own form alone. A slice literal with no part in it is
+// the empty slice; a closure's is a call of no code, refused as the rest.
+// (Called past the literal's `{`.)
+@ __lit_parts_check i lex i syms s agg_ty i line i col → v {
+    ? ( bck_unsafe_ctx ) { ^ } {}
+    : s ll ( nurl_llty agg_ty )
+    ? ( __is_closure_ll ll ) {
+        ( die_pos lex line col ( nurl_str_cat3 `a closure is made by '\ i x → i { … }', not from its parts: '@ ` ( llvm_to_nurl agg_ty ) ` { … }' would pair any code with any captures, or name none, and a call of it runs whatever is there. Write the closure, or name the one you have.` ) )
+        ^
+    } {}
+    ? & ( __is_slice_ll ll ) != ( nurl_lex_type lex ) TT_RBRACE {
+        : s sh ( llvm_to_nurl agg_ty )
+        ( die_pos lex line col ( nurl_str_cat ( nurl_str_cat4 `a slice made from an address and a length ('@ ` sh ` { p n }') is raw memory, which only an 'unsafe' function may touch: every index is checked against that length, and nothing says the memory behind it is that long. Write the elements, '` sh ) ` | a b c]'; for a part of a sequence take a Slice of its Vec, '( slice_prefix [T] ( slice_from_vec [T] v ) n )' or slice_window (stdlib/core/slice.nu), or iterate it up to n. If this function genuinely manages that memory and you vouch for its memory safety, declare it 'unsafe @ name …'.` ) )
+    } {}
+}
+
+// The tag of an option or a result literal is not written T or F. A result's
+// tag says which type the value beside it has, so the value went to the error's
+// place and a tag that came out T read zero bytes; an option's says whether
+// anybody owns the value, so one that came out F left it to nobody.
+@ __lit_tag_check i lex i syms s agg_ty b is_res i line i col → v {
+    : s sh ( llvm_to_nurl agg_ty )
+    ? is_res {
+        ( die_pos lex line col ( nurl_str_cat4 `the tag of a result literal is written 'T' or 'F': it says whether the value beside it is the result or the error, which are places of their own. Choose the literal instead of the tag: '? c { @ ` sh ` { T value } } { @ ` ( nurl_str_cat sh ` { F error } }'.` ) ) )
+        ^
+    } {}
+    : s pay ( __wrap_tl_part agg_ty 0 syms )
+    ? | | | ( seq pay `i8*` ) ( __type_needs_drop pay syms ) >= ( nurl_str_find pay `*, i64 }` ) 0 >= ( nurl_str_find pay `)*, i8* }` ) 0 {
+        ( die_pos lex line col ( nurl_str_cat4 ( nurl_str_cat3 `the tag of an option literal whose value, a '` ( __zty_show pay ) `', owns memory is written 'T' or 'F': where it came out 'F', nobody would own the value beside it. Choose the literal instead of the tag: '? c { @ ` ) sh ` { T value } } { @ ` ( nurl_str_cat sh ` { F } }'.` ) ) )
+    } {}
+}
+
 // The word of a list one edit from `want`, else "".
 @ __near_word s list s want → s {
     : ~ s rest ( nurl_str_cat list `` )
@@ -103946,6 +103996,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     }
     {}
     ( expect lex TT_LBRACE )  // consume '{'
+    // A slice and a closure have a representation the compiler vouches for,
+    // and a form of their own that makes one (AGORA-1566).
+    ? && && == ( nurl_str_at agg_ty_p agg_ty_n 0 ) 123 == 0 ( nurl_str_starts agg_ty `{ i1, ` ) ( bck_sound ) { ( __lit_parts_check lex syms agg_ty agg_line agg_col ) } {}
     // `@ S { a : 1 b : 2 }` — field NAMES, the habit every other
     // language teaches. NURL struct literals are positional: values in
     // declaration order, no names. Left alone the name lexed as a value
@@ -105417,6 +105470,8 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             ( llvm_to_nurl ( nurl_llty fty ) ) `'` `` )
             `. A literal is written '@ ?T { T payload }' or '@ !T E { F err }' — if the payload is there but the tag is not, every value has shifted one slot left.` ) ) }
         {}
+        // …and it is written, not worked out, where the payload hangs on it.
+        ? & & == idx 0 agg_is_wrap ! | ( seq fld_first_val `T` ) ( seq fld_first_val `F` ) { ( __lit_tag_check lex syms agg_ty agg_is_res __fld_line __fld_col ) } {}
         // An ENUM literal's field 0 is the variant TAG, and the same
         // rule applies to it for the same reason. The tag lowers to an
         // integer — a variant NAME is how it is written, and its tag is
@@ -106241,6 +106296,11 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             ? == __mx_alp0 0 { ( nurl_sym_set_deep syms `__agg_lends_part__` `` ) } {}
             ( nurl_sym_set_deep syms `__agg_whole__` __mx_aw0 )
         }
+    } {}
+    // `@ E { }`: no variant named. Zero bytes are the first variant's tag, over
+    // a payload nobody made.
+    ? & & == idx 0 != 0 ( nurl_str_len cur_sname ) != 0 ( nurl_sym_len2 syms cur_sname `__variants` ) {
+        ( die_pos lex agg_line agg_col ( nurl_str_cat ( nurl_str_cat4 `an enum literal names its variant, and '@ ` cur_sname ` { }' names none. Its variants are: ` ( nurl_sym_get2 syms cur_sname `__variants` ) ) ( nurl_str_cat `.` ( __make_prose agg_ty syms ) ) ) )
     } {}
     // One value moved into two owners, or released by one field and kept
     // by another, within this literal.
