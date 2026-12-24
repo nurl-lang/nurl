@@ -28,6 +28,10 @@ sudo dnsd --user nobody example.com example.com.zone example.org example.org.zon
 | `--share-port` | let other processes serve on the port too (SO_REUSEPORT); see Speed |
 | `--check` | read the zones and end; exit code 1 if one is not good |
 
+It is written for Linux, macOS and FreeBSD and tested on Linux; of the other two
+the module its sockets come from (`stdlib/std/hostio.nu`) is tested there. On
+Windows it builds, but every call that opens a socket or a file fails.
+
 SIGHUP reads every zone file again; the new zones are served if all of them
 are good, else the old ones stay and standard error says why. There is one
 thread, so requests wait while it reads: 0.01 s for a zone of 10,000 hosts,
@@ -288,9 +292,12 @@ A zone of a million names loads in about a second.
 - `tests/differential.py`: zones and queries generated together, in which
   wildcards, delegations, aliases and empty non-terminals meet in every way,
   asked of dnsd, NSD and Knot; an answer that differs from both is a failure
-  (needs nsd, knotd and dnspython). With `--zone` it asks all three about a
-  real zone: for the root zone's 1,400 top-level domains the answers are the
-  same in all three.
+  (needs nsd, knotd and dnspython). Many a zone comes with a child, a zone that
+  begins below it. There NSD 4.8.0 differs from dnsd and Knot in a few answers:
+  a name that only one of its zones has exists in the other for it too, while
+  RFC 4592 §3.3.1 speaks of the zone's own tree. With `--zone` it asks all three
+  about a real zone: for the root zone's 1,400 top-level domains the answers are
+  the same in all three.
 - `tests/fuzz.py`: requests, zone files and TCP streams broken at random, best
   against programs built with `NURL_SAN=1` (needs dnspython).
 - `tests/server_test.py`: the server's sockets: TCP limits, slow and rude

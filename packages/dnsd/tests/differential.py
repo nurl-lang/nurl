@@ -4,8 +4,9 @@
 Zones and queries are generated together (the approach of SCALE and Ferret):
 names from three labels and `*`, up to four deep, so that wildcards, zone
 cuts, CNAME chains and empty non-terminals meet in every way; then every name
-of that alphabet is asked, for every type. NSD and Knot serve all the zones
-at once; the engine program (src/engine.nu) reads one at a time.
+of that alphabet is asked, for every type. Many a zone has a child, a zone that
+begins below it, which the same server has too. NSD and Knot serve all the
+zones at once; the engine program (src/engine.nu) reads one and its child.
 
 A response is compared by what it says: rcode, AA, TC, the answer section,
 the authority section, and a referral's glue. Additional records beside an
@@ -62,8 +63,8 @@ def text(name, apex):
 class Zone:
     """A random valid zone: {name: {type: [rdata]}} over names below the apex."""
 
-    def __init__(self, rng, k):
-        self.apex = f"z{k}.test."
+    def __init__(self, rng, apex, child=True):
+        self.apex = apex
         self.rng = rng
         self.rrs = collections.OrderedDict()
         self.rrs[()] = {"SOA": [f"ns.{self.apex} h.{self.apex} 1 3600 600 86400 {rng.choice([60, 7200])}"],
@@ -71,6 +72,13 @@ class Zone:
         names = all_names(3, LABELS + ["*"])[1:]
         for n in rng.sample(names, rng.randint(1, 12)):
             self.fill(n)
+        # a zone that begins below this one, at a zone cut or where this one knows of none
+        self.children = []
+        if child and rng.random() < 0.4:
+            cuts = [n for n, sets in self.rrs.items() if n and "NS" in sets]
+            n = rng.choice(cuts) if cuts and rng.random() < 0.8 else rng.choice(names)
+            if "*" not in n:
+                self.children = [Zone(random.Random(rng.random()), text(n, apex), False)]
 
     def target(self):
         r = self.rng
@@ -192,6 +200,7 @@ class FileZone:
 
     def __init__(self, rng, apex, path):
         self.apex = apex if apex.endswith(".") else apex + "."
+        self.children = []
         signed = {dns.rdatatype.RRSIG, dns.rdatatype.NSEC, dns.rdatatype.NSEC3, dns.rdatatype.NSEC3PARAM, dns.rdatatype.ZONEMD}
         z = dns.zone.from_file(path, origin=self.apex, relativize=False)
         records = [(n, rds.ttl, rds.rdtype, rd) for n, rds in z.iterate_rdatasets() if rds.rdtype not in signed for rd in rds]
@@ -297,18 +306,18 @@ def ask_reference(port, queries):
     raise SystemExit(f"the server on port {port} does not answer {len(missing)} queries, the first {queries[missing[0]].hex()}")
 
 
-def ask_engine(engine, zonefile, apex, queries, how="u"):
+def ask_engine(engine, zones, queries, how="u"):
     inp = "".join(how + q.hex() + "\n" for q in queries)
-    r = subprocess.run([engine, apex, zonefile], input=inp, capture_output=True, text=True, timeout=300)
+    r = subprocess.run([engine, *zones], input=inp, capture_output=True, text=True, timeout=300)
     if r.returncode != 0:
-        raise SystemExit(f"{zonefile}: the engine refused the zone or stopped: {r.stderr.strip()} (exit {r.returncode})")
+        raise SystemExit(f"{zones}: the engine refused the zone or stopped: {r.stderr.strip()} (exit {r.returncode})")
     lines = r.stdout.split("\n")[:-1]
     if len(lines) != len(queries) or not all(lines):  # every query here must have an answer
-        raise SystemExit(f"{zonefile}: {len(lines)} lines for {len(queries)} queries, {lines.count('')} of them empty")
+        raise SystemExit(f"{zones}: {len(lines)} lines for {len(queries)} queries, {lines.count('')} of them empty")
     return [bytes.fromhex(l) for l in lines]
 
 
-def sizes(engine, zonefile, apex, asks, rng):
+def sizes(engine, zones, asks, rng):
     """Ask over TCP, and over UDP as clients that take less; what is wrong of the answers, and how many were cut."""
     asked = []
     for qn, t in asks:
@@ -316,7 +325,7 @@ def sizes(engine, zonefile, apex, asks, rng):
         m = dns.message.make_query(qn, t, use_edns=None if size is None else 0, payload=size or 512)
         asked.append((qn, t, min(size or 512, 1232), m.to_wire()))
     wires = [a[3] for a in asked]
-    udp, tcp = ask_engine(engine, zonefile, apex, wires), ask_engine(engine, zonefile, apex, wires, "t")
+    udp, tcp = ask_engine(engine, zones, wires), ask_engine(engine, zones, wires, "t")
     wrong, cut = [], 0
     for (qn, t, size, _), u, w in zip(asked, udp, tcp):
         whole = dns.message.from_wire(w)
@@ -419,13 +428,14 @@ def main():
     ap.add_argument("--verbose", action="store_true")
     o = ap.parse_args()
     rng = random.Random(o.seed)
-    zones = [FileZone(rng, *o.zone)] if o.zone else [Zone(random.Random(rng.random()), k) for k in range(o.zones)]
+    zones = [FileZone(rng, *o.zone)] if o.zone else [Zone(random.Random(rng.random()), f"z{k}.test.") for k in range(o.zones)]
     d = o.keep or tempfile.mkdtemp(prefix="dnsd-diff-")
     os.makedirs(d, exist_ok=True)
-    for z in zones:
+    every = [v for z in zones for v in [z, *z.children]]
+    for z in every:
         with open(f"{d}/{z.apex}zone", "w") as f:
             f.write(z.file())
-    ps = start_servers(d, zones)
+    ps = start_servers(d, every)
     names = all_names(4, LABELS) + [n for n in all_names(3, LABELS + ["*"]) if "*" in n]
     total = same = 0
     odd = collections.Counter()
@@ -435,26 +445,27 @@ def main():
     cuts = 0
     try:
         for z in zones:
+            files = [w for v in [z, *z.children] for w in (v.apex, f"{d}/{v.apex}zone")]
             qs = [(n, t, dns.message.make_query(n, t, use_edns=0, payload=1232).to_wire()) for n, t in z.asks] if o.zone else []
-            for n in [] if o.zone else names:
+            for v, n in [] if o.zone else [(v, n) for v in [z, *z.children] for n in names]:  # a child's own names go deeper
                 if len(n) == 4 and rng.random() < 0.7:
                     continue
                 for t in QTYPES:
-                    if rng.random() < (0.3 if n in z.rrs else 0.8):
+                    if rng.random() < (0.3 if n in v.rrs else 0.8):
                         continue
-                    qn = text(n, z.apex)
+                    qn = text(n, v.apex)
                     if rng.random() < 0.1:
                         qn = "".join(rng.choice((c.lower(), c.upper())) for c in qn)
                     m = dns.message.make_query(qn, t, use_edns=0 if rng.random() < 0.8 else None, payload=1232)
                     qs.append((qn, t, m.to_wire()))
             held = rng.sample(qs, len(qs) // 2) if o.zone else \
-                [(text(m, z.apex), t) for n, sets in z.rrs.items() for t in sets for m in (n, ("x",) + n)] * 6
+                [(text(m, v.apex), t) for v in [z, *z.children] for n, sets in v.rrs.items() for t in sets for m in (n, ("x",) + n)] * 6
             held = [q[:2] for q in held]
-            w, c = sizes(o.engine, f"{d}/{z.apex}zone", z.apex, held, rng)
+            w, c = sizes(o.engine, files, held, rng)
             wrong += [f"zone {d}/{z.apex}zone: {x}" for x in w]
             cuts += c
             wires = [q[2] for q in qs]
-            got = ask_engine(o.engine, f"{d}/{z.apex}zone", z.apex, wires)
+            got = ask_engine(o.engine, files, wires)
             refs = [ask_reference(p, wires) for p in (5391, 5392)]
             for i, (qn, t, w) in enumerate(qs):
                 total += 1
@@ -481,7 +492,7 @@ def main():
             p.terminate()
         for p in ps:
             p.wait()
-    print(f"{total} queries over {len(zones)} zones: {same} answers equal in all three servers; "
+    print(f"{total} queries over {len(every)} zones: {same} answers equal in all three servers; "
           + "".join(f"{k}: {v}, " for k, v in odd.items()) + f"dnsd alone: {len(failed)}")
     print("what NSD answered: " + ", ".join(f"{k} {v}" for k, v in kinds.most_common()))
     for z, qn, t, r in failed[:8]:
