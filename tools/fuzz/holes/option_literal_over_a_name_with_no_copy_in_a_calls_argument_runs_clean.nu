@@ -44,6 +44,22 @@ $ `stdlib/core/string.nu`
     ^ + ( eat @ ?Conn { T a } ) ( eatb @ Box { b 1 } )
 }
 
+// (What an inner call was handed says nothing of the outer one's literal, whose
+// own value ends after the call; and a literal named out of order is handed over
+// as one in its place is.)
+@ sum ? Conn o i k → i { ^ + k ?? o { T c → . c n F → 0 } }
+
+@ nested → i {
+    : Conn a ( mk 1 )
+    ^ ( sum @ ?Conn { T ( mk ( sum @ ?Conn { T a } 9 ) ) } 100 )
+}
+
+@ named → i {
+    : Conn a ( mk 1 )
+    : i r ( sum k : 100 o : @ ?Conn { T a } )
+    ^ + r ( sum k : ( sum k : 1 o : @ ?Conn { T a } ) o : @ ?Conn { T ( mk 10 ) } )
+}
+
 @ want i got i n s what → v {
     ? != got n { ( nurl_eprintln ( nurl_str_cat4 `probe check failed: ` what ` gave ` ( nurl_str_int got ) ) ) } {}
 }
@@ -52,5 +68,9 @@ $ `stdlib/core/string.nu`
     ( want ( lent ) 90 `lent` ) ( want ended 1 `the end of lent` )
     ( want ( taken ) 10 `taken` ) ( want ended 11 `the end of taken` )
     ( want ( closures ) 60 `closures` ) ( want ended 1111 `the end of closures` )
+    = ended 0
+    ( want ( nested ) 110 `nested` ) ( want ended 11 `the end of nested` )
+    = ended 0
+    ( want ( named ) 113 `named` ) ( want ended 11 `the end of named` )
     ^ 0
 }

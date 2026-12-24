@@ -5,6 +5,9 @@
   produces no value"), or compiled to invalid IR where `h` was handed to
   a function: the payload was named after what the result holds. So was
   what a `??` binds of any option or result inside another.
+- **A literal handed over by name, out of the declared order, is released once**
+  (AGORA-1519). `( look k: 1 o: @ ?Conn { T a } )` leaked what a `String` in the
+  literal owned, or ran the destructor of `a` for each such call.
 
 ### Security
 

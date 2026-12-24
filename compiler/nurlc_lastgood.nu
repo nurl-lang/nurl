@@ -46740,7 +46740,24 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : i __ka_ln ( nurl_lex_line lex )
         : i __ka_cl ( nurl_lex_col lex )
         : i __ka_off ( nurl_lex_cur_start lex )
+        // (An option or a result literal is told what the callee does with it, as
+        // a positional one is: over a binding it lends the binding, or moves it.)
+        : i __awn_saved g_agg_wrap_named
+        = g_agg_wrap_named 0
+        : b __kw_lit == origin_tt TT_AT
+        : s __kws_saved ( nurl_sym_get syms `__agg_arg_sink__` )
+        : s __kwc_saved ( nurl_sym_get syms `__agg_arg_call__` )
+        : s __kwo_saved ( nurl_sym_get syms `__agg_arg_own__` )
+        ( nurl_sym_def syms `__agg_arg_sink__` ? __kw_lit ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag fname fname slot ) ) ) `` )
+        ( nurl_sym_def syms `__agg_arg_call__` ? __kw_lit ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) `` )
+        ( nurl_sym_def syms `__agg_arg_own__` `` )
         : ~ s av ( gen_operand lex syms cg )
+        : s __kw_own ? __kw_lit ( nurl_sym_get syms `__agg_arg_own__` ) ``
+        ( nurl_sym_def syms `__agg_arg_sink__` __kws_saved )
+        ( nurl_sym_def syms `__agg_arg_call__` __kwc_saved )
+        ( nurl_sym_def syms `__agg_arg_own__` __kwo_saved )
+        : b __kwn == g_agg_wrap_named 1
+        = g_agg_wrap_named __awn_saved
         ( __arg_at __ka_ln __ka_cl __ka_off )
         ? == 1 g_core_live { = __ck_slots ( nurl_str_cat3 __ck_slots ( nurl_str_int slot ) ` ` ) } {}
         : ~ s at ( nurl_get_last_type )
@@ -46824,7 +46841,8 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         } {}
         // A String / Vec / struct temporary: the same rule as a positional
         // argument's.
-        ( mem_arg_temps lex syms cg fname fname slot origin_tt at av F )
+        ? != 0 ( nurl_str_len __kw_own ) { ( nurl_sym_def syms `__argtmp_litown__` __kw_own ) = g_arg_litown_set 1 } {}
+        ( mem_arg_temps lex syms cg fname fname slot origin_tt at av F __kwn )
         : s __at_o ( nurl_sym_get syms `__argtmp_owned__` )
         ? != 0 ( nurl_str_len __at_o ) { = owned_temps ? == 0 ( nurl_str_len owned_temps ) ( nurl_str_cat __at_o `` ) ( nurl_str_cat3 owned_temps ` ` __at_o ) } {}
         : s __at_1 ( nurl_sym_get syms `__argtmp_one__` )
@@ -49116,6 +49134,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         : ~ i arg_eff_tt 0
         : ~ b arg_call_lends F
         : ~ s arg_lit_own ``
+        // (…and whether it holds a binding's value with no copy: g_agg_wrap_named)
+        : ~ i arg_wrap_named 0
         // (…and whether a `?` / `??` join made as it owns what it yields,
         // before mem_lent_cond takes the bit: mem_arg_temps.)
         : ~ s arg_join_own ``
@@ -49244,6 +49264,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // keep (agora #172).
             : i __aal_saved g_agg_arg_lend
             = g_agg_arg_lend 0
+            : i __awn_saved g_agg_wrap_named
             = g_agg_wrap_named 0
             ? & == bck_arg_tt TT_AT ! __callee_shadowed {
                 ? & ( __is_hown_ty ( nurl_sym_get syms call_name ) ) | != 0 ( nurl_sym_len2 syms call_name `__nurlfn` ) != 0 ( nurl_sym_len2 syms fname `__garity` )
@@ -49391,6 +49412,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             = arg_had_fread != 0 ( nurl_sym_len syms `__last_field_read__` )
             ( nurl_sym_def syms `__agg_arg_sink__` __aas_saved )
             = g_agg_arg_lend __aal_saved
+            = arg_wrap_named g_agg_wrap_named
+            = g_agg_wrap_named __awn_saved
             ( nurl_sym_def syms `__agg_arg_call__` __aac_saved )
             ( nurl_sym_def syms `__in_call_arg__` `` )
             = at ( nurl_get_last_type )
@@ -52099,7 +52122,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // string_concat s s ) } )` released the concatenation nowhere —
         // agora #628. What the block bound lives on to the end of the
         // enclosing scope, so a lend out of it is good for the call.)
-        ( mem_arg_temps lex syms cg call_name fname arg_idx ? & == bck_arg_tt TT_LBRACE == arg_eff_tt TT_LPAREN TT_LPAREN bck_arg_tt at av __callee_shadowed )
+        ( mem_arg_temps lex syms cg call_name fname arg_idx ? & == bck_arg_tt TT_LBRACE == arg_eff_tt TT_LPAREN TT_LPAREN bck_arg_tt at av __callee_shadowed == arg_wrap_named 1 )
         : s __at_o ( nurl_sym_get syms `__argtmp_owned__` )
         // …and an owner made right in the argument, released after the call
         // (a temporary: `__argtmp_owned__`), handed beside a container to a
@@ -65230,8 +65253,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // `__argtmp_owned__` (drop words for after the call, mem_drop_arg_temps),
 // `__argtmp_one__` / `__argtmp_part__` (i1: the result is this temporary, or
 // was copied from it — mem_own_lendback). Shared by positional and named
-// calls, so neither drops an argument the other would not.
-@ mem_arg_temps i lex i syms i cg s call_name s fname i arg_idx i arg_tt s at s av b shadowed → v {
+// calls, so neither drops an argument the other would not. `wrap_named`: the
+// argument is an option or a result literal over a binding (g_agg_wrap_named).
+@ mem_arg_temps i lex i syms i cg s call_name s fname i arg_idx i arg_tt s at s av b shadowed b wrap_named → v {
     : ~ s owned ``
     ( nurl_sym_def syms `__argtmp_one__` `` )
     ( nurl_sym_def syms `__argtmp_part__` `` )
@@ -65274,7 +65298,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // (Asked of a literal argument only.)
     // (Not one whose payload is a binding's: `@ ?Conn { T a }` lends `a` to the
     // call, or moves it in where the callee takes the argument over.)
-    : b __lw_opt ? && == arg_tt TT_AT == 0 g_agg_wrap_named ? != 0 ( nurl_str_starts at `{ i1, ` ) != 0 ( nurl_str_len ( __wrap_twin at ) ) F F
+    : b __lw_opt ? && == arg_tt TT_AT ! wrap_named ? != 0 ( nurl_str_starts at `{ i1, ` ) != 0 ( nurl_str_len ( __wrap_twin at ) ) F F
     : b __lw_whole ? == arg_tt TT_AT ? ( __has_user_drop at ) T ? __lw_opt ( __holds_user_drop at 0 ) F F
     ? & & != 0 g_auto_drop_strings == arg_tt TT_AT | != 0 ( nurl_str_len __lo ) __lw_whole {
         : s __lnk0 ( mem_arg_not_kept cg call_name fname arg_idx shadowed )
@@ -102849,7 +102873,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         : b __ao_ty & & | | | ( __is_handle_ty ( __udrop_regty fty ) ) ( __is_autodrop_enum fty syms ) ( __nc_drop_ty fty ) __ao_clo | __ao_clo ! ( __is_closure_ty fty ) ! ( seq fval `zeroinitializer` )
         // (…and whether an option or a result literal holds a binding's value,
         // which has no copy to stand in for it: the call releases none of it.)
-        ? && && agg_is_wrap __ao_ctx && ( is_ident_tok fld_first_tt ) && ( __type_needs_drop fty syms ) ! ( __clone_supported fty syms ) { = g_agg_wrap_named 1 } {}
+        ? && agg_is_wrap && ( is_ident_tok fld_first_tt ) && ( __type_needs_drop fty syms ) ! ( __clone_supported fty syms ) { = g_agg_wrap_named 1 } {}
         : b __ao_tag & == idx 0 | agg_is_wrap != 0 ( nurl_sym_len2 syms ( nurl_str_slice agg_ty 1 - ( nurl_str_len agg_ty ) 1 ) `__variants` )
         ? & & & __ao_ctx __ao_ty != fld_first_tt TT_AT ! __ao_tag {
             : s __aoc ? __ao_cloid ( nurl_str_cat `1` `` ) ? | ( is_ident_tok fld_first_tt ) == fld_first_tt TT_HASH ( nurl_str_cat fld_lent `` ) ( nurl_str_cat `1` `` )
