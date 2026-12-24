@@ -408,6 +408,9 @@ $ `../src/encode.nu`
     ( put_name p in )
     : i a ( call p 56 -100 DATA 0 )
     ( eq t `a link that stays inside` a 3 )
+    ( eq t `looks like what it leads to` ( call4 p 79 -100 DATA + DATA 512 256 ) 0 )
+    ( eq t `a file` & ( load_bytes . p m + DATA 528 4 ) 61440 S_IFREG )
+    ( eq t `and is no link` ( call4 p 78 -100 DATA + DATA 512 64 ) -22 )
 
     // what fstat says is the file's own, and as it is now
     ( eq t `fstat` ( call p 80 a + DATA 512 0 ) 0 )
@@ -636,6 +639,8 @@ $ `../src/encode.nu`
 // what Linux answers to calls a program has a reason to make, or to get wrong
 @ test_rules Tally t → v {
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( pset p P_MAP_MAX 8388608 )
+    ( pset p P_MAP_TOP 8388608 )
     ( eq t `the time to nowhere` ( call p 113 1 0 0 ) -14 )
     ( eq t `the resolution to nowhere` ( call p 114 1 0 0 ) 0 )
     ( eq t `clock_gettime to memory that is not there` ( call p 113 1 8 0 ) -14 )
@@ -664,6 +669,10 @@ $ `../src/encode.nu`
     ( eq t `ask for it` ( call4 p 134 15 0 + DATA 64 8 ) 0 )
     ( eq t `it is ignored` ( load_bytes . p m + DATA 64 8 ) 1 )
     ( eq t `with its flags` ( load_bytes . p m + DATA 72 8 ) 268435456 )
+    ( store_bytes . p m + DATA 16 8 -1 )
+    ( call4 p 134 14 DATA 0 8 )
+    ( call4 p 134 14 0 + DATA 64 8 )
+    ( eq t `a mask without SIGKILL and SIGSTOP` ( load_bytes . p m + DATA 80 8 ) -262401 )
     ( eq t `SIGTERM to itself` ( call p 129 0 15 0 ) 0 )
     ( check t `passes by, ignored` == ( pst p P_DONE ) 0 )
     ( eq t `nobody handles SIGKILL` ( call4 p 134 9 DATA 0 8 ) -22 )
@@ -682,13 +691,26 @@ $ `../src/encode.nu`
     ( check t `to be written to` ( mem_allows . p m DATA 4096 PG_W ) )
     ( eq t `what is not there` ( call p 233 4194304 4096 4 ) -12 )
 
+    // of a private page and a shared one behind it, the private one
+    ( eq t `private` ( call4 p 222 4194304 4096 3 50 ) 4194304 )
+    ( eq t `shared` ( call4 p 222 4198400 4096 3 49 ) 4198400 )
+    ( store_bytes . p m 4194304 8 1 )
+    ( store_bytes . p m 4198400 8 2 )
+    ( eq t `MADV_DONTNEED for both` ( call p 233 4194304 8192 4 ) 0 )
+    ( eq t `the private one is empty` ( load_bytes . p m 4194304 8 ) 0 )
+    ( eq t `the shared one is not` ( load_bytes . p m 4198400 8 ) 2 )
+    ( store_bytes . p m DATA 8 0 )
+
     // waiting on a word
     ( eq t `it is another` ( call4 p 98 DATA 0 7 0 ) -11 )
     ( eq t `it is that` ( call4 p 98 DATA 0 0 0 ) 0 )
     ( store_bytes . p m + DATA 72 8 0 )
     ( store_bytes . p m + DATA 64 8 0 )
     ( eq t `with a time` ( call4 p 98 DATA 0 0 + DATA 64 ) -110 )
+    ( reg_set . p m 15 4294967295 )
     ( eq t `until a time` ( call4 p 98 DATA 137 0 + DATA 64 ) -110 )
+    ( reg_set . p m 15 0 )
+    ( eq t `for no waking at all` ( call4 p 98 DATA 137 0 + DATA 64 ) -22 )
     ( eq t `half a word` ( call4 p 98 + DATA 2 0 0 0 ) -22 )
     ( eq t `a lock of another kind` ( call4 p 98 DATA 6 0 0 ) -38 )
 
@@ -697,6 +719,7 @@ $ `../src/encode.nu`
     ( eq t `mremap to an address` ( call4 p 216 DATA 4096 8192 3 ) -22 )
     ( eq t `getrandom` ( call p 278 DATA 8 0 ) 8 )
     ( eq t `with flags there are not` ( call p 278 DATA 8 64 ) -22 )
+    ( eq t `with two that exclude each other` ( call p 278 DATA 8 6 ) -22 )
     // a piece of negative length is found before anything is written
     ( store_bytes . p m DATA 8 DATA )
     ( store_bytes . p m + DATA 8 8 1 )

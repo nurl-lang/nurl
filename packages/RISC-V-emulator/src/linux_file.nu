@@ -259,6 +259,17 @@ $ `proc.nu`
     ^ ?? ( stat_of p fd ) { T st → ( __put_stat p buf | S_IFREG 292 st ) F _ → - 0 EIO }
 }
 
+// The process sees no symbolic links: each is what it leads to, for the
+// status of a name (AT_SYMLINK_NOFOLLOW makes no difference) as for opening it.
+// So whatever has a name here is no link.
+@ sys_readlinkat Proc p i dir i path i size → i {
+    ? <= size 0 { ^ - 0 EINVAL } {}
+    : String name ?? ( guest_path p path ) { T t → t F e → { ^ e } }
+    : i from ( __starts_at p dir name )
+    ? < from 0 { ^ from } {}
+    ^ ?? ( __open_allowed p ( string_data name ) ) { T f → - 0 EINVAL F e → e }
+}
+
 @ sys_fstatat Proc p i dir i path i buf i flags → i {
     : String name ?? ( guest_path p path ) { T t → t F e → { ^ e } }
     // AT_SYMLINK_NOFOLLOW, AT_NO_AUTOMOUNT, AT_EMPTY_PATH: no more there is

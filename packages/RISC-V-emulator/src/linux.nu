@@ -181,13 +181,13 @@ $ `linux_file.nu`
         65 → ( sys_vector p a c d F )
         66 → ( sys_vector p a c d T )
         67 → ( sys_pread p a c d ( sys_arg p 3 ) )
-        78 → - 0 ENOENT  // readlinkat: no link is visible
+        78 → ( sys_readlinkat p a c ( sys_arg p 3 ) )
         79 → ( sys_fstatat p a c d ( sys_arg p 3 ) )
         80 → ( sys_fstat p a c )
         93 → ( __sys_exit p a )
         94 → ( __sys_exit p a )
         96 → 1  // set_tid_address: the one thread's id
-        98 → ( __sys_futex p a c d ( sys_arg p 3 ) )
+        98 → ( __sys_futex p a c d ( sys_arg p 3 ) ( sys_arg p 5 ) )
         99 → 0  // set_robust_list
         101 → ( __sys_sleep p a 1 F )
         113 → ? ! ( __is_clock a ) - 0 EINVAL ? == c 0 - 0 EFAULT ( __put_time p c ( clock_ns p a ) 1 )
@@ -218,7 +218,8 @@ $ `linux_file.nu`
         233 → ( sys_madvise p a c d )
         259 → 0  // riscv_flush_icache: a store already counts for fetches
         261 → ? ( __is_me a ) ( __sys_prlimit p c d ( sys_arg p 3 ) ) - 0 ESRCH
-        278 → ? != 0 & d -8 - 0 EINVAL ( __sys_getrandom p a c )
+        // GRND_NONBLOCK 1; GRND_RANDOM 2 or GRND_INSECURE 4, not both
+        278 → ? | != 0 & d -8 == & d 6 6 - 0 EINVAL ( __sys_getrandom p a c )
         _ → ( __sys_unknown p nr )
     }
     // no reservation of LR outlasts a system call, as in Linux
@@ -257,6 +258,9 @@ $ `linux_file.nu`
     ^ 0
 }
 
+// all signals but SIGKILL and SIGSTOP, which nobody can hold back
+: i MASKABLE -262401
+
 // What a program wants done about a signal is kept and told again.
 @ __sys_sigaction Proc p i sig i new i old i size → i {
     // SIGKILL and SIGSTOP are nobody's to handle
@@ -273,7 +277,8 @@ $ `linux_file.nu`
     ? != new 0 {
         : ( Slice u ) f ( slice_from_vec [u] raw )
         : ~ i k 0
-        ~ < k 3 { ( vec_put [i] . p actions + at k ( slice_u64_le f * k 8 ) ) = k + k 1 }
+        ~ < k 2 { ( vec_put [i] . p actions + at k ( slice_u64_le f * k 8 ) ) = k + k 1 }
+        ( vec_put [i] . p actions + at 2 & ( slice_u64_le f 16 ) MASKABLE )
     } {}
     ^ 0
 }
@@ -294,20 +299,20 @@ $ `linux_file.nu`
         ( bytes_push_u64_le o # u64 was )
         ? ! ( mem_write . p m old ( slice_from_vec [u] o ) F ) { ^ - 0 EFAULT } {}
     } {}
-    // SIGKILL and SIGSTOP cannot be blocked
-    ( pset p P_SIGMASK & now ~ | 256 262144 )
+    ( pset p P_SIGMASK & now MASKABLE )
     ^ 0
 }
 
 // With one thread nobody is ever woken. A wait whose value still holds lasts
 // until its time is over; one without a time would last for ever and answers
 // as a spurious wake-up.
-@ __sys_futex Proc p i addr i op0 i val i time → i {
+@ __sys_futex Proc p i addr i op0 i val i time i set → i {
     : i op & op0 127
     // waking, and moving waiters: there are none
     ? | | | == op 1 == op 3 == op 4 == op 10 { ^ 0 } {}
     ? & != op 0 != op 9 { ^ - 0 ENOSYS } {}
-    ? != & addr 3 0 { ^ - 0 EINVAL } {}
+    // FUTEX_WAIT_BITSET (9) waits for some of 32 kinds of waking, not for none
+    ? | != & addr 3 0 & == op 9 == & set 4294967295 0 { ^ - 0 EINVAL } {}
     : ( Vec u ) raw ( vec_new [u] )
     ? ! ( mem_read . p m addr 4 raw ) { ^ - 0 EFAULT } {}
     ? != ( slice_u32_le ( slice_from_vec [u] raw ) 0 ) & val 4294967295 { ^ - 0 EAGAIN } {}

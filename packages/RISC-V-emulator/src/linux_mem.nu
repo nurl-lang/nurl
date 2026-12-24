@@ -120,7 +120,13 @@ $ `linux_file.nu`
     ? ! ( mem_allows . p m va ( page_up len ) PG_MAP ) { ^ - 0 ENOMEM } {}
     ? != advice 4 { ^ 0 } {}
     ? ( __any_page p va ( page_up len ) PG_FILE ) { ^ - 0 EINVAL } {}
-    ? ! ( __any_page p va ( page_up len ) PG_SHARED ) { ( mem_zero . p m va ( page_up len ) ) } {}
+    // what is shared stays
+    : ~ i pg >> va PAGE_LOG2
+    : i end + pg >> ( page_up len ) PAGE_LOG2
+    ~ < pg end {
+        ? == 0 & ( cg . . p m pages pg ) PG_SHARED { ( mem_zero . p m << pg PAGE_LOG2 PAGE_SIZE ) } {}
+        = pg + pg 1
+    }
     ^ 0
 }
 
