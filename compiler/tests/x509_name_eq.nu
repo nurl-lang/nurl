@@ -100,6 +100,8 @@ $ `stdlib/std/x509.nu`
     ( same `two of one type, the same bytes` ( one ( join u u2 ) ) ( one ( join u u2 ) ) )
     ( same `…in another order` ( one ( join u u2 ) ) ( one ( join u2 u ) ) )
     ( differ `…once and twice` ( one ( join a u ) ) ( one ( join a a ) ) )
+    ( differ `…three, another one twice` ( one ( join a ( join a u ) ) ) ( one ( join a ( join u u ) ) ) )
+    ( same `…three, the same one twice` ( one ( join a ( join a u ) ) ) ( one ( join u ( join a2 a ) ) ) )
 
     ( same `the empty name` ( name ( vec_new [u] ) ) ( name ( vec_new [u] ) ) )
     ( differ `…and another` ( name ( vec_new [u] ) ) example )

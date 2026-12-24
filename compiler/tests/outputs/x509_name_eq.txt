@@ -27,6 +27,8 @@ an RDN of two in another order: ok
 two of one type, the same bytes: ok
 …in another order: ok
 …once and twice: ok
+…three, another one twice: ok
+…three, the same one twice: ok
 the empty name: ok
 …and another: ok
 a character across two values: ok
