@@ -1,0 +1,59 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:14:1: error: 'y' uses a view of 'x', which ended at line 14 — it was given a new value. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'y' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup y ).
+@ replaced → v { : ~ s x `a` : s y x = x `b` ( nurl_println y ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:16:1: error: 'y' uses a view of 'x', which ended at line 16 — it was given a new value. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'y' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup y ).
+@ replaced_in_an_arm b c → v { : ~ s x `a` : s y x ? c { = x `b` } {} ( nurl_println y ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:18:1: error: 'y' uses a view of 'x', which ended at line 18 — it was given a new value. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'y' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup y ).
+@ replaced_literal → v { : ~ s x ( nurl_str_int 1 ) = x `b` : s y x = x `c` ( nurl_println y ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:20:1: error: 'y' uses a view of 'x', which ended at line 20 — it was given a new value. A borrow (a vec_get result, a field read, a view) lives only as long as its source is unchanged, so 'y' is gone too. Read it before that line, or take a copy that lives on its own where it is bound: ( mem_dup y ).
+@ replaced_join b c → v { : ~ s x `a` = x ? c `g` `b` : s y x = x `c` ( nurl_println y ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:22:1: error: 'w.t' holds a view of 'x' (one stored into it, or captured by it), and 'x' ended at line 22 — it was given a new value. Using 'w.t' now would read freed memory. Keep 'x' unchanged until 'w.t' is done, or have 'w.t' hold a copy that owns its data (string_from, slice_to_vec).
+@ in_a_struct → v { : ~ s x `a` : Q w @ Q { x } = x `b` ( nurl_println . w t ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:29:5: error: 'v' holds a view of 'x' (one stored into it, or captured by it), and 'x' ended at line 28 — it was given a new value. Using 'v' now would read freed memory. Keep 'x' unchanged until 'v' is done, or have 'v' hold a copy that owns its data (string_from, slice_to_vec).
+    ( nurl_println ( vec_at [s] v 0 ) )
+    ^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:32:1: error: 'c' holds a view of 'x' (one stored into it, or captured by it), and 'x' ended at line 32 — it was given a new value. Using 'c' now would read freed memory. Keep 'x' unchanged until 'c' is done, or have 'c' hold a copy that owns its data (string_from, slice_to_vec).
+@ in_a_closure → v { : ~ s x `a` : ( @ v ) c \ → v { ( nurl_println x ) } = x `b` ( c ) }
+^
+  note: a borrow (a slice, what string_data, vec_data or a getter hands back, a field read) lives only while what it points into is unchanged: a change that may move or free the buffer, a new value, a move or a release ends it (docs/MEMORY.md §2.10)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:36:1: error: the returned value views a value that is released before it leaves. Hand back or store a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself) in place of the returned value, or take 'x' as a parameter so the caller owns what is viewed.
+@ back_literal → s { : ~ s x `lit` : s y x ^ y }
+^
+  note: what leaves here (handed back, or stored into what outlives this frame) still views a value of this frame, which is released on the way out (docs/MEMORY.md §2.8)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:38:1: error: the returned value views a value that is released before it leaves. Hand back or store a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself) in place of the returned value, or take what the view points into as a parameter.
+@ back sink s x → s { : s y x ^ y }
+^
+  note: what leaves here (handed back, or stored into what outlives this frame) still views a value of this frame, which is released on the way out (docs/MEMORY.md §2.8)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:40:1: error: the returned value views a value that is released before it leaves. Hand back or store a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself) in place of the returned value, or take what the view points into as a parameter.
+@ back_block sink s x → s { ^ { : s y x y } }
+^
+  note: what leaves here (handed back, or stored into what outlives this frame) still views a value of this frame, which is released on the way out (docs/MEMORY.md §2.8)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:42:1: error: the returned value views a value that is released before it leaves. Hand back or store a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself) in place of the returned value, or take what the view points into as a parameter.
+@ back_join sink s x b c → s { : s y x ^ ? c y `z` }
+^
+  note: what leaves here (handed back, or stored into what outlives this frame) still views a value of this frame, which is released on the way out (docs/MEMORY.md §2.8)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:44:1: error: the returned value views a value that is released before it leaves. Hand back or store a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself) in place of the returned value, or take what the view points into as a parameter.
+@ back_call sink s x → s { : s y ( id x ) ^ y }
+^
+  note: what leaves here (handed back, or stored into what outlives this frame) still views a value of this frame, which is released on the way out (docs/MEMORY.md §2.8)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:46:1: error: the returned value holds a view of a value released before it. Hand back or store a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself) in place of the returned value, or take what the view points into as a parameter.
+@ back_closure sink s x → ( @ v ) { ^ \ → v { ( nurl_println x ) } }
+^
+  note: what leaves here (handed back, or stored into what outlives this frame) still views a value of this frame, which is released on the way out (docs/MEMORY.md §2.8)
+compiler/tests/diag_raw_string_second_name_outlives_its_text.nu:48:1: error: the returned value views a value that is released before it leaves. Hand back or store a value that owns its data (a copy — slice_to_vec, string_from — or the owner itself) in place of the returned value, or take 'x' as a parameter so the caller owns what is viewed.
+@ back_local_join i n b c → s { : s x ( nurl_str_int n ) : s y x ^ ? c y `z` }
+^
+  note: what leaves here (handed back, or stored into what outlives this frame) still views a value of this frame, which is released on the way out (docs/MEMORY.md §2.8)
+error: compilation aborted — 14 ownership violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

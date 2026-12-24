@@ -1,0 +1,36 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a
+b
+a
+b
+abbb
+b
+a
+a
+abd
+abt
+abb
+abc
+abj
+abo
+abm
+abk
+abe
+aby
+lit
+lit
+abcd
+abct
+abcb
+abcc
+z
+z
+z
+z
+z
+abcy
+lit
+lit
