@@ -1555,6 +1555,12 @@ long long nurl_rand_fill(unsigned char *buf, long long n) {
 }
 
 
+/* The same for who can do without: 0 where there is none, never the end of the
+ * program. Here nurl_rand_fill does that already; runtime_bare.c's halts the
+ * machine. */
+long long nurl_rand_try(unsigned char *buf, long long n) { return nurl_rand_fill(buf, n); }
+
+
 /* ── §18  TCP sockets + TLS (HTTP server foundation) ─────────── */
 /*
  * Blocking IPv4 TCP layer over libc / Winsock, optionally with OpenSSL

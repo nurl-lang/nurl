@@ -25,5 +25,17 @@ $ `stdlib/std/ordmap.nu`
     : ~ i n 0
     ( btree_each [i Line] t \ i a Line l → v { = n + n ( nurl_str_len . l word ) } )
     ? != n 189 { ( nurl_eprintln `probe check failed: a word is not its line's` ) ^ 1 } {}
+    // The map holds the last line of each rest by seven: 33 to 39.
+    : ~ i right 0
+    = k 33
+    ~ < k 40 {
+        : Line want ( mk k )
+        ?? ( ordmap_get [i Line] o % k 7 \ i a i b2 → i { ^ ( less a b2 ) } ) {
+            T l → { ? != 0 ( nurl_str_eq . l word . want word ) { = right + right 1 } {} }
+            F → {}
+        }
+        = k + k 1
+    }
+    ? != right 7 { ( nurl_eprintln `probe check failed: a word of the map is not its line's` ) ^ 1 } {}
     ^ 0
 }

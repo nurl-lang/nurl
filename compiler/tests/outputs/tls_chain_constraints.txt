@@ -1,0 +1,29 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a root: ok
+…sent along: ok
+…a CA between: ok
+…both: ok
+the CA between as the root: ok
+not to sign certificates: ok
+…another of its name and key sent along: ok
+path length 0: the server's own below it: ok
+…sent along: ok
+…a CA between: ok
+…another of its name and key sent along: ok
+…the same CA with a new key between: ok
+…sent along: ok
+…and another CA below that: ok
+not a CA: ok
+…another of its name and key sent along: ok
+the server's own as the root: ok
+…one remade with its key, for another host: ok
+in the store: a root: ok
+…not to sign certificates: ok
+…path length 0, the server's own below it: ok
+…a CA between: ok
+…another of its name and key sent along: ok
+…the same CA with a new key between: ok
+…sent along: ok

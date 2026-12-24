@@ -18,6 +18,7 @@
 $ `stdlib/std/atomic.nu`
 $ `stdlib/std/pool.nu`
 $ `conn.nu`
+$ `copyio.nu`
 $ `pool.nu`
 
 : PgSession {
@@ -93,7 +94,8 @@ $ `pool.nu`
 
 // A transaction or a savepoint in it. `id` is its scope's own; `now` is the
 // scope that is open, so one kept after its end, or used while a savepoint in
-// it is open, is told apart.
+// it is open, is told apart. While a COPY is open in the scope, `now` is the
+// scope's id negated: the connection carries nothing else until it ends.
 : PgTxn {
     PgConn conn
     i id
@@ -115,6 +117,7 @@ $ `pool.nu`
 % Drop PgTxnGuard {
     @ drop PgTxnGuard g → v {
         ? == . g outer 0 { ( _pg_set_scoped . g conn F ) } {}
+        ( _pg_copy_settle . g conn . g now . g id )
         ? == ( atomic_load . g now ) . g id {
             ( atomic_store . g now . g outer )
             : String undo ( string_from `ROLLBACK` )
@@ -141,9 +144,10 @@ $ `pool.nu`
 // Why this PgTxn may not be used now, or an empty text.
 @ _pg_txn_wrong PgTxn t i effect → s {
     : i now ( atomic_load . t now )
-    ? != now . t id { ^ ? > now . t id `a savepoint is open in this transaction: use the one its closure was given` `this transaction has ended` } {}
+    ? == now - 0 . t id { ^ `a COPY is open in this transaction: end it before anything else` } {}
+    ? != now . t id { ^ ? > ? < now 0 - 0 now now . t id `a savepoint is open in this transaction: use the one its closure was given` `this transaction has ended` } {}
     ? == effect 1 { ^ `the transaction ends with its closure: answer T to commit, an error to roll back, and use pg_savepoint for a part of it` } {}
-    ? == effect 3 { ^ `COPY does not run as a query` } {}
+    ? == effect 3 { ^ `COPY does not run as a query: use pg_copy_rows, pg_copy_in or pg_copy_out` } {}
     ^ ``
 }
 
@@ -186,6 +190,9 @@ $ `pool.nu`
     : PgTxnGuard g @ PgTxnGuard { ( PgConn_share . t conn ) . t id outer ( Atomic_share . t now ) }
     ( _pg_set_scoped . g conn T )
     : R out \ ( body t )
+    // A COPY the closure let out unfinished ends here: one that was writing
+    // fails, and the transaction with it.
+    ( _pg_copy_settle . g conn . g now . g id )
     // T: it is to be kept, unless a call in it failed, whatever the closure
     // made of the error. When it failed on the server that has undone it
     // already, and would answer COMMIT with a rollback and no error.

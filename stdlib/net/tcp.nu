@@ -641,18 +641,18 @@ $ `stdlib/core/rcbox.nu`
 // is the difference between idling and burning it. Deadlines already
 // past answer 0 — there is work now.
 @ tcb_next_timeout Tcb c__h i now → i {
+    : i d ( tcb_deadline c__h )
+    ^ ? == d 0 -1 ? > d now - d now 0
+}
+
+// The earliest of the three, 0 when none is armed: before it `tcb_tick` has
+// nothing to do.
+@ tcb_deadline Tcb c__h → i {
     : *TcbImpl c ( __Tcb_ptr c__h )
-    : ~ i best -1
-    : ~ i k 0
-    ~ < k 3 {
-        : i d ? == k 0 . c rtx_deadline ? == k 1 . c probe_deadline . c tw_deadline
-        ? != d 0 {
-            : i delta ? > d now - d now 0
-            ? || < best 0 < delta best { = best delta } {}
-        } {}
-        = k + k 1
-    }
-    ^ best
+    : ~ i d . c rtx_deadline
+    ? && != . c probe_deadline 0 || == d 0 < . c probe_deadline d { = d . c probe_deadline } {}
+    ? && != . c tw_deadline 0 || == d 0 < . c tw_deadline d { = d . c tw_deadline } {}
+    ^ d
 }
 
 @ tcb_tick Tcb c__h i now PktBuf out → i {

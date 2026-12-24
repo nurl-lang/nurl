@@ -23,6 +23,11 @@
 #                bootstrap snapshot unable to compile current nurlc.nu.
 #                The build then proceeds normally with the new
 #                snapshot. Commit both `.nu` and `.ll` files together.
+#    --quick     Link the compiler from parallel parts, as stage 1 is. The
+#                link is most of a build (228 s of 273 s on four cores, 82 s
+#                in parts); the compiler retires about 1 % more
+#                instructions. For test jobs and work on the tree; a
+#                compiler that is shipped or measured is built without it.
 #    --san       Build runtime.o + every stage binary with
 #                AddressSanitizer for generated memory accesses and
 #                ASan + UndefinedBehaviorSanitizer for the C runtime.
@@ -75,11 +80,13 @@ fmt_dur() {
 
 RUN_TESTS=1
 SAN=0
+QUICK=0
 REFRESH_BOOTSTRAP=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-tests)          RUN_TESTS=0; shift ;;
         --san)               SAN=1; shift ;;
+        --quick)             QUICK=1; shift ;;
         --refresh-bootstrap) REFRESH_BOOTSTRAP=1; shift ;;
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
@@ -123,7 +130,13 @@ if (( SAN == 1 )); then
     # allocation backtraces and redzones during bootstrap only. A smaller
     # quarantine changes the use-after-free detection window; it is not an
     # equivalent coverage guarantee. Corpus runs use their own defaults.
-    export ASAN_OPTIONS="detect_leaks=0:abort_on_error=0:halt_on_error=0:print_stacktrace=1:quarantine_size_mb=4:malloc_context_size=2:max_redzone=16"
+    #
+    # intercept_strstr=0: ASan's strstr measures the whole text behind the
+    # place it starts at, on every call. The compiler finds each function of
+    # its 39 MB module that way (__dce_index), so the interceptor made one
+    # self-compile quadratic: 220 s for 30 s. The module's end was checked
+    # when its length was taken.
+    export ASAN_OPTIONS="detect_leaks=0:abort_on_error=0:halt_on_error=0:print_stacktrace=1:quarantine_size_mb=4:malloc_context_size=2:max_redzone=16:intercept_strstr=0"
     export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0"
 else
     NO_LTO_IN_SAN=0
@@ -573,15 +586,13 @@ export CLANG OPAQUE_FLAGS AS_NEEDED DL_LIB
 # same module as N independent ones (stdout still carries the whole
 # thing, so the .ll the fixed-point check compares is unchanged), which
 # lets N clangs run at once and ThinLTO put the cross-module inlining
-# back. Sanitized builds keep the one-module path: LTO is already off
-# there. Stage 0 always does, too — it links the committed snapshot,
-# which is one file by definition.
-SPLIT_N=0
-if [ -z "$SAN_LDFLAGS" ]; then
-    SPLIT_N="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
-    (( SPLIT_N > 16 )) && SPLIT_N=16
-    (( SPLIT_N < 2 )) && SPLIT_N=0
-fi
+# back. A sanitized build has no LTO, so it does without that inlining;
+# what the N clangs save there is minutes. Stage 0 always takes the one
+# module: it links the committed snapshot, which is one file by definition.
+SPLIT_N="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+(( SPLIT_N > 16 )) && SPLIT_N=16
+(( SPLIT_N < 2 )) && SPLIT_N=0
+if (( SAN == 1 )); then PART_FLAGS="$SAN_LDFLAGS"; else PART_FLAGS="-flto=thin"; fi
 
 # ── Optimisation level for the throwaway stages ──────────────
 # Stages 0 and 1 are scaffolding. Neither binary is shipped, neither is
@@ -604,14 +615,20 @@ fi
 # Stage 2 stays -O2: it is copied to build/nurlc, and that one IS the
 # compiler this tree ships and benchmarks.
 #
-# Sanitized builds keep -O2 throughout. There LTO is already off (so the
-# link is not the expensive part), the instrumented self-compile is the
-# stage that runs closest to the runner's memory and time limits, and
-# -O0 would slow the thing that is already slowest.
-if [ -n "$SAN_LDFLAGS" ]; then
-    BOOT_OPT="-O2"
-else
-    BOOT_OPT="-O0"
+# A sanitized build has one instrumented compiler to make, the one of this
+# tree. Stage 0, the committed snapshot, is as much scaffolding there as
+# anywhere: it links a runtime of its own without instrumentation. Stage 1
+# is this tree's compiler, instrumented and at -O2. It compiles itself, the
+# self-compile the build runs under ASan and UBSan, and once that gives the
+# IR it was linked from (the fixed point), a stage 2 would be the same
+# program: it is published in its place.
+BOOT_OPT="-O0"
+BOOT_RT="stdlib/runtime.o"
+STAGE1_OPT="$BOOT_OPT"
+if (( SAN == 1 )); then
+    BOOT_RT="build/runtime.boot.o"
+    STAGE1_OPT="-O2"
+    step "runtime for stage0" bash -c "'$CLANG' -O2 $CURL_CFLAGS $OPENSSL_CFLAGS $SQLITE3_CFLAGS $ZLIB_CFLAGS -c stdlib/runtime.c -o '$BOOT_RT'"
 fi
 
 # Does this compiler know how to partition a module? The snapshot that
@@ -637,13 +654,13 @@ link_stage() {  # link_stage <ir-prefix> <out> <opt-level>
     if compgen -G "$pre.[0-9]*.ll" > /dev/null; then
         for p in "$pre".[0-9]*.ll; do
             objs="$objs ${p%.ll}.o"
-            "$CLANG" "$opt" -flto=thin $OPAQUE_FLAGS -Wno-override-module -c "$p" -o "${p%.ll}.o" &
+            "$CLANG" "$opt" $PART_FLAGS $OPAQUE_FLAGS -Wno-override-module -c "$p" -o "${p%.ll}.o" &
             pids="$pids $!"
         done
         for p in $pids; do wait "$p" || rc=1; done
         (( rc == 0 )) || return 1
         # shellcheck disable=SC2086
-        "$CLANG" "$opt" -flto=thin $OPAQUE_FLAGS -Wno-override-module $AS_NEEDED $objs stdlib/runtime.o \
+        "$CLANG" "$opt" $PART_FLAGS $OPAQUE_FLAGS -Wno-override-module $AS_NEEDED $objs stdlib/runtime.o \
             -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS \
             -o "$out" || return 1
         # shellcheck disable=SC2086
@@ -656,31 +673,20 @@ link_stage() {  # link_stage <ir-prefix> <out> <opt-level>
     fi
 }
 
-# The checked-in seed is emitted with --sanitize-address so sanitizer
-# builds cover stage 0 too. Normal links do not run the sanitizer pass.
+# Every function of a stage's IR is marked for the sanitizer.
 check_san_ir() {
     awk '
         /^define / { n++; if ($0 !~ / sanitize_address/) bad=1 }
         END { exit (n == 0 || bad) }
     ' "$1"
 }
-if (( SAN == 1 )); then
-    step "sanitizer-ready seed" check_san_ir compiler/nurlc_lastgood.ll
-fi
-
 # Stage 0 is the one link that cannot be split — the committed snapshot
 # is a single file by definition — so it is also the one that gains most
 # from $BOOT_OPT: 8.4 s to 1.6 s, link and emit together.
-step "stage0 link"   "$CLANG" $BOOT_OPT $LTO_FLAG $OPAQUE_FLAGS $SAN_LDFLAGS $AS_NEEDED compiler/nurlc_lastgood.ll stdlib/runtime.o -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS -o build/nurlc_lastgood.bin
-# A compiler that takes -fsanitize=address and links no ASan runtime (zig
-# cc does exactly that, agora #126) would leave every --san stage
-# uninstrumented and the san corpus reading "clean".
-if (( SAN == 1 )); then
-    step "stage0 has the ASan runtime" grep -q __asan_init build/nurlc_lastgood.bin
-fi
-
-# Stage 1 is a throwaway: its only job is to emit stage 2's IR, and it
-# is rebuilt on every single build. Split it, and do not optimise it.
+step "stage0 link"   "$CLANG" $BOOT_OPT $LTO_FLAG $OPAQUE_FLAGS $AS_NEEDED compiler/nurlc_lastgood.ll "$BOOT_RT" -lm -lpthread $DL_LIB $CURL_LIBS $OPENSSL_LIBS $SQLITE3_LIBS $ZLIB_LIBS $ZSTD_LIBS -o build/nurlc_lastgood.bin
+# Stage 1 is a throwaway (a sanitized build's is not, see STAGE1_OPT): its
+# only job is to emit stage 2's IR, and it is rebuilt on every single
+# build. Split it, and do not optimise it.
 # The split stays even at -O0: it is the cheaper link of the two (N
 # clangs beat one), and it is what keeps `nurlc --split` on the path
 # every build walks, not just the ones that run the test suite.
@@ -688,7 +694,13 @@ step "stage1 ir"     stage_ir ./build/nurlc_lastgood.bin build/nurlc_self
 if (( SAN == 1 )); then
     step "stage1 sanitizer coverage" check_san_ir build/nurlc_self.ll
 fi
-step "stage1 link"   link_stage build/nurlc_self build/nurlc_self "$BOOT_OPT"
+step "stage1 link"   link_stage build/nurlc_self build/nurlc_self "$STAGE1_OPT"
+# A compiler that takes -fsanitize=address and links no ASan runtime (zig
+# cc does exactly that, agora #126) would leave the --san compiler
+# uninstrumented and the san corpus reading "clean".
+if (( SAN == 1 )); then
+    step "stage1 has the ASan runtime" grep -q __asan_init build/nurlc_self
+fi
 
 # Stage 2 is NOT. It is copied to build/nurlc and is the compiler this
 # tree ships and benchmarks, and partitioning costs a measured 3.4% of
@@ -703,8 +715,10 @@ step "stage1 link"   link_stage build/nurlc_self build/nurlc_self "$BOOT_OPT"
 # the pull request failed in CI a quarter of an hour later (Agora #695).
 # A warning fails the build here, at no extra compile.
 stage2_ir() {
+    local parts=""
+    (( QUICK == 1 && SAN == 0 && SPLIT_N > 0 )) && parts="--split=$SPLIT_N --split-out=build/nurlc_self2"
     # shellcheck disable=SC2086
-    ./build/nurlc_self $SAN_NURL_FLAGS compiler/nurlc.nu > build/nurlc_self2.ll 2> build/nurlc_self2.err
+    ./build/nurlc_self $SAN_NURL_FLAGS $parts compiler/nurlc.nu > build/nurlc_self2.ll 2> build/nurlc_self2.err
     local rc=$?
     cat build/nurlc_self2.err
     return $rc
@@ -724,7 +738,7 @@ fi
 if (( SAN == 1 )); then
     step "stage2 sanitizer coverage" check_san_ir build/nurlc_self2.ll
 fi
-step "stage2 link"   link_stage build/nurlc_self2 build/nurlc_self2 -O2
+(( SAN == 1 )) || step "stage2 link"   link_stage build/nurlc_self2 build/nurlc_self2 -O2
 
 # Fixed-point: nurlc_self must match nurlc_self2.
 if ! cmp -s build/nurlc_self.ll build/nurlc_self2.ll; then
@@ -733,6 +747,9 @@ if ! cmp -s build/nurlc_self.ll build/nurlc_self2.ll; then
         echo "Run: diff build/nurlc_self.ll build/nurlc_self2.ll"
     } >> "$LOG"
     fail "bootstrap fixed point"
+fi
+if (( SAN == 1 )); then
+    step "stage2 is stage1" cp -p build/nurlc_self build/nurlc_self2
 fi
 
 # Preserve the live compiler until the complete, fixed-point-checked candidate
@@ -868,8 +885,11 @@ if (( RUN_TESTS == 1 )); then
     # compiled only for a program that copies such a handle (AGORA-1459).
     # no_randomness: a Dict and a JSON object find their keys in a process
     # that gets no randomness for its hash key, or gets it late (AGORA-1416).
-    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness" \
-        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs copy_hook_on_demand no_randomness
+    # library_scaling: the bytes a call of the library allocates, compares and
+    # measures grow linearly with its input - XML, paths, zip names, JSON
+    # objects (AGORA-1424, AGORA-1416).
+    step "split equivalence + simd dispatch IR + simd baseline agree + crypto tier IR + global atomics IR + wide-vector alignment IR + aggregate joins IR + flag folds IR + core IR + engine end lines + unsafe report + import roots + library root + library safe functions + codec safe functions + nesting limit + large structs byval IR + Vec blocks IR + Vec range versioning IR + slice index guard IR + source NUL + bool argument ABI + engine state scaling + compile scaling + allocator attributes + copy hooks on demand + no randomness + library scaling" \
+        run_checks_parallel split_equivalence simd_dispatch_ir simd_baseline_agree crypto_tier_ir global_atomic_ir journal_null_ir journal_slot_cfg_ir wide_align_ir agg_no_phi_ir join_retdyn_ir flag_fold_ir core_ir engine_end_line unsafe_report import_roots lib_root lib_safe_fn codec_safe_fn nesting_limit large_struct_byval_ir vec_ctl_param_ir vec_range_version_ir slice_index_guard_ir source_nul bool_arg_abi engine_state_scaling compile_scaling alloc_attrs copy_hook_on_demand no_randomness library_scaling
 fi
 
 # Both tools are required outputs of a complete toolchain build. Their

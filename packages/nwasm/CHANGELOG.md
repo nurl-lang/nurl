@@ -1,5 +1,34 @@
 # Changelog
 
+## [3.4.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **`call_indirect` passes its arguments in registers** (AGORA-1698). Tier 8
+  compared the table entry's signature inline, but then called through memory:
+  arguments into the window, the callee's wrapper loading them again, the
+  result back the same way, and three registers restored on both sides. Every
+  function index now has a descriptor, its signature's id beside its register
+  entry, and the id is there only once the entry is. A call through the table
+  is an index check, one comparison and `call [descriptor + 8]`, with
+  arguments and result where a direct call has them.
+- A call no longer passes the address of the caller's window. A
+  register-argument function has nothing to look up there, so it pushes one
+  register less.
+
+  Instructions of generated code in the 25 benchmark rows against 3.3.0; every
+  row not named is within 2 %:
+
+  | | NURL | C | Rust |
+  | :-- | --: | --: | --: |
+  | dynamic_method_mix | 0.68 | 0.65 | 0.66 |
+  | captured_closure_queue | 0.75 | 0.70 | 0.72 |
+  | fib | 0.91 | 0.91 | 0.90 |
+  | json_parse | 0.94 | 0.97 | 0.96 |
+  | geometric mean, all rows | 0.967 | 0.963 | 0.964 |
+
 ## [3.3.0] — 2026-12-24
 
 Requires NURL 0.106.0.

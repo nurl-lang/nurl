@@ -23,9 +23,13 @@ $ `stdlib/core/vec.nu`
     ? T {
         : String e ? c m ( text )
         = m ? d e ( text )
-        = m ? c { e } { ( text ) }
     } {}
     ( want m `by a join` )
+    ? T {
+        : String e ? c m ( text )
+        = m ? d { e } { ( text ) }
+    } {}
+    ( want m `by a join with braces` )
 }
 
 @ by_a_block b c b d → v {

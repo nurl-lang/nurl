@@ -36,6 +36,7 @@
 #    run_tests.sh --update        # (re)write goldens from actual
 #    run_tests.sh --update NAME…  # update only the named tests
 #    NURL_TEST_JOBS=N             # parallelism (default: nproc)
+#    NURL_TEST_SHARD=i/n          # only the i-th of n round-robin shards
 #    NURL_TEST_FAULTS="eintr:1 …" # a program that passes runs again under each
 #                                 # (tools/fuzz/faults.sh sets it)
 #
@@ -333,6 +334,26 @@ IFS=$'\n' names=($(printf '%s\n' "${names[@]}" | LC_ALL=C sort)); unset IFS
 
 # When given explicit NAMEs, restrict to those.
 if [[ ${#ONLY[@]} -gt 0 ]]; then names=("${ONLY[@]}"); fi
+validate_test_selection "${names[@]}" || exit 2
+
+# Optional sharding, so CI can spread the corpus over several runners, as
+# run_san_tests.sh does: every n-th test of the sorted names, so the shards
+# are close in cost and together exactly the unsharded set. (Orphan goldens
+# are looked for in every shard.)
+if [[ -n "${NURL_TEST_SHARD:-}" ]]; then
+    if [[ ! "$NURL_TEST_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] \
+        || (( BASH_REMATCH[1] < 1 || BASH_REMATCH[1] > BASH_REMATCH[2] )); then
+        echo "ERROR: NURL_TEST_SHARD must be i/n with 1 <= i <= n (got '$NURL_TEST_SHARD')" >&2; exit 2
+    fi
+    shard_i=${BASH_REMATCH[1]}; shard_n=${BASH_REMATCH[2]}
+    declare -a sharded=()
+    for idx in "${!names[@]}"; do
+        (( idx % shard_n == shard_i - 1 )) && sharded+=("${names[$idx]}")
+    done
+    (( ${#sharded[@]} > 0 )) || { echo "ERROR: shard $NURL_TEST_SHARD selects no tests" >&2; exit 2; }
+    echo "Shard $shard_i/$shard_n: ${#sharded[@]} of ${#names[@]} tests"
+    names=("${sharded[@]}")
+fi
 
 validate_test_selection "${names[@]}" || exit 2
 printf '%s\n' "${names[@]}" > "$WORKDIR/.selected"

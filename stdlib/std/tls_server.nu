@@ -61,6 +61,8 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/tls.nu`
+$ `stdlib/std/tls_ident.nu`
+$ `stdlib/std/tls_wire.nu`
 $ `stdlib/std/hash_sha256.nu`
 $ `stdlib/std/hkdf.nu`
 $ `stdlib/std/x25519.nu`
@@ -384,84 +386,6 @@ $ `stdlib/std/arc.nu`
 
 // ── server-flight message builders ──────────────────────────────────
 
-@ __srv_hs_wrap i htype ( Vec u ) body → ( Vec u ) {
-    : ( Vec u ) hs ( vec_with_cap [u] + ( vec_len [u] body ) 4 )
-    ( vec_push [u] hs # u htype )
-    ( _u24 hs ( vec_len [u] body ) )
-    ( _tls_cat hs body )
-    ^ hs
-}
-
-// DER-encode a 32-byte big-endian magnitude as an ASN.1 INTEGER.
-@ __srv_der_int ( Vec u ) out ( Vec u ) v → v {
-    : i n ( vec_len [u] v )
-    : ~ i s 0
-    ~ & < s - n 1 == ( _t_bget v s ) 0 { = s + s 1 }
-    : i mag - n s
-    : b hi != 0 & ( _t_bget v s ) 128
-    ( vec_push [u] out # u 2 )
-    ( vec_push [u] out # u ? hi + mag 1 mag )
-    ? hi { ( vec_push [u] out # u 0 ) } {}
-    : ~ i k s
-    ~ < k n { ( vec_push [u] out # u ( _t_bget v k ) ) = k + k 1 }
-}
-
-// raw r‖s (64 bytes) → DER SEQUENCE { INTEGER r, INTEGER s }.
-@ __srv_der_ecdsa ( Vec u ) rs → ( Vec u ) {
-    : ( Vec u ) r ( bytes_slice rs 0 32 )
-    : ( Vec u ) sv ( bytes_slice rs 32 64 )
-    : ( Vec u ) inner ( vec_new [u] )
-    ( __srv_der_int inner r )
-    ( __srv_der_int inner sv )
-    : ( Vec u ) out ( vec_with_cap [u] + ( vec_len [u] inner ) 2 )
-    ( vec_push [u] out # u 48 )
-    ( vec_push [u] out # u ( vec_len [u] inner ) )
-    ( _tls_cat out inner )
-    ^ out
-}
-
-// CertificateVerify signed content: 64 × 0x20, the context string, a 0x00
-// separator, then the transcript hash through Certificate.
-@ __srv_cv_content ( Vec u ) th → ( Vec u ) {
-    : ( Vec u ) m ( vec_new [u] )
-    : ~ i k 0
-    ~ < k 64 { ( vec_push [u] m # u 32 ) = k + k 1 }
-    ( bytes_extend_str m `TLS 1.3, server CertificateVerify` )
-    ( vec_push [u] m # u 0 )
-    ( _tls_cat m th )
-    ^ m
-}
-
-// ── server identities ──────────────────────────────────────────────
-//
-// What a server presents and signs with: the certificate_list
-// (tls_cert_entry blobs, leaf first) and the private key, PREPARED — an
-// RSA key's Montgomery contexts and limbs (std/rsa.nu RsaKey), an ML-DSA
-// key's NTT forms and Â (std/mldsa.nu MldsaKey) — so nothing the key
-// alone determines is derived per handshake. `keytype` 0 = EC P-256
-// (`ec`, the 32-byte scalar; ECDSA signing has nothing per key to
-// precompute: its fixed-base tables are the generator's, shared by every
-// key), 1 = RSA (`rsa`), 2 = ML-DSA (`ml`); the other key fields are
-// empty. An identity is never written after it is made and travels in an
-// Arc: a listener builds its identities at load, and each handshake on
-// each worker takes a count.
-: TlsIdent { ( Vec u ) chain i keytype ( Vec u ) ec RsaKey rsa MldsaKey ml }
-
-@ __srv_copy ( Vec u ) b → ( Vec u ) { ^ ( bytes_slice b 0 ( vec_len [u] b ) ) }
-
-@ tls_ident_ec ( Vec u ) cert_chain ( Vec u ) priv → ( Arc TlsIdent ) {
-    ^ ( arc_new [TlsIdent] @ TlsIdent { ( __srv_copy cert_chain ) 0 ( __srv_copy priv ) # RsaKey 0 # MldsaKey 0 } )
-}
-
-@ tls_ident_rsa ( Vec u ) cert_chain sink RsaKey key → ( Arc TlsIdent ) {
-    ^ ( arc_new [TlsIdent] @ TlsIdent { ( __srv_copy cert_chain ) 1 ( vec_new [u] ) key # MldsaKey 0 } )
-}
-
-// `level` is 44, 65 or 87 and must match the key the certificate carries.
-@ tls_ident_mldsa ( Vec u ) cert_chain i level ( Vec u ) sk → ( Arc TlsIdent ) {
-    ^ ( arc_new [TlsIdent] @ TlsIdent { ( __srv_copy cert_chain ) 2 ( vec_new [u] ) # RsaKey 0 ( mldsa_sign_key level sk ) } )
-}
-
 // The identity the byte-vector entry points describe: keytype 0 = EC
 // (`ec_priv`), 1 = RSA (`rsa_n` / `rsa_e` / `rsa_d`, the plain private
 // exponent), 2 = ML-DSA (`ec_priv` the secret key at `ml_level`).
@@ -469,97 +393,6 @@ $ `stdlib/std/arc.nu`
     ? == keytype 1 { ^ ( tls_ident_rsa cert_chain ( rsa_key_plain rsa_n rsa_e rsa_d ) ) } {}
     ? == keytype 2 { ^ ( tls_ident_mldsa cert_chain ml_level ec_priv ) } {}
     ^ ( tls_ident_ec cert_chain ec_priv )
-}
-
-@ tls_ident_keytype ( Arc TlsIdent ) id → i { ^ . ( arc_get [TlsIdent] id ) keytype }
-
-// The SignatureScheme an identity signs CertificateVerify with.
-@ __srv_ident_scheme TlsIdent id → i {
-    ? == . id keytype 2 { ^ ( __srv_mldsa_scheme ( mldsa_key_level . id ml ) ) } {}
-    ^ ? == . id keytype 1 2052 1027
-}
-
-// Build the CertificateVerify body (SignatureScheme + signature) over the
-// SHA-256 digest `cvdig` of the signed content, with identity `id`'s key.
-// RSA-PSS (rsa_pss_rsae_sha256, 0x0804) hashes with SHA-256 so the message
-// digest IS cvdig; so does EC P-256 (ecdsa_secp256r1_sha256, 0x0403).
-// ML-DSA takes `cvc` — the signed *content* — not the digest: it hashes
-// internally, so handing it a SHA-256 digest would sign the wrong thing
-// and still verify against nothing.
-@ __srv_cv_body TlsIdent id ( Vec u ) cvdig ( Vec u ) cvc → ( Vec u ) {
-    : ( Vec u ) cvbody ( vec_new [u] )
-    ? == . id keytype 2 {
-        : ( Vec u ) ctx ( vec_new [u] )
-        : ( Vec u ) sig ( mldsa_sign_with . id ml cvc ctx )
-        ( _tls_u16 cvbody ( __srv_ident_scheme id ) )
-        ( _tls_u16 cvbody ( vec_len [u] sig ) )
-        ( _tls_cat cvbody sig )
-        ^ cvbody
-    } {}
-    ? == . id keytype 1 {
-        : ( Vec u ) salt ( _rand_bytes 32 )
-        : ( Vec u ) sig ( rsa_pss_sign_sha256_key . id rsa cvdig salt )
-        ( _tls_u16 cvbody 2052 )  // rsa_pss_rsae_sha256 = 0x0804
-        ( _tls_u16 cvbody ( vec_len [u] sig ) )
-        ( _tls_cat cvbody sig )
-    } {
-        : ( Vec u ) rs ( ecdsa_p256_sign . id ec cvdig )
-        : ( Vec u ) der ( __srv_der_ecdsa rs )
-        ( _tls_u16 cvbody 1027 )  // ecdsa_secp256r1_sha256 = 0x0403
-        ( _tls_u16 cvbody ( vec_len [u] der ) )
-        ( _tls_cat cvbody der )
-    }
-    ^ cvbody
-}
-
-// Is the identity's key its leaf certificate's? Checked once, when an
-// identity is loaded, so a mismatched pair is refused there instead of
-// failing every handshake. Nothing is signed: the leaf's public key is
-// compared with what the private key determines — P-256: the point d·G;
-// RSA: the modulus and exponent; ML-DSA: `tr`, which FIPS 204 keeps in the secret key
-// as H(pk) (Algorithm 6), against H of the leaf's key. (A signature made
-// and verified here held on to the ML-DSA signer's working memory: ~0.4–
-// 0.7 MB more resident for the server's whole life.)
-@ tls_ident_matches ( Arc TlsIdent ) a → b {
-    : TlsIdent id ( arc_get [TlsIdent] a )
-    : ( Vec u ) cb ( vec_new [u] )
-    ( vec_push [u] cb # u 0 )
-    ( _u24 cb ( vec_len [u] . id chain ) )
-    ( _tls_cat cb . id chain )
-    : X509 leaf ( tls_leaf_cert ( __srv_hs_wrap 11 cb ) 0 )
-    ? ! . leaf ok { ^ F } {}
-    ? == . id keytype 0 {
-        ? | != . leaf key_alg 2 != . leaf ec_curve 256 { ^ F } {}
-        ? != ( vec_len [u] . id ec ) 32 { ^ F } {}
-        ^ ( bytes_eq ( p256_ecdh_keygen . id ec ) . leaf ec_point )
-    } {}
-    ? == . id keytype 1 {
-        ? != . leaf key_alg 1 { ^ F } {}
-        ? ! ( bytes_eq ( __srv_unsigned ( rsa_key_n . id rsa ) ) ( __srv_unsigned . leaf rsa_n ) ) { ^ F } {}
-        ^ ( bytes_eq ( __srv_unsigned ( rsa_key_e . id rsa ) ) ( __srv_unsigned . leaf rsa_e ) )
-    } {}
-    ? | != . leaf key_alg 4 != . leaf ec_curve ( mldsa_key_level . id ml ) { ^ F } {}
-    ^ ( bytes_eq . . id ml tr ( shake256_pure . leaf ec_point 64 ) )
-}
-
-// A big-endian unsigned integer without its leading zero bytes.
-@ __srv_unsigned ( Vec u ) n → ( Vec u ) {
-    : i len ( vec_len [u] n )
-    : ~ i k 0
-    ~ & < k len == ( vec_at [u] n k ) 0 { = k + k 1 }
-    ^ ( bytes_slice n k len )
-}
-
-// Frame one DER certificate as a TLS 1.3 CertificateEntry:
-// [u24 cert_len][DER][u16 extensions_len = 0]. Concatenate these (leaf
-// first, then intermediates) to form the cert_chain argument of
-// tls_accept / tls_accept_rsa.
-@ tls_cert_entry ( Vec u ) der → ( Vec u ) {
-    : ( Vec u ) e ( vec_new [u] )
-    ( _u24 e ( vec_len [u] der ) )
-    ( _tls_cat e der )
-    ( _tls_u16 e 0 )  // per-cert extensions = empty
-    ^ e
 }
 
 // ── many certificates on one address: choosing by name (SNI) ───────
@@ -657,7 +490,7 @@ $ `stdlib/std/arc.nu`
     = k 0
     ~ < k nn {
         : TlsSiteName e ( vec_at [TlsSiteName] . s names k )
-        ( vec_push [TlsSiteName] names @ TlsSiteName { ( __srv_copy . e name ) . e set } )
+        ( vec_push [TlsSiteName] names @ TlsSiteName { ( _tls_copy . e name ) . e set } )
         = k + k 1
     }
     ^ @ TlsSites { sets names . s strict }
@@ -1082,12 +915,6 @@ raw : SrvHsImpl {
     ^ desc
 }
 
-// The TLS SignatureScheme for an ML-DSA parameter set
-// (draft-ietf-tls-mldsa): mldsa44 0x0904, mldsa65 0x0905, mldsa87 0x0906.
-@ __srv_mldsa_scheme i level → i {
-    ^ ? == level 44 2308 ? == level 65 2309 2310
-}
-
 // Certificate selection, RFC 8446 §4.4.2.2: a server with more than one
 // identity picks the one whose signature scheme the client listed in
 // signature_algorithms. Here that is a choice between the classical
@@ -1109,7 +936,7 @@ raw : SrvHsImpl {
     ^ ( __srv_sig_scheme_of . h 0 )
 }
 
-@ __srv_sig_scheme_of inout SrvHsImpl h → i { ^ ( __srv_ident_scheme ( arc_get [TlsIdent] . h id ) ) }
+@ __srv_sig_scheme_of inout SrvHsImpl h → i { ^ ( _tls_ident_scheme ( arc_get [TlsIdent] . h id ) ) }
 
 // With sites, the client's name picks the set first (exact, wildcard,
 // default; RFC 6066 §3), and the scheme then picks within it. 0, or the
@@ -1128,12 +955,12 @@ raw : SrvHsImpl {
                 : TlsCertSet cs ( vec_at [TlsCertSet] . ss sets . nm set )
                 = . h id ( arc_clone [TlsIdent] . cs id )
                 = . h pq ( __srv_opt_ident . cs pq )
-                = . h site ( __srv_copy . nm name )
+                = . h site ( _tls_copy . nm name )
             }
         }
         F → {}
     }
-    : i want ?? . h pq { T a → ( __srv_ident_scheme ( arc_get [TlsIdent] a ) ) F → 0 }
+    : i want ?? . h pq { T a → ( _tls_ident_scheme ( arc_get [TlsIdent] a ) ) F → 0 }
     ? == want 0 { ^ 0 } {}
     : i sa ( __srv_find_ext ch es ee 13 )
     ? < sa 0 { ^ 0 } {}
@@ -1363,7 +1190,7 @@ raw : SrvHsImpl {
     } {}
     ( _tls_cat exts . h ext_out )
     ( _blk16 eebody exts )  // extensions length + extensions
-    : ( Vec u ) ee ( __srv_hs_wrap 8 eebody )
+    : ( Vec u ) ee ( _tls_hs_wrap 8 eebody )
     ( sha256_update . h trh ee )
     ( vec_clear [u] . h out_hs )
     ( bytes_extend_bytes . h out_hs ee )
@@ -1380,16 +1207,16 @@ raw : SrvHsImpl {
         : TlsIdent me ( arc_get [TlsIdent] . h id )
         ( _u24 certbody ( vec_len [u] . me chain ) )  // certificate_list length
         ( _tls_cat certbody . me chain )
-        : ( Vec u ) certmsg ( __srv_hs_wrap 11 certbody )
+        : ( Vec u ) certmsg ( _tls_hs_wrap 11 certbody )
         ( sha256_update . h trh certmsg )
         ( bytes_extend_bytes . h out_hs certmsg )
 
         // ── CertificateVerify ──
         : ( Vec u ) th_cert ( sha256_snapshot . h trh )
-        : ( Vec u ) cvc ( __srv_cv_content th_cert )
+        : ( Vec u ) cvc ( _tls_cv_content F th_cert )
         : ( Vec u ) cvdig ( sha256_pure cvc )
-        : ( Vec u ) cvbody ( __srv_cv_body me cvdig cvc )
-        : ( Vec u ) cvmsg ( __srv_hs_wrap 15 cvbody )
+        : ( Vec u ) cvbody ( _tls_cv_body me cvdig cvc )
+        : ( Vec u ) cvmsg ( _tls_hs_wrap 15 cvbody )
         ( sha256_update . h trh cvmsg )
         ( bytes_extend_bytes . h out_hs cvmsg )
     } {}
@@ -1397,7 +1224,7 @@ raw : SrvHsImpl {
     // ── server Finished ──
     : ( Vec u ) th_cv ( sha256_snapshot . h trh )
     : ( Vec u ) sfin ( _finished_mac . h s_hs th_cv )
-    : ( Vec u ) sfmsg ( __srv_hs_wrap 20 sfin )
+    : ( Vec u ) sfmsg ( _tls_hs_wrap 20 sfin )
     ( sha256_update . h trh sfmsg )
     ( bytes_extend_bytes . h out_hs sfmsg )
 
@@ -1459,7 +1286,7 @@ raw : SrvHsImpl {
     ( _tls_cat body nonce )
     ( _blk16 body ticket )
     ( _tls_u16 body 0 )
-    : ( Vec u ) msg ( __srv_hs_wrap 4 body )
+    : ( Vec u ) msg ( _tls_hs_wrap 4 body )
     ^ msg
 }
 
@@ -1759,7 +1586,7 @@ raw : SrvHsImpl {
         ( _tls_u16 ext psk_sel )
     } {}
     ( _blk16 body ext )
-    : ( Vec u ) hs ( __srv_hs_wrap 2 body )
+    : ( Vec u ) hs ( _tls_hs_wrap 2 body )
     ^ hs
 }
 

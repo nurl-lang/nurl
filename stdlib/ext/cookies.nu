@@ -28,12 +28,15 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/time.nu`
 
 // expires: -1 = session (no expiry). host_only T = exact-host only
 // (no Domain attribute was sent). Strings are owned by the jar.
 : Cookie { String name String value String domain String path i expires b host_only b secure }
 
+// The cookies in the order a request sends them: the longer path first, and of
+// two paths of one length the cookie that was there first (RFC 6265 §5.4).
 : CookieJar { ( Vec Cookie ) cookies }
 
 @ cookie_jar_new → CookieJar {
@@ -88,40 +91,32 @@ $ `stdlib/std/time.nu`
 
 // ── matching (RFC 6265 §5.1.3 / §5.1.4) ──────────────────────────────
 
-@ __domain_match s host s domain b host_only → b {
-    : String h ( string_with_cap 8 ) ( string_push_str h host )
-    : String hl ( string_to_lower h )
-    : String d ( string_with_cap 8 ) ( string_push_str d domain )
-    : String dl ( string_to_lower d )
-    : i hn ( string_len hl )
-    : i dn ( string_len dl )
-    : ~ b ok F
-    ? ( string_eq hl dl ) { = ok T } {
-        ? host_only {} {
-            // subdomain: host ends with domain AND the char before is '.'
-            ? & ( string_ends_with hl ( string_data dl ) ) & > hn dn == ( string_get hl - - hn dn 1 ) 46 { = ok T } {}
-        }
-    }
-    ^ ok
+@ __lower_at ( Slice u ) t i k → i {
+    : i c ( slice_byte t k )
+    ^ ? & >= c 65 <= c 90 + c 32 c
 }
 
-@ __path_match s reqpath s cookiepath → b {
-    : String r ( string_with_cap 8 ) ( string_push_str r reqpath )
-    : String cp ( string_with_cap 8 ) ( string_push_str cp cookiepath )
-    : i rn ( string_len r )
-    : i cn ( string_len cp )
-    : ~ b ok F
-    ? ( string_eq r cp ) { = ok T } {
-        ? ( string_starts_with r cookiepath ) {
-            // prefix: ok if cookie-path ends in '/' or the next req char is '/'
-            ? > cn 0 {
-                ? == ( string_get cp - cn 1 ) 47 { = ok T } {
-                    ? & < cn rn == ( string_get r cn ) 47 { = ok T } {}
-                }
-            } {}
-        } {}
+@ __domain_match ( Slice u ) host ( Slice u ) domain b host_only → b {
+    : i dn ( slice_len [u] domain )
+    : i before - ( slice_len [u] host ) dn
+    ? < before 0 { ^ F } {}
+    // a subdomain: the host ends with the domain, behind a '.'
+    ? > before 0 { ? | host_only != ( slice_byte host - before 1 ) 46 { ^ F } {} } {}
+    : ~ i k 0
+    ~ < k dn {
+        ? != ( __lower_at host + before k ) ( __lower_at domain k ) { ^ F } {}
+        = k + k 1
     }
-    ^ ok
+    ^ T
+}
+
+@ __path_match ( Slice u ) reqpath ( Slice u ) cookiepath → b {
+    : i rn ( slice_len [u] reqpath )
+    : i cn ( slice_len [u] cookiepath )
+    ? | > cn rn ! ( slice_bytes_eq ( slice_prefix [u] reqpath ? > cn rn rn cn ) cookiepath ) { ^ F } {}
+    ? | == cn rn == cn 0 { ^ == cn rn } {}
+    // a prefix: it ends in '/', or the request goes on with one
+    ^ | == ( slice_byte cookiepath - cn 1 ) 47 == ( slice_byte reqpath cn ) 47
 }
 
 // ── parse one Set-Cookie value ───────────────────────────────────────
@@ -210,100 +205,69 @@ $ `stdlib/std/time.nu`
 
 // ── jar mutation + query ─────────────────────────────────────────────
 
-@ __vget_i ( Vec i ) v i k → i {
-    ^ ?? ( vec_get [i] v k ) { T x → x F _ → 0 }
-}
-
-// Drop any stored cookie with the same (name, domain, path) as `c`
-// (RFC 6265 identity). The jar holds at most one such, so we stop at
-// the first hit; removal is swap-with-last (order is not significant —
-// cookie_jar_header sorts on its own).
-@ __jar_remove CookieJar j Cookie c → v {
+// Where the cookie of the same (name, domain, path) as `c` stands (RFC 6265
+// identity: the jar holds at most one), or -1.
+@ __jar_find CookieJar j Cookie c → i {
     : ~ i k 0
     ~ < k ( vec_len [Cookie] . j cookies ) {
-        : ~ b hit F
-        ?? ( vec_get [Cookie] . j cookies k ) {
-            T e → { = hit & & ( string_eq . e name . c name ) ( string_eq . e domain . c domain ) ( string_eq . e path . c path ) }
-            F _ → {}
-        }
-        ? hit {
-            // Swap-remove: the last cookie takes the slot, the matched one
-            // is popped off the end and dropped.
-            : b _s ( vec_swap [Cookie] . j cookies k - ( vec_len [Cookie] . j cookies ) 1 )
-            : ?Cookie gone ( vec_pop [Cookie] . j cookies )
-            = k ( vec_len [Cookie] . j cookies )  // unique → done
-        } { = k + k 1 }
+        : Cookie e ( vec_at [Cookie] . j cookies k )
+        ? & & ( string_eq . e name . c name ) ( string_eq . e domain . c domain ) ( string_eq . e path . c path ) { ^ k } {}
+        = k + k 1
     }
+    ^ -1
 }
+
+// Where a new cookie goes whose path has `len` bytes: after every one with a
+// path as long or longer.
+@ __jar_place CookieJar j i len → i {
+    : ~ i lo 0
+    : ~ i hi ( vec_len [Cookie] . j cookies )
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        ? < ( string_len . ( vec_at [Cookie] . j cookies mid ) path ) len { = hi mid } { = lo + mid 1 }
+    }
+    ^ lo
+}
+
+@ __cookie_dead Cookie c i now → b { ^ & != . c expires -1 <= . c expires now }
 
 @ cookie_jar_set CookieJar j s setcookie s host s path i now → b {
     ^ ?? ( cookie_parse setcookie host path now ) {
         F _ → F
         T c → {
-            ( __jar_remove j c )
-            ? & != . c expires -1 <= . c expires now {
-                // already expired → deletion only
-            } {
-                ( vec_push [Cookie] . j cookies c )
+            : ~ i at ( __jar_find j c )
+            : b dies ( __cookie_dead c now )
+            // (one that has expired is no longer in the jar, §5.3, and leaves
+            // nothing to the cookie that follows it)
+            ? && >= at 0 || dies ( __cookie_dead ( vec_at [Cookie] . j cookies at ) now ) {
+                : ?Cookie _gone ( vec_remove [Cookie] . j cookies at )
+                = at -1
+            } {}
+            ? dies {} {
+                // (a cookie given again keeps its place: its creation time is
+                // the old one's, §5.3)
+                ? >= at 0 { ( vec_put [Cookie] . j cookies at c ) } { : b _in ( vec_insert [Cookie] . j cookies ( __jar_place j ( string_len . c path ) ) c ) }
             }
             T
         }
     }
 }
 
-@ __cookie_path_len CookieJar j i idx → i {
-    ^ ?? ( vec_get [Cookie] . j cookies idx ) { T c → ( string_len . c path ) F _ → 0 }
-}
-
-// Insertion sort of `idxs` by cookie path length, longest first
-// (RFC 6265 §5.4: more specific paths sort earlier). Stable on ties.
-@ __sort_by_path_desc CookieJar j ( Vec i ) idxs → v {
-    : i n ( vec_len [i] idxs )
-    : ~ i i 1
-    ~ < i n {
-        : i cur ( __vget_i idxs i )
-        : i curlen ( __cookie_path_len j cur )
-        : ~ i jx - i 1
-        ~ & >= jx 0 < ( __cookie_path_len j ( __vget_i idxs jx ) ) curlen {
-            : b _s ( vec_set [i] idxs + jx 1 ( __vget_i idxs jx ) )
-            = jx - jx 1
-        }
-        : b _t ( vec_set [i] idxs + jx 1 cur )
-        = i + i 1
-    }
-}
-
 @ cookie_jar_header CookieJar j s host s path b secure i now → String {
-    : ( Vec i ) idxs ( vec_new [i] )
+    : ( Slice u ) h ( slice_of_str host )
+    : ( Slice u ) p ( slice_of_str path )
+    : String out ( string_with_cap 64 )
     : ~ i k 0
     ~ < k ( vec_len [Cookie] . j cookies ) {
-        ?? ( vec_get [Cookie] . j cookies k ) {
-            T c → {
-                : ~ b keep T
-                ? & != . c expires -1 <= . c expires now { = keep F } {}
-                ? & . c secure ! secure { = keep F } {}
-                ? keep { ? ( __domain_match host ( string_data . c domain ) . c host_only ) {} { = keep F } } {}
-                ? keep { ? ( __path_match path ( string_data . c path ) ) {} { = keep F } } {}
-                ? keep { ( vec_push [i] idxs k ) } {}
-            }
-            F _ → {}
-        }
+        : Cookie c ( vec_at [Cookie] . j cookies k )
+        : b dead | ( __cookie_dead c now ) & . c secure ! secure
+        ? & & ! dead ( __domain_match h ( string_bytes . c domain ) . c host_only ) ( __path_match p ( string_bytes . c path ) ) {
+            ? > ( string_len out ) 0 { ( string_push_str out `; ` ) } {}
+            ( string_append out . c name )
+            ( string_push_char out 61 )  // '='
+            ( string_append out . c value )
+        } {}
         = k + k 1
-    }
-    ( __sort_by_path_desc j idxs )
-    : String out ( string_with_cap 64 )
-    : ~ i m 0
-    ~ < m ( vec_len [i] idxs ) {
-        ?? ( vec_get [Cookie] . j cookies ( __vget_i idxs m ) ) {
-            T c → {
-                ? > m 0 { ( string_push_str out `; ` ) } {}
-                ( string_push_str out ( string_data . c name ) )
-                ( string_push_char out 61 )  // '='
-                ( string_push_str out ( string_data . c value ) )
-            }
-            F _ → {}
-        }
-        = m + m 1
     }
     ^ out
 }

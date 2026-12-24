@@ -106,16 +106,7 @@ $ `stdlib/core/vec.nu`
     ^ out
 }
 
-@ __substr_to_string s p i from i len → String {
-    : i n ( nurl_str_len p )
-    : String out ( string_with_cap len )
-    : ~ i i 0
-    ~ < i len {
-        ( string_push_char out ( nurl_str_at p n + from i ) )
-        = i + i 1
-    }
-    ^ out
-}
+@ __substr_to_string s p i from i len → String { ^ ( string_from_slice ( slice_of_str p ) from len ) }
 
 // Index of the last byte of `p` that is not a trailing separator, or 0
 // when `p` is empty or made of separators only. POSIX basename and
@@ -329,7 +320,9 @@ $ `stdlib/core/vec.nu`
 }
 
 @ __collect_segments s p i pos → ( Vec String ) {
-    : i n ( nurl_str_len p )
+    // (measured once: each segment is cut out of this view)
+    : ( Slice u ) text ( slice_of_str p )
+    : i n ( slice_len [u] text )
     : ( Vec String ) out ( vec_new [String] )
     : ~ i i pos
     : ~ b going T
@@ -345,7 +338,7 @@ $ `stdlib/core/vec.nu`
             }
             : i seg_len - i s
             ? > seg_len 0 {
-                ( vec_push [String] out ( __substr_to_string p s seg_len ) )
+                ( vec_push [String] out ( string_from_slice text s seg_len ) )
             } {}
             ? >= i n { = going F } {
                 : ~ b skip_sep T

@@ -1,12 +1,26 @@
 # Changelog
 
+## [0.10.0] — 2026-12-24
+
+Requires NURL 0.105.0.
+
+### Added
+
+- `pg_copy_rows` with `pg_put_i` and its kin: rows of typed values into a table through `COPY`, in the binary format where every column has a type known here, else as text. A value of another type, too few or too many are an error, and that row is left out.
+- `pg_copy_in` and `pg_copy_out`: `COPY … FROM STDIN` and `TO STDOUT` in any format, text, CSV or binary.
+- Per million rows of four columns, in CPU of the client: 0.036 s in (tokio-postgres 0.7: 0.044 s), 0.047 s out (0.081 s). Memory does not grow with the data.
+
+### Changed
+
+- Values and messages are written word by word and not byte by byte.
+
 ## [0.9.0] — 2026-12-24
 
 Requires NURL 0.105.0.
 
 ### Added
 
-- `pg_stream`, `pg_next` and `pg_current`: a result read row by row, in a transaction, with a batch of it in memory at a time. Ten million rows of four columns took the whole program 4.4 MB and 1.9 s of CPU, a hundred thousand 4.0 MB.
+- `pg_stream`, `pg_next` and `pg_current`: a result read row by row, in a transaction, with a batch of it in memory at a time. Ten million rows of four columns took the whole program 4.4 MB, a hundred thousand 4.0 MB; a million took 0.10 s of CPU, and 0.14 s with tokio-postgres 0.7.
 
 ## [0.8.0] — 2026-12-24
 

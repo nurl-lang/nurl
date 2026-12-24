@@ -123,6 +123,8 @@ it has no end to say any more: ok
 what the client sent is still there: ok
 and its end behind it: ok
 a connection that is over wakes nobody: ok
+and is not in the way of the next: ok
+which is established: ok
 once both have closed, no connection is kept: ok
 the side that ended first waits: ok
 only that wait keeps a connection: ok

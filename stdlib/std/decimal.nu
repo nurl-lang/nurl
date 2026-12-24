@@ -58,125 +58,86 @@ $ `stdlib/std/bigint.nu`
 
 // ── internal bigint helpers ─────────────────────────────────────────
 
-// 10^d as a BigInt (d ≥ 0).
-@ __dec_pow10 i d → BigInt {
-    : ~ BigInt acc ( bigint_from_i 1 )
-    : BigInt ten ( bigint_from_i 10 )
-    : ~ i k 0
-    ~ < k d {
-        : BigInt nx ( bigint_mul acc ten )
-        = acc nx
-        = k + k 1
-    }
-    ^ acc
-}
-
-// `c × 10^delta` as a fresh BigInt (delta ≥ 0). delta == 0 still returns
-// a fresh copy, so callers can always free the source.
+// `c × 10^delta` as a fresh BigInt.
 @ __dec_scaleup BigInt c i delta → BigInt {
-    : BigInt p ( __dec_pow10 delta )
-    : BigInt r ( bigint_mul c p )
-    ^ r
+    ? <= delta 0 { ^ ( bigint_clone c ) } {}
+    ^ ( bigint_mul c ( bigint_pow10 delta ) )
 }
 
-// True iff non-negative `x` is odd.
-@ __bigint_is_odd BigInt x → b {
-    : BigInt two ( bigint_from_i 2 )
-    : BigInt r ( bigint_rem x two )
-    : b odd ! ( bigint_is_zero r )
-    ^ odd
-}
-
-// round-half-to-even( num / den ), both NON-NEGATIVE, den > 0. Returns a
-// fresh non-negative BigInt.
+// num / den rounded half to even, for a den that is not 0.
 @ __dec_round_div BigInt num BigInt den → BigInt {
-    : BigInt q ( bigint_div num den )
-    : BigInt r ( bigint_rem num den )
-    : BigInt twor ( bigint_add r r )  // 2·remainder
-    : i c ( bigint_cmp twor den )
-    // 2r > den → round up; 2r < den → round down (keep q);
-    // 2r == den (exactly half) → round to even.
-    : ~ b bump F
-    ? > c 0 { = bump T } {
-        ? == c 0 { ? ( __bigint_is_odd q ) { = bump T } {} } {}
-    }
-    ? bump {
-        : BigInt one ( bigint_from_i 1 )
-        : BigInt res ( bigint_add q one )
-        ^ res
-    } {}
-    ^ q
+    : BigDivRem d ( bigint_divrem num den )
+    ? ( bigint_is_zero . d rem ) { ^ . d quot } {}
+    // 2·|rem| against |den|: the two are taken from each other, and what is
+    // left has the sign of the remainder when that was the larger. Above a
+    // half goes away from zero, a half does when the quotient is odd.
+    : BigInt twice ( bigint_add . d rem . d rem )
+    : b same == . num neg . den neg
+    : BigInt past ? same ( bigint_sub twice den ) ( bigint_add twice den )
+    : b up ? ( bigint_is_zero past ) & ! ( bigint_is_zero . d quot ) == 0 ( bigint_trailing_zero_bits . d quot ) == . past neg . num neg
+    ? up { ^ ( bigint_add . d quot ( bigint_from_i ? same 1 -1 ) ) } {}
+    ^ . d quot
 }
 
 // ── add / sub / mul / cmp ───────────────────────────────────────────
 
-@ __dec_max_scale Decimal a Decimal b → i {
-    ^ ? > . a scale . b scale . a scale . b scale
-}
-
+// (A coefficient is scaled up only when the scales differ: the other one is
+// used where it is.)
 @ dec_add Decimal a Decimal b → Decimal {
-    : i s ( __dec_max_scale a b )
-    : BigInt ca ( __dec_scaleup . a coeff - s . a scale )
-    : BigInt cb ( __dec_scaleup . b coeff - s . b scale )
-    : BigInt sum ( bigint_add ca cb )
-    ^ @ Decimal { sum s }
+    : i up - . b scale . a scale
+    ? > up 0 { ^ @ Decimal { ( bigint_add ( __dec_scaleup . a coeff up ) . b coeff ) . b scale } } {}
+    ? < up 0 { ^ @ Decimal { ( bigint_add . a coeff ( __dec_scaleup . b coeff - 0 up ) ) . a scale } } {}
+    ^ @ Decimal { ( bigint_add . a coeff . b coeff ) . a scale }
 }
 
 @ dec_sub Decimal a Decimal b → Decimal {
-    : i s ( __dec_max_scale a b )
-    : BigInt ca ( __dec_scaleup . a coeff - s . a scale )
-    : BigInt cb ( __dec_scaleup . b coeff - s . b scale )
-    : BigInt diff ( bigint_sub ca cb )
-    ^ @ Decimal { diff s }
+    : i up - . b scale . a scale
+    ? > up 0 { ^ @ Decimal { ( bigint_sub ( __dec_scaleup . a coeff up ) . b coeff ) . b scale } } {}
+    ? < up 0 { ^ @ Decimal { ( bigint_sub . a coeff ( __dec_scaleup . b coeff - 0 up ) ) . a scale } } {}
+    ^ @ Decimal { ( bigint_sub . a coeff . b coeff ) . a scale }
 }
 
 @ dec_mul Decimal a Decimal b → Decimal {
-    : BigInt c ( bigint_mul . a coeff . b coeff )
-    ^ @ Decimal { c + . a scale . b scale }
+    ^ @ Decimal { ( bigint_mul . a coeff . b coeff ) + . a scale . b scale }
 }
 
 @ dec_cmp Decimal a Decimal b → i {
-    : i s ( __dec_max_scale a b )
-    : BigInt ca ( __dec_scaleup . a coeff - s . a scale )
-    : BigInt cb ( __dec_scaleup . b coeff - s . b scale )
-    : i c ( bigint_cmp ca cb )
-    ^ c
+    : i up - . b scale . a scale
+    ? > up 0 { ^ ( bigint_cmp ( __dec_scaleup . a coeff up ) . b coeff ) } {}
+    ? < up 0 { ^ ( bigint_cmp . a coeff ( __dec_scaleup . b coeff - 0 up ) ) } {}
+    ^ ( bigint_cmp . a coeff . b coeff )
 }
 
 // ── rescale / round / normalize ─────────────────────────────────────
 
 @ dec_rescale Decimal d i target → Decimal {
-    ? == target . d scale { ^ ( dec_clone d ) } {}
-    ? > target . d scale {
-        : BigInt c ( __dec_scaleup . d coeff - target . d scale )
-        ^ @ Decimal { c target }
-    } {}
-    // fewer digits: drop (scale - target) with banker's rounding.
     : i drop - . d scale target
-    : BigInt div ( __dec_pow10 drop )
-    : BigInt c0 . d coeff
-    : b neg & ! ( bigint_is_zero c0 ) . c0 neg
-    : BigInt mag ? neg ( bigint_neg c0 ) ( bigint_clone c0 )
-    : BigInt rq ( __dec_round_div mag div )
-    : BigInt coeff ? neg ( bigint_neg rq ) ( bigint_clone rq )
-    ^ @ Decimal { coeff target }
+    ? <= drop 0 { ^ @ Decimal { ( __dec_scaleup . d coeff - 0 drop ) target } } {}
+    // fewer digits: drop them with banker's rounding.
+    ^ @ Decimal { ( __dec_round_div . d coeff ( bigint_pow10 drop ) ) target }
 }
 
 @ dec_round Decimal d i places → Decimal { ^ ( dec_rescale d places ) }
 
 @ dec_normalize Decimal d → Decimal {
+    ? ( bigint_is_zero . d coeff ) { ^ ( dec_zero ) } {}
     : ~ BigInt c ( bigint_clone . d coeff )
     : ~ i s . d scale
-    : BigInt ten ( bigint_from_i 10 )
-    : ~ b going T
-    ~ & going > s 0 {
-        : BigInt r ( bigint_rem c ten )
-        : b divisible ( bigint_is_zero r )
-        ? divisible {
-            : BigInt q ( bigint_div c ten )
-            = c q
-            = s - s 1
-        } { = going F }
+    // 10^k divides only what 2^k divides, so there are no more zeros to drop
+    // than `c` has zero bits at its low end; how many there are is found by
+    // its binary digits, from the top.
+    : i bits ( bigint_trailing_zero_bits c )
+    : i most ? < bits s bits s
+    : ~ i step ? > most 0 << 1 - 63 ( nurl_clz most ) 0
+    ~ > step 0 {
+        ? <= step s {
+            : BigDivRem p ( bigint_divrem c ( bigint_pow10 step ) )
+            ? ( bigint_is_zero . p rem ) {
+                = c . p quot
+                = s - s step
+            } {}
+        } {}
+        = step / step 2
     }
     ^ @ Decimal { c s }
 }
@@ -185,53 +146,35 @@ $ `stdlib/std/bigint.nu`
 
 @ dec_div Decimal a Decimal b i scale → !Decimal DecErr {
     ? ( bigint_is_zero . b coeff ) { ^ @ !Decimal DecErr { F DecDivZero } } {}
-    // result = (a.coeff·10^(scale+b.scale)) / (b.coeff·10^a.scale)
-    : BigInt num ( __dec_scaleup . a coeff + scale . b scale )
-    : BigInt den ( __dec_scaleup . b coeff . a scale )
-    : b negN & ! ( bigint_is_zero num ) . num neg
-    : b negD & ! ( bigint_is_zero den ) . den neg
-    : BigInt aN ? negN ( bigint_neg num ) ( bigint_clone num )
-    : BigInt aD ? negD ( bigint_neg den ) ( bigint_clone den )
-    : BigInt q ( __dec_round_div aN aD )
-    : b rneg != negN negD
-    : BigInt coeff ? rneg ( bigint_neg q ) ( bigint_clone q )
-    ^ @ !Decimal DecErr { T @ Decimal { coeff scale } }
+    // result = a.coeff·10^(scale + b.scale − a.scale) / b.coeff
+    : i up - + scale . b scale . a scale
+    : BigInt q ? >= up 0 ( __dec_round_div ( __dec_scaleup . a coeff up ) . b coeff ) ( __dec_round_div . a coeff ( __dec_scaleup . b coeff - 0 up ) )
+    ^ @ !Decimal DecErr { T @ Decimal { q scale } }
 }
 
 // ── string I/O ──────────────────────────────────────────────────────
 
 @ dec_to_string Decimal d → String {
     : String signed ( bigint_to_string . d coeff )
-    : s ss ( string_data signed )
-    : i ssn ( string_len signed )
-    : b neg & > ssn 0 == ( nurl_str_at ss ssn 0 ) 45
-    : i dstart ? neg 1 0
-    : i dlen - ssn dstart  // count of magnitude digits
     : i scale . d scale
-    : String out ( string_with_cap + + dlen scale 4 )
-    ? neg { ( string_push_char out 45 ) } {}
-    ? == scale 0 {
-        : ~ i k dstart
-        ~ < k ssn { ( string_push_char out ( nurl_str_at ss ssn k ) ) = k + k 1 }
+    ? == scale 0 { ^ signed } {}
+    : ( Slice u ) t ( string_bytes signed )
+    : i n ( slice_len [u] t )
+    : i start ? . . d coeff neg 1 0
+    : i whole - - n start scale  // how many digits stand before the point
+    : String out ( string_with_cap + n ? > whole 0 1 - 2 whole )
+    ? > whole 0 {
+        ( string_push_window out t 0 + start whole )
+        ( string_push_char out 46 )  // '.'
+        ( string_push_window out t + start whole scale )
         ^ out
     } {}
-    ? > dlen scale {
-        // integer part has (dlen - scale) digits
-        : i split + dstart - dlen scale
-        : ~ i k dstart
-        ~ < k split { ( string_push_char out ( nurl_str_at ss ssn k ) ) = k + k 1 }
-        ( string_push_char out 46 )  // '.'
-        = k split
-        ~ < k ssn { ( string_push_char out ( nurl_str_at ss ssn k ) ) = k + k 1 }
-    } {
-        // |value| < 1 : "0." then (scale - dlen) leading zeros then digits
-        ( string_push_char out 48 )  // '0'
-        ( string_push_char out 46 )  // '.'
-        : ~ i z 0
-        ~ < z - scale dlen { ( string_push_char out 48 ) = z + z 1 }
-        : ~ i k dstart
-        ~ < k ssn { ( string_push_char out ( nurl_str_at ss ssn k ) ) = k + k 1 }
-    }
+    // |value| < 1: "0." then the zeros down to the first digit
+    ? == start 1 { ( string_push_char out 45 ) } {}
+    ( string_push_str out `0.` )
+    : ~ i z whole
+    ~ < z 0 { ( string_push_char out 48 ) = z + z 1 }
+    ( string_push_window out t start - n start )
     ^ out
 }
 

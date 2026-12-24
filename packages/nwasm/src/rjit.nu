@@ -86,6 +86,9 @@ $ `ra.nu`
     ( Vec i ) cs_nr  // … its result count (the site's slow stub needs all four) …
     ( Vec i ) cs_kind  // … 1 for a register-argument site …
     ( Vec i ) cs_np  // … and its argument count
+    ( Vec i ) ci_j  // indirect call sites × 3: the jumps to the site's slow stub …
+    ( Vec i ) ci_b  // … where the stub comes back to …
+    ( Vec i ) ci_r  // … and the record
     ( Vec i ) depth  // per record: loop weight (8^depth, capped)
     ( Vec i ) callr  // records that clobber caller-saved registers, ascending
     ( Vec i ) tgt  // per record: 1 when some branch targets it
@@ -175,7 +178,9 @@ $ `ra.nu`
 
 @ rjs_keep → i { ^ 33 }  // 1: a move must leave the flags alone (rj_move)
 
-@ rjs_nst → i { ^ 34 }
+@ rjs_ci → i { ^ 34 }  // 1: some call goes through the table by way of memory (rj_e_viatable)
+
+@ rjs_nst → i { ^ 35 }
 
 @ rj_get inout Rj c i k → i { ^ ( vec_at [i] . c st k ) }
 
@@ -467,6 +472,8 @@ $ `ra.nu`
 @ rj_lab_entry inout Rj c → i { ^ + ( rj_get c ( rjs_n ) ) 6 }  // the memory entry (+28)
 
 @ rj_lab_fast inout Rj c → i { ^ + ( rj_get c ( rjs_n ) ) 7 }  // the register-argument entry
+
+@ rj_lab_table inout Rj c → i { ^ + ( rj_get c ( rjs_n ) ) 8 }  // the tail of the calls through the table
 
 // condition nibbles: o 0 no 1 b 2 ae 3 e 4 ne 5 be 6 a 7 s 8 ns 9 p 10 np 11 l 12 ge 13 le 14 g 15
 // compare micro-op (56..75) → the nibble that means "true"
@@ -2772,16 +2779,21 @@ $ `ra.nu`
 // A callee with at most five parameters and at most one result gets a
 // second, FAST entry: argument k arrives in rj_areg(k), the result leaves
 // in rax, and nothing is stored to or reloaded from the caller's window.
-// rcx is still the callee's frame base and rsi the window (the slab-full
-// path spills the arguments there), rdi the context. Neither side keeps
-// r8/r9/r10 as invariants across a fast call: tier 8 rematerialises the
-// anchor wherever it reads it, reserves r9 for the globals base only in
-// a function that touches globals (and reloads it after every call), and
-// reads the memory size from the context. The memory entry (+28) — the
-// driver's, the template tier's and the bridges' way in — is a wrapper:
-// it loads the window into the argument registers, calls the fast entry,
-// stores the result back and re-establishes the invariants its callers
-// rely on.
+// rcx is still the callee's frame base, rdi the context. The caller's
+// window has no part in it, so rsi is free; a frame that does not fit the
+// slab puts the arguments into its own first words and runs on the
+// interpreter from there. Neither side keeps r8/r9/r10 as invariants across
+// a fast call: tier 8 rematerialises the anchor wherever it reads it,
+// reserves r9 for the globals base only in a function that touches globals
+// (and reloads it after every call), and reads the memory size from the
+// context. The memory entry (+28) — the driver's, the template tier's and
+// the bridges' way in — is a wrapper: it loads the window into the argument
+// registers, calls the fast entry, stores the result back and re-establishes
+// the invariants its callers rely on.
+//
+// A call through the table takes the same way in: every function index has
+// a descriptor, {signature id, fast entry}, and the id is there only once
+// the entry is (rj_e_callind).
 @ rj_areg i k → i {
     ? == k 0 { ^ 2 } {}  // rdx
     ? == k 1 { ^ 0 } {}  // rax
@@ -2842,6 +2854,11 @@ $ `ra.nu`
     ( rj_b c 76 ) ( rj_b c 139 ) ( rj_b c 87 ) ( rj_b c 16 )  // mov r10,[rdi+16]
 }
 
+// does the function keep the caller's window (rsi) for its results? A
+// register-ABI one has no use for it; a frameless one saves rsi only when a
+// web takes it.
+@ rj_window inout Rj c → b { ^ & != 1 ( rj_get c ( rjs_fast ) ) | ! ( rj_frameless c ) ( rj_uses c 6 ) }
+
 // the args pointer's stack offset: above the saved context when rdi was handed out
 @ rj_argsp inout Rj c → i { ^ ? ( rj_uses c 7 ) 8 0 }
 
@@ -2850,11 +2867,11 @@ $ `ra.nu`
 // lea rcx,[rbx + 8*step] — the callee's frame base (the end of ours): past
 // our slots, and at least as far as our entry pushed on the host's stack —
 // the return address, rbx, rsi, rdi, the callee-saved registers — which the
-// slab check bounds that way too (__jit_run). One more for a function with a
+// slab check bounds that way too (__jit_run). Two more for a function with a
 // register-argument entry: called through its memory entry, a wrapper, there
-// is that call's return address as well.
+// are that call's return address and the window's pointer as well.
 @ rj_frame_end inout Rj c → v {
-    : ~ i step + ? ( rj_uses c 7 ) 4 3 ( rj_get c ( rjs_fast ) )
+    : ~ i step + + ? ( rj_uses c 7 ) 3 2 ? ( rj_window c ) 1 0 * ( rj_get c ( rjs_fast ) ) 2
     : ~ i k 0
     ~ < k 5 { ? ( rj_uses c ( rj_saved k ) ) { = step + step 1 } {} = k + k 1 }
     : i ns ( rj_get c ( rjs_ns ) )
@@ -2874,6 +2891,27 @@ $ `ra.nu`
     }
 }
 
+// a register-ABI call's arguments into rdx, rax, r9, r10, r8, and use oi (≥ 0:
+// a table index) into rcx, as one parallel copy; rdi is the context behind it
+@ rj_args_regs inout Rj c i r i np i oi → v {
+    : ( Vec i ) dl ( vec_new [i] )
+    : ( Vec i ) ds ( vec_new [i] )
+    : ( Vec i ) sl ( vec_new [i] )
+    : ( Vec i ) ss ( vec_new [i] )
+    : ~ i k 0
+    ~ < k np {
+        : i o ( rj_u c r k )
+        ( vec_push [i] dl ( rj_areg k ) ) ( vec_push [i] ds -1 )
+        ( vec_push [i] sl ( rj_uloc c o ) ) ( vec_push [i] ss ( rj_us c o ) )
+        = k + k 1
+    }
+    ? >= oi 0 { ( vec_push [i] dl 1 ) ( vec_push [i] ds -1 ) ( vec_push [i] sl ( rj_uloc c oi ) ) ( vec_push [i] ss ( rj_us c oi ) ) } {}
+    ( rj_pmove c dl ds sl ss )
+    = k 0
+    ~ < k np { ? ( rj_argext c r k ( rj_u c r k ) ) { ( rj_movsxd c ( rj_areg k ) ( rj_areg k ) ) } {} = k + k 1 }
+    ( rj_restore_ctx c )
+}
+
 @ rj_e_call inout Rj c i r → v {
     : i op ( rj_rw c r 0 )
     : i fx ( rj_rw c r 1 )
@@ -2886,25 +2924,9 @@ $ `ra.nu`
     : b direct & == op 50 >= fx nimp
     : b fast & direct ( rj_fastsig sig )
     ? fast {
-        // a register-argument call: the arguments go straight into rdx,
-        // rax, r9, r10, r8 (one parallel copy), nothing through memory
-        : ( Vec i ) dl ( vec_new [i] )
-        : ( Vec i ) ds ( vec_new [i] )
-        : ( Vec i ) sl ( vec_new [i] )
-        : ( Vec i ) ss ( vec_new [i] )
-        = k 0
-        ~ < k np {
-            : i o ( rj_u c r k )
-            ( vec_push [i] dl ( rj_areg k ) ) ( vec_push [i] ds -1 )
-            ( vec_push [i] sl ( rj_uloc c o ) ) ( vec_push [i] ss ( rj_us c o ) )
-            = k + k 1
-        }
-        ( rj_pmove c dl ds sl ss )
-        = k 0
-        ~ < k np { ? ( rj_argext c r k ( rj_u c r k ) ) { ( rj_movsxd c ( rj_areg k ) ( rj_areg k ) ) } {} = k + k 1 }
-        ( rj_restore_ctx c )
+        // a register-argument call: nothing goes through memory
+        ( rj_args_regs c r np -1 )
         ( rj_frame_end c )
-        ( rj_lea c 1 6 3 -1 0 * ab 8 )  // lea rsi,[rbx+argbase*8] — the window, for the slab-full path
         ( rj_b c 232 ) ( rj_d c 0 )  // call rel32
         ? == fx ( rj_get c ( rjs_fidx ) ) {
             ( vec_push [i] . c pat_at - ( rj_here c ) 4 ) ( vec_push [i] . c pat_rec ( rj_lab_fast c ) )
@@ -3337,7 +3359,8 @@ $ `ra.nu`
 @ rj_epilogue inout Rj c → v {
     : i used ( rj_get c ( rjs_used ) )
     ? ( rj_uses c 7 ) { ( rj_pop c 7 ) } {}  // the context, back in rdi for the caller
-    ? ( rj_frameless c ) { ? ( rj_uses c 6 ) { ( rj_pop c 6 ) } {} } { ( rj_pop c 6 ) ( rj_pop c 3 ) }  // rsi, rbx
+    ? ( rj_window c ) { ( rj_pop c 6 ) } {}
+    ? ( rj_frameless c ) {} { ( rj_pop c 3 ) }
     : ~ i k 4
     ~ >= k 0 {
         : i l ( rj_saved k )
@@ -3401,8 +3424,10 @@ $ `ra.nu`
             ? | != k 0 != np 1 { ( rj_rm c 0 1 0 139 ( rj_areg k ) 6 -1 0 * k 8 0 ) } {}  // mov A[k],[rsi+8k]
             = k + k 1
         }
+        ( rj_push c 6 )
         ( rj_b c 232 ) ( rj_d c 0 )  // call the fast entry
         ( vec_push [i] . c pat_at - ( rj_here c ) 4 ) ( vec_push [i] . c pat_rec ( rj_lab_fast c ) )
+        ( rj_pop c 6 )
         ? == nr 1 { ( rj_rm c 0 1 0 137 0 6 -1 0 0 0 ) } {}  // mov [rsi],rax
         // rdi is the context again (the fast body gave it back)
         ( rj_b c 73 ) ( rj_b c 184 ) ( rj_q c ( rj_get c ( rjs_spcell ) ) )  // movabs r8, anchor
@@ -3419,12 +3444,10 @@ $ `ra.nu`
         ? != 0 & ( rj_shr used l ) 1 { ( rj_push c l ) } {}
         = k + k 1
     }
-    ? ( rj_frameless c ) {
-        ? ( rj_uses c 6 ) { ( rj_push c 6 ) } {}  // rsi only when a web takes it
-        ? ( rj_uses c 7 ) { ( rj_push c 7 ) } {}
-    } {
-        ( rj_push c 3 ) ( rj_push c 6 )  // rbx, rsi (the args pointer, read back at RET)
-        ? ( rj_uses c 7 ) { ( rj_push c 7 ) } {}  // the context, when rdi is handed out
+    ? ( rj_frameless c ) {} { ( rj_push c 3 ) }
+    ? ( rj_window c ) { ( rj_push c 6 ) } {}
+    ? ( rj_uses c 7 ) { ( rj_push c 7 ) } {}  // the context, when rdi is handed out
+    ? ( rj_frameless c ) {} {
         ( rj_mov_rr c 1 3 1 )  // mov rbx,rcx
         ( rj_frame_end c )
         ( rj_rm c 0 1 0 59 1 7 -1 0 64 0 )  // cmp rcx,[rdi+64] — the slab end (ctx[8])
@@ -3505,12 +3528,13 @@ $ `ra.nu`
     // with the raw args pointer as its frame base; nothing was allocated
     // and no callee-saved register touched, so the entry pushes unwind
     ( vec_push [i] . c lab ( rj_here c ) )
-    ? == 1 ( rj_get c ( rjs_fast ) ) {  // register arguments → the window rsi still points at
+    ? == 1 ( rj_get c ( rjs_fast ) ) {
+        // register arguments → our frame's first words, a window as good as
+        // any (behind the slab's end there is room for them: __jit_state_init)
         : i np ( rj_get c ( rjs_np ) )
         : ~ i k 0
-        ~ < k np { ( rj_rm c 0 1 0 137 ( rj_areg k ) 6 -1 0 * k 8 0 ) = k + k 1 }
-    } {}
-    ( rj_rm c 0 1 0 139 3 4 -1 0 ( rj_argsp c ) 0 )  // mov rbx,[rsp(+8)] — the args pointer
+        ~ < k np { ( rj_stf c 1 k ( rj_areg k ) ) = k + k 1 }
+    } { ( rj_rm c 0 1 0 139 3 4 -1 0 ( rj_argsp c ) 0 ) }  // mov rbx,[rsp(+8)] — the args pointer
     ( rj_b c 72 ) ( rj_b c 199 ) ( rj_b c 71 ) ( rj_b c 32 ) ( rj_d c ( rj_get c ( rjs_fidx ) ) )  // mov qword[rdi+32], fidx
     ( rj_b c 72 ) ( rj_b c 199 ) ( rj_b c 71 ) ( rj_b c 40 ) ( rj_d c 0 )  // mov qword[rdi+40], 0
     ( rj_callout c 20 )
@@ -3522,6 +3546,7 @@ $ `ra.nu`
     ( rj_b c 191 ) ( rj_d c 12 ) ( rj_jmp c ( rj_stub_gate c ) )
     ( vec_push [i] . c lab 28 )  // n+6: the memory entry
     ( vec_push [i] . c lab ? > ( rj_get c ( rjs_fastoff ) ) 0 ( rj_get c ( rjs_fastoff ) ) 28 )  // n+7: the fast entry
+    ( rj_ci_stubs c )  // n+8: the tail of the calls through the table
     // one stub per direct call site, the target of its rel32 until the
     // callee is linked; [rsp] holds the site's return address. A site's
     // stub only spills its register arguments (a fast site) and names the
@@ -3539,6 +3564,7 @@ $ `ra.nu`
             : i snp ( vec_at [i] . c cs_np k )
             : ~ i j 0
             ~ < j snp { ( rj_stf c 1 + ab j ( rj_areg j ) ) = j + j 1 }
+            ( rj_lea c 1 6 3 -1 0 * ab 8 )  // lea rsi,[rbx+argbase*8]
         } {}
         ( rj_b c 72 ) ( rj_b c 199 ) ( rj_b c 71 ) ( rj_b c 40 ) ( rj_d c ab )  // mov qword[rdi+40], argbase
         ( rj_b c 184 ) ( rj_d c ( vec_at [i] . c cs_fx k ) )  // mov eax, fidx
@@ -3749,7 +3775,7 @@ $ `ra.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
     }
 }
 
@@ -4315,68 +4341,127 @@ $ `ra.nu`
     ( rj_reload_defs c r )
 }
 
-// call_indirect: resolve the table entry inline and call the callee's
-// direct entry; an index out of range, a null entry, a signature
-// mismatch, an import or a callee not compiled yet all take the bridge,
-// which traps with the interpreter's own message or runs the call there.
+// A call through the table. With the signature known here and arguments and
+// result that fit the registers, the site compares one word: the callee's
+// descriptor (__jit_publish) holds its signature's id only when it has a
+// register-argument entry, which stands beside it. Whatever else the entry is
+// — null, out of range, another signature, an import, a function not compiled
+// yet or compiled by the template tier — goes through the site's stub.
 @ rj_e_callind inout Rj c i r → v {
     : i ab ( rj_rw c r 2 )
     : i sig ( vec_at [i] . c rsig r )
     : i np ( rj_sig_np sig )
     : i nr ( rj_sig_nr sig )
     : i canon ( rj_sig_canon sig )
-    : ~ i k 0
-    ( rj_args_home c r np ab )
-    // the index first: arg0's load into rdx would clobber an index living there
     : i oi ( rj_u c r np )
-    ( rj_ldg c 0 ( rj_uloc c oi ) ( rj_us c oi ) 0 )
-    ( rj_mov32 c 0 0 )
-    ? == np 1 { : i o0 ( rj_u c r 0 ) ( rj_ldg c 2 ( rj_uloc c o0 ) ( rj_us c o0 ) 0 ) ? ( rj_argext c r 0 o0 ) { ( rj_movsxd c 2 2 ) } {} } {}  // arg0 rides in rdx
-    ( rj_restore_inv c )
-    ( rj_b c 72 ) ( rj_b c 137 ) ( rj_b c 71 ) ( rj_b c 32 )  // mov [rdi+32],rax — the index, for the bridge
-    : ( Vec i ) toBridge ( vec_new [i] )
-    : ~ i okj -1
-    ? >= canon 0 {
-        : i nimp ( rj_get c ( rjs_nimp ) )
-        ( rj_rm c 0 1 0 139 1 8 -1 0 ( rj_get c ( rjs_tbloff ) ) 0 )  // mov rcx,[r8+tbl] — the table's Vec
-        ( rj_rm c 0 1 0 59 0 1 -1 0 8 0 )  // cmp rax,[rcx+8] — its length
-        ( vec_push [i] toBridge ( rj_jcc_fwd c 3 ) )  // jae
-        ( rj_rm c 0 1 0 139 1 1 -1 0 0 0 )  // mov rcx,[rcx] — its data
-        ( rj_rm c 0 1 0 139 0 1 0 3 0 0 )  // mov rax,[rcx+rax*8] — the function index
-        ( rj_alu_ri c 1 7 0 >> - ( rj_get c ( rjs_tbloff ) ) ( rj_get c ( rjs_sigoff ) ) 3 )  // cmp rax, functions
-        ( vec_push [i] toBridge ( rj_jcc_fwd c 3 ) )  // jae — a null entry (-1)
-        ( rj_rm c 0 1 0 129 7 8 0 3 ( rj_get c ( rjs_sigoff ) ) 0 ) ( rj_d c canon )  // cmp qword[r8+sig+rax*8], canon
-        ( vec_push [i] toBridge ( rj_jcc_fwd c 5 ) )  // jne — a signature mismatch
-        ( rj_alu_ri c 1 5 0 nimp )  // sub rax, nimp
-        ( vec_push [i] toBridge ( rj_jcc_fwd c 2 ) )  // jb — an import
-        ( rj_rm c 0 1 0 139 0 8 0 3 16 0 )  // mov rax,[r8+16+rax*8] — its direct entry
-        ( rj_test_rr c 1 0 0 )
-        ( vec_push [i] toBridge ( rj_jcc_fwd c 4 ) )  // jz — not compiled yet
+    : ~ i k 0
+    : b fast & >= canon 0 ( rj_fastsig sig )
+    ? fast {
+        ( rj_args_regs c r np oi )
+        ( rj_mov32 c 1 1 )
+        ( rj_rm c 0 1 0 139 6 7 -1 0 72 0 )  // mov rsi,[rdi+72] — the table's Vec
+        ( rj_rm c 0 1 0 59 1 6 -1 0 8 0 )  // cmp rcx,[rsi+8] — its length
+        ( vec_push [i] . c ci_j ( rj_jcc_fwd c 3 ) )  // jae
+        ( rj_rm c 0 1 0 139 6 6 -1 0 0 0 )  // mov rsi,[rsi] — its data
+        ( rj_rm c 0 1 0 139 6 6 1 3 0 0 )  // mov rsi,[rsi+rcx*8] — the function index
+        ( rj_alu_ri c 1 7 6 ( rj_nfuncs c ) )  // cmp rsi, functions
+        ( vec_push [i] . c ci_j ( rj_jcc_fwd c 3 ) )  // jae — a null entry (-1)
+        ( rj_shift_ri c 1 4 6 4 )  // shl rsi,4
+        ( rj_rm c 0 1 0 3 6 7 -1 0 80 0 )  // add rsi,[rdi+80] — its descriptor
+        ( rj_rm c 0 1 0 129 7 6 -1 0 0 0 ) ( rj_d c canon )  // cmp qword[rsi], canon
+        ( vec_push [i] . c ci_j ( rj_jcc_fwd c 5 ) )  // jne
         ( rj_frame_end c )
-        ( rj_lea c 1 6 3 -1 0 * ab 8 )  // lea rsi,[rbx+argbase*8]
-        ( rj_b c 255 ) ( rj_b c 208 )  // call rax
-        = okj ( rj_jmp_fwd c )
-    } {}
-    : i nbj ( vec_len [i] toBridge )
-    = k 0
-    ~ < k nbj { ( rj_land c ( vec_at [i] toBridge k ) ) = k + k 1 }
-    ( rj_frame_end c ) ( rj_b c 73 ) ( rj_b c 137 ) ( rj_b c 8 )  // mov [r8],rcx
-    ( rj_b c 72 ) ( rj_b c 199 ) ( rj_b c 71 ) ( rj_b c 40 ) ( rj_d c ab )  // mov qword[rdi+40], argbase
-    ( rj_b c 72 ) ( rj_b c 199 ) ( rj_b c 71 ) ( rj_b c 56 ) ( rj_d c ( rj_rw c r 1 ) )  // mov qword[rdi+56], typeidx
-    ( rj_callout c 17 )
-    ? == nr 1 { ( rj_ldf c 1 0 ab ) } {}  // result 0 into rax, as the direct path leaves it
-    ? >= okj 0 { ( rj_land c okj ) } {}
+        ( rj_b c 255 ) ( rj_b c 86 ) ( rj_b c 8 )  // call [rsi+8]
+        ( vec_push [i] . c ci_b ( rj_here c ) ) ( vec_push [i] . c ci_r r )
+        ( rj_reglob c )
+        ( rj_set c ( rjs_raxs ) -1 )
+    } {
+        ( rj_args_home c r np ab )
+        ( rj_ldg c 1 ( rj_uloc c oi ) ( rj_us c oi ) 0 )
+        ( rj_mov32 c 1 1 )
+        ( rj_restore_ctx c )
+        ( rj_e_viatable c r )
+    }
     = k 0
     ~ < k nr {
         : i o ( rj_dd c r k )
         ? ( rj_dlive c o ) {
             : i dl ( rj_dloc c o )
-            ? == nr 1 { ? != dl ( rjl_mem ) { ( rj_stg c dl ( rj_ds c o ) 0 ) } {} } {
+            ? == nr 1 { ? | fast != dl ( rjl_mem ) { ( rj_stg c dl ( rj_ds c o ) 0 ) } {} } {
                 ? != dl ( rjl_mem ) { ( rj_move c dl ( rj_ds c o ) ( rjl_mem ) + ab k ) } {}
             }
         } {}
         = k + k 1
     }
+}
+
+// functions of the module, imports included
+@ rj_nfuncs inout Rj c → i { ^ >> - ( rj_get c ( rjs_tbloff ) ) ( rj_get c ( rjs_sigoff ) ) 3 }
+
+// The call of record r through memory: its arguments are in the window, the
+// table index in rcx. Leaves the results in the window and result 0 in rax.
+@ rj_e_viatable inout Rj c i r → v {
+    : i ab ( rj_rw c r 2 )
+    : i canon ( rj_sig_canon ( vec_at [i] . c rsig r ) )
+    ( rj_rm c 0 1 0 137 1 7 -1 0 32 0 )  // mov [rdi+32],rcx — the index
+    ( rj_rm c 0 1 0 199 0 7 -1 0 40 0 ) ( rj_d c ab )  // mov qword[rdi+40], argbase
+    ( rj_rm c 0 1 0 199 0 7 -1 0 56 0 ) ( rj_d c ( rj_rw c r 1 ) )  // mov qword[rdi+56], typeidx
+    ( rj_mov_ri c 2 ? < canon 0 -2 canon 0 )  // rdx: the signature (-2: no function has it)
+    ( rj_lea c 1 6 3 -1 0 * ab 8 )  // lea rsi,[rbx+argbase*8]
+    ( rj_frame_end c )
+    ( rj_b c 232 ) ( rj_d c 0 )  // call the shared tail
+    ( vec_push [i] . c pat_at - ( rj_here c ) 4 ) ( vec_push [i] . c pat_rec ( rj_lab_table c ) )
+    ( rj_set c ( rjs_ci ) 1 )
+}
+
+// The slow stubs of the sites, and the tail they share: a callee with a
+// memory entry is jumped to, everything else ends in the bridge, which traps
+// with the interpreter's message, runs an import or compiles the callee.
+@ rj_ci_stubs inout Rj c → v {
+    : i nci ( vec_len [i] . c ci_r )
+    : ~ i k 0
+    ~ < k nci {
+        : i r ( vec_at [i] . c ci_r k )
+        : i ab ( rj_rw c r 2 )
+        : i np ( rj_sig_np ( vec_at [i] . c rsig r ) )
+        : ~ i j 0
+        ~ < j 3 { ( rj_land c ( vec_at [i] . c ci_j + * 3 k j ) ) = j + j 1 }
+        = j 0
+        ~ < j np { ( rj_stf c 1 + ab j ( rj_areg j ) ) = j + j 1 }
+        ( rj_e_viatable c r )
+        ( rj_b c 233 ) ( rj_d c - - ( vec_at [i] . c ci_b k ) ( rj_here c ) 4 )  // jmp back
+        = k + k 1
+    }
+    ( vec_push [i] . c lab ( rj_here c ) )  // rj_lab_table
+    ? == 0 ( rj_get c ( rjs_ci ) ) { ^ v } {}
+    ( rj_b c 73 ) ( rj_b c 184 ) ( rj_q c ( rj_get c ( rjs_spcell ) ) )  // movabs r8, anchor
+    ( rj_rm c 0 1 0 139 0 7 -1 0 32 0 )  // mov rax,[rdi+32]
+    : ( Vec i ) toBridge ( vec_new [i] )
+    ( rj_rm c 0 1 0 139 9 8 -1 0 ( rj_get c ( rjs_tbloff ) ) 0 )  // mov r9,[r8+tbl] — the table's Vec
+    ( rj_rm c 0 1 0 59 0 9 -1 0 8 0 )  // cmp rax,[r9+8]
+    ( vec_push [i] toBridge ( rj_jcc_fwd c 3 ) )  // jae
+    ( rj_rm c 0 1 0 139 9 9 -1 0 0 0 )  // mov r9,[r9]
+    ( rj_rm c 0 1 0 139 0 9 0 3 0 0 )  // mov rax,[r9+rax*8] — the function index
+    ( rj_alu_ri c 1 7 0 ( rj_nfuncs c ) )
+    ( vec_push [i] toBridge ( rj_jcc_fwd c 3 ) )  // jae
+    ( rj_rm c 0 1 0 57 2 8 0 3 ( rj_get c ( rjs_sigoff ) ) 0 )  // cmp [r8+sig+rax*8],rdx
+    ( vec_push [i] toBridge ( rj_jcc_fwd c 5 ) )  // jne
+    ( rj_alu_ri c 1 5 0 ( rj_get c ( rjs_nimp ) ) )  // sub rax, imports
+    ( vec_push [i] toBridge ( rj_jcc_fwd c 2 ) )  // jb
+    ( rj_rm c 0 1 0 139 0 8 0 3 16 0 )  // mov rax,[r8+16+rax*8] — its memory entry
+    ( rj_test_rr c 1 0 0 )
+    ( vec_push [i] toBridge ( rj_jcc_fwd c 4 ) )  // jz — not compiled yet
+    ( rj_rm c 0 1 0 139 9 7 -1 0 24 0 ) ( rj_rm c 0 1 0 139 10 7 -1 0 16 0 )  // r9, r10: the invariants
+    ( rj_rm c 0 1 0 139 2 6 -1 0 0 0 )  // mov rdx,[rsi] — arg0 of a one-parameter callee
+    ( rj_b c 255 ) ( rj_b c 224 )  // jmp rax
+    : i nbj ( vec_len [i] toBridge )
+    = k 0
+    ~ < k nbj { ( rj_land c ( vec_at [i] toBridge k ) ) = k + k 1 }
+    ( rj_rm c 0 1 0 137 1 8 -1 0 0 0 )  // mov [r8],rcx — the driver may run guest code above us
+    ( rj_callout c 17 )
+    ( rj_rm c 0 1 0 139 0 7 -1 0 40 0 )  // mov rax,[rdi+40] — the argbase
+    ( rj_rm c 0 1 0 139 0 3 0 3 0 0 )  // mov rax,[rbx+rax*8] — result 0
+    ( rj_b c 195 )  // ret
 }
 
 // memory.copy (fc 10) and memory.fill (fc 11) without the bridge: the

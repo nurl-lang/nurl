@@ -82,8 +82,9 @@ run_gate() {  # run_gate <label> [nurlc flags...]
 
     # exitcode=23 is LSan's own convention for "leaks were found"; spelling it
     # out keeps the verdict readable when a future ASan default changes.
+    # intercept_strstr=0: build.sh says why (its --san ASAN_OPTIONS).
     LSAN_OPTIONS="${LSAN_OPTIONS:+${LSAN_OPTIONS}:}use_stacks=0" \
-    ASAN_OPTIONS="detect_leaks=1:exitcode=23:abort_on_error=0:halt_on_error=0:print_stacktrace=1" \
+    ASAN_OPTIONS="detect_leaks=1:exitcode=23:abort_on_error=0:halt_on_error=0:print_stacktrace=1:intercept_strstr=0" \
     UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=0" \
         "$NURLC" "$@" "$SRC" > "$ir" 2> "$err"
     local rc=$?

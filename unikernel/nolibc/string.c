@@ -18,6 +18,7 @@
  * because they would cost the loops their speed everywhere else.
  */
 #include "nolibc.h"
+#include "../../stdlib/nurl_find.h"
 
 void *memcpy(void *d, const void *s, nl_size_t n) {
     unsigned char *dst = (unsigned char *)d;
@@ -141,18 +142,13 @@ int strncmp(const char *a, const char *b, nl_size_t n) {
     return 0;
 }
 
-/* Plain search. glibc runs Two-Way, which wins on long needles and
- * loses on the short ones this actually sees; nurl_byte_substr in the
- * runtime made the same call for the same reason. */
+/* The runtime's own search (stdlib/nurl_find.h). */
 void *memmem(const void *hay, nl_size_t hlen, const void *needle, nl_size_t nlen) {
-    const unsigned char *h = (const unsigned char *)hay;
-    const unsigned char *n = (const unsigned char *)needle;
-    nl_size_t i;
-    if (nlen == 0) return (void *)h;
+    long long at;
+    if (nlen == 0) return (void *)hay;
     if (hlen < nlen) return 0;
-    for (i = 0; i + nlen <= hlen; i++)
-        if (h[i] == n[0] && memcmp(h + i, n, nlen) == 0) return (void *)(h + i);
-    return 0;
+    at = nurl__find((const unsigned char *)hay, hlen, (const unsigned char *)needle, nlen);
+    return at < 0 ? 0 : (void *)((const unsigned char *)hay + at);
 }
 
 char *strstr(const char *hay, const char *needle) {

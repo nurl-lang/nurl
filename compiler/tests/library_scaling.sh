@@ -1,0 +1,321 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 The NURL Project Developers
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# ============================================================
+#  compiler/tests/library_scaling.sh — what a call of the library does grows
+#  linearly with its input, not with its square.
+#
+#  One program runs each operation below on an input of n and of 4n parts:
+#  XML with many children, attributes, comments and references, and deep in
+#  elements; a path of many segments; a zip entry looked up by name for every
+#  entry; a JSON object built, read and looked into by every member's name; big
+#  integers and decimals of n digits multiplied, divided, read and written; n TCP
+#  connections opened, one of them written to n times while the others idle.
+#
+#  Four counts, so the gate depends on no clock and no machine: the steps the
+#  library's own code takes (the edges of its control flow, counted by the
+#  compiler's coverage hook), the bytes asked malloc for, the comparisons of
+#  memory, and the bytes read to measure a string. A table searched from its
+#  start, a digit at a time over the whole number so far and a limb at a time
+#  over the other factor show in the first, a value copied once a level in the
+#  second, a document measured again for each of its parts in the last
+#  (AGORA-1424, 1423, 1416, 1478, 1426).
+#
+#  At 4n a linear operation does 4x the work and a quadratic one 16x. The limit
+#  is 4.4x, and 10x for the products of long numbers, which take n^1.58.
+#
+#  Linux with clang; elsewhere it says so and passes.
+#  Exit 0 iff every count of every operation stays under its limit.
+# ============================================================
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+CLANG="${CLANG:-clang}"
+NURLC="${NURLC:-$ROOT/build/nurlc}"
+# (the compile runs elsewhere: a relative override is the caller's path)
+case "$NURLC" in /*) ;; *) NURLC="$PWD/$NURLC" ;; esac
+
+[ -x "$NURLC" ] || { echo "library_scaling: no nurlc — run ./build.sh" >&2; exit 2; }
+if [ "$(uname -s)" != Linux ] || ! command -v "$CLANG" > /dev/null; then
+    echo "library_scaling: skipped (needs Linux and clang)"; exit 0
+fi
+
+WORK="$(mktemp -d)" && [ -n "$WORK" ] || { echo "library_scaling: no temporary directory" >&2; exit 2; }
+trap 'rm -rf "$WORK"' EXIT
+fails=0
+note() { printf '  %-34s %s\n' "$1" "$2"; }
+bad() { note "$1" "FAIL — $2"; fails=$((fails + 1)); }
+
+cat > "$WORK/count.c" <<'EOF'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+static unsigned long long steps, bytes, cmps, measured;
+static void *(*real_malloc)(size_t);
+static void *(*real_realloc)(void *, size_t);
+void __sanitizer_cov_trace_pc(void) { steps++; }
+static void find(void) {
+    real_malloc = (void *(*)(size_t))dlsym(RTLD_NEXT, "malloc");
+    real_realloc = (void *(*)(void *, size_t))dlsym(RTLD_NEXT, "realloc");
+}
+void *malloc(size_t n) { if (!real_malloc) find(); bytes += n; return real_malloc(n); }
+void *realloc(void *p, size_t n) { if (!real_realloc) find(); bytes += n; return real_realloc(p, n); }
+int memcmp(const void *a, const void *b, size_t n) {
+    const unsigned char *x = a, *y = b;
+    cmps++;
+    for (; n; n--, x++, y++) if (*x != *y) return *x - *y;
+    return 0;
+}
+// (what clang makes of a memcmp whose answer is only asked for zero)
+int bcmp(const void *a, const void *b, size_t n) { return memcmp(a, b, n); }
+size_t strlen(const char *s) {
+    const char *e = s;
+    while (*e) e++;
+    measured += (size_t)(e - s) + 1;
+    return (size_t)(e - s);
+}
+__attribute__((destructor)) static void done(void) {
+    const char *f = getenv("COUNT_TO");
+    FILE *o = f ? fopen(f, "w") : NULL;
+    if (o) { fprintf(o, "%llu %llu %llu %llu\n", steps, bytes, cmps, measured); fclose(o); }
+}
+EOF
+cat > "$WORK/ops.nu" <<'EOF'
+$ `stdlib/core/string.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/path.nu`
+$ `stdlib/std/decimal.nu`
+$ `stdlib/ext/json.nu`
+$ `stdlib/ext/xml.nu`
+$ `stdlib/ext/zip.nu`
+$ `stdlib/net/pktbuf.nu`
+$ `stdlib/net/inet.nu`
+$ `stdlib/net/ipv4.nu`
+$ `stdlib/net/stack.nu`
+$ `stdlib/net/tcpseg.nu`
+$ `stdlib/net/tcp.nu`
+$ `stdlib/net/tcpstack.nu`
+
+// `head`, `n` times `unit`, `tail`.
+@ many s head s unit i n s tail → String {
+    : String o ( string_from head )
+    : ~ i k 0
+    ~ < k n { ( string_push_str o unit ) = k + k 1 }
+    ( string_push_str o tail )
+    ^ o
+}
+
+@ name i k → String { : String o ( string_from `part-` ) ( string_push_int o + 1000000 k ) ^ o }
+
+@ xml String t → i { ^ ?? ( xml_parse ( string_data t ) ) { T _ → 1 F _ → 0 } }
+
+@ nested i n → String {
+    : String o ( many `` `<e>` n `x` )
+    ( string_push_str o ( string_data ( many `` `</e>` n `` ) ) )
+    ^ o
+}
+
+@ archive i n → ( Vec u ) {
+    : Zip z ( zip_new )
+    : ( Vec u ) data ( bytes_from_str `x` )
+    : ~ i k 0
+    ~ < k n { ?? ( zip_add_stored z ( string_data ( name k ) ) data ) { T _ → {} F _ → {} } = k + k 1 }
+    ^ ( zip_finish z )
+}
+
+@ zip_names i n → i {
+    ^ ?? ( zip_open ( archive n ) ) {
+        T a → {
+            : ~ i found 0
+            : ~ i k 0
+            ~ < k n { ? == ( zip_find a ( string_data ( name k ) ) ) k { = found + found 1 } {} = k + k 1 }
+            ? == found n 1 0
+        }
+        F _ → 0
+    }
+}
+
+@ object i n → Json {
+    : Json o ( json_obj_new )
+    : ~ i k 0
+    ~ < k n { : b _new ( json_obj_set o ( string_data ( name k ) ) ( json_int k ) ) = k + k 1 }
+    ^ o
+}
+
+@ json_names i n → i {
+    : Json o ( object n )
+    : String text ( json_stringify o )
+    ^ ?? ( json_parse ( string_data text ) ) {
+        T back → {
+            : ~ i found 0
+            : ~ i k 0
+            ~ < k n { ? ( json_obj_has back ( string_data ( name k ) ) ) { = found + found 1 } {} = k + k 1 }
+            ? == found n 1 0
+        }
+        F _ → 0
+    }
+}
+
+// `n` digits, no two runs of them alike.
+@ digits i n i seed → String {
+    : String o ( string_new )
+    : ~ u64 x # u64 seed
+    : ~ i k 0
+    ~ < k n {
+        = x + * x 6364136223846793005 1442695040888963407
+        ( string_push_char o + 49 # i % >> x 33 9 )
+        = k + k 1
+    }
+    ^ o
+}
+
+@ number i n i seed → BigInt {
+    ^ ?? ( bigint_from_string ( string_data ( digits n seed ) ) ) { T x → x F _ → ( bigint_zero ) }
+}
+
+// a·b, and a·b / b with its remainder, for numbers of n digits.
+@ products i n → i {
+    : BigInt a ( number n 1 )
+    : BigInt b ( number n 2 )
+    : BigDivRem d ( bigint_divrem ( bigint_mul a b ) b )
+    ^ ? & ( bigint_is_zero . d rem ) == 0 ( bigint_cmp . d quot a ) 1 0
+}
+
+// n digits read and written.
+@ texts i n → i {
+    : String t ( digits n 3 )
+    ^ ?? ( bigint_from_string ( string_data t ) ) {
+        T x → ? ( string_eq ( bigint_to_string x ) t ) 1 0
+        F _ → 0
+    }
+}
+
+// 1 with n zeros behind the point, dropped.
+@ zeros i n → i { ^ ? == 0 ( dec_scale ( dec_normalize @ Decimal { ( bigint_pow10 n ) n } ) ) 1 0 }
+
+@ machine i host → TcpStack {
+    ^ ( tstack_new ( stack_new + 2199023255552 host ( ipv4_make 10 0 0 host ) ( ipv4_make 255 255 255 0 ) ( ipv4_make 10 0 0 254 ) ) host )
+}
+
+// The frames in `first`, from `a` to `b`, their answers, and so on to the last.
+@ settle TcpStack a TcpStack b sink PktBuf first i now → v {
+    : ~ PktBuf wire first
+    : ~ b to_b T
+    ~ > ( pktbuf_count wire ) 0 {
+        : PktBuf back ( pktbuf_new )
+        : ~ i k 0
+        ~ < k ( pktbuf_count wire ) {
+            : ( Vec u ) f ( vec_new [u] )
+            ( pktbuf_copy_to f wire k )
+            : TRx _r ? to_b ( tstack_rx b f now back ) ( tstack_rx a f now back )
+            = k + k 1
+        }
+        = wire back
+        = to_b ! to_b
+    }
+}
+
+@ connections i n → i {
+    : TcpStack a ( machine 1 )
+    : TcpStack b ( machine 2 )
+    : i door ( tstack_listen b ( ipv4_make 10 0 0 2 ) 80 16 )
+    : ~ i now 1000
+    : ~ i last 0
+    : ~ i k 0
+    ~ < k n {
+        : PktBuf w ( pktbuf_new )
+        = last ( tstack_connect a ( ipv4_make 10 0 0 2 ) 80 0 now w )
+        ( settle a b w now )
+        // (the first one waited for the address: its timer sends it)
+        ? == k 0 { = now + now 2000 : PktBuf t ( pktbuf_new ) : i _t ( tstack_tick a now t ) ( settle a b t now ) } {}
+        ? != ( tstack_accept b door ) k { ^ 0 } {}
+        = k + k 1
+    }
+    : ( Vec u ) data ( bytes_from_str `hello` )
+    = k 0
+    ~ < k n {
+        = now + now 1
+        : PktBuf w ( pktbuf_new )
+        : i _w ( tstack_write a last data 0 5 now w )
+        ( settle a b w now )
+        : PktBuf t ( pktbuf_new )
+        : i _t ( tstack_tick b now t )
+        ? != ( tstack_next_timeout b now ) -1 { ^ 0 } {}
+        = k + k 1
+    }
+    : ( Vec u ) got ( vec_new [u] )
+    ^ ? == ( tstack_read b last got * 5 n now ( pktbuf_new ) ) * 5 n 1 0
+}
+
+@ main → i {
+    : s op ( nurl_argv 1 )
+    : i n ( nurl_str_to_int ( nurl_argv 2 ) )
+    : ~ i ok 0
+    ? != 0 ( nurl_str_eq op `xml_children` ) { = ok ( xml ( many `<r>` `<a>x</a>` n `</r>` ) ) } {}
+    ? != 0 ( nurl_str_eq op `xml_attributes` ) { = ok ( xml ( many `<r` ` a="b"` n `/>` ) ) } {}
+    ? != 0 ( nurl_str_eq op `xml_comments` ) { = ok ( xml ( many `<r>` `<a/><!-- c -->` n `</r>` ) ) } {}
+    ? != 0 ( nurl_str_eq op `xml_references` ) { = ok ( xml ( many `<r>` `a &lt; b ` n `</r>` ) ) } {}
+    ? != 0 ( nurl_str_eq op `xml_levels` ) { = ok ( xml ( nested n ) ) } {}
+    ? != 0 ( nurl_str_eq op `path_segments` ) { = ok ? == ( string_len ( path_normalize ( string_data ( many `` `/ab` n `` ) ) ) ) * 3 n 1 0 } {}
+    ? != 0 ( nurl_str_eq op `zip_names` ) { = ok ( zip_names n ) } {}
+    ? != 0 ( nurl_str_eq op `json_names` ) { = ok ( json_names n ) } {}
+    ? != 0 ( nurl_str_eq op `bigint_products` ) { = ok ( products n ) } {}
+    ? != 0 ( nurl_str_eq op `bigint_texts` ) { = ok ( texts n ) } {}
+    ? != 0 ( nurl_str_eq op `decimal_zeros` ) { = ok ( zeros n ) } {}
+    ? != 0 ( nurl_str_eq op `tcp_connections` ) { = ok ( connections n ) } {}
+    ^ ? == ok 1 0 1
+}
+EOF
+cc() { "$CLANG" -O1 -Wno-override-module "$@" 2> "$WORK/err" || { echo "library_scaling: the program does not build"; head -5 "$WORK/err"; exit 1; }; }
+(cd "$WORK" && NURL_STDLIB="$ROOT" "$NURLC" ops.nu) > "$WORK/ops.ll" 2> "$WORK/err" || {
+    echo "library_scaling: the program does not compile"; head -5 "$WORK/err"; exit 1
+}
+libs=(-lm -lpthread -ldl)
+printf 'int main(void){return 0;}\n' > "$WORK/probe.c"
+for f in "sqlite3 -lsqlite3" "pq -lpq"; do
+    read -r feature lib <<< "$f"
+    [ -f "$ROOT/stdlib/runtime.$feature" ] && "$CLANG" "$WORK/probe.c" "$lib" -o "$WORK/probe" > /dev/null 2>&1 && libs+=("$lib")
+done
+read -r -a flags < <(cat "$ROOT/stdlib/runtime.cflags" 2>/dev/null; echo)
+cc -fsanitize-coverage=trace-pc -c "$WORK/ops.ll" -o "$WORK/ops.o"
+cc -fno-builtin -c "$WORK/count.c" -o "$WORK/count.o"
+cc "${flags[@]}" -c "$ROOT/stdlib/runtime.c" -o "$WORK/rt.o"
+cc "$WORK/ops.o" "$WORK/count.o" "$WORK/rt.o" -o "$WORK/ops" "${libs[@]}"
+
+# counts OP N: "<steps> <bytes> <comparisons> <bytes measured>", nothing when it
+# fails. (Without ADX: that kernel is one instruction sequence to the counter,
+# however long the row.)
+counts() {
+    rm -f "$WORK/count"
+    COUNT_TO="$WORK/count" NURL_CPU_ADX=0 "$WORK/ops" "$1" "$2" || return
+    cat "$WORK/count"
+}
+
+for spec in xml_children:1000:440 xml_attributes:1000:440 xml_comments:1000:440 xml_references:1000:440 \
+            xml_levels:50:440 path_segments:1000:440 zip_names:500:440 json_names:500:440 \
+            bigint_products:5000:1000 bigint_texts:5000:1000 decimal_zeros:5000:1000 \
+            tcp_connections:400:440; do
+    IFS=: read -r op n limit <<< "$spec"
+    read -r s1 b1 c1 m1 <<< "$(counts "$op" "$n")"
+    read -r s4 b4 c4 m4 <<< "$(counts "$op" $((4 * n)))"
+    if ! [[ "${s1:-} ${b1:-} ${c1:-} ${m1:-} ${s4:-} ${b4:-} ${c4:-} ${m4:-}" =~ ^[0-9]+(\ [0-9]+){7}$ ]]; then
+        bad "$op: n=$n and 4n" "wrong answer, or no count"
+        continue
+    fi
+    worst=""
+    for t in "steps:$s1:$s4" "bytes:$b1:$b4" "comparisons:$c1:$c4" "bytes measured:$m1:$m4"; do
+        IFS=: read -r what one four <<< "$t"
+        # (a count that is next to nothing at n says nothing about growth)
+        [ "$one" -ge 200 ] || { [ "$four" -lt 2000 ] || worst="$worst $what $one → $four"; continue; }
+        [ $((four * 100 / one)) -le "$limit" ] || worst="$worst $what $one → $four"
+    done
+    if [ "$s1" -lt 1000 ]; then bad "$op: n=$n" "$s1 steps: the counter does not see the library"
+    elif [ -n "$worst" ]; then bad "$op: n=$n to 4n" "$worst"
+    else note "$op: n=$n to 4n" "ok (steps $s1 → $s4, bytes $b1 → $b4, comparisons $c1 → $c4, measured $m1 → $m4)"; fi
+done
+
+[ "$fails" = 0 ] || { echo "library_scaling: $fails failure(s)"; exit 1; }
+echo "library_scaling: ok"
