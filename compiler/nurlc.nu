@@ -40713,13 +40713,10 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
             // (A `false` one is not written where the module's writer folds
             // the flags (__fold_flag reads an absent argmust as false): nearly
             // every one is false, and their lines were the module's text for
-            // nothing — 680 of them, 33 KB, in nurlc's own. With nothing
-            // folding — --no-dce alone, the module printed as it stands — every
-            // one is written.)
-            : b folds ( __dce_folds_flags )
-            ? | must ! folds {
+            // nothing — 680 of them, 33 KB, in nurlc's own.)
+            ? must {
                 ( nurl_print `@.__nurl_argmust.` ) ( nurl_print mnum )
-                ( nurl_print ` = private constant i1 ` ) ( nurl_print ? must `true` `false` ) ( nurl_print `\n` )
+                ( nurl_print ` = private constant i1 true\n` )
             } {}
         } {}
     }
@@ -141244,11 +141241,6 @@ unsafe @ __dce_index i mlen → i {
 
 @ __san_attr → s { ^ ? == g_sanitize_address 2 ` sanitize_thread` ` sanitize_address` }
 
-// Does the module's writer fold the flag constants (__ir_fold_range)? It
-// does on every path but the one that prints the module as it stands:
-// no dead-code pass, no split, no sanitizer (__dce_emit_module).
-@ __dce_folds_flags → b { ^ | | != 0 g_dce != 0 g_split_max != 0 g_sanitize_address }
-
 // Every source read (including deferred diagnostic excerpts and import
 // replay) sees one snapshot of each file per invocation: an editor save
 // between scan and emission must not combine two versions into spurious
@@ -147274,9 +147266,8 @@ unsafe @ __dce_emit_module s mod i mlen → v {
         ? > ( nurl_str_len vm ) 0 { ( __dce_emit_module vm ( strlen vm ) ) ^ v } {}
     } {}
     = g_split_n 0
-    // Neither pass wants the index — hand the module straight to stdout.
-    // (…nor a byval rewrite, which goes function by function: __ir_write_function)
-    ? & & & & == 0 g_dce == 0 g_split_max == 0 g_sanitize_address ! g_dce_unw_pass ! g_bsv_on { ( __dce_print_range 0 mlen ) ^ v } {}
+    // (`--no-dce` alone goes the same way, with every function live: the
+    // journal elision below also takes out what must not run, AGORA-1706.)
     : i n ( __dce_index mlen )
     ? & == 0 n g_dce_unw_pass { ( resolve_unw_refills ) ^ v } {}
     ? == 0 n { ( __sp_whole mlen ) ^ v } {}
