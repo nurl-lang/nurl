@@ -58,11 +58,13 @@ $ `stdlib/ext/http3_server.nu`
             ? more { ?? ( udp_send_addr sock d to ) { T _ → {} F _ → {} } } {}
         }
         = k + k 1
-        // (no socket buffer fills: the server has taken the last twenty)
-        ? == 0 % k 20 {
-            : i t0 ( monotonic_ms )
-            ~ & < ( quic_server_accepted srv ) k < - ( monotonic_ms ) t0 5000 { ( sleep_ms 1 ) }
-        } {}
+        // (One at a time: a hello is two datagrams, and twenty of them do not
+        // fit into the 42 KB a UDP socket has on FreeBSD.)
+        : i t0 ( monotonic_ms )
+        ~ < ( quic_server_accepted srv ) k {
+            ? > - ( monotonic_ms ) t0 5000 { ( nurl_println `a hello was lost` ) ^ } {}
+            ( sleep_ms 1 )
+        }
     }
 }
 
