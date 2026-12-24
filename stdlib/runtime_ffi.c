@@ -7685,10 +7685,10 @@ long long nurl_host_close(long long id) {
 
 /* Wait until one of the first `count` numbers of `ids` can go on, a signal
  * that nurl_host_catch_signals asked for came, or `ms` have passed (below 0:
- * for ever). events[k] says what for (1 to read, 2 to write) and holds the
- * answer after (4: closed or broken, or no number of this table; a peer that
- * has finished sending is 1: reads give what it sent, then 0). How many have
- * one. */
+ * for ever). events[k] has bits: what for (1 to read, 2 to write), and after
+ * the call those that hold, and 4 when it is closed or broken or no number of
+ * this table. A peer that has finished sending can be read: first what it
+ * sent, then 0. How many can go on. */
 long long nurl_host_poll(const long long *ids, long long nids, long long *events, long long nevents, long long count, long long ms) {
     if (count < 0 || count > nids || count > nevents || count > NURL_HOST_MAX) return NURL_HOST_ERR;
     if (count > 0 && (!ids || !events)) return NURL_HOST_ERR;  /* (an empty Vec has no storage) */
