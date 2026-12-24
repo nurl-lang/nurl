@@ -24,9 +24,15 @@ $ `gen/exec_codes.nu`
 // it each time, since its second half may change with the other page.
 // A slot's word CODE_HOME holds the window offset of the page it decodes.
 : i CODE_HOME 4104
+// From here on a word per halfword of the page: how often a jump led to it
+// (counted by jit/jit.nu).
+: i CODE_HEAT 6144
 
 // Does the page at window offset `off` have a slot?
-inline @ code_in_page Machine m i off → b { ^ >= ( code_slot m >> off PAGE_LOG2 ) 0 }
+inline @ code_in_page Machine m i off → b {
+    : i pg >> off PAGE_LOG2
+    ^ | != & ( cg . m pages pg ) PG_WATCH 0 >= ( code_slot m pg ) 0
+}
 
 @ code_slot Machine m i pg → i {
     : i w ( cg . m pages pg )
@@ -45,12 +51,31 @@ inline @ code_in_page Machine m i off → b { ^ >= ( code_slot m >> off PAGE_LOG
     ( ctl_set m M_NEXT_SLOT + slot 1 )
     : i base << slot CODE_STRIDE_LOG2
     ( cells_fill . m code base PAGE_SIZE 0 )
+    ? != ( ctl m M_HOST_PROT ) 0 { ( cells_fill . m code + base CODE_HEAT 2048 0 ) } {}
     ( cs . m code + base PAGE_SIZE CODE_PAGE_END )
     ( cs . m code + base CODE_HOME << pg PAGE_LOG2 )
     ( cs . m pages pg | | & ( cg . m pages pg ) PG_FLAGS << slot 16 << ( ctl m M_CODE_GEN ) 32 )
     // stores to the page must be seen from now on
     ( tlb_clear m H_TLB_W TLB_WORDS )
+    ( code_watch m pg )
     ^ slot
+}
+
+// Something is made from page pg: generated code may not write to it without
+// a fault from now on.
+@ code_watch Machine m i pg → v {
+    : i w ( cg . m pages pg )
+    ? | == ( ctl m M_HOST_PROT ) 0 != 0 & w PG_WATCH { ^ v } {}
+    ( cs . m pages pg | w PG_WATCH )
+    ? != 0 & w PG_W { ( host_protect m pg 1 1 ) ( tlb_clear m H_TLB_W TLB_WORDS ) } {}
+}
+
+// Nothing that was made from page pg is good any more, and nobody watches
+// it. The caller sets the host's permissions.
+@ code_drop Machine m i pg → v {
+    ( jit_drop_page m pg )
+    ( cs . m pages pg & ( cg . m pages pg ) & PG_FLAGS ~ PG_WATCH )
+    ( tlb_clear m H_TLB_X TLB_X_WORDS )
 }
 
 // The record index of the instruction at pc; -1, with the exception raised,
@@ -141,12 +166,18 @@ inline @ code_find Hart h i pc → i {
 }
 
 // n bytes at window offset `off`, inside one page, are about to change:
-// drop the records that read them. A record covers up to CODE_SPAN bytes
-// from its instruction's first.
+// drop the records that read them, or on a watched page all there is. A
+// record covers up to CODE_SPAN bytes from its instruction's first.
 : i CODE_SPAN 16
 
 @ code_changed Machine m i off i n → v {
-    : i slot ( code_slot m >> off PAGE_LOG2 )
+    : i pg >> off PAGE_LOG2
+    ? != & ( cg . m pages pg ) PG_WATCH 0 {
+        ( code_drop m pg )
+        ? != & ( cg . m pages pg ) PG_W 0 { ( host_protect m pg 1 3 ) } {}
+        ^ v
+    } {}
+    : i slot ( code_slot m pg )
     ? < slot 0 { ^ v } {}
     : i base << slot CODE_STRIDE_LOG2
     : i at & off PAGE_MASK

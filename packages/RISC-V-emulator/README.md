@@ -1,7 +1,8 @@
 # riscv-emulator: a RISC-V emulator in pure NURL
 
 A library that makes RV64 machines and runs them, and a command that runs
-static RV64 Linux programs. No C, no assembler, no external runtime.
+static RV64 Linux programs. On x86-64 it translates to machine code; the
+interpreter behind it runs anywhere. No C, no assembler, no external runtime.
 
 ```
 nurlpkg install riscv-emulator
@@ -11,6 +12,8 @@ riscv-emulator --fuel 1000000 ./program # stop after a million of them
 riscv-emulator --env TERM --env LANG=C ./program
 riscv-emulator --dir data ./program data/in.json
 riscv-emulator --deterministic ./program
+riscv-emulator --interpret ./program    # translate nothing
+riscv-emulator --stats ./program        # say what was translated
 ```
 
 The program reads the standard input the command was started with. It sees no
@@ -68,6 +71,7 @@ number of them live in one process and share nothing.
 | Call | |
 | --- | --- |
 | `( machine_new bits max_pages )` → `Machine` | an empty address space of 2^bits bytes, in which at most `max_pages` pages may be mapped |
+| `( machine_jit m )` → `b` | have it run generated code; asked for before anything is mapped. F where there is none to be had, and the interpreter runs the same programs with the same results |
 | `( mem_map m va len prot )` → `b` | map zeroed pages with `PG_R`, `PG_W`, `PG_X`; what may be written or run may be read, too. `mem_unmap` and `mem_protect` are its companions |
 | `( mem_write m va bytes force )`, `( mem_read m va n out )` → `b` | copy between the host and the guest |
 | `( reg_get m r )`, `( reg_set m r x )`, `( reg_pc m )`, `( reg_pc_set m pc )` | the hart's state |
@@ -85,6 +89,56 @@ after `( proc_deterministic p )`, called before `proc_load`, its clocks count
 instructions and the bytes come from a fixed seed, which is for tests and never
 for a program that keeps secrets.
 
+## Speed
+
+The 25 programs of `tests/bench/`, built by one compiler for RV64GC and for
+x86-64, each in its baseline instruction set: the processor time of whole
+runs, translation included, as a multiple of the native program's. "Short" is a
+few hundredths of a second natively, where translating counts for something;
+"long" is ten times the work.
+
+| | short | QEMU 8.2.2 | long | QEMU 8.2.2 |
+| --- | ---: | ---: | ---: | ---: |
+| **geometric mean** | **1.61** | 2.86 | **1.49** | 2.66 |
+| lcg | 1.08 | 1.13 | 1.01 | 1.01 |
+| packet_classifier | 1.78 | 2.68 | 1.67 | 2.67 |
+| ring_write | 0.99 | 1.26 | 0.91 | 1.11 |
+| histogram_bins | 1.14 | 1.56 | 1.03 | 1.34 |
+| prefix_scan | 1.22 | 1.34 | 1.08 | 1.03 |
+| binary_search | 1.45 | 2.41 | 1.34 | 2.26 |
+| sort_window | 1.61 | 2.73 | 1.36 | 2.11 |
+| bloom_filter | 1.27 | 1.83 | 1.10 | 1.32 |
+| hash_join | 2.10 | 3.82 | 2.03 | 3.62 |
+| sieve | 1.21 | 1.82 | 1.18 | 1.78 |
+| fib | 2.36 | 12.97 | 2.86 | 15.97 |
+| collatz | 1.64 | 2.86 | 1.36 | 2.47 |
+| matmul | 1.11 | 2.26 | 1.01 | 2.07 |
+| json_parse | 2.86 | 6.48 | 2.26 | 6.72 |
+| nbody | 1.70 | 18.52 | 1.60 | 18.98 |
+| safe_record_array | 1.41 | 1.78 | 1.40 | 1.70 |
+| payload_state_machine | 1.51 | 1.72 | 1.47 | 1.66 |
+| captured_closure_queue | 1.59 | 3.46 | 1.55 | 3.41 |
+| dynamic_method_mix | 1.71 | 4.60 | 1.68 | 4.55 |
+| csv_table_pipeline | 1.98 | 2.47 | 1.68 | 2.31 |
+| chacha20 | 1.84 | 2.10 | 1.71 | 1.90 |
+| poly1305 | 2.20 | 5.96 | 2.06 | 5.88 |
+| blake2b | 1.49 | 2.55 | 1.42 | 2.38 |
+| sha512 | 1.67 | 2.58 | 1.62 | 2.45 |
+| x25519 | 2.84 | 3.81 | 2.39 | 3.60 |
+
+QEMU's translator is level with it where all wait for one chain of products
+(prefix_scan) and slower elsewhere. With `--interpret` they take 16.1
+times the native time (short runs, at worst 40.9, poly1305), 0.64 times what
+they take Spike and 1.72 times what they take libriscv's interpreter.
+
+Measured on a Xeon at 2.1 GHz, the least of several runs that took turns:
+
+```
+tests/gate/race.py EMULATOR --runs 7
+tests/gate/race.py EMULATOR --runs 5 --scale 10
+tests/gate/race.py EMULATOR --runs 3 --interpret --also "spike=spike --isa=rv64gc pk" --also "libriscv=rvlinux -s -P"
+```
+
 ## How it is built
 
 `isa/rv64gc.isa` is the only place where an instruction is written down:
@@ -94,16 +148,19 @@ numbers, the decoder, the tables of the disassembler and the test
 generator, and the interpreter's loop. [docs/ISA_TABLE.md](docs/ISA_TABLE.md)
 describes the table and how to add an instruction.
 
+[docs/JIT.md](docs/JIT.md) describes the translator.
+
 The interpreter keeps a record per instruction address of every page it has
 run from, so finding the code for any address is an index, whatever has run
 before. Guest memory is reached through a software TLB. A page that holds
 decoded code has no entry in it for stores, which is how a program that
 modifies itself is noticed without cost to any other page.
 
-Everything that touches raw memory is in `src/raw.nu`: two kinds of block
-whose accessors mask the index into the block, so no guest value can reach
-outside. `src/host.nu` has the calls that read and write the host's standard
-streams. The rest is safe NURL.
+Everything that touches raw memory is in `src/raw.nu`, blocks whose
+accessors mask the index so that no guest value can reach outside, and in
+`src/jit/native.nu`, where generated code is let loose on a machine; the
+pages it lives in are the package `x64`'s. `src/host.nu` has the calls that
+read and write the host's standard streams. The rest is safe NURL.
 
 ## Tests
 
@@ -112,11 +169,15 @@ tests/run.sh             # all but riscv-tests; skips what zig or QEMU is missin
 NURL_SAN=1 tests/run.sh  # under AddressSanitizer and UBSan, with less to do
 tests/riscv_tests.sh EMULATOR CHECKOUT   # riscv-tests' user-level suites
 tests/calls.sh COMMAND...                # what odd system calls answer
+tests/gate/gate.py EMULATOR              # host instructions per guest instruction
 ```
 
 The tests cover exact traps, instruction limits, self-modifying code and
 hostile ELF files, run the C programs of `tests/bench/`, and run
-random programs made from the instruction table. What `qemu-riscv64` prints
+random programs made from the instruction table. Generated code runs beside
+the interpreter in lockstep, over random programs with functions, loops,
+faults and code that rewrites itself, and is entered at any instruction with
+anything in the registers. What `qemu-riscv64` prints
 for the programs and for 200 random ones is recorded; where it is installed,
 new random programs are compared as well.
 
@@ -124,8 +185,11 @@ What 28000 system calls with right and wrong arguments answer is recorded
 from a Linux kernel on x86-64: the same program, `tests/calls.c`, runs there
 and on the emulator.
 
-Under the sanitizers three of the 25 programs run. A process has a small
-address space there, in which some lengths are out of reach: the groups `c`
-(clocks, and `getrandom`, `prlimit64`, `sched_getaffinity` and `ioctl`) and `f`
-(files) of `tests/calls.c` are run, but their answers are not compared. The
-groups for futex, signals, `kill`, memory and mapped files are.
+Under the sanitizers there is no generated code, for they and the guard areas
+want the same addresses: the interpreter runs everything, and the translator
+is run without its code being used. Three of the 25 programs run, and the
+recorded random programs at low addresses. A process has a small address space
+there, in which some lengths are out of reach: the groups `c` (clocks, and
+`getrandom`, `prlimit64`, `sched_getaffinity` and `ioctl`) and `f` (files) of
+`tests/calls.c` are run, but their answers are not compared. The groups for
+futex, signals, `kill`, memory and mapped files are.

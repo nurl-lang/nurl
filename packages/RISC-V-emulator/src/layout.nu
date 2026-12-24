@@ -42,6 +42,41 @@
 : i H_LIMIT 50
 : i H_TIME_BASE 51
 
+// the first address past the guest's memory
+: i H_TOP 52
+
+// ── generated code (src/jit) ─────────────────────────────────────
+
+// host addresses: the guest's memory, generated code's stack pointer, the
+// code a return from an empty stack goes to
+: i H_MEM 53
+: i H_JSP 54
+: i H_BOTTOM 55
+// the caller's stack pointer while generated code runs
+: i H_HOST_SP 56
+// the floating-point control word of generated code, and the caller's
+: i H_MXCSR 57
+: i H_MXCSR_HOST 58
+// where generated code left: the host address, how (LEFT_*, stubs.nu), and
+// what a fault was about
+: i H_LEFT 59
+: i H_LEFT_HOW 60
+: i H_FAULT_ADDR 61
+: i H_FAULT_WRITE 62
+
+// the host registers as they were then: 16 integer, 16 floating-point
+: i H_SAVE 96
+: i H_SAVE_X 112
+
+// where the runtime puts a hart back together: per guest register where its
+// value was, then per guest register a constant
+: i H_LOG 128
+
+// Where the code for a guest address is: the first of the places
+// (src/jit/store.nu), its host address in words, and how many there are.
+: i H_PLACES 8704
+: i H_PLACE_COUNT 8705
+
 // The time CSR moves on by one for this many instructions: 10 MHz for a
 // hart that runs a thousand million instructions a second.
 : i TIME_DIV 100
@@ -83,6 +118,9 @@
 : i WHY_RECORD 2
 // the instruction at H_PC needs the slow way
 : i WHY_SLOW 3
+
+// a jump led to H_PC, and the caller asked to hear of it
+: i WHY_HEAD 4
 
 // ── exception causes (privileged specification, mcause) ─────────
 

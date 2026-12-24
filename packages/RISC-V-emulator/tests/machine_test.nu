@@ -10,55 +10,7 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 $ `../src/linux.nu`
 $ `../src/encode.nu`
-
-: Tally { ( Vec i ) n }
-
-@ check Tally t s what b ok → v {
-    ( vec_put [i] . t n 0 + ( vec_at [i] . t n 0 ) 1 )
-    ? ok { ^ v } {}
-    ( vec_put [i] . t n 1 + ( vec_at [i] . t n 1 ) 1 )
-    ( nurl_println ( nurl_str_cat `FAIL ` what ) )
-}
-
-@ eq Tally t s what i got i want → v {
-    ? == got want { ( check t what T ) ^ v } {}
-    ( check t ( nurl_str_cat4 what `: got ` ( nurl_str_int got ) ( nurl_str_cat `, want ` ( nurl_str_int want ) ) ) F )
-}
-
-: i CODE 65536
-: i DATA 131072
-
-// a machine with one page of code and one of data, pc at the code
-@ small ( Vec i ) prog i code_prot → Machine {
-    : Machine m ( machine_new 24 64 )
-    ( mem_map m CODE 8192 code_prot )
-    ( mem_map m DATA 4096 | PG_R PG_W )
-    ( put_words m CODE prog )
-    ( reg_pc_set m CODE )
-    ^ m
-}
-
-@ put_words Machine m i va ( Vec i ) words → v {
-    : ( Vec u ) raw ( vec_new [u] )
-    ~ w words { ( bytes_push_u32_le raw # u32 w ) }
-    ( mem_write m va ( slice_from_vec [u] raw ) T )
-}
-
-@ vec4 i a i c i d i e → ( Vec i ) {
-    : ( Vec i ) o ( vec_new [i] )
-    ( vec_push [i] o a ) ( vec_push [i] o c ) ( vec_push [i] o d ) ( vec_push [i] o e )
-    ^ o
-}
-
-@ RX → i { ^ | PG_R PG_X }
-
-@ RWX → i { ^ | | PG_R PG_W PG_X }
-
-@ trap_is Tally t s what Machine m i cause i tval i pc → v {
-    ( eq t ( nurl_str_cat what ` cause` ) ( trap_cause m ) cause )
-    ( eq t ( nurl_str_cat what ` value` ) ( trap_value m ) tval )
-    ( eq t ( nurl_str_cat what ` pc` ) ( reg_pc m ) pc )
-}
+$ `check.nu`
 
 @ test_traps Tally t → v {
     : i nop ( encode OP_ADDI 0 0 0 0 )
@@ -220,7 +172,7 @@ $ `../src/encode.nu`
     ( eq t `half an instruction` ( machine_run a 100 ) STOP_TRAP )
     ( trap_is t `half an instruction` a EXC_FETCH_PAGE + CODE 4096 + CODE 4094 )
 
-    : Machine c ( machine_new 24 4 )
+    : Machine c ( fresh 24 4 )
     ( check t `maps up to the limit` ( mem_map c 0 16384 PG_R ) )
     ( check t `not past it` ! ( mem_map c 16384 4096 PG_R ) )
     ( check t `mapping again is no more pages` ( mem_map c 4096 8192 PG_W ) )
@@ -249,7 +201,7 @@ $ `../src/encode.nu`
 @ test_give_back Tally t → v {
     ? ! ( host_reserves ) { ^ v } {}
     : i size 16777216
-    : Machine m ( machine_new 34 4096 )
+    : Machine m ( fresh 34 4096 )
     : i before ( resident )
     : ~ i k 0
     ~ < k 32 {
@@ -284,7 +236,7 @@ $ `../src/encode.nu`
 // more pages of code than the decoder has slots for, run twice
 @ test_code_pool Tally t → v {
     : i pages 3000
-    : Machine m ( machine_new 26 4000 )
+    : Machine m ( fresh 26 4000 )
     ( mem_map m 65536 * pages 4096 ( RX ) )
     : ( Vec i ) prog ( vec4 ( encode OP_ADDI 7 7 0 1 ) ( encode OP_JAL 0 0 0 4092 ) 0 0 )
     : ~ i k 0
@@ -409,14 +361,14 @@ $ `../src/encode.nu`
     // through something outside, or out and in again
     ( asks t r `/srv/probe/../data/x` `no` )
     ( asks t r `probe/../data/x` `no` )
-    ( asks t r `data/../data/x` `no` )
-    ( asks t r `/srv/data/x/../../data/x` `no` )
-    ( asks t r `/srv/data/..` `no` )
+    ( asks t r `data/../data/x` `../data/x` )
+    ( asks t r `/srv/data/x/../../data/x` `x/../../data/x` )
+    ( asks t r `/srv/data/..` `..` )
     // the working directory lies in it
     : Root w @ Root { ( string_from `/home/` ) ( string_from `/home/` ) ( string_from `/home/me/` ) 0 0 }
     ( asks t w `x` `me/x` )
     ( asks t w `../you/x` `me/../you/x` )
-    ( asks t w `../../home/x` `no` )
+    ( asks t w `../../home/x` `me/../../home/x` )
     : Root all @ Root { ( string_from `/` ) ( string_from `/` ) ( string_from `/home/me/` ) 0 0 }
     ( asks t all `x` `home/me/x` )
     ( asks t all `/etc/passwd` `/etc/passwd` )
@@ -499,6 +451,26 @@ $ `../src/encode.nu`
         }
         = there + there 1
     }
+
+    // out by the name itself and back in, where all of it is there
+    ( put_name p ( string_concat dir ( string_concat ( string_from `/../` ) home_in ) ) )
+    ( eq t `out and in again` ( call p 56 -100 DATA 0 ) -2 )
+    ( put_name p ( string_concat dir ( string_from `/..` ) ) )
+    ( eq t `out` ( call4 p 79 -100 DATA + DATA 512 0 ) -2 )
+
+    // Up from where a link leads is not up from the link. As text these leave
+    // the directory; followed, they do not.
+    : String down ( string_concat dir ( string_from `/down` ) )
+    : String up ( string_concat down ( string_from `/../../inside` ) )
+    ( check t `two levels` ?? ( dir_create_all ( string_data ( string_concat dir ( string_from `/c/d` ) ) ) ) { T _ → T F _ → F } )
+    ? ! & & ( linked t `c/d` down ) ( linked t `down/../../inside` ( string_concat dir ( string_from `/up1` ) ) ) ( linked t ( string_data up ) ( string_concat dir ( string_from `/up2` ) ) ) { ^ v } {}
+    : [s ups [s | `/down/../../inside` `/up1` `/up2`]
+    ~ way ups {
+        ( put_name p ( string_concat dir ( string_from way ) ) )
+        ( eq t way ( call p 57 ( call p 56 -100 DATA 0 ) 0 0 ) 0 )
+    }
+    ( put_name p ( string_concat down ( string_concat ( string_from `/../../../` ) home_in ) ) )
+    ( eq t `one level more` ( call p 56 -100 DATA 0 ) -2 )
 
     // links inside: one through another, relative and whole, and one to itself
     ? ! & & ( linked t `one/../in` ( string_concat dir ( string_from `/two` ) ) ) ( linked t `loop` ( string_concat dir ( string_from `/loop` ) ) ) ( linked t ( string_data in ) ( string_concat dir ( string_from `/three` ) ) ) { ^ v } {}
@@ -784,6 +756,27 @@ $ `../src/encode.nu`
     ( eq t `nor do two` ( call4 p 216 4198400 8192 12288 1 ) -12 )
     ( check t `they are still there` ( mem_allows . p m 4198400 8192 PG_W ) )
 
+    // the machine may hold 64 pages: what moves is counted once
+    : i big ( call4 p 222 0 163840 3 34 )
+    ( check t `forty pages` > big 0 )
+    ( store_bytes . p m big 8 4713 )
+    ( store_bytes . p m + big 159744 8 4714 )
+    ( eq t `in the way of their growing` ( call4 p 222 + big 163840 4096 3 50 ) + big 163840 )
+    ( eq t `more than there may be` ( call4 p 216 big 163840 262144 1 ) -12 )
+    ( eq t `and they are where they were` ( load_bytes . p m big 8 ) 4713 )
+    ( eq t `without rights` ( call p 226 big 163840 0 ) 0 )
+    : i moved ( call4 p 216 big 163840 184320 1 )
+    ( check t `five more fit` & > moved 0 != moved big )
+    ( check t `without rights there, too` ! ( mem_allows . p m moved 1 PG_R ) )
+    ( eq t `until they are given` ( call p 226 moved 184320 1 ) 0 )
+    ( eq t `their first word` ( load_bytes . p m moved 8 ) 4713 )
+    ( eq t `their last` ( load_bytes . p m + moved 159744 8 ) 4714 )
+    ( eq t `what is new` ( load_bytes . p m + moved 163840 8 ) 0 )
+    ( check t `nothing stays behind` ! ( mem_allows . p m big 1 PG_MAP ) )
+    ( eq t `take them away` ( call p 215 moved 184320 0 ) 0 )
+    ( eq t `and what was in the way` ( call p 215 + big 163840 4096 0 ) 0 )
+    ( eq t `the most one call moves` ( once 2147479553 ) 2147479552 )
+
     // more pages than there may be: what was in their place stays
     ( store_bytes . p m DATA 8 4712 )
     ( eq t `too many pages` ( call4 p 222 DATA 1048576 3 50 ) -12 )
@@ -1037,13 +1030,13 @@ $ `../src/encode.nu`
 }
 
 @ loads ( Vec u ) file → b {
-    : Machine m ( machine_new 30 1024 )
+    : Machine m ( fresh 30 1024 )
     ^ ?? ( elf_load m ( slice_from_vec [u] file ) 0 ) { T _ → T F e → F }
 }
 
 // 0 when a process with n arguments starts from the file
 @ started ( Vec u ) file i n → i {
-    : Proc p ( proc_new ( machine_new 30 4096 ) ( no_input ) ( half_taken ) )
+    : Proc p ( proc_new ( fresh 30 4096 ) ( no_input ) ( half_taken ) )
     ( proc_deterministic p )
     : ( Vec String ) argv ( vec_new [String] )
     : ~ i k 0
@@ -1067,13 +1060,13 @@ $ `../src/encode.nu`
     // a position-independent file, whose addresses the base is added to
     : ( Vec u ) pie ( with_segment 0 -4096 100 100 )
     ( vec_put [u] pie 16 3 )
-    : Machine low ( machine_new 32 1024 )
+    : Machine low ( fresh 32 1024 )
     ( check t `address that wraps with the base` ! ?? ( elf_load low ( slice_from_vec [u] pie ) 1073741824 ) { T _ → T F e → F } )
     ( eq t `and nothing is mapped` ( ctl low M_MAPPED ) 0 )
     // a segment of half the address space is refused before anybody counts
     // its pages
     : i bits ? ( host_reserves ) 38 30
-    : Machine wide ( machine_new bits 4 )
+    : Machine wide ( fresh bits 4 )
     : ( Vec u ) huge ( with_segment 0 0 0 << 1 & - bits 1 63 )
     ( check t `more pages than anybody could count` ! ?? ( elf_load wide ( slice_from_vec [u] huge ) 0 ) { T _ → T F e → F } )
     ( check t `a machine that refused a file takes another` ?? ( elf_load wide ( slice_from_vec [u] ( with_segment 0 CODE 120 120 ) ) 0 ) { T _ → T F e → F } )
@@ -1103,7 +1096,7 @@ $ `../src/encode.nu`
     ( check t `bent files` T )
 
     // a refused file leaves the machine as it was
-    : Machine m ( machine_new 30 1024 )
+    : Machine m ( fresh 30 1024 )
     : ( Vec u ) half ( with_segment 0 CODE 120 120 )
     // a second segment that lies outside the file
     ( vec_put [u] half 56 # u 2 )
@@ -1149,7 +1142,7 @@ $ `../src/encode.nu`
     ( test_give_back t )
     ( test_code_pool t )
     ( test_elf t )
-    : i bad ( vec_at [i] . t n 1 )
-    ( nurl_println ( nurl_str_cat4 `machine_test: ` ( nurl_str_int - ( vec_at [i] . t n 0 ) bad ) ` of ` ( nurl_str_cat ( nurl_str_int ( vec_at [i] . t n 0 ) ) ` checks pass` ) ) )
-    ^ ? > bad 0 1 0
+    // the sanitizers and other hosts have none
+    : b made & ( env_is_set `RV_JIT` ) ( has_jit ( fresh 24 64 ) )
+    ^ ( verdict t ? made `machine_test, generated code` `machine_test` )
 }
