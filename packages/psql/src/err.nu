@@ -31,6 +31,8 @@ $ `stdlib/std/arc.nu`
     PgBadConfig  // a PgConfig or its URL is wrong, or asks for something this client has not got
     PgRolledBack  // the closure answered T, but a statement in it had failed: nothing was committed
     PgCommitUnknown  // the answer to COMMIT never came: it may have been committed
+    PgTimeout  // it took longer than pg_set_timeout allows
+    PgCancelled  // its PgStop was used
     PgMisuse  // a request this client does not send, because it could not mean what was asked
     PgBadValue  // a cell that is not what was asked for, or a column that is not there
 }
@@ -97,6 +99,8 @@ $ `stdlib/std/arc.nu`
         PgBadConfig → `the connection settings are wrong`
         PgRolledBack → `a statement of the transaction had failed, so none of it was committed`
         PgCommitUnknown → `the answer to COMMIT never came: it may have been committed or not`
+        PgTimeout → `it took longer than it was allowed to`
+        PgCancelled → `it was told to stop`
         PgMisuse → `a request that cannot be sent`
         PgBadValue → `a cell that is not what was asked for`
     }
@@ -109,6 +113,8 @@ $ `stdlib/std/arc.nu`
     ^ @ PgError { kind ( arc_new [PgNotice] n ) ?? kind {
             PgConnFail → # PgRetry PgRetrySafe
             PgPoolTimeout → # PgRetry PgRetrySafe
+            PgTimeout → # PgRetry PgRetrySafe
+            PgCancelled → # PgRetry PgRetrySafe
             PgConnLost → # PgRetry PgRetryUnknown
             PgProtocol → # PgRetry PgRetryUnknown
             PgCommitUnknown → # PgRetry PgRetryUnknown
@@ -220,6 +226,8 @@ $ `stdlib/std/arc.nu`
         PgBadConfig → `PgBadConfig`
         PgRolledBack → `PgRolledBack`
         PgCommitUnknown → `PgCommitUnknown`
+        PgTimeout → `PgTimeout`
+        PgCancelled → `PgCancelled`
         PgMisuse → `PgMisuse`
         PgBadValue → `PgBadValue`
     }

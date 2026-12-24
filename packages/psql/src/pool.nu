@@ -23,7 +23,7 @@ $ `conn.nu`
 @ pg_pool PgConfig cfg PoolCfg limits → PgPool {
     : PgConfig own ( pg_config_clone cfg )
     ^ @ PgPool { ( pool_new [PgConn PgError]
-        \ → !PgConn PgError { ^ ( pg_connect own ) }
+        \ → !PgConn PgError { ^ ( _pg_connect own ) }
         \ PgConn c → b { ^ ( _pg_conn_reset c ) }
         limits
         ( pg_error # PgErrKind PgPoolTimeout )
