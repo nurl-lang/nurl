@@ -172,17 +172,31 @@ $ `stdlib/std/arc.nu`
 // Send `data` while taking in what the server says: it may have to be read
 // from before it reads on.
 @ _pg_push inout PgConnImpl c ( Vec u ) data → b {
-    ? ! . c tls { ^ ( __pg_wire c data ) } {}
+    ? ! . c tls { ^ ( __pg_wire c data 0 ) } {}
     : ( Vec u ) wire ( vec_with_cap [u] + ( vec_len [u] data ) 1024 )
     : i _control ( tcp_prepare_control_to . c conn wire )
     : ( Vec u ) none ( vec_new [u] )
     ?? ( tcp_prepare_write2_to . c conn wire data none ) { T _ → {} F _ → { ^ F } }
-    ^ ( __pg_wire c wire )
+    ^ ( __pg_wire c wire 0 )
 }
 
-@ __pg_wire inout PgConnImpl c ( Vec u ) wire → b {
+// Send what is in txbuf, which nearly always goes in one write.
+@ _pg_push_queued inout PgConnImpl c → b {
+    : i sent ? . c tls 0 ?? ( tcp_try_write_wire . c conn . c txbuf 0 ) { T k → k F _ → -1 }
+    ? < sent 0 { ^ F } {}
+    ? == sent ( vec_len [u] . c txbuf ) { ^ T } {}
+    // The rest, with the connection free to be read from meanwhile.
+    : ( Vec u ) out . c txbuf
+    = . c txbuf ( vec_new [u] )
+    : b ok ? . c tls ( _pg_push c out ) ( __pg_wire c out sent )
+    = . c txbuf out
+    ^ ok
+}
+
+// Send `wire` from byte `from` on.
+@ __pg_wire inout PgConnImpl c ( Vec u ) wire i from → b {
     : i n ( vec_len [u] wire )
-    : ~ i at 0
+    : ~ i at from
     ~ < at n {
         : i sent ?? ( tcp_try_write_wire . c conn wire at ) { T k → k F _ → -1 }
         ? < sent 0 { ^ F } {}

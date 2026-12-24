@@ -89,10 +89,7 @@ $ `stdlib/std/arc.nu`
     ? > ( vec_len [u] . c txbuf ) 0 {
         // However little it is: what went before can have filled the way there,
         // and the server reads on only when its answers are read.
-        : ( Vec u ) out . c txbuf
-        = . c txbuf ( vec_new [u] )
-        = ok ( _pg_push c out )
-        = . c txbuf out
+        = ok ( _pg_push_queued c )
     } {}
     ( vec_clear [u] . c txbuf )
     ? > ( vec_cap [u] . c txbuf ) PG_BUF_KEEP { = . c txbuf ( vec_with_cap [u] 1024 ) } {}
