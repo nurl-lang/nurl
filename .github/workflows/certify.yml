@@ -39,11 +39,12 @@ on:
     types: [checks_requested]
   workflow_dispatch:
 
-# A pull request's older run is cancelled by its next push; a run on main
-# or in the queue finishes.
+# A pull request's older run is cancelled by its next push, and a queue
+# group's by the group that takes its branch name (a dropped group's: ci.yml
+# cancels those whose branch is gone). A run on main finishes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 permissions:
   contents: read
@@ -58,7 +59,11 @@ jobs:
       contents: read
       actions: read
     outputs:
+      # `certify`: the whole chain runs. `interp`: the change is one of
+      # compiler tests alone, and of the chain only the interpreter gate
+      # reads the corpus, so that gate runs by itself. Never both.
       certify: ${{ steps.touches.outputs.certify }}
+      interp: ${{ steps.touches.outputs.interp }}
     steps:
       - uses: actions/checkout@v4
       - name: controls (inside the paths, outside them, an unreadable diff answers true)
@@ -70,45 +75,59 @@ jobs:
           EVENT: ${{ github.event_name }}
           # The main a pull request or a queue group builds on. HEAD is the
           # pull request merged into it, or the group's commit.
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
+          # scope: `chain` (all four jobs), `tests` (the interpreter gate) or
+          # `none`. A diff that cannot be read is `chain`.
+          git fetch --no-tags --depth=1 origin "$BASE" || true
+          # The selftests name a few of the corpus's programs: a change to
+          # one of those is the chain's.
+          mapfile -t named < <(grep -rhoE 'compiler/tests/[A-Za-z0-9_]+\.nu' packages/nurl-cert/tests tools/ncore | sort -u)
+          # The classifier, its controls and this workflow are read from
+          # the checkout they judge. A change to one of them is never
+          # "does not touch the certificates", whatever the classifier
+          # then says (git's own answer; an error counts as a change).
+          if ! git diff --quiet "$BASE" HEAD -- tools/ci_touches.py tools/tests/test_ci_touches.py \
+              .github/workflows/certify.yml; then
+            scope=chain
+          # (the push's `paths:` above, kept in step with them)
+          elif [ "$(python3 tools/ci_touches.py --base "$BASE" \
+              'formal/**' '!formal/rules/**' 'packages/nurl-cert/**' 'tools/ncore/**' \
+              'tools/cert_summaries.py' 'tools/formal_cache_prune.sh' 'examples/**' 'compiler/nurlc.nu' \
+              'stdlib/runtime_core.c' 'stdlib/caps.tsv' 'nurl.sh' 'nurl.bat' 'build.bat' \
+              'docs/dev/certificate.schema.json' '.github/workflows/certify.yml' "${named[@]}")" != false ]; then
+            scope=chain
+          elif [ "$(python3 tools/ci_touches.py --base "$BASE" 'compiler/tests/**')" != false ]; then
+            scope=tests
+          else
+            scope=none
+          fi
           case "$EVENT" in
-            pull_request|merge_group)
-              git fetch --no-tags --depth=1 origin "$BASE" || true
-              # The classifier, its controls and this workflow are read from
-              # the checkout they judge. A change to one of them is never
-              # "does not touch the certificates", whatever the classifier
-              # then says (git's own answer; an error counts as a change).
-              if ! git diff --quiet "$BASE" HEAD -- tools/ci_touches.py tools/tests/test_ci_touches.py \
-                  .github/workflows/certify.yml; then
-                certify=true
-              else
-                # (the push's `paths:` above, kept in step with them)
-                certify="$(python3 tools/ci_touches.py --base "$BASE" \
-                  'formal/**' '!formal/rules/**' 'packages/nurl-cert/**' 'tools/ncore/**' \
-                  'tools/cert_summaries.py' 'tools/formal_cache_prune.sh' 'examples/**' 'compiler/nurlc.nu' 'compiler/tests/**' \
-                  'stdlib/runtime_core.c' 'stdlib/caps.tsv' 'nurl.sh' 'nurl.bat' 'build.bat' \
-                  'docs/dev/certificate.schema.json' '.github/workflows/certify.yml')"
-              fi ;;
+            pull_request|merge_group) ;;
             push)
               # The queue lands exactly the commit its group's run certified
               # (same sha). Only a run that passed counts, and only one
-              # whose four certify jobs themselves passed: a run that
+              # whose jobs for this scope themselves passed: a run that
               # skipped them passes too, and certified nothing.
               run="$(gh api "repos/${{ github.repository }}/actions/workflows/certify.yml/runs?event=merge_group&head_sha=${{ github.sha }}&status=success" --jq '.workflow_runs[0].id // empty' 2>/dev/null || true)"
-              n=0
+              chain=0; interp=0
               if [ -n "$run" ]; then
-                n="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | startswith("certify ")) and .name != "certify gate" and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
+                chain="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | startswith("certify ")) and .name != "certify gate" and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
+                interp="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | startswith("the interpreter gate")) and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
               fi
-              if [ "${n:-0}" -ge 4 ]; then
+              if [ "${chain:-0}" -ge 4 ] || { [ "$scope" = tests ] && [ "${interp:-0}" -ge 1 ]; }; then
                 echo "::notice::the merge queue certified ${{ github.sha }} (certify.yml merge_group run); this push certifies nothing again"
-                certify=false
-              else certify=true; fi ;;
-            *) certify=true ;;
+                scope=none
+              fi ;;
+            *) scope=chain ;;
           esac
-          case "$certify" in true|false) ;; *) certify=true ;; esac
-          echo "certify=$certify" >> "$GITHUB_OUTPUT"
-          echo "the certificates run: $certify"
+          case "$scope" in
+            none) certify=false; interp=false ;;
+            tests) certify=false; interp=true ;;
+            *) certify=true; interp=false ;;
+          esac
+          { echo "certify=$certify"; echo "interp=$interp"; } >> "$GITHUB_OUTPUT"
+          echo "scope: $scope (the certificates run: $certify; the interpreter gate alone: $interp)"
 
   certify:
     name: certify programs, verify the bundles, tamper selftest
@@ -236,6 +255,34 @@ jobs:
           path: build/nurl-cert-self.cert
           retention-days: 30
           if-no-files-found: error
+
+  interp:
+    # A change of compiler tests alone. In a run of the whole chain this is
+    # the job above's step "The values IR's interpreter agrees with the binary".
+    name: the interpreter gate (a change of compiler tests alone)
+    needs: changes
+    if: needs.changes.outputs.interp == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the toolchain
+        run: ./build.sh --no-tests
+      - name: Build nurl-cert
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+        run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
+      - name: The values IR's interpreter agrees with the binary (AGORA-1021)
+        env:
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          INTERP_CORPUS: tests
+        shell: bash
+        run: tools/ncore/interp.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
   certify-fmodel:
     # F.model (AGORA-1022, -1023) in a job of its own (AGORA-1131), beside the one above:
@@ -567,11 +614,12 @@ jobs:
         run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert F
 
   # The one check of this workflow that main can require (AGORA-1070). It
-  # runs whatever became of the jobs above and passes only when all four
-  # certify jobs passed, or when `changes` said the change does not touch them.
+  # runs whatever became of the jobs above and passes only when the jobs
+  # `changes` asked for passed: all four certify jobs, the interpreter gate
+  # alone, or none.
   gate:
     name: certify gate
-    needs: [changes, certify, certify-fmodel, certify-arm64, certify-windows]
+    needs: [changes, certify, interp, certify-fmodel, certify-arm64, certify-windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -580,17 +628,20 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           APPLIES: ${{ needs.changes.outputs.certify }}
+          TESTS_ONLY: ${{ needs.changes.outputs.interp }}
+          INTERP: ${{ needs.interp.result }}
           LINUX: ${{ needs.certify.result }}
           FMODEL: ${{ needs.certify-fmodel.result }}
           ARM64: ${{ needs.certify-arm64.result }}
           WINDOWS: ${{ needs.certify-windows.result }}
         run: |
-          echo "changes: $CHANGES, the certificates apply: $APPLIES, linux: $LINUX, F.model: $FMODEL, arm64: $ARM64, windows: $WINDOWS"
+          echo "changes: $CHANGES, the certificates apply: $APPLIES, the interpreter gate alone: $TESTS_ONLY, interp: $INTERP, linux: $LINUX, F.model: $FMODEL, arm64: $ARM64, windows: $WINDOWS"
           if [ "$CHANGES" != success ]; then
             echo "::error::the job that decides whether the certificates run did not succeed ($CHANGES)"; exit 1
           fi
-          case "$APPLIES/$LINUX/$FMODEL/$ARM64/$WINDOWS" in
-            true/success/success/success/success) echo "the certificates passed" ;;
-            false/skipped/skipped/skipped/skipped) echo "the change does not touch the certificates" ;;
-            *) echo "::error::the certificates did not pass (apply: $APPLIES; linux $LINUX, F.model $FMODEL, arm64 $ARM64, windows $WINDOWS)"; exit 1 ;;
+          case "$APPLIES/$TESTS_ONLY/$INTERP/$LINUX/$FMODEL/$ARM64/$WINDOWS" in
+            true/false/skipped/success/success/success/success) echo "the certificates passed" ;;
+            false/true/success/skipped/skipped/skipped/skipped) echo "the interpreter gate passed; the rest reads nothing of the change" ;;
+            false/false/skipped/skipped/skipped/skipped/skipped) echo "the change does not touch the certificates" ;;
+            *) echo "::error::the certificates did not pass (apply: $APPLIES, interpreter alone: $TESTS_ONLY; interp $INTERP, linux $LINUX, F.model $FMODEL, arm64 $ARM64, windows $WINDOWS)"; exit 1 ;;
           esac

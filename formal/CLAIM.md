@@ -312,7 +312,7 @@ model's block state; that its unlock of a read guard is the guard's drop.
 
 | What | Where |
 |---|---|
-| models of library pieces and their memory-safety theorems (`Vec`, `String`, `rcbox`, `HashMap`, `Arc`, channels, the cycle collector, sizes, `Rc`, `Box`, `Cell`, `Deque`, `RwLocked` and others) | `B/*.lean`; [`B/COVERAGE.md`](B/COVERAGE.md) lists, per library file with raw code, the functions a model names and the ones none does |
+| models of library pieces and their memory-safety theorems (`Vec`, `String`, `rcbox`, `HashMap`, `Arc`, channels, the cycle collector, sizes, `Rc`, `Box`, `Cell`, `Deque`, `RwLocked` and others) | `B/*.lean`; `python3 tools/formal_b_coverage.py` lists, per library file with raw code, the functions a model names and the ones none does |
 | one row per library call a certificate's term uses: `proved` (holds a refinement, `B.Refines`), `model` or `assumed` | `B.summaryTable` in `B/Summaries.lean`; [`B/SUMMARIES.md`](B/SUMMARIES.md) (generated) |
 | every intrinsic of `C.Elab` has a row, every row names one | `Check.lean`, `decide +kernel` |
 | the reference-count release decisions of `Arc` and `rcbox`, for every interleaving of their atomic instructions | `B.arc_sole`, `B.rc_sole`, `B.arc_step_live` in `B/ArcSteps.lean` |

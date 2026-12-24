@@ -31,11 +31,12 @@ on:
     types: [checks_requested]
   workflow_dispatch:
 
-# A pull request's older run is cancelled by its next push; a run on main
-# or in the queue finishes.
+# A pull request's older run is cancelled by its next push, and a queue
+# group's by the group that takes its branch name (a dropped group's: ci.yml
+# cancels those whose branch is gone). A run on main finishes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 permissions:
   contents: read
@@ -132,11 +133,12 @@ jobs:
       - name: Build and check
         working-directory: formal
         run: ./check.sh
-      # formal/B/COVERAGE.md (AGORA-1072): which functions of the library's
-      # raw code a model in formal/B names. Generated; stale when a model or
-      # the library changed and the list was not written again.
-      - name: The list of what phase B names of the library is current
-        run: python3 tools/formal_b_coverage.py --check
+      # Which functions of the library's raw code a model in formal/B names
+      # (AGORA-1072): generated here, never committed.
+      - name: What phase B names of the library
+        run: |
+          python3 tools/formal_b_coverage.py
+          cat formal/B/COVERAGE.md >> "$GITHUB_STEP_SUMMARY"
 
   # The one check of this workflow that main can require (AGORA-1070). It
   # runs whatever became of the jobs above and passes only when the proof
