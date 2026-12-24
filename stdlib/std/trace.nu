@@ -104,7 +104,7 @@ $ `stdlib/std/trace_context.nu`
 // This context's, null while nothing was entered in it.
 inline @ __stack → *TraceStack {
     : i key ( nurl_atomic_i64_load # *u ( mem_addr g_trace ) )
-    ^ ? == key 0 # *TraceStack 0 # *TraceStack ( nurl_local_at - key 1 )
+    ^ ? <= key 0 # *TraceStack 0 # *TraceStack ( nurl_local_at - key 1 )
 }
 
 // An entry whose owner has left it before the ones above it.

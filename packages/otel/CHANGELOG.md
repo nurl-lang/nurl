@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.2] — 2026-12-24
+
+Requires NURL 0.106.0 (`http_telemetry_on`).
+
+### Changed
+
+- `otel_start` turns the spans of HTTP requests on (AGORA-1761). The library's servers and clients do not bring them along any more, so a program that does not start telemetry compiles none of it.
+
 ## [0.1.1] — 2026-12-24
 
 Requires NURL 0.106.0 (`stdlib/ext/http_telemetry.nu`).
