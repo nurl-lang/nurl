@@ -479,6 +479,63 @@ $ `src/pg.nu`
     ^ how
 }
 
+// The same while a listener waits: a notification comes after the new key.
+@ heard_after_new_key → s {
+    : X509SelfSigned cert ( x509_selfsigned_p256 `localhost` 1 )
+    : ( Arc TlsIdent ) id ?? ( tls_ident_pem ( string_clone . cert cert_pem ) ( string_clone . cert key_pem ) ) { T x → x F _ → { ^ `no identity` } }
+    : ( Vec u ) hello ( vec_new [u] )
+    ( auth hello 0 `` ) ( ready hello )
+    : ( Vec u ) empty ( vec_new [u] )
+    ( msg empty 73 `` ) ( ready empty )
+    : ( Vec u ) note ( vec_new [u] )
+    : i at ( pgw_begin note 65 )
+    ( pgw_put32 note 7 ) ( pgw_put_cstr note `jobs` ) ( pgw_put_cstr note `42` )
+    ( pgw_end note at )
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ `no listener` } }
+    : i port ( port_of l )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( tcp_accept l ) {
+            T c → {
+                ( play c ( bytes_from_str `S` ) )
+                ?? ( tls_accept_over ( dyn TlsTransport @ Wire { ( locked_new [TcpConn] c ) } ) id ( vec_new [u] ) ) {
+                    T t → {
+                        ( tls_play t hello )
+                        ( tls_play t empty )
+                        ?? ( tls_key_update t T ) { T _ → {} F _ → {} }
+                        ( sleep_ms 100 )
+                        ?? ( tls_server_write t note ) { T _ → {} F _ → {} }
+                        : ( Vec u ) got ( vec_new [u] )
+                        ?? ( tls_server_read_into t got 4096 ) { T _ → {} F _ → {} }
+                    }
+                    F _ → {}
+                }
+            }
+            F _ → {}
+        }
+    } ) { T x → x F _ → { ^ `no thread` } }
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `127.0.0.1` )
+    = . cfg port port
+    = . cfg sslmode # PgSslMode PgSslRequire
+    : ~ s how `nothing`
+    ?? ( pg_listen cfg [s | `jobs` ] ) {
+        T made → {
+            : ~ PgListener l made
+            : ~ i k 0
+            ~ < k 2 {
+                ?? ( pg_wait l 2000 ) {
+                    T ev → ?? ev { PgNotify _ → { = how `heard` } PgMissed → {} PgQuiet → {} }
+                    F e → { = how ( pg_err_name e ) }
+                }
+                = k + k 1
+            }
+        }
+        F e → { = how ( pg_err_name e ) }
+    }
+    ( thread_join th )
+    ^ how
+}
+
 // A COPY under a timeout, on a server that does not end it. `way` 0: data that
 // goes on and on; 1: rows are taken, and their end is not answered; 2: the same
 // as 0, and every cancel request is taken, slowly (the others name no key to
@@ -595,6 +652,7 @@ $ `src/pg.nu`
     ( ok `copy out: a server that goes on sending is given up` != & which 1 0 )
     ( ok `copy in: its end is never answered` != & which 2 0 )
     ( ok `copy out: the cancel requests take their time` != & which 4 0 )
+    ( ok `TLS: a new key while a listener waits` ( is ( heard_after_new_key ) `heard` ) )
     ( ok `TLS: a new key in the middle of a query` ( is ( new_key ) `both answered` ) )
     ( heard_as `listen: a server gone without a word` ( vec_new [u] ) F 200 )
     ( heard_as `listen: one that says it is there, and is then gone` ( vec_new [u] ) T 300 )

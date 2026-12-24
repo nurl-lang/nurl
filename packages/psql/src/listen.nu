@@ -200,7 +200,7 @@ $ `conn.nu`
     ~ & more < reads 256 {
         = reads + reads 1
         : i n ?? ( tcp_try_read_into . c conn . c rxbuf 65536 ) { T k → k F _ → -1 }
-        ? <= n 0 { = more F = ok == n 0 } {
+        ? <= n 0 { = more F = ok & == n 0 ( _pg_answer_tls c ) } {
             = . l heard ( monotonic_ms )
             = . l asked 0
             = ok ( __pg_take_notes l c )
