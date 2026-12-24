@@ -104225,6 +104225,25 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             ? ( __clone_supported ( nurl_sym_get syms fld_first_val ) syms ) { = fld_param_copy T } {}
         } {}
         ? fld_param_copy { = fld_lent ( nurl_str_cat `1` `` ) } {}
+        // (A `sink` parameter, by its own name or a second one, in a literal
+        // whose callee hands it back whole: the result owns its fields, and
+        // the parameter goes on being this function's, so the field holds a
+        // copy then - a run time answer only where the callee is compiled
+        // later. Lent to a callee that only reads, it is no copy; one that
+        // keeps the literal is handed the value. AGORA-1715)
+        ? && && && && != 0 g_agg_arg_lend ! fld_param_copy ! agg_returned ( is_ident_tok fld_first_tt ) ( __names_sink_param syms fld_first_val ) {
+            ? ( __clone_supported ( nurl_sym_get syms fld_first_val ) syms ) {
+                : s __slc ( nurl_sym_get syms `__agg_arg_call__` )
+                : s __sli ( str_skip_word __slc )
+                : s __slo ( nurl_cg_reg cg )
+                ( emit_sink_flag_load ( mem_lend_const syms `one` ( str_first_word __slc ) ( str_first_word ( str_skip_word __sli ) ) ( nurl_str_to_int ( str_first_word __sli ) ) ) __slo )
+                ? == 0 ( nurl_str_len ( nurl_sym_get syms `__agg_arg_sink__` ) ) { = fld_lent __slo } {
+                    : s __slk ( nurl_cg_reg cg )
+                    ( emit_sink_flag_load ( nurl_sym_get syms `__agg_arg_sink__` ) __slk )
+                    = fld_lent ( __and_not cg __slo __slk )
+                }
+            } {}
+        } {}
         // One value goes into one field: a name that may hold what an earlier
         // field's name holds, `@ P { j p }` with `j ? c p q`, is copied where that
         // field took the value for its own - a parameter named whole, once the
@@ -104383,7 +104402,12 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // #172.)
         // (Asked only for such a literal.)
         ? != 0 g_agg_arg_lend {
-            ? & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned < ( __param_index syms fld_first_val ) 0 {
+            // (Nor by a second name of a parameter, `: String a e`, `e` a
+            // `sink` one: as by its own, the parameter keeps its value and the
+            // result is lent. Taken off the parameter here, it was given to
+            // nobody: the result's binding asks who owned it of the parameter.
+            // AGORA-1715)
+            ? & & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned < ( __param_index syms fld_first_val ) 0 ! ( __names_param syms fld_first_val ) {
                 : s __lac ( nurl_sym_get syms `__agg_arg_call__` )
                 : s __lai ( str_skip_word __lac )
                 ( mem_note_kept_arg syms cg fld_first_val ( mem_lend_const syms `one` ( str_first_word __lac ) ( str_first_word ( str_skip_word __lai ) ) ( nurl_str_to_int ( str_first_word __lai ) ) ) )
@@ -113735,6 +113759,31 @@ unsafe @ str_has_index s list i k → b {
         ( nurl_print `  store i1 ` ) ( nurl_print nf ) ( nurl_print `, ptr ` ) ( nurl_print f ) ( nurl_print `
 ` )
     }
+}
+
+// Is `name` a second name of a parameter, whole?
+@ __names_param i syms s name → b {
+    : s up ( mem_udrop_ptr_of syms name )
+    ? == 0 ( nurl_str_len up ) { ^ F } {}
+    : ~ s al ( nurl_sym_get2 syms up `__alias` )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        ? & != 0 ( nurl_sym_len2 syms w `__pname` ) ! ( __part_src syms up w ) { ^ T } {}
+    }
+    ^ F
+}
+
+// …or a `sink` parameter of this function, by its own name or a second one?
+@ __names_sink_param i syms s name → b {
+    : s up ( mem_udrop_ptr_of syms name )
+    ? == 0 ( nurl_str_len up ) { ^ F } {}
+    ? >= ( __param_index syms name ) 0 { ^ ( __param_owned_slot syms up ) } {}
+    : ~ s al ( nurl_sym_get2 syms up `__alias` )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        ? && != 0 ( nurl_sym_len2 syms w `__pname` ) && ( __param_owned_slot syms w ) ! ( __part_src syms up w ) { ^ T } {}
+    }
+    ^ F
 }
 
 // …in a literal passed straight to a call: the value moves into the
