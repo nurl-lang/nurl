@@ -229,8 +229,9 @@ $ `window.nu`
     : ~ i fails 0
     : ~ i since 0
     // (without its pipe a signal cannot end the wait for a frame)
-    : ~ b stop & save < ( signal_pipe_fd ) 0
-    ? stop { ( p `cannot watch for Ctrl-C, so nothing is recorded\n` ) } {}
+    : ~ b lost & save < ( signal_pipe_fd ) 0  // not everything was kept
+    : ~ b stop lost
+    ? lost { ( p `cannot watch for Ctrl-C, so nothing is recorded\n` ) } {}
     ~ & ! | stop & save ( signal_pending ctrl_c ) | < nframes 0 < f nframes {
         : ( Vec u ) rgb ( vec_new [u] )
         : ~ i z 0
@@ -257,7 +258,7 @@ $ `window.nu`
                 ? == since 0 { = since now } {}
                 ?? ( keep_frame keep im f / - now since 1000000 ) {
                     T where → { ? == disp 0 { ( p `frame ` ) ( pn f ) ( p `: ` ) ( pn nd ) ( p ` objects -> ` ) ( p ( string_data where ) ) ( p `\n` ) } {} }
-                    F why → { ( p `frame ` ) ( pn f ) ( p `: ` ) ( p ( string_data why ) ) ( p `\n` ) = stop T }
+                    F why → { ( p `frame ` ) ( pn f ) ( p `: ` ) ( p ( string_data why ) ) ( p `\n` ) = stop T = lost T }
                 }
             } {}
         } {
@@ -275,7 +276,7 @@ $ `window.nu`
         T said → { ? > ( string_len said ) 0 { ( p ( string_data said ) ) ( p `\n` ) } {} }
         F why → { ( p ( string_data why ) ) ( p `\n` ) ^ 1 }
     }
-    ^ 0
+    ^ ? lost 1 0
 }
 
 @ __ye_cmd_still CliCtx x b is_detect → i {
