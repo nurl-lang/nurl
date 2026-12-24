@@ -163,9 +163,9 @@ $ `linux_file.nu`
 }
 
 // mremap: shrink in place, or move to a new range (MREMAP_MAYMOVE 1). A copy
-// of a file does not grow: which part comes next is known to nobody. Nor do
-// pages of different kinds, which are more than one mapping: EFAULT,
-// as Linux says it.
+// of a file does not grow: which part comes next is known to nobody. Nor does
+// shared memory, behind whose end there is nothing. Pages of different
+// kinds are more than one mapping: EFAULT, as Linux says it.
 @ sys_mremap Proc p i va i old0 i new0 i flags → i {
     // MREMAP_FIXED and MREMAP_DONTUNMAP are not here
     ? != 0 & flags -2 { ^ - 0 EINVAL } {}
@@ -178,19 +178,16 @@ $ `linux_file.nu`
         ? < new old { ( mem_unmap . p m + va new - old new ) } {}
         ^ va
     } {}
-    ? ( __any_page p va old PG_FILE ) { ^ - 0 ENOMEM } {}
     ? ! ( __one_mapping p va old ) { ^ - 0 EFAULT } {}
-    : i kind ( cg . . p m pages >> va PAGE_LOG2 )
-    : i prot & kind 7
+    ? | ( __any_page p va old PG_FILE ) ( __any_page p va old PG_SHARED ) { ^ - 0 ENOMEM } {}
+    : i prot & ( cg . . p m pages >> va PAGE_LOG2 ) 7
     ? ( range_free p + va old - new old ) {
         ? ! ( mem_map . p m + va old - new old prot ) { ^ - 0 ENOMEM } {}
-        ( mem_mark . p m + va old - new old & kind PG_SHARED )
         ^ va
     } {}
     ? == & flags 1 0 { ^ - 0 ENOMEM } {}
     : i to ( find_room p new )
     ? | < to 0 ! ( mem_map . p m to new prot ) { ^ - 0 ENOMEM } {}
-    ( mem_mark . p m to new & kind PG_SHARED )
     ( mem_copy . p m to va old )
     ( mem_unmap . p m va old )
     ( pset p P_MAP_TOP to )

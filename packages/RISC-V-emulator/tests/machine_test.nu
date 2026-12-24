@@ -625,8 +625,10 @@ $ `../src/encode.nu`
     ( eq t `private` ( call4 p 222 4194304 4096 3 50 ) 4194304 )
     ( eq t `shared` ( call4 p 222 4198400 4096 3 49 ) 4198400 )
     ( eq t `not one` ( call4 p 216 4194304 8192 12288 1 ) -14 )
-    ( eq t `the shared one grows` ( call4 p 216 4198400 4096 8192 1 ) 4198400 )
-    ( eq t `as one` ( call4 p 216 4198400 8192 12288 1 ) 4198400 )
+    ( eq t `the shared one does not grow` ( call4 p 216 4198400 4096 8192 1 ) -12 )
+    ( eq t `another shared one` ( call4 p 222 4202496 4096 3 49 ) 4202496 )
+    ( eq t `nor do two` ( call4 p 216 4198400 8192 12288 1 ) -12 )
+    ( check t `they are still there` ( mem_allows . p m 4198400 8192 PG_W ) )
 
     // more pages than there may be: what was in their place stays
     ( store_bytes . p m DATA 8 4712 )
@@ -711,6 +713,9 @@ $ `../src/encode.nu`
     ( eq t `until a time` ( call4 p 98 DATA 137 0 + DATA 64 ) -110 )
     ( reg_set . p m 15 0 )
     ( eq t `for no waking at all` ( call4 p 98 DATA 137 0 + DATA 64 ) -22 )
+    ( eq t `nor does that wake anybody` ( call4 p 98 DATA 138 1 0 ) -22 )
+    ( reg_set . p m 15 4294967295 )
+    ( eq t `nobody waits for any` ( call4 p 98 DATA 138 1 0 ) 0 )
     ( eq t `half a word` ( call4 p 98 + DATA 2 0 0 0 ) -22 )
     ( eq t `a lock of another kind` ( call4 p 98 DATA 6 0 0 ) -38 )
 
