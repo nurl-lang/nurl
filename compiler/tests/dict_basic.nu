@@ -83,7 +83,8 @@ $ `stdlib/std/panic.nu`
     ^ T
 }
 
-// A key is compared whole: "a" is not the key a, zero, b.
+// A key ends at its first zero byte: a, zero, b is the key a, listed, found
+// and replaced as that.
 @ zero_byte i n → b {
     : ( Vec ( DictEntry i ) ) v ( vec_new [( DictEntry i )] )
     : String odd ( string_from `a` )
@@ -92,9 +93,10 @@ $ `stdlib/std/panic.nu`
     ( vec_push [( DictEntry i )] v ( dict_entry [i] odd 7 ) )
     ~ < ( vec_len [( DictEntry i )] v ) n { ( vec_push [( DictEntry i )] v ( dict_entry [i] ( key ( vec_len [( DictEntry i )] v ) ) 1 ) ) }
     : ( Dict i ) d ( dict_from_entries [i] v )
-    ? ( dict_has [i] d `a` ) { ^ F } {}
-    ? ! ( dict_set [i] d `a` 8 ) { ^ F } {}
-    ^ & == ( dict_val_at [i] d 0 ) 7 == ( dict_val_at [i] d n ) 8
+    ? ! ( dict_has [i] d `a` ) { ^ F } {}
+    ? != ( string_len ( dict_key_at [i] d 0 ) ) 1 { ^ F } {}
+    ? ( dict_set [i] d `a` 8 ) { ^ F } {}
+    ^ & == ( dict_val_at [i] d 0 ) 8 == ( dict_len [i] d ) n
 }
 
 : Holder { i tag ( Dict i ) names }

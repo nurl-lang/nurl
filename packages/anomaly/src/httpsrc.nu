@@ -28,7 +28,6 @@ $ `stdlib/ext/http.nu`
 $ `deps/http-client/src/http_client.nu`
 $ `importer.nu`
 $ `wfs.nu`
-$ `jsonin.nu`
 
 : i HTTP_TEXT_MAX 200
 : i HTTP_DEPTH_MAX 6
@@ -100,7 +99,7 @@ $ `jsonin.nu`
 // JSON text → records at `path`. `err` says what was wrong when nothing
 // could be read.
 @ http_pivot s text s path s time_field i now → WfsPivot {
-    ?? ( an_json_parse text ) {
+    ?? ( json_parse text ) {
         T body → {
             : ( Vec Json ) rows ( vec_new [Json] )
             : ( Vec String ) cols ( vec_new [String] )

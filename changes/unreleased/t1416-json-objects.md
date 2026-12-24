@@ -18,9 +18,10 @@
   `dict_val_at [Json] v k`; `json_obj` takes a Dict
   (`dict_new`, `dict_set`, or `dict_from_entries` for a Vec of entries).
   The functions that take a `Json` are the same.
-- **`json_obj_get` and `json_eq` compare whole keys, and `json_eq` whole
-  strings** (AGORA-1416). They stopped at the first zero byte, so asking for `a`
-  found a member named `a\u0000b`, and the two names were equal.
+- **The name of a JSON object's member ends at its first zero byte**
+  (AGORA-1416). `json_obj_get` found a member `a\u0000b` under `a`, but the name
+  was listed and written whole, and a copy had it cut; now it is `a` everywhere.
+  `json_eq` compares strings whole, where it stopped at a zero byte.
 
 ### Performance
 

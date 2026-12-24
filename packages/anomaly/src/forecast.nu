@@ -49,7 +49,6 @@ $ `deps/arima/src/arima.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/par.nu`
 $ `stdlib/std/arc.nu`
-$ `jsonin.nu`
 
 // Rows absorbed between two writes of the `fc` blob.
 : i ANOM_FC_SAVE_EVERY 32
@@ -847,7 +846,7 @@ $ `jsonin.nu`
     = j 0
     ~ < j nw {
         : String mj ( arima_to_json ( vec_at [ArimaModel] . fc models j ) )
-        ?? ( an_json_parse ( string_data mj ) ) {
+        ?? ( json_parse ( string_data mj ) ) {
             T mo → { ( json_arr_push ms mo ) }
             F _ → {}
         }
@@ -861,7 +860,7 @@ $ `jsonin.nu`
 // None on a malformed document; a document whose models do not parse
 // is untrained.
 @ fc_from_json_str s src → ?FcModel {
-    ?? ( an_json_parse src ) {
+    ?? ( json_parse src ) {
         T o → {
             : ~ b ok ( json_is_obj o )
             ? ok {

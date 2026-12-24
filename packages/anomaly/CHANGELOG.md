@@ -1,14 +1,5 @@
 # Changelog
 
-## [0.36.12] — 2026-12-24
-
-### Changed
-
-- **JSON from outside is read through one function**, `an_json_parse`
-  (`src/jsonin.nu`), which ends a member's name at its first zero byte. That is
-  how names were found before; the library's lookup compares whole names now, and
-  a member `a\u0000b` would have been listed and not found.
-
 ## [0.36.11] — 2026-12-19
 
 Requires NURL 0.91.0, through the `gpu` 0.19 dependency (`nurl-version` said 0.73.0; 0.36.7 already needed 0.86.0).

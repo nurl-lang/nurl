@@ -29,7 +29,7 @@
 // API:
 //   ( dict_new          [V] )             → ( Dict V )
 //   ( dict_from_entries [V] v )           → ( Dict V )   the entries as they are, equal keys too
-//   ( dict_entry        [V] key val )     → ( DictEntry V )
+//   ( dict_entry        [V] key val )     → ( DictEntry V )   the key up to its first zero byte
 //   ( dict_len          [V] d )           → i
 //   ( dict_get          [V] d key )       → ? V          the first entry with that key
 //   ( dict_has          [V] d key )       → b
@@ -128,7 +128,13 @@ $ `stdlib/std/hash_keyed.nu`
 
 @ dict_new [V] → ( Dict V ) { ^ @ ( Dict V ) { ( vec_new [( DictEntry V )] ) } }
 
-@ dict_entry [V] sink String key sink V val → ( DictEntry V ) { ^ @ ( DictEntry V ) { key 0 val } }
+// An entry's key is the C string a lookup takes, so it ends at its first zero
+// byte: a key that dict_key_at gives is one that dict_get finds, whoever wrote
+// it.
+@ dict_entry [V] sink String key sink V val → ( DictEntry V ) {
+    ? != ( nurl_str_len ( string_data key ) ) ( string_len key ) { ^ @ ( DictEntry V ) { ( string_from ( string_data key ) ) 0 val } } {}
+    ^ @ ( DictEntry V ) { key 0 val }
+}
 
 // The Dict of the entries in `v`, taken as they are, equal keys included.
 @ dict_from_entries [V] sink ( Vec ( DictEntry V ) ) v → ( Dict V ) {

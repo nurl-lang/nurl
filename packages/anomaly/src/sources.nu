@@ -59,7 +59,6 @@ $ `wfs.nu`
 $ `httpsrc.nu`
 $ `imptime.nu`
 $ `stdlib/core/slice.nu`
-$ `jsonin.nu`
 
 : i SRC_ID_LEN 12
 : i SRC_NAME_MAX 80
@@ -193,7 +192,7 @@ $ `jsonin.nu`
     : ~ ? Json out @ ?Json { F }
     ?? ( read_file ( string_data p ) ) {
         T txt → {
-            ?? ( an_json_parse ( string_data txt ) ) {
+            ?? ( json_parse ( string_data txt ) ) {
                 T j → {
                     ? ( json_is_obj j ) {
                         ( __src_fill_defaults j )

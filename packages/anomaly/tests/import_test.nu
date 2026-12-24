@@ -17,7 +17,6 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/ext/json.nu`
-$ `src/jsonin.nu`
 $ `src/importer.nu`
 $ `src/dynamic.nu`
 
@@ -121,13 +120,6 @@ $ `src/dynamic.nu`
     ( check > ( string_len . nohdr err ) 0 `csv: an empty file is an error` )
 }
 
-@ parses_to s text s want → b {
-    ^ ?? ( an_json_parse text ) {
-        T j → { : String o ( json_stringify j ) ( streq o want ) }
-        F _ → F
-    }
-}
-
 @ test_json → v {
     : ImportParse arr ( import_parse `[{"a":1},{"a":2}]` `json` )
     ( check == ( vec_len [Json] . arr rows ) 2 `json: a bare array` )
@@ -160,35 +152,6 @@ $ `src/dynamic.nu`
     : String kk ( cell gaps 0 `k` )
     ( check ( streq kk `ok` ) `json: a word stays text` )
     ( check ( has_key gaps 0 `x` ) `json: a number is kept` )
-
-    // A name that holds a zero byte is a member as any other.
-    : ImportParse odd ( import_parse `[{"a\\u0000b":3,"c":4}]` `json` )
-    ( check & ( has_key odd 0 `a` ) ( has_key odd 0 `c` ) `json: a member whose name holds a zero byte is kept` )
-
-    // Each name ends at its first zero byte, at every depth, and nothing else
-    // of the text changes: two members with one name are two still, and a
-    // value keeps its bytes.
-    ( check ( parses_to `{"v":{"a":1,"a":2},"t":"\\u0000"}` `{"v":{"a":1,"a":2},"t":"\\u0000"}` ) `json: a value with a zero byte changes no name` )
-    ( check ( parses_to `{"v":{"a":1,"a":2},"x\\u0000y":0}` `{"v":{"a":1,"a":2},"x":0}` ) `json: a cut name leaves the members beside it` )
-    ( check ( parses_to `{"v":[{"\\"x\\\\u0000\\u0000y\\"\\u0000" : 1,"x":2,"\\u0000":3}]}` `{"v":[{"\\"x\\\\u0000":1,"x":2,"":3}]}` ) `json: names are cut at every depth` )
-    : String raw ( string_from `{"x\\u0000":0,"v":"` )
-    ( string_push_char raw 255 )
-    ( string_push_str raw `"}` )
-    ?? ( an_json_parse ( string_data raw ) ) {
-        T j → {
-            ?? ( json_obj_get j `v` ) {
-                T v → { : s x ( json_as_str v ) ( check & == ( nurl_str_len x ) 1 == ( nurl_str_get x 0 ) 255 `json: a value keeps its bytes` ) }
-                F → ( check F `json: a value keeps its bytes` )
-            }
-        }
-        F _ → ( check F `json: a value keeps its bytes` )
-    }
-
-    // Of members with one name the first counts, a null too.
-    : ImportParse twice ( import_parse `[{"a":1,"a":2,"b":null,"b":2,"c":"-","c":3}]` `json` )
-    : String first ( cell twice 0 `a` )
-    ( check ( streq first `1` ) `json: of two members with one name the first is read` )
-    ( check & ! ( has_key twice 0 `b` ) ! ( has_key twice 0 `c` ) `json: also where the first is no field` )
 }
 
 @ test_jsonl → v {

@@ -30,7 +30,6 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/ext/json.nu`
 $ `imptime.nu`
 $ `stdlib/core/slice.nu`
-$ `jsonin.nu`
 
 // A file bigger than this is refused before it is parsed. Generous enough
 // for years of minute-resolution history, small enough that a mistaken
@@ -380,7 +379,7 @@ $ `jsonin.nu`
 }
 
 @ __imp_parse_json s text → ImportParse {
-    : !Json JsonError pr ( an_json_parse text )
+    : !Json JsonError pr ( json_parse text )
     ?? pr {
         F _ → { ^ ( __imp_fail `the file is not valid JSON` ) }
         T doc → {
@@ -433,7 +432,7 @@ $ `jsonin.nu`
                 : String t ( __imp_trimmed ( string_data l ) )
                 ? > ( string_len t ) 0 {
                     ? >= ( vec_len [Json] rows ) ANOM_IMPORT_MAX_ROWS {} {
-                        : !Json JsonError r ( an_json_parse ( string_data t ) )
+                        : !Json JsonError r ( json_parse ( string_data t ) )
                         ?? r {
                             T j → {
                                 ? ( json_is_obj j ) { ( vec_push [Json] rows ( __imp_norm_row j ) ) } {

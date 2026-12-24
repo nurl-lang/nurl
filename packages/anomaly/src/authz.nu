@@ -56,7 +56,6 @@ $ `stdlib/ext/http_auth.nu`
 $ `deps/oauth/src/oauth.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/std/thread.nu`
-$ `jsonin.nu`
 
 // ── Configuration ─────────────────────────────────────────────────────
 //
@@ -1561,7 +1560,7 @@ $ `jsonin.nu`
 
     : ~ String tmpl ( string_new )
     : ~ String jwks ( string_new )
-    ?? ( an_json_parse ( string_data body ) ) {
+    ?? ( json_parse ( string_data body ) ) {
         T j → {
             ?? ( json_obj_get j `issuer` ) {
                 T v → { ? ( json_is_str v ) { = tmpl ( string_from ( json_str_data v ) ) } {} }

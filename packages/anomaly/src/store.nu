@@ -25,7 +25,6 @@ $ `autoenc.nu`
 $ `forecast.nu`
 $ `deps/iforest/src/iforest.nu`
 $ `stdlib/core/slice.nu`
-$ `jsonin.nu`
 
 // Refuse to load blobs claiming more than this many arena nodes / trees /
 // name bytes — bounds untrusted counts before any allocation.
@@ -1324,7 +1323,7 @@ $ `jsonin.nu`
                             T has → {
                                 ? has {
                                     : String rec ( sqlite_column_text q 0 )
-                                    ?? ( an_json_parse ( string_data rec ) ) {
+                                    ?? ( json_parse ( string_data rec ) ) {
                                         T j → {
                                             ? ( json_is_obj j ) {
                                                 : i seq ( __an_label_int j `seq` )
@@ -1422,7 +1421,7 @@ $ `jsonin.nu`
     ~ > k 0 {
         = k - k 1
         ?? ( vec_get [String] rows k ) {
-            T l → { ?? ( an_json_parse ( string_data l ) ) { T j → { ( json_arr_push arr j ) } F _ → {} } }
+            T l → { ?? ( json_parse ( string_data l ) ) { T j → { ( json_arr_push arr j ) } F _ → {} } }
             F _ → {}
         }
     }
@@ -1601,7 +1600,7 @@ $ `jsonin.nu`
             ?? ( vec_get [String] ls j ) {
                 T l → {
                     ? > ( string_len l ) 0 {
-                        ?? ( an_json_parse ( string_data l ) ) {
+                        ?? ( json_parse ( string_data l ) ) {
                             T o → {
                                 ? ( json_is_obj o ) {
                                     : i seq ( __an_label_int o `seq` )
@@ -1638,7 +1637,7 @@ $ `jsonin.nu`
             ?? ( vec_get [String] as j ) {
                 T l → {
                     ? > ( string_len l ) 0 {
-                        ?? ( an_json_parse ( string_data l ) ) {
+                        ?? ( json_parse ( string_data l ) ) {
                             T o → { : b _w ( store_append_audit st name o ) }
                             F _ → {}
                         }

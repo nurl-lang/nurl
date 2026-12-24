@@ -31,7 +31,6 @@ $ `stdlib/std/time.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/core/slice.nu`
-$ `jsonin.nu`
 
 // ── Column kinds ──────────────────────────────────────────────────────
 
@@ -1680,7 +1679,7 @@ $ `jsonin.nu`
 
 // Convenience: JSON text → metadata; None on parse or shape errors.
 @ meta_from_json_str s src → ?Meta {
-    : !Json JsonError r ( an_json_parse src )
+    : !Json JsonError r ( json_parse src )
     ?? r {
         T j → {
             : ?Meta mm ( meta_from_json j )

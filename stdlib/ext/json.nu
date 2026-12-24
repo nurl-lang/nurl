@@ -26,8 +26,9 @@
 //
 // JObj keeps its members in the order they were written or first set, and
 // finds one by its key in constant time (std/dict.nu; by comparing every key
-// where the process gets no randomness for its hash key). Keys are compared
-// whole, a zero byte (`"a\u0000b"`) included. Duplicate keys are
+// where the process gets no randomness for its hash key). A key is a C
+// string and ends at its first zero byte: `"a\u0000b"` is the key `a`, read
+// from any format, listed, found and written. Duplicate keys are
 // preserved as-is by the parser (the JSON spec allows but does not mandate
 // handling); the accessor `json_obj_get` returns the first match in source
 // order, and `json_obj_set` replaces the first match in source order.
@@ -745,13 +746,17 @@ inline @ __jp_value inout JsonParser p → Json {
         : ~ b more T
         ~ more {
             ? != ( __jp_token p ) 34 { ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } ) } {}
+            : i open . p pos
             ?? ( __jp_string p ) {
                 T key → {
+                    // As long as its text, a name had no escape, so no zero
+                    // byte for dict_entry to look for.
+                    : b plain == + + open 2 ( string_len key ) . p pos
                     ? != ( __jp_token p ) 58 { ^ ( __jp_fail p . p pos @ ParseErr { BadFormat } ) } {}  // ':'
                     = . p pos + . p pos 1
                     : Json val ( __jp_value p )
                     ? >= . p epos 0 { ^ @ Json { JNull } } {}
-                    ( vec_push [( DictEntry Json )] . p members ( dict_entry [Json] key val ) )
+                    ( vec_push [( DictEntry Json )] . p members ? plain @ ( DictEntry Json ) { key 0 val } ( dict_entry [Json] key val ) )
                 }
                 F _ → { ^ @ Json { JNull } }
             }
