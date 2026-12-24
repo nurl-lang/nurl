@@ -35831,7 +35831,12 @@ unsafe @ __ws_syncd s f i np → s {
     ( __core_sum_kv `retcap` ( __core_tab g_pending_impl ( nurl_str_cat `retcap##` f ) ) )
     ( __core_sum_kv `retcloeff` ( __core_tab g_pending_impl ( nurl_str_cat `retcloeff##` f ) ) )
     ( __core_sum_kv `ret_owned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_owned` ) `` ) )
-    ( __core_sum_kv `ret_borrow` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_borrow` ) `` ) )
+    // (…and where the function hands back, as is, what a callee lends:
+    // mem_fn_lends, which codegen asks whether a call's result is its
+    // caller's. Not one that answers per call, `retdyn`, nor a raw text handed
+    // through, `retpass`, whose other path may hand back a fresh one:
+    // AGORA-1664)
+    ( __core_sum_kv `ret_borrow` ? & & & == 0 ( nurl_sym_len2 syms f `__ret_borrow` ) ! ( __core_ret_dyn syms f ) == 0 ( nurl_sym_len2 g_pending_impl `retpass##` f ) ( mem_fn_lends syms f 0 ) ( nurl_str_cat `1` `` ) ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_borrow` ) `` ) )
     ( __core_sum_kv `ret_unowned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_unowned` ) `` ) )
     ( __core_sum_kv `body_done` ( nurl_str_cat ( nurl_sym_get2 syms f `__body_done` ) `` ) )
     // (`ffi`: a foreign function nurlc holds no body of. A NURL function
@@ -96850,7 +96855,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
                     ( nurl_sym_def syms `__assign_name__` `` )
                     ? ! | __cp_call __cp_clo { ( mem_assign_settle syms cg __ud_ptr vt __ud_kept __cc_lend ) } {}
                     ? __as_blk { ( mem_blk_tail_call_own syms cg __ud_ptr ) } {}
-                    ( __asg_lend_note syms __ud_ptr vt __ud_sb0 __ud_fs0 ) } {} }
+                    ( __asg_lend_note syms __ud_ptr vt __ud_sb0 __ud_fs0 ( __asg_for_good syms name ) ) } {} }
         }
         // (…a closure made before gives the binding's value away when it
         // runs: AGORA-1507.)
@@ -130679,6 +130684,13 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__mlent` ) `1` )
 }
 
+// Whether an `=` compiled here gives `name` its value for good: it stands in
+// the block the binding does, in no arm or loop body of its own.
+@ __asg_for_good i syms s name → b {
+    : s pd ( nurl_sym_get2 syms name `__pljd` )
+    ^ && != 0 ( nurl_str_len pd ) == ( nurl_str_to_int pd ) g_cg_blk_depth
+}
+
 // An `=` just gave the binding with drop slot `ptr` (type `ty`) what something
 // else owns - a part, a borrow by another name. What marks it as such
 // (`__sborrow`, `__fsrc`, `__slel`) speaks for the last `=` compiled, not for
@@ -130687,7 +130699,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // a call's lend. Not where the one lend it is ever given is a field of this
 // frame's struct (`sb0`, `fs0`: how it was lent before): what takes the
 // binding takes that field over.
-@ __asg_lend_note i syms s ptr s ty s sb0 s fs0 → v {
+@ __asg_lend_note i syms s ptr s ty s sb0 s fs0 b for_good → v {
     : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
     ? == 0 ( nurl_str_len sb ) { ^ v } {}
     // (One with no copy is refused where it is taken, and the refusal says
@@ -130698,8 +130710,19 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     } {}
     ( __mlent_note syms ptr `0` T )
     ? || ( seq sb `1` ) || ( seq sb `local` ) ( seq sb `elem` ) {
-        ( nurl_sym_def g_pending_impl ( nurl_str_cat ( __nclent_key syms ptr ) `##sb` ) sb )
-        ( nurl_sym_def g_pending_impl ( nurl_str_cat ( __nclent_key syms ptr ) `##fs` ) ( nurl_sym_get2 syms ptr `__fsrc` ) )
+        // (Lent out of one place on some runs and out of another on others:
+        // the mark of neither. `= r . w s`, w of this frame, then `= r . p s`
+        // on another path, p a parameter: read as the parameter's alone, `^ r`
+        // handed back what w released.)
+        : s ksb ( nurl_str_cat ( __nclent_key syms ptr ) `##sb` )
+        : s kfs ( nurl_str_cat ( __nclent_key syms ptr ) `##fs` )
+        : s fs ( nurl_str_cat ( nurl_sym_get2 syms ptr `__fsrc` ) `` )
+        : b kept != 0 ( nurl_sym_len g_pending_impl ksb )
+        : s sb1 ? kept ( nurl_str_cat ( nurl_sym_get g_pending_impl ksb ) `` ) sb0
+        : s fs1 ? kept ( nurl_str_cat ( nurl_sym_get g_pending_impl kfs ) `` ) fs0
+        : b two && ! for_good && != 0 ( nurl_str_len sb1 ) ! && ( seq sb1 sb ) ( seq fs1 fs )
+        ( nurl_sym_def g_pending_impl ksb ? two `two` sb )
+        ( nurl_sym_def g_pending_impl kfs ? two `` fs )
         ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__sborrow` ) `` )
         ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fsrc` ) `` )
         ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__slel` ) `` )
@@ -130713,7 +130736,8 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 @ __sborrow_ret i syms s ptr → s {
     : s sb ( nurl_sym_get2 syms ptr `__sborrow` )
     ? | != 0 ( nurl_str_len sb ) == g_mlent_n 0 { ^ ( nurl_str_cat sb `` ) } {}
-    ^ ( nurl_str_cat ( nurl_sym_get g_pending_impl ( nurl_str_cat ( __nclent_key syms ptr ) `##sb` ) ) `` )
+    : s was ( nurl_sym_get g_pending_impl ( nurl_str_cat ( __nclent_key syms ptr ) `##sb` ) )
+    ^ ? ( seq was `two` ) ( nurl_str_cat `` `` ) ( nurl_str_cat was `` )
 }
 
 // …and the field it was read out of.

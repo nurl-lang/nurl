@@ -85,7 +85,9 @@ def nurlc_binary():
     if os.path.basename(env) == env:
         found = shutil.which(env)
         if found is None:
-            sys.exit(f"NURLC={env}: no such command on PATH. A file is named with its directory: NURLC=./{env}")
+            # (2, as for any program that did not run: 1 is a difference found)
+            print(f"NURLC={env}: no such command on PATH. A file is named with its directory: NURLC=./{env}", file=sys.stderr)
+            sys.exit(2)
         return os.path.abspath(found)
     from_root = os.path.join(ROOT, env)
     return from_root if not os.path.exists(env) and os.path.exists(from_root) else os.path.abspath(env)
