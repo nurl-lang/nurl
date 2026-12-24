@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tests/run.sh — the psql package's tests.
 #
-#   tests/run.sh wire            the protocol codec, no server (AddressSanitizer)
+#   tests/run.sh wire            the protocol codec, and servers that break the
+#                                protocol; no PostgreSQL (AddressSanitizer)
 #   tests/run.sh live [MAJOR…]   the client against PostgreSQL (AddressSanitizer), the
 #                                command and the README's quick start; every major
 #                                named, or every one installed, at the same time
@@ -77,6 +78,9 @@ build() {
     echo "built $2"
 }
 
+# Run a test program; one that hangs is stopped and fails (exit 124).
+limited() { timeout "${PSQL_TEST_TIMEOUT:-120}" "$@"; }
+
 # Wait for every background job named; fail when one did.
 join() {
     local rc=0 p
@@ -85,8 +89,12 @@ join() {
 }
 
 wire() {
-    build wire tests/wire_test.nu 1
-    "$WORK/wire"
+    local pids=()
+    build wire tests/wire_test.nu 1 & pids+=($!)
+    build hostile tests/hostile_test.nu 1 & pids+=($!)
+    join "${pids[@]}"
+    limited "$WORK/wire"
+    limited "$WORK/hostile"
 }
 
 # The README's first ```nurl block, compiled as a program of a project that
@@ -151,9 +159,9 @@ server_settings() {
 # The live checks against the server PSQL_TEST_* names. Each program's exit
 # status is tested by hand: errexit is off in a function an `if` calls.
 live_checks() {
-    "$WORK/live" || { echo "FAIL live_test exited with $?"; return 1; }
+    limited "$WORK/live" || { echo "FAIL live_test exited with $?"; return 1; }
     local out url
-    out="$(PGPASSWORD="$PSQL_TEST_PASSWORD" "$WORK/psql" -h "$PSQL_TEST_HOST" -p "$PSQL_TEST_PORT" \
+    out="$(PGPASSWORD="$PSQL_TEST_PASSWORD" limited "$WORK/psql" -h "$PSQL_TEST_HOST" -p "$PSQL_TEST_PORT" \
         -U "$PSQL_TEST_USER" -d "$PSQL_TEST_DB" --sslmode require -c "select 41 + 1 as answer")" ||
         { printf 'FAIL the command exited with an error\n%s\n' "$out"; return 1; }
     case "$out" in
@@ -162,7 +170,7 @@ live_checks() {
     esac
     url="postgres://$(url_part "$PSQL_TEST_USER"):$(url_part "$PSQL_TEST_PASSWORD")"
     url="$url@$PSQL_TEST_HOST:$PSQL_TEST_PORT/$(url_part "$PSQL_TEST_DB")?sslmode=require"
-    out="$(DATABASE_URL="$url" "$WORK/quickstart")" ||
+    out="$(DATABASE_URL="$url" limited "$WORK/quickstart")" ||
         { printf "FAIL the README's quick start exited with an error\n%s\n" "$out"; return 1; }
     if [ "$out" = "$(printf "1 O'Brien\n2 O'Brien\n3 O'Brien")" ]; then
         echo "ok   the README's quick start runs as written"
