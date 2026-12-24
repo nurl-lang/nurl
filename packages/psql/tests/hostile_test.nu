@@ -226,6 +226,50 @@ $ `src/pg.nu`
     ( thread_join th )
 }
 
+// A row wider than its description. The error's name, then what a request after
+// it gets.
+@ wide_row → String {
+    : ( Vec u ) hello ( vec_new [u] )
+    ( auth hello 0 `` ) ( ready hello )
+    : ( Vec u ) rows ( vec_new [u] )
+    : i d ( pgw_begin rows 84 )
+    ( pgw_put16 rows 1 ) ( pgw_put_cstr rows `a` ) ( pgw_put32 rows 0 ) ( pgw_put16 rows 0 ) ( pgw_put32 rows 25 )
+    ( pgw_put16 rows -1 ) ( pgw_put32 rows -1 ) ( pgw_put16 rows 0 )
+    ( pgw_end rows d )
+    : i r ( pgw_begin rows 68 )
+    ( pgw_put16 rows 2 ) ( pgw_put32 rows 1 ) ( pgw_put_raw rows `x` ) ( pgw_put32 rows 1 ) ( pgw_put_raw rows `y` )
+    ( pgw_end rows r )
+    : i tag ( pgw_begin rows 67 )
+    ( pgw_put_cstr rows `SELECT 1` )
+    ( pgw_end rows tag )
+    ( ready rows )
+    : ( Vec u ) again ( vec_clone [u] rows )
+    : String out ( string_new )
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ out } }
+    : i port ( port_of l )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( tcp_accept l ) { T c → { ( play c hello ) ( play c rows ) ( play c again ) } F _ → {} }
+    } ) { T x → x F _ → { ^ out } }
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `127.0.0.1` )
+    = . cfg port port
+    = . cfg sslmode # PgSslMode PgSslDisable
+    ?? ( pg_session cfg ) {
+        T c → {
+            : ~ i k 0
+            ~ < k 2 {
+                : !PgResult PgError got ( pg_script c `TABLE t` )
+                ( string_push_str out ?? got { T _ → `answered ` F e → ( pg_err_name e ) } )
+                ? == k 0 { ( string_push_str out `, ` ) } {}
+                = k + k 1
+            }
+        }
+        F e → { ( string_push_str out ( pg_err_name e ) ) }
+    }
+    ( thread_join th )
+    ^ out
+}
+
 // Take what the client sends, and answer with that.
 @ play TcpConn c ( Vec u ) answer → v {
     ?? ( tcp_read_chunk c 4096 ) { T _ → {} F _ → {} }
@@ -683,6 +727,14 @@ $ `src/pg.nu`
     : ( Vec u ) cont ( vec_new [u] )
     ( auth cont 11 `r=x,s=AAAA,i=4096` ) ( auth cont 0 `` ) ( ready cont )
     ( ok `SCRAM continued that was never begun` ( is ( login cont ) `PgAuth` ) )
+
+    : ( Vec u ) short ( vec_new [u] )
+    ( msg short 82 `` ) ( ready short )
+    ( ok `a login message without its code is no Ok` ( is ( login short ) `PgAuth` ) )
+    : ( Vec u ) gss ( vec_new [u] )
+    ( auth gss 7 `` ) ( ready gss )
+    ( ok `a kind of login that the client does not have` ( is ( login gss ) `PgAuth` ) )
+    ( ok `a row wider than its description ends the connection` ( is ( string_data ( wide_row ) ) `PgConnLost, PgConnFail` ) )
 
     : ( Vec u ) early ( vec_new [u] )
     ( ready early )

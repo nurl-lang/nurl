@@ -12,6 +12,7 @@ Requires NURL 0.106.0.
 ### Fixed
 
 - A large request and a large answer at the same time, on one connection, could wait for each other for ever.
+- A login message of the server's without its code was taken for "logged in". A row that does not fit its description ends the connection.
 
 ## [0.15.0] — unreleased
 

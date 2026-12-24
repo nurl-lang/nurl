@@ -755,6 +755,9 @@ $ `stdlib/std/arc.nu`
         : i mtype ( __bget . c rxbuf at )
         ( pgw_collect_feed col mtype . c rxbuf + at 5 + at n )
         = . c rpos + at n
+        // A row that does not fit its description: what follows cannot be
+        // trusted to be anybody's answer.
+        ? == . col rc 1 { ^ @ !PgCollect i { F -1 } } {}
         // A COPY in a script: the server waits for data that nobody brings.
         ? == mtype 71 { ( pgw_copy_fail . c txbuf `a script has no data for COPY FROM STDIN: use pg_copy_in` ) } {}
         ? . col done { = . col cut . c cut ^ @ !PgCollect i { T col } } {}
@@ -888,7 +891,8 @@ $ `stdlib/std/arc.nu`
             : ( Vec u ) pl . m payload
             ? == t 82 {
                 // AuthenticationRequest
-                : i sub ( __rd32 pl 0 )
+                // (One without its code asks for nothing known: it is no Ok.)
+                : i sub ? < ( vec_len [u] pl ) 4 -1 ( __rd32 pl 0 )
                 // Nothing is asked after AuthenticationOk, and no other method
                 // once SCRAM has begun: what the login proved would not be
                 // what it ended with.
@@ -963,7 +967,7 @@ $ `stdlib/std/arc.nu`
                         ? & == sasl 2 ( string_eq got expected ) { = sasl 3 } { = done 1 = rc 2 }
                     } {}
                     ? & & & & != sub 0 != sub 3 != sub 5 != sub 10 & != sub 11 != sub 12 {
-                        = done 1 = rc 2
+                        = done 1 = rc ? > sub 0 7 2
                     } {}
                 }
             } {
@@ -997,6 +1001,7 @@ $ `stdlib/std/arc.nu`
     ? == rc 4 { ^ @ !v PgError { F ( pg_error # PgErrKind PgNeedPassword ) } } {}
     ? == rc 5 { ^ @ !v PgError { F ( pg_error # PgErrKind PgInsecureAuth ) } } {}
     ? == rc 6 { ^ @ !v PgError { F ( pg_error_text # PgErrKind PgAuth `the login cannot be bound to the TLS connection, and channel_binding is require` ) } } {}
+    ? == rc 7 { ^ @ !v PgError { F ( pg_error_text # PgErrKind PgAuth `the server asks for a login of a kind that this client does not have (GSSAPI, SSPI or another)` ) } } {}
     ? == rc 3 { ^ @ !v PgError { F ( pg_error_server . c err ) } } {}
     ? == rc 1 { ^ @ !v PgError { F ( pg_error # PgErrKind PgProtocol ) } } {}
     ^ @ !v PgError { F ( pg_error # PgErrKind PgAuth ) }
