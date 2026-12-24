@@ -88,6 +88,23 @@ $ `stdlib/std/arc.nu`
     ( want ( eat keep ) 50 `what was changed and handed on` )
 }
 
+// (…and one that shares all it owns with the new value is not that one.)
+: Num { ( Arc i ) shared i n }
+
+: Nums { Num a Num b }
+
+@ num ( Arc i ) r i n → Num { : ( Arc i ) s ( arc_clone [i] r ) ^ @ Num { s n } }
+
+@ eat_num sink Num x → i { ^ . x n }
+
+@ num_handed_on ( Arc i ) r → v {
+    : ~ Nums h @ Nums { ( num r 1 ) ( num r 2 ) }
+    : Num keep . h b
+    = . h b ( num r 4 )
+    ( want ( eat_num keep ) 2 `the number handed on` )
+    ( want . . h b n 4 `the new number` )
+}
+
 @ main → i {
     : ( Arc i ) r ( arc_new [i] 7 )
     ( replaced r T )
@@ -97,6 +114,7 @@ $ `stdlib/std/arc.nu`
     ( want sum 21 `the other end` )
     ( handed_on r )
     ( handed_on_changed r )
+    ( num_handed_on r )
     ( want ( arc_strong [i] r ) 1 `the shares left` )
     ^ 0
 }

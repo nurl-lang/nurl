@@ -50157,7 +50157,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     // (What the struct was copied from is asked for itself, below.)
                     : s zc_own ( nurl_str_cat zc `` )
                     : s fr_mup ? ( is_ident_tok bck_arg_tt ) ( mem_udrop_ptr_of syms bck_arg_val ) ``
-                    ? & != 0 ( nurl_str_len fr_mup ) | ( __fview_may_own syms fr_mup ) != 0 ( nurl_sym_len2 syms bck_arg_val `__mutable` ) { = zc ( __field_holds_cond cg fr_ptr fr_sty fr_idx fr_fty av zc ) } {}
+                    ? & != 0 ( nurl_str_len fr_mup ) | ( __fview_may_own syms fr_mup ) != 0 ( nurl_sym_len2 syms bck_arg_val `__mutable` ) { = zc ( __field_holds_cond cg fr_ptr fr_sty fr_idx fr_fty av zc fr_still ) } {}
                     ? != 0 ( nurl_str_len arg_ncown ) { = zc ( __and_not cg zc arg_ncown ) } {}
                     ( mem_zero_field cg fr_ptr fr_sty fr_idx fr_fty zc )
                     // …and in each binding the struct was a cursor over (`: E b
@@ -63981,11 +63981,14 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 
 // `cond`, and the field `idx` of the `sty` at `ptr` still holds `val` (the
 // same identity, __fview_key; by all it owns where no key tells, __same_parts)
-// — or `cond` alone when it owns nothing. A
+// — or `cond` alone when it owns nothing. (`lent`: the i1 that says the binding
+// borrows what it holds, where there is one, __fview_lent. A value of its own
+// may share all it owns, an `Arc`, with the one the field was given since.) A
 // binding read out of a field that a store replacing the field handed the
 // old value (h196) owns that value; taking the binding on must leave the
 // field's new value where it is, or it was lost (agora #265).
-@ __field_holds_cond i cg s ptr s sty s idx s fty s val s cond → s {
+@ __field_holds_cond i cg s ptr s sty s idx s fty s val s cond0 s lent → s {
+    : s cond ? != 0 ( nurl_str_starts lent `%` ) ( __and_i1 cg cond0 lent ) ( nurl_str_cat cond0 `` )
     : b keyed ( __own_keyed fty )
     : s vk ? keyed ( __fview_key cg fty val ) ``
     ? && == 0 ( nurl_str_len vk ) || keyed ! ( __ty_owning fty ) { ^ ( nurl_str_cat cond `` ) } {}
@@ -101439,7 +101442,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 // (A binding read out of the field that a store replacing it
                 // has since handed the old value holds one of its own: the
                 // field's new value stays the struct's.)
-                ? & ( is_ident_tok fld_first_tt ) ( __fview_may_own syms ( mem_udrop_ptr_of syms fld_first_val ) ) { = __tk ( __field_holds_cond cg fs_ptr fs_sty fs_idx fs_fty fval __tk ) } {}
+                ? & ( is_ident_tok fld_first_tt ) ( __fview_may_own syms ( mem_udrop_ptr_of syms fld_first_val ) ) { = __tk ( __field_holds_cond cg fs_ptr fs_sty fs_idx fs_fty fval __tk fld_lent ) } {}
                 ( mem_zero_field cg fs_ptr fs_sty fs_idx fs_fty __tk )
                 // The struct was a cursor over another binding's value (`: E
                 // b a`, or `: E m m0` over a `??` payload): that binding still
