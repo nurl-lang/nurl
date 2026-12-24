@@ -334,13 +334,14 @@ IFS=$'\n' names=($(printf '%s\n' "${names[@]}" | LC_ALL=C sort)); unset IFS
 
 # When given explicit NAMEs, restrict to those.
 if [[ ${#ONLY[@]} -gt 0 ]]; then names=("${ONLY[@]}"); fi
+validate_test_selection "${names[@]}" || exit 2
 
 # Optional sharding, so CI can spread the corpus over several runners, as
 # run_san_tests.sh does: every n-th test of the sorted names, so the shards
 # are close in cost and together exactly the unsharded set. (Orphan goldens
 # are looked for in every shard.)
 if [[ -n "${NURL_TEST_SHARD:-}" ]]; then
-    if [[ ! "$NURL_TEST_SHARD" =~ ^([0-9]+)/([0-9]+)$ ]] \
+    if [[ ! "$NURL_TEST_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] \
         || (( BASH_REMATCH[1] < 1 || BASH_REMATCH[1] > BASH_REMATCH[2] )); then
         echo "ERROR: NURL_TEST_SHARD must be i/n with 1 <= i <= n (got '$NURL_TEST_SHARD')" >&2; exit 2
     fi

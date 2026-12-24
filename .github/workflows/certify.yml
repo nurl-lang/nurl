@@ -193,7 +193,7 @@ jobs:
         # (F as certify-fmodel and lake-cache build it: the same build under the same cache key)
         run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
-        run: ./build.sh --no-tests
+        run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
         env:
           NURL_STDLIB: ${{ github.workspace }}
@@ -272,7 +272,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the toolchain
-        run: ./build.sh --no-tests
+        run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
         env:
           NURL_STDLIB: ${{ github.workspace }}
@@ -347,7 +347,7 @@ jobs:
         working-directory: formal
         run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
-        run: ./build.sh --no-tests
+        run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
         env:
           NURL_STDLIB: ${{ github.workspace }}
@@ -431,7 +431,7 @@ jobs:
         working-directory: formal
         run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert
       - name: Build the toolchain
-        run: ./build.sh --no-tests
+        run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
         env:
           NURL_STDLIB: ${{ github.workspace }}

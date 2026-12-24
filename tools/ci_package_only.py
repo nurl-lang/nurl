@@ -29,6 +29,8 @@ import sys
 
 PACKAGE_WORKFLOWS = {".github/workflows/%s.yml" % w
                      for w in ("dnsd", "nwasm", "otel", "psql", "riscv-emulator", "video")}
+# This script and its controls name packages as examples, and use none.
+OWN = {"tools/ci_package_only.py", "tools/tests/test_ci_package_only.py"}
 IMPORT = re.compile(r"^\s*\$\s*`packages/([A-Za-z0-9_-]+)/", re.M)
 NAMED = re.compile(r"packages/([A-Za-z0-9_-]+)")
 DEP = re.compile(r"path\s*=\s*\"\.\./([A-Za-z0-9_-]+)\"")
@@ -50,7 +52,7 @@ def used_packages(root="."):
     """The packages something outside packages/ uses, and what those depend on."""
     used = set()
     for f in git("-C", root, "ls-files", "-z"):
-        if f.startswith(("packages/", "changes/", ".github/")):
+        if f in OWN or f.startswith(("packages/", "changes/", ".github/")):
             continue
         path = os.path.join(root, f)
         if not os.path.isfile(path):
