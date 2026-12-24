@@ -9,6 +9,7 @@ used a moment ago: not probed: ok
 idle for long: probed, and lent: ok
 both dead: dropped, and a new one made: ok
 a probe that panics: ok
+…and the resource is dropped, not lent again: ok
 …keeps no place: ok
 too old in the pool: a new one: ok
 lent for longer than its age: ok

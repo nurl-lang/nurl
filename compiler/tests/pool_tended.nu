@@ -86,6 +86,7 @@ $ `stdlib/std/time.nu`
     : b through ?? ( recover \ → v { : i _r ( take p ) } ) { T _ → T F _ → F }
     = g_panic 0
     ( say `a probe that panics` ! through )
+    ( say `…and the resource is dropped, not lent again` & == ( pool_live [Res PoolErr] p ) 0 == ( atomic_load drops ) 3 )
     ( two p )
     ( say `…keeps no place` & == ( pool_live [Res PoolErr] p ) 2 == ( pool_idle [Res PoolErr] p ) 2 )
     = g_dead 0

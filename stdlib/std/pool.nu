@@ -151,6 +151,7 @@ $ `stdlib/std/time.nu`
     ( Shared ( PoolImpl A E ) ) ctl
     A val
     i dies
+    b unsure  // being looked at: a drop now does not give it back
 }
 
 @ Pool_share [A E] ( Pool A E ) p → ( Pool A E ) {
@@ -344,13 +345,15 @@ $ `stdlib/std/time.nu`
                 : i since ?? ( vec_pop [i] . p since ) { T t → t F → now }
                 : i dies ?? ( vec_pop [i] . p dies ) { T t → t F → 0 }
                 ( mutex_unlock . p m )
-                : ( Pooled A E ) g @ ( Pooled A E ) { ( shared_clone [( PoolImpl A E )] . pool ctl ) x dies }
+                : ~ ( Pooled A E ) g @ ( Pooled A E ) { ( shared_clone [( PoolImpl A E )] . pool ctl ) x dies F }
                 : i asleep . . p care probe_ms
                 ? | < asleep 0 <= - now since asleep { ^ @ !( Pooled A E ) E { T g } } {}
                 // It lay there for long: look at it first. (A checkout by
-                // now, so a probe that panics gives its place back.)
+                // now, so a probe that panics gives its place back, and the
+                // resource, of which nothing is known, is dropped.)
+                = . g unsure T
                 : ( @ b A ) look . p probe
-                ? & ( look . g val ) | == dies 0 < ( __pool_now ) dies { ^ @ !( Pooled A E ) E { T g } } {}
+                ? & ( look . g val ) | == dies 0 < ( __pool_now ) dies { = . g unsure F ^ @ !( Pooled A E ) E { T g } } {}
                 ( pool_discard [A E] g )
                 ( mutex_lock . p m )
                 continue
@@ -368,7 +371,7 @@ $ `stdlib/std/time.nu`
             ?? ( mk ) {
                 T x → {
                     ( mem_forget slot )
-                    ^ @ !( Pooled A E ) E { T @ ( Pooled A E ) { ( shared_clone [( PoolImpl A E )] . pool ctl ) x ( __pool_dies [A E] p nth ) } }
+                    ^ @ !( Pooled A E ) E { T @ ( Pooled A E ) { ( shared_clone [( PoolImpl A E )] . pool ctl ) x ( __pool_dies [A E] p nth ) F } }
                 }
                 // (the place goes back with slot's drop)
                 F e → { ^ @ !( Pooled A E ) E { F e } }
@@ -397,7 +400,7 @@ $ `stdlib/std/time.nu`
     ( mem_take sh )
     : A x . g val
     ( mem_take x )
-    ( __pool_return [A E] sh x . g dies F )
+    ( __pool_return [A E] sh x . g dies . g unsure )
 }
 
 // Drop the resource instead of returning it (the caller saw it fail);
