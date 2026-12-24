@@ -103180,20 +103180,18 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
 }
 
 // ── Aggregate literal @ T { v0 v1 ... } ───────────────────────────
-// (What a nested literal's fields took their values from, the fields after it
-// in the literal around it go by; any other literal is judged alone.)
-unsafe @ __gen_agg_lit_names i lex i syms i cg → s {
-    : s names0 ( nurl_str_cat g_lit_names `` )
-    : s r ( __gen_agg_lit_body lex syms cg )
-    ? ! g_lit_nested { = g_lit_names names0 } {}
-    ^ r
-}
-
 // Builds a compound type value using a chain of insertvalue instructions.
 // Example:  @ ? i { 1 42 }  creates Some(42) as { i1, i64 }.
 
 inline unsafe @ gen_agg_lit i lex i syms i cg → s {
-    ? != 1 g_core_live { ^ ( __gen_agg_lit_names lex syms cg ) } {}
+    // (What a nested literal's fields took their values from, the fields after it
+    // in the literal around it go by; any other literal is judged alone.)
+    : s names0 ( nurl_str_cat g_lit_names `` )
+    ? != 1 g_core_live {
+        : s r0 ( __gen_agg_lit_body lex syms cg )
+        ? ! g_lit_nested { = g_lit_names names0 } {}
+        ^ r0
+    } {}
     : i h0 g_core_os_n
     : i ty0 g_core_agg_ty
     : i var0 g_core_agg_var
@@ -103203,7 +103201,8 @@ inline unsafe @ gen_agg_lit i lex i syms i cg → s {
     : i copied0 g_agg_lit_copied
     = g_agg_lit_lends 0
     = g_agg_lit_copied 0
-    : s r ( __gen_agg_lit_names lex syms cg )
+    : s r ( __gen_agg_lit_body lex syms cg )
+    ? ! g_lit_nested { = g_lit_names names0 } {}
     ( core_agg h0 )
     ? != 0 g_agg_lit_lends { ( core_var_or_flag g_core_last_agg CORE_VF_AGGLEND ) } {}
     // (1: every lent field, 2: the parameters it names whole too, 3: the lent ones

@@ -35,6 +35,9 @@
   `@ get inout W w → ?H { : ?H o . w o  = . w o @ ?H { F }  ^ o }`, for a type
   with a destructor: what `get` handed back was never released, or released twice,
   by how the caller used it.
+- **A name of a parameter that a closure gave a new value** and that is handed back
+  is told per call (AGORA-1777): `: ~ String r x  : ( @ v ) q \ → v { = r ( mk ) }
+  ( q )  ^ r` leaked the new value.
 - **A program with a type of its own called `String` or `Box` is checked**
   (AGORA-1740), and so is one that reads a slice's `ptr`. The ownership check took
   such a type for the library's, could not read its fields, gave the whole module
