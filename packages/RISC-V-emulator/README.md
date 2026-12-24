@@ -17,8 +17,11 @@ The program reads the standard input the command was started with. It sees no
 environment but what `--env` gives it: `NAME=VALUE`, or
 `NAME` for the value it has here. It can open files for reading, and only
 those that lie under a `--dir`: what counts is where the opened file is, after
-links and `..` have been followed. With `--deterministic` its clocks count instructions and its random
-bytes come from a fixed seed, so every run is the same.
+links and `..` have been followed. That holds against the program, not
+against others on the host who may rename or replace the directory while it
+runs. A file it maps is a copy of what the file held then. With
+`--deterministic` its clocks count instructions and its random bytes come from
+a fixed seed, so every run is the same.
 
 `--fuel` counts instructions, not time: a program that sleeps or waits for its
 input uses none. Under `--deterministic` it does not sleep.

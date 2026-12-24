@@ -102,7 +102,8 @@ $ `linux_file.nu`
 
 // Clocks 0 to 7: CLOCK_REALTIME 0 and its coarse form 5; CLOCK_MONOTONIC 1,
 // 4, 6, 7; the time of the process and of its one thread, 2 and 3: how long it
-// has been there without sleeping. The others are not here.
+// has been there without sleeping or waiting for input. The others are not
+// here.
 @ __is_clock i clock → b { ^ & >= clock 0 <= clock 7 }
 
 // What such a clock shows, in nanoseconds. Without the host's clock, a
@@ -150,7 +151,7 @@ $ `linux_file.nu`
         : i left - want ( clock_ns p clock )
         ( sleep_ms ? > left 100000000 100 / + ? < left 0 0 left 999999 1000000 )
     }
-    ( pset p P_SLEPT + ( pst p P_SLEPT ) - ( monotonic_ns ) began )
+    ( proc_idled p began )
     ^ 0
 }
 

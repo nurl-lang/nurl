@@ -74,7 +74,9 @@ $ `proc.nu`
     ? == most 0 { ^ - 0 EFAULT } {}
     : ( @ i i ( Vec u ) ) input . p input
     : ( Vec u ) bytes ( vec_new [u] )
+    : i began ( monotonic_ns )
     : i got ( input most bytes )
+    ( proc_idled p began )
     ? < got 0 { ^ got } {}
     ? > ( vec_len [u] bytes ) most { ( vec_truncate [u] bytes most ) } {}
     ( mem_write . p m buf ( slice_from_vec [u] bytes ) F )

@@ -553,8 +553,8 @@ $ `../src/encode.nu`
 // sleeping until a time that has passed is no sleep at all
 @ test_sleep Tally t → v {
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
-    ( proc_use_host p )
     : i t0 ( monotonic_ns )
+    ( proc_use_host p )
     ( store_bytes . p m DATA 8 1000 )
     ( store_bytes . p m + DATA 8 8 0 )
     ( eq t `until 1970` ( call p 115 0 1 DATA ) 0 )
@@ -580,6 +580,16 @@ $ `../src/encode.nu`
     : i awake ( clock_ns p 2 )
     ( check t `sleep is not the process's time` & > awake 0 < awake - ( monotonic_ns ) + ( pst p P_SINCE ) 30000000 )
     ( check t `which began with it` < ( clock_ns p 2 ) - ( monotonic_ns ) t0 )
+    : i since ( pst p P_SINCE )
+    ( proc_use_host p )
+    ( eq t `and not again` ( pst p P_SINCE ) since )
+
+    // nor is waiting for input
+    : Proc q ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) \ i n ( Vec u ) out → i { ( sleep_ms 30 ) ^ 0 } ( half_taken ) )
+    ( proc_use_host q )
+    ( eq t `the end, after a while` ( call q 63 0 DATA 100 ) 0 )
+    : i busy ( clock_ns q 3 )
+    ( check t `waiting is not the process's time` < busy - ( monotonic_ns ) + ( pst q P_SINCE ) 29000000 )
 }
 
 // mremap: what grows is one mapping, and a guard page stays one
@@ -601,6 +611,20 @@ $ `../src/encode.nu`
     ( eq t `with what it holds` ( load_bytes . p m to 8 ) 4711 )
     ( check t `and may be written to throughout` ( mem_allows . p m to 8192 PG_W ) )
     ( check t `its old place is free` ! ( mem_allows . p m at 1 PG_MAP ) )
+
+    // a shared mapping right behind a private one is another mapping
+    ( eq t `private` ( call4 p 222 4194304 4096 3 50 ) 4194304 )
+    ( eq t `shared` ( call4 p 222 4198400 4096 3 49 ) 4198400 )
+    ( eq t `not one` ( call4 p 216 4194304 8192 12288 1 ) -14 )
+    ( eq t `the shared one grows` ( call4 p 216 4198400 4096 8192 1 ) 4198400 )
+    ( eq t `as one` ( call4 p 216 4198400 8192 12288 1 ) 4198400 )
+
+    // more pages than there may be: what was in their place stays
+    ( store_bytes . p m DATA 8 4712 )
+    ( eq t `too many pages` ( call4 p 222 DATA 1048576 3 50 ) -12 )
+    ( eq t `cost nothing` ( load_bytes . p m DATA 8 ) 4712 )
+    ( eq t `few enough` ( call4 p 222 DATA 8192 3 50 ) DATA )
+    ( eq t `are new` ( load_bytes . p m DATA 8 ) 0 )
 }
 
 // system calls with arguments made to break them

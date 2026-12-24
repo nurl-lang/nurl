@@ -53,7 +53,8 @@ $ `run.nu`
 // 1: clocks and random bytes come from the host. 0: from the instruction
 // count and a fixed seed, so that every run is the same.
 : i P_HOST 7
-// the host's clock when the process got it, and how long it has slept since
+// the host's clock when the process got it, and how long it has slept or
+// waited for input since
 : i P_SINCE 8
 : i P_SLEPT 9
 : i P_WORDS 10
@@ -100,6 +101,7 @@ $ `run.nu`
 // Take clocks and random bytes from the host. A process that does not is
 // deterministic.
 @ proc_use_host Proc p → v {
+    ? != ( pst p P_HOST ) 0 { ^ v } {}
     ( pset p P_HOST 1 )
     ( pset p P_SINCE ( monotonic_ns ) )
 }
@@ -107,5 +109,8 @@ $ `run.nu`
 @ pst Proc p i k → i { ^ ( vec_at [i] . p st k ) }
 
 @ pset Proc p i k i x → v { ( vec_put [i] . p st k x ) }
+
+// The process has been doing nothing since `began`, by the host's clock.
+@ proc_idled Proc p i began → v { ( pset p P_SLEPT + ( pst p P_SLEPT ) - ( monotonic_ns ) began ) }
 
 @ sys_arg Proc p i k → i { ^ ( reg_get . p m + 10 k ) }

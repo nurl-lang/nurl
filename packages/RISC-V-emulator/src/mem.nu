@@ -169,6 +169,17 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ^ T
 }
 
+// May [va, va + len) be mapped, over whatever is there, without the machine
+// holding more pages than it may?
+@ mem_fits Machine m i va i len → b {
+    : i n >> len PAGE_LOG2
+    ? | ! ( range_ok m va len ) > n ( ctl m M_PAGE_LIMIT ) { ^ F } {}
+    : ~ i there 0
+    : ~ i k 0
+    ~ < k n { ? != & ( cg . m pages + >> va PAGE_LOG2 k ) PG_MAP 0 { = there + there 1 } {} = k + k 1 }
+    ^ <= - + ( ctl m M_MAPPED ) n there ( ctl m M_PAGE_LIMIT )
+}
+
 // Take whole pages away. Pages that are not mapped are left alone.
 @ mem_unmap Machine m i va i len → b {
     ? ! ( range_ok m va len ) { ^ F } {}

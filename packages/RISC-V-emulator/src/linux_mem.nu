@@ -83,7 +83,8 @@ $ `linux_file.nu`
     ? & fixed != & addr PAGE_MASK 0 { ^ - 0 EINVAL } {}
     : ~ i va addr
     ? fixed {
-        ? ! ( range_ok . p m va len ) { ^ - 0 ENOMEM } {}
+        // what is there goes only when something can take its place
+        ? ! ( mem_fits . p m va len ) { ^ - 0 ENOMEM } {}
         ? & != & flags MAP_FIXED_NOREPLACE 0 ! ( range_free p va len ) { ^ - 0 17 } {}
         ( mem_unmap . p m va len )
     } {
@@ -96,11 +97,11 @@ $ `linux_file.nu`
     ? ! ( mem_map . p m va len ( prot_flags prot ) ) { ^ - 0 ENOMEM } {}
     ? ! | fixed == va addr { ( pset p P_MAP_TOP va ) } {}
     ? ! anon {
-        // a private copy of the file's bytes
+        // a copy of the file's bytes as they are now, for a shared mapping too
         : i got ( file_read_into p fd off va len T )
         ? < got 0 { ( mem_unmap . p m va len ) ^ got } {}
         ( mem_mark . p m va len ? != 0 & flags MAP_SHARED | PG_FILE PG_SHARED PG_FILE )
-    } {}
+    } { ? != 0 & flags MAP_SHARED { ( mem_mark . p m va len PG_SHARED ) } {} }
     ^ va
 }
 
@@ -113,28 +114,29 @@ $ `linux_file.nu`
     ? != & va PAGE_MASK 0 { ^ - 0 EINVAL } {}
     ? == len 0 { ^ 0 } {}
     ? ! ( mem_allows . p m va ( page_up len ) PG_MAP ) { ^ - 0 ENOMEM } {}
-    ? & != 0 & prot 2 ( __any_page p va ( page_up len ) PG_SHARED ) { ^ - 0 EACCES } {}
+    ? & != 0 & prot 2 ( __any_page p va ( page_up len ) | PG_FILE PG_SHARED ) { ^ - 0 EACCES } {}
     ^ ? ( mem_protect . p m va ( page_up len ) ( prot_flags prot ) ) 0 - 0 ENOMEM
 }
 
-// Has a page of [va, va + len) the flag?
+// Has a page of [va, va + len) all of these flags?
 @ __any_page Proc p i va i len i flag → b {
     : ~ i pg >> va PAGE_LOG2
     : i end + pg >> len PAGE_LOG2
     ~ < pg end {
-        ? != 0 & ( cg . . p m pages pg ) flag { ^ T } {}
+        ? == flag & ( cg . . p m pages pg ) flag { ^ T } {}
         = pg + pg 1
     }
     ^ F
 }
 
-// Do all pages of [va, va + len) allow the same?
+// Are the pages of [va, va + len) alike, so that they may be one mapping?
 @ __one_mapping Proc p i va i len → b {
     : ~ i pg >> va PAGE_LOG2
     : i end + pg >> len PAGE_LOG2
-    : i prot & ( cg . . p m pages pg ) 7
+    : i kind | 7 | PG_FILE PG_SHARED
+    : i first & ( cg . . p m pages pg ) kind
     ~ < pg end {
-        ? != prot & ( cg . . p m pages pg ) 7 { ^ F } {}
+        ? != first & ( cg . . p m pages pg ) kind { ^ F } {}
         = pg + pg 1
     }
     ^ T
@@ -142,7 +144,7 @@ $ `linux_file.nu`
 
 // mremap: shrink in place, or move to a new range (MREMAP_MAYMOVE 1). A copy
 // of a file does not grow: which part comes next is known to nobody. Nor do
-// pages with different permissions, which are more than one mapping: EFAULT,
+// pages of different kinds, which are more than one mapping: EFAULT,
 // as Linux says it.
 @ sys_mremap Proc p i va i old0 i new0 i flags → i {
     ? | | != & va PAGE_MASK 0 <= new0 0 <= old0 0 { ^ - 0 EINVAL } {}
@@ -156,13 +158,17 @@ $ `linux_file.nu`
     } {}
     ? ( __any_page p va old PG_FILE ) { ^ - 0 ENOMEM } {}
     ? ! ( __one_mapping p va old ) { ^ - 0 EFAULT } {}
-    : i prot & ( cg . . p m pages >> va PAGE_LOG2 ) 7
+    : i kind ( cg . . p m pages >> va PAGE_LOG2 )
+    : i prot & kind 7
     ? ( range_free p + va old - new old ) {
-        ^ ? ( mem_map . p m + va old - new old prot ) va - 0 ENOMEM
+        ? ! ( mem_map . p m + va old - new old prot ) { ^ - 0 ENOMEM } {}
+        ( mem_mark . p m + va old - new old & kind PG_SHARED )
+        ^ va
     } {}
     ? == & flags 1 0 { ^ - 0 ENOMEM } {}
     : i to ( find_room p new )
     ? | < to 0 ! ( mem_map . p m to new prot ) { ^ - 0 ENOMEM } {}
+    ( mem_mark . p m to new & kind PG_SHARED )
     ( mem_copy . p m to va old )
     ( mem_unmap . p m va old )
     ( pset p P_MAP_TOP to )
