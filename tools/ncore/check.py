@@ -803,6 +803,7 @@ class FnCheck:
         self.s_cloargs = set()
         self.s_retparams = set()
         self.s_regions = set()
+        self.opaque = False   # the effect applied is of a closure whose body nothing here knows
         self.s_deep = set()      # (parameter, path, handle type, path below its `*`): the summary's `deep`
         self.s_selfholds = set()
         # (per return, where the result holds each `sink` parameter's value
@@ -1623,6 +1624,11 @@ class FnCheck:
                     if hty is not None and hty[0] in ("String", "vec") and q[0] >= 0 and q[0] != vid and q[0] in st.vals:
                         self.effect(st, (q[0], (q[1] + path[len(hp):])[:PATH_MAX]), eff, line, depth + 1, weak)
                         self.effect_deep(st, self.deep.get(l), path[len(hp):], eff, line, q)
+        if self.opaque and eff != "end" and any(ty in getattr(self.prog, "arcs", ()) for ty, _ in self.shared_tails(place)):
+            # (what a closure nobody knows may do it may not do to what an
+            # Arc shares: nothing changes that, and what is lent out of it
+            # stays, AGORA-1768)
+            return
         if vid in self.pidx and eff != "end":
             # (cut at three steps - and one more where that one is an
             # element and the effect gives a part a new value or takes it:
@@ -5824,9 +5830,11 @@ class FnCheck:
                   and ty[1] not in getattr(self.prog, "shared", ()))
         if ty[0] in ("String", "vec") or handle:
             effects, regions = set(self.s_effects), set(self.s_regions)
+            self.opaque = True
             if ty[0] != "String":
                 self.effect(st, (place[0], tuple(place[1]) + ("*",)), "replace", line)
             self.effect(st, place, "realloc", line)
+            self.opaque = False
             self.s_effects, self.s_regions = effects, regions
             return
         if ty[0] == "named":

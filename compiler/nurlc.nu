@@ -587,6 +587,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_el_loops -1  // per loop being run, 3 words: g_el_undo's length when its round began, the records its `break`s and its `continue`s carry (4 words each: the first word, the 3 words - el_end_exit)
 : i EC_NONE 0  // what the effects being applied come from (g_ek_ctx): nothing more known than the effect
 : i EC_CALL 1  // a call's, on an argument
+: ~ i g_ek_opaque 0  // …of a closure whose body nothing here knows (eng_opaque_changes)
 : i EC_CLO 2  // a closure's that runs here, on what it captured
 : i EC_ASSIGN 3  // an assignment's, on its target
 : i EC_SCOPE 4  // a block's end, on its bindings
@@ -20108,6 +20109,26 @@ unsafe @ eng_byte s w i k → i {
     = g_ek_ctx ek_was = g_ek_arg eka_was = g_ek_line ekl_was
 }
 
+// Is `place` inside what an Arc shares or a `% Frozen` handle lends, and below
+// nothing that orders the changes made in it?
+@ eng_place_frozen i place → b {
+    : i vid ( pl_var place )
+    : i path ( pl_path place )
+    : i ts ( shared_tails place )
+    : ~ i a 0
+    ~ < a ( sq_len ts ) {
+        ? & ( et_flag ( sq_at ts a ) ETF_ARC ) ! ( eng_change_ordered vid path ( ep_len ( sq_at ts + a 1 ) ) ) { ^ T } {}
+        = a + a 2
+    }
+    ? == 0 g_frozen_impls { ^ F } {}
+    : ~ i j 0
+    ~ < j ( ep_len path ) {
+        ? & & ( et_flag ( eng_ty_at ( fv_ty vid ) ( ep_take path j ) ) ETF_FROZEN ) ( ep_has_star ( ep_drop path j ) ) ! ( eng_change_ordered vid path - ( ep_len path ) j ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
 @ eng_effect i st i place i eff i line i depth → v {
     // (the element index of the place, where it was reached through a lend
     // of one element by its index - AGORA-1120)
@@ -20249,6 +20270,10 @@ unsafe @ eng_byte s w i k → i {
             = k + k 1
         }
     } {}
+    // (What a closure nobody knows may do it may not do to what an Arc shares
+    // or a `% Frozen` handle lends: nothing changes that, and what is lent out
+    // of it stays. AGORA-1768)
+    ? & & != 0 g_ek_opaque != eff EF_END ( eng_place_frozen place ) { ^ } {}
     ? & >= ( fv_pidx vid ) 0 != eff EF_END {
         = g_s_effects ( sq_add g_s_effects ( tp3 ( fv_pidx vid ) ( eff_path_t ( fv_ty vid ) path eff ) eff ) )
     } {}
@@ -29111,8 +29136,10 @@ unsafe @ eng_byte s w i k → i {
         : i ek_was g_ek_ctx
         : i eka_was g_ek_arg
         = g_ek_ctx EC_CLO = g_ek_arg 0
+        = g_ek_opaque 1
         ? != k EK_STRING { ( eng_effect st ( pl_make ( pl_var place ) ( ep_child ( pl_path place ) EE_STAR ) ) EF_REPLACE line 0 ) } {}
         ( eng_effect st place EF_REALLOC line 0 )
+        = g_ek_opaque 0
         = g_ek_ctx ek_was = g_ek_arg eka_was
         = g_s_effects eff0
         = g_s_regions reg0
