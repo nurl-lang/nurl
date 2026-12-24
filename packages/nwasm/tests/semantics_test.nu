@@ -196,6 +196,9 @@ $ `src/interp.nu`
     : ( Vec i ) a ( vec_new [i] ) : i r ( ev hex export a F ) ^ r
 }
 
+// tests/wat/vdeep.wat: vectors through calls deeper than the frames' slab
+@ wasm_vdeep → s { ^ `0061736d01000000011a0460047b7f7e7b027b7e60017f017e60017f017b60027b7e017e03060500010203010503010001070e020372756e0001047061737300040ae801055202017b017e200145044020002003fdb10120020f0b200020032001fd11fdb501fdae01200141016b20022001ad7c20032002fd12fd5110002105210420042000fd5120034101fdcb01fdce0120052002850b4502017b017efd0c0100000002000000030000000400000020004205fd0cefcdab8967452301b3ffffffffffffff10002102210120022001fd1d00421f2001fd1d017e7c7c0b06002000fd110b0a002000fd1d0120017c0b3b01037e0340200010021a200120001002200110037c2101200242077e20017c2102200342037c2103200041016b22000d000b200320012002857c0b004e046e616d65010f030004646f776e0202766603027667022e03000600016101016e02016b030162040172050171010300016e010172020171040400016e010161020162030169030601040100016c` }
+
 @ ev1 s hex s export i x → i {
     : ( Vec i ) a ( vec_new [i] ) ( vec_push [i] a x )
     : i r ( ev hex export a F ) ^ r
@@ -694,6 +697,8 @@ $ `src/interp.nu`
 
     // ── a table entry that is no function ──
     ( ck `forged entry:   ` ( trap0 ( wasm_forged ) `run` ) 1 )
+    ( ck `vectors, deep:  ` ( ev1 ( wasm_vdeep ) `run` 60000 ) 716610030647382727 )
+    ( ck `vectors, passed:` ( ev1 ( wasm_vdeep ) `pass` 200 ) 1312481535660447411 )
 
     ? > g_fail 0 { ( nurl_print `FAILURES: ` ) ( nurl_println_int g_fail ) ^ 1 } {}
     ( nurl_print `all semantics tests passed\n` )
