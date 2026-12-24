@@ -907496,7 +907496,7 @@ else_9:
   br label %end_10
 end_10:
   %r45 = load i8*, i8** %r4
-  %r46 = call i1 @__nurl_fn.__is_handle_ty__fp3(i8* %r45)
+  %r46 = call i1 @__nurl_fn.__is_libh__fp3(i8* %r45)
   br i1 %r46, label %and_right_11, label %and_end_12
 and_right_11:
   %r47 = load i8*, i8** %r29

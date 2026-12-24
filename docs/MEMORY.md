@@ -2481,9 +2481,9 @@ run again.)
   it whole; where a `recover` catches a panic between the two, the binding
   counts as given away.
 - Where the checker cannot see how often a closure runs (it was handed to
-  a function, or kept in a struct), a run that finds the value gone stops
-  the program: `a closure that gave away a value it captured was run
-  again`. An option that was given away is found `F`.
+  a function, or kept in a struct), a run that finds the value gone
+  panics: `a closure that gave away a value it captured was run again`. An
+  option that was given away is found `F`.
 
 ### 7.6 Drop flags, handles and copies
 

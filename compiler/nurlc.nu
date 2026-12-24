@@ -130073,7 +130073,7 @@ unsafe @ __clo_payload_taken i syms i cg s name → v {
     : s nm ( nurl_str_slice ll 1 - ( nurl_str_len ll ) 1 )
     ? | ( seq ll `%String` ) != 0 ( __vec_sp ll ) { ^ ( nurl_str_cat `, 0` `` ) } {}
     // (a library handle's own field, a raw pointer)
-    ? && ( __is_handle_ty ll ) != 0 ( nurl_str_ends ( nurl_sym_get syms ( nurl_str_cat nm `__idx_0__type` ) ) `*` ) { ^ ( nurl_str_cat `, 0` `` ) } {}
+    ? && ( __is_libh ll ) != 0 ( nurl_str_ends ( nurl_sym_get syms ( nurl_str_cat nm `__idx_0__type` ) ) `*` ) { ^ ( nurl_str_cat `, 0` `` ) } {}
     ? != 0 ( nurl_sym_len2 syms nm `__variants` ) { ^ ( nurl_str_cat `` `` ) } {}
     : i n ( nurl_str_to_int ( nurl_sym_get2 syms nm `__field_count` ) )
     : ~ i k 0

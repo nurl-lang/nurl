@@ -54,13 +54,19 @@ def nurlc_binary():
 def writes_old_ir(nurlc):
     """Is `nurlc` one of an older tree, whose core IR is not read here?
     Asked before a sweep, which would skip every probe and leave a results
-    file of skips."""
+    file of skips. (Not where the IR may come from NCORE_CACHE; and a nurlc
+    that does not answer is each probe's own to report.)"""
+    if os.environ.get("NCORE_CACHE"):
+        return False
     with tempfile.TemporaryDirectory() as d:
         src = os.path.join(d, "one.nu")
         with open(src, "w", encoding="utf-8") as f:
             f.write("@ main → i { ^ 0 }\n")
-        r = subprocess.run([nurlc, "--emit-core", src], cwd=ROOT, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace")
+        try:
+            r = subprocess.run([nurlc, "--emit-core", src], cwd=ROOT, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
     said = [int(l.split("\t")[1]) for l in r.stdout.splitlines() if l.startswith("version\t")]
     return r.returncode == 0 and (not said or said[-1] < IR_VERSION)
 
