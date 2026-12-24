@@ -2922,6 +2922,7 @@ unsafe @ agg_field_count i syms s ot → i {
 : ~ s g_noaddr_stamp ``  // that question's visited set (__seen_begin)
 : ~ s g_noaddr_vis ``  // the named types it met, kept as yes when its answer is yes
 : ~ i g_ff_gen 0  // function counter keying the field-owner flags (mem_ff_slot)
+: ~ i g_ff_defer 0  // a field store's value is being settled: what mem_ff_orig_drops drops waits for the store
 : ~ i g_ff_any 0  // 1 once this function made a field-owner flag
 : ~ i g_summaries_final 0  // 1 once the module's functions are all compiled (mem_emit_arg_flags): __hown_dyn may memoize
 // The last `let`'s right-hand source expression (g_bck_rhs_sx), kept past
@@ -39063,6 +39064,13 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
             ( nurl_print ? == 0 ( nurl_str_len o0 ) `false` o0 ) ( nurl_print `\n` )
             = reg ( nurl_str_cat `` `` )
         } {}
+        // `r|id|cond|slot`: what a field of the argument's own replaced in the
+        // place the callee wrote it back to (mem_ff_handed).
+        ? ( nurl_str_starts reg `r|` ) {
+            ( __fs_late_add reg )
+            ( __fs_late_emit )
+            = reg ( nurl_str_cat `` `` )
+        } {}
         // `z|cond|n|ptr`: an `inout` field target the callee consumed is
         // emptied where `cond` holds (agora #567).
         ? ( nurl_str_starts reg `z|` ) {
@@ -49845,7 +49853,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // args ( string_data x ) )` — makes the container hold a pointer into
         // x's owner: reading it once that owner is dropped is reported.)
         ? ( is_ident_tok bck_arg_tt ) { ( mem_putback_pass syms bck_arg_val call_name fname arg_idx ) } {}
-        ? != 0 g_ff_any { ? ( is_ident_tok bck_arg_tt ) { ( mem_ff_handed syms cg bck_arg_val call_name fname arg_idx ) } {} } {}
+        ? && != 0 g_ff_any ( is_ident_tok bck_arg_tt ) { = owned_arg_temps ( nurl_str_cat owned_arg_temps ( mem_ff_handed syms cg bck_arg_val call_name fname arg_idx ) ) } {}
         // Mutation summary: this argument reaches a parameter of this
         // function — the parameter itself, a field of it, or (raw code) a
         // pointer into its storage. A raw write through it changes that
@@ -68930,20 +68938,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         : s fv ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fv ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
         : s c ( __and_i1 cg fv sq )
-        ? != 0 ( nurl_str_starts fty `{ i1, ` ) {
-            // An option or a result field: no __dropifv_ helper exists for
-            // its anonymous type — the rawdrop thunk loads from the pointer
-            // and drops the payload under the tag (AGORA-1219).
-            : s __frid ( __rawdrop_request fty )
-            ( nurl_print `  call void @__nurl_rawdrop.` ) ( nurl_print __frid ) ( nurl_print `(i1 ` ) ( nurl_print c ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `)\n` )
-        } {
-            : s ov ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print ov ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `\n` )
-            ( __handle_drop_ensure fty )
-            ( __dropifv_request fty )
-            ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle fty ) ) ( nurl_print `(i1 ` ) ( nurl_print c )
-            ( nurl_print `, ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)\n` )
-        }
+        ( __ff_old_drop cg c fty o )
         : s nsq ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print nsq ) ( nurl_print ` = xor i1 ` ) ( nurl_print sq ) ( nurl_print `, 1\n` )
         : s nf ( __and_i1 cg fv nsq )
@@ -69040,6 +69035,35 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ^ T
 }
 
+// A value that a field of a binding's own replaced, in its slot `o`
+// (mem_ff_slot), dropped where `c` holds.
+@ __ff_old_drop i cg s c s fty s o → v {
+    ? != 0 ( nurl_str_starts fty `{ i1, ` ) {
+        // An option or a result field: no __dropifv_ helper exists for
+        // its anonymous type — the rawdrop thunk loads from the pointer
+        // and drops the payload under the tag (AGORA-1219).
+        : s __frid ( __rawdrop_request fty )
+        ( nurl_print `  call void @__nurl_rawdrop.` ) ( nurl_print __frid ) ( nurl_print `(i1 ` ) ( nurl_print c ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `)\n` )
+    } {
+        : s ov ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print ov ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `\n` )
+        ( __handle_drop_ensure fty )
+        ( __dropifv_request fty )
+        ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle fty ) ) ( nurl_print `(i1 ` ) ( nurl_print c )
+        ( nurl_print `, ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)\n` )
+    }
+}
+
+// …written back to where it came from. A drop that runs code of the program's
+// own waits for the store (__fs_late_add): run before, a panic in it left the
+// place holding what was just released, and the place's owner released it
+// again (AGORA-1393).
+@ __ff_old_drop_late i cg s c s fty s o → v {
+    ? ! ( __drop_runs_code fty ) { ( __ff_old_drop cg c fty o ) ^ v } {}
+    ( __handle_drop_ensure fty )
+    ( __fs_late_add ( nurl_str_cat4 `r|` ( __rawdrop_request fty ) ( nurl_str_cat3 `|` c `|` ) o ) )
+}
+
 // `ptr`, owning some fields on its own, moves out with the rest of what
 // it borrows (`moved`, an i1; its own flag `own` does not hold): each value
 // such a field replaced — the slot's own, kept by the first store
@@ -69057,20 +69081,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         : s no ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print no ) ( nurl_print ` = xor i1 ` ) ( nurl_print own ) ( nurl_print `, 1\n` )
         : s c ( __and_i1 cg ( __and_i1 cg fv no ) moved )
-        ? != 0 ( nurl_str_starts fty `{ i1, ` ) {
-            // An option or a result field: no __dropifv_ helper exists for
-            // its anonymous type — the rawdrop thunk loads from the pointer
-            // and drops the payload under the tag (AGORA-1219).
-            : s __frid ( __rawdrop_request fty )
-            ( nurl_print `  call void @__nurl_rawdrop.` ) ( nurl_print __frid ) ( nurl_print `(i1 ` ) ( nurl_print c ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `)\n` )
-        } {
-            : s ov ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print ov ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `\n` )
-            ( __handle_drop_ensure fty )
-            ( __dropifv_request fty )
-            ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle fty ) ) ( nurl_print `(i1 ` ) ( nurl_print c )
-            ( nurl_print `, ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)\n` )
-        }
+        ? != 0 g_ff_defer { ( __ff_old_drop_late cg c fty o ) } { ( __ff_old_drop cg c fty o ) }
     }
 }
 
@@ -69139,20 +69150,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         : s o ( str_first_word rest ) = rest ( str_skip_word rest )
         : s fv ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fv ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
-        ? != 0 ( nurl_str_starts fty `{ i1, ` ) {
-            // An option or a result field: no __dropifv_ helper exists for
-            // its anonymous type — the rawdrop thunk loads from the pointer
-            // and drops the payload under the tag (AGORA-1219).
-            : s __frid ( __rawdrop_request fty )
-            ( nurl_print `  call void @__nurl_rawdrop.` ) ( nurl_print __frid ) ( nurl_print `(i1 ` ) ( nurl_print fv ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `)\n` )
-        } {
-            : s ov ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print ov ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `\n` )
-            ( __handle_drop_ensure fty )
-            ( __dropifv_request fty )
-            ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle fty ) ) ( nurl_print `(i1 ` ) ( nurl_print fv )
-            ( nurl_print `, ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)\n` )
-        }
+        ( __ff_old_drop_late cg fv fty o )
     }
 }
 
@@ -69177,18 +69175,20 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 
 // Binding `name`, owning some fields on its own, handed whole to a call
 // that writes it back into its slot (`putback##`): those fields go with it.
-@ mem_ff_handed i syms i cg s name s callee s fname i idx → v {
+@ mem_ff_handed i syms i cg s name s callee s fname i idx → s {
     : s ptr ( mem_udrop_ptr_of syms name )
-    ? == 0 ( nurl_str_len ptr ) { ^ v } {}
+    ? == 0 ( nurl_str_len ptr ) { ^ `` } {}
     : ~ s rest ( nurl_sym_get g_fn_escapes ( nurl_str_cat3 ptr `__ff` ( nurl_str_int g_ff_gen ) ) )
-    ? == 0 ( nurl_str_len rest ) { ^ v } {}
+    ? == 0 ( nurl_str_len rest ) { ^ `` } {}
     : s a ( nurl_str_int idx )
     // (A callee that keeps or takes it gets a copy of a borrowed binding —
     // the binding's own fields stay its own.)
     : b stores | ( str_contains_word ( nurl_sym_get g_pending_impl ( nurl_str_cat `putback##` callee ) ) a )
     ( str_contains_word ( nurl_sym_get g_pending_impl ( nurl_str_cat `putback##` fname ) ) a )
-    ? ! stores { ^ v } {}
-    // The slot's own value each of those replaced goes, as at a write-back.
+    ? ! stores { ^ `` } {}
+    // The slot's own value each of those replaced goes, as at a write-back:
+    // after the call, which is what stores the new one.
+    : ~ s old ``
     ~ != 0 ( nurl_str_len rest ) {
         = rest ( str_skip_word rest )
         : s f ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -69197,28 +69197,19 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         : s o ( str_first_word rest ) = rest ( str_skip_word rest )
         : s fv ( nurl_cg_reg cg )
         ( nurl_print `  ` ) ( nurl_print fv ) ( nurl_print ` = load i1, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
-        ? != 0 ( nurl_str_starts fty `{ i1, ` ) {
-            // An option or a result field: no __dropifv_ helper exists for
-            // its anonymous type — the rawdrop thunk loads from the pointer
-            // and drops the payload under the tag (AGORA-1219).
-            : s __frid ( __rawdrop_request fty )
-            ( nurl_print `  call void @__nurl_rawdrop.` ) ( nurl_print __frid ) ( nurl_print `(i1 ` ) ( nurl_print fv ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `)\n` )
-        } {
-            : s ov ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print ov ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `\n` )
+        ? ( __drop_runs_code fty ) {
             ( __handle_drop_ensure fty )
-            ( __dropifv_request fty )
-            ( nurl_print `  call void @__dropifv_` ) ( nurl_print ( __drop_mangle fty ) ) ( nurl_print `(i1 ` ) ( nurl_print fv )
-            ( nurl_print `, ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `)\n` )
-        }
+            = old ( nurl_str_cat old ( nurl_str_cat4 ` r|` ( __rawdrop_request fty ) ( nurl_str_cat3 `|` fv `|` ) o ) )
+        } { ( __ff_old_drop cg fv fty o ) }
         ( nurl_print `  store i1 false, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
     }
+    ^ old
 }
 
 @ mem_ff_putback_done i syms i cg → v {
     ? == 0 g_ff_any { ^ v } {}
     : s src ( nurl_sym_get syms `__fs_ffsrc__` )
-    ? == 0 ( nurl_str_len src ) { ^ v } {}
+    ? == 0 ( nurl_str_len src ) { ( __fs_late_emit ) ^ v } {}
     : ~ s rest ( nurl_sym_get g_fn_escapes ( nurl_str_cat3 src `__ff` ( nurl_str_int g_ff_gen ) ) )
     ~ != 0 ( nurl_str_len rest ) {
         = rest ( str_skip_word rest )
@@ -69227,6 +69218,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         ( nurl_print `  store i1 false, ptr ` ) ( nurl_print f ) ( nurl_print `\n` )
     }
     ( nurl_sym_def syms `__fs_ffsrc__` `` )
+    ( __fs_late_emit )
 }
 
 @ mem_emit_gated_drop i syms i cg s ptr s vt → v {
@@ -98190,7 +98182,11 @@ unsafe @ gen_assign i lex i syms i cg → v {
             ( mem_udrop_flag_set syms cg __fsp __nf )
         } {}
     } {
-        ? & & ( is_ident_tok __fs_tt ) ! __fs_putback ! __fs_param_copy { ( mem_note_kept syms cg __fs_val ! manual __fs_copied ) } {}
+        ? & & ( is_ident_tok __fs_tt ) ! __fs_putback ! __fs_param_copy {
+            = g_ff_defer 1
+            ( mem_note_kept syms cg __fs_val ! manual __fs_copied )
+            = g_ff_defer 0
+        } {}
         = g_cur_lent_local 0
         // (…a `: ~` cursor over a parameter stored into something else than
         // a struct of this function's own — `= . dst items cur`, dst an

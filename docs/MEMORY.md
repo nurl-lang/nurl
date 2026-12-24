@@ -2191,6 +2191,10 @@ journal** instead:
   finds the slice whole, with the new element in its place. In a slice
   of closures, the replaced closure's environment is released the same
   way. A zero-size element's destructor runs once per element too.
+- A value copied out through a pointer, given a field of its own and
+  written back (`: ~ T c . p i  = . c f x  = . p i c`, or `vec_put_back`)
+  drops what the field replaced once, after the new value is in the slot:
+  a panic in that destructor finds the slot holding the new value.
 - A closure's environment being released is recorded the same way: the
   captures after the one being dropped, and the environment's block, are
   still released if a capture's destructor panics; so is the box of a

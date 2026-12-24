@@ -1,0 +1,35 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+drop 3
+an option's field: panicked
+drop 7
+drop 4
+an option's field: no panic
+drop 7
+drop 5
+drop 3
+replaced twice: panicked
+drop 7
+drop 5
+drop 4
+replaced twice: no panic
+drop 7
+drop 3
+replaced in an arm: panicked
+drop 7
+drop 4
+replaced in an arm: no panic
+drop 7
+drop 3
+put back by a call: panicked
+drop 7
+drop 4
+put back by a call: no panic
+drop 7
+not replaced: no panic
+drop 4
+a Vec's field: no panic
+drop 7
+drop 4
