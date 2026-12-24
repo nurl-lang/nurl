@@ -16,7 +16,8 @@ the number of functions, and a program's check grew with the square of it
 
 `fnOf P f` starts at the block of sixteen that `f` is in. The kernel keeps
 each block's start once it has found it (`blockOf P k`, reached from the
-block before).
+block before), and `P.length`. An index past the program's end is answered
+at once, whatever number it is.
 
 A set is a number, bit `f` set where `f` is in it (`bitB`, `bitSet`,
 `maskOf`): the kernel does arithmetic on literals in one step.
@@ -32,14 +33,21 @@ def blockOf (P : Prog) : Nat → List Fn
   | k + 1 => (blockOf P k).drop 16
 
 /-- The function at index `f`. -/
-def fnOf (P : Prog) (f : Nat) : Option Fn := (blockOf P (f / 16))[f % 16]?
+def fnOf (P : Prog) (f : Nat) : Option Fn := match Nat.blt f P.length with
+  | true => (blockOf P (f / 16))[f % 16]?
+  | false => none
 
 theorem blockOf_eq (P : Prog) : ∀ k, blockOf P k = P.drop (16 * k)
   | 0 => rfl
   | k + 1 => by rw [blockOf, blockOf_eq P k, List.drop_drop]; rfl
 
 theorem fnOf_eq (P : Prog) (f : Nat) : fnOf P f = P[f]? := by
-  rw [fnOf, blockOf_eq, List.getElem?_drop, Nat.div_add_mod]
+  unfold fnOf
+  split
+  · rw [blockOf_eq, List.getElem?_drop, Nat.div_add_mod]
+  · rename_i h
+    refine (List.getElem?_eq_none (Nat.le_of_not_lt fun hlt => ?_)).symm
+    rw [Nat.blt_eq.mpr hlt] at h; cases h
 
 /-- Is `f` in the set `m`? -/
 def bitB (m f : Nat) : Bool := Nat.beq (Nat.land (Nat.shiftRight m f) 1) 1
@@ -89,5 +97,18 @@ theorem maskOf_mem {L : List Nat} {g : Nat} (h : bitB (maskOf L) g = true) : g �
   rcases maskGo_mem h with h | h
   · rw [bitB_zero] at h; cases h
   · exact h
+
+/-- Is `g` a member of `L`, a list of the program's functions? Asked of `L`
+    as a set where each of its members is an index of the program: one that
+    is not could make a number of any size. -/
+def memB (P : Prog) (L : List Nat) (g : Nat) : Bool := match L.all fun f => Nat.blt f P.length with
+  | true => bitB (maskOf L) g
+  | false => decide (g ∈ L)
+
+theorem memB_mem {P : Prog} {L : List Nat} {g : Nat} (h : memB P L g = true) : g ∈ L := by
+  unfold memB at h
+  split at h
+  · exact maskOf_mem h
+  · exact of_decide_eq_true h
 
 end C

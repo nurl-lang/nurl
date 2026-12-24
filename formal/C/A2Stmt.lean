@@ -1727,7 +1727,8 @@ def thruIn (S : Nat) (fn : Fn) : Bool := fn.body.hasThru || fn.body.calls.any (b
 /-- One round of the through-changing set: `S` and every function of `fns`
     (the program's from index `f` on) that is `thruIn` what the round has
     found so far. A function mostly calls functions before it, so that one
-    round finds nearly all. -/
+    round finds nearly all; a chain of calls to functions after it takes a
+    round a call. -/
 def thruStep : List Fn → Nat → Nat → Nat
   | [], _, S => S
   | fn :: fns, f, S => match bitB S f || !thruIn S fn with

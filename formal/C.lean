@@ -61,8 +61,8 @@ duplicates (C7d, `C/Dedup.lean`, AGORA-988): a push or a call drops the
 ones it makes, by one `sub` step, so re-pushing a slice no longer grows the
 lists geometrically (`C/DedupWitness.lean`). They look a function up from the
 block of sixteen it is in, and keep a set of functions as a number
-(`C/Look.lean`, AGORA-1657), so that a program's check grows with the program
-and not with the square of its functions. C13, a program's certificate
+(`C/Look.lean`, AGORA-1657), so that neither takes the kernel steps in
+proportion to the program. C13, a program's certificate
 (`C/Cert.lean`, AGORA-1019): the checker's verdict on one program as one
 boolean (`certOK2B`), and A2's memory safety and leak freedom for it
 (`cert_safe`, `cert_leak_end`, `cert_leak_panic`), the theorems a bundle of
