@@ -330,19 +330,24 @@ PYEOF
     # it past the chat template, over ollama's generate
     ask() {
         "$PY" - "$1" "$SHORT" "$WORK" <<'PYEOF'
-import base64, json, sys, urllib.request
+import base64, json, re, sys, urllib.request
 port, text, w = sys.argv[1:]
+# (a random model writes bytes that are no UTF-8: how many marks stand for a
+# run of them is the decoder's own)
+def same(a, b):
+    a, b = (re.sub('\ufffd+', '\ufffd', x).strip() for x in (a, b))
+    return a == b
 img = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(open(w + '/p.png', 'rb').read()).decode()}}
 for want, parts in (('blind', []), ('see', [img]), ('blind', [])):
     b = dict(messages=[dict(role='user', content=parts + [dict(type='text', text=text)])], max_tokens=12, temperature=0, reasoning_effort='low')
     r = urllib.request.Request('http://127.0.0.1:%s/v1/chat/completions' % port, json.dumps(b).encode(), {'Content-Type': 'application/json'})
     m = json.load(urllib.request.urlopen(r, timeout=120))['choices'][0]['message']
-    ref = open('%s/%s.txt' % (w, want), 'rb').read().decode('utf-8', 'replace').strip()
-    if m['content'].strip() != ref: sys.exit("    %s: %r, the reference %r" % (want, m['content'], ref))
+    ref = open('%s/%s.txt' % (w, want), 'rb').read().decode('utf-8', 'replace')
+    if not same(m['content'], ref): sys.exit("    %s: %r, the reference %r" % (want, m['content'], ref))
 b = dict(model='', prompt=text, images=[img['image_url']['url'].split(',')[1]], stream=False, options=dict(temperature=0, num_predict=12))
 r = urllib.request.Request('http://127.0.0.1:%s/api/generate' % port, json.dumps(b).encode(), {'Content-Type': 'application/json'})
 got, ref = json.load(urllib.request.urlopen(r, timeout=120))['response'], open(w + '/raw.txt', 'rb').read().decode('utf-8', 'replace')
-if got.strip() != ref.strip(): sys.exit("    generate: %r, the reference %r" % (got, ref))
+if not same(got, ref): sys.exit("    generate: %r, the reference %r" % (got, ref))
 PYEOF
     }
     for sl in 0 1000 60; do
