@@ -447,13 +447,13 @@ def main():
         for z in zones:
             files = [w for v in [z, *z.children] for w in (v.apex, f"{d}/{v.apex}zone")]
             qs = [(n, t, dns.message.make_query(n, t, use_edns=0, payload=1232).to_wire()) for n, t in z.asks] if o.zone else []
-            for n in [] if o.zone else names:
+            for v, n in [] if o.zone else [(v, n) for v in [z, *z.children] for n in names]:  # a child's own names go deeper
                 if len(n) == 4 and rng.random() < 0.7:
                     continue
                 for t in QTYPES:
-                    if rng.random() < (0.3 if n in z.rrs else 0.8):
+                    if rng.random() < (0.3 if n in v.rrs else 0.8):
                         continue
-                    qn = text(n, z.apex)
+                    qn = text(n, v.apex)
                     if rng.random() < 0.1:
                         qn = "".join(rng.choice((c.lower(), c.upper())) for c in qn)
                     m = dns.message.make_query(qn, t, use_edns=0 if rng.random() < 0.8 else None, payload=1232)
