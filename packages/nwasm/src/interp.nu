@@ -3895,7 +3895,7 @@ unsafe @ __jit_call_win inout ModuleImpl m i op i a → i {
         ? == op 170 { = ct ?? ( vec_get [( Box FuncType )] . m types a ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 } } {} }
     ? == # i ct 0 { ^ -1 } {}
     : *FuncType cf # *FuncType ct
-    ^ + * ( vec_len [i] . cf params ) 65536 ( vec_len [i] . cf results )
+    ^ + * ( __nslots . cf params ) 65536 ( __nslots . cf results )
 }
 
 // Is slot s provably dead at record `start` — overwritten before any
@@ -5489,8 +5489,8 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
                                             : ~ i wres 0
                                             ? != # i ctw 0 {
                                                 : *FuncType ctwf # *FuncType ctw
-                                                = wargs ( vec_len [i] . ctwf params )
-                                                = wres ( vec_len [i] . ctwf results )
+                                                = wargs ( __nslots . ctwf params )
+                                                = wres ( __nslots . ctwf results )
                                             } {}
                                             : i wspan ? > wargs wres wargs wres
                                             : ~ i pinw 0  // 1 = some int pin lives in [b, b+wspan)
@@ -5894,7 +5894,7 @@ unsafe @ __jit_callout inout InterpImpl it inout ModuleImpl m i st * i cd → i 
         : s ct20 ( _module_func_type m callee )
         : ~ i cp20 0
         : ~ i cr20 0
-        ? != # i ct20 0 { : *FuncType ctt20 # *FuncType ct20 = cp20 ( vec_len [i] . ctt20 params ) = cr20 ( vec_len [i] . ctt20 results ) } {}
+        ? != # i ct20 0 { : *FuncType ctt20 # *FuncType ct20 = cp20 ( __nslots . ctt20 params ) = cr20 ( __nslots . ctt20 results ) } {}
         : ~ i ak20 0
         ~ < ak20 cp20 { ( __push it . jrb + argbase ak20 ) = ak20 + ak20 1 }
         : i sg20 g_jit
@@ -6001,10 +6001,7 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
         ~ < ak2 np { ( __push it . caller_rbase + argbase ak2 ) = ak2 + ak2 1 }
         ( __exec_func it callee )
         ? | ( __interp_trapped it ) != 0 . it halt { ^ 1 } {}
-        : s ct2 ( _module_func_type m callee )
-        : ~ i cr2 0
-        ? != # i ct2 0 { : *FuncType ctt2 # *FuncType ct2 = cr2 ( vec_len [i] . ctt2 results ) } {}
-        : ~ i rk2 cr2
+        : ~ i rk2 . pfc nresults
         ~ > rk2 0 { = rk2 - rk2 1 = . caller_rbase + argbase rk2 ( __pop it ) }
         ^ 0
     } {}
