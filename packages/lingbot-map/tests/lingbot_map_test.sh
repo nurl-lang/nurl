@@ -736,11 +736,11 @@ fi
 
 echo "[22/22] VIDEO input — an MJPEG AVI, parsed in pure NURL"
 # No checkpoint, no GPU, no ffmpeg: tests/make_avi.py assembles the AVI
-# with Pillow and struct, and the CLI's own extraction turns it back into
-# frames. What is asserted: the fps arithmetic (12 fps source at --fps 6
-# is every 2nd frame), the files landing on disk, and a re-extraction at
-# another rate REPLACING the previous frames rather than mixing with them
-# — the stale-tail bug every extractor grows sooner or later.
+# with Pillow and struct. What is asserted: the fps arithmetic (12 fps source
+# at --fps 6 is every 2nd frame) as the CLI announces it before it looks for
+# the model, --max-frames and --stride on top of it, and that no frame is
+# written to disk. (That the frames are the right ones is recon-kit's
+# tests/views_test.sh.)
 if ! $NURL src/main.nu "$WORK/lbm-vid" >/dev/null 2>"$WORK/vid_build.err"; then
     bad "CLI build"; tail -6 "$WORK/vid_build.err"
 elif [ -z "$PYTORCH_PY" ] || ! "$PYTORCH_PY" -c "import PIL" 2>/dev/null; then
@@ -758,22 +758,15 @@ else
         "$PYTORCH_PY" tests/make_avi.py "$WORK/walk.avi" 12 $VFRAMES >/dev/null 2>&1
         vf=0
         # 12 fps at --fps 6 = every 2nd of 6 frames = 3
-        "$WORK/lbm-vid" --model /nope/x.pt --fps 6 "$WORK/walk.avi" \
-            > "$WORK/vid.txt" 2>&1
-        grep -q "^frames  3 extracted" "$WORK/vid.txt" \
-            || { bad "--fps 6 of a 12 fps video should keep 3 of 6 frames"; \
-                 head -3 "$WORK/vid.txt"; vf=1; }
-        n=$(ls "$WORK"/walk_frames/*.jpg 2>/dev/null | wc -l)
-        [ "$n" = "3" ] || { bad "expected 3 frame files, found $n"; vf=1; }
-        # full rate replaces, never mixes
-        "$WORK/lbm-vid" --quiet --model /nope/x.pt --fps 12 "$WORK/walk.avi" \
-            >/dev/null 2>&1
-        n=$(ls "$WORK"/walk_frames/*.jpg 2>/dev/null | wc -l)
-        [ "$n" = "6" ] || { bad "re-extraction left $n files, expected exactly 6"; vf=1; }
-        # the frames must be JPEGs our own decoder accepts (magic FF D8)
-        m=$(head -c 2 "$WORK/walk_frames/000000.jpg" | od -An -tu1 | tr -s " ")
-        [ "$m" = " 255 216" ] || { bad "extracted frame is not a JPEG ($m)"; vf=1; }
-        [ "$vf" -eq 0 ] && ok "AVI parsed, fps stride right, re-extraction replaces"
+        for want in "3:--fps 6" "6:--fps 12" "2:--fps 12 --max-frames 4 --stride 2" "2:--max-views 2"; do
+            # shellcheck disable=SC2086
+            "$WORK/lbm-vid" --model /nope/x.pt ${want#*:} "$WORK/walk.avi" > "$WORK/vid.txt" 2>&1
+            grep -q "^frames ${want%%:*} -> " "$WORK/vid.txt" \
+                || { bad "${want#*:} of a 12 fps video of 6 frames should keep ${want%%:*}"; \
+                     head -3 "$WORK/vid.txt"; vf=1; }
+        done
+        [ -e "$WORK/walk_frames" ] && { bad "frames were written to files"; vf=1; }
+        [ "$vf" -eq 0 ] && ok "AVI parsed, fps, --max-frames, --stride and --max-views right, no files"
     fi
 fi
 
