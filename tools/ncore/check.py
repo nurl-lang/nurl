@@ -608,6 +608,8 @@ class FnCheck:
         self.call_lent_only = {} # …and that it lends nothing else (one argument, whole)
         self.bind_lent = {}      # a `:` binding of such a call that lends on every run -> what it hands back whole
         self.cap_loans = set()   # the loans that are a closure's own handle of a binding it captured
+        self.frame_drops = set()  # by-value parameters a closure that stays in the frame may take over: released at the exit where it did not run (nurlc's FX_FRAME_DROPS, AGORA-1575)
+        self.rh_now = set()      # the views a move made in this statement, of a moved value's buffer where that went (rehome_views; nurlc's g_rh_now)
         self.dep_loans = set()   # what a taken-over capture borrows: the closure depends on it, a part taken ends it (agora #887)
         self.lit_nocopy = {}     # a literal temporary -> its field that borrows a value with no copy
         self.lit_lendcopy = set()  # literal temporaries around a part of a parameter that can be copied
@@ -2498,6 +2500,8 @@ class FnCheck:
             src = AV(src.own, src.loans, src.alias,
                      {(hp, moved.get(l, l)) for hp, l in src.held if l not in gone} | ext, src.call)
             st.vals[vid] = src
+            # (one binding that viewed another is a field that views a field)
+            self.self_views_order(st, vid, src.held, own=True)
         if src.own == "P":
             self.param_given(st, vid)
         # (what the value holds of its own parts - an index field viewing
@@ -2943,6 +2947,7 @@ class FnCheck:
                             # copy, and the element stays - apply_call0)
                             continue
                         self.fe_note_moved(ops[k][1], line)
+                        self.fe_part_viewed(st, ops[k][1], tuple(ops[k][2]), line)
         out = self.apply_call0(st, rv, line, dest_vid)
         # (...and what the callee may have stored into them before it
         # unwound: its summary's stores, applied - AGORA-1121)
@@ -3008,6 +3013,28 @@ class FnCheck:
                 pl = self.param_loan(lid)
                 if pl and not (pl[2] in ("held", "heldin") and pl[0] == j):
                     self.s_unw_stores.add((j, hp[:3]) + pl)
+
+    def fe_part_viewed(self, st, x, path, line):
+        """Part `path` of a walked loop's element `x` is taken out of it: the
+        loop releases what is left of the element at the end of the round,
+        and a destructor there may not read a view of the part that went
+        (MEMORY.md §2.14; nurlc's fe_part_viewed)."""
+        av, ty = st.vals.get(x), self.fn.vars[x].ty
+        if not path or av is None or not self.T.has_udrop(ty):
+            return
+        for hp, l in av.held:
+            if l not in self.loans or prefix(path, hp):
+                continue
+            pv, pq = self.loans[l][0]
+            if not any(a[0] == pv and prefix(tuple(a[1]) + path, tuple(pq)) for a in av.alias):
+                continue
+            for m in range(len(hp) + 1):
+                dt = self.ty_at(ty, tuple(hp[:m]))
+                if (dt is not None and dt[0] == "named" and f"drop__{dt[1]}" in self.prog.fns
+                        and self.dtor_names(dt[1], hp[:m], hp)):
+                    self.err(line, f"{self.vname(x)}'s part {'/'.join(path)} is taken out, and what is left of the "
+                                   f"element is released with a view of it that a destructor reads")
+                    return
 
     def fe_note_moved(self, x, line):
         """The loop of element `x` moves it out, or a part of it: refused
@@ -4596,6 +4623,23 @@ class FnCheck:
         ty = self.ty_of_place((a[0], a[1][:-1]))
         return ty is not None and ty[0] in ("opt", "res")
 
+    def slot_no_empty(self, ty, seen=frozenset()):
+        """Would the zeros a container's slot is left with, once what was in
+        it has been taken out, run a destructor of the program's own?  (An
+        option, a String, a container and an enum are empty then; a result's
+        zeros are its error arm; nurlc's et_slot_no_empty.)"""
+        if ty is None or ty in seen or self.T.is_scalar(ty):
+            return False
+        if ty[0] == "res":
+            return self.slot_no_empty(ty[2], seen | {ty})
+        if ty[0] != "named":
+            return False
+        if f"drop__{ty[1]}" in self.prog.fns:
+            return True
+        if ty[1] not in self.prog.structs:
+            return False
+        return any(self.slot_no_empty(p, seen | {ty}) for _, p in self.dtor_parts(ty))
+
     def take_payload(self, st, av, line, direct=True):
         """A value read in place out of what owns it - a binding a cursor or
         a join names, a field, an element, a payload - is taken out of its
@@ -4620,6 +4664,11 @@ class FnCheck:
                     # option's or a result's payload is handed over, and
                     # its option with it.
                     return False
+            if "*" in path and self.slot_no_empty(self.ty_of_place((vid, path))):
+                # an element taken out leaves its slot all zeros, and a
+                # destructor of the program's own would run on them where the
+                # container is released (AGORA-1489): it stays where it is
+                return False
             if "*" not in path and any(not e.startswith("#") for e in path):
                 pty = self.ty_of_place((vid, path))
                 if pty is not None and self.T.owning(pty) and not self.T.copyable(pty):
@@ -4645,8 +4694,10 @@ class FnCheck:
                 # loop moves its element out (AGORA-1073)
                 for x in self.fe_walking:
                     xa = st.vals.get(x)
-                    if xa is not None and any(a[0] == vid and tuple(path[:len(a[1])]) == tuple(a[1])
-                                              for a in xa.alias):
+                    hit = [a for a in xa.alias if a[0] == vid and tuple(path[:len(a[1])]) == tuple(a[1])] if xa is not None else ()
+                    for a in hit:
+                        self.fe_part_viewed(st, x, tuple(path[len(a[1]):]), line)
+                    if hit:
                         self.fe_note_moved(x, line)
             if root.own == "P" and not (path and self.fn.modes[self.pidx[vid]] == "inout") and "*" not in path:
                 # (a part taken out of an `inout` parameter is a change to
@@ -4754,6 +4805,7 @@ class FnCheck:
             return
         self.younger_views(vid, add)
         self.store_sibling_view(st, vid, add)
+        self.self_views_order(st, vid, add)
         st.vals[vid] = AV(av.own, av.loans, av.alias, av.held | frozenset(add))
         # what goes into a shared handle's payload is held by the one
         # object every share of it reaches: a binding that may be another
@@ -4769,6 +4821,135 @@ class FnCheck:
                     continue
                 st.vals[w] = AV(wav.own, wav.loans, wav.alias, wav.held | frozenset(((), l) for _, l in add),
                                 wav.call)
+
+    def release_runs(self, ty, seen=frozenset()):
+        """Does releasing a value of type `ty` run code of the program's own,
+        as nurlc's drop glue asks it (__drop_runs_code): a `% Drop`, or a
+        closure's environment, which may hold one?"""
+        if ty is None or ty in seen or self.T.is_scalar(ty):
+            return False
+        if ty[0] == "closure" or (ty[0] == "named" and str(ty[1]).startswith("dyn.")):
+            return True
+        if ty[0] == "named" and f"drop__{ty[1]}" in self.prog.fns:
+            return True
+        return any(self.release_runs(p, seen | {ty}) for _, p in self.dtor_parts(ty))
+
+    def own_dtor_views(self, ty, seen=frozenset()):
+        """May a destructor the program wrote, run where a value of type `ty`
+        is released, read a view?  (One of the library's reads only what it
+        owns; nurlc's __own_drop_may_read_view.)"""
+        if ty is None or ty in seen or not self.T.has_udrop(ty):
+            return False
+        if ty[0] == "named":
+            if str(ty[1]).startswith("dyn."):
+                return True
+            dn = f"drop__{ty[1]}"
+            if dn in self.prog.fns and not self.lib_callee(dn) and self.T.view_capable(ty):
+                return True
+        return any(self.own_dtor_views(p, seen | {ty}) for _, p in self.dtor_parts(ty))
+
+    def ty_held(self, ty, path, clos):
+        """The type at `path` of a value of type `ty`, a closure's captures
+        typed by its body (`clos`: where each closure sits -> its body)."""
+        for i, e in enumerate(path):
+            if ty is None:
+                return None
+            if e.startswith("^"):
+                body = self.prog.fns.get(clos.get(tuple(path[:i])))
+                k = int(e[1:]) if e != "^f" else -1
+                ty = body.vars[body.params[k]].ty if body is not None and 0 <= k < len(body.params) else None
+            else:
+                ty = self.ty_at(ty, (e,))
+        return ty
+
+    def part_first(self, ty, q, d, own, clos):
+        """A value of type `ty` is released part by part: is its part `q`
+        gone when the destructor of its part `d` runs?  Two fields of a
+        struct, or payloads of a variant, go in declaration order, but one
+        whose release runs no code of the program's own goes after the last
+        whose destructor may read a view; of two elements of one container
+        (`own`: one and the same) or two captures of a closure either may be
+        first.  One inside the other: the outer value's destructor runs
+        first.  (nurlc's eng_part_first, __et_glue_first.)"""
+        for j in range(min(len(q), len(d))):
+            up = self.ty_held(ty, tuple(q[:j]), clos)
+            if up is None:
+                return False
+            if q[j] != d[j]:
+                if q[j].startswith("^") and d[j].startswith("^"):
+                    return True
+                parts = self.dtor_parts(up)
+                if q[j].startswith("#"):
+                    v = q[j].rstrip("0123456789")
+                    parts = [x for x in parts if x[0][0].rstrip("0123456789") == v]
+                names = [sub[0] for sub, _ in parts]
+                if q[j] not in names or d[j] not in names:
+                    return False
+                a, b = names.index(q[j]), names.index(d[j])
+                return a < b and (self.release_runs(parts[a][1])
+                                  or not any(self.own_dtor_views(x[1]) for x in parts[b:]))
+            if q[j] == "*" and not own and up[0] in ("vec", "slice"):
+                return True
+        return False
+
+    def dtor_names(self, name, d, hp):
+        """Does the destructor `drop__<name>` of the part at `d` name what is
+        held at `hp`? (nurlc's eng_dtor_names)"""
+        fn = self.prog.fns.get(f"drop__{name}")
+        if fn is None or not fn.params or getattr(fn, "body", None) is None:
+            return True
+        me, paths, todo = fn.params[0], set(), [fn.body]
+        while todo:
+            x = todo.pop()
+            if isinstance(x, (tuple, list)):
+                if len(x) == 3 and x[0] == "v" and x[1] == me and isinstance(x[2], (tuple, list)):
+                    paths.add(tuple(x[2]))
+                else:
+                    todo.extend(x)
+        return any(prefix(tuple(d) + p, tuple(hp)) or prefix(tuple(hp), tuple(d) + p) for p in paths)
+
+    def self_views_order(self, st, vid, held, own=False, among=None):
+        """A value holds, in one of its parts, a view of another part of it:
+        a destructor that reads the view must run while what is viewed is
+        there.  The type fixes the order of the release, so the view is
+        refused where the value gains it (MEMORY.md §2.14).  `own`: a view an
+        element holds is one of its own parts.  (nurlc's self_views_order)"""
+        v = self.fn.vars.get(vid)
+        if v is None or v.ty is None:
+            return
+        udrop = self.T.has_udrop(v.ty)
+        clos = {hp[:-1]: l[1] for hp, l in (held if among is None else among)
+                if isinstance(l, tuple) and len(l) == 2 and l[0] == "clo" and hp and hp[-1] == "^f"}
+        if not udrop and not clos:
+            return
+        for hp, l in held:
+            if l in PSELF or l in st.dead or l not in self.loans:
+                continue
+            (w, q), kind = self.loans[l]
+            if w != vid or kind not in ("handle", "view", "ref"):
+                continue
+            for m in range(1, len(hp) + 1):
+                dt = self.ty_held(v.ty, tuple(hp[:m]), clos)
+                if dt is None or dt[0] != "named":
+                    continue
+                # (a trait object runs the destructor of what it boxes)
+                dyn = str(dt[1]).startswith("dyn.") and self.T.has_udrop(dt)
+                if ((dyn or f"drop__{dt[1]}" in self.prog.fns)
+                        and self.part_first(v.ty, tuple(q), tuple(hp[:m]), own or l in self.rr_now, clos)
+                        and (dyn or self.dtor_names(dt[1], hp[:m], hp))):
+                    self.err(self.cur_line, f"part {'/'.join(hp[:m])} of {self.vname(vid)} is given a view of "
+                                            f"{'/'.join(q)}, which may be released before it, and its destructor reads it")
+                    return
+
+    def moved_views_order(self, st):
+        """…asked of the views a move made in this statement where the moved
+        value went: of its own parts (rr_now), and of its buffer, held by what
+        went into the same value with it (rh_now)."""
+        for ls, own in ((self.rr_now, True), (self.rh_now, False)):
+            for vid in {self.loans[l][0][0] for l in ls if l in self.loans}:
+                av = st.vals.get(vid)
+                if av is not None:
+                    self.self_views_order(st, vid, [(hp, l) for hp, l in av.held if l in ls], own=own, among=av.held)
 
     def younger_views(self, vid, add):
         """A value whose release runs a destructor that may read its views
@@ -4848,6 +5029,14 @@ class FnCheck:
             # where the closure is made, whatever the closure's use, and a
             # binding that only borrows it gives a copy - AGORA-1524)
             gives = body is not None and i < len(body.params) and getattr(body.vars[body.params[i]], "given", False)
+            # (…one that stays in the frame and gives its capture away: a
+            # parameter is the function's own then, and it releases it where
+            # the closure did not run - AGORA-1575)
+            if (body is not None and i < len(body.params) and getattr(body.vars[body.params[i]], "flagcap", False)
+                    and op[0] == "v" and not op[2] and i in sm.get("consumes", ())):
+                # (…itself, or by a second name of it, `: Sh y z`)
+                names = [op[1]] + [a[0] for a in av.alias if av.own == "L" and not a[1] and op[1] not in self.join_vars]
+                self.frame_drops |= {v for v in names if self.fn.vars[v].kind == "param"}
             if (taken or gives) and op[0] == "v" and not op[2]:
                 okind = self.fn.vars[op[1]].kind
                 if (okind == "local" and av.own == "O") or (okind == "param" and av.own in ("O", "P")):
@@ -5009,6 +5198,7 @@ class FnCheck:
                 if (l in self.loans and l not in sub and l not in pre and l not in own
                         and self.loans[l][1] == "view" and self.loans[l][0][0] == src):
                     sub[l] = self.went("rh", l, went, self.loans[l][0][1])
+        self.rh_now |= set(sub.values())
         return sub
 
     def take_views(self, st, name, sm, ops, dest):
@@ -6055,7 +6245,7 @@ class FnCheck:
             av = st.vals[vid]
             v = self.fn.vars[vid]
             if (v.kind == "param" and av.own in ("P", "X") and vid in self.pidx and vid != keep
-                    and self.fn.modes[self.pidx[vid]] == "sink"):
+                    and (self.fn.modes[self.pidx[vid]] == "sink" or vid in self.frame_drops)):
                 # (a `sink` parameter still held at the exit is released by
                 # this function: its `% Drop` runs here, and what it changes
                 # of a shared payload is in this summary's regions - so a
@@ -7102,10 +7292,16 @@ class FnCheck:
         self.mo_pre = None
         self.take_pre = None
         self.rr_now = set()
+        self.rh_now = set()
         at = self.order.get(id(s))
         if at is not None:
             self.cur_at = at
         st = self._stmt(st, s)
+        # (a whole value handed on holds what it held)
+        if ((self.rr_now or self.rh_now) and not st.bottom
+                and (s[0] == "eval" or (s[0] == "let" and (s[2] is None or s[2][0] != "use"))
+                     or (s[0] == "assign" and (s[1][1] or s[2] is None or s[2][0] != "use")))):
+            self.moved_views_order(st)
         if at is not None and s[0] in ("let", "assign") and not st.bottom:
             # codegen links a binding to what it names where a `:` binds it
             # (by name, a call's lend, a payload) or an `=` gives it a

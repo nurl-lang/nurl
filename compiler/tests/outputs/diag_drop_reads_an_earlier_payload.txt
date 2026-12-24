@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_drop_reads_an_earlier_payload.nu:19:1: error: in 'E', payload 2 is given a view of payload 1, which is released before it, and the destructor of 'Tk' reads that view. Declare payload 1 after payload 2, so it is released later, or have payload 2 hold a copy that owns its data (string_from, slice_to_vec).
+@ mk → E { : N p ( mkn 1 ) : Tk t @ Tk { ( string_data . p own ) 1 } ^ @ E { A p t } }
+^
+  note: a value is released part by part: its own destructor ('% Drop') first, then those of its fields in the order they are declared, a container's elements one after the other. A destructor reads what its part holds, and a view of a part released before it would be read after it is gone (docs/MEMORY.md §2.14)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
