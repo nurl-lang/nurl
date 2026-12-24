@@ -22,8 +22,12 @@ closed while one is made: drained: ok
 …and it is dropped by then: ok
 the last one comes back: drained: ok
 …when it is dropped, not before: ok
-two evictions at a time: two go: ok
+one eviction at its drops: ok
+…a second finds none to drop: ok
+…two went in all: ok
 …and min stay: ok
+a check that panics: ok
+…keeps no place: ok
 three are out: not in time: ok
 closed meanwhile: ok
 …and with time, all are back: ok

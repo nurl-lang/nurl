@@ -136,31 +136,43 @@ $ `stdlib/std/time.nu`
     ~ & == ( atomic_load a ) 0 < waited 10000 { ( sleep_ms 1 ) = waited + waited 1 }
 }
 
-// Two evictions at a time, each with slow drops: `min` stay all the same.
+// A resource whose drop waits for a gate.
+: Held { Atomic entered Atomic gate Atomic drops }
+
+% Drop Held {
+    @ drop Held r → v { : i _e ( atomic_add . r entered 1 ) ( until . r gate ) : i _d ( atomic_add . r drops 1 ) }
+}
+
+// A second eviction while the first is at its drops: `min` stay all the same.
 @ evicting → v {
     : Atomic drops ( atomic_new 0 )
-    : ( Pool Slow PoolErr ) p ( pool_new [Slow PoolErr]
-    \ → !Slow PoolErr { ^ @ !Slow PoolErr { T @ Slow { drops } } }
-    \ Slow r → b { ^ T }
+    : Atomic entered ( atomic_new 0 )
+    : Atomic gate ( atomic_new 0 )
+    : ( Pool Held PoolErr ) p ( pool_new [Held PoolErr]
+    \ → !Held PoolErr { ^ @ !Held PoolErr { T @ Held { entered gate drops } } }
+    \ Held r → b { ^ T }
     @ PoolCfg { 2 4 0 40 }
     # PoolErr PoolTimeout
     # PoolErr PoolClosed )
     {
-        : ( Vec ( Pooled Slow PoolErr ) ) out ( vec_new [( Pooled Slow PoolErr )] )
+        : ( Vec ( Pooled Held PoolErr ) ) out ( vec_new [( Pooled Held PoolErr )] )
         : ~ i n 0
         ~ < n 4 {
-            ?? ( pool_get [Slow PoolErr] p ) { T g → { ( vec_push [( Pooled Slow PoolErr )] out g ) } F _ → {} }
+            ?? ( pool_get [Held PoolErr] p ) { T g → { ( vec_push [( Pooled Held PoolErr )] out g ) } F _ → {} }
             = n + n 1
         }
     }
     ( sleep_ms 80 )
     : Atomic first ( atomic_new 0 )
-    : Thread th ?? ( thread_spawn \ → v { ( atomic_store first ( pool_evict_idle [Slow PoolErr] p ) ) } ) { T x → x F _ → { ( say `a thread` F ) ^ } }
-    ( sleep_ms 30 )
-    : i second ( pool_evict_idle [Slow PoolErr] p )
+    : Thread th ?? ( thread_spawn \ → v { ( atomic_store first ( pool_evict_idle [Held PoolErr] p ) ) } ) { T x → x F _ → { ( say `a thread` F ) ^ } }
+    ( until entered )
+    ( say `one eviction at its drops` & == ( atomic_load entered ) 1 == ( atomic_load drops ) 0 )
+    : i second ( pool_evict_idle [Held PoolErr] p )
+    ( say `…a second finds none to drop` & == second 0 == ( atomic_load drops ) 0 )
+    ( atomic_store gate 1 )
     ( thread_join th )
-    ( say `two evictions at a time: two go` == + ( atomic_load first ) second 2 )
-    ( say `…and min stay` & == ( atomic_load drops ) 2 == ( pool_live [Slow PoolErr] p ) 2 )
+    ( say `…two went in all` == + ( atomic_load first ) second 2 )
+    ( say `…and min stay` & == ( atomic_load drops ) 2 == ( pool_live [Held PoolErr] p ) 2 )
 }
 
 @ slowly → v {
@@ -203,6 +215,18 @@ $ `stdlib/std/time.nu`
     ( thread_join th )
 }
 
+// A check that panics as the resource comes back: its place does too.
+@ check_panics → v {
+    : ( Pool i PoolErr ) p ( pool_new [i PoolErr]
+    \ → !i PoolErr { ^ @ !i PoolErr { T 1 } }
+    \ i r → b { ( panic `no check` ) ^ T }
+    @ PoolCfg { 0 1 0 0 }
+    # PoolErr PoolTimeout
+    # PoolErr PoolClosed )
+    ( say `a check that panics` ?? ( recover \ → v { ?? ( pool_get [i PoolErr] p ) { T g → {} F _ → {} } } ) { T _ → F F _ → T } )
+    ( say `…keeps no place` & == ( pool_live [i PoolErr] p ) 0 ( pool_drain [i PoolErr] p 0 ) )
+}
+
 @ main → i {
     ( probing )
     ( ageing )
@@ -210,6 +234,7 @@ $ `stdlib/std/time.nu`
     ( slowly )
     ( returning )
     ( evicting )
+    ( check_panics )
     ( runtime_init 2 )
     ( spawn \ → v { ( draining T ) } )
     ( runtime_run )

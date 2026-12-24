@@ -420,21 +420,26 @@ $ `stdlib/std/time.nu`
     // §6.5) — a copy the borrower kept of what pooled_get lent.
     ( mem_send_check [A] x `pool return` )
     : *( PoolImpl A E ) p ( shared_ptr [( PoolImpl A E )] sh )
+    // (Its place, should the check or the drop panic; bound before the resource,
+    // so that it goes back after it.)
+    : ~ ( PoolSlot A E ) place @ ( PoolSlot A E ) { p 1 F }
+    : A back x
     : ~ b keep ! gone
     ? keep {
         : ( @ b A ) ck . p check
-        = keep ( ck x )
+        = keep ( ck back )
     } {}
     ( mutex_lock . p m )
     ? & & keep ! . p closed | == dies 0 < ( __pool_now ) dies {
-        ( __pool_push_idle [A E] p x dies )
+        ( __pool_push_idle [A E] p back dies )
         ( __pool_wake_one [A E] p )
         ( mutex_unlock . p m )
+        ( mem_forget place )
     } {
         = . p dying + . p dying 1
+        = . place dying T
         ( mutex_unlock . p m )
-        : ~ ( PoolSlot A E ) place @ ( PoolSlot A E ) { p 1 T }
-        { : A last x }
+        { : A last back }
     }
 }
 
