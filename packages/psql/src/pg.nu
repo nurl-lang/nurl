@@ -584,12 +584,40 @@ $ `stdlib/std/arc.nu`
     ^ ? == . col ended 2 2 ? == . col ended 1 0 ( __pg_kept col sql )
 }
 
+// Where the first word starts: past white space, comments (which nest) and
+// the semicolons of empty statements.
+@ __pg_word_at ( Slice u ) b → i {
+    : i n ( slice_len [u] b )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte b k )
+        : i d ? < + k 1 n ( slice_byte b + k 1 ) 0
+        ? | | == c 32 == c 59 & >= c 9 <= c 13 { = k + k 1 } {
+            ? & == c 45 == d 45 {
+                ~ & < k n != ( slice_byte b k ) 10 { = k + k 1 }
+            } {
+                ? & == c 47 == d 42 {
+                    : ~ i depth 1
+                    = k + k 2
+                    ~ & < k n > depth 0 {
+                        : i x ( slice_byte b k )
+                        : i y ? < + k 1 n ( slice_byte b + k 1 ) 0
+                        ? & == x 42 == y 47 { = depth - depth 1 = k + k 2 } {
+                            ? & == x 47 == y 42 { = depth + depth 1 = k + k 2 } { = k + k 1 }
+                        }
+                    }
+                } { ^ k }
+            }
+        }
+    }
+    ^ n
+}
+
 // The first word in lower case, up to eight letters of it.
 @ __pg_word s sql → String {
     : ( Slice u ) b ( slice_of_str sql )
     : i n ( slice_len [u] b )
-    : ~ i k 0
-    ~ & < k n | == ( slice_byte b k ) 32 & >= ( slice_byte b k ) 9 <= ( slice_byte b k ) 13 { = k + k 1 }
+    : ~ i k ( __pg_word_at b )
     : String word ( string_with_cap 8 )
     ~ & < k n < ( string_len word ) 8 {
         : i c | ( slice_byte b k ) 32
@@ -1324,7 +1352,7 @@ $ `stdlib/std/arc.nu`
         }
         = k + k 1
     }
-    ? stale { ^ @ !b PgError { T T } } {}
+    ? & stale ! partial { ^ @ !b PgError { T T } } {}
     ?? ferr { T e → { ^ @ !b PgError { F ? & partial ! in_txn ( pg_error_partial e ) e } } F → {} }
     ^ @ !b PgError { T F }
 }

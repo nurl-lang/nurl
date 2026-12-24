@@ -355,6 +355,10 @@ $ `src/pg.nu`
     ( ok `retry: a batch that committed a part, and an error that stays` ( advice_is [( Vec PgResult )] ( pg_query_many c `INSERT INTO nurl_e VALUES ($1, 1)` again ) `23505` 1 ) )
     ( ok `retry: …and once nothing of it was` ( advice_is [( Vec PgResult )] ( pg_query_many c `INSERT INTO nurl_e VALUES ($1, 1)` again ) `23505` 2 ) )
     ( ok `retry: a table that is there already` & ( advice_is [PgResult] ( pg_query c `CREATE TABLE nurl_e (a int4)` ) `42P07` 2 ) ( advice_is [PgResult] ( pg_query c `CREATE TABLE nurl_e2 (a int4); CREATE TABLE nurl_e (a int4)` ) `42P07` 2 ) )
+    ( ok `retry: …behind a comment` ( advice_is [PgResult] ( pg_query c `-- why\n/* a /* nested */ one */ ; DO $$ BEGIN COMMIT; PERFORM 1/0; END $$` ) `22012` 1 ) )
+    ( ok `retry: …with parameters` ( advice_is [PgResult] ( pg_query_params c `/* trace */ DO $$ BEGIN COMMIT; PERFORM 1/0; END $$` ( vec_new [PgVal] ) ) `22012` 1 ) )
+    ( ok `retry: a script that left a prepared statement` ( retry_is [PgResult] ( pg_query c `PREPARE nurl_ps AS SELECT 1; SELECT nurl_fail(2)` ) 1 ) )
+    ( ok `retry: …and one that dropped it` ( retry_is [PgResult] ( pg_query c `DEALLOCATE nurl_ps; SELECT nurl_fail(2)` ) 1 ) )
     ( ok `retry: a DO that committed a part, and an error that stays` ( advice_is [PgResult] ( pg_query c `DO $$ BEGIN COMMIT; PERFORM 1/0; END $$` ) `22012` 1 ) )
     ( ok `retry: empty again` ( q c `DELETE FROM nurl_e` ) )
     // A transaction that fails as it commits: at the Sync, or at its COMMIT.

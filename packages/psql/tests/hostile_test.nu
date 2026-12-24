@@ -149,6 +149,69 @@ $ `src/pg.nu`
     ( thread_join th )
 }
 
+// A message that is a type and a text of it.
+@ msg ( Vec u ) out i kind s body → v {
+    : i at ( pgw_begin out kind )
+    ( pgw_put_raw out body )
+    ( pgw_end out at )
+}
+
+// A batch on a cached statement: its first run fails because the table has
+// changed, its second one has been committed. The batch must not run again.
+@ stale_batch → v {
+    : ( Vec u ) hello ( vec_new [u] )
+    ( auth hello 0 `` ) ( ready hello )
+    : ( Vec u ) prepared ( vec_new [u] )
+    ( msg prepared 49 `` )
+    : i at ( pgw_begin prepared 116 )
+    ( pgw_put16 prepared 0 )
+    ( pgw_end prepared at )
+    ( msg prepared 110 `` ) ( ready prepared )
+    : ( Vec u ) ran ( vec_new [u] )
+    ( msg ran 50 `` )
+    : i tag ( pgw_begin ran 67 )
+    ( pgw_put_cstr ran `INSERT 0 1` )
+    ( pgw_end ran tag )
+    ( ready ran )
+    : ( Vec u ) half ( vec_new [u] )
+    : i bad ( pgw_begin half 69 )
+    ( pgw_put_cstr half `SERROR` ) ( pgw_put_cstr half `C0A000` ) ( pgw_put_cstr half `Mcached plan must not change result type` )
+    ( vec_push [u] half # u 0 )
+    ( pgw_end half bad )
+    ( ready half )
+    ( bytes_extend_bytes half ran )
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ( ok `stale batch: a listener` F ) ^ } }
+    : i port ( port_of l )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( tcp_accept l ) {
+            T c → {
+                ( play c hello ) ( play c prepared ) ( play c ran ) ( play c half )
+            }
+            F _ → {}
+        }
+    } ) { T x → x F _ → { ( ok `stale batch: a thread` F ) ^ } }
+    ?? ( pg_connect `127.0.0.1` port `nurl` `` `postgres` 0 ) {
+        T c → {
+            : ( Vec ( Vec PgVal ) ) sets ( vec_new [( Vec PgVal )] )
+            ( vec_push [( Vec PgVal )] sets ( vec_new [PgVal] ) )
+            ?? ( pg_query_many c `INSERT INTO t DEFAULT VALUES` sets ) { T _ → {} F e → { ( ok `stale batch: the first call` F ) } }
+            ( vec_push [( Vec PgVal )] sets ( vec_new [PgVal] ) )
+            ?? ( pg_query_many c `INSERT INTO t DEFAULT VALUES` sets ) {
+                T _ → { ( ok `stale batch: one run committed, so it is not run again` F ) }
+                F e → { ( ok `stale batch: one run committed, so it is not run again` & ( pg_err_is e `0A000` ) ?? ( pg_err_retry e ) { PgRetryUnknown → T _ → F } ) }
+            }
+        }
+        F _ → { ( ok `stale batch: connects` F ) }
+    }
+    ( thread_join th )
+}
+
+// Take what the client sends, and answer with that.
+@ play TcpConn c ( Vec u ) answer → v {
+    ?? ( tcp_read_chunk c 4096 ) { T _ → {} F _ → {} }
+    ?? ( tcp_write_all c answer ) { T _ → {} F _ → {} }
+}
+
 @ main → i {
     : ( Vec u ) trust ( vec_new [u] )
     ( auth trust 0 `` ) ( ready trust )
@@ -190,6 +253,7 @@ $ `src/pg.nu`
         = mode + mode 1
     }
     ( unsent )
+    ( stale_batch )
 
     // What a server sends cannot leave its line.
     : ~ PgNotice bad ( pgw_notice_empty )

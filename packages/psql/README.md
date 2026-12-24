@@ -276,9 +276,11 @@ runs over.
 * With NURL 0.105.0 and older, TLS connections opened from several threads or
   runtime workers at the same time can crash the program: the standard
   library kept their TLS state in one unlocked table. It is fixed in NURL's
-  main branch, for the release after 0.105.0. Until then open the connections
-  from one thread, a pool's with `pool_fill` before it is shared and `min`
-  equal to `max`.
+  main branch, for the release after 0.105.0. Until then only a program that
+  opens its TLS connections one at a time is safe from it. A pool filled with
+  `pool_fill` before it is shared opens its first ones so, but a pool replaces
+  a lost connection when one is asked for, and after a restart of the server
+  several threads may ask at once.
 * TLS is the standard library's client: TLS 1.3 and 1.2, ECDHE over X25519
   and P-256, RSA and ECDSA P-256 / P-384 certificate chains.
 

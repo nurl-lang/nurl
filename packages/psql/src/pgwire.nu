@@ -474,13 +474,16 @@ $ `stdlib/std/arc.nu`
     ? PgNotice err  // the ErrorResponse, when rc is 3
     i txn  // ReadyForQuery's status: 73 'I' idle, 84 'T' in a transaction, 69 'E' failed one
     b done
-    i ended  // statements completed: 0 none, 1 some, 2 a COMMIT or PREPARE TRANSACTION too
+    i ended  // statements completed: 0 none, 1 some, 2 one whose work a rollback leaves in place, too (__pgw_stays)
 }
 
-// Whether a command tag says that a transaction was kept.
-@ __pgw_commits ( Slice u ) b i off i len → b {
-    ^ ? == len 6 ( slice_bytes_eq ( slice_window [u] b off len ) ( slice_of_str `COMMIT` ) )
-    & == len 19 ( slice_bytes_eq ( slice_window [u] b off len ) ( slice_of_str `PREPARE TRANSACTION` ) )
+// Whether the statement with this command tag did what a later rollback does
+// not undo: it committed, or made or dropped a prepared statement.
+@ __pgw_stays ( Slice u ) b i off i len → b {
+    : ( Slice u ) tag ( slice_window [u] b off len )
+    ? | == len 6 == len 19 { ^ | ( slice_bytes_eq tag ( slice_of_str `COMMIT` ) ) ( slice_bytes_eq tag ( slice_of_str `PREPARE TRANSACTION` ) ) } {}
+    ? | | == len 7 == len 10 == len 14 { ^ | | ( slice_bytes_eq tag ( slice_of_str `PREPARE` ) ) ( slice_bytes_eq tag ( slice_of_str `DEALLOCATE` ) ) ( slice_bytes_eq tag ( slice_of_str `DEALLOCATE ALL` ) ) } {}
+    ^ F
 }
 
 @ pgw_collect_new → PgCollect { ^ ( pgw_collect_for ( pg_result_empty ) ) }
@@ -511,7 +514,7 @@ $ `stdlib/std/arc.nu`
         = . . c res tag_off ( vec_len [u] . . c res data )
         = . . c res tag_len - e off
         ( vec_extend_range [u] . . c res data buf off - e off )
-        = . c ended ? | == . c ended 2 ( __pgw_commits ( slice_from_vec [u] buf ) off - e off ) 2 1
+        = . c ended ? | == . c ended 2 ( __pgw_stays ( slice_from_vec [u] buf ) off - e off ) 2 1
         ^
     } {}
     ? == mtype 90 {
