@@ -221,6 +221,8 @@ $ `linux_file.nu`
         _ → ( __sys_unknown p nr )
     }
     ? != ( pst p P_DONE ) 0 { ^ F } {}
+    // no reservation of LR outlasts a system call, as in Linux
+    ( hs . m hart H_RES -1 )
     ( reg_set m 10 r )
     ( reg_pc_set m + ( reg_pc m ) 4 )
     ^ T

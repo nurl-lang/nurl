@@ -595,7 +595,7 @@ $ `../src/encode.nu`
     : Proc r ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) \ i n ( Vec u ) out → i { ( sleep_ms 5 ) ^ 0 } ( half_taken ) )
     ( eq t `the end once more` ( call r 63 0 DATA 100 ) 0 )
     ( proc_use_host r )
-    ( check t `time does not begin below zero` >= ( clock_ns r 2 ) 0 )
+    ( eq t `is not taken off its time` ( pst r P_SLEPT ) 0 )
 }
 
 // mremap: what grows is one mapping, and a guard page stays one
@@ -631,6 +631,28 @@ $ `../src/encode.nu`
     ( eq t `cost nothing` ( load_bytes . p m DATA 8 ) 4712 )
     ( eq t `few enough` ( call4 p 222 DATA 8192 3 50 ) DATA )
     ( eq t `are new` ( load_bytes . p m DATA 8 ) 0 )
+}
+
+// LR reserves, and something comes between it and SC
+@ test_reservation Tally t → v {
+    : ( Vec i ) prog ( vec4 ( encode OP_LR_D 5 11 0 0 ) ( encode OP_ECALL 0 0 0 0 ) ( encode OP_SC_D 6 11 5 0 ) ( encode OP_EBREAK 0 0 0 0 ) )
+    : Proc p ( proc_new ( small prog ( RX ) ) ( no_input ) ( half_taken ) )
+    ( reg_set . p m 11 DATA )
+    ( reg_set . p m 17 178 )
+    ( proc_run p 10 )
+    ( eq t `a system call ends it` ( reg_get . p m 6 ) 1 )
+
+    // another page in the place of the one it was made on
+    : Machine m ( small ( vec4 ( encode OP_LR_D 5 11 0 0 ) ( encode OP_SC_D 6 11 5 0 ) ( encode OP_EBREAK 0 0 0 0 ) 0 ) ( RX ) )
+    ( reg_set m 11 DATA )
+    ( machine_run m 1 )
+    ( mem_unmap m DATA 4096 )
+    ( mem_map m DATA 4096 | PG_R PG_W )
+    ( machine_run m 1 )
+    ( eq t `so does another page` ( reg_get m 6 ) 1 )
+    ( reg_pc_set m CODE )
+    ( machine_run m 2 )
+    ( eq t `nothing between leaves it` ( reg_get m 6 ) 0 )
 }
 
 // system calls with arguments made to break them
@@ -784,6 +806,7 @@ $ `../src/encode.nu`
     ( test_files t )
     ( test_calls t )
     ( test_grow t )
+    ( test_reservation t )
     ( test_input t )
     ( test_read_error t )
     ( test_sleep t )
