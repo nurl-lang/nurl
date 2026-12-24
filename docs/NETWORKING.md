@@ -64,6 +64,19 @@ the other POSIX hosts (see [`ASYNC.md`](ASYNC.md)).
   `udp_send_batch` sends datagrams to many peers in calls of up to 64
   (sendmmsg on Linux; one `sendto` each elsewhere). The same encoding is produced by the in-process
   unikernel stack, so peers compare as bytes on every runtime.
+- **Sockets by number** (`stdlib/std/hostio.nu`) — for a server that is to
+  have a certificate (`nurl --certify`). A socket or a file is an `i` the
+  runtime looks up in a table of its own, and every call takes numbers, texts
+  and whole buffers: `host_udp_open` / `host_udp_recv` (up to 64 datagrams at
+  once) / `host_udp_reply`, `host_tcp_open` / `host_accept` / `host_read` /
+  `host_write`, `host_file_open`, `host_poll`, `host_close`, signals
+  (`host_catch_signals`, `host_signal`), `host_run_as` and `host_random`. A
+  number that names nothing open is an error. UDP can only answer: a reply
+  goes to the senders of the last batch, and no call sends to an address or
+  opens a connection, so a program with these calls alone cannot. The
+  certificate assumes one row for each call it uses
+  ([`docs/dev/CERTIFICATE.md`](dev/CERTIFICATE.md)). POSIX only: on Windows
+  and WASI every opening call fails.
 - **DNS** (`stdlib/std/dns.nu`) — system-resolver wrappers over
   `getaddrinfo` / `getnameinfo`, no c-ares dep. `dns_resolve host → ! (Vec
   String) NetErr` lists A/AAAA literals in the kernel's preferred order;

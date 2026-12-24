@@ -34,7 +34,7 @@
 #
 # Classes outside the process: stdio.out stdio.err stdio.in fs.read fs.write
 # fs.meta net.connect net.listen net.dns net.io fd fd.std proc.exec
-# proc.signal sys.info env args clock random thread device exit panic.
+# proc.signal proc.user sys.info env args clock random thread device exit panic.
 # Inside it (no door): compute (computes on its arguments), mem (allocates,
 # shares or releases memory).
 #
@@ -239,6 +239,21 @@ nurl_have_posix_dirent	fs.meta	reads names and metadata of files and directories
 nurl_host_fd_limit	env	reads or changes the environment or the working directory
 nurl_host_mem	sys.info	reads facts about the host, the user or other processes
 nurl_host_os	sys.info	reads facts about the host, the user or other processes
+nurl_host_accept	net.listen	accepts a connection on a listener the program opened
+nurl_host_catch_signals	proc.signal	handles SIGINT, SIGTERM and SIGHUP, and ignores SIGPIPE
+nurl_host_close	fd	closes a socket or a file the program opened
+nurl_host_file_open	fs.read	opens a regular file to be read
+nurl_host_poll	fd	waits on sockets the program opened, or for a signal it asked for
+nurl_host_port	net.io	the port a socket the program opened is bound to
+nurl_host_read	fd	reads a connection or a file the program opened (what it may reach is the class of the call that opened it)
+nurl_host_random	random	reads the system's CSPRNG
+nurl_host_run_as	proc.user	makes the process another user's for good, never root's
+nurl_host_signal	proc.signal	reads and clears the flag of a signal that came
+nurl_host_tcp_open	net.listen	binds a TCP listener to a numeric address and a port
+nurl_host_udp_open	net.listen	binds a UDP socket to a numeric address and a port
+nurl_host_udp_recv	net.io	takes the datagrams a socket the program opened has now
+nurl_host_udp_reply	net.io	answers the datagrams of the last batch, each to the address it came from; it can name no other address
+nurl_host_write	net.io	writes to a connection the program accepted
 nurl_http_perform_full	net.connect	opens a network connection, or sends to an address
 nurl_http_perform_full_to	net.connect	opens a network connection, or sends to an address
 nurl_http_response_free	net.io	reads, writes, configures or closes a connection the program already holds
