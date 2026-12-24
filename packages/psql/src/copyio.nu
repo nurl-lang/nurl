@@ -83,14 +83,16 @@ $ `conn.nu`
     ^ -1
 }
 
-// Read on to the ReadyForQuery, past data nobody wants any more.
+// Read on to the ReadyForQuery, past data nobody wants any more: it is let go
+// as it comes, however much there is.
 @ __copy_ready inout PgConnImpl c inout PgCollect col → b {
     : ( Vec u ) waste ( vec_new [u] )
     ~ T {
-        : i r ( __copy_next c col waste )
+        : i r ( __copy_read c col waste )
+        ( vec_clear [u] waste )
         ? == r 90 { ^ T } {}
         ? < r 0 { ^ F } {}
-        ( vec_clear [u] waste )
+        ? == r 0 { ? ! ( _pg_fill c ) { ^ F } {} } {}
     }
     ^ F
 }
@@ -103,6 +105,7 @@ $ `conn.nu`
     ? ! lost {
         : ~ PgTx t ( locked_take [PgTx] . h tx )
         = . t txn . col txn
+        = . t copying F
         ( locked_restore [PgTx] . h tx t )
     } {}
     : b _sent ( _pg_leave h -1 lost )
@@ -124,6 +127,7 @@ $ `conn.nu`
         ^ @ !v PgError { F ( pg_error_text # PgErrKind PgMisuse `another request is on its way on this connection` ) }
     } {}
     : b _mine ( _pg_claim t )
+    = . t copying T
     : ( Vec PgVal ) no_values ( vec_new [PgVal] )
     : ( Vec i ) none ( vec_new [i] )
     ( pgw_parse . t buf `` sql )

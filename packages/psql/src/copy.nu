@@ -230,7 +230,8 @@ $ `word.nu`
 // Microseconds since 1970-01-01 00:00:00 UTC.
 @ pg_put_ts inout PgCopyIn c i us → v {
     : i oid ( __put_col c )
-    ? & . c binary | == oid PG_TIMESTAMPTZ == oid PG_TIMESTAMP {
+    // (An instant the binary form cannot hold would arrive as `-infinity`.)
+    ? & & . c binary > us PGW_TIME_WRAPS | == oid PG_TIMESTAMPTZ == oid PG_TIMESTAMP {
         ( pgw_put32 . c buf 8 )
         ( pgw_put64 . c buf - us PG_EPOCH_US )
         ^

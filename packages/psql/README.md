@@ -305,7 +305,7 @@ Data that is text, CSV or binary already is passed on as it is:
 
 Nothing is kept of a copy into the server without its `pg_copy_end`: dropped
 before, it fails, and the transaction with it. `pg_savepoint` around the copy
-keeps the rest. While a copy is open the transaction runs nothing else. A copy
+keeps the rest. While a copy is open its connection runs nothing else: any other request fails at once with `PgMisuse`. A copy
 out that is dropped early is read to its end first.
 
 A connection goes back to its pool rolled back. When more than plain

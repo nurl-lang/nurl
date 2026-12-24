@@ -135,6 +135,7 @@ $ `stdlib/std/arc.nu`
     i sent_id  // the requests below it were handed to the socket
     b driving  // a request is driving the socket
     b broken  // the stream is lost: every request fails at once
+    b copying  // a COPY has the connection to itself: every other request fails at once
     b dirty  // a statement ran that changes more than data (_pg_mark)
     b scoped  // a transaction's closure is running (session.nu)
     i txn  // the last ReadyForQuery status: 73 idle, 84 in a transaction, 69 failed one
@@ -310,6 +311,13 @@ $ `stdlib/std/arc.nu`
     = . t next_id + id 1
     ( vec_push [PgSlot] . t pending @ PgSlot { id ( Channel_share [PgReply] ch ) ( arc_clone [( Vec PgCol )] . t nocols ) } )
     ^ id
+}
+
+// Why no request may be queued now. One beside a COPY could only wait for its
+// end, and on the fiber the COPY is on, that is for ever.
+@ _pg_shut inout PgTx t → PgError {
+    ? . t broken { ^ ( pg_error # PgErrKind PgConnFail ) } {}
+    ^ ( pg_error_text # PgErrKind PgMisuse `a COPY is open on this connection: end it before anything else` )
 }
 
 // Take the socket if nobody drives it (send side held): T when this
@@ -872,6 +880,7 @@ $ `stdlib/std/arc.nu`
         0
         F
         F
+        F  // copying
         F
         F
         . c txn
@@ -896,9 +905,10 @@ $ `stdlib/std/arc.nu`
 @ _pg_script PgConn h s sql → !PgResult PgError {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken {
+    ? | . t broken . t copying {
+        : PgError why ( _pg_shut t )
         ( locked_restore [PgTx] . h tx t )
-        ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+        ^ @ !PgResult PgError { F why }
     } {}
     ( pgw_query . t buf sql )
     : i id ( __pg_slot_plain t ch )
@@ -978,9 +988,10 @@ $ `stdlib/std/arc.nu`
 @ _pg_describe PgConn h s name s sql → !PgCollect PgError {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken {
+    ? | . t broken . t copying {
+        : PgError why ( _pg_shut t )
         ( locked_restore [PgTx] . h tx t )
-        ^ @ !PgCollect PgError { F ( pg_error # PgErrKind PgConnFail ) }
+        ^ @ !PgCollect PgError { F why }
     } {}
     ( pgw_parse . t buf name sql )
     ( pgw_describe . t buf 83 name )
@@ -1071,9 +1082,10 @@ $ `stdlib/std/arc.nu`
     ~ T {
         : ( Channel PgReply ) ch ( chan_new [PgReply] )
         : ~ PgTx t ( locked_take [PgTx] . h tx )
-        ? . t broken {
+        ? | . t broken . t copying {
+            : PgError why ( _pg_shut t )
             ( locked_restore [PgTx] . h tx t )
-            ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+            ^ @ !PgResult PgError { F why }
         } {}
         = . t clock + . t clock 1
         : i at ? > . t stmt_cap 0 ( __pg_stmt_find t sql hsh ) -1
@@ -1115,9 +1127,10 @@ $ `stdlib/std/arc.nu`
             ( locked_restore [PgTx] . h tx t )
             : PgStmt st \ ( __pg_prepare h sql seq )
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
-            ? . t2 broken {
+            ? | . t2 broken . t2 copying {
+                : PgError why ( _pg_shut t2 )
                 ( locked_restore [PgTx] . h tx t2 )
-                ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+                ^ @ !PgResult PgError { F why }
             } {}
             ( pgw_bind . t2 buf portal ( string_data . st name ) args . st param_oids . st rfmts )
             ( pgw_execute . t2 buf portal max )
@@ -1148,9 +1161,10 @@ $ `stdlib/std/arc.nu`
 @ _pg_fetch PgConn h s portal i max ( Arc ( Vec PgCol ) ) cols → !PgResult PgError {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken {
+    ? | . t broken . t copying {
+        : PgError why ( _pg_shut t )
         ( locked_restore [PgTx] . h tx t )
-        ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+        ^ @ !PgResult PgError { F why }
     } {}
     ( pgw_execute . t buf portal max )
     ( pgw_sync . t buf )
@@ -1166,7 +1180,8 @@ $ `stdlib/std/arc.nu`
 @ _pg_close_portal PgConn h s portal → v {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken { ( locked_restore [PgTx] . h tx t ) ^ } {}
+    // (A COPY has the connection to itself: the portal ends with the transaction.)
+    ? | . t broken . t copying { ( locked_restore [PgTx] . h tx t ) ^ } {}
     ( pgw_close . t buf 80 portal )
     ( pgw_sync . t buf )
     : i id ( __pg_slot_plain t ch )
@@ -1196,9 +1211,10 @@ $ `stdlib/std/arc.nu`
         // One channel for the lot: the answers come back in order.
         : ( Channel PgReply ) ch ( chan_new [PgReply] )
         : ~ PgTx t ( locked_take [PgTx] . h tx )
-        ? . t broken {
+        ? | . t broken . t copying {
+            : PgError why ( _pg_shut t )
             ( locked_restore [PgTx] . h tx t )
-            ^ @ !( Vec PgResult ) PgError { F ( pg_error # PgErrKind PgConnFail ) }
+            ^ @ !( Vec PgResult ) PgError { F why }
         } {}
         = . t clock + . t clock 1
         : i at ? > . t stmt_cap 0 ( __pg_stmt_find t sql hsh ) -1
@@ -1243,9 +1259,10 @@ $ `stdlib/std/arc.nu`
                 F e → { ^ @ !( Vec PgResult ) PgError { F e } }
             }
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
-            ? . t2 broken {
+            ? | . t2 broken . t2 copying {
+                : PgError why ( _pg_shut t2 )
                 ( locked_restore [PgTx] . h tx t2 )
-                ^ @ !( Vec PgResult ) PgError { F ( pg_error # PgErrKind PgConnFail ) }
+                ^ @ !( Vec PgResult ) PgError { F why }
             } {}
             // Into the cache, as _pg_extended does — or, with no room or
             // a twin prepared meanwhile, closed by the last run, before its

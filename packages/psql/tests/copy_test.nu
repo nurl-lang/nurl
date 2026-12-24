@@ -7,6 +7,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/env.nu`
+$ `stdlib/std/fs.nu`
 $ `stdlib/std/panic.nu`
 $ `src/pg.nu`
 
@@ -229,6 +230,14 @@ $ `src/pg.nu`
         \ ( pg_row_end c )
         ^ ( pg_copy_end c )
     } ) 2 ) )
+    ( ok `rows: an instant before the first there is` ( gave ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : ~ PgCopyIn c \ ( pg_copy_rows t `nurl_ty` `ts, tz` )
+        ( pg_put_ts c PGW_TIME_WRAPS ) ( pg_put_null c )
+        ( ok `rows: …is refused, and is not -infinity` ( miss ( pg_row_end c ) ) )
+        ( pg_put_null c ) ( pg_put_ts c PGW_TIME_WRAPS )
+        ( ok `rows: …with a time zone, too` ( miss ( pg_row_end c ) ) )
+        ^ ( pg_copy_end c )
+    } ) 0 ) )
     ( ok `rows: 200000 of them` ( gave ( pg_transaction [i] s \ PgTxn t → !i PgError {
         : ~ PgCopyIn c \ ( pg_copy_rows t `nurl_many` `a, b` )
         : ~ i k 1
@@ -298,6 +307,66 @@ $ `src/pg.nu`
     ( ok `out: …sound` ( sound s ) )
 }
 
+// The most memory this program has had, in KiB; 0 where that is not told.
+@ peak → i {
+    : String all ?? ( read_file `/proc/self/status` ) { T x → x F _ → ^ 0 }
+    : ( Slice u ) b ( string_bytes all )
+    : i at ( nurl_str_find ( string_data all ) `VmHWM:` )
+    ? < at 0 { ^ 0 } {}
+    : ~ i k + at 6
+    : ~ i n 0
+    ~ & < k ( slice_len [u] b ) != ( slice_byte b k ) 10 {
+        : i ch ( slice_byte b k )
+        ? & >= ch 48 <= ch 57 { = n + * n 10 - ch 48 } {}
+        = k + k 1
+    }
+    ^ n
+}
+
+// The session once more: what a closure of its own transaction can have.
+@ twin PgSession s → PgSession { ^ @ PgSession { ( PgConn_share . s conn ) @ ?( Pooled PgConn PgError ) { F } } }
+
+// While a copy is open, the session it is on refuses everything else at once.
+// (It waited for the copy's end, for ever on the copy's own fiber.)
+@ beside PgSession s → v {
+    : PgSession same ( twin s )
+    ( ok `beside a copy out: a query is refused` ( gave ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : ~ PgCopyOut o \ ( pg_copy_out t `COPY (SELECT g FROM generate_series(1, 100000) g) TO STDOUT` )
+        : b _more \ ( pg_copy_next o )
+        ( ok `beside a copy out: …on the session` ( failed ( pg_exec same `SELECT 1` [PgVal |] ) `PgMisuse` ) )
+        : ( Vec ( Vec PgVal ) ) sets ( vec_new [( Vec PgVal )] )
+        ( vec_push [( Vec PgVal )] sets ( vec_new [PgVal] ) )
+        ( ok `beside a copy out: …many of them` ?? ( pg_query_many same `SELECT 1` sets ) { T _ → F F e → != 0 ( nurl_str_eq `PgMisuse` ( pg_err_name e ) ) } )
+        : ~ i n 0
+        ~ \ ( pg_copy_next o ) { = n + n 1 }
+        ^ @ !i PgError { T ? > n 0 1 0 }
+    } ) 1 ) )
+    : PgSession again ( twin s )
+    ( ok `beside a copy in: a query is refused, the copy goes on` ( gave ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : ~ PgCopyIn c \ ( pg_copy_rows t `nurl_many` `a, b` )
+        ( pg_put_i c -9 ) ( pg_put_null c )
+        ( ok `beside a copy in: …on the session` ( failed ( pg_exec again `SELECT 1` [PgVal |] ) `PgMisuse` ) )
+        \ ( pg_row_end c )
+        ^ ( pg_copy_end c )
+    } ) 1 ) )
+    ( ok `beside: …sound` ( sound s ) )
+}
+
+// 300 MB that nobody reads: let go as they come.
+@ waste PgSession s → v {
+    : i before ( peak )
+    ( ok `out: a large one left early` ( gave ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        ? T {
+            : ~ PgCopyOut o \ ( pg_copy_out t `COPY (SELECT repeat('x', 1000) FROM generate_series(1, 300000)) TO STDOUT` )
+            : b _more \ ( pg_copy_next o )
+        } {}
+        ^ @ !i PgError { T 1 }
+    } ) 1 ) )
+    : i grown - ( peak ) before
+    ( ok `out: …takes no memory for it` < grown 30000 )
+    ? >= grown 30000 { ( nurl_print `  grew by KiB: ` ) ( nurl_print ( nurl_str_int grown ) ) ( nurl_print `\n` ) } {}
+}
+
 @ slice_eq_str ( Slice u ) a s b → b {
     : ( Slice u ) w ( slice_of_str b )
     ? != ( slice_len [u] a ) ( slice_len [u] w ) { ^ F } {}
@@ -360,6 +429,8 @@ $ `src/pg.nu`
             ( refusals s )
             ( rows s )
             ( data_out s )
+            ( beside s )
+            ( waste s )
             ( lost cfg )
             ( ok `clean up` ?? ( pg_script s `DROP TABLE nurl_cp, nurl_cp_no, nurl_cp_loud, nurl_ty, nurl_tx2, nurl_many; DROP FUNCTION nurl_no(), nurl_loud()` ) { T _ → T F e → { ( said e ) F } } )
         }
