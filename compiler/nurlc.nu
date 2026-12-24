@@ -19745,10 +19745,7 @@ unsafe @ eng_byte s w i k → i {
 // over.
 @ et_slot_no_empty i t → b {
     ? | < t 0 ( et_scalar t ) { ^ F } {}
-    : s ty ( eng_str ( et_at t ET_NAME ) )
-    // (a result's zeros are its error arm)
-    ? == ( et_kind t ) EK_RES { : s e ( __wrap_part ty 1 ) ^ && != 0 ( nurl_str_len e ) ( __zero_drops_user e 0 ) } {}
-    ^ ( __zero_drops_user ty 0 )
+    ^ ( __zero_drops_user ( eng_str ( et_at t ET_NAME ) ) 0 )
 }
 
 // An element a getter lent (`ov`) handed over by `what` while its container
@@ -123596,11 +123593,11 @@ unsafe @ __opt_err_mangle s e → s {
 
 // Would dropping an all-zero value of `ty` run a `% Drop` of the
 // program's (or a destructor that does not expect a zero value)? Zeroed, a
-// String, a Vec and an option are empty, a scalar is a scalar, and an enum
-// of the program's is its first variant with nothing in its slots (a zero
-// slot is one whose payload was taken: emit_drop_enum_payload); a struct
-// asks its fields; anything else that holds such a drop - a Box, a
-// move-only library handle - is answered yes.
+// String, a Vec and an option are empty, a result is its error, a scalar is
+// a scalar, and an enum of the program's is its first variant with nothing
+// in its slots (a zero slot is one whose payload was taken:
+// emit_drop_enum_payload); a struct asks its fields; anything else that
+// holds such a drop - a Box, a move-only library handle - is answered yes.
 // (Asked once per type, `zdu##`: a struct of eight fields eight deep was
 // 8^8 walks for one answer, and the type table asks it of every type.
 // The answer depends on the type alone - the program's `% Drop`s are
@@ -123622,7 +123619,11 @@ unsafe @ __opt_err_mangle s e → s {
     ? > depth 16 { = g_zdu_cut 1 ^ T } {}
     ? | ( __has_user_drop ty ) ( __is_moveonly_libh ty ) { ^ T } {}
     ? != 0 ( __vec_sp ty ) { ^ F } {}
-    ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ F } {}
+    // (An option's zeros are its `F`; a result's are its error arm.)
+    ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
+        : s e ( __wrap_part ty 1 )
+        ^ && != 0 ( nurl_str_len e ) ( __zero_drops_user e + depth 1 )
+    } {}
     ? | == 0 g_root_syms != ( nurl_str_get ty 0 ) 37 { ^ F } {}
     ? | ( __is_libh ty ) ( seq ty `%String` ) { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
