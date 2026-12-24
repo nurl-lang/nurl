@@ -925,12 +925,14 @@ $ `stdlib/core/slice.nu`
         ? < ( vec_len [String] pos ) 4 { ( nurl_eprintln `usage: nurllama vision-embed <mmproj.gguf> <image> <out.f32>` ) ^ 2 } {}
         : GpuKit kit ( gk_open_best )
         : b warp ( nurl_str_eq ( gk_backend kit ) `cuda` )
+        // (as under a model: the host goes on while kernels run)
+        ( gk_async kit T )
         ?? ( vis_open kit warp ( string_data ( vec_at [String] pos 1 ) ) ) {
             T v → {
                 ?? ( image_load ( string_data ( vec_at [String] pos 2 ) ) ) {
                     T im → {
                         : i t0 ( monotonic_ns )
-                        ?? ( vis_encode v im ) {
+                        ?? ( vis_encode v im ( vec_new [GkBuf] ) ) {
                             T o → {
                                 : i ms / - ( monotonic_ns ) t0 1000000
                                 : !v IoErr wr ( write_file_bytes ( string_data ( vec_at [String] pos 3 ) ) . o rows )

@@ -164,6 +164,7 @@ curl -s -c "$WORK/j2" "$base/web/session" >/dev/null
 # none either, Qwen4's and GLM-5.3's theirs, which tests/qwen4_chat_test.sh
 # renders — with a model, a list)
 if [ -z "$MODEL" ]; then
+    [ "$(curl -s "$base/web/models" | jget '"sees" in d')" = "False" ] && ok "without a model nothing is said of what it sees" || bad "sees: $(curl -s "$base/web/models" | head -c 200)"
     [ "$(curl -s "$base/web/models" | jget 'd["efforts"]')" = "[]" ] && ok "no reasoning efforts offered without a model" || bad "efforts: $(curl -s "$base/web/models" | head -c 200)"
 else
     [ "$(curl -s "$base/web/models" | jget 'isinstance(d["efforts"], list)')" = "True" ] && ok "the model's reasoning efforts are listed" || bad "efforts: $(curl -s "$base/web/models" | head -c 200)"

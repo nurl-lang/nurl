@@ -9,6 +9,7 @@ random model this script writes itself.
                                     the published files are); with a second
                                     path, its MTP block in a file of its own;
                                     KEY=N changes the shape (CFG below);
+                                    chat=1: with Mistral's chat template;
                                     mix=1 or 2: every other layer's experts
                                     q8_0, the odd or the even ones
     logits MODEL "id id …"          the last position's logits, one a line
@@ -16,6 +17,15 @@ random model this script writes itself.
     mtplogits MODEL MTP "id … idn"  the MTP block's logits: the trunk reads
                                     ids up to id n-1, the block every row
                                     paired with the id after it
+    mmproj OUT.gguf                 a Pixtral projector for it with random
+                                    weights (bf16 matrices, f32 the rest)
+    picture W H MODE OUT.png        an image (MODE rgb or rgba)
+    vision MMPROJ W H MODE MAX      that image through the projector's tower,
+                                    at most MAX tokens of it: the grid, then
+                                    the tokens' rows, a value a line
+    see MODEL MMPROJ W H MODE "id … id" N
+                                    N greedy ids behind a prompt whose one
+                                    [IMG] is that image
     chat CHATS K OUT.json [TEMPLATE]
                                     conversation K of CHATS as the model's
                                     template renders it (its `want`; checked
@@ -43,7 +53,7 @@ import kquant_ref  # noqa: E402
 # than one warp takes, a budget a short prompt is past)
 CFG = dict(n_embd=256, layers=['M-', 'ME', '*E', 'M', 'ME', '*E', 'M-'], n_head=12, head_dim=128, n_ff=512,
            n_exp=300, n_used=5, ff_exp=128, latent=128, scale=1.7, idx_h=4, idx_d=64, topk=24,
-           groups=2, dk=128, dv=64, r=3, kconv=4, hc=3, ctx=8192, mix=0, clamp=16.0, eps=1e-5, idx_eps=1e-6)
+           groups=2, dk=128, dv=64, r=3, kconv=4, hc=3, ctx=8192, mix=0, chat=0, clamp=16.0, eps=1e-5, idx_eps=1e-6)
 SPECIAL = ['<unk>', '<s>', '</s>', '[INST]', '[/INST]', '[AVAILABLE_TOOLS]', '[/AVAILABLE_TOOLS]', '[TOOL_RESULTS]',
            '[/TOOL_RESULTS]', '[TOOL_CALLS]', '[IMG]', '<pad>', '[IMG_BREAK]', '[IMG_END]', '[SYSTEM_PROMPT]',
            '[/SYSTEM_PROMPT]', '[ARGS]', '[THINK]', '[/THINK]', '[MODEL_SETTINGS]', '[/MODEL_SETTINGS]']
@@ -89,6 +99,10 @@ def mxfp4(a):
     return out.tobytes()
 
 
+def bf16(a):
+    return (a.astype('<f4').view('<u4') >> 16).astype('<u2').tobytes()
+
+
 class Writer:
     def __init__(self):
         self.kv, self.nkv, self.ti, self.nt, self.data = b'', 0, b'', 0, bytearray()
@@ -113,7 +127,7 @@ class Writer:
     def strs(self, k, v): self.arr(k, 8, len(v), b''.join(self.s(x) for x in v))
 
     def tensor(self, name, a, ty):
-        raw = a.astype('<f4').tobytes() if ty == 0 else q8_0(a) if ty == 8 else mxfp4(a)
+        raw = a.astype('<f4').tobytes() if ty == 0 else q8_0(a) if ty == 8 else bf16(a) if ty == 30 else mxfp4(a)
         self.data += b'\0' * (-len(self.data) % 32)
         dims = a.shape[::-1]
         self.ti += self.s(name) + struct.pack('<I%dQIQ' % len(dims), len(dims), *dims, ty, len(self.data))
@@ -175,6 +189,9 @@ def header(w, c, mtp):
     w.u32('tokenizer.ggml.unknown_token_id', 0)
     w.bool('tokenizer.ggml.add_bos_token', True)
     w.bool('tokenizer.ggml.add_eos_token', False)
+    if c['chat']:
+        # (nurllama has the dialect built in and knows it by this)
+        w.str('tokenizer.chat_template', "{{- '[MODEL_SETTINGS]' -}}")
     return len(toks), nl
 
 
@@ -426,8 +443,10 @@ class Model:
         out = self.rms(out, self.w(L, 'ffn_routed_norm')) @ self.w(L, 'ffn_latent_up').T
         return out + self.act(x @ self.w(L, 'ffn_up_shexp').T) @ self.w(L, 'ffn_down_shexp').T
 
-    def hidden(self, ids):
-        x = self.t['token_embd.weight'][ids]
+    def hidden(self, ids, seen=None):
+        x = self.t['token_embd.weight'][ids].copy()
+        if seen is not None:
+            x[[k for k, i in enumerate(ids) if i == IMG]] = seen
         hc = self.kv['hyper_connection.count']
         s = np.repeat(x[:, None, :], hc, axis=1)
 
@@ -445,8 +464,8 @@ class Model:
             s = np.einsum('os,tsn->ton', self.w(L, 'hc_ffn_mix'), s) + self.w(L, 'hc_ffn_write')[None, :, None] * u[:, None, :]
         return read(self.t['hc_head_read.weight'], self.t['output_norm.weight'])
 
-    def logits(self, ids):
-        return self.hidden(ids)[-1] @ self.t['output.weight'].T
+    def logits(self, ids, seen=None):
+        return self.hidden(ids, seen)[-1] @ self.t['output.weight'].T
 
     def mtp_logits(self, h, nxt):
         L = self.kv['block_count'] - 1
@@ -458,6 +477,145 @@ class Model:
         routed = self.rms(x, self.w(L, 'ffn_pre_exp_norm')) if self.has(L, 'ffn_pre_exp_norm') else y
         y = self.rms(res + self.moe(y, routed, L), self.w(L, 'nextn.shared_head_norm'))
         return y[-1] @ self.t['output.weight'].T
+
+
+# ── images: a Pixtral tower ─────────────────────────────────────────────
+IMG, IMG_BREAK, IMG_END = (SPECIAL.index(x) for x in ('[IMG]', '[IMG_BREAK]', '[IMG_END]'))
+VIS = dict(ne=256, nff=512, nh=2, nl=3, ps=14, side=140, mean=[0.48, 0.45, 0.4], std=[0.27, 0.26, 0.28], eps=1e-5, base=10000.0)
+
+
+def make_mmproj(path):
+    v, rng, w = VIS, np.random.default_rng(1571), Writer()
+    n, nf, proj = v['ne'], v['nff'], CFG['n_embd']
+    w.str('general.architecture', 'clip')
+    w.str('clip.projector_type', 'pixtral')
+    w.bool('clip.has_vision_encoder', True)
+    w.bool('clip.use_silu', True)
+    for k, x in (('projection_dim', proj), ('image_size', v['side']), ('preproc_image_size', v['side']), ('patch_size', v['ps']),
+                 ('embedding_length', n), ('feed_forward_length', nf), ('block_count', v['nl']), ('attention.head_count', v['nh']),
+                 ('spatial_merge_size', 2)):
+        w.u32('clip.vision.' + k, x)
+    w.f32('clip.vision.attention.layer_norm_epsilon', v['eps'])
+    w.f32('clip.rope.freq_base', v['base'])
+    w.f32s('clip.vision.image_mean', v['mean'])
+    w.f32s('clip.vision.image_std', v['std'])
+    w.str('clip.vision.image_resize_algo', 'bicubic_opencv')
+
+    def mat(name, rows, cols, ty=30):
+        w.tensor(name + '.weight', rng.normal(0, 1 / np.sqrt(cols), (rows, cols)), ty)
+
+    def gain(name):
+        w.tensor(name + '.weight', rng.normal(1, 0.1, n), 0)
+    w.tensor('v.patch_embd.weight', rng.normal(0, 0.04, (n, 3, v['ps'], v['ps'])), 0)
+    gain('v.pre_ln')
+    for L in range(v['nl']):
+        b = 'v.blk.%d.' % L
+        gain(b + 'ln1')
+        gain(b + 'ln2')
+        for x in ('attn_q', 'attn_k', 'attn_v', 'attn_out'):
+            mat(b + x, n, n)
+        mat(b + 'ffn_gate', nf, n)
+        mat(b + 'ffn_up', nf, n)
+        mat(b + 'ffn_down', n, nf)
+    gain('mm.input_norm')
+    mat('mm.patch_merger', n, 4 * n, 0)
+    mat('mm.1', proj, n)
+    mat('mm.2', proj, proj)
+    w.tensor('v.token_embd.img_break', np.zeros(proj), 0)
+    w.save(path)
+
+
+def picture(w, h, mode):
+    y, x = np.mgrid[0:h, 0:w]
+    ch = [x * 255 // max(w - 1, 1), y * 255 // max(h - 1, 1), ((x ^ y) * 7) & 255]
+    if mode == 'rgba':
+        ch.append((x * 3 + y * 5) & 255)
+    return np.stack(ch, axis=-1).astype(np.uint8)
+
+
+def save_png(a, path):
+    import zlib
+
+    def part(tag, b):
+        return struct.pack('>I', len(b)) + tag + b + struct.pack('>I', zlib.crc32(tag + b))
+    h, w, c = a.shape
+    rows = b''.join(b'\0' + a[y].tobytes() for y in range(h))
+    with open(path, 'wb') as f:
+        f.write(b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6 if c == 4 else 2, 0, 0, 0))
+                + part(b'IDAT', zlib.compress(rows)) + part(b'IEND', b''))
+
+
+def cubic(a, m):
+    """axis 0 of a resized to m as OpenCV's INTER_CUBIC does"""
+    n = a.shape[0]
+    pos = (np.arange(m) + 0.5) * n / m - 0.5
+    at = np.floor(pos)
+    x = pos - at
+    A = -0.75
+
+    def near(t): return ((A + 2) * t - (A + 3)) * t * t + 1
+    w = [A * x * (1 - x) ** 2, near(x), near(1 - x)]
+    w.append(1 - sum(w))
+    return sum(k.reshape((-1,) + (1,) * (a.ndim - 1)) * a[np.clip(at + i - 1, 0, n - 1).astype(int)] for i, k in enumerate(w))
+
+
+def see(path, img, most):
+    """the grid of an image's tokens, [across, down], and their rows"""
+    v = VIS
+    data, doff, infos = kquant_ref.read_gguf(path)
+    t = {}
+    for nm, dims, ty, rel in infos:
+        cnt = int(np.prod(dims))
+        raw = bytes(data[doff + rel:doff + rel + cnt * (2 if ty == 30 else 4)])
+        a = (np.frombuffer(raw, '<u2').astype('<u4') << 16).view('<f4') if ty == 30 else np.frombuffer(raw, '<f4')
+        t[nm] = a.astype(np.float64).reshape(dims[::-1])
+
+    def rms(x, name):
+        return x / np.sqrt((x * x).mean(-1, keepdims=True) + v['eps']) * t[name + '.weight']
+
+    a = img.astype(np.int64)
+    if a.shape[2] == 4:
+        k = a[..., :3] * a[..., 3:] + 255 * (255 - a[..., 3:]) + 128
+        a = (k + (k >> 8)) >> 8
+    h, w = a.shape[:2]
+    ps, ratio = v['ps'], max(1.0, max(w, h) / v['side'])
+    while True:
+        nx, ny = ((max(1, round(z / ratio)) - 1) // (2 * ps) + 1 for z in (w, h))
+        if nx * ny <= most:
+            break
+        ratio *= max(1.005, (nx * ny / most) ** 0.5)
+    W, H = 2 * nx, 2 * ny
+    px = cubic(cubic(a.astype(np.float64), H * ps).swapaxes(0, 1), W * ps).swapaxes(0, 1)
+    px = (px / 255 - np.array(v['mean'])) / np.array(v['std'])
+    pt = px.reshape(H, ps, W, ps, 3).transpose(0, 2, 4, 1, 3).reshape(H * W, -1)
+    n, nh, hd = v['ne'], v['nh'], v['ne'] // v['nh']
+    x = rms(pt @ t['v.patch_embd.weight'].reshape(n, -1).T, 'v.pre_ln')
+    # neighbouring dims as complex numbers: the first half of a head turns
+    # with the row by every other frequency, the second with the column by
+    # those between
+    fr = v['base'] ** (-np.arange(0, hd, 2) / hd)
+    row, col = np.repeat(np.arange(H), W), np.tile(np.arange(W), H)
+    turn = np.exp(1j * np.concatenate([np.outer(row, fr[0::2]), np.outer(col, fr[1::2])], axis=1))[:, None, :]
+
+    def rope(q):
+        z = (q[..., 0::2] + 1j * q[..., 1::2]) * turn
+        return np.stack([z.real, z.imag], axis=-1).reshape(q.shape)
+    for L in range(v['nl']):
+        b = 'v.blk.%d.' % L
+        y = rms(x, b + 'ln1')
+        q, k, u = ((y @ t[b + z + '.weight'].T).reshape(-1, nh, hd) for z in ('attn_q', 'attn_k', 'attn_v'))
+        s = np.einsum('ihd,jhd->hij', rope(q), rope(k)) / np.sqrt(hd)
+        s = np.exp(s - s.max(-1, keepdims=True))
+        s /= s.sum(-1, keepdims=True)
+        x = x + np.einsum('hij,jhd->ihd', s, u).reshape(-1, n) @ t[b + 'attn_out.weight'].T
+        y = rms(x, b + 'ln2')
+        g = y @ t[b + 'ffn_gate.weight'].T
+        x = x + (g / (1 + np.exp(-g)) * (y @ t[b + 'ffn_up.weight'].T)) @ t[b + 'ffn_down.weight'].T
+    x = rms(x, 'mm.input_norm').reshape(ny, 2, nx, 2, n).transpose(0, 2, 4, 1, 3).reshape(nx * ny, 4 * n)
+    x = x @ t['mm.patch_merger.weight'].T @ t['mm.1.weight'].T
+    from math import erf
+    x = x * 0.5 * (1 + np.vectorize(erf)(x / np.sqrt(2)))
+    return [nx, ny], x @ t['mm.2.weight'].T
 
 
 def main():
@@ -474,6 +632,28 @@ def main():
         for _ in range(int(sys.argv[4])):
             out.append(int(m.logits(ids + out).argmax()))
         print(' '.join(map(str, out)))
+    elif cmd == 'mmproj':
+        make_mmproj(sys.argv[2])
+    elif cmd == 'picture':
+        save_png(picture(int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]), sys.argv[5])
+    elif cmd == 'vision':
+        grid, rows = see(sys.argv[2], picture(int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]), int(sys.argv[6]))
+        print(*grid)
+        for x in rows.reshape(-1):
+            print(repr(float(x)))
+    elif cmd == 'see':
+        (nx, ny), rows = see(sys.argv[3], picture(int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]), 1 << 30)
+        ids = []
+        for i in (int(x) for x in sys.argv[7].split()):
+            if i == IMG:
+                for y in range(ny):
+                    ids += [IMG] * nx + [IMG_END if y == ny - 1 else IMG_BREAK]
+            else:
+                ids.append(i)
+        m, out = Model(sys.argv[2]), []
+        for _ in range(int(sys.argv[8])):
+            out.append(int(m.logits(ids + out, rows).argmax()))
+        print(' '.join(map(str, out)))
     elif cmd == 'mtplogits':
         ids = [int(x) for x in sys.argv[4].split()]
         h = Model(sys.argv[2]).hidden(ids[:-1])
@@ -483,7 +663,10 @@ def main():
         import json
         chat = json.load(open(sys.argv[2], encoding='utf-8'))[int(sys.argv[3])]
         want = chat.pop('want')
-        json.dump(chat, open(sys.argv[4], 'w', encoding='utf-8'), ensure_ascii=False)
+        # (what stands for an image in a message's text: src/chat.nu CHAT_IMAGE)
+        flat = [dict(m, content=''.join(q.get('text', '\ufdd0') for q in m['content']))
+                if isinstance(m.get('content'), list) else m for m in chat['messages']]
+        json.dump(dict(chat, messages=flat), open(sys.argv[4], 'w', encoding='utf-8'), ensure_ascii=False)
         if len(sys.argv) > 5:
             from jinja2.sandbox import ImmutableSandboxedEnvironment
             env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)

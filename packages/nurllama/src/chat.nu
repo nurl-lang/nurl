@@ -199,6 +199,18 @@ $ `deps/gguf/src/gguf.nu`
 
 @ __chat_text ChatMsg m → s { ^ ( string_data . m content ) }
 
+// What stands for an image in a message's text until a prompt is made of it
+// (chat_spell_images): U+FDD0, a code point Unicode keeps for a program's own
+// use, so no text that comes in has it — the words a dialect has for an image
+// may well be what somebody asks about.
+: s CHAT_IMAGE `﷐`
+
+// `text` with its images as dialect `style` spells them.
+@ chat_spell_images i style String text → String {
+    ? < ( nurl_str_find ( string_data text ) CHAT_IMAGE ) 0 { ^ ( string_clone text ) } {}
+    ^ ( string_replace text CHAT_IMAGE ? == style CHAT_MISTRAL `[IMG]` `<|vision_start|><|image_pad|><|vision_end|>` )
+}
+
 @ __chat_is ChatMsg m s want → b { ^ ? ( nurl_str_eq ( __chat_role m ) want ) T F }
 
 // llama-2: one [INST] block per user turn, the system prompt folded
@@ -684,13 +696,13 @@ $ `deps/gguf/src/gguf.nu`
 // Mistral's reasoning models (the tokenizer v15 template): each system
 // message in [SYSTEM_PROMPT] tags; before the first user turn the tools and
 // [MODEL_SETTINGS] with the effort; a run of user messages one
-// [INST]…[/INST], their texts a blank line apart; a run of assistant ones a
-// turn that ends with </s>, each message its reasoning in [THINK] tags and
-// its text, the run's calls after them; each tool result in [TOOL_RESULTS]
-// tags, in the order of the calls (__chat_mi_results). The model opens its
-// own reasoning: the prompt ends with the turn before the reply. The
-// template's bos_token is the tokenizer's (it adds it), so it is not written
-// here.
+// [INST]…[/INST], their texts a blank line apart (an image is [IMG], with no
+// line before or behind it); a run of assistant ones a turn that ends with
+// </s>, each message its reasoning in [THINK] tags and its text, the run's
+// calls after them; each tool result in [TOOL_RESULTS] tags, in the order of
+// the calls (__chat_mi_results). The model opens its own reasoning: the
+// prompt ends with the turn before the reply. The template's bos_token is the
+// tokenizer's (it adds it), so it is not written here.
 @ __chat_mistral ( Vec ChatMsg ) msgs ChatOpts o → String {
     : ~ String out ( string_new )
     : i n ( vec_len [ChatMsg] msgs )
@@ -722,9 +734,9 @@ $ `deps/gguf/src/gguf.nu`
             }
             ? first { ( string_push_str out `[INST]` ) } {}
             ? > ( string_len . m content ) 0 {
-                ? text { ( string_push_str out `\n\n` ) } {}
+                ? & text ! ( string_starts_with . m content CHAT_IMAGE ) { ( string_push_str out `\n\n` ) } {}
                 ( string_push_str out ( __chat_text m ) )
-                = text T
+                = text ! ( string_ends_with . m content CHAT_IMAGE )
             } {}
             ? last { ( string_push_str out `[/INST]` ) } {}
         } {}
@@ -1495,13 +1507,17 @@ $ `deps/gguf/src/gguf.nu`
 // The same, with the template's switches (see ChatOpts); a style without
 // such a switch ignores it, as its template does.
 @ chat_render_opts i style ( Vec ChatMsg ) msgs ChatOpts o → String {
+    ^ ( chat_spell_images style ( __chat_rendered style msgs o ) )
+}
+
+@ __chat_rendered i style ( Vec ChatMsg ) msgs ChatOpts o → String {
     // (these templates write tools and their results themselves)
     ? == style CHAT_QWEN4 { ^ ( __chat_qwen4 msgs o ) } {}
     ? == style CHAT_MISTRAL { ^ ( __chat_mistral msgs o ) } {}
     ? ( __chat_has_tools msgs o ) {
         : ( Vec ChatMsg ) low ( __chat_lower msgs o )
         : ChatOpts plain @ ChatOpts { ( string_clone . o effort ) . o thinking ( json_arr_new ) . o tfmt ( string_new ) }
-        ^ ( chat_render_opts style low plain )
+        ^ ( __chat_rendered style low plain )
     } {}
     ? == style CHAT_LLAMA3 { ^ ( __chat_llama3 msgs ) } {}
     ? == style CHAT_CHATML { ^ ( __chat_chatml msgs F ) } {}

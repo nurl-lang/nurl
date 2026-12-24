@@ -393,9 +393,8 @@ nurllama reads them from the file rather than guessing:
     them stream through the expert cache (below), and the full 1 048 576
     positions fit a 24 GB card beside it.
   Its MTP block, `mtp-*.gguf`, drafts as Qwen4's does (*Drafts* below), and
-  its chat is Mistral's reasoning dialect, tools and effort included.
-  The vision projector its repositories carry is not read: an image sent
-  to the model is refused.
+  its chat is Mistral's reasoning dialect, tools and effort included. It
+  reads images through its Pixtral projector (*Images* below).
 
 * **llada2** — LLaDA2.x, a **diffusion** MoE, and a different *decode*,
   not just a different shape. Attention is bidirectional; generation
@@ -707,26 +706,38 @@ hundredth of the tokens takes 35 ms instead of 23.
 
 ### Images: a vision projector beside the model
 
-Qwen3.5 and Qwen4 read images through a vision tower that ships as a
-separate GGUF, the model's `mmproj-*.gguf` (a Qwen3-VL merger tower:
-`clip.projector_type` `qwen3vl_merger`). The server loads it with the
-model when it finds one: `NURLLAMA_MMPROJ` (a file, or `off`), else an
-`mmproj*.gguf` beside a local model file, else one cached by hub from the
-same repository and revision as the model (`hub file
-org/repo/mmproj-….gguf` fetches it). Of several, BF16 is taken first,
+Qwen3.5, Qwen4 and NemoChonk read images through a vision tower that ships
+as a separate GGUF, the model's `mmproj-*.gguf`: a Qwen3-VL merger tower
+(`clip.projector_type` `qwen3vl_merger`) or NemoChonk's Pixtral
+(`pixtral`). The server loads it with the model when it finds one:
+`NURLLAMA_MMPROJ` (a file, or `off`), else an `mmproj*.gguf` beside a local
+model file, else one cached by hub from the same repository and revision as
+the model (`hub file org/repo/mmproj-….gguf` fetches it). Of several, BF16 is taken first,
 then F16, F32 and the rest. The log names the projector and the device
 it went to.
 
-The tower runs on a CUDA device that the model does not use when one has
-room, and it is loaded before the model there. A model that spreads
+**Qwen's tower** runs on a CUDA device that the model does not use when one
+has room, and it is loaded before the model there. A model that spreads
 across devices then sees what is left. Otherwise the tower runs on the
 model's own device, and its memory comes off the context sized to the
 device. An image is resized as Qwen-VL's own processor resizes it, to at
 most 1024 tokens (`NURLLAMA_IMAGE_TOKENS`, 8 to 16384) and at least 8.
 Its tokens take M-RoPE positions in the language model as llama.cpp
-gives them. The last 16 images read are kept, so a conversation that
-sends its earlier images again with every turn does not run them
-through the tower again, and its cached prefix stays valid across them.
+gives them.
+
+**NemoChonk's tower** is 3.3 GB and holds 5 MB of the device between images.
+While it reads one, its blocks go through two slots of the model's device, one
+read from the disk while another goes up and a third runs; the memory for
+that — 0.7 GB for a 1000-token image — is lent by the expert cache and given
+back, so the experts the text uses keep their room. (A model whose experts
+all fit the device leaves the room free instead.) An image is resized as
+Mistral's own processor resizes it: its longer side at most 1540 pixels, up
+to 3025 tokens, or `NURLLAMA_IMAGE_TOKENS`. A 1849 × 959 screenshot, 1595
+tokens, is read in 1.8 s on an RTX 4090 with the file in memory, 2.1 s from
+an NVMe disk beside the running model.
+
+The last 16 images read are kept, so a conversation that sends its earlier
+images again with every turn does not run them through the tower again, and its cached prefix stays valid across them.
 `nurllama vision-embed MMPROJ IMAGE OUT.f32` writes an image's token rows,
 which is what `tests/vision_test.sh` compares with HF transformers.
 
@@ -781,7 +792,7 @@ from RAM instead of the disk, which doubled decode when it came (0.44.0).
 | `NURLLAMA_MMPROJ=FILE` | the vision projector to load with the model (`off`: none; default: found beside the model or in hub's cache) |
 | `--mtp FILE` | a Qwen4 or NemoChonk model's MTP file (`off`: none; default: found beside the model, pulled with it or in hub's cache); `NURLLAMA_MTP=0` turns any MTP block off |
 | `NURLLAMA_DRAFT=N` | drafts a step under speculative decoding (default 3, 1 for a MoE MTP block; 0 is off) |
-| `NURLLAMA_IMAGE_TOKENS=N` | the most tokens an image takes (default 1024) |
+| `NURLLAMA_IMAGE_TOKENS=N` | the most tokens an image takes (default 1024; NemoChonk's tower 3025) |
 | `NURL_GPU_CACHE=off` | disable the compiled-kernel cache |
 
 The store is content-addressed — `blobs/sha256-<hex>` plus one manifest
@@ -900,7 +911,8 @@ the model is given a file's text whole when it is valid UTF-8 with no
 NUL bytes and at most 256 KiB — any other file is attached all the same,
 and the model learns only its name, type and size. A PNG or JPEG goes to
 a model that has a vision projector as an image it sees (see *Images*);
-any other model learns only its name. Pictures and video are shown in the
+any other model learns only its name, and the chat says so beside the file
+before it is sent and at the message. Pictures and video are shown in the
 conversation. A remote session's files reach the agent as text the same
 way; a PNG or JPEG among them is marked as an image, and the agent fetches
 it (`GET /remote/:id/files/:fid`, with the session's secret) to send to
@@ -1207,11 +1219,12 @@ NURL_STDLIB=../.. ../../nurl.sh tests/history_test.nu /tmp/ht && /tmp/ht   # the
 ./tests/qwen4_test.sh    # qwen4exp: a tiny random checkpoint against HF transformers (PYTHON=… with torch + transformers, LLAMA_CPP=…,
                          # QWEN4_TOKENIZER_DIR=… holding Qwen4's tokenizer.json + tokenizer_config.json, or NURL_NET_TESTS=1 with curl to fetch them)
 ./tests/qwen35moe_test.sh # qwen35moe: the same against HF transformers' Qwen3_5Moe (QWEN35_TOKENIZER_DIR=…; QWEN35MOE_MODEL=… adds a real model's MTP drafts)
-./tests/nemochonk_test.sh # nemochonk: a tiny random model against numpy (PYTHON=…; NEMOCHONK_TEMPLATE=… or NURL_NET_TESTS=1 adds the chat template)
+./tests/nemochonk_test.sh # nemochonk: a tiny random model and vision projector against numpy (PYTHON=…; NEMOCHONK_TEMPLATE=… or NURL_NET_TESTS=1 adds the chat template)
 ./tests/ple_test.sh      # qwen4exp's PLE rows: the hash, and the thread that reads them ahead of a prompt
 ./tests/quant_mv_test.sh # every quant type's device matvec, GEMM (split along K too) and grouped expert GEMM, on every CUDA device
-./tests/vision_test.sh   # the vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=…, PYTHON=… with numpy, torch,
-                         # Pillow and transformers, and gguf-py (GGUF_PY=<llama.cpp>/gguf-py when it is not installed)
+./tests/vision_test.sh   # a vision tower against HF transformers: a CUDA device, NURLLAMA_TEST_MMPROJ=… (a Qwen3-VL-style or a Pixtral
+                         # projector), PYTHON=… with numpy, torch, Pillow and transformers (and cv2 for a Pixtral), and gguf-py
+                         # (GGUF_PY=<llama.cpp>/gguf-py when it is not installed)
 ```
 
 ## Built on
