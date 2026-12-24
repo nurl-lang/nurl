@@ -103,7 +103,7 @@ $ `stdlib/std/arc.nu`
     PgStop stop
     i cut  // it is being cut short: 1 its time was up, 2 it was told to stop
     i cut_ms  // since when
-    i seen_ms  // when that was last looked at
+    i rest_ms  // when the last call of an open COPY that is cut short was done
     i ask_ms  // when the server is next asked to
     b doubt  // a cancel may still be on its way: no request may follow
     String srv_ver  // server_version from ParameterStatus (for the banner)
@@ -382,10 +382,9 @@ $ `stdlib/std/arc.nu`
     ? & >= . t way 3 != . c cut 0 {
         // A COPY that is on its way out. The time between two calls is the
         // caller's, not the server's, and does not count.
-        : i away - ( monotonic_ms ) . c seen_ms
+        : i away - ( monotonic_ms ) . c rest_ms
         = . c cut_ms + . c cut_ms away
         = . c ask_ms + . c ask_ms away
-        = . c seen_ms + . c seen_ms away
         ^
     } {}
     = . c cut 0
@@ -418,7 +417,6 @@ $ `stdlib/std/arc.nu`
         = . c cut_ms now
         = . c ask_ms now
     } {}
-    = . c seen_ms now
     : i end + . c cut_ms PG_CUT_GRACE_MS
     ? >= now end { ^ -2 } {}
     ? . c doubt { ^ - end now } {}

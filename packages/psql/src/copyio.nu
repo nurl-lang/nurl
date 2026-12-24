@@ -120,8 +120,7 @@ $ `conn.nu`
         ? ! ( _pg_send_queued h c ) { = r -1 } {}
     } {}
     ? & | == r 71 == r 72 == . col copy way {
-        ( vec_push [PgCollect] . c partial col )
-        ( locked_restore [PgConnImpl] . h io c )
+        ( __copy_rest h c col )
         ^ @ !v PgError { T 0 }
     } {}
     ? == r 71 {
@@ -140,6 +139,15 @@ $ `conn.nu`
     ^ @ !v PgError { F why }
 }
 
+// Give the connection back with the copy still open. The time until the next
+// call is the caller's.
+@ __copy_rest PgConn h sink PgConnImpl c__in sink PgCollect col → v {
+    : ~ PgConnImpl c c__in
+    ? != . c cut 0 { = . c rest_ms ( monotonic_ms ) } {}
+    ( vec_push [PgCollect] . c partial col )
+    ( locked_restore [PgConnImpl] . h io c )
+}
+
 @ __copy_take inout PgConnImpl c → PgCollect {
     ^ ?? ( vec_pop [PgCollect] . c partial ) { T x → x F → ( pgw_collect_new ) }
 }
@@ -152,7 +160,6 @@ $ `conn.nu`
     = . c cut 2
     = . c cut_ms ( monotonic_ms )
     // (A cancel follows all the same when that does not end it at once.)
-    = . c seen_ms . c cut_ms
     = . c ask_ms + . c cut_ms 1000
     ( vec_clear [u] framed )
     ( pgw_copy_fail framed `the client was told to stop` )
@@ -180,8 +187,7 @@ $ `conn.nu`
     ( bytes_drop_front . c rxbuf . c rpos )
     = . c rpos 0
     ? == r 0 {
-        ( vec_push [PgCollect] . c partial col )
-        ( locked_restore [PgConnImpl] . h io c )
+        ( __copy_rest h c col )
         ^ @ !v PgError { T 0 }
     } {}
     ? > r 0 {
@@ -225,8 +231,7 @@ $ `conn.nu`
         = r ( __copy_read c col out )
         ? == r 0 {
             ? > ( vec_len [u] out ) 0 {
-                ( vec_push [PgCollect] . c partial col )
-                ( locked_restore [PgConnImpl] . h io c )
+                ( __copy_rest h c col )
                 ^ @ !b PgError { T T }
             } {}
             ? ! ( _pg_fill c ) { = . col cut . c cut = r -1 } {}
@@ -235,8 +240,7 @@ $ `conn.nu`
     // The end has been read, and data before it may have been, too: that is
     // handed out first, the end with the next call.
     ? & & == r 90 == . col rc 0 > ( vec_len [u] out ) 0 {
-        ( vec_push [PgCollect] . c partial col )
-        ( locked_restore [PgConnImpl] . h io c )
+        ( __copy_rest h c col )
         ^ @ !b PgError { T T }
     } {}
     : b good & == r 90 == . col rc 0
