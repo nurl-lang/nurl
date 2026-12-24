@@ -4727,7 +4727,11 @@ static unsigned long long nurl__actr_total(int freed) {
 #    define NURL__SC_TLS __thread
 #  endif
 enum {
+#  ifdef NURL__SC_ONE_THREAD
+    NURL__SC_MIN_SHIFT = 5,                    /* 32 B with what libc keeps */
+#  else
     NURL__SC_MIN_SHIFT = 4,                    /* smallest class: 16 B  */
+#  endif
     NURL__SC_MAX_SHIFT = 9,                    /* largest class:  512 B */
     NURL__SC_CLASSES   = NURL__SC_MAX_SHIFT - NURL__SC_MIN_SHIFT + 1,
     NURL__SC_CLASS_BUDGET_SHIFT = 20,          /* 1 MB cached per class */
@@ -4777,13 +4781,30 @@ static void nurl__sc_register(void) {
  * keeps the library query. */
 #if defined(__GLIBC__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(__APPLE__)
 #  define NURL__SC_HDR_FAST 1
+/* An mmapped chunk's size counts from elsewhere: not one to read. */
+#  define NURL__SC_HDR_ODD(h)  (((h) & 2) != 0)
+#  define NURL__SC_HDR_SIZE(h) (((h) & ~(size_t)7) - sizeof(size_t))
+typedef size_t nurl__sc_word;
+#elif defined(NURL__SC_ONE_THREAD)
+/* The same on wasm, whose libc is zig's: the word before a block holds the
+ * size asked for above five bits of alignment (lib/c/malloc.zig, `Header`).
+ * malloc_usable_size there is a call that reads just that. */
+#  define NURL__SC_HDR_FAST 1
+#  define NURL__SC_HDR_ODD(h)  0
+#  define NURL__SC_HDR_SIZE(h) ((size_t)((h) >> 5))
+typedef unsigned long long nurl__sc_word;
+#endif
+#ifdef NURL__SC_HDR_FAST
 static int nurl__sc_hdr = 0;
+/* volatile: the word lies before the object malloc returned, and an
+ * optimiser may fold an ordinary read of it away. */
+static inline nurl__sc_word nurl__sc_hdr_word(void *p) {
+    return *(volatile nurl__sc_word *)((char *)p - sizeof(nurl__sc_word));
+}
 static inline size_t nurl__sc_usable_fast(void *p) {
     if (__builtin_expect(__atomic_load_n(&nurl__sc_hdr, __ATOMIC_RELAXED), 1)) {
-        /* volatile: the word lies before the object malloc returned, and
-         * an optimiser may fold an ordinary read of it away. */
-        size_t h = *(volatile size_t *)((char *)p - sizeof(size_t));
-        if (!(h & 2)) return (h & ~(size_t)7) - sizeof(size_t);
+        nurl__sc_word h = nurl__sc_hdr_word(p);
+        if (!NURL__SC_HDR_ODD(h)) return NURL__SC_HDR_SIZE(h);
     }
     return malloc_usable_size(p);
 }
@@ -4822,10 +4843,8 @@ static void nurl__sc_probe_hdr(void) {
     for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
         void *p = malloc(sizes[i]);
         if (!p) { ok = 0; break; }
-        /* volatile: the word lies before the object malloc returned, and
-         * an optimiser may fold an ordinary read of it away. */
-        size_t h = *(volatile size_t *)((char *)p - sizeof(size_t));
-        if ((h & 2) || (h & ~(size_t)7) - sizeof(size_t) != malloc_usable_size(p)) ok = 0;
+        nurl__sc_word h = nurl__sc_hdr_word(p);
+        if (NURL__SC_HDR_ODD(h) || NURL__SC_HDR_SIZE(h) != malloc_usable_size(p)) ok = 0;
         free(p);
     }
     __atomic_store_n(&nurl__sc_hdr, ok, __ATOMIC_RELAXED);
@@ -4848,12 +4867,47 @@ static inline int nurl__sc_live(void) {
     int on = __atomic_load_n(&nurl__sc_on, __ATOMIC_RELAXED);
     return __builtin_expect(on >= 0, 1) ? on : nurl__sc_init();
 }
+#ifdef NURL__SC_ONE_THREAD
+/* zig's libc takes 20 bytes of a block for itself and rounds the whole to a
+ * power of two, so the block of a 13-byte request is the block of a 44-byte
+ * one. The cache asks for all of it (nurl__sc_ask): then every block it gets
+ * back from class c has room for any request of class c, and taking one is
+ * two loads and a store with no size to compare. A block from elsewhere (a
+ * libc string) goes to the class it fills. Should a later zig keep more or
+ * less for itself, the sizes asked for are off and nothing else. */
+#  define NURL__SC_AROUND 20u
+static inline int nurl__sc_floor_class(size_t n) {          /* a request's class */
+    if (n > (1u << NURL__SC_MAX_SHIFT) - NURL__SC_AROUND) return -1;
+    return 32 - __builtin_clz((unsigned)n + NURL__SC_AROUND - 1) - NURL__SC_MIN_SHIFT;
+}
+static inline int nurl__sc_block_class(size_t u) {          /* a block's class */
+    if (u - 12 > (1u << NURL__SC_MAX_SHIFT) - NURL__SC_AROUND - 12) return -1;
+    return 31 - __builtin_clz((unsigned)u + NURL__SC_AROUND) - NURL__SC_MIN_SHIFT;
+}
+static inline size_t nurl__sc_ask(size_t n) {
+    int c = nurl__sc_floor_class(n);
+    return c < 0 ? n : ((size_t)1 << (c + NURL__SC_MIN_SHIFT)) - NURL__SC_AROUND;
+}
+static inline void *nurl__sc_take(int c, size_t n) {
+    (void)n;
+    void *p = nurl__sc_head[c];
+    if (p) {
+        nurl__sc_head[c] = *(void**)p;
+        nurl__sc_count[c]--;
+    }
+    return p;
+}
+#else
+static inline size_t nurl__sc_ask(size_t n) { return n; }
 /* Floor size class of n (clamped to class 0 below 16), or -1 above the
  * largest class. */
 static inline int nurl__sc_floor_class(size_t n) {
     if (n < (1u << (NURL__SC_MIN_SHIFT + 1))) return 0;
     if (n > (1u << NURL__SC_MAX_SHIFT))       return -1;
     return (63 - __builtin_clzll((unsigned long long)n)) - NURL__SC_MIN_SHIFT;
+}
+static inline int nurl__sc_block_class(size_t u) {
+    return u < (1u << NURL__SC_MIN_SHIFT) ? -1 : nurl__sc_floor_class(u);
 }
 /* A cached block holds its freelist link in bytes [0,8) and its libc
  * usable size in bytes [8,16) — every class block is ≥ 16 bytes, and
@@ -4878,6 +4932,7 @@ static inline void *nurl__sc_take(int c, size_t n) {
     }
     return NULL;
 }
+#endif
 static inline void *nurl__sc_pop(size_t n) {
     int c = nurl__sc_floor_class(n);
     return c < 0 || !nurl__sc_live() ? NULL : nurl__sc_take(c, n);
@@ -4885,13 +4940,15 @@ static inline void *nurl__sc_pop(size_t n) {
 static inline int nurl__sc_push(void *p) {
     if (!nurl__sc_live()) return 0;
     size_t u = nurl__sc_usable(p);
-    int c = nurl__sc_floor_class(u);
-    if (c < 0 || u < (1u << NURL__SC_MIN_SHIFT)) return 0;
+    int c = nurl__sc_block_class(u);
+    if (c < 0) return 0;
     if (nurl__sc_count[c] >=
         (1u << (NURL__SC_CLASS_BUDGET_SHIFT - (c + NURL__SC_MIN_SHIFT)))) return 0;
     if (__builtin_expect(!nurl__sc_registered, 0)) nurl__sc_register();
     *(void**)p = nurl__sc_head[c];
+#ifndef NURL__SC_ONE_THREAD
     ((size_t*)p)[1] = u;
+#endif
     nurl__sc_head[c] = p;
     nurl__sc_count[c]++;
     return 1;
@@ -4919,10 +4976,10 @@ __attribute__((noinline))
 static void *nurl__alloc_general(long long bytes) {
     nurl__actr_bump(&nurl__actr_slot()->alloc);
     void *p = nurl__sc_pop((size_t)bytes);
-    return p ? p : malloc((size_t)bytes);
+    return p ? p : malloc(nurl__sc_ask((size_t)bytes));
 }
 __attribute__((noinline))
-static void *nurl__alloc_miss(long long bytes) { return malloc((size_t)bytes); }
+static void *nurl__alloc_miss(long long bytes) { return malloc(nurl__sc_ask((size_t)bytes)); }
 NURL_TLS_FN void* nurl_alloc(long long bytes) {
     struct nurl__actr *a = nurl__actr_self;
     size_t n = (size_t)bytes;
@@ -4937,10 +4994,10 @@ static void *nurl__zalloc_general(long long bytes) {
     nurl__actr_bump(&nurl__actr_slot()->alloc);
     void *p = nurl__sc_pop((size_t)bytes);
     if (p) { memset(p, 0, (size_t)bytes); return p; }
-    return calloc(1, (size_t)bytes);
+    return calloc(1, nurl__sc_ask((size_t)bytes));
 }
 __attribute__((noinline))
-static void *nurl__zalloc_miss(long long bytes) { return calloc(1, (size_t)bytes); }
+static void *nurl__zalloc_miss(long long bytes) { return calloc(1, nurl__sc_ask((size_t)bytes)); }
 NURL_TLS_FN void* nurl_zalloc(long long bytes) {
     struct nurl__actr *a = nurl__actr_self;
     size_t n = (size_t)bytes;
@@ -5945,17 +6002,18 @@ static inline int nurl__free_fast(void *ptr) {
     struct nurl__actr *a = nurl__free_slot;
     if (__builtin_expect(a == NULL, 0)) return 0;
     nurl__actr_bump(&a->freed);
-    /* volatile: the word lies before the object malloc returned. */
-    size_t h = *(volatile size_t *)((char *)ptr - sizeof(size_t));
-    size_t u = (h & ~(size_t)7) - sizeof(size_t);
-    int c = nurl__sc_floor_class(u);
-    if (((h & 2) != 0) | (c < 0) | (u < (1u << NURL__SC_MIN_SHIFT))
+    nurl__sc_word h = nurl__sc_hdr_word(ptr);
+    size_t u = NURL__SC_HDR_SIZE(h);
+    int c = nurl__sc_block_class(u);
+    if (NURL__SC_HDR_ODD(h) | (c < 0)
         || nurl__sc_count[c] >= (1u << (NURL__SC_CLASS_BUDGET_SHIFT - (c + NURL__SC_MIN_SHIFT)))) {
         free(ptr);
         return 1;
     }
     *(void**)ptr = nurl__sc_head[c];
+#ifndef NURL__SC_ONE_THREAD
     ((size_t*)ptr)[1] = u;
+#endif
     nurl__sc_head[c] = ptr;
     nurl__sc_count[c]++;
     return 1;
