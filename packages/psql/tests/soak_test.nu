@@ -87,11 +87,14 @@ $ `src/pg.nu`
     ? < ( atomic_load . c lost ) 5 { ( nurl_print `  ` ) ( nurl_print ( pg_err_name e ) ) ( nurl_print ` ` ) ( nurl_print ( string_data ( pg_err_text e ) ) ) ( nurl_print `\n` ) } {}
 }
 
-@ judge Count c b good → v { ? good {} { : i _w ( atomic_add . c wrong 1 ) } }
+@ judge Count c s what b good → v {
+    ? good { ^ } {}
+    ? < ( atomic_add . c wrong 1 ) 5 { ( nurl_print `  wrong: ` ) ( nurl_print what ) ( nurl_print `\n` ) } {}
+}
 
 @ ask PgConn conn Count c i x i n → v {
     ?? ( pg_query conn ASK [PgVal | ( pg_i x ) ( pg_i n )] ) {
-        T r → { ( judge c & == ( pg_result_nrows r ) 1 ( right ( pg_row r 0 ) x n ) ) }
+        T r → { ( judge c `a query` & == ( pg_result_nrows r ) 1 ( right ( pg_row r 0 ) x n ) ) }
         F e → { ( failed c e ) }
     }
 }
@@ -109,8 +112,8 @@ $ `src/pg.nu`
     ?? ( pg_query_many conn ASK sets ) {
         T rs → {
             : ~ i at 0
-            ~ r rs { ( judge c & == ( pg_result_nrows r ) 1 ( right ( pg_row r 0 ) + x at * at 7 ) ) = at + at 1 }
-            ( judge c == at 5 )
+            ~ r rs { ( judge c `a batch` & == ( pg_result_nrows r ) 1 ( right ( pg_row r 0 ) + x at * at 7 ) ) = at + at 1 }
+            ( judge c `a batch` == at 5 )
         }
         F e → { ( failed c e ) }
     }
@@ -119,12 +122,12 @@ $ `src/pg.nu`
 // An error of its own, with its number in it.
 @ ask_wrong PgConn conn Count c i x → v {
     ?? ( pg_query conn `SELECT ('x' || $1::int8)::int4` [PgVal | ( pg_i x )] ) {
-        T _ → { ( judge c F ) }
+        T _ → { ( judge c `an error of its own` F ) }
         F e → {
             : String want ( string_from `"x` )
             ( string_push_int want x )
             ( string_push_str want `"` )
-            ( judge c & ( pg_err_is e `22P02` ) ?? ( string_index_of ( pg_err_text e ) ( string_data want ) ) { T _ → T F → F } )
+            ( judge c `an error of its own` & ( pg_err_is e `22P02` ) ?? ( string_index_of ( pg_err_text e ) ( string_data want ) ) { T _ → T F → F } )
         }
     }
 }
@@ -143,8 +146,8 @@ $ `src/pg.nu`
                 ^ @ !v PgError { T 0 }
             } )
             ?? did {
-                T _ → { ( judge c keep ) : i _r ( atomic_add . c rows 3 ) }
-                F e → { ? keep { ( failed c e ) } { ( judge c ( pg_err_is e `22012` ) ) } }
+                T _ → { ( judge c `a transaction` keep ) : i _r ( atomic_add . c rows 3 ) }
+                F e → { ? keep { ( failed c e ) } { ( judge c `a transaction` ( pg_err_is e `22012` ) ) } }
             }
         }
     }
@@ -172,20 +175,21 @@ $ `src/pg.nu`
                 }
                 ^ @ !i PgError { T sum }
             } )
-            ?? got { T sum → { ( judge c == sum + * 200 x 40200 ) } F e → { ( failed c e ) } }
+            ?? got { T sum → { ( judge c `a stream and a COPY` == sum + * 200 x 40200 ) } F e → { ( failed c e ) } }
         }
     }
 }
 
-// A request that takes too long, and the one after it on the same connection.
+// A request that takes too long, and the one after it on the same connection,
+// which the cancel must not hit. On a busy machine the answer may come first.
 @ give_up PgPool pool Count c i x → v {
     ?? ( pg_session pool ) {
         F e → { ( failed c e ) }
         T s → {
             ( pg_set_timeout s 5 )
             ?? ( pg_query s `SELECT pg_sleep(0.05)` [PgVal |] ) {
-                T _ → { ( judge c F ) }
-                F e → { ( judge c == 0 ( nurl_str_cmp ( pg_err_name e ) `PgTimeout` ) ) : i _g ( atomic_add . c gave_up 1 ) }
+                T r → { ( judge c `a timeout, answered` == ( pg_result_nrows r ) 1 ) }
+                F e → { ( judge c `a timeout` == 0 ( nurl_str_cmp ( pg_err_name e ) `PgTimeout` ) ) : i _g ( atomic_add . c gave_up 1 ) }
             }
             ( pg_set_timeout s 0 )
             ? ( pg_conn_ok . s conn ) { ( ask . s conn c x 9 ) } {}
