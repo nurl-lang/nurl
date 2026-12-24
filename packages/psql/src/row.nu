@@ -52,7 +52,10 @@ $ `pgwire.nu`
 }
 
 // The column's name and type, and never its value: an error ends in a log.
+// (Or there is no such column: a reader has one way out for both, which keeps it
+// small enough to become a part of its caller.)
 @ _pg_not PgRow w i col s what → PgError {
+    ? ! ( __pg_has w col ) { ^ ( __pg_no_col w col ) } {}
     : PgCol c ( __pg_col w col )
     : String m ( string_from `column ` )
     ( string_push_int m col )
@@ -65,7 +68,7 @@ $ `pgwire.nu`
     ^ ( pg_error_text # PgErrKind PgBadValue ( string_data m ) )
 }
 
-@ __pg_has PgRow w i col → b { ^ & >= col 0 < col / ( slice_len [i] . w spans ) 2 }
+@ __pg_has PgRow w i col → b { ^ & >= col 0 < col >> ( slice_len [i] . w spans ) 1 }
 
 @ __pg_col PgRow w i col → PgCol { ^ ( slice_at [PgCol] . w cols ? . w same 0 col ) }
 
@@ -89,60 +92,60 @@ $ `pgwire.nu`
 // int2, int4, int8, oid; or a text cell (a numeric included) that is an
 // integer of 64 bits.
 @ pg_get_i PgRow w i col → !?i PgError {
-    ? ! ( __pg_has w col ) { ^ @ !?i PgError { F ( __pg_no_col w col ) } } {}
-    : i off ( __pg_off w col )
-    : i n ( __pg_len w col )
-    ? < n 0 { ^ @ !?i PgError { T @ ?i { F 0 } } } {}
-    : PgCol c ( __pg_col w col )
-    ? == . c fmt 1 {
-        : i oid . c oid
-        ? & == oid PG_INT4 == n 4 { ^ @ !?i PgError { T @ ?i { T ( pgw_i32 . w data off ) } } } {}
-        ? & == oid PG_INT8 == n 8 { ^ @ !?i PgError { T @ ?i { T ( pgw_i64 . w data off ) } } } {}
-        ? & == oid PG_INT2 == n 2 { ^ @ !?i PgError { T @ ?i { T ( pgw_i16 . w data off ) } } } {}
-        ? & == oid PG_OID == n 4 { ^ @ !?i PgError { T @ ?i { T ( pgw_u32 . w data off ) } } } {}
-    } {
-        // (A float is none, however it came and whatever it is.)
-        ? & != . c oid PG_FLOAT8 != . c oid PG_FLOAT4 {
+    ? ( __pg_has w col ) {
+        : i off ( __pg_off w col )
+        : i n ( __pg_len w col )
+        ? < n 0 { ^ @ !?i PgError { T @ ?i { F 0 } } } {}
+        : PgCol c ( __pg_col w col )
+        ? == . c fmt 1 {
+            : i oid . c oid
+            ? & == oid PG_INT4 == n 4 { ^ @ !?i PgError { T @ ?i { T ( pgw_i32 . w data off ) } } } {}
+            ? & == oid PG_INT8 == n 8 { ^ @ !?i PgError { T @ ?i { T ( pgw_i64 . w data off ) } } } {}
+            ? & == oid PG_INT2 == n 2 { ^ @ !?i PgError { T @ ?i { T ( pgw_i16 . w data off ) } } } {}
+            ? & == oid PG_OID == n 4 { ^ @ !?i PgError { T @ ?i { T ( pgw_u32 . w data off ) } } } {}
+        } {
             ?? ( pgw_parse_int ( slice_window [u] . w data off n ) ) { T x → { ^ @ !?i PgError { T @ ?i { T x } } } F → {} }
-        } {}
-    }
+        }
+    } {}
     ^ @ !?i PgError { F ( _pg_not w col `an integer of 64 bits` ) }
 }
 
 // float4, float8; an integer or a numeric as the double nearest to it.
 @ pg_get_f PgRow w i col → !?f PgError {
-    ? ! ( __pg_has w col ) { ^ @ !?f PgError { F ( __pg_no_col w col ) } } {}
-    : i off ( __pg_off w col )
-    : i n ( __pg_len w col )
-    ? < n 0 { ^ @ !?f PgError { T @ ?f { F 0.0 } } } {}
-    : PgCol c ( __pg_col w col )
-    ? == . c fmt 1 {
-        : i oid . c oid
-        ? & == oid PG_FLOAT8 == n 8 { ^ @ !?f PgError { T @ ?f { T ( bits_to_f64 ( pgw_i64 . w data off ) ) } } } {}
-        ? & == oid PG_FLOAT4 == n 4 { ^ @ !?f PgError { T @ ?f { T # f ( bits_to_f32 ( pgw_u32 . w data off ) ) } } } {}
-        ?? ( pg_get_i w col ) {
-            T o → { ?? o { T x → { ^ @ !?f PgError { T @ ?f { T # f x } } } F → {} } }
-            F _ → {}
+    ? ( __pg_has w col ) {
+        : i off ( __pg_off w col )
+        : i n ( __pg_len w col )
+        ? < n 0 { ^ @ !?f PgError { T @ ?f { F 0.0 } } } {}
+        : PgCol c ( __pg_col w col )
+        ? == . c fmt 1 {
+            : i oid . c oid
+            ? & == oid PG_FLOAT8 == n 8 { ^ @ !?f PgError { T @ ?f { T ( bits_to_f64 ( pgw_i64 . w data off ) ) } } } {}
+            ? & == oid PG_FLOAT4 == n 4 { ^ @ !?f PgError { T @ ?f { T # f ( bits_to_f32 ( pgw_u32 . w data off ) ) } } } {}
+            ?? ( pg_get_i w col ) {
+                T o → { ?? o { T x → { ^ @ !?f PgError { T @ ?f { T # f x } } } F → {} } }
+                F _ → {}
+            }
+        } {
+            ?? ( pgw_parse_float ( slice_window [u] . w data off n ) ) { T x → { ^ @ !?f PgError { T @ ?f { T x } } } F → {} }
         }
-    } {
-        ?? ( pgw_parse_float ( slice_window [u] . w data off n ) ) { T x → { ^ @ !?f PgError { T @ ?f { T x } } } F → {} }
-    }
+    } {}
     ^ @ !?f PgError { F ( _pg_not w col `a number a double can hold` ) }
 }
 
 @ pg_get_b PgRow w i col → !?b PgError {
-    ? ! ( __pg_has w col ) { ^ @ !?b PgError { F ( __pg_no_col w col ) } } {}
-    : i off ( __pg_off w col )
-    : i n ( __pg_len w col )
-    ? < n 0 { ^ @ !?b PgError { T @ ?b { F F } } } {}
-    : PgCol c ( __pg_col w col )
-    ? == . c fmt 1 {
-        ? & == . c oid PG_BOOL == n 1 { ^ @ !?b PgError { T @ ?b { T != 0 ( slice_byte . w data off ) } } } {}
-    } {
-        : ( Slice u ) t ( slice_window [u] . w data off n )
-        ? | ( slice_bytes_eq t ( slice_of_str `t` ) ) ( slice_bytes_eq t ( slice_of_str `true` ) ) { ^ @ !?b PgError { T @ ?b { T T } } } {}
-        ? | ( slice_bytes_eq t ( slice_of_str `f` ) ) ( slice_bytes_eq t ( slice_of_str `false` ) ) { ^ @ !?b PgError { T @ ?b { T F } } } {}
-    }
+    ? ( __pg_has w col ) {
+        : i off ( __pg_off w col )
+        : i n ( __pg_len w col )
+        ? < n 0 { ^ @ !?b PgError { T @ ?b { F F } } } {}
+        : PgCol c ( __pg_col w col )
+        ? == . c fmt 1 {
+            ? & == . c oid PG_BOOL == n 1 { ^ @ !?b PgError { T @ ?b { T != 0 ( slice_byte . w data off ) } } } {}
+        } {
+            : ( Slice u ) t ( slice_window [u] . w data off n )
+            ? | ( slice_bytes_eq t ( slice_of_str `t` ) ) ( slice_bytes_eq t ( slice_of_str `true` ) ) { ^ @ !?b PgError { T @ ?b { T T } } } {}
+            ? | ( slice_bytes_eq t ( slice_of_str `f` ) ) ( slice_bytes_eq t ( slice_of_str `false` ) ) { ^ @ !?b PgError { T @ ?b { T F } } } {}
+        }
+    } {}
     ^ @ !?b PgError { F ( _pg_not w col `a bool` ) }
 }
 
@@ -164,13 +167,13 @@ $ `pgwire.nu`
 // A text or bytea cell's bytes where they lie, not copied. Any other type
 // comes in a form of its own; read it with its accessor.
 @ pg_get_view PgRow w i col → !?( Slice u ) PgError {
-    ? ! ( __pg_has w col ) { ^ @ !?( Slice u ) PgError { F ( __pg_no_col w col ) } } {}
-    : i off ( __pg_off w col )
-    : i n ( __pg_len w col )
-    ? < n 0 { ^ @ !?( Slice u ) PgError { T @ ?( Slice u ) { F ( slice_empty [u] ) } } } {}
-    : PgCol c ( __pg_col w col )
-    ? != == . c fmt 1 == . c oid PG_BYTEA { ^ @ !?( Slice u ) PgError { F ( _pg_not w col `bytes to be read in place` ) } } {}
-    ^ @ !?( Slice u ) PgError { T @ ?( Slice u ) { T ( slice_window [u] . w data off n ) } }
+    ? ( __pg_has w col ) {
+        : i n ( __pg_len w col )
+        ? < n 0 { ^ @ !?( Slice u ) PgError { T @ ?( Slice u ) { F ( slice_empty [u] ) } } } {}
+        : PgCol c ( __pg_col w col )
+        ? == == . c fmt 1 == . c oid PG_BYTEA { ^ @ !?( Slice u ) PgError { T @ ?( Slice u ) { T ( slice_window [u] . w data ( __pg_off w col ) n ) } } } {}
+    } {}
+    ^ @ !?( Slice u ) PgError { F ( _pg_not w col `bytes to be read in place` ) }
 }
 
 // A bytea's bytes, or the 16 of a uuid.

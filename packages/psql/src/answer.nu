@@ -181,6 +181,12 @@ $ `stdlib/std/arc.nu`
         ( __pgw_data_row c buf off end )
         ^
     } {}
+    ( _pgw_fold c mtype buf off end )
+}
+
+// Every message but a row, the ones that a COPY has, too. (Apart, so that a
+// row's way from the buffer to the table is one function.)
+@ _pgw_fold inout PgCollect c i mtype ( Vec u ) buf i off i end → v {
     ? == mtype 84 {
         // RowDescription: a new result set (the simple protocol runs each
         // statement of a script in turn; the last one's rows are kept).
@@ -233,21 +239,22 @@ $ `stdlib/std/arc.nu`
     } {}
     : i base ( vec_len [u] . . c res data )
     ( vec_extend_range [u] . . c res data buf off - end off )
+    : ( Vec i ) spans . . c res spans
     : ~ i k + off 2
     : ~ i f 0
     ~ < f nf {
         : i len ( pgw_i32 b k )
         ? < len 0 {
-            ( vec_push [i] . . c res spans 0 )
-            ( vec_push [i] . . c res spans -1 )
+            ( vec_push [i] spans 0 )
+            ( vec_push [i] spans -1 )
             = k + k 4
         } {
             ? > + + k 4 len end {
                 ? == . c rc 0 { = . c rc 1 } {}
                 ^
             } {}
-            ( vec_push [i] . . c res spans + base - + k 4 off )
-            ( vec_push [i] . . c res spans len )
+            ( vec_push [i] spans + base - + k 4 off )
+            ( vec_push [i] spans len )
             = k + + k 4 len
         }
         = f + f 1

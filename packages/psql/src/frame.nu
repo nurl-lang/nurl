@@ -122,8 +122,11 @@ $ `stdlib/std/arc.nu`
     ^ | << ( slice_byte b off ) 8 ( slice_byte b + off 1 )
 }
 
+// (Read as one word and turned round. One that is not whole reads as 0.)
 @ pgw_u32 ( Slice u ) b i off → i {
-    ^ | | << ( slice_byte b off ) 24 << ( slice_byte b + off 1 ) 16 | << ( slice_byte b + off 2 ) 8 ( slice_byte b + off 3 )
+    ? | < off 0 > off - ( slice_len [u] b ) 4 { ^ 0 } {}
+    : i x # i ( slice_u32_le b off )
+    ^ | | << & x 255 24 << & x 65280 8 | & >> x 8 65280 & >> x 24 255
 }
 
 @ pgw_i16 ( Slice u ) b i off → i {

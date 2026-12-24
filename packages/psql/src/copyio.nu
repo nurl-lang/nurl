@@ -33,7 +33,7 @@ $ `conn.nu`
         : i mtype ( slice_byte ( slice_from_vec [u] . c rxbuf ) at )
         ? == mtype 100 { ( vec_extend_range [u] out . c rxbuf + at 5 - n 5 ) } {
             ? | == mtype 87 == mtype 68 { ^ -1 } {}
-            ( pgw_collect_feed col mtype . c rxbuf + at 5 + at n )
+            ( _pgw_fold col mtype . c rxbuf + at 5 + at n )
             // CopyInResponse, CopyOutResponse, CommandComplete,
             // ErrorResponse, EmptyQueryResponse, ReadyForQuery
             ? | | == mtype 71 == mtype 72 | | == mtype 67 == mtype 69 | == mtype 73 == mtype 90 { ^ mtype } {}
