@@ -9,8 +9,10 @@ $ `../fp.nu`
 
 // Run records from `start` on, `pcb` being what turns a record's index into
 // its instruction's address, while H_CNT lasts. Returns why it stopped
-// (WHY_*), with H_PC at the next instruction to run.
-@ interp_loop Hart h Cells c Win w i start i start_pcb → i {
+// (WHY_*), with H_PC at the next instruction to run. With `heads` it also
+// stops wherever a jump leads back, away or into a function: the places
+// where generated code may take over.
+@ interp_loop Hart h Cells c Win w i start i start_pcb b heads → i {
     : ~ i cnt ( hg h H_CNT )
     : ~ i rp start
     : ~ i pcb start_pcb
@@ -34,10 +36,12 @@ $ `../fp.nu`
             3 → {  // jal
                 ( hs h & >> w0 16 63 + + rp pcb 4 )
                 = rp + rp w1
+                ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
             }
             158 → {  // jal, compressed
                 ( hs h & >> w0 16 63 + + rp pcb 2 )
                 = rp + rp w1
+                ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
             }
             159 → {  // jal
                 : i pc + + rp pcb w1
@@ -45,6 +49,7 @@ $ `../fp.nu`
                 = rp ( code_find h pc )
                 ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
                 = pcb - pc rp
+                ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
             }
             4 → {  // jalr
                 : i pc & + ( hg h & >> w0 24 31 ) w1 -2
@@ -52,6 +57,7 @@ $ `../fp.nu`
                 = rp ( code_find h pc )
                 ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
                 = pcb - pc rp
+                ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
             }
             160 → {  // jalr, compressed
                 : i pc & + ( hg h & >> w0 24 31 ) w1 -2
@@ -59,16 +65,23 @@ $ `../fp.nu`
                 = rp ( code_find h pc )
                 ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
                 = pcb - pc rp
+                ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
             }
             5 → {  // beq
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
-                ? == x y { = rp + rp w1 } { = rp + rp 4 }
+                ? == x y {
+                    = rp + rp w1
+                    ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
+                } { = rp + rp 4 }
             }
             161 → {  // beq, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
-                ? == x y { = rp + rp w1 } { = rp + rp 2 }
+                ? == x y {
+                    = rp + rp w1
+                    ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
+                } { = rp + rp 2 }
             }
             162 → {  // beq
                 : i x ( hg h & >> w0 24 31 )
@@ -78,17 +91,24 @@ $ `../fp.nu`
                     = rp ( code_find h pc )
                     ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
                     = pcb - pc rp
+                    ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp & >> w0 48 255 }
             }
             6 → {  // bne
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
-                ? != x y { = rp + rp w1 } { = rp + rp 4 }
+                ? != x y {
+                    = rp + rp w1
+                    ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
+                } { = rp + rp 4 }
             }
             163 → {  // bne, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
-                ? != x y { = rp + rp w1 } { = rp + rp 2 }
+                ? != x y {
+                    = rp + rp w1
+                    ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
+                } { = rp + rp 2 }
             }
             164 → {  // bne
                 : i x ( hg h & >> w0 24 31 )
@@ -98,12 +118,16 @@ $ `../fp.nu`
                     = rp ( code_find h pc )
                     ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
                     = pcb - pc rp
+                    ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp & >> w0 48 255 }
             }
             7 → {  // blt
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
-                ? < x y { = rp + rp w1 } { = rp + rp 4 }
+                ? < x y {
+                    = rp + rp w1
+                    ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
+                } { = rp + rp 4 }
             }
             165 → {  // blt
                 : i x ( hg h & >> w0 24 31 )
@@ -113,12 +137,16 @@ $ `../fp.nu`
                     = rp ( code_find h pc )
                     ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
                     = pcb - pc rp
+                    ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp & >> w0 48 255 }
             }
             8 → {  // bge
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
-                ? >= x y { = rp + rp w1 } { = rp + rp 4 }
+                ? >= x y {
+                    = rp + rp w1
+                    ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
+                } { = rp + rp 4 }
             }
             166 → {  // bge
                 : i x ( hg h & >> w0 24 31 )
@@ -128,12 +156,16 @@ $ `../fp.nu`
                     = rp ( code_find h pc )
                     ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
                     = pcb - pc rp
+                    ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp & >> w0 48 255 }
             }
             9 → {  // bltu
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
-                ? < # u64 x # u64 y { = rp + rp w1 } { = rp + rp 4 }
+                ? < # u64 x # u64 y {
+                    = rp + rp w1
+                    ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
+                } { = rp + rp 4 }
             }
             167 → {  // bltu
                 : i x ( hg h & >> w0 24 31 )
@@ -143,12 +175,16 @@ $ `../fp.nu`
                     = rp ( code_find h pc )
                     ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
                     = pcb - pc rp
+                    ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp & >> w0 48 255 }
             }
             10 → {  // bgeu
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
-                ? >= # u64 x # u64 y { = rp + rp w1 } { = rp + rp 4 }
+                ? >= # u64 x # u64 y {
+                    = rp + rp w1
+                    ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
+                } { = rp + rp 4 }
             }
             168 → {  // bgeu
                 : i x ( hg h & >> w0 24 31 )
@@ -158,6 +194,7 @@ $ `../fp.nu`
                     = rp ( code_find h pc )
                     ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
                     = pcb - pc rp
+                    ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp & >> w0 48 255 }
             }
             11 → {  // lb

@@ -9,6 +9,9 @@
 //   --count           say how many instructions retired
 //   --deterministic   clocks count instructions, random bytes come from a
 //                     fixed seed
+//   --interpret       translate nothing
+//   --eager           translate everything the first time it is reached
+//   --stats           say what was translated
 //
 // Runs a static RV64 Linux program. The exit status is the program's own;
 // 128 + the signal Linux would have sent when it faults, 124 when the fuel
@@ -22,10 +25,10 @@ $ `stdlib/ext/env.nu`
 $ `linux.nu`
 $ `host.nu`
 
-: Options { i fuel b count b fixed i first ( Vec String ) env ( Vec String ) dirs }
+: Options { i fuel b count b fixed b interpret b eager b stats i first ( Vec String ) env ( Vec String ) dirs }
 
 @ usage → i {
-    ( nurl_eprint `usage: riscv-emulator [--env NAME[=VALUE]] [--dir DIR] [--fuel N] [--count] [--deterministic] PROGRAM [ARG...]\n` )
+    ( nurl_eprint `usage: riscv-emulator [--env NAME[=VALUE]] [--dir DIR] [--fuel N] [--count] [--deterministic] [--interpret] [--eager] [--stats] PROGRAM [ARG...]\n` )
     ^ 2
 }
 
@@ -33,12 +36,15 @@ $ `host.nu`
 // option, so its options are never taken for ours. `first` is -1 on an
 // error.
 @ parse ( Vec String ) argv → Options {
-    : ~ Options o @ Options { 9223372036854775807 F F -1 ( vec_new [String] ) ( vec_new [String] ) }
+    : ~ Options o @ Options { 9223372036854775807 F F F F F -1 ( vec_new [String] ) ( vec_new [String] ) }
     : ~ i k 1
     ~ < k ( vec_len [String] argv ) {
         : s a ( string_data ( vec_at [String] argv k ) )
         ? != 0 ( nurl_str_eq a `--count` ) { = . o count T = k + k 1 continue } {}
         ? != 0 ( nurl_str_eq a `--deterministic` ) { = . o fixed T = k + k 1 continue } {}
+        ? != 0 ( nurl_str_eq a `--interpret` ) { = . o interpret T = k + k 1 continue } {}
+        ? != 0 ( nurl_str_eq a `--eager` ) { = . o eager T = k + k 1 continue } {}
+        ? != 0 ( nurl_str_eq a `--stats` ) { = . o stats T = k + k 1 continue } {}
         ? & != 0 ( nurl_str_eq a `--env` ) < + k 1 ( vec_len [String] argv ) {
             ( add_env . o env ( vec_at [String] argv + k 1 ) )
             = k + k 2
@@ -110,6 +116,13 @@ $ `host.nu`
     ^ t
 }
 
+@ say_stats Machine m → v {
+    ( say `regions translated: ` ( nurl_str_int ( jit_stat m J_REGIONS ) ) )
+    ( say `bytes of code: ` ( nurl_str_int ( jit_stat m J_USED ) ) )
+    ( say `returns to the runtime: ` ( nurl_str_int ( jit_stat m J_LEFT ) ) )
+    ( say `code forgotten: ` ( nurl_str_int ( jit_stat m J_FLUSHES ) ) )
+}
+
 @ main → i {
     ( host_outlives_pipes )
     : ( Vec String ) argv ( env_args_list )
@@ -131,10 +144,13 @@ $ `host.nu`
         } {}
     }
     ? . o fixed { ( proc_deterministic p ) } {}
+    ? ! . o interpret { ( machine_jit . p m ) } {}
+    ? . o eager { ( jit_eager . p m 1 ) } {}
     : ProcEnd e ?? ( proc_load p ( slice_from_vec [u] file ) guest . o env ) {
         T _ → ( proc_run p . o fuel )
         F err → @ ProcEnd { Unloadable err }
     }
     ? . o count { ( say `instructions: ` ( nurl_str_int ( machine_retired . p m ) ) ) } {}
+    ? . o stats { ( say_stats . p m ) } {}
     ^ ( report p e )
 }

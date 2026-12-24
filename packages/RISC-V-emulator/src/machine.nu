@@ -5,6 +5,7 @@
 
 $ `raw.nu`
 $ `layout.nu`
+$ `jit/store.nu`
 
 : Machine {
     Hart hart  // the hart block (layout.nu)
@@ -13,6 +14,7 @@ $ `layout.nu`
     Cells code  // the decoded code (code.nu)
     Cells ctl  // the words below
     Cells rooms  // what is free among the pages (room.nu)
+    ( Vec Jit ) jit  // the generated code; empty without any
 }
 
 // ── the control words ───────────────────────────────────────────
@@ -27,6 +29,8 @@ $ `layout.nu`
 : i M_SLOTS 3
 : i M_NEXT_SLOT 4
 : i M_CODE_GEN 5
+// 1 while the host's page permissions follow the guest's
+: i M_HOST_PROT 6
 
 : i CTL_LOG2 6
 
@@ -42,6 +46,10 @@ $ `layout.nu`
 // the host memory behind the page has been used and is still there, so
 // mapping it again clears it first
 : i PG_USED 16
+// Something was made from the page, decoded records or generated code, on a
+// machine that runs generated code: the host lets nobody write to it, so a
+// write that generated code makes there is a fault, and is seen.
+: i PG_WATCH 32
 // the page began as a copy of a part of a file
 : i PG_FILE 64
 // the page was mapped to be shared; a file's is never to be written
