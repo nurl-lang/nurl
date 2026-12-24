@@ -9,7 +9,7 @@
 // run the same functions.
 //
 //   frontend   pgw_query  pgw_parse  pgw_describe  pgw_bind  pgw_execute
-//              pgw_close  pgw_sync  pgw_terminate         → append to a ( Vec u )
+//              pgw_parse_typed  pgw_close  pgw_sync  pgw_terminate         → append to a ( Vec u )
 //   framing    ( pgw_frame buf off )        → i   bytes of the complete message
 //                                                  at off, 0 = need more, -1 = bad
 //   answer     ( pgw_collect_new )  ( pgw_collect_feed c type buf off end )
@@ -216,6 +216,16 @@ $ `stdlib/std/arc.nu`
     ( pgw_put_cstr out name )
     ( pgw_put_cstr out sql )
     ( pgw_put16 out 0 )
+    ( pgw_end out at )
+}
+
+// The unnamed statement, its parameters of the types `oids`.
+@ pgw_parse_typed ( Vec u ) out s sql ( Vec i ) oids → v {
+    : i at ( pgw_begin out 80 )
+    ( pgw_put_cstr out `` )
+    ( pgw_put_cstr out sql )
+    ( pgw_put16 out ( vec_len [i] oids ) )
+    ~ o oids { ( pgw_put32 out o ) }
     ( pgw_end out at )
 }
 

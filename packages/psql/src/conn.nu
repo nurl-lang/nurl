@@ -38,9 +38,13 @@ $ `stdlib/std/arc.nu`
     i used  // the connection's clock when last executed (LRU)
 }
 
-// The name a statement the connection prepares is given.
+// The name a statement the connection prepares is given. One that is not to be
+// kept (PG_ONCE) has none.
+: i PG_ONCE -1
+
 @ __pg_stmt_name i seq → String {
     : String name ( string_with_cap 24 )
+    ? == seq PG_ONCE { ^ name } {}
     ( string_push_str name `nurl_s` )
     ( string_push_int name seq )
     ^ name
@@ -243,7 +247,8 @@ $ `stdlib/std/arc.nu`
 }
 
 // How many prepared statements the connection keeps from now on (at first
-// the configuration's stmt_cache); 0 prepares each execution, keeping none.
+// the configuration's stmt_cache). 0: nothing is left on the server between two
+// requests, and each one is complete in itself (__pg_run_once).
 // A smaller bound closes the least recently used ones on the next prepare.
 @ pg_conn_set_stmt_cache PgConn h i n → v {
     : ~ PgTx t ( locked_take [PgTx] . h tx )
@@ -1265,6 +1270,23 @@ $ `stdlib/std/arc.nu`
         } }
 }
 
+// Without a cache a run is one request that stands alone: the statement parsed
+// again, without a name, with the types that were found out before, run in
+// portal `portal` and its rows described anew. So it does not matter which server
+// connection a pooler such as PgBouncer hands it to, nor what other requests
+// did with the unnamed statement in between. The caller has put `args` between
+// the two halves.
+@ __pg_once_parse inout PgTx t s sql PgStmt st → v {
+    // No cache any more: what it still holds goes too.
+    ( __pg_stmt_trim t 1 )
+    ( pgw_parse_typed . t buf sql . st param_oids )
+}
+
+@ __pg_once_run inout PgTx t s portal i max → v {
+    ( pgw_describe . t buf 80 portal )
+    ( pgw_execute . t buf portal max )
+}
+
 // Take statement `name` out of the cache, its Close queued: the request
 // queued next — the same caller's fresh prepare — carries it.
 @ __pg_forget PgConn h String name → v {
@@ -1338,11 +1360,12 @@ $ `stdlib/std/arc.nu`
                 ^ @ !PgResult PgError { F ( _pg_fail col ( __pg_kept col sql ) ) }
             }
         } {
-            // Not cached, or no cache: prepare under a name of its own (an
-            // unnamed statement could be replaced by another request's
-            // Parse between the two round trips), then run.
-            : i seq . t stmt_seq
-            = . t stmt_seq + seq 1
+            // Not cached: prepare under a name of its own (an unnamed
+            // statement could be replaced by another request's Parse between
+            // the two round trips), then run. No cache: __pg_once_parse.
+            : b once <= . t stmt_cap 0
+            : i seq ? once PG_ONCE . t stmt_seq
+            ? once {} { = . t stmt_seq + seq 1 }
             ( locked_restore [PgTx] . h tx t )
             : PgStmt st \ ( __pg_prepare h sql seq )
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
@@ -1353,19 +1376,21 @@ $ `stdlib/std/arc.nu`
                 ( locked_restore [PgTx] . h tx t2 )
                 ^ @ !PgResult PgError { F why }
             } {}
+            ? once { ( __pg_once_parse t2 sql st ) } {}
             ( pgw_bind . t2 buf portal ( string_data . st name ) args . st param_oids . st rfmts )
-            ( pgw_execute . t2 buf portal max )
-            : i id ( __pg_slot t2 ch . st cols )
+            ? once { ( __pg_once_run t2 portal max ) } { ( pgw_execute . t2 buf portal max ) }
+            : i id ? once ( __pg_slot_plain t2 ch ) ( __pg_slot t2 ch . st cols )
             // Into the cache — unless it has no room for any, or another
             // request prepared the same SQL meanwhile: then this one is
             // closed after its run, in the same request.
-            ? & > . t2 stmt_cap 0 < ( __pg_stmt_find t2 sql hsh ) 0 {
-                ( __pg_stmt_trim t2 . t2 stmt_cap )
-                ( vec_push [PgStmt] . t2 stmts st )
-            } {
-                ( pgw_close . t2 buf 83 ( string_data . st name ) )
-                // No cache any more: what it still holds goes too.
-                ? <= . t2 stmt_cap 0 { ( __pg_stmt_trim t2 1 ) } {}
+            ? once {} {
+                ? & > . t2 stmt_cap 0 < ( __pg_stmt_find t2 sql hsh ) 0 {
+                    ( __pg_stmt_trim t2 . t2 stmt_cap )
+                    ( vec_push [PgStmt] . t2 stmts st )
+                } {
+                    ( pgw_close . t2 buf 83 ( string_data . st name ) )
+                    ? <= . t2 stmt_cap 0 { ( __pg_stmt_trim t2 1 ) } {}
+                }
             }
             ( pgw_sync . t2 buf )
             : b drive ( _pg_claim t2 )
@@ -1481,8 +1506,9 @@ $ `stdlib/std/arc.nu`
                 F e → { ^ @ !( Vec PgResult ) PgError { F e } }
             }
         } {
-            : i seq . t stmt_seq
-            = . t stmt_seq + seq 1
+            : b once <= . t stmt_cap 0
+            : i seq ? once PG_ONCE . t stmt_seq
+            ? once {} { = . t stmt_seq + seq 1 }
             ( locked_restore [PgTx] . h tx t )
             : PgStmt st ?? ( __pg_prepare h sql seq ) {
                 T x → x
@@ -1499,18 +1525,19 @@ $ `stdlib/std/arc.nu`
             // Into the cache, as _pg_extended does — or, with no room or
             // a twin prepared meanwhile, closed by the last run, before its
             // Sync.
-            : b keep & > . t2 stmt_cap 0 < ( __pg_stmt_find t2 sql hsh ) 0
+            : b keep & & ! once > . t2 stmt_cap 0 < ( __pg_stmt_find t2 sql hsh ) 0
             : i first . t2 next_id
             : ~ i k 0
             ~ < k n {
+                ? once { ( __pg_once_parse t2 sql st ) } {}
                 ( pgw_bind_vec . t2 buf `` ( string_data . st name ) ( vec_at [( Vec PgVal )] sets k ) . st param_oids . st rfmts )
-                ( pgw_execute . t2 buf `` 0 )
-                ? & ! keep == k - n 1 {
+                ? once { ( __pg_once_run t2 `` 0 ) } { ( pgw_execute . t2 buf `` 0 ) }
+                ? & & ! once ! keep == k - n 1 {
                     ( pgw_close . t2 buf 83 ( string_data . st name ) )
                     ? <= . t2 stmt_cap 0 { ( __pg_stmt_trim t2 1 ) } {}
                 } {}
                 ( pgw_sync . t2 buf )
-                : i _id ( __pg_slot t2 ch . st cols )
+                : i _id ? once ( __pg_slot_plain t2 ch ) ( __pg_slot t2 ch . st cols )
                 = k + k 1
             }
             ? keep {

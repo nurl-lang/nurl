@@ -7,8 +7,9 @@
 // at the end the table holds what was committed and nothing else, and the program
 // needs no more memory than after its first quarter.
 //
-// PSQL_SOAK_SECONDS says how long (10), PSQL_SOAK_FIBERS how many. The server is
-// named as in live_test.nu.
+// PSQL_SOAK_SECONDS says how long (10), PSQL_SOAK_FIBERS how many, and
+// PSQL_SOAK_STMT_CACHE the statements that a connection keeps. The server is named
+// as in live_test.nu, and may be a PgBouncer.
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
@@ -229,6 +230,7 @@ $ `src/pg.nu`
     = . cfg password ( env_or `PSQL_TEST_PASSWORD` `` )
     = . cfg database ( env_or `PSQL_TEST_DB` `postgres` )
     = . cfg sslmode # PgSslMode PgSslDisable
+    = . cfg stmt_cache ( env_int `PSQL_SOAK_STMT_CACHE` . cfg stmt_cache )
     : i seconds ( env_int `PSQL_SOAK_SECONDS` 10 )
     : i fibers ( env_int `PSQL_SOAK_FIBERS` 2000 )
     : PgPool pool ( pg_pool cfg @ PoolCfg { 0 8 -1 60000 } )

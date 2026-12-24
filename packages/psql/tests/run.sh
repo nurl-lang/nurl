@@ -8,6 +8,8 @@
 #                                of examples/ (with curl); every major
 #                                named, or every one installed, at the same time
 #   tests/run.sh all             both (the default)
+#   tests/run.sh bouncer [MAJOR] 2000 fibers through PgBouncer in transaction mode,
+#                                without prepared statements kept and with them
 #
 # It needs a NURL toolchain and nothing else of the NURL repository: `nurl`
 # and `nurlpkg` on PATH, or $NURL_HOME naming the toolchain's directory. The
@@ -47,6 +49,7 @@ as_pg() {
 # Stop every server that runs; false when one does not stop.
 stop_servers() {
     local c rc=0
+    for c in "$WORK"/pg-*/bouncer-*/pid; do [ ! -s "$c" ] || kill "$(cat "$c")" 2>/dev/null || true; done
     for c in "$WORK"/pg-*; do
         [ -e "$c/data/postmaster.pid" ] || continue
         (cd "$c" && as_pg "$(cat "$c/bin")/pg_ctl" -D "$c/data" -m immediate stop) >/dev/null 2>&1 || rc=1
@@ -317,6 +320,41 @@ live() {
     join "${pids[@]}"
 }
 
+# start_bouncer NAME PORT SERVER-PORT STATEMENTS — a PgBouncer before the cluster
+# NAME that lends three server connections, each for a transaction, and keeps
+# track of STATEMENTS prepared statements of a client.
+start_bouncer() {
+    local d="$WORK/pg-$1/bouncer-$4" n
+    as_pg mkdir "$d"
+    printf '"nurl" "secret"\n' | as_pg tee "$d/users" >/dev/null
+    printf '%s\n' "[databases]" "* = host=127.0.0.1 port=$3" "[pgbouncer]" "listen_addr = 127.0.0.1" "listen_port = $2" \
+        "unix_socket_dir =" "auth_type = scram-sha-256" "auth_file = $d/users" "pool_mode = transaction" "default_pool_size = 3" \
+        "max_client_conn = 200" "max_prepared_statements = $4" "logfile = $d/log" "pidfile = $d/pid" | as_pg tee "$d/ini" >/dev/null
+    as_pg pgbouncer -q -d "$d/ini" || return 1
+    for n in {1..100}; do (: </dev/tcp/127.0.0.1/"$2") 2>/dev/null && return 0; sleep 0.1; done
+    echo "FAIL PgBouncer does not answer" >&2
+    return 1
+}
+
+bouncer() {
+    local m="${1:-$(ls "$PG_ROOT" 2>/dev/null | sort -V | tail -1)}" port="${PSQL_TEST_BASE_PORT:-15400}" kept rc=0
+    PATH="$PATH:/usr/sbin"
+    command -v pgbouncer >/dev/null || { echo "run.sh: no pgbouncer on PATH" >&2; exit 2; }
+    [ -x "$PG_ROOT/$m/bin/initdb" ] || { echo "run.sh: no PostgreSQL $m server under $PG_ROOT" >&2; exit 2; }
+    build soak tests/soak_test.nu
+    port=$((port + 100))
+    start_cluster "$m" "$PG_ROOT/$m/bin" "$port"
+    export PSQL_TEST_HOST=127.0.0.1 PSQL_TEST_USER=nurl PSQL_TEST_PASSWORD=secret PSQL_TEST_DB=postgres
+    for kept in 0 100; do
+        start_bouncer "$m" $((port + 1 + kept)) "$port" "$kept"
+        echo "PgBouncer in transaction mode, $kept prepared statements a client:"
+        # (With 0 it knows none of the client's: the client keeps none either.)
+        PSQL_TEST_PORT=$((port + 1 + kept)) PSQL_SOAK_STMT_CACHE=$((kept * 64 / 100)) \
+            PSQL_TEST_TIMEOUT=$((${PSQL_SOAK_SECONDS:-10} + ${PSQL_TEST_TIMEOUT:-120})) limited "$WORK/soak" || rc=1
+    done
+    return $rc
+}
+
 [ -e deps/cli ] || nurlpkg install >"$WORK/install.log" 2>&1 || { cat "$WORK/install.log" >&2; exit 1; }
 
 cmd="${1:-all}"
@@ -325,6 +363,7 @@ case "$cmd" in
     wire) wire ;;
     live) live "$@" ;;
     all) wire; live "$@" ;;
-    *) echo "usage: tests/run.sh [wire | live [MAJOR…] | all [MAJOR…]]" >&2; exit 2 ;;
+    bouncer) bouncer "$@" ;;
+    *) echo "usage: tests/run.sh [wire | live [MAJOR…] | all [MAJOR…] | bouncer [MAJOR]]" >&2; exit 2 ;;
 esac
 echo "psql: $cmd passed"

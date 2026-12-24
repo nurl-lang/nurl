@@ -11,6 +11,7 @@ name: psql
 #
 #   release   the latest NURL release, on every PostgreSQL major version
 #             upstream supports: must pass
+#   bouncer   the same release, through PgBouncer in transaction mode
 #   main      NURL built from main, nightly: it reports, and fails nothing
 
 on:
@@ -62,13 +63,49 @@ jobs:
           sudo install -d /etc/postgresql-common/createcluster.d
           echo 'create_main_cluster = false' | sudo tee /etc/postgresql-common/createcluster.d/no-main.conf
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-common clang
+          sudo apt-get install -y --no-install-recommends postgresql-common clang curl openssl
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends postgresql-${{ matrix.postgres }}
 
       - name: Test
         working-directory: ${{ runner.temp }}/psql
         run: tests/run.sh all ${{ matrix.postgres }}
+
+  bouncer:
+    name: psql through PgBouncer in transaction mode
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packages/psql
+
+      - name: The package on its own
+        run: cp -r packages/psql "$RUNNER_TEMP/psql"
+
+      - name: Latest NURL release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/nurl-release" && cd "$RUNNER_TEMP/nurl-release"
+          gh release download --repo nurl-lang/nurl --pattern 'nurl-v*-linux-x86_64-glibc.tar.gz' --pattern 'nurl-v*-linux-x86_64-glibc.tar.gz.sha256'
+          sha256sum -c ./*.sha256
+          tar xzf ./*.tar.gz
+          echo "NURL_HOME=$PWD/nurl" >> "$GITHUB_ENV"
+
+      - name: PostgreSQL 18 and PgBouncer
+        run: |
+          sudo install -d /etc/postgresql-common/createcluster.d
+          echo 'create_main_cluster = false' | sudo tee /etc/postgresql-common/createcluster.d/no-main.conf
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-common clang openssl
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-18 pgbouncer
+          sudo systemctl disable --now pgbouncer || true
+
+      - name: Test
+        working-directory: ${{ runner.temp }}/psql
+        run: tests/run.sh bouncer 18
 
   main:
     name: psql with NURL from main (reports only)
@@ -97,7 +134,7 @@ jobs:
           sudo install -d /etc/postgresql-common/createcluster.d
           echo 'create_main_cluster = false' | sudo tee /etc/postgresql-common/createcluster.d/no-main.conf
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql-common zstd pkg-config openssl \
+          sudo apt-get install -y --no-install-recommends postgresql-common zstd pkg-config curl openssl \
             libcurl4-openssl-dev libssl-dev libsqlite3-dev zlib1g-dev libzstd-dev
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends postgresql-19

@@ -411,6 +411,19 @@ API:
 ( pg_savepoint [R] t \ PgTxn u → !R PgError { … } ) → !R PgError
 ```
 
+### Through PgBouncer
+
+In session mode there is no difference. In transaction mode PgBouncer lends a
+server connection for one transaction, so:
+
+* With PgBouncer's `max_prepared_statements` above 0 (200 unless set, from
+  version 1.24) everything here that lasts no longer than a transaction works
+  as it is: queries, batches, transactions, `COPY`, streams, time limits.
+* With 0, and before version 1.21, set `stmt_cache=0`. A query then takes two
+  round trips, one to find out its types and one to run it.
+* What outlasts a transaction does not work, whatever the client: `SET`,
+  temporary tables, session-level advisory locks, `LISTEN`.
+
 ### Notifications
 
 `pg_listen` hears `NOTIFY` on a connection of its own:
@@ -549,13 +562,21 @@ runs over.
 * `tests/session_test.nu`, `copy_test.nu`, `cancel_test.nu`, `types_test.nu`, `listen_test.nu`, `pool_test.nu` —
   transactions and streams, `COPY`, time limits and stops, notifications, and every type of the
   table above, against the same server.
+* `tests/codec_test.nu` — random values of every scalar type, each against the text the
+  server writes for it.
+* `tests/cut_test.nu`, `fuzz_test.nu`, `sim_test.nu`, `soak_test.nu`, `fault_test.nu` — what goes
+  wrong: the connection cut at every byte of a pipeline, a `COPY` and a commit;
+  one message of the server's changed in every connection; both on a simulated
+  network; 2000 fibers on a few connections, every answer checked; connections
+  and the server ended under load, and panics inside transactions.
 * `tests/examples.sh` — the three programs of `examples/`.
 * `tests/run.sh` builds and runs them under AddressSanitizer with the NURL
-  toolchain on `PATH` (or in `$NURL_HOME`): `wire`, `live [MAJOR…]`, or both.
+  toolchain on `PATH` (or in `$NURL_HOME`): `wire`, `live [MAJOR…]`, or both
+  (`all`), and `bouncer`: the 2000 fibers through a PgBouncer in transaction mode.
   Without `PSQL_TEST_PORT` it starts a cluster of its own (SCRAM, a
   self-signed certificate) for each PostgreSQL major it finds or is given,
   and it runs the command and the quick start above against each.
 
 The package's CI (`.github/workflows/psql.yml`) runs them on a copy of the
 package directory with the latest NURL release, against every PostgreSQL
-major version upstream supports: 15 to 19.
+major version upstream supports, 15 to 19, and through PgBouncer.

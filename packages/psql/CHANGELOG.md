@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.0] — unreleased
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- `stmt_cache` 0 leaves nothing on the server between two requests, and each run is one request complete in itself. Through a PgBouncer in transaction mode that keeps no track of prepared statements, requests failed with `prepared statement "nurl_s…" already exists`.
+- `float4` and `float8` are written with the digits and in the form that the server uses, `-0` and halfway cases among them.
+
+### Fixed
+
+- A large request and a large answer at the same time, on one connection, could wait for each other for ever.
+
 ## [0.15.0] — unreleased
 
 Requires NURL 0.106.0.
