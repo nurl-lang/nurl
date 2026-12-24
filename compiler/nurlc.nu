@@ -11849,6 +11849,18 @@ unsafe @ __gen_ret i lex i syms i cg → s {
             = hbit ( nurl_str_cat `false` `` )
         } {}
     } {}
+    // (A name of a field that has no copy, and that a store replaced since, `: ?H o
+    // . w o  = . w o @ ?H { F }  ? e { ^ y } {}  ^ o`: it holds the old value where
+    // the store handed it over, and its flag says so. AGORA-1767.)
+    ? && && != 0 __ret_site_n ( is_ident_tok ret_first_tt ) && ! ret_field_copy ! ( __clone_supported ( nurl_get_last_type ) syms ) {
+        : s fup ( mem_udrop_ptr_of syms ret_first_val )
+        ? && != 0 ( nurl_str_len fup ) && ( __is_fviewer syms fup ) ( __fview_may_own syms fup ) {
+            = hbit ( mem_udrop_flag_get syms cg fup )
+            = __rost_reg ( nurl_str_cat hbit `` )
+            = ret_flag_bit T
+            ( mem_hown_mark_dyn syms )
+        } {}
+    } {}
     // A binding that owns some fields on its own (mem_ff_slot) handed back:
     // when the caller is not to own what it gets (a lend of the rest), it
     // gets a copy — then it owns all of it — and the binding's own fields go
@@ -67275,6 +67287,19 @@ unsafe @ __src_has_raw_ptr s text → b {
                 = g_bck_rhs_fview ``
                 ^ v } {}
         } {}
+        // …and of a field of what the caller keeps, `: R a . p col  = . p col
+        // ( mk )  : R b a`, p an `inout` parameter: a store that replaced the
+        // field handed `a` the old value, and its next name holds that then. (On
+        // the runs none did, both read the field.)
+        ? && && != 0 ( nurl_str_len src ) ! ( seq src ptr ) && == 0 ( nurl_sym_len syms `__assign_name__` ) && && ( __is_fviewer syms src ) ! ( __mut_borrow syms src ) ( __fviewer_may_own syms src ) {
+            : s f ( mem_udrop_flag_get syms cg src )
+            ( mem_udrop_flag_set syms cg ptr f )
+            ( mem_udrop_flag_set syms cg src `0` )
+            ( __fsrc_set syms ptr ty ( nurl_sym_get2 syms src `__fsrc` ) )
+            ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__fview` ) ( nurl_sym_get2 syms src `__fview` ) )
+            ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__ftk` ) `1` )
+            ( __sb syms ptr ( nurl_sym_get2 syms src `__sborrow` ) )
+            ^ v } {}
         // A String / Vec is a freely aliased handle: `: ~ ( Vec T ) cur
         // root` is a cursor, not a transfer — root keeps its value, cur
         // borrows it and remembers whose it is, so moving cur on (into a
@@ -112577,11 +112602,7 @@ unsafe @ str_has_index s list i k → b {
 // went on reading the struct this function had already released. (One
 // parked implication says both: resolve_pending_impls keeps a parameter
 // whose callee keeps or takes the argument, and sinks it when it takes it.)
-// (Not an `inout` one, whose place is the caller's all along: the field leaves
-// it and is given another value - `( free . db mem )  = . db mem ( new )` - or
-// its owner is told that it is gone.)
 @ __param_field_taken i syms s pn i pi b decl s cal s fname i aidx → v {
-    ? ( seq ( nurl_sym_get2 syms pn `__inout` ) `1` ) { ^ v } {}
     ? decl { ( mem_record_kept_param syms pn ) ( bck_record_inferred_sink syms pn ) } {
         ( __park_append syms `__fn_pending_sink_impl__` ( nurl_str_cat4 ( nurl_str_int pi ) ` ` cal ( nurl_str_cat4 ` ` fname ` ` ( nurl_str_int aidx ) ) ) )
     }
@@ -122497,8 +122518,6 @@ unsafe @ __note_ioh_params i syms s fname → v {
             : s iop ( nurl_str_cat `%` name )
             = g_iogate_n + g_iogate_n 1
             ( nurl_sym_def syms ( nurl_str_cat iop `__iogate` ) ( consume_flag fname fname index ) )
-            // (…and a parameter's slot, not a local of this frame.)
-            ( nurl_sym_def syms ( nurl_str_cat iop `__pname` ) name )
             ( mem_own_add_user_drop syms cg iop iort )
             ( nurl_sym_def syms ( nurl_str_cat iop `__sinkflag` ) ( consume_flag fname fname index ) )
             ( mem_journal_push_userdrop syms cg iop iort )

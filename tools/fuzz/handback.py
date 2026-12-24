@@ -100,6 +100,10 @@ def sources(v, new, length):
                   "in_block_lent": ("", "{ : Bx l @ Bx { ( mk ) 1 } ( part l ) }", ""), "in_arm": (": ?%s l @ ?%s { T ( mk ) }" % (v, v), "?? l { T a → a F → ( mk ) }", ""),
                   "in_arm_part": (": Eb l @ Eb { Hasb @ Bx { ( mk ) 1 } }", "?? l { Hasb b → . b v Nob → ( mk ) }", "")}),
     }
+    # an `inout` parameter's field, whose value the function takes out and
+    # replaces: what it took out is its own to give
+    out["replaced"] = ("Bx", "@ Bx { %s 1 }" % new, n % ". o v",
+                       {"bound": (": %s b . p v = . p v ( mk )" % v, "b", ""), "mutable": (": ~ %s b . p v = . p v ( mk )" % v, "b", ""), "second": (": %s a . p v = . p v ( mk ) : %s b a" % (v, v), "b", "")})
     if v == "Rc":  # a copy of the struct, changed: in what it owns nothing of, and in what it owns
         out["whole"][3]["changed"] = (": ~ Rc b p = . b n 5", "b", "")
         out["made"][3]["given_part"] = (": ~ Rc l p = . l v ( vec_new [i] )", "l", "")
@@ -121,7 +125,8 @@ def all_sources(t):
         for src in ("whole", "field", "element", "inner", "payload", "option"):
             param, make, _, accesses = out[src]
             out[how + "_" + src] = (param, make, "0", accesses)
-    for src in ("whole", "field", "element", "inner", "payload", "option"): out["inout_" + src] = out[src]
+    for src in ("whole", "field", "element", "inner", "payload", "option", "replaced"): out["inout_" + src] = out[src]
+    del out["replaced"]
     return out
 
 
@@ -339,6 +344,7 @@ def expected(name, c):
         return [per_path] + ["1 0 0 0 1 0 0 0"] * (vals[0] == "local" or not {"field", "element", "call_field", "payload"}.isdisjoint(vals))
     if src.split("_")[0] in TAKEN: src = "made"
     if src.startswith("inout_"): src = src[len("inout_"):]
+    if src == "replaced": src = "made"
     other = not c and ("y" in re.findall(r"\w+", WAYS[way]) or way in FRESH)
     # (a result that on the other runs is part of a value the function
     # releases, or lent out of one by a call, may be the caller's on every run:
