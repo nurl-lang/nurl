@@ -8,4 +8,5 @@
   through a join or a value block, and after a store that hands a join's
   binding a field's old value. It does so however many names lead there: a
   push through the ninth name in a row, each of which reads the one before
-  it or owns a value of its own, was accepted.
+  it or owns a value of its own, was accepted. Migration: give `keep` a copy,
+  `( mem_dup k )`.
