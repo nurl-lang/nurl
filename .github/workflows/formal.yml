@@ -31,11 +31,12 @@ on:
     types: [checks_requested]
   workflow_dispatch:
 
-# A pull request's older run is cancelled by its next push; a run on main
-# or in the queue finishes.
+# A pull request's older run is cancelled by its next push, and a queue
+# group's by the group that takes its branch name (a dropped group's: ci.yml
+# cancels those whose branch is gone). A run on main finishes.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 permissions:
   contents: read
