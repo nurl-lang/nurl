@@ -7,6 +7,8 @@ $ `err.nu`
 $ `source.nu`
 $ `demux.nu`
 $ `avi.nu`
+$ `mp4.nu`
+$ `mkv.nu`
 
 @ vid_demux_open sink %VidSource src → !
 
@@ -14,17 +16,23 @@ $ `avi.nu`
     : ( Vec u ) head_v ( vec_zeroed [u] 16 )
     : ( Slice u ) head ( slice_from_vec [u] head_v )
     : i _n \ ( vid_source_read src head 0 )
-    ? & == ( _vd_be32 head 0 ) ( _vd_fourcc `RIFF` ) == ( _vd_be32 head 8 ) ( _vd_fourcc `AVI ` ) {
+    ? ( vid_is_avi head ) {
         : VidAviFile a \ ( vid_avi_parse src )
         ^ @ !% VidDemuxer VideoErr { T ( dyn VidDemuxer a ) }
+    } {}
+    ? ( vid_is_mp4 head ) {
+        : VidMp4File m \ ( vid_mp4_parse src )
+        ^ @ !% VidDemuxer VideoErr { T ( dyn VidDemuxer m ) }
+    } {}
+    ? ( vid_is_mkv head ) {
+        : VidMkvFile k \ ( vid_mkv_parse src )
+        ^ @ !% VidDemuxer VideoErr { T ( dyn VidDemuxer k ) }
     } {}
     ^ @ !% VidDemuxer VideoErr { F ( vid_err_unsupported ( string_data ( __pr_name head ) ) ) }
 }
 
 // What the bytes look like, when it is something known.
 @ __pr_name ( Slice u ) h → String {
-    ? == ( _vd_be32 h 4 ) ( _vd_fourcc `ftyp` ) { ^ ( string_from `MP4/MOV files are not read here` ) } {}
-    ? == ( _vd_be32 h 0 ) 440786851 { ^ ( string_from `Matroska/WebM files are not read here` ) } {}
     ? == ( _vd_be24 h 0 ) 4607062 { ^ ( string_from `FLV files are not read here` ) } {}
     ? & == ( slice_byte h 0 ) 71 == 0 0 { ^ ( string_from `MPEG transport streams are not read here` ) } {}
     ^ ( string_from `the file is no video container known here` )

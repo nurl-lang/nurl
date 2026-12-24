@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.5.0] — 2026-12-24
+
+### Added
+
+- MP4 and MOV files: sample tables read by the page, whole or fragmented, edit lists with pauses, repeats and held pictures, rotation and mirror from the header, constant and compact sizes, 64-bit offsets. A seek goes through the runs of the tables, not through the samples. A packet an edit list does not show is marked `hidden`, one after a jump `cut`.
+- Matroska and WebM files: lacing in all three ways, header stripping, clusters and segments of unknown size, codec delay, invisible frames, rotation, and the Cues for seeking.
+- `vid_rate r num den`: only the frames on screen every `den / num` seconds.
+- `VidDemuxer` has `vid_demux_index`, for a container that carries an index of its own, and `vid_demux_setup`, for one put together from parts that were coded with different setups: a packet's `setup` says which is its own.
+- `video probe` names the container of any file it can read.
+
+### Changed
+
+- `vid_extract` reads Motion JPEG in MP4, MOV and Matroska itself, upright. It gives the frame on screen every `1 / fps` seconds and no frame twice.
+- `VidDecoder` asks more of a codec: `vid_decode_begins` says whether decoding can begin with a packet the file marks as key, `vid_decode_setup` takes the setup of the packets that follow, `vid_decode_next` can answer with an error for a picture that nothing came of, and `vid_decode_reset` can keep the frames not taken yet.
+- With a decoder that has threads a selection of frames is decoded ahead.
+- `vid_trouble` tells what is wrong up to the last frame handed out, the first by its place in the video.
+- When a file goes to ffmpeg, the progress line and the error say why.
+- A damaged stretch of a file does not end the video: reading goes on behind it.
+
+### Fixed
+
+- What a selection takes grows with the video, not with how many frames are asked for, also where a long stretch does not decode or the file says that a frame stays for years.
+- Pictures stored after a key frame and shown before it are decoded when reading goes straight on over that key frame.
+- The list of places a seek starts from (`sparse.nu`) stays evenly spaced; the beginning of a video of many hours was hardly in it.
+- An AVI whose index cannot be read still gives the streams that do without it.
+
 ## [0.4.0] — 2026-12-23
 
 Requires NURL 0.106.0 (`stdlib/std/front.nu`) and image 0.8.

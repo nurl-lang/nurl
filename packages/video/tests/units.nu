@@ -83,6 +83,20 @@ $ `../src/mjpeg.nu`
     }
     ( is t `always one at or before` wrong 0 )
     ( is t `less than one step away` ? < far . l every 1 0 1 )
+    // places that lie far apart from the start, as timestamps do
+    : ~ ( VidSparse i ) w ( vid_sparse_new [i] )
+    = k 0
+    ~ < k 100000 { ( vid_sparse_note [i] w * k 512 k ) = k + k 1 }
+    : ~ i most 0
+    : ~ i least 1000000000
+    = k 1
+    ~ < k ( vec_len [i] . w at ) {
+        : i gap - ( vec_at [i] . w at k ) ( vec_at [i] . w at - k 1 )
+        ? > gap most { = most gap } {}
+        ? < gap least { = least gap } {}
+        = k + k 1
+    }
+    ( is t `evenly apart over all of it` ? <= most * least 2 1 0 1 )
 }
 
 @ sources inout Tally t → v {
@@ -165,8 +179,7 @@ $ `../src/mjpeg.nu`
     : i _b ( vid_pager_u32be q cut 5000 )
     ( is t `bytes that went away are one` ? . q failed 1 0 1 )
 
-    // An AVI that does not say how long it is, cut off in the middle: its
-    // length cannot be told, and what there is can still be read.
+    // An AVI that does not say how long it is, cut off in the middle.
     : ( Vec u ) clip ?? ( read_file_bytes `tests/data/mjpeg_422.avi` ) { T b → b F _ → ( vec_new [u] ) }
     : ~ i at 0
     ~ & < at 4096 != ( _vd_be32 ( slice_from_vec [u] clip ) at ) ( _vd_fourcc `strh` ) { = at + at 1 }
@@ -182,7 +195,7 @@ $ `../src/mjpeg.nu`
         F _ → { ( is t `the cut AVI opens` 0 1 ) }
         T got → {
             : ~ VidReader r got
-            ( is t `no length` ?? ( vid_length r ) { T n → n F _ → -1 } -1 )
+            ( is t `the packets that are whole are its length` ?? ( vid_length r ) { T n → n F _ → -1 } 5 )
             ( is t `its first frames all the same` ? > ( frames_left r ) 3 1 0 1 )
         }
     }
@@ -195,6 +208,59 @@ $ `../src/mjpeg.nu`
             ( atomic_store left 12000 )
             ( is t `cut since: no length` ?? ( vid_length r ) { T n → n F _ → -1 } -1 )
             ( is t `its first frames all the same` ? > ( frames_left r ) 3 1 0 1 )
+        }
+    }
+}
+
+// A file that cannot be read from `bad` on.
+: Worn { ( Vec u ) data Atomic bad }
+
+% VidSource Worn {
+    @ vid_source_size Worn self → i { ^ ( vec_len [u] . self data ) }
+    @ vid_source_read Worn self ( Slice u ) dst i off → !i VideoErr {
+        ? >= off ( atomic_load . self bad ) { ^ @ !i VideoErr { F @ VideoErr { VideoIo ( string_from `worn` ) } } } {}
+        : i left - ( vec_len [u] . self data ) off
+        : i n ? < left ( slice_len [u] dst ) left ( slice_len [u] dst )
+        ^ @ !i VideoErr { T ( slice_copy [u] dst ( slice_window [u] ( slice_from_vec [u] . self data ) off n ) ) }
+    }
+}
+
+// An AVI whose index cannot be read. Its picture needs it to tell key
+// packets, being in a codec that has others; its sound does not.
+@ no_index inout Tally t → v {
+    : ( Vec u ) clip ?? ( read_file_bytes `tests/data/mjpeg_pcm.avi` ) { T b → b F _ → ( vec_new [u] ) }
+    : ~ i index -1
+    : ~ i k 0
+    ~ < + k 4 ( vec_len [u] clip ) {
+        : i name ( _vd_be32 ( slice_from_vec [u] clip ) k )
+        ? & < k 4096 == name ( _vd_fourcc `MJPG` ) {
+            : ( Slice u ) c ( slice_from_vec [u] clip )
+            ( slice_put [u] c k # u 88 ) ( slice_put [u] c + k 1 # u 86 ) ( slice_put [u] c + k 2 # u 73 ) ( slice_put [u] c + k 3 # u 68 )
+        } {}
+        ? == name ( _vd_fourcc `idx1` ) { = index k } {}
+        = k + k 1
+    }
+    : Atomic bad ( atomic_new ( vec_len [u] clip ) )
+    ?? ( vid_demux_open ( dyn VidSource @ Worn { clip ( Atomic_share bad ) } ) ) {
+        F _ → { ( is t `the AVI with an index opens` 0 1 ) }
+        T got → {
+            : ~ % VidDemuxer d got
+            // (a page begins 64 bytes before what is asked for)
+            ( atomic_store bad - index 64 )
+            ( is t `no index: its picture says so` ?? ( vid_demux_next d 0 ) { T _ → 0 F e → ?? e { VideoIo _ → 1 _ → 0 } } 1 )
+            : VidPlace start ( vid_demux_tell d 0 )
+            : ~ i n 0
+            : ~ b more T
+            ~ more {
+                ?? ( vid_demux_next d 1 ) {
+                    T p → { ?? p { T _ → { = n + n 1 } F → { = more F } } }
+                    F _ → { = n -1 = more F }
+                }
+            }
+            ( is t `its sound comes all the same` ? > n 3 1 0 1 )
+            ( is t `and is known to be over` . ( vid_demux_tell d 1 ) a 1 )
+            : b _again ?? ( vid_demux_next d 0 ) { T _ → T F _ → F }
+            ( is t `the picture is where it was` . ( vid_demux_tell d 0 ) b . start b )
         }
     }
 }
@@ -230,6 +296,7 @@ $ `../src/mjpeg.nu`
     ( indexes t )
     ( sources t )
     ( shrinking t )
+    ( no_index t )
     ( frames t )
     ^ ? > . t bad 0 1 0
 }
