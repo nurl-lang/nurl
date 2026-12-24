@@ -128,7 +128,7 @@ $ `stdlib/std/arc.nu`
     PgResult res
     ? ( Vec i ) param_oids  // ParameterDescription (a Describe of a statement)
     b described  // a RowDescription or NoData answered a Describe
-    i rc
+    i rc  // 0 good, 1 the stream makes no sense, 3 the server's error, 4 never sent, 5 text is no longer UTF-8
     ? PgNotice err  // the ErrorResponse, when rc is 3
     i txn  // ReadyForQuery's status: 73 'I' idle, 84 'T' in a transaction, 69 'E' failed one
     b done
@@ -162,6 +162,17 @@ $ `stdlib/std/arc.nu`
 // columns its own RowDescription will say.
 @ pgw_collect_for sink PgResult res → PgCollect {
     ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 0 F F 0 }
+}
+
+// A ParameterStatus that says that text comes in another encoding than UTF-8
+// from here on: somebody's SET did that, and every string would be read wrong.
+@ pgw_other_text ( Vec u ) buf i off i end → b {
+    : ( Slice u ) b ( slice_from_vec [u] buf )
+    : i e ( _pgw_cstr_end b off end )
+    ? ! ( slice_bytes_eq ( slice_window [u] b off - e off ) ( slice_of_str `client_encoding` ) ) { ^ F } {}
+    ? >= + e 1 end { ^ T } {}
+    : i z ( _pgw_cstr_end b + e 1 end )
+    ^ ! ( slice_bytes_eq ( slice_window [u] b + e 1 - z + e 1 ) ( slice_of_str `UTF8` ) )
 }
 
 // One backend message, type `mtype`, body [off, end) of `buf`.
@@ -203,8 +214,9 @@ $ `stdlib/std/arc.nu`
     ? == mtype 110 { = . c described T ^ } {}
     ? == mtype 71 { = . c copy 1 ^ } {}
     ? == mtype 72 { = . c copy 2 ^ } {}
+    ? & == mtype 83 ( pgw_other_text buf off end ) { = . c rc 5 ^ } {}
     // 49 ParseComplete, 51 CloseComplete, 73
-    // EmptyQueryResponse, 115 PortalSuspended, 78 NoticeResponse, 83
+    // EmptyQueryResponse, 115 PortalSuspended, 78 NoticeResponse, another
     // ParameterStatus, 65 NotificationResponse, 75 BackendKeyData: nothing
     // to fold.
 }

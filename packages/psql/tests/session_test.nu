@@ -428,6 +428,21 @@ $ `src/pg.nu`
     ^ T
 }
 
+// Text comes as UTF-8, or not at all.
+@ encodings PgPool db → v {
+    ?? ( pg_session db ) {
+        T s → {
+            ( ok `encoding: the same one again` & ( did [PgResult] ( pg_script s `SET client_encoding = 'UTF8'` ) ) ( is ( text_of ( pg_query s `SELECT 'äö'` [PgVal |] ) ) `äö` ) )
+            ( ok `encoding: another for a while, inside one request` ( did [PgResult] ( pg_script s `BEGIN; SET LOCAL client_encoding = 'LATIN1'; COMMIT` ) ) )
+            ( ok `encoding: text as before` ( is ( text_of ( pg_query s `SELECT 'äö'` [PgVal |] ) ) `äö` ) )
+            ( ok `encoding: another one is refused` ( how [PgResult] ( pg_query s `SELECT 'äö', set_config('client_encoding', 'LATIN1', false)` [PgVal |] ) `PgMisuse` ) )
+            ( ok `encoding: …and ends the connection` ( how [PgResult] ( pg_query s `SELECT 'äö'` [PgVal |] ) `PgConnFail` ) )
+        }
+        F e → { ( said e ) ( ok `encoding: a session` F ) }
+    }
+    ( ok `encoding: the pool has a good one` ( is ( text_of ( pg_query db `SELECT 'äö'` [PgVal |] ) ) `äö` ) )
+}
+
 @ main → i {
     ?? ( env_get `PSQL_TEST_PORT` ) { T _ → {} F → { ( nurl_print `skipped (set PSQL_TEST_PORT)\n` ) ^ 0 } }
     : ~ PgConfig cfg ( pg_config_new )
@@ -446,6 +461,7 @@ $ `src/pg.nu`
             ( options db s )
             ( streams cfg s )
             ( lost db )
+            ( encodings db )
             ( carried cfg )
             ( kept_prepared cfg )
             ( ok `clean up` ( did [PgResult] ( pg_script s `DROP TABLE nurl_tx; DROP FUNCTION nurl_slow()` ) ) )

@@ -529,6 +529,10 @@ runs over.
 
 * A transaction works on a `PgSession`, one fiber at a time.
 * `pg_query` reads its result whole into memory; `pg_stream` does not.
+* A connection goes over TCP to one host: no Unix socket, no list of hosts to
+  try, no `target_session_attrs`. `~/.pgpass` and `pg_service.conf` are not read.
+* Text is UTF-8. Whatever sets `client_encoding` to anything else gets an error,
+  and its connection is closed.
 * A login is bound to a certificate signed with RSA (PKCS#1) or ECDSA over
   SHA-256, SHA-384 or SHA-512 (ECDSA: the first two). Under a server
   certificate of another kind it is not bound.

@@ -247,6 +247,7 @@ $ `stdlib/std/arc.nu`
                             ~ & < ve pn != ( _bget pl ve ) 0 { = ve + ve 1 }
                             = . c srv_ver ( __slice_str pl vs ve )
                         } {}
+                        ? ( pgw_other_text pl 0 pn ) { = done 1 = rc 8 } {}
                     } {}
                     ? == t 75 {
                         = . c key ( vec_clone [u] pl )
@@ -262,6 +263,7 @@ $ `stdlib/std/arc.nu`
     ? == rc 5 { ^ @ !v PgError { F ( pg_error # PgErrKind PgInsecureAuth ) } } {}
     ? == rc 6 { ^ @ !v PgError { F ( pg_error_text # PgErrKind PgAuth `the login cannot be bound to the TLS connection, and channel_binding is require` ) } } {}
     ? == rc 7 { ^ @ !v PgError { F ( pg_error_text # PgErrKind PgAuth `the server asks for a login of a kind that this client does not have (GSSAPI, SSPI or another)` ) } } {}
+    ? == rc 8 { ^ @ !v PgError { F ( pg_error_text # PgErrKind PgProtocol `the server does not send text as UTF-8, though it was asked to` ) } } {}
     ? == rc 3 { ^ @ !v PgError { F ( pg_error_server . c err ) } } {}
     ? == rc 1 { ^ @ !v PgError { F ( pg_error # PgErrKind PgProtocol ) } } {}
     ^ @ !v PgError { F ( pg_error # PgErrKind PgAuth ) }

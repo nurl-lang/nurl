@@ -161,6 +161,7 @@ $ `stdlib/std/arc.nu`
                     : ~ PgTx t ( locked_take [PgTx] . h tx )
                     = . t txn . got txn
                     ? ( _pgw_made_table got ) { = . t dirty T } {}
+                    : b other == . got rc 5
                     : ?PgSlot head ( vec_remove [PgSlot] . t pending 0 )
                     ( locked_restore [PgTx] . h tx t )
                     ?? head {
@@ -171,6 +172,7 @@ $ `stdlib/std/arc.nu`
                         }
                         F → { = lost T }
                     }
+                    ? other { = lost T } {}
                 }
                 F st → { ? < st 0 { = lost T } { = more F } }
             }
@@ -260,6 +262,8 @@ $ `stdlib/std/arc.nu`
     ^ @ !PgCollect i { F -1 }
 }
 
+: s PG_OTHER_TEXT `client_encoding is no longer UTF8, and text would be read wrong: the connection was closed`
+
 // A failed answer as its error: the server's (rc 3), or the lost stream.
 // `kept`: what of the request may have been committed when it failed: 0
 // nothing, 1 not known of this kind of statement, 2 a part of it.
@@ -279,6 +283,7 @@ $ `stdlib/std/arc.nu`
             F → {}
         }
     } {}
+    ? == . col rc 5 { ^ ( pg_error_text # PgErrKind PgMisuse PG_OTHER_TEXT ) } {}
     // Given up: the server was asked to end it, and did not say that it has.
     ? & != . col cut 0 != . col rc 4 { ^ ( pg_error_partial ( pg_error ( _pg_cut_kind . col cut ) ) ) } {}
     ^ ( pg_error ? == . col rc 4 # PgErrKind PgConnFail # PgErrKind PgConnLost )

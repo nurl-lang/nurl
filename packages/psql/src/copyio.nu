@@ -69,7 +69,7 @@ $ `conn.nu`
 // The copy is over, one way or the other: the connection is free again.
 @ __copy_over PgConn h sink PgConnImpl c PgCollect col b lost → v {
     : ~ PgConnImpl mine c
-    : b gone | lost . mine doubt
+    : b gone | | lost . mine doubt == . col rc 5
     ? gone { = . mine broken T } {}
     ( locked_restore [PgConnImpl] . h io mine )
     ? ! lost {
