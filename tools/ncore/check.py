@@ -4318,9 +4318,11 @@ class FnCheck:
                 took = k in cmoved
                 moved = avs[k] if took else self.move_out(st, ops[k][1], line)
                 # (…and what it only borrowed on some path, `( f ? c a ( mk ) )`,
-                # the result borrows through this call: it selects no owner)
+                # the result borrows through this call: it selects no owner. But
+                # for a closure: the arm hands `a` over, and the result owns it.)
+                clo = self.fn.vars[ops[k][1]].ty[0] == "closure"
                 for l in moved.loans:
-                    if (l in self.loans and self.loans[l][1] == "handle"
+                    if (not clo and l in self.loans and self.loans[l][1] == "handle"
                             and self.fn.vars[self.loans[l][0][0]].kind == "local"):
                         loans.add(self.loan(st, (site, "l", k), self.loans[l][0], "handle",
                                             l[3] if len(l) > 3 else frozenset()))

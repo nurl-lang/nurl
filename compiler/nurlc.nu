@@ -28231,12 +28231,14 @@ unsafe @ eng_byte s w i k → i {
             : i moved ? took ( wv_at avs wk ) ( move_out st ( pl_var ( wv_at ops wk ) ) line )
             ? ! took { ( mv_note ( pl_var ( wv_at ops wk ) ) line MV_CALL name 0 ) } {}
             // (…and what it only borrowed on some path, `( f ? c a ( mk ) )`,
-            // the result borrows through this call: it selects no owner)
+            // the result borrows through this call: it selects no owner. But
+            // for a closure: the arm hands `a` over, and the result owns it.)
+            : b mclo == ( et_kind ( fv_ty ( pl_var ( wv_at ops wk ) ) ) ) EK_CLOSURE
             : i mls ( av_loans moved )
             : ~ i ml 0
             ~ < ml ( sq_len mls ) {
                 : i l ( sq_at mls ml )
-                ? & & ( el_is_loan l ) == ( el_kind l ) LK_HANDLE == ( fv_kind ( pl_var ( el_place l ) ) ) VK_LOCAL {
+                ? & & && ! mclo ( el_is_loan l ) == ( el_kind l ) LK_HANDLE == ( fv_kind ( pl_var ( el_place l ) ) ) VK_LOCAL {
                     ( el_key3 TG_L site wk )
                     : i nl ( __el_keyed ( el_place l ) LK_HANDLE )
                     ( el_add_deep nl ( el_deep l ) )

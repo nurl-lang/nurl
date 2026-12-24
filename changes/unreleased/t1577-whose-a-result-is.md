@@ -1,7 +1,7 @@
 ### Fixed
 
 - **What a function hands back does not depend on how the return is written**
-  (AGORA-1577, AGORA-1455, AGORA-1494, AGORA-1502, AGORA-1505, AGORA-1603, AGORA-1611). Whether a result
+  (AGORA-1577, AGORA-1455, AGORA-1494, AGORA-1502, AGORA-1505, AGORA-1603, AGORA-1611, AGORA-1692). Whether a result
   is lent or the caller's own was decided by the ownership check and again by code
   generation, which disagreed. In safe code:
   - a part of a parameter handed back through another call was released by the
@@ -31,6 +31,10 @@
   that has no copy, a second name of the parameter, `: H y a` or `= z a`, took the
   caller's value over, and `^ ( id a )`, `^ ? c y ( mk )` or `= a ( mk )  ^ a` said
   that the result was the caller's own: the value was released twice.
+- **A value taken out of an `inout` field is its taker's, once** (AGORA-1767).
+  `@ get inout W w → ?H { : ?H o . w o  = . w o @ ?H { F }  ^ o }`, for a type
+  with a destructor: what `get` handed back was never released, or released twice,
+  by how the caller used it.
 - **A program with a type of its own called `String` or `Box` is checked**
   (AGORA-1740), and so is one that reads a slice's `ptr`. The ownership check took
   such a type for the library's, could not read its fields, gave the whole module
@@ -62,7 +66,7 @@
 
 ### Added
 
-- **`tools/fuzz/handback.py`**: 29,230 functions that hand a value back, in 53
+- **`tools/fuzz/handback.py`**: 30502 functions that hand a value back, in 53
   ways, in a literal or under a name given others, of eight types, one of which
   cannot be copied, each pushed into by its caller. Before this change more than
   4,500 of the first 20,963 used freed memory, leaked, copied what they should

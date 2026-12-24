@@ -689,7 +689,7 @@ jobs:
         run: ./tools/fuzz/holes/check.sh
 
       - name: Whose is what a function hands back (handback, sanitized)
-        # 29,230 functions that hand back a part of a parameter or a value of
+        # 30502 functions that hand back a part of a parameter or a value of
         # their own, however a return can be written (AGORA-1577). The hole
         # probes above cannot see a lend that became a copy: this one pushes
         # through the result and looks at the original. Two minutes on
