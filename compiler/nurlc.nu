@@ -677,6 +677,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_fx_nocopy -1  // …a literal temporary: the field (1-based) it holds a borrowed value in that cannot be copied, 0 none
 : ~ i g_fx_agg -1  // …a literal temporary: the bindings it shows and has not taken (a set of element * 2^32 + variable)
 : ~ i g_fx_litp -1  // …a literal temporary: the parameters it names whole (a set)
+: ~ i g_fx_blkp -1  // …a value block's temporary: the parts of the block's own locals it was given a copy of (a set of places), for a call it is an argument of, which is lent the part itself
 : ~ i g_fx_lent -1  // …a call's temporary: the arguments the call may hand back whole (a sequence of operands)
 : ~ i g_fx_tail -1  // …a value block's temporary: the variable its tail names + 1
 : ~ i g_fx_vsrc -1  // …a binding read out of a field of another: that binding + 1
@@ -5233,6 +5234,8 @@ unsafe @ note_unsafe_item s pos s what → v {
 : ~ i g_jpb_on 0
 // Whether a binding remembers which second name its join selected (__jsel_attach).
 : ~ i g_jsel_any 0
+// …or that its join lends its value on some path (__jlent_attach).
+: ~ i g_jlent_any 0
 // …and an argument of a type with a copy hands that one over, save on the runs
 // this i1 says the callee is given a copy (`` for an argument that moves nothing).
 : ~ s g_jsel_unless ``
@@ -5294,6 +5297,8 @@ unsafe @ note_unsafe_item s pos s what → v {
 // handed on by name to a binding of an outer block, its lent paths are
 // copied in, as the unbound join's are (AGORA-953).
 : ~ i g_join_ldepth -1
+// The bindings that arms of the join just made read a field of (words).
+: ~ s g_join_frs ``
 : ~ s g_join_ldroot ``
 // …and the path a binding's field-read right-hand side named (`: T n .
 // h name` → `h.name`): what a borrow decided for that binding borrows
@@ -7969,6 +7974,14 @@ unsafe @ __arg_param_lend_root i syms → s {
             = first F
         } {}
     }
+    // (…and the binding an arm reads a field of, `? c . w s x`.)
+    : ~ s fr ( nurl_str_cat g_join_frs `` )
+    ~ != 0 ( nurl_str_len fr ) {
+        : s part ? roots ( str_first_word fr ) ( nurl_str_cat `__field__` `` )
+        = out ? first ( nurl_str_cat part `` ) ( nurl_str_cat3 out `\n` part )
+        = first F
+        = fr ( str_skip_word fr )
+    }
     ^ out
 }
 
@@ -8272,6 +8285,29 @@ unsafe @ __arg_param_lend_root i syms → s {
         ^ acc
     } {}
     ^ ? | ( seq ( nurl_sym_get2 syms slot `__sborrow` ) `dyn` ) != 0 ( nurl_sym_len2 syms slot `__tmpdyn` ) ( mem_udrop_flag_get syms cg slot ) ( nurl_str_cat `1` `` )
+}
+
+// The stand-in for a call argument that is a `?` / `??`, or a value block that
+// ends in a field of a binding: its lends are what the arms name, read or call,
+// or that binding. `` for another argument.
+@ __arg_sel_root i syms i tt i eff → s {
+    : ~ s z ``
+    ? | == eff TT_QUEST == eff TT_QUESTQUEST {
+        = z ( __pairs_zip ( __lend_pairs_of syms eff `` F ) ( __lend_pairs_of syms eff `` T ) )
+        : ~ s rest ( nurl_sym_get syms `__last_phi_idents__` )
+        ~ != 0 ( nurl_str_len rest ) {
+            = z ( __lines_union z ( nurl_str_cat `__field__\t` ( str_first_word rest ) ) )
+            = rest ( str_skip_word rest )
+        }
+    } {
+        ? != tt TT_LBRACE { ^ ( nurl_str_cat `` `` ) } {}
+        // (A binding of the block's own moves into its value; of one from outside,
+        // see __arg_onm.)
+        : s nm ? == ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) TT_DOT ( nurl_str_cat g_blk_froot `` ) ``
+        ? != 0 ( nurl_str_len nm ) { = z ( nurl_str_cat `__field__\t` nm ) } {}
+    }
+    ? == 0 ( nurl_str_len z ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( __lend_standin syms z `the value given to it` )
 }
 
 // The stand-in for a call argument that is itself a call (the one just
@@ -22407,6 +22443,38 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// A value block's temporary `vid`, its value a part of a local of the block, is
+// an argument the callee only reads: no copy is made for it, the callee is lent
+// the part, and so is whoever is handed it back (AGORA-1641).
+@ eng_block_arg i st i vid i name i line → i {
+    : i av ( st_av st vid )
+    ? || != ( av_own av ) OW_O != ( av_loans av ) 0 { ^ av } {}
+    : i parts ( wv_at g_fx_blkp vid )
+    : ~ i loans 0
+    : ~ i k 0
+    ~ < k ( sq_len parts ) {
+        ( el_key2 TG_USE + * vid 65536 k )
+        = loans ( sq_add loans ( eng_loan st ( sq_at parts k ) LK_HANDLE ) )
+        = k + k 1
+    }
+    : i nav ( av_make OW_L loans parts ( av_held av ) F )
+    ( st_put st vid nav )
+    ^ nav
+}
+
+// The parts of locals of the value block `blk` that `av` borrows: places.
+@ eng_block_parts i av i blk → i {
+    : i loans ( av_loans av )
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE && != ( pl_path ( el_place l ) ) 0 == ( fv_blk ( pl_var ( el_place l ) ) ) blk { = out ( sq_add out ( el_place l ) ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 // The loans of `loans` on what is still there once the scope a value of
 // it leaves has ended: for `blk`, a temporary declared at `depth`.
 @ __loans_staying i loans i blk i depth → i {
@@ -22639,7 +22707,22 @@ unsafe @ eng_byte s w i k → i {
     : i av ( st_av st vid )
     : i ty ( fv_ty vid )
     ? || || || == av 0 != ( av_own av ) OW_O == ( av_loans av ) 0 == ty ET_NONE { ^ F } {}
-    ^ && && && || ( av_call av ) ( fx_has vid FX_CALL_BIND ) ! ( et_is_view ty ) ( et_owns_handle ty ) ! ( et_copyable ty )
+    ? || || ( et_is_view ty ) ! ( et_owns_handle ty ) ( et_copyable ty ) { ^ F } {}
+    ^ || || ( av_call av ) ( fx_has vid FX_CALL_BIND ) ( eng_temp_lent st vid )
+}
+
+// …or a call's temporary: a result over a join that lends on some runs,
+// `( same ? c . w f ( mk ) )`, is that lend there (AGORA-1547).
+@ eng_temp_lent i st i vid → b {
+    ? || != ( fv_kind vid ) VK_TEMP ( fx_has vid FX_JOIN_TEMP ) { ^ F } {}
+    : i loans ( av_loans ( st_av st vid ) )
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE == ( el_tag l ) TG_L { ^ T } {}
+        = k + k 1
+    }
+    ^ F
 }
 
 // Is `vid` a binding of a join that borrows on some runs what cannot be
@@ -23433,7 +23516,10 @@ unsafe @ eng_byte s w i k → i {
             // which of its arguments it lent.)
             : b temp & & & ! ( av_call av ) ! is_ret >= dest_vid 0 == ( fv_kind dest_vid ) VK_TEMP
             : i ls ? temp ( __loans_staying ( av_loans av ) dest_vid dest_depth ) 0
-            ? is_ret { = g_tr_copied ? mixed RS_COPYIF RS_COPY } { ? & >= dest_vid 0 == ( fv_kind dest_vid ) VK_TEMP { ( fx_set dest_vid FX_TEMP_COPY ) } {} }
+            ? is_ret { = g_tr_copied ? mixed RS_COPYIF RS_COPY } { ? & >= dest_vid 0 == ( fv_kind dest_vid ) VK_TEMP {
+                    ( fx_set dest_vid FX_TEMP_COPY )
+                    ? && own_block == ( av_own av ) OW_L { ( wv_put g_fx_blkp dest_vid ( sq_union ( wv_at g_fx_blkp dest_vid ) ( eng_block_parts av dest_vid ) ) ) } {}
+                } {} }
             = av ( av_make OW_O ls ? == ls 0 0 ( __places_staying ( av_alias av ) dest_vid dest_depth ) ( av_held av ) F )
         } {
             ? & & & own_block mixed != dest_ty ET_NONE ( et_owning dest_ty ) {
@@ -27331,13 +27417,13 @@ unsafe @ eng_byte s w i k → i {
     = e 0
     ~ < e n {
         : i op ( wv_at ops e )
-        ? && ( op_is_place op ) && == ( pl_path op ) 0 ( fx_has ( pl_var op ) FX_JOIN_TEMP ) {
+        ? && ( op_is_place op ) && == ( pl_path op ) 0 == ( fv_kind ( pl_var op ) ) VK_TEMP {
             ? || ( smw_has ( smb sb SM_CONSUMES ) e ) ( smb_stores_value sb e ) {
-                ? ( eng_sel_taken st ( pl_var op ) == ( smb_mode sb e ) PM_SINK line ) {
+                ? || ( eng_sel_taken st ( pl_var op ) == ( smb_mode sb e ) PM_SINK line ) && ! ( fx_has ( pl_var op ) FX_JOIN_TEMP ) ( eng_call_lends st ( pl_var op ) ) {
                     ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) )
                 } {}
-                ( wv_put avs e ( st_av st ( pl_var op ) ) )
-            } {}
+                ? ( fx_has ( pl_var op ) FX_JOIN_TEMP ) { ( wv_put avs e ( st_av st ( pl_var op ) ) ) } {}
+            } { ? != ( wv_at g_fx_blkp ( pl_var op ) ) 0 { ( wv_put avs e ( eng_block_arg st ( pl_var op ) name line ) ) } {} }
         } {}
         = e + e 1
     }
@@ -31295,11 +31381,13 @@ unsafe @ eng_byte s w i k → i {
         // (…an owner of the binding's type: a value that only views an
         // owner - a reader over a Vec's bytes - selects none. Nor is a
         // field of a local an owner it selects: the local keeps it, and the
-        // binding is a second name of it, as the walk binds it)
+        // binding is a second name of it, as the walk binds it. Nor one with no
+        // copy that a call on another arm hands back: that arm lends it,
+        // AGORA-1547)
         ~ & all < a ( sq_len al ) {
             : i pv ( pl_var ( sq_at al a ) )
             : i pp ( pl_path ( sq_at al a ) )
-            ? | | | | != ( st_own st pv ) OW_O < ( fv_depth pv ) ( fv_depth vid ) ! ( eng_is_value_place vty ( sq_at al a ) T ) & != pp 0 ( eng_path_fields pp ) & acall ! ( named_directly new ( sq_at al a ) ) { = all F } {}
+            ? | | | | != ( st_own st pv ) OW_O < ( fv_depth pv ) ( fv_depth vid ) ! ( eng_is_value_place vty ( sq_at al a ) T ) & != pp 0 ( eng_path_fields pp ) & acall | ! ( named_directly new ( sq_at al a ) ) & ! ( et_copyable vty ) ( call_lent_of new pv ) { = all F } {}
             = a + a 1
         }
         : i went ? all ( eng_taken_lends st al ) 0
@@ -34209,7 +34297,7 @@ unsafe @ eng_byte s w i k → i {
     = g_fc_unsup 0
     = g_fc_selfread 0 = g_fc_virt_used 0
     ? < g_fx 0 {
-        = g_fx ( wv_new ) = g_fx_nocopy ( wv_new ) = g_fx_agg ( wv_new ) = g_fx_litp ( wv_new ) = g_fx_lent ( wv_new ) = g_fx_tail ( wv_new ) = g_fx_vsrc ( wv_new ) = g_fx_vpath ( wv_new ) = g_fx_fetaken ( wv_new ) = g_fe_reading ( wv_new )
+        = g_fx ( wv_new ) = g_fx_nocopy ( wv_new ) = g_fx_agg ( wv_new ) = g_fx_litp ( wv_new ) = g_fx_blkp ( wv_new ) = g_fx_lent ( wv_new ) = g_fx_tail ( wv_new ) = g_fx_vsrc ( wv_new ) = g_fx_vpath ( wv_new ) = g_fx_fetaken ( wv_new ) = g_fe_reading ( wv_new )
         = g_fc_rets ( wv_new ) = g_fc_exits ( wv_new ) = g_fc_loops ( wv_new ) = g_fc_scopes ( wv_new ) = g_fc_defers ( wv_new )
         = g_fc_rets_ln ( wv_new ) = g_sm_lend_at ( im_new )
         = g_fc_dfe ( wv_new ) = g_fe_walking ( wv_new )
@@ -34218,7 +34306,7 @@ unsafe @ eng_byte s w i k → i {
     = g_fe_outside 0
     = g_fc_dtor ? != 0 ( nurl_str_starts ( eng_str ( ef_at f EF_NAME ) ) `drop__` ) 1 0
     ( wv_fill g_fx g_f_nv 0 ) ( wv_fill g_fx_nocopy g_f_nv 0 ) ( wv_fill g_fx_agg g_f_nv 0 )
-    ( wv_fill g_fx_litp g_f_nv 0 ) ( wv_fill g_fx_lent g_f_nv 0 ) ( wv_fill g_fx_tail g_f_nv 0 ) ( wv_fill g_fx_vsrc g_f_nv 0 ) ( wv_fill g_fx_vpath g_f_nv 0 ) ( wv_fill g_fx_fetaken g_f_nv 0 )
+    ( wv_fill g_fx_litp g_f_nv 0 ) ( wv_fill g_fx_blkp g_f_nv 0 ) ( wv_fill g_fx_lent g_f_nv 0 ) ( wv_fill g_fx_tail g_f_nv 0 ) ( wv_fill g_fx_vsrc g_f_nv 0 ) ( wv_fill g_fx_vpath g_f_nv 0 ) ( wv_fill g_fx_fetaken g_f_nv 0 )
     ( wv_trunc g_fc_rets 0 ) ( wv_trunc g_fc_rets_ln 0 ) ( wv_trunc g_fc_exits 0 ) ( wv_trunc g_fc_loops 0 ) ( wv_trunc g_fc_scopes 0 )
     ? >= g_fc_dvars 0 { ( wv_drop g_fc_dvars ) ( wv_drop g_fc_dbefore ) } {}
     = g_fc_dvars ( im_new )
@@ -50129,7 +50217,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // identifier (first token IDENT/TYPE_KW) — `. h name` and other
         // compound expressions merely load an ident, they do not move
         // the binding the loaded ident names.
-        : i bck_arg_tt ( nurl_lex_type lex )
+        : ~ i bck_arg_tt ( nurl_lex_type lex )
         : s bck_arg_val ( nurl_lex_val lex )
         // (…its number as the lists of positions name it.)
         : s arg_ix ( nurl_str_int arg_idx )
@@ -50706,6 +50794,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // (A block whose tail is a call, or a join, hands on that one's
             // value: __val_eff_tt, agora #189, #198, #199.)
             = arg_eff_tt ( __val_eff_tt bck_arg_tt )
+            // (…and one that ends in a field read off a call's result, `{ . ( mk )
+            // f }`, is that read: the field is taken out, the rest released.)
+            ? & & == bck_arg_tt TT_LBRACE == g_blk_tail_eff TT_DOT & == 0 ( nurl_str_len g_blk_froot ) | != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) != 0 ( nurl_sym_len syms `__last_member_of_call__` ) { = bck_arg_tt TT_DOT = arg_eff_tt TT_DOT } {}
             = arg_join_own ? | == arg_eff_tt TT_QUEST == arg_eff_tt TT_QUESTQUEST ( nurl_sym_get syms `__last_join_own__` ) ``
             // (…and a slice join's, its own channel: AGORA-893.)
             ? == bck_arg_tt TT_QUEST { = g_arg_slc_join ( nurl_str_cat g_slice_join_own `` ) = g_arg_slc_set 1 } { = g_arg_slc_set 0 }
@@ -51867,7 +51958,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // out of a local of this frame stands as `__alr#N` — agora #560.)
         // (…or a field of what such a call handed back, `. ( vec_at [P] v 0 ) f`.)
         : b __alcall & & ( seq bck_arg_nm `-` ) g_call_may_lend | == arg_eff_tt TT_LPAREN & == arg_eff_tt TT_DOT ( __member_of_call syms )
-        : s __alr ? __alcall ( __arg_lend_root syms ) ``
+        // (…or a `?` / `??` or a value block, that may select or end in one:
+        // what the call hands back lends that, AGORA-1641.)
+        : s __alr ? __alcall ( __arg_lend_root syms ) ? & ( seq bck_arg_nm `-` ) ( __type_needs_drop at syms ) ( __arg_sel_root syms bck_arg_tt arg_eff_tt ) ``
         // (…and for what a return of this call lends back: one that may lend
         // a parameter of this function stands as `__alp#N` — agora #777.
         // Only a return reads it: none is made outside one, g_ret_lq.)
@@ -55985,6 +56078,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     ( nurl_sym_def syms `__deferred_ids__` `` )
     = g_member_path_on t_mp0
     : s t_froot ( __arm_froot syms t_tt0 )
+    : s t_frs ( __arm_frs syms t_tt0 t_froot )
     : ~ i t_fl ( __arm_flends syms t_tt0 t_froot g_join_flends )
     : ~ i t_dp ? ( __arm_ends_in_join syms t_tt0 ) g_join_deep 0
     : ~ i t_ld ? ( __arm_ends_in_join syms t_tt0 ) g_join_ldepth -1
@@ -56329,6 +56423,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     ( nurl_sym_def syms `__deferred_ids__` `` )
     = g_member_path_on e_mp0
     : s e_froot ( __arm_froot syms e_tt0 )
+    : s e_frs ( __arm_frs syms e_tt0 e_froot )
     : ~ i e_fl ( __arm_flends syms e_tt0 e_froot g_join_flends )
     : ~ i e_dp ? ( __arm_ends_in_join syms e_tt0 ) g_join_deep 0
     : ~ i e_ld ? ( __arm_ends_in_join syms e_tt0 ) g_join_ldepth -1
@@ -56617,6 +56712,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : i __jl_e ? == 0 edr e_ld -1
     = g_join_ldepth ? > __jl_e __jl_t __jl_e __jl_t
     = g_join_ldroot ( nurl_str_cat ? > __jl_e __jl_t e_ldr t_ldr `` )
+    = g_join_frs ? & == 0 ( nurl_str_len t_frs ) == 0 ( nurl_str_len e_frs ) `` ( __word_union ? == 0 tdr t_frs `` ? == 0 edr e_frs `` )
     // Snapshot before each arm scope was popped; retain only live values.
     ( nurl_sym_def syms `__last_join_params__`
     ( nurl_str_cat3 ? == tdr 0 t_params `` ` ` ? == edr 0 e_params `` ) )
@@ -57828,6 +57924,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     : ~ i m_dp 0
     : ~ i m_ld -1
     : ~ s m_ldr ``
+    : ~ s m_frs ``
     : ~ s m_params ``
     : ~ i m_origin 0
     // Exit labels of the arms whose drops wait for the join's verdict
@@ -59123,6 +59220,8 @@ unsafe @ gen_match i lex i syms i cg → s {
             = g_member_path_on arm_mp0
             ? > g_cg_blk_depth 0 { = g_cg_blk_depth - g_cg_blk_depth 1 } {}
             : s arm_froot ( __arm_froot syms arm_tt0 )
+            : s arm_frs ( __arm_frs syms arm_tt0 arm_froot )
+            ? & == 0 g_did_ret != 0 ( nurl_str_len arm_frs ) { = m_frs ( __word_union m_frs arm_frs ) } {}
             : i arm_fl ( __arm_flends syms arm_tt0 arm_froot g_join_flends )
             : i arm_dp0 ? ( __arm_ends_in_join syms arm_tt0 ) g_join_deep 0
             : ~ i arm_ld ? ( __arm_ends_in_join syms arm_tt0 ) g_join_ldepth -1
@@ -59688,6 +59787,7 @@ unsafe @ gen_match i lex i syms i cg → s {
         = g_join_deep m_dp
         = g_join_ldepth m_ld
         = g_join_ldroot ( nurl_str_cat m_ldr `` )
+        = g_join_frs ( nurl_str_cat m_frs `` )
         ( nurl_sym_def syms `__last_match_params__` m_params )
         ( origin_set syms `__last_match_params__` m_origin )
         ( nurl_sym_def syms `__last_phi_cause__`
@@ -68155,7 +68255,9 @@ unsafe @ __src_has_raw_ptr s text → b {
             // by its key, and the others keep their own values to release.
             // Taken over all, the one not selected was never released: a leak,
             // AGORA-953, the last of AGORA-242's twins.)
-            : b __mkey & & & ( seq ( nurl_sym_get2 syms src `__jalias` ) `1` ) != 0 ( nurl_str_len ( str_skip_word __ma ) ) ( __ud_keyable ty ) != 0 ( nurl_str_len ptr )
+            // (…or over one owner and a field that another arm reads, `? c ( id
+            // a ) . w s`: AGORA-1547.)
+            : b __mkey & & & ( seq ( nurl_sym_get2 syms src `__jalias` ) `1` ) | != 0 ( nurl_str_len ( str_skip_word __ma ) ) ( __lends_a_field syms src ) ( __ud_keyable ty ) != 0 ( nurl_str_len ptr )
             : s __mnk ? __mkey ( mem_ud_ident_key cg ty ( __ud_load cg ty ptr ) ) ``
             // (At most one owner is taken over by its key: two that share it —
             // two shares of one Rc — keep a release each. A key that names
@@ -69958,6 +70060,12 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ^ ( nurl_str_cat `` `` )
 }
 
+// …and the bindings a join, that it is or ends with, reads a field of.
+@ __arm_frs i syms i tt0 s froot → s {
+    ? != 0 ( nurl_str_len froot ) { ^ ( nurl_str_cat froot `` ) } {}
+    ^ ? ( __arm_ends_in_join syms tt0 ) ( nurl_str_cat g_join_frs `` ) ``
+}
+
 // Does that arm's value lend a field of this frame's own value — its
 // field read of `froot`, or the join it is or ends with (`inner`:
 // g_join_flends after it)? Asked while the arm's bindings are in scope.
@@ -70059,6 +70167,29 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ^ d
 }
 
+// May the binding with slot `up` be a lend of a field of another?
+@ __lends_a_field i syms s up → b {
+    : s nm ( nurl_sym_get2 syms up `__bname` )
+    ? == 0 ( nurl_str_len nm ) { ^ F } {}
+    ^ ( str_contains_word ( bck_swap_char ( nurl_sym_get2 syms nm `__pljk` ) 10 32 ) `__field__` )
+}
+
+// The depth of the deepest binding the call just made may lend out of; -1: none.
+@ __call_lend_depth i syms → i {
+    : ~ s rest ( __word_union ( nurl_sym_get syms `__last_call_lend_idents__` ) g_call_lend_roots )
+    : ~ i d -1
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        : s up ( mem_udrop_ptr_of syms ( __path_root_name w ) )
+        ? && != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__depth` ) {
+            : i wd ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) )
+            ? > wd d { = d wd } {}
+        } {}
+    }
+    ^ d
+}
+
 // …or was bound itself: an owner the arm names and keeps (`hown`), for a
 // `: ~` binding of the join, which borrows it (AGORA-1488). An arm in braces,
 // `{ e }`, hands out what its tail names, where that was bound before the arm
@@ -70072,6 +70203,11 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         ? && != 0 ( nurl_str_len tp ) ( str_contains_word before tp ) { = tt TT_IDENT = nm tv } {}
     } {}
     : i d ( __arm_src_depth syms tt nm froot )
+    // (…or a call may lend it of a local, `? c ( id a ) x`: AGORA-1547.)
+    ? && == ( __val_eff_tt tt0 ) TT_LPAREN || != 0 ( nurl_sym_len syms `__last_call_lend_idents__` ) != 0 ( nurl_str_len g_call_lend_roots ) {
+        : i cd ( __call_lend_depth syms )
+        ^ ? > cd d cd d
+    } {}
     ? || ! ( is_ident_tok tt ) ! ( seq hown `false` ) { ^ d } {}
     : s up ( mem_udrop_ptr_of syms nm )
     ? || == 0 ( nurl_str_len up ) == 0 ( nurl_sym_len2 syms up `__depth` ) { ^ d } {}
@@ -131651,6 +131787,11 @@ unsafe @ __die_at_fn s fname s what s msg → v {
 // the handover clears any flag. (AGORA-1471.)
 @ __sink_lend_cond i syms i cg s val s lent → s {
     ? | | == 0 ( nurl_str_len lent ) ( __vget_live syms val ) != 0 ( nurl_sym_len2 syms val `__eslot` ) { ^ ( nurl_str_cat `` `` ) } {}
+    // (A join's lend of parts, `: String k ? c . w s . u s`: nothing gives it up.)
+    ? & != 0 g_jlent_any != 0 ( nurl_sym_len2 syms val `__jlent` ) {
+        : s jup ( mem_udrop_ptr_of syms val )
+        ? ? == 0 ( nurl_str_len jup ) T == 0 ( nurl_sym_len2 syms jup `__alias` ) { ^ ( nurl_str_cat lent `` ) } {}
+    } {}
     // (A closure's capture, or the payload of an option capture: the env gives
     // it up, __clo_payload_taken.)
     ? | ( __is_clo_capture syms val ) ( __clo_pay_capture syms val ) { ^ ( nurl_str_cat `` `` ) } {}
@@ -135865,12 +136006,26 @@ unsafe @ __jpb_note i cg s up s bit → v {
     }
 }
 
+// A join bound to `name` lends its value on some path at least: noted for a
+// `sink` that `name` is handed to, which is given a copy there (AGORA-1547).
+// (`val`: a second name of such a one.)
+@ __jlent_attach i syms s name s ty i tt s val → v {
+    : ~ b lends ? & != 0 g_jlent_any ( is_ident_tok tt ) != 0 ( nurl_sym_len2 syms val `__jlent` ) F
+    ? | | == tt TT_QUEST == tt TT_QUESTQUEST & == tt TT_LBRACE | == g_blk_tail_eff TT_QUEST == g_blk_tail_eff TT_QUESTQUEST {
+        = lends ? ( seq ( nurl_sym_get syms `__last_join_own__` ) `true` ) F ? ( __is_handle_ty ( __udrop_regty ty ) ) T ( __type_needs_drop ty syms )
+    } {}
+    ? & ! lends == 0 g_jlent_any { ^ } {}
+    : s key ( nurl_str_cat name `__jlent` )
+    ? lends { ( nurl_sym_def syms key `1` ) = g_jlent_any 1 } { ? != 0 ( nurl_sym_len syms key ) { ( nurl_sym_def syms key `` ) } {} }
+}
+
 // `: T j ? c x w`, x and w second names of what other bindings own: `j` is lent
 // it (g_jpb_depth0), and which arm ran is remembered, a slot for each (`__jsel`:
 // `name ptr slot` words), so that where `j` is handed over, that one is (AGORA-1510).
 // A second name of `j` remembers the same. (One of a type with a copy hands
 // nothing over: a `sink` is given a copy on the runs a slot says, __jsel_lent.)
 @ __jsel_attach i syms i cg s name s ty b mutable i tt s val → v {
+    ( __jlent_attach syms name ty tt val )
     : b join & ! mutable | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE
     : ~ s sels ? join ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` ) ``
     ? & == 0 ( nurl_str_len sels ) == 0 g_jsel_any { ^ } {}
