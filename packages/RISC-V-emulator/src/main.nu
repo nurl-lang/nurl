@@ -1,9 +1,16 @@
 // src/main.nu — riscv-emulator on the command line.
 //
-//   riscv-emulator [--env NAME[=VALUE]] [--fuel N] [--count] PROGRAM [ARG…]
+//   riscv-emulator [OPTION…] PROGRAM [ARG…]
 //
-// Runs a static RV64 Linux program. It sees no environment but what --env
-// gives it: NAME=VALUE, or NAME for the value it has here. The exit status is the program's own;
+//   --env NAME[=VAL]  give the program an environment variable, NAME alone
+//                     with the value it has here (repeatable)
+//   --dir DIR         let the program read what lies under DIR (repeatable)
+//   --fuel N          stop after N instructions
+//   --count           say how many instructions retired
+//   --deterministic   clocks count instructions, random bytes come from a
+//                     fixed seed
+//
+// Runs a static RV64 Linux program. The exit status is the program's own;
 // 128 + the signal Linux would have sent when it faults, 124 when the fuel
 // runs out, 126 when the file cannot be loaded.
 
@@ -15,10 +22,10 @@ $ `stdlib/ext/env.nu`
 $ `linux.nu`
 $ `host.nu`
 
-: Options { i fuel b count i first ( Vec String ) env }
+: Options { i fuel b count b fixed i first ( Vec String ) env ( Vec String ) dirs }
 
 @ usage → i {
-    ( nurl_eprint `usage: riscv-emulator [--env NAME[=VALUE]] [--fuel N] [--count] PROGRAM [ARG...]\n` )
+    ( nurl_eprint `usage: riscv-emulator [--env NAME[=VALUE]] [--dir DIR] [--fuel N] [--count] [--deterministic] PROGRAM [ARG...]\n` )
     ^ 2
 }
 
@@ -26,13 +33,19 @@ $ `host.nu`
 // option, so its options are never taken for ours. `first` is -1 on an
 // error.
 @ parse ( Vec String ) argv → Options {
-    : ~ Options o @ Options { 9223372036854775807 F -1 ( vec_new [String] ) }
+    : ~ Options o @ Options { 9223372036854775807 F F -1 ( vec_new [String] ) ( vec_new [String] ) }
     : ~ i k 1
     ~ < k ( vec_len [String] argv ) {
         : s a ( string_data ( vec_at [String] argv k ) )
         ? != 0 ( nurl_str_eq a `--count` ) { = . o count T = k + k 1 continue } {}
+        ? != 0 ( nurl_str_eq a `--deterministic` ) { = . o fixed T = k + k 1 continue } {}
         ? & != 0 ( nurl_str_eq a `--env` ) < + k 1 ( vec_len [String] argv ) {
             ( add_env . o env ( vec_at [String] argv + k 1 ) )
+            = k + k 2
+            continue
+        } {}
+        ? & != 0 ( nurl_str_eq a `--dir` ) < + k 1 ( vec_len [String] argv ) {
+            ( vec_push [String] . o dirs ( string_clone ( vec_at [String] argv + k 1 ) ) )
             = k + k 2
             continue
         } {}
@@ -71,6 +84,7 @@ $ `host.nu`
     ~ nr . p unknown { ( say `system call not implemented: ` ( nurl_str_int nr ) ) }
     ^ ?? e {
         Exited code → code
+        Signalled sig → { ( say `the program ended on signal ` ( nurl_str_int sig ) ) + 128 sig }
         Faulted cause val pc → {
             : String t ( string_from `cause ` )
             ( string_push_int t cause )
@@ -109,7 +123,14 @@ $ `host.nu`
     : ( Vec String ) guest ( vec_new [String] )
     : ~ i k . o first
     ~ < k ( vec_len [String] argv ) { ( vec_push [String] guest ( string_clone ( vec_at [String] argv k ) ) ) = k + k 1 }
-    : Proc p ( proc_new ( machine_new ( machine_user_bits ) 1048576 ) ( host_output ) )
+    : Proc p ( proc_new ( machine_new ( machine_user_bits ) 1048576 ) ( host_input ) ( host_output ) )
+    ~ d . o dirs {
+        ? ! ( proc_allow_dir p ( string_data d ) ) {
+            ( say `no such directory: ` ( string_data d ) )
+            ^ 126
+        } {}
+    }
+    ? . o fixed { ( proc_deterministic p ) } {}
     : ProcEnd e ?? ( proc_load p ( slice_from_vec [u] file ) guest . o env ) {
         T _ → ( proc_run p . o fuel )
         F err → @ ProcEnd { Unloadable err }
