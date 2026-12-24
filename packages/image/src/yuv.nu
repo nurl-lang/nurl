@@ -291,11 +291,24 @@ simd @ __yuv_box_add ( Slice i32 ) acc ( Slice u ) row i32 weight → v {
     ~ < x n { ( slice_put [i32] a x + ( slice_at [i32] a x ) * # i32 ( slice_at [u] row x ) weight ) = x + x 1 }
 }
 
+// So many rows of samples a sum of 32 bits holds.
+: i __YUV_ROWS32 8421504
+
+// Move what is in `acc` to `far`, which holds any number of rows.
+@ __yuv_box_carry ( Slice i32 ) acc ( Slice i ) far → v {
+    : ~ i x 0
+    ~ < x ( slice_len [i] far ) {
+        ( slice_put [i] far x + ( slice_at [i] far x ) # i ( slice_at [i32] acc x ) )
+        ( slice_put [i32] acc x 0 )
+        = x + x 1
+    }
+}
+
 // The rows of a box as one row of sums in 1/4096, the way across: each
 // output is the weighted sum of its box. `whole` has the rows that are in the
-// box as a whole, `ends` the first and the last by their weights, so that
-// neither grows out of 32 bits however high the picture is.
-@ __yuv_box_across ( Slice i32 ) whole ( Slice i32 ) ends ( Slice YuvBox ) spans i high ( Slice u ) out → v {
+// box as a whole, `ends` the first and the last by their weights; `far`, not
+// empty in a very high picture only, has more of the whole ones.
+@ __yuv_box_across ( Slice i32 ) whole ( Slice i32 ) ends ( Slice i ) far ( Slice YuvBox ) spans i high ( Slice u ) out → v {
     : ~ i k 0
     : i n ( slice_len [YuvBox] spans )
     ~ < k n {
@@ -309,9 +322,15 @@ simd @ __yuv_box_add ( Slice i32 ) acc ( Slice u ) row i32 weight → v {
             = part + part # i ( slice_at [i32] ends x )
             = x + x 1
         }
+        : ~ i more 0
+        ? > ( slice_len [i] far ) 0 {
+            = more + * ( slice_at [i] far . s first ) # i . s head * ( slice_at [i] far last ) # i . s tail
+            = x + . s first 1
+            ~ < x last { = more + more * 4096 ( slice_at [i] far x ) = x + x 1 }
+        } {}
         : i left + * 4096 # i ( slice_at [i32] whole . s first ) # i ( slice_at [i32] ends . s first )
         : i right + * 4096 # i ( slice_at [i32] whole last ) # i ( slice_at [i32] ends last )
-        : i sum + + * left # i . s head * right # i . s tail * 4096 + * 4096 full part
+        : i sum + + * left # i . s head * right # i . s tail * 4096 + + * 4096 full part more
         : i wide + + # i . s head # i . s tail * 4096 ? > . s n 2 - . s n 2 0
         : i area * wide high
         ( slice_put [u] out k # u / + sum / area 2 area )
@@ -333,19 +352,24 @@ simd @ __yuv_box_add ( Slice i32 ) acc ( Slice u ) row i32 weight → v {
     : ( Vec u ) keep_v ( vec_zeroed [u] . p width )
     : ( Slice i32 ) whole ( slice_from_vec [i32] whole_v )
     : ( Slice i32 ) ends ( slice_from_vec [i32] ends_v )
+    : ( Vec i ) far_v ( vec_zeroed [i] ? > . p height __YUV_ROWS32 . p width 0 )
+    : ( Slice i ) far ( slice_from_vec [i] far_v )
     : ~ i row 0
     ~ < row h {
         : YuvBox s ( vec_at [YuvBox] ys row )
         ( __yuv_box_clear whole )
         ( __yuv_box_clear ends )
         : ~ i k 0
+        ~ < k ( slice_len [i] far ) { ( slice_put [i] far k 0 ) = k + k 1 }
+        = k 0
         ~ < k . s n {
+            ? & > k 0 == 0 % k __YUV_ROWS32 { ( __yuv_box_carry whole far ) } {}
             : ( Slice u ) line ( __yuv_line data p + . s first k . f depth ( slice_from_vec [u] keep_v ) )
             ? & > k 0 < k - . s n 1 { ( __yuv_box_add whole line 1 ) } { ( __yuv_box_add ends line ? == k 0 . s head . s tail ) }
             = k + k 1
         }
         : i high + + # i . s head # i . s tail * 4096 ? > . s n 2 - . s n 2 0
-        ( __yuv_box_across whole ends ( slice_from_vec [YuvBox] xs ) high ( slice_window [u] out * row w w ) )
+        ( __yuv_box_across whole ends far ( slice_from_vec [YuvBox] xs ) high ( slice_window [u] out * row w w ) )
         = row + row 1
     }
 }

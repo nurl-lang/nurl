@@ -4,7 +4,7 @@
 
 ### Changed
 
-- A video's frames come straight out of the decoder: Motion JPEG in MP4, MOV, Matroska and AVI needs no ffmpeg and leaves no files. For any other codec ffmpeg writes them to `<video>_frames/`. What is damaged in a video is said, and the rest is used.
+- A video's frames come straight out of the decoder: Motion JPEG in MP4, MOV, Matroska and AVI needs no ffmpeg and leaves no files. For any other codec, and for a video of which nothing can be decoded here, ffmpeg writes them to `<video>_frames/`. What is damaged in a video is said, and the rest is used.
 - With a view budget the sharpest of three candidates is found on the decoded brightness, and only that one becomes a picture.
 - Requires recon-kit 0.2.
 

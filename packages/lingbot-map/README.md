@@ -128,9 +128,10 @@ lingbot-map --fps 5 walk.avi         # sample it sparser
 **Motion JPEG** in MP4, MOV, Matroska or AVI is decoded by lingbot-map
 itself, in pure NURL: one frame at a time, upright, straight from memory,
 with nothing written to disk. `--max-frames`, `--stride` and the rest apply
-to it as to a folder's frames. Any other codec (H.264, HEVC, VP9, ...) uses
-`ffmpeg` when it is on PATH, which leaves the frames in `walk_frames/` next
-to the file; the error tells you so when it is not.
+to it as to a folder's frames. Any other codec (H.264, HEVC, VP9, ...), and a
+video of which nothing can be decoded here, uses `ffmpeg` when it is on PATH,
+which leaves the frames in `walk_frames/` next to the file; the error tells
+you so when it is not.
 
 Shooting for reconstruction: move steadily, keep sharp fixed features in
 view (corners, signs, textured walls — the model tracks what it can

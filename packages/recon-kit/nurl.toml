@@ -9,6 +9,6 @@ repository = "https://github.com/nurl-lang/nurl-lang"
 [dependencies]
 http = { path = "../http", version = "^0.7" }
 ply = { path = "../ply", version = "^0.4" }
-video = { path = "../video", version = "^0.6" }
+video = { path = "../video", version = "^0.6.1" }
 image = { path = "../image", version = "^0.8" }
 glb = { path = "../glb", version = "^0.2" }

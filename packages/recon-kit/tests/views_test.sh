@@ -41,6 +41,9 @@ done
 cp deps/video/tests/data/mjpeg_turned.mp4 "$WORK/turned.mp4"
 echo "turned.mp4, damaged, and all but endless"
 "$WORK/views" "$WORK/turned.mp4" "$WORK/frames" odd || FAIL=1
+cp deps/video/tests/data/mjpeg_pcm.avi "$WORK/sound.avi"
+echo "files that say too little"
+"$WORK/views" deps/video/tests/data/mjpeg_cues.mkv "$WORK/frames" told "$WORK/sound.avi" || FAIL=1
 
 [ -e "$WORK/frames" ] && { echo "FAIL frames were written to files"; FAIL=1; }
 if command -v ffmpeg >/dev/null 2>&1; then

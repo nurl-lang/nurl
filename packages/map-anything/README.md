@@ -25,8 +25,9 @@ frames are split into N runs and each run gives its sharpest frame. A video is
 sampled across its whole length for that — three candidates per view, evenly
 spaced — so a ten-minute walk gives views from all ten minutes, not its first
 seconds. `--fps N` takes a fixed rate instead. The frames come straight out of
-the decoder, without files; only a codec the [video](../video) package has no
-decoder for goes through ffmpeg and `<video>_frames/`.
+the decoder, without files; a codec the [video](../video) package has no
+decoder for, or a video of which it can decode nothing, goes through ffmpeg
+and `<video>_frames/`.
 
 ### As a web service
 

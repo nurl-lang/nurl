@@ -6,7 +6,9 @@
 //                                                       decodes itself
 //   ( rv_open path want dir verbose ) → !RkViews String that, or the frames
 //                                                       ffmpeg writes to `dir`
-//   ( rv_count v )                  → i                 at most so many come
+//   ( rv_count v )                  → i                 at most so many come;
+//                                                       RV_UNTOLD where the file
+//                                                       does not say
 //   ( rv_peek v )                   → !?Image String    the next one, which stays
 //   ( rv_next v )                   → !?Image String    the next one; F after the last
 //   ( rv_name v )                   → String            what the last one was
@@ -40,6 +42,19 @@ $ `sharp.nu`
     i side  // the longest side of a picture; 0 for the video's own
 }
 
+// What was asked for, in numbers that mean something.
+@ __rv_sane RkWant w → RkWant {
+    ^ @ RkWant {
+        ? < . w views 0 0 . w views
+        ? < . w fps 0 0 ? > . w fps 1000000 1000000 . w fps
+        ? < . w first 0 0 . w first
+        ? < . w stride 1 1 . w stride
+        ? < . w side 0 0 . w side
+    }
+}
+
+: i RV_UNTOLD 2000000000
+
 // Where they come from.
 % RkSource [T] {
     @ rk_source_next inout T self → !?Image String
@@ -55,6 +70,8 @@ $ `sharp.nu`
     i given
     ? Image ahead  // peeked at
     String wrong  // the first error, which every later call gives again
+    b full  // all that were promised came,
+    b more  // and there was one more
 }
 
 // ── Image files ─────────────────────────────────────────────────────
@@ -93,7 +110,7 @@ $ `sharp.nu`
         = k + k 1
     }
     : %RkSource from ( dyn RkSource @ RkFiles { own 0 } )
-    ^ @ RkViews { from k 0 @ ?Image { F } ( string_new ) }
+    ^ @ RkViews { from k 0 @ ?Image { F } ( string_new ) F F }
 }
 
 // ── A video ─────────────────────────────────────────────────────────
@@ -109,21 +126,25 @@ $ `sharp.nu`
     i shown  // when the last one given is shown, in milliseconds
 }
 
-@ __rv_open s path RkWant asked → !RkViews VideoErr {
-    : ~ RkWant want asked
-    ? < . want stride 1 { = . want stride 1 } {}
+@ __rv_open s path RkWant want → !RkViews VideoErr {
     : ~ VidReader r \ ( vid_open path )
     : VidStream f ( vid_info r )
     : i length \ ( vid_length r )
-    : i second ( vid_ts_from_ns 1000000000 . f tb )
     // so many frames will be looked at, or a few less
-    : ~ i looked ? > . want fps 0 ( vid_ts_scale length . want fps ? > second 0 second 1 ) * 3 . want views
-    // (rounded, and the one at the start; a file may claim any length)
-    ? & > . want fps 0 < looked 2000000000 { = looked + looked 1 } {}
-    ? > looked 2000000000 { = looked 2000000000 } {}
-    : ~ i span ? > length 0 length 1
-    ? > . want fps 0 { \ ( vid_rate r . want fps 1 ) } { ? > . want views 0 { \ ( vid_spread r looked ) } { = looked . f packets } }
+    : ~ i looked RV_UNTOLD
+    ? > . want fps 0 {
+        // in so many seconds, rounded, and the one at the start
+        : i n ( vid_ts_scale length * . . f tb num . want fps . . f tb den )
+        ? < n looked { = looked + n 1 } {}
+        \ ( vid_rate r . want fps 1 )
+    } {
+        ? > . want views 0 {
+            ? < . want views / looked 3 { = looked * 3 . want views } {}
+            \ ( vid_spread r looked )
+        } {}
+    }
     ? & > . f packets 0 > looked . f packets { = looked . f packets } {}
+    : ~ i span ? > length 0 length 1
     ? & > . want first 0 > looked . want first {
         = span ( vid_ts_scale span . want first looked )
         = looked . want first
@@ -132,13 +153,13 @@ $ `sharp.nu`
     : b picking & > . want views 0 > looked . want views
     : i count ? picking . want views looked
     : %RkSource from ( dyn RkSource @ RkClip { r want 0 picking . f start ? > span 0 span 1 @ ?VidFrame { F } 0 } )
-    ^ @ !RkViews VideoErr { T @ RkViews { from count 0 @ ?Image { F } ( string_new ) } }
+    ^ @ !RkViews VideoErr { T @ RkViews { from count 0 @ ?Image { F } ( string_new ) F F } }
 }
 
 // Fails with the reason where the video package has no decoder for what is
 // in the file, or cannot read it.
 @ rv_video s path RkWant want → !RkViews String {
-    ?? ( __rv_open path want ) {
+    ?? ( __rv_open path ( __rv_sane want ) ) {
         F e → { ^ @ !RkViews String { F ( vid_err_text e ) } }
         T v → { ^ @ !RkViews String { T v } }
     }
@@ -272,7 +293,8 @@ $ `sharp.nu`
 
 // The video at `path`: out of memory where the video package decodes it, and
 // otherwise through ffmpeg, which leaves the frames in `dir`.
-@ rv_open s path RkWant want s dir i verbose → !RkViews String {
+@ rv_open s path RkWant asked s dir i verbose → !RkViews String {
+    : RkWant want ( __rv_sane asked )
     ?? ( rv_video path want ) {
         T from → {
             : ~ RkViews v from
@@ -312,8 +334,15 @@ $ `sharp.nu`
 }
 
 @ rv_next inout RkViews v → !?Image String {
-    // never more than were promised: a caller may have made room for them
-    ? >= . v given . v count { ^ @ !?Image String { T @ ?Image { F } } } {}
+    // Never more than were promised: a caller may have made room for them. A
+    // video can have more than it says, and then that is said (rv_trouble).
+    ? >= . v given . v count {
+        ? & ! . v full == 0 ( string_len . v wrong ) {
+            = . v full T
+            ?? ( __rv_more v ) { T got → { = . v more ( opt_is_some [Image] got ) } F _ → {} }
+        } {}
+        ^ @ !?Image String { T @ ?Image { F } }
+    } {}
     : ~ ? Image ahead . v ahead
     = . v ahead @ ?Image { F }
     ? ?? ahead { T _ → F F → T } { = ahead \ ( __rv_more v ) } {}
@@ -328,4 +357,7 @@ $ `sharp.nu`
 
 @ rv_name RkViews v → String { ^ ( rk_source_name . v from ) }
 
-@ rv_trouble RkViews v → String { ^ ( rk_source_trouble . v from ) }
+@ rv_trouble RkViews v → String {
+    ? . v more { ^ ( string_from `there are more frames than the file says, and those are left out` ) } {}
+    ^ ( rk_source_trouble . v from )
+}

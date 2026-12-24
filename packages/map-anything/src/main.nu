@@ -433,6 +433,7 @@ $ `stdlib/core/slice.nu`
         }
         ? == bad 0 {
             : b spread & > maxviews 0 ! fpsgiven
+            ? < fps 1 { = fps 1 } {}
             : String fdir ( vid_frames_dir video )
             ?? ( rv_open video @ RkWant { maxviews ? spread 0 fps 0 stride ? spread 1024 0 } ( string_data fdir ) verbose ) {
                 T v → { = shots @ ?RkViews { T v } }

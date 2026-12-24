@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.1] — 2026-12-24
+
+### Fixed
+
+- `packets` of an MP4 whose edit list shows several parts is 0, not known: it was the number of samples stored, though parts may leave some out and show others twice.
+
 ## [0.6.0] — 2026-12-24
 
 ### Added

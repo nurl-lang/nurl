@@ -3,6 +3,7 @@
 //
 //   views <video> <dir>            (views_test.sh makes the videos)
 //   views <video> <dir> written    one that ffmpeg has to decode
+//   views <mkv> <dir> told <avi>   what files say of their lengths
 //   views <video> <dir> odd        an MP4 of Motion JPEG that gets damaged, and
 //                                  one that claims to be endless
 
@@ -14,6 +15,7 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `deps/image/src/core.nu`
 $ `deps/video/src/video.nu`
+$ `deps/video/src/writer.nu`
 $ `src/sharp.nu`
 $ `src/views.nu`
 
@@ -117,6 +119,46 @@ $ `src/views.nu`
     }
 }
 
+// A Matroska file does not say how many frames it has, an AVI may say too few.
+@ told inout Tally t s mkv s avi s dir → v {
+    : ~ RkViews all ( views_of mkv @ RkWant { 0 0 0 1 0 } dir )
+    : i n ( vec_len [String] ( all_of all ) )
+    ( check t & == RV_UNTOLD ( rv_count all ) == n ( vec_len [String] . ( look mkv 0 0 0 ) image ) `every frame of a file that does not say how many` )
+    : ( Vec u ) clip ?? ( read_file_bytes avi ) { T b → b F _ → ( vec_new [u] ) }
+    : String changed ( string_from avi )
+    ( string_push_str changed `.short.avi` )
+    ( vec_put [u] clip + ( behind clip `strh` 0 ) 36 # u 2 )
+    ?? ( write_file_bytes ( string_data changed ) clip ) { T _ → {} F _ → {} }
+    : ~ RkViews short ( views_of ( string_data changed ) @ RkWant { 0 0 0 1 0 } dir )
+    ( check t & == 2 ( rv_count short ) == 2 ( vec_len [String] ( all_of short ) ) `no more than an AVI promises` )
+    ( check t > ( string_len ( rv_trouble short ) ) 0 `and that there were more is said` )
+}
+
+// A clock of 5/3 ticks a second: rounded to whole ones, 60 seconds of it at
+// one frame a second would be 50.
+@ slow_clock inout Tally t s dir → v {
+    : String path ( string_from dir )
+    ( string_push_str path `.slow.mp4` )
+    ?? ( vid_writer ( string_data path ) 16 16 5 3 80 ) {
+        F _ → { ( check t F `(a video is written)` ) }
+        T w0 → {
+            : ~ VidWriter w w0
+            : ~ i k 0
+            ~ < k 100 {
+                : ( Vec u ) px ( vec_new [u] )
+                ~ < ( vec_len [u] px ) 768 { ( vec_push [u] px # u * 2 k ) }
+                ?? ( vid_write w ( image_of 16 16 3 px ) ) { T _ → {} F _ → { ( check t F `(a picture is written)` ) } }
+                = k + k 1
+            }
+            ( check t ?? ( vid_writer_finish w ) { T n → == n 100 F _ → F } `(a video is written)` )
+        }
+    }
+    : ~ RkViews v ( views_of ( string_data path ) @ RkWant { 0 1 0 1 0 } dir )
+    : i n ( vec_len [String] ( all_of v ) )
+    ( check t & == n ( vec_len [String] . ( look ( string_data path ) 0 1 0 ) image ) >= n 60 `one frame a second for all of a minute` )
+    ( check t == 0 ( string_len ( rv_trouble v ) ) `and none is left out` )
+}
+
 // Of a video that went through ffmpeg: the views that were asked for, out of
 // the files in `dir`.
 @ written inout Tally t s path s dir → v {
@@ -124,6 +166,9 @@ $ `src/views.nu`
     ( check t == 4 ( vec_len [String] ( all_of v ) ) `four views out of the files ffmpeg wrote` )
     : String name ( rv_name v )
     ( check t != 0 ( nurl_str_starts ( string_data name ) dir ) `and they say which` )
+    : ~ RkViews all ( views_of path @ RkWant { 0 5 0 0 0 } dir )
+    : i n ( vec_len [String] ( all_of all ) )
+    ( check t & > n 8 < n 13 `five a second, with a stride of 0` )
 }
 
 // The byte behind the `skip`-th `name` in a file.
@@ -154,6 +199,9 @@ $ `src/views.nu`
     : ~ RkViews long ( views_of ( string_data changed ) @ RkWant { 0 5 0 0 0 } dir )
     ( check t & > ( rv_count long ) 0 <= ( rv_count long ) 2000000000 `a claimed length is no promise without end` )
     ( check t > ( vec_len [String] ( all_of long ) ) 0 `its pictures come, with a stride of 0 as well` )
+    // asked for with numbers that mean nothing
+    : ~ RkViews less ( views_of path @ RkWant { -3 0 -1 -2 -5 } dir )
+    ( check t == ( vec_len [String] ( all_of less ) ) ( vec_len [String] . ( look path 0 0 0 ) image ) `negative numbers ask for every frame` )
     // a file that is no image, in front of one that is
     : ( Vec String ) files ( vec_new [String] )
     ( vec_push [String] files ( string_from path ) )
@@ -179,6 +227,7 @@ $ `src/views.nu`
     : s dir ( nurl_argv 2 )
     : ~ Tally t @ Tally { 0 }
     ? & > ( nurl_argc ) 3 != 0 ( nurl_str_eq ( nurl_argv 3 ) `odd` ) { ( odd t path dir ) ^ ? == . t bad 0 0 1 } {}
+    ? & > ( nurl_argc ) 4 != 0 ( nurl_str_eq ( nurl_argv 3 ) `told` ) { ( told t path ( nurl_argv 4 ) dir ) ( slow_clock t dir ) ^ ? == . t bad 0 0 1 } {}
     ? > ( nurl_argc ) 3 { ( written t path dir ) ^ ? == . t bad 0 0 1 } {}
     : ~ i start 0
     : ~ i length 1

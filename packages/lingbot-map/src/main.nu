@@ -433,6 +433,7 @@ $ `stdlib/core/slice.nu`
         } {}
         ? == bad 0 {
             : b spread & > maxviews 0 ! fpsgiven
+            ? < fps 1 { = fps 1 } {}
             : String fdir ( vid_frames_dir video )
             ?? ( rv_open video @ RkWant { maxviews ? spread 0 fps maxf fstride ? spread 1024 0 } ( string_data fdir ) verbose ) {
                 T v → {
@@ -912,7 +913,7 @@ i h i w f cmin i stride → v {
                     : ~ i failed 0
                     : ~ i fi 0
                     : ~ b coming T
-                    ~ & == failed 0 & coming < fi nframes {
+                    ~ & == failed 0 coming {
                         : i t_frame0 ( monotonic_ns )
                         : ~ ? Image shot @ ?Image { F }
                         ?? ( rv_next . o views ) {
