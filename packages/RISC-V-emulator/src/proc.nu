@@ -69,6 +69,7 @@ $ `run.nu`
 : i EBADF 9
 : i ENOMEM 12
 : i EACCES 13
+: i EEXIST 17
 : i EFAULT 14
 : i ENOTDIR 20
 : i EINVAL 22
@@ -78,6 +79,7 @@ $ `run.nu`
 : i EPERM 1
 : i ESRCH 3
 : i ENOTTY 25
+: i ENXIO 6
 : i ESPIPE 29
 : i EAGAIN 11
 : i ENOSYS 38
@@ -93,10 +95,8 @@ $ `run.nu`
     ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) files ( vec_new [Root] ) ( vec_new [i] ) ( vec_zeroed [i] * SIGNALS 3 ) ( rng_seed 1 ) input output }
 }
 
-// Let the process read what lies under a directory. Without one it can open
-// no file at all.
-// Let the process read what lies under a directory. F, with nothing allowed,
-// when there is none of that name.
+// Let the process read what lies under a directory; without one it can open
+// no file at all. F, with nothing allowed, when there is none of that name.
 @ proc_allow_dir Proc p s dir → b {
     : String path ?? ( path_canonical ( path_new dir ) ) { T c → ( string_from ( path_str c ) ) F _ → { ^ F } }
     : FileStat st ?? ( fs_stat ( string_data path ) ) { T x → x F _ → { ^ F } }
@@ -123,5 +123,15 @@ $ `run.nu`
     // before it had that clock, its time was not this one
     ? != ( pst p P_HOST ) 0 { ( pset p P_SLEPT + ( pst p P_SLEPT ) - ( monotonic_ns ) began ) } {}
 }
+
+// Could [buf, buf + n) be the program's, by the addresses alone? Linux asks
+// that of a whole buffer first, whatever part of it a call then uses.
+@ user_range Proc p i buf i n → b {
+    : i top << 1 & ( ctl . p m M_BITS ) 63
+    ^ & & & >= n 0 >= buf 0 <= n top <= buf - top n
+}
+
+// The most that Linux moves in one call, of n bytes counted without a sign.
+@ once i n → i { ^ ? | < n 0 > n 2147479552 2147479552 n }
 
 @ sys_arg Proc p i k → i { ^ ( reg_get . p m + 10 k ) }

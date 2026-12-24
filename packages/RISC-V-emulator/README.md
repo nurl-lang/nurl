@@ -94,6 +94,7 @@ outside. The rest is safe NURL.
 tests/run.sh             # everything
 NURL_SAN=1 tests/run.sh  # under AddressSanitizer and UBSan
 tests/riscv_tests.sh EMULATOR CHECKOUT   # riscv-tests' user-level suites
+tests/calls.sh COMMAND...                # what odd system calls answer
 ```
 
 The tests cover exact traps, instruction limits, self-modifying code and
@@ -101,3 +102,7 @@ hostile ELF files, run the C programs of `tests/bench/`, and run
 random programs made from the instruction table. What `qemu-riscv64` prints
 for the programs and for 200 random ones is recorded; where it is installed,
 new random programs are compared as well.
+
+What 24000 system calls with right and wrong arguments answer is recorded
+from a Linux kernel on x86-64: the same program, `tests/calls.c`, runs there
+and on the emulator.

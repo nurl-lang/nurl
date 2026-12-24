@@ -80,6 +80,23 @@ else
     echo "SKIP the benchmark programs: no zig (NURL_ZIG)"
 fi
 
+# System calls with odd arguments: what Linux was recorded answering.
+if [ -x "$ZIG" ]; then
+    if "$ZIG" cc -target riscv64-linux-musl -mcpu=baseline_rv64 -O1 -static tests/calls.c -o "$OUT/calls" > "$OUT/build.log" 2>&1; then
+        # The sanitizers leave the guest a small address space, in which some
+        # lengths of the clocks' and files' calls are out of reach.
+        groups=wskcmf
+        [ -z "${NURL_SAN:-}" ] || groups=wskm
+        tests/calls.sh "$EMU" --dir dir "$OUT/calls" > "$OUT/calls.txt" &&
+            diff <(grep "^[$groups]" tests/golden/calls.txt) <(grep "^[$groups]" "$OUT/calls.txt") \
+            && pass "24000 system calls" || fail "system calls: tests/calls.sh shows the answers with CALLS_SHOW=1"
+    else
+        cat "$OUT/build.log"; fail "tests/calls.c does not build"
+    fi
+else
+    echo "SKIP the system calls: no zig (NURL_ZIG)"
+fi
+
 # A guest that writes to a pipe nobody reads any more: the emulator outlives
 # it, and the guest is told EPIPE, which is 32.
 # shellcheck disable=SC2086

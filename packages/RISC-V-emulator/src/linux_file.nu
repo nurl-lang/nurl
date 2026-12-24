@@ -21,11 +21,12 @@ $ `proc.nu`
 @ sys_write Proc p i fd i buf i n → i {
     : i kind ( fd_kind p fd )
     ? & != kind FD_OUT != kind FD_ERR { ^ - 0 EBADF } {}
-    ? < n 0 { ^ - 0 EINVAL } {}
+    ? ! ( user_range p buf n ) { ^ - 0 EFAULT } {}
     ? == n 0 { ^ 0 } {}
-    : i k ? > n IO_CHUNK IO_CHUNK n
+    // up to where the program may read, a short write
+    : i k ( mem_reach . p m buf ? > n IO_CHUNK IO_CHUNK n PG_R )
     : ( Vec u ) bytes ( vec_new [u] )
-    ? ! ( mem_read . p m buf k bytes ) { ^ - 0 EFAULT } {}
+    ? | == k 0 ! ( mem_read . p m buf k bytes ) { ^ - 0 EFAULT } {}
     // a short write is an answer; more than there was is none
     : ( @ i i ( Vec u ) ) output . p output
     : i done ( output ? == kind FD_OUT 1 2 bytes )
@@ -59,15 +60,15 @@ $ `proc.nu`
 }
 
 @ sys_read Proc p i fd i buf i n → i {
-    ? < n 0 { ^ - 0 EINVAL } {}
     : i kind ( fd_kind p fd )
+    ? & != kind FD_FILE != kind FD_IN { ^ - 0 EBADF } {}
+    ? ! ( user_range p buf n ) { ^ - 0 EFAULT } {}
     ? == kind FD_FILE {
         : i pos . ( vec_at [GFile] . p files fd ) pos
         : i got ( file_read_into p fd pos buf n F )
         ? > got 0 { ( __set_pos p fd + pos got ) } {}
         ^ got
     } {}
-    ? != kind FD_IN { ^ - 0 EBADF } {}
     ? == n 0 { ^ 0 } {}
     // nothing is taken from the stream that there is no place for
     : i most ( mem_reach . p m buf ? > n IO_CHUNK IO_CHUNK n PG_W )
@@ -90,25 +91,38 @@ $ `proc.nu`
 }
 
 @ sys_pread Proc p i fd i buf i n i off → i {
+    ? < off 0 { ^ - 0 EINVAL } {}
     ? ! ( file_open_at p fd ) { ^ ? == ( fd_kind p fd ) FD_FREE - 0 EBADF - 0 ESPIPE } {}
-    ? < n 0 { ^ - 0 EINVAL } {}
-    ^ ( file_read_into p fd off buf n F )
+    ^ ? ( user_range p buf n ) ( file_read_into p fd off buf n F ) - 0 EFAULT
 }
 
-// readv and writev: one transfer per piece, ending at the first short one
+// readv and writev: one transfer per piece, ending at the first short one.
+// All pieces are looked at before the first is moved; a length nobody could
+// move is cut before that when its piece is the only one, as Linux does it.
 @ sys_vector Proc p i fd i iov i cnt b write → i {
     ? == ( fd_kind p fd ) FD_FREE { ^ - 0 EBADF } {}
     ? | < cnt 0 > cnt 1024 { ^ - 0 EINVAL } {}
     : ( Vec u ) raw ( vec_new [u] )
     ? ! ( mem_read . p m iov * cnt 16 raw ) { ^ - 0 EFAULT } {}
     : ( Slice u ) f ( slice_from_vec [u] raw )
-    : ~ i total 0
+    : ( Vec i ) lens ( vec_new [i] )
     : ~ i k 0
-    ~ < k cnt { ? < ( slice_u64_le f + * k 16 8 ) 0 { ^ - 0 EINVAL } {} = k + k 1 }
+    ~ < k cnt {
+        : i len ( slice_u64_le f + * k 16 8 )
+        ? < len 0 { ^ - 0 EINVAL } {}
+        ( vec_push [i] lens ? == cnt 1 ( once len ) len )
+        = k + k 1
+    }
+    = k 0
+    ~ < k cnt {
+        ? ! ( user_range p ( slice_u64_le f * k 16 ) ( vec_at [i] lens k ) ) { ^ - 0 EFAULT } {}
+        = k + k 1
+    }
+    : ~ i total 0
     = k 0
     ~ < k cnt {
         : i base ( slice_u64_le f * k 16 )
-        : i len ( slice_u64_le f + * k 16 8 )
+        : i len ( vec_at [i] lens k )
         = k + k 1
         ? == len 0 { continue } {}
         : i r ? write ( sys_write p fd base len ) ( sys_read p fd base len )
@@ -119,13 +133,16 @@ $ `proc.nu`
     ^ total
 }
 
+// SEEK_SET 0, SEEK_CUR 1, SEEK_END 2; SEEK_DATA 3 and SEEK_HOLE 4 see a file
+// without holes, whose end is one
 @ sys_lseek Proc p i fd i off i whence → i {
-    ? ! ( file_open_at p fd ) { ^ ? == ( fd_kind p fd ) FD_FREE - 0 EBADF - 0 ESPIPE } {}
-    : i pos . ( vec_at [GFile] . p files fd ) pos
-    : ~ i base ?? whence { 0 → 0 1 → pos _ → -1 }
-    ? == whence 2 { ?? ( stat_of p fd ) { T st → { = base . st size } F _ → { ^ - 0 EIO } } } {}
-    ? | < base 0 & > off 0 > base - 9223372036854775807 off { ^ - 0 EINVAL } {}
-    ? < + base off 0 { ^ - 0 EINVAL } {}
+    ? == ( fd_kind p fd ) FD_FREE { ^ - 0 EBADF } {}
+    ? | < whence 0 > whence 4 { ^ - 0 EINVAL } {}
+    ? ! ( file_open_at p fd ) { ^ - 0 ESPIPE } {}
+    : i size ?? ( stat_of p fd ) { T st → . st size F _ → { ^ - 0 EIO } }
+    ? & >= whence 3 | < off 0 >= off size { ^ - 0 ENXIO } {}
+    : i base ?? whence { 1 → . ( vec_at [GFile] . p files fd ) pos 2 → size 4 → - size off _ → 0 }
+    ? | & > off 0 > base - 9223372036854775807 off < + base off 0 { ^ - 0 EINVAL } {}
     ( __set_pos p fd + base off )
     ^ + base off
 }
@@ -174,9 +191,10 @@ $ `proc.nu`
 }
 
 // Open what a path names, for reading, when it lies under an allowed
-// directory; so the guest hears of no file it could not read either. The path
-// is looked at first, so that nothing outside is even opened; but a name can
-// lead elsewhere a moment later, so what counts is where the opened file is.
+// directory. The guest hears of no file it could not read either: all that
+// leads nowhere, whatever stands in the way, is ENOENT. The path is looked at
+// first, so that nothing outside is even opened; but a name can lead
+// elsewhere a moment later, so what counts is where the opened file is.
 @ __open_allowed Proc p s name → !PFile i {
     ? ! ( path_allowed p name ) { ^ @ !PFile i { F - 0 ENOENT } } {}
     : PFile f ?? ( pfile_open name PFILE_READ_NOWAIT ) { T got → got F _ → { ^ @ !PFile i { F - 0 EACCES } } }
@@ -186,8 +204,9 @@ $ `proc.nu`
 
 // Where does a path start? 0 when it is at the root or, with AT_FDCWD (-100),
 // in the working directory; else an error, for no descriptor of the guest's is
-// a directory.
+// a directory. A name that is empty leads nowhere.
 @ __starts_at Proc p i dir String name → i {
+    ? == ( string_len name ) 0 { ^ - 0 ENOENT } {}
     ? | == dir -100 == ( string_get name 0 ) 47 { ^ 0 } {}
     ^ ? == ( fd_kind p dir ) FD_FREE - 0 EBADF - 0 ENOTDIR
 }
@@ -219,6 +238,8 @@ $ `proc.nu`
     : PFile f ?? ( __open_allowed p ( string_data name ) ) { T got → got F e → { ^ e } }
     : b plain ?? ( pfile_stat f ) { T st → ( stat_is_file st ) F _ → F }
     ? ! plain { ^ - 0 EACCES } {}
+    // O_DIRECTORY
+    ? != & flags 65536 0 { ^ - 0 ENOTDIR } {}
     : GFile g @ GFile { FD_FILE @ ?PFile { T f } 0 }
     ? == fd ( vec_len [GFile] . p files ) { ( vec_push [GFile] . p files g ) } { ( vec_put [GFile] . p files fd g ) }
     ^ fd
@@ -271,11 +292,16 @@ $ `proc.nu`
 }
 
 @ sys_fstatat Proc p i dir i path i buf i flags → i {
-    : String name ?? ( guest_path p path ) { T t → t F e → { ^ e } }
-    // AT_SYMLINK_NOFOLLOW, AT_NO_AUTOMOUNT, AT_EMPTY_PATH: no more there is
-    ? != 0 & flags ~ 6400 { ^ - 0 EINVAL } {}
-    // the last: the descriptor itself
-    ? & == ( string_len name ) 0 != & flags 4096 0 { ^ ( sys_fstat p dir buf ) } {}
+    // AT_SYMLINK_NOFOLLOW 0x100, AT_NO_AUTOMOUNT 0x800, AT_EMPTY_PATH 0x1000
+    // and AT_STATX_SYNC_TYPE 0x6000 are all there are
+    ? != 0 & flags ~ 30976 { ^ - 0 EINVAL } {}
+    // with AT_EMPTY_PATH a name may be missing: the descriptor itself
+    : b may != & flags 4096 0
+    : ~ String name ? & may == path 0 ( string_new ) ?? ( guest_path p path ) { T t → t F e → { ^ e } }
+    ? & may == ( string_len name ) 0 {
+        ? != dir -100 { ^ ( sys_fstat p dir buf ) } {}
+        = name ( string_from `.` )
+    } {}
     : i from ( __starts_at p dir name )
     ? < from 0 { ^ from } {}
     : PFile f ?? ( __open_allowed p ( string_data name ) ) { T got → got F e → { ^ e } }

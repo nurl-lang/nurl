@@ -12,8 +12,9 @@
   memory mapping, files for reading below `--dir`, clocks, random bytes,
   and the calls that need no more than an answer.
 - `--dir` and `--deterministic`.
-- Tests: 25 C programs (`tests/bench/`), riscv-tests' user-level suites, and
-  random programs over every instruction.
+- Tests: 25 C programs (`tests/bench/`), riscv-tests' user-level suites,
+  random programs over every instruction, and system calls with odd
+  arguments, whose answers are those of a real kernel.
 
 ### Changed
 

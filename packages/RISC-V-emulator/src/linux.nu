@@ -100,18 +100,24 @@ $ `linux_file.nu`
     ^ o
 }
 
-// Clocks 0 to 7: CLOCK_REALTIME 0 and its coarse form 5; CLOCK_MONOTONIC 1,
-// 4, 6, 7; the time of the process and of its one thread, 2 and 3: how long it
-// has been there without sleeping or waiting for input. The others are not
-// here.
-@ __is_clock i clock → b { ^ & >= clock 0 <= clock 7 }
+// The clocks: CLOCK_REALTIME 0, its coarse form 5 and, with no leap seconds
+// told, CLOCK_TAI 11; CLOCK_MONOTONIC 1, 4, 6, 7; the time of the process and
+// of its one thread, 2 and 3: how long it has been there without sleeping or
+// waiting for input. A negative number names the processor clock of a
+// process: its number, inverted, above three bits. Any other clock is not
+// here, which -1 says.
+@ __clock_of i number → i {
+    : i n ( sx32 number )
+    ? | & >= n 0 <= n 7 == n 11 { ^ n } {}
+    ^ ? & & < n 0 != & n 3 3 ( __is_me ~ >> n 3 ) 2 -1
+}
 
 // What such a clock shows, in nanoseconds. Without the host's clock, a
 // nanosecond is an instruction.
 @ clock_ns Proc p i clock → i {
     ? == ( pst p P_HOST ) 0 { ^ ( machine_retired . p m ) } {}
     ? | == clock 2 == clock 3 { ^ - - ( monotonic_ns ) ( pst p P_SINCE ) ( pst p P_SLEPT ) } {}
-    ^ ? | == clock 0 == clock 5 ( nurl_realtime_ns ) ( monotonic_ns )
+    ^ ? | | == clock 0 == clock 5 == clock 11 ( nurl_realtime_ns ) ( monotonic_ns )
 }
 
 @ __put_time Proc p i buf i ns i unit → i {
@@ -122,10 +128,33 @@ $ `linux_file.nu`
     ^ ? ( mem_write . p m buf ( slice_from_vec [u] o ) F ) 0 - 0 EFAULT
 }
 
-@ __sys_getrandom Proc p i buf i n → i {
-    ? < n 0 { ^ - 0 EINVAL } {}
-    : i k ? > n 256 256 n
-    ^ ? ( mem_write . p m buf ( slice_from_vec [u] ( entropy p k ) ) F ) k - 0 EFAULT
+@ __sys_getrandom Proc p i buf i n0 → i {
+    : i n ( once n0 )
+    ? ! ( user_range p buf n ) { ^ - 0 EFAULT } {}
+    : ~ i done 0
+    ~ < done n {
+        // up to where the program may write, a page's worth at a time
+        : i k ( mem_reach . p m + buf done ? > - n done PAGE_SIZE PAGE_SIZE - n done PG_W )
+        ? == k 0 { ^ ? > done 0 done - 0 EFAULT } {}
+        ( mem_write . p m + buf done ( slice_from_vec [u] ( entropy p k ) ) F )
+        = done + done k
+    }
+    ^ n
+}
+
+// clock_gettime and clock_getres
+@ __sys_clock Proc p i number i buf b res → i {
+    : i clock ( __clock_of number )
+    ? < clock 0 { ^ - 0 EINVAL } {}
+    ? res { ^ ( __put_time p buf 1 1 ) } {}
+    ^ ? == buf 0 - 0 EFAULT ( __put_time p buf ( clock_ns p clock ) 1 )
+}
+
+// gettimeofday, with a time zone nobody uses
+@ __sys_timeofday Proc p i buf i zone → i {
+    : i r ( __put_time p buf ( clock_ns p 0 ) 1000 )
+    ? | < r 0 == zone 0 { ^ r } {}
+    ^ ? ( mem_write . p m zone ( slice_from_vec [u] ( vec_zeroed [u] 8 ) ) F ) 0 - 0 EFAULT
 }
 
 // seconds, near 285 years: what fits in 64 bits of nanoseconds
@@ -133,14 +162,16 @@ $ `linux_file.nu`
 
 // Sleep for a time, or, with `until`, till the clock it names shows it. A
 // process without the host's clock does not wait.
-@ __sys_sleep Proc p i req i clock b until → i {
+@ __sys_sleep Proc p i req i number b until → i {
+    : i clock ( __clock_of number )
+    ? < clock 0 { ^ - 0 EINVAL } {}
+    // the clocks that go on while everybody sleeps
+    ? ! | | | == clock 0 == clock 1 == clock 7 == clock 11 { ^ - 0 ENOTSUP } {}
     : ( Vec u ) raw ( vec_new [u] )
     ? ! ( mem_read . p m req 16 raw ) { ^ - 0 EFAULT } {}
     : i sec ( slice_u64_le ( slice_from_vec [u] raw ) 0 )
     : i ns ( slice_u64_le ( slice_from_vec [u] raw ) 8 )
-    ? | | | < sec 0 < ns 0 >= ns 1000000000 ! ( __is_clock clock ) { ^ - 0 EINVAL } {}
-    // the clocks that go on while everybody sleeps
-    ? ! | | == clock 0 == clock 1 == clock 7 { ^ - 0 ENOTSUP } {}
+    ? | | < sec 0 < ns 0 >= ns 1000000000 { ^ - 0 EINVAL } {}
     ? == ( pst p P_HOST ) 0 { ^ 0 } {}
     // later than any clock comes to is as good as never
     : i want + * ? > sec SLEEP_MOST SLEEP_MOST sec 1000000000 ns
@@ -164,45 +195,50 @@ $ `linux_file.nu`
 // ── system calls ────────────────────────────────────────────────
 
 // Carry out the system call the machine stopped at and step over it.
-// F when the process has ended.
+// F when the process has ended. What Linux takes as an `int`, descriptors,
+// process numbers, signals and flags among them, is the argument's low half.
 @ proc_syscall Proc p → b {
     : Machine m . p m
     : i nr ( reg_get m 17 )
     : i a ( sys_arg p 0 )
     : i c ( sys_arg p 1 )
     : i d ( sys_arg p 2 )
+    : i e ( sys_arg p 3 )
+    : i a32 ( sx32 a )
+    : i c32 ( sx32 c )
+    : i d32 ( sx32 d )
     : i r ?? nr {
-        29 → ? == ( fd_kind p a ) FD_FREE - 0 EBADF - 0 ENOTTY  // ioctl
-        56 → ( sys_openat p a c d )
-        57 → ( sys_close p a )
-        62 → ( sys_lseek p a c d )
-        63 → ( sys_read p a c d )
-        64 → ( sys_write p a c d )
-        65 → ( sys_vector p a c d F )
-        66 → ( sys_vector p a c d T )
-        67 → ( sys_pread p a c d ( sys_arg p 3 ) )
-        78 → ( sys_readlinkat p a c ( sys_arg p 3 ) )
-        79 → ( sys_fstatat p a c d ( sys_arg p 3 ) )
-        80 → ( sys_fstat p a c )
+        29 → ? == ( fd_kind p a32 ) FD_FREE - 0 EBADF - 0 ENOTTY  // ioctl
+        56 → ( sys_openat p a32 c d32 )
+        57 → ( sys_close p a32 )
+        62 → ( sys_lseek p a32 c d32 )
+        63 → ( sys_read p a32 c d )
+        64 → ( sys_write p a32 c d )
+        65 → ( sys_vector p a32 c d F )
+        66 → ( sys_vector p a32 c d T )
+        67 → ( sys_pread p a32 c d e )
+        78 → ( sys_readlinkat p a32 c ( sx32 e ) )
+        79 → ( sys_fstatat p a32 c d ( sx32 e ) )
+        80 → ( sys_fstat p a32 c )
         93 → ( __sys_exit p a )
         94 → ( __sys_exit p a )
         96 → 1  // set_tid_address: the one thread's id
-        98 → ( __sys_futex p a c d ( sys_arg p 3 ) ( sys_arg p 5 ) )
+        98 → ( __sys_futex p )
         99 → 0  // set_robust_list
         101 → ( __sys_sleep p a 1 F )
-        113 → ? ! ( __is_clock a ) - 0 EINVAL ? == c 0 - 0 EFAULT ( __put_time p c ( clock_ns p a ) 1 )
-        114 → ? ( __is_clock a ) ( __put_time p c 1 1 ) - 0 EINVAL  // clock_getres
+        113 → ( __sys_clock p a c F )
+        114 → ( __sys_clock p a c T )
         115 → ( __sys_sleep p d a != & c 1 0 )  // TIMER_ABSTIME
-        123 → ? ( __is_me a ) ( __sys_affinity p c d ) - 0 ESRCH
+        123 → ( __sys_affinity p a32 c32 d )
         124 → 0  // sched_yield
         // kill: 0 is its own process group
-        129 → ? ( __is_me a ) ( __sys_kill p c ) - 0 ESRCH
-        130 → ? <= a 0 - 0 EINVAL ? == a 1 ( __sys_kill p c ) - 0 ESRCH
-        131 → ? | <= a 0 <= c 0 - 0 EINVAL ? & == a 1 == c 1 ( __sys_kill p d ) - 0 ESRCH
-        134 → ( __sys_sigaction p a c d ( sys_arg p 3 ) )
-        135 → ( __sys_sigprocmask p a c d ( sys_arg p 3 ) )
+        129 → ? ( __is_me a32 ) ( __sys_kill p c32 ) - 0 ESRCH
+        130 → ? <= a32 0 - 0 EINVAL ? == a32 1 ( __sys_kill p c32 ) - 0 ESRCH
+        131 → ? | <= a32 0 <= c32 0 - 0 EINVAL ? & == a32 1 == c32 1 ( __sys_kill p d32 ) - 0 ESRCH
+        134 → ( __sys_sigaction p a32 c d e )
+        135 → ( __sys_sigprocmask p a32 c d e )
         160 → ( __sys_uname p a )
-        169 → ( __put_time p a ( clock_ns p 0 ) 1000 )
+        169 → ( __sys_timeofday p a c )
         172 → 1
         173 → 0
         174 → 1000
@@ -212,14 +248,14 @@ $ `linux_file.nu`
         178 → 1
         214 → ( sys_brk p a )
         215 → ( sys_munmap p a c )
-        216 → ( sys_mremap p a c d ( sys_arg p 3 ) )
-        222 → ( sys_mmap p a c d ( sys_arg p 3 ) ( sys_arg p 4 ) ( sys_arg p 5 ) )
+        216 → ( sys_mremap p a c d e )
+        222 → ( sys_mmap p a c d e ( sx32 ( sys_arg p 4 ) ) ( sys_arg p 5 ) )
         226 → ( sys_mprotect p a c d )
-        233 → ( sys_madvise p a c d )
+        233 → ( sys_madvise p a c d32 )
         259 → 0  // riscv_flush_icache: a store already counts for fetches
-        261 → ? ( __is_me a ) ( __sys_prlimit p c d ( sys_arg p 3 ) ) - 0 ESRCH
+        261 → ? ( __is_me a32 ) ( __sys_prlimit p c32 d e ) - 0 ESRCH
         // GRND_NONBLOCK 1; GRND_RANDOM 2 or GRND_INSECURE 4, not both
-        278 → ? | != 0 & d -8 == & d 6 6 - 0 EINVAL ( __sys_getrandom p a c )
+        278 → ? | != 0 & d32 -8 == & d 6 6 - 0 EINVAL ( __sys_getrandom p a c )
         _ → ( __sys_unknown p nr )
     }
     // no reservation of LR outlasts a system call, as in Linux
@@ -263,24 +299,23 @@ $ `linux_file.nu`
 
 // What a program wants done about a signal is kept and told again.
 @ __sys_sigaction Proc p i sig i new i old i size → i {
-    // SIGKILL and SIGSTOP are nobody's to handle
-    ? | | | < sig 1 > sig SIGNALS != size 8 & != new 0 | == sig 9 == sig 19 { ^ - 0 EINVAL } {}
-    : i at * - sig 1 3
+    ? != size 8 { ^ - 0 EINVAL } {}
     : ( Vec u ) raw ( vec_new [u] )
     ? != new 0 { ? ! ( mem_read . p m new 24 raw ) { ^ - 0 EFAULT } {} } {}
-    ? != old 0 {
-        : ( Vec u ) o ( vec_new [u] )
-        : ~ i k 0
-        ~ < k 3 { ( bytes_push_u64_le o # u64 ( vec_at [i] . p actions + at k ) ) = k + k 1 }
-        ? ! ( mem_write . p m old ( slice_from_vec [u] o ) F ) { ^ - 0 EFAULT } {}
-    } {}
+    // SIGKILL and SIGSTOP are nobody's to handle
+    ? | | < sig 1 > sig SIGNALS & != new 0 | == sig 9 == sig 19 { ^ - 0 EINVAL } {}
+    : i at * - sig 1 3
+    : ( Vec u ) o ( vec_new [u] )
+    : ~ i k 0
+    ~ < k 3 { ( bytes_push_u64_le o # u64 ( vec_at [i] . p actions + at k ) ) = k + k 1 }
     ? != new 0 {
         : ( Slice u ) f ( slice_from_vec [u] raw )
-        : ~ i k 0
+        = k 0
         ~ < k 2 { ( vec_put [i] . p actions + at k ( slice_u64_le f * k 8 ) ) = k + k 1 }
         ( vec_put [i] . p actions + at 2 & ( slice_u64_le f 16 ) MASKABLE )
     } {}
-    ^ 0
+    // what was there cannot be told: what is there now stays
+    ^ ? | == old 0 ( mem_write . p m old ( slice_from_vec [u] o ) F ) 0 - 0 EFAULT
 }
 
 // SIG_BLOCK 0, SIG_UNBLOCK 1, SIG_SETMASK 2
@@ -294,40 +329,77 @@ $ `linux_file.nu`
         : i set ( slice_u64_le ( slice_from_vec [u] raw ) 0 )
         ?? how { 0 → { = now | was set } 1 → { = now & was ~ set } 2 → { = now set } _ → { ^ - 0 EINVAL } }
     } {}
-    ? != old 0 {
-        : ( Vec u ) o ( vec_new [u] )
-        ( bytes_push_u64_le o # u64 was )
-        ? ! ( mem_write . p m old ( slice_from_vec [u] o ) F ) { ^ - 0 EFAULT } {}
-    } {}
     ( pset p P_SIGMASK & now MASKABLE )
-    ^ 0
+    ? == old 0 { ^ 0 } {}
+    : ( Vec u ) o ( vec_new [u] )
+    ( bytes_push_u64_le o # u64 was )
+    ^ ? ( mem_write . p m old ( slice_from_vec [u] o ) F ) 0 - 0 EFAULT
+}
+
+// 0, or what is wrong with the time at address `at`
+@ __bad_time Proc p i at → i {
+    : ( Vec u ) raw ( vec_new [u] )
+    ? ! ( mem_read . p m at 16 raw ) { ^ - 0 EFAULT } {}
+    : i ns ( slice_u64_le ( slice_from_vec [u] raw ) 8 )
+    ^ ? | | < ( slice_u64_le ( slice_from_vec [u] raw ) 0 ) 0 < ns 0 >= ns 1000000000 - 0 EINVAL 0
+}
+
+// 0, or why nobody can wait on the word at `at`. One the process says is its
+// own (`mine`) need not be there.
+@ __bad_futex Proc p i at b mine → i {
+    ? != & at 3 0 { ^ - 0 EINVAL } {}
+    ^ ? | ! ( va_ok . p m at ) & ! mine ! ( mem_allows . p m at 4 PG_R ) - 0 EFAULT 0
+}
+
+// Is the word at `at` still `val`? 0, or an error.
+@ __futex_is Proc p i at i val → i {
+    : ( Vec u ) raw ( vec_new [u] )
+    ? ! ( mem_read . p m at 4 raw ) { ^ - 0 EFAULT } {}
+    ^ ? == ( slice_u32_le ( slice_from_vec [u] raw ) 0 ) & val 4294967295 0 - 0 EAGAIN
 }
 
 // With one thread nobody is ever woken. A wait whose value still holds lasts
 // until its time is over; one without a time would last for ever and answers
-// as a spurious wake-up.
-@ __sys_futex Proc p i addr i op0 i val i time i set → i {
-    : i op & op0 127
-    // FUTEX_WAIT_BITSET (9) and FUTEX_WAKE_BITSET (10) name some of 32 kinds
-    // of waking, not none
-    ? & | == op 9 == op 10 == & set 4294967295 0 { ^ - 0 EINVAL } {}
-    // waking, and moving waiters: there are none
-    : b wake | | | == op 1 == op 3 == op 4 == op 10
-    ? & & ! wake != op 0 != op 9 { ^ - 0 ENOSYS } {}
-    ? != & addr 3 0 { ^ - 0 EINVAL } {}
-    ? wake { ^ 0 } {}
-    : ( Vec u ) raw ( vec_new [u] )
-    ? ! ( mem_read . p m addr 4 raw ) { ^ - 0 EFAULT } {}
-    ? != ( slice_u32_le ( slice_from_vec [u] raw ) 0 ) & val 4294967295 { ^ - 0 EAGAIN } {}
-    ? == time 0 { ^ 0 } {}
-    // FUTEX_WAIT_BITSET has a time to wait until, by CLOCK_REALTIME with 256
-    : i slept ( __sys_sleep p time ? != 0 & op0 256 0 1 == op 9 )
+// as a spurious wake-up. Everything else is Linux's, in its order.
+@ __sys_futex Proc p → i {
+    : i op & ( sys_arg p 1 ) 4294967295
+    : i at ( sys_arg p 0 )
+    : i val ( sys_arg p 2 )
+    : i time ( sys_arg p 3 )
+    // FUTEX_PRIVATE_FLAG 128, FUTEX_CLOCK_REALTIME 256
+    : b mine != 0 & op 128
+    : b by_date != 0 & op 256
+    // FUTEX_WAIT 0, _WAKE 1, _REQUEUE 3, _CMP_REQUEUE 4, _WAIT_BITSET 9,
+    // _WAKE_BITSET 10
+    : i kind & op ~ 384
+    : b waits | == kind 0 == kind 9
+    : b moves | == kind 3 == kind 4
+    ? & waits != time 0 { : i bad ( __bad_time p time ) ? != bad 0 { ^ bad } {} } {}
+    ? | & by_date != kind 9 ! | | | waits moves == kind 1 == kind 10 { ^ - 0 ENOSYS } {}
+    // the last two name some of 32 kinds of waking, not none
+    ? & | == kind 9 == kind 10 == & ( sys_arg p 5 ) 4294967295 0 { ^ - 0 EINVAL } {}
+    // how many to wake, and how many to move
+    ? & moves | < ( sx32 val ) 0 < ( sx32 time ) 0 { ^ - 0 EINVAL } {}
+    : i bad ( __bad_futex p at mine )
+    ? != bad 0 { ^ bad } {}
+    ? moves {
+        : i other ( __bad_futex p ( sys_arg p 4 ) mine )
+        ? != other 0 { ^ other } {}
+    } {}
+    ? | waits == kind 4 {
+        : i is ( __futex_is p at ? waits val ( sys_arg p 5 ) )
+        ? != is 0 { ^ is } {}
+    } {}
+    ? | ! waits == time 0 { ^ 0 } {}
+    // WAIT_BITSET has a time to wait until, WAIT one for how long
+    : i slept ( __sys_sleep p time ? by_date 0 1 == kind 9 )
     ^ ? < slept 0 slept - 0 ETIMEDOUT
 }
 
 // sched_getaffinity: processor 0 alone
-@ __sys_affinity Proc p i size i buf → i {
-    ? | < size 8 != & size 7 0 { ^ - 0 EINVAL } {}
+@ __sys_affinity Proc p i pid i size i buf → i {
+    ? | == size 0 != & size 7 0 { ^ - 0 EINVAL } {}
+    ? ! ( __is_me pid ) { ^ - 0 ESRCH } {}
     : ( Vec u ) o ( vec_new [u] )
     ( bytes_push_u64_le o # u64 1 )
     ^ ? ( mem_write . p m buf ( slice_from_vec [u] o ) F ) 8 - 0 EFAULT

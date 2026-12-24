@@ -71,27 +71,35 @@ $ `linux_file.nu`
     ^ -1
 }
 
+// The checks are Linux's, in its order: which error a call with several
+// faults gets is part of the answer.
 @ sys_mmap Proc p i addr i len0 i prot i flags i fd i off → i {
-    ? | <= len0 0 > len0 ( pst p P_MAP_MAX ) { ^ - 0 EINVAL } {}
-    // MAP_SHARED, MAP_PRIVATE or MAP_SHARED_VALIDATE
-    ? | == & flags 15 0 > & flags 15 3 { ^ - 0 EINVAL } {}
-    : i len ( page_up len0 )
+    ? != & off PAGE_MASK 0 { ^ - 0 EINVAL } {}
     : b fixed != & flags | MAP_FIXED MAP_FIXED_NOREPLACE 0
     : b anon != & flags MAP_ANONYMOUS 0
     ? & ! anon ! ( file_open_at p fd ) { ^ - 0 EBADF } {}
-    ? & ! anon | < off 0 != & off PAGE_MASK 0 { ^ - 0 EINVAL } {}
-    // files are for reading: no writes that others are to see
-    ? & ! anon & != 0 & flags MAP_SHARED != 0 & prot 2 { ^ - 0 EACCES } {}
+    ? == len0 0 { ^ - 0 EINVAL } {}
+    // a page more than there may be is as good as any other hopeless length
+    ? ! ( user_range p 0 len0 ) { ^ - 0 ENOMEM } {}
+    : i len ( page_up len0 )
+    ? & fixed ! ( user_range p addr len ) { ^ - 0 ENOMEM } {}
     ? & fixed != & addr PAGE_MASK 0 { ^ - 0 EINVAL } {}
-    : ~ i va addr
+    ? & & fixed != & flags MAP_FIXED_NOREPLACE 0 ! ( range_free p addr len ) { ^ ? > >> len PAGE_LOG2 ( ctl . p m M_PAGE_LIMIT ) - 0 ENOMEM - 0 EEXIST } {}
+    // MAP_SHARED, MAP_PRIVATE or, for a file, MAP_SHARED_VALIDATE
+    : i type & flags 15
+    ? ! | | == type MAP_SHARED == type 2 & == type 3 ! anon { ^ - 0 EINVAL } {}
+    ? < off 0 { ^ - 0 EINVAL } {}
+    // files are for reading: no writes that others are to see
+    ? & ! anon & != type 2 != 0 & prot 2 { ^ - 0 EACCES } {}
+    // a hint is an address on a page
+    : ~ i va ? fixed addr & addr -4096
     ? fixed {
         // what is there goes only when something can take its place
         ? ! ( mem_fits . p m va len ) { ^ - 0 ENOMEM } {}
-        ? & != & flags MAP_FIXED_NOREPLACE 0 ! ( range_free p va len ) { ^ - 0 17 } {}
         ( mem_unmap . p m va len )
     } {
         // a hint that is free is taken, as Linux takes it
-        ? ! & & != va 0 == & va PAGE_MASK 0 ( range_free p va len ) {
+        ? ! & != va 0 ( range_free p va len ) {
             = va ( find_room p len )
             ? < va 0 { ^ - 0 ENOMEM } {}
         } {}
@@ -112,30 +120,52 @@ $ `linux_file.nu`
     ^ ? ( mem_unmap . p m va ( page_up len ) ) 0 - 0 EINVAL
 }
 
-// madvise. MADV_DONTNEED (4) is more than advice: private memory reads as
-// zeros afterwards, and a file's as the file, which no copy can promise.
+// madvise. MADV_NORMAL 0 to MADV_WILLNEED 3, MADV_FREE 8 and MADV_DONTFORK 10
+// to MADV_PAGEOUT 21 ask for nothing one could see here. MADV_DONTNEED 4 is
+// more than advice: private memory reads as zeros afterwards, and a file's
+// as the file, which no copy can promise. MADV_REMOVE 9 empties what is
+// shared, and that alone. Holes are passed over and told of.
 @ sys_madvise Proc p i va i len i advice → i {
+    ? ! | & >= advice 0 <= advice 4 & >= advice 8 <= advice 21 { ^ - 0 EINVAL } {}
     ? | != & va PAGE_MASK 0 < len 0 { ^ - 0 EINVAL } {}
     ? == len 0 { ^ 0 } {}
-    ? ! ( mem_allows . p m va ( page_up len ) PG_MAP ) { ^ - 0 ENOMEM } {}
-    ? != advice 4 { ^ 0 } {}
-    ? ( __any_page p va ( page_up len ) PG_FILE ) { ^ - 0 EINVAL } {}
-    // what is shared stays
-    : ~ i pg >> va PAGE_LOG2
-    : i end + pg >> ( page_up len ) PAGE_LOG2
-    ~ < pg end {
-        ? == 0 & ( cg . . p m pages pg ) PG_SHARED { ( mem_zero . p m << pg PAGE_LOG2 PAGE_SIZE ) } {}
-        = pg + pg 1
+    // longer than all memory there may be: not worth a look at every page
+    ? | ! ( user_range p va ( page_up len ) ) > >> len PAGE_LOG2 ( ctl . p m M_PAGE_LIMIT ) { ^ - 0 ENOMEM } {}
+    // MADV_FREE and MADV_WIPEONFORK are for memory nobody shares
+    : i unfit ?? advice { 4 → PG_FILE 8 → | PG_FILE PG_SHARED 18 → | PG_FILE PG_SHARED _ → 0 }
+    : ~ i r 0
+    : ~ i at va
+    ~ < at + va ( page_up len ) {
+        : i flags ( cg . . p m pages >> at PAGE_LOG2 )
+        ? == & flags PG_MAP 0 { = r - 0 ENOMEM } {
+            : b shared != & flags PG_SHARED 0
+            ? != & flags unfit 0 { ^ - 0 EINVAL } {}
+            ? == advice 9 {
+                ? != & flags PG_FILE 0 { ^ - 0 EACCES } {}
+                ? ! shared { ^ - 0 EINVAL } {}
+            } {}
+            ? | & == advice 4 ! shared == advice 9 { ( mem_zero . p m at PAGE_SIZE ) } {}
+        }
+        = at + at PAGE_SIZE
     }
-    ^ 0
+    ^ r
 }
 
-@ sys_mprotect Proc p i va i len i prot → i {
+// mprotect: page after page, up to the first that is not there or may not
+// have it, as Linux leaves it, too
+@ sys_mprotect Proc p i va i len0 i prot → i {
     ? != & va PAGE_MASK 0 { ^ - 0 EINVAL } {}
-    ? == len 0 { ^ 0 } {}
-    ? ! ( mem_allows . p m va ( page_up len ) PG_MAP ) { ^ - 0 ENOMEM } {}
-    ? & != 0 & prot 2 ( __any_page p va ( page_up len ) | PG_FILE PG_SHARED ) { ^ - 0 EACCES } {}
-    ^ ? ( mem_protect . p m va ( page_up len ) ( prot_flags prot ) ) 0 - 0 ENOMEM
+    ? == len0 0 { ^ 0 } {}
+    : i len ( page_up len0 )
+    ? <= len 0 { ^ - 0 ENOMEM } {}
+    // PROT_SEM 8 is allowed and means nothing
+    ? != & prot -16 0 { ^ - 0 EINVAL } {}
+    : i shut ? != & prot 2 0 | PG_FILE PG_SHARED -1
+    : ~ i good 0
+    ~ & & < good len ( mem_allows . p m + va good 1 PG_MAP ) != & ( cg . . p m pages >> + va good PAGE_LOG2 ) shut shut { = good + good PAGE_SIZE }
+    ? & > good 0 ! ( mem_protect . p m va good ( prot_flags prot ) ) { ^ - 0 ENOMEM } {}
+    ? == good len { ^ 0 } {}
+    ^ ? ( mem_allows . p m + va good 1 PG_MAP ) - 0 EACCES - 0 ENOMEM
 }
 
 // Has a page of [va, va + len) all of these flags?
@@ -169,11 +199,13 @@ $ `linux_file.nu`
 @ sys_mremap Proc p i va i old0 i new0 i flags → i {
     // MREMAP_FIXED and MREMAP_DONTUNMAP are not here
     ? != 0 & flags -2 { ^ - 0 EINVAL } {}
-    ? | | != & va PAGE_MASK 0 <= new0 0 <= old0 0 { ^ - 0 EINVAL } {}
-    ? | > new0 ( pst p P_MAP_MAX ) > old0 ( pst p P_MAP_MAX ) { ^ - 0 ENOMEM } {}
+    ? | | != & va PAGE_MASK 0 == new0 0 ! ( user_range p 0 new0 ) { ^ - 0 EINVAL } {}
+    ? ! ( mem_allows . p m va 1 PG_MAP ) { ^ - 0 EFAULT } {}
+    // no old length asks for a second view, of shared memory only; there is none
     : i old ( page_up old0 )
+    ? == old 0 { ^ ? ( __any_page p va PAGE_SIZE PG_SHARED ) - 0 ENOMEM - 0 EINVAL } {}
+    ? ! ( user_range p va old0 ) { ^ - 0 EINVAL } {}
     : i new ( page_up new0 )
-    ? ! ( mem_allows . p m va old PG_MAP ) { ^ - 0 EFAULT } {}
     ? <= new old {
         ? < new old { ( mem_unmap . p m + va new - old new ) } {}
         ^ va
