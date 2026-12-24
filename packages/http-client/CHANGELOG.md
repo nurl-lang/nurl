@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.3.10] — 2026-12-23
+
+Requires NURL 0.107.0 (stdlib/ext/http_pure.nu's `hp_conn_from_tcp`, `hp_conn_set_deadline` and `hp_stream_open_on_pieces`).
+
+### Added
+
+- **`http_client_set_total_timeout c ms`: the longest a whole request may take** (AGORA-1589), from the name lookup to the last byte of the body, redirects included. `http_client_set_timeout` limits each read and write, so a server that sent a byte now and then could hold a request for as long as it liked. A request that runs out of time answers `HcTimeout`, on HTTP/1.1, HTTP/2 and HTTP/3.
+- **`http_client_request_pieces`: a request whose body lies in several places** (AGORA-1589), a `( Vec ( Slice u ) )`. Over HTTP/1.1 each piece is sent from where it is.
+
+### Security
+
+- **A redirect to another origin takes no credentials along** (AGORA-1589). The caller's `Authorization`, `Proxy-Authorization` and `Cookie` headers went to whatever host a server pointed at. An origin is a scheme, a host and a port.
+
+### Fixed
+
+- **A redirect that turns a request into a GET drops its body** (AGORA-1589), and the headers that describe it. After a 303, or a 301 or 302 to a POST, the body was sent again, to wherever the redirect pointed.
+
+### Changed
+
+- A body is sent from where it lies over HTTP/1.1. It was copied behind the request's head first.
+
+- A connection to an `https` origin is dialed as one to an `http` origin is, through the client's dialer, and the TLS handshake runs over it. The name lookup and the handshake have a time limit where the request has one.
+
 ## [0.3.9] — 2026-12-19
 
 Requires NURL 0.83.0 (std/net's `NetDialer`: `net_dial`, std/net_sim.nu's `netsim_dialer`; stdlib/ext/http_pure.nu's `hp_conn_open_with`).

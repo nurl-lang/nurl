@@ -151,6 +151,8 @@ $ `stdlib/core/slice.nu`
     i follow  // follow redirects (1) or return the 3xx (0)
     i max_redirects
     i timeout_ms  // per read/write deadline; 0 = none
+    i total_ms  // the whole request, redirects included; 0 = none
+    i until  // …the one under way: monotonic ns; 0 = none
     i decompress  // request + decode gzip/deflate (1) or leave bodies raw (0)
     i body_max  // response body cap in bytes; 0 = unlimited
     String ua
@@ -177,7 +179,7 @@ $ `stdlib/core/slice.nu`
 
 @ http_client_new → HttpClient {
     ^ @ HttpClient { ( locked_new [HttpClientImpl] @ HttpClientImpl {
-            ( cookie_jar_new ) ( vec_new [HcOriginImpl] ) 1 1 10 30000 1 0
+            ( cookie_jar_new ) ( vec_new [HcOriginImpl] ) 1 1 10 30000 0 0 1 0
             ( string_from `nurl-http-client/0.1` ) 0 0 0 1 ( net_dialer_kernel ) } ) }
 }
 
@@ -224,6 +226,28 @@ $ `stdlib/core/slice.nu`
     = . c timeout_ms ms
     ( locked_restore [HttpClientImpl] . c__h l c )
 }
+
+// The longest a whole request may take, in milliseconds (0 = no limit, the
+// default): the name lookup, the connection, the TLS handshake, every
+// redirect, and the last byte of the body. A server that sends one byte now
+// and then keeps every read within http_client_set_timeout; this ends it,
+// with HcTimeout.
+@ http_client_set_total_timeout HttpClient c__h i ms → v {
+    : ~ HttpClientImpl c ( locked_take [HttpClientImpl] . c__h l )
+    = . c total_ms ms
+    ( locked_restore [HttpClientImpl] . c__h l c )
+}
+
+// What a step of the request may still take, in ms: the total's rest or
+// `ms`, whichever is less (0 = no limit), and never 0 for a rest that is up.
+@ __hc_left HttpClientImpl c i ms → i {
+    ? == . c until 0 { ^ ms } {}
+    : i left / - . c until ( monotonic_ns ) 1000000
+    : i some ? < left 1 1 left
+    ^ ? & > ms 0 < ms some ms some
+}
+
+@ __hc_late HttpClientImpl c → b { ^ & != . c until 0 >= ( monotonic_ns ) . c until }
 
 // Offer and decode gzip/deflate bodies (default) or leave the body as
 // the wire carried it (the caller then owns Content-Encoding).
@@ -356,10 +380,13 @@ $ `stdlib/core/slice.nu`
 
 // ── Establishing a connection for an origin ───────────────────────────
 
-// TLS to host:port over a connection `d` dials (not the kernel's).
-@ __hc_tls_dialed NetDialer d s host i port ( Vec u ) sess i verify → !TlsConn TlsErr {
-    ?? ( net_dial d host port 0 ) {
-        T conn → { ^ ( tls_attach_conn conn host `http/1.1` sess != verify 0 0 ) }
+// TLS to host:port, the lookup and both handshakes within the request's time.
+// HTTP/2's reader polls a socket, so a dialer other than the kernel's is
+// offered HTTP/1.1 alone.
+@ __hc_tls_dialed HttpClientImpl c s host i port ( Vec u ) sess → !TlsConn TlsErr {
+    : s alpn ? ( net_dialer_is_kernel . c dialer ) `h2 http/1.1` `http/1.1`
+    ?? ( net_dial . c dialer host port ( __hc_left c 0 ) ) {
+        T conn → { ^ ( tls_attach_conn conn host alpn sess != . c verify 0 . c until ) }
         F _ → { ^ @ !TlsConn TlsErr { F # TlsErr TlsConnect } }
     }
 }
@@ -373,13 +400,10 @@ $ `stdlib/core/slice.nu`
     ? | ( opt_is_some [H2Client] . o h2 ) ( opt_is_some [HttpConn] . o h1 ) { ^ 0 } {}
     ? != . o is_https 0 {
         : ( Vec u ) sess ? != . c resume 0 ( hp_session_lookup ( string_data . o host ) . o port ) ( vec_new [u] )
-        // Through another dialer the handshake runs over the connection it
-        // made (agora #250, #289). HTTP/2's reader polls a socket handle, so
-        // there only http/1.1 is offered.
-        : !TlsConn TlsErr tr ? ( net_dialer_is_kernel . c dialer ) ( tls_connect_full ( string_data . o host ) . o port ( string_data . o host ) `h2 http/1.1` sess . c verify ) ( __hc_tls_dialed . c dialer ( string_data . o host ) . o port sess . c verify )
+        : !TlsConn TlsErr tr ( __hc_tls_dialed c ( string_data . o host ) . o port sess )
         ( vec_free [u] sess )
         ?? tr {
-            F e → { ^ ?? e { TlsBadCert → 3 TlsConnect → 1 _ → 3 } }
+            F e → { ^ ? ( __hc_late c ) 2 ?? e { TlsBadCert → 3 TlsConnect → 1 _ → 3 } }
             T tc → {
                 = . o pq_tcp ? ( tls_is_post_quantum tc ) 1 0
                 : b is_h2 ( tls_alpn_is tc `h2` )
@@ -396,7 +420,7 @@ $ `stdlib/core/slice.nu`
                     }
                 } {
                     : HttpConn hc ( hp_conn_from_tls tc ( string_data . o host ) . o port )
-                    ? > . c timeout_ms 0 { ( hp_conn_set_timeout hc . c timeout_ms ) } {}
+                    ( hp_conn_set_timeout hc ( __hc_left c . c timeout_ms ) )
                     = . o h1 @ ?HttpConn { T hc }
                     = . o proto 1
                     ^ 0
@@ -405,11 +429,11 @@ $ `stdlib/core/slice.nu`
         }
     } {}
     // Plaintext HTTP/1.1, dialed through the client's dialer.
-    : !HttpConn i co ( hp_conn_open_with . c dialer 0 ( string_data . o host ) . o port ( string_data . o host ) 0 )
-    ?? co {
-        F e → { ^ ? == e 1 1 6 }
-        T conn → {
-            ? > . c timeout_ms 0 { ( hp_conn_set_timeout conn . c timeout_ms ) } {}
+    ?? ( net_dial . c dialer ( string_data . o host ) . o port ( __hc_left c 0 ) ) {
+        F _ → { ^ ? ( __hc_late c ) 2 1 }
+        T tcp → {
+            : HttpConn conn ( hp_conn_from_tcp tcp ( string_data . o host ) . o port )
+            ( hp_conn_set_timeout conn ( __hc_left c . c timeout_ms ) )
             = . o h1 @ ?HttpConn { T conn }
             = . o proto 1
             ^ 0
@@ -479,7 +503,7 @@ $ `stdlib/core/slice.nu`
 //
 // Returns the unified HttpResponse or an HttpClientErr. `user` headers
 // are BORROWED-consumed (freed here). `body` is BORROWED.
-@ __hc_do inout HttpClientImpl c inout HcOriginImpl o s method s path ( Vec Header ) user ( Vec u ) body → !HttpResponse HttpClientErr {
+@ __hc_do inout HttpClientImpl c inout HcOriginImpl o s method s path ( Vec Header ) user ( Vec ( Slice u ) ) body → !HttpResponse HttpClientErr {
     // HTTP/3 first when the origin advertised it (or QUIC-first was asked
     // for), unless a QUIC attempt already failed here.
     ? & & & != . o is_https 0 != . c h3_mode 2 == . o h3_failed 0 ( net_dialer_is_kernel . c dialer ) {
@@ -489,7 +513,7 @@ $ `stdlib/core/slice.nu`
             = . c last_proto 3
             = . c last_pq . o pq
             : ~ i h3e 0
-            ?? ( __hc_do_h3 c o method path user body ) {
+            ?? ( __hc_do_h3 c o method path user ( __hc_joined body ) ) {
                 T r → { ( __hc_free_headers user ) ^ ( __hc_decode_response c r method ) }
                 F e → { = h3e e }
             }
@@ -508,7 +532,7 @@ $ `stdlib/core/slice.nu`
     = . c last_proto . o proto
     = . c last_pq . o pq_tcp
     ? == . o proto 2 {
-        ^ ( __hc_do_h2 c o method path user body )
+        ^ ( __hc_do_h2 c o method path user ( __hc_joined body ) )
     } {}
     ^ ( __hc_do_h1 c o method path user body )
 }
@@ -519,7 +543,7 @@ $ `stdlib/core/slice.nu`
 // failed attempt marks the origin TCP-only.
 @ __hc_h3_connect HttpClientImpl c inout HcOriginImpl o → v {
     : i port ? > . o alt_h3_port 0 . o alt_h3_port . o port
-    : i tmo ? > . c timeout_ms 0 . c timeout_ms 10000
+    : i tmo ( __hc_left c ? > . c timeout_ms 0 . c timeout_ms 10000 )
     : H3Client cl ( h3_client_connect ( string_data . o host ) port ( string_data . o host ) . c verify tmo )
     // a null handle: the name did not resolve or no socket was bound; a
     // handshake that did not complete is released with `cl`
@@ -546,7 +570,7 @@ $ `stdlib/core/slice.nu`
     ? ! ( __hc_hlist_has hs `user-agent` ) {
         ( vec_push [Header] hs ( header_new `user-agent` ( string_data . c ua ) ) )
     } {}
-    : i tmo ? > . c timeout_ms 0 . c timeout_ms 60000
+    : i tmo ( __hc_left c ? > . c timeout_ms 0 . c timeout_ms 60000 )
     : !HttpResponse i rr ?? . o h3 {
         T h3 → ( h3_client_request h3 method `https` ( string_data . o host ) path hs body tmo )
         F → @ !HttpResponse i { F 0 }
@@ -618,7 +642,7 @@ $ `stdlib/core/slice.nu`
 }
 
 // HTTP/1.1 over the pooled keep-alive connection.
-@ __hc_do_h1 HttpClientImpl c inout HcOriginImpl o s method s path ( Vec Header ) user ( Vec u ) body → !HttpResponse HttpClientErr {
+@ __hc_do_h1 HttpClientImpl c inout HcOriginImpl o s method s path ( Vec Header ) user ( Vec ( Slice u ) ) body → !HttpResponse HttpClientErr {
     : String blob ( __hc_h1_headers c ( string_data . o host ) path . o is_https user )
     ( __hc_free_headers user )
     // Detach the pooled conn; hp_stream_release re-pools it if reusable.
@@ -629,7 +653,8 @@ $ `stdlib/core/slice.nu`
             ( string_free blob )
             ^ @ !HttpResponse HttpClientErr { F # HttpClientErr HcConnect }
         } }
-    : HttpStreamState st ( hp_stream_open_on_vec conn method ( string_data . o host ) . o port . o is_https path body ( string_data blob ) ( string_data . c ua ) )
+    ( hp_conn_set_deadline conn . c until )
+    : HttpStreamState st ( hp_stream_open_on_pieces conn method ( string_data . o host ) . o port . o is_https path body ( string_data blob ) ( string_data . c ua ) )
     ( string_free blob )
     ? > . c body_max 0 { ( hp_stream_set_body_max st . c body_max ) } {}
     ~ == ( hp_stream_finished st ) 0 { ( hp_stream_pump st ) }
@@ -705,15 +730,16 @@ $ `stdlib/core/slice.nu`
     : !i H2ClientErr sr ( h2_client_submit h2 method scheme ( string_data . o host ) path hs bcopy )
     ( __hc_free_headers hs )
     ?? sr {
-        F _ → { ( __hc_origin_drop_conn o ) ^ @ !HttpResponse HttpClientErr { F # HttpClientErr HcProtocol } }
+        F e → { ( __hc_origin_drop_conn o ) ^ @ !HttpResponse HttpClientErr { F ( __hc_h2_err c e ) } }
         T sid → {
+            ? != . c until 0 { ?? ( h2_client_set_stream_deadline h2 sid . c until ) { T _ → {} F _ → {} } } {}
             : !v H2ClientErr rr ( h2_client_run_until_complete h2 )
             ?? rr {
-                F e → { ( __hc_origin_drop_conn o ) ^ @ !HttpResponse HttpClientErr { F ( __hc_h2_err e ) } }
+                F e → { ( __hc_origin_drop_conn o ) ^ @ !HttpResponse HttpClientErr { F ( __hc_h2_err c e ) } }
                 T _ → {
                     : !HttpResponse H2ClientErr tr ( h2_client_take_response h2 sid )
                     ?? tr {
-                        F e → { ^ @ !HttpResponse HttpClientErr { F ( __hc_h2_err e ) } }
+                        F e → { ^ @ !HttpResponse HttpClientErr { F ( __hc_h2_err c e ) } }
                         T resp → { ^ ( __hc_decode_response c resp method ) }
                     }
                 }
@@ -722,7 +748,8 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-@ __hc_h2_err H2ClientErr e → HttpClientErr {
+@ __hc_h2_err HttpClientImpl c H2ClientErr e → HttpClientErr {
+    ? ( __hc_late c ) { ^ # HttpClientErr HcTimeout } {}
     ^ ?? e {
         H2CConnect → # HttpClientErr HcConnect
         H2CTls → # HttpClientErr HcTls
@@ -839,16 +866,28 @@ $ `stdlib/core/slice.nu`
     ^ | == sc 307 == sc 308
 }
 
-// The one entry point: send `method` to `url` with `body` and the caller's
-// `headers`, following redirects and carrying cookies. `headers` is
-// consumed (freed); `body` is borrowed.
-@ http_client_request HttpClient c__h s method s url sink ( Vec Header ) headers ( Vec u ) body → !HttpResponse HttpClientErr {
+// Send `method` to `url` with `body` and the caller's `headers`, following
+// redirects and carrying cookies. `headers` is consumed (freed); `body` is
+// borrowed.
+@ http_client_request HttpClient c s method s url sink ( Vec Header ) headers ( Vec u ) body → !HttpResponse HttpClientErr {
+    : ( Vec ( Slice u ) ) whole ( vec_new [( Slice u )] )
+    ? > ( vec_len [u] body ) 0 { ( vec_push [( Slice u )] whole ( slice_from_vec [u] body ) ) } {}
+    ^ ( http_client_request_pieces c method url headers whole )
+}
+
+// The same with a body that lies in several places, its pieces in order. Over
+// HTTP/1.1 each is sent from where it is; over HTTP/2 and 3 they are put
+// together first.
+@ http_client_request_pieces HttpClient c__h s method s url sink ( Vec Header ) headers ( Vec ( Slice u ) ) body → !HttpResponse HttpClientErr {
     // The client is checked out for the whole request (redirects included)
     // and back in before the result is returned.
     : ~ HttpClientImpl c ( locked_take [HttpClientImpl] . c__h l )
+    = . c until ? > . c total_ms 0 + ( monotonic_ns ) * . c total_ms 1000000 0
     : ~ String cur_url ( string_from url )
     : ~ String cur_method ( string_from method )
     : ~ i redirects 0
+    : ~ b bodyless F  // a redirect turned the request into a GET
+    : ( Vec ( Slice u ) ) none ( vec_new [( Slice u )] )
     : ~ i result_kind 0  // 0 pending, 1 ok, 2 err
     : ~ i err_code 0
     : ~ HttpResponse out ( response_new 0 )
@@ -875,7 +914,7 @@ $ `stdlib/core/slice.nu`
                     : ~ HcOriginImpl o ( __hc_origin_take c scheme ( string_data . u host ) port )
                     // Copy the header list per attempt (each __hc_do consumes it).
                     : ( Vec Header ) attempt ( __hc_clone_headers headers )
-                    : !HttpResponse HttpClientErr rr ( __hc_do c o ( string_data cur_method ) ( string_data tgt ) attempt body )
+                    : !HttpResponse HttpClientErr rr ( __hc_do c o ( string_data cur_method ) ( string_data tgt ) attempt ? bodyless none body )
                     ?? rr {
                         F e → {
                             = result_kind 2
@@ -895,6 +934,7 @@ $ `stdlib/core/slice.nu`
                                     F _ → { ( http_response_free out ) = result_kind 1 = out resp = looping F }
                                     T nus → {
                                         ( http_response_free resp )
+                                        : b elsewhere ?? ( url_parse ( string_data nus ) ) { T v → ! ( _hp_same_origin u v ) F → T }
                                         ( string_free cur_url )
                                         = cur_url nus
                                         = redirects + redirects 1
@@ -904,6 +944,8 @@ $ `stdlib/core/slice.nu`
                                             ( string_free cur_method )
                                             = cur_method ( string_from `GET` )
                                         } {}
+                                        ? to_get { = bodyless T } {}
+                                        ( vec_retain [Header] headers \ Header h → b { ^ ! ( _hp_redirect_drops ( string_data . h name ) elsewhere bodyless ) } )
                                     }
                                 }
                             } {
@@ -952,6 +994,12 @@ $ `stdlib/core/slice.nu`
         HcOther → 8
         HcDecode → 9
     }
+}
+
+@ __hc_joined ( Vec ( Slice u ) ) pieces → ( Vec u ) {
+    : ( Vec u ) out ( vec_new [u] )
+    ~ piece pieces { ( bytes_extend_slice out piece ) }
+    ^ out
 }
 
 @ __hc_clone_headers ( Vec Header ) hs → ( Vec Header ) {

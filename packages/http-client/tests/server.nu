@@ -42,6 +42,12 @@ $ `../../http/src/http.nu`
     ^ ( response_text 200 `arrived` )
 }
 
+// An answer that takes its time.
+@ h_slow HttpRequest req Params p → HttpResponse {
+    ( sleep_ms 1500 )
+    ^ ( response_text 200 `at last` )
+}
+
 // A relative redirect from a subpath (RFC 3986 §5.2 merge).
 @ h_deep_redir HttpRequest req Params p → HttpResponse {
     : HttpResponse r ( response_new 302 )
@@ -58,6 +64,37 @@ $ `../../http/src/http.nu`
     : HttpResponse r ( response_new 303 )
     ( response_set_header r `Location` `/dest` )
     ^ r
+}
+
+// What a redirect brought along: the method, the headers that may be a secret
+// or that describe a body, and the body's length.
+@ h_seen HttpRequest req Params p → HttpResponse {
+    : String out ( string_clone . req method )
+    ~ h . req headers {
+        : String n ( string_to_lower ( string_clone . h name ) )
+        ? | | | | ( string_starts_with n `x-kept` ) ( string_starts_with n `authorization` ) ( string_starts_with n `cookie` ) ( string_starts_with n `proxy-` ) ( string_starts_with n `content-` ) {
+            ( string_push_char out 32 )
+            ( string_append out n )
+        } {}
+    }
+    ( string_push_str out ` body ` )
+    ( string_push_int out ( vec_len [u] . req body ) )
+    ^ ( response_text 200 ( string_data out ) )
+}
+
+// Off to /seen: at this origin with `status`, or at another one, this server
+// by its other name (the query is its port).
+@ to_seen i status s where → HttpResponse {
+    : HttpResponse r ( response_new status )
+    ( response_set_header r `Location` where )
+    ^ r
+}
+
+@ h_away HttpRequest req Params p → HttpResponse {
+    : String where ( string_from `http://localhost:` )
+    ( string_append where . req query )
+    ( string_push_str where `/seen` )
+    ^ ( to_seen 307 ( string_data where ) )
 }
 
 @ h_setcookie HttpRequest req Params p → HttpResponse {
@@ -134,12 +171,18 @@ $ `../../http/src/http.nu`
     ( http_app_get a `/a/b/deep` \ HttpRequest req Params p → HttpResponse { ^ ( h_deep_redir req p ) } )
     ( http_app_get a `/a/b/sib` \ HttpRequest req Params p → HttpResponse { ^ ( h_deep_sib req p ) } )
     ( http_app_post a `/post303` \ HttpRequest req Params p → HttpResponse { ^ ( h_post303 req p ) } )
+    ( http_app_get a `/seen` \ HttpRequest req Params p → HttpResponse { ^ ( h_seen req p ) } )
+    ( http_app_post a `/seen` \ HttpRequest req Params p → HttpResponse { ^ ( h_seen req p ) } )
+    ( http_app_post a `/seen303` \ HttpRequest req Params p → HttpResponse { ^ ( to_seen 303 `/seen` ) } )
+    ( http_app_post a `/seen307` \ HttpRequest req Params p → HttpResponse { ^ ( to_seen 307 `/seen` ) } )
+    ( http_app_post a `/away` \ HttpRequest req Params p → HttpResponse { ^ ( h_away req p ) } )
     ( http_app_get a `/setcookie` \ HttpRequest req Params p → HttpResponse { ^ ( h_setcookie req p ) } )
     ( http_app_get a `/readcookie` \ HttpRequest req Params p → HttpResponse { ^ ( h_readcookie req p ) } )
     ( http_app_get a `/gzip` \ HttpRequest req Params p → HttpResponse { ^ ( h_gzip req p ) } )
     ( http_app_get a `/deflate` \ HttpRequest req Params p → HttpResponse { ^ ( h_compression 0 ) } )
     ( http_app_get a `/gzip-bad` \ HttpRequest req Params p → HttpResponse { ^ ( h_compression 1 ) } )
     ( http_app_get a `/gzip-large` \ HttpRequest req Params p → HttpResponse { ^ ( h_compression 2 ) } )
+    ( http_app_get a `/slow` \ HttpRequest req Params p → HttpResponse { ^ ( h_slow req p ) } )
     ( http_app_get a `/gzip-wrong-format` \ HttpRequest req Params p → HttpResponse { ^ ( h_compression 3 ) } )
     ( http_app_post a `/echo` \ HttpRequest req Params p → HttpResponse { ^ ( h_echo_body req p ) } )
 }

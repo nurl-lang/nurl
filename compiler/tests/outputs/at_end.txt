@@ -1,0 +1,13 @@
+COMPILE OK
+LINK OK
+EXIT 3
+OUTPUT
+in the scope
+at the end: a scope of its own
+at the end: a panic that is caught
+after the panic
+at the end: the scope around it
+at the end: the scope that called exit
+at the end: registered last
+nurl: panic in at_end code: in the code itself
+at the end: registered first

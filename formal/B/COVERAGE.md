@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 39, of which 29 hold raw code; with at least one named function: 34; with none: 5.
-- **Functions in those files**: 1523; named in `formal/B/`: 315.
+- **Files listed**: 41, of which 31 hold raw code; with at least one named function: 34; with none: 7.
+- **Functions in those files**: 1629; named in `formal/B/`: 315.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -28,10 +28,11 @@ function has no model at all.
 | `stdlib/core/slice.nu` | no | 34 | 6 | 28 |
 | `stdlib/core/string.nu` | yes | 77 | 33 | 44 |
 | `stdlib/core/symtab.nu` | yes | 11 | 10 | 1 |
-| `stdlib/core/vec.nu` | yes | 82 | 38 | 44 |
+| `stdlib/core/vec.nu` | yes | 83 | 38 | 45 |
 | `stdlib/std/aes_gcm.nu` | yes | 97 | 8 | 89 |
 | `stdlib/std/arc.nu` | yes | 19 | 10 | 9 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
+| `stdlib/std/at_end.nu` | yes | 2 | 0 | 2 |
 | `stdlib/std/btree.nu` | no | 47 | 8 | 39 |
 | `stdlib/std/chacha20poly1305.nu` | yes | 67 | 11 | 56 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
@@ -54,10 +55,11 @@ function has no model at all.
 | `stdlib/std/set.nu` | no | 23 | 1 | 22 |
 | `stdlib/std/slots.nu` | no | 10 | 4 | 6 |
 | `stdlib/std/sort.nu` | no | 15 | 4 | 11 |
+| `stdlib/std/span_data.nu` | yes | 16 | 0 | 16 |
 | `stdlib/std/term.nu` | yes | 42 | 5 | 37 |
-| `stdlib/std/thread.nu` | yes | 55 | 2 | 53 |
+| `stdlib/std/thread.nu` | yes | 56 | 2 | 54 |
 | `stdlib/std/tls.nu` | yes | 198 | 4 | 194 |
-| `stdlib/std/trace.nu` | yes | 5 | 0 | 5 |
+| `stdlib/std/trace.nu` | yes | 91 | 0 | 91 |
 | `stdlib/std/udp.nu` | yes | 48 | 3 | 45 |
 
 ## `stdlib/core/box.nu`
@@ -112,7 +114,7 @@ Not named: `__sym_hash_n`.
 
 Named: `alloc_size`, `alloc_count_add`, `alloc_grow_cap`, `alloc_grow_pow2`, `__vec_grow_cap`, `__vec_place`, `__vec_grow`, `__vec_grow_to`, `vec_new`, `vec_with_cap`, `_vec_with_room`, `vec_borrow_raw`, `vec_zeroed`, `vec_len`, `vec_data`, `vec_get`, `vec_at`, `vec_put`, `vec_set`, `vec_push`, `vec_insert`, `vec_remove`, `vec_pop`, `vec_clear`, `__vec_release_from`, `vec_truncate`, `vec_set_len`, `vec_swap`, `vec_reserve`, `_vec_reserve_more`, `vec_shrink_to_fit`, `__vec_extend_move`, `vec_append`, `vec_split_off_packed`, `vec_with_cap_packed`, `__vec_pack_new`, `vec_free`, `vec_clone`.
 
-Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowed`, `__alloc_size_panic`, `__alloc_count_panic`, `vec_borrow_into`, `__vec_point_at`, `_vec_ctl_reserve`, `_vec_ctl_reserve_to`, `vec_unstash`, `vec_stash`, `vec_cap`, `vec_is_empty`, `__vec_index_panic`, `__vec_index_panic_at`, `vec_at_loc`, `vec_put_loc`, `vec_update`, `vec_apply`, `vec_replace`, `vec_push_word_u8`, `vec_iota`, `vec_reverse`, `vec_resize_zeroed`, `vec_extend_range`, `vec_extend`, `vec_free_with`, `vec_clone_with`, `vec_each`, `vec_fold`, `vec_map`, `vec_filter`, `vec_filter_with`, `vec_find`, `vec_any`, `vec_contains`, `vec_index_of`, `vec_eq`, `vec_all`, `vec_retain`, `vec_put_back`, `once_published`, `vec_publish_once`.
+Not named: `__vec_data_raw`, `__vec_len_raw`, `__vec_cap_raw`, `__vec_is_borrowed`, `__alloc_size_panic`, `__alloc_count_panic`, `vec_borrow_into`, `__vec_point_at`, `_vec_ctl_reserve`, `_vec_ctl_reserve_to`, `vec_unstash`, `vec_stash`, `vec_cap`, `vec_is_empty`, `_vec_prefetch_end`, `__vec_index_panic`, `__vec_index_panic_at`, `vec_at_loc`, `vec_put_loc`, `vec_update`, `vec_apply`, `vec_replace`, `vec_push_word_u8`, `vec_iota`, `vec_reverse`, `vec_resize_zeroed`, `vec_extend_range`, `vec_extend`, `vec_free_with`, `vec_clone_with`, `vec_each`, `vec_fold`, `vec_map`, `vec_filter`, `vec_filter_with`, `vec_find`, `vec_any`, `vec_contains`, `vec_index_of`, `vec_eq`, `vec_all`, `vec_retain`, `vec_put_back`, `once_published`, `vec_publish_once`.
 
 ## `stdlib/std/aes_gcm.nu`
 
@@ -131,6 +133,12 @@ Not named: `arc_zero`, `arc_strong`, `arc_set`, `Arc_share`, `arc_free`, `arc_fr
 Named: none.
 
 Not named: none.
+
+## `stdlib/std/at_end.nu`
+
+Named: none.
+
+Not named: `AtEnd_drop`, `at_end`.
 
 ## `stdlib/std/btree.nu`
 
@@ -264,6 +272,12 @@ Named: `__sort_insertion`, `SortMergeHole_drop`, `__sort_merge_tail`, `sort_by`.
 
 Not named: `__sort_swap`, `__sort_median3`, `__sort_partition`, `__sort_hoare`, `__sort_le`, `__SORT_INSERTION_CUTOFF`, `__sort_sift`, `__sort_heap`, `__sort_qs`, `__sort_run`, `binary_search`.
 
+## `stdlib/std/span_data.nu`
+
+Named: none.
+
+Not named: `trace_default_limits`, `TraceSpanRef_share`, `TraceSpanRef_drop`, `__span_cell_done`, `_span_cell_new`, `_span_ref_none`, `_span_ref_is_none`, `__span_lock_wait`, `_span_open`, `_span_new_data`, `_span_close`, `__span_has_rest`, `__span_rest_len`, `__status_len`, `__span_put_rest`, `_span_encode`.
+
 ## `stdlib/std/term.nu`
 
 Named: `term_raw_enable`, `term_raw_disable`, `__term_getb`, `__term_read_byte`, `__term_winsz`.
@@ -274,7 +288,7 @@ Not named: `term_read_password`, `term_is_tty`, `term_enable_vt`, `__ansi_csi`, 
 
 Named: `thread_spawn_owned`, `thread_join`.
 
-Not named: `thread_err_name`, `__thread_start`, `__thi`, `__thread_tid`, `thread_spawn`, `thread_null`, `__thread_claim`, `thread_detach`, `Thread_share`, `Thread_drop`, `__sync_block`, `__mutex_obj`, `__cond_obj`, `mutex_new`, `mutex_raw`, `mutex_lock`, `mutex_unlock`, `Mutex_share`, `Mutex_drop`, `mutex_free`, `mutex_with`, `MutexHold_drop`, `__lk_latch`, `__lk`, `LkHold_drop`, `locked_new`, `locked_zero`, `Locked_share`, `Locked_drop`, `locked_with`, `locked_update`, `locked_apply`, `locked_await`, `locked_get`, `locked_set`, `locked_take`, `locked_restore`, `cond_new`, `cond_wait`, `cond_wait_ms`, `cond_signal`, `cond_broadcast`, `Cond_share`, `Cond_drop`, `cond_free`, `sem_new`, `sem_acquire`, `sem_try_acquire`, `sem_release`, `sem_avail`, `Semaphore_share`, `Semaphore_drop`, `sem_free`.
+Not named: `thread_err_name`, `__thread_start`, `__thi`, `__thread_tid`, `thread_spawn`, `thread_null`, `__thread_claim`, `thread_detach`, `thread_ordinal`, `Thread_share`, `Thread_drop`, `__sync_block`, `__mutex_obj`, `__cond_obj`, `mutex_new`, `mutex_raw`, `mutex_lock`, `mutex_unlock`, `Mutex_share`, `Mutex_drop`, `mutex_free`, `mutex_with`, `MutexHold_drop`, `__lk_latch`, `__lk`, `LkHold_drop`, `locked_new`, `locked_zero`, `Locked_share`, `Locked_drop`, `locked_with`, `locked_update`, `locked_apply`, `locked_await`, `locked_get`, `locked_set`, `locked_take`, `locked_restore`, `cond_new`, `cond_wait`, `cond_wait_ms`, `cond_signal`, `cond_broadcast`, `Cond_share`, `Cond_drop`, `cond_free`, `sem_new`, `sem_acquire`, `sem_try_acquire`, `sem_release`, `sem_avail`, `Semaphore_share`, `Semaphore_drop`, `sem_free`.
 
 ## `stdlib/std/tls.nu`
 
@@ -286,7 +300,7 @@ Not named: `_tls_io_wait`, `__tt_word`, `__tt_release`, `__tt`, `tls_err_name`, 
 
 Named: none.
 
-Not named: `__trace_local`, `trace_current`, `trace_active`, `trace_enter`, `trace_with`.
+Not named: `TraceStack_clone`, `TraceStack_drop`, `__trace_local`, `__stack`, `__entry_none`, `__trace_push`, `__trace_push_on`, `__trace_pop`, `trace_current`, `trace_active`, `TraceScope_drop`, `trace_enter`, `trace_with`, `trace_suppress`, `trace_suppressed`, `TraceInstalledSdk_share`, `TraceInstalledSdk_drop`, `__trace_sdks_new`, `trace_install`, `trace_uninstall`, `trace_on`, `trace_clock_sync`, `trace_spec`, `__span_nothing`, `trace_span_none`, `__span_bytes`, `__span_new`, `__span_share`, `__span_begin_plain`, `__span_begin`, `__span_enter`, `__span_take_spec`, `__span_plain`, `__span_under`, `trace_span`, `trace_span_kind`, `trace_span_from`, `trace_span_with`, `__span_from`, `trace_span_current`, `trace_span_nearest`, `__nearest`, `__entry_ref`, `_span_nearest_fill`, `_span_nearest_filled`, `trace_sampler_asks`, `__span_finish`, `__span_panicked`, `trace_panicked`, `trace_end_at`, `trace_end`, `TraceSpan_drop`, `__span_goes`, `__span_has_record`, `trace_recording`, `__span_goes_on`, `trace_span_context`, `trace_str`, `trace_text`, `__span_text`, `trace_int`, `__span_int`, `trace_float`, `__span_float`, `trace_bool`, `__span_bool`, `trace_attrs`, `trace_fill`, `trace_filled`, `__span_fits`, `__attrs_within`, `__span_add_event`, `trace_event_with`, `trace_event`, `__span_add_link`, `trace_link`, `__span_set_name`, `_span_name_words`, `__span_put_name`, `__span_name_room`, `trace_name`, `trace_ok`, `__span_set_error`, `trace_error`, `trace_async_none`, `__span_apart`, `trace_async_span`, `trace_async_span_kind`, `trace_async_span_from`, `trace_async_context`, `trace_async_enter`.
 
 ## `stdlib/std/udp.nu`
 

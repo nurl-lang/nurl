@@ -52,6 +52,30 @@ $ `../src/http_client.nu`
     ( string_free url )
 }
 
+// POST with credentials to a path that redirects; the last answer says what
+// came along.
+@ check_redirected HttpClient c s name String url s want → v {
+    : ( Vec Header ) hs ( vec_new [Header] )
+    ( vec_push [Header] hs ( header_new `Authorization` `Bearer secret` ) )
+    ( vec_push [Header] hs ( header_new `Proxy-Authorization` `Basic secret` ) )
+    ( vec_push [Header] hs ( header_new `X-Kept` `1` ) )
+    ( vec_push [Header] hs ( header_new `Content-Type` `text/plain` ) )
+    ?? ( http_client_request c `POST` ( string_data url ) hs ( bytes_from_str `form` ) ) {
+        T r → {
+            : String got ( http_client_body_str r )
+            ? ( seen_same got want ) { ( ok name ) } { ( bad name ( string_data got ) ) }
+        }
+        F e → { ( bad name ( http_client_err_name e ) ) }
+    }
+}
+
+// The same words, in any order.
+@ seen_same String got s want → b {
+    : ( Vec String ) words ( string_split ( string_from want ) ` ` )
+    ~ w words { ? < ( nurl_str_find ( string_data got ) ( string_data w ) ) 0 { ^ F } {} }
+    ^ == ( string_len got ) ( nurl_str_len want )
+}
+
 @ check_compressed_error HttpClient c s name s scheme i port s path b limit i proto → v {
     : String url ( base scheme port path )
     ?? ( http_client_get c ( string_data url ) ) {
@@ -79,6 +103,14 @@ $ `../src/http_client.nu`
 // connections when that returns — before the next one dials the
 // (single-threaded) test servers.
 @ run_tcp i http_port i https_port → v {
+    // ── what a redirect takes along ──
+    : HttpClient r ( http_client_new )
+    ( check_redirected r `303_is_a_get_without_the_body` ( base `http` http_port `/seen303` ) `GET authorization proxy-authorization x-kept body 0` )
+    ( check_redirected r `307_is_the_same_again` ( base `http` http_port `/seen307` ) `POST authorization proxy-authorization x-kept content-type content-length body 4` )
+    : String away ( base `http` http_port `/away?` )
+    ( string_push_int away http_port )
+    ( check_redirected r `no_credentials_for_another_origin` away `POST x-kept content-type content-length body 4` )
+
     : HttpClient c ( http_client_new )
     ( http_client_set_verify c F )  // self-signed test cert
     // TCP only for this client: the TLS server advertises HTTP/3 with
@@ -202,12 +234,36 @@ $ `../src/http_client.nu`
     ( check_get f `quic_fallback_plain` `http` http_port `/` 200 `root` 1 )
 }
 
+// ── the time a whole request may take: over is over, and the next request
+// starts on its own time ──
+@ run_total s scheme i port i h3 i proto s name → v {
+    : HttpClient c ( http_client_new )
+    ( http_client_set_verify c F )
+    ( http_client_set_h3 c h3 )
+    ( http_client_set_total_timeout c 500 )
+    : String url ( base scheme port `/slow` )
+    : i began ( monotonic_ms )
+    ?? ( http_client_get c ( string_data url ) ) {
+        T r → { ( bad name `an answer that took longer` ) }
+        F e → {
+            : i took - ( monotonic_ms ) began
+            ? & ?? e { HcTimeout → T _ → F } & >= took 450 < took 1400 { ( ok name ) } { ( bad name ( http_client_err_name e ) ) }
+        }
+    }
+    ( http_client_set_total_timeout c 0 )
+    ( check_get c `after_total_timeout` scheme port `/` 200 `root` proto )
+}
+
 @ run i http_port i https_port → v {
     ( run_tcp http_port https_port )
+    ( run_total `http` http_port 2 1 `h1_total_timeout` )
     ? > https_port 0 {
         ( run_altsvc https_port )
         ( run_quic_first https_port )
         ( run_quic_fallback http_port )
+        ( run_total `https` https_port 2 2 `h2_total_timeout` )
+        // (A QUIC request that ran out of time: TCP from then on.)
+        ( run_total `https` https_port 1 2 `h3_total_timeout` )
     } {}
 }
 

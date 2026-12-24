@@ -5,7 +5,7 @@ An HTTP client for NURL over the standard library's client stack: one
 pools connections per origin, can resume TLS sessions, follows redirects,
 keeps a cookie jar and decodes compressed bodies.
 
-**Status:** stable. **Requires:** NURL 0.83.0 or later.
+**Status:** stable. **Requires:** NURL 0.107.0 or later.
 
 ## Install
 
@@ -62,6 +62,7 @@ $ `deps/http-client/src/http_client.nu`
 ( http_client_set_verify c F )          // pinned / self-signed / test servers
 ( http_client_set_h3 c 1 )              // QUIC first (0: after Alt-Svc — default; 2: never)
 ( http_client_set_timeout c 5000 )      // ms; 0 = none on HTTP/1.1, 10 s handshake / 60 s response on HTTP/3
+( http_client_set_total_timeout c 20000 ) // ms for the whole request, connecting and redirects included; 0 = none (default)
 ( http_client_set_follow c F )          // hand a 3xx back instead of following it
 ( http_client_set_max_redirects c 3 )
 ( http_client_set_decompress c F )       // leave bodies as the wire carried them
@@ -89,6 +90,8 @@ c jar` replaces it (to seed a session cookie).
 : s content_type `text/plain`
 : ( Vec u ) body ( vec_new [u] )
 : ( Vec Header ) headers ( vec_new [Header] )
+: ( Vec Header ) others ( vec_new [Header] )
+: ( Vec ( Slice u ) ) pieces ( vec_new [( Slice u )] )
 -->
 ```nurl
 ( http_client_get    c url )
@@ -99,6 +102,7 @@ c jar` replaces it (to seed a session cookie).
 ( http_client_patch  c url body content_type )
 ( http_client_post_str c url `{"a":1}` `application/json` )
 ( http_client_request c method url headers body ) // full control; headers consumed
+( http_client_request_pieces c method url others pieces ) // …a body in several places
 ```
 
 Every call returns `!HttpResponse HttpClientErr`: the standard library's

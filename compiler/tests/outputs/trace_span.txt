@@ -1,0 +1,44 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+it has ended
+another
+
+nothing's is the current one
+current
+one trace
+one trace
+suppressed
+nothing
+-- without an SDK
+it has ended
+the span's own, in the caller's trace
+vendor=opaque
+nothing's is the current one
+apart
+two traces
+one trace
+suppressed
+nothing
+-- with one
+renamed attr .text.abc attr .slice.def attr .half. attr .yes. attr .whole. attr .sixth. event .first event .second.size. link .vendor.opaque.why.5.; kind 1, status 2 no answer; some dropped
+[server] ok attr .told.here; kind 3, status 1
+server attr .told.later; kind 2, status 0
+spec attr .given. link .vendor.opaque5.; kind 4, status 0; from 5 to 9
+under.far; kind 1, status 0
+from.far; kind 5, status 0
+[job] in.the.job; kind 1, status 0
+job attr .step.; kind 1, status 0
+[a.trace.of.its.own;] under.it; kind 3, status 0
+a.trace.of.its.own; kind 2, status 0
+beside; kind 1, status 0
+plain.job; kind 3, status 0
+falls event .exception.exception.type.panic. attr .error.type.panic; kind 1, status 2 over
+caught event .exception.exception.type.panic. attr .error.type.panic; kind 1, status 2 by the code
+-- none sampled
+5009
+by=sampler
+-- a sampler of its own
+asked.for attr .asked.; kind 1, status 0
+-- uninstalled

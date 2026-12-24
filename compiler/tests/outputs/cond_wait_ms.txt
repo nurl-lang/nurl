@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+main gave up in time
+a thread gave up in time
+a fiber gave up in time
+one gave up
+two were woken
+1600 waits are over

@@ -82,6 +82,7 @@ $ `stdlib/std/trace.nu`
     ( parent `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01` )
     ( parent `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00` )
     ( parent `00-ffffffffffffffffffffffffffffffff-ffffffffffffffff-ff` )
+    ( parent `00-0123456789abcdeffedcba9876543210-08192a3b4c5d6e7f-02` )
     ( parent `00-00000000000000000000000000000000-00f067aa0ba902b7-01` )
     ( parent `00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01` )
     ( parent `00-0000000000000000a3ce929d0e0e4736-00f067aa0ba902b7-01` )

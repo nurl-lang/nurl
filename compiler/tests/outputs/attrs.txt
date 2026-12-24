@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+empty:; 0 kept, 0 dropped
+four: b=two a=1 yes=-2 f=-4; 4 kept, 0 dropped
+two replaced: yes=-2 f=-4 b=2 a=one; 4 kept, 0 dropped
+a hundred keys, three times: 100 kept, their values add up to 24950
+two of five characters: two=12345 one=żółty; 2 kept, 1 dropped
+merged into three of three: two=123 one=żół; 2 kept, 1 dropped
+a megabyte is the end: 2 kept, 1 dropped
+not UTF-8: text=k�(�; 1 kept, 0 dropped

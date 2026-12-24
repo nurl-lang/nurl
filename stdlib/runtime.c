@@ -51,6 +51,7 @@
 #  define NURL_CTX_FORK
 #endif
 #include "runtime_context.c"
+#include "runtime_end.c"
 #include "runtime_ffi.c"
 
 /* A Locked's lock (stdlib/std/thread.nu), on this runtime's mutex, its

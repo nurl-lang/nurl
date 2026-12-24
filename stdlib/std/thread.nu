@@ -33,6 +33,10 @@
 //   ( thread_join    Thread t )            → i      (0 ok; -1 err, or already
 //                                                      joined / detached)
 //   ( thread_detach  Thread t )            → v      (no-op once joined / detached)
+//   ( thread_ordinal )                     → i   a small number for the running
+//                                               thread, 0 for the first that asks:
+//                                               which copy of a thing kept once a
+//                                               thread, or a few, it uses
 //   ( mutex_new )                          → Mutex
 //   ( mutex_lock     Mutex m )             → v
 //   ( mutex_unlock   Mutex m )             → v
@@ -368,6 +372,10 @@ $ `stdlib/core/rcbox.nu`
 @ thread_detach Thread t → v {
     ? ( __thread_claim t ) { ( nurl_pthread_detach_ptr ( __thread_tid t ) ) } {}
 }
+
+& `c` @ nurl_thread_ordinal → i
+
+@ thread_ordinal → i { ^ ( nurl_thread_ordinal ) }
 
 @ Thread_share Thread t → Thread { ^ @ Thread { ( shared_clone [ThreadImpl] . t ctl ) } }
 

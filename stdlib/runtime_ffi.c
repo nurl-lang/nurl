@@ -7043,6 +7043,73 @@ static int nurl__signal_arm(int signum) {
 #  endif
 }
 
+/* ── §21b  The end of the program (runtime_end.c) ────────────────────
+ * SIGTERM, SIGINT and SIGHUP end a program that has no handler for them, and
+ * nothing it registered with at_end would run. So the first at_end puts a
+ * handler on each that still has the default disposition: it hands the
+ * signal to a thread that waits for one, which runs the hooks and then ends
+ * the program by that signal, as it would have ended without them. A handler
+ * the program sets, before or after, stands instead. */
+#  ifdef _WIN32
+static BOOL WINAPI nurl__end_console(DWORD ctrl_type) { (void)ctrl_type; nurl__end_run(); return FALSE; }
+void nurl__end_watch(void) { SetConsoleCtrlHandler(nurl__end_console, TRUE); }
+#  else
+static int g_end_pipe[2] = { -1, -1 };
+static volatile sig_atomic_t g_end_signalled;
+static void nurl__end_die(int sig) {
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+/* The second signal does not wait for the hooks. */
+static void nurl__end_on_signal(int sig) {
+    if (g_end_signalled) { nurl__end_die(sig); return; }
+    g_end_signalled = 1;
+    unsigned char b = (unsigned char)sig;
+    int was = errno;   /* the interrupted code's */
+    ssize_t r;
+    NURL__AGAIN(r, write(g_end_pipe[1], &b, 1));
+    (void)r;
+    errno = was;
+}
+static void *nurl__end_watcher(void *unused) {
+    (void)unused;
+    unsigned char sig = 0;
+    ssize_t r;
+    NURL__AGAIN(r, read(g_end_pipe[0], &sig, 1));
+    if (r == 1) { nurl__end_run(); nurl__end_die(sig); }
+    return NULL;
+}
+static int nurl__end_arm(int sig) {
+    struct sigaction now, ours;
+    if (g_end_pipe[1] < 0 || sigaction(sig, NULL, &now) != 0) return 0;
+    if ((now.sa_flags & SA_SIGINFO) || now.sa_handler != SIG_DFL) return 0;
+    memset(&ours, 0, sizeof ours);
+    ours.sa_handler = nurl__end_on_signal;
+    ours.sa_flags = SA_RESTART;
+    sigemptyset(&ours.sa_mask);
+    return sigaction(sig, &ours, NULL) == 0;
+}
+void nurl__end_watch(void) {
+    pthread_t t;
+    int p[2];
+    if (pipe(p) != 0) return;
+    fcntl(p[0], F_SETFD, FD_CLOEXEC);
+    fcntl(p[1], F_SETFD, FD_CLOEXEC);
+    g_end_pipe[0] = p[0];
+    g_end_pipe[1] = p[1];
+    if (pthread_create(&t, NULL, nurl__end_watcher, NULL) != 0) {
+        g_end_pipe[0] = g_end_pipe[1] = -1;
+        close(p[0]);
+        close(p[1]);
+        return;
+    }
+    pthread_detach(t);
+    nurl__end_arm(SIGTERM);
+    nurl__end_arm(SIGINT);
+    nurl__end_arm(SIGHUP);
+}
+#  endif
+
 /* Restore the default disposition for `signum`. */
 static void nurl__signal_disarm(int signum) {
 #  ifdef _WIN32
@@ -7053,6 +7120,7 @@ static void nurl__signal_disarm(int signum) {
     sa.sa_handler = SIG_DFL;
     sigemptyset(&sa.sa_mask);
     sigaction(signum, &sa, NULL);
+    if (signum == SIGTERM || signum == SIGINT || signum == SIGHUP) nurl__end_arm(signum);
 #  endif
 }
 
@@ -7170,6 +7238,7 @@ void nurl_signal_trigger_shutdown(void) {
 }
 
 #else  /* WASI — no signals at all. Every entry is a no-op stub. */
+void nurl__end_watch(void) {}
 
 long long nurl_signal_register(long long signum, void *fn, void *env) {
     (void)signum; (void)fn; (void)env; return -1;
