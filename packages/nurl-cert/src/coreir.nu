@@ -721,6 +721,8 @@ $ `stdlib/std/hashmap.nu`
 // no run, __callee_lent), the copy is never made, and nurlc's own
 // peephole drops it: a `use` too. (Raw text's `nurl_strdup` at a return
 // is a copy made on every run, __nurl_ownstr: not this.)
+// (AGORA-1644) `__nurl_ret_copy_v` is that same copy, of a type that may
+// hold views (gen_ret, `__ty_holds_view`).
 // (tolean.nu's __copyif_use; C.Elab's copyifDead.)
 @ core_copyif_dead CoreIR ir CoreFn fn i k → b {
     // (most lines are not one: their word count, then the callee's length,
@@ -728,7 +730,7 @@ $ `stdlib/std/hashmap.nu`
     : i a ( vec_at [i] . fn wstart k )
     ? | < k 1 != - ( vec_at [i] . fn wstart + k 1 ) a 6 { ^ F } {}
     : s cw ( string_data ( vec_at [String] . fn words + a 3 ) )
-    : b dup & == ( nurl_str_len cw ) 11 != 0 ( nurl_str_eq cw `nurl_strdup` )
+    : b dup | & == ( nurl_str_len cw ) 11 != 0 ( nurl_str_eq cw `nurl_strdup` ) & == ( nurl_str_len cw ) 17 != 0 ( nurl_str_eq cw `__nurl_ret_copy_v` )
     ? & ! dup | != ( nurl_str_len cw ) 17 == 0 ( nurl_str_eq cw `__nurl_ret_copyif` ) { ^ F } {}
     ? | | == 0 ( nurl_str_eq ( core_word fn k 0 ) `let` ) == 0 ( nurl_str_eq ( core_word fn k 2 ) `call` ) == 0 ( nurl_str_eq ( core_word fn k 4 ) `1` ) { ^ F } {}
     : i q - k 1
@@ -767,6 +769,33 @@ $ `stdlib/std/hashmap.nu`
 }
 
 @ core_nwords CoreFn fn i k → i { ^ - ( vec_at [i] . fn wstart + k 1 ) ( vec_at [i] . fn wstart k ) }
+
+// (AGORA-1758) Is the k-th global set at start (`init` line) the library's
+// alone: its setter a function of the standard library's (its record is in
+// the IR, with its file), and named by no
+// statement of a function of the program (a word that begins `g:` and its
+// name)? The term leaves such a global out, and the certificate's ledger
+// says so: it is state of the library's own functions, as what they keep in
+// the C runtime is. (C.Elab's privInits.)
+@ core_init_private CoreIR ir i k → b {
+    : CoreInit gi ( vec_at [CoreInit] . ir inits k )
+    : String w ( string_from `g:` )
+    ( string_push_str w ( string_data . gi global ) )
+    : i nf ( vec_len [CoreFn] . ir fns )
+    : ~ b lib F
+    : ~ i f 0
+    ~ < f nf {
+        : CoreFn fn ( vec_at [CoreFn] . ir fns f )
+        ? ( string_starts_with . fn file `stdlib/` ) { ? ( string_eq . fn name . gi func ) { = lib T } {} } {
+            ? ( string_eq . fn name . gi func ) { ^ F } {}
+            : i nw ( vec_len [String] . fn words )
+            : ~ i j 0
+            ~ < j nw { ? ( string_starts_with ( vec_at [String] . fn words j ) ( string_data w ) ) { ^ F } {} = j + j 1 }
+        }
+        = f + f 1
+    }
+    ^ lib
+}
 
 // The number of value words of statement k (`--emit-core=values`).
 @ core_nvwords CoreFn fn i k → i { ^ - ( vec_at [i] . fn vstart + k 1 ) ( vec_at [i] . fn vstart k ) }

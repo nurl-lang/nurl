@@ -243,6 +243,19 @@ $ `coreir.nu`
         = fi + fi 1
     }
     : ( Vec LibSumRow ) out ( vec_new [LibSumRow] )
+    // (AGORA-1758) the library's own globals, which the term leaves out
+    // (core_init_private)
+    : i ng ( vec_len [CoreInit] . ir inits )
+    : ~ i gk 0
+    ~ < gk ng {
+        : CoreInit gi ( vec_at [CoreInit] . ir inits gk )
+        ? ( core_init_private ir gk ) {
+            : String form ( string_from `set at start by ` )
+            ( string_push_str form ( string_data . gi func ) )
+            ( vec_push [LibSumRow] out @ LibSumRow { ( string_clone . gi global ) F form ( string_from `—` ) ( string_from `library-state` ) } )
+        } {}
+        = gk + gk 1
+    }
     = ti 0
     ~ < ti nt {
         ? != ( vec_at [i] used ti ) 0 {
@@ -266,6 +279,16 @@ $ `coreir.nu`
 // Build one manifest trust-ledger row for a library summary used by the program.
 @ cert_lib_summary_row LibSumRow r s mc → Json {
     : String rid ( cert_lib_summary_id ( string_data . r name ) )
+    // (AGORA-1758) a private global of the library's
+    ? ( __sm_eq ( string_data . r status ) `library-state` ) {
+        : String gw ( string_from `library global ` )
+        ( string_push_str gw ( string_data . r name ) )
+        ( string_push_str gw `, ` )
+        ( string_push_str gw ( string_data . r a2_form ) )
+        ^ ( mj_row ( string_data rid ) ( string_data gw )
+        `state of the standard library's own functions: no function of the program names it. Neither its making, before main, nor what it holds is in the term or in the claims`
+        `the core IR's init line` `the NURL project (assumed)` mc )
+    } {}
     : String what ( string_from `library summary ` )
     ( string_push_str what ( string_data . r name ) )
     ? . r is_prefix { ( string_push_str what `*` ) } {}

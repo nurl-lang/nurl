@@ -6,6 +6,7 @@ public import B.Vec
 public import B.Sim
 public import B.String
 public import B.Rc
+public import B.Arc
 public import B.Channel
 public import B.Size
 public import B.StrRt
@@ -89,10 +90,11 @@ This file:
    * String (5): `string_from`, `string_data`, `string_len`,
      `string_push_str`, `string_free`;
    * Channel (6): `chan_new__`, `Channel_share__`, `chan_send__`,
-     `chan_recv__`, `chan_try_recv__`, `chan_close__`.
+     `chan_recv__`, `chan_try_recv__`, `chan_close__`;
+   * Arc (3, AGORA-1738): `arc_new__`, `arc_clone__`, `arc_get__`.
 2. Publishes the machine-readable `B.summaryTable` covering every library
    call of `C.Elab`'s subset, the runtime's read-only calls among them
-   (46 `proved`, 23 `assumed`).
+   (that count is `formal/B/SUMMARIES.md`'s).
    `formal/Check.lean` proves by kernel reduction that every entry in
    `C.Elab.intrinsicExact` and `C.Elab.intrinsicPrefix` has a row in
    `B.summaryTable` and every row is one of them, so adding a new trusted
@@ -2956,6 +2958,159 @@ theorem chan_share_refines : Refines chanShareForm chanSharePre chanShareOp chan
   exact ⟨h', _, he, .one (.letv hx (.lockClone hc)), rfl,
     hs.congr hl hn, hi'⟩
 
+/-! ### The `Arc` (AGORA-1738): `arc_new__`, `arc_clone__`, `arc_get__`
+
+An `Arc` is a counted block (B5) that holds its value from `arc_new` to the
+release of the last strong handle.  A2 has the block (`Blk`, kind `arc`) and
+its shares (`.arc k p`), and does not count them.  As for a channel, the two
+are related a call at a time: A2's block keys stand for the model's blocks
+(`Sim`), the handles given out are the model's lists (`ArcInv`: the strong
+ones and the `Weak`s), and a block that is an `Arc` holds the value the
+model's slot holds (`ArcCallRel`).  The release of a share is A2's sweep, not a
+call of the library, and so no row here. -/
+
+/-- The model's side of a call on an `Arc`: the counted heap, the strong
+    handles and the weak ones given out, and the block map from A2's block
+    keys. -/
+structure ArcCallSt where
+  κ : Nat → Option Nat
+  h : Heap (RcCell A2.Val)
+  hs : List Nat
+  ws : List Nat
+
+/-- The store and the model agree on the `Arc`s: key `k` stands for block `b`
+    only where the store's block holds the value of `b`'s slot, frozen. -/
+def ArcCallRel (m : A2.Mem) (s : ArcCallSt) : Prop :=
+  ∀ k b, s.κ k = some b → b ∈ s.hs →
+    ∃ t v, m.blk k = some ⟨t, .arc, some v⟩ ∧ s.h.cell b 2 = some (.val v)
+
+def arcNewForm (a : Operands) : A2.Stmt := .letv a.x (.arcNew a.T a.v) a.rest
+
+/-- The store with a new `Arc` block of type `t` holding `v`, at the next
+    key (`A2.EvalR.arcNew`'s). -/
+def arcNewMem (m : A2.Mem) (t : A2.Ty) (v : A2.Val) : A2.Mem :=
+  { m with nid := m.nid + 1, blk := A2.upd m.blk m.nid (some ⟨t, .arc, some v⟩) }
+
+/-- `arc_new`'s operand holds the value `s.2`. -/
+def arcNewPre (a : Operands) (m : A2.Mem) (s : ArcCallSt × A2.Val) : Prop :=
+  m.st a.x = none ∧
+  (∃ m1, A2.TakeVal m a.v s.2 m1 ∧ m1.blk m1.nid = none) ∧
+  Sim s.1.κ (blkLive m) m.nid s.1.h ∧ ArcInv s.1.h s.1.hs s.1.ws ∧ ArcCallRel m s.1
+
+def arcNewOp (_ : Operands) (s : ArcCallSt × A2.Val) : Option (Heap (RcCell A2.Val) × Nat) :=
+  some (arcNew s.1.h s.2)
+
+def arcNewPost (a : Operands) (m : A2.Mem) (s : ArcCallSt × A2.Val)
+    (r : Heap (RcCell A2.Val) × Nat) (res : A2.Res) : Prop :=
+  ∃ m1, A2.TakeVal m a.v s.2 m1 ∧
+    res = .ok ((arcNewMem m1 a.T s.2).set a.x ⟨true, some (.arc m.nid s.2)⟩) (.scope a.x a.rest) ∧
+    Sim (upd s.1.κ m.nid (some r.2)) (blkLive (arcNewMem m1 a.T s.2)) (m.nid + 1) r.1 ∧
+    ArcInv r.1 (r.2 :: s.1.hs) s.1.ws ∧
+    ArcCallRel (arcNewMem m1 a.T s.2) ⟨upd s.1.κ m.nid (some r.2), r.1, r.2 :: s.1.hs, s.1.ws⟩
+
+/-- `arc_new__`, against A2's step (AGORA-1738): A2 makes a block at the next
+    key that holds the value, and answers its one share; the model allocates
+    the counted block, both counts 1, with the value in its slot.  The key
+    stands for the block, and the two hold the same value. -/
+theorem arc_new_refines : Refines arcNewForm arcNewPre arcNewOp arcNewPost := by
+  refine ⟨fun P a m s ⟨hx, ⟨m1, ht, hfresh⟩, hs, hi, hrel⟩ => ?_⟩
+  obtain ⟨hblk, hnid⟩ := takeVal_blk ht
+  obtain ⟨hi', _, hp⟩ := arcNew_ok s.2 hs.wf hi
+  have hl : (arcNew s.1.h s.2).1.live = upd s.1.h.live s.1.h.nid true := rfl
+  have hn : (arcNew s.1.h s.2).1.nid = s.1.h.nid + 1 := rfl
+  have hstep : A2.Step P m (arcNewForm a)
+      (.ok ((arcNewMem m1 a.T s.2).set a.x ⟨true, some (.arc m1.nid s.2)⟩) (.scope a.x a.rest)) :=
+    .letv hx (.arcNew ht hfresh)
+  rw [hnid] at hstep
+  refine ⟨_, _, rfl, .one hstep, m1, ht, rfl, ?_, hi', ?_⟩
+  · have h1 : Sim s.1.κ (blkLive (arcNewMem m1 a.T s.2)) (m.nid + 1) s.1.h := by
+      refine hs.allocA (by omega) (fun k hk => ?_) (fun k hk => ?_)
+      · show (A2.upd m1.blk m1.nid _ k).isSome = (m.blk k).isSome
+        simp only [A2.upd]; rw [ite_eq_right (by rw [hnid]; omega), hblk]
+      · have hk' : (A2.upd m1.blk m1.nid _ k).isSome = true := hk
+        simp only [A2.upd] at hk'
+        by_cases e : k = m1.nid
+        · rw [e, hnid]; omega
+        · rw [ite_eq_right e, hblk] at hk'
+          have := hs.below k hk'; omega
+    have h2 := h1.allocB (d := m.nid) (h' := (arcNew s.1.h s.2).1)
+      (by show (A2.upd m1.blk m1.nid _ m.nid).isSome = true
+          simp [A2.upd, hnid])
+      (hs.fresh (Nat.le_refl _)) hl hn
+    show Sim (upd s.1.κ m.nid (some (arcNew s.1.h s.2).2)) _ _ _
+    rw [hp]; exact h2
+  · intro k b hk hb
+    show ∃ t v, A2.upd m1.blk m1.nid _ k = some _ ∧ upd s.1.h.cell s.1.h.nid _ b 2 = some _
+    simp only [upd] at hk
+    by_cases e : k = m.nid
+    · rw [ite_eq_left e] at hk; injection hk with hk
+      have hbn : b = s.1.h.nid := by rw [← hk, hp]
+      exact ⟨a.T, s.2, by simp [A2.upd, hnid, e], by simp [upd, hbn]⟩
+    · rw [ite_eq_right e] at hk
+      have hbn : b ≠ s.1.h.nid := by have := (hs.low k b hk).2; omega
+      have hb' : b ∈ s.1.hs := by
+        rcases List.mem_cons.mp hb with h0 | h0
+        · exact absurd (h0.trans hp) hbn
+        · exact h0
+      obtain ⟨t, v, h1, h2⟩ := hrel k b hk hb'
+      exact ⟨t, v, by simp only [A2.upd]; rw [ite_eq_right (by rw [hnid]; exact e), hblk]; exact h1,
+        by simp only [upd]; rw [ite_eq_right hbn]; exact h2⟩
+
+def arcCloneForm (a : Operands) : A2.Stmt := .letv a.x (.arcClone a.c) a.rest
+
+/-- The handle `c` names the block key `s.2.1` (its share made with the value
+    `s.2.2.2`), which stands for the model's block `s.2.2.1`, a strong handle
+    given out. -/
+def arcClonePre (a : Operands) (m : A2.Mem) (s : ArcCallSt × Nat × Nat × A2.Val) : Prop :=
+  m.st a.x = none ∧ (∃ o, m.st a.c = some ⟨o, some (.arc s.2.1 s.2.2.2)⟩) ∧
+  s.1.κ s.2.1 = some s.2.2.1 ∧ s.2.2.1 ∈ s.1.hs ∧
+  Sim s.1.κ (blkLive m) m.nid s.1.h ∧ ArcInv s.1.h s.1.hs s.1.ws
+
+def arcCloneOp (_ : Operands) (s : ArcCallSt × Nat × Nat × A2.Val) : Option (Heap (RcCell A2.Val)) :=
+  cntInc s.1.h s.2.2.1 0
+
+def arcClonePost (a : Operands) (m : A2.Mem) (s : ArcCallSt × Nat × Nat × A2.Val)
+    (h' : Heap (RcCell A2.Val)) (res : A2.Res) : Prop :=
+  res = .ok (m.set a.x ⟨true, some (.arc s.2.1 s.2.2.2)⟩) (.scope a.x a.rest) ∧
+  Sim s.1.κ (blkLive m) m.nid h' ∧ ArcInv h' (s.2.2.1 :: s.1.hs) s.1.ws
+
+/-- `arc_clone__`, against A2's step (AGORA-1738): A2 binds another share of
+    the block; the model's strong count goes up by one, on a live block, and
+    the handle is added to the ones given out. -/
+theorem arc_clone_refines : Refines arcCloneForm arcClonePre arcCloneOp arcClonePost := by
+  refine ⟨fun P a m s ⟨hx, ⟨o, hc⟩, _, hp, hs, hi⟩ => ?_⟩
+  obtain ⟨h', he, hi', _, hl⟩ := arcClone_ok hs.wf hi hp
+  have hn : h'.nid = s.1.h.nid := by
+    obtain ⟨hl0, hsz, hc0, _⟩ := hi _ (Or.inl hp)
+    simp only [cntInc, load_of hl0 hsz (by omega : 0 < 3) hc0, store_of hl0 hsz (by omega : 0 < 3)] at he
+    injection he with he; subst he; rfl
+  exact ⟨h', _, he, .one (.letv hx (.arcClone hc)), rfl, hs.congr hl hn, hi'⟩
+
+def arcGetForm (a : Operands) : A2.Stmt := .letv a.x (.arcGet a.c) a.rest
+
+def arcGetPre (a : Operands) (m : A2.Mem) (s : ArcCallSt × Nat × Nat × A2.Val) : Prop :=
+  arcClonePre a m s ∧ ArcCallRel m s.1
+
+/-- `arc_get r` as the runtime runs it: the load of the block's value slot,
+    where it lies. -/
+def arcGetOp (_ : Operands) (s : ArcCallSt × Nat × Nat × A2.Val) : Option A2.Val :=
+  match s.1.h.load s.2.2.1 2 with
+  | some (.val v) => some v
+  | _ => none
+
+def arcGetPost (a : Operands) (m : A2.Mem) (_ : ArcCallSt × Nat × Nat × A2.Val) (v : A2.Val) (res : A2.Res) : Prop :=
+  res = .ok (m.set a.x ⟨false, some (A2.lendOf v)⟩) (.scope a.x a.rest)
+
+/-- `arc_get__`, against A2's step (AGORA-1738): through a strong handle the
+    slot holds a value, the read of it does not go wrong, and what A2 lends
+    is that value, not owned, the store as it was. -/
+theorem arc_get_refines : Refines arcGetForm arcGetPre arcGetOp arcGetPost := by
+  refine ⟨fun P a m s ⟨⟨hx, ⟨o, hc⟩, hk, hp, _, hi⟩, hrel⟩ => ?_⟩
+  obtain ⟨t, v, hb, hv⟩ := hrel _ _ hk hp
+  obtain ⟨hl, hsz, _⟩ := hi _ (Or.inl hp)
+  exact ⟨v, _, by simp only [arcGetOp, load_of hl hsz (by omega : 2 < 3) hv],
+    .one (.letv hx (.arcGet hc hb)), rfl⟩
+
 /-- Non-blocking receive (`chan_try_recv__`): returns the front element if
     present, otherwise `.nothing` immediately without waiting. -/
 def chTryRecv {A : Type} (c : ChState A) : ChState A × ChOut A :=
@@ -4927,6 +5082,13 @@ def summaryTable : List SummaryRow := [
     "stdlib/core/string.nu: the window held into the string's length, a fresh buffer of growCap 0 (n + 1) cells, the window's bytes copied from the string's buffer (every read inside its length) and the NUL; the string as it was (the string and its two numbers are read by statements before this one)", .proved (.of string_substr_refines)⟩,
   ⟨"string_from_slice", false, "(.letv x (.new .int) rest)", "B.string_from_slice_refines", .proved,
     "stdlib/core/string.nu: the window held into the view's length, a fresh buffer of exactly n + 1 cells (the packed layout), the window's bytes copied from the view's block (every read inside its length) and the NUL; the view as it was (the view and its two numbers are read by statements before this one)", .proved (.of string_from_slice_refines)⟩,
+  -- Arc (3 proved)
+  ⟨"arc_new__", true, "(.letv x (.arcNew T v) rest)", "B.arc_new_refines", .proved,
+    "stdlib/std/arc.nu: a counted block, both counts 1, the value moved into its slot", .proved (.of arc_new_refines)⟩,
+  ⟨"arc_clone__", true, "(.letv x (.arcClone c) rest)", "B.arc_clone_refines", .proved,
+    "stdlib/std/arc.nu: the strong count of a live block up by one", .proved (.of arc_clone_refines)⟩,
+  ⟨"arc_get__", true, "(.letv x (.arcGet c) rest)", "B.arc_get_refines", .proved,
+    "stdlib/std/arc.nu: the value in the block's slot, read where it lies: lent, not owned", .proved (.of arc_get_refines)⟩,
   -- Channel (6 proved)
   ⟨"chan_new__", true, "(.letv x (.lockNew (.prod (.vec T) .int) p) rest)", "B.chan_new_refines", .proved,
     "stdlib/std/channel.nu + rcbox: fresh empty open channel, refcount=1 (the operand p is the empty queue and flag 0 paired by statements before this one)", .proved (.of chan_new_refines)⟩,
