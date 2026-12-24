@@ -193,10 +193,10 @@ def verdicts(results, jobs):
         if len(f) < 3:
             continue
         marks[f[0]] = f[-1]
-        if f[1] == "crash" or "did not finish" in f[2]:
+        if f[1] in ("crash", "skip") or "did not finish" in f[2]:
             unread[f[0]] = f[2]
             continue
-        ref[f[0]] = "runs-clean" if f[2] == "runs-clean" else ("skip" if f[1] == "skip" else "rejected")
+        ref[f[0]] = "runs-clean" if f[2] == "runs-clean" else "rejected"
     if made != fromnurlc.made_by():
         # (a verdict of another reference checker says nothing of this one)
         print(f"engcmp: {results} was not made by this tools/ncore: run tools/ncore/run.py first")

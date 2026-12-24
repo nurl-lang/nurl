@@ -129950,12 +129950,11 @@ unsafe @ __clo_payload_taken i syms i cg s name → v {
     ( nurl_print `  ` ) ( nurl_print held ) ( nurl_print ` = load ` ) ( nurl_print ll ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print `* ` ) ( nurl_print ptr ) ( nurl_print `\n` )
     : s c ( mem_emit_cloneif cg ty held lent )
     ( nurl_print `  store ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print c ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print `* ` ) ( nurl_print ptr ) ( nurl_print `\n` )
-    // (Only the flag tells the copy where that is not sure: read as the
-    // borrow it may still be, what takes the value from here takes a copy.)
-    ? ! sure { ( mem_udrop_flag_set syms cg ptr ( __or_i1 cg own lent ) ) ^ v } {}
-    ( mem_udrop_flag_set syms cg ptr `1` )
-    // (The closure may be made on one path only, `? c { : g \ → i { … } } {}`:
-    // on the others the binding still holds the lend. What it is from here is
+    ( mem_udrop_flag_set syms cg ptr ? sure `1` ( __or_i1 cg own lent ) )
+    // (The closure may be made on one path only, `? c { : g \ → i { … } } {}`,
+    // or give the value to a function that takes it over or not, which is
+    // known when that one is compiled (`by`): there the binding still holds
+    // the lend. What it is from here is
     // its flag's to say, not that of a mark that speaks for every path.)
     // (…and it is a cursor over another binding no more than one that an `=`
     // gave a value is, __cursor_turned.)

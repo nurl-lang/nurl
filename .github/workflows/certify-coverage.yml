@@ -29,10 +29,10 @@ jobs:
           - {part: rest, corpora: certify holes examples packages}
           - {part: tests, corpora: tests}
     container:
-      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      image: nurllang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
