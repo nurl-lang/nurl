@@ -350,6 +350,9 @@ $ `stdlib/std/source.nu`
 : ~ i g_agg_lit_last 0  // does the literal just built keep a field as a lend (g_agg_lit_lends, for the literal it is nested in)
 : ~ i g_agg_lit_copied 0  // the literal being built copied every field it was given lent, beside one of its own (CORE_VF_AGGCOPY, AGORA-1577)
 : ~ i g_alias_lends 0  // how many times a name handed on was a second name of a parameter, lent with it (mem_udrop_alias_lend)
+// The literal parsed next is a payload that a returned enum literal keeps in a box: the box
+// is that enum's own, so what the literal lends has to be its own as well.
+: ~ i g_lit_boxed 0
 : ~ i g_agg_lit_lends 0  // the literal being built keeps a field as the lend it is - no copy, the return answers per run (CORE_VF_AGGLEND, agora #907)
 : ~ i g_core_vb -1  // the temporary of the innermost value block open, -1 none: what is bound inside is that block's
 : ~ i g_core_vb_tail -1  // the operand a value block just ended stands for when it is a binding of its own (core_vblock_end), -1 none
@@ -30535,6 +30538,32 @@ unsafe @ eng_byte s w i k → i {
     ^ EE_STAR
 }
 
+// The parameters a literal `v` names whole, that one it is nested in is a lend of or
+// takes over with it: all of them, or beside a value of its own those with no copy
+// (codegen copied the others).
+@ __litp_up i v → i {
+    : i ps ( wv_at g_fx_litp v )
+    ? || == ps 0 ! ( fx_has v FX_LIT_MIXED ) { ^ ps } {}
+    : ~ i up 0
+    : ~ i k 0
+    ~ < k ( sq_len ps ) {
+        ? ! ( et_copyable ( fv_ty ( sq_at ps k ) ) ) { = up ( sq_add up ( sq_at ps k ) ) } {}
+        = k + k 1
+    }
+    ^ up
+}
+
+// A literal that takes over the parameters it names whole names `par` in two of its
+// fields: the value goes into one, and with no copy there is none for the other.
+@ __lit_twice_nc i dest i par i line → v {
+    ? || ! ( fx_has dest FX_LIT_MIXED ) ( et_copyable ( fv_ty par ) ) { ^ v } {}
+    ( eng_err_named line EG_NOCOPY ( nurl_str_cat3 `a literal takes over ` ( eng_vname par ) ` for one of its fields and names it in another: that one would have to be given a copy, and it cannot be copied` ) `` `` )
+}
+
+// Is a payload of this type a word of the enum itself, a handle that is one
+// pointer (enum_payload_storage 2), and not in a box?
+@ et_in_slot i t → b { ^ && >= t 0 == ( enum_payload_storage ( eng_str ( et_at t ET_NAME ) ) g_root_syms ) 2 }
+
 @ agg_field_ty i ty i variant i i → i {
     ? == ty ET_NONE { ^ ET_NONE } {}
     ? != variant 0 {
@@ -30706,6 +30735,12 @@ unsafe @ eng_byte s w i k → i {
             : i cur ? whole ( st_av st ov ) 0
             : i cown ? != cur 0 ( av_own cur ) OW_NONE
             : b fplain & & != fty ET_NONE ! ( et_is_view fty ) != ( et_kind fty ) EK_CLOSURE
+            // (…but not a handle, which sits in the enum's slot itself: codegen
+            // treats it as a struct's field - AGORA-1707)
+            : b fboxed && boxed ! ( et_in_slot fty )
+            // (…and the box a returned enum literal makes for a payload is a value
+            // of its own: what goes in there cannot be a lend - AGORA-1805)
+            : b in_box && have_dest && ( fx_has dest FX_RET_AGG ) && != ty ET_NONE && == ( et_kind ty ) EK_NAMED && ( et_flag ty ETF_ENUM ) && != fty ET_NONE && ! ( et_copyable fty ) ! ( et_in_slot fty )
             // (a literal nested in this one that lends the parameters it
             // names whole is no value of its own)
             ? & & & & == cown OW_O == ( fv_kind ov ) VK_TEMP & != fty ET_NONE ! ( et_is_view fty ) ( et_owning fty ) ! & != 0 ( wv_at g_fx_litp ov ) ! ( fx_has ov FX_LIT_MIXED ) { = owned_fresh T } {}
@@ -30799,21 +30834,27 @@ unsafe @ eng_byte s w i k → i {
             ? ! next {
                 ? != cur 0 { ( fresh_string_kept st op cur `a field` line ) } {}
                 ? & dest_temp != cur 0 {
-                    ? & & & & & ! wrapper == cown OW_P == ( fp_mode ( fv_pidx ov ) ) PM_IN fplain ( et_owning fty ) ! & | boxed pcopy ( et_copyable fty ) {
+                    ? & & & & & ! wrapper == cown OW_P == ( fp_mode ( fv_pidx ov ) ) PM_IN fplain ( et_owning fty ) ! & | fboxed pcopy ( et_copyable fty ) {
                         // a parameter named whole in a struct literal or as a
                         // variant's payload: handed back as it is, the literal
                         // keeps the caller's argument (at the `ret`)
-                        ? ( sq_has ( wv_at g_fx_litp dest ) ov ) { ( fx_set dest FX_LIT_TWICE ) } {}
+                        ? ( sq_has ( wv_at g_fx_litp dest ) ov ) { ( fx_set dest FX_LIT_TWICE ) ( __lit_twice_nc dest ov line ) } {}
                         ( wv_put g_fx_litp dest ( sq_add ( wv_at g_fx_litp dest ) ov ) )
                     } {
-                        ? & & ! boxed | wrapper ! ( fx_has ov FX_LIT_MIXED ) != 0 ( wv_at g_fx_litp ov ) {
+                        : i up ? wrapper ( wv_at g_fx_litp ov ) ( __litp_up ov )
+                        ? & ! & fboxed ( et_copyable fty ) != 0 up {
                             // (…or as the payload of an option or a result,
                             // or in a literal nested in this one that lends
                             // them)
                             // (a name it shares with this literal, or one the nested
                             // literal names twice, is named twice here too)
-                            ? | ( fx_has ov FX_LIT_TWICE ) ( __sq_meets ( wv_at g_fx_litp dest ) ( wv_at g_fx_litp ov ) ) { ( fx_set dest FX_LIT_TWICE ) } {}
-                            ( wv_put g_fx_litp dest ( sq_union ( wv_at g_fx_litp dest ) ( wv_at g_fx_litp ov ) ) )
+                            ? | ( fx_has ov FX_LIT_TWICE ) ( __sq_meets ( wv_at g_fx_litp dest ) up ) { ( fx_set dest FX_LIT_TWICE ) } {}
+                            ? ( fx_has ov FX_LIT_MIXED ) {
+                                ( fx_set dest FX_LIT_MIXED )
+                                : ~ i u 0
+                                ~ < u ( sq_len up ) { ? ( sq_has ( wv_at g_fx_litp dest ) ( sq_at up u ) ) { ( __lit_twice_nc dest ( sq_at up u ) line ) } {} = u + u 1 }
+                            } {}
+                            ( wv_put g_fx_litp dest ( sq_union ( wv_at g_fx_litp dest ) up ) )
                             ? ( fx_has ov FX_LIT_MIXED ) { ( fx_set dest FX_LIT_MIXED ) } {}
                         } {}
                     }
@@ -30847,7 +30888,7 @@ unsafe @ eng_byte s w i k → i {
                 // (…or as a field of a struct or a variant literal that lends
                 // it on, `^ @ KK { @ K { p } }`, where the nested literal holds
                 // no value of its own beside it - check.py's lit_nocopy carry)
-                ? & & & & | wrapper ! ( fx_has ov FX_LIT_MIXED ) whole dest_temp != 0 ( wv_at g_fx_nocopy ov ) != 0 ( wv_at g_fx_litp ov ) {
+                ? & & & whole dest_temp != 0 ( wv_at g_fx_nocopy ov ) != 0 ? wrapper ( wv_at g_fx_litp ov ) ( __litp_up ov ) {
                     = carried ( wv_at g_fx_nocopy ov )
                     ( wv_put g_fx_nocopy ov 0 )
                 } {}
@@ -30892,12 +30933,15 @@ unsafe @ eng_byte s w i k → i {
                     } {}
                     // (…or an `in` parameter named whole: handed back as it
                     // is, the literal keeps the caller's argument - `ret`)
-                    : b keeps_param & & & & tempish ! ( av_call av ) != al 0 whole | ( sq_has ( wv_at g_fx_litp dest ) ov ) & | wrapper ! ( fx_has ov FX_LIT_MIXED ) != 0 ( wv_at g_fx_litp ov )
+                    : b keeps_param & & & & tempish ! ( av_call av ) != al 0 whole | ( sq_has ( wv_at g_fx_litp dest ) ov ) != 0 ? wrapper ( wv_at g_fx_litp ov ) ( __litp_up ov )
                     // (…or the failure a `\` try hands on in its own literal:
                     // codegen hands it on whole, a lend as the call lent it,
                     // as `^` of the call's result would - mem_store_hown)
                     : b handon & & have_dest ( fv_handon dest ) == n 1
                     ? & fown ! ( et_copyable fty ) {
+                        ? & & in_box ! keeps_param | param_parts agglend {
+                            ( eng_err_named line EG_NOCOPY ( nurl_str_cat3 `payload ` ( nurl_str_int + i 1 ) `: the variant keeps it in a block of its own, and a borrowed value would have to be copied into that, which it cannot be` ) `` `` )
+                        } {}
                         ? | | | param_parts keeps_param handon agglend {
                             // a part of a parameter, read in place: the literal
                             // is a lend of the caller's value, good to hand
@@ -102030,6 +102074,16 @@ unsafe @ __agg_shape_clash s vty s dty → b {
     ^ ? != 0 ( nurl_str_len ( __one_ptr_path ty syms ) ) 2 3
 }
 
+// The word an enum keeps of a handle, a struct that is one pointer: that pointer.
+@ __enum_slot_word i cg s ty s val i syms → s {
+    : s p ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print p ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ty ) )
+    ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print ( __one_ptr_path ty syms ) ) ( nurl_print `\n` )
+    : s w ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print w ) ( nurl_print ` = ptrtoint ptr ` ) ( nurl_print p ) ( nurl_print ` to i64\n` )
+    ^ w
+}
+
 // Where the one pointer is that a struct consists of, as extractvalue and
 // insertvalue spell it: `, 0` for a struct whose only field it is, `, 0, 0`
 // for one around such a struct, and so on. `` for any other type - and for
@@ -103881,7 +103935,11 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     : b agg_moves_fields | agg_returned agg_nested
     ? ! agg_nested { = g_lit_names `` } {}
     ( nurl_sym_set_deep syms `__ret_agg__` `` )
+    : b __agg_in_box & agg_nested != 0 g_lit_boxed
+    = g_lit_boxed 0
     : s agg_ty ( parse_type lex )  // parse the aggregate type
+    // (One whose type has a copy is copied whole into the box instead.)
+    : b agg_boxed & __agg_in_box ! ( __clone_supported agg_ty syms )
     ? == 1 g_core_live { = g_core_agg_ty ( __core_in agg_ty ) } {}
     : i agg_ty_n ( nurl_str_len agg_ty )
     : *u agg_ty_p # *u agg_ty
@@ -104063,6 +104121,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
     // whether anything but those fields made it a lend (agora #635).
     : ~ s __mx_lent ``
     : ~ b __mx_own F
+    : ~ b __mx_box F  // …the box an enum literal makes for a payload it is given lent, which has no copy to go in there (AGORA-1805)
     : ~ i __mx_n 0  // …and how many of its fields own something
     : ~ b __mx_may F  // …may it hold a value of its own, by a name that is a parameter's on other runs
     : ~ s __mx_powns ``  // the parameters named whole, each with an i1: does this function own it, and no earlier field its value
@@ -104241,7 +104300,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // field took the value for its own - a parameter named whole, once the
         // literal takes it over (`}`). AGORA-1577.
         // (The payload of an enum that lives in a box of its own is copied at once.)
-        : b __bx_name & & & & & & ( is_ident_tok fld_first_tt ) agg_moves_fields != enum_paycount -1 == g_bck_closure_depth 0 == 0 ( nurl_str_len fld_lent ) == ( enum_payload_storage ( nurl_sym_get syms fld_first_val ) syms ) 3 ( __clone_supported ( nurl_sym_get syms fld_first_val ) syms )
+        : b __bx_name & & & & & & ( is_ident_tok fld_first_tt ) agg_moves_fields | agg_boxed != enum_paycount -1 == g_bck_closure_depth 0 == 0 ( nurl_str_len fld_lent ) | agg_boxed == ( enum_payload_storage ( nurl_sym_get syms fld_first_val ) syms ) 3 ( __clone_supported ( nurl_sym_get syms fld_first_val ) syms )
         ? __bx_name {
             : s __bx_p ( mem_udrop_ptr_of syms fld_first_val )
             ? && != 0 ( nurl_str_len __bx_p ) ( __slot_may_be_param syms __bx_p ) {
@@ -104249,7 +104308,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 ? != 0 ( nurl_str_len __bx_o ) { = fld_lent ( __not_i1 cg __bx_o ) } {}
             } {}
         } {}
-        : s __mx_kp ? & & & & & & ( is_ident_tok fld_first_tt ) agg_moves_fields ! agg_is_wrap == enum_paycount -1 == g_bck_closure_depth 0 != 0 ( nurl_str_len cur_sname ) ( __clone_supported ( nurl_sym_get syms fld_first_val ) syms ) ( mem_udrop_ptr_of syms fld_first_val ) ``
+        : s __mx_kp ? & & & & & & ( is_ident_tok fld_first_tt ) agg_moves_fields ! agg_is_wrap | == enum_paycount -1 == ( enum_payload_storage ( nurl_sym_get syms fld_first_val ) syms ) 2 == g_bck_closure_depth 0 != 0 ( nurl_str_len cur_sname ) ( __clone_supported ( nurl_sym_get syms fld_first_val ) syms ) ( mem_udrop_ptr_of syms fld_first_val ) ``
         // (A second name of a parameter is lent as it is while nothing beside it is
         // the literal's own: whether it owns its value, by identity, read before
         // its sources hand it over - what a copy at the `}` goes by.)
@@ -104422,7 +104481,8 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // (`2w` inside a returned wrap, `^ @ ?T { T @ T { … p } }`: a
         // parameter there comes back as from the wrap itself.)
         ? & agg_moves_fields == fld_first_tt TT_AT
-        { ( nurl_sym_set_deep syms `__ret_agg__` ? | agg_nested_wrap & agg_returned agg_is_wrap `2w` `2` ) } {}
+        { ( nurl_sym_set_deep syms `__ret_agg__` ? | agg_nested_wrap & agg_returned agg_is_wrap `2w` `2` )
+            = g_lit_boxed ? & != enum_paycount -1 > idx 0 1 0 } {}
         // Only a literal nested right here is returned with this one; the
         // bindings a literal inside a call names are that call's arguments.
         // (The list only grows inside a field: cut it back to its length.)
@@ -104875,12 +104935,13 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // caller told the value is lent would release neither.)
         // (So is a second name of a parameter, on the runs it does not own its
         // value, and a literal that keeps a field as a lend. AGORA-1577.)
-        ? & & & agg_moves_fields != enum_paycount -1 == ( enum_payload_storage fty syms ) 3 ( __clone_supported fty syms ) {
+        ? & & agg_moves_fields | agg_boxed & != enum_paycount -1 == ( enum_payload_storage fty syms ) 3 ( __clone_supported fty syms ) {
             : b __bx_lit & == fld_first_tt TT_AT != 0 g_agg_lit_last
             ? | ( seq fld_lent `1` ) __bx_lit {
                 : s __bx_own ? __bx_lit ( nurl_sym_get syms `__agg_dyn_own__` ) ``
                 = fval ( mem_emit_cloneif cg fty fval ? == 0 ( nurl_str_len __bx_own ) ( nurl_str_cat `1` `` ) ( __not_i1 cg __bx_own ) )
                 = fld_lent ``
+                ? agg_boxed { = g_agg_lit_copied 2 } {}
                 ? __bx_lit {
                     = g_agg_lit_last 0
                     ( nurl_sym_set_deep syms `__agg_dyn_own__` `` )
@@ -105016,6 +105077,10 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // is not copied (above); every other lent field is (cloneif)
         // (bck_check_lit_moves).
         : s __lm_l ? & & agg_moves_fields ( seq fld_lent `1` ) ( __type_needs_drop fty syms ) `1` `-`
+        // (With no copy to go into it, an enum's box is still a value of the literal's
+        // own: at the `}`, as beside any other, a parameter named whole is taken over,
+        // and anything else refused.)
+        ? && ( seq __lm_l `1` ) | agg_boxed && != enum_paycount -1 == ( enum_payload_storage fty syms ) 3 { = __mx_box T } {}
         = __lm_lt ? == 0 ( nurl_str_len __lm_lt ) ( nurl_str_cat __lm_l `` ) ( nurl_str_cat3 __lm_lt ` ` __lm_l )
         // A literal built as a call's argument owns the fields it made or
         // copied (a fresh call's value, a copy of a borrowed one); one that
@@ -105937,14 +106002,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                             = actual_fval tag = actual_fty `i64`
                         } {
                             ? is_handle
-                            { : s xv3 ( nurl_cg_reg cg )
-                                ( nurl_print `  ` ) ( nurl_print xv3 )
-                                ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty fty ) )
-                                ( nurl_print ` ` ) ( nurl_print fval ) ( nurl_print ( __one_ptr_path fty syms ) ) ( nurl_print `\n` )
-                                : s pcast ( nurl_cg_reg cg )
-                                ( nurl_print `  ` ) ( nurl_print pcast )
-                                ( nurl_print ` = ptrtoint ptr ` ) ( nurl_print xv3 ) ( nurl_print ` to i64\n` )
-                                = actual_fval pcast
+                            { = actual_fval ( __enum_slot_word cg fty fval syms )
                                 = actual_fty `i64` }
                             { = actual_fval ( __enum_box_payload cg fty fval )
                                 = enum_boxes ( nurl_str_cat3 enum_boxes ` ` actual_fval )
@@ -106093,6 +106151,10 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // twice.)
         ? | ( __type_needs_drop actual_fty syms ) ( __ty_holds_view_p ( nurl_llty actual_fty ) ) { = __lit_drops T } {}
         ? & < - __lm_n 1 62 ( __mx_scalar_ty actual_fty ) { = __lm_sc | __lm_sc << 1 - __lm_n 1 } {}
+        // (What a variant is given, before it became a word of the enum's: a handle in
+        // the slot itself is copied late as a struct's field is. AGORA-1707.)
+        : s __mx_ft ? == enum_paycount -1 actual_fty fty
+        : s __mx_fv ? == enum_paycount -1 actual_fval fval
         ? & agg_moves_fields == g_bck_closure_depth 0 {
             ? && == fld_first_tt TT_AT != 0 g_agg_lit_last { = g_agg_lit_lends 1 } {}
             // (…and a literal field that lends whole — `@ P1 { . h name }`,
@@ -106101,11 +106163,11 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // where it holds no view (a copy of a view still views its
             // source). Left lent, the outer literal was lent whole and its
             // own field leaked: agora #783 item 5.)
-            : b __mx_inner & & & & == fld_first_tt TT_AT > ( nurl_sym_len syms `__agg_lends__` ) __mx_f0 ( __type_needs_drop actual_fty syms ) ! ( __ty_holds_view_p actual_fty ) ( __clone_supported actual_fty syms )
+            : b __mx_inner & & & & == fld_first_tt TT_AT > ( nurl_sym_len syms `__agg_lends__` ) __mx_f0 ( __type_needs_drop __mx_ft syms ) ! ( __ty_holds_view_p __mx_ft ) ( __clone_supported __mx_ft syms )
             ? && != g_alias_lends __mx_ln0 != 0 ( nurl_str_len __mx_idown ) {
                 // (…with the bit that says its value is the literal's own)
                 = __mx_others T
-                = __mx_lent ( nurl_str_cat4 __mx_lent ( nurl_str_int ins_idx ) `\t` ( nurl_str_cat4 actual_fty `\t` actual_fval ( nurl_str_cat4 `\t?` __mx_idown `` `\n` ) ) )
+                = __mx_lent ( nurl_str_cat4 __mx_lent ( nurl_str_int ins_idx ) `\t` ( nurl_str_cat4 __mx_ft `\t` __mx_fv ( nurl_str_cat4 `\t?` __mx_idown `` `\n` ) ) )
                 = __mx_n + __mx_n 1
                 // (…which it may be where the name was given one that is no parameter's)
                 ? != 0 ( nurl_sym_len2 syms __mx_kp `__mostv` ) { = __mx_may T } {}
@@ -106115,12 +106177,12 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                     // (…with the parameter it names whole where the literal is
                     // the one handed back, bare or as a wrap's payload: that one
                     // is taken over beside an own field, below.)
-                    : s __mx_pn ? & & fld_param_copy | agg_returned agg_nested_wrap ! __mx_inner ( nurl_str_cat fld_first_val `` ) ( nurl_str_cat `-` `` )
+                    : s __mx_pn ? & & fld_param_copy | | agg_returned agg_nested_wrap ! ( __clone_supported __mx_ft syms ) ! __mx_inner ( nurl_str_cat fld_first_val `` ) ( nurl_str_cat `-` `` )
                     ? ( seq __mx_pn `-` ) { = __mx_others T } {}
-                    = __mx_lent ( nurl_str_cat4 __mx_lent ( nurl_str_int ins_idx ) `\t` ( nurl_str_cat4 actual_fty `\t` actual_fval ( nurl_str_cat3 `\t` __mx_pn `\n` ) ) )
+                    = __mx_lent ( nurl_str_cat4 __mx_lent ( nurl_str_int ins_idx ) `\t` ( nurl_str_cat4 __mx_ft `\t` __mx_fv ( nurl_str_cat3 `\t` __mx_pn `\n` ) ) )
                 } {
                     // (A literal that holds nothing, `@ ?S { F }`, is no value of its own.)
-                    ? & & ( __type_needs_drop actual_fty syms ) ! ( seq actual_fval `zeroinitializer` ) ! & == fld_first_tt TT_AT != 0 g_lit_inert {
+                    ? & & ( __type_needs_drop __mx_ft syms ) ! ( seq __mx_fv `zeroinitializer` ) ! & == fld_first_tt TT_AT != 0 g_lit_inert {
                         = __mx_n + __mx_n 1
                         // (…nor surely one, a name copied in on the runs it is a
                         // parameter's: `: V j ? c p q  ^ @ P { p j }`.)
@@ -106186,7 +106248,8 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             = __mx_any ? == 0 ( nurl_str_len __mx_any ) __mx_o1 ( __or_i1 cg __mx_any __mx_o1 )
         }
     } {}
-    ? & & & & & > __mx_n 1 != 0 ( nurl_str_len __mx_lent ) | | __mx_own __mx_may __mx_dyn ! __mx_foreign != 0 ( nurl_str_len cur_sname ) & == enum_paycount -1 ! agg_is_wrap {
+    ? __mx_box { = __mx_own T } {}
+    ? & & & & | > __mx_n 1 __mx_box != 0 ( nurl_str_len __mx_lent ) | | __mx_own __mx_may __mx_dyn ! __mx_foreign & != 0 ( nurl_str_len cur_sname ) ! agg_is_wrap {
         : ~ s __mx_rest ( nurl_str_cat __mx_lent `` )
         : ~ s __mx_took ``
         ~ != 0 ( nurl_str_len __mx_rest ) {
@@ -106220,19 +106283,24 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                 ? == 0 ( nurl_str_len __mx_cond ) { continue } {}
             } {}
             ? ! ( __clone_supported __mx_ty syms ) {
+                ? & __mx_box | agg_boxed == ( enum_payload_storage __mx_ty syms ) 3 {
+                    ( own_die_pos lex agg_line agg_col ( nurl_str_cat4 `this '` cur_sname `' is handed on around a payload it only borrows, a '` ( nurl_str_cat ( llvm_to_nurl __mx_ty )
+                    `', which cannot be copied. The variant keeps it in a block of its own: lent, that block is released by no one, and owned, the borrowed value is released twice. Give the variant a value its owner gives up (a 'sink' parameter, a value taken out of what holds it), or hand back the borrowed value on its own.` ) ) )
+                } {}
                 ( own_die_pos lex agg_line agg_col ( nurl_str_cat4 `this '` cur_sname `' is handed on with a field of its own beside a field it only borrows, a '` ( nurl_str_cat ( llvm_to_nurl __mx_ty )
                 `', which cannot be copied: lent whole, the literal's own field is released by no one, and owned whole, the borrowed one is released twice. Give the literal a value its owner gives up (a 'sink' parameter, a value taken out of what holds it), or hand back the borrowed part on its own.` ) ) )
             } {}
             ? ( __ty_holds_view_p __mx_ty ) { = __mx_view T } {}
-            : s __mx_c ( mem_emit_cloneif cg __mx_ty __mx_v __mx_cond )
+            : ~ s __mx_c ( mem_emit_cloneif cg __mx_ty __mx_v __mx_cond )
+            ? != enum_paycount -1 { = __mx_c ( __enum_slot_word cg __mx_ty __mx_c syms ) } {}
             : s __mx_r ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print __mx_r ) ( nurl_print ` = insertvalue ` ) ( nurl_print ( nurl_llty agg_ty ) )
-            ( nurl_print ` ` ) ( nurl_print result ) ( nurl_print `, ` ) ( nurl_print ( nurl_llty __mx_ty ) )
+            ( nurl_print ` ` ) ( nurl_print result ) ( nurl_print `, ` ) ( nurl_print ? == enum_paycount -1 ( nurl_llty __mx_ty ) `i64` )
             ( nurl_print ` ` ) ( nurl_print __mx_c ) ( nurl_print `, ` ) ( nurl_print __mx_ix ) ( nurl_print `\n` )
             = result __mx_r
         }
         // (…and says so to the engine: it keeps no field as a lend.)
-        = g_agg_lit_copied ? __mx_dyn 3 ? __mx_own 1 2
+        = g_agg_lit_copied ? __mx_dyn 3 ? & __mx_own ! agg_boxed 1 2
         ? __mx_dyn { ( nurl_sym_set_deep syms `__agg_dyn_own__` __mx_any ) } {
             = g_agg_lit_lends 0
             ? ! __mx_view { ( nurl_sym_set_deep syms `__fn_retpart__` __mx_rp0 ) } {}
