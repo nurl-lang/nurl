@@ -583,7 +583,7 @@ $ `module.nu`
     ? | < . f typeidx 0 >= . f typeidx ( vec_len [( Box FuncType )] . m types ) { ^ ( string_from `unknown type` ) } {}
     : FuncType ft ( box_get [FuncType] ( vec_at [( Box FuncType )] . m types . f typeidx ) )
     ( vec_extend [i] . d lt . ft params )
-    ( vec_extend [i] . d lt . f locals )
+    ( vec_extend [i] . d lt ( _func_locals m f ) )
     : ~ i k 0
     ~ < k ( vec_len [i] . d lt ) { ? ! ( __vd_isval ( vec_at [i] . d lt k ) ) { ( __vd_fail d `malformed value type` ) } {} = k + k 1 }
     // the body is a block with the function's results; its parameters are

@@ -2349,9 +2349,10 @@ unsafe @ __m3_eq inout ModuleImpl m WFunc f s hex i nloc → b {
     : i n - . f code_end . f code_start
     : i hl ( nurl_str_len hex )
     ? != * n 2 hl { ^ F } {}
-    ? != ( vec_len [i] . f locals ) nloc { ^ F } {}
+    ? != . f nloc nloc { ^ F } {}
+    : ( Vec i ) locals ( _func_locals m f )
     : ~ i k 0
-    ~ < k nloc { ? != ( vec_at [i] . f locals k ) 126 { ^ F } {} = k + k 1 }
+    ~ < k nloc { ? != ( vec_at [i] locals k ) 126 { ^ F } {} = k + k 1 }
     : *u cp ( vec_data [u] . m code )
     = k 0
     ~ < k n {
@@ -2422,13 +2423,14 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
         = nparams ( vec_len [i] . ftt params )
         = nresults ( vec_len [i] . ftt results )
     } {}
-    : i L + nparams ( vec_len [i] . f locals )
+    : ( Vec i ) locals ( _func_locals m f )
+    : i L + nparams ( vec_len [i] locals )
     = . pf nlocals L
     // declared locals of a reference type start out null (-1), not zero
     = . pf refl ( vec_new [i] )
     : ~ i rlk 0
-    ~ < rlk ( vec_len [i] . f locals ) {
-        : i rlt ( vec_at [i] . f locals rlk )
+    ~ < rlk ( vec_len [i] locals ) {
+        : i rlt ( vec_at [i] locals rlk )
         ? | == rlt 111 == rlt 112 { ( vec_push [i] . pf refl + nparams rlk ) } {}
         = rlk + rlk 1
     }
@@ -4892,9 +4894,10 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
         : s wfp # s ( box_ptr [WFunc] ( vec_at [( Box WFunc )] . m funcs di ) )
         ? != # i wfp 0 {
             : ~ * WFunc wf # *WFunc wfp
-            : i nloc ( vec_len [i] . wf locals )
+            : ( Vec i ) locals ( _func_locals m . wf 0 )
+            : i nloc ( vec_len [i] locals )
             : ~ i k 0
-            ~ < k nloc { ( vec_push [i] lt ( __rj_ty ( vec_at [i] . wf locals k ) ) ) = k + k 1 }
+            ~ < k nloc { ( vec_push [i] lt ( __rj_ty ( vec_at [i] locals k ) ) ) = k + k 1 }
         } {}
     } {}
     // per record: a call's callee arity, and which of its parameters are i32

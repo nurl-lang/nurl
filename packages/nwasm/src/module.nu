@@ -129,7 +129,9 @@ $ `stdlib/core/slice.nu`
 
 // A defined function: its type index, its declared (non-param) local valtypes
 // expanded flat, and the [start,end) byte range of its instruction stream.
-: WFunc { i typeidx ( Vec i ) locals i code_start i code_end }
+// A defined function: its declared locals are `nloc` in runs that start at
+// byte `decl` (_func_locals), its instructions [code_start, code_end).
+: WFunc { i typeidx i nloc i decl i code_start i code_end }
 
 : WExport { ( Vec u ) name i kind i index }
 
@@ -588,8 +590,11 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
     }
 }
 
-// Code section: for each function, parse local declarations and record the
+// Code section: for each function, check its local declarations and record the
 // [start,end) byte range of its instruction stream (ending at the final `end`).
+// The declarations are runs, `count type`, so a few bytes can name very many
+// locals: they are counted here, and written out only for a function that
+// runs (_func_locals).
 @ __decode_code_sec inout Wc c inout ModuleImpl m → v {
     : i n ( __chk_count c m ( wc_u32 c ) `bad code count` )
     = . m ncode n
@@ -597,30 +602,40 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
     ~ < k n {
         : i bodysize ( __chk_count c m ( wc_u32 c ) `bad function body size` )
         : i body_end + . c pos bodysize
+        : i decl . c pos
         : i ndecl ( __chk_count c m ( wc_u32 c ) `bad local-declaration count` )
-        : ( Vec i ) locals ( vec_new [i] )
+        : ~ i nloc 0
         : ~ i d 0
         ~ < d ndecl {
-            // A local run expands to `cnt` slots. Route the count through
-            // `__chk_count` first: it is a LEB the module chose, so without
-            // the bytes-remaining bound `vec_len + cnt` can overflow to a
-            // negative and walk straight past the ceiling below — 2^62
-            // pushes, which is a hang, not a decode error.
-            : ~ i cnt ( __chk_count c m ( wc_u32 c ) `bad local run length` )
-            : i ty ( __valtype c m )
-            // Cap the running total so a huge count cannot exhaust memory
-            // building the locals vector.
-            ? > + ( vec_len [i] locals ) cnt 1000000 { ( __mod_err m `too many locals` ) = cnt 0 } {}
-            : ~ i j 0
-            ~ < j cnt { ( vec_push [i] locals ty ) = j + j 1 }
+            : i cnt ( wc_u32 c )
+            ? < cnt 0 { ( __mod_err m `bad local run length` ) } { = nloc + nloc cnt }
+            ( __valtype c m )
+            ? > nloc 1000000 { ( __mod_err m `too many locals` ) = nloc 0 = d ndecl } {}
             = d + d 1
         }
         : i code_start . c pos
         : i typeidx ?? ( vec_get [i] . m functypes k ) { T x → x F → 0 }
-        ( vec_push [( Box WFunc )] . m funcs ( box_new [WFunc] @ WFunc { typeidx locals code_start body_end } ) )
+        ( vec_push [( Box WFunc )] . m funcs ( box_new [WFunc] @ WFunc { typeidx nloc decl code_start body_end } ) )
         = . c pos body_end  // skip to next body
         = k + k 1
     }
+}
+
+// the types of a function's declared locals
+@ _func_locals ModuleImpl m WFunc f → ( Vec i ) {
+    : ( Vec i ) out ( vec_with_cap [i] . f nloc )
+    : ~ Wc c ( wc_new . m code )
+    = . c pos . f decl
+    : i n ( wc_uleb c )
+    : ~ i d 0
+    ~ < d n {
+        : i cnt ( wc_uleb c )
+        : i ty ( wc_u8 c )
+        : ~ i j 0
+        ~ < j cnt { ( vec_push [i] out ty ) = j + j 1 }
+        = d + d 1
+    }
+    ^ out
 }
 
 // Custom section: if it is the "name" section, harvest subsection 1

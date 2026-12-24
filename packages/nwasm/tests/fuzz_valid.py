@@ -117,6 +117,8 @@ def one(seed, nwasm, mods, work, keep):
     nc, got = verdict([nwasm, "validate", src])
     # a segment that does not fit is refused by whoever instantiates it
     outside = rc == 0 and ("segment does not fit" in got or "nsupported" in got)
+    # an implementation's own limit: 50 000 locals there, a million here
+    outside = outside or "too many locals" in ref
     state = "valid" if rc == 0 else "invalid"
     if nc not in (0, 1) or (rc == 0) != (nc == 0) and not outside:
         state = "DISAGREE"

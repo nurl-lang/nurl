@@ -32,6 +32,11 @@ Requires NURL 0.106.0.
   "no maximum".
 - A data section that ends inside a segment made the decoder stop with a panic
   instead of an error.
+- A function that declares a run of more locals than its code has bytes left
+  was refused (`bad local run length`), and one that declares fewer had them
+  written out while decoding, called or not: a small module could name enough
+  of them to exhaust the memory. They are counted now, and written out for a
+  function that runs.
 
 ## [3.2.0] — 2026-12-24
 

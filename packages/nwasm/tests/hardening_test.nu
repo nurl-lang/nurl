@@ -35,6 +35,38 @@ $ `src/module.nu`
     }
 }
 
+@ hex_bytes s hex → ( Vec u ) { ^ ?? ( bytes_from_hex hex ) { T b → b F → ( vec_new [u] ) } }
+
+@ ck_accept s name sink ( Vec u ) bytes → v {
+    ( nurl_print name )
+    : Module m ( module_decode bytes )
+    ? ( module_ok m ) { ( nurl_print ` accepted\n` ) } {
+        : String es ( bytes_to_str ( module_err m ) )
+        ( nurl_print ` REFUSED: ` ) ( nurl_print ( string_data es ) ) ( nurl_print `\n` )
+        = g_fail + g_fail 1
+    }
+}
+
+@ push_uleb ( Vec u ) out i x0 → v {
+    : ~ i x x0
+    ~ >= x 128 { ( vec_push [u] out # u | & x 127 128 ) = x >> x 7 }
+    ( vec_push [u] out # u x )
+}
+
+// n functions () → (), each with a run of 1 000 000 i64 locals
+@ many_locals i n → ( Vec u ) {
+    : ( Vec u ) out ( hex_bytes `0061736d0100000001040160000003` )
+    ( push_uleb out + 3 n ) ( push_uleb out n )
+    : ~ i k 0
+    ~ < k n { ( vec_push [u] out # u 0 ) = k + k 1 }
+    ( vec_push [u] out # u 10 )
+    ( push_uleb out + 3 * n 7 ) ( push_uleb out n )
+    : ( Vec u ) body ( hex_bytes `0601c0843d7e0b` )
+    = k 0
+    ~ < k n { ( vec_extend [u] out body ) = k + k 1 }
+    ^ out
+}
+
 @ main → i {
     // Over-long section size: a 10-byte LEB with the high bit set decodes to a
     // negative i64. Unguarded, `pos + size` lands before pos → infinite loop.
@@ -54,6 +86,12 @@ $ `src/module.nu`
     // Active data segment running past the declared initial memory: 10 bytes
     // at offset 65530 of a one-page memory.
     ( ck_reject `data seg past memory:  ` `0061736d0100000005030100010b12010041faff030b0a00000000000000000000` )
+
+    // A run of locals is as long as it says, however few bytes are left.
+    ( ck_accept `a run of 2000 locals:  ` ( hex_bytes `0061736d010000000105016000017f03020100070501016600000a0e010c01d00f7e20cf0f5041296a0b` ) )
+    // 20 000 functions of a million locals each, in 280 KB: decoding must not
+    // write the locals out.
+    ( ck_accept `20000 x 1M locals:     ` ( many_locals 20000 ) )
 
     ? == g_fail 0 { ( nurl_print `all hardening tests passed\n` ) ^ 0 } {}
     ( nurl_print `HARDENING FAILURES: ` ) ( nurl_println_int g_fail )
