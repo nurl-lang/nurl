@@ -259,6 +259,12 @@ if "!HAVE_NURL_CERT!"=="1" (
   )
 )
 
+REM A .exe of a shim's name (a nurl-cert that `nurlpkg install` put there)
+REM would be found before the shim: Windows tries .exe before .bat.
+for %%T in (nurl nurlc nurlpkg nurlfmt nurl-cert) do (
+  if exist "!PREFIX!\bin\%%T.bat" if exist "!PREFIX!\bin\%%T.exe" del /f /q "!PREFIX!\bin\%%T.exe"
+)
+
 REM ── Sourceable session env (RELOCATABLE) ──────────────────────
 > "!PREFIX!\env.bat" (
   echo @echo off
