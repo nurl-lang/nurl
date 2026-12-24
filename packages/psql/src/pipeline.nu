@@ -191,7 +191,13 @@ $ `stdlib/std/arc.nu`
             ? ! & out ( _pg_limited c ) {
                 ? ! ( _pg_send_queued h c ) { = . c broken T = lost T } {}
                 = out T
-            } {}
+            } {
+                // What ends a script's COPY is a part of the request that is on.
+                ? > ( vec_len [u] . c txbuf ) 0 {
+                    ? ! ( _pg_push_queued c ) { = . c broken T = lost T } {}
+                    ( vec_clear [u] . c txbuf )
+                } {}
+            }
             ? ! lost { ? ! ( _pg_fill c ) { = lost T } {} } {}
         } {}
     }
