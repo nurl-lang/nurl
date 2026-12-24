@@ -273,6 +273,12 @@ runs over.
 * A binary timestamptz is rendered in UTC by `pg_row_s` (the session's
   `TimeZone` is not applied); numeric, interval, arrays, json and the
   other types come as text.
+* With NURL 0.105.0 and older, TLS connections opened from several threads or
+  runtime workers at the same time can crash the program: the standard
+  library kept their TLS state in one unlocked table. It is fixed in NURL's
+  main branch, for the release after 0.105.0. Until then open the connections
+  from one thread, a pool's with `pool_fill` before it is shared and `min`
+  equal to `max`.
 * TLS is the standard library's client: TLS 1.3 and 1.2, ECDHE over X25519
   and P-256, RSA and ECDSA P-256 / P-384 certificate chains.
 
