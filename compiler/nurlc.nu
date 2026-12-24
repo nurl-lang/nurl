@@ -35954,7 +35954,7 @@ unsafe @ core_flush i syms → v {
         // `unsafe` records and seven flags on a `ty` line, which a reader
         // that relies on them cannot tell missing from absent without it;
         // 3 the `c<n>` operand (AGORA-1120) and the eighth `ty` flag `l` (AGORA-1101)
-        ( __core_o `version\t3\n` )
+        ( __core_o `version\t4\n` )
     } {}
     ? != 0 g_eng_on {
         ( eng_main syms )

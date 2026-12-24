@@ -34,6 +34,7 @@ SHARED_HANDLES = {"Rc", "Arc", "Shared"}
 HANDLES_OF_ONE = SHARED_HANDLES | {"Channel", "Locked", "RwLocked", "Deque", "Set"}
 KINDS = {0: "param", 1: "local", 2: "temp", 3: "param"}
 VF_KNOWN = (1 << 16) - 1  # the flags of a variable docs/dev/CORE_IR.md lists
+IR_VERSION = 4  # what the rules here are read off: the IR of an older nurlc says less
 
 
 class TypeInfo:
@@ -117,6 +118,7 @@ class Reader:
         self.prog = Program()
         self.prog.fn_flags = {}        # name -> flags (bit 0: raw memory allowed)
         self.prog.unknown_flags = 0    # variable flags of a newer nurlc
+        self.prog.old_ir = True        # until the `version` line says otherwise
         self.prog.fn_tmpl = {}         # name -> the generic it is an instance of
         self.prog.fn_file = {}
         self.prog.clonable = set()     # named types nurlc can copy a value of
@@ -161,6 +163,8 @@ class Reader:
                 cur = None
             elif line.startswith("ty\t"):
                 self.parse_type(line.split("\t"))
+            elif line.startswith("version\t"):
+                self.prog.old_ir = int(line.split("\t")[1]) < IR_VERSION
             elif line.startswith("virt\t"):
                 f = line.split("\t")
                 self.prog.virt[f[1]] = f[2:]

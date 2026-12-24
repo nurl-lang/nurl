@@ -2108,7 +2108,10 @@ class FnCheck:
         if ty[0] in VIEW_TYPES:
             # (a slice `[T` is a view of its buffer, and the binding's own)
             return ty[0] == "slice" and getattr(self.fn.vars[vid], "owned_slice", False)
-        return self.T.copyable(ty) or (ty[0] in ("opt", "res") and self.T.owning(ty) and self.T.has_empty(ty))
+        # (an owner of a buffer or of a control block has an empty value,
+        # whatever it holds)
+        handle = ty[0] in ("vec", "box") or (ty[0] == "named" and ty[1] in getattr(self.prog, "handle_elem", {}))
+        return self.T.copyable(ty) or (self.T.owning(ty) and (handle or (ty[0] in ("opt", "res") and self.T.has_empty(ty))))
 
     def maybe_lent(self, st, vid, always=False):
         """Does `vid`, a binding of a value with no copy, hold on some paths
@@ -8025,6 +8028,9 @@ def check_program(prog):
         # (what the flag says of the ownership is not known here)
         from ir import Unsupported
         raise Unsupported(f"variable flag {prog.unknown_flags}: this nurlc is newer than tools/ncore")
+    if getattr(prog, "old_ir", False):
+        from ir import Unsupported
+        raise Unsupported("the core IR of an older nurlc: build the one of this tree")
     PRIMS.clear()
     PRIMS.update(getattr(prog, "prims", {}))
     summ = {name: initial_summary(prog, fn) for name, fn in prog.fns.items()}

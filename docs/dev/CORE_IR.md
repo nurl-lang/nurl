@@ -85,7 +85,7 @@ virt    <virtual callee> <impl function>…
 sum     <function> <parameter count> (<key>=<words>)…
 init    <global> <function> <type>
 unsafe  <file:line what>
-version 3
+version 4
 ```
 
 The `prim` lines come first, then one `fn` … `endfn` block per function
@@ -156,7 +156,7 @@ ty	%Point	1	0--------	Point	A	0	F	2	x	i64	y	i64	V	0
 ty	i64	1	0--------		A	0	F	0	V	0
 sum	shift	2	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
 sum	main	0	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
-version	3
+version	4
 ```
 
 The sum `+ . p x d` is a computation of numbers: it is evaluated
@@ -263,13 +263,16 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
 - `version` is the format's version. Version 2 added the `init` and
   `unsafe` records and seven flags on a `ty` line; version 3 added the
   `c<n>` operand, which a reader of version 2 takes for no operand it
-  knows, and the eighth flag `l`. Without it an IR that has no such
-  records cannot be told from one of a program that needs none, so a
+  knows, and the eighth flag `l`. Version 4 has the lines of version 3
+  and means more by one: a call leaves nothing in an `inout` argument
+  that the callee hands on whole, for an option, a result and a slice as
+  for a handle (docs/MEMORY.md §7.6). Without the line an IR that has no
+  such records cannot be told from one of a program that needs none, so a
   reader that relies on them refuses an IR of an older version, as
-  nurl-cert's certify does (`cert_core_version_ok`). A new flag of a `v`
-  line leaves the version as it is: a program with a flag that
-  tools/ncore does not know is one it does not check (`VF_KNOWN`); its
-  types are compared all the same.
+  nurl-cert's certify (`cert_core_version_ok`) and tools/ncore
+  (`IR_VERSION`) do. A new flag of a `v` line leaves the version as it
+  is: a program with a flag that tools/ncore does not know is one it does
+  not check (`VF_KNOWN`); its types are compared all the same.
 
 ### Statements
 

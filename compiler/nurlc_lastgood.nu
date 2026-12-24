@@ -35954,7 +35954,7 @@ unsafe @ core_flush i syms → v {
         // `unsafe` records and seven flags on a `ty` line, which a reader
         // that relies on them cannot tell missing from absent without it;
         // 3 the `c<n>` operand (AGORA-1120) and the eighth `ty` flag `l` (AGORA-1101)
-        ( __core_o `version\t3\n` )
+        ( __core_o `version\t4\n` )
     } {}
     ? != 0 g_eng_on {
         ( eng_main syms )
@@ -129277,7 +129277,9 @@ unsafe @ __sx_names_capture i syms s sx → b {
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `capnc_n` ) )
     ( nurl_sym_def g_pending_impl `capnc_n` ( nurl_str_int + n 1 ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `capnc#` ( nurl_str_int n ) )
-    ( nurl_str_cat4 ( nurl_str_cat4 cn ` ` ixs ` ` ) name ` ` ( nurl_str_cat4 ( nurl_str_int line ) ` ` tshow ( nurl_str_cat ` ` ( nurl_lex_filename lex ) ) ) ) )
+    ( nurl_str_cat4 ( nurl_str_cat4 cn ` ` ixs ` ` ) name ` ` ( nurl_str_cat3 ( nurl_str_int line ) ` ` ( nurl_lex_filename lex ) ) ) )
+    // (The type has a key of its own: `!A E` is two words.)
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `capncty#` ( nurl_str_int n ) ) tshow )
 }
 
 // The positions, as `0,2`, of the call arguments `args` (one word each) that
@@ -129306,7 +129308,7 @@ unsafe @ __sx_names_capture i syms s sx → b {
         : s ixs ( str_first_word r ) = r ( str_skip_word r )
         : s nm ( str_first_word r ) = r ( str_skip_word r )
         : s line ( str_first_word r ) = r ( str_skip_word r )
-        : s tshow ( str_first_word r ) = r ( str_skip_word r )
+        : s tshow ( nurl_sym_get g_pending_impl ( nurl_str_cat `capncty#` ( nurl_str_int j ) ) )
         // (Only a lend of an argument that dies with the closure: one of the
         // capture itself stays a lend of it.)
         : s who ? != 0 ( nurl_sym_len2 syms cn `__body_done` ) cn ( bck_generic_base cn )
@@ -129334,7 +129336,9 @@ unsafe @ __sx_names_capture i syms s sx → b {
     : i n ( nurl_str_to_int ( nurl_sym_get g_pending_impl `clonc_n` ) )
     ( nurl_sym_def g_pending_impl `clonc_n` ( nurl_str_int + n 1 ) )
     ( nurl_sym_def g_pending_impl ( nurl_str_cat `clonc#` ( nurl_str_int n ) )
-    ( nurl_str_cat4 ( nurl_str_cat3 cn ` ` ? == 0 ( nurl_str_len gn ) cn gn ) ` ` ( nurl_str_cat3 ( nurl_str_int line ) ` ` tshow ) ( nurl_str_cat ` ` ( nurl_lex_filename lex ) ) ) )
+    ( nurl_str_cat4 ( nurl_str_cat3 cn ` ` ? == 0 ( nurl_str_len gn ) cn gn ) ` ` ( nurl_str_int line ) ( nurl_str_cat ` ` ( nurl_lex_filename lex ) ) ) )
+    // (The type has a key of its own: `!A E` is two words.)
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `cloncty#` ( nurl_str_int n ) ) tshow )
 }
 
 // The calls closures hand back whose result cannot be copied (__nc_ret_check):
@@ -129875,7 +129879,7 @@ unsafe @ __sx_names_capture i syms s sx → b {
         : s cn ( str_first_word r ) = r ( str_skip_word r )
         : s gn ( str_first_word r ) = r ( str_skip_word r )
         : s line ( str_first_word r ) = r ( str_skip_word r )
-        : s tshow ( str_first_word r ) = r ( str_skip_word r )
+        : s tshow ( nurl_sym_get g_pending_impl ( nurl_str_cat `cloncty#` ( nurl_str_int j ) ) )
         ? | ( __callee_lent syms cn gn ) | ( __hown_dyn syms cn ) ( __hown_dyn syms gn ) {
             ( bck_emit_error r ( nurl_str_to_int line ) ( nurl_str_cat3
             ( nurl_str_cat3 `a closure hands its result to its caller as the caller's own, but '` ( bck_fn_show cn ) `' may lend what it hands back, ` )

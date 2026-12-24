@@ -1543,7 +1543,7 @@ CLASSES = [
                "handed to an owner (h227). The runtime half is checked by "
                "the controls below (h223): each such option is dropped.",
         "expect": REJECT_DEFAULT,
-        "expect_msg": ["cannot be copied, so it would be released twice"],
+        "expect_msg": ["cannot be copied, so it would be released twice", "would have to be copied here"],
         "spellings": {
             "field-payload-out": prog(
                 "    : Holder h @ Holder { @ ?Res { T @ Res { ( vec_new [i] ) } } 1 }\n"
@@ -1565,7 +1565,8 @@ CLASSES = [
                "still drops it (h229). (A String lent to a `sink` is "
                "handed a copy, h228: see the controls.)",
         "expect": REJECT_DEFAULT,
-        "expect_msg": ["lends what it hands back", "out of a field", "cannot be copied, so it would be released twice", "would copy a"],
+        "expect_msg": ["lends what it hands back", "out of a field", "cannot be copied, so it would be released twice",
+                       "would have to be copied here", "would copy a"],
         "spellings": {
             "lent-into-literal": prog(
                 "    : ( Vec Res ) v ( vec_new [Res] )\n"
