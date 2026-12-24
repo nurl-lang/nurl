@@ -63909,7 +63909,25 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 @ __holds_share s ty → b {
     ? ( __is_libh ty ) { ^ T } {}
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ || ( __holds_share ( __wrap_part_key ty 0 ) ) ( __holds_share ( __wrap_part_key ty 1 ) ) } {}
-    ^ ( __enum_share ty 0 )
+    ^ ? ( __plain_struct_ty ty ) ( __share_in ty ) ( __enum_share ty 0 )
+}
+
+// …a part of an enum's payload, or of a struct: one that no buffer of its own
+// tells. (Another enum counts unasked: an enum may hold itself.)
+@ __share_in s ty → b {
+    ? ( __is_libh ty ) { ^ T } {}
+    ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ || ( __share_in ( __wrap_part_key ty 0 ) ) ( __share_in ( __wrap_part_key ty 1 ) ) } {}
+    ? || == 0 ( nurl_str_starts ty `%` ) ( __own_key_sure ty ) { ^ F } {}
+    : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
+    ? != 0 ( nurl_sym_len2 g_root_syms sname `__variants` ) { ^ T } {}
+    ? ! ( __plain_struct_ty ty ) { ^ F } {}
+    : i fc ( nurl_str_to_int ( nurl_sym_get2 g_root_syms sname `__field_count` ) )
+    : ~ i i 0
+    ~ < i fc {
+        ? ( __share_in ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) ) ) { ^ T } {}
+        = i + i 1
+    }
+    ^ F
 }
 
 // …an enum: by a variant with more than `least` payloads.
@@ -63924,7 +63942,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         : i pc ( nurl_str_to_int ( nurl_sym_get2 g_root_syms vname `__paycount` ) )
         : ~ i k 0
         ~ && > pc least < k pc {
-            ? ( __is_libh ( nurl_sym_get g_root_syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int k ) ) ) ) { ^ T } {}
+            ? ( __share_in ( nurl_sym_get g_root_syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int k ) ) ) ) { ^ T } {}
             = k + k 1
         }
     }
@@ -122016,8 +122034,9 @@ unsafe @ __brace_close s s → i {
 // which the space-separated drop registry cannot carry, so it registers
 // under a named twin `%__opt.<T>` (same layout, declared at module end).
 // An error type (or a result's payload) as part of a twin's name: `%`
-// dropped, each `*` spelled `P` (`i8*` → `i8P`), so the name stays an
-// identifier and not a pointer.
+// dropped, each `*` spelled `-` (`i8*` → `i8-`), so the name stays an
+// identifier and not a pointer. No NURL name can hold a `-` or a `$`, so
+// `*A` and a struct called `AP` have names of their own.
 unsafe @ __opt_err_mangle s e → s {
     : s m ( __drop_mangle e )
     : i m_n ( nurl_str_len m )
@@ -122027,8 +122046,9 @@ unsafe @ __opt_err_mangle s e → s {
     ~ < k ( nurl_str_len m ) {
         : i ch ( nurl_str_at m_p m_n k )
         // (…and an option or result of plain words, `{ i1, i64 }`, by its
-        // shape: `{` `L`, `}` `R`, `,` `_`, spaces dropped — agora #158.)
-        = out ( nurl_str_cat out ? == ch 42 `P` ? == ch 123 `L` ? == ch 125 `R` ? == ch 44 `_` ? == ch 32 `` ( nurl_str_slice m k 1 ) )
+        // shape: `{` `L`, `}` `R`, `,` `_`, spaces dropped — agora #158 — and an
+        // inner `%` `$`: a struct can be called `double`, agora #1667.)
+        = out ( nurl_str_cat out ? == ch 42 `-` ? == ch 123 `L` ? == ch 125 `R` ? == ch 44 `_` ? == ch 37 `$` ? == ch 32 `` ( nurl_str_slice m k 1 ) )
         = k + k 1
     }
     ^ out

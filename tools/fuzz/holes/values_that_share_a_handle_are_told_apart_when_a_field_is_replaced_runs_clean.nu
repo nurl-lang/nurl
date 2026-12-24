@@ -25,6 +25,16 @@ $ `stdlib/std/arc.nu`
 
 : Plain { ( Arc i ) shared ? String text i n }
 
+: Wrap { ( Arc i ) shared }
+
+: | W { Under Wrap String Off }
+
+: Ws { W a W b }
+
+@ under ( Arc i ) r i n → W { : ( Arc i ) s ( arc_clone [i] r ) ^ @ W { Under @ Wrap { s } ( text n ) } }
+
+@ digit W w → i { ^ ?? w { Under a t → - ( nurl_str_get ( string_data t ) 31 ) 48 Off → 0 } }
+
 : Items { Item a Item b }
 
 : Marks { Mark a Mark b }
@@ -69,6 +79,12 @@ $ `stdlib/std/arc.nu`
     ( want sum ? c 2 0 `an enum's store` )
     ( want ( value which ) ? c 1 2 `the enum kept` )
     = sum 0
+    // (…the handle in a struct of its own)
+    : ~ Ws w @ Ws { ( under r 1 ) ( under r 2 ) }
+    : W wrapped ? c . w a . w b
+    = . w b ( under r 4 )
+    ( want ( digit wrapped ) ? c 1 2 `the wrapped one kept` )
+    ( want ( digit . w a ) 1 `the other wrapped one` )
 }
 
 // (…and what is handed on leaves the field's new value where it is.)

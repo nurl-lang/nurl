@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+nfc 95550109
+nfd 688294529
+nfkc 298812542
+nfkd 746354565
+an accent of its own, and in one: ok
+a ligature and a circled one: ok
+Hangul: ok
+ASCII and nothing: ok
+not UTF-8: ok
+many marks: ok
