@@ -11577,6 +11577,9 @@ unsafe @ __gen_ret i lex i syms i cg → s {
             ? ( __capture_sinkp ret_first_val syms ) { ( nurl_sym_set_deep syms `__ret_path_sink__` `1` ) } {}
             : s pup ( mem_udrop_ptr_of syms ret_first_val )
             = hbit ? == 0 ( nurl_str_len pup ) ( nurl_str_cat `false` `` ) ( mem_udrop_flag_get syms cg pup )
+            // (The parameter's own flag, where it is handed back: does this
+            // function take it over?)
+            ? >= ( __param_index syms ret_first_val ) 0 { = g_ret_const_bit ( nurl_str_cat hbit `` ) } {}
             = __rost_reg ( nurl_str_cat hbit `` )
             = __rost ( __ost_of_ident syms ret_first_val ) } {}
     } {}
@@ -31901,7 +31904,7 @@ unsafe @ eng_byte s w i k → i {
 // names each. AGORA-1577).
 @ ret_of_taken i av b named → i {
     = g_tr_taken F
-    ? | == g_f_ret ET_NONE | ( et_is_view g_f_ret ) | ! ( et_ret_answered g_f_ret ) ! ( et_copyable g_f_ret ) { ^ av } {}
+    ? | == g_f_ret ET_NONE | ( et_is_view g_f_ret ) ! ( et_ret_answered g_f_ret ) { ^ av } {}
     : i loans ( av_loans av )
     : ~ b any F
     : ~ b part F
@@ -31921,6 +31924,8 @@ unsafe @ eng_byte s w i k → i {
     // ? c b y`, codegen has lost it: copied where it does not own it.)
     ? && any && ! part && ! named >= ( sq_len loans ) 2 { = part T } {}
     ? ! part { = g_tr_taken any ^ av } {}
+    // (…nor is there a copy of a value that has none: refused where it is lent.)
+    ? ! ( et_copyable g_f_ret ) { ^ av } {}
     = g_tr_copied ? == ( av_own av ) OW_L RS_COPY RS_COPYIF
     ^ ( av_make OW_O 0 0 ( av_held av ) F )
 }
@@ -35249,7 +35254,11 @@ unsafe @ eng_print_types → v {
     // (…which says whose what each `^` lends is, and whose each function's
     // result: what codegen would have to copy and cannot is refused by it, and
     // so is a view of a result that is the call's own.)
-    ? != 0 g_eng_ans { ( eng_sites_by_fn ) ( resolve_nc_local_lends syms ) ( resolve_view_temps syms ) ( resolve_nc_words ) } {}
+    ? != 0 g_eng_ans {
+        ( eng_sites_by_fn )
+        ( resolve_nocopy_lends syms ) ( resolve_clo_nc_rets syms ) ( resolve_nc_lent_stores syms )
+        ( resolve_nc_local_lends syms ) ( resolve_view_temps syms ) ( resolve_nc_words )
+    } {}
     ( eng_dump_ops )
     ? != 0 g_eng_dbg { ( eng_dump_summaries ) } {}
     ? != g_eng_skip 0 {
@@ -129006,6 +129015,20 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
     ^ ( __pair_may_own syms ic ig )
 }
 
+// …may it be lent, on some run at least?
+@ __result_may_be_lent i syms s ic s ig → b {
+    : i whose ( eng_result_whose ic ig )
+    ? != 0 whose { ^ != whose 1 } {}
+    ^ | ( __callee_lent syms ic ig ) | ( __hown_dyn syms ic ) ( __hown_dyn syms ig )
+}
+
+// …and is it lent on every run?
+@ __result_is_lent i syms s ic s ig → b {
+    : i whose ( eng_result_whose ic ig )
+    ? | == whose 1 == whose 2 { ^ == whose 2 } {}
+    ^ | ( __callee_lent syms ic ig ) != 0 ( nurl_sym_len2 syms ic `__ret_borrow_x` )
+}
+
 // Did the caller own a temporary a call's result viewed (mem_view_temp_note)?
 // The same answer the temporary's drop condition gives once the constants
 // are final: the inner call's result was its own, the call it was handed to
@@ -129143,7 +129166,7 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
             : s pair ( __retown_pair retk )
             : s ic ( str_first_word pair )
             : s ig ( str_first_word ( str_skip_word pair ) )
-            ? | | == 0 ( nurl_str_len ic ) ! ( __callee_lent syms ic ig ) | ( __hown_dyn syms ic ) ( __hown_dyn syms ig ) {
+            ? | == 0 ( nurl_str_len ic ) ( __result_may_be_own syms ic ig ) {
                 ( bck_emit_error file ( nurl_str_to_int line ) ( nurl_str_cat4
                 ( nurl_str_cat3 `the result of '` ( bck_fn_show callee ) `' borrows part of its argument ` )
                 ( nurl_str_int + ( nurl_str_to_int index ) 1 )
@@ -131865,7 +131888,7 @@ unsafe @ __sx_names_capture i syms s sx → b {
         : b lit | ( seq tg `@` ) ( seq tg `=` )
         : b clo ( seq tg `\\` )
         : b stores | | | | lit clo ( nurl_sym_has_word g_fn_sink tg ix ) ( nurl_sym_has_word g_fn_keeps tg ix ) ( nurl_sym_has_word g_fn_escapes tg ix )
-        ? & stores | ( __callee_lent syms cn gn ) != 0 ( nurl_sym_len2 syms cn `__ret_borrow_x` ) {
+        ? & stores ( __result_is_lent syms cn gn ) {
             : s where ? clo ( nurl_str_cat3 `a closure that takes '` show `' over (it cannot be copied, and the closure may outlive this frame)` ) ? ( seq tg `=` ) `a place that owns what it holds (a field, an element, a literal's field)` ? lit `a literal, which owns its fields` ( nurl_str_cat3 `'` show `', which keeps or releases it` )
             ( bck_emit_error r ( nurl_str_to_int line ) ( nurl_str_cat4
             ( nurl_str_cat3 `'` ( bck_fn_show cn ) `' lends what it hands back, and this hands it to ` ) where
@@ -131885,7 +131908,7 @@ unsafe @ __sx_names_capture i syms s sx → b {
         : s gn ( str_first_word r ) = r ( str_skip_word r )
         : s line ( str_first_word r ) = r ( str_skip_word r )
         : s tshow ( nurl_sym_get g_pending_impl ( nurl_str_cat `cloncty#` ( nurl_str_int j ) ) )
-        ? | ( __callee_lent syms cn gn ) | ( __hown_dyn syms cn ) ( __hown_dyn syms gn ) {
+        ? ( __result_may_be_lent syms cn gn ) {
             ( bck_emit_error r ( nurl_str_to_int line ) ( nurl_str_cat3
             ( nurl_str_cat3 `a closure hands its result to its caller as the caller's own, but '` ( bck_fn_show cn ) `' may lend what it hands back, ` )
             ( nurl_str_cat3 `and a '` tshow `' cannot be copied — the value would be released by its owner and by the closure's caller. ` )
@@ -151545,11 +151568,10 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         ( emit_sink_flags )
         ( mem_emit_arg_flags syms )
         : s __eans1 ? != 0 g_eng_ans ( nurl_print_buf_stop ) ``
-        ( resolve_nocopy_lends syms )
-        ( resolve_clo_nc_rets syms )
+        // (…what hangs on whose a function's result is waits for the engine's
+        // answer: eng_main)
+        ? == 0 g_eng_ans { ( resolve_nocopy_lends syms ) ( resolve_clo_nc_rets syms ) ( resolve_nc_lent_stores syms ) ( resolve_nc_local_lends syms ) } {}
         ( resolve_cap_nc_lends syms )
-        ( resolve_nc_lent_stores syms )
-        ? == 0 g_eng_ans { ( resolve_nc_local_lends syms ) } {}
         ( resolve_opt_pick_lends syms )
         ( resolve_pfo_lends syms )
         ( resolve_udrop_param_lends syms )
