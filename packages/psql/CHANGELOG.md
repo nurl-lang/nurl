@@ -1,6 +1,19 @@
 # Changelog
 
-## [0.11.0] — 2026-12-24
+## [0.12.0] — unreleased
+
+Requires NURL 0.78.0.
+
+### Added
+
+- `numeric` without loss: `pg_dec` and `pg_get_dec`, over `std/decimal.nu`.
+- `interval`: `pg_interval` and `pg_get_interval`, its months, days and microseconds apart.
+- Arrays of any depth with NULLs in them: `pg_array` and `pg_get_array`, the elements read with the getters of a row.
+- `pg_infinity` tells an infinite date, time, interval or number from the others.
+- `pg_put` writes any value into a `COPY` row.
+- The README has a table of the types.
+
+## [0.11.0] — unreleased
 
 Requires NURL 0.105.0.
 

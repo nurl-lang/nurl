@@ -376,6 +376,37 @@ API:
 ( pg_savepoint [R] t \ PgTxn u → !R PgError { … } ) → !R PgError
 ```
 
+### Types
+
+| PostgreSQL type | to send | to read | as |
+|-----------------|---------|---------|----|
+| `int2`, `int4`, `int8`, `oid` | `pg_i` | `pg_get_i` | `i`; a value too large for the column's type is the server's error |
+| `float4`, `float8` | `pg_f` | `pg_get_f` | `f` |
+| `bool` | `pg_b` | `pg_get_b` | `b` |
+| `numeric` | `pg_dec` | `pg_get_dec` | `Decimal` of `std/decimal.nu`, digit for digit |
+| `text`, `varchar`, `char`, enums | `pg_s`, `pg_str` | `pg_get_s`, `pg_get_view` | `String`; the cell's bytes in place |
+| `json`, `jsonb` | `pg_s`, `pg_str` | `pg_get_s`, `pg_get_view` | the JSON text |
+| `bytea`, `uuid` | `pg_bytes`; a `uuid` also as text | `pg_get_bytes` | `( Vec u )` |
+| `timestamptz`, `timestamp` | `pg_ts` | `pg_get_ts` | microseconds since 1970-01-01 UTC |
+| `date` | `pg_date` | `pg_get_date` | days since 1970-01-01 |
+| `interval` | `pg_interval` | `pg_get_interval` | `PgInterval`: months, days and microseconds, which the server keeps apart |
+| arrays of these, nested too | `pg_array` | `pg_get_array` | `PgArray`: its dimensions, and its elements as the columns of a `PgRow` (`pg_elems`) |
+| a domain | as its type | as its type | |
+| any other | `pg_s`: its text | `pg_get_s` | its text; `pg_result_col_type` gives the type's OID |
+
+NULL is `pg_null`, and an empty option when read. A getter for another type
+than the cell has is an error (`PgBadValue`), never a guess: a `NaN` is no
+`Decimal`, and `infinity` no date. `pg_infinity` tells an infinite date, time,
+interval or number from the others; `pg_s` with `infinity` sends one.
+
+```
+: ( Vec PgVal ) ids ( vec_new [PgVal] )
+~ x wanted { ( vec_push [PgVal] ids ( pg_i x ) ) }
+: PgResult r \ ( pg_query db `SELECT price, tags FROM item WHERE id = ANY($1)` [ PgVal | ( pg_array ids ) ] )
+```
+
+In a `COPY`, `pg_put` takes any of these values for a column.
+
 ### Errors
 
 A failed request answers with a `PgError`: `. e kind` says what failed, and
@@ -427,8 +458,10 @@ runs over.
   are no client certificates. A TLS connection fails when the server asks
   for a client certificate, as PostgreSQL does when `ssl_ca_file` is set.
 * A binary timestamptz is rendered in UTC by `pg_get_s` (the session's
-  `TimeZone` is not applied); numeric, interval, arrays, json and the
-  other types come as text.
+  `TimeZone` is not applied).
+* `pg_get_interval` reads the server's default `intervalstyle`, `postgres`, and
+  answers an error for the others. A `box[]`, whose elements are not divided by
+  commas, is read as text.
 * With NURL 0.105.0 and older, TLS connections opened from several threads or
   runtime workers at the same time can crash the program: the standard
   library kept their TLS state in one unlocked table. It is fixed in NURL's
@@ -452,6 +485,9 @@ runs over.
   `_HOST` / `_USER` / `_PASSWORD` / `_DB`): sslmode's verdicts and SCRAM,
   both protocols, typed round trips through real columns, the statement
   cache, errors and transactions, the pool on fibers and threads.
+* `tests/session_test.nu`, `copy_test.nu`, `cancel_test.nu`, `types_test.nu` —
+  transactions and streams, `COPY`, time limits and stops, and every type of the
+  table above, against the same server.
 * `tests/run.sh` builds and runs them under AddressSanitizer with the NURL
   toolchain on `PATH` (or in `$NURL_HOME`): `wire`, `live [MAJOR…]`, or both.
   Without `PSQL_TEST_PORT` it starts a cluster of its own (SCRAM, a

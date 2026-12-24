@@ -48,6 +48,7 @@ $ `stdlib/std/arc.nu`
 : i PG_TIME 1083
 : i PG_TIMESTAMP 1114
 : i PG_TIMESTAMPTZ 1184
+: i PG_INTERVAL 1186
 : i PG_NUMERIC 1700
 : i PG_UUID 2950
 : i PG_JSONB 3802
@@ -75,6 +76,7 @@ $ `stdlib/std/arc.nu`
     PgBytes ( Vec u )  // bytea; or 16 bytes for a uuid
     PgTimestamp i  // microseconds since 1970-01-01 00:00:00 UTC
     PgDate i  // days since 1970-01-01
+    PgList ( Vec PgVal )  // an array
 }
 
 // A statement's values as the caller gave them: a slice literal, or a Vec
@@ -334,6 +336,7 @@ $ `stdlib/std/arc.nu`
         // (What the binary form cannot hold goes as text, and the server says why.)
         PgTimestamp us → ? | == oid PG_DATE & | == oid PG_TIMESTAMP == oid PG_TIMESTAMPTZ > us PGW_TIME_WRAPS 1 0
         PgDate d → ? | & == oid PG_DATE & > d -2147000000 < d 2147000000 & | == oid PG_TIMESTAMP == oid PG_TIMESTAMPTZ & >= - d PG_EPOCH_DAYS - 0 PGW_MAX_DAYS <= - d PG_EPOCH_DAYS PGW_MAX_DAYS 1 0
+        PgList xs → 0
     }
 }
 
@@ -405,7 +408,49 @@ $ `stdlib/std/arc.nu`
                 ( __pgw_put_text out t )
             }
         }
+        PgList xs → {
+            : String t ( string_new )
+            ( pgw_push_array t xs )
+            ( __pgw_put_text out t )
+        }
     }
+}
+
+// An array as text, `{1,NULL,"a \"b\""}`. A text is always in quotes, so that one
+// that reads NULL, or has a brace in it, is what it says.
+@ pgw_push_array String out ( Vec PgVal ) xs → v {
+    ( string_push_char out 123 )
+    : ~ b first T
+    ~ x xs {
+        ? ! first { ( string_push_char out 44 ) } {}
+        = first F
+        ?? x {
+            PgNull → { ( string_push_str out `NULL` ) }
+            PgList inner → { ( pgw_push_array out inner ) }
+            PgBytes b → {
+                // `\x…`, its backslash escaped as in any quoted element.
+                ( string_push_char out 34 ) ( string_push_char out 92 ) ( string_push_char out 92 ) ( string_push_char out 120 )
+                ( string_append out ( bytes_to_hex b ) )
+                ( string_push_char out 34 )
+            }
+            _ → {
+                : ( Vec u ) form ( vec_new [u] )
+                ( pgw_put_param form x 0 )
+                : ( Slice u ) b ( slice_from_vec [u] form )
+                : i n ( slice_len [u] b )
+                ( string_push_char out 34 )
+                : ~ i k 4
+                ~ < k n {
+                    : i ch ( slice_byte b k )
+                    ? | == ch 34 == ch 92 { ( string_push_char out 92 ) } {}
+                    ( string_push_char out ch )
+                    = k + k 1
+                }
+                ( string_push_char out 34 )
+            }
+        }
+    }
+    ( string_push_char out 125 )
 }
 
 @ __pgw_put_text ( Vec u ) out String t → v {
