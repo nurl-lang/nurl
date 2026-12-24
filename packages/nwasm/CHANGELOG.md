@@ -1,5 +1,38 @@
 # Changelog
 
+## [3.3.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Added
+
+- **Modules are validated** (`src/validate.nu`, AGORA-1682). nwasm used to
+  trust the operand stack of a function body, as code that a compiler wrote
+  allows. Each body now goes through the specification's validation algorithm
+  before it is predecoded for its first call, and one that is not valid traps:
+  `invalid function 3: type mismatch (at byte 157)`. The generated code is the
+  same as before; the start of a program costs 4 to 7 % more instructions, 0.6
+  to 6 million in the benchmark rows.
+- `nwasm validate <module.wasm>` checks a whole module and runs nothing.
+- The official WebAssembly test suite is part of `tests/run.sh`
+  (`tests/spec.py`): 1.0, 2.0 and the supported proposals, 46 920 assertions on
+  each engine. `tests/fuzz_valid.py` compares the validator's verdict on random
+  and mutated modules with that of `wasm-tools validate`.
+
+### Fixed
+
+- The decoder refuses what the specification calls malformed or invalid: the
+  version, sections out of order, twice, or longer or shorter than their
+  content, integers with too many bytes or bits, unknown value types, limits
+  with a minimum above the maximum, indices of functions, types, tables and
+  memories that do not exist, constant expressions of the wrong type, exports
+  of the same name, names that are not UTF-8, a start function with parameters
+  or results.
+- A memory or a table declared with a maximum of 0 could grow: 0 was taken for
+  "no maximum".
+- A data section that ends inside a segment made the decoder stop with a panic
+  instead of an error.
+
 ## [3.2.0] — 2026-12-24
 
 Requires NURL 0.106.0.

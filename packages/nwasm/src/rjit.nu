@@ -4344,7 +4344,7 @@ $ `ra.nu`
         ( rj_rm c 0 1 0 139 1 1 -1 0 0 0 )  // mov rcx,[rcx] — its data
         ( rj_rm c 0 1 0 139 0 1 0 3 0 0 )  // mov rax,[rcx+rax*8] — the function index
         ( rj_alu_ri c 1 7 0 >> - ( rj_get c ( rjs_tbloff ) ) ( rj_get c ( rjs_sigoff ) ) 3 )  // cmp rax, functions
-        ( vec_push [i] toBridge ( rj_jcc_fwd c 3 ) )  // jae — a null entry (-1), or no function at all: bodies are not type-checked
+        ( vec_push [i] toBridge ( rj_jcc_fwd c 3 ) )  // jae — a null entry (-1)
         ( rj_rm c 0 1 0 129 7 8 0 3 ( rj_get c ( rjs_sigoff ) ) 0 ) ( rj_d c canon )  // cmp qword[r8+sig+rax*8], canon
         ( vec_push [i] toBridge ( rj_jcc_fwd c 5 ) )  // jne — a signature mismatch
         ( rj_alu_ri c 1 5 0 nimp )  // sub rax, nimp

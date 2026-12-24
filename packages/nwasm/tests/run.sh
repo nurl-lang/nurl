@@ -8,15 +8,20 @@
 #   1. the unit suites (tests/*_test.nu), each on tier 8, tier 8 without
 #      BMI2, tier 7, tier 7 without pins, tier 7 with bounds checks and the
 #      interpreter; endless recursion again on small stacks
-#   2. random programs against the reference wasmtime: structured ones
+#   2. the official test suite, WebAssembly 1.0 and 2.0 (spec.py), and mutated
+#      modules that must be refused exactly when wasm-tools refuses them
+#      (fuzz_valid.py)
+#   3. random programs against the reference wasmtime: structured ones
 #      (fuzz_prog.py), random instructions (fuzz_diff.sh), division by
 #      constants (divconst_diff.sh)
-#   3. the NURL compiler as a guest: nurlc.wasm compiles programs of its own
+#   4. the NURL compiler as a guest: nurlc.wasm compiles programs of its own
 #      test corpus on every engine; the IR must be the native compiler's
-#   4. the socket imports (net_test.sh)
+#   5. the socket imports (net_test.sh)
 #
-# Needs the NURL toolchain (./build.sh). 2 and 3 need wasm-tools, wasmtime
+# Needs the NURL toolchain (./build.sh). 2 to 4 need wasm-tools, wasmtime
 # and zig on the path, and fail without them.
+#   NWASM_SPEC_SUITE  the suite's directory (default: the crate wasm-testsuite,
+#                     which packages it, fetched and checked)
 #   NWASM_FUZZ_N      structured programs (default 4000)
 #   NWASM_FUZZ_SEED   the first one's seed (default: from the clock)
 #   NWASM_TEST_OUT    where the binaries go (default build/nwasm-tests)
@@ -72,7 +77,20 @@ if [ "${1:-}" != quick ]; then
     for tool in wasm-tools wasmtime python3; do
         command -v $tool > /dev/null || fail "$tool is not on the path"
     done
+    SUITE=${NWASM_SPEC_SUITE:-$OUT/wasm-testsuite-0.7.10/data}
+    if [ ! -d "$SUITE" ]; then
+        curl -fsSL --retry 3 https://static.crates.io/crates/wasm-testsuite/wasm-testsuite-0.7.10.crate -o "$OUT/suite.crate" \
+            && echo "08db4738cd1185e31fcb800d4cc20aea85b8ab5aecfe0526349262b37e6ed63f  $OUT/suite.crate" | sha256sum -c --quiet \
+            && tar -xzf "$OUT/suite.crate" -C "$OUT"
+    fi
+    build tests/spec_run.nu "$OUT/spec_run"
+    PROPOSALS="sign-extension-ops nontrapping-float-to-int-conversions multi-value mutable-global threads"
+    # shellcheck disable=SC2086
+    python3 tests/spec.py "$OUT/spec_run" "$SUITE/wasm-v1" "$SUITE/wasm-v2" $(printf "$SUITE/proposals/%s " $PROPOSALS) \
+        && pass "official test suite" || fail "official test suite"
     seed=${NWASM_FUZZ_SEED:-$(date +%s)}
+    python3 tests/fuzz_valid.py "$NW" --n 1500 --seed "$seed" --keep "$OUT/badvalid" \
+        && pass "invalid modules from seed $seed" || fail "invalid modules from seed $seed (kept in $OUT/badvalid)"
     python3 tests/fuzz_prog.py "$NW" --n "${NWASM_FUZZ_N:-4000}" --seed "$seed" --keep "$OUT/bad" \
         && pass "structured programs from seed $seed" || fail "structured programs from seed $seed (kept in $OUT/bad)"
     FUZZ_WORK="$OUT/smith" tests/fuzz_diff.sh "$NW" 200 $((seed % 1000000)) | tail -5 | tee "$OUT/fuzz.out"

@@ -25,6 +25,7 @@ $ `stdlib/std/time.nu`
 $ `stdlib/std/arc.nu`
 $ `module.nu`
 $ `rjit.nu`
+$ `validate.nu`
 $ `stdlib/core/slice.nu`
 
 // The JIT substrate: an executable page and a call through a raw address.
@@ -751,6 +752,12 @@ unsafe @ __jit_arena_unmap i arena → v {
     ^ ( locked_apply [InterpImpl i] . h l \ inout InterpImpl it → i { ^ ?? ( vec_get [i] . it vs k ) { T x → x F → 0 } } )
 }
 
+// Forget a trap and what is left on the value stack: the instance can be
+// called again, its memory, table and globals as they are.
+@ interp_reset Interp h → v {
+    ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v { = . it halt 0 ( vec_clear [i] . it vs ) } )
+}
+
 // Meter execution: at most `n` predecoded records, then trap (--fuel).
 @ interp_set_fuel Interp h i n → v { ( locked_update [InterpImpl] . h l \ inout InterpImpl it → v { = . it fuel n } ) }
 
@@ -1271,7 +1278,7 @@ unsafe inline @ __mem_store inout InterpImpl it i ea i n i val → v {
 unsafe @ __mem_grow inout InterpImpl it i delta → i {
     : ~ * ModuleImpl m # *ModuleImpl . it mod
     : ~ i limit 65536
-    ? & > . m mem_max 0 < . m mem_max limit { = limit . m mem_max } {}
+    ? & >= . m mem_max 0 < . m mem_max limit { = limit . m mem_max } {}
     // A shared memory already owns its maximum: growing is only raising
     // the addressable bound, never a realloc — another thread may be
     // holding the buffer's base pointer right now. The WHOLE operation
@@ -1346,7 +1353,7 @@ unsafe @ __refl_null inout PFunc pf * i rb → v {
 
 unsafe @ __frame_new inout InterpImpl it inout ModuleImpl m i fidx i ret_dst → s {
     : s pins ( __pfunc_for it m fidx )
-    ? == # i pins 0 { ( __trap it `bad function index` ) ^ # s 0 } {}
+    ? == # i pins 0 { ^ # s 0 } {}
     : ~ * PFunc pfc # *PFunc pins
     // Reuse a frame from this function's pool when one is free: a call then
     // costs zeroing the declared locals instead of allocating and zero-
@@ -2802,18 +2809,29 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
     = . pf jitlen 0
     ^ pfb
 }
-// Get-or-build the PFunc for defined function `fidx`.
+// Get-or-build the PFunc for defined function `fidx`: its body is validated,
+// then predecoded, once. 0: there is no such function, or it is not valid,
+// and the trap says which.
 unsafe @ __pfunc_for inout InterpImpl it inout ModuleImpl m i fidx → s {
     : i di - fidx . m num_import_funcs
     // Bound first: `di` comes from a call record, i.e. straight out of the
     // module, so a hostile index must not be allowed to grow the cache.
-    ? | < di 0 >= di ( vec_len [( Box WFunc )] . m funcs ) { ^ # s 0 } {}
+    ? | < di 0 >= di ( vec_len [( Box WFunc )] . m funcs ) { ( __trap it `bad function index` ) ^ # s 0 } {}
     ~ <= ( vec_len [s] . it pfuncs ) di { ( vec_push [s] . it pfuncs # s 0 ) }
     : s have ?? ( vec_get [s] . it pfuncs di ) { T x → x F → # s 0 }
     ? != # i have 0 { ^ have } {}
     : s fp ?? ( vec_get [( Box WFunc )] . m funcs di ) { T x → # s ( box_ptr [WFunc] x ) F → # s 0 }
-    ? == # i fp 0 { ^ # s 0 } {}
+    ? == # i fp 0 { ( __trap it `bad function index` ) ^ # s 0 } {}
     : ~ * WFunc f # *WFunc fp
+    : String why ( validate_func m di )
+    ? > ( string_len why ) 0 {
+        : String msg ( string_from `invalid function ` )
+        ( string_push_int msg fidx )
+        ( string_push_str msg `: ` )
+        ( string_push_str msg ( string_data why ) )
+        ( __trap it ( string_data msg ) )
+        ^ # s 0
+    } {}
     : ( Box PFunc ) owned ( __predecode m . f 0 )
     : s built # s ( box_ptr [PFunc] owned )
     ( vec_push [( Box PFunc )] . it pf_owned owned )
@@ -5687,7 +5705,7 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
     : ~ s cpins ? == callee . it jit_lc_fidx # s . it jit_lc_pf # s 0
     ? == # i cpins 0 {
         = cpins ( __pfunc_for it m callee )
-        ? == # i cpins 0 { ( __trap it `bad function index` ) ^ 1 } {}
+        ? == # i cpins 0 { ^ 1 } {}
         = . it jit_lc_fidx callee
         = . it jit_lc_pf # i cpins
     } {}
@@ -6295,7 +6313,7 @@ unsafe @ __rdo_call inout InterpImpl it inout ModuleImpl m s caller i callee i a
     : ~ s cpins # s . rpb + rec0 4
     ? == # i cpins 0 {
         = cpins ( __pfunc_for it m callee )
-        ? == # i cpins 0 { ( __trap it `bad function index` ) ^ # s 0 } {}
+        ? == # i cpins 0 { ^ # s 0 } {}
         = . rpb + rec0 4 # i cpins
     } {}
     : *Frame cfr9 # *Frame caller
@@ -6341,7 +6359,7 @@ unsafe @ __rdo_dyn inout InterpImpl it inout ModuleImpl m s caller i callee i ar
         ^ # s 0
     } {}
     : ~ s cpins ( __pfunc_for it m callee )
-    ? == # i cpins 0 { ( __trap it `bad function index` ) ^ # s 0 } {}
+    ? == # i cpins 0 { ^ # s 0 } {}
     : *Frame cfr9 # *Frame caller
     ? >= . cfr9 depth . it max_depth { ( __trap it `call stack exhausted` ) ^ # s 0 } {}
     : s nf ( __frame_new it m callee argbase )
@@ -8558,7 +8576,7 @@ unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
         : ~ * ModuleImpl m # *ModuleImpl . it mod
         : i old ( vec_len [i] . tho table )
         : ~ i limit 10000000
-        ? > . m table_max 0 { = limit . m table_max } {}
+        ? >= . m table_max 0 { = limit . m table_max } {}
         ? > + old n limit { ( __push it -1 ) ^ v } {}
         : ~ i k 0
         ~ < k n { ( vec_push [i] . tho table init ) = k + k 1 }
