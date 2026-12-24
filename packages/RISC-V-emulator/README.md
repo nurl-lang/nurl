@@ -21,9 +21,7 @@ links and `..` have been followed. That holds against the program, not
 against others on the host who may rename or replace the directory while it
 runs. A file it maps is a copy of what the file held then. With
 `--deterministic` its clocks count instructions and its random bytes come from
-a fixed seed, so runs with the same arguments, `--env` values, input and files
-are the same; `fstat` names a file by the host's device and inode number, and a
-copy of a file has another.
+a fixed seed, so neither differs from one run to the next.
 
 `--fuel` counts instructions, not time: a program that sleeps, waits for its
 input or reads a file uses none while it does. Under `--deterministic` it does
@@ -74,11 +72,10 @@ number of them live in one process and share nothing.
 | `( proc_load p elf argv envp )`, `( proc_run p limit )` | load a program, once, into a machine with nothing mapped; run it. A file that is no program for the machine leaves it as it was, a program with no room left for its stack does not |
 | `( disasm raw pc )`, `( encode op rd rs1 rs2 imm )` | one instruction as text, and back into bits |
 
-A run is deterministic: the same machine and the same input give the same
-instruction count and the same state, however the run is cut into pieces. A
-process is so, too, given the same files and the same answers from `input` and
-`output`, until `( proc_use_host p )` gives it the host's clocks and random
-bytes.
+A machine is deterministic: from the same state it reaches the same state after
+the same number of instructions, however the run is cut into pieces. A process
+adds what its system calls answer; `( proc_use_host p )` has its clocks and
+random bytes come from the host.
 
 ## How it is built
 
