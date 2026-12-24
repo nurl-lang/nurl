@@ -2705,6 +2705,41 @@ if [ "$crc" = 0 ] && head -1 "$NC/lhs.out" | grep -q "^accepted" && grep -q "ter
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="conditional" for x in m["coverage"]["functions"]) else 1)' "$NC/library_handle_state.cert/manifest.json"
 then ok "a library handle's own state: a lock share the program does not see into (AGORA-1304, AGORA-1639)"
 else bad "a library handle's own state (AGORA-1304, certify rc $crc)"; head -3 "$NC/lhs.out"; fi
+# (AGORA-1664) A library function's result that is lent - rc_get's, arc_get's
+# and slice_at's part of what they are handed, slice_sub's option of a slice
+# of it - is no value of the caller's own in its stub: a program that reads
+# one after its source changed or went, which nurlc refuses too, is refused,
+# or its reader left untranslated. (Accepted before, with only the library's
+# functions assumed.) The nightly run asks it of every probe (coverage.sh).
+lentbad=""
+lent_probe() { # NAME: NAME.nu, not accepted, or accepted with its main assumed
+    "$C" certify "$NC/$1.nu" "${CA[@]}" > "$NC/$1.out" 2>&1
+    python3 - "$NC/$1.cert/manifest.json" <<'EOF3' || lentbad="$lentbad $1"
+import json, sys
+m = json.load(open(sys.argv[1])); st = [f["status"] for f in m["coverage"]["functions"]]
+sys.exit(0 if m["program"]["verdict"] != "accepted" or "unsupported" in st else 1)
+EOF3
+}
+for k in rc:rc:Rc arc:arc:Arc; do
+    IFS=: read -r pre mod ty <<< "$k"
+    cat > "$NC/${pre}_lent.nu" <<EOF3
+\$ \`stdlib/std/$mod.nu\`
+\$ \`stdlib/core/string.nu\`
+
+@ main → i {
+    : ( $ty String ) r ( ${pre}_new [String] ( string_from \`a string long enough to own a heap buffer\` ) )
+    : String x ( ${pre}_get [String] r )
+    ( ${pre}_free [String] r )
+    ^ ( string_len x )
+}
+EOF3
+    lent_probe "${pre}_lent"
+done
+for n in slice_sub_after_free element_lent_out_of_a_slice_field_then_its_vec_cleared_is_refused rc_view_kept_across_set_through_a_clone; do
+    cp "tools/fuzz/holes/$n.nu" "$NC/"; lent_probe "$n"
+done
+if [ -z "$lentbad" ]; then ok "a library function's lent result is not the caller's own in its stub: five reads past their source, none accepted but where its own reader is assumed (AGORA-1664)"
+else bad "a library function's lent result kept past its source, accepted (AGORA-1664):$lentbad"; fi
 # (AGORA-1304) A payload the arm moves out whole, of a result or an option
 # a local binding holds (a buffer into a binding, a struct into an option's
 # literal): A2's match by value. Every function proved, the term the
@@ -4668,10 +4703,16 @@ $ `stdlib/std/channel.nu`
 EOF3
 cat > "$RB/libinit.nu" <<'EOF3'
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/channel.nu`
 
 : Mutex g_lock ( mutex_new )
 
 : Pair { Mutex m i n }
+
+// (named like what starts a thread, which it does not)
+@ my_pthread_create_channel → ( Channel i ) { ^ ( chan_new [i] ) }
+
+: ( Channel i ) g_ch ( my_pthread_create_channel )
 
 @ work → v { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) }
 
