@@ -381,7 +381,7 @@ $ `kernels.nu`
 @ vis_scratch Vis v i w i h → ( Vec i ) {
     ?? . v pix {
         T p → {
-            : ( Vec i ) g ( __pix_grid p w h )
+            : ( Vec i ) g ( __pix_grid p w h . p max_tok )
             ^ ( __pix_scratch p ( vec_at [i] g 0 ) ( vec_at [i] g 1 ) )
         }
         F → { ^ ( vec_new [i] ) }
@@ -976,9 +976,9 @@ $ `kernels.nu`
 
 // The token grid of an image of w × h, [across, down]: its size, the longer
 // side brought down to `side` (both rounded, half to even), in whole tokens,
-// the last one begun. With fewer tokens allowed than that takes, the image is
+// the last one begun. Where that is more than `most` tokens, the image is
 // brought down further, its shape kept.
-@ __pix_grid Pix p i w i h → ( Vec i ) {
+@ __pix_grid Pix p i w i h i most → ( Vec i ) {
     : i fac * 2 . p ps
     : i big ? > w h w h
     : ~ f r / # f big # f . p side
@@ -991,8 +991,8 @@ $ `kernels.nu`
         : i rh # i ( float_round_even / # f h r )
         = nx + / - ? < rw 1 1 rw 1 fac 1
         = ny + / - ? < rh 1 1 rh 1 fac 1
-        ? <= * nx ny . p max_tok { = more F } {
-            : f q ( float_sqrt / # f * nx ny # f . p max_tok )
+        ? <= * nx ny most { = more F } {
+            : f q ( float_sqrt / # f * nx ny # f most )
             = r * r ? > q 1.005 q 1.005
         }
     }
@@ -1321,10 +1321,33 @@ $ `kernels.nu`
 }` * * nt 4 ne plan )
 }
 
+// The buffers for a grid of tokens: the lent ones, or — none lent — new ones;
+// empty when the device has no room.
+@ __pix_bufs Pix p ( Vec i ) grid ( Vec GkBuf ) lent → ( Vec GkBuf ) {
+    : ( Vec i ) need ( __pix_scratch p ( vec_at [i] grid 0 ) ( vec_at [i] grid 1 ) )
+    : ~ ( Vec GkBuf ) bs ( vec_new [GkBuf] )
+    : ~ i k 0
+    ~ < k ( vec_len [i] need ) {
+        : i nf ( vec_at [i] need k )
+        ( vec_push [GkBuf] bs ?? ( vec_get [GkBuf] lent k ) { T b → ( gk_buf_view b 0 nf ) F → ( gk_dbuf_new . p kit nf GK_F32 ) } )
+        ? ( gk_buf_ok ( vec_at [GkBuf] bs k ) ) {} { ^ ( vec_new [GkBuf] ) }
+        = k + k 1
+    }
+    ^ bs
+}
+
 @ __pix_encode Pix p Image im0 ( Vec GkBuf ) lent → !VisOut String {
     : GpuKit kit . p kit
     : b _bt ( gk_bind_thread kit )
-    : ( Vec i ) grid ( __pix_grid p . im0 width . im0 height )
+    // (memory of its own, where none is lent, may be short: the image is then
+    // read smaller, not refused)
+    : ~ ( Vec i ) grid ( __pix_grid p . im0 width . im0 height . p max_tok )
+    : ~ ( Vec GkBuf ) bs ( __pix_bufs p grid lent )
+    ~ & == 0 ( vec_len [GkBuf] bs ) > * ( vec_at [i] grid 0 ) ( vec_at [i] grid 1 ) 8 {
+        = grid ( __pix_grid p . im0 width . im0 height * / * ( vec_at [i] grid 0 ) ( vec_at [i] grid 1 ) 4 3 )
+        = bs ( __pix_bufs p grid ( vec_new [GkBuf] ) )
+    }
+    ? == 0 ( vec_len [GkBuf] bs ) { ^ ( __vis_fail [VisOut] `the device has no room to read the image in` ) } {}
     : i nx ( vec_at [i] grid 0 )
     : i ny ( vec_at [i] grid 1 )
     : i nt * nx ny
@@ -1333,15 +1356,7 @@ $ `kernels.nu`
     : i nff . p nff
     : i kin * 3 * . p ps . p ps
     : i nl ( vec_len [PixLayer] . p layers )
-    : ( Vec i ) need ( __pix_scratch p nx ny )
-    : ( Vec GkBuf ) bs ( vec_new [GkBuf] )
     : ~ i k 0
-    ~ < k ( vec_len [i] need ) {
-        : i nf ( vec_at [i] need k )
-        ( vec_push [GkBuf] bs ?? ( vec_get [GkBuf] lent k ) { T b → ( gk_buf_view b 0 nf ) F → ( gk_dbuf_new kit nf GK_F32 ) } )
-        ? ( gk_buf_ok ( vec_at [GkBuf] bs k ) ) {} { ^ ( __vis_fail [VisOut] `the device has no room to read the image in` ) }
-        = k + k 1
-    }
     : GkBuf x ( vec_at [GkBuf] bs 4 )
     : GkBuf xn ( vec_at [GkBuf] bs 5 )
     : GkBuf t ( vec_at [GkBuf] bs 6 )
@@ -1398,11 +1413,12 @@ $ `kernels.nu`
             : GpuPinned h ( vec_at [GpuPinned] hosts side )
             ?? ( vec_remove [PixRead] rds 0 ) {
                 T r → {
-                    = ok ( __pix_read_done r )
-                    ? ok {
+                    // (a read that failed — a file system that opens a file
+                    // for direct reads and refuses them: out of the mapping)
+                    ? ( __pix_read_done r ) {
                         : GkXfer x ( gk_xfer_after kit ? == side 0 even odd ( __pix_ups p ( vec_at [( Vec i )] mats k ) r h slot ) ( vec_new [GkPinCopy] ) )
                         = ok ( gk_xfer_wait x )
-                    } {}
+                    } { = ok ( __pix_load p ( vec_at [( Vec i )] mats k ) last slot ) }
                 }
                 F → { = ok F }
             }
@@ -1419,7 +1435,7 @@ $ `kernels.nu`
         } {}
         = k + k 1
     }
-    ? feed {} { ( gpu_staging_free ) }
+    ( gpu_staging_free )
     : ~ ( Vec u ) rows ( vec_zeroed [u] * * nt . p proj 4 )
     ? & ok ( gk_dbuf_download_bytes kit ( gk_buf_view xn 0 * nt . p proj ) ( slice_from_vec [u] rows ) ) {} { ^ ( __vis_fail [VisOut] `the device failed reading the image` ) }
     ^ @ !VisOut String { T @ VisOut { rows nx ny } }

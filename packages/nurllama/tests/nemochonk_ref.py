@@ -24,8 +24,8 @@ random model this script writes itself.
                                     at most MAX tokens of it: the grid, then
                                     the tokens' rows, a value a line
     see MODEL MMPROJ W H MODE "id … id" N
-                                    N greedy ids behind a prompt whose one
-                                    [IMG] is that image
+                                    N greedy ids behind a prompt whose first
+                                    [IMG] is that image (another is a word)
     chat CHATS K OUT.json [TEMPLATE]
                                     conversation K of CHATS as the model's
                                     template renders it (its `want`; checked
@@ -446,7 +446,7 @@ class Model:
     def hidden(self, ids, seen=None):
         x = self.t['token_embd.weight'][ids].copy()
         if seen is not None:
-            x[[k for k, i in enumerate(ids) if i == IMG]] = seen
+            x[[k for k, i in enumerate(ids) if i == IMG][:len(seen)]] = seen
         hc = self.kv['hyper_connection.count']
         s = np.repeat(x[:, None, :], hc, axis=1)
 
@@ -645,7 +645,7 @@ def main():
         (nx, ny), rows = see(sys.argv[3], picture(int(sys.argv[4]), int(sys.argv[5]), sys.argv[6]), 1 << 30)
         ids = []
         for i in (int(x) for x in sys.argv[7].split()):
-            if i == IMG:
+            if i == IMG and IMG not in ids:
                 for y in range(ny):
                     ids += [IMG] * nx + [IMG_END if y == ny - 1 else IMG_BREAK]
             else:

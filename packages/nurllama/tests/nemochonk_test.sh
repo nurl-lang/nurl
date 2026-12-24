@@ -324,22 +324,24 @@ PYEOF
     "$PY" $REF greedy "$WORK/chat.gguf" "$("$NL" tokenize "$WORK/chat.gguf" "$head$SHORT[/INST]")" 12 > "$WORK/blind.ids" &
     "$PY" $REF see "$WORK/chat.gguf" "$WORK/mm.gguf" 300 200 rgba "$("$NL" tokenize "$WORK/chat.gguf" "[IMG]$SHORT")" 12 > "$WORK/raw.ids" &
     wait
-    for w in see blind raw; do "$NL" detok "$WORK/chat.gguf" $(cat "$WORK/$w.ids") > "$WORK/$w.txt"; done
+    "$PY" $REF see "$WORK/chat.gguf" "$WORK/mm.gguf" 300 200 rgba "$("$NL" tokenize "$WORK/chat.gguf" "$head[IMG]An [IMG] is[/INST]")" 12 > "$WORK/word.ids"
+    for w in see blind raw word; do "$NL" detok "$WORK/chat.gguf" $(cat "$WORK/$w.ids") > "$WORK/$w.txt"; done
     mkdir -p "$WORK/home"
-    # ask <port>: the same words without the image, with it, without — and with
-    # it past the chat template, over ollama's generate
+    # ask <port>: the same words without the image, with it, without; the image
+    # and a text that says [IMG] itself; and with it past the chat template,
+    # over ollama's generate
     ask() {
         "$PY" - "$1" "$SHORT" "$WORK" <<'PYEOF'
 import base64, json, re, sys, urllib.request
 port, text, w = sys.argv[1:]
-# (a random model writes bytes that are no UTF-8: how many marks stand for a
-# run of them is the decoder's own)
+# (a random model writes bytes that are no UTF-8, and NULs: how many marks
+# stand for a run of them is the decoder's own)
 def same(a, b):
-    a, b = (re.sub('\ufffd+', '\ufffd', x).strip() for x in (a, b))
+    a, b = (re.sub('[\ufffd\0]+', '\ufffd', x).strip() for x in (a, b))
     return a == b
 img = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(open(w + '/p.png', 'rb').read()).decode()}}
-for want, parts in (('blind', []), ('see', [img]), ('blind', [])):
-    b = dict(messages=[dict(role='user', content=parts + [dict(type='text', text=text)])], max_tokens=12, temperature=0, reasoning_effort='low')
+for want, parts, say in (('blind', [], text), ('see', [img], text), ('blind', [], text), ('word', [img], 'An [IMG] is')):
+    b = dict(messages=[dict(role='user', content=parts + [dict(type='text', text=say)])], max_tokens=12, temperature=0, reasoning_effort='low')
     r = urllib.request.Request('http://127.0.0.1:%s/v1/chat/completions' % port, json.dumps(b).encode(), {'Content-Type': 'application/json'})
     m = json.load(urllib.request.urlopen(r, timeout=120))['choices'][0]['message']
     ref = open('%s/%s.txt' % (w, want), 'rb').read().decode('utf-8', 'replace')

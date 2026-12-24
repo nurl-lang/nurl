@@ -4437,7 +4437,9 @@ $ `stdlib/core/slice.nu`
         // for a chat's system prompt)
         : i cmin ? < . m n_ctx LM_CTX_MIN . m n_ctx LM_CTX_MIN
         ? & & xel == ndc 1 < fit cmin {
-            : i base - free0 res0
+            // (not the memory a cache lends: with experts in one, the tower
+            // finds it there, or reads its images smaller)
+            : i base - free0 - res0 ? g_lm_reserve_lent g_lm_reserve 0
             : i cws ( __lm_xc_ctx base per0 xws )
             : ~ i c ? < cws LM_XC_CTX cws LM_XC_CTX
             ? > c . m n_ctx { = c . m n_ctx } {}
@@ -5646,16 +5648,30 @@ $ `stdlib/core/slice.nu`
 // What the routed experts may take of `free` bytes of the device: a tenth of
 // them stays, at least 512 MiB (no more than that beside a context that
 // grows: what it or a prompt needs the cache lends), and a vision tower's
-// reserve (llm_set_reserve: it goes on this device after the model — but not
-// one the cache lends, either). 0 free is a
+// reserve (llm_set_reserve: it goes on this device after the model). 0 free is a
 // backend that cannot say how much it has (gpu_mem_free: wasm's CPU
 // backend): not "no room" but "do not second-guess the allocator", so every
 // expert goes up whole, as with any other weight.
 @ __lm_xp_budget i free b grow → i {
     ? <= free 0 { ^ 4611686018427387904 } {}
     : i margin ? | grow < / free 10 536870912 536870912 / free 10
-    : i b - - free margin ? & grow g_lm_reserve_lent 0 g_lm_reserve
+    : i b - - free margin g_lm_reserve
     ^ ? < b 0 0 b
+}
+
+// The cache's slots, `slots` of them beside the memory kept for a tower that
+// wants it only at times (llm_set_reserve): with that memory among them when
+// they can then lend as much (__lm_store_most) — or when a token's experts of
+// every layer would not fit without it, and the tower makes do.
+@ __lm_xc_lending LlmImpl m LmXcShape x i slots i all b grow → i {
+    ? & & g_lm_reserve_lent > g_lm_reserve 0 grow {} { ^ slots }
+    : i per ( __lm_xc_per x )
+    : ~ i n + slots / g_lm_reserve per
+    ? > n all { = n all } {}
+    ? < slots * . m n_expert_used . m n_moe { ^ n } {}
+    : i a / n 2
+    : i b - n * 2 . m n_expert
+    ^ ? >= * per ? < a b a b g_lm_reserve n slots
 }
 
 // Will the routed experts be streamed through the expert cache — asked for,
@@ -5699,7 +5715,8 @@ $ `stdlib/core/slice.nu`
             // have no room worth the block)
             ? & == mib 0 <= free later { ^ <= * all ( __lm_xc_per x ) free } {}
             : i room ? > mib 0 * mib 1048576 ( __lm_xp_budget - free later grows )
-            : i fit / room ( __lm_xc_per x )
+            : i fit0 / room ( __lm_xc_per x )
+            : i fit ? > mib 0 fit0 ( __lm_xc_lending m x fit0 all grows )
             ? ( _lm_verbose ) {
                 : String fm ( string_from `[nurllama] experts beside an MTP block: about ` )
                 ( string_push_int fm fit ) ( string_push_str fm ` of ` ) ( string_push_int fm all )
@@ -5766,7 +5783,7 @@ $ `stdlib/core/slice.nu`
         ^ @ !v String { F ( string_from `nurllama: NURLLAMA_EXPERT_CACHE / NURLLAMA_EXPERT_SLOTS stream the routed experts through one device's cache, and a model split across devices keeps them whole on their layers' devices — unset them, or run this model on one device (--gpus N)` ) }
     } {}
     ? > mib 0 { = budget * mib 1048576 } {}
-    : i slots ( __lm_xc_slots x all budget forced )
+    : ~ i slots ( __lm_xc_slots x all budget forced )
     ? > forced 0 {} {
         // they all fit: up whole, as any weight (EXL3 still per expert) —
         // across a split always, each layer's on its own device (the split
@@ -5790,6 +5807,7 @@ $ `stdlib/core/slice.nu`
         ? ( __lm_split m ) {
             ^ @ !v String { F ( string_from `nurllama: a model split across devices keeps its routed experts whole on their layers' devices — EXL3 experts and NURLLAMA_EXPERT_CACHE stream through one device's cache; run this model on one device (--gpus N)` ) }
         } {}
+        ? == mib 0 { = slots ( __lm_xc_lending m x slots all . m ctx_grow ) } {}
         ? < slots . m n_expert_used {
             : String msg ( string_from `nurllama: the device has room for ` )
             ( string_push_int msg slots )

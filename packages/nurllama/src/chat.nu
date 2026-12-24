@@ -211,6 +211,29 @@ $ `deps/gguf/src/gguf.nu`
     ^ ( string_replace text CHAT_IMAGE ? == style CHAT_MISTRAL `[IMG]` `<|vision_start|><|image_pad|><|vision_end|>` )
 }
 
+// The placeholders of the spelled text, in order: T for one an image stands
+// behind, F for one somebody wrote — the token is the same.
+@ chat_image_pads i style String text → ( Vec b ) {
+    : ( Vec b ) o ( vec_new [b] )
+    : s pad ? == style CHAT_MISTRAL `[IMG]` `<|image_pad|>`
+    : i np ( nurl_str_len pad )
+    : i nm ( nurl_str_len CHAT_IMAGE )
+    : ( Slice u ) tv ( slice_of_str ( string_data text ) )
+    : ( Slice u ) pv ( slice_of_str pad )
+    : ( Slice u ) mv ( slice_of_str CHAT_IMAGE )
+    : i n ( slice_len [u] tv )
+    : i p0 ( slice_byte pv 0 )
+    : i m0 ( slice_byte mv 0 )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte tv k )
+        ? & & == c m0 <= + k nm n ( slice_bytes_eq ( slice_window [u] tv k nm ) mv ) { ( vec_push [b] o T ) = k + k nm } {
+            ? & & == c p0 <= + k np n ( slice_bytes_eq ( slice_window [u] tv k np ) pv ) { ( vec_push [b] o F ) = k + k np } { = k + k 1 }
+        }
+    }
+    ^ o
+}
+
 @ __chat_is ChatMsg m s want → b { ^ ? ( nurl_str_eq ( __chat_role m ) want ) T F }
 
 // llama-2: one [INST] block per user turn, the system prompt folded
@@ -1507,17 +1530,18 @@ $ `deps/gguf/src/gguf.nu`
 // The same, with the template's switches (see ChatOpts); a style without
 // such a switch ignores it, as its template does.
 @ chat_render_opts i style ( Vec ChatMsg ) msgs ChatOpts o → String {
-    ^ ( chat_spell_images style ( __chat_rendered style msgs o ) )
+    ^ ( chat_spell_images style ( chat_render_marked style msgs o ) )
 }
 
-@ __chat_rendered i style ( Vec ChatMsg ) msgs ChatOpts o → String {
+// … its images still marked (CHAT_IMAGE), for a caller that has them.
+@ chat_render_marked i style ( Vec ChatMsg ) msgs ChatOpts o → String {
     // (these templates write tools and their results themselves)
     ? == style CHAT_QWEN4 { ^ ( __chat_qwen4 msgs o ) } {}
     ? == style CHAT_MISTRAL { ^ ( __chat_mistral msgs o ) } {}
     ? ( __chat_has_tools msgs o ) {
         : ( Vec ChatMsg ) low ( __chat_lower msgs o )
         : ChatOpts plain @ ChatOpts { ( string_clone . o effort ) . o thinking ( json_arr_new ) . o tfmt ( string_new ) }
-        ^ ( __chat_rendered style low plain )
+        ^ ( chat_render_marked style low plain )
     } {}
     ? == style CHAT_LLAMA3 { ^ ( __chat_llama3 msgs ) } {}
     ? == style CHAT_CHATML { ^ ( __chat_chatml msgs F ) } {}
