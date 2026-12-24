@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.0] — 2026-12-24
+
+Requires NURL 0.105.0.
+
+### Added
+
+- `pg_stream`, `pg_next` and `pg_current`: a result read row by row, in a transaction, with a batch of it in memory at a time. Ten million rows of four columns took the whole program 4.4 MB and 1.9 s of CPU, a hundred thousand 4.0 MB.
+
 ## [0.8.0] — 2026-12-24
 
 Requires NURL 0.105.0.

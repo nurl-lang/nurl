@@ -1041,7 +1041,11 @@ $ `stdlib/std/arc.nu`
 
 @ __pg_too_many → PgError { ^ ( pg_error_text # PgErrKind PgMisuse `more than 65535 parameters in one statement; send an array, or fewer rows at a time` ) }
 
-@ _pg_extended PgConn h s sql PgArgs args → !PgResult PgError {
+@ _pg_extended PgConn h s sql PgArgs args → !PgResult PgError { ^ ( _pg_open h `` 0 sql args ) }
+
+// The same through the portal of that name, at most `max` rows of it (0: all).
+// A result without a command tag has more to come: _pg_fetch.
+@ _pg_open PgConn h s portal i max s sql PgArgs args → !PgResult PgError {
     ? > ( pgw_args_count args ) PG_MAX_PARAMS { ^ @ !PgResult PgError { F ( __pg_too_many ) } } {}
     : i hsh ( __pg_hash sql )
     : ~ i tries 0
@@ -1065,8 +1069,8 @@ $ `stdlib/std/arc.nu`
                 }
             }
             = . st used . t clock
-            ( pgw_bind . t buf `` ( string_data . st name ) args . st param_oids . st rfmts )
-            ( pgw_execute . t buf `` 0 )
+            ( pgw_bind . t buf portal ( string_data . st name ) args . st param_oids . st rfmts )
+            ( pgw_execute . t buf portal max )
             ( pgw_sync . t buf )
             : i id ( __pg_slot t ch . st cols )
             : i sseq . st seq
@@ -1096,8 +1100,8 @@ $ `stdlib/std/arc.nu`
                 ( locked_restore [PgTx] . h tx t2 )
                 ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
             } {}
-            ( pgw_bind . t2 buf `` ( string_data . st name ) args . st param_oids . st rfmts )
-            ( pgw_execute . t2 buf `` 0 )
+            ( pgw_bind . t2 buf portal ( string_data . st name ) args . st param_oids . st rfmts )
+            ( pgw_execute . t2 buf portal max )
             : i id ( __pg_slot t2 ch . st cols )
             // Into the cache — unless it has no room for any, or another
             // request prepared the same SQL meanwhile: then this one is
@@ -1119,6 +1123,37 @@ $ `stdlib/std/arc.nu`
         }
     }
     ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgProtocol ) }
+}
+
+// The next `max` rows of an open portal, in the columns its first ones came in.
+@ _pg_fetch PgConn h s portal i max ( Arc ( Vec PgCol ) ) cols → !PgResult PgError {
+    : ( Channel PgReply ) ch ( chan_new [PgReply] )
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    ? . t broken {
+        ( locked_restore [PgTx] . h tx t )
+        ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+    } {}
+    ( pgw_execute . t buf portal max )
+    ( pgw_sync . t buf )
+    : i id ( __pg_slot t ch cols )
+    : b drive ( __pg_claim t )
+    ( locked_restore [PgTx] . h tx t )
+    : PgCollect col ( __pg_wait h ch id drive )
+    ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
+    ^ @ !PgResult PgError { F ( __pg_fail col 0 ) }
+}
+
+// Close a portal. An error is a lost connection, and the portal is gone with it.
+@ _pg_close_portal PgConn h s portal → v {
+    : ( Channel PgReply ) ch ( chan_new [PgReply] )
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    ? . t broken { ( locked_restore [PgTx] . h tx t ) ^ } {}
+    ( pgw_close . t buf 80 portal )
+    ( pgw_sync . t buf )
+    : i id ( __pg_slot_plain t ch )
+    : b drive ( __pg_claim t )
+    ( locked_restore [PgTx] . h tx t )
+    : PgCollect _col ( __pg_wait h ch id drive )
 }
 
 // ── many runs of one statement, pipelined ─────────────────────────

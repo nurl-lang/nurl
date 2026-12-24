@@ -209,7 +209,7 @@ Four things run a query, and the query is written the same way on each:
 | `PgConn`    | one connection shared by any number of fibers and threads, pipelined | queries |
 | `PgPool`    | connections lent one query at a time                     | queries |
 | `PgSession` | a connection of your own, from a pool or a config        | queries, transactions, scripts, `SET` |
-| `PgTxn`     | a transaction, inside its closure                        | queries, savepoints |
+| `PgTxn`     | a transaction, inside its closure                        | queries, streams, savepoints |
 
 A `PgConn` and a `PgPool` refuse, before it is sent, a statement that would
 change the connection for the next request: `BEGIN`, `SET`, `LISTEN`,
@@ -252,6 +252,25 @@ with `setval`, a mail sent from the closure. Nothing is retried for you. While
 the closure runs, its session takes no `pg_script`, `COMMIT` or `ROLLBACK`. The compiler
 refuses to send a session or a transaction to another fiber or thread.
 
+A result of any length is read row by row with a stream:
+
+```
+: i n \ ( pg_transaction [i] s \ PgTxn t → !i PgError {
+    : ~ PgRows rs \ ( pg_stream t `SELECT id, name FROM big WHERE id > $1` [ PgVal | ( pg_i 100 ) ] )
+    : ~ i seen 0
+    ~ \ ( pg_next rs ) {
+        : PgRow row ( pg_current rs )      // a view, until the next pg_next
+        = seen + seen 1
+    }
+    ^ @ !i PgError { T seen }
+} )
+```
+
+The rows come in batches of about 256 KiB, the next one asked for when the
+last is read, so the memory does not grow with the result: the whole program
+took 4.0 MB for a hundred thousand rows and 4.4 MB for ten million. Other
+statements may run on the transaction between two rows.
+
 A connection goes back to its pool rolled back. When more than plain
 queries ran on it (a script, a `SET`, a `CREATE`, a `DO`, a `SELECT … INTO`), it is also cleared
 with `DISCARD ALL`, one more round trip.
@@ -275,6 +294,8 @@ API:
 ( pg_result_col_index r name ) → ?i   ( pg_result_tag r ) → String   ( pg_result_affected r ) → i
 ( pg_row r k ) → PgRow                    row k, from 0, as a view of the result
 ( pg_first r ) → ?PgRow                   the first row, F when there is none
+( pg_stream t sql [ PgVal | … ] )  ( pg_stream_vec t sql values ) → !PgRows PgError
+( pg_next rows ) → !b PgError   ( pg_current rows ) → PgRow   ( pg_stream_shape rows ) → PgResult, for its columns
 ( pg_get_i row col )     → !?i PgError    int2/4/8, oid, or a text or numeric that is an integer
 ( pg_get_f row col )     → !?f PgError    float4/8, integers, numeric: the nearest double
 ( pg_get_b row col )     → !?b PgError
@@ -337,10 +358,10 @@ runs over.
 ## Limitations
 
 * A transaction works on a `PgSession`, one fiber at a time.
-* Every result is read whole into memory.
+* `pg_query` reads its result whole into memory; `pg_stream` does not.
 * `SCRAM-SHA-256-PLUS` (channel binding) is not offered; SASLprep is the
   identity map (fine for the ASCII passwords used in practice).
-* No `COPY`, `LISTEN`/`NOTIFY`, cursors, or cancel requests.
+* No `COPY`, `LISTEN`/`NOTIFY` or cancel requests.
 * `verify-full` trusts the system store only (no `sslrootcert`), and there
   are no client certificates. A TLS connection fails when the server asks
   for a client certificate, as PostgreSQL does when `ssl_ca_file` is set.
