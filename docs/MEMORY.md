@@ -11,8 +11,8 @@ specified in spec §3.3d.
   exactly one owner, and the compiler releases it when the owner's scope
   ends. There is no garbage collector. `String`, `Vec`, the structs and
   enums that hold them, closures and the library containers (`HashMap`,
-  `Set`, `Deque`, `BTree`, `Box`, `Rc`, `Arc`) are dropped by the compiler
-  (§7.6). Opaque library state (`Mutex`, `Channel`, `Regex`, `File`,
+  `Dict`, `Set`, `Deque`, `BTree`, `Box`, `Rc`, `Arc`) are dropped by the
+  compiler (§7.6). Opaque library state (`Mutex`, `Channel`, `Regex`, `File`,
   `TlsConn`, …) is a handle over a counted block that its last copy
   releases.
 - **Nothing is released by hand.** `vec_free`, `string_free`, `*_close`
@@ -1933,7 +1933,7 @@ made by any store of a borrowed handle into an owner — a literal storing
 `PNCounter_share`, so the checker cannot follow every one to the move.
 The crossing checks at run time instead: `( mem_send_check
 [T] x what )` walks T's graph — fields, payloads, `Vec` elements, a
-container's contents through its `S_sendck` hook (`HashMap`, `Set`,
+container's contents through its `S_sendck` hook (`HashMap`, `Dict`, `Set`,
 `Deque`, `BTree`, `Box` have one), a closure's captures through its
 environment's descriptor, a trait object's box through its vtable, a
 handle's state — counting how many places in
@@ -2779,7 +2779,7 @@ elements, and `vec_append` moves them from one `Vec` to another
 `S_drop [..] sink ( S .. ) x` is a library handle. Defining `S_clone` (an
 owner of copied contents) or `S_share` (another owner of the same value)
 makes it copyable. Every instance is owned, dropped and copied like a
-`Vec`, and the module keeps its layout private. `HashMap`, `Set`,
+`Vec`, and the module keeps its layout private. `HashMap`, `Dict`, `Set`,
 `Deque`, `BTree`, `Box`, `Rc`, `Arc` and `Channel` are library handles. A
 non-generic struct with `S_drop sink S x` is one too: `Mutex`, `Cond`
 and `Semaphore` are each one reference-counted object, and every copy is

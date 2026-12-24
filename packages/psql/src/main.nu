@@ -197,7 +197,7 @@ $ `stdlib/core/slice.nu`
         T r → { ( __print_result r ) }
         F e → {
             ( nurl_eprint `ERROR:  ` )
-            ? > ( string_len ( pg_conn_lasterr c ) ) 0 { ( nurl_eprint ( string_data ( pg_conn_lasterr c ) ) ) } { ( nurl_eprint ( pg_err_name e ) ) }
+            ( nurl_eprint ( string_data ( pg_err_text e ) ) )
             ( nurl_eprint `\n` )
         }
     }
@@ -416,12 +416,12 @@ $ `stdlib/core/slice.nu`
 
 // Connect, and if the server demands a password we don't have, prompt for
 // one on the terminal (echo disabled) and retry once — the way psql does.
-@ __connect ConnInfo ci i tty → !PgConn PgErr {
-    : !PgConn PgErr cr ( pg_connect ( string_data . ci host ) . ci port ( string_data . ci user ) ( string_data . ci password ) ( string_data . ci database ) . ci sslmode )
+@ __connect ConnInfo ci i tty → !PgConn PgError {
+    : !PgConn PgError cr ( pg_connect ( string_data . ci host ) . ci port ( string_data . ci user ) ( string_data . ci password ) ( string_data . ci database ) . ci sslmode )
     ?? cr {
-        T c → ^ @ !PgConn PgErr { T c }
+        T c → ^ @ !PgConn PgError { T c }
         F e → {
-            : b need ?? e { PgNeedPassword → T _ → F }
+            : b need ?? . e kind { PgNeedPassword → T _ → F }
             ? & need != tty 0 {
                 : String prompt ( string_with_cap 32 )
                 ( string_push_str prompt `Password for user ` )
@@ -429,7 +429,7 @@ $ `stdlib/core/slice.nu`
                 ( string_push_str prompt `: ` )
                 : String pw ( term_read_password ( string_data prompt ) )
                 ^ ( pg_connect ( string_data . ci host ) . ci port ( string_data . ci user ) ( string_data pw ) ( string_data . ci database ) . ci sslmode )
-            } { ^ @ !PgConn PgErr { F e } }
+            } { ^ @ !PgConn PgError { F e } }
         }
     }
 }
@@ -470,11 +470,11 @@ $ `stdlib/core/slice.nu`
     } {}
 
     : i tty ? ( term_is_tty 0 ) 1 0
-    : !PgConn PgErr cr ( __connect ci tty )
+    : !PgConn PgError cr ( __connect ci tty )
     ?? cr {
         F e → {
-            ( nurl_eprint `psql: connection failed: ` ) ( nurl_eprint ( pg_err_name e ) ) ( nurl_eprint `\n` )
-            ?? e {
+            ( nurl_eprint `psql: connection failed: ` ) ( nurl_eprint ( string_data ( pg_err_text e ) ) ) ( nurl_eprint `\n` )
+            ?? . e kind {
                 PgInsecureAuth → { ( nurl_eprint `psql: the server declined TLS and asked for the password in the clear or as MD5, which anyone in the path could have asked for too; use --sslmode require (or verify-full), or --sslmode disable to send it anyway\n` ) }
                 _ → {}
             }

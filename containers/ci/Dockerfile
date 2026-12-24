@@ -22,6 +22,10 @@
 #   docker push nurllang/ci:ubuntu24-YYYYMMDD
 #   docker push nurllang/ci:latest
 #
+# The jobs pull it from ghcr.io/nurl-lang/ci, which does not count pulls
+# (Docker Hub does): put the new tag into .github/workflows/ci-image.yml,
+# which copies it there, before a job names it.
+#
 # ci.yml pins the DATED tag, never :latest — an image change should be
 # a reviewed diff, not something a rebuild slips into every job.
 #

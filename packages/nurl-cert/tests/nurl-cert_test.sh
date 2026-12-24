@@ -174,8 +174,8 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     view_taken_after_the_pushes vec_cleared_then_pushed vec_reserved_then_pushed foreach_summing_a_vec \
     vec_numbers_stored_by_index \
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
-    slice_handed_back_joined_and_taken_over slice_written_through_a_parameter bool_matched_by_its_two_values \
-    payload_taken_over_by_the_call_it_is_handed_to \
+    slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
+    payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -183,6 +183,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     destructor_frame_left_by_an_early_return destructor_reads_a_view_of_a_live_source \
     chan_int_sent_and_received chan_string_sent_and_received \
     thread_sends_on_a_channel_main_receives thread_spawned_with_a_number_capture \
+    thread_sends_on_a_global_channel \
     runtime_text_written_out runtime_texts_compared runtime_fresh_text_from_a_number \
     view_handed_to_a_raw_text_parameter string_grown_by_chars slice_bytes_read_past_its_end \
     string_grown_by_a_field_byte string_grown_by_a_one_field_struct_byte \
@@ -207,9 +208,13 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     push_beside_a_literal_in_a_function \
     literal_bound_in_a_recursive_function \
     literal_in_a_function_that_calls_itself_twice \
+    host_answers_a_batch_of_datagrams \
     | sort | tr '\n' ' ')
-if [ "$have_elab" = "$want_elab" ]; then ok "exactly the 82 accepted certify programs in the subset have Elab.lean (Cert.elab)"
-else bad "exactly the 82 accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
+# (their number is the list's: written out, two changes that each add a
+# program merge cleanly into a wrong one)
+n_accepted=$(printf '%s' "$want_elab" | wc -w | tr -d ' ')
+if [ "$have_elab" = "$want_elab" ]; then ok "exactly the $n_accepted accepted certify programs in the subset have Elab.lean (Cert.elab)"
+else bad "exactly the $n_accepted accepted certify programs in the subset have Elab.lean (Cert.elab): have $have_elab"; fi
 # (since step 10 every certify program is in the subset: none keeps the
 # translator's term; the selftest's own program outside it is part 2's)
 if ! grep -q "accepted (translator)" "$TMP/progs.txt"; then ok "every accepted certify program has Elab.lean (no term the translator's)"
@@ -352,7 +357,7 @@ for n in moved_on_one_branch_then_read_refused owner_moved_in_a_loop_without_ret
     clo_string_capture_rebound_then_called_refused \
     destructor_frame_left_by_an_early_return_after_its_source_moved_refused \
     destructor_reads_a_view_of_a_moved_source_refused \
-    chan_string_read_after_its_send_refused \
+    chan_string_read_after_its_send_refused text_read_after_it_went_into_a_global_channel_refused \
     thread_body_reads_a_vec_after_its_move_refused thread_channel_read_after_an_alias_took_it_refused; do
     pl="$TMP/progs/$n/$n.cert/Program.lean"
     c=$(python3 - "$pl" "$ctors" <<'EOF2'
@@ -364,7 +369,7 @@ EOF2
 )
     if [ "$c" = yes ] && grep -qx "ok $n refused" "$TMP/progs.txt"; then nref=$((nref + 1)); else badref="$badref $n"; fi
 done
-[ "$nref" = 24 ] && ok "the 24 refused programs in the subset (an Elab.lean part beside the claims' refusal) are refused" \
+[ "$nref" = 25 ] && ok "the 25 refused programs in the subset (an Elab.lean part beside the claims' refusal) are refused" \
     || bad "the refused programs in the subset are refused:$badref"
 # swap_term BASE: a copy of BASE's bundle with use_after_move_refused's term
 # as its Program.lean, the manifest's hash updated to match
@@ -995,7 +1000,7 @@ else bad "the axiom reader's cases"; tail -3 "$TMP/au.build"; grep -v "^  ok" "$
 echo "== 3b. coverage, function by function (AGORA-1015)"
 # Two functions the translation does not cover (a raw pointer parameter),
 # one it does, and main: each its own status; the program refused with the
-# first one's reason, exactly as before.
+# first one's reason, and its name (AGORA-1644): it is not assumed either.
 mkdir -p "$TMP/cov"
 cat > "$TMP/cov/two_gaps.nu" <<'EOF3'
 @ peek_a * u p → i { ^ 0 }
@@ -1015,7 +1020,8 @@ st = {f["name"]: (f["status"], f["reason"]) for f in m["coverage"]["functions"]}
 first = sys.argv[2].removeprefix("unsupported: ")
 ok = (st["peek_a"] == ("unsupported", "type %u8*") and st["peek_b"] == ("unsupported", "type %u8*")
       and st["add"][0] == "open" and st["main"][0] == "open"
-      and m["program"]["verdict"] == "unsupported" and m["program"]["reason"] == first == st["peek_a"][1]
+      and m["program"]["verdict"] == "unsupported" and m["program"]["reason"] == "peek_a: " + first + "; neither translated nor assumed"
+      and first == st["peek_a"][1]
       and m["coverage"]["unsupported"] == 2 and m["coverage"]["open"] == 2
       and all(c["status"] != "proved" for c in m["claims"]))
 sys.exit(0 if ok else 1)
@@ -1235,7 +1241,7 @@ if grep -q "^sum	keep	.*	escapes=1	" "$KP/esc.cert/Program.core" \
     && grep -q "^accepted" "$KP/esc.out" && grep -q "M.safe assumed" "$KP/esc.out" \
     && grep -q '^def assumed : List Nat := \[0\]' "$KP/esc.cert/Program.lean" \
     && grep -q "^sum	keep	.*	keeps=1	" "$KP/k1.cert/Program.core" \
-    && grep -q "^unsupported" "$KP/k1.out" && ! grep -q "assumed" "$KP/k1.out" \
+    && grep -q "^unsupported: keep: .*it can not be assumed either (a raw-text parameter the function keeps)" "$KP/k1.out" && ! grep -q "M.safe assumed" "$KP/k1.out" \
     && [ "$k1elab" = "elabIRCond false" ] \
     && grep -q "^sum	keep	.*	keeps=0	" "$KP/k0.cert/Program.core" \
     && grep -q '^def assumed : List Nat := \[0\]' "$KP/k0.cert/Program.lean" \
@@ -1646,11 +1652,12 @@ $ `stdlib/std/net.nu`
     ^ ( ping )
 }
 EOF3
-# Constructs N.cap does not reach yet fail closed (AGORA-1038): a foreign call
-# reached through a `dyn` method (its `virt` call, and the `%dyn.T` type, are
-# not translated) and one in a module global's initializer (globals are not
-# translated). Each program is `unsupported`, N.cap stays open, and the bundle
-# claims no capabilities and holds no Caps.lean.
+# A construct N.cap does not reach yet fails closed (AGORA-1038): a foreign
+# call reached through a `dyn` method (its `virt` call, and the `%dyn.T` type,
+# are not translated). The program is `unsupported`, N.cap stays open, and the
+# bundle claims no capabilities and holds no Caps.lean. (AGORA-1639) One in a
+# module global's initialiser is N.cap's: `main` does nothing, `mk` prints,
+# and the claim names standard output, by `mk`.
 cat > "$NC/dynp.nu" <<'EOF3'
 % Speaker [T] {
     @ speak T self i volume → i
@@ -1684,7 +1691,7 @@ $ `stdlib/std/thread.nu`
     ^ 0
 }
 EOF3
-for n in dynp globp; do
+for n in dynp; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1 || true
     if [ ! -e "$NC/$n.cert/Caps.lean" ] && python3 - "$NC/$n.cert/manifest.json" <<'EOF3'
 import json, sys
@@ -1696,6 +1703,15 @@ EOF3
     then ok "$n: N.cap fails closed (unsupported, open, no capabilities)"
     else bad "$n: N.cap fails closed"; tail -3 "$NC/$n.out"; fi
 done
+"$C" certify "$NC/globp.nu" "${CA[@]}" > "$NC/globp.out" 2>&1; crc=$?
+"$C" verify "$NC/globp.cert" --formal "$ROOT/formal" > "$NC/globp.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && python3 - "$NC/globp.cert/manifest.json" "$NC/globp.cert/Caps.lean" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1])); caps = json.dumps(m["capabilities"])
+sys.exit(0 if "stdio.out" in caps and "C.capsOKGB P globals entry runs" in open(sys.argv[2]).read() else 1)
+EOF3
+then ok "globp: what a global's initialiser may do is N.cap's (AGORA-1639)"
+else bad "globp: N.cap of a global's initialiser (AGORA-1639, rc $crc, $vrc)"; tail -3 "$NC/globp.out"; fi
 # A function of the program's own that takes a result and matches it is
 # translated (`(.sum .int .int)`, `.isl`, `.getl`, `.getr`) and checked by the
 # kernel; only `main`, which calls write_file, is assumed. `code`'s body, its
@@ -2380,6 +2396,17 @@ if [ "$crc" = 0 ] && head -1 "$NC/lbca.out" | grep -q "^accepted" && grep -q "M.
     && [ ! -e "$NC/library_body_calls_another.cert.new" ]
 then ok "a library body calling another: slot maps numbered as the term, main's graph embedded; a stale work directory cleared (AGORA-1305)"
 else bad "library body calling another (AGORA-1305, certify rc $crc)"; head -3 "$NC/lbca.out"; fi
+# (AGORA-1615) An assumed function's stub counts a host call as a change
+# through a borrow by every Vec the call writes over, wherever it stands
+# among the operands: over the function's own buffer it is none, over its
+# parameter's it is one, as C.Elab says of the body, so the kernel builds the
+# term (before: by the first operand, a number, and no Cert.elab).
+cp packages/nurl-cert/tests/host_calls_in_assumed_functions.nu "$NC/"
+"$C" certify "$NC/host_calls_in_assumed_functions.nu" "${CA[@]}" > "$NC/hcaf.out" 2>&1; crc=$?
+if [ "$crc" = 0 ] && grep -q "assumed: 2 function(s)" "$NC/hcaf.out" && grep -q "M.safe assumed" "$NC/hcaf.out" \
+    && grep -q "term: Cert.elab" "$NC/hcaf.out"
+then ok "host calls over an assumed function's own buffer and over its parameter's: the kernel builds the stubs (AGORA-1615)"
+else bad "host calls in assumed functions (AGORA-1615, certify rc $crc)"; head -8 "$NC/hcaf.out"; fi
 # (AGORA-1307) A library function whose only foreign calls are of foreign
 # functions of numbers alone (libm's, the C runtime's clocks: each a row of
 # B.summaryTable, recorded `lib-summary:` in the ledger) holds its body
@@ -2667,17 +2694,74 @@ if [ "$crc" = 0 ] && head -1 "$NC/rbv.out" | grep -q "^accepted" \
 then ok "a Response's body: a view of the Response it came from, assumed by a stub (AGORA-1314)"
 else bad "a Response's body (AGORA-1314, certify rc $crc)"; head -3 "$NC/rbv.out"; fi
 # (AGORA-1304) A handle of the standard library whose state holds nothing
-# of the program's own (a `Mutex`, nurlc's `s`) is a share of a cell whose
+# of the program's own (a `Mutex`, nurlc's `s`) is a share of a block whose
 # payload only the library sees: the program accepted (conditional: the
-# library's functions on it assumed), the handle `.cell .int`, the term the
+# library's functions on it assumed), the handle a lock's share, `.lk .int`
+# (AGORA-1639: two threads may use it at once), the term the
 # kernel's own (before: its payload's library destructor refused it).
 cp packages/nurl-cert/tests/library_handle_state.nu "$NC/"
 "$C" certify "$NC/library_handle_state.nu" "${CA[@]}" > "$NC/lhs.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/lhs.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/lhs.out" \
-    && grep -q "(.cell .int)" "$NC/library_handle_state.cert/Program.lean" \
+    && grep -q "(.lk .int)" "$NC/library_handle_state.cert/Program.lean" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="conditional" for x in m["coverage"]["functions"]) else 1)' "$NC/library_handle_state.cert/manifest.json"
-then ok "a library handle's own state: a cell share the program does not see into (AGORA-1304)"
+then ok "a library handle's own state: a lock share the program does not see into (AGORA-1304, AGORA-1639)"
 else bad "a library handle's own state (AGORA-1304, certify rc $crc)"; head -3 "$NC/lhs.out"; fi
+# (AGORA-1664) A library function's result that is lent - rc_get's, arc_get's
+# and slice_at's part of what they are handed, slice_sub's option of a slice
+# of it - is no value of the caller's own in its stub: a program that reads
+# one after its source changed or went, which nurlc refuses too, is refused,
+# or its reader left untranslated. (Accepted before, with only the library's
+# functions assumed.) The nightly run asks it of every probe (coverage.sh).
+lentbad=""
+lent_probe() { # NAME: NAME.nu, not accepted, or accepted with its main assumed
+    "$C" certify "$NC/$1.nu" "${CA[@]}" > "$NC/$1.out" 2>&1
+    python3 - "$NC/$1.cert/manifest.json" <<'EOF3' || lentbad="$lentbad $1"
+import json, sys
+m = json.load(open(sys.argv[1])); st = [f["status"] for f in m["coverage"]["functions"]]
+sys.exit(0 if m["program"]["verdict"] != "accepted" or "unsupported" in st else 1)
+EOF3
+}
+for k in rc:rc:Rc arc:arc:Arc; do
+    IFS=: read -r pre mod ty <<< "$k"
+    cat > "$NC/${pre}_lent.nu" <<EOF3
+\$ \`stdlib/std/$mod.nu\`
+\$ \`stdlib/core/string.nu\`
+
+@ main → i {
+    : ( $ty String ) r ( ${pre}_new [String] ( string_from \`a string long enough to own a heap buffer\` ) )
+    : String x ( ${pre}_get [String] r )
+    ( ${pre}_free [String] r )
+    ^ ( string_len x )
+}
+EOF3
+    lent_probe "${pre}_lent"
+done
+for n in slice_sub_after_free element_lent_out_of_a_slice_field_then_its_vec_cleared_is_refused rc_view_kept_across_set_through_a_clone; do
+    cp "tools/fuzz/holes/$n.nu" "$NC/"; lent_probe "$n"
+done
+if [ -z "$lentbad" ]; then ok "a library function's lent result is not the caller's own in its stub: five reads past their source, none accepted but where its own reader is assumed (AGORA-1664)"
+else bad "a library function's lent result kept past its source, accepted (AGORA-1664):$lentbad"; fi
+# (AGORA-1644) A function that calls one outside the program with no stub of
+# its own (`sort_by`, handed a closure) is assumed, the closure's interface
+# among its callees; before, the whole program was unsupported. A literal
+# that leaves out its last fields, numbers, is a whole value. And where no
+# stub can be written, the reason names that function, with why.
+cp packages/nurl-cert/tests/calls_the_program_does_not_hold.nu "$NC/"
+"$C" certify "$NC/calls_the_program_does_not_hold.nu" "${CA[@]}" > "$NC/cnh.out" 2>&1; crc=$?
+"$C" verify "$NC/calls_the_program_does_not_hold.cert" --formal "$ROOT/formal" > "$NC/cnh.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$NC/cnh.out" \
+    && python3 - "$NC/calls_the_program_does_not_hold.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1])); st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+row = [r["what"] for r in m["ledger"] if r["id"] == "assumed-fn:sort_in_place"]
+sys.exit(0 if st["shelf"] == st["main"] == "conditional" and st["sort_in_place"] == "unsupported"
+         and len(row) == 1 and "callees [fn" in row[0] else 1)
+EOF3
+then ok "a function that calls one the program does not hold is assumed, the closure it hands on among its callees (AGORA-1644)"
+else bad "a call of a function the program does not hold (AGORA-1644, rc $crc, $vrc)"; head -3 "$NC/cnh.out"; fi
+if grep -q "main: not translated (.*), and it can not be assumed either (" "$NC/dynp.out"; then
+    ok "a program with no term: the reason names the function that is neither translated nor assumed (AGORA-1644)"
+else bad "the function that is neither translated nor assumed is not named (AGORA-1644)"; head -2 "$NC/dynp.out"; fi
 # (AGORA-1304) A payload the arm moves out whole, of a result or an option
 # a local binding holds (a buffer into a binding, a struct into an option's
 # literal): A2's match by value. Every function proved, the term the
@@ -3385,9 +3469,10 @@ echo "== 3h. Phase D (Drops.lean, binary status, tamper, and B.bind, AGORA-1017)
 #     and llvm-path-extractor; total own proved-path-model >= 53, unsupported <= 12
 #     (matching Python's 46 validated + 12 unsupported + 1 timeout with 0 timeouts);
 #     joins_each_freeing_a_different_vec (2^22 paths) is proved-path-model.
-if python3 - "$TMP/progs" <<'EOF3'
+if python3 - "$TMP/progs" "$n_accepted" <<'EOF3'
 import glob, json, os, sys
 root = sys.argv[1]
+want_acc = int(sys.argv[2])
 acc = 0
 with_drops = 0
 own_proved = 0
@@ -3429,7 +3514,7 @@ for mp in sorted(glob.glob(os.path.join(root, "*", "*.cert", "manifest.json"))):
 j22 = json.load(open(os.path.join(root, "joins_each_freeing_a_different_vec", "joins_each_freeing_a_different_vec.cert", "manifest.json"), encoding="utf-8"))
 assert j22["claims"][0]["binary_status"] == "proved-path-model"
 assert all(f["binary"] == "proved-path-model" for f in j22["coverage"]["functions"])
-assert acc == 82, f"expected 82 accepted certify programs, got {acc}"
+assert acc == want_acc, f"expected {want_acc} accepted certify programs, got {acc}"
 assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {own_proved}"
 # (string_lent_back_by_a_forwarder's main binds a lent result in a view
 # slot: no drop flag, never released, AGORA-1126. raw_strings_held_in_a_vec's
@@ -3439,8 +3524,9 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # (AGORA-1573) …and slice_handed_back_joined_and_taken_over's pick, whose
 # join nurlc releases by a bit it reads at run time: the 13th; (AGORA-1618)
 # payload_taken_over_by_the_call_it_is_handed_to's main, results whose
-# payload an arm takes, in slots with no drop flag: the 14th
-assert own_unsup <= 14, f"expected <= 14 unsupported own functions, got {own_unsup}"
+# payload an arm takes, in slots with no drop flag: the 14th; (AGORA-1644)
+# payload_handed_back_or_up_by_its_arm's three functions, the same: the 17th
+assert own_unsup <= 17, f"expected <= 17 unsupported own functions, got {own_unsup}"
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
 u1573 = [(f["name"], f["binary_reason"]) for f in s1573["coverage"]["functions"] if f["binary"] != "proved-path-model"]
 assert u1573 == [("pick", "__nurl_fn.pick: a drop decided at run time")], f"slice_handed_back_joined_and_taken_over: {u1573}"
@@ -3456,7 +3542,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all 82 accepted certify programs verified (>=58 own proved-path-model, <=14 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=17 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -3658,6 +3744,50 @@ SL=tools/fuzz/holes/struct_literal_whose_later_field_panics_drops_the_earlier_on
 if [ $tjok = 1 ]; then ok "tv: a temporary journaled for a call that may panic: released once by value; twice, never, late, or left registered, a mismatch (AGORA-1573)"
 else bad "tv: a temporary journaled for a call that may panic (AGORA-1573)"; head -3 "$TJ/c.out"; for x in as twice kept never late alias; do tjt $x | head -2; done; fi
 rm -rf "$TJ"
+# (AGORA-1608) a call's result nobody binds is the function's from the call
+# on: with its release taken out of the compiled function, or doubled, the
+# function is a mismatch, with nurlc's names of the registers and without
+# (the first validated: such a value was met at its release alone).
+TR=$(mktemp -d); trok=1
+"$NURLC" --slot-names packages/nurl-cert/tests/temporaries_released_after_the_call_that_reads_them.nu > "$TR/n.ll" 2>/dev/null
+"$NURLC" -g packages/nurl-cert/tests/temporaries_released_after_the_call_that_reads_them.nu > "$TR/g.ll" 2>/dev/null
+"$NURLC" --emit-core packages/nurl-cert/tests/temporaries_released_after_the_call_that_reads_them.nu > "$TR/p.core" 2>/dev/null
+trt() { "$C" tv "$TR/$1.ll" --core "$TR/p.core" --sums "$TR/p.core" --journal --nurlc "$NURLC" --fn "__nurl_fn.$2" 2>&1 | head -1; }
+for v in n g; do for fn in of_a_vec of_a_slice of_an_element on_one_path in_a_loop until_a_panic; do
+    sed "/@__nurl_fn.$fn(/,/^}/{/^  call void @__dropifv_/d}" "$TR/$v.ll" > "$TR/never.ll"
+    sed "/@__nurl_fn.$fn(/,/^}/{/^  call void @__dropifv_/p}" "$TR/$v.ll" > "$TR/twice.ll"
+    if cmp -s "$TR/$v.ll" "$TR/never.ll"; then trok=0; echo "        $v $fn: no release to take out"; fi
+    [[ "$(trt $v $fn)" == "validated 1,"* ]] || { trok=0; echo "        $v $fn: $(trt $v $fn)"; }
+    [[ "$(trt never $fn)" == "mismatch: "*"leaks"* ]] || { trok=0; echo "        $v $fn, never released: $(trt never $fn)"; }
+    [[ "$(trt twice $fn)" == "mismatch: "*"by-value release of already-released"* ]] || { trok=0; echo "        $v $fn, released twice: $(trt twice $fn)"; }
+done; done
+# (a cast of the element pointer whose type is named as the cast's register
+# is; the release replaced by a branch only a panic takes, or only a return)
+python3 - "$TR" <<'EOF3'
+import re, sys
+d = sys.argv[1]; s = open(d + "/n.ll", encoding="utf-8").read()
+def edit(fn, out, change):
+    i = s.rindex("\n", 0, s.index("@__nurl_fn." + fn + "(")) + 1
+    j = s.index("\n}", i) + 2
+    open(d + "/" + out, "w", encoding="utf-8").write(s[:i] + change(s[i:j]) + s[j:])
+def cast(f):
+    m = re.search(r"\n  (%[\w.]+) = extractvalue [^\n]*, 0\n", f)
+    return f[:m.end()] + "  %P = bitcast %P* " + m.group(1) + " to i8*\n" + f[m.end():]
+def branch(cond):
+    def go(f):
+        m = re.search(r"\n  call void @__dropifv_[^\n]*\n", f)
+        return f[:m.start() + 1] + "  br i1 " + cond + ", label %px, label %rx\npx:\n  unreachable\nrx:\n" + f[m.end():]
+    return go
+edit("of_an_element", "cast.ll", cast)
+edit("of_a_vec", "panics.ll", branch("true"))
+edit("of_a_vec", "returns.ll", branch("false"))
+EOF3
+[[ "$(trt cast of_an_element)" == "validated 1,"* ]] || { trok=0; echo "        a cast named as its type: $(trt cast of_an_element)"; }
+[[ "$(trt panics of_a_vec)" == "validated 1,"* ]] || { trok=0; echo "        only a panic follows: $(trt panics of_a_vec)"; }
+[[ "$(trt returns of_a_vec)" == "mismatch: "*"leaks"* ]] || { trok=0; echo "        only a return follows: $(trt returns of_a_vec)"; }
+rm -rf "$TR"
+if [ $trok = 1 ]; then ok "tv: a call's result nobody binds, released once; its release taken out or doubled, a mismatch; none owed where only a panic follows (AGORA-1608)"
+else bad "tv: a call's result nobody binds (AGORA-1608)"; fi
 # (AGORA-1251) a callee that publishes "not owned" as its last act on every
 # return: the caller's select on the bit right after the call picks null, no
 # run-time hand-over owner; one that may publish "owned" stays a hand-over
@@ -4530,10 +4660,11 @@ else
 fi
 
 echo "== 3i. code the binary runs that the term's entry does not (AGORA-1068)"
-# The term's entry is `main`.  A global's initialiser runs before it, a
-# type's own hook runs where codegen copies or shares a value, and an
-# `unsafe` function is raw memory the model does not describe: none of them
-# may end as `proved` in a certificate that says nothing of them.
+# A global's initialiser runs before `main`, a type's own hook runs where
+# codegen copies or shares a value, and an `unsafe` function is raw memory
+# the model does not describe: none of them may end as `proved` in a
+# certificate that says nothing of them. (AGORA-1639: the first is the
+# term's: A3.6's declarations, made in order before `main`.)
 RB="$TMP/runs_before"; mkdir -p "$RB"
 cat > "$RB/init.nu" <<'EOF3'
 $ `stdlib/std/channel.nu`
@@ -4549,10 +4680,126 @@ $ `stdlib/std/channel.nu`
 EOF3
 "$C" certify "$RB/init.nu" "${CA[@]}" --out "$RB/init.cert" > "$RB/init.out" 2>&1; irc=$?
 "$NURLC" --emit-core "$RB/init.nu" > "$RB/init.core" 2>/dev/null
-if [ "$irc" = 2 ] && grep -q "the global g_ch is set at start by boot, which runs before main" "$RB/init.out" \
-    && grep -q "^init${T}g_ch${T}boot${T}" "$RB/init.core"; then
-    ok "a global set at start by a function: the core IR says so (init), and the program is unsupported, not accepted"
-else bad "a global's start-up initialiser is refused (rc=$irc)"; head -5 "$RB/init.out"; fi
+"$C" verify "$RB/init.cert" --formal "$ROOT/formal" > "$RB/init.vout" 2>&1; vrc=$?
+if [ "$irc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$RB/init.out" && grep -q "M.leak proved" "$RB/init.out" && grep -q "term: Cert.elab" "$RB/init.out" \
+    && grep -q "^init${T}g_ch${T}boot${T}" "$RB/init.core" \
+    && grep -q '^def globals : List (Nat × Ty) := \[(0, (.lk (.prod (.vec .int) .int)))\]$' "$RB/init.cert/Program.lean" \
+    && grep -q "but what its module globals hold" "$RB/init.cert/manifest.json" \
+    && grep -q '"enc-globals"' "$RB/init.cert/manifest.json"; then
+    ok "a global set at start by a function: the term declares it with what makes it, the kernel builds that term itself, and the leak claim says what the global keeps (AGORA-1639)"
+else bad "a global set at start by a function (AGORA-1639, rc=$irc, verify $vrc)"; head -5 "$RB/init.out" "$RB/init.vout"; fi
+# The declaration made another function's, or taken out, the manifest's hash
+# made to agree: it is no term of the words.
+gone=0
+for ch in 's/^def globals : .*/def globals : List (Nat × Ty) := [(1, (.lk (.prod (.vec .int) .int)))]/' '/^def globals /d' 's/(.lk (.prod (.vec .int) .int)))\]$/.int)]/'; do
+    rm -rf "$RB/noinit.cert"; cp -r "$RB/init.cert" "$RB/noinit.cert"
+    sed -i "$ch" "$RB/noinit.cert/Program.lean"
+    cmp -s "$RB/init.cert/Program.lean" "$RB/noinit.cert/Program.lean" && { echo "        $ch: changed nothing"; continue; }
+    python3 - "$RB/noinit.cert" "$RB/init.cert" <<'EOF3' || { echo "        $ch: the manifest's hash was not made to agree"; continue; }
+import hashlib, sys
+d = sys.argv[1]; m = open(d + "/manifest.json", encoding="utf-8").read()
+old = hashlib.sha256(open(sys.argv[2] + "/Program.lean", "rb").read()).hexdigest()
+new = hashlib.sha256(open(d + "/Program.lean", "rb").read()).hexdigest()
+assert old in m; open(d + "/manifest.json", "w", encoding="utf-8").write(m.replace(old, new))
+EOF3
+    "$C" verify "$RB/noinit.cert" --formal "$ROOT/formal" > "$RB/noinit.out" 2>&1 || gone=$((gone + 1))
+done
+if [ "$gone" = 3 ]; then ok "a global's declaration that names another function, another type, or is taken out is refused by verify (AGORA-1639)"
+else bad "a global's declaration changed and verified ($gone of 3 refused)"; tail -3 "$RB/noinit.out"; fi
+# An initialiser that reads a value it gave away; the library's, locked by
+# two threads; and one that starts a thread, which A3.6's make phase does
+# not model.
+cat > "$RB/badinit.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/std/channel.nu`
+
+@ boot → ( Channel i ) {
+    : String s ( string_from `gone` )
+    ( string_free s )
+    ( nurl_println ( string_data s ) )
+    ^ ( chan_new [i] )
+}
+
+: ( Channel i ) g_ch ( boot )
+
+@ main → i { ^ 0 }
+EOF3
+cat > "$RB/libinit.nu" <<'EOF3'
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/channel.nu`
+
+: Mutex g_lock ( mutex_new )
+
+: Pair { Mutex m i n }
+
+// (named like what starts a thread, which it does not)
+@ my_pthread_create_channel → ( Channel i ) { ^ ( chan_new [i] ) }
+
+: ( Channel i ) g_ch ( my_pthread_create_channel )
+
+@ work → v { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) }
+
+@ held → Pair { ^ @ Pair { g_lock 3 } }
+
+@ whole → Mutex { ^ g_lock }
+
+@ main → i {
+    : ( @ v ) body \ → v { ( work ) }
+    : !Thread ThreadErr r ( thread_spawn_owned body )
+    : i j ?? r { T t → ( thread_join t ) F _ → 1 }
+    : Mutex m g_lock
+    ( mutex_lock m )
+    ( mutex_unlock m )
+    : Pair p ( held )
+    ( mutex_lock ( whole ) )
+    ( mutex_unlock m )
+    ^ + j - . p n 3
+}
+EOF3
+cat > "$RB/spinit.nu" <<'EOF3'
+$ `stdlib/std/thread.nu`
+
+@ boot → Mutex {
+    : Mutex m ( mutex_new )
+    : Mutex m2 ( Mutex_share m )
+    ?? ( thread_spawn_owned \ → v { ( mutex_lock m2 ) ( mutex_unlock m2 ) } ) {
+        T t → { ( thread_join t ) }
+        F _ → {}
+    }
+    ^ m
+}
+
+: Mutex g_lock ( boot )
+
+@ main → i { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) ^ 0 }
+EOF3
+cat > "$RB/rtinit.nu" <<'EOF3'
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/async.nu`
+
+@ boot → Mutex {
+    ( runtime_init 1 )
+    ^ ( mutex_new )
+}
+
+: Mutex g_lock ( boot )
+
+@ main → i { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) ^ 0 }
+EOF3
+"$C" certify "$RB/badinit.nu" "${CA[@]}" --out "$RB/badinit.cert" > "$RB/badinit.out" 2>&1; brc=$?
+"$C" certify "$RB/libinit.nu" "${CA[@]}" --out "$RB/libinit.cert" > "$RB/libinit.out" 2>&1; lrc=$?
+"$C" verify "$RB/libinit.cert" --formal "$ROOT/formal" > "$RB/libinit.vout" 2>&1; lvrc=$?
+"$C" certify "$RB/spinit.nu" "${CA[@]}" --out "$RB/spinit.cert" > "$RB/spinit.out" 2>&1; src=$?
+if [ "$brc" = 3 ] && grep -q "the verified checker refuses the program (C.certOKGB" "$RB/badinit.out" \
+    && [ "$lrc" = 0 ] && [ "$lvrc" = 0 ] && grep -q "term: Cert.elab" "$RB/libinit.out" && grep -q "M.race assumed" "$RB/libinit.out" \
+    && grep -q "so it starts no thread" "$RB/libinit.cert/manifest.json" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(k) == "conditional" for k in ("work", "held", "whole", "main")) else 1)' "$RB/libinit.cert/manifest.json" \
+    && [ "$src" = 2 ] && grep -q "the global g_lock is set at start by boot, which can start a thread" "$RB/spinit.out" \
+    && "$C" verify "$RB/spinit.cert" --formal "$ROOT/formal" > "$RB/spinit.vout" 2>&1 \
+    && ! "$C" certify "$RB/rtinit.nu" "${CA[@]}" --out "$RB/rtinit.cert" > "$RB/rtinit.out" 2>&1 \
+    && grep -q "which can start a thread (nurl_runtime_init)" "$RB/rtinit.out"; then
+    ok "a global's initialiser that reads freed text is refused; the library's mutex_new is assumed, its global locked by two threads, given to a binding, a struct and a result; one that starts a thread is not certified (AGORA-1639)"
+else bad "a global's initialiser, wrong, the library's or a thread's (AGORA-1639, rc $brc, $lrc, $lvrc, $src)"; head -4 "$RB/badinit.out" "$RB/libinit.out" "$RB/spinit.out"; fi
 
 cat > "$RB/peek.nu" <<'EOF3'
 unsafe @ peek i a → i { ^ a }
@@ -5672,6 +5919,18 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$MK/cert.out" &&
     && grep -q "C.Elab.elabIRMarked ir \[\] false (C.Elab.marksOf P)" "$MK/p.cert/Elab.lean"; then
     ok "a part handed to a function that changes it: accepted, its parameter marked, Cert.elab proved"
 else bad "a part handed to a function that changes it (certify $crc, verify $vrc)"; tail -5 "$MK/cert.out" "$MK/ver.out" | sed 's/^/        /'; fi
+# (AGORA-1639) The same program with a module global set at start: Cert.elab
+# is about elabIRG, which marks the parameters too, and the ledger says so.
+{ echo '$ `stdlib/std/channel.nu`'; cat tools/ncore/elab/payload_changed_by_a_function_it_is_handed_to.nu
+    printf '\n@ boot → ( Channel i ) { ^ ( chan_new [i] ) }\n\n: ( Channel i ) g_ch ( boot )\n'; } > "$MK/pg.nu"
+"$C" certify "$MK/pg.nu" "${CA[@]}" --out "$MK/pg.cert" > "$MK/pg.out" 2>&1; crc=$?
+"$C" verify "$MK/pg.cert" --formal "$ROOT/formal" > "$MK/pg.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$MK/pg.out" && grep -q "term: Cert.elab" "$MK/pg.out" \
+    && [ "$(grep -c 'thru := \[0\], thruPart := \[0\]' "$MK/pg.cert/Program.lean")" = 2 ] \
+    && grep -q "C.Elab.elabIRG builds P (with stubs at assumed, if any, and the parameters it changes through a borrow marked" "$MK/pg.cert/manifest.json" \
+    && ! grep -q "C.Elab.elabIRMarked builds" "$MK/pg.cert/manifest.json"; then
+    ok "marked parameters beside a module global set at start: elabIRG, in Cert.elab and in the ledger (AGORA-1639)"
+else bad "marked parameters beside a module global (AGORA-1639, certify $crc, verify $vrc)"; tail -4 "$MK/pg.out" "$MK/pg.vout"; fi
 # (AGORA-1528) The part handed on twice, and an owner handed to the same
 # function, lent for the call in a binding of its own.
 "$C" certify tools/ncore/elab/part_handed_on_twice_and_an_owner.nu "${CA[@]}" --out "$MK/two.cert" > "$MK/two.out" 2>&1; crc=$?

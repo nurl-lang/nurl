@@ -14,8 +14,7 @@
 // PSQL_BENCH_QUERIES (per fiber, default 2000) and PSQL_BENCH_WORKERS
 // (runtime workers, default 1) shape the run.
 //
-//   cd packages/psql
-//   PSQL_TEST_PORT=5432 NURL_STDLIB=<repo-root> ../../nurl.sh tests/pipeline_bench.nu /tmp/pb && /tmp/pb
+//   PSQL_TEST_PORT=5432 nurl tests/pipeline_bench.nu /tmp/pb && /tmp/pb
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
