@@ -27,7 +27,6 @@ concurrency:
 
 permissions:
   contents: read
-  packages: read  # the CI image, from ghcr.io
 
 jobs:
   changes:
@@ -70,10 +69,10 @@ jobs:
     container:
       # The image ci.yml's build jobs use (containers/ci/Dockerfile): its
       # clang also builds the RISC-V guest programs.
-      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      image: nurllang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - name: Build the toolchain
