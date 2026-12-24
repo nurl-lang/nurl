@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_drop_param_used_after_rebinding.nu:12:1: error: 'p' is used after it was moved on some paths: at line 12 its value was taken out of it by a match. After that 'p' is dead, and a 'R' cannot be copied: use 'p' before it is handed on, or make another value for the second use.
+compiler/tests/diag_drop_param_used_after_rebinding.nu:12:1: error: 'p' is used after it was moved on some paths: at line 12 its value was given away through another name of it. After that 'p' is dead, and a 'R' cannot be copied: use 'p' before it is handed on, or make another value for the second use.
 @ f ( Vec R ) log R p b keep → i { : R q p ? keep { ( eat q ) } {} ^ . p n }
 ^
   note: a value has exactly one owner: handed on by name (bound, assigned, stored, given to a 'sink' or to a closure) it moves, and the old name holds nothing after that (docs/MEMORY.md §2.1)

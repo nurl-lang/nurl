@@ -6,14 +6,15 @@
   bench/nwasm_ab.py --engine base=/path/nwasm --engine new=/path/nwasm
                     [--engine ra0=NURL_NWASM_RA=0:/path/nwasm] [--wasmtime]
                     [--rows sieve,fib] [--langs nurl,c,rust] [--scale 10]
-                    [--reps 5] [--work DIR] [--md FILE]
+                    [--reps 5] [--limit 120] [--work DIR] [--md FILE]
 
 Builds the wasm modules of bench/manifest.tsv with bench/wasmraw.py's own
 commands, runs every engine on every module, interleaved in random order,
 and prints the least user + system CPU time of each cell and its ratio to
 the first engine's. The least of several runs is the time with the least
 interference; compare within a row only. An engine whose output differs
-from the first engine's is reported and gets no time.
+from the first engine's, that fails or that runs past --limit seconds is
+reported and gets no time.
 
 `NAME=VAR=VALUE,VAR=VALUE:PATH` runs PATH with that environment, for the
 switches a tier has. Needs what wasmraw.py needs.
@@ -22,9 +23,11 @@ import argparse
 import math
 import os
 import random
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -57,15 +60,28 @@ def engine(spec):
     return name, env, [rest, "run", "--dir", "."]
 
 
-def run(argv, env):
-    """(CPU seconds, stdout) of one run from the repository root."""
+def run(argv, env, limit):
+    """(CPU seconds, stdout) of one run from the repository root. NaN when it
+    fails or takes more than `limit` seconds: its process group is killed, so
+    that a wrapper's children go with it."""
     with tempfile.TemporaryFile() as out:
         pid = os.fork()
         if pid == 0:
+            os.setsid()
             os.dup2(out.fileno(), 1)
             os.chdir(wasmraw.ROOT)
             os.execvpe(argv[0], argv, env)
+
+        def kill():
+            for send in (os.killpg, os.kill):  # by its number while it has no group of its own yet
+                try:
+                    return send(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        clock = threading.Timer(limit, kill)
+        clock.start()
         _, status, ru = os.wait4(pid, 0)
+        clock.cancel()
         out.seek(0)
         text = out.read()
     return (ru.ru_utime + ru.ru_stime if status == 0 else math.nan), text
@@ -79,6 +95,7 @@ def main():
     ap.add_argument("--langs", default="nurl,c,rust")
     ap.add_argument("--scale", type=int, default=10)
     ap.add_argument("--reps", type=int, default=5)
+    ap.add_argument("--limit", type=float, default=120, help="seconds one run may take")
     ap.add_argument("--work")
     ap.add_argument("--md")
     a = ap.parse_args()
@@ -108,7 +125,7 @@ def main():
         for rep in range(a.reps):
             order = engines if rep == 0 else random.sample(engines, len(engines))
             for name, env, argv in order:
-                t, text = run(argv + [path], dict(os.environ, **env))
+                t, text = run(argv + [path], dict(os.environ, **env), a.limit)
                 if want is None:
                     want = text
                 if text != want or math.isnan(t):

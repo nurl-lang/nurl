@@ -2211,7 +2211,9 @@ $ `stdlib/core/vec.nu`
                     }
                     ? go {
                         = end ? > e2 end e2 end
-                        ? <= hi end { = best b = bend end = blate late = bmask mask } {}
+                        // a branch that writes the web may not lead back in: `n = n - 1; br_if`
+                        // closes a loop whose next turn reads the new n
+                        ? & <= hi end < hi dnext { = best b = bend end = blate late = bmask mask } {}
                         ? == ( vec_at [i] urec b ) dnext { = go F } {}  // read, then written: the register goes stale
                         = b + b 1
                         ? | >= b u1 > - b a 64 { = go F } {}
@@ -2911,6 +2913,7 @@ $ `stdlib/core/vec.nu`
         : i kq ( rj_kval c as )
         : ~ i rv kq
         ? | == op 36 == op 161 { = rv ( rj_sx32 kq ) } {}
+        ? & == op 36 ! ( rj_dcanon c od ) { = rv & kq 4294967295 } {}  // as mov r32 leaves it: rj_zx counts on it
         ? == op 37 { = rv & kq 4294967295 } {}
         ? | == op 157 == op 159 { = rv >> << kq 56 56 } {}
         ? | == op 158 == op 160 { = rv >> << kq 48 48 } {}
@@ -3376,8 +3379,18 @@ $ `stdlib/core/vec.nu`
 
 @ rj_frameless Rj c → b { ^ == 1 ( rj_get c ( rjs_fl ) ) }
 
-// lea rcx,[rbx + nslots*8] — the callee's frame base (the end of ours)
-@ rj_frame_end Rj c → v { ( rj_lea c 1 1 3 -1 0 * ( rj_get c ( rjs_ns ) ) 8 ) }
+// lea rcx,[rbx + 8*step] — the callee's frame base (the end of ours): past
+// our slots, and at least as far as our entry pushed on the host's stack —
+// the return address, rbx, rsi, rdi, the callee-saved registers — which the
+// slab check bounds that way too (__jit_run)
+@ rj_frame_end Rj c → v {
+    : ~ i step ? ( rj_uses c 7 ) 4 3
+    : ~ i k 0
+    ~ < k 5 { ? ( rj_uses c ( rj_saved k ) ) { = step + step 1 } {} = k + k 1 }
+    : i ns ( rj_get c ( rjs_ns ) )
+    ? > ns step { = step ns } {}
+    ( rj_lea c 1 1 3 -1 0 * step 8 )
+}
 
 // a memory-ABI call's arguments into the window [rbx + 8*(ab + k)], each i32
 // one the web left zero-extended sign-extended there
@@ -4831,8 +4844,8 @@ $ `stdlib/core/vec.nu`
         ( vec_push [i] toBridge ( rj_jcc_fwd c 3 ) )  // jae
         ( rj_rm c 0 1 0 139 1 1 -1 0 0 0 )  // mov rcx,[rcx] — its data
         ( rj_rm c 0 1 0 139 0 1 0 3 0 0 )  // mov rax,[rcx+rax*8] — the function index
-        ( rj_test_rr c 1 0 0 )
-        ( vec_push [i] toBridge ( rj_jcc_fwd c 8 ) )  // js — a null entry
+        ( rj_alu_ri c 1 7 0 >> - ( rj_get c ( rjs_tbloff ) ) ( rj_get c ( rjs_sigoff ) ) 3 )  // cmp rax, functions
+        ( vec_push [i] toBridge ( rj_jcc_fwd c 3 ) )  // jae — a null entry (-1), or no function at all: bodies are not type-checked
         ( rj_rm c 0 1 0 129 7 8 0 3 ( rj_get c ( rjs_sigoff ) ) 0 ) ( rj_d c canon )  // cmp qword[r8+sig+rax*8], canon
         ( vec_push [i] toBridge ( rj_jcc_fwd c 5 ) )  // jne — a signature mismatch
         ( rj_alu_ri c 1 5 0 nimp )  // sub rax, nimp

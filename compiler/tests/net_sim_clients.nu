@@ -224,8 +224,21 @@ $ `packages/psql/src/pg.nu`
     }
 }
 
+@ pg_cell_is PgResult r s want → b { ^ ?? ( pg_get_s ( pg_row r 0 ) 0 ) { T o → ( pg_opt_is o want ) F _ → F } }
+
 @ pg_opt_is ? String o s want → b {
     ?? o { T x → { ^ == 0 ( nurl_str_cmp ( string_data x ) want ) } F → { ^ F } }
+}
+
+@ sim_connect NetSim net i port PgSslMode mode → !PgConn PgError {
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `10.0.0.3` )
+    = . cfg port port
+    = . cfg user ( string_from `u` )
+    = . cfg database ( string_from `d` )
+    = . cfg sslmode mode
+    = . cfg dialer ( netsim_dialer net 0 )
+    ^ ( pg_connect cfg )
 }
 
 @ main → i {
@@ -312,14 +325,14 @@ $ `packages/psql/src/pg.nu`
     }
 
     // ── psql from node 0 ──
-    ?? ( pg_connect_with ( netsim_dialer net 0 ) `10.0.0.3` 5432 `u` `` `d` 1 ) {
+    ?? ( sim_connect net 5432 # PgSslMode PgSslPrefer ) {
         T c → {
-            ( check `psql connects over the sim, plaintext: ` == ( pg_conn_tls c ) 0 )
+            ( check `psql connects over the sim, plaintext: ` ! ( pg_conn_tls c ) )
             ( check `sslmode prefer asked, the server declined: ` == ( atomic_load ssl_asks ) 1 )
             : ( Vec PgVal ) ps ( vec_new [PgVal] )
             ( vec_push [PgVal] ps @ PgVal { PgText ( string_from `hello` ) } )
-            ?? ( pg_query_params c `SELECT $1::text` ps ) {
-                T r → { ( check `pg_query_params over the sim: ` ( pg_opt_is ( pg_row_s r 0 0 ) `hello` ) ) }
+            ?? ( pg_query_vec c `SELECT $1::text` ps ) {
+                T r → { ( check `pg_query_params over the sim: ` ( pg_cell_is r `hello` ) ) }
                 F e → { ( check `pg_query_params over the sim: ` F ) ( nurl_print ( pg_err_name e ) ) ( nurl_print `\n` ) }
             }
             : ( Vec ( Vec PgVal ) ) sets ( vec_new [( Vec PgVal )] )
@@ -334,30 +347,30 @@ $ `packages/psql/src/pg.nu`
             }
             ?? ( pg_query_many c `SELECT $1::text` sets ) {
                 T rs → {
-                    : b all & & == ( vec_len [PgResult] rs ) 3 ( pg_opt_is ( pg_row_s ( vec_at [PgResult] rs 0 ) 0 0 ) `v0` ) & ( pg_opt_is ( pg_row_s ( vec_at [PgResult] rs 1 ) 0 0 ) `v1` ) ( pg_opt_is ( pg_row_s ( vec_at [PgResult] rs 2 ) 0 0 ) `v2` )
+                    : b all & & == ( vec_len [PgResult] rs ) 3 ( pg_cell_is ( vec_at [PgResult] rs 0 ) `v0` ) & ( pg_cell_is ( vec_at [PgResult] rs 1 ) `v1` ) ( pg_cell_is ( vec_at [PgResult] rs 2 ) `v2` )
                     ( check `pg_query_many over the sim, in order: ` all )
                 }
                 F _ → { ( check `pg_query_many over the sim, in order: ` F ) }
             }
             ( check `the statement was parsed once (the cache): ` == ( atomic_load parses ) 1 )
-            ?? ( pg_query c `SELECT 1` ) {
-                T r → { ( check `a simple query over the sim: ` ( pg_opt_is ( pg_row_s r 0 0 ) `ok` ) ) }
+            ?? ( _pg_script c `SELECT 1` ) {
+                T r → { ( check `a simple query over the sim: ` ( pg_cell_is r `ok` ) ) }
                 F _ → { ( check `a simple query over the sim: ` F ) }
             }
         }
         F e → { ( check `psql connects over the sim, plaintext: ` F ) ( nurl_print ( pg_err_name e ) ) ( nurl_print `\n` ) }
     }
-    ?? ( pg_connect_with ( netsim_dialer net 0 ) `10.0.0.3` 5432 `u` `` `d` 2 ) {
+    ?? ( sim_connect net 5432 # PgSslMode PgSslRequire ) {
         T _ → { ( check `sslmode require, the server declined: PgTls: ` F ) }
         F e → { ( check `sslmode require, the server declined: PgTls: ` == 0 ( nurl_str_cmp ( pg_err_name e ) `PgTls` ) ) }
     }
-    ?? ( pg_connect_with ( netsim_dialer net 0 ) `10.0.0.3` 5433 `u` `` `d` 2 ) {
+    ?? ( sim_connect net 5433 # PgSslMode PgSslRequire ) {
         T c → {
-            ( check `sslmode require over the sim: TLS: ` == ( pg_conn_tls c ) 1 )
+            ( check `sslmode require over the sim: TLS: ` ( pg_conn_tls c ) )
             : ( Vec PgVal ) ps ( vec_new [PgVal] )
             ( vec_push [PgVal] ps @ PgVal { PgText ( string_from `over tls` ) } )
-            ?? ( pg_query_params c `SELECT $1::text` ps ) {
-                T r → { ( check `a query over TLS over the sim: ` ( pg_opt_is ( pg_row_s r 0 0 ) `over tls` ) ) }
+            ?? ( pg_query_vec c `SELECT $1::text` ps ) {
+                T r → { ( check `a query over TLS over the sim: ` ( pg_cell_is r `over tls` ) ) }
                 F e → { ( check `a query over TLS over the sim: ` F ) ( nurl_print ( pg_err_name e ) ) ( nurl_print `\n` ) }
             }
         }

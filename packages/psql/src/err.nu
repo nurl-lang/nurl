@@ -28,7 +28,11 @@ $ `stdlib/std/arc.nu`
     PgInsecureAuth  // sslmode=prefer fell back to plaintext and the server asked for the password in the clear or as MD5
     PgPoolTimeout  // no connection of the pool came free in time
     PgPoolClosed  // the pool was closed
-    PgBadUrl  // no postgres:// URL, or a setting in it that this client cannot honour
+    PgBadConfig  // a PgConfig or its URL is wrong, or asks for something this client has not got
+    PgRolledBack  // the closure answered T, but a statement in it had failed: nothing was committed
+    PgCommitUnknown  // the answer to COMMIT never came: it may have been committed
+    PgMisuse  // a request this client does not send, because it could not mean what was asked
+    PgBadValue  // a cell that is not what was asked for, or a column that is not there
 }
 
 // An ErrorResponse or NoticeResponse. A field the server did not send is
@@ -54,7 +58,7 @@ $ `stdlib/std/arc.nu`
 
 // Whether the same work may be done again.
 : | PgRetry {
-    PgRetrySafe  // nothing of it was done; from the start of the transaction, if in one
+    PgRetrySafe  // it changed no data; from the start of the transaction, if in one. (A sequence stays where it was moved.)
     PgRetryUnknown  // it, or a part of it, may have been done
     PgRetryNo  // it would fail the same way
 }
@@ -90,7 +94,11 @@ $ `stdlib/std/arc.nu`
         PgInsecureAuth → `the server asks for the password over a connection without TLS`
         PgPoolTimeout → `no connection of the pool came free in time`
         PgPoolClosed → `the pool is closed`
-        PgBadUrl → `not a postgres:// URL, or a setting this client has not got`
+        PgBadConfig → `the connection settings are wrong`
+        PgRolledBack → `a statement of the transaction had failed, so none of it was committed`
+        PgCommitUnknown → `the answer to COMMIT never came: it may have been committed or not`
+        PgMisuse → `a request that cannot be sent`
+        PgBadValue → `a cell that is not what was asked for`
     }
 }
 
@@ -103,6 +111,7 @@ $ `stdlib/std/arc.nu`
             PgPoolTimeout → # PgRetry PgRetrySafe
             PgConnLost → # PgRetry PgRetryUnknown
             PgProtocol → # PgRetry PgRetryUnknown
+            PgCommitUnknown → # PgRetry PgRetryUnknown
             _ → # PgRetry PgRetryNo
         } }
 }
@@ -133,6 +142,25 @@ $ `stdlib/std/arc.nu`
 // to do again, though an error that would come again still would.
 @ pg_error_unsure PgError e → PgError {
     ^ @ PgError { . e kind ( arc_clone [PgNotice] . e info ) ?? . e retry { PgRetryNo → # PgRetry PgRetryNo _ → # PgRetry PgRetryUnknown } }
+}
+
+// The same error inside a transaction that was not committed, and now cannot
+// be: what it did to the data is undone. (A sequence is not, nor what a
+// function did outside the database.)
+@ pg_error_undone PgError e → PgError {
+    ^ @ PgError { . e kind ( arc_clone [PgNotice] . e info ) ?? . e retry { PgRetryNo → # PgRetry PgRetryNo _ → # PgRetry PgRetrySafe } }
+}
+
+// The error a COMMIT ended with: one that leaves its outcome open says so by
+// its kind.
+@ pg_error_commit PgError e → PgError {
+    ?? . e retry {
+        PgRetryUnknown → {
+            ? == ( string_len . ( pg_err_info e ) code ) 0 { ^ ( pg_error # PgErrKind PgCommitUnknown ) } {}
+            ^ @ PgError { # PgErrKind PgCommitUnknown ( arc_clone [PgNotice] . e info ) # PgRetry PgRetryUnknown }
+        }
+        _ → { ^ @ PgError { . e kind ( arc_clone [PgNotice] . e info ) . e retry } }
+    }
 }
 
 // What is known of the error, lent: `. ( pg_err_info e ) constraint`.
@@ -189,7 +217,11 @@ $ `stdlib/std/arc.nu`
         PgInsecureAuth → `PgInsecureAuth`
         PgPoolTimeout → `PgPoolTimeout`
         PgPoolClosed → `PgPoolClosed`
-        PgBadUrl → `PgBadUrl`
+        PgBadConfig → `PgBadConfig`
+        PgRolledBack → `PgRolledBack`
+        PgCommitUnknown → `PgCommitUnknown`
+        PgMisuse → `PgMisuse`
+        PgBadValue → `PgBadValue`
     }
 }
 

@@ -1316,16 +1316,13 @@ $ `stdlib/core/slice.nu`
 @ __serve_h2 HttpServer s TcpConn conn sink ( Vec u ) carry → v {
     : HttpLimits lim . ( __srv s ) limits
     : !H2Connection H2ConnErr cr ( h2_conn_new_buffered conn carry . lim body_default_max )
-    ?? cr {
-        T h2c → {
-            : ~ H2Connection active h2c
-            : ( @ b ) draining \ → b { ^ ( server_draining s ) }
-            : !v H2ConnErr sr ( h2_conn_serve_drain active . ( __srv s ) handler draining )
-            ?? sr { T _ → {} F _ → {} }
-            ( h2_conn_finish active )
-        }
-        F _ → {}
-    }
+    // The connection itself, not a view of the payload: serving it gives some
+    // of its fields new values.
+    : ~ H2Connection active ?? cr { T c → c F _ → { ^ } }
+    : ( @ b ) draining \ → b { ^ ( server_draining s ) }
+    : !v H2ConnErr sr ( h2_conn_serve_drain active . ( __srv s ) handler draining )
+    ?? sr { T _ → {} F _ → {} }
+    ( h2_conn_finish active )
 }
 
 // ── server_run ───────────────────────────────────────────────────────

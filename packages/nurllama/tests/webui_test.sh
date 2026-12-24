@@ -164,6 +164,7 @@ curl -s -c "$WORK/j2" "$base/web/session" >/dev/null
 # none either, Qwen4's and GLM-5.3's theirs, which tests/qwen4_chat_test.sh
 # renders — with a model, a list)
 if [ -z "$MODEL" ]; then
+    [ "$(curl -s "$base/web/models" | jget '"sees" in d')" = "False" ] && ok "without a model nothing is said of what it sees" || bad "sees: $(curl -s "$base/web/models" | head -c 200)"
     [ "$(curl -s "$base/web/models" | jget 'd["efforts"]')" = "[]" ] && ok "no reasoning efforts offered without a model" || bad "efforts: $(curl -s "$base/web/models" | head -c 200)"
 else
     [ "$(curl -s "$base/web/models" | jget 'isinstance(d["efforts"], list)')" = "True" ] && ok "the model's reasoning efforts are listed" || bad "efforts: $(curl -s "$base/web/models" | head -c 200)"
@@ -193,6 +194,15 @@ printf '\x89PNG\r\n\x1a\n' > "$WORK/p.png"
 pid=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"$WORK/p.png" "$base/web/uploads?name=p.png" | jget 'd["id"]')
 h=$(curl -s -D - -o /dev/null -b "$WORK/j1" "$base/web/uploads/$pid")
 grep -qi '^Content-Type: image/png' <<<"$h" && grep -qi '^Content-Disposition: inline' <<<"$h" && ok "a picture is served inline" || bad "png served: $h"
+m1=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/x-odd' --data-binary @"$WORK/p.png" "$base/web/uploads?name=odd" | jget 'd["mime"]')
+m2=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"$WORK/note.txt" "$base/web/uploads?name=no.png" | jget 'd["mime"]')
+printf '\x00\x01\x02\x03' > "$WORK/bin"
+m3=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"$WORK/bin" "$base/web/uploads?name=bin.png" | jget 'd["mime"]')
+m4=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: video/mp2t' --data-binary @"$WORK/bin" "$base/web/uploads?name=v.ts" | jget 'd["mime"]')
+m5=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: video/mp2t' --data-binary @"$WORK/p.png" "$base/web/uploads?name=v2.ts" | jget 'd["mime"]')
+m6=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: video/mp2t' --data-binary @"$WORK/note.txt" "$base/web/uploads?name=n.ts" | jget 'd["mime"]')
+[ "$m1 $m2 $m3 $m4" = "image/png text/plain application/octet-stream video/mp2t" ] && ok "a file is a picture, a text or neither by its bytes, not its label" || bad "types by bytes: $m1 $m2 $m3 $m4"
+[ "$m5 $m6" = "video/mp2t text/plain" ] && ok "… and with a video's label a text or a video" || bad "types under a video's label: $m5 $m6"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST --data-binary '' "$base/web/uploads?name=e")" = 400 ] && ok "an empty upload is refused" || bad "empty upload"
 [ "$(curl -s -b "$WORK/j1" "$base/web/api-sessions")" = "[]" ] && ok "no API sessions yet" || bad "api sessions not empty"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/api-sessions/7")" = 404 ] && ok "an unknown API session is 404" || bad "unknown api session"
