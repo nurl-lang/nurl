@@ -1,52 +1,72 @@
-// packages/video/src/video.nu — a video file, as frames on disk.
+// packages/video/src/video.nu — a video file, as frames.
+//
+// In memory (reader.nu, frame.nu, convert.nu):
+//
+//   ( vid_open path )               → !VidReader VideoErr
+//   ( vid_info r )                  → VidStream   size, time, rotation …
+//   ( vid_next r )                  → !?VidFrame VideoErr
+//   ( vid_seek r pts )  ( vid_at r times )  ( vid_spread r n )
+//   ( vid_frame_image f maxside )   → Image       upright, in RGB
+//
+// As JPEG files in a directory, numbered 000000.jpg on:
 //
 //   ( vid_extract path fps outdir verbose )   → !i String   frames kept
 //   ( vid_extract_count path count maxside outdir fallback_fps verbose )
 //                                             → !i String   frames kept
-//   ( vid_duration_s path )                   → f   seconds, -1.0 unknown
-//
-// A vision tool wants ordered frames; a video is the natural way to
-// shoot them. This extracts JPEG frames, numbered 000000.jpg on, into a
-// directory of the caller's choosing — `vid_frames_dir` names the
-// `<video>_frames/` convention next to the file — and a directory
-// pipeline takes it from there.
-//
-// Two extraction paths:
-//
-//   MJPEG in AVI — parsed HERE, in pure NURL. An AVI is a RIFF tree and
-//   an MJPEG frame chunk is a complete JPEG, which packages/image
-//   already decodes; extraction is finding the '..dc' chunks of the
-//   video stream and writing their bytes to files. Cameras, OBS and
-//   ffmpeg can all record MJPEG.
-//
-//   Everything else (H.264 in MP4, HEVC, VP9, ...) — delegated to
-//   `ffmpeg` when it is on PATH. A from-scratch H.264 decoder is not
-//   this package's fight. When ffmpeg is absent the error says exactly
-//   what to install or how to record instead.
-//
-// The sampling stride is computed from the stream's own frame rate:
-// keep every round(src_fps / target_fps)-th frame, floor 1.
-//
+//   ( vid_duration_s path )      → f        seconds, -1.0 unknown
 //   ( vid_is_video path )        → b        the extension is a video's
 //   ( vid_frames_dir path )      → String   <dir>/<stem>_frames
+//
+// The AVI parser on its own:
+//
 //   ( vid_avi_open path )        → !VidAvi String
 //   ( vid_avi_fps_num v ) ( vid_avi_fps_den v ) ( vid_avi_vstream v )
 //   ( vid_avi_movi_off v ) ( vid_avi_movi_end v )  → i  stream metadata
 //   ( vid_avi_extract v outdir stride ) → !i String
 //   ( vid_avi_close v )          → v        early release (optional)
-//   ( vid_extract path fps outdir verbose ) → !i String
 //
-// A VidAvi is a handle: every copy is the same open file, and the last
-// owner closes it. Nothing here is released by hand.
+// What the package reads itself needs nothing installed: MJPEG in AVI. A
+// file it cannot read is handed to `ffmpeg` by the calls that write files,
+// when it is on PATH; when it is not, the error says what the file is and
+// what to install. A VidAvi and a VidReader release themselves.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
 $ `stdlib/std/process.nu`
+$ `stdlib/std/sysinfo.nu`
 $ `stdlib/std/thread.nu`
-$ `stdlib/core/slice.nu`
 $ `stdlib/std/float.nu`
+$ `deps/image/src/core.nu`
+$ `deps/image/src/image.nu`
+$ `err.nu`
+$ `timebase.nu`
+$ `source.nu`
+$ `demux.nu`
+$ `avi.nu`
+$ `frame.nu`
+$ `decode.nu`
+$ `mjpeg.nu`
+$ `reader.nu`
+$ `convert.nu`
+
+// ── in memory ───────────────────────────────────────────────────────
+
+// Every codec the package has. A program that wants fewer lists its own and
+// calls vid_reader.
+@ vid_codecs → VidCodecs {
+    : ~ VidCodecs c ( vid_codecs_new )
+    ( vid_codecs_add c ( vid_mjpeg_codec ) )
+    ^ c
+}
+
+// The first moving picture of the file at `path`.
+@ vid_open s path → !VidReader VideoErr {
+    : %VidSource src \ ( vid_source_file path )
+    ^ ( vid_reader src ( vid_codecs ) ( sys_cpu_count ) )
+}
 
 // ── what is a video ─────────────────────────────────────────────────
 
@@ -101,239 +121,133 @@ $ `stdlib/std/float.nu`
     ^ out
 }
 
-// ── RIFF / AVI (MJPEG) ──────────────────────────────────────────────
+// ── the AVI parser on its own ───────────────────────────────────────
 
-: VidAviImpl {
-    File f  // closed by its last owner (the drop glue), as vid_avi_close did
-    i fsize
-    i fps_num  // dwRate of the vids stream
-    i fps_den  // dwScale
-    i vstream  // index of the vids stream, for the 'NNdc' fourcc
-    i movi_off  // where the movi LIST's payload starts
-    i movi_end
-}
+: VidAviImpl { VidAviFile avi i stream }
 
 // An opened AVI is a handle on its state in a Locked (stdlib/std/thread.nu):
-// every copy is the same open file, the last owner closes it, and a read
-// checks the state out (locked_take) — copies on several threads take
-// turns at the file position. vid_avi_close is an optional early release.
+// every copy is the same open file and the last owner closes it.
 : VidAvi { ( Locked VidAviImpl ) st }
 
 @ VidAvi_share VidAvi h → VidAvi { ^ @ VidAvi { ( Locked_share [VidAviImpl] . h st ) } }
 
 @ VidAvi_drop sink VidAvi h → v {}
 
-// One header field: 0 fps_num, 1 fps_den, 2 vstream, 3 movi_off, 4 movi_end.
-@ __vd_field VidAvi h i which → i {
-    : VidAviImpl v ( locked_take [VidAviImpl] . h st )
-    : i r ? == which 0 . v fps_num ? == which 1 . v fps_den ? == which 2 . v vstream ? == which 3 . v movi_off . v movi_end
-    ( locked_restore [VidAviImpl] . h st v )
-    ^ r
-}
-
-// The stream's declared frame rate, fps_num / fps_den (dwRate / dwScale).
-@ vid_avi_fps_num VidAvi h → i { ^ ( __vd_field h 0 ) }
-
-@ vid_avi_fps_den VidAvi h → i { ^ ( __vd_field h 1 ) }
-// Index of the video stream (the NN of its 'NNdc' chunks).
-@ vid_avi_vstream VidAvi h → i { ^ ( __vd_field h 2 ) }
-// The movi LIST's payload: [movi_off, movi_end) in the file.
-@ vid_avi_movi_off VidAvi h → i { ^ ( __vd_field h 3 ) }
-
-@ vid_avi_movi_end VidAvi h → i { ^ ( __vd_field h 4 ) }
-
-@ __vd_u32 ( Vec u ) b i off → i {
-    : ( Slice u ) p ( slice_from_vec [u] b )
-    ^ + + + # i ( slice_at [u] p off ) << # i ( slice_at [u] p + off 1 ) 8 << # i ( slice_at [u] p + off 2 ) 16 << # i ( slice_at [u] p + off 3 ) 24
-}
-
-@ __vd_fourcc ( Vec u ) b i off i a i b2 i c i d → b {
-    : ( Slice u ) p ( slice_from_vec [u] b )
-    ^ & & & == # i ( slice_at [u] p off ) a == # i ( slice_at [u] p + off 1 ) b2 == # i ( slice_at [u] p + off 2 ) c == # i ( slice_at [u] p + off 3 ) d
-}
-
-@ __vd_read_at File f i off i n → !( Vec u ) IoErr {
-    ?? ( file_seek f off 0 ) {
-        F e → { ^ @ !( Vec u ) IoErr { F e } }
-        T _p → {}
-    }
-    ^ ( file_read_chunk f n )
-}
-
-// Walk the RIFF tree far enough to know the frame rate, which stream is
-// the video, and where the movi payload lives. Everything else in the
-// file is somebody else's business.
 @ vid_avi_open s path → !VidAvi String {
-    : ~ i fsize 0
-    ?? ( file_size path ) {
-        T n → { = fsize n }
-        F _e → { ^ @ !VidAvi String { F ( string_from `cannot stat the video` ) } }
-    }
-    ?? ( file_open path ) {
-        F _e → { ^ @ !VidAvi String { F ( string_from `cannot open the video` ) } }
-        T f → { ^ ( __vd_open_file f fsize ) }
+    ?? ( __vd_avi_open path ) {
+        T v → { ^ @ !VidAvi String { T v } }
+        F e → { ^ @ !VidAvi String { F ( vid_err_text e ) } }
     }
 }
 
-// The file is this function's: every way out below lets go of it, and
-// its drop closes it; the handle takes it on success.
-@ __vd_open_file sink File f i fsize → !VidAvi String {
-    // RIFF....AVI<space>
-    : ~ b hdr_ok F
-    ?? ( __vd_read_at f 0 12 ) {
-        T b → {
-            ? & ( __vd_fourcc b 0 82 73 70 70 ) ( __vd_fourcc b 8 65 86 73 32 ) { = hdr_ok T } {}
+@ __vd_avi_open s path → !VidAvi VideoErr {
+    : %VidSource src \ ( vid_source_file path )
+    : VidAviFile a \ ( vid_avi_parse src )
+    : ~ i k 0
+    ~ < k ( vid_demux_streams a ) {
+        : VidStream f ( vid_demux_info a k )
+        ?? . f kind {
+            VidIsVideo → { ^ @ !VidAvi VideoErr { T @ VidAvi { ( locked_new [VidAviImpl] @ VidAviImpl { a k } ) } } }
+            _ → {}
         }
-        F _e → {}
+        = k + k 1
     }
-    ? hdr_ok {} { ^ @ !VidAvi String { F ( string_from `not an AVI (no RIFF/AVI header)` ) } }
-
-    : ~ i fps_num 0
-    : ~ i fps_den 1
-    : ~ i vstream -1
-    : ~ i nstreams 0
-    : ~ i movi_off 0
-    : ~ i movi_end 0
-    : ~ i off 12
-    : ~ b bad F
-    ~ & & ! bad == movi_off 0 < + off 8 fsize {
-        : ~ i skip 0  // bytes to advance past this chunk; 0 = handled
-        ?? ( __vd_read_at f off 8 ) {
-            F _e → { = bad T }
-            T h → {
-                : i sz ( __vd_u32 h 4 )
-                ? ( __vd_fourcc h 0 76 73 83 84 ) {
-                    // LIST: movi is the payload we are after; every other
-                    // list (hdrl, strl, odml) is WALKED INTO, which finds
-                    // strh without hard-coding the nesting.
-                    : ~ b into T
-                    ?? ( __vd_read_at f + off 8 4 ) {
-                        F _e → { = bad T }
-                        T t → {
-                            ? ( __vd_fourcc t 0 109 111 118 105 ) {
-                                = movi_off + off 12
-                                = movi_end + + off 8 sz
-                                = into F
-                            } {}
-                        }
-                    }
-                    ? & ! bad into { = off + off 12 } {}
-                } {
-                    ? ( __vd_fourcc h 0 115 116 114 104 ) {
-                        // strh: fccType at 0, dwScale at 20, dwRate at 24
-                        ?? ( __vd_read_at f + off 8 28 ) {
-                            F _e → { = bad T }
-                            T sh → {
-                                ? ( __vd_fourcc sh 0 118 105 100 115 ) {
-                                    ? < vstream 0 {
-                                        = vstream nstreams
-                                        = fps_den ( __vd_u32 sh 20 )
-                                        = fps_num ( __vd_u32 sh 24 )
-                                    } {}
-                                } {}
-                                = nstreams + nstreams 1
-                            }
-                        }
-                    } {}
-                    // chunks are word-aligned
-                    = skip + sz % sz 2
-                }
-            }
-        }
-        ? > skip 0 { = off + + off 8 skip } {}
-    }
-    ? | | bad < vstream 0 == movi_off 0 {
-        ^ @ !VidAvi String { F ( string_from `no video stream found in the AVI` ) }
-    } {}
-    ? < fps_den 1 { = fps_den 1 } {}
-    ? < fps_num 1 { = fps_num 25 = fps_den 1 } {}
-    : VidAviImpl st @ VidAviImpl { f fsize fps_num fps_den vstream movi_off movi_end }
-    ^ @ !VidAvi String { T @ VidAvi { ( locked_new [VidAviImpl] st ) } }
+    ^ @ !VidAvi VideoErr { F ( vid_err_damaged `no video stream found in the AVI` ) }
 }
+
+@ __vd_timebase VidAvi h → VidTimebase {
+    ^ ( locked_apply [VidAviImpl VidTimebase] . h st \ inout VidAviImpl v → VidTimebase { ^ . ( vid_demux_info . v avi . v stream ) tb } )
+}
+
+// The stream's declared frame rate, fps_num / fps_den in lowest terms.
+@ vid_avi_fps_num VidAvi h → i { ^ . ( __vd_timebase h ) den }
+
+@ vid_avi_fps_den VidAvi h → i { ^ . ( __vd_timebase h ) num }
+
+// Index of the video stream (the NN of its 'NNdc' chunks).
+@ vid_avi_vstream VidAvi h → i { ^ ( locked_apply [VidAviImpl i] . h st \ inout VidAviImpl v → i { ^ . v stream } ) }
+
+// The first movi list's payload: [movi_off, movi_end) in the file.
+@ vid_avi_movi_off VidAvi h → i { ^ ( locked_apply [VidAviImpl i] . h st \ inout VidAviImpl v → i { ^ . ( vec_at [VidAviSpan] . . v avi movi 0 ) off } ) }
+
+@ vid_avi_movi_end VidAvi h → i { ^ ( locked_apply [VidAviImpl i] . h st \ inout VidAviImpl v → i { ^ . ( vec_at [VidAviSpan] . . v avi movi 0 ) end } ) }
 
 // Let go of `v` now rather than at the end of its owner's scope; the last
 // owner's drop closes the file.
 @ vid_avi_close sink VidAvi v → v {}
 
-// The fourcc of this stream's compressed-video chunks: 'NNdc' where NN
-// is the stream index in decimal.
-@ __vd_dc_match ( Vec u ) h i stream → b {
-    : ( Slice u ) p ( slice_from_vec [u] h )
-    : i d0 + 48 / stream 10
-    : i d1 + 48 % stream 10
-    ? & == # i ( slice_at [u] p 0 ) d0 == # i ( slice_at [u] p 1 ) d1 {} { ^ F }
-    // 'dc' compressed, 'db' uncompressed-but-often-jpeg-anyway
-    : i c2 # i ( slice_at [u] p 2 )
-    : i c3 # i ( slice_at [u] p 3 )
-    ? & == c2 100 == c3 99 { ^ T } {}
-    ^ & == c2 100 == c3 98
+@ __vd_frame_path s outdir i n → String {
+    : String digits ( string_new )
+    ( string_push_int digits n )
+    : String name ( string_new )
+    : ~ i pad ( string_len digits )
+    ~ < pad 6 { ( string_push_char name 48 ) = pad + pad 1 }
+    ( string_push_str name ( string_data digits ) )
+    ( string_push_str name `.jpg` )
+    ^ ( path_join outdir ( string_data name ) )
 }
 
-// Extract every `stride`-th video frame as a JPEG file into `outdir`,
-// stopping the numbering at what was kept. Returns the kept count.
-@ vid_avi_extract VidAvi v__h s outdir i stride → !i String {
-    : ~ VidAviImpl v ( locked_take [VidAviImpl] . v__h st )
-    : !i String r ( __vd_extract v outdir stride )
-    ( locked_restore [VidAviImpl] . v__h st v )
+@ __vd_write s path ( Vec u ) bytes → !v String {
+    ?? ( write_file_bytes path bytes ) {
+        T _ → { ^ @ !v String { T 0 } }
+        F _ → {
+            : String m ( string_from `cannot write ` )
+            ( string_push_str m path )
+            ^ @ !v String { F m }
+        }
+    }
+}
+
+// Write every `stride`-th video packet, a whole JPEG each, to `outdir` as
+// it is: nothing is decoded and nothing lost. Returns the kept count.
+@ vid_avi_extract VidAvi h s outdir i stride → !i String {
+    : ~ VidAviImpl v ( locked_take [VidAviImpl] . h st )
+    : !i String r ( __vd_avi_copy v outdir ? < stride 1 1 stride )
+    ( locked_restore [VidAviImpl] . h st v )
     ^ r
 }
 
-@ __vd_extract inout VidAviImpl v s outdir i stride → !i String {
-    : ~ i off . v movi_off
+@ __vd_avi_copy inout VidAviImpl v s outdir i stride → !i String {
+    : i k . v stream
+    : VidPlace start ( vid_demux_tell . v avi k )
     : ~ i seen 0
     : ~ i kept 0
-    : ~ b bad F
-    : ~ String err ( string_new )
-    ~ & ! bad < + off 8 . v movi_end {
-        ?? ( __vd_read_at . v f off 8 ) {
-            F _e → { = bad T ( string_push_str err `truncated AVI` ) }
-            T h → {
-                : i sz ( __vd_u32 h 4 )
-                ? ( __vd_fourcc h 0 76 73 83 84 ) {
-                    // a 'rec ' grouping list — step inside it
-                    = off + off 12
-                } {
-                    ? & ( __vd_dc_match h . v vstream ) > sz 0 {
-                        ? == % seen stride 0 {
-                            ?? ( __vd_read_at . v f + off 8 sz ) {
-                                F _e → { = bad T ( string_push_str err `truncated frame` ) }
-                                T jb → {
-                                    // an MJPEG chunk IS a JPEG: FF D8 …
-                                    ? & >= ( vec_len [u] jb ) 2 & == # i ( vec_at [u] jb 0 ) 255 == # i ( vec_at [u] jb 1 ) 216 {
-                                        : String dgt ( string_new )
-                                        ( string_push_int dgt kept )
-                                        : String name ( string_new )
-                                        : ~ i pad ( string_len dgt )
-                                        ~ < pad 6 { ( string_push_char name 48 ) = pad + pad 1 }
-                                        ( string_push_str name ( string_data dgt ) )
-                                        ( string_push_str name `.jpg` )
-                                        : String fp ( path_join outdir ( string_data name ) )
-                                        ?? ( write_file_bytes ( string_data fp ) jb ) {
-                                            T _o → { = kept + kept 1 }
-                                            F _e → {
-                                                = bad T
-                                                ( string_push_str err `cannot write ` )
-                                                ( string_push_str err ( string_data fp ) )
-                                            }
-                                        }
-                                    } {
-                                        = bad T
-                                        ( string_push_str err `the AVI's video chunks are not JPEG (fccHandler is not MJPG) — re-encode, or install ffmpeg` )
-                                    }
-                                }
+    : ~ b more T
+    : ~ ? String bad @ ?String { F }
+    ~ more {
+        ?? ( vid_demux_next . v avi k ) {
+            F e → { = bad @ ?String { T ( vid_err_text e ) } = more F }
+            T got → {
+                ?? got {
+                    F → { = more F }
+                    T p → {
+                        ? == 0 % seen stride {
+                            ?? ( __vd_copy_one . v avi p ( string_data ( __vd_frame_path outdir kept ) ) ) {
+                                T _ → { = kept + kept 1 }
+                                F e → { = bad @ ?String { T e } = more F }
                             }
                         } {}
                         = seen + seen 1
-                    } {}
-                    = off + + off 8 + sz % sz 2
+                    }
                 }
             }
         }
     }
-    ? bad {
-        ^ @ !i String { F err }
-    } {}
+    ( vid_demux_go . v avi k start )
+    ?? bad { T e → { ^ @ !i String { F e } } F → {} }
     ^ @ !i String { T kept }
+}
+
+@ __vd_copy_one inout VidAviFile a VidPacket p s path → !v String {
+    ?? ( vid_demux_read a p ) {
+        F e → { ^ @ !v String { F ( vid_err_text e ) } }
+        T bytes → {
+            ? | | < ( vec_len [u] bytes ) 2 != # i ( vec_at [u] bytes 0 ) 255 != # i ( vec_at [u] bytes 1 ) 216 {
+                ^ @ !v String { F ( string_from `the AVI's video chunks are not JPEG (fccHandler is not MJPG) — re-encode, or install ffmpeg` ) }
+            } {}
+            ^ ( __vd_write path bytes )
+        }
+    }
 }
 
 // ── ffmpeg (everything that is not MJPEG AVI) ───────────────────────
@@ -431,47 +345,77 @@ $ `stdlib/std/float.nu`
     }
 }
 
-// Extract `path` at ~`fps` frames per second into its `_frames` dir.
-// Returns the directory; the caller feeds it to the ordinary frames
-// pipeline. `verbose` gates the progress line.
-@ vid_extract s path i fps s outdir i verbose → !i String {
+@ __vd_prepare s outdir → !v String {
     ?? ( dir_create_all outdir ) {
-        T _o → {}
-        F _e → {
+        T _ → {
+            ( __vd_clean outdir )
+            ^ @ !v String { T 0 }
+        }
+        F _ → {
             : String m ( string_from `cannot create ` )
             ( string_push_str m outdir )
-            ^ @ !i String { F m }
+            ^ @ !v String { F m }
         }
     }
-    ( __vd_clean outdir )
-    : i want ? < fps 1 1 fps
+}
 
-    // MJPEG AVI first: the pure path, no external anything.
-    ? ( __vd_ext_is path `.avi` ) {
-        ?? ( vid_avi_open path ) {
-            T av → {
-                // stride = round(src_fps / want), floor 1
-                : i num ( vid_avi_fps_num av )
-                : i den ( vid_avi_fps_den av )
-                : ~ i stride / + * 2 num * want den * 2 * want den
-                ? < stride 1 { = stride 1 } {}
-                ? != verbose 0 {
-                    ( nurl_print `video   ` ) ( nurl_print path )
-                    ( nurl_print `  ` ) ( nurl_print ( nurl_str_int / num den ) )
-                    ( nurl_print ` fps -> every ` )
-                    ( nurl_print ( nurl_str_int stride ) )
-                    ( nurl_print `. frame (MJPEG, decoded in NURL)\n` )
-                } {}
-                ^ ( vid_avi_extract av outdir stride )
-            }
-            F e → {
-                // Not an AVI we can read — if ffmpeg exists it may still
-                // cope (odd AVIs: DV, uncompressed, h264-in-avi).
-                ^ ( __vd_ffmpeg path outdir want )
+// What the reader hands out, as JPEG files. A video whose end is damaged
+// gives the frames before it.
+@ __vd_drain inout VidReader r i maxside s outdir → !i String {
+    : ~ i n 0
+    ~ T {
+        ?? ( vid_next r ) {
+            F e → { ^ @ !i String { F ( vid_err_text e ) } }
+            T got → {
+                ?? got {
+                    F → {
+                        ? & == n 0 > ( nurl_str_len ( vid_trouble r ) ) 0 { ^ @ !i String { F ( string_from ( vid_trouble r ) ) } } {}
+                        ^ @ !i String { T n }
+                    }
+                    T f → {
+                        : i _w \ ( __vd_write_i ( string_data ( __vd_frame_path outdir n ) ) ( jpeg_encode ( vid_frame_image f maxside ) 95 ) )
+                        = n + n 1
+                    }
+                }
             }
         }
-    } {}
+    }
+    ^ @ !i String { T n }
+}
+
+@ __vd_write_i s path ( Vec u ) bytes → !i String {
+    ?? ( __vd_write path bytes ) { T _ → { ^ @ !i String { T 0 } } F e → { ^ @ !i String { F e } } }
+}
+
+// Extract `path` at ~`fps` frames per second into `outdir`. Returns how many
+// frames; the caller feeds the directory to the ordinary frames pipeline.
+// `verbose` gates the progress line. MJPEG in AVI keeps every
+// round(its rate / fps)-th frame, each JPEG as it was recorded.
+@ vid_extract s path i fps s outdir i verbose → !i String {
+    ?? ( __vd_prepare outdir ) { T _ → {} F e → { ^ @ !i String { F e } } }
+    : i want ? < fps 1 1 fps
+    ?? ( __vd_avi_open path ) {
+        T av → {
+            : i num ( vid_avi_fps_num av )
+            : i den ( vid_avi_fps_den av )
+            : ~ i stride / + * 2 num * want den * 2 * want den
+            ? < stride 1 { = stride 1 } {}
+            ? != verbose 0 {
+                ( nurl_print `video   ` ) ( nurl_print path )
+                ( nurl_print `  ` ) ( nurl_print ( nurl_str_int / num den ) )
+                ( nurl_print ` fps -> every ` )
+                ( nurl_print ( nurl_str_int stride ) )
+                ( nurl_print `. frame (MJPEG, copied as recorded)\n` )
+            } {}
+            ? ( __vd_is_mjpeg av ) { ^ ( vid_avi_extract av outdir stride ) } {}
+        }
+        F _ → {}
+    }
     ^ ( __vd_ffmpeg path outdir want )
+}
+
+@ __vd_is_mjpeg VidAvi h → b {
+    ^ ( locked_apply [VidAviImpl b] . h st \ inout VidAviImpl v → b { ^ != 0 ( nurl_str_eq ( string_data . ( vid_demux_info . v avi . v stream ) codec ) `mjpeg` ) } )
 }
 
 // ── a number of frames across the whole video ───────────────────────
@@ -479,9 +423,9 @@ $ `stdlib/std/float.nu`
 // A frame rate is the wrong knob for a long video: two frames a second
 // of a ten-minute walk is 1200 frames, and a cap on that keeps the first
 // few seconds. What a reconstruction wants is N frames spread over ALL of
-// it, so this asks for exactly that: the duration (ffprobe) cut into N
-// equal bins, the first frame of each bin kept — one frame every 25 s
-// works as well as ten a second, and no frame is ever repeated.
+// it, so this asks for exactly that: the duration cut into N equal parts,
+// the first frame of each kept — one frame every 25 s works as well as ten
+// a second, and no frame is ever repeated.
 
 // One ffprobe number (a duration in seconds), or -1.0.
 @ __vd_probe_secs s path s stream s what → f {
@@ -520,23 +464,27 @@ $ `stdlib/std/float.nu`
 
 // About `count` frames spread evenly over the whole of `path`, written to
 // `outdir` as 000000.jpg on, the long side scaled down to at most
-// `maxside` pixels (0 keeps the size). An MJPEG AVI, or a video whose
-// duration ffprobe cannot tell, falls back to vid_extract at
+// `maxside` pixels (0 keeps the size). A video neither the package nor
+// ffprobe can tell the duration of falls back to vid_extract at
 // `fallback_fps`. No frame is ever written twice: a short video with fewer
 // frames than `count` gives each of its frames once. Returns the number of
 // frames written.
 @ vid_extract_count s path i count i maxside s outdir i fallback_fps i verbose → !i String {
-    : f dur ? ( __vd_ext_is path `.avi` ) -1.0 ( vid_duration_s path )
-    ? | <= count 0 <= dur 0.0 { ^ ( vid_extract path fallback_fps outdir verbose ) } {}
-    ?? ( dir_create_all outdir ) {
-        T _o → {}
-        F _e → {
-            : String m ( string_from `cannot create ` )
-            ( string_push_str m outdir )
-            ^ @ !i String { F m }
+    ? > count 0 {
+        ?? ( vid_open path ) {
+            T r → {
+                ?? ( __vd_spread r path count maxside outdir verbose ) {
+                    T n → { ? > n 0 { ^ @ !i String { T n } } {} }
+                    // such as a codec of JPEG that is not decoded here
+                    F _ → {}
+                }
+            }
+            F _ → {}
         }
-    }
-    ( __vd_clean outdir )
+    } {}
+    : f dur ( vid_duration_s path )
+    ? | <= count 0 <= dur 0.0 { ^ ( vid_extract path fallback_fps outdir verbose ) } {}
+    ?? ( __vd_prepare outdir ) { T _ → {} F e → { ^ @ !i String { F e } } }
     // The video split into `count` equal bins of dur/count seconds; the
     // first frame to land in each bin is kept. A select filter rather than
     // the fps filter: fps makes up its rate by repeating frames, so a clip
@@ -583,4 +531,17 @@ $ `stdlib/std/float.nu`
         }
     } {}
     ^ got
+}
+
+@ __vd_spread sink VidReader from s path i count i maxside s outdir i verbose → !i String {
+    : ~ VidReader r from
+    ?? ( __vd_prepare outdir ) { T _ → {} F e → { ^ @ !i String { F e } } }
+    ?? ( vid_spread r count ) { T _ → {} F e → { ^ @ !i String { F ( vid_err_text e ) } } }
+    : i n \ ( __vd_drain r maxside outdir )
+    ? != verbose 0 {
+        ( nurl_print `video   ` ) ( nurl_print path )
+        ( nurl_print ` -> ` ) ( nurl_print ( nurl_str_int n ) )
+        ( nurl_print ? < n count ` frames, every one there is\n` ` frames spread over all of it\n` )
+    } {}
+    ^ @ !i String { T n }
 }

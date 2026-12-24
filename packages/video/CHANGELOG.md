@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.0] — 2026-12-23
+
+Requires NURL 0.106.0 (`stdlib/std/front.nu`) and image 0.8.
+
+### Added
+
+- Frames in memory. `vid_open` gives a `VidReader`; `vid_next` hands out frames in the order they are shown, `vid_seek` goes to a time, `vid_at` and `vid_spread` give only the frames on screen at given times or N spread over the whole video. A `VidFrame` is a shared, read-only view of its planes with an exact timestamp, rotation and colour; `vid_frame_image` makes it an upright RGB picture, `vid_frame_luma` its brightness at any size.
+- The layers under it, for other containers and codecs to plug into: `VidSource`, `VidDemuxer`, `VidDecoder` and `VidCodec`. A program can list the codecs it wants and links only those.
+- AVI: sound streams, files past the first gigabyte (`AVIX`), `rec ` lists, files cut short or still being written.
+- `video probe` says what is in a file: every stream with its codec, size, rotation and length.
+
+### Changed
+
+- `vid_extract_count` picks its frames from an MJPEG AVI itself, scaled to `maxside`; it fell back to a fixed rate.
+- An AVI that holds another codec is refused by name before ffmpeg is tried.
+- Depends on image for JPEG decoding.
+
 ## [0.3.0] — 2026-11-22
 
 ### Added

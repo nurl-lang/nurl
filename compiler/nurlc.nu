@@ -55526,7 +55526,7 @@ unsafe @ gen_match i lex i syms i cg → s {
     ( nurl_sym_def syms `__last_call_res_t_llvm__` `` )
     ( nurl_sym_def syms `__last_call_res_e_llvm__` `` )
     ( nurl_sym_def syms `__last_call_opt_nurl_t__` `` )
-    : i match_first_tt ( nurl_lex_type lex )
+    : ~ i match_first_tt ( nurl_lex_type lex )
     : i __msxn0 g_sx_n
     // (The values holding an Arc that the scrutinee's calls take, gen_call:
     // what a payload they lend may be a part of — the arms' `=` mark.)
@@ -55543,6 +55543,12 @@ unsafe @ gen_match i lex i syms i cg → s {
     = g_member_path ``
     : s match_val ( gen_operand lex syms cg )
     = g_member_path_on __m_mp0
+    // (`?? \ ( f … )`: the try hands on what the call gave, owned or lent,
+    // as mem_udrop_bind_flag reads it for a binding. Taken for neither, an
+    // option or an enum the call had handed over was released by nobody.)
+    ? & & == match_first_tt TT_BACKSLASH ( seq ( nurl_sym_get syms `__last_backslash_try__` ) `1` )
+    ( seq ( nurl_sym_get syms `__last_try_inner_tt__` ) ( nurl_str_int TT_LPAREN ) )
+    { = match_first_tt TT_LPAREN } {}
     : s __m_spath ? & & == match_first_tt TT_DOT == 0 g_member_path_raw > ( nurl_str_find g_member_path `.` ) 0 ( nurl_str_cat g_member_path `` ) ``
     : i __cm_op ? == 1 g_core_live ( core_pop ) 0
     : s __m_heldtys ( nurl_str_cat g_m_heldtys `` )
@@ -122349,10 +122355,12 @@ unsafe @ __brace_close s s → i {
 // Vec / owning struct owns its payload; its type `{ i1, T }` has spaces,
 // which the space-separated drop registry cannot carry, so it registers
 // under a named twin `%__opt.<T>` (same layout, declared at module end).
-// An error type (or a result's payload) as part of a twin's name: `%`
-// dropped, each `*` spelled `-` (`i8*` → `i8-`), so the name stays an
-// identifier and not a pointer. No NURL name can hold a `-` or a `$`, so
-// `*A` and a struct called `AP` have names of their own.
+// An error type (or a result's payload) as part of a twin's name: a type's
+// own name as it is, and what is no identifier — a pointer, an option or
+// result of plain words such as `{ i1, %P }` — with each such character
+// spelled `$` and a letter. No NURL name can hold a `$`, so two types never
+// share a twin: not `*A` and a struct called `AP`, nor `?i` and one called
+// `Li1_i64R`, which would be dropped through each other's layout.
 unsafe @ __opt_err_mangle s e → s {
     : s m ( __drop_mangle e )
     : i m_n ( nurl_str_len m )
@@ -122361,10 +122369,8 @@ unsafe @ __opt_err_mangle s e → s {
     : ~ i k 0
     ~ < k ( nurl_str_len m ) {
         : i ch ( nurl_str_at m_p m_n k )
-        // (…and an option or result of plain words, `{ i1, i64 }`, by its
-        // shape: `{` `L`, `}` `R`, `,` `_`, spaces dropped — agora #158 — and an
-        // inner `%` `$`: a struct can be called `double`, agora #1667.)
-        = out ( nurl_str_cat out ? == ch 42 `-` ? == ch 123 `L` ? == ch 125 `R` ? == ch 44 `_` ? == ch 37 `$` ? == ch 32 `` ( nurl_str_slice m k 1 ) )
+        : s as ? == ch 42 `$P` ? == ch 123 `$L` ? == ch 125 `$R` ? == ch 44 `$C` ? == ch 37 `$S` ? == ch 32 `` ( nurl_str_slice m k 1 )
+        = out ( nurl_str_cat out as )
         = k + k 1
     }
     ^ out
@@ -131137,6 +131143,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         // parameter): a store keeps it (g_fn_keeps), so its caller hands
         // the value over — it moves in rather than being copied.
         ? & == 0 ( nurl_str_len up ) >= ( __param_index syms val ) 0 { ^ ( nurl_str_cat `` `` ) } {}
+        // (An option or a result of numbers has no flag because there is
+        // nothing to own, not because another owns it: `^ @ !?i E { T n }`
+        // told its caller the whole result was lent, and an error the same
+        // function handed on beside it was released by nobody.)
+        ? && == 0 ( nurl_str_len up ) && ! ( __type_needs_drop ty syms ) ! ( __ty_holds_view_p ty ) { ^ ( nurl_str_cat `` `` ) } {}
         ? == 0 ( nurl_str_len up ) { ^ ( nurl_str_cat `1` `` ) } {}
         ? && ( __lent_by_flag syms val up ) == 0 ( nurl_str_len ( __cursor_givers syms up ) ) {
             : s own ? == 0 ( nurl_sym_len2 syms up `__alias` ) ( mem_udrop_flag_get syms cg up ) ( __own_by_identity syms cg up T -1 )
