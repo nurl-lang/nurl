@@ -2303,6 +2303,15 @@ which drops it:
 | a `?` / `??` join | whatever consumes the join |
 | a fiber, a thread, a signal handler, a sqlite authorizer | the runtime, which keeps its own copy |
 
+A closure literal that is handed back owns what its frame releases: the
+String, the Vec or the option it captured moves into its environment (or is
+copied in, where the frame still needs it), while a parameter the function only
+borrows stays the caller's, viewed. That holds for a literal written in the
+`^`, in an arm of a `?` or `??` there, and handed to the call the `^` hands
+back: `^ ( id \ → i { ^ ( string_len s ) } )` is as good as
+`^ \ → i { ^ ( string_len s ) }`. A closure bound to a name first holds only
+the handle, and returning it past `s` is rejected either way.
+
 Three rules make this sound without reference counting:
 
 - **A place that keeps a closure it did not create stores a copy.**

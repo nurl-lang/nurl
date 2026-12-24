@@ -3211,6 +3211,11 @@ unsafe @ agg_field_count i syms s ot → i {
 // right here (`__ret_clo__`): `^ ? c \ … \ …` as `^ \ …` (agora #463).
 : ~ i g_ret_vpos -1
 : ~ i g_ret_vlex 0
+// The call at the start of a `^`'s value whose argument is being read
+// (`^ ( id \ … )`), where it may hand a closure back: a literal written
+// there is returned right here too, through the call, so its environment
+// owns what the frame releases (AGORA-1680). -1 none.
+: ~ i g_ret_call_at -1
 // Where the literal a `^` hands back starts (`^ @ H { … }`), and the names
 // read in it after a closure literal it holds, which that closure copies in
 // rather than moving: the literal stores them too (`^ @ H { \ … x … x }`;
@@ -10323,6 +10328,8 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     : i __rll0 g_ret_lit_lex
     : i __rvp0 g_ret_vpos
     : i __rvl0 g_ret_vlex
+    : i __rca0 g_ret_call_at
+    = g_ret_call_at -1
     = g_ret_lit_pos ? == ret_first_tt TT_AT ( nurl_lex_cur_start lex ) -1
     = g_ret_lit_lex lex
     // `^ . p field` hands back a handle stored INSIDE a parameter — an
@@ -10384,6 +10391,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     : b __rnone ( __ost_none val )
     = g_rpg_want 0
     = g_ret_vpos __rvp0 = g_ret_vlex __rvl0
+    = g_ret_call_at __rca0
     = g_ret_lit_pos __rlp0 = g_ret_lit_lex __rll0
     = g_member_path_on __rsxmp
     // (`^ . h buf` hands back what the field holds: a read of the path,
@@ -21784,7 +21792,7 @@ unsafe @ eng_byte s w i k → i {
 // a literal, or handed back - holds: it copies in every capture it held
 // a handle of that has a copy, so only what it cannot copy, the views
 // its captures hold and its pointers into the frame still borrow.
-@ closure_owned i held → i { ^ ( __closure_owned_at held -1 F ) }
+@ closure_owned i held → i { ^ ( __closure_owned_at held -1 F F ) }
 
 // …what `held` holds once it is put at `dpath` of a call's result (-1: no
 // such place): a closure that is the result itself there, or a capture of
@@ -21795,8 +21803,12 @@ unsafe @ eng_byte s w i k → i {
 // `ret`: the closure literal is handed back as it is (no owner adopts
 // it): only what it captured of this frame's own bindings is taken over;
 // a parameter's handle it stores as it is, a view of the caller's value
-// (lent through the result, retclo - AGORA-877).
-@ __closure_owned_at i held i dpath b ret → i {
+// (lent through the result, retclo - AGORA-877). And where the value is the
+// closure itself (`self`), only what the IR says its environment owns (CORE_VF_ENVOWN,
+// or 4): what a call hands back of a closure made elsewhere (`: g \ … s …`
+// then `^ ( id g )`) is a copy of an environment that holds the handles it
+// held (AGORA-1680). One inside a struct was stored there, and adopted.
+@ __closure_owned_at i held i dpath b ret b self → i {
     ? | == held 0 ! ( held_has_clo held ) { ^ held } {}
     : i n ( sq_len held )
     // the closures in it: where (the path above `^f`), and the body
@@ -21839,7 +21851,8 @@ unsafe @ eng_byte s w i k → i {
                 ? & & & == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base ( ee_is_cap ( ep_last hp ) ) == 0 & ( ee_bits ( ep_last hp ) ) EE_FN {
                     ? & == ( el_kind l ) LK_HANDLE ! & ret == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM {
                         : i cty ( efp_ty f ( ee_cap_no ( ep_last hp ) ) )
-                        ? & != cty ET_NONE | ( et_copyable cty ) == ( et_kind cty ) EK_CLOSURE {
+                        : b envown | ! self | == ( et_kind cty ) EK_CLOSURE != 0 & ( efp_flags f ( ee_cap_no ( ep_last hp ) ) ) + CORE_VF_ENVOWN 4
+                        ? & & != cty ET_NONE envown | ( et_copyable cty ) == ( et_kind cty ) EK_CLOSURE {
                             // (a captured closure is copied as any closure kept is)
                             ( wv_put tmp k -1 )
                             = changed T
@@ -22167,7 +22180,7 @@ unsafe @ eng_byte s w i k → i {
         // captured; a binding of one - handed back by name, or assigned to
         // a binding that outlives its captures - holds only copies of their
         // handles
-        = av ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( __closure_owned_at ( av_held av ) -1 T ) ( av_call av ) )
+        = av ( av_make ( av_own av ) ( av_loans av ) ( av_alias av ) ( __closure_owned_at ( av_held av ) -1 T & != dest_ty ET_NONE == ( et_kind dest_ty ) EK_CLOSURE ) ( av_call av ) )
     } {}
     ? & & & & & & & >= dest_vid 0 ( fx_has dest_vid FX_OWN_SLOT ) != ( av_loans av ) 0 | == ( av_own av ) OW_L == ( av_own av ) OW_O ! is_ret ! stored & != dest_ty ET_NONE == ( et_kind dest_ty ) EK_S isv {
         // a string binding that owns its value from birth takes its own
@@ -26908,7 +26921,7 @@ unsafe @ eng_byte s w i k → i {
                     // argument holds - vec_pop's `#T0 0 * held` of a Vec of
                     // Trees, AGORA-1364)
                     : b roomless & have_dest ( et_held_roomless ( eng_ty_at ( fv_ty dest ) dpath ) )
-                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_sub ( av_held av ) rpath ) dpath F ) dpath ) ) } {}
+                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_sub ( av_held av ) rpath ) dpath F F ) dpath ) ) } {}
                     ? & & & == rpath 0 == dpath 0 == ( av_own av ) OW_L have_dest {
                         ? ( et_is_view ( fv_ty dest ) ) {
                             // a copy of a view is that view
@@ -34995,7 +35008,8 @@ unsafe @ eng_print_types → v {
     ( core_capture_flag ( __core_in name ) 8 F )
 }
 
-// The handle captures of a closure returned where it is made (`^ \ …`):
+// The handle captures of a closure returned where it is made (`^ \ …`),
+// and the options and results owning one (copied in, agora #458):
 // its env owns them — the binding's value moved in, or a copy where the
 // binding borrows (gen_env_allocation) — so the closure does not depend on
 // the binding: flag CORE_VF_ENVOWN, for readers of the IR (tools/ncore's
@@ -35008,7 +35022,7 @@ unsafe @ eng_print_types → v {
         : s nm ( str_first_word rest )
         = rest ( str_skip_word rest )
         : s t ( nurl_sym_get syms nm )
-        ? & & ( __is_handle_ty t ) ! ( __is_capture_byref nm syms ) ! ( str_contains_word g_nc_own_caps nm ) {
+        ? & & ( __env_handle_ty t syms ) ! ( __is_capture_byref nm syms ) ! ( str_contains_word g_nc_own_caps nm ) {
             ( core_capture_flag ( __core_in nm ) CORE_VF_ENVOWN F )
         } {}
     }
@@ -47036,6 +47050,8 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     // (Where this call starts: is it a `:` binding's whole right-hand side,
     // g_clo_rhs_at?)
     : i __gc_at ( nurl_lex_cur_start lex )
+    // (…or the value a `^` hands back, g_ret_vpos?)
+    : b __gc_retv ( __ret_vpos_here lex )
     // The call's own line — the lexer has moved past `)` by the time a
     // use of a closure binding is noted (bck_note_closure_caps).
     : i __call_line ( nurl_lex_line lex )
@@ -48247,7 +48263,15 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // A field-path argument publishes the path it reads (gen_member).
             : i __mp_saved g_member_path_on
             = g_member_path_on ? & == bck_arg_tt TT_DOT | != 0 g_borrowck != 0 __sx_me 1 0
+            // (…handed to the call a `^` hands back: a closure literal here,
+            // or one a call or a join here hands on, is returned right here)
+            : i __rca_saved g_ret_call_at
+            ? & & __gc_retv | | | == bck_arg_tt TT_BACKSLASH == bck_arg_tt TT_LPAREN == bck_arg_tt TT_QUEST == bck_arg_tt TT_QUESTQUEST ( __call_hands_clo syms call_name ) {
+                = g_ret_vpos ( nurl_lex_cur_start lex )
+                ? < g_ret_call_at 0 { = g_ret_call_at __gc_at } {}
+            } {}
             = av ( gen_operand lex syms cg )
+            = g_ret_call_at __rca_saved
             // AGORA-1359 rule 2: an inline literal handed straight to this
             // argument position lifts the hard mark each of its candidate
             // captures made — unless the root was already hard before this
@@ -103916,6 +103940,7 @@ unsafe @ __l2n_list s lst → s {
     // (Written where the return's value is — an arm of a join `^` hands
     // back: returned right here, as `^ \ …` is; g_ret_vpos.)
     : b bs_retv ( __ret_vpos_here lex )
+    : i backslash_at ( nurl_lex_cur_start lex )
     ( nurl_lex_advance lex )  // consume '\'
     ? ( __backslash_is_closure lex syms )
     {
@@ -103925,6 +103950,9 @@ unsafe @ __l2n_list s lst → s {
         ? bs_retv {
             ? ! ( seq ( nurl_sym_get syms `__ret_clo__` ) `1` ) { ( nurl_sym_set_deep syms `__ret_clo_join__` `1` ) } {}
             ( nurl_sym_set_deep syms `__ret_clo__` `1` )
+            // (…in the call it hands back: what another argument names too
+            // is copied in, as what the literal around it stores)
+            ? >= g_ret_call_at 0 { ( nurl_sym_set_deep syms `__ret_clo_names__` ( __ret_call_names lex g_ret_call_at backslash_at ) ) } {}
         } {}
         : s value ( gen_closure_expr lex syms cg )
         ( nurl_sym_def syms `__last_backslash_try__` `0` )
@@ -103960,6 +103988,36 @@ unsafe @ __l2n_list s lst → s {
     }
     ( nurl_lex_set_pos lex here )
     ^ out
+}
+
+// The names read in the call that starts at `at` outside the closure
+// literal at `lit` (its `\`), one of its arguments. Lexer position restored.
+@ __ret_call_names i lex i at i lit → s {
+    : i here ( nurl_lex_cur_start lex )
+    ( nurl_lex_set_pos lex lit )
+    ( skip_balanced lex )
+    : i after ( nurl_lex_cur_start lex )
+    ( nurl_lex_set_pos lex at )
+    ( skip_balanced lex )
+    : i lend ( nurl_lex_cur_start lex )
+    ( nurl_lex_set_pos lex at )
+    : ~ s out ``
+    ~ & < ( nurl_lex_cur_start lex ) lend != ( nurl_lex_type lex ) TT_EOF {
+        : i p ( nurl_lex_cur_start lex )
+        ? & | < p lit >= p after ( is_ident_tok ( nurl_lex_type lex ) ) { = out ( __words_join out ( nurl_lex_val lex ) ) } {}
+        ( nurl_lex_advance lex )
+    }
+    ( nurl_lex_set_pos lex here )
+    ^ out
+}
+
+// May a call of `cn`, the value a `^` of the function being compiled hands
+// back, hand back a closure it was handed? Where both return one; a callee
+// whose type is not known here (a generic) may.
+@ __call_hands_clo i syms s cn → b {
+    ? ! ( __is_closure_ty ( nurl_sym_get syms `__fn_ret_ty__` ) ) { ^ F } {}
+    : s rt ( nurl_sym_get g_root_syms cn )
+    ^ | == 0 ( nurl_str_len rt ) ( __is_closure_ty rt )
 }
 
 // Is the token at `lex` where the value a `^` hands back starts
@@ -106289,7 +106347,8 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     : b clo_returned ( seq ( nurl_sym_get syms `__ret_clo__` ) `1` )
     ( nurl_sym_set_deep syms `__ret_clo__` `` )
     // (…what the literal it is returned in stores too: copied in.)
-    : s clo_rshare ? clo_returned ( nurl_str_cat g_ret_clo_share `` ) ``
+    : s clo_rshare ? clo_returned ( __words_join ( nurl_str_cat g_ret_clo_share `` ) ( nurl_sym_get syms `__ret_clo_names__` ) ) ``
+    ( nurl_sym_set_deep syms `__ret_clo_names__` `` )
     // (…as an arm of the join it hands back: the walk reads the copies of
     // the handles it captures as for a closure that is not returned — what
     // it refused it still refuses; only what the env owns changes.)
