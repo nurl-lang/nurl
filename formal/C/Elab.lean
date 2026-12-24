@@ -9335,6 +9335,10 @@ def boxUnvaluedB (f : W) : Bool := prefixN boxNullB (wordOf f) || prefixN boxZer
 def kSyncd : List Nat := [115, 121, 110, 99, 100]
 example : kSyncd = bytesOf "syncd" := by decide +kernel
 
+/-- The standard library's `Arc` module (`stdlib/std/arc.nu`). -/
+def kArcFile : W := 0x1756e2e6372612f6474732f62696c647473
+example : kArcFile = enc "stdlib/std/arc.nu" := by decide +kernel
+
 /-- (AGORA-1674) Does a value of this type hold a share threads have in
     common (the translator's `(.lk ` or `(.arc ` in its text)? -/
 def tyHoldsLk : Ty → Bool
@@ -9410,16 +9414,18 @@ def cloLitOf (fn : CoreFn) : Nat → Nat → Option W
     `cs` change its parameter `j`, but for what it changes through a handle
     that locks for itself (a send on a channel the parameter holds)? With
     `code`, only that code is asked. -/
-def cloChangesB (tops : List (List W)) (cl : CloTab) (cs : List Nat) (j : Nat) (code : Option W) : Bool :=
+def cloChangesB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (cs : List Nat) (j : Nat) (code : Option W) : Bool :=
   cl.cc.any fun e => wordOf e.2 == cs && (code.map (· == e.1)).getD true &&
     (let sm := sumOf tops e.1
-     codeBits sm j != 0 && !sumHasWord sm kSyncd j)
+     -- (`syncd` in safe code only: an `unsafe` one's `arc_set` says it too)
+     codeBits sm j != 0 && !(sumHasWord sm kSyncd j &&
+       prog.any fun f => f.name == e.1 && (natOf f.flags).any (· % 2 == 0)))
 
 /-- (AGORA-1674, the translator's `__stub_share_changed`) Does a function of
     the program's own call a closure whose type's codes change their
     parameter with what a shared handle lends? A2 changes a share's contents
     under its lock only, so no body that meets the signature does this. -/
-def shareChangedB (tops : List (List W)) (cl : CloTab) (fn : CoreFn) : Bool :=
+def shareChangedB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) : Bool :=
   !startsB fn.file stdlibB && fn.body.any fun l =>
     let rest := match l with
       | _ :: h1 :: r1 => if h1 == kCallind then r1 else match r1 with
@@ -9431,7 +9437,7 @@ def shareChangedB (tops : List (List W)) (cl : CloTab) (fn : CoreFn) : Bool :=
       | some k =>
         let cs := cloKeyB (wordOf (tyD fn.rvars k kEmpty))
         let ads := cloAddrsB cs
-        (idxFrom 0 args).any fun e => (cloChangesB tops cl cs e.1 (cloLitOf fn 8 k) || ads.getD (e.1 + 1) false) &&
+        (idxFrom 0 args).any fun e => (cloChangesB tops prog cl cs e.1 (cloLitOf fn 8 k) || ads.getD (e.1 + 1) false) &&
           shareLentB tops cl fn 8 e.2
       | none => false
     | _ => false
@@ -9451,10 +9457,11 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   if (List.range fn.np).any (fun j => tyD fn.rvars j kEmpty == kI8p && sumHasWord sk kKeeps j &&
       !sumHasWord sk kSink j && !svrKeepB sk j) then none
   -- (AGORA-1738) what an `Arc` shares, changed in place: A2's payload is
-  -- frozen (`__fn_stub`); not through a handle in it that locks for itself,
-  -- nor of a share taken over
-  if (List.range fn.np).any (fun j => (changeOf sk j).isSome && !sumHasWord sk kSyncd j &&
-      !(sinkP sk j || bitB (baseFlags fn.rvars j) 2) &&
+  -- frozen (`__fn_stub`); not, in safe code, through a handle in it that
+  -- locks for itself (an `unsafe` function's `arc_set` says `syncd` too), nor
+  -- where the Arc module's own release takes a share over
+  if (List.range fn.np).any (fun j => (changeOf sk j).isSome && !(sumHasWord sk kSyncd j && (natOf fn.flags).any (· % 2 == 0)) &&
+      !(fn.file == kArcFile && (sinkP sk j || bitB (baseFlags fn.rvars j) 2)) &&
       match tyOf cl (tyD fn.rvars j kEmpty) with | some (.arc _) => true | _ => false) then none
   -- (AGORA-1573: the slices of numbers it owns, `sliceOwned`)
   let slo := headNF (slicesOf cl prog tops fn)
@@ -9529,7 +9536,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
       pure (params, outHoldsOf sm params 0)
   -- (AGORA-1674) what a shared handle lends, handed to a closure that
   -- changes it: no body that meets the signature does this
-  if shareChangedB tops cl fn then none
+  if shareChangedB tops prog cl fn then none
   -- (AGORA-1187) a library function that can be handed a closure: its body
   -- calls it, which a stub, its statements left out, does not name, so no
   -- real body would complete it (`Completes`: the same calls). Left out,

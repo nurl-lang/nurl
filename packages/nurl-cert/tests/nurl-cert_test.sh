@@ -2971,6 +2971,52 @@ if [ "$lgrc" = 0 ] && [ "$lgvrc" = 0 ] && ! grep -q "^def globals" "$NC/lib_glob
     && grep -q '"lib-summary:g_trace_sdks"' "$NC/lib_glob.cert/manifest.json"; then
     ok "the library's own globals are left out of the term and named in the ledger (AGORA-1758)"
 else bad "the library's own globals (AGORA-1758, rc $lgrc, $lgvrc)"; head -3 "$NC/lg.out"; tail -2 "$NC/lgv.out"; fi
+# (AGORA-1738, review of github#3705) An `unsafe` function that replaces what
+# an Arc shares, itself (it may take its share over: the other shares still
+# read the payload) or through a closure, has no stub, whatever its summary
+# says of a handle that locks for itself
+cat > "$NC/arc_swap.nu" <<'EOF3'
+$ `stdlib/std/arc.nu`
+$ `stdlib/core/string.nu`
+
+unsafe @ swap sink ( Arc String ) a → v {
+    ( arc_set [String] a ( string_from `another text long enough for the heap` ) )
+}
+
+@ main → i {
+    : ( Arc String ) a ( arc_new [String] ( string_from `a text long enough for the heap` ) )
+    : ( Arc String ) b ( arc_clone [String] a )
+    : String s ( arc_get [String] a )
+    ( swap b )
+    ^ - ( string_len s ) 31
+}
+EOF3
+cat > "$NC/arc_swap_clo.nu" <<'EOF3'
+$ `stdlib/std/arc.nu`
+$ `stdlib/core/string.nu`
+
+: In { ( Arc String ) t i n }
+
+@ run ( @ v In ) g ( Arc In ) a → v { ( g ( arc_get [In] a ) ) }
+
+unsafe @ swapper ( Arc In ) a → v {
+    ( run \ In x → v { ( arc_set [String] . x t ( string_from `another text long enough for the heap` ) ) } a )
+}
+
+@ main → i {
+    : ( Arc In ) a ( arc_new [In] @ In { ( arc_new [String] ( string_from `a text long enough for the heap` ) ) 0 } )
+    : String s ( arc_get [String] . ( arc_get [In] a ) t )
+    ( swapper a )
+    ^ - ( string_len s ) 31
+}
+EOF3
+swbad=0
+for v in arc_swap arc_swap_clo; do
+    "$C" certify "$NC/$v.nu" "${CA[@]}" > "$NC/$v.out" 2>&1 && swbad=1
+    grep -q "can not be assumed either (what a" "$NC/$v.out" || swbad=1
+done
+if [ "$swbad" = 0 ]; then ok "an unsafe function that replaces an Arc's payload, itself or through a closure: no stub (AGORA-1738)"
+else bad "an unsafe function that replaces an Arc's payload (AGORA-1738)"; head -2 "$NC/arc_swap.out" "$NC/arc_swap_clo.out"; fi
 # (AGORA-1304) A payload the arm moves out whole, of a result or an option
 # a local binding holds (a buffer into a binding, a struct into an option's
 # literal): A2's match by value. Every function proved, the term the

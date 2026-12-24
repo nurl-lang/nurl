@@ -12627,8 +12627,8 @@ $ `marks.nu`
 
 // (AGORA-1674) Does a code of closure type `ci` change its parameter `j`,
 // but for what it changes through a handle that locks for itself (`syncd`: a
-// send on a channel the parameter holds)? With `code` not -1, only that code
-// is asked. (C.Elab's cloChangesB.)
+// send on a channel the parameter holds; not in `unsafe` code, whose
+// `arc_set` says `syncd` too)? With `code` not -1, only that code is asked. (C.Elab's cloChangesB.)
 @ __clo_changes TlMod m i ci i j i code → b {
     : i nf ( vec_len [i] . m code_cu )
     : ~ i q 0
@@ -12636,7 +12636,7 @@ $ `marks.nu`
         ? & == ( vec_at [i] . m code_cu q ) ci | < code 0 == q code {
             : s f ( __name m q )
             ? & | | | ( __sum_drops m f j ) ( __sum_has_word m f `reallocs` j ) ( __sum_has_word m f `ireallocs` j ) ( __sum_has_word m f `mutates` j )
-            ! ( __sum_has_word m f `syncd` j ) { ^ T } {}
+            ! & ( __sum_has_word m f `syncd` j ) == 0 & . ( vec_at [CoreFn] . . m ir fns ( __cf m q ) ) flags 1 { ^ T } {}
         } {}
         = q + q 1
     }
@@ -12692,10 +12692,13 @@ $ `marks.nu`
         } {}
         // (AGORA-1738) what an `Arc` shares, changed in place (`arc_set`, in
         // an `unsafe` function): A2's payload is frozen, so no body that
-        // meets the signature does it. (Not through a handle in it that
-        // locks for itself, `syncd`: a send on its channel; nor of a share
-        // taken over, whose release changes a count.)
-        ? & & > ( string_len ( __summary_change m snm sj ) ) 0 ! ( __sum_has_word m snm `syncd` sj ) == 0 & ( __vflags m p sj ) 4 {
+        // meets the signature does it. (Not, in safe code, through a handle
+        // in it that locks for itself, `syncd`: a send on its channel. An
+        // `unsafe` function's `arc_set` says `syncd` too. Nor where the
+        // Arc module's own release takes a share over, which changes a
+        // count: any other function that takes one over leaves the payload
+        // to the other shares.)
+        ? & & > ( string_len ( __summary_change m snm sj ) ) 0 ! & ( __sum_has_word m snm `syncd` sj ) == 0 & . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) flags 1 ! & ( __eq ( __file m p ) `stdlib/std/arc.nu` ) != 0 & ( __vflags m p sj ) 4 {
             : String aty ( __lean_ty_try m t ( __vtyd m p sj `` ) )
             ? ( __sw ( string_data aty ) `(.arc ` ) { ^ @ !String String { F ( __u m p `stub: what an Arc shares, changed in place` ) } } {}
         } {}
