@@ -35,6 +35,7 @@ import dns.message
 import dns.name
 import dns.rcode
 import dns.rdatatype
+import dns.zone
 
 LABELS = ["a", "b", "c"]
 QTYPES = ["A", "AAAA", "TXT", "MX", "NS", "CNAME", "SOA", "SRV", "DS", "TYPE65280", "CAA", "PTR", "NAPTR", "TLSA", "HINFO", "SSHFP"]
@@ -103,11 +104,11 @@ class Zone:
         return {
             "A": f"192.0.2.{self.rng.randint(1, 250)}",
             "AAAA": f"2001:db8::{self.rng.randint(1, 0xffff):x}",
-            "TXT": self.rng.choice([f'"text {i}"', f"word{i}", f'"two" "strings {i}"', f'"a \\"quote\\" \\; {i}"', f"esc\\097\\ {i}", f'"" {i}',
+            "TXT": self.rng.choice([f'"text {i}"', f'"TeXt {i}"', f"word{i}", f'"two" "strings {i}"', f'"a \\"quote\\" \\; {i}"', f"esc\\097\\ {i}", f'"" {i}',
                                     '"' + "x" * 255 + f'" {i}']),
             "CAA": f'{self.rng.choice([0, 128])} issue "ca{i}.example"',
             "PTR": self.target(),
-            "NAPTR": f'{i} 10 "u" "E2U+sip" "!^.*$!sip:x@y!" {self.target()}',
+            "NAPTR": f'{i} 10 "u" "E2U+sip" "!^.*$!{self.rng.choice(["sip", "SIP"])}:x@y!" {self.target()}',
             "TLSA": f"3 1 1 {i:02x}" + "cd" * 31,
             "HINFO": f'cpu{i} "o s"',
             "SSHFP": f"4 2 {i:02x}" + "ef" * 31,
@@ -182,11 +183,11 @@ class FileZone:
 
     def __init__(self, rng, apex, path):
         self.apex = apex if apex.endswith(".") else apex + "."
-        signed = {"RRSIG", "NSEC", "NSEC3", "NSEC3PARAM", "ZONEMD"}
-        with open(path, encoding="latin-1") as f:
-            lines = [l for l in f if not signed & set(l.split()[2:5])]
-        self.text = "".join(lines)
-        owners = sorted({l.split()[0].lower() for l in lines if l.strip() and l[0] not in " \t;$"})
+        signed = {dns.rdatatype.RRSIG, dns.rdatatype.NSEC, dns.rdatatype.NSEC3, dns.rdatatype.NSEC3PARAM, dns.rdatatype.ZONEMD}
+        z = dns.zone.from_file(path, origin=self.apex, relativize=False)
+        records = [(n, rds.ttl, rds.rdtype, rd) for n, rds in z.iterate_rdatasets() if rds.rdtype not in signed for rd in rds]
+        self.text = "".join(f"{n} {ttl} IN {dns.rdatatype.to_text(t)} {rd.to_text()}\n" for n, ttl, t, rd in records)
+        owners = sorted({n.to_text().lower() for n, *_ in records})
         types = ["A", "AAAA", "NS", "DS", "SOA", "TXT", "MX"]
         self.asks = [(n, t) for n in owners for t in rng.sample(types, 3) + ["NS"]]
         for n in owners:
@@ -196,14 +197,19 @@ class FileZone:
         return self.text
 
 
+TEXT = {}  # a record's data as text, by its type and canonical wire form
+
+
 def summary(m):
-    """What a response says, in a form two servers' can be compared in."""
+    """What a response says, in a form two servers' can be compared in: names without their case, all other data as it is."""
 
     def sect(s):
         out = []
         for rs in s:
             for rd in rs:
-                out.append((rs.name.to_text().lower(), rs.ttl, dns.rdatatype.to_text(rs.rdtype), rd.to_text().lower()))
+                t, data = dns.rdatatype.to_text(rs.rdtype), rd.to_digestable().hex()
+                TEXT[t, data] = rd.to_text()
+                out.append((rs.name.to_text().lower(), rs.ttl, t, data))
         return tuple(sorted(out))
 
     ans, auth = sect(m.answer), sect(m.authority)
@@ -215,8 +221,6 @@ def summary(m):
 
 
 def kind(s):
-    if s is None:
-        return "no response"
     rcode, aa, tc, ans, auth, glue = s
     if tc:
         return "truncated"
@@ -231,13 +235,11 @@ def kind(s):
 
 
 def show(s):
-    if s is None:
-        return "    (no response)\n"
     r, aa, tc, ans, auth, glue = s
     out = f"    {r}{' AA' if aa else ''}{' TC' if tc else ''}\n"
     for n, sec in (("answer", ans), ("authority", auth), ("glue", glue)):
-        for rr in sec:
-            out += f"      {n}: " + " ".join(map(str, rr)) + "\n"
+        for name, ttl, t, data in sec:
+            out += f"      {n}: {name} {ttl} {t} {TEXT[t, data]}\n"
     return out
 
 
@@ -268,12 +270,27 @@ def ask_server(port, queries):
     return out
 
 
+def ask_reference(port, queries):
+    """The same, and again for what had no answer in time: a lost packet is none."""
+    out = ask_server(port, queries)
+    for _ in range(5):
+        missing = [i for i, a in enumerate(out) if a is None]
+        if not missing:
+            return out
+        for i, a in zip(missing, ask_server(port, [queries[i] for i in missing])):
+            out[i] = a
+    raise SystemExit(f"the server on port {port} does not answer {len(missing)} queries, the first {queries[missing[0]].hex()}")
+
+
 def ask_engine(engine, zonefile, apex, queries, how="u"):
     inp = "".join(how + q.hex() + "\n" for q in queries)
     r = subprocess.run([engine, apex, zonefile], input=inp, capture_output=True, text=True, timeout=300)
     if r.returncode != 0:
         raise SystemExit(f"{zonefile}: the engine refused the zone or stopped: {r.stderr.strip()} (exit {r.returncode})")
-    return [bytes.fromhex(l) if l else None for l in r.stdout.split("\n")[: len(queries)]]
+    lines = r.stdout.split("\n")[:-1]
+    if len(lines) != len(queries) or not all(lines):  # every query here must have an answer
+        raise SystemExit(f"{zonefile}: {len(lines)} lines for {len(queries)} queries, {lines.count('')} of them empty")
+    return [bytes.fromhex(l) for l in lines]
 
 
 def sizes(engine, zonefile, apex, asks, rng):
@@ -423,15 +440,15 @@ def main():
             cuts += c
             wires = [q[2] for q in qs]
             got = ask_engine(o.engine, f"{d}/{z.apex}zone", z.apex, wires)
-            refs = [ask_server(p, wires) for p in (5391, 5392)]
+            refs = [ask_reference(p, wires) for p in (5391, 5392)]
             for i, (qn, t, w) in enumerate(qs):
                 total += 1
                 r = []
                 for a in (got[i], refs[0][i], refs[1][i]):
-                    r.append(summary(dns.message.from_wire(a)) if a else None)
+                    r.append(summary(dns.message.from_wire(a)))
                 kinds[kind(r[1])] += 1
                 # the question comes back byte for byte (RFC 1035 7.3, 0x20)
-                if got[i] and got[i][12: len(w) if len(w) < 12 else 12 + len(dns.name.from_text(qn).to_wire())] != w[12: 12 + len(dns.name.from_text(qn).to_wire())]:
+                if got[i][12: len(w) if len(w) < 12 else 12 + len(dns.name.from_text(qn).to_wire())] != w[12: 12 + len(dns.name.from_text(qn).to_wire())]:
                     failed.append((z, qn, t, r))
                     continue
                 if r[0] == r[1] == r[2]:

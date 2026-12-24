@@ -387,13 +387,15 @@ $ `query.nu`
     ( vec_push [i] seen ( num a A_SELF ) )
     ( put a A_OWNER DNS_HEADER )
     : ~ i hops 0
-    ~ < hops MAX_CHAIN {
+    ~ <= hops MAX_CHAIN {
         : i cut ( _cut z a )
         ? >= cut 0 { ^ ( _referral z a comp cut out ) } {}
         : i n ( _source z a )
         ? < n 0 { ^ ( _negative z a comp DNS_NXDOMAIN out ) } {}
         : i s ( _alias_of z a n )
         ? < s 0 { ^ ( _final z a comp n out ) } {}
+        // one more than are followed: the client has those before it
+        ? == hops MAX_CHAIN { ^ ( _fits a out ) } {}
         ? ! ( _alias z a comp s seen out ) { ^ ( _fits a out ) } {}
         = hops + hops 1
     }

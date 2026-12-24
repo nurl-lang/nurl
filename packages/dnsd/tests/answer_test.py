@@ -83,7 +83,9 @@ def ask(engine, zones, questions):
         inp = "".join("u" + (struct.pack("!6H", 7, 0, 1, 0, 0, 0) + wire(n) + struct.pack("!2H", TYPES[t], c)).hex() + "\n" for n, t, c in questions)
         r = subprocess.run(argv, input=inp + "\n", capture_output=True, text=True, timeout=60)
         assert r.returncode == 0 and not r.stderr, r.stderr
-        return [read(bytes.fromhex(l)) for l in r.stdout.split()]
+        lines = r.stdout.split("\n")[:-1]
+        assert len(lines) == len(questions) and all(lines), f"{len(lines)} lines for {len(questions)} questions, {lines.count('')} of them empty"
+        return [read(bytes.fromhex(l)) for l in lines]
 
 
 bad = 0
@@ -163,7 +165,7 @@ sub        NS   ns.sub
            DS   1 8 2 abcd
 ns.sub     A    192.0.2.99
 lame       NS   ns.nothere
-"""
+""" + "".join(f"k{i}  CNAME k{i + 1}\nm{i} CNAME m{i + 1}\n" for i in range(17)) + "k17 A 192.0.2.17\n"
 END = "@ example.com. 60 SOA ns.example.com. admin.example.com. 9 8 7 6 60"
 SUB = """@ sub.example.com. 300 NS ns.sub.example.com.
 @ sub.example.com. 300 NS ns.example.com.
@@ -171,6 +173,12 @@ SUB = """@ sub.example.com. 300 NS ns.sub.example.com.
 + ns.sub.example.com. 300 A 192.0.2.99
 + ns.example.com. 300 A 192.0.2.53
 + ns.example.com. 300 AAAA 2001:db8::53"""
+
+
+def chain(k, first):
+    return "NOERROR AA" + "".join(f"\n = {k}{i}.example.com. 300 CNAME {k}{i + 1}.example.com." for i in range(first, first + 16))
+
+
 CASES = [
     ("host.example.com A", "NOERROR AA\n = host.example.com. 300 A 192.0.2.80"),
     ("host.example.com AAAA", "NOERROR AA\n" + END),
@@ -190,6 +198,10 @@ CASES = [
     ("away.example.com A", "NOERROR AA\n = away.example.com. 300 CNAME www.example.org."),
     ("loop.example.com A", "NOERROR AA\n = loop.example.com. 300 CNAME loop2.example.com.\n = loop2.example.com. 300 CNAME loop.example.com."),
     ("self.example.com A", "NOERROR AA\n = self.example.com. 300 CNAME self.example.com."),
+    # sixteen aliases are followed, to records or to a name that is not there; a client goes on from the last itself
+    ("k1.example.com A", chain("k", 1) + "\n = k17.example.com. 300 A 192.0.2.17"),
+    ("m1.example.com A", chain("m", 1).replace("NOERROR", "NXDOMAIN") + "\n" + END),
+    ("k0.example.com A", chain("k", 0)),
     # wildcards (RFC 4592)
     ("q.wa.example.com A", "NOERROR AA\n = q.wa.example.com. 300 CNAME host.example.com.\n = host.example.com. 300 A 192.0.2.80"),
     ("q.r.s.wb.example.com A", "NOERROR AA\n = q.r.s.wb.example.com. 300 A 192.0.2.7"),
