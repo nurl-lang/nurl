@@ -16,6 +16,7 @@
 #    -Prefix  <dir>   install prefix (default: %USERPROFILE%\.nurl)
 #
 #  Env:
+#    $env:NURL_INSTALL_BASE           where the archive is fetched from
 #    $env:NURL_NO_MODIFY_PATH = "1"   never prompt / change the User PATH
 #    $env:NURL_INSTALL_INSECURE = "1" (or -Insecure) install even without a
 #                                     verifiable checksum. OFF by default: a
@@ -80,6 +81,15 @@ function Remove-ToolchainPath($p) {
     catch { Move-Item -LiteralPath $p -Destination (New-StalePath $p) -Force }
 }
 
+# Rename $from to $to. A virus scanner that still reads a freshly unpacked
+# directory makes Windows refuse the rename for a moment, so it is tried again.
+function Move-IntoPlace($from, $to) {
+    for ($i = 1; ; $i++) {
+        try { Move-Item -LiteralPath $from -Destination $to -Force -ErrorAction Stop; return }
+        catch { if ($i -ge 20) { throw } ; Start-Sleep -Milliseconds 250 }
+    }
+}
+
 $repo = "nurl-lang/nurl"
 $target = "windows-x86_64"
 
@@ -124,18 +134,25 @@ if (-not $Version) {
 
 # GitHub answers an occasional 5xx for a release asset (seen right after a
 # release was published): the archive fetch is tried three times.
+# No progress bar: Windows PowerShell 5.1 redraws it for every buffer it
+# reads, which takes longer than the download itself.
 function Get-WithRetry([string]$Uri, [string]$OutFile) {
+    $ProgressPreference = "SilentlyContinue"
     for ($i = 1; $i -le 3; $i++) {
-        try { Invoke-WebRequest $Uri -OutFile $OutFile; return }
+        try { Invoke-WebRequest $Uri -OutFile $OutFile -UseBasicParsing; return }
         catch { if ($i -eq 3) { throw } ; Start-Sleep -Seconds (2 * $i) }
     }
 }
 
 $archive = "nurl-$Version-$target.zip"
-$base = "https://github.com/$repo/releases/download/$Version"
+# $env:NURL_INSTALL_BASE overrides the download base (internal mirror / test).
+$base = if ($env:NURL_INSTALL_BASE) { $env:NURL_INSTALL_BASE } else { "https://github.com/$repo/releases/download/$Version" }
+# An absolute prefix: the unpacking below and NURL_STDLIB both need one.
+$Prefix = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Prefix)
 $tmp = Join-Path $env:TEMP ("nurl-" + [System.Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
+$stage = $null
 try {
     Write-Host "downloading $archive ($Version)..."
     $zip = Join-Path $tmp $archive
@@ -147,7 +164,7 @@ try {
     # checksum defends against corruption, not a compromised release.)
     $sumFile = "$zip.sha256"
     $haveSum = $false
-    try { Invoke-WebRequest "$base/$archive.sha256" -OutFile $sumFile; $haveSum = $true } catch { }
+    try { Invoke-WebRequest "$base/$archive.sha256" -OutFile $sumFile -UseBasicParsing; $haveSum = $true } catch { }
     if ($haveSum) {
         $want = ((Get-Content $sumFile) -split '\s+')[0].ToLower()
         $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
@@ -174,7 +191,7 @@ try {
     if (Get-Command minisign -ErrorAction SilentlyContinue) {
         $sig = "$zip.minisig"
         $haveSig = $false
-        try { Invoke-WebRequest "$base/$archive.minisig" -OutFile $sig; $haveSig = $true } catch { }
+        try { Invoke-WebRequest "$base/$archive.minisig" -OutFile $sig -UseBasicParsing; $haveSig = $true } catch { }
         if ($haveSig) {
             & minisign -Vm $zip -P $minisignPub | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "signature verification FAILED - refusing to install." }
@@ -197,47 +214,75 @@ try {
         throw "refusing to install into '$Prefix' - pick a dedicated directory (e.g. `$env:USERPROFILE\.nurl)."
     }
     Write-Host "installing to $Prefix..."
-    if (Test-Path $Prefix) {
-        $isNurl  = (Test-Path (Join-Path $Prefix "bin\nurl.bat")) -or (Test-Path (Join-Path $Prefix "bin\nurlc.exe"))
-        $isEmpty = -not (Get-ChildItem -Force $Prefix -ErrorAction SilentlyContinue)
-        # Preserve USER state in the prefix across an upgrade: the
-        # registry token (credentials), the model cache (models\), tool
-        # assets (share\), and any program installed with `nurlpkg install`
-        # (bin\<other>). Only the toolchain's own paths are removed; the
-        # archive overwrites the rest. build\, stdlib\, docs\, zig\ and libexec\
-        # go wholesale so a file deleted upstream cannot linger.
-        #
-        # Windows cannot DELETE a running executable - and `nurl upgrade`
-        # is exactly that case: nurlpkg.exe upgrading the tree it runs
-        # from. It CAN be renamed, so anything undeletable is moved aside
-        # as <name>.old-<id> and swept on the next run. (POSIX needs none
-        # of this: unlinking a running binary is legal there.)
-        if ($isNurl -or $isEmpty) {
-            foreach ($d in @($Prefix, (Join-Path $Prefix "bin"), (Join-Path $Prefix "build"))) {
-                if (Test-Path $d) {
-                    Get-ChildItem -Force $d -Filter "*.old-*" -ErrorAction SilentlyContinue |
-                        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-                }
-            }
-            foreach ($d in @("build", "stdlib", "docs", "zig", "libexec")) {
-                Remove-ToolchainPath (Join-Path $Prefix $d)
-            }
-            foreach ($f in @("nurl.bat", "nurl.sh", "env",
-                             "bin\nurl.bat", "bin\nurlc.bat",
-                             "bin\nurlfmt.bat", "bin\nurlpkg.bat",
-                             "bin\nurl.exe", "bin\nurlc.exe",
-                             "bin\nurlfmt.exe", "bin\nurlpkg.exe")) {
-                Remove-ToolchainPath (Join-Path $Prefix $f)
-            }
+    if (Test-Path -LiteralPath $Prefix) {
+        $isNurl  = (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurl.bat")) -or (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurlc.exe"))
+        $isEmpty = -not (Get-ChildItem -Force -LiteralPath $Prefix -ErrorAction SilentlyContinue)
+        if (-not ($isNurl -or $isEmpty)) {
+            throw "'$Prefix' exists, is not empty, and is not a NURL install - refusing to overwrite it. Remove it yourself or set -Prefix to a fresh path."
         }
-        else { throw "'$Prefix' exists, is not empty, and is not a NURL install - refusing to overwrite it. Remove it yourself or set -Prefix to a fresh path." }
     }
     New-Item -ItemType Directory -Force -Path $Prefix | Out-Null
-    $unzipTmp = Join-Path $tmp "x"
-    Expand-Archive -Path $zip -DestinationPath $unzipTmp -Force
-    Copy-Item -Recurse -Force (Join-Path $unzipTmp "nurl\*") $Prefix
 
-    if (-not (Test-Path (Join-Path $Prefix "bin\nurl.bat"))) {
+    # Unpack into a staging directory INSIDE the prefix, check the result, and
+    # only then touch the installed tree: a full disk or a closed terminal
+    # leaves the toolchain that is there as it was, and the swap is a handful
+    # of renames on one volume. ZipFile, not Expand-Archive, which takes
+    # minutes for the bundled zig's 20 000 files in Windows PowerShell 5.1.
+    $stage = Join-Path $Prefix (".stage-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    try { [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage) }
+    catch { throw "unpacking $archive failed - the existing install in $Prefix was not touched: $($_.Exception.Message)" }
+    $new = Join-Path $stage "nurl"
+    if (-not (Test-Path -LiteralPath (Join-Path $new "bin\nurl.bat"))) {
+        throw "the downloaded archive looks incomplete (no bin\nurl.bat) - the existing install in $Prefix was not touched."
+    }
+
+    # Preserve USER state in the prefix across an upgrade: the
+    # registry token (credentials), the model cache (models\), tool
+    # assets (share\), and any program installed with `nurlpkg install`
+    # (bin\<other>). Only the toolchain's own paths are replaced. build\,
+    # stdlib\, docs\, zig\, formal\ and libexec\ go wholesale so a file
+    # deleted upstream cannot linger.
+    #
+    # Windows cannot DELETE a running executable - and `nurl upgrade`
+    # is exactly that case: nurlpkg.exe upgrading the tree it runs
+    # from. It CAN be renamed, so anything undeletable is moved aside
+    # as <name>.old-<id> and swept on the next run. (POSIX needs none
+    # of this: unlinking a running binary is legal there.)
+    foreach ($d in @($Prefix, (Join-Path $Prefix "bin"), (Join-Path $Prefix "build"))) {
+        if (Test-Path -LiteralPath $d) {
+            Get-ChildItem -Force -LiteralPath $d -Filter "*.old-*" -ErrorAction SilentlyContinue |
+                Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    # (.exe names too: a NURL_HOME that once held them, or a nurl-cert that
+    # `nurlpkg install` put there, would be found before the .bat shim.)
+    # (And the shims of the tools an archive may come without: left behind,
+    # they would call an executable that is gone.)
+    foreach ($f in @("nurl.exe", "nurlc.exe", "nurlfmt.exe", "nurlpkg.exe", "nurl-cert.exe",
+                     "nurlfmt.bat", "nurl-cert.bat")) {
+        Remove-ToolchainPath (Join-Path $Prefix "bin\$f")
+    }
+    foreach ($d in @("build", "stdlib", "docs", "zig", "formal", "libexec")) {
+        Remove-ToolchainPath (Join-Path $Prefix $d)
+    }
+    # Everything the archive ships takes its place; bin\ is merged file by
+    # file, because it also holds what `nurlpkg install` put there.
+    foreach ($item in @(Get-ChildItem -Force -LiteralPath $new)) {
+        $dest = Join-Path $Prefix $item.Name
+        if ($item.Name -eq "bin" -and (Test-Path -LiteralPath $dest)) {
+            foreach ($f in @(Get-ChildItem -Force -LiteralPath $item.FullName)) {
+                $to = Join-Path $dest $f.Name
+                Remove-ToolchainPath $to
+                Move-IntoPlace $f.FullName $to
+            }
+        } else {
+            Remove-ToolchainPath $dest
+            Move-IntoPlace $item.FullName $dest
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath (Join-Path $Prefix "bin\nurl.bat"))) {
         throw "install looks incomplete: $Prefix\bin\nurl.bat missing."
     }
 
@@ -285,4 +330,5 @@ try {
 }
 finally {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    if ($stage) { Remove-Item -Recurse -Force -LiteralPath $stage -ErrorAction SilentlyContinue }
 }
