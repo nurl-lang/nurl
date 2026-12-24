@@ -221,7 +221,10 @@ for f in sorted(os.listdir(src)):
             ir = open(os.path.join(out, f[:-3] + '.cert', 'Program.core'), encoding='utf-8', errors='replace').read()
             st = {x['name']: x['status'] for x in fns}
             around = []
+            # (error_line's error is in the probe's own file, so only its functions)
             for m in re.finditer(r'^fn\t([^\t]+)\t.*?^endfn$', ir, re.S | re.M):
+                if os.path.basename((m[0].split('\n', 1)[0].split('\t') + [''] * 6)[5]) != f:
+                    continue
                 ls = [int(x) for x in re.findall(r'^line (\d+)', m[0], re.M)]
                 if m[1] in st and ls and min(ls) <= ln <= max(ls):
                     around.append(st[m[1]])

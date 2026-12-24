@@ -35805,6 +35805,11 @@ unsafe @ __core_o s x → v {
     : s hname ( __core_str g_core_fname )
     : b hook & != 0 ( nurl_str_ends hname `_share` ) ! ( bck_trusted_file ( __core_str g_core_ffile ) )
     : ~ b plain T
+    // (under `?`, the program's own hooks this one calls, a word each)
+    ? hook {
+        ? == 0 g_core_hookp { = g_core_hookp ( nurl_sym_new ) } {}
+        ( nurl_sym_def g_core_hookp `?` `.` )
+    } {}
     : ~ i at 0
     ~ < at g_core_code_n {
         ? & hook plain { = plain ( __core_hook_stmt at ) } {}
@@ -35821,8 +35826,7 @@ unsafe @ __core_o s x → v {
         ( __core_o `\n` )
     }
     ? & hook plain {
-        ? == 0 g_core_hookp { = g_core_hookp ( nurl_sym_new ) } {}
-        ( nurl_sym_def g_core_hookp hname `1` )
+        ( nurl_sym_def g_core_hookp hname ( nurl_sym_get g_core_hookp `?` ) )
     } {}
     ( __core_o `endfn\n` )
 }
@@ -35846,17 +35850,32 @@ unsafe @ __core_o s x → v {
     : s sf ? != 0 ( nurl_str_len f0 ) f0 ( nurl_sym_get2 g_vis_syms g `__src_file` )
     ? == 0 ( nurl_str_len sf ) { ^ F } {}
     ? ( bck_trusted_file sf ) { ^ T } {}
-    // (another handle of the program's: its own hook is asked where its
-    // type is, below, and every type a value holds is)
-    ^ != 0 ( nurl_str_ends g `_share` )
+    // (one of the program's own: noted, and asked itself, __core_hook_all -
+    // its name says nothing of what it does)
+    ? == 0 ( nurl_str_ends g `_share` ) { ^ F } {}
+    ( nurl_sym_append_word g_core_hookp `?` f )
+    ^ T
+}
+
+// Does the program's own function `f` only share what it is handed: its
+// statements (__core_hook_stmt), and so each such function it calls, `d`
+// calls deep at the most?
+@ __core_hook_all s f i d → b {
+    ? | | <= d 0 == 0 g_core_hookp == 0 ( nurl_sym_len g_core_hookp f ) { ^ F } {}
+    : ~ s r ( str_skip_word ( nurl_sym_get g_core_hookp f ) )
+    ~ != 0 ( nurl_str_len r ) {
+        ? ! ( __core_hook_all ( str_first_word r ) - d 1 ) { ^ F } {}
+        = r ( str_skip_word r )
+    }
+    ^ T
 }
 
 // Does the share hook of the program's own handle `sn` only share what the
-// handle holds, itself and through the handles of the program's it holds?
+// handle holds, itself and through what it calls?
 // (A generic handle's is not asked: no.)
 @ __core_hook_plain s sn → b {
     ? == 0 g_core_hookp { ^ F } {}
-    ^ != 0 ( nurl_sym_len2 g_core_hookp sn `_share` )
+    ^ ( __core_hook_all ( nurl_str_cat sn `_share` ) 8 )
 }
 
 // The function just built: listed for core_print_sums.

@@ -176,7 +176,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
-    closure_reads_a_borrowed_parameter \
+    closure_reads_a_borrowed_parameter numbers_taken_inout fields_pushed_into_and_read_out elements_of_a_fields_vec_read \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -2812,6 +2812,73 @@ done
 if [ -z "$stubbad" ] && grep -q "a closure handed back that changes what the function was handed" "$NC/returned_closure_reserving_a_captured_argument_run_by_the_caller.out"; then
     ok "a stub says all its function's summary says, or is not made: four reads after a change it left out, none accepted (AGORA-1678)"
 else bad "a stub that leaves out what its function's summary says (AGORA-1678):$stubbad"; fi
+# (AGORA-1677) A push into a field ends the views of what the field holds: a
+# slice of it read afterwards is refused, one taken afterwards is not. And
+# (AGORA-1674) an index a callee changed is any number: checked, not known.
+cat > "$NC/field_view.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: St { ( Vec i ) items i n }
+
+@ f inout St s inout i k → i {
+    ( vec_push [i] . s items 3 )
+    = k + k 1
+    : ( Slice i ) sl ( slice_from_vec [i] . s items )
+    ^ + ( slice_at [i] sl 0 ) ( vec_at [i] . s items k )
+}
+
+@ main → i {
+    : ~ St s @ St { ( vec_new [i] ) 0 }
+    : ~ i k -1
+    ^ - ( f s k ) 6
+}
+EOF3
+awk '/vec_push/ { p = $0; next } { print } /slice_from_vec/ { print p }' "$NC/field_view.nu" > "$NC/field_view_bad.nu"
+"$C" certify "$NC/field_view.nu" "${CA[@]}" > "$NC/fv.out" 2>&1; fvrc=$?
+"$C" certify "$NC/field_view_bad.nu" "${CA[@]}" > "$NC/fvb.out" 2>&1; fvbrc=$?
+if [ "$fvrc" = 0 ] && grep -q "^accepted" "$NC/fv.out" && [ "$fvbrc" != 0 ] && ! grep -q "^accepted" "$NC/fvb.out"; then
+    ok "a push into a struct's field: accepted, and a view of the field read across it refused (AGORA-1677)"
+else bad "a push into a struct's field (AGORA-1677, rc $fvrc, $fvbrc)"; head -2 "$NC/fv.out" "$NC/fvb.out"; fi
+# (AGORA-1674) An Arc's payload handed to a closure that changes it, in a
+# function that is not translated: not assumed either (no body that meets the
+# signature does this); a closure that reads it, or sends on a channel in it,
+# is no such change
+cp "$ROOT/tools/fuzz/holes/arc_payload_changed_by_a_closure_parameter_called_on_it_is_refused.nu" "$NC/ap_bad.nu"
+cp "$ROOT/tools/fuzz/holes/arc_payload_read_or_sent_through_by_closures_runs_clean.nu" "$NC/ap_good.nu"
+"$C" certify "$NC/ap_bad.nu" "${CA[@]}" > "$NC/apb.out" 2>&1; apbrc=$?
+"$C" certify "$NC/ap_good.nu" "${CA[@]}" > "$NC/apg.out" 2>&1; apgrc=$?
+if [ "$apbrc" != 0 ] && grep -q "can not be assumed either (what a shared handle lends, handed to a closure that changes it)" "$NC/apb.out" && ! grep -q "handed to a closure that changes it" "$NC/apg.out"; then
+    ok "an Arc's payload handed to a closure that changes it: no stub; to one that reads it or sends through it: as before (AGORA-1674)"
+else bad "an Arc's payload handed to a closure (AGORA-1674, rc $apbrc, $apgrc)"; head -2 "$NC/apb.out" "$NC/apg.out"; fi
+# (AGORA-1716) An element of a field's Vec read past a push into that Vec is
+# refused; a function that releases a part of what it is handed
+# (`drops=0.p.h.rows`) and is assumed says so in its stub, so a caller that
+# reads an element past it is refused
+cat > "$NC/elem_past.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/string.nu`
+
+: Tab { ( Vec String ) names i n }
+
+@ f inout Tab t → i {
+    : String s ( vec_at [String] . t names 0 )
+    ( vec_clear [String] . t names )
+    ^ ( string_len s )
+}
+
+@ main → i {
+    : ~ Tab t @ Tab { ( vec_new [String] ) 0 }
+    ( vec_push [String] . t names ( string_from `one` ) )
+    ^ ( f t )
+}
+EOF3
+"$C" certify "$NC/elem_past.nu" "${CA[@]}" > "$NC/ep.out" 2>&1; eprc=$?
+cp "$ROOT/tools/fuzz/holes/struct_read_out_of_a_param_field_and_its_field_handed_to_a_clearing_callee.nu" "$NC/part_released.nu"
+"$C" certify "$NC/part_released.nu" "${CA[@]}" > "$NC/ed.out" 2>&1; edrc=$?
+if [ "$eprc" != 0 ] && [ "$edrc" != 0 ] && grep -q "the verified checker refuses" "$NC/ep.out" && grep -q "the verified checker refuses" "$NC/ed.out"; then
+    ok "an element read past a change of its Vec, in the function or by an assumed one that releases a part of its argument: refused (AGORA-1716)"
+else bad "an element read past a change of its Vec (AGORA-1716, rc $eprc, $edrc)"; head -2 "$NC/ep.out" "$NC/ed.out"; fi
 # (AGORA-1304) A payload the arm moves out whole, of a result or an option
 # a local binding holds (a buffer into a binding, a struct into an option's
 # literal): A2's match by value. Every function proved, the term the
