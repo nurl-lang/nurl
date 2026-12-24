@@ -137,7 +137,7 @@ $ `detect.nu`
     ? ( streqm ( string_data a2 ) `--video` ) {
         : String indir ?? ( vec_get [String] av 3 ) { T x → x F _ → ( string_new ) }
         : String outdir ?? ( vec_get [String] av 4 ) { T x → x F _ → ( string_new ) }
-        ? == 1 ( nurl_path_type ( string_data indir ) ) {
+        ? == 1 ( nurl_path_type_follow ( string_data indir ) ) {
             : i rc ?? ( run_clip e g ( string_data indir ) ( string_data outdir ) conf iou ) {
                 T n → { ( p `wrote ` ) ( pn n ) ( p ` frames to ` ) ( p ( string_data outdir ) ) ( p `\n` ) 0 }
                 F err → {

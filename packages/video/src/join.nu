@@ -27,10 +27,10 @@ $ `writer.nu`
 
 // The images `name` stands for: the file itself, or those of a directory in
 // the order of their names.
-@ vid_join_inputs s name ( Vec String ) into → v {
-    ? != 2 ( nurl_path_type name ) { ( vec_push [String] into ( string_from name ) ) ^ } {}
+@ vid_join_inputs s name ( Vec String ) into → !v VideoErr {
+    ? != 2 ( nurl_path_type_follow name ) { ( vec_push [String] into ( string_from name ) ) ^ @ !v VideoErr { T 0 } } {}
     ?? ( dir_list name ) {
-        F _ → {}
+        F e → { ^ @ !v VideoErr { F ( vid_err_io name e ) } }
         T names → {
             : ( Vec String ) found ( vec_new [String] )
             : ~ i k 0
@@ -41,6 +41,7 @@ $ `writer.nu`
             }
             ( sort_by [String] found \ String x String y → i { ^ ( nurl_str_cmp ( string_data x ) ( string_data y ) ) } )
             ( vec_append [String] into found )
+            ^ @ !v VideoErr { T 0 }
         }
     }
 }
@@ -52,15 +53,15 @@ $ `writer.nu`
     ^ @ VideoErr { VideoDamaged m }
 }
 
-// A baseline JPEG goes in as it is, everything else is coded.
+// A baseline JPEG goes in as it is, everything else is coded; one that cannot
+// be decoded is nothing for a video.
 @ __vj_add inout VidWriter w s path → !v VideoErr {
     ?? ( read_file_bytes path ) {
         F e → { ^ @ !v VideoErr { F ( vid_err_io path e ) } }
         T data → {
             : b ready ?? ( jpeg_info ( slice_from_vec [u] data ) ) { T f → ! . f progressive F → F }
-            ? ready { ^ ( vid_write_jpeg w data ) } {}
             ?? ( image_decode data ) {
-                T im → { ^ ( vid_write w im ) }
+                T im → { ^ ? ready ( vid_write_jpeg w data ) ( vid_write w im ) }
                 F → { ^ @ !v VideoErr { F ( __vj_wrong path ( image_error ) ) } }
             }
         }

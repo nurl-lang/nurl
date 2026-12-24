@@ -136,7 +136,10 @@ $ `join.nu`
             ? ( __vc_streq a `--quality` ) { = quality ( nurl_str_to_int v ) } {}
             = k + k 2
         } {
-            ( vid_join_inputs a inputs )
+            ?? ( vid_join_inputs a inputs ) {
+                T _ → {}
+                F e → { ( __vc_line `video: ` ( vid_err_text e ) ) ^ 1 }
+            }
             = k + k 1
         }
     }

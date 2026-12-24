@@ -1,6 +1,7 @@
 // packages/video/tests/write.nu — videos the package writes, read back.
 //
 //   write <dir> [<video> …]
+//   write <dir> full             where files cannot grow (`ulimit -f`)
 //
 // Pictures of several sizes and rates, some of them held, go into each
 // container; its packets have to be those JPEGs at those times, and the
@@ -160,6 +161,7 @@ $ `../src/writer.nu`
 }
 
 @ refused inout Tally t s dir → v {
+    : i before ( names_in dir )
     : String odd ( path_join dir `clip.mkv` )
     ( check t ?? ( vid_writer ( string_data odd ) 16 16 25 1 90 ) { T _ → F F _ → T } `clip.mkv` `a container it cannot write is refused` )
     : String none ( path_join dir `none.mp4` )
@@ -174,21 +176,52 @@ $ `../src/writer.nu`
         }
     }
     // dropped without an end, it leaves neither the file nor its beginning
-    ( check t ! | ( file_exists ( string_data none ) ) ( file_exists ( string_data ( path_join dir `none.mp4.part` ) ) ) `none.mp4` `an unfinished one leaves nothing` )
+    ( check t == before ( names_in dir ) `none.mp4` `an unfinished one leaves nothing` )
 }
 
-// What cannot be written: a full disk, a name that is a directory's.
-@ unwritable inout Tally t s dir → v {
-    : String taken ( path_join dir `taken.mp4` )
+// How many names there are in `dir`.
+@ names_in s dir → i { ^ ?? ( dir_list dir ) { T all → ( vec_len [String] all ) F _ → -1 } }
+
+// A name that is a directory's, a place that is not there, two at once.
+@ places inout Tally t s dir → v {
+    : String own ( path_join dir `places` )
+    : s in ( string_data own )
+    ( check t ?? ( dir_create in ) { T _ → T F _ → F } `places` `(a directory is made)` )
+    : String nowhere ( path_join in `none/clip.mp4` )
+    ( check t ?? ( vid_writer ( string_data nowhere ) 16 16 25 1 90 ) { T _ → F F _ → T } `none/clip.mp4` `a place that is not there` )
+    : String taken ( path_join in `taken.mp4` )
     ( check t ?? ( dir_create ( string_data taken ) ) { T _ → T F _ → F } `taken.mp4` `(a directory is made)` )
     ( check t ?? ( vid_writer ( string_data taken ) 16 16 25 1 90 ) { T _ → F F _ → T } `taken.mp4` `a directory's name is refused at once` )
-    ?? ( dir_remove ( string_data taken ) ) { T _ → {} F _ → {} }
-    ? ! ( file_exists `/dev/full` ) { ^ } {}
-    : String full ( path_join dir `full.mp4` )
-    : String part ( path_join dir `full.mp4.part` )
-    ? != 0 # i ( symlink `/dev/full` ( string_data part ) ) { ^ } {}
-    ?? ( vid_writer ( string_data full ) 64 48 25 1 90 ) {
-        F _ → { ( check t F `full.mp4` `it opens` ) }
+    // the later one to finish has the name, and each its own pictures
+    : String both ( path_join in `both.mp4` )
+    : !VidWriter VideoErr first ( vid_writer ( string_data both ) 16 16 25 1 90 )
+    : !VidWriter VideoErr second ( vid_writer ( string_data both ) 32 16 25 1 90 )
+    ?? first {
+        F _ → { ( check t F `both.mp4` `the first one opens` ) }
+        T a0 → {
+            : ~ VidWriter a a0
+            ?? second {
+                F _ → { ( check t F `both.mp4` `the second one opens` ) }
+                T b0 → {
+                    : ~ VidWriter b b0
+                    ( check t ?? ( vid_write a ( picture 16 16 0 ) ) { T _ → T F _ → F } `both.mp4` `a picture for the first` )
+                    ( check t ?? ( vid_write b ( picture 32 16 1 ) ) { T _ → T F _ → F } `both.mp4` `one for the second` )
+                    ( check t ?? ( vid_writer_finish b ) { T n → == n 1 F _ → F } `both.mp4` `the second is whole` )
+                    ( check t ?? ( vid_writer_finish a ) { T n → == n 1 F _ → F } `both.mp4` `and so is the first` )
+                }
+            }
+        }
+    }
+    ( check t ?? ( vid_open ( string_data both ) ) { T r → == . ( vid_info r ) width 16 F _ → F } `both.mp4` `the later one to finish is there` )
+    ( check t == 2 ( names_in in ) `places` `and nothing else is left` )
+}
+
+// Where no file may grow past some kilobytes, as on a full disk.
+@ full inout Tally t s dir → v {
+    : s names `full.mp4`
+    : String path ( path_join dir names )
+    ?? ( vid_writer ( string_data path ) 64 48 25 1 90 ) {
+        F _ → { ( check t F names `it opens` ) }
         T w0 → {
             : ~ VidWriter w w0
             : ~ i k 0
@@ -197,12 +230,65 @@ $ `../src/writer.nu`
                 ?? ( vid_write w ( picture 64 48 k ) ) { T _ → {} F _ → { = going F } }
                 = k + k 1
             }
-            ( check t ! going `full.mp4` `a full disk is told` )
-            ( check t ?? ( vid_write w ( picture 64 48 0 ) ) { T _ → F F _ → T } `full.mp4` `nothing is written behind a gap` )
-            ( check t ?? ( vid_writer_finish w ) { T _ → F F _ → T } `full.mp4` `nor is such a file completed` )
+            ( check t ! going names `a full disk is told` )
+            ( check t ?? ( vid_write w ( picture 64 48 0 ) ) { T _ → F F _ → T } names `nothing is written behind a gap` )
+            ( check t ?? ( vid_writer_finish w ) { T _ → F F _ → T } names `nor is such a file completed` )
         }
     }
-    ( check t & ! ( file_exists ( string_data full ) ) == 0 ( nurl_path_type ( string_data part ) ) `full.mp4` `and nothing is left of it` )
+    ( check t == 0 ( names_in dir ) names `and nothing is left of it` )
+}
+
+// A picture that is refused changes nothing for the others.
+@ untouched inout Tally t s dir s name → v {
+    : String path ( path_join dir name )
+    ?? ( vid_writer ( string_data path ) 16 16 25 1 90 ) {
+        F _ → { ( check t F name `it opens` ) }
+        T w0 → {
+            : ~ VidWriter w w0
+            ( check t ?? ( vid_write w ( picture 16 16 0 ) ) { T _ → T F _ → F } name `the first` )
+            ( check t ?? ( vid_write_at w 5 ( picture 18 16 1 ) ) { T _ → F F _ → T } name `one of another size, much later` )
+            ( check t ?? ( vid_write_at w 1 ( picture 16 16 2 ) ) { T _ → T F _ → F } name `a good one right behind the first` )
+            ( check t ?? ( vid_writer_finish w ) { T n → == n 2 F _ → F } name `two are written` )
+        }
+    }
+    : ( Vec i ) times ?? ( times_of ( string_data path ) ) { T v → v F _ → ( vec_new [i] ) }
+    ( check t & == 4 ( vec_len [i] times ) == 3600 ( vec_at [i] times 2 ) name `the second is shown right behind the first` )
+}
+
+// Frames that say how long they stay, the last one shorter than the one
+// before it.
+@ told inout Tally t s dir s name → v {
+    : String from ( path_join dir `plain.mp4` )
+    : String path ( path_join dir name )
+    ?? ( vid_open ( string_data from ) ) {
+        F _ → { ( check t F name `a video to copy` ) }
+        T r0 → {
+            : ~ VidReader r r0
+            ?? ( vid_writer ( string_data path ) 48 32 25 1 90 ) {
+                F _ → { ( check t F name `it opens` ) }
+                T w0 → {
+                    : ~ VidWriter w w0
+                    : ~ i k 0
+                    ~ < k 2 {
+                        : ?VidFrame got ?? ( vid_next r ) { T one → one F _ → @ ?VidFrame { F } }
+                        ?? got {
+                            F → { ( check t F name `a frame to copy` ) }
+                            T f0 → {
+                                : ~ VidFrame f f0
+                                = . f pts ( vid_ts_rescale * 3 k @ VidTimebase { 1 25 } . f tb )
+                                = . f dur ( vid_ts_rescale ? == k 0 3 1 @ VidTimebase { 1 25 } . f tb )
+                                ( check t ?? ( vid_write_frame w f ( picture 48 32 k ) ) { T _ → T F _ → F } name `it is written` )
+                            }
+                        }
+                        = k + k 1
+                    }
+                    ( check t ?? ( vid_writer_finish w ) { T n → == n 2 F _ → F } name `and completed` )
+                }
+            }
+        }
+    }
+    : ( Vec i ) times ?? ( times_of ( string_data path ) ) { T v → v F _ → ( vec_new [i] ) }
+    ( check t & == 4 ( vec_len [i] times ) & == 10800 ( vec_at [i] times 1 ) == 3600 ( vec_at [i] times 3 ) name `each stays as long as it said` )
 }
 
 // A picture that is held for longer than a minute, at a rate whose ticks are
@@ -227,6 +313,10 @@ $ `../src/writer.nu`
 @ main → i {
     : s dir ( nurl_argv 1 )
     : ~ Tally t @ Tally { 0 0 }
+    ? & == 3 ( nurl_argc ) != 0 ( nurl_str_eq ( nurl_argv 2 ) `full` ) {
+        ( full t dir )
+        ^ ? == . t bad 0 0 1
+    } {}
     ( one t dir `plain.avi` 48 32 25 1 20 F )
     ( one t dir `plain.mp4` 48 32 25 1 20 F )
     ( one t dir `plain.mov` 48 32 25 1 20 F )
@@ -240,8 +330,11 @@ $ `../src/writer.nu`
     ( one t dir `single.avi` 16 16 1 1 1 F )
     ( long_held t dir `long.avi` )
     ( long_held t dir `long.mp4` )
+    ( told t dir `told.mp4` )
+    ( untouched t dir `untouched.avi` )
+    ( untouched t dir `untouched.mp4` )
     ( refused t dir )
-    ( unwritable t dir )
+    ( places t dir )
     : ~ i k 2
     ~ < k ( nurl_argc ) { ( followed t dir ( nurl_argv k ) ) = k + k 1 }
     ( nurl_print ( nurl_str_int . t good ) ) ( nurl_print ` checks\n` )

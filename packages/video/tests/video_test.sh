@@ -198,6 +198,10 @@ mkdir -p "$WORK/written"
 vf=0
 # shellcheck disable=SC2086
 "$WORK/write" "$WORK/written" $CLIPS > "$WORK/write.txt" || { bad "tests/write.nu"; cat "$WORK/write.txt"; vf=1; }
+# a disk that is full, as far as a file can tell
+mkdir -p "$WORK/full"
+( trap '' XFSZ; ulimit -f 16; exec "$WORK/write" "$WORK/full" full ) > "$WORK/full.txt" || { bad "a full disk"; cat "$WORK/full.txt"; vf=1; }
+rm -r "$WORK/written/places"
 # the CLI: images to a video and back
 if [ -d "$WORK/walk_frames" ]; then
     for c in avi mp4; do
@@ -208,6 +212,19 @@ if [ -d "$WORK/walk_frames" ]; then
     "$WORK/video" frames "$WORK/written/joined.avi" --fps 12 --out "$WORK/again" -q > /dev/null 2>&1
     diff -r "$WORK/walk_frames" "$WORK/again" > /dev/null || { bad "images joined and taken apart again differ"; vf=1; }
 fi
+# what is no image, or cannot be listed, is no video, and an older one stays
+printf 'kept' > "$WORK/older.mp4"
+printf '\377\330\377\300\000\013\010\000\001\000\001\001\001\021\000\377\331' > "$WORK/hollow.jpg"
+printf 'P6 1 1 255\nabc' > "$WORK/dot.ppm"
+mkdir -p "$WORK/shut" && chmod 000 "$WORK/shut"
+for what in "$WORK/hollow.jpg" "$WORK/shut" "$WORK/nowhere"; do
+    [ "$what" = "$WORK/shut" ] && [ -r "$what" ] && continue  # root lists it all
+    if "$WORK/video" join "$WORK/dot.ppm" "$what" --out "$WORK/older.mp4" > /dev/null 2>&1; then
+        bad "joined $(basename "$what")"; vf=1
+    fi
+done
+chmod 700 "$WORK/shut"
+[ "$(cat "$WORK/older.mp4")" = kept ] || { bad "an older video was replaced by a broken one"; vf=1; }
 if command -v ffprobe >/dev/null 2>&1 && command -v ffmpeg >/dev/null 2>&1; then
     for c in "$WORK"/written/*; do
         said=$(ffmpeg -nostdin -v error -i "$c" -f null - 2>&1)

@@ -233,7 +233,13 @@ $ `window.nu`
         : ( Vec u ) rgb ( vec_new [u] )
         : ~ i z 0
         ~ < z * * cw ch 3 { ( vec_push [u] rgb 0 ) = z + z 1 }
-        ? ( cam_grab cam rgb ) {
+        // a camera that stalls does not hold up Ctrl-C
+        : b ready ( cam_wait cam ( signal_pipe_fd ) )
+        // (before the detection, which takes one time for this frame and
+        // another for the next)
+        : i now ( monotonic_ns )
+        ? ! ready { = stop T } {}
+        ? && ready ( cam_grab cam rgb ) {
             = fails 0
             : Image im ( image_of cw ch 3 rgb )
             : i nd ( process_frame im g e names nc want_boxes want_masks F )
@@ -246,11 +252,10 @@ $ `window.nu`
                 ( p `frame ` ) ( pn f ) ( p ` · ` ) ( pn nd ) ( p ` objects · ` ) ( p ( string_data dev ) ) ( p ` · Ctrl-C to quit    \n` )
             } {}
             ? save {
-                : i now ( monotonic_ns )
                 ? == since 0 { = since now } {}
                 ?? ( keep_frame keep im f / - now since 1000000 ) {
                     T where → { ? == disp 0 { ( p `frame ` ) ( pn f ) ( p `: ` ) ( pn nd ) ( p ` objects -> ` ) ( p ( string_data where ) ) ( p `\n` ) } {} }
-                    F why → { ( p `frame ` ) ( pn f ) ( p `: ` ) ( p ( string_data why ) ) ( p `\n` ) }
+                    F why → { ( p `frame ` ) ( pn f ) ( p `: ` ) ( p ( string_data why ) ) ( p `\n` ) = stop T }
                 }
             } {}
         } {

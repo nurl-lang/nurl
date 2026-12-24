@@ -56,7 +56,7 @@ $ `deps/video/src/video.nu`
 | --- | --- |
 | `( vid_open path )` → `!VidReader VideoErr` | the first moving picture of a file |
 | `( vid_info r )` → `VidStream` | codec, size, timebase, length, rotation, colour |
-| `( vid_next r )` → `!?VidFrame VideoErr` | the next frame in the order they are shown, `F` after the last |
+| `( vid_next r )` → `!?VidFrame VideoErr` | the next frame in the order they are shown, `F` after the last; an error when the file itself could not be read, after the frames that could |
 | `( vid_seek r pts )` | go on from the frame on screen at `pts` |
 | `( vid_at r times )` | from now on only the frames on screen at these times |
 | `( vid_spread r n )` | from now on only `n` frames: the first in each nth part of the video |
@@ -191,7 +191,8 @@ $ `deps/video/src/writer.nu`
 
 The codec is Motion JPEG: every picture stands alone. VLC, mpv and ffmpeg play
 it in all three containers; browsers do not. Until it is finished the file is
-called `<path>.part`, and a writer that is dropped before removes it. An AVI
+in a directory of its own beside its place, `<path>.part.` and six letters, which
+a writer that is dropped before removes. An AVI
 file ends at 4 GB, an MP4 does not.
 
 ## Damaged and hostile files

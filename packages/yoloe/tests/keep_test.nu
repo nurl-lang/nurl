@@ -9,10 +9,15 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/path.nu`
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/time.nu`
+$ `stdlib/std/signal.nu`
+$ `stdlib/core/posix.nu`
 $ `deps/image/src/core.nu`
 $ `deps/video/src/err.nu`
 $ `deps/video/src/video.nu`
 $ `src/keep.nu`
+$ `src/v4l2.nu`
 
 : Tally { i bad }
 
@@ -68,6 +73,29 @@ $ `src/keep.nu`
     }
 }
 
+// Two pipes for a camera and a signal: which of them the wait is over for.
+unsafe @ waits inout Tally t → v {
+    : ( Vec u ) ends ( vec_zeroed [u] 8 )
+    ? != 0 # i ( pipe ( vec_data [u] ends ) ) { ( check t F `a pipe` ) ^ } {}
+    : i out ( nurl_peek_i32 ( vec_data [u] ends ) 0 )
+    : i in ( nurl_peek_i32 ( vec_data [u] ends ) 1 )
+    : i sig ( signal_constant `SIGINT` )
+    : i _on ( signal_install sig \ i _s → v {} )
+    : ( Vec u ) one ( vec_zeroed [u] 1 )
+    ( check t == 1 ( write # i32 in ( vec_data [u] one ) 1 ) `(a frame is there)` )
+    ( check t ( cam_wait_fds out -1 ) `a frame ends the wait` )
+    ( check t ( cam_wait_fds out ( signal_pipe_fd ) ) `also where Ctrl-C could` )
+    ( check t == 1 ( read # i32 out ( vec_data [u] one ) 1 ) `(it is taken)` )
+    // now the camera stalls
+    : !Thread ThreadErr later ( thread_spawn \ → v { ( sleep_ms 50 ) : i _r ( signal_raise ( signal_constant `SIGINT` ) ) } )
+    ( check t ! ( cam_wait_fds out ( signal_pipe_fd ) ) `Ctrl-C ends it when no frame comes` )
+    ( check t ( signal_pending sig ) `and is what ends the loop` )
+    ?? later { T h → { : i _j ( thread_join h ) } F _ → { ( check t F `a thread` ) } }
+    ( signal_clear sig )
+    : i _a ( close # i32 out )
+    : i _b ( close # i32 in )
+}
+
 @ main → i {
     : s dir ( nurl_argv 1 )
     : ~ Tally t @ Tally { 0 }
@@ -83,6 +111,7 @@ $ `src/keep.nu`
     ( check t ?? ( keep_open ( string_data avi ) 32 24 ) { T _ → F F _ → T } `AVI has no times of its own and is refused` )
     : String capitals ( path_join dir `SEG.AVI` )
     ( check t ?? ( keep_open ( string_data capitals ) 32 24 ) { T _ → F F _ → T } `in capitals too` )
+    ( waits t )
     ( check t ?? ( keep_open `` 32 24 ) { T _ → T F _ → F } `without --out nothing is kept` )
     ^ ? == . t bad 0 0 1
 }
