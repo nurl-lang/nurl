@@ -406,9 +406,43 @@ class Types:
                 var, idx = p[1:-1], int(p[-1])
                 d = dict(vs)
                 ty = d[var][idx] if var in d and idx < len(d[var]) else None
+            elif ty[0] in ("slice", "String", "vec"):
+                # (a container's own field is its length: a number)
+                ty = ("i",)
             else:
                 ty, _ = self.field(ty, p)
         return ty
+
+    def buffers(self, ty, path=()):
+        """The buffers a value of this type holds in itself, each by the path
+        of its owner: a Vec's, a String's, a Box's, a handle's payload, in a
+        field, an option, a variant. Not one inside an element of another,
+        and three steps deep, as a summary's places are. Nor an Arc's
+        payload, which nothing changes: it is frozen. nurlc's eng_buffers."""
+        if ty is None or self.is_scalar(ty):
+            return []
+        if self.owns_block(ty):
+            return [] if ty[0] == "named" and ty[1] in getattr(self.prog, "arcs", ()) else [path]
+        if len(path) >= 3:
+            return []
+        if ty[0] in ("opt", "res", "named"):
+            out = []
+            if ty[0] == "named" and ty[1] in self.prog.structs:
+                for fty, fname in self.prog.structs[ty[1]]:
+                    out += self.buffers(norm(fty), path + (fname,))
+                return out
+            # (an option's `F` holds nothing)
+            for v, tys in (self.variants(ty) or [])[:1 if ty[0] == "opt" else None]:
+                for i, pt in enumerate(tys):
+                    out += self.buffers(pt, path + (f"#{v}{i}",))
+            return out
+        return []
+
+    def owns_block(self, ty):
+        """Does a value of this type own the block its `*` names? nurlc's
+        et_owns_block."""
+        return ty is not None and (ty[0] in ("vec", "String", "box")
+                                   or ty[0] == "named" and ty[1] in getattr(self.prog, "handle_elem", {}))
 
     def elem(self, ty):
         if ty and ty[0] in ("vec", "slice", "box"):

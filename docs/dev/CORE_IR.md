@@ -254,7 +254,10 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   whose body crosses the raw boundary while its summary is not declared
   in source ([ADR 0004](../adr/0004-ownership-engine-over-core-ir.md),
   D2): the trust the compiler places in that function, written down.
-  `tools/ncore/derive.py` reads it.
+  `tools/ncore/derive.py` reads it. `pfields` names, for a body that may
+  use raw memory, the fields it reads a parameter by (`pfields=0.in.name`),
+  or the parameter whole (`0`): an effect the walk says of the parameter
+  is one on what those fields hold.
 - `init` lists, in the order they run, the module globals set at start by
   a function (`: ( Channel i ) g ( make )`): the binary's `main` calls
   `<function>` and stores its result in `<global>` before the program's

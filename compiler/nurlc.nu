@@ -17894,6 +17894,9 @@ unsafe @ eng_byte s w i k → i {
         } {}
         ^ ( efp_ty of ( ee_cap_no e ) )
     } {}
+    // (a container's own field is its length: a number)
+    : i uk ( et_kind up )
+    ? | | == uk EK_SLICE == uk EK_STRING == uk EK_VEC { ^ ET_NUM } {}
     ^ ( et_field up ( ee_name e ) )
 }
 
@@ -17991,7 +17994,11 @@ unsafe @ eng_byte s w i k → i {
                 : i nty ( et_field ty ( wv_at chain k ) )
                 : i k2 ( et_kind ty )
                 ? & & == nty ET_NONE >= ty 0 & | | == k2 EK_SLICE == k2 EK_STRING == k2 EK_VEC | | ( seq el `length` ) ( seq el `len` ) ( seq el `cap` ) {
-                    = out OP_CONST = done T
+                    // (its length: a number, and a read of it - `. a length`
+                    // of a slice given away is a use of `a` as `. a 0` is,
+                    // AGORA-1587)
+                    = ty ET_NUM
+                    = path ( ep_child path ( ee_of ( wv_at chain k ) ) )
                 } {
                     ? & & == nty ET_NONE != ty ET_NONE != k2 EK_NAMED {
                         ( eng_unsup `field of a value that has none` )
@@ -20891,6 +20898,47 @@ unsafe @ eng_byte s w i k → i {
     ^ h
 }
 
+// The views among what a value holds.
+@ held_views i held → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        ? & ( el_is_loan ( he_loan he ) ) == ( el_kind ( he_loan he ) ) LK_VIEW { = out ( sq_add out he ) } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// A borrowed value `av`, read whole: it is a second name of the places it
+// was made of (its aliases), so it holds what they hold too - a view stored
+// into one of them through another name (`: P y . o p`, and `k` of the same
+// place, after `( vec_set . k v 0 view )`). What such a view points into
+// must still be there, as for a read of the place itself (MEMORY.md §2.10,
+// AGORA-1560). (Its views alone: a handle the place holds is one left there
+// when a part went to another name through this one - `: ( Vec u ) out . s
+// body  = . s body ( vec_new [u] )`, `s` of `t`'s slot - and this one holds
+// what it was given since.)
+@ __eng_read_lent i st i av i line → i {
+    : i al ( av_alias av )
+    : ~ i rheld ( av_held av )
+    : ~ i k 0
+    ~ < k ( sq_len al ) {
+        : i a ( sq_at al k )
+        : i tav ( st_av st ( pl_var a ) )
+        ? & != tav 0 != ( av_held tav ) 0 {
+            : i hs ( held_views ( held_sub ( av_held tav ) ( pl_path a ) ) )
+            ? != hs 0 {
+                ( check_live st 0 hs WK_PLACE a line )
+                = rheld ( sq_union rheld hs )
+            } {}
+        } {}
+        = k + k 1
+    }
+    ? == rheld ( av_held av ) { ^ av } {}
+    ^ ( av_make OW_L ( av_loans av ) al rheld ( av_call av ) )
+}
+
 // The value of operand `op`, read. The key for a loan the read makes is
 // (`ktag`, `ka`): the caller's, so each read in a statement makes its own.
 @ eng_read i st i op i line i ktag i ka → i {
@@ -20918,7 +20966,7 @@ unsafe @ eng_byte s w i k → i {
             = k + k 1
         }
     } {}
-    ( check_live st ( av_loans av ) 0 WK_VAR vid line )
+    : b live ( check_live st ( av_loans av ) 0 WK_VAR vid line )
     ? & & != held 0 == path 0 ! g_rd_given_new {
         // a value that holds a view - one stored into it, or captured by
         // it - is read whole: what the view points into must still be there
@@ -20993,7 +21041,8 @@ unsafe @ eng_byte s w i k → i {
         ^ ( av_make OW_L ( sq_add 0 ( eng_loan st op LK_HANDLE ) ) ( sq_add 0 op ) sub F )
     } {}
     ? == own OW_L {
-        ? == path 0 { ^ av } {}
+        // (one that ended itself is said above, once)
+        ? == path 0 { ^ ? | g_rd_given_new ! live av ( __eng_read_lent st av line ) } {}
         ? & ( et_is_view ty ) != sub 0 {
             : i v ( view_value sub )
             ( check_live st ( av_loans v ) 0 WK_PLACE op line )
@@ -32984,6 +33033,7 @@ unsafe @ eng_byte s w i k → i {
     ? ( seq key `syncd` ) { ^ ( __ws_syncd f np ) } {}
     ? ( seq key `retptr` ) { ^ ( __core_tab g_pending_impl ( nurl_str_cat `retptr##` f ) ) } {}
     ? ( seq key `putback` ) { ^ ( __core_tab g_pending_impl ( nurl_str_cat `putback##` f ) ) } {}
+    ? ( seq key `pfields` ) { ^ ( __core_tab g_pending_impl ( nurl_str_cat `pfields##` f ) ) } {}
     ? ( seq key `ret_owned` ) { ^ ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_owned` ) `` ) } {}
     ? ( seq key `ffi_writes` ) { ^ ( nurl_str_cat ( nurl_sym_get2 syms f `__ffi_writes` ) `` ) } {}
     ? ( seq key `lkind` ) {
@@ -33037,6 +33087,103 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// The buffers a value of type `t` holds in itself, each by the path of its
+// owner below `p`, onto `out`: a Vec's, a String's, a Box's, a handle's
+// payload, in a field, an option, a variant. Not one inside an element of
+// another; three steps deep, as a summary's places are.
+@ eng_buffers i t i p i out → v {
+    ? | == t ET_NONE ( et_scalar t ) { ^ } {}
+    // (…nor an Arc's payload, which nothing changes: it is frozen)
+    ? ( et_owns_block t ) { ? ! ( et_flag t ETF_ARC ) { ( wv_push out p ) } {} ^ } {}
+    ? >= ( ep_len p ) 3 { ^ } {}
+    : i kind ( et_kind t )
+    ? | == kind EK_OPT == kind EK_RES {
+        ( eng_buffers ( et_at t ET_E1 ) ( ep_child p ( ee_pay g_etn_T 0 ) ) out )
+        ? == kind EK_RES { ( eng_buffers ( et_at t ET_E2 ) ( ep_child p ( ee_pay g_etn_F 0 ) ) out ) } {}
+        ^
+    } {}
+    ? != kind EK_NAMED { ^ } {}
+    : ~ i k 0
+    ? ( et_flag t ETF_STRUCT ) {
+        ~ < k ( et_at t ET_F_N ) {
+            ( eng_buffers ( et_field_ty t k ) ( ep_child p ( ee_of ( et_field_name t k ) ) ) out )
+            = k + k 1
+        }
+        ^
+    } {}
+    ? ! ( et_flag t ETF_ENUM ) { ^ } {}
+    ~ < k ( et_at t ET_V_N ) {
+        : i at ( __et_variant_at t k )
+        : ~ i q 0
+        ~ < q ( wv_at g_et_w + at 1 ) {
+            ( eng_buffers ( et_of ( wv_at g_et_w + + at 2 q ) ) ( ep_child p ( ee_pay ( wv_at g_et_w at ) q ) ) out )
+            = q + q 1
+        }
+        = k + k 1
+    }
+}
+
+// Does the function name the buffer at `path` of its parameter `k`, by the
+// fields it names (`pfields`: __raw_param_fields)? Yes where that is not
+// known, or where it names `k` whole.
+@ __pfield_named s pf i k i path → b {
+    : s ks ( nurl_str_int k )
+    : ~ b known F
+    : ~ s rest ( nurl_str_cat pf `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest )
+        = rest ( str_skip_word rest )
+        ? ( seq w ks ) { ^ T } {}
+        ? != 0 ( nurl_str_starts w ( nurl_str_cat ks `.` ) ) {
+            = known T
+            // (`k.a.b` names the buffer at `a.b`, one inside it, and the
+            // ones of a value it reads whole: what of the two paths is
+            // there on both sides is the same)
+            : ~ i at + ( nurl_str_len ks ) 1
+            : ~ i e 0
+            : ~ b same T
+            ~ & & same < at ( nurl_str_len w ) < e ( ep_len path ) {
+                : s tail ( nurl_str_slice w at - ( nurl_str_len w ) at )
+                : i dot ( nurl_str_find tail `.` )
+                : s step ? < dot 0 tail ( nurl_str_slice tail 0 dot )
+                = same ( seq ( eng_str ( ee_name ( ep_at path e ) ) ) step )
+                = at + + at ( nurl_str_len step ) 1
+                = e + e 1
+            }
+            ? same { ^ T } {}
+        } {}
+    }
+    ^ ! known
+}
+
+// A summary's effect on parameter `k`, of type `pty`, as the walk says it: of
+// the parameter as a whole, whichever of its buffers it is. A parameter that
+// is a buffer's owner is that one. A struct, an option or an enum has none of
+// its own: it is each one it holds that the function names (a raw function
+// that grows `. r name` says it grows `r`; AGORA-1559). The payload of a
+// shared handle it holds is every share's: an effect there is one on any
+// payload of the type, onto `regions` (-1: a parameter that synchronises its
+// changes itself, `syncd`, whose regions are its own). `elems`: an effect on
+// the elements.
+@ eng_derive_eff i effects i regions i k i pty s pf b elems i eff → v {
+    ( wv_push effects ( tp3 k ? elems ( ep_child 0 EE_STAR ) 0 eff ) )
+    ? | == pty ET_NONE ( et_owns_block pty ) { ^ } {}
+    : i bufs ( wv_new )
+    ( eng_buffers pty 0 bufs )
+    : ~ i b 0
+    ~ < b ( wv_len bufs ) {
+        : i bp ( wv_at bufs b )
+        ? ( __pfield_named pf k bp ) {
+            : i bt ( eng_ty_at pty bp )
+            ? ( et_flag bt ETF_SHARED ) { ? >= regions 0 { ( wv_push regions ( tp4 bt 0 eff 0 ) ) } {} } {
+                ( wv_push effects ( tp3 k ? elems ( ep_child bp EE_STAR ) bp eff ) )
+            }
+        } {}
+        = b + b 1
+    }
+    ( wv_drop bufs )
+}
+
 // The summary of the raw library function `f` (number `fi` in the
 // module) from the walk's answers.
 @ eng_derive i name i fi → i {
@@ -33070,23 +33217,26 @@ unsafe @ eng_byte s w i k → i {
         ? & & & ( __wv_has keeps k ) ( __wv_has hand k ) ! scalar ! ( __wv_has consumes k ) { ( wv_push handkept k ) } {}
         = k + k 1
     }
+    : s pf ( ws_get f tmpl `pfields` n )
+    : s sy ( ws_get f tmpl `syncd` n )
+    : i regions ( wv_new )
     : i reallocs ( wv_new ) : i mutates ( wv_new )
     ( __ws_idx ( ws_get f tmpl `reallocs` n ) n reallocs ) ( __ws_idx ( ws_get f tmpl `mutates` n ) n mutates )
     : i effects ( wv_new )
     = k 0
-    ~ < k ( wv_len reallocs ) { ( wv_push effects ( tp3 ( wv_at reallocs k ) 0 EF_REALLOC ) ) = k + k 1 }
+    ~ < k ( wv_len reallocs ) { ( eng_derive_eff effects ? ( str_contains_word sy ( nurl_str_int ( wv_at reallocs k ) ) ) -1 regions ( wv_at reallocs k ) ( efp_ty fi ( wv_at reallocs k ) ) pf F EF_REALLOC ) = k + k 1 }
     // (its contents changed: what was lent out of an element ends - also
     // where its buffer may move too, which ends only the views of the
     // buffer, not the elements a lend handed out: an `lru_put` that evicts)
     = k 0
     ~ < k ( wv_len mutates ) {
-        ( wv_push effects ( tp3 ( wv_at mutates k ) ( ep_child 0 EE_STAR ) EF_REPLACE ) )
+        ( eng_derive_eff effects ? ( str_contains_word sy ( nurl_str_int ( wv_at mutates k ) ) ) -1 regions ( wv_at mutates k ) ( efp_ty fi ( wv_at mutates k ) ) pf T EF_REPLACE )
         = k + k 1
     }
     ( wv_trunc tmp 0 )
     ( __ws_idx ( ws_get f tmpl `ireallocs` n ) n tmp )
     = k 0
-    ~ < k ( wv_len tmp ) { ( wv_push effects ( tp3 ( wv_at tmp k ) ( ep_child 0 EE_STAR ) EF_REALLOC ) ) = k + k 1 }
+    ~ < k ( wv_len tmp ) { ( eng_derive_eff effects ? ( str_contains_word sy ( nurl_str_int ( wv_at tmp k ) ) ) -1 regions ( wv_at tmp k ) ( efp_ty fi ( wv_at tmp k ) ) pf T EF_REALLOC ) = k + k 1 }
     // `k.a.b`: a part of parameter k the callee releases
     : ~ s rest ( ws_get f tmpl `drops` n )
     ~ != 0 ( nurl_str_len rest ) {
@@ -33297,9 +33447,8 @@ unsafe @ eng_byte s w i k → i {
     // itself, which an Arc may freeze, but a change inside those handles'
     // payloads - every share of one reaches it. An Arc's payload is frozen:
     // none of it.
-    : i regions ( wv_new )
     : i syncd ( wv_new )
-    ( __ws_idx ( ws_get f tmpl `syncd` n ) n syncd )
+    ( __ws_idx sy n syncd )
     = k 0
     ~ < k ( wv_len syncd ) {
         : i sk ( wv_at syncd k )
@@ -37140,6 +37289,7 @@ unsafe @ __ws_syncd s f i np → s {
     ( __core_sum_kv `retpart` ( __core_tab g_pending_impl ( nurl_str_cat `retpart##` f ) ) )
     ( __core_sum_kv `retptr` ( __core_tab g_pending_impl ( nurl_str_cat `retptr##` f ) ) )
     ( __core_sum_kv `putback` ( __core_tab g_pending_impl ( nurl_str_cat `putback##` f ) ) )
+    ( __core_sum_kv `pfields` ( __core_tab g_pending_impl ( nurl_str_cat `pfields##` f ) ) )
     ( __core_sum_kv `retpass` ( __core_tab g_pending_impl ( nurl_str_cat `retpass##` f ) ) )
     ( __core_sum_kv `retread` ( __core_tab g_pending_impl ( nurl_str_cat `retread##` f ) ) )
     // (Per call where the module's end says so too - a function handing
@@ -73169,6 +73319,61 @@ unsafe @ bck_core_file_name s path → s {
     = g_raw_probe probe0
     ( nurl_lex_set_pos lex here )
     ^ raw
+}
+
+// May a parameter of LLVM type `ty` hold several buffers in fields of its own:
+// a struct or an enum (or an option of one), no container?
+@ __holds_fields_ty s ty → b {
+    : s t ? != 0 ( nurl_str_starts ty `{ i1, ` ) ( nurl_str_slice ty 6 - ( nurl_str_len ty ) 6 ) ty
+    ? | == 0 ( nurl_str_len t ) != ( nurl_str_get t 0 ) 37 { ^ F } {}
+    ^ ! | | | ( seq t `%String` ) != 0 ( nurl_str_starts t `%Vec__` ) != 0 ( nurl_str_starts t `%Slice__` ) != 0 ( nurl_str_starts t `%Box__` )
+}
+
+// Which fields of its parameters the function whose body the lexer is at
+// names, read off the tokens: `k.name.sub` for `. . p name sub`, `k` where
+// parameter `k` stands whole. What the walk says a raw body does to `k` -
+// that it may move its buffer, change what it holds - it says of the whole
+// of it; a body that names `k` by its fields alone does that to those
+// (eng_derive_eff, AGORA-1559). `` for a function with no parameter that has
+// fields holding buffers, which most raw functions are.
+@ __raw_param_fields i lex i syms → s {
+    : s ps ( nurl_sym_get syms `__fn_param_names__` )
+    : ~ b any F
+    : ~ s rest ( nurl_str_cat ps `` )
+    ~ & ! any != 0 ( nurl_str_len rest ) {
+        = any ( __holds_fields_ty ( nurl_sym_get syms ( str_first_word rest ) ) )
+        = rest ( str_skip_word rest )
+    }
+    ? ! any { ^ ( nurl_str_cat `` `` ) } {}
+    : i here ( nurl_lex_cur_start lex )
+    : ~ s out ( nurl_str_cat `` `` )
+    : ~ i depth 0
+    : ~ b inbody F
+    : ~ i dots 0
+    ~ != ( nurl_lex_type lex ) TT_EOF {
+        : i tt ( nurl_lex_type lex )
+        ? == tt TT_DOT { = dots + dots 1 ( nurl_lex_advance lex ) continue } {}
+        : i nd dots
+        = dots 0
+        ? == tt TT_LBRACE { = depth + depth 1 = inbody T } {}
+        ? == tt TT_RBRACE { = depth - depth 1 } {}
+        ? & inbody <= depth 0 { break } {}
+        : i k ? == tt TT_IDENT ( str_word_index ps ( nurl_lex_val lex ) ) -1
+        ( nurl_lex_advance lex )
+        ? ( is_ident_tok tt ) {
+            // (the names after the object of `. . x a b` are its fields)
+            : ~ s w ( nurl_str_int k )
+            : ~ i q nd
+            ~ & > q 0 ( is_ident_tok ( nurl_lex_type lex ) ) {
+                = w ( nurl_str_cat3 w `.` ( nurl_lex_val lex ) )
+                ( nurl_lex_advance lex )
+                = q - q 1
+            }
+            ? & >= k 0 ! ( str_contains_word out w ) { = out ? == 0 ( nurl_str_len out ) w ( nurl_str_cat3 out ` ` w ) } {}
+        } {}
+    }
+    ( nurl_lex_set_pos lex here )
+    ^ out
 }
 
 // Where a null `s` reads as the empty string at a C string primitive
@@ -120689,6 +120894,11 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     = g_srcx_on ? & & != 0 g_borrowck ( bck_sound ) ! ( bck_unsafe_ctx ) 1 0
     // (Its drop summary is witnessed as it compiles: __drop_note.)
     = g_cur_params ? != 0 g_srcx_on ( nurl_sym_get syms `__fn_param_names__` ) ``
+    // (…and, of raw code, the fields of its parameters it names)
+    ? & != 0 g_core_on ( bck_unsafe_ctx ) {
+        : s pf ( __raw_param_fields lex syms )
+        ? != 0 ( nurl_str_len pf ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `pfields##` fname ) pf ) } {}
+    } {}
     = g_outer_params ( nurl_str_cat ( nurl_sym_get syms `__fn_param_names__` ) `` )
     = g_pderiv ``
     = g_pd_put ``
