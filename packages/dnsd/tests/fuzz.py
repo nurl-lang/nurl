@@ -15,16 +15,26 @@ server sends; a message dnspython can read.
 What is held of every zone file: it is taken, or refused with its line and a
 reason, within the time limit.
 
-usage: fuzz.py --engine BIN [--requests N] [--zones N] [--seed S]
+With --server (src/main.nu, built the same way) the requests also go over TCP,
+many on one connection, in frames of a right or a wrong length, cut into
+pieces anywhere. The answers must come in order, one a request, up to the
+client's end or the first frame that is none, where the connection is closed.
+There the last answers may be missing: the system throws away what waits to be
+sent when a connection is closed with bytes of the client's not read.
+
+usage: fuzz.py --engine BIN [--server BIN] [--requests N] [--zones N]
+               [--connections N] [--seed S]
 """
 import argparse
 import os
 import random
 import re
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 import dns.message
 
@@ -291,9 +301,118 @@ def fuzz_zones(engine, n, rng, limit):
     return bad
 
 
+def stream(rng, gen):
+    """What one client sends: its pieces, and the requests that must have an answer. `None` after them: the server
+    closes there by itself."""
+    out, want, ended = b"", [], False
+    for _ in range(rng.choice([1, 1, 2, 5, 20])):
+        _, q = gen.next()
+        n = len(q)
+        k = rng.random()
+        if k < 0.1:
+            n = rng.choice([0, 1, 11, 12, 4095, 4096, 4097, 65535, max(0, n - 1), n + 1])
+        out += struct.pack("!H", n) + q
+    at = 0  # what the server must make of it
+    while at + 2 <= len(out) and not ended:
+        n = struct.unpack("!H", out[at: at + 2])[0]
+        q = out[at + 2: at + 2 + n]
+        if n < 12 or n > 4096:
+            ended = True
+        elif len(q) == n:
+            if q[2] & 0x80:
+                ended = True
+            else:
+                want.append(q)
+        at += 2 + n
+    pieces = []
+    while out:
+        n = rng.choice([1, 2, 3, 20, 100, 1000, 100000])
+        pieces.append(out[:n])
+        out = out[n:]
+    return pieces, want, ended
+
+
+def free_port():
+    """A port free for UDP and TCP, below those the system gives to clients."""
+    while True:
+        port = random.randrange(10000, 32000)
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u, socket.socket() as t:
+                u.bind(("127.0.0.1", port))
+                t.bind(("127.0.0.1", port))
+                return port
+        except OSError:
+            pass
+
+
+def fuzz_tcp(server, n, rng, limit):
+    gen = Requests(rng)
+    with tempfile.TemporaryDirectory() as d:
+        z = os.path.join(d, "z")
+        with open(z, "w") as f:
+            f.write(ZONE)
+        port = free_port()
+        err = open(os.path.join(d, "err"), "w+")
+        p = subprocess.Popen([server, "--listen", "127.0.0.1", "--port", str(port), "example.com", z], stderr=err)
+        for _ in range(200):
+            try:
+                socket.create_connection(("127.0.0.1", port), 1).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        bad = answered = 0
+        for k in range(n):
+            pieces, want, ended = stream(rng, gen)
+            got, why = b"", None
+            try:
+                with socket.create_connection(("127.0.0.1", port), limit) as s:
+                    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    try:
+                        for b in pieces:
+                            s.sendall(b)
+                        s.shutdown(socket.SHUT_WR)
+                    except OSError:  # it closed before the client's end
+                        if not ended:
+                            why = "closed too early"
+                    while b := s.recv(65536):
+                        got += b
+            except TimeoutError:
+                why = "no end within the time limit"
+            except OSError as e:
+                if not ended:
+                    why = f"reset: {e}"
+            answers = []
+            while len(got) >= 2 and len(got) >= 2 + (m := struct.unpack("!H", got[:2])[0]):
+                answers.append(got[2: 2 + m])
+                got = got[2 + m:]
+            answered += len(answers)
+            if got and not ended:
+                why = why or "half a response"
+            if len(answers) > len(want) or (len(answers) < len(want) and not ended):
+                why = why or f"{len(answers)} answers to {len(want)} requests"
+            for q, a in zip(want, answers):
+                why = why or check("t", q, a)
+            if why or p.poll() is not None:
+                bad += 1
+                print(f"FAIL connection {k}: {why or 'the server ended'}\n  sent {b''.join(pieces).hex()}")
+                if bad >= 10 or p.poll() is not None:
+                    break
+        p.terminate()
+        code = p.wait(60)
+        err.seek(0)
+        said = err.read()
+        if code != 0 or "Sanitizer" in said:
+            bad += 1
+            print(f"FAIL the server ended with {code}: {said[-3000:]}")
+        print(f"fuzz: {n} TCP connections, {answered} answers, {bad} failures")
+        return bad
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", required=True)
+    ap.add_argument("--server")
+    ap.add_argument("--connections", type=int, default=2000)
     ap.add_argument("--requests", type=int, default=100000)
     ap.add_argument("--zones", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=1)
@@ -302,6 +421,8 @@ def main():
     rng = random.Random(o.seed)
     bad = fuzz_requests(o.engine, o.requests, rng, o.limit)
     bad += fuzz_zones(o.engine, o.zones, rng, o.limit)
+    if o.server:
+        bad += fuzz_tcp(o.server, o.connections, rng, o.limit)
     return 1 if bad else 0
 
 

@@ -4,11 +4,15 @@
 
 ### Added
 
-- **A program with module globals set at start is certified** (AGORA-1639): `: ( Channel i ) g ( make )`, `: Mutex g ( mutex_new )`. One such line left the whole program `unsupported`. Program.lean declares each global (`globals`: the function that makes it, its type), `C.Elab` builds the same declarations, and the claims are A3.6's: each `make` in order before `main`, then `main` from every start they can leave. A use of a global (an argument, a channel operation, a binding, a struct's field, a result) is a share of its own. The leak claim says that what the globals hold stays until the process ends. A global made by a function that can start a thread is refused, by `verify` too. The ledger row is `enc-globals`.
+- **A program with module globals set at start is certified** (AGORA-1639): `: ( Channel i ) g ( make )`, `: Mutex g ( mutex_new )`. One such line left the whole program `unsupported`. Program.lean declares each global (`globals`: the function that makes it, its type), `C.Elab` builds the same declarations, and the claims are A3.6's: each `make` in order before `main`, then `main` from every start they can leave. A use of a global (an argument, a channel operation, a binding, a struct's field, a result) is a share of its own. The leak claim says that what the globals hold stays until the process ends. Not certified: a global made by a function that can start a thread, and one of a type that does not synchronise itself in the model, which asks for a lock's or an `Arc`'s share (`Ty.sync`: a `Mutex`, a `Locked T`, a `Channel T`, an `Arc T`); the language's `Sync` marker is wider. The ledger row is `enc-globals`.
 
 ### Changed
 
 - **A library handle two threads may use at once is a lock share in the term** (AGORA-1639): `.lk .int` for a `Mutex`, a `Locked T`, an `Arc T`, an `Atomic`, a `TcpListener` (nurlc's `t` on the `ty` line), where it was a cell, `.cell .int`, which A3 calls not `Sync`. 114 terms of the corpus differ in that type alone, and no verdict changed.
+
+### Fixed
+
+- **A library function's lent result is not the caller's own** (AGORA-1664). The stub of `rc_get`, `arc_get` and `slice_at` said that the caller owns the result, and `slice_sub`'s option of a slice held nothing, though their summaries say what they lend. A program that read such a value after its source was changed or released was accepted, with only the library's functions assumed. `nurlc` refuses these programs itself, so no wrong certificate could be made from one; the certificate now refuses them on its own too. A stub whose summary says that the result may lend an argument, and that would say nothing of it, is not made. 102 of the repository's test programs lose a certificate that rested on such a stub, 62 of them programs that `nurlc` refuses; no example and no package does.
 
 ## [0.20.0] — 2026-12-23
 

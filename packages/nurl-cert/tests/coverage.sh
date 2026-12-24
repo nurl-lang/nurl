@@ -17,8 +17,9 @@
 # Prints the Markdown tables. --readme also writes them into
 # formal/README.md between its `coverage:begin` and `coverage:end` marks:
 # the table there is generated, not edited by hand. With the hole sweep, it
-# exits 1 when a probe nurlc rejects has M.safe or M.leak proved, and names
-# it (AGORA-1076).
+# exits 1 when a probe nurlc rejects has M.safe or M.leak proved, or is
+# accepted with only library functions assumed, and names it (AGORA-1076,
+# AGORA-1664).
 #
 #  Needs: build/nurlc, Lean, formal/ built (as nurl-cert_test.sh).
 #  Env:   NURL_CERT  a built nurl-cert (default: build/nurl-cert)
@@ -197,8 +198,16 @@ for f in sorted(os.listdir(src)):
     if not os.path.exists(mp):
         continue
     with open(mp, encoding='utf-8') as fh:
-        claims = {c['id']: c['status'] for c in json.load(fh).get('claims', [])}
+        man = json.load(fh)
+    claims = {c['id']: c['status'] for c in man.get('claims', [])}
     hit = [k for k in ('M.safe', 'M.leak') if claims.get(k) == 'proved']
+    # (AGORA-1664: or accepted with every function of its own translated: only
+    # library functions are assumed, so one of their stubs says too much - a
+    # lent result as the caller's own, say)
+    fns = man.get('coverage', {}).get('functions', [])
+    if not hit and man['program']['verdict'] == 'accepted' and fns \
+            and all(x['status'] in ('proved', 'conditional') for x in fns):
+        hit = ['accepted, only library functions assumed']
     if hit:
         bad.append(f[:-3] + ' (' + ', '.join(hit) + ')')
 print('; '.join(bad))
@@ -206,7 +215,7 @@ EOF2
 )" || { echo "coverage.sh: the scan of the rejected probes' claims did not run (python3, or a manifest it could not read)" >&2; exit 1; }
     if [ -n "$proved_rejected" ]; then
         guard=1
-        printf '\nA hole probe nurlc rejects has a memory claim proved (the model says something else than the code): %s.\n' \
+        printf '\nA hole probe nurlc rejects has a memory claim proved, or accepted with only library functions assumed (the model, or a stub, says something else than the code): %s.\n' \
             "$proved_rejected" >> "$table"
     fi
 done
