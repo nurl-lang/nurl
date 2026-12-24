@@ -615,6 +615,7 @@ class FnCheck:
         self.vcopy_temps = set() # temporaries that are a copy of an owned raw string binding's view
         self.view_src = {}       # a binding read out of a field of another -> that binding
         self.slot_vars = set()   # payload bindings of a library getter's option: a container's slot
+        self.called = set()  # the bindings and temporaries that hold a call's result
         self.call_mixed = set()  # the temporaries of calls whose result is the caller's own on some calls
         self.ret_fresh = False   # some return hands back a value of the function's own that holds something
         self.temp_none = {}      # a literal temporary -> it is an option's `None`
@@ -1572,14 +1573,14 @@ class FnCheck:
                 self.effect_deep(st, self.av_deep_at(av, a), ap, eff, line, a)
             return
         if (av.own == "O" and eff != "end" and (av.alias or av.loans)
-                and not (not path and eff in ("replace", "take"))):
+                and not (eff in ("replace", "take") and self.part_own(vid, path))):
             # a binding that owns its value on some paths and is a second
             # name of another value on the others (a `: ~` binding given a
             # field in one arm, a join of a fresh value and a field, a
             # binding of a call's result that is its own on some calls
             # only): what is done to its contents is done to what it may
             # name too - not its own release, its being given a new value
-            # or moved out whole
+            # or moved out whole, nor a field of a `: ~` binding given one
             for a in self.value_aliases(vid, av.alias):
                 if a[0] != vid:
                     self.effect(st, (a[0], a[1] + path), eff, line, depth + 1, weak)
@@ -1589,10 +1590,8 @@ class FnCheck:
             # runs what it read before. A field given a new value there is
             # the copy's own; what is done behind a pointer is done to both)
             if "*" in path or eff not in ("replace", "take"):
-                for a in sorted({self.loans[l][0] for l in av.loans if l in self.loans and self.loans[l][1] == "handle"}
-                                - set(av.alias), key=repr):
-                    if a[0] != vid and a[0] in self.fn.vars and self.is_value_place(self.fn.vars[vid].ty, a):
-                        self.effect(st, (a[0], a[1] + path), eff, line, depth + 1, weak)
+                for a in self.lent_handles(vid, av):
+                    self.effect(st, (a[0], a[1] + path), eff, line, depth + 1, weak)
         shown = self.agg_lends.get(vid)
         if shown and path and path[0] in shown and eff != "end":
             # a field of a literal temporary that shows a binding: what is
@@ -1892,17 +1891,48 @@ class FnCheck:
             out.append((tv, tuple(tp) + tuple(path[len(hp):])))
         return out
 
-    def would_kill(self, st, place, eff, loans, depth=0):
+    def part_own(self, vid, path):
+        """Binding `vid` owns its value on some runs and reads another's on
+        the others: is the part at `path` its own on every run, given a new
+        value or moved out?  The whole is, and so is a field of a `: ~`
+        binding: it holds a copy of the handles it reads, and what is stored
+        into that copy is the copy's."""
+        v = self.fn.vars[vid]
+        return not path or (v.kind == "local" and v.mut and "*" not in path)
+
+    def lent_handles(self, vid, av):
+        """The places `vid` holds a handle of without naming them (its
+        aliases): what it may be, where it owns nothing. A loan's place is
+        cut at PATH_MAX, and what lies below the cut has no type to tell it
+        by."""
+        ps = {self.loans[l][0] for l in av.loans if l in self.loans and self.loans[l][1] == "handle"} - set(av.alias)
+        return [a for a in sorted(ps, key=repr) if a[0] != vid and a[0] in self.fn.vars
+                and (len(a[1]) >= PATH_MAX or self.is_value_place(self.fn.vars[vid].ty, a))]
+
+    def would_kill(self, st, place, eff, loans, depth=0, seen=None):
+        """The `loans` that `eff` on `place` would end.  Asked of a place once,
+        however many names lead there (by a shorter way it may lead further)."""
         vid, path = place
         av = st.vals.get(vid)
-        if av is None or depth > 8:
+        seen = {} if seen is None else seen
+        if av is None or depth > 8 or seen.get(place, 9) <= depth:
             return set()
+        seen[place] = depth
         if av.own == "L":
             out = set()
             for a in av.alias:
-                out |= self.would_kill(st, (a[0], a[1] + path), eff, loans, depth + 1)
+                out |= self.would_kill(st, (a[0], a[1] + path), eff, loans, depth + 1, seen)
             return out
-        return {l for l in loans if l not in st.dead and l not in PSELF and l in self.loans and self.kills(eff, place, l)}
+        also = set()
+        swap = eff in ("replace", "take")
+        if av.own == "O" and (av.alias or av.loans) and not (swap and self.part_own(vid, path)):
+            # (what it reads where it owns nothing: as in `effect`)
+            more = [a for a in self.value_aliases(vid, av.alias) if a[0] != vid]
+            if not swap or "*" in path:
+                more += self.lent_handles(vid, av)
+            for a in more:
+                also |= self.would_kill(st, (a[0], a[1] + path), eff, loans, depth + 1, seen)
+        return also | {l for l in loans if l not in st.dead and l not in PSELF and l in self.loans and self.kills(eff, place, l)}
 
     # -- reads ------------------------------------------------------------------
     def check_live(self, st, av, line, what, held=False):
@@ -4129,7 +4159,7 @@ class FnCheck:
                           av.held, av.call)
         return st.vals[vid]
 
-    def handover(self, st, place):
+    def handover(self, st, place, dead0):
         """A store replacing a place whose old value a binding reads - the
         place itself, or a part of it - hands that old value over to the
         binding (MEMORY.md §7.6, agora #265): it owns it from here on.  A
@@ -4173,6 +4203,10 @@ class FnCheck:
             # (…and where another place it may read is replaced: codegen links
             # it to the binding that took the field's old value alone)
             if self.ho_on(av):
+                continue
+            # (…nor one whose borrow of the place had ended before the store:
+            # what a closure that ran gave the place since is not what it reads)
+            if any(l in dead0 and self.loans.get(l, (None,))[0] in here for l in av.loans):
                 continue
             # (…nor a binding codegen never linked to the place's variable
             # before this statement - one `=` gave a call's lend of it, `= o
@@ -4375,6 +4409,12 @@ class FnCheck:
                 # (agora #170).
                 self.part_gone(st, (vid, path))
         return True
+
+    def did_follows(self, st, vid, rv):
+        """`vid` is given what `rv` names: a part that one was given for
+        itself is no part of what the two are second names of."""
+        if rv is not None and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]:
+            st.did = st.did | {(vid, p) for (s, p) in st.did if s == rv[1][1]}
 
     def part_gone(self, st, place):
         """Part `place` was taken out of its owner: it is gone by each second
@@ -5941,6 +5981,14 @@ class FnCheck:
         return any(p[:cap + 1] == base and l2 in self.loans and self.loans[l2][0][0] == pv
                    and self.loans[l2][1] in ("handle", "ref") for p, l2 in held)
 
+    def note_called(self, vid, rv):
+        """`vid` is given `rv`: a call's result?  (By a `:` or, on some path,
+        by an `=`: it is one from there on.)"""
+        if rv is not None and (rv[0] == "call" or (
+                rv[0] == "use" and rv[1][0] == "v" and ("*" in rv[1][2] or (
+                    rv[1][1] in self.called and self.fn.vars[rv[1][1]].kind == "temp")))):
+            self.called.add(vid)
+
     def carry_call_lent(self, vid, rv):
         """A temporary given another's value whole (a value block's tail, a
         join's arm) is that call's result: the arguments it may hand back
@@ -6849,6 +6897,7 @@ class FnCheck:
         if k == "let":
             _, vid, rv, ln = s
             v = self.fn.vars[vid]
+            self.note_called(vid, rv)
             if rv is not None and rv[0] == "payload":
                 self.payload_bound.add(vid)
                 # (a program enum's payload: lent to the arm, read in place,
@@ -6889,11 +6938,14 @@ class FnCheck:
                 # owns its value on the others: what it selects is read
                 # before the move takes it, for the rule below - §2.2)
                 jalias = frozenset()
-                if (not v.mut and v.kind == "local" and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
+                if (v.kind == "local" and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
                         and self.fn.vars[rv[1][1]].kind == "temp"):
                     jsrc = st.vals.get(rv[1][1])
                     if jsrc is not None and jsrc.own == "O" and jsrc.alias:
-                        jalias = jsrc.alias
+                        # (a `: ~` binding: the fields alone. A store to a
+                        # field hands its readers the old value; a whole
+                        # value given another ends what reads it)
+                        jalias = frozenset(a for a in jsrc.alias if a[1]) if v.mut else jsrc.alias
                 new = self.rvalue(st, rv, ln, v.depth, v.ty, v.name, dest_vid=vid,
                                   lend_owner=(lambda x: True) if v.mut else (lambda x: False))
                 if jalias and new.own == "O" and not new.alias:
@@ -6998,8 +7050,11 @@ class FnCheck:
                 self.note_fresh(vid, rv, new)
                 self.closure_moved_into(st, rv, vid)
                 self.rehome(st, rv, vid)
+                if st.did:
+                    self.did_follows(st, vid, rv)
             return st
         if k == "assign":
+            dead0 = st.dead
             _, (vid, path), rv, ln = s
             v = self.fn.vars[vid]
             cur = st.vals.get(vid)
@@ -7074,6 +7129,7 @@ class FnCheck:
                                               and st.vals[x].own == "O" and not st.vals[x].loans)
                 psrc = rv[1][1] if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] else None
                 self.carry_call_lent(vid, rv)
+                self.note_called(vid, rv)
                 if (v.kind != "temp" and psrc is not None and self.fn.vars[psrc].kind == "local"
                         and not self.fn.vars[psrc].mut
                         and v.ty is not None and v.ty[0] not in VIEW_TYPES and v.ty[0] != "closure"
@@ -7199,7 +7255,7 @@ class FnCheck:
                 if cur is not None and cur.own in ("O", "P"):
                     # (the old value is released - unless a binding that reads
                     # it was handed it - and its `% Drop` runs: agora #766)
-                    if not self.handover(st, (vid, ())):
+                    if not self.handover(st, (vid, ()), dead0):
                         self.run_dtor(st, (vid, ()), v.ty, ln)
                     self.effect(st, (vid, ()), "replace", ln)
                 elif cur is not None and cur.own == "X":
@@ -7270,6 +7326,7 @@ class FnCheck:
                     st.gone = frozenset(g for g in st.gone if g[0] != vid)
                 if st.did:
                     st.did = frozenset(d for d in st.did if d[0] != vid)
+                    self.did_follows(st, vid, rv)
                 return st
             fty = self.ty_of_place((vid, path))
             if (fty is not None and path[0] not in ("*",) and not path[0].startswith(("#", "^"))
@@ -7370,16 +7427,18 @@ class FnCheck:
             vty = v.ty
             if cur is not None and cur.own == "L" and vty is not None and vty[0] == "named" and path[0] != "*":
                 # a struct cursor is a copy of the struct: its field store
-                # writes the copy; the value it replaced stays the owner's -
-                # unless a binding reads exactly that field: codegen hands
-                # it the old value (the field viewer, h196), which the slot
-                # the copy was read from still holds, until the copy is
-                # written back there (`putback`, agora #870)
+                # writes the copy; the value it replaced stays the owner's,
+                # and a binding that reads the field reads it on there -
+                # unless a call lent the copy, and a binding reads exactly
+                # that field: codegen hands it the old value (the field
+                # viewer, h196), which the slot the copy was read from still
+                # holds, until the copy is written back there (`putback`,
+                # agora #870)
                 fty0 = self.ty_of_place((vid, tuple(path)))
                 # (the reader's alias is flattened onto the copy's own sources)
                 rd = {frozenset({(vid, tuple(path))}),
                       frozenset((a, tuple(ap) + tuple(path)) for a, ap in cur.alias)}
-                if fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES and cur.alias and any(
+                if vid in self.called and fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES and cur.alias and any(
                         ov is not None and ov.own == "L" and self.fn.vars[ow].kind != "temp" and ov.alias in rd
                         for ow, ov in st.vals.items() if ow != vid):
                     st.pb = st.pb | {(vid, ln, tuple(path))}
@@ -7397,7 +7456,7 @@ class FnCheck:
                     st.gone = frozenset(g for g in st.gone if not (g[0] == vid and prefix(path, g[1])))
                 return st
             # (…and a field's old value, `= . h x v`: its `% Drop` runs)
-            if not self.handover(st, (vid, path)):
+            if not self.handover(st, (vid, path), dead0):
                 self.run_dtor(st, (vid, tuple(path)), self.ty_of_place((vid, tuple(path))), ln)
             self.effect(st, (vid, path), "replace", ln)
             if mf:

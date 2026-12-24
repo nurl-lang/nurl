@@ -1173,7 +1173,7 @@ raw @ string_commit String str i n → v {
     : i n ( string_len str )
     : i slen ( nurl_str_len sep )
     ? == slen 0 {
-        ( vec_push [String] out ( string_from ( string_data str ) ) )
+        ( vec_push [String] out ( string_clone str ) )
         ^ out
     } {}
 
@@ -1198,7 +1198,7 @@ raw @ string_commit String str i n → v {
 // byte boundaries, no regex.
 @ string_replace String str s from s to → String {
     : i flen ( nurl_str_len from )
-    ? == flen 0 { ^ ( string_from ( string_data str ) ) } {}
+    ? == flen 0 { ^ ( string_clone str ) } {}
 
     : i n ( string_len str )
     : String out ( _string_with_room n )

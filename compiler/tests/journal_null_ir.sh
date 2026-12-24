@@ -49,4 +49,13 @@ none "vec_data: no journal_forget of its null owner" vec_data__u8 'call void @nu
 none "fill: no journal_push of a raw-pointer binding" fill 'call void @nurl_journal_push\('
 none "fill: no free of a raw-pointer binding's slot" fill 'call void @nurl_free\('
 
+# A function that changes a field of its `inout` parameter leaves the caller's
+# registration alone, also when every function is kept (AGORA-1706).
+SRC="$SCRIPT_DIR/panic_after_inout_field_store.nu"
+for keep in "" --no-dce; do
+    (cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" $keep "$SRC") > "$WORK/j.ll" 2> "$WORK/j.err" \
+        || { echo "journal_null_ir: compiling $SRC failed:"; cat "$WORK/j.err"; exit 1; }
+    none "set: the caller's slot is not forgotten${keep:+ ($keep)}" set 'call void @nurl_journal_forget_slot\(ptr %r\)'
+done
+
 [ "$fails" -eq 0 ] && echo "journal_null_ir: all checks passed" || { echo "journal_null_ir: $fails check(s) failed"; exit 1; }

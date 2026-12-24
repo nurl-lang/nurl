@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.0] — 2026-12-24
+
+- `--share-port`: several processes serve on one port, one for each core.
+- `tests/bench.py` compares speed, latency and memory with NSD and Knot.
+- A referral has the address of a name server that only a wildcard below the
+  zone cut holds. The generated zones of `tests/differential.py` have such
+  servers now.
+- `--rate` lets as many responses go at once as it says, not one more.
+
 ## [0.5.0] — 2026-12-24
 
 - Response rate limiting (`--rate`): over UDP a network gets so many responses

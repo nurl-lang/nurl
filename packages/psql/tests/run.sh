@@ -177,6 +177,7 @@ server_settings() {
 live_checks() {
     limited "$WORK/live" || { echo "FAIL live_test exited with $?"; return 1; }
     limited "$WORK/session" || { echo "FAIL session_test exited with $?"; return 1; }
+    limited "$WORK/copy" || { echo "FAIL copy_test exited with $?"; return 1; }
     local out url rc
     out="$(PGPASSWORD="$PSQL_TEST_PASSWORD" limited "$WORK/psql" -h "$PSQL_TEST_HOST" -p "$PSQL_TEST_PORT" \
         -U "$PSQL_TEST_USER" -d "$PSQL_TEST_DB" --sslmode require -c "select 41 + 1 as answer")" ||
@@ -237,6 +238,7 @@ live() {
 
     build live tests/live_test.nu 1 & pids+=($!)
     build session tests/session_test.nu 1 & pids+=($!)
+    build copy tests/copy_test.nu 1 & pids+=($!)
     build psql src/main.nu & pids+=($!)
     build_quickstart & pids+=($!)
     join "${pids[@]}"

@@ -25,6 +25,7 @@ sudo dnsd --user nobody example.com example.com.zone example.org example.org.zon
 | `--tcp-connections <n>` | TCP connections at once; default 100. Each takes 70 KB from the start |
 | `--tcp-per-network <n>` | of one network; default 20 |
 | `--tcp-idle <seconds>` | for a request to be here whole, or a response taken; default 10 |
+| `--share-port` | let other processes serve on the port too (SO_REUSEPORT); see Speed |
 | `--check` | read the zones and end; exit code 1 if one is not good |
 
 SIGHUP reads every zone file again; the new zones are served if all of them
@@ -101,11 +102,12 @@ none. An OPT record that could be read gets one back, with the DO bit it had
   connection that is due first makes room for a new one, and a network with
   `--tcp-per-network` connections makes room among its own.
 - **Response rate limiting** (`src/rate.nu`): over UDP a network (/24 of IPv4,
-  /56 of IPv6) gets at most `--rate` responses a second of one kind: the
-  records of one name, NXDOMAIN of one zone, or any error. Of those over the
-  limit every second one is sent cut with TC, so that a real client can ask over
-  TCP, and the others not at all. The table has 65,536 rows and never grows. New
-  zones start with new limits.
+  /56 of IPv6) gets `--rate` responses a second of one kind: the records of one
+  name, NXDOMAIN of one zone, or any error. After a quiet second as many can go
+  at once, so no second has more than twice that many. Of those over the limit
+  every second one is sent cut with TC, no longer than its request, so that a
+  real client can ask over TCP, and the others not at all. The table has 65,536
+  rows and never grows. New zones start with new limits.
 
 ## Zone files
 
@@ -245,6 +247,34 @@ export NURL_CERT=../../build/nurl-cert NURL_FORMAL=../../formal
 ../../nurl.sh verify /tmp/server.cert --binary /tmp/server
 ../../nurl.sh verify /tmp/engine.cert --binary /tmp/engine
 ```
+
+## Speed
+
+dnsd answers on one thread. With `--share-port` several processes can serve on
+one address, one for each core, and the system spreads the clients over them;
+each has its own copy of the zones, its own rate limits and its own TCP
+connections.
+
+`tests/bench.py` compares it with NSD and Knot on one core each. On a virtual
+machine with 4 cores of a 2.1 GHz Xeon (dnsperf on the other three, response
+rate limiting off, the median of three runs):
+
+| | queries a second | mean latency | memory |
+|---|---:|---:|---:|
+| **10,000 hosts** | | | |
+| dnsd 0.6.0 | 305,000 | 3.9 ms | 12 MiB |
+| NSD 4.8.0, built with `--enable-recvmmsg` | 264,000 | 4.5 ms | 10 MiB |
+| Knot 3.3.4 | 192,000 | 1.0 ms | 10 MiB |
+| **1,000,000 hosts** | | | |
+| dnsd 0.6.0 | 243,000 | 4.9 ms | 231 MiB |
+| NSD 4.8.0, built with `--enable-recvmmsg` | 218,000 | 5.4 ms | 168 MiB |
+| Knot 3.3.4 | 170,000 | 1.1 ms | 338 MiB |
+
+The latency is that of 1,200 queries under way at once. Knot dropped 0.1% of
+them, the others none. Ubuntu 24.04's own NSD, built without recvmmsg, answers
+269,000 a second with 10,000 hosts.
+
+A zone of a million names loads in about a second.
 
 ## Tests
 

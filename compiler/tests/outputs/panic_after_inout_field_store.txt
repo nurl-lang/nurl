@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+0: drop 2 stopped
+1: drop 2 stopped
+2: drop 2 stopped
+3: drop 1 drop 1 stopped
+4: drop 2 stopped
+5: drop 2 stopped
+6: eat drop 1 stopped
+7: drop 1 stopped
+8: eat drop 1 stopped
+9: drop 1 stopped
+10: drop 2 ends

@@ -85,7 +85,7 @@ publishable = true
 [dependencies]
 http-router = { path = "../router", version = "0.2.0" }
 some-lib = { path = "../some-lib" }
-msg = "hello \"world\"\n"
+msg = "hello \"world\"\\n"
 `
 
     : !TomlValue TomlErr r ( toml_parse manifest )

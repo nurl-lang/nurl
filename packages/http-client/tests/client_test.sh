@@ -60,7 +60,7 @@ for _ in $(seq 1 50); do
 done
 
 echo "[4/4] drive the facade"
-"$WORK/client" --http-port "$HTTP_PORT" --https-port "$HTTPS_PORT"
+"$WORK/client" --http-port "$HTTP_PORT" --https-port "$HTTPS_PORT" --cert "$WORK/cert.pem" --key "$WORK/key.pem"
 RC=$?
 
 if [ "$RC" != 0 ]; then

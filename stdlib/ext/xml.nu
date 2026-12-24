@@ -283,12 +283,12 @@ $ `stdlib/core/vec.nu`
 
 @ xml_tag Xml x → ?String {
     ? != . x kind 1 { ^ @ ?String { F # String 0 } } {}
-    ^ @ ?String { T ( string_from ( string_data . x tag ) ) }
+    ^ @ ?String { T ( string_clone . x tag ) }
 }
 
 @ xml_text_value Xml x → ?String {
     ? != . x kind 0 { ^ @ ?String { F # String 0 } } {}
-    ^ @ ?String { T ( string_from ( string_data . x text ) ) }
+    ^ @ ?String { T ( string_clone . x text ) }
 }
 
 @ xml_child_count Xml x → i {
@@ -313,7 +313,7 @@ $ `stdlib/core/vec.nu`
     ? < hit 0 { ^ @ ?String { F # String 0 } } {}
     : ?XmlAttr ho ( vec_get [XmlAttr] . x attrs hit )
     ^ ?? ho {
-        T a → @ ?String { T ( string_from ( string_data . a value ) ) }
+        T a → @ ?String { T ( string_clone . a value ) }
         F → @ ?String { F # String 0 }
     }
 }
@@ -589,10 +589,12 @@ $ `stdlib/core/vec.nu`
     ? == ( nurl_str_at src n p ) 60 {  // '<' → element
         ^ ( __xml_parse_element src p n depth )
     } {}
-    // text run up to the next '<'
+    // text run up to the next '<', with the white space it begins with
+    : ~ i from p
+    ~ & > from pos ( __xml_is_space ( nurl_str_at src n - from 1 ) ) { = from - from 1 }
     : i lt ( __xml_find_lit src p n `<` )
     : i tend ? < lt 0 n lt
-    : String txt ( __xml_decode_text src n p - tend p )
+    : String txt ( __xml_decode_text src n from - tend from )
     ^ @ __XmlNode { ( __xml_mk_text txt ) tend 1 }
 }
 

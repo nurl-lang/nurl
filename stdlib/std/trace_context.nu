@@ -287,13 +287,30 @@ $ `stdlib/std/random.nu`
 
 // ── hex ────────────────────────────────────────────────────────────
 
-@ __tctx_hex_push String out u64 v i digits → v {
-    : ~ i shift * 4 - digits 1
-    ~ >= shift 0 {
-        : i d # i & >> v shift # u64 15
-        ( string_push_char out ? < d 10 + 48 d + 87 d )
-        = shift - shift 4
+// Eight digits of the low 32 bits at once: each half byte into a byte of its
+// own, the last digit's lowest, and 48 added to it, or 87 where it is over 9.
+@ __tctx_hex8 * u p i at i v → v {
+    : ~ i x & v 4294967295
+    = x & | x << x 16 281470681808895
+    = x & | x << x 8 71777214294589695
+    = x & | x << x 4 1085102592571150095
+    : i over & >> + x 434041037028460038 4 72340172838076673
+    = x + + x 3472328296227680304 * over 39
+    : ~ i k 0
+    ~ < k 8 {
+        = . p + at k # u & >> x - 56 * k 8 255
+        = k + k 1
     }
+}
+
+@ __tctx_hex16 * u p i at u64 v → v {
+    ( __tctx_hex8 p at # i >> v 32 )
+    ( __tctx_hex8 p + at 8 # i & v # u64 4294967295 )
+}
+
+@ __tctx_hex_push String out u64 v → v {
+    ( __tctx_hex16 ( string_reserve_at out 16 ) 0 v )
+    ( string_commit out 16 )
 }
 
 @ __tctx_digit i c → i {
@@ -317,14 +334,14 @@ $ `stdlib/std/random.nu`
 
 @ trace_id_hex SpanContext c → String {
     : String out ( string_with_cap 32 )
-    ( __tctx_hex_push out . c hi 16 )
-    ( __tctx_hex_push out . c lo 16 )
+    ( __tctx_hex_push out . c hi )
+    ( __tctx_hex_push out . c lo )
     ^ out
 }
 
 @ span_id_hex SpanContext c → String {
     : String out ( string_with_cap 16 )
-    ( __tctx_hex_push out . c span 16 )
+    ( __tctx_hex_push out . c span )
     ^ out
 }
 
@@ -349,13 +366,19 @@ $ `stdlib/std/random.nu`
 }
 
 @ traceparent_push String out SpanContext c → v {
-    ( string_push_str out `00-` )
-    ( __tctx_hex_push out . c hi 16 )
-    ( __tctx_hex_push out . c lo 16 )
-    ( string_push_char out 45 )
-    ( __tctx_hex_push out . c span 16 )
-    ( string_push_char out 45 )
-    ( __tctx_hex_push out # u64 & . c flags | TRACE_SAMPLED TRACE_RANDOM 2 )
+    : *u p ( string_reserve_at out __TRACEPARENT_LEN )
+    = . p 0 # u 48
+    = . p 1 # u 48
+    = . p 2 # u 45
+    ( __tctx_hex16 p 3 . c hi )
+    ( __tctx_hex16 p 19 . c lo )
+    = . p 35 # u 45
+    ( __tctx_hex16 p 36 . c span )
+    = . p 52 # u 45
+    = . p 53 # u 48
+    // (Two flags: one digit.)
+    = . p 54 # u + 48 & . c flags | TRACE_SAMPLED TRACE_RANDOM
+    ( string_commit out __TRACEPARENT_LEN )
 }
 
 // What the two headers' values name. An absent header is an empty slice; a

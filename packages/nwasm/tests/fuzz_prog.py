@@ -142,7 +142,13 @@ class Gen:
         for k, t in enumerate(g.params):
             a += self.expr(t, d - 1) + (["i32.const 3", "i32.and"] if g.rec and k == 0 else [])
         if r.random() < 0.2:
-            return a + [f"i32.const {g.idx}", f"call_indirect (type $t{g.idx})"]
+            # the index in a register half of the time; in a risky program now
+            # and then an entry of another type, a null one or none at all
+            k = r.randrange(10) if self.risky and r.random() < 0.1 else g.idx
+            i = [f"i32.const {k}"]
+            if r.random() < 0.5:
+                i = self.expr("i32", 1) + ["i32.const 0", "i32.and"] + i + ["i32.or"]
+            return a + i + [f"call_indirect (type $t{g.idx})"]
         return a + [f"call $f{g.idx}"]
 
     def charge(self, n):
@@ -436,7 +442,7 @@ class Gen:
         main[0] += " (local $p i32)"
         r2 = random.Random(r.random())
         data = "".join(f"\\{r2.randrange(256):02x}" for _ in range(256))
-        head = ["(module", "(memory 1)", f'(data (i32.const 0) "{data}")', f"(table {nf} funcref)",
+        head = ["(module", "(memory 1)", f'(data (i32.const 0) "{data}")', f"(table {nf + 1} funcref)",
                 "(elem (i32.const 0) " + " ".join(f"$f{k}" for k in range(nf)) + ")"]
         head += [f"(global (mut {t}) ({t}.const {k + 3}))" for k, t in enumerate(self.gty)]
         head += ["(global $chk (mut i64) (i64.const 14695981039346656))"]

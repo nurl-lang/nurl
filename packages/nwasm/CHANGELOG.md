@@ -1,5 +1,72 @@
 # Changelog
 
+## [3.4.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **`call_indirect` passes its arguments in registers** (AGORA-1698). Tier 8
+  compared the table entry's signature inline, but then called through memory:
+  arguments into the window, the callee's wrapper loading them again, the
+  result back the same way, and three registers restored on both sides. Every
+  function index now has a descriptor, its signature's id beside its register
+  entry, and the id is there only once the entry is. A call through the table
+  is an index check, one comparison and `call [descriptor + 8]`, with
+  arguments and result where a direct call has them.
+- A call no longer passes the address of the caller's window. A
+  register-argument function has nothing to look up there, so it pushes one
+  register less.
+
+  Instructions of generated code in the 25 benchmark rows against 3.3.0; every
+  row not named is within 2 %:
+
+  | | NURL | C | Rust |
+  | :-- | --: | --: | --: |
+  | dynamic_method_mix | 0.68 | 0.65 | 0.66 |
+  | captured_closure_queue | 0.75 | 0.70 | 0.72 |
+  | fib | 0.91 | 0.91 | 0.90 |
+  | json_parse | 0.94 | 0.97 | 0.96 |
+  | geometric mean, all rows | 0.967 | 0.963 | 0.964 |
+
+## [3.3.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Added
+
+- **Modules are validated** (`src/validate.nu`, AGORA-1682). nwasm used to
+  trust the operand stack of a function body, as code that a compiler wrote
+  allows. Each body now goes through the specification's validation algorithm
+  before it is predecoded for its first call, and one that is not valid traps:
+  `invalid function 3: type mismatch (at byte 157)`. The generated code is the
+  same as before; the start of a program costs 4 to 7 % more instructions, 0.6
+  to 6 million in the benchmark rows.
+- `nwasm validate <module.wasm>` checks a whole module and runs nothing.
+- The official WebAssembly test suite is part of `tests/run.sh`
+  (`tests/spec.py`): 1.0, 2.0 and the supported proposals, 46 920 assertions on
+  each engine. `tests/fuzz_valid.py` compares the validator's verdict on random
+  and mutated modules with that of `wasm-tools validate`.
+
+### Fixed
+
+- The decoder refuses what the specification calls malformed or invalid: the
+  version, sections out of order, twice, or longer or shorter than their
+  content, integers with too many bytes or bits, unknown value types, limits
+  with a minimum above the maximum, indices of functions, types, tables and
+  memories that do not exist, constant expressions of the wrong type, exports
+  of the same name, names that are not UTF-8, a start function with parameters
+  or results.
+- A memory or a table declared with a maximum of 0 could grow: 0 was taken for
+  "no maximum".
+- A data section that ends inside a segment made the decoder stop with a panic
+  instead of an error.
+- A function that declares a run of more locals than its code has bytes left
+  was refused (`bad local run length`), and one that declares fewer had them
+  written out while decoding, called or not: a small module could name enough
+  of them to exhaust the memory. They are counted now, and written out for a
+  function that runs.
+
 ## [3.2.0] — 2026-12-24
 
 Requires NURL 0.106.0.

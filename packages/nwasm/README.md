@@ -22,6 +22,9 @@ nwasm run [--dir <path>]… [--env NAME=VALUE]… [--fuel N] [--allow-gpu] [--al
 
 # Direct mode: invoke an exported function with integer / float args
 nwasm run --invoke <export> <module.wasm> [args…]
+
+# Check a module and run nothing: exit code 1 and the reason when it is not valid
+nwasm validate <module.wasm>
 ```
 
 ```sh
@@ -43,7 +46,8 @@ nwasm run --invoke max  max.wasm 3 9           # → 9
 **Decoder** (`src/module.nu`) — magic/version, LEB128 (signed + unsigned), the
 type / import / function / table / memory / global / export / start / element /
 code / data sections, and the custom `name` section (function names for trap
-backtraces). Non-function imports and externref tables are clean decode errors.
+backtraces). Imports other than functions and more than one table are clean
+decode errors.
 Unknown sections are skipped.
 
 **Interpreter** (`src/interp.nu`) — a stack machine over 64-bit integer cells,
@@ -135,9 +139,12 @@ guest's heap.
 Proposals supported: multi-value, bulk memory, reference types, sign extension,
 threads/atomics, saturating float→int conversion.
 
-The test suite runs hand-encoded modules whose expected results were produced by
-the reference `wasmtime`, so the runtime is verified against an independent
-implementation, and is ASan-clean.
+The official WebAssembly test suite passes on every engine: the 1.0 and 2.0
+suites and those of the proposals above, 46 920 assertions on each. Left out are
+the modules nwasm cannot instantiate (they import a table, a memory or a global,
+or have more than one table) and the tests of the text format. The package's own
+suites run modules whose expected results the reference `wasmtime` produced, and
+are ASan-clean.
 
 ## Robustness against hostile input
 
@@ -145,6 +152,14 @@ The decoder and interpreter are hardened against malformed / adversarial
 modules: **every input is memory-safe and terminates** — no input hangs the
 decoder or corrupts memory. Concretely:
 
+- **only valid code runs**: the decoder checks the whole module's structure
+  (order and size of the sections, integers in their shortest-enough encoding,
+  types, limits, indices, constant expressions), and each function's body is
+  validated by the specification's algorithm (`src/validate.nu`) before it is
+  predecoded for its first call. Both JIT tiers rely on it: every value on the
+  operand stack is there and has the type its instruction expects. A function
+  that is not valid traps when it is called; `nwasm validate <module.wasm>`
+  checks all of a module and runs nothing;
 - every vector length / count is validated against the bytes physically
   remaining before anything is allocated (a 10-byte module cannot request a
   2³²-element buffer), and `mem.min` / `table.min` / per-function locals are
@@ -170,7 +185,8 @@ decoder or corrupts memory. Concretely:
   twenty bits;
 - the `env`/GPU import surface is opt-in (`--allow-gpu`), off by default.
 
-This is validated by an ASan-instrumented mutation fuzzer plus an exhaustive
+`tests/fuzz_valid.py` compares the verdict with the reference's on random and
+mutated modules. The decoder was run under an ASan-instrumented mutation fuzzer and an exhaustive
 prefix (truncation) sweep of the whole corpus — 7 206 runs over six modules in
 the last pass, **zero crashes, zero hangs** — and locked in by
 `tests/hardening_test.nu`. The sweep is re-run against every change to the
@@ -347,7 +363,12 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   the memory entry every other caller uses. Call sites are `call rel32`,
   linked to the callee when it is compiled — every function's code lives in
   one address-space reservation, so every link reaches. Leaves that need no
-  frame get none. `call_indirect` checks the signature inline.
+  frame get none. `call_indirect` passes its arguments in registers as well:
+  every function has a two-word descriptor, its signature's id and its
+  register entry, and the id is filled in only once the entry exists. One
+  comparison therefore stands for null entry, signature, import and "not
+  compiled yet"; whatever it refuses goes through the memory entry or the
+  bridge, which traps with the interpreter's message.
 - **Instruction selection.** Division and remainder by a constant become
   shifts or a multiply by the reciprocal; `memory.copy` / `memory.fill` run
   inline when the ranges are in bounds; a compare feeding the selects behind

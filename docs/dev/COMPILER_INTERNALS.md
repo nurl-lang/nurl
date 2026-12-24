@@ -675,6 +675,7 @@ generated from.
 | `g_call_mo_at` | :721 | `eng_apply_call`, `eng_apply_call_do` | …and where its result holds each whole, (argument, path, on every return): eng_call_mo |
 | `g_call_nest` | :199 | `__gen_call_nested` | how many calls deep the expression being compiled is (__gen_call_nested) |
 | `g_call_own_slc` | :40122 | `gen_mem_dup`, `mem_capture_hown`, `mem_clo_ret_own_slice`, `mem_clo_ret_own_slice_copy` +2 | The register (`%rN`, its N) of the own bit captured right after the last call, for a slice from a callee … |
+| `g_call_plain` | :4827 | `gen_call_body` | Was every argument of the call just generated a number? |
 | `g_call_proots` | :4841 | `gen_call_body` | …and the roster a return of the call reads for what this function lends back: an argument that is itself a … |
 | `g_call_retms_mine` | :2981 | `gen_call`, `gen_call_body` | 1 once the call gen_call is compiling has reached its own `retclom` answer (gen_call drops the channel when … |
 | `g_call_retms_set` | :2980 | `gen_call`, `gen_call_body` | 1 while `__last_call_ret_ms__` holds the closures the last call hands back |
@@ -1244,6 +1245,7 @@ generated from.
 | `g_func_count` | :2795 | `__gen_call_kwargs_body`, `__gen_closure_expr`, `main`, `store_closure_func` | Count of closure functions stored |
 | `g_fv_pidx` | :541 | `eng_fn_read` | …its number among the parameters, -1 if it is none |
 | `g_fv_ty` | :540 | `eng_fn_read` | the function being read: each variable's type |
+| `g_fview_n` | :61690 | `__fview_note` | The viewers noted in this module so far (__fview_note). |
 | `g_fx` | :668 | `eng_check_fn` | per variable of the function: FX_* bits |
 | `g_fx_agg` | :670 | `eng_check_fn` | …a literal temporary: the bindings it shows and has not taken (a set of element * 2^32 + variable) |
 | `g_fx_fetaken` | :675 | `eng_check_fn` | per `~` loop element: the place its loop took over + 1, 0 none (check.py's fe_taken) |
@@ -1319,6 +1321,7 @@ generated from.
 | `g_iter_refused` | :57394 | `__iter_refused_note`, `walk_release` | Where a closure that changes a container a `~` loop iterates was refused, run inside that loop … |
 | `g_iter_resolved` | :57410 | `resolve_pending_iter_mut` | 1 once resolve_pending_iter_mut has run: the by-name answers are known, and a walk parked until the summaries … |
 | `g_jn_head` | :537 | `fe_round`, `stmt_loop` | 1: the join being made is a loop head's with a round (av_join, held_new) |
+| `g_jmv_n` | :5172 | `__jpb_ask` | How many answers on a join's binding codegen asked of the engine: did it take its owners for good (`@.__nurl_jmv.<n>`, `__jpb_emit_answers`, `__eng_answer_join`)? |
 | `g_join_aat` | :5140 | `__join_arm_enter` | …where that join starts, when only its text says whether its value is taken (it heads a statement: … |
 | `g_join_adepth` | :5135 | `__join_arm_enter`, `gen_block_expr`, `gen_cond`, `gen_match` | The arm of a join the next `?` / `??` — or the block it ends — is the value of: `g_join_adepth` the depth … |
 | `g_join_ascope` | :5136 | `__join_arm_enter` |  |
@@ -1822,6 +1825,7 @@ generated from.
 | `g_type_count` | :2794 | `main`, `store_closure_type` | Count of closure types stored |
 | `g_type_emit_base` | :2797 | `main` | Next type index to emit |
 | `g_type_layouts` | :3455 | `main` | Type layout metadata precedes cleanup decisions; IR definitions retain their source ordering. This table owns … |
+| `g_ud_flag_owned` | :61688 | `__mem_udrop_bind_flag`, `mem_udrop_flag_set` | Was the drop flag mem_udrop_flag_set wrote last set by a constant that says the binding owns its value? |
 | `g_udargs_set` | :3696 | `gen_call_body` | 1 while `__last_call_udargs__` holds the arguments of the call made last (gen_call), so the next call clears … |
 | `g_udfn_memo` | :3689 | `__udrop_fns`, `walk_release` | __udrop_fns's answers, per lowered type (the bar list, `-` for none). |
 | `g_udrop_noinit` | :3316 | `__mb_tmp_owner`, `gen_let_or_struct`, `gen_match`, `mem_own_add_user_drop` | Set by a `:` binding just before registering its value: the binding rule stores the drop flag itself, so … |
@@ -1851,6 +1855,7 @@ generated from.
 | `g_use_sltmask8` | :215 | `mem_propagate_call_ret_markers` | a call of nurl_v128_sltmask8 (defined at module end, only then) |
 | `g_use_taken_check` | :3165 | `__clo_taken_check` | …and the taken-capture check (__clo_taken_check). |
 | `g_use_vec_drop_dtor` | :3187 | `__vec_drop_fn` |  |
+| `g_use_view_take` | :3164 | `__fs_viewers_take` | 1 once a field store asked a viewer to take the old value over (__fs_viewers_take): @__nurl_view_take is … |
 | `g_user_drop_seen` | :1089 | `emit_dyn_drop_fn`, `scan_impl_decl` | 1 once the program declares a `% Drop` impl of its own (scan_impl_decl): until then no type has one, and the … |
 | `g_ut_gen` | :4865 | `bck_unsafe_ctx` |  |
 | `g_ut_res` | :4866 | `bck_unsafe_ctx` |  |
@@ -1882,6 +1887,7 @@ generated from.
 | `g_walk_raw_only` | :3010 | `main` | 1 (`--walk-raw-only`): g_bck_rec_off is set per function, rows recorded only in a body that may use raw … |
 | `g_wide_struct` | :5541 | `__note_struct_field`, `__udrop_regty` | Set once a struct field is itself a wide vector: from then on every function is looked at for indirect calls … |
 | `g_win_done` | :3534 | `__gen_closure_expr`, `bck_flush_moves`, `gen_call`, `gen_fn_decl_concrete` | Calls completed since the walk last recorded a statement's effects. |
+| `g_wk_seen` | :970 | `would_kill` | the places would_kill has asked, each with how many names it came by |
 | `g_wl_n` | :112855 | `__wl_open` |  |
 | `g_wl_syms` | :112854 | `__wl_open` | A list built in place: a scope of g_wl_syms whose one entry `l` grows in its own buffer, where a list rebuilt … |
 | `g_word_sets` | :112818 | `sym_word_set` | The words of the value `base suffix` has in table `h` (a space-separated list: an enum's `__variants`) as a … |

@@ -32,6 +32,9 @@ $ `stdlib/core/rcbox.nu`
 
 & `c` @ nurl_atomic_i64_store sync *u p i v → v
 
+// …which only lets go what was written before it: the end of a spin lock.
+& `c` @ nurl_atomic_i64_store_release sync *u p i v → v
+
 & `c` @ nurl_atomic_i64_fetch_add sync *u p i d → i
 
 & `c` @ nurl_atomic_i64_swap sync *u p i v → i

@@ -32,7 +32,8 @@ $ `files.nu`
 : i O_CHECK 5  // 1: read the zones and end
 : i O_LISTEN 6  // how many addresses were named
 : i O_ZONES 7  // how many zones
-: i O_SLOTS 8
+: i O_SHARED 8  // 1: other processes may have the port too
+: i O_SLOTS 9
 
 @ usage → v {
     ( nurl_print `dnsd — an authoritative DNS server\n\nusage: dnsd [options] <zone> <file> [<zone> <file>]...\n\n` )
@@ -43,6 +44,7 @@ $ `files.nu`
     ( nurl_print `  --tcp-connections <n>  at once; default 100\n` )
     ( nurl_print `  --tcp-per-network <n>  at once from one network; default 20\n` )
     ( nurl_print `  --tcp-idle <seconds>   for a request to be here whole, or a response taken;\n                         default 10\n` )
+    ( nurl_print `  --share-port           let other processes serve on the port too, one a core\n                         (SO_REUSEPORT)\n` )
     ( nurl_print `  --check                read the zones, say what is wrong, and end\n` )
     ( nurl_print `  --version, --help\n\nSIGHUP reads the zone files again and serves them if every one is good.\nSIGTERM and SIGINT end the server.\n` )
 }
@@ -90,7 +92,7 @@ $ `files.nu`
 @ _option_words s arg → i {
     ? | ( is arg `--listen` ) ( is arg `--user` ) { ^ 2 } {}
     ? >= ( _number_slot arg ) 0 { ^ 2 } {}
-    ^ ? ( is arg `--check` ) 1 0
+    ^ ? | ( is arg `--check` ) ( is arg `--share-port` ) 1 0
 }
 
 @ _say_of s what s arg → v {
@@ -117,6 +119,7 @@ $ `files.nu`
     } {}
     ? ( is arg `--listen` ) { ( put o O_LISTEN + ( num o O_LISTEN ) 1 ) } {}
     ? ( is arg `--check` ) { ( put o O_CHECK 1 ) } {}
+    ? ( is arg `--share-port` ) { ( put o O_SHARED 1 ) } {}
     ^ 0
 }
 
@@ -214,9 +217,9 @@ $ `files.nu`
 // ── sockets ─────────────────────────────────────────────────────
 
 // Open UDP and TCP on `addr`; the numbers go to `udp` and `tcp`.
-@ _open_on s addr i port ( Vec i ) udp ( Vec i ) tcp → b {
-    : i a ( host_udp_open addr port F )
-    : i b ( host_tcp_open addr port F )
+@ _open_on s addr i port b shared ( Vec i ) udp ( Vec i ) tcp → b {
+    : i a ( host_udp_open addr port shared )
+    : i b ( host_tcp_open addr port shared )
     ( vec_push [i] udp a )
     ( vec_push [i] tcp b )
     : i bad ? < a 0 a b
@@ -232,7 +235,8 @@ $ `files.nu`
 
 @ open_sockets ( Vec i ) o ( Vec i ) udp ( Vec i ) tcp → b {
     : i port ( num o O_PORT )
-    ? == ( num o O_LISTEN ) 0 { ^ ( _open_on `` port udp tcp ) } {}
+    : b shared != ( num o O_SHARED ) 0
+    ? == ( num o O_LISTEN ) 0 { ^ ( _open_on `` port shared udp tcp ) } {}
     : i argc ( nurl_argv_count )
     : ~ b good T
     : ~ i k 1
@@ -240,7 +244,7 @@ $ `files.nu`
         : s arg ( nurl_argv_get k )
         ? ( is arg `--listen` ) {
             : s addr ( nurl_argv_get + k 1 )
-            : b ok ( _open_on addr port udp tcp )
+            : b ok ( _open_on addr port shared udp tcp )
             = good & good ok
         } {}
         = k + k ? == ( _option_words arg ) 1 1 2
@@ -381,10 +385,13 @@ $ `files.nu`
 
 @ _rate_limits ( Vec i ) o → ( Vec i ) {
     : ( Vec i ) lim ( vec_new [i] )
-    ( zeros lim 3 )
+    ( zeros lim 4 )
     ( put lim LIM_SEED ( host_random ) )
     : i rate ( num o O_RATE )
-    ( put lim LIM_INTERVAL ? > rate 0 ( _quotient SECOND rate ) 0 )
+    // rounded up, so that a second never has more than `rate` of them
+    : i interval ? > rate 0 ( _quotient - + SECOND rate 1 rate ) 0
+    ( put lim LIM_INTERVAL interval )
+    ( put lim LIM_WINDOW * interval rate )
     ^ lim
 }
 

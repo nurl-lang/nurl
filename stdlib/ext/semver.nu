@@ -197,8 +197,8 @@ $ `stdlib/core/vec.nu`
 @ semver_clone Semver v → Semver {
     ^ @ Semver {
         . v major . v minor . v patch
-        ( string_from ( string_data . v prerelease ) )
-        ( string_from ( string_data . v build ) )
+        ( string_clone . v prerelease )
+        ( string_clone . v build )
     }
 }
 

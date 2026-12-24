@@ -1,0 +1,310 @@
+# version v1.64.0
+# section	group	feature	status	note (tools/compliance.py)
+Traces	[TracerProvider](specification/trace/api.md#tracerprovider-operations)	Create TracerProvider	+	`otel_start`; a program has one
+Traces	[TracerProvider](specification/trace/api.md#tracerprovider-operations)	Get a Tracer	+	`otel_scope`
+Traces	[TracerProvider](specification/trace/api.md#tracerprovider-operations)	Get a Tracer with schema_url	-
+Traces	[TracerProvider](specification/trace/api.md#tracerprovider-operations)	Get a Tracer with scope attributes	-
+Traces	[TracerProvider](specification/trace/api.md#tracerprovider-operations)	Associate Tracer with InstrumentationScope	+
+Traces	[TracerProvider](specification/trace/api.md#tracerprovider-operations)	Safe for concurrent calls	+
+Traces	[TracerProvider](specification/trace/api.md#tracerprovider-operations)	Shutdown (SDK only required)	+	`otel_shutdown`, and by itself however the program ends
+Traces	[TracerProvider](specification/trace/api.md#tracerprovider-operations)	ForceFlush (SDK only required)	+	`otel_flush`
+Traces	[Trace / Context interaction](specification/trace/api.md#context-interaction)	Get active Span	+	`trace_span_current`
+Traces	[Trace / Context interaction](specification/trace/api.md#context-interaction)	Set active Span	+	a span is current for its scope; `trace_async_enter`
+Traces	[Tracer](specification/trace/api.md#tracer-operations)	Create a new Span	+	`trace_span`, `trace_span_kind`, `trace_span_with`
+Traces	[Tracer](specification/trace/api.md#tracer-operations)	Documentation defines adding attributes at span creation as preferred	+
+Traces	[Tracer](specification/trace/api.md#tracer-operations)	Get active Span	+	`trace_span_current`
+Traces	[Tracer](specification/trace/api.md#tracer-operations)	Mark Span active	+
+Traces	[Tracer](specification/trace/api.md#tracer-operations)	Safe for concurrent calls	+
+Traces	[SpanContext](specification/trace/api.md#spancontext)	IsValid	+	`span_context_valid`
+Traces	[SpanContext](specification/trace/api.md#spancontext)	IsRemote	+	`span_context_remote`
+Traces	[SpanContext](specification/trace/api.md#spancontext)	Conforms to the W3C TraceContext spec	+	the W3C's own test suite runs in CI
+Traces	[SpanContext](specification/trace/api.md#spancontext)	[Support W3C Trace Context Level 2 randomness](specification/trace/sdk.md#traceid-randomness)	+
+Traces	[Span](specification/trace/api.md#span)	Create root span	+	`TraceSpec.root`
+Traces	[Span](specification/trace/api.md#span)	Create with default parent (active span)	+
+Traces	[Span](specification/trace/api.md#span)	Create with parent from Context	+	`TraceSpec.parent`, a `SpanContext`
+Traces	[Span](specification/trace/api.md#span)	No explicit parent Span/SpanContext allowed	-	a parent is given as a `SpanContext`: what else a context carries has a `FiberLocal` of its own
+Traces	[Span](specification/trace/api.md#span)	SpanProcessor.OnStart receives parent Context	-
+Traces	[Span](specification/trace/api.md#span)	UpdateName	+	`trace_name`
+Traces	[Span](specification/trace/api.md#span)	User-defined start timestamp	+	`TraceSpec.start_ns`
+Traces	[Span](specification/trace/api.md#span)	[Create with span type](specification/trace/api.md#span-type)	+	`trace_span_kind`
+Traces	[Span](specification/trace/api.md#span)	End	+	when its scope does, or `trace_end`
+Traces	[Span](specification/trace/api.md#span)	End with timestamp	+	`trace_end_at`
+Traces	[Span](specification/trace/api.md#span)	IsRecording	+	`trace_recording`
+Traces	[Span](specification/trace/api.md#span)	IsRecording becomes false after End	+
+Traces	[Span](specification/trace/api.md#span)	Set status with StatusCode (Unset, Ok, Error)	+	`trace_ok`, `trace_error`
+Traces	[Span](specification/trace/api.md#span)	Safe for concurrent calls	+
+Traces	[Span](specification/trace/api.md#span)	events collection size limit	+
+Traces	[Span](specification/trace/api.md#span)	attribute collection size limit	+
+Traces	[Span](specification/trace/api.md#span)	links collection size limit	+
+Traces	[Span](specification/trace/api.md#span)	[SpanProcessor.OnEnding](specification/trace/sdk.md#onending)	-
+Traces	[Span attributes](specification/trace/api.md#set-attributes)	SetAttribute	+
+Traces	[Span attributes](specification/trace/api.md#set-attributes)	String type	+
+Traces	[Span attributes](specification/trace/api.md#set-attributes)	Boolean type	+
+Traces	[Span attributes](specification/trace/api.md#set-attributes)	Double floating-point type	+
+Traces	[Span attributes](specification/trace/api.md#set-attributes)	Signed int64 type	+
+Traces	[Span attributes](specification/trace/api.md#set-attributes)	Array of primitives (homogeneous)	+
+Traces	[Span attributes](specification/trace/api.md#set-attributes)	`null` values documented as invalid/undefined	N/A	an attribute's value has a type
+Traces	[Span attributes](specification/trace/api.md#set-attributes)	Unicode support for keys and string values	+	what is not UTF-8 gets U+FFFD
+Traces	[Span linking](specification/trace/api.md#specifying-links)	Links can be recorded on span creation	+
+Traces	[Span linking](specification/trace/api.md#specifying-links)	Links can be recorded after span creation	+
+Traces	[Span linking](specification/trace/api.md#specifying-links)	Links order is preserved	+
+Traces	[Span events](specification/trace/api.md#add-events)	AddEvent	+
+Traces	[Span events](specification/trace/api.md#add-events)	Add order preserved	+
+Traces	[Span events](specification/trace/api.md#add-events)	Safe for concurrent calls	+
+Traces	[Span exceptions](specification/trace/api.md#record-exception)	RecordException	N/A	no exceptions; a panic that ends a span is recorded as its exception event
+Traces	[Span exceptions](specification/trace/api.md#record-exception)	RecordException with extra parameters	N/A
+Traces	[Sampling](specification/trace/sdk.md#sampling)	[Sampler.Shutdown](specification/trace/sdk.md#shutdown-1)	-
+Traces	[Sampling](specification/trace/sdk.md#sampling)	Allow samplers to modify tracestate	+
+Traces	[Sampling](specification/trace/sdk.md#sampling)	ShouldSample gets full parent Context	-	it gets the parent's `SpanContext`
+Traces	[Sampling](specification/trace/sdk.md#sampling)	Sampler: JaegerRemoteSampler	-
+Traces	[Sampling](specification/trace/sdk.md#sampling)	[New Span ID created also for non-recording Spans](specification/trace/sdk.md#sdk-span-creation)	+
+Traces	[Sampling](specification/trace/sdk.md#sampling)	[IdGenerators](specification/trace/sdk.md#id-generators)	-
+Traces	[Sampling](specification/trace/sdk.md#sampling)	[SpanLimits](specification/trace/sdk.md#span-limits)	+
+Traces	[Sampling](specification/trace/sdk.md#sampling)	[Built-in `SpanProcessor`s implement `ForceFlush` spec](specification/trace/sdk.md#forceflush-1)	+
+Traces	[Sampling](specification/trace/sdk.md#sampling)	[Attribute Limits](specification/common/README.md#attribute-limits)	+
+Traces	[Sampling](specification/trace/sdk.md#sampling)	Fetch InstrumentationScope from ReadableSpan	-
+Traces	[Sampling](specification/trace/sdk.md#sampling)	[TraceIdRatioBased sampler implements OpenTelemetry tracestate `th` field](specification/trace/sdk.md#traceidratiobased)	-	it decides as that field's rules ask, and does not write it
+Traces	[Sampling](specification/trace/sdk.md#sampling)	[CompositeSampler and built-in ComposableSamplers](specification/trace/sdk.md#compositesampler)	-
+Traces	[Sampling](specification/trace/sdk.md#sampling)	[Sampler: AlwaysRecord](specification/trace/sdk.md#alwaysrecord)	-
+Baggage		Basic support	-
+Baggage		Use official header name `baggage`	-
+Metrics		The API provides a way to set and get a global default `MeterProvider`.	-
+Metrics		It is possible to create any number of `MeterProvider`s.	-
+Metrics		`MeterProvider` provides a way to get a `Meter`.	-
+Metrics		`get_meter` accepts name, `version` and `schema_url`.	-
+Metrics		`get_meter` accepts `attributes`.	-
+Metrics		When an invalid `name` is specified a working `Meter` implementation is returned as a fallback.	-
+Metrics		The fallback `Meter` `name` property keeps its original invalid value.	-
+Metrics		Associate `Meter` with `InstrumentationScope`.	-
+Metrics		`Counter` instrument is supported.	-
+Metrics		`AsynchronousCounter` instrument is supported.	-
+Metrics		`Histogram` instrument is supported.	-
+Metrics		`AsynchronousGauge` instrument is supported.	-
+Metrics		`Gauge` instrument is supported.	-
+Metrics		`UpDownCounter` instrument is supported.	-
+Metrics		`AsynchronousUpDownCounter` instrument is supported.	-
+Metrics		Instruments have `name`	-
+Metrics		Instruments have kind.	-
+Metrics		Instruments have an optional unit of measure.	-
+Metrics		Instruments have an optional description.	-
+Metrics		A valid instrument MUST be created and warning SHOULD be emitted when multiple instruments are registered under the same `Meter` using the same `name`.	-
+Metrics		Duplicate instrument registration name conflicts are resolved by using the first-seen for the stream name.	-
+Metrics		It is possible to register two instruments with same `name` under different `Meter`s.	-
+Metrics		Instrument names conform to the specified syntax.	-
+Metrics		Instrument units conform to the specified syntax.	-
+Metrics		Instrument descriptions conform to the specified syntax.	-
+Metrics		Instrument supports the advisory ExplicitBucketBoundaries parameter.	-
+Metrics		Instrument supports the advisory Attributes parameter.	-
+Metrics		Instrument supports the advisory OptIn parameter.	-
+Metrics		Synchronous instruments support Bind to pre-associate attributes.	-
+Metrics		All methods of `MeterProvider` are safe to be called concurrently.	-
+Metrics		All methods of `Meter` are safe to be called concurrently.	-
+Metrics		All methods of any instrument are safe to be called concurrently.	-
+Metrics		`MeterProvider` allows a `Resource` to be specified.	-
+Metrics		A specified `Resource` can be associated with all the produced metrics from any `Meter` from the `MeterProvider`.	-
+Metrics		The supplied `name`, `version` and `schema_url` arguments passed to the `MeterProvider` are used to create an `InstrumentationLibrary` instance stored in the `Meter`.	-
+Metrics		The supplied `name`, `version` and `schema_url` arguments passed to the `MeterProvider` are used to create an `InstrumentationScope` instance stored in the `Meter`.	-
+Metrics		Configuration is managed solely by the `MeterProvider`.	-
+Metrics		The `MeterProvider` provides methods to update the configuration	-
+Metrics		The updated configuration applies to all already returned `Meter`s.	-
+Metrics		There is a way to register `View`s with a `MeterProvider`.	-
+Metrics		The `View` instrument selection criteria is as specified.	-
+Metrics		The `View` instrument selection criteria supports wildcards.	-
+Metrics		The `View` instrument selection criteria supports the match-all wildcard.	-
+Metrics		The `View` allows configuring the name, description, attributes keys and aggregation of the resulting metric stream.	-
+Metrics		The `View` allows configuring excluded attribute keys of resulting metric stream.	-
+Metrics		The `View` allows configuring the exemplar reservoir of resulting metric stream.	-
+Metrics		The SDK allows more than one `View` to be specified per instrument.	-
+Metrics		The `MeterProvider` supports configuring `view_matching_mode` to enable composable View matching.	-
+Metrics		The `Drop` aggregation is available.	-
+Metrics		The `Default` aggregation is available.	-
+Metrics		The `Default` aggregation uses the specified aggregation by instrument.	-
+Metrics		The `Sum` aggregation is available.	-
+Metrics		The `LastValue` aggregation is available.	-
+Metrics		The `ExplicitBucketHistogram` aggregation is available.	-
+Metrics		The `ExponentialBucketHistogram` aggregation is available.	-
+Metrics		The metrics Reader implementation supports registering metric Exporters	-
+Metrics		The metrics Reader implementation supports configuring the default aggregation on the basis of instrument kind.	-
+Metrics		The metrics Reader implementation supports configuring the default temporality on the basis of instrument kind.	-
+Metrics		The metrics Exporter has access to the aggregated metrics data (aggregated points, not raw measurements).	-
+Metrics		The metrics Exporter `export` function can not be called concurrently from the same Exporter instance.	-
+Metrics		The metrics Exporter `export` function does not block indefinitely.	-
+Metrics		The metrics Exporter `export` function receives a batch of metrics.	-
+Metrics		The metrics Exporter `export` function returns `Success` or `Failure`.	-
+Metrics		The metrics Exporter provides a `ForceFlush` function.	-
+Metrics		The metrics Exporter `ForceFlush` can inform the caller whether it succeeded, failed or timed out.	-
+Metrics		The metrics Exporter provides a `shutdown` function.	-
+Metrics		The metrics Exporter `shutdown` function do not block indefinitely.	-
+Metrics		The metrics SDK samples `Exemplar`s from measurements.	-
+Metrics		Exemplar sampling can be disabled.	-
+Metrics		The metrics SDK supports SDK-wide exemplar filter configuration	-
+Metrics		The metrics SDK supports `TraceBased` exemplar filter	-
+Metrics		The metrics SDK supports `AlwaysOn` exemplar filter	-
+Metrics		The metrics SDK supports `AlwaysOff` exemplar filter	-
+Metrics		Exemplars retain any attributes available in the measurement that are not preserved by aggregation or view configuration.	-
+Metrics		Documentation notes that View-filtered attributes may still appear on Exemplars.	-
+Metrics		Exemplars contain the associated trace id and span id of the active span in the Context when the measurement was taken.	-
+Metrics		Exemplars contain the timestamp when the measurement was taken.	-
+Metrics		The metrics SDK provides an `ExemplarReservoir` interface or extension point.	-
+Metrics		An `ExemplarReservoir` has an `offer` method with access to the measurement value, attributes, `Context` and timestamp.	-
+Metrics		The metrics SDK provides a `SimpleFixedSizeExemplarReservoir` that is used by default for all aggregations except `ExplicitBucketHistogram`.	-
+Metrics		The metrics SDK provides an `AlignedHistogramBucketExemplarReservoir` that is used by default for `ExplicitBucketHistogram` aggregation.	-
+Metrics		A metric Producer accepts an optional metric Filter	-
+Metrics		The metric Reader implementation supports registering metric Filter and passing them  its registered metric Producers	-
+Metrics		The metric SDK's metric Producer implementations uses the metric Filter	-
+Metrics		Metric SDK implements [cardinality limit](./specification/metrics/sdk.md#cardinality-limits)	-
+Metrics		Metric SDK supports configuring cardinality limit at MeterReader level	-
+Metrics		Metric SDK supports configuring cardinality limit per metric (using Views)	-
+Metrics		Metric SDK supports per-timeseries cumulative start timestamps	-
+Metrics		The metric SDK's periodic Reader implementation supports the `maxExportBatchSize` parameter	-
+Logs		LoggerProvider.Get Logger	-
+Logs		LoggerProvider.Get Logger accepts attributes	-
+Logs		LoggerProvider.Shutdown	-
+Logs		LoggerProvider.ForceFlush	-
+Logs		Logger.Emit(LogRecord)	-
+Logs		Logger.Emit(LogRecord) with Exception parameter	-
+Logs		LogRecord.Set EventName	-
+Logs		Logger.Enabled	-
+Logs		Ergonomic API	-
+Logs		SimpleLogRecordProcessor	-
+Logs		BatchLogRecordProcessor	-
+Logs		Can plug custom LogRecordProcessor	-
+Logs		LogRecordProcessor.Enabled	-
+Logs		OTLP/gRPC exporter	-
+Logs		OTLP/HTTP exporter	-
+Logs		OTLP File exporter	-
+Logs		Can plug custom LogRecordExporter	-
+Logs		Trace Context Injection	-
+Resource		Create from Attributes	+
+Resource		Create empty	+
+Resource		[Merge (v2)](specification/resource/sdk.md#merge)	+
+Resource		Retrieve attributes	+
+Resource		[Default value](https://github.com/open-telemetry/semantic-conventions/blob/main/docs/resource/README.md#semantic-attributes-with-dedicated-environment-variable) for service.name	+
+Resource		[Resource detector](specification/resource/sdk.md#resource-detector) interface/mechanism	-	host, process, container and Kubernetes attributes are found by the package itself
+Resource		[Resource detectors populate Schema URL](specification/resource/sdk.md#resource-detector)	-
+Context Propagation		Create Context Key	+	`fiber_local_new` (`stdlib/std/fiber_local.nu`)
+Context Propagation		Get value from Context	+	`fiber_local_get`
+Context Propagation		Set value for Context	+	`fiber_local_set`
+Context Propagation		Attach Context	+	`fiber_local_enter`, `trace_enter`
+Context Propagation		Detach Context	+	when its scope ends
+Context Propagation		Get current Context	-	each value is a `FiberLocal` of its own; there is no object that holds them all
+Context Propagation		Composite Propagator	-
+Context Propagation		Global Propagator	-
+Context Propagation		TraceContext Propagator	+	`stdlib/ext/http_trace.nu`
+Context Propagation		B3 Propagator	-
+Context Propagation		Jaeger Propagator	-
+Context Propagation		OT Propagator	-
+Context Propagation		OpenCensus Binary Propagator	-
+Context Propagation		[TextMapPropagator](specification/context/api-propagators.md#textmap-propagator)	-
+Context Propagation		Fields	-
+Context Propagation		Setter argument	-
+Context Propagation		Getter argument	-
+Context Propagation		Getter argument returning Keys	-
+Context Propagation		[Environment Variables as Context Propagation Carriers](specification/context/env-carriers.md)	-
+Environment Variables		OTEL_SDK_DISABLED	+
+Environment Variables		OTEL_RESOURCE_ATTRIBUTES	+
+Environment Variables		OTEL_SERVICE_NAME	+
+Environment Variables		OTEL_LOG_LEVEL	-
+Environment Variables		OTEL_PROPAGATORS	-
+Environment Variables		OTEL_BSP_*	+
+Environment Variables		OTEL_BLRP_*	-
+Environment Variables		OTEL_EXPORTER_OTLP_*	-	all but `CERTIFICATE`, `CLIENT_KEY` and `CLIENT_CERTIFICATE`; of the protocols, `http/protobuf`
+Environment Variables		OTEL_TRACES_EXPORTER	+	`otlp` and `none`
+Environment Variables		OTEL_METRICS_EXPORTER	-
+Environment Variables		OTEL_LOGS_EXPORTER	-
+Environment Variables		OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT	+
+Environment Variables		OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT	+
+Environment Variables		OTEL_SPAN_EVENT_COUNT_LIMIT	+
+Environment Variables		OTEL_SPAN_LINK_COUNT_LIMIT	+
+Environment Variables		OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT	+
+Environment Variables		OTEL_LINK_ATTRIBUTE_COUNT_LIMIT	+
+Environment Variables		OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT	-
+Environment Variables		OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT	-
+Environment Variables		OTEL_TRACES_SAMPLER	+
+Environment Variables		OTEL_TRACES_SAMPLER_ARG	+
+Environment Variables		OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT	+
+Environment Variables		OTEL_ATTRIBUTE_COUNT_LIMIT	+
+Environment Variables		OTEL_METRIC_EXPORT_INTERVAL	-
+Environment Variables		OTEL_METRIC_EXPORT_TIMEOUT	-
+Environment Variables		OTEL_METRIC_EXPORT_MAX_BATCH_SIZE	-
+Environment Variables		OTEL_METRICS_EXEMPLAR_FILTER	-
+Environment Variables		OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE	-
+Environment Variables		OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION	-
+Environment Variables		OTEL_CONFIG_FILE	-
+Declarative configuration		`Parse` a configuration file	-
+Declarative configuration		The `Parse` operation accepts the configuration YAML file format	-
+Declarative configuration		The `Parse` operation performs environment variable substitution	-
+Declarative configuration		The `Parse` operation returns configuration model	-
+Declarative configuration		The `Parse` operation resolves plugin component configuration to `properties`	-
+Declarative configuration		`Create` SDK components	-
+Declarative configuration		The `Create` operation accepts configuration model	-
+Declarative configuration		The `Create` operation returns `TracerProvider`	-
+Declarative configuration		The `Create` operation returns `MeterProvider`	-
+Declarative configuration		The `Create` operation returns `LoggerProvider`	-
+Declarative configuration		The `Create` operation returns `Propagators`	-
+Declarative configuration		The `Create` operation calls `CreateComponent` of corresponding `PluginComponentProvider` when encountering plugin components	-
+Declarative configuration		Register a `PluginComponentProvider`	-
+Automatic Injection		[Provide an injectable distribution](specification/library-guidelines.md#automatic-injection)	-
+Automatic Injection		[Document activation mechanism and prerequisites in an injection mechanism contract subject to semantic versioning](specification/library-guidelines.md#automatic-injection)	-
+Exporters		[Exporter interface](specification/trace/sdk.md#span-exporter)	-
+Exporters		[Exporter interface has `ForceFlush`](specification/trace/sdk.md#forceflush-2)	-
+Exporters		Standard output (logging)	-
+Exporters		In-memory (mock exporter)	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/gRPC Exporter	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP binary Protobuf Exporter	+
+Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP JSON Protobuf Exporter	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP gzip Content-Encoding support	+
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Enforces request size limit	+	64 MiB
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Enforces response size limit	+	4 MiB
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Concurrent sending	-	one request at a time
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors retryable responses with backoff	+
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors non-retryable responses	+
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors throttling response	+	`Retry-After`, in seconds or as a date
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Multi-destination spec compliance	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceSpans and ScopeSpans	-	in ResourceSpans
+Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceMetrics and ScopeMetrics	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceLogs and ScopeLogs	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors the [user agent spec](specification/protocol/exporter.md#user-agent)	+
+Exporters	**[OTLP](specification/protocol/otlp.md)**	[Partial Success](https://github.com/open-telemetry/opentelemetry-proto/blob/main/docs/specification.md#partial-success) messages are handled and logged for OTLP/gRPC	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	[Partial Success](https://github.com/open-telemetry/opentelemetry-proto/blob/main/docs/specification.md#partial-success-1) messages are handled and logged for OTLP/HTTP	+
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Metric Exporter configurable temporality preference	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Metric Exporter configurable default aggregation	-
+Exporters	**Prometheus**	[Metadata Deduplication](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
+Exporters	**Prometheus**	[Name Sanitization](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
+Exporters	**Prometheus**	[UNIT Metadata](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
+Exporters	**Prometheus**	[Unit Suffixes](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
+Exporters	**Prometheus**	[Unit Full Words](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
+Exporters	**Prometheus**	[HELP Metadata](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
+Exporters	**Prometheus**	[TYPE Metadata](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
+Exporters	**Prometheus**	[otel_scope_name and otel_scope_version labels on all Metrics](specification/compatibility/prometheus_and_openmetrics.md#instrumentation-scope-1)	-
+Exporters	**Prometheus**	[otel_scope_[attribute] labels on all Metrics](specification/compatibility/prometheus_and_openmetrics.md#instrumentation-scope-1)	-
+Exporters	**Prometheus**	[otel_scope labels can be disabled](specification/compatibility/prometheus_and_openmetrics.md#instrumentation-scope-1)	-
+Exporters	**Prometheus**	[Gauges become Prometheus Gauges](specification/compatibility/prometheus_and_openmetrics.md#gauges-1)	-
+Exporters	**Prometheus**	[Cumulative Monotonic Sums become Prometheus Counters](specification/compatibility/prometheus_and_openmetrics.md#sums)	-
+Exporters	**Prometheus**	[Prometheus Counters have _total suffix by default](specification/compatibility/prometheus_and_openmetrics.md#sums)	-
+Exporters	**Prometheus**	[Prometheus Counters _total suffixing can be disabled](specification/compatibility/prometheus_and_openmetrics.md#sums)	-
+Exporters	**Prometheus**	[Cumulative Non-Monotonic Sums become Prometheus Gauges](specification/compatibility/prometheus_and_openmetrics.md#sums)	-
+Exporters	**Prometheus**	[Delta Non-Monotonic Sums become Cumulative Prometheus Counters](specification/compatibility/prometheus_and_openmetrics.md#sums)	-
+Exporters	**Prometheus**	[Cumulative Histograms become Prometheus Histograms](specification/compatibility/prometheus_and_openmetrics.md#histograms-1)	-
+Exporters	**Prometheus**	[Delta Histograms become Cumulative Prometheus Histograms](specification/compatibility/prometheus_and_openmetrics.md#histograms-1)	-
+Exporters	**Prometheus**	[Attributes Keys are Sanitized](specification/compatibility/prometheus_and_openmetrics.md#metric-attributes)	-
+Exporters	**Prometheus**	[Colliding sanitized attribute keys are merged](specification/compatibility/prometheus_and_openmetrics.md#metric-attributes)	-
+Exporters	**Prometheus**	[Exemplars for Histograms and Monotonic sums](specification/compatibility/prometheus_and_openmetrics.md#exemplar-conversion)	-
+Exporters	**Prometheus**	[`target_info` metric from Resource](specification/compatibility/prometheus_and_openmetrics.md#resource-attributes-1)	-
+SDK Self-Observability	**Span metrics**	[`otel.sdk.span.started`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkspanstarted)	-
+SDK Self-Observability	**Span metrics**	[`otel.sdk.span.live`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkspanlive)	-
+SDK Self-Observability	**Span metrics**	[`otel.sdk.processor.span.queue.size`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkprocessorspanqueuesize)	-
+SDK Self-Observability	**Span metrics**	[`otel.sdk.processor.span.queue.capacity`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkprocessorspanqueuecapacity)	-
+SDK Self-Observability	**Span metrics**	[`otel.sdk.processor.span.processed`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkprocessorspanprocessed)	-
+SDK Self-Observability	**Span metrics**	[`otel.sdk.exporter.span.inflight`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkexporterspaninflight)	-
+SDK Self-Observability	**Span metrics**	[`otel.sdk.exporter.span.exported`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkexporterspanexported)	-
+SDK Self-Observability	**Log metrics**	[`otel.sdk.log.created`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdklogcreated)	-
+SDK Self-Observability	**Log metrics**	[`otel.sdk.processor.log.queue.size`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkprocessorlogqueuesize)	-
+SDK Self-Observability	**Log metrics**	[`otel.sdk.processor.log.queue.capacity`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkprocessorlogqueuecapacity)	-
+SDK Self-Observability	**Log metrics**	[`otel.sdk.processor.log.processed`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkprocessorlogprocessed)	-
+SDK Self-Observability	**Log metrics**	[`otel.sdk.exporter.log.inflight`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkexporterloginflight)	-
+SDK Self-Observability	**Log metrics**	[`otel.sdk.exporter.log.exported`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkexporterlogexported)	-
+SDK Self-Observability	**Metric metrics**	[`otel.sdk.exporter.metric_data_point.inflight`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkexportermetric_data_pointinflight)	-
+SDK Self-Observability	**Metric metrics**	[`otel.sdk.exporter.metric_data_point.exported`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkexportermetric_data_pointexported)	-
+SDK Self-Observability	**Shared metrics**	[`otel.sdk.metric_reader.collection.duration`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkmetric_readercollectionduration)	-
+SDK Self-Observability	**Shared metrics**	[`otel.sdk.exporter.operation.duration`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkexporteroperationduration)	-

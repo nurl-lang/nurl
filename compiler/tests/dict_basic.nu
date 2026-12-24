@@ -83,8 +83,8 @@ $ `stdlib/std/panic.nu`
     ^ T
 }
 
-// A key ends at its first zero byte: a, zero, b is the key a, listed, found
-// and replaced as that.
+// A key is all of its bytes: a, zero, b is not the key a, for a lookup, for a
+// set and beside it, and is found by its bytes.
 @ zero_byte i n → b {
     : ( Vec ( DictEntry i ) ) v ( vec_new [( DictEntry i )] )
     : String odd ( string_from `a` )
@@ -93,10 +93,14 @@ $ `stdlib/std/panic.nu`
     ( vec_push [( DictEntry i )] v ( dict_entry [i] odd 7 ) )
     ~ < ( vec_len [( DictEntry i )] v ) n { ( vec_push [( DictEntry i )] v ( dict_entry [i] ( key ( vec_len [( DictEntry i )] v ) ) 1 ) ) }
     : ( Dict i ) d ( dict_from_entries [i] v )
-    ? ! ( dict_has [i] d `a` ) { ^ F } {}
-    ? != ( string_len ( dict_key_at [i] d 0 ) ) 1 { ^ F } {}
-    ? ( dict_set [i] d `a` 8 ) { ^ F } {}
-    ^ & == ( dict_val_at [i] d 0 ) 8 == ( dict_len [i] d ) n
+    ? ( dict_has [i] d `a` ) { ^ F } {}
+    ? != ( string_len ( dict_key_at [i] d 0 ) ) 3 { ^ F } {}
+    ? ! ( dict_set [i] d `a` 8 ) { ^ F } {}
+    : String same ( string_clone ( dict_key_at [i] d 0 ) )
+    ? ( dict_add [i] d same 9 ) { ^ F } {}
+    ?? ( dict_get_bytes [i] d ( string_bytes same ) ) { T v → { ? != v 7 { ^ F } {} } F → { ^ F } }
+    ?? ( dict_get [i] d `a` ) { T v → { ? != v 8 { ^ F } {} } F → { ^ F } }
+    ^ & == ( dict_val_at [i] d 0 ) 7 == ( dict_len [i] d ) + n 1
 }
 
 : Holder { i tag ( Dict i ) names }

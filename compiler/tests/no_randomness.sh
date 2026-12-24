@@ -2,9 +2,9 @@
 # Copyright (c) 2026 The NURL Project Developers
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # ============================================================
-#  compiler/tests/no_randomness.sh — a Dict, a JSON object with it, a zip archive
-#  and the TCP stack in a process that gets no randomness from its operating
-#  system.
+#  compiler/tests/no_randomness.sh — a Dict, a JSON object and a TOML document
+#  with it, a zip archive and the TCP stack in a process that gets no randomness
+#  from its operating system.
 #
 #  The chains of a Dict need the process's hash key (std/hash_keyed.nu). With
 #  no randomness for one it has no chains and finds a key by comparing all;
@@ -63,7 +63,7 @@ read -r -a flags < <(cat "$ROOT/stdlib/runtime.cflags" 2>/dev/null; echo)
 cc() { "$CLANG" -O1 -Wno-override-module "$@" 2> "$WORK/err" || { echo "no_randomness: a program does not build"; head -5 "$WORK/err"; exit 1; }; }
 cc "${flags[@]}" -c "$ROOT/stdlib/runtime.c" -o "$WORK/rt.o"
 
-for t in dict_basic json_object_many_members zip_find_many_entries net_many_connections; do
+for t in dict_basic json_object_many_members toml_basic zip_find_many_entries net_many_connections; do
     NURL_STDLIB="$ROOT" "$NURLC" "$SCRIPT_DIR/$t.nu" > "$WORK/$t.ll" 2> "$WORK/err" || {
         echo "no_randomness: $t does not compile"; head -5 "$WORK/err"; exit 1
     }
