@@ -245,13 +245,24 @@ live_checks() {
         return 1
     fi
     PSQL_TEST_WEB_PORT=$((PSQL_TEST_PORT < 60000 ? PSQL_TEST_PORT + 1000 : 18080)) bash tests/examples.sh "$WORK" "$url" || return 1
+    # Last: it ends connections on the server and starts a cluster of ours anew.
+    limited "$WORK/fault" || { echo "FAIL fault_test exited with $?"; return 1; }
+}
+
+# restarter NAME BIN — a program that starts the cluster anew, and its path.
+restarter() {
+    local c="$WORK/pg-$1"
+    printf '%s\n' '#!/usr/bin/env bash' "$(declare -f as_pg)" "cd '$c' && as_pg '$2/pg_ctl' -D data -l data/server.log -m fast -w restart >/dev/null" >"$c/restart"
+    chmod 755 "$c/restart"
+    echo "$c/restart"
 }
 
 # live_one NAME BIN PORT — a cluster of its own, its output kept together.
 live_one() {
     if start_cluster "$1" "$2" "$3" >"$WORK/out-$1" 2>&1 && (
         export PSQL_TEST_HOST=127.0.0.1 PSQL_TEST_PORT="$3" PSQL_TEST_USER=nurl PSQL_TEST_PASSWORD=secret PSQL_TEST_DB=postgres
-        export PSQL_TEST_CERTS="$WORK/pg-$1/certs"
+        export PSQL_TEST_CERTS="$WORK/pg-$1/certs" PSQL_TEST_RESTART
+        PSQL_TEST_RESTART="$(restarter "$1" "$2")"
         live_checks
     ) >>"$WORK/out-$1" 2>&1; then
         echo "PostgreSQL $1: $(grep -c '^ok' "$WORK/out-$1") checks passed"
@@ -290,6 +301,7 @@ live() {
     build cut tests/cut_test.nu & pids+=($!)
     build fuzz tests/fuzz_test.nu 1 & pids+=($!)
     build soak tests/soak_test.nu & pids+=($!)
+    build fault tests/fault_test.nu 1 & pids+=($!)
     build psql src/main.nu & pids+=($!)
     for m in etl web worker; do build $m examples/$m.nu & pids+=($!); done
     build_quickstart & pids+=($!)
