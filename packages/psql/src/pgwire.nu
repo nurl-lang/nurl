@@ -48,9 +48,12 @@ $ `stdlib/std/arc.nu`
 : i PG_TIME 1083
 : i PG_TIMESTAMP 1114
 : i PG_TIMESTAMPTZ 1184
+: i PG_INTERVAL 1186
 : i PG_NUMERIC 1700
 : i PG_UUID 2950
 : i PG_JSONB 3802
+: i PG_TIMESTAMPTZS 1185  // timestamptz[]
+: i PG_UUIDS 2951  // uuid[]
 
 // Microseconds and days between the Unix epoch and PostgreSQL's
 // (2000-01-01), the origin of its binary date and timestamp.
@@ -75,6 +78,7 @@ $ `stdlib/std/arc.nu`
     PgBytes ( Vec u )  // bytea; or 16 bytes for a uuid
     PgTimestamp i  // microseconds since 1970-01-01 00:00:00 UTC
     PgDate i  // days since 1970-01-01
+    PgList ( Vec PgVal )  // an array
 }
 
 // A statement's values as the caller gave them: a slice literal, or a Vec
@@ -334,6 +338,7 @@ $ `stdlib/std/arc.nu`
         // (What the binary form cannot hold goes as text, and the server says why.)
         PgTimestamp us → ? | == oid PG_DATE & | == oid PG_TIMESTAMP == oid PG_TIMESTAMPTZ > us PGW_TIME_WRAPS 1 0
         PgDate d → ? | & == oid PG_DATE & > d -2147000000 < d 2147000000 & | == oid PG_TIMESTAMP == oid PG_TIMESTAMPTZ & >= - d PG_EPOCH_DAYS - 0 PGW_MAX_DAYS <= - d PG_EPOCH_DAYS PGW_MAX_DAYS 1 0
+        PgList xs → 0
     }
 }
 
@@ -405,7 +410,71 @@ $ `stdlib/std/arc.nu`
                 ( __pgw_put_text out t )
             }
         }
+        PgList xs → {
+            : String t ( string_new )
+            ( pgw_push_array t xs oid )
+            ( __pgw_put_text out t )
+        }
     }
+}
+
+// The value's length word and its text, whatever its type `oid` takes in binary.
+@ pgw_put_as_text ( Vec u ) out PgVal v i oid → v {
+    ?? v {
+        PgDate d → {
+            ? == oid PG_TIMESTAMPTZ {
+                // The day's first moment in UTC, as in binary, and not in the
+                // session's zone.
+                : String t ( string_with_cap 32 )
+                ( __pgw_push_moment t - d PG_EPOCH_DAYS 0 T )
+                ( __pgw_put_text out t )
+                ^
+            } {}
+        }
+        PgList _ → { ( pgw_put_param out v oid ) ^ }
+        _ → {}
+    }
+    ( pgw_put_param out v 0 )
+}
+
+// An array as text, `{1,NULL,"a \"b\""}`. A text is always in quotes, so that one
+// that reads NULL, or has a brace in it, is what it says. `oid`: the array's type,
+// 0 when it is not known.
+@ pgw_push_array String out ( Vec PgVal ) xs i oid → v {
+    ( string_push_char out 123 )
+    : ~ b first T
+    ~ x xs {
+        ? ! first { ( string_push_char out 44 ) } {}
+        = first F
+        ?? x {
+            PgNull → { ( string_push_str out `NULL` ) }
+            PgList inner → { ( pgw_push_array out inner oid ) }
+            PgBytes b → {
+                // `\x…`, its backslash escaped as in any quoted element.
+                // A uuid is its digits alone.
+                ( string_push_char out 34 )
+                ? != oid PG_UUIDS { ( string_push_char out 92 ) ( string_push_char out 92 ) ( string_push_char out 120 ) } {}
+                ( string_append out ( bytes_to_hex b ) )
+                ( string_push_char out 34 )
+            }
+            _ → {
+                : ( Vec u ) form ( vec_new [u] )
+                ( pgw_put_as_text form x ? == oid PG_TIMESTAMPTZS PG_TIMESTAMPTZ 0 )
+                : ( Slice u ) b ( slice_from_vec [u] form )
+                : i n ( slice_len [u] b )
+                ( string_push_char out 34 )
+                : ~ i k 4
+                ~ < k n {
+                    : i ch ( slice_byte b k )
+                    ? | == ch 34 == ch 92 { ( string_push_char out 92 ) } {}
+                    ( string_push_char out ch )
+                    = k + k 1
+                }
+                ( string_push_char out 34 )
+            }
+        }
+    }
+    ( string_push_char out 125 )
 }
 
 @ __pgw_put_text ( Vec u ) out String t → v {
@@ -896,6 +965,25 @@ $ `stdlib/std/arc.nu`
     ? | >= k ( slice_len [u] b ) != ( slice_byte b k ) 58 { ^ -1 } {}
     : i v ( __pgw_digits_at b + k 1 2 )
     ^ ? > v 59 -1 v
+}
+
+// YYYY-MM-DD[ BC] → days since 1970, for all the days PostgreSQL has: more than
+// 64 bits of microseconds hold. F for `infinity`.
+@ pgw_parse_date ( Slice u ) b → ?i {
+    : ~ i n ( slice_len [u] b )
+    : b bc & > n 3 ( slice_bytes_eq ( slice_window [u] b - n 3 3 ) ( slice_of_str ` BC` ) )
+    ? bc { = n - n 3 } {}
+    : i yd ( __pgw_digit_run b 0 )
+    ? | < yd 4 | > yd 7 != n + yd 6 { ^ @ ?i { F 0 } } {}
+    : i yr ( __pgw_digits_at b 0 yd )
+    : i mo ( __pgw_digits_at b + yd 1 2 )
+    : i d ( __pgw_digits_at b + yd 4 2 )
+    ? | | != ( slice_byte b yd ) 45 != ( slice_byte b + yd 3 ) 45 | < yr 1 | < mo 1 < d 1 { ^ @ ?i { F 0 } } {}
+    : i y ? bc - 1 yr yr
+    : i days ( pgw_days_from_civil y mo d )
+    : PgCivil back ( pgw_civil days )
+    ? | != . back y y | != . back m mo != . back d d { ^ @ ?i { F 0 } } {}
+    ^ @ ?i { T + days PG_EPOCH_DAYS }
 }
 
 // YYYY-MM-DD[( |T)HH:MM[:SS[.ffffff]][Z|±HH[:MM[:SS]]]][ BC], the server's

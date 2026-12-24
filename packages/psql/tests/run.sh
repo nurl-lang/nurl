@@ -178,6 +178,7 @@ live_checks() {
     limited "$WORK/live" || { echo "FAIL live_test exited with $?"; return 1; }
     limited "$WORK/session" || { echo "FAIL session_test exited with $?"; return 1; }
     limited "$WORK/copy" || { echo "FAIL copy_test exited with $?"; return 1; }
+    limited "$WORK/types" || { echo "FAIL types_test exited with $?"; return 1; }
     limited "$WORK/cancel" || { echo "FAIL cancel_test exited with $?"; return 1; }
     local out url rc
     out="$(PGPASSWORD="$PSQL_TEST_PASSWORD" limited "$WORK/psql" -h "$PSQL_TEST_HOST" -p "$PSQL_TEST_PORT" \
@@ -241,6 +242,7 @@ live() {
     build session tests/session_test.nu 1 & pids+=($!)
     build copy tests/copy_test.nu 1 & pids+=($!)
     build cancel tests/cancel_test.nu 1 & pids+=($!)
+    build types tests/types_test.nu 1 & pids+=($!)
     build psql src/main.nu & pids+=($!)
     build_quickstart & pids+=($!)
     join "${pids[@]}"
