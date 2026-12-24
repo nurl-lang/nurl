@@ -376,6 +376,36 @@ API:
 ( pg_savepoint [R] t \ PgTxn u → !R PgError { … } ) → !R PgError
 ```
 
+### Notifications
+
+`pg_listen` hears `NOTIFY` on a connection of its own:
+
+```
+: ~ PgListener l \ ( pg_listen cfg [ s | `jobs` ] )
+~ T {
+    ?? ( pg_wait l 60000 ) {                // milliseconds; below 0 for ever
+        T ev → ?? ev {
+            PgNotify n → { … }              // . n channel, . n payload, . n pid
+            PgMissed → { … }                // look at the table: some may have been missed
+            PgQuiet → {}                    // nothing in that time
+        }
+        F e → { … }                         // the connection is lost; the next call tries again
+    }
+}
+```
+
+The server keeps no notifications for a listener that is not connected, so
+`PgMissed` is the first event, and comes again whenever the connection was
+lost and made again. A program that looks at its table there misses nothing: a
+queue's worker needs no other start. A server that is gone without a word is
+found out within 40 seconds. Notifications are taken in when `pg_wait` is
+called, and up to 4 MB of them kept; the rest is dropped, with `PgMissed` in
+its place. Send one with ``( pg_exec db `SELECT pg_notify($1, $2)` … )``: it
+goes out when its transaction commits.
+
+`LISTEN` as a query is refused, as nobody would hear what it brings. A
+listener needs the server itself, or a pooler in session mode.
+
 ### Types
 
 | PostgreSQL type | to send | to read | as |
@@ -453,7 +483,6 @@ runs over.
 * `pg_query` reads its result whole into memory; `pg_stream` does not.
 * `SCRAM-SHA-256-PLUS` (channel binding) is not offered; SASLprep is the
   identity map (fine for the ASCII passwords used in practice).
-* No `LISTEN`/`NOTIFY`.
 * `verify-full` trusts the system store only (no `sslrootcert`), and there
   are no client certificates. A TLS connection fails when the server asks
   for a client certificate, as PostgreSQL does when `ssl_ca_file` is set.
@@ -485,8 +514,8 @@ runs over.
   `_HOST` / `_USER` / `_PASSWORD` / `_DB`): sslmode's verdicts and SCRAM,
   both protocols, typed round trips through real columns, the statement
   cache, errors and transactions, the pool on fibers and threads.
-* `tests/session_test.nu`, `copy_test.nu`, `cancel_test.nu`, `types_test.nu` —
-  transactions and streams, `COPY`, time limits and stops, and every type of the
+* `tests/session_test.nu`, `copy_test.nu`, `cancel_test.nu`, `types_test.nu`, `listen_test.nu` —
+  transactions and streams, `COPY`, time limits and stops, notifications, and every type of the
   table above, against the same server.
 * `tests/run.sh` builds and runs them under AddressSanitizer with the NURL
   toolchain on `PATH` (or in `$NURL_HOME`): `wire`, `live [MAJOR…]`, or both.

@@ -312,145 +312,31 @@ $ `src/pg.nu`
     ^ out
 }
 
-// The server's end of a connection, for std/tls to run over: that way a test
-// has the TlsConn, which can change its key.
-: Wire { ( Locked TcpConn ) c }
-
-% TlsTransport Wire {
-    @ tt_read Wire self ( Vec u ) buf i max b wait → i {
-        ^ ( locked_apply [TcpConn i] . self c \ inout TcpConn c → i {
-            : !i NetErr r ? wait ( tcp_read_into c buf max ) ( tcp_try_read_into c buf max )
-            ?? r {
-                T n → { ^ ? | wait > n 0 n -3 }
-                F e → { ^ ?? e { NetClosed → 0 _ → -1 } }
-            }
-        } )
-    }
-    @ tt_write Wire self ( Vec u ) bytes → b {
-        ^ ( locked_apply [TcpConn b] . self c \ inout TcpConn c → b { ^ ?? ( tcp_write_all c bytes ) { T _ → T F _ → F } } )
-    }
-    // (A trait of a newer std/tls asks for these four as well.)
-    @ tt_try_write Wire self ( Vec u ) bytes i off → i {
-        ^ ( locked_apply [TcpConn i] . self c \ inout TcpConn c → i { ^ ?? ( tcp_try_write_wire c bytes off ) { T n → n F _ → -1 } } )
-    }
-    @ tt_wait_io Wire self b readable b writable i timeout_ms → i {
-        ^ ( locked_apply [TcpConn i] . self c \ inout TcpConn c → i { ^ ( tcp_wait_io c readable writable timeout_ms ) } )
-    }
-    @ tt_write_deadline Wire self → i { ^ 0 }
-    @ tt_shutdown Wire self b both → v { ( tt_close self ) }
-    @ tt_set_timeout Wire self i ms → v {}
-    @ tt_timeout_ms Wire self → i { ^ 0 }
-    @ tt_set_write_deadline Wire self i ns → v {}
-    @ tt_close Wire self → v { ( locked_with [TcpConn] . self c \ TcpConn c → v { ( tcp_close_conn c ) } ) }
-    @ tt_peer Wire self → s { ^ `` }
-}
-
-// Over TLS: take what the client sends, and answer with that.
-@ tls_play TlsConn t ( Vec u ) answer → v {
-    : ( Vec u ) got ( vec_new [u] )
-    ?? ( tls_server_read_into t got 4096 ) { T _ → {} F _ → {} }
-    ?? ( tls_server_write t answer ) { T _ → {} F _ → {} }
-}
-
-// A server that changes its TLS key in the middle of a query and asks the
-// client to do the same. The session can be told to stop, and is not.
-@ new_key → s {
-    : X509SelfSigned cert ( x509_selfsigned_p256 `localhost` 1 )
-    : ( Arc TlsIdent ) id ?? ( tls_ident_pem ( string_clone . cert cert_pem ) ( string_clone . cert key_pem ) ) { T x → x F _ → { ^ `no identity` } }
+// A listener whose server sends `what` after the LISTEN and then says nothing
+// more, and what two waits came to. `answers`: it answers when it is asked
+// whether it is there, once.
+@ listens ( Vec u ) what b answers → String {
     : ( Vec u ) hello ( vec_new [u] )
     ( auth hello 0 `` ) ( ready hello )
+    : ( Vec u ) taken ( vec_new [u] )
+    : i tag ( pgw_begin taken 67 )
+    ( pgw_put_cstr taken `LISTEN` )
+    ( pgw_end taken tag )
+    ( ready taken )
+    ( bytes_extend_bytes taken what )
     : ( Vec u ) empty ( vec_new [u] )
     ( msg empty 73 `` ) ( ready empty )
-    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ `no listener` } }
-    : i port ( port_of l )
-    : Thread th ?? ( thread_spawn \ → v {
-        ?? ( tcp_accept l ) {
-            T c → {
-                ( play c ( bytes_from_str `S` ) )
-                ?? ( tls_accept_over ( dyn TlsTransport @ Wire { ( locked_new [TcpConn] c ) } ) id ( vec_new [u] ) ) {
-                    T t → {
-                        ( tls_play t hello )
-                        : ( Vec u ) got ( vec_new [u] )
-                        ?? ( tls_server_read_into t got 4096 ) { T _ → {} F _ → {} }
-                        ?? ( tls_key_update t T ) { T _ → {} F _ → {} }
-                        ( sleep_ms 100 )
-                        ?? ( tls_server_write t empty ) { T _ → {} F _ → {} }
-                        // Under the new keys, both ways.
-                        ( tls_play t empty )
-                        ?? ( tls_server_read_into t got 4096 ) { T _ → {} F _ → {} }
-                    }
-                    F _ → {}
-                }
-            }
-            F _ → {}
-        }
-    } ) { T x → x F _ → { ^ `no thread` } }
-    : ~ PgConfig cfg ( pg_config_new )
-    = . cfg host ( string_from `127.0.0.1` )
-    = . cfg port port
-    = . cfg sslmode # PgSslMode PgSslRequire
-    : ~ s how `both answered`
-    ?? ( pg_session cfg ) {
-        T s → {
-            ( pg_set_stop s ( pg_stop_new ) )
-            ?? ( pg_script s `` ) { T _ → {} F e → { = how ( pg_err_name e ) } }
-            ?? ( pg_script s `` ) { T _ → {} F e → { = how ( pg_err_name e ) } }
-        }
-        F e → { = how ( pg_err_name e ) }
-    }
-    ( thread_join th )
-    ^ how
-}
-
-// A COPY under a timeout, on a server that does not end it. `way` 0: data that
-// goes on and on; 1: rows are taken, and their end is not answered; 2: the same
-// as 0, and every cancel request is taken, slowly (the others name no key to
-// cancel with). The error, and whether it came in time.
-@ copy_cut i way → String {
-    : ( Vec u ) hello ( vec_new [u] )
-    ( auth hello 0 `` )
-    ? == way 2 {
-        : i key ( pgw_begin hello 75 )
-        ( pgw_put32 hello 4711 ) ( pgw_put32 hello 7 )
-        ( pgw_end hello key )
-    } {}
-    ( ready hello )
-    : ( Vec u ) begun ( vec_new [u] )
-    : i tag ( pgw_begin begun 67 )
-    ( pgw_put_cstr begun `BEGIN` )
-    ( pgw_end begun tag )
-    : i rdy ( pgw_begin begun 90 )
-    ( vec_push [u] begun # u 84 )
-    ( pgw_end begun rdy )
-    : ( Vec u ) open ( vec_new [u] )
-    ( msg open 49 `` ) ( msg open 50 `` )
-    : i way_in ( pgw_begin open ? == way 1 71 72 )
-    ( vec_push [u] open # u 0 ) ( pgw_put16 open 0 )
-    ( pgw_end open way_in )
-    : ( Vec u ) row ( vec_new [u] )
-    ( msg row 100 `1\n` )
     : String out ( string_new )
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ out } }
     : i port ( port_of l )
     : TcpListener asks ( TcpListener_share l )
     : Atomic over ( atomic_new 0 )
-    : Atomic ended ( Atomic_share over )
-    : Atomic up ( atomic_new 0 )
-    : Atomic is_up ( Atomic_share up )
     : Thread th ?? ( thread_spawn \ → v {
         ?? ( tcp_accept l ) {
             T c → {
-                ( atomic_store up 1 )
-                ( play c hello ) ( play c begun ) ( play c open )
-                // (The first row is late, and none after it: for 2 there is always
-                // something to read.)
-                ( sleep_ms 300 )
-                : i t0 ( monotonic_ms )
-                ~ & != way 1 & < - ( monotonic_ms ) t0 12000 == ( atomic_load ended ) 0 {
-                    ?? ( tcp_write_all c row ) { T _ → {} F _ → { break } }
-                    ? == way 0 { ( sleep_ms 10 ) } {}
-                }
-                ~ == ( atomic_load ended ) 0 { ( sleep_ms 10 ) }
+                ( play c hello ) ( play c taken )
+                ? answers { ( play c empty ) } {}
+                ~ == ( atomic_load over ) 0 { ( sleep_ms 5 ) }
             }
             F _ → {}
         }
@@ -465,23 +351,20 @@ $ `src/pg.nu`
     = . cfg host ( string_from `127.0.0.1` )
     = . cfg port port
     = . cfg sslmode # PgSslMode PgSslDisable
-    ?? ( pg_session cfg ) {
-        T s → {
-            : i t0 ( monotonic_ms )
-            : !i PgError r ( pg_transaction [i] s \ PgTxn t → !i PgError {
-                ( pg_set_timeout t 100 )
-                ? == way 1 {
-                    : ~ PgCopyIn c \ ( pg_copy_in t `COPY t FROM STDIN` )
-                    \ ( pg_copy_write c ( slice_of_str `1\n` ) )
-                    ^ ( pg_copy_end c )
-                } {}
-                : ~ PgCopyOut o \ ( pg_copy_out t `COPY t TO STDOUT` )
-                ~ \ ( pg_copy_next o ) {}
-                ^ @ !i PgError { T 0 }
-            } )
-            ( string_push_str out ?? r { T _ → `ended` F e → ( pg_err_name e ) } )
-            : i ms - ( monotonic_ms ) t0
-            ( string_push_str out ? & > ms 4000 < ms 9000 ` in time` ` not in time` )
+    ?? ( pg_listen cfg [s | `a`] ) {
+        T l0 → {
+            : ~ PgListener q l0
+            = . q idle_ms 100
+            : ~ i k 0
+            ~ < k 2 {
+                // (A connection that is given up is not to be made again.)
+                ? == k 1 { = . . q cfg port 1 } {}
+                ?? ( pg_wait q 5000 ) {
+                    T ev → { ( string_push_str out ?? ev { PgNotify _ → `note ` PgMissed → `missed ` PgQuiet → `quiet ` } ) }
+                    F e → { ( string_push_str out ( pg_err_name e ) ) ( string_push_str out ` ` ) }
+                }
+                = k + k 1
+            }
         }
         F e → { ( string_push_str out ( pg_err_name e ) ) }
     }
@@ -498,27 +381,36 @@ $ `src/pg.nu`
     ^ out
 }
 
-@ main → i {
-    // Each of these waits out the five seconds a server has, so they run
-    // beside each other.
-    : Atomic good ( atomic_new 0 )
+@ stray → ( Vec u ) { : ( Vec u ) out ( vec_new [u] ) ( msg out 68 `xx` ) ^ out }
+
+// A NotificationResponse whose body, after the process, is `rest`.
+@ note_msg s rest i zeros → ( Vec u ) {
+    : ( Vec u ) out ( vec_new [u] )
+    : i at ( pgw_begin out 65 )
+    ( pgw_put32 out 7 )
+    ( pgw_put_raw out rest )
     : ~ i k 0
-    : ~ ( Vec Thread ) beside ( vec_new [Thread] )
-    ~ < k 3 {
-        : Atomic mine ( Atomic_share good )
-        : i way k
-        ?? ( thread_spawn \ → v {
-            : i bit << 1 way
-            ? ( is ( string_data ( copy_cut way ) ) `PgTimeout in time` ) { : i _was ( atomic_add mine bit ) } {}
-        } ) { T th → { ( vec_push [Thread] beside th ) } F _ → {} }
-        = k + k 1
-    }
-    ~ > ( vec_len [Thread] beside ) 0 { ?? ( vec_pop [Thread] beside ) { T th → { ( thread_join th ) } F → {} } }
-    : i which ( atomic_load good )
-    ( ok `copy out: a server that goes on sending is given up` != & which 1 0 )
-    ( ok `copy in: its end is never answered` != & which 2 0 )
-    ( ok `copy out: the cancel requests take their time` != & which 4 0 )
-    ( ok `TLS: a new key in the middle of a query` ( is ( new_key ) `both answered` ) )
+    ~ < k zeros { ( vec_push [u] out # u 0 ) = k + k 1 }
+    ( pgw_end out at )
+    ^ out
+}
+
+// It ended with the connection given up, after `least` milliseconds or later:
+// 100 of silence before it is asked and 100 for the answer, and 100 more when
+// an answer came.
+@ heard_as s name sink ( Vec u ) what b answers i least → v {
+    : i t0 ( monotonic_ms )
+    : String got ( listens what answers )
+    ( ok name & ( is ( string_data got ) `missed PgConnFail ` ) >= - ( monotonic_ms ) t0 least )
+}
+
+@ main → i {
+    ( heard_as `listen: a server gone without a word` ( vec_new [u] ) F 200 )
+    ( heard_as `listen: one that says it is there, and is then gone` ( vec_new [u] ) T 300 )
+    ( heard_as `listen: a notification without its payload` ( note_msg `a` 1 ) F 0 )
+    ( heard_as `listen: …with nothing in it` ( note_msg `` 0 ) F 0 )
+    ( heard_as `listen: …with more than it has` ( note_msg `a` 3 ) F 0 )
+    ( heard_as `listen: rows that nobody asked for` ( stray ) F 0 )
     ( ok `cancel: taken, and the query ends` ( is ( string_data ( cut_short 0 ) ) `PgTimeout safe, goes on` ) )
     ( ok `cancel: taken, and the query does not end` ( is ( string_data ( cut_short 1 ) ) `PgTimeout unknown, PgConnFail` ) )
     ( ok `cancel: perhaps still on its way, so nothing follows` ( is ( string_data ( cut_short 2 ) ) `PgTimeout safe, PgConnFail` ) )
