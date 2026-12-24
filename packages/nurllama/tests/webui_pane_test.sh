@@ -213,6 +213,14 @@ probe = """<script>
   paneTab("tools"); paneGo(-2); g("chat").innerHTML = ""; cur = 8;
   var o1 = addMsg("assistant"); toolFold(o1, "x", "{}"); toolFold(o1, "y", "{}"); toolFold(o1, "z", "{}"); paneScan();
   rec("r.other", g("sppos").textContent);
+  // attached files the model does not see are named before they are sent
+  function said() { var u = g("pending").querySelector(".unseen"); return u ? u.textContent : "(nothing)"; }
+  function att(n, m) { return { id: 1, name: n, mime: m, size: 5, pct: 100, err: "", url: "" }; }
+  pending = [att("a.png", "image/png"), att("n.txt", "text/plain")]; sees = null; drawPending(); rec("u.unknown", said());
+  setSees({ resident: "m", current: "m", sees: false }); rec("u.blind", said());
+  setSees({ resident: "m", current: "m", sees: true }); rec("u.sees", said());
+  pending = [att("a.png", "image/png"), att("v.mp4", "video/mp4"), att("w.webp", "image/webp")]; drawPending(); rec("u.video", said());
+  remCur = 3; drawPending(); rec("u.remote", said()); remCur = null; pending = []; drawPending();
   } catch (e) { rec("ERROR", e && e.stack ? e.stack.split(NL).slice(0, 3).join(" | ") : String(e)); }
   var pre = document.createElement("pre"); pre.id = "probe"; pre.style.display = "none"; pre.textContent = R.join(NL); document.body.appendChild(pre);
 })();
@@ -261,6 +269,11 @@ want "r.running=Command · run_commandtrueOutput(running…)" "a running call's 
 want "r.done=Command · run_commandtrue✗ Output (failed)(failed…)" "… drawn again when its result comes (the same length)"
 want "r.kept=same" "an item browsed to stays itself when one before it goes"
 want "r.other=3 / 3" "another conversation opens on its newest"
+want "u.blind=The model does not see a.png: it learns only the name, type and size." "a picture for a model that sees none: said beside the file"
+want "u.sees=(nothing)" "… not for one that sees"
+want "u.unknown=(nothing)" "… nor before the model is loaded"
+want "u.video=The model does not see v.mp4, w.webp: it learns only the name, type and size." "video and other picture types: no model sees them"
+want "u.remote=(nothing)" "a remote session's files are its agent's matter"
 want "x.before=2 / 4" "identical items: the first X browsed to …"
 want "x.after=1 / 3" "… stays the first X when the item before it goes"
 want "y.before=11 / 71" "a run of 70 alike, the 11th browsed to …"

@@ -728,7 +728,7 @@ gives them.
 **NemoChonk's tower** is 3.3 GB and holds 5 MB of the device between images.
 While it reads one, its blocks go through two slots of the model's device, one
 read from the disk while another goes up and a third runs; the memory for
-that — 0.7 GB for a 1000-token image — is lent by the expert cache and given
+that — 0.7 GB for a 1595-token image — is lent by the expert cache and given
 back, so the experts the text uses keep their room. (A model whose experts
 all fit the device leaves the room free instead.) An image is resized as
 Mistral's own processor resizes it: its longer side at most 1540 pixels, up
