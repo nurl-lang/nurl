@@ -23,6 +23,8 @@ $TTL 300
 ns1 A 192.0.2.53
 www A 192.0.2.%d
 long TXT "%s"
+out1 CNAME www.example.net.
+out2 CNAME www.example.org.
 """ % (80, '" "'.join(["x" * 250] * 8))
 
 bad = 0
@@ -346,34 +348,54 @@ def reload():
         hold("many signals at once", ask() == 81)
 
 
+def flood(d, q):
+    """Ask `q` a thousand times: how many whole answers came, how many cut ones, and what the cut ones were."""
+    with d.udp() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        for k in range(1000):
+            s.send(q)
+            if k % 100 == 99:
+                time.sleep(0.01)
+        s.settimeout(0.5)
+        full = 0
+        cut = []
+        try:
+            while True:
+                a = s.recv(999)
+                if a[2] & 2:
+                    cut.append(a)
+                else:
+                    full += 1
+        except TimeoutError:
+            pass
+    return full, len(cut), set(cut)
+
+
 def rate():
+    whole = lambda a: a is not None and not a[2] & 2
     with Server("--rate", "20") as d:
-        with d.udp() as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
-            for k in range(1000):
-                s.send(query("www.example.com", ident=k))
-                if k % 100 == 99:
-                    time.sleep(0.01)
-            s.settimeout(0.5)
-            full = cut = 0
-            try:
-                while True:
-                    a = s.recv(999)
-                    if a[2] & 2:
-                        cut += 1
-                    else:
-                        full += 1
-            except TimeoutError:
-                pass
+        full, cut, _ = flood(d, query("www.example.com"))
         hold("a flood of one question: a second's worth of answers, half of the rest cut, half none", 20 <= full <= 30 and 460 <= cut <= 500, (full, cut))
-        a = d.ask(query("ns1.example.com"))
-        hold("another name has its own limit", a and not a[2] & 2)
+        hold("another name has its own limit", whole(d.ask(query("ns1.example.com"))))
+        full, cut, _ = flood(d, query("out1.example.com"))
+        hold("so has an alias that leads out of the zone", 20 <= full <= 30 and 460 <= cut <= 500, (full, cut))
+        hold("and another such alias", whole(d.ask(query("out2.example.com"))))
+        full, cut, said = flood(d, struct.pack("!6H", 7, 0, 0, 0, 0, 0))
+        hold("a flood of requests without a question: the same", 20 <= full <= 30 and 460 <= cut <= 500, (full, cut))
+        hold("the cut ones are a header: FORMERR and TC", said == {struct.pack("!6H", 7, 0x8201, 0, 0, 0, 0)}, said)
+        hold("the aliases do not share the limit of the errors", whole(d.ask(query("out2.example.com"))))
         with d.tcp() as s:
             s.sendall(frame(query("www.example.com")))
             hold("and TCP none", (answer(s) or b"?")[-1] == 80)
         time.sleep(1.2)
         a = d.ask(query("www.example.com"))
-        hold("a second later it is over", a and not a[2] & 2)
+        hold("a second later it is over", whole(a))
+    with Server("--rate", "1") as d:
+        flood(d, query("www.example.com"))
+        d.write(ZONE.replace("ns1 A 192.0.2.53", "a A 192.0.2.1\nns1 A 192.0.2.53"))
+        d.p.send_signal(signal.SIGHUP)
+        hold("a reload", d.said("record sets: 8"), d.errors())
+        hold("new zones start with new limits", all(whole(d.ask(query(n + ".example.com"))) for n in ("www", "a", "ns1", "long")))
 
 
 def start():
@@ -414,8 +436,12 @@ def as_root():
         hold("--user: no other groups, no capability, no way back", st["Groups"].split() in ([], [str(nobody.pw_gid)])
              and int(st["CapEff"], 16) == 0 and int(st["CapPrm"], 16) == 0 and st["NoNewPrivs"].strip() == "1", (st["Groups"], st["CapEff"], st["CapPrm"]))
         hold("--user: it serves", d.ask(query("www.example.com")) is not None)
+        d.write(ZONE.replace("192.0.2.80", "192.0.2.81"))
         d.p.send_signal(signal.SIGHUP)
-        hold("--user: it reads a zone its user can read again", d.ask(query("www.example.com")) is not None and "stay" not in d.errors())
+        end = time.time() + 10
+        while (d.ask(query("www.example.com")) or b"?")[-1] != 81 and time.time() < end:
+            time.sleep(0.05)
+        hold("--user: it reads a zone its user can read again", (d.ask(query("www.example.com")) or b"?")[-1] == 81, d.errors())
         # a request that says it is from port 0
         q = query("www.example.com")
         with socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_UDP) as raw, \

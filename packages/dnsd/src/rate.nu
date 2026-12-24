@@ -4,8 +4,8 @@
 // goes to them. So the responses of one kind that one client network gets
 // are limited: a table of RATE_ROWS rows, no more whatever is asked. A
 // response is of the kind of another when it says the same: the records of
-// the same name (a wildcard is one name), no such name in the same zone, the
-// same error.
+// the same name (a wildcard is one name; of a chain of aliases the last name
+// answered for), no such name in the same zone, any error.
 //
 // A row holds the time its network's next response of that kind is due if
 // they came evenly (the generic cell rate algorithm): one response moves it

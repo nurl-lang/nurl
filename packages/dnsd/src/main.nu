@@ -419,6 +419,9 @@ $ `files.nu`
             : Zone fresh ( load_zones )
             ? > ( zone_count fresh ) 0 {
                 = z fresh
+                // A row of the rate limits says "node 5 of the image": with
+                // another seed no row of the old image is found.
+                ( put lim LIM_SEED ( host_random ) )
                 ( _say_loaded z )
             } { ( nurl_eprintln `dnsd: the zones stay as they were` ) }
         } {}

@@ -145,10 +145,13 @@ $ `query.nu`
 
 // ── what a response can be ──────────────────────────────────────
 
+// How many bytes the question takes in the response: 0 when it could not be read.
+@ _question_len ( Vec i ) a → i { ^ ? > ( num a A_NAMELEN ) 0 + ( num a A_NAMELEN ) 4 0 }
+
 // The answer does not fit: the question alone, with TC, so the client asks
 // again over TCP.
 @ _truncated ( Vec i ) a ( Vec u ) out → v {
-    : b _t ( vec_truncate [u] out + + ( num a A_BASE ) DNS_HEADER + ( num a A_NAMELEN ) 4 )
+    : b _t ( vec_truncate [u] out + + ( num a A_BASE ) DNS_HEADER ( _question_len a ) )
     ( put a A_TC 1 )
     ( put a A_AN 0 )
     ( put a A_NS 0 )
@@ -326,7 +329,6 @@ $ `query.nu`
 // The records of node `n` for the question's type, or that there are none.
 // ANY gets one set of those the name has (RFC 8482 §4.1).
 @ _final Zone z ( Vec i ) a ( Vec i ) comp i n ( Vec u ) out → b {
-    ( put a A_KIND n )
     : i t ( num a A_QTYPE )
     : i any ? > ( z_node z n N_SETS ) 0 ( z_node z n N_SET ) -1
     : i s ? == t DNS_TYPE_ANY any ( z_find_set z n t )
@@ -395,6 +397,7 @@ $ `query.nu`
         ? >= cut 0 { ^ ( _referral z a comp cut out ) } {}
         : i n ( _source z a )
         ? < n 0 { ^ ( _negative z a comp DNS_NXDOMAIN out ) } {}
+        ( put a A_KIND n )
         : i s ( _alias_of z a n )
         ? < s 0 { ^ ( _final z a comp n out ) } {}
         // one more than are followed: the client has those before it
@@ -455,7 +458,7 @@ $ `query.nu`
 
 @ _put_question ( Vec u ) q ( Vec i ) a ( Vec u ) out → v {
     : i at ( num a A_NAME )
-    : i n ? > ( num a A_NAMELEN ) 0 + ( num a A_NAMELEN ) 4 0
+    : i n ( _question_len a )
     : ~ i k 0
     ~ < k n { ( vec_push [u] out # u ( dns_byte q + at k ) ) = k + k 1 }
 }

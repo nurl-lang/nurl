@@ -102,9 +102,10 @@ none. An OPT record that could be read gets one back, with the DO bit it had
   `--tcp-per-network` connections makes room among its own.
 - **Response rate limiting** (`src/rate.nu`): over UDP a network (/24 of IPv4,
   /56 of IPv6) gets at most `--rate` responses a second of one kind: the
-  records of one name, NXDOMAIN of one zone, one error. Of those over the limit
-  every second one is sent cut with TC, so that a real client can ask over TCP,
-  and the others not at all. The table has 65,536 rows and never grows.
+  records of one name, NXDOMAIN of one zone, or any error. Of those over the
+  limit every second one is sent cut with TC, so that a real client can ask over
+  TCP, and the others not at all. The table has 65,536 rows and never grows. New
+  zones start with new limits.
 
 ## Zone files
 

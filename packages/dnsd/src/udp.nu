@@ -21,10 +21,8 @@ $ `rate.nu`
 // The response `respond` just wrote to `out`, made a truncated one: the
 // question, TC, no records. It is no longer than its request.
 @ cut_response ( Vec i ) a ( Vec u ) out → v {
-    ? > ( num a A_NAMELEN ) 0 {
-        ( _truncated a out )
-        ( _finish a out )
-    } {}
+    ( _truncated a out )
+    ( _finish a out )
 }
 
 // The response just written at the end of `out` from `base` on: as it is,
