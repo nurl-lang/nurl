@@ -29,7 +29,8 @@ $ `nums.nu`
 : i A_SELF 18  // the node of the name being looked up, whether it exists or not; or -1
 : i A_NODE 19  // the same, or -1 when it does not exist
 : i A_ENCL 20  // the longest name at or above it that exists
-: i A_SLOTS 21
+: i A_OWNER 21  // where in the response that name is
+: i A_SLOTS 22
 
 : i DROP -1  // no response at all
 
