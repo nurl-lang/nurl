@@ -1616,7 +1616,6 @@ inline @ __op_get_tab_up inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closur
     ( frame_put co top F_PC pc )
     : Value obj ( mem_dup o )
     ^ ( __sig vm ( __index vm co obj ( slice_at [Value] ks . q c ) + base . q a - -2 . q b ) )
-    ^ GO_ON
 }
 
 inline @ __op_set_tab_up inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1624,7 +1623,6 @@ inline @ __op_set_tab_up inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closur
     : Value obj ( mem_dup ( rc_get [Value] ( vec_at [( Rc Value )] . ( rc_get [Closure] hc ) ups . q a ) ) )
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q c ) )
     ^ ( __sig vm ( __set_index vm co obj ( slice_at [Value] ks . q b ) x - -2 . q a ) )
-    ^ GO_ON
 }
 
 inline @ __op_get_tab inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1639,7 +1637,6 @@ inline @ __op_get_tab inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure )
     : Value obj ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     : Value key ( mem_dup ( vec_at [Value] . co st + base . q c ) )
     ^ ( __sig vm ( __index vm co obj key + base . q a + base . q b ) )
-    ^ GO_ON
 }
 
 inline @ __op_get_field inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1658,7 +1655,6 @@ inline @ __op_get_field inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure
     ( frame_put co top F_PC pc )
     : Value obj ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     ^ ( __sig vm ( __index vm co obj ( slice_at [Value] ks . q c ) + base . q a + base . q b ) )
-    ^ GO_ON
 }
 
 inline @ __op_get_int inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1673,7 +1669,6 @@ inline @ __op_get_int inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure )
     : Value obj ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     : Value key @ Value { Int . q c }
     ^ ( __sig vm ( __index vm co obj key + base . q a + base . q b ) )
-    ^ GO_ON
 }
 
 inline @ __op_set_tab inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1704,7 +1699,6 @@ inline @ __op_set_tab inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure )
     : Value key ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q c ) )
     ^ ( __sig vm ( __set_index vm co obj key x + base . q a ) )
-    ^ GO_ON
 }
 
 inline @ __op_set_field inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1730,7 +1724,6 @@ inline @ __op_set_field inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure
     : Value obj ( mem_dup ( vec_at [Value] . co st + base . q a ) )
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q c ) )
     ^ ( __sig vm ( __set_index vm co obj ( slice_at [Value] ks . q b ) x + base . q a ) )
-    ^ GO_ON
 }
 
 inline @ __op_set_int inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1752,7 +1745,6 @@ inline @ __op_set_int inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure )
     : Value key @ Value { Int . q b }
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q c ) )
     ^ ( __sig vm ( __set_index vm co obj key x + base . q a ) )
-    ^ GO_ON
 }
 
 inline @ __op_self_op inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1760,7 +1752,6 @@ inline @ __op_self_op inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure )
     : Value obj ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     ( vec_put [Value] . co st + + base . q a 1 ( mem_dup obj ) )
     ^ ( __sig vm ( __index vm co obj ( slice_at [Value] ks . q c ) + base . q a + base . q b ) )
-    ^ GO_ON
 }
 
 inline @ __op_add inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1783,7 +1774,6 @@ inline @ __op_add inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc 
     }
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith vm co A_ADD base q )
-    ^ GO_ON
 }
 
 inline @ __op_sub inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1806,7 +1796,6 @@ inline @ __op_sub inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc 
     }
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith vm co A_SUB base q )
-    ^ GO_ON
 }
 
 inline @ __op_mul inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1829,7 +1818,6 @@ inline @ __op_mul inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc 
     }
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith vm co A_MUL base q )
-    ^ GO_ON
 }
 
 inline @ __op_div inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1837,7 +1825,6 @@ inline @ __op_div inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc 
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith vm co A_DIV base q )
-    ^ GO_ON
 }
 
 inline @ __op_mod inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1845,7 +1832,6 @@ inline @ __op_mod inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc 
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith vm co A_MOD base q )
-    ^ GO_ON
 }
 
 inline @ __op_i_div inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1853,13 +1839,11 @@ inline @ __op_i_div inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith vm co A_IDIV base q )
-    ^ GO_ON
 }
 
 inline @ __op_arith inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith vm co . q d base q )
-    ^ GO_ON
 }
 
 inline @ __op_add_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1882,7 +1866,6 @@ inline @ __op_add_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
     }
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith_k vm co A_ADD base q ( slice_at [Value] ks . q c ) )
-    ^ GO_ON
 }
 
 inline @ __op_sub_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1905,7 +1888,6 @@ inline @ __op_sub_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
     }
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith_k vm co A_SUB base q ( slice_at [Value] ks . q c ) )
-    ^ GO_ON
 }
 
 inline @ __op_mul_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1913,7 +1895,6 @@ inline @ __op_mul_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith_k vm co A_MUL base q ( slice_at [Value] ks . q c ) )
-    ^ GO_ON
 }
 
 inline @ __op_div_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1921,7 +1902,6 @@ inline @ __op_div_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith_k vm co A_DIV base q ( slice_at [Value] ks . q c ) )
-    ^ GO_ON
 }
 
 inline @ __op_mod_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1929,7 +1909,6 @@ inline @ __op_mod_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith_k vm co A_MOD base q ( slice_at [Value] ks . q c ) )
-    ^ GO_ON
 }
 
 inline @ __op_i_div_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1937,13 +1916,11 @@ inline @ __op_i_div_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure )
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith_k vm co A_IDIV base q ( slice_at [Value] ks . q c ) )
-    ^ GO_ON
 }
 
 inline @ __op_arith_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith_k vm co . q d base @ Ins { . q op . q a . q b . q c 0 } ( slice_at [Value] ks . q c ) )
-    ^ GO_ON
 }
 
 inline @ __op_unm inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1955,7 +1932,6 @@ inline @ __op_unm inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc 
     ( frame_put co top F_PC pc )
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     ^ ( __sig vm ( __arith vm co A_UNM x x + base . q a + base . q b + base . q b ) )
-    ^ GO_ON
 }
 
 inline @ __op_b_not inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -1966,21 +1942,18 @@ inline @ __op_b_not inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) h
     ( frame_put co top F_PC pc )
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     ^ ( __sig vm ( __arith vm co A_BNOT x x + base . q a + base . q b + base . q b ) )
-    ^ GO_ON
 }
 
 inline @ __op_len inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     ^ ( __sig vm ( __length vm co x + base . q a + base . q b ) )
-    ^ GO_ON
 }
 
 inline @ __op_concat inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
     ? != 0 ( vec_at [i] . vm opts VO_GC ) { ( maybe_collect vm co ) } {}
     ^ ( __sig vm ( concat vm co + base . q b . q c + base . q a ) )
-    ^ GO_ON
 }
 
 inline @ __op_eq inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -2018,7 +1991,6 @@ inline @ __op_lt inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q a ) )
     : Value y ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     ^ ( __sig vm ( __less vm co x y F . q c . q d ) )
-    ^ GO_ON
 }
 
 inline @ __op_le inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -2041,7 +2013,6 @@ inline @ __op_le inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q a ) )
     : Value y ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     ^ ( __sig vm ( __less vm co x y T . q c . q d ) )
-    ^ GO_ON
 }
 
 inline @ __op_lt_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
@@ -2075,7 +2046,6 @@ inline @ __op_tail_call inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure
     : i f + base . q a
     : i n ? < . q b 0 - - ( co_get co CO_OPEN ) f 1 . q b
     ^ ( __sig vm ( __tail_call vm co f n ) )
-    ^ GO_ON
 }
 
 // Close the variable in slot t, after which the instruction runs again

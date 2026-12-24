@@ -132,7 +132,8 @@ can be used after it. `name` is a chunk's name as `load` takes it: `=name`,
   number: a million small ones take about 20 seconds.
 - `io.popen` for writing hands the command its input when the file is closed.
   An exit code above 128 is reported as a signal.
-- `os.setlocale` knows the locale `C`.
+- `os.setlocale` knows the locale `C`, and `os.clock` gives the time since the
+  state was made, not the time of the processor.
 
 ## Speed
 
