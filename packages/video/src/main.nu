@@ -35,8 +35,8 @@ $ `video.nu`
     ( nurl_print `  --quiet, -q  no progress line\n` )
     ( nurl_print `  --version    print the version\n` )
     ( nurl_print `  --help, -h   this\n\n` )
-    ( nurl_print `Motion JPEG in AVI needs nothing installed; any other video is\n` )
-    ( nurl_print `handed to ffmpeg when it is on PATH.\n` )
+    ( nurl_print `Motion JPEG in AVI, MP4 and MOV needs nothing installed; any other\n` )
+    ( nurl_print `video is handed to ffmpeg when it is on PATH.\n` )
     ^ 2
 }
 
@@ -156,6 +156,8 @@ $ `video.nu`
         ( string_push_int t * . f rotation 90 )
         ( string_push_str t ` degrees` )
     } {}
+    ? . f mirror { ( string_push_str t `, mirrored` ) } {}
+    ? . f cover { ( string_push_str t `, a still` ) } {}
     ? > . f duration 0 {
         ( string_push_str t `, ` )
         ( string_push_str t ( string_data ( __vc_seconds . f duration . f tb ) ) )
@@ -182,7 +184,7 @@ $ `video.nu`
             ( nurl_print ` .. ` ) ( nurl_print ( nurl_str_int ( vid_avi_movi_end av ) ) )
             ( nurl_print `\n` )
         }
-        F _ → {}
+        F _ → { ?? ( __vc_container file ) { T _ → {} F _ → {} } }
     }
     ^ ?? ( __vc_streams file ) {
         T _ → 0
@@ -191,6 +193,12 @@ $ `video.nu`
             1
         }
     }
+}
+
+@ __vc_container s file → !i VideoErr {
+    : %VidDemuxer d \ ( vid_demux_open \ ( vid_source_file file ) )
+    ( nurl_print `container  ` ) ( nurl_print ( vid_demux_name d ) ) ( nurl_print `\n` )
+    ^ @ !i VideoErr { T 0 }
 }
 
 @ __vc_streams s file → !i VideoErr {
