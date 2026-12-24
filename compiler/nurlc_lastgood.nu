@@ -22041,8 +22041,10 @@ unsafe @ eng_byte s w i k → i {
                 ? & & & == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base ( ee_is_cap ( ep_last hp ) ) == 0 & ( ee_bits ( ep_last hp ) ) EE_FN {
                     // (…or that its environment took over where it was made:
                     // the copy has one of its own, and running it leaves the
-                    // other's)
-                    ? & | == ( el_kind l ) LK_HANDLE == ( el_kind l ) LK_SHARE ! & ret == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM {
+                    // other's. A share a kept copy has already is what a copy
+                    // of that one gets: named anew it would be another name
+                    // in every round of a loop.)
+                    ? & | == ( el_kind l ) LK_HANDLE && == ( el_kind l ) LK_SHARE != ( el_tag l ) TG_SHARE ! & ret == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM {
                         : i cty ( efp_ty f ( ee_cap_no ( ep_last hp ) ) )
                         ? & != cty ET_NONE | ( et_copyable cty ) == ( et_kind cty ) EK_CLOSURE {
                             // (a captured closure is copied as any closure kept is)

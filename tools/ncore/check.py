@@ -4906,6 +4906,11 @@ class FnCheck:
                 # copy has one of its own, and running it leaves the other's)
                 if l not in self.loans or self.loans[l][1] not in ("handle", "share"):
                     continue
+                # (A share a kept copy has already is what a copy of that one
+                # gets: named anew it would be another name in every round of
+                # a loop.)
+                if isinstance(l, tuple) and l[0] == "share":
+                    continue
                 if ret and self.loans[l][0][0] in self.pidx:
                     continue
                 i = int(hp[n][1:])
