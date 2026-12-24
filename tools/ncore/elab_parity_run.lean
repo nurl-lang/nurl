@@ -25,7 +25,9 @@ def main (args : List String) : IO Unit := do
     let r := C.Elab.elabIR ir
     -- (step 10) a program that spawns: `elabIR3`, its wrappers too
     let r3 := C.Elab.elabIR3 ir
-    IO.println s!"{p} {if r.isSome || r3.isSome then "some" else "none"}"
+    -- (AGORA-1639) one with globals set at start: `elabIRG`
+    let rg := if r.isSome || r3.isSome then none else C.Elab.elabIRG ir [] false []
+    IO.println s!"{p} {if r.isSome || r3.isSome || rg.isSome then "some" else "none"}"
     -- the full words beside it (`k.full.json`, every line): elabIR must
     -- answer the same on both (the words leave out a library function
     -- whose records the reader reads, and the `sum` lines no word names)
@@ -38,5 +40,8 @@ def main (args : List String) : IO Unit := do
         | _, _ => false) && (match r3, C.Elab.elabIR3 fir with
         | none, none => true
         | some (P, sp, e), some (Q, sq, e') => C.Elab.progBeq P Q && sp == sq && C.Elab.stmtBeq e e'
+        | _, _ => false) && (rg.isNone || match rg, C.Elab.elabIRG fir [] false [] with
+        | some (D, t, P, sp, e), some (E, u, Q, sq, e') =>
+          D == E && t == u && C.Elab.progBeq P Q && sp == sq && C.Elab.stmtBeq e e'
         | _, _ => false)
       IO.println s!"FULL {p} {if same then "same" else "DIFFER"}"

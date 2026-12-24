@@ -102,7 +102,7 @@ $ `stdlib/std/pfile.nu`
                 ? ( string_starts_with l `#eval ` ) {} {
                     // (a threaded program's frame imports C.Cert3; its Claims.lean
                     // imports that itself, so Program.lean stays the one grammar)
-                    ? | ( nc_is l `import C.A2Prog` ) ( nc_is l `import C.Cert3` ) {
+                    ? | | ( nc_is l `import C.A2Prog` ) ( nc_is l `import C.CertG` ) ( nc_is l `import C.Cert3` ) {
                         ( string_push_str o `import C.Cert` )
                     } {
                         ( string_push_str o ( string_data l ) )
@@ -658,8 +658,12 @@ open A2 C
         `a spawn moves the closure to a new thread, its captures held by value; thread_spawn_owned's failure is outside the model, and the closure is moved where nurlc copies its environment (a use after the spawn is refused)` note who mc )
     } {}
     ? != 0 ( nurl_str_eq id `enc-cells` ) {
-        ^ ( mj_row id `the standard library's Shared T (a counted handle: base Shared, one type argument, a library drop) is A3.5's cell share, cell T, of a payload of numbers, buffers, pairs, sums, lock and cell shares`
+        ^ ( mj_row id `the standard library's Shared T (a counted handle: base Shared, one type argument, a library drop) is A3.5's cell share, cell T, of a payload of numbers, buffers, pairs, sums, lock and cell shares; a share of another library handle's state is cell int, or, where two threads may use the shares at once (the ty line's t: a Mutex, a Locked T, an Arc T), a lock block's, lk int`
         `every copy of the handle is one state, which the library alone changes in place and the last owner's drop releases; the library's calls on it are assumed functions, each a premise of its own (AGORA-1187)` note who mc )
+    } {}
+    ? != 0 ( nurl_str_eq id `enc-globals` ) {
+        ^ ( mj_row id `a module global set at start (an init line) is A3.6's declaration, its make and its type: every make has run before main, in order, and a use of the global is a new share of what it holds, released where the statement ends`
+        `the binary's main calls the same functions in the same order before the program's main (emit_global_inits), a use of the global hands its handle on without a share, or shares it, and nothing writes or releases it (docs/MEMORY.md §1); a make spawns no thread` note who mc )
     } {}
     ? != 0 ( nurl_str_eq id `enc-channels` ) {
         ^ ( mj_row id `a channel is lk (prod (vec A) int), its queue and its closed flag; Channel_share is lockClone; a channel bound from another binding is a move`
@@ -688,7 +692,7 @@ open A2 C
 
 // (`caps`: N.cap is proved, about the program with its stubs: the row backs
 // it too)
-@ cert_assumed_row AssumedRow a b threads b caps → Json {
+@ cert_assumed_row AssumedRow a b threads b globs b caps → Json {
     : String id ( cert_assumed_id ( string_data . a name ) )
     : String what ( string_from `function ` )
     ( string_push_str what ( string_data . a name ) )
@@ -700,7 +704,7 @@ open A2 C
     ( string_push_str what ( string_data . a callees ) )
     ( string_push_str what `]; hasThru ` )
     ( string_push_str what ? . a has_thru `true` `false` )
-    ( string_push_str what ? threads `) and proof obligations (FnOK, codesOK, globsAt)` `) and proof obligations (FnOK, codesOK)` )
+    ( string_push_str what ? globs `) and proof obligations (FnOK, codesOK, globsAt; and what a global's make can enter names only functions the makes can enter, so it starts no thread)` ? threads `) and proof obligations (FnOK, codesOK, globsAt)` `) and proof obligations (FnOK, codesOK)` )
     : s mc ? threads `M.safe M.leak M.race` `M.safe M.leak`
     ^ ( mj_row ( string_data id ) ( string_data what ) ( string_data . a why ) ( string_data . a loc )
     `assumed (not translated; checked only by signature and call summary)` ? caps ( string_data ( __ct_with_ncap mc ) ) mc )
@@ -976,7 +980,7 @@ open A2 C
 // words (`core-ir-words`), and the encodings the term uses (`enc`,
 // cert_enc_ids), each a row (AGORA-1029). `assumed_rows`: one row per
 // assumed function (AGORA-1033).
-@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model → Json {
+@ cert_ledger s prof ( Vec String ) unsafe_rows b threads b globs b elab b marked ( Vec String ) enc ( Vec AssumedRow ) assumed_rows ( Vec LibSumRow ) lib_sums b caps b drops b model → Json {
     // the claims a shared row backs: M.race too, for a threaded program
     : s mc ? threads `M.safe M.leak M.race` `M.safe M.leak`
     : s muc ? threads `M.unsafe M.safe M.leak M.race` `M.unsafe M.safe M.leak`
@@ -995,7 +999,7 @@ open A2 C
         `under the fast profile the checker's verdict is computed by compiled code, not by the kernel`
         `Claims.lean, theorem Cert.verdict` `the Lean developers` mc ) )
     } {}
-    : s defs ? threads `the claims' definitions: A3's semantics over A2's (A3.Reach, A3.Race, A3.Cfg.init, A2.Stuck, Cfg.alloc)` `the claims' definitions: A2's semantics (A2.Steps, A2.Stuck, A2.emptyMem, Mem.alloc)`
+    : s defs ? globs `the claims' definitions: A3's semantics over A2's (A3.Reach, A3.Race, A3.Made, A3.Cfg.start, A3.MemorySafe, A3.RaceFree, A3.NoLeak, A2.Stuck)` ? threads `the claims' definitions: A3's semantics over A2's (A3.Reach, A3.Race, A3.Cfg.init, A2.Stuck, Cfg.alloc)` `the claims' definitions: A2's semantics (A2.Steps, A2.Stuck, A2.emptyMem, Mem.alloc)`
     ( json_arr_push L ( mj_row `claim-definitions` defs
     `a claim means what these definitions say; formal/CLAIM.md is their review document`
     `formal/CLAIM.md, formal/A2/Semantics.lean` `the NURL formal model (claude-formal)` mc ) )
@@ -1006,6 +1010,7 @@ open A2 C
         : b has_a > ( vec_len [AssumedRow] assumed_rows ) 0
         : String what ( string_from `the core IR and its words, the part of the translation the kernel does not check: nurlc --emit-core, and the core IR as words (packages/nurl-cert/src/words.nu); the term is checked by the kernel (Elab.lean, theorem Cert.elab: ` )
         ( string_push_str what ? marked `C.Elab.elabIRMarked builds P (with stubs at assumed, if any, and the parameters it changes through a borrow marked), its spawn wrappers and entry`
+        ? globs `C.Elab.elabIRG builds P (with stubs at assumed, if any), the globals' declarations (globals), its spawn wrappers (spawns) and entry`
         ? & threads has_a `C.Elab.elabIR3Cond builds P (with stubs at assumed), its spawn wrappers (spawns) and entry`
         ? threads `C.Elab.elabIR3 builds P, its spawn wrappers (spawns) and entry`
         ? has_a `C.Elab.elabIRCond builds P (with stubs at assumed) and entry`
@@ -1075,7 +1080,7 @@ open A2 C
     : i na ( vec_len [AssumedRow] assumed_rows )
     : ~ i ak 0
     ~ < ak na {
-        ( json_arr_push L ( cert_assumed_row ( vec_at [AssumedRow] assumed_rows ak ) threads caps ) )
+        ( json_arr_push L ( cert_assumed_row ( vec_at [AssumedRow] assumed_rows ak ) threads globs caps ) )
         = ak + ak 1
     }
     ^ L
@@ -1664,12 +1669,23 @@ open A2 C
     : String elab_path ( nc_join out `Elab.lean` )
     : ~ i nv 0
     : ~ b threads F
+    // (AGORA-1639) module globals set at start: A3's claims, C.CertG
+    : ~ b globs F
     : ~ b cond F
     ? . tr ok {
         : ShapeRes sh ( cert_shape . tr lean )
         ? . sh ok {
             = nv . sh nv
             = threads . sh threads
+            = globs . sh globs
+            // (AGORA-1639: a global made by what may start a thread)
+            ? globs {
+                : String mst ( cert_make_starts_thread ( string_data . r1 out ) )
+                ? > ( string_len mst ) 0 {
+                    = verdict ( string_from `unsupported` )
+                    = reason mst
+                } {}
+            } {}
             = cond > ( vec_len [i] . sh assumed ) 0
         } {
             = verdict ( string_from `unsupported` )
@@ -1801,7 +1817,7 @@ open A2 C
     : ~ ( Vec String ) caps_axioms ( vec_new [String] )
     : ~ String caps_status ( string_from `open` )
     ? ( nc_is verdict `accepted` ) {
-        : String claims ( cert_claims_lean prof nv threads cond )
+        : String claims ( cert_claims_lean prof nv threads cond globs )
         ? ! ( nc_write ( string_data claims_path ) ( string_data claims ) ) { ^ ( __ct_fail `cannot write Claims.lean` ) } {}
         // C.Elab: does the kernel build this very term from the core IR's
         // words? Lean decides, in the claims' run, for every term
@@ -1811,7 +1827,7 @@ open A2 C
         // stubs) get no Elab.lean in this step (AGORA-1033).
         : ~ b try_elab F
         ? ( cert_elab_candidate ( string_data . tr lean ) ) {
-            ?? ( cert_elab_lean . r1 out threads cond ( cert_marked ( string_data . tr lean ) ) ( cert_rec_depth . tr lean ) ( cert_lib_names tr ) ) {
+            ?? ( cert_elab_lean . r1 out threads cond globs ( cert_marked ( string_data . tr lean ) ) ( cert_rec_depth . tr lean ) ( cert_lib_names tr ) ) {
                 T el → { = try_elab ( nc_write ( string_data elab_path ) ( string_data el ) ) }
                 F → {}
             }
@@ -1824,7 +1840,7 @@ open A2 C
             T tab → {
                 ?? ( cert_caps_make . tr lean . r1 out tab ( cert_lib_names tr ) ) {
                     T cm → {
-                        ? & ( nc_write ( string_data caps_path ) ( string_data ( cert_caps_lean . cm runs prof threads ) ) )
+                        ? & ( nc_write ( string_data caps_path ) ( string_data ( cert_caps_lean . cm runs prof threads globs ) ) )
                         ( nc_write ( string_data ctab_path ) ( string_data tab ) ) {
                             = try_caps T
                             = caps_json . cm json
@@ -1853,7 +1869,8 @@ open A2 C
         : LeanRun lr ( cert_lean_check4 ( string_data . o lean ) ( string_data formal ) out ( string_data work ) try_elab try_caps try_drops prebuilt )
         ? ( cert_lean_refused . lr log ) {
             = verdict ( string_from `refused` )
-            = reason ( string_from ? & threads cond `the verified checker refuses the program (C.certOK3BA is false)`
+            = reason ( string_from ? globs ? cond `the verified checker refuses the program (C.certOKGBA is false)` `the verified checker refuses the program (C.certOKGB is false)`
+            ? & threads cond `the verified checker refuses the program (C.certOK3BA is false)`
             ? threads `the verified checker refuses the program (C.certOK3B is false)`
             ? cond `the verified checker refuses the program (C.certOK2BA is false)`
             `the verified checker refuses the program (C.certOK2B is false)` )
@@ -1861,9 +1878,10 @@ open A2 C
             // (Lean's explanation of the failure may itself fail on a deep
             // term: the refusal is then proved in a run of its own)
             : b failed | ! . lr ran ( cert_lean_has_error . lr log )
-            ? & failed ( cert_lean_refutes ( string_data . o lean ) ( string_data formal ) out ( string_data work ) threads cond ) {
+            ? & failed ( cert_lean_refutes ( string_data . o lean ) ( string_data formal ) out ( string_data work ) threads cond globs ) {
                 = verdict ( string_from `refused` )
-                = reason ( string_from ? & threads cond `the verified checker refuses the program (C.certOK3BA is false, proved by the kernel)`
+                = reason ( string_from ? globs ? cond `the verified checker refuses the program (C.certOKGBA is false, proved by the kernel)` `the verified checker refuses the program (C.certOKGB is false, proved by the kernel)`
+                ? & threads cond `the verified checker refuses the program (C.certOK3BA is false, proved by the kernel)`
                 ? threads `the verified checker refuses the program (C.certOK3B is false, proved by the kernel)`
                 ? cond `the verified checker refuses the program (C.certOK2BA is false, proved by the kernel)`
                 `the verified checker refuses the program (C.certOK2B is false, proved by the kernel)` )
@@ -2121,7 +2139,7 @@ open A2 C
         : String prem ( cert_claim_premises prof k elab enc assumed_ids lib_premise_ids drops ( vec_len [String] unsafe_rows ) )
         : s eff ( cert_m_effective_status ( string_data st ) bin_agg )
         ( json_arr_push cl ( __ct_claim_m ( cert_claim_id k ) ( cert_claim_lean k ) ( string_data st ) bin_agg eff
-        ( cert_claim_sentence threads cond k ) ( cert_claim_sentence_fi threads cond k ) ( string_data why ) ax ( string_data prem ) ) )
+        ( cert_claim_sentence threads cond globs k ) ( cert_claim_sentence_fi threads cond globs k ) ( string_data why ) ax ( string_data prem ) ) )
         = k + k 1
     }
     // M.unsafe: what nurlc's report says.
@@ -2304,7 +2322,7 @@ open A2 C
     ( mj_str vs `lean_toolchain` ( string_data tc ) )
     ( mj_set m `versions` vs )
 
-    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ) )
+    ( mj_set m `ledger` ( cert_ledger prof unsafe_rows threads globs elab ( cert_marked ( string_data . tr lean ) ) enc assumed_rows lib_sums caps drops model ) )
 
     : String text ( json_pretty m )
     ( string_push_char text 10 )
