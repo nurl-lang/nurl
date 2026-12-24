@@ -167,8 +167,8 @@ $ `stdlib/std/time.nu`
     ( sleep_ms 80 )
     : Atomic first ( atomic_new 0 )
     : Thread th ?? ( thread_spawn \ → v { ( atomic_store first ( pool_evict_idle [Held PoolErr] p ) ) } ) { T x → x F _ → { ( say `a thread` F ) ^ } }
-    : b _in ( until entered )
-    ( say `one eviction at its drops` & == ( atomic_load entered ) 1 == ( atomic_load drops ) 0 )
+    : b seen ( until entered )
+    ( say `one eviction at its drops` & & seen == ( atomic_load entered ) 1 == ( atomic_load drops ) 0 )
     : i second ( pool_evict_idle [Held PoolErr] p )
     ( say `…a second finds none to drop` & == second 0 == ( atomic_load drops ) 0 )
     ( atomic_store gate 1 )
