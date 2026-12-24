@@ -7,13 +7,12 @@
 // AddressSanitizer.
 //
 // Needs a server: PSQL_TEST_PORT (and PSQL_TEST_HOST, _USER, _PASSWORD,
-// _DB; defaults 127.0.0.1, postgres, empty, postgres) — tests/live_smoke.sh
-// starts a throwaway cluster and sets them. Without PSQL_TEST_PORT it
+// _DB; defaults 127.0.0.1, postgres, empty, postgres) — `tests/run.sh live`
+// starts a cluster of its own and sets them. Without PSQL_TEST_PORT it
 // prints `skipped` and exits 0. The server's certificate is expected to be
 // self-signed (verify-full must refuse it).
 //
-//   cd packages/psql
-//   PSQL_TEST_PORT=5432 NURL_SAN=1 NURL_STDLIB=<repo-root> ../../nurl.sh tests/live_test.nu /tmp/plt && /tmp/plt
+//   PSQL_TEST_PORT=5432 NURL_SAN=1 nurl tests/live_test.nu /tmp/plt && /tmp/plt
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`

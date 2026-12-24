@@ -27,6 +27,8 @@ public import C.Elab
 public import C.ElabWitness
 public import C.Complete
 public import C.Complete3
+public import C.CertG
+public import C.CapsG
 public import C.CompleteWitness
 public import C.ThruWitness
 public import C.Caps
@@ -71,6 +73,11 @@ callees and `hasThru`); `certOK2BA` checks the rest, and `cert_safe_cond`,
 completion in which the assumed functions are well-typed (`StmtT.complete`:
 typing over the stubs is typing over any completion); `cond_witness_safe`
 shows the hypotheses hold for a real program.
+C17, module globals set at start (`C/CertG.lean`, AGORA-1639): `certOKGB`
+takes the program's declarations (A3.6) into the verdict, and `ClaimG` is
+A3's claim from every start the make phase can end in, each `make` safe on
+the store the earlier ones left, and what is left at the end what the
+globals reach; `certOKGBA` the same with functions assumed.
 C16, what a program can run (`C/Caps.lean`, AGORA-1013): `capsOKB P s L`
 checks that the entry and every function of `L` name only functions of `L`
 (`A2/Reach.lean`, `A3/Reach.lean`: such a set holds every function a run

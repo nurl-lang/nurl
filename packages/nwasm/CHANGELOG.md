@@ -1,5 +1,47 @@
 # Changelog
 
+## [3.1.8] — 2026-12-23
+
+Requires NURL 0.75.0.
+
+### Fixed
+
+- **Tier 8 lost a call's result when the result had no register.** A function
+  with at most five parameters and one result returns it in rax and stores
+  nothing. The caller moved rax into the result's register, but a result that
+  lived in memory was never stored, and later reads found whatever the slot
+  held. It takes more values waiting on the operand stack across calls than
+  there are callee-saved registers. `nurlc.wasm` compiled small programs and
+  failed on others with diagnostics about names that were empty (AGORA-1626).
+- **Tier 8 read a one-parameter function's argument after overwriting it**, when
+  the function has two results and a local that is read before it is written:
+  the argument arrives in rdx, and the local's zero could take rdx first.
+- **Tier 8 could compare a sum with itself, or with the wrong value.** A loop
+  bound kept in memory and read through a borrowed register could share that
+  register with the sum compared against it (3.1.3 fixed the same for a bound
+  with a register of its own). `x = a + b` compared with `x` read the old `x`.
+- **Tier 8 stored through its caller's frame pointer.** A function that needs
+  no frame has no frame pointer of its own, but a loop condition that is a sum
+  nobody else reads (`br_if` on `a + b < c`) was still stored to the function's
+  frame home: into the caller's frame, or, when the runtime itself made the
+  call, into its own memory. The sum now stays in its register. Every version
+  since 2.1.0 is affected; `NURL_NWASM_RJIT=0` avoids it.
+- **Tier 7 passed the memory size as the argument** of a one-parameter call
+  whose argument it kept in r10.
+
+### Added
+
+- `tests/fuzz_prog.py`: random structured programs — functions that call each
+  other with values waiting on the operand stack, counted loops over more live
+  locals than registers, parallel copies, `br_table` with values, recursion,
+  bulk memory, indirect calls — on every engine and the reference wasmtime.
+  About 80 programs a second. It finds each of the above when its fix is taken
+  out.
+- `tests/run.sh`: every suite on every engine, both fuzzers, and `nurlc.wasm`
+  compiling programs of the compiler's corpus, whose IR must be the native
+  compiler's. The package's own workflow runs it when the package changes and
+  every night.
+
 ## [3.1.7] — 2026-12-02
 
 Requires NURL 0.75.0 (an `in` parameter on a foreign declaration).

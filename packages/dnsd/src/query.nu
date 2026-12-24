@@ -11,15 +11,26 @@ $ `nums.nu`
 : i A_ID 0
 : i A_FLAGS 1  // the request's
 : i A_BASE 2  // where the response starts in the output
-: i A_QTYPE 3
-: i A_QCLASS 4
-: i A_NAME 5  // where the question's name is in the request's buffer,
-: i A_NAMELEN 6  // its bytes, the final zero included, or 0: no question was read
-: i A_EDNS 7  // 1 when the request has an OPT record
-: i A_DO 8  // its DO bit (RFC 3225)
-: i A_SIZE 9  // the largest UDP response its sender takes
-: i A_RCODE 10
-: i A_SLOTS 11
+: i A_LIMIT 3  // how many bytes it may have, without an OPT record
+: i A_QTYPE 4
+: i A_QCLASS 5
+: i A_NAME 6  // where the question's name is in the request's buffer,
+: i A_NAMELEN 7  // its bytes, the final zero included, or 0: no question was read
+: i A_EDNS 8  // 1 when the request has an OPT record
+: i A_DO 9  // its DO bit (RFC 3225)
+: i A_SIZE 10  // the largest UDP response its sender takes
+: i A_RCODE 11
+: i A_AA 12
+: i A_TC 13
+: i A_AN 14  // records in the answer section,
+: i A_NS 15  // the authority section
+: i A_AR 16  // and the additional section, without the OPT record
+: i A_ZONE 17  // the zone that answered, or -1
+: i A_SELF 18  // the node of the name being looked up, whether it exists or not; or -1
+: i A_NODE 19  // the same, or -1 when it does not exist
+: i A_ENCL 20  // the longest name at or above it that exists
+: i A_OWNER 21  // where in the response that name is
+: i A_SLOTS 22
 
 : i DROP -1  // no response at all
 
@@ -95,6 +106,8 @@ $ `nums.nu`
 @ read_request ( Vec u ) q i at i len ( Vec i ) a → i {
     ( zeros a A_SLOTS )
     ( put a A_SIZE UDP_PLAIN )
+    ( put a A_ZONE -1 )
+    ( put a A_NODE -1 )
     ? < len DNS_HEADER { ^ DROP } {}
     : i flags ( dns_u16 q + at 2 )
     ? != 0 & flags DNS_QR { ^ DROP } {}

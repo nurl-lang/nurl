@@ -1262,67 +1262,12 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 
 // ── Connection acceptance ──────────────────────────────────────────
 
-// ── STARTTLS registry ──────────────────────────────────────────────
-//
-// An in-place TLS upgrade (tcp_starttls) attaches a TlsConn to an
-// ALREADY-connected fd (SMTP STARTTLS, etc). A TcpConn is passed BY
-// VALUE, so the upgraded `tlsh`/`kind` can't be written back into the
-// caller's copy. Because the fd is the stable identity across the
-// upgrade, the fd→TlsConn mapping lives here instead and is consulted
-// by the read/write/close dispatch. The whole thing is gated on
-// g_st_n: a process that never calls tcp_starttls does ZERO lookups.
-//
-// Storage is an owned `( Vec i )` of (fd, ptr) pairs, two words each.
-: ~ ( Vec i ) g_st 0
-: ~ b g_st_made F
-: ~ i g_st_n 0
-
-@ __starttls_register i fd i ptr → v {
-    ? ! g_st_made { = g_st ( vec_new [i] ) = g_st_made T } {}
-    ( vec_push [i] g_st fd )
-    ( vec_push [i] g_st ptr )
-    = g_st_n + g_st_n 1
-}
-
-@ __starttls_lookup i fd → i {
-    ? == g_st_n 0 { ^ 0 } {}
-    : *i b ( vec_data [i] g_st )
-    : ~ i k 0
-    ~ < k g_st_n {
-        ? == . b * k 2 fd { ^ . b + * k 2 1 } {}
-        = k + k 1
-    }
-    ^ 0
-}
-
-@ __starttls_unregister i fd → v {
-    ? == g_st_n 0 { ^ } {}
-    : *i b ( vec_data [i] g_st )
-    : ~ i k 0
-    : ~ i found 0
-    ~ & == found 0 < k g_st_n {
-        ? == . b * k 2 fd {
-            : i last - g_st_n 1
-            = . b * k 2 . b * last 2
-            = . b + * k 2 1 . b + * last 2 1
-            : b _t ( vec_truncate [i] g_st * last 2 )
-            = g_st_n last
-            = found 1
-        } {}
-        = k + k 1
-    }
-}
-
-// Resolve a TcpConn's TlsConn (as its word), or 0 if the conn is plaintext.
-// kinds 1/2 carry it inline in `tlsh`; a STARTTLS-upgraded kind-0 conn
-// is found via the fd registry; a kind-3 conn (another transport) has
-// none. The kind is tested first: on the plaintext path that is the one
-// test this takes before the registry's (which a process that never
-// upgrades answers with its count), and it is what lets each operation
-// below test for kind 3 without adding a compare to that path.
+// A TcpConn's TlsConn (as its word), or 0 if the conn is plaintext. The TLS
+// state is the connection's own (TcpConnImpl): every copy reads it, and no
+// other connection's upgrade touches it. A kind-3 conn (another transport)
+// keeps its transport's word there and has no TlsConn.
 @ __conn_tlsptr TcpConn c → i {
     : *TcpConnImpl p ( __tci c )
-    ? == . p kind 0 { ^ ( __starttls_lookup . p raw ) } {}
     ? == . p kind 3 { ^ 0 } {}
     ^ . p tlsh
 }
@@ -1453,15 +1398,13 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
         ? != tlsh 0 { ( __nt_release tlsh ) } {}
         ^ v
     } {}
-    : i tp ? != tlsh 0 tlsh ? == kind 0 ( __starttls_lookup raw ) 0
-    ? != tp 0 {
-        ( __starttls_unregister raw )
+    ? != tlsh 0 {
         // kind 2 = pure-NURL TLS server conn: its close_notify must be
         // encrypted under the server write keys (tls_server_close);
         // tls_close's alert uses the client direction.
-        ? == kind 2 { ( tls_server_close # TlsConn tp ) } { ( tls_close # TlsConn tp ) }
+        ? == kind 2 { ( tls_server_close # TlsConn tlsh ) } { ( tls_close # TlsConn tlsh ) }
         // …and the conn's owner of it goes back: the last one frees it.
-        ( _tls_word_release tp )
+        ( _tls_word_release tlsh )
     } { ( nurl_tcp_close raw ) }
 }
 
@@ -1480,9 +1423,9 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 }
 
 // In-place STARTTLS upgrade: run a pure TLS 1.3 handshake over an
-// already-connected plaintext TcpConn's fd, registering the resulting
-// TlsConn against that fd so subsequent read/write/close on the SAME
-// (by-value) conn transparently go through TLS. `server_name` drives
+// already-connected plaintext TcpConn's socket, which the TLS connection
+// takes over; read/write/close on the conn, every copy of it, go through
+// TLS from then on. `server_name` drives
 // SNI + (when verify) certificate validation. Used by SMTP STARTTLS,
 // IMAP/POP STLS, etc. The conn keeps its identity — no new TcpConn is
 // returned, so callers holding the conn by value see the upgrade.
@@ -1511,7 +1454,12 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
             ^ @ !v NetErr { F ( __starttls_err deadline_ns ) }
         }
         T tc → {
-            ( __starttls_register fd ( _tls_word tc ) )
+            // The socket's handle is the TLS connection's now.
+            : *TcpConnImpl p ( __tci c )
+            = . p raw 0
+            = . p kind 1
+            = . p tlsh ( _tls_word tc )
+            = . p owns T
             ( __starttls_carry_deadline c )
             ^ @ !v NetErr { T 0 }
         }

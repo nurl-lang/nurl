@@ -466,6 +466,13 @@ $ `stdlib/core/slice.nu`
     : String r1d ( string_replace res `call i32 @nurl_cpu_x86_v4()` `add i32 0, 0` )
     = res r1d
 
+    // 1c. Drop glue hands the rest of a value to its continuation with
+    //     `musttail`, which LLVM lowers for wasm32 only under the tail-call
+    //     feature — an engine without it could not load the module. The
+    //     chain is as long as the type has fields, so the hint is enough.
+    : String r1e ( string_replace res ` musttail call void @` ` tail call void @` )
+    = res r1e
+
     // 2. Prepend WASM triple and datalayout.
     : String head ( string_from `target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-n32:64-S128-ni:1:10:20"\ntarget triple = "wasm32-unknown-wasi"\n` )
     : String r3 ( string_concat head res )
