@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The emulator's tests.
 #
-#   tests/run.sh            everything
+#   tests/run.sh            all of them but riscv-tests (riscv_tests.sh)
 #   NURL_SAN=1 tests/run.sh the same under AddressSanitizer and UBSan
 #
 # Needs the NURL toolchain (./build.sh) and a clang that can target RISC-V.

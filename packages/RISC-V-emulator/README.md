@@ -21,7 +21,8 @@ links and `..` have been followed. That holds against the program, not
 against others on the host who may rename or replace the directory while it
 runs. A file it maps is a copy of what the file held then. With
 `--deterministic` its clocks count its instructions and its random bytes come
-from a fixed seed, in place of the host's.
+from a fixed seed, in place of the host's: for tests, not for a program that
+keeps secrets.
 
 `--fuel` counts instructions, not time: a program that sleeps, waits for its
 input or reads a file uses none while it does. Under `--deterministic` it does
@@ -74,8 +75,10 @@ number of them live in one process and share nothing.
 
 A machine is deterministic: from the same state it reaches the same state after
 the same number of instructions, however the run is cut into pieces. A process
-adds what its system calls answer; `( proc_use_host p )` has its clocks and
-random bytes come from the host.
+adds what its system calls answer. Its clocks and random bytes are the host's;
+after `( proc_deterministic p )`, called before `proc_load`, its clocks count
+instructions and the bytes come from a fixed seed, which is for tests and never
+for a program that keeps secrets.
 
 ## How it is built
 
@@ -100,8 +103,8 @@ streams. The rest is safe NURL.
 ## Tests
 
 ```
-tests/run.sh             # everything
-NURL_SAN=1 tests/run.sh  # under AddressSanitizer and UBSan
+tests/run.sh             # all but riscv-tests; skips what zig or QEMU is missing for
+NURL_SAN=1 tests/run.sh  # the same under AddressSanitizer and UBSan
 tests/riscv_tests.sh EMULATOR CHECKOUT   # riscv-tests' user-level suites
 tests/calls.sh COMMAND...                # what odd system calls answer
 ```

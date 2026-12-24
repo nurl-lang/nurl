@@ -11,7 +11,9 @@
 - The Linux system calls that a program linked against glibc or musl makes:
   memory mapping, files for reading below `--dir`, clocks, random bytes,
   and the calls that need no more than an answer.
-- `--dir` and `--deterministic`.
+- `--dir` and `--deterministic`, and `proc_allow_dir` and `proc_deterministic`
+  in the library. Without the latter a process has the host's clocks and random
+  bytes.
 - Tests: 25 C programs (`tests/bench/`), riscv-tests' user-level suites,
   random programs over every instruction, and system calls with odd
   arguments, whose answers are those of a real kernel.

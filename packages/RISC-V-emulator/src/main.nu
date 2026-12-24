@@ -130,7 +130,7 @@ $ `host.nu`
             ^ 126
         } {}
     }
-    ? ! . o fixed { ( proc_use_host p ) } {}
+    ? . o fixed { ( proc_deterministic p ) } {}
     : ProcEnd e ?? ( proc_load p ( slice_from_vec [u] file ) guest . o env ) {
         T _ → ( proc_run p . o fuel )
         F err → @ ProcEnd { Unloadable err }

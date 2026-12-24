@@ -51,10 +51,10 @@ $ `run.nu`
 // where the next mapping goes: below this address
 : i P_MAP_TOP 5
 : i P_MAP_MAX 6
-// 1: clocks and random bytes come from the host. 0: from the instruction
-// count and a fixed seed, so that every run is the same.
-: i P_HOST 7
-// the host's clock when the process got it, and how long it has slept or
+// 0: clocks and random bytes come from the host. 1: from the instruction
+// count and a fixed seed.
+: i P_FIXED 7
+// the host's clock when the process was made, and how long it has slept or
 // waited for input since
 : i P_SINCE 8
 : i P_SLEPT 9
@@ -92,7 +92,9 @@ $ `run.nu`
     ( vec_push [GFile] files ( std_stream FD_IN ) )
     ( vec_push [GFile] files ( std_stream FD_OUT ) )
     ( vec_push [GFile] files ( std_stream FD_ERR ) )
-    ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) files ( vec_new [Root] ) ( vec_new [i] ) ( vec_zeroed [i] * SIGNALS 3 ) ( rng_seed 1 ) input output }
+    : ( Vec i ) st ( vec_zeroed [i] P_WORDS )
+    ( vec_put [i] st P_SINCE ( monotonic_ns ) )
+    ^ @ Proc { m st files ( vec_new [Root] ) ( vec_new [i] ) ( vec_zeroed [i] * SIGNALS 3 ) ( rng_seed 1 ) input output }
 }
 
 // Let the process read what lies under a directory; without one it can open
@@ -107,13 +109,11 @@ $ `run.nu`
     ^ T
 }
 
-// Take clocks and random bytes from the host. A process that does not is
-// deterministic.
-@ proc_use_host Proc p → v {
-    ? != ( pst p P_HOST ) 0 { ^ v } {}
-    ( pset p P_HOST 1 )
-    ( pset p P_SINCE ( monotonic_ns ) )
-}
+// Have clocks count instructions and random bytes come from a fixed seed, for
+// tests and for runs that are to be repeated. Not for a program whose secrets
+// matter: anybody can work the bytes out. Loading a program takes some of
+// them, so this comes before it.
+@ proc_deterministic Proc p → v { ( pset p P_FIXED 1 ) }
 
 @ pst Proc p i k → i { ^ ( vec_at [i] . p st k ) }
 
@@ -121,8 +121,7 @@ $ `run.nu`
 
 // The process has been doing nothing since `began`, by the host's clock.
 @ proc_idled Proc p i began → v {
-    // before it had that clock, its time was not this one
-    ? != ( pst p P_HOST ) 0 { ( pset p P_SLEPT + ( pst p P_SLEPT ) - ( monotonic_ns ) began ) } {}
+    ? == ( pst p P_FIXED ) 0 { ( pset p P_SLEPT + ( pst p P_SLEPT ) - ( monotonic_ns ) began ) } {}
 }
 
 // Could [buf, buf + n) be the program's, by the addresses alone? Linux asks

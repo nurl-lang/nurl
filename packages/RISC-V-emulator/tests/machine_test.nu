@@ -376,6 +376,7 @@ $ `../src/encode.nu`
 // a process reads only below the directories it was given
 @ test_files Tally t → v {
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( proc_deterministic p )
     ( mem_write . p m DATA ( slice_from_vec [u] ( bytes_from_str `tests/env/user/riscv_test.h` ) ) T )
     ( eq t `no directory, no file` ( call p 56 -100 DATA 0 ) -2 )
     ( check t `a directory that is not there` ! ( proc_allow_dir p `tests/nowhere` ) )
@@ -469,6 +470,7 @@ $ `../src/encode.nu`
         } {}
     }
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( proc_deterministic p )
     ( check t `the process's own` ( proc_allow_dir p `/proc/self` ) )
     ( put_name p ( string_from `/proc/self/mem` ) )
     : i fd ( call p 56 -100 DATA 0 )
@@ -545,6 +547,7 @@ $ `../src/encode.nu`
         ^ 1
     }
     ( half_taken ) )
+    ( proc_deterministic p )
     ( eq t `nowhere to put it` ( call p 63 0 8 100 ) -14 )
     ( eq t `nobody was asked` ( vec_len [i] ( rc_get [( Vec i )] seen ) ) 0 )
     ( eq t `one byte` ( call p 63 0 + DATA 4090 100 ) 1 )
@@ -555,9 +558,8 @@ $ `../src/encode.nu`
 
 // sleeping until a time that has passed is no sleep at all
 @ test_sleep Tally t → v {
-    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
     : i t0 ( monotonic_ns )
-    ( proc_use_host p )
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
     ( store_bytes . p m DATA 8 1000 )
     ( store_bytes . p m + DATA 8 8 0 )
     ( eq t `until 1970` ( call p 115 0 1 DATA ) 0 )
@@ -583,27 +585,27 @@ $ `../src/encode.nu`
     : i awake ( clock_ns p 2 )
     ( check t `sleep is not the process's time` & > awake 0 < awake - ( monotonic_ns ) + ( pst p P_SINCE ) 30000000 )
     ( check t `which began with it` < ( clock_ns p 2 ) - ( monotonic_ns ) t0 )
-    : i since ( pst p P_SINCE )
-    ( proc_use_host p )
-    ( eq t `and not again` ( pst p P_SINCE ) since )
 
     // nor is waiting for input
     : Proc q ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) \ i n ( Vec u ) out → i { ( sleep_ms 30 ) ^ 0 } ( half_taken ) )
-    ( proc_use_host q )
     ( eq t `the end, after a while` ( call q 63 0 DATA 100 ) 0 )
     : i busy ( clock_ns q 3 )
     ( check t `waiting is not the process's time` < busy - ( monotonic_ns ) + ( pst q P_SINCE ) 29000000 )
 
-    // what it waited for before it had the clock is not taken off
-    : Proc r ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) \ i n ( Vec u ) out → i { ( sleep_ms 5 ) ^ 0 } ( half_taken ) )
-    ( eq t `the end once more` ( call r 63 0 DATA 100 ) 0 )
-    ( proc_use_host r )
-    ( eq t `is not taken off its time` ( pst r P_SLEPT ) 0 )
+    // one that is to be repeatable does not wait, and its clock is its own
+    : Proc r ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( proc_deterministic r )
+    ( store_bytes . r m DATA 8 1000 )
+    : i before ( monotonic_ns )
+    ( eq t `a quarter of an hour` ( call r 101 DATA 0 0 ) 0 )
+    ( check t `passes at once` < - ( monotonic_ns ) before 5000000000 )
+    ( eq t `by its clock, too` ( clock_ns r 0 ) ( machine_retired . r m ) )
 }
 
 // mremap: what grows is one mapping, and a guard page stays one
 @ test_grow Tally t → v {
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( proc_deterministic p )
     ( pset p P_MAP_MAX 8388608 )
     ( pset p P_MAP_TOP 8388608 )
     ( reg_set . p m 14 -1 )
@@ -641,6 +643,7 @@ $ `../src/encode.nu`
 // what Linux answers to calls a program has a reason to make, or to get wrong
 @ test_rules Tally t → v {
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( proc_deterministic p )
     ( pset p P_MAP_MAX 8388608 )
     ( pset p P_MAP_TOP 8388608 )
     ( eq t `the time to nowhere` ( call p 113 1 0 0 ) -14 )
@@ -758,6 +761,7 @@ $ `../src/encode.nu`
 @ test_reservation Tally t → v {
     : ( Vec i ) prog ( vec4 ( encode OP_LR_D 5 11 0 0 ) ( encode OP_ECALL 0 0 0 0 ) ( encode OP_SC_D 6 11 5 0 ) ( encode OP_EBREAK 0 0 0 0 ) )
     : Proc p ( proc_new ( small prog ( RX ) ) ( no_input ) ( half_taken ) )
+    ( proc_deterministic p )
     ( reg_set . p m 11 DATA )
     ( reg_set . p m 17 178 )
     ( proc_run p 10 )
@@ -784,6 +788,7 @@ $ `../src/encode.nu`
 // system calls with arguments made to break them
 @ test_calls Tally t → v {
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( proc_deterministic p )
     ( pset p P_BRK + DATA 8192 )
     ( pset p P_BRK_MIN + DATA 8192 )
     ( eq t `brk past everything` ( call p 214 9223372036854775807 0 0 ) + DATA 8192 )
@@ -841,6 +846,7 @@ $ `../src/encode.nu`
 // 0 when a process with n arguments starts from the file
 @ started ( Vec u ) file i n → i {
     : Proc p ( proc_new ( machine_new 30 4096 ) ( no_input ) ( half_taken ) )
+    ( proc_deterministic p )
     : ( Vec String ) argv ( vec_new [String] )
     : ~ i k 0
     ~ < k n { ( vec_push [String] argv ( string_from `argument` ) ) = k + k 1 }

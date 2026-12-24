@@ -93,7 +93,7 @@ $ `linux_file.nu`
 // ── time and entropy ────────────────────────────────────────────
 
 @ entropy Proc p i n → ( Vec u ) {
-    ? != ( pst p P_HOST ) 0 { ^ ( rand_bytes n ) } {}
+    ? == ( pst p P_FIXED ) 0 { ^ ( rand_bytes n ) } {}
     : ( Vec u ) o ( vec_new [u] )
     : ~ i k 0
     ~ < k n { ( vec_push [u] o # u & ( rng_next . p rng ) 255 ) = k + k 1 }
@@ -115,7 +115,7 @@ $ `linux_file.nu`
 // What such a clock shows, in nanoseconds. Without the host's clock, a
 // nanosecond is an instruction.
 @ clock_ns Proc p i clock → i {
-    ? == ( pst p P_HOST ) 0 { ^ ( machine_retired . p m ) } {}
+    ? != ( pst p P_FIXED ) 0 { ^ ( machine_retired . p m ) } {}
     ? | == clock 2 == clock 3 { ^ - - ( monotonic_ns ) ( pst p P_SINCE ) ( pst p P_SLEPT ) } {}
     ^ ? | | == clock 0 == clock 5 == clock 11 ( nurl_realtime_ns ) ( monotonic_ns )
 }
@@ -172,7 +172,7 @@ $ `linux_file.nu`
     : i sec ( slice_u64_le ( slice_from_vec [u] raw ) 0 )
     : i ns ( slice_u64_le ( slice_from_vec [u] raw ) 8 )
     ? | | < sec 0 < ns 0 >= ns 1000000000 { ^ - 0 EINVAL } {}
-    ? == ( pst p P_HOST ) 0 { ^ 0 } {}
+    ? != ( pst p P_FIXED ) 0 { ^ 0 } {}
     // later than any clock comes to is as good as never
     : i want + * ? > sec SLEEP_MOST SLEEP_MOST sec 1000000000 ns
     : i began ( monotonic_ns )
