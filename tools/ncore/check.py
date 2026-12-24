@@ -5690,6 +5690,14 @@ class FnCheck:
         return any(p[:cap + 1] == base and l2 in self.loans and self.loans[l2][0][0] == pv
                    and self.loans[l2][1] in ("handle", "ref") for p, l2 in held)
 
+    def note_called(self, vid, rv):
+        """`vid` is given `rv`: a call's result?  (By a `:` or, on some path,
+        by an `=`: it is one from there on.)"""
+        if rv is not None and (rv[0] == "call" or (
+                rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
+                and rv[1][1] in self.called and self.fn.vars[rv[1][1]].kind == "temp")):
+            self.called.add(vid)
+
     def carry_call_lent(self, vid, rv):
         """A temporary given another's value whole (a value block's tail, a
         join's arm) is that call's result: the arguments it may hand back
@@ -6590,10 +6598,7 @@ class FnCheck:
         if k == "let":
             _, vid, rv, ln = s
             v = self.fn.vars[vid]
-            if rv is not None and (rv[0] == "call" or (
-                    rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
-                    and rv[1][1] in self.called and self.fn.vars[rv[1][1]].kind == "temp")):
-                self.called.add(vid)
+            self.note_called(vid, rv)
             if rv is not None and rv[0] == "payload":
                 self.payload_bound.add(vid)
                 # (a program enum's payload: lent to the arm, read in place,
@@ -6824,6 +6829,7 @@ class FnCheck:
                                               and st.vals[x].own == "O" and not st.vals[x].loans)
                 psrc = rv[1][1] if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] else None
                 self.carry_call_lent(vid, rv)
+                self.note_called(vid, rv)
                 if (v.kind != "temp" and psrc is not None and self.fn.vars[psrc].kind == "local"
                         and not self.fn.vars[psrc].mut
                         and v.ty is not None and v.ty[0] not in VIEW_TYPES and v.ty[0] != "closure"
