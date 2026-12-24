@@ -1172,7 +1172,7 @@ $ `stdlib/std/source.nu`
 @ __nc_words_keep s file i line i col s msg → v {
     ? == 0 g_nc_words_t { = g_nc_words_t ( nurl_sym_new ) } {}
     ( nurl_sym_def g_nc_words_t ( nurl_str_int g_nc_words_n )
-    ( nurl_str_cat4 ( nurl_str_cat3 ( nurl_str_int line ) ` ` ( nurl_str_int col ) ) ( nurl_str_cat ` ` file ) `\n` msg ) )
+    ( nurl_str_cat4 ( nurl_str_cat3 ( nurl_str_int line ) ` ` ( nurl_str_int col ) ) ( nurl_str_cat ` ` ( __rec_file_back file ) ) `\n` msg ) )
     = g_nc_words_n + g_nc_words_n 1
 }
 
@@ -35926,8 +35926,8 @@ unsafe @ eng_print_types → v {
 // The engine, on the module the walk just compiled: what it says goes
 // after the IR's own text. `eng verdict` is `runs-clean`, `rejected`, or
 // `skip` with the reason; `eng err` a finding (function, line, message).
-// Did the engine refuse line `line` of `file` for a lend that has no copy, or
-// that ends with the frame?
+// Did the engine refuse line `line` of `file` (by its own name, __rec_file_back)
+// for a lend that has no copy, or that ends with the frame?
 @ eng_refused_lend s file i line → b {
     : ~ i f 0
     ~ < f ( ef_n ) {
@@ -35936,7 +35936,7 @@ unsafe @ eng_print_types → v {
             : ~ i k 0
             ~ < k ( wv_len errs ) {
                 : i grp % ( wv_at errs + k 2 ) EG_ADVISED
-                ? && == ( wv_at errs k ) line && | | == grp EG_NOCOPY == grp EG_ESCAPE == grp EG_RETLEND ( seq ( eng_str ( ef_at f EF_FILE ) ) file ) { ^ T } {}
+                ? && == ( wv_at errs k ) line && | | == grp EG_NOCOPY == grp EG_ESCAPE == grp EG_RETLEND ( seq ( __rec_file_back ( eng_str ( ef_at f EF_FILE ) ) ) file ) { ^ T } {}
                 = k + k 4
             }
         } {}
