@@ -1,13 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [0.20.0] — 2026-12-23
+
+Requires NURL 0.107.0.
 
 ### Added
 
+- **The calls of `stdlib/std/hostio.nu` have terms** (AGORA-1615): sockets and files by number. `__host_call` in the translator and `hostCallB` in `C.Elab` say what each operand is (a number, a text or a Vec that is read, a Vec that is written over), and the term follows from that: another call of the kind is another row. Each is an assumed row of `B.summaryTable`, so a server over them is certified whole, and its ledger names the calls it uses and nothing else of the library.
+- **Capability class `proc.user`** (AGORA-1615): a program that can change the user it runs as.
 - **A slice of numbers (`[i`) is an owned value** (AGORA-1573): made by a literal, handed back by a function, bound, given to a variable that held another, chosen by `? c a b`, viewed, looped over, and taken over by a `sink` parameter. Its term is A2's owned `.vec .int`, and `C.Elab` builds the same one, so `Cert.elab` holds for it. A number of one (an element, its length) may be bound, computed with, handed back or handed to a function, though not yet to a closure, and one may be stored into it, also through a parameter that lends it. Before, only a literal that stayed where it was bound had a term. Not translated yet, as before: a slice that is only lent (a parameter handed back, or copied into a struct's field), and a call's slice given straight to a struct's field.
 
 ### Fixed
 
+- **`tv` sees a temporary that is never released** (AGORA-1608). A call's result nobody binds was met only at its release, so a function without that release was `validated`. It is the function's from the call on now, and a path that does not let go of it is a mismatch. A result `nurlc` marks as a borrow (`ret_borrow=1`) is no longer taken for the caller's where it is released or handed to a `sink`.
 - **A payload an arm hands to a call that takes it over is taken out of its option or result** (AGORA-1618): a result's error too (`.takel`), and by a library function whose summary says it takes or keeps it (`string_free`, `vec_free`, `vec_push`), not only by a `sink` of the program's own. The term lent it, and the checker refused the call.
 - **A match on a bool by `T`, `F` and `_` is a choice of its arms** (AGORA-1573), as a match on a number is. It was read as an option's, and the function refused.
 - **`tv` follows a temporary registered with the panic journal for one call** (AGORA-1573). The journal's slot is a second name of the value, which stays its register's, or the struct literal's that carries it already. `certify` stopped with "by-value release of already-released, sunk, or borrowed value" or "returns a value it released or handed on" on such a function. A temporary that is journaled and then never released is now a mismatch; it was missed.

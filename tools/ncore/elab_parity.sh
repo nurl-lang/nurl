@@ -59,7 +59,8 @@ command -v lake > /dev/null || export PATH="$HOME/.elan/bin:$PATH"
 # each program written for this test, and the certify programs in the
 # subset. (A regression that makes elabIR answer `none` for one, or
 # nurlc fail on one, is a failure, not one more program outside the subset.)
-EXPECT_CERTIFY="cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec
+EXPECT_CERTIFY="host_answers_a_batch_of_datagrams host_answers_from_a_moved_vec_refused host_reads_into_a_moved_vec_refused
+    cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec
     string_grown_by_chars view_kept_across_a_char_push_refused
     slice_bytes_read_past_its_end slice_byte_read_after_its_vec_grew_refused
     string_grown_by_a_field_byte string_grown_by_a_one_field_struct_byte
@@ -73,7 +74,7 @@ EXPECT_CERTIFY="cursor_over_a_vec int_recursion_early_return joins_each_freeing_
     payload_pushed_into_where_it_is_matched payload_pushed_into_under_a_view_of_it_refused
     pushed_through_a_cursor
     slice_handed_back_joined_and_taken_over slice_measured_after_a_call_took_it_refused
-    slice_written_through_a_parameter bool_matched_by_its_two_values
+    slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values
     payload_taken_over_by_the_call_it_is_handed_to payload_read_after_a_call_took_it_refused
     view_taken_after_the_pushes view_kept_across_a_realloc_refused
     view_kept_across_pushes_in_a_loop_refused view_kept_across_a_clear_refused
