@@ -594,6 +594,9 @@ $results = $names | ForEach-Object -ThrottleLimit $Jobs -Parallel {
     # http_static_symlink plants symlinks inside a served directory —
     # the same unprivileged symlink() Windows lacks.
     elseif ($name -eq 'http_static_symlink') { $skip = $true }
+    # process_child_sigpipe is about SIGPIPE over fork and exec: Windows has
+    # neither (and Git's sh.exe would pass a `requires: sh`).
+    elseif ($name -eq 'process_child_sigpipe') { $skip = $true }
     else {
         foreach ($tok in (Get-Requires (Join-Path $ScriptDir "$name.nu"))) {
             switch ($tok) {
