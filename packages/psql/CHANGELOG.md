@@ -22,7 +22,7 @@ Requires NURL 0.106.0.
 
 - With NURL 0.106.0, TLS connections opened from several threads at the same time no longer crash the program, and a server that asks for a client certificate which there is not one of goes on without it.
 
-## [0.13.0] — unreleased
+## [0.13.0] — 2026-12-24
 
 Requires NURL 0.105.0.
 
