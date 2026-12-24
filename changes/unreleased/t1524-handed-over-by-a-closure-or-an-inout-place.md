@@ -17,6 +17,13 @@
   `% Drop` and no copy, `!D D`, cannot be emptied: the function that hands
   it on takes it over, as it does a `D`, and the caller gives its binding a
   new value before it reads it. (The caller's `D` was released twice.)
+- **A closure that changes a binding reads it where it is made**
+  (AGORA-1581). `: String q m  : g \ → v { ( renew m ) }`, `renew` giving
+  its `inout` parameter a new value: `m` was moved into `q`, and running `g`
+  released what `q` holds. It is an error now. So is an argument that views
+  what the closure it is handed to replaces, also in a struct or an option,
+  or through a slice (AGORA-1524).
+  Migration: hand over a copy where the closure is made, or run it first.
 - **A closure hands over a copy of an `inout` parameter** (AGORA-1526) of
   the function that made it: the value is the caller's. It was released
   twice, or never. One that cannot be copied is refused, unless it has a
