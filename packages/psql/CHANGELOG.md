@@ -1,8 +1,8 @@
 # Changelog
 
-## [0.12.0] — unreleased
+## [0.12.0] — 2026-12-24
 
-Requires NURL 0.78.0.
+Requires NURL 0.105.0.
 
 ### Added
 
@@ -13,7 +13,7 @@ Requires NURL 0.78.0.
 - `pg_put` writes any value into a `COPY` row.
 - The README has a table of the types.
 
-## [0.11.0] — unreleased
+## [0.11.0] — 2026-12-24
 
 Requires NURL 0.105.0.
 
