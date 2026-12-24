@@ -1,0 +1,25 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+used a moment ago: not probed: ok
+idle for long: probed, and lent: ok
+both dead: dropped, and a new one made: ok
+a probe that panics: ok
+…keeps no place: ok
+filled: ok
+young: lent: ok
+too old in the pool: a new one: ok
+lent for longer than its age: ok
+…and dropped as it comes back: ok
+evicted for their age, below min: ok
+three are out: not in time: ok
+closed meanwhile: ok
+…and with time, all are back: ok
+every one dropped: ok
+drained again: ok
+three are out: not in time: ok
+closed meanwhile: ok
+…and with time, all are back: ok
+every one dropped: ok
+drained again: ok
