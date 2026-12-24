@@ -98,6 +98,7 @@ wire() {
     build hostile tests/hostile_test.nu 1 & pids+=($!)
     build config tests/config_test.nu 1 & pids+=($!)
     build login tests/login_test.nu 1 & pids+=($!)
+    build libpq tests/libpq_test.nu 1 & pids+=($!)
     build sim tests/sim_test.nu 1 & pids+=($!)
     refuses tests/refused_spawn.nu "NotSend\|not Send" & pids+=($!)
     refuses tests/refused_row.nu "holds a view of" & pids+=($!)
@@ -106,6 +107,7 @@ wire() {
     limited "$WORK/hostile"
     limited "$WORK/config"
     limited "$WORK/login"
+    limited "$WORK/libpq"
     limited "$WORK/sim"
 }
 

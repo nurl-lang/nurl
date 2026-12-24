@@ -291,6 +291,28 @@ $ `stdlib/std/arc.nu`
     ^ out
 }
 
+// StartupMessage, but for its length: protocol 3.0 and the session's settings.
+@ _pg_startup PgConfig cfg s database → ( Vec u ) {
+    : ( Vec u ) out ( vec_new [u] )
+    ( pgw_put32 out 196608 )  // protocol 3.0
+    ( __push_cstr out `user` )
+    ( __push_cstr out ( string_data . cfg user ) )
+    ( __push_cstr out `database` )
+    ( __push_cstr out database )
+    ? > ( string_len . cfg options ) 0 {
+        ( __push_cstr out `options` )
+        ( __push_cstr out ( string_data . cfg options ) )
+    } {}
+    ? > ( string_len . cfg application_name ) 0 {
+        ( __push_cstr out `application_name` )
+        ( __push_cstr out ( string_data . cfg application_name ) )
+    } {}
+    ( __push_cstr out `client_encoding` )
+    ( __push_cstr out `UTF8` )
+    ( vec_push [u] out # u 0 )  // trailing terminator
+    ^ out
+}
+
 // ── transport ─────────────────────────────────────────────────────
 // Send the request in txbuf (and empty it). F when the write failed: the
 // stream is lost.
@@ -1048,23 +1070,7 @@ $ `stdlib/std/arc.nu`
     }
 
     // ── StartupMessage ──
-    : ( Vec u ) startup ( vec_new [u] )
-    ( pgw_put32 startup 196608 )  // protocol 3.0
-    ( __push_cstr startup `user` )
-    ( __push_cstr startup ( string_data . cfg user ) )
-    ( __push_cstr startup `database` )
-    ( __push_cstr startup ( string_data database ) )
-    ? > ( string_len . cfg options ) 0 {
-        ( __push_cstr startup `options` )
-        ( __push_cstr startup ( string_data . cfg options ) )
-    } {}
-    ? > ( string_len . cfg application_name ) 0 {
-        ( __push_cstr startup `application_name` )
-        ( __push_cstr startup ( string_data . cfg application_name ) )
-    } {}
-    ( __push_cstr startup `client_encoding` )
-    ( __push_cstr startup `UTF8` )
-    ( vec_push [u] startup # u 0 )  // trailing terminator
+    : ( Vec u ) startup ( _pg_startup cfg ( string_data database ) )
 
     ( pgw_put32 . c txbuf + 4 ( vec_len [u] startup ) )
     ( bytes_extend_bytes . c txbuf startup )

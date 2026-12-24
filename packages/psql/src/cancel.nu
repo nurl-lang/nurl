@@ -56,7 +56,7 @@ $ `pgwire.nu`
 @ __pg_ssl_request TcpConn conn → i {
     : ( Vec u ) req ( vec_new [u] )
     ( pgw_put32 req 8 )
-    ( pgw_put32 req 80877103 )
+    ( pgw_put32 req PGW_SSL_REQUEST )
     ?? ( tcp_write_all conn req ) { T _ → {} F _ → { ^ -1 } }
     // One byte and no more: what follows it belongs to the handshake.
     ?? ( tcp_read_chunk conn 1 ) {
@@ -155,9 +155,7 @@ $ `pgwire.nu`
     : ~ i got_tls 0
     : TcpConn conn ?? ( _pg_dial way addr at_ms got_tls ) { T x → x F _ → { ^ 0 } }
     : ( Vec u ) ask ( vec_with_cap [u] + 8 ( vec_len [u] key ) )
-    ( pgw_put32 ask + 8 ( vec_len [u] key ) )
-    ( pgw_put32 ask 80877102 )
-    ( bytes_extend_bytes ask key )
+    ( pgw_cancel ask key )
     ?? ( tcp_write_all conn ask ) { T _ → {} F _ → { ^ -1 } }
     ^ ?? ( tcp_read_chunk conn 1 ) {
         T got → ? == ( vec_len [u] got ) 0 1 -1

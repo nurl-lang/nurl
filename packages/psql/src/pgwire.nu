@@ -275,6 +275,15 @@ $ `stdlib/std/arc.nu`
     ( pgw_end out at )
 }
 
+: i PGW_SSL_REQUEST 80877103
+
+// CancelRequest, on a connection of its own; `key` is what BackendKeyData said.
+@ pgw_cancel ( Vec u ) out ( Vec u ) key → v {
+    ( pgw_put32 out + 8 ( vec_len [u] key ) )
+    ( pgw_put32 out 80877102 )
+    ( bytes_extend_bytes out key )
+}
+
 @ pgw_terminate ( Vec u ) out → v {
     ( vec_push [u] out # u 88 )
     ( pgw_put32 out 4 )

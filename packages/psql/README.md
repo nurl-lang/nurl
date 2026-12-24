@@ -552,6 +552,8 @@ runs over.
 * `tests/secure_test.nu` — whom the client trusts and whom the server lets in:
   private roots, names, client certificates, somebody in between with a
   certificate of their own, TLS from the first byte.
+* `tests/libpq_test.nu` — messages byte for byte against what libpq sent for the same calls, and the
+  server's answers against the cells that libpq read (`tools/capture_libpq.py`).
 * `tests/config_test.nu` — settings and URLs, no server.
 * `tests/hostile_test.nu` — servers that break the protocol during the login,
   or stop answering in the middle of it.
