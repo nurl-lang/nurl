@@ -9,3 +9,4 @@ vec 1
 string text
 nested 7
 double 41 T
+pointer 0 6

@@ -14,6 +14,9 @@ $ `stdlib/core/slice.nu`
 : Hold { ? P2 p }
 // Named as LLVM names a float: the two types' names stay apart.
 : double { i a }
+// …and a struct called AP from a pointer to an A.
+: A { i a }
+: AP { i a i b i c }
 
 @ bad → Bad { ^ @ Bad { ( string_from `no` ) } }
 
@@ -63,9 +66,17 @@ $ `stdlib/core/slice.nu`
 
 @ flt_of ! ? f Bad r → f { ^ ?? r { T o → ?? o { T x → x F → 0.0 } F _ → 0.0 } }
 
+@ ap → !?AP Bad { ^ @ !?AP Bad { T @ ?AP { T @ AP { 1 2 3 } } } }
+
+@ ap_sum ! ? AP Bad r → i { ^ ?? r { T o → ?? o { T x → + + . x a . x b . x c F → -1 } F _ → -2 } }
+
+unsafe @ ptr_none → !?*A Bad { ^ @ !?*A Bad { T @ ?*A { F } } }
+
+unsafe @ ptr_is ! ? * A Bad r → i { ^ ?? r { T o → ?? o { T _ → 1 F → 0 } F _ → -2 } }
+
 @ yn b x → v { ( nurl_print ? x ` T` ` F` ) }
 
-@ main → i {
+unsafe @ main → i {
     ( nurl_print `plain ` ) ( say ( look 2 ) )
     ( nurl_print ` ` ) ( say ( look 1 ) )
     ( nurl_print ` ` ) ( say ( look 0 ) )
@@ -76,6 +87,7 @@ $ `stdlib/core/slice.nu`
     ( nurl_print `\nstring ` ) ( show ( text ) )
     ( nurl_print `\nnested ` ) ( nurl_print ( nurl_str_int ( held_sum ( held ) ) ) )
     ( nurl_print `\ndouble ` ) ( nurl_print ( nurl_str_int ( dbl_of ( dbl ) ) ) ) ( yn > ( flt_of ( flt ) ) 1.25 )
+    ( nurl_print `\npointer ` ) ( nurl_print ( nurl_str_int ( ptr_is ( ptr_none ) ) ) ) ( nurl_print ` ` ) ( nurl_print ( nurl_str_int ( ap_sum ( ap ) ) ) )
     ( nurl_print `\n` )
     ^ 0
 }
