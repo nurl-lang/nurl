@@ -193,7 +193,16 @@ $ `proc.nu`
     : String path ? > n 1 ( string_substr at 0 - n 1 ) ( string_clone at )
     : PFile f ?? ( pfile_open ( string_data path ) PFILE_READ_NOWAIT ) { T got → got F _ → { ^ @ !PFile i { F - 0 EACCES } } }
     ? ! ( __is_allowed p ( string_data path ) f ) { ^ @ !PFile i { F - 0 ENOENT } } {}
+    ? ( __of_a_process f ) { ^ @ !PFile i { F - 0 EACCES } } {}
     ^ @ !PFile i { T f }
+}
+
+// Is it a file about the host's processes, as Linux has them in /proc? One of
+// those is this process's memory, with whatever else is in it. No grant means
+// that, not even one of `/`.
+@ __of_a_process PFile f → b {
+    : FileStat own ?? ( fs_stat `/proc/self/stat` ) { T st → st F _ → { ^ F } }
+    ^ ?? ( pfile_stat f ) { T st → == . st dev . own dev F _ → T }
 }
 
 // Where does a path start? 0 when it is at the root or, with AT_FDCWD (-100),

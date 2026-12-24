@@ -18,9 +18,11 @@ environment but what `--env` gives it: `NAME=VALUE`, or
 `NAME` for the value it has here. It can open files for reading, and only
 those that lie under a `--dir`. A name has to lead there by its text, or the
 host does not even look for it; and what counts then is where the opened file
-is, after links have been followed. That holds against the program, not
-against others on the host who may rename or replace the directory while it
-runs. A file it maps is a copy of what the file held then. With
+is, after links have been followed. Files about the host's processes (`/proc`)
+stay shut whatever was given, for one of them is the emulator's memory. That
+holds against the program, not against others on the host who may rename or
+replace the directory while it runs. A file it maps is a copy of what the file
+held then. `--dir` takes a host whose paths begin with `/`. With
 `--deterministic` its clocks count its instructions and its random bytes come
 from a fixed seed, in place of the host's: for tests, not for a program that
 keeps secrets.
@@ -64,7 +66,7 @@ number of them live in one process and share nothing.
 | Call | |
 | --- | --- |
 | `( machine_new bits max_pages )` → `Machine` | an empty address space of 2^bits bytes, in which at most `max_pages` pages may be mapped |
-| `( mem_map m va len prot )` → `b` | map zeroed pages with `PG_R`, `PG_W`, `PG_X`; `mem_unmap` and `mem_protect` are its companions |
+| `( mem_map m va len prot )` → `b` | map zeroed pages with `PG_R`, `PG_W`, `PG_X`; what may be written or run may be read, too. `mem_unmap` and `mem_protect` are its companions |
 | `( mem_write m va bytes force )`, `( mem_read m va n out )` → `b` | copy between the host and the guest |
 | `( reg_get m r )`, `( reg_set m r x )`, `( reg_pc m )`, `( reg_pc_set m pc )` | the hart's state |
 | `( machine_run m limit )` → `i` | run until `limit` instructions have retired or the machine needs its host, and say why: `STOP_LIMIT`, `STOP_ECALL`, `STOP_EBREAK`, `STOP_TRAP` |

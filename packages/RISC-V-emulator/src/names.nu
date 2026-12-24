@@ -19,6 +19,8 @@ $ `stdlib/std/path.nu`
 
 @ root_of s dir → ?Root {
     : String path ?? ( path_canonical ( path_new dir ) ) { T c → ( __closed ( path_str c ) ) F _ → { ^ @ ?Root { F } } }
+    // a host whose paths are of another kind has none to give
+    ? ! ( string_starts_with path `/` ) { ^ @ ?Root { F } } {}
     : FileStat st ?? ( fs_stat ( string_data path ) ) { T x → x F _ → { ^ @ ?Root { F } } }
     ? ! ( stat_is_dir st ) { ^ @ ?Root { F } } {}
     : String from ?? ( path_canonical ( path_new `.` ) ) { T c → ( __closed ( path_str c ) ) F _ → ( string_from `/` ) }

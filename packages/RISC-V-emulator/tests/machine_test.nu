@@ -580,10 +580,17 @@ $ `../src/encode.nu`
     }
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
     ( proc_deterministic p )
-    ( check t `the process's own` ( proc_allow_dir p `/proc/self` ) )
+    // no grant opens it: it is the emulator's memory
+    ( check t `everything there is` ( proc_allow_dir p `/` ) )
     ( put_name p ( string_from `/proc/self/mem` ) )
-    : i fd ( call p 56 -100 DATA 0 )
-    ( check t `a file that breaks off` >= fd 3 )
+    ( eq t `is not the emulator's memory` ( call p 56 -100 DATA 0 ) -13 )
+    ( eq t `nor what it says of it` ( call4 p 79 -100 DATA + DATA 512 0 ) -13 )
+    ( put_name p ( string_from `/proc/self/statm` ) )
+    ( eq t `nor any other file about a process` ( call p 56 -100 DATA 0 ) -13 )
+    // so it is put in the process's hands behind its back
+    : PFile broken ?? ( pfile_open `/proc/self/mem` PFILE_READ_NOWAIT ) { T f → f F _ → { ^ v } }
+    ( vec_push [GFile] . p files @ GFile { FD_FILE @ ?PFile { T broken } 0 } )
+    : i fd - ( vec_len [GFile] . p files ) 1
     ( pset p P_MAP_MAX 8388608 )
     ( pset p P_MAP_TOP 8388608 )
     ( check t `up to there it can be mapped` > ( map_file p 0 4096 2 fd - end 4096 ) 0 )
@@ -889,6 +896,11 @@ $ `../src/encode.nu`
     ( mem_map m DATA 4096 | PG_R PG_W )
     ( machine_run m 1 )
     ( eq t `so does another page` ( reg_get m 6 ) 1 )
+    ( reg_pc_set m CODE )
+    ( machine_run m 1 )
+    ( mem_map m DATA 4096 | PG_R PG_W )
+    ( machine_run m 1 )
+    ( eq t `mapped over it, too` ( reg_get m 6 ) 1 )
     ( reg_pc_set m CODE )
     ( machine_run m 2 )
     ( eq t `nothing between leaves it` ( reg_get m 6 ) 0 )
