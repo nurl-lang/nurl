@@ -611,6 +611,7 @@ class FnCheck:
         self.frame_drops = set()  # by-value parameters a closure that stays in the frame may take over: released at the exit where it did not run (nurlc's FX_FRAME_DROPS, AGORA-1575)
         self.rh_now = set()      # the views a move made in this statement, of a moved value's buffer where that went (rehome_views; nurlc's g_rh_now)
         self.dep_loans = set()   # what a taken-over capture borrows: the closure depends on it, a part taken ends it (agora #887)
+        self.blk_parts = {}      # a value block's temporary -> the parts of the block's own locals it was given a copy of
         self.lit_nocopy = {}     # a literal temporary -> its field that borrows a value with no copy
         self.lit_lendcopy = set()  # literal temporaries around a part of a parameter that can be copied
         self.call_by_fn = {}     # a call's temporary -> the callee is a function of the program
@@ -2415,9 +2416,14 @@ class FnCheck:
 
     def call_lends(self, vid, av):
         """Is `vid`, holding `av`, a binding of what a call lends on some runs
-        only, of a type with no copy?  Kept, it would be its owner's too."""
+        only, of a type with no copy?  Kept, it would be its owner's too.
+        (Or a call's temporary: a result over a join that lends on some runs,
+        `( same ? c . w f ( mk ) )`, is that lend there.)"""
         ty = self.fn.vars[vid].ty
-        return (av.own == "O" and bool(av.loans) and (av.call or vid in self.call_binds) and ty is not None
+        temp = self.fn.vars[vid].kind == "temp" and vid not in self.join_temps and any(
+            l in self.loans and self.loans[l][1] == "handle" and isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l"
+            for l in av.loans)
+        return (av.own == "O" and bool(av.loans) and (av.call or vid in self.call_binds or temp) and ty is not None
                 and ty[0] not in VIEW_TYPES and self.T.owns_handle(ty) and not self.T.copyable(ty))
 
     def join_lends(self, st, vid, how=0):
@@ -2852,6 +2858,12 @@ class FnCheck:
                 # ? n z x } y` - is still a lend of that, and the owner of
                 # its value on the others. What a call lent is copied
                 # whole: it does not say which of its arguments it lent.)
+                if own_block and to_temp and not is_ret and av.own == "L":
+                    # (…for a call it is an argument of, which is lent the part)
+                    self.blk_parts.setdefault(dest_vid, set()).update(
+                        self.loans[l][0] for l in av.loans if l in self.loans and self.loans[l][1] == "handle"
+                        and self.loans[l][0][1] and self.fn.vars.get(self.loans[l][0][0]) is not None
+                        and getattr(self.fn.vars[self.loans[l][0][0]], "blk", None) == dest_vid)
                 stay = {l for l in av.loans if l in self.loans
                         and self.place_stays(self.loans[l][0], dest_vid, dest_depth)} if to_temp and not is_ret and not av.call else ()
                 av = AV("O", stay, {a for a in av.alias if self.place_stays(a, dest_vid, dest_depth)} if stay else (),
@@ -3550,11 +3562,22 @@ class FnCheck:
                                                                    for x in sm.get("stores", ()))):
                 avs[k] = self.ho_goes(st, op[1], line)
         for k, op in enumerate(ops):
-            if op[0] == "v" and not op[2] and op[1] in self.join_temps and (
+            if op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "temp" and (
                     k in sm["consumes"] or any(x[2] == k and not x[3] and x[4] == "value" for x in sm.get("stores", ()))):
-                if self.sel_taken(st, op[1], line, k < len(sm["modes"]) and sm["modes"][k] == "sink"):
+                if (self.sel_taken(st, op[1], line, k < len(sm["modes"]) and sm["modes"][k] == "sink")
+                        or op[1] not in self.join_temps and self.call_lends(op[1], st.vals[op[1]])):
                     self.err(line, f"{name} takes a borrowed value that cannot be copied")
-                avs[k] = st.vals[op[1]]
+                if op[1] in self.join_temps:
+                    avs[k] = st.vals[op[1]]
+            elif (op[0] == "v" and not op[2] and self.blk_parts.get(op[1]) and st.vals[op[1]].own == "O"
+                  and not st.vals[op[1]].loans):
+                # a value block's temporary, its value a part of a local of the
+                # block, is an argument the callee only reads: no copy is made
+                # for it, the callee is lent the part, and so is whoever is
+                # handed it back (AGORA-1641)
+                parts = sorted(self.blk_parts[op[1]])
+                avs[k] = st.vals[op[1]] = AV("L", {self.loan(st, ("blk", op[1], j), pl, "handle") for j, pl in enumerate(parts)},
+                                             set(parts), st.vals[op[1]].held)
         # consumed arguments
         copied = set()
         # (…and the ones moved into it here: what they held is in `avs`; what
@@ -7654,7 +7677,7 @@ class FnCheck:
                                 for a in new.alias)
                     went, runs = self.taken_lends(st, new.alias), self.runs_lent(st, new.alias)
                     named = {a for a in new.alias if not new.call or (
-                        self.named_directly(new, a) and not self.call_lent_of(new, a[0]))}
+                        self.named_directly(new, a) and (self.T.copyable(v.ty) or not self.call_lent_of(new, a[0])))}
                     # (…or, where the other arms lend the caller's values - a
                     # parameter, a part of one - the owners it selects, on
                     # their paths: the binding owns its value by a flag,
