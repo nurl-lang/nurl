@@ -374,6 +374,18 @@ $ `../src/encode.nu`
 }
 
 // a process reads only below the directories it was given
+@ spelled Tally t s from s name s want → v { ( check t name ( string_eq ( spelled_out ( string_from from ) ( string_from name ) ) ( string_from want ) ) ) }
+
+@ test_names Tally t → v {
+    ( spelled t `/home/me` `a/b` `/home/me/a/b/` )
+    ( spelled t `/home/me` `/a//b/` `/a/b/` )
+    ( spelled t `/home/me` `./a/../b/.` `/home/me/b/` )
+    ( spelled t `/home/me` `../../../..` `/` )
+    ( spelled t `/home/me` `` `/home/me/` )
+    ( spelled t `/` `..a/...` `/..a/.../` )
+    ( spelled t `/` `a\..\b` `/a\..\b/` )
+}
+
 @ test_files Tally t → v {
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
     ( proc_deterministic p )
@@ -412,6 +424,17 @@ $ `../src/encode.nu`
     ( eq t `looks like what it leads to` ( call4 p 79 -100 DATA + DATA 512 256 ) 0 )
     ( eq t `a file` & ( load_bytes . p m + DATA 528 4 ) 61440 S_IFREG )
     ( eq t `and is no link` ( call4 p 78 -100 DATA + DATA 512 64 ) -22 )
+
+    // a name outside that would lead inside is not looked up
+    : String back ( string_concat away ( string_from `.back` ) )
+    ? ! ( linked t ( string_data here ) back ) { ^ v } {}
+    ( put_name p back )
+    ( eq t `a link from outside` ( call p 56 -100 DATA 0 ) -2 )
+    ( eq t `its status, too` ( call4 p 79 -100 DATA + DATA 512 0 ) -2 )
+    ( put_name p ( string_concat dir ( string_from `/./nothing/..//inside` ) ) )
+    ( eq t `the host still has to find every part` ( call p 56 -100 DATA 0 ) -2 )
+    ( put_name p ( string_concat dir ( string_from `/.//inside` ) ) )
+    ( eq t `the long way round` ( call p 57 ( call p 56 -100 DATA 0 ) 0 0 ) 0 )
 
     // what fstat says is the file's own, and as it is now
     ( eq t `fstat` ( call p 80 a + DATA 512 0 ) 0 )
@@ -935,6 +958,7 @@ $ `../src/encode.nu`
     ( test_limits t )
     ( test_alignment t )
     ( test_extensions t )
+    ( test_names t )
     ( test_files t )
     ( test_calls t )
     ( test_grow t )

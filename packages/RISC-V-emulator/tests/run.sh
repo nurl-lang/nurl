@@ -2,7 +2,7 @@
 # The emulator's tests.
 #
 #   tests/run.sh            all of them but riscv-tests (riscv_tests.sh)
-#   NURL_SAN=1 tests/run.sh the same under AddressSanitizer and UBSan
+#   NURL_SAN=1 tests/run.sh under AddressSanitizer and UBSan, with fewer programs
 #
 # Needs the NURL toolchain (./build.sh) and a clang that can target RISC-V.
 # With qemu-riscv64 on the path the fuzzer also runs new programs; without

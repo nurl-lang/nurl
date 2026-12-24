@@ -172,6 +172,17 @@ $ `proc.nu`
     ^ @ !String i { F - 0 ENAMETOOLONG }
 }
 
+// Does the name itself lie under a directory the process was given, as that
+// was named or as it is without links? Only such names are looked up at all, so
+// the guest cannot have the host look for others, or wait for them.
+@ __named_inside Proc p String name → b {
+    ~ r . p roots {
+        : String whole ( spelled_out . r from name )
+        ? | ( string_starts_with whole ( string_data . r named ) ) ( string_starts_with whole ( string_data . r path ) ) { ^ T } {}
+    }
+    ^ F
+}
+
 // Does the path lead to somewhere the process may read? Links and `..` are
 // followed first. Only `/` separates names: a file `data\x` is not in `data`.
 @ path_allowed Proc p s path → b {
@@ -197,11 +208,12 @@ $ `proc.nu`
 
 // Open what a path names, for reading, when it lies under an allowed
 // directory. The guest hears of no file it could not read either: all that
-// leads nowhere, whatever stands in the way, is ENOENT. The path is looked at
-// first, so that nothing outside is even opened; but a name can lead
-// elsewhere a moment later, so what counts is where the opened file is.
+// leads nowhere, whatever stands in the way, is ENOENT. The name has to lie
+// inside by its text, and so does the place it leads to, before anything is
+// opened; but a name can lead elsewhere a moment later, so what counts is where
+// the opened file is.
 @ __open_allowed Proc p s name → !PFile i {
-    ? ! ( path_allowed p name ) { ^ @ !PFile i { F - 0 ENOENT } } {}
+    ? | ! ( __named_inside p ( string_from name ) ) ! ( path_allowed p name ) { ^ @ !PFile i { F - 0 ENOENT } } {}
     : PFile f ?? ( pfile_open name PFILE_READ_NOWAIT ) { T got → got F _ → { ^ @ !PFile i { F - 0 EACCES } } }
     ? ! ( __is_allowed p name f ) { ^ @ !PFile i { F - 0 ENOENT } } {}
     ^ @ !PFile i { T f }
