@@ -44,3 +44,7 @@
 - **On a unikernel, a fiber or a thread that ends collects its refcount
   cycles** (AGORA-1589, `unikernel/runtime_bare.c`), as on a hosted system. They
   stayed until the guest stopped.
+- **`fiber_join` gives its handle up before it joins** (AGORA-1589). On a
+  unikernel the join of a fiber that `runtime_shutdown` stopped before it ran
+  releases what the fiber was to begin with; where a destructor there panicked,
+  the fiber's memory was given back twice.

@@ -142,9 +142,13 @@ raw : Fiber { s raw b joinable }
 // non-joinable fiber is a silent no-op. The join takes the handle: joining
 // it again is a use after move.
 @ fiber_join sink Fiber f → v {
-    ? . f joinable { ( nurl_fiber_join # i . f raw ) } {}
-    // Joined: the handle's drop has nothing left to release.
+    : i raw # i . f raw
+    : b joinable . f joinable
+    // The join releases what the handle names. It gives the handle up before:
+    // where the fiber never ran, a destructor of a value it was to begin with
+    // may panic out of the join, and nothing is left to release then either.
     ( mem_forget f )
+    ? joinable { ( nurl_fiber_join raw ) } {}
 }
 
 // ── yield ──────────────────────────────────────────────────────────
