@@ -7,8 +7,10 @@ $ `stdlib/std/rc.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/core/io.nu`
 $ `vm.nu`
+$ `gc.nu`
 $ `parse.nu`
 $ `gen.nu`
+$ `dump.nu`
 $ `strlib.nu`
 $ `tablib.nu`
 $ `oslib.nu`
@@ -16,28 +18,8 @@ $ `dbglib.nu`
 
 // ── Arguments ───────────────────────────────────────────────────────
 
-// The name of the running library function: as its caller wrote it, or
-// else its own.
-@ native_name Coroutine co → VarName {
-    : i f - ( co_get co CO_DEPTH ) 1
-    ? & >= f 0 == K_LUA ( frame_get co f F_KIND ) {
-        : ( Rc Closure ) c ( frame_closure co f )
-        : Proto p ( rc_get [Proto] . ( rc_get [Closure] c ) proto )
-        : i pc - ( frame_get co f F_PC ) 1
-        ? & >= pc 0 < pc ( vec_len [Ins] . p code ) {
-            : Ins q ( vec_at [Ins] . p code pc )
-            ?? . q op {
-                Call | TailCall → { ^ ( reg_name p . q a pc ) }
-                TForCall → { ^ @ VarName { `for iterator` ( string_from `for iterator` ) } }
-                _ → {}
-            }
-        } {}
-    } {}
-    ^ @ VarName { `` ( string_new ) }
-}
-
 @ arg_error [A] Vm vm Coroutine co i k s msg → !A Value {
-    : VarName n ( native_name co )
+    : VarName n ( call_name co ( co_get co CO_DEPTH ) )
     : ~ i num k
     : String m ( string_from `bad argument #` )
     ? != 0 ( nurl_str_eq . n kind `method` ) {
@@ -51,7 +33,7 @@ $ `dbglib.nu`
     } {}
     ( string_push_int m num )
     ( string_push_str m ` to '` )
-    ? > ( string_len . n name ) 0 { ( string_append m . n name ) } { ( string_append m ( running_name co ) ) }
+    ? > ( string_len . n name ) 0 { ( string_append m . n name ) } { ( string_append m ( running_name vm co ) ) }
     ( string_push_str m `' (` )
     ( string_push_str m msg )
     ( string_push_char m 41 )
@@ -59,8 +41,9 @@ $ `dbglib.nu`
 }
 
 // The library's own name for the running function.
-@ running_name Coroutine co → String {
-    ^ ( string_from `?` )
+@ running_name Vm vm Coroutine co → String {
+    : String g ( global_name vm ( slot co ( co_get co CO_FN ) ) )
+    ^ ? == 0 ( string_len g ) ( string_from `?` ) g
 }
 
 @ arg_type_error [A] Vm vm Coroutine co i b i n i k s want → !A Value {
@@ -191,9 +174,9 @@ $ `dbglib.nu`
     : i nl ( nurl_str_find ( string_data name ) `\n` )
     : String o ( string_from `[string "` )
     : i room 45
-    ? & < nl 0 <= ( string_len name ) room { ( string_append o name ) } {
+    ? & < nl 0 < ( string_len name ) room { ( string_append o name ) } {
         : ~ i n ? >= nl 0 nl ( string_len name )
-        ? > n - room 3 { = n - room 3 } {}
+        ? > n room { = n room } {}
         ( string_append o ( string_substr name 0 n ) )
         ( string_push_str o `...` )
     }
@@ -205,10 +188,20 @@ $ `dbglib.nu`
     : String id ( chunk_id name )
     : ( Rc Table ) strings ( tab_new 0 64 )
     : FuncAst f \ ( parse_chunk src ( string_clone id ) strings )
-    : ( Rc Proto ) p \ ( gen_function f ( lstr_new id ) )
+    : ( Rc Proto ) p \ ( gen_function f ( lstr_new ( string_clone name ) ) ( lstr_new id ) )
+    ^ @ !Value String { T ( __main_closure p env ) }
+}
+
+// A chunk's function: its first upvalue is the environment.
+@ __main_closure sink ( Rc Proto ) p Value env → Value {
     : ( Vec ( Rc Value ) ) ups ( vec_new [( Rc Value )] )
-    ( vec_push [( Rc Value )] ups ( rc_new [Value] ( mem_dup env ) ) )
-    ^ @ !Value String { T @ Value { Fun ( rc_new [Closure] @ Closure { p ups } ) } }
+    : i n ( vec_len [UpDesc] . ( rc_get [Proto] p ) ups )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_push [( Rc Value )] ups ( rc_new [Value] ? == k 0 ( mem_dup env ) @ Value { Nil } ) )
+        = k + k 1
+    }
+    ^ @ Value { Fun ( rc_new [Closure] @ Closure { p ups } ) }
 }
 
 @ globals_value Vm vm → Value { ^ @ Value { Tab ( rc_clone [Table] . vm globals ) } }
@@ -223,11 +216,10 @@ $ `dbglib.nu`
             : Value f \ ( arg_fun vm co b n 1 )
             : ( Vec Value ) noargs ( vec_new [Value] )
             ~ T {
-                ?? ( call_value vm co f noargs 1 ) {
+                ?? ( try_value vm co f noargs 1 ) {
                     F e → {
                         ( push_ret vm @ Value { Nil } )
                         ( push_ret vm e )
-                        = . vm handled F
                         ^ ( many )
                     }
                     T at → {
@@ -249,21 +241,34 @@ $ `dbglib.nu`
         : ( Rc LStr ) nm \ ( arg_str vm co b n 2 )
         = name ( string_clone . ( rc_get [LStr] nm ) text )
     } {}
+    : ~ String mode ( string_from `bt` )
     ? ! ( is_nil ( arg co b n 3 ) ) {
-        : ( Rc LStr ) mode \ ( arg_str vm co b n 3 )
-        ? ! ( string_contains . ( rc_get [LStr] mode ) text `t` ) {
-            : String m ( string_from `attempt to load a text chunk (mode is '` )
-            ( string_append m . ( rc_get [LStr] mode ) text )
-            ( string_push_str m `')` )
-            ^ ( nil_and vm m )
-        } {}
+        : ( Rc LStr ) x \ ( arg_str vm co b n 3 )
+        = mode ( string_clone . ( rc_get [LStr] x ) text )
     } {}
     : Value env ? >= n 4 ( mem_dup ( arg co b n 4 ) ) ( globals_value vm )
-    ^ ( __compiled vm src name env )
+    ^ ( compiled vm src name mode env )
 }
 
-@ __compiled inout Vm vm sink String src String name Value env → !Ret Value {
-    ?? ( compile vm src name env ) {
+@ load_text inout Vm vm sink String src String name String mode Value env → !Value String {
+    : b binary ( is_dump ( string_bytes src ) )
+    ? ! ( string_contains mode ? binary `b` `t` ) {
+        : String m ( string_from `attempt to load a ` )
+        ( string_push_str m ? binary `binary` `text` )
+        ( string_push_str m ` chunk (mode is '` )
+        ( string_append m mode )
+        ( string_push_str m `')` )
+        ^ @ !Value String { F m }
+    } {}
+    ? binary {
+        : ( Rc Proto ) p \ ( undump_function ( string_bytes src ) ( chunk_id name ) )
+        ^ @ !Value String { T ( __main_closure p env ) }
+    } {}
+    ^ ( compile vm src name env )
+}
+
+@ compiled inout Vm vm sink String src String name String mode Value env → !Ret Value {
+    ?? ( load_text vm src name mode env ) {
         T f → { ^ ( one f ) }
         F e → { ^ ( nil_and vm e ) }
     }
@@ -281,11 +286,33 @@ $ `dbglib.nu`
     }
 }
 
-@ load_file inout Vm vm String path Value env → !Value String {
+@ load_file inout Vm vm String path String mode Value env → !Value String {
     : String src \ ( read_source path )
     : String name ( string_from `@` )
     ( string_append name path )
-    ^ ( compile vm src name env )
+    // A byte order mark, and a first line that starts with # before a
+    // binary chunk, are not the chunk's.
+    : ( Slice u ) t ( string_bytes src )
+    : ~ i from 0
+    ? & & == ( slice_byte t 0 ) 0xEF == ( slice_byte t 1 ) 0xBB == ( slice_byte t 2 ) 0xBF { = from 3 } {}
+    ? == ( slice_byte t from ) 35 {
+        : ~ i k from
+        ~ & < k ( slice_len [u] t ) != ( slice_byte t k ) 10 { = k + k 1 }
+        = from ? == ( slice_byte t + k 1 ) 27 + k 1 k
+    } {}
+    : String body ( string_from_slice t from - ( slice_len [u] t ) from )
+    ^ ( load_text vm body name mode env )
+}
+
+// `dofile`'s function, or the message of what is wrong with the file.
+@ file_function inout Vm vm Coroutine co i b i n → !!Value String Value {
+    : ~ String path ( string_from `/dev/stdin` )
+    ? ! ( is_nil ( arg co b n 1 ) ) {
+        : ( Rc LStr ) x \ ( arg_str vm co b n 1 )
+        = path ( string_clone . ( rc_get [LStr] x ) text )
+    } {}
+    : Value env ( globals_value vm )
+    ^ @ !!Value String Value { T ( load_file vm path ( string_from `bt` ) env ) }
 }
 
 // ── Basic functions ─────────────────────────────────────────────────
@@ -323,7 +350,7 @@ $ `dbglib.nu`
                 ^ ( many )
             } {}
             ? >= n 2 { ^ @ !Ret Value { F ( mem_dup ( arg co b n 2 ) ) } } {}
-            ^ ( fail_plain `assertion failed!` )
+            ^ ( fail [Ret] co `assertion failed!` )
         }
         Error → {
             : Value v ( mem_dup ( arg co b n 1 ) )
@@ -364,6 +391,17 @@ $ `dbglib.nu`
                 Tab x → { ( tab_set_meta t @ ?( Rc Table ) { T ( rc_clone [Table] x ) } ) }
                 _ → { ( tab_set_meta t @ ?( Rc Table ) { F } ) }
             }
+            ?? m {
+                Tab x → {
+                    ? ! ( is_nil ( table_mm vm x EV_MODE ) ) { ( vec_put [i] . vm opts VO_GC 1 ) } {}
+                    ? & ! ( is_nil ( table_mm vm x EV_GC ) ) == 0 . ( rc_get [Table] t ) flags {
+                        ( vec_put [i] . vm opts VO_GC 1 )
+                        ( set_finalized t T )
+                        ( vec_push [( Rc Table )] . vm finalize ( rc_clone [Table] t ) )
+                    } {}
+                }
+                _ → {}
+            }
             ^ ( one tv )
         }
         RawEqual → {
@@ -403,22 +441,12 @@ $ `dbglib.nu`
             ^ ( many )
         }
         Pairs → {
+            // (One with `__pairs` is `call_at`'s.)
             \ ( need_any vm co b n 1 )
-            : Value v ( mem_dup ( arg co b n 1 ) )
-            : Value mm ( find_mm vm v EV_PAIRS )
-            ? ( is_nil mm ) {
-                : ( Rc Table ) _t \ ( arg_tab vm co b n 1 )
-                ( push_ret vm @ Value { Nat @ Fn { Next } } )
-                ( push_ret vm v )
-                ( push_ret vm @ Value { Nil } )
-                ^ ( many )
-            } {}
-            : ( Vec Value ) args ( vec_new [Value] )
-            ( vec_push [Value] args v )
-            : i at \ ( call_value vm co mm args 3 )
-            ( push_ret vm ( mem_dup ( slot co at ) ) )
-            ( push_ret vm ( mem_dup ( slot co + at 1 ) ) )
-            ( push_ret vm ( mem_dup ( slot co + at 2 ) ) )
+            : ( Rc Table ) _t \ ( arg_tab vm co b n 1 )
+            ( push_ret vm @ Value { Nat @ Fn { Next } } )
+            ( push_ret vm ( mem_dup ( arg co b n 1 ) ) )
+            ( push_ret vm @ Value { Nil } )
             ^ ( many )
         }
         IPairs → {
@@ -456,21 +484,14 @@ $ `dbglib.nu`
                 = path ( string_clone . ( rc_get [LStr] x ) text )
             } {}
             : Value env ? >= n 3 ( mem_dup ( arg co b n 3 ) ) ( globals_value vm )
-            ?? ( load_file vm path env ) {
+            : ~ String mode ( string_from `bt` )
+            ? ! ( is_nil ( arg co b n 2 ) ) {
+                : ( Rc LStr ) y \ ( arg_str vm co b n 2 )
+                = mode ( string_clone . ( rc_get [LStr] y ) text )
+            } {}
+            ?? ( load_file vm path mode env ) {
                 T f → { ^ ( one f ) }
                 F e → { ^ ( nil_and vm e ) }
-            }
-        }
-        DoFile → {
-            : ( Rc LStr ) x \ ( arg_str vm co b n 1 )
-            : Value env ( globals_value vm )
-            ?? ( load_file vm . ( rc_get [LStr] x ) text env ) {
-                T f → {
-                    : ( Vec Value ) noargs ( vec_new [Value] )
-                    : i at \ ( call_value vm co f noargs -1 )
-                    ^ ( give_results vm co at )
-                }
-                F e → { ^ @ !Ret Value { F ( str_of e ) } }
             }
         }
         CollectGarbage → { ^ ( __collect vm co b n ) }
@@ -497,11 +518,17 @@ $ `dbglib.nu`
             ^ ( none )
         }
         Require → { ^ ( __require vm co b n ) }
+        SearchPath → { ^ ( __searchpath vm co b n ) }
+        SearchPreload | SearchLua | SearchC | SearchRoot → { ^ ( __searcher vm co fn b n ) }
+        LoadLib → {
+            ( push_ret vm @ Value { Nil } )
+            ( push_ret vm ( str_lit `dynamic libraries not enabled; check your Lua installation` ) )
+            ( push_ret vm ( str_lit `absent` ) )
+            ^ ( many )
+        }
         _ → { ^ ( fail [Ret] co `not implemented` ) }
     }
 }
-
-@ fail_plain s msg → !Ret Value { ^ @ !Ret Value { F ( str_lit msg ) } }
 
 // The results a call left from slot `at` on.
 @ give_results inout Vm vm Coroutine co i at → !Ret Value {
@@ -548,30 +575,36 @@ $ `dbglib.nu`
 }
 
 @ __collect inout Vm vm Coroutine co i b i n → !Ret Value {
+    // From now on what the program makes is counted.
+    ( vec_put [i] . vm opts VO_GC 1 )
     : ~ String what ( string_from `collect` )
     ? ! ( is_nil ( arg co b n 1 ) ) {
         : ( Rc LStr ) x \ ( arg_str vm co b n 1 )
         = what ( string_clone . ( rc_get [LStr] x ) text )
     } {}
     : s w ( string_data what )
+    ? != 0 ( vec_at [i] . vm opts VO_COLLECTING ) { ^ ( yes_no F ) } {}
+    ? != 0 ( nurl_str_eq w `step` ) { ^ ( yes_no ( step vm co \ ( opt_int vm co b n 2 0 ) ) ) } {}
     ? != 0 ( nurl_str_eq w `collect` ) {
-        // What dead calls left on the stack is garbage too.
-        : ~ i k + b n
-        ~ < k ( vec_len [Value] . co st ) {
-            ( vec_put [Value] . co st k @ Value { Nil } )
-            = k + k 1
-        }
+        ( vec_put [i] . vm opts VO_DUE 0 )
+        ( collect vm co )
         ( rc_collect )
         ^ ( int_ret 0 )
     } {}
-    ? != 0 ( nurl_str_eq w `count` ) { ^ ( flt_ret 100.0 ) } {}
-    ? != 0 ( nurl_str_eq w `step` ) { ( rc_collect ) ^ ( yes_no T ) } {}
-    ? != 0 ( nurl_str_eq w `isrunning` ) { ^ ( yes_no T ) } {}
+    ? != 0 ( nurl_str_eq w `count` ) {
+        ^ ( flt_ret / # f ( heap_size vm ) 1024.0 )
+    } {}
+    ? != 0 ( nurl_str_eq w `isrunning` ) { ^ ( yes_no == 0 ( vec_at [i] . vm opts VO_STOPPED ) ) } {}
     ? | != 0 ( nurl_str_eq w `incremental` ) != 0 ( nurl_str_eq w `generational` ) {
-        ^ ( str_ret ( string_from `incremental` ) )
+        // There is one collector; the mode is only remembered.
+        : b was != 0 ( vec_at [i] . vm opts VO_GENERATIONAL )
+        ( vec_put [i] . vm opts VO_GENERATIONAL ? != 0 ( nurl_str_eq w `generational` ) 1 0 )
+        ^ ( str_ret ( string_from ? was `generational` `incremental` ) )
     } {}
     ? | | != 0 ( nurl_str_eq w `stop` ) != 0 ( nurl_str_eq w `restart` ) | != 0 ( nurl_str_eq w `setpause` ) != 0 ( nurl_str_eq w `setstepmul` ) {
-        ^ ( int_ret 0 )
+        ? != 0 ( nurl_str_eq w `stop` ) { ( vec_put [i] . vm opts VO_STOPPED 1 ) } {}
+        ? != 0 ( nurl_str_eq w `restart` ) { ( vec_put [i] . vm opts VO_STOPPED 0 ) } {}
+        ^ ( int_ret 100 )
     } {}
     : String m ( string_from `invalid option '` )
     ( string_append m what )
@@ -579,35 +612,177 @@ $ `dbglib.nu`
     ^ ( arg_error [Ret] vm co 1 ( string_data m ) )
 }
 
+// The file of a module: the first of a path's templates that can be
+// read, or what was tried.
+@ search_path String name String path String sep String rep → !String String {
+    : String fname ? > ( string_len sep ) 0 ( string_replace name ( string_data sep ) ( string_data rep ) ) ( string_clone name )
+    : String tried ( string_new )
+    : ( Vec String ) parts ( string_split path `;` )
+    ~ x parts {
+        : String file ( string_replace x `?` ( string_data fname ) )
+        ?? ( pfile_open ( string_data file ) PFILE_READ ) {
+            T _f → { ^ @ !String String { T file } }
+            F _e → {}
+        }
+        ? > ( string_len tried ) 0 { ( string_push_str tried `\n\t` ) } {}
+        ( string_push_str tried `no file '` )
+        ( string_append tried file )
+        ( string_push_str tried `'` )
+    }
+    ^ @ !String String { F tried }
+}
+
+@ __package_field Vm vm s name → Value {
+    : ( Rc LStr ) pk ( lstr_new ( string_from `package` ) )
+    : Table loaded ( rc_get [Table] . vm loaded )
+    ?? ( tab_get_str loaded pk ) {
+        Tab p → {
+            : Value k ( str_lit name )
+            : Table pt ( rc_get [Table] p )
+            ^ ( mem_dup ( tab_get pt k ) )
+        }
+        _ → {}
+    }
+    ^ @ Value { Nil }
+}
+
+@ __searcher inout Vm vm Coroutine co Fn fn i b i n → !Ret Value {
+    : ( Rc LStr ) name \ ( arg_str vm co b n 1 )
+    : String nt . ( rc_get [LStr] name ) text
+    ?? fn {
+        SearchPreload → {
+            ?? ( __package_field vm `preload` ) {
+                Tab p → {
+                    : Value f ( mem_dup ( tab_get_str ( rc_get [Table] p ) name ) )
+                    ? ! ( is_nil f ) {
+                        ( push_ret vm f )
+                        ( push_ret vm ( str_lit `:preload:` ) )
+                        ^ ( many )
+                    } {}
+                }
+                _ → {}
+            }
+            : String m ( string_from `no field package.preload['` )
+            ( string_append m nt )
+            ( string_push_str m `']` )
+            ^ ( str_ret m )
+        }
+        SearchC | SearchRoot → {
+            : i dot ( nurl_str_find ( string_data nt ) `.` )
+            : b root ?? fn { SearchRoot → T _ → F }
+            ? & root < dot 0 { ^ ( none ) } {}
+            : String base ? root ( string_substr nt 0 dot ) ( string_clone nt )
+            ?? ( __package_field vm `cpath` ) {
+                Str path → {
+                    ?? ( search_path base . ( rc_get [LStr] path ) text ( string_from `.` ) ( string_from `/` ) ) {
+                        F tried → { ^ ( str_ret tried ) }
+                        T file → {
+                            : String m ( string_from `error loading module '` )
+                            ( string_append m nt )
+                            ( string_push_str m `' from file '` )
+                            ( string_append m file )
+                            ( string_push_str m `':\n\tdynamic libraries not enabled; check your Lua installation` )
+                            ^ ( fail_str [Ret] co m )
+                        }
+                    }
+                }
+                _ → { ^ ( fail [Ret] co `'package.cpath' must be a string` ) }
+            }
+        }
+        _ → {
+            ?? ( __package_field vm `path` ) {
+                Str path → {
+                    ?? ( search_path nt . ( rc_get [LStr] path ) text ( string_from `.` ) ( string_from `/` ) ) {
+                        F tried → { ^ ( str_ret tried ) }
+                        T file → {
+                            : Value env ( globals_value vm )
+                            ?? ( load_file vm file ( string_from `bt` ) env ) {
+                                T f → {
+                                    ( push_ret vm f )
+                                    ( push_ret vm ( str_of file ) )
+                                    ^ ( many )
+                                }
+                                F e → {
+                                    : String m ( string_from `error loading module '` )
+                                    ( string_append m nt )
+                                    ( string_push_str m `' from file '` )
+                                    ( string_append m file )
+                                    ( string_push_str m `':\n\t` )
+                                    ( string_append m e )
+                                    ^ ( fail_str [Ret] co m )
+                                }
+                            }
+                        }
+                    }
+                }
+                _ → { ^ ( fail [Ret] co `'package.path' must be a string` ) }
+            }
+        }
+    }
+}
+
 @ __require inout Vm vm Coroutine co i b i n → !Ret Value {
     : ( Rc LStr ) name \ ( arg_str vm co b n 1 )
     : Value old ( mem_dup ( tab_get_str ( rc_get [Table] . vm loaded ) name ) )
     ? ( truthy old ) { ^ ( one old ) } {}
-    : String path ( string_replace . ( rc_get [LStr] name ) text `.` `/` )
-    ( string_push_str path `.lua` )
-    : Value env ( globals_value vm )
-    ?? ( load_file vm path env ) {
-        T f → {
-            : ( Vec Value ) args ( vec_new [Value] )
+    : Value searchers ( __package_field vm `searchers` )
+    : String tried ( string_new )
+    : ~ i k 1
+    ~ T {
+        : ~ Value s2 @ Value { Nil }
+        ?? searchers {
+            Tab t → { = s2 ( mem_dup ( tab_get_int ( rc_get [Table] t ) k ) ) }
+            _ → { ^ ( fail [Ret] co `'package.searchers' must be a table` ) }
+        }
+        ? ( is_nil s2 ) { break } {}
+        : ( Vec Value ) args ( vec_new [Value] )
+        ( vec_push [Value] args @ Value { Str ( rc_clone [LStr] name ) } )
+        : i at \ ( call_value vm co s2 args 2 )
+        : Value loader ( mem_dup ( slot co at ) )
+        : Value extra ( mem_dup ( slot co + at 1 ) )
+        ? ( is_function loader ) {
+            ( vec_clear [Value] args )
             ( vec_push [Value] args @ Value { Str ( rc_clone [LStr] name ) } )
-            ( vec_push [Value] args ( str_of ( string_clone path ) ) )
-            : i at \ ( call_value vm co f args 1 )
-            : ~ Value r ( mem_dup ( slot co at ) )
+            ( vec_push [Value] args ( mem_dup extra ) )
+            : i got \ ( call_value vm co loader args 1 )
+            : ~ Value r ( mem_dup ( slot co got ) )
             : Table loaded ( rc_get [Table] . vm loaded )
-            ? ( is_nil r ) { = r ( mem_dup ( tab_get_str loaded name ) ) } {}
-            ? ( is_nil r ) { = r @ Value { Bool T } } {}
-            ( tab_set_str loaded name ( mem_dup r ) )
+            ? ! ( is_nil r ) { ( tab_set_str loaded name ( mem_dup r ) ) } {}
+            = r ( mem_dup ( tab_get_str loaded name ) )
+            ? ( is_nil r ) {
+                = r @ Value { Bool T }
+                ( tab_set_str loaded name @ Value { Bool T } )
+            } {}
             ( push_ret vm r )
-            ( push_ret vm ( str_of path ) )
+            ( push_ret vm extra )
             ^ ( many )
+        } {}
+        ?? loader {
+            Str x → {
+                ( string_push_str tried `\n\t` )
+                ( string_append tried . ( rc_get [LStr] x ) text )
+            }
+            _ → {}
         }
-        F e → {
-            : String m ( string_from `module '` )
-            ( string_append m . ( rc_get [LStr] name ) text )
-            ( string_push_str m `' not found:\n\t` )
-            ( string_append m e )
-            ^ ( fail_str [Ret] co m )
-        }
+        = k + k 1
+    }
+    : String m ( string_from `module '` )
+    ( string_append m . ( rc_get [LStr] name ) text )
+    ( string_push_str m `' not found:` )
+    ( string_append m tried )
+    ^ ( fail_str [Ret] co m )
+}
+
+@ __searchpath inout Vm vm Coroutine co i b i n → !Ret Value {
+    : ( Rc LStr ) name \ ( arg_str vm co b n 1 )
+    : ( Rc LStr ) path \ ( arg_str vm co b n 2 )
+    : ~ String sep ( string_from `.` )
+    : ~ String rep ( string_from `/` )
+    ? ! ( is_nil ( arg co b n 3 ) ) { : ( Rc LStr ) x \ ( arg_str vm co b n 3 ) = sep ( string_clone . ( rc_get [LStr] x ) text ) } {}
+    ? ! ( is_nil ( arg co b n 4 ) ) { : ( Rc LStr ) x \ ( arg_str vm co b n 4 ) = rep ( string_clone . ( rc_get [LStr] x ) text ) } {}
+    ?? ( search_path . ( rc_get [LStr] name ) text . ( rc_get [LStr] path ) text sep rep ) {
+        T file → { ^ ( str_ret file ) }
+        F tried → { ^ ( nil_and vm tried ) }
     }
 }
 
@@ -668,13 +843,16 @@ $ `dbglib.nu`
     ? fresh { ^ ( call_through vm tc 0 n -1 0 ) } {}
     : i at ( co_get tc CO_AT )
     : i want ( co_get tc CO_WANT )
+    ( co_put tc CO_DEPTH - ( co_get tc CO_DEPTH ) 1 )
     ( move_results tc at n at want )
+    : i _h \ ( hook_event vm tc HM_RETURN `return` -1 )
     ^ ( run vm tc 0 NEW_FRAME )
 }
 
-@ new_coroutine sink Value f → ( Rc Coroutine ) {
+@ new_coroutine Coroutine co sink Value f → ( Rc Coroutine ) {
     : ( Rc Coroutine ) t ( co_new )
     : Coroutine tc ( rc_get [Coroutine] t )
+    ? != 0 ( co_get co CO_HOOKED ) { ( copy_hook tc co ) } {}
     ( vec_push [Value] . tc st f )
     ( co_put tc CO_AT -1 )
     ^ t
@@ -699,6 +877,7 @@ $ `dbglib.nu`
     ( vec_push [( Rc Coroutine )] . vm running ( rc_clone [Coroutine] t ) )
     = . vm depth + . vm depth 1
     ( co_put tc CO_NNY 1 )
+    ( co_put tc CO_STATUS ST_RUNNING )
     ~ > ( vec_len [i] . tc tbc ) 0 {
         : i at ( vec_at [i] . tc tbc - ( vec_len [i] . tc tbc ) 1 )
         ( vec_truncate [i] . tc tbc - ( vec_len [i] . tc tbc ) 1 )
@@ -709,6 +888,7 @@ $ `dbglib.nu`
         }
     }
     ( co_put tc CO_NNY 0 )
+    ( co_put tc CO_STATUS ST_DEAD )
     = . vm depth - . vm depth 1
     : ?( Rc Coroutine ) _was ( vec_pop [( Rc Coroutine )] . vm running )
     ^ @ !Value Value { T cur }
@@ -718,13 +898,15 @@ $ `dbglib.nu`
     ?? fn {
         CoCreate → {
             : Value f \ ( arg_fun vm co b n 1 )
-            ^ ( one @ Value { Co ( new_coroutine f ) } )
+            ^ ( one @ Value { Co ( new_coroutine co f ) } )
         }
         CoResume → {
             : ( Rc Coroutine ) t \ ( __arg_co vm co b n 1 )
-            ( push_ret vm @ Value { Bool T } )
             ?? ( resume vm co t + b 1 - n 1 ) {
-                T _x → { ^ ( many ) }
+                T _x → {
+                    : b _ok ( vec_insert [Value] . vm rets 0 @ Value { Bool T } )
+                    ^ ( many )
+                }
                 F e → {
                     ( vec_clear [Value] . vm rets )
                     = . vm handled F
@@ -737,7 +919,7 @@ $ `dbglib.nu`
         CoWrap → {
             : Value f \ ( arg_fun vm co b n 1 )
             : ( Vec Value ) ups ( vec_new [Value] )
-            ( vec_push [Value] ups @ Value { Co ( new_coroutine f ) } )
+            ( vec_push [Value] ups @ Value { Co ( new_coroutine co f ) } )
             ^ ( one @ Value { NatC ( rc_new [NatClosure] @ NatClosure { @ Fn { CoWrapCall } ups } ) } )
         }
         CoWrapCall → {

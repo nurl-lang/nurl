@@ -305,6 +305,14 @@ $ `vm.nu`
             ^ ( flt_ret % x y )
         }
         MathModf → {
+            ?? ( arg co b n 1 ) {
+                Int x → {
+                    ( push_ret vm @ Value { Int x } )
+                    ( push_ret vm @ Value { Num 0.0 } )
+                    ^ ( many )
+                }
+                _ → {}
+            }
             : f x \ ( arg_flt vm co b n 1 )
             : f w ? < x 0.0 ( float_ceil x ) ( float_floor x )
             ( push_ret vm @ Value { Num w } )
@@ -418,6 +426,7 @@ $ `vm.nu`
 }
 
 @ __extreme inout Vm vm Coroutine co i b i n b min → !Ret Value {
+    ? < n 1 { ^ ( arg_error [Ret] vm co 1 `value expected` ) } {}
     : ~ i best 1
     : f _f \ ( arg_flt vm co b n 1 )
     : ~ i k 2
@@ -527,7 +536,7 @@ $ `vm.nu`
             : ( Slice u ) t ( text_of x )
             : i len ( slice_len [u] t )
             : ~ i k \ ( arg_int vm co b n 2 )
-            : ~ i p - ( __u_pos \ ( opt_int vm co b n 3 ? > k 0 1 + len 1 ) len ) 1
+            : ~ i p - ( __u_pos \ ( opt_int vm co b n 3 ? >= k 0 1 + len 1 ) len ) 1
             ? | < p 0 > p len { ^ ( arg_error [Ret] vm co 3 `position out of bounds` ) } {}
             ? == k 0 {
                 ~ & > p 0 ( __is_cont t p ) { = p - p 1 }

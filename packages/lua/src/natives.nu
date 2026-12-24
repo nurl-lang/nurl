@@ -4,7 +4,7 @@
     // base
     Assert Error GetMeta IPairs IPairsIter Load LoadFile DoFile Next Pairs PCall
     Print RawEqual RawGet RawLen RawSet Select SetMeta ToNumber ToString Type
-    Warn XPCall CollectGarbage Require
+    Warn XPCall CollectGarbage Require SearchPath SearchPreload SearchLua SearchC SearchRoot LoadLib
     // coroutine
     CoCreate CoResume CoYield CoStatus CoWrap CoWrapCall CoRunning CoIsYieldable CoClose
     // string
@@ -23,7 +23,7 @@
     OsClock OsTime OsDate OsGetenv OsExit OsRemove OsRename OsTmpname OsDifftime
     OsSetlocale OsExecute
     // io
-    IoOpen IoClose IoRead IoWrite IoLines IoLinesIter IoInput IoOutput IoTmpfile IoType IoPopen
+    IoOpen IoClose IoRead IoWrite IoLines IoLinesIter IoInput IoOutput IoTmpfile IoType IoPopen IoFlush
     FileCloseVar FileClose FileRead FileWrite FileLines FileSeek FileFlush FileSetvbuf FileToString
     // debug
     DbgTraceback DbgGetinfo DbgGetlocal DbgSetlocal DbgGetupvalue DbgSetupvalue

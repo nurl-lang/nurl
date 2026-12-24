@@ -8,6 +8,7 @@ $ `value.nu`
 $ `number.nu`
 $ `vm.nu`
 $ `pattern.nu`
+$ `dump.nu`
 
 : i MAX_STR 0x7FFFFFFF
 
@@ -104,7 +105,13 @@ $ `pattern.nu`
         StrPack → { ^ ( pack vm co b n ) }
         StrUnpack → { ^ ( unpack vm co b n ) }
         StrPackSize → { ^ ( pack_size vm co b n ) }
-        StrDump → { ^ ( fail [Ret] co `unable to dump given function` ) }
+        StrDump → {
+            : Value f \ ( arg_fun vm co b n 1 )
+            ?? f {
+                Fun c → { ^ ( str_ret ( dump_function . ( rc_get [Closure] c ) proto ( truthy ( arg co b n 2 ) ) ) ) }
+                _ → { ^ ( fail [Ret] co `unable to dump given function` ) }
+            }
+        }
         StrArith → { ^ ( none ) }
         _ → { ^ ( none ) }
     }
@@ -265,6 +272,7 @@ $ `pattern.nu`
     : ~ i si 0
     : ~ i last -1
     : ~ i count 0
+    : ~ b changed F
     ~ < count max {
         ( matcher_reset m )
         : i e ( do_match m si ? anchor 1 0 )
@@ -273,9 +281,9 @@ $ `pattern.nu`
             = count + count 1
             : Value r \ ( __replacement vm co m repl rtext si e )
             ?? r {
-                Str z → { ( string_append o . ( rc_get [LStr] z ) text ) }
-                Int _z → { ( string_append o ( to_text r ) ) }
-                Num _z → { ( string_append o ( to_text r ) ) }
+                Str z → { = changed T ( string_append o . ( rc_get [LStr] z ) text ) }
+                Int _z → { = changed T ( string_append o ( to_text r ) ) }
+                Num _z → { = changed T ( string_append o ( to_text r ) ) }
                 _ → {
                     ? ( truthy r ) {
                         : String e2 ( string_from `invalid replacement value (a ` )
@@ -296,7 +304,7 @@ $ `pattern.nu`
         ? anchor { break } {}
     }
     ( string_push_window o t si - len si )
-    ( push_ret vm ( str_of o ) )
+    ? ! changed { ( push_ret vm @ Value { Str x } ) } { ( push_ret vm ( str_of o ) ) }
     ( push_ret vm @ Value { Int count } )
     ^ ( many )
 }
@@ -337,13 +345,13 @@ $ `pattern.nu`
                     T v → { ( string_append o ( to_text v ) ) }
                     F e → {
                         ?? e { Str x → {
-                            ? ( string_contains . ( rc_get [LStr] x ) text `invalid capture index` ) {
-                                : String e2 ( string_from `invalid capture index %` )
-                                ( string_push_int e2 - d 48 )
-                                ( string_push_str e2 ` in replacement string` )
-                                ^ ( fail_str [Value] co e2 )
-                            } {}
-                        } _ → {} }
+                                ? ( string_contains . ( rc_get [LStr] x ) text `invalid capture index` ) {
+                                    : String e2 ( string_from `invalid capture index %` )
+                                    ( string_push_int e2 - d 48 )
+                                    ( string_push_str e2 ` in replacement string` )
+                                    ^ ( fail_str [Value] co e2 )
+                                } {}
+                            } _ → {} }
                         ^ @ !Value Value { F e }
                     }
                 }
@@ -368,45 +376,70 @@ $ `pattern.nu`
     i end
 }
 
+// Read a conversion: at most twenty characters of flags, width and
+// precision, then its letter. What each letter allows is `__check_spec`'s.
 @ __spec Coroutine co ( Slice u ) f i from → !Spec Value {
     : ~ Spec x @ Spec { F F F F F 0 -1 0 0 }
+    : ~ i n 0
+    ~ T {
+        : i c ( slice_byte f + from n )
+        ? ! | | ( ch_digit c ) == c 45 | == c 43 | == c 32 | == c 35 == c 46 { break } {}
+        = n + n 1
+    }
+    ? >= + n 1 22 { ^ ( fail [Spec] co `invalid format (too long)` ) } {}
     : ~ i k from
     ~ T {
         : i c ( slice_byte f k )
         ? == c 45 { = . x left T } {
-        ? == c 43 { = . x plus T } {
-        ? == c 32 { = . x space T } {
-        ? == c 35 { = . x alt T } {
-        ? == c 48 { = . x zero T } { break }
-        } } } }
+            ? == c 43 { = . x plus T } {
+                ? == c 32 { = . x space T } {
+                    ? == c 35 { = . x alt T } {
+                        ? == c 48 { = . x zero T } { break }
+                    } } } }
         = k + k 1
-        ? > - k from 5 { ^ ( __bad_spec [Spec] co f from k `invalid format string to 'format'` ) } {}
     }
-    : ~ i digits 0
-    ~ & < digits 2 ( ch_digit ( slice_byte f k ) ) {
+    ~ ( ch_digit ( slice_byte f k ) ) {
         = . x width + * 10 . x width - ( slice_byte f k ) 48
         = k + k 1
-        = digits + digits 1
     }
     ? == ( slice_byte f k ) 46 {
         = k + k 1
         = . x prec 0
-        = digits 0
-        ~ & < digits 2 ( ch_digit ( slice_byte f k ) ) {
+        ~ ( ch_digit ( slice_byte f k ) ) {
             = . x prec + * 10 . x prec - ( slice_byte f k ) 48
             = k + k 1
-            = digits + digits 1
         }
     } {}
-    ? ( ch_digit ( slice_byte f k ) ) { ^ ( __bad_spec [Spec] co f from + k 1 `invalid conversion` ) } {}
-    = . x conv ( slice_byte f k )
-    = . x end + k 1
+    = . x conv ( slice_byte f + from n )
+    = . x end + + from n 1
+    // (What stands after the precision is no part of a conversion.)
+    ? != k + from n { = . x width 1000 } {}
     ^ @ !Spec Value { T x }
 }
 
-@ __bad_spec [A] Coroutine co ( Slice u ) f i from i to s _what → !A Value {
+// The flags a conversion's letter takes, and whether a precision.
+@ __check_spec Coroutine co ( Slice u ) f i from Spec x s flags b precision → !v Value {
+    : ~ b ok & < . x width 100 < . x prec 100
+    ? & >= . x prec 0 ! precision { = ok F } {}
+    : ~ i k from
+    ~ T {
+        : i c ( slice_byte f k )
+        ? ! | | == c 45 == c 43 | | == c 32 == c 35 == c 48 { break } {}
+        : ~ b found F
+        : ( Slice u ) fl ( slice_of_str flags )
+        : ~ i j 0
+        ~ < j ( slice_len [u] fl ) { ? == c ( slice_byte fl j ) { = found T } {} = j + j 1 }
+        ? ! found { = ok F } {}
+        = k + k 1
+    }
+    ? ok { ^ @ !v Value { T 0 } } {}
+    ^ ( __bad_spec [v] co f from . x end )
+}
+
+@ __bad_spec [A] Coroutine co ( Slice u ) f i from i to → !A Value {
+    : i len ( slice_len [u] f )
     : String m ( string_from `invalid conversion '%` )
-    ( string_push_window m f from - to from )
+    ( string_push_window m f from - ? > to len len to from )
     ( string_push_str m `' to 'format'` )
     ^ ( fail_str [A] co m )
 }
@@ -439,7 +472,7 @@ $ `pattern.nu`
             } { ( string_push_int body v ) }
         } {}
     } {
-        ? == c 117 { ( __push_unsigned body v 10 F ) } {
+        ? == c 117 { ? ! & == v 0 == . x prec 0 { ( __push_unsigned body v 10 F ) } {} } {
             ? ! & == v 0 == . x prec 0 { ( __push_unsigned body v ? == c 111 8 16 == c 88 ) } {}
             ? & . x alt != v 0 { ? == c 120 { = sign `0x` } { ? == c 88 { = sign `0X` } { ( string_reserve_front body 48 ) } } } {}
         }
@@ -482,10 +515,10 @@ $ `pattern.nu`
     : String body ( string_new )
     : i prec ? < . x prec 0 6 . x prec
     ? == lc 102 { ( push_f body a prec . x alt ) } {
-    ? == lc 101 { ( push_e body a prec . x alt upper ) } {
-    ? == lc 103 { ( push_g body a prec . x alt upper ) } {
-        ( push_a body a . x prec . x alt upper )
-    } } }
+        ? == lc 101 { ( push_e body a prec . x alt upper ) } {
+            ? == lc 103 { ( push_g body a prec . x alt upper ) } {
+                ( push_a body a . x prec . x alt upper )
+            } } }
     : b finite ! | ( float_is_nan v ) ( float_is_inf v )
     ? & & == lc 97 finite & . x zero ! . x left {
         // The zeros of a padded %a go after its 0x.
@@ -539,64 +572,73 @@ $ `pattern.nu`
         ? > at n { ^ ( arg_error [Ret] vm co at `no value` ) } {}
         ? == cv 99 {
             : i v \ ( arg_int vm co b n at )
+            \ ( __check_spec co f + k 1 x `-` F )
             : String body ( string_new )
             ( string_push_char body & v 255 )
             ( __field o x `` body F )
         } {
-        ? | == cv 100 == cv 105 {
-            ( __format_int o x \ ( arg_int vm co b n at ) )
-        } {
-        ? | | == cv 117 == cv 111 | == cv 120 == cv 88 {
-            ( __format_int o x \ ( arg_int vm co b n at ) )
-        } {
-        ? | == | cv 32 97 | == cv 102 | == cv 70 | == | cv 32 101 == | cv 32 103 {
-            ( __format_flt o x \ ( arg_flt vm co b n at ) )
-        } {
-        ? == cv 112 {
-            : Value v ( arg co b n at )
-            : i p ( identity v )
-            : String body ( string_new )
-            ? == p 0 { ( string_push_str body `(null)` ) } { ( string_push_str body `0x` ) ( push_hex body p 14 F ) }
-            ( __field o x `` body F )
-        } {
-        ? == cv 113 {
-            ? != . x end + k 2 { ^ ( fail [Ret] co `specifier '%q' cannot have modifiers` ) } {}
-            : Value v ( arg co b n at )
-            ?? v {
-                Str t → { ( __quote_into o ( text_of t ) ) }
-                Int t → {
-                    ? == t << 1 63 { ( string_push_str o `0x8000000000000000` ) } { ( string_push_int o t ) }
-                }
-                Num t → {
-                    ? ( float_is_nan t ) { ( string_push_str o `(0/0)` ) } {
-                    ? ( float_is_inf t ) { ( string_push_str o ? > t 0.0 `1e9999` `-1e9999` ) } {
-                        ?? ( float_as_int t ) {
-                            T w → { ( string_push_int o w ) ( string_push_str o `e0` ) }
-                            F → {
-                                ? ( is_neg t ) { ( string_push_char o 45 ) } {}
-                                ( push_a o ( float_abs t ) -1 F F )
-                            }
-                        }
-                    } }
-                }
-                Nil → { ( string_push_str o `nil` ) }
-                Bool t → { ( string_push_str o ? t `true` `false` ) }
-                _ → { ^ ( arg_error [Ret] vm co at `value has no literal form` ) }
-            }
-        } {
-        ? == cv 115 {
-            : Value v ( mem_dup ( arg co b n at ) )
-            : String t \ ( tostring vm co v )
-            ? & == . x width 0 < . x prec 0 { ( string_append o t ) } {
-                ? != ( nurl_str_len ( string_data t ) ) ( string_len t ) {
-                    ^ ( arg_error [Ret] vm co at `string contains zeros` )
-                } {}
-                : String body ? & >= . x prec 0 < . x prec ( string_len t ) ( string_substr t 0 . x prec ) ( string_clone t )
-                ( __field o x `` body F )
-            }
-        } {
-            ^ ( __bad_spec [Ret] co f + k 1 ? > . x end len len . x end `` )
-        } } } } } } }
+            ? | == cv 100 == cv 105 {
+                : i v \ ( arg_int vm co b n at )
+                \ ( __check_spec co f + k 1 x `-+0 ` T )
+                ( __format_int o x v )
+            } {
+                ? | | == cv 117 == cv 111 | == cv 120 == cv 88 {
+                    : i v \ ( arg_int vm co b n at )
+                    \ ( __check_spec co f + k 1 x ? == cv 117 `-0` `-#0` T )
+                    ( __format_int o x v )
+                } {
+                    ? | == | cv 32 97 | == cv 102 | == | cv 32 101 == | cv 32 103 {
+                        : f v \ ( arg_flt vm co b n at )
+                        \ ( __check_spec co f + k 1 x `-+#0 ` T )
+                        ( __format_flt o x v )
+                    } {
+                        ? == cv 112 {
+                            : Value v ( arg co b n at )
+                            \ ( __check_spec co f + k 1 x `-` F )
+                            : i p ( identity v )
+                            : String body ( string_new )
+                            ? == p 0 { ( string_push_str body `(null)` ) } { ( string_push_str body `0x` ) ( push_hex body p 14 F ) }
+                            ( __field o x `` body F )
+                        } {
+                            ? == cv 113 {
+                                ? != . x end + k 2 { ^ ( fail [Ret] co `specifier '%q' cannot have modifiers` ) } {}
+                                : Value v ( arg co b n at )
+                                ?? v {
+                                    Str t → { ( __quote_into o ( text_of t ) ) }
+                                    Int t → {
+                                        ? == t << 1 63 { ( string_push_str o `0x8000000000000000` ) } { ( string_push_int o t ) }
+                                    }
+                                    Num t → {
+                                        ? ( float_is_nan t ) { ( string_push_str o `(0/0)` ) } {
+                                            ? ( float_is_inf t ) { ( string_push_str o ? > t 0.0 `1e9999` `-1e9999` ) } {
+                                                ?? ( float_as_int t ) {
+                                                    T w → { ( string_push_int o w ) ( string_push_str o `e0` ) }
+                                                    F → {
+                                                        ? ( is_neg t ) { ( string_push_char o 45 ) } {}
+                                                        ( push_a o ( float_abs t ) -1 F F )
+                                                    }
+                                                }
+                                            } }
+                                    }
+                                    Nil → { ( string_push_str o `nil` ) }
+                                    Bool t → { ( string_push_str o ? t `true` `false` ) }
+                                    _ → { ^ ( arg_error [Ret] vm co at `value has no literal form` ) }
+                                }
+                            } {
+                                ? == cv 115 {
+                                    : Value v ( mem_dup ( arg co b n at ) )
+                                    : String t \ ( tostring vm co v )
+                                    \ ( __check_spec co f + k 1 x `-` T )
+                                    ? & == . x width 0 < . x prec 0 { ( string_append o t ) } {
+                                        ? != ( nurl_str_len ( string_data t ) ) ( string_len t ) {
+                                            ^ ( arg_error [Ret] vm co at `string contains zeros` )
+                                        } {}
+                                        : String body ? & >= . x prec 0 < . x prec ( string_len t ) ( string_substr t 0 . x prec ) ( string_clone t )
+                                        ( __field o x `` body F )
+                                    }
+                                } {
+                                    ^ ( __bad_spec [Ret] co f + k 1 . x end )
+                                } } } } } } }
         = k . x end
     }
     ^ ( str_ret o )
@@ -605,13 +647,15 @@ $ `pattern.nu`
 // The address of a value that has one.
 @ identity Value v → i {
     ^ ?? v {
-        Str x → # i x
+        // Equal short strings are to look like one object.
+        Str x → ? <= ( slice_len [u] ( text_of x ) ) 40 & . ( rc_get [LStr] x ) hash 0xFFFFFFFFFFF0 # i x
         Tab x → # i x
         Fun x → # i x
         NatC x → # i x
         Nat x → + 1 # i x
         Co x → # i x
         FileV x → # i x
+        Light x → x
         _ → 0
     }
 }
@@ -694,7 +738,11 @@ $ `pattern.nu`
 // Read the next option and how many bytes align it at position `pos`.
 @ __next_option inout Packer p Vm vm Coroutine co i pos → !v Value {
     = . p align 0
-    ? >= . p at ( slice_len [u] . p f ) { = . p kind @ PackKind { PEnd } ^ @ !v Value { T 0 } } {}
+    ? >= . p at ( slice_len [u] . p f ) {
+        = . p kind @ PackKind { PEnd }
+        = . p size 0
+        ^ @ !v Value { T 0 }
+    } {}
     \ ( __option p co )
     : ~ i to . p size
     ?? . p kind {

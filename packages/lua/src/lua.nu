@@ -23,19 +23,19 @@ $ `lib.nu`
 
 @ __event_names → ( Vec ( Rc LStr ) ) {
     : ( Vec ( Rc LStr ) ) out ( vec_new [( Rc LStr )] )
-    : [s names [ s |
-        `__add` `__sub` `__mul` `__mod` `__pow` `__div` `__idiv` `__band` `__bor` `__bxor` `__shl` `__shr` `__unm` `__bnot`
-        `__index` `__newindex` `__call` `__concat` `__len` `__eq` `__lt` `__le` `__close` `__gc` `__mode` `__name`
-        `__tostring` `__pairs` `__metatable`
+    : [s names [s |
+    `__add` `__sub` `__mul` `__mod` `__pow` `__div` `__idiv` `__band` `__bor` `__bxor` `__shl` `__shr` `__unm` `__bnot`
+    `__index` `__newindex` `__call` `__concat` `__len` `__eq` `__lt` `__le` `__close` `__gc` `__mode` `__name`
+    `__tostring` `__pairs` `__metatable`
     ]
     ~ x names { ( vec_push [( Rc LStr )] out ( lstr_new ( string_from x ) ) ) }
     ^ out
 }
 
 @ lua_new → Lua {
-    : ( Vec ?( Rc Table ) ) metas ( vec_new [?( Rc Table )] )
+    : ( Vec ? ( Rc Table ) ) metas ( vec_new [? ( Rc Table )] )
     : ~ i k 0
-    ~ < k 7 { ( vec_push [?( Rc Table )] metas @ ?( Rc Table ) { F } ) = k + k 1 }
+    ~ < k 8 { ( vec_push [? ( Rc Table )] metas @ ?( Rc Table ) { F } ) = k + k 1 }
     : ( Rc Coroutine ) main ( co_new )
     ( co_put ( rc_get [Coroutine] main ) CO_STATUS ST_RUNNING )
     ( co_put ( rc_get [Coroutine] main ) CO_NNY 1 )
@@ -45,8 +45,8 @@ $ `lib.nu`
     ( seed_random seed ( monotonic_ns ) ( now_ms ) )
     : ~ Vm vm @ Vm {
         ( tab_new 0 64 ) ( tab_new 0 16 ) ( tab_new 0 0 ) ( __event_names ) metas ( vec_new [Value] ) running 0
-        @ Value { Nil } F seed ( vec_zeroed [i] 4 ) ( vec_new [( Rc OpenFile )] ) ( vec_new [( Weak LuaFile )] )
-        @ Value { Nil } @ Value { Nil }
+        @ Value { Nil } F 0 ( monotonic_ns ) seed ( vec_zeroed [i] VO_FIELDS ) ( vec_new [( Rc OpenFile )] ) ( vec_new [( Weak LuaFile )] )
+        @ Value { Nil } @ Value { Nil } ( vec_new [( Rc Table )] )
     }
     ( __open_libs vm )
     ^ @ Lua { vm main }
@@ -112,7 +112,7 @@ $ `lib.nu`
     ( __reg x `upper` @ Fn { StrUpper } )
     : ( Rc Table ) sm ( tab_new 0 1 )
     ( tab_set ( rc_get [Table] sm ) ( str_lit `__index` ) @ Value { Tab ( rc_clone [Table] x ) } )
-    ( vec_put [?( Rc Table )] . vm metas T_STR @ ?( Rc Table ) { T sm } )
+    ( vec_put [? ( Rc Table )] . vm metas T_STR @ ?( Rc Table ) { T sm } )
 
     : ( Rc Table ) t ( __lib vm `table` )
     ( __reg t `concat` @ Fn { TabConcat } )
@@ -188,6 +188,7 @@ $ `lib.nu`
 
     : ( Rc Table ) io ( __lib vm `io` )
     ( __reg io `close` @ Fn { IoClose } )
+    ( __reg io `flush` @ Fn { IoFlush } )
     ( __reg io `input` @ Fn { IoInput } )
     ( __reg io `lines` @ Fn { IoLines } )
     ( __reg io `open` @ Fn { IoOpen } )
@@ -212,7 +213,7 @@ $ `lib.nu`
     ( __reg fm `__gc` @ Fn { FileCloseVar } )
     ( __reg fm `__close` @ Fn { FileCloseVar } )
     ( __reg fm `__tostring` @ Fn { FileToString } )
-    ( vec_put [?( Rc Table )] . vm metas T_FILE @ ?( Rc Table ) { T fm } )
+    ( vec_put [? ( Rc Table )] . vm metas T_FILE @ ?( Rc Table ) { T fm } )
     : Value in ( new_file vm ( of_std FK_STDIN ) )
     : Value out ( new_file vm ( of_std FK_STDOUT ) )
     : Value err ( new_file vm ( of_std FK_STDERR ) )
@@ -239,11 +240,26 @@ $ `lib.nu`
     ( __reg d `upvalueid` @ Fn { DbgUpvalueid } )
     ( __reg d `upvaluejoin` @ Fn { DbgUpvaluejoin } )
 
+    // Where the reference implementation keeps the hooks of coroutines.
+    : ( Rc Table ) hk ( tab_new 0 0 )
+    : ( Rc Table ) hkm ( tab_new 0 1 )
+    ( tab_set ( rc_get [Table] hkm ) ( str_lit `__mode` ) ( str_lit `k` ) )
+    ( tab_set_meta hk @ ?( Rc Table ) { T hkm } )
+    ( tab_set ( rc_get [Table] . vm registry ) ( str_lit `_HOOKKEY` ) @ Value { Tab hk } )
+
     : ( Rc Table ) p ( __lib vm `package` )
     ( tab_set ( rc_get [Table] p ) ( str_lit `loaded` ) @ Value { Tab ( rc_clone [Table] . vm loaded ) } )
     ( tab_set ( rc_get [Table] p ) ( str_lit `preload` ) @ Value { Tab ( tab_new 0 0 ) } )
     ( tab_set ( rc_get [Table] p ) ( str_lit `path` ) ( str_lit `./?.lua;./?/init.lua` ) )
-    ( tab_set ( rc_get [Table] p ) ( str_lit `cpath` ) ( str_lit `` ) )
+    : ( Rc Table ) sr ( tab_new 2 0 )
+    ( tab_set_int ( rc_get [Table] sr ) 1 @ Value { Nat @ Fn { SearchPreload } } )
+    ( tab_set_int ( rc_get [Table] sr ) 2 @ Value { Nat @ Fn { SearchLua } } )
+    ( tab_set_int ( rc_get [Table] sr ) 3 @ Value { Nat @ Fn { SearchC } } )
+    ( tab_set_int ( rc_get [Table] sr ) 4 @ Value { Nat @ Fn { SearchRoot } } )
+    ( tab_set ( rc_get [Table] p ) ( str_lit `searchers` ) @ Value { Tab sr } )
+    ( __reg p `searchpath` @ Fn { SearchPath } )
+    ( __reg p `loadlib` @ Fn { LoadLib } )
+    ( tab_set ( rc_get [Table] p ) ( str_lit `cpath` ) ( str_lit `./?.so` ) )
     ( tab_set ( rc_get [Table] p ) ( str_lit `config` ) ( str_lit `/\n;\n?\n!\n-\n` ) )
 }
 
@@ -256,25 +272,49 @@ $ `lib.nu`
     ^ ( lua_call l f args )
 }
 
+// Call a function; an error comes back as text, with a traceback.
 @ lua_call inout Lua l Value f ( Vec Value ) args → !v String {
-    ?? ( call_value . l vm ( rc_get [Coroutine] . l main ) f args 0 ) {
+    : ( Rc Coroutine ) h ( rc_clone [Coroutine] . l main )
+    : Coroutine co ( rc_get [Coroutine] h )
+    ( vec_push [Value] . co st @ Value { Nil } )
+    ( co_put co CO_TOP 1 )
+    ( co_put co CO_DEPTH 0 )
+    ?? ( call_value . l vm co f args 0 ) {
         T _at → { ^ @ !v String { T 0 } }
-        F e → {
+        F e0 → {
+            // The frames of the error are still there.
+            : String trace ( string_new )
+            ( traceback . l vm co 0 trace )
+            : ( Rc Coroutine ) t ( rc_clone [Coroutine] h )
+            : ~ Value e ( mem_dup e0 )
             = . . l vm handled F
+            ( co_put co CO_DEPTH 0 )
+            ?? ( close_coroutine . l vm t e ) { T x → { = e x } F x → { = e x } }
+            ( co_put co CO_STATUS ST_RUNNING )
+            ( co_put co CO_NNY 1 )
+            : ~ String text ( string_new )
             ?? e {
-                Str x → { ^ @ !v String { F ( string_clone . ( rc_get [LStr] x ) text ) } }
-                _ → {}
+                Str x → { = text ( string_clone . ( rc_get [LStr] x ) text ) }
+                _ → {
+                    ? ! ( is_nil ( metamethod . l vm e EV_TOSTRING ) ) {
+                        ?? ( tostring . l vm co e ) { T s2 → { ^ @ !v String { F s2 } } F _e → {} }
+                    } {}
+                    ( string_push_str text `(error object is a ` )
+                    ( string_push_str text ( type_name e ) )
+                    ( string_push_str text ` value)` )
+                }
             }
-            ?? ( tostring . l vm ( rc_get [Coroutine] . l main ) e ) {
-                T t → { ^ @ !v String { F t } }
-                F _e → { ^ @ !v String { F ( to_text e ) } }
-            }
+            ( string_push_char text 10 )
+            ( string_append text trace )
+            ^ @ !v String { F text }
         }
     }
 }
 
 // What is buffered goes out.
 @ lua_close inout Lua l → v {
+    : ( Rc Coroutine ) h ( rc_clone [Coroutine] . l main )
+    ( finalize_all . l vm ( rc_get [Coroutine] h ) )
     ( flush_files . l vm )
     ( flush )
 }

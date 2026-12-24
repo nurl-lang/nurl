@@ -82,18 +82,19 @@ $ `value.nu`
 @ __in_class i c i cl → b {
     : i l | cl 32
     : ~ b r F
-    ? == l 97 { = r | ( __between c 65 90 ) ( __between c 97 122 ) } {
-    ? == l 100 { = r ( __between c 48 57 ) } {
-    ? == l 108 { = r ( __between c 97 122 ) } {
-    ? == l 115 { = r | == c 32 ( __between c 9 13 ) } {
-    ? == l 117 { = r ( __between c 65 90 ) } {
-    ? == l 119 { = r | ( __between c 48 57 ) | ( __between c 65 90 ) ( __between c 97 122 ) } {
-    ? == l 120 { = r | ( __between c 48 57 ) | ( __between c 65 70 ) ( __between c 97 102 ) } {
-    ? == l 112 { = r ( is_punct_byte c ) } {
-    ? == l 99 { = r | < c 32 == c 127 } {
-    ? == l 103 { = r ( __between c 33 126 ) } {
-        ^ == cl c
-    } } } } } } } } } }
+    ? == l 122 { = r == c 0 } {
+        ? == l 97 { = r | ( __between c 65 90 ) ( __between c 97 122 ) } {
+            ? == l 100 { = r ( __between c 48 57 ) } {
+                ? == l 108 { = r ( __between c 97 122 ) } {
+                    ? == l 115 { = r | == c 32 ( __between c 9 13 ) } {
+                        ? == l 117 { = r ( __between c 65 90 ) } {
+                            ? == l 119 { = r | ( __between c 48 57 ) | ( __between c 65 90 ) ( __between c 97 122 ) } {
+                                ? == l 120 { = r | ( __between c 48 57 ) | ( __between c 65 70 ) ( __between c 97 102 ) } {
+                                    ? == l 112 { = r ( is_punct_byte c ) } {
+                                        ? == l 99 { = r | < c 32 == c 127 } {
+                                            ? == l 103 { = r ( __between c 33 126 ) } {
+                                                ^ == cl c
+                                            } } } } } } } } } } }
     ^ ? ( __between cl 65 90 ) ! r r
 }
 

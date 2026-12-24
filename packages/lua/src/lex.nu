@@ -27,6 +27,8 @@ $ `number.nu`
     // source, and its value when it is a name, a string or a number.
     Tok tok
     i tline
+    // The line of the token before it.
+    i last
     i from
     i to
     String text
@@ -35,12 +37,7 @@ $ `number.nu`
 }
 
 @ lexer_new sink String src sink String name → Lexer {
-    : ~ i pos 0
-    // A first line that starts with # is a comment.
-    ? == ( string_get src 0 ) 35 {
-        ~ & < pos ( string_len src ) != ( string_get src pos ) 10 { = pos + pos 1 }
-    } {}
-    ^ @ Lexer { src pos 1 name @ Tok { TEof } 1 0 0 ( string_new ) 0 0.0 }
+    ^ @ Lexer { src 0 1 name @ Tok { TEof } 1 1 0 0 ( string_new ) 0 0.0 }
 }
 
 @ lex_error Lexer x i line s msg s near → String {
@@ -260,7 +257,7 @@ $ `number.nu`
     : ~ i top 0x800
     ~ & < more 5 >= cp top { = more + more 1 = top ? == more 5 0x80000000 * top 32 }
     // `more` bytes after the first, whose high bits say how many.
-    ( string_push_char o & 255 | << 0xFF80 - 6 - 6 - more 0 >> cp * 6 more )
+    ( string_push_char o & 255 | >> 0xFF00 + more 1 >> cp * 6 more )
     : ~ i k - more 1
     ~ >= k 0 {
         ( string_push_char o | 0x80 & 63 >> cp * 6 k )
@@ -298,6 +295,7 @@ $ `number.nu`
 
 // Read the next token into the lexer.
 @ lex_next inout Lexer x → !v String {
+    = . x last . x tline
     \ ( __scan x )
     = . x to . x pos
     ^ @ !v String { T 0 }

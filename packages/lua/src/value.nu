@@ -37,6 +37,10 @@ $ `natives.nu`
     // A register that holds a local variable some closure captured: the
     // variable lives in the box, which the closure shares.
     Ref ( Rc Value )
+    // What `debug.upvalueid` gives: equal to itself only.
+    Light i
+    // The key of an entry that a collection emptied: equal to nothing.
+    Dead
 }
 
 // The array part holds the keys 1 .. len. The hash part is `kv`, the
@@ -49,9 +53,8 @@ $ `natives.nu`
     ( Vec Value ) arr
     ( Vec Value ) kv
     ( Vec i ) ix
-    ?( Rc Table ) meta
-    // The low bits say which metamethods the table, as a metatable, is
-    // known to lack.
+    ? ( Rc Table ) meta
+    // 1 while the table waits for its finalizer (gc.nu).
     i flags
 }
 
@@ -77,6 +80,10 @@ $ `natives.nu`
     ( Vec i ) reg
     // The error it died of, if any.
     ( Vec Value ) died
+    // What `debug.sethook` asked for (HK_* in vm.nu), and the function it
+    // calls.
+    ( Vec i ) hook
+    ( Vec Value ) hookf
 }
 
 // An open file is known by its place in the state's list (file.nu).
@@ -156,7 +163,8 @@ $ `natives.nu`
         Co x → >> # i x 4
         FileV x → >> # i x 4
         Ref x → >> # i x 4
-        Nil → 0
+        Light x → >> x 4
+        Nil | Dead → 0
     }
 }
 
@@ -176,14 +184,18 @@ $ `natives.nu`
         Co x → ?? b { Co y → == # i x # i y _ → F }
         FileV x → ?? b { FileV y → == # i x # i y _ → F }
         Ref x → ?? b { Ref y → == # i x # i y _ → F }
+        Light x → ?? b { Light y → == x y _ → F }
+        Dead → F
     }
 }
+
+@ __int_is i x f y → b { ^ ?? ( float_as_int y ) { T n → == n x F → F } }
 
 // Lua's `==` without metamethods.
 @ raw_eq Value a Value b → b {
     ?? a {
-        Int x → ?? b { Num y → == # f x y _ → ( raw_same a b ) }
-        Num x → ?? b { Int y → == x # f y _ → ( raw_same a b ) }
+        Int x → ?? b { Num y → ( __int_is x y ) _ → ( raw_same a b ) }
+        Num x → ?? b { Int y → ( __int_is y x ) _ → ( raw_same a b ) }
         _ → ( raw_same a b )
     }
 }
@@ -507,7 +519,9 @@ $ `natives.nu`
     ^ ( vec_at [Value] . t kv + * 2 - p n 1 )
 }
 
-@ tab_set_meta ( Rc Table ) t ?( Rc Table ) m → v {
+// (AGORA-1798: without the `sink` a literal in the argument is taken for a
+// view of the caller.)
+@ tab_set_meta ( Rc Table ) t sink ? ( Rc Table ) m → v {
     : ~ Table x ( rc_take [Table] t )
     = . x meta m
     ( rc_restore [Table] t x )
@@ -529,6 +543,8 @@ $ `natives.nu`
         Co _x → `thread`
         FileV _x → `userdata`
         Ref _x → `upvalue`
+        Light _x → `userdata`
+        Dead → `nil`
     }
 }
 
@@ -554,6 +570,8 @@ $ `natives.nu`
         Co x → ( __addr `thread` # i x )
         FileV x → ( __addr `file` # i x )
         Ref x → ( __addr `upvalue` # i x )
+        Light x → ( __addr `userdata` x )
+        Dead → ( string_from `nil` )
     }
 }
 
@@ -591,4 +609,10 @@ $ `natives.nu`
         }
         _ → @ ?f { F }
     }
+}
+
+@ set_finalized ( Rc Table ) t b on → v {
+    : ~ Table x ( rc_take [Table] t )
+    = . x flags ? on 1 0
+    ( rc_restore [Table] t x )
 }

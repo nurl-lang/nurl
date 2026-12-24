@@ -33,12 +33,15 @@ $ `arith.nu`
     ( Vec Label ) labels
     ( Vec Pending ) gotos
     ( Rc LStr ) source
+    ( Rc LStr ) short
     i free
+    // The registers below this one belong to variables.
+    i vars_end
     i nregs
     // The variables to close in sight.
     i tbcs
     i line
-    ?String err
+    ? String err
 }
 
 : i MAX_REGS 255
@@ -47,7 +50,7 @@ $ `arith.nu`
 
 @ __fail inout Gen g i line s msg → v {
     ?? . g err { T _e → { ^ } F → {} }
-    : String o ( string_clone . ( rc_get [LStr] . g source ) text )
+    : String o ( string_clone . ( rc_get [LStr] . g short ) text )
     ( string_push_char o 58 )
     ( string_push_int o line )
     ( string_push_str o `: ` )
@@ -88,7 +91,11 @@ $ `arith.nu`
 
 @ __konst inout Gen g Value v → i {
     : Table m ( rc_get [Table] ?? v { Num _x → . g kflt _ → . g kmap } )
-    : Value key ?? v { Num x → @ Value { Int ( f64_to_bits x ) } _ → ( mem_dup v ) }
+    : Value key ?? v {
+        // (The halves change places: a float's low bits are mostly 0.)
+        Num x → { : i w ( f64_to_bits x ) @ Value { Int | << w 32 # i >> # u64 w 32 } }
+        _ → ( mem_dup v )
+    }
     ?? ( tab_get m key ) { Int k → { ^ k } _ → {} }
     ( vec_push [Value] . g ks ( mem_dup v ) )
     : i k - ( vec_len [Value] . g ks ) 1
@@ -107,9 +114,30 @@ $ `arith.nu`
 // The variable comes in sight, its value already in register r.
 @ __open inout Gen g FuncAst f i id i r → v {
     ( vec_put [i] . g reg_of id r )
+    = . g vars_end + r 1
     ( vec_push [i] . g active id )
     ? ( __is_captured f id ) { : i _x ( __emit g @ Op { MkRef } r 0 0 0 ) } {}
     ( vec_push [LocVar] . g locs @ LocVar { ( string_clone . ( vec_at [VarInfo] . f vars id ) name ) r ( __pc g ) -1 } )
+}
+
+// Registers a loop keeps for itself, named for `debug`.
+@ __hidden inout Gen g i from i n → i {
+    : i at ( vec_len [LocVar] . g locs )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_push [LocVar] . g locs @ LocVar { ( string_from `(for state)` ) + from k ( __pc g ) 0x7FFFFFFF } )
+        = k + k 1
+    }
+    ^ at
+}
+
+@ __hidden_end Gen g i at i n → v {
+    : ~ i k at
+    ~ < k + at n {
+        : LocVar x ( vec_at [LocVar] . g locs k )
+        ( vec_put [LocVar] . g locs k @ LocVar { ( string_clone . x name ) . x reg . x from ( __pc g ) } )
+        = k + k 1
+    }
 }
 
 // The variables past the first `n` go out of sight, and their registers
@@ -128,6 +156,7 @@ $ `arith.nu`
     }
     ( vec_truncate [i] . g active n )
     = . g free r
+    = . g vars_end ? > n 0 + 1 ( __reg g ( vec_at [i] . g active - n 1 ) ) 0
 }
 
 // ── Labels and jumps ────────────────────────────────────────────────
@@ -330,6 +359,18 @@ $ `arith.nu`
     ^ r
 }
 
+// The first operand of an operation whose result goes to dst: in dst
+// itself when nothing else is there, so that no register keeps a dead
+// value.
+@ __first inout Gen g FuncAst f Expr e i dst → i {
+    ?? e {
+        ELocal id → { ? ! ( __is_captured f id ) { ^ ( __reg g id ) } {} }
+        _ → {}
+    }
+    ? ( __is_top g dst ) { ( __to g f e dst ) ^ dst } {}
+    ^ ( __any g f e )
+}
+
 // The value into a register of its own, on top.
 @ __push inout Gen g FuncAst f Expr e → i {
     : i r ( __tmp g )
@@ -349,11 +390,15 @@ $ `arith.nu`
     }
 }
 
+// Whether r is the top register and no variable's: it may hold parts of
+// a value before the value is there.
+@ __is_top Gen g i r → b { ^ & == r - . g free 1 >= r . g vars_end }
+
 // The value into register dst. A register below the top may be a
 // variable that the expression reads: it is written last.
 @ __to inout Gen g FuncAst f Expr e i dst → v {
     : i mark . g free
-    : b top == dst - mark 1
+    : b top ( __is_top g dst )
     ?? e {
         ENil → { : i _x ( __emit g @ Op { LoadNil } dst 1 0 0 ) }
         ETrue → { : i _x ( __emit g @ Op { LoadBool } dst 1 0 0 ) }
@@ -413,17 +458,17 @@ $ `arith.nu`
                 }
                 _ → {}
             }
-            : i o ( __any g f . x obj )
+            : i o ( __first g f . x obj dst )
             = . g line . x line
             : i _x ( __emit g @ Op { GetField } dst o k 0 )
         }
         EInt n → {
-            : i o ( __any g f . x obj )
+            : i o ( __first g f . x obj dst )
             = . g line . x line
             : i _x ( __emit g @ Op { GetInt } dst o n 0 )
         }
         _ → {
-            : i o ( __any g f . x obj )
+            : i o ( __first g f . x obj dst )
             : i k ( __any g f . x key )
             = . g line . x line
             : i _x ( __emit g @ Op { GetTab } dst o k 0 )
@@ -587,7 +632,7 @@ $ `arith.nu`
         }
         _ → {}
     }
-    : i r ( __any g f . x e )
+    : i r ( __first g f . x e dst )
     = . g line . x line
     : Op op ?? . x op {
         UNeg → @ Op { Unm }
@@ -628,7 +673,7 @@ $ `arith.nu`
     : i op ( __arith_of . x op )
     : Value kr ( __numeral . x r )
     ? ! ( is_nil kr ) {
-        : i a ( __any g f . x l )
+        : i a ( __first g f . x l dst )
         : i k ( __konst g kr )
         = . g line . x line
         : ?Op kop ( __op_k op )
@@ -641,14 +686,14 @@ $ `arith.nu`
     ? | == op A_ADD == op A_MUL {
         : Value kl ( __numeral . x l )
         ? ! ( is_nil kl ) {
-            : i a ( __any g f . x r )
+            : i a ( __first g f . x r dst )
             : i k ( __konst g kl )
             = . g line . x line
             : i _x ( __emit g ? == op A_ADD @ Op { AddK } @ Op { MulK } dst a k 1 )
             ^
         } {}
     } {}
-    : i a ( __any g f . x l )
+    : i a ( __first g f . x l dst )
     : i b2 ( __any g f . x r )
     = . g line . x line
     ?? ( __op_r op ) {
@@ -679,7 +724,7 @@ $ `arith.nu`
 
 // `l and r` (stop = F) and `l or r` (stop = T).
 @ __and_or inout Gen g FuncAst f BinExpr x b stop i dst → v {
-    : i r ? == dst - . g free 1 dst ( __tmp g )
+    : i r ? ( __is_top g dst ) dst ( __tmp g )
     : ( Vec i ) out ( vec_new [i] )
     : ~ i own -1
     ?? . x l {
@@ -699,7 +744,10 @@ $ `arith.nu`
 
 // `a .. (b .. (c .. d))` is one instruction.
 @ __concat inout Gen g FuncAst f BinExpr x i dst → v {
-    : i base ( __push g f . x l )
+    // (The first operand goes where the result will, when nothing else is
+    // there: a dead value must not stay behind in that register.)
+    : i base ? ( __is_top g dst ) dst ( __tmp g )
+    ( __to g f . x l base )
     : i n + 1 ( __concat_rest g f . x r )
     = . g line . x line
     : i _x ( __emit g @ Op { Concat } dst base n 0 )
@@ -1007,7 +1055,7 @@ $ `arith.nu`
                 EStr name → {
                     : i k ( __kstr g name )
                     ?? . x obj {
-                        EUp u → { ^ @ Place { PUpField u k } }
+                        EUp u → { ? ! copy { ^ @ Place { PUpField u k } } {} }
                         _ → {}
                     }
                     : i o ? copy ( __push g f . x obj ) ( __any g f . x obj )
@@ -1052,6 +1100,7 @@ $ `arith.nu`
             PReg r → { ( __to g f val r ) }
             _ → {
                 : i r ( __any g f val )
+                = . g line . x end
                 ( __store g p r )
             }
         }
@@ -1061,12 +1110,13 @@ $ `arith.nu`
     // A variable that this statement assigns may be the table or the key
     // of another target, which is the value it has now.
     : ~ b copy F
-    ~ t . x targets { ?? t { ELocal _id → { = copy T } _ → {} } }
+    ~ t . x targets { ?? t { ELocal _id → { = copy T } EUp _u → { = copy T } _ → {} } }
     : ( Vec Place ) places ( vec_new [Place] )
     ~ t . x targets { ( vec_push [Place] places ( __place g f t copy ) ) }
     : i base . g free
     ( __list g f . x vals n )
     = . g free + base n
+    = . g line . x end
     : ~ i k - n 1
     ~ >= k 0 {
         ( __store g ( vec_at [Place] places k ) + base k )
@@ -1084,6 +1134,11 @@ $ `arith.nu`
         = . g line ( vec_at [i] . x lines k )
         : ( Vec i ) next ( vec_new [i] )
         ( __cond g f ( vec_at [Expr] . x conds k ) F next )
+        // The last test belongs to the line of its `then`.
+        ?? . ( vec_at [Ins] . g code - ( __pc g ) 1 ) op {
+            Test → { ( vec_put [i] . g lines - ( __pc g ) 1 ( vec_at [i] . x thens k ) ) }
+            _ → {}
+        }
         ( __block g f ( vec_at [Block] . x blocks k ) )
         ? < + k 1 nb { ( vec_push [i] ends ( __emit g @ Op { Jmp } 0 0 0 0 ) ) } {}
         ( __patch_here g next )
@@ -1125,6 +1180,7 @@ $ `arith.nu`
         F → { : i s ( __tmp g ) : i _x ( __emit g @ Op { LoadI } s 1 0 0 ) }
     }
     = . g line . x line
+    : i hid ( __hidden g base 3 )
     : i prep ( __emit g @ Op { ForPrep } base 0 0 0 )
     : i start ( __pc g )
     : Scope sc ( __enter g )
@@ -1134,6 +1190,7 @@ $ `arith.nu`
     ( __leave g sc )
     = . g line . x line
     ( __patch g prep + 1 ( __emit g @ Op { ForLoop } base 0 0 start ) )
+    ( __hidden_end g hid 3 )
     = . g free base
     ( __loop_end g f gotos )
 }
@@ -1145,6 +1202,7 @@ $ `arith.nu`
     ( __list g f . x vals 4 )
     = . g free + base 4
     = . g line . x line
+    : i hid ( __hidden g base 4 )
     : i _t ( __emit g @ Op { Tbc } + base 3 0 0 0 )
     = . g tbcs + . g tbcs 1
     : i enter ( __emit g @ Op { Jmp } 0 0 0 0 )
@@ -1166,6 +1224,7 @@ $ `arith.nu`
     : i _l ( __emit g @ Op { TForLoop } base 0 0 start )
     ( __loop_end g f gotos )
     : i _x ( __emit g @ Op { Close } + base 3 0 0 0 )
+    ( __hidden_end g hid 4 )
     = . g tbcs - . g tbcs 1
     = . g free base
 }
@@ -1210,7 +1269,7 @@ $ `arith.nu`
 
 // The compiled inner function's place in `protos`.
 @ __function inout Gen g FuncAst f FuncAst inner → i {
-    ?? ( gen_function inner . g source ) {
+    ?? ( gen_function inner . g source . g short ) {
         T p → {
             // What it takes from this function is in a register now.
             : ( Vec UpDesc ) ups . ( rc_get [Proto] p ) ups
@@ -1232,12 +1291,12 @@ $ `arith.nu`
     ^ - ( vec_len [( Rc Proto )] . g protos ) 1
 }
 
-@ gen_function FuncAst f ( Rc LStr ) source → !( Rc Proto ) String {
+@ gen_function FuncAst f ( Rc LStr ) source ( Rc LStr ) short → !( Rc Proto ) String {
     : ~ Gen g @ Gen {
         ( vec_new [Ins] ) ( vec_new [i] ) ( vec_new [Value] ) ( tab_new 0 0 ) ( tab_new 0 0 )
         ( vec_new [( Rc Proto )] ) ( vec_new [LocVar] )
         ( vec_zeroed [i] ( vec_len [VarInfo] . f vars ) ) ( vec_new [i] ) ( vec_new [Label] ) ( vec_new [Pending] )
-        ( rc_clone [LStr] source ) 0 2 0 . f line @ ?String { F }
+        ( rc_clone [LStr] source ) ( rc_clone [LStr] short ) 0 0 2 0 . f line @ ?String { F }
     }
     : i base ( __tmps g . f nparams )
     : ~ i k 0
@@ -1253,7 +1312,7 @@ $ `arith.nu`
         F → {}
     }
     ^ @ !( Rc Proto ) String { T ( rc_new [Proto] @ Proto {
-        . g code . g ks . g protos ( vec_clone [UpDesc] . f ups ) . g lines . g locs . g source
-        . f nparams . f vararg + . g nregs 1 . f line . f last_line
-    } ) }
+            . g code . g ks . g protos ( vec_clone [UpDesc] . f ups ) . g lines . g locs . g source . g short
+            . f nparams . f vararg + . g nregs 1 . f line . f last_line
+        } ) }
 }

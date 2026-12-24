@@ -38,6 +38,10 @@ $ `file.nu`
     // The error on its way, and whether its message handler has run.
     Value err
     b handled
+    // Message handlers that run.
+    i handling
+    // When the state was made, for `os.clock`.
+    i born
     // The random generator's state.
     ( Vec i ) seed
     ( Vec i ) opts
@@ -48,13 +52,38 @@ $ `file.nu`
     // io.input and io.output.
     Value input
     Value output
+    // The objects with a `__gc`, in the order they got it.
+    ( Vec ( Rc Table ) ) finalize
 }
+
+: i HK_MASK 0
+: i HK_COUNT 1
+: i HK_LEFT 2
+: i HK_LINE 3  // the line of the last instruction seen
+: i HK_BUSY 4  // the hook function runs
+: i HK_FTRANSFER 5
+: i HK_NTRANSFER 6
+: i HK_PC 7
+: i HK_FIELDS 8
+
+: i HM_CALL 1
+: i HM_RETURN 2
+: i HM_LINE 4
+: i HM_COUNT 8
 
 : i MAX_NATIVE 195
 : i MAX_STACK 1000000
 
 // Vm.opts
 : i VO_WARN 0
+: i VO_GENERATIONAL 1
+: i VO_STOPPED 2
+: i VO_GC 3  // there are weak tables or finalizers
+: i VO_MADE 4  // objects made since the last round
+: i VO_LIVE 5  // objects that the last round reached
+: i VO_COLLECTING 6
+: i VO_DUE 7  // steps left in a round that `step` began
+: i VO_FIELDS 8
 
 : i T_NIL 0
 : i T_BOOL 1
@@ -63,6 +92,7 @@ $ `file.nu`
 : i T_FUN 4
 : i T_CO 5
 : i T_FILE 6
+: i T_LIGHT 7
 
 : i EV_INDEX 14
 : i EV_NEWINDEX 15
@@ -90,7 +120,9 @@ $ `file.nu`
 : i CO_WANT 6
 : i CO_FROM 7  // yielded values: first slot, number
 : i CO_COUNT 8
-: i CO_REGS 9
+: i CO_FN 9  // the slot of the library function that runs
+: i CO_HOOKED 10  // 1: there is a hook
+: i CO_REGS 11
 
 : i ST_SUSPENDED 0
 : i ST_RUNNING 1
@@ -117,6 +149,10 @@ $ `file.nu`
 : i K_PCALL 4  // status and results to slot x, y wanted; z: handler's slot
 : i K_CONCAT 5  // into slot y, then concatenate x … y into z
 : i K_ERRCLOSE 6  // close the next variable of a failed call
+: i K_NATIVE 7  // a library function that calls back; base: its slot
+: i IN_HOOK 2  // F_Z of a Lua function that a hook called; 1: by a tail call
+: i IN_GC 3  // … that is a finalizer
+: i K_COUNTED 8  // z results came: to slot x, y wanted
 
 : Ret { i n Value v }
 
@@ -139,6 +175,7 @@ $ `file.nu`
 @ co_new → ( Rc Coroutine ) {
     ^ ( rc_new [Coroutine] @ Coroutine {
         ( vec_new [Value] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_zeroed [i] CO_REGS ) ( vec_new [Value] )
+        ( vec_zeroed [i] HK_FIELDS ) ( vec_new [Value] )
     } )
 }
 
@@ -212,6 +249,7 @@ $ `file.nu`
         Num _x → T_NUM
         Str _x → T_STR
         Co _x → T_CO
+        Light _x → T_LIGHT
         FileV _x → T_FILE
         _ → T_FUN
     }
@@ -267,7 +305,9 @@ $ `file.nu`
     : ( Rc Closure ) c ( frame_closure co f )
     : Proto p ( rc_get [Proto] . ( rc_get [Closure] c ) proto )
     : i pc - ( frame_get co f F_PC ) 1
-    ? | < pc 0 >= pc ( vec_len [i] . p lines ) { ^ . p line } {}
+    // (A function without line information is on line -1.)
+    ? >= pc ( vec_len [i] . p lines ) { ^ -1 } {}
+    ? < pc 0 { ^ . p line } {}
     ^ ( vec_at [i] . p lines pc )
 }
 
@@ -279,7 +319,7 @@ $ `file.nu`
     ~ > k 0 {
         = k - k 1
         : i kind ( frame_get co k F_KIND )
-        ? | == kind K_LUA == kind K_PCALL {
+        ? | == kind K_LUA | == kind K_PCALL == kind K_NATIVE {
             = left - left 1
             ? == left 0 { ^ k } {}
         } {}
@@ -293,7 +333,7 @@ $ `file.nu`
     ? | < f 0 ! ( __lua_frame co f ) { ^ ( string_new ) } {}
     : ( Rc Closure ) c ( frame_closure co f )
     : Proto p ( rc_get [Proto] . ( rc_get [Closure] c ) proto )
-    : String o ( string_clone . ( rc_get [LStr] . p source ) text )
+    : String o ( string_clone . ( rc_get [LStr] . p short ) text )
     ( string_push_char o 58 )
     ( string_push_int o ( frame_line co f ) )
     ( string_push_str o `: ` )
@@ -359,7 +399,11 @@ $ `file.nu`
                 // it skipped may not have run.
                 ? & <= . q d pc > . q d limit { = limit . q d } {}
             }
-            SetUp | SetTabUp | SetTab | SetField | SetInt | SetRef | SetList | Return | Return0 | Return1 | Tbc | Close | Test | Eq | Lt | Le | EqK | LtK | LeK | GtK | GeK | MkRef | ForPrep | ForLoop | TForLoop → {}
+            TestSet | Test | Eq | Lt | Le | EqK | LtK | LeK | GtK | GeK → {
+                ? & <= . q d pc > . q d limit { = limit . q d } {}
+                = sets ?? . q op { TestSet → == reg . q a _ → F }
+            }
+            SetUp | SetTabUp | SetTab | SetField | SetInt | SetRef | SetList | Return | Return0 | Return1 | Tbc | Close | MkRef | ForPrep | ForLoop | TForLoop → {}
             _ → { = sets == reg . q a }
         }
         ? sets { = found ? < k limit -1 k } {}
@@ -393,7 +437,8 @@ $ `file.nu`
         }
         GetField → {
             : VarName t ( reg_name p . q b at )
-            ^ @ VarName { ? ( __is_env . t name ) `global` `field` ( __const_name p . q c ) }
+            : b var | != 0 ( nurl_str_eq . t kind `local` ) != 0 ( nurl_str_eq . t kind `upvalue` )
+            ^ @ VarName { ? & var ( __is_env . t name ) `global` `field` ( __const_name p . q c ) }
         }
         GetTab → {
             : i ks ( __setter p . q c at )
@@ -417,7 +462,7 @@ $ `file.nu`
     ^ ( __no_name )
 }
 
-@ __described VarName n → String {
+@ described VarName n → String {
     : String o ( string_new )
     ? == 0 ( nurl_str_len . n kind ) { ^ o } {}
     ( string_push_str o ` (` )
@@ -437,7 +482,7 @@ $ `file.nu`
     : Proto p ( rc_get [Proto] . ( rc_get [Closure] c ) proto )
     : i reg - at ( frame_get co f F_BASE )
     ? | < reg 0 >= reg . p nregs { ^ ( string_new ) } {}
-    ^ ( __described ( reg_name p reg - ( frame_get co f F_PC ) 1 ) )
+    ^ ( described ( reg_name p reg - ( frame_get co f F_PC ) 1 ) )
 }
 
 // `attempt to <what> a <type> value (<name>)`; at < 0: no name.
@@ -465,25 +510,46 @@ $ `file.nu`
         ?? ( slot co f ) {
             Fun c → {
                 : ( Rc Closure ) fc ( rc_clone [Closure] c )
-                ^ ( __enter_lua co ( rc_get [Closure] fc ) f n want )
+                ^ ( __enter_lua vm co ( rc_get [Closure] fc ) f n want )
             }
             Nat fn → {
                 ?? fn {
                     PCall → { ^ ( __call_protected vm co f n want kind F ) }
                     XPCall → { ^ ( __call_protected vm co f n want kind T ) }
-                    CoYield → { ^ ( __yield vm co f n want ) }
+                    CoYield → {
+                        : i _h \ ( hook_event vm co HM_CALL `call` -1 )
+                        ^ ( __yield vm co f n want )
+                    }
+                    Pairs → {
+                        ? > n 0 {
+                            : Value mm ( find_mm vm ( slot co + f 1 ) EV_PAIRS )
+                            ? ! ( is_nil mm ) {
+                                ( vec_put [Value] . co st f mm )
+                                ^ ( __call_counted vm co f 1 3 want kind )
+                            } {}
+                        } {}
+                    }
+                    DoFile → { ^ ( __do_file vm co f n want kind ) }
                     _ → {}
                 }
                 ( co_put co CO_TOP + + f 1 n )
-                : Ret r \ ( native vm co fn + f 1 n )
+                ( co_put co CO_FN f )
+                ? != 0 ( co_get co CO_HOOKED ) { ^ ( __hooked_native vm co fn f n want kind ) } {}
+                : Ret r \ ( __native vm co fn f n )
                 ( __deliver vm co r f want )
                 ? != kind K_LUA { ^ ( __continue vm co ) } {}
+                // (After `debug.sethook` the loop is to look again.)
+                ? != 0 ( co_get co CO_HOOKED ) {
+                    \ ( __native_event vm co f HM_RETURN `return` )
+                    ^ @ !i Value { T NEW_FRAME }
+                } {}
                 ^ @ !i Value { T GO_ON }
             }
             NatC c → {
                 ( co_put co CO_TOP + + f 1 n )
+                ( co_put co CO_FN f )
                 : ( Rc NatClosure ) nc ( rc_clone [NatClosure] c )
-                : Ret r \ ( native vm co . ( rc_get [NatClosure] nc ) fn + f 1 n )
+                : Ret r \ ( __native vm co . ( rc_get [NatClosure] nc ) fn f n )
                 ( __deliver vm co r f want )
                 ? != kind K_LUA { ^ ( __continue vm co ) } {}
                 ^ @ !i Value { T GO_ON }
@@ -494,8 +560,19 @@ $ `file.nu`
         : Value v ( mem_dup ( slot co f ) )
         : Value mm ( find_mm vm v EV_CALL )
         ? | ( is_nil mm ) > tries 200 {
-            ? != kind K_LUA { ( __pop_frame co ) } {}
-            ^ ( type_error [i] vm co `call` v f )
+            ? | == kind K_LUA == kind K_PCALL {
+                ? & == kind K_LUA & > ( co_get co CO_DEPTH ) 0 ( __at_iterator co ) {
+                    ^ ( fail [i] co `attempt to call a nil value (for iterator 'for iterator')` )
+                } {}
+                ^ ( type_error [i] vm co `call` v ? == kind K_LUA f -1 )
+            } {}
+            : VarName mn ( call_name co ( co_get co CO_DEPTH ) )
+            ( __pop_frame co )
+            : String m ( string_from `attempt to call a ` )
+            ( string_append m ( type_text vm v ) )
+            ( string_push_str m ` value` )
+            ( string_append m ( described mn ) )
+            ^ ( fail_str [i] co m )
         } {}
         ( room co + + f n 2 )
         : ~ i k + f n
@@ -507,13 +584,81 @@ $ `file.nu`
     ^ @ !i Value { T GO_ON }
 }
 
-@ __enter_lua Coroutine co Closure c i f i n i want → !i Value {
+// A call that gives `count` results, of which the caller takes `want`.
+@ __call_counted inout Vm vm Coroutine co i f i n i count i want i kind → !i Value {
+    ^ ( call_at vm co f n count K_COUNTED f want count )
+}
+
+// Call a library function. When it fails, it is the top level for the
+// message handler and `debug`, as is a function it called back.
+@ __native inout Vm vm Coroutine co Fn fn i f i n → !Ret Value {
+    : i depth ( co_get co CO_DEPTH )
+    ?? ( native vm co fn + f 1 n ) {
+        T r → { ^ @ !Ret Value { T r } }
+        F e → {
+            ? == depth ( co_get co CO_DEPTH ) { ( __push_frame co K_NATIVE f 0 f 0 0 0 ) } {}
+            ^ @ !Ret Value { F e }
+        }
+    }
+}
+
+@ __do_file inout Vm vm Coroutine co i f i n i want i kind → !i Value {
+    ( co_put co CO_TOP + + f 1 n )
+    ( co_put co CO_FN f )
+    ?? \ ( file_function vm co + f 1 n ) {
+        T fv → {
+            ( vec_put [Value] . co st f fv )
+            ^ ( call_at vm co f 0 want K_LUA 0 0 0 )
+        }
+        F e → { ^ @ !i Value { F ( str_of e ) } }
+    }
+}
+
+// An event of the library function in slot f, which has a level of its
+// own meanwhile.
+@ __native_event inout Vm vm Coroutine co i f i mask s name → !v Value {
+    : i depth ( co_get co CO_DEPTH )
+    ( __push_frame co K_NATIVE f 0 f 0 0 0 )
+    : i _x \ ( hook_event vm co mask name -1 )
+    ( co_put co CO_DEPTH depth )
+    ^ @ !v Value { T 0 }
+}
+
+@ __hooked_native inout Vm vm Coroutine co Fn fn i f i n i want i kind → !i Value {
+    ( hook_transfer co 1 n )
+    \ ( __native_event vm co f HM_CALL `call` )
+    ( co_put co CO_TOP + + f 1 n )
+    ( co_put co CO_FN f )
+    : Ret r \ ( __native vm co fn f n )
+    // The results stand above the arguments while the hook looks.
+    : i at + + f 1 n
+    ( __deliver vm co r at -1 )
+    : i m - ( co_get co CO_OPEN ) at
+    ( co_put co CO_TOP + at m )
+    ( hook_transfer co + n 1 m )
+    \ ( __native_event vm co f HM_RETURN `return` )
+    ( move_results co at m f want )
+    ? != kind K_LUA { ^ ( __continue vm co ) } {}
+    ^ @ !i Value { T NEW_FRAME }
+}
+
+@ __at_iterator Coroutine co → b {
+    : i f - ( co_get co CO_DEPTH ) 1
+    ? ! ( __lua_frame co f ) { ^ F } {}
+    : ( Rc Closure ) c ( frame_closure co f )
+    : Proto p ( rc_get [Proto] . ( rc_get [Closure] c ) proto )
+    : i pc - ( frame_get co f F_PC ) 1
+    ? < pc 0 { ^ F } {}
+    ^ ?? . ( vec_at [Ins] . p code pc ) op { TForCall → T _ → F }
+}
+
+@ __enter_lua Vm vm Coroutine co Closure c i f i n i want → !i Value {
     : Proto p ( rc_get [Proto] . c proto )
     : i np . p nparams
     : ~ i base + f 1
-    ? > + + base n . p nregs MAX_STACK {
-        // (A message handler still gets room to run.)
-        ? | < ( co_get co CO_NNY ) 0 > + + base n . p nregs + MAX_STACK 5000 {} {}
+    // (A message handler still gets room to run in.)
+    ? > + + base n . p nregs ? > . vm handling 0 + MAX_STACK 5000 MAX_STACK {
+        ? > . vm handling 0 { ^ @ !i Value { F ( str_lit `error in error handling` ) } } {}
         ^ ( fail [i] co `stack overflow` )
     } {}
     ? . p vararg {
@@ -594,6 +739,9 @@ $ `file.nu`
     ( co_put co CO_WANT want )
     ( co_put co CO_FROM + f 1 )
     ( co_put co CO_COUNT n )
+    ( co_put co CO_TOP + + f 1 n )
+    // The call of `yield` is a level while the coroutine waits in it.
+    ( __push_frame co K_NATIVE f 0 f 0 0 0 )
     ^ @ !i Value { T YIELDED }
 }
 
@@ -616,6 +764,10 @@ $ `file.nu`
         : i m - ( co_get co CO_OPEN ) at
         ( vec_put [Value] . co st - at 1 @ Value { Bool T } )
         ( move_results co - at 1 + m 1 x y )
+        ^ ( __after vm co )
+    } {}
+    ? == kind K_COUNTED {
+        ( move_results co at z x y )
         ^ ( __after vm co )
     } {}
     ? == kind K_CONCAT {
@@ -652,16 +804,20 @@ $ `file.nu`
         ? >= p 0 {
             : i handler ( frame_get co p F_Z )
             ? > handler 0 {
-                ? < . vm depth MAX_NATIVE {
+                // (A handler that fails is asked again about its own error, but
+                // not for ever.)
+                ? & < . vm depth MAX_NATIVE < . vm handling 10 {
+                    = . vm handling + . vm handling 1
                     : Value hv ( mem_dup ( slot co handler ) )
                     : ( Vec Value ) args ( vec_new [Value] )
                     ( vec_push [Value] args . vm err )
-                    ( co_put co CO_TOP ( __stack_end co ) )
+                    ( co_put co CO_TOP ( stack_end co ) )
                     ?? ( call_value vm co hv args 1 ) {
                         T at → { = . vm err ( mem_dup ( slot co at ) ) }
                         F e → { = . vm err e }
                     }
-                } { = . vm err ( str_lit `C stack overflow` ) }
+                    = . vm handling - . vm handling 1
+                } { = . vm err ( str_lit `error in error handling` ) }
             } {}
         } {}
         = . vm handled T
@@ -677,7 +833,7 @@ $ `file.nu`
 }
 
 // The end of the registers of the frames, the top one's included.
-@ __stack_end Coroutine co → i {
+@ stack_end Coroutine co → i {
     : ~ i k - ( co_get co CO_DEPTH ) 1
     : ~ i end ( co_get co CO_TOP )
     ~ >= k 0 {
@@ -723,10 +879,8 @@ $ `file.nu`
     ( room co + at 3 )
     : Value v ( __deref ( slot co t ) )
     : Value mm ( find_mm vm v EV_CLOSE )
-    ? ( is_nil mm ) {
-        ^ ( type_error [i] vm co `call` mm -1 )
-    } {}
-    ( vec_put [Value] . co st at mm )
+    // (A value that lost its metamethod: the call of it is the error.)
+    ( vec_put [Value] . co st at ? ( is_nil mm ) ( mem_dup v ) mm )
     ( vec_put [Value] . co st + at 1 v )
     ( vec_put [Value] . co st + at 2 err )
     ^ ( call_at vm co at 2 0 kind 0 0 0 )
@@ -754,6 +908,10 @@ $ `file.nu`
         ( vec_put [Value] . co st + + at 1 k ( vec_at [Value] args k ) )
         = k + k 1
     }
+    // The function that calls is a level of its own for `debug` and
+    // `error`.
+    : i fslot ( co_get co CO_FN )
+    ( __push_frame co K_NATIVE fslot 0 fslot 0 0 0 )
     : i floor ( co_get co CO_DEPTH )
     = . vm depth + . vm depth 1
     ( co_put co CO_NNY + ( co_get co CO_NNY ) 1 )
@@ -761,8 +919,31 @@ $ `file.nu`
     ( co_put co CO_NNY - ( co_get co CO_NNY ) 1 )
     = . vm depth - . vm depth 1
     ( co_put co CO_TOP at )
-    : i _done \ r
+    ( co_put co CO_FN fslot )
+    // The frames of an error stay for a message handler and `debug`: what
+    // catches the error drops them.
+    // (AGORA-1439: a `\` over the binding would release the error twice.)
+    ?? r {
+        T _x → { ( co_put co CO_DEPTH - floor 1 ) }
+        F e → { ^ @ !i Value { F e } }
+    }
     ^ @ !i Value { T at }
+}
+
+// Call a value where an error is the caller's to handle, not the
+// program's: nothing is left of the call.
+@ try_value inout Vm vm Coroutine co Value f ( Vec Value ) args i want → !i Value {
+    : i depth ( co_get co CO_DEPTH )
+    : i top ( co_get co CO_TOP )
+    ?? ( call_value vm co f args want ) {
+        T at → { ^ @ !i Value { T at } }
+        F e → {
+            ( co_put co CO_DEPTH depth )
+            ( co_put co CO_TOP top )
+            = . vm handled F
+            ^ @ !i Value { F e }
+        }
+    }
 }
 
 @ call_through inout Vm vm Coroutine co i at i n i want i floor → !i Value {
@@ -925,6 +1106,8 @@ $ `file.nu`
 
 @ __is_number Value v → b { ^ ?? v { Int _x → T Num _x → T _ → F } }
 
+: s NO_INTEGER `number has no integer representation`
+
 // Two numbers' result; an error for a division by zero or a float with
 // no integer value.
 @ arith_nums Coroutine co i op Value a Value b2 → !Value Value {
@@ -936,13 +1119,13 @@ $ `file.nu`
             }
             F → {}
         }
-        ^ ( fail [Value] co `number has no integer representation` )
+        ^ ( fail [Value] co NO_INTEGER )
     } {}
     ?? ( num_pair a b2 ) {
         Ints x y → {
             ? == y 0 {
-                ? == op A_IDIV { ^ ( fail [Value] co `attempt to perform 'n//0'` ) } {}
-                ? == op A_MOD { ^ ( fail [Value] co `attempt to perform 'n%%0'` ) } {}
+                ? == op A_IDIV { ^ ( fail [Value] co `attempt to divide by zero` ) } {}
+                ? == op A_MOD { ^ ( fail [Value] co `attempt to perform 'n%0'` ) } {}
             } {}
             ^ @ !Value Value { T ( arith_int op x y ) }
         }
@@ -955,28 +1138,53 @@ $ `file.nu`
 // ib are their slots, for messages (-1: a constant).
 @ __arith inout Vm vm Coroutine co i op Value a Value b2 i dst i ia i ib → !i Value {
     ? & ( __is_number a ) ( __is_number b2 ) {
+        ? ( is_bitop op ) {
+            : b first ?? ( to_int a ) { T _x → F F → T }
+            : b second ?? ( to_int b2 ) { T _x → F F → T }
+            ? | first second {
+                : i at ? first ia ib
+                : String m ( string_from `number` )
+                ? >= at 0 { ( string_append m ( slot_info co at ) ) } {}
+                ( string_push_str m ` has no integer representation` )
+                ^ ( fail_str [i] co m )
+            } {}
+        } {}
         : Value r \ ( arith_nums co op a b2 )
         ( vec_put [Value] . co st dst r )
         ^ @ !i Value { T GO_ON }
     } {}
+    : b bits ( is_bitop op )
+    // A string is a number here when it reads as one; no other operator
+    // of its metatable is asked first, as the string library's would do
+    // the same.
+    ? ! bits {
+        : Value na ( __coerce a )
+        : Value nb ( __coerce b2 )
+        ? ! | ( is_nil na ) ( is_nil nb ) {
+            : Value r \ ( arith_nums co op na nb )
+            ( vec_put [Value] . co st dst r )
+            ^ @ !i Value { T GO_ON }
+        } {}
+    } {}
     : ~ Value mm ( find_mm vm a op )
     ? ( is_nil mm ) { = mm ( find_mm vm b2 op ) } {}
     ? ! ( is_nil mm ) { ^ ( __call_mm vm co mm a b2 1 K_STORE dst 0 0 ) } {}
-    ? ( is_bitop op ) {
-        : b sa ?? a { Str _x → T _ → ( __is_number a ) }
-        : b sb ?? b2 { Str _x → T _ → ( __is_number b2 ) }
-        ? & ( __is_number a ) ( __is_number b2 ) { ^ ( fail [i] co `number has no integer representation` ) } {}
-        : b first ! ( __is_number a )
-        ^ ( type_error [i] vm co `perform bitwise operation on` ? first a b2 ? first ia ib )
-    } {}
     : b first ! ( __is_number a )
-    // (A string that reads as a number is not the one to blame.)
-    ?? a {
-        Str x → { ? ! ( is_nil ( str_to_num x ) ) { ^ ( type_error [i] vm co `perform arithmetic on` b2 ib ) } {} }
-        _ → {}
-    }
+    ? bits { ^ ( type_error [i] vm co `perform bitwise operation on` ? first a b2 ? first ia ib ) } {}
+    ? | ( __is_string a ) ( __is_string b2 ) {
+        : String m ( string_from `attempt to ` )
+        ( string_push_str m ? == op A_ADD `add` ? == op A_SUB `sub` ? == op A_MUL `mul` ? == op A_DIV `div` ? == op A_MOD `mod` ? == op A_POW `pow` ? == op A_IDIV `idiv` `unm` )
+        ( string_push_str m ` a '` )
+        ( string_append m ( type_text vm a ) )
+        ( string_push_str m `' with a '` )
+        ( string_append m ( type_text vm b2 ) )
+        ( string_push_str m `'` )
+        ^ ( fail_str [i] co m )
+    } {}
     ^ ( type_error [i] vm co `perform arithmetic on` ? first a b2 ? first ia ib )
 }
+
+@ __is_string Value v → b { ^ ?? v { Str _x → T _ → F } }
 
 // st[dst] = st[from] .. … .. st[from + n - 1], from the right.
 @ concat inout Vm vm Coroutine co i from i n0 i dst → !i Value {
@@ -1160,7 +1368,7 @@ $ `file.nu`
     ( co_put co CO_TOP + at 1 )
     : !i Value r ( through vm co ( co_get co CO_DEPTH ) ( __index vm co obj key at -1 ) )
     ( co_put co CO_TOP at )
-    : i _go \ r
+    ?? r { T _go → {} F e → { ^ @ !Value Value { F e } } }
     ^ @ !Value Value { T ( mem_dup ( slot co at ) ) }
 }
 
@@ -1177,7 +1385,7 @@ $ `file.nu`
     ( co_put co CO_TOP + at 1 )
     : !i Value r ( through vm co ( co_get co CO_DEPTH ) ( __length vm co v at -1 ) )
     ( co_put co CO_TOP at )
-    : i _go \ r
+    ?? r { T _go → {} F e → { ^ @ !Value Value { F e } } }
     ^ @ !Value Value { T ( mem_dup ( slot co at ) ) }
 }
 
@@ -1197,15 +1405,6 @@ $ `file.nu`
 
 // ── Numeric loops ───────────────────────────────────────────────────
 
-// A number as a float; no string counts as one.
-@ __as_float Value v → ?f {
-    ?? v {
-        Int x → { ^ @ ?f { T # f x } }
-        Num x → { ^ @ ?f { T x } }
-        _ → { ^ @ ?f { F } }
-    }
-}
-
 // Prepare the loop in slots r, r + 1, r + 2: integers count down in
 // r + 1. T when it runs at least once.
 @ __for_prep Vm vm Coroutine co i r → !b Value {
@@ -1220,7 +1419,7 @@ $ `file.nu`
                 ?? limit {
                     Int l → { = lim l }
                     _ → {
-                        ?? ( __as_float limit ) {
+                        ?? ( to_num limit ) {
                             F → { ^ ( __for_error [b] vm co `limit` limit ) }
                             T l → {
                                 ? ( float_is_nan l ) { ^ @ !b Value { T F } } {}
@@ -1248,14 +1447,14 @@ $ `file.nu`
         }
         _ → {}
     }
-    ?? ( __as_float limit ) {
+    ?? ( to_num limit ) {
         F → { ^ ( __for_error [b] vm co `limit` limit ) }
         T l → {
-            ?? ( __as_float step ) {
+            ?? ( to_num step ) {
                 F → { ^ ( __for_error [b] vm co `step` step ) }
                 T st → {
-                    ?? ( __as_float init ) {
-                        F → { ^ ( __for_error [b] vm co `initial` init ) }
+                    ?? ( to_num init ) {
+                        F → { ^ ( __for_error [b] vm co `initial value` init ) }
                         T x → {
                             ? == st 0.0 { ^ ( fail [b] co `'for' step is zero` ) } {}
                             ? ! ? > st 0.0 <= x l <= l x { ^ @ !b Value { T F } } {}
@@ -1273,9 +1472,11 @@ $ `file.nu`
 }
 
 @ __for_error [A] Vm vm Coroutine co s what Value v → !A Value {
-    : String m ( string_from `'for' ` )
+    : String m ( string_from `bad 'for' ` )
     ( string_push_str m what )
-    ( string_push_str m ? != 0 ( nurl_str_eq what `initial` ) ` value must be a number` ` must be a number` )
+    ( string_push_str m ` (number expected, got ` )
+    ( string_append m ( type_text vm v ) )
+    ( string_push_char m 41 )
     ^ ( fail_str [A] co m )
 }
 
@@ -1303,7 +1504,7 @@ $ `file.nu`
 
 // ── The loop ────────────────────────────────────────────────────────
 
-@ __sig inout Vm vm sink !i Value r → i {
+@ __sig inout Vm vm sink ! i Value r → i {
     ?? r {
         T go → { ^ go }
         // (AGORA-1782: moved, `e` is taken for a view of the result.)
@@ -1355,8 +1556,8 @@ $ `file.nu`
 
 : i JUMP 4
 
-inline @ __op_get_tab_up inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
-    : Value o ( rc_get [Value] ( vec_at [( Rc Value )] . cl ups . q b ) )
+inline @ __op_get_tab_up inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
+    : Value o ( rc_get [Value] ( vec_at [( Rc Value )] . ( rc_get [Closure] hc ) ups . q b ) )
     ?? o {
         Tab t → {
             ?? ( slice_at [Value] ks . q c ) {
@@ -1375,15 +1576,15 @@ inline @ __op_get_tab_up inout Vm vm Coroutine co ( Slice Value ) ks Closure cl 
     ^ GO_ON
 }
 
-inline @ __op_set_tab_up inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_set_tab_up inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
-    : Value obj ( mem_dup ( rc_get [Value] ( vec_at [( Rc Value )] . cl ups . q a ) ) )
+    : Value obj ( mem_dup ( rc_get [Value] ( vec_at [( Rc Value )] . ( rc_get [Closure] hc ) ups . q a ) ) )
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q c ) )
     ^ ( __sig vm ( __set_index vm co obj ( slice_at [Value] ks . q b ) x - -2 . q a ) )
     ^ GO_ON
 }
 
-inline @ __op_get_tab inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_get_tab inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q b ) {
         Tab t → {
             : Value x ( tab_get ( rc_get [Table] t ) ( vec_at [Value] . co st + base . q c ) )
@@ -1398,7 +1599,7 @@ inline @ __op_get_tab inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i b
     ^ GO_ON
 }
 
-inline @ __op_get_field inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_get_field inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q b ) {
         Tab t → {
             ?? ( slice_at [Value] ks . q c ) {
@@ -1417,7 +1618,7 @@ inline @ __op_get_field inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i
     ^ GO_ON
 }
 
-inline @ __op_get_int inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_get_int inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q b ) {
         Tab t → {
             : Value x ( tab_get_int ( rc_get [Table] t ) . q c )
@@ -1432,7 +1633,7 @@ inline @ __op_get_int inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i b
     ^ GO_ON
 }
 
-inline @ __op_set_tab inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_set_tab inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q a ) {
         Tab t → {
             : Table tb ( rc_get [Table] t )
@@ -1463,7 +1664,7 @@ inline @ __op_set_tab inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i b
     ^ GO_ON
 }
 
-inline @ __op_set_field inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_set_field inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q a ) {
         Tab t → {
             : Table tb ( rc_get [Table] t )
@@ -1489,7 +1690,7 @@ inline @ __op_set_field inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i
     ^ GO_ON
 }
 
-inline @ __op_set_int inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_set_int inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q a ) {
         Tab t → {
             : Table tb ( rc_get [Table] t )
@@ -1511,7 +1712,7 @@ inline @ __op_set_int inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i b
     ^ GO_ON
 }
 
-inline @ __op_self_op inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_self_op inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
     : Value obj ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     ( vec_put [Value] . co st + + base . q a 1 ( mem_dup obj ) )
@@ -1519,7 +1720,7 @@ inline @ __op_self_op inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i b
     ^ GO_ON
 }
 
-inline @ __op_add inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_add inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q b ) {
         Int x → {
             ?? ( vec_at [Value] . co st + base . q c ) {
@@ -1542,7 +1743,7 @@ inline @ __op_add inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base 
     ^ GO_ON
 }
 
-inline @ __op_sub inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_sub inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q b ) {
         Int x → {
             ?? ( vec_at [Value] . co st + base . q c ) {
@@ -1565,7 +1766,7 @@ inline @ __op_sub inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base 
     ^ GO_ON
 }
 
-inline @ __op_mul inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_mul inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q b ) {
         Int x → {
             ?? ( vec_at [Value] . co st + base . q c ) {
@@ -1588,7 +1789,7 @@ inline @ __op_mul inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base 
     ^ GO_ON
 }
 
-inline @ __op_div inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_div inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : Value r ( __quick A_DIV ( vec_at [Value] . co st + base . q b ) ( vec_at [Value] . co st + base . q c ) )
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
@@ -1596,7 +1797,7 @@ inline @ __op_div inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base 
     ^ GO_ON
 }
 
-inline @ __op_mod inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_mod inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : Value r ( __quick A_MOD ( vec_at [Value] . co st + base . q b ) ( vec_at [Value] . co st + base . q c ) )
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
@@ -1604,7 +1805,7 @@ inline @ __op_mod inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base 
     ^ GO_ON
 }
 
-inline @ __op_i_div inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_i_div inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : Value r ( __quick A_IDIV ( vec_at [Value] . co st + base . q b ) ( vec_at [Value] . co st + base . q c ) )
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
@@ -1612,13 +1813,13 @@ inline @ __op_i_div inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
     ^ GO_ON
 }
 
-inline @ __op_arith inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_arith inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith vm co . q d base q )
     ^ GO_ON
 }
 
-inline @ __op_add_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_add_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q b ) {
         Int x → {
             ?? ( slice_at [Value] ks . q c ) {
@@ -1641,7 +1842,7 @@ inline @ __op_add_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
     ^ GO_ON
 }
 
-inline @ __op_sub_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_sub_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q b ) {
         Int x → {
             ?? ( slice_at [Value] ks . q c ) {
@@ -1664,7 +1865,7 @@ inline @ __op_sub_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
     ^ GO_ON
 }
 
-inline @ __op_mul_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_mul_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : Value r ( __quick A_MUL ( vec_at [Value] . co st + base . q b ) ( slice_at [Value] ks . q c ) )
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
@@ -1672,7 +1873,7 @@ inline @ __op_mul_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
     ^ GO_ON
 }
 
-inline @ __op_div_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_div_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : Value r ( __quick A_DIV ( vec_at [Value] . co st + base . q b ) ( slice_at [Value] ks . q c ) )
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
@@ -1680,7 +1881,7 @@ inline @ __op_div_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
     ^ GO_ON
 }
 
-inline @ __op_mod_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_mod_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : Value r ( __quick A_MOD ( vec_at [Value] . co st + base . q b ) ( slice_at [Value] ks . q c ) )
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
@@ -1688,7 +1889,7 @@ inline @ __op_mod_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
     ^ GO_ON
 }
 
-inline @ __op_i_div_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_i_div_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : Value r ( __quick A_IDIV ( vec_at [Value] . co st + base . q b ) ( slice_at [Value] ks . q c ) )
     ? ! ( is_nil r ) { ( vec_put [Value] . co st + base . q a r ) ^ GO_ON } {}
     ( frame_put co top F_PC pc )
@@ -1696,13 +1897,13 @@ inline @ __op_i_div_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i b
     ^ GO_ON
 }
 
-inline @ __op_arith_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_arith_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
     ^ ( __slow_arith_k vm co . q d base @ Ins { . q op . q a . q b . q c 0 } ( slice_at [Value] ks . q c ) )
     ^ GO_ON
 }
 
-inline @ __op_unm inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_unm inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q b ) {
         Int x → { ( vec_put [Value] . co st + base . q a @ Value { Int - 0 x } ) ^ GO_ON }
         Num x → { ( vec_put [Value] . co st + base . q a @ Value { Num ~ x } ) ^ GO_ON }
@@ -1714,7 +1915,7 @@ inline @ __op_unm inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base 
     ^ GO_ON
 }
 
-inline @ __op_b_not inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_b_not inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q b ) {
         Int x → { ( vec_put [Value] . co st + base . q a @ Value { Int ~ x } ) ^ GO_ON }
         _ → {}
@@ -1725,20 +1926,21 @@ inline @ __op_b_not inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
     ^ GO_ON
 }
 
-inline @ __op_len inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_len inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
     : Value x ( mem_dup ( vec_at [Value] . co st + base . q b ) )
     ^ ( __sig vm ( __length vm co x + base . q a + base . q b ) )
     ^ GO_ON
 }
 
-inline @ __op_concat inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_concat inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
+    ? != 0 ( vec_at [i] . vm opts VO_GC ) { ( maybe_collect vm co ) } {}
     ^ ( __sig vm ( concat vm co + base . q b . q c + base . q a ) )
     ^ GO_ON
 }
 
-inline @ __op_eq inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_eq inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : b same ( raw_eq ( vec_at [Value] . co st + base . q a ) ( vec_at [Value] . co st + base . q b ) )
     ? ! same {
         : Value mm ( eq_method vm ( vec_at [Value] . co st + base . q a ) ( vec_at [Value] . co st + base . q b ) )
@@ -1753,7 +1955,7 @@ inline @ __op_eq inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i
     ^ GO_ON
 }
 
-inline @ __op_lt inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_lt inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q a ) {
         Int x → {
             ?? ( vec_at [Value] . co st + base . q b ) {
@@ -1776,7 +1978,7 @@ inline @ __op_lt inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i
     ^ GO_ON
 }
 
-inline @ __op_le inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_le inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ?? ( vec_at [Value] . co st + base . q a ) {
         Int x → {
             ?? ( vec_at [Value] . co st + base . q b ) {
@@ -1799,7 +2001,7 @@ inline @ __op_le inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i
     ^ GO_ON
 }
 
-inline @ __op_lt_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_lt_k inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : i r ( __order_k . q op ( vec_at [Value] . co st + base . q a ) ( slice_at [Value] ks . q b ) )
     ? >= r 0 { ? == r . q c { ^ JUMP } {} ^ GO_ON } {}
     ( frame_put co top F_PC pc )
@@ -1814,17 +2016,18 @@ inline @ __op_lt_k inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base
     ^ GO_ON
 }
 
-inline @ __op_call inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
-    : Proto p ( rc_get [Proto] . cl proto )
+inline @ __op_call inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
+    : i nregs . ( rc_get [Proto] . ( rc_get [Closure] hc ) proto ) nregs
     ( frame_put co top F_PC pc )
     : i f + base . q a
     : i n ? < . q b 0 - - ( co_get co CO_OPEN ) f 1 . q b
-    ^ ( __sig vm ( call_at vm co f n . q c K_LUA 0 0 0 ) )
-    ( co_put co CO_TOP + base . p nregs )
+    : i r2 ( __sig vm ( call_at vm co f n . q c K_LUA 0 0 0 ) )
+    ? != r2 GO_ON { ^ r2 } {}
+    ( co_put co CO_TOP + base nregs )
     ^ GO_ON
 }
 
-inline @ __op_tail_call inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_tail_call inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
     : i f + base . q a
     : i n ? < . q b 0 - - ( co_get co CO_OPEN ) f 1 . q b
@@ -1832,7 +2035,7 @@ inline @ __op_tail_call inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i
     ^ GO_ON
 }
 
-inline @ __op_return inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_return inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : i r + base . q a
     : i n ? < . q b 0 - ( co_get co CO_OPEN ) r . q b
     ? != 0 . q c {
@@ -1857,17 +2060,17 @@ inline @ __op_return inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i ba
     ^ GO_ON
 }
 
-inline @ __op_return0 inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_return0 inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( __leave_lua co base 0 ) ^ NEW_FRAME
     ^ GO_ON
 }
 
-inline @ __op_return1 inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_return1 inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( __leave_lua co + base . q a 1 ) ^ NEW_FRAME
     ^ GO_ON
 }
 
-inline @ __op_for_prep inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_for_prep inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     ( frame_put co top F_PC pc )
     ?? ( __for_prep vm co + base . q a ) {
         T go → { ? ! go { ^ JUMP } {} }
@@ -1876,20 +2079,21 @@ inline @ __op_for_prep inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i 
     ^ GO_ON
 }
 
-inline @ __op_t_for_call inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
-    : Proto p ( rc_get [Proto] . cl proto )
+inline @ __op_t_for_call inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
+    : i nregs . ( rc_get [Proto] . ( rc_get [Closure] hc ) proto ) nregs
     ( frame_put co top F_PC pc )
     : i r + base . q a
     ( __move co + r 4 r )
     ( __move co + r 5 + r 1 )
     ( __move co + r 6 + r 2 )
-    ^ ( __sig vm ( call_at vm co + r 4 2 . q b K_LUA 0 0 0 ) )
-    ( co_put co CO_TOP + base . p nregs )
+    : i r2 ( __sig vm ( call_at vm co + r 4 2 . q b K_LUA 0 0 0 ) )
+    ? != r2 GO_ON { ^ r2 } {}
+    ( co_put co CO_TOP + base nregs )
     ^ GO_ON
 }
 
-inline @ __op_tbc inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
-    : Proto p ( rc_get [Proto] . cl proto )
+inline @ __op_tbc inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
+    : Proto p ( rc_get [Proto] . ( rc_get [Closure] hc ) proto )
     : i r + base . q a
     ? ( truthy ( vec_at [Value] . co st r ) ) {
         ? ( is_nil ( metamethod vm ( vec_at [Value] . co st r ) EV_CLOSE ) ) {
@@ -1902,7 +2106,7 @@ inline @ __op_tbc inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base 
     ^ GO_ON
 }
 
-inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i base i top i pc Ins q → i {
+inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks ( Rc Closure ) hc i base i top i pc Ins q → i {
     : i nt ( vec_len [i] . co tbc )
     ? & > nt 0 >= ( vec_at [i] . co tbc - nt 1 ) + base . q a {
         ( frame_put co top F_PC - pc 1 )
@@ -1936,14 +2140,27 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
         } {}
         : i base ( frame_get co top F_BASE )
         : ( Rc Closure ) hc ( frame_closure co top )
-        : Closure cl ( rc_get [Closure] hc )
-        : Proto p ( rc_get [Proto] . cl proto )
+        // (AGORA-1792: a handle of its own, and the closure read anew at
+        // each use: any call that may reach a closure's upvalues ends
+        // the borrows of every closure.)
+        : ( Rc Proto ) hp ( rc_clone [Proto] . ( rc_get [Closure] hc ) proto )
+        : Proto p ( rc_get [Proto] hp )
         : ( Slice Ins ) code ( slice_from_vec [Ins] . p code )
         : ( Slice Value ) ks ( slice_from_vec [Value] . p ks )
         : ~ i pc ( frame_get co top F_PC )
         ( co_put co CO_TOP + base . p nregs )
         = sig GO_ON
+        : b hooked != 0 ( co_get co CO_HOOKED )
+        ? hooked {
+            = sig ( __sig vm ( hook_enter vm co top pc ) )
+            ? != sig GO_ON { continue } {}
+        } {}
         ~ T {
+            ? hooked {
+                ( frame_put co top F_PC + pc 1 )
+                = sig ( __sig vm ( hook_step vm co top pc ) )
+                ? != sig GO_ON { break } {}
+            } {}
             : Ins q ( slice_at [Ins] code pc )
             = pc + pc 1
             ?? . q op {
@@ -1972,20 +2189,26 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
                     }
                 }
                 GetUp → {
-                    : Value x ( mem_dup ( rc_get [Value] ( vec_at [( Rc Value )] . cl ups . q b ) ) )
+                    : Value x ( mem_dup ( rc_get [Value] ( vec_at [( Rc Value )] . ( rc_get [Closure] hc ) ups . q b ) ) )
                     ( vec_put [Value] . co st + base . q a x )
                 }
-                SetUp → { ( rc_set [Value] ( vec_at [( Rc Value )] . cl ups . q a ) ( mem_dup ( vec_at [Value] . co st + base . q b ) ) ) }
-                GetTabUp → { = sig ( __op_get_tab_up vm co ks cl base top pc q ) }
-                SetTabUp → { = sig ( __op_set_tab_up vm co ks cl base top pc q ) }
-                GetTab → { = sig ( __op_get_tab vm co ks cl base top pc q ) }
-                GetField → { = sig ( __op_get_field vm co ks cl base top pc q ) }
-                GetInt → { = sig ( __op_get_int vm co ks cl base top pc q ) }
-                SetTab → { = sig ( __op_set_tab vm co ks cl base top pc q ) }
-                SetField → { = sig ( __op_set_field vm co ks cl base top pc q ) }
-                SetInt → { = sig ( __op_set_int vm co ks cl base top pc q ) }
-                NewTab → { ( vec_put [Value] . co st + base . q a @ Value { Tab ( tab_new . q b . q c ) } ) }
-                SelfOp → { = sig ( __op_self_op vm co ks cl base top pc q ) }
+                SetUp → { ( rc_set [Value] ( vec_at [( Rc Value )] . ( rc_get [Closure] hc ) ups . q a ) ( mem_dup ( vec_at [Value] . co st + base . q b ) ) ) }
+                GetTabUp → { = sig ( __op_get_tab_up vm co ks hc base top pc q ) }
+                SetTabUp → { = sig ( __op_set_tab_up vm co ks hc base top pc q ) }
+                GetTab → { = sig ( __op_get_tab vm co ks hc base top pc q ) }
+                GetField → { = sig ( __op_get_field vm co ks hc base top pc q ) }
+                GetInt → { = sig ( __op_get_int vm co ks hc base top pc q ) }
+                SetTab → { = sig ( __op_set_tab vm co ks hc base top pc q ) }
+                SetField → { = sig ( __op_set_field vm co ks hc base top pc q ) }
+                SetInt → { = sig ( __op_set_int vm co ks hc base top pc q ) }
+                NewTab → {
+                    ( vec_put [Value] . co st + base . q a @ Value { Tab ( tab_new . q b . q c ) } )
+                    ? != 0 ( vec_at [i] . vm opts VO_GC ) {
+                        ( frame_put co top F_PC pc )
+                        ( maybe_collect vm co )
+                    } {}
+                }
+                SelfOp → { = sig ( __op_self_op vm co ks hc base top pc q ) }
                 SetList → {
                     ?? ( vec_at [Value] . co st + base . q a ) {
                         Tab t → {
@@ -2001,25 +2224,25 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
                         _ → {}
                     }
                 }
-                Add → { = sig ( __op_add vm co ks cl base top pc q ) }
-                Sub → { = sig ( __op_sub vm co ks cl base top pc q ) }
-                Mul → { = sig ( __op_mul vm co ks cl base top pc q ) }
-                Div → { = sig ( __op_div vm co ks cl base top pc q ) }
-                Mod → { = sig ( __op_mod vm co ks cl base top pc q ) }
-                IDiv → { = sig ( __op_i_div vm co ks cl base top pc q ) }
-                Arith → { = sig ( __op_arith vm co ks cl base top pc q ) }
-                AddK → { = sig ( __op_add_k vm co ks cl base top pc q ) }
-                SubK → { = sig ( __op_sub_k vm co ks cl base top pc q ) }
-                MulK → { = sig ( __op_mul_k vm co ks cl base top pc q ) }
-                DivK → { = sig ( __op_div_k vm co ks cl base top pc q ) }
-                ModK → { = sig ( __op_mod_k vm co ks cl base top pc q ) }
-                IDivK → { = sig ( __op_i_div_k vm co ks cl base top pc q ) }
-                ArithK → { = sig ( __op_arith_k vm co ks cl base top pc q ) }
-                Unm → { = sig ( __op_unm vm co ks cl base top pc q ) }
-                BNot → { = sig ( __op_b_not vm co ks cl base top pc q ) }
+                Add → { = sig ( __op_add vm co ks hc base top pc q ) }
+                Sub → { = sig ( __op_sub vm co ks hc base top pc q ) }
+                Mul → { = sig ( __op_mul vm co ks hc base top pc q ) }
+                Div → { = sig ( __op_div vm co ks hc base top pc q ) }
+                Mod → { = sig ( __op_mod vm co ks hc base top pc q ) }
+                IDiv → { = sig ( __op_i_div vm co ks hc base top pc q ) }
+                Arith → { = sig ( __op_arith vm co ks hc base top pc q ) }
+                AddK → { = sig ( __op_add_k vm co ks hc base top pc q ) }
+                SubK → { = sig ( __op_sub_k vm co ks hc base top pc q ) }
+                MulK → { = sig ( __op_mul_k vm co ks hc base top pc q ) }
+                DivK → { = sig ( __op_div_k vm co ks hc base top pc q ) }
+                ModK → { = sig ( __op_mod_k vm co ks hc base top pc q ) }
+                IDivK → { = sig ( __op_i_div_k vm co ks hc base top pc q ) }
+                ArithK → { = sig ( __op_arith_k vm co ks hc base top pc q ) }
+                Unm → { = sig ( __op_unm vm co ks hc base top pc q ) }
+                BNot → { = sig ( __op_b_not vm co ks hc base top pc q ) }
                 Not → { ( vec_put [Value] . co st + base . q a @ Value { Bool ! ( truthy ( vec_at [Value] . co st + base . q b ) ) } ) }
-                Len → { = sig ( __op_len vm co ks cl base top pc q ) }
-                Concat → { = sig ( __op_concat vm co ks cl base top pc q ) }
+                Len → { = sig ( __op_len vm co ks hc base top pc q ) }
+                Concat → { = sig ( __op_concat vm co ks hc base top pc q ) }
                 Jmp → { = pc . q d }
                 Test → { ? == ( truthy ( vec_at [Value] . co st + base . q a ) ) != 0 . q b { = pc . q d } {} }
                 TestSet → {
@@ -2029,29 +2252,29 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
                     } {}
                 }
                 Eq → {
-                    : i r ( __op_eq vm co ks cl base top pc q )
+                    : i r ( __op_eq vm co ks hc base top pc q )
                     ? == r JUMP { = pc . q d } { = sig r }
                 }
                 EqK → { ? == ( raw_eq ( vec_at [Value] . co st + base . q a ) ( slice_at [Value] ks . q b ) ) != 0 . q c { = pc . q d } {} }
                 Lt → {
-                    : i r ( __op_lt vm co ks cl base top pc q )
+                    : i r ( __op_lt vm co ks hc base top pc q )
                     ? == r JUMP { = pc . q d } { = sig r }
                 }
                 Le → {
-                    : i r ( __op_le vm co ks cl base top pc q )
+                    : i r ( __op_le vm co ks hc base top pc q )
                     ? == r JUMP { = pc . q d } { = sig r }
                 }
                 LtK | LeK | GtK | GeK → {
-                    : i r ( __op_lt_k vm co ks cl base top pc q )
+                    : i r ( __op_lt_k vm co ks hc base top pc q )
                     ? == r JUMP { = pc . q d } { = sig r }
                 }
-                Call → { = sig ( __op_call vm co ks cl base top pc q ) }
-                TailCall → { = sig ( __op_tail_call vm co ks cl base top pc q ) }
-                Return → { = sig ( __op_return vm co ks cl base top pc q ) }
-                Return0 → { = sig ( __op_return0 vm co ks cl base top pc q ) }
-                Return1 → { = sig ( __op_return1 vm co ks cl base top pc q ) }
+                Call → { = sig ( __op_call vm co ks hc base top pc q ) }
+                TailCall → { = sig ( __op_tail_call vm co ks hc base top pc q ) }
+                Return → { = sig ( __op_return vm co ks hc base top pc q ) }
+                Return0 → { = sig ( __op_return0 vm co ks hc base top pc q ) }
+                Return1 → { = sig ( __op_return1 vm co ks hc base top pc q ) }
                 ForPrep → {
-                    : i r ( __op_for_prep vm co ks cl base top pc q )
+                    : i r ( __op_for_prep vm co ks hc base top pc q )
                     ? == r JUMP { = pc . q d } { = sig r }
                 }
                 ForLoop → {
@@ -2078,7 +2301,7 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
                         _ → { ? ( __for_float co r ) { = pc . q d } {} }
                     }
                 }
-                TForCall → { = sig ( __op_t_for_call vm co ks cl base top pc q ) }
+                TForCall → { = sig ( __op_t_for_call vm co ks hc base top pc q ) }
                 TForLoop → {
                     : i r + base . q a
                     ? ! ( is_nil ( vec_at [Value] . co st + r 4 ) ) {
@@ -2087,7 +2310,11 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
                     } {}
                 }
                 MkClosure → {
-                    : ( Rc Closure ) c ( make_closure ( vec_at [( Rc Proto )] . p protos . q b ) cl co base )
+                    ? != 0 ( vec_at [i] . vm opts VO_GC ) {
+                        ( frame_put co top F_PC pc )
+                        ( maybe_collect vm co )
+                    } {}
+                    : ( Rc Closure ) c ( make_closure ( vec_at [( Rc Proto )] . p protos . q b ) ( rc_get [Closure] hc ) co base )
                     ( vec_put [Value] . co st + base . q a @ Value { Fun c } )
                 }
                 Vararg → {
@@ -2103,8 +2330,8 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
                     ( __nil_out co + r k + r w )
                     ( co_put co CO_OPEN + r w )
                 }
-                Tbc → { = sig ( __op_tbc vm co ks cl base top pc q ) }
-                Close → { = sig ( __op_close vm co ks cl base top pc q ) }
+                Tbc → { = sig ( __op_tbc vm co ks hc base top pc q ) }
+                Close → { = sig ( __op_close vm co ks hc base top pc q ) }
             }
             ? != sig GO_ON { break } {}
         }
@@ -2188,5 +2415,133 @@ inline @ __op_close inout Vm vm Coroutine co ( Slice Value ) ks Closure cl i bas
     : ~ i k 0
     ~ <= k n { ( __move co + to k + f k ) = k + k 1 }
     ( co_put co CO_DEPTH t )
-    ^ ( call_at vm co to n want K_LUA 0 0 0 )
+    : i go \ ( call_at vm co to n want K_LUA 0 0 0 )
+    ? == go NEW_FRAME { ( frame_put co - ( co_get co CO_DEPTH ) 1 F_Z 1 ) } {}
+    ^ @ !i Value { T go }
+}
+
+// ── Hooks ───────────────────────────────────────────────────────────
+
+// Call the hook function for an event, when it is asked for.
+@ hook_event inout Vm vm Coroutine co i mask s name i line → !i Value {
+    : ( Vec i ) hk . co hook
+    ? | == 0 & mask ( vec_at [i] hk HK_MASK ) != 0 ( vec_at [i] hk HK_BUSY ) { ^ @ !i Value { T GO_ON } } {}
+    : Value f ( mem_dup ( vec_at [Value] . co hookf 0 ) )
+    : ( Vec Value ) args ( vec_new [Value] )
+    ( vec_push [Value] args ( str_lit name ) )
+    ( vec_push [Value] args ? >= line 0 @ Value { Int line } @ Value { Nil } )
+    // The values an open call left stay where they are.
+    : i open ( co_get co CO_OPEN )
+    : i top ( co_get co CO_TOP )
+    : i fnslot ( co_get co CO_FN )
+    ( room co + ? > open top open top 8 )
+    ( co_put co CO_TOP ? > open top open top )
+    ( vec_put [i] hk HK_BUSY 1 )
+    : !i Value r ( call_unframed vm co f args IN_HOOK )
+    ( vec_put [i] . co hook HK_BUSY 0 )
+    ( co_put co CO_TOP top )
+    ( co_put co CO_OPEN open )
+    ( co_put co CO_FN fnslot )
+    ?? r {
+        T _x → { ^ @ !i Value { T GO_ON } }
+        F e → { ^ @ !i Value { F e } }
+    }
+}
+
+// As call_value, without a level of its own for the caller.
+@ call_unframed inout Vm vm Coroutine co Value f ( Vec Value ) args i mark → !i Value {
+    ? >= . vm depth MAX_NATIVE { ^ ( fail [i] co `C stack overflow` ) } {}
+    : i at ( co_get co CO_TOP )
+    : i n ( vec_len [Value] args )
+    ( room co + + at n 2 )
+    ( vec_put [Value] . co st at ( mem_dup f ) )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_put [Value] . co st + + at 1 k ( vec_at [Value] args k ) )
+        = k + k 1
+    }
+    : i floor ( co_get co CO_DEPTH )
+    = . vm depth + . vm depth 1
+    ( co_put co CO_NNY + ( co_get co CO_NNY ) 1 )
+    : i go ( __sig vm ( call_at vm co at n 0 K_LUA 0 0 0 ) )
+    ? == go NEW_FRAME { ( frame_put co floor F_Z mark ) } {}
+    : !i Value r ? == go GO_ON @ !i Value { T 0 } ( run vm co floor go )
+    ( co_put co CO_NNY - ( co_get co CO_NNY ) 1 )
+    = . vm depth - . vm depth 1
+    ^ r
+}
+
+// The values that a call or a return hands over: the first one, counted
+// as `debug.getlocal` counts, and how many.
+@ hook_transfer Coroutine co i first i n → v {
+    // (The hook function's own calls are none of its business.)
+    ? != 0 ( vec_at [i] . co hook HK_BUSY ) { ^ } {}
+    ( vec_put [i] . co hook HK_FTRANSFER first )
+    ( vec_put [i] . co hook HK_NTRANSFER n )
+}
+
+// The loop begins, or goes on with, the frame on top.
+@ hook_enter inout Vm vm Coroutine co i top i pc → !i Value {
+    : ( Vec i ) hk . co hook
+    ? > pc 0 {
+        // Back from a call: the line is not a new one.
+        ( vec_put [i] hk HK_LINE ( frame_line co top ) )
+        ( vec_put [i] hk HK_PC - pc 1 )
+        ^ @ !i Value { T GO_ON }
+    } {}
+    ( vec_put [i] hk HK_LINE -1 )
+    ( vec_put [i] hk HK_PC -1 )
+    : ( Rc Closure ) c ( frame_closure co top )
+    ( hook_transfer co 1 . ( rc_get [Proto] . ( rc_get [Closure] c ) proto ) nparams )
+    ^ ( hook_event vm co HM_CALL ? != 0 ( frame_get co top F_Z ) `tail call` `call` -1 )
+}
+
+// Before the instruction at pc; the frame's pc is past it.
+@ hook_step inout Vm vm Coroutine co i top i pc → !i Value {
+    : ( Vec i ) hk . co hook
+    : i mask ( vec_at [i] hk HK_MASK )
+    ? != 0 ( vec_at [i] hk HK_BUSY ) { ^ @ !i Value { T GO_ON } } {}
+    ? != 0 & mask HM_COUNT {
+        : i left - ( vec_at [i] hk HK_LEFT ) 1
+        ( vec_put [i] hk HK_LEFT left )
+        ? <= left 0 {
+            ( vec_put [i] hk HK_LEFT ( vec_at [i] hk HK_COUNT ) )
+            : i _c \ ( hook_event vm co HM_COUNT `count` -1 )
+        } {}
+    } {}
+    : ( Rc Closure ) c ( frame_closure co top )
+    : Proto p ( rc_get [Proto] . ( rc_get [Closure] c ) proto )
+    : Ins q ( vec_at [Ins] . p code pc )
+    : Op op . q op
+    ? != 0 & mask HM_LINE {
+        : i line ? < pc ( vec_len [i] . p lines ) ( vec_at [i] . p lines pc ) -1
+        : b box ?? op { MkRef → T _ → F }
+        : i was ( vec_at [i] . co hook HK_PC )
+        ? ! box {
+            : b fresh | | < was 0 <= pc was != line ( vec_at [i] . co hook HK_LINE )
+            ( vec_put [i] . co hook HK_LINE line )
+            ( vec_put [i] . co hook HK_PC pc )
+            ? fresh { : i _l \ ( hook_event vm co HM_LINE `line` line ) } {}
+            // (The hook's own code moved them.)
+            ( vec_put [i] . co hook HK_LINE line )
+            ( vec_put [i] . co hook HK_PC pc )
+        } {}
+    } {}
+    ?? op {
+        Return | Return0 | Return1 → {
+            // (Not while variables wait to be closed: the instruction runs
+            // again after each.)
+            : i nt ( vec_len [i] . co tbc )
+            : i last ? > nt 0 ( vec_at [i] . co tbc - nt 1 ) -1
+            : b waits >= last ( frame_get co top F_BASE )
+            ? & ! waits != 0 & mask HM_RETURN {
+                : i first + 1 . q a
+                : i held ( frame_get co top F_Y )
+                : i open - - ( co_get co CO_OPEN ) ( frame_get co top F_BASE ) . q a
+                : i m ?? op { Return0 → 0 Return1 → 1 _ → ? > held 0 - held 1 ? < . q b 0 open . q b }
+                ( hook_transfer co first m ) : i _r \ ( hook_event vm co HM_RETURN `return` -1 ) } {}
+        }
+        _ → {}
+    }
+    ^ @ !i Value { T GO_ON }
 }

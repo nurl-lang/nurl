@@ -44,7 +44,7 @@ $ `value.nu`
 : UnExpr { UnOp op Expr e i line }
 
 // An item has no key, a field has one.
-: TableItem { ?Expr key Expr val }
+: TableItem { ? Expr key Expr val }
 
 : TableExpr { ( Vec TableItem ) items i line }
 
@@ -72,16 +72,18 @@ $ `value.nu`
 
 : LocalStat { ( Vec i ) vars ( Vec Expr ) vals i line }
 
-: AssignStat { ( Vec Expr ) targets ( Vec Expr ) vals i line }
+// `end` is the line of the last token: the one a store is on.
+: AssignStat { ( Vec Expr ) targets ( Vec Expr ) vals i line i end }
 
 : CallStat { Expr call i line }
 
 : WhileStat { Expr cond Block body i line i end_line }
 
 // One block for each condition, and one more for `else`.
-: IfStat { ( Vec Expr ) conds ( Vec Block ) blocks ( Vec i ) lines }
+// `thens` are the lines of the `then`s.
+: IfStat { ( Vec Expr ) conds ( Vec Block ) blocks ( Vec i ) lines ( Vec i ) thens }
 
-: ForNumStat { i var Expr from Expr to ?Expr step Block body i line i end_line }
+: ForNumStat { i var Expr from Expr to ? Expr step Block body i line i end_line }
 
 : ForInStat { ( Vec i ) vars ( Vec Expr ) vals Block body i line i end_line }
 

@@ -43,7 +43,7 @@ $ `code.nu`
 
 @ flt_mod f x f y → f {
     : f r % x y
-    ? < * r y 0.0 { ^ + r y } {}
+    ? ? > r 0.0 < y 0.0 & < r 0.0 != y r { ? ? > r 0.0 T > y 0.0 { ^ + r y } {} } {}
     ^ r
 }
 

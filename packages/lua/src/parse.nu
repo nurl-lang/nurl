@@ -62,7 +62,7 @@ $ `ast.nu`
 // The innermost function is complete.
 @ __scope_done inout Parser p sink Block body i nparams → FuncAst {
     ?? ( vec_pop [FnScope] . p fns ) {
-        T f → { ^ @ FuncAst { . f vars . f captured . f ups body nparams . f vararg . f line . . p lx tline } }
+        T f → { ^ @ FuncAst { . f vars . f captured . f ups body nparams . f vararg . f line ? == . f line 0 . . p lx last . . p lx tline } }
         F → { ( panic `lua parser: no function` ) }
     }
     ^ @ FuncAst { ( vec_new [VarInfo] ) ( vec_new [i] ) ( vec_new [UpDesc] ) body 0 F 0 0 }
@@ -302,6 +302,12 @@ $ `ast.nu`
                 ? <= . o left limit { break } {}
                 : i line . . p lx tline
                 \ ( lex_next . p lx )
+                // An index is read when what follows it is known: its line
+                // is the operator's.
+                ?? left {
+                    EIndex x → { = left @ Expr { EIndex @ IndexExpr { . x obj . x key line } } }
+                    _ → {}
+                }
                 : Expr right \ ( __subexpr p . o right )
                 = left @ Expr { EBin @ BinExpr { . o op left right line } }
             }
@@ -381,14 +387,30 @@ $ `ast.nu`
     ^ @ !Expr String { T @ Expr { ETable @ TableExpr { items line } } }
 }
 
-// Whether the token after the current one is a single `=`: look past
-// white space and comments in a copy of the lexer.
-@ __next_is_assign Parser p → b {
-    : ~ Lexer x ( mem_dup . p lx )
-    ?? ( lex_next x ) {
-        T _ → { ^ ?? . x tok { TAssign → T _ → F } }
-        F _e → { ^ F }
+// Whether the token after the current name is a single `=`: read it, and
+// go back.
+@ __next_is_assign inout Parser p → b {
+    : Lexer x . p lx
+    : i pos . x pos
+    : i line . x line
+    : i tline . x tline
+    : i last . x last
+    : i from . x from
+    : i to . x to
+    : String text ( string_clone . x text )
+    : b yes ?? ( lex_next . p lx ) {
+        T _x → ( __is p @ Tok { TAssign } )
+        F _e → F
     }
+    = . . p lx pos pos
+    = . . p lx line line
+    = . . p lx tline tline
+    = . . p lx last last
+    = . . p lx from from
+    = . . p lx to to
+    = . . p lx text text
+    = . . p lx tok @ Tok { TName }
+    ^ yes
 }
 
 @ __args inout Parser p → !( Vec Expr ) String {
@@ -428,7 +450,6 @@ $ `ast.nu`
 }
 
 @ __suffixed inout Parser p → !Expr String {
-    : i line . . p lx tline
     : ~ Expr e \ ( __primary p )
     ~ T {
         ?? . . p lx tok {
@@ -449,12 +470,14 @@ $ `ast.nu`
             TColon → {
                 \ ( lex_next . p lx )
                 : String n \ ( __name p )
+                : i at . . p lx tline
                 : ( Vec Expr ) args \ ( __args p )
-                = e @ Expr { EMethod @ MethodExpr { e ( __intern p n ) args line } }
+                = e @ Expr { EMethod @ MethodExpr { e ( __intern p n ) args at } }
             }
             TLParen | TStr | TLBrace → {
+                : i at . . p lx tline
                 : ( Vec Expr ) args \ ( __args p )
-                = e @ Expr { ECall @ CallExpr { e args line } }
+                = e @ Expr { ECall @ CallExpr { e args at } }
             }
             _ → { break }
         }
@@ -597,17 +620,19 @@ $ `ast.nu`
     : ( Vec Expr ) conds ( vec_new [Expr] )
     : ( Vec Block ) blocks ( vec_new [Block] )
     : ( Vec i ) lines ( vec_new [i] )
+    : ( Vec i ) thens ( vec_new [i] )
     ~ T {
         ( vec_push [i] lines . . p lx tline )
         \ ( lex_next . p lx )
         ( vec_push [Expr] conds \ ( __expr p ) )
+        ( vec_push [i] thens . . p lx tline )
         \ ( __need p @ Tok { KThen } `'then'` )
         ( vec_push [Block] blocks \ ( __block p ) )
         ? ! ( __is p @ Tok { KElseif } ) { break } {}
     }
     ? \ ( __accept p @ Tok { KElse } ) { ( vec_push [Block] blocks \ ( __block p ) ) } {}
     \ ( __close p @ Tok { KEnd } `'end'` `'if'` line )
-    ^ @ !Stat String { T @ Stat { SIf @ IfStat { conds blocks lines } } }
+    ^ @ !Stat String { T @ Stat { SIf @ IfStat { conds blocks lines thens } } }
 }
 
 @ __for inout Parser p i line → !Stat String {
@@ -618,7 +643,7 @@ $ `ast.nu`
         : Expr from \ ( __expr p )
         \ ( __need p @ Tok { TComma } `','` )
         : Expr to \ ( __expr p )
-        : ~ ?Expr step @ ?Expr { F }
+        : ~ ? Expr step @ ?Expr { F }
         ? \ ( __accept p @ Tok { TComma } ) { = step @ ?Expr { T \ ( __expr p ) } } {}
         \ ( __need p @ Tok { KDo } `'do'` )
         : i mark ( __scope_mark p )
@@ -638,6 +663,7 @@ $ `ast.nu`
         ( vec_push [i] vars ( __declare p n @ Attrib { Plain } ) )
     }
     \ ( __need p @ Tok { KIn } `'in'` )
+    : i vline . . p lx tline
     : ( Vec Expr ) vals \ ( __exprs p )
     \ ( __need p @ Tok { KDo } `'do'` )
     : i mark ( __scope_mark p )
@@ -646,7 +672,7 @@ $ `ast.nu`
     ( __scope_end p mark )
     : i end . . p lx tline
     \ ( __close p @ Tok { KEnd } `'end'` `'for'` line )
-    ^ @ !Stat String { T @ Stat { SForIn @ ForInStat { vars vals body line end } } }
+    ^ @ !Stat String { T @ Stat { SForIn @ ForInStat { vars vals body vline end } } }
 }
 
 @ __function inout Parser p i line → !Stat String {
@@ -663,12 +689,13 @@ $ `ast.nu`
         = target @ Expr { EIndex @ IndexExpr { target ke line } }
         ? method { break } {}
     }
+    \ ( __check_target p target )
     : FuncAst f \ ( __func_body p method line )
     : ( Vec Expr ) ts ( vec_new [Expr] )
     ( vec_push [Expr] ts target )
     : ( Vec Expr ) vs ( vec_new [Expr] )
     ( vec_push [Expr] vs @ Expr { EFunc f } )
-    ^ @ !Stat String { T @ Stat { SAssign @ AssignStat { ts vs line } } }
+    ^ @ !Stat String { T @ Stat { SAssign @ AssignStat { ts vs line line } } }
 }
 
 @ __local inout Parser p i line → !Stat String {
@@ -747,5 +774,5 @@ $ `ast.nu`
     }
     \ ( __need p @ Tok { TAssign } `'='` )
     : ( Vec Expr ) vals \ ( __exprs p )
-    ^ @ !Stat String { T @ Stat { SAssign @ AssignStat { targets vals line } } }
+    ^ @ !Stat String { T @ Stat { SAssign @ AssignStat { targets vals line . . p lx last } } }
 }

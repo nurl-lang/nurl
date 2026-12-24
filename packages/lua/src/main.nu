@@ -24,7 +24,7 @@ $ `lua.nu`
     }
     ( tab_set ( rc_get [Table] . . l vm globals ) ( str_lit `arg` ) @ Value { Tab argt } )
     : Value env ( globals_value . l vm )
-    ?? ( load_file . l vm path env ) {
+    ?? ( load_file . l vm path ( string_from `bt` ) env ) {
         F e → { ^ ( __report e ) }
         T f → {
             ?? ( lua_call l f args ) {

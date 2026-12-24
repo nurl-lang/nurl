@@ -19,12 +19,12 @@ $ `value.nu`
 : i FK_STDIN 2
 : i FK_STDOUT 3
 : i FK_STDERR 4
-: i FK_PIPE_READ 5     // a command's output, all there
-: i FK_PIPE_WRITE 6    // a command's input, handed over at the close
+: i FK_PIPE_READ 5  // a command's output, all there
+: i FK_PIPE_WRITE 6  // a command's input, handed over at the close
 
 : OpenFile {
     i kind
-    ?PFile f
+    ? PFile f
     b reads
     b writes
     b append
@@ -43,7 +43,7 @@ $ `value.nu`
 
 : i BLOCK 16384
 
-@ __file i kind ?PFile f b reads b writes b append → OpenFile {
+@ __file i kind ? PFile f b reads b writes b append → OpenFile {
     ^ @ OpenFile { kind f reads writes append 0 ( vec_new [u] ) 0 ( vec_new [u] ) 0 2 ( string_new ) }
 }
 
@@ -108,7 +108,8 @@ $ `value.nu`
     ( vec_reserve [u] . o wbuf n )
     ~ < k n { ( vec_push [u] . o wbuf ( slice_at [u] t k ) ) = k + k 1 }
     = . o pos + . o pos n
-    ? & == . o kind FK_DISK | < . o mode 2 > ( vec_len [u] . o wbuf ) BLOCK {
+    : b line & == . o mode 1 >= ( slice_find_bytes t 0 ( slice_of_str `\n` ) ) 0
+    ? & == . o kind FK_DISK | | == . o mode 0 line > ( vec_len [u] . o wbuf ) BLOCK {
         \ ( of_flush o )
         = . o wfrom . o pos
     } {}

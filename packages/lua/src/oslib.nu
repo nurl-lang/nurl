@@ -29,7 +29,7 @@ $ `vm.nu`
     ^ ( many )
 }
 
-@ __done inout Vm vm String what !v IoErr r → !Ret Value {
+@ __done inout Vm vm String what ! v IoErr r → !Ret Value {
     ?? r {
         T _x → { ^ ( yes_no T ) }
         F e → { ^ ( __io_fail vm what e ) }
@@ -40,7 +40,7 @@ $ `vm.nu`
 
 @ os_lib inout Vm vm Coroutine co Fn fn i b i n → !Ret Value {
     ?? fn {
-        OsClock → { ^ ( flt_ret / # f ( monotonic_ns ) 1000000000.0 ) }
+        OsClock → { ^ ( flt_ret / # f - ( monotonic_ns ) . vm born 1000000000.0 ) }
         OsTime → { ^ ( __os_time vm co b n ) }
         OsDate → { ^ ( __os_date vm co b n ) }
         OsDifftime → { ^ ( flt_ret # f - \ ( arg_int vm co b n 1 ) \ ( arg_int vm co b n 2 ) ) }
@@ -577,10 +577,15 @@ $ `vm.nu`
         : ~ OpenFile o ( rc_take [OpenFile] h )
         : !Value IoErr r ( __read_one o fmt )
         ( rc_restore [OpenFile] h o )
-        : Value v \ r
-        : b end ( is_nil v )
-        ( push_ret vm v )
-        ? end { ^ @ !v IoErr { T 0 } } {}
+        // (AGORA-1439: a `\` over the binding would release it twice.)
+        ?? r {
+            T v → {
+                : b end ( is_nil v )
+                ( push_ret vm v )
+                ? end { ^ @ !v IoErr { T 0 } } {}
+            }
+            F e → { ^ @ !v IoErr { F e } }
+        }
     }
     ^ @ !v IoErr { T 0 }
 }
@@ -670,21 +675,27 @@ $ `vm.nu`
         : Value v ( mem_dup ( arg co b n 1 ) )
         : ~ Value f @ Value { Nil }
         ?? v {
-            FileV _h → { = f ( mem_dup v ) }
+            Str _x → {}
+            Int _x → {}
+            Num _x → {}
             _ → {
-                : ( Rc LStr ) x \ ( arg_str vm co b n 1 )
-                : String path . ( rc_get [LStr] x ) text
-                ?? ( __open_named vm path ( string_from ? input `r` `w` ) ) {
-                    T g → { = f g }
-                    F _e → {
-                        : String m ( string_from `cannot open file '` )
-                        ( string_append m path )
-                        ( string_push_str m `' (No such file or directory)` )
-                        ^ ( fail_str [Ret] co m )
-                    }
-                }
+                : ( Rc OpenFile ) _h \ ( __arg_file vm co b n )
+                = f ( mem_dup v )
             }
         }
+        ? ( is_nil f ) {
+            : ( Rc LStr ) x \ ( arg_str vm co b n 1 )
+            : String path . ( rc_get [LStr] x ) text
+            ?? ( __open_named vm path ( string_from ? input `r` `w` ) ) {
+                T g → { = f g }
+                F _e → {
+                    : String m ( string_from `cannot open file '` )
+                    ( string_append m path )
+                    ( string_push_str m `' (No such file or directory)` )
+                    ^ ( fail_str [Ret] co m )
+                }
+            }
+        } {}
         ? input { = . vm input f } { = . vm output f }
     } {}
     ^ ( one ( mem_dup ? input . vm input . vm output ) )
@@ -751,6 +762,7 @@ $ `vm.nu`
                 ^ ( one ( __lines_iter . vm input fmts F ) )
             } {}
             : ( Rc LStr ) x \ ( arg_str vm co b n 1 )
+            ? > n 251 { ^ ( arg_error [Ret] vm co 252 `too many arguments` ) } {}
             : ( Vec Value ) fmts \ ( __formats vm co b n 2 )
             : String path . ( rc_get [LStr] x ) text
             ?? ( __open_named vm path ( string_from `r` ) ) {
@@ -762,8 +774,9 @@ $ `vm.nu`
                     ^ ( many )
                 }
                 F _e → {
-                    : String m ( string_clone path )
-                    ( string_push_str m `: No such file or directory` )
+                    : String m ( string_from `cannot open file '` )
+                    ( string_append m path )
+                    ( string_push_str m `' (No such file or directory)` )
                     ^ ( fail_str [Ret] co m )
                 }
             }
@@ -832,13 +845,13 @@ $ `vm.nu`
                 : ( Rc LStr ) x \ ( arg_str vm co b n 2 )
                 : s w ( string_data . ( rc_get [LStr] x ) text )
                 ? != 0 ( nurl_str_eq w `set` ) { = whence 0 } {
-                ? != 0 ( nurl_str_eq w `cur` ) { = whence 1 } {
-                ? != 0 ( nurl_str_eq w `end` ) { = whence 2 } {
-                    : String m ( string_from `invalid option '` )
-                    ( string_push_str m w )
-                    ( string_push_char m 39 )
-                    ^ ( arg_error [Ret] vm co 2 ( string_data m ) )
-                } } }
+                    ? != 0 ( nurl_str_eq w `cur` ) { = whence 1 } {
+                        ? != 0 ( nurl_str_eq w `end` ) { = whence 2 } {
+                            : String m ( string_from `invalid option '` )
+                            ( string_push_str m w )
+                            ( string_push_char m 39 )
+                            ^ ( arg_error [Ret] vm co 2 ( string_data m ) )
+                        } } }
             } {}
             : i off \ ( opt_int vm co b n 3 0 )
             : ~ OpenFile o ( rc_take [OpenFile] h )
@@ -846,6 +859,16 @@ $ `vm.nu`
             ( rc_restore [OpenFile] h o )
             ?? r {
                 T at → { ^ ( int_ret at ) }
+                F e → { ^ ( __io_fail vm ( string_new ) e ) }
+            }
+        }
+        IoFlush → {
+            : ( Rc OpenFile ) h \ ( __std_file vm co F )
+            : ~ OpenFile o ( rc_take [OpenFile] h )
+            : !v IoErr r ( of_flush o )
+            ( rc_restore [OpenFile] h o )
+            ?? r {
+                T _x → { ^ ( one ( mem_dup . vm output ) ) }
                 F e → { ^ ( __io_fail vm ( string_new ) e ) }
             }
         }
