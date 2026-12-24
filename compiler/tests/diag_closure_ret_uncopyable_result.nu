@@ -13,7 +13,7 @@ $ `stdlib/core/vec.nu`
 
 : Err { String why }
 
-: Holder { !Res Err made }
+: Holder { ! Res Err made }
 
 @ peek Holder h → !Res Err { ^ . h made }
 
