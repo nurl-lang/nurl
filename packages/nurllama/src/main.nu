@@ -93,6 +93,26 @@ $ `start.nu`
 $ `stdlib/std/term.nu`
 $ `stdlib/core/slice.nu`
 
+// Has the vocabulary of the model whose metadata is `gg` Mistral's words for
+// an image?
+@ __nl_tekken Gguf gg → b {
+    : i ki ( gguf_find_kv gg `tokenizer.ggml.tokens` )
+    ? < ki 0 { ^ F } {}
+    ?? ( gguf_kv_at gg ki ) {
+        T a → {
+            : ~ b img F
+            : ~ i k 0
+            ~ < k ( vec_len [String] . a astr ) {
+                ? ( string_eq_raw ( vec_at [String] . a astr k ) `<|image_pad|>` ) { ^ F } {}
+                ? ( string_eq_raw ( vec_at [String] . a astr k ) `[IMG_BREAK]` ) { = img T } {}
+                = k + k 1
+            }
+            ^ img
+        }
+        F → { ^ F }
+    }
+}
+
 // A message's content for `chat-template`: a string, or an array of parts —
 // text (a line each, as the API has them), and anything else an image.
 @ __nl_content Json mo → String {
@@ -107,7 +127,7 @@ $ `stdlib/core/slice.nu`
                         T p → {
                             // (rendered, not run: which image is all one)
                             : b t != 0 ( nurl_str_eq ( string_data ( __nl_jstr p `type` `` ) ) `text` )
-                            ? & t text { ( string_push_char out 10 ) } {}
+                            ? & & t text > ( string_len out ) 0 { ( string_push_char out 10 ) } {}
                             ? t { ( string_push_str out ( string_data ( __nl_jstr p `text` `` ) ) ) } { ( string_push_str out ( string_data ( chat_image_mark 0 ) ) ) }
                             = text t
                         }
@@ -992,6 +1012,7 @@ $ `stdlib/core/slice.nu`
         }
         : ~ i style CHAT_PLAIN
         : ~ i tfmt TOOLS_JSON
+        : ~ b tekken F  // an image is Mistral's [IMG] (a model's: by its vocabulary, as the API has it)
         ? ( nurl_str_eq which `chatml` ) { = style CHAT_CHATML } {}
         // ChatML with Qwen3.5/3.8's XML function calls
         ? ( nurl_str_eq which `chatml-xml` ) { = style CHAT_CHATML = tfmt TOOLS_XML } {}
@@ -1008,10 +1029,10 @@ $ `stdlib/core/slice.nu`
         // own template selects
         ? | != 0 ( nurl_str_ends which `.gguf` ) ( hf_is_checkpoint which ) {
             ?? ( model_meta which ) {
-                T gg → { = style ( chat_style_of gg ) = tfmt ( chat_tool_fmt_of gg ) }
+                T gg → { = style ( chat_style_of gg ) = tfmt ( chat_tool_fmt_of gg ) = tekken ( __nl_tekken gg ) }
                 F e → { ^ ( __nl_err e ) }
             }
-        } {}
+        } { = tekken == style CHAT_MISTRAL }
         : ( Vec ChatMsg ) msgs ( vec_new [ChatMsg] )
         // `chat-template STYLE|MODEL [MESSAGES.json]`: the messages of an
         // OpenAI-style [{"role":…,"content":…}] file — or of a request body
@@ -1062,7 +1083,8 @@ $ `stdlib/core/slice.nu`
                     }
                     F _ → { ^ ( __nl_err ( string_from `nurllama: the messages file is not JSON` ) ) }
                 }
-                : ~ String out2 ( chat_render_opts style msgs opts )
+                : ChatSpelled sp ( chat_spell_images tekken ( chat_render_marked style msgs opts ) )
+                : ~ String out2 ( string_clone . sp text )
                 : String pf ( chat_tool_prefill opts out2 )
                 ( string_push_str out2 ( string_data pf ) )
                 ( nurl_print ( string_data out2 ) )

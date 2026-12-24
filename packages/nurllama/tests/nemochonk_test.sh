@@ -400,6 +400,8 @@ while [ $n -lt "$NC" ]; do
     n=$((n+1))
 done
 [ $n -gt 0 ] && [ $same = $n ] && ok "$n conversations byte for byte" || bad "the template ($same of $n)"
+echo '[{"role":"user","content":[{"type":"text","text":""},{"type":"text","text":"a"},{"type":"image"}]}]' > "$WORK/chat.json"
+[ "$("$NL" chat-template "$WORK/q.gguf" "$WORK/chat.json")" = 'a[IMG]' ] && ok "a model file without a template: its vocabulary's word for an image" || bad "no template: $("$NL" chat-template "$WORK/q.gguf" "$WORK/chat.json")"
 echo '[]' > "$WORK/tools.json"
 r=$("$NL" tool-parse "$WORK/tools.json" 'Hi. [TOOL_CALLS]f[ARGS]{"a": "x [TOOL_CALLS]g[ARGS]{}"}[TOOL_CALLS]g[ARGS]{} [TOOL_CALLS]h' mistral)
 [ "$r" = '{"content":"Hi.\n\n[TOOL_CALLS]h","calls":[["f","{\"a\":\"x [TOOL_CALLS]g[ARGS]{}\"}"],["g","{}"]]}' ] && ok "its calls parsed, tags inside an argument and a broken call kept" || bad "the calls: $r"
