@@ -347,14 +347,6 @@ $ `dump.nu`
                 ?? ( __capture m co - d 49 from to ) {
                     T v → { ( string_append o ( to_text v ) ) }
                     F e → {
-                        ?? e { Str x → {
-                                ? ( string_contains . ( rc_get [LStr] x ) text `invalid capture index` ) {
-                                    : String e2 ( string_from `invalid capture index %` )
-                                    ( string_push_int e2 - d 48 )
-                                    ( string_push_str e2 ` in replacement string` )
-                                    ^ ( fail_str [Value] co e2 )
-                                } {}
-                            } _ → {} }
                         ^ @ !Value Value { F e }
                     }
                 }
@@ -436,7 +428,10 @@ $ `dump.nu`
         = k + k 1
     }
     ? ok { ^ @ !v Value { T 0 } } {}
-    ^ ( __bad_spec [v] co f from . x end )
+    : String m ( string_from `invalid conversion specification: '%` )
+    ( string_push_window m f from - . x end from )
+    ( string_push_char m 39 )
+    ^ ( fail_str [v] co m )
 }
 
 @ __bad_spec [A] Coroutine co ( Slice u ) f i from i to → !A Value {
@@ -614,13 +609,8 @@ $ `dump.nu`
                                     Num t → {
                                         ? ( float_is_nan t ) { ( string_push_str o `(0/0)` ) } {
                                             ? ( float_is_inf t ) { ( string_push_str o ? > t 0.0 `1e9999` `-1e9999` ) } {
-                                                ?? ( float_as_int t ) {
-                                                    T w → { ( string_push_int o w ) ( string_push_str o `e0` ) }
-                                                    F → {
-                                                        ? ( is_neg t ) { ( string_push_char o 45 ) } {}
-                                                        ( push_a o ( float_abs t ) -1 F F )
-                                                    }
-                                                }
+                                                ? ( is_neg t ) { ( string_push_char o 45 ) } {}
+                                                ( push_a o ( float_abs t ) -1 F F )
                                             } }
                                     }
                                     Nil → { ( string_push_str o `nil` ) }
@@ -780,7 +770,12 @@ $ `dump.nu`
     }
 }
 
-@ pack inout Vm vm Coroutine co i b i n → !Ret Value {
+@ pack inout Vm vm Coroutine co i b i given → !Ret Value {
+    // (The reference has a nil after the arguments, which its messages
+    // show.)
+    ( room co + + b given 1 )
+    ( vec_put [Value] . co st + b given @ Value { Nil } )
+    : i n + given 1
     : ( Rc LStr ) fx \ ( arg_str vm co b n 1 )
     : ~ Packer p ( __packer ( text_of fx ) )
     : String o ( string_new )

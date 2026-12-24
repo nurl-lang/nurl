@@ -566,7 +566,10 @@ $ `file.nu`
         ? | ( is_nil mm ) > tries 200 {
             ? | == kind K_LUA == kind K_PCALL {
                 ? & == kind K_LUA & > ( co_get co CO_DEPTH ) 0 ( __at_iterator co ) {
-                    ^ ( fail [i] co `attempt to call a nil value (for iterator 'for iterator')` )
+                    : String m ( string_from `attempt to call a ` )
+                    ( string_append m ( type_text vm v ) )
+                    ( string_push_str m ` value (for iterator 'for iterator')` )
+                    ^ ( fail_str [i] co m )
                 } {}
                 ^ ( type_error [i] vm co `call` v ? == kind K_LUA f -1 )
             } {}
@@ -601,6 +604,8 @@ $ `file.nu`
         T r → { ^ @ !Ret Value { T r } }
         F e → {
             ? == depth ( co_get co CO_DEPTH ) { ( __push_frame co K_NATIVE f 0 f 0 0 0 ) } {}
+            // It may have given some results before it failed.
+            ( vec_clear [Value] . vm rets )
             ^ @ !Ret Value { F e }
         }
     }
@@ -914,6 +919,12 @@ $ `file.nu`
         ( vec_put [Value] . co st + + at 1 k ( vec_at [Value] args k ) )
         = k + k 1
     }
+    ^ ( __call_top vm co at n want )
+}
+
+// The call of a library function whose callee and arguments are in the
+// slots from `at` on.
+@ __call_top inout Vm vm Coroutine co i at i n i want → !i Value {
     // The function that calls is a level of its own for `debug` and
     // `error`.
     : i fslot ( co_get co CO_FN )
@@ -959,17 +970,23 @@ $ `file.nu`
 }
 
 @ call1 inout Vm vm Coroutine co Value f Value a → !Value Value {
-    : ( Vec Value ) args ( vec_with_cap [Value] 1 )
-    ( vec_push [Value] args ( mem_dup a ) )
-    : i at \ ( call_value vm co f args 1 )
+    ? >= . vm depth MAX_NATIVE { ^ ( fail [Value] co `C stack overflow` ) } {}
+    : i at ( co_get co CO_TOP )
+    ( room co + at 3 )
+    ( vec_put [Value] . co st at ( mem_dup f ) )
+    ( vec_put [Value] . co st + at 1 ( mem_dup a ) )
+    : i _at \ ( __call_top vm co at 1 1 )
     ^ @ !Value Value { T ( mem_dup ( slot co at ) ) }
 }
 
 @ call2 inout Vm vm Coroutine co Value f Value a Value b2 → !Value Value {
-    : ( Vec Value ) args ( vec_with_cap [Value] 2 )
-    ( vec_push [Value] args ( mem_dup a ) )
-    ( vec_push [Value] args ( mem_dup b2 ) )
-    : i at \ ( call_value vm co f args 1 )
+    ? >= . vm depth MAX_NATIVE { ^ ( fail [Value] co `C stack overflow` ) } {}
+    : i at ( co_get co CO_TOP )
+    ( room co + at 4 )
+    ( vec_put [Value] . co st at ( mem_dup f ) )
+    ( vec_put [Value] . co st + at 1 ( mem_dup a ) )
+    ( vec_put [Value] . co st + at 2 ( mem_dup b2 ) )
+    : i _at \ ( __call_top vm co at 2 1 )
     ^ @ !Value Value { T ( mem_dup ( slot co at ) ) }
 }
 
@@ -1055,8 +1072,8 @@ $ `file.nu`
 
 @ check_key Coroutine co Value key → !i Value {
     ?? key {
-        Nil → { ^ ( fail [i] co `index is nil` ) }
-        Num x → { ? ( float_is_nan x ) { ^ ( fail [i] co `index is NaN` ) } {} }
+        Nil → { ^ ( fail [i] co `table index is nil` ) }
+        Num x → { ? ( float_is_nan x ) { ^ ( fail [i] co `table index is NaN` ) } {} }
         _ → {}
     }
     ^ @ !i Value { T 0 }
@@ -1116,7 +1133,14 @@ $ `file.nu`
 
 // Two numbers' result; an error for a division by zero or a float with
 // no integer value.
-@ arith_nums Coroutine co i op Value a Value b2 → !Value Value {
+// (`strings`: the operands were strings. The reference then calculates in
+// a library function, whose errors have no place in the program.)
+@ __zero_error Coroutine co b strings s msg → !Value Value {
+    ? strings { ^ @ !Value Value { F ( str_lit msg ) } } {}
+    ^ ( fail [Value] co msg )
+}
+
+@ arith_nums Coroutine co i op Value a Value b2 b strings → !Value Value {
     ? ( is_bitop op ) {
         ?? ( to_int a ) {
             T x → ?? ( to_int b2 ) {
@@ -1130,8 +1154,8 @@ $ `file.nu`
     ?? ( num_pair a b2 ) {
         Ints x y → {
             ? == y 0 {
-                ? == op A_IDIV { ^ ( fail [Value] co `attempt to divide by zero` ) } {}
-                ? == op A_MOD { ^ ( fail [Value] co `attempt to perform 'n%0'` ) } {}
+                ? == op A_IDIV { ^ ( __zero_error co strings `attempt to divide by zero` ) } {}
+                ? == op A_MOD { ^ ( __zero_error co strings `attempt to perform 'n%0'` ) } {}
             } {}
             ^ @ !Value Value { T ( arith_int op x y ) }
         }
@@ -1155,7 +1179,7 @@ $ `file.nu`
                 ^ ( fail_str [i] co m )
             } {}
         } {}
-        : Value r \ ( arith_nums co op a b2 )
+        : Value r \ ( arith_nums co op a b2 F )
         ( vec_put [Value] . co st dst r )
         ^ @ !i Value { T GO_ON }
     } {}
@@ -1167,7 +1191,7 @@ $ `file.nu`
         : Value na ( __coerce a )
         : Value nb ( __coerce b2 )
         ? ! | ( is_nil na ) ( is_nil nb ) {
-            : Value r \ ( arith_nums co op na nb )
+            : Value r \ ( arith_nums co op na nb T )
             ( vec_put [Value] . co st dst r )
             ^ @ !i Value { T GO_ON }
         } {}
@@ -1306,7 +1330,9 @@ $ `file.nu`
     ^ -1
 }
 
-@ compare_error [A] Vm vm Coroutine co Value a Value c → !A Value {
+@ compare_error [A] Vm vm Coroutine co Value a Value c → !A Value { ^ ( fail_str [A] co ( __compare_text vm a c ) ) }
+
+@ __compare_text Vm vm Value a Value c → String {
     : String ta ( type_text vm a )
     : String tc ( type_text vm c )
     : String m ( string_from `attempt to compare ` )
@@ -1319,7 +1345,7 @@ $ `file.nu`
         ( string_push_str m ` with ` )
         ( string_append m tc )
     }
-    ^ ( fail_str [A] co m )
+    ^ m
 }
 
 // The jump of a comparison the loop did not decide itself.
@@ -1340,6 +1366,17 @@ $ `file.nu`
 }
 
 // a < c for library functions.
+// a < c for a library function, whose own errors have no place in the
+// program.
+@ lib_less inout Vm vm Coroutine co Value a Value c → !b Value {
+    : i r ( raw_less a c F )
+    ? >= r 0 { ^ @ !b Value { T == r 1 } } {}
+    : ~ Value mm ( find_mm vm a EV_LT )
+    ? ( is_nil mm ) { = mm ( find_mm vm c EV_LT ) } {}
+    ? ( is_nil mm ) { ^ @ !b Value { F ( str_of ( __compare_text vm a c ) ) } } {}
+    ^ @ !b Value { T ( truthy \ ( call2 vm co mm a c ) ) }
+}
+
 @ less_than inout Vm vm Coroutine co Value a Value c b or_eq → !b Value {
     : i r ( raw_less a c or_eq )
     ? >= r 0 { ^ @ !b Value { T == r 1 } } {}

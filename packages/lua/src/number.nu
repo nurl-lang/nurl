@@ -267,9 +267,10 @@ $ `stdlib/std/float.nu`
 
 @ __decimal f x i need → Decimal {
     ? == x 0.0 { ^ @ Decimal { ( vec_new [u] ) 1 } } {}
-    // Rounding the shortest digits is rounding the value, except when
-    // what is cut off is exactly a half.
-    ? & > need 0 <= need 17 {
+    // Up to 15 digits, rounding the shortest digits is rounding the value,
+    // except when what is cut off is exactly a half. (Not where the numbers
+    // are so small that they have fewer digits than that.)
+    ? & & > need 0 <= need 15 | >= x 2.2250738585072014e-308 <= x -2.2250738585072014e-308 {
         : Decimal d ( __shortest x )
         : i len ( vec_len [u] . d digits )
         ? | <= len need ! & == len + need 1 == 5 # i ( vec_at [u] . d digits need ) { ^ d } {}

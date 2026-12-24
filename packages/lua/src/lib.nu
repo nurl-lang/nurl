@@ -212,6 +212,8 @@ $ `dbglib.nu`
     : ~ String name ( string_from `=(load)` )
     ?? v {
         Str x → { = src ( string_clone . ( rc_get [LStr] x ) text ) = name ( string_clone src ) }
+        Int _x → { = src ( to_text v ) = name ( string_clone src ) }
+        Num _x → { = src ( to_text v ) = name ( string_clone src ) }
         _ → {
             : Value f \ ( arg_fun vm co b n 1 )
             : ( Vec Value ) noargs ( vec_new [Value] )
@@ -795,7 +797,7 @@ $ `dbglib.nu`
 @ __arg_co Vm vm Coroutine co i b i n i k → !( Rc Coroutine ) Value {
     ?? ( arg co b n k ) {
         Co x → { ^ @ !( Rc Coroutine ) Value { T ( rc_clone [Coroutine] x ) } }
-        _ → { ^ ( arg_type_error [( Rc Coroutine )] vm co b n k `coroutine` ) }
+        _ → { ^ ( arg_type_error [( Rc Coroutine )] vm co b n k `thread` ) }
     }
 }
 

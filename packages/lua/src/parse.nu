@@ -708,7 +708,7 @@ $ `ast.nu`
             : String w \ ( __name p )
             ? ( string_eq w ( string_from `const` ) ) { = a @ Attrib { Const } } {
                 ? ( string_eq w ( string_from `close` ) ) {
-                    ? closing { ^ ( __fail [Stat] p `multiple to-be-closed variables in local list` ) } {}
+                    ? closing { ^ ( __fail_at [Stat] p . . p lx line `multiple to-be-closed variables in local list` ) } {}
                     = closing T
                     = a @ Attrib { ToClose }
                 } {

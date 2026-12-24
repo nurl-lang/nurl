@@ -103,9 +103,11 @@ $ `vm.nu`
                     Int x → { ( string_push_int o x ) }
                     Num _x → { ( string_append o ( to_text v ) ) }
                     _ → {
-                        : String m ( string_from `invalid value (at index ` )
+                        : String m ( string_from `invalid value (` )
+                        ( string_push_str m ( type_name v ) )
+                        ( string_push_str m `) at index ` )
                         ( string_push_int m k )
-                        ( string_push_str m `) in table for 'concat'` )
+                        ( string_push_str m ` in table for 'concat'` )
                         ^ ( fail_str [Ret] co m )
                     }
                 }
@@ -192,7 +194,7 @@ $ `vm.nu`
 }
 
 @ __before inout Vm vm Coroutine co ( Vec Value ) xs i x i y Value cmp → !b Value {
-    ? ( is_nil cmp ) { ^ ( less_than vm co ( vec_at [Value] xs x ) ( vec_at [Value] xs y ) F ) } {}
+    ? ( is_nil cmp ) { ^ ( lib_less vm co ( vec_at [Value] xs x ) ( vec_at [Value] xs y ) ) } {}
     ^ @ !b Value { T ( truthy \ ( call2 vm co cmp ( vec_at [Value] xs x ) ( vec_at [Value] xs y ) ) ) }
 }
 
@@ -315,7 +317,7 @@ $ `vm.nu`
             }
             : f x \ ( arg_flt vm co b n 1 )
             : f w ? < x 0.0 ( float_ceil x ) ( float_floor x )
-            ( push_ret vm @ Value { Num w } )
+            ( push_ret vm ?? ( float_as_int w ) { T k → @ Value { Int k } F → @ Value { Num w } } )
             ( push_ret vm @ Value { Num ? ( float_is_inf x ) 0.0 - x w } )
             ^ ( many )
         }
@@ -385,7 +387,7 @@ $ `vm.nu`
                 = lo \ ( arg_int vm co b n 1 )
                 = up \ ( arg_int vm co b n 2 )
             }
-            ? > lo up { ^ ( arg_error [Ret] vm co n `interval is empty` ) } {}
+            ? > lo up { ^ ( arg_error [Ret] vm co 1 `interval is empty` ) } {}
             ^ ( int_ret + lo # i ( __project . vm seed r - # u64 up # u64 lo ) )
         }
         MathRandomSeed → {
@@ -428,13 +430,11 @@ $ `vm.nu`
 @ __extreme inout Vm vm Coroutine co i b i n b min → !Ret Value {
     ? < n 1 { ^ ( arg_error [Ret] vm co 1 `value expected` ) } {}
     : ~ i best 1
-    : f _f \ ( arg_flt vm co b n 1 )
     : ~ i k 2
     ~ <= k n {
-        : f _g \ ( arg_flt vm co b n k )
-        : Value x ( arg co b n ? min k best )
-        : Value y ( arg co b n ? min best k )
-        ? == 1 ( raw_less x y F ) { = best k } {}
+        : Value x ( mem_dup ( arg co b n ? min k best ) )
+        : Value y ( mem_dup ( arg co b n ? min best k ) )
+        ? \ ( lib_less vm co x y ) { = best k } {}
         = k + k 1
     }
     ^ ( one ( mem_dup ( arg co b n best ) ) )

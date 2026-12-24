@@ -1,0 +1,10 @@
+3	c	nil	exit	3
+nil	signal	9
+nil	exit	5
+nil	signal	15
+true	exit	0
+true	exit	0
+written 12
+true	nil
+y
+nil

@@ -101,6 +101,10 @@ $ `vm.nu`
             : ( Vec String ) argv ( vec_new [String] )
             ( vec_push [String] argv ( string_from `/bin/sh` ) )
             ( vec_push [String] argv ( string_from `-c` ) )
+            // (AGORA-1801: a command that a signal ended has no code of its
+            // own here; a shell around it gives one.)
+            ( vec_push [String] argv ( string_from `/bin/sh -c "$1"; exit $?` ) )
+            ( vec_push [String] argv ( string_from `sh` ) )
             ( vec_push [String] argv ( string_clone . ( rc_get [LStr] x ) text ) )
             ^ ( __exit_values vm ( process_run_inherit argv 0 ) )
         }

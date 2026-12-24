@@ -264,7 +264,7 @@ $ `arith.nu`
         : i line . p line
         : String m ( string_new )
         ? != 0 ( nurl_str_eq ( string_data . p name ) `break` ) {
-            ( string_push_str m `break outside a loop at line ` )
+            ( string_push_str m `break outside loop at line ` )
         } {
             ( string_push_str m `no visible label '` )
             ( string_append m . p name )

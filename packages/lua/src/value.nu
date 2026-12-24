@@ -93,15 +93,20 @@ $ `natives.nu`
 
 // ── Strings ─────────────────────────────────────────────────────────
 
+// Of a long string only some words count: the text that `..` makes in a
+// loop would be read whole each time, and it is seldom a key.
 @ hash_bytes ( Slice u ) b → i {
     : i n ( slice_len [u] b )
     : ~ i h ^^ n 0x1f3d5b79
+    : i step ? > n 1024 * 8 / n 256 8
     : ~ i k 0
     ~ <= + k 8 n {
         = h * ^^ h ( slice_u64_le b k ) 0x9E3779B97F4A7C15
         = h ^^ h >> # u64 h 29
-        = k + k 8
+        = k + k step
     }
+    // The end always counts.
+    = k ? > n 8 - n 8 0
     ~ < k n {
         = h * ^^ h # i ( slice_at [u] b k ) 0x100000001B3
         = k + k 1
