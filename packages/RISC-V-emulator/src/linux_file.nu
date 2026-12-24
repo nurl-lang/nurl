@@ -172,11 +172,9 @@ $ `proc.nu`
     ^ @ !String i { F - 0 ENAMETOOLONG }
 }
 
-// Does the path lead to somewhere the process may read? Links and `..` are
-// followed first. Only `/` separates names: a file `data\x` is not in `data`.
-@ path_allowed Proc p s path → b {
-    : String at ?? ( path_canonical ( path_new path ) ) { T c → ( string_from ( path_str c ) ) F _ → { ^ F } }
-    ( string_push_str at `/` )
+// Is a place, without links and ending in `/`, in a directory the process was
+// given? Only `/` separates names: a file `data\x` is not in `data`.
+@ __inside Proc p String at → b {
     : i n ( vec_len [Root] . p roots )
     : ~ i k 0
     ~ < k n {
@@ -184,6 +182,11 @@ $ `proc.nu`
         = k + k 1
     }
     ^ F
+}
+
+// Does the path lead there, once links and `..` have been followed?
+@ path_allowed Proc p s path → b {
+    ^ ?? ( path_canonical ( path_new path ) ) { T c → ( __inside p ( string_concat ( string_from ( path_str c ) ) ( string_from `/` ) ) ) F _ → F }
 }
 
 // Is directory k still the one the process got, and not another that has
@@ -197,20 +200,29 @@ $ `proc.nu`
 
 // Open what a guest calls `name`, for reading, when it lies in a directory it
 // was given (names.nu). The guest hears of no file it could not read either:
-// all that leads nowhere, whatever stands in the way, is ENOENT. A link can
-// lead out, so the place is looked at before anything is opened; and it can
-// lead elsewhere a moment later, so what counts is where the opened file is.
+// all that leads nowhere, whatever stands in the way, is ENOENT. The place is
+// found first; since another file can be there a moment later, what counts is
+// where the opened one is.
 @ __open_allowed Proc p String name → !PFile i {
     ~ r . p roots {
-        ?? ( root_ask r name ) { T ask → { ^ ( __open_at p ( string_data ask ) ) } F _ → {} }
+        : ?String rest ( root_rest r name )
+        ?? rest {
+            T x → {
+                : ?String place ( root_follow r x \ String at → b { ( __inside p at ) } )
+                ^ ?? place { T at → ( __open_at p ( string_data at ) ) F _ → @ !PFile i { F - 0 ENOENT } }
+            }
+            F _ → {}
+        }
     }
     ^ @ !PFile i { F - 0 ENOENT }
 }
 
-@ __open_at Proc p s path → !PFile i {
-    ? ! ( path_allowed p path ) { ^ @ !PFile i { F - 0 ENOENT } } {}
-    : PFile f ?? ( pfile_open path PFILE_READ_NOWAIT ) { T got → got F _ → { ^ @ !PFile i { F - 0 EACCES } } }
-    ? ! ( __is_allowed p path f ) { ^ @ !PFile i { F - 0 ENOENT } } {}
+// `at` ends in `/`, which only a directory may
+@ __open_at Proc p s at → !PFile i {
+    : i n ( nurl_str_len at )
+    : String path ? > n 1 ( string_substr ( string_from at ) 0 - n 1 ) ( string_from at )
+    : PFile f ?? ( pfile_open ( string_data path ) PFILE_READ_NOWAIT ) { T got → got F _ → { ^ @ !PFile i { F - 0 EACCES } } }
+    ? ! ( __is_allowed p ( string_data path ) f ) { ^ @ !PFile i { F - 0 ENOENT } } {}
     ^ @ !PFile i { T f }
 }
 

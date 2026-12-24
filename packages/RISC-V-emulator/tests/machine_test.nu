@@ -376,11 +376,11 @@ $ `../src/encode.nu`
 // a process reads only below the directories it was given
 @ spelled Tally t s from s name s want → v { ( check t name ( string_eq ( spelled_out ( string_from from ) ( string_from name ) ) ( string_from want ) ) ) }
 
-// what the host is asked for when a guest says `name`; `` for nothing
+// what a guest's `name` leaves to look for in a directory; `no` for nothing
 @ asks Tally t Root r s name s want → v {
-    : String got ?? ( root_ask r ( string_from name ) ) { T x → x F _ → ( string_new ) }
+    : String got ?? ( root_rest r ( string_from name ) ) { T x → x F _ → ( string_from `no` ) }
     ? ( string_eq got ( string_from want ) ) { ( check t name T ) ^ v } {}
-    ( check t ( nurl_str_cat4 name ` asks for "` ( string_data got ) `"` ) F )
+    ( check t ( nurl_str_cat4 name ` leaves "` ( string_data got ) `"` ) F )
 }
 
 @ test_names Tally t → v {
@@ -394,31 +394,33 @@ $ `../src/encode.nu`
 
     // /srv/data, which the guest may also call /home/me/data
     : Root r @ Root { ( string_from `/srv/data/` ) ( string_from `/home/me/data/` ) ( string_from `/home/me/` ) 0 0 }
-    ( asks t r `data/x` `/srv/data/x` )
-    ( asks t r `./data//x/../y/` `/srv/data/x/../y/` )
-    ( asks t r `/home/me/data/x` `/srv/data/x` )
-    ( asks t r `/srv/data` `/srv/data/` )
-    ( asks t r `/srv//./data/x` `/srv/data/x` )
-    ( asks t r `../me/data/x` `/srv/data/x` )
-    ( asks t r `../../srv/data/x` `/srv/data/x` )
-    ( asks t r `/srv/other` `` )
-    ( asks t r `/srv/database` `` )
-    ( asks t r `/srv/data\x` `` )
-    ( asks t r `x` `` )
+    ( asks t r `data/x` `x` )
+    ( asks t r `./data//x/../y/` `/x/../y/` )
+    ( asks t r `/home/me/data/x` `x` )
+    ( asks t r `/srv/data` `` )
+    ( asks t r `/srv//./data/x` `x` )
+    ( asks t r `../me/data/x` `x` )
+    ( asks t r `../../srv/data/x` `x` )
+    ( asks t r `/srv/other` `no` )
+    ( asks t r `/srv/database` `no` )
+    ( asks t r `/srv/data\x` `no` )
+    ( asks t r `x` `no` )
     // through something outside, or out and in again
-    ( asks t r `/srv/probe/../data/x` `` )
-    ( asks t r `probe/../data/x` `` )
-    ( asks t r `data/../data/x` `` )
-    ( asks t r `/srv/data/x/../../data/x` `` )
-    ( asks t r `/srv/data/..` `` )
+    ( asks t r `/srv/probe/../data/x` `no` )
+    ( asks t r `probe/../data/x` `no` )
+    ( asks t r `data/../data/x` `no` )
+    ( asks t r `/srv/data/x/../../data/x` `no` )
+    ( asks t r `/srv/data/..` `no` )
     // the working directory lies in it
     : Root w @ Root { ( string_from `/home/` ) ( string_from `/home/` ) ( string_from `/home/me/` ) 0 0 }
-    ( asks t w `x` `/home/me/x` )
-    ( asks t w `../you/x` `/home/me/../you/x` )
-    ( asks t w `../../home/x` `` )
+    ( asks t w `x` `me/x` )
+    ( asks t w `../you/x` `me/../you/x` )
+    ( asks t w `../../home/x` `no` )
     : Root all @ Root { ( string_from `/` ) ( string_from `/` ) ( string_from `/home/me/` ) 0 0 }
-    ( asks t all `x` `/home/me/x` )
+    ( asks t all `x` `home/me/x` )
     ( asks t all `/etc/passwd` `/etc/passwd` )
+    ( asks t all `/../etc/passwd` `/../etc/passwd` )
+    ( asks t all `../../../../x` `home/me/../../../../x` )
 }
 
 // a path without links in it, from the root on
@@ -474,6 +476,16 @@ $ `../src/encode.nu`
     ( eq t `the host still has to find every part` ( call p 56 -100 DATA 0 ) -2 )
     ( put_name p ( string_concat dir ( string_from `/.//inside` ) ) )
     ( eq t `the long way round` ( call p 57 ( call p 56 -100 DATA 0 ) 0 0 ) 0 )
+
+    // Past a link that leads out nothing is looked up, so whatever is behind it,
+    // the answer is the same; past one that stays inside `..` is where it leads.
+    : String far ( path_dirname ( string_data away ) )
+    ? ! ( linked t ( string_data far ) ( string_concat dir ( string_from `/far` ) ) ) { ^ v } {}
+    ( check t `a directory outside` ?? ( dir_create_all ( string_data ( string_concat far ( string_from `/probe` ) ) ) ) { T _ → T F _ → F } )
+    ( put_name p ( string_concat dir ( string_from `/far/probe/../../inside` ) ) )
+    ( eq t `out through a link and back by text` ( call p 56 -100 DATA 0 ) -2 )
+    ( put_name p ( string_concat dir ( string_from `/far/none/../../inside` ) ) )
+    ( eq t `the same without it` ( call p 56 -100 DATA 0 ) -2 )
 
     // given by a name whose `..` means one thing behind a link and another as
     // text: only the first counts

@@ -3,10 +3,10 @@
 //
 // The host never sees a guest's name. The name is walked by its text: from
 // the root or the working directory it has to come to a directory that was
-// given, straight, and from there on it may not leave it. What the host is
-// asked for is that directory's own path with the rest behind it. So nothing
-// outside is looked up, waited for or heard of, whatever the name says. Where
-// a link inside leads is for whoever opens the file to find out.
+// given, straight, and from there on it may not leave it. The rest is then
+// followed from that directory, one part at a time, and a part that leads out,
+// as a link can, ends it. So nothing outside is looked up for the guest, waited
+// for or heard of, whatever the name says.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/fs.nu`
@@ -54,9 +54,9 @@ $ `stdlib/std/path.nu`
     ^ at
 }
 
-// What to ask the host for when a guest says `name`, if that lies in the
-// directory; else nothing.
-@ root_ask Root r String name → ?String {
+// What lies behind the directory in `name`, as the guest says it, if the name
+// comes to the directory and stays there; else nothing.
+@ root_rest Root r String name → ?String {
     : b whole ( string_starts_with name `/` )
     : ~ String at ? whole ( string_from `/` ) ( string_clone . r from )
     // As much of `at` is the working directory, which is there. The guest may
@@ -64,21 +64,18 @@ $ `stdlib/std/path.nu`
     // whether that is there.
     : ~ i known ( string_len at )
     : ~ i depth -1  // how far below the directory, -1 while outside
-    : ~ String ask ( string_new )
+    : ~ String rest ( string_new )
     : ~ i k 0
     ~ T {
         ? < depth 0 {
             : i m ? ( string_starts_with at ( string_data . r path ) ) ( string_len . r path ) ? ( string_starts_with at ( string_data . r named ) ) ( string_len . r named ) 0
             ? > m 0 {
-                = ask ( string_clone . r path )
-                : String below ( string_substr at m - ( string_len at ) m )
-                ( string_append ask below )
-                ~ & < k ( string_len name ) == ( string_get name k ) 47 { = k + k 1 }
+                = rest ( string_substr at m - ( string_len at ) m )
+                = depth ( __parts rest )
                 ? < k ( string_len name ) {
-                    : String rest ( string_substr name k - ( string_len name ) k )
-                    ( string_append ask rest )
+                    : String more ( string_substr name k - ( string_len name ) k )
+                    ( string_append rest more )
                 } {}
-                = depth ( __parts below )
             } {}
         } {}
         ? >= k ( string_len name ) { break } {}
@@ -87,6 +84,8 @@ $ `stdlib/std/path.nu`
         ? | == ( string_len part ) 0 ( __is part `.` ) { continue } {}
         ? ( __is part `..` ) {
             ? >= depth 0 {
+                // above the root is the root
+                ? & == depth 0 == ( string_len . r path ) 1 { continue } {}
                 = depth - depth 1
                 ? < depth 0 { ^ @ ?String { F } } {}
             } {
@@ -100,7 +99,31 @@ $ `stdlib/std/path.nu`
         ( string_append at part )
         ( string_push_char at 47 )
     }
-    ^ ? < depth 0 @ ?String { F } @ ?String { T ask }
+    ^ ? < depth 0 @ ?String { F } @ ?String { T rest }
+}
+
+// Follow `rest` from the directory and return the place it leads to, without
+// links; nothing when a part of it is not there or `inside` says that it is
+// somewhere else. What comes after such a part is not looked at.
+@ root_follow Root r String rest ( @ b String ) inside → ?String {
+    : ~ String at ( string_clone . r path )
+    : ~ i k 0
+    ~ < k ( string_len rest ) {
+        : String part ( __part rest k )
+        = k + + k ( string_len part ) 1
+        ? | == ( string_len part ) 0 ( __is part `.` ) { continue } {}
+        ? ( __is part `..` ) { = at ( __above at ) } {
+            ( string_append at part )
+            // what a `/` follows is a directory, or the host says no
+            ? <= k ( string_len rest ) { ( string_push_char at 47 ) } {}
+            ?? ( path_canonical ( path_new ( string_data at ) ) ) {
+                T c → { = at ( __closed ( path_str c ) ) }
+                F _ → { ^ @ ?String { F } }
+            }
+        }
+        ? ! ( inside at ) { ^ @ ?String { F } } {}
+    }
+    ^ @ ?String { T at }
 }
 
 // the part of `name` that begins at k, up to the next `/`
