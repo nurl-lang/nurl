@@ -223,6 +223,9 @@ def kRetost : List Nat := [114, 101, 116, 111, 115, 116]
 def kLkind : List Nat := [108, 107, 105, 110, 100]
 def kRetptr : List Nat := [114, 101, 116, 112, 116, 114]
 example : [kRetlend, kLkind, kRetptr] = ["retlend", "lkind", "retptr"].map bytesOf := by decide +kernel
+/-- `ret_borrow`: `1` where a function's result is a borrow on every call. -/
+def kRetBorrow : List Nat := [114, 101, 116, 95, 98, 111, 114, 114, 111, 119]
+example : kRetBorrow = bytesOf "ret_borrow" := by decide +kernel
 example : [kI64, kMain, kEmpty, kI8p, kString] = ["i64", "main", "", "i8*", "%String"].map enc ∧ [kSink, kKeeps, kRetOwned, kRetUnowned, kRviews, kDrops,
     kReallocs, kIreallocs, kMutates, kRetdyn, kRetAlias, kVholds, kRetclo] = ["sink", "keeps", "ret_owned", "ret_unowned", "rviews",
     "drops", "reallocs", "ireallocs", "mutates", "retdyn", "ret_alias", "vholds", "retclo"].map bytesOf := by decide +kernel
@@ -2974,11 +2977,11 @@ def viewVars (rvs : VTab) (body : List (List W)) (stat : W → Bool) (n : Nat) (
 /-- (the translator's `__lends_whole`, AGORA-1105) Does a function with
     summary `sm` hand back, on every call, a parameter or a part of one as
     a value of its own owning type (`ret_alias` with `retlend` and `lkind`,
-    no `retdyn`, not `__borrowed`)? Its result is a borrow in A2
-    (`fnElab`). -/
+    no `retdyn`, not `__borrowed`; AGORA-1664: or `ret_borrow=1` for
+    `ret_alias`)? Its result is a borrow in A2 (`fnElab`). -/
 def lendsWholeB (sm : Summary) : Bool :=
-  (sm.val kRetAlias).isSome && !borrowedB sm && sm.val kRetdyn != some [49] &&
-    (sm.val kRetlend).isSome && !((sm.val kLkind).getD []).isEmpty
+  ((sm.val kRetAlias).isSome || sm.val kRetBorrow == some [49]) && !borrowedB sm && sm.val kRetdyn != some [49] &&
+    ((sm.val kRetlend).isSome || sm.val kRetBorrow == some [49]) && !((sm.val kLkind).getD []).isEmpty
 
 /-- The lines of the body that may add a variable to `__views_of`'s set,
     in order, each as the variable it adds and the variables its words name
@@ -8092,11 +8095,16 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
   -- refuses it)
   if slice && rp.isSome && !wordsBelow rp fn.np then none
   let rpAny := slice && (List.range fn.np).any (numIn rp)
-  let viaLk := (sm.val kRetAlias).isSome || (slice && (sm.val kRetlend).isSome) || rdyn
+  -- (AGORA-1664: `ret_borrow=1`, a borrow on every call, whatever else the
+  -- summary names: `rc_get`'s, a part of what a handle holds)
+  -- (of a parameter: `lkind` says which. One of a global's value has none:
+  -- its body's check says whose it is, and no stub says it, `fnStubElab`)
+  let rbor := sm.val kRetBorrow == some [49] && (sm.val kLkind).isSome
+  let viaLk := (sm.val kRetAlias).isSome || (slice && (sm.val kRetlend).isSome) || rdyn || rbor
   let lentRes := own && (viaLk || rpAny)
   let lk := (sm.val kLkind).getD []
   if lentRes && startsB fn.name closureB then none
-  if lentRes && viaLk && (((sm.val kRetlend).isNone && !rdyn) || lk.isEmpty) then none
+  if lentRes && viaLk && (((sm.val kRetlend).isNone && !rdyn && !rbor) || lk.isEmpty) then none
   let lends : List (Nat × Kind) :=
     if lentRes then
       ((List.range fn.np).filter fun j =>
@@ -8305,6 +8313,22 @@ def svrHolds (sm : Summary) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) :=
   match rt with
   | .fn _ _ => []
   | _ => (svrKs sm fn).map fun k => (k, Kind.view)
+
+/-- (AGORA-1664, the translator's `__may_lend`) The parameters, no numbers,
+    that a function's result may lend, its summary says (`lkind`, a digit
+    each, 0 never). -/
+def mayLend (sm : Summary) (fn : CoreFn) : List Nat :=
+  (((sm.val kLkind).getD []).zipIdx.filter fun e =>
+    e.1 != 48 && decide (e.2 < fn.np) && !intTy (tyD fn.rvars e.2 kEmpty)).map (·.2)
+
+/-- (AGORA-1664, the translator's `__lk_holds`) What an owned result of a
+    stub holds where its type holds a view and its summary names nothing it
+    holds, but names the parameters it may lend (`lkind`: `slice_sub`'s
+    option of a slice of its argument): a view of each. -/
+def lkHolds (sm : Summary) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) :=
+  match rt with
+  | .fn _ _ => []
+  | _ => if !rt.holdsView then [] else (mayLend sm fn).map fun j => (j, Kind.view)
 
 /-- A function of the subset as A2's `Fn` (`__fn_init`, `__lean`): its
     variables, parameters and result numbers, buffers, views or closures
@@ -8872,8 +8896,15 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     match acc with
     | .skip => .letcall 0 g [] .skip
     | _ => .seq (.letcall 0 g [] .skip) acc) s0
+  let rh := lends ++ retHolds sm params rt ++ svrHolds sm fn rt
+  let rh := freeHolds own rt (if own && rh.isEmpty then lkHolds sm fn rt else rh)
+  -- (AGORA-1664, the translator's `__may_lend`) an owned result that lends
+  -- and holds nothing, where the summary says it may lend a parameter, or
+  -- that it is a borrow of something else (`ret_borrow=1`): what a caller
+  -- keeps of it the term would not see, so no stub says it
+  if own && rh.isEmpty && (!(mayLend sm fn).isEmpty || sm.val kRetBorrow == some [49]) then none
   pure ({ params := params, resTy := rt, resOwn := own, lends := lends,
-          rholds := freeHolds own rt (lends ++ retHolds sm params rt ++ svrHolds sm fn rt),
+          rholds := rh,
           outHolds := oh, body := .seq s .panic, nvars := 0 }, [])
 
 /-- Drop exactly `n` elements, or fail if there are fewer. -/

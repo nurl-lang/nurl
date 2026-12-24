@@ -7086,15 +7086,16 @@ $ `marks.nu`
 }
 
 // (AGORA-1105) lends_whole: does `f` hand back, on every call, a parameter
-// or a part of one, as a value of its own owning type (`ret_alias` with
-// `lkind`, no `retdyn`)? Such a result is a borrow in A2 (__fn_sig_init).
+// or a part of one, as a value of its own owning type (`ret_alias`, or,
+// AGORA-1664, `ret_borrow=1`, with `lkind`, no `retdyn`)? Such a result is a
+// borrow in A2 (__fn_sig_init).
 @ __lends_whole TlMod m s f → b {
-    ? ! ( __shas m f `ret_alias` ) { ^ F } {}
+    ? ! | ( __shas m f `ret_alias` ) ( __eq ( __sval m f `ret_borrow` `` ) `1` ) { ^ F } {}
     ? ( __borrowed m f ) { ^ F } {}
     ? ( __eq ( __sval m f `retdyn` `` ) `1` ) { ^ F } {}
     // (`retlend`: the result lends; a raw string handed through, `retpass`,
     // is not lent)
-    ? ! ( __shas m f `retlend` ) { ^ F } {}
+    ? ! | ( __shas m f `retlend` ) ( __eq ( __sval m f `ret_borrow` `` ) `1` ) { ^ F } {}
     ^ > ( nurl_str_len ( __sval m f `lkind` `` ) ) 0
 }
 
@@ -9715,7 +9716,13 @@ $ `marks.nu`
     } {}
     : b lslice & sres ( __shas m name `retlend` )
     // (AGORA-1187: …nor here, __lends_sink_only)
-    : b vialk & ! sinko | | ( __shas m name `ret_alias` ) lslice rdyn
+    // (AGORA-1664: `ret_borrow=1`, a borrow on every call, whatever else the
+    // summary names: rc_get's and arc_get's, a part of what a handle holds)
+    // (…of a parameter, that is: `lkind` says which. One of a global's value
+    // (a lock's share in a struct) has none: its body's check says whose it
+    // is, and no stub says it)
+    : b rbor & ( __eq ( __sval m name `ret_borrow` `` ) `1` ) ( __shas m name `lkind` )
+    : b vialk & ! sinko | | | ( __shas m name `ret_alias` ) lslice rdyn rbor
     ? & & | vialk rp ! bor . t res_own {
         // (AGORA-1105) a result that hands back a parameter, or a part of
         // one, on every call (`lkind`, a digit per parameter: 0 never, 1
@@ -9726,7 +9733,7 @@ $ `marks.nu`
         : s lk ( __sval m name `lkind` `` )
         // (closure code: its interface's result is owned, and `lkind` counts
         // the code's parameters, environment included or not: not translated)
-        ? | . t closure & vialk | == 0 ( nurl_str_len lk ) ! | ( __shas m name `retlend` ) rdyn {
+        ? | . t closure & vialk | == 0 ( nurl_str_len lk ) ! | | ( __shas m name `retlend` ) rdyn rbor {
             ? | lslice rp { ^ @ !v String { F ( __u m p `a lent slice handed back` ) } } {}
             ^ @ !v String { F ( __u m p ( string_data ( __f1 `a result aliasing parameter %` ( __sval m name `ret_alias` `` ) ) ) ) }
         } {}
@@ -10353,6 +10360,38 @@ $ `marks.nu`
         = j + j 1
     }
     ^ @ !String String { T out }
+}
+
+// (AGORA-1664) What an owned result of a stub holds where its type holds a
+// view and its summary names nothing it holds, but names the parameters it
+// may lend (`lkind`: slice_sub's option of a slice of its argument): a view
+// of each. (C.Elab's lkHolds.)
+@ __lk_holds TlMod m TlSt t → String {
+    : String out ( string_new )
+    ? | ! ( __has ( string_data . t res_ty ) `(.slice` ) ( __sw ( string_data . t res_ty ) `(.fn ` ) { ^ out } {}
+    : s lk ( __sval m ( __name m . t p ) `lkind` `` )
+    : ( Slice u ) b ( slice_of_str lk )
+    : ~ i j 0
+    ~ & < j ( slice_len [u] b ) < j ( __np m . t p ) {
+        ? & != ( slice_byte b j ) 48 ! ( __int_ty ( __vtyd m . t p j `` ) ) {
+            ? > ( string_len out ) 0 { ( string_push_str out `, ` ) } {}
+            ( string_push_str out ( string_data ( __f1 `(%, .view)` ( string_data ( __ns j ) ) ) ) )
+        } {}
+        = j + j 1
+    }
+    ^ out
+}
+
+// (AGORA-1664) Does the summary of function `p` say its result may lend a
+// parameter that is no number (`lkind`, a digit each, 0 never)?
+@ __may_lend TlMod m i p → b {
+    : ( Slice u ) b ( slice_of_str ( __sval m ( __name m p ) `lkind` `` ) )
+    : ~ i j 0
+    ~ & < j ( slice_len [u] b ) < j ( __np m p ) {
+        ? & != ( slice_byte b j ) 48 ! ( __int_ty ( __vtyd m p j `` ) ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
 }
 
 @ __fn_lends TlSt t → String {
@@ -11963,7 +12002,14 @@ $ `marks.nu`
         = q - q 1
     }
     : String body ( __f1 `(.seq % .panic)` ( string_data s ) )
-    : String rh ( __free_holds own ( string_data . t res_ty ) \ ( __rholds m t lends ) )
+    : String rh0 \ ( __rholds m t lends )
+    : String rh ( __free_holds own ( string_data . t res_ty ) ? & . t res_own == 0 ( string_len rh0 ) ( __lk_holds m t ) rh0 )
+    // (AGORA-1664) An owned result that lends nothing and holds nothing,
+    // where the summary says it may lend a parameter (`lkind`), or that it
+    // is a borrow of something else (`ret_borrow=1`): what a caller keeps
+    // of it past its source's end the term would not see, so no stub says
+    // it. (C.Elab's fnStubElab.)
+    ? & & . t res_own == 0 ( string_len rh ) | ( __may_lend m p ) ( __eq ( __sval m ( __name m p ) `ret_borrow` `` ) `1` ) { ^ @ !String String { F ( __u m p `stub: a result that may be lent, as a value of the caller's own` ) } } {}
     : String a ( __f5 `{ params := [%], resTy := %, resOwn := %, lends := [%], rholds := [%],\n` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) ( string_data rh ) )
     // (what its `inout` parameters are left holding: the real function's,
     // which the stub's signature is, `SameSig`; a closure code's, its
