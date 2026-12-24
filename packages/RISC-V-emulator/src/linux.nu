@@ -439,6 +439,13 @@ $ `linux_file.nu`
 
 // Run the process until it ends or `limit` instructions have retired.
 @ proc_run Proc p i limit → ProcEnd {
+    : ProcEnd e ( __run p limit )
+    // one that has ended has no files open, however long its host keeps it
+    ?? e { OutOfFuel → {} _ → { ( vec_clear [GFile] . p files ) } }
+    ^ e
+}
+
+@ __run Proc p i limit → ProcEnd {
     : Machine m . p m
     : i start ( machine_retired m )
     ~ T {

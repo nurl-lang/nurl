@@ -923,6 +923,7 @@ $ `../src/encode.nu`
     ( reg_set . p m 17 93 )
     ( proc_run p 10 )
     ( check t `so does the last` == ( hg . . p m hart H_RES ) -1 )
+    ( eq t `and closes the files` ( vec_len [GFile] . p files ) 0 )
 
     // another page in the place of the one it was made on
     : Machine m ( small ( vec4 ( encode OP_LR_D 5 11 0 0 ) ( encode OP_SC_D 6 11 5 0 ) ( encode OP_EBREAK 0 0 0 0 ) 0 ) ( RX ) )
