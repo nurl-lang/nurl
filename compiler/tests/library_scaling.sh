@@ -33,6 +33,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 CLANG="${CLANG:-clang}"
 NURLC="${NURLC:-$ROOT/build/nurlc}"
+# (the compile runs elsewhere: a relative override is the caller's path)
+case "$NURLC" in /*) ;; *) NURLC="$PWD/$NURLC" ;; esac
 
 [ -x "$NURLC" ] || { echo "library_scaling: no nurlc — run ./build.sh" >&2; exit 2; }
 if [ "$(uname -s)" != Linux ] || ! command -v "$CLANG" > /dev/null; then
