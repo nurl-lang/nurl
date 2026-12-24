@@ -42,6 +42,7 @@ $ `autoenc.nu`
 $ `forecast.nu`
 $ `store.nu`
 $ `stdlib/std/arc.nu`
+$ `jsonin.nu`
 
 // ── Types ─────────────────────────────────────────────────────────────
 
@@ -163,7 +164,7 @@ $ `stdlib/std/arc.nu`
 
 // Ingest timestamp of a stored raw record (0 if unparsable).
 @ _an_line_ts s line → i {
-    : !Json JsonError r ( json_parse line )
+    : !Json JsonError r ( an_json_parse line )
     ?? r {
         T j → {
             : i ts ( _an_jint j `timestamp` 0 )
@@ -469,7 +470,7 @@ $ `stdlib/std/arc.nu`
     ~ & ok < k n {
         ?? ( vec_get [String] . mo lines k ) {
             T l → {
-                : !Json JsonError jr ( json_parse ( string_data l ) )
+                : !Json JsonError jr ( an_json_parse ( string_data l ) )
                 ?? jr {
                     T j → {
                         : !EncPoint String er ( anomaly_preprocess_ro . mo meta j )
@@ -584,7 +585,7 @@ $ `stdlib/std/arc.nu`
         : ~ b fgot F
         ?? ( vec_get [String] . mo lines k ) {
             T l → {
-                : !Json JsonError jr ( json_parse ( string_data l ) )
+                : !Json JsonError jr ( an_json_parse ( string_data l ) )
                 ?? jr {
                     T j → {
                         : !EncPoint String er ( anomaly_preprocess_ro . mo meta j )
@@ -1054,7 +1055,7 @@ $ `stdlib/std/arc.nu`
     : ~ b got F
     ?? ( vec_get [String] . mo lines k ) {
         T l → {
-            : !Json JsonError jr ( json_parse ( string_data l ) )
+            : !Json JsonError jr ( an_json_parse ( string_data l ) )
             ?? jr {
                 T j → {
                     : !EncPoint String er ( anomaly_preprocess_ro . mo meta j )
@@ -1556,7 +1557,7 @@ $ `stdlib/std/arc.nu`
     ~ < k n {
         ?? ( vec_get [String] . mo lines k ) {
             T l → {
-                : !Json JsonError jr ( json_parse ( string_data l ) )
+                : !Json JsonError jr ( an_json_parse ( string_data l ) )
                 ?? jr {
                     T j → {
                         : !EncPoint String er ( anomaly_preprocess_ro . mo meta j )
@@ -1619,7 +1620,7 @@ $ `stdlib/std/arc.nu`
     ~ < k n {
         ?? ( vec_get [String] . mo lines k ) {
             T l → {
-                : !Json JsonError jr ( json_parse ( string_data l ) )
+                : !Json JsonError jr ( an_json_parse ( string_data l ) )
                 ?? jr {
                     T j → {
                         : !EncPoint String er ( anomaly_preprocess . mo meta j )
@@ -2158,7 +2159,7 @@ $ `stdlib/std/arc.nu`
     ~ < k n {
         ?? ( vec_get [String] . mo lines k ) {
             T l → {
-                : !Json JsonError jr ( json_parse ( string_data l ) )
+                : !Json JsonError jr ( an_json_parse ( string_data l ) )
                 ?? jr {
                     T j → {
                         : !EncPoint String er ( anomaly_preprocess . mo meta j )
@@ -3832,7 +3833,7 @@ $ `stdlib/std/arc.nu`
 @ model_point_json Model mo i at → ?Json {
     ?? ( vec_get [String] . mo lines at ) {
         T l → {
-            : !Json JsonError jr ( json_parse ( string_data l ) )
+            : !Json JsonError jr ( an_json_parse ( string_data l ) )
             ?? jr {
                 T j → { ^ @ ?Json { T j } }
                 F _ → { ^ @ ?Json { F } }

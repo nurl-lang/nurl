@@ -69,6 +69,7 @@ $ `sources.nu`
 $ `mcp.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/core/slice.nu`
+$ `jsonin.nu`
 
 // The store root every handler uses, and the directory holding the
 // dashboard HTML (modelmanager.html, etc; empty = static serving disabled,
@@ -223,7 +224,7 @@ $ `stdlib/core/slice.nu`
 // Request body as parsed JSON, or None.
 @ __an_body_json HttpRequest req → ?Json {
     : String txt ( bytes_to_str . req body )
-    : !Json JsonError r ( json_parse ( string_data txt ) )
+    : !Json JsonError r ( an_json_parse ( string_data txt ) )
     ?? r {
         T j → { ^ @ ?Json { T j } }
         F _ → { ^ @ ?Json { F } }
@@ -1246,7 +1247,7 @@ $ `stdlib/core/slice.nu`
         = ki + ki 1
         ?? ( vec_get [String] pts k ) {
             T l → {
-                : !Json JsonError jr ( json_parse ( string_data l ) )
+                : !Json JsonError jr ( an_json_parse ( string_data l ) )
                 ?? jr {
                     T j → {
                         ( json_arr_push idxs ( json_int k ) )
@@ -1446,7 +1447,7 @@ $ `stdlib/core/slice.nu`
             ?? ( vec_get [String] pts k ) {
                 T l → {
                     ? want_fields {
-                        : !Json JsonError jr ( json_parse ( string_data l ) )
+                        : !Json JsonError jr ( an_json_parse ( string_data l ) )
                         ?? jr {
                             T j → {
                                 : Json row ( __an_project_row j fields )
@@ -1492,7 +1493,7 @@ $ `stdlib/core/slice.nu`
                 = ki + ki 1
                 ?? ( vec_get [String] pts k ) {
                     T l → {
-                        : !Json JsonError jr ( json_parse ( string_data l ) )
+                        : !Json JsonError jr ( an_json_parse ( string_data l ) )
                         ?? jr {
                             T j → {
                                 : ( Vec String ) keys ( json_obj_keys j )
@@ -1531,7 +1532,7 @@ $ `stdlib/core/slice.nu`
             = ki + ki 1
             ?? ( vec_get [String] pts k ) {
                 T l → {
-                    : !Json JsonError jr ( json_parse ( string_data l ) )
+                    : !Json JsonError jr ( an_json_parse ( string_data l ) )
                     ?? jr {
                         T j → {
                             = ci 0
@@ -3592,7 +3593,7 @@ $ `stdlib/core/slice.nu`
     : ~ Json spec ( json_obj_new )
     : String tq ( __an_query_str . req query `time` )
     ? > ( string_len tq ) 0 {
-        : !Json JsonError tj ( json_parse ( string_data tq ) )
+        : !Json JsonError tj ( an_json_parse ( string_data tq ) )
         ?? tj {
             T j → { ? ( json_is_obj j ) { = spec j } {} }
             F _ → {}
@@ -4016,7 +4017,7 @@ $ `stdlib/core/slice.nu`
                         : String path ( orgfiles_path org ( string_data fname ) )
                         ?? ( read_file ( string_data path ) ) {
                             T txt → {
-                                ?? ( json_parse ( string_data txt ) ) {
+                                ?? ( an_json_parse ( string_data txt ) ) {
                                     T res → {
                                         ?? ( json_obj_get res `points` ) { T pts → { ( json_obj_set o `points` ( json_clone pts ) ) } F _ → {} }
                                         ?? ( json_obj_get res `time` ) { T tj → { ( json_obj_set o `time` ( json_clone tj ) ) } F _ → {} }
@@ -4091,7 +4092,7 @@ $ `stdlib/core/slice.nu`
     : ~ Json spec ( json_obj_new )
     : String tq ( __an_query_str . req query `time` )
     ? > ( string_len tq ) 0 {
-        ?? ( json_parse ( string_data tq ) ) {
+        ?? ( an_json_parse ( string_data tq ) ) {
             T j → { ? ( json_is_obj j ) { = spec j } {} }
             F _ → {}
         }

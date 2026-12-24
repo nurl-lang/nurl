@@ -36,6 +36,7 @@ $ `model.nu`
 $ `score.nu`
 $ `aegpu.nu`
 $ `deps/mlp/src/mlp.nu`
+$ `jsonin.nu`
 
 // ── The trained artifact ──────────────────────────────────────────────
 
@@ -403,7 +404,7 @@ $ `deps/mlp/src/mlp.nu`
 }
 
 @ ae_from_json_str s src → ?AeModel {
-    : !Json JsonError r ( json_parse src )
+    : !Json JsonError r ( an_json_parse src )
     ?? r {
         F _ → { ^ @ ?AeModel { F } }
         T j → {

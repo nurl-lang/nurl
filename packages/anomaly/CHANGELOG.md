@@ -2,14 +2,14 @@
 
 ## [0.36.12] — 2026-12-24
 
-### Fixed
+### Changed
 
-- **An imported JSON row, and a record of an HTTP source, is read member by
-  member**, not by asking for each of its names again: a member whose name
-  holds a zero byte is found. Of members with one name the first counts, as
-  before.
-- **A point with a feature whose name holds a zero byte is refused** with that
-  reason. The feature was read under the name's first part.
+- **JSON from outside is read through one function**, `an_json_parse`
+  (`src/jsonin.nu`), which ends a member's name at its first zero byte and of the
+  members with one name after that keeps the first. That is how names were
+  found before; the library's lookup compares whole names now, and a member
+  `a\u0000b` would have been listed and not found. JSON without `\u0000` in it
+  is parsed as before.
 
 ## [0.36.11] — 2026-12-19
 

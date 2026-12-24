@@ -30,6 +30,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/ext/json.nu`
 $ `imptime.nu`
 $ `stdlib/core/slice.nu`
+$ `jsonin.nu`
 
 // A file bigger than this is refused before it is parsed. Generous enough
 // for years of minute-resolution history, small enough that a mistaken
@@ -216,19 +217,6 @@ $ `stdlib/core/slice.nu`
     ^ @ ?Json { T j }
 }
 
-// `f` with every member of `o` in order, as it lies there: one whose name
-// holds a zero byte cannot be asked for by name. A name here ends at that byte,
-// and of the members with one name the first counts.
-@ _imp_members Json o ( @ v s Json ) f → v {
-    : Json seen ( json_obj_new )
-    ( json_obj_each o \ s key Json v → v {
-        ? ! ( json_obj_has seen key ) {
-            ( json_obj_set seen key @ Json { JNull } )
-            ( f key v )
-        } {}
-    } )
-}
-
 // A JSON row goes through the same cell rule as a CSV row: a string that
 // is a missing marker or blank is no field, a string that reads as a
 // number is a number, a JSON null is no field. An exporter that writes
@@ -237,16 +225,32 @@ $ `stdlib/core/slice.nu`
 // text feature. Returns a fresh object.
 @ __imp_norm_row Json row → Json {
     : Json out ( json_obj_new )
-    ( _imp_members row \ s key Json v → v {
-        ? ( json_is_str v ) {
-            ?? ( __imp_cell ( json_str_data v ) ) {
-                T c → { ( json_obj_set out key c ) }
-                F _ → {}
+    : ( Vec String ) keys ( json_obj_keys row )
+    : i n ( vec_len [String] keys )
+    : ~ i k 0
+    ~ < k n {
+        ?? ( vec_get [String] keys k ) {
+            T key → {
+                ?? ( json_obj_get row ( string_data key ) ) {
+                    T v → {
+                        ? ( json_is_str v ) {
+                            ?? ( __imp_cell ( json_str_data v ) ) {
+                                T c → { ( json_obj_set out ( string_data key ) c ) }
+                                F _ → {}
+                            }
+                        } {
+                            ? ( json_is_null v ) {} {
+                                ( json_obj_set out ( string_data key ) ( json_clone v ) )
+                            }
+                        }
+                    }
+                    F _ → {}
+                }
             }
-        } {
-            ? ( json_is_null v ) {} { ( json_obj_set out key ( json_clone v ) ) }
+            F _ → {}
         }
-    } )
+        = k + k 1
+    }
     ^ out
 }
 
@@ -376,7 +380,7 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __imp_parse_json s text → ImportParse {
-    : !Json JsonError pr ( json_parse text )
+    : !Json JsonError pr ( an_json_parse text )
     ?? pr {
         F _ → { ^ ( __imp_fail `the file is not valid JSON` ) }
         T doc → {
@@ -429,7 +433,7 @@ $ `stdlib/core/slice.nu`
                 : String t ( __imp_trimmed ( string_data l ) )
                 ? > ( string_len t ) 0 {
                     ? >= ( vec_len [Json] rows ) ANOM_IMPORT_MAX_ROWS {} {
-                        : !Json JsonError r ( json_parse ( string_data t ) )
+                        : !Json JsonError r ( an_json_parse ( string_data t ) )
                         ?? r {
                             T j → {
                                 ? ( json_is_obj j ) { ( vec_push [Json] rows ( __imp_norm_row j ) ) } {

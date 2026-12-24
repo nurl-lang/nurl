@@ -31,6 +31,7 @@ $ `stdlib/std/time.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/core/slice.nu`
+$ `jsonin.nu`
 
 // ── Column kinds ──────────────────────────────────────────────────────
 
@@ -771,8 +772,7 @@ $ `stdlib/core/slice.nu`
                             } {
                             }
                         }
-                        // (A name that holds a zero byte is no feature's.)
-                        F _ → { = err ( string_from `a feature's name holds a zero byte` ) }
+                        F _ → {}
                     }
                 }
             }
@@ -1680,7 +1680,7 @@ $ `stdlib/core/slice.nu`
 
 // Convenience: JSON text → metadata; None on parse or shape errors.
 @ meta_from_json_str s src → ?Meta {
-    : !Json JsonError r ( json_parse src )
+    : !Json JsonError r ( an_json_parse src )
     ?? r {
         T j → {
             : ?Meta mm ( meta_from_json j )

@@ -39,6 +39,7 @@ $ `store.nu`
 $ `dynamic.nu`
 $ `importer.nu`
 $ `orgfiles.nu`
+$ `jsonin.nu`
 
 : f ANA_TARGET_RATE 0.01
 : i ANA_MIN_ROWS 10
@@ -171,7 +172,7 @@ $ `orgfiles.nu`
     : ~ ? Json out @ ?Json { F @ Json { JNull } }
     ?? ( read_file ( string_data p ) ) {
         T txt → {
-            ?? ( json_parse ( string_data txt ) ) {
+            ?? ( an_json_parse ( string_data txt ) ) {
                 T j → { ? ( json_is_obj j ) { = out @ ?Json { T j } } {} }
                 F _ → {}
             }
