@@ -363,7 +363,7 @@ A connection goes back to its pool rolled back. When more than plain
 queries ran on it (a script, a `SET`, a `CREATE`, a `DO`, a `SELECT … INTO`), it is also cleared
 with `DISCARD ALL`, one more round trip.
 
-API:
+The API. A name that this page does not mention is not part of it, and may change:
 
 ```
 ( pg_connect cfg )                        → !PgConn PgError     cfg: a PgConfig, see Settings
