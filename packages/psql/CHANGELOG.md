@@ -1,6 +1,28 @@
 # Changelog
 
-## [0.13.0] — 2026-12-25
+## [0.14.0] — unreleased
+
+Requires NURL 0.106.0.
+
+### Added
+
+- `sslrootcert` and `sslmode=verify-ca`: a private CA, or a server's own certificate, trusted in place of the system's store. `. cfg roots`, `pg_roots_file`.
+- Client certificates: `sslcert` and `sslkey`, `. cfg ident`, `pg_ident_file`.
+- Logins bound to the TLS connection (SCRAM-SHA-256-PLUS), when the server offers it; `channel_binding=require` takes no other.
+- `sslnegotiation=direct`: TLS from the first byte, for PostgreSQL 17 and newer.
+- A password that is not ASCII is prepared as PostgreSQL does it (SASLprep), so that one typed another way is the same.
+- The command has `--sslrootcert` (`$PGSSLROOTCERT`).
+
+### Changed
+
+- `sslmode=require` with `sslrootcert` checks the certificate's chain, as libpq does.
+- A server that answers the login with a nonce that is not an answer to ours, or asks for more than ten million rounds of hashing, is refused with `PgAuth`.
+
+### Fixed
+
+- With NURL 0.106.0, TLS connections opened from several threads at the same time no longer crash the program, and a server that asks for a client certificate which there is not one of goes on without it.
+
+## [0.13.0] — unreleased
 
 Requires NURL 0.105.0.
 

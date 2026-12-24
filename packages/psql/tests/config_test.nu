@@ -16,7 +16,7 @@ $ `src/pg.nu`
 }
 
 @ mode_name PgSslMode m → s {
-    ^ ?? m { PgSslDisable → `disable` PgSslPrefer → `prefer` PgSslRequire → `require` PgSslVerifyFull → `verify-full` }
+    ^ ?? m { PgSslDisable → `disable` PgSslPrefer → `prefer` PgSslRequire → `require` PgSslVerifyCa → `verify-ca` PgSslVerifyFull → `verify-full` }
 }
 
 // Every setting in one line, or the error's kind.
@@ -81,12 +81,20 @@ $ `src/pg.nu`
     ( refused `db.example.com` )
     ( refused `` )
     ( refused `postgres:///app` )
-    ( refused `postgres://me:hunter2@db/app?sslmode=verify-ca` )
+    ( reads `postgres://db/app?sslmode=verify-ca` `postgres||db|5432|app|verify-ca||10000` )
+    ( reads `postgres://db/app?sslmode=verify-full&sslrootcert=system&channel_binding=require&sslnegotiation=direct` `postgres||db|5432|app|verify-full||10000` )
+    ( refused `postgres://me:hunter2@db/app?sslrootcert=system` )
+    ( refused `postgres://me:hunter2@db/app?sslmode=verify-ca&sslrootcert=system` )
+    ( refused `postgres://me:hunter2@db/app?sslcert=client.pem` )
+    ( refused `postgres://me:hunter2@db/app?sslkey=client.key` )
+    ( refused `postgres://me:hunter2@db/app?sslcert=no/client.pem&sslkey=no/client.key` )
+    ( refused `postgres://me:hunter2@db/app?sslnegotiation=yes` )
+    ( refused `postgres://me:hunter2@db/app?channel_binding=1` )
     ( refused `postgres://me:hunter2@db/app?sslmode=allow` )
     ( refused `postgres://me:hunter2@db/app?sslmode=` )
     ( refused `postgres://me:hunter2@db/app?sslmode` )
     ( refused `postgres://me:hunter2@db/app?SSLMODE=require` )
-    ( refused `postgres://me:hunter2@db/app?sslrootcert=ca.pem` )
+    ( refused `postgres://me:hunter2@db/app?sslmode=verify-ca&sslrootcert=no/ca.pem` )
     ( refused `postgres://me:hunter2@db/app?connect_timeout=5s` )
     ( refused `postgres://me:hunter2@db/app?connect_timeout=-1` )
     ( refused `postgres://me:hunter2@db/app?connect_timeout=86401` )
@@ -117,6 +125,16 @@ $ `src/pg.nu`
     = . c user ( string_from `me` )
     = . c database ( url_percent_decode `a%00b` )
     ( unusable `a zero byte in the database` c )
+    = . c database ( string_new )
+    = . c sslmode # PgSslMode PgSslVerifyCa
+    ( unusable `verify-ca without roots` c )
+    = . c sslmode # PgSslMode PgSslPrefer
+    = . c direct_tls T
+    ( unusable `direct TLS that is only preferred` c )
+    = . c direct_tls F
+    = . c sslmode # PgSslMode PgSslDisable
+    = . c binding # PgBinding PgBindRequire
+    ( unusable `a login bound to TLS without TLS` c )
 
     ? > g_fail 0 { ( nurl_print `FAILED\n` ) ^ 1 } {}
     ( nurl_print `all passed\n` )

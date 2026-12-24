@@ -93,12 +93,14 @@ wire() {
     build wire tests/wire_test.nu 1 & pids+=($!)
     build hostile tests/hostile_test.nu 1 & pids+=($!)
     build config tests/config_test.nu 1 & pids+=($!)
+    build login tests/login_test.nu 1 & pids+=($!)
     refuses tests/refused_spawn.nu "NotSend\|not Send" & pids+=($!)
     refuses tests/refused_row.nu "holds a view of" & pids+=($!)
     join "${pids[@]}"
     limited "$WORK/wire"
     limited "$WORK/hostile"
     limited "$WORK/config"
+    limited "$WORK/login"
 }
 
 # A program the compiler has to refuse, and why.
@@ -130,6 +132,21 @@ build_quickstart() {
     echo "built README quick start"
 }
 
+# certificates HASH — into the current directory: a CA, one for the server
+# (`localhost`) and one for the role nurl_cert signed by it, and one that has
+# nothing to do with them.
+certificates() {
+    local name key=(-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes)
+    as_pg openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=nurl test CA" -addext "keyUsage=critical,keyCertSign" -keyout ca.key -out ca.crt &&
+        as_pg openssl req -x509 "${key[@]}" -days 2 -subj "/CN=localhost" -keyout other.key -out other.crt &&
+        echo "subjectAltName=DNS:localhost" | as_pg tee san >/dev/null || return 1
+    for name in localhost client; do
+        as_pg openssl req "${key[@]}" -subj "/CN=$([ $name = client ] && echo nurl_cert || echo $name)" -keyout $name.key -out $name.csr &&
+            as_pg openssl x509 -req -in $name.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 "-$1" -extfile san -out $name.crt || return 1
+    done
+    as_pg chmod 600 ./*.key
+}
+
 # start_cluster NAME BIN PORT
 start_cluster() {
     local c="$WORK/pg-$1" bin="$2" port="$3"
@@ -143,16 +160,26 @@ start_cluster() {
             cat "$c/init.log" >&2
             exit 1
         }
-        as_pg openssl req -new -x509 -days 2 -nodes -subj "/CN=localhost" \
-            -keyout "$c/data/server.key" -out "$c/data/server.crt" >/dev/null 2>&1
-        as_pg chmod 600 "$c/data/server.key"
+        as_pg mkdir "$c/certs" && cd "$c/certs"
+        # Three hashes among the majors: a login is bound to the certificate
+        # by the hash that it is signed with.
+        certificates "$(printf '%s\n' sha256 sha384 sha512 | sed -n "$((port % 3 + 1))p")" >"$c/certs.log" 2>&1 || {
+            cat "$c/certs.log" >&2
+            exit 1
+        }
+        cd "$c"
+        printf '%s\n' "hostssl all nurl_cert all cert" "host all nurl_trust all trust" "host all all all scram-sha-256" |
+            as_pg tee "$c/data/pg_hba.conf" >/dev/null
         printf '%s\n' "port = $port" "listen_addresses = '127.0.0.1'" "unix_socket_directories = '$c'" \
-            "ssl = on" "fsync = off" | as_pg tee -a "$c/data/postgresql.conf" >/dev/null
+            "ssl = on" "ssl_cert_file = '$c/certs/localhost.crt'" "ssl_key_file = '$c/certs/localhost.key'" \
+            "ssl_ca_file = '$c/certs/ca.crt'" "fsync = off" | as_pg tee -a "$c/data/postgresql.conf" >/dev/null
         [ ! -e "$WORK/stopping" ] || exit 1
         as_pg "$bin/pg_ctl" -D "$c/data" -l "$c/data/server.log" -w start >/dev/null || {
             cat "$c/data/server.log" >&2
             exit 1
         }
+        printf 'CREATE ROLE %s LOGIN;\n' nurl_cert nurl_trust nurl_typed |
+            PGPASSWORD=secret "$bin/psql" -q -h 127.0.0.1 -p "$port" -U nurl -d postgres
     )
 }
 
@@ -180,6 +207,7 @@ live_checks() {
     limited "$WORK/copy" || { echo "FAIL copy_test exited with $?"; return 1; }
     limited "$WORK/types" || { echo "FAIL types_test exited with $?"; return 1; }
     limited "$WORK/listen" || { echo "FAIL listen_test exited with $?"; return 1; }
+    limited "$WORK/secure" || { echo "FAIL secure_test exited with $?"; return 1; }
     limited "$WORK/cancel" || { echo "FAIL cancel_test exited with $?"; return 1; }
     local out url rc
     out="$(PGPASSWORD="$PSQL_TEST_PASSWORD" limited "$WORK/psql" -h "$PSQL_TEST_HOST" -p "$PSQL_TEST_PORT" \
@@ -213,6 +241,7 @@ live_checks() {
 live_one() {
     if start_cluster "$1" "$2" "$3" >"$WORK/out-$1" 2>&1 && (
         export PSQL_TEST_HOST=127.0.0.1 PSQL_TEST_PORT="$3" PSQL_TEST_USER=nurl PSQL_TEST_PASSWORD=secret PSQL_TEST_DB=postgres
+        export PSQL_TEST_CERTS="$WORK/pg-$1/certs"
         live_checks
     ) >>"$WORK/out-$1" 2>&1; then
         echo "PostgreSQL $1: $(grep -c '^ok' "$WORK/out-$1") checks passed"
@@ -245,6 +274,7 @@ live() {
     build cancel tests/cancel_test.nu 1 & pids+=($!)
     build types tests/types_test.nu 1 & pids+=($!)
     build listen tests/listen_test.nu 1 & pids+=($!)
+    build secure tests/secure_test.nu 1 & pids+=($!)
     build psql src/main.nu & pids+=($!)
     build_quickstart & pids+=($!)
     join "${pids[@]}"

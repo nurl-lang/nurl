@@ -12,6 +12,7 @@ $ `stdlib/std/random.nu`
 $ `err.nu`
 $ `config.nu`
 $ `cancel.nu`
+$ `saslprep.nu`
 $ `scram.nu`
 $ `pgwire.nu`
 $ `query.nu`
@@ -829,29 +830,13 @@ $ `stdlib/std/arc.nu`
     ^ ok
 }
 
-// SCRAM-SHA-256 exchange. Returns 1 on the messages being sent OK; the
-// final server-signature check happens when SASLFinal arrives.
-@ __pg_scram_init inout PgConnImpl c String cfb → i {
-    : String full ( string_with_cap + 8 ( string_len cfb ) )
-    ( string_push_str full `n,,` )
-    ( string_push_str full ( string_data cfb ) )
-    : ( Vec u ) payload ( vec_new [u] )
-    ( __push_cstr payload `SCRAM-SHA-256` )
-    ( pgw_put32 payload ( string_len full ) )
-    ( __push_strv payload full )
-    : i ok ( __pg_send_typed c 112 payload )
-    ^ ok
-}
-
 // Run the whole startup→auth→ReadyForQuery sequence. `plain_fallback`:
-// sslmode=prefer found no TLS — a password goes only through SCRAM.
-@ __pg_authenticate inout PgConnImpl c s user s password b plain_fallback → !v PgError {
-    : ( Vec u ) pwbytes ( vec_new [u] )
-    ( __push_raw pwbytes password )
-
-    : String scram_nonce ( rand_hex_str 18 )
-    : String scram_cfb ( scram_client_first_bare ( string_data scram_nonce ) )
-    : ~ String scram_expect ( string_with_cap 0 )
+// sslmode=prefer found no TLS — a password goes only through SCRAM. `bound` is
+// what a login can be bound to (scram.nu); with `must` no other login will do.
+@ __pg_authenticate inout PgConnImpl c s user s password b plain_fallback ( Vec u ) bound b must → !v PgError {
+    : String nonce ( rand_hex_str 18 )
+    : ~ ? PgScram scram @ ?PgScram { F }
+    : ~ String expected ( string_new )
 
     // The steps come in order: SASL (1), Continue (2), Final (3), whose
     // signature is the server's proof that it knows the password, and only
@@ -883,13 +868,14 @@ $ `stdlib/std/arc.nu`
                 ? | authed & != sasl 0 | == sub 3 == sub 5 { = done 1 = rc 2 = authed F } {
                     ? == sub 0 {
                         // AuthenticationOk: keep reading until Z.
-                        ? | == sasl 0 == sasl 3 { = authed T } { = done 1 = rc 2 }
+                        ? | & == sasl 0 ! must == sasl 3 { = authed T } { = done 1 = rc 2 }
                     } {}
                     ? | == sub 3 == sub 5 {
                         // Cleartext (3) and MD5 (5) hand whoever asks the
                         // password, or a hash of it to crack offline: never
                         // to a server reached by falling back from TLS.
                         ? plain_fallback { = done 1 = rc 5 } {}
+                        ? & must == done 0 { = done 1 = rc 6 } {}
                     } {}
                     ? & == sub 3 == done 0 {
                         ? == ( nurl_str_len password ) 0 { = done 1 = rc 4 } {
@@ -906,7 +892,23 @@ $ `stdlib/std/arc.nu`
                     } {}
                     ? == sub 10 {
                         ? == ( nurl_str_len password ) 0 { = done 1 = rc 4 } {
-                            ? != sasl 0 { = done 1 = rc 2 } { = sasl 1 : i _o ( __pg_scram_init c scram_cfb ) }
+                            ? != sasl 0 { = done 1 = rc 2 } {
+                                = sasl 1
+                                : ( Slice u ) list ( slice_from_vec [u] pl )
+                                : i n ( slice_len [u] list )
+                                = scram ( pg_scram_choose ? > n 4 ( slice_window [u] list 4 - n 4 ) list bound must )
+                                ?? scram {
+                                    T x → {
+                                        : String first ( pg_scram_first x ( string_data nonce ) )
+                                        : ( Vec u ) payload ( vec_new [u] )
+                                        ( __push_cstr payload . x mechanism )
+                                        ( pgw_put32 payload ( string_len first ) )
+                                        ( __push_strv payload first )
+                                        : i _o ( __pg_send_typed c 112 payload )
+                                    }
+                                    F → { = done 1 = rc ? must 6 2 }
+                                }
+                            }
                         }
                     } {}
                     ? & == sub 11 != sasl 1 { = done 1 = rc 2 } {}
@@ -914,22 +916,24 @@ $ `stdlib/std/arc.nu`
                         = sasl 2
                         // SASLContinue: payload is the server-first message
                         : String sf ( __slice_str pl 4 ( vec_len [u] pl ) )
-                        : ScramResult sres ( scram_compute pwbytes scram_cfb sf )
-                        ? == . sres ok 0 {
-                            ( string_free . sres client_final ) ( string_free . sres server_sig )
-                            = done 1 = rc 2
-                        } {
-                            : ( Vec u ) cf ( vec_new [u] )
-                            ( __push_strv cf . sres client_final )
-                            : i _o ( __pg_send_typed c 112 cf )
-                            ( string_free . sres client_final )
-                            = scram_expect . sres server_sig
+                        : ?PgProof answer ?? scram {
+                            T x → ( pg_scram_final x ( _pg_saslprep password ) ( string_data nonce ) sf )
+                            F → @ ?PgProof { F }
+                        }
+                        ?? answer {
+                            T p → {
+                                : ( Vec u ) cf ( vec_new [u] )
+                                ( __push_strv cf . p message )
+                                : i _o ( __pg_send_typed c 112 cf )
+                                = expected ( string_clone . p expected )
+                            }
+                            F → { = done 1 = rc 2 }
                         }
                     } {}
                     ? == sub 12 {
-                        // SASLFinal: payload "v=<base64 server signature>"
-                        : String got ( __slice_str pl 6 ( vec_len [u] pl ) )
-                        ? & == sasl 2 ( string_eq got scram_expect ) { = sasl 3 } { = done 1 = rc 2 }
+                        // SASLFinal: the server's own proof.
+                        : String got ( __slice_str pl 4 ( vec_len [u] pl ) )
+                        ? & == sasl 2 ( string_eq got expected ) { = sasl 3 } { = done 1 = rc 2 }
                     } {}
                     ? & & & & != sub 0 != sub 3 != sub 5 != sub 10 & != sub 11 != sub 12 {
                         = done 1 = rc 2
@@ -965,6 +969,7 @@ $ `stdlib/std/arc.nu`
     ? == rc 0 { ^ @ !v PgError { T 0 } } {}
     ? == rc 4 { ^ @ !v PgError { F ( pg_error # PgErrKind PgNeedPassword ) } } {}
     ? == rc 5 { ^ @ !v PgError { F ( pg_error # PgErrKind PgInsecureAuth ) } } {}
+    ? == rc 6 { ^ @ !v PgError { F ( pg_error_text # PgErrKind PgAuth `the login cannot be bound to the TLS connection, and channel_binding is require` ) } } {}
     ? == rc 3 { ^ @ !v PgError { F ( pg_error_server . c err ) } } {}
     ? == rc 1 { ^ @ !v PgError { F ( pg_error # PgErrKind PgProtocol ) } } {}
     ^ @ !v PgError { F ( pg_error # PgErrKind PgAuth ) }
@@ -1001,6 +1006,9 @@ $ `stdlib/std/arc.nu`
     }
     : b tls == got_tls 1
     : b plain_fallback == got_tls 2
+    : b must ?? . cfg binding { PgBindRequire → T _ → F }
+    : b bind & tls ?? . cfg binding { PgBindDisable → F _ → T }
+    : ( Vec u ) bound ? bind ( pg_scram_bound ( tcp_tls_peer_cert conn ) ) ( vec_new [u] )
     : ~ PgConfig way ( pg_config_clone cfg )
     = . way password ( string_new )
     : String peer ( _pg_peer cfg conn )
@@ -1056,7 +1064,7 @@ $ `stdlib/std/arc.nu`
 
     // Authentication failed: the connection is let go with the error (the
     // caller only inspects the PgError).
-    ?? ( __pg_authenticate c ( string_data . cfg user ) ( string_data . cfg password ) plain_fallback ) {
+    ?? ( __pg_authenticate c ( string_data . cfg user ) ( string_data . cfg password ) plain_fallback bound must ) {
         T _ → {}
         F e → { ^ @ !PgConn PgError { F ( __pg_late at_ms e ) } }
     }

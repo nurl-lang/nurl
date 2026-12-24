@@ -357,8 +357,12 @@ $ `stdlib/core/slice.nu`
     = . cfg application_name ( string_from `psql` )
     ?? ( pg_sslmode ( string_data ( ctx_str x `sslmode` ) ) ) {
         T m → { = . cfg sslmode m }
-        F → { ^ @ !PgConfig PgError { F ( pg_error_text # PgErrKind PgBadConfig `--sslmode is one of disable, prefer, require and verify-full` ) } }
+        F → { ^ @ !PgConfig PgError { F ( pg_error_text # PgErrKind PgBadConfig `--sslmode is one of disable, prefer, require, verify-ca and verify-full` ) } }
     }
+    : String roots ( ctx_str x `sslrootcert` )
+    ? > ( string_len roots ) 0 {
+        = . cfg roots @ ?TlsRoots { T \ ( pg_roots_file ( string_data roots ) ) }
+    } {}
     ? > ( ctx_nargs x ) 1 { ^ @ !PgConfig PgError { F ( pg_error_text # PgErrKind PgBadConfig `one argument at most, a postgres:// URL` ) } } {}
     ? == ( ctx_nargs x ) 1 { ^ ( pg_config_over cfg ( string_data ( ctx_arg x 0 ) ) ) } {}
     ^ @ !PgConfig PgError { T cfg }
@@ -415,7 +419,8 @@ $ `stdlib/core/slice.nu`
     ( cli_flag_str c `password` 0 `PASS` `password (usually via $PGPASSWORD)` `` `PGPASSWORD` )
     ( cli_flag_str c `dbname` 100 `DB` `database (default: the user name)` `` `PGDATABASE` )
     ( cli_flag_str c `command` 99 `SQL` `run one command and exit (otherwise start a REPL)` `` `` )
-    ( cli_flag_str c `sslmode` 0 `MODE` `disable | prefer | require | verify-full (verify-full checks the server's certificate)` `prefer` `PGSSLMODE` )
+    ( cli_flag_str c `sslmode` 0 `MODE` `disable | prefer | require | verify-ca | verify-full (the last two check the server's certificate)` `prefer` `PGSSLMODE` )
+    ( cli_flag_str c `sslrootcert` 0 `FILE` `the certificates to trust, a PEM file (default: the system's)` `` `PGSSLROOTCERT` )
     ( cli_default c \ CliCtx x → i { ^ ( __psql_go x ) } )
     : i rc ( cli_run c )
     ^ rc

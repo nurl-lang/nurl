@@ -18,6 +18,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/atomic.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
+$ `stdlib/std/tls.nu`
 $ `stdlib/std/time.nu`
 $ `config.nu`
 $ `err.nu`
@@ -82,21 +83,48 @@ $ `pgwire.nu`
         ( tcp_set_read_deadline conn at_ms )
         ( tcp_set_write_deadline conn * at_ms 1000000 )
     } {}
-    : b ask ?? . cfg sslmode { PgSslDisable → F _ → T }
-    : b must ?? . cfg sslmode { PgSslRequire → T PgSslVerifyFull → T _ → F }
-    : b verify ?? . cfg sslmode { PgSslVerifyFull → T _ → F }
-    ? ! ask { ^ @ !TcpConn PgError { T conn } } {}
-    : i resp ( __pg_ssl_request conn )
-    ? == resp 83 {
-        ?? ( tcp_starttls_until conn ( string_data . cfg host ) verify * at_ms 1000000 ) {
-            T _ → { = tls 1 ^ @ !TcpConn PgError { T conn } }
-            F _ → { ^ @ !TcpConn PgError { F ( pg_error # PgErrKind PgTls ) } }
+    ?? . cfg sslmode { PgSslDisable → { ^ @ !TcpConn PgError { T conn } } _ → {} }
+    : i answer ? . cfg direct_tls 83 ( __pg_ssl_request conn )
+    ? == answer 83 {
+        : TlsClient how ( __pg_tls_terms cfg )
+        ?? ( tcp_starttls_with conn ( string_data . cfg host ) how * at_ms 1000000 ) {
+            T _ → {}
+            F _ → {
+                ^ @ !TcpConn PgError { F ( pg_error_text # PgErrKind PgTls ? ?? . how check { TlsCheckNone → F _ → T }
+                    `the TLS handshake failed, or the server's certificate is not one to trust` `the TLS handshake failed` ) }
+            }
         }
+        // A server that names a protocol names this one, and one that was not
+        // asked first has to: another service would read the login as its own.
+        : String speaks ( tcp_alpn_protocol conn )
+        ? | & . cfg direct_tls == ( string_len speaks ) 0 & > ( string_len speaks ) 0 == 0 ( nurl_str_eq ( string_data speaks ) `postgresql` ) {
+            ^ @ !TcpConn PgError { F ( pg_error_text # PgErrKind PgTls `the server at the other end of TLS does not say that it is PostgreSQL` ) }
+        } {}
+        = tls 1
+        ^ @ !TcpConn PgError { T conn }
     } {}
-    ? < resp 0 { ^ @ !TcpConn PgError { F ( pg_error # PgErrKind PgConnFail ) } } {}
-    ? must { ^ @ !TcpConn PgError { F ( pg_error_text # PgErrKind PgTls `the server does not offer TLS` ) } } {}
+    ? < answer 0 { ^ @ !TcpConn PgError { F ( pg_error # PgErrKind PgConnFail ) } } {}
+    ?? . cfg sslmode { PgSslPrefer → {} _ → { ^ @ !TcpConn PgError { F ( pg_error_text # PgErrKind PgTls `the server does not offer TLS` ) } } }
     = tls 2
     ^ @ !TcpConn PgError { T conn }
+}
+
+// What `cfg` says about TLS, in std/tls's terms.
+@ __pg_tls_terms PgConfig cfg → TlsClient {
+    : ~ TlsClient how ( tls_client_new )
+    = . how alpn ( string_from `postgresql` )
+    = . how check # TlsCheck TlsCheckNone
+    ?? . cfg roots {
+        T r → { = . how roots @ ?TlsRoots { T ( TlsRoots_share r ) } = . how check # TlsCheck TlsCheckChain }
+        F → {}
+    }
+    ?? . cfg sslmode {
+        PgSslVerifyFull → { = . how check # TlsCheck TlsCheckName }
+        PgSslVerifyCa → { = . how check # TlsCheck TlsCheckChain }
+        _ → {}
+    }
+    ?? . cfg ident { T id → { ( tls_client_show how id ) } F → {} }
+    ^ how
 }
 
 // The address of the server at the other end, without its port: a name can
@@ -122,7 +150,7 @@ $ `pgwire.nu`
     ? == ( vec_len [u] key ) 0 { ^ 0 } {}
     : ~ PgConfig way ( pg_config_clone cfg )
     ? ! tls { = . way sslmode # PgSslMode PgSslDisable } {
-        ?? . way sslmode { PgSslVerifyFull → {} _ → { = . way sslmode # PgSslMode PgSslRequire } }
+        ?? . way sslmode { PgSslPrefer → { = . way sslmode # PgSslMode PgSslRequire } _ → {} }
     }
     : ~ i got_tls 0
     : TcpConn conn ?? ( _pg_dial way addr at_ms got_tls ) { T x → x F _ → { ^ 0 } }

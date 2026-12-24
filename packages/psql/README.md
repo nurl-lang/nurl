@@ -20,9 +20,9 @@ needs nothing from the host either.
   exchange offers both X25519 and **secp256r1 (P-256)**, so it interoperates
   with the common PostgreSQL/OpenSSL default (`ssl_ecdh_curve = prime256v1`).
 * **Authentication**
-  * **SCRAM-SHA-256** (RFC 7677) — the modern default, channel-binding-less
-    (`SCRAM-SHA-256`, matching libpq's default), built on a pure-NURL
-    PBKDF2-HMAC-SHA-256;
+  * **SCRAM-SHA-256** (RFC 7677), bound to the TLS connection when the server
+    offers it (SCRAM-SHA-256-PLUS);
+  * **a client certificate**;
   * **MD5** (`md5(md5(password‖user)‖salt)`);
   * **cleartext** and **trust**.
 * **Queries**, both protocols:
@@ -72,8 +72,16 @@ needs nothing from the host either.
 |---------------|-------------------|------------------------------------------------------|
 | `disable`     | `PgSslDisable`    | plaintext only                                        |
 | `prefer`      | `PgSslPrefer`     | TLS if the server offers it, no certificate check (the default, as libpq's) |
-| `require`     | `PgSslRequire`    | TLS mandatory, no certificate check                   |
-| `verify-full` | `PgSslVerifyFull` | TLS mandatory + chain & hostname verified against the system trust store |
+| `require`     | `PgSslRequire`    | TLS mandatory, no certificate check; with roots of its own, as `verify-ca` |
+| `verify-ca`   | `PgSslVerifyCa`   | TLS mandatory, the chain checked against roots of its own, any name |
+| `verify-full` | `PgSslVerifyFull` | TLS mandatory, the chain checked against roots of its own or the system's, and the name against the host |
+
+**Use `verify-full` for any server reached over a network.** For a private CA,
+or a server with a certificate it signed itself, say whom to trust:
+
+```
+postgres://me:pw@db.internal/app?sslmode=verify-full&sslrootcert=/etc/app/ca.pem
+```
 
 `prefer` is the default of the command (`$PGSSLMODE` overrides it) and of
 `pg_config`, as it is libpq's, but it cannot stop a downgrade: anyone in the
@@ -81,12 +89,19 @@ path can answer the SSLRequest with "no". So under `prefer` a server that
 declined TLS gets the password only through SCRAM-SHA-256, which never
 reveals it; one that asks for it in the clear or as MD5 (a hash anyone in
 the path could have asked for, and crack offline) is refused with
-`PgInsecureAuth` — `disable` is the explicit way to send it anyway. **Use
-`verify-full` for any server reached over a network.** `require`
-encrypts but does not authenticate the server, so it stops a passive
-listener and not an active one. A server with a certificate the system
-trust store does not know (self-signed) cannot be verified yet — there is
-no `sslrootcert`.
+`PgInsecureAuth`; `disable` is the explicit way to send it anyway.
+
+Over TLS a login is **bound to its connection** when the server offers it
+(SCRAM-SHA-256-PLUS): somebody in between with a certificate of their own cannot
+pass it on, even under `require`. They can leave the offer out, or ask for
+another kind of login; `channel_binding=require` takes no login but a bound one.
+
+A **client certificate** (`sslcert`, `sslkey`) is shown to a server that asks for
+one, once the server has passed the check that the mode asks for.
+`sslnegotiation=direct` starts TLS with the first byte, one round trip less; the
+server is PostgreSQL 17 or newer.
+
+libpq's own files (`~/.postgresql/root.crt` and the like) are not looked for.
 
 ## Use as a command
 
@@ -183,6 +198,8 @@ together from its parts, or both:
 ( pg_config_over cfg url )  → !PgConfig PgError   what the URL says, and cfg for the rest
 ( pg_config_clone cfg )     → PgConfig
 ( pg_sslmode `require` )    → ?PgSslMode
+( pg_roots_file `ca.pem` )  → !TlsRoots PgError            = . cfg roots @ ?TlsRoots { T \ ( … ) }
+( pg_ident_file `me.pem` `me.key` ) → !( Arc TlsIdent ) PgError
 ```
 
 | field              | default     | in a URL                     |
@@ -191,6 +208,10 @@ together from its parts, or both:
 | `user`, `password` | `postgres`, none  | `user:password@`       |
 | `database`         | the one named as the user | `/database`    |
 | `sslmode`          | `PgSslPrefer` | `sslmode=`                 |
+| `roots`            | the system's store | `sslrootcert=`, a PEM file or `system` |
+| `ident`            | none        | `sslcert=` and `sslkey=`, PEM files, the key not encrypted |
+| `binding`          | `PgBindPrefer` | `channel_binding=` disable, prefer, require |
+| `direct_tls`       | `F`         | `sslnegotiation=` postgres, direct |
 | `application_name` | none        | `application_name=`          |
 | `connect_ms`       | 10000       | `connect_timeout=`, in whole seconds |
 | `query_ms`         | 0: no limit | |
@@ -481,24 +502,16 @@ runs over.
 
 * A transaction works on a `PgSession`, one fiber at a time.
 * `pg_query` reads its result whole into memory; `pg_stream` does not.
-* `SCRAM-SHA-256-PLUS` (channel binding) is not offered; SASLprep is the
-  identity map (fine for the ASCII passwords used in practice).
-* `verify-full` trusts the system store only (no `sslrootcert`), and there
-  are no client certificates. A TLS connection fails when the server asks
-  for a client certificate, as PostgreSQL does when `ssl_ca_file` is set.
+* A login is bound to a certificate signed with RSA (PKCS#1) or ECDSA over
+  SHA-256, SHA-384 or SHA-512 (ECDSA: the first two). Under a server
+  certificate of another kind it is not bound.
+* An encrypted client key is not read, and certificates are not checked for
+  having been revoked.
 * A binary timestamptz is rendered in UTC by `pg_get_s` (the session's
   `TimeZone` is not applied).
 * `pg_get_interval` reads the server's default `intervalstyle`, `postgres`, and
   answers an error for the others. A `box[]`, whose elements are not divided by
   commas, is read as text.
-* With NURL 0.105.0 and older, TLS connections opened from several threads or
-  runtime workers at the same time can crash the program: the standard
-  library kept their TLS state in one unlocked table. It is fixed in NURL's
-  main branch, for the release after 0.105.0. Until then only a program that
-  opens its TLS connections one at a time is safe from it. A pool filled with
-  `pg_pool_fill` before it is shared opens its first ones so, but a pool replaces
-  a lost connection when one is asked for, and after a restart of the server
-  several threads may ask at once.
 * TLS is the standard library's client: TLS 1.3 and 1.2, ECDHE over X25519
   and P-256, RSA and ECDSA P-256 / P-384 certificate chains.
 
@@ -507,6 +520,11 @@ runs over.
 * `tests/wire_test.nu` — the codec, no server: messages byte for byte,
   framing, the collector over hand-built streams, every decoder and
   renderer.
+* `tests/login_test.nu` — the client's half of a login: which mechanism it
+  takes, SCRAM's messages byte for byte, passwords prepared (SASLprep).
+* `tests/secure_test.nu` — whom the client trusts and whom the server lets in:
+  private roots, names, client certificates, somebody in between with a
+  certificate of their own, TLS from the first byte.
 * `tests/config_test.nu` — settings and URLs, no server.
 * `tests/hostile_test.nu` — servers that break the protocol during the login,
   or stop answering in the middle of it.
