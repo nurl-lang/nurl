@@ -193,14 +193,14 @@ $ `../src/encode.nu`
     ( store_bytes c + CODE 4098 2 1 )
     ( put_words c + CODE 4100 ( vec4 ( encode OP_ADDI 7 0 0 1 ) ( encode OP_ECALL 0 0 0 0 ) nop nop ) )
     ( reg_set c 10 + CODE 4100 )
-    ( reg_set c 11 ( encode OP_ADDI 7 0 0 33 ) )
     : ~ i round 0
     ~ < round 3 {
+        ( reg_set c 11 ( encode OP_ADDI 7 0 0 + 33 round ) )
         ( reg_pc_set c + CODE 4090 )
         ( eq t `an atomic astride a page` ( machine_run c 100 ) STOP_ECALL )
+        ( eq t `what it swapped in ran` ( reg_get c 7 ) + 33 round )
         = round + round 1
     }
-    ( eq t `what it swapped in ran` ( reg_get c 7 ) 33 )
 }
 
 @ test_pages Tally t → v {
@@ -716,6 +716,8 @@ $ `../src/encode.nu`
     ( eq t `nor does that wake anybody` ( call4 p 98 DATA 138 1 0 ) -22 )
     ( reg_set . p m 15 4294967295 )
     ( eq t `nobody waits for any` ( call4 p 98 DATA 138 1 0 ) 0 )
+    ( eq t `on a word that is none` ( call4 p 98 + DATA 1 138 1 0 ) -22 )
+    ( eq t `in either call` ( call4 p 98 + DATA 1 129 1 0 ) -22 )
     ( eq t `half a word` ( call4 p 98 + DATA 2 0 0 0 ) -22 )
     ( eq t `a lock of another kind` ( call4 p 98 DATA 6 0 0 ) -38 )
 

@@ -312,9 +312,10 @@ $ `linux_file.nu`
     // of waking, not none
     ? & | == op 9 == op 10 == & set 4294967295 0 { ^ - 0 EINVAL } {}
     // waking, and moving waiters: there are none
-    ? | | | == op 1 == op 3 == op 4 == op 10 { ^ 0 } {}
-    ? & != op 0 != op 9 { ^ - 0 ENOSYS } {}
+    : b wake | | | == op 1 == op 3 == op 4 == op 10
+    ? & & ! wake != op 0 != op 9 { ^ - 0 ENOSYS } {}
     ? != & addr 3 0 { ^ - 0 EINVAL } {}
+    ? wake { ^ 0 } {}
     : ( Vec u ) raw ( vec_new [u] )
     ? ! ( mem_read . p m addr 4 raw ) { ^ - 0 EFAULT } {}
     ? != ( slice_u32_le ( slice_from_vec [u] raw ) 0 ) & val 4294967295 { ^ - 0 EAGAIN } {}
