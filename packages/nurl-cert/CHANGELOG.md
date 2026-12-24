@@ -13,6 +13,10 @@
 ### Fixed
 
 - **A library function's lent result is not the caller's own** (AGORA-1664). The stub of `rc_get`, `arc_get` and `slice_at` said that the caller owns the result, and `slice_sub`'s option of a slice held nothing, though their summaries say what they lend. A program that read such a value after its source was changed or released was accepted, with only the library's functions assumed. `nurlc` refuses these programs itself, so no wrong certificate could be made from one; the certificate now refuses them on its own too. A stub whose summary says that the result may lend an argument, and that would say nothing of it, is not made. 102 of the repository's test programs lose a certificate that rested on such a stub, 62 of them programs that `nurlc` refuses; no example and no package does.
+- **A match's payload is taken out by the last statement that names it** (AGORA-1644): handed back by its arm (`T s → { ^ s }`), read and then put into a literal, or an error handed up in a result of another type (`F e → { ^ @ !A E { F e } }`). It was taken out only where one statement alone named it; else the term lent it, and the checker refused the function.
+- **A function that calls one the program does not hold can be assumed** (AGORA-1644): a foreign function, or the library's with no stub of its own (`sort_by`, handed a closure). One such call left the whole program `unsupported`.
+- **A struct literal that leaves out its last fields, numbers, is a whole value** (AGORA-1644). Its term was some fields short, and refused.
+- **The reason a program is `unsupported` names the function that decides it** (AGORA-1644): the first that is neither translated nor assumed, with both reasons. It named the first function not translated, which may well be assumed.
 
 ## [0.20.0] — 2026-12-23
 
