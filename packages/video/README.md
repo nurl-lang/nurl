@@ -191,7 +191,7 @@ $ `deps/video/src/writer.nu`
 
 The codec is Motion JPEG: every picture stands alone. VLC, mpv and ffmpeg play
 it in all three containers; browsers do not. Until it is finished the file is
-in a directory of its own beside its place, `<path>.part.` and six letters, which
+in a directory of its own beside its place, `video.part.` and six letters, which
 a writer that is dropped before removes. An AVI
 file ends at 4 GB, an MP4 does not.
 

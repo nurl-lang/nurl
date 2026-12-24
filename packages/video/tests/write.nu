@@ -171,6 +171,13 @@ $ `../src/writer.nu`
         F _ → { ( check t F `none.mp4` `it opens` ) }
         T w0 → {
             : ~ VidWriter w w0
+            ( check t ?? ( vid_writer_finish w ) { T _ → F F _ → T } `none.mp4` `no pictures are no video` )
+        }
+    }
+    ?? ( vid_writer ( string_data none ) 16 16 25 1 90 ) {
+        F _ → { ( check t F `none.mp4` `it opens` ) }
+        T w0 → {
+            : ~ VidWriter w w0
             ( check t ?? ( vid_write w ( picture 18 16 0 ) ) { T _ → F F _ → T } `none.mp4` `a picture of another size is refused` )
             ( check t ?? ( vid_write_jpeg w ( bytes_from_str `no picture` ) ) { T _ → F F _ → T } `none.mp4` `what is no JPEG is refused` )
         }
@@ -192,8 +199,13 @@ $ `../src/writer.nu`
     : String taken ( path_join in `taken.mp4` )
     ( check t ?? ( dir_create ( string_data taken ) ) { T _ → T F _ → F } `taken.mp4` `(a directory is made)` )
     ( check t ?? ( vid_writer ( string_data taken ) 16 16 25 1 90 ) { T _ → F F _ → T } `taken.mp4` `a directory's name is refused at once` )
-    // the later one to finish has the name, and each its own pictures
-    : String both ( path_join in `both.mp4` )
+    // the later one to finish has the name, and each its own pictures; the
+    // name is as long as a name can be
+    : String longest ( string_new )
+    : ~ i k 0
+    ~ < k 251 { ( string_push_str longest `n` ) = k + k 1 }
+    ( string_push_str longest `.mp4` )
+    : String both ( path_join in ( string_data longest ) )
     : !VidWriter VideoErr first ( vid_writer ( string_data both ) 16 16 25 1 90 )
     : !VidWriter VideoErr second ( vid_writer ( string_data both ) 32 16 25 1 90 )
     ?? first {

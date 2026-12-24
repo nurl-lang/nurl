@@ -228,7 +228,9 @@ $ `window.nu`
     : ~ i f 0
     : ~ i fails 0
     : ~ i since 0
-    : ~ b stop F
+    // (without its pipe a signal cannot end the wait for a frame)
+    : ~ b stop & save < ( signal_pipe_fd ) 0
+    ? stop { ( p `cannot watch for Ctrl-C, so nothing is recorded\n` ) } {}
     ~ & ! | stop & save ( signal_pending ctrl_c ) | < nframes 0 < f nframes {
         : ( Vec u ) rgb ( vec_new [u] )
         : ~ i z 0

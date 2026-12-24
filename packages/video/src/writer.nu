@@ -13,7 +13,7 @@
 // what stays in memory is one number for each.
 //
 // Until it is finished the file grows in a directory of its own beside
-// `path`, `<path>.part.` and six letters that nothing had for a name, and
+// `path`, `video.part.` and six letters that nothing had for a name, and
 // only then takes its place: a run that breaks off leaves an older file as it
 // was, two runs do not meet, and no link leads a picture anywhere else.
 
@@ -108,9 +108,7 @@ $ `mp4_write.nu`
     // (found out now, not after the last picture)
     ? == 2 ( nurl_path_type path ) { ^ @ !VidWriter VideoErr { F @ VideoErr { VideoIo ( string_from `cannot write the video: a directory has its name` ) } } } {}
     : String name ( path_basename path )
-    : String prefix ( string_from ( string_data name ) )
-    ( string_push_str prefix `.part.` )
-    : !String IoErr made ( fs_tempdir ( string_data ( path_dirname path ) ) ( string_data prefix ) )
+    : !String IoErr made ( fs_tempdir ( string_data ( path_dirname path ) ) `video.part.` )
     : String dir ?? made { T d → d F e → { ^ @ !VidWriter VideoErr { F ( vid_err_io `cannot write the video` e ) } } }
     : String part ( path_join ( string_data dir ) ( string_data name ) )
     : !File IoErr opened ( file_create ( string_data part ) )
@@ -261,9 +259,11 @@ $ `mp4_write.nu`
     ^ @ !v VideoErr { T 0 }
 }
 
-// Complete the file and give it its name.
+// Complete the file and give it its name. Without a picture it is no video,
+// and an older one stays.
 @ vid_writer_finish inout VidWriter w → !i VideoErr {
     \ ( __vw_ready w )
+    ? == 0 . w pictures { ^ @ !i VideoErr { F ( vid_err_unsupported `there is no picture for the video` ) } } {}
     \ ( __vw_end w )
     ?? ( fs_rename ( string_data . w part ) ( string_data . w path ) ) {
         F e → {
