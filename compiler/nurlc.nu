@@ -28488,7 +28488,12 @@ unsafe @ eng_byte s w i k → i {
                                         : i pp ( pl_path pa )
                                         : i pv ( pl_var pa )
                                         : i po ( st_own st pv )
-                                        ? ! & & != pp 0 ! ( ep_has_star pp ) | & & >= ( fv_pidx pv ) 0 == ( fp_mode ( fv_pidx pv ) ) PM_IN == po OW_P & == po OW_O ( ee_is_pay ( ep_last pp ) ) { = all F } {}
+                                        : b inp & & >= ( fv_pidx pv ) 0 == ( fp_mode ( fv_pidx pv ) ) PM_IN == po OW_P
+                                        // (…or the whole of one, by its second
+                                        // name, `: String z p`: it goes as it
+                                        // does by its own. AGORA-1497)
+                                        // (Not by a join or a block, which hands on a copy.)
+                                        ? ? == pp 0 ! & & & & whole == ( fv_kind sv ) VK_LOCAL inp >= ( fv_pidx pv ) g_f_ncap ! ( ef_is_closure g_ec_f ) ! & ! ( ep_has_star pp ) | inp & == po OW_O ( ee_is_pay ( ep_last pp ) ) { = all F } {}
                                         = a + a 1
                                     }
                                     ? & all ( take_payload st src line != ( pl_path op ) 0 ) {
@@ -49596,8 +49601,16 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                     : s apn ( nurl_sym_get2 syms asrc `__pname` )
                     : i api ( __param_index syms apn )
                     ? & != 0 ( nurl_str_len apn ) >= api 0
-                    { ( __park_append syms `__fn_pending_keep_impl__` ( nurl_str_cat4 ( nurl_str_int api ) ` ` call_name
-                        ( nurl_str_cat4 ` ` fname ` ` ( nurl_str_int arg_idx ) ) ) ) } {}
+                    // (…but not by one that a `=` gave another value on some
+                    // path, `: ~ String z p  ? c { = z ( mk ) } {}`: what it
+                    // borrows is copied into the call, by its flag, and the
+                    // parameter stays its caller's. AGORA-1497)
+                    ? & ( __clone_supported at syms ) || ( __mlent_of syms uptr ) ( __lent_by_flag syms bck_arg_val uptr ) {}
+                    { : s aimp ( nurl_str_cat4 ( nurl_str_int api ) ` ` call_name ( nurl_str_cat4 ` ` fname ` ` ( nurl_str_int arg_idx ) ) )
+                        ( __park_append syms `__fn_pending_keep_impl__` aimp )
+                        // (A second name of all of it: what the callee takes
+                        // over is the parameter. AGORA-1497)
+                        ? ! ( __part_src syms uptr asrc ) { ( __park_append syms `__fn_pending_sink_impl__` aimp ) } {} } {}
                     // (Not the whole the cursor's value is part of: __part_src.)
                     // (…nor a source of a binding that only borrows - a join
                     // cursor, `: ~ String cur ? k a b  ( vec_push d cur )`, or
@@ -134591,6 +134604,9 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         // __part_src.)
         ~ != 0 ( nurl_str_len al ) {
             : s w ( str_first_word al ) = al ( str_skip_word al )
+            // (A closure's own parameter is its caller's, by a second name as
+            // by its own. AGORA-1497)
+            ? ( __is_clo_param syms ( nurl_sym_get2 syms w `__pname` ) ) { ^ ( nurl_str_cat `1` `` ) } {}
             ? | != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) { ^ ( nurl_str_cat `` `` ) } {}
             : s wf ? ( __part_src syms up w ) ( nurl_str_cat `false` `` ) ( __owner_gives syms cg w up )
             : s o ( nurl_cg_reg cg )

@@ -4189,10 +4189,16 @@ class FnCheck:
                         st.vals[op[1]] = AV("L", {self.loan(st, (site, "cm", j, k), went, "handle")}, {went}, own)
                     elif (ty is not None and self.T.owns_handle(ty) and ty[0] not in VIEW_TYPES and not src.call
                           and src.alias
-                          and all(a[1] and "*" not in a[1] and st.vals.get(a[0]) is not None
+                          and all("*" not in a[1] and st.vals.get(a[0]) is not None
                                   and ((a[0] in self.pidx and self.fn.modes[self.pidx[a[0]]] == "in"
-                                        and st.vals[a[0]].own == "P")
-                                       or (st.vals[a[0]].own == "O" and a[1][-1].startswith("#")))
+                                        and st.vals[a[0]].own == "P"
+                                        # (…or the whole of one, by its second name,
+                                        # `: String z p`: it goes as it does by its
+                                        # own, AGORA-1497)
+                                        and (a[1] or (op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "local"
+                                                      and self.pidx[a[0]] >= self.ncap
+                                                      and not getattr(self.fn, "is_closure", False))))
+                                       or (a[1] and st.vals[a[0]].own == "O" and a[1][-1].startswith("#")))
                                   for a in src.alias)
                           and self.take_payload(st, src, line, direct=bool(op[2]))):
                         # a field or a payload of an `in` parameter kept by
