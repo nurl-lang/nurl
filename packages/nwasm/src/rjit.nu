@@ -198,7 +198,10 @@ $ `vec.nu`
 
 @ rjs_rv → i { ^ 38 }
 
-@ rjs_nst → i { ^ 39 }
+// what the current record's address adds to its offset: a constant base, which needs no register
+@ rjs_adisp → i { ^ 39 }
+
+@ rjs_nst → i { ^ 40 }
 
 @ rj_get inout Rj c i k → i { ^ ( vec_at [i] . c st k ) }
 
@@ -2259,7 +2262,8 @@ $ `vec.nu`
 
 // Does record r's value feed only the IFZ / BRIF right behind it, so the
 // pair can become one flag-setting instruction and a jcc? 1: i32/i64.and
-// with an imm32 → test; 2: SHRUAND by anything, mask 1 → bt. 0: neither.
+// with a constant → test, or bt for one bit no imm32 reaches; 2: SHRUAND by
+// anything, mask 1 → bt. 0: neither.
 @ rj_cfuse inout Rj c i r → i {
     : i n ( rj_get c ( rjs_n ) )
     ? >= + r 1 n { ^ 0 } {}
@@ -2271,7 +2275,7 @@ $ `vec.nu`
         : i kb ( rj_ukonst c r 1 )
         ? != ka kb {  // exactly one constant operand
             : i kq ( rj_kval c ( rj_us c ( rj_u c r ? kb 1 0 ) ) )
-            ? | == op 11 ( rj_fits32 kq ) { = kind 1 } {}
+            = kind 1
             = w ? == op 2 1 0
         } {}
     } {}
@@ -2351,6 +2355,7 @@ $ `vec.nu`
         : b kb ( rj_ukonst c r 1 )
         : i ox ( rj_u c r ? kb 0 1 )
         : ~ i kq ( rj_kval c ( rj_us c ( rj_u c r ? kb 1 0 ) ) )
+        ? & == w 1 ! ( rj_fits32 kq ) { ( rj_set c ( rjs_pcc ) ( rj_e_andtest c r ? ( rj_onebit kq ) 2 3 ) ) ^ v } {}
         ? == w 0 { = kq ( rj_sx32 kq ) } {}
         : i xl ( rj_uloc c ox )
         : i xs ( rj_us c ox )
@@ -2402,9 +2407,10 @@ $ `vec.nu`
     ? == ka kb { ^ 0 } {}
     : i kq ( rj_kval c ( rj_us c ( rj_u c q ? kb 1 0 ) ) )
     ? | == op 11 ( rj_fits32 kq ) { ^ 1 } {}
-    ? & > kq 0 == 0 & kq - kq 1 { ^ 2 } {}
-    ^ 0
+    ^ ? ( rj_onebit kq ) 2 3
 }
+
+@ rj_onebit i kq → b { ^ & > kq 0 == 0 & kq - kq 1 }
 
 // the flags for eqz(and(x, k)) from x itself; returns the jcc/cmov nibble
 // that means "the and is zero"
@@ -2423,6 +2429,12 @@ $ `vec.nu`
         ? < xr 0 { ( rj_ldg c 0 xl xs 0 ) = xr 0 } {}
         ( rj_rex c 1 0 0 xr 0 ) ( rj_b c 15 ) ( rj_b c 186 ) ( rj_modrr c 4 xr ) ( rj_b c b )  // bt r, imm8
         ^ 3
+    } {}
+    ? == ak 3 {  // test x, [the constant]
+        : ~ i xr ( rj_greg xl )
+        ? < xr 0 { ( rj_ldg c 0 xl xs 0 ) = xr 0 } {}
+        ( rj_ripop c 0 1 0 133 xr kq )
+        ^ 4
     } {}
     ? == w 0 { = kq ( rj_sx32 kq ) } {}
     ? == xl ( rjl_mem ) { ( rj_rm c 0 w 0 247 0 3 -1 0 ( rj_home c xs ) 0 ) ( rj_d c kq ) } {  // test [m], imm32
@@ -2564,12 +2576,18 @@ $ `vec.nu`
 // ── lowering: linear memory (guard-page mode: no bounds checks) ──
 // eax ← the wrapped 32-bit address (base + idx), idx an operand or none —
 // or, when the base alone is the address and its web is zero-extended
-// (bz), nothing at all: its own register becomes the index (rjs_aidx)
-@ rj_addr inout Rj c i bl i bs i xl i xs i hasx i bz → v {
+// (bz), nothing at all: its own register becomes the index (rjs_aidx). A
+// constant that fits the displacement with `off`, the access's own offset,
+// needs no index either (off < 0: the caller cannot do without one).
+@ rj_addr inout Rj c i bl i bs i xl i xs i hasx i bz i off → v {
     ? | == hasx 0 == xl ( rjl_imm ) {
         : i xk ? == hasx 0 0 ( rj_rj32 c xs )
         ? & & == bz 1 == xk 0 ( rj_isg bl ) { ( rj_set c ( rjs_aidx ) bl ) ^ v } {}
-        ? == bl ( rjl_imm ) { ( rj_mov_ri c 0 & + ( rj_kval c bs ) xk 4294967295 0 ) ^ v } {}
+        ? == bl ( rjl_imm ) {
+            : i at & + ( rj_kval c bs ) xk 4294967295
+            ? & >= off 0 <= + at off 2147483647 { ( rj_set c ( rjs_aidx ) -1 ) ( rj_set c ( rjs_adisp ) at ) ^ v } {}
+            ( rj_mov_ri c 0 at 0 ) ^ v
+        } {}
         ? ( rj_isg bl ) {
             ? == xk 0 { ( rj_mov32 c 0 bl ) } { ( rj_lea c 0 0 bl -1 0 xk ) }
             ^ v
@@ -2587,8 +2605,11 @@ $ `vec.nu`
 // a constant's low 32 bits, sign-extended (a displacement / imm32)
 @ rj_rj32 inout Rj c i s → i { ^ ( rj_sx32 ( rj_kval c s ) ) }
 
-// [r11 + idx + off], idx the register rj_addr left the address in (rax unless a zero-extended base)
-@ rj_mrm inout Rj c i pfx i w i esc i opc i reg i off i b8 → v { ( rj_rm c pfx w esc opc reg 11 ( rj_get c ( rjs_aidx ) ) 0 off b8 ) }
+// [r11 + idx + off], idx the register rj_addr left the address in (rax unless
+// a zero-extended base; none for a constant address)
+@ rj_mrm inout Rj c i pfx i w i esc i opc i reg i off i b8 → v {
+    ( rj_rm c pfx w esc opc reg 11 ( rj_get c ( rjs_aidx ) ) 0 + off ( rj_get c ( rjs_adisp ) ) b8 )
+}
 
 // use o's web holds only zero-extended values (a constant: no — rj_addr folds those)
 @ rj_uzx inout Rj c i o → i { : i w ( vec_at [i] . c uweb o ) ^ ? < w 0 0 ( vec_at [i] . c wzx w ) }
@@ -2618,7 +2639,7 @@ $ `vec.nu`
     : i ob ( rj_u c r 0 )
     : i ox ( rj_u c r 1 )
     : i od ( rj_dd c r 0 )
-    ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) ( rj_uloc c ox ) ( rj_us c ox ) 1 ( rj_uzx c ob ) )
+    ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) ( rj_uloc c ox ) ( rj_us c ox ) 1 ( rj_uzx c ob ) ( rj_rw c r 3 ) )
     // i32.load sign-extends for the canonical i32 — unless no consumer reads the high half
     : i sg ? & == op 20 ! ( rj_dcanon c od ) 0 & >> mk 1 1
     ( rj_ldto c od >> mk 2 sg ( rj_rw c r 3 ) )
@@ -2630,7 +2651,7 @@ $ `vec.nu`
     : i oa ( rj_u c r 0 )
     : i ov ( rj_u c r 1 )
     : i off ( rj_rw c r 3 )
-    ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) )
+    ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) off )
     : i vl ( rj_uloc c ov )
     : i vs ( rj_us c ov )
     ? & ( rj_isx vl ) | == wid 8 == wid 4 {
@@ -2690,7 +2711,7 @@ $ `vec.nu`
     : i ob ( rj_u c r 0 )
     : i ox ( rj_u c r 1 )
     : i od ( rj_dd c r 0 )
-    ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) 0 0 0 ( rj_uzx c ob ) )
+    ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) 0 0 0 ( rj_uzx c ob ) ( rj_rw c r 3 ) )
     : i dl ( rj_dloc c od )
     : i xl ( rj_uloc c ox )
     : i xs ( rj_us c ox )
@@ -4078,7 +4099,7 @@ $ `vec.nu`
 @ rj_e_vmem inout Rj c i r i sub → v {
     : b store | == sub 11 & >= sub 88 <= sub 91
     : i oa ( rj_u c r 0 )
-    ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) )
+    ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) -1 )
     : i m ( vx_linear ( rj_get c ( rjs_aidx ) ) ( rj_voffset c r ) )
     : i lane & 255 ( rj_rw c r 4 )
     ? store {
@@ -4181,6 +4202,7 @@ $ `vec.nu`
     : i op ( rj_rw c r 0 )
     ? != op 46 { ( rj_set c ( rjs_fsel ) 0 ) ( rj_set c ( rjs_fweb ) -1 ) } {}  // flags feed only the fused SELs
     ? & != op 48 != op 54 { ( rj_set c ( rjs_pcc ) -1 ) } {}
+    ( rj_set c ( rjs_adisp ) 0 )
     ( rj_set c ( rjs_aidx ) 0 )  // rax, unless this record's rj_addr hands the base's own register over
     : i fk ( rj_cfuse c r )
     ? > fk 0 { ( rj_e_cfuse c r fk ) ^ v } {}
@@ -4741,7 +4763,7 @@ $ `vec.nu`
         : i oc ( rj_u c r 2 )
         ( rj_ldx c 0 ( rj_uloc c ob ) ( rj_us c ob ) )
         ( rj_fsrc c 242 88 0 ( rj_uloc c oc ) ( rj_us c oc ) )
-        ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) )
+        ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) ( rj_rw c r 4 ) )
         ( rj_mrm c 242 0 1 17 0 ( rj_rw c r 4 ) 0 )  // movsd [r11+idx+off],xmm0
         ^ v
     } {}
@@ -4753,7 +4775,7 @@ $ `vec.nu`
         : i ox ( rj_u c r 1 )
         : i xl ( rj_uloc c ox )
         : i xs ( rj_us c ox )
-        ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) 0 0 0 ( rj_uzx c ob ) )
+        ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) 0 0 0 ( rj_uzx c ob ) ( rj_rw c r 3 ) )
         : i off ( rj_rw c r 3 )
         : i opc ? == op 194 89 ? == op 195 88 92
         ? & ( rj_isx dl ) == dl xl {  // dst holds x: the load is the memory operand

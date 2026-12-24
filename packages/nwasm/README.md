@@ -398,7 +398,8 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   whose high half no consumer reads runs as 32-bit instructions; an address
   whose high half is provably clear indexes memory as it stands, and a
   parameter no consumer reads the high half of is zero-extended on entry so
-  that a pointer parameter is one; a 64-bit counter's `i64.eqz; i32.eqz;
+  that a pointer parameter is one; a constant address is part of the
+  instruction; a 64-bit counter's `i64.eqz; i32.eqz;
   br_if` is a single compare-and-branch; wide
   constants come from a RIP-relative literal pool; a call's result, a return
   value and a second argument are used or made in rax, where the calling

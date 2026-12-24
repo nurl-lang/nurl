@@ -1,5 +1,28 @@
 # Changelog
 
+## [3.11.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A constant address takes no register** (AGORA-1722). A load or store at an
+  address known when the function is compiled set a register to it, or to
+  zero, to index the memory with; now it is part of the instruction.
+- **A test of one bit above the low 32** is a `bt`, and a test against a mask
+  no 32-bit immediate holds reads the mask from the constant pool; both loaded
+  it into a register and made the `and` first.
+
+  Instructions of generated code in the 25 benchmark rows against 3.10.0,
+  the rows that changed by more than 0.4 %:
+
+  | | NURL | C | Rust |
+  | :-- | --: | --: | --: |
+  | safe_record_array | 0.96 | 0.96 | 0.96 |
+  | nbody | 1.00 | 0.96 | 1.00 |
+  | payload_state_machine | 1.00 | 0.98 | 0.98 |
+  | json_parse | 0.99 | 1.00 | 0.98 |
+
 ## [3.10.0] — 2026-12-24
 
 Requires NURL 0.106.0.
