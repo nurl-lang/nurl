@@ -165,6 +165,13 @@ riscv-emulator ./program arg
 See [`RISC-V-emulator/README.md`](RISC-V-emulator/README.md) for what runs
 and the library API.
 
+## `x64/` — x86-64 machine code (library)
+
+An encoder for whoever generates code: each function appends one x86-64
+instruction to a byte vector, in safe code without state. And executable
+pages that are never writable where they run. See
+[`x64/README.md`](x64/README.md).
+
 ## `lsmdb/` — a crash-safe key/value store (installable program **and** library)
 
 A real LSM tree in pure NURL: a write-ahead log, a skip-list memtable over

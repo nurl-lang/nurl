@@ -76,7 +76,7 @@ $ `proc.nu`
     ? ! ( user_range p buf n ) { ^ - 0 EFAULT } {}
     ? == kind FD_FILE {
         : i pos . ( vec_at [GFile] . p files fd ) pos
-        : i got ( file_read_into p fd pos buf n F )
+        : i got ( file_read_into p fd pos buf ( once n ) F )
         ? > got 0 { ( __set_pos p fd + pos got ) } {}
         ^ got
     } {}
@@ -104,12 +104,13 @@ $ `proc.nu`
 @ sys_pread Proc p i fd i buf i n i off → i {
     ? < off 0 { ^ - 0 EINVAL } {}
     ? ! ( file_open_at p fd ) { ^ ? == ( fd_kind p fd ) FD_FREE - 0 EBADF - 0 ESPIPE } {}
-    ^ ? ( user_range p buf n ) ( file_read_into p fd off buf n F ) - 0 EFAULT
+    ^ ? ( user_range p buf n ) ( file_read_into p fd off buf ( once n ) F ) - 0 EFAULT
 }
 
 // readv and writev: one transfer per piece, ending at the first short one.
 // All pieces are looked at before the first is moved; a length nobody could
 // move is cut before that when its piece is the only one, as Linux does it.
+// All together they move no more than one piece may.
 @ sys_vector Proc p i fd i iov i cnt b write → i {
     : i kind ( fd_kind p fd )
     ? ? write & != kind FD_OUT != kind FD_ERR & != kind FD_IN != kind FD_FILE { ^ - 0 EBADF } {}
@@ -125,12 +126,17 @@ $ `proc.nu`
         ( vec_push [i] lens ? == cnt 1 ( once len ) len )
         = k + k 1
     }
+    : ~ i total 0
     = k 0
     ~ < k cnt {
-        ? ! ( user_range p ( slice_u64_le f * k 16 ) ( vec_at [i] lens k ) ) { ^ - 0 EFAULT } {}
+        : i len ( vec_at [i] lens k )
+        ? ! ( user_range p ( slice_u64_le f * k 16 ) len ) { ^ - 0 EFAULT } {}
+        : i sum ( once + total ( once len ) )
+        ( vec_put [i] lens k - sum total )
+        = total sum
         = k + k 1
     }
-    : ~ i total 0
+    = total 0
     = k 0
     ~ < k cnt {
         : i base ( slice_u64_le f * k 16 )

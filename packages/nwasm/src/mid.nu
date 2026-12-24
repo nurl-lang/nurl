@@ -62,7 +62,7 @@ $ `stdlib/core/vec.nu`
 
 @ mid_slots inout Rj c → ( Vec i ) {
     : ( Vec i ) at ( vec_new [i] )
-    : i ns ( rj_get c ( rjs_ns ) )
+    : i ns ( rj_nid c )
     : ~ i k 0
     ~ < k ns { ( vec_push [i] at -1 ) = k + k 1 }
     ^ at
@@ -147,8 +147,11 @@ $ `stdlib/core/vec.nu`
 }
 
 // ── stores to loads ─────────────────────────────────────────────
-// may the record write linear memory, other than a store does?
-@ mid_writes i op → b { ^ | | | ( rj_iscall op ) == op 163 == op 171 == op 197 }
+// may the record write linear memory, other than a scalar store does?
+@ mid_writes i op → b {
+    ? >= op 512 { ^ | == op 523 & >= op 600 <= op 603 } {}  // v128.store, v128.storeN_lane
+    ^ | | | ( rj_iscall op ) == op 163 == op 171 == op 197
+}
 
 // can the record trap other than for an address?
 @ mid_traps i op → b { ^ | | | & >= op 96 <= op 99 & >= op 105 <= op 108 & >= op 135 <= op 142 == op 172 }

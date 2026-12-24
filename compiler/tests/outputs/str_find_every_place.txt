@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+asked 14930
+found 7369
+wrong 0
+-1
+4400
+20
+6
+-1

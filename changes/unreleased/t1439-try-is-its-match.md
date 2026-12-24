@@ -13,6 +13,9 @@
   hand over** (AGORA-1439). `?? ? c { ( mk ) } { ( mk ) } { T v → … }` leaked the
   payload, and `^` of a payload picked out of two names handed back what those
   names release. An enum picked so is released as well.
+- **An error of type `s` is handed on out of a match over a call** (AGORA-1439):
+  `?? ( parse x ) { T v → … F e → { ^ @ !i s { F e } } }` was refused as a view of
+  a value released before it, where the call lent nothing.
 - **`?? ? c a b { … }` compiles**: the `{` behind the two values opens the arms
   of the match, and was taken for a branch of the `?` that lacked an operator.
 

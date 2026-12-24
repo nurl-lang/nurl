@@ -22,8 +22,8 @@ on:
       - 'compiler/nurlc.nu'
       # (the interpreter gate's corpus: compiler/tests/*.nu and its goldens)
       - 'compiler/tests/**'
-      - 'stdlib/runtime_core.c'
-      - 'stdlib/caps.tsv'
+      # (all of it: the programs certified here import the library)
+      - 'stdlib/**'
       - 'nurl.sh'
       - 'nurl.bat'
       - 'build.bat'
@@ -59,9 +59,12 @@ jobs:
       contents: read
       actions: read
     outputs:
-      # `certify`: the whole chain runs. `interp`: the change is one of
-      # compiler tests alone, and of the chain only the interpreter gate
-      # reads the corpus, so that gate runs by itself. Never both.
+      # `certify`: `true`, the whole chain runs; `lib`, the change is one of
+      # the library, and of the chain only the job that certifies programs
+      # reads it (the interpreter gate is a step of that job); `false`.
+      # `interp`: the change is one of compiler tests alone, and only the
+      # interpreter gate reads the corpus, so that gate runs by itself.
+      # Never both.
       certify: ${{ steps.touches.outputs.certify }}
       interp: ${{ steps.touches.outputs.interp }}
     steps:
@@ -77,8 +80,8 @@ jobs:
           # pull request merged into it, or the group's commit.
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
-          # scope: `chain` (all four jobs), `tests` (the interpreter gate) or
-          # `none`. A diff that cannot be read is `chain`.
+          # scope: `chain` (all four jobs), `lib` (the certify programs),
+          # `tests` (the interpreter gate) or `none`. A diff that cannot be read is `chain`.
           git fetch --no-tags --depth=1 origin "$BASE" || true
           # The selftests name a few of the corpus's programs: a change to
           # one of those is the chain's.
@@ -97,6 +100,10 @@ jobs:
               'stdlib/runtime_core.c' 'stdlib/caps.tsv' 'nurl.sh' 'nurl.bat' 'build.bat' \
               'docs/dev/certificate.schema.json' '.github/workflows/certify.yml' "${named[@]}")" != false ]; then
             scope=chain
+          # (github#3637 made the HTTP library's programs uncertifiable, and
+          # nothing here ran: no path named the library.)
+          elif [ "$(python3 tools/ci_touches.py --base "$BASE" 'stdlib/**')" != false ]; then
+            scope=lib
           elif [ "$(python3 tools/ci_touches.py --base "$BASE" 'compiler/tests/**')" != false ]; then
             scope=tests
           else
@@ -115,7 +122,8 @@ jobs:
                 chain="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | startswith("certify ")) and .name != "certify gate" and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
                 interp="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | startswith("the interpreter gate")) and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
               fi
-              if [ "${chain:-0}" -ge 4 ] || { [ "$scope" = tests ] && [ "${interp:-0}" -ge 1 ]; }; then
+              if [ "${chain:-0}" -ge 4 ] || { [ "$scope" = lib ] && [ "${chain:-0}" -ge 1 ]; } \
+                  || { [ "$scope" = tests ] && [ "${interp:-0}" -ge 1 ]; }; then
                 echo "::notice::the merge queue certified ${{ github.sha }} (certify.yml merge_group run); this push certifies nothing again"
                 scope=none
               fi ;;
@@ -124,6 +132,7 @@ jobs:
           case "$scope" in
             none) certify=false; interp=false ;;
             tests) certify=false; interp=true ;;
+            lib) certify=lib; interp=false ;;
             *) certify=true; interp=false ;;
           esac
           { echo "certify=$certify"; echo "interp=$interp"; } >> "$GITHUB_OUTPUT"
@@ -132,7 +141,7 @@ jobs:
   certify:
     name: certify programs, verify the bundles, tamper selftest
     needs: changes
-    if: needs.changes.outputs.certify == 'true'
+    if: needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container:
@@ -641,6 +650,7 @@ jobs:
           fi
           case "$APPLIES/$TESTS_ONLY/$INTERP/$LINUX/$FMODEL/$ARM64/$WINDOWS" in
             true/false/skipped/success/success/success/success) echo "the certificates passed" ;;
+            lib/false/skipped/success/skipped/skipped/skipped) echo "the programs' certificates passed; the rest reads nothing of the library" ;;
             false/true/success/skipped/skipped/skipped/skipped) echo "the interpreter gate passed; the rest reads nothing of the change" ;;
             false/false/skipped/skipped/skipped/skipped/skipped) echo "the change does not touch the certificates" ;;
             *) echo "::error::the certificates did not pass (apply: $APPLIES, interpreter alone: $TESTS_ONLY; interp $INTERP, linux $LINUX, F.model $FMODEL, arm64 $ARM64, windows $WINDOWS)"; exit 1 ;;

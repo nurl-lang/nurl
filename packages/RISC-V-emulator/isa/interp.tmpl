@@ -19,8 +19,10 @@ $ `../fp.nu`
 
 // Run records from `start` on, `pcb` being what turns a record's index into
 // its instruction's address, while H_CNT lasts. Returns why it stopped
-// (WHY_*), with H_PC at the next instruction to run.
-@ interp_loop Hart h Cells c Win w i start i start_pcb → i {
+// (WHY_*), with H_PC at the next instruction to run. With `heads` it also
+// stops wherever a jump leads back, away or into a function: the places
+// where generated code may take over.
+@ interp_loop Hart h Cells c Win w i start i start_pcb b heads → i {
     : ~ i cnt ( hg h H_CNT )
     : ~ i rp start
     : ~ i pcb start_pcb
@@ -66,7 +68,10 @@ $ `../fp.nu`
 @arm branch
 : i x $x
 : i y $y
-? $sem { = rp + rp $imm } { = rp + rp $len }
+? $sem {
+    = rp + rp $imm
+    ? & heads < $imm 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
+} { = rp + rp $len }
 @arm branch far
 : i x $x
 : i y $y
@@ -75,22 +80,26 @@ $ `../fp.nu`
     = rp ( code_find h pc )
     ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
     = pcb - pc rp
+    ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
 } { = rp + rp & >> w0 48 255 }
 @arm jal
 ( hs h $d + + rp pcb $len )
 = rp + rp $imm
+? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
 @arm jal far
 : i pc + + rp pcb $imm
 ( hs h $d + + rp pcb & >> w0 48 255 )
 = rp ( code_find h pc )
 ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
 = pcb - pc rp
+? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
 @arm jalr
 : i pc & + $x $imm -2
 ( hs h $d + + rp pcb $len )
 = rp ( code_find h pc )
 ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
 = pcb - pc rp
+? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
 @arm load
 : i t ( tlb_find h H_TLB_R + $x $imm $1 )
 ? < t 0 { = why WHY_SLOW break } {}

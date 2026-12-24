@@ -1,0 +1,72 @@
+name: x64
+
+# packages/x64: instructions of every form, disassembled by LLVM and compared
+# with what they were meant to be, and the arena for them. Runs only when
+# started by hand (workflow_dispatch), for now.
+#
+# It takes the latest released toolchain when that is new enough for the
+# package (`nurl-version` in its manifest), and builds this tree's otherwise,
+# or when asked to.
+
+on:
+  workflow_dispatch:
+    inputs:
+      this_tree:
+        description: test with the toolchain of this tree, whatever is released
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Which toolchain?
+        id: which
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          need=$(sed -n 's/^nurl-version = "\(.*\)"/\1/p' packages/x64/nurl.toml)
+          tag=$(gh api repos/nurl-lang/nurl/releases/latest --jq .tag_name)
+          use=main
+          if [ "${{ inputs.this_tree }}" != true ] &&
+             [ "$(printf '%s\n' "$need" "${tag#v}" | sort -V | head -1)" = "$need" ]; then use=$tag; fi
+          echo "the package wants NURL $need, the latest release is $tag: testing with $use"
+          echo "use=$use" >> "$GITHUB_OUTPUT"
+
+      - name: LLVM and what the toolchain links with
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends pkg-config zstd \
+            libcurl4-openssl-dev libssl-dev libsqlite3-dev libpq-dev zlib1g-dev libzstd-dev
+          sudo ./tools/install-llvm.sh --link /usr/local/bin
+
+      - name: The toolchain, built from this tree
+        if: steps.which.outputs.use == 'main'
+        run: ./build.sh --no-tests
+
+      - name: The toolchain, as released
+        if: steps.which.outputs.use != 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.which.outputs.use }}
+        run: |
+          cd "$RUNNER_TEMP"
+          name=nurl-$TAG-linux-x86_64-glibc.tar.gz
+          gh release download "$TAG" --repo nurl-lang/nurl --pattern "$name" --pattern "$name.sha256"
+          sha256sum -c "$name.sha256"
+          mkdir nurl && tar -xzf "$name" -C nurl --strip-components=1
+          echo "NURL=$PWD/nurl/nurl.sh" >> "$GITHUB_ENV"
+          echo "NURL_STDLIB=$PWD/nurl" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: packages/x64/tests/run.sh

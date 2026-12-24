@@ -232,6 +232,36 @@ inline @ slice_byte ( Slice u ) s i idx → i {
     ^ & # i . p idx 255
 }
 
+& `c` @ nurl_simd128_native → i
+
+// slice_index_unquoted without vectors, `from` inside the view. For a word
+// x, (x - 01…01) & ~x & 80…80 marks its zero bytes; only a byte above one
+// of them can be marked wrongly, so the lowest mark is exact. Bytes below 32
+// come the same way: less than 32 in what is taken off, and no high bit.
+@ _slice_index_unquoted_words ( Slice u ) s i from i quote → i {
+    : i len . s len
+    : u64 ones 0x0101010101010101
+    : u64 all * ones 255
+    : u64 vq * ones # u64 & quote 255
+    : u64 vb * ones 92
+    : ~ i k from
+    ~ <= k - len 8 {
+        : u64 w # u64 ( slice_u64_le s k )
+        : u64 q ^^ w vq
+        : u64 b0 ^^ w vb
+        : u64 found | | & - q ones ^^ q all & - b0 ones ^^ b0 all & - w * ones 32 ^^ w all
+        : u64 m & found * ones 128
+        ? != m 0 { ^ + k >> # i ( nurl_ctz m ) 3 } {}
+        = k + k 8
+    }
+    ~ < k len {
+        : i c ( slice_byte s k )
+        ? | | == c quote == c 92 < c 32 { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
 // The first index at or past `from` holding `quote`, a backslash (92) or
 // a control byte (below 32, unsigned: UTF-8's high bytes pass), or -1:
 // where a quoted string's body stops being copied verbatim (JSON's `"`,
@@ -239,9 +269,12 @@ inline @ slice_byte ( Slice u ) s i idx → i {
 // the view's end and pads with zeros, themselves control bytes, so the
 // first one at or past the end means none before it); `from` is held
 // inside the view. Every read is inside `[0, len)` (AGORA-1312).
+// Where a v128 is no register (wasm without simd128) it takes eight bytes
+// a step in a word instead.
 inline @ slice_index_unquoted ( Slice u ) s i from i quote → i {
     : i len . s len
     ? >= # u64 from # u64 len { ^ -1 } {}
+    ? == 0 ( nurl_simd128_native ) { ^ ( _slice_index_unquoted_words s from quote ) } {}
     : *u base . s data
     : v128 vq ( nurl_v128_bcast8 quote )
     : v128 vb ( nurl_v128_bcast8 92 )

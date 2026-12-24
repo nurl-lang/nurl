@@ -164,7 +164,7 @@ $ `module.nu`
 }
 
 // the type index of a function, -1 for no such function
-@ __vd_functype ModuleImpl m i fx → i {
+@ _vd_functype ModuleImpl m i fx → i {
     ? < fx 0 { ^ -1 } {}
     ? < fx . m num_import_funcs { ^ . ( box_get [WImport] ( vec_at [( Box WImport )] . m imports fx ) ) typeidx } {}
     : i d - fx . m num_import_funcs
@@ -498,7 +498,7 @@ $ `module.nu`
     ? == op 0 { ( __vd_unreachable d ) ^ v } {}
     ? == op 1 { ^ v } {}
     ? == op 16 {  // call
-        : i ti ( __vd_functype m ( wc_u32 c ) )
+        : i ti ( _vd_functype m ( wc_u32 c ) )
         ? < ti 0 { ( __vd_fail d `unknown function` ) ^ v } {}
         ( __vd_call d m ti )
         ^ v
@@ -563,7 +563,7 @@ $ `module.nu`
     } {}
     ? == op 210 {  // ref.func
         : i fx ( wc_u32 c )
-        ? < ( __vd_functype m fx ) 0 { ( __vd_fail d `unknown function` ) ^ v } {}
+        ? < ( _vd_functype m fx ) 0 { ( __vd_fail d `unknown function` ) ^ v } {}
         ? ! ( __vd_declared m fx ) { ( __vd_fail d `undeclared function reference` ) } {}
         ( __vd_push d 112 )
         ^ v

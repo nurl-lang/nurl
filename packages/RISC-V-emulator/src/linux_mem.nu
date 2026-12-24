@@ -45,10 +45,11 @@ $ `linux_file.nu`
 }
 
 // A free range of `len` bytes: below the last mapping made, and when the
-// address space has been walked through once, wherever there is room.
-@ find_room Proc p i len → i {
+// address space has been walked through once, wherever there is room. `gone`
+// bytes that are mapped now go when these come.
+@ find_room Proc p i len i gone → i {
     // not a look at any page for what the machine may not hold anyway
-    ? > + ( ctl . p m M_MAPPED ) >> len PAGE_LOG2 ( ctl . p m M_PAGE_LIMIT ) { ^ -1 } {}
+    ? > + ( ctl . p m M_MAPPED ) >> - len gone PAGE_LOG2 ( ctl . p m M_PAGE_LIMIT ) { ^ -1 } {}
     : i next - ( pst p P_MAP_TOP ) len
     : i floor + ( page_up ( pst p P_BRK ) ) 268435456
     ? & > next floor ( range_free p next len ) { ^ next } {}
@@ -89,7 +90,7 @@ $ `linux_file.nu`
     } {
         // a hint that is free is taken, as Linux takes it
         ? ! & != va 0 ( range_free p va len ) {
-            = va ( find_room p len )
+            = va ( find_room p len 0 )
             ? < va 0 { ^ - 0 ENOMEM } {}
         } {}
     }
@@ -214,10 +215,11 @@ $ `linux_file.nu`
         ^ va
     } {}
     ? == & flags 1 0 { ^ - 0 ENOMEM } {}
-    : i to ( find_room p new )
-    ? | < to 0 ! ( mem_map . p m to new prot ) { ^ - 0 ENOMEM } {}
-    ( mem_copy . p m to va old )
-    ( mem_unmap . p m va old )
+    // there is room for all of it, so from here on nothing can fail
+    : i to ( find_room p new old )
+    ? < to 0 { ^ - 0 ENOMEM } {}
+    ( mem_move . p m to va old prot )
+    ( mem_map . p m + to old - new old prot )
     ( pset p P_MAP_TOP to )
     ^ to
 }

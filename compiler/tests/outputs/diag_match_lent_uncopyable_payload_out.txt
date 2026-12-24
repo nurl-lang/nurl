@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_match_lent_uncopyable_payload_out.nu:16:5: error: 'q': a borrowed value would have to be copied here, and it cannot be copied. It stays with 'h.o', which still owns it: read it there, or hand on what owns it whole. An element leaves its Vec with vec_remove or vec_pop.
+compiler/tests/diag_match_lent_uncopyable_payload_out.nu:16:34: error: 'r' is a borrow here: another value still owns what it holds, and this takes it over. A 'Res' cannot be copied, so it would be released twice. Take the value out of what owns it first (an element: vec_remove or vec_pop), hand over the owner itself, or read 'r' where it is.
     : Res q ?? . h o { T r → { r } F _ → { @ Res { ( vec_new [i] ) } } }
-    ^
-  note: the value here is borrowed (its owner keeps it), and where it goes needs a value of its own: a borrowed value is copied there, but its type has no copy (docs/MEMORY.md §7.6)
-error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
+                               ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

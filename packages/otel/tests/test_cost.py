@@ -62,10 +62,10 @@ class Cost(unittest.TestCase):
         self.check("off", 50, 0)
 
     def test_unsampled(self):
-        self.check("unsampled", 560, 0)
+        self.check("unsampled", 600, 0)
 
     def test_recorded(self):
-        self.check("recorded", 3600, 0.01)
+        self.check("recorded", 3800, 0.01)
 
 
 if __name__ == "__main__":

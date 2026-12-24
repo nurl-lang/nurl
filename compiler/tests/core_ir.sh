@@ -323,10 +323,10 @@ if grep -qE '^ty	%Kit	[0-9]+	1c-ht----' "$WORK/hook_plain.core" && grep -qE '^ty
 else
     bad "a share hook is asked with the functions it calls" "$(cat "$WORK/hook_plain.core" "$WORK/hook_noisy.core" "$WORK/hook_drops.core")"
 fi
-# …nor one whose state holds a value with a `% Drop` the program wrote for
-# a type the library declares (the impl's file decides, not the type's).
-(cd "$ROOT" && "$NURLC" --emit-core compiler/tests/program_drop_of_a_library_type.nu) 2> /dev/null | grep -E '^ty	%Rc__Mutex	' > "$WORK/pdl.core"
-if [ -s "$WORK/pdl.core" ] && ! grep -qE '^ty	%Rc__Mutex	[0-9]+	[^	]*s[^	]*	' "$WORK/pdl.core"; then
+# …nor one whose state holds a value with a `% Drop` the program wrote
+# (the file of the impl decides).
+(cd "$ROOT" && "$NURLC" --emit-core compiler/tests/program_drop_around_a_library_type.nu) 2> /dev/null | grep -E '^ty	%Rc__Guarded	' > "$WORK/pdl.core"
+if [ -s "$WORK/pdl.core" ] && ! grep -qE '^ty	%Rc__Guarded	[0-9]+	[^	]*s[^	]*	' "$WORK/pdl.core"; then
     note "a state holding a program-written % Drop is not marked s" "ok"
 else
     bad "a state holding a program-written % Drop is not marked s" "$(cat "$WORK/pdl.core")"

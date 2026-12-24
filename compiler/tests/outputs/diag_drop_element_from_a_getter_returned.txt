@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_drop_element_from_a_getter_returned.nu:14:5: error: the return takes over 'x', an element its container only lends: a 'H' cannot be copied, and the place left in the container would be released as one, by a destructor run on a value nobody made. Take the element out of the container first (vec_remove, vec_pop), and hand that on in place of 'x'.
+    ?? ( vec_get [H] v 0 ) { T x → { ^ x } F → {} }
+    ^
+  note: the callee takes over what it is handed (a 'sink', or a value it keeps), but this value is a borrow: its owner still holds it, and would release it a second time (docs/MEMORY.md §7.6)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
