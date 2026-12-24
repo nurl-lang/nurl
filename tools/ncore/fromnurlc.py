@@ -73,14 +73,15 @@ class TypeInfo:
 
 def nurlc_binary():
     """The compiler every probe is run through, as an absolute path: NURLC
-    (a name on PATH, or a path from the directory the run was started in or
-    from the repository's root), else the repository's build/nurlc. The check
-    that it exists and the launch (with cwd=ROOT) then name the same file."""
+    (as a shell reads it: a bare name is looked up on PATH, a path starts at
+    the directory the run was started in, or else at the repository's root),
+    else the repository's build/nurlc. The check that it exists and the
+    launch (with cwd=ROOT) then name the same file."""
     env = os.environ.get("NURLC")
     if not env:
         return os.path.join(ROOT, "build", "nurlc")
-    if os.path.basename(env) == env and not os.path.exists(env) and (found := shutil.which(env)):
-        return os.path.abspath(found)
+    if os.path.basename(env) == env:
+        return os.path.abspath(shutil.which(env) or env)
     from_root = os.path.join(ROOT, env)
     return from_root if not os.path.exists(env) and os.path.exists(from_root) else os.path.abspath(env)
 
