@@ -463,18 +463,20 @@ $ `stdlib/std/arc.nu`
         : i sent ?? ( tcp_try_write_wire . c conn wire at ) { T k → k F _ → -1 }
         ? < sent 0 { ^ F } {}
         = at + at sent
-        ? == sent 0 {
-            ? | ! ( _pg_await c T ) ! ( _pg_hear c ) { ^ F } {}
-            // (what TLS has to say goes behind what is sealed already)
-            = n + n ( tcp_prepare_control_to . c conn wire )
-        } {}
+        ? == sent 0 { ? | ! ( _pg_hear c ) ! ( _pg_await c T ) { ^ F } {} } {}
     }
     ^ T
 }
 
-// Take in what has come, without waiting for more.
+// Take in what has come, without waiting for more. All of it: a fiber that then
+// waits is woken by what comes, not by what it left (docs/ASYNC.md, the
+// netpoller's edge-triggered contract).
 @ _pg_hear inout PgConnImpl c → b {
-    ^ ?? ( tcp_try_read_into . c conn . c rxbuf 65536 ) { T _ → T F _ → F }
+    ~ T {
+        : i n ?? ( tcp_try_read_into . c conn . c rxbuf 65536 ) { T k → k F _ → -1 }
+        ? <= n 0 { ^ == n 0 } {}
+    }
+    ^ T
 }
 
 // ── the pipeline ──────────────────────────────────────────────────
@@ -553,14 +555,12 @@ $ `stdlib/std/arc.nu`
     ( locked_restore [PgTx] . h tx t )
     : ~ b ok T
     ? > ( vec_len [u] . c txbuf ) 0 {
-        // A large batch: the server can stop reading until its answers are read.
-        ? | ( __pg_limited c ) > ( vec_len [u] . c txbuf ) PG_BUF_KEEP {
-            : ( Vec u ) out . c txbuf
-            = . c txbuf ( vec_with_cap [u] 1024 )
-            = ok ( _pg_push c out )
-        } {
-            ?? ( tcp_write_all . c conn . c txbuf ) { T _ → {} F _ → { = ok F } }
-        }
+        // However little it is: what went before can have filled the way there,
+        // and the server reads on only when its answers are read.
+        : ( Vec u ) out . c txbuf
+        = . c txbuf ( vec_new [u] )
+        = ok ( _pg_push c out )
+        = . c txbuf out
     } {}
     ( vec_clear [u] . c txbuf )
     ? > ( vec_cap [u] . c txbuf ) PG_BUF_KEEP { = . c txbuf ( vec_with_cap [u] 1024 ) } {}
