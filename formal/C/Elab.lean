@@ -6588,6 +6588,23 @@ def ffiNumB : List (List Nat × Nat) :=
     ("nurl_runtime_is_cooperative", 0), ("nurl_float_scanned", 0)] : List (String × Nat)).map
     fun p => (bytesOf p.1, p.2)
 
+/-- (AGORA-1644) The compiler's own scalar instructions, of numbers alone,
+    and their operand counts (`__scalar_prim_ar`): nurlc defines each in the
+    module itself, over an LLVM intrinsic or wide arithmetic. -/
+def scalarPrimB : List (List Nat × Nat) :=
+  ([("nurl_cpu_x86_v3", 0), ("nurl_ctz", 1), ("nurl_clz", 1), ("nurl_popcnt", 1), ("nurl_bswap32", 1),
+    ("nurl_bswap64", 1), ("nurl_rotl32", 2), ("nurl_rotr32", 2), ("nurl_rotl64", 2),
+    ("nurl_rotr64", 2), ("nurl_umulhi", 2), ("nurl_smulhi", 2), ("nurl_addc_lo", 3),
+    ("nurl_addc_hi", 3), ("nurl_subb_lo", 3), ("nurl_subb_hi", 3), ("nurl_mac_lo", 4),
+    ("nurl_mac_hi", 4)] : List (String × Nat)).map fun p => (bytesOf p.1, p.2)
+
+/-- Is `f` one of them in this module: its `sum` line has no arity and
+    nothing to say (`__scalar_prim`)? A function of the program of that name
+    has a body, and one it declares an `ffi`. -/
+def scalarPrimOfB (tops : List (List W)) (f : W) : Bool :=
+  (scalarPrimB.any fun p => p.1 == wordOf f) &&
+    tops.any fun l => match l with | [k, g, z] => k == kSum && g == f && z == kZero | _ => false
+
 /-- (AGORA-1310) The foreign functions of a text and numbers alone and their
     operand counts, the text first (`__ffi_text_ar`): each reads its text up
     to its NUL and answers a number. -/
@@ -6598,7 +6615,9 @@ def ffiTextB : List (List Nat × Nat) :=
 /-- Is a call of `f` with `n` operands one of a foreign function of numbers
     alone (`__ffi_leaf`)? -/
 def ffiLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
-  ffiOfB tops f && ffiNumB.contains (wordOf f, n)
+  (ffiOfB tops f && ffiNumB.contains (wordOf f, n)) ||
+    -- (AGORA-1644: or a scalar instruction of the compiler's)
+    (scalarPrimOfB tops f && scalarPrimB.contains (wordOf f, n))
 
 /-- …of one of a text and numbers alone (`__ffi_text_leaf`)? -/
 def ffiTextLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
@@ -8279,6 +8298,20 @@ def svrKs (sm : Summary) (fn : CoreFn) : List Nat :=
          !(sumHasWord sm kKeeps k || sumHasWord sm kSink k || sumHasWord sm kEscapes k)))) then ks
   else []
 
+/-- (AGORA-1758, the translator's `__lent_slice_fn`) Does the function hand
+    back a slice of numbers whose `rviews` names parameters only, each one
+    `lkind` or `retptr` names too: a lent slice (`lentSig`), a borrow of
+    each? -/
+def lentSliceB (sm : Summary) (fn : CoreFn) : Bool :=
+  let rt := wordOf fn.ret
+  let ks := rvNamed sm
+  let lk := (sm.val kLkind).getD []
+  prefixN sliceTyB rt && intTyB (rt.drop 8) && !startsB fn.name closureB && plainResB sm && !ks.isEmpty &&
+    ks.all fun k => decide (k < fn.np) && (numIn (sm.val kRetptr) k ||
+      match lk[k]? with
+      | some ch => 49 ≤ ch && ch ≤ 57
+      | none => false)
+
 /-- (AGORA-1187) Is `f` a function of the program handing back a struct
     holding views of raw-text parameters (`svrKs`)? Its result views the
     arguments it is handed (`viewEdges`), as the translator's `__views_of`
@@ -8875,7 +8908,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   -- (AGORA-1187) a struct handed back holding views of raw-text parameters
   -- it keeps only there (`svrKs`): an owned result that holds them
   let svr := svrKs sm fn
-  if borrowedB sm && !lit && vcl.isEmpty && !rawc && !clov && !clol && svr.isEmpty then none
+  if borrowedB sm && !lit && vcl.isEmpty && !rawc && !clov && !clol && svr.isEmpty && !lentSliceB sm fn then none
   let (rt, slice) := if lit || !vcl.isEmpty || rawc then (Ty.slice .int, true) else (rt, slice)
   let prmIds := (fn.vars.filter (·.2.1 == 0)).map (·.1)
   let (own, lends) ← if lit then pure (false, [])
@@ -9011,9 +9044,13 @@ example : instParts (bytesOf "sort_by__String__i64") [] = ["sort_by", "String", 
 /-- (AGORA-1644, `__runtime_reader`) The runtime's own functions, declared
     by no `&` line, that call nothing back and write to none of their
     arguments. -/
-def runtimeReaders : List W := [0x1636772615f6c72756e, 0x1766772615f6c72756e, 0x163696e61705f6c72756e, 0x1746e63706f705f6c72756e, 0x17075645f6d656d, 0x16b6565705f6c72756e]
+def runtimeReaders : List W := [0x1636772615f6c72756e, 0x1766772615f6c72756e, 0x163696e61705f6c72756e, 0x17075645f6d656d, 0x16b6565705f6c72756e]
 
-example : runtimeReaders = ["nurl_argc", "nurl_argv", "nurl_panic", "nurl_popcnt", "mem_dup", "nurl_peek"].map enc := by decide +kernel
+example : runtimeReaders = ["nurl_argc", "nurl_argv", "nurl_panic", "mem_dup", "nurl_peek"].map enc := by decide +kernel
+
+/-- One of them, or a scalar instruction of the compiler's (`scalarPrimB`,
+    `__runtime_reader`). -/
+def runtimeReader (f : W) : Bool := runtimeReaders.contains f || scalarPrimB.any fun p => p.1 == wordOf f
 
 /-- (AGORA-1644, the translator's `__plain_callee`) Is `f`, no function of
     the program's (`sm`: its summary), one that calls the program back only
@@ -9021,7 +9058,7 @@ example : runtimeReaders = ["nurl_argc", "nurl_argv", "nurl_panic", "nurl_popcnt
     library's whose summary finished its body, no generic's instance or one
     over numbers and `String`s alone? -/
 def plainCalleeB (sm : Summary) (f : W) : Bool :=
-  sm.val kFfi == some [49] || runtimeReaders.contains f ||
+  sm.val kFfi == some [49] || runtimeReader f ||
     (sm.val kBodyDone == some [49] &&
       ((instParts (wordOf f) []).drop 1).all fun w => intTyB w || w == [83, 116, 114, 105, 110, 103])
 
@@ -9034,7 +9071,7 @@ example : [83, 116, 114, 105, 110, 103] = bytesOf "String" := by decide +kernel
     (`ireallocs`) and is handed, at each parameter it changes, a buffer of
     the frame's own (`own`)? -/
 def leftOutNoThruB (sm : Summary) (f : W) (own : W → Bool) (ops : List W) : Bool :=
-  if runtimeReaders.contains f then true
+  if runtimeReader f then true
   else if sm.val kFfi == some [49] then (sm.val kFfiWrites).isNone
   else (sm.val kIreallocs).isNone &&
     [kMutates, kReallocs, kDrops, kInout].all fun key =>
@@ -9493,7 +9530,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     | some v => v == [58] || v.isEmpty
     | none => true
   let rpl := if borrowedB sm && !stat && rvNone && !litOnlyB fn.rvars fn.body then rptrLends cl sm fn else []
-  if borrowedB sm && !stat && rpl.isEmpty && (svrKs sm fn).isEmpty then none
+  if borrowedB sm && !stat && rpl.isEmpty && (svrKs sm fn).isEmpty && !lentSliceB sm fn then none
   -- (AGORA-1193) a slice handed back is assumed only as nurlc marks it
   -- lent (`lentSig`): a borrow of the parameters `lkind` names
   let (own, lends) ← if rpl.isEmpty then lentSig sm fn own slice

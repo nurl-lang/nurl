@@ -36,12 +36,13 @@ fails here until the document says so too. `rules` is the change rows
 -- C.Elab has exact names, and as many prefix rows as it has prefixes: so every row names a
 -- library call of the subset, and the table holds no stale row. (AGORA-1307: the exact names
 -- are the intrinsics' and the foreign functions of numbers alone, `C.Elab.ffiNumB`, and of a
--- text and numbers, `C.Elab.ffiTextB`.)
+-- text and numbers, `C.Elab.ffiTextB`; AGORA-1644: and the compiler's scalar instructions,
+-- `C.Elab.scalarPrimB`.)
 example :
     (let rows := B.summaryTable.map fun r => (r.isPrefix, C.Elab.bytesOf r.name)
      let ex := (rows.filter (!·.1)).map (·.2)
      let pre := (rows.filter (·.1)).map (·.2)
-     let exact := C.Elab.intrinsicExact ++ C.Elab.ffiNumB.map (·.1) ++ C.Elab.ffiTextB.map (·.1)
+     let exact := C.Elab.intrinsicExact ++ C.Elab.ffiNumB.map (·.1) ++ C.Elab.ffiTextB.map (·.1) ++ C.Elab.scalarPrimB.map (·.1)
      exact.all ex.contains && C.Elab.intrinsicPrefix.all pre.contains &&
      ex.length == exact.length && pre.length == C.Elab.intrinsicPrefix.length &&
      exact.eraseDups.length == exact.length &&

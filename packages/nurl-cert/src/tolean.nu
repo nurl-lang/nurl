@@ -6188,8 +6188,9 @@ $ `marks.nu`
         }
         ^ ( __ok st )
     } {}
-    ? & ( __ffi_of . m ir f ) == n ( __ffi_num_ar f ) {
-        // (AGORA-1307) a foreign function of numbers alone (`__ffi_num_ar`):
+    ? | & ( __ffi_of . m ir f ) == n ( __ffi_num_ar f ) & ( __scalar_prim . m ir f ) == n ( __scalar_prim_ar f ) {
+        // (AGORA-1307) a foreign function of numbers alone (`__ffi_num_ar`),
+        // or (AGORA-1644) a scalar instruction of the compiler's:
         // as a host call, the reads of its numbers, in order, then a
         // number the model does not track. Handed anything but numbers (a
         // literal, or a variable of a number type), or bound to other than
@@ -10065,6 +10066,9 @@ $ `marks.nu`
     // those views (__rholds), not a borrowed result
     = g_tl_svr F
     ? & bor > ( vec_len [i] ( __svr_ks m p ) ) 0 { = bor F = g_tl_svr T } {}
+    // (AGORA-1758) a slice of numbers that views only parameters it is also
+    // marked lent from or pointing into: the lent slice below
+    ? & bor ( __lent_slice_fn m p ) { = bor F = g_tl_svr T } {}
     // (AGORA-1286) …unless it is read through an owner cell its caller
     // hands it (A2/DynCell.lean): the fresh answer goes into the cell, and
     // the result lends the cell's payload or the parameters `lkind` names
@@ -11224,6 +11228,33 @@ $ `marks.nu`
     ^ > ( vec_len [i] ( __svr_ks m q ) ) 0
 }
 
+// (AGORA-1758) Does function `p` hand back a slice of numbers whose `rviews`
+// names parameters only, each one `lkind` or `retptr` names too (`mt_key`'s
+// window of a buffer in its argument): what `__fn_sig_init` reads as a lent
+// slice, a borrow of each? (C.Elab's lentSliceB.)
+@ __lent_slice_fn TlMod m i p → b {
+    : s rt ( __ret m p )
+    ? | ! ( __sw rt `%Slice__` ) ! ( __int_ty ( string_data ( __from rt 8 ) ) ) { ^ F } {}
+    : s nm ( __name m p )
+    ? ( __sw nm `__closure_` ) { ^ F } {}
+    : i si ( core_sum_index . m ir nm )
+    ? < si 0 { ^ F } {}
+    : CoreSum sm ( vec_at [CoreSum] . . m ir sums si )
+    ? ! ( __cs_plain_res sm ) { ^ F } {}
+    : ( Vec i ) ks ( __cs_rv_named sm )
+    : i nk ( vec_len [i] ks )
+    ? == nk 0 { ^ F } {}
+    : ( Slice u ) lk ( slice_of_str ( __cs_val sm `lkind` ) )
+    : ~ i q 0
+    ~ < q nk {
+        : i k ( vec_at [i] ks q )
+        : b lent & < k ( slice_len [u] lk ) & >= ( slice_byte lk k ) 49 <= ( slice_byte lk k ) 57
+        ? | >= k ( __np m p ) ! | lent ( __cs_word sm `retptr` k ) { ^ F } {}
+        = q + q 1
+    }
+    ^ T
+}
+
 // (AGORA-1758) Does no answer alias, or come per call, or as a closure or
 // marked owned or as a view of nothing (`__svr_keep`'s keys)?
 @ __cs_plain_res CoreSum sm → b {
@@ -12293,7 +12324,7 @@ $ `marks.nu`
 // command line, a bit count, a panic, a byte read, a copy of a buffer?
 // (C.Elab's runtimeReaders.)
 @ __runtime_reader s f → b {
-    ^ | | ( __eq f `nurl_argc` ) ( __eq f `nurl_argv` ) | | ( __eq f `nurl_panic` ) ( __eq f `nurl_popcnt` ) | ( __eq f `mem_dup` ) ( __eq f `nurl_peek` )
+    ^ | | ( __eq f `nurl_argc` ) ( __eq f `nurl_argv` ) | | ( __eq f `nurl_panic` ) >= ( __scalar_prim_ar f ) 0 | ( __eq f `mem_dup` ) ( __eq f `nurl_peek` )
 }
 
 // (AGORA-1644) Is `f`, no function of the program's (`si`: its summary's
@@ -13232,6 +13263,30 @@ $ `marks.nu`
     ? | | ( __eq f `pow` ) ( __eq f `atan2` ) ( __eq f `hypot` ) { ^ 2 } {}
     ? | | | | ( __eq f `nurl_monotonic_ns` ) ( __eq f `nurl_realtime_ns` ) ( __eq f `nurl_fiber_current` ) ( __eq f `nurl_runtime_is_cooperative` ) ( __eq f `nurl_float_scanned` ) { ^ 0 } {}
     ^ -1
+}
+
+// (AGORA-1644) The compiler's own scalar instructions, of numbers alone
+// (B.summaryTable's `assumed` rows of them): nurlc defines each in the module
+// itself, over an LLVM intrinsic or wide arithmetic. Its operand count; -1:
+// none of them. (C.Elab's `scalarPrimB`.)
+@ __scalar_prim_ar s f → i {
+    ? ! ( __sw f `nurl_` ) { ^ -1 } {}
+    ? ( __eq f `nurl_cpu_x86_v3` ) { ^ 0 } {}
+    ? | | | | ( __eq f `nurl_ctz` ) ( __eq f `nurl_clz` ) ( __eq f `nurl_popcnt` ) ( __eq f `nurl_bswap32` ) ( __eq f `nurl_bswap64` ) { ^ 1 } {}
+    ? | | | | | ( __eq f `nurl_rotl32` ) ( __eq f `nurl_rotr32` ) ( __eq f `nurl_rotl64` ) ( __eq f `nurl_rotr64` ) ( __eq f `nurl_umulhi` ) ( __eq f `nurl_smulhi` ) { ^ 2 } {}
+    ? | | | ( __eq f `nurl_addc_lo` ) ( __eq f `nurl_addc_hi` ) ( __eq f `nurl_subb_lo` ) ( __eq f `nurl_subb_hi` ) { ^ 3 } {}
+    ? | ( __eq f `nurl_mac_lo` ) ( __eq f `nurl_mac_hi` ) { ^ 4 } {}
+    ^ -1
+}
+
+// Is `f` one of them in this module: its summary has no arity and nothing to
+// say (`sum nurl_ctz 0`: a function of the program of that name has a body,
+// and one it declares an `ffi`)? (C.Elab's `scalarPrimOfB`.)
+@ __scalar_prim CoreIR ir s f → b {
+    ? < ( __scalar_prim_ar f ) 0 { ^ F } {}
+    : i si ( core_sum_index ir f )
+    ? < si 0 { ^ F } {}
+    ^ == 0 ( vec_len [String] . ( vec_at [CoreSum] . ir sums si ) keys )
 }
 
 // (AGORA-1310) The foreign functions of a text and numbers alone: each

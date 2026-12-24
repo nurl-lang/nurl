@@ -3003,6 +3003,44 @@ for v in arc_swap arc_swap_clo; do
 done
 if [ "$swbad" = 0 ]; then ok "an unsafe function that replaces an Arc's payload, itself or through a closure: no stub (AGORA-1738)"
 else bad "an unsafe function that replaces an Arc's payload (AGORA-1738)"; head -2 "$NC/arc_swap.out" "$NC/arc_swap_clo.out"; fi
+# (AGORA-1758) A slice of numbers handed back that `rviews` names a parameter
+# of: a lent slice of it. Read while the parameter stands: a certificate, the
+# library's window assumed; read after what it views changed: refused
+cat > "$NC/key_lent.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Tab { ( Vec i ) buf i n }
+
+@ key Tab t i a i n → ( Slice i ) { ^ ( slice_window [i] ( slice_from_vec [i] . t buf ) a n ) }
+
+@ main → i {
+    : ~ Tab t @ Tab { ( vec_new [i] ) 0 }
+    ( vec_push [i] . t buf 7 )
+    ( vec_push [i] . t buf 8 )
+    : ( Slice i ) s ( key t 1 1 ) ^ - ( slice_len [i] s ) 1
+}
+EOF3
+cat > "$NC/key_stale.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Tab { ( Vec i ) buf i n }
+
+@ key Tab t i a i n → ( Slice i ) { ^ ( slice_window [i] ( slice_from_vec [i] . t buf ) a n ) }
+
+@ main → i {
+    : ~ Tab t @ Tab { ( vec_new [i] ) 0 }
+    ( vec_push [i] . t buf 7 )
+    ( vec_push [i] . t buf 8 )
+    : ( Slice i ) s ( key t 0 1 ) ( vec_clear [i] . t buf ) ^ ( slice_at [i] s 0 )
+}
+EOF3
+"$C" certify "$NC/key_lent.nu" "${CA[@]}" > "$NC/kl.out" 2>&1; kl=$?
+"$C" certify "$NC/key_stale.nu" "${CA[@]}" > "$NC/ks.out" 2>&1; ks=$?
+if [ "$kl" = 0 ] && [ "$ks" != 0 ] && grep -q "^refused: the verified checker" "$NC/ks.out"; then
+    ok "a slice out of a parameter's field, handed back: lent; read after the field changed: refused (AGORA-1758)"
+else bad "a slice handed back out of a parameter's field (AGORA-1758, rc $kl, $ks)"; head -2 "$NC/kl.out" "$NC/ks.out"; fi
 # (AGORA-1304) A payload the arm moves out whole, of a result or an option
 # a local binding holds (a buffer into a binding, a struct into an option's
 # literal): A2's match by value. Every function proved, the term the
