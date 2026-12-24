@@ -336,7 +336,7 @@ nurl_pthread_detach_ptr	thread	starts, joins, schedules or synchronises threads 
 nurl_pthread_join_ptr	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_pwrite	fd.std	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error)
 nurl_rand_fill	random	reads the operating system's randomness
-nurl_rand_ready	random	reads the operating system's randomness
+nurl_rand_try	random	reads the operating system's randomness
 nurl_rc_drop_value	mem	allocates, shares or releases memory of the process
 nurl_rc_release	mem	allocates, shares or releases memory of the process
 nurl_rc_share	mem	allocates, shares or releases memory of the process

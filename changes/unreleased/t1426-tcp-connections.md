@@ -13,11 +13,11 @@
 
 ### Added
 
-- **`nurl_rand_ready`**, a runtime function that says whether the machine has a
-  source of randomness (AGORA-1426). A draw on a unikernel without one, a RISC-V
-  guest with no virtio-rng, halts the machine; `rand_try_bytes` asks first and
-  gives none. A `Dict`, a zip archive and the TCP stack search there instead of
-  hashing.
+- **`nurl_rand_try`**, a runtime function that draws random bytes or answers 0
+  (AGORA-1426). `nurl_rand_fill` halts a unikernel that has no source of
+  randomness, a RISC-V guest with no virtio-rng for one; `rand_try_bytes` gives
+  none there now. A `Dict`, a zip archive and the TCP stack search on such a
+  machine instead of hashing.
 
 ### Performance
 

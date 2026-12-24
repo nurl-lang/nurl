@@ -553,15 +553,15 @@ int nanosleep(const void *req, void *rem) {
 
 /* ── entropy ─────────────────────────────────────────────────────── */
 
-/* A draw of no bytes asks whether there is a source: 0, or -1 for none. */
+/* With flags & 1 a draw that cannot be had is -1 and not the end of the
+ * machine (runtime_bare.c, nurl_rand_try). */
 long long getrandom(void *buf, unsigned long len, unsigned int flags) {
     unsigned char *p = (unsigned char *)buf;
     unsigned long done = 0;
     u64 isar0;
-    (void)flags;
 
     __asm__ __volatile__("mrs %0, ID_AA64ISAR0_EL1" : "=r"(isar0));
-    if (((isar0 >> 60) & 0xF) == 0 && len == 0) return -1;
+    if (((isar0 >> 60) & 0xF) == 0 && (flags & 1)) return -1;
     if (((isar0 >> 60) & 0xF) == 0)
         pf_panic("no RNDR on this vCPU and no virtio-rng — refusing to "
                  "generate keys (use -cpu max)");
@@ -576,6 +576,7 @@ long long getrandom(void *buf, unsigned long len, unsigned int flags) {
                 "mrs %0, s3_3_c2_c4_0\n\t"
                 "cset %1, ne\n\t" : "=r"(v), "=r"(ok) :: "cc");
         } while (!ok && ++tries < 32);
+        if (!ok && (flags & 1)) return -1;
         if (!ok) pf_panic("RNDR failed repeatedly — refusing to continue");
         for (int i = 0; i < 8 && done < len; i++, done++)
             p[done] = (unsigned char)(v >> (i * 8));

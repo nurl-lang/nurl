@@ -1709,14 +1709,7 @@ long long nurl_bare_timer_ms(void) {
  * key on a machine nobody can log into, and a weak key that reports
  * success is precisely the hole a "later TODO" leaves behind.
  *
- * Returns 1 or does not return. Who can do without (a hash table that
- * searches instead) asks nurl_rand_ready first: a draw of no bytes, which
- * a platform with no source answers with -1. */
-long long nurl_rand_ready(void) {
-    unsigned char none;
-    return getrandom(&none, 0, 0) < 0 ? 0 : 1;
-}
-
+ * Returns 1 or does not return. */
 long long nurl_rand_fill(unsigned char *buf, long long n) {
     if (!buf || n <= 0) return 0;
     unsigned long want = (unsigned long)n, got = 0;
@@ -1732,6 +1725,20 @@ long long nurl_rand_fill(unsigned char *buf, long long n) {
             fprintf(stderr, "nurl: entropy source returned no bytes\n");
             abort();
         }
+        got += (unsigned long)r;
+    }
+    return 1;
+}
+
+/* A draw for who can do without (a hash table that searches instead): 1, or 0
+ * where the bytes are not to be had. GRND_NONBLOCK is 1 on Linux, and the
+ * platforms take it for "answer -1, do not halt". */
+long long nurl_rand_try(unsigned char *buf, long long n) {
+    if (!buf || n <= 0) return 0;
+    unsigned long want = (unsigned long)n, got = 0;
+    while (got < want) {
+        long long r = getrandom(buf + got, want - got, 1);
+        if (r <= 0) return 0;
         got += (unsigned long)r;
     }
     return 1;

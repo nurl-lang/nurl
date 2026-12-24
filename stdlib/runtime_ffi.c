@@ -1484,12 +1484,6 @@ void nurl_proc_spawn_free(long long h) {
 #  include <unistd.h>            /* getentropy — wasi-libc's random_get */
 #endif
 
-/* Has this machine a source of randomness at all? Asked before a draw by who
- * can do without. Here a draw that finds none says so itself (it returns 0);
- * runtime_bare.c, whose draws halt the machine then, answers from the
- * platform. */
-long long nurl_rand_ready(void) { return 1; }
-
 /* Fill buf with n cryptographically-strong bytes; return 1 on success.
  * 0 only on degraded fallback (LCG over time+clock) — shouldn't happen
  * on a modern host. */
@@ -1559,6 +1553,12 @@ long long nurl_rand_fill(unsigned char *buf, long long n) {
     }
     return 0;
 }
+
+
+/* The same for who can do without: 0 where there is none, never the end of the
+ * program. Here nurl_rand_fill does that already; runtime_bare.c's halts the
+ * machine. */
+long long nurl_rand_try(unsigned char *buf, long long n) { return nurl_rand_fill(buf, n); }
 
 
 /* ── §18  TCP sockets + TLS (HTTP server foundation) ─────────── */
