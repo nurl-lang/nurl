@@ -118,10 +118,9 @@ $ `stdlib/std/arc.nu`
     ? & >= . t way 3 != . c cut 0 {
         // A COPY that is on its way out. The time between two calls is the
         // caller's, not the server's, and does not count.
-        : i away - ( monotonic_ms ) . c seen_ms
+        : i away - ( monotonic_ms ) . c rest_ms
         = . c cut_ms + . c cut_ms away
         = . c ask_ms + . c ask_ms away
-        = . c seen_ms + . c seen_ms away
         ^
     } {}
     = . c cut 0
@@ -154,7 +153,6 @@ $ `stdlib/std/arc.nu`
         = . c cut_ms now
         = . c ask_ms now
     } {}
-    = . c seen_ms now
     : i end + . c cut_ms PG_CUT_GRACE_MS
     ? >= now end { ^ -2 } {}
     ? . c doubt { ^ - end now } {}

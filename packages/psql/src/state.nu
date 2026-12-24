@@ -96,7 +96,7 @@ $ `stdlib/std/arc.nu`
     PgStop stop
     i cut  // it is being cut short: 1 its time was up, 2 it was told to stop
     i cut_ms  // since when
-    i seen_ms  // when that was last looked at
+    i rest_ms  // when the last call of an open COPY that is cut short was done
     i ask_ms  // when the server is next asked to
     b doubt  // a cancel may still be on its way: no request may follow
     String srv_ver  // server_version from ParameterStatus (for the banner)
