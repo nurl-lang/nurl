@@ -98,7 +98,7 @@ $ `stdlib/std/x509.nu`
     ( differ `…one fewer` ( one ( join a u ) ) ( one a ) )
     ( differ `…two RDNs of one` ( one ( join a u ) ) ( name ( join ( rdn a ) ( rdn u ) ) ) )
     ( same `two of one type, the same bytes` ( one ( join u u2 ) ) ( one ( join u u2 ) ) )
-    ( differ `…in another order` ( one ( join u u2 ) ) ( one ( join u2 u ) ) )
+    ( same `…in another order` ( one ( join u u2 ) ) ( one ( join u2 u ) ) )
     ( differ `…once and twice` ( one ( join a u ) ) ( one ( join a a ) ) )
 
     ( same `the empty name` ( name ( vec_new [u] ) ) ( name ( vec_new [u] ) ) )

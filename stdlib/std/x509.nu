@@ -592,73 +592,48 @@ $ `stdlib/std/utf8.nu`
     ^ @ __NameAttr { kind value }
 }
 
-// Is every attribute of an RDN well-formed, its text too?
-@ __name_rdn_ok ( Vec u ) v ( Slice u ) d DerTlv a → b {
+// Is there one among the attributes of the RDN `a` that says what `x` does?
+@ __name_among ( Vec u ) vx ( Slice u ) dx __NameAttr x ( Vec u ) va ( Slice u ) da DerTlv a → b {
     : i end + . a start . a len
     : ~ i p . a start
     ~ < p end {
-        : DerTlv t ( __der_strict_at v p end )
-        : DerTlv value . ( __name_attr v t ) value
-        ? == . value ok 0 { ^ F } {}
-        ? & ( __name_is_text . value tag ) ! ( __name_text_eq d value d value ) { ^ F } {}
+        : DerTlv t ( __der_strict_at va p end )
+        : __NameAttr y ( __name_attr va t )
+        ? == . . y value ok 0 { ^ F } {}
+        ? ( __name_bytes_eq dx . x kind da . y kind ) {
+            : b text & ( __name_is_text . . x value tag ) ( __name_is_text . . y value tag )
+            ? ? text ( __name_text_eq dx . x value da . y value ) ( __name_bytes_eq dx . x value da . y value ) { ^ T } {}
+        } {}
         = p + . t start . t len
     }
-    ^ > . a len 0
+    ^ F
 }
 
-// Are two RDNs the same set? Of the same bytes, if they are well-formed.
-// Else: a set has one attribute of a type (X.501), so each is looked for by
-// its type and its value compared once, and the time is linear in the text
-// whatever a peer sends. With two of one type, or with more than 16
-// attributes, an RDN is the same as no other.
-@ __name_rdn_eq ( Vec u ) va DerTlv a ( Vec u ) vb DerTlv b2 → b {
-    ? | | | == . a ok 0 == . b2 ok 0 != . a tag 49 != . b2 tag 49 { ^ F } {}
+// How many attributes the RDN `a` has, each of them well-formed and among
+// those of `b2`; -1 when one is not, or there are more than 16.
+@ __name_rdn_in ( Vec u ) va DerTlv a ( Vec u ) vb DerTlv b2 → i {
     : ( Slice u ) da ( slice_from_vec [u] va )
     : ( Slice u ) db ( slice_from_vec [u] vb )
-    ? ( __name_bytes_eq da a db b2 ) { ^ ( __name_rdn_ok va da a ) } {}
-    : i ea + . a start . a len
-    : i eb + . b2 start . b2 len
+    : i end + . a start . a len
     : ~ i count 0
-    : ~ i pa . a start
-    ~ < pa ea {
-        : DerTlv ta ( __der_strict_at va pa ea )
-        : __NameAttr x ( __name_attr va ta )
-        ? | == . . x value ok 0 == count 16 { ^ F } {}
-        // One of its type among the attributes of the other, none among those
-        // before it here.
-        : ~ i pb . a start
-        ~ < pb pa {
-            : DerTlv t ( __der_strict_at va pb pa )
-            ? ( __name_bytes_eq da . x kind da . ( __name_attr va t ) kind ) { ^ F } {}
-            = pb + . t start . t len
-        }
-        : ~ b found F
-        = pb . b2 start
-        ~ & ! found < pb eb {
-            : DerTlv t ( __der_strict_at vb pb eb )
-            : __NameAttr y ( __name_attr vb t )
-            ? == . . y value ok 0 { ^ F } {}
-            ? ( __name_bytes_eq da . x kind db . y kind ) {
-                : b text & ( __name_is_text . . x value tag ) ( __name_is_text . . y value tag )
-                ? ! ? text ( __name_text_eq da . x value db . y value ) ( __name_bytes_eq da . x value db . y value ) { ^ F } {}
-                = found T
-            } {}
-            = pb + . t start . t len
-        }
-        ? ! found { ^ F } {}
+    : ~ i p . a start
+    ~ < p end {
+        : DerTlv t ( __der_strict_at va p end )
+        : __NameAttr x ( __name_attr va t )
+        ? | == . . x value ok 0 == count 16 { ^ -1 } {}
+        ? ! ( __name_among va da x vb db b2 ) { ^ -1 } {}
         = count + count 1
-        = pa + . ta start . ta len
+        = p + . t start . t len
     }
-    // Every attribute of `a` is in `b2`: they are the same set if `b2` has no
-    // more of them.
-    : ~ i pb . b2 start
-    ~ & > count 0 < pb eb {
-        : DerTlv t ( __der_strict_at vb pb eb )
-        ? == . . ( __name_attr vb t ) value ok 0 { ^ F } {}
-        = count - count 1
-        = pb + . t start . t len
-    }
-    ^ & & == count 0 == pb eb > . a len 0
+    ^ count
+}
+
+// Are two RDNs the same set: as many attributes, each in the other? (At most
+// 16, so the time is linear in the text whatever a peer sends.)
+@ __name_rdn_eq ( Vec u ) va DerTlv a ( Vec u ) vb DerTlv b2 → b {
+    ? | | | == . a ok 0 == . b2 ok 0 != . a tag 49 != . b2 tag 49 { ^ F } {}
+    : i count ( __name_rdn_in va a vb b2 )
+    ^ & > count 0 == count ( __name_rdn_in vb b2 va a )
 }
 
 @ x509_name_eq ( Vec u ) a ( Vec u ) b2 → b {
