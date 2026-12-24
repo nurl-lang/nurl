@@ -645,7 +645,9 @@ certificate chain; a diff that cannot be read counts as touching it.
 A change of `compiler/tests/` alone runs the interpreter gate
 (`tools/ncore/interp.sh`), the only part of the chain that reads the
 corpus, and none of the four certify jobs, unless it changes one of the
-programs that the chain's own scripts name.
+programs that the chain's own scripts name. A change of `stdlib/` runs
+the job that certifies programs, since those programs import the
+library, and none of the other three.
 Each workflow ends in a job that always reports: **`formal gate`** and
 **`certify gate`**. A gate passes when its jobs passed, or when the
 change does not touch them, and fails on anything else (a failed, a

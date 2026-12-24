@@ -10,19 +10,23 @@
 set -uo pipefail
 PKG=$(cd "$(dirname "$0")/.." && pwd)
 cd "$PKG"
-# In the language's repository its own toolchain builds the package; anywhere
-# else, or with NURL set, an installed one does.
+# In the language's repository its own toolchain builds the package, on the
+# packages beside it; anywhere else, or with NURL set, an installed one does.
 if [ -z "${NURL:-}" ]; then
     if [ -x ../../nurl.sh ]; then
         NURL=$(cd ../.. && pwd)/nurl.sh
         export NURL_STDLIB=${NURL_STDLIB:-$(cd ../.. && pwd)}
+        ../../tools/link_deps.sh . || exit 1
     else
         NURL=nurl
     fi
 fi
+[ -e deps/x64 ] || nurlpkg install || exit 1
 OUT=${RV_TEST_OUT:-$PKG/build${NURL_SAN:+-san}}
 CLANG=${CLANG:-clang}
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd) || exit 1
+# a sanitized emulator's address space ends at 256 MB
+[ -z "${NURL_SAN:-}" ] || export FUZZ_LOW=1
 fails=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -36,11 +40,18 @@ build() { # source output
 build tools/gen.nu "$OUT/gen"
 build src/main.nu "$OUT/riscv-emulator"
 build tests/machine_test.nu "$OUT/machine_test"
+build tests/jit_test.nu "$OUT/jit_test"
+build tests/facts_test.nu "$OUT/facts_test"
+build tests/emit_test.nu "$OUT/emit_test"
+build tests/lockstep.nu "$OUT/lockstep"
 build tests/fuzz_gen.nu "$OUT/fuzz_gen"
 EMU="$OUT/riscv-emulator"
 
 "$OUT/gen" . --check && pass "src/gen is what isa/ says" || fail "src/gen is not what isa/ says"
 "$OUT/machine_test" && pass "machine_test" || fail "machine_test"
+RV_JIT=1 "$OUT/machine_test" && pass "machine_test on generated code" || fail "machine_test on generated code"
+"$OUT/jit_test" && pass "jit_test" || fail "jit_test"
+"$OUT/facts_test" && pass "facts_test" || fail "facts_test"
 
 # Guest programs, compared with their recorded output and exit status.
 RVI="--target=riscv64-unknown-elf -march=rv64i -mabi=lp64 -mno-relax -O2 -ffreestanding -fno-builtin -nostdlib -static -fuse-ld=lld -Wno-unused-command-line-argument"
@@ -110,6 +121,8 @@ fi
 # Random programs whose output QEMU's user mode was recorded printing.
 bad=0 n=0
 while read -r seed count want; do
+    # every other one was recorded at a high address
+    [ -n "${FUZZ_LOW:-}" ] && [ $((seed & 1)) = 1 ] && continue
     n=$((n + 1))
     "$OUT/fuzz_gen" "$seed" "$count" "$OUT/p" || { bad=$((bad + 1)); continue; }
     "$EMU" "$OUT/p" > "$OUT/p.out" 2> "$OUT/p.err"; rc=$?
@@ -118,9 +131,14 @@ while read -r seed count want; do
 done < tests/golden/fuzz.txt
 [ $bad = 0 ] && [ $n -gt 0 ] && pass "$n recorded random programs" || fail "$bad of $n recorded random programs"
 
+# Generated code against the interpreter, on programs of three shapes: the
+# same ones every time, and as many new ones.
+fresh=${RV_FUZZ_SEED:-$((RANDOM * 32768 + RANDOM))}
+tests/lockstep.sh "$OUT" 1 "${RV_LOCKSTEP_N:-100}" && pass "recorded programs in lockstep" || fail "recorded programs in lockstep"
+tests/lockstep.sh "$OUT" "$fresh" "${RV_LOCKSTEP_N:-100}" && pass "fresh programs in lockstep" || fail "fresh programs in lockstep"
+
 if command -v qemu-riscv64 > /dev/null; then
-    seed=${RV_FUZZ_SEED:-$((RANDOM * 32768 + RANDOM))}
-    FUZZ_WORK="$OUT/fuzz" tests/fuzz.sh "$EMU" "$OUT/fuzz_gen" "${RV_FUZZ_N:-200}" "$seed" 500 && pass "fresh random programs" || fail "fresh random programs"
+    FUZZ_WORK="$OUT/fuzz" tests/fuzz.sh "$EMU" "$OUT/fuzz_gen" "${RV_FUZZ_N:-200}" "$fresh" 500 && pass "fresh random programs" || fail "fresh random programs"
 fi
 [ $fails = 0 ] && echo "riscv-emulator: all tests pass" || echo "riscv-emulator: $fails failed"
 [ $fails = 0 ]

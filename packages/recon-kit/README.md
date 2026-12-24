@@ -78,12 +78,13 @@ files written. The second is `( ms_main name )`.
 | `scene.nu` | the views a run keeps: per view a similarity (camera → cloud frame), a pinhole, z-depths, a mask, colours; refused when cut short |
 | `mesh.nu` | `ms_main`: TSDF fusion in a box, marching tetrahedra, loose pieces dropped, written as glTF via [glb](../glb) |
 | `voxel.nu` | `vx_new` / `vx_add` / `vx_write`: one averaged point per occupied cell |
+| `views.nu` | `rv_open`: the pictures of a run one at a time, from image files or straight out of a video, there the sharpest of each stretch |
 | `sharp.nu` | `sh_pick`: n frames spread over a capture, the sharpest of each run (variance of the Laplacian) |
 
 ## Tests
 
 ```
-cd packages/recon-kit && sh tests/serve_test.sh && sh tests/mesh_test.sh
+cd packages/recon-kit && sh tests/serve_test.sh && sh tests/mesh_test.sh && sh tests/views_test.sh
 ```
 
 No GPU and no model: `tests/app.nu` is a test app that answers the

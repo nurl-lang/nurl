@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_drop_of_a_library_type.nu:4:1: error: '% Drop String': the standard library declares this type and releases it itself; a destructor written here would run in place of that release, for every value of the type in the program, and what the value owns would never be freed. Put the value in a struct of your own, ': Owner { String value }', and give that one the destructor: '% Drop Owner { @ drop Owner self → v { … } }'. The library's release still runs after it.
+% Drop String { @ drop String self → v { ( nurl_println `dropped` ) } }
+^

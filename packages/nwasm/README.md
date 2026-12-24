@@ -136,11 +136,15 @@ guest's heap.
   straight-line code between them runs uncharged (it is bounded by the module
   itself). The trap lands on the back edge rather than mid-body.
 
+- **128-bit vectors** — all of `simd128`. A `v128` takes two slots of the
+  frame, the low half first; `src/simd.nu` says what each instruction computes,
+  lane by lane, and the JIT has machine code for every one.
+
 Proposals supported: multi-value, bulk memory, reference types, sign extension,
-threads/atomics, saturating float→int conversion.
+threads/atomics, saturating float→int conversion, 128-bit SIMD.
 
 The official WebAssembly test suite passes on every engine: the 1.0 and 2.0
-suites and those of the proposals above, 46 920 assertions on each. Left out are
+suites and those of the proposals above, 72 396 assertions on each. Left out are
 the modules nwasm cannot instantiate (they import a table, a memory or a global,
 or have more than one table) and the tests of the text format. The package's own
 suites run modules whose expected results the reference `wasmtime` produced, and
@@ -391,6 +395,14 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   constants come from a RIP-relative literal pool. On an x86-64-v3 CPU,
   shifts use BMI2, the bit counts lzcnt/tzcnt and scalar floats the AVX
   three-operand forms (`NURL_NWASM_BMI2=0` keeps baseline x86-64).
+- **Vectors** (`src/vec.nu`). A `v128` is one value to liveness, webs and the
+  allocator: it lives in an xmm register, is spilled as 16 bytes, and passes
+  through calls and branches whole. Its instructions are the VEX forms of an
+  x86-64-v3 CPU (and `vpmullq` where it has AVX-512), three operands each, with frame slots, linear memory and
+  literals as memory operands; a shuffle becomes the shortest of `pshufd`, an
+  interleave, `palignr`, `shufps` and `pshufb` that does it. Tier 7 has no
+  vectors: a function with one that tier 8 does not take (on an older CPU, or
+  in checked memory) runs in the interpreter.
 - `NURL_NWASM_RJIT=0` keeps tier 7; `NURL_NWASM_RJIT_DBG=1` names every
   function tier 8 declined and why; `NURL_NWASM_RJIT_TRACE=<fidx>` prints
   where every read and write of a function went and the moves, loads and

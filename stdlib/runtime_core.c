@@ -259,12 +259,66 @@ size_t strlen(const char *s) {
 #define NURL__HASZERO(x) (((x) - NURL__ONES) & ~(x) & NURL__HIGHS)
     for (; !NURL__HASZERO(*w); w++)
         ;
-#undef NURL__HASZERO
-#undef NURL__HIGHS
-#undef NURL__ONES
     for (s = (const char *)w; *s; s++)
         ;
     return (size_t)(s - a);
+}
+
+/* strchr and strstr for the same reason and one more: zig's measure the
+ * whole string before they look at it, so a hit near the start of a long
+ * one costs its length — nurlc.wasm, which asks such questions of the IR it
+ * is writing, spent 89 % of a large program's compile in strstr. These stop
+ * at the first hit, as every other libc's do. */
+char *strchr(const char *s, int c) {
+    unsigned char ch = (unsigned char)c;
+    for (; (uintptr_t)s % sizeof(size_t); s++) {
+        if ((unsigned char)*s == ch) return (char *)s;
+        if (!*s) return NULL;
+    }
+    const size_t *w = (const size_t *)(const void *)s;
+    size_t k = NURL__ONES * ch;
+    for (; !NURL__HASZERO(*w) && !NURL__HASZERO(*w ^ k); w++)
+        ;
+    for (s = (const char *)w; (unsigned char)*s != ch; s++)
+        if (!*s) return NULL;
+    return (char *)s;
+}
+#undef NURL__HASZERO
+#undef NURL__HIGHS
+#undef NURL__ONES
+
+char *strstr(const char *hay, const char *needle) {
+    const unsigned char *n = (const unsigned char *)needle;
+    if (!n[0]) return (char *)hay;
+    const unsigned char *h = (const unsigned char *)strchr(hay, n[0]);
+    if (!h || !n[1]) return (char *)h;
+    /* The needle's first four bytes (fewer when it is shorter) against the
+     * last four read, one byte a step. */
+    uint32_t want = 0, have = 0, mask = 0;
+    size_t first = 0;
+    for (; first < 4 && n[first]; first++) {
+        want = want << 8 | n[first];
+        mask = mask << 8 | 0xff;
+        have = have << 8 | h[first];
+        if (!h[first]) return NULL;
+    }
+    size_t tried = 0;
+    for (const unsigned char *at = h;; at++) {
+        if ((have & mask) == want) {
+            size_t k = first;
+            while (n[k] && at[k] == n[k]) k++;
+            if (!n[k]) return (char *)at;
+            if (!at[k]) return NULL;  /* what is left is shorter than the needle */
+            /* A string that keeps almost matching: the library's search
+             * skips ahead by more than one. */
+            tried += k;
+            if (tried > 256 && tried > 8 * (size_t)(at - h))
+                return (char *)memmem(at + 1, strlen((const char *)at + 1), n, strlen(needle));
+        }
+        unsigned char c = at[first];
+        if (!c) return NULL;
+        have = have << 8 | c;
+    }
 }
 #endif
 
@@ -2487,13 +2541,41 @@ long long nurl_byte_substr(const char *hay, long long hlen,
                       (const unsigned char*)needle, (nurl_find_size)nlen);
 }
 
-/* Count occurrences of `target` in p[0..len). memchr loop — glibc
- * dispatches to SSE2/AVX2 internally. */
+/* Eight bytes as one word, for the byte scans of a target without SSE2:
+ * wasm without simd128, AArch64, RISC-V. */
+#define NURL_BYTES(b) (0x0101010101010101ull * (unsigned char)(b))
+
+static inline unsigned long long nurl__word8(const char *p) {
+    unsigned long long w;
+    memcpy(&w, p, 8);
+    return w;
+}
+
+/* The high bit of every byte of w that is zero, exactly. */
+static inline unsigned long long nurl__zero_bytes(unsigned long long w) {
+    unsigned long long low7 = NURL_BYTES(0x7f);
+    return ~(((w & low7) + low7) | w | low7);
+}
+
+/* The same in fewer steps, but a byte above a zero one may be marked as
+ * well: enough to find the first. */
+static inline unsigned long long nurl__zero_bytes_from_first(unsigned long long w) {
+    return (w - NURL_BYTES(1)) & ~w & NURL_BYTES(0x80);
+}
+
+/* Count occurrences of `target` in p[0..len). A libc has a vector memchr,
+ * or, on wasm, one that reads a byte at a time. */
 long long nurl_count_byte(const char *p, long long len, long long target) {
     if (!p || len <= 0) return 0;
     unsigned char t = (unsigned char)target;
     long long n = 0;
     const char *end = p + len;
+#if defined(__wasm__)
+    for (; end - p >= 8; p += 8) {
+        n += __builtin_popcountll(nurl__zero_bytes(nurl__word8(p) ^ NURL_BYTES(t)));
+    }
+    for (; p < end; p++) n += (unsigned char)*p == t;
+#endif
     while (p < end) {
         const void *q = memchr(p, (int)t, (size_t)(end - p));
         if (!q) break;
@@ -2503,8 +2585,8 @@ long long nurl_count_byte(const char *p, long long len, long long target) {
     return n;
 }
 
-/* Offset of first byte in p[0..len) matching any of b0/b1/b2, else `len`.
- * SSE2-vectorised (16 bytes/iter). Used by CSV cell scanners
+/* Offset of first byte in p[0..len) matching any of b0/b1/b2, else `len`:
+ * sixteen bytes a step with SSE2, eight without. Used by CSV cell scanners
  * (delim/'\n'/'\r'); duplicate a byte to scan for fewer targets. */
 long long nurl_scan_byte3(const char *p, long long len,
                           long long b0, long long b1, long long b2) {
@@ -2526,6 +2608,14 @@ long long nurl_scan_byte3(const char *p, long long len,
         int mask = _mm_movemask_epi8(m);
         if (mask) return i + __builtin_ctz(mask);
         i += 16;
+    }
+#elif __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    for (; i + 8 <= len; i += 8) {
+        unsigned long long w = nurl__word8(p + i);
+        unsigned long long m = nurl__zero_bytes_from_first(w ^ NURL_BYTES(d0))
+                             | nurl__zero_bytes_from_first(w ^ NURL_BYTES(d1))
+                             | nurl__zero_bytes_from_first(w ^ NURL_BYTES(d2));
+        if (m) return i + (__builtin_ctzll(m) >> 3);
     }
 #endif
     while (i < len) {
@@ -3874,6 +3964,7 @@ long long nurl_host_fd_limit(long long raise) {
 #  include <bcrypt.h>
 #  ifndef __MINGW32__
 #    pragma comment(lib, "bcrypt.lib")
+#    pragma comment(lib, "advapi32.lib")
 #  endif
 static int nurl__fs_windows_error(DWORD error) {
     switch (error) {
@@ -3887,6 +3978,42 @@ static int nurl__fs_windows_error(DWORD error) {
     default: errno = EIO; break;
     }
     return -1;
+}
+
+/* What mode 0700 is on Windows: a directory made with this descriptor, and
+ * what is made in it, admits the user it is made for and SYSTEM, and takes
+ * nothing over from its parent (SE_DACL_PROTECTED). The descriptor points
+ * into its own struct, so it is filled in place and not copied. */
+typedef struct {
+    SECURITY_ATTRIBUTES attributes;
+    SECURITY_DESCRIPTOR descriptor;
+    union { TOKEN_USER user; BYTE bytes[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } owner;
+    union { SID sid; BYTE bytes[SECURITY_MAX_SID_SIZE]; } system;
+    union { ACL acl; BYTE bytes[sizeof(ACL) + 2 * (sizeof(ACCESS_ALLOWED_ACE) + SECURITY_MAX_SID_SIZE)]; } dacl;
+} nurl__private_security;
+
+static int nurl__private_security_fill(nurl__private_security *p) {
+    const DWORD inherit = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+    HANDLE token;
+    DWORD size = sizeof p->system.bytes, used;
+    BOOL ok;
+    /* A thread that acts for another user makes the directory as that one. */
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token) &&
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
+    ok = GetTokenInformation(token, TokenUser, &p->owner, sizeof p->owner, &used);
+    CloseHandle(token);
+    if (!ok ||
+        !CreateWellKnownSid(WinLocalSystemSid, NULL, &p->system.sid, &size) ||
+        !InitializeAcl(&p->dacl.acl, sizeof p->dacl.bytes, ACL_REVISION) ||
+        !AddAccessAllowedAceEx(&p->dacl.acl, ACL_REVISION, inherit, FILE_ALL_ACCESS, p->owner.user.User.Sid) ||
+        !AddAccessAllowedAceEx(&p->dacl.acl, ACL_REVISION, inherit, FILE_ALL_ACCESS, &p->system.sid) ||
+        !InitializeSecurityDescriptor(&p->descriptor, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorDacl(&p->descriptor, TRUE, &p->dacl.acl, FALSE) ||
+        !SetSecurityDescriptorControl(&p->descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) return 0;
+    p->attributes.nLength = sizeof p->attributes;
+    p->attributes.lpSecurityDescriptor = &p->descriptor;
+    p->attributes.bInheritHandle = FALSE;
+    return 1;
 }
 #endif
 
@@ -3903,7 +4030,8 @@ int nurl_fs_rename(const char *from, const char *to) {
 }
 
 /* Allocate the directory itself exclusively; an unlink/mkdir sequence after
- * mkstemp would leave a race in the primitive intended to provide isolation. */
+ * mkstemp would leave a race in the primitive intended to provide isolation.
+ * It is its owner's alone from the start on every host that has owners. */
 int nurl_fs_tempdir(char *tmpl) {
     if (!tmpl) { errno = EINVAL; return -1; }
     size_t len = strlen(tmpl);
@@ -3914,6 +4042,9 @@ int nurl_fs_tempdir(char *tmpl) {
 #ifdef _WIN32
     static const char alphabet[] =
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    nurl__private_security security;
+    if (!nurl__private_security_fill(&security))
+        return nurl__fs_windows_error(GetLastError());
     for (int attempt = 0; attempt < 128; attempt++) {
         unsigned char random[6];
         if (BCryptGenRandom(NULL, random, sizeof random,
@@ -3922,7 +4053,7 @@ int nurl_fs_tempdir(char *tmpl) {
             return -1;
         }
         for (int k = 0; k < 6; k++) tmpl[len - 6 + k] = alphabet[random[k] & 63];
-        if (CreateDirectoryA(tmpl, NULL)) return 0;
+        if (CreateDirectoryA(tmpl, &security.attributes)) return 0;
         DWORD error = GetLastError();
         if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS)
             return nurl__fs_windows_error(error);
@@ -4691,7 +4822,11 @@ static unsigned long long nurl__actr_total(int freed) {
 #    define NURL__SC_TLS __thread
 #  endif
 enum {
+#  ifdef NURL__SC_ONE_THREAD
+    NURL__SC_MIN_SHIFT = 5,                    /* 32 B with what libc keeps */
+#  else
     NURL__SC_MIN_SHIFT = 4,                    /* smallest class: 16 B  */
+#  endif
     NURL__SC_MAX_SHIFT = 9,                    /* largest class:  512 B */
     NURL__SC_CLASSES   = NURL__SC_MAX_SHIFT - NURL__SC_MIN_SHIFT + 1,
     NURL__SC_CLASS_BUDGET_SHIFT = 20,          /* 1 MB cached per class */
@@ -4741,13 +4876,30 @@ static void nurl__sc_register(void) {
  * keeps the library query. */
 #if defined(__GLIBC__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(__APPLE__)
 #  define NURL__SC_HDR_FAST 1
+/* An mmapped chunk's size counts from elsewhere: not one to read. */
+#  define NURL__SC_HDR_ODD(h)  (((h) & 2) != 0)
+#  define NURL__SC_HDR_SIZE(h) (((h) & ~(size_t)7) - sizeof(size_t))
+typedef size_t nurl__sc_word;
+#elif defined(NURL__SC_ONE_THREAD)
+/* The same on wasm, whose libc is zig's: the word before a block holds the
+ * size asked for above five bits of alignment (lib/c/malloc.zig, `Header`).
+ * malloc_usable_size there is a call that reads just that. */
+#  define NURL__SC_HDR_FAST 1
+#  define NURL__SC_HDR_ODD(h)  0
+#  define NURL__SC_HDR_SIZE(h) ((size_t)((h) >> 5))
+typedef unsigned long long nurl__sc_word;
+#endif
+#ifdef NURL__SC_HDR_FAST
 static int nurl__sc_hdr = 0;
+/* volatile: the word lies before the object malloc returned, and an
+ * optimiser may fold an ordinary read of it away. */
+static inline nurl__sc_word nurl__sc_hdr_word(void *p) {
+    return *(volatile nurl__sc_word *)((char *)p - sizeof(nurl__sc_word));
+}
 static inline size_t nurl__sc_usable_fast(void *p) {
     if (__builtin_expect(__atomic_load_n(&nurl__sc_hdr, __ATOMIC_RELAXED), 1)) {
-        /* volatile: the word lies before the object malloc returned, and
-         * an optimiser may fold an ordinary read of it away. */
-        size_t h = *(volatile size_t *)((char *)p - sizeof(size_t));
-        if (!(h & 2)) return (h & ~(size_t)7) - sizeof(size_t);
+        nurl__sc_word h = nurl__sc_hdr_word(p);
+        if (!NURL__SC_HDR_ODD(h)) return NURL__SC_HDR_SIZE(h);
     }
     return malloc_usable_size(p);
 }
@@ -4786,10 +4938,8 @@ static void nurl__sc_probe_hdr(void) {
     for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
         void *p = malloc(sizes[i]);
         if (!p) { ok = 0; break; }
-        /* volatile: the word lies before the object malloc returned, and
-         * an optimiser may fold an ordinary read of it away. */
-        size_t h = *(volatile size_t *)((char *)p - sizeof(size_t));
-        if ((h & 2) || (h & ~(size_t)7) - sizeof(size_t) != malloc_usable_size(p)) ok = 0;
+        nurl__sc_word h = nurl__sc_hdr_word(p);
+        if (NURL__SC_HDR_ODD(h) || NURL__SC_HDR_SIZE(h) != malloc_usable_size(p)) ok = 0;
         free(p);
     }
     __atomic_store_n(&nurl__sc_hdr, ok, __ATOMIC_RELAXED);
@@ -4812,12 +4962,47 @@ static inline int nurl__sc_live(void) {
     int on = __atomic_load_n(&nurl__sc_on, __ATOMIC_RELAXED);
     return __builtin_expect(on >= 0, 1) ? on : nurl__sc_init();
 }
+#ifdef NURL__SC_ONE_THREAD
+/* zig's libc takes 20 bytes of a block for itself and rounds the whole to a
+ * power of two, so the block of a 13-byte request is the block of a 44-byte
+ * one. The cache asks for all of it (nurl__sc_ask): then every block it gets
+ * back from class c has room for any request of class c, and taking one is
+ * two loads and a store with no size to compare. A block from elsewhere (a
+ * libc string) goes to the class it fills. Should a later zig keep more or
+ * less for itself, the sizes asked for are off and nothing else. */
+#  define NURL__SC_AROUND 20u
+static inline int nurl__sc_floor_class(size_t n) {          /* a request's class */
+    if (n > (1u << NURL__SC_MAX_SHIFT) - NURL__SC_AROUND) return -1;
+    return 32 - __builtin_clz((unsigned)n + NURL__SC_AROUND - 1) - NURL__SC_MIN_SHIFT;
+}
+static inline int nurl__sc_block_class(size_t u) {          /* a block's class */
+    if (u - 12 > (1u << NURL__SC_MAX_SHIFT) - NURL__SC_AROUND - 12) return -1;
+    return 31 - __builtin_clz((unsigned)u + NURL__SC_AROUND) - NURL__SC_MIN_SHIFT;
+}
+static inline size_t nurl__sc_ask(size_t n) {
+    int c = nurl__sc_floor_class(n);
+    return c < 0 ? n : ((size_t)1 << (c + NURL__SC_MIN_SHIFT)) - NURL__SC_AROUND;
+}
+static inline void *nurl__sc_take(int c, size_t n) {
+    (void)n;
+    void *p = nurl__sc_head[c];
+    if (p) {
+        nurl__sc_head[c] = *(void**)p;
+        nurl__sc_count[c]--;
+    }
+    return p;
+}
+#else
+static inline size_t nurl__sc_ask(size_t n) { return n; }
 /* Floor size class of n (clamped to class 0 below 16), or -1 above the
  * largest class. */
 static inline int nurl__sc_floor_class(size_t n) {
     if (n < (1u << (NURL__SC_MIN_SHIFT + 1))) return 0;
     if (n > (1u << NURL__SC_MAX_SHIFT))       return -1;
     return (63 - __builtin_clzll((unsigned long long)n)) - NURL__SC_MIN_SHIFT;
+}
+static inline int nurl__sc_block_class(size_t u) {
+    return u < (1u << NURL__SC_MIN_SHIFT) ? -1 : nurl__sc_floor_class(u);
 }
 /* A cached block holds its freelist link in bytes [0,8) and its libc
  * usable size in bytes [8,16) — every class block is ≥ 16 bytes, and
@@ -4842,6 +5027,7 @@ static inline void *nurl__sc_take(int c, size_t n) {
     }
     return NULL;
 }
+#endif
 static inline void *nurl__sc_pop(size_t n) {
     int c = nurl__sc_floor_class(n);
     return c < 0 || !nurl__sc_live() ? NULL : nurl__sc_take(c, n);
@@ -4849,13 +5035,15 @@ static inline void *nurl__sc_pop(size_t n) {
 static inline int nurl__sc_push(void *p) {
     if (!nurl__sc_live()) return 0;
     size_t u = nurl__sc_usable(p);
-    int c = nurl__sc_floor_class(u);
-    if (c < 0 || u < (1u << NURL__SC_MIN_SHIFT)) return 0;
+    int c = nurl__sc_block_class(u);
+    if (c < 0) return 0;
     if (nurl__sc_count[c] >=
         (1u << (NURL__SC_CLASS_BUDGET_SHIFT - (c + NURL__SC_MIN_SHIFT)))) return 0;
     if (__builtin_expect(!nurl__sc_registered, 0)) nurl__sc_register();
     *(void**)p = nurl__sc_head[c];
+#ifndef NURL__SC_ONE_THREAD
     ((size_t*)p)[1] = u;
+#endif
     nurl__sc_head[c] = p;
     nurl__sc_count[c]++;
     return 1;
@@ -4883,10 +5071,10 @@ __attribute__((noinline))
 static void *nurl__alloc_general(long long bytes) {
     nurl__actr_bump(&nurl__actr_slot()->alloc);
     void *p = nurl__sc_pop((size_t)bytes);
-    return p ? p : malloc((size_t)bytes);
+    return p ? p : malloc(nurl__sc_ask((size_t)bytes));
 }
 __attribute__((noinline))
-static void *nurl__alloc_miss(long long bytes) { return malloc((size_t)bytes); }
+static void *nurl__alloc_miss(long long bytes) { return malloc(nurl__sc_ask((size_t)bytes)); }
 NURL_TLS_FN void* nurl_alloc(long long bytes) {
     struct nurl__actr *a = nurl__actr_self;
     size_t n = (size_t)bytes;
@@ -4901,10 +5089,10 @@ static void *nurl__zalloc_general(long long bytes) {
     nurl__actr_bump(&nurl__actr_slot()->alloc);
     void *p = nurl__sc_pop((size_t)bytes);
     if (p) { memset(p, 0, (size_t)bytes); return p; }
-    return calloc(1, (size_t)bytes);
+    return calloc(1, nurl__sc_ask((size_t)bytes));
 }
 __attribute__((noinline))
-static void *nurl__zalloc_miss(long long bytes) { return calloc(1, (size_t)bytes); }
+static void *nurl__zalloc_miss(long long bytes) { return calloc(1, nurl__sc_ask((size_t)bytes)); }
 NURL_TLS_FN void* nurl_zalloc(long long bytes) {
     struct nurl__actr *a = nurl__actr_self;
     size_t n = (size_t)bytes;
@@ -5909,17 +6097,18 @@ static inline int nurl__free_fast(void *ptr) {
     struct nurl__actr *a = nurl__free_slot;
     if (__builtin_expect(a == NULL, 0)) return 0;
     nurl__actr_bump(&a->freed);
-    /* volatile: the word lies before the object malloc returned. */
-    size_t h = *(volatile size_t *)((char *)ptr - sizeof(size_t));
-    size_t u = (h & ~(size_t)7) - sizeof(size_t);
-    int c = nurl__sc_floor_class(u);
-    if (((h & 2) != 0) | (c < 0) | (u < (1u << NURL__SC_MIN_SHIFT))
+    nurl__sc_word h = nurl__sc_hdr_word(ptr);
+    size_t u = NURL__SC_HDR_SIZE(h);
+    int c = nurl__sc_block_class(u);
+    if (NURL__SC_HDR_ODD(h) | (c < 0)
         || nurl__sc_count[c] >= (1u << (NURL__SC_CLASS_BUDGET_SHIFT - (c + NURL__SC_MIN_SHIFT)))) {
         free(ptr);
         return 1;
     }
     *(void**)ptr = nurl__sc_head[c];
+#ifndef NURL__SC_ONE_THREAD
     ((size_t*)ptr)[1] = u;
+#endif
     nurl__sc_head[c] = ptr;
     nurl__sc_count[c]++;
     return 1;

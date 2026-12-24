@@ -53,7 +53,7 @@ $ `stdlib/std/floatbits.nu`
     ( p 2.2250738585072014e-308 )  // smallest normal
     ( p 1.7976931348623157e308 )  // largest finite
     ( p 4.9e-324 )  // parses to the same subnormal as 5e-324
-    ( p -0.0 )  // negative zero prints unsigned, as the old cast did
+    ( p -0.0 )  // negative zero keeps its sign, so that it reads back
 
     // ── powers of two the old implementation printed too long ────
     ( p 7.120236347223045e-307 )

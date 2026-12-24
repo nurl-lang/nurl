@@ -36,6 +36,8 @@
 $ `stdlib/core/vec.nu`
 $ `ra.nu`
 $ `mid.nu`
+$ `simd.nu`
+$ `vec.nu`
 
 // ── the per-function compile context ────────────────────────────
 // Every field is a growable vector, so helpers mutate through the handle;
@@ -127,6 +129,8 @@ $ `mid.nu`
     ( Vec i ) fearly  // per successor-list entry: 1 when its copy may run in front of the branch
     ( Vec i ) eq  // edges whose copies sit behind the function's code …
     ( Vec i ) eat  // … and the branch that leads to each
+    ( Vec i ) rvec  // per record × 2: a call's argument and result slots with a vector's low half, as masks
+    Vx vx  // the vector instructions' encoder: temporaries xmm0, xmm1, 14 and 15
 }
 
 // scalar state indices
@@ -183,11 +187,33 @@ $ `mid.nu`
 
 @ rjs_cfpos → i { ^ 35 }  // code offset where the carry of the add in front still stands (rj_carrynext), -1
 
-@ rjs_nst → i { ^ 36 }
+// the vector bank: a v128 in slots s and s + 1 is the one value `bank + s`
+// to liveness, webs and the allocator (its home is s's). 0: no vectors.
+@ rjs_vb → i { ^ 36 }
+
+// this function's parameter and result slots that hold a vector's low half,
+// as masks
+@ rjs_pv → i { ^ 37 }
+
+@ rjs_rv → i { ^ 38 }
+
+@ rjs_nst → i { ^ 39 }
 
 @ rj_get inout Rj c i k → i { ^ ( vec_at [i] . c st k ) }
 
 @ rj_set inout Rj c i k i v → v { ( vec_put [i] . c st k v ) }
+
+// is slot id s a vector's, and which slot is it then?
+@ rj_isvec inout Rj c i s → b { : i vb ( rj_get c ( rjs_vb ) ) ^ & > vb 0 >= s vb }
+
+@ rj_slot inout Rj c i s → i { ^ ? ( rj_isvec c s ) - s ( rj_get c ( rjs_vb ) ) s }
+
+// slot ids: the frame's (mid.nu's extra ones among them), and as many again
+// for vectors
+@ rj_nid inout Rj c → i {
+    : i vb ( rj_get c ( rjs_vb ) )
+    ^ ? == vb 0 ( rj_get c ( rjs_ns ) ) * 2 vb
+}
 
 @ rj_fail inout Rj c i why → v { ? == 0 ( rj_get c ( rjs_fail ) ) { ( rj_set c ( rjs_fail ) why ) } {} }
 
@@ -285,17 +311,17 @@ $ `mid.nu`
 }
 
 // frame home of slot s
-@ rj_home i s → i { ^ * s 8 }
+@ rj_home inout Rj c i s → i { ^ * ( rj_slot c s ) 8 }
 
 @ rj_mov_rr inout Rj c i w i dst i src → v {
     ? != dst src { ( rj_rr c 0 w 0 137 src dst 0 ) } {}  // 89 /r
 }
 
 // mov dst, [rbx + 8*s]
-@ rj_ldf inout Rj c i w i dst i s → v { ( rj_rm c 0 w 0 139 dst 3 -1 0 ( rj_home s ) 0 ) }
+@ rj_ldf inout Rj c i w i dst i s → v { ( rj_rm c 0 w 0 139 dst 3 -1 0 ( rj_home c s ) 0 ) }
 
 // mov [rbx + 8*s], src
-@ rj_stf inout Rj c i w i s i src → v { ( rj_rm c 0 w 0 137 src 3 -1 0 ( rj_home s ) 0 ) }
+@ rj_stf inout Rj c i w i s i src → v { ( rj_rm c 0 w 0 137 src 3 -1 0 ( rj_home c s ) 0 ) }
 
 // dst ← imm, shortest form. `keep` = 1 when the flags must survive (no xor).
 @ rj_mov_ri inout Rj c i dst i imm i keep → v {
@@ -314,7 +340,7 @@ $ `mid.nu`
 // ALU groups: add 0, or 1, and 4, sub 5, xor 6, cmp 7
 @ rj_alu_rr inout Rj c i w i ext i dst i src → v { ( rj_rr c 0 w 0 + * ext 8 1 src dst 0 ) }
 
-@ rj_alu_rf inout Rj c i w i ext i dst i s → v { ( rj_rm c 0 w 0 + * ext 8 3 dst 3 -1 0 ( rj_home s ) 0 ) }
+@ rj_alu_rf inout Rj c i w i ext i dst i s → v { ( rj_rm c 0 w 0 + * ext 8 3 dst 3 -1 0 ( rj_home c s ) 0 ) }
 
 // imm must fit 32 bits (sign-extended for w=1)
 @ rj_alu_ri inout Rj c i w i ext i dst i imm → v {
@@ -328,9 +354,9 @@ $ `mid.nu`
 // op qword/dword [rbx+8s], imm32
 @ rj_alu_fi inout Rj c i w i ext i s i imm → v {
     ? ( rj_fits8 imm ) {
-        ( rj_rm c 0 w 0 131 ext 3 -1 0 ( rj_home s ) 0 ) ( rj_b c imm )
+        ( rj_rm c 0 w 0 131 ext 3 -1 0 ( rj_home c s ) 0 ) ( rj_b c imm )
     } {
-        ( rj_rm c 0 w 0 129 ext 3 -1 0 ( rj_home s ) 0 ) ( rj_d c imm )
+        ( rj_rm c 0 w 0 129 ext 3 -1 0 ( rj_home c s ) 0 ) ( rj_d c imm )
     }
 }
 
@@ -338,7 +364,7 @@ $ `mid.nu`
 
 @ rj_imul_rr inout Rj c i w i dst i src → v { ( rj_rr c 0 w 1 175 dst src 0 ) }
 
-@ rj_imul_rf inout Rj c i w i dst i s → v { ( rj_rm c 0 w 1 175 dst 3 -1 0 ( rj_home s ) 0 ) }
+@ rj_imul_rf inout Rj c i w i dst i s → v { ( rj_rm c 0 w 1 175 dst 3 -1 0 ( rj_home c s ) 0 ) }
 
 @ rj_imul_rri inout Rj c i w i dst i src i imm → v {
     ? ( rj_fits8 imm ) { ( rj_rr c 0 w 0 107 dst src 0 ) ( rj_b c imm ) } {
@@ -399,7 +425,7 @@ $ `mid.nu`
 
 @ rj_cmov_rr inout Rj c i w i cc i dst i src → v { ( rj_rr c 0 w 1 + 64 cc dst src 0 ) }
 
-@ rj_cmov_rf inout Rj c i w i cc i dst i s → v { ( rj_rm c 0 w 1 + 64 cc dst 3 -1 0 ( rj_home s ) 0 ) }
+@ rj_cmov_rf inout Rj c i w i cc i dst i s → v { ( rj_rm c 0 w 1 + 64 cc dst 3 -1 0 ( rj_home c s ) 0 ) }
 
 @ rj_push inout Rj c i r → v { ( rj_rex c 0 0 0 r 0 ) ( rj_b c + 80 & r 7 ) }
 
@@ -552,6 +578,7 @@ $ `mid.nu`
 // The records this tier lowers; a function holding anything else stays on
 // the template tier (or the interpreter).
 @ rj_op_ok i op → b {
+    ? >= op 512 { ^ & ( rj_bmi ) < op 1028 } {}  // the vector instructions (vec.nu): AVX2
     ? | ( rj_isalu op ) ( rj_isfused op ) { ^ T } {}
     ? & >= op 56 <= op 75 { ^ T } {}  // integer compares
     ? | | | == op 43 == op 44 == op 36 == op 37 { ^ T } {}  // eqz, wrap, extend_u
@@ -600,7 +627,10 @@ $ `mid.nu`
 
 // a call record's signature word: canon<<32 | nparams<<16 | nresults
 // (canon: call_indirect's expected type, canonicalised; -1 = unknown)
-@ rj_sig_np i sig → i { ^ ? < sig 0 0 & >> sig 16 65535 }
+// (bit 31: a vector is among the parameters or the results)
+@ rj_sig_np i sig → i { ^ ? < sig 0 0 & >> sig 16 32767 }
+
+@ rj_sig_vec i sig → b { ^ & >= sig 0 != 0 & sig 2147483648 }
 
 @ rj_sig_nr i sig → i { ^ ? < sig 0 0 & sig 65535 }
 
@@ -613,6 +643,12 @@ $ `mid.nu`
     : i nv ( vec_len [i] v )
     : ~ i k 0
     ~ < k nv { ( vec_push [i] . c rpi32 ( vec_at [i] v k ) ) = k + k 1 }
+}
+
+@ rj_set_vectors inout Rj c ( Vec i ) masks i pv i rv → v {
+    ( vec_extend [i] . c rvec masks )
+    ( rj_set c ( rjs_pv ) pv )
+    ( rj_set c ( rjs_rv ) rv )
 }
 
 @ rj_pi32 inout Rj c i r i k → b {
@@ -628,6 +664,44 @@ $ `mid.nu`
     ^ & ( rj_pi32 c r k ) == 0 ( vec_at [i] . c wsens w )
 }
 
+// The slot id of argument or result k at slot s: both halves of a vector
+// name it by its low one.
+@ rj_vslot inout Rj c i s i k i mask → i {
+    ? == mask 0 { ^ s } {}  // (with a vector there are 62 slots at most: __rj_try)
+    ? != 0 & ( rj_shr mask k ) 1 { ^ + ( rj_get c ( rjs_vb ) ) s } {}
+    ? & > k 0 != 0 & ( rj_shr mask - k 1 ) 1 { ^ - + ( rj_get c ( rjs_vb ) ) s 1 } {}
+    ^ s
+}
+
+@ rj_vmask inout Rj c i r i res → i {
+    : i k + * r 2 res
+    ^ ? < k ( vec_len [i] . c rvec ) ( vec_at [i] . c rvec k ) 0
+}
+
+// the constant offset of a vector load or store
+@ rj_voffset inout Rj c i r → i {
+    : i sub - ( rj_rw c r 0 ) 512
+    ? < sub 0 { ^ 0 } {}
+    ? & >= sub 84 <= sub 87 { ^ >> ( rj_rw c r 4 ) 8 } {}
+    ^ ? | <= sub 11 & >= sub 88 <= sub 93 ( rj_rw c r 3 ) 0
+}
+
+// a vector record's: every vector operand by its id in the bank
+@ rj_vdecode inout Rj c i op i a i b i cc i d → v {
+    : i vb ( rj_get c ( rjs_vb ) )
+    ? == op 1024 { ( rj_use c + vb b ) ( rj_def c + vb a ) ^ v } {}  // VMOV
+    ? == op 1025 { ( rj_use c + vb b ) ( rj_use c + vb cc ) ( rj_use c d ) ( rj_def c + vb a ) ^ v } {}  // VSEL
+    ? == op 1026 { ( rj_def c + vb a ) ^ v } {}  // VGG
+    ? == op 1027 { ( rj_use c + vb b ) ^ v } {}  // VGS
+    : i sub - op 512
+    : i sh ( simd_shape sub )
+    ? != 0 & sh 256 { ( rj_use c a ) } {}
+    ? != 0 & sh 3 { ( rj_use c ? != 0 & sh 2 + vb b b ) } {}
+    ? != 0 & sh 12 { ( rj_use c ? != 0 & sh 8 + vb cc cc ) } {}
+    ? != 0 & sh 48 { ( rj_use c ? != 0 & sh 32 + vb d d ) } {}
+    ? != 0 & sh 192 { ( rj_def c ? != 0 & sh 128 + vb a a ) } {}
+}
+
 // Decode record r's uses and defs, in the fixed per-op order the emitter
 // reads them back in.
 @ rj_decode inout Rj c i r → v {
@@ -640,6 +714,7 @@ $ `mid.nu`
     ? | | | | ( rj_isalu op ) & >= op 56 <= op 75 & >= op 96 <= op 99 & >= op 105 <= op 108 ( rj_isrot op ) {
         ( rj_use c b ) ( rj_use c cc ) ( rj_def c a ) ^ v
     } {}
+    ? >= op 512 { ( rj_vdecode c op a b cc d ) ^ v } {}
     ? == op 186 { ( rj_use c b ) ( rj_use c cc ) ( rj_def c a ) ^ v } {}  // MULHU64
     ? ( mid_isnew op ) {
         ? == op ( mid_mulw ) { ( rj_use c b ) ( rj_use c cc ) ( rj_def c a ) ( rj_def c d ) ^ v } {}
@@ -667,10 +742,10 @@ $ `mid.nu`
         : i sig ( vec_at [i] . c rsig r )
         ? < sig 0 { ( rj_fail c 3 ) ^ v } {}
         : ~ i k 0
-        ~ < k ( rj_sig_np sig ) { ( rj_use c + b k ) = k + k 1 }
+        ~ < k ( rj_sig_np sig ) { ( rj_use c ( rj_vslot c + b k k ( rj_vmask c r 0 ) ) ) = k + k 1 }
         ( rj_use c cc )
         = k 0
-        ~ < k ( rj_sig_nr sig ) { ( rj_def c + b k ) = k + k 1 }
+        ~ < k ( rj_sig_nr sig ) { ( rj_def c ( rj_vslot c + b k k ( rj_vmask c r 1 ) ) ) = k + k 1 }
         ^ v
     } {}
     ? | | ( rj_isfconv op ) | | == op 131 == op 117 | == op 125 == op 126 & >= op 127 <= op 130 { ( rj_use c b ) ( rj_def c a ) ^ v } {}
@@ -696,16 +771,16 @@ $ `mid.nu`
     ? | == op 38 == op 177 { ( rj_use c cc ) ( rj_use c d ) ( rj_use c & w5 2097151 ) ( rj_def c b ) ^ v } {}
     ? == op 55 {
         : ~ i k 0
-        ~ < k b { ( rj_use c + a k ) = k + k 1 }
+        ~ < k b { ( rj_use c ( rj_vslot c + a k k ( rj_get c ( rjs_rv ) ) ) ) = k + k 1 }
         ^ v
     } {}
     ? | == op 50 == op 210 {
         : i sig ( vec_at [i] . c rsig r )
         ? < sig 0 { ( rj_fail c 3 ) ^ v } {}
         : ~ i k 0
-        ~ < k ( rj_sig_np sig ) { ( rj_use c + b k ) = k + k 1 }
+        ~ < k ( rj_sig_np sig ) { ( rj_use c ( rj_vslot c + b k k ( rj_vmask c r 0 ) ) ) = k + k 1 }
         = k 0
-        ~ < k ( rj_sig_nr sig ) { ( rj_def c + b k ) = k + k 1 }
+        ~ < k ( rj_sig_nr sig ) { ( rj_def c ( rj_vslot c + b k k ( rj_vmask c r 1 ) ) ) = k + k 1 }
         ^ v
     } {}
     ( rj_fail c 2 )
@@ -841,7 +916,7 @@ $ `mid.nu`
 }
 
 // ── liveness ────────────────────────────────────────────────────
-@ rj_isconst inout Rj c i s → b { ^ & >= s ( rj_get c ( rjs_nl ) ) < s ( rj_get c ( rjs_sb ) ) }
+@ rj_isconst inout Rj c i s0 → b { : i s ( rj_slot c s0 ) ^ & >= s ( rj_get c ( rjs_nl ) ) < s ( rj_get c ( rjs_sb ) ) }
 
 // logical shift right (>> is arithmetic on i)
 @ rj_shr i a i n → i { ^ ? == n 0 a & >> a n - << 1 - 64 n 1 }
@@ -861,8 +936,7 @@ $ `mid.nu`
 @ rj_live inout Rj c → v {
     : i nb ( rj_get c ( rjs_nb ) )
     : i nreal ( rj_get c ( rjs_nreal ) )
-    : i ns ( rj_get c ( rjs_ns ) )
-    : i w / + ns 63 64
+    : i w / + ( rj_nid c ) 63 64
     ( rj_set c ( rjs_w ) w )
     : ( Vec i ) gen ( vec_new [i] )
     : ( Vec i ) kill ( vec_new [i] )
@@ -962,10 +1036,28 @@ $ `mid.nu`
     }
 }
 
+// Slot id s was written: what shared its bytes is gone, so that a value
+// read the other way than it was written fails the compile (reason 6 or 8),
+// and tier 7 or the interpreter runs the function.
+@ rj_overlap inout Rj c ( Vec i ) curw i s → v {
+    : i vb ( rj_get c ( rjs_vb ) )
+    ? == vb 0 { ^ v } {}
+    : i t ( rj_slot c s )
+    ? < s vb {
+        ( vec_put [i] curw + vb t -1 )
+        ? > t 0 { ( vec_put [i] curw - + vb t 1 -1 ) } {}
+        ^ v
+    } {}
+    ( vec_put [i] curw t -1 ) ( vec_put [i] curw + t 1 -1 )
+    // (vectors that overlap this one by half)
+    ? < + s 1 ( rj_nid c ) { ( vec_put [i] curw + s 1 -1 ) } {}
+    ? > s vb { ( vec_put [i] curw - s 1 -1 ) } {}
+}
+
 @ rj_webs inout Rj c → v {
     : i nb ( rj_get c ( rjs_nb ) )
     : i nreal ( rj_get c ( rjs_nreal ) )
-    : i ns ( rj_get c ( rjs_ns ) )
+    : i ns ( rj_nid c )
     : i w ( rj_get c ( rjs_w ) )
     // the ways into each block, and the last block one comes from; the
     // function's entry is a way into block 0
@@ -1041,6 +1133,7 @@ $ `mid.nu`
                     ? ( rj_isconst c s ) { ( rj_fail c 7 ) } {
                         : i id ( rj_newraw c s )
                         ( vec_put [i] . c dweb o id ) ( vec_put [i] curw s id )
+                        ( rj_overlap c curw s )
                     }
                     = o + o 1
                 }
@@ -1064,6 +1157,7 @@ $ `mid.nu`
                 : i s + md m
                 : i id ( rj_newraw c s )
                 ( vec_push [i] . c emd id ) ( vec_put [i] curw s id )
+                ( rj_overlap c curw s )
                 = m + m 1
             }
         }
@@ -1097,6 +1191,16 @@ $ `mid.nu`
 // Use k / the def of op: 1 when it is an integer value, 2 a float, 0 no
 // opinion (moves, selects and calls carry whatever they are handed).
 @ rj_ucls i op i k → i {
+    ? >= op 512 {
+        ? >= op 1024 { ^ ? == k 2 1 2 } {}  // (VSEL's condition)
+        : i sub - op 512
+        : i sh ( simd_shape sub )
+        // which operand use k is: a store's address comes first
+        : i q ? != 0 & sh 256 - k 1 k
+        ? < q 0 { ^ 1 } {}
+        ? != 0 & sh ? == q 0 2 ? == q 1 8 32 { ^ 2 } {}
+        ^ ? | | == sub 19 == sub 20 | == sub 32 == sub 34 2 1
+    } {}
     ? | == op 28 == op 31 { ^ ? == k 1 2 1 } {}  // f64/f32.store: the value is a float
     ? | == op 153 == op 154 { ^ 2 } {}  // reinterpret float → int: reads a float
     ? | | ( rj_isfbin op ) ( rj_isfcmp op ) ( rj_isfminmax op ) { ^ 2 } {}
@@ -1110,6 +1214,7 @@ $ `mid.nu`
 }
 
 @ rj_dcls i op → i {
+    ? >= op 512 { ^ ? | | >= op 1024 != 0 & 128 ( simd_shape - op 512 ) | == op 543 == op 545 2 1 } {}  // (f32 and f64 lanes)
     ? | | | == op 19 == op 24 == op 155 == op 156 { ^ 2 } {}  // float loads, reinterpret int → float
     ? & >= op 135 <= op 142 { ^ 1 } {}  // truncations produce integers
     ? | | ( rj_isfbin op ) ( rj_isfconv op ) | | == op 131 == op 117 & >= op 127 <= op 130 { ^ 2 } {}
@@ -1208,6 +1313,7 @@ $ `mid.nu`
 // of them skips the movsxd. Copies (MOV, SEL's values, edge moves) pass the
 // question on to their destination instead of answering it.
 @ rj_usens i op i k → b {
+    ? >= op 512 { ^ | | == op 530 == op 542 | == op 532 == op 546 } {}  // the 64-bit splats and lane writes
     ? | | ( rj_isalu op ) & >= op 56 <= op 65 & >= op 96 <= op 101 {  // i32 ALU, compares, div/rem, rotates
         ? & & ( rj_isalu op ) <= op 8 >= op 0 { ^ T } {}  // the i64 half of the ALU set
         ^ F
@@ -1378,7 +1484,7 @@ $ `mid.nu`
         // copy hints: a MOV's or a two-address op's dst would like its source's register
         : i d0 ( vec_at [i] . c doff r )
         ? & < d0 de < u0 oe {
-            ? | | ( rj_isalu op ) ( rj_isfused op ) | == op 47 | == op ( mid_fwd ) == op ( mid_adc ) {
+            ? | | ( rj_isalu op ) ( rj_isfused op ) | | == op 47 == op 1024 | == op ( mid_fwd ) == op ( mid_adc ) {
                 ( rj_hint c ( vec_at [i] . c dweb d0 ) ( vec_at [i] . c uweb u0 ) )
             } {}
         } {}
@@ -1416,7 +1522,7 @@ $ `mid.nu`
         } {}
         // votes → class: 1 = xmm when the float evidence outweighs the int
         : i vt ( vec_at [i] . c wcls wv )
-        ( vec_put [i] . c wcls wv ? > % vt 65536 / vt 65536 1 0 )
+        ( vec_put [i] . c wcls wv ? | ( rj_isvec c s ) > % vt 65536 / vt 65536 1 0 )
         = wv + wv 1
     }
     = r 0
@@ -1464,6 +1570,7 @@ $ `mid.nu`
 // second one it parks rcx in xmm1 (rj_tmp_on, the stores' cxb test).
 @ rj_clobcx inout Rj c i r → b {
     : i op ( rj_rw c r 0 )
+    ? >= op 512 { ^ F } {}
     ? | ( rj_isalu op ) ( rj_isfused op ) {
         ? | | | == op 3 == op 12 | == op 6 == op 179 | == op 8 == op 10 {  // shifts: cl, unless BMI2 or a constant count
             ^ & ! ( rj_bmi ) ! ( rj_ukonst c r 1 )
@@ -1527,6 +1634,10 @@ $ `mid.nu`
 // of use 0, 3 a copy of uses 0 and 1 (SEL's two values).
 @ rj_defzx inout Rj c i r i op i o → i {
     : b canon ( rj_dcanon c o )
+    ? >= op 512 {  // lanes and tests that come out zero-extended (rj_e_vscalar)
+        : i sub - op 512
+        ^ ? | | == sub 21 == sub 24 & == sub 27 canon 0 ? & <= sub 34 >= sub 29 0 1
+    } {}
     // the i32 ALU: a 32-bit instruction, sign-extended only for a consumer that reads the high half
     ? | | | | | == op 9 == op 11 == op 180 == op 185 == op 184 | | | | | == op 12 == op 179 == op 10 == op 181 == op 100 == op 101 { ^ ? canon 0 1 } {}
     ? | | == op 20 == op 36 == op 153 { ^ ? canon 0 1 } {}  // i32.load, wrap, i32.reinterpret_f32: mov r32 then
@@ -1675,7 +1786,7 @@ $ `mid.nu`
 
 @ rj_dlive inout Rj c i o → b { ^ > ( vec_at [i] . c wuse ( vec_at [i] . c dweb o ) ) 0 }
 
-@ rj_kval inout Rj c i s → i { ^ ( vec_at [i] . c kv - s ( rj_get c ( rjs_nl ) ) ) }
+@ rj_kval inout Rj c i s → i { ^ ( vec_at [i] . c kv - ( rj_slot c s ) ( rj_get c ( rjs_nl ) ) ) }
 
 // use #k / def #k of record r
 @ rj_u inout Rj c i r i k → i { ^ + ( vec_at [i] . c uoff r ) k }
@@ -1688,9 +1799,12 @@ $ `mid.nu`
 @ rj_movq_gx inout Rj c i g i x → v { ( rj_rr c 102 1 1 126 x g 0 ) }
 
 // movsd xmm, [rbx+8s] / movsd [rbx+8s], xmm
-@ rj_ldfx inout Rj c i x i s → v { ( rj_rm c 242 0 1 16 x 3 -1 0 ( rj_home s ) 0 ) }
+@ rj_ldfx inout Rj c i x i s → v {
+    ? ( rj_isvec c s ) { ( rj_rm c 0 0 1 16 x 3 -1 0 ( rj_home c s ) 0 ) ^ v } {}  // movups: the whole vector
+    ( rj_rm c 242 0 1 16 x 3 -1 0 ( rj_home c s ) 0 )
+}
 
-@ rj_stfx inout Rj c i s i x → v { ( rj_rm c 242 0 1 17 x 3 -1 0 ( rj_home s ) 0 ) }
+@ rj_stfx inout Rj c i s i x → v { ( rj_rm c ? ( rj_isvec c s ) 0 242 0 1 17 x 3 -1 0 ( rj_home c s ) 0 ) }
 
 @ rj_movx inout Rj c i dst i src → v { ? != dst src { ( rj_rr c 0 0 1 40 dst src 0 ) } {} }  // movaps
 
@@ -1707,6 +1821,7 @@ $ `mid.nu`
     ? ( rj_isx loc ) { ( rj_movx c x - loc 16 ) ^ v } {}
     ? ( rj_isg loc ) { ( rj_movq_xg c x loc ) ^ v } {}
     ? == loc ( rjl_mem ) { ( rj_ldfx c x s ) ^ v } {}
+    ? ( rj_isvec c s ) { ( vx_load . c vx x ( rj_vplace c loc s ) ) ( rj_vflush c ) ^ v } {}
     : i kq ( rj_kval c s )
     ? == kq 0 { ( rj_rr c 0 0 1 87 x x 0 ) } {  // xorps x,x
         ( rj_ripop c 242 0 1 16 x kq ) }  // movsd x,[rip+k]
@@ -1760,7 +1875,7 @@ $ `mid.nu`
     ? ( rj_isx sl ) { ( rj_stfx c ds - sl 16 ) ^ v } {}
     ? == sl ( rjl_imm ) {
         : i kq ( rj_kval c ss )
-        ? ( rj_fits32 kq ) { ( rj_rm c 0 1 0 199 0 3 -1 0 ( rj_home ds ) 0 ) ( rj_d c kq ) ^ v } {}  // mov qword [m], simm32
+        ? ( rj_fits32 kq ) { ( rj_rm c 0 1 0 199 0 3 -1 0 ( rj_home c ds ) 0 ) ( rj_d c kq ) ^ v } {}  // mov qword [m], simm32
     } {}
     ( rj_ldg c 0 sl ss ( rj_get c ( rjs_keep ) ) ) ( rj_stf c 1 ds 0 )
 }
@@ -1925,8 +2040,8 @@ $ `mid.nu`
         ? ( rj_fits32 kq ) {
             ? ( rj_isg al ) { ( rj_imul_rri c w tr al kq ) } {
                 ? == al ( rjl_mem ) {
-                    ? ( rj_fits8 kq ) { ( rj_rm c 0 w 0 107 tr 3 -1 0 ( rj_home as ) 0 ) ( rj_b c kq ) } {
-                        ( rj_rm c 0 w 0 105 tr 3 -1 0 ( rj_home as ) 0 ) ( rj_d c kq ) }
+                    ? ( rj_fits8 kq ) { ( rj_rm c 0 w 0 107 tr 3 -1 0 ( rj_home c as ) 0 ) ( rj_b c kq ) } {
+                        ( rj_rm c 0 w 0 105 tr 3 -1 0 ( rj_home c as ) 0 ) ( rj_d c kq ) }
                 } { ( rj_ldg c tr al as 0 ) ( rj_imul_rri c w tr tr kq ) }
             }
             = done T
@@ -2042,7 +2157,7 @@ $ `mid.nu`
 @ rj_cmp1 inout Rj c i w i al i as i bl i bs → v {
     ? ( rj_isg al ) { ( rj_opsrc c w 7 al bl bs ) ^ v } {}
     ? == al ( rjl_mem ) {
-        ? ( rj_isg bl ) { ( rj_rm c 0 w 0 57 bl 3 -1 0 ( rj_home as ) 0 ) ^ v } {}  // cmp [m], reg
+        ? ( rj_isg bl ) { ( rj_rm c 0 w 0 57 bl 3 -1 0 ( rj_home c as ) 0 ) ^ v } {}  // cmp [m], reg
         ? == bl ( rjl_imm ) {
             : ~ i kq ( rj_kval c bs )
             ? == w 0 { = kq ( rj_sx32 kq ) } {}
@@ -2176,7 +2291,7 @@ $ `mid.nu`
         ? == w 0 { = kq ( rj_sx32 kq ) } {}
         : i xl ( rj_uloc c ox )
         : i xs ( rj_us c ox )
-        ? == xl ( rjl_mem ) { ( rj_rm c 0 w 0 247 0 3 -1 0 ( rj_home xs ) 0 ) ( rj_d c kq ) } {  // test [m], imm32
+        ? == xl ( rjl_mem ) { ( rj_rm c 0 w 0 247 0 3 -1 0 ( rj_home c xs ) 0 ) ( rj_d c kq ) } {  // test [m], imm32
             : ~ i xr ( rj_greg xl )
             ? < xr 0 { ( rj_ldg c 0 xl xs 0 ) = xr 0 } {}
             ( rj_rex c w 0 0 xr 0 ) ( rj_b c 247 ) ( rj_modrr c 0 xr ) ( rj_d c kq )  // test r, imm32
@@ -2247,7 +2362,7 @@ $ `mid.nu`
         ^ 3
     } {}
     ? == w 0 { = kq ( rj_sx32 kq ) } {}
-    ? == xl ( rjl_mem ) { ( rj_rm c 0 w 0 247 0 3 -1 0 ( rj_home xs ) 0 ) ( rj_d c kq ) } {  // test [m], imm32
+    ? == xl ( rjl_mem ) { ( rj_rm c 0 w 0 247 0 3 -1 0 ( rj_home c xs ) 0 ) ( rj_d c kq ) } {  // test [m], imm32
         : ~ i xr ( rj_greg xl )
         ? < xr 0 { ( rj_ldg c 0 xl xs 0 ) = xr 0 } {}
         ( rj_rex c w 0 0 xr 0 ) ( rj_b c 247 ) ( rj_modrr c 0 xr ) ( rj_d c kq )  // test r, imm32
@@ -2346,19 +2461,19 @@ $ `mid.nu`
         // reg form: opcode bytes on the register; mem form: on the home
         ? | == op 36 == op 161 {
             ? & == op 36 ! ( rj_dcanon c od ) {  // a wrap whose consumers read only the low half: mov r32 (zero-extends — rj_zx counts on it)
-                ? memop { ( rj_rm c 0 0 0 139 tr 3 -1 0 ( rj_home as ) 0 ) } { ( rj_mov32 c tr sl ) }
+                ? memop { ( rj_rm c 0 0 0 139 tr 3 -1 0 ( rj_home c as ) 0 ) } { ( rj_mov32 c tr sl ) }
             } {
-                ? memop { ( rj_rm c 0 1 0 99 tr 3 -1 0 ( rj_home as ) 0 ) } { ( rj_movsxd c tr sl ) }  // movsxd
+                ? memop { ( rj_rm c 0 1 0 99 tr 3 -1 0 ( rj_home c as ) 0 ) } { ( rj_movsxd c tr sl ) }  // movsxd
             }
         } {}
         ? == op 37 {  // mov r32, r/m32
-            ? memop { ( rj_rm c 0 0 0 139 tr 3 -1 0 ( rj_home as ) 0 ) } { ( rj_mov32 c tr sl ) }
+            ? memop { ( rj_rm c 0 0 0 139 tr 3 -1 0 ( rj_home c as ) 0 ) } { ( rj_mov32 c tr sl ) }
         } {}
         ? | == op 157 == op 159 {  // movsx r64, r/m8
-            ? memop { ( rj_rm c 0 1 1 190 tr 3 -1 0 ( rj_home as ) 0 ) } { ( rj_rr c 0 1 1 190 tr sl 1 ) }
+            ? memop { ( rj_rm c 0 1 1 190 tr 3 -1 0 ( rj_home c as ) 0 ) } { ( rj_rr c 0 1 1 190 tr sl 1 ) }
         } {}
         ? | == op 158 == op 160 {  // movsx r64, r/m16
-            ? memop { ( rj_rm c 0 1 1 191 tr 3 -1 0 ( rj_home as ) 0 ) } { ( rj_rr c 0 1 1 191 tr sl 0 ) }
+            ? memop { ( rj_rm c 0 1 1 191 tr 3 -1 0 ( rj_home c as ) 0 ) } { ( rj_rr c 0 1 1 191 tr sl 0 ) }
         } {}
     }
     ? != tr dl { ( rj_stg c dl ( rj_ds c od ) tr ) } {}
@@ -2396,7 +2511,7 @@ $ `mid.nu`
             ? == xk 0 { ( rj_mov32 c 0 bl ) } { ( rj_lea c 0 0 bl -1 0 xk ) }
             ^ v
         } {}
-        ? == bl ( rjl_mem ) { ( rj_rm c 0 0 0 139 0 3 -1 0 ( rj_home bs ) 0 ) } {  // mov eax, dword [home]
+        ? == bl ( rjl_mem ) { ( rj_rm c 0 0 0 139 0 3 -1 0 ( rj_home c bs ) 0 ) } {  // mov eax, dword [home]
             ( rj_movq_gx c 0 - bl 16 ) ( rj_mov32 c 0 0 ) }
         ? != xk 0 { ( rj_alu_ri c 0 0 0 xk ) } {}
         ^ v
@@ -2851,7 +2966,7 @@ $ `mid.nu`
     ^ 8  // r8
 }
 
-@ rj_fastsig i sig → b { ^ & & >= sig 0 <= ( rj_sig_np sig ) 5 <= ( rj_sig_nr sig ) 1 }
+@ rj_fastsig i sig → b { ^ & & & >= sig 0 ! ( rj_sig_vec sig ) <= ( rj_sig_np sig ) 5 <= ( rj_sig_nr sig ) 1 }
 
 // rdi back to the context (a callee and every call-out need it there)
 @ rj_restore_ctx inout Rj c → v {
@@ -2934,8 +3049,11 @@ $ `mid.nu`
     : ~ i k 0
     ~ < k np {
         : i o ( rj_u c r k )
-        ( rj_move c ( rjl_mem ) + ab k ( rj_uloc c o ) ( rj_us c o ) )
-        ? ( rj_argext c r k o ) { ( rj_rm c 0 1 0 99 0 3 -1 0 ( rj_home + ab k ) 0 ) ( rj_stf c 1 + ab k 0 ) } {}  // movsxd rax,dword[home]; mov [home],rax
+        : i s ( rj_us c o )
+        ? ( rj_isvec c s ) {  // both halves at the low one's turn
+            ? == ( rj_slot c s ) + ab k { ( rj_move c ( rjl_mem ) s ( rj_uloc c o ) s ) } {}
+        } { ( rj_move c ( rjl_mem ) + ab k ( rj_uloc c o ) s ) }
+        ? ( rj_argext c r k o ) { ( rj_rm c 0 1 0 99 0 3 -1 0 ( rj_home c + ab k ) 0 ) ( rj_stf c 1 + ab k 0 ) } {}  // movsxd rax,dword[home]; mov [home],rax
         = k + k 1
     }
 }
@@ -3018,7 +3136,7 @@ $ `mid.nu`
         ? ( rj_dlive c o ) {
             : i dl ( rj_dloc c o )
             ? == nr 1 { ? | | fast != dl ( rjl_mem ) ! ( rj_dcanon c o ) { ( rj_result c o ) } {} } {
-                ? != dl ( rjl_mem ) { ( rj_move c dl ( rj_ds c o ) ( rjl_mem ) + ab k ) } {}
+                ? != dl ( rjl_mem ) { ( rj_move c dl ( rj_ds c o ) ( rjl_mem ) ? ( rj_isvec c ( rj_ds c o ) ) ( rj_ds c o ) + ab k ) } {}
             }
         } {}
         = k + k 1
@@ -3042,14 +3160,19 @@ $ `mid.nu`
         : i l ( rj_uloc c o )
         : i s ( rj_us c o )
         : i disp * k 8
-        ? ( rj_isx l ) { ( rj_rm c 242 0 1 17 - l 16 ap -1 0 disp 0 ) } {  // movsd [ap+8k], x
-            : ~ i vr ( rj_greg l )
-            ? < vr 0 { ( rj_ldg c 0 l s 0 ) = vr 0 } {}
-            ( rj_rm c 0 1 0 137 vr ap -1 0 disp 0 )  // mov [ap+8k], r
-        }
+        ? ( rj_isvec c s ) {
+            ? != 0 & ( rj_shr ( rj_get c ( rjs_rv ) ) k ) 1 {  // movups [ap+8k], x: both halves
+                ? ! ( rj_isx l ) { ( rj_ldx c 0 l s ) } {}
+                ( rj_rm c 0 0 1 17 ? ( rj_isx l ) - l 16 0 ap -1 0 disp 0 )
+            } {}
+        } { ? ( rj_isx l ) { ( rj_rm c 242 0 1 17 - l 16 ap -1 0 disp 0 ) } {  // movsd [ap+8k], x
+                : ~ i vr ( rj_greg l )
+                ? < vr 0 { ( rj_ldg c 0 l s 0 ) = vr 0 } {}
+                ( rj_rm c 0 1 0 137 vr ap -1 0 disp 0 )  // mov [ap+8k], r
+            } }
         = k + k 1
     }
-    ? > nres 0 { : i o0 ( rj_u c r 0 ) ( rj_ldg c 0 ( rj_uloc c o0 ) ( rj_us c o0 ) 0 ) } {}  // result 0 also in rax
+    ? & > nres 0 == 0 & 1 ( rj_get c ( rjs_rv ) ) { : i o0 ( rj_u c r 0 ) ( rj_ldg c 0 ( rj_uloc c o0 ) ( rj_us c o0 ) 0 ) } {}  // result 0 also in rax
     ( rj_restore_inv c )
     ( rj_epilogue c )
 }
@@ -3293,7 +3416,7 @@ $ `mid.nu`
     ( rj_b c 196 ) ( rj_b c | | << r 7 64 | << b1 5 2 )  // C4 R̄ 1 B̄ map 0F38
     ( rj_b c | 131 << ^^ & lo 15 15 3 )  // W=1 vvvv=lo L=0 pp=F2
     ( rj_b c 246 )
-    ? < rm 0 { ( rj_modmem c hi 3 -1 0 ( rj_home s ) ) } { ( rj_modrr c hi rm ) }
+    ? < rm 0 { ( rj_modmem c hi 3 -1 0 ( rj_home c s ) ) } { ( rj_modrr c hi rm ) }
 }
 
 // MULW: both halves of B × C. One operand goes through rdx, which the
@@ -3420,7 +3543,7 @@ $ `mid.nu`
     : ~ i r 0
     ~ < r n {
         : i op ( rj_rw c r 0 )
-        ? | == op 52 == op 53 { ? > ( vec_at [i] . c depth r ) 1 { ^ v } {} } {}
+        ? | | == op 52 == op 53 >= op 1026 { ? > ( vec_at [i] . c depth r ) 1 { ^ v } {} } {}
         = r + r 1
     }
     ( rj_set c ( rjs_glob ) 2 )
@@ -3476,7 +3599,7 @@ $ `mid.nu`
         ^ v
     } {}
     : i ds ( rj_ds c od )
-    ? ( rj_fits32 kq ) { ( rj_rm c 0 1 0 199 0 3 -1 0 ( rj_home ds ) 0 ) ( rj_d c kq ) } {
+    ? ( rj_fits32 kq ) { ( rj_rm c 0 1 0 199 0 3 -1 0 ( rj_home c ds ) 0 ) ( rj_d c kq ) } {
         ( rj_mov_ri c 0 kq 0 ) ( rj_stf c 1 ds 0 ) }
 }
 
@@ -3526,6 +3649,12 @@ $ `mid.nu`
     : i s ( vec_at [i] . c wslot wv )
     : i l ( vec_at [i] . c wloc wv )
     : i np ( rj_get c ( rjs_np ) )
+    ? & ( rj_isvec c s ) < ( rj_slot c s ) np {
+        : i x ? ( rj_isx l ) - l 16 0
+        ( rj_rm c 0 0 1 16 x 6 -1 0 * 8 ( rj_slot c s ) 0 )  // movups x,[rsi+8s]
+        ? ! ( rj_isx l ) { ( rj_stfx c s x ) } {}
+        ^ v
+    } {}
     ? < s np {
         : i zw ? ( rj_pzx c wv ) 0 1  // 0: a 32-bit move, which zero-extends
         ? == np 1 {
@@ -3545,11 +3674,12 @@ $ `mid.nu`
         ? isref {
             ? ( rj_isg l ) { ( rj_mov_ri c l -1 0 ) } {
                 ? ( rj_isx l ) { ( rj_mov_ri c 0 -1 0 ) ( rj_movq_xg c - l 16 0 ) } {
-                    ( rj_rm c 0 1 0 199 0 3 -1 0 ( rj_home s ) 0 ) ( rj_d c -1 ) } }
+                    ( rj_rm c 0 1 0 199 0 3 -1 0 ( rj_home c s ) 0 ) ( rj_d c -1 ) } }
         } {
             ? ( rj_isg l ) { ( rj_rr c 0 0 0 49 l l 0 ) } {
                 ? ( rj_isx l ) { ( rj_rr c 0 0 1 87 - l 16 - l 16 0 ) } {
-                    ( rj_rm c 0 1 0 199 0 3 -1 0 ( rj_home s ) 0 ) ( rj_d c 0 ) } }
+                    ( rj_rm c 0 1 0 199 0 3 -1 0 ( rj_home c s ) 0 ) ( rj_d c 0 )
+                    ? ( rj_isvec c s ) { ( rj_rm c 0 1 0 199 0 3 -1 0 + ( rj_home c s ) 8 0 ) ( rj_d c 0 ) } {} } }
         }
     }
 }
@@ -3759,6 +3889,178 @@ $ `mid.nu`
     }
 }
 
+// ── lowering: vectors ───────────────────────────────────────────
+// a vector operand as vec.nu names places
+@ rj_vplace inout Rj c i loc i s → i {
+    ? ( rj_isx loc ) { ^ - loc 16 } {}
+    ? == loc ( rjl_mem ) { ^ ( vx_frame ( rj_home c s ) ) } {}
+    : i k - ( rj_slot c s ) ( rj_get c ( rjs_nl ) )
+    ^ ( vx_lit . c vx ( vec_at [i] . c kv k ) ( vec_at [i] . c kv + k 1 ) )
+}
+
+@ rj_vuse inout Rj c i o → i { ^ ( rj_vplace c ( rj_uloc c o ) ( rj_us c o ) ) }
+
+// what the encoder has made joins the function's code, its literals the
+// function's pool
+@ rj_vflush inout Rj c → v {
+    : i base ( rj_here c )
+    ( vec_extend [u] . c buf . . c vx o )
+    : ~ i k 0
+    ~ < k ( vec_len [i] . . c vx at ) {
+        : i which ( vec_at [i] . . c vx which k )
+        : i e * 2 & which 4294967295
+        : i lo ( vec_at [i] . . c vx lit e )
+        : i hi ( vec_at [i] . . c vx lit + e 1 )
+        : i nl ( vec_len [i] . c litv )
+        : ~ i hit 0
+        ~ & < + hit 1 nl ! & == lo ( vec_at [i] . c litv hit ) == hi ( vec_at [i] . c litv + hit 1 ) { = hit + hit 1 }
+        ? >= + hit 1 nl { = hit nl ( vec_push [i] . c litv lo ) ( vec_push [i] . c litv hi ) } {}
+        ( vec_push [i] . c lsite + base ( vec_at [i] . . c vx at k ) )
+        ( vec_push [i] . c lidx | hit << >> which 32 32 )
+        = k + k 1
+    }
+    ( vx_clear . c vx )
+}
+
+// the xmm a vector result is made in, and the store behind it
+@ rj_vdst inout Rj c i od → i { : i l ( rj_dloc c od ) ^ ? ( rj_isx l ) - l 16 14 }
+
+@ rj_vfin inout Rj c i od i x → v {
+    ( rj_vflush c )
+    ? ! ( rj_isx ( rj_dloc c od ) ) { ( rj_stfx c ( rj_ds c od ) x ) } {}
+}
+
+// a scalar operand in a GPR (rax when it has none), an f32 or f64 in an xmm
+@ rj_vgpr inout Rj c i o → i {
+    : i l ( rj_uloc c o )
+    ? ( rj_isg l ) { ^ l } {}
+    ( rj_ldg c 0 l ( rj_us c o ) 0 )
+    ^ 0
+}
+
+@ rj_vfloat inout Rj c i o → i {
+    : i l ( rj_uloc c o )
+    ? ( rj_isx l ) { ^ - l 16 } {}
+    ( rj_ldx c 1 l ( rj_us c o ) )
+    ^ 1
+}
+
+// a scalar result
+@ rj_e_vscalar inout Rj c i r i sub → v {
+    : i od ( rj_dd c r 0 )
+    ? ! ( rj_dlive c od ) { ^ v } {}
+    : i dl ( rj_dloc c od )
+    : i a ( rj_vuse c ( rj_u c r 0 ) )
+    : i lane ( rj_rw c r 3 )
+    ? & | == sub 31 == sub 33 ( rj_isx dl ) { ( vx_extractf . c vx sub - dl 16 a lane ) ( rj_vflush c ) ^ v } {}
+    : i g ? ( rj_isg dl ) dl 0
+    : b canon ( rj_dcanon c od )
+    ? <= sub 34 { ( vx_extract . c vx sub g a lane canon ) } { ( vx_test . c vx sub g a ) }
+    ( rj_vflush c )
+    ? != g dl { ( rj_stg c dl ( rj_ds c od ) g ) } {}
+}
+
+@ rj_e_vmem inout Rj c i r i sub → v {
+    : b store | == sub 11 & >= sub 88 <= sub 91
+    : i oa ( rj_u c r 0 )
+    ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) )
+    : i m ( vx_linear ( rj_get c ( rjs_aidx ) ) ( rj_voffset c r ) )
+    : i lane & 255 ( rj_rw c r 4 )
+    ? store {
+        : i p ( rj_vuse c ( rj_u c r 1 ) )
+        ( vx_st . c vx sub m p lane )
+        ( rj_vflush c )
+        ^ v
+    } {}
+    : i od ( rj_dd c r 0 )
+    : i p ? & >= sub 84 <= sub 87 ( rj_vuse c ( rj_u c r 1 ) ) 0
+    : i x ( rj_vdst c od )
+    ( vx_ld . c vx sub x m p lane )
+    ( rj_vfin c od x )
+}
+
+@ rj_e_vglobal inout Rj c i r b set → v {
+    : i o ? set ( rj_u c r 0 ) ( rj_dd c r 0 )
+    : i l ? set ( rj_uloc c o ) ( rj_dloc c o )
+    : i s ? set ( rj_us c o ) ( rj_ds c o )
+    : i x ? ( rj_isx l ) - l 16 14
+    ? & set ! ( rj_isx l ) { ( rj_ldx c x l s ) } {}
+    : i gb ( rj_globase c 0 )
+    : i lo * 8 ( rj_rw c r ? set 1 2 )
+    : i hi * 8 ( rj_rw c r 3 )
+    // movsd and movhpd, the halves apart
+    ( rj_rm c 242 0 1 ? set 17 16 x gb -1 0 lo 0 )
+    ( rj_rm c 102 0 1 ? set 23 22 x gb -1 0 hi 0 )
+    ? & ! set ! ( rj_isx l ) { ( rj_stfx c s x ) } {}
+}
+
+@ rj_e_vec inout Rj c i r → v {
+    : i op ( rj_rw c r 0 )
+    ? == op 1024 {
+        : i o ( rj_u c r 0 )
+        : i od ( rj_dd c r 0 )
+        ? ( rj_dlive c od ) {
+            // (memory to memory through xmm0: rj_move would go through rax)
+            ? | ( rj_isx ( rj_uloc c o ) ) ( rj_isx ( rj_dloc c od ) ) { ( rj_move c ( rj_dloc c od ) ( rj_ds c od ) ( rj_uloc c o ) ( rj_us c o ) ) } {
+                ( rj_ldx c 0 ( rj_uloc c o ) ( rj_us c o ) ) ( rj_stfx c ( rj_ds c od ) 0 ) }
+        } {}
+        ^ v
+    } {}
+    ? == op 1025 {  // VSEL: the other value over it when the condition is not 0
+        : i od ( rj_dd c r 0 )
+        ? ! ( rj_dlive c od ) { ^ v } {}
+        : i oy ( rj_u c r 0 )
+        : i on ( rj_u c r 1 )
+        : i oc ( rj_u c r 2 )
+        ( rj_ldx c 0 ( rj_uloc c on ) ( rj_us c on ) )
+        ( rj_testop c 0 ( rj_uloc c oc ) ( rj_us c oc ) )
+        : i over ( rj_jcc_fwd c 4 )
+        ( rj_ldx c 0 ( rj_uloc c oy ) ( rj_us c oy ) )
+        ( rj_land c over )
+        ( rj_stx c ( rj_dloc c od ) ( rj_ds c od ) 0 )
+        ^ v
+    } {}
+    ? == op 1026 { ( rj_e_vglobal c r F ) ^ v } {}
+    ? == op 1027 { ( rj_e_vglobal c r T ) ^ v } {}
+    : i sub - op 512
+    ? | <= sub 11 & >= sub 84 <= sub 93 { ( rj_e_vmem c r sub ) ^ v } {}
+    : i sh ( simd_shape sub )
+    ? != 0 & sh 64 { ( rj_e_vscalar c r sub ) ^ v } {}
+    : i od ( rj_dd c r 0 )
+    ? ! ( rj_dlive c od ) { ^ v } {}
+    : i x ( rj_vdst c od )
+    ? == sub 12 {
+        : i p ( vx_lit . c vx ( rj_rw c r 2 ) ( rj_rw c r 3 ) )
+        ( vx_load . c vx x p ) ( rj_vfin c od x ) ^ v
+    } {}
+    : i oa ( rj_u c r 0 )
+    ? & >= sub 15 <= sub 20 {
+        : i s0 ? >= sub 19 ( rj_vfloat c oa ) ( rj_vgpr c oa )
+        ( vx_splat . c vx sub x s0 s0 ) ( rj_vfin c od x ) ^ v
+    } {}
+    ? & >= sub 23 <= sub 34 {
+        : i ob ( rj_u c r 1 )
+        : i s0 ? | == sub 32 == sub 34 ( rj_vfloat c ob ) ( rj_vgpr c ob )
+        : i a ( rj_vuse c oa )
+        ( vx_replace . c vx sub x a s0 s0 ( rj_rw c r 4 ) ) ( rj_vfin c od x ) ^ v
+    } {}
+    ? == 134 sh {  // the shifts
+        : i ob ( rj_u c r 1 )
+        : b fixed ( rj_ukonst c r 1 )
+        : i kc ? fixed & 63 ( rj_kval c ( rj_us c ob ) ) -1
+        : i g ? fixed 0 ( rj_vgpr c ob )
+        : i a ( rj_vuse c oa )
+        ( vx_shift . c vx sub x a g kc ) ( rj_vfin c od x ) ^ v
+    } {}
+    : i a ( rj_vuse c oa )
+    : i b0 ? != 0 & sh 8 ( rj_vuse c ( rj_u c r 1 ) ) 0
+    : i d ? != 0 & sh 32 ( rj_vuse c ( rj_u c r 2 ) ) 0
+    ? == sub 13 { ( vx_shuffle . c vx x a b0 ( rj_rw c r 4 ) ( rj_rw c r 5 ) ) } {
+        ? ! ( vx_op . c vx sub x a b0 d ) { ( rj_fail c 11 ) } {}
+    }
+    ( rj_vfin c od x )
+}
+
 // ── the record walk ─────────────────────────────────────────────
 @ rj_e_rec inout Rj c i r → v {
     : i op ( rj_rw c r 0 )
@@ -3820,6 +4122,7 @@ $ `mid.nu`
     ? | == op 50 == op 210 { ( rj_e_call c r ) ^ v } {}
     ? | & >= op 96 <= op 99 & >= op 105 <= op 108 { ( rj_e_div c r ) ^ v } {}
     ? == op 186 { ( rj_e_mulhu c r ) ^ v } {}
+    ? >= op 512 { ( rj_e_vec c r ) ^ v } {}
     ? == op ( mid_mulw ) { ( rj_e_mulw c r ) ^ v } {}
     ? == op ( mid_fwd ) { ( rj_e_fwd c r ) ^ v } {}
     ? == op ( mid_adc ) { ( rj_e_adc c r ) ^ v } {}
@@ -3894,7 +4197,8 @@ $ `mid.nu`
         : i nsite ( vec_len [i] . c lsite )
         = q 0
         ~ < q nsite {
-            ( rj_patch32 c ( vec_at [i] . c lsite q ) + pool * 8 ( vec_at [i] . c lidx q ) )
+            : i which ( vec_at [i] . c lidx q )  // its number, and the bytes between the field and the next instruction
+            ( rj_patch32 c ( vec_at [i] . c lsite q ) - + pool * 8 & which 4294967295 >> which 32 )
             = q + q 1
         }
     } {}
@@ -3934,7 +4238,7 @@ $ `mid.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vx_new 0 1 14 15 )
     }
 }
 
@@ -3985,6 +4289,7 @@ $ `mid.nu`
     : ~ i forbid 0
     : ~ b wide F
     : ~ b carry F
+    ? != 0 | ( rj_get c ( rjs_pv ) ) ( rj_get c ( rjs_rv ) ) { ( rj_set c ( rjs_vb ) + ( rj_get c ( rjs_ns ) ) ( mid_extra ) ) } {}
     : ~ i r 0
     ~ < r n {
         : i op ( rj_rw c r 0 )
@@ -3994,14 +4299,21 @@ $ `mid.nu`
             : i moff ( rj_rw c r 3 )
             ? | < moff 0 > moff 2147483639 { ( rj_fail c 10 ) ^ F } {}
         } {}
-        ? | == op 52 == op 53 { = forbid | forbid 512 ( rj_set c ( rjs_glob ) 1 ) } {}  // r9 is the globals base
+        ? | >= op 512 & < r ( vec_len [i] rsig ) ( rj_sig_vec ( vec_at [i] rsig r ) ) {
+            // slot ids for vectors, and two xmms (14, 15) for operands in memory
+            ( rj_set c ( rjs_vb ) + ( rj_get c ( rjs_ns ) ) ( mid_extra ) )
+            = forbid | forbid 3221225472
+            : i voff ( rj_voffset c r )
+            ? | < voff 0 > voff 2147483631 { ( rj_fail c 10 ) ^ F } {}
+        } {}
+        ? | | == op 52 == op 53 >= op 1026 { = forbid | forbid 512 ( rj_set c ( rjs_glob ) 1 ) } {}  // r9 is the globals base
         ? == op 186 { = wide T } {}
         ? | == op 69 == op 71 { = carry T } {}  // i64.lt_u, i64.gt_u
         ( vec_push [i] . c rsig ? < r ( vec_len [i] rsig ) ( vec_at [i] rsig r ) -1 )
         = r + r 1
     }
     ( rj_set c ( rjs_forbid ) forbid )
-    ( rj_set c ( rjs_fast ) ? & <= ( rj_get c ( rjs_np ) ) 5 <= ( rj_get c ( rjs_nr ) ) 1 1 0 )
+    ( rj_set c ( rjs_fast ) ? & & <= ( rj_get c ( rjs_np ) ) 5 <= ( rj_get c ( rjs_nr ) ) 1 == 0 | ( rj_get c ( rjs_pv ) ) ( rj_get c ( rjs_rv ) ) 1 0 )
     ( rj_decodes c )
     ? ( rj_failed c ) { ^ F } {}
     ( rj_blocks c )
@@ -4032,7 +4344,7 @@ $ `mid.nu`
 // x op= operand (opc: 88 add, 89 mul, 92 sub, 94 div, 81 sqrt)
 @ rj_fsrc inout Rj c i pf i opc i x i loc i s → v {
     ? ( rj_isx loc ) { ( rj_rr c pf 0 1 opc x - loc 16 0 ) ^ v } {}
-    ? == loc ( rjl_mem ) { ( rj_rm c pf 0 1 opc x 3 -1 0 ( rj_home s ) 0 ) ^ v } {}
+    ? == loc ( rjl_mem ) { ( rj_rm c pf 0 1 opc x 3 -1 0 ( rj_home c s ) 0 ) ^ v } {}
     ? == loc ( rjl_imm ) { ( rj_ripop c pf 0 1 opc x ( rj_kval c s ) ) ^ v } {}
     ( rj_movq_xg c 1 loc ) ( rj_rr c pf 0 1 opc x 1 0 )  // a GPR holding the bits: through xmm1
 }
@@ -4072,7 +4384,7 @@ $ `mid.nu`
         ( rj_vex c pp x v1 rm -1 ) ( rj_b c opc ) ( rj_modrr c x rm ) ^ v
     } {}
     ? == loc ( rjl_mem ) {
-        ( rj_vex c pp x v1 3 -1 ) ( rj_b c opc ) ( rj_modmem c x 3 -1 0 ( rj_home s ) ) ^ v
+        ( rj_vex c pp x v1 3 -1 ) ( rj_b c opc ) ( rj_modmem c x 3 -1 0 ( rj_home c s ) ) ^ v
     } {}
     ? == loc ( rjl_imm ) {
         ( rj_vex c pp x v1 -1 -1 ) ( rj_b c opc ) ( rj_b c | << & x 7 3 5 )  // [rip+k]
@@ -4199,7 +4511,7 @@ $ `mid.nu`
     ? ( rj_isx al ) { = xa - al 16 } { ( rj_ldx c 0 al as ) }
     : i p66 ? == pf 242 102 0
     ? ( rj_isx bl ) { ( rj_rr c p66 0 1 46 xa - bl 16 0 ) ^ v } {}
-    ? == bl ( rjl_mem ) { ( rj_rm c p66 0 1 46 xa 3 -1 0 ( rj_home bs ) 0 ) ^ v } {}
+    ? == bl ( rjl_mem ) { ( rj_rm c p66 0 1 46 xa 3 -1 0 ( rj_home c bs ) 0 ) ^ v } {}
     ? == bl ( rjl_imm ) { ( rj_ripop c p66 0 1 46 xa ( rj_kval c bs ) ) ^ v } {}
     ( rj_movq_xg c 1 bl ) ( rj_rr c p66 0 1 46 xa 1 0 )
 }
@@ -4580,7 +4892,7 @@ $ `mid.nu`
         ? ( rj_dlive c o ) {
             : i dl ( rj_dloc c o )
             ? == nr 1 { ? | | fast != dl ( rjl_mem ) ! ( rj_dcanon c o ) { ( rj_result c o ) } {} } {
-                ? != dl ( rjl_mem ) { ( rj_move c dl ( rj_ds c o ) ( rjl_mem ) + ab k ) } {}
+                ? != dl ( rjl_mem ) { ( rj_move c dl ( rj_ds c o ) ( rjl_mem ) ? ( rj_isvec c ( rj_ds c o ) ) ( rj_ds c o ) + ab k ) } {}
             }
         } {}
         = k + k 1

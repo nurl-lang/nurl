@@ -9,6 +9,8 @@ $ `machine.nu`
 $ `code.nu`
 $ `room.nu`
 
+: i MOVE_CHUNK 1048576
+
 // The window offset of an access of n bytes at ea, or -1 when the TLB `tb`
 // has no answer: another page, a page boundary inside the access, or no
 // permission.
@@ -127,7 +129,8 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ? < off 0 { ( raise m ? lr EXC_LOAD_PAGE EXC_STORE_PAGE ea ) ^ -1 } {}
     : i at + off & ea PAGE_MASK
     ? lr { ( tlb_put m H_TLB_R ea off ) ^ at } {}
-    ? ( code_in_page m off ) { ( code_changed m at n ) } { ( tlb_put m H_TLB_W ea off ) }
+    // a page that something was made from has no entry; the caller sees to it
+    ? ! ( code_in_page m off ) { ( tlb_put m H_TLB_W ea off ) } {}
     ^ at
 }
 
@@ -137,6 +140,17 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
 @ range_ok Machine m i va i len → b {
     : i top << 1 & ( ctl m M_BITS ) 63
     ^ & & & & >= va 0 > len 0 == & | va len PAGE_MASK 0 <= len top <= va - top len
+}
+
+// What the host may let generated code do with a page, given its flags.
+@ __host_how i flags → i { ^ ? == & flags | PG_W PG_WATCH PG_W 3 ? != 0 & flags 7 1 0 }
+
+// Tell the host what may be done with n pages from `first` on, where its
+// permissions follow the guest's at all. A host that has no room for one
+// more range of pages takes the generated code with it.
+@ host_protect Machine m i first i n i how → v {
+    ? == ( ctl m M_HOST_PROT ) 0 { ^ v } {}
+    ? ! ( win_protect . m win << first PAGE_LOG2 << n PAGE_LOG2 how ) { ( jit_stop m ) } {}
 }
 
 // A page that may be written or executed may be read, as Linux has it on
@@ -157,13 +171,17 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     : ~ i k 0
     ~ < k n { ? == & ( cg pages + first k ) PG_MAP 0 { = fresh + fresh 1 } {} = k + k 1 }
     ? > + ( ctl m M_MAPPED ) fresh ( ctl m M_PAGE_LIMIT ) { ^ F } {}
+    // opened first, to be cleared
+    ( host_protect m first n 3 )
     = k 0
     ~ < k n {
         : i old ( cg pages + first k )
+        ? != & old PG_WATCH 0 { ( code_drop m + first k ) } {}
         ? != & old PG_USED 0 { ( win_zero . m win << + first k PAGE_LOG2 PAGE_SIZE ) } {}
         ( cs pages + first k | prot | PG_MAP PG_USED )
         = k + k 1
     }
+    ? != ( __host_how prot ) 3 { ( host_protect m first n ( __host_how prot ) ) } {}
     ? > fresh 0 { ( ctl_set m M_MAPPED + ( ctl m M_MAPPED ) fresh ) ( room_changed m first n ) } {}
     // the TLB never holds a page that is not mapped
     ? != fresh n { ( tlb_clear_all m ) } {}
@@ -203,6 +221,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
             : ~ i j 0
             ~ < j part {
                 : i old ( cg . m pages + pg j )
+                ? != & old PG_WATCH 0 { ( code_drop m + pg j ) } {}
                 ? != & old PG_MAP 0 { = gone + gone 1 } {}
                 ? != old 0 { ( cs . m pages + pg j & old keep ) } {}
                 = j + j 1
@@ -211,6 +230,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
         } {}
         = k + k part
     }
+    ? > gone 0 { ( host_protect m first n 0 ) } {}
     ( ctl_set m M_MAPPED - ( ctl m M_MAPPED ) gone )
     ( tlb_clear_all m )
     // what LR reserved may have been there
@@ -226,20 +246,29 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
         : i rest - n done
         : i room - PAGE_SIZE & + va done PAGE_MASK
         : i k ? < room rest room rest
+        : i pg >> + va done PAGE_LOG2
         ( code_changed m + va done k )
+        ( host_open m pg )
+        ( win_zero . m win + va done k )
+        ( host_shut m pg )
         = done + done k
     }
-    ( win_zero . m win va n )
 }
 
-// Copy n bytes between two mapped ranges that do not overlap.
-@ mem_copy Machine m i to i from i n → v {
+// Take the pages of [from, from + len) to `to`, where there are none, with the
+// permissions `prot`. They go piece by piece, each before it comes, so the
+// machine holds no more of them on the way.
+@ mem_move Machine m i to i from i len i prot → v {
     : ~ i done 0
-    ~ < done n {
-        : i k ? > - n done 65536 65536 - n done
+    ~ < done len {
+        : i k ? > - len done MOVE_CHUNK MOVE_CHUNK - len done
         : ( Vec u ) part ( vec_new [u] )
-        ( win_read . m win + from done k part )
-        ? ! ( mem_write m + to done ( slice_from_vec [u] part ) T ) { ^ v } {}
+        // whatever the guest itself may do there
+        ? == & prot PG_R 0 { ( mem_protect m + from done k PG_R ) } {}
+        ( mem_read m + from done k part )
+        ( mem_unmap m + from done k )
+        ( mem_map m + to done k prot )
+        ( mem_write m + to done ( slice_from_vec [u] part ) T )
         = done + done k
     }
 }
@@ -262,8 +291,11 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
         : i at & + va done PAGE_MASK
         : i rest - n done
         : i k ? < - PAGE_SIZE at rest - PAGE_SIZE at rest
+        : i pg >> + va done PAGE_LOG2
         ( code_changed m + va done k )
+        ( host_open m pg )
         ( win_write . m win + va done src done k )
+        ( host_shut m pg )
         = done + done k
     }
     ^ T
@@ -310,10 +342,29 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ~ < k n { ? == & ( cg . m pages + first k ) PG_MAP 0 { ^ F } {} = k + k 1 }
     = k 0
     ~ < k n {
-        : i old ( cg . m pages + first k )
-        ( cs . m pages + first k | & old -8 ? == & old PG_LOST 0 prot 0 )
-        = k + k 1
+        // The host is told of runs of pages that are alike: those with nothing
+        // in them stay shut for generated code, too.
+        : i from k
+        : i lost & ( cg . m pages + first k ) PG_LOST
+        : i own ? == lost 0 prot 0
+        ~ & < k n == & ( cg . m pages + first k ) PG_LOST lost {
+            ? != & ( cg . m pages + first k ) PG_WATCH 0 { ( code_drop m + first k ) } {}
+            ( cs . m pages + first k | own & ( cg . m pages + first k ) -8 )
+            = k + k 1
+        }
+        ( host_protect m + first from - k from ( __host_how own ) )
     }
     ( tlb_clear_all m )
     ^ T
+}
+
+// The host may write to the page at `pg` for a moment, whatever the guest
+// may do there; the way back is host_shut.
+@ host_open Machine m i pg → v {
+    ? != ( __host_how ( cg . m pages pg ) ) 3 { ( host_protect m pg 1 3 ) } {}
+}
+
+@ host_shut Machine m i pg → v {
+    : i how ( __host_how ( cg . m pages pg ) )
+    ? != how 3 { ( host_protect m pg 1 how ) } {}
 }

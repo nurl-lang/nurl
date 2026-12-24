@@ -85,9 +85,12 @@ fi
 say "nurlc.wasm: $(stat -c%s "$WORK/fs/nurlc.wasm") bytes"
 
 # ── 2. the corpus, and the native IR to match ───────────────────
-# Import-free programs: the image carries no stdlib.
+# Import-free programs: the image carries no stdlib. (closure_env_escape_loop
+# is refused when the borrow check reads its rows at the target's pointer
+# width, AGORA-1736.)
 PROGS="hello showcase test_04_enum_variants_and_match test_05_closures_and_capture
-       unsigned_arith fixed_size_types ctx_switch wildcard"
+       unsigned_arith fixed_size_types ctx_switch wildcard
+       closure_env_escape_loop"
 args=""
 for p in $PROGS; do
     cp "$ROOT/compiler/tests/$p.nu" "$WORK/fs/$p.nu"

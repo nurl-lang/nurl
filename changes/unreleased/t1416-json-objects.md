@@ -12,11 +12,15 @@
 
 ### Changed
 
-- **A JSON object is a `( Dict Json )`** (AGORA-1416), where it was a
+- **Breaking: a JSON object is a `( Dict Json )`** (AGORA-1416), where it was a
   `( Vec Json )` of keys and values in turn. Code that matches `JObj v`
   walks it with `dict_len [Json] v`, `dict_key_at [Json] v k` (a `String`) and
   `dict_val_at [Json] v k`; `json_obj` takes a Dict
   (`dict_new`, `dict_set`, or `dict_from_entries` for a Vec of entries).
+  Migration, with `stdlib/std/dict.nu` imported: where a program pushed a key
+  and a value into a Vec, `( dict_set [Json] d key val )`; where it read
+  `( vec_at [Json] v * k 2 )` and the one after it, `dict_key_at` and
+  `dict_val_at` with `k`.
   The functions that take a `Json` are the same.
 - **The name of a JSON object's member is all of its bytes** (AGORA-1416,
   AGORA-1569). `json_obj_get`, `json_obj_has` and `json_obj_set` took a member

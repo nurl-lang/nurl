@@ -1,7 +1,8 @@
 // vget_payload_in_local_struct: agora #204 — `T e → { : Hold h @ Hold { e 1 } … }`, xs a local: h and xs both dropped the element (vget_payload_in_local_struct).
 // Closed: A `vec_get` element moved into a literal (a bare identifier with `__vget` whose type needs drop) is taken out of its Vec slot, as a consumer argument takes it (mem_vget_consume, gen_agg_lit; agora #204).
 // main: accepted; AddressSanitizer reported heap-use-after-free.
-// map: §7.6 | A2 | runs-clean | h959 | a `vec_get` payload moved into a local struct: the struct and the Vec both dropped it
+// AGORA-1489: refused. The slot the element was taken out of was left all zeros, and the Vec ran the destructor on them; this one only happens to do nothing there. The payload is a lend (et_slot_no_empty), and vec_remove hands the element over.
+// map: §7.6 | A2 | rejected | h959 | a `vec_get` payload moved into a local struct: the struct and the Vec both dropped it
 $ `stdlib/core/vec.nu`
 
 : Res { ( Vec i ) buf }
