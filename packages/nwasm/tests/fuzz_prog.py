@@ -378,7 +378,11 @@ class Gen:
                 form = r.randrange(4)
                 carry = less + ["i64.extend_i32_u"]
                 out += (y + carry + ["i64.add"], carry + y + ["i64.add"], y + carry + ["i64.add"] + z + ["i64.add"],
-                        y + z + ["i64.add"] + carry + ["i64.add"])[form] + [f"local.set {x}"]
+                        y + z + ["i64.add"] + carry + ["i64.add"])[form]
+                if r.random() < 0.3:
+                    # nobody wants that sum, and one with a compare of its own comes right behind
+                    out += ["drop"] + self.leaf("i64") + self.leaf("i64") + self.leaf("i64") + ["i64.lt_u", "i64.extend_i32_u", "i64.add"]
+                out += [f"local.set {x}"]
         return out
 
     def stmt(self, depth):

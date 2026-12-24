@@ -225,6 +225,9 @@ $ `stdlib/core/vec.nu`
     : ( Vec i ) busy ( vec_new [i] )  // per extra slot: the last record that reads it
     : ~ i k 0
     ~ < k ( mid_extra ) { ( vec_push [i] busy -1 ) = k + k 1 }
+    : ( Vec i ) lastl ( vec_new [i] )  // per record, a store with pairs: the last load of them
+    = k 0
+    ~ < k ( rj_get c ( rjs_n ) ) { ( vec_push [i] lastl -1 ) = k + k 1 }
     = k 0
     ~ < k nreal {
         : i top ( vec_at [i] . c bfirst k )
@@ -277,7 +280,7 @@ $ `stdlib/core/vec.nu`
             ( mid_step c at r )
             = r + r 1
         }
-        ( mid_pairs c t busy )
+        ( mid_pairs c t busy lastl )
         = k + k 1
     }
 }
@@ -305,8 +308,10 @@ $ `stdlib/core/vec.nu`
 // The block's pairs become FWDs. A product's half that is overwritten before
 // its load is made in an extra slot, one no load behind it still reads; with
 // none free the load stays.
-@ mid_pairs inout Rj c inout Known t ( Vec i ) busy → v {
+@ mid_pairs inout Rj c inout Known t ( Vec i ) busy ( Vec i ) lastl → v {
     : i np ( vec_len [i] . t pl )
+    : ~ i z 0
+    ~ < z np { ( vec_put [i] lastl ( vec_at [i] . t ps z ) ( vec_at [i] . t pl z ) ) = z + z 1 }  // the pairs are in the loads' order
     : i spare - ( rj_get c ( rjs_ns ) ) ( mid_extra )
     : ~ i chk -1
     : ~ i croot -1
@@ -325,14 +330,10 @@ $ `stdlib/core/vec.nu`
         // a load that is an add or a product too has no room for the test
         : ~ b go | == op 18 | tested == need 0
         ? & go & >= m 0 < v spare {
-            // its last reader among the pairs
-            : ~ i last r
-            : ~ i z + q 1
-            ~ < z np { ? == sr ( vec_at [i] . t ps z ) { = last ( vec_at [i] . t pl z ) } {} = z + z 1 }
             : ~ i e 0
             ~ & < e ( mid_extra ) >= ( vec_at [i] busy e ) m { = e + e 1 }
             ? < e ( mid_extra ) {
-                ( vec_put [i] busy e last )
+                ( vec_put [i] busy e ( vec_at [i] lastl sr ) )
                 : i w * m 6
                 : i f ? == v ( rj_rw c m 1 ) 1 4  // which of the record's results it is
                 = v + spare e

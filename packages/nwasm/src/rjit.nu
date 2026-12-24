@@ -3350,12 +3350,14 @@ $ `mid.nu`
 // nothing behind it touches the carry until the add takes it.
 @ rj_e_adc inout Rj c i r → v {
     : i od ( rj_dd c r 0 )
+    : b stands == ( rj_here c ) ( rj_get c ( rjs_cfpos ) )
+    ( rj_set c ( rjs_cfpos ) -1 )  // the carry in front was for this record, also when nobody wants its sum
     ? ! ( rj_dlive c od ) { ^ v } {}
     : i op ( rj_u c r 1 )
     : i oq ( rj_u c r 2 )
-    ? != ( rj_here c ) ( rj_get c ( rjs_cfpos ) ) {
+    ? stands {} {
         ( rj_cmp1 c 1 ( rj_uloc c op ) ( rj_us c op ) ( rj_uloc c oq ) ( rj_us c oq ) )
-    } {}
+    }
     : i dl ( rj_dloc c od )
     : i tr ? ( rj_isg dl ) dl 0
     : ~ i ox ( rj_u c r 0 )

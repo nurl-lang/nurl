@@ -145,6 +145,10 @@ $ `src/interp.nu`
 // Exports load, store.
 @ wasm_wrapaddr → s { ^ `0061736d0100000001110460017e017e60017e006000017e600000030504000102030503010001071002046c6f616400020573746f726500030a5e042a02017f017e42f0ffffff0fa721010340200220012903007c21022000427f7c22004200520d000b20020b2301017f42f0ffffff0fa721010340200120003703002000427f7c22004200520d000b0b0600420510000b0600420510010b0010046e616d6501090200026c6401027374` }
 
+// tests/wat/deadcarry.wat: an addition whose carry only an unused sum
+// takes, and behind it a sum with a carry of its own
+@ wasm_deadcarry → s { ^ `0061736d01000000010d0260047e7e7e7e017e6000017e03030200010707010372756e00010a3c021e01017e200020017c210420022004200054ad7c1a20042002200354ad7c0b1b00427f420242074205100042e8077e420142024205420710007c0b001f046e616d650104010001660212010005000161010162020163030164040173` }
+
 // tests/wat/tworesults.wat, a random program made small: a 64x64→128 product
 // with every register taken. The record writes two values, and the second one
 // pushed the first out of its register before there was anything to store.
@@ -684,6 +688,7 @@ $ `src/interp.nu`
 
     // ── a wrapped constant is an address below 2^32, not below the memory ──
     ( ck `two results:    ` ( ev0 ( wasm_tworesults ) `run` ) 1590328439 )
+    ( ck `unused carry:   ` ( ev0 ( wasm_deadcarry ) `run` ) 1004 )
     ( ck `wrapped load:   ` ( trap0 ( wasm_wrapaddr ) `load` ) 1 )
     ( ck `wrapped store:  ` ( trap0 ( wasm_wrapaddr ) `store` ) 1 )
 
