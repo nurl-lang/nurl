@@ -15,7 +15,8 @@
 #  call the image clean and the trees must be equal. Images include
 #  indexed (htree) directories (e2fsck -D), so inserts split leaves and
 #  grow the index; one case fills a directory until the index gains a
-#  level.
+#  level, and others fill a new one until its first block is full and it
+#  gets an index, whole and cut by a power loss.
 #
 #  CRASH: the same sequences, cut by a simulated power loss after N
 #  device writes (blkfile_cut_after). The image is then replayed by this
@@ -188,6 +189,40 @@ else
 fi
 
 : > "$W/empty.txt"
+# A directory made here gets an index when its first block is full, as
+# Linux gives it one: with every hash, block size and checksum setting.
+index_case() {  # name mkfs-args...
+    local name="$1"; shift
+    local d="$W/i_$name" wn cut bad=0 i
+    mkdir -p "$d/model/lost+found"
+    { echo "mkdir /new"; for i in $(seq 1 400); do echo "write /new/a_name_for_the_new_index_$i 0 10 $((i % 900 + 1))"; done
+      for i in $(seq 1 3 400); do echo "unlink /new/a_name_for_the_new_index_$i"; done
+      for i in $(seq 401 450); do echo "write /new/a_name_for_the_new_index_$i 0 10 $i"; done; } > "$d/ops.txt"
+    truncate -s 64M "$d/base.img"; MKE2FS_CONFIG="${CONF:-/etc/mke2fs.conf}" mkfs.ext4 -q -F "$@" "$d/base.img" > /dev/null 2>&1; cp "$d/base.img" "$d/img"
+    python3 -I "$ROOT/tools/ext4/ops_model.py" apply "$d/model" "$d/ops.txt"
+    "$W/e4ops" "$d/img" "$d/ops.txt" > "$d/run.log" 2>&1 || echo "ERR exit $?" >> "$d/run.log"
+    python3 -I "$ROOT/tools/ext4/tree_digest.py" "$d/model" > "$d/ref.txt"; { "$W/e4ls" "$d/img" || echo "ERR e4ls exit $?" >> "$d/run.log"; } | sort > "$d/got.txt"
+    if grep -q '^ERR' "$d/run.log" || ! e2fsck -fn "$d/img" > "$d/fsck.log" 2>&1 || ! diff -q "$d/ref.txt" "$d/got.txt" > /dev/null; then
+        fail "new index $name: errors, e2fsck or a differing tree"; grep '^ERR' "$d/run.log" | head -3; head -8 "$d/fsck.log"; return
+    fi
+    debugfs -R "htree_dump /new" "$d/img" 2> /dev/null | grep -q 'Root node dump' || { fail "new index $name: the directory has no index"; return; }
+    wn=$(grep '^WRITES' "$d/run.log" | cut -d' ' -f2); case "$wn" in ''|*[!0-9]*) wn=0 ;; esac
+    [ "$wn" -gt 10 ] || { fail "new index $name: the run reported no write count"; return; }
+    for cut in $(python3 -I -c "import random; r=random.Random(5); print(' '.join(str(r.randrange(1, $wn)) for _ in range(8)))"); do
+        cp "$d/base.img" "$d/x.img"
+        "$W/e4ops" "$d/x.img" "$d/ops.txt" "$cut" > /dev/null 2>&1
+        "$W/e4ops" "$d/x.img" "$W/empty.txt" > "$d/r.log" 2>&1
+        grep -q '^DONE' "$d/r.log" && e2fsck -fn "$d/x.img" > /dev/null 2>&1 || { bad=$((bad + 1)); echo "       cut $cut: not clean after replay"; }
+    done
+    [ "$bad" -eq 0 ] && echo "  ok new index $name: 450 names, e2fsck clean, tree equal, 8 power cuts clean after replay" || fail "new index $name: $bad cuts"
+}
+index_case default
+index_case bs1024 -b 1024
+if [ "${E4_QUICK:-0}" != 1 ]; then
+    index_case no_csum -O ^metadata_csum
+    CONF="$W/mke2fs_tea.conf" index_case hash_tea
+    CONF="$W/mke2fs_legacy.conf" index_case hash_legacy
+fi
 # ── creating through a dangling symlink; a truncation long enough to
 # commit in steps (a file scattered over 40 groups of 8 MiB) ───────
 d="$W/special"; mkdir -p "$d/src"; ln -s made_by_the_link "$d/src/dl"

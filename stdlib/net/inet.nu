@@ -40,26 +40,55 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 
 // ── checksum ─────────────────────────────────────────────────────
 
 // Accumulate the big-endian 16-bit words of v[off .. off+len) into an
-// existing 32-bit accumulator. A trailing odd byte is padded on the
-// right with zero, per RFC 1071 §1.
+// accumulator. A trailing odd byte is padded on the right with zero, per
+// RFC 1071 §1; what of the range lies outside of `v` counts as zero.
+//
+// The sum is one's complement: only what inet_fold makes of it counts. So
+// eight bytes are added at a time, low byte first, as the two halves of one
+// number, and the bytes of the sum are exchanged in the end (RFC 1071 §2).
 @ inet_sum_add i acc ( Vec u ) v i off i len → i {
+    ? || < off 0 > len - ( vec_len [u] v ) off { ^ ( __inet_sum_checked acc v off len ) } {}
+    : ( Slice u ) p ( slice_window [u] ( slice_from_vec [u] v ) off ? < len 0 0 len )
+    : ~ i s 0
+    : ~ i k 0
+    ~ <= + k 8 len {
+        : i w ( slice_u64_le p k )
+        = s + s + & w 4294967295 # i >> # u64 w 32
+        = k + k 8
+    }
+    : i x ( inet_fold s )
+    = s + acc | << & x 255 8 >> x 8
+    ~ < k len {
+        : i lo ? < + k 1 len # i ( slice_at [u] p + k 1 ) 0
+        = s + s | << # i ( slice_at [u] p k ) 8 lo
+        = k + k 2
+    }
+    ^ s
+}
+
+@ __inet_sum_checked i acc ( Vec u ) v i off i len → i {
     : ~ i s acc
     : ~ i k 0
-    ~ <= + k 2 len {
+    ~ < k len {
         : i hi ?? ( vec_get [u] v + off k ) { T b → # i b F → 0 }
-        : i lo ?? ( vec_get [u] v + off + k 1 ) { T b → # i b F → 0 }
+        : i lo ? < + k 1 len ?? ( vec_get [u] v + off + k 1 ) { T b → # i b F → 0 } 0
         = s + s | << hi 8 lo
         = k + k 2
     }
-    ? == & len 1 1 {
-        : i hi ?? ( vec_get [u] v + off - len 1 ) { T b → # i b F → 0 }
-        = s + s << hi 8
-    } {}
     ^ s
+}
+
+// Append `n` bytes of `src` from `off` on; a zero for each that it does not
+// have.
+@ inet_push_range ( Vec u ) out ( Vec u ) src i off i n → v {
+    : i end + ( vec_len [u] out ) n
+    ( vec_extend_range [u] out src off n )
+    ~ < ( vec_len [u] out ) end { ( vec_push [u] out # u 0 ) }
 }
 
 // Accumulate a single 16-bit value (pseudo-header fields).

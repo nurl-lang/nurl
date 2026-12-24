@@ -62,6 +62,9 @@ $ `stdlib/std/udp.nu`
 $ `stdlib/ext/crypto.nu`
 $ `stdlib/net/noise.nu`
 $ `stdlib/net/session.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
 $ `stdlib/core/rcbox.nu`
 
 @ __cpy ( Vec u ) v → ( Vec u ) {
@@ -70,23 +73,9 @@ $ `stdlib/core/rcbox.nu`
     ^ o
 }
 
-@ __veq ( Vec u ) a ( Vec u ) b → b {
-    : i n ( vec_len [u] a )
-    ? != n ( vec_len [u] b ) { ^ F } {}
-    : ~ b e T : ~ i k 0
-    ~ & e < k n {
-        : i x ?? ( vec_get [u] a k ) { T t → # i t F → -1 }
-        : i y ?? ( vec_get [u] b k ) { T t → # i t F → -2 }
-        ? != x y { = e F } {}
-        = k + k 1
-    }
-    ^ e
-}
-
 @ __slc ( Vec u ) v i off i n → ( Vec u ) {
     : ( Vec u ) o ( vec_with_cap [u] n )
-    : ~ i k 0
-    ~ < k n { ?? ( vec_get [u] v + off k ) { T b → ( vec_push [u] o b ) F → {} } = k + k 1 }
+    ( vec_extend_range [u] o v off n )
     ^ o
 }
 
@@ -186,8 +175,8 @@ $ `stdlib/core/rcbox.nu`
     ( Vec u ) s_priv
     ( Vec u ) s_pub
     ( Vec u ) psk
-    ( Vec PeerState ) peers
-    i next_index
+    ( Vec PeerState ) peers  // peer k has the local index k + 1
+    ( HashMap ( Vec u ) i ) places  // where each is among them, by pubkey
 }
 
 // A SecureNode is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -215,7 +204,7 @@ $ `stdlib/core/rcbox.nu`
         T sock → {
             ( udp_set_timeout sock 500 )
             @ !SecureNode NetErr { T @ SecureNode { ( shared_new [SecureNodeImpl] @ SecureNodeImpl {
-                        sock 1 ( __cpy . static sk ) ( __cpy . static pk ) ( __cpy psk ) ( vec_new [PeerState] ) 1 } ) } }
+                        sock 1 ( __cpy . static sk ) ( __cpy . static pk ) ( __cpy psk ) ( vec_new [PeerState] ) ( map_new [( Vec u ) i] ) } ) } }
         }
         F e → @ !SecureNode NetErr { F # NetErr e }
     }
@@ -248,45 +237,36 @@ $ `stdlib/core/rcbox.nu`
 
 @ securedgram_add_peer SecureNode n__h ( Vec u ) pubkey s host i port → v {
     : *SecureNodeImpl n ( __SecureNode_ptr n__h )
-    ( vec_push [PeerState] . n peers ( __peer_new pubkey host port . n next_index ) )
-    = . n next_index + . n next_index 1
+    : i at ( vec_len [PeerState] . n peers )
+    ( vec_push [PeerState] . n peers ( __peer_new pubkey host port + at 1 ) )
+    // (added twice, the first one is found)
+    ? < ( __place_of n pubkey ) 0 {
+        : ?i _none ( map_set [( Vec u ) i] . n places ( __cpy pubkey ) at \ ( Vec u ) k → i { ^ ( __pk_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } )
+    } {}
 }
 
-// The peer with this pubkey (its state, borrowed from the node's list), or 0.
-@ __find_pk * SecureNodeImpl n ( Vec u ) pk → s {
-    : i cnt ( vec_len [PeerState] . n peers )
-    : ~ s found # s 0
-    : ~ i k 0
-    ~ & == # i found 0 < k cnt {
-        ?? ( vec_get [PeerState] . n peers k ) {
-            T ps → {
-                : *PeerStateImpl p ( __PeerState_ptr ps )
-                ? ( __veq . p pubkey pk ) { = found # s p } {}
-            }
-            F → {}
-        }
-        = k + k 1
+@ __pk_hash ( Vec u ) pk → i { ^ ( hash_untrusted_bytes ( slice_from_vec [u] pk ) ) }
+
+// Where the peer with this pubkey is in the node's list, or -1.
+@ __place_of * SecureNodeImpl n ( Vec u ) pk → i {
+    ^ ?? ( map_get [( Vec u ) i] . n places pk \ ( Vec u ) k → i { ^ ( __pk_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } ) {
+        T at → at
+        F → -1
     }
-    ^ found
 }
+
+// The peer in place `at` (its state, borrowed from the node's list), or 0.
+@ __peer_at * SecureNodeImpl n i at → s {
+    ^ ?? ( vec_get [PeerState] . n peers at ) {
+        T ps → # s ( __PeerState_ptr ps )
+        F _ → # s 0
+    }
+}
+
+@ __find_pk * SecureNodeImpl n ( Vec u ) pk → s { ^ ( __peer_at n ( __place_of n pk ) ) }
 
 // The peer that assigned local index `idx` (borrowed), or 0.
-@ __find_idx * SecureNodeImpl n i idx → s {
-    : i cnt ( vec_len [PeerState] . n peers )
-    : ~ s found # s 0
-    : ~ i k 0
-    ~ & == # i found 0 < k cnt {
-        ?? ( vec_get [PeerState] . n peers k ) {
-            T ps → {
-                : *PeerStateImpl p ( __PeerState_ptr ps )
-                ? == . p local_index idx { = found # s p } {}
-            }
-            F → {}
-        }
-        = k + k 1
-    }
-    ^ found
-}
+@ __find_idx * SecureNodeImpl n i idx → s { ^ ( __peer_at n - idx 1 ) }
 
 // Update a peer's endpoint from a "host:port" source string (last ':' is
 // the port separator — fine for IPv4 and "[v6]:port"). The roaming rule.
@@ -377,8 +357,7 @@ $ `stdlib/core/rcbox.nu`
         ( bytes_push_u32_be inner # u32 msg_id )
         ( bytes_push_u16_be inner # u16 idx )
         ( bytes_push_u16_be inner # u16 cnt )
-        : ~ i j 0
-        ~ < j take { ( vec_push [u] inner # u ?? ( vec_get [u] data + off j ) { T x → # i x F → 0 } ) = j + j 1 }
+        ( vec_extend_range [u] inner data off take )
         ( __send_inner n . p 0 inner )
         = idx + idx 1
     }
