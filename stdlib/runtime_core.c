@@ -14052,6 +14052,46 @@ long long nurl_code_seal(void *p, long long n) {
 void nurl_code_free(void *p, long long n) { if (p) munmap(p, (size_t)n); }
 #endif
 
+/* A code arena that changes while it is in use: the same n bytes mapped
+ * twice, writable at the returned address and executable at *rx, so a
+ * generator can add code and patch a jump without a page ever being both,
+ * and without a system call per change. x86-64 keeps the instruction cache
+ * coherent with stores made through another mapping. Only where memfd is
+ * at hand; elsewhere 0, and the caller stays without generated code. */
+#if defined(__linux__) && defined(__x86_64__) && !defined(__wasm__) && \
+    !(defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+#include <sys/syscall.h>
+#include <unistd.h>
+void *nurl_code_arena(long long n, long long *rx) {
+    *rx = 0;
+    if (n <= 0) return 0;
+    int fd = (int)syscall(SYS_memfd_create, "nurl-code", 1L /* MFD_CLOEXEC */);
+    if (fd < 0) return 0;
+    void *w = MAP_FAILED, *x = MAP_FAILED;
+    int rc;
+    NURL__AGAIN(rc, ftruncate(fd, (off_t)n));
+    if (rc == 0) {
+        w = mmap(0, (size_t)n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        x = mmap(0, (size_t)n, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0);
+    }
+    close(fd);
+    if (w == MAP_FAILED || x == MAP_FAILED) {
+        if (w != MAP_FAILED) munmap(w, (size_t)n);
+        if (x != MAP_FAILED) munmap(x, (size_t)n);
+        return 0;
+    }
+    *rx = (long long)x;
+    return w;
+}
+void nurl_code_arena_free(void *w, long long rx, long long n) {
+    if (w) munmap(w, (size_t)n);
+    if (rx) munmap((void *)rx, (size_t)n);
+}
+#else
+void *nurl_code_arena(long long n, long long *rx) { (void)n; *rx = 0; return 0; }
+void nurl_code_arena_free(void *w, long long rx, long long n) { (void)w; (void)rx; (void)n; }
+#endif
+
 /* Call generated code: one pointer argument in, one word out — the
  * whole jit calling convention, so the templates stay trivial.
  *
@@ -14171,12 +14211,19 @@ void *nurl_code_trap_addr(void) { return (void *)&nurl__code_trap; }
 
 #include <signal.h>
 #include <ucontext.h>
-#ifndef REG_RIP /* glibc/musl expose it only under _GNU_SOURCE */
+#ifndef REG_RIP /* glibc/musl expose them only under _GNU_SOURCE */
+#define REG_RSP 15
 #define REG_RIP 16
+#define REG_ERR 19
 #endif
 
 typedef struct { unsigned long long base, end; } nurl__gmem_t;
-typedef struct { unsigned long long base, end, stub; } nurl__gcode_t;
+/* `ctx`: the stub finds on its stack, from the top, the faulting
+ * instruction's address, the address it could not reach, and 1 when it was
+ * writing — every register is as the fault left it. Code that keeps no red
+ * zone and a stack with room for a signal frame can so say exactly where it
+ * was. */
+typedef struct { unsigned long long base, end, stub; int ctx; } nurl__gcode_t;
 #define NURL__GMEM_CAP 64
 #define NURL__GCODE_CAP 65536
 static nurl__gmem_t *nurl__gmems;
@@ -14205,6 +14252,13 @@ static void nurl__guard_handler(int sig, siginfo_t *si, void *uctx) {
     if (inmem)
         for (int i = 0; i < nurl__gcode_n; i++)
             if (rip >= nurl__gcodes[i].base && rip < nurl__gcodes[i].end) {
+                if (nurl__gcodes[i].ctx) {
+                    unsigned long long *sp = (unsigned long long *)uc->uc_mcontext.gregs[REG_RSP];
+                    *--sp = (unsigned long long)(uc->uc_mcontext.gregs[REG_ERR] >> 1) & 1;
+                    *--sp = addr;
+                    *--sp = rip;
+                    uc->uc_mcontext.gregs[REG_RSP] = (long long)sp;
+                }
                 uc->uc_mcontext.gregs[REG_RIP] = (long long)nurl__gcodes[i].stub;
                 nurl__guard_unlock();
                 return;
@@ -14228,6 +14282,13 @@ long long nurl_vmem_commit(void *base, long long old_bytes, long long new_bytes)
 void nurl_vmem_release(void *base, long long span) {
     if (base) munmap(base, (size_t)span);
 }
+/* What may be done with [base + off, + len) of a reservation, whole pages:
+ * 0 nothing, 1 read, 3 read and write. */
+long long nurl_vmem_protect(void *base, long long off, long long len, long long how) {
+    int prot = how == 0 ? PROT_NONE : how == 1 ? PROT_READ : PROT_READ | PROT_WRITE;
+    if (len <= 0) return 0;
+    return mprotect((char *)base + off, (size_t)len, prot) == 0 ? 0 : -1;
+}
 /* Give the memory behind [base + off, base + off + len) back to the host.
  * The range stays reserved with the access it had and reads as zeros. -1
  * where the host cannot promise that; nothing has changed then. */
@@ -14238,6 +14299,35 @@ long long nurl_vmem_discard(void *base, long long off, long long len) {
     (void)base; (void)off; (void)len;
     return -1;
 #endif
+}
+
+/* Memory that can be seen in several places: n zero bytes behind a
+ * descriptor, taken from the host page by page as they are used. -1 where
+ * the host has none to give. */
+long long nurl_vmem_shared(long long n) {
+    int fd = (int)syscall(SYS_memfd_create, "nurl-vmem", 1L /* MFD_CLOEXEC */);
+    if (fd < 0) return -1;
+    int rc = -1;
+    if (n > 0) NURL__AGAIN(rc, ftruncate(fd, (off_t)n));
+    if (rc != 0) { close(fd); return -1; }
+    return fd;
+}
+void nurl_vmem_shared_free(long long fd) {
+    if (fd >= 0) close((int)fd);
+}
+/* Show [from, from + len) of such memory at [base + off, + len) of a
+ * reservation, whole pages, with the access `how` of nurl_vmem_protect; with
+ * fd -1 the range is a bare reservation again. */
+long long nurl_vmem_map(void *base, long long off, long long len, long long fd,
+                        long long from, long long how) {
+    int prot = how == 0 ? PROT_NONE : how == 1 ? PROT_READ : PROT_READ | PROT_WRITE;
+    if (len <= 0) return 0;
+    void *at = (char *)base + off;
+    void *p = fd < 0 ? mmap(at, (size_t)len, PROT_NONE,
+                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0)
+                     : mmap(at, (size_t)len, prot, MAP_SHARED | MAP_NORESERVE | MAP_FIXED,
+                            (int)fd, (off_t)from);
+    return p == at ? 0 : -1;
 }
 
 long long nurl_guard_mem_add(void *base, long long span) {
@@ -14282,7 +14372,7 @@ void nurl_guard_mem_del(void *base) {
 long long nurl_guard_code_room(void) {
     return nurl__gcode_n < NURL__GCODE_CAP ? 1 : 0;
 }
-long long nurl_guard_code_add(void *code, long long len, void *stub) {
+static long long nurl__guard_code_add(void *code, long long len, void *stub, int ctx) {
     nurl__guard_lock();
     if (!nurl__gcodes || nurl__gcode_n >= NURL__GCODE_CAP) {
         nurl__guard_unlock();
@@ -14291,9 +14381,16 @@ long long nurl_guard_code_add(void *code, long long len, void *stub) {
     nurl__gcodes[nurl__gcode_n].base = (unsigned long long)code;
     nurl__gcodes[nurl__gcode_n].end = (unsigned long long)code + (unsigned long long)len;
     nurl__gcodes[nurl__gcode_n].stub = (unsigned long long)stub;
+    nurl__gcodes[nurl__gcode_n].ctx = ctx;
     nurl__gcode_n++;
     nurl__guard_unlock();
     return 0;
+}
+long long nurl_guard_code_add(void *code, long long len, void *stub) {
+    return nurl__guard_code_add(code, len, stub, 0);
+}
+long long nurl_guard_code_add_ctx(void *code, long long len, void *stub) {
+    return nurl__guard_code_add(code, len, stub, 1);
 }
 void nurl_guard_code_del(void *code) {
     nurl__guard_lock();
@@ -14312,8 +14409,17 @@ long long nurl_vmem_commit(void *base, long long old_bytes, long long new_bytes)
     (void)base; (void)old_bytes; (void)new_bytes; return -1;
 }
 void nurl_vmem_release(void *base, long long span) { (void)base; (void)span; }
+long long nurl_vmem_protect(void *base, long long off, long long len, long long how) {
+    (void)base; (void)off; (void)len; (void)how; return -1;
+}
 long long nurl_vmem_discard(void *base, long long off, long long len) {
     (void)base; (void)off; (void)len; return -1;
+}
+long long nurl_vmem_shared(long long n) { (void)n; return -1; }
+void nurl_vmem_shared_free(long long fd) { (void)fd; }
+long long nurl_vmem_map(void *base, long long off, long long len, long long fd,
+                        long long from, long long how) {
+    (void)base; (void)off; (void)len; (void)fd; (void)from; (void)how; return -1;
 }
 long long nurl_guard_mem_add(void *base, long long span) {
     (void)base; (void)span; return -1;
@@ -14321,6 +14427,9 @@ long long nurl_guard_mem_add(void *base, long long span) {
 void nurl_guard_mem_del(void *base) { (void)base; }
 long long nurl_guard_code_room(void) { return 0; }
 long long nurl_guard_code_add(void *code, long long len, void *stub) {
+    (void)code; (void)len; (void)stub; return -1;
+}
+long long nurl_guard_code_add_ctx(void *code, long long len, void *stub) {
     (void)code; (void)len; (void)stub; return -1;
 }
 void nurl_guard_code_del(void *code) { (void)code; }

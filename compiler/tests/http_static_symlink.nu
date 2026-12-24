@@ -17,6 +17,8 @@
 //   pub/leak.txt   → ../secret.txt   (file link out)        → 404
 //   pub/abs.txt    → <abs>/secret.txt (absolute link out)   → 404
 //   pub/out        → ../outdir        (dir link out)        → 404
+//   pub\side.txt              — OUTSIDE: its name goes on where the root's ends
+//   pub/side.txt   → ../pub\side.txt (file link out)        → 404
 //   pub/alias.txt  → ok.txt           (link that stays in)  → 200
 //   publink        → pub              (served dir is a link) → 200
 
@@ -93,6 +95,10 @@ $ `stdlib/ext/env.nu`
     ( link ( string_data secret ) ( string_data l2 ) )
     : String l3 ( cat2 b `/pub/out` )
     ( link `../outdir` ( string_data l3 ) )
+    : String side ( cat2 b `/pub\\side.txt` )
+    ( put ( string_data side ) `TOP-SECRET\n` )
+    : String l6 ( cat2 b `/pub/side.txt` )
+    ( link `../pub\\side.txt` ( string_data l6 ) )
     : String l4 ( cat2 b `/pub/alias.txt` )
     ( link `ok.txt` ( string_data l4 ) )
     : String l5 ( cat2 b `/publink` )
@@ -105,6 +111,7 @@ $ `stdlib/ext/env.nu`
     = fails + fails ( check `GET /leak.txt (link ../)` ( status_for p `/leak.txt` ) 404 )
     = fails + fails ( check `GET /abs.txt (absolute link)` ( status_for p `/abs.txt` ) 404 )
     = fails + fails ( check `GET /out/also-secret.txt (dir link)` ( status_for p `/out/also-secret.txt` ) 404 )
+    = fails + fails ( check `GET /side.txt (link to a longer name)` ( status_for p `/side.txt` ) 404 )
     = fails + fails ( check `GET /nope.txt` ( status_for p `/nope.txt` ) 404 )
     = fails + fails ( check `GET /ok.txt via linked root` ( status_for ( string_data l5 ) `/ok.txt` ) 200 )
     = fails + fails ( check `GET /leak.txt via linked root` ( status_for ( string_data l5 ) `/leak.txt` ) 404 )

@@ -20,7 +20,9 @@
 //     answering TRUE for a dead fd so a waiter wakes to find out;
 //   * that nothing is queued behind ARP — the SYN waits for TCP's own
 //     retransmit timer — and that seeding our own address removes that
-//     wait entirely.
+//     wait entirely;
+//   * the end of one direction: the other goes on, and what was sent
+//     before the end is read even when the connection is over.
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -67,6 +69,115 @@ $ `stdlib/net/socket.nu`
 }
 
 @ again → i { ^ - 0 ( sock_err_again ) }
+
+// How many connections the stack keeps, of the first few it can have.
+@ kept TcpStack ts → i {
+    : ~ i n 0
+    : ~ i k 0
+    ~ < k 8 {
+        : ~ i gen 1
+        ~ < gen 8 { ? ( tstack_conn_live ts k gen ) { = n + n 1 } {} = gen + gen 1 }
+        = k + k 1
+    }
+    ^ n
+}
+
+// The end of one direction: said by one side, then by both. A stack of its
+// own, whose clock runs far ahead.
+@ one_direction → v {
+    : NetStack net ( stack_new ( lo_mac ) ( lo_ip ) ( lo_mask ) 0 )
+    : TcpStack ts ( tstack_new net 1000 )
+    : SockTab st ( sock_new ts ( lo_ip ) )
+    : i l0 ( sock_listen st 0 0 4 )
+    : i lp ( sock_local_port st l0 )
+    : ( Vec u ) req ( bytes_from_str `GET /` )
+    : i c7 ( sock_connect st ( lo_ip ) lp 0 3000 )
+    ( pb `a connection that is not up has no end to say: ` ! ( sock_finish st c7 3000 ) )
+    ( pump st 3000 8 )
+    ( sock_tick st 4500 )
+    ( pump st 4500 12 )
+    : i s7 ( sock_accept st l0 )
+    ( sock_write st c7 req 0 4 4510 )
+    ( pb `the client says that nothing follows: ` ( sock_finish st c7 4510 ) )
+    ( pb `a write after that fails, and not with "again": ` == ( sock_write st c7 req 0 4 4510 ) - 0 ( sock_err_write ) )
+    ( pb `and one that waits to write is told: ` ( sock_writable st c7 ) )
+    ( pump st 4510 12 )
+    : ( Vec u ) half ( vec_new [u] )
+    ( pb `the server reads what came before the end: ` == ( sock_read st s7 half 64 4510 ) 4 )
+    ( pb `then the end: ` == ( sock_read st s7 half 64 4510 ) 0 )
+    // An answer of several windows, with the clock standing still: no timer
+    // helps out, the reader's own segments have to reopen the window.
+    : ( Vec u ) long ( vec_zeroed [u] 200000 )
+    : ( Vec u ) heard ( vec_new [u] )
+    : ~ i told 0
+    : ~ i round 0
+    ~ & < round 400 < ( vec_len [u] heard ) 200000 {
+        : i w ( sock_write st s7 long told - 200000 told 4520 )
+        ? > w 0 { = told + told w } {}
+        ( pump st 4520 200 )
+        : i _r ( sock_read st c7 heard 200000 4520 )
+        ( pump st 4520 200 )
+        = round + round 1
+    }
+    ( pb `the client still reads a long answer, and waits for no timer: ` == ( vec_len [u] heard ) 200000 )
+    ( pb `the server ends its side, too: ` ( sock_finish st s7 4530 ) )
+    ( pump st 4530 12 )
+    ( pb `the client reads that end: ` == ( sock_read st c7 heard 64 4530 ) 0 )
+    ( sock_tick st 900000 )
+    ( pb `and still does when the connection is long over: ` && == ( sock_read st c7 heard 64 900000 ) 0 == ( sock_status st c7 ) ( sock_conn_ready ) )
+    ( sock_close st c7 900000 )
+    ( sock_close st s7 900000 )
+
+    // Both ends said before anybody has read: what was sent is not lost.
+    : i c8 ( sock_connect st ( lo_ip ) lp 0 1000000 )
+    ( pump st 1000000 8 )
+    ( sock_tick st 1001100 )
+    ( pump st 1001100 12 )
+    : i s8 ( sock_accept st l0 )
+    ( sock_write st c8 req 0 4 1001100 )
+    ( sock_finish st c8 1001100 )
+    ( pump st 1001100 12 )
+    ( sock_finish st s8 1001100 )
+    ( pump st 1001100 12 )
+    ( pb `the server's connection is over: ` == ( sock_state st s8 ) ( tcp_closed ) )
+    ( pb `it has no end to say any more: ` ! ( sock_finish st s8 1001100 ) )
+    ( pb `what the client sent is still there: ` == ( sock_read st s8 half 64 1001100 ) 4 )
+    ( pb `and its end behind it: ` == ( sock_read st s8 half 64 1001100 ) 0 )
+    ( sock_tick st 2000000 )
+    ( pb `a connection that is over wakes nobody: ` == ( sock_next_timeout st 2000000 ) -1 )
+    // The next one from the same port is found by its segments, this one not.
+    : i again ( tstack_connect ts ( lo_ip ) lp ( sock_local_port st c8 ) 2000000 ( sock_out st ) )
+    ( pb `and is not in the way of the next: ` >= again 0 )
+    ( pump st 2000000 8 )
+    ( sock_tick st 2001100 )
+    ( pump st 2001100 12 )
+    ( pb `which is established: ` == ( tstack_conn_state ts again ) ( tcp_established ) )
+    ( tstack_abort ts again 2001100 ( sock_out st ) )
+    ( pump st 2001100 12 )
+    ( sock_close st c8 2001200 )
+    ( sock_close st s8 2001200 )
+    ( pb `once both have closed, no connection is kept: ` == ( kept ts ) 0 )
+
+    // Closed while the stack still waits for stray segments: nobody is left
+    // to read, so the connection goes when the wait is over.
+    : i c9 ( sock_connect st ( lo_ip ) lp 0 2002000 )
+    ( pump st 2002000 8 )
+    ( sock_tick st 2003100 )
+    ( pump st 2003100 12 )
+    : i s9 ( sock_accept st l0 )
+    ( sock_finish st c9 2003100 )
+    ( pump st 2003100 12 )
+    ( sock_finish st s9 2003100 )
+    ( pump st 2003100 12 )
+    ( pb `the side that ended first waits: ` == ( sock_state st c9 ) ( tcp_time_wait ) )
+    ( sock_close st c9 2003200 )
+    ( sock_close st s9 2003200 )
+    ( pb `only that wait keeps a connection: ` == ( kept ts ) 1 )
+    ( sock_tick st 2900000 )
+    ( pb `and when it is over, none is kept: ` == ( kept ts ) 0 )
+    ( sock_close st l0 2900000 )
+    ( pb `and no socket is left: ` == ( sock_open_count st ) 0 )
+}
 
 @ main → i {
     : NetStack net ( stack_new ( lo_mac ) ( lo_ip ) ( lo_mask ) 0 )
@@ -468,6 +579,8 @@ $ `stdlib/net/socket.nu`
     ( sock_free st )
     ( tstack_free ts )
     ( stack_free net )
+
+    ( one_direction )
 
     ( nurl_print ? == g_fail 0 `net_socket: all ok\n` `net_socket: FAILURES\n` )
     ^ ? == g_fail 0 0 1

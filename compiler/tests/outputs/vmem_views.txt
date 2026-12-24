@@ -1,0 +1,13 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+where there is none, that is said: yes
+one page in two places: yes
+read only in one of them, still written by the other: yes
+taken away, the page behind it stays: yes
+memory given back reads as zeros: yes
+code that was written runs: yes
+and runs as it was changed: yes
+a load that faults: yes
+a store that faults: yes
