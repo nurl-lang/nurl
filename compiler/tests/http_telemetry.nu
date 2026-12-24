@@ -34,6 +34,7 @@ $ `stdlib/std/trace.nu`
 
 // http://127.0.0.1:PORT/path as http://PORT/path
 @ without_port String url → String {
+    ? >= ( nurl_str_find ( string_data url ) `[` ) 0 { ^ ( string_clone url ) } {}
     : String out ( string_from `http://PORT` )
     : ( Slice u ) u ( string_bytes url )
     : ~ i slashes 0
@@ -143,6 +144,12 @@ $ `stdlib/std/trace.nu`
         ( response_set_header resp `X-Answer` `42` )
         ^ resp
     } )
+    ( router_get r `/whose` \ HttpRequest req Params p → HttpResponse {
+        : String theirs ( string_new )
+        ( traceparent_push theirs ( http_trace_context . req headers ) )
+        ( nurl_println ( string_data theirs ) )
+        ^ ( response_text 200 `yours` )
+    } )
     ( router_get r `/fail` \ HttpRequest req Params p → HttpResponse { ^ ( response_text 503 `no` ) } )
     ( router_get r `/panic` \ HttpRequest req Params p → HttpResponse { ( panic `over` ) ^ ( response_text 200 `never` ) } )
     ( router_get r `/ask` \ HttpRequest req Params p → HttpResponse { ^ ( response_text ( ask port `/items/2` `` ) `asked` ) } )
@@ -162,6 +169,63 @@ $ `stdlib/std/trace.nu`
     ( nurl_println ( nurl_str_int ( ask port `/panic` `` ) ) )
     ( nurl_println ( nurl_str_int ( ask port `/nowhere/3` `Cookie: secret=1\r\nX-Tenant: acme` ) ) )
     ( nurl_println ( nurl_str_int ( ask port `/ask` `` ) ) )
+}
+
+// A response written to the connection piece by piece.
+@ streamed TcpConn c HttpRequest req → b {
+    ? == 0 ( nurl_str_eq ( string_data . req path ) `/stream` ) { ^ F } {}
+    : !v NetErr _head ( response_begin_chunked c 200 ( vec_new [Header] ) )
+    { : TraceSpan _s ( trace_span `piece` ) : !v NetErr _piece ( response_write_chunk c ( bytes_from_str `one` ) ) }
+    : !v NetErr _end ( response_end_chunked c )
+    ^ T
+}
+
+// `text`, sent as it stands; what comes back is not looked at.
+@ raw i port s text → v {
+    ?? ( tcp_connect `127.0.0.1` port ) {
+        T c → {
+            : !v NetErr _sent ( tcp_write_all c ( bytes_from_str text ) )
+            ~ T { ?? ( tcp_read_chunk c 4096 ) { T got → { ? == 0 ( vec_len [u] got ) { ^ } {} } F _ → { ^ } } }
+        }
+        F _ → { ( nurl_println `no connection` ) }
+    }
+}
+
+// A server that promises ten bytes, sends three and hangs up; and one who
+// reads the answer as it comes.
+@ cut_short → v {
+    ?? ( tcp_listen `127.0.0.1` 0 ) {
+        T l → {
+            : i port ( port_of l )
+            ?? ( thread_spawn \ → v {
+                ?? ( tcp_accept l ) {
+                    T c → {
+                        : !( Vec u ) NetErr _asked ( tcp_read_chunk c 4096 )
+                        : !v NetErr _sent ( tcp_write_all c ( bytes_from_str `HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc` ) )
+                    }
+                    F _ → {}
+                }
+            } ) {
+                T t → {
+                    : String url ( string_from `http://127.0.0.1:` )
+                    ( string_push_int url port )
+                    ( string_push_str url `/ten` )
+                    ?? ( http_stream_open `GET` ( string_data url ) `` `` ) {
+                        T st → {
+                            : ~ i n 0
+                            : ~ b more T
+                            ~ more { ?? ( http_stream_next_bytes st ) { T piece → { = n + n ( vec_len [u] piece ) } F → { = more F } } }
+                            ( nurl_println_int n )
+                        }
+                        F _ → { ( nurl_println `no answer` ) }
+                    }
+                    ( thread_join t )
+                }
+                F _ → {}
+            }
+        }
+        F _ → {}
+    }
 }
 
 @ handler sink Router r → ( @ HttpResponse HttpRequest ) { ^ \ HttpRequest req → HttpResponse { ^ ( router_handle r req ) } }
@@ -204,7 +268,27 @@ $ `stdlib/std/trace.nu`
     ( with_server \ i port → v { ( nurl_println ( nurl_str_int ( ask port `/items/4` `X-Tenant: acme\r\nCookie: secret=1` ) ) ) } )
     ( tell `callers are strangers, some headers wanted` 3 )
 
+    ( server_set_stream \ TcpConn c HttpRequest req → b { ^ ( streamed c req ) } )
+    ( with_server \ i port → v {
+        ( nurl_println ( nurl_str_int ( ask port `/stream` `` ) ) )
+        ( raw port `GET http://user:pw@example.org/items/5?x=1 HTTP/1.1\r\nHost: user:pw@example.org:81\r\nConnection: close\r\n\r\n` )
+        ( raw port `GET http://user:pw@example.org HTTP/1.1\r\nHost: [::1]:81\r\nConnection: close\r\n\r\n` )
+        ( raw port `CONNECT user:pw@example.org:443 HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n` )
+    } )
+    ( tell `a streamed answer, and targets that are whole URLs` 6 )
+    ( cut_short )
+    { : TraceAsyncSpan _six ( http_client_span `GET` `http` `::1` 8080 `/a` 0 ) }
+    ( tell `an answer cut short, and an address with colons` 2 )
+
     ( trace_uninstall sdk )
+    // Without an SDK the caller's trace goes along, unless the program says
+    // itself which one the request belongs to.
+    ( trace_with ( trace_context_parse ( slice_of_str `00-61626364656667686162636465666768-6162636465666768-01` ) ( slice_of_str `` ) ) \ → v {
+        ( with_server \ i port → v {
+            ( nurl_println ( nurl_str_int ( ask port `/whose` `` ) ) )
+            ( nurl_println ( nurl_str_int ( ask port `/whose` `X-One: 1\r\nTraceParent: 00-61626364656667686162636465666768-7172737475767778-01` ) ) )
+        } )
+    } )
     ( nurl_println ( nurl_str_int ( ask 1 `/` `` ) ) )
     ( tell `uninstalled` 0 )
     ^ 0

@@ -1176,6 +1176,9 @@ $ `stdlib/core/slice.nu`
                     : i req_start_ms ? > req_timeout_ms 0 ( now_ms ) 0
                     : b body_ok ( _finish_body conn req carry body_max )
                     ? body_ok {
+                        // (Its span lasts until the response is written, or as
+                        // long as whoever takes the connection over keeps it.)
+                        : TraceSpan span ( http_server_span served conn `1.1` req )
                         // Upgrade hook (e.g. WebSocket) gets first crack. If it takes
                         // over the connection, run nothing else and let the loop end
                         // so the server closes the finished conn.
@@ -1196,8 +1199,6 @@ $ `stdlib/core/slice.nu`
                             // answers 500 and keeps the worker; the message is
                             // logged to stderr. The journal reclaims the owned
                             // values the panic skipped (stdlib/std/panic.nu).
-                            // (Its span lasts until the response is written.)
-                            : TraceSpan span ( http_server_span served conn `1.1` req )
                             : !v PanicInfo pr ( recover call_handler )
                             ?? pr {
                                 T _ → {}

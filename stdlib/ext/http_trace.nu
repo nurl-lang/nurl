@@ -88,6 +88,12 @@ $ `stdlib/std/trace_context.nu`
     ^ out
 }
 
+// Do the headers name a trace?
+@ http_trace_is_there ( Vec Header ) headers → b {
+    ~ h headers { ? ( _header_is . h name `traceparent` 11 ) { ^ T } {} }
+    ^ F
+}
+
 // `c` in the headers of a call, instead of any trace that is there. A `c`
 // that is none changes nothing.
 @ http_trace_inject ( Vec Header ) headers SpanContext c → v {

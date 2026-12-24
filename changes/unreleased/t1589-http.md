@@ -4,8 +4,10 @@
   every request a server answers (`stdlib/ext/http_server.nu`,
   `http2_conn.nu`, `http3_conn.nu`) and every request
   `stdlib/ext/http_pure.nu` sends. A caller's trace goes on, and goes along to
-  whoever is called. The router names the span after its route. Without an SDK
-  (`packages/otel`) a request pays one test.
+  whoever is called. The router names the span after its route. The span of a
+  streamed response and of a WebSocket lasts as long as they do. Without an SDK
+  (`packages/otel`) a request pays one test, and takes the current trace along
+  unless its headers name one.
 - `stdlib/ext/http_telemetry.nu`: which headers are recorded, by name, and
   whether a caller's trace is followed or only linked to. A query string, a
   body and the values of `Authorization`, `Proxy-Authorization`, `Cookie` and

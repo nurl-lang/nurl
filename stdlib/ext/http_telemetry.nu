@@ -126,9 +126,13 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
 
 // ── the request ────────────────────────────────────────────────────
 
-// The host the client asked for, and its port.
+// The host the client asked for, and its port. (A user's name and password do
+// not belong in the header; what stands where they would is left out.)
 @ __host_attrs inout OtelAttrs a String host s scheme → v {
-    : ( Slice u ) h ( string_bytes host )
+    : ( Slice u ) whole ( string_bytes host )
+    : ~ i user . whole len
+    ~ && > user 0 != 64 ( slice_byte whole - user 1 ) { = user - user 1 }
+    : ( Slice u ) h ( slice_window [u] whole user - . whole len user )
     : i n . h len
     ? == n 0 { ^ } {}
     : ~ i end n
@@ -139,7 +143,8 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
         ? == 58 ( slice_byte h k ) { = end k } {}
     }
     : i port ( __digits h + end 1 n )
-    ( otel_attr_text a ATTR_SERVER_ADDRESS ( slice_window [u] h 0 end ) )
+    : b bracketed && > end 1 && == 91 ( slice_byte h 0 ) == 93 ( slice_byte h - end 1 )
+    ( otel_attr_text a ATTR_SERVER_ADDRESS ? bracketed ( slice_window [u] h 1 - end 2 ) ( slice_window [u] h 0 end ) )
     ( otel_attr_int a ATTR_SERVER_PORT ? > port 0 port ? != 0 ( nurl_str_eq scheme `https` ) 443 80 )
 }
 
@@ -217,10 +222,23 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
     = . c same a
 }
 
+// The path of what was asked for. A target may be a whole URL (RFC 9112
+// §3.2.2), and hold a user's name and password: what stands before its path is
+// left out. Empty where there is no path, as in CONNECT's `host:port`.
+@ __path_of ( Slice u ) target → ( Slice u ) {
+    ? || == 0 . target len || == 47 ( slice_byte target 0 ) && == 1 . target len == 42 ( slice_byte target 0 ) { ^ target } {}
+    : i scheme ( slice_find_bytes target 0 ( slice_of_str `://` ) )
+    ? < scheme 0 { ^ ( slice_empty [u] ) } {}
+    : ~ i at + scheme 3
+    ~ && < at . target len != 47 ( slice_byte target at ) { = at + at 1 }
+    ^ ? < at . target len ( slice_window [u] target at - . target len at ) ( slice_of_str `/` )
+}
+
 @ __server_attrs inout OtelAttrs a * HttpServedImpl c HttpRequest req HttpHeads at s known → v {
     ( __same_attrs c req at known )
     ( _attrs_merge a . c same )
-    ( otel_attr_text a ATTR_URL_PATH ( string_bytes . req path ) )
+    : ( Slice u ) path ( __path_of ( string_bytes . req path ) )
+    ? > . path len 0 { ( otel_attr_text a ATTR_URL_PATH path ) } {}
     ? > ( vec_len [String] . . c set request_headers ) 0 {
         ( __header_attrs a ATTR_HTTP_REQUEST_HEADER_ . . c set request_headers . req headers )
     } {}

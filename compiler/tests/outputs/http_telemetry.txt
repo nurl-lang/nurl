@@ -35,5 +35,21 @@ GET http.request.method=GET server.address=127.0.0.1 server.port=PORT url.full=h
 GET /items/:id > find
 GET /items/:id http.request.method=GET url.scheme=http network.protocol.version=1.1 server.address=127.0.0.1 server.port=PORT client.address=127.0.0.1 network.peer.address=127.0.0.1 network.peer.port=PORT user_agent.original=nurl-http/0.1 url.path=/items/4 http.request.header.x-tenant=|acme http.request.header.cookie=|REDACTED http.route=/items/:id http.response.status_code=200 http.response.header.x-answer=|42 link
 GET http.request.method=GET server.address=127.0.0.1 server.port=PORT url.full=http://PORT/items/4 http.response.status_code=200 network.protocol.version=1.1
+200
+-- a streamed answer, and targets that are whole URLs
+CONNECT http.request.method=CONNECT url.scheme=http network.protocol.version=1.1 server.address=example.org server.port=PORT client.address=127.0.0.1 network.peer.address=127.0.0.1 network.peer.port=PORT http.response.status_code=404
+GET > piece
+GET http.request.method=GET server.address=127.0.0.1 server.port=PORT url.full=http://PORT/stream http.response.status_code=200 network.protocol.version=1.1
+GET http.request.method=GET url.scheme=http network.protocol.version=1.1 server.address=127.0.0.1 server.port=PORT client.address=127.0.0.1 network.peer.address=127.0.0.1 network.peer.port=PORT user_agent.original=nurl-http/0.1 url.path=/stream http.response.status_code=200 link
+GET http.request.method=GET url.scheme=http network.protocol.version=1.1 server.address=::1 server.port=PORT client.address=127.0.0.1 network.peer.address=127.0.0.1 network.peer.port=PORT url.path=/ http.response.status_code=404
+GET http.request.method=GET url.scheme=http network.protocol.version=1.1 server.address=example.org server.port=PORT client.address=127.0.0.1 network.peer.address=127.0.0.1 network.peer.port=PORT url.path=/items/5 http.response.status_code=404
+3
+-- an answer cut short, and an address with colons
+GET http.request.method=GET server.address=127.0.0.1 server.port=PORT url.full=http://PORT/ten http.response.status_code=200 network.protocol.version=1.1 error.type=_OTHER ERROR
+GET http.request.method=GET server.address=::1 server.port=PORT url.full=http://[::1]:8080/a
+00-61626364656667686162636465666768-6162636465666768-01
+200
+00-61626364656667686162636465666768-7172737475767778-01
+200
 0
 -- uninstalled

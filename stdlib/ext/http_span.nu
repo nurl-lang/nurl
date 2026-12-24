@@ -4,7 +4,7 @@
 // For whoever writes a client; a program that uses one has nothing to do.
 //
 //   : TraceAsyncSpan a ( http_client_span method scheme host port target resend )
-//   … send the request, with ( http_client_context a ) in its headers
+//   … send the request, with ( http_client_context a given ) in its headers
 //     (stdlib/ext/http_trace.nu), and then one of
 //   ( http_client_span_done . a span status protocol )
 //   ( http_client_span_failed . a span reason )
@@ -64,7 +64,11 @@ $ `stdlib/std/trace.nu`
     : String u ( string_with_cap + + 16 ( nurl_str_len host ) ( nurl_str_len target ) )
     ( string_push_str u scheme )
     ( string_push_str u `://` )
+    // (An IPv6 address stands in brackets in a URL.)
+    : b six >= ( nurl_str_find host `:` ) 0
+    ? six { ( string_push_char u 91 ) } {}
     ( string_push_str u host )
+    ? six { ( string_push_char u 93 ) } {}
     : i usual ? != 0 ( nurl_str_eq scheme `https` ) 443 80
     ? & != port 0 != port usual {
         ( string_push_char u 58 )
@@ -109,9 +113,12 @@ inline @ http_client_span s method s scheme s host i port s target i resend → 
 }
 
 // The trace to hand on: the request's own, or the one the code works for
-// where nobody keeps spans. None where there is no trace.
-@ http_client_context TraceAsyncSpan a → SpanContext {
-    ^ ? ( span_context_valid . a ctx ) ( mem_dup . a ctx ) ( trace_current )
+// where nobody keeps spans. `given`: the program wrote one into the headers
+// itself. That one stays where the request has no span: whoever keeps spans by
+// hand knows which one this request is. None: nothing to add to the headers.
+@ http_client_context TraceAsyncSpan a b given → SpanContext {
+    ? ( span_context_valid . a ctx ) { ^ ( mem_dup . a ctx ) } {}
+    ^ ? given ( span_context_none ) ( trace_current )
 }
 
 // Answered. `protocol`: 1.1, 2 or 3. A client's request has failed where the
@@ -123,6 +130,19 @@ inline @ http_client_span s method s scheme s host i port s target i resend → 
     ( otel_attr_str . d attrs ATTR_NETWORK_PROTOCOL_VERSION protocol )
     ( trace_filled s )
     ? >= status 400 { ( trace_error s ( nurl_str_int status ) `` ) } {}
+}
+
+// The server's side: whoever writes an answer's head to the connection itself
+// (a chunked response, a WebSocket's handshake) says its status here, for the
+// request this code works for.
+inline @ http_server_answers i status → v { ? ( trace_on ) { ( __server_answers status ) } {} }
+
+@ __server_answers i status → v {
+    : *TraceSpanData d ( _span_nearest_fill TRACE_SERVER )
+    ? == 0 # i d { ^ } {}
+    ( otel_attr_int . d attrs ATTR_HTTP_RESPONSE_STATUS_CODE status )
+    ( _span_nearest_filled d )
+    ? >= status 500 { ( trace_error ( trace_span_nearest TRACE_SERVER ) ( nurl_str_int status ) `` ) } {}
 }
 
 // Not answered: `reason` is a word for the error's kind.

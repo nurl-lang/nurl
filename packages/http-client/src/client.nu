@@ -918,7 +918,7 @@ $ `stdlib/core/slice.nu`
                     : ( Vec Header ) attempt ( __hc_clone_headers headers )
                     // (Each redirect is a request of its own, and has a span of its own.)
                     : TraceAsyncSpan span ( http_client_span ( string_data cur_method ) scheme ( string_data . u host ) port ( string_data tgt ) redirects )
-                    ( http_trace_inject attempt ( http_client_context span ) )
+                    ( http_trace_inject attempt ( http_client_context span ( http_trace_is_there attempt ) ) )
                     : !HttpResponse HttpClientErr rr ( __hc_do c o ( string_data cur_method ) ( string_data tgt ) attempt ? bodyless none body )
                     ?? rr {
                         F e → {

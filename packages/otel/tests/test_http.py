@@ -331,6 +331,9 @@ class Spans(HttpTest):
         with Backend() as b:
             with self.service(b, "tls", name="back") as back, \
                     self.service(b, "keep", name="front", SSL_CERT_FILE=str(tls / "ca.pem")) as front:
+                # (By number: where the name leads to ::1 first, nobody answers
+                # there, and a client that gets no answer over UDP stays with TCP.)
+                back = back.replace("localhost", "127.0.0.1")
                 for _ in range(2):
                     self.assertEqual(self.get(f"{front}/keep?{back}/hello"), b"hello")
                 self.get(f"{front}/keep?{back}/fail", 503)

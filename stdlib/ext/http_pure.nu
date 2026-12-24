@@ -961,6 +961,12 @@ i body_len s headers_blob s ua i keepalive → ( Vec u ) {
 
 @ __hp_pump * HttpStreamStateImpl st → v {
     ? != . st finished 0 { ^ v } {}
+    ( __hp_pump_on st )
+    // (The answer had come, and is not whole.)
+    ? != . st err_kind 0 { ( http_client_span_failed . . st span span ( __hp_err_word . st err_kind ) ) } {}
+}
+
+@ __hp_pump_on * HttpStreamStateImpl st → v {
     ? != . st err_kind 0 { = . st finished 1 ^ v } {}
     : i had ( vec_len [u] . st body )
     ( __hp_decode_available st )
@@ -1152,6 +1158,18 @@ i body_len s headers_blob s ua i keepalive → ( Vec u ) {
     ^ ? == kind 1 `connect` ? == kind 2 `timeout` ? == kind 3 `tls` ? == kind 4 `dns` ? == kind 7 `too_large` `_OTHER`
 }
 
+// Do the header lines name a trace?
+@ __hp_names_a_trace s blob → b {
+    : ( Slice u ) all ( slice_of_str blob )
+    : ~ i at 0
+    ~ <= + at 12 . all len {
+        ? && == 116 | 32 ( slice_byte all at ) ( string_starts_with ( string_to_lower ( string_from_slice all at 12 ) ) `traceparent:` ) { ^ T } {}
+        ~ && < at . all len != 10 ( slice_byte all at ) { = at + at 1 }
+        = at + at 1
+    }
+    ^ F
+}
+
 // The header lines with those of trace `c` instead of any that are there.
 @ _hp_headers_traced s blob SpanContext c → String {
     : ( Slice u ) all ( slice_of_str blob )
@@ -1220,7 +1238,7 @@ i follow i maxredir i verify s ua i timeout_ms → HttpStreamState {
                         : HttpStreamState h ( __hp_state_new conn )
                         : *HttpStreamStateImpl st ( __HttpStreamState_ptr h )
                         ? ( nurl_str_eq ( string_data cur_method ) `HEAD` ) { = . st no_body 1 } {}
-                        : SpanContext trace ( http_client_context span )
+                        : SpanContext trace ( http_client_context span ( __hp_names_a_trace ( string_data cur_headers ) ) )
                         : String traced ? ( span_context_valid trace ) ( _hp_headers_traced ( string_data cur_headers ) trace ) ( string_new )
                         : ( Vec u ) head ( __hp_request_head ( string_data cur_method ) ( string_data . u host ) port is_https ( string_data tgt ) cur_len
                         ? ( span_context_valid trace ) ( string_data traced ) ( string_data cur_headers ) ua 0 )
@@ -1470,7 +1488,6 @@ i follow i maxredir i verify s ua i timeout_ms → HpResult {
     ~ == . st finished 0 { ( __hp_pump st ) }
 
     ? != . st err_kind 0 {
-        ( http_client_span_failed . . st span span ( __hp_err_word . st err_kind ) )
         : ( Vec u ) none ( vec_with_cap [u] 1 )
         ( vec_push [u] none # u 0 )
         ^ @ HpResult { 0 . st err_kind ( vec_new [String] ) ( vec_new [String] ) none 0 }
