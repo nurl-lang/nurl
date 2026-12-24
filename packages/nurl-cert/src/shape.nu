@@ -44,6 +44,8 @@ $ `marks.nu`
     String why
     b threads
     ( Vec i ) assumed
+    // (AGORA-1639) module globals set at start
+    b globs
 }
 
 @ __sh_bad s why i line → ShapeRes {
@@ -51,7 +53,7 @@ $ `marks.nu`
     ( string_push_str w ` (line ` )
     ( string_push_int w line )
     ( string_push_str w `)` )
-    ^ @ ShapeRes { F 0 w F ( vec_new [i] ) }
+    ^ @ ShapeRes { F 0 w F ( vec_new [i] ) F }
 }
 
 @ __sh_is_alpha i c → b { ^ | | & >= c 65 <= c 90 & >= c 97 <= c 122 == c 95 }
@@ -148,7 +150,7 @@ $ `marks.nu`
         } {}
         ^ ( __sh_bad `a character the program grammar does not have` line )
     }
-    ^ @ ShapeRes { T 0 ( string_new ) F ( vec_new [i] ) }
+    ^ @ ShapeRes { T 0 ( string_new ) F ( vec_new [i] ) F }
 }
 
 // Does line [a, z) start with `pre`?
@@ -211,6 +213,37 @@ $ `marks.nu`
     ^ F
 }
 
+// (AGORA-1639) `[(<f>, <type>), …]` over `[a, z)`, each type's brackets
+// closed inside it.
+@ __sh_globals ( Slice u ) t i a i z → b {
+    ? | >= a z != ( slice_byte t a ) 91 { ^ F } {}
+    : ~ i k + a 1
+    ~ < k z {
+        ? != ( slice_byte t k ) 40 { ^ F } {}
+        = k + k 1
+        : i d0 k
+        ~ & < k z ( __sh_is_digit ( slice_byte t k ) ) { = k + k 1 }
+        ? | == k d0 ! ( __sh_starts t k z `, ` ) { ^ F } {}
+        = k + k 2
+        : i ty0 k
+        : ~ i d 0
+        ~ & < k z | > d 0 != ( slice_byte t k ) 41 {
+            : i c ( slice_byte t k )
+            ? | == c 40 == c 91 { = d + d 1 } {}
+            ? | == c 41 == c 93 { = d - d 1 } {}
+            // (a comma of the list's own ends no type)
+            ? | < d 0 & == d 0 == c 44 { ^ F } {}
+            = k + k 1
+        }
+        ? | >= + k 1 z == k ty0 { ^ F } {}
+        = k + k 1
+        ? == ( slice_byte t k ) 93 { ^ == + k 1 z } {}
+        ? ! ( __sh_starts t k z `, ` ) { ^ F } {}
+        = k + k 2
+    }
+    ^ F
+}
+
 // The check. `text` is the whole of Program.lean.
 // (`text` as a String, read to its own length: a NUL byte is a byte the
 // grammar refuses, not the end of the file Lean goes on reading)
@@ -256,6 +289,9 @@ $ `marks.nu`
     : ~ b have_p F
     : ~ b have_entry F
     : ~ b have_spawns F
+    : ~ b have_globs F
+    // (a program with globals names its spawns also where it has none)
+    : ~ b some_spawns F
     : ~ b have_assumed F
     : ( Vec i ) assumed ( vec_new [i] )
     : ~ b in_def F
@@ -302,12 +338,27 @@ $ `marks.nu`
                                 = have_p T
                                 = in_def F
                             } {
+                                ? ( __sh_starts t a z `def globals : List (Nat × Ty) := [(` ) {
+                                    // (AGORA-1639) module globals set at start: `(<f>, <type>)`
+                                    // each, on one line right after entry (the tokens read
+                                    // as a term's)
+                                    ? | | | have_globs have_spawns have_assumed ! have_entry { ^ ( __sh_bad `globals not right after entry` line ) } {}
+                                    ? ! ( __sh_globals t + a 34 z ) { ^ ( __sh_bad `globals is not a list of functions and types` line ) } {}
+                                    : ShapeRes gr ( __sh_tokens t + a 34 z line )
+                                    ? ! . gr ok { ^ gr } {}
+                                    = have_globs T
+                                    = in_def F
+                                    = a + z 1
+                                    = line + line 1
+                                    continue
+                                } {}
                                 ? ( __sh_starts t a z `def spawns : List Nat := [` ) {
                                     // A threaded program: the functions it spawns (A3),
                                     // a list of numbers and nothing else, right after entry.
                                     ? | | have_spawns have_assumed ! have_entry { ^ ( __sh_bad `spawns not right after entry` line ) } {}
                                     ? ! ( __sh_nat_list t + a 26 z ) { ^ ( __sh_bad `spawns is not a list of function numbers` line ) } {}
                                     = have_spawns T
+                                    = some_spawns != ( slice_byte t + a 26 ) 93
                                     = in_def F
                                     = a + z 1
                                     = line + line 1
@@ -351,8 +402,9 @@ $ `marks.nu`
         = line + line 1
     }
     ? ! & have_p have_entry { ^ ( __sh_bad `P or entry is missing` line ) } {}
+    ? & have_globs ! have_spawns { ^ ( __sh_bad `globals without spawns` line ) } {}
     ? & > need 0 ! have_depth { ^ ( __sh_bad `a term this deep has no set_option maxRecDepth line` 3 ) } {}
-    ^ @ ShapeRes { T 1 ( string_new ) have_spawns assumed }
+    ^ @ ShapeRes { T 1 ( string_new ) & have_spawns | some_spawns ! have_globs assumed have_globs }
 }
 
 : StubRead {

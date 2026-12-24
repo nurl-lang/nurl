@@ -183,6 +183,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     destructor_frame_left_by_an_early_return destructor_reads_a_view_of_a_live_source \
     chan_int_sent_and_received chan_string_sent_and_received \
     thread_sends_on_a_channel_main_receives thread_spawned_with_a_number_capture \
+    thread_sends_on_a_global_channel \
     runtime_text_written_out runtime_texts_compared runtime_fresh_text_from_a_number \
     view_handed_to_a_raw_text_parameter string_grown_by_chars slice_bytes_read_past_its_end \
     string_grown_by_a_field_byte string_grown_by_a_one_field_struct_byte \
@@ -356,7 +357,7 @@ for n in moved_on_one_branch_then_read_refused owner_moved_in_a_loop_without_ret
     clo_string_capture_rebound_then_called_refused \
     destructor_frame_left_by_an_early_return_after_its_source_moved_refused \
     destructor_reads_a_view_of_a_moved_source_refused \
-    chan_string_read_after_its_send_refused \
+    chan_string_read_after_its_send_refused text_read_after_it_went_into_a_global_channel_refused \
     thread_body_reads_a_vec_after_its_move_refused thread_channel_read_after_an_alias_took_it_refused; do
     pl="$TMP/progs/$n/$n.cert/Program.lean"
     c=$(python3 - "$pl" "$ctors" <<'EOF2'
@@ -368,7 +369,7 @@ EOF2
 )
     if [ "$c" = yes ] && grep -qx "ok $n refused" "$TMP/progs.txt"; then nref=$((nref + 1)); else badref="$badref $n"; fi
 done
-[ "$nref" = 24 ] && ok "the 24 refused programs in the subset (an Elab.lean part beside the claims' refusal) are refused" \
+[ "$nref" = 25 ] && ok "the 25 refused programs in the subset (an Elab.lean part beside the claims' refusal) are refused" \
     || bad "the refused programs in the subset are refused:$badref"
 # swap_term BASE: a copy of BASE's bundle with use_after_move_refused's term
 # as its Program.lean, the manifest's hash updated to match
@@ -1650,11 +1651,12 @@ $ `stdlib/std/net.nu`
     ^ ( ping )
 }
 EOF3
-# Constructs N.cap does not reach yet fail closed (AGORA-1038): a foreign call
-# reached through a `dyn` method (its `virt` call, and the `%dyn.T` type, are
-# not translated) and one in a module global's initializer (globals are not
-# translated). Each program is `unsupported`, N.cap stays open, and the bundle
-# claims no capabilities and holds no Caps.lean.
+# A construct N.cap does not reach yet fails closed (AGORA-1038): a foreign
+# call reached through a `dyn` method (its `virt` call, and the `%dyn.T` type,
+# are not translated). The program is `unsupported`, N.cap stays open, and the
+# bundle claims no capabilities and holds no Caps.lean. (AGORA-1639) One in a
+# module global's initialiser is N.cap's: `main` does nothing, `mk` prints,
+# and the claim names standard output, by `mk`.
 cat > "$NC/dynp.nu" <<'EOF3'
 % Speaker [T] {
     @ speak T self i volume → i
@@ -1688,7 +1690,7 @@ $ `stdlib/std/thread.nu`
     ^ 0
 }
 EOF3
-for n in dynp globp; do
+for n in dynp; do
     "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1 || true
     if [ ! -e "$NC/$n.cert/Caps.lean" ] && python3 - "$NC/$n.cert/manifest.json" <<'EOF3'
 import json, sys
@@ -1700,6 +1702,15 @@ EOF3
     then ok "$n: N.cap fails closed (unsupported, open, no capabilities)"
     else bad "$n: N.cap fails closed"; tail -3 "$NC/$n.out"; fi
 done
+"$C" certify "$NC/globp.nu" "${CA[@]}" > "$NC/globp.out" 2>&1; crc=$?
+"$C" verify "$NC/globp.cert" --formal "$ROOT/formal" > "$NC/globp.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && python3 - "$NC/globp.cert/manifest.json" "$NC/globp.cert/Caps.lean" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1])); caps = json.dumps(m["capabilities"])
+sys.exit(0 if "stdio.out" in caps and "C.capsOKGB P globals entry runs" in open(sys.argv[2]).read() else 1)
+EOF3
+then ok "globp: what a global's initialiser may do is N.cap's (AGORA-1639)"
+else bad "globp: N.cap of a global's initialiser (AGORA-1639, rc $crc, $vrc)"; tail -3 "$NC/globp.out"; fi
 # A function of the program's own that takes a result and matches it is
 # translated (`(.sum .int .int)`, `.isl`, `.getl`, `.getr`) and checked by the
 # kernel; only `main`, which calls write_file, is assumed. `code`'s body, its
@@ -2682,16 +2693,17 @@ if [ "$crc" = 0 ] && head -1 "$NC/rbv.out" | grep -q "^accepted" \
 then ok "a Response's body: a view of the Response it came from, assumed by a stub (AGORA-1314)"
 else bad "a Response's body (AGORA-1314, certify rc $crc)"; head -3 "$NC/rbv.out"; fi
 # (AGORA-1304) A handle of the standard library whose state holds nothing
-# of the program's own (a `Mutex`, nurlc's `s`) is a share of a cell whose
+# of the program's own (a `Mutex`, nurlc's `s`) is a share of a block whose
 # payload only the library sees: the program accepted (conditional: the
-# library's functions on it assumed), the handle `.cell .int`, the term the
+# library's functions on it assumed), the handle a lock's share, `.lk .int`
+# (AGORA-1639: two threads may use it at once), the term the
 # kernel's own (before: its payload's library destructor refused it).
 cp packages/nurl-cert/tests/library_handle_state.nu "$NC/"
 "$C" certify "$NC/library_handle_state.nu" "${CA[@]}" > "$NC/lhs.out" 2>&1; crc=$?
 if [ "$crc" = 0 ] && head -1 "$NC/lhs.out" | grep -q "^accepted" && grep -q "term: Cert.elab" "$NC/lhs.out" \
-    && grep -q "(.cell .int)" "$NC/library_handle_state.cert/Program.lean" \
+    && grep -q "(.lk .int)" "$NC/library_handle_state.cert/Program.lean" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="conditional" for x in m["coverage"]["functions"]) else 1)' "$NC/library_handle_state.cert/manifest.json"
-then ok "a library handle's own state: a cell share the program does not see into (AGORA-1304)"
+then ok "a library handle's own state: a lock share the program does not see into (AGORA-1304, AGORA-1639)"
 else bad "a library handle's own state (AGORA-1304, certify rc $crc)"; head -3 "$NC/lhs.out"; fi
 # (AGORA-1304) A payload the arm moves out whole, of a result or an option
 # a local binding holds (a buffer into a binding, a struct into an option's
@@ -4590,10 +4602,11 @@ else
 fi
 
 echo "== 3i. code the binary runs that the term's entry does not (AGORA-1068)"
-# The term's entry is `main`.  A global's initialiser runs before it, a
-# type's own hook runs where codegen copies or shares a value, and an
-# `unsafe` function is raw memory the model does not describe: none of them
-# may end as `proved` in a certificate that says nothing of them.
+# A global's initialiser runs before `main`, a type's own hook runs where
+# codegen copies or shares a value, and an `unsafe` function is raw memory
+# the model does not describe: none of them may end as `proved` in a
+# certificate that says nothing of them. (AGORA-1639: the first is the
+# term's: A3.6's declarations, made in order before `main`.)
 RB="$TMP/runs_before"; mkdir -p "$RB"
 cat > "$RB/init.nu" <<'EOF3'
 $ `stdlib/std/channel.nu`
@@ -4609,10 +4622,120 @@ $ `stdlib/std/channel.nu`
 EOF3
 "$C" certify "$RB/init.nu" "${CA[@]}" --out "$RB/init.cert" > "$RB/init.out" 2>&1; irc=$?
 "$NURLC" --emit-core "$RB/init.nu" > "$RB/init.core" 2>/dev/null
-if [ "$irc" = 2 ] && grep -q "the global g_ch is set at start by boot, which runs before main" "$RB/init.out" \
-    && grep -q "^init${T}g_ch${T}boot${T}" "$RB/init.core"; then
-    ok "a global set at start by a function: the core IR says so (init), and the program is unsupported, not accepted"
-else bad "a global's start-up initialiser is refused (rc=$irc)"; head -5 "$RB/init.out"; fi
+"$C" verify "$RB/init.cert" --formal "$ROOT/formal" > "$RB/init.vout" 2>&1; vrc=$?
+if [ "$irc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$RB/init.out" && grep -q "M.leak proved" "$RB/init.out" && grep -q "term: Cert.elab" "$RB/init.out" \
+    && grep -q "^init${T}g_ch${T}boot${T}" "$RB/init.core" \
+    && grep -q '^def globals : List (Nat × Ty) := \[(0, (.lk (.prod (.vec .int) .int)))\]$' "$RB/init.cert/Program.lean" \
+    && grep -q "but what its module globals hold" "$RB/init.cert/manifest.json" \
+    && grep -q '"enc-globals"' "$RB/init.cert/manifest.json"; then
+    ok "a global set at start by a function: the term declares it with what makes it, the kernel builds that term itself, and the leak claim says what the global keeps (AGORA-1639)"
+else bad "a global set at start by a function (AGORA-1639, rc=$irc, verify $vrc)"; head -5 "$RB/init.out" "$RB/init.vout"; fi
+# The declaration made another function's, or taken out, the manifest's hash
+# made to agree: it is no term of the words.
+gone=0
+for ch in 's/^def globals : .*/def globals : List (Nat × Ty) := [(1, (.lk (.prod (.vec .int) .int)))]/' '/^def globals /d' 's/(.lk (.prod (.vec .int) .int)))\]$/.int)]/'; do
+    rm -rf "$RB/noinit.cert"; cp -r "$RB/init.cert" "$RB/noinit.cert"
+    sed -i "$ch" "$RB/noinit.cert/Program.lean"
+    cmp -s "$RB/init.cert/Program.lean" "$RB/noinit.cert/Program.lean" && { echo "        $ch: changed nothing"; continue; }
+    python3 - "$RB/noinit.cert" "$RB/init.cert" <<'EOF3' || { echo "        $ch: the manifest's hash was not made to agree"; continue; }
+import hashlib, sys
+d = sys.argv[1]; m = open(d + "/manifest.json", encoding="utf-8").read()
+old = hashlib.sha256(open(sys.argv[2] + "/Program.lean", "rb").read()).hexdigest()
+new = hashlib.sha256(open(d + "/Program.lean", "rb").read()).hexdigest()
+assert old in m; open(d + "/manifest.json", "w", encoding="utf-8").write(m.replace(old, new))
+EOF3
+    "$C" verify "$RB/noinit.cert" --formal "$ROOT/formal" > "$RB/noinit.out" 2>&1 || gone=$((gone + 1))
+done
+if [ "$gone" = 3 ]; then ok "a global's declaration that names another function, another type, or is taken out is refused by verify (AGORA-1639)"
+else bad "a global's declaration changed and verified ($gone of 3 refused)"; tail -3 "$RB/noinit.out"; fi
+# An initialiser that reads a value it gave away; the library's, locked by
+# two threads; and one that starts a thread, which A3.6's make phase does
+# not model.
+cat > "$RB/badinit.nu" <<'EOF3'
+$ `stdlib/core/string.nu`
+$ `stdlib/std/channel.nu`
+
+@ boot → ( Channel i ) {
+    : String s ( string_from `gone` )
+    ( string_free s )
+    ( nurl_println ( string_data s ) )
+    ^ ( chan_new [i] )
+}
+
+: ( Channel i ) g_ch ( boot )
+
+@ main → i { ^ 0 }
+EOF3
+cat > "$RB/libinit.nu" <<'EOF3'
+$ `stdlib/std/thread.nu`
+
+: Mutex g_lock ( mutex_new )
+
+: Pair { Mutex m i n }
+
+@ work → v { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) }
+
+@ held → Pair { ^ @ Pair { g_lock 3 } }
+
+@ whole → Mutex { ^ g_lock }
+
+@ main → i {
+    : ( @ v ) body \ → v { ( work ) }
+    : !Thread ThreadErr r ( thread_spawn_owned body )
+    : i j ?? r { T t → ( thread_join t ) F _ → 1 }
+    : Mutex m g_lock
+    ( mutex_lock m )
+    ( mutex_unlock m )
+    : Pair p ( held )
+    ( mutex_lock ( whole ) )
+    ( mutex_unlock m )
+    ^ + j - . p n 3
+}
+EOF3
+cat > "$RB/spinit.nu" <<'EOF3'
+$ `stdlib/std/thread.nu`
+
+@ boot → Mutex {
+    : Mutex m ( mutex_new )
+    : Mutex m2 ( Mutex_share m )
+    ?? ( thread_spawn_owned \ → v { ( mutex_lock m2 ) ( mutex_unlock m2 ) } ) {
+        T t → { ( thread_join t ) }
+        F _ → {}
+    }
+    ^ m
+}
+
+: Mutex g_lock ( boot )
+
+@ main → i { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) ^ 0 }
+EOF3
+cat > "$RB/rtinit.nu" <<'EOF3'
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/async.nu`
+
+@ boot → Mutex {
+    ( runtime_init 1 )
+    ^ ( mutex_new )
+}
+
+: Mutex g_lock ( boot )
+
+@ main → i { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) ^ 0 }
+EOF3
+"$C" certify "$RB/badinit.nu" "${CA[@]}" --out "$RB/badinit.cert" > "$RB/badinit.out" 2>&1; brc=$?
+"$C" certify "$RB/libinit.nu" "${CA[@]}" --out "$RB/libinit.cert" > "$RB/libinit.out" 2>&1; lrc=$?
+"$C" verify "$RB/libinit.cert" --formal "$ROOT/formal" > "$RB/libinit.vout" 2>&1; lvrc=$?
+"$C" certify "$RB/spinit.nu" "${CA[@]}" --out "$RB/spinit.cert" > "$RB/spinit.out" 2>&1; src=$?
+if [ "$brc" = 3 ] && grep -q "the verified checker refuses the program (C.certOKGB" "$RB/badinit.out" \
+    && [ "$lrc" = 0 ] && [ "$lvrc" = 0 ] && grep -q "term: Cert.elab" "$RB/libinit.out" && grep -q "M.race assumed" "$RB/libinit.out" \
+    && grep -q "so it starts no thread" "$RB/libinit.cert/manifest.json" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(k) == "conditional" for k in ("work", "held", "whole", "main")) else 1)' "$RB/libinit.cert/manifest.json" \
+    && [ "$src" = 2 ] && grep -q "the global g_lock is set at start by boot, which can start a thread" "$RB/spinit.out" \
+    && "$C" verify "$RB/spinit.cert" --formal "$ROOT/formal" > "$RB/spinit.vout" 2>&1 \
+    && ! "$C" certify "$RB/rtinit.nu" "${CA[@]}" --out "$RB/rtinit.cert" > "$RB/rtinit.out" 2>&1 \
+    && grep -q "which can start a thread (nurl_runtime_init)" "$RB/rtinit.out"; then
+    ok "a global's initialiser that reads freed text is refused; the library's mutex_new is assumed, its global locked by two threads, given to a binding, a struct and a result; one that starts a thread is not certified (AGORA-1639)"
+else bad "a global's initialiser, wrong, the library's or a thread's (AGORA-1639, rc $brc, $lrc, $lvrc, $src)"; head -4 "$RB/badinit.out" "$RB/libinit.out" "$RB/spinit.out"; fi
 
 cat > "$RB/peek.nu" <<'EOF3'
 unsafe @ peek i a → i { ^ a }
@@ -5732,6 +5855,18 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$MK/cert.out" &&
     && grep -q "C.Elab.elabIRMarked ir \[\] false (C.Elab.marksOf P)" "$MK/p.cert/Elab.lean"; then
     ok "a part handed to a function that changes it: accepted, its parameter marked, Cert.elab proved"
 else bad "a part handed to a function that changes it (certify $crc, verify $vrc)"; tail -5 "$MK/cert.out" "$MK/ver.out" | sed 's/^/        /'; fi
+# (AGORA-1639) The same program with a module global set at start: Cert.elab
+# is about elabIRG, which marks the parameters too, and the ledger says so.
+{ echo '$ `stdlib/std/channel.nu`'; cat tools/ncore/elab/payload_changed_by_a_function_it_is_handed_to.nu
+    printf '\n@ boot → ( Channel i ) { ^ ( chan_new [i] ) }\n\n: ( Channel i ) g_ch ( boot )\n'; } > "$MK/pg.nu"
+"$C" certify "$MK/pg.nu" "${CA[@]}" --out "$MK/pg.cert" > "$MK/pg.out" 2>&1; crc=$?
+"$C" verify "$MK/pg.cert" --formal "$ROOT/formal" > "$MK/pg.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$MK/pg.out" && grep -q "term: Cert.elab" "$MK/pg.out" \
+    && [ "$(grep -c 'thru := \[0\], thruPart := \[0\]' "$MK/pg.cert/Program.lean")" = 2 ] \
+    && grep -q "C.Elab.elabIRG builds P (with stubs at assumed, if any, and the parameters it changes through a borrow marked" "$MK/pg.cert/manifest.json" \
+    && ! grep -q "C.Elab.elabIRMarked builds" "$MK/pg.cert/manifest.json"; then
+    ok "marked parameters beside a module global set at start: elabIRG, in Cert.elab and in the ledger (AGORA-1639)"
+else bad "marked parameters beside a module global (AGORA-1639, certify $crc, verify $vrc)"; tail -4 "$MK/pg.out" "$MK/pg.vout"; fi
 # (AGORA-1528) The part handed on twice, and an owner handed to the same
 # function, lent for the call in a binding of its own.
 "$C" certify tools/ncore/elab/part_handed_on_twice_and_an_owner.nu "${CA[@]}" --out "$MK/two.cert" > "$MK/two.out" 2>&1; crc=$?

@@ -318,6 +318,7 @@ code, the functions a model names.
 | `C/Elab.lean` | the core IR as words, and the term built from them in the kernel (`C.Elab.elabIR`, `C.Elab.elabIR3`, `C.Elab.elabIRCond`) |
 | `C/Cert.lean`, `C/Cert3.lean` | a program's certificate: one boolean verdict (`C.certOK2B`, `C.certOK3B`) and the claims it gives (`C.cert_safe`, `C.cert_leak_end`, `C.cert_leak_panic`, `C.cert3_safe`, `C.cert3_race`, `C.cert3_leak`) |
 | `C/Complete.lean`, `C/Complete3.lean` | conditional certificates: the claims for every completion of a program with assumed functions (`C.certOK2BA`, `C.cert_safe_cond`, `C.certOK3BA`, `C.cert3_safe_cond`) |
+| `C/CertG.lean`, `C/CapsG.lean` | a program with module globals set at start: `C.certOKGB` and `C.certOKGBA`, the claims `C.ClaimG` over A3.6's make phase, each `make` on one thread (`C.makes_single`), and N.cap's `C.capsG_runs` |
 | `C/Caps.lean`, `C/Caps3.lean` | N.cap: `C.capsOKB`, `C.caps_runs`, `C.caps3_runs` |
 | `C/*Witness.lean`, `C/A2Glue.lean` | checker runs on witness programs |
 

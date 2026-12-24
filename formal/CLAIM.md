@@ -352,10 +352,16 @@ is not trusted for it.
 
 Hypotheses and limits:
 
-- The claims are about the runs of a call of `main` from the empty store.
-  A program whose binary runs code outside that call is not certified: a
-  module global set at start by a function (`C.Elab.topLineOk`); a handle
-  type of the program's own with a copy, share, trace or crossing hook
+- The claims are about the runs of a call of `main` from the empty store,
+  or, for a program with module globals set at start by a function, about
+  the run of each such function in the binary's order (`A3.Made`) and the
+  runs of `main` from every start they can leave (`C.ClaimG`, AGORA-1639).
+  Its leak claim leaves what the globals reach (`A3.NoLeak`), which the
+  binary never releases either. A function that makes a global runs on one
+  thread: the verdict asks it of the term (`C.makesOKB`), and nurl-cert of
+  the core IR, for the functions the term only assumes.
+  A program whose binary runs other code outside `main` is not certified: a
+  handle type of the program's own with a copy, share, trace or crossing hook
   (`C.Elab.dName`). An `unsafe` function of the program's own is a stub,
   and every claim is `assumed` on its rows (`C.Elab.unsafeOk`).
 - A number the model does not track is any value (`A2.Expr.any`), so a
