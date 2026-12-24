@@ -41,6 +41,11 @@ LABELS = ["a", "b", "c"]
 QTYPES = ["A", "AAAA", "TXT", "MX", "NS", "CNAME", "SOA", "SRV", "DS", "TYPE65280", "CAA", "PTR", "NAPTR", "TLSA", "HINFO", "SSHFP"]
 
 
+# the types dnsd reads in a text form of their own (src/rdata.nu)
+READ = set("""A NS CNAME SOA PTR HINFO MX TXT RP AFSDB AAAA SRV NAPTR KX DS SSHFP DNSKEY TLSA SMIMEA CDS CDNSKEY OPENPGPKEY SPF URI
+CAA""".split())
+
+
 def all_names(depth, labels):
     out = [()]
     level = [()]
@@ -186,12 +191,17 @@ class FileZone:
         signed = {dns.rdatatype.RRSIG, dns.rdatatype.NSEC, dns.rdatatype.NSEC3, dns.rdatatype.NSEC3PARAM, dns.rdatatype.ZONEMD}
         z = dns.zone.from_file(path, origin=self.apex, relativize=False)
         records = [(n, rds.ttl, rds.rdtype, rd) for n, rds in z.iterate_rdatasets() if rds.rdtype not in signed for rd in rds]
-        self.text = "".join(f"{n} {ttl} IN {dns.rdatatype.to_text(t)} {rd.to_text()}\n" for n, ttl, t, rd in records)
+        self.text = "".join(f"{n} {ttl} IN {self.data(t, rd)}\n" for n, ttl, t, rd in records)
         owners = sorted({n.to_text().lower() for n, *_ in records})
         types = ["A", "AAAA", "NS", "DS", "SOA", "TXT", "MX"]
         self.asks = [(n, t) for n in owners for t in rng.sample(types, 3) + ["NS"]]
         for n in owners:
             self.asks += [("www." + n.lstrip("."), rng.choice(types)), ("".join(rng.choice("abcxyz-") for _ in range(6)) + "." + self.apex.lstrip("."), rng.choice(types))]
+
+    def data(self, t, rd):
+        """Type and data as text where dnsd reads that, else by RFC 3597."""
+        name = dns.rdatatype.to_text(t)
+        return f"{name} {rd.to_text()}" if name in READ else f"TYPE{int(t)} {rd.to_generic().to_text()}"
 
     def file(self):
         return self.text
@@ -275,10 +285,11 @@ def ask_reference(port, queries):
     out = ask_server(port, queries)
     for _ in range(5):
         missing = [i for i, a in enumerate(out) if a is None]
-        if not missing:
-            return out
-        for i, a in zip(missing, ask_server(port, [queries[i] for i in missing])):
+        for i, a in zip(missing, ask_server(port, [queries[i] for i in missing]) if missing else []):
             out[i] = a
+    missing = [i for i, a in enumerate(out) if a is None]
+    if not missing:
+        return out
     raise SystemExit(f"the server on port {port} does not answer {len(missing)} queries, the first {queries[missing[0]].hex()}")
 
 

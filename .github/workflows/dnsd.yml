@@ -1,9 +1,8 @@
 name: dnsd
 
-# packages/dnsd, the DNS server with a certificate: what its engine answers,
-# and that its certificate says exactly what the package's README says of it
-# (tests/certify_test.sh: M.safe, M.leak and N.cap proved, the kernel builds
-# the term, every function proved, nothing assumed, `nurl verify` passes).
+# packages/dnsd, the DNS server with a certificate: what it answers, how its
+# sockets behave, and that the certificates of the engine and of the server say
+# exactly what the package's README says of them (tests/certify_test.sh).
 # Runs when the package changes, and every night against main: what changes
 # in the language, the standard library or the certifier is seen there, and
 # holds up nobody's pull request.
@@ -34,9 +33,9 @@ permissions:
 
 jobs:
   engine:
-    name: the engine's answers and its certificate
+    name: the answers, the sockets, the certificates
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       # (main's build of the proofs, as certify.yml saves it; lake builds what changed)
@@ -49,7 +48,14 @@ jobs:
             formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
       - name: Clang, Lean, the checker's proofs, the toolchain, nurl-cert (tests/ci_setup.sh)
         run: packages/dnsd/tests/ci_setup.sh
-      - name: The certificate (tests/certify_test.sh)
+      - name: Swap, since the server's certificate takes 14 of the machine's 16 GB
+        run: |
+          sudo fallocate -l 8G /swap.dnsd
+          sudo chmod 600 /swap.dnsd
+          sudo mkswap -q /swap.dnsd
+          sudo swapon /swap.dnsd
+          free -m
+      - name: The certificates (tests/certify_test.sh)
         shell: bash
         env:
           OUT: ${{ github.workspace }}/build/dnsd
@@ -75,21 +81,31 @@ jobs:
         run: |
           curl -fsS --retry 5 --retry-delay 10 -o root.zone https://www.internic.net/domain/root.zone
           python3 packages/dnsd/tests/differential.py --engine build/dnsd/engine --zone . root.zone
-      - name: Broken requests and zone files under the sanitizers (tests/fuzz.py)
+      - name: The server's sockets (tests/server_test.py), as root for --user and port 0
+        run: sudo python3 packages/dnsd/tests/server_test.py build/dnsd/server
+      - name: Floods, slow clients and packet loss (tests/load_test.py)
+        run: |
+          python3 packages/dnsd/tests/load_test.py build/dnsd/server --seconds 30 --p99 200
+          sudo python3 packages/dnsd/tests/load_test.py build/dnsd/server --seconds 20 --loss 0.05
+      - name: All of it under the sanitizers, and broken requests, zone files and TCP streams (tests/fuzz.py)
         shell: bash
         env:
           NURL_STDLIB: ${{ github.workspace }}
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
         run: |
-          (cd packages/dnsd && NURL_SAN=1 ../../nurl.sh src/engine.nu ../../build/dnsd/engine_san)
-          python3 packages/dnsd/tests/zone_test.py build/dnsd/engine_san
-          python3 packages/dnsd/tests/answer_test.py build/dnsd/engine_san
-          python3 packages/dnsd/tests/fuzz.py --engine build/dnsd/engine_san --requests 100000 --zones 2000
+          cd packages/dnsd
+          NURL_SAN=1 ../../nurl.sh src/engine.nu ../../build/dnsd/engine_san
+          NURL_SAN=1 ../../nurl.sh src/main.nu ../../build/dnsd/server_san
+          python3 tests/zone_test.py ../../build/dnsd/engine_san
+          python3 tests/answer_test.py ../../build/dnsd/engine_san
+          python3 tests/server_test.py ../../build/dnsd/server_san
+          python3 tests/fuzz.py --engine ../../build/dnsd/engine_san --server ../../build/dnsd/server_san \
+              --requests 100000 --zones 2000 --connections 5000
       - name: Mistakes put in on purpose are refused (tests/mutants.py)
         run: python3 packages/dnsd/tests/mutants.py
-      - name: Pack the binary and its bundle
-        if: ${{ !cancelled() && hashFiles('build/dnsd/engine.cert/manifest.json') != '' }}
-        run: tar -C build/dnsd -czf dnsd-certificate.tar.gz engine engine.cert
+      - name: Pack the binaries and their bundles
+        if: ${{ !cancelled() && hashFiles('build/dnsd/server.cert/manifest.json') != '' }}
+        run: tar -C build/dnsd -czf dnsd-certificate.tar.gz engine engine.cert server server.cert
       - name: Ship them
         if: ${{ !cancelled() && hashFiles('dnsd-certificate.tar.gz') != '' }}
         uses: actions/upload-artifact@v4
@@ -102,7 +118,7 @@ jobs:
   verify:
     # What anybody can do with what is shipped: a machine that did not make the
     # certificate checks the bundle and the binary.
-    name: the shipped bundle and binary, verified on another machine
+    name: the shipped bundles and binaries, verified on another machine
     needs: engine
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -122,6 +138,12 @@ jobs:
         with:
           name: dnsd-certificate
           path: shipped
+      - name: Swap, as above
+        run: |
+          sudo fallocate -l 8G /swap.dnsd
+          sudo chmod 600 /swap.dnsd
+          sudo mkswap -q /swap.dnsd
+          sudo swapon /swap.dnsd
       - name: nurl verify
         env:
           NURL_STDLIB: ${{ github.workspace }}
@@ -131,3 +153,4 @@ jobs:
           tar -C shipped -xzf shipped/dnsd-certificate.tar.gz
           cd packages/dnsd
           ../../nurl.sh verify ../../shipped/engine.cert --binary ../../shipped/engine
+          ../../nurl.sh verify ../../shipped/server.cert --binary ../../shipped/server
