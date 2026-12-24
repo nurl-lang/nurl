@@ -101,7 +101,10 @@ $ `pgwire.nu`
         ? & == oid PG_INT2 == n 2 { ^ @ !?i PgError { T @ ?i { T ( pgw_i16 . w data off ) } } } {}
         ? & == oid PG_OID == n 4 { ^ @ !?i PgError { T @ ?i { T ( pgw_u32 . w data off ) } } } {}
     } {
-        ?? ( pgw_parse_int ( slice_window [u] . w data off n ) ) { T x → { ^ @ !?i PgError { T @ ?i { T x } } } F → {} }
+        // (A float is none, however it came and whatever it is.)
+        ? & != . c oid PG_FLOAT8 != . c oid PG_FLOAT4 {
+            ?? ( pgw_parse_int ( slice_window [u] . w data off n ) ) { T x → { ^ @ !?i PgError { T @ ?i { T x } } } F → {} }
+        } {}
     }
     ^ @ !?i PgError { F ( _pg_not w col `an integer of 64 bits` ) }
 }
@@ -218,6 +221,10 @@ $ `pgwire.nu`
         : i d ( pgw_i32 . w data ( __pg_off w col ) )
         ? | == d 2147483647 == d -2147483648 { ^ @ !?i PgError { F ( _pg_not w col `a finite date` ) } } {}
         ^ @ !?i PgError { T @ ?i { T + d PG_EPOCH_DAYS } }
+    } {}
+    ? & & == . c fmt 0 == . c oid PG_DATE >= ( __pg_len w col ) 0 {
+        ?? ( pgw_parse_date ( _pg_cell w col ) ) { T d → { ^ @ !?i PgError { T @ ?i { T d } } } F → {} }
+        ^ @ !?i PgError { F ( _pg_not w col `a finite date` ) }
     } {}
     ?? \ ( pg_get_ts w col ) {
         T us → { ^ @ !?i PgError { T @ ?i { T ( pgw_floor_div us 86400000000 ) } } }

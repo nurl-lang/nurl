@@ -38,7 +38,8 @@ $ `row.nu`
         }
     } {
         : ( Slice u ) b ( _pg_cell w col )
-        ? ( __pg_plain_number b ) {
+        : i oid ( _pg_cell_oid w col )
+        ? & & != oid PG_FLOAT8 != oid PG_FLOAT4 ( __pg_plain_number b ) {
             : String t ( string_with_cap ( slice_len [u] b ) )
             ( string_push_window t b 0 ( slice_len [u] b ) )
             ?? ( dec_from_string ( string_data t ) ) { T d → { ^ @ !?Decimal PgError { T @ ?Decimal { T d } } } F _ → {} }

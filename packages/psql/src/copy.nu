@@ -403,7 +403,7 @@ $ `word.nu`
         ^ T
     } {}
     ( vec_clear [u] form )
-    ( pgw_put_param form x 0 )
+    ( pgw_put_as_text form x oid )
     : ( Slice u ) b ( slice_from_vec [u] form )
     : i n ( slice_len [u] b )
     : ~ i k 4

@@ -268,6 +268,19 @@ $ `src/pg.nu`
         }
         F e → { ( said e ) ( ok `array: of every type` F ) }
     }
+    // The farthest dates, and what a float is not, as text and in binary.
+    ?? ( pg_query s `SELECT ARRAY['5874897-12-31'::date, '4714-11-24 BC', '-infinity'], '5874897-12-31'::date, '4714-11-24 BC'::date, ARRAY[2.0::float8], 2.0::float8, ARRAY[2.0::float4]` [PgVal |] ) {
+        T r → {
+            : PgRow w ( pg_row r 0 )
+            : PgArray far ( got_array w 0 )
+            : PgRow e ( pg_elems far )
+            ( ok `array: the first and the last date there is` & & == ( day_of e 0 ) ( day_of w 1 ) == ( day_of e 1 ) ( day_of w 2 ) & & > ( day_of w 1 ) 2000000000 < ( day_of w 2 ) -2000000 == ( day_of e 2 ) -1 )
+            : PgArray f8 ( got_array w 3 )
+            : PgArray f4 ( got_array w 5 )
+            ( ok `a float is no decimal and no integer, however it comes` & & & ( refused [? Decimal] ( pg_get_dec ( pg_elems f8 ) 0 ) ) ( refused [? Decimal] ( pg_get_dec w 4 ) ) & ( refused [? Decimal] ( pg_get_dec ( pg_elems f4 ) 0 ) ) ( refused [? i] ( pg_get_i ( pg_elems f8 ) 0 ) ) ( refused [? i] ( pg_get_i w 4 ) ) )
+        }
+        F e → { ( said e ) ( ok `array: the first and the last date there is` F ) }
+    }
     // Bytes for a uuid, and a date for a timestamptz: as when they are sent alone.
     : ( Vec PgVal ) uuids ( vec_new [PgVal] )
     ( vec_push [PgVal] uuids ( pg_bytes ( vec_zeroed [u] 16 ) ) )
@@ -279,6 +292,23 @@ $ `src/pg.nu`
         T r → { ( ok `array: a uuid by its bytes, and a date as a time, whatever the zone` ?? ( pg_get_b ( pg_row r 0 ) 0 ) { T o → ?? o { T x → x F → F } F _ → F } ) }
         F e → { ( said e ) ( ok `array: a uuid by its bytes, and a date as a time` F ) }
     }
+    // The same through COPY, as text, which a numeric makes of it.
+    : !i PgError copied ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : i _made \ ( pg_exec t `CREATE TEMP TABLE nurl_zone (n numeric, at timestamptz, ats timestamptz[], ids uuid[]) ON COMMIT DROP` [PgVal |] )
+        : ~ PgCopyIn c \ ( pg_copy_rows t `nurl_zone` `n, at, ats, ids` )
+        ( pg_put_s c `1` ) ( pg_put_date c 0 )
+        : ( Vec PgVal ) day ( vec_new [PgVal] )
+        ( vec_push [PgVal] day ( pg_date 0 ) )
+        ( pg_put c ( pg_array day ) )
+        : ( Vec PgVal ) id ( vec_new [PgVal] )
+        ( vec_push [PgVal] id ( pg_bytes ( vec_zeroed [u] 16 ) ) )
+        ( pg_put c ( pg_array id ) )
+        \ ( pg_row_end c )
+        : i _n \ ( pg_copy_end c )
+        : PgResult r \ ( pg_query t `SELECT count(*) FROM nurl_zone WHERE at = 'epoch' AND ats = ARRAY['epoch'::timestamptz] AND ids = ARRAY['00000000-0000-0000-0000-000000000000'::uuid]` [PgVal |] )
+        ^ @ !i PgError { T ?? \ ( pg_get_i ( pg_row r 0 ) 0 ) { T x → x F → 0 } }
+    } )
+    ( ok `COPY as text: a date as a time, alone and in an array, and uuids by their bytes` ( gave copied 1 ) )
     ?? ( pg_script s `RESET timezone` ) { T _ → {} F e → { ( said e ) } }
     ?? ( pg_query s `SELECT '{(1,1),(0,0)}'::box[], '{}'::json, '{a}'::text, 5::int4, '{[1,5),[7,9)}'::int4multirange, '{1,2,3}'::line` [PgVal |] ) {
         T r → {
@@ -319,6 +349,9 @@ $ `src/pg.nu`
         F e → { ( said e ) ( ok `types: read` F ) }
     }
 }
+
+// Its days, -1 for none.
+@ day_of PgRow w i col → i { ^ ?? ( pg_get_date w col ) { T o → ?? o { T x → x F → -1 } F _ → -1 } }
 
 @ inf PgRow w i col → i { ^ ?? ( pg_infinity w col ) { T x → x F _ → 9 } }
 
