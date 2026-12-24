@@ -50,8 +50,12 @@ $ `proc.nu`
                 }
                 : i len ( vec_len [u] got )
                 ? == len 0 { ^ done } {}
-                ? ! ( mem_write . p m + buf done ( slice_from_vec [u] got ) mapping ) { ^ ? > done 0 done - 0 EFAULT } {}
-                = done + done len
+                // up to where the program may write, a short read
+                : i fits ? mapping len ( mem_reach . p m + buf done len PG_W )
+                ? < fits len { ( vec_truncate [u] got fits ) } {}
+                ? | == fits 0 ! ( mem_write . p m + buf done ( slice_from_vec [u] got ) mapping ) { ^ ? > done 0 done - 0 EFAULT } {}
+                = done + done fits
+                ? < fits len { ^ done } {}
             }
             ^ done
         }
@@ -100,7 +104,8 @@ $ `proc.nu`
 // All pieces are looked at before the first is moved; a length nobody could
 // move is cut before that when its piece is the only one, as Linux does it.
 @ sys_vector Proc p i fd i iov i cnt b write → i {
-    ? == ( fd_kind p fd ) FD_FREE { ^ - 0 EBADF } {}
+    : i kind ( fd_kind p fd )
+    ? ? write & != kind FD_OUT != kind FD_ERR & != kind FD_IN != kind FD_FILE { ^ - 0 EBADF } {}
     ? | < cnt 0 > cnt 1024 { ^ - 0 EINVAL } {}
     : ( Vec u ) raw ( vec_new [u] )
     ? ! ( mem_read . p m iov * cnt 16 raw ) { ^ - 0 EFAULT } {}

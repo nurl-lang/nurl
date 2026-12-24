@@ -17,8 +17,8 @@ cd "$WORK"
 mkdir -p dir/sub
 printf 'hello, file\nsecond line\n' > dir/f.txt
 head -c 10000 /dev/zero | tr '\0' z > dir/big
-# futex words, signals, kill, clocks, memory, files
-for group in w s k c m f; do
+# futex words, signals, kill, clocks, memory, mapped files, files
+for group in w s k c m b f; do
     for seed in ${CALLS_SEEDS:-1 2 3 4 5 6 7 8}; do
         n=${CALLS_N:-500}
         timeout 100 "$@" "$group" "$seed" "$n" < /dev/null > out || { echo "calls.sh: $group $seed ended with $?" >&2; exit 1; }

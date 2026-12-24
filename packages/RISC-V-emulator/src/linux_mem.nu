@@ -89,6 +89,8 @@ $ `linux_file.nu`
     : i type & flags 15
     ? ! | | == type MAP_SHARED == type 2 & == type 3 ! anon { ^ - 0 EINVAL } {}
     ? < off 0 { ^ - 0 EINVAL } {}
+    // the last looks at the flags, and knows those Linux had before it
+    ? & == type 3 != & flags ~ 2080897331 0 { ^ - 0 ENOTSUP } {}
     // files are for reading: no writes that others are to see
     ? & ! anon & != type 2 != 0 & prot 2 { ^ - 0 EACCES } {}
     // a hint is an address on a page
@@ -183,7 +185,7 @@ $ `linux_file.nu`
 @ __one_mapping Proc p i va i len → b {
     : ~ i pg >> va PAGE_LOG2
     : i end + pg >> len PAGE_LOG2
-    : i kind | 7 | PG_FILE PG_SHARED
+    : i kind | | 7 PG_MAP | PG_FILE PG_SHARED
     : i first & ( cg . . p m pages pg ) kind
     ~ < pg end {
         ? != first & ( cg . . p m pages pg ) kind { ^ F } {}

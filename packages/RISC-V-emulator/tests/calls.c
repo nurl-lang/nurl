@@ -9,8 +9,11 @@
 // It runs in a directory where calls.sh has made `dir`. Left out is what
 // depends on the kernel's state or its configuration: whether two neighbouring
 // private mappings have become one, a second view of shared memory, clocks
-// that take hardware to wake up. ENOTDIR is taken for ENOENT, for the emulator
-// does not say what stands in the way.
+// that take hardware to wake up; and mappings past a file's end. ENOTDIR is
+// taken for ENOENT, for the emulator does not say what stands in the way.
+//
+// Every random number is drawn in a statement of its own, so that no compiler
+// can draw them in another order.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,6 +64,7 @@ static uint64_t rnd(void) {
 #define word ((L *)BUF)
 #define NOWHERE PICK(0, 1, 8, -1, -8, 1L << 48, ARENA, ARENA + 4096, ARENA + 1, 0xa000000L)
 static L place(L off) { return rnd() % 8 ? BUF + off : NOWHERE; }
+static int often(int n) { return rnd() % n != 0; }
 
 static L call(const char *name, L n, int args, L a, L b, L c, L d, L e, L f) {
     L v[] = {a, b, c, d, e, f}, r = ask(n, a, b, c, d, e, f);
@@ -74,17 +78,17 @@ static void futexes(void) {
     *(int *)mem = 7;
     word[8] = 0;
     word[9] = PICK(0, 5, -1, 1000000000, 999999999);
-    L op = PICK(0, 1, 2, 3, 4, 9, 10, 14, 15, 99) | PICK(0, 128, 128, 256, 384, 1024), kind = op & 127;
-    L at = PICK(0, 0, 1, 2, 4) + (rnd() % 6 ? BUF : NOWHERE), val = PICK(7, 7, 8, 0, -1, 1);
-    L time = rnd() % 3 ? BUF + 64 : NOWHERE, other = PICK(0, 4, 2) + place(16);
+    L kind = PICK(0, 1, 2, 3, 4, 9, 10, 14, 15, 99), flags = PICK(0, 128, 128, 256, 384, 1024);
+    L off = PICK(0, 0, 1, 2, 4), at = often(6) ? BUF : NOWHERE, val = PICK(7, 7, 8, 0, -1, 1);
+    L time = often(3) ? BUF + 64 : NOWHERE, off2 = PICK(0, 4, 2), other = place(16), last = PICK(7, 7, 0, 1, -1, 8);
     if (kind == 3 || kind == 4) time = PICK(0, 1, -1, 5);
     // without a time it would wait for good
     if ((kind == 0 || kind == 9) && time == 0) time = 1;
-    if (kind != 2) call("futex", 98, 6, at, op, val, time, other, PICK(7, 7, 0, 1, -1, 8));
+    if (kind != 2) call("futex", 98, 6, at + off, kind | flags, val, time, other + off2, last);
 }
 
 static void signals(void) {
-    L new = rnd() % 3 ? BUF : NOWHERE, old = rnd() % 3 ? BUF + 256 : NOWHERE, size = PICK(8, 8, 8, 8, 16, 4, 0);
+    L new = often(3) ? BUF : NOWHERE, old = often(3) ? BUF + 256 : NOWHERE, size = PICK(8, 8, 8, 8, 16, 4, 0);
     word[2] = 0;
     word[1] = PICK(0, 0x10000000, 4);
     word[SA_MASK] = PICK(-1, 0, 0x40100, 5);
@@ -110,7 +114,7 @@ static void kills(void) {
 }
 
 static void clocks(void) {
-    L clock = PICK(0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, -1, -2, -6, 100), at = rnd() % 3 ? BUF : NOWHERE;
+    L clock = PICK(0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, -1, -2, -6, 100), at = often(3) ? BUF : NOWHERE, out = place(1024), pid, n, flags;
     word[0] = PICK(0, 0, -1);
     word[1] = PICK(0, 5, -1, 1000000000, 999);
     switch (rnd() % 9) {
@@ -122,27 +126,49 @@ static void clocks(void) {
         break;
     case 3: call("nanosleep", 101, 2, at, BUF + 64, 0, 0, 0, 0); break;
     case 4: call("gettimeofday", 169, 2, at, PICK(0, BUF + 128, BUF + 128, 1), 0, 0, 0, 0); break;
-    case 5: call("prlimit64", 261, 4, PICK(0, 0, 1234567, -1), PICK(3, 16, -1), 0, place(64), 0, 0); break;
-    case 6: call("getrandom", 278, 3, place(1024), PICK(0, 1, 256, 5000, -1), PICK(0, 1, 2, 4, 6, 3, 5, 8, -1), 0, 0, 0); break;
-    case 7: call("sched_getaffinity", 123, 3, PICK(0, 1234567), PICK(0, 1, 4, 7), place(1024), 0, 0, 0); break;
-    default: call("ioctl", 29, 3, PICK(-1, 1000, 77, 1L << 32 | 1000), PICK(0x5413, 0x5401, 0, -1), place(1024), 0, 0, 0);
+    case 5:
+        pid = PICK(0, 0, 1234567, -1);
+        n = PICK(3, 16, -1);
+        call("prlimit64", 261, 4, pid, n, 0, out, 0, 0);
+        break;
+    case 6:
+        n = PICK(0, 1, 256, 5000, -1);
+        flags = PICK(0, 1, 2, 4, 6, 3, 5, 8, -1);
+        call("getrandom", 278, 3, out, n, flags, 0, 0, 0);
+        break;
+    case 7:
+        pid = PICK(0, 1234567);
+        n = PICK(0, 1, 4, 7);
+        call("sched_getaffinity", 123, 3, pid, n, out, 0, 0, 0);
+        break;
+    default:
+        pid = PICK(-1, 1000, 77, 1L << 32 | 1000);
+        n = PICK(0x5413, 0x5401, 0, -1);
+        call("ioctl", 29, 3, pid, n, out, 0, 0, 0);
     }
 }
 
-// What may be done with each page of the arena: ask rt_sigprocmask to read it,
-// then to write it.
+// What may be done with each page of the arena, and its first word: ask
+// rt_sigprocmask to read it, then to write it.
 static void pages(void) {
     for (int k = 0; k < PAGES; k++) {
-        L at = ARENA + 4096 * k;
-        putchar(ask(135, 0, at, 0, 8, 0, 0) ? '.' : ask(135, 0, 0, at, 8, 0, 0) ? 'r' : 'w');
+        L at = ARENA + 4096 * k, was = 0;
+        if (ask(135, 0, at, 0, 8, 0, 0)) {
+            putchar('.');
+            continue;
+        }
+        was = *(L *)at;
+        int shut = ask(135, 0, 0, at, 8, 0, 0) != 0;
+        if (!shut) *(L *)at = was;
+        printf("%c%lx ", shut ? 'r' : 'w', was);
     }
     putchar('\n');
 }
 
 static void memory(int round, int shared) {
     int what = rnd() % 6;
-    L at = ARENA + 4096 * (rnd() % PAGES) + PICK(0, 0, 0, 0, 0, 0, 1, 2048), len = PICK(4096, 8192, 12288, 1, 5000, 4096 * 5, 0, 4096, 8192);
-    if (rnd() % 40 == 0 && what != 4) len = PICK(-1, -4096, 1L << 62);
+    L page = rnd() % PAGES, at = ARENA + 4096 * page + PICK(0, 0, 0, 0, 0, 0, 1, 2048), len = PICK(4096, 8192, 12288, 1, 5000, 4096 * 5, 0, 4096, 8192);
+    if (!often(40) && what != 4) len = PICK(-1, -4096, 1L << 62);
     if (what < 2) {
         L flags = PICK(0x32, 0x32, 0x32, 0x31, 0x100032, 0x30, 0x33, 0x34, 0x10, 0x8032), prot = PICK(0, 1, 3, 3, 3, 5, 7, 2, 8, 16, 0x1000003);
         if (!shared && flags & 1) flags ^= 3;
@@ -157,19 +183,34 @@ static void memory(int round, int shared) {
     } else {
         L to = PICK(4096, 8192, 12288, 0, 1, 5000, 4096 * 5);
         if (len <= 0) len = 1;
-        if ((unsigned long)to > (unsigned long)len) {
+        if (to > len) {
             if (shared) return;
-            len = 1;
+            // over several pages only when one of them is missing
+            if (len > 4096 && ask(233, at & -4096, len, 0, 0, 0, 0) == 0) len = 1;
         }
         // of the same number of pages: some kernels do not look at them
         if ((to + 4095) / 4096 != (len + 4095) / 4096) call("mremap", 216, 4, at, len, to, PICK(0, 0, 0, 4, 8), 0, 0);
     }
     pages();
-    for (int k = 0; k < PAGES; k++) {
-        L here = ARENA + 4096 * k;
-        if (!ask(135, 0, here, 0, 8, 0, 0)) printf(" %lx", *(L *)here);
+}
+
+// Mappings of a file of three pages, the last one not full.
+static void mapped(void) {
+    static L file = -1;
+    if (file < 0) file = ask(56, -100, (L)strcpy((char *)mem, "dir/big"), 0, 0, 0, 0);
+    int what = rnd() % 4;
+    L page = rnd() % PAGES, at = ARENA + 4096 * page + PICK(0, 0, 0, 0, 0, 0, 1), off = PICK(0, 0, 4096, 8192, 1, 4097), most = 3 - off / 4096;
+    L len = 4096 * (rnd() % most) + PICK(1, 100, 1500);
+    if (what < 2) {
+        L flags = PICK(1, 2, 2, 3, 3, 0, 4, 8), more = PICK(0, 0, 0, 0x20000, 0x80000000L, 0x80000, 0x100000, 0x800), prot = PICK(0, 1, 1, 1, 3, 5, 2);
+        L from = often(12) ? file : PICK(-1, 0x100000000L | 77, 1000);
+        call("mmap", 222, 6, at, len, prot, flags | more | 16, from, off);
+    } else if (what == 2) {
+        call("munmap", 215, 2, at, len, 0, 0, 0, 0);
+    } else {
+        call("mprotect", 226, 3, at, len, PICK(0, 1, 3, 3, 2, 5), 0, 0, 0);
     }
-    putchar('\n');
+    pages();
 }
 
 static void files(void) {
@@ -177,9 +218,11 @@ static void files(void) {
     enum { DIRS = 10, NAMES = 13 };
     static L open[4] = {-1, -1, -1, -1};
     int slot = rnd() % 4, name = rnd() % NAMES;
-    L fd = rnd() % 8 ? open[slot] : PICK(-1, 1000, 77, 1L << 32 | 1000), len = PICK(0, 1, 5, 100, 9999, 57000, -1, 1L << 62, 1L << 31);
-    L at = place(8192), off = PICK(0, 3, 24, 25, 100, -1, 4096, 1L << 62), path = rnd() % 10 ? (L)names[name] : NOWHERE;
-    switch (rnd() % 10) {
+    L fd = often(8) ? open[slot] : PICK(-1, 1000, 77, 1L << 32 | 1000), len = PICK(0, 1, 5, 100, 9999, 57000, -1, 1L << 62, 1L << 31);
+    L at = place(8192), off = PICK(0, 3, 24, 25, 100, -1, 4096, 1L << 62), path = often(10) ? (L)names[name] : NOWHERE;
+    // nothing is mapped behind the buffer: some reads get as far as its end
+    if (!often(5)) at = BUF + 65536 - PICK(1, 8, 100, 4096, 5000);
+    switch (rnd() % 11) {
     case 0:
     case 1:
         // the emulator opens no directory
@@ -205,17 +248,18 @@ static void files(void) {
         break;
     }
     case 7: {
-        L flags = PICK(0, 0, 0x1000, 0x800, 0x1900, 0x200, 1), from = rnd() % 4 ? -100 : fd;
+        L flags = PICK(0, 0, 0x1000, 0x800, 0x1900, 0x200, 1), from = often(4) ? -100 : fd, out = place(1024);
         // the working directory is not one the emulator was given
         if ((name == 3 || path == 0) && from == -100) return;
         memset(mem + 1024, 0, 144);
         printf("%s ", names[name]);
-        call("fstatat", 79, 4, from, path == (L)names[name] ? (L)strcpy((char *)mem, names[name]) : path, place(1024), flags, 0, 0);
+        call("fstatat", 79, 4, from, path == (L)names[name] ? (L)strcpy((char *)mem, names[name]) : path, out, flags, 0, 0);
         printf("  %o\n", *(int *)(mem + 1024 + ST_MODE) & 0170000);
         break;
     }
-    case 8: {
-        L *piece = word + 256, pieces = PICK(0, 1, 2, 3, 3, 1024, 1025, -1);
+    case 8:
+    case 9: {
+        L *piece = word + 256, pieces = PICK(0, 1, 2, 3, 3, 1024, 1025, -1), table = often(8) ? (L)piece : NOWHERE;
         memset(piece, 0, 6144);
         memset(mem + 8192, 0, 10240);
         for (int k = 0; k < 3; k++) {
@@ -223,7 +267,12 @@ static void files(void) {
             piece[2 * k + 1] = PICK(0, 3, 10, 10, 7, -1, 1L << 62);
             printf("[%lx %lx]", piece[2 * k], piece[2 * k + 1]);
         }
-        call("readv", 65, 3, fd, rnd() % 8 ? (L)piece : NOWHERE, pieces, 0, 0, 0);
+        // the wrong way: from standard output, or to a file that is for reading
+        L way = PICK(0, 0, 0, 1, 2);
+        if (way == 2)
+            call("writev", 66, 3, fd, table, pieces, 0, 0, 0);
+        else
+            call("readv", 65, 3, way ? 1 : fd, table, pieces, 0, 0, 0);
         break;
     }
     default: call("readlinkat", 78, 4, -100, (L)strcpy((char *)mem, names[name]), BUF + 512, PICK(64, 0, -1), 0, 0);
@@ -248,6 +297,7 @@ int main(int argc, char **argv) {
         case 'k': kills(); break;
         case 'c': clocks(); break;
         case 'm': memory(k, seed & 1); break;
+        case 'b': mapped(); break;
         case 'f': files(); break;
         default: return 2;
         }

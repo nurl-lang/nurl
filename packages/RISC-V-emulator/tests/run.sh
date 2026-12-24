@@ -85,11 +85,11 @@ if [ -x "$ZIG" ]; then
     if "$ZIG" cc -target riscv64-linux-musl -mcpu=baseline_rv64 -O1 -static tests/calls.c -o "$OUT/calls" > "$OUT/build.log" 2>&1; then
         # The sanitizers leave the guest a small address space, in which some
         # lengths of the clocks' and files' calls are out of reach.
-        groups=wskcmf
-        [ -z "${NURL_SAN:-}" ] || groups=wskm
+        groups=wskcmbf
+        [ -z "${NURL_SAN:-}" ] || groups=wskmb
         tests/calls.sh "$EMU" --dir dir "$OUT/calls" > "$OUT/calls.txt" &&
             diff <(grep "^[$groups]" tests/golden/calls.txt) <(grep "^[$groups]" "$OUT/calls.txt") \
-            && pass "24000 system calls" || fail "system calls: tests/calls.sh shows the answers with CALLS_SHOW=1"
+            && pass "28000 system calls" || fail "system calls: tests/calls.sh shows the answers with CALLS_SHOW=1"
     else
         cat "$OUT/build.log"; fail "tests/calls.c does not build"
     fi
