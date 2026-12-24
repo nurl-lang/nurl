@@ -1157,13 +1157,29 @@ $ `stdlib/std/source.nu`
     ( die_stmt lex msg )
 }
 
+// What a return says of a lend it cannot copy, in the words of the place that
+// finds it: kept, while `g_nc_words` is set, until the engine - which decides it
+// (g_ret_judged) - has refused that line, and said then for the engine's own.
+: ~ i g_nc_words 0
+: ~ i g_nc_words_n 0
+: ~ i g_nc_words_t 0  // record `k`: `line col file`, a line break, the words
+
+@ __nc_words_keep s file i line i col s msg → v {
+    ? == 0 g_nc_words_t { = g_nc_words_t ( nurl_sym_new ) } {}
+    ( nurl_sym_def g_nc_words_t ( nurl_str_int g_nc_words_n )
+    ( nurl_str_cat4 ( nurl_str_cat3 ( nurl_str_int line ) ` ` ( nurl_str_int col ) ) ( nurl_str_cat ` ` file ) `\n` msg ) )
+    = g_nc_words_n + g_nc_words_n 1
+}
+
 @ own_die_pos i lex i line i col s msg → v {
     ? == 0 g_walk_owns { ^ v } {}
+    ? != 0 g_nc_words { ( __nc_words_keep ( nurl_lex_filename lex ) line col msg ) ^ v } {}
     ( die_pos lex line col msg )
 }
 
 @ own_die_file_pos s file i line i col s msg → v {
     ? == 0 g_walk_owns { ^ v } {}
+    ? != 0 g_nc_words { ( __nc_words_keep file line col msg ) ^ v } {}
     ( die_file_pos file line col msg )
 }
 
@@ -9002,6 +9018,20 @@ unsafe @ __arg_lend_root i syms → s {
     ^ F
 }
 
+// Is all the last call may lend a local of this frame that owns its value? (None
+// of it a parameter's, or a name that may stand for one.)
+@ __call_lends_locals_only i syms → b {
+    : ~ s ids ( nurl_sym_get syms `__last_call_lend_idents__` )
+    ? | == 0 ( nurl_str_len ids ) ( __call_lends_unnamed syms ) { ^ F } {}
+    ~ != 0 ( nurl_str_len ids ) {
+        : s id ( str_first_word ids ) = ids ( str_skip_word ids )
+        : s up ( mem_udrop_ptr_of syms id )
+        ? | | == 0 ( nurl_str_len up ) | != 0 ( nurl_sym_len2 syms up `__pname` ) != 0 ( nurl_sym_len2 syms up `__optparam` )
+        | != 0 ( nurl_sym_len2 syms up `__alias` ) && != 0 ( nurl_sym_len2 syms up `__sborrow` ) ! ( __binding_owned_now syms up ) { ^ F } {}
+    }
+    ^ T
+}
+
 // May the last call lend an argument that is no name - a value block, a field?
 @ __call_lends_unnamed i syms → b {
     : s callee ( nurl_sym_get syms `__last_call_name__` )
@@ -9256,6 +9286,7 @@ unsafe @ __arg_lend_root i syms → s {
 : ~ i g_rs_stamp 0  // …that walk's number, in the bits above RS_ALL
 : ~ i g_rs_fn -1  // per site: its function
 : ~ i g_rs_of -1  // per function: what all its sites do, or-ed (eng_sites_by_fn)
+: ~ s g_ret_const_bit ``  // the ownership bit of the `^` being compiled, where it is a constant of the module's end: does this function take the parameter over
 : ~ i g_rs_told -1  // the sites whose answer codegen has per run, from a join's arms or a drop flag (an im_ map)
 : ~ b g_tr_selected F  // eng_transfer found a returned value to be, on some path, an owner of the frame's that holds something
 : ~ b g_tr_taken F  // the value handed back is, on some path, a parameter this function takes over
@@ -10554,6 +10585,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         ( nurl_sym_set_deep syms `__fn_ret_asks__` `1` )
     } {}
     : i __ret_site_n g_ret_gate
+    = g_ret_const_bit ``
     = g_ret_vpos __rvp0 = g_ret_vlex __rvl0
     = g_ret_call_at __rca0
     = g_ret_lit_pos __rlp0 = g_ret_lit_lex __rll0
@@ -10618,7 +10650,9 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         ^ val
     } {}
     = g_ret_judged ? ( __eng_says_returns ) __ret_site_n 0
-    ? == 0 g_ret_judged { ( __nc_ret_check lex syms ( nurl_get_last_type ) ret_eff_tt ret_first_val bck_line ) } {}
+    = g_nc_words ? != 0 g_ret_judged 1 0
+    ( __nc_ret_check lex syms ( nurl_get_last_type ) ret_eff_tt ret_first_val bck_line )
+    = g_nc_words 0
     // (…and a binding of what a call may lend out of a local: judged as
     // `^ ( g x )` is, agora #200.)
     ? & != 0 g_ncl_n ( is_ident_tok ret_first_tt ) {
@@ -10632,9 +10666,11 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // …and a join that lent, on some path, a field of a value this frame
     // releases on the way out (g_join_flends; agora #178): copied below
     // when it can be, refused when it cannot (by the engine, in safe code).
-    ? & & && == 0 g_ret_judged | == ret_eff_tt TT_QUEST == ret_eff_tt TT_QUESTQUEST != 0 g_join_flends ! ( __clone_supported ( nurl_get_last_type ) syms ) {
+    ? & & | == ret_eff_tt TT_QUEST == ret_eff_tt TT_QUESTQUEST != 0 g_join_flends ! ( __clone_supported ( nurl_get_last_type ) syms ) {
+        = g_nc_words ? != 0 g_ret_judged 1 0
         ( own_die_pos lex bck_line __ret_col ( nurl_str_cat3 `this hands back, on one of its paths, a field of a value this function releases, fields and all, on the way out; a '` ( llvm_to_nurl ( nurl_get_last_type ) )
         `' cannot be copied out of it — the field would be released with it under the caller. Keep the value in a binding of its own and hand that back, or hand back the whole of it.` ) )
+        = g_nc_words 0
     } {}
     // What a view handed back came from (the walk checks it points into
     // nothing this function releases on its way out).
@@ -11231,6 +11267,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
             ( __record_param_idx syms `__fn_retpart__` rpf_pn )
             = ret_field_copy T
             = hbit own
+            = g_ret_const_bit ( nurl_str_cat own `` )
         } {
             // (…and a slice field of a local struct this function releases
             // on the way out, `^ . q xs`: taken — the field is left empty,
@@ -12387,7 +12424,9 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // auto-drop a `:`-binding off it. (Unless it was copied on the way out.)
     // (…not a slice taken out of a temporary by its read, ret_tf_slice: the
     // read's flag answers for it, as for a String taken so; agora #936.)
-    ? & & & & != 0 ( nurl_sym_len syms `__last_value_borrow__` ) ! ret_owned_param ! ret_call_copied ! ret_pl_copied ! ret_tf_slice
+    // (…nor what a call lends of this function's own locals: the engine has it
+    // handed over or copied, and nothing of it is a caller's.)
+    ? & & & & && != 0 ( nurl_sym_len syms `__last_value_borrow__` ) ! && && != 0 __ret_site_n ret_is_direct_call ( __call_lends_locals_only syms ) ! ret_owned_param ! ret_call_copied ! ret_pl_copied ! ret_tf_slice
     { ( nurl_sym_set_deep syms `__fn_ret_borrow__` `1` )
         ? ! ( mem_ret_borrow_of_params syms ret_first_tt ) { ( nurl_sym_set_deep syms `__fn_ret_borrow_x__` `1` ) } {}
         // (`^ ( g x )` hands back what g did: owned exactly when g's own
@@ -35154,6 +35193,41 @@ unsafe @ eng_print_types → v {
 // The engine, on the module the walk just compiled: what it says goes
 // after the IR's own text. `eng verdict` is `runs-clean`, `rejected`, or
 // `skip` with the reason; `eng err` a finding (function, line, message).
+// Did the engine refuse line `line` of `file` for a lend that has no copy, or
+// that ends with the frame?
+@ eng_refused_lend s file i line → b {
+    : ~ i f 0
+    ~ < f ( ef_n ) {
+        : i errs ( wv_at g_fe f )
+        ? >= errs 0 {
+            : ~ i k 0
+            ~ < k ( wv_len errs ) {
+                : i grp % ( wv_at errs + k 2 ) EG_ADVISED
+                ? && == ( wv_at errs k ) line && | | == grp EG_NOCOPY == grp EG_ESCAPE == grp EG_RETLEND ( seq ( eng_str ( ef_at f EF_FILE ) ) file ) { ^ T } {}
+                = k + k 4
+            }
+        } {}
+        = f + f 1
+    }
+    ^ F
+}
+
+// The words kept for such a refusal (__nc_words_keep), said where it was made:
+// the first of a line.
+@ resolve_nc_words → v {
+    : ~ i k 0
+    ~ < k g_nc_words_n {
+        : s rec ( nurl_sym_get g_nc_words_t ( nurl_str_int k ) )
+        : i nl ( nurl_str_find rec `\n` )
+        : s head ( nurl_str_slice rec 0 nl )
+        : i line ( nurl_str_to_int ( str_first_word head ) )
+        : i col ( nurl_str_to_int ( str_first_word ( str_skip_word head ) ) )
+        : s file ( str_skip_word ( str_skip_word head ) )
+        ? && ! ( walk_err_on file line ) ( eng_refused_lend file line ) { ( bck_emit_error_at file line col ( nurl_str_slice rec + nl 1 - - ( nurl_str_len rec ) nl 1 ) ) } {}
+        = k + k 1
+    }
+}
+
 @ eng_main i syms → v {
     = g_eng_syms syms
     ? >= g_ewl_memo 0 { ( wv_drop g_ewl_memo ) = g_ewl_memo -1 } {}
@@ -35172,9 +35246,10 @@ unsafe @ eng_print_types → v {
         ^
     } {}
     ( eng_check_module )
-    // (…which says whose what each `^` lends is: what codegen would have to
-    // copy there and cannot is refused by it.)
-    ? != 0 g_eng_ans { ( resolve_nc_local_lends syms ) } {}
+    // (…which says whose what each `^` lends is, and whose each function's
+    // result: what codegen would have to copy and cannot is refused by it, and
+    // so is a view of a result that is the call's own.)
+    ? != 0 g_eng_ans { ( eng_sites_by_fn ) ( resolve_nc_local_lends syms ) ( resolve_view_temps syms ) ( resolve_nc_words ) } {}
     ( eng_dump_ops )
     ? != 0 g_eng_dbg { ( eng_dump_summaries ) } {}
     ? != g_eng_skip 0 {
@@ -35285,7 +35360,6 @@ unsafe @ eng_print_types → v {
 @ eng_answers → v {
     ( __eng_answer_list ( nurl_sym_get g_pending_impl `sinkflags` ) T )
     ( __eng_answer_list ( nurl_sym_get g_pending_impl `consumeflags` ) F )
-    ( eng_sites_by_fn )
     ( __eng_answer_retown ( nurl_sym_get g_pending_impl `retownflags` ) )
     ( __eng_answer_ret_sites )
     ( __eng_answer_view ( nurl_sym_get g_pending_impl `viewflags` ) )
@@ -35397,6 +35471,16 @@ unsafe @ eng_print_types → v {
         ? < e n { ( nurl_print ` ` ) } {}
         = p + e 1
     }
+}
+
+// Whose the result of `callee` is (`generic`: asked where the instance has no body
+// of its own), eng_ret_whose's answer: 0 where the engine has none.
+@ eng_result_whose s callee s generic → i {
+    ? == 0 g_eng_ans { ^ 0 } {}
+    : ~ i f ( ef_find ( eng_intern callee ) )
+    ? & < f 0 != 0 ( nurl_str_len generic ) { = f ( ef_find ( eng_intern generic ) ) } {}
+    : i sm ? ( __eng_answers_for f ) ( eng_summary_of ( ef_at f EF_NAME ) ) -1
+    ^ ? < sm 0 0 ( eng_ret_whose f sm )
 }
 
 // The engine's answer for each `@.__nurl_retown` codegen asked for, where it
@@ -41511,6 +41595,14 @@ unsafe @ __fn_lends_arg s fname s ai → b {
     ? ! ( str_contains_word lent arg ) { ^ 0 } {}
     ? & ( seq lent arg ) ( mem_fn_lends_params syms fname T 0 ) { ^ 1 } {}
     ^ 2
+}
+
+// Does the result of `fname` borrow nothing of argument `index`? It borrows
+// nothing at all, or its summary names the parameters it lends and this is none
+// of them.
+@ __ret_borrows_no_arg i syms s fname i index → b {
+    ? == 0 ( nurl_sym_len2 syms fname `__ret_borrow` ) { ^ T } {}
+    ^ && && != 0 ( nurl_sym_len2 syms fname `__body_done` ) == 0 ( nurl_sym_len2 syms fname `__ret_borrow_x` ) == 0 ( mem_fn_lend_kind syms fname index )
 }
 
 @ mem_fn_lend_kind i syms s fname i index → i {
@@ -66205,7 +66297,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         // back: `( copy_of ( string_data ( make ) ) )` — the summaries say
         // the result neither is nor views the argument.)
         : b __dt_fresh & & | | ( __is_handle_ty __crt ) ( __wrap_of_values __crt ) ( __ty_no_address __crt 0 ) == 0 ( nurl_sym_len g_fn_ret_view call_name )
-        == 0 ( nurl_sym_len2 syms call_name `__ret_borrow` )
+        ( __ret_borrows_no_arg syms call_name arg_idx )
         ? | ( __ret_holds_no_address __crt ) __dt_fresh {
             : s __dtw ( nurl_str_cat __dtmp `` )
             : s __dti ( nurl_sym_get syms `__deferred_ids__` )
@@ -112476,7 +112568,11 @@ unsafe @ str_has_index s list i k → b {
 // went on reading the struct this function had already released. (One
 // parked implication says both: resolve_pending_impls keeps a parameter
 // whose callee keeps or takes the argument, and sinks it when it takes it.)
+// (Not an `inout` one, whose place is the caller's all along: the field leaves
+// it and is given another value - `( free . db mem )  = . db mem ( new )` - or
+// its owner is told that it is gone.)
 @ __param_field_taken i syms s pn i pi b decl s cal s fname i aidx → v {
+    ? ( seq ( nurl_sym_get2 syms pn `__inout` ) `1` ) { ^ v } {}
     ? decl { ( mem_record_kept_param syms pn ) ( bck_record_inferred_sink syms pn ) } {
         ( __park_append syms `__fn_pending_sink_impl__` ( nurl_str_cat4 ( nurl_str_int pi ) ` ` cal ( nurl_str_cat4 ` ` fname ` ` ( nurl_str_int aidx ) ) ) )
     }
@@ -128902,6 +128998,14 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
     }
 }
 
+// May the result of the callee `ic` (`ig`: its generic) be its caller's own? The
+// engine's answer, where it has one (AGORA-1577).
+@ __result_may_be_own i syms s ic s ig → b {
+    : i whose ( eng_result_whose ic ig )
+    ? != 0 whose { ^ != whose 2 } {}
+    ^ ( __pair_may_own syms ic ig )
+}
+
 // Did the caller own a temporary a call's result viewed (mem_view_temp_note)?
 // The same answer the temporary's drop condition gives once the constants
 // are final: the inner call's result was its own, the call it was handed to
@@ -128918,13 +129022,13 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
     : s retk ( str_first_word r )
     : i rbar ( nurl_str_find retk `|` )
     ? > rbar 0 {
-        ? ! ( __pair_may_own syms ( nurl_str_slice retk 0 rbar ) ( nurl_str_slice retk + rbar 1 - - ( nurl_str_len retk ) rbar 1 ) ) { ^ F } {}
+        ? ! ( __result_may_be_own syms ( nurl_str_slice retk 0 rbar ) ( nurl_str_slice retk + rbar 1 - - ( nurl_str_len retk ) rbar 1 ) ) { ^ F } {}
     } {}
     ? & ! ( seq retk `true` ) <= rbar 0 {
         : s pair ( __retown_pair retk )
         : s ic ( str_first_word pair )
         : s ig ( str_first_word ( str_skip_word pair ) )
-        ? & & != 0 ( nurl_str_len ic ) ( __callee_lent syms ic ig ) ! | ( __hown_dyn syms ic ) ( __hown_dyn syms ig ) { ^ F } {}
+        ? & != 0 ( nurl_str_len ic ) ! ( __result_may_be_own syms ic ig ) { ^ F } {}
     } {}
     ? ! ( seq shadowed `1` ) {
         : ~ s sinks ( nurl_sym_get g_fn_sink callee )
@@ -134842,7 +134946,12 @@ unsafe @ __jpb_note i cg s up s bit → v {
         ? & & != 0 ( nurl_str_len up ) ( __nc_drop_ty ty ) ( seq ( nurl_sym_get2 syms up `__sborrow` ) `1` ) {
             // (…where the engine answers for what is handed on, the arm lends
             // it, as `. p f` in its place does: who takes it over refuses it.)
-            ? ( __eng_says_returns ) { ^ ( nurl_str_cat `false` `` ) } {}
+            ? ( __eng_says_returns ) {
+                = g_nc_words 1
+                ( __nc_copy_die_of syms retid ty )
+                = g_nc_words 0
+                ^ ( nurl_str_cat `false` `` )
+            } {}
             ( __nc_copy_die_of syms retid ty )
         } {}
         // (…or a `sink` parameter: this function's own, it moves out too —
@@ -135186,8 +135295,12 @@ unsafe @ __jpb_note i cg s up s bit → v {
     // value was moved out or copied on the way here, and the function answers
     // per call. A call's answer is the engine's own.)
     ? & == ( nurl_str_get bit 0 ) 37 == 0 ( nurl_str_len ( __ost_of_bit bit ) ) {
-        ? < g_rs_told 0 { = g_rs_told ( im_new ) } {}
-        ( im_put g_rs_told site 1 )
+        // (…but for the constant that says whether this function takes a
+        // parameter over: the engine's answer already.)
+        ? ! ( seq bit g_ret_const_bit ) {
+            ? < g_rs_told 0 { = g_rs_told ( im_new ) } {}
+            ( im_put g_rs_told site 1 )
+        } {}
         ( nurl_sym_def syms `__ret_bit__` ? < g_ret_sup 0 own ( __and_not cg own ( nurl_str_cat `%r` ( nurl_str_int g_ret_sup ) ) ) )
         ^ out
     } {}
@@ -151457,7 +151570,7 @@ unsafe @ __compile_pipeline s src s path i syms i cg → v {
         ? != 0 g_eng_ans { ( nurl_print_buf_start ) } {}
         ( mem_emit_view_flags syms )
         : s __eans2 ? != 0 g_eng_ans ( nurl_print_buf_stop ) ``
-        ( resolve_view_temps syms )
+        ? == 0 g_eng_ans { ( resolve_view_temps syms ) } {}
         ? != 0 g_eng_ans {
             ( core_flush syms )
             ( eng_print_answered __eans1 )
