@@ -6981,17 +6981,22 @@ static int g_signal_console_installed = 0;
  * still arms sigaction, only the pipe-fd integration is lost. */
 static void nurl__signal_pipe_lazy_init(void) {
     if (g_signal_pipe[0] >= 0) return;
+    /* Non-blocking on both ends, CLOEXEC so child processes don't
+     * inherit a fd that's only meaningful to us: from birth where the
+     * system can, for a program started at this moment by another thread. */
+#    if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+    if (pipe2(g_signal_pipe, O_NONBLOCK | O_CLOEXEC) != 0) g_signal_pipe[0] = g_signal_pipe[1] = -1;
+#    else
     if (pipe(g_signal_pipe) != 0) {
         g_signal_pipe[0] = g_signal_pipe[1] = -1;
         return;
     }
-    /* Non-blocking on both ends, CLOEXEC so child processes don't
-     * inherit a fd that's only meaningful to us. */
     int fl;
     fl = fcntl(g_signal_pipe[0], F_GETFL); if (fl >= 0) fcntl(g_signal_pipe[0], F_SETFL, fl | O_NONBLOCK);
     fl = fcntl(g_signal_pipe[1], F_GETFL); if (fl >= 0) fcntl(g_signal_pipe[1], F_SETFL, fl | O_NONBLOCK);
     fl = fcntl(g_signal_pipe[0], F_GETFD); if (fl >= 0) fcntl(g_signal_pipe[0], F_SETFD, fl | FD_CLOEXEC);
     fl = fcntl(g_signal_pipe[1], F_GETFD); if (fl >= 0) fcntl(g_signal_pipe[1], F_SETFD, fl | FD_CLOEXEC);
+#    endif
 }
 #  endif
 
@@ -7360,6 +7365,8 @@ static int nurl__host_bind(const char *addr, long long port, int type, long long
 #endif
 #if defined(IP_PKTINFO)
                     if (ai->ai_family == AF_INET) setsockopt(fd, IPPROTO_IP, IP_PKTINFO, &on, sizeof on);
+#elif defined(IP_RECVDSTADDR) && defined(IP_SENDSRCADDR)   /* FreeBSD, OpenBSD */
+                    if (ai->ai_family == AF_INET) setsockopt(fd, IPPROTO_IP, IP_RECVDSTADDR, &on, sizeof on);
 #endif
                 }
                 freeaddrinfo(ai);
@@ -7522,6 +7529,17 @@ static size_t nurl__host_from(const unsigned char *in, size_t in_len, unsigned c
             struct cmsghdr *o = CMSG_FIRSTHDR(&w);
             o->cmsg_level = IPPROTO_IP;
             o->cmsg_type = IP_PKTINFO;
+            o->cmsg_len = CMSG_LEN(sizeof p);
+            memcpy(CMSG_DATA(o), &p, sizeof p);
+            return CMSG_SPACE(sizeof p);
+        }
+#elif defined(IP_RECVDSTADDR) && defined(IP_SENDSRCADDR)
+        if (c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_RECVDSTADDR && cap >= CMSG_SPACE(sizeof(struct in_addr))) {
+            struct in_addr p;   /* ip(4): both messages are the bare address */
+            memcpy(&p, CMSG_DATA(c), sizeof p);
+            struct cmsghdr *o = CMSG_FIRSTHDR(&w);
+            o->cmsg_level = IPPROTO_IP;
+            o->cmsg_type = IP_SENDSRCADDR;
             o->cmsg_len = CMSG_LEN(sizeof p);
             memcpy(CMSG_DATA(o), &p, sizeof p);
             return CMSG_SPACE(sizeof p);
