@@ -559,7 +559,7 @@ if [[ "$SUITE" == db ]]; then
         # (a throwaway cluster; /updates would otherwise time fsyncs).
         as_pg sh -c "printf '%s\n' \"port = $DB_PORT\" \"listen_addresses = '127.0.0.1'\" \"unix_socket_directories = '$db_cluster'\" 'fsync = off' 'synchronous_commit = off' 'full_page_writes = off' >> '$db_cluster/data/postgresql.conf'"
         db_pin=(); (( PIN )) && db_pin=(taskset -c "$DB_CORES")
-        "${db_pin[@]}" bash -c "$(declare -f as_pg); as_pg '$PG_BIN/pg_ctl' -D '$db_cluster/data' -l '$db_cluster/log' -w start" >/dev/null \
+        "${db_pin[@]}" bash -c "$(declare -f as_pg); as_pg '$PG_BIN/pg_ctl' -D '$db_cluster/data' -l '$db_cluster/log' -w start" >/dev/null 9>&- \
             || { echo "ERROR: pg_ctl start failed" >&2; sed -n '1,20p' "$db_cluster/log" >&2; exit 2; }
         export DATABASE_URL="postgres://bench:bench@127.0.0.1:$DB_PORT/postgres?sslmode=disable"
         "$PSQL_CLI" "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$BENCH/http_db_schema.sql" >/dev/null 2>&1 \
