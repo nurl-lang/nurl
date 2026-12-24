@@ -160,7 +160,7 @@ mkdir demo-app && cd demo-app
 build/nurlpkg init demo-app                  # write nurl.toml skeleton
 build/nurlpkg add http-router --path ../router --version 0.2.0
 build/nurlpkg install                        # symlink deps/, write nurl.lock
-build/nurlpkg verify                         # CI gate: exit 1 on lockfile drift
+build/nurlpkg verify                         # CI gate: exit 1 on drift, or on a file it cannot read
 
 nurlpkg install nq                           # cargo-install-shaped: fetch a
                                              # registry package, build it, put

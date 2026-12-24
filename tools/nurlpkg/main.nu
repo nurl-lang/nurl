@@ -1752,91 +1752,54 @@ unsafe @ __update_candidate Manifest m Dep d → !String i {
 // is the CI-grade "is the install reproducible from the lockfile"
 // check; intentionally does NOT mutate anything.
 
-// Pull a string field out of a [[package]] TomlValue (TTable). Returns
-// empty String if the field is missing or non-string.
-@ __pkg_field_str TomlValue pkg s key → String {
-    : ?TomlValue v ( toml_get pkg key )
-    ?? v {
-        T tv → {
-            : ?String sv ( toml_as_str tv )
-            ?? sv {
-                T s → ^ s
-                F empty → { ^ ( string_new ) }
-            }
-        }
-        F _ → {}
-    }
-    ^ ( string_new )
-}
-
 @ __cmd_verify → i {
     ? ! ( file_exists `nurl.lock` ) {
         ( nurl_eprintln `nurlpkg: no nurl.lock (run 'nurlpkg install' first)` )
         ^ 1
     } {}
-    : s lock_src ( nurl_read_file `nurl.lock` )
-    ? == 0 ( nurl_str_len lock_src ) {
-        ( nurl_eprintln `nurlpkg: failed to read nurl.lock` )
-        ^ 1
-    } {}
-    : !TomlValue TomlErr tr ( toml_parse lock_src )
     : ~ i rc 0
-    ?? tr {
-        F _ → {
-            ( nurl_eprintln `nurlpkg: nurl.lock is not valid TOML` )
+    // (Read as `lock` reads it: what that refuses is no match here.)
+    ?? ( lock_load `nurl.lock` ) {
+        F e → {
+            ( nurl_eprint `nurlpkg: cannot read nurl.lock: ` )
+            ( nurl_eprintln ( lock_err_name e ) )
             = rc 1
         }
-        T root → {
-            // Collect expected names from [[package]] entries; check
-            // version-drift inline against deps/<name>/nurl.toml.
+        T locked → {
+            // Collect the names the lockfile expects; check version drift
+            // inline against deps/<name>/nurl.toml.
             : ( Vec String ) expected ( vec_new [String] )
-            : ?TomlValue pkgs ( toml_get root `package` )
-            ?? pkgs {
-                T pv → {
-                    ?? pv {
-                        TArr arr → {
-                            : i np ( vec_len [TomlValue] arr )
-                            : ~ i k 0
-                            ~ < k np {
-                                : ?TomlValue pe ( vec_get [TomlValue] arr k )
-                                ?? pe {
-                                    T pkg → {
-                                        : String name ( __pkg_field_str pkg `name` )
-                                        : String lock_ver ( __pkg_field_str pkg `version` )
-                                        ? > ( string_len name ) 0 {
-                                            : String mfpath ( string_from `deps/` )
-                                            ( string_push_str mfpath ( string_data name ) )
-                                            ( string_push_str mfpath `/nurl.toml` )
-                                            ? ( file_exists ( string_data mfpath ) ) {
-                                                : !Manifest ManifestErr mr ( manifest_load ( string_data mfpath ) )
-                                                ?? mr {
-                                                    T m → {
-                                                        ? & > ( string_len lock_ver ) 0 == 0 ( nurl_str_eq ( string_data lock_ver ) ( string_data . m version ) ) {
-                                                            ( nurl_eprint `  version drift: ` )
-                                                            ( nurl_eprint ( string_data name ) )
-                                                            ( nurl_eprint ` lock=` )
-                                                            ( nurl_eprint ( string_data lock_ver ) )
-                                                            ( nurl_eprint ` deps=` )
-                                                            ( nurl_eprint ( string_data . m version ) )
-                                                            ( nurl_eprintln `` )
-                                                            = rc 1
-                                                        } {}
-                                                    }
-                                                    F _ → {}
-                                                }
-                                            } {}
-                                            ( vec_push [String] expected name )
-                                        } {}
-                                    }
-                                    F _ → {}
-                                }
-                                = k + k 1
+            ~ pkg locked {
+                ? > ( string_len . pkg name ) 0 {
+                    : String mfpath ( string_from `deps/` )
+                    ( string_push_str mfpath ( string_data . pkg name ) )
+                    ( string_push_str mfpath `/nurl.toml` )
+                    ? & > ( string_len . pkg version ) 0 ( file_exists ( string_data mfpath ) ) {
+                        ?? ( manifest_load ( string_data mfpath ) ) {
+                            T m → {
+                                ? ! ( string_eq . pkg version . m version ) {
+                                    ( nurl_eprint `  version drift: ` )
+                                    ( nurl_eprint ( string_data . pkg name ) )
+                                    ( nurl_eprint ` lock=` )
+                                    ( nurl_eprint ( string_data . pkg version ) )
+                                    ( nurl_eprint ` deps=` )
+                                    ( nurl_eprintln ( string_data . m version ) )
+                                    = rc 1
+                                } {}
+                            }
+                            F e → {
+                                // (With no version to compare there is no match.)
+                                ( nurl_eprint `  unreadable: ` )
+                                ( nurl_eprint ( string_data mfpath ) )
+                                ( nurl_eprint ` (` )
+                                ( nurl_eprint ( manifest_err_name e ) )
+                                ( nurl_eprintln `)` )
+                                = rc 1
                             }
                         }
-                        _ → {}
-                    }
-                }
-                F _ → {}
+                    } {}
+                    ( vec_push [String] expected ( string_clone . pkg name ) )
+                } {}
             }
 
             // Collect actual entries from deps/.

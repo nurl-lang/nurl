@@ -750,6 +750,7 @@ jobs:
         timeout-minutes: 10
         run: |
           python3 tools/tests/test_registry_identity.py
+          python3 tools/tests/test_lock_verify.py
           python3 tools/tests/test_tool_publication.py
           python3 tools/tests/test_package_runners.py
           python3 tools/tests/test_resolver.py
