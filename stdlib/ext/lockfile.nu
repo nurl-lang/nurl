@@ -50,7 +50,7 @@ $ `stdlib/std/fs.nu`
 : | LockErr {
     LockParseFailed  // TOML didn't parse
     LockReadFailed  // file couldn't be read
-    LockBadShape  // `package` present but not an array-of-tables
+    LockBadShape  // `package` present but not an array-of-tables, or a text holds a zero byte
 }
 
 @ lock_err_name LockErr e → s {
@@ -157,6 +157,7 @@ $ `stdlib/std/fs.nu`
     ?? tr {
         F _ → ^ @ !( Vec LockPkg ) LockErr { F # LockErr LockParseFailed }
         T root → {
+            ? ( toml_has_zero_byte root ) { ^ @ !( Vec LockPkg ) LockErr { F LockBadShape } } {}
             : ( Vec LockPkg ) out ( vec_new [LockPkg] )
             : ~ i shape_ok 1
             : ?TomlValue pa ( toml_get root `package` )

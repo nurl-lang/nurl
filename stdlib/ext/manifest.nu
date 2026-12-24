@@ -72,7 +72,7 @@ $ `stdlib/core/slice.nu`
     ManifestParseFailed  // TOML didn't parse
     ManifestMissingName  // [package].name missing
     ManifestMissingVersion  // [package].version missing
-    ManifestBadShape  // dependencies entry isn't a string or inline table
+    ManifestBadShape  // dependencies entry isn't a string or inline table, or a text holds a zero byte
 }
 
 @ manifest_err_name ManifestErr e → s {
@@ -248,6 +248,8 @@ $ `stdlib/core/slice.nu`
     ?? tr {
         F _ → ^ @ !Manifest ManifestErr { F # ManifestErr ManifestParseFailed }
         T root → {
+            // (Names, versions and paths are read as C strings from here on.)
+            ? ( toml_has_zero_byte root ) { ^ @ !Manifest ManifestErr { F ManifestBadShape } } {}
             // Required fields.
             : String name ( __field_str root `package.name` )
             ? == 0 ( string_len name ) {

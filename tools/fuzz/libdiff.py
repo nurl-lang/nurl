@@ -727,10 +727,11 @@ def run(program, name, cases, limit):
     if len(answers) != len(cases) + 1 and not (code or err):
         found.append((name, "the program ended without a word", "%d answers to %d cases" % (len(answers) - 1, len(cases)), text_in))
     if code or err:
-        # (the program ended at the case whose answer is the first one missing)
+        # (it ended at the case whose answer is the first one missing, or after
+        # the last; every answer it finished is compared all the same)
         at = min(len(answers) - 1, len(cases) - 1)
         found.append((name, "the program ended with %d, near: %s" % (code, cases[at][1][:300]), err.decode(errors="replace")[:1500], text_in))
-        cases = cases[:at]
+        cases = cases[:len(answers) - 1]
     agreed = compared = 0
     for (op, request, want, note), a in zip(cases, answers[:-1]):
         compared += 1

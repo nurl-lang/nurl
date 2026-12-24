@@ -877,6 +877,27 @@ $ `stdlib/std/hash_keyed.nu`
     ^ @ ?TomlValue { F # TomlValue TBool }
 }
 
+// Does a key or a text anywhere in `v` hold a zero byte (`"a\u0000b"`)? For a
+// format whose names and paths end up as C strings, which stop there.
+@ toml_has_zero_byte TomlValue v → b {
+    ?? v {
+        TStr s → { ^ ( __toml_zero_in s ) }
+        TArr xs → {
+            ~ x xs { ? ( toml_has_zero_byte x ) { ^ T } {} }
+        }
+        TTable entries → {
+            ~ e entries {
+                ? ( __toml_zero_in . e key ) { ^ T } {}
+                ? ( toml_has_zero_byte . e value ) { ^ T } {}
+            }
+        }
+        _ → {}
+    }
+    ^ F
+}
+
+@ __toml_zero_in String s → b { ^ != ( string_len s ) ( nurl_str_len ( string_data s ) ) }
+
 @ toml_as_str TomlValue v → ?String {
     ?? v {
         TStr s → ^ @ ?String { T ( string_clone s ) }
