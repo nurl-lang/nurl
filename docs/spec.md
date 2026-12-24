@@ -374,6 +374,15 @@ into its callers. Mark coarse entry points, not their helpers. An
 unmarked callee inlined into `@f.x86v3` is compiled with the wide feature
 set there (LLVM inlines a baseline callee into a feature-richer caller).
 
+A clone calls the clones of its own level: inside `@f.x86v3` a call to
+another marked function, or to `f` itself, is a call to that function's
+`.x86v3`, and inside `@f.base` to its `.base`. So the steps of a hot path
+can be marked one by one, and the CPU is asked once, at its top. Two
+kinds of callee keep their dispatcher: one that uses a hardware crypto
+tier or has a `v256` or `v512` in its signature, and, in the `.x86v3` of
+a function without a third clone (which a v4 CPU runs too), one that has
+one (`simd v4`, below).
+
 Further rules:
 
 - **A marked function is kept whole in one part.** `--split` keeps the
@@ -893,13 +902,19 @@ call site:
 |---|---|
 | load / store | `nurl_v128_ld(*u) → v128`, `nurl_v128_st(*u, v128)` — unaligned |
 | partial load / store | `nurl_v128_ldn(*u, n) → v128` — the first `n` bytes (0–16), zero-padded; `nurl_v128_stn(*u, n, v128)` — the first `n` bytes of the vector. Neither touches a byte past `n` (two overlapping 8-, 4- or 1-byte accesses, no loop, no `memcpy` call) — a message's short last block |
-| construct | `nurl_v128_zero`, `_set32(a b c d)`, `_set64(a b)`, `_bcast32(x)`, `_bcast8(x)` |
+| prefetch | `nurl_prefetch(*u)` — bring the cache line at an address near, for a load to come. A hint: it reads nothing and traps on no address |
+| construct | `nurl_v128_zero`, `_set32(a b c d)`, `_set64(a b)`, `_bcast32(x)`, `_bcast16(x)`, `_bcast8(x)` |
 | extract | `nurl_v128_get32(v, i) → u64`, `_get64(v, i) → u64` |
 | bitwise | `nurl_v128_xor`, `_and`, `_or`, `_andnot` |
-| lane arithmetic | `nurl_v128_add8`, `_add32`, `_sub32`, `_add64`, `_mul32u` |
-| shift / rotate | `nurl_v128_rotl32(v, n)`, `_shl64(v, n)`, `_shr64(v, n)` |
+| lane arithmetic | `nurl_v128_add8`, `_sub8`, `_add16`, `_sub16`, `_mul16` (the low half), `_add32`, `_sub32`, `_add64`, `_mul32u` |
+| saturating bytes | `nurl_v128_adds8u`, `_subs8u` — unsigned, held to 0 and 255; `_avg8u` = (a + b + 1) >> 1 |
+| least and most | `nurl_v128_min8u`, `_max8u` (unsigned), `_min16`, `_max16` (signed) |
+| multiply and add | `nurl_v128_madd16(a, b)` — the products of the signed 16-bit lanes, each two neighbours added: four 32-bit lanes |
+| lane compare | `nurl_v128_eq8`, `_eq16`, `_eq32`, `_gt16`, `_gt32` (signed) — lanes of all ones or all zeros |
+| narrowing | `nurl_v128_packus16(a, b)` — sixteen signed 16-bit lanes held to a byte's 0 to 255; `_packs32(a, b)` — eight signed 32-bit lanes held to 16 signed bits. `a` is the low half |
+| shift / rotate | `nurl_v128_rotl32(v, n)`, `_shl64(v, n)`, `_shr64(v, n)`; `_shl16`, `_shr16`, `_sra16`, `_shl32`, `_shr32`, `_sra32` — one count for all lanes, `sra` keeps the sign |
 | lane permute | `nurl_v128_rotlanes1/2/3(v)`; `nurl_v128_alignr4(hi, lo)` = (lo₁, lo₂, lo₃, hi₀) — the pair shifted down one lane (`palignr` by 4) |
-| lane interleave | `nurl_v128_unpacklo32(a, b)`, `_unpackhi32`, `_unpacklo64`, `_unpackhi64` — zip the low or high halves of two vectors at 32- or 64-bit granularity; four of them transpose a 4×4 block of 32-bit words |
+| lane interleave | `nurl_v128_unpacklo8(a, b)`, `_unpackhi8`, `_unpacklo16`, `_unpackhi16`, `_unpacklo32`, `_unpackhi32`, `_unpacklo64`, `_unpackhi64` — zip the low or high halves of two vectors at 8-, 16-, 32- or 64-bit granularity; with a zero vector they widen, and four of the 32-bit ones transpose a 4×4 block of words |
 | byte compare | `nurl_v128_eqmask8(a, b) → u64`, `_ltmask8(a, b) → u64` (unsigned), `_sltmask8(a, b) → u64` (signed: bytes 0x80 and up are negative) — 16-bit bitmask |
 | case folding | `nurl_v128_lower8(v)` — ASCII `A`–`Z` only |
 | byte order | `nurl_v128_bswap128(v)` — reverse the sixteen bytes (GHASH's and every big-endian counter's block order); `nurl_v128_bswap32(v)` — reverse each lane's four (SHA-2's big-endian words) |
@@ -911,6 +926,22 @@ language cannot reject at compile time.
 `_eqmask8` returns sixteen byte comparisons as a 16-bit integer whose
 bit *k* answers for byte *k*; with `nurl_ctz` it finds the first match.
 `stdlib/std/simd.nu` builds the standard library's byte scanners on it.
+
+Safe code reaches memory through views (`stdlib/core/slice.nu`), one
+bounds check for each call however much it loads:
+
+| | |
+|---|---|
+| `( slice_v128 s off )`, `_low8`, `_low4` | sixteen bytes from byte `off` on, or eight or four in the low lanes and zeros above |
+| `( slice_v128_i16 s i )`, `( slice_v128_i32 s i )` | eight or four elements from element `i` on |
+| `( slice_v128x4 s off stride )`, `_low8`, `_low4` → `V128x4` | the same at `off`, `off + stride`, `off + 2 · stride` and `off + 3 · stride`: four rows of a picture or a matrix |
+| `( slice_put_v128 s off x )` and so on | the stores |
+| `( slice_prefetch s off )` | the hint; no check, for an offset outside the view does no harm |
+
+What does not lie in the view as a whole panics before any of it is
+read or written. Several loads near each other cost one check when they
+go through a `slice_window` of constant length: the offsets inside it are
+compared at compile time.
 
 **The hardware crypto tier** — AES rounds and carry-less
 multiplication:
