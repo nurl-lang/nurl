@@ -12420,16 +12420,26 @@ $ `marks.nu`
 // through bindings and matches (`d`: how many are followed)? (C.Elab's
 // shareLentB.)
 @ __share_lent TlMod m inout TlSt t i p s op i d → b {
+    // (too long a way to follow: not known, so yes)
+    ? <= d 0 { ^ T } {}
     : i k ( __path_root op )
-    ? | < k 0 <= d 0 { ^ F } {}
+    ? < k 0 { ^ F } {}
+    // (what a closure captured, its maker knows)
+    ? == 3 ( __vkind m p k ) { ^ T } {}
     : i nl ( __nl m p )
     : ~ b r F
     : ~ i l 0
     ~ & ! r < l nl {
         : i nw ( __nw m p l )
-        ? & & >= nw 4 ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k {
+        // (bound, or given a value later: a join's arms, a `=`)
+        ? & >= nw 4 | & ( __eq ( __wd m p l 0 ) `let` ) == ( __nid ( __wd m p l 1 ) ) k & ( __eq ( __wd m p l 0 ) `assign` ) == ( __path_root ( __wd m p l 1 ) ) k {
             : s h ( __wd m p l 2 )
             ? ( __eq h `use` ) { = r ( __share_lent m t p ( __wd m p l 3 ) - d 1 ) } {}
+            // (a literal holds what its parts hold)
+            ? ( __eq h `agg` ) {
+                : ~ i q 5
+                ~ & ! r < q nw { = r ( __share_lent m t p ( __wd m p l q ) - d 1 ) = q + q 1 }
+            } {}
             ? ( __eq h `payload` ) { = r ( __share_lent m t p ( __wd m p l 3 ) - d 1 ) } {}
             ? & ( __eq h `call` ) ( __call_lends m ( __wd m p l 3 ) ) {
                 : ~ i q 5
@@ -12446,6 +12456,8 @@ $ `marks.nu`
                 }
             } {}
         } {}
+        // (an element a loop goes over)
+        ? & & & ! r >= nw 3 ( __eq ( __wd m p l 0 ) `foreach` ) == ( __nid ( __wd m p l 1 ) ) k { = r ( __share_lent m t p ( __wd m p l 2 ) - d 1 ) } {}
         = l + l 1
     }
     ^ r

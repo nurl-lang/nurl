@@ -9234,12 +9234,19 @@ def callLendsB (sm : Summary) : Bool :=
     lent by a call out of a handle whose contents threads share (`.lk`: an
     `Arc`'s payload), through bindings and matches? -/
 def shareLentB (tops : List (List W)) (cl : CloTab) (fn : CoreFn) : Nat → W → Bool
-  | 0, _ => false
+  -- (too long a way to follow: not known, so yes)
+  | 0, _ => true
   | d + 1, op => match rootOf op with
     | none => false
-    | some k => fn.body.any fun l => match l with
-      | w0 :: w1 :: h :: x :: more => w0 == kLet && idOf w1 == some k &&
-          (((h == kUse || h == kPayload) && shareLentB tops cl fn d x) ||
+    -- (what a closure captured, its maker knows)
+    | some k => (lastVar fn.rvars k).map (·.2.1) == some 3 || fn.body.any fun l => match l with
+      -- (an element a loop goes over)
+      | [w0, w1, x] => w0 == kForeach && idOf w1 == some k && shareLentB tops cl fn d x
+      -- (bound, or given a value later: a join's arms, a `=`)
+      | w0 :: w1 :: h :: x :: more =>
+          ((w0 == kLet && idOf w1 == some k) || (w0 == kAssign && rootOf w1 == some k)) &&
+          ((h == kAgg && (more.drop 1).any fun a => shareLentB tops cl fn d a) ||
+           ((h == kUse || h == kPayload) && shareLentB tops cl fn d x) ||
            (h == kCall && callLendsB (sumOf tops x) && (more.drop 1).any fun a =>
               match rootOf a with
               | some r => ((tyOf cl (tyD fn.rvars r kEmpty)).map tyHoldsLk).getD false ||

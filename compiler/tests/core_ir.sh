@@ -284,15 +284,21 @@ else
 fi
 # A share hook of the program's own that only shares what the handle holds
 # loses the type's `k`, with the program's functions it calls asked too: one
-# that calls a helper that prints keeps it (AGORA-1644).
-for v in plain noisy; do
+# that calls a helper that prints keeps it, and so does one that makes and
+# releases a value with a destructor of the program's (AGORA-1644).
+for v in plain noisy drops; do
     say=''; [ "$v" = noisy ] && say='( nurl_println `shared` )'
+    [ "$v" = drops ] && say=': Loud l @ Loud { 1 }'
     cat > "$WORK/hook_$v.nu" <<EOF
 \$ \`stdlib/std/arc.nu\`
 
 : State { i a }
 
 : Kit { ( Arc State ) st i id }
+
+: Loud { i n }
+
+% Drop Loud { @ drop Loud l → v { ( nurl_println \`gone\` ) } }
 
 @ helper_share Kit k → Kit {
     $say
@@ -311,10 +317,11 @@ for v in plain noisy; do
 EOF
     (cd "$ROOT" && "$NURLC" --emit-core "$WORK/hook_$v.nu") 2> /dev/null | grep -E '^ty	%Kit	' > "$WORK/hook_$v.core"
 done
-if grep -qE '^ty	%Kit	[0-9]+	1c-ht----' "$WORK/hook_plain.core" && grep -qE '^ty	%Kit	[0-9]+	1c-ht-k--' "$WORK/hook_noisy.core"; then
+if grep -qE '^ty	%Kit	[0-9]+	1c-ht----' "$WORK/hook_plain.core" && grep -qE '^ty	%Kit	[0-9]+	1c-ht-k--' "$WORK/hook_noisy.core" \
+    && grep -qE '^ty	%Kit	[0-9]+	1c-ht-k--' "$WORK/hook_drops.core"; then
     note "a share hook is asked with the functions it calls" "ok"
 else
-    bad "a share hook is asked with the functions it calls" "$(cat "$WORK/hook_plain.core" "$WORK/hook_noisy.core")"
+    bad "a share hook is asked with the functions it calls" "$(cat "$WORK/hook_plain.core" "$WORK/hook_noisy.core" "$WORK/hook_drops.core")"
 fi
 # …nor one whose state holds a value with a `% Drop` the program wrote for
 # a type the library declares (the impl's file decides, not the type's).

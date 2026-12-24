@@ -35955,10 +35955,14 @@ unsafe @ __core_o s x → v {
     : s hname ( __core_str g_core_fname )
     : b hook & != 0 ( nurl_str_ends hname `_share` ) ! ( bck_trusted_file ( __core_str g_core_ffile ) )
     : ~ b plain T
-    // (under `?`, the program's own hooks this one calls, a word each)
+    // (under `?`, what is asked of it later, a word each: a hook of the
+    // program's own that it calls, and, `#n`, a type whose release may run
+    // no code; `+`: the values it makes, `-`: those it hands on whole)
     ? hook {
         ? == 0 g_core_hookp { = g_core_hookp ( nurl_sym_new ) } {}
         ( nurl_sym_def g_core_hookp `?` `.` )
+        ( nurl_sym_def g_core_hookp `+` `` )
+        ( nurl_sym_def g_core_hookp `-` `` )
     } {}
     : ~ i at 0
     ~ < at g_core_code_n {
@@ -35976,6 +35980,7 @@ unsafe @ __core_o s x → v {
         ( __core_o `\n` )
     }
     ? & hook plain {
+        ( __core_hook_rest )
         ( nurl_sym_def g_core_hookp hname ( nurl_sym_get g_core_hookp `?` ) )
     } {}
     ( __core_o `endfn\n` )
@@ -35985,13 +35990,22 @@ unsafe @ __core_o s x → v {
 // its handle holds: a share of a library handle (`arc_clone`, `rc_clone`,
 // `Locked_share`, `shared_clone`, …) or a call of another such hook, a move,
 // a literal, a return, a release of a temporary? No branch, no loop, no
-// other call.
+// other call. What its values' releases run is asked of their types, once
+// all are known (__core_hook_rest, __core_hook_all).
 @ __core_hook_stmt i at → b {
     : i op ( __ct_get CT_CODE at )
-    ? | | | | | == op CO_SCOPE == op CO_END == op CO_LINE == op CO_DROP == op CO_RET == op CO_NOP { ^ T } {}
+    ? == op CO_RET { ( __core_hook_on ( __ct_get CT_CODE + at 1 ) ) ^ T } {}
+    ? | | | | == op CO_SCOPE == op CO_END == op CO_LINE == op CO_DROP == op CO_NOP { ^ T } {}
     ? != op CO_LET { ^ F } {}
+    ( nurl_sym_append_word g_core_hookp `+` ( nurl_str_int ( __ct_get CT_CODE + at 1 ) ) )
     : i k ( __ct_get CT_CODE + at 2 )
-    ? | == k RV_USE == k RV_AGG { ^ T } {}
+    ? == k RV_USE { ^ T } {}
+    ? == k RV_AGG {
+        : i n ( __ct_get CT_CODE + at 5 )
+        : ~ i j 0
+        ~ < j n { ( __core_hook_on ( __ct_get CT_CODE + + at 6 j ) ) = j + j 1 }
+        ^ T
+    } {}
     ? != k RV_CALL { ^ F } {}
     : s f ( __core_str ( __ct_get CT_CODE + at 3 ) )
     : s g ( bck_prim_name f )
@@ -36007,14 +36021,53 @@ unsafe @ __core_o s x → v {
     ^ T
 }
 
+// The operand `op` of a hook's return or literal: a temporary, whole, is
+// handed on and not released here.
+@ __core_hook_on i op → v {
+    ? < op 2 { ^ } {}
+    : i p * - op 2 3
+    : i var ( __ct_get CT_PL p )
+    ? | < var 0 >= ( __ct_get CT_PL + p 1 ) 0 { ^ } {}
+    ? == ( __ct_get CT_VARS + * var CORE_VW 2 ) VK_TEMP { ( nurl_sym_append_word g_core_hookp `-` ( nurl_str_int var ) ) } {}
+}
+
+// The hook just walked: the type of each value it made and may release, and
+// of each parameter it takes over (flag 4), goes to its list (`#n`, the
+// interned type).
+@ __core_hook_rest → v {
+    : s made ( nurl_sym_get g_core_hookp `+` )
+    : s on ( nurl_sym_get g_core_hookp `-` )
+    : ~ i k 0
+    ~ < k g_core_var_n {
+        : i b * k CORE_VW
+        : s ks ( nurl_str_int k )
+        : b own ? == ( __ct_get CT_VARS + b 2 ) VK_PARAM != 0 & ( __ct_get CT_VARS + b 4 ) 4 & ( str_contains_word made ks ) ! ( str_contains_word on ks )
+        ? own { ( nurl_sym_append_word g_core_hookp `?` ( nurl_str_cat `#` ( nurl_str_int ( __ct_get CT_VARS + b 1 ) ) ) ) } {}
+        = k + k 1
+    }
+}
+
+// May the release of a value of `ty` that a hook made run code of the
+// program's? A share of a library handle is never the last one there: the
+// handle it was made from holds another.
+@ __core_hook_ty_runs s ty → b {
+    ? ! ( __drop_runs_code ty ) { ^ F } {}
+    ^ ! & & ( __core_lib_ty ty ) ( __is_libh ty ) & ( seq ( __libh_copy_op ty ) `share` ) ! ( __libh_hook_own ty )
+}
+
 // Does the program's own function `f` only share what it is handed: its
-// statements (__core_hook_stmt), and so each such function it calls, `d`
-// calls deep at the most?
+// statements (__core_hook_stmt), what the releases in it run, and so each
+// such function it calls, `d` calls deep at the most?
 @ __core_hook_all s f i d → b {
     ? | | <= d 0 == 0 g_core_hookp == 0 ( nurl_sym_len g_core_hookp f ) { ^ F } {}
     : ~ s r ( str_skip_word ( nurl_sym_get g_core_hookp f ) )
     ~ != 0 ( nurl_str_len r ) {
-        ? ! ( __core_hook_all ( str_first_word r ) - d 1 ) { ^ F } {}
+        : s w ( str_first_word r )
+        ? == ( nurl_str_get w 0 ) 35 {
+            ? ( __core_hook_ty_runs ( __core_str ( nurl_str_to_int ( nurl_str_slice w 1 - ( nurl_str_len w ) 1 ) ) ) ) { ^ F } {}
+        } {
+            ? ! ( __core_hook_all w - d 1 ) { ^ F } {}
+        }
         = r ( str_skip_word r )
     }
     ^ T

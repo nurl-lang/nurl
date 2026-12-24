@@ -2847,6 +2847,22 @@ else bad "a push into a struct's field (AGORA-1677, rc $fvrc, $fvbrc)"; head -2 
 cp "$ROOT/tools/fuzz/holes/arc_payload_changed_by_a_closure_parameter_called_on_it_is_refused.nu" "$NC/ap_bad.nu"
 cp "$ROOT/tools/fuzz/holes/arc_payload_read_or_sent_through_by_closures_runs_clean.nu" "$NC/ap_good.nu"
 "$C" certify "$NC/ap_bad.nu" "${CA[@]}" > "$NC/apb.out" 2>&1; apbrc=$?
+# (…through ten names of the payload, and through one given it later, too)
+python3 - "$NC/ap_bad.nu" "$NC/ap_names.nu" "$NC/ap_later.nu" <<'PY3' || bad "an Arc's payload handed on through its names: the probe has another form"
+import sys
+s = open(sys.argv[1], encoding='utf-8').read()
+call = '    ( g ( arc_get [App] mine ) )\n'
+if s.count(call) != 1:
+    sys.exit(1)
+names = '    : App p0 ( arc_get [App] mine )\n' + ''.join('    : App p%d p%d\n' % (k + 1, k) for k in range(10)) + '    ( g p10 )\n'
+later = '    : App p0 ( arc_get [App] mine )\n    : ~ App q p0\n    = q ( arc_get [App] mine )\n    ( g q )\n'
+open(sys.argv[2], 'w', encoding='utf-8').write(s.replace(call, names))
+open(sys.argv[3], 'w', encoding='utf-8').write(s.replace(call, later))
+PY3
+for v in names later; do
+    "$C" certify "$NC/ap_$v.nu" "${CA[@]}" > "$NC/ap_$v.out" 2>&1 && apbrc=0
+    grep -q "handed to a closure that changes it" "$NC/ap_$v.out" || { apbrc=0; cat "$NC/ap_$v.out"; }
+done
 "$C" certify "$NC/ap_good.nu" "${CA[@]}" > "$NC/apg.out" 2>&1; apgrc=$?
 if [ "$apbrc" != 0 ] && grep -q "can not be assumed either (what a shared handle lends, handed to a closure that changes it)" "$NC/apb.out" && ! grep -q "handed to a closure that changes it" "$NC/apg.out"; then
     ok "an Arc's payload handed to a closure that changes it: no stub; to one that reads it or sends through it: as before (AGORA-1674)"
