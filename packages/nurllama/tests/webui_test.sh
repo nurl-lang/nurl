@@ -199,7 +199,10 @@ m2=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"
 printf '\x00\x01\x02\x03' > "$WORK/bin"
 m3=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"$WORK/bin" "$base/web/uploads?name=bin.png" | jget 'd["mime"]')
 m4=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: video/mp2t' --data-binary @"$WORK/bin" "$base/web/uploads?name=v.ts" | jget 'd["mime"]')
+m5=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: video/mp2t' --data-binary @"$WORK/p.png" "$base/web/uploads?name=v2.ts" | jget 'd["mime"]')
+m6=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: video/mp2t' --data-binary @"$WORK/note.txt" "$base/web/uploads?name=n.ts" | jget 'd["mime"]')
 [ "$m1 $m2 $m3 $m4" = "image/png text/plain application/octet-stream video/mp2t" ] && ok "a file is a picture, a text or neither by its bytes, not its label" || bad "types by bytes: $m1 $m2 $m3 $m4"
+[ "$m5 $m6" = "video/mp2t text/plain" ] && ok "… and with a video's label a text or a video" || bad "types under a video's label: $m5 $m6"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST --data-binary '' "$base/web/uploads?name=e")" = 400 ] && ok "an empty upload is refused" || bad "empty upload"
 [ "$(curl -s -b "$WORK/j1" "$base/web/api-sessions")" = "[]" ] && ok "no API sessions yet" || bad "api sessions not empty"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/api-sessions/7")" = 404 ] && ok "an unknown API session is 404" || bad "unknown api session"

@@ -1737,7 +1737,7 @@ $ `deps/hub/src/hub.nu`
 
 @ __api_prompt_ids Tok t String marked i nimg → ImgPrompt {
     ? == nimg 0 { ^ @ ImgPrompt { ( tok_encode t ( string_data marked ) T ) ( vec_new [i] ) } } {}
-    : ChatSpelled sp ( chat_spell_images g_api_style marked )
+    : ChatSpelled sp ( chat_spell_images >= . ( __api_img_toks t ) brk 0 marked )
     ^ @ ImgPrompt { ( tok_encode t ( string_data . sp text ) T ) ( vec_clone [i] . sp pads ) }
 }
 

@@ -232,16 +232,17 @@ $ `deps/gguf/src/gguf.nu`
     ^ o
 }
 
-// A text with its images as dialect `style` spells them, and the placeholders
-// in it, in order: the number of the image behind each, -1 for one somebody
+// A text with its images as the model spells them — `tekken`: Mistral's [IMG],
+// else Qwen-VL's words; its vocabulary's matter, whatever the chat template —
+// and the placeholders in it, in order: the number of the image behind each, -1 for one somebody
 // wrote — the token is the same.
 : ChatSpelled { String text ( Vec i ) pads }
 
-@ chat_spell_images i style String marked → ChatSpelled {
+@ chat_spell_images b tekken String marked → ChatSpelled {
     : ( Vec i ) pads ( vec_new [i] )
     : String open ( __chat_mark_open )
     : String close ( __chat_mark_close )
-    : s pad ? == style CHAT_MISTRAL `[IMG]` `<|image_pad|>`
+    : s pad ? tekken `[IMG]` `<|image_pad|>`
     : ( Slice u ) tv ( slice_of_str ( string_data marked ) )
     : ( Slice u ) pv ( slice_of_str pad )
     : ( Slice u ) ov ( slice_of_str ( string_data open ) )
@@ -261,7 +262,7 @@ $ `deps/gguf/src/gguf.nu`
             ~ & < k n != ( slice_byte tv k ) 58 { = num + * num 10 - ( slice_byte tv k ) 48 = k + k 1 }
             = k + k nc
             ( vec_push [i] pads num )
-            ( string_push_str out ? == style CHAT_MISTRAL `[IMG]` `<|vision_start|><|image_pad|><|vision_end|>` )
+            ( string_push_str out ? tekken `[IMG]` `<|vision_start|><|image_pad|><|vision_end|>` )
         } {
             ? & & == c p0 <= + k np n ( slice_bytes_eq ( slice_window [u] tv k np ) pv ) { ( vec_push [i] pads -1 ) } {}
             ( string_push_char out c )
@@ -1569,7 +1570,7 @@ $ `deps/gguf/src/gguf.nu`
 // The same, with the template's switches (see ChatOpts); a style without
 // such a switch ignores it, as its template does.
 @ chat_render_opts i style ( Vec ChatMsg ) msgs ChatOpts o → String {
-    : ChatSpelled sp ( chat_spell_images style ( chat_render_marked style msgs o ) )
+    : ChatSpelled sp ( chat_spell_images == style CHAT_MISTRAL ( chat_render_marked style msgs o ) )
     ^ ( string_clone . sp text )
 }
 
