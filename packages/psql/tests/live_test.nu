@@ -356,6 +356,10 @@ $ `src/pg.nu`
     ( ok `retry: …and once nothing of it was` ( advice_is [( Vec PgResult )] ( pg_query_many c `INSERT INTO nurl_e VALUES ($1, 1)` again ) `23505` 2 ) )
     ( ok `retry: a table that is there already` & ( advice_is [PgResult] ( pg_query c `CREATE TABLE nurl_e (a int4)` ) `42P07` 2 ) ( advice_is [PgResult] ( pg_query c `CREATE TABLE nurl_e2 (a int4); CREATE TABLE nurl_e (a int4)` ) `42P07` 2 ) )
     ( ok `retry: …behind a comment` ( advice_is [PgResult] ( pg_query c `-- why\n/* a /* nested */ one */ ; DO $$ BEGIN COMMIT; PERFORM 1/0; END $$` ) `22012` 1 ) )
+    : String cr ( string_from `-- why` )
+    ( string_push_char cr 13 )
+    ( string_push_str cr `DO $$ BEGIN\nINSERT INTO nurl_e VALUES (30, 1); COMMIT; PERFORM nurl_fail(2); END $$` )
+    ( ok `retry: …behind one that a carriage return ends` ( retry_is [PgResult] ( pg_query c ( string_data cr ) ) 1 ) )
     ( ok `retry: …with parameters` ( advice_is [PgResult] ( pg_query_params c `/* trace */ DO $$ BEGIN COMMIT; PERFORM 1/0; END $$` ( vec_new [PgVal] ) ) `22012` 1 ) )
     ( ok `retry: a script that left a prepared statement` ( retry_is [PgResult] ( pg_query c `PREPARE nurl_ps AS SELECT 1; SELECT nurl_fail(2)` ) 1 ) )
     ( ok `retry: …and one that dropped it` ( retry_is [PgResult] ( pg_query c `DEALLOCATE nurl_ps; SELECT nurl_fail(2)` ) 1 ) )
@@ -396,7 +400,9 @@ $ `src/pg.nu`
     }
 
     // ── the pool: fibers ──
-    : ( Pool PgConn PgError ) pool ( pg_pool_new ( string_data . d host ) . d port ( string_data . d user ) ( string_data . d password ) ( string_data . d db ) 2 @ PoolCfg { 1 3 10000 60000 } )
+    // Without TLS: the pool grows from several workers at once, which NURL
+    // 0.105.0 does not survive with it (README, Limitations).
+    : ( Pool PgConn PgError ) pool ( pg_pool_new ( string_data . d host ) . d port ( string_data . d user ) ( string_data . d password ) ( string_data . d db ) 0 @ PoolCfg { 1 3 10000 60000 } )
     ( ok `pool fill` ?? ( pool_fill [PgConn PgError] pool ) { T _ → T F _ → F } )
     : Atomic good ( atomic_new 0 )
     : Atomic most ( atomic_new 0 )

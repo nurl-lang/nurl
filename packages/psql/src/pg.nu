@@ -594,7 +594,7 @@ $ `stdlib/std/arc.nu`
         : i d ? < + k 1 n ( slice_byte b + k 1 ) 0
         ? | | == c 32 == c 59 & >= c 9 <= c 13 { = k + k 1 } {
             ? & == c 45 == d 45 {
-                ~ & < k n != ( slice_byte b k ) 10 { = k + k 1 }
+                ~ & < k n & != ( slice_byte b k ) 10 != ( slice_byte b k ) 13 { = k + k 1 }
             } {
                 ? & == c 47 == d 42 {
                     : ~ i depth 1
