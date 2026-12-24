@@ -4668,10 +4668,16 @@ $ `stdlib/std/channel.nu`
 EOF3
 cat > "$RB/libinit.nu" <<'EOF3'
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/channel.nu`
 
 : Mutex g_lock ( mutex_new )
 
 : Pair { Mutex m i n }
+
+// (named like what starts a thread, which it does not)
+@ my_pthread_create_channel → ( Channel i ) { ^ ( chan_new [i] ) }
+
+: ( Channel i ) g_ch ( my_pthread_create_channel )
 
 @ work → v { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) }
 

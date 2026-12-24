@@ -4,7 +4,7 @@
 
 ### Added
 
-- **A program with module globals set at start is certified** (AGORA-1639): `: ( Channel i ) g ( make )`, `: Mutex g ( mutex_new )`. One such line left the whole program `unsupported`. Program.lean declares each global (`globals`: the function that makes it, its type), `C.Elab` builds the same declarations, and the claims are A3.6's: each `make` in order before `main`, then `main` from every start they can leave. A use of a global (an argument, a channel operation, a binding, a struct's field, a result) is a share of its own. The leak claim says that what the globals hold stays until the process ends. A global made by a function that can start a thread is refused, by `verify` too. The ledger row is `enc-globals`.
+- **A program with module globals set at start is certified** (AGORA-1639): `: ( Channel i ) g ( make )`, `: Mutex g ( mutex_new )`. One such line left the whole program `unsupported`. Program.lean declares each global (`globals`: the function that makes it, its type), `C.Elab` builds the same declarations, and the claims are A3.6's: each `make` in order before `main`, then `main` from every start they can leave. A use of a global (an argument, a channel operation, a binding, a struct's field, a result) is a share of its own. The leak claim says that what the globals hold stays until the process ends. Not certified: a global made by a function that can start a thread, and one of a type that does not synchronise itself in the model, which asks for a lock's or an `Arc`'s share (`Ty.sync`: a `Mutex`, a `Locked T`, a `Channel T`, an `Arc T`); the language's `Sync` marker is wider. The ledger row is `enc-globals`.
 
 ### Changed
 
