@@ -16,7 +16,8 @@
 
 ### Changed
 
-- **`pkmsg_decode` and `rz_record_decode` give an option** (AGORA-1421): `?PkMsg` and `?PeerRecord`, none for bytes that are no whole message or record. Unwrap with `?? … { T m → … F → … }`.
+- **Breaking: `pkmsg_decode` and `rz_record_decode` give an option** (AGORA-1421): `?PkMsg` and `?PeerRecord`, none for bytes that are no whole message or record. Unwrap with `?? … { T m → … F → … }`.
+- **Breaking: `ResolveErr` has a new variant, `ResolveTooHard`** (AGORA-1421). A `??` that names every variant is refused without it. Migration: add the variant, or a `_ → …`.
 
 ### Fixed
 

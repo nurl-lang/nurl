@@ -18,6 +18,7 @@
 // Output is one f32 plane-major (CHW) buffer per frame, C = 3.
 //
 //   ( pp_load path size patch )  → !Frame String
+//   ( pp_of im name size patch ) → !Frame String   one already decoded
 //   ( pp_width fr ) ( pp_height fr )   → i
 //   ( pp_data fr )               → *f   CHW, [0,1], borrowed
 //
@@ -92,49 +93,52 @@ $ `deps/image/src/image.nu`
             ( string_push_str m ( image_error ) )
             ^ @ !Frame String { F m }
         }
-        T im → {
-            // Alpha composited onto WHITE, as the reference does, then RGB.
-            : Image rgb ( __pp_flatten im )
-            : Image fit ( pp_fit rgb size patch )
-            : i w . fit width
-            : i h . fit height
-            ? | <= w 0 <= h 0 {
-                ^ ( __pp_err `lingbot-map: empty frame after resize: ` path )
-            } {}
-            // Interleaved bytes to planar floats, through the two data
-            // pointers rather than image_get + vec_push per element: at
-            // three planes of a 518x294 frame that is 457k calls a
-            // frame, each with its own bounds test and grow check, and
-            // the frame loop notices.
-            : i ch . fit channels
-            // __pp_flatten always hands back three channels; the planar
-            // copy below indexes on that, so say so rather than read
-            // past a row if it ever stops being true.
-            ? != ch 3 {
-                ^ ( __pp_err `lingbot-map: expected an RGB frame from ` path )
-            } {}
-            : ( Vec f ) data ( vec_zeroed [f] * 3 * w h )
-            : ( Slice f ) dp ( slice_from_vec [f] data )
-            : ( Slice u ) sp ( slice_from_vec [u] . fit data )
-            : ~ i k 0
-            ~ < k 3 {
-                : i plane * k * w h
-                : ~ i y 0
-                ~ < y h {
-                    : i row * * y w ch
-                    : i orow + plane * y w
-                    : ~ i x 0
-                    ~ < x w {
-                        ( slice_put [f] dp + orow x / # f # i ( slice_at [u] sp + + row * x ch k ) 255.0 )
-                        = x + x 1
-                    }
-                    = y + y 1
-                }
-                = k + k 1
-            }
-            ^ @ !Frame String { T @ Frame { w h data } }
-        }
+        T im → { ^ ( pp_of im path size patch ) }
     }
+}
+
+// A decoded picture in model-input form; `name` is for the error.
+@ pp_of Image im s name i size i patch → !Frame String {
+    // Alpha composited onto WHITE, as the reference does, then RGB.
+    : Image rgb ( __pp_flatten im )
+    : Image fit ( pp_fit rgb size patch )
+    : i w . fit width
+    : i h . fit height
+    ? | <= w 0 <= h 0 {
+        ^ ( __pp_err `lingbot-map: empty frame after resize: ` name )
+    } {}
+    // Interleaved bytes to planar floats, through the two data
+    // pointers rather than image_get + vec_push per element: at
+    // three planes of a 518x294 frame that is 457k calls a
+    // frame, each with its own bounds test and grow check, and
+    // the frame loop notices.
+    : i ch . fit channels
+    // __pp_flatten always hands back three channels; the planar
+    // copy below indexes on that, so say so rather than read
+    // past a row if it ever stops being true.
+    ? != ch 3 {
+        ^ ( __pp_err `lingbot-map: expected an RGB frame from ` name )
+    } {}
+    : ( Vec f ) data ( vec_zeroed [f] * 3 * w h )
+    : ( Slice f ) dp ( slice_from_vec [f] data )
+    : ( Slice u ) sp ( slice_from_vec [u] . fit data )
+    : ~ i k 0
+    ~ < k 3 {
+        : i plane * k * w h
+        : ~ i y 0
+        ~ < y h {
+            : i row * * y w ch
+            : i orow + plane * y w
+            : ~ i x 0
+            ~ < x w {
+                ( slice_put [f] dp + orow x / # f # i ( slice_at [u] sp + + row * x ch k ) 255.0 )
+                = x + x 1
+            }
+            = y + y 1
+        }
+        = k + k 1
+    }
+    ^ @ !Frame String { T @ Frame { w h data } }
 }
 
 // RGBA → RGB over a white background, matching the reference's

@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+a root: ok
+…sent along: ok
+…another certificate of it sent along: ok
+a CA between: ok
+the same CA with a new key between, path length 0: ok
+…another CA between: ok
+another issuer, signed by the root's key: ok
+…the root sent along: ok
+in the store: a root: ok
+…another certificate of it sent along: ok
+…another issuer: ok

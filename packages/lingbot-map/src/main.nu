@@ -14,8 +14,8 @@
 // Output is a PLY, which every viewer reads — written streaming through
 // the `ply` package, whose header is patched with the real vertex count
 // at the end rather than holding the whole cloud in memory. Video input
-// comes through the `video` package (MJPEG AVI in pure NURL, the rest
-// via ffmpeg), and `--view` / `lingbot-map view` serve `ply`'s WebGL
+// comes through the `video` package (MJPEG in pure NURL, the rest via
+// ffmpeg), and `--view` / `lingbot-map view` serve `ply`'s WebGL
 // viewer.
 
 $ `stdlib/core/string.nu`
@@ -38,6 +38,7 @@ $ `deps/ply/src/view.nu`
 $ `deps/video/src/video.nu`
 $ `deps/recon-kit/src/voxel.nu`
 $ `deps/recon-kit/src/sharp.nu`
+$ `deps/recon-kit/src/views.nu`
 $ `deps/recon-kit/src/scene.nu`
 $ `deps/recon-kit/src/mesh.nu`
 $ `deps/recon-kit/src/serve.nu`
@@ -69,7 +70,8 @@ $ `stdlib/core/slice.nu`
     i verbose
     i profile
     i ascii
-    ( Vec String ) frames
+    ( Vec String ) frames  // image files, when it is not a video
+    RkViews views
     i bad
     i view
     i port
@@ -82,9 +84,8 @@ $ `stdlib/core/slice.nu`
     f voxel  // 0 off, < 0 auto, else the cell in the cloud's units
 }
 
-// `video` and `fps` live outside Opts: they are consumed inside the
-// parser itself — extraction runs before the --max-frames/--stride trim
-// so both apply to video frames through the one code path.
+// `video` and `fps` live outside Opts: they are consumed inside the parser
+// itself, which turns either kind of input into `views`.
 
 @ __lm_usage → v {
     ( nurl_print `usage: lingbot-map [options] <frames-dir>\n` )
@@ -107,7 +108,7 @@ $ `stdlib/core/slice.nu`
     ( nurl_print `  # on the first run, and cached under ~/.nurl/models.\n` )
     ( nurl_print `  lingbot-map ~/dev/lingbot-map/example/courthouse\n` )
     ( nurl_print `\n` )
-    ( nurl_print `  # a video you shot, sampled at 10 fps (MJPEG .avi needs nothing;\n` )
+    ( nurl_print `  # a video you shot, sampled at 10 fps (MJPEG needs nothing;\n` )
     ( nurl_print `  # other codecs use ffmpeg when it is installed)\n` )
     ( nurl_print `  lingbot-map --view walk.mp4\n` )
     ( nurl_print `\n` )
@@ -411,10 +412,13 @@ $ `stdlib/core/slice.nu`
         = bad 1
     } {}
 
-    // A video becomes a frames directory HERE, before the trim below, so
-    // --max-frames and --stride mean the same thing for a video as for a
-    // directory. Extraction is idempotent per (video, fps): frames land
-    // in <video>_frames/ next to the file, the way demo.py leaves them.
+    // A video: its frames come straight out of the decoder, one at a time.
+    // With a frame budget and no --fps they are taken across the WHOLE
+    // video, the sharpest of three candidates for each, in order, scaled to
+    // 1024 px. --fps is a fixed rate, of which --max-frames and --stride take
+    // what they take of a directory's frames. Only a codec the video package
+    // has no decoder for goes through ffmpeg and a directory of frames.
+    : ~ ? RkViews shots @ ?RkViews { F }
     ? & == bad 0 > ( nurl_str_len video ) 0 {
         ? == ( vec_len [String] fr ) 0 {} {
             ( nurl_print `lingbot-map: give a video or frames, not both\n` )
@@ -428,25 +432,12 @@ $ `stdlib/core/slice.nu`
             }
         } {}
         ? == bad 0 {
-            : String fdir ( vid_frames_dir video )
-            // With a frame budget and no --fps, frames are taken across the
-            // WHOLE video: three candidates per frame kept, spread evenly
-            // over its length (sh_pick below keeps the sharpest of each
-            // three, in order), scaled to 1024 px. --fps is a fixed rate.
             : b spread & > maxviews 0 ! fpsgiven
-            : !i String got ? spread ( vid_extract_count video * 3 maxviews 1024 ( string_data fdir ) fps verbose ) ( vid_extract video fps ( string_data fdir ) verbose )
-            ?? got {
-                T n → {
-                    ? > n 0 {
-                        ? != verbose 0 {
-                            ( nurl_print `frames  ` )
-                            ( nurl_print ( nurl_str_int n ) )
-                            ( nurl_print ` extracted -> ` )
-                            ( nurl_print ( string_data fdir ) )
-                            ( nurl_print `\n` )
-                        } {}
-                        ? ( __lm_dir fr ( string_data fdir ) ) {} { = bad 1 }
-                    } {
+            ? < fps 1 { = fps 1 } {}
+            : String fdir ( vid_frames_dir video )
+            ?? ( rv_open video @ RkWant { maxviews ? spread 0 fps maxf fstride ? spread 1024 0 } ( string_data fdir ) verbose ) {
+                T v → {
+                    ? > ( rv_count v ) 0 { = shots @ ?RkViews { T v } } {
                         ( nurl_print `lingbot-map: the video yielded no frames\n` )
                         = bad 1
                     }
@@ -487,7 +478,8 @@ $ `stdlib/core/slice.nu`
     ? & == bad 0 & > maxviews 0 > ( vec_len [String] fr ) maxviews {
         ( sh_pick fr maxviews verbose )
     } {}
-    ^ @ Opts { ( string_from model ) ( string_from out ) conf pstride maxf verbose profile ascii fr bad view port ( string_from page ) ( string_from host ) tls imgsize maxviews ( string_from scene ) voxel }
+    : RkViews views ?? shots { T v → v F → ( rv_files fr ) }
+    ^ @ Opts { ( string_from model ) ( string_from out ) conf pstride maxf verbose profile ascii fr views bad view port ( string_from page ) ( string_from host ) tls imgsize maxviews ( string_from scene ) voxel }
 }
 
 // ── the checkpoint ──────────────────────────────────────────────────
@@ -683,15 +675,23 @@ i h i w f cmin i stride → v {
     ( nurl_print ` GB` )
 }
 
+// The first frame at an input size.
+@ __lm_fit ? Image first i size → !Frame String {
+    ?? first {
+        T im → { ^ ( pp_of im `the first frame` size LM_PATCH ) }
+        F → { ^ @ !Frame String { F ( string_new ) } }
+    }
+}
+
 // --image-size auto: the largest input size (a multiple of 14, from 518
 // down) whose run fits what the device has free once the checkpoint is
 // resident — a portrait phone video at 518 wants ~19 GB of KV cache, and a
 // card shared with another service may not have it. 0 when none fits.
 // `mfree` is the run's one reading, taken before its first allocation.
-@ __lm_auto_size i mfree s first i nframes i verbose → i {
+@ __lm_auto_size i mfree ? Image first i nframes i verbose → i {
     : ~ i size LM_SIZE
     ~ >= size 224 {
-        ?? ( pp_load first size LM_PATCH ) {
+        ?? ( __lm_fit first size ) {
             F _e → { ^ LM_SIZE }  // undecodable: the run says so itself
             T f → {
                 : i p ( ag_ntokens / ( pp_height f ) LM_PATCH / ( pp_width f ) LM_PATCH )
@@ -745,11 +745,12 @@ i h i w f cmin i stride → v {
         ? ( __lm_streq ( nurl_argv 1 ) `mesh` ) { ^ ( ms_main `lingbot-map` ) } {}
     } {}
 
-    : Opts o ( __lm_parse )
+    : ~ Opts o ( __lm_parse )
     ? == . o bad 2 { ( __lm_help ) ^ 0 } {}
     ? == . o bad 3 { ( __lm_version ) ^ 0 } {}
     ? != . o bad 0 { ( __lm_usage ) ^ 2 } {}
-    : ~ i nframes ( vec_len [String] . o frames )
+    // for a video the most there can be: its length and rate say so
+    : ~ i nframes ( rv_count . o views )
     // Say what is missing. The old behaviour here was to print the usage
     // and leave the reader to spot which line applied to them.
     ? == nframes 0 {
@@ -766,7 +767,7 @@ i h i w f cmin i stride → v {
     // first decode.
     : ~ i missing 0
     : ~ i vi 0
-    ~ < vi nframes {
+    ~ < vi ( vec_len [String] . o frames ) {
         ?? ( vec_get [String] . o frames vi ) {
             T s → {
                 ? == 0 ( nurl_path_type ( string_data s ) ) {
@@ -862,8 +863,8 @@ i h i w f cmin i stride → v {
             }
             // the input size, and from it the frame's size (every frame of
             // a capture comes out the same size): the scene file wants it
-            : ~ s first ``
-            ?? ( vec_get [String] . o frames 0 ) { T s0 → { = first ( string_data s0 ) } F → {} }
+            : ~ ? Image first @ ?Image { F }
+            ?? ( rv_peek . o views ) { T f0 → { = first f0 } F _ → {} }
             // free memory read once, before any of the run's own buffers:
             // the auto size and the first-frame check both weigh the same
             // estimate (which counts every cache, the camera's too) against it
@@ -878,7 +879,7 @@ i h i w f cmin i stride → v {
             } {}
             : ~ i fh 1
             : ~ i fw 1
-            ?? ( pp_load first isz LM_PATCH ) { T f0 → { = fh ( pp_height f0 ) = fw ( pp_width f0 ) } F _e → {} }
+            ?? ( __lm_fit first isz ) { T f0 → { = fh ( pp_height f0 ) = fw ( pp_width f0 ) } F _e → {} }
             : b keepscene > ( string_len . o scene ) 0
             : ~ ScW sw ?? ( sc_create ? keepscene ( string_data . o scene ) `/dev/null` fh fw ) {
                 T x → x
@@ -911,16 +912,23 @@ i h i w f cmin i stride → v {
                     : ~ i gw 0
                     : ~ i failed 0
                     : ~ i fi 0
-                    ~ & == failed 0 < fi nframes {
-                        : ~ s path ``
-                        ?? ( vec_get [String] . o frames fi ) {
-                            T s → { = path ( string_data s ) }
-                            F → { = failed 1 }
-                        }
+                    : ~ b coming T
+                    ~ & == failed 0 coming {
                         : i t_frame0 ( monotonic_ns )
+                        : ~ ? Image shot @ ?Image { F }
+                        ?? ( rv_next . o views ) {
+                            T got → { = shot got }
+                            F e → {
+                                ( nurl_print `lingbot-map: ` )
+                                ( nurl_print ( string_data e ) ) ( nurl_print `\n` )
+                                = failed 1
+                            }
+                        }
+                        ? ?? shot { T _ → F F → T } { = coming F } {}
+                        : String name ( rv_name . o views )
                         : i dev0 ( gk_prof_total kit )
-                        ? == failed 0 {
-                            : !Frame String fro ( pp_load path isz LM_PATCH )
+                        ? & == failed 0 coming {
+                            : !Frame String fro ?? shot { T im → ( pp_of im ( string_data name ) isz LM_PATCH ) F → @ !Frame String { F ( string_new ) } }
                             ?? fro {
                                 F e → {
                                     ( nurl_print ( string_data e ) ) ( nurl_print `\n` )
@@ -1135,7 +1143,7 @@ i h i w f cmin i stride → v {
                                                 ( nurl_print ( nurl_str_int
                                                 / - ( monotonic_ns ) t_frame0 1000000 ) )
                                                 ( nurl_print ` ms  ` )
-                                                ( nurl_print path )
+                                                ( nurl_print ( string_data name ) )
                                                 ( nurl_print `\n` )
                                             } {}
                                         } {}
@@ -1144,8 +1152,14 @@ i h i w f cmin i stride → v {
                                 }
                             }
                         } {}
-                        = fi + fi 1
+                        ? coming { = fi + fi 1 } {}
                     }
+                    : String trouble ( rv_trouble . o views )
+                    ? > ( string_len trouble ) 0 { ( nurl_print `lingbot-map: in the video, ` ) ( nurl_print ( string_data trouble ) ) ( nurl_print `\n` ) } {}
+                    ? & == failed 0 == fi 0 {
+                        ( nurl_print `lingbot-map: the video yielded no frames\n` )
+                        = failed 1
+                    } {}
                     ? > vox 0.0 {
                         : i cells ( vx_write vg ply )
                         ? != . o verbose 0 {
@@ -1167,7 +1181,7 @@ i h i w f cmin i stride → v {
                     ? == failed 0 {
                         ( nurl_print `wrote ` ) ( nurl_print ( nurl_str_int total ) )
                         ( nurl_print ` points to ` ) ( nurl_print ( string_data . o out ) )
-                        ( nurl_print `  (` ) ( nurl_print ( nurl_str_int nframes ) )
+                        ( nurl_print `  (` ) ( nurl_print ( nurl_str_int fi ) )
                         ( nurl_print ` frames, ` )
                         ( nurl_print ( nurl_str_int
                         / - ( monotonic_ns ) t_start 1000000 ) )

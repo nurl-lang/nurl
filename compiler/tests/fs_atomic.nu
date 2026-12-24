@@ -1,8 +1,50 @@
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/env.nu`
+$ `stdlib/std/process.nu`
 
 @ ensure b condition s message → v {
     ? ! condition { ( nurl_panic message ) } {}
+}
+
+// Windows: a tool of the system's own (another of its name may come first on
+// the PATH), and what it printed.
+@ system_tool s name ( Vec s ) args → String {
+    : String tool ( env_var_or `SystemRoot` `C:\\Windows` )
+    ( string_push_str tool `\\System32\\` )
+    ( string_push_str tool name )
+    ^ ?? ( process_run ( string_data tool ) args `` ) { T o → ( string_from ( output_stdout o ) ) F _ → { ( nurl_panic `a tool of Windows did not run` ) } }
+}
+
+// Windows: do the user this runs as and SYSTEM, and nobody else, have every
+// right to `path`, by entries of the kind `flags`? Asked by their identifiers,
+// in the notation of a security descriptor, which is the same in every
+// language; `scratch` is a file to write.
+@ is_private s path s flags s scratch → !b IoErr {
+    : ( Vec s ) ask ( vec_new [s] )
+    ( vec_push [s] ask `/user` ) ( vec_push [s] ask `/fo` ) ( vec_push [s] ask `csv` ) ( vec_push [s] ask `/nh` )
+    : String user ( system_tool `whoami.exe` ask )
+    : i at ( nurl_str_find ( string_data user ) `S-1-` )
+    ( ensure >= at 0 `whoami names an identifier` )
+    : ~ i end at
+    ~ != ( string_get user end ) 34 { = end + end 1 }
+    : String me ( string_substr user at - end at )
+
+    : ( Vec s ) save ( vec_new [s] )
+    ( vec_push [s] save path ) ( vec_push [s] save `/save` ) ( vec_push [s] save scratch )
+    : String _said ( system_tool `icacls.exe` save )
+    // (UTF-16, and nothing in it outside ASCII but the name's line.)
+    : String list ( string_new )
+    : ( Vec u ) wide \ ( read_file_bytes scratch )
+    ~ c wide { ? != c 0 { ( string_push_char list # i c ) } {} }
+
+    : String mine ( string_from flags )
+    ( string_push_str mine `;FA;;;` )
+    : String systems ( string_clone mine )
+    ( string_push_str systems `SY)` )
+    // (The administrator every machine has goes by two letters.)
+    ( string_push_str mine ? ( string_ends_with me `-500` ) `LA` ( string_data me ) )
+    ( string_push_char mine 41 )
+    ^ @ !b IoErr { T & == 2 ( string_count list `(` ) & == 1 ( string_count list ( string_data mine ) ) == 1 ( string_count list ( string_data systems ) ) }
 }
 
 @ exercise → !v IoErr {
@@ -16,9 +58,14 @@ $ `stdlib/ext/env.nu`
     : FileStat info \ ( fs_stat ( string_data directory ) )
     ( ensure ( stat_is_dir info ) `tempdir exists before return` )
     : String os ( env_var_or `OS` `` )
-    ? == 0 ( nurl_str_eq ( string_data os ) `Windows_NT` ) {
+    : b windows != 0 ( nurl_str_eq ( string_data os ) `Windows_NT` )
+    : String scratch ( path_join ( string_data other ) `access` )
+    ? windows {
+        // By entries of its own: an inherited one has ID among its flags.
+        ( ensure \ ( is_private ( string_data directory ) `(A;OICI` ( string_data scratch ) ) `private directory access list` )
+    } {
         ( ensure == ( stat_mode_bits info ) 448 `private directory permissions` )
-    } {}
+    }
     ( string_free os )
     : String source ( path_join ( string_data directory ) `source` )
     ; { ( string_free source ) }
@@ -27,6 +74,7 @@ $ `stdlib/ext/env.nu`
     : String missing ( path_join ( string_data directory ) `missing` )
     ; { ( string_free missing ) }
     \ ( write_file ( string_data source ) `complete replacement` )
+    ? windows { ( ensure \ ( is_private ( string_data source ) `(A;ID` ( string_data scratch ) ) `a file in a private directory is private` ) } {}
     \ ( write_file ( string_data dest ) `previous` )
     ?? ( fs_rename ( string_data missing ) ( string_data dest ) ) {
         T _ → { ( nurl_panic `missing source must fail` ) }

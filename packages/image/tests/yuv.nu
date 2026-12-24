@@ -115,6 +115,13 @@ $ `src/yuv.nu`
     : ( Slice u ) l ( slice_from_vec [u] row )
     : YuvSmall dot ( yuv_shrink ( grey_pic long 1 ) l l l 1 1 )
     ( is t `70000 white samples to 1: white` # i ( vec_at [u] . dot data 0 ) 255 )
+    : i high 17000000
+    : ( Vec u ) pile ( vec_zeroed [u] high )
+    : ( Slice u ) c ( slice_from_vec [u] pile )
+    : ~ i k 0
+    ~ < k high { ( slice_put [u] c k # u 255 ) = k + k 1 }
+    : YuvSmall top ( yuv_shrink ( grey_pic 1 high ) c c c 1 1 )
+    ( is t `17 million rows of them to 1: white` # i ( vec_at [u] . top data 0 ) 255 )
 
     ( nurl_print `more than eight bits\n` )
     // 1023 and 512 and 2 of 10 bits, low byte first

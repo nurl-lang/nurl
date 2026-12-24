@@ -252,6 +252,8 @@ $ `mp4_samples.nu`
     : Mp4Edit last ( vec_at [Mp4Edit] edits - ( vec_len [Mp4Edit] edits ) 1 )
     : i whole ? == . last media MP4_WHOLE len ? > . last held 0 + . last shown . last held ? < . last end MP4_FAR + . last shown - . last end . last media ? > len . last media + . last shown - len . last media 0
     = . f duration whole
+    // several parts may leave samples out and show others twice
+    ? > ( vec_len [Mp4Edit] edits ) 1 { = . f packets 0 } {}
     ^ @ !?Mp4Track VideoErr { T @ ?Mp4Track { T @ Mp4Track {
                 f more ( vid_pager_u32be p src + . tkhd body ? wide_t 20 12 )
                 t 0 @ Mp4Defaults { 0 0 0 1 } edits

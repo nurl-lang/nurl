@@ -8,9 +8,10 @@
 
 ### Changed
 
+- **A signal no longer ends a read that waits** (AGORA-1555). A program with a handler for SIGINT that sat in `nurl_read_line` came back at Ctrl-C and could dispatch the signal; it waits on now until input comes. Migration: poll `signal_pipe_fd` beside standard input, or watch `signal_pending` from another thread (`stdlib/std/signal.nu`).
 - **A program whose output did not all reach standard output says so and ends with 1** (AGORA-1567), as Python, the shell and coreutils do; it ended with 0. A closed standard output, or a pipe whose reader has left (`prog | head`), is no error.
-- **`file_close` returns `!v IoErr`** (AGORA-1567): F when not all that was written reached the file. What `file_write_chunk` had left in the buffer was lost without a word on a full disk. A call that ignores the answer compiles as before.
-- **`csv_writer_close` and `csv_dict_writer_close` return `b`**, T when every row reached the file, and `csv_writer_ok` says it at any time (AGORA-1567). A path that could not be opened was silent.
+- **Breaking: `file_close` returns `!v IoErr`** (AGORA-1567): F when not all that was written reached the file. What `file_write_chunk` had left in the buffer was lost without a word on a full disk. A call that ignores the answer compiles as before; `^ ( file_close f )` in a function that returns nothing does not. Migration: `( file_close f )  ^`.
+- **Breaking, as `file_close`: `csv_writer_close` and `csv_dict_writer_close` return `b`**, T when every row reached the file, and `csv_writer_ok` says it at any time (AGORA-1567). A path that could not be opened was silent.
 
 ### Added
 

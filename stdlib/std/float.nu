@@ -253,8 +253,9 @@ $ `stdlib/core/errors.nu`
 
 // Float → string: the shortest decimal that round-trips back to exactly
 // `x` (Ryū, via `nurl_str_float`), so `3.141592653589793` and
-// `1.0000000000000002` survive a write/read cycle unchanged and an
-// integral value keeps its `.0`. Returns an owned string.
+// `1.0000000000000002` survive a write/read cycle unchanged. An integral
+// value below 2^53 prints as a plain integer, without a point: `1.0` is
+// `1`, and a negative zero is `-0`. Returns an owned string.
 @ float_to_string f x → s {
     ^ ( nurl_str_float x )
 }
