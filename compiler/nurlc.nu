@@ -46395,11 +46395,36 @@ unsafe @ nurl_lex_peek4_type i h → i {
     ^ ( nurl_str_cat `undef` `` )
 }
 
+// Does a place of type `ty` whose value has been taken out still run a
+// destructor of the program's own when it is dropped? It is left empty
+// (__empty_const), and for a type with a `% Drop`, or a result with one on
+// both sides, no value is.
+@ __taken_place_drops_user s ty → b {
+    : s ll ( nurl_llty ty )
+    ? == 0 ( nurl_str_starts ll `{ i1, ` ) { ^ ( __zero_drops_user ll 0 ) } {}
+    ? != 0 ( nurl_str_len ( __empty_value ll ) ) { ^ F } {}
+    : s e ( seplist_first ( __seplist_rest ( __seplist_rest ( __agg_fields ll ) ) ) )
+    ^ && != 0 ( nurl_str_len e ) ( __zero_drops_user e 0 )
+}
+
+// `: T x . p f  ( mem_take x )`: x owns the field's value and the struct
+// still drops the field, whatever is in it. (A whole element, `. p k`, is a
+// slot its container gives up, vec_pop's way. The library's containers take
+// a key or a value out of such a slot field by field.) Elsewhere the
+// destructor would run a second time, on nothing (AGORA-1561).
+@ __mem_take_field_check i lex i syms s name s ty i line i col → v {
+    ? ! ( __taken_place_drops_user ty ) { ^ v } {}
+    ? ( bck_trusted_file ( vis_current_src_file ) ) { ^ v } {}
+    ( die_pos lex line col ( nurl_str_cat4 ( nurl_str_cat3 `mem_take can not take '` name `' out of the field it was read from: a '` ) ( llvm_to_nurl ( nurl_llty ty ) )
+    `' has a destructor and no empty value, so the struct the field is in would run that destructor again, on a value nobody made. ` `Take the whole struct out of its container (vec_pop, vec_remove) and use its field, or keep the field as an option, whose 'F' is empty.` ) )
+}
+
 // `( mem_take x )` — `x`, read out of a container by hand, is this
 // binding's own value: the container gave it up (`vec_pop` after
 // shortening the vector). The dual of mem_forget: `x` is dropped at scope
 // exit, and storing or returning it moves it rather than copying it.
 @ gen_mem_take i lex i syms i cg → s {
+    : i __tk_col ( nurl_lex_col lex )
     ? ! ( is_ident_tok ( nurl_lex_type lex ) )
     { ( die lex `mem_take takes a binding: '( mem_take x )' — x owns the value it holds from here on (a container has given it up), so it is dropped at scope exit and moved when stored or returned.` ) }
     {}
@@ -46432,6 +46457,7 @@ unsafe @ nurl_lex_peek4_type i h → i {
         : s __tft ? > __tfk 0 ( nurl_str_slice __tfa 0 __tfk ) ``
         = __tfa ? >= __tfk 0 ( nurl_str_slice __tfa + __tfk 1 - - ( nurl_str_len __tfa ) __tfk 1 ) __tfa
         : s __tfl ( nurl_llty __tft )
+        ? == 0 ( nurl_sym_len2 syms name `__faddrel` ) { ( __mem_take_field_check lex syms name __tft __tk_line __tk_col ) } {}
         ? & ( seq __tfa ( nurl_str_int g_bck_closure_depth ) ) | | | ( __type_needs_drop __tft syms ) ( __type_needs_drop __tfl syms ) ( __is_closure_llty __tfl ) != 0 ( nurl_str_len ( __nc_opt_payload __tfl ) ) {
             ( nurl_print `  store ` ) ( nurl_print __tfl ) ( nurl_print ` ` ) ( nurl_print ( __empty_const __tfl ) ) ( nurl_print `, ptr ` ) ( nurl_print __tfg ) ( nurl_print `\n` )
         } {}
@@ -46471,6 +46497,7 @@ unsafe @ nurl_lex_peek4_type i h → i {
             : s __tfi ( str_first_word __tf )
             : s __tft ( str_skip_word __tf )
             : s __tll ( nurl_llty __tft )
+            ( __mem_take_field_check lex syms name __tft __tk_line __tk_col )
             : s __txv ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print __txv ) ( nurl_print ` = load ` ) ( nurl_print __tll ) ( nurl_print `, ptr ` ) ( nurl_print up ) ( nurl_print `\n` )
             : s __txk ( __taken_key cg __tft __txv )
@@ -112824,6 +112851,9 @@ unsafe @ origin_free → v {
     // <closure depth>`: the address is a register of this function).
     : s __fa ? == rhs_tt TT_DOT ( nurl_sym_get syms `__last_field_addr__` ) ``
     ( nurl_sym_def syms ( nurl_str_cat name `__faddr` ) ? != 0 ( nurl_str_len __fa ) ( nurl_str_cat3 __fa ` ` ( nurl_str_int g_bck_closure_depth ) ) `` )
+    // (…a whole element of a buffer, `. p k`: `__faddrel`)
+    : b __fel && != 0 ( nurl_str_len __fa ) ( seq ( str_first_word __fa ) ( nurl_sym_get syms `__last_elem_addr__` ) )
+    ? | __fel != 0 ( nurl_sym_len2 syms name `__faddrel` ) { ( nurl_sym_def syms ( nurl_str_cat name `__faddrel` ) ? __fel `1` `` ) } {}
     // `: T p . d k`: p is a copy of an element read through a pointer —
     // remember where it lives, for a consumer of one of its fields.
     ? & == rhs_tt TT_DOT != 0 ( nurl_sym_len syms `__last_elem_addr__` ) {
