@@ -283,66 +283,69 @@ simd @ __yuv_rgb ( Slice u ) ly ( Slice u ) lb ( Slice u ) lr ( Slice u ) out i 
     ^ out
 }
 
-// One row across: each output the weighted sum of its box, in 1/4096.
-@ __yuv_box_across ( Slice u ) row ( Slice YuvBox ) spans ( Slice i ) out → v {
+// `acc` += row · weight.
+simd @ __yuv_box_add ( Slice i32 ) acc ( Slice u ) row i32 weight → v {
+    : i n ( slice_len [u] row )
+    : ( Slice i32 ) a ( slice_prefix [i32] acc n )
+    : ~ i x 0
+    ~ < x n { ( slice_put [i32] a x + ( slice_at [i32] a x ) * # i32 ( slice_at [u] row x ) weight ) = x + x 1 }
+}
+
+// The rows of a box as one row of sums in 1/4096, the way across: each
+// output is the weighted sum of its box. `whole` has the rows that are in the
+// box as a whole, `ends` the first and the last by their weights, so that
+// neither grows out of 32 bits however high the picture is.
+@ __yuv_box_across ( Slice i32 ) whole ( Slice i32 ) ends ( Slice YuvBox ) spans i high ( Slice u ) out → v {
     : ~ i k 0
     : i n ( slice_len [YuvBox] spans )
     ~ < k n {
         : YuvBox s ( slice_at [YuvBox] spans k )
-        : ~ i sum * # i ( slice_at [u] row . s first ) # i . s head
-        ? > . s n 1 {
-            : i last - + . s first . s n 1
-            : ~ i32 whole 0
-            : ~ i x + . s first 1
-            ~ < x last { = whole + whole # i32 ( slice_at [u] row x ) = x + x 1 }
-            = sum + + sum * # i whole 4096 * # i ( slice_at [u] row last ) # i . s tail
-        } {}
-        ( slice_put [i] out k sum )
+        : i last - + . s first . s n 1
+        : ~ i full 0
+        : ~ i part 0
+        : ~ i x + . s first 1
+        ~ < x last {
+            = full + full # i ( slice_at [i32] whole x )
+            = part + part # i ( slice_at [i32] ends x )
+            = x + x 1
+        }
+        : i left + * 4096 # i ( slice_at [i32] whole . s first ) # i ( slice_at [i32] ends . s first )
+        : i right + * 4096 # i ( slice_at [i32] whole last ) # i ( slice_at [i32] ends last )
+        : i sum + + * left # i . s head * right # i . s tail * 4096 + * 4096 full part
+        : i wide + + # i . s head # i . s tail * 4096 ? > . s n 2 - . s n 2 0
+        : i area * wide high
+        ( slice_put [u] out k # u / + sum / area 2 area )
         = k + k 1
     }
 }
 
-// `acc` += row · weight, for the pass down.
-simd @ __yuv_box_add ( Slice i ) acc ( Slice i ) row i weight → v {
-    : i n ( slice_len [i] row )
-    : ( Slice i ) a ( slice_prefix [i] acc n )
+@ __yuv_box_clear ( Slice i32 ) v → v {
     : ~ i x 0
-    ~ < x n { ( slice_put [i] a x + ( slice_at [i] a x ) * ( slice_at [i] row x ) weight ) = x + x 1 }
+    ~ < x ( slice_len [i32] v ) { ( slice_put [i32] v x 0 ) = x + x 1 }
 }
 
 // Plane `p` of a picture `f`, averaged to w × h, into `out`.
 @ __yuv_box ( Slice u ) data YuvPic f YuvPlane p i w i h ( Slice u ) out → v {
     : ( Vec YuvBox ) xs ( __yuv_spans . p width w )
     : ( Vec YuvBox ) ys ( __yuv_spans . p height h )
-    : ( Vec i ) line_v ( vec_zeroed [i] w )
-    : ( Vec i ) acc_v ( vec_zeroed [i] w )
+    : ( Vec i32 ) whole_v ( vec_zeroed [i32] . p width )
+    : ( Vec i32 ) ends_v ( vec_zeroed [i32] . p width )
     : ( Vec u ) keep_v ( vec_zeroed [u] . p width )
-    : ( Slice i ) line ( slice_from_vec [i] line_v )
-    : ( Slice i ) acc ( slice_from_vec [i] acc_v )
-    // the area of a box, in the same units as the sums
+    : ( Slice i32 ) whole ( slice_from_vec [i32] whole_v )
+    : ( Slice i32 ) ends ( slice_from_vec [i32] ends_v )
     : ~ i row 0
     ~ < row h {
         : YuvBox s ( vec_at [YuvBox] ys row )
-        : ~ i x 0
-        ~ < x w { ( slice_put [i] acc x 0 ) = x + x 1 }
-        : ~ i high 0
+        ( __yuv_box_clear whole )
+        ( __yuv_box_clear ends )
         : ~ i k 0
         ~ < k . s n {
-            : i weight ? == k 0 # i . s head ? == k - . s n 1 # i . s tail 4096
-            ( __yuv_box_across ( __yuv_line data p + . s first k . f depth ( slice_from_vec [u] keep_v ) ) ( slice_from_vec [YuvBox] xs ) line )
-            ( __yuv_box_add acc line weight )
-            = high + high weight
+            : ( Slice u ) line ( __yuv_line data p + . s first k . f depth ( slice_from_vec [u] keep_v ) )
+            ? & > k 0 < k - . s n 1 { ( __yuv_box_add whole line 1 ) } { ( __yuv_box_add ends line ? == k 0 . s head . s tail ) }
             = k + k 1
         }
-        : ( Slice u ) o ( slice_window [u] out * row w w )
-        = x 0
-        ~ < x w {
-            : YuvBox t ( vec_at [YuvBox] xs x )
-            : i wide + + # i . t head # i . t tail * 4096 ? > . t n 2 - . t n 2 0
-            : i area * wide high
-            ( slice_put [u] o x # u / + ( slice_at [i] acc x ) / area 2 area )
-            = x + x 1
-        }
+        : i high + + # i . s head # i . s tail * 4096 ? > . s n 2 - . s n 2 0
+        ( __yuv_box_across whole ends ( slice_from_vec [YuvBox] xs ) high ( slice_window [u] out * row w w ) )
         = row + row 1
     }
 }

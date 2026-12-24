@@ -14,7 +14,7 @@ orbited in the browser through the [ply](../ply) package's built-in WebGL viewer
 
 ```
 map-anything photos/            # folder of images -> cloud.ply
-map-anything walk.mp4           # video (MJPEG AVI in pure NURL, rest via ffmpeg)
+map-anything walk.mp4           # video (MJPEG in pure NURL, rest via ffmpeg)
 map-anything photos/ --view     # open the browser viewer when done
 map-anything hill.mp4 --mask-sky   # outdoor: drop sky via skyseg.onnx
 map-anything walk/ --max-views 400 # long capture: windowed + Sim3-stitched
@@ -24,7 +24,9 @@ map-anything walk/ --max-views 400 # long capture: windowed + Sim3-stitched
 frames are split into N runs and each run gives its sharpest frame. A video is
 sampled across its whole length for that — three candidates per view, evenly
 spaced — so a ten-minute walk gives views from all ten minutes, not its first
-seconds. `--fps N` extracts at a fixed rate instead.
+seconds. `--fps N` takes a fixed rate instead. The frames come straight out of
+the decoder, without files; only a codec the [video](../video) package has no
+decoder for goes through ffmpeg and `<video>_frames/`.
 
 ### As a web service
 

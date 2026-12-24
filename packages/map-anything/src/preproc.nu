@@ -23,6 +23,7 @@
 // Output is one f32 plane-major (CHW) buffer per image, C = 3.
 //
 //   ( pp_open path )              → !Image String    decoded, forced RGB
+//   ( pp_rgb im )                 → Image            one already decoded
 //   ( pp_pick_target avg_aspect ) → i                packed (w<<16)|h
 //   ( pp_fit im tw th )           → !Frame String
 //   ( pp_width fr ) ( pp_height fr ) → i
@@ -116,8 +117,11 @@ $ `deps/image/src/image.nu`
     ^ @ !Frame String { F m }
 }
 
-// Decode one image and force RGB the way PIL's `.convert("RGB")` does:
-// grey expands, alpha is dropped. image_convert does exactly that.
+// Force RGB the way PIL's `.convert("RGB")` does: grey expands, alpha is
+// dropped. image_convert does exactly that.
+@ pp_rgb Image im → Image { ^ ? == . im channels 3 im ( image_convert im 3 ) }
+
+// Decode one image, as RGB.
 @ pp_open s path → !Image String {
     ?? ( image_load path ) {
         F → {
@@ -127,11 +131,7 @@ $ `deps/image/src/image.nu`
             ( string_push_str m ( image_error ) )
             ^ @ !Image String { F m }
         }
-        T im → {
-            ? == . im channels 3 { ^ @ !Image String { T im } } {}
-            : Image rgb ( image_convert im 3 )
-            ^ @ !Image String { T rgb }
-        }
+        T im → { ^ @ !Image String { T ( pp_rgb im ) } }
     }
 }
 
