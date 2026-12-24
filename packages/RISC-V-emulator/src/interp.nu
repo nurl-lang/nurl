@@ -14,12 +14,30 @@ $ `gen/exec.nu`
 // its caller. H_PC is exact either way.
 @ interp_run Machine m → v {
     : Hart h . m hart
-    ~ & > ( hg h H_CNT ) 0 == ( hg h H_STOP ) 0 {
-        : i pc ( hg h H_PC )
-        : i rp ( code_enter m pc )
-        ? < rp 0 { ^ v } {}
-        ( __answer m ( interp_loop h . m code . m win rp - pc rp ) )
-    }
+    ~ & > ( hg h H_CNT ) 0 == ( hg h H_STOP ) 0 { ( interp_some m F ) }
+}
+
+// One stretch of it: until the loop leaves, for whatever reason. With
+// `heads` that is after the first jump that leads back or away.
+@ interp_some Machine m b heads → i {
+    : i pc ( hg . m hart H_PC )
+    : i rp ( code_enter m pc )
+    ? < rp 0 { ^ WHY_LIMIT } {}
+    : i why ( interp_loop . m hart . m code . m win rp - pc rp heads )
+    ( __answer m why )
+    ^ why
+}
+
+// The next instruction alone. What the counters say in it does not depend
+// on the budget being cut to one.
+@ interp_step Machine m → v {
+    : Hart h . m hart
+    : i rest - ( hg h H_CNT ) 1
+    ( hs h H_CNT 1 )
+    ( hs h H_LIMIT - ( hg h H_LIMIT ) rest )
+    ( interp_run m )
+    ( hs h H_LIMIT + ( hg h H_LIMIT ) rest )
+    ( hs h H_CNT + ( hg h H_CNT ) rest )
 }
 
 @ __answer Machine m i why → v {
@@ -49,7 +67,7 @@ $ `gen/exec.nu`
     : Hart h . m hart
     : i cnt ( hg h H_CNT )
     ( hs h H_CNT 1 )
-    : i why ( interp_loop h . m code . m win rp pcb )
+    : i why ( interp_loop h . m code . m win rp pcb F )
     ( hs h H_CNT - cnt - 1 ( hg h H_CNT ) )
     ^ why
 }
@@ -120,6 +138,7 @@ $ `gen/exec.nu`
         = rp 0
     } {}
     ( tlb_put m H_TLB_W ea & t -4096 )
+    ( host_open m >> t PAGE_LOG2 )
     ( __one m rp - pc rp )
     ( tlb_clear m H_TLB_W TLB_WORDS )
     ( code_changed m t n )

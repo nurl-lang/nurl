@@ -84,6 +84,18 @@ jobs:
       - name: Test
         run: packages/RISC-V-emulator/tests/run.sh
 
+      - name: How many host instructions a guest instruction takes, at any size
+        env:
+          # DynamoRIO counts them, pinned by content
+          DYNAMORIO: https://github.com/DynamoRIO/dynamorio/releases/download/release_11.3.0-1/DynamoRIO-Linux-11.3.0.tar.gz
+          DYNAMORIO_SHA: ae02049df5c4daeb82d4087aaa0d38bf58cdd26b38fb6042dccf27cbc32ceed9
+        run: |
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "$DYNAMORIO" -o /tmp/dynamorio.tar.gz
+          echo "$DYNAMORIO_SHA  /tmp/dynamorio.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/dynamorio"
+          tar -xzf /tmp/dynamorio.tar.gz -C "$HOME/dynamorio" --strip-components=1
+          DRRUN="$HOME/dynamorio/bin64/drrun" packages/RISC-V-emulator/tests/gate/gate.py packages/RISC-V-emulator/build/riscv-emulator
+
       - name: riscv-tests, the user-level suites
         env:
           # riscv-software-src/riscv-tests, pinned by content
@@ -92,7 +104,9 @@ jobs:
           git init -q /tmp/riscv-tests
           git -C /tmp/riscv-tests fetch -q --depth 1 https://github.com/riscv-software-src/riscv-tests "$RISCV_TESTS"
           git -C /tmp/riscv-tests checkout -q FETCH_HEAD
-          packages/RISC-V-emulator/tests/riscv_tests.sh packages/RISC-V-emulator/build/riscv-emulator /tmp/riscv-tests
+          for how in --interpret --eager; do
+            packages/RISC-V-emulator/tests/riscv_tests.sh "packages/RISC-V-emulator/build/riscv-emulator $how" /tmp/riscv-tests
+          done
 
       - name: Test under AddressSanitizer and UBSan
         if: always() && steps.which.outputs.use == 'main'

@@ -28,7 +28,9 @@ $ `stdlib/core/slice.nu`
 // `span` is the reservation's size in bytes, 0 for heap memory.
 raw : Cells { * i p i mask i span }
 
-raw : Win { * u p i mask i span }
+// `lead` bytes no guest may reach lie on both sides of a window whose pages
+// have permissions of their own; 0 where the host gives none.
+raw : Win { * u p i mask i span i lead }
 
 raw : Hart { * i p i span }
 
@@ -70,7 +72,7 @@ raw @ __unblock * u p i span → v {
 
 % Drop Hart { unsafe @ drop Hart self → v { ( __unblock # *u . self p . self span ) } }
 
-% Drop Win { unsafe @ drop Win self → v { ( __unblock . self p . self span ) } }
+% Drop Win { unsafe @ drop Win self → v { ( __unblock # *u - # i . self p . self lead . self span ) } }
 
 // 2^log2 words, all zero (log2 from 3 to 40)
 unsafe @ cells_new i log2 → Cells {
@@ -86,13 +88,68 @@ unsafe @ hart_block → Hart {
     ^ @ Hart { # *i p span }
 }
 
-// 2^log2 bytes, all zero (log2 from 12 to 46)
+// How far around a window generated code may miss it, 2^38 + 2^35 bytes:
+// jit/facts.nu says why that is enough for a window of 2^38.
+: i GUARD 309237645312
+
+// 2^log2 bytes, all zero (log2 from 12 to 46), open to the host. Where it
+// has room for them, areas nobody may touch lie on both sides.
 unsafe @ win_new i log2 → Win {
     : i n << 1 ? < log2 12 12 ? > log2 46 46 log2
     : ~ i span 0
-    : *u p ( __block n span )
-    ^ @ Win { p - n 1 span }
+    : ~ i lead GUARD
+    : ~ i at ( __guarded n )
+    ? == at 0 { = lead 0 = at # i ( __block n span ) } { = span + n * 2 GUARD }
+    ^ @ Win { # *u at - n 1 span lead }
 }
+
+// The address of n open bytes with guard areas around them, 0 where the
+// host has none to give or gives pages no permissions.
+raw @ __guarded i n → i {
+    : i whole + n * 2 GUARD
+    : *u r ( nurl_vmem_reserve whole )
+    ? == # i r 0 { ^ 0 } {}
+    ? == ( nurl_vmem_protect r GUARD n 3 ) 0 { ^ + # i r GUARD } {}
+    ( nurl_vmem_release r whole )
+    ^ 0
+}
+
+& `c` @ nurl_vmem_protect *u base i off i len i how → i
+
+// What the host lets anybody do with [o, o + n), whole pages of the
+// window: 0 nothing, 1 read, 3 read and write. T where windows have no
+// permissions, since then everything is allowed already.
+unsafe @ win_protect Win w i o i n i how → b {
+    ? == . w lead 0 { ^ T } {}
+    ? | | < o 0 < n 0 > o - + . w mask 1 n { ^ F } {}
+    ^ == ( nurl_vmem_protect . w p o n how ) 0
+}
+
+// Keep a few ranges of pages in hand, or let them go again: a host counts
+// how many ranges with permissions of their own a process has, and at its
+// limit refuses to split one more. They are single pages with permissions
+// other than their neighbours', at the far end of the guard area, where no
+// access can reach.
+unsafe @ win_spare Win w b keep → v {
+    ? == . w lead 0 { ^ v } {}
+    : ~ i k 1
+    ~ < k 9 {
+        ( nurl_vmem_protect . w p - + + . w mask 1 . w lead * k 4096 4096 ? keep 1 0 )
+        = k + k 2
+    }
+}
+
+@ win_guarded Win w → b { ^ != . w lead 0 }
+
+// the whole reservation, for who watches over its faults
+raw @ win_reservation Win w → *u { ^ ? == . w lead 0 # *u 0 # *u - # i . w p . w lead }
+
+@ win_reserved Win w → i { ^ . w span }
+
+// the host's address of the window's first byte
+unsafe @ win_addr Win w → i { ^ # i . w p }
+
+unsafe @ cells_addr Cells c → i { ^ # i . c p }
 
 // ── words ───────────────────────────────────────────────────────
 
