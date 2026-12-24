@@ -363,16 +363,19 @@ $ `src/pg.nu`
     : Atomic told ( Atomic_share over )
     : Thread th ?? ( thread_spawn \ → v {
         : ~ i k 0
-        ~ < k 4000 {
+        ~ == ( atomic_load told ) 0 {
             : String sql ( string_from `SELECT ` )
             ( string_push_int sql k )
             ?? ( pg_query other ( string_data sql ) [PgVal |] ) { T _ → {} F _ → {} }
             = k + k 1
         }
-        ( atomic_store told 1 )
     } ) { T x → x F _ → { ( ok `overlap: a thread` F ) ^ } }
     : ~ i copies 0
-    ~ == ( atomic_load over ) 0 {
+    // (One that finds a statement on its way is refused, so there are more tries
+    // than copies. The thread goes on until they are through.)
+    : ~ i tries 0
+    ~ & < copies 300 < tries 100000 {
+        = tries + tries 1
         ?? ( pg_transaction [i] s \ PgTxn t → !i PgError {
             : i _one \ ( pg_exec t `SELECT 1` [PgVal |] )
             : ~ PgCopyOut o \ ( pg_copy_out t `COPY (SELECT 1) TO STDOUT` )
@@ -380,8 +383,9 @@ $ `src/pg.nu`
             ^ @ !i PgError { T 1 }
         } ) { T n → { = copies + copies n } F _ → {} }
     }
+    ( atomic_store over 1 )
     ( thread_join th )
-    ( ok `overlap: copies ran meanwhile` > copies 0 )
+    ( ok `overlap: copies ran meanwhile` == copies 300 )
     ( pg_conn_set_stmt_cache . s conn 0 )
     ( ok `overlap: a query` == ( num s `SELECT 1` ) 1 )
     : i left ( num s `SELECT count(*) FROM pg_prepared_statements` )
