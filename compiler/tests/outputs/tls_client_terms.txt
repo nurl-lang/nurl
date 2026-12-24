@@ -17,6 +17,7 @@ another name: ok
 a protocol: ok
 the server's choice of two: ok
 once more: ok
+terms for a connection that is TLS without a check: ok
 ML-DSA: its own certificate: ok
 …and another of the same name: ok
 with its CA: its own certificate: ok

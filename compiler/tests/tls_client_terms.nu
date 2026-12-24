@@ -116,6 +116,17 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
     ^ out
 }
 
+// Upgraded with no check first: terms that come after it are refused, never
+// passed over, and the connection stays as it was.
+@ late i port TlsClient how → b {
+    : TcpConn c ?? ( tcp_connect `127.0.0.1` port ) { T x → x F _ → { ^ F } }
+    ?? ( tcp_starttls c `db.internal` F ) { T _ → {} F _ → { ^ F } }
+    : b refused ?? ( tcp_starttls_with c `db.internal` how 0 ) { T _ → F F e → ?? e { NetTlsHandshake → T _ → F } }
+    : b again ?? ( tcp_starttls c `db.internal` F ) { T _ → T F _ → F }
+    : b works ?? ( tcp_read_chunk c 16 ) { T v → == ( vec_len [u] v ) 1 F _ → F }
+    ^ & & refused again works
+}
+
 @ is String got s want → b {
     ? != 0 ( nurl_str_eq ( string_data got ) want ) { ^ T } {}
     ( nurl_print `got ` ) ( nurl_print ( string_data got ) ) ( nurl_print `, ` )
@@ -147,7 +158,7 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
 
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ( say `a listener` F ) ^ 1 } }
     : i port ( port_of l )
-    : i dials 13
+    : i dials 14
     : Thread th ?? ( thread_spawn \ → v { ( serve l id dials ) } ) { T x → x F _ → { ( say `a thread` F ) ^ 1 } }
     : TlsCheck none # TlsCheck TlsCheckNone
     : TlsCheck chain # TlsCheck TlsCheckChain
@@ -167,6 +178,7 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
     ( say `the server's choice of two` ( is ( dial port `db.internal` ( terms name ours `h2 postgresql` ) ) `connected postgresql` ) )
     // After all of these, one more: the roots are still what they were.
     ( say `once more` ( is ( dial port `db.internal` ( terms name ours `` ) ) `connected` ) )
+    ( say `terms for a connection that is TLS without a check` ( late port ( terms name theirs `` ) ) )
     ( thread_join th )
 
     // A server's own certificate as the root, with a post-quantum key.

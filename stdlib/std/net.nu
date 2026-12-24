@@ -1449,6 +1449,7 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // a runtime socket or another transport alike. A failed handshake leaves
 // the conn closed.
 @ tcp_starttls_until TcpConn c s server_name b verify i deadline_ns → !v NetErr {
+    ? != ( __conn_tlsptr c ) 0 { ^ @ !v NetErr { T 0 } } {}
     : ~ TlsClient how ( tls_client_new )
     ? ! verify { = . how check # TlsCheck TlsCheckNone } {}
     ^ ( tcp_starttls_with c server_name how deadline_ns )
@@ -1457,11 +1458,12 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // tcp_starttls_until on the terms of `how` (std/tls.nu, TlsClient): roots of
 // the caller's own, the check it wants, a certificate to show, the ALPN
 // protocols to offer (tcp_alpn_protocol reads the answer). On a conn that has
-// just connected it is TLS from the first byte.
+// just connected it is TLS from the first byte. A conn that is TLS already was
+// made so on other terms, which may have checked nothing: it is refused with
+// NetTlsHandshake, and stays as it is (the two above answer T for one).
 @ tcp_starttls_with TcpConn c s server_name TlsClient how i deadline_ns → !v NetErr {
     ? ( __tc_is_nt c ) { ^ ( __starttls_over c server_name how deadline_ns ) } {}
-    : i tp ( __conn_tlsptr c )
-    ? != tp 0 { ^ @ !v NetErr { T 0 } } {}
+    ? != ( __conn_tlsptr c ) 0 { ^ @ !v NetErr { F # NetErr NetTlsHandshake } } {}
     : i fd . ( __tci c ) raw
     : !TlsConn TlsErr r ( __starttls_fd fd server_name how deadline_ns )
     ?? r {
