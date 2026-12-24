@@ -79,6 +79,7 @@ $ `names.nu`
 : i ENXIO 6
 : i ESPIPE 29
 : i EAGAIN 11
+: i EOVERFLOW 75
 : i ENOSYS 38
 : i ENOTSUP 95
 

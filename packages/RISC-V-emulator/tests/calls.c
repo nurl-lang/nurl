@@ -8,9 +8,9 @@
 //
 // It runs in a directory where calls.sh has made `dir`. Left out is what
 // depends on the kernel's state or its configuration: whether two neighbouring
-// private mappings have become one, a second view of shared memory, clocks
-// that take hardware to wake up; and mappings past a file's end. ENOTDIR is
-// taken for ENOENT, for the emulator does not say what stands in the way.
+// private mappings have become one, a second view of shared memory, and clocks
+// that take hardware to wake up. ENOTDIR is taken for ENOENT, for the emulator
+// does not say what stands in the way.
 //
 // Every random number is drawn in a statement of its own, so that no compiler
 // can draw them in another order.
@@ -172,7 +172,7 @@ static void memory(int round, int shared) {
     if (what < 2) {
         L flags = PICK(0x32, 0x32, 0x32, 0x31, 0x100032, 0x30, 0x33, 0x34, 0x10, 0x8032), prot = PICK(0, 1, 3, 3, 3, 5, 7, 2, 8, 16, 0x1000003);
         if (!shared && flags & 1) flags ^= 3;
-        L r = call("mmap", 222, 6, at, len, prot, flags, -1, PICK(0, 0, 0, 4096, 1));
+        L r = call("mmap", 222, 6, at, len, prot, flags, -1, PICK(0, 0, 0, 4096, 1, -4096));
         if (r > 0 && prot & 2) *(L *)r = round;
     } else if (what == 2) {
         call("munmap", 215, 2, at, len, 0, 0, 0, 0);
@@ -194,13 +194,14 @@ static void memory(int round, int shared) {
     pages();
 }
 
-// Mappings of a file of three pages, the last one not full.
+// Mappings of a file of three pages, the last one not full, and of what would
+// be behind it.
 static void mapped(void) {
     static L file = -1;
     if (file < 0) file = ask(56, -100, (L)strcpy((char *)mem, "dir/big"), 0, 0, 0, 0);
     int what = rnd() % 4;
-    L page = rnd() % PAGES, at = ARENA + 4096 * page + PICK(0, 0, 0, 0, 0, 0, 1), off = PICK(0, 0, 4096, 8192, 1, 4097), most = 3 - off / 4096;
-    L len = 4096 * (rnd() % most) + PICK(1, 100, 1500);
+    L page = rnd() % PAGES, at = ARENA + 4096 * page + PICK(0, 0, 0, 0, 0, 0, 1), off = PICK(0, 0, 4096, 8192, 1, 4097, 12288, -4096, 0x7ffffffffffff000L, 0x7fffffffffffd000L);
+    L len = 4096 * (rnd() % 5) + PICK(1, 100, 1500, 4096);
     if (what < 2) {
         L flags = PICK(1, 2, 2, 3, 3, 0, 4, 8), more = PICK(0, 0, 0, 0x20000, 0x80000000L, 0x80000, 0x100000, 0x800), prot = PICK(0, 1, 1, 1, 3, 5, 2);
         L from = often(12) ? file : PICK(-1, 0x100000000L | 77, 1000);

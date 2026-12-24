@@ -2,6 +2,7 @@
 // self-modifying code, pages, hostile files. Exit 1 when a check fails.
 
 $ `stdlib/std/rc.nu`
+$ `stdlib/std/rng.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -607,10 +608,14 @@ $ `../src/encode.nu`
     : i at ( map_file p 0 4096 2 fd 0 )
     ( check t `mapped` > at 0 )
     ( check t `it is not to be touched` ! ( mem_allows . p m at 1 PG_R ) )
-    ( eq t `nor made so` ( call p 226 at 4096 1 ) -12 )
+    ( eq t `permissions change nothing` ( call p 226 at 4096 3 ) 0 )
+    ( check t `about that` ! ( mem_allows . p m at 1 PG_R ) )
+    ( check t `and it is taken` != ( map_at p at 0 ) at )
     // over memory of its own: that is gone, as Linux has it
     ( eq t `in a place of the program's choice` ( map_file p DATA 4096 | MAP_FIXED 2 fd 0 ) DATA )
     ( check t `nothing to touch there either` ! ( mem_allows . p m DATA 1 PG_R ) )
+    ( eq t `until it is mapped anew` ( map_at p DATA | MAP_FIXED 0 ) DATA )
+    ( eq t `with zeros` ( load_bytes . p m DATA 8 ) 0 )
 }
 
 // where the emulator has something of its own
@@ -650,6 +655,13 @@ $ `../src/encode.nu`
     ( reg_set . p m 14 fd )
     ( reg_set . p m 15 off )
     ^ ( call4 p 222 va len 1 flags )
+}
+
+// a page of nothing at or, without MAP_FIXED, about `va`
+@ map_at Proc p i va i flags → i {
+    ( reg_set . p m 14 -1 )
+    ( reg_set . p m 15 0 )
+    ^ ( call4 p 222 va 4096 3 | flags | 2 MAP_ANONYMOUS )
 }
 
 // mmap with PROT_READ and PROT_WRITE, MAP_SHARED
@@ -926,6 +938,46 @@ $ `../src/encode.nu`
     ( eq t `nothing between leaves it` ( reg_get m 6 ) 0 )
 }
 
+// The search for room against one that looks at every page, while pages come
+// and go in a machine of 65536.
+@ test_room Tally t → v {
+    : Machine m ( machine_new 28 65536 )
+    : Rng r ( rng_seed 7 )
+    : ~ i wrong 0
+    : ~ i found 0
+    : ~ i round 0
+    ~ < round 3000 {
+        // most of it one scattered page after the other, some of it wide
+        : i n ? == & ( rng_next r ) 7 0 + 1 & ( rng_next r ) 4095 + 1 & ( rng_next r ) 3
+        : i at & ( rng_next r ) 65535
+        : i len << ? > + at n 65536 - 65536 at n PAGE_LOG2
+        ? < & ( rng_next r ) 15 ? < & round 1023 700 13 4 { ( mem_map m << at PAGE_LOG2 len PG_R ) } { ( mem_unmap m << at PAGE_LOG2 len ) }
+        : i low & ( rng_next r ) 16383
+        : i high - 65536 & ( rng_next r ) 16383
+        : i want + 1 ? == & ( rng_next r ) 1 0 & ( rng_next r ) 16383 & ( rng_next r ) 63
+        : i got ( room_find m low high want )
+        ? != got ( room_plain m low high want ) { = wrong + wrong 1 } {}
+        ? >= got 0 { = found + found 1 } {}
+        = round + round 1
+    }
+    ( eq t `searches with another answer` wrong 0 )
+    ( check t ( nurl_str_cat `some with room, some without: ` ( nurl_str_int found ) ) & > found 1000 < found 2500 )
+    // all of it at once, and all of it back
+    ( check t `nothing is left` & ( mem_unmap m 0 268435456 ) == ( ctl m M_MAPPED ) 0 )
+    ( eq t `so there is room for all` ( room_find m 0 65536 65536 ) 0 )
+}
+
+@ room_plain Machine m i low i high i n → i {
+    : ~ i run 0
+    : ~ i pg - high 1
+    ~ >= pg low {
+        = run ? == & ( cg . m pages pg ) PG_MAP 0 + run 1 0
+        ? == run n { ^ pg } {}
+        = pg - pg 1
+    }
+    ^ -1
+}
+
 // system calls with arguments made to break them
 @ test_calls Tally t → v {
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
@@ -1088,6 +1140,7 @@ $ `../src/encode.nu`
     ( test_sleep t )
     ( test_self_modifying t )
     ( test_pages t )
+    ( test_room t )
     ( test_give_back t )
     ( test_code_pool t )
     ( test_elf t )

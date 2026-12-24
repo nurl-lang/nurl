@@ -11,7 +11,7 @@ $ `interp.nu`
     : i nb ? < bits 20 20 ? > bits 46 46 bits
     : i code_log2 ? ( host_reserves ) 23 20
     : Machine m @ Machine {
-        ( hart_block ) ( win_new nb ) ( cells_new - nb PAGE_LOG2 ) ( cells_new code_log2 ) ( cells_new CTL_LOG2 )
+        ( hart_block ) ( win_new nb ) ( cells_new - nb PAGE_LOG2 ) ( cells_new code_log2 ) ( cells_new CTL_LOG2 ) ( cells_new - nb + PAGE_LOG2 ROOM_LOG2 )
     }
     ( ctl_set m M_BITS nb )
     ( ctl_set m M_PAGE_LIMIT max_pages )

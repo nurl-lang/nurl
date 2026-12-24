@@ -47,28 +47,14 @@ $ `linux_file.nu`
 // A free range of `len` bytes: below the last mapping made, and when the
 // address space has been walked through once, wherever there is room.
 @ find_room Proc p i len → i {
-    ? > >> len PAGE_LOG2 ( ctl . p m M_PAGE_LIMIT ) { ^ -1 } {}
+    // not a look at any page for what the machine may not hold anyway
+    ? > + ( ctl . p m M_MAPPED ) >> len PAGE_LOG2 ( ctl . p m M_PAGE_LIMIT ) { ^ -1 } {}
     : i next - ( pst p P_MAP_TOP ) len
     : i floor + ( page_up ( pst p P_BRK ) ) 268435456
     ? & > next floor ( range_free p next len ) { ^ next } {}
-    : ~ i va - ( pst p P_MAP_MAX ) len
-    ~ > va ( page_up ( pst p P_BRK ) ) {
-        : i hit ( __last_mapped p va len )
-        ? < hit 0 { ^ va } {}
-        = va - hit len
-    }
-    ^ -1
-}
-
-// the address of the last mapped page in [va, va + len), -1 when none is
-@ __last_mapped Proc p i va i len → i {
-    : ~ i pg - >> + va len PAGE_LOG2 1
-    : i first >> va PAGE_LOG2
-    ~ >= pg first {
-        ? != & ( cg . . p m pages pg ) PG_MAP 0 { ^ << pg PAGE_LOG2 } {}
-        = pg - pg 1
-    }
-    ^ -1
+    : i low + 1 >> ( page_up ( pst p P_BRK ) ) PAGE_LOG2
+    : i pg ( room_find . p m low >> ( pst p P_MAP_MAX ) PAGE_LOG2 >> len PAGE_LOG2 )
+    ^ ? < pg 0 -1 << pg PAGE_LOG2
 }
 
 // The checks are Linux's, in its order: which error a call with several
@@ -85,10 +71,11 @@ $ `linux_file.nu`
     ? & fixed ! ( user_range p addr len ) { ^ - 0 ENOMEM } {}
     ? & fixed != & addr PAGE_MASK 0 { ^ - 0 EINVAL } {}
     ? & & fixed != & flags MAP_FIXED_NOREPLACE 0 ! ( range_free p addr len ) { ^ ? > >> len PAGE_LOG2 ( ctl . p m M_PAGE_LIMIT ) - 0 ENOMEM - 0 EEXIST } {}
+    // a part of a file that no file is long enough to have
+    ? & ! anon | < off 0 > >> off PAGE_LOG2 >> - 9223372036854775807 len PAGE_LOG2 { ^ - 0 EOVERFLOW } {}
     // MAP_SHARED, MAP_PRIVATE or, for a file, MAP_SHARED_VALIDATE
     : i type & flags 15
     ? ! | | == type MAP_SHARED == type 2 & == type 3 ! anon { ^ - 0 EINVAL } {}
-    ? < off 0 { ^ - 0 EINVAL } {}
     // the last looks at the flags, and knows those Linux had before it
     ? & == type 3 != & flags ~ 2080897331 0 { ^ - 0 ENOTSUP } {}
     // files are for reading: no writes that others are to see
@@ -111,10 +98,15 @@ $ `linux_file.nu`
     ? ! anon {
         // a copy of the file's bytes as they are now, for a shared mapping too
         : i got ( file_read_into p fd off va len T )
-        // Bytes the host cannot read are none to be had. As in Linux the call
-        // has worked and touching the place faults, whatever is done to it.
-        ? < got 0 { ( mem_unmap . p m va len ) ^ va } {}
         ( mem_mark . p m va len ? != 0 & flags MAP_SHARED | PG_FILE PG_SHARED PG_FILE )
+        // Where the file has ended there is nothing, nor where the host cannot
+        // read it. As in Linux the call has worked and touching the place
+        // faults, whatever is done to it.
+        : i held ( page_up ? < got 0 0 got )
+        ? < held len {
+            ( mem_mark . p m + va held - len held PG_LOST )
+            ( mem_protect . p m + va held - len held 0 )
+        } {}
     } { ? != 0 & flags MAP_SHARED { ( mem_mark . p m va len PG_SHARED ) } {} }
     ^ va
 }

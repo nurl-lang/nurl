@@ -7,6 +7,7 @@
 
 $ `machine.nu`
 $ `code.nu`
+$ `room.nu`
 
 // The window offset of an access of n bytes at ea, or -1 when the TLB `tb`
 // has no answer: another page, a page boundary inside the access, or no
@@ -163,7 +164,7 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
         ( cs pages + first k | prot | PG_MAP PG_USED )
         = k + k 1
     }
-    ( ctl_set m M_MAPPED + ( ctl m M_MAPPED ) fresh )
+    ? > fresh 0 { ( ctl_set m M_MAPPED + ( ctl m M_MAPPED ) fresh ) ( room_changed m first n ) } {}
     // the TLB never holds a page that is not mapped
     ? != fresh n { ( tlb_clear_all m ) } {}
     // what LR reserved may have been there
@@ -193,10 +194,22 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     : ~ i gone 0
     : ~ i k 0
     ~ < k n {
-        : i old ( cg . m pages + first k )
-        ? != & old PG_MAP 0 { = gone + gone 1 } {}
-        ? != old 0 { ( cs . m pages + first k & old keep ) } {}
-        = k + k 1
+        // as many pages as one word of `rooms` is about, and past them in one
+        // step when they are free: a guest may give up all there is
+        : i pg + first k
+        : i edge - ROOM_PAGES & pg - ROOM_PAGES 1
+        : i part ? < edge - n k edge - n k
+        ? != ( cg . m rooms >> pg ROOM_LOG2 ) 0 {
+            : ~ i j 0
+            ~ < j part {
+                : i old ( cg . m pages + pg j )
+                ? != & old PG_MAP 0 { = gone + gone 1 } {}
+                ? != old 0 { ( cs . m pages + pg j & old keep ) } {}
+                = j + j 1
+            }
+            ( cs . m rooms >> pg ROOM_LOG2 ? == part ROOM_PAGES 0 ROOM_ASK )
+        } {}
+        = k + k part
     }
     ( ctl_set m M_MAPPED - ( ctl m M_MAPPED ) gone )
     ( tlb_clear_all m )
@@ -286,8 +299,8 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ~ < pg end { ( cs . m pages pg | flag ( cg . m pages pg ) ) = pg + pg 1 }
 }
 
-// Give mapped pages other permissions. F, with nothing changed, when a page
-// of the range is not mapped.
+// Give mapped pages other permissions; those of PG_LOST have none for good.
+// F, with nothing changed, when a page of the range is not mapped.
 @ mem_protect Machine m i va i len i prot0 → b {
     ? ! ( range_ok m va len ) { ^ F } {}
     : i first >> va PAGE_LOG2
@@ -297,7 +310,8 @@ inline @ va_ok Machine m i va → b { ^ < # u64 va # u64 << 1 & ( ctl m M_BITS )
     ~ < k n { ? == & ( cg . m pages + first k ) PG_MAP 0 { ^ F } {} = k + k 1 }
     = k 0
     ~ < k n {
-        ( cs . m pages + first k | prot & ( cg . m pages + first k ) -8 )
+        : i old ( cg . m pages + first k )
+        ( cs . m pages + first k | & old -8 ? == & old PG_LOST 0 prot 0 )
         = k + k 1
     }
     ( tlb_clear_all m )
