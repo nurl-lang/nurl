@@ -83,6 +83,20 @@ $ `../src/mjpeg.nu`
     }
     ( is t `always one at or before` wrong 0 )
     ( is t `less than one step away` ? < far . l every 1 0 1 )
+    // places that lie far apart from the start, as timestamps do
+    : ~ ( VidSparse i ) w ( vid_sparse_new [i] )
+    = k 0
+    ~ < k 100000 { ( vid_sparse_note [i] w * k 512 k ) = k + k 1 }
+    : ~ i most 0
+    : ~ i least 1000000000
+    = k 1
+    ~ < k ( vec_len [i] . w at ) {
+        : i gap - ( vec_at [i] . w at k ) ( vec_at [i] . w at - k 1 )
+        ? > gap most { = most gap } {}
+        ? < gap least { = least gap } {}
+        = k + k 1
+    }
+    ( is t `evenly apart over all of it` ? <= most * least 2 1 0 1 )
 }
 
 @ sources inout Tally t → v {

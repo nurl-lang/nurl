@@ -112,7 +112,7 @@ def moov(r, samples, chunks, base, scale, movie, edits, whole, shape, coding=b"t
     v, T, edts = shape["wide"], sum(s.dur for s in samples), b""
     if edits:
         edts = box(b"edts", full(b"elst", v, 0, be("I", len(edits)),
-                                 *[be("QqI" if v else "IiI", d, m, 65536) for d, m in edits]))
+                                 *[be("QqI" if v else "IiI", d, m, 0 if held else 65536) for d, m, held in edits]))
     t = "QQ" if v else "II"
     d = "Q" if v else "I"
     mvhd = full(b"mvhd", v, 0, be(t + "I" + d, 0, 0, movie, T), be("IH", 65536, 256), bytes(10), UP, bytes(24), be("I", 8))
@@ -185,11 +185,12 @@ def make(r):
     if r.random() < 0.7:
         for _ in range(r.choice([1, 1, 1, 2, 3, 6])):
             empty = r.random() < 0.2
-            edits.append((r.randint(1, end) * movie // scale, -1 if empty else r.choice([0, 80, r.randint(0, end)])))
-        if all(m < 0 for _, m in edits):
-            edits.append((end * movie // scale, 0))
+            edits.append((r.randint(1, end) * movie // scale, -1 if empty else r.choice([0, 80, r.randint(0, end)]), r.random() < 0.15))
+        # (one that shows nothing at all is rare enough)
+        if all(m < 0 for _, m, _ in edits) and r.random() < 0.8:
+            edits.append((end * movie // scale, 0, False))
         if r.random() < 0.2:
-            edits[-1] = (0, max(0, edits[-1][1]))
+            edits[-1] = (0, max(0, edits[-1][1]), False)
     whole = r.random() < 0.5
     inside = n if whole else r.choice([0, 0, r.randint(0, n)])
     head, rest = samples[:inside], samples[inside:]
@@ -236,7 +237,7 @@ def edited(path):
     pics = [b"\xff\xd8\xff" + x for x in p.split(b"\xff\xd8\xff")[1:]]
     durs = [40, 40, 60, 20, 100, 40, 40, 30]
     samples = [Sample(x, d, sum(durs[:i]), sum(durs[:i]), True) for i, (x, d) in enumerate(zip(pics, durs))]
-    edits = [(50, -1), (120, 150), (70, -1), (200, 0)]
+    edits = [(50, -1, False), (120, 150, False), (70, -1, False), (200, 0, False)]
     r, shape = random.Random(1), {"sizes": 1, "order": 1, "co64": False, "wide": 0, "trex": (0, 0, 0)}
     ftyp, args = box(b"ftyp", b"isom", be("I", 512), b"isommp41"), (1000, 1000, edits, True, shape, b"jpeg", 50, 34)
     size = len(moov(r, samples, [3, 3, 2], 0, *args))
@@ -258,11 +259,11 @@ def expected(samples, edits, movie, scale, inside):
     if not edits:
         return [line(s, s.cts, s.key, False) for s in samples]
     out, shown = [], 0
-    for i, (length, media) in enumerate(edits):
+    for i, (length, media, held) in enumerate(edits):
         ticks = nearest(length * scale, movie)
         endless = length == 0 and i == len(edits) - 1
         if media >= 0 and (ticks > 0 or endless):
-            end = 1 << 60 if endless else media + ticks
+            end = 1 << 60 if endless else media + 1 if held else media + ticks
             keys = [k for k, s in enumerate(samples) if s.key]
             start = max([0] + [k for k in keys if all(samples[q].cts <= media for q in keys if q <= k)])
             for k in range(start, len(samples)):
@@ -271,6 +272,9 @@ def expected(samples, edits, movie, scale, inside):
                     break
                 if s.cts >= end:
                     out.append(line(s, None, False, True))
+                elif held and (s.cts == media or s.cts + s.dur > media):
+                    # on screen at that moment, and for as long as the edit is
+                    out.append(line(s, shown, s.key, False))
                 elif s.cts >= media:
                     out.append(line(s, shown + s.cts - media, s.key, False))
                 elif s.key or s.cts >= samples[start].cts:
@@ -294,7 +298,7 @@ def main():
     if sys.argv[1] == "--edits":
         return edited(sys.argv[2])
     dump, files, seed, where = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
-    bad = 0
+    bad = places = 0
     for i in range(files):
         r = random.Random(seed * 1000003 + i)
         data, *rest = make(r)
@@ -302,13 +306,17 @@ def main():
         with open(path, "wb") as f:
             f.write(data)
         want, got = expected(*rest), seen(dump, path)
-        if isinstance(got, str) or [x for x in got if not x[4]] != [x for x in want if not x[4]] or [
+        # places the tables name are ones a walk comes by
+        p = subprocess.run([dump, "index", path], capture_output=True, text=True, timeout=60)
+        named, off = map(int, p.stdout.split()) if p.returncode == 0 else (0, 1)
+        places += named
+        if off or isinstance(got, str) or [x for x in got if not x[4]] != [x for x in want if not x[4]] or [
                 x for x in got if x[4] and x[3]] != [x for x in want if x[4] and x[3]] or not set(want) <= set(got):
             bad += 1
             keep = "%s/differs_%d_%d.mp4" % (where, seed, i)
             with open(keep, "wb") as f:
                 f.write(data)
-            print("DIFF %s: edits %s of %d" % (keep, rest[1], rest[2]))
+            print("DIFF %s: edits %s of %d, %d places by index are none" % (keep, rest[1], rest[2], off))
             if isinstance(got, str):
                 print("  " + got)
             else:
@@ -316,7 +324,7 @@ def main():
                     if a != b:
                         print("  wanted %s\n  got    %s" % (a, b))
                         break
-    print("%d files, %d differ" % (files, bad))
+    print("%d files, %d places looked up, %d differ" % (files, places, bad))
     return bad != 0
 
 

@@ -10,6 +10,8 @@
 //                                  the bytes, key hidden
 //   dump places  <file>            codec, then where each packet of the video
 //                                  begins in the file and its size
+//   dump index   <file>            how many places its own index named, and how
+//                                  many of them are not where a walk comes by
 //   dump info    <file>            start length num den: the video's first
 //                                  time and length in ticks of num/den s
 //   dump frames  <file>            pts key damaged and the MD5 of the
@@ -188,6 +190,66 @@ $ `../src/video.nu`
     }
 }
 
+@ same_packet VidPacket a VidPacket b → b {
+    ? | | != . a off . b off != . a size . b size | != . a pts . b pts != . a dts . b dts { ^ F } {}
+    ^ & & == . a dur . b dur == . a setup . b setup & == . a key . b key == . a hidden . b hidden
+}
+
+// For every time a packet is shown at, and the ones between: where the index
+// says a key packet before it is, the same packets follow as on a walk from
+// the start.
+@ index s path → !i VideoErr {
+    : ~ % VidDemuxer d \ ( vid_demux_open \ ( vid_source_file path ) )
+    : i k ( vid_demux_video d )
+    : ( Vec VidPacket ) all ( vec_new [VidPacket] )
+    : ~ b more T
+    ~ more {
+        ?? ( vid_demux_next d k ) {
+            F _ → { = more F }
+            T got → { ?? got { F → { = more F } T p → { ( vec_push [VidPacket] all p ) } } }
+        }
+    }
+    : i n ( vec_len [VidPacket] all )
+    : ~ i named 0
+    : ~ i wrong 0
+    : ~ i j 0
+    ~ < j * n 2 {
+        : i t - . ( vec_at [VidPacket] all / j 2 ) pts & j 1
+        ?? ( vid_demux_index d k t ) {
+            F → {}
+            T at → {
+                = named + named 1
+                ( vid_demux_go d k at )
+                : ~ i i 0
+                : ~ i from -1
+                ~ < i 40 {
+                    : ?VidPacket got ?? ( vid_demux_next d k ) { T x → x F _ → @ ?VidPacket { F } }
+                    ?? got {
+                        F → { ? != from n { = wrong + wrong 1 } {} = i 40 }
+                        T p → {
+                            ? < from 0 {
+                                ? | | ! . p key == . p pts VID_TS_NONE > . p pts t { = wrong + wrong 1 = i 40 } {
+                                    = from 0
+                                    ~ & < from n ! ( same_packet ( vec_at [VidPacket] all from ) p ) { = from + from 1 }
+                                }
+                            } {}
+                            ? < i 40 {
+                                ? | >= from n ! ( same_packet ( vec_at [VidPacket] all ? < from n from 0 ) p ) { = wrong + wrong 1 = i 40 } {}
+                                = from + from 1
+                            } {}
+                        }
+                    }
+                    = i + i 1
+                }
+            }
+        }
+        = j + j 1
+    }
+    ( put_i named ) ( put_i wrong )
+    ( nurl_print `\n` )
+    ^ @ !i VideoErr { T 0 }
+}
+
 @ reader_of s path i threads → !VidReader VideoErr {
     ? < threads 1 { ^ ( vid_open path ) } {}
     ^ ( vid_reader \ ( vid_source_file path ) ( vid_codecs ) threads )
@@ -199,6 +261,7 @@ $ `../src/video.nu`
     ? != 0 ( nurl_str_eq what `streams` ) { ^ ( streams path ) } {}
     ? != 0 ( nurl_str_eq what `packets` ) { ^ ( packets path ) } {}
     ? != 0 ( nurl_str_eq what `places` ) { ^ ( places path ) } {}
+    ? != 0 ( nurl_str_eq what `index` ) { ^ ( index path ) } {}
     : i threads ?? ( env_get `VIDEO_THREADS` ) { T v → ( nurl_str_to_int ( string_data v ) ) F → 0 }
     : ~ VidReader r \ ( reader_of path threads )
     ? != 0 ( nurl_str_eq what `info` ) {
@@ -247,7 +310,7 @@ $ `../src/video.nu`
 }
 
 @ main → i {
-    ? < ( nurl_argc ) 3 { ( nurl_print `dump streams|packets|places|info|frames|seek|at|spread|rate|raw|rgb <file> …\n` ) ^ 2 } {}
+    ? < ( nurl_argc ) 3 { ( nurl_print `dump streams|packets|places|index|info|frames|seek|at|spread|rate|raw|rgb <file> …\n` ) ^ 2 } {}
     ?? ( run ) {
         T _ → { ^ 0 }
         F e → {

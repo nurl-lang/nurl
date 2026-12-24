@@ -107,8 +107,7 @@ $ `probe.nu`
     i bare  // from the stretch reading went back to up to the one this key
     // packet begins nothing decodes: reading goes on through all of them
     i known  // what is on screen up to this time has been answered
-    i coming  // no frame is shown between the last want and this time;
-    // VID_TS_NONE when that is not known
+    i coming  // no frame is shown between the last want and this time
     i fed  // when the packet decoded last was to be, VID_TS_NONE when not said
     i gop  // the key packet the decoder last passed, VID_TS_NONE before one
     i served  // the last frame given
@@ -426,9 +425,9 @@ $ `probe.nu`
         // …or is it the one given last?
         ? & != . r served VID_TS_NONE ( __rd_better w . r served target ) { = target . r served } {}
     } {}
-    // Some may still be with the decoder, and what they are called is not
-    // known: nothing can be said of them until it has none.
-    ? & counted | ! . r ended > ( vec_len [VidFrame] . r held ) 0 { = . r coming VID_TS_NONE } {}
+    // Some may still be with the decoder, and when they are shown is not
+    // known until it has none: a tick later, at the least.
+    ? & counted | ! . r ended > ( vec_len [VidFrame] . r held ) 0 { = . r coming + . w at 1 } {}
     ? | == target VID_TS_NONE | == target . r served & . w first >= target . w end {
         ( vid_demux_go . r dmx . r stream here )
         ^ @ !i VideoErr { T VID_TS_NONE }

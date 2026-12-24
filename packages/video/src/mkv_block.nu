@@ -226,5 +226,5 @@ $ `mkv_track.nu`
     : i first - + . c time . b time . t delay
     ? > . c time 1152921504606846976 { ^ @ !?VidPacket VideoErr { F ( vid_err_damaged `a cluster's time is not one` ) } } {}
     : i pts ? & > f 0 == all 0 VID_TS_NONE + first share
-    ^ ( vid_some_packet @ VidPacket { k from + size ( vec_len [u] . t prefix ) pts VID_TS_NONE dur . b key F F 0 } )
+    ^ ( vid_some_packet @ VidPacket { k from + size ( vec_len [u] . t prefix ) pts VID_TS_NONE dur . b key != 0 & . b flags 8 F 0 } )
 }

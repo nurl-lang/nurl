@@ -35,11 +35,12 @@ $ `mp4_box.nu`
     i group  // sound in plain samples: how many go in one packet, else 1
     i early  // the most any sample is shown before its decoding time
     i setups  // sample descriptions there are
+    b in_order  // the runs of stsc are, each beginning behind the one before
 }
 
 @ _mp4_no_tables → Mp4Tables {
     : Mp4Table n ( _mp4_no_table )
-    ^ @ Mp4Tables { n n n n n 32 n T 0 0 1 0 1 }
+    ^ @ Mp4Tables { n n n n n 32 n T 0 0 1 0 1 F }
 }
 
 // One page a table, so that following all of them at once never reads the
@@ -81,7 +82,7 @@ $ `mp4_box.nu`
 // such time is known.
 : Mp4Sample { i off i size i dts i cts i dur b key i setup }
 
-@ __ms_size inout Mp4Pages g %VidSource src Mp4Tables t i n → i {
+@ _mp4_size inout Mp4Pages g %VidSource src Mp4Tables t i n → i {
     ? != . t same 0 { ^ . t same } {}
     ? >= n . t count { ^ 0 } {}
     : i at . . t stsz off
@@ -149,7 +150,7 @@ $ `mp4_box.nu`
     : i off . c off
     : b key ( __ms_key g src t c )
     : i later ( __ms_later g src t c )
-    : ~ i size ( __ms_size g src t . c n )
+    : ~ i size ( _mp4_size g src t . c n )
     : ~ i dur ( __ms_delta g src t c )
     : i setup ? | < . t setups 2 < . c stsc_i 0 0 ( _mp4_setup ( _mp4_entry . g stsc src . t stsc . c stsc_i 8 ) . t setups )
     : ~ i many 1

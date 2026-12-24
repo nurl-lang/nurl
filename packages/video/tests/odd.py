@@ -125,6 +125,10 @@ def main():
     at = clip.index(b"strh") + 8
     check("a slow clock", clip[:at + 20] + struct.pack("<II", 2122317696, 5) + clip[at + 28:],
           [(1, "rate", 500, 1), (4, "rate", 1, 1), (4, "rate", 2147483647, 1)], 5, 60, whole(9))
+    # A wrapper in a wrapper in a wrapper, a hundred thousand deep.
+    deep = b"".join(struct.pack(">I", 8 * (100000 - k)) + b"wave" for k in range(100000))
+    check("boxes in boxes", mp4([jpeg] * 3, [0, 1, 2], 64, 48, [(entry(b"jpeg", 64, 48, deep), 3)]),
+          [(1, "frames")], 5, 60, whole(3))
     # Put together from parts in two codecs.
     check("another codec halfway", mp4([jpeg] * 5 + [b"none"] * 5, range(10), 64, 48, [(kind, 5), (entry(b"mp4v", 64, 48), 5)]),
           [(1, "frames"), (4, "spread", 10)], 5, 60,

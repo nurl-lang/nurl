@@ -4,6 +4,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
 $ `err.nu`
 $ `timebase.nu`
 $ `source.nu`
@@ -139,34 +140,43 @@ $ `ebml.nu`
     }
 }
 
-// How the frames are packed besides their codec: bytes left out of every
-// one are put back; anything else is named, and no decoder answers to that.
-@ __mt_encodings inout VidPager p %VidSource src EbmlItem all inout MkvTrack t → !v VideoErr {
+// How a track is packed besides its codec: what was left out at the front of
+// every frame, and of the decoder's setup. Anything else is named, and no
+// decoder answers to that.
+: MkvPacking { String codec ( Vec u ) frames ( Vec u ) setup }
+
+@ __mt_packing inout VidPager p %VidSource src EbmlItem all → !MkvPacking VideoErr {
+    : ~ MkvPacking out @ MkvPacking { ( string_new ) ( vec_new [u] ) ( vec_new [u] ) }
     : ~ EbmlItem one ( _eb_item p src . all body . all end )
     ~ != . one id 0 {
         : ~ EbmlItem x ( _eb_item p src . one body . one end )
         : ~ i algo 0
+        : ~ i scope 1  // 1: every frame, 2: the setup
         : ~ b packed F
+        : ~ ( Vec u ) front ( vec_new [u] )
         ~ != . x id 0 {
-            ? == . x id 20533 { = . . t info codec ( string_from `encrypted video` ) } {}  // 5035
+            ? == . x id 20530 { = scope ( _eb_uint p src x ) } {}  // 5032
+            ? == . x id 20533 { = . out codec ( string_from `encrypted video` ) } {}  // 5035
             ? == . x id 20532 {  // 5034 ContentCompression
                 = packed T
                 : ~ EbmlItem y ( _eb_item p src . x body . x end )
                 ~ != . y id 0 {
                     ? == . y id 16980 { = algo ( _eb_uint p src y ) } {}  // 4254
-                    ? == . y id 16981 { = . t prefix \ ( __mt_bytes src y ) } {}  // 4255
+                    ? == . y id 16981 { = front \ ( __mt_bytes src y ) } {}  // 4255
                     = y ( _eb_item p src . y end . x end )
                 }
             } {}
             = x ( _eb_item p src . x end . one end )
         }
-        ? & packed != algo 3 {
-            = . . t info codec ( string_from `compressed once more` )
-            = . t prefix ( vec_new [u] )
+        ? packed {
+            ? != algo 3 { = . out codec ( string_from `compressed once more` ) } {
+                ? != 0 & scope 1 { = . out frames ( vec_clone [u] front ) } {}
+                ? != 0 & scope 2 { = . out setup front } {}
+            }
         } {}
         = one ( _eb_item p src . one end . all end )
     }
-    ^ @ !v VideoErr { T 0 }
+    ^ @ !MkvPacking VideoErr { T out }
 }
 
 // One TrackEntry. `scale` is the length of a tick in nanoseconds.
@@ -192,6 +202,12 @@ $ `ebml.nu`
         ? == id 28032 { = packing x } {}  // 6D80
         = x ( _eb_item p src . x end . e end )
     }
+    : MkvPacking packed \ ( __mt_packing p src packing )
+    ? > ( vec_len [u] . packed setup ) 0 {
+        : ( Vec u ) setup ( vec_clone [u] . packed setup )
+        ( bytes_extend_bytes setup . f setup )
+        = . f setup setup
+    } {}
     = . f codec ( string_from ( __mt_codec ( string_data . f tag ) ) )
     // AVI's way in Matroska: a bitmap header whose fourcc says what it is
     ? & != 0 ( nurl_str_eq ( string_data . f tag ) `V_MS/VFW/FOURCC` ) >= ( vec_len [u] . f setup ) 40 {
@@ -206,7 +222,8 @@ $ `ebml.nu`
     // not one.
     ? > . t each 1099511627776 { = . t each 0 } {}
     ? > . t delay 1099511627776 { = . t delay 0 } {}
+    ? > ( string_len . packed codec ) 0 { = . f codec ( string_clone . packed codec ) } {}
+    = . t prefix ( vec_clone [u] . packed frames )
     = . t info f
-    ? != . packing id 0 { \ ( __mt_encodings p src packing t ) } {}
     ^ @ !MkvTrack VideoErr { T t }
 }

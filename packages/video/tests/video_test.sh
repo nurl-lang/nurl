@@ -197,12 +197,21 @@ echo "[9/9] damaged files, under the sanitizers"
 mkdir -p "$WORK/keep"
 if ! NURL_SAN=1 $NURL tests/fuzz.nu "$WORK/fuzz_san" >/dev/null 2>"$WORK/build.err"; then
     bad "tests/fuzz.nu with the sanitizers"; tail -6 "$WORK/build.err"
-elif ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=use_stacks=0 \
-    "$WORK/fuzz_san" "${VIDEO_FUZZ_ROUNDS:-1500}" "${VIDEO_FUZZ_SEED:-1}" "$WORK/keep" $CLIPS > "$WORK/fuzz.txt" 2>&1; then
-    ok "$(tail -1 "$WORK/fuzz.txt")"
 else
-    bad "fuzz"; tail -20 "$WORK/fuzz.txt"
-    [ -n "${VIDEO_FUZZ_KEEP:-}" ] && cp "$WORK"/keep/* "$VIDEO_FUZZ_KEEP"/
+    # one that never ends is found by the clock: $WORK/keep/running is the file
+    ROUNDS="${VIDEO_FUZZ_ROUNDS:-1500}"
+    LIMIT=""
+    command -v timeout >/dev/null 2>&1 && LIMIT="timeout $((ROUNDS / 5 + 120))"
+    # shellcheck disable=SC2086
+    ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=use_stacks=0 \
+        $LIMIT "$WORK/fuzz_san" "$ROUNDS" "${VIDEO_FUZZ_SEED:-1}" "$WORK/keep" $CLIPS > "$WORK/fuzz.txt" 2>&1
+    rc=$?
+    if [ "$rc" = 0 ]; then ok "$(tail -1 "$WORK/fuzz.txt")"
+    else
+        if [ "$rc" = 124 ]; then bad "fuzz: a file takes forever"; else bad "fuzz"; fi
+        tail -20 "$WORK/fuzz.txt"
+        [ -n "${VIDEO_FUZZ_KEEP:-}" ] && cp "$WORK"/keep/* "$VIDEO_FUZZ_KEEP"/
+    fi
 fi
 
 echo

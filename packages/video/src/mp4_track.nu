@@ -31,6 +31,7 @@ $ `mp4_samples.nu`
     i end
     i shown
     b rest  // nothing of the track comes after it: it never stops early
+    i held  // the one picture at `media` stays for so long; 0: it plays
     i key  // when the sample at `start` is shown, in the media's time
     VidPlace start  // decoding begins here
 }
@@ -132,6 +133,19 @@ $ `mp4_samples.nu`
     ^ - 0 least
 }
 
+// Whether the runs of stsc name later and later chunks, from the first on.
+@ __mt_in_order inout VidPager p %VidSource src Mp4Table stsc → b {
+    : ~ i last 0
+    : ~ i k 0
+    ~ < k . stsc count {
+        : i first ( _mp4_entry p src stsc k 0 )
+        ? <= first last { ^ F } {}
+        = last first
+        = k + k 1
+    }
+    ^ > k 0
+}
+
 // The edit list: which stretches of the track are shown, in the movie's
 // ticks except where the media is meant. `start` and `key` are filled in
 // once the samples can be read (mp4.nu).
@@ -157,19 +171,25 @@ $ `mp4_samples.nu`
         // only the last can be.
         ? >= media 0 {
             : b rest & == len 0 == + k 1 . t count
-            ? | rest > ticks 0 {
+            : i speed ( vid_pager_u32be p src + e ? wide 16 8 )
+            ? & != speed 65536 != speed 0 { ^ @ !( Vec Mp4Edit ) VideoErr { F ( vid_err_unsupported `a video that is to play faster or slower than it was made (edit list)` ) } } {}
+            ? & == speed 0 > ticks 0 { ( vec_push [Mp4Edit] edits @ Mp4Edit { media + media 1 shown F ticks VID_TS_NONE ( vid_place_zero ) } ) } {}
+            ? & != speed 0 | rest > ticks 0 {
                 : i end ? rest MP4_FAR + media ticks
                 : b whole | rest & > media_len 0 >= end media_len
-                ( vec_push [Mp4Edit] edits @ Mp4Edit { media end shown whole VID_TS_NONE ( vid_place_zero ) } )
+                ( vec_push [Mp4Edit] edits @ Mp4Edit { media end shown whole 0 VID_TS_NONE ( vid_place_zero ) } )
             } {}
         } {}
         = shown + shown ticks
         ? > shown MP4_FAR { ^ @ !( Vec Mp4Edit ) VideoErr { F ( vid_err_damaged `the edit list is not one` ) } } {}
         = k + k 1
     }
-    // No list: all of it, at its own times.
+    // No list: all of it, at its own times. One that shows nothing of the
+    // track: nothing of it.
     ? == 0 ( vec_len [Mp4Edit] edits ) {
-        ( vec_push [Mp4Edit] edits @ Mp4Edit { MP4_WHOLE MP4_FAR 0 T VID_TS_NONE ( vid_place_zero ) } )
+        ( vec_push [Mp4Edit] edits ? == . t count 0
+        @ Mp4Edit { MP4_WHOLE MP4_FAR 0 T 0 VID_TS_NONE ( vid_place_zero ) }
+        @ Mp4Edit { 0 0 0 F 0 VID_TS_NONE ( vid_place_zero ) } )
     } {}
     ^ @ !( Vec Mp4Edit ) VideoErr { T edits }
 }
@@ -226,10 +246,11 @@ $ `mp4_samples.nu`
     ( __mt_plain_sound p src f t )
     = . f packets ? > . t group 1 0 . t count
     = . t early ( __mt_early p src . t ctts )
+    = . t in_order ( __mt_in_order p src . t stsc )
     : ( Vec Mp4Edit ) edits \ ( __mt_edits p src trak . movie scale scale len )
     // Shown from the first edit to the end of the last.
     : Mp4Edit last ( vec_at [Mp4Edit] edits - ( vec_len [Mp4Edit] edits ) 1 )
-    : i whole ? == . last media MP4_WHOLE len ? < . last end MP4_FAR + . last shown - . last end . last media ? > len . last media + . last shown - len . last media 0
+    : i whole ? == . last media MP4_WHOLE len ? > . last held 0 + . last shown . last held ? < . last end MP4_FAR + . last shown - . last end . last media ? > len . last media + . last shown - len . last media 0
     = . f duration whole
     ^ @ !?Mp4Track VideoErr { T @ ?Mp4Track { T @ Mp4Track {
                 f more ( vid_pager_u32be p src + . tkhd body ? wide_t 20 12 )

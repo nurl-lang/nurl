@@ -101,8 +101,9 @@ $ `mp4_box.nu`
     ^ | | == name ( _vd_fourcc `dOps` ) == name ( _vd_fourcc `dfLa` ) == name ( _vd_fourcc `alac` )
 }
 
-// The boxes behind a sample description's fixed fields.
-@ __me_children inout VidPager p %VidSource src i off i end inout VidStream f → !v VideoErr {
+// The boxes behind a sample description's fixed fields. `deeper`: also what
+// is in a wrapper among them.
+@ __me_children inout VidPager p %VidSource src i off i end inout VidStream f b deeper → !v VideoErr {
     : ~ i at off
     ~ T {
         : Mp4Box b ( _mp4_box p src at end )
@@ -121,7 +122,7 @@ $ `mp4_box.nu`
             = . f setup setup
         } {}
         // QuickTime wraps a sound's setup once more
-        ? == nm ( _vd_fourcc `wave` ) { \ ( __me_children p src . b body . b end f ) } {}
+        ? & deeper == nm ( _vd_fourcc `wave` ) { \ ( __me_children p src . b body . b end f F ) } {}
         ? & == nm ( _vd_fourcc `colr` ) >= n 10 {
             : i how ( vid_pager_u32be p src . b body )
             : b nclx == how ( _vd_fourcc `nclx` )
@@ -156,7 +157,7 @@ $ `mp4_box.nu`
             = . f codec ( string_from ( __me_video . b name ) )
             = . f width ( vid_pager_u16be p src + at 24 )
             = . f height ( vid_pager_u16be p src + at 26 )
-            ^ ( __me_children p src + at 78 . b end f )
+            ^ ( __me_children p src + at 78 . b end f T )
         }
         VidIsAudio → {
             = . f codec ( string_from ( __me_sound . b name ) )
@@ -173,7 +174,7 @@ $ `mp4_box.nu`
             ? == . b name ( _vd_fourcc `in24` ) { = . f bits 24 } {}
             ? | == . b name ( _vd_fourcc `in32` ) == . b name ( _vd_fourcc `fl32` ) { = . f bits 32 } {}
             ? == . b name ( _vd_fourcc `fl64` ) { = . f bits 64 } {}
-            ^ ( __me_children p src + at ? == version 1 44 ? == version 2 64 28 . b end f )
+            ^ ( __me_children p src + at ? == version 1 44 ? == version 2 64 28 . b end f T )
         }
         _ → {}
     }

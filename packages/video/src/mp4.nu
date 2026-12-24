@@ -19,6 +19,7 @@ $ `mp4_entry.nu`
 $ `mp4_samples.nu`
 $ `mp4_track.nu`
 $ `mp4_frag.nu`
+$ `mp4_index.nu`
 
 // More tracks than this are not looked at.
 : i MP4_MAX_TRACKS 100
@@ -28,9 +29,9 @@ $ `mp4_frag.nu`
 // fragments.
 : Mp4Cursor { Mp4At at Mp4FragAt frag b fragged i edit }
 
-// What a track's walk keeps in memory: a page of every table, and the run
-// it is in.
-: Mp4Window { Mp4Pages g VidPager page Mp4Run run }
+// What a track's walk keeps in memory: a page of every table, the run it is
+// in, and how far seeks have gone through the tables.
+: Mp4Window { Mp4Pages g VidPager page Mp4Run run Mp4Runs runs }
 
 : VidMp4File {
     % VidSource src
@@ -75,7 +76,7 @@ $ `mp4_frag.nu`
     ^ @ !?Mp4Sample VideoErr { T got }
 }
 
-@ __mp_window → Mp4Window { ^ @ Mp4Window { ( _mp4_pages ) ( vid_pager_new ) ( _mp4_no_run ) } }
+@ __mp_window → Mp4Window { ^ @ Mp4Window { ( _mp4_pages ) ( vid_pager_new ) ( _mp4_no_run ) ( _mp4_runs ) } }
 
 // Take track k's window out of the file, so that both can be changed.
 @ __mp_take inout VidMp4File f i k → Mp4Window {
@@ -159,6 +160,8 @@ $ `mp4_frag.nu`
     : b sound ?? . . t info kind { VidIsAudio → T _ → F }
     ~ < . c edit edits {
         : Mp4Edit e ( vec_at [Mp4Edit] . t edits . c edit )
+        // a list that shows nothing of the track
+        ? == . e media . e end { = . c edit edits continue } {}
         : b first == . . c at n . . e start a
         : ?Mp4Sample got \ ( __mp_sample src t w c )
         : ~ b over F
@@ -177,7 +180,12 @@ $ `mp4_frag.nu`
                         ^ ( vid_some_packet @ VidPacket { k . s off . s size to ? > dts to to dts . s dur F T & first > . c edit 0 . s setup } )
                     } {}
                     : i pts + . e shown - . s cts . e media
-                    : b early ? sound <= + . s cts . s dur . e media < . s cts . e media
+                    : b before <= + . s cts . s dur . e media  // it is over by then
+                    ? & > . e held 0 | == . s cts . e media ! before {
+                        // the picture that is held
+                        ^ ( vid_some_packet @ VidPacket { k . s off . s size . e shown ? > dts . e shown . e shown dts . e held . s key F & first > . c edit 0 . s setup } )
+                    } {}
+                    : b early ? > . e held 0 T ? sound before < . s cts . e media
                     ? ! early {
                         ^ ( vid_some_packet @ VidPacket { k . s off . s size pts dts . s dur . s key F & first > . c edit 0 . s setup } )
                     } {}
@@ -195,6 +203,27 @@ $ `mp4_frag.nu`
         } {}
     }
     ^ ( vid_no_packet )
+}
+
+// Before a key sample shown at or before `pts`, by the movie's tables: in
+// the last edit that has begun by then. Fragments have no tables.
+@ __mp_key_place %VidSource src Mp4Track t inout Mp4Window w i pts → ?VidPlace {
+    : ~ i e - ( vec_len [Mp4Edit] . t edits ) 1
+    ~ & > e 0 > . ( vec_at [Mp4Edit] . t edits e ) shown pts { = e - e 1 }
+    : Mp4Edit edit ( vec_at [Mp4Edit] . t edits e )
+    ? > . edit shown pts { ^ @ ?VidPlace { F } } {}
+    : ~ i time ? == . edit media MP4_WHOLE pts + . edit media - pts . edit shown
+    ? >= time . edit end { = time - . edit end 1 } {}
+    ?? ( _mp4_find_key . w g src . t t . w runs time ) {
+        F → { ^ @ ?VidPlace { F } }
+        T c → {
+            // Past the tables come the fragments, if there are any. An edit
+            // begins no earlier than where it begins.
+            ? & != 0 . t after >= + . c n 1 . . t t count { ^ @ ?VidPlace { F } } {}
+            ? < . c n . . edit start a { ^ @ ?VidPlace { F } } {}
+            ^ @ ?VidPlace { T ( __mp_place @ Mp4Cursor { c @ Mp4FragAt { 0 0 0 0 } F e } ) }
+        }
+    }
 }
 
 // ── Opening ─────────────────────────────────────────────────────────
@@ -314,6 +343,11 @@ $ `mp4_frag.nu`
     }
     @ vid_demux_tell VidMp4File self i k → VidPlace { ^ ( __mp_place ( vec_at [Mp4Cursor] . self at k ) ) }
     @ vid_demux_go inout VidMp4File self i k VidPlace p → v { ( vec_put [Mp4Cursor] . self at k ( __mp_cursor p ) ) }
-    @ vid_demux_index inout VidMp4File self i k i pts → ?VidPlace { ^ @ ?VidPlace { F } }
+    @ vid_demux_index inout VidMp4File self i k i pts → ?VidPlace {
+        : ~ Mp4Window w ( __mp_take self k )
+        : ?VidPlace at ( __mp_key_place . self src ( vec_at [Mp4Track] . self tracks k ) w pts )
+        ( __mp_give self k w ( vec_at [Mp4Cursor] . self at k ) )
+        ^ at
+    }
     @ vid_demux_read inout VidMp4File self VidPacket p → !( Vec u ) VideoErr { ^ ( vid_source_take . self src . p off . p size ) }
 }

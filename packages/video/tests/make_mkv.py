@@ -74,7 +74,12 @@ class Track:
         self.number, self.kind = number, kind
         self.each = r.choice([0, 40000000, 33366666, 20000000])
         self.delay = r.choice([0, 0, 0, 6500000]) if kind == 2 else 0
-        self.prefix = b"" if kind == 1 else r.choice([b"", b"", b"\x0b\x77", bytes(range(9))])
+        front = b"" if kind == 1 else r.choice([b"", b"", b"\x0b\x77", bytes(range(9))])
+        # left out at the front of 1: the frames, 2: the setup, 3: both
+        self.scope = r.choice([0, 1, 2, 3])
+        self.front, self.prefix = front, front if self.scope != 2 else b""
+        self.setup = r.randint(0, 30)
+        self.whole_setup = self.setup + (len(front) if self.scope > 1 else 0)
         self.pics = pics
         self.packets = []
 
@@ -89,8 +94,12 @@ class Track:
             parts.append(el(0xE0, el(0xB0, 50) + el(0xBA, 34) + el(0x54B0, 100) + el(0x54BA, 34)))
         else:
             parts.append(el(0xE1, el(0xB5, struct.pack(">f", 44100.0)) + el(0x9F, 2)))
-        if self.prefix:
-            parts.append(el(0x6D80, el(0x6240, el(0x5034, el(0x4254, 3) + el(0x4255, self.prefix)))))
+        if self.setup:
+            parts.append(el(0x63A2, bytes(self.setup)))
+        if self.front:
+            said = [el(0x5034, el(0x4254, 3) + el(0x4255, self.front))] + ([el(0x5032, self.scope)] if self.scope else [])
+            r.shuffle(said)
+            parts.append(el(0x6D80, el(0x6240, b"".join(said))))
         r.shuffle(parts)
         return el(0xAE, b"".join(parts), r)
 
@@ -136,7 +145,8 @@ def make(r, pics):
         for now, t, data, dur, key in inside:
             way, head = laces(r, data)
             simple = r.random() < 0.5 and not dur
-            flags = way << 1 | (0x80 if simple and key else 0)
+            unseen = r.random() < 0.1
+            flags = way << 1 | (0x80 if simple and key else 0) | (8 if unseen else 0)
             block = size(t.number) + struct.pack(">hB", now - start + early, flags) + head + b"".join(data)
             spots.append((now, t, len(body)))
             if simple:
@@ -150,7 +160,7 @@ def make(r, pics):
             for k, d in enumerate(data):
                 share = each * k // len(data)
                 d = t.prefix + d
-                t.packets.append((at + share if each or k == 0 else None, len(d), "%08x" % zlib.crc32(d), key))
+                t.packets.append((at + share if each or k == 0 else None, len(d), "%08x" % zlib.crc32(d), key, unseen))
         for now, t, off in spots:
             if t.kind == 1 and r.random() < 0.7:
                 cues.append((now, t.number, len(out), off))
@@ -206,11 +216,14 @@ def main():
         why = "" if run.returncode == 0 else run.stdout.strip()[-200:] or "exit %d" % run.returncode
         for f in (x.split() for x in run.stdout.splitlines()):
             if f[0].isdigit():
-                got[int(f[0])].append((None if f[1] == "N/A" else int(f[1]), int(f[4]), f[5], f[6] == "K"))
+                got[int(f[0])].append((None if f[1] == "N/A" else int(f[1]), int(f[4]), f[5], f[6] == "K", "hidden" in f))
         for k, t in enumerate(tracks):
             if not why and got[k] != t.packets:
                 pair = next(((a, b) for a, b in zip(t.packets + [None] * 999, got[k] + [None] * 999) if a != b), None)
                 why = "track %d of %d packets, got %d: wanted %s, got %s" % (k, len(t.packets), len(got[k]), *pair)
+        told = [x.split() for x in subprocess.run([dump, "streams", path], capture_output=True, text=True, timeout=60).stdout.splitlines()]
+        if not why and [int(x[6]) for x in told] != [t.whole_setup for t in tracks]:
+            why = "the setups have %s bytes, wanted %s" % ([x[6] for x in told], [t.whole_setup for t in tracks])
         if why:
             bad += 1
             keep = "%s/differs_%d_%d.mkv" % (where, seed, i)

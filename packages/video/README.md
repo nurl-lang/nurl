@@ -24,10 +24,10 @@ that write files run `ffmpeg` and say so; without it the error says what the
 file is and what to install.
 
 MP4 and MOV files may be whole or fragmented (DASH, CMAF), their headers at
-either end. Edit lists are followed, also several, with pauses and stretches
-shown twice; a rotation or a mirror in the header turns the picture. Matroska
-is read with frames laced into one block, bytes stripped from every frame, and
-clusters of unknown size, and its Cues are used to seek.
+either end. Edit lists are followed, also several, with pauses, held pictures
+and stretches shown twice; a rotation or a mirror in the header turns the
+picture. Matroska is read with frames laced into one block, bytes stripped from
+every frame, and clusters of unknown size, and its Cues are used to seek.
 
 ## Frames in memory
 

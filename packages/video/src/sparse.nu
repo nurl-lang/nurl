@@ -42,7 +42,10 @@ $ `stdlib/core/vec.nu`
         }
         = . l at at
         = . l cur cur
-        = . l every * . l every 2
+        // What is left is this far apart, and what comes shall be too: else
+        // the beginning is thinned out over and over.
+        : i apart / - pos ( vec_at [i] . l at 0 ) - ( vec_len [i] . l at ) 1
+        = . l every ? > apart * . l every 2 apart * . l every 2
     } {}
 }
 
