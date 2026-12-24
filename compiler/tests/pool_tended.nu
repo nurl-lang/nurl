@@ -180,9 +180,10 @@ $ `stdlib/std/time.nu`
 @ slowly → v {
     : Atomic drops ( atomic_new 0 )
     : Atomic making ( atomic_new 0 )
+    : Atomic late ( atomic_new 0 )
     : Atomic gate ( atomic_new 0 )
     : ( Pool Slow PoolErr ) p ( pool_new [Slow PoolErr]
-    \ → !Slow PoolErr { : i _m ( atomic_add making 1 ) : b _open ( until gate ) ^ @ !Slow PoolErr { T @ Slow { drops } } }
+    \ → !Slow PoolErr { : i _m ( atomic_add making 1 ) ? ( until gate ) {} { ( atomic_store late 1 ) } ^ @ !Slow PoolErr { T @ Slow { drops } } }
     \ Slow r → b { ^ T }
     @ PoolCfg { 1 2 0 0 }
     # PoolErr PoolTimeout
@@ -196,6 +197,7 @@ $ `stdlib/std/time.nu`
     ( say `closed while one is made: drained` ( pool_drain [Slow PoolErr] p 10000 ) )
     ( say `…and it is dropped by then` == ( atomic_load drops ) 1 )
     ( thread_join th )
+    ( say `…while it was being made` == ( atomic_load late ) 0 )
 }
 
 @ returning → v {

@@ -20,6 +20,7 @@ every one dropped: ok
 drained again: ok
 closed while one is made: drained: ok
 …and it is dropped by then: ok
+…while it was being made: ok
 the last one comes back: drained: ok
 …when it is dropped, not before: ok
 one eviction at its drops: ok
