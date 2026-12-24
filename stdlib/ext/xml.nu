@@ -118,8 +118,7 @@ $ `stdlib/core/vec.nu`
     ^ p
 }
 
-@ __xml_substr s src i start i len → String {
-    : i n ( nurl_str_len src )
+@ __xml_substr s src i n i start i len → String {
     : String out ( string_with_cap len )
     : ~ i k 0
     ~ < k len {
@@ -180,8 +179,7 @@ $ `stdlib/core/vec.nu`
 // Decode src[start..start+len) into an owned String, expanding the five
 // predefined entities and numeric char refs. An unrecognized `&…` is
 // passed through verbatim (lenient).
-@ __xml_decode_text s src i start i len → String {
-    : i n ( nurl_str_len src )
+@ __xml_decode_text s src i n i start i len → String {
     : String out ( string_with_cap len )
     : i end + start len
     : ~ i p start
@@ -191,8 +189,9 @@ $ `stdlib/core/vec.nu`
             ( string_push_char out c )
             = p + p 1
         } {
-            : i semi ( __xml_find_lit src p end `;` )
-            ? | < semi 0 > - semi p 10 {
+            // (a reference ends within ten bytes: the `;` is looked for there)
+            : i semi ( __xml_find_lit src p ? < + p 11 end + p 11 end `;` )
+            ? < semi 0 {
                 ( string_push_char out 38 )
                 = p + p 1
             } {
@@ -472,7 +471,7 @@ $ `stdlib/core/vec.nu`
             ? ! ( __xml_is_name_start c ) { = done T } {
                 : i nstart p
                 ~ & < p n ( __xml_is_name ( nurl_str_at src n p ) ) { = p + p 1 }
-                : String aname ( __xml_substr src nstart - p nstart )
+                : String aname ( __xml_substr src n nstart - p nstart )
                 = p ( __xml_skip_ws src p n )
                 ? != ( nurl_str_at src n p ) 61 {  // '='
                     = done T
@@ -489,7 +488,7 @@ $ `stdlib/core/vec.nu`
                         ? >= p n {
                             = done T
                         } {
-                            : String aval ( __xml_decode_text src vstart - p vstart )
+                            : String aval ( __xml_decode_text src n vstart - p vstart )
                             ( vec_push [XmlAttr] attrs @ XmlAttr { aname aval } )
                             = p + p 1  // skip closing quote
                         }
@@ -519,7 +518,7 @@ $ `stdlib/core/vec.nu`
     } {}
     : ~ i p nstart
     ~ & < p n ( __xml_is_name ( nurl_str_at src n p ) ) { = p + p 1 }
-    : String tag ( __xml_substr src nstart - p nstart )
+    : String tag ( __xml_substr src n nstart - p nstart )
     : ( Vec XmlAttr ) attrs ( vec_new [XmlAttr] )
     : i close ( __xml_parse_attrs src p n attrs )
     ? < close 0 {
@@ -584,7 +583,7 @@ $ `stdlib/core/vec.nu`
         : i cstart + p 9
         : i cend ( __xml_find_lit src cstart n `]]>` )
         ? < cend 0 { ^ @ __XmlNode { ( __xml_empty ) p -1 } } {}
-        : String txt ( __xml_substr src cstart - cend cstart )
+        : String txt ( __xml_substr src n cstart - cend cstart )
         ^ @ __XmlNode { ( __xml_mk_text txt ) + cend 3 1 }
     } {}
     ? == ( nurl_str_at src n p ) 60 {  // '<' → element
@@ -593,7 +592,7 @@ $ `stdlib/core/vec.nu`
     // text run up to the next '<'
     : i lt ( __xml_find_lit src p n `<` )
     : i tend ? < lt 0 n lt
-    : String txt ( __xml_decode_text src p - tend p )
+    : String txt ( __xml_decode_text src n p - tend p )
     ^ @ __XmlNode { ( __xml_mk_text txt ) tend 1 }
 }
 

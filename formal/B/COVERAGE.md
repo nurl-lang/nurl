@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 37, of which 27 hold raw code; with at least one named function: 34; with none: 3.
-- **Functions in those files**: 1509; named in `formal/B/`: 315.
+- **Files listed**: 38, of which 28 hold raw code; with at least one named function: 35; with none: 3.
+- **Functions in those files**: 1573; named in `formal/B/`: 317.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -25,13 +25,14 @@ function has no model at all.
 | `stdlib/core/cell.nu` | yes | 15 | 15 | 0 |
 | `stdlib/core/mem.nu` | yes | 8 | 5 | 3 |
 | `stdlib/core/rcbox.nu` | yes | 17 | 7 | 10 |
-| `stdlib/core/slice.nu` | no | 34 | 6 | 28 |
+| `stdlib/core/slice.nu` | no | 34 | 7 | 27 |
 | `stdlib/core/string.nu` | yes | 77 | 33 | 44 |
 | `stdlib/core/symtab.nu` | yes | 11 | 10 | 1 |
 | `stdlib/core/vec.nu` | yes | 82 | 38 | 44 |
 | `stdlib/std/aes_gcm.nu` | yes | 97 | 8 | 89 |
 | `stdlib/std/arc.nu` | yes | 19 | 10 | 9 |
 | `stdlib/std/async_ffi.nu` | yes | 0 | 0 | 0 |
+| `stdlib/std/bigint.nu` | yes | 64 | 1 | 63 |
 | `stdlib/std/btree.nu` | no | 47 | 8 | 39 |
 | `stdlib/std/chacha20poly1305.nu` | yes | 67 | 11 | 56 |
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
@@ -90,9 +91,9 @@ Not named: `rcbox_zero`, `shared_zero`, `shared_null`, `shared_ptr`, `shared_add
 
 ## `stdlib/core/slice.nu`
 
-Named: `slice_from_vec`, `slice_of_str`, `slice_len`, `slice_at`, `slice_byte`, `slice_index_unquoted`.
+Named: `slice_from_vec`, `slice_of_str`, `slice_len`, `slice_at`, `slice_prefix`, `slice_byte`, `slice_index_unquoted`.
 
-Not named: `slice_empty`, `slice_sub`, `slice_from_raw`, `slice_is_empty`, `slice_data`, `slice_get`, `__slice_index_panic`, `__slice_index_panic_at`, `slice_at_loc`, `slice_put`, `slice_put_loc`, `slice_prefix`, `slice_window`, `slice_bytes_eq`, `slice_find_bytes`, `slice_bytes_cmp`, `slice_to_vec`, `slice_copy`, `slice_move`, `__slice_word_panic`, `slice_u16_le`, `slice_u32_le`, `slice_u64_le`, `slice_put_u16_le`, `slice_put_u32_le`, `slice_put_u64_le`, `slice_first`, `slice_last`.
+Not named: `slice_empty`, `slice_sub`, `slice_from_raw`, `slice_is_empty`, `slice_data`, `slice_get`, `__slice_index_panic`, `__slice_index_panic_at`, `slice_at_loc`, `slice_put`, `slice_put_loc`, `slice_window`, `slice_bytes_eq`, `slice_find_bytes`, `slice_bytes_cmp`, `slice_to_vec`, `slice_copy`, `slice_move`, `__slice_word_panic`, `slice_u16_le`, `slice_u32_le`, `slice_u64_le`, `slice_put_u16_le`, `slice_put_u32_le`, `slice_put_u64_le`, `slice_first`, `slice_last`.
 
 ## `stdlib/core/string.nu`
 
@@ -129,6 +130,12 @@ Not named: `arc_zero`, `arc_strong`, `arc_set`, `Arc_share`, `arc_free`, `arc_fr
 Named: none.
 
 Not named: none.
+
+## `stdlib/std/bigint.nu`
+
+Named: `__big_addmul`.
+
+Not named: `__big_ten19`, `__big_zeros`, `__big_view`, `__big_len`, `__big_trim`, `__big_order`, `__big_add_into`, `__big_sub_into`, `__big_add_word`, `__big_sub_word`, `__big_scale`, `__big_fill`, `__big_complement`, `__big_shift_up`, `__big_shift_down`, `__big_mul_into`, `__big_mul_halves`, `__big_distance`, `__big_reciprocal`, `__big_reciprocal2`, `__big_div_word`, `__big_div_into`, `__big_div_long`, `__big_digit`, `__big_low_zeros`, `__big_divide`, `__big_quotient`, `__big_product`, `bigint_zero`, `__big_word`, `bigint_from_i`, `bigint_clone`, `bigint_free`, `bigint_is_zero`, `__big_signed`, `bigint_neg`, `bigint_trailing_zero_bits`, `bigint_cmp`, `__big_sum`, `bigint_add`, `bigint_sub`, `bigint_mul`, `bigint_divrem`, `bigint_div`, `bigint_rem`, `__big_tens`, `__big_log2`, `bigint_pow10`, `__big_write_group`, `__big_write_short`, `__big_write`, `bigint_to_string`, `__big_read_short`, `__big_read`, `bigint_from_string`, `bigint_from_bytes_be`, `bigint_to_bytes_be`, `__bigint_bitlen`, `__mulmod`, `__bigint_cswap`, `bigint_cselect`, `bigint_modpow`, `bigint_modinv`.
 
 ## `stdlib/std/btree.nu`
 

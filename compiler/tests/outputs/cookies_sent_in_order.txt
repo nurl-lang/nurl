@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+b=2; e=5; d=4; a=1; c=3; f=6
+b=22; e=5; d=4; a=1; c=33; f=6
+c=33; f=6
+c=33; f=6; a=111
+g=7
+c=33; f=6; a=111; g=7
+
+7

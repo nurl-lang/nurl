@@ -50,6 +50,9 @@ $ `stdlib/net/pktbuf.nu`
 $ `stdlib/net/stack.nu`
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/core/box.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
+$ `stdlib/std/heap.nu`
 
 // ── rx outcomes ──────────────────────────────────────────────────
 //
@@ -100,7 +103,9 @@ $ `stdlib/core/box.nu`
 
 // ── the connection table ─────────────────────────────────────────
 //
-// A flat vector with a free list. Connections are identified to the
+// A flat vector with a free list, a map from the four-tuple to the index, and
+// a heap of the connections' deadlines: what a frame or a tick costs does not
+// grow with the connections that have nothing to do. Connections are identified to the
 // caller by INDEX, not by pointer: an index stays valid across a
 // reallocation and can cross the FFI boundary as an integer, which is
 // what the socket shims need. A generation counter makes a stale index
@@ -117,7 +122,17 @@ $ `stdlib/core/box.nu`
     b used
     b passive  // arrived through a listener
     i listener  // index of the listener that spawned it, or -1
+    i armed  // the deadline its entry in `timers` stands for, 0 when it has none
 }
+
+// One end and the other, each `ip << 16 | port`.
+: ConnKey { i local i remote }
+
+// Connection `conn` (as of its generation `gen`) may have something to do at
+// `at`. An entry counts while `at` is what the connection has in `armed`; a
+// deadline that moved away leaves its entry, and what is due is looked up
+// again when that one's time comes.
+: ConnTimer { i at i conn i gen }
 
 : TListener {
     i local_ip
@@ -131,6 +146,9 @@ $ `stdlib/core/box.nu`
 : TcpStackImpl {
     NetStack net
     ( Vec ( Box TConn ) ) conns  // a block each, so a slot's address stays put
+    ( Vec i ) free  // the slots of `conns` not in use
+    ( HashMap ConnKey i ) by_key
+    ( Heap ConnTimer ) timers
     ( Vec ( Box TListener ) ) listeners
     i iss  // initial send sequence, advanced per connection
     i ephemeral  // next ephemeral local port
@@ -163,6 +181,9 @@ $ `stdlib/core/box.nu`
     // sends through it for as long as the table lives.
     = . ts net ( NetStack_share net )
     = . ts conns ( vec_new [( Box TConn )] )
+    = . ts free ( vec_new [i] )
+    = . ts by_key ( map_new [ConnKey i] )
+    = . ts timers ( heap_new [ConnTimer] )
     = . ts listeners ( vec_new [( Box TListener )] )
     = . ts iss iss_seed
     = . ts ephemeral 49152
@@ -197,32 +218,95 @@ $ `stdlib/core/box.nu`
 // looked up and rejected by generation, rather than pointing at
 // whatever was allocated next.
 @ __conn_alloc * TcpStackImpl ts → i {
-    : i n ( vec_len [( Box TConn )] . ts conns )
-    : ~ i k 0
-    ~ < k n {
-        : *TConn c ( __tconn_ptr ts k )
-        ? ! . c used {
+    ?? ( vec_pop [i] . ts free ) {
+        T k → {
+            : *TConn c ( __tconn_ptr ts k )
             = . c used T
             = . c gen + . c gen 1
             = . c tcb ( tcb_new )
             = . c listener -1
             = . c passive F
+            = . c armed 0
             ^ k
-        } {}
-        = k + k 1
+        }
+        F _ → {}
     }
-    : ( Box TConn ) cb ( box_new [TConn] @ TConn { ( tcb_new ) 0 0 0 0 1 T F -1 } )
+    : i n ( vec_len [( Box TConn )] . ts conns )
+    : ( Box TConn ) cb ( box_new [TConn] @ TConn { ( tcb_new ) 0 0 0 0 1 T F -1 0 } )
     ( vec_push [( Box TConn )] . ts conns cb )
     ^ n
+}
+
+// ── the map ──────────────────────────────────────────────────────
+
+@ __ck_end i ip i port → i { ^ | << ip 16 port }
+
+@ __ck_find * TcpStackImpl ts ConnKey k → i {
+    ^ ?? ( map_get [ConnKey i] . ts by_key k \ ConnKey x → i { ^ ( __ck_hash x ) } \ ConnKey a ConnKey b → b { ^ ( __ck_eq a b ) } ) {
+        T idx → idx
+        F _ → -1
+    }
+}
+
+// (The peer chooses its half: the hash is the process's own.)
+@ __ck_hash ConnKey k → i { ^ ( hash_untrusted_int ^^ . k remote * . k local -7046029254386353131 ) }
+
+@ __ck_eq ConnKey a ConnKey b → b { ^ && == . a remote . b remote == . a local . b local }
+
+@ __conn_key * TConn c → ConnKey {
+    ^ @ ConnKey { ( __ck_end . c local_ip . c local_port ) ( __ck_end . c remote_ip . c remote_port ) }
+}
+
+// Connection `idx` has its four-tuple, which no other has: segments find it from
+// here on.
+@ __conn_named * TcpStackImpl ts i idx → v {
+    : ConnKey k ( __conn_key ( __tconn_ptr ts idx ) )
+    : ?i _old ( map_set [ConnKey i] . ts by_key k idx \ ConnKey x → i { ^ ( __ck_hash x ) } \ ConnKey a ConnKey b → b { ^ ( __ck_eq a b ) } )
+}
+
+// ── the timers ───────────────────────────────────────────────────
+
+@ __ct_cmp ConnTimer a ConnTimer b → i {
+    ? != . a at . b at { ^ ? < . a at . b at -1 1 } {}
+    ^ - . a conn . b conn
+}
+
+// After anything that may have moved a deadline of connection `idx` closer.
+@ __conn_arm * TcpStackImpl ts i idx → v {
+    : *TConn c ( __tconn_ptr ts idx )
+    ? ! . c used { ^ } {}
+    : i d ( tcb_deadline . c tcb )
+    ? && != d 0 || == . c armed 0 < d . c armed {
+        = . c armed d
+        ( heap_push [ConnTimer] . ts timers @ ConnTimer { d idx . c gen } \ ConnTimer a ConnTimer b → i { ^ ( __ct_cmp a b ) } )
+    } {}
+}
+
+// Take the first entry off the heap: its connection, which has none then, or
+// -1 when the entry had been passed over.
+@ __timer_take * TcpStackImpl ts → i {
+    ?? ( heap_pop [ConnTimer] . ts timers \ ConnTimer a ConnTimer b → i { ^ ( __ct_cmp a b ) } ) {
+        T t → {
+            : *TConn c ( __tconn_ptr ts . t conn )
+            ? && && . c used == . c gen . t gen == . c armed . t at {
+                = . c armed 0
+                ^ . t conn
+            } {}
+        }
+        F _ → {}
+    }
+    ^ -1
 }
 
 @ __conn_release * TcpStackImpl ts i idx → v {
     : *TConn c ( __tconn_ptr ts idx )
     ? == # i c 0 { ^ } {}
     ? ! . c used { ^ } {}
+    : ?i _gone ( map_remove [ConnKey i] . ts by_key ( __conn_key c ) \ ConnKey x → i { ^ ( __ck_hash x ) } \ ConnKey a ConnKey b → b { ^ ( __ck_eq a b ) } )
     // The slot gives its Tcb up (dropped here) and keeps a null one.
     = . c tcb @ Tcb { ( shared_null [TcbImpl] ) }
     = . c used F
+    ( vec_push [i] . ts free idx )
 }
 
 // Generation-checked accessor: the socket layer holds (index, gen)
@@ -237,10 +321,11 @@ $ `stdlib/core/box.nu`
     ^ && . c used == . c gen gen
 }
 
+// 0 for an index no connection has had.
 @ tstack_conn_gen TcpStack ts__h i idx → i {
     : *TcpStackImpl ts ( __TcpStack_ptr ts__h )
+    ? || < idx 0 >= idx ( vec_len [( Box TConn )] . ts conns ) { ^ 0 } {}
     : *TConn c ( __tconn_ptr ts idx )
-    ? == # i c 0 { ^ 0 } {}
     ^ . c gen
 }
 
@@ -365,16 +450,11 @@ $ `stdlib/core/box.nu`
 // ── receive ──────────────────────────────────────────────────────
 
 @ __find_conn * TcpStackImpl ts i local_ip i local_port i remote_ip i remote_port → i {
-    : i n ( vec_len [( Box TConn )] . ts conns )
-    : ~ i k 0
-    ~ < k n {
-        : *TConn c ( __tconn_ptr ts k )
-        ? && . c used && == . c local_port local_port && == . c remote_port remote_port && == . c remote_ip remote_ip || == . c local_ip local_ip == . c local_ip 0 {
-            ^ k
-        } {}
-        = k + k 1
-    }
-    ^ -1
+    : i remote ( __ck_end remote_ip remote_port )
+    : i idx ( __ck_find ts @ ConnKey { ( __ck_end local_ip local_port ) remote } )
+    ? >= idx 0 { ^ idx } {}
+    // (one opened before the interface had an address)
+    ^ ( __ck_find ts @ ConnKey { ( __ck_end 0 local_port ) remote } )
 }
 
 @ __find_listener * TcpStackImpl ts i local_ip i port → i {
@@ -433,6 +513,7 @@ $ `stdlib/core/box.nu`
     = . c remote_port . s src_port
     = . c passive T
     = . c listener lidx
+    ( __conn_named ts idx )
     ( tcb_listen . c tcb local_ip local_port )
     // The Tcb keeps its OWN four-tuple — it has to, because that is what
     // the pseudo-header checksum is computed over — and tcb_input can
@@ -446,6 +527,7 @@ $ `stdlib/core/box.nu`
     ( tcb_set_iss . c tcb ( __next_iss ts ) )
     : i r ( tcb_input . c tcb s frame now o )
     : i emitted ( __flush ts idx o now out )
+    ( __conn_arm ts idx )
     ( vec_push [i] . l pending idx )
     ^ ( __trx ( trx_accepted ) 0 idx emitted )
 }
@@ -485,6 +567,7 @@ $ `stdlib/core/box.nu`
             ( __conn_release ts idx )
             ^ ( __trx ( trx_closed ) 0 idx emitted )
         } {}
+        ( __conn_arm ts idx )
         ? > ( tcb_recv_queue_len . c tcb ) before {
             ^ ( __trx ( trx_data ) 0 idx emitted )
         } {}
@@ -513,23 +596,42 @@ $ `stdlib/core/box.nu`
     ^ . ts ephemeral
 }
 
-// Start a connection. Returns its index; the caller polls
+// A local port from which `remote` is not talked to yet, -1 when all 16384 of
+// them are.
+@ __free_port * TcpStackImpl ts i local_ip i remote → i {
+    : ~ i tries 16384
+    ~ > tries 0 {
+        : i port ( __next_ephemeral ts )
+        ? < ( __ck_find ts @ ConnKey { ( __ck_end local_ip port ) remote } ) 0 { ^ port } {}
+        = tries - tries 1
+    }
+    ^ -1
+}
+
+// Start a connection. Returns its index, or -1 when the four-tuple is one of a
+// connection already; the caller polls
 // `tstack_conn_state` (or waits for the socket layer's wakeup) for
 // ESTABLISHED. A SYN that could not be framed because ARP has not
 // resolved yet is NOT an error — the retransmit timer will send it.
 @ tstack_connect TcpStack ts__h i remote_ip i remote_port i local_port i now PktBuf out → i {
     : *TcpStackImpl ts ( __TcpStack_ptr ts__h )
-    : i idx ( __conn_alloc ts )
-    : *TConn c ( __tconn_ptr ts idx )
     // (from the address a datagram to the peer leaves from: 127.0.0.1
     // for a loopback peer, as on Linux, AGORA-1240)
-    = . c local_ip ( stack_src_for . ts net remote_ip )
-    = . c local_port ? > local_port 0 local_port ( __next_ephemeral ts )
+    : i local_ip ( stack_src_for . ts net remote_ip )
+    : i remote ( __ck_end remote_ip remote_port )
+    : i port ? > local_port 0 local_port ( __free_port ts local_ip remote )
+    ? || < port 0 >= ( __ck_find ts @ ConnKey { ( __ck_end local_ip port ) remote } ) 0 { ^ -1 } {}
+    : i idx ( __conn_alloc ts )
+    : *TConn c ( __tconn_ptr ts idx )
+    = . c local_ip local_ip
+    = . c local_port port
     = . c remote_ip remote_ip
     = . c remote_port remote_port
+    ( __conn_named ts idx )
     : PktBuf o ( pktbuf_new )
     ( tcb_connect . c tcb . c local_ip . c local_port remote_ip remote_port ( __next_iss ts ) now o )
     ( __flush ts idx o now out )
+    ( __conn_arm ts idx )
     ^ idx
 }
 
@@ -544,6 +646,7 @@ $ `stdlib/core/box.nu`
     : PktBuf o ( pktbuf_new )
     ( tcb_pump . c tcb now o )
     ( __flush ts idx o now out )
+    ( __conn_arm ts idx )
     ^ n
 }
 
@@ -571,7 +674,7 @@ $ `stdlib/core/box.nu`
     : PktBuf o ( pktbuf_new )
     ( tcb_close . c tcb now o )
     ( __flush ts idx o now out )
-    ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_release ts idx ) } {}
+    ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_release ts idx ) } { ( __conn_arm ts idx ) }
 }
 
 @ tstack_abort TcpStack ts__h i idx i now PktBuf out → v {
@@ -594,20 +697,40 @@ $ `stdlib/core/box.nu`
 @ tstack_tick TcpStack ts__h i now PktBuf out → i {
     : *TcpStackImpl ts ( __TcpStack_ptr ts__h )
     ( stack_tick . ts net now out )
-    : i n ( vec_len [( Box TConn )] . ts conns )
+    ? > ( __timer_first ts ) now { ^ 0 } {}
     : ~ i emitted 0
-    : ~ i k 0
-    ~ < k n {
-        : *TConn c ( __tconn_ptr ts k )
-        ? && != # i c 0 . c used {
-            : PktBuf o ( pktbuf_new )
+    : PktBuf o ( pktbuf_new )
+    // Each connection acts once a tick, whatever it is due next.
+    : ( Vec i ) acted ( vec_new [i] )
+    ~ <= ( __timer_first ts ) now {
+        : i k ( __timer_take ts )
+        ? >= k 0 {
+            : *TConn c ( __tconn_ptr ts k )
             : i fired ( tcb_tick . c tcb now o )
             = emitted + emitted ( __flush ts k o now out )
-            ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_release ts k ) } {}
+            ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_release ts k ) } { ( vec_push [i] acted k ) }
         } {}
-        = k + k 1
     }
+    ~ k acted { ( __conn_arm ts k ) }
     ^ emitted
+}
+
+// When the first connection has something to do, as its own deadlines say now;
+// far past any clock when none has.
+@ __timer_first * TcpStackImpl ts → i {
+    ~ T {
+        ?? ( heap_peek [ConnTimer] . ts timers ) {
+            F _ → { ^ 9223372036854775807 }
+            T t → {
+                : *TConn c ( __tconn_ptr ts . t conn )
+                ? && && . c used == . c gen . t gen && == . c armed . t at == ( tcb_deadline . c tcb ) . t at { ^ . t at } {}
+                // (passed over, or the deadline has moved: as it is now, then)
+                : i k ( __timer_take ts )
+                ? >= k 0 { ( __conn_arm ts k ) } {}
+            }
+        }
+    }
+    ^ 9223372036854775807
 }
 
 // The earliest deadline any connection is waiting on, or -1 when none
@@ -616,16 +739,7 @@ $ `stdlib/core/box.nu`
 // one that burns its only vCPU.
 @ tstack_next_timeout TcpStack ts__h i now → i {
     : *TcpStackImpl ts ( __TcpStack_ptr ts__h )
-    : i n ( vec_len [( Box TConn )] . ts conns )
-    : ~ i best -1
-    : ~ i k 0
-    ~ < k n {
-        : *TConn c ( __tconn_ptr ts k )
-        ? && != # i c 0 . c used {
-            : i d ( tcb_next_timeout . c tcb now )
-            ? >= d 0 { ? || < best 0 < d best { = best d } {} } {}
-        } {}
-        = k + k 1
-    }
-    ^ best
+    : i at ( __timer_first ts )
+    ? == at 9223372036854775807 { ^ -1 } {}
+    ^ ? > at now - at now 0
 }

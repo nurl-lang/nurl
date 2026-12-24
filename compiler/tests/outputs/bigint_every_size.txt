@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+574 pairs, 0 wrong
+long carries: 0 wrong
+powers of ten: 0 wrong
+1/3·3 rounds to 1
+700

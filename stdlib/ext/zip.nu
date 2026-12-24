@@ -54,6 +54,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
+$ `stdlib/std/hash_keyed.nu`
 $ `stdlib/ext/compress.nu`  // pure deflate/inflate + crc32 (via std/deflate.nu)
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/core/mem.nu`
@@ -253,9 +254,16 @@ $ `stdlib/std/mmap.nu`
 // MappedFile it owns or shares, read through checked views, so no entry,
 // however the file lies about it, reads outside the source, and the
 // source lives as long as the archive does.
-// Entries are a flat i64 array, 7 slots each:
+// Entries are a flat i64 array, 8 slots each:
 //   0 name_off (into source)  1 name_len  2 method  3 csize
-//   4 usize    5 local_hdr_off            6 crc
+//   4 usize    5 local_hdr_off            6 crc     7 link
+// `link`: from _ZIP_SCAN entries on, zip_find goes by hash chains (__zip_link).
+// Entry k stands in for bucket k: the low half of its link is the first entry
+// of that bucket, the high half the next one of the chain entry k is on (both
+// as number + 1, 0 for none).
+
+// From this many entries on a name is looked for by its hash.
+: i _ZIP_SCAN 32
 
 : ZipArchiveImpl {
     i count
@@ -276,7 +284,7 @@ $ `stdlib/std/mmap.nu`
 @ zip_count ZipArchive h → i { ^ . ( arc_get [ZipArchiveImpl] . h a ) count }
 
 @ __zip_entry ZipArchive h i idx i field → i {
-    ^ ( vec_at [i] . ( arc_get [ZipArchiveImpl] . h a ) entries + * idx 7 field )
+    ^ ( vec_at [i] . ( arc_get [ZipArchiveImpl] . h a ) entries + * idx 8 field )
 }
 
 // The source the archive reads: a copy of the same mapping.
@@ -378,7 +386,7 @@ $ `stdlib/std/mmap.nu`
     // A record is ≥46 bytes, so the directory's own length bounds the
     // entry count — never allocate on a count the file merely claims.
     ? > * count 46 cd_len { ^ @ !ZipArchive ZipErr { F ZipBadArchive } } {}
-    : ( Vec i ) ents ( vec_zeroed [i] * count 7 )
+    : ( Vec i ) ents ( vec_zeroed [i] * count 8 )
     : ( Vec i ) x64 ( vec_zeroed [i] 3 )
     : ~ i pos cd_off
     : ~ i e 0
@@ -400,7 +408,7 @@ $ `stdlib/std/mmap.nu`
                     : i usize ? zip64 ( vec_at [i] x64 1 ) usize32
                     : i lho ? zip64 ( vec_at [i] x64 2 ) lho32
                     ? | | | < csize 0 < usize 0 < lho 0 > + lho 30 n { = bad T } {
-                        : i eoff * e 7
+                        : i eoff * e 8
                         ( vec_put [i] ents + eoff 0 + pos 46 )  // name_off
                         ( vec_put [i] ents + eoff 1 nlen )
                         ( vec_put [i] ents + eoff 2 method )
@@ -418,6 +426,7 @@ $ `stdlib/std/mmap.nu`
     ? bad {
         ^ @ !ZipArchive ZipErr { F ZipBadArchive }
     } {}
+    ? >= count _ZIP_SCAN { ( __zip_link p ents count ) } {}
     ^ @ !ZipArchive ZipErr { T @ ZipArchive { ( arc_new [ZipArchiveImpl] @ ZipArchiveImpl { count ents m } ) } }
 }
 
@@ -457,12 +466,42 @@ $ `stdlib/std/mmap.nu`
     ^ doff
 }
 
+// Put each of the `count` entries on its chain, from the last to the first, so
+// that of two with one name the first is found. The hash is the process's own
+// (std/hash_keyed.nu): who made the archive chose the names.
+@ __zip_link ( Slice u ) p ( Vec i ) ents i count → v {
+    : i mask ( __zip_mask count )
+    : ~ i k count
+    ~ > k 0 {
+        = k - k 1
+        : i at * k 8
+        : i h ( hash_untrusted_bytes ( slice_window [u] p ( vec_at [i] ents at ) ( vec_at [i] ents + at 1 ) ) )
+        : i head + * & h mask 8 7
+        : i first ( vec_at [i] ents head )
+        ( vec_put [i] ents head | & first -4294967296 + k 1 )
+        ( vec_put [i] ents + at 7 | & ( vec_at [i] ents + at 7 ) 0xFFFFFFFF << & first 0xFFFFFFFF 32 )
+    }
+}
+
+// The buckets of `n` entries, the largest power of two that is at most n, less
+// one.
+@ __zip_mask i n → i { ^ # i >> # u64 -1 + ( nurl_clz n ) 1 }
+
 // Index of `name`, or -1. Names are compared as raw bytes.
 @ zip_find ZipArchive a s name → i {
     : ( Slice u ) want ( slice_of_str name )
     : i nlen ( slice_len [u] want )
     : ( Slice u ) p ( mapped_bytes . ( arc_get [ZipArchiveImpl] . a a ) src )
     : i count ( zip_count a )
+    ? >= count _ZIP_SCAN {
+        : ~ i at & ( __zip_entry a & ( hash_untrusted_bytes want ) ( __zip_mask count ) 7 ) 0xFFFFFFFF
+        ~ != at 0 {
+            : i e - at 1
+            ? ( slice_bytes_eq ( slice_window [u] p ( __zip_entry a e 0 ) ( __zip_entry a e 1 ) ) want ) { ^ e } {}
+            = at & >> ( __zip_entry a e 7 ) 32 0xFFFFFFFF
+        }
+        ^ -1
+    } {}
     : ~ i e 0
     ~ < e count {
         ? == ( __zip_entry a e 1 ) nlen {
