@@ -1,8 +1,8 @@
 # Changelog
 
-## [0.10.0] — unreleased
+## [0.10.0] — 2026-12-24
 
-Requires NURL 0.78.0.
+Requires NURL 0.105.0.
 
 ### Added
 
@@ -13,7 +13,6 @@ Requires NURL 0.78.0.
 ### Changed
 
 - Values and messages are written word by word and not byte by byte.
-
 
 ## [0.9.0] — 2026-12-24
 
