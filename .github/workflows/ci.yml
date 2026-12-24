@@ -64,9 +64,11 @@ jobs:
       # compile, nurlapi's and nurl-mcp's docs tools, the protobuf doc
       # examples, the generated COMPILER_INTERNALS appendix). The corpus,
       # FreeBSD, the sanitizers and the unikernel jobs read no Markdown.
-      # That is about 24 job-minutes instead of 123.
-      code: ${{ github.event_name == 'merge_group' && steps.group.outputs.code || steps.queued.outputs.tested == 'true' && 'false' || steps.code.outputs.code }}
-      md: ${{ github.event_name == 'merge_group' && steps.group.outputs.md || steps.queued.outputs.tested == 'true' && 'false' || steps.md.outputs.md }}
+      # That is about 24 job-minutes instead of 123. A change of packages
+      # alone that nothing outside packages/ uses (tools/ci_package_only.py)
+      # runs the same two: they compile the packages, the others none of them.
+      code: ${{ github.event_name == 'merge_group' && steps.group.outputs.code || steps.queued.outputs.tested == 'true' && 'false' || steps.packages.outputs.only == 'true' && 'false' || steps.code.outputs.code }}
+      md: ${{ github.event_name == 'merge_group' && steps.group.outputs.md || steps.queued.outputs.tested == 'true' && 'false' || steps.packages.outputs.only == 'true' && 'true' || steps.md.outputs.md }}
       webdocs: ${{ github.event_name == 'merge_group' && 'true' || steps.queued.outputs.tested == 'true' && 'false' || steps.filter.outputs.webdocs }}
       compiler: ${{ github.event_name == 'merge_group' && steps.group.outputs.code || steps.queued.outputs.tested == 'true' && 'false' || steps.filter.outputs.compiler }}
       # What build-failure-controls tests: the build script and the tools it
@@ -236,8 +238,18 @@ jobs:
               - '!webdocs/**'
               - '!formal/**'
               - '!CHANGELOG.md'
+      - name: Is it a change of packages alone, that nothing else uses?
+        id: packages
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 tools/tests/test_ci_package_only.py
+          git fetch --no-tags --depth=1 origin "$BASE" || true
+          echo "only=$(python3 tools/ci_package_only.py --base "$BASE" --list-used)" | tee -a "$GITHUB_OUTPUT"
       # The queue classifies the whole group against the main it builds on.
-      # A group of nothing but Markdown runs the gates only, like a PR.
+      # A group of nothing but Markdown, or of packages alone that nothing
+      # else uses, runs the gates only, like a PR.
       # Anything else, or a diff that cannot be computed, runs everything.
       # main itself passed all of it.
       - name: What the queue group changes
@@ -249,6 +261,10 @@ jobs:
           if git fetch --no-tags --depth=1 origin "$BASE" && files="$(git diff --name-only "$BASE" HEAD)" &&
              [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qv '\.md$'; then
             printf '%s\n' "$files" | sed 's/^/  md only: /'
+            { echo code=false; echo md=true; } >> "$GITHUB_OUTPUT"
+          elif python3 tools/tests/test_ci_package_only.py &&
+               [ "$(python3 tools/ci_package_only.py --base "$BASE" --list-used)" = true ]; then
+            echo "::notice::packages alone, used by nothing outside packages/: the two gate jobs run"
             { echo code=false; echo md=true; } >> "$GITHUB_OUTPUT"
           else
             { echo code=true; echo md=false; } >> "$GITHUB_OUTPUT"
