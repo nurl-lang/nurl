@@ -4904,7 +4904,7 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
         } { ( vec_push [i] rsig -1 ) ( vec_push [i] pi32 0 ) }
         = r + r 1
     }
-    : Rj c ( rj_new . pf code . pf aux . pf kv lt n . pf nlocals . pf nslots . pf nparams . pf nresults . pf sbase )
+    : ~ Rj c ( rj_new . pf code . pf aux . pf kv lt n . pf nlocals . pf nslots . pf nparams . pf nresults . pf sbase )
     ( rj_set_pi32 c pi32 )
     : i nfd ( vec_len [( Box WFunc )] . m funcs )
     : i sigoff + 16 * nfd 8
