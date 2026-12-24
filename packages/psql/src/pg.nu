@@ -548,16 +548,17 @@ $ `stdlib/std/arc.nu`
 }
 
 // A failed answer as its error: the server's (rc 3), or the lost stream.
-// `whole`: nothing of the request can have been committed when it failed.
+// `kept`: what of the request may have been committed when it failed: 0
+// nothing, 1 not known of this kind of statement, 2 a part of it.
 // The answer is lent: a caller whose answer succeeded moves its rows out
 // itself (`. col res`), so a result is never copied on its way to the
 // caller.
-@ __pg_fail PgCollect col b whole → PgError {
+@ __pg_fail PgCollect col i kept → PgError {
     ? == . col rc 3 {
         ?? . col err {
             T n → {
                 : PgError e ( pg_error_server n )
-                ^ ? whole e ( pg_error_partial e )
+                ^ ? == kept 0 e ? == kept 1 ( pg_error_unsure e ) ( pg_error_partial e )
             }
             F → {}
         }
@@ -567,17 +568,24 @@ $ `stdlib/std/arc.nu`
 
 // A failed statement leaves nothing behind when it ran in a transaction block
 // (which has failed with it), and when it is of a kind that cannot commit on
-// its way. CALL, DO and CREATE INDEX CONCURRENTLY can, so one not known here
-// counts as they do. A COMMIT that fails has rolled back.
-@ __pg_whole PgCollect col s sql → b { ^ | == . col txn 69 ( __pg_atomic sql ) }
+// its way; a COMMIT that fails has rolled back. CALL and DO can commit a part.
+@ __pg_kept PgCollect col s sql → i {
+    ? == . col txn 69 { ^ 0 } {}
+    : String word ( __pg_word sql )
+    : s v ( string_data word )
+    ? | | | | ( _pg_same v `select` ) ( _pg_same v `insert` ) ( _pg_same v `update` ) ( _pg_same v `delete` ) ( _pg_same v `with` ) { ^ 0 } {}
+    ? | | | ( _pg_same v `merge` ) ( _pg_same v `values` ) ( _pg_same v `commit` ) ( _pg_same v `end` ) { ^ 0 } {}
+    ^ ? | ( _pg_same v `call` ) ( _pg_same v `do` ) 2 1
+}
 
 // The same of a script. Its statements run in one transaction, where none can
 // commit on its way, unless it is a single one; or until it says COMMIT.
-@ __pg_script_whole PgCollect col s sql → b {
-    ^ & != . col ended 2 | == . col ended 1 ( __pg_whole col sql )
+@ __pg_script_kept PgCollect col s sql → i {
+    ^ ? == . col ended 2 2 ? == . col ended 1 0 ( __pg_kept col sql )
 }
 
-@ __pg_atomic s sql → b {
+// The first word in lower case, up to eight letters of it.
+@ __pg_word s sql → String {
     : ( Slice u ) b ( slice_of_str sql )
     : i n ( slice_len [u] b )
     : ~ i k 0
@@ -589,8 +597,7 @@ $ `stdlib/std/arc.nu`
         ( string_push_char word c )
         = k + k 1
     }
-    : s v ( string_data word )
-    ^ | | | | ( _pg_same v `select` ) ( _pg_same v `insert` ) ( _pg_same v `update` ) ( _pg_same v `delete` ) | | | | ( _pg_same v `with` ) ( _pg_same v `merge` ) ( _pg_same v `values` ) ( _pg_same v `commit` ) ( _pg_same v `end` )
+    ^ word
 }
 
 // The next whole message during startup, its payload copied out.
@@ -968,7 +975,7 @@ $ `stdlib/std/arc.nu`
     ( locked_restore [PgTx] . h tx t )
     : PgCollect col ( __pg_wait h ch id drive )
     ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
-    ^ @ !PgResult PgError { F ( __pg_fail col ( __pg_script_whole col sql ) ) }
+    ^ @ !PgResult PgError { F ( __pg_fail col ( __pg_script_kept col sql ) ) }
 }
 
 // ── extended query: parameters, binary cells, the statement cache ──
@@ -1041,7 +1048,7 @@ $ `stdlib/std/arc.nu`
     : i clock . t clock
     ( locked_restore [PgTx] . h tx t )
     : PgCollect col ( __pg_wait h ch id drive )
-    ? != . col rc 0 { ^ @ !PgStmt PgError { F ( __pg_fail col T ) } } {}
+    ? != . col rc 0 { ^ @ !PgStmt PgError { F ( __pg_fail col 0 ) } } {}
     // The columns, each in the format it will be asked in.
     : ( Vec PgCol ) desc ( _pg_cols . col res )
     : i nc ( vec_len [PgCol] desc )
@@ -1143,7 +1150,7 @@ $ `stdlib/std/arc.nu`
                 ( __pg_forget h ( __pg_stmt_name sseq ) )
             } {
                 ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
-                ^ @ !PgResult PgError { F ( __pg_fail col ( __pg_whole col sql ) ) }
+                ^ @ !PgResult PgError { F ( __pg_fail col ( __pg_kept col sql ) ) }
             }
         } {
             // Not cached, or no cache: prepare under a name of its own (an
@@ -1177,7 +1184,7 @@ $ `stdlib/std/arc.nu`
             ( locked_restore [PgTx] . h tx t2 )
             : PgCollect col ( __pg_wait h ch id drive )
             ? == . col rc 0 { ^ @ !PgResult PgError { T . col res } } {}
-            ^ @ !PgResult PgError { F ( __pg_fail col ( __pg_whole col sql ) ) }
+            ^ @ !PgResult PgError { F ( __pg_fail col ( __pg_kept col sql ) ) }
         }
     }
     ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgProtocol ) }
@@ -1307,7 +1314,7 @@ $ `stdlib/std/arc.nu`
             ? ! failed { ( vec_push [PgResult] out . col res ) } {}
         } {
             ? & & & may_retry == k 0 == . col rc 3 & == . col txn 73 ( __pg_stale_err . col err ) { = stale T } {}
-            : PgError e ( __pg_fail col ( __pg_whole col sql ) )
+            : PgError e ( __pg_fail col ( __pg_kept col sql ) )
             ?? ( pg_err_retry e ) { PgRetryUnknown → { = partial T } _ → {} }
             ? ! failed {
                 = failed T

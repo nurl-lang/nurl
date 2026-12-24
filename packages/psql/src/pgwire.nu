@@ -474,7 +474,13 @@ $ `stdlib/std/arc.nu`
     ? PgNotice err  // the ErrorResponse, when rc is 3
     i txn  // ReadyForQuery's status: 73 'I' idle, 84 'T' in a transaction, 69 'E' failed one
     b done
-    i ended  // statements completed: 0 none, 1 some, 2 one that may have committed
+    i ended  // statements completed: 0 none, 1 some, 2 a COMMIT or PREPARE TRANSACTION too
+}
+
+// Whether a command tag says that a transaction was kept.
+@ __pgw_commits ( Slice u ) b i off i len → b {
+    ^ ? == len 6 ( slice_bytes_eq ( slice_window [u] b off len ) ( slice_of_str `COMMIT` ) )
+    & == len 19 ( slice_bytes_eq ( slice_window [u] b off len ) ( slice_of_str `PREPARE TRANSACTION` ) )
 }
 
 @ pgw_collect_new → PgCollect { ^ ( pgw_collect_for ( pg_result_empty ) ) }
@@ -505,10 +511,7 @@ $ `stdlib/std/arc.nu`
         = . . c res tag_off ( vec_len [u] . . c res data )
         = . . c res tag_len - e off
         ( vec_extend_range [u] . . c res data buf off - e off )
-        // COMMIT and PREPARE TRANSACTION, by their first letter; so are CREATE
-        // and others that commit nothing, which errs on the safe side.
-        : i first ( slice_byte ( slice_from_vec [u] buf ) off )
-        = . c ended ? | == . c ended 2 | == first 67 == first 80 2 1
+        = . c ended ? | == . c ended 2 ( __pgw_commits ( slice_from_vec [u] buf ) off - e off ) 2 1
         ^
     } {}
     ? == mtype 90 {

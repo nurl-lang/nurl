@@ -125,9 +125,13 @@ $ `stdlib/std/arc.nu`
 
 @ _pg_same s a s b → b { ^ != 0 ( nurl_str_eq a b ) }
 
-// The same error of a request a part of which may have been done: it is not
-// safe to do again.
-@ pg_error_partial PgError e → PgError {
+// The same error of a request of which a part was committed, or may have been:
+// whatever stopped the rest, the whole is not to be done again unseen.
+@ pg_error_partial PgError e → PgError { ^ @ PgError { . e kind ( arc_clone [PgNotice] . e info ) # PgRetry PgRetryUnknown } }
+
+// The same error of a statement not known to leave nothing behind: not safe
+// to do again, though an error that would come again still would.
+@ pg_error_unsure PgError e → PgError {
     ^ @ PgError { . e kind ( arc_clone [PgNotice] . e info ) ?? . e retry { PgRetryNo → # PgRetry PgRetryNo _ → # PgRetry PgRetryUnknown } }
 }
 
@@ -190,6 +194,6 @@ $ `stdlib/std/arc.nu`
 }
 
 // Whether doing the same again is safe: the whole request, so a script or a
-// batch of runs that may have committed a part before it failed is
-// PgRetryUnknown whatever its error was.
+// batch of runs that may have committed a part of it is PgRetryUnknown whatever
+// its error was.
 @ pg_err_retry PgError e → PgRetry { ^ . e retry }

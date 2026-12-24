@@ -120,10 +120,13 @@ $ `src/pg.nu`
 @ is_kind PgError e s name → b { ^ != 0 ( nurl_str_eq ( pg_err_name e ) name ) }
 
 // The retry advice of an error with SQLSTATE 40001: 0 safe, 1 unknown.
-@ retry_is [A] ! A PgError r i want → b {
+@ retry_is [A] ! A PgError r i want → b { ^ ( advice_is [A] r `40001` want ) }
+
+// …of any error: 2 no.
+@ advice_is [A] ! A PgError r s sqlstate i want → b {
     ?? r {
         T _ → { ^ F }
-        F e → { ^ & ( pg_err_is e `40001` ) == want ?? ( pg_err_retry e ) { PgRetrySafe → 0 PgRetryUnknown → 1 PgRetryNo → 2 } }
+        F e → { ^ & ( pg_err_is e sqlstate ) == want ?? ( pg_err_retry e ) { PgRetrySafe → 0 PgRetryUnknown → 1 PgRetryNo → 2 } }
     }
 }
 
@@ -345,6 +348,15 @@ $ `src/pg.nu`
     ( ok `retry: begin` & ( q c `DELETE FROM nurl_e` ) ( q c `BEGIN` ) )
     ( ok `retry: a batch in a transaction` ( retry_is [( Vec PgResult )] ( pg_query_many c `INSERT INTO nurl_e VALUES (nurl_fail($1), 1)` mixed ) 0 ) )
     ( ok `retry: …left nothing` & ( q c `ROLLBACK` ) == ( one_int c `SELECT count(*) FROM nurl_e` ( vec_new [PgVal] ) ) 0 )
+    // An error that would come again, after a part was committed.
+    ( ok `retry: a script that committed a part, and an error that stays` & ( advice_is [PgResult] ( pg_query c `BEGIN; INSERT INTO nurl_e VALUES (50, 1); COMMIT; SELECT 1/0` ) `22012` 1 ) ( advice_is [PgResult] ( pg_query c `INSERT INTO nurl_e VALUES (51, 1); SELECT 1/0` ) `22012` 2 ) )
+    : ( Vec ( Vec PgVal ) ) again ( vec_new [( Vec PgVal )] )
+    ( vec_push [( Vec PgVal )] again ( params1 ( ival 50 ) ) ) ( vec_push [( Vec PgVal )] again ( params1 ( ival 52 ) ) )
+    ( ok `retry: a batch that committed a part, and an error that stays` ( advice_is [( Vec PgResult )] ( pg_query_many c `INSERT INTO nurl_e VALUES ($1, 1)` again ) `23505` 1 ) )
+    ( ok `retry: …and once nothing of it was` ( advice_is [( Vec PgResult )] ( pg_query_many c `INSERT INTO nurl_e VALUES ($1, 1)` again ) `23505` 2 ) )
+    ( ok `retry: a table that is there already` & ( advice_is [PgResult] ( pg_query c `CREATE TABLE nurl_e (a int4)` ) `42P07` 2 ) ( advice_is [PgResult] ( pg_query c `CREATE TABLE nurl_e2 (a int4); CREATE TABLE nurl_e (a int4)` ) `42P07` 2 ) )
+    ( ok `retry: a DO that committed a part, and an error that stays` ( advice_is [PgResult] ( pg_query c `DO $$ BEGIN COMMIT; PERFORM 1/0; END $$` ) `22012` 1 ) )
+    ( ok `retry: empty again` ( q c `DELETE FROM nurl_e` ) )
     // A transaction that fails as it commits: at the Sync, or at its COMMIT.
     ( ok `retry: a deferred check` ( q c `CREATE OR REPLACE FUNCTION nurl_late() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nurl_fail(2); RETURN NULL; END $$; CREATE CONSTRAINT TRIGGER nurl_late AFTER INSERT ON nurl_e DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION nurl_late()` ) )
     ( ok `retry: failed as it committed` ( retry_is [PgResult] ( pg_query_params c `INSERT INTO nurl_e VALUES ($1, 1)` ( params1 ( ival 40 ) ) ) 0 ) )
