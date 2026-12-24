@@ -49,6 +49,7 @@ $ `err.nu`
     ? ( Arc TlsIdent ) ident  // the client's own certificate, for a server that asks for one
     PgBinding binding
     b direct_tls  // TLS from the first byte, without asking for it first: PostgreSQL 17 and newer
+    String options  // settings the session starts with, as `-c statement_timeout=5000 -c search_path=app`; empty: none
     String application_name  // as pg_stat_activity shows it; empty: none
     i connect_ms  // for name lookup, TLS and login together; 0: no limit
     i query_ms  // for each request of a session or a pool, unless pg_set_timeout says otherwise; 0: no limit
@@ -70,6 +71,7 @@ $ `err.nu`
         # PgBinding PgBindPrefer
         F
         ( string_new )
+        ( string_new )
         10000
         0
         64
@@ -89,6 +91,7 @@ $ `err.nu`
         ?? . c ident { T id → @ ?( Arc TlsIdent ) { T ( arc_clone [TlsIdent] id ) } F → @ ?( Arc TlsIdent ) { F } }
         . c binding
         . c direct_tls
+        ( string_clone . c options )
         ( string_clone . c application_name )
         . c connect_ms
         . c query_ms
@@ -115,7 +118,7 @@ $ `err.nu`
 // `postgresql://` too; every part percent-decoded. The settings, by libpq's
 // names: sslmode; sslrootcert (a PEM file, or `system`); sslcert and sslkey
 // (PEM files, the key not encrypted); sslnegotiation (postgres, direct);
-// channel_binding (disable, prefer, require); application_name;
+// channel_binding (disable, prefer, require); options; application_name;
 // connect_timeout (whole seconds, 0 for no limit). The files are read here.
 // Anything else is an error: a setting somebody wrote is never ignored.
 @ pg_config s url → !PgConfig PgError { ^ ( pg_config_over ( pg_config_new ) url ) }
@@ -223,6 +226,7 @@ $ `err.nu`
         ? != 0 ( nurl_str_eq v `require` ) { = . c binding # PgBinding PgBindRequire ^ `` } {}
         ^ `channel_binding is one of disable, prefer and require`
     } {}
+    ? != 0 ( nurl_str_eq key `options` ) { = . c options ( string_clone val ) ^ `` } {}
     ? != 0 ( nurl_str_eq key `application_name` ) { = . c application_name ( string_clone val ) ^ `` } {}
     ? != 0 ( nurl_str_eq key `connect_timeout` ) {
         : i n ( __pg_seconds val )
@@ -230,7 +234,7 @@ $ `err.nu`
         = . c connect_ms * n 1000
         ^ ``
     } {}
-    ^ `the URL has a setting this client does not take; it takes sslmode, sslrootcert, sslcert, sslkey, sslnegotiation, channel_binding, application_name and connect_timeout`
+    ^ `the URL has a setting this client does not take; it takes sslmode, sslrootcert, sslcert, sslkey, sslnegotiation, channel_binding, options, application_name and connect_timeout`
 }
 
 // Digits alone, up to a day; -1 for anything else.
@@ -264,8 +268,8 @@ $ `err.nu`
     ? == ( string_len . c host ) 0 { ^ `no host` } {}
     ? | < . c port 1 > . c port 65535 { ^ `the port is not one of 1 to 65535` } {}
     ? == ( string_len . c user ) 0 { ^ `no user` } {}
-    ? | | ( __pg_has_nul . c host ) ( __pg_has_nul . c user ) | ( __pg_has_nul . c password ) | ( __pg_has_nul . c database ) ( __pg_has_nul . c application_name ) {
-        ^ `a zero byte in the host, user, password, database or application_name`
+    ? | | ( __pg_has_nul . c host ) ( __pg_has_nul . c user ) | ( __pg_has_nul . c password ) | ( __pg_has_nul . c database ) | ( __pg_has_nul . c options ) ( __pg_has_nul . c application_name ) {
+        ^ `a zero byte in the host, user, password, database, options or application_name`
     } {}
     : b own ?? . c roots { T _ → T F → F }
     ?? . c sslmode {

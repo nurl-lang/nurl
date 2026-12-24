@@ -1049,6 +1049,10 @@ $ `stdlib/std/arc.nu`
     ( __push_cstr startup ( string_data . cfg user ) )
     ( __push_cstr startup `database` )
     ( __push_cstr startup ( string_data database ) )
+    ? > ( string_len . cfg options ) 0 {
+        ( __push_cstr startup `options` )
+        ( __push_cstr startup ( string_data . cfg options ) )
+    } {}
     ? > ( string_len . cfg application_name ) 0 {
         ( __push_cstr startup `application_name` )
         ( __push_cstr startup ( string_data . cfg application_name ) )
@@ -1610,6 +1614,16 @@ $ `stdlib/std/arc.nu`
         ( locked_restore [PgTx] . h tx t2 )
     } {}
     ^ == ( pg_conn_txn_status h ) 73
+}
+
+// The server is still there: it answers a request that asks for nothing, in
+// five seconds.
+@ _pg_alive PgConn h → b {
+    : PgLimits was ( _pg_limits_of h )
+    ( _pg_limits_set h ( _pg_limits 5000 ) )
+    : b up ?? ( _pg_script h `` ) { T _ → T F _ → F }
+    ( _pg_limits_set h was )
+    ^ & up ( pg_conn_ok h )
 }
 
 // What the requests from now on are held to.

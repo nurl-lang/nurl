@@ -19,13 +19,21 @@ $ `conn.nu`
 
 // Connections are made as they are needed. One that lost its stream is
 // dropped as it comes back; one left inside a transaction, or with settings
-// changed, is cleared first (_pg_conn_reset).
-@ pg_pool PgConfig cfg PoolCfg limits → PgPool {
+// changed, is cleared first (_pg_conn_reset). One that was idle for more than
+// a second is asked for a sign of life before it is lent, and one that is an
+// hour old is replaced.
+@ pg_pool PgConfig cfg PoolCfg limits → PgPool { ^ ( pg_pool_tended cfg limits @ PoolCare { 1000 3600000 } ) }
+
+// pg_pool with times of its own: probe_ms, how long a connection may be idle
+// before it is asked (< 0: never), and age_ms, how old it may be (0: any age).
+@ pg_pool_tended PgConfig cfg PoolCfg limits PoolCare care → PgPool {
     : PgConfig own ( pg_config_clone cfg )
-    ^ @ PgPool { ( pool_new [PgConn PgError]
+    ^ @ PgPool { ( pool_new_tended [PgConn PgError]
         \ → !PgConn PgError { ^ ( _pg_connect own ) }
         \ PgConn c → b { ^ ( _pg_conn_reset c ) }
+        \ PgConn c → b { ^ ( _pg_alive c ) }
         limits
+        care
         ( pg_error # PgErrKind PgPoolTimeout )
         ( pg_error # PgErrKind PgPoolClosed ) ) }
 }
@@ -38,7 +46,12 @@ $ `conn.nu`
 // lent are closed as they come back.
 @ pg_pool_close PgPool p → v { ( pool_close [PgConn PgError] . p lent ) }
 
-// Close the ones idle too long, down to `min`; how many went.
+// Close the pool and wait, `ms` milliseconds at most (< 0: no limit), for the
+// connections that are lent: T when every one has come back and is closed. For
+// the end of a program, so that the work under way is finished.
+@ pg_pool_drain PgPool p i ms → b { ^ ( pool_drain [PgConn PgError] . p lent ms ) }
+
+// Close the ones idle too long, down to `min`, and those too old; how many went.
 @ pg_pool_evict PgPool p → i { ^ ( pool_evict_idle [PgConn PgError] . p lent ) }
 
 @ pg_pool_live PgPool p → i { ^ ( pool_live [PgConn PgError] . p lent ) }

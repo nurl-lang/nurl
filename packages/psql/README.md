@@ -212,6 +212,7 @@ together from its parts, or both:
 | `ident`            | none        | `sslcert=` and `sslkey=`, PEM files, the key not encrypted |
 | `binding`          | `PgBindPrefer` | `channel_binding=` disable, prefer, require |
 | `direct_tls`       | `F`         | `sslnegotiation=` postgres, direct |
+| `options`          | none        | `options=`, settings the session starts with: `-c statement_timeout=5000`, percent-encoded |
 | `application_name` | none        | `application_name=`          |
 | `connect_ms`       | 10000       | `connect_timeout=`, in whole seconds |
 | `query_ms`         | 0: no limit | |
@@ -390,6 +391,8 @@ API:
 ( pg_conn_ok conn ) → b   ( pg_conn_txn_status conn ) → i   ( pg_conn_tls conn ) → b
 ( pg_conn_set_stmt_cache conn n ) → v   ( pg_conn_stmt_count conn ) → i
 ( pg_pool cfg limits ) → PgPool           ( pg_pool_fill db ) → !v PgError   connect `min` now
+( pg_pool_tended cfg limits care ) → PgPool   care: @ PoolCare { probe_ms age_ms }
+( pg_pool_drain db ms ) → b               close, and wait for the lent connections: T when all are back
 ( pg_pool_close db ) → v   ( pg_pool_evict db ) → i   ( pg_pool_live / _idle / _waiting db ) → i
 ( pg_session db )  ( pg_session cfg ) → !PgSession PgError      `. s conn` is its PgConn
 ( pg_transaction [R] s \ PgTxn t → !R PgError { … } ) → !R PgError
@@ -532,7 +535,7 @@ runs over.
   `_HOST` / `_USER` / `_PASSWORD` / `_DB`): sslmode's verdicts and SCRAM,
   both protocols, typed round trips through real columns, the statement
   cache, errors and transactions, the pool on fibers and threads.
-* `tests/session_test.nu`, `copy_test.nu`, `cancel_test.nu`, `types_test.nu`, `listen_test.nu` —
+* `tests/session_test.nu`, `copy_test.nu`, `cancel_test.nu`, `types_test.nu`, `listen_test.nu`, `pool_test.nu` —
   transactions and streams, `COPY`, time limits and stops, notifications, and every type of the
   table above, against the same server.
 * `tests/run.sh` builds and runs them under AddressSanitizer with the NURL

@@ -207,6 +207,7 @@ live_checks() {
     limited "$WORK/copy" || { echo "FAIL copy_test exited with $?"; return 1; }
     limited "$WORK/types" || { echo "FAIL types_test exited with $?"; return 1; }
     limited "$WORK/listen" || { echo "FAIL listen_test exited with $?"; return 1; }
+    limited "$WORK/pool" || { echo "FAIL pool_test exited with $?"; return 1; }
     limited "$WORK/secure" || { echo "FAIL secure_test exited with $?"; return 1; }
     limited "$WORK/cancel" || { echo "FAIL cancel_test exited with $?"; return 1; }
     local out url rc
@@ -274,6 +275,7 @@ live() {
     build cancel tests/cancel_test.nu 1 & pids+=($!)
     build types tests/types_test.nu 1 & pids+=($!)
     build listen tests/listen_test.nu 1 & pids+=($!)
+    build pool tests/pool_test.nu 1 & pids+=($!)
     build secure tests/secure_test.nu 1 & pids+=($!)
     build psql src/main.nu & pids+=($!)
     build_quickstart & pids+=($!)

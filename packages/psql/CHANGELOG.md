@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.15.0] — unreleased
+
+Requires NURL 0.106.0.
+
+### Added
+
+- A pool asks a connection that was idle for more than a second for a sign of life before it lends it: a server that restarted meanwhile is no error any more. A connection an hour old is replaced. `pg_pool_tended` takes other times.
+- `pg_pool_drain` closes a pool and waits for the connections that are lent.
+- `options` in the configuration and in a URL: settings every session starts with, and has again after a pool cleared it.
+
 ## [0.14.0] — unreleased
 
 Requires NURL 0.106.0.
