@@ -232,8 +232,9 @@ only when nurlc compiled no LLVM IR.
 A program with functions the translation does not cover still gets claims,
 conditional on those functions. A program gets a conditional certificate
 when every function the translation leaves out can be stubbed and at least
-one of its own functions is translated; otherwise it is `unsupported`, with
-the first function's reason. Let `A` be the indices of the assumed
+one of its own functions is translated; otherwise it is `unsupported`, and
+the reason names the first of its own functions that is neither translated
+nor assumed, with why (AGORA-1644). Let `A` be the indices of the assumed
 functions: the program's own functions the translation does not cover
 (every `unsafe` one among them), and each library function a function of
 the program calls that the translation can stub. `Program.lean` holds, at
@@ -241,7 +242,14 @@ each index in `A`, a **stub**: the function's signature, with a body
 `.seq s .panic` in which `s` calls exactly the real body's callees and
 changes elements through a borrow (`Stmt.hasThru`) exactly when the real
 body does. Signature, callees and `hasThru` come from the core IR's `fn`,
-`v` and `sum` lines, without translating the body. `Program.lean` lists
+`v` and `sum` lines, without translating the body. A call of a function the
+program does not hold (a foreign one, or the library's with no stub of its
+own) is one a completion runs in place (AGORA-1644): the closures it is
+handed are among the callees, and it counts as a change through a borrow
+unless its summary shows that it changes nothing but what the body itself
+made. One that may call the program back in another way (a method through a
+`dyn` value, an instance over a type whose traits the program implements)
+is not answered for, and its caller is not assumed. `Program.lean` lists
 `A` as `def assumed : List Nat := […]`.
 
 This works because the typing of one function reads of the others only
