@@ -121,6 +121,7 @@ class Gen:
         self.calls = self.r.random() < 0.85
         self.risky = self.r.random() < 0.12       # may trap: unmasked divisors, addresses, conversions
         self.wides = self.r.random() < 0.3        # 128-bit products
+        self.copies = self.r.random() < 0.25      # loops that copy a byte a turn
         self.bytes = self.r.random() < 0.3        # byte orders put together by hand
         self.budget = 400_000
 
@@ -548,6 +549,55 @@ class Gen:
         self.busy -= held
         return head + [f"block {ex}", f"loop {lab}"] + body + tail + ["end", "end"]
 
+    def copyloop(self):
+        """A byte a turn from one place to another, as a compiler writes a copy
+        nobody called memcpy: close together, on top of each other or apart,
+        with offsets, and now and then over the end of the memory. Some are
+        almost such a loop and must stay what they are."""
+        r = self.r
+        cs = [k for k, x in enumerate(self.f.locals) if x == "i32" and k not in self.busy]
+        if len(cs) < 4 or self.mult > 300:
+            return self.assign(2)
+        i, d, s, n = r.sample(cs, 4)
+        near = r.random() < 0.6
+        out = self.expr("i32", 1) + ["i32.const 16383", "i32.and", f"local.set {s}"]
+        if near:
+            out += [f"local.get {s}", f"i32.const {r.randint(0, 48)}", "i32.add", f"i32.const {r.randint(0, 24)}", "i32.sub", f"local.set {d}"]
+        else:
+            out += self.expr("i32", 1) + ["i32.const 16383", "i32.and", f"local.set {d}"]
+        if self.risky and r.random() < 0.15:      # over the end: what came before it is written
+            out += [f"i32.const {PAGE - r.randint(1, 60)}", f"local.set {r.choice((d, s))}"]
+        first = r.choice([0, 0, 0, 1, 5])
+        size = r.choice([r.randint(1, 20), r.randint(16, 90)])
+        self.charge(12 * size)
+        cmp = r.choice(["lt_u", "lt_u", "ne", "lt_s"])
+        k = first + size if cmp == "ne" or r.random() < 0.9 else 0
+        out += [f"i32.const {first}", f"local.set {i}", f"i32.const {k}", f"local.set {n}"]
+        bound = [f"local.get {n}"] if r.random() < 0.7 else [f"i32.const {k}"]
+        od, os = (r.choice([0, 0, 0, 1, 4, 15]) for _ in range(2))
+
+        def at(b):
+            x = [f"local.get {b}", f"local.get {i}"]
+            return (x if r.random() < 0.7 else x[::-1]) + ["i32.add"]
+
+        step = 1
+        load, store, extra = "i32.load8_u", "i32.store8", []
+        odd = r.random()
+        if odd < 0.08:
+            step = 2
+        elif odd < 0.14:
+            load = "i32.load8_s"
+        elif odd < 0.20:
+            extra = [f"i32.const {r.randint(1, 255)}", "i32.xor"]
+        elif odd < 0.24:
+            load, store = "i64.load8_u", "i64.store8"
+        if step == 2 and cmp == "ne":
+            cmp = "lt_u"
+        lab = f"$l{self.nlab}"
+        self.nlab += 1
+        return (out + [f"loop {lab}"] + at(d) + at(s) + [f"{load} offset={os}"] + extra + [f"{store} offset={od}",
+                f"local.get {i}", f"i32.const {step}", "i32.add", f"local.tee {i}"] + bound + [f"i32.{cmp}", f"br_if {lab}", "end"])
+
     def wide(self):
         """128-bit products as a compiler writes them: results through a stack
         slot, halves loaded back and added with their carries."""
@@ -631,6 +681,8 @@ class Gen:
             return self.wide()
         if self.slots and r.random() < 0.12:
             return self.slot()
+        if self.copies and r.random() < 0.15:
+            return self.copyloop()
         if k < 0.42:
             return self.assign(r.randint(1, 4))
         if k < 0.50:

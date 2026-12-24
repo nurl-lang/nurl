@@ -421,7 +421,8 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   pointer argument does; a constant address is part of the
   instruction, and so is a constant in the base of one; a load only the
   operation behind it reads is that operation's memory operand; a `br_table`
-  of three cases at most is compares; a 64-bit counter's `i64.eqz; i32.eqz;
+  of three cases at most is compares; a loop that copies
+  a byte a turn gets sixteen a step in front of it; a 64-bit counter's `i64.eqz; i32.eqz;
   br_if` is a single compare-and-branch; wide
   constants come from a RIP-relative literal pool; a call's result, a return
   value and a second argument are used or made in rax, where the calling

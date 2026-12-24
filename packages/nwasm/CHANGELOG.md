@@ -1,5 +1,24 @@
 # Changelog
 
+## [3.15.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A loop that copies a byte a turn copies sixteen** (AGORA-1790). A copy its
+  compiler did not call `memcpy` arrives as such a loop: zig's `realloc` for
+  wasm is one, and it was 43 % of what `csv_table_pipeline` in C executed.
+  Tier 8 knows it by its records and puts sixteen bytes a step in front of the
+  loop, which stays and does the rest: the last bytes, a destination that
+  starts less than sixteen bytes behind its source, and whatever reaches the
+  memory's end, where the bytes in front of it are written before the trap.
+
+  Instructions of generated code: `csv_table_pipeline` 0.62 in C and 0.98 in
+  NURL, `json_parse` 0.93 and 0.99; the time of the first 0.81. No other row
+  has such a loop.
+- `tests/fuzz_prog.py` writes such loops, and some that only look like one.
+
 ## [3.14.0] — 2026-12-24
 
 Requires NURL 0.106.0.

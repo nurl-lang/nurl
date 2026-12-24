@@ -4178,6 +4178,100 @@ $ `vec.nu`
     ? ( rj_uses c 7 ) { ( rj_push c 7 ) } {}  // the context, when rdi is handed out
 }
 
+// ── a loop that copies bytes ────────────────────────────────────
+// [d + i] = [s + i], one byte a turn, for i up to n: a memcpy its compiler
+// did not call one (zig's realloc is). LLVM would; here the loop at record h
+// gets sixteen bytes a step in front of it, for whoever comes in from above,
+// as long as more than that is left. What those steps must not change goes
+// through the loop: a destination that starts inside the sixteen bytes
+// behind its source, where one byte's copy is another's source, and the
+// memory's end, where the bytes in front of it are written before the trap.
+@ rj_e_copyloop inout Rj c i h → v {
+    : i k ( vec_at [i] . c rblk h )
+    : i last - ( vec_at [i] . c blast k ) 1
+    ? | | != h ( vec_at [i] . c bfirst k ) > - last h 12 != 177 ( rj_rw c last 0 ) { ^ v } {}
+    ? | != h ( rj_tgtrec ( rj_rw c last 1 ) ) != ( vec_at [i] . c opo h ) ( vec_at [i] . c opo + last 1 ) { ^ v } {}
+    ? ( rj_hasfix c ( vec_at [i] . c soff k ) ) { ^ v } {}
+    // an i32.add, a load8_u, a store8, and nothing else
+    : ~ i ra -1
+    : ~ i rl -1
+    : ~ i rs -1
+    : ~ i q h
+    ~ < q last {
+        : i op ( rj_rw c q 0 )
+        ? == op 9 { ? >= ra 0 { ^ v } {} = ra q } {
+            ? == op 21 { ? >= rl 0 { ^ v } {} = rl q } {
+                ? | == op 29 == op 34 { ? >= rs 0 { ^ v } {} = rs q } { ? != op ( mid_nop ) { ^ v } {} } } }
+        = q + q 1
+    }
+    ? | | < ra 0 < rl ra < rs rl { ^ v } {}
+    : i cop >> ( rj_rw c last 5 ) 21
+    : i oi ( rj_u c last 0 )
+    : i on ( rj_u c last 2 )
+    : i od ( rj_dd c last 0 )
+    : i wi ( vec_at [i] . c uweb oi )
+    // i = i + 1, and on while i < n or i != n
+    ? | & != cop 59 != cop 57 | < wi 0 != wi ( vec_at [i] . c dweb od ) { ^ v } {}
+    ? | ! ( rj_ukonst c last 1 ) ( rj_dcanon c od ) { ^ v } {}
+    ? != 1 ( rj_kval c ( rj_us c ( rj_u c last 1 ) ) ) { ^ v } {}
+    : i wt ( vec_at [i] . c dweb ( rj_dd c ra 0 ) )
+    : i wv ( vec_at [i] . c dweb ( rj_dd c rl 0 ) )
+    ? | | != 1 ( vec_at [i] . c wuse wt ) != 1 ( vec_at [i] . c wuse wv ) != 0 | ( rj_basek c ra ) ( rj_basek c rl ) { ^ v } {}
+    ? | != wt ( vec_at [i] . c uweb ( rj_u c rs 0 ) ) != wv ( vec_at [i] . c uweb ( rj_u c rs 1 ) ) { ^ v } {}
+    : i sd ? == wi ( vec_at [i] . c uweb ( rj_u c ra 0 ) ) 1 0  // which operand is the base
+    : i ss ? == wi ( vec_at [i] . c uweb ( rj_u c rl 0 ) ) 1 0
+    ? | != wi ( vec_at [i] . c uweb ( rj_u c ra - 1 sd ) ) != wi ( vec_at [i] . c uweb ( rj_u c rl - 1 ss ) ) { ^ v } {}
+    : i li ( rj_uloc c oi )
+    : i ld ( rj_uloc c ( rj_u c ra sd ) )
+    : i ls ( rj_uloc c ( rj_u c rl ss ) )
+    : i ln ( rj_uloc c on )
+    // all in registers (n may be a constant), i in one and the same throughout
+    ? | | ! ( rj_isg li ) ! ( rj_isg ld ) ! ( rj_isg ls ) { ^ v } {}
+    ? | | == wi ( vec_at [i] . c uweb ( rj_u c ra sd ) ) == wi ( vec_at [i] . c uweb ( rj_u c rl ss ) ) == wi ( vec_at [i] . c uweb on ) { ^ v } {}
+    ? | | != li ( rj_uloc c ( rj_u c ra - 1 sd ) ) != li ( rj_uloc c ( rj_u c rl - 1 ss ) ) != li ( rj_dloc c od ) { ^ v } {}
+    ? & ! ( rj_isg ln ) != ln ( rjl_imm ) { ^ v } {}
+    : i offs ( rj_rw c rl 3 )
+    : i offd ( rj_rw c rs 3 )
+    : i kn ? == ln ( rjl_imm ) ( rj_sx32 ( rj_kval c ( rj_us c on ) ) ) 0
+    // two registers besides rax: not one of these, nor the frame's (rbx, rsp),
+    // the context's (rdi) or the memory's (r11)
+    : i taken | | | | 2201 << 1 li << 1 ld << 1 ls ? ( rj_isg ln ) << 1 ln 0
+    : ~ i x 1
+    ~ != 0 & >> taken x 1 { = x + x 1 }
+    : ~ i y + x 1
+    ~ != 0 & >> taken y 1 { = y + y 1 }
+    ( rj_push c x ) ( rj_push c y )
+    : ( Vec i ) out ( vec_new [i] )
+    ? == ln ( rjl_imm ) { ( rj_alu_ri c 0 7 li kn ) } { ( rj_alu_rr c 0 7 li ln ) }  // cmp i,n
+    ( vec_push [i] out ( rj_jcc_fwd c 3 ) )  // jae
+    ( rj_lea c 0 0 ld -1 0 ( rj_sx32 - - offd offs 1 ) ) ( rj_alu_rr c 0 5 0 ls )  // eax = destination - source - 1
+    ( rj_alu_ri c 0 7 0 15 )
+    ( vec_push [i] out ( rj_jcc_fwd c 2 ) )  // jb
+    ? ( rj_uses c 7 ) { ( rj_rm c 0 1 0 139 y 4 -1 0 16 0 ) ( rj_rm c 0 1 0 139 y y -1 0 16 0 ) } {  // the context lies under the two
+        ( rj_rm c 0 1 0 139 y 7 -1 0 16 0 ) }
+    ( rj_alu_ri c 1 5 y 16 )  // y = the last address sixteen bytes fit at
+    ( rj_align16 c )
+    : i top ( rj_here c )
+    ? == ln ( rjl_imm ) { ( rj_mov_ri c 0 & kn 4294967295 0 ) } { ( rj_mov32 c 0 ln ) }
+    ( rj_alu_rr c 0 5 0 li ) ( rj_alu_ri c 0 7 0 16 )
+    ( vec_push [i] out ( rj_jcc_fwd c 6 ) )  // jbe: sixteen or fewer are left
+    ( rj_lea c 0 0 ls li 0 0 )
+    ? != offs 0 { ( rj_lea c 1 0 0 -1 0 offs ) } {}
+    ( rj_alu_rr c 1 7 0 y )
+    ( vec_push [i] out ( rj_jcc_fwd c 15 ) )  // jg
+    ( rj_lea c 0 x ld li 0 0 )
+    ? != offd 0 { ( rj_lea c 1 x x -1 0 offd ) } {}
+    ( rj_alu_rr c 1 7 x y )
+    ( vec_push [i] out ( rj_jcc_fwd c 15 ) )
+    ( rj_rm c 0 0 1 16 0 11 0 0 0 0 )  // movups xmm0,[r11+rax]
+    ( rj_rm c 0 0 1 17 0 11 x 0 0 0 )  // movups [r11+x],xmm0
+    ( rj_alu_ri c 0 0 li 16 )
+    ( rj_b c 233 ) ( rj_d c - top + ( rj_here c ) 4 )  // jmp top
+    : ~ i f 0
+    ~ < f ( vec_len [i] out ) { ( rj_land c ( vec_at [i] out f ) ) = f + f 1 }
+    ( rj_pop c y ) ( rj_pop c x )
+}
+
 // The entry at a loop's head, for a frame the interpreter began: called as
 // the driver calls the function, with rsi at the frame's slots, which hold
 // every value the head expects. Each goes to its frame home, and to its
@@ -4720,7 +4814,7 @@ $ `vec.nu`
     : ~ i r 0
     ~ < r n {
         : i tg ( vec_at [i] . c tgt r )
-        ? == tg 2 { ( rj_align c 32 ) } {}  // a loop head: its speed must not depend on where code ended
+        ? == tg 2 { ( rj_e_copyloop c r ) ( rj_align c 32 ) } {}  // a loop head: its speed must not depend on where code ended
         ( vec_push [i] . c lab ( rj_here c ) )
         ? != tg 0 { ( rj_set c ( rjs_fsel ) 0 ) ( rj_set c ( rjs_fweb ) -1 ) ( rj_set c ( rjs_raxs ) -1 ) } {}
         : i at0 ( rj_here c )

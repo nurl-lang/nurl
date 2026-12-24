@@ -15,7 +15,8 @@
 #      (fuzz_prog.py), random instructions (fuzz_diff.sh), division by
 #      constants (divconst_diff.sh)
 #   4. the NURL compiler as a guest: nurlc.wasm compiles programs of its own
-#      test corpus on every engine; the IR must be the native compiler's
+#      test corpus on every engine, and itself once with the JIT as shipped;
+#      the IR must be the native compiler's
 #   5. the socket imports (net_test.sh)
 #
 # Needs the NURL toolchain (./build.sh). 2 to 4 need wasm-tools, wasmtime
@@ -113,6 +114,10 @@ if [ "${1:-}" != quick ]; then
                     || fail "nurlc.wasm $p ${e%%=*}: not the native compiler's IR: $(head -c 300 "$OUT/got.err")"
             done
         done
+        (cd "$ROOT" && "$NURLC" compiler/nurlc.nu) > "$OUT/want.ll" 2> "$OUT/want.err"
+        (cd "$ROOT" && env -u NURL_NWASM_TIER "$NW" run --dir . "$OUT/nurlc.wasm" compiler/nurlc.nu) > "$OUT/got.ll" 2> "$OUT/got.err"
+        [ -s "$OUT/want.ll" ] && cmp -s "$OUT/got.ll" "$OUT/want.ll" && pass "nurlc.wasm compiles itself" \
+            || fail "nurlc.wasm compiling itself: not the native compiler's IR: $(head -c 300 "$OUT/got.err")"
     fi
     WASMBUILDER="$OUT/wasmbuilder" tests/net_test.sh > "$OUT/net.out" 2>&1 && pass "sockets" || { fail "sockets"; tail -20 "$OUT/net.out"; }
 fi
