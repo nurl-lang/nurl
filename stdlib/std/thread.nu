@@ -168,6 +168,8 @@ $ `stdlib/core/rcbox.nu`
 
 & `c` @ nurl_lk_take sync *u l in s op → v
 
+& `c` @ nurl_lk_try_take sync *u l → i
+
 & `c` @ nurl_lk_restore_begin sync *u l → i
 
 & `c` @ nurl_lk_taken *u l → i
@@ -669,6 +671,16 @@ $ `stdlib/core/rcbox.nu`
     : T x . p val
     ( mem_take x )
     ^ x
+}
+
+// locked_take where nobody has the value now; F at once where somebody does,
+// for one who has something else to do.
+@ locked_try_take [A] ( Locked A ) l → ?A {
+    : *( LockedImpl A ) p ( shared_ptr [( LockedImpl A )] . l ctl )
+    ? == 0 ( nurl_lk_try_take ( __lk [A] p ) ) { ^ @ ?A { F } } {}
+    : A x . p val
+    ( mem_take x )
+    ^ @ ?A { T x }
 }
 
 // Put back the value `locked_take` took out, and wake the threads

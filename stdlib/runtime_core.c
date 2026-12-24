@@ -2651,7 +2651,17 @@ const char* nurl_argv(long long i)    { return nurl__argv_copy(i); }
 long long   nurl_argv_count(void)     { return (long long)g_argc; }
 const char* nurl_argv_get(long long i){ return nurl__argv_copy(i); }
 
-void nurl_exit(long long code) { exit((int)code); }
+/* What runs before the program is ended by nurl_exit or by a panic nobody
+ * caught (runtime_end.c sets it); NULL: nothing. */
+void (*nurl__at_end)(void);
+
+/* (Before exit() and not from it alone: code that runs there and calls this
+ * again would leave the rest of itself undone.) */
+void nurl_exit(long long code) {
+    void (*at_end)(void) = __atomic_load_n(&nurl__at_end, __ATOMIC_ACQUIRE);
+    if (at_end) at_end();
+    exit((int)code);
+}
 
 /* Read a complete stream, preserving every byte. The initial capacity is
  * a file-size hint when available; streams grow geometrically. Look ahead
@@ -12956,15 +12966,14 @@ NURL_TLS_FN const char *nurl_panic_last_msg(void) {
     return nurl__panic_last_msg ? nurl__panic_last_msg : "";
 }
 
-/* What runs before a panic nobody caught ends the program
- * (runtime_end.c sets it); NULL: nothing. */
-void (*nurl__at_end)(void);
-
 /* The message of the panic that is unwinding this context, for a destructor
  * it runs to tell why it runs; empty outside one. BORROWED until the
- * recover that catches it returns. */
+ * recover that catches it returns. (The frame it goes to is not the top one
+ * where a release has put one of its own above.) */
 NURL_TLS_FN const char *nurl_panic_unwinding(void) {
-    return nurl__drain_depth > 0 && nurl__panic_top && nurl__panic_top->msg ? nurl__panic_top->msg : "";
+    if (nurl__drain_depth == 0) return "";
+    for (NurlPanicFrame *f = nurl__panic_top; f; f = f->prev) if (f->msg) return f->msg;
+    return "";
 }
 
 /* Trigger a panic. If a recover frame is active on this thread,

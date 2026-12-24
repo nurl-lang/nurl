@@ -55,8 +55,8 @@ $ `stdlib/std/trace.nu`
 }
 
 // `started`: 1 for each span that begins a trace, 1000 for each other one.
-@ install i share b ask Atomic started → v {
-    ( trace_install @ TraceSdk {
+@ install i share b ask Atomic started → i {
+    ^ ( trace_install @ TraceSdk {
         share TRACE_SAMPLE_ALL TRACE_SAMPLE_NONE TRACE_SAMPLE_ALL TRACE_SAMPLE_NONE
         ? ask @ ?( @ TraceSampleAnswer TraceSampleAsk ) {
             T \ TraceSampleAsk a → TraceSampleAnswer {
@@ -216,22 +216,22 @@ $ `stdlib/std/trace.nu`
     : Atomic started ( atomic_new 0 )
     ( all )
     ( tell `without an SDK` )
-    ( install TRACE_SAMPLE_ALL F started )
+    : i _sdk1 ( install TRACE_SAMPLE_ALL F started )
     ( all )
     ( tell `with one` )
-    ( install TRACE_SAMPLE_NONE F started )
+    : i _sdk2 ( install TRACE_SAMPLE_NONE F started )
     ( everything )
     ( kinds )
     ( tell `none sampled` )
     ( nurl_println ( nurl_str_int ( atomic_load started ) ) )
-    ( install TRACE_SAMPLE_ALL T started )
+    : i last ( install TRACE_SAMPLE_ALL T started )
     ? T {
         : TraceSpan _s ( trace_span `asked for` )
         : TraceSpan _t ( trace_span `never` )
         ( nurl_println ( tracestate_text . ( trace_current ) state ) )
     } {}
     ( tell `a sampler of its own` )
-    ( trace_uninstall )
+    ( trace_uninstall last )
     ( everything )
     ( tell `uninstalled` )
     ^ 0

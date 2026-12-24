@@ -52,6 +52,7 @@ $ `stdlib/std/trace_context.nu`
     i events i events_dropped
     i links i links_dropped
     TraceLimits limits
+    i sdk  // who is told its end: the TraceSdk that began it, by address
     b ended
 }
 
@@ -175,7 +176,7 @@ inline @ _span_close TraceSpanRef r → v { ( nurl_atomic_i64_store_release # *u
     ? > . . d attrs dropped 0 { = n + n + 1 ( _wire_varint_len . . d attrs dropped ) } {}
     ? > . d events_dropped 0 { = n + n + 1 ( _wire_varint_len . d events_dropped ) } {}
     ? > . d links_dropped 0 { = n + n + 1 ( _wire_varint_len . d links_dropped ) } {}
-    ? != . d status 0 { = n + n + 2 ( __status_len d ) } {}
+    ? != . d status 0 { = n + n ( _wire_field_len ( __status_len d ) ) } {}
     ^ n
 }
 
@@ -199,6 +200,13 @@ inline @ _span_close TraceSpanRef r → v { ( nurl_atomic_i64_store_release # *u
         }
         = at ( _wire_put_tag_len p at 24 . d status )
     } {}
+}
+
+// At least the bytes _span_encode writes for it.
+@ _span_size inout TraceSpanData d → i {
+    : ~ i n + 160 ( vec_len [u] . . d attrs bytes )
+    ?? . d message { T m → { = n + n ( string_len m ) } F → {} }
+    ^ + n ( nurl_str_len ( tracestate_text . . d ctx state ) )
 }
 
 // The span at the end of `out`, as field `tag` (a tag byte) of the message

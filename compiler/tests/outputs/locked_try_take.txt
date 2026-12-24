@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+some text
+somebody has it
+somebody has it
+some text and more

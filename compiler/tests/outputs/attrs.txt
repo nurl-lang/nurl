@@ -10,3 +10,6 @@ two of five characters: two=12345 one=żółty; 2 kept, 1 dropped
 merged into three of three: two=123 one=żół; 2 kept, 1 dropped
 a megabyte is the end: 2 kept, 1 dropped
 not UTF-8: text=k�(�; 1 kept, 0 dropped
+keys: a.longer.key.than.a.wörd.is=3 k�(k=4 kå=5; 3 kept, 0 dropped
+within a megabyte
+the rest is counted

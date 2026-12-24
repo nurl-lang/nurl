@@ -69,19 +69,34 @@ inline @ _attrs_over sink ( Vec u ) bytes i tag i max i max_chars → OtelAttrs 
 
 // ── one key, one value ─────────────────────────────────────────────
 
+// A bit of each byte of a word that is 128 or more.
+: i __NOT_ASCII -9187201950435737472
+
+// The bit all keys share that are not ASCII.
+: i __OTHER_KEYS -9223372036854775808
+
 // A key's bit, from its length, its first byte and its last eight. The
 // factor gives the attributes of an HTTP, an RPC and a database span (the
-// semantic conventions') a bit each, so adding one looks at no other.
+// semantic conventions') a bit each, so adding one looks at no other. 0: the
+// key is not ASCII, and __attr_open_any looks at it more closely.
 inline @ _attr_bit s key i n → u64 {
     : ( Slice u ) k ( slice_from_raw [u] # *u key n )
     : ~ i last 0
-    ? >= n 8 { = last ( slice_u64_le k - n 8 ) } {
-        : ~ i j 0
+    : ~ i seen 0
+    : ~ i j 0
+    ? >= n 8 {
+        = last ( slice_u64_le k - n 8 )
+        ~ < j - n 8 {
+            = seen | seen ( slice_u64_le k j )
+            = j + j 8
+        }
+    } {
         ~ < j n {
             = last | last << ( slice_byte k j ) * j 8
             = j + j 1
         }
     }
+    ? != 0 & | seen last __NOT_ASCII { ^ # u64 0 } {}
     : i mix ^^ ^^ last << n 56 << ( slice_byte k 0 ) 40
     ^ << # u64 1 >> * # u64 mix # u64 3790533972295231021 58
 }
@@ -117,14 +132,14 @@ inline @ _attr_bit s key i n → u64 {
 //
 // The attribute is written up to its value, whose `any` bytes (an
 // AnyValue) are counted already: they go where this returns. Null: the
-// attribute is not kept. A new key whose attribute is shorter than 128
-// bytes, with room for it, is written here: no length in it takes a second
-// byte.
+// attribute is not kept. A new key in ASCII whose attribute is shorter than
+// 128 bytes, with room for it, is written here: no length in it takes a
+// second byte.
 inline @ __attr_open inout OtelAttrs a s key i kn u64 bit i any → *u {
     : i body + + kn any 4
     : i len ( vec_len [u] . a bytes )
-    ? | | | | == kn 0 >= body 128 < - ( vec_cap [u] . a bytes ) len + body 2
-    != 0 # i & . a keys bit >= . a count . a max { ^ ( __attr_open_any a key kn bit any ) } {}
+    ? | | | | | | == kn 0 >= body 128 < - ( vec_cap [u] . a bytes ) len + body 2 > + len body - OTEL_ATTRS_MAX_BYTES 2
+    == 0 # i bit != 0 # i & . a keys bit >= . a count . a max { ^ ( __attr_open_any a key kn bit any ) } {}
     = . a keys | . a keys bit
     = . a count + . a count 1
     : *u p # *u + # i ( vec_data [u] . a bytes ) len
@@ -141,6 +156,10 @@ inline @ __attr_open inout OtelAttrs a s key i kn u64 bit i any → *u {
 
 @ __attr_open_any inout OtelAttrs a s key i kn u64 bit i any → *u {
     ? == kn 0 { ^ # *u 0 } {}
+    ? == 0 # i bit {
+        : String good ( _text_repaired ( slice_from_raw [u] # *u key kn ) -1 )
+        ^ ( __attr_open_any a ( string_data good ) ( string_len good ) # u64 __OTHER_KEYS any )
+    } {}
     ? != 0 # i & . a keys bit { ( __attr_remove a # *u key kn ) } {}
     : i body + ( _wire_field_len kn ) ( _wire_field_len any )
     : i total ( _wire_field_len body )
@@ -190,7 +209,7 @@ inline @ __attr_delimited inout OtelAttrs a s key i kn u64 bit i any_tag ( Slice
         = seen | seen ( slice_u64_le v k )
         = k + k 8
     }
-    ^ == 0 & seen -9187201950435737472
+    ^ == 0 & seen __NOT_ASCII
 }
 
 // `v` as UTF-8 of at most `max_chars` characters (< 0: any number), each bad
@@ -312,7 +331,10 @@ inline @ otel_attr_float inout OtelAttrs a s key f v → v {
 @ otel_attr_map inout OtelAttrs a s key OtelAttrs v → v {
     : ( Vec u ) out ( vec_with_cap [u] ( vec_len [u] . v bytes ) )
     ( _attrs_copy out v 10 )
-    ( __attr_built a key 50 ( slice_from_vec [u] out ) )
+    ? < . a max_chars 0 { ( __attr_built a key 50 ( slice_from_vec [u] out ) ) ^ } {}
+    : ( Vec u ) cut ( vec_with_cap [u] ( vec_len [u] out ) )
+    ( __items_cut cut ( slice_from_vec [u] out ) . a max_chars T )
+    ( __attr_built a key 50 ( slice_from_vec [u] cut ) )
 }
 
 // The attributes of `a` at the end of `out`, as fields of tag byte `tag`.

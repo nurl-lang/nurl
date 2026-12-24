@@ -7051,7 +7051,16 @@ static int nurl__signal_arm(int signum) {
  * the program by that signal, as it would have ended without them. A handler
  * the program sets, before or after, stands instead. */
 #  ifdef _WIN32
-static BOOL WINAPI nurl__end_console(DWORD ctrl_type) { (void)ctrl_type; nurl__end_run(); return FALSE; }
+static BOOL WINAPI nurl__end_console(DWORD ctrl_type) {
+    static LONG seen;
+    (void)ctrl_type;
+    /* (Handlers are asked the last one first: one the program set before
+     * the first at_end is asked after this.) */
+    if (g_signal_console_installed) return FALSE;
+    /* The second event does not wait for the hooks. */
+    if (InterlockedExchange(&seen, 1) == 0) nurl__end_run();
+    return FALSE;
+}
 void nurl__end_watch(void) { SetConsoleCtrlHandler(nurl__end_console, TRUE); }
 #  else
 static int g_end_pipe[2] = { -1, -1 };

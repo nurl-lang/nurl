@@ -105,5 +105,30 @@ $ `stdlib/std/otel_attrs.nu`
     : ~ OtelAttrs bad ( otel_attrs )
     ( otel_attr_text bad `text` ( slice_from_vec [u] raw ) )
     ( show `not UTF-8` bad )
+
+    // A key is text too. (Bytes 107 195 40 107 and 107 195 165.)
+    : ~ OtelAttrs keys ( otel_attrs )
+    ( vec_put [u] raw 3 107 )
+    : String torn ( string_from_slice ( slice_from_vec [u] raw ) 0 4 )
+    ( otel_attr_int keys ( string_data torn ) 1 )
+    ( otel_attr_int keys `kå` 2 )
+    ( otel_attr_int keys `a.longer.key.than.a.wörd.is` 3 )
+    ( otel_attr_int keys ( string_data torn ) 4 )
+    ( otel_attr_int keys `kå` 5 )
+    ( show `keys` keys )
+
+    // Many small ones stop at the megabyte as one large one does.
+    : ~ OtelAttrs full ( otel_attrs_limited 1000000 -1 )
+    ( otel_attr_str full `first` ( string_data ( string_repeat ( string_from `x` ) 1048000 ) ) )
+    ( vec_reserve [u] . full bytes 100000 )
+    : ~ i k 0
+    ~ < k 60 {
+        : String key ( string_from `k` )
+        ( string_push_int key k )
+        ( otel_attr_int full ( string_data key ) 1 )
+        = k + k 1
+    }
+    ( nurl_println ? <= ( vec_len [u] . full bytes ) 1048576 `within a megabyte` `past a megabyte` )
+    ( nurl_println ? > ( otel_attrs_dropped full ) 0 `the rest is counted` `nothing was dropped` )
     ^ 0
 }

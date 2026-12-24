@@ -119,8 +119,9 @@ $ `queue.nu`
     ^ ( __worker_await w ms \ → b { ^ | >= ( atomic_load . w done ) mine != 0 ( atomic_load . w gone ) } )
 }
 
-// Take nothing more in, export the rest within `ms` and end. T: it has, and
-// the thread is no more. (One that hangs past that is left to itself.)
+// Export what has ended so far within `ms`, take nothing more in, and end. T:
+// it has, and the thread is no more. (One that hangs past that is left to
+// itself.)
 @ otel_worker_stop OtelWorker w i ms → b {
     ( otel_queue_close . w queue )
     : b _first ( atomic_cas . w stop_at 0 + ( monotonic_ms ) ? > ms 0 ms 1 )

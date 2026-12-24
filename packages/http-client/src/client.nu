@@ -420,7 +420,7 @@ $ `stdlib/core/slice.nu`
                     }
                 } {
                     : HttpConn hc ( hp_conn_from_tls tc ( string_data . o host ) . o port )
-                    ( hp_conn_set_timeout hc ( __hc_left c . c timeout_ms ) )
+                    ( hp_conn_set_timeout hc . c timeout_ms )
                     = . o h1 @ ?HttpConn { T hc }
                     = . o proto 1
                     ^ 0
@@ -433,7 +433,7 @@ $ `stdlib/core/slice.nu`
         F _ → { ^ ? ( __hc_late c ) 2 1 }
         T tcp → {
             : HttpConn conn ( hp_conn_from_tcp tcp ( string_data . o host ) . o port )
-            ( hp_conn_set_timeout conn ( __hc_left c . c timeout_ms ) )
+            ( hp_conn_set_timeout conn . c timeout_ms )
             = . o h1 @ ?HttpConn { T conn }
             = . o proto 1
             ^ 0

@@ -11,14 +11,17 @@
 - **`at_end`** (`stdlib/std/at_end.nu`): code that runs once, at the end of its
   scope or of the program, whichever comes first: also when the program calls
   exit, is ended by SIGTERM, SIGINT or SIGHUP, or by a panic nobody caught.
+  Several run one at a time, the newest first, and the program waits for them.
+- **`locked_try_take`** (`stdlib/std/thread.nu`): `locked_take` where nobody has
+  the value, and an answer at once where somebody does.
 - **`stdlib/std/otel_attrs.nu`**: attributes, a collection of named values kept as
   the bytes OTLP sends, with limits on number, length and size.
 - **`stdlib/std/semconv.nu`**: names of OpenTelemetry's semantic conventions
   1.46.0, generated from the conventions' own model.
 - `sys_pid` (`stdlib/std/sysinfo.nu`); `thread_ordinal`
   (`stdlib/std/thread.nu`), a small number for the running thread;
-  `hp_conn_from_tcp`, `hp_conn_set_deadline`, a time after which no operation
-  on a connection goes on, and `hp_stream_open_on_pieces`, a request whose
+  `hp_conn_from_tcp`; `hp_conn_set_deadline` and `tls_set_deadline`, a time
+  after which no operation on a connection goes on; and `hp_stream_open_on_pieces`, a request whose
   body lies in several places (`stdlib/ext/http_pure.nu`).
 
 ### Changed

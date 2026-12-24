@@ -178,7 +178,8 @@ nurl_dns_resolve	net.dns+panic	resolves names; may stop with an error (a message
 nurl_dns_resolve_port	net.dns+panic	resolves names; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_dns_reverse	net.dns+panic	resolves names; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_end_add	thread+proc.signal	starts, joins, schedules or synchronises threads and fibers; sends, raises, installs or reads signals
-nurl_end_remove	mem	allocates, shares or releases memory of the process
+nurl_end_claim	mem	allocates, shares or releases memory of the process
+nurl_end_done	mem	allocates, shares or releases memory of the process
 nurl_env_at	env	reads or changes the environment or the working directory
 nurl_env_count	env	reads or changes the environment or the working directory
 nurl_eprint	stdio.err	writes to the process's standard error
@@ -287,6 +288,7 @@ nurl_lk_restore_begin	thread	starts, joins, schedules or synchronises threads an
 nurl_lk_size	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_lk_take	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_lk_taken	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_lk_try_take	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_lstat_into	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_malloc	mem	allocates, shares or releases memory of the process
 nurl_memcpy	compute	computes on its arguments and memory the program owns; no effect outside the process

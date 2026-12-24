@@ -19,11 +19,16 @@
 // once: code that hangs does not keep it alive.
 
 $ `stdlib/core/mem.nu`
+$ `stdlib/core/string.nu`
+$ `stdlib/std/panic.nu`
 
 & `c` @ nurl_end_add in *u fn in *u env → i
 
-// 1: it had not run and does not any more; it is the caller's to run.
-& `c` @ nurl_end_remove i id → i
+// 1: it had not run and does not any more. It is the caller's to run, and the
+// program's end waits for nurl_end_done.
+& `c` @ nurl_end_claim i id → i
+
+& `c` @ nurl_end_done i id → v
 
 raw : AtEnd { i id ( @ v ) body }
 
@@ -31,15 +36,29 @@ unsafe % Send AtEnd {}
 
 unsafe % Sync AtEnd {}
 
+// (However the code is left.)
+: AtEndClaim { i id }
+
+@ AtEndClaim_drop sink AtEndClaim c → v { ( nurl_end_done . c id ) }
+
 unsafe @ AtEnd_drop sink AtEnd h → v {
-    ? != 0 ( nurl_end_remove . h id ) {
+    ? != 0 ( nurl_end_claim . h id ) {
+        : AtEndClaim _c @ AtEndClaim { . h id }
         : ( @ v ) run . h body
         ( run )
     } {}
 }
 
+@ __at_end_run ( @ v ) body → v {
+    ?? ( recover body ) {
+        T _ → {}
+        F e → { ( nurl_eprint `nurl: panic in at_end code: ` ) ( nurl_eprintln ( string_data . e msg ) ) }
+    }
+}
+
 unsafe @ at_end sink ( @ v ) body → AtEnd {
     ( mem_send_check [( @ v )] body `at_end` )
-    : i id ( nurl_end_add # *u body 0 # *u body 1 )
+    : ( @ v ) last \ → v { ( __at_end_run body ) }
+    : i id ( nurl_end_add # *u last 0 # *u last 1 )
     ^ @ AtEnd { id body }
 }

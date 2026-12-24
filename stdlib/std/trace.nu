@@ -201,15 +201,25 @@ inline @ __stack → *TraceStack { ^ # *TraceStack ( nurl_local_at # i . g_trace
 
 : ( Locked ( Vec TraceInstalledSdk ) ) g_trace_sdks ( __trace_sdks_new )
 
-@ trace_install sink TraceSdk sdk → v {
+// It begins the spans from now on, and is told the end of those it began. The
+// answer is its number, for trace_uninstall.
+@ trace_install sink TraceSdk sdk → i {
     ( trace_clock_sync )
     : TraceInstalledSdk h @ TraceInstalledSdk { ( shared_new [TraceSdk] sdk ) }
     : i at # i ( shared_ptr [TraceSdk] . h ctl )
-    ( locked_update [( Vec TraceInstalledSdk )] g_trace_sdks \ inout ( Vec TraceInstalledSdk ) v → v { ( vec_push [TraceInstalledSdk] v h ) } )
-    = g_trace_sdk at
+    ( locked_update [( Vec TraceInstalledSdk )] g_trace_sdks \ inout ( Vec TraceInstalledSdk ) v → v {
+        ( vec_push [TraceInstalledSdk] v h )
+        = g_trace_sdk at
+    } )
+    ^ at
 }
 
-@ trace_uninstall → v { = g_trace_sdk 0 }
+// It begins no more spans. One installed since goes on.
+@ trace_uninstall i sdk → v {
+    ( locked_update [( Vec TraceInstalledSdk )] g_trace_sdks \ inout ( Vec TraceInstalledSdk ) _all → v {
+        ? == g_trace_sdk sdk { = g_trace_sdk 0 } {}
+    } )
+}
 
 // Is there an SDK that records spans?
 inline @ trace_on → b { ^ != 0 g_trace_sdk }
@@ -273,11 +283,13 @@ inline @ trace_span_none → TraceSpan { ^ ( __span_nothing ) }
             ( mem_dup ctx )
             ? has_parent . parent span # u64 0 . parent flags
             scope kind
-            ? != start_ns 0 start_ns + tick g_trace_clock tick 0
+            ? != start_ns 0 start_ns + tick g_trace_clock
+            ? != start_ns 0 - start_ns g_trace_clock tick
+            0
             0 @ ?String { F }
             @ OtelAttrs { bytes _SPAN_ATTR 0 0 . l attrs . l chars # u64 0 } 0 __NAME_ROOM
             0 0 0 0
-            l F
+            l # i sdk F
         }
     }
     ^ @ TraceSpanRef { ( shared_from_word [TraceSpanCell] # i box ) }
@@ -380,7 +392,9 @@ inline @ trace_span_none → TraceSpan { ^ ( __span_nothing ) }
 @ __span_under SpanContext parent i scope s name i kind → TraceSpan {
     : *TraceStack t ( __stack )
     ? && != 0 # i t != 0 & . . . t top ctx flags TRACE_SUPPRESSED { ^ ( __span_nothing ) } {}
+    // (Read once: another thread may uninstall it meanwhile.)
     : *TraceSdk sdk # *TraceSdk g_trace_sdk
+    ? == 0 # i sdk { ^ ( __span_nothing ) } {}
     ? || ?? . sdk sampler { T _ → T F → F } ?? . sdk started { T _ → T F → F } {
         ^ ( __span_enter ( __span_begin sdk scope name kind parent # *TraceSpec 0 ) )
     } {}
@@ -410,9 +424,10 @@ inline @ trace_span_from SpanContext parent i scope s name i kind → TraceSpan 
 }
 
 @ __span_from inout TraceSpec spec → ?TraceEntry {
-    ? ( trace_suppressed ) { ^ @ ?TraceEntry { F } } {}
+    : *TraceSdk sdk # *TraceSdk g_trace_sdk
+    ? || == 0 # i sdk ( trace_suppressed ) { ^ @ ?TraceEntry { F } } {}
     : SpanContext parent ? . spec root ( span_context_none ) ?? . spec parent { T c → ( mem_dup c ) F → ( trace_current ) }
-    ^ ( __span_begin # *TraceSdk g_trace_sdk . spec scope . spec name . spec kind parent ( mem_addr spec ) )
+    ^ ( __span_begin sdk . spec scope . spec name . spec kind parent ( mem_addr spec ) )
 }
 
 @ trace_span_current → TraceSpan {
@@ -461,7 +476,8 @@ inline @ _span_nearest_filled * TraceSpanData d → v {
 // Does a sampler look at more than the parent and the trace's number? What is
 // known of a span then goes into its TraceSpec.
 @ trace_sampler_asks → b {
-    ^ && ( trace_on ) ?? . # *TraceSdk g_trace_sdk sampler { T _ → T F → F }
+    : *TraceSdk sdk # *TraceSdk g_trace_sdk
+    ^ && != 0 # i sdk ?? . sdk sampler { T _ → T F → F }
 }
 
 // ── ending ─────────────────────────────────────────────────────────
@@ -477,12 +493,10 @@ inline @ _span_nearest_filled * TraceSpanData d → v {
     ? != 0 ( nurl_str_len why ) { ( __span_panicked d why ) } {}
     = . d end_ns ? != end_ns 0 end_ns + . d start_ns - ( nurl_monotonic_ns ) . d start_tick
     = . d ended T
-    ? ( trace_on ) {
-        : *TraceSdk sdk # *TraceSdk g_trace_sdk
-        : ( @ v inout TraceSpanData ) sdk_ended . sdk ended
-        : ~ * TraceSpanCell c ( shared_ptr [TraceSpanCell] . ref ctl )
-        ( sdk_ended . c data )
-    } {}
+    : *TraceSdk sdk # *TraceSdk . d sdk
+    : ( @ v inout TraceSpanData ) sdk_ended . sdk ended
+    : ~ * TraceSpanCell c ( shared_ptr [TraceSpanCell] . ref ctl )
+    ( sdk_ended . c data )
     // The bytes were for whoever was told: the buffer is the next span's.
     ( vec_stash [u] __SPAN_STASH ( _attrs_take_bytes . d attrs ) __SPAN_KEEP )
     ( _span_close ref )
@@ -802,8 +816,9 @@ inline @ trace_async_none → TraceAsyncSpan { ^ @ TraceAsyncSpan { ( __span_not
 
 // A child of `parent`, or a trace's first where that is none.
 @ trace_async_span_from SpanContext parent i scope s name i kind → TraceAsyncSpan {
-    ? || ! ( trace_on ) ( trace_suppressed ) { ^ ( trace_async_none ) } {}
-    ^ ( __span_apart ( __span_begin # *TraceSdk g_trace_sdk scope name kind parent # *TraceSpec 0 ) )
+    : *TraceSdk sdk # *TraceSdk g_trace_sdk
+    ? || == 0 # i sdk ( trace_suppressed ) { ^ ( trace_async_none ) } {}
+    ^ ( __span_apart ( __span_begin sdk scope name kind parent # *TraceSpec 0 ) )
 }
 
 @ trace_async_context TraceAsyncSpan a → SpanContext { ^ ( mem_dup . a ctx ) }

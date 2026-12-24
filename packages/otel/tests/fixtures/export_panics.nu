@@ -14,11 +14,11 @@ $ `stdlib/std/atomic.nu`
     } )
     : ~ i k 0
     ~ < k 3 {
-        : b _put ( otel_queue_put . w queue 0 \ ( Vec u ) out → v { ( vec_push [u] out # u 7 ) } )
+        : b _put ( otel_queue_put . w queue 0 1 \ ( Vec u ) out → v { ( vec_push [u] out # u 7 ) } )
         = k + k 1
     }
     : b first ( otel_worker_flush w 5000 )
-    : b _put ( otel_queue_put . w queue 0 \ ( Vec u ) out → v { ( vec_push [u] out # u 7 ) } )
+    : b _put ( otel_queue_put . w queue 0 1 \ ( Vec u ) out → v { ( vec_push [u] out # u 7 ) } )
     : b last ( otel_worker_stop w 5000 )
     ( nurl_println ? & first last `both exports came to an end` `one hangs` )
     ( nurl_println_int ( otel_queue_dropped . w queue ) )

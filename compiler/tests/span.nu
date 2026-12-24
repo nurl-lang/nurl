@@ -69,8 +69,8 @@ $ `stdlib/std/trace.nu`
     } )
 }
 
-@ install i root → v {
-    ( trace_install @ TraceSdk {
+@ install i root → i {
+    ^ ( trace_install @ TraceSdk {
         root TRACE_SAMPLE_ALL TRACE_SAMPLE_NONE TRACE_SAMPLE_ALL TRACE_SAMPLE_NONE
         @ ?( @ TraceSampleAnswer TraceSampleAsk ) { F }
         @ TraceLimits { 4 8 2 1 1 1 }
@@ -148,7 +148,7 @@ $ `stdlib/std/trace.nu`
         ( yes `recorded without an SDK:` ( trace_recording a ) )
         ( yes `a trace without an SDK:` ( trace_active ) )
     }
-    ( install TRACE_SAMPLE_ALL )
+    : i _sdk1 ( install TRACE_SAMPLE_ALL )
     ( nested )
     ( told `nested` )
     ( in_others )
@@ -197,7 +197,7 @@ $ `stdlib/std/trace.nu`
     }
     ( told `callers` )
     // A sampler of the program's is asked about each span, and may add to it.
-    ( trace_install @ TraceSdk {
+    : i _asks ( trace_install @ TraceSdk {
         TRACE_SAMPLE_NONE TRACE_SAMPLE_NONE TRACE_SAMPLE_NONE TRACE_SAMPLE_NONE TRACE_SAMPLE_NONE
         @ ?( @ TraceSampleAnswer TraceSampleAsk ) { T \ TraceSampleAsk a → TraceSampleAnswer {
                 : b keep != 0 ( nurl_str_starts . a name `keep` )
@@ -216,9 +216,9 @@ $ `stdlib/std/trace.nu`
         ( yes `recorded:` ( trace_recording b ) )
     }
     ( told `a sampler` )
-    ( install TRACE_SAMPLE_NONE )
+    : i last ( install TRACE_SAMPLE_NONE )
     { : TraceSpan a ( trace_span `unsampled` ) ( yes `recorded with nothing sampled:` ( trace_recording a ) ) }
-    ( trace_uninstall )
+    ( trace_uninstall last )
     { : TraceSpan a ( trace_span `off again` ) ( yes `recorded after uninstall:` ( trace_recording a ) ) }
     ( told `the end` )
     ( runtime_shutdown )

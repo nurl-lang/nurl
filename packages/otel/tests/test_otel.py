@@ -157,6 +157,12 @@ def raw_backend(serve):
             c.close()
 
 
+def cpu_seconds(pid):
+    with open(f"/proc/{pid}/stat") as f:
+        user, system = f.read().rpartition(")")[2].split()[11:13]
+    return (int(user) + int(system)) / os.sysconf("SC_CLK_TCK")
+
+
 def value(v):
     kind = v.WhichOneof("value")
     if kind == "array_value":
@@ -352,6 +358,17 @@ class Configured(OtelTest):
             self.assertEqual(path, "/a/b")
             self.assertEqual((headers["x-key"], headers["x-team"], headers["Content-Encoding"]), ("s=cret", "t", "gzip"))
             self.assertEqual(len(b.spans()), 9)
+        for given, path in (("/", "/v1/traces"), ("/base", "/base/v1/traces"), ("/base/?key=1", "/base/v1/traces?key=1")):
+            with Backend() as b:
+                self.run_program("spans", url=b.url + given)
+                self.assertEqual(b.requests[0][1], path)
+
+    def test_started_again(self):
+        """What stops one SDK does not stop the one after it."""
+        with Backend() as b:
+            p = self.run_program("again", url=b.url)
+            self.assertEqual([s.name for s in b.spans()], ["one", "two"])
+        self.assertEqual(p.stdout, "the first is over\nit is still over\n1\n")
 
     def test_off(self):
         for env in ({"OTEL_SDK_DISABLED": "TRUE"}, {"OTEL_TRACES_EXPORTER": "none"}, {"OTEL_TRACES_SAMPLER": "always_off"}):
@@ -371,11 +388,26 @@ class Configured(OtelTest):
     def test_nonsense_is_reported_and_ignored(self):
         spans, _, p = self.spans_with(OTEL_BSP_SCHEDULE_DELAY="soon", OTEL_TRACES_SAMPLER="mostly",
                                       OTEL_RESOURCE_ATTRIBUTES="no equals sign", OTEL_BSP_MAX_QUEUE_SIZE="-4",
-                                      OTEL_EXPORTER_OTLP_HEADERS="secret-without-a-name")
+                                      OTEL_EXPORTER_OTLP_HEADERS="secret-without-a-name", OTEL_EXPORTER_OTLP_TIMEOUT="-1")
         self.assertEqual(len(spans), 9)
-        for name in ("SCHEDULE_DELAY", "TRACES_SAMPLER", "RESOURCE_ATTRIBUTES", "MAX_QUEUE_SIZE", "OTLP_HEADERS"):
+        for name in ("SCHEDULE_DELAY", "TRACES_SAMPLER", "RESOURCE_ATTRIBUTES", "MAX_QUEUE_SIZE", "OTLP_HEADERS", "OTLP_TIMEOUT"):
             self.assertIn(name, p.stderr)
         self.assertNotIn("secret", p.stderr)
+
+    def test_no_delay(self):
+        """Each span is sent as it ends, and nothing runs in between."""
+        with Backend() as b:
+            with subprocess.Popen([self.program("spans"), "wait"], env=self.environment(b.url, OTEL_BSP_SCHEDULE_DELAY="0"),
+                                  stderr=subprocess.PIPE, text=True) as p:
+                self.assertEqual(p.stderr.readline(), "ready\n")
+                until = time.monotonic() + 10 * SLOW
+                while len(b.spans()) < 9 and time.monotonic() < until:
+                    time.sleep(0.05)
+                self.assertEqual(len(b.spans()), 9)
+                before = cpu_seconds(p.pid)
+                time.sleep(1)
+                self.assertLess(cpu_seconds(p.pid) - before, 0.2)
+                p.terminate()
 
     def test_batches(self):
         with Backend() as b:
@@ -485,6 +517,14 @@ class BadBackends(OtelTest):
                 self.assertLess(len(p.stderr), 400)
                 self.assertRegex(p.stderr, r"^\[WARN\] .* not delivered: [^\x00-\x1f\x7f-\x9f]+\n$")
 
+    def test_a_key_the_backend_repeats(self):
+        said = b"unknown key: s3cret-key"
+        with Backend([(401, {}, b"\x12" + bytes([len(said)]) + said)]) as b:
+            p = self.run_program("spans", url=b.url, OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20s3cret-key")
+            self.assertEqual(b.requests[0][2]["authorization"], "Bearer s3cret-key")
+        self.assertIn("unknown key: ***", p.stderr)
+        self.assertNotIn("s3cret", p.stderr)
+
     def test_garbage_that_says_200(self):
         with Backend([(200, {}, os.urandom(3000))]) as b:
             self.run_program("spans", url=b.url)
@@ -495,6 +535,13 @@ class BadBackends(OtelTest):
         p = self.run_program("export_panics", url="http://127.0.0.1:1")
         self.assertEqual(p.stdout, "both exports came to an end\n3\n1\n")
         self.assertIn("an export stopped: no such day", p.stderr)
+
+    def test_the_queue(self):
+        p = self.run_program("queue", url="http://127.0.0.1:1")
+        self.assertEqual(p.stdout.splitlines(), [
+            "40 MB taken: no", "20 MB taken: yes", "20 MB more: no", "a small one: yes", "2",
+            "the burst is held: yes", "and given back: yes", "20 MB again: yes",
+            "taken with no shard free: no", "with one free: yes", "closed: no"])
 
     def under_load(self, url, **env):
         """200 000 spans from four threads: the work must go on, the end must
@@ -509,7 +556,8 @@ class BadBackends(OtelTest):
         work, dropped, end = map(int, out.split())
         self.assertLess(end, 1500 * SLOW, "the end of the program waits for the backend")
         self.assertLess(time.monotonic() - t, 20 * SLOW)
-        self.assertLessEqual(err.count("\n"), 1, err)
+        # The backend's trouble, and what is lost at the end.
+        self.assertLessEqual(err.count("\n"), 2, err)
         return work, dropped, n
 
     def test_dead_and_slow(self):
@@ -561,7 +609,6 @@ class BadBackends(OtelTest):
         self.assertLess(peaks[1], peaks[0] + 4000 * SLOW, f"peak RSS in KB for 50 000 and 1 000 000 spans: {peaks}")
 
 
-@unittest.skipIf(COLLECTOR == "none", "no Collector")
 class Encrypted(OtelTest):
     """Over TLS, to a backend whose certificate is checked."""
 
@@ -583,6 +630,7 @@ class Encrypted(OtelTest):
             self.assertEqual(b.requests, [])
 
 
+@unittest.skipIf(COLLECTOR == "none", "no Collector")
 class Collector(OtelTest):
     """An unmodified Collector takes it, and hands on what was recorded."""
 

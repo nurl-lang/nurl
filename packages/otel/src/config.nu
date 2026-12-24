@@ -35,6 +35,7 @@ $ `stdlib/std/url.nu`
 }
 
 // How ended spans or log records are gathered.
+// `delay_ms`: how long a record may wait for others; 0: each is sent at once.
 : OtelBatchConfig { i queue i batch i delay_ms i timeout_ms }
 
 : OtelConfig {
@@ -123,9 +124,14 @@ $ `stdlib/std/url.nu`
     ? > ( string_len own ) 0 { ^ own } {}
     : ~ String base ( __env `OTEL_EXPORTER_OTLP_ENDPOINT` )
     ? == 0 ( string_len base ) { = base ( string_from `http://localhost:4318` ) } {}
-    ? ! ( string_ends_with base `/` ) { ( string_push_char base 47 ) } {}
-    ( string_push_str base path )
-    ^ base
+    // (What stands before a query stays before it.)
+    : i n ( string_len base )
+    : i query ?? ( string_index_of base `?` ) { T at → at F → n }
+    : String url ( string_substr base 0 query )
+    ? ! ( string_ends_with url `/` ) { ( string_push_char url 47 ) } {}
+    ( string_push_str url path )
+    ( string_push_str url ( string_data ( string_substr base query - n query ) ) )
+    ^ url
 }
 
 // What this package has no support for is said, not passed over.
@@ -154,12 +160,15 @@ $ `stdlib/std/url.nu`
             // The value may be a secret: only its name is said.
             F → { ( log_warn `otel: OTEL_EXPORTER_OTLP_HEADERS is not a list of name=value; ignored` ) ( vec_new [Header] ) }
         }
-        ?? ( string_to_int timeout ) {
-            T ms → ? > ms 0 ms 10000
-            F _ → { ? > ( string_len timeout ) 0 { ( __env_bad `OTEL_EXPORTER_OTLP_TIMEOUT` timeout ) } {} 10000 }
-        }
+        ( __timeout_ms timeout )
         ( __gzip compression )
     }
+}
+
+@ __timeout_ms String timeout → i {
+    ?? ( string_to_int timeout ) { T ms → { ? > ms 0 { ^ ms } {} } F _ → {} }
+    ? > ( string_len timeout ) 0 { ( __env_bad `OTEL_EXPORTER_OTLP_TIMEOUT` timeout ) } {}
+    ^ 10000
 }
 
 @ __gzip String compression → b {

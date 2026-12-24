@@ -405,6 +405,16 @@ raw @ _tls_conn_new i raw → TlsConn {
     // (cleared: the socket's own timeout again, which std/net.nu sets)
 }
 
+// No read and no write goes on past the monotonic time `at_ns`, however many
+// records and waits it takes (0: no longer); `timeout_ms` still bounds each
+// wait (0: none).
+@ tls_set_deadline TlsConn c__h i at_ns i timeout_ms → v {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ( _tls_set_read_deadline c__h at_ns timeout_ms )
+    ( _tls_io_write_deadline . c 0 at_ns )
+    ? <= at_ns 0 { ( _tls_io_timeout . c 0 timeout_ms ) } {}
+}
+
 // Before a write under a read deadline: the socket's own timeout, not
 // what __tls_arm left of the deadline for the last read. The runtime
 // keeps one timeout for both directions (SO_RCVTIMEO and SO_SNDTIMEO, and

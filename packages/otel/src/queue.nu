@@ -2,18 +2,19 @@
 // and never waited for.
 //
 // A queue is a few shards, each with a lock of its own, and a thread always
-// uses the same one: two threads that end spans at once do not wait for each
-// other. A shard has a buffer for each instrumentation scope, and a record is
+// begins with the same one: two threads that end spans at once hardly ever
+// meet, and one that finds a shard taken goes to the next. A shard has a buffer for each instrumentation scope, and a record is
 // written straight into it, as one field of the message the exporter sends
 // around it. So a buffer is a piece of a request as it lies, and is sent from
 // where it is, and beside it stands where each record ends, so that cutting
 // one into batches looks at no record. Taking the queue swaps the buffers for
 // empty ones: they are used again and again, and nothing is allocated for a
-// record.
+// record. One much larger than what was last in it is not kept.
 //
 // How much the queue holds is one number for all of it. A shard asks for room
 // a few records at a time, and what it did not use goes back when the queue
-// is taken.
+// is taken. Whoever comes with a record says how large it is, and the room is
+// its own before a byte is written.
 
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/vec.nu`
@@ -30,6 +31,19 @@ $ `stdlib/std/thread.nu`
 
 @ __run_new → OtelRun { ^ @ OtelRun { ( vec_new [u] ) ( vec_new [i] ) } }
 
+// The same buffers, empty, or new ones for any four times what it held.
+@ __runs_again ( Vec OtelRun ) runs → v {
+    : ~ i k 0
+    ~ < k ( vec_len [OtelRun] runs ) {
+        : OtelRun r ( vec_at [OtelRun] runs k )
+        ? > ( vec_cap [u] . r bytes ) + 4096 * 4 ( vec_len [u] . r bytes ) { ( vec_put [OtelRun] runs k ( __run_new ) ) } {
+            ( vec_clear [u] . r bytes )
+            ( vec_clear [i] . r ends )
+        }
+        = k + k 1
+    }
+}
+
 // `credit`: records it may still take. `granted`: what it was given of the
 // queue's room since it was last taken.
 : OtelShard { ( Vec OtelRun ) by_scope i count i credit i granted b ring b closed }
@@ -38,6 +52,7 @@ $ `stdlib/std/thread.nu`
     ( Vec ( Locked OtelShard ) ) shards
     Atomic granted  // the room given out, in records
     Atomic dropped
+    Atomic closing
     i max  // records
     i batch  // ring the bell at this many
     i chunk  // records a shard asks for at a time
@@ -85,7 +100,7 @@ $ `stdlib/std/thread.nu`
     : i chunk / max * 4 __SHARDS
     : i unit / OTEL_QUEUE_MAX_BYTES max
     ^ @ OtelQueue {
-        shards ( atomic_new 0 ) ( atomic_new 0 )
+        shards ( atomic_new 0 ) ( atomic_new 0 ) ( atomic_new 0 )
         max
         ? & > batch 0 <= batch max batch max
         ? < chunk 1 1 ? > chunk 32 32 chunk
@@ -94,9 +109,9 @@ $ `stdlib/std/thread.nu`
     }
 }
 
-// More room for `s`, while there is some.
-@ __queue_grant OtelQueue q inout OtelShard s → v {
-    ~ <= . s credit 0 {
+// Room for `need` records in `s`, while there is some.
+@ __queue_grant OtelQueue q inout OtelShard s i need → v {
+    ~ < . s credit need {
         : i before ( atomic_add . q granted . q chunk )
         : i left - . q max before
         : i got ? < left 0 0 ? < left . q chunk left . q chunk
@@ -109,22 +124,41 @@ $ `stdlib/std/thread.nu`
 }
 
 // A record is put in the queue in two steps: what the first hands back, by
-// value, is the thread's shard. The caller writes one protobuf field at the
-// end of otel_put_buffer and gives the shard back with otel_queue_end at
-// once. F: the queue is full or closed, and the record is dropped.
+// value, is a shard. The caller writes one protobuf field of at most `size`
+// bytes at the end of otel_put_buffer and gives the shard back with
+// otel_queue_end at once. F: the queue is full or closed, and the record is
+// dropped.
 : OtelPut { i shard i scope i from OtelShard s }
 
-@ otel_queue_begin OtelQueue q i scope → ?OtelPut {
+@ otel_queue_begin OtelQueue q i scope i size → ?OtelPut {
     // (Threads whose numbers follow each other use shards that do not lie
     // beside each other.)
-    : i k & * ( thread_ordinal ) 5 - __SHARDS 1
-    : ~ OtelShard s ( locked_take [OtelShard] ( vec_at [( Locked OtelShard )] . q shards k ) )
-    ? && <= . s credit 0 ! . s closed { ( __queue_grant q s ) } {}
-    ? || . s closed <= . s credit 0 {
+    : i first & * ( thread_ordinal ) 5 - __SHARDS 1
+    : ~ i k first
+    ~ T {
+        ?? ( locked_try_take [OtelShard] ( vec_at [( Locked OtelShard )] . q shards k ) ) {
+            T taken → { ^ ( __queue_begin_in q k scope + 1 / size . q unit taken ) }
+            F → {}
+        }
+        = k & + k 1 - __SHARDS 1
+        // (As many threads as there are shards write at this moment.)
+        ? == k first { ^ ( __queue_refuse q ) } {}
+    }
+}
+
+@ __queue_refuse OtelQueue q → ?OtelPut {
+    : i _n ( atomic_add . q dropped 1 )
+    ^ @ ?OtelPut { F }
+}
+
+@ __queue_begin_in OtelQueue q i k i scope i need sink OtelShard taken → ?OtelPut {
+    : ~ OtelShard s taken
+    ? && < . s credit need ! . s closed { ( __queue_grant q s need ) } {}
+    ? || . s closed < . s credit need {
         ( locked_restore [OtelShard] ( vec_at [( Locked OtelShard )] . q shards k ) s )
-        : i _n ( atomic_add . q dropped 1 )
-        ^ @ ?OtelPut { F }
+        ^ ( __queue_refuse q )
     } {}
+    = . s credit - . s credit need
     ~ <= ( vec_len [OtelRun] . s by_scope ) scope { ( vec_push [OtelRun] . s by_scope ( __run_new ) ) }
     ^ @ ?OtelPut { T @ OtelPut { k scope ( vec_len [u] . ( vec_at [OtelRun] . s by_scope scope ) bytes ) s } }
 }
@@ -135,14 +169,12 @@ inline @ otel_put_buffer OtelPut p → ( Vec u ) { ^ . ( vec_at [OtelRun] . . p 
     : i k . put shard
     : OtelRun run ( vec_at [OtelRun] . . put s by_scope . put scope )
     : i end ( vec_len [u] . run bytes )
-    : i bytes - end . put from
     ( vec_push [i] . run ends end )
     // The next record goes behind this one, where the exporting thread has
     // been since: what it takes to get that memory back is under way by then.
-    ( _vec_prefetch_end [u] . run bytes + bytes 64 )
+    ( _vec_prefetch_end [u] . run bytes + - end . put from 64 )
     : ~ OtelShard s . put s
     = . s count + . s count 1
-    = . s credit - - . s credit 1 / bytes . q unit
     : b ring . s ring
     = . s ring F
     ( locked_restore [OtelShard] ( vec_at [( Locked OtelShard )] . q shards k ) s )
@@ -150,8 +182,8 @@ inline @ otel_put_buffer OtelPut p → ( Vec u ) { ^ . ( vec_at [OtelRun] . . p 
 }
 
 // Both steps for one who has a closure to write with.
-@ otel_queue_put OtelQueue q i scope ( @ v ( Vec u ) ) write → b {
-    ^ ?? ( otel_queue_begin q scope ) {
+@ otel_queue_put OtelQueue q i scope i size ( @ v ( Vec u ) ) write → b {
+    ^ ?? ( otel_queue_begin q scope size ) {
         T p → { ( write ( otel_put_buffer p ) ) ( otel_queue_end q p ) T }
         F → F
     }
@@ -170,15 +202,13 @@ inline @ otel_put_buffer OtelPut p → ( Vec u ) { ^ . ( vec_at [OtelRun] . . p 
 // Everything in the queue, into `t`, whose own buffers, emptied, take their
 // place.
 @ otel_queue_take OtelQueue q inout OtelTaken t → v {
+    : b last != 0 ( atomic_load . q closing )
     = . t count 0
     : ~ i given 0
     : ~ i k 0
     ~ < k __SHARDS {
         : ( Vec OtelRun ) mine ?? ( vec_replace [( Vec OtelRun )] . t shards k ( vec_new [OtelRun] ) ) { T v → v F → ( vec_new [OtelRun] ) }
-        ~ run mine {
-            ( vec_clear [u] . run bytes )
-            ( vec_clear [i] . run ends )
-        }
+        ( __runs_again mine )
         : ~ OtelShard s ( locked_take [OtelShard] ( vec_at [( Locked OtelShard )] . q shards k ) )
         ( vec_put [( Vec OtelRun )] . t shards k ( mem_replace [( Vec OtelRun )] . s by_scope mine ) )
         = . t count + . t count . s count
@@ -186,6 +216,7 @@ inline @ otel_put_buffer OtelPut p → ( Vec u ) { ^ . ( vec_at [OtelRun] . . p 
         = . s count 0
         = . s credit 0
         = . s granted 0
+        = . s closed last
         ( locked_restore [OtelShard] ( vec_at [( Locked OtelShard )] . q shards k ) s )
         = k + k 1
     }
@@ -195,10 +226,8 @@ inline @ otel_put_buffer OtelPut p → ( Vec u ) { ^ . ( vec_at [OtelRun] . . p 
 // As many as this are in the queue, or a few fewer: room given out counts.
 @ otel_queue_count OtelQueue q → i { ^ ( atomic_load . q granted ) }
 
-// Nothing goes in any more.
-@ otel_queue_close OtelQueue q → v {
-    ~ shard . q shards { ( locked_update [OtelShard] shard \ inout OtelShard s → v { = . s closed T } ) }
-}
+// Nothing goes in after what is taken next.
+@ otel_queue_close OtelQueue q → v { ( atomic_store . q closing 1 ) }
 
 @ otel_queue_dropped OtelQueue q → i { ^ ( atomic_load . q dropped ) }
 

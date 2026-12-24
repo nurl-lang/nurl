@@ -282,6 +282,7 @@ raw : HttpConnImpl {
 @ hp_conn_set_timeout HttpConn c__h i ms → v {
     : *HttpConnImpl c ( __HttpConn_ptr c__h )
     = . c each_ms ms
+    ? & != . c until 0 != . c is_tls 0 { ( tls_set_deadline . c tc . c until ms ) ^ } {}
     ( __hp_socket_timeout c ms )
 }
 
@@ -291,17 +292,21 @@ raw : HttpConnImpl {
 // passed is a timeout too.
 @ hp_conn_set_deadline HttpConn c__h i until → v {
     : *HttpConnImpl c ( __HttpConn_ptr c__h )
-    ? & == until 0 != . c until 0 { ( __hp_socket_timeout c . c each_ms ) } {}
+    ? == until . c until { ^ } {}
     = . c until until
+    ? != . c is_tls 0 { ( tls_set_deadline . c tc until . c each_ms ) ^ } {}
+    ? . c live {
+        ( tcp_set_read_deadline . c tcp / until 1000000 )
+        ( tcp_set_write_deadline . c tcp until )
+    } {}
 }
 
-// T: the next operation may go on, and its socket knows for how long.
-@ __hp_in_time * HttpConnImpl c → b {
-    ? == . c until 0 { ^ T } {}
-    : i left / - . c until ( monotonic_ns ) 1000000
-    ? <= left 0 { ^ F } {}
-    ( __hp_socket_timeout c ? & > . c each_ms 0 < . c each_ms left . c each_ms left )
-    ^ T
+@ __hp_late * HttpConnImpl c → b { ^ && != . c until 0 >= ( monotonic_ns ) . c until }
+
+// What an operation that failed over TLS answers: `late` when it was for want
+// of time.
+@ __hp_tls_failed * HttpConnImpl c i late i otherwise → i {
+    ^ ? || ( __hp_late c ) ( __hp_tls_timed_out . c tc ) late otherwise
 }
 
 @ __hp_socket_timeout * HttpConnImpl c i ms → v {
@@ -317,11 +322,11 @@ raw : HttpConnImpl {
 // NURL_HTTP_ERR_* code.
 @ hp_conn_write HttpConn c__h ( Vec u ) data → i {
     : *HttpConnImpl c ( __HttpConn_ptr c__h )
-    ? ! ( __hp_in_time c ) { ^ 2 } {}
+    ? ( __hp_late c ) { ^ 2 } {}
     ? != . c is_tls 0 {
         ?? ( tls_write . c tc data ) {
             T _ → ^ 0
-            F _ → ^ ? ( __hp_tls_timed_out . c tc ) 2 6
+            F _ → ^ ( __hp_tls_failed c 2 6 )
         }
     } {}
     // std/net's writer is context-aware: on a fiber an EAGAIN parks on
@@ -336,11 +341,11 @@ raw : HttpConnImpl {
 // `head`, then `body`, as one message. Returns what hp_conn_write does.
 @ __hp_write2 HttpConn c__h ( Vec u ) head ( Vec u ) body → i {
     : *HttpConnImpl c ( __HttpConn_ptr c__h )
-    ? ! ( __hp_in_time c ) { ^ 2 } {}
+    ? ( __hp_late c ) { ^ 2 } {}
     ? != . c is_tls 0 {
         ?? ( tls_write2 . c tc head body ) {
             T _ → ^ 0
-            F _ → ^ ? ( __hp_tls_timed_out . c tc ) 2 6
+            F _ → ^ ( __hp_tls_failed c 2 6 )
         }
     } {}
     ? ! . c live { ^ 6 } {}
@@ -385,10 +390,10 @@ raw : HttpConnImpl {
 //  -2  → the read deadline (hp_conn_set_timeout) fired
 @ hp_conn_read_some HttpConn c__h ( Vec u ) acc → i {
     : *HttpConnImpl c ( __HttpConn_ptr c__h )
-    ? ! ( __hp_in_time c ) { ^ -2 } {}
+    ? ( __hp_late c ) { ^ -2 } {}
     ? != . c is_tls 0 {
         ?? ( tls_read . c tc 16384 ) {
-            F _ → ^ ? ( __hp_tls_timed_out . c tc ) -2 -1
+            F _ → ^ ( __hp_tls_failed c -2 -1 )
             T chunk → {
                 : i got ( vec_len [u] chunk )
                 ? > got 0 { ( bytes_extend_bytes acc chunk ) } {}

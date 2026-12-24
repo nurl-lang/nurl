@@ -19,8 +19,8 @@ $ `queue.nu`
 // InstrumentationScope { name = 1, version = 2 }
 @ otlp_scope_bytes OtelScope scope → ( Vec u ) {
     : ( Vec u ) out ( vec_new [u] )
-    ? > ( string_len . scope name ) 0 { ( otlp_push_bytes out 10 ( string_bytes . scope name ) ) } {}
-    ? > ( string_len . scope version ) 0 { ( otlp_push_bytes out 18 ( string_bytes . scope version ) ) } {}
+    ? > ( string_len . scope name ) 0 { ( otlp_push_bytes out 10 ( string_bytes ( _text_repaired ( string_bytes . scope name ) -1 ) ) ) } {}
+    ? > ( string_len . scope version ) 0 { ( otlp_push_bytes out 18 ( string_bytes ( _text_repaired ( string_bytes . scope version ) -1 ) ) ) } {}
     ^ out
 }
 
@@ -167,9 +167,18 @@ $ `queue.nu`
 }
 
 // A backend's words, fit for a line of the program's own log: one line, 200
-// characters at most, and nothing a terminal takes for a command.
-@ otlp_words String text → String {
-    : String clean ( _text_repaired ( string_bytes text ) 200 )
+// characters at most, and nothing a terminal takes for a command. `sent`: the
+// headers it was sent. A backend that hands a request back must not put its
+// key in the log, so no word of their values stays.
+@ otlp_words String text ( Vec Header ) sent → String {
+    : ~ String told ( string_clone text )
+    ~ h sent {
+        : ( Vec String ) words ( string_split . h value ` ` )
+        ~ word words {
+            ? > ( string_len word ) 5 { = told ( string_replace told ( string_data word ) `***` ) } {}
+        }
+    }
+    : String clean ( _text_repaired ( string_bytes told ) 200 )
     : ( Slice u ) v ( string_bytes clean )
     : String out ( string_with_cap . v len )
     : ~ i at 0

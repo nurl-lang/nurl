@@ -13,8 +13,10 @@ CHECKOUT = PACKAGE.parents[1]
 
 def nurl():
     """The command, and what it needs in its environment."""
-    if os.environ.get("NURL"):
-        return [os.environ["NURL"]], {}
+    named = os.environ.get("NURL")
+    if named:
+        # (A path is from here; what runs it is somewhere else.)
+        return [os.path.abspath(named) if os.sep in named else named], {}
     if (CHECKOUT / "nurl.sh").exists():
         return [str(CHECKOUT / "nurl.sh")], {"NURL_STDLIB": str(CHECKOUT)}
     found = shutil.which("nurl")

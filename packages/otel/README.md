@@ -111,6 +111,9 @@ hangs, answers slowly or answers nonsense costs that thread a batch, never the
 program: retries follow the OTLP rules, with every wait inside the batch's
 time.
 
+What a backend answers is logged once a minute at most, as one short line,
+without the keys it was sent in `OTEL_EXPORTER_OTLP_HEADERS`.
+
 It records what you give it, and about the process its name, number, host,
 container and Kubernetes pod. Not its arguments, not its environment.
 

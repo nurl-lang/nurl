@@ -56,7 +56,7 @@ $ `worker.nu`
     ? ! ( atomic_cas told last now ) { ^ } {}
     : String n ( string_new )
     ( string_push_int n . sent lost )
-    ( log_warnf3 `otel: {} {} not delivered: {}` ( string_data n ) what ( string_data ( otlp_words . sent why ) ) )
+    ( log_warnf3 `otel: {} {} not delivered: {}` ( string_data n ) what ( string_data ( otlp_words . sent why . . . ( arc_get [OtelPipeline] p ) to to headers ) ) )
 }
 
 @ __export ( Arc OtelPipeline ) p s what OtelTaken taken → v {
@@ -81,33 +81,40 @@ $ `worker.nu`
 
 // ── the SDK, running ───────────────────────────────────────────────
 
-: OtelImpl { ? ( Arc OtelPipeline ) spans ? AtEnd at_end }
+: OtelImpl { ? ( Arc OtelPipeline ) spans i trace_sdk ? AtEnd at_end }
 
 : Otel { ( Arc OtelImpl ) impl }
 
 @ __worker_of ( Arc OtelPipeline ) p → OtelWorker { ^ ( mem_dup . ( arc_get [OtelPipeline] p ) worker ) }
 
-@ __stop ? ( Arc OtelPipeline ) spans i ms → b {
+@ __stop ? ( Arc OtelPipeline ) spans i trace_sdk i ms → b {
     ^ ?? spans {
-        T p → { ( trace_uninstall ) ( otel_worker_stop ( __worker_of p ) ms ) }
+        T p → { ( trace_uninstall trace_sdk ) ( otel_worker_stop ( __worker_of p ) ms ) }
         F → T
     }
 }
 
-@ __stop_at_end ( Arc OtelPipeline ) p i ms → AtEnd {
-    ^ ( at_end \ → v { : b _all ( __stop @ ?( Arc OtelPipeline ) { T ( mem_dup p ) } ms ) } )
+@ __stop_at_end ( Arc OtelPipeline ) p i trace_sdk i ms → AtEnd {
+    ^ ( at_end \ → v {
+        ? ! ( __stop @ ?( Arc OtelPipeline ) { T ( mem_dup p ) } trace_sdk ms ) {
+            ( log_warn `otel: the program ends before everything was sent` )
+        } {}
+    } )
 }
 
 @ __otel_off → Otel {
-    ^ @ Otel { ( arc_new [OtelImpl] @ OtelImpl { @ ?( Arc OtelPipeline ) { F } @ ?AtEnd { F } } ) }
+    ^ @ Otel { ( arc_new [OtelImpl] @ OtelImpl { @ ?( Arc OtelPipeline ) { F } 0 @ ?AtEnd { F } } ) }
 }
 
 @ otel_start s service → Otel { ^ ( otel_start_with ( otel_config service ) ) }
 
 @ otel_start_with OtelConfig c → Otel {
     ? | . c disabled ?? . c traces { OtelExporterNone → T _ → F } { ^ ( __otel_off ) } {}
+    // With no delay the exporting thread sleeps until a record wakes it.
+    : OtelBatchConfig b . c spans
+    : b at_once <= . b delay_ms 0
     : ( Arc OtelPipeline ) p ( arc_new [OtelPipeline] @ OtelPipeline {
-        ( otel_worker_new ( otel_queue_new . . c spans queue . . c spans batch ) . . c spans delay_ms )
+        ( otel_worker_new ( otel_queue_new . b queue ? at_once 1 . b batch ) ? at_once 60000 . b delay_ms )
         . c spans
         ( otlp_http_new ( mem_dup . c traces_to ) )
         ( otlp_resource_bytes ( otel_resource . c resource ) )
@@ -118,15 +125,15 @@ $ `worker.nu`
         ^ ( __otel_off )
     } {}
     : OtelQueue q . ( __worker_of p ) queue
-    ( trace_install ( otel_trace_sdk c \ inout TraceSpanData d → v {
+    : i trace_sdk ( trace_install ( otel_trace_sdk c \ inout TraceSpanData d → v {
         ? ( span_context_sampled . d ctx ) {
-            ?? ( otel_queue_begin q . d scope ) {
+            ?? ( otel_queue_begin q . d scope ( _span_size d ) ) {
                 T p → { ( _span_encode ( otel_put_buffer p ) _SCOPE_SPANS_SPANS d ) ( otel_queue_end q p ) }
                 F → {}
             }
         } {}
     } ) )
-    ^ @ Otel { ( arc_new [OtelImpl] @ OtelImpl { @ ?( Arc OtelPipeline ) { T ( mem_dup p ) } @ ?AtEnd { T ( __stop_at_end p . c shutdown_ms ) } } ) }
+    ^ @ Otel { ( arc_new [OtelImpl] @ OtelImpl { @ ?( Arc OtelPipeline ) { T ( mem_dup p ) } trace_sdk @ ?AtEnd { T ( __stop_at_end p trace_sdk . c shutdown_ms ) } } ) }
 }
 
 // Send what has ended so far. T: it was sent, or given up on, within `ms`.
@@ -135,7 +142,10 @@ $ `worker.nu`
 }
 
 // Stop recording, send the rest and end the exporting thread, within `ms`.
-@ otel_shutdown Otel o i ms → b { ^ ( __stop . ( arc_get [OtelImpl] . o impl ) spans ms ) }
+@ otel_shutdown Otel o i ms → b {
+    : OtelImpl at_hand ( arc_get [OtelImpl] . o impl )
+    ^ ( __stop . at_hand spans . at_hand trace_sdk ms )
+}
 
 // Records that did not reach a backend: the queue was full, or the backend
 // did not take them.
