@@ -2,6 +2,7 @@
 // Closed (AGORA-1507): where such a closure is made, and where `=` gives the binding another's value after that, the binding gets a copy.
 // main 3986f4e: the closure handed on the value its owner still held, which was released twice.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1507: a closure that gives away a binding it holds by pointer which borrows its value
+// check: default-build (a stop at run time is an exit of 134)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

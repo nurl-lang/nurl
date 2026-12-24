@@ -1,6 +1,7 @@
 // closure_hands_an_inout_capture_to_a_callee_that_releases_it_runs_clean: `@ take String a → i { … ( string_free a ) … }` is given an `inout` parameter captured by a closure
 // The callee is not declared to take it; what the body hands on is a copy, and the value stays the caller's. On main c2d72a573 the caller read the released string.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1526: a closure hands over a copy of an `inout` parameter
+// check: default-build (a stop at run time is an exit of 134)
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`

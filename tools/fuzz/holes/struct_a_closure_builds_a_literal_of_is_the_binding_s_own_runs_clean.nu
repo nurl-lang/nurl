@@ -2,6 +2,7 @@
 // Closed (AGORA-1507): the literal's field is a copy, as a slice literal's element and a call's literal argument were: the closure may run again, and its frame goes on with the binding.
 // main 949df9abd: the literal took the value, the binding's flag was cleared, and the read after the closure ran used the released value.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1507: a capture by pointer stored into a literal inside the closure
+// check: default-build (a stop at run time is an exit of 134)
 $ `stdlib/core/string.nu`
 
 : P { String s i n }

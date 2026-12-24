@@ -1,6 +1,7 @@
 // closure_gives_away_a_name_of_an_rc_that_is_handed_on_runs_clean: `: ~ ( Rc i ) z o  : g \ → i { … ( eat z ) … }`, then `z` is handed on
 // `z` takes a share of its own where `g` is made, and a share has the identity of what it was taken from: told by that alone, `o` gave its value up as well and nobody released it.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1507: the flag of a binding that a closure gives away says whose its value is
+// check: default-build (a stop at run time is an exit of 134)
 
 $ `stdlib/std/rc.nu`
 

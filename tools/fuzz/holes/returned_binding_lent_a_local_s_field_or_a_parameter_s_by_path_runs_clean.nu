@@ -1,6 +1,7 @@
 // returned_binding_lent_a_local_s_field_or_a_parameter_s_by_path_runs_clean: `= r . w s` on one path (`w` of this function), `= r . p s` on another (`p` a parameter), then `^ r`
 // On main c2d72a573 `^ r` went by the last `=` compiled, a parameter's field the caller keeps, and handed back `w`'s string, which the return released: heap-use-after-free.
 // map: §7.6 | A1 | runs-clean | - | AGORA-1508: the value handed back is told by the binding's flag, not by its last assignment
+// check: default-build (a stop at run time is an exit of 134)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

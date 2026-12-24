@@ -2,6 +2,7 @@
 // Closed (AGORA-1508): such a binding is lent exactly where its drop flag is clear (__asg_lend_note, __lent_by_flag), and what takes it is handed a copy there.
 // main 3986f4e: `element` and `looped`: heap-use-after-free under AddressSanitizer at the holder's release; the field ones were refused.
 // map: §7.6 | A1 | runs-clean | - | AGORA-1508: a `: ~` binding given a lend by `=` on some paths and handed to a `sink`, a container, a literal: copied where it holds another's value
+// check: default-build (a stop at run time is an exit of 134)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

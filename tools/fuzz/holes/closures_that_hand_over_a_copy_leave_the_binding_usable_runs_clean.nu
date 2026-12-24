@@ -2,6 +2,7 @@
 // Closed (AGORA-1524): only a closure that hands the capture itself over moves it.
 // main 949df9abd: clean as well; the probe holds the fix to what it must accept.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1524: closures that hand over a copy, or nothing, leave their captures to their bindings
+// check: default-build (a stop at run time is an exit of 134)
 $ `stdlib/core/string.nu`
 
 : H { String s i n }

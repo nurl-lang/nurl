@@ -2,6 +2,7 @@
 // Closed (AGORA-1526): the value is the caller's, so what a closure hands on of it is a copy (capture flag 32768).
 // main 949df9abd refused this program for its later reads of the parameter; without them the closure emptied its own copy of the handle and the store that followed released the caller's value again; a struct's value was released by nobody where the closure did not take it.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1526: a closure hands over an `inout` parameter of the function that made it
+// check: default-build (a stop at run time is an exit of 134)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

@@ -1,6 +1,7 @@
 // closure_that_took_the_old_value_and_the_new_one_handed_to_one_call_runs_clean: `( both g z )` after `= z ( mk 22 )`
 // Refused until then: the call was taken for one that reads `z` while `g` releases it. `g` releases the value it took where it was made.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1524: what a run changes is the environment's value
+// check: default-build (a stop at run time is an exit of 134)
 
 $ `stdlib/core/string.nu`
 

@@ -1,5 +1,6 @@
 // binding_given_a_new_value_after_a_closure_took_the_old_string_is_handed_on: the closure is run by another function, and the binding then goes to a sink
 // map: §7.5 | A1 | runs-clean | - | AGORA-1524: a run takes the environment's value
+// check: default-build (a stop at run time is an exit of 134)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/rc.nu`

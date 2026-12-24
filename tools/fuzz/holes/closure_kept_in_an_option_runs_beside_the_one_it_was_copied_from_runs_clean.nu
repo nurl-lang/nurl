@@ -1,6 +1,7 @@
 // closure_kept_in_an_option_runs_beside_the_one_it_was_copied_from_runs_clean: `@ ?( @ i ) { T g }`, `g` giving away the String it took: the option's closure runs, then `g`
 // A kept closure copies in what `g` took over, so each has one to give.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1524: a run ends the loan of its own environment
+// check: default-build (a stop at run time is an exit of 134)
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`

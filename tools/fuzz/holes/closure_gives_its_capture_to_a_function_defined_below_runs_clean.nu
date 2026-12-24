@@ -1,6 +1,7 @@
 // closure_gives_its_capture_to_a_function_defined_below_runs_clean: `: g \ → i { : i n ( hand z ) … }`, `hand` below it and handing its parameter to a `sink`
 // Whether `hand` takes `z` over is known when it is compiled. `z`, a lend of a Vec's element, took a copy where `g` is made, and what took it next copied it again: the first copy leaked.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1507: the binding's flag says whose its value is, also where the callee is not compiled yet
+// check: default-build (a stop at run time is an exit of 134)
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`

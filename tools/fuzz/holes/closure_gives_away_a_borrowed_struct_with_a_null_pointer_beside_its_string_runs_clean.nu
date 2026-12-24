@@ -1,6 +1,7 @@
 // closure_gives_away_a_borrowed_struct_with_a_null_pointer_beside_its_string_runs_clean: `: P { *i p String text }`, `p` null; `: ~ P m ( vec_at xs 0 )  : k \ → v { ( eat m ) = m ( mk ) }`, run twice
 // Guard: whether `m`'s value is gone is read off the String, not off the first pointer of the struct.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1507: a value the binding only borrows is copied, however it looks
+// check: default-build (a stop at run time is an exit of 134)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

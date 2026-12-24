@@ -105569,7 +105569,7 @@ unsafe @ __bck_made_from s name → s {
         ? && != 0 g_jpb_any ! cap_byref { ( __jpb_settle syms cg ( mem_udrop_ptr_of syms var ) ) } {}
         // (A capture of the enclosing closure an earlier run of it may have
         // given away, captured again here: agora #463.)
-        ? != 0 g_clo_tk_body { ( __clo_taken_check syms cg var ) } {}
+        ? && != 0 g_clo_tk_body ! cap_byref { ( __clo_taken_check syms cg var ) } {}
 
         // Effective env-field type and the value we store there.
         : s eff_type ? cap_byref ( nurl_str_cat var_type `*` ) var_type

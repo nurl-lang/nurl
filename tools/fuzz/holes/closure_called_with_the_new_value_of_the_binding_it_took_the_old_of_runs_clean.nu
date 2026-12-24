@@ -1,6 +1,7 @@
 // closure_called_with_the_new_value_of_the_binding_it_took_the_old_of_runs_clean: `( g z )` after `= z ( mk 22 )`
 // Refused before: the call was taken for one that gives its own argument a new value. `g` releases the value it took where it was made.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1524: what a run changes is the environment's value
+// check: default-build (a stop at run time is an exit of 134)
 
 $ `stdlib/core/string.nu`
 

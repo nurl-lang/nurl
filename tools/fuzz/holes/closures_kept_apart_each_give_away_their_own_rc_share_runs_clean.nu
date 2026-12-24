@@ -1,6 +1,7 @@
 // closures_kept_apart_each_give_away_their_own_rc_share_runs_clean: `g` gives away the Rc it took over; two copies of it, each in an option of its own, run one after the other
 // Each kept copy has a share of the payload to give.
 // map: §7.5 | A1 | runs-clean | - | AGORA-1524: a run ends no share of another copy
+// check: default-build (a stop at run time is an exit of 134)
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`

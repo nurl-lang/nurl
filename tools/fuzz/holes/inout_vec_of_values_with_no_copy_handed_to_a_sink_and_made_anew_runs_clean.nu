@@ -1,6 +1,7 @@
 // inout_vec_of_values_with_no_copy_handed_to_a_sink_and_made_anew_runs_clean: `@ renew inout ( Vec D ) z → v { ( eat z ) = z ( mk ) }`, D with a `% Drop` and no copy; the caller reads its Vec afterwards
 // Guard: the Vec is emptied in the caller's place, whatever its elements are; tools/ncore took it for moved and refused the read.
 // map: §7.6 | A1 | runs-clean | - | AGORA-1525: an owner of a buffer has an empty value whether or not it can be copied
+// check: default-build (a stop at run time is an exit of 134)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

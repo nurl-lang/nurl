@@ -2,6 +2,7 @@
 // Closed (AGORA-1525): the caller's place is emptied for an option, a result and a slice too (`__place_empties`), where the call reads it (AGORA-1290's put-off load), and the caller goes on dropping its binding.
 // main 949df9abd refused this program for its later reads of the binding; without them the store that follows released the option's old value again; a caller took a value handed over on one path for moved, and nobody released it; `( vec_push w z )` pushed the emptied value.
 // map: §7.6 | A1 | runs-clean | - | AGORA-1525: an `inout` option, result or slice handed whole to a taker, and any `inout` value pushed into a Vec, then given a new value
+// check: default-build (a stop at run time is an exit of 134)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/result.nu`
