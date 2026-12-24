@@ -80,6 +80,14 @@ $ `stdlib/std/arc.nu`
     ( want ?? . . h b text { T s → ( nurl_str_get ( string_data s ) 31 ) F → 0 } 52 `the new value` )
 }
 
+// (A number given to `keep` makes it no other value: the field's goes with it.)
+@ handed_on_changed ( Arc i ) r → v {
+    : ~ Plains h @ Plains { ( plain r 1 ) ( plain r 2 ) }
+    : ~ Plain keep . h b
+    = . keep n 9
+    ( want ( eat keep ) 50 `what was changed and handed on` )
+}
+
 @ main → i {
     : ( Arc i ) r ( arc_new [i] 7 )
     ( replaced r T )
@@ -88,6 +96,7 @@ $ `stdlib/std/arc.nu`
     ( replaced r F )
     ( want sum 21 `the other end` )
     ( handed_on r )
+    ( handed_on_changed r )
     ( want ( arc_strong [i] r ) 1 `the shares left` )
     ^ 0
 }
