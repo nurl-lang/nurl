@@ -7,10 +7,11 @@
 // sets of integer registers, each with a bound on their values:
 //
 //   WORD   a sign-extended 32-bit number
-//   SMALL  at most 2^34 + 2^31 away from zero
-//   NEAR   at most 2^33 outside of memory
-//   SPAN   at most 2^38 + 2^34 + 2^31 away from zero
-//   WIDE   a NEAR and a SPAN added up, or one taken from the other
+//   SMALL  at most 2^34 away from zero
+//   NEAR   at most 2^32 + 2^12 outside of memory, however small that is
+//   SPAN   at most 2^38 + 2^34 away from zero
+//   WIDE   a NEAR and a SPAN added up, or one taken from the other: at most
+//          2^38 + 2^34 + 2^33 + 2^13 outside of memory
 //
 // A WIDE register needs no comparison. An access that did not fault shows
 // that its base is NEAR: it missed memory by no more than an instruction's
@@ -19,8 +20,12 @@
 // Adding a constant leaves all but WORD true, however often a loop does it.
 // The constant of one instruction is at most 2^11, and generated code runs
 // for at most 2^20 of them before the runtime starts it afresh, with
-// nothing known: together that is at most 2^31, and the bounds have room for
-// it.
+// nothing known: together that moves each bound by at most 2^31, and the
+// guard areas have room for it. So no rule may move a bound by more than 2^11
+// a step. `x | x + 1` does, for one: it doubles x, and a loop would make
+// anything of it.
+//
+// tests/facts_test.nu holds every rule here against these bounds.
 //
 // The sets are carried forward over the instructions and round the loops
 // until they hold everywhere. At a loop's head more is taken for granted:
@@ -78,9 +83,12 @@ $ `region.nu`
 // what is known of a constant
 @ fa_const i k → i {
     ? == k ( sx32 k ) { ^ M_WORD } {}
-    : i small ? & <= k 17179869184 >= k -17179869184 M_SMALL 0
-    ^ | small ? & >= k 0 < k 274877906944 M_NEAR 0
+    ^ | ? & <= k 17179869184 >= k -17179869184 M_SMALL 0 ( __below k )
 }
+
+// What is known of a value from 0 up to k. Memory may be small: only what is
+// below 2^32 is near it for being no larger.
+@ __below i k → i { ^ ? | < k 0 >= k 274877906944 0 ? < k 4294967296 M_NEAR | M_WIDE M_SPAN }
 
 @ __sum i a i c → i {
     ? & == a M_WORD == c M_WORD { ^ | M_SMALL M_NEAR } {}
@@ -95,15 +103,17 @@ $ `region.nu`
 
 @ __shifted i p i a i k → i {
     ? == p P_SLL { ^ ? > k 3 0 ? == a M_WORD M_SMALL ? != 0 & a 2 M_SPAN 0 } {}
-    ? == p P_SRL { ^ ? >= k 33 M_WORD ? >= k 30 | M_SMALL M_NEAR ? >= k 26 M_NEAR 0 } {}
+    ? == p P_SRL { ^ ? >= k 33 M_WORD ? >= k 26 | ? >= k 30 M_SMALL 0 ( __below - << 1 - 64 k 1 ) 0 } {}
     ^ ? >= k 32 M_WORD ? >= k 30 | M_SMALL ? == a M_WORD M_WORD 0 ? == a M_WORD M_WORD 0
 }
 
-// both words, or both small: what a bit by bit operation leaves true
-@ __bits i a i c → i {
-    : i m & a c
-    ^ ? == m M_WORD M_WORD ? != 0 & m 2 M_SMALL 0
-}
+// What a bit by bit operation leaves true. Of two values that are not words
+// it can make one twice as large.
+@ __bits i a i c → i { ^ ? == & a c M_WORD M_WORD 0 }
+
+// the same with an instruction's constant, which moves a value by its own
+// size, or by that from the value's mirror image
+@ __bits_const i a → i { ^ ? == a M_WORD M_WORD & a M_SMALL }
 
 // what is known of the register an instruction writes, from what is known
 // of its sources
@@ -126,8 +136,8 @@ $ `region.nu`
             ^ ? == a M_WORD | M_SMALL M_NEAR & a ~ 1
         } {}
         ? | == p P_SLT == p P_SLTU { ^ M_WORD } {}
-        ? == p P_AND { ^ ? >= k 0 M_WORD ( __bits a M_WORD ) } {}
-        ? | == p P_OR == p P_XOR { ^ ( __bits a M_WORD ) } {}
+        ? == p P_AND { ^ ? >= k 0 M_WORD ( __bits_const a ) } {}
+        ? | == p P_OR == p P_XOR { ^ ( __bits_const a ) } {}
         ^ ( __shifted p a k )
     } {}
     ? == cl CL_ALU {

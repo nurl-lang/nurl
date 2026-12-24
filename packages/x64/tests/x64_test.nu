@@ -36,9 +36,15 @@ $ `../src/x64.nu`
 // a memory operand as LLVM's Intel syntax writes it
 @ mem i base i idx i sc i disp → String {
     : String t ( string_from `[` )
-    ( string_push_str t ( r64 base ) )
+    ? & < base 0 < idx 0 {
+        ? < disp 0 { ( string_push_str t `-` ) } {}
+        ( string_append t ( hexs ? < disp 0 - 0 disp disp ) )
+        ( string_push_str t `]` )
+        ^ t
+    } {}
+    ? >= base 0 { ( string_push_str t ( r64 base ) ) } {}
     ? >= idx 0 {
-        ( string_push_str t ` + ` )
+        ? >= base 0 { ( string_push_str t ` + ` ) } {}
         ? > sc 0 { ( string_push_int t << 1 sc ) ( string_push_str t `*` ) } {}
         ( string_push_str t ( r64 idx ) )
     } {}
@@ -118,6 +124,12 @@ $ `../src/x64.nu`
             } {}
             = n + n 1
         }
+        // an index without a base
+        ? != a 4 {
+            ~ dp disps {
+                ( x64_lea c 1 9 -1 a 3 dp ) ( say o `lea r9, ` ( string_data ( mem -1 a 3 dp ) ) `` `` )
+            }
+        } {}
         ( x64_setcc c CC_B a ) ( say o `setb ` ( r8 a ) `` `` )
         ( x64_test_ri c a 7 ) ( say o `test ` ( r32 a ) `, 0x7` `` )
         ( x64_grp3 c 0 3 a ) ( say o `neg ` ( r32 a ) `` `` )
@@ -133,6 +145,11 @@ $ `../src/x64.nu`
         ( x64_mov_ri c a -2 0 ) ( say o `mov ` ( r64 a ) `, -0x2` `` )
         ( x64_mov_ri c a 81985529216486895 0 ) ( say o `movabs ` ( r64 a ) `, 0x123456789abcdef` `` )
         ( x64_jmp_r c a ) ( say o `jmp ` ( r64 a ) `` `` )
+    }
+    // neither: the constant is the address
+    ~ dp disps {
+        ( x64_ld c 1 13 -1 dp ) ( say o `mov r13, qword ptr ` ( string_data ( mem -1 -1 0 dp ) ) `` `` )
+        ( x64_st c 0 -1 dp 7 ) ( say o `mov dword ptr ` ( string_data ( mem -1 -1 0 dp ) ) `, edi` `` )
     }
     ( x64_ret c ) ( say o `ret` `` `` `` )
     // a jump after each, which reads right only where the length does

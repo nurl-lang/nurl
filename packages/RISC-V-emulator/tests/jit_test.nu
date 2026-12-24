@@ -328,6 +328,41 @@ $ `fuzz_flow.nu`
     }
 }
 
+// Two ways to an address far past the guard areas, made of values that each
+// look harmless: one that a loop doubles bit by bit until it is 2^45, and two
+// that are small only beside the largest memory. (tests/facts_test.nu has the
+// rules behind it.)
+@ test_far_away Tally t → v {
+    : ( Vec i ) doubled ( vec4 ( encode OP_ADDI 13 15 0 1 ) ( encode OP_OR 15 15 13 0 ) ( encode OP_ADD 16 14 15 0 ) ( encode OP_ADDI 9 9 0 1 ) )
+    ( vec_push [i] doubled ( encode OP_BLT 0 9 12 12 ) )
+    ( vec_push [i] doubled ( encode OP_LD 10 16 0 0 ) )
+    ( vec_push [i] doubled ( encode OP_ECALL 0 0 0 0 ) )
+    ( vec_push [i] doubled ( encode OP_LD 17 14 0 0 ) )
+    ( vec_push [i] doubled ( encode OP_JAL 0 0 0 -32 ) )
+    : ( Vec i ) shifted ( vec4 ( encode OP_SRLI 13 13 0 26 ) ( encode OP_SRLI 15 15 0 26 ) ( encode OP_ADD 16 13 15 0 ) ( encode OP_SD 0 16 13 0 ) )
+    ( vec_push [i] shifted ( encode OP_ECALL 0 0 0 0 ) )
+    : ~ i bits 24
+    ~ <= bits 38 {
+        ( far_away t bits doubled 0 )
+        ( far_away t bits shifted -1 )
+        = bits + bits 7
+    }
+}
+
+@ far_away Tally t i bits ( Vec i ) p i x → v {
+    : Machine a ( with_code ( quick bits 64 ) p ( RX ) )
+    : Machine c ( with_code ( machine_new bits 64 ) p ( RX ) )
+    ( reg_set a 14 DATA ) ( reg_set c 14 DATA )
+    ( reg_set a 12 45 ) ( reg_set c 12 45 )
+    ( reg_set a 13 x ) ( reg_set c 13 x )
+    ( reg_set a 15 x ) ( reg_set c 15 x )
+    ( eq t `an address far away stops alike` ( machine_run a 1000 ) ( machine_run c 1000 ) )
+    ( eq t `for the same cause` ( trap_cause a ) ( trap_cause c ) )
+    ( eq t `at the same address` ( trap_value a ) ( trap_value c ) )
+    ( check t `and that is an access fault` | == ( trap_cause a ) 5 | == ( trap_cause a ) 7 | == ( trap_cause a ) 13 == ( trap_cause a ) 15 )
+    ( agree t `with the same registers` a c )
+}
+
 // ── who gets generated code ─────────────────────────────────────
 
 @ test_who Tally t → v {
@@ -584,6 +619,7 @@ $ `fuzz_flow.nu`
     ( test_dead_but_seen t )
     ( test_refused_at_the_end t )
     ( test_wild_walks t )
+    ( test_far_away t )
     ( test_who t )
     ( test_many_ranges t )
     ( test_first_of_all t )

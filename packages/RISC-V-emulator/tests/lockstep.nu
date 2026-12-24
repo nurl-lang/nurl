@@ -16,6 +16,7 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/ext/env.nu`
 $ `../src/linux.nu`
 $ `../src/host.nu`
+$ `check.nu`
 
 @ load ( Vec u ) file s name b jit → Proc {
     : Proc p ( proc_new ( machine_new ( machine_user_bits ) 1048576 ) ( host_input ) ( host_output ) )
@@ -58,6 +59,30 @@ $ `../src/host.nu`
     }
     ? != ( fcsr_get a ) ( fcsr_get c ) { = ok F ( say_diff `fcsr` 0 ( fcsr_get a ) ( fcsr_get c ) ) } {}
     ? != ( machine_retired a ) ( machine_retired c ) { = ok F ( say_diff `retired` 0 ( machine_retired a ) ( machine_retired c ) ) } {}
+    ^ ok
+}
+
+// How a stretch ended, as numbers: the way, and what belongs to it. A fault
+// has its cause, the address or instruction it is about, and its place.
+@ end_words ProcEnd e → ( Vec i ) {
+    ^ ?? e {
+        Exited n → ( vec4 0 n 0 0 )
+        Signalled n → ( vec4 1 n 0 0 )
+        Faulted cause value pc → ( vec4 2 cause value pc )
+        OutOfFuel → ( vec4 3 0 0 0 )
+        Unloadable _ → ( vec4 4 0 0 0 )
+    }
+}
+
+@ same_end ProcEnd x ProcEnd y → b {
+    : ( Vec i ) a ( end_words x )
+    : ( Vec i ) c ( end_words y )
+    : ~ b ok T
+    : ~ i k 0
+    ~ < k 4 {
+        ? != ( vec_at [i] a k ) ( vec_at [i] c k ) { = ok F ( say_diff `the end, word` k ( vec_at [i] a k ) ( vec_at [i] c k ) ) } {}
+        = k + k 1
+    }
     ^ ok
 }
 
@@ -127,7 +152,7 @@ $ `../src/host.nu`
         : i n + 1 % & seed 1152921504606846975 step
         : ProcEnd x ( proc_run a n )
         : ProcEnd y ( proc_run c n )
-        ? ! ( same_state . a m . c m ) {
+        ? | ! ( same_end x y ) ! ( same_state . a m . c m ) {
             ( nurl_eprint ( nurl_str_cat4 `lockstep: they part between instruction ` ( nurl_str_int before ) ` and ` ( nurl_str_int ( machine_retired . c m ) ) ) )
             ( nurl_eprint `\n` )
             ^ 1

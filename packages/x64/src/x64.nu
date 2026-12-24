@@ -99,15 +99,16 @@ $ `stdlib/core/vec.nu`
 
 @ x64_modmem ( Vec u ) o i reg i base i idx i sc i disp → v {
     : i r3 << & reg 7 3
+    // 4 in the place of an index says that there is none
+    : i x3 ? < idx 0 4 & idx 7
     ? < base 0 {
-        ( x64_b o | r3 4 ) ( x64_b o | | << sc 6 << & idx 7 3 5 ) ( x64_d o disp )
+        ( x64_b o | r3 4 ) ( x64_b o | | << sc 6 << x3 3 5 ) ( x64_d o disp )
         ^ v
     } {}
     : i b3 & base 7
     : i md ? & == disp 0 != b3 5 0 ? ( x64_fits8 disp ) 1 2
     ? & < idx 0 != b3 4 { ( x64_b o | | << md 6 r3 b3 ) } {
         ( x64_b o | | << md 6 r3 4 )
-        : i x3 ? < idx 0 4 & idx 7
         ( x64_b o | | << sc 6 << x3 3 b3 )
     }
     ? == md 1 { ( x64_b o disp ) } {}

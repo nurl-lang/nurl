@@ -95,7 +95,10 @@ interpreter does the instruction and raises the exact exception.
 
 No guest address may reach past the guards. Unless `facts.nu` can show that
 one stays between them, it is compared with the end of memory first. In a
-loop the comparison is made on the way in, not in every round.
+loop the comparison is made on the way in, not in every round. Each rule of
+`facts.nu` is a bound on what one instruction can make of values within
+bounds; `tests/facts_test.nu` checks them all, one instruction at a time, on
+the values at the bounds' edges.
 
 A page that code was made from may not be written to, whatever the guest may
 do there. A write to it is a fault; the runtime withdraws the code by

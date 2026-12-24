@@ -177,7 +177,8 @@ hostile ELF files, run the C programs of `tests/bench/`, and run
 random programs made from the instruction table. Generated code runs beside
 the interpreter in lockstep, over random programs with functions, loops,
 faults and code that rewrites itself, and is entered at any instruction with
-anything in the registers. What `qemu-riscv64` prints
+anything in the registers. Every rule by which the translator leaves out the
+check of an address is held against the values that try it hardest. What `qemu-riscv64` prints
 for the programs and for 200 random ones is recorded; where it is installed,
 new random programs are compared as well.
 
