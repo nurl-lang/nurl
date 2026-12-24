@@ -24,6 +24,14 @@ $ `stdlib/core/string.nu`
     ^ + ( string_len v ) ( string_len . b a )
 }
 
+// …by a name that is given no other value, too.
+@ read_by_name P c0 → i {
+    : ~ P b c0
+    : String v . b a
+    = . b a ( mk 22 )
+    ^ + ( string_len v ) ( string_len . b a )
+}
+
 @ copy_of_an_inout_parameter inout P c0 b c → i {
     : P b c0
     : ~ String v ? c . b a ( mk 4444 )
@@ -36,6 +44,7 @@ $ `stdlib/core/string.nu`
     : ~ i n ( given_a_new_value p )
     = n + n + ( read_on p T ) ( read_on p F )
     = n + n + ( copy_of_an_inout_parameter p T ) ( copy_of_an_inout_parameter p F )
+    ? != ( read_by_name p ) 65 { ( nurl_eprintln `probe check failed: read by name` ) } {}
     ? != + n ( string_len . p a ) 362 {
         ( nurl_eprintln ( nurl_str_cat `probe check failed: 362 expected, not ` ( nurl_str_int + n ( string_len . p a ) ) ) )
     } {}

@@ -700,6 +700,7 @@ $ `stdlib/std/source.nu`
 : i FX_CALL_LENT_ONLY 8388608  // a call's temporary whose callee lends one argument, whole, and nothing else (check.py's call_lent_only, AGORA-995)
 : i FX_LIT_TWICE 16777216  // a literal temporary naming one of its whole parameters more than once (check.py's lit_twice, AGORA-995)
 : i FX_CALL_TWICE 33554432  // a call's result whose callee names a parameter twice in a returned literal (check.py's call_twice, AGORA-995)
+: i FX_CALLED 1073741824  // a variable that is given a call's result, or a value read out of raw storage, on some path (check.py's called)
 : i FX_PART_NAME 134217728  // a binding (`: T x`, not `: ~`) of a part of a value read in place, `. o 1`, or a second name of one (AGORA-1496)
 : i FX_FE_MOVED 67108864  // a `~` loop's element its loop moves out, whole or a part (check.py's fe_moved, AGORA-1073)
 : ~ i g_fc_cap_n 0  // how many loans closures captured: g_el_cap's marks
@@ -23436,8 +23437,23 @@ unsafe @ eng_byte s w i k → i {
     ( wv_put st ST_COP rest )
 }
 
+// Is `vid` given a call's result by `rv` - by the call, or by its temporary - or
+// what raw storage holds? Then a store into a field of it hands the old value
+// over (codegen's `__lentcopy`, __fs_take_cond); a copy of a value a name reads
+// has none to give: its owner keeps it.
+@ eng_note_called i vid i rv → v {
+    : i k ( ec rv )
+    ? == k RV_CALL { ( fx_set vid FX_CALLED ) ^ } {}
+    ? != k RV_USE { ^ } {}
+    : i op ( eng_op ( ec + rv 1 ) )
+    ? ! ( op_is_place op ) { ^ } {}
+    : i v ( pl_var op )
+    ? || ( ep_has_star ( pl_path op ) ) && == ( fv_kind v ) VK_TEMP ( fx_has v FX_CALLED ) { ( fx_set vid FX_CALLED ) } {}
+}
+
 @ eng_cursor_handover i st i vid i path i cur → v {
     ? | | != ( fv_kind vid ) VK_LOCAL ( fx_has vid FX_PAYLOAD ) ( fx_has vid FX_FE ) { ^ } {}
+    ? ! ( fx_has vid FX_CALLED ) { ^ } {}
     : i fty ( eng_ty_of ( pl_make vid path ) )
     ? | | | == fty ET_NONE ( et_is_view fty ) == ( et_kind fty ) EK_CLOSURE ! ( et_owning fty ) { ^ } {}
     : i al ( av_alias cur )
@@ -29573,6 +29589,7 @@ unsafe @ eng_byte s w i k → i {
         } {}
     } {}
     ( carry_call_lent vid rv )
+    ( eng_note_called vid rv )
     ? & & == rk RV_USE == kind VK_LOCAL ! ( fv_mut vid ) {
         // (a binding read out of a field of another: which one)
         : i uop ( eng_op ( ec + rv 1 ) )
@@ -29959,6 +29976,7 @@ unsafe @ eng_byte s w i k → i {
         // cp_given, AGORA-971)
         ? cpc { ? | | == cown OW_O == cown OW_P == cown OW_L { = flags | flags TF_KEEP_LEND } {} } {}
         ( carry_call_lent vid rv )
+        ( eng_note_called vid rv )
         ? & & & & == kind VK_TEMP >= psrc 0 != vty ET_NONE ! ( et_is_view vty ) & & != ( et_kind vty ) EK_CLOSURE ( et_owning vty ) & ( fx_has psrc FX_PAYLOAD ) ( eng_own_payload st ( st_av st psrc ) ) {
             // an arm's payload of an option a local owns, handed out by a
             // value `??`: it goes over with its option - the walk moves it
