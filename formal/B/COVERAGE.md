@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 38, of which 28 hold raw code; with at least one named function: 33; with none: 5.
-- **Functions in those files**: 1509; named in `formal/B/`: 300.
+- **Files listed**: 39, of which 29 hold raw code; with at least one named function: 34; with none: 5.
+- **Functions in those files**: 1525; named in `formal/B/`: 315.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -42,6 +42,7 @@ function has no model at all.
 | `stdlib/std/fs.nu` | yes | 93 | 3 | 90 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 30 | 7 | 23 |
+| `stdlib/std/hostio.nu` | yes | 16 | 15 | 1 |
 | `stdlib/std/mlkem.nu` | yes | 61 | 6 | 55 |
 | `stdlib/std/mmap.nu` | yes | 14 | 14 | 0 |
 | `stdlib/std/net.nu` | yes | 153 | 8 | 145 |
@@ -190,6 +191,12 @@ Not named: `__sha256_rotr`, `__sha256_k_shared`, `__sha256_K`, `__sha256_rnd`, `
 Named: `__map_grow`, `map_set`, `map_remove`, `__map_release`, `MapRelease_drop`, `HashMap_drop`, `map_clone_with`.
 
 Not named: `hash_string`, `eq_string`, `hash_int`, `eq_int`, `__map_ctl_new`, `map_new`, `map_with_cap`, `map_len`, `map_cap`, `map_is_empty`, `map_get`, `map_get_with`, `map_contains`, `HashMap_trace`, `HashMap_sendck`, `HashMap_clone`, `map_free`, `map_each`, `map_fold`, `map_keys`, `map_iter`, `map_values`, `map_clone`.
+
+## `stdlib/std/hostio.nu`
+
+Named: `host_udp_open`, `host_tcp_open`, `host_port`, `host_udp_recv`, `host_udp_reply`, `host_accept`, `host_file_open`, `host_read`, `host_write`, `host_close`, `host_poll`, `host_catch_signals`, `host_signal`, `host_run_as`, `host_random`.
+
+Not named: `host_open_error`.
 
 ## `stdlib/std/mlkem.nu`
 

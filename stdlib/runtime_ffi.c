@@ -6901,7 +6901,13 @@ NURL_TLS_FN long long nurl_rwlock_trywrlock(void *l) {
 
 typedef struct { void *fn; void *env; } NurlSignalSlot;
 static volatile NurlSignalSlot g_signal_slots[NURL_SIG_MAX];
-static volatile sig_atomic_t   g_signal_pending[NURL_SIG_MAX];
+/* Which signals came and are not taken yet. A handler on one thread sets a
+ * flag that another takes, so each access is atomic; lock-free, as a
+ * handler's must be. */
+static int g_signal_pending[NURL_SIG_MAX];
+static void nurl__signal_set(int s)  { __atomic_store_n(&g_signal_pending[s], 1, __ATOMIC_SEQ_CST); }
+static int  nurl__signal_is(int s)   { return __atomic_load_n(&g_signal_pending[s], __ATOMIC_SEQ_CST); }
+static int  nurl__signal_take(int s) { return __atomic_exchange_n(&g_signal_pending[s], 0, __ATOMIC_SEQ_CST); }
 
 /* Legacy listener slot — set by nurl_signal_install_shutdown, read by
  * the OS handler in async-signal context. shutdown(2) on the fd is
@@ -6947,12 +6953,12 @@ static void nurl__signal_stop_listener(void) {
         nurl__signal_raise(h->wake_rfd, h->wake_wfd);
 }
 
-/* OS-level handler. Async-signal-safe: only sig_atomic_t writes,
+/* OS-level handler. Async-signal-safe: only a lock-free atomic store,
  * a non-blocking single-byte write(2), and the listener stop above
  * if SIGINT/SIGTERM fired. */
 static void nurl__signal_os_handler(int sig) {
     if (sig > 0 && sig < NURL_SIG_MAX) {
-        g_signal_pending[sig] = 1;
+        nurl__signal_set(sig);
     }
 #  ifndef _WIN32
     if (g_signal_pipe[1] >= 0) {
@@ -6991,17 +6997,22 @@ static int g_signal_console_installed = 0;
  * still arms sigaction, only the pipe-fd integration is lost. */
 static void nurl__signal_pipe_lazy_init(void) {
     if (g_signal_pipe[0] >= 0) return;
+    /* Non-blocking on both ends, CLOEXEC so child processes don't
+     * inherit a fd that's only meaningful to us: from birth where the
+     * system can, for a program started at this moment by another thread. */
+#    if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+    if (pipe2(g_signal_pipe, O_NONBLOCK | O_CLOEXEC) != 0) g_signal_pipe[0] = g_signal_pipe[1] = -1;
+#    else
     if (pipe(g_signal_pipe) != 0) {
         g_signal_pipe[0] = g_signal_pipe[1] = -1;
         return;
     }
-    /* Non-blocking on both ends, CLOEXEC so child processes don't
-     * inherit a fd that's only meaningful to us. */
     int fl;
     fl = fcntl(g_signal_pipe[0], F_GETFL); if (fl >= 0) fcntl(g_signal_pipe[0], F_SETFL, fl | O_NONBLOCK);
     fl = fcntl(g_signal_pipe[1], F_GETFL); if (fl >= 0) fcntl(g_signal_pipe[1], F_SETFL, fl | O_NONBLOCK);
     fl = fcntl(g_signal_pipe[0], F_GETFD); if (fl >= 0) fcntl(g_signal_pipe[0], F_SETFD, fl | FD_CLOEXEC);
     fl = fcntl(g_signal_pipe[1], F_GETFD); if (fl >= 0) fcntl(g_signal_pipe[1], F_SETFD, fl | FD_CLOEXEC);
+#    endif
 }
 #  endif
 
@@ -7074,7 +7085,7 @@ void nurl_signal_unregister(long long signum) {
     void *old = g_signal_slots[signum].env;
     g_signal_slots[signum].fn  = NULL;
     g_signal_slots[signum].env = NULL;
-    g_signal_pending[signum]   = 0;
+    (void)nurl__signal_take((int)signum);
     nurl__signal_disarm((int)signum);
     nurl_closure_drop(old);
 }
@@ -7083,15 +7094,14 @@ void nurl_signal_unregister(long long signum) {
  * since the last `dispatch` or matching `_poll`. */
 long long nurl_signal_pending(long long signum) {
     if (signum <= 0 || signum >= NURL_SIG_MAX) return 0;
-    return g_signal_pending[signum] ? 1 : 0;
+    return nurl__signal_is((int)signum);
 }
 
 /* Destructive single-signum probe. Returns the lowest pending
  * signum and clears its flag, or -1 if none are pending. */
 long long nurl_signal_poll(void) {
     for (int s = 1; s < NURL_SIG_MAX; s++) {
-        if (g_signal_pending[s]) {
-            g_signal_pending[s] = 0;
+        if (nurl__signal_take(s)) {
             return s;
         }
     }
@@ -7104,8 +7114,7 @@ long long nurl_signal_poll(void) {
  * same signal inside a handler is observed on the next dispatch. */
 void nurl_signal_dispatch(void) {
     for (int s = 1; s < NURL_SIG_MAX; s++) {
-        if (!g_signal_pending[s]) continue;
-        g_signal_pending[s] = 0;
+        if (!nurl__signal_take(s)) continue;
         NurlSignalSlot slot = g_signal_slots[s];
         if (slot.fn) {
             ((void (*)(void *, long long))slot.fn)(slot.env, (long long)s);
@@ -7177,6 +7186,650 @@ void      nurl_signal_install_shutdown(long long listener){ (void)listener; }
 void      nurl_signal_trigger_shutdown(void)              {}
 
 #endif
+/* ── §21b  Sockets and files by number (stdlib/std/hostio.nu) ──── */
+/*
+ * What a server that is to be certified asks of the system, in calls whose
+ * arguments are numbers, texts and whole buffers. A socket or a file is a
+ * number: its place in the table below and how often that place was used.
+ * A number that names nothing open is an error, never memory or a descriptor
+ * of somebody else, so no argument a program can pass makes one of these
+ * calls unsafe, and none reaches a descriptor this table did not open.
+ *
+ * A datagram can be answered only: nurl_host_udp_reply sends to the peers of
+ * the socket's last batch, by position. There is no call that sends to an
+ * address, so a program with these calls alone opens no connection.
+ *
+ * Buffers come with their length and are used inside it. Nothing is kept of
+ * them after the call. Answers below 0: HOST_AGAIN, nothing now; HOST_ERR,
+ * the call failed, or the number names nothing; opening gives -(16 + kind),
+ * kind a NURL_NET_ERR_*.
+ */
+#define NURL_HOST_AGAIN (-1)
+#define NURL_HOST_ERR   (-2)
+
+#if !defined(__wasi__) && !defined(_WIN32)
+
+#include <pwd.h>
+#include <grp.h>
+#include <poll.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
+
+enum { NURL_HOST_MAX = 65536, NURL_HOST_BATCH = 64 };
+enum { NURL_HOST_UDP = 1, NURL_HOST_LISTEN = 2, NURL_HOST_CONN = 3, NURL_HOST_FILE = 4 };
+
+/* The senders of a UDP socket's last batch, and the address each asked
+ * (IP_PKTINFO), so that a socket on a wildcard address answers from it. */
+typedef struct {
+    struct sockaddr_storage peer[NURL_HOST_BATCH];
+    socklen_t peer_len[NURL_HOST_BATCH];
+    unsigned char ctl[NURL_HOST_BATCH][64];
+    size_t ctl_len[NURL_HOST_BATCH];
+    int count;
+} NurlHostBatch;
+
+typedef struct {
+    long long gen;       /* how often this place was used; its number holds it (43 bits) */
+    int kind;            /* 0: free, or being closed */
+    int fd;              /* -1: nothing to close */
+    int users;           /* calls that are using it */
+    int busy;            /* a batch call is using `batch` */
+    NurlHostBatch *batch;
+} NurlHostEnt;
+
+/* The table, in parts that are made when they are needed and stay. */
+enum { NURL_HOST_PART = 1024 };
+static NurlHostEnt *nurl__host_tab[NURL_HOST_MAX / NURL_HOST_PART];
+static int nurl__host_top;                          /* places used so far */
+static pthread_mutex_t nurl__host_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static NurlHostEnt *nurl__host_at(long long k) {
+    NurlHostEnt *part = __atomic_load_n(&nurl__host_tab[k / NURL_HOST_PART], __ATOMIC_ACQUIRE);
+    return part ? part + k % NURL_HOST_PART : NULL;
+}
+
+/* A place nothing uses, or NULL. The lock is held. */
+static NurlHostEnt *nurl__host_free_place(int *at) {
+    for (int k = 0; k < nurl__host_top; k++) {
+        NurlHostEnt *e = nurl__host_at(k);
+        if (__atomic_load_n(&e->kind, __ATOMIC_ACQUIRE) == 0 && e->fd < 0 && __atomic_load_n(&e->users, __ATOMIC_ACQUIRE) == 0) { *at = k; return e; }
+    }
+    if (nurl__host_top == NURL_HOST_MAX) return NULL;
+    int k = nurl__host_top;
+    if (!nurl__host_at(k)) {
+        NurlHostEnt *part = (NurlHostEnt *)calloc(NURL_HOST_PART, sizeof *part);
+        if (!part) return NULL;
+        for (int j = 0; j < NURL_HOST_PART; j++) part[j].fd = -1;
+        __atomic_store_n(&nurl__host_tab[k / NURL_HOST_PART], part, __ATOMIC_RELEASE);
+    }
+    nurl__host_top++;
+    *at = k;
+    return nurl__host_at(k);
+}
+
+/* The number of a new entry for `fd`, which it owns; closes fd on failure. */
+static long long nurl__host_add(int fd, int kind) {
+    NurlHostBatch *b = NULL;
+    if (kind == NURL_HOST_UDP) {
+        b = (NurlHostBatch *)calloc(1, sizeof *b);
+        if (!b) { close(fd); return NURL_HOST_ERR; }
+    }
+    pthread_mutex_lock(&nurl__host_mu);
+    int k = 0;
+    NurlHostEnt *e = nurl__host_free_place(&k);
+    long long id = NURL_HOST_ERR;
+    if (e) {
+        __atomic_store_n(&e->gen, (e->gen + 1) & 0x7ffffffffffLL, __ATOMIC_RELAXED);
+        e->fd = fd;
+        e->batch = b;
+        e->busy = 0;
+        id = (e->gen << 20) | (k + 1);
+        __atomic_store_n(&e->kind, kind, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&nurl__host_mu);
+    if (!e) { free(b); close(fd); }
+    return id;
+}
+
+/* The end of a call's use of `e`. A descriptor that was closed meanwhile is
+ * closed by the last call that uses it, so that its number cannot come to
+ * mean another file while one still does. */
+static void nurl__host_put(NurlHostEnt *e) {
+    if (__atomic_sub_fetch(&e->users, 1, __ATOMIC_ACQ_REL) != 0 || __atomic_load_n(&e->kind, __ATOMIC_ACQUIRE) != 0) return;
+    int fd = -1;
+    NurlHostBatch *b = NULL;
+    pthread_mutex_lock(&nurl__host_mu);
+    if (__atomic_load_n(&e->kind, __ATOMIC_ACQUIRE) == 0 && __atomic_load_n(&e->users, __ATOMIC_ACQUIRE) == 0) {
+        fd = e->fd;
+        b = e->batch;
+        e->fd = -1;
+        e->batch = NULL;
+    }
+    pthread_mutex_unlock(&nurl__host_mu);
+    if (fd >= 0) close(fd);
+    free(b);
+}
+
+/* The entry of number `id` when it is open and of one of `kinds` (a bit
+ * set, 1 << kind), else NULL. One that is not NULL goes to nurl__host_put. */
+static NurlHostEnt *nurl__host_get(long long id, int kinds) {
+    long long k = (id & 0xfffff) - 1;
+    if (id <= 0 || k < 0 || k >= NURL_HOST_MAX) return NULL;
+    NurlHostEnt *e = nurl__host_at(k);
+    if (!e) return NULL;
+    __atomic_add_fetch(&e->users, 1, __ATOMIC_ACQ_REL);
+    int kind = __atomic_load_n(&e->kind, __ATOMIC_ACQUIRE);
+    if (kind != 0 && ((kinds >> kind) & 1) && __atomic_load_n(&e->gen, __ATOMIC_RELAXED) == (id >> 20)) return e;
+    nurl__host_put(e);
+    return NULL;
+}
+
+/* Every address of its family? */
+static int nurl__host_any(const struct sockaddr *a) {
+    if (a->sa_family == AF_INET) return ((const struct sockaddr_in *)a)->sin_addr.s_addr == htonl(INADDR_ANY);
+    if (a->sa_family == AF_INET6) return IN6_IS_ADDR_UNSPECIFIED(&((const struct sockaddr_in6 *)a)->sin6_addr);
+    return 0;
+}
+
+/* Where the system can, a socket is born close-on-exec: a program started by
+ * another thread at that moment must not inherit it. */
+#if defined(SOCK_CLOEXEC) && !defined(__APPLE__)
+#define NURL__HOST_CLOEXEC SOCK_CLOEXEC
+#define nurl__host_accept4(fd, a, n) accept4((fd), (a), (n), SOCK_CLOEXEC)
+static int nurl__host_cloexec(int fd) { (void)fd; return 0; }
+#else
+#define NURL__HOST_CLOEXEC 0
+#define nurl__host_accept4(fd, a, n) accept((fd), (a), (n))
+static int nurl__host_cloexec(int fd) { return fcntl(fd, F_SETFD, FD_CLOEXEC); }
+#endif
+
+static int nurl__host_nonblock(int fd) {
+    int fl = fcntl(fd, F_GETFL);
+    return fl < 0 ? -1 : fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+}
+
+/* A socket bound to a numeric address ("" is every address, IPv6 and IPv4)
+ * and a port. Never a name: nothing here asks a resolver. */
+static int nurl__host_bind(const char *addr, long long port, int type, long long flags, long long *err) {
+    *err = NURL_NET_ERR_BIND;
+    if (port < 0 || port > 65535) return -1;
+    char ps[8];
+    snprintf(ps, sizeof ps, "%d", (int)port);
+    int any = !addr || !*addr;
+    const char *tries[2] = { any ? "::" : addr, any ? "0.0.0.0" : NULL };
+    for (int t = 0; t < 2 && tries[t]; t++) {
+        struct addrinfo h, *ai = NULL;
+        memset(&h, 0, sizeof h);
+        h.ai_family = AF_UNSPEC;
+        h.ai_socktype = type;
+        h.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV | AI_PASSIVE;
+        if (getaddrinfo(tries[t], ps, &h, &ai) != 0 || !ai) continue;
+        int fd = socket(ai->ai_family, ai->ai_socktype | NURL__HOST_CLOEXEC, ai->ai_protocol);
+        int on = 1, off = 0;
+        if (fd >= 0 && nurl__host_cloexec(fd) < 0) { close(fd); fd = -1; }
+        if (fd >= 0) {
+            if (ai->ai_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, any ? &off : &on, sizeof on);
+            if (type == SOCK_STREAM) setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
+#if defined(SO_REUSEPORT)
+            if (flags & NURL_LISTEN_REUSEPORT) setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, sizeof on);
+#endif
+            if (bind(fd, ai->ai_addr, ai->ai_addrlen) == 0) {
+                if (type == SOCK_DGRAM && nurl__host_any(ai->ai_addr)) {
+#if defined(IPV6_RECVPKTINFO)
+                    if (ai->ai_family == AF_INET6) setsockopt(fd, IPPROTO_IPV6, IPV6_RECVPKTINFO, &on, sizeof on);
+#endif
+#if defined(IP_PKTINFO)
+                    if (ai->ai_family == AF_INET) setsockopt(fd, IPPROTO_IP, IP_PKTINFO, &on, sizeof on);
+#elif defined(IP_RECVDSTADDR) && defined(IP_SENDSRCADDR)   /* FreeBSD, OpenBSD */
+                    if (ai->ai_family == AF_INET) setsockopt(fd, IPPROTO_IP, IP_RECVDSTADDR, &on, sizeof on);
+#endif
+                }
+                freeaddrinfo(ai);
+                return fd;
+            }
+            *err = nurl__net_map_errno(errno, NURL_NET_ERR_BIND);
+            close(fd);
+        }
+        freeaddrinfo(ai);
+        if (*err == NURL_NET_ERR_ADDRINUSE) return -1;
+    }
+    return -1;
+}
+
+long long nurl_host_udp_open(const char *addr, long long port, long long flags) {
+    long long err;
+    int fd = nurl__host_bind(addr, port, SOCK_DGRAM, flags, &err);
+    if (fd < 0) return -(16 + err);
+    int big = 4 << 20;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &big, sizeof big);
+#if defined(__linux__) && defined(IP_MTU_DISCOVER)
+    /* A forged "fragmentation needed" must not make the kernel fragment
+     * answers (RFC 9715): the path's MTU is neither learnt nor used. */
+    int omit = 5;  /* IP_PMTUDISC_OMIT, IPV6_PMTUDISC_OMIT */
+    setsockopt(fd, IPPROTO_IP, IP_MTU_DISCOVER, &omit, sizeof omit);
+    setsockopt(fd, IPPROTO_IPV6, 23 /* IPV6_MTU_DISCOVER */, &omit, sizeof omit);
+#endif
+    return nurl__host_add(fd, NURL_HOST_UDP);
+}
+
+long long nurl_host_tcp_open(const char *addr, long long port, long long flags) {
+    long long err;
+    int fd = nurl__host_bind(addr, port, SOCK_STREAM, flags, &err);
+    if (fd < 0) return -(16 + err);
+    if (listen(fd, 511) != 0 || nurl__host_nonblock(fd) < 0) { close(fd); return -(16 + NURL_NET_ERR_BIND); }
+    return nurl__host_add(fd, NURL_HOST_LISTEN);
+}
+
+/* The port a socket is bound to (one opened on port 0 has the kernel's). */
+long long nurl_host_port(long long id) {
+    NurlHostEnt *e = nurl__host_get(id, 1 << NURL_HOST_UDP | 1 << NURL_HOST_LISTEN | 1 << NURL_HOST_CONN);
+    struct sockaddr_storage a;
+    socklen_t n = sizeof a;
+    if (!e) return NURL_HOST_ERR;
+    int r = getsockname(e->fd, (struct sockaddr *)&a, &n);
+    nurl__host_put(e);
+    if (r != 0) return NURL_HOST_ERR;
+    return ntohs(a.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&a)->sin6_port : ((struct sockaddr_in *)&a)->sin_port);
+}
+
+/* One batch call at a time on a socket: its peers belong to the call. */
+static NurlHostEnt *nurl__host_batch(long long id) {
+    NurlHostEnt *e = nurl__host_get(id, 1 << NURL_HOST_UDP);
+    if (!e) return NULL;
+    if (__atomic_exchange_n(&e->busy, 1, __ATOMIC_ACQUIRE)) { nurl__host_put(e); return NULL; }
+    return e;
+}
+static void nurl__host_batch_end(NurlHostEnt *e) {
+    __atomic_store_n(&e->busy, 0, __ATOMIC_RELEASE);
+    nurl__host_put(e);
+}
+
+/* The datagrams that are there now, at most one batch: datagram k at
+ * buf + k * slot, its length in lens[k], its sender in peers + 24 * k
+ * (nurl__udp_addr_from_sa's form). How many. */
+long long nurl_host_udp_recv(long long id, char *buf, long long n, long long slot,
+                             long long *lens, long long nlens, char *peers, long long npeers) {
+    if (!buf || !lens || !peers || slot <= 0) return NURL_HOST_ERR;
+    long long want = n / slot;
+    if (want > nlens) want = nlens;
+    if (want > npeers / 24) want = npeers / 24;
+    if (want > NURL_HOST_BATCH) want = NURL_HOST_BATCH;
+    if (want <= 0) return NURL_HOST_ERR;
+    NurlHostEnt *e = nurl__host_batch(id);
+    if (!e) return NURL_HOST_ERR;
+    NurlHostBatch *b = e->batch;
+    struct iovec iov[NURL_HOST_BATCH];
+    int got = 0;
+#if defined(__linux__)
+    struct mmsghdr m[NURL_HOST_BATCH];
+    for (int k = 0; k < want; k++) {
+        iov[k].iov_base = buf + (size_t)k * (size_t)slot;
+        iov[k].iov_len = (size_t)slot;
+        memset(&m[k], 0, sizeof m[k]);
+        m[k].msg_hdr.msg_name = &b->peer[k];
+        m[k].msg_hdr.msg_namelen = sizeof b->peer[k];
+        m[k].msg_hdr.msg_iov = &iov[k];
+        m[k].msg_hdr.msg_iovlen = 1;
+        m[k].msg_hdr.msg_control = b->ctl[k];
+        m[k].msg_hdr.msg_controllen = sizeof b->ctl[k];
+    }
+    NURL__AGAIN(got, recvmmsg(e->fd, m, (unsigned)want, MSG_DONTWAIT, NULL));
+    int why = errno;
+    for (int k = 0; k < got; k++) {
+        lens[k] = m[k].msg_len;
+        b->peer_len[k] = m[k].msg_hdr.msg_namelen;
+        b->ctl_len[k] = m[k].msg_hdr.msg_controllen;
+    }
+#else
+    int why = 0;
+    while (got < want) {
+        struct msghdr h;
+        memset(&h, 0, sizeof h);
+        iov[0].iov_base = buf + (size_t)got * (size_t)slot;
+        iov[0].iov_len = (size_t)slot;
+        h.msg_name = &b->peer[got];
+        h.msg_namelen = sizeof b->peer[got];
+        h.msg_iov = iov;
+        h.msg_iovlen = 1;
+        h.msg_control = b->ctl[got];
+        h.msg_controllen = sizeof b->ctl[got];
+        ssize_t r;
+        NURL__AGAIN(r, recvmsg(e->fd, &h, MSG_DONTWAIT));
+        if (r < 0) { why = errno; break; }
+        lens[got] = r;
+        b->peer_len[got] = h.msg_namelen;
+        b->ctl_len[got] = h.msg_controllen;
+        got++;
+    }
+    if (got == 0) got = -1;
+#endif
+    b->count = got > 0 ? got : 0;
+    for (int k = 0; k < b->count; k++)
+        if (nurl__udp_addr_from_sa((struct sockaddr *)&b->peer[k], b->peer_len[k], (unsigned char *)peers + 24 * k) < 0)
+            memset(peers + 24 * k, 0, 24);
+    nurl__host_batch_end(e);
+    if (got > 0) return got;
+    return why == EAGAIN || why == EWOULDBLOCK || why == ECONNREFUSED ? NURL_HOST_AGAIN : NURL_HOST_ERR;
+}
+
+/* What of a received control message goes back with the answer: the address
+ * the datagram came to, as the one to send from. */
+static size_t nurl__host_from(const unsigned char *in, size_t in_len, unsigned char *out, size_t cap) {
+    struct msghdr r, w;
+    memset(&r, 0, sizeof r);
+    memset(&w, 0, sizeof w);
+    r.msg_control = (void *)in;
+    r.msg_controllen = in_len;
+    w.msg_control = out;
+    w.msg_controllen = cap;
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&r); c; c = CMSG_NXTHDR(&r, c)) {
+#if defined(IPV6_PKTINFO)
+        if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_PKTINFO && cap >= CMSG_SPACE(sizeof(struct in6_pktinfo))) {
+            struct in6_pktinfo p;
+            memcpy(&p, CMSG_DATA(c), sizeof p);
+            struct cmsghdr *o = CMSG_FIRSTHDR(&w);
+            o->cmsg_level = IPPROTO_IPV6;
+            o->cmsg_type = IPV6_PKTINFO;
+            o->cmsg_len = CMSG_LEN(sizeof p);
+            memcpy(CMSG_DATA(o), &p, sizeof p);
+            return CMSG_SPACE(sizeof p);
+        }
+#endif
+#if defined(IP_PKTINFO)
+        if (c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_PKTINFO && cap >= CMSG_SPACE(sizeof(struct in_pktinfo))) {
+            struct in_pktinfo p;
+            memcpy(&p, CMSG_DATA(c), sizeof p);
+            p.ipi_ifindex = 0;
+            struct cmsghdr *o = CMSG_FIRSTHDR(&w);
+            o->cmsg_level = IPPROTO_IP;
+            o->cmsg_type = IP_PKTINFO;
+            o->cmsg_len = CMSG_LEN(sizeof p);
+            memcpy(CMSG_DATA(o), &p, sizeof p);
+            return CMSG_SPACE(sizeof p);
+        }
+#elif defined(IP_RECVDSTADDR) && defined(IP_SENDSRCADDR)
+        if (c->cmsg_level == IPPROTO_IP && c->cmsg_type == IP_RECVDSTADDR && cap >= CMSG_SPACE(sizeof(struct in_addr))) {
+            struct in_addr p;   /* ip(4): both messages are the bare address */
+            memcpy(&p, CMSG_DATA(c), sizeof p);
+            struct cmsghdr *o = CMSG_FIRSTHDR(&w);
+            o->cmsg_level = IPPROTO_IP;
+            o->cmsg_type = IP_SENDSRCADDR;
+            o->cmsg_len = CMSG_LEN(sizeof p);
+            memcpy(CMSG_DATA(o), &p, sizeof p);
+            return CMSG_SPACE(sizeof p);
+        }
+#endif
+    }
+    return 0;
+}
+
+/* Answers to the last batch, back to back in `buf`: answer k has lens[k]
+ * bytes and goes to the sender of datagram k; 0 is no answer. How many went.
+ * A batch is answered once. One the kernel does not take is dropped, as the
+ * network may drop any datagram. HOST_ERR for a length below 0 or more than
+ * `buf` has left: then nothing went, and the batch can still be answered. */
+long long nurl_host_udp_reply(long long id, const char *buf, long long n, const long long *lens, long long nlens) {
+    if ((n > 0 && !buf) || (nlens > 0 && !lens)) return NURL_HOST_ERR;  /* (an empty Vec has no storage) */
+    NurlHostEnt *e = nurl__host_batch(id);
+    if (!e) return NURL_HOST_ERR;
+    NurlHostBatch *b = e->batch;
+    int count = b->count < nlens ? b->count : (int)nlens;
+    long long left = n;
+    for (int k = 0; k < count; k++) {
+        if (lens[k] < 0 || lens[k] > left) { nurl__host_batch_end(e); return NURL_HOST_ERR; }
+        left -= lens[k];
+    }
+    b->count = 0;
+    struct iovec iov[NURL_HOST_BATCH];
+    unsigned char from[NURL_HOST_BATCH][64];
+    long long at = 0, sent = 0;
+    int m = 0;
+#if defined(__linux__)
+    struct mmsghdr h[NURL_HOST_BATCH];
+#else
+    struct { struct msghdr msg_hdr; } h[NURL_HOST_BATCH];
+#endif
+    for (int k = 0; k < count; k++) {
+        long long len = lens[k];
+        if (len > 0) {
+            iov[m].iov_base = (void *)(buf + at);
+            iov[m].iov_len = (size_t)len;
+            memset(&h[m], 0, sizeof h[m]);
+            h[m].msg_hdr.msg_name = &b->peer[k];
+            h[m].msg_hdr.msg_namelen = b->peer_len[k];
+            h[m].msg_hdr.msg_iov = &iov[m];
+            h[m].msg_hdr.msg_iovlen = 1;
+            size_t c = nurl__host_from(b->ctl[k], b->ctl_len[k], from[m], sizeof from[m]);
+            if (c) { h[m].msg_hdr.msg_control = from[m]; h[m].msg_hdr.msg_controllen = c; }
+            m++;
+        }
+        at += len;
+    }
+    int done = 0;
+    while (done < m) {
+#if defined(__linux__)
+        int r = sendmmsg(e->fd, h + done, (unsigned)(m - done), MSG_DONTWAIT | MSG_NOSIGNAL);
+#else
+        int r = sendmsg(e->fd, &h[done].msg_hdr, MSG_DONTWAIT) < 0 ? -1 : 1;
+#endif
+        if (r > 0) { sent += r; done += r; }
+        else if (errno != EINTR) done++;
+    }
+    nurl__host_batch_end(e);
+    return sent;
+}
+
+/* A connection a listener has waiting: its number, its peer's address in
+ * `peer` (24 bytes). HOST_AGAIN: none now. HOST_ERR: also when the process
+ * has no descriptor left. */
+long long nurl_host_accept(long long id, char *peer, long long npeer) {
+    if (!peer || npeer < 24) return NURL_HOST_ERR;
+    NurlHostEnt *e = nurl__host_get(id, 1 << NURL_HOST_LISTEN);
+    if (!e) return NURL_HOST_ERR;
+    struct sockaddr_storage a;
+    socklen_t n = sizeof a;
+    int fd;
+    NURL__AGAIN(fd, nurl__host_accept4(e->fd, (struct sockaddr *)&a, &n));
+    int why = errno;
+    nurl__host_put(e);
+    if (fd < 0)
+        return why == EAGAIN || why == EWOULDBLOCK || why == ECONNABORTED ? NURL_HOST_AGAIN : NURL_HOST_ERR;
+    int on = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+#if defined(SO_NOSIGPIPE)
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+    if (nurl__host_cloexec(fd) < 0 || nurl__host_nonblock(fd) < 0) { close(fd); return NURL_HOST_ERR; }
+    if (nurl__udp_addr_from_sa((struct sockaddr *)&a, n, (unsigned char *)peer) < 0) memset(peer, 0, 24);
+    return nurl__host_add(fd, NURL_HOST_CONN);
+}
+
+/* A regular file, to be read. (O_NONBLOCK: the open of a FIFO, refused
+ * below, would wait for its writer; of a file it changes nothing.) */
+long long nurl_host_file_open(const char *path) {
+    if (!path || !*path) return NURL_HOST_ERR;
+    int fd;
+    NURL__AGAIN(fd, open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC));
+    if (fd < 0) return NURL_HOST_ERR;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return NURL_HOST_ERR; }
+    return nurl__host_add(fd, NURL_HOST_FILE);
+}
+
+/* Bytes of a connection or a file over the `len` bytes of `buf` from `off`
+ * on: how many came, 0 at the end. */
+long long nurl_host_read(long long id, char *buf, long long n, long long off, long long len) {
+    if (!buf || off < 0 || len <= 0 || off > n || len > n - off) return NURL_HOST_ERR;
+    NurlHostEnt *e = nurl__host_get(id, 1 << NURL_HOST_CONN | 1 << NURL_HOST_FILE);
+    if (!e) return NURL_HOST_ERR;
+    ssize_t r;
+    NURL__AGAIN(r, read(e->fd, buf + off, (size_t)len));
+    int why = errno;
+    nurl__host_put(e);
+    if (r >= 0) return r;
+    return why == EAGAIN || why == EWOULDBLOCK ? NURL_HOST_AGAIN : NURL_HOST_ERR;
+}
+
+/* `len` bytes of `buf` from `off` on to a connection: how many it took. */
+long long nurl_host_write(long long id, const char *buf, long long n, long long off, long long len) {
+    if (!buf || off < 0 || len <= 0 || off > n || len > n - off) return NURL_HOST_ERR;
+    NurlHostEnt *e = nurl__host_get(id, 1 << NURL_HOST_CONN);
+    if (!e) return NURL_HOST_ERR;
+    ssize_t r;
+#if defined(MSG_NOSIGNAL)
+    NURL__AGAIN(r, send(e->fd, buf + off, (size_t)len, MSG_NOSIGNAL));
+#else
+    NURL__AGAIN(r, send(e->fd, buf + off, (size_t)len, 0));
+#endif
+    int why = errno;
+    nurl__host_put(e);
+    if (r >= 0) return r;
+    return why == EAGAIN || why == EWOULDBLOCK ? NURL_HOST_AGAIN : NURL_HOST_ERR;
+}
+
+/* From here on the number names nothing. */
+long long nurl_host_close(long long id) {
+    NurlHostEnt *e = nurl__host_get(id, 1 << NURL_HOST_UDP | 1 << NURL_HOST_LISTEN | 1 << NURL_HOST_CONN | 1 << NURL_HOST_FILE);
+    if (!e) return NURL_HOST_ERR;
+    /* `gen` cannot change while this call uses the entry */
+    int was = __atomic_exchange_n(&e->kind, 0, __ATOMIC_ACQ_REL);
+    nurl__host_put(e);
+    return was ? 0 : NURL_HOST_ERR;
+}
+
+/* Wait until one of the first `count` numbers of `ids` can go on, a signal
+ * that nurl_host_catch_signals asked for came, or `ms` have passed (below 0:
+ * for ever). events[k] says what for (1 to read, 2 to write) and holds the
+ * answer after (4: closed or broken, or no number of this table). How many
+ * have one. */
+long long nurl_host_poll(const long long *ids, long long nids, long long *events, long long nevents, long long count, long long ms) {
+    if (count < 0 || count > nids || count > nevents || count > NURL_HOST_MAX) return NURL_HOST_ERR;
+    if (count > 0 && (!ids || !events)) return NURL_HOST_ERR;  /* (an empty Vec has no storage) */
+    /* Only what is open goes to poll: the kernel refuses a list longer than
+     * the process may have descriptors, however few of its places are used. */
+    enum { SOME = 128 };
+    typedef struct { NurlHostEnt *e; int at; } Used;
+    struct pollfd some[SOME + 1], *p = some;
+    Used some_used[SOME], *used = some_used;
+    if (count > SOME) {
+        p = (struct pollfd *)malloc((size_t)(count + 1) * sizeof *p);
+        used = (Used *)malloc((size_t)count * sizeof *used);
+        if (!p || !used) { free(p); free(used); return NURL_HOST_ERR; }
+    }
+    nfds_t n = 0;
+    int gone = 0;
+    for (long long k = 0; k < count; k++) {
+        used[k].e = nurl__host_get(ids[k], 1 << NURL_HOST_UDP | 1 << NURL_HOST_LISTEN | 1 << NURL_HOST_CONN);
+        used[k].at = -1;
+        if (used[k].e) {
+            p[n].fd = used[k].e->fd;
+            p[n].events = (short)((events[k] & 1 ? POLLIN : 0) | (events[k] & 2 ? POLLOUT : 0));
+            p[n].revents = 0;
+            used[k].at = (int)n++;
+        } else if (ids[k] != 0) gone = 1;
+    }
+    if (g_signal_pipe[0] >= 0) {
+        p[n].fd = g_signal_pipe[0];
+        p[n].events = POLLIN;
+        p[n].revents = 0;
+        n++;
+    }
+    int wait = gone ? 0 : ms < 0 ? -1 : ms > 0x7fffffff ? 0x7fffffff : (int)ms;
+    int r = poll(p, n, wait);
+    int why = errno;
+    long long ready = 0;
+    for (long long k = 0; k < count; k++) {
+        long long got = 0;
+        if (used[k].e) {
+            short v = r > 0 ? p[used[k].at].revents : 0;
+            got = (v & POLLIN ? 1 : 0) | (v & POLLOUT ? 2 : 0) | (v & (POLLERR | POLLHUP | POLLNVAL) ? 4 : 0);
+            nurl__host_put(used[k].e);
+        } else if (ids[k] != 0) got = 4;
+        events[k] = got;
+        ready += got != 0;
+    }
+    if (p != some) { free(p); free(used); }
+    return r < 0 && why != EINTR ? NURL_HOST_ERR : ready;
+}
+
+/* From here on SIGINT and SIGTERM ask the program to stop and SIGHUP to read
+ * its files again; nurl_host_signal tells. A write to a closed connection is
+ * an error, not SIGPIPE. */
+long long nurl_host_catch_signals(void) {
+    nurl__signal_pipe_lazy_init();
+    if (g_signal_pipe[0] < 0) return NURL_HOST_ERR;  /* no signal could wake nurl_host_poll */
+    signal(SIGPIPE, SIG_IGN);
+    return nurl__signal_arm(SIGINT) | nurl__signal_arm(SIGTERM) | nurl__signal_arm(SIGHUP) ? NURL_HOST_ERR : 0;
+}
+
+/* The next signal: 1 stop, 2 read again, 0 none. */
+long long nurl_host_signal(void) {
+    if (g_signal_pipe[0] >= 0) {
+        char d[64];
+        while (read(g_signal_pipe[0], d, sizeof d) > 0) {}  /* raw: does not block */
+    }
+    if (nurl__signal_take(SIGINT) | nurl__signal_take(SIGTERM)) return 1;
+    return nurl__signal_take(SIGHUP) ? 2 : 0;
+}
+
+/* Become `user` for good: its groups, its group, its user, and on Linux no
+ * way for a program started later to gain rights (of this thread and what it
+ * starts: call it before other threads are). 0, or HOST_ERR when any step
+ * failed or root could be had back; the caller should end then. */
+long long nurl_host_run_as(const char *user) {
+    if (!user || !*user) return NURL_HOST_ERR;
+    struct passwd *pw = getpwnam(user);
+    if (!pw || pw->pw_uid == 0) return NURL_HOST_ERR;
+    uid_t uid = pw->pw_uid;
+    gid_t gid = pw->pw_gid;
+    if (setgroups(1, &gid) != 0 || setgid(gid) != 0 || setuid(uid) != 0) return NURL_HOST_ERR;
+    if (setuid(0) == 0 || getuid() != uid || geteuid() != uid || getgid() != gid || getegid() != gid) return NURL_HOST_ERR;
+#if defined(__linux__) && defined(PR_SET_NO_NEW_PRIVS)
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return NURL_HOST_ERR;
+#endif
+    return 0;
+}
+
+/* 63 random bits from the system's CSPRNG, for the seed of a hash strangers
+ * must not foresee; HOST_ERR when it has none. */
+long long nurl_host_random(void) {
+    unsigned long long r;
+    return nurl_rand_fill((unsigned char *)&r, (long long)sizeof r) == 1 ? (long long)(r >> 1) : NURL_HOST_ERR;
+}
+
+#else  /* Windows, WASI: none of these calls; opening says so */
+
+long long nurl_host_random(void) { return NURL_HOST_ERR; }
+
+long long nurl_host_udp_open(const char *a, long long p, long long f) { (void)a; (void)p; (void)f; return -(16 + NURL_NET_ERR_OTHER); }
+long long nurl_host_tcp_open(const char *a, long long p, long long f) { (void)a; (void)p; (void)f; return -(16 + NURL_NET_ERR_OTHER); }
+long long nurl_host_port(long long id) { (void)id; return NURL_HOST_ERR; }
+long long nurl_host_udp_recv(long long id, char *b, long long n, long long s, long long *l, long long nl, char *p, long long np) {
+    (void)id; (void)b; (void)n; (void)s; (void)l; (void)nl; (void)p; (void)np; return NURL_HOST_ERR;
+}
+long long nurl_host_udp_reply(long long id, const char *b, long long n, const long long *l, long long nl) {
+    (void)id; (void)b; (void)n; (void)l; (void)nl; return NURL_HOST_ERR;
+}
+long long nurl_host_accept(long long id, char *p, long long n) { (void)id; (void)p; (void)n; return NURL_HOST_ERR; }
+long long nurl_host_file_open(const char *p) { (void)p; return NURL_HOST_ERR; }
+long long nurl_host_read(long long id, char *b, long long n, long long o, long long l) {
+    (void)id; (void)b; (void)n; (void)o; (void)l; return NURL_HOST_ERR;
+}
+long long nurl_host_write(long long id, const char *b, long long n, long long o, long long l) {
+    (void)id; (void)b; (void)n; (void)o; (void)l; return NURL_HOST_ERR;
+}
+long long nurl_host_close(long long id) { (void)id; return NURL_HOST_ERR; }
+long long nurl_host_poll(const long long *i, long long ni, long long *e, long long ne, long long c, long long ms) {
+    (void)i; (void)ni; (void)e; (void)ne; (void)c; (void)ms; return NURL_HOST_ERR;
+}
+long long nurl_host_catch_signals(void) { return NURL_HOST_ERR; }
+long long nurl_host_signal(void) { return 0; }
+long long nurl_host_run_as(const char *u) { (void)u; return NURL_HOST_ERR; }
+
+#endif
+
 /* ── §22  DEFLATE / gzip / zlib ────────────────────────────────────
  *
  * Entirely pure NURL now (stdlib/std/deflate.nu — RFC 1951 inflate +

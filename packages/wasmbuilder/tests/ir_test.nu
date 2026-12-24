@@ -51,6 +51,10 @@ $ `src/wasi_ir.nu`
     ( string_push_str ir `@.str.0 = private unnamed_addr constant [24 x i8] c"__NURL_IR_AT_SENTINEL__\00", align 1\n` )
     // A constant holding IR text — the case the mask exists for.
     ( string_push_str ir `@.str.1 = private unnamed_addr constant [22 x i8] c"define i32 @main(i32)\00", align 1\n` )
+    // Drop glue's tail call, as code and as a compiler's own data.
+    ( string_push_str ir `@.str.2 = private unnamed_addr constant [23 x i8] c"  musttail call void @\00", align 1\n` )
+    ( string_push_str ir `declare void @glue.from1(i8*)\n` )
+    ( string_push_str ir `define void @glue(i8* %p) {\n  musttail call void @glue.from1(i8* %p)\n  ret void\n}\n` )
     // A POSIX-only symbol declared with the width the NURL source chose:
     // std/thread.nu says `→ i32`, and the stub has to say i32 too or
     // wasm-ld replaces the call with an `unreachable` trap stub.
@@ -73,6 +77,8 @@ $ `src/wasi_ir.nu`
     = bad + bad ( __want out `target triple = "wasm32-unknown-wasi"` `wasm32 triple prepended` )
     = bad + bad ( __want out `define internal i32 @__nurl_pthread_create_stub(i8*, i8*, i8*, i8*)` `POSIX stub mirrors the declared signature` )
     = bad + bad ( __want out `ret i32 -1` `POSIX stub returns the error sentinel at the declared width` )
+    = bad + bad ( __want out `\n  tail call void @glue.from1(i8* %p)\n` `a guaranteed tail call becomes a hint` )
+    = bad + bad ( __want out `c"  musttail call void @\00"` `the same text in data stays` )
     = bad + bad ( __want_not out `declare i32 @__nurl_pthread_create_stub` `the stubbed declare is dropped` )
     = bad + bad ( __want_not out `__NURL_IR_AT_SENTINEL__A` `no masked-@ marker survives` )
     = bad + bad ( __want_not out `__NURL_IR_AT_SENTINEL__E` `no escape marker survives` )
