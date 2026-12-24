@@ -100,7 +100,9 @@ $ `stdlib/core/vec.nu`
 
 @ ras_occ → i { ^ 8 }  // bitmask of the registers that hold a web
 
-@ ras_n → i { ^ 9 }
+@ ras_rax → i { ^ 9 }  // 1 + the web that is in rax from its write to the next record, 0 (ra_viarax)
+
+@ ras_n → i { ^ 10 }
 
 @ ra_get inout Ra a i k → i { ^ ( vec_at [i] . a st k ) }
 
@@ -534,8 +536,11 @@ $ `stdlib/core/vec.nu`
         ? >= h2 0 { ? ( ra_has like h2 ) { ^ h2 } {} } {}
     } {}
     ? == 1 ( vec_at [i] . c wcls w ) { ^ ( ra_low open ) } {}
-    : i first & open ? cross keep ( ra_callmask )
-    ^ ( ra_order ? != first 0 first open )
+    : ~ i first & open ? cross keep ( ra_callmask )
+    ? == first 0 { = first open } {}
+    // rbp and r13 are poor bases (rj_lea)
+    ? & == 1 ( vec_at [i] . c wbase w ) != 0 & first ^^ -1 8224 { = first & first ^^ -1 8224 } {}
+    ^ ( ra_order first )
 }
 
 // the first GPR of a mask in the order they cost (rj_gpool)
@@ -600,6 +605,7 @@ $ `stdlib/core/vec.nu`
         : i w ( vec_at [i] . c uweb o )
         ? & >= w 0 == 0 ( vec_at [i] . c wflag w ) {
             : ~ i l ( vec_at [i] . a at w )
+            ? == ( ra_get a ( ras_rax ) ) + w 1 { = l 0 ( ra_set a ( ras_rax ) 0 ) } {}
             ? & < l 0 == 0 ( vec_at [i] . a die o ) {
                 : i d ( ra_next c a w r )
                 ? < d ( ra_never ) {
@@ -703,6 +709,28 @@ $ `stdlib/core/vec.nu`
     ^ ? < l 0 0 << 1 l
 }
 
+// Should record r leave web w in rax, where the next record picks it up? It
+// saves a copy where the value is there already, a call's result, or has to
+// get there, a return value or a call's second argument. rax is every
+// lowering's scratch: it may be the result of those that build one there
+// when the place is in memory, and an operand of those that read this one
+// before they need rax themselves.
+@ ra_viarax inout Rj c inout Ra a i w i r → b {
+    ? | != 1 ( vec_at [i] . c wuse w ) != 0 ( vec_at [i] . c wcls w ) { ^ F } {}
+    : i u0 ( vec_at [i] . a uo w )
+    ? | != 1 - ( vec_at [i] . a uo + w 1 ) u0 != ( vec_at [i] . a ur u0 ) + r 1 { ^ F } {}
+    ? >= + r 1 ( vec_at [i] . c blast ( vec_at [i] . c rblk r ) ) { ^ F } {}
+    ? | != 0 & ( vec_at [i] . a cls r ) ( rac_test ) != 0 & ( vec_at [i] . a cls + r 1 ) ( rac_test ) { ^ F } {}
+    ? ! ( rj_makesrax c r ) { ^ F } {}
+    : ~ i k 0
+    : i nu - ( vec_at [i] . c uoff + r 2 ) ( vec_at [i] . c uoff + r 1 )
+    ~ & < k nu != w ( vec_at [i] . c uweb ( rj_u c + r 1 k ) ) { = k + k 1 }
+    ? == k nu { ^ F } {}  // a branch: a move on its way out reads it
+    ? ! ( rj_takesrax c + r 1 k ) { ^ F } {}
+    : i op ( rj_rw c + r 1 0 )
+    ^ | | ( rj_iscall ( rj_rw c r 0 ) ) == op 55 & ( rj_iscall op ) == k 1
+}
+
 @ ra_write inout Rj c inout Ra a i r i o → v {
     : i w ( vec_at [i] . c dweb o )
     ? == 1 ( vec_at [i] . c wflag w ) { ^ v } {}
@@ -719,6 +747,7 @@ $ `stdlib/core/vec.nu`
         ( ra_set a ( ras_mem ) 1 )
         ^ v
     } {}
+    ? ( ra_viarax c a w r ) { ( vec_put [i] . c dover o 0 ) ( ra_set a ( ras_rax ) + w 1 ) ^ v } {}
     ( ra_aside c a w r )
     : ~ i l ( ra_inplace c a w r )
     ? < l 0 { = l ( ra_find c a w r 0 ) } {}

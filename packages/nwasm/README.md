@@ -386,14 +386,17 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   it, and a bit test or mask test feeding the branch behind it, become one
   flag-setting instruction (an unsigned `>` / `<=` with its operands
   exchanged, so cmov and setcc read the carry flag alone); an i32 is
-  sign-extended only when a consumer reads its high half, and i64 arithmetic
+  sign-extended only when a consumer reads its high half (where a global or an
+  argument takes it, on the way there), and i64 arithmetic
   whose high half no consumer reads runs as 32-bit instructions; an address
   whose high half is provably clear indexes memory as it stands, and a
   parameter no consumer reads the high half of is zero-extended on entry so
   that a pointer parameter is one; a 64-bit counter's `i64.eqz; i32.eqz;
   br_if` is a single compare-and-branch; wide
-  constants come from a RIP-relative literal pool. On an x86-64-v3 CPU,
-  shifts use BMI2, the bit counts lzcnt/tzcnt and scalar floats the AVX
+  constants come from a RIP-relative literal pool; a call's result, a return
+  value and a second argument are used or made in rax, where the calling
+  convention has them. On an x86-64-v3 CPU, shifts and rotates use BMI2
+  (`shlx`, `rorx`: no copy first), the bit counts lzcnt/tzcnt and scalar floats the AVX
   three-operand forms (`NURL_NWASM_BMI2=0` keeps baseline x86-64).
 - **Vectors** (`src/vec.nu`). A `v128` is one value to liveness, webs and the
   allocator: it lives in an xmm register, is spilled as 16 bytes, and passes

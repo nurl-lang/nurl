@@ -1,5 +1,45 @@
 # Changelog
 
+## [3.7.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **Fewer register copies in tier 8** (AGORA-1717). They were 13 % of the
+  generated instructions, and a good part served nothing:
+  - a rotate by a constant is `rorx` on an x86-64-v3 CPU, which does not
+    overwrite its operand;
+  - an `i32` is sign-extended where a global takes it, not where it is made,
+    so the stack pointer of a function with a frame in linear memory indexes
+    memory as it stands;
+  - the base of a scaled address stays out of rbp and r13, which cost an
+    instruction there;
+  - a call's result is used where it is, in rax, by an instruction right
+    behind the call, and a return value or a second argument is made there;
+    an argument is extended as it moves into its register;
+  - `br_table` needs two instructions less.
+
+  Instructions of generated code in the 25 benchmark rows against 3.6.0; every
+  row not named is within 1.5 %, none is above 1:
+
+  | | NURL | C | Rust |
+  | :-- | --: | --: | --: |
+  | sha512 | 0.87 | 0.89 | 0.89 |
+  | x25519 | 0.93 | 0.94 | 0.94 |
+  | binary_search | 0.93 | 1.00 | 1.00 |
+  | fib | 0.93 | 0.93 | 0.93 |
+  | dynamic_method_mix | 0.94 | 0.93 | 0.93 |
+  | payload_state_machine | 0.95 | 0.97 | 0.97 |
+  | csv_table_pipeline | 1.00 | 0.97 | 0.92 |
+  | poly1305 | 1.00 | 1.00 | 0.95 |
+  | nbody | 1.00 | 1.00 | 0.96 |
+  | captured_closure_queue | 0.98 | 0.98 | 0.96 |
+  | json_parse | 0.98 | 0.98 | 0.97 |
+  | blake2b | 0.98 | 0.98 | 0.98 |
+  | chacha20 | 1.00 | 0.98 | 0.97 |
+  | geometric mean, all rows | 0.978 | 0.982 | 0.975 |
+
 ## [3.6.0] — 2026-12-24
 
 Requires NURL 0.106.0.

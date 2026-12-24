@@ -7,12 +7,12 @@ tests/fuzz_diff.sh feeds random bytes to `wasm-tools smith`: any instruction,
 little structure. This one writes the code compilers write, and more of it
 than there are registers: functions that call each other with values waiting
 on the operand stack, nested counted loops over many live locals, loop
-counters compared against spilled bounds, selects, br_table, bulk memory,
-indirect calls, 128-bit vectors of every instruction. Every module exports
-`run`, which folds each function's results, the globals and the memory into
-one i64; that number must be the same on tier 8, tier 8 without AVX-512 and
-without BMI2, tier 7, tier 7 with bounds checks, the interpreter and wasmtime
-(a trap must be the same trap everywhere).
+counters compared against spilled bounds, selects, br_table, branches that
+carry values, bulk memory, indirect calls, 128-bit vectors of every
+instruction. Every module exports `run`, which folds each function's results,
+the globals and the memory into one i64; that number must be the same on tier
+8, tier 8 without AVX-512 and without BMI2, tier 7, tier 7 with bounds checks,
+the interpreter and wasmtime (a trap must be the same trap everywhere).
 
 Needs wasm-tools and wasmtime on PATH.
 """
@@ -240,6 +240,8 @@ class Gen:
             return self.expr(t, d - 1) + self.expr(t, d - 1) + self.cond(d - 1) + ["select"]
         if k < 0.28:
             return self.cond(d - 1) + [f"if (result {t})"] + self.expr(t, d - 1) + ["else"] + self.expr(t, d - 1) + ["end"]
+        if r.random() < 0.06:
+            return self.carried(t, d)
         if t == "v128":
             return self.vexpr(d)
         if self.vec and k > 0.28 and r.random() < 0.18:
@@ -276,6 +278,22 @@ class Gen:
         x = self.expr(t, d - 1)
         y = self.const(t) if r.random() < 0.4 else self.expr(t, d - 1)
         return x + y + [f"{t}.{op}"]
+
+    def carried(self, t, d):
+        """A block's value that a branch takes out of it, past what else is
+        on the stack: the moves of a br, a br_if or a br_table."""
+        r = self.r
+        lab = f"$b{self.nlab}"
+        self.nlab += 1
+        under = [self.expr(r.choice(self.types), r.randint(0, 1)) for _ in range(r.randint(0, 3))]
+        out = [f"block {lab} (result {t})"] + [x for u in under for x in u] + self.expr(t, d - 1)
+        k = r.random()
+        self.charge(6)
+        if k < 0.4:
+            return out + [f"br {lab}", "end"]
+        if k < 0.55:
+            return out + self.expr("i32", d - 1) + [f"br_table {lab} {lab}", "end"]
+        return out + self.cond(d - 1) + [f"br_if {lab}"] + ["drop"] * (len(under) + 1) + self.expr(t, d - 1) + ["end"]
 
     def fexpr(self, t, d, k):
         r = self.r

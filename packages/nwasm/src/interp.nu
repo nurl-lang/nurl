@@ -2799,7 +2799,7 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                                                 ? == op 36 { : i gi ( wc_uleb c ) ? != 0 live { ? == 123 ( vec_at [i] . m global_type gi ) {
                                                                                             = h - h 2
                                                                                             ( __pf_emit . pf 0 ( __R_VGS ) gi ( __vg vm SB h ) + gi ( vec_len [i] . m global_init ) 0 byte )
-                                                                                        } { ( __pf_emit . pf 0 ( __R_GS ) gi ( __vg vm SB - h 1 ) 0 0 byte ) = h - h 1 } } {} } {
+                                                                                        } { ( __pf_emit . pf 0 ( __R_GS ) gi ( __vg vm SB - h 1 ) ? == 127 ( vec_at [i] . m global_type gi ) 1 0 0 byte ) = h - h 1 } } {} } {
                                                                                     ? == op 37 { ( wc_uleb c ) ? != 0 live { ( __pf_emit . pf 0 ( __R_TABGET ) + SB - h 1 ( __vg vm SB - h 1 ) 0 0 byte ) ( __vset vm - h 1 -1 ) } {} } {
                                                                                         ? == op 38 { ( wc_uleb c ) ? != 0 live { ( __pf_emit . pf 0 ( __R_TABSET ) ( __vg vm SB - h 2 ) ( __vg vm SB - h 1 ) 0 0 byte ) = h - h 2 } {} } {
                                                                                             ? == op 65 { : i cv ( wc_sleb c ) ? != 0 live { ( __kbind . pf 0 vm kv L SB h ( __w32 cv ) live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
