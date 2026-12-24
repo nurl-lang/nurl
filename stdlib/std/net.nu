@@ -479,14 +479,20 @@ raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIden
     @ tt_read NtTlsStream self ( Vec u ) buf i max b wait → i {
         ^ ?? ( nt_read_into ( __nt . self w ) buf max wait ) {
             // (Nothing there yet, when not waiting: not the end of stream.)
-            T n → ? & ! wait == n 0 -1 n
+            T n → ? & ! wait == n 0 -3 n
             F e → ?? e { NetClosed → 0 NetTimeout → -2 _ → -1 }
         }
     }
     @ tt_write NtTlsStream self ( Vec u ) bytes → b { ^ ?? ( nt_write ( __nt . self w ) bytes ) { T _ → T F _ → F } }
+    @ tt_try_write NtTlsStream self ( Vec u ) bytes i off → i {
+        ^ ?? ( nt_try_write ( __nt . self w ) bytes off ) { T n → n F e → ?? e { NetTimeout → -2 _ → -1 } }
+    }
+    @ tt_wait_io NtTlsStream self b readable b writable i timeout_ms → i { ^ ( nt_wait_io ( __nt . self w ) readable writable timeout_ms ) }
     @ tt_set_timeout NtTlsStream self i ms → v { ( nt_set_timeout ( __nt . self w ) ms ) }
     @ tt_timeout_ms NtTlsStream self → i { ^ ( nt_timeout_ms ( __nt . self w ) ) }
     @ tt_set_write_deadline NtTlsStream self i ns → v { ( nt_set_write_deadline ( __nt . self w ) ns ) }
+    @ tt_write_deadline NtTlsStream self → i { ^ ( nt_write_deadline ( __nt . self w ) ) }
+    @ tt_shutdown NtTlsStream self b both → v { ( nt_shutdown ( __nt . self w ) both ) }
     @ tt_close NtTlsStream self → v { ( nt_close ( __nt . self w ) ) }
     @ tt_peer NtTlsStream self → s { ^ ( __nt_addr . self w ) }
 }
@@ -1709,6 +1715,7 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 // socket does nothing.
 @ tcp_conn_shutdown TcpConn c b both → v {
     ? ( __tc_is_nt c ) { ( nt_shutdown ( __tc_nt c ) both ) ^ v } {}
+    ? ( __tc_tls_tt c ) { ( tls_transport_shutdown # TlsConn ( __conn_tlsptr c ) both ) ^ v } {}
     ( nurl_tcp_conn_shutdown ( __conn_fd c ) ? both 1 0 )
 }
 
@@ -1716,11 +1723,13 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 // the idle timeout this survives partial writes and every TLS record.
 @ tcp_set_write_deadline TcpConn c i ns → v {
     ? ( __tc_is_nt c ) { ( nt_set_write_deadline ( __tc_nt c ) ns ) ^ v } {}
+    ? ( __tc_tls_tt c ) { ( tls_transport_set_write_deadline # TlsConn ( __conn_tlsptr c ) ns ) ^ v } {}
     ( nurl_tcp_set_write_deadline ( __conn_fd c ) ns )
 }
 
 @ tcp_write_deadline TcpConn c → i {
     ? ( __tc_is_nt c ) { ^ ( nt_write_deadline ( __tc_nt c ) ) } {}
+    ? ( __tc_tls_tt c ) { ^ ( tls_transport_write_deadline # TlsConn ( __conn_tlsptr c ) ) } {}
     ^ ( nurl_tcp_write_deadline ( __conn_fd c ) )
 }
 
@@ -1975,6 +1984,12 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
     ? | < offset 0 > offset size { ^ @ !i NetErr { F NetOther } } {}
     ? == offset size { ^ @ !i NetErr { T 0 } } {}
     ? ( __tc_is_nt c ) { ^ ( nt_try_write ( __tc_nt c ) wire offset ) } {}
+    ? ( __tc_tls_tt c ) {
+        : i sent ( tls_transport_try_write # TlsConn ( __conn_tlsptr c ) wire offset )
+        ? >= sent 0 { ^ @ !i NetErr { T sent } } {}
+        ( __tcp_write_failed c )
+        ^ @ !i NetErr { F ? == sent -2 # NetErr NetTimeout # NetErr NetWrite }
+    } {}
     : i raw ( __conn_fd c )
     : i wrote ( nurl_tcp_write_nowait raw # s + # i ( vec_data [u] wire ) offset - size offset )
     ? > wrote 0 { ^ @ !i NetErr { T wrote } } {}
@@ -2006,7 +2021,7 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
             }
             F error → {
                 ?? error {
-                    TlsRead → { ? | != . state update_pending 0 == ( nurl_tcp_err_kind raw ) 7 { ^ @ !i NetErr { T 0 } } {} }
+                    TlsRead → { ? | != . state update_pending 0 ? ( __tc_tls_tt c ) ( tls_transport_would_block conn ) == ( nurl_tcp_err_kind raw ) 7 { ^ @ !i NetErr { T 0 } } {} }
                     TlsProtocol → { ? != . state fatal_alert 0 { ^ @ !i NetErr { T 0 } } {} }
                     TlsClosed → { ^ @ !i NetErr { F NetClosed } }
                     _ → {}
@@ -2042,6 +2057,7 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 @ tcp_wait_io TcpConn c b readable b writable i timeout_ms → i {
     ? ( __tc_is_nt c ) { ^ ( nt_wait_io ( __tc_nt c ) readable writable timeout_ms ) } {}
     ? & readable ( __tcp_buffered_read c ) { ^ 1 } {}
+    ? ( __tc_tls_tt c ) { ^ ( tls_transport_wait_io # TlsConn ( __conn_tlsptr c ) readable writable timeout_ms ) } {}
     : i events + ? readable 1 0 ? writable 2 0
     ? == events 0 { ^ -1 } {}
     : i raw ( __conn_fd c )
@@ -2063,8 +2079,8 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 // once. Off a fiber, or on another transport (std/net_sim.nu), it is
 // tcp_wait_io, and a wake is seen by the next call.
 @ tcp_wait_io_wake TcpConn c b readable b writable Waker w i timeout_ms → i {
-    ? ( __tc_is_nt c ) {
-        // Another transport (std/net_sim.nu) has no descriptor to park on
+    ? | ( __tc_is_nt c ) ( __tc_tls_tt c ) {
+        // Another transport (std/net_sim.nu), TLS over it or not, has no descriptor to park on
         // beside the wake: its wait goes in short slices, the wake looked
         // at between them.
         : i t0 ( monotonic_ms )
@@ -2077,7 +2093,7 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
             } {}
             // (polled at least once, so a zero timeout still sees what
             // is ready)
-            : i r ( nt_wait_io ( __tc_nt c ) readable writable slice )
+            : i r ( tcp_wait_io c readable writable slice )
             ? != r 0 { ^ r } {}
             ? & >= timeout_ms 0 >= - ( monotonic_ms ) t0 timeout_ms { ^ 0 } {}
         }

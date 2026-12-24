@@ -12,3 +12,12 @@ cut off mid-handshake, the deadline ends it: NetTimeout: ok
 healed, a new handshake goes through: ok
 and carries an echo: ok
 the server: the cut handshake ended, the second completed: ok
+a connection to write and read by turns: ok
+nothing there yet: a try-read answers 0: ok
+…and a wait ends with its time: ok
+two megabytes there and back: ok
+…and once more, with a waker: ok
+a wake ends the wait: ok
+the write deadline is the transport's: ok
+…and past it no wait to write: ok
+shut down: a read says closed: ok
