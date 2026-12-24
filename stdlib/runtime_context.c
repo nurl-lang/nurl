@@ -254,8 +254,9 @@ NURL_TLS_FN void nurl_context_end(void) {
         nurl_cc_context_end();
     } while (*nurl__locals_home());
 }
-/* (A program that makes no key calls neither function here.) */
+/* (A program that makes no key never calls that. The first key may be made by
+ * a destructor of the cycles.) */
 static inline void nurl__context_ended(void) {
-    if (nurl__locals_any()) nurl_context_end();
-    else                    nurl_cc_context_end();
+    if (!nurl__locals_any()) nurl_cc_context_end();
+    if (nurl__locals_any())  nurl_context_end();
 }
