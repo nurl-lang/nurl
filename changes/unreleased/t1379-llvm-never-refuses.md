@@ -2,13 +2,16 @@
 
 - **Breaking: `. xs 0` and `. xs 1` on a slice read the element**
   (AGORA-1379), checked against the length, as `. xs k` and the store
-  `= . xs 1 v` do. They read the data pointer and the length, so
-  `. xs 1` on a `[i` gave the length with no message.
+  `= . xs 1 v` do. They read the data pointer and the length.
   Migration: `. xs 0` becomes `. xs ptr`, `. xs 1` becomes `. xs length`.
+  **On a slice of integers no message points to it**: `: i n . xs 1` on a
+  `[i` compiles as before, and `n` is the second element now, not the
+  length. Search for `. xs 1`.
 - **Breaking: a member read by number is for tuples of the language**
   (AGORA-1379): `. o 0` and `. o 1` of an option or a result stay. On a
   struct, a closure, an enum or a trait object it is refused.
-  Migration: name the field, `. p x`; match the enum, `?? e { … }`, or
+  Migration: name the field, `. p x`; read an element of a `( Slice T )`
+  with `( slice_at [T] xs 0 )`; match the enum, `?? e { … }`, or
   read its tag with `# i e`; call the closure and the trait's methods.
 - **Breaking: a pointer is compared with a pointer or with the literal
   `0`** (AGORA-1379). `== p n` with any other number is refused.

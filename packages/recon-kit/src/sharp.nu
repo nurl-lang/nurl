@@ -10,6 +10,7 @@
 //
 //   ( sh_pick frames n verbose ) → v   frames: in place, n of them kept
 //   ( sh_score path )            → f   sharpness, -1.0 when undecodable
+//   ( sh_measure grey w h )      → f   that of a picture's brightness
 //
 // The frames are split into n consecutive runs of (nearly) equal length;
 // each run gives its sharpest frame, so the kept views stay in order and
@@ -24,6 +25,30 @@ $ `stdlib/core/slice.nu`
 $ `deps/image/src/core.nu`
 $ `deps/image/src/ops.nu`
 $ `deps/image/src/image.nu`
+
+// The variance of the 4-neighbour Laplacian over the inside of a w × h
+// picture; -1.0 for one without an inside.
+@ sh_measure ( Slice f ) g i w i h → f {
+    : ~ f sum 0.0
+    : ~ f sq 0.0
+    : ~ i cnt 0
+    : ~ i y 1
+    ~ < y - h 1 {
+        : ~ i x 1
+        ~ < x - w 1 {
+            : i c + * y w x
+            : f l - - - - * 4.0 ( slice_at [f] g c ) ( slice_at [f] g - c 1 ) ( slice_at [f] g + c 1 ) ( slice_at [f] g - c w ) ( slice_at [f] g + c w )
+            = sum + sum l
+            = sq + sq * l l
+            = cnt + cnt 1
+            = x + x 1
+        }
+        = y + y 1
+    }
+    ? == cnt 0 { ^ -1.0 } {}
+    : f mean / sum # f cnt
+    ^ - / sq # f cnt * mean mean
+}
 
 @ sh_score s path → f {
     ?? ( image_load path ) {
@@ -52,26 +77,7 @@ $ `deps/image/src/image.nu`
                 }
                 = k + k 1
             }
-            // the 4-neighbour Laplacian over the interior: mean, then variance
-            : ~ f sum 0.0
-            : ~ f sq 0.0
-            : ~ i cnt 0
-            : ~ i y 1
-            ~ < y - th 1 {
-                : ~ i x 1
-                ~ < x - tw 1 {
-                    : i c + * y tw x
-                    : f l - - - - * 4.0 ( slice_at [f] g c ) ( slice_at [f] g - c 1 ) ( slice_at [f] g + c 1 ) ( slice_at [f] g - c tw ) ( slice_at [f] g + c tw )
-                    = sum + sum l
-                    = sq + sq * l l
-                    = cnt + cnt 1
-                    = x + x 1
-                }
-                = y + y 1
-            }
-            ? == cnt 0 { ^ -1.0 } {}
-            : f mean / sum # f cnt
-            ^ - / sq # f cnt * mean mean
+            ^ ( sh_measure g tw th )
         }
     }
 }

@@ -110,9 +110,10 @@ def script(wast, work):
 
 
 def imports_ok(path):
-    """Can nwasm instantiate it: nothing imported, one table at most."""
+    """Can nwasm instantiate it: nothing imported, one table and one memory at most."""
     p = subprocess.run(["wasm-tools", "print", path], capture_output=True, text=True)
-    return p.returncode == 0 and "(import " not in p.stdout and p.stdout.count("\n  (table ") < 2
+    return p.returncode == 0 and "(import " not in p.stdout \
+        and p.stdout.count("\n  (table ") < 2 and p.stdout.count("\n  (memory ") < 2
 
 
 def main():

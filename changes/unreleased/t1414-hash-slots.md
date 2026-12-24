@@ -8,7 +8,8 @@
   addresses, multiples of 4096) no longer pile up behind one another, and
   filling a table from another table's order takes linear time. Lookups of
   20 000 scattered integer keys take about a third less time. Entries are
-  walked in another order than before; the order was never specified.
+  walked in another order than before; the order was never specified. Where a
+  program's output depends on it, use an `OrdMap` or a `Dict`, or sort the keys.
 
 ### Fixed
 

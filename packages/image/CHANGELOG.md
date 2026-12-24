@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.8.1] — 2026-12-24
+
+### Changed
+
+- `yuv_shrink` takes half the time, with the same result.
+
 ## [0.8.0] — 2026-12-23
 
 Requires NURL 0.105.0.

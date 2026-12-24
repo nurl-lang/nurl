@@ -28,7 +28,7 @@ for ((i=0;i<N;i++)); do
   python3 -c "import random,sys; random.seed($seed); sys.stdout.buffer.write(bytes(random.getrandbits(8) for _ in range(4096)))" > "$WORK/rnd.bin"
   wasm-tools smith --ensure-termination --fuel 1000 --bulk-memory-enabled true --saturating-float-to-int-enabled true --sign-extension-ops-enabled true \
     --min-funcs 3 --max-imports 0 --export-everything true --max-memories 1 --max-tables 1 --threads-enabled false \
-    --gc-enabled false --simd-enabled false --relaxed-simd-enabled false --exceptions-enabled false --tail-call-enabled false \
+    --gc-enabled false --simd-enabled true --canonicalize-nans true --relaxed-simd-enabled false --exceptions-enabled false --tail-call-enabled false \
     --memory64-enabled false --custom-page-sizes-enabled false --wide-arithmetic-enabled false --extended-const-enabled false \
     "$WORK/rnd.bin" -o "$WORK/m.wasm" 2>/dev/null || continue
   nmod=$((nmod+1))

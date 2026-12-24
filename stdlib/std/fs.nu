@@ -1293,7 +1293,9 @@ unsafe @ __fd_write_all i fd ( Vec u ) v → i {
 
 // Exclusively create a uniquely named directory under `dir` ("" is the
 // platform's temp directory, env_temp_dir; `.` the current directory).
-// POSIX permissions are 0700; Windows applies the parent's ACL.
+// It is its owner's alone from the start: mode 0700 on POSIX; on Windows an
+// ACL that admits the current user and SYSTEM and inherits nothing, which what
+// is made in it gets too.
 // The owned path is returned only after creation succeeds. No temporary
 // file is unlinked to make room, so another process cannot claim the path
 // between allocation and mkdir. Remove the tree with dir_remove_all.
