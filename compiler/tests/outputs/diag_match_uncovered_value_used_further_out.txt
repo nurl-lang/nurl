@@ -1,0 +1,22 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_match_uncovered_value_used_further_out.nu:8:29: error: non-exhaustive match: this '??' over a 'i' gives a value and has no arm for the values it does not name. Add a wildcard arm '_ → value': the uncovered path would yield an undefined value, not a zero.
+@ ret i n → i { ? > n 0 { ?? n { 1 → 5 } } { 6 } }
+                          ^
+compiler/tests/diag_match_uncovered_value_used_further_out.nu:11:34: error: non-exhaustive match: this '??' over a 'i' gives a value and has no arm for the values it does not name. Add a wildcard arm '_ → value': the uncovered path would yield an undefined value, not a zero.
+@ arm i n → i { ?? n { 1 → { ?? n { 2 → 5 } } _ → 4 } }
+                             ^
+compiler/tests/diag_match_uncovered_value_used_further_out.nu:14:28: error: non-exhaustive match: this '??' over a 'i' gives a value and has no arm for the values it does not name. Add a wildcard arm '_ → value': the uncovered path would yield an undefined value, not a zero.
+@ bare i n → i { ? > n 0 ?? n { 1 → 5 } 6 }
+                         ^
+compiler/tests/diag_match_uncovered_value_used_further_out.nu:17:23: error: non-exhaustive match: this '??' over a 'i' gives a value and has no arm for the values it does not name. Add a wildcard arm '_ → value': the uncovered path would yield an undefined value, not a zero.
+@ block i n → i { { ?? n { 1 → 5 } } }
+                    ^
+compiler/tests/diag_match_uncovered_value_used_further_out.nu:20:47: error: non-exhaustive match: this '??' over a 'i' gives a value and has no arm for the values it does not name. Add a wildcard arm '_ → value': the uncovered path would yield an undefined value, not a zero.
+@ bound i n → i { : i x { : i k 1 ? > n k { ?? n { 1 → 5 } } { 7 } } ^ x }
+                                            ^
+compiler/tests/diag_match_uncovered_value_used_further_out.nu:23:37: error: non-exhaustive match: this '??' over a 'i' gives a value and has no arm for the values it does not name. Add a wildcard arm '_ → value': the uncovered path would yield an undefined value, not a zero.
+    : ( @ i ) c \ → i { ? > n 0 { ?? n { 1 → 5 } } { 7 } }
+                                  ^
+error: aborting due to 6 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

@@ -1562,6 +1562,11 @@ unsafe @ die_file_pos s file0 i line i col s msg → v {
 
 @ __rec_file_back s path → s { ^ ( bck_swap_char path 31 32 ) }
 
+// No source file has 0x1F in its name: read back out of a record it would be
+// another file's, one of the library's say, whose code may do what a
+// program's may not.
+@ __file_name_ok s path → b { ^ ( seq path ( __rec_file_back path ) ) }
+
 // The same for a position kept as a record "<file> <line> <col>".
 @ die_file_rec s rec s msg → v {
     : s r1 ( str_skip_word rec )
@@ -3804,6 +3809,14 @@ unsafe @ __fn_io_add s name → v { = g_fn_io_names ( nurl_str_cat3 g_fn_io_name
 // Whether the arm about to be generated hands its value on (gen_cond /
 // gen_match set it before each arm; the arm's block reads it on entry).
 : ~ b g_arm_val F
+// Values of a `??` that leaves some scrutinee without an arm, not yet known
+// to be used (`__unc_add`): how many, of the function being compiled. What
+// they are is `__unc__` in g_fn_escapes, `<register> <line> <col> <scrutinee
+// type>` each, a register and the joins it went on through.
+: ~ i g_unc_n 0
+// The expression made next is a bare `?` / `??` that is an arm of a join, not
+// a block: whether its value is used is the join's to say.
+: ~ i g_unc_bare 0
 // The statement about to be compiled is a function body's final value —
 // a name, a call or a field read the body falls off with (gen_block_ret):
 // it returns as `^` returns it (gen_ret, which consumes the flag).
@@ -55008,6 +55021,9 @@ unsafe @ __ty_no_address s ty0 i depth → b {
 }
 
 unsafe @ gen_cond i lex i syms i cg → s {
+    : b c_bare == 1 g_unc_bare
+    = g_unc_bare 0
+    : ~ s c_unc ``
     // Scope depth at the `?`: an arm binding deeper than this is local to
     // the arm (mem_arm_hown) — or than the binding the join's value is
     // assigned to, when that is shallower (g_join_rdepth; agora #179).
@@ -55217,7 +55233,10 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s __ajj0 ? __aj_t ( nurl_str_cat ( nurl_sym_get g_bck `pajoins` ) `` ) ``
     = g_vb_arm_pub ? & != 0 g_vb_on | == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST 1 0
     = g_am_cond + g_am_cond 1
+    = g_unc_bare ? | == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST 1 0
     : ~ s tv ( gen_expr lex syms cg )
+    = g_unc_bare 0
+    ? & != 0 g_unc_n == 0 g_did_ret { = c_unc ? == 0 ( nurl_str_len c_unc ) ( __unc_at tv ) c_unc } {}
     = g_am_cond - g_am_cond 1
     ? == 1 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) = __cjt g_core_tmp_n } {}
     = g_vb_arm_pub 0
@@ -55557,7 +55576,10 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s __ajj1 ? __aj_e ( nurl_str_cat ( nurl_sym_get g_bck `pajoins` ) `` ) ``
     = g_vb_arm_pub ? & != 0 g_vb_on | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST 1 0
     = g_am_cond + g_am_cond 1
+    = g_unc_bare ? | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST 1 0
     : ~ s ev ( gen_expr lex syms cg )
+    = g_unc_bare 0
+    ? & != 0 g_unc_n == 0 g_did_ret { = c_unc ? == 0 ( nurl_str_len c_unc ) ( __unc_at ev ) c_unc } {}
     = g_am_cond - g_am_cond 1
     ? == 1 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) ( core_join_end __cj ) } {}
     = g_vb_arm_pub 0
@@ -55982,6 +56004,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
             } {}
             ( nurl_set_last_type phi_ty )
             = result res
+            ( __unc_join lex res c_unc c_bare c_is_stmt )
             ? & & != 0 ( nurl_sym_len g_ost `none` ) | != 0 tdr ( __ost_none tvp ) | != 0 edr ( __ost_none evp ) { ( __ost_none_add syms res ) } {}
             ( nurl_sym_set_deep syms `__last_join_arm_lends__` ( __arm_lends_join t_alend e_alend ) )
             ( nurl_sym_set_deep syms `__last_join_scr_lend__` `` )
@@ -56631,6 +56654,9 @@ unsafe @ __sx_subst_pvs s sx s pvs s repl b inclo → s {
 }
 
 unsafe @ gen_match i lex i syms i cg → s {
+    : b m_bare == 1 g_unc_bare
+    = g_unc_bare 0
+    : ~ s m_unc ``
     // (The scope of the binding this match's value is assigned to, when
     // that is shallower than the match: g_join_rdepth, taken before the
     // scrutinee can.)
@@ -58347,7 +58373,10 @@ unsafe @ gen_match i lex i syms i cg → s {
             = g_rpg_bw 0
             ? m_rval { = g_rpg_want 1 } {}
             = g_vb_arm_pub ? & != 0 g_vb_on | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST 1 0
+            = g_unc_bare ? | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST 1 0
             : ~ s arm_result ( gen_stmt lex syms cg )
+            = g_unc_bare 0
+            ? & != 0 g_unc_n == 0 g_did_ret { = m_unc ? == 0 ( nurl_str_len m_unc ) ( __unc_at arm_result ) m_unc } {}
             ? == 1 g_core_live { ( core_arm_end __cmj __cmt F ) } {}
             = g_vb_arm_pub 0
             : s arm_vbin ? & != 0 g_vb_on | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` ) ``
@@ -58817,8 +58846,9 @@ unsafe @ gen_match i lex i syms i cg → s {
     // Emit phi if every live arm produced a value of one consistent
     // non-void type.  Otherwise the match is treated as a statement.
     ? & & != 0 phi_count phi_ok ! ( seq phi_type `void` ) {
-        ? ! match_exhaustive { ( __match_value_uncovered lex match_type bck_mline bck_mcol ) } {}
+        ? ! match_exhaustive { = m_unc ( nurl_str_cat3 ( nurl_str_int bck_mline ) ` ` ( nurl_str_cat3 ( nurl_str_int bck_mcol ) ` ` ( nurl_llty match_type ) ) ) } {}
         : s final_reg ( nurl_cg_reg cg )
+        ( __unc_join lex final_reg m_unc m_bare m_is_stmt )
         : ~ s phi_full ( nurl_str_cat phi_entries `` )
         ? != 0 ( nurl_str_len fallback_pred ) {
             = phi_full ( nurl_str_cat phi_entries ( nurl_str_cat `, [ undef, %` ( nurl_str_cat fallback_pred ` ]` ) ) )
@@ -58986,8 +59016,9 @@ unsafe @ gen_match i lex i syms i cg → s {
     // ( Vec u ) is the natural spelling of "the byte, or zero". Float/pointer
     // mixes still degrade (and the valueless-consumer diagnostics say why).
     ? & & != 0 phi_count ! phi_ok all_int64 {
-        ? ! match_exhaustive { ( __match_value_uncovered lex match_type bck_mline bck_mcol ) } {}
+        ? ! match_exhaustive { = m_unc ( nurl_str_cat3 ( nurl_str_int bck_mline ) ` ` ( nurl_str_cat3 ( nurl_str_int bck_mcol ) ` ` ( nurl_llty match_type ) ) ) } {}
         : s final64 ( nurl_cg_reg cg )
+        ( __unc_join lex final64 m_unc m_bare m_is_stmt )
         : ~ s phi_full64 ( nurl_str_cat phi_entries64 `` )
         ? != 0 ( nurl_str_len fallback_pred ) {
             = phi_full64 ( nurl_str_cat phi_entries64 ( nurl_str_cat `, [ undef, %` ( nurl_str_cat fallback_pred ` ]` ) ) )
@@ -60695,6 +60726,9 @@ unsafe @ __blk_leave b val → v {
         {}
         = any T
     }
+    // (A value the block hands on to what it is an operand of: an arm's is
+    // the join's to judge, a body's the return's.)
+    ? & & & != 0 g_unc_n any == 0 g_did_ret ! | | blk_is_arm blk_is_stmt __blk_ret_val { ( __unc_used lex last ) } {}
     // A value block whose tail is a join, or a block whose tail is one,
     // takes over the bindings of its own that join's arms lent (agora #807);
     // any other block hands nothing up.
@@ -95412,7 +95446,9 @@ unsafe @ borrowck_fn_end i lex i syms s fname → v {
 // The same report addressed by FILE rather than by a live lexer, so the
 // parked replay (resolve_pending_stale) prints the identical text after
 // the module, when the lexer that read the line is long gone.
-@ __ptr_stale_warn_at s file i line i col s name s cont i dline s ctx → v {
+@ __ptr_stale_warn_at s file0 i line i col s name s cont i dline s ctx → v {
+    // (The parked replay read it out of a record: __rec_file.)
+    : s file ( __rec_file_back file0 )
     : s loc ( nurl_str_cat3 file `:`
     ( nurl_str_cat3 ( nurl_str_int line ) `:` ( nurl_str_int col ) ) )
     : s msg ( nurl_str_cat3 `pointer '` name
@@ -109202,6 +109238,10 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     ( nurl_lex_set_pos lex body_start_pos )
     : i outer_did_ret g_did_ret
     = g_did_ret 0
+    // (Registers restart in the body.)
+    : i __cl_uncn g_unc_n
+    : s __cl_unc0 ? == 0 __cl_uncn `` ( nurl_str_cat ( nurl_sym_get g_fn_escapes `__unc__` ) `` )
+    = g_unc_n 0
     // Borrow checker (Phase 1): suppress capture inside the closure
     // body — its statements must not inline into the enclosing
     // function's list (where they would conflate same-named bindings).
@@ -109393,6 +109433,9 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     = g_io_curlit ( nurl_str_cat closure_fn_name `` )
     = g_io_curlit_caps ( nurl_str_cat g_io_litcaps `` )
     : ~ s body_val ( gen_stmt lex body_syms cg )
+    ? & == g_did_ret 0 ! ( seq ret_type `void` ) { ( __unc_used lex body_val ) } {}
+    ? != 0 __cl_uncn { ( nurl_sym_set g_fn_escapes `__unc__` __cl_unc0 ) } {}
+    = g_unc_n __cl_uncn
     = g_io_curlit __io_cl_saved
     = g_io_curlit_caps __io_cc_saved
     ? != 0 g_core_live { ( core_closure_end __cc_h & == 0 g_did_ret ! ( seq ret_type `void` ) ) } {}
@@ -115094,12 +115137,56 @@ unsafe @ word_at i v i k → s { ^ # s ( wv_at v k ) }
 
 // A `??` over a number, a `b` or a text whose arms give a value and leave
 // some scrutinee without one: on that path the value is `undef` (AGORA-1769).
-// As a statement it does nothing there, and may leave the arm out.
-@ __match_value_uncovered i lex s mty i line i col → v {
+// Where nothing uses the value the match is a statement and may leave the arm
+// out. As the operand of something it is used; as a block's last statement, or
+// a bare arm, that is for the block or the join to say, so its register is
+// kept with the match's position and asked about where the value ends up.
+@ __unc_add s reg s at → v {
+    : s had ? == 0 g_unc_n `` ( nurl_sym_get g_fn_escapes `__unc__` )
+    ( nurl_sym_set g_fn_escapes `__unc__` ( nurl_str_cat ( nurl_str_cat4 had reg ` ` at ) ` ` ) )
+    = g_unc_n + g_unc_n 1
+}
+
+// The position of the match that left `reg` undefined on some path: `<line>
+// <col> <type>`, or ``.
+@ __unc_at s reg → s {
+    ? == 0 g_unc_n { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ s rest ( nurl_sym_get g_fn_escapes `__unc__` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s r ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s l ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s c ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s y ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ( seq r reg ) { ^ ( nurl_str_cat3 l ` ` ( nurl_str_cat3 c ` ` y ) ) } {}
+    }
+    ^ ( nurl_str_cat `` `` )
+}
+
+@ __unc_die i lex s at → v {
+    : i line ( nurl_str_to_int ( str_first_word at ) )
+    : i col ( nurl_str_to_int ( str_first_word ( str_skip_word at ) ) )
+    : s mty ( str_first_word ( str_skip_word ( str_skip_word at ) ) )
     ? ( seq mty `i1` ) {
         ( die_pos lex line col `non-exhaustive match: this '??' over a 'b' gives a value and has no arm for one of 'T' and 'F'. Handle both, or add a wildcard arm '_ → value': the uncovered path would yield an undefined value, not a zero.` )
     } {}
     ( die_pos lex line col ( nurl_str_cat3 `non-exhaustive match: this '??' over a '` ( llvm_to_nurl mty ) `' gives a value and has no arm for the values it does not name. Add a wildcard arm '_ → value': the uncovered path would yield an undefined value, not a zero.` ) )
+}
+
+// The value `reg` is used: an error where a match left it undefined.
+@ __unc_used i lex s reg → v {
+    ? == 0 g_unc_n { ^ } {}
+    : s at ( __unc_at reg )
+    ? != 0 ( nurl_str_len at ) { ( __unc_die lex at ) } {}
+}
+
+// A join's value `reg`, undefined on the runs of the match at `at` (`` for
+// none): refused where the join is an operand, kept for the block or the
+// outer join to say (`bare`, or its block's last statement), dropped where it
+// is a statement with more after it.
+@ __unc_join i lex s reg s at b bare b is_stmt → v {
+    ? == 0 ( nurl_str_len at ) { ^ } {}
+    ? | bare & is_stmt == ( nurl_lex_type lex ) TT_RBRACE { ( __unc_add reg at ) ^ } {}
+    ? ! is_stmt { ( __unc_die lex at ) } {}
 }
 
 // __mangle_struct_esc: the escape marker prefixed onto a NAMED-struct slug
@@ -120516,6 +120603,7 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     ( nurl_sym_def syms `__cur_lbl__` `entry` )
     ( mem_init_return_proof syms cg ret_ty )
     = g_did_ret 0
+    = g_unc_n 0
     = g_defer_count 0
     // Back struct-typed params with entry-block alloca + store so
     // `= . p field val` inside the body works (gen_field_store needs
@@ -120761,6 +120849,8 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
     // Exits a tail `?`/`??` handed up to the body: its value is the
     // fall-off return, used iff the function returns one.
     : b __fall_used & == 0 g_did_ret ! ( seq ret_ty `void` )
+    ? __fall_used { ( __unc_used lex last ) } {}
+    = g_unc_n 0
     // A fresh slice the body falls off with (a literal, a join of them, a
     // call's owned slice) is the caller's, as gen_ret's ret_fresh_slice.
     : i __fall_tt ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) )
@@ -136262,6 +136352,10 @@ unsafe @ __import_allowed s path → b {
 // pre-scans and gen_import_decl — calls this first: the diagnostic
 // lands on the `$` directive with the resolution order spelled out.
 @ __require_import_file i lex i iline i icol s path → v {
+    ? ! ( __file_name_ok path ) {
+        ( die_pos lex iline icol ( nurl_str_cat3 `cannot open import '` path `' — its name holds the control character 0x1F, which nurlc keeps for itself. Rename the file or the directory.` ) )
+        ^
+    } {}
     // Under confinement a file outside the roots answers exactly as a
     // missing one does: a different message would tell the caller which
     // paths exist on the machine.
@@ -151655,6 +151749,9 @@ unsafe @ main → i {
     // A missing input is a diagnostic of its own, answered before anything
     // is read: the runtime's reader used to print a bare `cannot open` and
     // exit from inside, past every release this function makes.
+    ? ! ( __file_name_ok path ) {
+        ( nurl_eprintln ( nurl_str_cat3 `nurlc: error: cannot open '` path `' — its name holds the control character 0x1F, which nurlc keeps for itself. Rename the file or the directory` ) ) ^ 1
+    } {}
     ? & ! stdin_source != 1 ( nurl_file_exists path ) {
         ( nurl_eprintln ( nurl_str_cat3 `nurlc: error: cannot open '` path `' — no such file` ) ) ^ 1
     } {}
