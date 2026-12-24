@@ -52845,11 +52845,15 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         ? & & ( __is_autodrop_enum at syms ) ( is_ident_tok bck_arg_tt )
         | summary_callee ( str_has_index callee_sink arg_idx ) {
             : s owner ( enum_owner_ptr syms bck_arg_val )
-            ? & != 0 ( nurl_str_len owner ) ( nurl_sym_has_word syms `__user_drops__` owner ) {
-                : s flag ? ( str_has_index callee_sink arg_idx )
-                ( nurl_str_cat `true` `` ) ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag call_name fname arg_idx ) ) )
-                = moved_enum_args ( nurl_str_cat4 moved_enum_args owner ` ` ( nurl_str_cat4 at ` ` flag ` ` ) )
-            } {}
+            // (A second name of another binding's value hands that on, by its own
+            // flag, as a store of it does: AGORA-1503.)
+            ? & & != 0 ( nurl_str_len owner ) ( nurl_sym_has_word syms `__user_drops__` owner ) != 0 ( nurl_sym_len2 syms owner `__alias` ) {
+                ( __named_goes syms cg bck_arg_val call_name fname arg_idx at callee_sink summary_callee )
+            } { ? & != 0 ( nurl_str_len owner ) ( nurl_sym_has_word syms `__user_drops__` owner ) {
+                    : s flag ? ( str_has_index callee_sink arg_idx )
+                    ( nurl_str_cat `true` `` ) ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag call_name fname arg_idx ) ) )
+                    = moved_enum_args ( nurl_str_cat4 moved_enum_args owner ` ` ( nurl_str_cat4 at ` ` flag ` ` ) )
+                } {} }
         } {}
         // …and the same question when the callee has NOT been compiled
         // yet (§2.2 / §6.4). `callee_sink` and the returned-handle
@@ -68025,6 +68029,13 @@ unsafe @ __src_has_raw_ptr s text → b {
     ^ T
 }
 
+// Is `ptr` the slot of a `: ~` name of a type with no copy, and `src` no
+// parameter's?
+@ __nc_cursor_slot i syms s ptr s src s ty → b {
+    ? | == 0 ( nurl_sym_len2 syms ptr `__mutsl` ) != 0 ( nurl_sym_len2 syms src `__pname` ) { ^ F } {}
+    ^ ( __nc_drop_ty ty )
+}
+
 @ __mem_udrop_bind_flag i syms i cg s ptr s ty i rhs_tt s rhs_val s rhs_borrow → v {
     // (Which local of this frame the call it is bound from may hand back
     // whole — what `^ <binding>` hands over instead of copying, __bind_hand.)
@@ -68115,7 +68126,11 @@ unsafe @ __src_has_raw_ptr s text → b {
         // (…and not one handed over by name that owns its value outright: that
         // one moves, below, as a value of any other type does — amv_open,
         // agora #634.)
-        ? & & & & ( __is_handle_ty ty ) != 0 ( nurl_str_len src ) ! ( seq src ptr ) ! ( amv_moves rhs_val )
+        // (So is a `: ~` name of any value with no copy: given another, it drops
+        // nothing of its source, which is read on. Taken over by the name, the
+        // source's value was released there, AGORA-1503, AGORA-1579. A
+        // parameter's goes to the name, __pmove below.)
+        ? & & & & | ( __is_handle_ty ty ) ( __nc_cursor_slot syms ptr src ty ) != 0 ( nurl_str_len src ) ! ( seq src ptr ) ! ( amv_moves rhs_val )
         <= ( nurl_str_to_int ( nurl_sym_get2 syms src `__depth` ) ) ( nurl_str_to_int ( nurl_sym_get2 syms ptr `__depth` ) )
         { ? & != 0 ( nurl_sym_len syms `__assign_name__` ) ( __plp_of syms src ) { ( __link_owner_cursor syms ptr src ) } { ( mem_udrop_link_alias syms ptr src ) }
             ( __mark_ownflag syms ptr src )
