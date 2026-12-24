@@ -564,7 +564,15 @@ summary, which definitions an own function has: its `simd` tiers, and the
 reads from Program.core, never from the LLVM it checks. It reads only the
 shapes nurlc writes; any other shape, an owned value it does not track at
 a hand-on, or one passed to a callee whose modes it does not know, makes
-the function `unsupported` with its reason. A `dropCFGs` literal of more
+the function `unsupported` with its reason. A call's result that nobody
+binds is the function's from the call on, where its callee's summary says
+it is the caller's on every call and the extractor reads every use of it
+(released by value, handed to a call, a slice's length or an element's
+address): a path to a return that does not let go of it is a leak, and the
+function a mismatch. Two kinds are met only where they are released, so a
+missing release of them is not seen: a result with another use (joined, or
+handed to a call whose own result may hold it), and a struct or enum
+literal nobody binds. A `dropCFGs` literal of more
 than 2000 commas has `set_option maxRecDepth <n> in` before it, `n` = 4 ×
 its commas + 512.
 
