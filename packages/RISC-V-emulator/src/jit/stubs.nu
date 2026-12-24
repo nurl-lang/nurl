@@ -12,7 +12,7 @@ $ `store.nu`
 
 @ __w i k → i { ^ * k 8 }
 
-@ stubs_emit ( Vec u ) o → Stubs {
+@ stubs_emit ( Vec u ) o b system → Stubs {
     // enter ( hart, code ): called like a C function
     : i enter ( vec_len [u] o )
     : [i saved [i | RBX RBP R12 R13 R14 R15]
@@ -75,7 +75,7 @@ $ `store.nu`
     // dispatch: on to guest address rax
     ( __align o )
     : i dispatch ( vec_len [u] o )
-    ( emit_dispatch o miss )
+    ( emit_dispatch o miss system )
 
     // bottom: a return the stack knows nothing about
     ( __align o )
@@ -100,15 +100,24 @@ $ `store.nu`
 
 // Two loads and no search: the page's table, then the address's code. The
 // address in rax may be odd: its lowest bit does not count.
-@ emit_dispatch ( Vec u ) o i miss → v {
+@ emit_dispatch ( Vec u ) o i miss b system → v {
     // for `miss`, where a page has no code for the address
     ( x64_st o 1 RBP ( __w H_PC ) RAX )
     // the return address makes room for the search
     ( x64_st o 1 RBP ( em_home 1 ) RCX )
     ( x64_mov o 1 RCX RAX )
-    ( x64_shift_ri o 1 SH_SHR RCX PAGE_LOG2 )
-    ( x64_alu_rm o 1 ALU_CMP RCX RBP ( __w H_PLACE_COUNT ) )
-    ( x64_patch32 o ( x64_jcc o CC_AE ) miss )
+    ? system {
+        // from -2^38 to 2^38: the places above the zero's come first
+        ( x64_shift_ri o 1 SH_SAR RCX PAGE_LOG2 )
+        ( x64_alu_ri o 1 ALU_ADD RCX << 1 - PLACE_LOG2 1 )
+        ( x64_alu_ri o 1 ALU_CMP RCX << 1 PLACE_LOG2 )
+        ( x64_patch32 o ( x64_jcc o CC_AE ) miss )
+        ( x64_alu_ri o 1 ALU_XOR RCX << 1 - PLACE_LOG2 1 )
+    } {
+        ( x64_shift_ri o 1 SH_SHR RCX PAGE_LOG2 )
+        ( x64_alu_rm o 1 ALU_CMP RCX RBP ( __w H_PLACE_COUNT ) )
+        ( x64_patch32 o ( x64_jcc o CC_AE ) miss )
+    }
     ( x64_alu_rm o 1 ALU_ADD RCX RBP ( __w H_PLACES ) )
     ( x64_rm o 0 1 0 139 RCX -1 RCX 3 0 0 )
     ( x64_test_rr o 1 RCX RCX )

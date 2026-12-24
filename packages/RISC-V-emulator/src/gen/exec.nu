@@ -25,7 +25,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 w1 )
                 = rp + rp 4
             }
-            157 → {  // lui, compressed
+            161 → {  // lui, compressed
                 ( hs h & >> w0 16 63 w1 )
                 = rp + rp 2
             }
@@ -38,12 +38,12 @@ $ `../fp.nu`
                 = rp + rp w1
                 ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
             }
-            158 → {  // jal, compressed
+            162 → {  // jal, compressed
                 ( hs h & >> w0 16 63 + + rp pcb 2 )
                 = rp + rp w1
                 ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
             }
-            159 → {  // jal
+            163 → {  // jal
                 : i pc + + rp pcb w1
                 ( hs h & >> w0 16 63 + + rp pcb & >> w0 48 255 )
                 = rp ( code_find h pc )
@@ -59,7 +59,7 @@ $ `../fp.nu`
                 = pcb - pc rp
                 ? heads { = cnt - cnt 1 = why WHY_HEAD break } {}
             }
-            160 → {  // jalr, compressed
+            164 → {  // jalr, compressed
                 : i pc & + ( hg h & >> w0 24 31 ) w1 -2
                 ( hs h & >> w0 16 63 + + rp pcb 2 )
                 = rp ( code_find h pc )
@@ -75,7 +75,7 @@ $ `../fp.nu`
                     ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp 4 }
             }
-            161 → {  // beq, compressed
+            165 → {  // beq, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ? == x y {
@@ -83,7 +83,7 @@ $ `../fp.nu`
                     ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp 2 }
             }
-            162 → {  // beq
+            166 → {  // beq
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ? == x y {
@@ -102,7 +102,7 @@ $ `../fp.nu`
                     ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp 4 }
             }
-            163 → {  // bne, compressed
+            167 → {  // bne, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ? != x y {
@@ -110,7 +110,7 @@ $ `../fp.nu`
                     ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp 2 }
             }
-            164 → {  // bne
+            168 → {  // bne
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ? != x y {
@@ -129,7 +129,7 @@ $ `../fp.nu`
                     ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp 4 }
             }
-            165 → {  // blt
+            169 → {  // blt
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ? < x y {
@@ -148,7 +148,7 @@ $ `../fp.nu`
                     ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp 4 }
             }
-            166 → {  // bge
+            170 → {  // bge
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ? >= x y {
@@ -167,7 +167,7 @@ $ `../fp.nu`
                     ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp 4 }
             }
-            167 → {  // bltu
+            171 → {  // bltu
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ? < # u64 x # u64 y {
@@ -186,7 +186,7 @@ $ `../fp.nu`
                     ? & heads < w1 0 { = cnt - cnt 1 = why WHY_HEAD break } {}
                 } { = rp + rp 4 }
             }
-            168 → {  // bgeu
+            172 → {  // bgeu
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ? >= # u64 x # u64 y {
@@ -215,7 +215,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 ( win_ld4s w t ) )
                 = rp + rp 4
             }
-            169 → {  // lw, compressed
+            173 → {  // lw, compressed
                 : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 4 )
                 ? < t 0 { = why WHY_SLOW break } {}
                 ( hs h & >> w0 16 63 ( win_ld4s w t ) )
@@ -227,7 +227,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 ( win_ld8s w t ) )
                 = rp + rp 4
             }
-            170 → {  // ld, compressed
+            174 → {  // ld, compressed
                 : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 8 )
                 ? < t 0 { = why WHY_SLOW break } {}
                 ( hs h & >> w0 16 63 ( win_ld8s w t ) )
@@ -269,7 +269,7 @@ $ `../fp.nu`
                 ( win_st4 w t ( hg h & >> w0 32 31 ) )
                 = rp + rp 4
             }
-            171 → {  // sw, compressed
+            175 → {  // sw, compressed
                 : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 4 )
                 ? < t 0 { = why WHY_SLOW break } {}
                 ( win_st4 w t ( hg h & >> w0 32 31 ) )
@@ -281,7 +281,7 @@ $ `../fp.nu`
                 ( win_st8 w t ( hg h & >> w0 32 31 ) )
                 = rp + rp 4
             }
-            172 → {  // sd, compressed
+            176 → {  // sd, compressed
                 : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 8 )
                 ? < t 0 { = why WHY_SLOW break } {}
                 ( win_st8 w t ( hg h & >> w0 32 31 ) )
@@ -293,7 +293,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 + x imm )
                 = rp + rp 4
             }
-            173 → {  // addi, compressed
+            177 → {  // addi, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i imm w1
                 ( hs h & >> w0 16 63 + x imm )
@@ -329,7 +329,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 & x imm )
                 = rp + rp 4
             }
-            174 → {  // andi, compressed
+            178 → {  // andi, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i imm w1
                 ( hs h & >> w0 16 63 & x imm )
@@ -341,7 +341,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 << x & imm 63 )
                 = rp + rp 4
             }
-            175 → {  // slli, compressed
+            179 → {  // slli, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i imm w1
                 ( hs h & >> w0 16 63 << x & imm 63 )
@@ -353,7 +353,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 # i >> # u64 x & imm 63 )
                 = rp + rp 4
             }
-            176 → {  // srli, compressed
+            180 → {  // srli, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i imm w1
                 ( hs h & >> w0 16 63 # i >> # u64 x & imm 63 )
@@ -365,7 +365,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 >> x & imm 63 )
                 = rp + rp 4
             }
-            177 → {  // srai, compressed
+            181 → {  // srai, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i imm w1
                 ( hs h & >> w0 16 63 >> x & imm 63 )
@@ -377,7 +377,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 ( sx32 + x imm ) )
                 = rp + rp 4
             }
-            178 → {  // addiw, compressed
+            182 → {  // addiw, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i imm w1
                 ( hs h & >> w0 16 63 ( sx32 + x imm ) )
@@ -407,7 +407,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 + x y )
                 = rp + rp 4
             }
-            179 → {  // add, compressed
+            183 → {  // add, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 + x y )
@@ -419,7 +419,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 - x y )
                 = rp + rp 4
             }
-            180 → {  // sub, compressed
+            184 → {  // sub, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 - x y )
@@ -449,7 +449,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 ^^ x y )
                 = rp + rp 4
             }
-            181 → {  // xor, compressed
+            185 → {  // xor, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ^^ x y )
@@ -473,7 +473,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 | x y )
                 = rp + rp 4
             }
-            182 → {  // or, compressed
+            186 → {  // or, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 | x y )
@@ -485,7 +485,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 & x y )
                 = rp + rp 4
             }
-            183 → {  // and, compressed
+            187 → {  // and, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 & x y )
@@ -497,7 +497,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 ( sx32 + x y ) )
                 = rp + rp 4
             }
-            184 → {  // addw, compressed
+            188 → {  // addw, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( sx32 + x y ) )
@@ -509,7 +509,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 ( sx32 - x y ) )
                 = rp + rp 4
             }
-            185 → {  // subw, compressed
+            189 → {  // subw, compressed
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( sx32 - x y ) )
@@ -544,135 +544,151 @@ $ `../fp.nu`
                 = why WHY_SLOW
                 break
             }
-            186 → {  // ebreak, compressed
+            190 → {  // ebreak, compressed
                 = why WHY_SLOW
                 break
             }
-            53 → {  // fence.i
+            53 → {  // sret
+                = why WHY_SLOW
+                break
+            }
+            54 → {  // mret
+                = why WHY_SLOW
+                break
+            }
+            55 → {  // wfi
+                = why WHY_SLOW
+                break
+            }
+            56 → {  // sfence.vma
+                = why WHY_SLOW
+                break
+            }
+            57 → {  // fence.i
                 = rp + rp 4
             }
-            54 → {  // csrrw
+            58 → {  // csrrw
                 = why WHY_SLOW
                 break
             }
-            55 → {  // csrrs
+            59 → {  // csrrs
                 = why WHY_SLOW
                 break
             }
-            56 → {  // csrrc
+            60 → {  // csrrc
                 = why WHY_SLOW
                 break
             }
-            57 → {  // csrrwi
+            61 → {  // csrrwi
                 = why WHY_SLOW
                 break
             }
-            58 → {  // csrrsi
+            62 → {  // csrrsi
                 = why WHY_SLOW
                 break
             }
-            59 → {  // csrrci
+            63 → {  // csrrci
                 = why WHY_SLOW
                 break
             }
-            60 → {  // mul
+            64 → {  // mul
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 * x y )
                 = rp + rp 4
             }
-            61 → {  // mulh
+            65 → {  // mulh
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( mulh_ss x y ) )
                 = rp + rp 4
             }
-            62 → {  // mulhsu
+            66 → {  // mulhsu
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( mulh_su x y ) )
                 = rp + rp 4
             }
-            63 → {  // mulhu
+            67 → {  // mulhu
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( mulh_uu x y ) )
                 = rp + rp 4
             }
-            64 → {  // div
+            68 → {  // div
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( div_s x y ) )
                 = rp + rp 4
             }
-            65 → {  // divu
+            69 → {  // divu
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( div_u x y ) )
                 = rp + rp 4
             }
-            66 → {  // rem
+            70 → {  // rem
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( rem_s x y ) )
                 = rp + rp 4
             }
-            67 → {  // remu
+            71 → {  // remu
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( rem_u x y ) )
                 = rp + rp 4
             }
-            68 → {  // mulw
+            72 → {  // mulw
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( sx32 * x y ) )
                 = rp + rp 4
             }
-            69 → {  // divw
+            73 → {  // divw
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( div_sw x y ) )
                 = rp + rp 4
             }
-            70 → {  // divuw
+            74 → {  // divuw
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( div_uw x y ) )
                 = rp + rp 4
             }
-            71 → {  // remw
+            75 → {  // remw
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( rem_sw x y ) )
                 = rp + rp 4
             }
-            72 → {  // remuw
+            76 → {  // remuw
                 : i x ( hg h & >> w0 24 31 )
                 : i y ( hg h & >> w0 32 31 )
                 ( hs h & >> w0 16 63 ( rem_uw x y ) )
                 = rp + rp 4
             }
-            73 → {  // lr.w
+            77 → {  // lr.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_R ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
-                ( hs h H_RES t )
+                ( hs h H_RES ea )
                 ( hs h H_RES_SIZE 4 )
                 ( hs h & >> w0 16 63 ( win_ld4s w t ) )
                 = rp + rp 4
             }
-            74 → {  // sc.w
+            78 → {  // sc.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
-                : b held & == ( hg h H_RES ) t == ( hg h H_RES_SIZE ) 4
+                : b held & == ( hg h H_RES ) ea == ( hg h H_RES_SIZE ) 4
                 ? held { ( win_st4 w t ( hg h & >> w0 32 31 ) ) } {}
                 ( hs h H_RES -1 )
                 ( hs h & >> w0 16 63 ? held 0 1 )
                 = rp + rp 4
             }
-            75 → {  // amoswap.w
+            79 → {  // amoswap.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
@@ -682,7 +698,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            76 → {  // amoadd.w
+            80 → {  // amoadd.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
@@ -692,7 +708,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            77 → {  // amoxor.w
+            81 → {  // amoxor.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
@@ -702,7 +718,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            78 → {  // amoand.w
+            82 → {  // amoand.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
@@ -712,7 +728,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            79 → {  // amoor.w
+            83 → {  // amoor.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
@@ -722,7 +738,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            80 → {  // amomin.w
+            84 → {  // amomin.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
@@ -732,7 +748,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            81 → {  // amomax.w
+            85 → {  // amomax.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
@@ -742,7 +758,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            82 → {  // amominu.w
+            86 → {  // amominu.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
@@ -752,7 +768,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            83 → {  // amomaxu.w
+            87 → {  // amomaxu.w
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 4 )
                 ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
@@ -762,26 +778,26 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            84 → {  // lr.d
+            88 → {  // lr.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_R ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
-                ( hs h H_RES t )
+                ( hs h H_RES ea )
                 ( hs h H_RES_SIZE 8 )
                 ( hs h & >> w0 16 63 ( win_ld8s w t ) )
                 = rp + rp 4
             }
-            85 → {  // sc.d
+            89 → {  // sc.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
-                : b held & == ( hg h H_RES ) t == ( hg h H_RES_SIZE ) 8
+                : b held & == ( hg h H_RES ) ea == ( hg h H_RES_SIZE ) 8
                 ? held { ( win_st8 w t ( hg h & >> w0 32 31 ) ) } {}
                 ( hs h H_RES -1 )
                 ( hs h & >> w0 16 63 ? held 0 1 )
                 = rp + rp 4
             }
-            86 → {  // amoswap.d
+            90 → {  // amoswap.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
@@ -791,7 +807,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            87 → {  // amoadd.d
+            91 → {  // amoadd.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
@@ -801,7 +817,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            88 → {  // amoxor.d
+            92 → {  // amoxor.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
@@ -811,7 +827,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            89 → {  // amoand.d
+            93 → {  // amoand.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
@@ -821,7 +837,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            90 → {  // amoor.d
+            94 → {  // amoor.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
@@ -831,7 +847,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            91 → {  // amomin.d
+            95 → {  // amomin.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
@@ -841,7 +857,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            92 → {  // amomax.d
+            96 → {  // amomax.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
@@ -851,7 +867,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            93 → {  // amominu.d
+            97 → {  // amominu.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
@@ -861,7 +877,7 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            94 → {  // amomaxu.d
+            98 → {  // amomaxu.d
                 : i ea ( hg h & >> w0 24 31 )
                 : i t ( tlb_find h H_TLB_W ea 8 )
                 ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
@@ -871,20 +887,20 @@ $ `../fp.nu`
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            95 → {  // flw
+            99 → {  // flw
                 : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 4 )
                 ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 ( hs h + H_F & >> w0 16 31 ( box4 ( win_ld4s w t ) ) )
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            96 → {  // fsw
+            100 → {  // fsw
                 : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 4 )
                 ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 ( win_st4 w t ( hg h + H_F & >> w0 32 31 ) )
                 = rp + rp 4
             }
-            97 → {  // fmadd.s
+            101 → {  // fmadd.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -894,7 +910,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            98 → {  // fmsub.s
+            102 → {  // fmsub.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -904,7 +920,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            99 → {  // fnmsub.s
+            103 → {  // fnmsub.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -914,7 +930,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            100 → {  // fnmadd.s
+            104 → {  // fnmadd.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -924,7 +940,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            101 → {  // fadd.s
+            105 → {  // fadd.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -933,7 +949,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            102 → {  // fsub.s
+            106 → {  // fsub.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -942,7 +958,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            103 → {  // fmul.s
+            107 → {  // fmul.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -951,7 +967,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            104 → {  // fdiv.s
+            108 → {  // fdiv.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -960,7 +976,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            105 → {  // fsqrt.s
+            109 → {  // fsqrt.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -968,7 +984,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            106 → {  // fsgnj.s
+            110 → {  // fsgnj.s
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -976,7 +992,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            107 → {  // fsgnjn.s
+            111 → {  // fsgnjn.s
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -984,7 +1000,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            108 → {  // fsgnjx.s
+            112 → {  // fsgnjx.s
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -992,7 +1008,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            109 → {  // fmin.s
+            113 → {  // fmin.s
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1000,7 +1016,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            110 → {  // fmax.s
+            114 → {  // fmax.s
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1008,7 +1024,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            111 → {  // fle.s
+            115 → {  // fle.s
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1016,7 +1032,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            112 → {  // flt.s
+            116 → {  // flt.s
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1024,7 +1040,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            113 → {  // feq.s
+            117 → {  // feq.s
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1032,7 +1048,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            114 → {  // fcvt.w.s
+            118 → {  // fcvt.w.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1040,7 +1056,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            115 → {  // fcvt.wu.s
+            119 → {  // fcvt.wu.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1048,7 +1064,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            116 → {  // fcvt.l.s
+            120 → {  // fcvt.l.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1056,7 +1072,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            117 → {  // fcvt.lu.s
+            121 → {  // fcvt.lu.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1064,7 +1080,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            118 → {  // fcvt.s.w
+            122 → {  // fcvt.s.w
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h & >> w0 24 31 )
@@ -1072,7 +1088,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            119 → {  // fcvt.s.wu
+            123 → {  // fcvt.s.wu
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h & >> w0 24 31 )
@@ -1080,7 +1096,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            120 → {  // fcvt.s.l
+            124 → {  // fcvt.s.l
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h & >> w0 24 31 )
@@ -1088,7 +1104,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            121 → {  // fcvt.s.lu
+            125 → {  // fcvt.s.lu
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h & >> w0 24 31 )
@@ -1096,52 +1112,52 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            122 → {  // fclass.s
+            126 → {  // fclass.s
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 ( hs h & >> w0 16 63 ( f32_class x ) )
                 = rp + rp 4
             }
-            123 → {  // fmv.x.w
+            127 → {  // fmv.x.w
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 ( hs h & >> w0 16 63 ( sx32 x ) )
                 = rp + rp 4
             }
-            124 → {  // fmv.w.x
+            128 → {  // fmv.w.x
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h & >> w0 24 31 )
                 ( hs h + H_F & >> w0 16 31 ( box32 x ) )
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            125 → {  // fld
+            129 → {  // fld
                 : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 8 )
                 ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 ( hs h + H_F & >> w0 16 31 ( box8 ( win_ld8s w t ) ) )
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            187 → {  // fld, compressed
+            191 → {  // fld, compressed
                 : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 8 )
                 ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 ( hs h + H_F & >> w0 16 31 ( box8 ( win_ld8s w t ) ) )
                 ( hs h H_FS 3 )
                 = rp + rp 2
             }
-            126 → {  // fsd
+            130 → {  // fsd
                 : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 8 )
                 ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 ( win_st8 w t ( hg h + H_F & >> w0 32 31 ) )
                 = rp + rp 4
             }
-            188 → {  // fsd, compressed
+            192 → {  // fsd, compressed
                 : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 8 )
                 ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 ( win_st8 w t ( hg h + H_F & >> w0 32 31 ) )
                 = rp + rp 2
             }
-            127 → {  // fmadd.d
+            131 → {  // fmadd.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1151,7 +1167,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            128 → {  // fmsub.d
+            132 → {  // fmsub.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1161,7 +1177,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            129 → {  // fnmsub.d
+            133 → {  // fnmsub.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1171,7 +1187,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            130 → {  // fnmadd.d
+            134 → {  // fnmadd.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1181,7 +1197,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            131 → {  // fadd.d
+            135 → {  // fadd.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1190,7 +1206,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            132 → {  // fsub.d
+            136 → {  // fsub.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1199,7 +1215,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            133 → {  // fmul.d
+            137 → {  // fmul.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1208,7 +1224,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            134 → {  // fdiv.d
+            138 → {  // fdiv.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1217,7 +1233,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            135 → {  // fsqrt.d
+            139 → {  // fsqrt.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1225,7 +1241,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            136 → {  // fsgnj.d
+            140 → {  // fsgnj.d
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1233,7 +1249,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            137 → {  // fsgnjn.d
+            141 → {  // fsgnjn.d
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1241,7 +1257,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            138 → {  // fsgnjx.d
+            142 → {  // fsgnjx.d
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1249,7 +1265,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            139 → {  // fmin.d
+            143 → {  // fmin.d
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1257,7 +1273,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            140 → {  // fmax.d
+            144 → {  // fmax.d
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1265,7 +1281,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            141 → {  // fle.d
+            145 → {  // fle.d
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1273,7 +1289,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            142 → {  // flt.d
+            146 → {  // flt.d
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1281,7 +1297,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            143 → {  // feq.d
+            147 → {  // feq.d
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 : i y ( hg h + H_F & >> w0 32 31 )
@@ -1289,7 +1305,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            144 → {  // fcvt.w.d
+            148 → {  // fcvt.w.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1297,7 +1313,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            145 → {  // fcvt.wu.d
+            149 → {  // fcvt.wu.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1305,7 +1321,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            146 → {  // fcvt.l.d
+            150 → {  // fcvt.l.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1313,7 +1329,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            147 → {  // fcvt.lu.d
+            151 → {  // fcvt.lu.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1321,7 +1337,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            148 → {  // fcvt.d.w
+            152 → {  // fcvt.d.w
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h & >> w0 24 31 )
@@ -1329,7 +1345,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            149 → {  // fcvt.d.wu
+            153 → {  // fcvt.d.wu
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h & >> w0 24 31 )
@@ -1337,7 +1353,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            150 → {  // fcvt.d.l
+            154 → {  // fcvt.d.l
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h & >> w0 24 31 )
@@ -1345,7 +1361,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            151 → {  // fcvt.d.lu
+            155 → {  // fcvt.d.lu
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h & >> w0 24 31 )
@@ -1353,13 +1369,13 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            152 → {  // fclass.d
+            156 → {  // fclass.d
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 ( hs h & >> w0 16 63 ( f64_class x ) )
                 = rp + rp 4
             }
-            153 → {  // fcvt.s.d
+            157 → {  // fcvt.s.d
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1367,7 +1383,7 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            154 → {  // fcvt.d.s
+            158 → {  // fcvt.d.s
                 : i rm ( fp_rm h & >> w0 45 7 )
                 ? < rm 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
@@ -1375,13 +1391,13 @@ $ `../fp.nu`
                 ( hs h H_FS 3 )
                 = rp + rp 4
             }
-            155 → {  // fmv.x.d
+            159 → {  // fmv.x.d
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h + H_F & >> w0 24 31 )
                 ( hs h & >> w0 16 63 x )
                 = rp + rp 4
             }
-            156 → {  // fmv.d.x
+            160 → {  // fmv.d.x
                 ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
                 : i x ( hg h & >> w0 24 31 )
                 ( hs h + H_F & >> w0 16 31 x )

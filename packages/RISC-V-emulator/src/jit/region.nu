@@ -33,6 +33,8 @@ $ `../decode.nu`
 : Region {
     i entry
     b bold  // may a loop take for granted what is tested on the way in?
+    b halves  // do guest addresses reach below zero? On a system machine
+    ( Vec i ) unmet  // where branches lead that has never run and is left out
     // instructions, in the order of their addresses
     ( Vec i ) pc
     ( Vec i ) w
@@ -47,7 +49,7 @@ $ `../decode.nu`
     ( Vec i ) term
     ( Vec i ) taken
     ( Vec i ) next
-    ( Vec i ) preds  // ways in: edges, and the region's entry
+    ( Vec i ) preds  // ways in: edges, and the region's entry when it is one (rg_late)
     ( Vec i ) from_lo  // the first and the last block an edge comes from
     ( Vec i ) from_hi
     // the innermost loop's head, -1 outside loops, and how deep it is
@@ -63,9 +65,9 @@ $ `../decode.nu`
     ( Vec i ) cost  // the most instructions to the next check of the budget
 }
 
-@ region_new i from b bold → Region {
+@ region_new i from b bold b halves → Region {
     ^ @ Region {
-        from bold ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        from bold halves ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
     }
 }
@@ -148,10 +150,20 @@ inline @ rg_bit i r → i { ^ << 1 & r 63 }
     ^ ! | | == cl CL_CONST == cl CL_PCREL | & >= cl CL_ALUI <= cl CL_FENCE & >= cl CL_MUL <= cl CL_REMW
 }
 
+// Is pc where no code is generated for?
+@ rg_outside Machine m i pc → b {
+    ? != ( ctl m M_SYSTEM ) 0 { ^ | < pc - 0 VIEW_HALF >= pc VIEW_HALF } {}
+    ^ | < pc 0 >= pc ( hg . m hart H_TOP )
+}
+
 // ── finding the region ──────────────────────────────────────────
 
-@ region_find Machine m i from b bold → Region {
-    : Region r ( region_new from bold )
+// Find the region of `from`. With `met` it leaves out what the interpreter has
+// passed by so far: that most often never runs, like the way an error takes,
+// and would make the region larger and its loops harder. Behind a loop nothing
+// has run because the loop is not over, and there it says nothing.
+@ region_find Machine m i from b bold b met → Region {
+    : Region r ( region_new from bold != ( ctl m M_SYSTEM ) 0 )
     : i base - from RG_REACH
     // per halfword of the window: 1 an instruction starts here, 2 it starts
     // a block, 4 it has been looked at
@@ -164,12 +176,19 @@ inline @ rg_bit i r → i { ^ << 1 & r 63 }
     ( vec_put [u] mark lo 2 )
     : ~ i count 0
     : ~ i head 0
+    // where jumps back lead, and each branch away from what has run: where
+    // its stretch of code starts, the branch, and where it leads
+    : ( Vec i ) back ( vec_new [i] )
+    : ( Vec i ) away ( vec_new [i] )
     ~ < head ( vec_len [i] todo ) {
-        : ~ i pc ( iv_at todo head )
+        : i start ( iv_at todo head )
+        : ~ i pc start
         = head + head 1
         ~ T {
             : i h / - pc base 2
             ? | | < pc base >= h RG_REACH != 0 & ( __mark_at mark h ) 1 { break } {}
+            // no region holds both the highest and the lowest address
+            ? | ( rg_outside m pc ) < ^^ pc from 0 { break } {}
             ? >= count RG_MAX { break } {}
             : Ins n ( decode ( rg_fetch_code m pc ) )
             : i op ( ins_op n )
@@ -180,23 +199,47 @@ inline @ rg_bit i r → i { ^ << 1 & r 63 }
             : i end ? == op 0 T_STEP ( rg_ends op n )
             : i on + pc ( ins_len n )
             ? == end -1 { = pc on continue } {}
-            ? | == end T_BRANCH == end T_JUMP { ( __leader mark todo base + pc . n imm ) } {}
-            ? | | == end T_BRANCH == end T_CALL == end T_ICALL { ( __leader mark todo base on ) } {}
+            : i to + pc . n imm
+            : b choosy & met ( code_met m pc )
+            ? | == end T_BRANCH == end T_JUMP {
+                ? <= to pc { ( vec_push [i] back to ) } {}
+                ? & & choosy == end T_BRANCH ! ( code_met m to ) { ( vec_push [i] away start ) ( vec_push [i] away pc ) ( vec_push [i] away to ) } {}
+                ( __leader m r choosy mark todo base to )
+            } {}
+            ? | | == end T_BRANCH == end T_CALL == end T_ICALL {
+                ( __leader m r & choosy ! & == end T_BRANCH < to pc mark todo base on )
+            } {}
             break
         }
+        ? == head ( vec_len [i] todo ) { ( __loops_ends m r mark todo base back away ) } {}
     }
     ( __collect m r mark base lo hi )
     ( __link r )
     ( __loops r )
+    ? ( rg_late r ) { : i e0 ( rg_block_at r from ) ( vec_put [i] . r preds e0 - ( iv_at . r preds e0 ) 1 ) } {}
     ( __sets r )
     ( __liveness r )
     ( __costs r )
     ^ r
 }
 
+// A loop that asks at its start whether to go on leaves by a branch that has
+// not been taken yet, because the loop is not over: that way belongs to the
+// region like what comes after any loop.
+@ __loops_ends Machine m Region r ( Vec u ) mark ( Vec i ) todo i base ( Vec i ) back ( Vec i ) away → v {
+    : ~ i k 0
+    ~ < k ( vec_len [i] away ) {
+        ~ to back {
+            ? & <= ( iv_at away k ) to <= to ( iv_at away + k 1 ) { ( __leader m r F mark todo base ( iv_at away + k 2 ) ) } {}
+        }
+        = k + k 3
+    }
+}
+
 @ __mark_at ( Vec u ) mark i h → i { ^ # i ( vec_at [u] mark h ) }
 
-@ __leader ( Vec u ) mark ( Vec i ) todo i base i pc → v {
+@ __leader Machine m Region r b choosy ( Vec u ) mark ( Vec i ) todo i base i pc → v {
+    ? & choosy ! ( code_met m pc ) { ( vec_push [i] . r unmet pc ) ^ v } {}
     : i h / - pc base 2
     ? | < pc base >= h RG_REACH { ^ v } {}
     ? == 0 & ( __mark_at mark h ) 2 {
@@ -303,6 +346,27 @@ inline @ rg_bit i r → i { ^ << 1 & r 63 }
     ? > from ( iv_at . r from_hi to ) { ( vec_put [i] . r from_hi to from ) } {}
 }
 
+// Does the region's own entry lie in a loop that has a way in from outside,
+// too? Then it is no way in like that one, which knows more, but a side door:
+// what the loop takes for granted is tested there, and it is written last.
+@ rg_late Region r → b {
+    : i e0 ( rg_block_at r . r entry )
+    ? | ! . r bold < e0 0 { ^ F } {}
+    : i h ( iv_at . r loop e0 )
+    ? < h 0 { ^ F } {}
+    : i end ( iv_at . r loop_end h )
+    : ~ i b0 0
+    ~ < b0 ( rg_blocks r ) {
+        ? & | < b0 h > b0 end <= ( iv_at . r term b0 ) T_JUMP {
+            : i a ( iv_at . r taken b0 )
+            : i c ( iv_at . r next b0 )
+            ? | & >= a h <= a end & >= c h <= c end { ^ T } {}
+        } {}
+        = b0 + b0 1
+    }
+    ^ F
+}
+
 // Is there a way into block b0, one of the loop headed by h, from outside
 // the loop?
 @ rg_enters Region r i h i b0 → b {
@@ -406,4 +470,10 @@ inline @ rg_bit i r → i { ^ << 1 & r 63 }
         ( vec_put [i] . r cost b0 + far ? == t T_STEP - own 1 own )
         = b0 - b0 1
     }
+}
+
+// Was pc left out because it has never run?
+@ rg_unmet Region r i pc → b {
+    ~ x . r unmet { ? == x pc { ^ T } {} }
+    ^ F
 }

@@ -112,14 +112,14 @@ $ `../fp.nu`
 = rp + rp $len
 @arm fence,fence_i
 = rp + rp $len
-@arm ecall,ebreak,csr,csri
+@arm ecall,ebreak,csr,csri,sret,mret,wfi,sfence
 = why WHY_SLOW
 break
 @arm lr
 : i ea $x
 : i t ( tlb_find h H_TLB_R ea $1 )
 ? | < t 0 != & ea - $1 1 0 { = why WHY_SLOW break } {}
-( hs h H_RES t )
+( hs h H_RES ea )
 ( hs h H_RES_SIZE $1 )
 ( hs h $d ( win_ld$1s w t ) )
 = rp + rp $len
@@ -127,7 +127,7 @@ break
 : i ea $x
 : i t ( tlb_find h H_TLB_W ea $1 )
 ? | < t 0 != & ea - $1 1 0 { = why WHY_SLOW break } {}
-: b held & == ( hg h H_RES ) t == ( hg h H_RES_SIZE ) $1
+: b held & == ( hg h H_RES ) ea == ( hg h H_RES_SIZE ) $1
 ? held { ( win_st$1 w t $y ) } {}
 ( hs h H_RES -1 )
 ( hs h $d ? held 0 1 )

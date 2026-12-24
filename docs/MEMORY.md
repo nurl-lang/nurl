@@ -986,6 +986,16 @@ vec_at p 0 )`, then `( vec_push [u] e 1 )`) ends, at the call, the
 caller's views into that element's buffer, as the same push written in
 place does; its handles of the elements stay.
 
+A function whose body uses raw memory is not followed statement by
+statement. What it does to a parameter is taken for all of the buffers in
+the fields it names: `unsafe @ grow Res r → v { … ( string_push_str . r name
+x ) }` ends the caller's views of `r`'s `name`, and not those of another
+field the body does not name. A body that names `r` whole ends them all.
+
+A borrow of a place shares what is stored there later through another name.
+After `: ~ P k . o p` and `: ~ P y . o p`, a view put into `. k v` is one `y`
+holds too, and it must outlive every read of `y`.
+
 The same holds wherever the element comes from. A value lent out of a
 binding and handed straight to a callee that grows or clears it — an
 element of an element (`( vec_reserve [u] ( vec_at ( vec_at w 0 ) 0 ) n
@@ -2641,9 +2651,17 @@ are dropped, moved and copied by the same rules:
   its type and however the binding came by it: read by name, through a
   `?` or a `??`, or out of a call that lends the field. A copy that
   borrows (`: ~ P b p` of a parameter `p`) has nothing to hand over: the
-  value stays with `p`'s owner, and the binding goes on reading it. The
-  program tells it by what the value owns, so of several bindings that
-  may hold it, the first one made that does takes it. A
+  value stays with `p`'s owner, and the binding goes on reading it. So
+  does what reads a field of a copy a call lent (`: ~ P b ( id q )`)
+  through a call or a `?`, or by a `: ~` name; a binding that names the
+  field (`: String r . b name`) takes the value over there, and the copy
+  has to be written back. The same holds on the runs a copy borrows
+  where it owns its value on others (`? c { = b ( mk ) } {}`). The new
+  value of the field is the copy's own on every run, and is released
+  with it; a closure may not store one into a copy, which nothing would
+  release. The program tells the binding that holds the old value by
+  what the value owns, so of several bindings that may hold it, the
+  first one made that does takes it. A
   `sink` handed the binding takes the field over (a String, Vec or
   handle field, emptied where it lives). The field is then moved, as one
   handed to the `sink` directly is (§2.1): using it is an error until it

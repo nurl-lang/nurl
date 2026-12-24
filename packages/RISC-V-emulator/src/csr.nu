@@ -1,11 +1,14 @@
 // src/csr.nu — the control and status registers.
 
+$ `stdlib/std/time.nu`
 $ `machine.nu`
 $ `code.nu`
+$ `priv.nu`
 
 : i CSR_FFLAGS 1
 : i CSR_FRM 2
 : i CSR_FCSR 3
+: i CSR_MIP 836
 : i CSR_CYCLE 3072
 : i CSR_TIME 3073
 : i CSR_INSTRET 3074
@@ -19,9 +22,10 @@ $ `code.nu`
         : i f ( hg h H_FCSR )
         ^ ?? num { 1 → & f 31 2 → & >> f 5 7 _ → & f 255 }
     } {}
+    ? != ( ctl m M_SYSTEM ) 0 { ^ ( system_csr_read m num ) } {}
     ?? num {
         3072 → { ^ ( retired_now m ) }
-        3073 → { ^ + ( hg h H_TIME_BASE ) / ( retired_now m ) TIME_DIV }
+        3073 → { ^ ( ticks_now m ) }
         3074 → { ^ ( retired_now m ) }
         _ → {}
     }
@@ -38,12 +42,20 @@ $ `code.nu`
         ( hs h H_FS 3 )
         ^ v
     } {}
+    ? != ( ctl m M_SYSTEM ) 0 { ( system_csr_write m num x ) ^ v } {}
     ( raise_illegal m )
 }
 
 // Instructions retired up to the one running now. The loop stores its
 // count before it calls anything that asks.
 @ retired_now Machine m → i { ^ - + ( hg . m hart H_RETIRED ) ( hg . m hart H_LIMIT ) ( hg . m hart H_CNT ) }
+
+// The clock, in ticks of 10 MHz: the host's, or, for a machine whose runs
+// are to repeat, one that follows from the instructions retired.
+@ ticks_now Machine m → i {
+    : i base ( hg . m hart H_TIME_BASE )
+    ^ + base ? != ( ctl m M_HOST_CLOCK ) 0 / ( monotonic_ns ) 100 / ( retired_now m ) TIME_DIV
+}
 
 // CSRRW, CSRRS and CSRRC (`how` is P_RW, P_RS or P_RC), the old value.
 // `src` is the source field: with it 0, the last two write nothing; with a
@@ -53,6 +65,8 @@ $ `code.nu`
     ? != ( hg . m hart H_STOP ) 0 { ^ 0 } {}
     ? == how P_RW { ( csr_write m num val ) ^ old } {}
     ? == src 0 { ^ old } {}
-    ( csr_write m num ? == how P_RS | old val & old ~ val )
+    // the interrupt lines show in mip, but are none of what a write changes
+    : i base ? == num CSR_MIP ( hg . m hart H_MIP ) old
+    ( csr_write m num ? == how P_RS | base val & base ~ val )
     ^ old
 }

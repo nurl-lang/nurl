@@ -16,5 +16,10 @@ unsafe @ guest_arena i size Win guest i fault_stub → Arena {
     ^ ( arena_new size ( win_reservation guest ) ( win_reserved guest ) fault_stub )
 }
 
+// The same for code that works on views of a machine's memory.
+unsafe @ view_arena i size Views views i fault_stub → Arena {
+    ^ ( arena_new size ( views_reservation views ) ( views_reserved views ) fault_stub )
+}
+
 // Run the code at offset `at`, through the arena's `enter`, on a hart.
 unsafe @ guest_run Arena a i enter Hart h i at → v { ( arena_run a enter # *u . h p at ) }

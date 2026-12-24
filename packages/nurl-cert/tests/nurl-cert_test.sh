@@ -6117,6 +6117,14 @@ if grep -q 'outHolds := \[(' "$MK/oh.cert/Program.lean" \
     ok "an assumed function's outHolds: the refused program's bundle verifies"
 else bad "an assumed function's outHolds: the refused program's bundle verifies"; grep FAIL "$MK/ohv.out" | sed 's/^/        /'; fi
 
+# A machine with no Lean: certify fails, says what is missing and what to
+# install, and writes no certificate.
+printf '@ main → i { ^ 0 }\n' > "$MK/nolean.nu"
+env -u LEAN LAKE=no-such-lake "$C" certify "$MK/nolean.nu" "${CA[@]}" --lean no-such-lean --out "$MK/nolean.cert" > "$MK/nolean.out" 2>&1; nrc=$?
+if [ "$nrc" = 1 ] && grep -q 'needs Lean 4 .*elan' "$MK/nolean.out" && [ ! -f "$MK/nolean.cert/Claims.lean" ]; then
+    ok "no Lean on the machine: certify says what to install"
+else bad "no Lean on the machine: certify says what to install (rc $nrc)"; head -4 "$MK/nolean.out" | sed 's/^/        /'; fi
+
 echo "== 6. the architecture map and graph.json (AGORA-1012, level 2)"
 G="$TMP/graph"; mkdir -p "$G"
 TB="$TMP/progs/thread_sends_on_a_channel_main_receives/thread_sends_on_a_channel_main_receives.cert"
