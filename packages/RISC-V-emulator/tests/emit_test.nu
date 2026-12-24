@@ -34,7 +34,7 @@ $ `../src/linux.nu`
             ( vec_put [i] seen cell pc )
             : ~ i bold 0
             ~ < bold 2 {
-                : Region r ( region_find m pc != bold 0 )
+                : Region r ( region_find m pc != bold 0 F )
                 ? >= ( rg_block_at r pc ) 0 {
                     : Em e ( emit_region r )
                     = regions + regions 1

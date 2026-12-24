@@ -29,8 +29,9 @@ $ `stdlib/core/slice.nu`
 raw : Cells { * i p i mask i span }
 
 // `lead` bytes no guest may reach lie on both sides of a window whose pages
-// have permissions of their own; 0 where the host gives none.
-raw : Win { * u p i mask i span i lead }
+// have permissions of their own; 0 where the host gives none. `fd` is the
+// descriptor of memory that can be seen elsewhere too, -1 for other memory.
+raw : Win { * u p i mask i span i lead i fd }
 
 raw : Hart { * i p i span }
 
@@ -72,7 +73,12 @@ raw @ __unblock * u p i span → v {
 
 % Drop Hart { unsafe @ drop Hart self → v { ( __unblock # *u . self p . self span ) } }
 
-% Drop Win { unsafe @ drop Win self → v { ( __unblock # *u - # i . self p . self lead . self span ) } }
+% Drop Win {
+    unsafe @ drop Win self → v {
+        ( __unblock # *u - # i . self p . self lead . self span )
+        ? >= . self fd 0 { ( nurl_vmem_shared_free . self fd ) } {}
+    }
+}
 
 // 2^log2 words, all zero (log2 from 3 to 40)
 unsafe @ cells_new i log2 → Cells {
@@ -100,8 +106,33 @@ unsafe @ win_new i log2 → Win {
     : ~ i lead GUARD
     : ~ i at ( __guarded n )
     ? == at 0 { = lead 0 = at # i ( __block n span ) } { = span + n * 2 GUARD }
-    ^ @ Win { # *u at - n 1 span lead }
+    ^ @ Win { # *u at - n 1 span lead -1 }
 }
+
+& `c` @ nurl_vmem_shared i n → i
+
+& `c` @ nurl_vmem_shared_free i fd → v
+
+& `c` @ nurl_vmem_map *u base i off i len i fd i from i how → i
+
+// The same without guard areas, and where the host can, of memory that Views
+// show too.
+unsafe @ win_new_shared i log2 → Win {
+    : i n << 1 ? < log2 12 12 ? > log2 46 46 log2
+    : ~ i span 0
+    : *u p ( __block n span )
+    ? == span 0 { ^ @ Win { p - n 1 0 0 -1 } } {}
+    : i fd ( nurl_vmem_shared n )
+    ? & >= fd 0 != ( nurl_vmem_map p 0 n fd 0 3 ) 0 {
+        // whatever that left behind, the whole block is open memory again
+        ( nurl_vmem_shared_free fd )
+        ( nurl_vmem_release p span )
+        ^ @ Win { ( __block n span ) - n 1 span 0 -1 }
+    } {}
+    ^ @ Win { p - n 1 span 0 fd }
+}
+
+@ win_is_shared Win w → b { ^ >= . w fd 0 }
 
 // The address of n open bytes with guard areas around them, 0 where the
 // host has none to give or gives pages no permissions.
@@ -261,4 +292,54 @@ unsafe @ win_write Win w i o ( Slice u ) src i from i n → v {
     : i have - ( slice_len [u] src ) from
     : i m ( __win_room . w mask o ? > n have have n )
     ? > m 0 { ( nurl_memcpy # s + # i . w p o # s + # i ( slice_data [u] src ) from m ) } {}
+}
+
+// ── views ───────────────────────────────────────────────────────
+
+// Ranges of host addresses with guard areas around, in which pages of one
+// window are shown wherever the guest's page tables have them. A view covers
+// all addresses Sv39 can translate, VIEW_HALF bytes on either side of zero.
+// Only generated code goes through one.
+raw : Views { * u p i n i span }
+
+: i VIEW_HALF 274877906944  // 2^38
+: i VIEW_STRIDE 1168231104512  // two halves and two times GUARD
+: i VIEW_ZERO 584115552256  // where in it the guest address 0 is
+
+% Drop Views { unsafe @ drop Views self → v { ? != . self span 0 { ( nurl_vmem_release . self p . self span ) } {} } }
+
+// n views with nothing in them; none at all where the host has no room
+unsafe @ views_new i n → Views {
+    : *u r ( nurl_vmem_reserve * n VIEW_STRIDE )
+    ^ ? == # i r 0 @ Views { r 0 0 } @ Views { r n * n VIEW_STRIDE }
+}
+
+@ views_ok Views v → b { ^ > . v n 0 }
+
+raw @ views_reservation Views v → *u { ^ . v p }
+
+@ views_reserved Views v → i { ^ . v span }
+
+// the host's address of the guest address 0 in view k
+unsafe @ view_at Views v i k → i { ^ + # i . v p + VIEW_ZERO * k VIEW_STRIDE }
+
+@ __view_has Views v i k i va i len → b { ^ & & & >= k 0 < k . v n >= va - 0 VIEW_HALF & & > len 0 <= len * 2 VIEW_HALF <= va - VIEW_HALF len }
+
+// Show [from, from + len) of the window at guest address va of view k, to
+// read (1) or to write, too (3). Whole pages.
+unsafe @ view_map Views v i k i va i len Win w i from i how → b {
+    ? | ! ( __view_has v k va len ) | | < from 0 > len + . w mask 1 > from - + . w mask 1 len { ^ F } {}
+    ^ == ( nurl_vmem_map . v p + VIEW_ZERO + * k VIEW_STRIDE va len . w fd from how ) 0
+}
+
+// Nothing is in [va, va + len) of view k any more.
+unsafe @ view_shut Views v i k i va i len → b {
+    ? ! ( __view_has v k va len ) { ^ F } {}
+    ^ == ( nurl_vmem_map . v p + VIEW_ZERO + * k VIEW_STRIDE va len -1 0 0 ) 0
+}
+
+// What may be done with what view k shows at [va, va + len): 1 or 3.
+unsafe @ view_protect Views v i k i va i len i how → b {
+    ? ! ( __view_has v k va len ) { ^ F } {}
+    ^ == ( nurl_vmem_protect . v p + VIEW_ZERO + * k VIEW_STRIDE va len how ) 0
 }
