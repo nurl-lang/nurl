@@ -224,17 +224,22 @@ $ `stdlib/core/slice.nu`
 // text feature. Returns a fresh object.
 @ __imp_norm_row Json row → Json {
     : Json out ( json_obj_new )
-    // (every member as it lies there: one whose name holds a zero byte cannot
-    // be asked for by name)
+    // Every member as it lies there: one whose name holds a zero byte cannot
+    // be asked for by name. Of members with one name the first counts, also
+    // when it is no field.
+    : Json seen ( json_obj_new )
     ( json_obj_each row \ s key Json v → v {
-        ? ( json_is_str v ) {
-            ?? ( __imp_cell ( json_str_data v ) ) {
-                T c → { ( json_obj_set out key c ) }
-                F _ → {}
+        ? ! ( json_obj_has seen key ) {
+            ( json_obj_set seen key @ Json { JNull } )
+            ? ( json_is_str v ) {
+                ?? ( __imp_cell ( json_str_data v ) ) {
+                    T c → { ( json_obj_set out key c ) }
+                    F _ → {}
+                }
+            } {
+                ? ( json_is_null v ) {} { ( json_obj_set out key ( json_clone v ) ) }
             }
-        } {
-            ? ( json_is_null v ) {} { ( json_obj_set out key ( json_clone v ) ) }
-        }
+        } {}
     } )
     ^ out
 }

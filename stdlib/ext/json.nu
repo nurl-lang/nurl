@@ -25,8 +25,9 @@
 // so the serializer's output is guaranteed valid JSON.
 //
 // JObj keeps its members in the order they were written or first set, and
-// finds one by its key in constant time however many there are. Keys are
-// compared whole, a zero byte (`"a\u0000b"`) included. Duplicate keys are
+// finds one by its key in constant time (std/dict.nu; by comparing every key
+// where the process gets no randomness for its hash key). Keys are compared
+// whole, a zero byte (`"a\u0000b"`) included. Duplicate keys are
 // preserved as-is by the parser (the JSON spec allows but does not mandate
 // handling); the accessor `json_obj_get` returns the first match in source
 // order, and `json_obj_set` replaces the first match in source order.

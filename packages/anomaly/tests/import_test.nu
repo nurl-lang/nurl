@@ -156,6 +156,12 @@ $ `src/dynamic.nu`
     // A name that holds a zero byte is a member as any other.
     : ImportParse odd ( import_parse `[{"a\\u0000b":3,"c":4}]` `json` )
     ( check & ( has_key odd 0 `a` ) ( has_key odd 0 `c` ) `json: a member whose name holds a zero byte is kept` )
+
+    // Of members with one name the first counts, a null too.
+    : ImportParse twice ( import_parse `[{"a":1,"a":2,"b":null,"b":2,"c":"-","c":3}]` `json` )
+    : String first ( cell twice 0 `a` )
+    ( check ( streq first `1` ) `json: of two members with one name the first is read` )
+    ( check & ! ( has_key twice 0 `b` ) ! ( has_key twice 0 `c` ) `json: also where the first is no field` )
 }
 
 @ test_jsonl → v {

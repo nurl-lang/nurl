@@ -5,7 +5,8 @@
 ### Fixed
 
 - **An imported JSON row is read member by member**, not by asking for each of
-  its names again: a member whose name holds a zero byte is found.
+  its names again: a member whose name holds a zero byte is found. Of members
+  with one name the first counts, as before.
 
 ## [0.36.11] — 2026-12-19
 
