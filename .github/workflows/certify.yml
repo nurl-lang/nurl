@@ -200,7 +200,7 @@ jobs:
       - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path, D.Rename, D.EmbCert, F and what they import)
         working-directory: formal
         # (F as certify-fmodel and lake-cache build it: the same build under the same cache key)
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
@@ -306,7 +306,7 @@ jobs:
       - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path, D.Rename, D.EmbCert, F and what they import)
         working-directory: formal
         # (F as certify-fmodel and lake-cache build it: the same build under the same cache key)
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
@@ -427,7 +427,7 @@ jobs:
         run: tools/formal_cache_prune.sh
       - name: Build F (and the checker's modules, as the job above builds them under the same cache key)
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
@@ -693,7 +693,7 @@ jobs:
         run: tools/formal_cache_prune.sh
       - name: Build the checker's modules and F
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
 
   # The one check of this workflow that main can require (AGORA-1070). It
   # runs whatever became of the jobs above and passes only when the jobs
