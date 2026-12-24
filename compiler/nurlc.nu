@@ -145344,6 +145344,23 @@ unsafe @ __jrnl_index_labels i m i cap i lsta i kinda i nl → v {
     }
 }
 
+// Does the push on line [p2, e) register nothing: is its destructor a select
+// that a consume flag answering no makes null? The runtime passes such a
+// push over. (mem_journal_push_userdrop writes the flag's load, the select
+// and the push one after another; the flags are settled by now, and folded
+// into the text only after this.)
+@ __jrnl_push_none i p0 i p1 i p2 i e → b {
+    ? == 0 g_fold_flags { ^ F } {}
+    : i c ( __fold_reg + p0 2 p1 )
+    ? | < c 0 ! ( __fold_at g_fold_end ` = load i1, ptr @.__nurl_` 25 ) { ^ F } {}
+    ? != 0 ( __fold_flag + g_fold_end 16 p1 ) { ^ F } {}
+    : i d ( __fold_reg + p1 2 p2 )
+    ? | < d 0 ! ( __fold_at g_fold_end ` = select i1 ` 13 ) { ^ F } {}
+    ? != c ( __fold_reg + g_fold_end 13 p2 ) { ^ F } {}
+    ? < ( __fold_find g_fold_end p2 `, ptr null` 10 0 ) 0 { ^ F } {}
+    ^ & ( __fold_last_arg p2 e ) == d ( __fold_reg g_fold_x e )
+}
+
 // Drop the registration of every handle binding that no panic can meet
 // while it is held, with its forgets. A registration is held on exactly
 // the paths from its push to a forget of the same slot, and a panic starts
@@ -145359,6 +145376,11 @@ unsafe @ __jrnl_index_labels i m i cap i lsta i kinda i nl → v {
 // of its forgets or pushes, whichever registration that one belongs to,
 // and no forget another registration still needs is ever removed (that
 // would leave the journal holding a stack slot past its frame).
+//
+// A push without a destructor registers nothing (__jrnl_push_none), so a
+// slot that has no other is blanked too, its forgets above all: an `inout`
+// parameter's slot is the caller's, and a forget left standing ended the
+// caller's registration (AGORA-1706).
 //
 // (It replaces a test that kept a registration whenever a call that may
 // panic stood anywhere between its push and the END of the function: in a
@@ -145455,7 +145477,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
     = k 0
     ~ < k nl {
         : i id . sid k
-        ? & == . kind k 1 != 0 . ok id {
+        ? & & == . kind k 1 != 0 . ok id ! & > k 1 ( __jrnl_push_none . lst - k 2 . lst - k 1 . lst k - . lst + k 1 1 ) {
             // The search from this push: paths stop at the slot's own forget
             // or push, a ret or an unreachable; a call that may panic, a
             // switch whose arms go on to later lines, a path off the end, or
