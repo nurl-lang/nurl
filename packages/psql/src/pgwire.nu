@@ -657,7 +657,7 @@ $ `stdlib/std/arc.nu`
 }
 
 // An integer: int2 / int4 / int8 / oid (bool as 0 / 1), or a text cell
-// that is one.
+// (a numeric included) that is one of 64 bits. F for any other.
 @ pg_row_i PgResult r i row i col → ?i {
     : PgCellAt at ( __pg_cell r row col )
     : i n . at len
@@ -781,19 +781,27 @@ $ `stdlib/std/arc.nu`
 }
 
 // ── text forms ────────────────────────────────────────────────────
-// A whole view that is a decimal integer (an optional sign, digits).
+// A whole view that is a decimal integer (an optional sign, digits) of 64
+// bits. F for any other, one that does not fit included.
 @ pgw_parse_int ( Slice u ) b → ?i {
     : i n ( slice_len [u] b )
     : ~ i k 0
     ? & > n 0 | == ( slice_byte b 0 ) 45 == ( slice_byte b 0 ) 43 { = k 1 } {}
     ? >= k n { ^ @ ?i { F 0 } } {}
+    : b neg == ( slice_byte b 0 ) 45
+    // Summed below zero, where the range is one longer. The last digit -(2^63)
+    // / 10 leaves room for is 8 below zero, and 7 above it.
+    : i last ? neg 8 7
+    : ~ i x 0
     : ~ i j k
     ~ < j n {
-        : i ch ( slice_byte b j )
-        ? | < ch 48 > ch 57 { ^ @ ?i { F 0 } } {}
+        : i d - ( slice_byte b j ) 48
+        ? | < d 0 > d 9 { ^ @ ?i { F 0 } } {}
+        ? | < x -922337203685477580 & == x -922337203685477580 > d last { ^ @ ?i { F 0 } } {}
+        = x - * x 10 d
         = j + j 1
     }
-    ^ @ ?i { T ( slice_parse_int b ) }
+    ^ @ ?i { T ? neg x - 0 x }
 }
 
 // A whole view that is a number: digits with an optional point and
