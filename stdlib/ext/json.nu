@@ -1569,7 +1569,7 @@ $ `stdlib/std/utf8.nu`
 // ownership while keeping the original.
 
 @ __js_clone_string String src → String {
-    ^ ( string_from ( string_data src ) )
+    ^ ( string_clone src )
 }
 
 // ── Lenient leaf unwrappers ─────────────────────────────────────────

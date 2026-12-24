@@ -188,7 +188,7 @@ $ `stdlib/core/slice.nu`
 // identifier for every function's entry block — the resulting
 // `%entry` register collides with `entry:` and refuses to emit.
 @ __dep_from_entry TomlEntry ent → !Dep ManifestErr {
-    : String name ( string_from ( string_data . ent key ) )
+    : String name ( string_clone . ent key )
     : ~ String path ( string_new )
     : ~ String version ( string_new )
     : ~ String registry ( string_new )
@@ -196,7 +196,7 @@ $ `stdlib/core/slice.nu`
         TStr sv → {
             // Bare version string → registry dep against the default
             // registry. Copy as version, leave path + registry empty.
-            = version ( string_from ( string_data sv ) )
+            = version ( string_clone sv )
         }
         TTable _ → {
             // Inline table form — pull path + version + registry.

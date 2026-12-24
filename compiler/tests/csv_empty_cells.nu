@@ -77,6 +77,18 @@ $ `stdlib/ext/csv.nu`
     ?? ( read_file path ) { T t → { ( show ( string_data t ) ) } F _ → { ( nurl_println `no file` ) } }
     // …and so do rows written into a text
     ?? ( csv_parse ( string_from `a\n""\nb\n"x,1",\n` ) ) { T rows → { ( nurl_print ( string_data ( csv_write rows ) ) ) } F _ → {} }
+    // a zero byte is a byte of its cell, for the reader and the table alike
+    : String zero ( string_from `h,k\na` )
+    ( string_push_char zero 0 )
+    ( string_push_str zero `b,1\n` )
+    : CSVReader zr ( csv_reader_new ( string_clone zero ) )
+    : ~ b more T
+    ~ more {
+        ?? ( csv_reader_next zr ) {
+            T cells → { ( nurl_println_int ( string_len ( vec_at [String] cells 0 ) ) ) }
+            F _ → { = more F }
+        }
+    }
     // a dialect without a quote says what it cannot hold
     ( nurl_println ? ( csv_table_write one path ( csv_dialect_unquoted ) ) `written` `not written` )
     ( nurl_println ? ( csv_table_write t path ( csv_dialect_unquoted ) ) `written` `not written` )

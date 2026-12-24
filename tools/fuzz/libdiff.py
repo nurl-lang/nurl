@@ -711,30 +711,36 @@ def build(out, sanitize):
 
 
 def run(program, name, cases, limit):
-    """findings as (operation, note, answer, its requests), and how many cases were answered"""
+    """findings as (operation, note, answer, its requests), how many answers were compared, and how many of them agreed"""
     env = {"PATH": os.environ.get("PATH", ""), "LSAN_OPTIONS": "use_stacks=0:use_registers=0"}
     text_in = "".join(line + "\n" for _, line, _, _ in cases)
+    found = []
     try:
         p = subprocess.run([program], input=text_in.encode(), capture_output=True, env=env, timeout=limit)
+        out, code, err = p.stdout, p.returncode, p.stderr
     except subprocess.TimeoutExpired as e:
-        done = max(0, (e.stdout or b"").count(b"\n"))
-        return [(name, "the program did not end within %d s" % limit, "%d answers to %d cases" % (done, len(cases)), text_in)], done
-    answers = p.stdout.decode(errors="replace").split("\n")
-    found = []
-    if len(answers) != len(cases) + 1 and not (p.returncode or p.stderr):
+        # (what it answered until then is compared, but for a line it had not finished)
+        out, code, err = (e.stdout or b"")[:(e.stdout or b"").rfind(b"\n") + 1], 0, b""
+        cases = cases[:out.count(b"\n")]
+        found.append((name, "the program did not end within %d s" % limit, "%d answers to %d cases" % (len(cases), text_in.count("\n")), text_in))
+    answers = out.decode(errors="replace").split("\n")
+    if len(answers) != len(cases) + 1 and not (code or err):
         found.append((name, "the program ended without a word", "%d answers to %d cases" % (len(answers) - 1, len(cases)), text_in))
-    if p.returncode or p.stderr:
+    if code or err:
         # (the program ended at the case whose answer is the first one missing)
         at = min(len(answers) - 1, len(cases) - 1)
-        found.append((name, "the program ended with %d, near: %s" % (p.returncode, cases[at][1][:300]), p.stderr.decode(errors="replace")[:1500], text_in))
+        found.append((name, "the program ended with %d, near: %s" % (code, cases[at][1][:300]), err.decode(errors="replace")[:1500], text_in))
         cases = cases[:at]
-    for (op, request, want, note), a in zip(cases, answers):
+    agreed = compared = 0
+    for (op, request, want, note), a in zip(cases, answers[:-1]):
+        compared += 1
         try:
             ok = a == want if isinstance(want, str) else want(a)
         except Exception as e:  # the answer is not of the form a check reads
             ok, a = False, "%s  (%s: %s)" % (a[:200], type(e).__name__, str(e)[:80])
-        if not ok: found.append((op, note, a, request + "\n"))
-    return found, min(len(cases), len(answers) - 1)
+        if ok: agreed += 1
+        else: found.append((op, note, a, request + "\n"))
+    return found, compared, agreed
 
 
 def readable(a):
@@ -763,21 +769,25 @@ def main():
     names = [n for n in a.only.split(",") if n] or list(GROUPS)
     for n in names:
         if n not in GROUPS: ap.error("no group %r (--list)" % n)
-    counts, findings, answered = {}, [], 0
+    counts, findings, answered, passed = {}, [], 0, 0
     with tempfile.TemporaryDirectory() as tmp:
         program = a.program or os.path.join(tmp, "libdiff")
         if not a.program: build(program, not a.no_sanitize)
         for name in names:
             g = Gen("%d/%s" % (a.seed, name), a.n)
             GROUPS[name](g)
-            found, done = run(program, name, g.cases, a.timeout)
+            found, done, agreed = run(program, name, g.cases, a.timeout)
+            passed += agreed
             wrong = collections.OrderedDict()
             for op, _, _, requests in found: wrong.setdefault(op, []).append(requests)
             for op, requests in wrong.items():
-                pathlib.Path(a.out).mkdir(parents=True, exist_ok=True)
                 saved = pathlib.Path(a.out) / ("libdiff_s%d_%s_%s.txt" % (a.seed, name, re.sub(r"\W", "_", op)))
-                saved.write_text("".join(requests))
-                print("%-13s saved %s" % ("", saved))
+                try:
+                    saved.parent.mkdir(parents=True, exist_ok=True)
+                    saved.write_text("".join(requests))
+                    print("%-13s saved %s" % ("", saved))
+                except OSError as e:  # the findings are told all the same
+                    print("libdiff: %s is not saved: %s" % (saved, e), file=sys.stderr)
             answered += done
             counts[name] = len(g.cases)
             findings += found
@@ -794,7 +804,7 @@ def main():
         pathlib.Path(a.summary).parent.mkdir(parents=True, exist_ok=True)
         pathlib.Path(a.summary).write_text(json.dumps({
             "family": "library-differential", "seed_start": a.seed, "seed_count": 1, "size": a.n, "cases": sum(counts.values()), "executions": answered,
-            "pass": max(0, answered - len(findings)), "findings": len(findings), "san_runs": 0 if a.no_sanitize or a.program else answered, "groups": counts, "missing": MISSING}, indent=2))
+            "pass": passed, "findings": len(findings), "san_runs": 0 if a.no_sanitize or a.program else answered, "groups": counts, "missing": MISSING}, indent=2))
     return 1 if findings else 0
 
 

@@ -1,6 +1,7 @@
 // AGORA-1569: a mapping's key with a zero byte in it is not the shorter key:
 // json_obj_get, json_obj_has and json_obj_set compare whole keys, whoever read
 // the object - JSON, YAML (block and flow) or CBOR - and so does json_eq.
+// json_clone copies whole texts.
 $ `stdlib/ext/yaml.nu`
 $ `stdlib/ext/cbor.nu`
 $ `stdlib/std/bytes.nu`
@@ -22,6 +23,11 @@ $ `stdlib/std/bytes.nu`
     ?? ( bytes_from_hex `a26361007801616102` ) {
         T raw → { ?? ( cbor_decode raw ) { T j → { ( look `cbor` j ) } F _ → { ( nurl_println `cbor: refused` ) } } }
         F _ → { ( nurl_println `bad test` ) }
+    }
+    // a copy is a whole one
+    ?? ( json_parse `{"a\\u0000b":["c\\u0000d"]}` ) {
+        T x → { : Json y ( json_clone x ) ( nurl_print ( string_data ( json_stringify y ) ) ) ( nurl_println ? ( json_eq x y ) ` equal` ` not equal` ) }
+        F _ → {}
     }
     // two texts that differ after a zero byte are not equal
     ?? ( json_parse `["a\\u0000b"]` ) {

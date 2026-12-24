@@ -879,7 +879,7 @@ $ `stdlib/std/hash_keyed.nu`
 
 @ toml_as_str TomlValue v → ?String {
     ?? v {
-        TStr s → ^ @ ?String { T ( string_from ( string_data s ) ) }
+        TStr s → ^ @ ?String { T ( string_clone s ) }
         _ → {}
     }
     ^ @ ?String { F }

@@ -521,7 +521,7 @@ $ `stdlib/std/hash_keyed.nu`
 @ __yaml_json_as_key Json j → String {
     ^ ?? j {
         JStr s → ( string_clone s )
-        JNum s → ( string_from ( string_data s ) )
+        JNum s → ( string_clone s )
         JBool b → ( string_from ? b `true` `false` )
         JNull → ( string_from `null` )
         _ → ( string_new )

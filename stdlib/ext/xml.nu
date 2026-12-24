@@ -284,12 +284,12 @@ $ `stdlib/core/vec.nu`
 
 @ xml_tag Xml x → ?String {
     ? != . x kind 1 { ^ @ ?String { F # String 0 } } {}
-    ^ @ ?String { T ( string_from ( string_data . x tag ) ) }
+    ^ @ ?String { T ( string_clone . x tag ) }
 }
 
 @ xml_text_value Xml x → ?String {
     ? != . x kind 0 { ^ @ ?String { F # String 0 } } {}
-    ^ @ ?String { T ( string_from ( string_data . x text ) ) }
+    ^ @ ?String { T ( string_clone . x text ) }
 }
 
 @ xml_child_count Xml x → i {
@@ -314,7 +314,7 @@ $ `stdlib/core/vec.nu`
     ? < hit 0 { ^ @ ?String { F # String 0 } } {}
     : ?XmlAttr ho ( vec_get [XmlAttr] . x attrs hit )
     ^ ?? ho {
-        T a → @ ?String { T ( string_from ( string_data . a value ) ) }
+        T a → @ ?String { T ( string_clone . a value ) }
         F → @ ?String { F # String 0 }
     }
 }

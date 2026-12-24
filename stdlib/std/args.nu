@@ -344,7 +344,7 @@ $ `stdlib/core/vec.nu`
         : i vi ?? ( vec_get [i] . p val_idx k ) { T x → x F → -1 }
         ? == vi idx {
             ?? ( vec_get [String] . p val_str k ) {
-                T sv → ( vec_push [String] out ( string_from ( string_data sv ) ) )
+                T sv → ( vec_push [String] out ( string_clone sv ) )
                 F → {}
             }
         } {}

@@ -111,7 +111,7 @@ $ `stdlib/core/rcbox.nu`
 
 // The reader scans its own copy of `content`.
 @ csv_reader_new_dialect String content CSVDialect dia → CSVReader {
-    ^ @ CSVReader { ( shared_new [CSVReaderImpl] @ CSVReaderImpl { ( string_from ( string_data content ) ) 0 dia } ) }
+    ^ @ CSVReader { ( shared_new [CSVReaderImpl] @ CSVReaderImpl { ( string_clone content ) 0 dia } ) }
 }
 
 // Let go of `r` now rather than at the end of its owner's scope.
@@ -279,7 +279,7 @@ $ `stdlib/core/rcbox.nu`
                     T k → {
                         ?? v_opt {
                             T v → {
-                                ( map_set [s String] map ( string_data k ) ( string_from ( string_data v ) ) \ s x → i { ^ ( hash_string x ) } \ s a s b → b { ^ ( eq_string a b ) } )
+                                ( map_set [s String] map ( string_data k ) ( string_clone v ) \ s x → i { ^ ( hash_string x ) } \ s a s b → b { ^ ( eq_string a b ) } )
                             }
                             F → {}
                         }
@@ -412,7 +412,7 @@ $ `stdlib/core/rcbox.nu`
             T k → {
                 : ?String v_opt ( map_get [s String] row ( string_data k ) \ s x → i { ^ ( hash_string x ) } \ s a s b → b { ^ ( eq_string a b ) } )
                 ?? v_opt {
-                    T v → ( vec_push [String] line ( string_from ( string_data v ) ) )
+                    T v → ( vec_push [String] line ( string_clone v ) )
                     F → ( vec_push [String] line ( string_new ) )
                 }
             }
