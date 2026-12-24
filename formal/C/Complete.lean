@@ -526,7 +526,7 @@ def progOK2BA (P : Prog) (A : List Nat) : Bool :=
   -- (every assumed index names a function: one past the end could never
   -- be completed)
   A.all (fun i => decide (i < P.length)) &&
-  (List.range P.length).all fun f => match P[f]? with
+  (List.range P.length).all fun f => match fnOf P f with
     | some fn => if f ∈ A then fn.body.isStubB else fnOK2B P f fn && stmtCodesB P fn.body
     | none => true
 
@@ -543,7 +543,7 @@ theorem progOK2BA_sound {P : Prog} {A : List Nat} (h : progOK2BA P A = true) :
       · exact h'
       · rw [List.getElem?_eq_none h'] at hf; cases hf
     have := h i (List.mem_range.mpr hlt)
-    rw [hf] at this; exact this
+    rw [fnOf_eq, hf] at this; exact this
   refine ⟨fun i hA fn hf => ?_, fun i hA fn hf => ?_, hA⟩
   · have := hat i fn hf
     split at this

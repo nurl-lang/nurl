@@ -1,0 +1,112 @@
+name: video
+
+# packages/video and packages/image: the parts, the clips in tests/data, and
+# files damaged with knowledge of their structure, under the sanitizers.
+#
+# These checks are the packages' own. They run when one of the two changes,
+# and hold no other pull request back. They use the newest NURL release; when
+# the package needs a newer one than there is (`nurl-version` in its
+# nurl.toml), the toolchain is built from the checkout instead. Every night
+# they run against main's toolchain, which only reports; once a week the
+# fuzzer goes on for longer, on new files each time.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/video/**'
+      - 'packages/image/**'
+      - '!packages/**.md'
+      - '.github/workflows/video.yml'
+  pull_request:
+    branches: [main]
+    # (the push's paths above)
+    paths:
+      - 'packages/video/**'
+      - 'packages/image/**'
+      - '!packages/**.md'
+      - '.github/workflows/video.yml'
+  schedule:
+    - cron: '43 2 * * 0-5'
+    - cron: '43 2 * * 6'
+  workflow_dispatch:
+    inputs:
+      toolchain:
+        description: 'which NURL: release or main'
+        default: 'release'
+      fuzz_rounds:
+        description: 'damaged video files to try'
+        default: '3000'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: packages/video and packages/image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TOOLCHAIN: ${{ inputs.toolchain || (github.event_name == 'schedule' && 'main') || 'release' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ffmpeg, Pillow, NumPy and the build's libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg python3-pip pkg-config zstd \
+            libcurl4-openssl-dev libssl-dev libsqlite3-dev \
+            libpq-dev zlib1g-dev libzstd-dev
+          python3 -m pip install --break-system-packages 'pillow==11.*' numpy
+          # without them the comparisons are skipped, which must not pass here
+          python3 -c 'import PIL, numpy'
+          # clang with the sanitizers' runtime, pinned
+          sudo ./tools/install-llvm.sh --link /usr/local/bin
+          clang --version
+
+      - name: The newest NURL release
+        if: env.TOOLCHAIN == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          need="$(sed -n 's/^nurl-version = "\(.*\)"/\1/p' packages/video/nurl.toml packages/image/nurl.toml | sort -V | tail -1)"
+          if [ "$(printf '%s\n' "$need" "${tag#v}" | sort -V | tail -1)" != "${tag#v}" ]; then
+            echo "::notice::the packages need NURL $need, the newest release is ${tag#v}: testing with the toolchain of this checkout"
+            echo "TOOLCHAIN=main" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          name="nurl-$tag-linux-x86_64-glibc.tar.gz"
+          gh release download "$tag" --pattern "$name" --pattern "$name.sha256" --dir "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP" && sha256sum -c "$name.sha256" && tar xzf "$name")
+          echo "NURL=$RUNNER_TEMP/nurl/bin/nurl" >> "$GITHUB_ENV"
+
+      - name: The toolchain of this checkout
+        if: env.TOOLCHAIN == 'main'
+        run: ./build.sh --no-tests
+
+      - name: packages/image
+        run: ./packages/image/tests/image_test.sh
+
+      - name: packages/video
+        env:
+          # weekly, and by hand, the damaged files are new ones
+          VIDEO_FUZZ_ROUNDS: ${{ inputs.fuzz_rounds || (github.event.schedule == '43 2 * * 6' && '100000') || '3000' }}
+          VIDEO_FUZZ_SEED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_number || '1' }}
+          VIDEO_FUZZ_KEEP: ${{ runner.temp }}/findings
+        run: |
+          mkdir -p "$VIDEO_FUZZ_KEEP"
+          ./packages/video/tests/video_test.sh
+
+      - name: Keep what the fuzzer found
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-findings
+          path: ${{ runner.temp }}/findings
+          if-no-files-found: ignore

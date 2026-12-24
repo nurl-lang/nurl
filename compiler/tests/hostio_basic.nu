@@ -109,6 +109,17 @@ $ `stdlib/core/vec.nu`
     ^ c
 }
 
+// What was sent over the loopback before is there when this returns. macOS
+// and FreeBSD hand a datagram over after the call that sent it has returned,
+// but they keep the order, and this one is the last.
+@ all_arrived UdpSocket w → v {
+    : ~ i left 100
+    ~ > left 0 {
+        : !i NetErr s ( udp_send_str_to w `last` `127.0.0.1` ( udp_local_port w ) )
+        = left ?? ( udp_recv_from w 10 ) { T _p → 0 F _ → - left 1 }
+    }
+}
+
 // What client `c` is sent, if anything comes in time.
 @ gets s who UdpSocket c → v {
     ( nurl_print who )
@@ -144,6 +155,7 @@ $ `stdlib/core/vec.nu`
     : !i NetErr s2 ( udp_send_str_to c `two two` `127.0.0.1` port )
     : !i NetErr s3 ( udp_send_str_to d `` `127.0.0.1` port )
     : !i NetErr s4 ( udp_send_str_to a `four` `127.0.0.1` port )
+    ( all_arrived ( client ) )
     ( say `ready` ( wait sk 1 ) )
     // three places, so the fourth waits
     ( say `batch` ( host_udp_recv sk buf 50 lens peers ) )

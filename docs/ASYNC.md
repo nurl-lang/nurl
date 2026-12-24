@@ -187,6 +187,9 @@ finds every resource lent parks the fiber with a deadline
 `nurl_fiber_wake` — the two race for the wait entry under the reactor
 lock, so a wake that loses to the deadline does nothing and the fiber
 runs once. A thread on the same pool waits on its condvar.
+`pool_new_tended` also probes a resource that has been idle for long before it
+lends it, and drops one that is too old; `pool_drain` closes the pool and waits
+for the lent ones, for a program that ends.
 
 **`server_run_async`** (`stdlib/ext/http_server.nu`) drives the HTTP
 server on fibers: an accept fiber spawns one fiber per connection. It

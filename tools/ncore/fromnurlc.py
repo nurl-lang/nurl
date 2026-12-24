@@ -17,6 +17,7 @@ checker the way the compiler lowered it.
 """
 import os
 import subprocess
+import tempfile
 
 from ir import Unsupported, FnIR, Program, Var
 
@@ -33,6 +34,8 @@ SCALAR_NAMES = {"i64": "i", "i1": "b", "double": "f", "float": "f32", "void": "v
 SHARED_HANDLES = {"Rc", "Arc", "Shared"}
 HANDLES_OF_ONE = SHARED_HANDLES | {"Channel", "Locked", "RwLocked", "Deque", "Set"}
 KINDS = {0: "param", 1: "local", 2: "temp", 3: "param"}
+VF_KNOWN = (1 << 16) - 1  # the flags of a variable docs/dev/CORE_IR.md lists
+IR_VERSION = 4  # what the rules here are read off: the IR of an older nurlc says less
 
 
 class TypeInfo:
@@ -46,6 +49,26 @@ def nurlc_binary():
     cwd=ROOT) then name the same file."""
     env = os.environ.get("NURLC")
     return os.path.abspath(env) if env else os.path.join(ROOT, "build", "nurlc")
+
+
+def writes_old_ir(nurlc):
+    """Is `nurlc` one of an older tree, whose core IR is not read here?
+    Asked before a sweep, which would skip every probe and leave a results
+    file of skips. (Not where the IR may come from NCORE_CACHE; and a nurlc
+    that does not answer is each probe's own to report.)"""
+    if os.environ.get("NCORE_CACHE"):
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, "one.nu")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write("@ main → i { ^ 0 }\n")
+        try:
+            r = subprocess.run([nurlc, "--emit-core", src], cwd=ROOT, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    said = [int(l.split("\t")[1]) for l in r.stdout.splitlines() if l.startswith("version\t")]
+    return r.returncode == 0 and (not said or said[-1] < IR_VERSION)
 
 
 def emit_core(path):
@@ -115,6 +138,8 @@ class Reader:
     def __init__(self, text):
         self.prog = Program()
         self.prog.fn_flags = {}        # name -> flags (bit 0: raw memory allowed)
+        self.prog.unknown_flags = 0    # variable flags of a newer nurlc
+        self.prog.old_ir = True        # until the `version` line says otherwise
         self.prog.fn_tmpl = {}         # name -> the generic it is an instance of
         self.prog.fn_file = {}
         self.prog.clonable = set()     # named types nurlc can copy a value of
@@ -159,6 +184,8 @@ class Reader:
                 cur = None
             elif line.startswith("ty\t"):
                 self.parse_type(line.split("\t"))
+            elif line.startswith("version\t"):
+                self.prog.old_ir = int(line.split("\t")[1]) < IR_VERSION
             elif line.startswith("virt\t"):
                 f = line.split("\t")
                 self.prog.virt[f[1]] = f[2:]
@@ -400,6 +427,7 @@ class Reader:
         fn.ret = self.conv(raw["ret"])
         fn.ret_owned_slice = isinstance(raw["ret"], str) and raw["ret"].startswith("{") and fn.ret is not None and fn.ret[0] == "slice"
         for vid, kind, depth, flags, line, blk, name, ty in raw["vars"]:
+            self.prog.unknown_flags |= flags & ~VF_KNOWN  # (check_program judges no such program)
             v = Var(vid, name or f"%t{vid}", self.conv(ty) if ty else None, KINDS.get(kind, "local"),
                     line, depth)
             v.mut = bool(flags & 1)
@@ -421,6 +449,8 @@ class Reader:
                 fn.modes.append("cap")
                 fn.ncap += 1
                 v.taken = bool(flags & 4)   # its env takes the value over (agora #868, #887)
+                v.given = bool(flags & 64)  # …a handle, which the body gives away (AGORA-1524)
+                v.iocap = bool(flags & 32768)  # an `inout` parameter of the maker: handed on as a copy (AGORA-1526)
             elif kind == 0:
                 fn.params.append(vid)
                 fn.modes.append("inout" if flags & 2 else "sink" if flags & 4 else "in")

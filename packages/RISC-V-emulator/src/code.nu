@@ -39,8 +39,7 @@ inline @ code_in_page Machine m i off → b { ^ >= ( code_slot m >> off PAGE_LOG
     : ~ i slot ( ctl m M_NEXT_SLOT )
     ? >= slot ( ctl m M_SLOTS ) {
         ( ctl_set m M_CODE_GEN + ( ctl m M_CODE_GEN ) 1 )
-        : ~ i k 0
-        ~ < k 512 { ( cs . m hart + H_TLB_X k TLB_NONE ) = k + k 2 }
+        ( tlb_clear m H_TLB_X TLB_X_WORDS )
         = slot 1
     } {}
     ( ctl_set m M_NEXT_SLOT + slot 1 )
@@ -50,16 +49,21 @@ inline @ code_in_page Machine m i off → b { ^ >= ( code_slot m >> off PAGE_LOG
     ( cs . m code + base CODE_HOME << pg PAGE_LOG2 )
     ( cs . m pages pg | | & ( cg . m pages pg ) PG_FLAGS << slot 16 << ( ctl m M_CODE_GEN ) 32 )
     // stores to the page must be seen from now on
-    : ~ i k 0
-    ~ < k 512 { ( cs . m hart + H_TLB_W k TLB_NONE ) = k + k 2 }
+    ( tlb_clear m H_TLB_W TLB_WORDS )
     ^ slot
 }
 
 // The record index of the instruction at pc; -1, with the exception raised,
 // when the guest may not execute there.
-inline @ code_enter Machine m i pc → i {
-    : i k + H_TLB_X & >> pc 11 510
-    ^ ? == ( cg . m hart k ) & pc -4096 + & pc PAGE_MASK ( cg . m hart + k 1 ) ( code_enter_slow m pc )
+@ code_enter Machine m i pc → i {
+    : i rp ( code_find . m hart pc )
+    ^ ? >= rp 0 rp ( code_enter_slow m pc )
+}
+
+// the same from the TLB alone, -1 when it has no answer
+inline @ code_find Hart h i pc → i {
+    : i k + H_TLB_X & >> pc 11 - TLB_X_WORDS 2
+    ^ ? == ( hg h k ) & pc -4096 + & pc PAGE_MASK ( hg h + k 1 ) -1
 }
 
 @ code_enter_slow Machine m i pc → i {
@@ -69,9 +73,9 @@ inline @ code_enter Machine m i pc → i {
     : ~ i slot ( code_slot m pg )
     ? < slot 0 { = slot ( code_give_slot m pg ) } {}
     : i base << slot CODE_STRIDE_LOG2
-    : i k + H_TLB_X & >> pc 11 510
-    ( cs . m hart k & pc -4096 )
-    ( cs . m hart + k 1 base )
+    : i k + H_TLB_X & >> pc 11 - TLB_X_WORDS 2
+    ( hs . m hart k & pc -4096 )
+    ( hs . m hart + k 1 base )
     ^ + base & pc PAGE_MASK
 }
 
@@ -107,33 +111,33 @@ inline @ code_enter Machine m i pc → i {
     ( code_put m rp n | < t 0 >= t PAGE_SIZE )
 }
 
-// The record at H_PC is not an operation. Returns where to go on, -1 when
-// the machine stops here.
-@ code_odd Machine m i w0 → i {
-    : i pc ( cg . m hart H_PC )
-    ?? w0 {
-        65535 → { ^ ( code_enter m pc ) }
-        65534 → {
-            : i o1 ( fetch_page m pc )
-            ? < o1 0 { ( raise m EXC_FETCH_PAGE pc ) ^ -1 } {}
-            : i o2 ( fetch_page m + pc 2 )
-            ? < o2 0 { ( raise m EXC_FETCH_PAGE + pc 2 ) ^ -1 } {}
-            : i raw | ( win_ld2u . m win + o1 4094 ) << ( win_ld2u . m win o2 ) 16
-            : Ins n ( decode raw )
-            ? == ( ins_op n ) 0 { ( raise m EXC_ILLEGAL raw ) ^ -1 } {}
-            ( code_put m 0 n T )
-            ( cs . m code 4 CODE_PAGE_END )
-            ^ 0
-        }
-        _ → {
-            : i off ( fetch_page m pc )
-            ? < off 0 { ( raise m EXC_FETCH_PAGE pc ) ^ -1 } {}
-            : i half ( win_ld2u . m win + off & pc PAGE_MASK )
-            : b wide & == & half 3 3 < & pc PAGE_MASK 4093
-            ( raise m EXC_ILLEGAL ? wide ( win_ld4u . m win + off & pc PAGE_MASK ) half )
-            ^ -1
-        }
-    }
+// Decode the instruction at pc, whose second half is on the next page, into
+// slot 0. F when it cannot be fetched or is illegal, with that raised.
+@ code_fill_astride Machine m i pc → b {
+    : i o1 ( fetch_page m pc )
+    ? < o1 0 { ( raise m EXC_FETCH_PAGE pc ) ^ F } {}
+    : i o2 ( fetch_page m + pc 2 )
+    ? < o2 0 { ( raise m EXC_FETCH_PAGE + pc 2 ) ^ F } {}
+    : Ins n ( decode | ( win_ld2u . m win + o1 4094 ) << ( win_ld2u . m win o2 ) 16 )
+    ? == ( ins_op n ) 0 { ( raise_illegal m ) ^ F } {}
+    ( code_put m 0 n T )
+    ( cs . m code 4 CODE_PAGE_END )
+    ^ T
+}
+
+// The instruction at H_PC, which can be fetched, is illegal here.
+@ raise_illegal Machine m → v { ( raise m EXC_ILLEGAL ( fetch_raw m ( hg . m hart H_PC ) ) ) }
+
+// the bits of the instruction at pc, 0 when they cannot be fetched
+@ fetch_raw Machine m i pc → i {
+    : i o1 ( fetch_page m pc )
+    ? < o1 0 { ^ 0 } {}
+    : i at & pc PAGE_MASK
+    : i half ( win_ld2u . m win + o1 at )
+    ? != & half 3 3 { ^ half } {}
+    ? < at 4093 { ^ ( win_ld4u . m win + o1 at ) } {}
+    : i o2 ( fetch_page m + pc 2 )
+    ^ ? < o2 0 half | half << ( win_ld2u . m win o2 ) 16
 }
 
 // n bytes at window offset `off`, inside one page, are about to change:

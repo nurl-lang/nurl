@@ -491,11 +491,11 @@ theorem thruOKFnB_sound {fn : Fn} (h : thruOKFnB fn = true) : thruOK fn := by
 def thruCallB (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (fn : Fn) (args : List Var) : Bool :=
   (fn.thruOn.isEmpty ||
     (thruOKFnB fn &&
-      fn.body.calls.all (fun g => noThruB P g || match P[g]? with
+      fn.body.calls.all (fun g => noThruB P g || match fnOf P g with
         | some fg => !fg.thruOn.isEmpty && (fn.thruPart.isEmpty || decide (fg.thruPart = fg.thruOn))
         | none => false) &&
       fn.keeps.isEmpty && fn.thruPart.all (· ∈ fn.thruOn) &&
-      (fn.body.hasThru || fn.body.calls.any (· ∈ thruSet P)) && (argMemF Γ fn.params args).isEmpty)) &&
+      (fn.body.hasThru || fn.body.calls.any (bitB (thruSet P))) && (argMemF Γ fn.params args).isEmpty)) &&
   thruArgsB D Γ F fn args
 
 theorem thruCallB_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {fn : Fn} {args : List Var}
@@ -516,7 +516,7 @@ theorem thruCallB_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {fn 
       · rename_i fg hfg
         simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, Bool.or_eq_true,
           decide_eq_true_eq] at h
-        refine ⟨fg, hfg, fun he => by rw [he] at h; exact absurd h.1 (by simp), fun hp => ?_⟩
+        refine ⟨fg, fnOf_eq P g ▸ hfg, fun he => by rw [he] at h; exact absurd h.1 (by simp), fun hp => ?_⟩
         rcases h.2 with h' | h'
         · exact absurd h' hp
         · exact h'
@@ -533,7 +533,7 @@ def callOKB (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (f : Nat) (fn : 
   decide (args.length = fn.params.length) && (List.range fn.params.length).all (argOK2 D Γ F fn args) &&
     namesFreeB D Γ F fn.params args && callDtorSafeB D Γ fn.params args &&
     -- (CallT asks the region premise of a through-changing callee only:
-    -- one in the thru-free set, `noThruB`, needs none)
+    -- one that is not, `noThruB`, needs none)
     -- (AGORA-1316: or route U's CallThruOK, `callThruOKB`)
     -- (stage 4c: or a callee with `thru` parameters, whose regions are sealed)
     (noThruB P f || !fn.thruOn.isEmpty || regionsB Γ args || callThruOKB P D Γ F fn args) &&
@@ -546,7 +546,7 @@ def callOKB (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (f : Nat) (fn : 
     branch of the `ThruFn` premise or (AGORA-1316) route U's `CallThruOK`
     (`callThruOKB`). -/
 def callB2 (P : Prog) (D : List Var) (Γ : Ctx) (F : List Var) (f : Nat) (args : List Var) : Option (Entry × Ctx) :=
-  match P[f]? with
+  match fnOf P f with
   | some fn => if callOKB P D Γ F f fn args then some (callRes Γ fn args, callPost Γ fn args) else none
   | none => none
 
@@ -597,6 +597,7 @@ theorem callB2_sound {P : Prog} {D : List Var} {Γ : Ctx} {F : List Var} {f : Na
     {E : Entry} {Γ' : Ctx} (hs : Supported2 Γ D) (h : callB2 P D Γ F f args = some (E, Γ')) :
     CallT P Γ F f args E Γ' := by
   unfold callB2 at h
+  rw [fnOf_eq] at h
   split at h
   · rename_i fn hfn
     split at h
@@ -935,7 +936,7 @@ def callChangesB (Γ : Ctx) (fn : Fn) (args : List Var) : Bool :=
     through a borrow is decided from another tree than the caller's: any
     other reads the caller's own, which the kernel has evaluated. -/
 def callB2T (P : Prog) (D : List Var) : CallDec := fun pre T F f args =>
-  match P[f]? with
+  match fnOf P f with
   | some fn =>
     if fn.thru.isEmpty || !pre then forceAns (callChangesB T.get fn args) (callB2At P D T F f fn args)
     else forceAns true (callBackAt P D (preThruT T fn args) F f fn args)
@@ -944,7 +945,7 @@ def callB2T (P : Prog) (D : List Var) : CallDec := fun pre T F f args =>
 theorem callB2T_OK (P : Prog) (D : List Var) : CallDec.OK P D (callB2T P D) := by
   intro pre T F f args E T1 hs hD h
   unfold callB2T at h
-  simp only [forceAns_eq] at h
+  simp only [forceAns_eq, fnOf_eq] at h
   split at h
   · rename_i fn hfn
     split at h

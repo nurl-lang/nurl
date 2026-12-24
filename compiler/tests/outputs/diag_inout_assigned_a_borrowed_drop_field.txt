@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_inout_assigned_a_borrowed_drop_field.nu:16:35: error: a borrowed 'Bomb' would have to be copied here, and it cannot be copied — pass or return the value its owner gives up (a 'sink' parameter, or the owner itself), not a borrow of it
+compiler/tests/diag_inout_assigned_a_borrowed_drop_field.nu:16:35: error: this takes over a part of 'x', which 'x' still owns and releases. A 'Bomb' cannot be copied, so it would be released twice. Hand over 'x' whole, or read the part where it is.
 @ take inout Bomb dst H x → v { = dst . x b }
                                 ^
 error: aborting due to 1 previous error

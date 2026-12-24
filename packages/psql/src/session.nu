@@ -125,6 +125,13 @@ $ `pool.nu`
     }
 }
 
+// A number no other savepoint or stream of the transaction has.
+@ _pg_txn_id PgTxn t → i {
+    : i id + ( atomic_load . t last ) 1
+    ( atomic_store . t last id )
+    ^ id
+}
+
 @ __pg_mark_sql String out s verb i id → v {
     ( string_push_str out verb )
     ( string_push_str out `nurl_` )
@@ -132,7 +139,7 @@ $ `pool.nu`
 }
 
 // Why this PgTxn may not be used now, or an empty text.
-@ __pg_txn_wrong PgTxn t i effect → s {
+@ _pg_txn_wrong PgTxn t i effect → s {
     : i now ( atomic_load . t now )
     ? != now . t id { ^ ? > now . t id `a savepoint is open in this transaction: use the one its closure was given` `this transaction has ended` } {}
     ? == effect 1 { ^ `the transaction ends with its closure: answer T to commit, an error to roll back, and use pg_savepoint for a part of it` } {}
@@ -151,7 +158,7 @@ $ `pool.nu`
 % PgRun PgTxn {
     @ pg_run PgTxn self s sql PgArgs args → !PgResult PgError {
         : i effect ( _pg_effect sql )
-        : s wrong ( __pg_txn_wrong self effect )
+        : s wrong ( _pg_txn_wrong self effect )
         ? > ( nurl_str_len wrong ) 0 { ^ @ !PgResult PgError { F ( _pg_txn_misuse self wrong ) } } {}
         ? != effect 0 { ( _pg_mark . self conn ) } {}
         ?? ( _pg_extended . self conn sql args ) {
@@ -162,7 +169,7 @@ $ `pool.nu`
 
     @ pg_query_many PgTxn self s sql ( Vec ( Vec PgVal ) ) sets → !( Vec PgResult ) PgError {
         : i effect ( _pg_effect sql )
-        : s wrong ( __pg_txn_wrong self effect )
+        : s wrong ( _pg_txn_wrong self effect )
         ? > ( nurl_str_len wrong ) 0 { ^ @ !( Vec PgResult ) PgError { F ( _pg_txn_misuse self wrong ) } } {}
         ? != effect 0 { ( _pg_mark . self conn ) } {}
         ?? ( _pg_many . self conn sql sets ) {
@@ -220,10 +227,9 @@ $ `pool.nu`
 // A part of a transaction that can fail alone: F undoes what `body` did, and
 // the transaction goes on.
 @ pg_savepoint [R] PgTxn t ( @ !R PgError PgTxn ) body → !R PgError {
-    : s wrong ( __pg_txn_wrong t 0 )
+    : s wrong ( _pg_txn_wrong t 0 )
     ? > ( nurl_str_len wrong ) 0 { ^ @ !R PgError { F ( _pg_txn_misuse t wrong ) } } {}
-    : i id + ( atomic_load . t last ) 1
-    ( atomic_store . t last id )
+    : i id ( _pg_txn_id t )
     : String begin ( string_new )
     ( __pg_mark_sql begin `SAVEPOINT ` id )
     : String commit ( string_new )

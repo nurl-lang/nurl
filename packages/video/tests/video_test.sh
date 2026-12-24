@@ -2,14 +2,18 @@
 # ============================================================
 #  packages/video — test suite
 #
-#  The fixture is an MJPEG AVI assembled by tests/make_avi.py (Pillow +
-#  struct, no ffmpeg, no cv2), which doubles as documentation of the
-#  container layout src/video.nu parses. What is asserted: the RIFF walk
-#  finds the rate and the stream, the fps arithmetic keeps the right
-#  frames, re-extraction REPLACES a previous run's frames rather than
-#  mixing with them, and malformed input is an error, never a crash.
-#
 #  Run from the package dir:  ./tests/video_test.sh
+#
+#  What is asserted: the parts (tests/units.nu); the packets and frames of
+#  the clips in tests/data against what is recorded beside them; the
+#  packets against ffprobe's, and every way to pick frames against a full
+#  decode; the CLI's files; and that malformed input is an error, never a
+#  crash: a list of bad files, then a run of the
+#  fuzzer with the sanitizers on. VIDEO_FUZZ_ROUNDS and VIDEO_FUZZ_SEED make
+#  that longer and different, VIDEO_FUZZ_KEEP=<dir> keeps what it finds.
+#
+#  The clips need nothing installed. More are made with Pillow and ffmpeg
+#  where those are.
 # ============================================================
 set -u
 cd "$(dirname "$0")/.."
@@ -30,15 +34,19 @@ ok()   { echo "  PASS $1"; PASS=$((PASS+1)); }
 bad()  { echo "  FAIL $1"; FAIL=$((FAIL+1)); }
 skip() { echo "  SKIP $1"; SKIP=$((SKIP+1)); }
 
-echo "[1/5] the CLI builds"
-if ! $NURL src/main.nu "$WORK/video" >/dev/null 2>"$WORK/build.err"; then
-    bad "build"; tail -6 "$WORK/build.err"
-    echo; echo "$PASS passed, $FAIL failed, $SKIP skipped"; exit 1
-else
-    ok "built"
-fi
+# The dependency as an installed package has it.
+[ -e deps/image ] || { mkdir -p deps && ln -s ../../image deps/image; }
 
-echo "[2/5] --version agrees with nurl.toml"
+echo "[1/9] everything builds"
+for p in src/main.nu:video tests/units.nu:units tests/dump.nu:dump; do
+    if ! $NURL "${p%%:*}" "$WORK/${p##*:}" >/dev/null 2>"$WORK/build.err"; then
+        bad "${p%%:*}"; tail -6 "$WORK/build.err"
+        echo; echo "$PASS passed, $FAIL failed, $SKIP skipped"; exit 1
+    fi
+done
+ok "built"
+
+echo "[2/9] --version agrees with nurl.toml"
 manifest=$(sed -n 's/^version = "\(.*\)"/\1/p' nurl.toml | head -1)
 got=$("$WORK/video" --version)
 if [ "$got" = "video $manifest" ]; then
@@ -47,7 +55,7 @@ else
     bad "--version says '$got', manifest says '$manifest'"
 fi
 
-echo "[3/5] MJPEG AVI: probe, fps stride, re-extraction replaces"
+echo "[3/9] MJPEG AVI: probe, fps stride, re-extraction replaces"
 if [ -z "$PY" ] || ! "$PY" -c "import PIL" 2>/dev/null; then
     skip "needs a python with Pillow"
 else
@@ -76,7 +84,7 @@ else
     [ "$vf" -eq 0 ] && ok "probe right, stride right, re-extraction replaces, --out lands"
 fi
 
-echo "[4/5] malformed input is an error, not a crash"
+echo "[4/9] malformed input is an error, not a crash"
 vf=0
 printf 'RIFF\x04\x00\x00\x00AVI ' > "$WORK/trunc.avi"
 "$WORK/video" frames "$WORK/trunc.avi" > "$WORK/trunc.txt" 2>&1
@@ -94,7 +102,7 @@ grep -q "no such file" "$WORK/absent.txt" && [ "$rc" = "1" ] \
     || { bad "a missing file should say 'no such file' and exit 1"; vf=1; }
 [ "$vf" -eq 0 ] && ok "truncated, random and missing inputs all fail cleanly"
 
-echo "[5/5] non-AVI containers go to ffmpeg — or say what to do"
+echo "[5/9] non-AVI containers go to ffmpeg — or say what to do"
 : > "$WORK/clip.mp4"
 "$WORK/video" frames "$WORK/clip.mp4" > "$WORK/mp4.txt" 2>&1
 rc=$?
@@ -112,6 +120,61 @@ else
     else
         bad "expected the install-ffmpeg message"; head -3 "$WORK/mp4.txt"
     fi
+fi
+
+echo "[6/9] times, index, reading, frames"
+if "$WORK/units" > "$WORK/units.txt"; then ok "$(grep -c '^  ok' "$WORK/units.txt") checks"; else
+    bad "tests/units.nu"; grep FAIL "$WORK/units.txt"
+fi
+
+echo "[7/9] the clips in tests/data"
+CLIPS=""
+vf=0; n=0
+for c in tests/data/*; do
+    case "$c" in *.txt) continue ;; esac
+    CLIPS="$CLIPS $c"; n=$((n+1))
+    { "$WORK/dump" packets "$c"; "$WORK/dump" frames "$c"; } > "$WORK/got.txt" 2>&1
+    cmp -s "$WORK/got.txt" "$c.txt" || { bad "$c"; diff "$c.txt" "$WORK/got.txt" | head -5; vf=1; }
+done
+[ "$vf" -eq 0 ] && ok "$n clips give the packets and frames recorded for them"
+
+echo "[8/9] packets against ffprobe, selections against a full decode"
+MADE=""
+[ -f "$WORK/walk.avi" ] && MADE="$WORK/walk.avi"
+if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+    clip() { # name, then ffmpeg's output options
+        n="$WORK/$1"; shift
+        ffmpeg -nostdin -loglevel error -y -f lavfi -i testsrc2=s=160x96:r=25:d=3 \
+            -f lavfi -i sine=f=440:r=8000:d=3 "$@" "$n" && MADE="$MADE $n"
+    }
+    clip pcm.avi -c:v mjpeg -c:a pcm_s16le
+    clip mp3.avi -c:v mjpeg -c:a libmp3lame
+    clip ntsc.avi -r 30000/1001 -pix_fmt yuvj422p -c:v mjpeg -c:a ac3 -ar 32000
+    clip h264.avi -c:v libx264 -bf 2 -g 20 -c:a libmp3lame
+fi
+if [ -n "$PY" ] && command -v ffprobe >/dev/null 2>&1; then
+    if "$PY" tests/packets_vs_ffprobe.py "$WORK/dump" $CLIPS $MADE > "$WORK/packets.txt"; then
+        ok "packets of $(grep -c '^same' "$WORK/packets.txt") files are ffprobe's"
+    else bad "packets differ"; grep DIFF "$WORK/packets.txt"; fi
+else skip "needs python and ffprobe"; fi
+if [ -n "$PY" ]; then
+    DECODED=""
+    for c in $CLIPS $MADE; do case $c in *h264.avi) ;; *) DECODED="$DECODED $c" ;; esac; done
+    if "$PY" tests/selection.py "$WORK/dump" $DECODED > "$WORK/selection.txt"; then
+        ok "seek, at and spread give the frames of a full decode ($(grep -c '^ok' "$WORK/selection.txt") files)"
+    else bad "selection"; cat "$WORK/selection.txt"; fi
+else skip "needs python"; fi
+
+echo "[9/9] damaged files, under the sanitizers"
+mkdir -p "$WORK/keep"
+if ! NURL_SAN=1 $NURL tests/fuzz.nu "$WORK/fuzz_san" >/dev/null 2>"$WORK/build.err"; then
+    bad "tests/fuzz.nu with the sanitizers"; tail -6 "$WORK/build.err"
+elif ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=use_stacks=0 \
+    "$WORK/fuzz_san" "${VIDEO_FUZZ_ROUNDS:-1500}" "${VIDEO_FUZZ_SEED:-1}" "$WORK/keep" $CLIPS > "$WORK/fuzz.txt" 2>&1; then
+    ok "$(tail -1 "$WORK/fuzz.txt")"
+else
+    bad "fuzz"; tail -20 "$WORK/fuzz.txt"
+    [ -n "${VIDEO_FUZZ_KEEP:-}" ] && cp "$WORK"/keep/* "$VIDEO_FUZZ_KEEP"/
 fi
 
 echo

@@ -14,6 +14,7 @@ $ `stdlib/std/floatbits.nu`
 $ `stdlib/ext/env.nu`
 $ `module.nu`
 $ `interp.nu`
+$ `validate.nu`
 
 // FuncType of an exported function (F if unavailable). Imported funcs
 // occupy the low indices and have none here; a defined func's is its type.
@@ -43,10 +44,12 @@ $ `interp.nu`
     ( nurl_print `nwasm — a WebAssembly runtime in pure NURL\n\n` )
     ( nurl_print `  nwasm run [--dir <path>]… [--env NAME=VALUE]… [--fuel N] [--allow-gpu] [--allow-net] <module.wasm> [args…]\n` )
     ( nurl_print `  nwasm run --invoke <export> <module.wasm> [args…]\n` )
+    ( nurl_print `  nwasm validate <module.wasm>\n` )
     ( nurl_print `  nwasm --version | --help\n\n` )
     ( nurl_print `Command mode runs a wasm32-wasi module's _start with the given preopened\n` )
     ( nurl_print `directories and environment. Invoke mode calls an exported function with\n` )
-    ( nurl_print `integer / floating-point arguments and prints the result.\n\n` )
+    ( nurl_print `integer / floating-point arguments and prints the result. A function is\n` )
+    ( nurl_print `type-checked when it is first called; validate checks them all.\n\n` )
     ( nurl_print `Options are read up to the module path; everything after it is the guest's\n` )
     ( nurl_print `own argv (so its --help is its own). Use -- before a module path that\n` )
     ( nurl_print `starts with a dash.\n` )
@@ -128,6 +131,22 @@ $ `interp.nu`
     ^ rc
 }
 
+// Decodes the module and type-checks every function: 0, or 1 and what is
+// wrong with the first one that is not valid.
+@ run_validate s path → i {
+    ?? ( read_file_bytes path ) {
+        F _ → { ( nurl_eprintln `nwasm: cannot read module file` ) ^ 1 }
+        T bytes → {
+            : Module m ( module_decode bytes )
+            : ~ String why ( string_new )
+            ? ( module_ok m ) { = why ( module_validate m ) } { = why ( bytes_to_str ( module_err m ) ) }
+            ? == 0 ( string_len why ) { ^ 0 } {}
+            ( nurl_eprint `nwasm: ` ) ( nurl_eprintln ( string_data why ) )
+            ^ 1
+        }
+    }
+}
+
 // WASI command: run the module's `_start` with argv = [module, prog args…],
 // the given preopened directories and environment entries.
 @ run_command s path i prog_start i argc ( Vec String ) dirs ( Vec String ) envs i fuel i allow_gpu i allow_net → i {
@@ -202,6 +221,7 @@ $ `interp.nu`
     : ~ i allow_gpu 0
     : ~ i allow_net 0
     : ~ i want_help 0
+    : ~ i want_validate 0
     : ~ i want_version 0
     : ~ i bad_opt 0
     : ~ i fuel -1
@@ -236,6 +256,7 @@ $ `interp.nu`
         ? & ! done | != 0 ( nurl_str_eq str `--help` ) != 0 ( nurl_str_eq str `-h` ) { = done T = want_help 1 = k + k 1 } {}
         ? & ! done != 0 ( nurl_str_eq str `--version` ) { = done T = want_version 1 = k + k 1 } {}
         ? & ! done != 0 ( nurl_str_eq str `run` ) { = done T = k + k 1 } {}
+        ? & & ! done == k 1 != 0 ( nurl_str_eq str `validate` ) { = done T = want_validate 1 = k + k 1 } {}
         ? ! done {
             ? != 45 ( nurl_str_get str 0 ) { = mi k } {
                 ( nurl_eprint `nwasm: unknown option ` ) ( nurl_eprintln str )
@@ -251,11 +272,11 @@ $ `interp.nu`
                 ? < argc 2 { ( usage ) } {
                     ? < mi 0 { ( usage ) } {
                         : String path ( env_arg mi )
-                        ? != 0 have_invoke {
-                            = rc ( run_invoke ( string_data invoke ) ( string_data path ) + mi 1 argc allow_gpu allow_net )
-                        } {
-                            = rc ( run_command ( string_data path ) + mi 1 argc dirs envs fuel allow_gpu allow_net )
-                        }
+                        ? != 0 want_validate { = rc ( run_validate ( string_data path ) ) } { ? != 0 have_invoke {
+                                = rc ( run_invoke ( string_data invoke ) ( string_data path ) + mi 1 argc allow_gpu allow_net )
+                            } {
+                                = rc ( run_command ( string_data path ) + mi 1 argc dirs envs fuel allow_gpu allow_net )
+                            } }
                     } } } } }
     ^ rc
 }

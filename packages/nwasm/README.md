@@ -22,6 +22,9 @@ nwasm run [--dir <path>]… [--env NAME=VALUE]… [--fuel N] [--allow-gpu] [--al
 
 # Direct mode: invoke an exported function with integer / float args
 nwasm run --invoke <export> <module.wasm> [args…]
+
+# Check a module and run nothing: exit code 1 and the reason when it is not valid
+nwasm validate <module.wasm>
 ```
 
 ```sh
@@ -43,7 +46,8 @@ nwasm run --invoke max  max.wasm 3 9           # → 9
 **Decoder** (`src/module.nu`) — magic/version, LEB128 (signed + unsigned), the
 type / import / function / table / memory / global / export / start / element /
 code / data sections, and the custom `name` section (function names for trap
-backtraces). Non-function imports and externref tables are clean decode errors.
+backtraces). Imports other than functions and more than one table are clean
+decode errors.
 Unknown sections are skipped.
 
 **Interpreter** (`src/interp.nu`) — a stack machine over 64-bit integer cells,
@@ -135,9 +139,12 @@ guest's heap.
 Proposals supported: multi-value, bulk memory, reference types, sign extension,
 threads/atomics, saturating float→int conversion.
 
-The test suite runs hand-encoded modules whose expected results were produced by
-the reference `wasmtime`, so the runtime is verified against an independent
-implementation, and is ASan-clean.
+The official WebAssembly test suite passes on every engine: the 1.0 and 2.0
+suites and those of the proposals above, 46 920 assertions on each. Left out are
+the modules nwasm cannot instantiate (they import a table, a memory or a global,
+or have more than one table) and the tests of the text format. The package's own
+suites run modules whose expected results the reference `wasmtime` produced, and
+are ASan-clean.
 
 ## Robustness against hostile input
 
@@ -145,6 +152,14 @@ The decoder and interpreter are hardened against malformed / adversarial
 modules: **every input is memory-safe and terminates** — no input hangs the
 decoder or corrupts memory. Concretely:
 
+- **only valid code runs**: the decoder checks the whole module's structure
+  (order and size of the sections, integers in their shortest-enough encoding,
+  types, limits, indices, constant expressions), and each function's body is
+  validated by the specification's algorithm (`src/validate.nu`) before it is
+  predecoded for its first call. Both JIT tiers rely on it: every value on the
+  operand stack is there and has the type its instruction expects. A function
+  that is not valid traps when it is called; `nwasm validate <module.wasm>`
+  checks all of a module and runs nothing;
 - every vector length / count is validated against the bytes physically
   remaining before anything is allocated (a 10-byte module cannot request a
   2³²-element buffer), and `mem.min` / `table.min` / per-function locals are
@@ -170,7 +185,8 @@ decoder or corrupts memory. Concretely:
   twenty bits;
 - the `env`/GPU import surface is opt-in (`--allow-gpu`), off by default.
 
-This is validated by an ASan-instrumented mutation fuzzer plus an exhaustive
+`tests/fuzz_valid.py` compares the verdict with the reference's on random and
+mutated modules. The decoder was run under an ASan-instrumented mutation fuzzer and an exhaustive
 prefix (truncation) sweep of the whole corpus — 7 206 runs over six modules in
 the last pass, **zero crashes, zero hangs** — and locked in by
 `tests/hardening_test.nu`. The sweep is re-run against every change to the
@@ -311,25 +327,37 @@ either tier calls one of the other directly.
 The default wherever the code needs no bounds checks — guard-page memory, or
 no linear memory at all. A function it cannot lower falls to tier 7.
 
-- **Liveness, webs, linear scan.** Every record's slot uses and defs are
-  decoded once; records split into basic blocks, and a branch that moves
-  values (block results, loop parameters) gets an edge block holding them as
-  one parallel copy. Slot liveness is solved over the blocks, each slot's
-  independent values are split into *webs*, and the webs get registers by a
-  linear scan that spills the least densely used one: 12 GPRs (r9 among them
-  unless a global is read or written inside a loop), 14 xmm registers, the
-  slot's frame home when a web must live in memory. A value a loop writes
-  ranks eight times denser than one it only reads — unless the loop only
-  copies another web's previous value into it (a delay line, SHA-2's
-  h = g) and reads it far from the copy — and after allocation a
-  run of a spilled web's reads with a register free across it loads the
-  home once and reads the register. A spilled value is computed in rax and
-  stored to its home; a read of that home emitted straight after the store
-  — a load, or an ALU or `imul` memory operand — takes rax instead, so a
-  chain of in-place updates (ChaCha20's and BLAKE2b's state words) does not
-  wait on store forwarding at every link. A web live across a call takes a
-  callee-saved register; rdx and rcx go only to webs no record that needs
-  them as scratch touches.
+- **Liveness and webs.** Every record's slot uses and defs are decoded once;
+  records split into basic blocks, and a branch that moves values (block
+  results, loop parameters) gets an edge block holding them as one parallel
+  copy. Slot liveness is solved over the blocks, and each slot's independent
+  values are split into *webs*.
+- **A place for every read and write, not one per value** (`src/ra.nu`). The
+  allocator walks the records with the register file in hand: 12 GPRs (r9
+  among them unless a global is read or written inside a loop) and 14 xmm
+  registers. When none is free, the value read again furthest from here goes
+  to its slot's frame home, where "furthest" follows the loops: a read behind
+  the loop is further than any inside it, one around the back edge is as far
+  as the way there, and a value made a moment before it is read goes last, so
+  that no store and load land on a loop's own dependency chain (ChaCha20's
+  and BLAKE2b's state words). A read finds its value in a register, loads it
+  back into one, or takes the home as a memory operand.
+- **Cold paths cost the hot ones nothing.** A path that ends in `unreachable`
+  (a bounds check's panic) counts neither as a read nor as a call to live
+  through; what its call destroys is stored on that path. Elsewhere a value
+  that has to outlive a call takes a callee-saved register, and one that does
+  not is loaded again where it is next read.
+- **Loops start with what they end with.** A loop head keeps in registers what
+  its loop reads. A loop that pushed something out is walked again, starting
+  with what the first walk had in registers at the back edge, so that values
+  the loop only passes through wait in memory outside it. It starts with them
+  in the registers they come to the loop in; only if the loop then moves them
+  about does a third walk take the back edge's registers, and the way in does
+  the moving. Where two paths meet with different registers, the edge carries
+  the difference in the same parallel copy as its own moves.
+- **One store per value, or one per way out**: a home is written behind each
+  write of its value or where the value is pushed out, whichever costs less by
+  loop depth.
 - **Calls.** A tier-8 function with at most five parameters and one result
   gets a register entry (arguments in registers, the result in rax) beside
   the memory entry every other caller uses. Call sites are `call rel32`,
@@ -352,9 +380,9 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   shifts use BMI2, the bit counts lzcnt/tzcnt and scalar floats the AVX
   three-operand forms (`NURL_NWASM_BMI2=0` keeps baseline x86-64).
 - `NURL_NWASM_RJIT=0` keeps tier 7; `NURL_NWASM_RJIT_DBG=1` names every
-  function tier 8 declined and why; `NURL_NWASM_RJIT_TRACE=<fidx>` prints a
-  function's webs, where they went and the runs of spilled reads it cached;
-  `NURL_NWASM_PERFMAP=1` writes
+  function tier 8 declined and why; `NURL_NWASM_RJIT_TRACE=<fidx>` prints
+  where every read and write of a function went and the moves, loads and
+  stores between its records; `NURL_NWASM_PERFMAP=1` writes
   `/tmp/perf-<pid>.map` so `perf` names JIT frames.
 
 ### Tier 7: the template JIT
@@ -443,7 +471,8 @@ than going on with a NULL that address 0 makes writable on wasm32.
 ```
 src/module.nu   wasm binary decoder: byte cursor, LEB128, sections (incl. imports), the module model
 src/interp.nu   the predecoder, the interpreter, the template JIT (tier 7) and the JIT runtime: control flow, integer + float ops, the WASI host calls
-src/rjit.nu     the register-allocating JIT (tier 8): liveness, webs, linear-scan allocation, the x86-64 encoder
+src/rjit.nu     the register-allocating JIT (tier 8): liveness, webs, lowering, the x86-64 encoder
+src/ra.nu       its register allocator
 src/main.nu     CLI: WASI command mode (run _start) and direct --invoke mode
 ```
 

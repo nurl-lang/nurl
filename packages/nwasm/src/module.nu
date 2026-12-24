@@ -15,6 +15,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/box.nu`
 $ `stdlib/std/bytes.nu`
+$ `stdlib/std/sort.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/core/slice.nu`
 
@@ -25,11 +26,11 @@ $ `stdlib/core/slice.nu`
 // `len` is where the cursor's input ends (wc_eof / wc_avail; callers narrow
 // it to one function body), `cap` the buffer's real end, which bounds every
 // read — past it a read yields 0, as an out-of-range vec_get did.
-: Wc { ( Slice u ) data i pos i len i cap }
+: Wc { ( Slice u ) data i pos i len i cap b bad }
 
 @ wc_new ( Vec u ) buf → Wc {
     : i n ( vec_len [u] buf )
-    ^ @ Wc { ( slice_from_vec [u] buf ) 0 n n }
+    ^ @ Wc { ( slice_from_vec [u] buf ) 0 n n F }
 }
 
 // Nothing to release: a Wc owns no memory.
@@ -89,6 +90,34 @@ $ `stdlib/core/slice.nu`
     ^ result
 }
 
+// The binary format's integers, strictly: a u32 takes five bytes at most and
+// has no bit past the 32nd; a signed one of `bits` bits takes
+// ceil(bits / 7) at most, and the bits of the last byte that lie past the
+// value repeat its sign. What does not fit sets `bad`.
+@ wc_u32 inout Wc c → i {
+    : i at . c pos
+    : i x ( wc_uleb c )
+    : i n - . c pos at
+    ? | > n 5 & == n 5 > x 4294967295 { = . c bad T } {}
+    ^ x
+}
+
+@ wc_sint inout Wc c i bits → i {
+    : i at . c pos
+    : i x ( wc_sleb c )
+    : i n - . c pos at
+    : i most / + bits 6 7
+    ? > n most { = . c bad T ^ x } {}
+    ? & == n most <= . c pos . c cap {
+        // the last byte's seven bits, `have` of them the value's
+        : i last & 127 ( slice_byte . c data - . c pos 1 )
+        : i have - bits * 7 - n 1
+        : i top >> last - have 1
+        ? & != top 0 != top - << 1 - 8 have 1 { = . c bad T } {}
+    } {}
+    ^ x
+}
+
 // Skip n bytes.
 @ wc_skip inout Wc c i n → v { = . c pos + . c pos n }
 
@@ -101,7 +130,9 @@ $ `stdlib/core/slice.nu`
 
 // A defined function: its type index, its declared (non-param) local valtypes
 // expanded flat, and the [start,end) byte range of its instruction stream.
-: WFunc { i typeidx ( Vec i ) locals i code_start i code_end }
+// A defined function: its declared locals are `nloc` in runs that start at
+// byte `decl` (_func_locals), its instructions [code_start, code_end).
+: WFunc { i typeidx i nloc i decl i code_start i code_end }
 
 : WExport { ( Vec u ) name i kind i index }
 
@@ -111,8 +142,9 @@ $ `stdlib/core/slice.nu`
 
 // An element segment: function indices (−1 = null ref). Active segments are
 // applied to the table at decode; passive ones feed table.init; declared
-// (and applied active) ones count as dropped at instantiation.
-: ElemSeg { ( Vec i ) funcs i passive }
+// (and applied active) ones count as dropped at instantiation. `rtype` is the
+// type of its references, 112 funcref or 111 externref.
+: ElemSeg { ( Vec i ) funcs i passive i rtype }
 
 // An owned byte buffer behind an opaque pointer (name-section entries).
 : NameBuf { ( Vec u ) bytes }
@@ -130,18 +162,22 @@ $ `stdlib/core/slice.nu`
     ( Vec u ) code  // the whole module byte image (functions index into it)
     i has_mem
     i mem_min  // initial pages (64 KiB each)
-    i mem_max  // 0 if unbounded
+    i mem_max  // -1 when none is declared
     i mem_shared  // 1 = threads-proposal shared memory (max is mandatory)
     ( Vec ( Box DataSeg ) ) datas
     ( Vec i ) global_init  // initial value per global
     ( Vec i ) global_mut  // 1 if mutable
+    ( Vec i ) global_type  // its value type
     i has_table
     ( Vec i ) table  // initial table image: function indices (−1 = null)
-    i table_max  // declared table maximum (0 = none)
+    i table_max  // declared table maximum, -1 when none is
+    i table_type  // 112 funcref / 111 externref
     ( Vec ( Box ElemSeg ) ) elems  // element segments, in order
     ( Vec ( Box WImport ) ) imports  // imported functions, in index order
     i num_import_funcs  // imported funcs occupy func indices 0..n-1
     i start_func  // start-section function index (-1 = none)
+    i ncode  // entries of the code section …
+    i ndata  // … and of the data count section, -1 when there is none
     ( Vec i ) name_idx  // function indices with a "name"-section entry…
     ( Vec ( Box NameBuf ) ) name_str  // …and their names, parallel (sparse)
     b ok
@@ -206,79 +242,172 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 // decode-time allocation and loop to the size of the input, closing the
 // unbounded-allocation / count-overflow class.
 @ __chk_count inout Wc c inout ModuleImpl m i cnt s what → i {
-    ? | < cnt 0 > cnt ( wc_avail c ) {
+    ? | | < cnt 0 > cnt ( wc_avail c ) > . c pos . c len {
         ( __mod_err m what )
         ^ 0
     } {}
     ^ cnt
 }
 
-// Evaluate a constant init expr (i32/i64.const N … end). `global.get` in a
-// constant expression may only reference an imported global (spec), and those
-// are rejected at decode — so hitting one here is itself a decode error.
-// Consumes through the trailing `end`.
-@ __const_expr inout Wc c inout ModuleImpl m → i {
-    : i op0 ( wc_u8 c )
+// ── types and names ─────────────────────────────────────────────
+
+@ mod_isref i t → b { ^ | == t 112 == t 111 }
+
+@ mod_isval i t → b { ^ | & >= t 123 <= t 127 ( mod_isref t ) }
+
+@ __valtype inout Wc c inout ModuleImpl m → i {
+    : i t ( wc_u8 c )
+    ? ! ( mod_isval t ) { ( __mod_err m `malformed value type` ) } {}
+    ^ t
+}
+
+// Is the byte string UTF-8? (RFC 3629: no overlong form, no surrogate,
+// nothing past U+10FFFF.)
+@ __utf8 ( Vec u ) b → b {
+    : i n ( vec_len [u] b )
+    : ~ i k 0
+    ~ < k n {
+        : i x # i ( vec_at [u] b k )
+        : i more ? < x 128 0 ? & >= x 194 <= x 223 1 ? == & x 240 224 2 ? & >= x 240 <= x 244 3 -1
+        ? | < more 0 >= + k more n { ^ F } {}
+        ? > more 0 {
+            : i y # i ( vec_at [u] b + k 1 )
+            : i lo ? == x 224 160 ? == x 240 144 128
+            : i hi ? == x 237 159 ? == x 244 143 191
+            ? | < y lo > y hi { ^ F } {}
+        } {}
+        : ~ i j 2
+        ~ <= j more { ? != 128 & 192 # i ( vec_at [u] b + k j ) { ^ F } {} = j + j 1 }
+        = k + + k more 1
+    }
+    ^ T
+}
+
+@ __name inout Wc c inout ModuleImpl m s what → ( Vec u ) {
+    : i n ( __chk_count c m ( wc_u32 c ) what )
+    : ( Vec u ) nm ( vec_with_cap [u] n )
+    : ~ i a 0
+    ~ < a n { ( vec_push [u] nm ( wc_u8 c ) ) = a + a 1 }
+    ? ! ( __utf8 nm ) { ( __mod_err m `malformed UTF-8 encoding` ) } {}
+    ^ nm
+}
+
+// functions the module has so far, imported ones included
+@ __nfuncs inout ModuleImpl m → i { ^ + . m num_import_funcs ( vec_len [i] . m functypes ) }
+
+// A constant expression of type `want`: one constant and `end`. Its value as
+// a slot holds it: floats as their bit patterns, a null reference as -1. An
+// imported global is all global.get could name, and there are none.
+@ __const_expr inout Wc c inout ModuleImpl m i want → i {
+    : i op ( wc_u8 c )
     : ~ i val 0
-    // Every immediate must be CONSUMED, not scanned over: an f32/f64 bit
-    // pattern (or a ref.func index) may contain 0x0b, and a scanner that
-    // stops there desyncs the whole section — every later global reads
-    // garbage. Floats keep their raw bit patterns (the slot convention).
-    ? | == op0 65 == op0 66 { = val ( wc_sleb c ) } {
-        ? == op0 67 { : ~ i fk 0 ~ < fk 4 { = val | val << ( wc_u8 c ) * fk 8 = fk + fk 1 } } {  // f32.const: 4 raw bytes
-            ? == op0 68 { : ~ i dk 0 ~ < dk 8 { = val | val << ( wc_u8 c ) * dk 8 = dk + dk 1 } } {  // f64.const: 8 raw bytes
-                ? == op0 208 { ( wc_u8 c ) = val -1 } {  // ref.null ht → null
-                    ? == op0 210 { = val ( wc_uleb c ) } {  // ref.func n
-                        ? == op0 35 { ( wc_uleb c ) ( __mod_err m `constant expression uses global.get (imported globals unsupported)` ) } {} } } } } }
-    // Consume through the terminating 0x0b `end`. Bounded by EOF: past the end
-    // of input wc_u8 returns 0 forever, so an unterminated expression must not
-    // spin — a truncated global/data/elem offset expr is a decode error.
-    : ~ b done F
-    ~ & ! done ! ( wc_eof c ) { ? == ( wc_u8 c ) 11 { = done T } {} }
-    ? ! done { ( __mod_err m `truncated constant expression (no end)` ) } {}
+    : ~ i t 0
+    ? == op 65 { = val ( wc_sint c 32 ) = t 127 } {}
+    ? == op 66 { = val ( wc_sint c 64 ) = t 126 } {}
+    ? | == op 67 == op 68 {
+        : i n ? == op 67 4 8
+        : ~ i k 0
+        ~ < k n { = val | val << ( wc_u8 c ) * k 8 = k + k 1 }
+        = t ? == op 67 125 124
+    } {}
+    ? & == op 253 == 12 ( wc_peek c ) { ( wc_skip c 17 ) = t 123 } {}  // v128.const (nothing runs that reads it)
+    ? == op 208 { = t ( wc_u8 c ) = val -1 ? ! ( mod_isref t ) { ( __mod_err m `malformed reference type` ) } {} } {}
+    ? == op 210 {
+        = val ( wc_u32 c ) = t 112
+        ? | < val 0 >= val ( __nfuncs m ) { ( __mod_err m `unknown function` ) } {}
+    } {}
+    ? == op 35 { ( __mod_err m `constant expression uses global.get (imported globals unsupported)` ) } {}
+    ? == op 11 { ( __mod_err m `type mismatch` ) } {}
+    ? == t 0 { ( __mod_err m `constant expression required` ) ^ 0 } {}
+    ? != t want { ( __mod_err m `type mismatch` ) } {}
+    ? != 11 ( wc_u8 c ) { ( __mod_err m `constant expression required` ) } {}
     ^ val
 }
 
 // ── section decoders ─────────────────────────────────────────────
 
 @ __read_functype inout Wc c inout ModuleImpl m → ( Box FuncType ) {
-    ( wc_u8 c )  // 0x60 form byte (assumed)
-    : i np ( __chk_count c m ( wc_uleb c ) `bad param count` )
+    ? != 96 ( wc_u8 c ) { ( __mod_err m `malformed function type` ) } {}
+    : i np ( __chk_count c m ( wc_u32 c ) `bad param count` )
     : ( Vec i ) params ( vec_new [i] )
     : ~ i a 0
-    ~ < a np { ( vec_push [i] params ( wc_u8 c ) ) = a + a 1 }
-    : i nr ( __chk_count c m ( wc_uleb c ) `bad result count` )
+    ~ < a np { ( vec_push [i] params ( __valtype c m ) ) = a + a 1 }
+    : i nr ( __chk_count c m ( wc_u32 c ) `bad result count` )
     : ( Vec i ) results ( vec_new [i] )
     : ~ i b 0
-    ~ < b nr { ( vec_push [i] results ( wc_u8 c ) ) = b + b 1 }
+    ~ < b nr { ( vec_push [i] results ( __valtype c m ) ) = b + b 1 }
     ^ ( box_new [FuncType] @ FuncType { params results } )
 }
 
 @ __decode_type_sec inout Wc c inout ModuleImpl m → v {
-    : i n ( __chk_count c m ( wc_uleb c ) `bad type count` )
+    : i n ( __chk_count c m ( wc_u32 c ) `bad type count` )
     : ~ i k 0
     ~ < k n { ( vec_push [( Box FuncType )] . m types ( __read_functype c m ) ) = k + k 1 }
 }
 
 @ __decode_func_sec inout Wc c inout ModuleImpl m → v {
-    : i n ( __chk_count c m ( wc_uleb c ) `bad function count` )
+    : i n ( __chk_count c m ( wc_u32 c ) `bad function count` )
     : ~ i k 0
-    ~ < k n { ( vec_push [i] . m functypes ( wc_uleb c ) ) = k + k 1 }
+    ~ < k n {
+        : i ti ( wc_u32 c )
+        ? | < ti 0 >= ti ( vec_len [( Box FuncType )] . m types ) { ( __mod_err m `unknown type` ) } {}
+        ( vec_push [i] . m functypes ti )
+        = k + k 1
+    }
 }
 
 @ __decode_export_sec inout Wc c inout ModuleImpl m → v {
-    : i n ( __chk_count c m ( wc_uleb c ) `bad export count` )
+    : i n ( __chk_count c m ( wc_u32 c ) `bad export count` )
     : ~ i k 0
     ~ < k n {
-        : i nl ( __chk_count c m ( wc_uleb c ) `bad export name length` )
-        : ( Vec u ) nm ( vec_new [u] )
-        : ~ i a 0
-        ~ < a nl { ( vec_push [u] nm ( wc_u8 c ) ) = a + a 1 }
+        : ( Vec u ) nm ( __name c m `bad export name length` )
         : i kind ( wc_u8 c )
-        : i idx ( wc_uleb c )
+        : i idx ( wc_u32 c )
+        : i have ? == kind 0 ( __nfuncs m ) ? == kind 1 . m has_table ? == kind 2 . m has_mem ? == kind 3 ( vec_len [i] . m global_init ) -1
+        ? < have 0 { ( __mod_err m `malformed export kind` ) } {
+            ? | < idx 0 >= idx have {
+                ( __mod_err m ? == kind 0 `unknown function` ? == kind 1 `unknown table` ? == kind 2 `unknown memory` `unknown global` )
+            } {}
+        }
         ( vec_push [( Box WExport )] . m exports ( box_new [WExport] @ WExport { nm kind idx } ) )
         = k + k 1
     }
+    // each name once: sorted, two of the same stand side by side
+    : ( Vec i ) by ( vec_new [i] )
+    = k 0
+    ~ < k ( vec_len [( Box WExport )] . m exports ) { ( vec_push [i] by k ) = k + k 1 }
+    : ( Vec ( Box WExport ) ) ex . m exports
+    ( sort_by [i] by \ i a i b → i { ^ ( __name_cmp ( __export_name ex a ) ( __export_name ex b ) ) } )
+    = k 1
+    ~ < k ( vec_len [i] by ) {
+        ? ( bytes_eq ( __export_name ex ( vec_at [i] by - k 1 ) ) ( __export_name ex ( vec_at [i] by k ) ) ) { ( __mod_err m `duplicate export name` ) } {}
+        = k + k 1
+    }
+}
+
+@ __export_name ( Vec ( Box WExport ) ) ex i k → ( Vec u ) { ^ . ( box_get [WExport] ( vec_at [( Box WExport )] ex k ) ) name }
+
+// byte strings in the order of a dictionary: < 0, 0, > 0
+@ __name_cmp ( Vec u ) a ( Vec u ) b → i {
+    : i na ( vec_len [u] a )
+    : i nb ( vec_len [u] b )
+    : ~ i k 0
+    ~ & < k na < k nb {
+        : i d - # i ( vec_at [u] a k ) # i ( vec_at [u] b k )
+        ? != d 0 { ^ d } {}
+        = k + k 1
+    }
+    ^ - na nb
+}
+
+// Start section: a function that takes and returns nothing.
+@ __decode_start_sec inout Wc c inout ModuleImpl m → v {
+    : i fx ( wc_u32 c )
+    ? | < fx 0 >= fx ( __nfuncs m ) { ( __mod_err m `unknown function` ) ^ v } {}
+    : i ti ? < fx . m num_import_funcs . ( box_get [WImport] ( vec_at [( Box WImport )] . m imports fx ) ) typeidx ( vec_at [i] . m functypes - fx . m num_import_funcs )
+    : FuncType ft ( box_get [FuncType] ( vec_at [( Box FuncType )] . m types ti ) )
+    ? != 0 + ( vec_len [i] . ft params ) ( vec_len [i] . ft results ) { ( __mod_err m `start function` ) } {}
+    = . m start_func fx
 }
 
 // Memory section: limits (flag, min [, max]). Records the first memory.
@@ -286,14 +415,19 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 // where the maximum is mandatory because every thread must agree on where
 // the buffer can end.
 @ __decode_mem_sec inout Wc c inout ModuleImpl m → v {
-    : i n ( __chk_count c m ( wc_uleb c ) `bad memory count` )
+    : i n ( __chk_count c m ( wc_u32 c ) `bad memory count` )
     : ~ i k 0
     ~ < k n {
         : i flag ( wc_u8 c )
-        : ~ i mn ( wc_uleb c )
-        : i mx ? != 0 & flag 1 ( wc_uleb c ) 0
+        ? > flag 3 { ( __mod_err m `malformed limits flags` ) } {}
+        ? > k 0 { ( __mod_err m `multiple memories` ) } {}
+        : ~ i mn ( wc_u32 c )
+        : i mx ? != 0 & flag 1 ( wc_u32 c ) -1
         : i shared ? != 0 & flag 2 1 0
-        ? & != shared 0 == mx 0 { ( __mod_err m `shared memory without a maximum` ) } {}
+        ? & != 0 & flag 1 | < mx mn > mx 65536 {
+            ( __mod_err m ? > mx 65536 `memory size must be at most 65536 pages (4GiB)` `size minimum must not be greater than maximum` )
+        } {}
+        ? & != shared 0 < mx 0 { ( __mod_err m `shared memory without a maximum` ) } {}
         // wasm32 caps a memory at 65536 pages (4 GiB). A larger declared
         // minimum would make instantiation allocate past the address space —
         // reject it here rather than OOM/hang trying to zero-fill it.
@@ -306,13 +440,16 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 // Data section: active segments (flag 0/2) carry an i32.const offset expr then
 // raw bytes; passive segments (flag 1) carry bytes only (memory.init source).
 @ __decode_data_sec inout Wc c inout ModuleImpl m → v {
-    : i n ( __chk_count c m ( wc_uleb c ) `bad data count` )
+    : i n ( __chk_count c m ( wc_u32 c ) `bad data count` )
     : ~ i k 0
     ~ < k n {
-        : i flag ( wc_uleb c )
-        ? == flag 2 { ( wc_uleb c ) } {}  // explicit memidx
-        : i offset ? != flag 1 ( __const_expr c m ) 0
-        : i blen ( __chk_count c m ( wc_uleb c ) `bad data segment length` )
+        : i flag ( wc_u32 c )
+        ? | < flag 0 > flag 2 { ( __mod_err m `malformed data segment kind` ) } {}
+        ? == flag 2 { ? != 0 ( wc_u32 c ) { ( __mod_err m `unknown memory` ) } {} } {}  // explicit memidx
+        ? & != flag 1 == 0 . m has_mem { ( __mod_err m `unknown memory` ) } {}
+        : i offset ? != flag 1 ( __const_expr c m 127 ) 0
+        : i blen ( __chk_count c m ( wc_u32 c ) `bad data segment length` )
+        ? ! . m ok { ^ v } {}
         // One memcpy for the payload. `__chk_count` has already bounded
         // blen by the bytes that remain, so the source range is in-bounds;
         // a push per byte cost nurlc.wasm 110 000 of them.
@@ -340,20 +477,15 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 // a hard decode error — this runtime has nothing to satisfy it with, and
 // running anyway would silently corrupt the module's own state.
 @ __decode_import_sec inout Wc c inout ModuleImpl m → v {
-    : i n ( __chk_count c m ( wc_uleb c ) `bad import count` )
+    : i n ( __chk_count c m ( wc_u32 c ) `bad import count` )
     : ~ i k 0
     ~ < k n {
-        : i mlen ( __chk_count c m ( wc_uleb c ) `bad import module length` )
-        : ( Vec u ) mnm ( vec_with_cap [u] mlen )
-        : ~ i b 0
-        ~ < b mlen { ( vec_push [u] mnm ( wc_u8 c ) ) = b + b 1 }
-        : i flen ( __chk_count c m ( wc_uleb c ) `bad import field length` )
-        : ( Vec u ) fld ( vec_with_cap [u] flen )
-        : ~ i a 0
-        ~ < a flen { ( vec_push [u] fld ( wc_u8 c ) ) = a + a 1 }
+        : ( Vec u ) mnm ( __name c m `bad import module length` )
+        : ( Vec u ) fld ( __name c m `bad import field length` )
         : i kind ( wc_u8 c )
         ? == kind 0 {
-            : i ti ( wc_uleb c )
+            : i ti ( wc_u32 c )
+            ? | < ti 0 >= ti ( vec_len [( Box FuncType )] . m types ) { ( __mod_err m `unknown type` ) } {}
             ( vec_push [( Box WImport )] . m imports ( box_new [WImport] @ WImport { mnm fld ti } ) )
             = . m num_import_funcs + . m num_import_funcs 1
         } {
@@ -364,8 +496,8 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
                 = . m err ( bytes_from_str ? == kind 1 `unsupported import: table` ? == kind 2 `unsupported import: memory` ? == kind 3 `unsupported import: global` `unsupported import kind` )
             } {}
             // consume the entry's immediates so the cursor stays coherent
-            ? == kind 1 { ( wc_u8 c ) : i fl ( wc_u8 c ) ( wc_uleb c ) ? == fl 1 { ( wc_uleb c ) } {} } {
-                ? == kind 2 { : i fl ( wc_u8 c ) ( wc_uleb c ) ? == fl 1 { ( wc_uleb c ) } {} } {
+            ? == kind 1 { ( wc_u8 c ) : i fl ( wc_u8 c ) ( wc_u32 c ) ? == fl 1 { ( wc_u32 c ) } {} } {
+                ? == kind 2 { : i fl ( wc_u8 c ) ( wc_u32 c ) ? == fl 1 { ( wc_u32 c ) } {} } {
                     ? == kind 3 { ( wc_u8 c ) ( wc_u8 c ) } {} } }
         }
         = k + k 1
@@ -374,12 +506,14 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 
 // Global section: each global = valtype, mutability, const init expr.
 @ __decode_global_sec inout Wc c inout ModuleImpl m → v {
-    : i n ( __chk_count c m ( wc_uleb c ) `bad global count` )
+    : i n ( __chk_count c m ( wc_u32 c ) `bad global count` )
     : ~ i k 0
     ~ < k n {
-        ( wc_u8 c )  // valtype
+        : i t ( __valtype c m )
+        ( vec_push [i] . m global_type t )
         : i mut ( wc_u8 c )
-        ( vec_push [i] . m global_init ( __const_expr c m ) )
+        ? > mut 1 { ( __mod_err m `malformed mutability` ) } {}
+        ( vec_push [i] . m global_init ( __const_expr c m t ) )
         ( vec_push [i] . m global_mut mut )
         = k + k 1
     }
@@ -391,7 +525,7 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 // for null — and without the GC proposal a module can only ever put
 // null (ref.null extern) into an externref table, so −1 covers it.
 @ __decode_table_sec inout Wc c inout ModuleImpl m → v {
-    : i n ( __chk_count c m ( wc_uleb c ) `bad table count` )
+    : i n ( __chk_count c m ( wc_u32 c ) `bad table count` )
     // One table is materialised; accepting more would let table-1 ops
     // silently operate on table 0 — reject instead of misexecute.
     ? > n 1 { ( __mod_err m `multiple tables unsupported` ) } {}
@@ -400,8 +534,10 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
         : i et ( wc_u8 c )  // elemtype: 0x70 funcref / 0x6f externref
         ? & != et 112 != et 111 { ( __mod_err m `unsupported table element type` ) } {}
         : i flag ( wc_u8 c )
-        : ~ i mn ( wc_uleb c )
-        : i mx ? == flag 1 ( wc_uleb c ) 0
+        ? > flag 1 { ( __mod_err m `malformed limits flags` ) } {}
+        : ~ i mn ( wc_u32 c )
+        : i mx ? == flag 1 ( wc_u32 c ) -1
+        ? & == flag 1 < mx mn { ( __mod_err m `size minimum must not be greater than maximum` ) } {}
         // A table's initial size is materialised as a null-filled image; cap it
         // to the same 10M-slot ceiling table.grow enforces so a bogus minimum
         // cannot exhaust memory at decode.
@@ -409,23 +545,12 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
         ? == k 0 {
             = . m has_table 1
             = . m table_max mx
+            = . m table_type et
             : ~ i j 0
             ~ < j mn { ( vec_push [i] . m table -1 ) = j + j 1 }
         } {}
         = k + k 1
     }
-}
-
-// One element expression: (ref.func N end) → N, (ref.null ht end) → −1.
-@ __elem_expr inout Wc c → i {
-    : i op ( wc_u8 c )
-    : ~ i val -1
-    ? == op 210 { = val ( wc_uleb c ) } {  // ref.func
-        ? == op 208 { ( wc_u8 c ) } {} }  // ref.null: heap type byte
-    // Consume through the terminating 0x0b; bounded by EOF (see __const_expr).
-    : ~ b done F
-    ~ & ! done ! ( wc_eof c ) { ? == ( wc_u8 c ) 11 { = done T } {} }
-    ^ val
 }
 
 // Element section, all MVP+reftype encodings (flags 0–7):
@@ -434,23 +559,33 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 // Active segments are applied to the table image here and then count as
 // dropped; passive ones are stored for table.init.
 @ __decode_elem_sec inout Wc c inout ModuleImpl m → v {
-    : i n ( __chk_count c m ( wc_uleb c ) `bad element count` )
+    : i n ( __chk_count c m ( wc_u32 c ) `bad element count` )
     : ~ i k 0
     ~ < k n {
-        : i flag ( wc_uleb c )
+        : i flag ( wc_u32 c )
+        ? | < flag 0 > flag 7 { ( __mod_err m `malformed elements segment kind` ) } {}
         : i active ? == & flag 1 0 1 0
         : ~ i off 0
         ? == active 1 {
-            ? == & flag 2 2 { ? != 0 ( wc_uleb c ) { ( __mod_err m `element segment targets a nonzero table` ) } {} } {}  // explicit table index
-            = off ( __const_expr c m )
+            ? == & flag 2 2 { ? != 0 ( wc_u32 c ) { ( __mod_err m `element segment targets a nonzero table` ) } {} } {}  // explicit table index
+            ? == 0 . m has_table { ( __mod_err m `unknown table` ) } {}
+            = off ( __const_expr c m 127 )
         } {}
         // elemkind / reftype byte is present unless flag is 0 or 4
-        ? & != flag 0 != flag 4 { ( wc_u8 c ) } {}
-        : i cnt ( __chk_count c m ( wc_uleb c ) `bad element entry count` )
+        : i kind ? & != flag 0 != flag 4 ( wc_u8 c ) 0
+        : i rtype ? & > flag 4 == kind 111 111 112
+        ? & & != flag 0 < flag 4 != kind 0 { ( __mod_err m `malformed element kind` ) } {}
+        ? & > flag 4 ! ( mod_isref kind ) { ( __mod_err m `malformed reference type` ) } {}
+        ? & & == active 1 != 0 . m has_table != rtype . m table_type { ( __mod_err m `type mismatch` ) } {}
+        : i cnt ( __chk_count c m ( wc_u32 c ) `bad element entry count` )
         : ( Vec i ) funcs ( vec_with_cap [i] cnt )
         : ~ i j 0
         ~ < j cnt {
-            ? >= flag 4 { ( vec_push [i] funcs ( __elem_expr c ) ) } { ( vec_push [i] funcs ( wc_uleb c ) ) }
+            ? >= flag 4 { ( vec_push [i] funcs ( __const_expr c m rtype ) ) } {
+                : i fx ( wc_u32 c )
+                ? | < fx 0 >= fx ( __nfuncs m ) { ( __mod_err m `unknown function` ) } {}
+                ( vec_push [i] funcs fx )
+            }
             = j + j 1
         }
         ? == active 1 {
@@ -472,65 +607,77 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
         } {}
         // active (and declared, flag 3/7) segments are dropped at instantiation
         : i passive ? | == flag 1 == flag 5 1 0
-        ( vec_push [( Box ElemSeg )] . m elems ( box_new [ElemSeg] @ ElemSeg { funcs passive } ) )
+        ( vec_push [( Box ElemSeg )] . m elems ( box_new [ElemSeg] @ ElemSeg { funcs passive rtype } ) )
         = k + k 1
     }
 }
 
-// Code section: for each function, parse local declarations and record the
+// Code section: for each function, check its local declarations and record the
 // [start,end) byte range of its instruction stream (ending at the final `end`).
+// The declarations are runs, `count type`, so a few bytes can name very many
+// locals: they are counted here, and written out only for a function that
+// runs (_func_locals).
 @ __decode_code_sec inout Wc c inout ModuleImpl m → v {
-    : i n ( __chk_count c m ( wc_uleb c ) `bad code count` )
+    : i n ( __chk_count c m ( wc_u32 c ) `bad code count` )
+    = . m ncode n
     : ~ i k 0
     ~ < k n {
-        : i bodysize ( __chk_count c m ( wc_uleb c ) `bad function body size` )
+        : i bodysize ( __chk_count c m ( wc_u32 c ) `bad function body size` )
         : i body_end + . c pos bodysize
-        : i ndecl ( __chk_count c m ( wc_uleb c ) `bad local-declaration count` )
-        : ( Vec i ) locals ( vec_new [i] )
+        : i decl . c pos
+        : i ndecl ( __chk_count c m ( wc_u32 c ) `bad local-declaration count` )
+        : ~ i nloc 0
         : ~ i d 0
         ~ < d ndecl {
-            // A local run expands to `cnt` slots. Route the count through
-            // `__chk_count` first: it is a LEB the module chose, so without
-            // the bytes-remaining bound `vec_len + cnt` can overflow to a
-            // negative and walk straight past the ceiling below — 2^62
-            // pushes, which is a hang, not a decode error.
-            : ~ i cnt ( __chk_count c m ( wc_uleb c ) `bad local run length` )
-            : i ty ( wc_u8 c )
-            // Cap the running total so a huge count cannot exhaust memory
-            // building the locals vector.
-            ? > + ( vec_len [i] locals ) cnt 1000000 { ( __mod_err m `too many locals` ) = cnt 0 } {}
-            : ~ i j 0
-            ~ < j cnt { ( vec_push [i] locals ty ) = j + j 1 }
+            : i cnt ( wc_u32 c )
+            ? < cnt 0 { ( __mod_err m `bad local run length` ) } { = nloc + nloc cnt }
+            ( __valtype c m )
+            ? > nloc 1000000 { ( __mod_err m `too many locals` ) = nloc 0 = d ndecl } {}
             = d + d 1
         }
         : i code_start . c pos
         : i typeidx ?? ( vec_get [i] . m functypes k ) { T x → x F → 0 }
-        ( vec_push [( Box WFunc )] . m funcs ( box_new [WFunc] @ WFunc { typeidx locals code_start body_end } ) )
+        ( vec_push [( Box WFunc )] . m funcs ( box_new [WFunc] @ WFunc { typeidx nloc decl code_start body_end } ) )
         = . c pos body_end  // skip to next body
         = k + k 1
     }
 }
 
+// the types of a function's declared locals
+@ _func_locals ModuleImpl m WFunc f → ( Vec i ) {
+    : ( Vec i ) out ( vec_with_cap [i] . f nloc )
+    : ~ Wc c ( wc_new . m code )
+    = . c pos . f decl
+    : i n ( wc_uleb c )
+    : ~ i d 0
+    ~ < d n {
+        : i cnt ( wc_uleb c )
+        : i ty ( wc_u8 c )
+        : ~ i j 0
+        ~ < j cnt { ( vec_push [i] out ty ) = j + j 1 }
+        = d + d 1
+    }
+    ^ out
+}
+
 // Custom section: if it is the "name" section, harvest subsection 1
 // (function names) for diagnostics; anything else is skipped.
 @ __decode_custom_sec inout Wc c inout ModuleImpl m i sec_end → v {
-    : i nlen ( wc_uleb c )
-    ? != nlen 4 { ^ v } {}
-    : b isname & & & == ( wc_u8 c ) 110 == ( wc_u8 c ) 97 == ( wc_u8 c ) 109 == ( wc_u8 c ) 101
-    ? ! isname { ^ v } {}
+    : ( Vec u ) id ( __name c m `bad custom section name length` )
+    ? | | . c bad ! . m ok ! ( __name_eq id `name` ) { = . c pos sec_end ^ v } {}
     ~ < . c pos sec_end {
         : i sub ( wc_u8 c )
-        : i ssize ( wc_uleb c )
+        : i ssize ( wc_u32 c )
         // A negative (overlong-LEB) or over-long subsection size would drive
         // sub_end before pos and spin this loop; abandon the name section then.
         ? | < ssize 0 > ssize ( wc_avail c ) { = . c pos sec_end } {
             : i sub_end + . c pos ssize
             ? == sub 1 {  // function names: count, then (funcidx, name) pairs
-                : i n ( __chk_count c m ( wc_uleb c ) `bad name count` )
+                : i n ( __chk_count c m ( wc_u32 c ) `bad name count` )
                 : ~ i k 0
                 ~ < k n {
-                    : i fi ( wc_uleb c )
-                    : i ln ( __chk_count c m ( wc_uleb c ) `bad name length` )
+                    : i fi ( wc_u32 c )
+                    : i ln ( __chk_count c m ( wc_u32 c ) `bad name length` )
                     : ( Vec u ) nm ( vec_with_cap [u] ln )
                     : ~ i a 0
                     ~ < a ln { ( vec_push [u] nm ( wc_u8 c ) ) = a + a 1 }
@@ -541,6 +688,10 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
             } {}
             = . c pos sub_end }
     }
+    // names that make no sense are no names: the module is as good without
+    ? ! . m ok { = . m ok T = . m err ( vec_new [u] ) } {}
+    = . c bad F
+    = . c pos sec_end
 }
 
 // The name-section name of function `fidx` as a fresh byte vector (empty if
@@ -574,8 +725,8 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 @ module_decode sink ( Vec u ) bytes → Module {
     : ~ ModuleImpl m @ ModuleImpl {
         ( vec_new [( Box FuncType )] ) ( vec_new [i] ) ( vec_new [( Box WFunc )] ) ( vec_new [( Box WExport )] )
-        ( vec_new [u] ) 0 0 0 0 ( vec_new [( Box DataSeg )] ) ( vec_new [i] ) ( vec_new [i] )
-        0 ( vec_new [i] ) 0 ( vec_new [( Box ElemSeg )] ) ( vec_new [( Box WImport )] ) 0 -1
+        ( vec_new [u] ) 0 0 0 0 ( vec_new [( Box DataSeg )] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        0 ( vec_new [i] ) 0 0 ( vec_new [( Box ElemSeg )] ) ( vec_new [( Box WImport )] ) 0 -1 0 -1
         ( vec_new [i] ) ( vec_new [( Box NameBuf )] ) T ( vec_new [u] )
     }
     // The image stays out of `m` while it is read (the cursor borrows it)
@@ -596,30 +747,44 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
     ? ! & == ( wc_u8 c ) 0 & == ( wc_u8 c ) 97 & == ( wc_u8 c ) 115 == ( wc_u8 c ) 109 {
         ( __mod_err m `bad wasm magic` ) ^
     } {}
-    ( wc_skip c 4 )  // version
+    ? ! & & == ( wc_u8 c ) 1 == ( wc_u8 c ) 0 & == ( wc_u8 c ) 0 == ( wc_u8 c ) 0 { ( __mod_err m `unknown binary version` ) ^ } {}
+    : i all . c len
+    : ~ i last 0  // the order of the section before
     ~ & . m ok ! ( wc_eof c ) {
         : i id ( wc_u8 c )
-        : i size ( wc_uleb c )
+        : i size ( wc_u32 c )
         // A section can be no larger than the input that remains, and never
         // negative. An over-long LEB (10 bytes, high bit set) decodes to a
         // negative i64; without the `< size 0` guard `pos + size` lands before
         // pos and the outer loop re-decodes earlier bytes forever.
-        ? | < size 0 > size ( wc_avail c ) { ( __mod_err m `bad section size` ) = . c pos . c len } {}
+        ? | | < size 0 > size ( wc_avail c ) > . c pos all { ( __mod_err m `bad section size` ) ^ } {}
         : i sec_end + . c pos size
+        // each section once, in the order of the ids; the data count's place
+        // is in front of the code
+        : i rank ? == id 12 19 * id 2
+        ? > id 12 { ( __mod_err m `malformed section id` ) ^ } {}
+        ? != id 0 { ? <= rank last { ( __mod_err m `unexpected content after last section` ) ^ } {} = last rank } {}
+        = . c len sec_end
         ? == id 0 { ( __decode_custom_sec c m sec_end ) } {}
-        ? == id 1 { ( __decode_type_sec c m ) } {
-            ? == id 2 { ( __decode_import_sec c m ) } {
-                ? == id 3 { ( __decode_func_sec c m ) } {
-                    ? == id 4 { ( __decode_table_sec c m ) } {
-                        ? == id 5 { ( __decode_mem_sec c m ) } {
-                            ? == id 6 { ( __decode_global_sec c m ) } {
-                                ? == id 7 { ( __decode_export_sec c m ) } {
-                                    ? == id 8 { = . m start_func ( wc_uleb c ) } {
-                                        ? == id 9 { ( __decode_elem_sec c m ) } {
-                                            ? == id 10 { ( __decode_code_sec c m ) } {
-                                                ? == id 11 { ( __decode_data_sec c m ) } {} } } } } } } } } } }
-        = . c pos sec_end  // robust against partially-read / skipped sections
+        ? == id 1 { ( __decode_type_sec c m ) } {}
+        ? == id 2 { ( __decode_import_sec c m ) } {}
+        ? == id 3 { ( __decode_func_sec c m ) } {}
+        ? == id 4 { ( __decode_table_sec c m ) } {}
+        ? == id 5 { ( __decode_mem_sec c m ) } {}
+        ? == id 6 { ( __decode_global_sec c m ) } {}
+        ? == id 7 { ( __decode_export_sec c m ) } {}
+        ? == id 8 { ( __decode_start_sec c m ) } {}
+        ? == id 9 { ( __decode_elem_sec c m ) } {}
+        ? == id 10 { ( __decode_code_sec c m ) } {}
+        ? == id 11 { ( __decode_data_sec c m ) } {}
+        ? == id 12 { = . m ndata ( wc_u32 c ) } {}
+        ? . c bad { ( __mod_err m `malformed integer` ) } {}
+        ? != . c pos sec_end { ( __mod_err m `section size mismatch` ) } {}
+        = . c pos sec_end
+        = . c len all
     }
+    ? != . m ncode ( vec_len [i] . m functypes ) { ( __mod_err m `function and code section have inconsistent lengths` ) } {}
+    ? & >= . m ndata 0 != . m ndata ( vec_len [( Box DataSeg )] . m datas ) { ( __mod_err m `data count and data section have inconsistent lengths` ) } {}
 }
 
 // Find an exported GLOBAL's index by name (-1 if absent). wasi-threads

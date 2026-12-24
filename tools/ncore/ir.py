@@ -33,7 +33,7 @@ SCALARS = {"i", "u", "f", "b", "i8", "i16", "i32", "u16", "u32", "u64", "f32",
 
 class Var:
     __slots__ = ("id", "name", "ty", "kind", "line", "depth", "mut", "blk", "byref", "carried",
-                 "handon", "slot", "kept", "cpcopy", "taken", "agglend", "envown", "unlinked", "owned_slice")
+                 "handon", "slot", "kept", "cpcopy", "taken", "agglend", "envown", "unlinked", "owned_slice", "given", "iocap")
 
     def __init__(self, vid, name, ty, kind, line, depth):
         self.id, self.name, self.ty, self.kind, self.line, self.depth = vid, name, ty, kind, line, depth
@@ -46,6 +46,8 @@ class Var:
         self.unlinked = False  # a binding of a call's result codegen linked to no owner (nurlc's IR only, AGORA-1005)
         self.cpcopy = False   # a value codegen copied into a by-pointer capture where its call lent (nurlc's IR only, agora #884)
         self.taken = False    # a capture the closure's env takes over (nurlc's IR only: capture flag 4, agora #868, #887)
+        self.given = False    # a handle capture the body gives away, moved into the env where the closure is made (nurlc's IR only: capture flag 64, AGORA-1524)
+        self.iocap = False    # a capture of an `inout` parameter that has a copy: what the body hands on of it is one (nurlc's IR only: capture flag 32768, AGORA-1526)
         self.agglend = False  # a returned literal codegen built without copying a field it was given lent (nurlc's IR only, agora #907)
         self.envown = False   # a handle capture a returned closure's env owns (nurlc's IR only: capture flag 2048, AGORA-978); the engine does not ask it
 
@@ -271,6 +273,16 @@ class Types:
         if k == "named" and str(ty[1]).startswith("dyn."):
             return True       # a trait object: its box is its own (AGORA-877)
         return False
+
+    def has_empty(self, ty):
+        """Is there a value of this type that drops nothing (nurlc's
+        __empty_value)?  None of a type with a destructor and no copy; `F` of
+        an option; of a result, one arm's."""
+        if ty is None or self.is_scalar(ty) or ty[0] in ("opt", "slice", "s"):
+            return True
+        if ty[0] == "res":
+            return self.has_empty(ty[1]) or self.has_empty(ty[2])
+        return self.copyable(ty) or not self.owning(ty)
 
     def owns_handle(self, ty, seen=()):
         """Does a value of this type hold a handle of its own - not only

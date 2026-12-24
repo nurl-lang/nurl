@@ -298,14 +298,14 @@ theorem dtorParamsB_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) 
     (`thruSet`) and has no `thru` parameter, with an environment that holds
     no views, taken lent. -/
 def implementsB (P : Prog) (f : Nat) (te : Ty) (cs : List (Var × PMode × Ty)) (σ : Nat) : Bool :=
-  match P[f]?, P[σ]? with
+  match fnOf P f, fnOf P σ with
   | some fn, some sig =>
     decide (fn.params = (sig.recvMode, te) :: sig.params.tail ++ cs.map (·.2)) &&
     (decide (sig.recvMode = .inp) || cs.isEmpty) &&
     decide (fn.resTy = sig.resTy) && decide (fn.resOwn = sig.resOwn) &&
     fn.lends.all (fun x => decide (x ∈ sig.lends)) && fn.rholds.all (fun x => decide (x ∈ sig.rholds)) &&
     fn.outHolds.all (fun x => decide (x ∈ sig.outHolds)) &&
-    (noThruB P f || (decide (σ ∈ thruSet P) && !te.holdsView && decide (sig.recvMode = .inp) &&
+    (noThruB P f || (bitB (thruSet P) σ && !te.holdsView && decide (sig.recvMode = .inp) &&
       sig.thruOn.isEmpty)) &&
     decide (fn.thruOn = [])
   | _, _ => false
@@ -313,6 +313,7 @@ def implementsB (P : Prog) (f : Nat) (te : Ty) (cs : List (Var × PMode × Ty)) 
 theorem implementsB_sound {P : Prog} {f : Nat} {te : Ty} {cs : List (Var × PMode × Ty)} {σ : Nat}
     (h : implementsB P f te cs σ = true) : Implements P f te cs σ := by
   unfold implementsB at h
+  simp only [fnOf_eq] at h
   split at h
   · rename_i fn sig hf hσ
     simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, List.all_eq_true,
@@ -477,7 +478,7 @@ theorem fnOK2B_sound {P : Prog} {f : Nat} {fn : Fn} (hf : P[f]? = some fn) (h : 
 /-- `ProgOK` and `ProgCodes` (A2), decided function by function, each at
     its index: a glue's clause names the function it is (`glueSelfB`). -/
 def progOK2B (P : Prog) : Bool :=
-  (List.range P.length).all fun f => match P[f]? with
+  (List.range P.length).all fun f => match fnOf P f with
     | some fn => fnOK2B P f fn && stmtCodesB P fn.body
     | none => true
 
@@ -487,7 +488,7 @@ theorem progOK2B_sound {P : Prog} (h : progOK2B P = true) : ProgOK P ∧ ProgCod
     obtain ⟨f, hlt, hget⟩ := List.mem_iff_getElem.mp hfn
     have hf : P[f]? = some fn := by rw [List.getElem?_eq_getElem hlt, hget]
     have := List.all_eq_true.mp h f (List.mem_range.mpr hlt)
-    rw [hf] at this
+    rw [fnOf_eq, hf] at this
     simp only [Bool.and_eq_true] at this
     exact ⟨f, hf, this.1, this.2⟩
   refine ⟨fun fn hfn => ?_, fun fn hfn => ?_⟩

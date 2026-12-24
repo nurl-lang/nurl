@@ -94,6 +94,7 @@ wire() {
     build hostile tests/hostile_test.nu 1 & pids+=($!)
     build config tests/config_test.nu 1 & pids+=($!)
     refuses tests/refused_spawn.nu "NotSend\|not Send" & pids+=($!)
+    refuses tests/refused_row.nu "holds a view of" & pids+=($!)
     join "${pids[@]}"
     limited "$WORK/wire"
     limited "$WORK/hostile"
@@ -102,10 +103,11 @@ wire() {
 
 # A program the compiler has to refuse, and why.
 refuses() {
-    if nurl "$1" "$WORK/refused" >"$WORK/refused.log" 2>&1; then echo "FAIL $1 compiled" >&2; return 1; fi
-    if ! grep -q "$2" "$WORK/refused.log"; then
+    local log="$WORK/$(basename "$1").log"
+    if nurl "$1" "$log.out" >"$log" 2>&1; then echo "FAIL $1 compiled" >&2; return 1; fi
+    if ! grep -q "$2" "$log"; then
         echo "FAIL $1 was refused for another reason" >&2
-        cat "$WORK/refused.log" >&2
+        cat "$log" >&2
         return 1
     fi
     echo "refused $1"
