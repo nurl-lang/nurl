@@ -64594,9 +64594,8 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // rule of its own, above.)
     // (…or a field taken out of a call's result, `( len . ( mk ) name )`:
     // a value of its own, h266.)
-    // (…an owned slice's too: agora #895; and an option's payload that
-    // cannot be copied, __mb_opt_tmp_read.)
-    : b __tfo && && == arg_tt TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) || || ( __is_handle_ty at ) ( __owned_slice_ty ( nurl_llty at ) ) ( __nc_held_ty at )
+    // (…an option's payload that cannot be copied too, __mb_opt_tmp_read.)
+    : b __tfo && && == arg_tt TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) || ( __is_handle_ty at ) ( __nc_held_ty at )
     // (…or a `?` / `??` join of owning values, by the phi of its arms'
     // ownership bits — a literal's, a call's (mem_arm_hown,
     // mem_arm_struct_hown): a value of its own, which nothing dropped when
@@ -64608,11 +64607,8 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // a call's temporary is: the view may not outlive its statement — bind
     // the join first — agora #181.)
     // (The type is asked only of a join that owns on some path.)
-    // (…or of owned slices: a slice join's bit, `? c ( mk ) a` handed to a
-    // call, released by it — AGORA-893; not to a closure whose result may
-    // hold it, as for a call's slice, AGORA-894.)
     : b __tjo ? | | == 0 ( nurl_str_len __jown ) == 0 g_auto_drop_strings ( seq __jown `false` ) F
-    ? ( __owned_slice_ty at ) || ! shadowed ! ( __ty_holds_view_p __crt ) || ( __is_handle_ty at ) ( __is_hown_ty at )
+    || ( __is_handle_ty at ) ( __is_hown_ty at )
     // An option / result temporary owns its payload (and error) the way
     // a binding of it would: those are dropped, by the tag. (Asked only of
     // an argument that may be a temporary: a call's, a field of one, a
@@ -64631,30 +64627,20 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // does one handed a temporary it lends back: its bit says whether the
     // result is the caller's — the temporary moved in, or a copy —
     // mem_own_lendback.)
-    // (…and an owned slice a call made, `( ln ( mk ) )`: it owns its
-    // buffer and its elements as a binding of it does, by the call's
-    // answer, __slice_call_own_bit. Asked of handles only, every slice a
-    // call handed to another call leaked - agora #891. Not yet to a closure
-    // whose result may hold it: the closure answers at its return only
-    // whether its result is its own, not whether it is this argument, so
-    // nothing could release the temporary on the runs it is not - AGORA-894.)
-    // (…a call through a closure value whose slice result is its own on
-    // every run, a copy where it lent, mem_clo_ret_copies_slc: agora #894.)
-    : b __tsl && && == arg_tt TT_LPAREN ( __owned_slice_ty at ) || || ! shadowed ! ( __ty_holds_view_p __crt ) ( mem_clo_ret_copies_slc __crt syms )
     // (Asked as far as needed, `&&` / `||`: of every argument, most of them
     // no call's temporary.)
-    ? || || __tfo __tjo && && && && != 0 g_auto_drop_strings == arg_tt TT_LPAREN || || || ( __is_handle_ty at ) __topt __tsl && ( __nc_drop_ty at ) == 0 ( nurl_str_starts at `%dyn.` )
+    ? || || __tfo __tjo && && && && != 0 g_auto_drop_strings == arg_tt TT_LPAREN || || ( __is_handle_ty at ) __topt && ( __nc_drop_ty at ) == 0 ( nurl_str_starts at `%dyn.` )
     || == 0 ( nurl_sym_len syms `__last_value_borrow__` ) ( __call_answers syms arg_tt ) || || == 0 ( nurl_sym_len syms `__last_call_ret_view__` ) ( __call_answers syms arg_tt )
     ( seq ( nurl_sym_get syms `__last_call_lendback__` ) `1` ) {
         : b __scalar_ret ( __ret_holds_no_address __crt )
-        : ~ s __tro ? __tfo ( nurl_sym_get syms `__last_tmp_field_own__` ) ? __tjo ( nurl_str_cat __jown `` ) ? __tsl ( mem_call_retown syms cg ) ( mem_call_retown syms cg )
+        : ~ s __tro ? __tfo ( nurl_sym_get syms `__last_tmp_field_own__` ) ? __tjo ( nurl_str_cat __jown `` ) ( mem_call_retown syms cg )
         // a `( mem_dup x )` copy: owned, with no call to ask (gen_mem_dup)
         ? & == 0 ( nurl_str_len __tro ) ( seq ( nurl_sym_get syms `__last_fresh_reg__` ) av ) { = __tro `true` } {}
         ? != 0 ( nurl_str_len __tro ) {
             // (The constant that says whether it is owned, for a temporary
             // nothing ends up consuming: resolve_view_temps.)
             // (A join's arms differ per path: owned on some, so owned.)
-            : s __trk ? __tfo ( nurl_sym_get syms `__last_tmp_field_rk__` ) ? | __tjo ( seq __tro `true` ) ( nurl_str_cat `true` `` ) ? __tsl ( mem_call_retown_const syms ) ( nurl_sym_get syms `__last_retown_const__` )
+            : s __trk ? __tfo ( nurl_sym_get syms `__last_tmp_field_rk__` ) ? | __tjo ( seq __tro `true` ) ( nurl_str_cat `true` `` ) ( nurl_sym_get syms `__last_retown_const__` )
             : s __tnk ( mem_arg_not_kept cg call_name fname arg_idx shadowed )
             : ~ s __tc ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print __tc ) ( nurl_print ` = and i1 ` ) ( nurl_print __tro ) ( nurl_print `, ` ) ( nurl_print __tnk ) ( nurl_print `\n` )
@@ -64663,9 +64649,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             // `% Drop` struct, an owning option or result, by its twin's):
             // only handles were, and a callee's panic left the temporary
             // to nobody, its destructor never run.)
-            // (…and an owned slice, by its elements' drop and its buffer's:
-            // __slice_jthunk_of.)
-            : s __tjf ? ( __is_handle_ty at ) `` ? ( __owned_slice_ty at ) ( __slice_jthunk_of at ) ( __jthunk_of at )
+            : s __tjf ? ( __is_handle_ty at ) `` ( __jthunk_of at )
             : s __tj ? ( __is_handle_ty at ) ( mem_journal_push_temp cg at av __tc ) ? != 0 ( nurl_str_len __tjf ) ( mem_journal_push_temp_fn cg at av __tc __tjf ) ``
             ? != 0 ( nurl_str_len __tj ) { = owned ? == 0 ( nurl_str_len owned ) __tj ( nurl_str_cat3 owned ` ` __tj ) } {}
             // A callee that lends this argument back — to a caller that
@@ -64686,7 +64670,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                 ( nurl_sym_def syms `__argtmp_one__` __tlb )
                 = __tlb_one __tlb
                 : ~ s __tlany ( nurl_str_cat __tlo `` )
-                ? || ( __clone_supported __crt syms ) && __tsl ( __slice_result_copies __crt syms ) {
+                ? ( __clone_supported __crt syms ) {
                     : s __tlq ( nurl_cg_reg cg )
                     ( emit_sink_flag_load ( mem_lend_const syms `part` call_name fname arg_idx ) __tlq )
                     = __tlp ( nurl_cg_reg cg )
@@ -64757,13 +64741,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             // this temporary. Taken for a view-holder, an Rc result kept
             // `( g ( rc_new … ) F )` from dropping its temporary on the runs
             // g made a new one, agora #760.)
-            // (…and an owned slice, where the result is a slice of its own
-            // whose elements cannot point into this temporary: a fresh `[i`
-            // holds nothing of it. The temporary went nowhere on those runs:
-            // `( pick ( mk ) T )` leaked it, agora #891.)
-            : b __tf_sl && __tsl ( __owned_slice_ty ( nurl_llty __crt ) )
-            : b __tf_hv ? __tf_sl ( __ty_holds_view_p ( nurl_llty ( __owned_slice_elem ( nurl_llty __crt ) ) ) ) ( __ty_holds_view_p __crt )
-            ? & & != 0 ( nurl_str_len __tlb_one ) | | | ( __is_handle_ty at ) __tfopt ( __nc_drop_ty at ) __tf_sl ! __tf_hv {
+            ? & & != 0 ( nurl_str_len __tlb_one ) | | ( __is_handle_ty at ) __tfopt ( __nc_drop_ty at ) ! ( __ty_holds_view_p __crt ) {
                 : s __tfr ( nurl_cg_reg cg )
                 ? __tfopt { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
                 ( __dropifv_request at )
@@ -73415,10 +73393,21 @@ unsafe @ __ty_holds_view s ty i depth → b {
     ? ( __is_closure_ty ty ) { ^ T } {}
     ? ( seq ty `%String` ) { ^ F } {}
     ? != 0 ( __vec_sp ty ) { ^ ( __ty_holds_view ( __vec_elem_llvm ty ) + depth 1 ) } {}
+    // (A slice `[T` owns its buffer as a Vec does.)
+    ? ( __owned_slice_ty ty ) { ^ ( __ty_holds_view ( __owned_slice_elem ty ) + depth 1 ) } {}
     : i c0 ( nurl_str_at ty_p n 0 )
     // `{ … }` (an option, a result) and `[ N x T ]`: their parts.
     ? | == c0 123 == c0 91 {
-        ? >= ( nurl_str_find ty `*` ) 0 { ^ T } {}
+        ? >= ( nurl_str_find ty `*` ) 0 {
+            // (…each by itself, where one may be a slice)
+            ? | == c0 91 < ( nurl_str_find ty `*, i64 }` ) 0 { ^ T } {}
+            : ~ s fs ( __agg_fields ty )
+            ~ != 0 ( nurl_str_len fs ) {
+                ? ( __ty_holds_view ( seplist_first fs ) + depth 1 ) { ^ T } {}
+                = fs ( __seplist_rest fs )
+            }
+            ^ F
+        } {}
         : ~ i k 0
         ~ < k n {
             ? == ( nurl_str_at ty_p n k ) 37 {
