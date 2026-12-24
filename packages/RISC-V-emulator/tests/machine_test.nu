@@ -598,7 +598,7 @@ $ `../src/encode.nu`
 // not read it.
 @ test_read_error Tally t → v {
     : PFile broken ?? ( pfile_open `tests/env` PFILE_READ_NOWAIT ) { T f → f F _ → { ^ v } }
-    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) ( encode OP_LD 5 10 0 0 ) 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
     ( proc_deterministic p )
     ( pset p P_MAP_MAX 8388608 )
     ( pset p P_MAP_TOP 8388608 )
@@ -610,6 +610,10 @@ $ `../src/encode.nu`
     ( check t `it is not to be touched` ! ( mem_allows . p m at 1 PG_R ) )
     ( eq t `permissions change nothing` ( call p 226 at 4096 3 ) 0 )
     ( check t `about that` ! ( mem_allows . p m at 1 PG_R ) )
+    ( reg_set . p m 10 at )
+    ( reg_pc_set . p m + CODE 4 )
+    ( eq t `a load there` ( machine_run . p m 1 ) STOP_TRAP )
+    ( trap_is t `a load there` . p m EXC_LOAD_PAGE at + CODE 4 )
     ( check t `and it is taken` != ( map_at p at 0 ) at )
     // over memory of its own: that is gone, as Linux has it
     ( eq t `in a place of the program's choice` ( map_file p DATA 4096 | MAP_FIXED 2 fd 0 ) DATA )
