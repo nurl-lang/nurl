@@ -3,10 +3,13 @@
 // harness (client_test.sh) starts the server on a plaintext and a TLS
 // port and passes both here; this program does every assertion itself.
 //
-//   client --http-port N --https-port N
+//   client --http-port N --https-port N --cert PATH --key PATH
 
 $ `stdlib/std/args.nu`
 $ `stdlib/std/bytes.nu`
+$ `stdlib/std/net.nu`
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/time.nu`
 $ `../src/http_client.nu`
 
 : ~ i pass 0
@@ -52,6 +55,30 @@ $ `../src/http_client.nu`
     ( string_free url )
 }
 
+// POST with credentials to a path that redirects; the last answer says what
+// came along.
+@ check_redirected HttpClient c s name String url s want → v {
+    : ( Vec Header ) hs ( vec_new [Header] )
+    ( vec_push [Header] hs ( header_new `Authorization` `Bearer secret` ) )
+    ( vec_push [Header] hs ( header_new `Proxy-Authorization` `Basic secret` ) )
+    ( vec_push [Header] hs ( header_new `X-Kept` `1` ) )
+    ( vec_push [Header] hs ( header_new `Content-Type` `text/plain` ) )
+    ?? ( http_client_request c `POST` ( string_data url ) hs ( bytes_from_str `form` ) ) {
+        T r → {
+            : String got ( http_client_body_str r )
+            ? ( seen_same got want ) { ( ok name ) } { ( bad name ( string_data got ) ) }
+        }
+        F e → { ( bad name ( http_client_err_name e ) ) }
+    }
+}
+
+// The same words, in any order.
+@ seen_same String got s want → b {
+    : ( Vec String ) words ( string_split ( string_from want ) ` ` )
+    ~ w words { ? < ( nurl_str_find ( string_data got ) ( string_data w ) ) 0 { ^ F } {} }
+    ^ == ( string_len got ) ( nurl_str_len want )
+}
+
 @ check_compressed_error HttpClient c s name s scheme i port s path b limit i proto → v {
     : String url ( base scheme port path )
     ?? ( http_client_get c ( string_data url ) ) {
@@ -79,6 +106,14 @@ $ `../src/http_client.nu`
 // connections when that returns — before the next one dials the
 // (single-threaded) test servers.
 @ run_tcp i http_port i https_port → v {
+    // ── what a redirect takes along ──
+    : HttpClient r ( http_client_new )
+    ( check_redirected r `303_is_a_get_without_the_body` ( base `http` http_port `/seen303` ) `GET authorization proxy-authorization x-kept body 0` )
+    ( check_redirected r `307_is_the_same_again` ( base `http` http_port `/seen307` ) `POST authorization proxy-authorization x-kept content-type content-length body 4` )
+    : String away ( base `http` http_port `/away?` )
+    ( string_push_int away http_port )
+    ( check_redirected r `no_credentials_for_another_origin` away `POST x-kept content-type content-length body 4` )
+
     : HttpClient c ( http_client_new )
     ( http_client_set_verify c F )  // self-signed test cert
     // TCP only for this client: the TLS server advertises HTTP/3 with
@@ -202,12 +237,89 @@ $ `../src/http_client.nu`
     ( check_get f `quic_fallback_plain` `http` http_port `/` 200 `root` 1 )
 }
 
+// ── the time a whole request may take: over is over, and the next request
+// starts on its own time ──
+@ run_total s scheme i port i h3 i proto s name → v {
+    : HttpClient c ( http_client_new )
+    ( http_client_set_verify c F )
+    ( http_client_set_h3 c h3 )
+    ( http_client_set_total_timeout c 500 )
+    : String url ( base scheme port `/slow` )
+    : i began ( monotonic_ms )
+    ?? ( http_client_get c ( string_data url ) ) {
+        T r → { ( bad name `an answer that took longer` ) }
+        F e → {
+            : i took - ( monotonic_ms ) began
+            ? & ?? e { HcTimeout → T _ → F } & >= took 450 < took 1400 { ( ok name ) } { ( bad name ( http_client_err_name e ) ) }
+        }
+    }
+    ( http_client_set_total_timeout c 0 )
+    ( check_get c `after_total_timeout` scheme port `/` 200 `root` proto )
+}
+
+// ── a connection opened within one request's time is not held to it later ──
+@ run_total_over i http_port → v {
+    : HttpClient c ( http_client_new )
+    ( http_client_set_total_timeout c 500 )
+    ( check_get c `within_total_timeout` `http` http_port `/` 200 `root` 1 )
+    ( http_client_set_total_timeout c 0 )
+    ( check_get c `no_total_timeout_any_more` `http` http_port `/slow` 200 `at last` 1 )
+}
+
+// ── a server that takes a large body in small, steady helpings: each write
+// gets on, and the whole still has to end in time ──
+@ takes_its_time TcpListener l → v {
+    ?? ( tcp_accept l ) {
+        T c → {
+            ~ T {
+                ?? ( tcp_read_chunk c 65536 ) { T got → { ? == 0 ( vec_len [u] got ) { ^ } {} } F _ → { ^ } }
+                ( sleep_ms 5 )
+            }
+        }
+        F _ → {}
+    }
+}
+
+@ run_slow_reader s scheme ! TcpListener NetErr listening s name → v {
+    ?? listening {
+        T l → {
+            : String url ( base scheme ( tcp_local_port l ) `/` )
+            ?? ( thread_spawn \ → v { ( takes_its_time l ) } ) { T t → { ( thread_detach t ) } F _ → { ( bad name `no thread` ) ^ } }
+            : HttpClient c ( http_client_new )
+            ( http_client_set_verify c F )
+            ( http_client_set_h3 c 2 )
+            ( http_client_set_timeout c 5000 )
+            ( http_client_set_total_timeout c 500 )
+            : i began ( monotonic_ms )
+            : b in_time ?? ( http_client_request c `POST` ( string_data url ) ( vec_new [Header] ) ( vec_zeroed [u] 100000000 ) ) {
+                T r → F
+                F e → ?? e { HcTimeout → T _ → F }
+            }
+            : i took - ( monotonic_ms ) began
+            ? & in_time & >= took 450 < took 1400 { ( ok name ) } { ( bad name ( nurl_str_int took ) ) }
+        }
+        F _ → { ( bad name `cannot listen` ) }
+    }
+}
+
 @ run i http_port i https_port → v {
     ( run_tcp http_port https_port )
+    ( run_total_over http_port )
+    ( run_total `http` http_port 2 1 `h1_total_timeout` )
     ? > https_port 0 {
         ( run_altsvc https_port )
         ( run_quic_first https_port )
         ( run_quic_fallback http_port )
+        ( run_total `https` https_port 2 2 `h2_total_timeout` )
+        // (A QUIC request that ran out of time: TCP from then on.)
+        ( run_total `https` https_port 1 2 `h3_total_timeout` )
+    } {}
+}
+
+@ slow_readers String cert String key → v {
+    ( run_slow_reader `http` ( tcp_listen `127.0.0.1` 0 ) `h1_total_timeout_while_sending` )
+    ? > ( string_len cert ) 0 {
+        ( run_slow_reader `https` ( tcp_listen_tls_with_alpn `127.0.0.1` 0 16 ( string_data cert ) ( string_data key ) `http/1.1` ) `h1_tls_total_timeout_while_sending` )
     } {}
 }
 
@@ -215,13 +327,18 @@ $ `../src/http_client.nu`
     : ArgParser ap ( args_new `client` `http-client facade test` )
     ( args_opt ap `http-port` 104 `N` `plaintext port` )
     ( args_opt ap `https-port` 115 `N` `TLS port` )
+    ( args_opt ap `cert` 99 `PATH` `certificate for a server of its own` )
+    ( args_opt ap `key` 107 `PATH` `its key` )
     ? ( args_parse_argv ap ) {} { ( args_free ap ) ^ 2 }
     : ~ i hp 0
     : ~ i sp 0
     ?? ( args_value ap `http-port` ) { T v → { ?? ( string_to_int v ) { T x → = hp x F _ → {} } ( string_free v ) } F _ → {} }
     ?? ( args_value ap `https-port` ) { T v → { ?? ( string_to_int v ) { T x → = sp x F _ → {} } ( string_free v ) } F _ → {} }
+    : String cert ?? ( args_value ap `cert` ) { T v → v F _ → ( string_new ) }
+    : String key ?? ( args_value ap `key` ) { T v → v F _ → ( string_new ) }
     ( args_free ap )
     ( run hp sp )
+    ( slow_readers cert key )
     ( nurl_print `== client tests: PASS=` ) ( nurl_print_int pass )
     ( nurl_print ` FAIL=` ) ( nurl_print_int fail ) ( nurl_print `\n` )
     ^ ? == fail 0 0 1

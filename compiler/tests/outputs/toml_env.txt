@@ -27,6 +27,10 @@ not closed: refused: line 1: ${HOST is not closed with }
 no name: refused: line 1: a ${ with no variable name after it
 the document keeps its three keys: ok
 a control byte reads back as it was: ok
+every ASCII character reads back: ok
+a backslash at the end reads back: ok
+a value cannot add a key, by a backslash reads back: ok
+a line break reads back: ok
 \u and \U are UTF-8: ok
 a surrogate is refused: ok
 toml_env: all checks passed

@@ -209,7 +209,7 @@ Four things run a query, and the query is written the same way on each:
 | `PgConn`    | one connection shared by any number of fibers and threads, pipelined | queries |
 | `PgPool`    | connections lent one query at a time                     | queries |
 | `PgSession` | a connection of your own, from a pool or a config        | queries, transactions, scripts, `SET` |
-| `PgTxn`     | a transaction, inside its closure                        | queries, streams, savepoints |
+| `PgTxn`     | a transaction, inside its closure                        | queries, streams, `COPY`, savepoints |
 
 A `PgConn` and a `PgPool` refuse, before it is sent, a statement that would
 change the connection for the next request: `BEGIN`, `SET`, `LISTEN`,
@@ -274,6 +274,40 @@ wide as those before. The protocol limits rows and not bytes, so very wide rows
 make larger batches. Other statements may run on the transaction between two
 rows.
 
+`COPY` moves data in bulk, in constant memory as well. Rows of typed values go
+in column by column:
+
+```
+: i n \ ( pg_transaction [i] s \ PgTxn t → !i PgError {
+    : ~ PgCopyIn c \ ( pg_copy_rows t `public.big` `id, name, price` )
+    : ~ i k 1
+    ~ <= k 1000 {
+        ( pg_put_i c k )
+        ( pg_put_s c `a name` )
+        ( pg_put_f c 0.5 )
+        \ ( pg_row_end c )                 // a value of a wrong type is told here
+        = k + k 1
+    }
+    ^ ( pg_copy_end c )                    // how many rows the server took
+} )
+```
+
+Data that is text, CSV or binary already is passed on as it is:
+
+```
+: ~ PgCopyIn c \ ( pg_copy_in t `COPY big FROM STDIN (FORMAT csv, HEADER)` )
+\ ( pg_copy_write c ( slice_from_vec [u] chunk ) )     // cut anywhere
+: i n \ ( pg_copy_end c )
+
+: ~ PgCopyOut o \ ( pg_copy_out t `COPY big TO STDOUT (FORMAT csv)` )
+~ \ ( pg_copy_next o ) { … ( pg_copy_data o ) … }     // a view, until the next one
+```
+
+Nothing is kept of a copy into the server without its `pg_copy_end`: dropped
+before, it fails, and the transaction with it. `pg_savepoint` around the copy
+keeps the rest. While a copy is open its connection runs nothing else: any other request fails at once with `PgMisuse`. A copy
+out that is dropped early is read to its end first.
+
 A connection goes back to its pool rolled back. When more than plain
 queries ran on it (a script, a `SET`, a `CREATE`, a `DO`, a `SELECT … INTO`), it is also cleared
 with `DISCARD ALL`, one more round trip.
@@ -299,6 +333,10 @@ API:
 ( pg_first r ) → ?PgRow                   the first row, F when there is none
 ( pg_stream t sql [ PgVal | … ] )  ( pg_stream_vec t sql values ) → !PgRows PgError
 ( pg_next rows ) → !b PgError   ( pg_current rows ) → PgRow   ( pg_stream_shape rows ) → PgResult, for its columns
+( pg_copy_rows t table columns )  ( pg_copy_in t sql ) → !PgCopyIn PgError   ( pg_copy_out t sql ) → !PgCopyOut PgError
+( pg_put_i c x )  _f _b _s _view _bytes _ts _date  ( pg_put_null c )   ( pg_row_end c ) → !v PgError
+( pg_copy_write c slice ) → !v PgError   ( pg_copy_end c ) → !i PgError
+( pg_copy_next o ) → !b PgError   ( pg_copy_data o ) → ( Slice u )
 ( pg_get_i row col )     → !?i PgError    int2/4/8, oid, or a text or numeric that is an integer
 ( pg_get_f row col )     → !?f PgError    float4/8, integers, numeric: the nearest double
 ( pg_get_b row col )     → !?b PgError
@@ -364,7 +402,7 @@ runs over.
 * `pg_query` reads its result whole into memory; `pg_stream` does not.
 * `SCRAM-SHA-256-PLUS` (channel binding) is not offered; SASLprep is the
   identity map (fine for the ASCII passwords used in practice).
-* No `COPY`, `LISTEN`/`NOTIFY` or cancel requests.
+* No `LISTEN`/`NOTIFY` or cancel requests.
 * `verify-full` trusts the system store only (no `sslrootcert`), and there
   are no client certificates. A TLS connection fails when the server asks
   for a client certificate, as PostgreSQL does when `ssl_ca_file` is set.

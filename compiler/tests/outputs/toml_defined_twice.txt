@@ -1,0 +1,42 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+TomlSyntax
+--
+TomlSyntax
+--
+TomlSyntax
+--
+TomlSyntax
+--
+TomlSyntax
+--
+TomlSyntax
+--
+TomlSyntax
+--
+TomlSyntax
+--
+a = { x = 1, b = { x = 3 } }
+b = { x = 2 }
+--
+a = { b = { x = 1 }, y = 2 }
+--
+p = [{ n = 1, x = { k = 1 } }, { n = 2, x = { k = 2 }, y = { z = [{ w = 1 }, { w = 2 }] } }]
+--
+TomlSyntax
+--
+TomlSyntax
+--
+TomlUnterminated
+--
+TomlSyntax
+--
+TomlSyntax
+--
+"k\u0000l" = "\u0001\u001F\u007F\u0000z"
+"k\u0000m" = 0
+--
+a is 2
+20000

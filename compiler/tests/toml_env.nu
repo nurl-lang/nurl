@@ -52,14 +52,46 @@ y = 1` ) } } {}
     }
 }
 
+// `value` in a basic string and in a multi-line one: read back, it is the
+// value, and the document has the keys it was written with.
+@ back s name String value → v {
+    : ( @ ?String String ) look \ String n → ?String { ^ @ ?String { T ( string_clone value ) } }
+    : ~ b same T
+    : ( Vec s ) docs ( vec_new [s] )
+    ( vec_push [s] docs `s = "${V}"\nlast = 1\n` )
+    ( vec_push [s] docs `s = """${V}"""\nlast = 1\n` )
+    : ~ i k 0
+    ~ < k 2 {
+        ?? ( toml_expand_env ( vec_at [s] docs k ) look ) {
+            T doc → {
+                // (toml.nu reads no multi-line string; its text is the same
+                // as in the one-line form, but for the quotes around it)
+                : String one ? == k 0 ( string_clone doc ) ( string_replace doc `"""` `"` )
+                ?? ( toml_parse ( string_data one ) ) {
+                    T v → {
+                        : String got ?? ( toml_get v `s` ) { T x → ?? ( toml_as_str x ) { T t → t F → ( string_new ) } F → ( string_new ) }
+                        : i keys ?? v { TTable es → ( vec_len [TomlEntry] es ) _ → 0 }
+                        ? | ! ( string_eq got value ) != keys 2 { = same F } {}
+                    }
+                    F _ → { = same F }
+                }
+            }
+            F _ → { = same F }
+        }
+        = k + k 1
+    }
+    ( nurl_print name ) ( nurl_print ` reads back: ` ) ( nurl_println ? same `ok` `FAIL` )
+    ? ! same { = g_bad + g_bad 1 } {}
+}
+
 @ main → i {
     ( expect `a value in a string` `a = "${HOST}:${PORT}"` `a = "app.internal:8081"` )
     ( expect `a bare number` `n = ${PORT}` `n = 8081` )
     ( expect `a default when unset` `n = ${NOPE:-64}` `n = 64` )
     ( expect `a default when empty` `s = "${EMPTY:-x}"` `s = "x"` )
     ( expect `empty without a default` `s = "${EMPTY}"` `s = ""` )
-    ( expect `escaped in a basic string` `s = "${QUOTE}"` `s = "a\"b\\c"` )
-    ( expect `a value cannot add a key` `s = "${KEY}"` `s = "x\"\ny = 1"` )
+    ( expect `escaped in a basic string` `s = "${QUOTE}"` `s = "a\\"b\\\\c"` )
+    ( expect `a value cannot add a key` `s = "${KEY}"` `s = "x\\"\\ny = 1"` )
     ( expect `$${ is a literal` `s = "$${HOST}"` `s = "${HOST}"` )
     ( expect `a lone $ stays` `s = "costs $5 {x}"` `s = "costs $5 {x}"` )
     ( expect `a comment is not looked up` `# ${NOPE}
@@ -70,7 +102,7 @@ a = 1 # ${NOPE} too` )
     ( expect `a literal string, as it is` `s = '${HOST}'` `s = 'app.internal'` )
     ( expect `a multi-line basic string` `s = """
 ${QUOTE}"""` `s = """
-a\"b\\c"""` )
+a\\"b\\\\c"""` )
     ( expect `a control byte is escaped` `s = "${ESC}"` `s = "a\u001bb"` )
     ( expect `extra closing quotes end a multi-line string` `a = """x"""" # ${NOPE}` `a = """x"""" # ${NOPE}` )
     ( expect `…a multi-line literal one too` `a = '''x''''' # ${NOPE}` `a = '''x''''' # ${NOPE}` )
@@ -115,6 +147,15 @@ note = "${KEY}"` look ) {
         }
         F m → { ( nurl_println ( string_data m ) ) = g_bad + g_bad 1 }
     }
+    // …whatever is in it, and whatever it ends with (AGORA-1569: a backslash
+    // was written as it is, and took the closing quote with it)
+    : String ascii ( string_new )
+    : ~ i c 1
+    ~ < c 128 { ( string_push_char ascii c ) = c + c 1 }
+    ( back `every ASCII character` ascii )
+    ( back `a backslash at the end` ( string_from `end\\` ) )
+    ( back `a value cannot add a key, by a backslash` ( string_from `x\\"\nadded = 1 #` ) )
+    ( back `a line break` ( string_from `a\nb\r\nc\td` ) )
     // \u and \U escapes are UTF-8 (TOML 1.0), a surrogate is refused
     ?? ( toml_parse `s = "\u00e4\U0001F600"` ) {
         T v → {

@@ -48,6 +48,11 @@ $ `stdlib/core/string.nu`
     ^ ( sys_uname_field SYS_NODENAME )
 }
 
+// This process's number, by which the system and its tools name it.
+& `c` @ nurl_pid → i
+
+@ sys_pid → i { ^ ( nurl_pid ) }
+
 // Processors online. At least 1 on every target, including a machine
 // that cannot count them, because a caller sizing a thread pool needs a
 // number it can divide by.

@@ -35,3 +35,15 @@ void  nurl_journal_forget_slot(void *slot) { (void)slot; }
 /* …and no coroutine leaves refcount cycles. */
 void nurl_cc_context_end(void);
 void nurl_cc_context_end(void) {}
+
+/* Code for the program's end (stdlib/runtime_end.c) runs under a recover and
+ * tells of a panic on standard error. None is registered here. */
+void (*nurl__at_end)(void);
+void nurl_eprint(const char *s);
+void nurl_eprint(const char *s) { (void)s; }
+void nurl_eprintln(const char *s);
+void nurl_eprintln(const char *s) { (void)s; }
+long long nurl_recover(void *fn, void *env);
+long long nurl_recover(void *fn, void *env) { (void)fn; (void)env; return 0; }
+const char *nurl_panic_last_msg(void);
+const char *nurl_panic_last_msg(void) { return ""; }

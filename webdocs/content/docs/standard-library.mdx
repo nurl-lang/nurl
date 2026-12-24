@@ -63,7 +63,7 @@ by threads), `mmap.nu` (`file_map` read-only memory-mapped file views),
 ## Time and concurrency
 
 `time.nu`, `thread.nu` (incl. `Locked [T]`), `atomic.nu` (`Atomic`),
-`rwlock.nu` (`RwLocked [T]`), `front.nu` (`Front [A]`), `channel.nu`,
+`fiber_local.nu` (`FiberLocal [T]`), `rwlock.nu` (`RwLocked [T]`), `front.nu` (`Front [A]`), `channel.nu`,
 `async.nu`, `async_ffi.nu` — see [Concurrency](./concurrency) for the full
 picture.
 
@@ -121,8 +121,10 @@ the pieces `nurlpkg` is built from. See
 
 ## Diagnostics and dev tools
 
-`bench.nu`, `log.nu`, `trace.nu`, `panic.nu` (see
-[Error handling](./error-handling)), `sort.nu`, `cmp.nu`, `random.nu`,
+`bench.nu`, `log.nu`, `panic.nu` (see [Error handling](./error-handling)),
+`trace.nu` (the current trace and its spans, OpenTelemetry's tracing API;
+`packages/otel` sends them to a backend), `at_end.nu` (something to run at the
+program's end, however it ends), `sort.nu`, `cmp.nu`, `random.nu`,
 `rng.nu`, `lifeguard.nu` (false-positive suppression for failure
 detectors), `dos.nu` (abuse-resistance limits), `nurldoc.nu`.
 

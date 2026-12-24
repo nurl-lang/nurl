@@ -58,6 +58,7 @@ $ `stdlib/std/tls.nu`
 $ `stdlib/std/url.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/core/rcbox.nu`
+$ `stdlib/std/time.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/mem.nu`
 
@@ -72,6 +73,8 @@ raw : HttpConnImpl {
     b live  // the plaintext connection is open (hp_conn_close ends it)
     TlsConn tc  // TLS connection; a null handle on plaintext / once closed
     String skey  // "host:port" — the session-cache key for this transport
+    i each_ms  // hp_conn_set_timeout's; 0 = none
+    i until  // hp_conn_set_deadline's, monotonic ns; 0 = none
 }
 
 // The last owner closes a transport nobody closed (hp_conn_close).
@@ -94,7 +97,7 @@ raw : HttpConnImpl {
 @ __HttpConn_ptr HttpConn h → *HttpConnImpl { ^ ( shared_ptr [HttpConnImpl] . h ctl ) }
 
 @ __hp_conn_new i is_tls sink TcpConn tcp sink TlsConn tc String skey → HttpConn {
-    ^ @ HttpConn { ( shared_new [HttpConnImpl] @ HttpConnImpl { is_tls tcp == is_tls 0 tc skey } ) }
+    ^ @ HttpConn { ( shared_new [HttpConnImpl] @ HttpConnImpl { is_tls tcp == is_tls 0 tc skey 0 0 } ) }
 }
 
 @ __hp_no_tcp → TcpConn { ^ @ TcpConn { ( shared_null [TcpConnImpl] ) } }
@@ -253,6 +256,11 @@ raw : HttpConnImpl {
     ^ ( __hp_conn_new 1 ( __hp_no_tcp ) tc ( __hp_sess_key host port ) )
 }
 
+// Wrap a plaintext connection the caller dialed itself as an HttpConn.
+@ hp_conn_from_tcp TcpConn tcp s host i port → HttpConn {
+    ^ ( __hp_conn_new 0 tcp ( __hp_no_tls ) ( __hp_sess_key host port ) )
+}
+
 // The cached resumption session for host:port (empty when none): what a
 // caller dialing TLS itself offers, so its handshakes resume too.
 @ hp_session_lookup s host i port → ( Vec u ) {
@@ -273,6 +281,35 @@ raw : HttpConnImpl {
 // 2 (timeout) from hp_conn_read_some / the stream state.
 @ hp_conn_set_timeout HttpConn c__h i ms → v {
     : *HttpConnImpl c ( __HttpConn_ptr c__h )
+    = . c each_ms ms
+    ? & != . c until 0 != . c is_tls 0 { ( tls_set_deadline . c tc . c until ms ) ^ } {}
+    ( __hp_socket_timeout c ms )
+}
+
+// A time, on the monotonic clock in ns, after which no operation on this
+// transport goes on (0 = none): each one waits for what is left of it or for
+// its own hp_conn_set_timeout, whichever is less, and a deadline that has
+// passed is a timeout too.
+@ hp_conn_set_deadline HttpConn c__h i until → v {
+    : *HttpConnImpl c ( __HttpConn_ptr c__h )
+    ? == until . c until { ^ } {}
+    = . c until until
+    ? != . c is_tls 0 { ( tls_set_deadline . c tc until . c each_ms ) ^ } {}
+    ? . c live {
+        ( tcp_set_read_deadline . c tcp / until 1000000 )
+        ( tcp_set_write_deadline . c tcp until )
+    } {}
+}
+
+@ __hp_late * HttpConnImpl c → b { ^ && != . c until 0 >= ( monotonic_ns ) . c until }
+
+// What an operation that failed over TLS answers: `late` when it was for want
+// of time.
+@ __hp_tls_failed * HttpConnImpl c i late i otherwise → i {
+    ^ ? || ( __hp_late c ) ( __hp_tls_timed_out . c tc ) late otherwise
+}
+
+@ __hp_socket_timeout * HttpConnImpl c i ms → v {
     ? != . c is_tls 0 {
         : i fd ( tls_socket . c tc )
         ? > fd 0 { ( nurl_tcp_set_timeout fd ms ) } { ( tls_transport_set_timeout . c tc ms ) }
@@ -285,10 +322,11 @@ raw : HttpConnImpl {
 // NURL_HTTP_ERR_* code.
 @ hp_conn_write HttpConn c__h ( Vec u ) data → i {
     : *HttpConnImpl c ( __HttpConn_ptr c__h )
+    ? ( __hp_late c ) { ^ 2 } {}
     ? != . c is_tls 0 {
         ?? ( tls_write . c tc data ) {
             T _ → ^ 0
-            F _ → ^ ? ( __hp_tls_timed_out . c tc ) 2 6
+            F _ → ^ ( __hp_tls_failed c 2 6 )
         }
     } {}
     // std/net's writer is context-aware: on a fiber an EAGAIN parks on
@@ -300,6 +338,51 @@ raw : HttpConnImpl {
     }
 }
 
+// `head`, then `body`, as one message. Returns what hp_conn_write does.
+@ __hp_write2 HttpConn c__h ( Vec u ) head ( Vec u ) body → i {
+    : *HttpConnImpl c ( __HttpConn_ptr c__h )
+    ? ( __hp_late c ) { ^ 2 } {}
+    ? != . c is_tls 0 {
+        ?? ( tls_write2 . c tc head body ) {
+            T _ → ^ 0
+            F _ → ^ ( __hp_tls_failed c 2 6 )
+        }
+    } {}
+    ? ! . c live { ^ 6 } {}
+    ?? ( tcp_write_all2 . c tcp head body ) {
+        T _ → { ^ 0 }
+        F e → { ^ ?? e { NetTimeout → 2 _ → 6 } }
+    }
+}
+
+// A request, its body from where it lies: only a piece too short to be worth
+// a write of its own is copied, behind what goes before it. (`head` is used up.)
+: i __HP_SHORT_PIECE 2048
+
+@ __hp_write_request HttpConn c__h ( Vec u ) head ( Vec ( Slice u ) ) body → i {
+    ~ piece body {
+        ? < . piece len __HP_SHORT_PIECE { ( bytes_extend_slice head piece ) } {
+            : i werr ( __hp_write2 c__h head ( vec_borrow_raw [u] . piece data . piece len ) )
+            ? != werr 0 { ^ werr } {}
+            ( vec_clear [u] head )
+        }
+    }
+    ^ ? > ( vec_len [u] head ) 0 ( hp_conn_write c__h head ) 0
+}
+
+@ __hp_pieces_len ( Vec ( Slice u ) ) body → i {
+    : ~ i n 0
+    ~ piece body { = n + n . piece len }
+    ^ n
+}
+
+// A body that lies in one place; none of a null or an empty one.
+@ __hp_one_piece * u p i n → ( Vec ( Slice u ) ) {
+    : ( Vec ( Slice u ) ) out ( vec_new [( Slice u )] )
+    ? & != # i p 0 > n 0 { ( vec_push [( Slice u )] out ( slice_from_raw [u] p n ) ) } {}
+    ^ out
+}
+
 // Read one chunk from the transport, appending to `acc`. Returns:
 //   1  → bytes were appended
 //   0  → clean end of stream (EOF)
@@ -307,9 +390,10 @@ raw : HttpConnImpl {
 //  -2  → the read deadline (hp_conn_set_timeout) fired
 @ hp_conn_read_some HttpConn c__h ( Vec u ) acc → i {
     : *HttpConnImpl c ( __HttpConn_ptr c__h )
+    ? ( __hp_late c ) { ^ -2 } {}
     ? != . c is_tls 0 {
         ?? ( tls_read . c tc 16384 ) {
-            F _ → ^ ? ( __hp_tls_timed_out . c tc ) -2 -1
+            F _ → ^ ( __hp_tls_failed c -2 -1 )
             T chunk → {
                 : i got ( vec_len [u] chunk )
                 ? > got 0 { ( bytes_extend_bytes acc chunk ) } {}
@@ -525,8 +609,8 @@ raw : HttpConnImpl {
 // (identity: this layer decodes nothing) and Connection unless the blob
 // already carries them. `keepalive` 0 asks the server to close after this
 // response (the one-shot path); 1 leaves the HTTP/1.1 default, persistent.
-@ __hp_build_request s method s host i port i is_https s target
-* u body_ptr i body_len s headers_blob s ua i keepalive → ( Vec u ) {
+@ __hp_request_head s method s host i port i is_https s target
+i body_len s headers_blob s ua i keepalive → ( Vec u ) {
     : ( Vec u ) req ( vec_new [u] )
     ( bytes_extend_str req method )
     ( bytes_extend_str req ` ` )
@@ -575,7 +659,6 @@ raw : HttpConnImpl {
     } {}
 
     ( bytes_extend_str req `\r\n` )
-    ? > body_len 0 { ( bytes_extend_raw req # s body_ptr body_len ) } {}
     ^ req
 }
 
@@ -1009,6 +1092,13 @@ raw : HttpConnImpl {
 // hp_stream_release gives the transport back if it is still usable.
 @ hp_stream_open_on sink HttpConn conn s method s host i port i is_https s target
 * u body_ptr i body_len s headers_blob s ua → HttpStreamState {
+    ^ ( hp_stream_open_on_pieces conn method host port is_https target ( __hp_one_piece body_ptr body_len ) headers_blob ua )
+}
+
+// The same with a request body that lies in several places: its pieces, in
+// order, are sent from there, not put together first.
+@ hp_stream_open_on_pieces sink HttpConn conn s method s host i port i is_https s target
+( Vec ( Slice u ) ) body s headers_blob s ua → HttpStreamState {
     : HttpStreamState h ( __hp_state_new conn )
     : *HttpStreamStateImpl st ( __HttpStreamState_ptr h )
     // (a request that cannot be formed is not sent)
@@ -1018,8 +1108,8 @@ raw : HttpConnImpl {
         ^ h
     } {}
     ? ( nurl_str_eq method `HEAD` ) { = . st no_body 1 } {}
-    : ( Vec u ) req ( __hp_build_request method host port is_https target body_ptr body_len headers_blob ua 1 )
-    : i werr ( hp_conn_write . st conn req )
+    : ( Vec u ) head ( __hp_request_head method host port is_https target ( __hp_pieces_len body ) headers_blob ua 1 )
+    : i werr ( __hp_write_request . st conn head body )
     ? != werr 0 {
         = . st err_kind werr
         = . st finished 1
@@ -1058,7 +1148,8 @@ raw : HttpConnImpl {
 // following redirects up to `maxredir` when `follow` is set. A 303, and a
 // 301/302 answering a POST, turn the next request into a body-less GET
 // (RFC 9110 §15.4.4 / §15.4.2-3 — what every browser does); 307/308
-// replay method and body. `timeout_ms` > 0 is the per-socket-operation
+// replay method and body. A redirect to another origin takes no credentials
+// along (_hp_redirect_drops). `timeout_ms` > 0 is the per-socket-operation
 // deadline (error 2 when it fires). Returns the stream's state (never
 // null); transport failures are recorded in the state's err_kind
 // with finished=1.
@@ -1066,6 +1157,7 @@ raw : HttpConnImpl {
 i follow i maxredir i verify s ua i timeout_ms → HttpStreamState {
     : ~ String cur_url ( string_from url )
     : ~ String cur_method ( string_from method )
+    : ~ String cur_headers ( string_from headers_blob )
     : ~ * u cur_body body_ptr
     : ~ i cur_len body_len
     : ~ i redirects 0
@@ -1096,8 +1188,8 @@ i follow i maxredir i verify s ua i timeout_ms → HttpStreamState {
                         : HttpStreamState h ( __hp_state_new conn )
                         : *HttpStreamStateImpl st ( __HttpStreamState_ptr h )
                         ? ( nurl_str_eq ( string_data cur_method ) `HEAD` ) { = . st no_body 1 } {}
-                        : ( Vec u ) req ( __hp_build_request ( string_data cur_method ) ( string_data . u host ) port is_https ( string_data tgt ) cur_body cur_len headers_blob ua 0 )
-                        : i werr ( hp_conn_write . st conn req )
+                        : ( Vec u ) head ( __hp_request_head ( string_data cur_method ) ( string_data . u host ) port is_https ( string_data tgt ) cur_len ( string_data cur_headers ) ua 0 )
+                        : i werr ( __hp_write_request . st conn head ( __hp_one_piece cur_body cur_len ) )
                         ? != werr 0 {
                             = . st err_kind werr
                             = . st finished 1
@@ -1122,9 +1214,11 @@ i follow i maxredir i verify s ua i timeout_ms → HttpStreamState {
                                         F _ → { = result h = looping F }
                                         T nus → {
                                             ( hp_stream_close h )
+                                            : b elsewhere ?? ( url_parse ( string_data nus ) ) { T v → ! ( _hp_same_origin u v ) F → T }
                                             = cur_url nus
                                             = redirects + redirects 1
                                             : b to_get | == sc 303 & | == sc 301 == sc 302 != 0 ( nurl_str_eq ( string_data cur_method ) `POST` )
+                                            = cur_headers ( __hp_redirect_headers ( string_data cur_headers ) elsewhere to_get )
                                             ? & to_get == 0 ( nurl_str_eq ( string_data cur_method ) `HEAD` ) {
                                                 = cur_method ( string_from `GET` )
                                                 = cur_body # *u 0
@@ -1144,6 +1238,47 @@ i follow i maxredir i verify s ua i timeout_ms → HttpStreamState {
         }
     }
     ^ result
+}
+
+// The same scheme, host and port?
+@ _hp_same_origin Url a Url b → b {
+    ^ && ( __hp_same_word . a scheme . b scheme ) && ( __hp_same_word . a host . b host )
+    == ( url_port_or_default a ) ( url_port_or_default b )
+}
+
+// Does a header of the first request stay behind when a redirect is
+// followed? What says who the caller is goes to the origin it was meant for
+// and to no other (`elsewhere`: the next one is another), and what describes
+// a body goes with the body (`bodyless`: there is none any more).
+@ _hp_redirect_drops s name b elsewhere b bodyless → b {
+    : String n ( string_to_lower ( string_from name ) )
+    ? && elsewhere || ( __hp_is n `authorization` ) || ( __hp_is n `cookie` ) ( __hp_is n `proxy-authorization` ) { ^ T } {}
+    ^ && bodyless || ( string_starts_with n `content-` ) ( __hp_is n `transfer-encoding` )
+}
+
+@ __hp_same_word String a String b → b {
+    ^ ( string_eq ( string_to_lower ( string_clone a ) ) ( string_to_lower ( string_clone b ) ) )
+}
+
+@ __hp_is String a s b → b { ^ != 0 ( nurl_str_eq ( string_data a ) b ) }
+
+// The header lines a redirect takes along.
+@ __hp_redirect_headers s blob b elsewhere b bodyless → String {
+    : ( Slice u ) all ( slice_of_str blob )
+    : String out ( string_with_cap . all len )
+    : ~ i at 0
+    ~ < at . all len {
+        : ~ i colon at
+        ~ && < colon . all len && != 58 ( slice_byte all colon ) != 10 ( slice_byte all colon ) { = colon + colon 1 }
+        : ~ i end colon
+        ~ && < end . all len != 10 ( slice_byte all end ) { = end + end 1 }
+        : i next ? < end . all len + end 1 end
+        ? ! ( _hp_redirect_drops ( string_data ( string_from_slice all at - colon at ) ) elsewhere bodyless ) {
+            ( string_push_window out all at - next at )
+        } {}
+        = at next
+    }
+    ^ out
 }
 
 @ __hp_is_redirect i sc → b {

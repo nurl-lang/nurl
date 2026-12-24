@@ -390,7 +390,20 @@ def rate():
         time.sleep(1.2)
         a = d.ask(query("www.example.com"))
         hold("a second later it is over", whole(a))
+    with Server("--rate", "3") as d:
+        with d.udp() as s:
+            s.settimeout(0.1)
+            for k in range(20):
+                s.send(query("www.example.com", ident=k))
+            got = []
+            try:
+                while True:
+                    got.append(whole(s.recv(999)))
+            except TimeoutError:
+                pass
+        hold("--rate 3, which no second divides evenly: three at once", got.count(True) == 3, got)
     with Server("--rate", "1") as d:
+        hold("--rate 1: one at once, not two", [whole(d.ask(query("www.example.com"))) for _ in range(2)] == [True, False])
         flood(d, query("www.example.com"))
         d.write(ZONE.replace("ns1 A 192.0.2.53", "a A 192.0.2.1\nns1 A 192.0.2.53"))
         d.p.send_signal(signal.SIGHUP)
@@ -421,6 +434,31 @@ def start():
             hold("a port in use", code == 1 and "in use" in err, (code, err))
         code, _, err = run("--listen", "localhost", "--port", str(free_port()), "example.com", z)
         hold("a name is no address: nothing is resolved", code == 1, (code, err))
+
+
+def over_tcp(d):
+    with d.tcp() as s:
+        s.sendall(frame(query("www.example.com")))
+        return (answer(s) or b"?")[-1] == 80
+
+
+def shared():
+    with Server("--share-port") as a:
+        port, zone = a.port, a.file
+        b = subprocess.Popen([binary, "--listen", "127.0.0.1", "--port", str(port), "--share-port", "example.com", zone], stderr=subprocess.PIPE)
+        b.stderr.readline()
+        time.sleep(0.1)
+        r = subprocess.run([binary, "--listen", "127.0.0.1", "--port", str(port), "example.com", zone], capture_output=True, text=True, timeout=20)
+        hold("--share-port: a server without it cannot join", r.returncode == 1 and "in use" in r.stderr, r.stderr)
+        hold("--share-port: 100 clients of two servers are answered", all(a.ask(query("www.example.com", ident=k)) for k in range(100)))
+        hold("--share-port: and 50 over TCP", all(over_tcp(a) for _ in range(50)))
+        for how, state in (("udp", "07"), ("tcp", "0A")):  # (a UDP socket without a peer, a TCP listener)
+            with open(f"/proc/net/{how}") as f:
+                n = sum(l.split()[1].endswith(f":{port:04X}") and l.split()[3] == state for l in f)
+            hold(f"--share-port: two sockets have the {how.upper()} port", n == 2, n)
+        b.send_signal(signal.SIGTERM)
+        hold("--share-port: when one ends the other serves everybody",
+             b.wait(10) == 0 and all(a.ask(query("www.example.com", ident=k)) and over_tcp(a) for k in range(50)))
 
 
 def as_root():
@@ -474,6 +512,7 @@ def main():
     reload()
     rate()
     start()
+    shared()
     if os.geteuid() == 0:
         as_root()
     print(f"server_test: {bad} failures")

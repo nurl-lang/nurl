@@ -201,13 +201,15 @@ $ `query.nu`
 }
 
 // The node whose records are those of the name of node `n`: itself, or the
-// wildcard that stands for it when it does not exist, or -1.
+// wildcard that stands for it when it does not exist, or -1. The addresses of
+// a wildcard below a zone cut are glue like any other there: "whatever
+// addresses are available" (RFC 1034 §4.3.2).
 @ _holder Zone z i n → i {
     ? == 0 & ( z_node z n N_FLAGS ) N_INZONE { ^ -1 } {}
     ? ( z_exists z n ) { ^ n } {}
     : ~ i up n
     ~ & > up 0 ! ( z_exists z up ) { = up ( z_node z up N_PARENT ) }
-    ^ ? >= ( z_node z up N_CUT ) 0 -1 ( z_node z up N_WILD )
+    ^ ( z_node z up N_WILD )
 }
 
 // Every address of the name of node `n`. F when they do not all fit.

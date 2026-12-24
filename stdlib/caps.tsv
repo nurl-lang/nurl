@@ -137,6 +137,8 @@ nurl_atomic_i64_inc	thread	starts, joins, schedules or synchronises threads and 
 nurl_atomic_i64_inc_if_live	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_atomic_i64_load	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_atomic_i64_store	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_atomic_i64_store_release	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_thread_ordinal	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_atomic_i64_swap	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_available_parallelism	sys.info	reads facts about the host, the user or other processes
 nurl_bits_to_f32	compute	computes on its arguments and memory the program owns; no effect outside the process
@@ -175,6 +177,9 @@ nurl_dirent_name	fs.meta	reads names and metadata of files and directories, or w
 nurl_dns_resolve	net.dns+panic	resolves names; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_dns_resolve_port	net.dns+panic	resolves names; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_dns_reverse	net.dns+panic	resolves names; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_end_add	thread+proc.signal+panic	starts, joins, schedules or synchronises threads and fibers; sends, raises, installs or reads signals; may stop with an error (a message on standard error, then a recover or the end of the process)
+nurl_end_claim	mem	allocates, shares or releases memory of the process
+nurl_end_done	mem	allocates, shares or releases memory of the process
 nurl_env_at	env	reads or changes the environment or the working directory
 nurl_env_count	env	reads or changes the environment or the working directory
 nurl_eprint	stdio.err	writes to the process's standard error
@@ -232,6 +237,7 @@ nurl_local_at	mem	allocates, shares or releases memory of the process
 nurl_local_key	mem+panic	allocates, shares or releases memory of the process; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_local_place	mem	allocates, shares or releases memory of the process
 nurl_local_unset	mem	allocates, shares or releases memory of the process
+nurl_pid	sys.info	reads facts about the host, the user or other processes
 nurl_rand_id	random+panic	reads the operating system's randomness; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_stdout_ok	stdio.out	writes to the process's standard output
 nurl_free	mem	allocates, shares or releases memory of the process
@@ -282,6 +288,7 @@ nurl_lk_restore_begin	thread	starts, joins, schedules or synchronises threads an
 nurl_lk_size	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_lk_take	thread+panic	starts, joins, schedules or synchronises threads and fibers; may stop with an error (a message on standard error, then a recover or the end of the process)
 nurl_lk_taken	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_lk_try_take	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_lstat_into	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_malloc	mem	allocates, shares or releases memory of the process
 nurl_memcpy	compute	computes on its arguments and memory the program owns; no effect outside the process
@@ -299,6 +306,7 @@ nurl_panic	panic	stops with an error: writes a message to standard error, then u
 nurl_panic_index	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_index_u	panic	stops with an error: writes a message to standard error, then unwinds to a recover or ends the process
 nurl_panic_last_msg	compute	computes on its arguments and memory the program owns; no effect outside the process
+nurl_panic_unwinding	compute	computes on its arguments and memory the program owns; no effect outside the process
 nurl_path_type	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_path_type_follow	fs.meta	reads names and metadata of files and directories, or watches them
 nurl_pread	fd.std	reads, writes, waits on or redirects a descriptor given by its number, or makes a stream of one: a descriptor the program opened, or one the process was started with (0, 1 and 2: standard input, output and error)
@@ -577,6 +585,7 @@ rand	compute	the C library's pseudo-random sequence (its own state, no OS random
 nurl_vctl_*	mem	reads or writes a vector's control block
 nurl_peek*	mem	reads memory the program owns
 nurl_poke*	mem	writes memory the program owns
+nurl_prefetch_write	compute	computes on its arguments and memory the program owns; no effect outside the process
 mem_*	mem	an ownership primitive of the compiler (take, forget, drop, check)
 dyn	mem	makes a trait object
 nurl_enable_vt	stdio.out	turns on the terminal's escape sequences on standard output

@@ -481,6 +481,16 @@ raw @ vec_stash [A] i kind sink ( Vec A ) v i max → v {
     ^ # *A ( nurl_peek . v ctl 0 )
 }
 
+& `c` @ nurl_prefetch_write *u p i bytes → v
+
+// The next `n` elements go in soon: the processor may fetch the memory past
+// the end meanwhile. A hint, nothing more.
+@ _vec_prefetch_end [A] ( Vec A ) v i n → v {
+    : i len ( vec_len [A] v )
+    : i room - ( vec_cap [A] v ) len
+    ( nurl_prefetch_write # *u + # i ( vec_data [A] v ) * len Z A * Z A ? < n room n room )
+}
+
 // ── Access ──────────────────────────────────────────────────────────
 
 @ vec_get [A] ( Vec A ) v i idx → ?A {

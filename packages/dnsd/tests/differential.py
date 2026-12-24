@@ -97,6 +97,10 @@ class Zone:
             self.rrs[n] = {"NS": list({self.target() for _ in range(r.randint(1, 3))})}
             if r.random() < 0.3:
                 self.rrs[n]["DS"] = ["1 8 2 " + "ab" * 32]
+            if r.random() < 0.3:  # a server whose address only a wildcard below the cut has
+                under = r.choice([n, (r.choice(LABELS),) + n])
+                self.rrs[("*",) + under] = {t: [self.rdata(t, 0)] for t in r.choice([("A",), ("AAAA",), ("A", "AAAA"), ("TXT",)])}
+                self.rrs[n]["NS"].append(text((r.choice(LABELS),) * r.randint(1, 2) + under, self.apex))
         else:
             sets = {}
             for t in r.sample(["A", "AAAA", "TXT", "MX", "SRV", "TYPE65280", "CAA", "PTR", "NAPTR", "TLSA", "HINFO", "SSHFP"], r.randint(1, 3)):

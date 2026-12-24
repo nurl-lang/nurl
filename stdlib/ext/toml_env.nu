@@ -79,13 +79,13 @@ $ `stdlib/core/string.nu`
     ~ < k n {
         : i c & ( nurl_str_at raw n k ) 255
         ? == mode 1 {
-            ? == c 34 { ( string_push_str out `\"` ) } {
-                ? == c 92 { ( string_push_str out `\\` ) } {
-                    ? == c 10 { ( string_push_str out `\n` ) } {
-                        ? == c 9 { ( string_push_str out `\t` ) } {
-                            ? == c 13 { ( string_push_str out `\r` ) } {
+            ? == c 34 { ( string_push_str out `\\"` ) } {
+                ? == c 92 { ( string_push_str out `\\\\` ) } {
+                    ? == c 10 { ( string_push_str out `\\n` ) } {
+                        ? == c 9 { ( string_push_str out `\\t` ) } {
+                            ? == c 13 { ( string_push_str out `\\r` ) } {
                                 ? | < c 32 == c 127 {
-                                    ( string_push_str out `\u00` )
+                                    ( string_push_str out `\\u00` )
                                     ( string_push_char out ( __te_hex >> c 4 ) )
                                     ( string_push_char out ( __te_hex & c 15 ) )
                                 } { ( string_push_char out c ) }

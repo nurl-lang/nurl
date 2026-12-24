@@ -136,7 +136,7 @@ $ `stdlib/ext/msgpack.nu`
 // JStr stays in the source Json tree; the caller owns the returned String.
 @ from_json_string Json j → !String ParseErr {
     ^ ?? j {
-        JStr s → @ !String ParseErr { T ( string_from ( string_data s ) ) }
+        JStr s → @ !String ParseErr { T ( string_clone s ) }
         _ → @ !String ParseErr { F @ ParseErr { BadFormat } }
     }
 }
@@ -178,7 +178,7 @@ $ `stdlib/ext/msgpack.nu`
 }
 
 % TomlSerialize String {
-    @ to_toml String s → TomlValue { ^ @ TomlValue { TStr ( string_from ( string_data s ) ) } }
+    @ to_toml String s → TomlValue { ^ @ TomlValue { TStr ( string_clone s ) } }
 }
 
 // ── Deserialize helpers — per-type `from_toml_<T>` ─────────────────
@@ -215,7 +215,7 @@ $ `stdlib/ext/msgpack.nu`
 // source TomlValue is left intact. Caller frees the result.
 @ from_toml_string TomlValue v → !String ParseErr {
     ^ ?? v {
-        TStr s → @ !String ParseErr { T ( string_from ( string_data s ) ) }
+        TStr s → @ !String ParseErr { T ( string_clone s ) }
         _ → @ !String ParseErr { F @ ParseErr { BadFormat } }
     }
 }

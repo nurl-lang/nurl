@@ -165,6 +165,8 @@ sub        NS   ns.sub
            DS   1 8 2 abcd
 ns.sub     A    192.0.2.99
 lame       NS   ns.nothere
+wide       NS   ns1.wide
+*.wide     A    192.0.2.91
 """ + "".join(f"k{i}  CNAME k{i + 1}\nm{i} CNAME m{i + 1}\n" for i in range(17)) + "k17 A 192.0.2.17\n"
 END = "@ example.com. 60 SOA ns.example.com. admin.example.com. 9 8 7 6 60"
 SUB = """@ sub.example.com. 300 NS ns.sub.example.com.
@@ -215,6 +217,8 @@ CASES = [
     ("ns.sub.example.com A", "NOERROR\n" + SUB),
     ("into.example.com A", "NOERROR AA\n = into.example.com. 300 CNAME deep.sub.example.com.\n" + SUB),
     ("x.lame.example.com A", "NOERROR\n @ lame.example.com. 300 NS ns.nothere.example.com."),
+    # an address that only a wildcard below the cut has is one the zone has (RFC 1034 4.3.2 step 3b)
+    ("x.wide.example.com A", "NOERROR\n @ wide.example.com. 300 NS ns1.wide.example.com.\n + ns1.wide.example.com. 300 A 192.0.2.91"),
     # the DS record of a child is the parent's (RFC 4035 3.1.4.1)
     ("sub.example.com DS", "NOERROR AA\n = sub.example.com. 300 DS 00010802abcd"),
     ("lame.example.com DS", "NOERROR AA\n" + END),

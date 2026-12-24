@@ -697,15 +697,16 @@ $ `stdlib/std/async_ffi.nu`
                 : i om ( __take_ndigits p k 2 n )
                 ? < om 0 { ^ @ !i ParseErr { F @ ParseErr { BadFormat } } } {}
                 = k + k 2
+                ? | > oh 23 > om 59 { ^ @ !i ParseErr { F @ ParseErr { BadFormat } } } {}
                 = offset_min * sign + * oh 60 om
             } { ^ @ !i ParseErr { F @ ParseErr { BadFormat } } }
         }
     } {}
     ? != k n { ^ @ !i ParseErr { F @ ParseErr { TrailingGarbage } } } {}
 
-    : i unix_local ( time_to_unix @ Time { y mo d hh mm ss 0 0 } )
-    : i unix_utc - unix_local * offset_min 60
-    ^ @ !i ParseErr { T unix_utc }
+    // (time_make: a day the month does not have is no other day)
+    : i unix_local \ ( time_make y mo d hh mm ss )
+    ^ @ !i ParseErr { T - unix_local * offset_min 60 }
 }
 
 // ── §12c HTTP-date / RFC 2822 date parsing ───────────────────────────
@@ -860,7 +861,7 @@ $ `stdlib/std/async_ffi.nu`
                             : i sign ? == c0 45 -1 1
                             : i oh ( __take_ndigits p + st 1 2 n )
                             : i om ( __take_ndigits p + st 3 2 n )
-                            ? | < oh 0 < om 0 { = bad T } {
+                            ? | | | < oh 0 < om 0 > oh 23 > om 59 { = bad T } {
                                 = off_min * sign + * oh 60 om = have_zone T
                             }
                         } {
@@ -991,17 +992,17 @@ $ `stdlib/std/async_ffi.nu`
     : ~ i p pos
     : ~ i hh 0
     : ~ b any F
-    ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = hh + * hh 10 - ( nurl_str_at buf n p ) 48 = p + p 1 = any T }
+    ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = hh + * hh 10 - ( nurl_str_at buf n p ) 48 = p + p 1 = any T ? > hh 999 { ^ @ __TzOff { 0 pos } } {} }
     ? ! any { ^ @ __TzOff { 0 pos } } {}
     : ~ i mm 0
     ? == ( nurl_str_at buf n p ) 58 {  // ':'
         = p + p 1
-        ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = mm + * mm 10 - ( nurl_str_at buf n p ) 48 = p + p 1 }
+        ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = mm + * mm 10 - ( nurl_str_at buf n p ) 48 = p + p 1 ? > mm 59 { ^ @ __TzOff { 0 pos } } {} }
     } {}
     : ~ i ss 0
     ? == ( nurl_str_at buf n p ) 58 {
         = p + p 1
-        ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = ss + * ss 10 - ( nurl_str_at buf n p ) 48 = p + p 1 }
+        ~ ( __tz_is_digit ( nurl_str_at buf n p ) ) { = ss + * ss 10 - ( nurl_str_at buf n p ) 48 = p + p 1 ? > ss 59 { ^ @ __TzOff { 0 pos } } {} }
     } {}
     : i secs + + * hh 3600 * mm 60 ss
     ^ @ __TzOff { secs p }
@@ -1045,9 +1046,15 @@ $ `stdlib/std/async_ffi.nu`
     ? ! d3 { ^ @ __TzRule { 0 0 0 7200 p 0 } } {}
     : ~ i tsec 7200
     ? & < p n == ( nurl_str_at buf n p ) 47 {  // '/'
-        = p + p 1
+        // (A time before midnight or past 24 h, `/-1` or `/50`, is a day
+        // before or after: zones with a fixed instant for all of Europe.)
+        : b before == ( nurl_str_at buf n + p 1 ) 45
+        = p + p ? | before == ( nurl_str_at buf n + p 1 ) 43 2 1
         : __TzOff th ( __tz_parse_hms buf p )
-        ? != . th endpos p { = tsec . th secs = p . th endpos } {}
+        // (a week at most: RFC 8536)
+        ? | == . th endpos p > . th secs 604799 { ^ @ __TzRule { 0 0 0 7200 p 0 } } {}
+        = tsec ? before - 0 . th secs . th secs
+        = p . th endpos
     } {}
     ? | | | < mon 1 > mon 12 | < week 1 > week 5 | < dow 0 > dow 6 {
         ^ @ __TzRule { 0 0 0 7200 p 0 }
@@ -1147,6 +1154,20 @@ $ `stdlib/std/async_ffi.nu`
 @ tz_is_dst TimeZone tz i utc → b {
     ? == . tz has_dst 0 { ^ F } {}
     : Time u ( time_from_unix utc )
+    // (A rule in January or December may come due in the year before or
+    // after, `M1.1.0/-1`: then the last change so far counts.)
+    ? | | | == . tz s_mon 1 == . tz s_mon 12 == . tz e_mon 1 == . tz e_mon 12 {
+        : ~ b any F
+        : ~ i last 0
+        : ~ b dst F
+        : ~ i k 0
+        ~ < k 8 {
+            : i at ( __tz_trans_utc tz + - . u year 2 / k 2 % k 2 )
+            ? & <= at utc | ! any >= at last { = any T = last at = dst == 0 % k 2 } {}
+            = k + k 1
+        }
+        ^ dst
+    } {}
     : i start ( __tz_trans_utc tz . u year 0 )
     : i end ( __tz_trans_utc tz . u year 1 )
     ? < start end { ^ & >= utc start < utc end } {}

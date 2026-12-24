@@ -138,17 +138,28 @@ raw @ _tls_sock_write2 i fd ( Vec u ) head ( Vec u ) body → b {
 // handshakes, the ciphers, the session state — is the same code.
 % TlsTransport [T] : Send Sync {
     // Append up to `max` bytes to `buf`: how many (> 0); 0 when the peer
-    // has closed; -2 when the read timeout passed; another value < 0 for
-    // an error and — with `wait` F — when nothing is there yet.
+    // has closed; -2 when the read timeout passed; -3, with `wait` F, when
+    // nothing is there yet; another value < 0 for an error.
     @ tt_read T self ( Vec u ) buf i max b wait → i
     // All of `bytes`, or F.
     @ tt_write T self ( Vec u ) bytes → b
+    // What of `bytes` from `off` fits now: how many (> 0), 0 when nothing
+    // does; -2 when the write deadline passed; another value < 0 for an error.
+    @ tt_try_write T self ( Vec u ) bytes i off → i
+    // 1 when readable / writable as asked, 0 when `timeout_ms` passed first
+    // (0 = poll, < 0 = no deadline), < 0 when it cannot wait.
+    @ tt_wait_io T self b readable b writable i timeout_ms → i
     // The read timeout in ms (0: none) and the write deadline, absolute
     // monotonic ns (0: none) — what the handshake's deadline sets.
     @ tt_set_timeout T self i ms → v
     // The read timeout as it stands (ms, 0: none).
     @ tt_timeout_ms T self → i
     @ tt_set_write_deadline T self i ns → v
+    // The write deadline as it stands (0: none).
+    @ tt_write_deadline T self → i
+    // The read side ends (a read that waits returns), with `both` the write
+    // side too.
+    @ tt_shutdown T self b both → v
     @ tt_close T self → v
     // The peer's address, "ip:port" — lent for as long as the transport.
     @ tt_peer T self → s
@@ -283,7 +294,8 @@ raw : TlsConnImpl {
     // the runtime shares between reads and writes; a write gives the
     // socket its own timeout back first (__tls_unarm)
     i read_timed_out  // 1: the last read failed on time (a timeout or a
-    // deadline), not on the connection (_tls_read_timed_out)
+    // deadline), not on the connection (_tls_read_timed_out); 2: a read
+    // that does not wait found nothing on the transport yet
     i rec_end_ns  // the bound of the record at rxbuf's front, once part
     // of it had to be waited for (__tls_rec_wait); 0 = none yet
 }
@@ -405,6 +417,16 @@ raw @ _tls_conn_new i raw → TlsConn {
     // (cleared: the socket's own timeout again, which std/net.nu sets)
 }
 
+// No read and no write goes on past the monotonic time `at_ns`, however many
+// records and waits it takes (0: no longer); `timeout_ms` still bounds each
+// wait (0: none).
+@ tls_set_deadline TlsConn c__h i at_ns i timeout_ms → v {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ( _tls_set_read_deadline c__h at_ns timeout_ms )
+    ( _tls_io_write_deadline . c 0 at_ns )
+    ? <= at_ns 0 { ( _tls_io_timeout . c 0 timeout_ms ) } {}
+}
+
 // Before a write under a read deadline: the socket's own timeout, not
 // what __tls_arm left of the deadline for the last read. The runtime
 // keeps one timeout for both directions (SO_RCVTIMEO and SO_SNDTIMEO, and
@@ -431,7 +453,7 @@ raw @ _tls_conn_new i raw → TlsConn {
 // Did the last read fail on time — the socket's timeout, a record's
 // bound or a read deadline — rather than on the connection? For
 // std/net.nu, which reports that as NetTimeout.
-@ _tls_read_timed_out TlsConn c__h → b { ^ != . ( __TlsConn_ptr c__h ) read_timed_out 0 }
+@ _tls_read_timed_out TlsConn c__h → b { ^ == . ( __TlsConn_ptr c__h ) read_timed_out 1 }
 
 // One read waits at most the socket's timeout as a whole, as a plain
 // read waits at most that long for its one receive: counted from the
@@ -497,6 +519,41 @@ raw @ _tls_conn_new i raw → TlsConn {
 @ tls_transport_timeout_ms TlsConn c__h → i {
     : *TlsConnImpl c ( __TlsConn_ptr c__h )
     ^ ? != . c tw 0 ( tt_timeout_ms ( __tt . c tw ) ) 0
+}
+
+// The other knobs of a connection over a transport, for std/net.nu: each does
+// nothing over a socket (a wait: -1).
+@ tls_transport_try_write TlsConn c__h ( Vec u ) wire i off → i {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ? == . c tw 0 { ^ -1 } {}
+    ( __tls_unarm . c 0 )
+    ^ ( tt_try_write ( __tt . c tw ) wire off )
+}
+
+@ tls_transport_wait_io TlsConn c__h b readable b writable i timeout_ms → i {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ^ ? != . c tw 0 ( tt_wait_io ( __tt . c tw ) readable writable timeout_ms ) -1
+}
+
+@ tls_transport_set_write_deadline TlsConn c__h i ns → v {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ? != . c tw 0 { ( tt_set_write_deadline ( __tt . c tw ) ns ) } {}
+}
+
+@ tls_transport_write_deadline TlsConn c__h → i {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ^ ? != . c tw 0 ( tt_write_deadline ( __tt . c tw ) ) 0
+}
+
+@ tls_transport_shutdown TlsConn c__h b both → v {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ? != . c tw 0 { ( tt_shutdown ( __tt . c tw ) both ) } {}
+}
+
+// Did the last read end because nothing was there yet (read_nowait)?
+@ tls_transport_would_block TlsConn c__h → b {
+    : *TlsConnImpl c ( __TlsConn_ptr c__h )
+    ^ & != . c tw 0 == . c read_timed_out 2
 }
 
 // The peer of a connection over a transport ("" over a socket).
@@ -671,6 +728,8 @@ raw @ _tls_conn_new i raw → TlsConn {
         ? < got 0 {
             // (-2: the transport's read timeout)
             ? == got -2 { = . c read_timed_out 1 } {}
+            // (nothing there yet, for a read that does not wait)
+            ? == got -3 { = . c read_timed_out 2 } {}
             ^ @ !i TlsErr { F # TlsErr TlsRead }
         } {}
         ? == got 0 { ^ @ !i TlsErr { F # TlsErr TlsClosed } } {}

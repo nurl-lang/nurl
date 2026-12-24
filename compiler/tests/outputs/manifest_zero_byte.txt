@@ -1,0 +1,13 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+ok demo
+ManifestBadShape
+ManifestBadShape
+ManifestBadShape
+ManifestBadShape
+ManifestBadShape
+ManifestBadShape
+ok 1
+LockBadShape

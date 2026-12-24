@@ -11,7 +11,7 @@
  *   void **nurl__locals_home(void)   where the running context keeps its
  *                                    block of values
  *
- * starts a context with nurl__locals_for_new() as that block, and calls
+ * starts a context with nurl__locals_for_new(env) as that block, and calls
  * nurl__context_ended() on a context whose body has returned. Its random
  * source is nurl_rand_fill. Where a process can fork it defines
  * NURL_CTX_FORK, with <pthread.h> included. */

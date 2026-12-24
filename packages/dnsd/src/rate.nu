@@ -9,8 +9,9 @@
 //
 // A row holds the time its network's next response of that kind is due if
 // they came evenly (the generic cell rate algorithm): one response moves it
-// by `interval`, and one is over the limit when it is due more than a second
-// from now. Every second response over the limit is sent as a truncated one,
+// by `interval`, and one is over the limit when that would be more than
+// `window` from now, a second's worth of intervals: as many can go at once
+// after a quiet second. Every second response over the limit is sent as a truncated one,
 // so a client that really asked can ask over TCP; the others are dropped.
 
 $ `stdlib/core/vec.nu`
@@ -52,12 +53,12 @@ $ `zone.nu`
 
 // What becomes of a response of `kind` to `net` at `now` (nanoseconds),
 // `interval` of them apart. `seed` keeps strangers from choosing the rows.
-@ rate_check ( Vec i ) t i seed i net i kind i now i interval → i {
+@ rate_check ( Vec i ) t i seed i net i kind i now i interval i window → i {
     : i key * ^^ * ^^ * ^^ seed net HASH_MUL kind HASH_MUL HASH_SEED HASH_MUL
     : i r ( _rate_row t key )
     : b mine == ( num t + r R_KEY ) key
     : i due ? & mine > ( num t + r R_DUE ) now ( num t + r R_DUE ) now
-    : b over > - due now 1000000000
+    : b over > - + due interval now window
     : i n ? mine + ( num t + r R_OVER ) ? over 1 0 0
     ( put t + r R_KEY key )
     ( put t + r R_DUE ? over due + due interval )

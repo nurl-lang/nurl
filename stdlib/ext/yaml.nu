@@ -14,7 +14,7 @@
 //         - b
 //   * Compact nested notation:  - key: val   (list item that is a map)
 //   * Scalars: plain, single-quoted ('' escape) and double-quoted
-//     (\n \t \r \\ \" \0 \b \f and friends), resolved per the YAML 1.2
+//     (every escape YAML has: \n, \xNN, \uNNNN …), resolved per the YAML 1.2
 //     core schema: null / ~ → JNull; true / false (any case) → JBool;
 //     integers and floats → JNum; everything else → JStr.
 //   * Flow collections:  [a, b, c]  and  {a: 1, b: 2}  (nesting allowed).
@@ -22,12 +22,12 @@
 //     `---` / `...` document markers (skipped — single document only).
 //
 // NOT handled (out of scope; full YAML 1.2 is a large spec):
-//   * Block scalars `|` / `>` (literal / folded).
+//   * Block scalars `|` / `>` (literal / folded), and plain or quoted
+//     scalars over more than one line.
 //   * Anchors / aliases (`&a` / `*a`), tags (`!!str`), merge keys (`<<`).
 //   * Multiple documents in one stream (only the first is parsed; a `---`
 //     separator is treated as a no-op marker).
-//   * Complex mapping keys (`? key`), `\xNN` / `\uNNNN` escapes in
-//     double-quoted scalars (passed through verbatim), and the YAML 1.1
+//   * Complex mapping keys (`? key`), and the YAML 1.1
 //     `yes/no/on/off` booleans (kept as strings, by design — the
 //     "Norway problem"). Tabs used for indentation are rejected.
 //
@@ -38,13 +38,16 @@
 // Ownership: yaml_parse returns an owned `Json` and yaml_stringify an
 // owned `String`, each dropped with its owner; yaml_parse BORROWS its
 // input. Malformed structure (a tab indent, an unterminated flow
-// collection, trailing un-indented junk) is reported via `YamlErr`;
-// malformed block-level quoted scalars are handled leniently (the raw
-// text is kept) rather than failing the whole parse.
+// collection, text after a closing quote or bracket, an escape YAML does
+// not have, a key given twice, trailing un-indented junk) is reported via
+// `YamlErr`; a block-level quoted scalar that does not end on its line is
+// handled leniently (the raw text is kept) rather than failing the parse.
 
 $ `stdlib/ext/json.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/char.nu`
+$ `stdlib/std/utf8.nu`
 
 : | YamlErr { YamlSyntax YamlBadIndent YamlUnterminated YamlOther }
 
@@ -165,39 +168,66 @@ $ `stdlib/core/vec.nu`
 
 // ── Line normalization ────────────────────────────────────────────────
 
-// Index where content ends (a comment begins, or n). Quote-aware: a `#`
-// only opens a comment at line start or after a space/tab, and never
-// inside a single- or double-quoted run.
+// Where a walk over a line stands. A quote or a bracket means something only
+// where a token starts: `it's` and `5' 6"` are plain text.
+: __YScan {
+    i quote  // the one we are inside of, 34 or 39; 0: none
+    i depth  // of brackets
+    b start  // may a token start here?
+    b closed  // did a quote or a bracket close just before?
+}
+
+// Is text[k] followed by a blank or by the end?
+@ __yaml_gap s text i n i k → b {
+    : i c ( nurl_str_at text n + k 1 )
+    ^ | >= + k 1 n | == c 32 == c 9
+}
+
+// Past the character at text[k], or two of them for an escape.
+@ __yaml_step inout __YScan at s text i n i k → i {
+    : i c ( nurl_str_at text n k )
+    ? != 0 . at quote {
+        ? & == . at quote 34 == c 92 { ^ + k 2 } {}
+        ? != c . at quote { ^ + k 1 } {}
+        ? & == c 39 == ( nurl_str_at text n + k 1 ) 39 { ^ + k 2 } {}
+        = . at quote 0
+        = . at closed T
+        ^ + k 1
+    } {}
+    ? | == c 32 == c 9 { ^ + k 1 } {}
+    : b first . at start
+    : b closed . at closed
+    = . at start F
+    = . at closed F
+    ? & first | == c 34 == c 39 { = . at quote c ^ + k 1 } {}
+    ? & | == c 91 == c 123 | first > . at depth 0 {
+        = . at depth + . at depth 1
+        = . at start T
+        ^ + k 1
+    } {}
+    ? > . at depth 0 {
+        ? | == c 93 == c 125 { = . at depth - . at depth 1 = . at closed T ^ + k 1 } {}
+        // (`"a":1`: the key said where it ends. In `a:b` the colon is text.)
+        ? | == c 44 & closed == c 58 { = . at start T ^ + k 1 } {}
+    } {}
+    // `: `, and at the start of a token `- ` and `? `
+    ? & | == c 58 & first | == c 45 == c 63 ( __yaml_gap text n k ) { = . at start T } {}
+    ^ + k 1
+}
+
+// Index where content ends (a comment begins, or n): a `#` opens a comment
+// at the start of the line or after a blank, and not inside quotes.
 @ __yaml_content_end s raw i start i n → i {
+    : ~ __YScan at @ __YScan { 0 0 T F }
     : ~ i k start
-    : ~ b insq F
-    : ~ b indq F
-    : ~ i res n
-    : ~ b done F
-    ~ & ! done < k n {
-        : i c ( nurl_str_at raw n k )
-        ? insq {
-            ? == c 39 { = insq F } {}
-        } {
-            ? indq {
-                ? == c 34 { = indq F } {
-                    ? == c 92 { = k + k 1 } {}
-                }
-            } {
-                ? == c 39 { = insq T } {
-                    ? == c 34 { = indq T } {
-                        ? == c 35 {
-                            : b atstart == k start
-                            : i prev ( nurl_str_at raw n - k 1 )
-                            : b aftersp | == prev 32 == prev 9
-                            ? | atstart aftersp { = res k = done T } {}
-                        } {} }
-                }
-            }
-        }
-        = k + k 1
+    ~ < k n {
+        ? & == . at quote 0 == ( nurl_str_at raw n k ) 35 {
+            : i prev ( nurl_str_at raw n - k 1 )
+            ? | == k start | == prev 32 == prev 9 { ^ k } {}
+        } {}
+        = k ( __yaml_step at raw n k )
     }
-    ^ res
+    ^ n
 }
 
 // Normalize one physical line (no trailing newline) and, if it carries
@@ -254,21 +284,62 @@ $ `stdlib/core/vec.nu`
 
 : __YStr { String str i pos b ok }
 
-@ __yaml_dq_escape String out i e → v {
-    ? == e 110 { ( string_push_char out 10 ) } {  // n
-        ? == e 116 { ( string_push_char out 9 ) } {  // t
-            ? == e 114 { ( string_push_char out 13 ) } {  // r
-                ? == e 48 { ( string_push_char out 0 ) } {  // 0
-                    ? == e 92 { ( string_push_char out 92 ) } {  // backslash
-                        ? == e 34 { ( string_push_char out 34 ) } {  // "
-                            ? == e 47 { ( string_push_char out 47 ) } {  // /
-                                ? == e 98 { ( string_push_char out 8 ) } {  // b
-                                    ? == e 102 { ( string_push_char out 12 ) } {  // f
-                                        ( string_push_char out e )  // unknown: literal
-                                    } } } } } } } } }
+// The number that `count` hexadecimal digits from text[from] say, or -1.
+@ __yaml_hex s text i n i from i count → i {
+    : ~ i v 0
+    : ~ i j 0
+    ~ < j count {
+        // (past the end of the text: 0, which is no digit)
+        : i d ( hex_val ( nurl_str_at text n + from j ) )
+        ? < d 0 { ^ -1 } {}
+        = v + * v 16 d
+        = j + j 1
+    }
+    ^ v
 }
 
-// text[pos] == '"' ; returns content + index after the closing quote.
+// The escape at text[k], after the backslash: what it stands for goes to `out`,
+// and the index after it is answered. -1 for one YAML does not have.
+@ __yaml_dq_escape String out s text i n i k → i {
+    : i e ( nurl_str_at text n k )
+    : i hex ? == e 120 2 ? == e 117 4 ? == e 85 8 0  // xNN uNNNN UNNNNNNNN
+    ? > hex 0 {
+        : i cp ( __yaml_hex text n + k 1 hex )
+        : i after + + k 1 hex
+        // (Two halves of one character, as JSON writes it.)
+        ? & & >= cp 55296 <= cp 56319 & == ( nurl_str_at text n after ) 92 == ( nurl_str_at text n + after 1 ) 117 {
+            : i low ( __yaml_hex text n + after 2 4 )
+            ? | < low 56320 > low 57343 { ^ -1 } {}
+            ( utf8_push_cp out + + 65536 * - cp 55296 1024 - low 56320 )
+            ^ + after 6
+        } {}
+        ? | | < cp 0 > cp 1114111 & >= cp 55296 <= cp 57343 { ^ -1 } {}
+        ( utf8_push_cp out cp )
+        ^ after
+    } {}
+    : i c ? == e 110 10  // n
+    ? == e 116 9  // t
+    ? == e 9 9
+    ? == e 114 13  // r
+    ? == e 48 0  // 0
+    ? == e 98 8  // b
+    ? == e 102 12  // f
+    ? == e 97 7  // a
+    ? == e 118 11  // v
+    ? == e 101 27  // e
+    ? | | | == e 92 == e 34 == e 47 == e 32 e
+    ? == e 78 133  // N, next line
+    ? == e 95 160  // _, no-break space
+    ? == e 76 8232  // L, line separator
+    ? == e 80 8233  // P, paragraph separator
+    -1
+    ? < c 0 { ^ -1 } {}
+    ? < c 128 { ( string_push_char out c ) } { ( utf8_push_cp out c ) }
+    ^ + k 1
+}
+
+// text[pos] == '"' ; returns content + index after the closing quote, -1
+// for a wrong escape.
 @ __yaml_scan_dquote s text i n i pos → __YStr {
     : String out ( string_new )
     : ~ i k + pos 1
@@ -280,8 +351,8 @@ $ `stdlib/core/vec.nu`
             ? == c 92 {
                 = k + k 1
                 ? >= k n { = done T } {
-                    ( __yaml_dq_escape out ( nurl_str_at text n k ) )
-                    = k + k 1
+                    : i after ( __yaml_dq_escape out text n k )
+                    ? < after 0 { ^ @ __YStr { out -1 F } } { = k after }
                 }
             } {
                 ( string_push_char out c )
@@ -338,15 +409,16 @@ $ `stdlib/core/vec.nu`
     : i n ( nurl_str_len text )
     ? == n 0 { ^ @ Json { JNull } } {}
     : i c0 ( nurl_str_at text n 0 )
-    ? == c0 34 {
-        : __YStr r ( __yaml_scan_dquote text n 0 )
-        ? . r ok { ^ @ Json { JStr . r str } } {}
-        ^ @ Json { JStr ( string_from text ) }
-    } {}
-    ? == c0 39 {
-        : __YStr r ( __yaml_scan_squote text n 0 )
-        ? . r ok { ^ @ Json { JStr . r str } } {}
-        ^ @ Json { JStr ( string_from text ) }
+    ? | == c0 34 == c0 39 {
+        : __YStr r ? == c0 34 ( __yaml_scan_dquote text n 0 ) ( __yaml_scan_squote text n 0 )
+        ? ! . r ok {
+            // (An escape YAML does not have is an error, `"\d+"`.)
+            ? < . r pos 0 { = . p err 1 } {}
+            ^ @ Json { JStr ( string_from text ) }
+        } {}
+        // (What stands after the closing quote belongs to nothing.)
+        ? < ( __yaml_skip_sp text . r pos n ) n { = . p err 1 } {}
+        ^ @ Json { JStr . r str }
     } {}
     ? | == c0 91 == c0 123 {
         : !Json YamlErr fr ( __yaml_parse_flow text )
@@ -356,6 +428,14 @@ $ `stdlib/core/vec.nu`
         }
     } {}
     ^ ( __yaml_resolve_plain text )
+}
+
+// ── Mappings ──────────────────────────────────────────────────────────
+
+// Adds the pair to `obj`; F for a key it has already (YAML 1.2 §3.2.1.3: the
+// keys of a mapping are unique), where one of the two values would be lost.
+@ __yaml_put Json obj String key sink Json val → b {
+    ^ ?? obj { JObj v → ( dict_add [Json] v key val ) _ → F }
 }
 
 // ── Flow collections ([..] / {..]}) ───────────────────────────────────
@@ -398,8 +478,8 @@ $ `stdlib/core/vec.nu`
 
 @ __yaml_json_as_key Json j → String {
     ^ ?? j {
-        JStr s → ( string_from ( string_data s ) )
-        JNum s → ( string_from ( string_data s ) )
+        JStr s → ( string_clone s )
+        JNum s → ( string_clone s )
         JBool b → ( string_from ? b `true` `false` )
         JNull → ( string_from `null` )
         _ → ( string_new )
@@ -428,8 +508,6 @@ $ `stdlib/core/vec.nu`
 // for every value around it.
 @ __yaml_push Json arr sink Json val → v { ( json_arr_push arr val ) }
 
-@ __yaml_set Json obj s key sink Json val → v { ( json_obj_set obj key val ) }
-
 @ __yaml_flow_seq s text i n i pos i depth → __YFlow {
     : Json arr ( json_arr_new )
     : ~ i p + pos 1
@@ -444,7 +522,11 @@ $ `stdlib/core/vec.nu`
             = p ( __yaml_skip_sp text . ev pos n )
             ? >= p n { = ok F = done T } {
                 : i c ( nurl_str_at text n p )
-                ? == c 44 { = p ( __yaml_skip_sp text + p 1 n ) } {
+                ? == c 44 {
+                    // (a comma after the last one adds nothing)
+                    = p ( __yaml_skip_sp text + p 1 n )
+                    ? == ( nurl_str_at text n p ) 93 { ^ @ __YFlow { arr + p 1 T } } {}
+                } {
                     ? == c 93 { = p + p 1 = done T } {
                         = ok F = done T
                     }
@@ -473,11 +555,14 @@ $ `stdlib/core/vec.nu`
                 = p ( __yaml_skip_sp text + p 1 n )
                 : __YFlow vv ( __yaml_flow_value text n p + depth 1 )
                 ? ! . vv ok { = ok F = done T } {
-                    ( __yaml_set obj ( string_data keystr ) . vv val )
+                    ? ! ( __yaml_put obj keystr . vv val ) { ^ @ __YFlow { obj p F } } {}
                     = p ( __yaml_skip_sp text . vv pos n )
                     ? >= p n { = ok F = done T } {
                         : i c ( nurl_str_at text n p )
-                        ? == c 44 { = p + p 1 } {
+                        ? == c 44 {
+                            = p ( __yaml_skip_sp text + p 1 n )
+                            ? == ( nurl_str_at text n p ) 125 { ^ @ __YFlow { obj + p 1 T } } {}
+                        } {
                             ? == c 125 { = p + p 1 = done T } {
                                 = ok F = done T
                             }
@@ -491,11 +576,11 @@ $ `stdlib/core/vec.nu`
 }
 
 // Parse a flow collection that spans the whole `text` (leading char is
-// '[' or '{'). Trailing content after the close is ignored (lenient).
+// '[' or '{'); anything after the close is an error.
 @ __yaml_parse_flow s text → !Json YamlErr {
     : i n ( nurl_str_len text )
     : __YFlow r ( __yaml_flow_value text n 0 0 )
-    ? . r ok { ^ @ !Json YamlErr { T . r val } } {}
+    ? & . r ok >= ( __yaml_skip_sp text . r pos n ) n { ^ @ !Json YamlErr { T . r val } } {}
     ^ @ !Json YamlErr { F @ YamlErr { YamlSyntax } }
 }
 
@@ -527,41 +612,17 @@ $ `stdlib/core/vec.nu`
     ^ | == c 32 == c 9
 }
 
-// Index of the key/value `:` (followed by space or end), at flow depth 0
-// and outside quotes; -1 if none → the line is not a block map entry.
+// Index of the key/value `:` (followed by space or end), outside brackets
+// and quotes; -1 if none → the line is not a block map entry.
 @ __yaml_find_kv_colon s text → i {
     : i n ( nurl_str_len text )
+    : ~ __YScan at @ __YScan { 0 0 T F }
     : ~ i k 0
-    : ~ b insq F
-    : ~ b indq F
-    : ~ i depth 0
-    : ~ i res -1
-    : ~ b done F
-    ~ & ! done < k n {
-        : i c ( nurl_str_at text n k )
-        ? insq {
-            ? == c 39 { = insq F } {}
-        } {
-            ? indq {
-                ? == c 34 { = indq F } {
-                    ? == c 92 { = k + k 1 } {}
-                }
-            } {
-                ? == c 39 { = insq T } {
-                    ? == c 34 { = indq T } {
-                        ? | == c 91 == c 123 { = depth + depth 1 } {
-                            ? | == c 93 == c 125 { = depth - depth 1 } {
-                                ? & == c 58 == depth 0 {
-                                    : i nx ( nurl_str_at text n + k 1 )
-                                    : b atend == + k 1 n
-                                    : b spc | == nx 32 == nx 9
-                                    ? | atend spc { = res k = done T } {}
-                                } {} } } } }
-            }
-        }
-        = k + k 1
+    ~ < k n {
+        ? & & == . at quote 0 == . at depth 0 & == ( nurl_str_at text n k ) 58 ( __yaml_gap text n k ) { ^ k } {}
+        = k ( __yaml_step at text n k )
     }
-    ^ res
+    ^ -1
 }
 
 @ __yaml_parse_node inout YamlParser p i min_indent → Json {
@@ -588,7 +649,7 @@ $ `stdlib/core/vec.nu`
                 : i col ( __yaml_find_kv_colon text )
                 ? < col 0 { = more F } {
                     : i tn ( nurl_str_len text )
-                    : String keyraw ( __yaml_substr text 0 col )
+                    : String keyraw ( __yaml_rtrim ( __yaml_substr text 0 col ) )
                     : Json keyj ( __yaml_scalar_to_json p ( string_data keyraw ) )
                     : String key ( __yaml_json_as_key keyj )
                     : i rstart ( __yaml_skip_sp text + col 1 tn )
@@ -603,7 +664,7 @@ $ `stdlib/core/vec.nu`
                         : b seqsame & == nind ind ( __yaml_is_seq_item ntext )
                         ? seqsame { = val ( __yaml_parse_seq p ind ) } { = val ( __yaml_parse_node p + ind 1 ) }
                     }
-                    ( json_obj_set obj ( string_data key ) val )
+                    ? ! ( __yaml_put obj key val ) { = . p err 1 } {}
                 }
             }
         }
@@ -700,13 +761,14 @@ $ `stdlib/core/vec.nu`
     ? == n 0 { ^ F } {}
     : i c0 ( nurl_str_at raw n 0 )
     ? ( __yaml_is_indicator c0 ) { ^ F } {}
+    ? != 0 ( nurl_str_starts raw `...` ) { ^ F } {}  // the end of a document
     : i clast ( nurl_str_at raw n - n 1 )
     ? | | | == c0 32 == clast 32 == c0 9 == clast 9 { ^ F } {}
     : ~ i k 0
     : ~ b safe T
     ~ & safe < k n {
         : i c ( nurl_str_at raw n k )
-        ? | == c 10 == c 9 { = safe F } {
+        ? | < c 32 == c 127 { = safe F } {
             ? == c 58 {
                 : i nx ( nurl_str_at raw n + k 1 )
                 : b atend == + k 1 n
@@ -725,30 +787,57 @@ $ `stdlib/core/vec.nu`
     ? == 1 ( nurl_str_eq raw `~` ) { ^ F } {}
     ? ( __yaml_eq_ci raw `true` ) { ^ F } {}
     ? ( __yaml_eq_ci raw `false` ) { ^ F } {}
-    ? ( __yaml_is_number raw ) { ^ F } {}
-    ^ T
+    ^ ! ( __yaml_reads_typed raw )
 }
 
-@ __yaml_emit_dquoted String out s raw → v {
-    ( string_push_char out 34 )
+// Text another parser reads as something else than text: a number in any
+// spelling (`0x1f`, `.inf`, `1_000`, YAML 1.1's `12:30` and `2024-01-01`), or
+// one of YAML 1.1's words for true and false. Quoted, it is text for all.
+@ __yaml_reads_typed s raw → b {
     : i n ( nurl_str_len raw )
+    : i c0 ( nurl_str_at raw n 0 )
+    ? | ( __yaml_is_digit c0 ) & | ( __yaml_is_sign c0 ) == c0 46 > n 1 {
+        : ~ i k 0
+        : ~ b word T
+        ~ & word < k n {
+            : i c ( nurl_str_at raw n k )
+            = word | | | != 0 ( is_alpha c ) ( __yaml_is_digit c ) ( __yaml_is_sign c ) | == c 46 | == c 58 == c 95
+            = k + k 1
+        }
+        ^ word
+    } {}
+    // (`=` and `<<` are the "value" and "merge" keys)
+    ? | ( nurl_str_eq raw `=` ) ( nurl_str_eq raw `<<` ) { ^ T } {}
+    ^ | | | ( __yaml_eq_ci raw `yes` ) ( __yaml_eq_ci raw `no` ) | ( __yaml_eq_ci raw `on` ) ( __yaml_eq_ci raw `off` ) | ( __yaml_eq_ci raw `y` ) ( __yaml_eq_ci raw `n` )
+}
+
+@ __yaml_emit_dquoted String out ( Slice u ) raw → v {
+    ( string_push_char out 34 )
+    : i n ( slice_len [u] raw )
     : ~ i k 0
     ~ < k n {
-        : i c ( nurl_str_at raw n k )
+        : i c # i ( slice_at [u] raw k )
         ? == c 34 { ( string_push_char out 92 ) ( string_push_char out 34 ) } {
             ? == c 92 { ( string_push_char out 92 ) ( string_push_char out 92 ) } {
                 ? == c 10 { ( string_push_char out 92 ) ( string_push_char out 110 ) } {
                     ? == c 9 { ( string_push_char out 92 ) ( string_push_char out 116 ) } {
                         ? == c 13 { ( string_push_char out 92 ) ( string_push_char out 114 ) } {
-                            ( string_push_char out c )
+                            ? | < c 32 == c 127 {
+                                ( string_push_str out `\x` )
+                                ( string_push_char out + 48 / c 16 )
+                                : i lo % c 16
+                                ( string_push_char out ? < lo 10 + 48 lo + 55 lo )
+                            } { ( string_push_char out c ) }
                         } } } } }
         = k + k 1
     }
     ( string_push_char out 34 )
 }
 
-@ __yaml_render_string String out s raw → v {
-    ? ( __yaml_plain_safe raw ) { ( string_push_str out raw ) } { ( __yaml_emit_dquoted out raw ) }
+@ __yaml_render_string String out String text → v {
+    : s raw ( string_data text )
+    // (a text with a zero byte in it is longer than its C string)
+    ? & == ( nurl_str_len raw ) ( string_len text ) ( __yaml_plain_safe raw ) { ( string_push_str out raw ) } { ( __yaml_emit_dquoted out ( string_bytes text ) ) }
 }
 
 @ __yaml_render_scalar String out Json j → v {
@@ -756,7 +845,7 @@ $ `stdlib/core/vec.nu`
         JNull → ( string_push_str out `null` )
         JBool b → ( string_push_str out ? b `true` `false` )
         JNum s → ( string_push_str out ( string_data s ) )
-        JStr s → ( __yaml_render_string out ( string_data s ) )
+        JStr s → ( __yaml_render_string out s )
         _ → {}
     }
 }
@@ -791,7 +880,7 @@ $ `stdlib/core/vec.nu`
     ~ < k n {
         ( __yaml_indent out indent )
         : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
-        ( __yaml_render_string out ( string_data . e key ) )
+        ( __yaml_render_string out . e key )
         ( string_push_char out 58 )
         ( __yaml_emit_valpart out . e val + indent 2 )
         = k + k 1

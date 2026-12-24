@@ -3987,8 +3987,16 @@ unsafe @ __jit_ctx_get inout InterpImpl it → *i {
         ^ b
     } {}
     // A new one: kept by the instance (jit_ctx_mem) for its whole life.
-    : ( Vec i ) blk ( vec_zeroed [i] 9 )
+    // Words 9 and 10 never change: the table's control block and the function
+    // descriptors, for tier 8's calls through the table (__jit_state_init).
+    : ( Vec i ) blk ( vec_zeroed [i] 11 )
     : *i b ( vec_data [i] blk )
+    : i nf ( vec_len [i] . it jit_lhead )
+    : ~ * ModuleImpl m # *ModuleImpl . it mod
+    : i nall + nf . m num_import_funcs
+    : *i spc # *i . it jit_spcell
+    = . b 9 . spc + + 2 nf nall
+    = . b 10 + . it jit_spcell * 8 + + 3 nf nall
     ( vec_push [( Vec i )] . it jit_ctx_mem blk )
     ^ b
 }
@@ -4415,15 +4423,19 @@ unsafe @ __jit_state_init inout InterpImpl it inout ModuleImpl m → v {
     : i bytes 16777216
     = . it jit_slab_mem ( vec_zeroed [u] bytes )
     = . it jit_slab # i ( vec_data [u] . it jit_slab_mem )
-    = . it jit_slab_end + . it jit_slab bytes
+    // (a frame that does not fit may still put five arguments behind the end)
+    = . it jit_slab_end + . it jit_slab - bytes 64
     // anchor block, held in r8 by the emitted code: [sp, slab end,
     // direct-entry table (one per defined function), canonical signature
     // id (one per function index, imports first), the table's Vec
-    // control block]; sized from the MODULE — pfuncs grows lazily and may
-    // still be short. Tier 8's inline call_indirect reads the last two.
+    // control block, and per function index two words more: the signature
+    // id again, but -1 until there is a register-argument entry, and that
+    // entry]; sized from the MODULE — pfuncs grows lazily and may still be
+    // short. Tier 8's calls through the table read everything behind the
+    // direct-entry table.
     : i nf ( vec_len [( Box WFunc )] . m funcs )
     : i nall + nf . m num_import_funcs
-    = . it jit_spcell_mem ( vec_zeroed [u] + + 16 * nf 8 * + nall 1 8 )
+    = . it jit_spcell_mem ( vec_zeroed [u] + + 16 * nf 8 * + * nall 3 1 8 )
     = . it jit_spcell # i ( vec_data [u] . it jit_spcell_mem )
     : *i spc # *i . it jit_spcell
     = . spc 0 . it jit_slab
@@ -4431,6 +4443,7 @@ unsafe @ __jit_state_init inout InterpImpl it inout ModuleImpl m → v {
     : ~ i fk 0
     ~ < fk nall {
         = . spc + + 2 nf fk ( __jit_sigcanon m ( _module_func_type m fk ) )
+        = . spc + + + 3 nf nall * 2 fk -1
         = fk + fk 1
     }
     = . spc + + 2 nf nall # i . . ( __host it ) table ctl
@@ -4770,6 +4783,16 @@ unsafe @ __jit_put_rel32 i site i ent → b {
 unsafe @ __jit_publish inout InterpImpl it i d i ent → v {
     : *i ftw # *i + . it jit_spcell 16
     = . ftw d ent
+    : i nf ( vec_len [i] . it jit_lhead )
+    ? & & >= d 0 < d nf > ( vec_at [i] . it jit_fast d ) 0 {
+        // behind the table's control block: the descriptors
+        : *i spc # *i . it jit_spcell
+        : ~ * ModuleImpl m # *ModuleImpl . it mod
+        : i nimp . m num_import_funcs
+        : i dx + + + 3 nf + nf nimp * 2 + nimp d
+        = . spc + dx 1 ( vec_at [i] . it jit_fast d )
+        = . spc dx . spc + + + 2 nf nimp d
+    } {}
     ? | < d 0 >= d ( vec_len [i] . it jit_lhead ) { ^ v } {}
     : i fast ( vec_at [i] . it jit_fast d )
     : ~ i sk ( vec_at [i] . it jit_lhead d )

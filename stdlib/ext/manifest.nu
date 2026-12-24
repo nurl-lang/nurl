@@ -72,7 +72,7 @@ $ `stdlib/core/slice.nu`
     ManifestParseFailed  // TOML didn't parse
     ManifestMissingName  // [package].name missing
     ManifestMissingVersion  // [package].version missing
-    ManifestBadShape  // dependencies entry isn't a string or inline table
+    ManifestBadShape  // dependencies entry isn't a string or inline table, or a text holds a zero byte
 }
 
 @ manifest_err_name ManifestErr e → s {
@@ -188,7 +188,7 @@ $ `stdlib/core/slice.nu`
 // identifier for every function's entry block — the resulting
 // `%entry` register collides with `entry:` and refuses to emit.
 @ __dep_from_entry TomlEntry ent → !Dep ManifestErr {
-    : String name ( string_from ( string_data . ent key ) )
+    : String name ( string_clone . ent key )
     : ~ String path ( string_new )
     : ~ String version ( string_new )
     : ~ String registry ( string_new )
@@ -196,7 +196,7 @@ $ `stdlib/core/slice.nu`
         TStr sv → {
             // Bare version string → registry dep against the default
             // registry. Copy as version, leave path + registry empty.
-            = version ( string_from ( string_data sv ) )
+            = version ( string_clone sv )
         }
         TTable _ → {
             // Inline table form — pull path + version + registry.
@@ -248,6 +248,8 @@ $ `stdlib/core/slice.nu`
     ?? tr {
         F _ → ^ @ !Manifest ManifestErr { F # ManifestErr ManifestParseFailed }
         T root → {
+            // (Names, versions and paths are read as C strings from here on.)
+            ? ( toml_has_zero_byte root ) { ^ @ !Manifest ManifestErr { F ManifestBadShape } } {}
             // Required fields.
             : String name ( __field_str root `package.name` )
             ? == 0 ( string_len name ) {
