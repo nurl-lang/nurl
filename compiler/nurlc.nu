@@ -28964,6 +28964,10 @@ unsafe @ eng_byte s w i k → i {
                 ? & & & & & & & != cur 0 == cown OW_L ! ( av_call cur ) ( fv_mut ov ) == ( fv_kind ov ) VK_LOCAL != ( av_alias cur ) 0 have_dest & fplain ( et_owning fty ) {
                     : i al ( av_alias cur )
                     : b all ( eng_cursor_hands_on st al )
+                    // (the cursor is read first, as every value a literal
+                    // takes is: a binding with a field taken out of it, or
+                    // given a new one, is not whole any more)
+                    ? all { ( eng_read st op line TG_ARG + * at 256 i ) } {}
                     ? & all ( take_payload st cur line T ) {
                         // a `: ~` cursor of a binding hands on the value it
                         // copies the handle of: the binding is moved into the

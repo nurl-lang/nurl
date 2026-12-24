@@ -5925,7 +5925,11 @@ class FnCheck:
                         and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure" and self.T.owning(fty)
                         and any(self.gives_whole(st, a) for a in cur.alias)
                         and all(self.gives_whole(st, a) or self.gives_payload(st, a) for a in cur.alias)
+                        and self.read(st, op, line, (site, i), f"field {i + 1}") is not None
                         and self.take_payload(st, cur, line)):
+                    # (the cursor is read first, as every value a literal
+                    # takes is: a binding with a field taken out of it, or
+                    # given a new one, is not whole any more)
                     # a `: ~` cursor of a binding hands on the value it
                     # copies the handle of: the binding is moved into the
                     # literal through it, and the cursor reads it there. So
