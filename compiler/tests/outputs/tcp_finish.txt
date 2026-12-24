@@ -1,0 +1,11 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+the end is said: yes
+the peer reads what came before: yes
+then the end: yes
+its answer arrives: yes
+nothing more can be sent: yes
+the peer's end arrives: yes
+a closed connection cannot say it: yes

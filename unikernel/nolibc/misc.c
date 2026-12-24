@@ -17,6 +17,7 @@
  * report from someone else, months later.
  */
 #include "nolibc.h"
+#include <stdarg.h>
 
 extern nl_ssize_t nl_write(int fd, const void *buf, nl_size_t n);
 extern void nl_exit_group(int code);
@@ -239,6 +240,18 @@ int fstat(int fd, void *st) {
 int utimensat(int dirfd, const char *path, const void *times, int flags) {
     return (int)nl_ret(nl_syscall6(NL_SYS_utimensat, dirfd, (long)path,
                                    (long)times, flags, 0, 0));
+}
+
+/* syscall(2), for the calls that not every libc has a function for: the
+ * runtime asks for memfd_create this way. The guest answers -ENOSYS here
+ * too, and the runtime does without. */
+long syscall(long n, ...) {
+    va_list ap;
+    long a[6];
+    va_start(ap, n);
+    for (int i = 0; i < 6; i++) a[i] = va_arg(ap, long);
+    va_end(ap);
+    return nl_ret(nl_syscall6(n, a[0], a[1], a[2], a[3], a[4], a[5]));
 }
 
 extern char *getcwd(char *buf, unsigned long size);

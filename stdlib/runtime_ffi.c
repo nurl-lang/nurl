@@ -4081,6 +4081,19 @@ void nurl_tcp_shutdown(long long handle) {
     nurl__reactor_wake_if_started();
 }
 
+/* Say that no more bytes follow on a connection: the peer reads the end of
+ * the stream, and this side goes on reading. 1 when it was said, 0 when the
+ * connection is gone or this platform has no such call. */
+long long nurl_tcp_finish(long long handle) {
+    NurlTcp *h = (NurlTcp*)(uintptr_t)handle;
+    if (!h || h->fd == NURL_INVALID_SOCK) return 0;
+#ifdef _WIN32
+    return shutdown(h->fd, SD_SEND) == 0;
+#else
+    return shutdown(h->fd, SHUT_WR) == 0;
+#endif
+}
+
 /* Shut a CONNECTION down without closing its fd — its read side, or
  * (`both`) both ways: the HTTP server's graceful drain (ext/http_server.nu)
  * ends an idle keep-alive connection, or one past the drain deadline,
@@ -5631,6 +5644,7 @@ void nurl_tcp_close(long long h)    { nurl__ni_tcp_close(h); }
 void nurl_tcp_shutdown(long long h) { nurl__ni_tcp_shutdown(h); }
 /* No host import shuts a connection: a drain falls back to its deadline. */
 void nurl_tcp_conn_shutdown(long long h, long long both) { (void)h; (void)both; }
+long long nurl_tcp_finish(long long h) { (void)h; return 0; }
 long long nurl_tcp_err_kind(long long h) { return nurl__ni_tcp_err_kind(h); }
 /* Borrowed, as on every other platform: valid until the next call. */
 const char *nurl_tcp_peer_addr(long long h) {
@@ -5855,6 +5869,7 @@ long long nurl_tcp_write2(long long h, const char *b1, long long n1,
 void nurl_tcp_close(long long h) { (void)h; }
 void nurl_tcp_shutdown(long long h) { (void)h; }
 void nurl_tcp_conn_shutdown(long long h, long long both) { (void)h; (void)both; }
+long long nurl_tcp_finish(long long h) { (void)h; return 0; }
 long long nurl_tcp_err_kind(long long h) { (void)h; return NURL_NET_ERR_OTHER; }
 const char *nurl_tcp_peer_addr(long long h) { (void)h; return ""; }
 char       *nurl_tcp_local_addr(long long h) { (void)h; return strdup(""); }

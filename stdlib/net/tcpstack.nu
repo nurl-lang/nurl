@@ -123,6 +123,8 @@ $ `stdlib/std/hash_keyed.nu`
     i armed  // the time it stands in `timers` for, 0 when it does not
     i place  // where in `timers`, -1 for nowhere
     i chained  // the next one of its hash chain, as its number + 1, 0 for none
+    b finished  // its owner has ended its own direction and still reads
+    b over  // both directions have ended; it waits for its owner alone
 }
 
 // One end and the other, each `ip << 16 | port`.
@@ -220,12 +222,14 @@ $ `stdlib/std/hash_keyed.nu`
             = . c tcb ( tcb_new )
             = . c listener -1
             = . c passive F
+            = . c finished F
+            = . c over F
             ^ k
         }
         F _ → {}
     }
     : i n ( vec_len [( Box TConn )] . ts conns )
-    : ( Box TConn ) cb ( box_new [TConn] @ TConn { ( tcb_new ) 0 0 0 0 1 T F -1 0 -1 0 } )
+    : ( Box TConn ) cb ( box_new [TConn] @ TConn { ( tcb_new ) 0 0 0 0 1 T F -1 0 -1 0 F F } )
     ( vec_push [( Box TConn )] . ts conns cb )
     ^ n
 }
@@ -264,7 +268,7 @@ $ `stdlib/std/hash_keyed.nu`
     : ~ i idx 0
     ~ < idx n {
         : *TConn c ( __tconn_ptr ts idx )
-        ? && . c used ( __conn_is c k ) { ^ idx } {}
+        ? && && . c used ! . c over ( __conn_is c k ) { ^ idx } {}
         = idx + idx 1
     }
     ^ -1
@@ -282,7 +286,7 @@ $ `stdlib/std/hash_keyed.nu`
     : ~ i k 0
     ~ < k n {
         : *TConn c ( __tconn_ptr ts k )
-        ? . c used { ( __ck_link ts k ) } {}
+        ? && . c used ! . c over { ( __ck_link ts k ) } {}
         = k + k 1
     }
 }
@@ -403,6 +407,18 @@ $ `stdlib/std/hash_keyed.nu`
     = . c tcb @ Tcb { ( shared_null [TcbImpl] ) }
     = . c used F
     ( vec_push [i] . ts free idx )
+}
+
+// A connection has come to its end, and its slot is free again. Not so
+// where both directions were ended one by one: the owner has not closed yet,
+// and what the peer sent before its end is still there to be read. No
+// segment and no timer finds it then, and its four-tuple may be another's.
+@ __conn_over * TcpStackImpl ts i idx → v {
+    : *TConn c ( __tconn_ptr ts idx )
+    ? ! && . c finished ( tcb_fin_rcvd . c tcb ) { ( __conn_release ts idx ) ^ } {}
+    ( __timer_leave ts idx )
+    ( __ck_unlink ts idx )
+    = . c over T
 }
 
 // Generation-checked accessor: the socket layer holds (index, gen)
@@ -662,7 +678,7 @@ $ `stdlib/std/hash_keyed.nu`
             ^ ( __trx ( trx_reset ) 0 idx emitted )
         } {}
         ? == st ( tcp_closed ) {
-            ( __conn_release ts idx )
+            ( __conn_over ts idx )
             ^ ( __trx ( trx_closed ) 0 idx emitted )
         } {}
         ( __conn_arm ts idx )
@@ -769,6 +785,8 @@ $ `stdlib/std/hash_keyed.nu`
     : *TConn c ( __tconn_ptr ts idx )
     ? == # i c 0 { ^ } {}
     ? ! . c used { ^ } {}
+    // Nobody reads from here on, so the connection may go when it is over.
+    = . c finished F
     : PktBuf o ( pktbuf_new )
     ( tcb_close . c tcb now o )
     ( __flush ts idx o now out )
@@ -784,6 +802,22 @@ $ `stdlib/std/hash_keyed.nu`
     ( tcb_abort . c tcb o )
     ( __flush ts idx o now out )
     ( __conn_release ts idx )
+}
+
+// Say that no more bytes follow, and go on reading (tcb_finish). F where
+// there is no connection that could say it.
+@ tstack_finish TcpStack ts__h i idx i now PktBuf out → b {
+    : *TcpStackImpl ts ( __TcpStack_ptr ts__h )
+    : *TConn c ( __tconn_ptr ts idx )
+    ? || || == # i c 0 ! . c used . c over { ^ F } {}
+    : i state ( tcb_state . c tcb )
+    ? || || == state ( tcp_closed ) == state ( tcp_syn_sent ) == state ( tcp_syn_rcvd ) { ^ F } {}
+    = . c finished T
+    : PktBuf o ( pktbuf_new )
+    ( tcb_finish . c tcb now o )
+    ( __flush ts idx o now out )
+    ( __conn_arm ts idx )
+    ^ T
 }
 
 // ── timers ───────────────────────────────────────────────────────
@@ -806,7 +840,7 @@ $ `stdlib/std/hash_keyed.nu`
         : *TConn c ( __tconn_ptr ts k )
         : i fired ( tcb_tick . c tcb now o )
         = emitted + emitted ( __flush ts k o now out )
-        ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_release ts k ) } { ( vec_push [i] acted k ) }
+        ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_over ts k ) } { ( vec_push [i] acted k ) }
     }
     ~ k acted { ( __conn_arm ts k ) }
     ^ emitted
