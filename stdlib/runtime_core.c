@@ -259,12 +259,66 @@ size_t strlen(const char *s) {
 #define NURL__HASZERO(x) (((x) - NURL__ONES) & ~(x) & NURL__HIGHS)
     for (; !NURL__HASZERO(*w); w++)
         ;
-#undef NURL__HASZERO
-#undef NURL__HIGHS
-#undef NURL__ONES
     for (s = (const char *)w; *s; s++)
         ;
     return (size_t)(s - a);
+}
+
+/* strchr and strstr for the same reason and one more: zig's measure the
+ * whole string before they look at it, so a hit near the start of a long
+ * one costs its length — nurlc.wasm, which asks such questions of the IR it
+ * is writing, spent 89 % of a large program's compile in strstr. These stop
+ * at the first hit, as every other libc's do. */
+char *strchr(const char *s, int c) {
+    unsigned char ch = (unsigned char)c;
+    for (; (uintptr_t)s % sizeof(size_t); s++) {
+        if ((unsigned char)*s == ch) return (char *)s;
+        if (!*s) return NULL;
+    }
+    const size_t *w = (const size_t *)(const void *)s;
+    size_t k = NURL__ONES * ch;
+    for (; !NURL__HASZERO(*w) && !NURL__HASZERO(*w ^ k); w++)
+        ;
+    for (s = (const char *)w; (unsigned char)*s != ch; s++)
+        if (!*s) return NULL;
+    return (char *)s;
+}
+#undef NURL__HASZERO
+#undef NURL__HIGHS
+#undef NURL__ONES
+
+char *strstr(const char *hay, const char *needle) {
+    const unsigned char *n = (const unsigned char *)needle;
+    if (!n[0]) return (char *)hay;
+    const unsigned char *h = (const unsigned char *)strchr(hay, n[0]);
+    if (!h || !n[1]) return (char *)h;
+    /* The needle's first four bytes (fewer when it is shorter) against the
+     * last four read, one byte a step. */
+    uint32_t want = 0, have = 0, mask = 0;
+    size_t first = 0;
+    for (; first < 4 && n[first]; first++) {
+        want = want << 8 | n[first];
+        mask = mask << 8 | 0xff;
+        have = have << 8 | h[first];
+        if (!h[first]) return NULL;
+    }
+    size_t tried = 0;
+    for (const unsigned char *at = h;; at++) {
+        if ((have & mask) == want) {
+            size_t k = first;
+            while (n[k] && at[k] == n[k]) k++;
+            if (!n[k]) return (char *)at;
+            if (!at[k]) return NULL;  /* what is left is shorter than the needle */
+            /* A string that keeps almost matching: the library's search
+             * skips ahead by more than one. */
+            tried += k;
+            if (tried > 256 && tried > 8 * (size_t)(at - h))
+                return (char *)memmem(at + 1, strlen((const char *)at + 1), n, strlen(needle));
+        }
+        unsigned char c = at[first];
+        if (!c) return NULL;
+        have = have << 8 | c;
+    }
 }
 #endif
 
