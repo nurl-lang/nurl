@@ -52,8 +52,14 @@ $ `src/pg.nu`
 }
 
 // Connect and hang up again: the name of the error, or `connected`.
-@ outcome i port → s {
-    ?? ( pg_connect `127.0.0.1` port `nurl` `secret` `postgres` 0 ) {
+@ outcome i port PgSslMode mode i connect_ms → s {
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `127.0.0.1` )
+    = . cfg port port
+    = . cfg password ( string_from `secret` )
+    = . cfg sslmode mode
+    = . cfg connect_ms connect_ms
+    ?? ( pg_connect cfg ) {
         T _ → { ^ `connected` }
         F e → { ^ ( pg_err_name e ) }
     }
@@ -61,7 +67,9 @@ $ `src/pg.nu`
 
 // Log in to a server that answers the startup message with `script`, all of
 // it at once, and say how it went.
-@ login ( Vec u ) script → s {
+@ login ( Vec u ) script → s { ^ ( login_with script # PgSslMode PgSslDisable 0 ) }
+
+@ login_with ( Vec u ) script PgSslMode mode i connect_ms → s {
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ `no listener` } }
     : i port ( port_of l )
     : Thread th ?? ( thread_spawn \ → v {
@@ -77,7 +85,7 @@ $ `src/pg.nu`
             F _ → {}
         }
     } ) { T x → x F _ → { ^ `no thread` } }
-    : s got ( outcome port )
+    : s got ( outcome port mode connect_ms )
     ( thread_join th )
     ^ got
 }
@@ -89,14 +97,13 @@ $ `src/pg.nu`
 }
 
 // A server that takes the first message and hangs up.
-@ hangs_up i sslmode → s {
+@ hangs_up PgSslMode mode → s {
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ `no listener` } }
     : i port ( port_of l )
     : Thread th ?? ( thread_spawn \ → v {
         ?? ( tcp_accept l ) { T c → { ?? ( tcp_read_chunk c 4096 ) { T _ → {} F _ → {} } } F _ → {} }
     } ) { T x → x F _ → { ^ `no thread` } }
-    : !PgConn PgError r ( pg_connect `127.0.0.1` port `nurl` `secret` `postgres` sslmode )
-    : s got ?? r { T _ → `connected` F e → ( pg_err_name e ) }
+    : s got ( outcome port mode 0 )
     ( thread_join th )
     ^ got
 }
@@ -124,17 +131,21 @@ $ `src/pg.nu`
             F _ → {}
         }
     } ) { T x → x F _ → { ( ok `unsent: a thread` F ) ^ } }
-    ?? ( pg_connect `127.0.0.1` port `nurl` `` `postgres` 0 ) {
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `127.0.0.1` )
+    = . cfg port port
+    = . cfg sslmode # PgSslMode PgSslDisable
+    ?? ( pg_connect cfg ) {
         T c → {
             : PgConn c2 ( PgConn_share c )
             : Atomic first ( atomic_new 0 )
             ?? ( thread_spawn \ → v {
-                ?? ( pg_query c2 `UPDATE t SET a = a + 1` ) { T _ → {} F e → { ? & ( is ( pg_err_name e ) `PgConnLost` ) ?? ( pg_err_retry e ) { PgRetryUnknown → T _ → F } { ( atomic_store first 1 ) } {} } }
+                ?? ( _pg_script c2 `UPDATE t SET a = a + 1` ) { T _ → {} F e → { ? & ( is ( pg_err_name e ) `PgConnLost` ) ?? ( pg_err_retry e ) { PgRetryUnknown → T _ → F } { ( atomic_store first 1 ) } {} } }
             } ) {
                 T one → {
                     ~ == ( atomic_load asked ) 0 { ( sleep_ms 5 ) }
                     ( atomic_store queued 1 )
-                    ?? ( pg_query c `UPDATE t SET a = a + 1` ) {
+                    ?? ( _pg_script c `UPDATE t SET a = a + 1` ) {
                         T _ → { ( ok `unsent: the second fails` F ) }
                         F e → { ( ok `unsent: the second was never sent` & ( is ( pg_err_name e ) `PgConnFail` ) ?? ( pg_err_retry e ) { PgRetrySafe → T _ → F } ) }
                     }
@@ -190,7 +201,13 @@ $ `src/pg.nu`
             F _ → {}
         }
     } ) { T x → x F _ → { ( ok `stale batch: a thread` F ) ^ } }
-    ?? ( pg_connect `127.0.0.1` port `nurl` `` `postgres` 0 ) {
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `127.0.0.1` )
+    = . cfg port port
+    = . cfg user ( string_from `nurl` )
+    = . cfg database ( string_from `postgres` )
+    = . cfg sslmode # PgSslMode PgSslDisable
+    ?? ( pg_connect cfg ) {
         T c → {
             : ( Vec ( Vec PgVal ) ) sets ( vec_new [( Vec PgVal )] )
             ( vec_push [( Vec PgVal )] sets ( vec_new [PgVal] ) )
@@ -247,11 +264,9 @@ $ `src/pg.nu`
     ( ok `the password asked for in the clear once SCRAM has begun` ( is ( login down ) `PgAuth` ) )
 
     // A server that hangs up on the SSLRequest refused no TLS.
-    : ~ i mode 1
-    ~ < mode 4 {
-        ( ok `hung up on the request for TLS` ( is ( hangs_up mode ) `PgConnFail` ) )
-        = mode + mode 1
-    }
+    ( ok `hung up on the request for TLS, prefer` ( is ( hangs_up # PgSslMode PgSslPrefer ) `PgConnFail` ) )
+    ( ok `hung up on the request for TLS, require` ( is ( hangs_up # PgSslMode PgSslRequire ) `PgConnFail` ) )
+    ( ok `hung up on the request for TLS, verify-full` ( is ( hangs_up # PgSslMode PgSslVerifyFull ) `PgConnFail` ) )
     ( unsent )
     ( stale_batch )
 
@@ -266,6 +281,21 @@ $ `src/pg.nu`
     : PgError be ( pg_error_server bad )
     ( ok `an error's text is one line without control characters` ( is ( string_data ( pg_err_text be ) ) `[28 00] no  [ok] [2J  2J äö` ) )
     ( ok `…and its message is there as it came` ( string_eq . ( pg_err_info be ) message msg ) )
+    // Servers that never finish: connect_ms ends the wait at every stage.
+    : i t0 ( monotonic_ms )
+    ( ok `silent after the startup message: the time limit` ( is ( login_with ( vec_new [u] ) # PgSslMode PgSslDisable 300 ) `PgConnFail` ) )
+    ( ok `silent after the TLS request: the time limit` ( is ( login_with ( vec_new [u] ) # PgSslMode PgSslPrefer 300 ) `PgConnFail` ) )
+    : ( Vec u ) yes ( vec_new [u] )
+    ( vec_push [u] yes # u 83 )
+    ( ok `silent in the TLS handshake: the time limit` ( is ( login_with yes # PgSslMode PgSslRequire 300 ) `PgConnFail` ) )
+    : ( Vec u ) half ( vec_new [u] )
+    ( auth half 0 `` )
+    ( ok `silent before it is ready: the time limit` ( is ( login_with half # PgSslMode PgSslDisable 300 ) `PgConnFail` ) )
+    : i took - ( monotonic_ms ) t0
+    ( ok `and none of them waited much longer` & >= took 1200 < took 4000 )
+    : ( Vec u ) no ( vec_new [u] )
+    ( vec_push [u] no # u 78 )
+    ( ok `TLS required and declined` ( is ( login_with no # PgSslMode PgSslRequire 2000 ) `PgTls` ) )
 
     ? > g_fail 0 { ( nurl_print `FAILED\n` ) ^ 1 } {}
     ( nurl_print `all passed\n` )

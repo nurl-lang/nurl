@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.8.0] — 2026-12-24
+
+Requires NURL 0.105.0.
+
+### Changed (breaking)
+
+- `pg_connect` takes one `PgConfig`, from a URL (`pg_config`) or from its fields, in place of six arguments in a row. `pg_connect_url`, `pg_connect_with` and `pg_connect_url_with` are gone: the URL and the dialer belong to the configuration.
+- `sslmode` is the enum `PgSslMode`; it was a number from 0 to 3.
+- `pg_query` takes the values of its `$1`, `$2`, … with it, as `pg_query_params` did, written where they are used: `( pg_query c sql [ PgVal | ( pg_i 42 ) ] )`. `pg_query_vec` takes a `Vec` of them. What was `pg_query`, several statements without values, is `pg_script`. The values go to the call: a `Vec` handed to `pg_query_vec` cannot be used after it.
+- Rows are read through a `PgRow`: `( pg_get_i ( pg_row r k ) col )` in place of `( pg_row_i r k col )`, and `pg_first` for a result that may have no row. The answer is `!?T PgError`: a value, NULL, or the new `PgBadValue`. The old accessors answered F for NULL, for a wrong type and for a column that was not there. `pg_result_cell`, `pg_result_is_null`, `pg_result_free` and `pg_pooled` are gone.
+- `PgPool` in place of `( Pool PgConn PgError )`: `pg_pool`, and queries on the pool itself. `pg_pool_new`, `pg_pool_get`, `pg_conn_reset` and `pg_close` are gone.
+- `pg_script` runs on a `PgSession`. A `PgConn` or a `PgPool` refuses a statement that changes the connection for its next user (`BEGIN`, `SET`, `LISTEN`, …) with `PgMisuse`; on a shared connection other fibers' requests ran inside such a transaction.
+- `COPY` as a query is refused. The server waited for data that never came, and the caller with it.
+- `pg_get_i` does not read a bool as 0 or 1.
+- A connection attempt ends after ten seconds with `PgConnFail` (`connect_ms`; 0 for no limit). It had no limit of its own, and a server that accepted and then said nothing held the caller.
+- `pg_conn_tls` answers a `b`. `PgBadUrl` is `PgBadConfig`.
+- The command: a wrong `--sslmode` or `$PGSSLMODE`, an unknown argument or a setting it does not know in the URL ends it with status 2. A misspelled `--sslmode verify-ful` connected as `prefer`, with no certificate check.
+
+### Added
+
+- `PgSession`: a connection of one's own, from a pool or a configuration (`pg_session`).
+- `pg_transaction`, `pg_transaction_with` and `pg_savepoint`: a closure that answers `T` is committed; an error, an early return or a panic rolls back. A failed request the closure hid is `PgRolledBack`, a COMMIT without an answer `PgCommitUnknown`. The compiler refuses to send a session or a transaction to another fiber.
+- `pg_exec`: a statement with values, answered with the number of rows it changed.
+- `pg_i`, `pg_f`, `pg_b`, `pg_s`, `pg_str`, `pg_null`, `pg_bytes`, `pg_ts` and `pg_date` make the values.
+- `application_name` and `connect_timeout` (in seconds) in a URL; the fields are `application_name` and `connect_ms`, and `stmt_cache` and `dialer` are fields alone.
+
+### Fixed
+
+- The command reads URLs as the library does: percent-encoded names and passwords are decoded, and an IPv6 host works.
+- A zero byte in the user, password, database or application name is refused. The protocol ends each text there, so the login was made with the part before it.
+- More than 65535 parameters in one statement are refused with the new `PgMisuse` before anything is sent. The protocol counts them in 16 bits, and the count wrapped round.
+- Cells that were read as a wrong value are errors: `infinity` as a time or date gave a number, a BC date in text form lost its BC, a time with anything after it or a day that is not in the calendar was accepted, the text `tango` was the bool T, and a bytea with a wrong hex digit had a zero there. Times in text form with a year past 9999 or with seconds in the time zone are read.
+- A time given for a parameter of type `text` is sent with its offset, `+00`. Without it, a cast of that text to `timestamptz` took it for a time in the session's zone: another moment, unless that is UTC.
+- The year of a time or date past 9999 in text form (`pg_get_s`) had a wrong first character.
+- A time before 290279-12-22 BC given as a parameter was sent as another one: it now goes as text, and the server refuses it.
+- A connection goes back to its pool without the settings, channels, temporary tables and locks that a script or a statement such as `SET` left on it. What a function in a query does is not noticed; the README says how to call one.
+- A `COPY … FROM STDIN` in a `pg_script` hung: it now fails, as it has no data. The data of a `COPY … TO STDOUT` in one was dropped in silence: it is now an error.
+- A server that hangs up during the login gives `PgConnFail`; it was `PgProtocol`.
+
 ## [0.7.0] — 2026-12-24
 
 Requires NURL 0.78.0.

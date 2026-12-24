@@ -239,13 +239,16 @@ $ `packages/psql/src/pg.nu`
     : HttpClient hc ( http_client_new )
     ( http_client_set_dialer hc ( netsim_dialer net 0 ) )
     : !HttpResponse HttpClientErr r ( http_client_get hc `http://10.0.0.2/hello/sim` )
-    : !PgConn PgError pc ( pg_connect_with ( netsim_dialer net 0 ) `10.0.0.3` 5432 `u` `` `d` 1 )
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `10.0.0.3` )
+    = . cfg dialer ( netsim_dialer net 0 )
+    : !PgConn PgError pc ( pg_connect cfg )
     ^ 0
 }
 ```
 
-`http_client_set_dialer` (packages/http-client), `pg_connect_with` /
-`pg_connect_url_with` (packages/psql) and `redis_connect_with`
+`http_client_set_dialer` (packages/http-client), a `PgConfig`'s `dialer` field
+(packages/psql) and `redis_connect_with`
 (packages/redis) take one; `net_dial d host port timeout_ms` is the call
 underneath. TLS runs over a dialed connection too (agora #250, #289): an
 `https` request through http-client goes over what the dialer connected
