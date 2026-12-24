@@ -2,8 +2,47 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A program with module globals set at start is certified** (AGORA-1639): `: ( Channel i ) g ( make )`, `: Mutex g ( mutex_new )`. One such line left the whole program `unsupported`. Program.lean declares each global (`globals`: the function that makes it, its type), `C.Elab` builds the same declarations, and the claims are A3.6's: each `make` in order before `main`, then `main` from every start they can leave. A use of a global (an argument, a channel operation, a binding, a struct's field, a result) is a share of its own. The leak claim says that what the globals hold stays until the process ends. Not certified: a global made by a function that can start a thread, and one of a type that does not synchronise itself in the model, which asks for a lock's or an `Arc`'s share (`Ty.sync`: a `Mutex`, a `Locked T`, a `Channel T`, an `Arc T`); the language's `Sync` marker is wider. The ledger row is `enc-globals`.
+
+### Changed
+
+- **A library handle two threads may use at once is a lock share in the term** (AGORA-1639): `.lk .int` for a `Mutex`, a `Locked T`, an `Arc T`, an `Atomic`, a `TcpListener` (nurlc's `t` on the `ty` line), where it was a cell, `.cell .int`, which A3 calls not `Sync`. 114 terms of the corpus differ in that type alone, and no verdict changed.
+
 ### Fixed
 
+- **A library function's lent result is not the caller's own** (AGORA-1664). The stub of `rc_get`, `arc_get` and `slice_at` said that the caller owns the result, and `slice_sub`'s option of a slice held nothing, though their summaries say what they lend. A program that read such a value after its source was changed or released was accepted, with only the library's functions assumed. `nurlc` refuses these programs itself, so no wrong certificate could be made from one; the certificate now refuses them on its own too. A stub whose summary says that the result may lend an argument, and that would say nothing of it, is not made. 102 of the repository's test programs lose a certificate that rested on such a stub, 62 of them programs that `nurlc` refuses; no example and no package does.
+- **A match's payload is taken out by the last statement that names it** (AGORA-1644): handed back by its arm (`T s → { ^ s }`), read and then put into a literal, or an error handed up in a result of another type (`F e → { ^ @ !A E { F e } }`). It was taken out only where one statement alone named it; else the term lent it, and the checker refused the function.
+- **A function that calls one the program does not hold can be assumed** (AGORA-1644): a foreign function, or the library's with no stub of its own (`sort_by`, handed a closure). One such call left the whole program `unsupported`.
+- **A struct literal that leaves out its last fields, numbers, is a whole value** (AGORA-1644). Its term was some fields short, and refused.
+- **The reason a program is `unsupported` names the function that decides it** (AGORA-1644): the first that is neither translated nor assumed, with both reasons. It named the first function not translated, which may well be assumed.
+
+## [0.20.0] — 2026-12-23
+
+Requires NURL 0.107.0.
+
+### Added
+
+- **The calls of `stdlib/std/hostio.nu` have terms** (AGORA-1615): sockets and files by number. `__host_call` in the translator and `hostCallB` in `C.Elab` say what each operand is (a number, a text or a Vec that is read, a Vec that is written over), and the term follows from that: another call of the kind is another row. Each is an assumed row of `B.summaryTable`, so a server over them is certified whole, and its ledger names the calls it uses and nothing else of the library.
+- **Capability class `proc.user`** (AGORA-1615): a program that can change the user it runs as.
+- **A slice of numbers (`[i`) is an owned value** (AGORA-1573): made by a literal, handed back by a function, bound, given to a variable that held another, chosen by `? c a b`, viewed, looped over, and taken over by a `sink` parameter. Its term is A2's owned `.vec .int`, and `C.Elab` builds the same one, so `Cert.elab` holds for it. A number of one (an element, its length) may be bound, computed with, handed back or handed to a function, though not yet to a closure, and one may be stored into it, also through a parameter that lends it. Before, only a literal that stayed where it was bound had a term. Not translated yet, as before: a slice that is only lent (a parameter handed back, or copied into a struct's field), and a call's slice given straight to a struct's field.
+
+### Fixed
+
+- **`tv` sees a temporary that is never released** (AGORA-1608). A call's result nobody binds was met only at its release, so a function without that release was `validated`. It is the function's from the call on now, and a path that does not let go of it is a mismatch. A result `nurlc` marks as a borrow (`ret_borrow=1`) is no longer taken for the caller's where it is released or handed to a `sink`.
+- **A payload an arm hands to a call that takes it over is taken out of its option or result** (AGORA-1618): a result's error too (`.takel`), and by a library function whose summary says it takes or keeps it (`string_free`, `vec_free`, `vec_push`), not only by a `sink` of the program's own. The term lent it, and the checker refused the call.
+- **A match on a bool by `T`, `F` and `_` is a choice of its arms** (AGORA-1573), as a match on a number is. It was read as an option's, and the function refused.
+- **`tv` follows a temporary registered with the panic journal for one call** (AGORA-1573). The journal's slot is a second name of the value, which stays its register's, or the struct literal's that carries it already. `certify` stopped with "by-value release of already-released, sunk, or borrowed value" or "returns a value it released or handed on" on such a function. A temporary that is journaled and then never released is now a mismatch; it was missed.
+- **`vterm` refuses a loop over a Vec or a slice by name** (AGORA-1573): `foreach (values)`. It printed Lean text that does not elaborate, and exited 0.
+
+## [0.19.1] — 2026-12-23
+
+Requires NURL 0.107.0.
+
+### Fixed
+
+- **`tests/coverage.sh` counts on 10 GB for a program of the tests corpus** (AGORA-1563), not 3: checking `net_frames` takes 9.8. It starts no more of them at once than the memory holds.
 - **A push into a match's payload, or through a cursor, is a change through a borrow** (AGORA-1351). The term wrote it as a change of an owner, and the checker refused every function with one.
 - **An assumed function's stub says that a push into a field, a payload or an element is a change through a borrow** (AGORA-1351), as its body would. It said there was none, so the certificate's premise did not fit the function.
 - **A lent result of a type that holds no view holds none** in every program (AGORA-1351), not only in one with a parameter changed in place.

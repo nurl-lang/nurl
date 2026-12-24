@@ -2,6 +2,45 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.13] — 2026-12-23
+
+### Fixed
+
+- BF16 matrices stay BF16 on the device again (AGORA-1617). Since 0.46.0 they
+  went up as f32 and ran the plain product: Qwen4's prompts took four times as
+  long, its replies a sixth longer, and the model 685 MiB more. Qwen4-35B-A3B
+  Q4_K_M on an RTX 4090 and a GTX 970: 9000 tokens in 5.7 s for 24.4, 1900 in
+  1.3 for 5.2, as in 0.45.4 and with its replies to the letter. An operator was
+  missing in the list of the types kept; `tests/native_types_test.sh` holds the
+  list now, and that nurlc has nothing to warn about in the model's sources.
+
+## [0.46.12] — 2026-12-23
+
+### Performance
+
+- A decode step of NemoChonk's streamed experts waits for their up projections
+  only (AGORA-1576). A ReLU² leaves 85 % of an expert's hidden units at zero,
+  and of the down projection only the columns of the others are needed: those a
+  step reads over the bus, from the copy in RAM. The down projections come to
+  their slots in turns that have nothing to load. They lie by columns there
+  now, in RAM as on the device, which also makes a step's product (20 µs for 33,
+  ten experts) and a prompt's (516 for 549) faster. Same text to the letter.
+  RTX 4090, 31 GB of RAM, 2000 tokens in, 300 out: 58.6 tok/s for 56.2, and 33
+  ms for 38 between the slowest hundredth of the tokens.
+
+## [0.46.11] — 2026-12-23
+
+### Performance
+
+- A decode step over streamed experts no longer stands still once they have
+  arrived (AGORA-1565). The host waited for the uploads, set up the copies out
+  and only then launched the experts, 80 to 550 µs a layer in which the device
+  did nothing; it also waited for copies out that belonged to the layer before.
+  Now it launches them while the uploads run, and the device begins when they
+  are there, 9 to 15 µs after the last. Same text, same logits.
+  An upload that fails under such a graph costs its own request: the slots it
+  was to fill are empty again for the next one.
+
 ## [0.46.10] — 2026-12-23
 
 ### Performance

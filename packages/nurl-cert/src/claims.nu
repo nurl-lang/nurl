@@ -62,7 +62,19 @@ $ `marks.nu`
 // (`cert_leak_panic`) is about the model, which unwinds to the top and
 // frees everything; it stays, as the model's fact, and the sentence does
 // not read it as the binary's (AGORA-1071).
-@ cert_claim_sentence b threads b cond i k → s {
+// (AGORA-1639) `globs`: a program with module globals set at start. What
+// they hold is never released, by the binary or in the model (A3.6), and
+// the sentence says so. (Its theorems are A3's, also where it spawns
+// nothing and claims what a program without threads does.)
+@ cert_claim_sentence b threads b cond b globs i k → s {
+    ? & & globs ! threads == k 1 {
+        ? cond { ^ `Assuming the listed functions follow their summaries, everything it allocates it has released when it ends, but what its module globals hold, which they hold until the process ends. If it stops with an error instead, the process ends there and the operating system reclaims its memory.` } {}
+        ^ `Everything it allocates it has released when it ends, but what its module globals hold, which they hold until the process ends. If it stops with an error instead, the process ends there and the operating system reclaims its memory.`
+    } {}
+    ? & globs == k 1 {
+        ? cond { ^ `Assuming the listed functions follow their summaries, on any run in which every thread it spawns starts, once every thread has finished, it has released everything it allocated but what its module globals hold, which they hold until the process ends.` } {}
+        ^ `On any run in which every thread it spawns starts, once every thread has finished, it has released everything it allocated but what its module globals hold, which they hold until the process ends.`
+    } {}
     ? & threads cond {
         ? == k 0 { ^ `Assuming the listed functions follow their summaries, it never reads or writes memory it does not own, on any run in which every thread it spawns starts.` } {}
         ? == k 1 { ^ `Assuming the listed functions follow their summaries, on any run in which every thread it spawns starts, once every thread has finished, it has released everything it allocated.` } {}
@@ -81,7 +93,15 @@ $ `marks.nu`
     ^ `Everything it allocates it has released when it ends. If it stops with an error instead, the process ends there and the operating system reclaims its memory.`
 }
 
-@ cert_claim_sentence_fi b threads b cond i k → s {
+@ cert_claim_sentence_fi b threads b cond b globs i k → s {
+    ? & & globs ! threads == k 1 {
+        ? cond { ^ `Olettaen että luetellut funktiot noudattavat yhteenvetojaan, kaiken minkä se varaa, se on vapauttanut päättyessään, paitsi sen, mitä sen moduulin globaalit pitävät hallussaan prosessin loppuun asti. Jos se sen sijaan pysähtyy virheeseen, prosessi päättyy siihen ja käyttöjärjestelmä ottaa sen muistin takaisin.` } {}
+        ^ `Kaiken minkä se varaa, se on vapauttanut päättyessään, paitsi sen, mitä sen moduulin globaalit pitävät hallussaan prosessin loppuun asti. Jos se sen sijaan pysähtyy virheeseen, prosessi päättyy siihen ja käyttöjärjestelmä ottaa sen muistin takaisin.`
+    } {}
+    ? & globs == k 1 {
+        ? cond { ^ `Olettaen että luetellut funktiot noudattavat yhteenvetojaan, millä tahansa ajolla, jolla jokainen sen käynnistämä säie käynnistyy, se on vapauttanut kaiken minkä varasi, kun jokainen säie on päättynyt, paitsi sen, mitä sen moduulin globaalit pitävät hallussaan prosessin loppuun asti.` } {}
+        ^ `Millä tahansa ajolla, jolla jokainen sen käynnistämä säie käynnistyy, se on vapauttanut kaiken minkä varasi, kun jokainen säie on päättynyt, paitsi sen, mitä sen moduulin globaalit pitävät hallussaan prosessin loppuun asti.`
+    } {}
     ? & threads cond {
         ? == k 0 { ^ `Olettaen että luetellut funktiot noudattavat yhteenvetojaan, se ei koskaan lue eikä kirjoita muistia, jota se ei omista, millään ajolla, jolla jokainen sen käynnistämä säie käynnistyy.` } {}
         ? == k 1 { ^ `Olettaen että luetellut funktiot noudattavat yhteenvetojaan, millä tahansa ajolla, jolla jokainen sen käynnistämä säie käynnistyy, se on vapauttanut kaiken minkä varasi, kun jokainen säie on päättynyt.` } {}
@@ -179,7 +199,8 @@ $ `marks.nu`
 
 // Claims.lean for a program over `nv` slots, under profile `prof`;
 // `threads`: the A3 template; `cond`: the conditional template (C.Complete).
-@ cert_claims_lean s prof i nv b threads b cond → String {
+@ cert_claims_lean s prof i nv b threads b cond b globs → String {
+    ? globs { ^ ( __cl_claims_globs prof nv threads cond ) } {}
     ? & threads cond { ^ ( __cl_claims3_cond prof nv ) } {}
     ? threads { ^ ( __cl_claims3 prof nv ) } {}
     ? cond { ^ ( __cl_claims_cond prof nv ) } {}
@@ -198,13 +219,13 @@ $ `marks.nu`
     ( string_push_str o ( __cl_tactic prof ) )
     ( string_push_str o `\n\n` )
     ( string_push_str o `/-- M.safe: ` )
-    ( string_push_str o ( cert_claim_sentence F F 0 ) )
+    ( string_push_str o ( cert_claim_sentence F F F 0 ) )
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_safe :\n    ∀ m' s', A2.Steps P (A2.emptyMem ` )
     ( string_push_str o ns )
     ( string_push_str o `) entry (.ok m' s') → ¬ A2.Stuck P m' s' :=\n  C.cert_safe verdict\n\n` )
     ( string_push_str o `/-- M.leak: ` )
-    ( string_push_str o ( cert_claim_sentence F F 1 ) )
+    ( string_push_str o ( cert_claim_sentence F F F 1 ) )
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_leak :\n    (∀ m', A2.Steps P (A2.emptyMem ` )
     ( string_push_str o ns )
@@ -246,14 +267,14 @@ $ `marks.nu`
     ( string_push_str o ( __cl_tactic prof ) )
     ( string_push_str o `\n\n` )
     ( string_push_str o `/-- M.safe: ` )
-    ( string_push_str o ( cert_claim_sentence F T 0 ) )
+    ( string_push_str o ( cert_claim_sentence F T F 0 ) )
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_safe :\n    ∀ P', C.Completes assumed P P' → C.AssumedOK assumed P' →\n` )
     ( string_push_str o `      ∀ m' s', A2.Steps P' (A2.emptyMem ` )
     ( string_push_str o ns )
     ( string_push_str o `) entry (.ok m' s') → ¬ A2.Stuck P' m' s' :=\n  C.cert_safe_cond verdict\n\n` )
     ( string_push_str o `/-- M.leak: ` )
-    ( string_push_str o ( cert_claim_sentence F T 1 ) )
+    ( string_push_str o ( cert_claim_sentence F T F 1 ) )
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_leak :\n    (∀ P', C.Completes assumed P P' → C.AssumedOK assumed P' →\n` )
     ( string_push_str o `      ∀ m', A2.Steps P' (A2.emptyMem ` )
@@ -298,19 +319,19 @@ $ `marks.nu`
     ( string_push_str o ( __cl_tactic prof ) )
     ( string_push_str o `\n\n` )
     ( string_push_str o `/-- M.safe: ` )
-    ( string_push_str o ( cert_claim_sentence T F 0 ) )
+    ( string_push_str o ( cert_claim_sentence T F F 0 ) )
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_safe :\n    ` )
     ( string_push_str o rs )
     ( string_push_str o ` ∀ (i : Nat) (t : A3.Thread), C.ths[i]? = some t → ¬ A2.Stuck P (C.view t) t.s :=\n  C.cert3_safe verdict\n\n` )
     ( string_push_str o `/-- M.leak: ` )
-    ( string_push_str o ( cert_claim_sentence T F 1 ) )
+    ( string_push_str o ( cert_claim_sentence T F F 1 ) )
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_leak :\n    ` )
     ( string_push_str o rs )
     ( string_push_str o ` (∀ t ∈ C.ths, t.s = .skip) →\n      (∀ i, C.alloc i = false) ∧ ∀ k, C.blk k = none :=\n  C.cert3_leak verdict\n\n` )
     ( string_push_str o `/-- M.race: ` )
-    ( string_push_str o ( cert_claim_sentence T F 2 ) )
+    ( string_push_str o ( cert_claim_sentence T F F 2 ) )
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_race :\n    ` )
     ( string_push_str o rs )
@@ -351,19 +372,19 @@ $ `marks.nu`
     ( string_push_str o ( __cl_tactic prof ) )
     ( string_push_str o `\n\n` )
     ( string_push_str o `/-- M.safe: ` )
-    ( string_push_str o ( cert_claim_sentence T T 0 ) )
+    ( string_push_str o ( cert_claim_sentence T T F 0 ) )
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_safe :\n    ` )
     ( string_push_str o rs )
     ( string_push_str o `\n        ∀ (i : Nat) (t : A3.Thread), C.ths[i]? = some t → ¬ A2.Stuck P' (C.view t) t.s :=\n  C.cert3_safe_cond verdict\n\n` )
     ( string_push_str o `/-- M.leak: ` )
-    ( string_push_str o ( cert_claim_sentence T T 1 ) )
+    ( string_push_str o ( cert_claim_sentence T T F 1 ) )
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_leak :\n    ` )
     ( string_push_str o rs )
     ( string_push_str o `\n        (∀ t ∈ C.ths, t.s = .skip) →\n          (∀ i, C.alloc i = false) ∧ ∀ k, C.blk k = none :=\n  C.cert3_leak_cond verdict\n\n` )
     ( string_push_str o `/-- M.race: ` )
-    ( string_push_str o ( cert_claim_sentence T T 2 ) )
+    ( string_push_str o ( cert_claim_sentence T T F 2 ) )
     ( string_push_str o ` -/\n` )
     ( string_push_str o `theorem m_race :\n    ` )
     ( string_push_str o rs )
@@ -371,6 +392,81 @@ $ `marks.nu`
     ( string_push_str o `end Cert\n\n` )
     : ~ i k 0
     ~ < k ( cert_claim_count T ) {
+        ( string_push_str o `#print axioms ` )
+        ( string_push_str o ( cert_claim_lean k ) )
+        ( string_push_str o `\n` )
+        = k + k 1
+    }
+    ^ o
+}
+
+// The template of a program with module globals set at start
+// (formal/C/CertG.lean, AGORA-1639), conditional where `cond`: each claim
+// says it of every global's `make`, on every store the earlier ones can
+// leave, and of the entry from every start the make phase can end in.
+@ __cl_claims_globs s prof i nv b threads b cond → String {
+    : String n ( __cl_slots nv )
+    : s ns ( string_data n )
+    : s pn ? cond `P'` `P`
+    // (`<which> P (fun …) (A3.Cfg.start G …)`)
+    : s pre ? cond `∀ P', C.Completes assumed P P' → C.AssumedOKG assumed P (C.decls globals) P' →\n      ` ``
+    : s sp ` (fun f => decide (f ∈ spawns)) `
+    : String o ( string_with_cap 4096 )
+    ( string_push_str o `-- Generated by nurl-cert: the claims of this certificate. nurl-cert verify\n` )
+    ( string_push_str o `-- writes this file again and compares it byte for byte; do not edit it.\n` )
+    ( string_push_str o `-- Program.lean is the program as a term of formal/A2 (P, entry), its module\n` )
+    ( string_push_str o `-- globals set at start (globals: the function that makes each, its type), the\n` )
+    ( string_push_str o ? cond `-- functions it spawns (spawns), and its assumed functions (assumed); the\n` `-- functions it spawns (spawns); the\n` )
+    ( string_push_str o `-- claims are A3's, over the runs of each make and then of the entry (A3.6).\n` )
+    ( string_push_str o `import C.CertG\nimport Program\n\n` )
+    ( string_push_str o `namespace Cert\n\n` )
+    ( string_push_str o `/-- The verified checker accepts the program and its globals (formal/C/CertG.lean). -/\n` )
+    ( string_push_str o ? cond `theorem verdict : C.certOKGBA P spawns assumed (C.decls globals) entry ` `theorem verdict : C.certOKGB P spawns (C.decls globals) entry ` )
+    ( string_push_str o ns )
+    ( string_push_str o ` = true := by ` )
+    ( string_push_str o ( __cl_tactic prof ) )
+    ( string_push_str o `\n\n` )
+    : ~ i k 0
+    ~ < k ( cert_claim_count threads ) {
+        : s nm ? == k 0 `safe` ? == k 1 `leak` `race`
+        : s what ? == k 0 `A3.MemorySafe ` ? == k 1 `A3.NoLeak ` `A3.RaceFree `
+        : s made `, A3.Made `
+        ( string_push_str o `/-- M.` )
+        ( string_push_str o nm )
+        ( string_push_str o `: ` )
+        ( string_push_str o ( cert_claim_sentence threads cond T k ) )
+        ( string_push_str o ` -/\ntheorem m_` )
+        ( string_push_str o nm )
+        ( string_push_str o ` :\n    ` )
+        ( string_push_str o pre )
+        // (what a `make` leaves is the globals', so the leak claim is the
+        // entry's alone)
+        ? != k 1 {
+            ( string_push_str o `(∀ i G d` ) ( string_push_str o made ) ( string_push_str o pn ) ( string_push_str o sp )
+            ( string_push_str o `(C.decls globals) i G → (C.decls globals)[i]? = some d →\n        ` )
+            ( string_push_str o what ) ( string_push_str o pn ) ( string_push_str o sp )
+            ( string_push_str o `(A3.Cfg.start G (A3.makeStmt i d) 1)` )
+            // (…and runs on one thread: the phase A3.Made models)
+            ? == k 0 {
+                ( string_push_str o ` ∧\n        ∀ C, A3.Reach ` ) ( string_push_str o pn ) ( string_push_str o sp )
+                ( string_push_str o `(A3.Cfg.start G (A3.makeStmt i d) 1) C → C.ths.length = 1` )
+            } {}
+            ( string_push_str o `) ∧\n      ` )
+        } {}
+        ( string_push_str o `∀ G` ) ( string_push_str o made ) ( string_push_str o pn ) ( string_push_str o sp )
+        ( string_push_str o `(C.decls globals) (C.decls globals).length G →\n        ` )
+        ( string_push_str o what ) ( string_push_str o pn ) ( string_push_str o sp )
+        ( string_push_str o `(A3.Cfg.start G entry ` )
+        ( string_push_str o ns )
+        ( string_push_str o `) :=\n  ` )
+        ( string_push_str o ? cond `fun _ hc ha => (C.certOKGBA_claim verdict hc ha).` `(C.certOKGB_claim verdict).` )
+        ( string_push_str o ? == k 0 `safes` ? == k 1 `leak` `races` )
+        ( string_push_str o `\n\n` )
+        = k + k 1
+    }
+    ( string_push_str o `end Cert\n\n` )
+    = k 0
+    ~ < k ( cert_claim_count threads ) {
         ( string_push_str o `#print axioms ` )
         ( string_push_str o ( cert_claim_lean k ) )
         ( string_push_str o `\n` )
@@ -414,7 +510,7 @@ $ `marks.nu`
 // AGORA-1316: a term with marked parameters (`marked`, `cert_marked` of
 // Program.lean) is about `C.Elab.elabIRMarked`, which puts the term's own
 // marks (`C.Elab.marksOf P`) on the one the words build.
-@ cert_elab_lean String core b threads b cond b marked i depth ( Vec String ) libs → ?String {
+@ cert_elab_lean String core b threads b cond b globs b marked i depth ( Vec String ) libs → ?String {
     ? ! ( cert_words_ok core ) { ^ @ ?String { F } } {}
     // (AGORA-1305: a term with no stub may take library functions in too,
     // each translated: their records are the term's)
@@ -433,6 +529,19 @@ $ `marks.nu`
     // (AGORA-1305: a term that takes library functions in, with no stub,
     // is the conditional reading's with none assumed: `[]`)
     : s aname ? cond `assumed` `[]`
+    ? globs {
+        // (AGORA-1639: with its globals' declarations; marks, if any, as
+        // elabIRMarked)
+        ( __el_bound o depth )
+        ( string_push_str o `/-- The term is C.Elab.elabIRG's of those words (formal/C/Elab.lean): the globals set at start, whether\n` )
+        ( string_push_str o `    it spawns, P, its spawn wrappers and entry, with the lent parameters P says it changes in place marked. -/\n` )
+        ( string_push_str o `theorem «elab» : C.Elab.elabIRG ir ` ) ( string_push_str o aname )
+        ( string_push_str o ? keep ` true` ` false` ) ( string_push_str o ` (C.Elab.marksOf P) = some (globals, !spawns.isEmpty, P, spawns, entry) :=\n` )
+        ( string_push_str o `  C.Elab.elabIsG_sound _ _ _ _ _ _ _ _ (by decide +kernel)\n\n` )
+        ( string_push_str o `end Cert\n\n` )
+        ( string_push_str o `#print axioms Cert.«elab»\n` )
+        ^ @ ?String { T o }
+    } {}
     ? marked {
         ( __el_bound o depth )
         ( string_push_str o `/-- The term is C.Elab.elabIRMarked's of those words (formal/C/Elab.lean): whether it spawns, P, its\n` )
@@ -496,6 +605,7 @@ $ `marks.nu`
 // new constructor elabIR emits goes into this list too (Elab.lean says so
 // above `elabIR`); the selftest's sweep fails if a certify program in the
 // subset loses its Elab.lean.
+// (`.takel` beside `.taker`: a result's error moved out of it by its arm.)
 // (Step 8 adds `.letd` and `.dtor`, which elabIR builds for a value of a
 // destructor type of the program's own, and its type; AGORA-1009 `.taker`,
 // a match's payload handed over through a cursor, mvOperandS; AGORA-1054
@@ -508,7 +618,7 @@ $ `marks.nu`
 // Of those, the ones elabIR builds for closures alone (step 6; step 7's
 // structs build `.prod .pair .fst .snd` too).
 : s ELAB_CLO_CTORS `callc pack callcE`
-: s ELAB_CTORS `skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr any lit add lt len slen isl trunc set inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone cellClone chanSend chanRecv chanClose lk getl send taker take callcE self slit undef cell unpair dup lent`
+: s ELAB_CTORS `skip seq letv letcall assign ite exit block loop push free edit callc letd panic expr new var borrow at view sat pack pair fst snd inl inr getr takel any lit add lt len slen isl trunc set inp sink inout replace drop realloc dropIn int vec slice prod sum fn dtor lockNew lockClone cellClone chanSend chanRecv chanClose lk getl send taker take callcE self slit undef cell unpair dup lent glob`
 
 // Can Program.lean's term be `elabIR`'s at all? F when it holds a
 // constructor outside ELAB_CTORS: `elabIs` compares the two terms
@@ -627,14 +737,18 @@ $ `marks.nu`
     ? ( __enc_any cs `dtor letd` ) { ( vec_push [String] out ( string_from `enc-destructors` ) ) } {}
     ? ( __enc_any cs `fn pack callc` ) { ( vec_push [String] out ( string_from `enc-closures` ) ) } {}
     ? ( __enc_any cs `send` ) { ( vec_push [String] out ( string_from `enc-threads` ) ) } {}
-    ? ( __enc_any cs `lk lockNew lockClone chanSend chanRecv chanClose` ) { ( vec_push [String] out ( string_from `enc-channels` ) ) } {}
+    // (AGORA-1639: a library handle's share that synchronises itself is
+    // `.lk .int`, no channel: enc-cells)
+    ? | ( __enc_any cs `lockNew chanSend chanRecv chanClose` ) >= ( nurl_str_find text `(.lk (` ) 0 { ( vec_push [String] out ( string_from `enc-channels` ) ) } {}
     // (AGORA-1187: the standard library's Shared T, a cell share)
-    ? ( __enc_any cs `cell` ) { ( vec_push [String] out ( string_from `enc-cells` ) ) } {}
+    ? | ( __enc_any cs `cell` ) >= ( nurl_str_find text `(.lk .int)` ) 0 { ( vec_push [String] out ( string_from `enc-cells` ) ) } {}
     // (the walk's summaries read into the term: a `sink` or `inout`
     // parameter, a change through a borrow, a cursor, and a result that
     // lends a parameter whole, its `lends := [(j, .view), (j, .self)]`,
     // AGORA-1116)
     ? ( __enc_any cs `sink inout borrow sat edit self` ) { ( vec_push [String] out ( string_from `enc-summaries` ) ) } {}
+    // (AGORA-1639: module globals set at start)
+    ? >= ( nurl_str_find text `\ndef globals ` ) 0 { ( vec_push [String] out ( string_from `enc-globals` ) ) } {}
     ^ out
 }
 

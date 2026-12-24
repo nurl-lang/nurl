@@ -29,6 +29,7 @@ $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/gpukit.nu`
 $ `deps/gpukit/src/dev.nu`
 $ `stdlib/ext/env.nu`
+$ `downkern.nu`
 $ `siftkern.nu`
 
 // A weight tensor on the device, in its GGUF form: `gt` the ggml type and
@@ -2544,6 +2545,9 @@ float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
 // one 64-bit shared load per fragment pair (rows 12 words apart: no bank
 // conflicts). `dq` writes v0..v15 for row `drow`'s block at `bp`,
 // sub-block `sb`, half `dhf`.
+// (for a file that decodes its own way: `dq` as here, defining v0 … v15)
+@ _lk_gemm i bs i blkel s dq → String { ^ ( __lk_gemm bs blkel dq ) }
+
 @ __lk_gemm i bs i blkel s dq → String {
     : i PN g_lk_gemm_n
     : i NT / PN 16
@@ -4358,6 +4362,8 @@ if (ex >= 0) {
 // `boff` bytes into W: a view of part of each expert (see __lk_exp_head).
 @ lk_matvec_experts_r GpuKit kit LkW w i boff GkBuf x i xs GkBuf y i ys GkBuf expid i rows i rstride i cols i xk i n_assign inout ( Vec GkLaunch ) plan → b {
     : i gt . w gt
+    // (a down projection by columns: whole experts, a row an assignment)
+    ? == gt LK_MX4_COLS { ^ & & & & == boff 0 == rstride rows == xs cols == ys rows & == xk 1 ( lk_down_cols kit . w q x y expid rows cols n_assign plan ) } {}
     ? ( lk_experts_supported kit gt ) {} { ^ F }
     : ~ GkCall c ( gk_call_new )
     ? == gt 0 { ( gk_call_dev_in c `W` . w f ) } { ( gk_call_bytes_in c `W` . w q ) }
@@ -4822,6 +4828,20 @@ if (t == 0) {
     long long e = LD(expid, gid);
     ST(ids, gid, e);
     ST(slot, gid, LD(at, boff + e));
+}` ( gk_grid nasn 32 ) 32 plan )
+}
+
+// … and where each one's down projection is (`down`, a value an expert as `at`
+// has: downkern.nu), into `dslot`.
+@ lk_moe_slotmap_d GpuKit kit GkBuf expid GkBuf at GkBuf down i boff GkBuf ids GkBuf slot GkBuf dslot i nasn inout ( Vec GkLaunch ) plan → b {
+    : ~ GkCall c ( gk_call_new )
+    ( gk_call_dev_in c `expid` expid ) ( gk_call_dev_in c `at` at ) ( gk_call_dev_in c `down` down ) ( gk_call_dev c `ids` ids )
+    ( gk_call_dev c `slot` slot ) ( gk_call_dev c `dslot` dslot ) ( gk_call_i64 c `boff` boff ) ( gk_call_i64 c `nasn` nasn )
+    ^ ( _lk_rec kit c `nl_moe_slotmap_d` `if (gid < nasn) {
+    long long e = LD(expid, gid);
+    ST(ids, gid, e);
+    ST(slot, gid, LD(at, boff + e));
+    ST(dslot, gid, LD(down, boff + e));
 }` ( gk_grid nasn 32 ) 32 plan )
 }
 
@@ -6728,6 +6748,7 @@ if (ok) { ST(a, e, v); }
 // `nblk` blocks of such a type, rows of `nb`, from src into dst.
 @ lk_repack GpuKit kit i gt GkBBuf src GkBBuf dst i nb i nblk inout ( Vec GkLaunch ) plan → b {
     ? == gt 39 { ^ ( lk_mx4_repack kit src dst nb nblk plan ) } {}
+    ? == gt LK_MX4_COLS { ^ ( lk_cols_repack kit src dst / nblk nb * 32 nb 1 plan ) } {}
     ^ ( lk_q8_repack kit src dst nb nblk plan )
 }
 
@@ -7855,7 +7876,7 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
 // kit?
 @ lk_gemm_experts_ok GpuKit kit i gt i cols → b {
     ? != 0 ( nurl_str_eq ( gk_backend kit ) `cuda` ) {} { ^ F }
-    ? | | == gt 8 == gt 20 == gt 39 { ^ == 0 % cols 32 } {}
+    ? | | | == gt 8 == gt 20 == gt 39 == gt LK_MX4_COLS { ^ == 0 % cols 32 } {}
     ^ & | | | == gt 12 == gt 13 == gt 14 == gt 23 == 0 % cols 256
 }
 
@@ -7900,8 +7921,9 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
     ( gk_call_i64 c `rows` rows ) ( gk_call_i64 c `cols` cols ) ( gk_call_i64 c `xk` xk ) ( gk_call_i64 c `n_expert` n_expert )
     ( gk_call_i64 c `gxs` xs ) ( gk_call_i64 c `gys` ys ) ( gk_call_i64 c `rstride` rstride ) ( gk_call_i64 c `woff` boff )
     : ~ String name ( string_from ? == form LK_GEXP_OWN `nl_gemm_exp_` ? == form LK_GEXP_SLOTS `nl_gemm_exps_` ? == form LK_GEXP_UP `nl_gemm_expu_` `nl_gemm_expd_` )
-    ( string_push_str name ? == gt 39 `mxfp4` ? == gt 8 `q8_0` ? == gt 12 `q4_k` ? == gt 13 `q5_k` ? == gt 14 `q6_k` ? == gt 20 `iq4_nl` `iq4_xs` )
+    ( string_push_str name ? == gt 39 `mxfp4` ? == gt LK_MX4_COLS `mxfp4c` ? == gt 8 `q8_0` ? == gt 12 `q4_k` ? == gt 13 `q5_k` ? == gt 14 `q6_k` ? == gt 20 `iq4_nl` `iq4_xs` )
     : String gen ? == gt 39 ( __lk_gemm_xfor kit 17 32 ( string_data ( __lk_gemm_dq_mx4 ) ) )
+    ? == gt LK_MX4_COLS ( _lk_gemm_cols )
     ? == gt 8 ( __lk_gemm_xfor kit 34 32 ( string_data ( __lk_gemm_dq_q8 ) ) )
     ? == gt 12 ( __lk_gemm_xfor kit 144 256 ( string_data ( __lk_gemm_dq_qk F ) ) )
     ? == gt 13 ( __lk_gemm_xfor kit 176 256 ( string_data ( __lk_gemm_dq_qk T ) ) )
@@ -8036,6 +8058,8 @@ long long xrow = xoff + (xlive ? gpos : 0) * cols;
 // GEMMs gate). One predicate for the tile (lk_gemm_experts_tn, which the
 // sort lays the segments out by) and the kernel (__lk_gemm_xfor), so the
 // two cannot disagree; NURLLAMA_TC=0 takes the f32 SIMT form.
+@ _lk_gexp_tc GpuKit kit → b { ^ ( __lk_gexp_tc kit ) }
+
 @ __lk_gexp_tc GpuKit kit → b {
     ( _lk_env )
     ^ & ( gk_tensor_cores kit ) >= g_lk_tc 1

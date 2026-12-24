@@ -589,6 +589,13 @@ raw @ cuda_event_record_on i ev i stream → i { ^ # i ( cuEventRecord ev stream
 
 raw @ cuda_stream_wait i stream i ev → i { ^ # i ( cuStreamWaitEvent stream ev # i32 0 ) }
 
+// The current context's graphs started from here on wait for `ev` on the
+// device: T when they will.
+raw @ cuda_graphs_after i ev → b {
+    : i st ( __cuda_gstream )
+    ^ & != st 0 == ( cuda_stream_wait st ev ) 0
+}
+
 // `ev` recorded behind the current context's work so far: the graphs
 // started, or — none under way — the legacy stream's.
 raw @ cuda_event_mark i ev → i {

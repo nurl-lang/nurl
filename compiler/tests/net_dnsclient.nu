@@ -70,6 +70,15 @@ $ `stdlib/core/slice.nu`
     ~ < k n { ( vec_push [u] v # u ?? ( vec_get [u] rdata k ) { T x → # i x F → 0 } ) = k + k 1 }
 }
 
+// What follows an answer record's name: an A record of `ip`.
+@ __push_rr_body ( Vec u ) v i rtype i ip → v {
+    ( bytes_push_u16_be v # u16 rtype )
+    ( bytes_push_u16_be v # u16 1 )  // IN
+    ( bytes_push_u32_be v # u32 60 )  // TTL
+    ( bytes_push_u16_be v # u16 4 )
+    ( bytes_push_u32_be v # u32 ip )
+}
+
 @ __a_rdata i ip → ( Vec u ) {
     : ( Vec u ) v ( vec_new [u] )
     ( bytes_push_u32_be v # u32 ip )
@@ -148,6 +157,35 @@ $ `stdlib/core/slice.nu`
     ( vec_free [u] a3 )
     ( pb `stray A ignored:        ` != 0 ( nurl_str_eq ( err_of ( dns_parse_a r3 11 `www.abc.io` ) ) `no-answer` ) )
     ( vec_free [u] r3 )
+    // nor one for a name that only reads like it: the label `www.abc`
+    // under `io`, and `www.abc.io` with a NUL and more after it
+    : ( Vec u ) r3b ( __hdr 12 33152 1 2 )
+    ( __push_q r3b `www.abc.io` )
+    ( vec_push [u] r3b 7 )
+    ( vec_extend [u] r3b ( bytes_from_str `www.abc` ) )
+    ( vec_push [u] r3b 2 )
+    ( vec_extend [u] r3b ( bytes_from_str `io` ) )
+    ( vec_push [u] r3b 0 )
+    ( __push_rr_body r3b 1 167837962 )
+    ( vec_push [u] r3b 3 )
+    ( vec_extend [u] r3b ( bytes_from_str `www` ) )
+    ( vec_push [u] r3b 3 )
+    ( vec_extend [u] r3b ( bytes_from_str `abc` ) )
+    ( vec_push [u] r3b 6 )
+    ( vec_extend [u] r3b ( bytes_from_str `io` ) )
+    ( vec_push [u] r3b 0 )
+    ( vec_extend [u] r3b ( bytes_from_str `bad` ) )
+    ( vec_push [u] r3b 0 )
+    ( __push_rr_body r3b 1 167837962 )
+    // a name with a byte that text escapes is still its own name, and what
+    // its escape spells is another
+    : ( Vec u ) r3c ( __hdr 13 33152 1 1 )
+    ( __push_q r3c `a b.io` )
+    ( __push_name r3c `A b.io` )
+    ( __push_rr_body r3c 1 16909060 )
+    ( pb `odd byte in a name:     ` != 0 ( nurl_str_eq ( err_of ( dns_parse_a r3c 13 `a b.io` ) ) `ok` ) )
+    ( pb `its escape is not it:   ` != 0 ( nurl_str_eq ( err_of ( dns_parse_a r3c 13 `a\\032b.io` ) ) `no-answer` ) )
+    ( pb `lookalike names ignored:` != 0 ( nurl_str_eq ( err_of ( dns_parse_a r3b 12 `www.abc.io` ) ) `no-answer` ) )
 
     // ── envelope errors ─────────────────────────────────────────
     : ( Vec u ) r4 ( __hdr 13 33664 1 0 )  // TC set (0x8200)

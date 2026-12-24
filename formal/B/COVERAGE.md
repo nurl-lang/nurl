@@ -15,8 +15,8 @@ function not named may be built only of named ones. What the list says for certa
 other half: **a function that is not named is cited by no model**, and a file with no named
 function has no model at all.
 
-- **Files listed**: 35, of which 25 hold raw code; with at least one named function: 33; with none: 2.
-- **Functions in those files**: 1468; named in `formal/B/`: 300.
+- **Files listed**: 37, of which 27 hold raw code; with at least one named function: 34; with none: 3.
+- **Functions in those files**: 1508; named in `formal/B/`: 315.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -37,12 +37,14 @@ function has no model at all.
 | `stdlib/std/channel.nu` | no | 22 | 6 | 16 |
 | `stdlib/std/deque.nu` | no | 23 | 19 | 4 |
 | `stdlib/std/float.nu` | no | 27 | 1 | 26 |
+| `stdlib/std/front.nu` | yes | 27 | 0 | 27 |
 | `stdlib/std/fs.nu` | yes | 93 | 3 | 90 |
 | `stdlib/std/hash_sha256.nu` | yes | 40 | 9 | 31 |
 | `stdlib/std/hashmap.nu` | no | 30 | 7 | 23 |
+| `stdlib/std/hostio.nu` | yes | 16 | 15 | 1 |
 | `stdlib/std/mlkem.nu` | yes | 61 | 6 | 55 |
 | `stdlib/std/mmap.nu` | yes | 14 | 14 | 0 |
-| `stdlib/std/net.nu` | yes | 153 | 8 | 145 |
+| `stdlib/std/net.nu` | yes | 150 | 8 | 142 |
 | `stdlib/std/pfile.nu` | yes | 19 | 4 | 15 |
 | `stdlib/std/random.nu` | no | 5 | 1 | 4 |
 | `stdlib/std/rc.nu` | yes | 25 | 13 | 12 |
@@ -158,6 +160,12 @@ Named: `float_parse`.
 
 Not named: `float_abs`, `float_sqrt`, `float_floor`, `float_ceil`, `float_round`, `float_round_even`, `float_log`, `float_exp`, `float_sin`, `float_cos`, `float_tan`, `float_pow`, `float_atan2`, `float_trunc`, `float_cbrt`, `float_erf`, `float_erfc`, `float_hypot`, `float_log2`, `float_log10`, `float_sign`, `float_is_nan`, `float_is_inf`, `float_nan`, `float_inf`, `float_to_string`.
 
+## `stdlib/std/front.nu`
+
+Named: none.
+
+Not named: `front_pool`, `front_pool_take`, `__front_pool_give`, `Front_share`, `__front_let_go`, `Front_drop`, `__front_wake`, `FrontView_drop`, `FrontWriter_drop`, `__front_make`, `front_new`, `front_new_in`, `__front_wdata`, `__front_vdata`, `__front_at`, `__front_size`, `__front_mark`, `__front_total`, `front_rest`, `front_publish`, `front_reader`, `front_units`, `front_ready`, `front_wait`, `front_view`, `front_seen`, `front_lane`.
+
 ## `stdlib/std/fs.nu`
 
 Named: `fd_write_all`, `__fd_write_all`, `file_read_chunk`.
@@ -176,6 +184,12 @@ Named: `__map_grow`, `map_set`, `map_remove`, `__map_release`, `MapRelease_drop`
 
 Not named: `hash_string`, `eq_string`, `hash_int`, `eq_int`, `__map_ctl_new`, `map_new`, `map_with_cap`, `map_len`, `map_cap`, `map_is_empty`, `map_get`, `map_get_with`, `map_contains`, `HashMap_trace`, `HashMap_sendck`, `HashMap_clone`, `map_free`, `map_each`, `map_fold`, `map_keys`, `map_iter`, `map_values`, `map_clone`.
 
+## `stdlib/std/hostio.nu`
+
+Named: `host_udp_open`, `host_tcp_open`, `host_port`, `host_udp_recv`, `host_udp_reply`, `host_accept`, `host_file_open`, `host_read`, `host_write`, `host_close`, `host_poll`, `host_catch_signals`, `host_signal`, `host_run_as`, `host_random`.
+
+Not named: `host_open_error`.
+
 ## `stdlib/std/mlkem.nu`
 
 Named: `__mlkem_ztab`, `__rej_uniform`, `__cbd`, `__enc_poly`, `__dec_poly`, `__byte_encode`.
@@ -192,7 +206,7 @@ Not named: none.
 
 Named: `tcp_read_chunk`, `tcp_read_into`, `__tcp_write_pair_sync`, `tcp_write_all`, `tcp_write_all2`, `tcp_write_str`, `tcp_write_all_async`, `__tcp_write_pair_async`.
 
-Not named: `TcpListener_share`, `TcpListener_drop`, `__tli`, `__tcp_listener_make`, `tcp_listener_raw`, `__tls_lcreds_add`, `__tls_lcreds_get`, `__tls_lcreds_close`, `__tls_lcreds_update`, `TcpConn_share`, `TcpConn_drop`, `__tci`, `__tcp_conn_make`, `__nt_word`, `__nt_release`, `__nt`, `__nt_addr`, `tcp_conn_over`, `tcp_listener_over`, `tcp_listener_over_tls`, `__nt_close_word`, `__tc_is_nt`, `__tc_nt`, `__tc_tls_tt`, `__tc_take_nt`, `tcp_conn_adopt`, `tcp_conn_view`, `tcp_conn_none`, `tcp_conn_raw`, `__tcp_conn_release`, `tls_accept_conn`, `tls_accept_conn_ident`, `net_err_name`, `net_is_timeout`, `_net_err_of`, `tcp_listen_with_backlog`, `tcp_listen_default_backlog`, `tcp_listen_opts_default`, `tcp_listen_with`, `tcp_listen`, `__net_cert_chain`, `_load_tls_ident`, `tls_ident_pem`, `__tls_ident_pem`, `tcp_listen_tls_with_backlog`, `tls_cert_set_load`, `__tcp_listen_tls_impl`, `tcp_listen_tls_sites`, `tcp_listen_tls`, `tcp_listen_tls_with_alpn`, `tcp_listen_tls_dual`, `tcp_alpn_protocol`, `tcp_alpn_is`, `tcp_tls_group`, `tcp_tls_ktls`, `tcp_read_pending`, `tcp_tls_resumed`, `tcp_is_post_quantum`, `tcp_tls_sig_scheme`, `__tcp_connect_raw`, `tcp_connect`, `tcp_connect_timeout`, `tcp_connect_tls`, `tcp_connect_tls_alpn`, `tcp_connect_tls_full`, `tcp_connect_tls_timeout`, `tcp_conn_from_tls`, `tcp_tls_session_export`, `__nd_word`, `__nd_release`, `__nd`, `NetDialer_share`, `NetDialer_drop`, `net_dialer_kernel`, `net_dialer_is_kernel`, `net_dialer_over`, `net_dial`, `tcp_listener_set_sites`, `tcp_listener_sites`, `tcp_tls_add_sni`, `tcp_tls_reload`, `tcp_tls_require_client_cert`, `tcp_peer_cert_subject`, `tcp_close_listener`, `tcp_shutdown_listener`, `__starttls_register`, `__starttls_lookup`, `__starttls_unregister`, `__conn_tlsptr`, `__conn_fd`, `tcp_conn_fd`, `tcp_conn_wait_fd`, `__tls_accept_handshake`, `__tls_accept_with`, `tcp_accept_transport`, `tcp_conn_complete_tls`, `__tls_accept_handshake_nt`, `tcp_accept`, `__tcp_conn_close_parts`, `tcp_close_conn`, `tcp_starttls`, `tcp_starttls_until`, `tls_attach_conn`, `tcp_starttls_server`, `__starttls_fd_until`, `__starttls_err`, `__starttls_over`, `tcp_peer_addr`, `tcp_local_addr`, `tcp_local_port`, `tcp_listener_pending`, `tcp_set_timeout`, `tcp_set_read_deadline`, `__starttls_carry_deadline`, `__write_timeout`, `__conn_timeout`, `__read_left`, `tcp_set_send_buffer`, `tcp_conn_shutdown`, `tcp_set_write_deadline`, `tcp_write_deadline`, `__tls_read_err`, `__tls_read_net`, `__tls_write_net`, `__tls_write_net2`, `__nt_read_chunk`, `tcp_prepare_write`, `tcp_prepare_write2_to`, `tcp_prepare_control_to`, `tcp_prepare_control`, `__tcp_write_failed`, `tcp_try_write_wire`, `tcp_try_read_into`, `__tcp_buffered_read`, `tcp_wait_io`, `tcp_wait_io_wake`, `tcp_read_ready`, `tcp_sendfile`, `tcp_listener_retain`, `tcp_listener_release`, `tcp_set_nonblock_listener`, `tcp_set_nonblock_conn`, `__wait_ms`, `tcp_accept_async`, `tcp_read_chunk_async`.
+Not named: `TcpListener_share`, `TcpListener_drop`, `__tli`, `__tcp_listener_make`, `tcp_listener_raw`, `__tls_lcreds_add`, `__tls_lcreds_get`, `__tls_lcreds_close`, `__tls_lcreds_update`, `TcpConn_share`, `TcpConn_drop`, `__tci`, `__tcp_conn_make`, `__nt_word`, `__nt_release`, `__nt`, `__nt_addr`, `tcp_conn_over`, `tcp_listener_over`, `tcp_listener_over_tls`, `__nt_close_word`, `__tc_is_nt`, `__tc_nt`, `__tc_tls_tt`, `__tc_take_nt`, `tcp_conn_adopt`, `tcp_conn_view`, `tcp_conn_none`, `tcp_conn_raw`, `__tcp_conn_release`, `tls_accept_conn`, `tls_accept_conn_ident`, `net_err_name`, `net_is_timeout`, `_net_err_of`, `tcp_listen_with_backlog`, `tcp_listen_default_backlog`, `tcp_listen_opts_default`, `tcp_listen_with`, `tcp_listen`, `__net_cert_chain`, `_load_tls_ident`, `tls_ident_pem`, `__tls_ident_pem`, `tcp_listen_tls_with_backlog`, `tls_cert_set_load`, `__tcp_listen_tls_impl`, `tcp_listen_tls_sites`, `tcp_listen_tls`, `tcp_listen_tls_with_alpn`, `tcp_listen_tls_dual`, `tcp_alpn_protocol`, `tcp_alpn_is`, `tcp_tls_group`, `tcp_tls_ktls`, `tcp_read_pending`, `tcp_tls_resumed`, `tcp_is_post_quantum`, `tcp_tls_sig_scheme`, `__tcp_connect_raw`, `tcp_connect`, `tcp_connect_timeout`, `tcp_connect_tls`, `tcp_connect_tls_alpn`, `tcp_connect_tls_full`, `tcp_connect_tls_timeout`, `tcp_conn_from_tls`, `tcp_tls_session_export`, `__nd_word`, `__nd_release`, `__nd`, `NetDialer_share`, `NetDialer_drop`, `net_dialer_kernel`, `net_dialer_is_kernel`, `net_dialer_over`, `net_dial`, `tcp_listener_set_sites`, `tcp_listener_sites`, `tcp_tls_add_sni`, `tcp_tls_reload`, `tcp_tls_require_client_cert`, `tcp_peer_cert_subject`, `tcp_close_listener`, `tcp_shutdown_listener`, `__conn_tlsptr`, `__conn_fd`, `tcp_conn_fd`, `tcp_conn_wait_fd`, `__tls_accept_handshake`, `__tls_accept_with`, `tcp_accept_transport`, `tcp_conn_complete_tls`, `__tls_accept_handshake_nt`, `tcp_accept`, `__tcp_conn_close_parts`, `tcp_close_conn`, `tcp_starttls`, `tcp_starttls_until`, `tls_attach_conn`, `tcp_starttls_server`, `__starttls_fd_until`, `__starttls_err`, `__starttls_over`, `tcp_peer_addr`, `tcp_local_addr`, `tcp_local_port`, `tcp_listener_pending`, `tcp_set_timeout`, `tcp_set_read_deadline`, `__starttls_carry_deadline`, `__write_timeout`, `__conn_timeout`, `__read_left`, `tcp_set_send_buffer`, `tcp_conn_shutdown`, `tcp_set_write_deadline`, `tcp_write_deadline`, `__tls_read_err`, `__tls_read_net`, `__tls_write_net`, `__tls_write_net2`, `__nt_read_chunk`, `tcp_prepare_write`, `tcp_prepare_write2_to`, `tcp_prepare_control_to`, `tcp_prepare_control`, `__tcp_write_failed`, `tcp_try_write_wire`, `tcp_try_read_into`, `__tcp_buffered_read`, `tcp_wait_io`, `tcp_wait_io_wake`, `tcp_read_ready`, `tcp_sendfile`, `tcp_listener_retain`, `tcp_listener_release`, `tcp_set_nonblock_listener`, `tcp_set_nonblock_conn`, `__wait_ms`, `tcp_accept_async`, `tcp_read_chunk_async`.
 
 ## `stdlib/std/pfile.nu`
 

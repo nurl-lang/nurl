@@ -104,6 +104,12 @@ def chanRhs (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry × 
       | some _ => some (intE, Γ)
       | none => none
     | none => none
+  -- (AGORA-1639) A3.6: a read of a module global set at start, a new owned
+  -- share of its block, of a type that synchronises itself (`RhsT.glob`).
+  -- That the global is declared, at this type, is the program's to answer
+  -- (`progGlobsB`, C/A3Prog.lean); from the empty store the read panics
+  | .glob _ t =>
+    if t.sync && t.ok then some (⟨t, .own, true, [], [], false, false, false, false⟩, Γ) else none
   | _ => none
 
 theorem chanRhs_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry} {Γ1 : Ctx}
@@ -193,6 +199,14 @@ theorem chanRhs_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry
         simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
         exact ⟨.chanClose ha hal (chanOf_some hch), hs⟩
       · cases h
+    · cases h
+  | glob g t =>
+    simp only [chanRhs] at h
+    split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+      exact ⟨.glob hc.1 hc.2, hs⟩
     · cases h
   | _ => simp [chanRhs] at h
 

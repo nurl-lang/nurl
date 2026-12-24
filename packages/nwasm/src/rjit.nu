@@ -1431,6 +1431,20 @@ $ `stdlib/core/vec.nu`
 // must record r's i32 def number k come out sign-extended?
 @ rj_dcanon Rj c i od → b { ^ != 0 ( vec_at [i] . c wsens ( vec_at [i] . c dweb od ) ) }
 
+// 1 when use o of record r is read after the record's write: ADDBRIFC
+// writes dst before it compares against rhs (rj_e_addbr), so what holds rhs
+// must still hold it at the write — a web, or a cached read, that ended at
+// the read would let dst take its register and the compare test dst against
+// itself. A rhs of dst's own slot is the value just written.
+@ rj_latesrc Rj c i r i o → i {
+    : i op ( rj_rw c r 0 )
+    ? & != op 38 != op 177 { ^ 0 } {}
+    ? != - o ( vec_at [i] . c uoff r ) 2 { ^ 0 } {}
+    ^ ? ( rj_rhsisdst c r ) 0 1
+}
+
+@ rj_rhsisdst Rj c i r → b { ^ == ( vec_at [i] . c uslot ( rj_u c r 2 ) ) ( vec_at [i] . c dslot ( rj_dd c r 0 ) ) }
+
 @ rj_facts Rj c → v {
     : i n ( rj_get c ( rjs_n ) )
     : i nl ( rj_get c ( rjs_nl ) )
@@ -1446,14 +1460,7 @@ $ `stdlib/core/vec.nu`
             : i wv ( vec_at [i] . c uweb o )
             ? >= wv 0 {
                 ( rj_ext c wv * 2 r )
-                // ADDBRIFC writes dst before it compares against rhs
-                // (rj_e_addbr), so rhs must still hold at the write: a
-                // web ending at the read would let dst take its register
-                // and the compare test dst against itself. A rhs of
-                // dst's own slot is the value just written (its web).
-                ? & & | == op 38 == op 177 == - o u0 2 != ( vec_at [i] . c uslot o ) ( vec_at [i] . c dslot ( vec_at [i] . c doff r ) ) {
-                    ( rj_ext c wv + * 2 r 1 )
-                } {}
+                ( rj_ext c wv + * 2 r ( rj_latesrc c r o ) )
                 ( rj_addwt c wv dw )
                 ( vec_put [i] . c wuse wv + ( vec_at [i] . c wuse wv ) 1 )
                 ( rj_vote c wv ( rj_ucls op - o u0 ) dw )
@@ -2170,16 +2177,18 @@ $ `stdlib/core/vec.nu`
                 : ~ i hi -1  // latest predecessor any block start inside needs covered
                 : ~ i best -1
                 : ~ i bend r1
+                : ~ i blate 0  // 1: the prefix's last read happens after its record's write
                 : ~ i bmask 0
                 : ~ b go T
                 ~ go {
                     : ~ i e2 ( vec_at [i] urec b )
+                    : i late ( rj_latesrc c e2 ( vec_at [i] uidx b ) )
                     ? > ( rj_andz c e2 ) 0 { = e2 + e2 1 } {}  // the eqz behind a fused and reads x
                     ? > ( vec_at [i] urec b ) dnext { = go F } {}  // a read after the next write
                     ? go {
                         // the registers still free over the positions the run gains
                         : i p0 ? < end 0 * 2 r1 + * 2 end 1
-                        : i p1 * 2 e2
+                        : i p1 + * 2 e2 late
                         ? <= p0 p1 {
                             = k 0
                             ~ < k 10 {
@@ -2202,7 +2211,7 @@ $ `stdlib/core/vec.nu`
                     }
                     ? go {
                         = end ? > e2 end e2 end
-                        ? <= hi end { = best b = bend end = bmask mask } {}
+                        ? <= hi end { = best b = bend end = blate late = bmask mask } {}
                         ? == ( vec_at [i] urec b ) dnext { = go F } {}  // read, then written: the register goes stale
                         = b + b 1
                         ? | >= b u1 > - b a 64 { = go F } {}
@@ -2214,7 +2223,7 @@ $ `stdlib/core/vec.nu`
                     ~ & < got 0 < k 10 { : i l ( rj_cgpr k ) ? != 0 & ( rj_shr bmask l ) 1 { = got l } {} = k + k 1 }
                 } {}
                 ? >= got 0 {
-                    ( rj_bmark bm words got * 2 r1 * 2 bend )
+                    ( rj_bmark bm words got * 2 r1 + * 2 bend blate )
                     = used | used << 1 got
                     : ~ i q a
                     ~ <= q best { ( vec_put [i] . c uover ( vec_at [i] uidx q ) got ) = q + q 1 }
@@ -3273,13 +3282,18 @@ $ `stdlib/core/vec.nu`
     : i o2 ( rj_u c r 1 )
     : i orh ( rj_u c r 2 )
     : i od ( rj_dd c r 0 )
-    : i dl ? ( rj_dlive c od ) ( rj_dloc c od ) ( rjl_mem )
+    // a sum only the compare reads is made in rax and stored nowhere: a
+    // frameless function has no frame home to store it to
+    : i dl ? ( rj_dlive c od ) ( rj_dloc c od ) 0
     : i cop >> ( rj_rw c r 5 ) 21
     : i cc ( rj_cmpcc cop )
     // == / != 0 needs no cmp: the add's own ZF says it (an lea would set none)
     : b zcmp & & | == cc 4 == cc 5 == ( rj_uloc c orh ) ( rjl_imm ) == 0 ( rj_kval c ( rj_us c orh ) )
     : i tr ( rj_alu3 c 0 w ( rj_uloc c o1 ) ( rj_us c o1 ) ( rj_uloc c o2 ) ( rj_us c o2 ) dl ( rj_ds c od ) ( rj_dcanon c od ) zcmp )
-    ? zcmp {} { ( rj_opsrc c w 7 tr ( rj_uloc c orh ) ( rj_us c orh ) ) }
+    ? zcmp {} {
+        // a rhs of dst's own slot reads the sum just written, not the web its decoded use names
+        ? ( rj_rhsisdst c r ) { ( rj_alu_rr c w 7 tr tr ) } { ( rj_opsrc c w 7 tr ( rj_uloc c orh ) ( rj_us c orh ) ) }
+    }
     ( rj_jcc c cc ( rj_tgtrec ( rj_rw c r 1 ) ) )
 }
 
@@ -3441,13 +3455,15 @@ $ `stdlib/core/vec.nu`
             ? == nr 1 { ( rj_ldf c 1 0 ab ) } {}  // the bridge left result 0 in memory only
         }
     }
-    // results: result 0 is in rax on both paths; the rest are in their homes
+    // results: result 0 is in rax on both paths. A memory-ABI callee and the
+    // bridge also leave every result in its home; a register-ABI callee
+    // stores nothing, so a spilled result is stored here
     = k 0
     ~ < k nr {
         : i o ( rj_dd c r k )
         ? ( rj_dlive c o ) {
             : i dl ( rj_dloc c o )
-            ? == nr 1 { ? != dl ( rjl_mem ) { ( rj_stg c dl ( rj_ds c o ) 0 ) } {} } {
+            ? == nr 1 { ? | fast != dl ( rjl_mem ) { ( rj_stg c dl ( rj_ds c o ) 0 ) } {} } {
                 ? != dl ( rjl_mem ) { ( rj_move c dl ( rj_ds c o ) ( rjl_mem ) + ab k ) } {}
             }
         } {}
@@ -3949,8 +3965,9 @@ $ `stdlib/core/vec.nu`
         } {}
     } {}
     // entry values; whatever took rsi goes last — rsi is the window
-    // pointer — and with one parameter, its web goes first: it arrives in
-    // rdx, which another entry value may be about to take
+    // pointer — except with one parameter: it arrives in rdx, which another
+    // entry value may be about to take, so its web goes first, into rsi too
+    // (nothing else is read from the window then)
     : i ne ( vec_len [i] . c entw )
     : ~ i q 0
     ? fast {  // the parameters are placed: zero the live-in locals
@@ -3964,7 +3981,7 @@ $ `stdlib/core/vec.nu`
     ? == np 1 {
         ~ < q ne {
             : i wv ( vec_at [i] . c entw q )
-            ? & & > ( vec_at [i] . c wuse wv ) 0 == ( vec_at [i] . c wslot wv ) 0 != ( vec_at [i] . c wloc wv ) 6 { ( rj_entry1 c wv ) } {}
+            ? & > ( vec_at [i] . c wuse wv ) 0 == ( vec_at [i] . c wslot wv ) 0 { ( rj_entry1 c wv ) } {}
             = q + q 1
         }
         = q 0
@@ -3977,7 +3994,7 @@ $ `stdlib/core/vec.nu`
     = q 0
     ~ < q ne {
         : i wv ( vec_at [i] . c entw q )
-        ? & > ( vec_at [i] . c wuse wv ) 0 == ( vec_at [i] . c wloc wv ) 6 { ( rj_entry1 c wv ) } {}
+        ? & & > ( vec_at [i] . c wuse wv ) 0 == ( vec_at [i] . c wloc wv ) 6 | != np 1 != ( vec_at [i] . c wslot wv ) 0 { ( rj_entry1 c wv ) } {}
         = q + q 1
     }
 }

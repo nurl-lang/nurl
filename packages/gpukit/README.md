@@ -130,6 +130,14 @@ on the device between kernels:
   write over the bus; `gk_mark kit` is the point behind what was launched so
   far (`gpu_mark_wait` waits for it), and `gk_xfer_after kit mark ups dns` copies
   from there on, beside the kernels launched since;
+- `gk_graph_behind kit x` and `gk_xfer_behind kit first ups dns`: graphs, or
+  another transfer, that the device begins when a transfer's uploads are over,
+  with no wait on the host;
+- `gk_pieces kit n bytes`: room for `n` pieces of page-locked memory that come
+  and go (`gk_pieces_put t k h`), which a checked kernel reads as one row of
+  bytes (`gk_call_pieces_in c name t`; `gk_pieces_at t k off` is where byte
+  `off` of piece `k` is); a piece that is not there reads as zeros, and such a
+  kernel writes to no page-locked memory;
 - views that keep their block alive: `gk_buf_view b off n`,
   `gk_buf_view_as b byte_off n dtype`; `gk_buf_none dtype` (empty) and
   `gk_buf_wrap dptr n dtype` (`raw`, an unowned wrapper over foreign device

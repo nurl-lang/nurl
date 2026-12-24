@@ -86,10 +86,14 @@ $ `kernels.nu`
     GkBuf atd
     GkBuf idsh
     GkBuf sloth
+    GkBuf dtd  // per key as `atd`: where its down projection is (xc_down_of)
     GpuPinned askh  // … the memory of these three
     GkBuf slotd
     ( Vec GpuMark ) ask  // where the device answered last (one at most: __lm_xc_ask)
     b beside  // the host's turn under way runs beside kernels (__lm_xc_step, asked)
+    b gated  // … and a graph is what comes after it: it can wait for the turn's uploads, not the host
+    ( Vec GkXfer ) arr  // those uploads (one at most): over before the next turn's answer is
+    ( Vec i ) arrs  // … and the slots they fill: bound already, empty again if the uploads fail
     GkBuf esld  // a prefill chunk's layer: each expert's slot (the grouped GEMM's XSLOT)
     b dirty
     ( Vec i ) chg
@@ -126,6 +130,125 @@ $ `kernels.nu`
     XcFlow flow  // a layer's experts for a whole prompt
     ( Vec i ) todo  // keys the cache is to be filled with, the next at the end (xc_fill_plan)
     b planned
+    XcLate late  // slots whose down projection is still to come
+}
+
+// A decode step waits for the up projections of the experts it loads and
+// reads the few columns it needs of their down projections (downkern.nu) from
+// their copies in RAM, over the bus. Those come to the slots later, while the
+// bus has nothing better to do; until then a slot is `late`, and its expert's
+// copy stays where it is. Everything but a decode step needs whole slots
+// (model.nu: __lm_late_all).
+: XcLate {
+    b on  // the kernels know where the copies are (`pcs`) and the host keeps the tables
+    ( Vec GkPieces ) pcs  // the RAM level's chunks as kernels read them (one, or none)
+    ( Vec i ) at  // per slot: the place its down projection is read from, -1: it is whole
+    ( Vec b ) fly  // … it is on its way: nobody's victim
+    ( Vec i ) q  // the late slots, the oldest first, from `qh` on (and some that are not any more)
+    i qh
+    i n  // how many are late
+    ( Vec GkXfer ) x  // what is on its way: transfers, the oldest first,
+    ( Vec i ) xn  // … how many slots each fills,
+    ( Vec i ) xs  // … which,
+    ( Vec i ) xt  // … and the host's turn it began in
+    i turn
+    b half  // the turn's loads were up projections alone
+    b shut  // no more of them: a chunk's copies are not to be found
+    i far  // down projections read from RAM, since the model loaded
+}
+
+@ xc_late_none → XcLate {
+    ^ @ XcLate { F ( vec_new [GkPieces] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) 0 0 ( vec_new [GkXfer] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 F F 0 }
+}
+
+// From here on slots may be late, their copies found through `pcs`.
+@ xc_late_on inout LmExp c sink GkPieces pcs → v {
+    ( vec_push [GkPieces] . . c late pcs pcs )
+    : ~ i s 0
+    ~ < s . c slots { ( vec_push [i] . . c late at -1 ) ( vec_push [b] . . c late fly F ) = s + s 1 }
+    = . . c late on T
+}
+
+// The queue without what is not late any more, or stands there twice (a slot
+// given to one expert after another, and none sent for): its last place counts.
+@ __xc_late_tidy inout LmExp c → v {
+    : ( Vec b ) seen ( vec_new [b] )
+    : ~ i s 0
+    ~ < s . c slots { ( vec_push [b] seen F ) = s + s 1 }
+    : ( Vec i ) back ( vec_new [i] )
+    : ~ i j - ( vec_len [i] . . c late q ) 1
+    ~ >= j . . c late qh {
+        = s ( vec_at [i] . . c late q j )
+        ? | | ( vec_at [b] seen s ) < ( vec_at [i] . . c late at s ) 0 ( vec_at [b] . . c late fly s ) {} { ( vec_push [i] back s ) }
+        ( vec_set [b] seen s T )
+        = j - j 1
+    }
+    ( vec_clear [i] . . c late q )
+    = . . c late qh 0
+    = j - ( vec_len [i] back ) 1
+    ~ >= j 0 { ( vec_push [i] . . c late q ( vec_at [i] back j ) ) = j - j 1 }
+}
+
+// Slot `s`, just bound, has its up projection only.
+@ xc_late_add inout LmExp c i s i place → v {
+    ( vec_set [i] . . c late at s place )
+    ? > ( vec_len [i] . . c late q ) + 16 * 2 . c slots { ( __xc_late_tidy c ) } {}
+    ( vec_push [i] . . c late q s )
+    = . . c late n + . . c late n 1
+    ( __xc_chg c ( vec_at [i] . c key s ) )
+}
+
+// Slot `s` is whole, or not its expert's any more.
+@ xc_late_whole inout LmExp c i s → v {
+    ? . . c late on {} { ^ }
+    ? < ( vec_at [i] . . c late at s ) 0 { ^ } {}
+    ( vec_set [i] . . c late at s -1 )
+    ( vec_set [b] . . c late fly s F )
+    = . . c late n - . . c late n 1
+    ( __xc_chg c ( vec_at [i] . c key s ) )
+}
+
+// Up to `n` late slots, the oldest first: on their way from here on.
+@ xc_late_next inout LmExp c i n → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
+    ~ & < ( vec_len [i] out ) n < . . c late qh ( vec_len [i] . . c late q ) {
+        : i s ( vec_at [i] . . c late q . . c late qh )
+        = . . c late qh + . . c late qh 1
+        ? & >= ( vec_at [i] . . c late at s ) 0 ! ( vec_at [b] . . c late fly s ) {
+            ( vec_set [b] . . c late fly s T )
+            ( vec_push [i] out s )
+        } {}
+    }
+    // (what has been handed out goes, once it is the most of it)
+    : i nq ( vec_len [i] . . c late q )
+    ? & > . . c late qh 0 >= * 2 . . c late qh nq {
+        : ( Vec i ) rest ( vec_new [i] )
+        : ~ i j . . c late qh
+        ~ < j nq { ( vec_push [i] rest ( vec_at [i] . . c late q j ) ) = j + j 1 }
+        = . . c late q rest
+        = . . c late qh 0
+    } {}
+    ^ out
+}
+
+// Slot `s` waits for its turn again: what was on its way did not come.
+@ xc_late_again inout LmExp c i s → v {
+    ? < ( vec_at [i] . . c late at s ) 0 { ^ } {}
+    ( vec_set [b] . . c late fly s F )
+    ( vec_push [i] . . c late q s )
+}
+
+@ xc_is_late LmExp c i s → b { ^ & . . c late on >= ( vec_at [i] . . c late at s ) 0 }
+
+@ xc_flying LmExp c i s → b { ^ & . . c late on ( vec_at [b] . . c late fly s ) }
+
+// Where a kernel finds the down projection of expert `key`: its slot, below
+// -1 the place of its copy (-2 - place), -1 nowhere.
+@ xc_down_of LmExp c i key → i {
+    : i s ( vec_at [i] . c at key )
+    ? | < s 0 ! . . c late on { ^ s } {}
+    : i p ( vec_at [i] . . c late at s )
+    ^ ? < p 0 s - -2 p
 }
 
 // The experts' file read straight into page-locked memory, where the page
@@ -444,7 +567,7 @@ $ `kernels.nu`
     ? >= . c done 0 { ^ ( __xc_pass_victims c n ) } {}
     : ~ i s 0
     ~ < s . c slots {
-        ? < ( vec_at [i] . c pin s ) . c pass {
+        ? & < ( vec_at [i] . c pin s ) . c pass ! ( xc_flying c s ) {
             : i k ( vec_at [i] . c key s )
             : i h ( xc_ram_at c k )
             ? < k 0 { ( __xc_keep rk out n -1 s ) } {
@@ -710,7 +833,7 @@ $ `kernels.nu`
     ~ > ( vec_len [i] . c vq ) 0 {
         : i s ?? ( vec_pop [i] . c vq ) { T x → x F → -1 }
         // (one an earlier layer of the step filled is not the coldest now)
-        ? & >= s 0 & < ( vec_at [i] . c pin s ) . c pass < ( vec_at [i] . c last s ) . c qtick {
+        ? & & >= s 0 ! ( xc_flying c s ) & < ( vec_at [i] . c pin s ) . c pass < ( vec_at [i] . c last s ) . c qtick {
             : i k ( vec_at [i] . c key s )
             ? | < k 0 >= ( xc_ram_at c k ) 0 { ^ s } {}
         } {}
@@ -772,8 +895,9 @@ $ `kernels.nu`
         ? >= k 0 {
             : i s ( vec_at [i] . c at k )
             ? >= s 0 {
-                // (one the pass uses, or a victim-to-be, is left clean)
-                ? < ( vec_at [i] . c pin s ) . c pass { ( __xc_keep rk id more - - 0 XC_CLASS ( vec_at [i] . c last s ) p ) } {}
+                // (one the pass uses, or a victim-to-be, is left clean; a
+                // late slot's is what its kernels read)
+                ? & < ( vec_at [i] . c pin s ) . c pass ! ( xc_is_late c s ) { ( __xc_keep rk id more - - 0 XC_CLASS ( vec_at [i] . c last s ) p ) } {}
             } {
                 // (one about to be loaded stays until it is on the device)
                 : i cd ( vec_at [i] . . c ram cold k )
@@ -808,7 +932,7 @@ $ `kernels.nu`
 @ xc_none → LmExp {
     ^ @ LmExp { F XC_GGUF F 0 ( vec_new [GkBuf] ) ( vec_new [LkW] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [GkBuf] ) ( vec_new [i] ) ( vec_new [LkW] )
         ( gk_buf_none GK_F32 ) ( gk_buf_none GK_F32 ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 0 1
-        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) ( vec_new [i] ) F }
+        ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gk_buf_none GK_I64 ) ( gpu_pinned_none ) ( gk_buf_none GK_I64 ) ( vec_new [GpuMark] ) F F ( vec_new [GkXfer] ) ( vec_new [i] ) ( gk_buf_none GK_I64 ) T ( vec_new [i] ) -1 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) 1 0 0 0 0 0 0 0 ( xc_ram_none ) 0 0 ( vec_new [i] ) ( vec_new [i] ) -1 0 ( xc_direct_none ) ( xc_flow_none ) ( vec_new [i] ) F ( xc_late_none ) }
 }
 
 // `slots` empty slots, and no key (of nkeys) on the device.
@@ -886,6 +1010,7 @@ $ `kernels.nu`
 
 // Slot `s` now holds `key` — whatever it held is gone — marked used.
 @ xc_bind inout LmExp c i s i key → v {
+    ( xc_late_whole c s )
     : i old ( vec_at [i] . c key s )
     ? >= old 0 {
         : b _a ( vec_set [i] . c at old -1 )
@@ -923,6 +1048,7 @@ $ `kernels.nu`
 // Slot `s` holds nothing any more (a load into it failed part way: its
 // bytes are no longer what its key says) — that key not on the device.
 @ xc_unbind inout LmExp c i s → v {
+    ( xc_late_whole c s )
     : i old ( vec_at [i] . c key s )
     ? >= old 0 {
         : b _a ( vec_set [i] . c at old -1 )
