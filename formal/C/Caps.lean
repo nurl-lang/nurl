@@ -179,10 +179,11 @@ theorem fn_fnsIn_of {A : Nat → Prop} {fn : Fn} (h : ∀ f ∈ fnNames fn, A f)
 
 /-! ### The check -/
 
-/-- Every function of `L` the program has names only functions of `L`. -/
+/-- Every function of `L` the program has names only functions of `L` (asked
+    of `L` as a set, `maskOf`). -/
 def progFnsB (P : Prog) (L : List Nat) : Bool :=
-  L.all fun f => match P[f]? with
-    | some fn => (fnNames fn).all (· ∈ L)
+  L.all fun f => match fnOf P f with
+    | some fn => (fnNames fn).all (bitB (maskOf L))
     | none => true
 
 /-- **The whole check**: the entry statement and every function of `L` name
@@ -194,9 +195,9 @@ theorem progFnsB_sound {P : Prog} {L : List Nat} (h : progFnsB P L = true) : Pro
   intro f fn hf hL
   simp only [progFnsB, List.all_eq_true] at h
   have := h f hL
-  rw [hf] at this
-  simp only [List.all_eq_true, decide_eq_true_eq] at this
-  exact fn_fnsIn_of this
+  rw [fnOf_eq, hf] at this
+  simp only [List.all_eq_true] at this
+  exact fn_fnsIn_of fun g hg => maskOf_mem (this g hg)
 
 theorem capsOKB_parts {P : Prog} {s : Stmt} {L : List Nat} (h : capsOKB P s L = true) :
     s.fnsIn (· ∈ L) ∧ ProgFns (· ∈ L) P := by
