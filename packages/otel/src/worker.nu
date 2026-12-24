@@ -100,8 +100,7 @@ $ `queue.nu`
     ^ T
 }
 
-@ __worker_await OtelWorker w i ms ( @ b ) over → b {
-    : i until + ( monotonic_ms ) ms
+@ __worker_await OtelWorker w i until ( @ b ) over → b {
     ~ T {
         : i heard ( otel_bell_rings . w progress )
         ? ( over ) { ^ T } {}
@@ -114,19 +113,21 @@ $ `queue.nu`
 
 // Export what has ended so far. T: done within `ms`.
 @ otel_worker_flush OtelWorker w i ms → b {
+    : i until + ( monotonic_ms ) ms
     : i mine + 1 ( atomic_add . w asked 1 )
     ( otel_bell_ring . . w queue bell )
-    ^ ( __worker_await w ms \ → b { ^ | >= ( atomic_load . w done ) mine != 0 ( atomic_load . w gone ) } )
+    ^ ( __worker_await w until \ → b { ^ | >= ( atomic_load . w done ) mine != 0 ( atomic_load . w gone ) } )
 }
 
 // Export what has ended so far within `ms`, take nothing more in, and end. T:
 // it has, and the thread is no more. (One that hangs past that is left to
 // itself.)
 @ otel_worker_stop OtelWorker w i ms → b {
+    : i until + ( monotonic_ms ) ? > ms 0 ms 1
     ( otel_queue_close . w queue )
-    : b _first ( atomic_cas . w stop_at 0 + ( monotonic_ms ) ? > ms 0 ms 1 )
+    : b _first ( atomic_cas . w stop_at 0 until )
     ( otel_bell_ring . . w queue bell )
-    ? ! ( __worker_await w ms \ → b { ^ != 0 ( atomic_load . w gone ) } ) { ^ F } {}
+    ? ! ( __worker_await w until \ → b { ^ != 0 ( atomic_load . w gone ) } ) { ^ F } {}
     : i _joined ( thread_join ( locked_get [Thread] . w thread ) )
     ^ T
 }

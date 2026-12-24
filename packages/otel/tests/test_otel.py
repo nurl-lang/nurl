@@ -358,7 +358,8 @@ class Configured(OtelTest):
             self.assertEqual(path, "/a/b")
             self.assertEqual((headers["x-key"], headers["x-team"], headers["Content-Encoding"]), ("s=cret", "t", "gzip"))
             self.assertEqual(len(b.spans()), 9)
-        for given, path in (("/", "/v1/traces"), ("/base", "/base/v1/traces"), ("/base/?key=1", "/base/v1/traces?key=1")):
+        for given, path in (("/", "/v1/traces"), ("/base", "/base/v1/traces"), ("/base/?key=1", "/base/v1/traces?key=1"),
+                            ("/base#part", "/base/v1/traces")):
             with Backend() as b:
                 self.run_program("spans", url=b.url + given)
                 self.assertEqual(b.requests[0][1], path)
@@ -539,9 +540,10 @@ class BadBackends(OtelTest):
     def test_the_queue(self):
         p = self.run_program("queue", url="http://127.0.0.1:1")
         self.assertEqual(p.stdout.splitlines(), [
-            "40 MB taken: no", "20 MB taken: yes", "20 MB more: no", "a small one: yes", "2",
+            "40 MB taken: no", "a small one after it: yes", "20 MB taken: yes", "20 MB more: no", "a small one: yes", "2",
             "the burst is held: yes", "and given back: yes", "20 MB again: yes",
-            "taken with no shard free: no", "with one free: yes", "closed: no"])
+            "taken with no shard free: no", "with one free: yes", "closed: no", "a queue of any length stays in its bytes: yes",
+            "one that does not fit wakes the exporter: yes"])
 
     def under_load(self, url, **env):
         """200 000 spans from four threads: the work must go on, the end must

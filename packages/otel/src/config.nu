@@ -124,9 +124,10 @@ $ `stdlib/std/url.nu`
     ? > ( string_len own ) 0 { ^ own } {}
     : ~ String base ( __env `OTEL_EXPORTER_OTLP_ENDPOINT` )
     ? == 0 ( string_len base ) { = base ( string_from `http://localhost:4318` ) } {}
-    // (What stands before a query stays before it.)
+    // (It is the path's end that `path` goes to, and not a query's.)
     : i n ( string_len base )
-    : i query ?? ( string_index_of base `?` ) { T at → at F → n }
+    : ~ i query 0
+    ~ && < query n && != ( string_get base query ) 63 != ( string_get base query ) 35 { = query + query 1 }
     : String url ( string_substr base 0 query )
     ? ! ( string_ends_with url `/` ) { ( string_push_char url 47 ) } {}
     ( string_push_str url path )

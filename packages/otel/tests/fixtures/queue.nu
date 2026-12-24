@@ -30,6 +30,7 @@ $ `stdlib/core/string.nu`
 
     // More than all of it may hold is not even begun.
     ( say `40 MB taken:` ( put q 0 40000000 ) )
+    ( say `a small one after it:` ( put q 0 100 ) )
     ( say `20 MB taken:` ( put q 0 20000000 ) )
     ( say `20 MB more:` ( put q 1 20000000 ) )
     ( say `a small one:` ( put q 1 100 ) )
@@ -51,5 +52,15 @@ $ `stdlib/core/string.nu`
     ( locked_restore [OtelShard] ( vec_at [( Locked OtelShard )] . q shards 3 ) ?? ( vec_pop [OtelShard] out ) { T s → s F → @ OtelShard { ( vec_new [OtelRun] ) 0 0 0 F F } } )
     ( say `with one free:` ( put q 0 10 ) )
     ( say `closed:` ( closed ) )
+
+    // As many records as a number can say, and no more bytes for it.
+    : OtelQueue long ( otel_queue_new 9000000000000000000 100 )
+    ( say `a queue of any length stays in its bytes:` && ( put long 0 30000000 ) ! ( put long 0 30000000 ) )
+
+    // Room was left, and not enough: whoever empties the queue hears of it.
+    : OtelQueue tight ( otel_queue_new 100 50 )
+    : i rings ( otel_bell_rings . tight bell )
+    : b fits & ( put tight 0 15000000 ) ! ( put tight 0 30000000 )
+    ( say `one that does not fit wakes the exporter:` & fits > ( otel_bell_rings . tight bell ) rings )
     ^ 0
 }

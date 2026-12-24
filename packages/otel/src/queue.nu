@@ -36,7 +36,9 @@ $ `stdlib/std/thread.nu`
     : ~ i k 0
     ~ < k ( vec_len [OtelRun] runs ) {
         : OtelRun r ( vec_at [OtelRun] runs k )
-        ? > ( vec_cap [u] . r bytes ) + 4096 * 4 ( vec_len [u] . r bytes ) { ( vec_put [OtelRun] runs k ( __run_new ) ) } {
+        : b oversized || > ( vec_cap [u] . r bytes ) + 4096 * 4 ( vec_len [u] . r bytes )
+        > ( vec_cap [i] . r ends ) + 512 * 4 ( vec_len [i] . r ends )
+        ? oversized { ( vec_put [OtelRun] runs k ( __run_new ) ) } {
             ( vec_clear [u] . r bytes )
             ( vec_clear [i] . r ends )
         }
@@ -90,7 +92,8 @@ $ `stdlib/std/thread.nu`
 // ── the queue ──────────────────────────────────────────────────────
 
 @ otel_queue_new i most i batch → OtelQueue {
-    : i max ? > most 0 most 1
+    // (A record takes room for one at least, and one byte does at least.)
+    : i max ? <= most 0 1 ? > most OTEL_QUEUE_MAX_BYTES OTEL_QUEUE_MAX_BYTES most
     : ( Vec ( Locked OtelShard ) ) shards ( vec_with_cap [( Locked OtelShard )] __SHARDS )
     : ~ i k 0
     ~ < k __SHARDS {
@@ -104,7 +107,7 @@ $ `stdlib/std/thread.nu`
         max
         ? & > batch 0 <= batch max batch max
         ? < chunk 1 1 ? > chunk 32 32 chunk
-        ? > unit 0 unit 1
+        unit
         ( otel_bell_new )
     }
 }
@@ -134,10 +137,12 @@ $ `stdlib/std/thread.nu`
     // (Threads whose numbers follow each other use shards that do not lie
     // beside each other.)
     : i first & * ( thread_ordinal ) 5 - __SHARDS 1
+    : i need + 1 / size . q unit
+    ? > need . q max { ^ ( __queue_refuse q ) } {}
     : ~ i k first
     ~ T {
         ?? ( locked_try_take [OtelShard] ( vec_at [( Locked OtelShard )] . q shards k ) ) {
-            T taken → { ^ ( __queue_begin_in q k scope + 1 / size . q unit taken ) }
+            T taken → { ^ ( __queue_begin_in q k scope need taken ) }
             F → {}
         }
         = k & + k 1 - __SHARDS 1
@@ -155,7 +160,12 @@ $ `stdlib/std/thread.nu`
     : ~ OtelShard s taken
     ? && < . s credit need ! . s closed { ( __queue_grant q s need ) } {}
     ? || . s closed < . s credit need {
+        // (What there was of room is the shard's until the queue is taken:
+        // let that be soon, for the others.)
+        : b ring . s ring
+        = . s ring F
         ( locked_restore [OtelShard] ( vec_at [( Locked OtelShard )] . q shards k ) s )
+        ? ring { ( otel_bell_ring . q bell ) } {}
         ^ ( __queue_refuse q )
     } {}
     = . s credit - . s credit need
