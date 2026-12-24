@@ -18,5 +18,5 @@
   whole table, and every turn of the event loop asked each connection for its
   timers, some 450 instructions for each that was idle. Now a map finds the
   connection and a heap holds the deadlines. A request and its answer with 1 600
-  connections open take 17 600 instructions instead of 1.49 million, 17 600
-  instead of 17 800 with one.
+  connections open take 17 900 instructions instead of 1.49 million, 17 800
+  instead of 18 000 with one.
