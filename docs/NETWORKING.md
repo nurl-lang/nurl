@@ -163,12 +163,11 @@ $ `stdlib/std/net_sim.nu`
 
 Node `k` answers to `10.0.0.<k+1>`. `netsim_listen net node port`
 (port 0 picks a free one) and `netsim_connect net node host port ms`
-give the `NetErr`s of the kernel's sockets: a taken port is
-`NetAddrInUse`, a deadline `NetTimeout`, a peer's close `NetClosed` after
-everything it sent was read. One differs: a refused connect is `NetClosed`
-here and `NetOther` from the kernel. `http_app_serve app listener`
-(packages/http) serves a listener the caller made, so a test serves the
-very app `main` builds.
+give the same results and the same `NetErr`s as the kernel's sockets:
+a taken port is `NetAddrInUse`, a refused connect `NetClosed`, a deadline
+`NetTimeout`, a peer's close `NetClosed` after everything it sent was
+read. `http_app_serve app listener` (packages/http) serves a listener the
+caller made, so a test serves the very app `main` builds.
 
 Waiting is the runtime's: a fiber parks and a thread blocks, for as long
 as the next thing that can change the answer — the bus's next delivery, a
