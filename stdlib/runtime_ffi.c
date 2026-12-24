@@ -9743,6 +9743,7 @@ static int nurl__rw_in_fiber(void) { return 0; }
 #if defined(__GLIBC__)
 #  include <sys/resource.h>
 #  include <sys/syscall.h>
+#  include <sys/auxv.h>
 extern void *__libc_stack_end;
 #elif defined(__FreeBSD__) || defined(__DragonFly__)
 #  include <pthread_np.h>
@@ -9752,15 +9753,18 @@ static __thread char *nurl__stack_lo, *nurl__stack_hi;
 static void nurl__stack_bounds(char *sp) {
     char *lo = NULL, *hi = NULL;
 #if defined(__GLIBC__)
-    /* The first thread's stack grows to its limit; pthread_getattr_np reads
-     * /proc/self/maps to say so. A quarter is left out: the arguments and the
-     * environment above the first frame count towards the limit too. */
-    if (sp <= (char *)__libc_stack_end && getpid() == (pid_t)syscall(SYS_gettid)) {
+    /* The first thread's stack grows to its limit, counted from its very top,
+     * above the arguments and the environment: the program's file name is the
+     * last string there. pthread_getattr_np below would say the same, but
+     * reads /proc/self/maps for it. */
+    const char *fn = (const char *)getauxval(AT_EXECFN);
+    if (fn >= (char *)__libc_stack_end && sp <= (char *)__libc_stack_end
+            && getpid() == (pid_t)syscall(SYS_gettid)) {
         struct rlimit rl;
-        size_t max = 8u << 20;
+        size_t max = 8u << 20, pg = (size_t)sysconf(_SC_PAGESIZE);
         if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) max = (size_t)rl.rlim_cur;
-        hi = (char *)__libc_stack_end;
-        lo = hi - (max - max / 4);
+        hi = (char *)(((uintptr_t)fn + strlen(fn) + 1 + sizeof(void *) + pg - 1) & ~(uintptr_t)(pg - 1));
+        lo = hi - max + pg;
     }
 #endif
 #if defined(__APPLE__)

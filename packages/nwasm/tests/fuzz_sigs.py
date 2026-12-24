@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """fuzz_sigs.py <module.wasm> <seed> (fuzz_diff.sh helper)
 
-Rewrites the module so that every exported function is exported once, as
-f<index> (wasm-tools smith draws names no command line can carry) and grows a
+Rewrites the module so that every exported function, and nothing else, is
+exported once, as f<index> (wasm-tools smith draws names no command line can carry) and grows a
 memory or a table by a few units only (how far one may grow is each host's
 own choice), and prints calls to make, one a line: flag<TAB>name<TAB>arguments. Two calls for
 a function with parameters, drawn from the values that find edges. Flags:
@@ -42,6 +42,7 @@ def export(m):
 
 
 wat = re.sub(r'\(export "(?:[^"\\]|\\.)*" \(func (\d+)\)\)', export, wat)
+wat = re.sub(r'\(export "(?:[^"\\]|\\.)*" \((?!func )\w+ \d+\)\)', "", wat)  # one might be called f<index>
 wat = re.sub(r"^(\s*)((?:memory|table)\.grow.*)$", r"\1i32.const 3\n\1i32.and\n\1\2", wat, flags=re.M)
 subprocess.run(["wasm-tools", "parse", "-", "-o", path], input=wat, text=True, check=True)
 print("\n".join(calls[:8]))

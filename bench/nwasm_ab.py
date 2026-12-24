@@ -73,10 +73,11 @@ def run(argv, env, limit):
             os.execvpe(argv[0], argv, env)
 
         def kill():
-            try:
-                os.killpg(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            for send in (os.killpg, os.kill):  # by its number while it has no group of its own yet
+                try:
+                    return send(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
         clock = threading.Timer(limit, kill)
         clock.start()
         _, status, ru = os.wait4(pid, 0)

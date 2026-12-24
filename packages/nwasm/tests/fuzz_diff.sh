@@ -32,6 +32,9 @@ for ((i=0;i<N;i++)); do
     --memory64-enabled false --custom-page-sizes-enabled false --wide-arithmetic-enabled false --extended-const-enabled false \
     "$WORK/rnd.bin" -o "$WORK/m.wasm" 2>/dev/null || continue
   nmod=$((nmod+1))
+  if ! python3 "$HERE/fuzz_sigs.py" "$WORK/m.wasm" "$seed" > "$WORK/calls"; then
+    echo "REWRITE-FAILED seed=$seed"; cp "$WORK/m.wasm" "$WORK/bad_${seed}_rewrite.wasm"; fail=1; continue
+  fi
   # shellcheck disable=SC2086  # $args: the call's arguments, one word each
   while IFS=$'\t' read -r flag f args; do
     [ -z "$f" ] && continue
@@ -66,7 +69,7 @@ for ((i=0;i<N;i++)); do
         cp "$WORK/m.wasm" "$WORK/ref_${seed}_$f.wasm"; fail=1
       fi
     fi
-  done < <(python3 "$HERE/fuzz_sigs.py" "$WORK/m.wasm" "$seed")
+  done < "$WORK/calls"
 done
 echo "coverage: modules=$nmod invocations=$ninv value-returning=$nval (work dir: $WORK)"
 [ $fail = 0 ] && [ $ninv -gt 0 ] && echo "FUZZ-CLEAN"

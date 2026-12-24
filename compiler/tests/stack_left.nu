@@ -1,6 +1,8 @@
 // nurl_stack_left (stdlib/runtime_ffi.c): the bytes left on the stack the
 // caller runs on — the main thread's, another thread's, a fiber's. 0 where
 // the host cannot say (Windows, wasm), which is an answer too.
+//
+// requires: live
 
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/async.nu`
