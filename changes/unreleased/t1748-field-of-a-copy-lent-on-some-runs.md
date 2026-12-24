@@ -1,3 +1,10 @@
+### Fixed
+
+- **A struct that borrows, given a field of its own, may stand beside a binding
+  that a call's result goes back to** (AGORA-1748). `: ~ P b q  = . b c v  = out
+  ( joined b out )`, `out` a String, compiled to invalid IR ("invalid
+  getelementptr indices").
+
 ### Security
 
 - **A field stored into a copy that borrows on some runs only is released

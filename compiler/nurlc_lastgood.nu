@@ -69550,7 +69550,10 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     : ~ s of ( nurl_str_cat of0 `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-        : s qp ? ( seq w name ) `` ( mem_udrop_ptr_of syms w )
+        // (Of the binding's own type: a call's arguments may be of any, `= out (
+        // joined b out )`, b a struct with a field of its own.)
+        : b other || ( seq w name ) ! ( seq ( nurl_llty ( nurl_sym_get syms w ) ) ( nurl_llty vt ) )
+        : s qp ? other `` ( mem_udrop_ptr_of syms w )
         ? & & != 0 ( nurl_str_len qp ) ( str_contains_word ( nurl_sym_get2 syms qp `__alias` ) optr ) != 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat3 qp `__ff` ( nurl_str_int g_ff_gen ) ) ) {
             // (A cursor over a cursor of optr — `: ~ P q2 q` — names q too:
             // both stand for optr's value. One over another value as well
@@ -69592,7 +69595,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         // put back, says — a buffer has one owner — it is given back as a
         // cursor's is. Taken for another value, the old one was dropped
         // under the fields q still shared with it: agora #819.)
-        : s bp ? ( seq w name ) `` ? != 0 ( nurl_str_len qp ) ( nurl_str_cat qp `` ) ( nurl_sym_get2 syms w `__ptr` )
+        : s bp ? other `` ? != 0 ( nurl_str_len qp ) ( nurl_str_cat qp `` ) ( nurl_sym_get2 syms w `__ptr` )
         ? & & != 0 ( nurl_str_len bp ) ! ( str_contains_word ( nurl_sym_get2 syms bp `__alias` ) optr ) != 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat3 bp `__ff` ( nurl_str_int g_ff_gen ) ) ) {
             ? == 0 ( nurl_str_len of ) { = of ( mem_udrop_flag_get syms cg optr ) } {}
             : s ll ( nurl_llty vt )

@@ -67,6 +67,22 @@ $ `stdlib/core/vec.nu`
     ^ sum
 }
 
+@ longer P p String s → String { ^ ? > . p n 100 ( text 0 ) s }
+
+// (beside another binding given what a call hands back)
+@ beside P p b c → i {
+    : ~ P b p
+    ? c { = b ( mk 7 ) } {}
+    : ~ String out ( text 1 )
+    : ~ i k 0
+    ~ < k 2 {
+        = . b q @ In { ( text + 5 k ) 1 }
+        = out ( longer b out )
+        = k + k 1
+    }
+    ^ + * 1000 ( sees b ) ( digit out )
+}
+
 @ written_back inout W w b c → v {
     : P o ( mk 7 )
     : ~ P b . w p
@@ -97,6 +113,8 @@ $ `stdlib/core/vec.nu`
     ( want ( a_struct v T ) 449 `a struct, lent` )
     ( want ( in_a_loop v ) + + 77 144 244 `a loop` )
     ( want ( sees ( vec_at [P] v 0 ) ) 444 `the element` )
+    ( want ( beside q T ) 776001 `beside a string, owned` )
+    ( want ( beside q F ) 336001 `beside a string, lent` )
     : ~ W w @ W { ( mk 5 ) 0 }
     ( written_back w F )
     ( want ( sees . w p ) 559 `written back` )
