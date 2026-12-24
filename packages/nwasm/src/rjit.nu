@@ -2913,6 +2913,7 @@ $ `stdlib/core/vec.nu`
         : i kq ( rj_kval c as )
         : ~ i rv kq
         ? | == op 36 == op 161 { = rv ( rj_sx32 kq ) } {}
+        ? & == op 36 ! ( rj_dcanon c od ) { = rv & kq 4294967295 } {}  // as mov r32 leaves it: rj_zx counts on it
         ? == op 37 { = rv & kq 4294967295 } {}
         ? | == op 157 == op 159 { = rv >> << kq 56 56 } {}
         ? | == op 158 == op 160 { = rv >> << kq 48 48 } {}

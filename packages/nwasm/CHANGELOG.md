@@ -22,6 +22,13 @@ Requires NURL 0.106.0 (`nurl_stack_left`).
   read the count from before the loop. The compiler as a guest failed on
   `packages/nwasm/src/module.nu` with an out-of-bounds trap.
 
+- **Tier 8 could reach memory below the guest's.** `i32.wrap_i64` of a
+  constant from 2^31 up became a register holding it sign-extended where the
+  compiler had noted it as zero-extended. Used as an address it named up to
+  2 GiB below the linear memory, outside what the guard pages cover, for loads
+  and stores, in a valid module. Compilers fold such constants; a module
+  written for it could use it. 3.1.8 and earlier are affected;
+  `NURL_NWASM_RJIT=0` avoids it.
 - **Tier 8 trusted a table entry to be a function.** nwasm does not type-check
   bodies, and a module that is not valid can put any number into a table; tier
   8's inline `call_indirect` then looked past the end of its own tables. The
