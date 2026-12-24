@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0] — 2026-12-24
+
+- The engine answers for all that a zone says: NXDOMAIN and NODATA with the SOA
+  record (RFC 2308), wildcards and empty non-terminals (RFC 4592), CNAME chains
+  within the zone, referrals with glue (RFC 9471), the parent's DS records, and
+  one record set for ANY (RFC 8482).
+- `tests/answer_test.py`, and `tests/differential.py`, which compares the
+  answers with NSD's and Knot's on generated zones.
+- `tests/mutants.py`: memory mistakes put into the engine on purpose are
+  refused.
+- The package's workflow ships the engine with its certificate and verifies
+  both on another machine.
+
 ## [0.2.0] — 2026-12-23
 
 - Zone files (RFC 1035 §5): `$ORIGIN`, `$TTL`, 25 record types in their text
