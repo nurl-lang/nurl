@@ -645,6 +645,7 @@ class FnCheck:
         self.take_pre = None
         self.moved_from = None   # the last value moved that holds views of its own parts     # the loans of the loops being walked: their containers' buffers     # a temporary -> its value is what a call made and handed over
         self.s_invokes = set()
+        self.io_took = {}  # a `: ~` copy -> the local whose value a call here made it the owner of
         self.rc_depth = 0
         self.s_catches = set()   # the closure parameters run where a panic in them is caught
         self.s_detaches = set()
@@ -3113,33 +3114,51 @@ class FnCheck:
             # (a call through a trait object only lends the receiver: the
             # object still owns the value and releases it - h111)
             self.err(line, f"an impl of {name} keeps its receiver, but a call through a trait object only lends it")
+        takes = self.inout_lent(st, sm, 0, ops, name, line)
+        mo0 = (self.call_mo, self.call_mo_at)
+        self.call_mo, self.call_mo_at = [], []
+        out = self.call_mo_fix(st, self.apply_call_(st, rv, line, dest_vid), dest_vid, line)
+        self.call_mo, self.call_mo_at = mo0
+        self.inout_taken(st, takes)
+        return out
+
+    def inout_lent(self, st, sm, base, ops, who, line):
+        """The operands `ops` handed to `who`, the parameters of `sm` from `base`
+        on. A `: ~` copy of a local that owns a struct or an enum outright,
+        handed `inout` to a body that gives it or a part of it a new value,
+        takes that value over: the pairs (copy, local), for inout_taken. An
+        `inout` argument whose binding does not own its value otherwise - a
+        `: ~` copy of another binding or of a parameter, a field read, what a
+        call lends; on any path - may not go there: the callee releases the old
+        value, which its owner still holds (MEMORY.md §2.4, agora #135)."""
         takes = []
+        modes = sm["modes"][base:]
         for k, op in enumerate(ops):
-            if (op[0] != "v" or op[2] or k >= len(sm["modes"]) or sm["modes"][k] != "inout"
-                    or not self.releases_in(sm, k, op)):
+            if (op is None or op[0] != "v" or op[2] or k >= len(modes) or modes[k] != "inout"
+                    or not self.releases_in(sm, base + k, op)):
                 continue
+            # (or where a call made the copy the owner on another path, a loop's
+            # earlier round or an arm: the copy there and the local moved, and
+            # taken over again both agree - AGORA-1228)
             v, av = self.fn.vars[op[1]], st.vals.get(op[1])
-            if (av is None or av.own != "L" or av.call or len(av.alias) != 1 or len(av.loans) != 1
+            again = av is not None and av.own == "O" and op[1] in self.io_took
+            if (av is None or not (av.own == "L" or again) or av.call or len(av.alias) != 1 or len(av.loans) != 1
                     or v.kind != "local" or not v.mut or v.ty is None or v.ty[0] != "named"
                     or v.ty[1] in self.prog.handle_elem or not self.T.owning(v.ty)):
                 continue
             (src, spath), = av.alias
             cur = st.vals.get(src)
             sink = src in self.pidx and self.fn.modes[self.pidx[src]] == "sink"
-            if (spath or cur is None or cur.loans or cur.own != ("P" if sink else "O")
+            if (spath or cur is None or cur.loans or cur.own != ("X" if again else "P" if sink else "O")
+                    or again and (self.io_took[op[1]] != src or not av.loans.isdisjoint(st.dead))
                     or not (sink or (src not in self.pidx and self.fn.vars[src].kind == "local"))
                     or self.loans.get(next(iter(av.loans))) != ((src, ()), "handle")):
                 continue
             takes.append((op[1], src))
-        # an `inout` argument whose binding does not own its value - a `: ~`
-        # copy of another binding or of a parameter, a field read, what a
-        # call lends; on any path - may not go to a callee that gives the
-        # parameter, or a field of it, a new value: the callee releases the
-        # old one, which its owner still holds (MEMORY.md §2.4, agora #135)
         for k, op in enumerate(ops):
-            if (op[0] != "v" or k >= len(sm["modes"]) or sm["modes"][k] != "inout" or op[1] in self.pidx
+            if (op is None or op[0] != "v" or k >= len(modes) or modes[k] != "inout" or op[1] in self.pidx
                     or any(vid == op[1] for vid, _ in takes)
-                    or not self.releases_in(sm, k, op)):
+                    or not self.releases_in(sm, base + k, op)):
                 continue
             av = st.vals.get(op[1])
             if av is None or av.own not in ("L", "O"):
@@ -3147,20 +3166,21 @@ class FnCheck:
             lent = [l for l in av.loans if l in self.loans and l not in st.dead and self.loans[l][1] == "handle"]
             if lent:
                 self.err(line, f"{self.vname(op[1])} does not own its value: it borrows it from "
-                               f"{self.pname(self.loans[lent[0]][0])}, and {name} gives what it is handed "
+                               f"{self.pname(self.loans[lent[0]][0])}, and {who} gives what it is handed "
                                f"`inout` a new value")
-        mo0 = (self.call_mo, self.call_mo_at)
-        self.call_mo, self.call_mo_at = [], []
-        out = self.call_mo_fix(st, self.apply_call_(st, rv, line, dest_vid), dest_vid, line)
-        self.call_mo, self.call_mo_at = mo0
+        return takes
+
+    def inout_taken(self, st, takes):
+        """...after the call: each such copy owns the value, and the local it
+        copied is moved."""
         for vid, src in takes:
             av, cur = st.vals.get(vid), st.vals.get(src)
-            if st.bottom or av is None or cur is None or cur.own not in ("O", "P"):
+            if st.bottom or av is None or cur is None or cur.own not in ("O", "P", "X"):
                 continue
             st.vals[vid] = AV("O", (), (), set(av.held) | set(cur.held))
             st.vals[src] = AV("M")
+            self.io_took[vid] = src
             self.rehome_views(st, src, (vid, ()))
-        return out
 
     def pidx_of_pself(self, l):
         """The `sink` parameter a stand-in (PSELF) - or a loan made for one
@@ -6299,6 +6319,8 @@ class FnCheck:
         if sm is None or fn is None:
             return
         ncap = getattr(fn, "ncap", 0)
+        takes = self.inout_lent(st, sm, ncap, [None if p is None else ("v", p[0], tuple(p[1])) for p in places],
+                                "the closure", line)
         for (k, path, eff) in sm["effects"]:
             i = k - ncap
             if 0 <= i < len(places) and places[i] is not None:
@@ -6316,6 +6338,7 @@ class FnCheck:
                 av = st.vals.get(src[0])
                 add = hroot(hsub(av.held, src[1]), tuple(dpath)) if av is not None else frozenset()
             self.store_into(st, places[a], add)
+        self.inout_taken(st, takes)
 
     def exit_drops(self, st, line, keep=None):
         """A function's exit releases what its frame still owns, newest

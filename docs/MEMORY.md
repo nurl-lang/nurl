@@ -555,7 +555,8 @@ the same way: an owner moves, a borrow is copied.
 - `: ( Vec i ) b a` moves `a` into `b` when `a` owns its value; `a` is
   then dead.
 - `: ~ ( Vec i ) cur a` is a *cursor*: a mutable working binding that
-  borrows `a` (§7.6).
+  borrows `a` (§7.6). So is a `: ~` name of a value of any type that cannot be
+  copied: `: ~ Conn c a  = c ( open )` releases nothing of `a`.
 - `= b a` moves an owner and copies a borrow, like `:`. The move is made
   where the line runs — `b` takes the value and `a` holds nothing until
   it is given a new one — so it holds on every path and in every round
@@ -694,9 +695,9 @@ read and drop it again. The check follows every path: a
 binding that borrows on one of them is refused. `: ~ T c ( mem_dup p )` is
 a value of its own, and so is one given a fresh value (`= cur ( vec_new )`)
 before the call, or a match's payload bound out of the match (`: ~ T x ??
-r { T v → v … }`). A copy of a value with a `% Drop` of its own, taken from
-a local that owns it outright (a `let`, a `sink` parameter), holds that
-local's drop: such a call makes it the owner, and the local is moved there
+r { T v → v … }`). A `: ~` name of a value that cannot be copied, taken from
+a local that owns it outright (a `let`, a `sink` parameter), may be passed
+so: such a call makes it the owner, and the local is moved there
 — reading it afterwards is a use of a moved value. Such a call in
 a loop, or in an arm met by a path where the copy took over already,
 takes over again: on every path it is then the owner and the local is
