@@ -98,12 +98,14 @@ $ `stdlib/std/trace_context.nu`
 
 @ TraceStack_drop sink TraceStack t → v {}
 
-@ __trace_local → ( FiberLocal TraceStack ) { ^ ( fiber_local_new [TraceStack] ) }
-
-: ( FiberLocal TraceStack ) g_trace ( __trace_local )
+// (fiber_local_once's word.)
+: ~ i g_trace 0
 
 // This context's, null while nothing was entered in it.
-inline @ __stack → *TraceStack { ^ # *TraceStack ( nurl_local_at # i . g_trace key ) }
+inline @ __stack → *TraceStack {
+    : i key ( nurl_atomic_i64_load # *u ( mem_addr g_trace ) )
+    ^ ? == key 0 # *TraceStack 0 # *TraceStack ( nurl_local_at - key 1 )
+}
 
 // An entry whose owner has left it before the ones above it.
 : i __TRACE_LEFT 2097152
@@ -111,7 +113,10 @@ inline @ __stack → *TraceStack { ^ # *TraceStack ( nurl_local_at # i . g_trace
 @ __entry_none → TraceEntry { ^ @ TraceEntry { ( span_context_none ) ( _span_ref_none ) } }
 
 // `now` becomes current; the number to leave it by.
-@ __trace_push sink TraceEntry now → i { ^ ( __trace_push_on # *TraceStack ( nurl_local_place # i . g_trace key ) now ) }
+@ __trace_push sink TraceEntry now → i {
+    : ( FiberLocal TraceStack ) l ( fiber_local_once [TraceStack] # *u ( mem_addr g_trace ) )
+    ^ ( __trace_push_on # *TraceStack ( nurl_local_place # i . l key ) now )
+}
 
 @ __trace_push_on * TraceStack t sink TraceEntry now → i {
     ? > . t depth 0 {
@@ -184,42 +189,37 @@ inline @ __stack → *TraceStack { ^ # *TraceStack ( nurl_local_at # i . g_trace
 // ── the SDK ────────────────────────────────────────────────────────
 //
 // 0: none, and every span is nothing at all. The one installed is never
-// freed, for a span may be asking it as another takes its place.
+// freed, for a span may be asking it as another takes its place. Each names the
+// one before it, from `g_trace_sdks`, the last.
+//
+// (Plain words, and nothing made as the program starts: every program that
+// speaks HTTP has them.)
 
 : ~ i g_trace_sdk 0
+: ~ i g_trace_sdks 0
 : ~ i g_trace_clock 0
 
-: TraceInstalledSdk { ( Shared TraceSdk ) ctl }
-
-% Sync TraceInstalledSdk {}
-
-@ TraceInstalledSdk_share TraceInstalledSdk h → TraceInstalledSdk { ^ @ TraceInstalledSdk { ( shared_clone [TraceSdk] . h ctl ) } }
-
-@ TraceInstalledSdk_drop sink TraceInstalledSdk h → v {}
-
-@ __trace_sdks_new → ( Locked ( Vec TraceInstalledSdk ) ) { ^ ( locked_new [( Vec TraceInstalledSdk )] ( vec_new [TraceInstalledSdk] ) ) }
-
-: ( Locked ( Vec TraceInstalledSdk ) ) g_trace_sdks ( __trace_sdks_new )
+: TraceInstalledSdk { TraceSdk sdk i before }
 
 // It begins the spans from now on, and is told the end of those it began. The
 // answer is its number, for trace_uninstall.
 @ trace_install sink TraceSdk sdk → i {
     ( trace_clock_sync )
-    : TraceInstalledSdk h @ TraceInstalledSdk { ( shared_new [TraceSdk] sdk ) }
-    : i at # i ( shared_ptr [TraceSdk] . h ctl )
-    ( locked_update [( Vec TraceInstalledSdk )] g_trace_sdks \ inout ( Vec TraceInstalledSdk ) v → v {
-        ( vec_push [TraceInstalledSdk] v h )
-        = g_trace_sdk at
-    } )
-    ^ at
+    : *TraceInstalledSdk now # *TraceInstalledSdk ( nurl_zalloc Z TraceInstalledSdk )
+    = . now sdk sdk
+    : *u last # *u ( mem_addr g_trace_sdks )
+    ~ T {
+        : i before ( nurl_atomic_i64_load last )
+        = . now before before
+        ? == before ( nurl_atomic_i64_cas last before # i now ) {
+            ( nurl_atomic_i64_store # *u ( mem_addr g_trace_sdk ) # i now )
+            ^ # i now
+        } {}
+    }
 }
 
 // It begins no more spans. One installed since goes on.
-@ trace_uninstall i sdk → v {
-    ( locked_update [( Vec TraceInstalledSdk )] g_trace_sdks \ inout ( Vec TraceInstalledSdk ) _all → v {
-        ? == g_trace_sdk sdk { = g_trace_sdk 0 } {}
-    } )
-}
+@ trace_uninstall i sdk → v { : i _was ( nurl_atomic_i64_cas # *u ( mem_addr g_trace_sdk ) sdk 0 ) }
 
 // Is there an SDK that records spans?
 inline @ trace_on → b { ^ != 0 g_trace_sdk }
@@ -401,8 +401,7 @@ inline @ trace_span_none → TraceSpan { ^ ( __span_nothing ) }
     : TraceEntry e ( __span_begin_plain sdk scope name kind parent )
     : TraceSpanRef ref ( TraceSpanRef_share . e span )
     : i does ? ( _span_ref_is_none ref ) __SPAN_LEAVES | __SPAN_ENDS __SPAN_LEAVES
-    : *TraceStack here ? == 0 # i t # *TraceStack ( nurl_local_place # i . g_trace key ) t
-    ^ @ TraceSpan { ref ( __trace_push_on here e ) does }
+    ^ @ TraceSpan { ref ? == 0 # i t ( __trace_push e ) ( __trace_push_on t e ) does }
 }
 
 inline @ trace_span s name → TraceSpan {
