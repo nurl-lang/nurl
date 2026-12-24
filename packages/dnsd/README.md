@@ -21,17 +21,22 @@ sudo dnsd --user nobody example.com example.com.zone example.org example.org.zon
 | `--listen <address>` | a numeric address to serve on; may be given again. Default: every address, IPv6 and IPv4 |
 | `--port <n>` | default 53, UDP and TCP |
 | `--user <name>` | become this user once the sockets are open |
+| `--rate <n>` | UDP responses a second of one kind to one network; default 200, 0 is no limit |
 | `--tcp-connections <n>` | TCP connections at once; default 100. Each takes 70 KB from the start |
 | `--tcp-per-network <n>` | of one network; default 20 |
 | `--tcp-idle <seconds>` | for a request to be here whole, or a response taken; default 10 |
 | `--check` | read the zones and end; exit code 1 if one is not good |
 
-SIGTERM and SIGINT end the server. New zones need a new start.
+SIGHUP reads every zone file again; the new zones are served if all of them
+are good, else the old ones stay and standard error says why. There is one
+thread, so requests wait while it reads: 0.01 s for a zone of 10,000 hosts,
+0.9 s for one of a million, and in that time both images are in memory.
+SIGTERM and SIGINT end the server.
 
 **Its rights.** It opens its sockets first, then becomes the user of `--user`
 for good (user, group and no other groups; on Linux it also sets
 `no_new_privs`), and only then reads the zone files. So that user must be able
-to read them. It never writes a file. Without `--user` it
+to read them, and a reload does. It never writes a file. Without `--user` it
 stays who it was started as; do not leave it root.
 
 ## What it does
@@ -95,9 +100,11 @@ none. An OPT record that could be read gets one back, with the DO bit it had
   many single bytes come or go in that time. When all rows are taken the
   connection that is due first makes room for a new one, and a network with
   `--tcp-per-network` connections makes room among its own.
-
-There is no limit on the responses one address gets, so a server that anybody
-can ask can be made to send traffic to somebody else.
+- **Response rate limiting** (`src/rate.nu`): over UDP a network (/24 of IPv4,
+  /56 of IPv6) gets at most `--rate` responses a second of one kind: the
+  records of one name, NXDOMAIN of one zone, one error. Of those over the limit
+  every second one is sent cut with TC, so that a real client can ask over TCP,
+  and the others not at all. The table has 65,536 rows and never grows.
 
 ## Zone files
 
@@ -144,12 +151,12 @@ that reads what strangers send, and the zone parser, is in it.
 
 | claim | status | what it says |
 |---|---|---|
-| `M.safe`, `M.leak` | **conditional** | the same two sentences, if the 14 runtime calls below do what the table there says of them |
-| `N.cap` | proved | outside its own memory it can write to standard output and standard error, read files, accept network connections and use them, close descriptors it holds, handle signals, change the user it runs as, read its command line and the clock. It never starts a program, writes a file or opens a connection |
+| `M.safe`, `M.leak` | **conditional** | the same two sentences, if the 15 runtime calls below do what the table there says of them |
+| `N.cap` | proved | outside its own memory it can write to standard output and standard error, read files, accept network connections and use them, close descriptors it holds, handle signals, change the user it runs as, read its command line, the clock and the system's randomness. It never starts a program, writes a file or opens a connection |
 | `Cert.elab` | proved | as above |
 
 nurl-cert writes `proved` for the server's `M.safe` and `M.leak` too, with the
-14 calls among their premises: the theorem is checked, its premises are not. So
+15 calls among their premises: the theorem is checked, its premises are not. So
 here it is called conditional.
 
 `proved` means a theorem checked by Lean's kernel on Lean's three standard
@@ -160,7 +167,7 @@ every path what the model releases (`Drops.lean`).
 ### What the server's certificate assumes
 
 Sockets, files, signals and the clock are C, and Lean does not see C. The
-server reaches them by 14 calls and no others: 13 of `stdlib/std/hostio.nu`,
+server reaches them by 15 calls and no others: 14 of `stdlib/std/hostio.nu`,
 and the clock. A certificate over them is conditional: these are the
 conditions. Each is a row `lib-summary:… [assumed]` of the bundle's ledger. In
 all of them the C code keeps no pointer it was handed, and a number that names
@@ -179,6 +186,7 @@ no open socket or file is an error.
 | `host_poll` | reads one Vec and writes over another inside their lengths |
 | `host_catch_signals`, `host_signal` | the handler touches only a flag and a pipe of the runtime's |
 | `host_run_as` | reads the name text; answers 0 only when the rights are gone |
+| `host_random` | answers a number |
 | `nurl_monotonic_ns` | answers a number |
 
 `compiler/tests/hostio_basic.nu` tests these calls with wrong numbers and
@@ -255,8 +263,8 @@ export NURL_CERT=../../build/nurl-cert NURL_FORMAL=../../formal
 - `tests/fuzz.py`: requests, zone files and TCP streams broken at random, best
   against programs built with `NURL_SAN=1` (needs dnspython).
 - `tests/server_test.py`: the server's sockets: TCP limits, slow and rude
-  clients, signals, `--user`, a request from port 0.
-- `tests/load_test.py`: floods, slow clients and packet loss at once:
+  clients, reload, rate limiting, signals, `--user`, a request from port 0.
+- `tests/load_test.py`: floods, slow clients, reloads and packet loss at once:
   memory stays flat, well-behaved clients are answered.
 - `tests/certify_test.sh`: the certificates.
 - `tests/ci_setup.sh`: what they need, on a fresh Ubuntu machine.

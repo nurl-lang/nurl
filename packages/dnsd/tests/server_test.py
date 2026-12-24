@@ -320,6 +320,62 @@ def slow_reader():
         s.close()
 
 
+def reload():
+    with Server() as d:
+        ask = lambda: (d.ask(query("www.example.com")) or b"?")[-1]
+        hold("before the reload", ask() == 80)
+        keep = d.tcp()
+        d.write(ZONE.replace("192.0.2.80", "192.0.2.81"))
+        d.p.send_signal(signal.SIGHUP)
+        end = time.time() + 10
+        while ask() != 81 and time.time() < end:
+            time.sleep(0.05)
+        hold("SIGHUP: the new zone is served", ask() == 81)
+        keep.sendall(frame(query("www.example.com")))
+        hold("over a connection from before, too", (answer(keep) or b"?")[-1] == 81)
+        keep.close()
+        d.write(ZONE.replace("192.0.2.80", "192.0.2.800"))
+        d.p.send_signal(signal.SIGHUP)
+        hold("SIGHUP: a bad zone is said to be one", d.said("not an address") and d.said("stay as they were"), d.errors())
+        hold("and the old one stays", ask() == 81)
+        os.unlink(d.file)
+        d.p.send_signal(signal.SIGHUP)
+        hold("so it does when the file is gone", d.said("cannot read") and ask() == 81, d.errors())
+        for _ in range(20):  # many at once
+            d.p.send_signal(signal.SIGHUP)
+        hold("many signals at once", ask() == 81)
+
+
+def rate():
+    with Server("--rate", "20") as d:
+        with d.udp() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+            for k in range(1000):
+                s.send(query("www.example.com", ident=k))
+                if k % 100 == 99:
+                    time.sleep(0.01)
+            s.settimeout(0.5)
+            full = cut = 0
+            try:
+                while True:
+                    a = s.recv(999)
+                    if a[2] & 2:
+                        cut += 1
+                    else:
+                        full += 1
+            except TimeoutError:
+                pass
+        hold("a flood of one question: a second's worth of answers, half of the rest cut, half none", 20 <= full <= 30 and 460 <= cut <= 500, (full, cut))
+        a = d.ask(query("ns1.example.com"))
+        hold("another name has its own limit", a and not a[2] & 2)
+        with d.tcp() as s:
+            s.sendall(frame(query("www.example.com")))
+            hold("and TCP none", (answer(s) or b"?")[-1] == 80)
+        time.sleep(1.2)
+        a = d.ask(query("www.example.com"))
+        hold("a second later it is over", a and not a[2] & 2)
+
+
 def start():
     def run(*argv):
         r = subprocess.run([binary, *argv], capture_output=True, text=True, timeout=20)
@@ -358,6 +414,8 @@ def as_root():
         hold("--user: no other groups, no capability, no way back", st["Groups"].split() in ([], [str(nobody.pw_gid)])
              and int(st["CapEff"], 16) == 0 and int(st["CapPrm"], 16) == 0 and st["NoNewPrivs"].strip() == "1", (st["Groups"], st["CapEff"], st["CapPrm"]))
         hold("--user: it serves", d.ask(query("www.example.com")) is not None)
+        d.p.send_signal(signal.SIGHUP)
+        hold("--user: it reads a zone its user can read again", d.ask(query("www.example.com")) is not None and "stay" not in d.errors())
         # a request that says it is from port 0
         q = query("www.example.com")
         with socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_UDP) as raw, \
@@ -387,6 +445,8 @@ def main():
     ipv6()
     limits()
     slow_reader()
+    reload()
+    rate()
     start()
     if os.geteuid() == 0:
         as_root()

@@ -161,6 +161,7 @@ $ `query.nu`
     : i zi ( num a A_ZONE )
     ( put a A_AA 1 )
     ( put a A_RCODE rcode )
+    ? == rcode DNS_NXDOMAIN { ( put a A_KIND - -16 zi ) } {}
     ( put_name z a comp ( z_zone z zi Z_APEX ) out )
     ( _put_ref_body z a comp ( z_zone z zi Z_SOA ) ( z_zone z zi Z_NEGTTL ) out )
     ( _count a A_NS 1 )
@@ -250,6 +251,7 @@ $ `query.nu`
 // Glue below the cut must be there or TC says it is not (RFC 9471 §3.1); a
 // sibling's is given where there is room.
 @ _referral Zone z ( Vec i ) a ( Vec i ) comp i cut ( Vec u ) out → b {
+    ( put a A_KIND cut )
     : i s ( z_find_set z cut DNS_TYPE_NS )
     ? ! ( _put_servers z a comp cut s out ) { ^ F } {}
     ? ! ( _glue z a comp cut s T out ) { ^ F } {}
@@ -324,6 +326,7 @@ $ `query.nu`
 // The records of node `n` for the question's type, or that there are none.
 // ANY gets one set of those the name has (RFC 8482 §4.1).
 @ _final Zone z ( Vec i ) a ( Vec i ) comp i n ( Vec u ) out → b {
+    ( put a A_KIND n )
     : i t ( num a A_QTYPE )
     : i any ? > ( z_node z n N_SETS ) 0 ( z_node z n N_SET ) -1
     : i s ? == t DNS_TYPE_ANY any ( z_find_set z n t )
@@ -474,6 +477,7 @@ $ `query.nu`
     ( put a A_BASE ( vec_len [u] out ) )
     ( put a A_LIMIT ( _limit a tcp ) )
     ( put a A_RCODE rcode )
+    ( put a A_KIND -1 )
     ( dns_put_header out ( num a A_ID ) 0 0 0 0 0 )
     ( _put_question q a out )
     ? == rcode DNS_NOERROR { ( _answer z q a w comp out ) } {}

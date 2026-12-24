@@ -15,6 +15,7 @@ $ `zone.nu`
 $ `load.nu`
 $ `query.nu`
 $ `answer.nu`
+$ `rate.nu`
 $ `udp.nu`
 $ `tcp.nu`
 $ `files.nu`
@@ -24,24 +25,26 @@ $ `files.nu`
 // ── options ─────────────────────────────────────────────────────
 
 : i O_PORT 0
-: i O_CONNS 1  // TCP connections at once
-: i O_PER_NET 2  // of one network
-: i O_IDLE 3  // seconds
-: i O_CHECK 4  // 1: read the zones and end
-: i O_LISTEN 5  // how many addresses were named
-: i O_ZONES 6  // how many zones
-: i O_SLOTS 7
+: i O_RATE 1  // responses a second of one kind to one network; 0: no limit
+: i O_CONNS 2  // TCP connections at once
+: i O_PER_NET 3  // of one network
+: i O_IDLE 4  // seconds
+: i O_CHECK 5  // 1: read the zones and end
+: i O_LISTEN 6  // how many addresses were named
+: i O_ZONES 7  // how many zones
+: i O_SLOTS 8
 
 @ usage → v {
     ( nurl_print `dnsd — an authoritative DNS server\n\nusage: dnsd [options] <zone> <file> [<zone> <file>]...\n\n` )
     ( nurl_print `  --listen <address>     a numeric address to serve on; may be given again\n                         (default: every address, IPv6 and IPv4)\n` )
     ( nurl_print `  --port <n>             default 53\n` )
     ( nurl_print `  --user <name>          become this user once the sockets are open\n` )
+    ( nurl_print `  --rate <n>             UDP responses a second of one kind to one network\n                         (/24, /56); default 200, 0: no limit\n` )
     ( nurl_print `  --tcp-connections <n>  at once; default 100\n` )
     ( nurl_print `  --tcp-per-network <n>  at once from one network; default 20\n` )
     ( nurl_print `  --tcp-idle <seconds>   for a request to be here whole, or a response taken;\n                         default 10\n` )
     ( nurl_print `  --check                read the zones, say what is wrong, and end\n` )
-    ( nurl_print `  --version, --help\n\nSIGTERM and SIGINT end the server.\n` )
+    ( nurl_print `  --version, --help\n\nSIGHUP reads the zone files again and serves them if every one is good.\nSIGTERM and SIGINT end the server.\n` )
 }
 
 @ is s a s b → b { ^ != 0 ( nurl_str_eq a b ) }
@@ -49,11 +52,14 @@ $ `files.nu`
 // The slot an option with a number sets, or -1.
 @ _number_slot s arg → i {
     ? ( is arg `--port` ) { ^ O_PORT } {}
+    ? ( is arg `--rate` ) { ^ O_RATE } {}
     ? ( is arg `--tcp-connections` ) { ^ O_CONNS } {}
     ? ( is arg `--tcp-per-network` ) { ^ O_PER_NET } {}
     ? ( is arg `--tcp-idle` ) { ^ O_IDLE } {}
     ^ -1
 }
+
+@ _least i slot → i { ^ ? == slot O_RATE 0 1 }
 
 @ _most i slot → i {
     ? == slot O_PORT { ^ 65535 } {}
@@ -61,18 +67,19 @@ $ `files.nu`
     ^ 1000000
 }
 
-// A text as a number from 1 to the most the option takes, or -1.
+// A text as a number from the least to the most the option takes, or -1.
 @ _option_number s text i slot → i {
     : ( Vec u ) t ( vec_new [u] )
     ( text_bytes text t )
     : i n ( number t 0 ( vec_len [u] t ) ( _most slot ) )
-    ^ ? < n 1 -1 n
+    ^ ? < n ( _least slot ) -1 n
 }
 
 @ options_new → ( Vec i ) {
     : ( Vec i ) o ( vec_new [i] )
     ( zeros o O_SLOTS )
     ( put o O_PORT 53 )
+    ( put o O_RATE 200 )
     ( put o O_CONNS 100 )
     ( put o O_PER_NET 20 )
     ( put o O_IDLE 10 )
@@ -289,18 +296,24 @@ $ `files.nu`
     ^ ? > open 0 1000 -1
 }
 
+@ _set_now ( Vec i ) lim ( Vec i ) tlim → v {
+    : i now ( monotonic_ns )
+    ( put lim LIM_NOW now )
+    ( put tlim TL_NOW now )
+}
+
 // Answer what one UDP socket has, a few batches at most, so that TCP and
 // the signals get their turn in a flood.
-@ _serve_udp Zone z i sock ( Vec u ) buf ( Vec i ) lens ( Vec u ) peers ( Vec i ) sizes ( Vec i ) a ( Vec i ) w ( Vec i ) comp ( Vec u ) out → v {
+@ _serve_udp Zone z i sock ( Vec u ) buf ( Vec i ) lens ( Vec u ) peers ( Vec i ) sizes ( Vec i ) lim ( Vec i ) rates ( Vec i ) a ( Vec i ) w ( Vec i ) comp ( Vec u ) out → v {
     : ~ i left 16
     ~ > left 0 {
-        : i n ( udp_batch z sock buf lens peers sizes a w comp out )
+        : i n ( udp_batch z sock buf lens peers sizes lim rates a w comp out )
         = left ? < n BATCH 0 - left 1
     }
 }
 
-// Serve until a signal to stop.
-@ serve Zone z ( Vec i ) udp ( Vec i ) tcp ( Vec i ) conns ( Vec u ) inb ( Vec u ) outb ( Vec i ) tlim → v {
+// Serve until a signal: 1 to stop, 2 to read the zones again.
+@ serve Zone z ( Vec i ) udp ( Vec i ) tcp ( Vec i ) conns ( Vec u ) inb ( Vec u ) outb ( Vec i ) lim ( Vec i ) tlim ( Vec i ) rates → i {
     : ( Vec u ) buf ( vec_new [u] )
     ( bytes_zero buf * BATCH UDP_SLOT )
     : ( Vec i ) lens ( vec_new [i] )
@@ -322,13 +335,14 @@ $ `files.nu`
     ( add_zeros ids rows )
     : ( Vec i ) events ( vec_new [i] )
     ( zeros events + base rows )
-    ~ != ( host_signal ) 1 {
+    : ~ i sig 0
+    ~ == sig 0 {
         ( _fill_poll ids events conns base )
         : i _n ( host_poll ids events + base rows ( _patience conns ) )
-        ( put tlim TL_NOW ( monotonic_ns ) )
+        ( _set_now lim tlim )
         : ~ i k 0
         ~ < k nu {
-            ? != ( num events k ) 0 { ( _serve_udp z ( num udp k ) buf lens peers sizes a w comp out ) } {}
+            ? != ( num events k ) 0 { ( _serve_udp z ( num udp k ) buf lens peers sizes lim rates a w comp out ) } {}
             = k + k 1
         }
         = k 0
@@ -341,10 +355,38 @@ $ `files.nu`
             ? != ( num events + nu k ) 0 { ( tcp_accept_all conns tlim ( num tcp k ) peers ) } {}
             = k + k 1
         }
+        = sig ( host_signal )
     }
+    ^ sig
 }
 
 // ── the program ─────────────────────────────────────────────────
+
+// `a` divided by `b`, both above 0 and below 2^62, one bit at a time: an
+// operator could stop the program at 0.
+@ _quotient i a i b → i {
+    : ~ i q 0
+    : ~ i rest 0
+    : ~ i top a
+    : ~ i k 0
+    ~ < k 62 {
+        = rest | << & rest 0xFFFFFFFFFFFFFFF 1 & >> top 61 1
+        = top << & top 0x1FFFFFFFFFFFFFFF 1
+        = q << & q 0x1FFFFFFFFFFFFFFF 1
+        ? >= rest b { = rest - rest b = q | q 1 } {}
+        = k + k 1
+    }
+    ^ q
+}
+
+@ _rate_limits ( Vec i ) o → ( Vec i ) {
+    : ( Vec i ) lim ( vec_new [i] )
+    ( zeros lim 3 )
+    ( put lim LIM_SEED ( host_random ) )
+    : i rate ( num o O_RATE )
+    ( put lim LIM_INTERVAL ? > rate 0 ( _quotient SECOND rate ) 0 )
+    ^ lim
+}
 
 @ _tcp_limits ( Vec i ) o → ( Vec i ) {
     : ( Vec i ) tlim ( vec_new [i] )
@@ -356,7 +398,7 @@ $ `files.nu`
 }
 
 @ run ( Vec i ) o ( Vec i ) udp ( Vec i ) tcp → i {
-    : Zone z ( load_zones )
+    : ~ Zone z ( load_zones )
     ? == ( zone_count z ) 0 { ^ 1 } {}
     ( _say_loaded z )
     ? != ( num o O_CHECK ) 0 { ^ 0 } {}
@@ -366,8 +408,21 @@ $ `files.nu`
     ( bytes_zero inb * ( num o O_CONNS ) TCP_IN )
     : ( Vec u ) outb ( vec_new [u] )
     ( bytes_zero outb * ( num o O_CONNS ) TCP_OUT )
+    : ( Vec i ) lim ( _rate_limits o )
     : ( Vec i ) tlim ( _tcp_limits o )
-    ( serve z udp tcp conns inb outb tlim )
+    : ( Vec i ) rates ( rate_table )
+    : ~ i sig 2
+    ~ == sig 2 {
+        = sig ( serve z udp tcp conns inb outb lim tlim rates )
+        ? == sig 2 {
+            // The new image, when every zone is good, else the old one stays.
+            : Zone fresh ( load_zones )
+            ? > ( zone_count fresh ) 0 {
+                = z fresh
+                ( _say_loaded z )
+            } { ( nurl_eprintln `dnsd: the zones stay as they were` ) }
+        } {}
+    }
     ^ 0
 }
 
