@@ -56,6 +56,9 @@ $ `stdlib/std/arc.nu`
 : i PG_EPOCH_US 946684800000000
 : i PG_EPOCH_DAYS 10957
 
+// The most days whose first moment, in microseconds, fits 64 bits.
+: i PGW_MAX_DAYS 106751991
+
 // A typed parameter. pg_query_params sends each in the format the type
 // the server inferred for its `$n` takes best: binary where the
 // representation is exact (integers, floats, bool, bytea, uuid,
@@ -72,6 +75,15 @@ $ `stdlib/std/arc.nu`
     PgTimestamp i  // microseconds since 1970-01-01 00:00:00 UTC
     PgDate i  // days since 1970-01-01
 }
+
+// A statement's values as the caller gave them: a slice literal, or a Vec
+// built at run time.
+: | PgArgs {
+    PgArgList [PgVal
+    PgArgVec ( Vec PgVal )
+}
+
+@ pgw_args_count PgArgs a → i { ^ ?? a { PgArgList xs → . xs length PgArgVec v → ( vec_len [PgVal] v ) } }
 
 // A result column: its name, its type, and the format its cells came in
 // (0 text, 1 binary).
@@ -246,6 +258,12 @@ $ `stdlib/std/arc.nu`
     ( pgw_put32 out 4 )
 }
 
+@ pgw_copy_fail ( Vec u ) out s reason → v {
+    : i at ( pgw_begin out 102 )
+    ( pgw_put_cstr out reason )
+    ( pgw_end out at )
+}
+
 @ pgw_terminate ( Vec u ) out → v {
     ( vec_push [u] out # u 88 )
     ( pgw_put32 out 4 )
@@ -256,31 +274,54 @@ $ `stdlib/std/arc.nu`
 // goes in the format pgw_param_fmt picks for it. `rfmts` are the result
 // columns' formats: none = all text, one = all that format, else one per
 // column.
-@ pgw_bind ( Vec u ) out s portal s stmt ( Vec PgVal ) params ( Vec i ) oids ( Vec i ) rfmts → v {
-    : i np ( vec_len [PgVal] params )
+@ pgw_bind ( Vec u ) out s portal s stmt PgArgs args ( Vec i ) oids ( Vec i ) rfmts → v {
+    ?? args {
+        PgArgList xs → {
+            : i at ( __pgw_bind_open out portal stmt . xs length )
+            : ~ i k 0
+            ~ x xs { ( pgw_put16 out ( pgw_param_fmt x ( __pgw_oid oids k ) ) ) = k + k 1 }
+            ( pgw_put16 out . xs length )
+            = k 0
+            ~ x xs { ( pgw_put_param out x ( __pgw_oid oids k ) ) = k + k 1 }
+            ( __pgw_bind_close out at rfmts )
+        }
+        PgArgVec v → { ( pgw_bind_vec out portal stmt v oids rfmts ) }
+    }
+}
+
+// The same with the values in a Vec.
+@ pgw_bind_vec ( Vec u ) out s portal s stmt ( Vec PgVal ) xs ( Vec i ) oids ( Vec i ) rfmts → v {
+    : i np ( vec_len [PgVal] xs )
+    : i at ( __pgw_bind_open out portal stmt np )
+    : ~ i k 0
+    ~ < k np { ( pgw_put16 out ( pgw_param_fmt ( vec_at [PgVal] xs k ) ( __pgw_oid oids k ) ) ) = k + k 1 }
+    ( pgw_put16 out np )
+    = k 0
+    ~ < k np { ( pgw_put_param out ( vec_at [PgVal] xs k ) ( __pgw_oid oids k ) ) = k + k 1 }
+    ( __pgw_bind_close out at rfmts )
+}
+
+@ __pgw_oid ( Vec i ) oids i k → i { ^ ?? ( vec_get [i] oids k ) { T o → o F → 0 } }
+
+@ __pgw_bind_open ( Vec u ) out s portal s stmt i np → i {
     : i at ( pgw_begin out 66 )
     ( pgw_put_cstr out portal )
     ( pgw_put_cstr out stmt )
     ( pgw_put16 out np )
-    : ~ i k 0
-    ~ < k np {
-        : i oid ?? ( vec_get [i] oids k ) { T o → o F → 0 }
-        ( pgw_put16 out ( pgw_param_fmt ( vec_at [PgVal] params k ) oid ) )
-        = k + k 1
-    }
-    ( pgw_put16 out np )
-    = k 0
-    ~ < k np {
-        : i oid ?? ( vec_get [i] oids k ) { T o → o F → 0 }
-        ( pgw_put_param out ( vec_at [PgVal] params k ) oid )
-        = k + k 1
-    }
+    ^ at
+}
+
+@ __pgw_bind_close ( Vec u ) out i at ( Vec i ) rfmts → v {
     : i nr ( vec_len [i] rfmts )
     ( pgw_put16 out nr )
-    = k 0
+    : ~ i k 0
     ~ < k nr { ( pgw_put16 out ( vec_at [i] rfmts k ) ) = k + k 1 }
     ( pgw_end out at )
 }
+
+// Up to here, a time since 1970 is before the first one that is counted since
+// 2000 in 64 bits, or is that first one, which means `-infinity`.
+: i PGW_TIME_WRAPS -9222425352054775808
 
 // ── parameter encoding ────────────────────────────────────────────
 // 1 (binary) where the value's own representation is exactly what the
@@ -294,13 +335,14 @@ $ `stdlib/std/arc.nu`
         PgBool x → ? == oid PG_BOOL 1 0
         PgText t → 0
         PgBytes bs → ? | == oid PG_BYTEA & == oid PG_UUID == ( vec_len [u] bs ) 16 1 0
-        PgTimestamp us → ? | | == oid PG_TIMESTAMP == oid PG_TIMESTAMPTZ == oid PG_DATE 1 0
-        PgDate d → ? | | == oid PG_DATE == oid PG_TIMESTAMP == oid PG_TIMESTAMPTZ 1 0
+        // (What the binary form cannot hold goes as text, and the server says why.)
+        PgTimestamp us → ? | == oid PG_DATE & | == oid PG_TIMESTAMP == oid PG_TIMESTAMPTZ > us PGW_TIME_WRAPS 1 0
+        PgDate d → ? | & == oid PG_DATE & > d -2147000000 < d 2147000000 & | == oid PG_TIMESTAMP == oid PG_TIMESTAMPTZ & >= - d PG_EPOCH_DAYS - 0 PGW_MAX_DAYS <= - d PG_EPOCH_DAYS PGW_MAX_DAYS 1 0
     }
 }
 
 // Days (since 1970) holding the instant `us` (µs since 1970): floor.
-@ __pgw_floor_div i a i b → i {
+@ pgw_floor_div i a i b → i {
     : i q / a b
     ^ ? & != * q b a < a 0 - q 1 q
 }
@@ -345,11 +387,14 @@ $ `stdlib/std/arc.nu`
         PgTimestamp us → {
             ? == fmt 1 {
                 ? == oid PG_DATE {
-                    ( pgw_put32 out 4 ) ( pgw_put32 out - ( __pgw_floor_div us 86400000000 ) PG_EPOCH_DAYS )
+                    ( pgw_put32 out 4 ) ( pgw_put32 out - ( pgw_floor_div us 86400000000 ) PG_EPOCH_DAYS )
                 } { ( pgw_put32 out 8 ) ( pgw_put64 out - us PG_EPOCH_US ) }
             } {
                 : String t ( string_with_cap 32 )
-                ( pgw_push_timestamp t - us PG_EPOCH_US F )
+                // With its offset: without one the server takes a text for a
+                // time in the session's zone. (A timestamp ignores it.)
+                : i day ( pgw_floor_div us 86400000000 )
+                ( __pgw_push_moment t - day PG_EPOCH_DAYS % + % us 86400000000 86400000000 86400000000 T )
                 ( __pgw_put_text out t )
             }
         }
@@ -427,6 +472,28 @@ $ `stdlib/std/arc.nu`
     ^ n
 }
 
+// Whether this ErrorResponse says that the server no longer has a prepared
+// statement as it was described: it was deallocated (26000), or a table it reads
+// changed shape under it (0A000, "cached plan must not change result type"). A
+// function can raise both codes, and a domain's check does so as early as Bind;
+// what it did would be done twice. So the server's own routine is asked for, `R`,
+// which no user can set and no language changes. (A PgBouncer that has lost the
+// statement names no routine.)
+@ __pgw_says_stale ( Vec u ) buf i off i end s code → b {
+    : b gone != 0 ( nurl_str_eq code `26000` )
+    ? | gone != 0 ( nurl_str_eq code `0A000` ) {} { ^ F }
+    : ( Slice u ) b ( slice_from_vec [u] buf )
+    : ~ i k off
+    ~ < k end {
+        : i field ( slice_byte b k )
+        ? == field 0 { break } {}
+        : i e ( __pgw_cstr_end b + k 1 end )
+        ? == field 82 { ^ ( slice_bytes_eq ( slice_window [u] b + k 1 - e + k 1 ) ( slice_of_str ? gone `FetchPreparedStatement` `RevalidateCachedQuery` ) ) } {}
+        = k + e 1
+    }
+    ^ gone
+}
+
 // RowDescription: the columns, with the format each will arrive in.
 @ pgw_row_desc ( Vec u ) buf i off i end → ( Vec PgCol ) {
     : ( Slice u ) b ( slice_from_vec [u] buf )
@@ -475,6 +542,9 @@ $ `stdlib/std/arc.nu`
     i txn  // ReadyForQuery's status: 73 'I' idle, 84 'T' in a transaction, 69 'E' failed one
     b done
     i ended  // statements completed: 0 none, 1 some, 2 one whose work a rollback leaves in place, too (__pgw_stays)
+    i copy  // a COPY began: 0 none, 1 from this side, 2 from the server
+    b bound  // a BindComplete came: the statement may have run
+    b stale  // the server found the prepared statement gone or out of date, and ran nothing
 }
 
 // Whether the statement with this command tag did what a later rollback does
@@ -486,13 +556,20 @@ $ `stdlib/std/arc.nu`
     ^ F
 }
 
+// A SELECT that answered without columns: SELECT … INTO, which made a table —
+// or a query that selects nothing, which nobody writes.
+@ _pgw_made_table PgCollect c → b {
+    ? | != . . c res ncols 0 < . . c res tag_len 6 { ^ F } {}
+    ^ ( slice_bytes_eq ( slice_window [u] ( slice_from_vec [u] . . c res data ) . . c res tag_off 6 ) ( slice_of_str `SELECT` ) )
+}
+
 @ pgw_collect_new → PgCollect { ^ ( pgw_collect_for ( pg_result_empty ) ) }
 
 // An answer whose rows come in the columns `res` already has — a cached
 // statement, executed without a Describe (pgw_result_with) — or in the
 // columns its own RowDescription will say.
 @ pgw_collect_for sink PgResult res → PgCollect {
-    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 }
+    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 0 F F }
 }
 
 // One backend message, type `mtype`, body [off, end) of `buf`.
@@ -523,13 +600,18 @@ $ `stdlib/std/arc.nu`
         ^
     } {}
     ? == mtype 69 {
-        = . c err @ ?PgNotice { T ( pgw_notice buf off end ) }
+        : PgNotice n ( pgw_notice buf off end )
+        = . c stale & ! . c bound ( __pgw_says_stale buf off end ( string_data . n code ) )
+        = . c err @ ?PgNotice { T n }
         = . c rc 3
         ^
     } {}
     ? == mtype 116 { = . c param_oids @ ?( Vec i ) { T ( pgw_param_desc buf off end ) } ^ } {}
+    ? == mtype 50 { = . c bound T ^ } {}
     ? == mtype 110 { = . c described T ^ } {}
-    // 49 ParseComplete, 50 BindComplete, 51 CloseComplete, 73
+    ? == mtype 71 { = . c copy 1 ^ } {}
+    ? == mtype 72 { = . c copy 2 ^ } {}
+    // 49 ParseComplete, 51 CloseComplete, 73
     // EmptyQueryResponse, 115 PortalSuspended, 78 NoticeResponse, 83
     // ParameterStatus, 65 NotificationResponse, 75 BackendKeyData: nothing
     // to fold.
@@ -618,157 +700,6 @@ $ `stdlib/std/arc.nu`
     ^ @ ?i { F 0 }
 }
 
-// Where cell (row, col) lies in the result's bytes: [off, off + len),
-// len -1 for a NULL and -2 for a cell outside the table. One bounds check
-// and one span read, shared by every accessor (each read both the length
-// and the offset, and computed the span for each).
-: PgCellAt { i off i len }
-
-@ __pg_cell PgResult r i row i col → PgCellAt {
-    ? | | < row 0 >= row . r nrows | < col 0 >= col . r ncols { ^ @ PgCellAt { 0 -2 } } {}
-    : i at * 2 + * row . r ncols col
-    ^ @ PgCellAt { ( vec_at [i] . r spans at ) ( vec_at [i] . r spans + at 1 ) }
-}
-
-@ __pg_fmt PgResult r i col → i { ^ . ( vec_at [PgCol] ( _pg_cols r ) col ) fmt }
-
-// T for a NULL — and for a cell outside the table.
-@ pg_row_is_null PgResult r i row i col → b { ^ < . ( __pg_cell r row col ) len 0 }
-
-// The cell's raw bytes, a view of the result (text, or the type's binary
-// form — pg_result_col_type says which type, and pg_row_s renders
-// either). F for NULL.
-@ pg_row_view PgResult r i row i col → ?( Slice u ) {
-    : PgCellAt at ( __pg_cell r row col )
-    : i n . at len
-    ? < n 0 { ^ @ ?( Slice u ) { F ( slice_empty [u] ) } } {}
-    ^ @ ?( Slice u ) { T ( slice_window [u] ( slice_from_vec [u] . r data ) . at off n ) }
-}
-
-// An integer: int2 / int4 / int8 / oid (bool as 0 / 1), or a text cell
-// (a numeric included) that is one of 64 bits. F for any other.
-@ pg_row_i PgResult r i row i col → ?i {
-    : PgCellAt at ( __pg_cell r row col )
-    : i n . at len
-    ? < n 0 { ^ @ ?i { F 0 } } {}
-    : ( Slice u ) b ( slice_from_vec [u] . r data )
-    : i off . at off
-    ? == ( __pg_fmt r col ) 1 {
-        : i oid . ( vec_at [PgCol] ( _pg_cols r ) col ) oid
-        ? & == oid PG_INT2 == n 2 { ^ @ ?i { T ( pgw_i16 b off ) } } {}
-        ? & == oid PG_INT4 == n 4 { ^ @ ?i { T ( pgw_i32 b off ) } } {}
-        ? & == oid PG_OID == n 4 { ^ @ ?i { T ( pgw_u32 b off ) } } {}
-        ? & == oid PG_INT8 == n 8 { ^ @ ?i { T ( pgw_i64 b off ) } } {}
-        ? & == oid PG_BOOL == n 1 { ^ @ ?i { T ( slice_byte b off ) } } {}
-        ^ @ ?i { F 0 }
-    } {}
-    ^ ( pgw_parse_int ( slice_window [u] b off n ) )
-}
-
-// A float: float4 / float8, an integer column, or a text cell that is a
-// number (numeric included — to the nearest double).
-@ pg_row_f PgResult r i row i col → ?f {
-    : PgCellAt at ( __pg_cell r row col )
-    : i n . at len
-    ? < n 0 { ^ @ ?f { F 0.0 } } {}
-    : ( Slice u ) b ( slice_from_vec [u] . r data )
-    : i off . at off
-    ? == ( __pg_fmt r col ) 1 {
-        : i oid . ( vec_at [PgCol] ( _pg_cols r ) col ) oid
-        ? & == oid PG_FLOAT8 == n 8 { ^ @ ?f { T ( bits_to_f64 ( pgw_i64 b off ) ) } } {}
-        ? & == oid PG_FLOAT4 == n 4 { ^ @ ?f { T # f ( bits_to_f32 ( pgw_u32 b off ) ) } } {}
-        ?? ( pg_row_i r row col ) { T x → { ^ @ ?f { T # f x } } F → { ^ @ ?f { F 0.0 } } }
-    } {}
-    ^ ( pgw_parse_float ( slice_window [u] b off n ) )
-}
-
-// A bool: bool, or a text cell `t` / `f` (`true` / `false`).
-@ pg_row_b PgResult r i row i col → ?b {
-    : PgCellAt at ( __pg_cell r row col )
-    : i n . at len
-    ? < n 0 { ^ @ ?b { F F } } {}
-    : ( Slice u ) b ( slice_from_vec [u] . r data )
-    : i off . at off
-    ? == ( __pg_fmt r col ) 1 {
-        ? & == . ( vec_at [PgCol] ( _pg_cols r ) col ) oid PG_BOOL == n 1 { ^ @ ?b { T != 0 ( slice_byte b off ) } } {}
-        ^ @ ?b { F F }
-    } {}
-    : i c0 ( slice_byte b off )
-    ? | == c0 116 == c0 84 { ^ @ ?b { T T } } {}
-    ? | == c0 102 == c0 70 { ^ @ ?b { T F } } {}
-    ^ @ ?b { F F }
-}
-
-// The cell as text: a text cell as it came, a binary one rendered as
-// PostgreSQL writes its type (a timestamptz in UTC, `+00`).
-@ pg_row_s PgResult r i row i col → ?String {
-    : PgCellAt at ( __pg_cell r row col )
-    : i n . at len
-    ? < n 0 { ^ @ ?String { F } } {}
-    : ( Slice u ) b ( slice_from_vec [u] . r data )
-    : i off . at off
-    ? == ( __pg_fmt r col ) 1 {
-        ^ @ ?String { T ( pgw_render . ( vec_at [PgCol] ( _pg_cols r ) col ) oid ( slice_window [u] b off n ) ) }
-    } {}
-    ^ @ ?String { T ( __pgw_str b off + off n ) }
-}
-
-// The cell's bytes: a bytea's value (binary, or decoded from its `\x`
-// text form), a uuid's 16 bytes, any other cell's text.
-@ pg_row_bytes PgResult r i row i col → ?( Vec u ) {
-    : PgCellAt at ( __pg_cell r row col )
-    : i n . at len
-    ? < n 0 { ^ @ ?( Vec u ) { F } } {}
-    : ( Slice u ) b ( slice_from_vec [u] . r data )
-    : i off . at off
-    : ( Slice u ) w ( slice_window [u] b off n )
-    ? & == ( __pg_fmt r col ) 0 == . ( vec_at [PgCol] ( _pg_cols r ) col ) oid PG_BYTEA {
-        ? & >= n 2 & == ( slice_byte w 0 ) 92 == ( slice_byte w 1 ) 120 {
-            : ( Vec u ) out ( vec_with_cap [u] / - n 2 2 )
-            : ~ i k 2
-            ~ < + k 1 n {
-                ( vec_push [u] out # u | << ( __pgw_unhex ( slice_byte w k ) ) 4 ( __pgw_unhex ( slice_byte w + k 1 ) ) )
-                = k + k 2
-            }
-            ^ @ ?( Vec u ) { T out }
-        } {}
-    } {}
-    ^ @ ?( Vec u ) { T ( slice_to_vec [u] w ) }
-}
-
-// A timestamp / timestamptz as microseconds since 1970-01-01 00:00 UTC
-// (a date as its midnight), binary or text (`YYYY-MM-DD[ HH:MM:SS[.f]][±HH[:MM]]`).
-@ pg_row_ts PgResult r i row i col → ?i {
-    : PgCellAt at ( __pg_cell r row col )
-    : i n . at len
-    ? < n 0 { ^ @ ?i { F 0 } } {}
-    : ( Slice u ) b ( slice_from_vec [u] . r data )
-    : i off . at off
-    : i oid . ( vec_at [PgCol] ( _pg_cols r ) col ) oid
-    ? == ( __pg_fmt r col ) 1 {
-        ? & | == oid PG_TIMESTAMP == oid PG_TIMESTAMPTZ == n 8 { ^ @ ?i { T + ( pgw_i64 b off ) PG_EPOCH_US } } {}
-        ? & == oid PG_DATE == n 4 { ^ @ ?i { T * + ( pgw_i32 b off ) PG_EPOCH_DAYS 86400000000 } } {}
-        ^ @ ?i { F 0 }
-    } {}
-    ^ ( pgw_parse_timestamp ( slice_window [u] b off n ) )
-}
-
-// A date as days since 1970-01-01 (a timestamp's day), binary or text.
-@ pg_row_date PgResult r i row i col → ?i {
-    : PgCellAt at ( __pg_cell r row col )
-    : i n . at len
-    ? < n 0 { ^ @ ?i { F 0 } } {}
-    : ( Slice u ) b ( slice_from_vec [u] . r data )
-    : i off . at off
-    ? & & == ( __pg_fmt r col ) 1 == . ( vec_at [PgCol] ( _pg_cols r ) col ) oid PG_DATE == n 4 {
-        ^ @ ?i { T + ( pgw_i32 b off ) PG_EPOCH_DAYS }
-    } {}
-    ?? ( pg_row_ts r row col ) {
-        T us → { ^ @ ?i { T ( __pgw_floor_div us 86400000000 ) } }
-        F → { ^ @ ?i { F 0 } }
-    }
-}
-
 // ── text forms ────────────────────────────────────────────────────
 // A whole view that is a decimal integer (an optional sign, digits) of 64
 // bits. F for any other, one that does not fit included.
@@ -793,30 +724,71 @@ $ `stdlib/std/arc.nu`
     ^ @ ?i { T ? neg x - 0 x }
 }
 
-// A whole view that is a number: digits with an optional point and
-// exponent, or NaN / Infinity / -Infinity (PostgreSQL's spellings).
-@ pgw_parse_float ( Slice u ) b → ?f {
+// How many decimal digits stand at `k`.
+@ __pgw_digit_run ( Slice u ) b i k → i {
     : i n ( slice_len [u] b )
-    ? == n 0 { ^ @ ?f { F 0.0 } } {}
-    : ~ i digits 0
-    : ~ i k 0
-    ~ < k n {
-        : i ch ( slice_byte b k )
-        ? & >= ch 48 <= ch 57 { = digits + digits 1 } {
-            ? | | | == ch 46 == ch 45 == ch 43 | | == ch 101 == ch 69 | | | == ch 73 == ch 110 == ch 102 | | | == ch 105 == ch 116 == ch 121 | | == ch 78 == ch 97 == ch 78 {} { ^ @ ?f { F 0.0 } }
-        }
-        = k + k 1
-    }
-    : i c0 ( slice_byte b ? | == ( slice_byte b 0 ) 45 == ( slice_byte b 0 ) 43 1 0 )
-    ? & == digits 0 & != c0 73 != c0 78 { ^ @ ?f { F 0.0 } } {}
-    ^ @ ?f { T ( slice_parse_float b ) }
+    : ~ i j k
+    ~ & < j n & >= ( slice_byte b j ) 48 <= ( slice_byte b j ) 57 { = j + j 1 }
+    ^ - j k
 }
 
-// `n` digits of `x` (zero-padded).
+// A whole view that is a number: a sign, digits with an optional point, an
+// exponent; or NaN, Infinity, -Infinity as PostgreSQL spells them. F for
+// any other, and for a number too large for a double.
+@ pgw_parse_float ( Slice u ) b → ?f {
+    : i n ( slice_len [u] b )
+    : ~ i k 0
+    ? & > n 0 | == ( slice_byte b 0 ) 45 == ( slice_byte b 0 ) 43 { = k 1 } {}
+    : ( Slice u ) rest ( slice_window [u] b k - n k )
+    ? | ( slice_bytes_eq rest ( slice_of_str `Infinity` ) ) & == k 0 ( slice_bytes_eq rest ( slice_of_str `NaN` ) ) { ^ @ ?f { T ( slice_parse_float b ) } } {}
+    : i whole ( __pgw_digit_run b k )
+    = k + k whole
+    : ~ i part 0
+    ? & < k n == ( slice_byte b k ) 46 {
+        = part ( __pgw_digit_run b + k 1 )
+        = k + + k 1 part
+    } {}
+    ? == + whole part 0 { ^ @ ?f { F 0.0 } } {}
+    ? & < k n | == ( slice_byte b k ) 101 == ( slice_byte b k ) 69 {
+        = k + k 1
+        ? & < k n | == ( slice_byte b k ) 45 == ( slice_byte b k ) 43 { = k + k 1 } {}
+        : i e ( __pgw_digit_run b k )
+        ? == e 0 { ^ @ ?f { F 0.0 } } {}
+        = k + k e
+    } {}
+    ? < k n { ^ @ ?f { F 0.0 } } {}
+    : f x ( slice_parse_float b )
+    ? | > x 1.7976931348623157e308 < x -1.7976931348623157e308 { ^ @ ?f { F 0.0 } } {}
+    ^ @ ?f { T x }
+}
+
+// Bytes from hex digits: a bytea as `\\x…`, or a uuid with its dashes.
+@ pgw_parse_hex ( Slice u ) b b uuid → ?( Vec u ) {
+    : i n ( slice_len [u] b )
+    ? & ! uuid | < n 2 | != ( slice_byte b 0 ) 92 != ( slice_byte b 1 ) 120 { ^ @ ?( Vec u ) { F } } {}
+    ? & uuid != n 36 { ^ @ ?( Vec u ) { F } } {}
+    : ( Vec u ) out ( vec_with_cap [u] / n 2 )
+    : ~ i k ? uuid 0 2
+    ~ < k n {
+        ? & uuid | | == k 8 == k 13 | == k 18 == k 23 {
+            ? != ( slice_byte b k ) 45 { ^ @ ?( Vec u ) { F } } {}
+            = k + k 1
+        } {}
+        ? >= + k 1 n { ^ @ ?( Vec u ) { F } } {}
+        : i hi ( __pgw_unhex ( slice_byte b k ) )
+        : i lo ( __pgw_unhex ( slice_byte b + k 1 ) )
+        ? | < hi 0 < lo 0 { ^ @ ?( Vec u ) { F } } {}
+        ( vec_push [u] out # u | << hi 4 lo )
+        = k + k 2
+    }
+    ^ @ ?( Vec u ) { T out }
+}
+
+// `x` in `n` digits or more (zero-padded).
 @ __pgw_push_digits String out i x i n → v {
     : ~ i d 1
     : ~ i k 1
-    ~ < k n { = d * d 10 = k + k 1 }
+    ~ | < k n >= / x d 10 { = d * d 10 = k + k 1 }
     : ~ i v x
     ~ > d 0 {
         ( string_push_char out + 48 / v d )
@@ -889,8 +861,12 @@ $ `stdlib/std/arc.nu`
 @ pgw_push_timestamp String out i us b tz → v {
     ? == us 9223372036854775807 { ( string_push_str out `infinity` ) ^ } {}
     ? == us - -9223372036854775807 1 { ( string_push_str out `-infinity` ) ^ } {}
-    : i days ( __pgw_floor_div us 86400000000 )
-    : i rest - us * days 86400000000
+    : i days ( pgw_floor_div us 86400000000 )
+    ( __pgw_push_moment out days - us * days 86400000000 tz )
+}
+
+// The day (since 2000-01-01), and the time of it in microseconds.
+@ __pgw_push_moment String out i days i rest b tz → v {
     : PgCivil c ( pgw_civil days )
     : b bc <= . c y 0
     ( __pgw_push_digits out ? bc - 1 . c y . c y 4 )
@@ -906,6 +882,7 @@ $ `stdlib/std/arc.nu`
 
 // `n` decimal digits at `k`, or -1.
 @ __pgw_digits_at ( Slice u ) b i k i n → i {
+    ? > + k n ( slice_len [u] b ) { ^ -1 } {}
     : ~ i v 0
     : ~ i j 0
     ~ < j n {
@@ -917,52 +894,95 @@ $ `stdlib/std/arc.nu`
     ^ v
 }
 
-// YYYY-MM-DD[( |T)HH:MM[:SS[.ffffff]]][Z|±HH[:MM]] → µs since 1970 UTC.
+// `:NN` at `k` with NN below 60: NN, or -1.
+@ __pgw_sixty ( Slice u ) b i k → i {
+    ? | >= k ( slice_len [u] b ) != ( slice_byte b k ) 58 { ^ -1 } {}
+    : i v ( __pgw_digits_at b + k 1 2 )
+    ^ ? > v 59 -1 v
+}
+
+// YYYY-MM-DD[( |T)HH:MM[:SS[.ffffff]][Z|±HH[:MM[:SS]]]][ BC], the server's
+// ISO style, → µs since 1970 UTC. All of the view has to be the time: F for
+// anything else, `infinity` and a time past 64 bits included.
 @ pgw_parse_timestamp ( Slice u ) b → ?i {
-    : i n ( slice_len [u] b )
-    ? < n 10 { ^ @ ?i { F 0 } } {}
-    : i y ( __pgw_digits_at b 0 4 )
-    : i mo ( __pgw_digits_at b 5 2 )
-    : i d ( __pgw_digits_at b 8 2 )
-    ? | | < y 0 < mo 1 | < d 1 | != ( slice_byte b 4 ) 45 != ( slice_byte b 7 ) 45 { ^ @ ?i { F 0 } } {}
-    : ~ i us * + ( pgw_days_from_civil y mo d ) PG_EPOCH_DAYS 86400000000
-    : ~ i k 10
-    ? & >= n 16 | == ( slice_byte b 10 ) 32 == ( slice_byte b 10 ) 84 {
-        : i hh ( __pgw_digits_at b 11 2 )
-        : i mi ( __pgw_digits_at b 14 2 )
-        ? | < hh 0 < mi 0 { ^ @ ?i { F 0 } } {}
-        = us + us * + * hh 60 mi 60000000
-        = k 16
-        ? & >= n 19 == ( slice_byte b 16 ) 58 {
-            : i ss ( __pgw_digits_at b 17 2 )
-            ? < ss 0 { ^ @ ?i { F 0 } } {}
-            = us + us * ss 1000000
-            = k 19
-            ? & < k n == ( slice_byte b k ) 46 {
-                = k + k 1
-                : ~ i scale 100000
-                ~ & < k n & >= ( slice_byte b k ) 48 <= ( slice_byte b k ) 57 {
-                    = us + us * - ( slice_byte b k ) 48 scale
-                    = scale / scale 10
-                    = k + k 1
-                }
-            } {}
+    : ?i bad @ ?i { F 0 }
+    : ~ i n ( slice_len [u] b )
+    : b bc & > n 3 ( slice_bytes_eq ( slice_window [u] b - n 3 3 ) ( slice_of_str ` BC` ) )
+    ? bc { = n - n 3 } {}
+    : i yd ( __pgw_digit_run b 0 )
+    ? | < yd 4 | > yd 6 < n + yd 6 { ^ bad } {}
+    : i yr ( __pgw_digits_at b 0 yd )
+    : i mo ( __pgw_digits_at b + yd 1 2 )
+    : i d ( __pgw_digits_at b + yd 4 2 )
+    ? | != ( slice_byte b yd ) 45 != ( slice_byte b + yd 3 ) 45 { ^ bad } {}
+    ? | < yr 1 | < mo 1 < d 1 { ^ bad } {}
+    : i y ? bc - 1 yr yr
+    : i pgdays ( pgw_days_from_civil y mo d )
+    // A day that is not in the calendar comes back as another one.
+    : PgCivil back ( pgw_civil pgdays )
+    ? | != . back y y | != . back m mo != . back d d { ^ bad } {}
+    : i days + pgdays PG_EPOCH_DAYS
+    // (The first day has no midnight in 64 bits, but a part of it is there.)
+    ? | < days - -1 PGW_MAX_DAYS > days PGW_MAX_DAYS { ^ bad } {}
+    // A midnight, UTC, and what comes on top: before 1970 the midnight is the
+    // one after the day.
+    : i day * ? < days 0 + days 1 days 86400000000
+    : ~ i us ? < days 0 -86400000000 0
+    : ~ i k + yd 6
+    ? == k n { ^ ( __pgw_sum day us ) } {}
+    ? & != ( slice_byte b k ) 32 != ( slice_byte b k ) 84 { ^ bad } {}
+    : i hh ( __pgw_digits_at b + k 1 2 )
+    : i mi ( __pgw_sixty b + k 3 )
+    ? | | < hh 0 > hh 23 < mi 0 { ^ bad } {}
+    = us + us * + * hh 60 mi 60000000
+    = k + k 6
+    ? & < k n == ( slice_byte b k ) 58 {
+        : i ss ( __pgw_sixty b k )
+        ? < ss 0 { ^ bad } {}
+        = us + us * ss 1000000
+        = k + k 3
+        ? & < k n == ( slice_byte b k ) 46 {
+            : i fd ( __pgw_digit_run b + k 1 )
+            ? | == fd 0 > fd 6 { ^ bad } {}
+            : ~ i frac ( __pgw_digits_at b + k 1 fd )
+            : ~ i w fd
+            ~ < w 6 { = frac * frac 10 = w + w 1 }
+            = us + us frac
+            = k + + k 1 fd
         } {}
     } {}
     ? < k n {
         : i sg ( slice_byte b k )
-        ? == sg 90 { ^ @ ?i { T us } } {}
-        ? | == sg 43 == sg 45 {
+        ? == sg 90 { = k + k 1 } {
+            ? & != sg 43 != sg 45 { ^ bad } {}
             : i oh ( __pgw_digits_at b + k 1 2 )
-            ? < oh 0 { ^ @ ?i { F 0 } } {}
-            : ~ i om 0
-            ? & < + k 4 n == ( slice_byte b + k 3 ) 58 { = om ( __pgw_digits_at b + k 4 2 ) } {}
-            ? < om 0 { ^ @ ?i { F 0 } } {}
-            : i shift * + * oh 60 om 60000000
-            ^ @ ?i { T ? == sg 43 - us shift + us shift }
-        } {}
+            // (The server's own bound is 15:59:59.)
+            ? | < oh 0 > oh 15 { ^ bad } {}
+            = k + k 3
+            : ~ i shift * oh 3600
+            ? & < k n == ( slice_byte b k ) 58 {
+                : i om ( __pgw_sixty b k )
+                ? < om 0 { ^ bad } {}
+                = shift + shift * om 60
+                = k + k 3
+                ? & < k n == ( slice_byte b k ) 58 {
+                    : i os ( __pgw_sixty b k )
+                    ? < os 0 { ^ bad } {}
+                    = shift + shift os
+                    = k + k 3
+                } {}
+            } {}
+            = us ? == sg 43 - us * shift 1000000 + us * shift 1000000
+        }
     } {}
-    ^ @ ?i { T us }
+    ? != k n { ^ bad } {}
+    ^ ( __pgw_sum day us )
+}
+
+// The two together, if 64 bits hold them.
+@ __pgw_sum i a i b → ?i {
+    ? | & > b 0 > a - 9223372036854775807 b & < b 0 < a - - -9223372036854775807 1 b { ^ @ ?i { F 0 } } {}
+    ^ @ ?i { T + a b }
 }
 
 @ __pgw_hex i nib → i { ^ ? < nib 10 + 48 nib + 87 nib }
@@ -971,7 +991,7 @@ $ `stdlib/std/arc.nu`
     ? & >= ch 48 <= ch 57 { ^ - ch 48 } {}
     ? & >= ch 97 <= ch 102 { ^ - ch 87 } {}
     ? & >= ch 65 <= ch 70 { ^ - ch 55 } {}
-    ^ 0
+    ^ -1
 }
 
 // A double as PostgreSQL writes one: the shortest digits that round-trip,

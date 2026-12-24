@@ -92,9 +92,23 @@ wire() {
     local pids=()
     build wire tests/wire_test.nu 1 & pids+=($!)
     build hostile tests/hostile_test.nu 1 & pids+=($!)
+    build config tests/config_test.nu 1 & pids+=($!)
+    refuses tests/refused_spawn.nu "NotSend\|not Send" & pids+=($!)
     join "${pids[@]}"
     limited "$WORK/wire"
     limited "$WORK/hostile"
+    limited "$WORK/config"
+}
+
+# A program the compiler has to refuse, and why.
+refuses() {
+    if nurl "$1" "$WORK/refused" >"$WORK/refused.log" 2>&1; then echo "FAIL $1 compiled" >&2; return 1; fi
+    if ! grep -q "$2" "$WORK/refused.log"; then
+        echo "FAIL $1 was refused for another reason" >&2
+        cat "$WORK/refused.log" >&2
+        return 1
+    fi
+    echo "refused $1"
 }
 
 # The README's first ```nurl block, compiled as a program of a project that
@@ -160,7 +174,8 @@ server_settings() {
 # status is tested by hand: errexit is off in a function an `if` calls.
 live_checks() {
     limited "$WORK/live" || { echo "FAIL live_test exited with $?"; return 1; }
-    local out url
+    limited "$WORK/session" || { echo "FAIL session_test exited with $?"; return 1; }
+    local out url rc
     out="$(PGPASSWORD="$PSQL_TEST_PASSWORD" limited "$WORK/psql" -h "$PSQL_TEST_HOST" -p "$PSQL_TEST_PORT" \
         -U "$PSQL_TEST_USER" -d "$PSQL_TEST_DB" --sslmode require -c "select 41 + 1 as answer")" ||
         { printf 'FAIL the command exited with an error\n%s\n' "$out"; return 1; }
@@ -168,8 +183,16 @@ live_checks() {
         *answer*42*"(1 row)"*) echo "ok   the command: -c over TLS" ;;
         *) printf 'FAIL the command: -c over TLS\n%s\n' "$out"; return 1 ;;
     esac
+    out="$("$WORK/psql" -h "$PSQL_TEST_HOST" -p "$PSQL_TEST_PORT" --sslmode verify-ful -c "select 1" 2>&1)" && rc=0 || rc=$?
+    if [ "$rc" = 2 ]; then echo "ok   the command: a misspelled sslmode is refused"
+    else printf 'FAIL the command: a misspelled sslmode, exit %s\n%s\n' "$rc" "$out"; return 1; fi
     url="postgres://$(url_part "$PSQL_TEST_USER"):$(url_part "$PSQL_TEST_PASSWORD")"
     url="$url@$PSQL_TEST_HOST:$PSQL_TEST_PORT/$(url_part "$PSQL_TEST_DB")?sslmode=require"
+    out="$(limited "$WORK/psql" "$url" -c "select 6 * 7")" || true
+    case "$out" in
+        *42*"(1 row)"*) echo "ok   the command: a URL, percent-encoded" ;;
+        *) printf 'FAIL the command: a URL, percent-encoded\n%s\n' "$out"; return 1 ;;
+    esac
     out="$(DATABASE_URL="$url" limited "$WORK/quickstart")" ||
         { printf "FAIL the README's quick start exited with an error\n%s\n" "$out"; return 1; }
     if [ "$out" = "$(printf "1 O'Brien\n2 O'Brien\n3 O'Brien")" ]; then
@@ -211,6 +234,7 @@ live() {
     fi
 
     build live tests/live_test.nu 1 & pids+=($!)
+    build session tests/session_test.nu 1 & pids+=($!)
     build psql src/main.nu & pids+=($!)
     build_quickstart & pids+=($!)
     join "${pids[@]}"

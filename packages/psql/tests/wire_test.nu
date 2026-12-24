@@ -12,6 +12,8 @@ $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `src/pgwire.nu`
+$ `src/query.nu`
+$ `src/row.nu`
 $ `stdlib/core/slice.nu`
 
 : ~ i g_fail 0
@@ -108,6 +110,52 @@ $ `stdlib/core/slice.nu`
     ^ ( pgw_render oid ( slice_from_vec [u] cell ) )
 }
 
+// A cell, with NULL and an error both F (a row that is not there too).
+@ cell_i PgResult r i row i col → ?i {
+    ? >= row . r nrows { ^ @ ?i { F 0 } } {}
+    ^ ?? ( pg_get_i ( pg_row r row ) col ) { T o → o F _ → @ ?i { F 0 } }
+}
+
+@ cell_f PgResult r i row i col → ?f {
+    ? >= row . r nrows { ^ @ ?f { F 0.0 } } {}
+    ^ ?? ( pg_get_f ( pg_row r row ) col ) { T o → o F _ → @ ?f { F 0.0 } }
+}
+
+@ cell_b PgResult r i row i col → ?b {
+    ? >= row . r nrows { ^ @ ?b { F F } } {}
+    ^ ?? ( pg_get_b ( pg_row r row ) col ) { T o → o F _ → @ ?b { F F } }
+}
+
+@ cell_s PgResult r i row i col → ?String {
+    ? >= row . r nrows { ^ @ ?String { F } } {}
+    ^ ?? ( pg_get_s ( pg_row r row ) col ) { T o → o F _ → @ ?String { F } }
+}
+
+@ cell_bytes PgResult r i row i col → ?( Vec u ) {
+    ? >= row . r nrows { ^ @ ?( Vec u ) { F } } {}
+    ^ ?? ( pg_get_bytes ( pg_row r row ) col ) { T o → o F _ → @ ?( Vec u ) { F } }
+}
+
+@ cell_ts PgResult r i row i col → ?i {
+    ? >= row . r nrows { ^ @ ?i { F 0 } } {}
+    ^ ?? ( pg_get_ts ( pg_row r row ) col ) { T o → o F _ → @ ?i { F 0 } }
+}
+
+@ cell_date PgResult r i row i col → ?i {
+    ? >= row . r nrows { ^ @ ?i { F 0 } } {}
+    ^ ?? ( pg_get_date ( pg_row r row ) col ) { T o → o F _ → @ ?i { F 0 } }
+}
+
+@ null_at PgResult r i row i col → b { ^ ?? ( pg_is_null ( pg_row r row ) col ) { T x → x F _ → F } }
+
+@ ts_is s text i want → v { ( ok text ( opt_i_is ( pgw_parse_timestamp ( slice_of_str text ) ) want ) ) }
+
+@ no_ts s text → v { ( ok text ?? ( pgw_parse_timestamp ( slice_of_str text ) ) { T _ → F F → T } ) }
+
+@ fl s text b want → v { ( ok text == want ?? ( pgw_parse_float ( slice_of_str text ) ) { T _ → T F → F } ) }
+
+@ no_hex s text b uuid → b { ^ ?? ( pgw_parse_hex ( slice_of_str text ) uuid ) { T _ → F F → T } }
+
 @ main → i {
     // ── frontend messages ──
     : ( Vec u ) q ( vec_new [u] )
@@ -140,8 +188,12 @@ $ `stdlib/core/slice.nu`
     : ( Vec i ) rf ( vec_new [i] )
     ( vec_push [i] rf 1 )
     : ( Vec u ) bd ( vec_new [u] )
-    ( pgw_bind bd `` `s1` ps oids rf )
+    ( pgw_bind_vec bd `` `s1` ps oids rf )
     ( ok `Bind typed parameters` ( bytes_are bd `66 0 0 0 68 0 115 49 0 0 6 0 1 0 0 0 0 0 1 0 1 0 0 0 6 0 0 0 4 0 0 0 42 0 0 0 2 104 105 255 255 255 255 0 0 0 8 63 248 0 0 0 0 0 0 0 0 0 1 1 0 0 0 1 55 0 1 0 1` ) )
+
+    : ( Vec u ) bl ( vec_new [u] )
+    ( pgw_bind bl `` `s1` @ PgArgs { PgArgList [PgVal | ( pg_i 42 ) ( pg_s `hi` ) ( pg_null ) ( pg_f 1.5 ) ( pg_b T ) ( pg_i 7 )] } oids rf )
+    ( ok `Bind of a slice literal: the same bytes` ( slice_bytes_eq ( slice_from_vec [u] bl ) ( slice_from_vec [u] bd ) ) )
 
     // The format a value takes, per inferred type.
     ( ok `int into int2 in range: binary` == ( pgw_param_fmt @ PgVal { PgInt 300 } PG_INT2 ) 1 )
@@ -149,6 +201,13 @@ $ `stdlib/core/slice.nu`
     ( ok `int into numeric: text` == ( pgw_param_fmt @ PgVal { PgInt 1 } PG_NUMERIC ) 0 )
     ( ok `text into anything: text` == ( pgw_param_fmt @ PgVal { PgText ( string_from `x` ) } PG_INT4 ) 0 )
     ( ok `16 bytes into uuid: binary` == ( pgw_param_fmt @ PgVal { PgBytes ( vec_zeroed [u] 16 ) } PG_UUID ) 1 )
+    ( ok `timestamp before what the binary form holds: text` & == ( pgw_param_fmt @ PgVal { PgTimestamp -9222425352054775808 } PG_TIMESTAMP ) 0 == ( pgw_param_fmt @ PgVal { PgTimestamp -9222425352054775807 } PG_TIMESTAMP ) 1 )
+    : ( Vec u ) early ( vec_new [u] )
+    ( pgw_put_param early @ PgVal { PgTimestamp - -9223372036854775807 1 } PG_TIMESTAMPTZ )
+    ( ok `…and it is the right one` ( slice_bytes_eq ( slice_window [u] ( slice_from_vec [u] early ) 4 - ( vec_len [u] early ) 4 ) ( slice_of_str `290309-12-21 19:59:05.224192+00 BC` ) ) )
+    ( ok `the last date that a time holds: binary, the next: text` & & == ( pgw_param_fmt @ PgVal { PgDate 106762948 } PG_TIMESTAMP ) 1 == ( pgw_param_fmt @ PgVal { PgDate 106762949 } PG_TIMESTAMPTZ ) 0 == ( pgw_param_fmt @ PgVal { PgDate 106762949 } PG_DATE ) 1 )
+    ( ok `the first date that a time holds: binary, the one before: text` & == ( pgw_param_fmt @ PgVal { PgDate -106741034 } PG_TIMESTAMP ) 1 == ( pgw_param_fmt @ PgVal { PgDate -106741035 } PG_TIMESTAMP ) 0 )
+    ( ok `date past what a date holds: text` == ( pgw_param_fmt @ PgVal { PgDate 4294967296 } PG_DATE ) 0 )
     ( ok `timestamp into timestamptz: binary` == ( pgw_param_fmt @ PgVal { PgTimestamp 0 } PG_TIMESTAMPTZ ) 1 )
     : ( Vec u ) tsv ( vec_new [u] )
     ( pgw_put_param tsv @ PgVal { PgTimestamp 946684800000001 } PG_TIMESTAMPTZ )
@@ -158,7 +217,7 @@ $ `stdlib/core/slice.nu`
     ( ok `date binary is days since 2000` ( bytes_are dv `0 0 0 4 0 0 0 1` ) )
     : ( Vec u ) tt ( vec_new [u] )
     ( pgw_put_param tt @ PgVal { PgTimestamp 1709210096500000 } PG_TEXT )
-    ( ok `timestamp into text: its text form` ( bytes_are tt `0 0 0 21 50 48 50 52 45 48 50 45 50 57 32 49 50 58 51 52 58 53 54 46 53` ) )
+    ( ok `timestamp into text: its text form, in UTC` ( bytes_are tt `0 0 0 24 50 48 50 52 45 48 50 45 50 57 32 49 50 58 51 52 58 53 54 46 53 43 48 48` ) )
 
     // ── framing ──
     : ( Vec u ) fr ( vec_new [u] )
@@ -198,14 +257,14 @@ $ `stdlib/core/slice.nu`
     ( ok `collect: column names` & ( str_is ( pg_result_col res 0 ) `id` ) ( str_is ( pg_result_col res 1 ) `name` ) )
     ( ok `collect: column type` == ( pg_result_col_type res 0 ) PG_INT4 )
     ( ok `collect: column by name` ( opt_i_is ( pg_result_col_index res `name` ) 1 ) )
-    ( ok `row_i binary negative` ( opt_i_is ( pg_row_i res 0 0 ) -7 ) )
-    ( ok `row_i binary` ( opt_i_is ( pg_row_i res 1 0 ) 1000000 ) )
-    ( ok `row_s text` ( opt_str_is ( pg_row_s res 0 1 ) `ann` ) )
-    ( ok `row_s of a binary int renders it` ( opt_str_is ( pg_row_s res 0 0 ) `-7` ) )
-    ( ok `NULL is F` ?? ( pg_row_s res 1 1 ) { T _ → F F → T } )
-    ( ok `is_null` & ( pg_row_is_null res 1 1 ) ! ( pg_row_is_null res 0 1 ) )
-    ( ok `text that is no integer is F` ?? ( pg_row_i res 0 1 ) { T _ → F F → T } )
-    ( ok `outside the table is F` ?? ( pg_row_i res 5 0 ) { T _ → F F → T } )
+    ( ok `row_i binary negative` ( opt_i_is ( cell_i res 0 0 ) -7 ) )
+    ( ok `row_i binary` ( opt_i_is ( cell_i res 1 0 ) 1000000 ) )
+    ( ok `row_s text` ( opt_str_is ( cell_s res 0 1 ) `ann` ) )
+    ( ok `row_s of a binary int renders it` ( opt_str_is ( cell_s res 0 0 ) `-7` ) )
+    ( ok `NULL is F` ?? ( cell_s res 1 1 ) { T _ → F F → T } )
+    ( ok `is_null` & ( null_at res 1 1 ) ! ( null_at res 0 1 ) )
+    ( ok `text that is no integer is F` ?? ( cell_i res 0 1 ) { T _ → F F → T } )
+    ( ok `outside the table is F` ?? ( cell_i res 5 0 ) { T _ → F F → T } )
     ( ok `tag` ( str_is ( pg_result_tag res ) `SELECT 2` ) )
     ( ok `affected` == ( pg_result_affected res ) 2 )
 
@@ -274,41 +333,43 @@ $ `stdlib/core/slice.nu`
 
     // ── binary decoders and renderers ──
     : PgResult rs ( one_cell PG_INT2 ( cell_of 65535 2 ) )
-    ( ok `int2 -1` ( opt_i_is ( pg_row_i rs 0 0 ) -1 ) )
+    ( ok `int2 -1` ( opt_i_is ( cell_i rs 0 0 ) -1 ) )
     : PgResult r8 ( one_cell PG_INT8 ( cell_of -9223372036854775807 8 ) )
-    ( ok `int8 near min` ( opt_i_is ( pg_row_i r8 0 0 ) -9223372036854775807 ) )
+    ( ok `int8 near min` ( opt_i_is ( cell_i r8 0 0 ) -9223372036854775807 ) )
     : PgResult rf8 ( one_cell PG_FLOAT8 ( cell_of 4609434218613702656 8 ) )
-    ( ok `float8 1.5` ?? ( pg_row_f rf8 0 0 ) { T x → == x 1.5 F → F } )
-    ( ok `float8 renders` ( opt_str_is ( pg_row_s rf8 0 0 ) `1.5` ) )
+    ( ok `float8 1.5` ?? ( cell_f rf8 0 0 ) { T x → == x 1.5 F → F } )
+    ( ok `float8 renders` ( opt_str_is ( cell_s rf8 0 0 ) `1.5` ) )
     : PgResult rf4 ( one_cell PG_FLOAT4 ( cell_of 1036831949 4 ) )
-    ( ok `float4 0.1 renders shortest` ( opt_str_is ( pg_row_s rf4 0 0 ) `0.1` ) )
-    ( ok `float4 0.1 as f` ?? ( pg_row_f rf4 0 0 ) { T x → & > x 0.0999999 < x 0.1000001 F → F } )
+    ( ok `float4 0.1 renders shortest` ( opt_str_is ( cell_s rf4 0 0 ) `0.1` ) )
+    ( ok `float4 0.1 as f` ?? ( cell_f rf4 0 0 ) { T x → & > x 0.0999999 < x 0.1000001 F → F } )
     ( ok `float8 NaN` ( str_is ( render PG_FLOAT8 ( cell_of 9221120237041090560 8 ) ) `NaN` ) )
     ( ok `float8 -Infinity` ( str_is ( render PG_FLOAT8 ( cell_of -4503599627370496 8 ) ) `-Infinity` ) )
     : PgResult rb ( one_cell PG_BOOL ( cell_of 1 1 ) )
-    ( ok `bool` ?? ( pg_row_b rb 0 0 ) { T x → x F → F } )
-    ( ok `bool renders t` ( opt_str_is ( pg_row_s rb 0 0 ) `t` ) )
+    ( ok `bool` ?? ( cell_b rb 0 0 ) { T x → x F → F } )
+    ( ok `bool renders t` ( opt_str_is ( cell_s rb 0 0 ) `t` ) )
     : ( Vec u ) uu ( vec_new [u] )
     ( be uu 81985529216486895 8 ) ( be uu -81985529216486896 8 )
     ( ok `uuid renders` ( str_is ( render PG_UUID uu ) `01234567-89ab-cdef-fedc-ba9876543210` ) )
     // 2024-02-29 12:34:56.5 = 762525296500000 µs after 2000-01-01.
     ( ok `timestamp renders` ( str_is ( render PG_TIMESTAMP ( cell_of 762525296500000 8 ) ) `2024-02-29 12:34:56.5` ) )
     ( ok `timestamptz renders in UTC` ( str_is ( render PG_TIMESTAMPTZ ( cell_of 0 8 ) ) `2000-01-01 00:00:00+00` ) )
+    ( ok `timestamp in a year of five and of six digits` & ( str_is ( render PG_TIMESTAMP ( cell_of 252455616000000000 8 ) ) `10000-01-01 00:00:00` ) ( str_is ( render PG_TIMESTAMP ( cell_of 9223371331199999999 8 ) ) `294276-12-31 23:59:59.999999` ) )
+    ( ok `date in a year of seven digits` ( str_is ( render PG_DATE ( cell_of 2145031948 4 ) ) `5874897-12-31` ) )
     ( ok `timestamp before 2000` ( str_is ( render PG_TIMESTAMP ( cell_of -1 8 ) ) `1999-12-31 23:59:59.999999` ) )
     ( ok `timestamp infinity` ( str_is ( render PG_TIMESTAMP ( cell_of 9223372036854775807 8 ) ) `infinity` ) )
     : PgResult rts ( one_cell PG_TIMESTAMPTZ ( cell_of 762525296500000 8 ) )
-    ( ok `row_ts is unix microseconds` ( opt_i_is ( pg_row_ts rts 0 0 ) 1709210096500000 ) )
-    ( ok `row_date of a timestamp` ( opt_i_is ( pg_row_date rts 0 0 ) 19782 ) )
+    ( ok `row_ts is unix microseconds` ( opt_i_is ( cell_ts rts 0 0 ) 1709210096500000 ) )
+    ( ok `row_date of a timestamp` ( opt_i_is ( cell_date rts 0 0 ) 19782 ) )
     ( ok `date renders` ( str_is ( render PG_DATE ( cell_of 8825 4 ) ) `2024-02-29` ) )
     ( ok `date BC` ( str_is ( render PG_DATE ( cell_of -730120 4 ) ) `0001-12-31 BC` ) )
     : PgResult rdt ( one_cell PG_DATE ( cell_of 8825 4 ) )
-    ( ok `row_date is unix days` ( opt_i_is ( pg_row_date rdt 0 0 ) 19782 ) )
+    ( ok `row_date is unix days` ( opt_i_is ( cell_date rdt 0 0 ) 19782 ) )
     ( ok `time renders` ( str_is ( render PG_TIME ( cell_of 45296000001 8 ) ) `12:34:56.000001` ) )
     : ( Vec u ) by ( vec_new [u] )
     ( vec_push [u] by # u 0 ) ( vec_push [u] by # u 171 ) ( vec_push [u] by # u 255 )
     ( ok `bytea renders` ( str_is ( render PG_BYTEA by ) `\\x00abff` ) )
     : PgResult rby ( one_cell PG_BYTEA by )
-    ( ok `row_bytes binary` ?? ( pg_row_bytes rby 0 0 ) { T v → ( bytes_are v `0 171 255` ) F → F } )
+    ( ok `row_bytes binary` ?? ( cell_bytes rby 0 0 ) { T v → ( bytes_are v `0 171 255` ) F → F } )
 
     // ── text forms ──
     ( ok `parse_int` ( opt_i_is ( pgw_parse_int ( slice_of_str `-42` ) ) -42 ) )
@@ -325,10 +386,43 @@ $ `stdlib/core/slice.nu`
     ( ok `parse_float rejects 1.2.x` ?? ( pgw_parse_float ( slice_of_str `1x` ) ) { T _ → F F → T } )
     ( ok `parse_timestamp` ( opt_i_is ( pgw_parse_timestamp ( slice_of_str `2024-02-29 12:34:56.5` ) ) 1709210096500000 ) )
     ( ok `parse_timestamp with offset` ( opt_i_is ( pgw_parse_timestamp ( slice_of_str `2024-02-29 14:34:56.5+02` ) ) 1709210096500000 ) )
+    ( ts_is `2024-01-01 00:00:00+15:59:59` 1704009601000000 )
+    ( no_ts `2024-01-01 00:00:00+16` )
+    ( no_ts `2024-01-01 00:00:00-99` )
     ( ok `parse_timestamp date only` ( opt_i_is ( pgw_parse_timestamp ( slice_of_str `1970-01-02` ) ) 86400000000 ) )
     ( ok `parse_timestamp rejects garbage` ?? ( pgw_parse_timestamp ( slice_of_str `2024/02/29` ) ) { T _ → F F → T } )
     ( ok `float text` ( str_is ( pgw_float_text 0.25 ) `0.25` ) )
     ( ok `civil round trip` == ( pgw_days_from_civil 2024 2 29 ) 8825 )
+
+    // ── text that is almost a value ──
+    ( ts_is `1970-01-01` 0 ) ( ts_is `1970-01-01 00:00:01` 1000000 ) ( ts_is `1969-12-31 23:59:59.999999` -1 )
+    ( ts_is `2024-02-29 12:34:56.5+00` 1709210096500000 ) ( ts_is `2024-02-29T14:34:56.5+02:00` 1709210096500000 )
+    ( ts_is `2024-02-29 12:34Z` 1709210040000000 ) ( ts_is `1900-01-01 00:00:00+01:39:49` -2208994789000000 )
+    ( ts_is `10000-01-01` 253402300800000000 ) ( ts_is `0001-01-01 BC` -62167219200000000 ) ( ts_is `0044-03-15 BC` -63517824000000000 )
+    // The last and the first microsecond that 64 bits hold, and beyond them.
+    ( ts_is `294247-01-10 04:00:54.775807` 9223372036854775807 ) ( ts_is `294247-01-10 05:00:54.775807+01` 9223372036854775807 )
+    ( no_ts `294247-01-10 04:00:54.775808` ) ( no_ts `294247-01-09 23:59:59-15` ) ( no_ts `294247-01-11` )
+    ( ts_is `290309-12-22 00:00:00 BC` -9223372022400000000 ) ( no_ts `290309-12-22 00:00:00+15 BC` )
+    ( ts_is `290309-12-22 00:00:05.224192+04:01 BC` - -9223372036854775807 1 ) ( no_ts `290309-12-22 00:00:05.224191+04:01 BC` )
+    ( ts_is `290309-12-21 19:59:05.224192 BC` - -9223372036854775807 1 ) ( no_ts `290309-12-21 19:59:05.224191 BC` ) ( ts_is `290309-12-21 23:59:59.999999 BC` -9223372022400000001 )
+    ( no_ts `290309-12-21 BC` ) ( no_ts `290309-12-20 23:59:59-15 BC` ) ( ts_is `1969-12-31` -86400000000 ) ( ts_is `1969-12-31 23:00:00-02` 3600000000 )
+    : PgResult last ( one_cell PG_DATE ( cell_of 106741034 4 ) )
+    ( ok `date: the last one with a time` ( opt_i_is ( cell_ts last 0 0 ) 9223372022400000000 ) )
+    : PgResult past ( one_cell PG_DATE ( cell_of 106741035 4 ) )
+    ( ok `date: the next has none` ?? ( pg_get_ts ( pg_row past 0 ) 0 ) { T _ → F F _ → T } )
+    ( no_ts `` ) ( no_ts `infinity` ) ( no_ts `-infinity` ) ( no_ts `2023-02-29` ) ( no_ts `2024-13-01` ) ( no_ts `2024-00-01` )
+    ( no_ts `2024-04-31` ) ( no_ts `0000-01-01` ) ( no_ts `2024-01-01 ` ) ( no_ts `2024-01-01 24:00` ) ( no_ts `2024-01-01 12` )
+    ( no_ts `2024-01-01 12:60` ) ( no_ts `2024-01-01 12:00:61` ) ( no_ts `2024-01-01 12:00:00.` ) ( no_ts `2024-01-01 12:00:00.1234567` )
+    ( no_ts `2024-01-01 12:00:00 CET` ) ( no_ts `2024-01-01 12:00:00+` ) ( no_ts `2024-01-01 12:00:00+2` ) ( no_ts `2024-01-01x` )
+    ( no_ts `01/02/2024` ) ( no_ts `294277-01-01` ) ( no_ts `2024-1-1` ) ( no_ts `2024-01-01 12:00:00+02:0` )
+    ( fl `1.5` T ) ( fl `-.5` T ) ( fl `5.` T ) ( fl `1e10` T ) ( fl `1E-3` T ) ( fl `NaN` T ) ( fl `Infinity` T ) ( fl `-Infinity` T )
+    ( fl `` F ) ( fl `-` F ) ( fl `.` F ) ( fl `1-2` F ) ( fl `1e` F ) ( fl `1e+` F ) ( fl `1.2.3` F ) ( fl `1 ` F ) ( fl `-NaN` F )
+    ( fl `Inf1` F ) ( fl `1,5` F ) ( fl `1e999` F ) ( fl `-1e999` F ) ( fl `0x10` F )
+    ( ok `hex: a bytea` ?? ( pgw_parse_hex ( slice_of_str `\\x00abFF` ) F ) { T v → ( bytes_are v `0 171 255` ) F → F } )
+    ( ok `hex: none at all` ?? ( pgw_parse_hex ( slice_of_str `\\x` ) F ) { T v → == ( vec_len [u] v ) 0 F → F } )
+    ( ok `hex: half a byte, a wrong digit, the escape format` & & ( no_hex `\\x0` F ) ( no_hex `\\x0g` F ) ( no_hex `abc` F ) )
+    ( ok `hex: a uuid` ?? ( pgw_parse_hex ( slice_of_str `00000000-0000-0000-0000-0000000000ff` ) T ) { T v → & == ( vec_len [u] v ) 16 == # i ( vec_at [u] v 15 ) 255 F → F } )
+    ( ok `hex: a uuid without its dashes, or with one astray` & ( no_hex `000000000000000000000000000000ff` T ) ( no_hex `0000000-00000-0000-0000-0000000000ff` T ) )
 
     ? > g_fail 0 {
         ( nurl_print ( nurl_str_int g_fail ) ) ( nurl_print ` FAILED\n` )
