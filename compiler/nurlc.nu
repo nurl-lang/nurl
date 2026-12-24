@@ -22882,9 +22882,11 @@ unsafe @ eng_byte s w i k → i {
                 // (…or out of a local's field: codegen empties the field
                 // there too - a null handle, no empty Vec - and a push
                 // through it writes to address 0; h979, AGORA-877)
+                // (…or out of a parameter's this function takes over, declared
+                // `sink` or not.)
                 // (Not through a payload: a program enum's arm works on a
                 // copy of it, h231, and an option's is marked above.)
-                ? & ! mark == rown OW_O {
+                ? ! mark {
                     : ~ b viapay F
                     : ~ i q path
                     ~ != q 0 { ? ( ee_is_pay ( ep_last q ) ) { = viapay T } {} = q ( ep_parent q ) }
