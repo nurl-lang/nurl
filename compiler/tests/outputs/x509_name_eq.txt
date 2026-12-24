@@ -29,6 +29,8 @@ two of one type, the same bytes: ok
 …once and twice: ok
 …three, another one twice: ok
 …three, the same one twice: ok
+sixteen the other way round: ok
+seventeen: ok
 the empty name: ok
 …and another: ok
 a character across two values: ok

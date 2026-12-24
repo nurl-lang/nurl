@@ -26,7 +26,7 @@ $ `stdlib/std/x509.nu`
     : ( Vec u ) out ( vec_new [u] )
     ( vec_push [u] out # u tag )
     : i n ( vec_len [u] content )
-    ? >= n 128 { ( vec_push [u] out # u 130 ) ( vec_push [u] out # u >> n 8 ) } {}
+    ? >= n 256 { ( vec_push [u] out # u 130 ) ( vec_push [u] out # u >> n 8 ) } { ? >= n 128 { ( vec_push [u] out # u 129 ) } {} }
     ( vec_push [u] out # u & n 255 )
     ( bytes_extend_bytes out content )
     ^ out
@@ -102,6 +102,20 @@ $ `stdlib/std/x509.nu`
     ( differ `…once and twice` ( one ( join a u ) ) ( one ( join a a ) ) )
     ( differ `…three, another one twice` ( one ( join a ( join a u ) ) ) ( one ( join a ( join u u ) ) ) )
     ( same `…three, the same one twice` ( one ( join a ( join a u ) ) ) ( one ( join u ( join a2 a ) ) ) )
+
+    // Sixteen attributes are compared, seventeen are not looked into: the
+    // limit is on the work a peer can ask for.
+    : ~ ( Vec u ) many ( vec_new [u] )
+    : ~ ( Vec u ) back ( vec_new [u] )
+    : ~ i n 0
+    ~ < n 16 {
+        : ( Vec u ) next ( attr CN UTF8 ( nurl_str_int n ) )
+        = many ( join many next )
+        = back ( join next back )
+        = n + n 1
+    }
+    ( same `sixteen the other way round` ( one many ) ( one back ) )
+    ( differ `seventeen` ( one ( join many a ) ) ( one ( join many a ) ) )
 
     ( same `the empty name` ( name ( vec_new [u] ) ) ( name ( vec_new [u] ) ) )
     ( differ `…and another` ( name ( vec_new [u] ) ) example )

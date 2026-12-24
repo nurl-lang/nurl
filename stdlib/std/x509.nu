@@ -592,8 +592,23 @@ $ `stdlib/std/utf8.nu`
     ^ @ __NameAttr { kind value }
 }
 
-// How many attributes of the RDN `a` say what `x` does; -1 when one of them is
-// malformed.
+// How many attributes the RDN `a` has; -1 when it is no SET, one of them is
+// malformed, or there are more than 16. Looks at no value.
+@ __name_count ( Vec u ) va DerTlv a → i {
+    ? | == . a ok 0 != . a tag 49 { ^ -1 } {}
+    : i end + . a start . a len
+    : ~ i count 0
+    : ~ i p . a start
+    ~ < p end {
+        : DerTlv t ( __der_strict_at va p end )
+        ? | == . . ( __name_attr va t ) value ok 0 == count 16 { ^ -1 } {}
+        = count + count 1
+        = p + . t start . t len
+    }
+    ^ count
+}
+
+// How many attributes of the RDN `a` say what `x` does.
 @ __name_times ( Vec u ) vx __NameAttr x ( Vec u ) va DerTlv a → i {
     : ( Slice u ) dx ( slice_from_vec [u] vx )
     : ( Slice u ) da ( slice_from_vec [u] va )
@@ -603,7 +618,6 @@ $ `stdlib/std/utf8.nu`
     ~ < p end {
         : DerTlv t ( __der_strict_at va p end )
         : __NameAttr y ( __name_attr va t )
-        ? == . . y value ok 0 { ^ -1 } {}
         ? ( __name_bytes_eq dx . x kind da . y kind ) {
             : b text & ( __name_is_text . . x value tag ) ( __name_is_text . . y value tag )
             ? ? text ( __name_text_eq dx . x value da . y value ) ( __name_bytes_eq dx . x value da . y value ) { = times + times 1 } {}
@@ -613,31 +627,23 @@ $ `stdlib/std/utf8.nu`
     ^ times
 }
 
-// How many attributes the RDN `a` has, each of them as often in `b2` as in
-// `a`; -1 when one is not, or is malformed, or there are more than 16.
-@ __name_rdn_in ( Vec u ) va DerTlv a ( Vec u ) vb DerTlv b2 → i {
+// Are two RDNs the same set: as many attributes, each of them as often in one
+// as in the other? They are counted first, and at most 16 are compared, so
+// the time is linear in the text whatever a peer sends.
+@ __name_rdn_eq ( Vec u ) va DerTlv a ( Vec u ) vb DerTlv b2 → b {
+    : i count ( __name_count va a )
+    ? | < count 1 != count ( __name_count vb b2 ) { ^ F } {}
     : i end + . a start . a len
-    : ~ i count 0
     : ~ i p . a start
     ~ < p end {
         : DerTlv t ( __der_strict_at va p end )
         : __NameAttr x ( __name_attr va t )
-        ? | == . . x value ok 0 == count 16 { ^ -1 } {}
         // (Malformed text is not even once in its own RDN.)
         : i times ( __name_times va x va a )
-        ? | < times 1 != times ( __name_times va x vb b2 ) { ^ -1 } {}
-        = count + count 1
+        ? | < times 1 != times ( __name_times va x vb b2 ) { ^ F } {}
         = p + . t start . t len
     }
-    ^ count
-}
-
-// Are two RDNs the same set: as many attributes, each as often in the other?
-// (At most 16, so the time is linear in the text whatever a peer sends.)
-@ __name_rdn_eq ( Vec u ) va DerTlv a ( Vec u ) vb DerTlv b2 → b {
-    ? | | | == . a ok 0 == . b2 ok 0 != . a tag 49 != . b2 tag 49 { ^ F } {}
-    : i count ( __name_rdn_in va a vb b2 )
-    ^ & > count 0 == count ( __name_rdn_in vb b2 va a )
+    ^ T
 }
 
 @ x509_name_eq ( Vec u ) a ( Vec u ) b2 → b {
