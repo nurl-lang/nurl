@@ -17,6 +17,7 @@
 
 $ `stdlib/std/atomic.nu`
 $ `stdlib/std/pool.nu`
+$ `cancel.nu`
 $ `conn.nu`
 $ `copyio.nu`
 $ `pool.nu`
@@ -33,7 +34,7 @@ $ `pool.nu`
 
 % PgSource PgConfig {
     @ pg_session PgConfig self → !PgSession PgError {
-        : PgConn c \ ( pg_connect self )
+        : PgConn c \ ( _pg_connect self )
         ^ @ !PgSession PgError { T @ PgSession { c @ ?( Pooled PgConn PgError ) { F } } }
     }
 }
@@ -66,6 +67,43 @@ $ `pool.nu`
         ? != effect 0 { ( _pg_mark . self conn ) } {}
         ^ ( _pg_many . self conn sql sets )
     }
+}
+
+// ── limits ────────────────────────────────────────────────────────
+// What a session or a transaction runs can be ended early. The server is
+// asked to stop it, and its error is PgTimeout or PgCancelled; the connection
+// is as good as after any other error, unless the server did not answer. A
+// request that finished all the same has its answer, and no error.
+//
+// The limits are the session's until they are changed, for each call anew: a
+// query, a batch of them, some rows of a stream, a piece of a COPY. The ones
+// set in a transaction's or a savepoint's closure end with it.
+% PgLimited [C] {
+    // At most `ms` milliseconds for each call, 0 for no limit.
+    @ pg_set_timeout C self i ms → v
+
+    // End what is running, and refuse what comes after, once `stop` is used.
+    @ pg_set_stop C self PgStop stop → v
+
+    @ pg_unset_stop C self → v
+}
+
+@ __pg_set_ms PgConn h i ms → v {
+    : PgLimits l ( _pg_limits_of h )
+    ( _pg_limits_set h @ PgLimits { ? < ms 0 0 ms . l watched ( PgStop_share . l stop ) . l own_ms } )
+}
+
+@ __pg_set_stop PgConn h b watched PgStop stop → v {
+    : PgLimits l ( _pg_limits_of h )
+    ( _pg_limits_set h @ PgLimits { . l ms watched ( PgStop_share stop ) . l own_ms } )
+}
+
+% PgLimited PgSession {
+    @ pg_set_timeout PgSession self i ms → v { ( __pg_set_ms . self conn ms ) }
+
+    @ pg_set_stop PgSession self PgStop stop → v { ( __pg_set_stop . self conn T stop ) }
+
+    @ pg_unset_stop PgSession self → v { ( __pg_set_stop . self conn F ( pg_stop_new ) ) }
 }
 
 // Several statements in one text, without values, as one round trip. The
@@ -112,6 +150,7 @@ $ `pool.nu`
     i id
     i outer  // the scope around it, 0 none
     Atomic now
+    PgLimits limits  // the ones before it: what the closure set goes with it
 }
 
 % Drop PgTxnGuard {
@@ -123,8 +162,9 @@ $ `pool.nu`
             : String undo ( string_from `ROLLBACK` )
             ? != . g outer 0 { ( __pg_mark_sql undo ` TO SAVEPOINT ` . g id ) ( __pg_mark_sql undo `; RELEASE SAVEPOINT ` . g id ) } {}
             // An error here is a lost connection, which rolls back by itself.
-            ?? ( _pg_script . g conn ( string_data undo ) ) { T _ → {} F _ → {} }
+            ?? ( _pg_script_way . g conn ( string_data undo ) 2 ) { T _ → {} F _ → {} }
         } {}
+        ( _pg_limits_set . g conn ( _pg_limits_clone . g limits ) )
     }
 }
 
@@ -159,6 +199,20 @@ $ `pool.nu`
 
 @ _pg_txn_misuse PgTxn t s wrong → PgError { ^ ( _pg_txn_error t ( pg_error_text # PgErrKind PgMisuse wrong ) ) }
 
+// Nothing on a transaction that has ended: its connection may be another's.
+% PgLimited PgTxn {
+    @ pg_set_timeout PgTxn self i ms → v { ? ( __pg_live self ) { ( __pg_set_ms . self conn ms ) } {} }
+
+    @ pg_set_stop PgTxn self PgStop stop → v { ? ( __pg_live self ) { ( __pg_set_stop . self conn T stop ) } {} }
+
+    @ pg_unset_stop PgTxn self → v { ? ( __pg_live self ) { ( __pg_set_stop . self conn F ( pg_stop_new ) ) } {} }
+}
+
+@ __pg_live PgTxn t → b {
+    : i now ( atomic_load . t now )
+    ^ == ? < now 0 - 0 now now . t id
+}
+
 % PgRun PgTxn {
     @ pg_run PgTxn self s sql PgArgs args → !PgResult PgError {
         : i effect ( _pg_effect sql )
@@ -187,7 +241,7 @@ $ `pool.nu`
 @ __pg_scope [R] PgTxn t i outer s begin s commit ( @ !R PgError PgTxn ) body → !R PgError {
     ?? ( _pg_script . t conn begin ) { T _ → {} F e → { ^ @ !R PgError { F ( pg_error_undone e ) } } }
     ( atomic_store . t now . t id )
-    : PgTxnGuard g @ PgTxnGuard { ( PgConn_share . t conn ) . t id outer ( Atomic_share . t now ) }
+    : PgTxnGuard g @ PgTxnGuard { ( PgConn_share . t conn ) . t id outer ( Atomic_share . t now ) ( _pg_limits_of . t conn ) }
     ( _pg_set_scoped . g conn T )
     : R out \ ( body t )
     // A COPY the closure let out unfinished ends here: one that was writing
@@ -203,7 +257,7 @@ $ `pool.nu`
         ^ @ !R PgError { F ( pg_error_text # PgErrKind PgMisuse `the transaction was ended inside its closure` ) }
     } {}
     ? == outer 0 { ( atomic_store . g now 0 ) } {}
-    ?? ( _pg_script . g conn commit ) {
+    ?? ( _pg_script_way . g conn commit 1 ) {
         T _ → { ( atomic_store . g now outer ) ^ @ !R PgError { T out } }
         F e → { ^ @ !R PgError { F ? == outer 0 ( pg_error_commit e ) ( pg_error_undone e ) } }
     }

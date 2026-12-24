@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+readable at first: no
+waited for: yes
+readable: yes
+still readable: yes
+read 5
+readable once read: no

@@ -1,5 +1,44 @@
 # Changelog
 
+## [3.5.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Added
+
+- **A middle end for tier 8** (`src/mid.nu`, AGORA-1699). wasm has no
+  instruction for a 64×64→128 multiply or for an addition with carry, and a
+  function that returns 128 bits returns them through memory. Three passes
+  give the machine back what it has:
+  - the records of such a product become one `mulx` (`mul` without BMI2);
+  - a load of what a store in the same block put there takes the value from
+    its register; the store stays;
+  - `x + (p < q)` on unsigned values becomes `adc`, and the comparison in
+    front of it goes when the addition it asks about has just left the carry.
+
+  Instructions of generated code in the 25 benchmark rows against 3.4.0; every
+  row not named is within 1.5 %:
+
+  | | NURL | C | Rust |
+  | :-- | --: | --: | --: |
+  | poly1305 | 0.53 | 0.48 | 0.53 |
+  | x25519 | 0.58 | 0.59 | 0.59 |
+  | matmul | 0.88 | 1.00 | 1.00 |
+  | sieve | 0.95 | 0.95 | 1.00 |
+  | captured_closure_queue | 0.97 | 1.00 | 1.00 |
+  | dynamic_method_mix | 0.98 | 1.00 | 1.00 |
+  | geometric mean, all rows | 0.943 | 0.948 | 0.954 |
+
+### Changed
+
+- An `i32` that a call returns, or that a global holds, is zero-extended when
+  nobody reads its high half, as parameters and loads are: a pointer from
+  `malloc` then indexes memory as it stands, instead of being copied for every
+  access.
+- `NURL_NWASM_MID=<mask>` leaves passes out, for comparison.
+- `tests/fuzz_prog.py` makes such products, multi-word additions and loads
+  behind stores, at addresses that wrap around 2^32 as well.
+
 ## [3.4.0] — 2026-12-24
 
 Requires NURL 0.106.0.

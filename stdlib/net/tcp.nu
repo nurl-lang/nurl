@@ -171,6 +171,7 @@ $ `stdlib/core/rcbox.nu`
     b fin_rcvd
     b reset
     b close_requested
+    b finish_requested
 }
 
 // A Tcb is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -221,6 +222,7 @@ $ `stdlib/core/rcbox.nu`
     = . c fin_rcvd F
     = . c reset F
     = . c close_requested F
+    = . c finish_requested F
     ^ @ Tcb { c__box }
 }
 
@@ -324,6 +326,12 @@ $ `stdlib/core/rcbox.nu`
 @ tcb_fin_sent Tcb c__h → b {
     : *TcbImpl c ( __Tcb_ptr c__h )
     ^ . c fin_sent
+}
+
+// Will tcb_write take no more, because the end of what it took has been said?
+@ tcb_write_ended Tcb c__h → b {
+    : *TcbImpl c ( __Tcb_ptr c__h )
+    ^ | . c finish_requested . c fin_sent
 }
 
 @ tcb_fin_rcvd Tcb c__h → b {
@@ -472,9 +480,11 @@ $ `stdlib/core/rcbox.nu`
 
 // Queue bytes for transmission. Returns how many were accepted — the
 // send buffer is bounded, and reporting a short write is how
-// back-pressure reaches the application instead of the heap.
+// back-pressure reaches the application instead of the heap. None are after
+// tcb_finish.
 @ tcb_write Tcb c__h ( Vec u ) data i off i len i max_queue → i {
     : *TcbImpl c ( __Tcb_ptr c__h )
+    ? . c finish_requested { ^ 0 } {}
     ? || . c reset ! || == . c state ( tcp_established ) == . c state ( tcp_close_wait ) { ^ 0 } {}
     : i have ( vec_len [u] . c sndbuf )
     : i room ? > - max_queue have 0 - max_queue have 0
@@ -509,7 +519,8 @@ $ `stdlib/core/rcbox.nu`
 @ tcb_window_update_due Tcb c__h → b { ^ ( __window_update_due ( __Tcb_ptr c__h ) ) }
 
 @ __window_update_due * TcbImpl c → b {
-    ? != . c state ( tcp_established ) { ^ F } {}
+    // The peer sends for as long as its own end has not come, ours or not.
+    ? ! || || == . c state ( tcp_established ) == . c state ( tcp_fin_wait_1 ) == . c state ( tcp_fin_wait_2 ) { ^ F } {}
     ^ >= ( __rcv_opened c ) ( __rcv_sws c )
 }
 
@@ -559,7 +570,7 @@ $ `stdlib/core/rcbox.nu`
         }
     } {}
     // FIN goes out once everything queued has been sent.
-    ? && && . c close_requested ! . c fin_sent == ( __unsent c ) 0 {
+    ? && && || . c close_requested . c finish_requested ! . c fin_sent == ( __unsent c ) 0 {
         ? || || == . c state ( tcp_established ) == . c state ( tcp_close_wait ) F {
             ( __emit_empty c out | ( tcp_fin ) ( tcp_ack ) . c snd_nxt . c rcv_nxt )
             = . c fin_sent T
@@ -596,6 +607,17 @@ $ `stdlib/core/rcbox.nu`
     = . c close_requested T
     ? == . c state ( tcp_listen_st ) { = . c state ( tcp_closed ) ^ } {}
     ? == . c state ( tcp_syn_sent ) { = . c state ( tcp_closed ) ^ } {}
+    : i _n ( __tcb_pump c now out )
+}
+
+// Say that no more bytes follow, and go on receiving: the end of one
+// direction, where tcb_close ends both. The FIN leaves once the send queue
+// drains, and tcb_write takes nothing more meanwhile; what the peer still
+// sends is accepted until its own FIN. The owner calls tcb_close or tcb_abort
+// when it is done with the connection.
+@ tcb_finish Tcb c__h i now PktBuf out → v {
+    : *TcbImpl c ( __Tcb_ptr c__h )
+    = . c finish_requested T
     : i _n ( __tcb_pump c now out )
 }
 

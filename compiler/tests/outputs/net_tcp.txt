@@ -99,6 +99,12 @@ closer is TIME_WAIT: YES
 peer is CLOSED: YES
 TIME_WAIT holds before 2MSL: YES
 TIME_WAIT expires after 2MSL: YES
+finish sends what is queued, then FIN: YES
+peer has it and the end: YES
+the answer still arrives: YES
+both ends are over: YES
+the end waits for what is queued: YES
+and nothing is queued behind it: YES
 RST to SYN_SENT closes it: YES
 unanswered SYN gives up eventually: YES
 gave up within max retries: YES

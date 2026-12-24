@@ -20,42 +20,11 @@ $ `err.nu`
 $ `pgwire.nu`
 $ `conn.nu`
 
-// Send `data`. The server may have to be read from before it reads on — a
-// trigger that raises a notice for every row fills its own way out — so what
-// it says is taken in meanwhile.
-@ __copy_push inout PgConnImpl c ( Vec u ) data → b {
-    ? ! . c tls { ^ ( __copy_wire c data ) } {}
-    : ( Vec u ) wire ( vec_with_cap [u] + ( vec_len [u] data ) 1024 )
-    : i _control ( tcp_prepare_control_to . c conn wire )
-    : ( Vec u ) none ( vec_new [u] )
-    ?? ( tcp_prepare_write2_to . c conn wire data none ) { T _ → {} F _ → { ^ F } }
-    ^ ( __copy_wire c wire )
-}
-
-@ __copy_wire inout PgConnImpl c ( Vec u ) wire → b {
-    : i n ( vec_len [u] wire )
-    : ~ i at 0
-    ~ < at n {
-        : i sent ?? ( tcp_try_write_wire . c conn wire at ) { T k → k F _ → -1 }
-        ? < sent 0 { ^ F } {}
-        = at + at sent
-        ? == sent 0 {
-            ? <= ( tcp_wait_io . c conn T T -1 ) 0 { ^ F } {}
-            ? ! ( __copy_hear c ) { ^ F } {}
-        } {}
-    }
-    ^ ( __copy_hear c )
-}
-
-// Take in what has come, without waiting for more.
-@ __copy_hear inout PgConnImpl c → b {
-    ^ ?? ( tcp_try_read_into . c conn . c rxbuf 65536 ) { T _ → T F _ → F }
-}
-
 // Read the messages that have come, up to one that decides something: its
 // type, 0 when more must come first, -1 when the stream makes no sense. The
 // data of a COPY goes to `out`.
 @ __copy_read inout PgConnImpl c inout PgCollect col ( Vec u ) out → i {
+    = . col cut . c cut
     ~ T {
         : i at . c rpos
         : i n ( pgw_frame . c rxbuf at )
@@ -78,7 +47,7 @@ $ `conn.nu`
     ~ T {
         : i r ( __copy_read c col out )
         ? != r 0 { ^ r } {}
-        ? ! ( _pg_fill c ) { ^ -1 } {}
+        ? ! ( _pg_fill c ) { = . col cut . c cut ^ -1 } {}
     }
     ^ -1
 }
@@ -100,7 +69,8 @@ $ `conn.nu`
 // The copy is over, one way or the other: the connection is free again.
 @ __copy_over PgConn h sink PgConnImpl c PgCollect col b lost → v {
     : ~ PgConnImpl mine c
-    ? lost { = . mine broken T } {}
+    : b gone | lost . mine doubt
+    ? gone { = . mine broken T } {}
     ( locked_restore [PgConnImpl] . h io mine )
     ? ! lost {
         : ~ PgTx t ( locked_take [PgTx] . h tx )
@@ -108,10 +78,12 @@ $ `conn.nu`
         = . t copying F
         ( locked_restore [PgTx] . h tx t )
     } {}
-    : b _sent ( _pg_leave h -1 lost )
+    : b _sent ( _pg_leave h -1 gone )
 }
 
+// Why it was cut short is in `col`, put there after the last read or write.
 @ __copy_error PgCollect col b lost → PgError {
+    ? & lost != . col cut 0 { ^ ( pg_error_partial ( pg_error ( _pg_cut_kind . col cut ) ) ) } {}
     ? lost { ^ ( pg_error # PgErrKind PgConnLost ) } {}
     ^ ( _pg_fail col 0 )
 }
@@ -119,6 +91,7 @@ $ `conn.nu`
 // Begin the COPY of `sql`; `way` is 1 for data from this side, 2 for data
 // from the server. T: it has begun, and the connection is the copy's.
 @ _pg_copy_begin PgConn h s sql i way → !v PgError {
+    ? ! ( _pg_begin h 0 ) { ^ @ !v PgError { F ( _pg_not_begun ) } } {}
     : ~ PgTx t ( locked_take [PgTx] . h tx )
     ? | . t broken | . t driving > ( vec_len [PgSlot] . t pending ) 0 {
         : b broken . t broken
@@ -147,8 +120,7 @@ $ `conn.nu`
         ? ! ( _pg_send_queued h c ) { = r -1 } {}
     } {}
     ? & | == r 71 == r 72 == . col copy way {
-        ( vec_push [PgCollect] . c partial col )
-        ( locked_restore [PgConnImpl] . h io c )
+        ( __copy_rest h c col )
         ^ @ !v PgError { T 0 }
     } {}
     ? == r 71 {
@@ -157,6 +129,7 @@ $ `conn.nu`
         ? ! ( _pg_send_queued h c ) { = r -1 } {}
     } {}
     ? >= r 0 { ? ! ( __copy_ready c col ) { = r -1 } {} } {}
+    = . col cut . c cut
     : PgError why ? & >= r 0 & == . col copy 0 == . col rc 0
     ( pg_error_text # PgErrKind PgMisuse `this statement carries no data between here and the server` )
     ? & >= r 0 != . col copy 0
@@ -166,29 +139,62 @@ $ `conn.nu`
     ^ @ !v PgError { F why }
 }
 
+// Give the connection back with the copy still open. The time until the next
+// call is the caller's.
+@ __copy_rest PgConn h sink PgConnImpl c__in sink PgCollect col → v {
+    : ~ PgConnImpl c c__in
+    ? != . c cut 0 { = . c rest_ms ( monotonic_ms ) } {}
+    ( vec_push [PgCollect] . c partial col )
+    ( locked_restore [PgConnImpl] . h io c )
+}
+
 @ __copy_take inout PgConnImpl c → PgCollect {
     ^ ?? ( vec_pop [PgCollect] . c partial ) { T x → x F → ( pgw_collect_new ) }
+}
+
+// Told to stop between two calls of a copy from this side. The server only waits
+// for data then, which a cancel does not end, so the data ends: `framed` says
+// so in place of what it held, and the server keeps nothing of the copy.
+@ __copy_halt inout PgConnImpl c ( Vec u ) framed → b {
+    ? ! & . c watched ( pg_stopped . c stop ) { ^ F } {}
+    = . c cut 2
+    = . c cut_ms ( monotonic_ms )
+    // (A cancel follows all the same when that does not end it at once.)
+    = . c ask_ms + . c cut_ms 1000
+    ( vec_clear [u] framed )
+    ( pgw_copy_fail framed `the client was told to stop` )
+    ( pgw_sync framed )
+    ^ T
 }
 
 // Send framed data of a copy from this side. F: the server refused it, or was
 // lost; the copy is over then.
 @ _pg_copy_send PgConn h ( Vec u ) framed → !v PgError {
+    : b _going ( _pg_begin h 3 )
     : ~ PgConnImpl c ( locked_take [PgConnImpl] . h io )
+    ( _pg_turn h c )
     : ~ PgCollect col ( __copy_take c )
+    ? ( __copy_halt c framed ) {
+        : b lost | ! ( _pg_push c framed ) ! ( __copy_ready c col )
+        = . col cut . c cut
+        : PgError why ( __copy_error col lost )
+        ( __copy_over h c col lost )
+        ^ @ !v PgError { F why }
+    } {}
     : ( Vec u ) data ( vec_new [u] )
-    : ~ i r ? ( __copy_push c framed ) ( __copy_read c col data ) -1
+    : ~ i r ? & ( _pg_push c framed ) ( _pg_hear c ) ( __copy_read c col data ) -1
     // What was read is behind; what is left of it goes to the front.
     ( bytes_drop_front . c rxbuf . c rpos )
     = . c rpos 0
     ? == r 0 {
-        ( vec_push [PgCollect] . c partial col )
-        ( locked_restore [PgConnImpl] . h io c )
+        ( __copy_rest h c col )
         ^ @ !v PgError { T 0 }
     } {}
     ? > r 0 {
         ( pgw_sync . c txbuf )
         ? | ! ( _pg_send_queued h c ) ! ( __copy_ready c col ) { = r -1 } {}
     } {}
+    = . col cut . c cut
     : PgError why ( __copy_error col < r 0 )
     ( __copy_over h c col < r 0 )
     ^ @ !v PgError { F why }
@@ -198,11 +204,15 @@ $ `conn.nu`
 @ _pg_copy_finish PgConn h ( Vec u ) framed → !i PgError {
     ( pgw_copy_done framed )
     ( pgw_sync framed )
+    : b _going ( _pg_begin h 3 )
     : ~ PgConnImpl c ( locked_take [PgConnImpl] . h io )
+    ( _pg_turn h c )
     : ~ PgCollect col ( __copy_take c )
-    : b lost | ! ( __copy_push c framed ) ! ( __copy_ready c col )
+    : b _halted ( __copy_halt c framed )
+    : b lost | ! ( _pg_push c framed ) ! ( __copy_ready c col )
     : i n ( pg_result_affected . col res )
     : b good & ! lost == . col rc 0
+    = . col cut . c cut
     : PgError why ( __copy_error col lost )
     ( __copy_over h c col lost )
     ? good { ^ @ !i PgError { T n } } {}
@@ -212,28 +222,29 @@ $ `conn.nu`
 // More data from the server onto `out`: F at the end of it, with nothing
 // added; the copy is over then, as it is after an error.
 @ _pg_copy_receive PgConn h ( Vec u ) out → !b PgError {
+    : b _going ( _pg_begin h 3 )
     : ~ PgConnImpl c ( locked_take [PgConnImpl] . h io )
+    ( _pg_turn h c )
     : ~ PgCollect col ( __copy_take c )
     : ~ i r ? . col done 90 0
     ~ & != r 90 >= r 0 {
         = r ( __copy_read c col out )
         ? == r 0 {
             ? > ( vec_len [u] out ) 0 {
-                ( vec_push [PgCollect] . c partial col )
-                ( locked_restore [PgConnImpl] . h io c )
+                ( __copy_rest h c col )
                 ^ @ !b PgError { T T }
             } {}
-            ? ! ( _pg_fill c ) { = r -1 } {}
+            ? ! ( _pg_fill c ) { = . col cut . c cut = r -1 } {}
         } {}
     }
     // The end has been read, and data before it may have been, too: that is
     // handed out first, the end with the next call.
     ? & & == r 90 == . col rc 0 > ( vec_len [u] out ) 0 {
-        ( vec_push [PgCollect] . c partial col )
-        ( locked_restore [PgConnImpl] . h io c )
+        ( __copy_rest h c col )
         ^ @ !b PgError { T T }
     } {}
     : b good & == r 90 == . col rc 0
+    = . col cut . c cut
     : PgError why ( __copy_error col < r 0 )
     ( __copy_over h c col < r 0 )
     ? good { ^ @ !b PgError { T F } } {}
@@ -243,7 +254,9 @@ $ `conn.nu`
 // End an open copy as it is: one from this side fails, so that the server
 // keeps nothing of it; the rest of one from the server is read and dropped.
 @ _pg_copy_stop PgConn h → v {
+    : b _going ( _pg_begin h 3 )
     : ~ PgConnImpl c ( locked_take [PgConnImpl] . h io )
+    ( _pg_turn h c )
     : ~ PgCollect col ( __copy_take c )
     : ~ b lost F
     ? ! . col done {
@@ -251,7 +264,7 @@ $ `conn.nu`
             : ( Vec u ) end ( vec_new [u] )
             ( pgw_copy_fail end `the client gave the copy up` )
             ( pgw_sync end )
-            = lost ! ( __copy_push c end )
+            = lost ! ( _pg_push c end )
         } {}
         ? ! lost { = lost ! ( __copy_ready c col ) } {}
     } {}

@@ -762,6 +762,17 @@ $ `stdlib/core/mem.nu`
     = . s shut T
 }
 
+// Say that no more bytes follow — the peer reads the end of the stream once
+// it has what was queued — and go on reading what it still sends. F where
+// nothing can be said: no connection, or one that is not up or is over.
+@ sock_finish SockTab st__h i fd i now → b {
+    : *SockTabImpl st ( __SockTab_ptr st__h )
+    : *Sock s ( __sock st fd )
+    ? == # i s 0 { ^ F } {}
+    ? | . s shut ! ( __live st s ) { ^ F } {}
+    ^ ( tstack_finish . st ts . s idx now . st out )
+}
+
 @ sock_is_shutdown SockTab st__h i fd → b {
     : *SockTabImpl st ( __SockTab_ptr st__h )
     : *Sock s ( __sock st fd )
@@ -1013,7 +1024,8 @@ $ `stdlib/core/mem.nu`
     : i state ( tstack_conn_state . st ts . s idx )
     ? == state ( tcp_syn_sent ) { ^ ( sock_conn_pending ) } {}
     ? == state ( tcp_syn_rcvd ) { ^ ( sock_conn_pending ) } {}
-    ? == state ( tcp_closed ) { ^ ( sock_conn_failed ) } {}
+    // Over in both directions, one after the other, is not a failure.
+    ? && == state ( tcp_closed ) ! ( tcb_fin_rcvd ( tstack_conn_tcb . st ts . s idx ) ) { ^ ( sock_conn_failed ) } {}
     ^ ( sock_conn_ready )
 }
 
@@ -1093,10 +1105,9 @@ $ `stdlib/core/mem.nu`
         = . s err ( sock_err_again )
         ^ - 0 ( sock_err_again )
     } {}
-    // Our own FIN is out: the send side is closed and more data would
-    // arrive after the end of the stream.
+    // We have said the end of our side: more data would arrive after it.
     : Tcb c ( tstack_conn_tcb . st ts . s idx )
-    ? && != 0 # i . c ctl ( tcb_fin_sent c ) {
+    ? && != 0 # i . c ctl ( tcb_write_ended c ) {
         = . s err ( sock_err_write )
         ^ - 0 ( sock_err_write )
     } {}
@@ -1163,7 +1174,7 @@ $ `stdlib/core/mem.nu`
     ? || == state ( tcp_syn_sent ) == state ( tcp_syn_rcvd ) { ^ F } {}
     : Tcb c ( tstack_conn_tcb . st ts . s idx )
     ? == 0 # i . c ctl { ^ T } {}
-    ? ( tcb_fin_sent c ) { ^ T } {}
+    ? ( tcb_write_ended c ) { ^ T } {}
     ^ < ( tcb_send_queue_len c ) ( sock_send_buf_max )
 }
 

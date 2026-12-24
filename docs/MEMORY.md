@@ -1370,6 +1370,32 @@ into a container of them — it is refused where it gains the view, even
 if it is pointed back before the younger one ends, because a panic in
 between unwinds them newest first too.
 
+A value may view a part of itself. Its own destructor runs first, with every
+part still there; its parts are then released one by one (§7.6, "Drop
+glue"). A text beside the holder that views it is released after the
+holder's destructor has run, in whatever order the two are declared:
+
+<!-- doctest-prelude
+$ `stdlib/core/string.nu`
+: W { s v }
+% Drop W { @ drop W self → v { ( nurl_println . self v ) } }
+: Line { String text W word }
+-->
+```nurl
+: String t ( string_from `a heap string` )
+: W w @ W { ( string_data t ) }
+: Line l @ Line { t w } // 'word' views 'text': W's destructor runs first
+```
+
+Where the viewed part has a destructor of its own, the declared order
+decides, and a view that would be read too late is refused where the value
+gains it: a field that views an earlier field with a destructor (declare the
+viewed one after the one that views it), a value a closure captured that
+views a field declared before the closure, and an element that views another
+element of its container, which may be released first. A part that a
+destructor of the same value views cannot be taken out of it alone, of a `~`
+loop's element included.
+
 Bind the holder after its source in the same scope, end it first in a
 block of its own, or have it hold a copy that owns its data. A value with
 no destructor of its own — a struct of views, a `Slice` — reads nothing
@@ -1383,7 +1409,9 @@ same `Rc` took (§2.10), at each of these places where the value is
 released without a call written there: the end of its block or of a loop's round, a `break`,
 the old value of `=` or of a field it was in, a temporary that its
 statement or the call it was lent to is done with, and a `sink` parameter
-its callee lets go, which the callee's summary carries to the caller. A
+its callee lets go, which the callee's summary carries to the caller (so
+does a by-value parameter the callee took over for a closure of its own that
+may not have run). A
 container, a `Box`, an option or an enum holding such a value runs its
 destructor when released. A destructor that only reads the payload ends
 nothing. Read the view before the release, or take it again after.
@@ -2191,6 +2219,10 @@ journal** instead:
   finds the slice whole, with the new element in its place. In a slice
   of closures, the replaced closure's environment is released the same
   way. A zero-size element's destructor runs once per element too.
+- A value copied out through a pointer, given a field of its own and
+  written back (`: ~ T c . p i  = . c f x  = . p i c`, or `vec_put_back`)
+  drops what the field replaced once, after the new value is in the slot:
+  a panic in that destructor finds the slot holding the new value.
 - A closure's environment being released is recorded the same way: the
   captures after the one being dropped, and the environment's block, are
   still released if a capture's destructor panics; so is the box of a
@@ -2549,7 +2581,10 @@ goes:
 **Drop glue.** A `% Drop` impl releases what only it knows how to (a raw
 buffer, an OS resource). The fields the compiler manages (`String`,
 `Vec`, library handles, values with a `% Drop` of their own) are dropped
-after it returns, as a Rust `Drop`'s fields are. A field the impl
+after it returns, as a Rust `Drop`'s fields are: in the order they are
+declared, but that a field which runs no code of the program's own (a
+`String`, a `Vec` of numbers) waits for the last field whose destructor
+may read a view (§2.14). A variant's payloads go the same way. A field the impl
 released by hand is emptied and skipped, and one it replaces releases the
 value it held. A raw `s` field of a `Drop` type belongs to the impl alone.
 A function a `Drop` impl hands its receiver to (a disposer) drops that
@@ -2733,7 +2768,10 @@ are dropped, moved and copied by the same rules:
   result that holds one, read out of a parameter is lent, and so is one
   read out of any field — of a local, or of the value a destructor is
   dropping: the struct still drops it, and a `% Drop` value has no empty
-  state to leave in its place. The payload of an option or a result that a
+  state to leave in its place. Nor does an element's slot: the payload of a
+  `vec_get` whose type has a `% Drop`, or holds one in a field, is only
+  lent, as a `~` loop's element is, and `vec_remove` or `vec_pop` hands
+  such an element over. The payload of an option or a result that a
   name holds whole goes with it: `: H x . o 1` or a match's `T x`, handed to
   a `sink`, takes `o` along, which drops nothing from then on. Under a
   name that can be assigned again, `: ~ H x . o 1` only lends the payload:
@@ -2893,8 +2931,10 @@ makes it copyable. Every instance is owned, dropped and copied like a
 `Deque`, `BTree`, `Box`, `Rc`, `Arc` and `Channel` are library handles. A
 non-generic struct with `S_drop sink S x` is one too: `Mutex`, `Cond`
 and `Semaphore` are each one reference-counted object, and every copy is
-the same lock. A program's own `% Drop` impl for an instance wins over
-the library's.
+the same lock. The library releases the types it declares: a `% Drop` of
+the program's for one of them (`String`, `( Vec i )`, `( Arc i )`) is
+refused. Hold the value in a struct of your own and give that one the
+`% Drop`; the library's release of the field runs after it.
 
 A drop hook is its receiver's destructor, as a `% Drop` impl is: the
 receiver is never dropped again on the way out of the hook (that would

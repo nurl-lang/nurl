@@ -35,6 +35,7 @@
 
 $ `stdlib/core/vec.nu`
 $ `ra.nu`
+$ `mid.nu`
 
 // ── the per-function compile context ────────────────────────────
 // Every field is a growable vector, so helpers mutate through the handle;
@@ -180,7 +181,9 @@ $ `ra.nu`
 
 @ rjs_ci → i { ^ 34 }  // 1: some call goes through the table by way of memory (rj_e_viatable)
 
-@ rjs_nst → i { ^ 35 }
+@ rjs_cfpos → i { ^ 35 }  // code offset where the carry of the add in front still stands (rj_carrynext), -1
+
+@ rjs_nst → i { ^ 36 }
 
 @ rj_get inout Rj c i k → i { ^ ( vec_at [i] . c st k ) }
 
@@ -638,6 +641,17 @@ $ `ra.nu`
         ( rj_use c b ) ( rj_use c cc ) ( rj_def c a ) ^ v
     } {}
     ? == op 186 { ( rj_use c b ) ( rj_use c cc ) ( rj_def c a ) ^ v } {}  // MULHU64
+    ? ( mid_isnew op ) {
+        ? == op ( mid_mulw ) { ( rj_use c b ) ( rj_use c cc ) ( rj_def c a ) ( rj_def c d ) ^ v } {}
+        ? == op ( mid_fwd ) { ( rj_use c b ) ? != d 0 { ( rj_use c cc ) } {} ( rj_def c a ) ^ v } {}
+        ? == op ( mid_adc ) {
+            ( rj_use c b ) ( rj_use c cc ) ( rj_use c d )
+            : i y >> w5 32
+            ? > y 0 { ( rj_use c - y 1 ) } {}
+            ( rj_def c a )
+        } {}
+        ^ v
+    } {}
     ? | | ( rj_isfbin op ) ( rj_isfcmp op ) ( rj_isfminmax op ) { ( rj_use c b ) ( rj_use c cc ) ( rj_def c a ) ^ v } {}
     ? | | | | == op 94 == op 95 == op 102 == op 103 | == op 104 == op 166 { ( rj_use c b ) ( rj_def c a ) ^ v } {}
     ? | | == op 111 == op 112 & >= op 113 <= op 116 { ( rj_use c b ) ( rj_def c a ) ^ v } {}
@@ -1364,7 +1378,7 @@ $ `ra.nu`
         // copy hints: a MOV's or a two-address op's dst would like its source's register
         : i d0 ( vec_at [i] . c doff r )
         ? & < d0 de < u0 oe {
-            ? | | ( rj_isalu op ) ( rj_isfused op ) == op 47 {
+            ? | | ( rj_isalu op ) ( rj_isfused op ) | == op 47 | == op ( mid_fwd ) == op ( mid_adc ) {
                 ( rj_hint c ( vec_at [i] . c dweb d0 ) ( vec_at [i] . c uweb u0 ) )
             } {}
         } {}
@@ -1437,7 +1451,7 @@ $ `ra.nu`
 // records whose lowering uses rdx as scratch (its webs may not be live
 // across them): div/rem, and the bit scans on a CPU without lzcnt/tzcnt
 @ rj_clobdx i op → b {
-    ? | | & >= op 96 <= op 99 & >= op 105 <= op 108 == op 186 { ^ T } {}  // and MULHU64's rdx:rax
+    ? | | & >= op 96 <= op 99 & >= op 105 <= op 108 | == op 186 == op ( mid_mulw ) { ^ T } {}  // and a wide product's rdx
     ^ & ! ( rj_bmi ) | | | == op 93 == op 94 == op 102 == op 103
 }
 
@@ -1472,6 +1486,7 @@ $ `ra.nu`
     ? | | | == op 81 == op 82 == op 87 == op 88 { ^ T } {}  // eq and ne: cl holds the parity test
     ? | | | == op 124 == op 134 == op 146 == op 151 { ^ T } {}  // copysign, from u64
     ? ( rj_isfloat op ) { ^ F } {}
+    ? | == op 186 ( mid_isnew op ) { ^ F } {}  // the wide products, mid.nu's records
     ^ T  // calls, call-outs, RET, div/rem, br_table, …
 }
 
@@ -1527,7 +1542,19 @@ $ `ra.nu`
     ? == op 51 { : i kq ( rj_rw c r 2 ) ^ ? & >= kq 0 <= kq 4294967295 1 0 } {}  // mov r32, imm32
     ? == op 47 { ^ 2 } {}
     ? == op 46 { ^ 3 } {}
+    // a call's one result, a global: copied out of rax or memory as a 32-bit
+    // value when nobody reads the high half (rj_result, rj_e_gget)
+    ? | | == op 50 == op 170 == op 52 { ^ ? canon 0 1 } {}
     ^ 0
+}
+
+// a call's one result, in rax, into def o's place
+@ rj_result inout Rj c i o → v {
+    : i dl ( rj_dloc c o )
+    ? | ( rj_dcanon c o ) ( rj_isx dl ) { ( rj_stg c dl ( rj_ds c o ) 0 ) ^ v } {}
+    : i t ? ( rj_isg dl ) dl 0
+    ( rj_mov32 c t 0 )
+    ? != t dl { ( rj_stg c dl ( rj_ds c o ) t ) } {}
 }
 
 // is the value a constant-pool slot holds zero-extended as mov_ri materialises it?
@@ -1771,6 +1798,25 @@ $ `ra.nu`
 // dst = a OP b, OP one of the ALU groups (add 0, or 1, and 4, sub 5,
 // xor 6); w = 1 for i64, 0 for i32 (the result is then sign-extended —
 // every i32 a slot holds is canonical, and the predecoder relies on it).
+// Is what comes behind the add in record r the ADC that takes its carry —
+// dst = x + (sum <u one of the two it was made from)? Then the add's own
+// flag says it, and no compare is needed.
+@ rj_carrynext inout Rj c i r → b {
+    : i n ( rj_get c ( rjs_n ) )
+    : ~ i q + r 1
+    ~ & < q n == ( rj_rw c q 0 ) ( mid_nop ) { = q + q 1 }
+    ? >= q n { ^ F } {}
+    ? | != ( rj_rw c q 0 ) ( mid_adc ) != ( vec_at [i] . c rblk q ) ( vec_at [i] . c rblk r ) { ^ F } {}
+    : i t ( rj_rw c r 1 )
+    : i u ( rj_rw c q 4 )
+    ^ & & == t ( rj_rw c q 3 ) != t u | == u ( rj_rw c r 2 ) == u ( rj_rw c r 3 )
+}
+
+// what was emitted since `from` left the flags alone
+@ rj_carrykept inout Rj c i from → v {
+    ? == from ( rj_get c ( rjs_cfpos ) ) { ( rj_set c ( rjs_cfpos ) ( rj_here c ) ) } {}
+}
+
 @ rj_e_bin inout Rj c i r i ext i w → v {
     : i oa ( rj_u c r 0 )
     : i ob ( rj_u c r 1 )
@@ -1785,7 +1831,9 @@ $ `ra.nu`
         } {}
     } {}
     : i nw ? ( rj_narrow c r op ) 0 w
-    : i _tr ( rj_alu3 c ext nw ( rj_uloc c oa ) ( rj_us c oa ) ( rj_uloc c ob ) ( rj_us c ob ) dl ( rj_ds c od ) ( rj_dcanon c od ) F )
+    : b carry & & == op 0 == nw 1 ( rj_carrynext c r )
+    : i _tr ( rj_alu3 c ext nw ( rj_uloc c oa ) ( rj_us c oa ) ( rj_uloc c ob ) ( rj_us c ob ) dl ( rj_ds c od ) ( rj_dcanon c od ) carry )
+    ? carry { ( rj_set c ( rjs_cfpos ) ( rj_here c ) ) } {}
 }
 
 // shifts and rotates: ext shl 4, shr 5, sar 7, rol 0, ror 1
@@ -2280,6 +2328,7 @@ $ `ra.nu`
     : i dl ( rj_dloc c od )
     // a wrap only the low half of is read, of a value already zero-extended: a copy
     ? & & == op 36 ! ( rj_dcanon c od ) == 1 ( rj_uzx c oa ) { ( rj_move c dl ( rj_ds c od ) al as ) ^ v } {}
+    ? & == op 37 == 1 ( rj_uzx c oa ) { ( rj_move c dl ( rj_ds c od ) al as ) ^ v } {}
     : i tr ? ( rj_isg dl ) dl 0
     ? == al ( rjl_imm ) {
         : i kq ( rj_kval c as )
@@ -2968,7 +3017,7 @@ $ `ra.nu`
         : i o ( rj_dd c r k )
         ? ( rj_dlive c o ) {
             : i dl ( rj_dloc c o )
-            ? == nr 1 { ? | fast != dl ( rjl_mem ) { ( rj_stg c dl ( rj_ds c o ) 0 ) } {} } {
+            ? == nr 1 { ? | | fast != dl ( rjl_mem ) ! ( rj_dcanon c o ) { ( rj_result c o ) } {} } {
                 ? != dl ( rjl_mem ) { ( rj_move c dl ( rj_ds c o ) ( rjl_mem ) + ab k ) } {}
             }
         } {}
@@ -3217,10 +3266,111 @@ $ `ra.nu`
     : i oa ( rj_u c r 0 )
     : i ob ( rj_u c r 1 )
     : i od ( rj_dd c r 0 )
-    ( rj_ldg c 1 ( rj_uloc c ob ) ( rj_us c ob ) 0 )
-    ( rj_ldg c 0 ( rj_uloc c oa ) ( rj_us c oa ) 0 )
-    ( rj_rex c 1 0 0 1 0 ) ( rj_b c 247 ) ( rj_modrr c 4 1 )  // mul rcx
-    ( rj_stg c ( rj_dloc c od ) ( rj_ds c od ) 2 )
+    ? ! ( rj_dlive c od ) { ^ v } {}
+    : i dl ( rj_dloc c od )
+    : b swap == 2 ( rj_uloc c ob )
+    : i o1 ? swap ob oa
+    : i o2 ? swap oa ob
+    ( rj_ldg c 2 ( rj_uloc c o1 ) ( rj_us c o1 ) 0 )
+    ? ( rj_bmi ) {
+        : i tr ? ( rj_isg dl ) dl 0
+        ( rj_mulx c tr tr ( rj_uloc c o2 ) ( rj_us c o2 ) )
+        ? != tr dl { ( rj_stg c dl ( rj_ds c od ) tr ) } {}
+        ^ v
+    } {}
+    ( rj_ldg c 0 ( rj_uloc c o2 ) ( rj_us c o2 ) 0 )
+    ( rj_rex c 1 0 0 2 0 ) ( rj_b c 247 ) ( rj_modrr c 4 2 )  // mul rdx
+    ( rj_stg c dl ( rj_ds c od ) 2 )
+}
+
+// hi:lo = [the operand at loc] × rdx, neither half through rax (mulx); two
+// equal registers keep the high half
+@ rj_mulx inout Rj c i hi i lo i loc i s → v {
+    : ~ i rm ( rj_greg loc )
+    ? & < rm 0 != loc ( rjl_mem ) { ( rj_ldg c 0 loc s 0 ) = rm 0 } {}
+    : i r ^^ & >> hi 3 1 1
+    : i b1 ? < rm 0 1 ^^ & >> rm 3 1 1
+    ( rj_b c 196 ) ( rj_b c | | << r 7 64 | << b1 5 2 )  // C4 R̄ 1 B̄ map 0F38
+    ( rj_b c | 131 << ^^ & lo 15 15 3 )  // W=1 vvvv=lo L=0 pp=F2
+    ( rj_b c 246 )
+    ? < rm 0 { ( rj_modmem c hi 3 -1 0 ( rj_home s ) ) } { ( rj_modrr c hi rm ) }
+}
+
+// MULW: both halves of B × C. One operand goes through rdx, which the
+// record destroys (rj_clobdx).
+@ rj_e_mulw inout Rj c i r → v {
+    : i oa ( rj_u c r 0 )
+    : i ob ( rj_u c r 1 )
+    : i ol ( rj_dd c r 0 )
+    : i oh ( rj_dd c r 1 )
+    : b ll ( rj_dlive c ol )
+    : b lh ( rj_dlive c oh )
+    ? ! | ll lh { ^ v } {}
+    : i dl ( rj_dloc c ol )
+    : i dh ( rj_dloc c oh )
+    : b swap == 2 ( rj_uloc c ob )  // the second one sits in rdx already
+    : i o1 ? swap ob oa
+    : i o2 ? swap oa ob
+    ( rj_ldg c 2 ( rj_uloc c o1 ) ( rj_us c o1 ) 0 )
+    ? ( rj_bmi ) {
+        : i th ? & lh ( rj_isg dh ) dh ? & ll == dl 2 0 2
+        : i tl ? ll ? ( rj_isg dl ) dl 0 th
+        ( rj_mulx c ? lh th ? == tl 0 2 0 tl ( rj_uloc c o2 ) ( rj_us c o2 ) )
+        ? & ll != tl dl { ( rj_stg c dl ( rj_ds c ol ) tl ) } {}
+        ? & lh != th dh { ( rj_stg c dh ( rj_ds c oh ) th ) } {}
+        ^ v
+    } {}
+    ( rj_ldg c 0 ( rj_uloc c o2 ) ( rj_us c o2 ) 0 )
+    ( rj_rex c 1 0 0 2 0 ) ( rj_b c 247 ) ( rj_modrr c 4 2 )  // mul rdx: rdx:rax
+    ? & ll == dl 2 {  // the low half's register holds the high one
+        ? lh { ( rj_stg c dh ( rj_ds c oh ) 2 ) } {}
+        ( rj_mov_rr c 1 2 0 )
+        ^ v
+    } {}
+    ? ll { ( rj_stg c dl ( rj_ds c ol ) 0 ) } {}
+    ? lh { ( rj_stg c dh ( rj_ds c oh ) 2 ) } {}
+}
+
+// FWD: a load that a store already answered. Its address and the store's are
+// equal unless the store's sum wrapped; then the load is out of bounds.
+@ rj_e_fwd inout Rj c i r → v {
+    : i od ( rj_dd c r 0 )
+    : i need ( rj_rw c r 4 )
+    ? > need 0 {
+        : i ob ( rj_u c r 1 )
+        : ~ i rg ( rj_greg ( rj_uloc c ob ) )
+        ? < rg 0 { ( rj_ldg c 0 ( rj_uloc c ob ) ( rj_us c ob ) 0 ) = rg 0 } {}
+        ( rj_alu_ri c 0 7 rg - 0 need )  // cmp root, 2^32 - need
+        ( rj_jcc c 3 ( rj_stub_oob c ) )  // jae
+    } {}
+    ? ( rj_dlive c od ) { : i oa ( rj_u c r 0 ) ( rj_move c ( rj_dloc c od ) ( rj_ds c od ) ( rj_uloc c oa ) ( rj_us c oa ) ) } {}
+}
+
+// ADC: dst = x + (p <u q), + y when there is one. The compare comes first:
+// nothing behind it touches the carry until the add takes it.
+@ rj_e_adc inout Rj c i r → v {
+    : i od ( rj_dd c r 0 )
+    : b stands == ( rj_here c ) ( rj_get c ( rjs_cfpos ) )
+    ( rj_set c ( rjs_cfpos ) -1 )  // the carry in front was for this record, also when nobody wants its sum
+    ? ! ( rj_dlive c od ) { ^ v } {}
+    : i op ( rj_u c r 1 )
+    : i oq ( rj_u c r 2 )
+    ? stands {} {
+        ( rj_cmp1 c 1 ( rj_uloc c op ) ( rj_us c op ) ( rj_uloc c oq ) ( rj_us c oq ) )
+    }
+    : i dl ( rj_dloc c od )
+    : i tr ? ( rj_isg dl ) dl 0
+    : ~ i ox ( rj_u c r 0 )
+    ? < + ox 3 ( vec_at [i] . c uoff + r 1 ) {
+        : ~ i oy + ox 3
+        ? == tr ( rj_uloc c oy ) { : i t ox = ox oy = oy t } {}
+        ( rj_ldg c tr ( rj_uloc c ox ) ( rj_us c ox ) 1 )
+        ( rj_opsrc c 1 2 tr ( rj_uloc c oy ) ( rj_us c oy ) )
+    } {
+        ( rj_ldg c tr ( rj_uloc c ox ) ( rj_us c ox ) 1 )
+        ( rj_alu_ri c 1 2 tr 0 )
+    }
+    ? != tr dl { ( rj_stg c dl ( rj_ds c od ) tr ) } {}
 }
 
 @ rj_e_div inout Rj c i r → v {
@@ -3294,7 +3444,7 @@ $ `ra.nu`
     : i gb ( rj_globase c 0 )
     ? ( rj_isx dl ) { ( rj_rm c 242 0 1 16 - dl 16 gb -1 0 disp 0 ) ^ v } {}  // movsd x,[base+8g]
     : i tr ? ( rj_isg dl ) dl 0
-    ( rj_rm c 0 1 0 139 tr gb -1 0 disp 0 )  // mov r,[base+8g]
+    ( rj_rm c 0 ? ( rj_dcanon c od ) 1 0 0 139 tr gb -1 0 disp 0 )  // mov r,[base+8g]
     ? != tr dl { ( rj_stg c dl ( rj_ds c od ) tr ) } {}
 }
 
@@ -3670,6 +3820,10 @@ $ `ra.nu`
     ? | == op 50 == op 210 { ( rj_e_call c r ) ^ v } {}
     ? | & >= op 96 <= op 99 & >= op 105 <= op 108 { ( rj_e_div c r ) ^ v } {}
     ? == op 186 { ( rj_e_mulhu c r ) ^ v } {}
+    ? == op ( mid_mulw ) { ( rj_e_mulw c r ) ^ v } {}
+    ? == op ( mid_fwd ) { ( rj_e_fwd c r ) ^ v } {}
+    ? == op ( mid_adc ) { ( rj_e_adc c r ) ^ v } {}
+    ? == op ( mid_nop ) { ^ v } {}
     ? == op 93 { ( rj_e_clz c r ) ^ v } {}
     ? ( rj_isfbin op ) { ( rj_e_fbin c r ) ^ v } {}
     ? ( rj_isfcmp op ) { ( rj_e_fcmp c r ) ^ v } {}
@@ -3710,6 +3864,7 @@ $ `ra.nu`
 @ rj_emit inout Rj c → v {
     : i n ( rj_get c ( rjs_n ) )
     ( rj_set c ( rjs_fweb ) -1 ) ( rj_set c ( rjs_fsel ) 0 ) ( rj_set c ( rjs_raxs ) -1 )
+    ( rj_set c ( rjs_cfpos ) -1 )
     ( rj_prologue c )
     ( rj_e_entry c )
     : ~ i r 0
@@ -3718,9 +3873,13 @@ $ `ra.nu`
         ? == tg 2 { ( rj_align16 c ) } {}  // a loop head: its speed must not depend on where code ended
         ( vec_push [i] . c lab ( rj_here c ) )
         ? != tg 0 { ( rj_set c ( rjs_fsel ) 0 ) ( rj_set c ( rjs_fweb ) -1 ) ( rj_set c ( rjs_raxs ) -1 ) } {}
+        : i at0 ( rj_here c )
         ( rj_e_front c r )
+        ( rj_carrykept c at0 )
         ( rj_e_rec c r )
+        : i at1 ( rj_here c )
         ( rj_e_after c r )
+        ( rj_carrykept c at1 )
         = r + r 1
     }
     ( rj_e_far c )
@@ -3779,6 +3938,39 @@ $ `ra.nu`
     }
 }
 
+// NURL_NWASM_MID: the passes of mid.nu left out, as a mask
+: ~ i g_rjmid 0
+
+@ rj_set_mid i m → v { = g_rjmid m }
+
+// every record's uses and defs, by slot
+@ rj_decodes inout Rj c → v {
+    : i n ( rj_get c ( rjs_n ) )
+    : ~ i r 0
+    ~ < r n {
+        ( vec_push [i] . c uoff ( vec_len [i] . c uslot ) ) ( vec_push [i] . c doff ( vec_len [i] . c dslot ) )
+        ( rj_decode c r )
+        = r + r 1
+    }
+    ( vec_push [i] . c uoff ( vec_len [i] . c uslot ) ) ( vec_push [i] . c doff ( vec_len [i] . c dslot ) )
+}
+
+@ rj_redecode inout Rj c → v {
+    ( vec_clear [i] . c uoff ) ( vec_clear [i] . c doff )
+    ( vec_clear [i] . c uslot ) ( vec_clear [i] . c uweb ) ( vec_clear [i] . c dslot ) ( vec_clear [i] . c dweb )
+    ( rj_decodes c )
+}
+
+// the passes that look at wide products, in a function that has one
+@ rj_mid inout Rj c b wide → v {
+    ? | ! wide == 3 & g_rjmid 3 { ^ v } {}
+    ? == 0 & g_rjmid 1 { ( mid_wide c ) ( rj_redecode c ) } {}
+    ? == 0 & g_rjmid 2 {
+        ( rj_set c ( rjs_ns ) + ( rj_get c ( rjs_ns ) ) ( mid_extra ) )
+        ( mid_forward c ) ( rj_redecode c )
+    } {}
+}
+
 // Compile the context's records. rsig: per record, a call's callee
 // nparams*65536 + nresults (-1 for every other record). True when `buf` holds the
 // function — record and stub labels in `lab`, absolute jump-table entries in
@@ -3791,6 +3983,8 @@ $ `ra.nu`
     : i n ( rj_get c ( rjs_n ) )
     ? == n 0 { ( rj_fail c 1 ) ^ F } {}
     : ~ i forbid 0
+    : ~ b wide F
+    : ~ b carry F
     : ~ i r 0
     ~ < r n {
         : i op ( rj_rw c r 0 )
@@ -3801,22 +3995,20 @@ $ `ra.nu`
             ? | < moff 0 > moff 2147483639 { ( rj_fail c 10 ) ^ F } {}
         } {}
         ? | == op 52 == op 53 { = forbid | forbid 512 ( rj_set c ( rjs_glob ) 1 ) } {}  // r9 is the globals base
+        ? == op 186 { = wide T } {}
+        ? | == op 69 == op 71 { = carry T } {}  // i64.lt_u, i64.gt_u
         ( vec_push [i] . c rsig ? < r ( vec_len [i] rsig ) ( vec_at [i] rsig r ) -1 )
         = r + r 1
     }
     ( rj_set c ( rjs_forbid ) forbid )
     ( rj_set c ( rjs_fast ) ? & <= ( rj_get c ( rjs_np ) ) 5 <= ( rj_get c ( rjs_nr ) ) 1 1 0 )
-    = r 0
-    ~ < r n {
-        ( vec_push [i] . c uoff ( vec_len [i] . c uslot ) ) ( vec_push [i] . c doff ( vec_len [i] . c dslot ) )
-        ( rj_decode c r )
-        = r + r 1
-    }
-    ( vec_push [i] . c uoff ( vec_len [i] . c uslot ) ) ( vec_push [i] . c doff ( vec_len [i] . c dslot ) )
+    ( rj_decodes c )
     ? ( rj_failed c ) { ^ F } {}
     ( rj_blocks c )
     ? ( rj_failed c ) { ^ F } {}
+    ( rj_mid c wide )
     ( rj_live c )
+    ? & carry == 0 & g_rjmid 4 { ? ( mid_carry c ) { ( rj_redecode c ) } {} } {}
     ( rj_webs c )
     ? ( rj_failed c ) { ^ F } {}
     ( rj_canon c )
@@ -4387,7 +4579,7 @@ $ `ra.nu`
         : i o ( rj_dd c r k )
         ? ( rj_dlive c o ) {
             : i dl ( rj_dloc c o )
-            ? == nr 1 { ? | fast != dl ( rjl_mem ) { ( rj_stg c dl ( rj_ds c o ) 0 ) } {} } {
+            ? == nr 1 { ? | | fast != dl ( rjl_mem ) ! ( rj_dcanon c o ) { ( rj_result c o ) } {} } {
                 ? != dl ( rjl_mem ) { ( rj_move c dl ( rj_ds c o ) ( rjl_mem ) + ab k ) } {}
             }
         } {}

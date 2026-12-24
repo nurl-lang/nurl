@@ -108,4 +108,26 @@ the pending queue drained: ok
 listen past the ceiling reports an error: ok
 a ceiling of 0 means no ceiling: ok
 no fd is left open: ok
+a connection that is not up has no end to say: ok
+the client says that nothing follows: ok
+a write after that fails, and not with "again": ok
+and one that waits to write is told: ok
+the server reads what came before the end: ok
+then the end: ok
+the client still reads a long answer, and waits for no timer: ok
+the server ends its side, too: ok
+the client reads that end: ok
+and still does when the connection is long over: ok
+the server's connection is over: ok
+it has no end to say any more: ok
+what the client sent is still there: ok
+and its end behind it: ok
+a connection that is over wakes nobody: ok
+and is not in the way of the next: ok
+which is established: ok
+once both have closed, no connection is kept: ok
+the side that ended first waits: ok
+only that wait keeps a connection: ok
+and when it is over, none is kept: ok
+and no socket is left: ok
 net_socket: all ok

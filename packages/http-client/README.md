@@ -5,7 +5,7 @@ An HTTP client for NURL over the standard library's client stack: one
 pools connections per origin, can resume TLS sessions, follows redirects,
 keeps a cookie jar and decodes compressed bodies.
 
-**Status:** stable. **Requires:** NURL 0.107.0 or later.
+**Status:** stable. **Requires:** NURL 0.106.0 or later.
 
 ## Install
 

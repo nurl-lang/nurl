@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.0] — 2026-12-24
+
+### Added
+
+- `--video clip.mp4 seen.mp4`: a video in, the same one with the boxes drawn out, every frame at its time, without ffmpeg and without frames on disk. Requires video 0.6.
+
 ## [0.4.8] — 2026-12-07
 
 ### Changed

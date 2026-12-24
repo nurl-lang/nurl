@@ -265,6 +265,53 @@ $ `../src/mjpeg.nu`
     }
 }
 
+// The frames that come, and 1 behind them where a file that cannot be read is
+// told, 2 for any other error.
+@ ending inout VidReader r → i {
+    : ~ i n 0
+    ~ T {
+        ?? ( vid_next r ) {
+            T got → { ?? got { T _ → { = n + n 1 } F → { ^ * 10 n } } }
+            F e → { ^ + * 10 n ?? e { VideoIo _ → 1 _ → 2 } }
+        }
+    }
+    ^ n
+}
+
+// A disk that fails in the middle of a video is not the video's end.
+@ worn inout Tally t s path i threads i some → v {
+    ( nurl_print path ) ( nurl_print `\n` )
+    : ( Vec u ) clip ?? ( read_file_bytes path ) { T b → b F _ → ( vec_new [u] ) }
+    // where the packet in the middle is
+    : ~ i middle 0
+    ?? ( vid_demux_open ( vid_source_bytes ( vec_clone [u] clip ) ) ) {
+        F _ → {}
+        T got → {
+            : ~ % VidDemuxer d got
+            : ~ i k 0
+            ~ < k 6 {
+                ?? ( vid_demux_next d ( vid_demux_video d ) ) { T p → { ?? p { T one → { = middle . one off } F → {} } } F _ → {} }
+                = k + k 1
+            }
+        }
+    }
+    : Atomic bad ( atomic_new ( vec_len [u] clip ) )
+    : ~ VidCodecs all ( vid_codecs_new )
+    ( vid_codecs_add all ( vid_mjpeg_codec ) )
+    ?? ( vid_reader ( dyn VidSource @ Worn { clip ( Atomic_share bad ) } ) all threads ) {
+        F _ → { ( is t `it opens` 0 1 ) }
+        T got → {
+            : ~ VidReader r got
+            ? > some 0 { ?? ( vid_spread r some ) { T _ → {} F _ → { ( is t `a selection` 0 1 ) } } } {}
+            ( atomic_store bad middle )
+            : i end ( ending r )
+            ( is t `a file that cannot be read is an error, not the end` % end 10 1 )
+            ( is t `after frames there were` ? & > end 10 < end 60 1 0 1 )
+            ( is t `and again when asked again` ( ending r ) 1 )
+        }
+    }
+}
+
 @ frames inout Tally t → v {
     ( nurl_print `frames\n` )
     : VidFrame f ( deep )
@@ -297,6 +344,14 @@ $ `../src/mjpeg.nu`
     ( sources t )
     ( shrinking t )
     ( no_index t )
+    : ~ i few 0
+    ~ <= few 4 {
+        ( worn t `tests/data/mjpeg_turned.mp4` 1 few )
+        ( worn t `tests/data/mjpeg_turned.mp4` 3 few )
+        ( worn t `tests/data/mjpeg_cues.mkv` 3 few )
+        ( worn t `tests/data/mjpeg_pcm.avi` 3 few )
+        = few + few 4
+    }
     ( frames t )
     ^ ? > . t bad 0 1 0
 }

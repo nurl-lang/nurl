@@ -101,6 +101,7 @@ $ `word.nu`
     ( string_push_str ask columns )
     ( string_push_str ask ` FROM ` )
     ( string_push_str ask table )
+    ? ! ( _pg_begin . t conn 0 ) { ^ @ !PgCopyIn PgError { F ( _pg_txn_error t ( _pg_not_begun ) ) } } {}
     : PgCollect shape ?? ( _pg_describe . t conn `` ( string_data ask ) ) {
         T x → x
         F e → { ^ @ !PgCopyIn PgError { F ( _pg_txn_error t ( pg_error_undone e ) ) } }
@@ -243,6 +244,9 @@ $ `word.nu`
 @ pg_put_date inout PgCopyIn c i days → v { ( __put_val c @ PgVal { PgDate days } ( __put_col c ) ) }
 
 @ pg_put_null inout PgCopyIn c → v { ( __put_val c @ PgVal { PgNull } ( __put_col c ) ) }
+
+// Any other value: a numeric by pg_dec, an interval, an array.
+@ pg_put inout PgCopyIn c PgVal x → v { ( __put_val c x ( __put_col c ) ) }
 
 // The type of the column the next value goes to, 0 past the last one; the
 // column is taken with it.
@@ -399,7 +403,7 @@ $ `word.nu`
         ^ T
     } {}
     ( vec_clear [u] form )
-    ( pgw_put_param form x 0 )
+    ( pgw_put_as_text form x oid )
     : ( Slice u ) b ( slice_from_vec [u] form )
     : i n ( slice_len [u] b )
     : ~ i k 4

@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.3.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Added
+
+- On x86-64, programs run as generated code: regions of blocks and loops,
+  host registers for the guest's, host calls and returns for the guest's,
+  one host instruction for a memory access. Traps, instruction limits and
+  code that modifies itself are as exact as in the interpreter. The 25
+  benchmark programs take 1.61 times as long as native ones, translation
+  included, 1.49 with ten times the work; QEMU takes 2.86 and 2.66 times.
+  docs/JIT.md describes it.
+- `--interpret`, `--eager` and `--stats`, and `machine_jit` in the library.
+- Tests: lockstep of generated code and interpreter, random programs with
+  functions, loops, faults and self-modification, and entered at any
+  instruction with anything in the registers. `tests/gate/` counts host
+  instructions per guest instruction, by class, by program and as code, blocks,
+  memory, mappings and runs grow, and times programs beside other emulators.
+
+### Changed
+
+- While a machine runs generated code the host's page permissions are the
+  guest's.
+
+### Fixed
+
+- A name that goes up from where a link leads (`link/../../file`) is followed
+  to where it goes; it was refused when it left the directory as text.
+- `mremap` counted a mapping that moves twice against the page limit, and
+  refused what would have fit.
+- One `read`, `pread64`, `readv` or `writev` moves at most what Linux moves
+  in one call, 2,147,479,552 bytes.
+
 ## [0.2.0] — 2026-12-24
 
 Requires NURL 0.106.0.

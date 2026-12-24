@@ -193,6 +193,7 @@ together from its parts, or both:
 | `sslmode`          | `PgSslPrefer` | `sslmode=`                 |
 | `application_name` | none        | `application_name=`          |
 | `connect_ms`       | 10000       | `connect_timeout=`, in whole seconds |
+| `query_ms`         | 0: no limit | |
 | `stmt_cache`       | 64          |                              |
 | `dialer`           | the kernel's sockets |                     |
 
@@ -274,6 +275,23 @@ wide as those before. The protocol limits rows and not bytes, so very wide rows
 make larger batches. Other statements may run on the transaction between two
 rows.
 
+A query can be given a time, or be stopped from another fiber or thread:
+
+```
+( pg_set_timeout s 500 )            // milliseconds, for each call from now on; 0: none
+: PgStop stop ( pg_stop_new )
+( pg_set_stop s stop )              // ( pg_stop stop ) ends what runs, and refuses the rest
+```
+
+Both work on a session and in a transaction, for queries, batches, streams and
+`COPY`; what a transaction's closure sets ends with it. `query_ms` of the
+configuration is the limit every session and every query of a pool begins with.
+The server is asked to stop the query, and the error is `PgTimeout` or
+`PgCancelled`; the connection goes on. A query that finished all the same gives
+its answer. A cancel never hits another query: nothing else is sent until the
+server is done with it. A server that has not ended the query five seconds
+later loses the connection, and whether the query ran is then unknown.
+
 `COPY` moves data in bulk, in constant memory as well. Rows of typed values go
 in column by column:
 
@@ -337,6 +355,8 @@ API:
 ( pg_put_i c x )  _f _b _s _view _bytes _ts _date  ( pg_put_null c )   ( pg_row_end c ) → !v PgError
 ( pg_copy_write c slice ) → !v PgError   ( pg_copy_end c ) → !i PgError
 ( pg_copy_next o ) → !b PgError   ( pg_copy_data o ) → ( Slice u )
+( pg_set_timeout s ms )   ( pg_set_stop s stop )   ( pg_unset_stop s )      on a session or a transaction
+( pg_stop_new ) → PgStop   ( pg_stop stop )   ( pg_stopped stop ) → b
 ( pg_get_i row col )     → !?i PgError    int2/4/8, oid, or a text or numeric that is an integer
 ( pg_get_f row col )     → !?f PgError    float4/8, integers, numeric: the nearest double
 ( pg_get_b row col )     → !?b PgError
@@ -355,6 +375,37 @@ API:
 ( pg_transaction_with [R] s opts … )      PgTxnOpts { isolation read_only deferrable }
 ( pg_savepoint [R] t \ PgTxn u → !R PgError { … } ) → !R PgError
 ```
+
+### Types
+
+| PostgreSQL type | to send | to read | as |
+|-----------------|---------|---------|----|
+| `int2`, `int4`, `int8`, `oid` | `pg_i` | `pg_get_i` | `i`; a value too large for the column's type is the server's error |
+| `float4`, `float8` | `pg_f` | `pg_get_f` | `f` |
+| `bool` | `pg_b` | `pg_get_b` | `b` |
+| `numeric` | `pg_dec` | `pg_get_dec` | `Decimal` of `std/decimal.nu`, digit for digit |
+| `text`, `varchar`, `char`, enums | `pg_s`, `pg_str` | `pg_get_s`, `pg_get_view` | `String`; the cell's bytes in place |
+| `json`, `jsonb` | `pg_s`, `pg_str` | `pg_get_s`, `pg_get_view` | the JSON text |
+| `bytea`, `uuid` | `pg_bytes`; a `uuid` also as text | `pg_get_bytes` | `( Vec u )` |
+| `timestamptz`, `timestamp` | `pg_ts` | `pg_get_ts` | microseconds since 1970-01-01 UTC |
+| `date` | `pg_date` | `pg_get_date` | days since 1970-01-01 |
+| `interval` | `pg_interval` | `pg_get_interval` | `PgInterval`: months, days and microseconds, which the server keeps apart |
+| arrays of these, nested too | `pg_array` | `pg_get_array` | `PgArray`: its dimensions, and its elements as the columns of a `PgRow` (`pg_elems`) |
+| a domain | as its type | as its type | |
+| any other | `pg_s`: its text | `pg_get_s` | its text; `pg_result_col_type` gives the type's OID |
+
+NULL is `pg_null`, and an empty option when read. A getter for another type
+than the cell has is an error (`PgBadValue`), never a guess: a `NaN` is no
+`Decimal`, and `infinity` no date. `pg_infinity` tells an infinite date, time,
+interval or number from the others; `pg_s` with `infinity` sends one.
+
+```
+: ( Vec PgVal ) ids ( vec_new [PgVal] )
+~ x wanted { ( vec_push [PgVal] ids ( pg_i x ) ) }
+: PgResult r \ ( pg_query db `SELECT price, tags FROM item WHERE id = ANY($1)` [ PgVal | ( pg_array ids ) ] )
+```
+
+In a `COPY`, `pg_put` takes any of these values for a column.
 
 ### Errors
 
@@ -402,13 +453,15 @@ runs over.
 * `pg_query` reads its result whole into memory; `pg_stream` does not.
 * `SCRAM-SHA-256-PLUS` (channel binding) is not offered; SASLprep is the
   identity map (fine for the ASCII passwords used in practice).
-* No `LISTEN`/`NOTIFY` or cancel requests.
+* No `LISTEN`/`NOTIFY`.
 * `verify-full` trusts the system store only (no `sslrootcert`), and there
   are no client certificates. A TLS connection fails when the server asks
   for a client certificate, as PostgreSQL does when `ssl_ca_file` is set.
 * A binary timestamptz is rendered in UTC by `pg_get_s` (the session's
-  `TimeZone` is not applied); numeric, interval, arrays, json and the
-  other types come as text.
+  `TimeZone` is not applied).
+* `pg_get_interval` reads the server's default `intervalstyle`, `postgres`, and
+  answers an error for the others. A `box[]`, whose elements are not divided by
+  commas, is read as text.
 * With NURL 0.105.0 and older, TLS connections opened from several threads or
   runtime workers at the same time can crash the program: the standard
   library kept their TLS state in one unlocked table. It is fixed in NURL's
@@ -432,6 +485,9 @@ runs over.
   `_HOST` / `_USER` / `_PASSWORD` / `_DB`): sslmode's verdicts and SCRAM,
   both protocols, typed round trips through real columns, the statement
   cache, errors and transactions, the pool on fibers and threads.
+* `tests/session_test.nu`, `copy_test.nu`, `cancel_test.nu`, `types_test.nu` —
+  transactions and streams, `COPY`, time limits and stops, and every type of the
+  table above, against the same server.
 * `tests/run.sh` builds and runs them under AddressSanitizer with the NURL
   toolchain on `PATH` (or in `$NURL_HOME`): `wire`, `live [MAJOR…]`, or both.
   Without `PSQL_TEST_PORT` it starts a cluster of its own (SCRAM, a

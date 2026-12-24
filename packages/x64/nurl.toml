@@ -1,0 +1,9 @@
+[package]
+name = "x64"
+version = "0.1.0"
+nurl-version = "0.106.0"
+description = "x86-64 machine code in pure NURL: an encoder of integer, scalar floating point, AVX, BMI2 and FMA3 instructions that appends to a byte vector, and executable pages that are never writable where they run. The layer a code generator stands on; no dependencies."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nurl-lang/nurl"
+
+[dependencies]

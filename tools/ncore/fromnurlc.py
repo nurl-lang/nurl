@@ -465,6 +465,7 @@ class Reader:
                 fn.ncap += 1
                 v.taken = bool(flags & 4)   # its env takes the value over (agora #868, #887)
                 v.given = bool(flags & 64)  # …a handle, which the body gives away (AGORA-1524)
+                v.flagcap = bool(flags & 8192)  # …only where the body moves it out: the frame releases it otherwise (AGORA-877, AGORA-1575)
                 v.iocap = bool(flags & 32768)  # an `inout` parameter of the maker: handed on as a copy (AGORA-1526)
             elif kind == 0:
                 fn.params.append(vid)

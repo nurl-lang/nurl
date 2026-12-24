@@ -6,22 +6,28 @@
 //   yoloe detect --model M --classes C --image IMG [--out OUT]
 //   yoloe seg    --model M --classes C --image IMG [--out OUT]
 //   yoloe cam    --model M --classes C [--device DEV] [--frames N]
-//                [--out DIR] [--no-show] [--boxes]
+//                [--out DIR | CLIP.mp4] [--no-show] [--boxes]
 //
 // `cam` shows the segmented feed live in the terminal (truecolor half-blocks);
-// with no --frames it runs until Ctrl-C, and --out also saves the frames.
+// with no --frames it runs until Ctrl-C, and --out also saves the frames, to
+// a directory or as a video.
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
+$ `stdlib/std/signal.nu`
+$ `stdlib/std/time.nu`
 $ `stdlib/ext/env.nu`
 $ `deps/onnx/src/pb.nu`
 $ `deps/onnx/src/model.nu`
 $ `deps/onnx/src/runtime.nu`
 $ `deps/cli/src/cli.nu`
+$ `deps/video/src/video.nu`
+$ `deps/video/src/writer.nu`
 $ `image.nu`
+$ `keep.nu`
 $ `decode.nu`
 $ `mask.nu`
 $ `v4l2.nu`
@@ -88,15 +94,6 @@ $ `window.nu`
 @ pal_b i k → i { ^ ?? ( vec_get [i] ( __pal 2 ) % k 6 ) { T x → x F _ → 60 } }
 
 // frame path: <dir>/frameNNNNN.ppm
-@ frame_path s dir i n → String {
-    : String num ( string_from ( nurl_str_int n ) )
-    : ~ String pad ( string_new )
-    : i ln ( string_len num )
-    : ~ i z ln
-    ~ < z 5 { = pad ( string_from ( nurl_str_cat3 ( string_data pad ) `0` `` ) ) = z + z 1 }
-    ^ ( string_from ( nurl_str_cat4 dir `/frame` ( string_data pad ) ( nurl_str_cat3 ( string_data num ) `.ppm` `` ) ) )
-}
-
 // Run the network on one image, drawing boxes (and, when `want_masks`, the
 // per-object segmentation mask) onto `im`. When `verbose`, prints one line per
 // detection. Returns the detection count.
@@ -185,7 +182,6 @@ $ `window.nu`
     : i nc ( vec_len [String] names )
     ? == nc 0 { ( p `missing/empty --classes <classes.txt>\n` ) ^ 1 } {}
     : b save > ( string_len od ) 0
-    ? save { ?? ( dir_create_all ( string_data od ) ) { T _ → {} F _ → { ( p `cannot create output dir ` ) ( p ( string_data od ) ) ( p `\n` ) ^ 1 } } } {}
 
     : Camera cam ( cam_open ( string_data dev ) 640 480 4 )
     ? ! ( cam_ok cam ) {
@@ -196,6 +192,15 @@ $ `window.nu`
     } {}
     : i cw ( cam_w cam )
     : i ch ( cam_h cam )
+
+    : ~ % Keep keep ?? ( keep_open ( string_data od ) cw ch ) {
+        T k → k
+        F why → {
+            ( p ( string_data why ) ) ( p `\n` )
+            ( cam_close cam )
+            ^ 1
+        }
+    }
 
     : Engine e ( rt_open gpu )
     ? ! ( rt_ok e ) { ( p `GPU ` ) ( pn gpu ) ( p ` init / kernel compile failed (try --gpu 0)\n` ) ( cam_close cam ) ^ 1 } {}
@@ -217,14 +222,27 @@ $ `window.nu`
         ( p ` on ` ) ( p ( rt_name e ) ) ( p `\n` )
     } {}
 
+    // Ctrl-C ends the loop, not the program: a video still wants its end
+    : i ctrl_c ( signal_constant `SIGINT` )
+    ? save { : i _on ( signal_install ctrl_c \ i _sig → v {} ) } {}
     : ~ i f 0
     : ~ i fails 0
-    : ~ b stop F
-    ~ & ! stop | < nframes 0 < f nframes {
+    : ~ i since 0
+    // (without its pipe a signal cannot end the wait for a frame)
+    : ~ b lost & save < ( signal_pipe_fd ) 0  // not everything was kept
+    : ~ b stop lost
+    ? lost { ( p `cannot watch for Ctrl-C, so nothing is recorded\n` ) } {}
+    ~ & ! | stop & save ( signal_pending ctrl_c ) | < nframes 0 < f nframes {
         : ( Vec u ) rgb ( vec_new [u] )
         : ~ i z 0
         ~ < z * * cw ch 3 { ( vec_push [u] rgb 0 ) = z + z 1 }
-        ? ( cam_grab cam rgb ) {
+        // a camera that stalls does not hold up Ctrl-C
+        : b ready ( cam_wait cam ( signal_pipe_fd ) )
+        // (before the detection, which takes one time for this frame and
+        // another for the next)
+        : i now ( monotonic_ns )
+        ? ! ready { = stop T } {}
+        ? && ready ( cam_grab cam rgb ) {
             = fails 0
             : Image im ( image_of cw ch 3 rgb )
             : i nd ( process_frame im g e names nc want_boxes want_masks F )
@@ -237,10 +255,11 @@ $ `window.nu`
                 ( p `frame ` ) ( pn f ) ( p ` · ` ) ( pn nd ) ( p ` objects · ` ) ( p ( string_data dev ) ) ( p ` · Ctrl-C to quit    \n` )
             } {}
             ? save {
-                : String fp ( frame_path ( string_data od ) f )
-                ? ( img_save ( string_data fp ) im ) {
-                    ? == disp 0 { ( p `frame ` ) ( pn f ) ( p `: ` ) ( pn nd ) ( p ` objects -> ` ) ( p ( string_data fp ) ) ( p `\n` ) } {}
-                } { ( p `frame ` ) ( pn f ) ( p ` write failed\n` ) }
+                ? == since 0 { = since now } {}
+                ?? ( keep_frame keep im f / - now since 1000000 ) {
+                    T where → { ? == disp 0 { ( p `frame ` ) ( pn f ) ( p `: ` ) ( pn nd ) ( p ` objects -> ` ) ( p ( string_data where ) ) ( p `\n` ) } {} }
+                    F why → { ( p `frame ` ) ( pn f ) ( p `: ` ) ( p ( string_data why ) ) ( p `\n` ) = stop T = lost T }
+                }
             } {}
         } {
             = fails + fails 1
@@ -252,10 +271,12 @@ $ `window.nu`
     ? == disp 1 { ( term_leave ) } {}
     ( rt_close e )
     ( cam_close cam )
-    ? & save == disp 0 {
-        ( p `done — make a video with: ffmpeg -framerate 10 -i ` ) ( p ( string_data od ) ) ( p `/frame%05d.ppm seg.mp4\n` )
-    } {}
-    ^ 0
+    ? save { ( signal_clear ctrl_c ) } {}
+    ?? ( keep_done keep ) {
+        T said → { ? > ( string_len said ) 0 { ( p ( string_data said ) ) ( p `\n` ) } {} }
+        F why → { ( p ( string_data why ) ) ( p `\n` ) ^ 1 }
+    }
+    ^ ? lost 1 0
 }
 
 @ __ye_cmd_still CliCtx x b is_detect → i {
@@ -304,7 +325,7 @@ $ `window.nu`
     ( cli_flag_str c `model` 109 `MODEL.onnx` `YOLOE-seg export from tools/export.py (~45 MB, not bundled)` `` `` )
     ( cli_flag_str c `classes` 99 `FILE` `vocabulary, one prompt word per line` `` `` )
     ( cli_flag_str c `image` 105 `IMG` `detect/seg input (PNG, JPEG or PPM)` `` `` )
-    ( cli_flag_str c `out` 111 `PATH` `detect/seg: output image; cam: dir to save frames` `` `` )
+    ( cli_flag_str c `out` 111 `PATH` `detect/seg: output image; cam: a video (.mp4, .mov) or a dir for frames` `` `` )
     ( cli_flag_str c `device` 100 `DEV` `cam: webcam device` `/dev/video0` `` )
     ( cli_flag_int c `frames` 0 `N` `cam: stop after N frames (-1 = until Ctrl-C)` -1 `` )
     ( cli_flag_int c `gpu` 0 `N` `CUDA device ordinal to run on` 0 `` )

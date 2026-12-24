@@ -67,6 +67,7 @@ $ `stdlib/core/vec.nu`
     ( Vec i ) seen  // per block: a loop head's walks behind the first, 2 at most (ra_again)
     ( Vec i ) bu  // per block × 2: ras_used and ras_mem in front of it
     ( Vec i ) wcall  // records of the calls off cold paths, ascending
+    ( Vec i ) wdx  // records that take rdx, ascending
     ( Vec i ) cls  // per record: rac_* bits
     ( Vec i ) wt  // per record: what a store or load there costs, its loop depth; next to nothing on a cold path
     ( Vec i ) st  // scalars: ras_*
@@ -305,6 +306,7 @@ $ `stdlib/core/vec.nu`
             ? > no 0 { ( vec_put [i] . a lup r ( vec_at [i] open - no 1 ) ) } {}
             ( vec_push [i] open r )
         } {}
+        ? != 0 & x ( rac_dx ) { ( vec_push [i] . a wdx r ) } {}
         ? & ( rj_iscall op ) warm { ( vec_push [i] . a wcall r ) } {}
         = r + r 1
     }
@@ -428,6 +430,16 @@ $ `stdlib/core/vec.nu`
     ^ & < k nc < ( vec_at [i] . a wcall k ) hi
 }
 
+// Does a record that takes rdx come between here and web w's last read?
+@ ra_losesdx inout Rj c inout Ra a i w i p → b {
+    : i nd ( vec_len [i] . a wdx )
+    ? == nd 0 { ^ F } {}
+    : i u1 ( vec_at [i] . a uo + w 1 )
+    ? == u1 ( vec_at [i] . a uo w ) { ^ F } {}
+    : i k ( ra_lower . a wdx 0 nd - + p 1 ( ra_get a ( ras_here ) ) )
+    ^ & < k nd < ( vec_at [i] . a wdx k ) ( vec_at [i] . a ur - u1 1 )
+}
+
 // ── the register file ───────────────────────────────────────────
 @ ra_take inout Ra a i l i w i valid → v {
     ( vec_put [i] . a reg l w ) ( vec_put [i] . a val l valid )
@@ -496,8 +508,10 @@ $ `stdlib/core/vec.nu`
 // after those, a value that has to outlive a call looks among the registers
 // calls preserve first, any other among those that cost nothing to use.
 @ ra_find inout Rj c inout Ra a i w i p i no → i {
-    : i open & ( ra_open c a ( vec_at [i] . c wcls w ) no ) ^^ -1 ( ra_get a ( ras_occ ) )
+    : ~ i open & ( ra_open c a ( vec_at [i] . c wcls w ) no ) ^^ -1 ( ra_get a ( ras_occ ) )
     ? == open 0 { ^ -1 } {}
+    // rdx, when a record in front of the web's last read takes it, is lent only
+    ? & != 0 & open 4 != open 4 { ? ( ra_losesdx c a w p ) { = open - open 4 } {} } {}
     : i h1 ( ra_headreg c a w p )
     ? >= h1 0 { ? ( ra_has open h1 ) { ^ h1 } {} } {}
     : b cross ( ra_crosses c a w p )
@@ -660,7 +674,7 @@ $ `stdlib/core/vec.nu`
 @ ra_inplace inout Rj c inout Ra a i w i r → i {
     : i op ( rj_rw c r 0 )
     // (36, 37: wrap and extend, a copy or one instruction on the register)
-    ? ! | | == op 36 == op 37 | ( rj_isalu op ) | ( rj_isfused op ) == op 46 { ^ -1 } {}
+    ? ! | | == op 36 == op 37 | ( rj_isalu op ) | ( rj_isfused op ) | == op 46 | == op ( mid_fwd ) == op ( mid_adc ) { ^ -1 } {}
     : i open & ( ra_open c a ( vec_at [i] . c wcls w ) 0 ) ^^ -1 ( ra_get a ( ras_occ ) )
     ? == open 0 { ^ -1 } {}
     : i h ( ra_headreg c a w r )
@@ -758,7 +772,14 @@ $ `stdlib/core/vec.nu`
     ? & dx ! ( ra_isfree a 2 ) { ( ra_vacate c a 2 4 T ) } {}
     = o ( vec_at [i] . c doff r )
     : i de ( vec_at [i] . c doff + r 1 )
-    ~ < o de { ( ra_write c a r o ) = o + o 1 }
+    ~ < o de {
+        ( ra_write c a r o )
+        // the next result takes another register than this one: what it pushed
+        // out would be stored in front of the record that makes it
+        : i l ( vec_at [i] . c dover o )
+        ? < l ( rjl_mem ) { ( ra_set a ( ras_no ) | ( ra_get a ( ras_no ) ) << 1 l ) } {}
+        = o + o 1
+    }
     ( ra_drop c a r u0 u1 1 )
 }
 
@@ -1360,7 +1381,7 @@ $ `stdlib/core/vec.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) st
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) st
     }
 }
 

@@ -797,6 +797,15 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
     ( __wake_ready )
 }
 
+// The end of what this side sends. A writer parked on the connection has to
+// wake and find that out.
+@ nurl_tcp_finish i handle → i {
+    ? ! ( sock_finish ( __tab ) handle ( __ms ) ) { ^ 0 } {}
+    ( __drive ( __ms ) )
+    ( __wake_ready )
+    ^ 1
+}
+
 @ nurl_tcp_shutdown i handle → v {
     ( sock_shutdown ( __tab ) handle )
     // A shut fd reports itself ready so a waiter wakes and finds the

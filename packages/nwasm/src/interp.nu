@@ -2923,6 +2923,9 @@ unsafe @ __trap_backtrace inout InterpImpl it inout ModuleImpl m s top → v {
 
 @ interp_disable_rjit → v { = g_rjit 0 }
 
+// NURL_NWASM_MID: tier 8's middle-end passes to leave out, as a mask (mid.nu)
+@ interp_mid i mask → v { ( rj_set_mid mask ) }
+
 // NURL_NWASM_BMI2=0: tier 8 sticks to baseline x86-64 (no shlx/sarx/shrx,
 // lzcnt, tzcnt) even on a CPU that has them — for testing those paths
 @ interp_disable_bmi2 → v { ( rj_set_bmi 0 ) }

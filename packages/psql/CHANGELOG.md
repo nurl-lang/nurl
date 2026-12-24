@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.12.0] — 2026-12-24
+
+Requires NURL 0.105.0.
+
+### Added
+
+- `numeric` without loss: `pg_dec` and `pg_get_dec`, over `std/decimal.nu`.
+- `interval`: `pg_interval` and `pg_get_interval`, its months, days and microseconds apart.
+- Arrays of any depth with NULLs in them: `pg_array` and `pg_get_array`, the elements read with the getters of a row.
+- `pg_infinity` tells an infinite date, time, interval or number from the others.
+- `pg_put` writes any value into a `COPY` row.
+- The README has a table of the types.
+
+### Changed
+
+- `pg_get_i` on a `float4` or `float8` is an error however the value came. As text, a whole number was read before.
+
+### Fixed
+
+- `pg_put_date` into a `timestamptz` column, in a `COPY` that goes as text (one with a column of a type not known here): the day began at midnight in the session's time zone. It begins at midnight in UTC, as in a binary `COPY` and as a parameter.
+- `pg_get_date` reads the dates after the year 294246 that came as text.
+
+## [0.11.0] — 2026-12-24
+
+Requires NURL 0.105.0.
+
+### Added
+
+- `pg_set_timeout` and `pg_set_stop`, on a session or a transaction: a query, a batch, a stream or a `COPY` that takes too long, or that another thread stops through a `PgStop`, is ended on the server with a cancel request. The error is `PgTimeout` or `PgCancelled`, and the connection goes on. `query_ms` in `PgConfig` sets the limit for a pool or a session.
+- A cancel request goes to the address the connection has, over TLS when the connection has it, and nothing else is sent on the connection until the server has closed the cancel's own: it cannot hit the next query.
+
+### Fixed
+
+- A very large batch of queries is read from while it is sent, so that neither side waits for the other for ever.
+
 ## [0.10.0] — 2026-12-24
 
 Requires NURL 0.105.0.

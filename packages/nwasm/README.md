@@ -358,6 +358,13 @@ no linear memory at all. A function it cannot lower falls to tier 7.
 - **One store per value, or one per way out**: a home is written behind each
   write of its value or where the value is pushed out, whichever costs less by
   loop depth.
+- **A middle end for what wasm cannot say** (`src/mid.nu`): three passes over
+  a function's records before registers are allocated, each looking at one
+  basic block at a time. A 64×64→128 product, which wasm spells as four
+  products and their carries, is one `mulx`. A load of what a store in the
+  same block put there takes the value from its register: 128-bit results come
+  back through the guest's stack. And `x + (p < q)` on unsigned values is a
+  carry, so a multi-word addition is `add`, `adc`.
 - **Calls.** A tier-8 function with at most five parameters and one result
   gets a register entry (arguments in registers, the result in rax) beside
   the memory entry every other caller uses. Call sites are `call rel32`,
@@ -387,7 +394,8 @@ no linear memory at all. A function it cannot lower falls to tier 7.
 - `NURL_NWASM_RJIT=0` keeps tier 7; `NURL_NWASM_RJIT_DBG=1` names every
   function tier 8 declined and why; `NURL_NWASM_RJIT_TRACE=<fidx>` prints
   where every read and write of a function went and the moves, loads and
-  stores between its records; `NURL_NWASM_PERFMAP=1` writes
+  stores between its records; `NURL_NWASM_MID=<mask>` leaves passes of the
+  middle end out (1 products, 2 loads, 4 carries); `NURL_NWASM_PERFMAP=1` writes
   `/tmp/perf-<pid>.map` so `perf` names JIT frames.
 
 ### Tier 7: the template JIT
@@ -478,6 +486,7 @@ src/module.nu   wasm binary decoder: byte cursor, LEB128, sections (incl. import
 src/interp.nu   the predecoder, the interpreter, the template JIT (tier 7) and the JIT runtime: control flow, integer + float ops, the WASI host calls
 src/rjit.nu     the register-allocating JIT (tier 8): liveness, webs, lowering, the x86-64 encoder
 src/ra.nu       its register allocator
+src/mid.nu      its middle end: 128-bit products, store-to-load forwarding, carries
 src/main.nu     CLI: WASI command mode (run _start) and direct --invoke mode
 ```
 

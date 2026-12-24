@@ -3,10 +3,10 @@
 //
 // The host never follows a guest's name. The name is walked by its text: from
 // the root or the working directory it has to come to a directory that was
-// given, straight, and from there on it may not leave it. The rest is then
-// followed from that directory one part at a time, and where a part is a link,
-// what the link says is walked by the same rule. So nothing outside is looked
-// up for the guest, waited for or heard of, whatever the name or a link says.
+// given, straight. The rest is then followed from that directory one part at a
+// time, and may not leave it; where a part is a link, what the link says is
+// walked by the same rule. So nothing outside is looked up for the guest,
+// waited for or heard of, whatever the name or a link says.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/std/fs.nu`
@@ -56,52 +56,40 @@ $ `stdlib/std/path.nu`
     ^ at
 }
 
-// What lies behind the directory in `name`, as the guest says it, if the name
-// comes to the directory and stays there; else nothing.
+// What is left of `name`, as the guest says it, where it has come to the
+// directory by its text; nothing when it does not. The rest may still lead out
+// again: `__follow` sees to that, for only the host knows which part is a link.
 @ root_rest Root r String name → ?String {
-    : b whole ( string_starts_with name `/` )
-    : ~ String at ? whole ( string_from `/` ) ( string_clone . r from )
+    : ~ String at ? ( string_starts_with name `/` ) ( string_from `/` ) ( string_clone . r from )
     // As much of `at` is the working directory, which is there. The guest may
     // go up from it, but not from a name of its own: only the host could say
     // whether that is there.
     : ~ i known ( string_len at )
-    : ~ i depth -1  // how far below the directory, -1 while outside
-    : ~ String rest ( string_new )
     : ~ i k 0
     ~ T {
-        ? < depth 0 {
-            : i m ? ( string_starts_with at ( string_data . r path ) ) ( string_len . r path ) ? ( string_starts_with at ( string_data . r named ) ) ( string_len . r named ) 0
-            ? > m 0 {
-                = rest ( string_substr at m - ( string_len at ) m )
-                = depth ( __parts rest )
-                ? < k ( string_len name ) {
-                    : String more ( string_substr name k - ( string_len name ) k )
-                    ( string_append rest more )
-                } {}
+        : i m ? ( string_starts_with at ( string_data . r path ) ) ( string_len . r path ) ? ( string_starts_with at ( string_data . r named ) ) ( string_len . r named ) 0
+        ? > m 0 {
+            : String rest ( string_substr at m - ( string_len at ) m )
+            ? < k ( string_len name ) {
+                : String more ( string_substr name k - ( string_len name ) k )
+                ( string_append rest more )
             } {}
+            ^ @ ?String { T rest }
         } {}
-        ? >= k ( string_len name ) { break } {}
+        ? >= k ( string_len name ) { ^ @ ?String { F } } {}
         : String part ( __part name k )
         = k + + k ( string_len part ) 1
         ? | == ( string_len part ) 0 ( __is part `.` ) { continue } {}
         ? ( __is part `..` ) {
-            ? >= depth 0 {
-                // above the root is the root
-                ? & == depth 0 == ( string_len . r path ) 1 { continue } {}
-                = depth - depth 1
-                ? < depth 0 { ^ @ ?String { F } } {}
-            } {
-                ? > ( string_len at ) known { ^ @ ?String { F } } {}
-                = at ( __above at )
-                = known ( string_len at )
-            }
+            ? > ( string_len at ) known { ^ @ ?String { F } } {}
+            = at ( __above at )
+            = known ( string_len at )
             continue
         } {}
-        ? >= depth 0 { = depth + depth 1 continue } {}
         ( string_append at part )
         ( string_push_char at 47 )
     }
-    ^ ? < depth 0 @ ?String { F } @ ?String { T rest }
+    ^ @ ?String { F }
 }
 
 // how many links one name may lead through, as in Linux
@@ -188,15 +176,4 @@ $ `stdlib/std/path.nu`
     : ~ i n - ( string_len at ) 1
     ~ & > n 0 != ( string_get at - n 1 ) 47 { = n - n 1 }
     ^ ( string_substr at 0 ? < n 1 1 n )
-}
-
-// how many parts a path in the form `a/b/` has
-@ __parts String below → i {
-    : ~ i n 0
-    : ~ i k 0
-    ~ < k ( string_len below ) {
-        ? == ( string_get below k ) 47 { = n + n 1 } {}
-        = k + k 1
-    }
-    ^ n
 }

@@ -14,7 +14,9 @@ $ `stdlib/core/vec.nu`
 $ `src/pgwire.nu`
 $ `src/query.nu`
 $ `src/row.nu`
+$ `src/types.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/rng.nu`
 
 : ~ i g_fail 0
 
@@ -155,6 +157,81 @@ $ `stdlib/core/slice.nu`
 @ fl s text b want → v { ( ok text == want ?? ( pgw_parse_float ( slice_of_str text ) ) { T _ → T F → F } ) }
 
 @ no_hex s text b uuid → b { ^ ?? ( pgw_parse_hex ( slice_of_str text ) uuid ) { T _ → F F → T } }
+
+// An interval read as its three parts, `want` with a slash between them.
+@ iv s text s want → v {
+    : ?PgInterval got ( pgw_parse_interval ( slice_of_str text ) )
+    ?? got {
+        T v → {
+            : String t ( string_new )
+            ( string_push_int t . v months ) ( string_push_char t 47 )
+            ( string_push_int t . v days ) ( string_push_char t 47 )
+            ( string_push_int t . v us )
+            ( ok text ( str_is t want ) )
+        }
+        F → { ( ok text ! != 0 ( nurl_str_len want ) ) }
+    }
+}
+
+// What an array came to: its dimensions, then each element in < >.
+@ arr s text i elem → String {
+    : String t ( string_new )
+    : ?PgArray got ( pgw_parse_array ( slice_of_str text ) elem )
+    ?? got {
+        T a → {
+            : ~ i k 0
+            ~ < k ( pg_array_ndims a ) { ( string_push_int t ( pg_array_dim a k ) ) ( string_push_char t 32 ) = k + k 1 }
+            : PgRow e ( pg_elems a )
+            = k 0
+            ~ < k ( pg_array_len a ) {
+                ?? ( pg_get_s e k ) { T o → { ?? o { T x → { ( string_push_char t 60 ) ( string_append t x ) ( string_push_char t 62 ) } F → { ( string_push_str t `null` ) } } } F _ → { ( string_push_str t `error` ) } }
+                = k + k 1
+            }
+        }
+        F → { ( string_push_str t `none` ) }
+    }
+    ^ t
+}
+
+@ arrs s text s want → v { ( ok text ( str_is ( arr text PG_TEXT ) want ) ) }
+
+@ no_array ( Slice u ) b → b {
+    : ?PgArray got ( pgw_parse_array b PG_TEXT )
+    ^ ?? got { T _ → F F → T }
+}
+
+// Random text of the bytes that mean something in an array: whatever comes
+// out has as many elements as its dimensions say, each inside its data.
+@ array_noise → b {
+    : Rng g ( rng_seed 77 )
+    : ( Slice u ) abc ( slice_of_str `{{{}}},,,""\\N[]:=1a NULL` )
+    : ~ i read 0
+    : ~ i k 0
+    ~ < k 60000 {
+        : ( Vec u ) t ( vec_new [u] )
+        ( vec_push [u] t # u 123 )
+        : i n ( rng_below g 14 )
+        : ~ i j 0
+        ~ < j n { ( vec_push [u] t # u ( slice_byte abc ( rng_below g ( slice_len [u] abc ) ) ) ) = j + j 1 }
+        ( vec_push [u] t # u 125 )
+        : ?PgArray got ( pgw_parse_array ( slice_from_vec [u] t ) PG_TEXT )
+        ?? got {
+            T a → {
+                : ~ i want ? == ( pg_array_ndims a ) 0 0 1
+                = j 0
+                ~ < j ( pg_array_ndims a ) { = want * want ( pg_array_dim a j ) = j + j 1 }
+                ? != want ( pg_array_len a ) { ^ F } {}
+                : PgRow e ( pg_elems a )
+                = j 0
+                ~ < j want { ?? ( pg_get_s e j ) { T _ → {} F _ → { ^ F } } = j + j 1 }
+                = read + read 1
+            }
+            F → {}
+        }
+        = k + k 1
+    }
+    ^ & > read 500 < read 59000
+}
 
 @ main → i {
     // ── frontend messages ──
@@ -419,6 +496,40 @@ $ `stdlib/core/slice.nu`
     ( fl `` F ) ( fl `-` F ) ( fl `.` F ) ( fl `1-2` F ) ( fl `1e` F ) ( fl `1e+` F ) ( fl `1.2.3` F ) ( fl `1 ` F ) ( fl `-NaN` F )
     ( fl `Inf1` F ) ( fl `1,5` F ) ( fl `1e999` F ) ( fl `-1e999` F ) ( fl `0x10` F )
     ( ok `hex: a bytea` ?? ( pgw_parse_hex ( slice_of_str `\\x00abFF` ) F ) { T v → ( bytes_are v `0 171 255` ) F → F } )
+    ( iv `00:00:00` `0/0/0` ) ( iv `1 year 2 mons -3 days +04:05:06.789` `14/-3/14706789000` ) ( iv `1 day` `0/1/0` )
+    ( iv `-1 years -1 mons` `-13/0/0` ) ( iv `-00:00:00.000001` `0/0/-1` ) ( iv `2562047788:00:54.775807` `0/0/9223372036854775807` )
+    ( iv `-2562047788:00:54.775808` `0/0/-9223372036854775808` ) ( iv `2562047788:00:54.775808` `` ) ( iv `2562047789:00:00` `` )
+    ( iv `` `` ) ( iv `1` `` ) ( iv `1 ` `` ) ( iv `1 day ` `` ) ( iv `1 week` `` ) ( iv `1 dayss` `` ) ( iv `1 mon 1 year` `` ) ( iv `1 day 2 days` `` )
+    ( iv `01:02` `` ) ( iv `01:60:00` `` ) ( iv `01:02:03.` `` ) ( iv `01:02:03.1234567` `` ) ( iv `01:02:03 1 day` `` ) ( iv `1-2 3 4:05:06` `` )
+    ( iv `P1Y2M` `` ) ( iv `infinity` `` ) ( iv `1234567890123 days` `` )
+
+    ( arrs `{}` `` ) ( arrs `{a}` `1 <a>` ) ( arrs `{a,NULL,"NULL","",b c}` `5 <a>null<NULL><><b c>` ) ( arrs `{{1,2},{3,4},{5,6}}` `3 2 <1><2><3><4><5><6>` )
+    ( arrs `{"a\\"b","\\\\","{,}"}` `3 <a"b><\\><{,}>` ) ( arrs `[-1:0]={x,y}` `2 <x><y>` ) ( arrs `{{{{{{1}}}}}}` `1 1 1 1 1 1 <1>` )
+    ( arrs `` `none` ) ( arrs `{` `none` ) ( arrs `}` `none` ) ( arrs `{a` `none` ) ( arrs `{a,}` `none` ) ( arrs `{,a}` `none` ) ( arrs `{a}}` `none` ) ( arrs `{a}x` `none` )
+    ( arrs `{{1,2},{3}}` `none` ) ( arrs `{{1},2}` `none` ) ( arrs `{1,{2}}` `none` ) ( arrs `{{}}` `none` ) ( arrs `{"a}` `none` ) ( arrs `{"a"b}` `none` ) ( arrs `{a"b"}` `none` )
+    ( arrs `{"a\\` `none` ) ( arrs `[0:1]` `none` ) ( arrs `[x]={1}` `none` ) ( arrs `{{{{{{{1}}}}}}}` `none` ) ( arrs `abc` `none` ) ( arrs `{{1,2},{3,4}` `none` )
+    : ( Vec PgVal ) of_all ( vec_new [PgVal] )
+    ( vec_push [PgVal] of_all @ PgVal { PgBytes ( vec_zeroed [u] 2 ) } )
+    ( vec_push [PgVal] of_all @ PgVal { PgDate 0 } )
+    : String known ( string_new )
+    ( pgw_push_array known of_all PG_UUIDS ) ( pgw_push_array known of_all PG_TIMESTAMPTZS )
+    ( ok `array: sent as its type reads it` ( str_is known `{"0000","1970-01-01"}{"\\\\x0000","1970-01-01 00:00:00+00"}` ) )
+    // A server that says 8 bytes of a date, or none: an error, no more.
+    : ( Vec PgCol ) date ( vec_new [PgCol] )
+    ( vec_push [PgCol] date @ PgCol { ( string_from `d` ) PG_DATE 1 } )
+    : ( Vec u ) few ( vec_zeroed [u] 3 )
+    : ( Vec i ) at ( vec_new [i] )
+    ( vec_push [i] at 0 ) ( vec_push [i] at 3 )
+    : PgRow short @ PgRow { ( slice_from_vec [u] few ) ( slice_from_vec [i] at ) ( slice_from_vec [PgCol] date ) F }
+    ( ok `infinity: a date of three bytes` ?? ( pg_infinity short 0 ) { T _ → F F _ → T } )
+    ( ok `array: a multirange is none` ( str_is ( arr `{[1,5),[7,9)}` 0 ) `none` ) )
+    : ( Slice u ) whole ( slice_of_str `[2:3][1:2]={{a,"b\\"c"},{NULL,"d,e"}}` )
+    : ~ i cut 0
+    : ~ b none T
+    ~ < cut ( slice_len [u] whole ) { = none & none ( no_array ( slice_window [u] whole 0 cut ) ) = cut + cut 1 }
+    ( ok `array: cut off anywhere it is none` & none ! ( no_array whole ) )
+    ( ok `array: noise` ( array_noise ) )
+
     ( ok `hex: none at all` ?? ( pgw_parse_hex ( slice_of_str `\\x` ) F ) { T v → == ( vec_len [u] v ) 0 F → F } )
     ( ok `hex: half a byte, a wrong digit, the escape format` & & ( no_hex `\\x0` F ) ( no_hex `\\x0g` F ) ( no_hex `abc` F ) )
     ( ok `hex: a uuid` ?? ( pgw_parse_hex ( slice_of_str `00000000-0000-0000-0000-0000000000ff` ) T ) { T v → & == ( vec_len [u] v ) 16 == # i ( vec_at [u] v 15 ) 255 F → F } )

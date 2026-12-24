@@ -9,6 +9,7 @@
 //   stream.nu   pg_stream, a long result row by row
 //   query.nu    pg_query, pg_exec, …: the same on all four
 //   row.nu      reading what came back
+//   types.nu    numeric, interval, arrays, infinity
 //   err.nu      PgError
 //
 //   : PgConfig cfg \ ( pg_config `postgres://me@db.example/app?sslmode=verify-full` )
@@ -25,4 +26,5 @@ $ `query.nu`
 $ `stream.nu`
 $ `copy.nu`
 $ `row.nu`
+$ `types.nu`
 $ `err.nu`

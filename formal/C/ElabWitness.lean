@@ -755,15 +755,18 @@ example : (elabS (irS [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "2", "a",
     a name the translator reads as a number behind its `%` (`%i64`) is
     refused though a `ty` line gives it fields. A channel's name
     (`%Channel__…`) is never read as a struct's, as the translator reads it:
-    a channel of a struct is refused though a `ty` line gives the name
-    fields, and a channel of numbers is a channel (step 9). -/
+    a channel of a struct of numbers is one (AGORA-1644), of a struct that
+    holds raw text, a view, is refused, and a channel of numbers is a channel
+    (step 9). -/
 def irTy (t : String) (tyl : SIR) : SIR := irM [["v", "0", "1", "1", "0", "1", "-1", "x", t]] [["ret", "c"]] tyl
 example : (elabS (irTy "%S" [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "0", "V", "0"]])).isNone := by decide +kernel
 example : (elabS (irTy "%S" [])).isNone := by decide +kernel
 example : (elabS (irTy "%i64" [["ty", "%i64", "1", "0-----", "S", "A", "0", "F", "2", "a", "i64", "b", "i64", "V", "0"]])).isNone := by
   decide +kernel
 example : (elabS (irTy "%Channel__S" [["ty", "%Channel__S", "1", "0-----", "S", "A", "0", "F", "2", "a", "i64", "b", "i64",
-    "V", "0"], ["ty", "%S", "1", "0-----", "S", "A", "0", "F", "2", "a", "i64", "b", "i64", "V", "0"]])).isNone := by decide +kernel
+    "V", "0"], ["ty", "%S", "1", "0-----", "S", "A", "0", "F", "2", "a", "i64", "b", "i64", "V", "0"]])).isSome := by decide +kernel
+example : (elabS (irTy "%Channel__S" [["ty", "%Channel__S", "1", "0-----", "S", "A", "0", "F", "2", "a", "i64", "b", "i64",
+    "V", "0"], ["ty", "%S", "1", "0-----", "S", "A", "0", "F", "2", "a", "i64", "b", "i8*", "V", "0"]])).isNone := by decide +kernel
 example : (elabS (irTy "%Channel__i64" [["ty", "%Channel__i64", "1", "0-----", "S", "A", "0", "F", "2", "a", "i64", "b", "i64",
     "V", "0"]])).isSome := by decide +kernel
 /-- …and an option of a closure (the translator: a closure inside a value). -/

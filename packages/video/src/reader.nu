@@ -45,6 +45,8 @@
 // Damage does not end the video. A packet that cannot be decoded is stepped
 // over, its frame missing or marked `damaged`, and the first reason kept:
 // the first by its place in the video, told once reading has come that far.
+// A file that cannot be read is not damaged: then vid_next gives the frames
+// there were, and in place of the end the error.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -116,6 +118,7 @@ $ `probe.nu`
     i most  // so many of them at once
     ( Vec VidDue ) due
     ( Vec i ) soon  // shown after the last of them, and already fed
+    String unread  // why a part of the file could not be read, empty when all could
     String trouble
     i troubled  // its place: when what is wrong was to be shown
     i near  // the last packet's time,
@@ -139,7 +142,7 @@ $ `probe.nu`
             dmx k info dec 0 seeker F F @ ?VidPacket { F } VID_TS_NONE F VID_TS_NONE VID_TS_NONE
             @ VidPick { PickAll } 0 ( vec_new [VidFrame] ) @ ?VidFrame { F } VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE
             F ? > threads __RD_MOST __RD_MOST threads ( vec_new [VidDue] ) ( vec_new [i] )
-            ( string_new ) VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE
+            ( string_new ) ( string_new ) VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE VID_TS_NONE
         } }
 }
 
@@ -154,6 +157,7 @@ $ `probe.nu`
 
 // `at`: its place.
 @ __rd_note inout VidReader r VideoErr e i at → v {
+    ( __rd_unread r e )
     ? & > ( string_len . r trouble ) 0 >= at . r troubled { ^ } {}
     = . r trouble ( vid_err_text e )
     = . r troubled at
@@ -161,6 +165,11 @@ $ `probe.nu`
 
 // Whether reading can go on after `e`: behind damage, but not from a file
 // that cannot be read.
+@ __rd_unread inout VidReader r VideoErr e → v {
+    ? > ( string_len . r unread ) 0 { ^ } {}
+    ?? e { VideoIo m → { = . r unread ( string_from ( string_data m ) ) } _ → {} }
+}
+
 @ __rd_fatal VideoErr e → b { ^ ?? e { VideoDamaged _ → F _ → T } }
 
 // The next packet of the video; F at its end. Damaged stretches are stepped
@@ -327,12 +336,12 @@ $ `probe.nu`
     ^ @ !i VideoErr { T key }
 }
 
-// The same for a look ahead, which leaves no mark on the reader.
+// The same for a look ahead, which notes no damage.
 @ __rd_ahead inout VidReader r → ?VidPacket {
     ~ T {
         ?? ( vid_demux_next . r dmx . r stream ) {
             T got → { ^ got }
-            F e → { ? ( __rd_fatal e ) { ^ @ ?VidPacket { F } } {} }
+            F e → { ( __rd_unread r e ) ? ( __rd_fatal e ) { ^ @ ?VidPacket { F } } {} }
         }
     }
     ^ @ ?VidPacket { F }
@@ -781,12 +790,19 @@ $ `probe.nu`
     ^ @ ?VidWant { F }
 }
 
-// The next frame; F after the last.
+// The next frame; F after the last, an error where the file could not be read
+// to its end.
 @ vid_next inout VidReader r → !?VidFrame VideoErr {
-    : ?VidFrame got \ ( __rd_next r )
+    : ?VidFrame got ?? ( __rd_next r ) {
+        T one → one
+        F e → { ( __rd_unread r e ) ^ @ !?VidFrame VideoErr { F e } }
+    }
     ?? got {
         T f → { ? > . f pts . r given { = . r given . f pts } {} }
-        F → { ? . r drained { = . r told 9223372036854775807 } {} }
+        F → {
+            ? . r drained { = . r told 9223372036854775807 } {}
+            ? > ( string_len . r unread ) 0 { ^ @ !?VidFrame VideoErr { F @ VideoErr { VideoIo ( string_from ( string_data . r unread ) ) } } } {}
+        }
     }
     ^ @ !?VidFrame VideoErr { T got }
 }

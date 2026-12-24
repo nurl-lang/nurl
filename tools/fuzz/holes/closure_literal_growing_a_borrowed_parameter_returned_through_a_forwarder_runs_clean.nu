@@ -10,8 +10,11 @@ $ `stdlib/core/vec.nu`
 @ main → i {
     : ( Vec i ) v ( vec_new [i] )
     : ( @ i ) f ( mk v )
-    ( nurl_println_int ( f ) )
-    ( nurl_println_int ( f ) )
-    ( nurl_println_int ( vec_len [i] v ) )
+    : i first ( f )
+    : i second ( f )
+    ? | | != first 1 != second 2 != ( vec_len [i] v ) 2 {
+        ( nurl_eprintln `probe check failed: the closure did not grow the caller's Vec` )
+        ^ 1
+    } {}
     ^ 0
 }

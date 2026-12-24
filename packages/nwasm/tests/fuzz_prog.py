@@ -48,6 +48,33 @@ class Func:
         self.rec = False    # calls itself while its first parameter, an i32, is above 0
 
 
+# The two bodies toolchains link for a 64×64→128 product, byte for byte what
+# nwasm recognises (interp.nu, __m3_crt and __m3_rust).
+MULTI3 = (
+    (
+     "(local i64) local.get 0 local.get 4 local.get 1 i64.mul local.get 2 local.get 3 i64.mul "
+     "i64.add local.get 3 i64.const 32 i64.shr_u local.tee 2 local.get 1 i64.const 32 "
+     "i64.shr_u local.tee 4 i64.mul i64.add local.get 3 i64.const 4294967295 i64.and local.tee "
+     "3 local.get 1 i64.const 4294967295 i64.and local.tee 1 i64.mul local.tee 5 i64.const 32 "
+     "i64.shr_u local.get 3 local.get 4 i64.mul i64.add local.tee 3 i64.const 32 i64.shr_u "
+     "i64.add local.get 3 i64.const 4294967295 i64.and local.get 2 local.get 1 i64.mul i64.add "
+     "local.tee 1 i64.const 32 i64.shr_u i64.add i64.store offset=8 local.get 0 local.get 1 "
+     "i64.const 32 i64.shl local.get 5 i64.const 4294967295 i64.and i64.or i64.store"
+    ),
+    (
+     "(local i64 i64 i64 i64 i64 i64) local.get 0 local.get 3 i64.const 4294967295 i64.and "
+     "local.tee 5 local.get 1 i64.const 4294967295 i64.and local.tee 6 i64.mul local.tee 7 "
+     "local.get 3 i64.const 32 i64.shr_u local.tee 8 local.get 6 i64.mul local.tee 6 local.get "
+     "5 local.get 1 i64.const 32 i64.shr_u local.tee 9 i64.mul i64.add local.tee 5 i64.const "
+     "32 i64.shl i64.add local.tee 10 i64.store local.get 0 local.get 8 local.get 9 i64.mul "
+     "local.get 5 local.get 6 i64.lt_u i64.extend_i32_u i64.const 32 i64.shl local.get 5 "
+     "i64.const 32 i64.shr_u i64.or i64.add local.get 10 local.get 7 i64.lt_u i64.extend_i32_u "
+     "i64.add local.get 4 local.get 1 i64.mul local.get 3 local.get 2 i64.mul i64.add i64.add "
+     "i64.store offset=8"
+    ),
+)
+
+
 class Gen:
     """One module. Statements are lists of WAT lines; cost is an upper bound
     on the instructions executed, so loops and calls cannot blow up."""
@@ -62,6 +89,7 @@ class Gen:
         self.types = INTS + (FLOATS if self.fp else ())
         self.calls = self.r.random() < 0.85
         self.risky = self.r.random() < 0.12       # may trap: unmasked divisors, addresses, conversions
+        self.wides = self.r.random() < 0.3        # 128-bit products
         self.budget = 400_000
 
     # ── expressions ─────────────────────────────────────────────
@@ -305,10 +333,64 @@ class Gen:
         self.busy -= held
         return head + [f"block {ex}", f"loop {lab}"] + body + tail + ["end", "end"]
 
+    def wide(self):
+        """128-bit products as a compiler writes them: results through a stack
+        slot, halves loaded back and added with their carries."""
+        r = self.r
+        at = [k for k, x in enumerate(self.f.locals) if x == "i32" and k not in self.busy]
+        xs = [k for k, x in enumerate(self.f.locals) if x == "i64" and k not in self.busy]
+        if not at or not xs:
+            return self.assign(2)
+        sp = r.choice(at)
+        base = self.expr("i32", 1) + ["i32.const 32512", "i32.and"]
+        if self.risky and r.random() < 0.15:      # below 2^32: some sums wrap, and those loads trap
+            base = [f"i32.const {-8 * r.randint(1, 14)}"]
+        out = base + [f"local.set {sp}"]
+        spots = [8 * r.randrange(14) for _ in range(r.randint(1, 5))]
+
+        def spot():
+            return r.choice(spots) + r.choice((0, 0, 8, 8, 0, 8, 4))
+
+        for _ in range(r.randint(2, 14)):
+            k = r.random()
+            x = r.choice(xs)
+            self.charge(12)
+            if k < 0.3:
+                c = r.choice(spots)
+                out += [f"local.get {sp}"] + ([f"i32.const {c}", "i32.add"] if c or r.random() < 0.3 else [])
+                for half in range(4):
+                    out += ["i64.const 0"] if half & 1 and r.random() < 0.75 else self.leaf("i64")
+                out += ["call $__multi3"]
+            elif k < 0.62:
+                out += [f"local.get {x}", f"local.get {sp}", f"i64.load offset={spot()}"]
+                out += [f"i64.{r.choice(('add', 'xor', 'mul', 'sub'))}", f"local.set {x}"]
+            elif k < 0.7:
+                st, t = r.choice((("i64.store", "i64"), ("i64.store", "i64"), ("i32.store", "i32"), ("i64.store8", "i64")))
+                out += [f"local.get {sp}"] + self.leaf(t) + [f"{st} offset={spot()}"]
+            elif k < 0.75:
+                out += [f"local.get {sp}", "i32.const 8", "i32.add", f"local.set {sp}"]
+            else:
+                # t = a + b; x = y + (t < a) [+ z]
+                t = r.choice(xs)
+                a, y, z = self.leaf("i64"), self.leaf("i64"), self.leaf("i64")
+                less = [f"local.get {t}"] + a + ["i64.lt_u"] if r.random() < 0.7 else a + [f"local.get {t}", "i64.gt_u"]
+                out += a + self.leaf("i64") + ["i64.add", f"local.set {t}"]
+                form = r.randrange(4)
+                carry = less + ["i64.extend_i32_u"]
+                out += (y + carry + ["i64.add"], carry + y + ["i64.add"], y + carry + ["i64.add"] + z + ["i64.add"],
+                        y + z + ["i64.add"] + carry + ["i64.add"])[form]
+                if r.random() < 0.3:
+                    # nobody wants that sum, and one with a compare of its own comes right behind
+                    out += ["drop"] + self.leaf("i64") + self.leaf("i64") + self.leaf("i64") + ["i64.lt_u", "i64.extend_i32_u", "i64.add"]
+                out += [f"local.set {x}"]
+        return out
+
     def stmt(self, depth):
         r = self.r
         k = r.random()
         self.charge(2)
+        if self.wides and r.random() < 0.3:
+            return self.wide()
         if k < 0.42:
             return self.assign(r.randint(1, 4))
         if k < 0.50:
@@ -449,6 +531,8 @@ class Gen:
         for t in FLOATS:
             head += [f"(func $canon_{t} (param {t}) (result {t}) ({t}.const 7) (local.get 0) "
                      f"({t}.ne (local.get 0) (local.get 0)) select)"]
+        if self.wides:
+            head += ["(func $__multi3 (param i32 i64 i64 i64 i64) " + r.choice(MULTI3) + ")"]
         return "\n".join(head + self.out + main + [")"])
 
 

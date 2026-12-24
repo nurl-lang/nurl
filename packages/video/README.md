@@ -8,6 +8,7 @@ writes them as JPEG files.
 video frames walk.avi --fps 10        # -> walk_frames/000000.jpg ...
 video frames trip.mp4 --out frames/   # H.264 inside: through ffmpeg, see below
 video probe  walk.avi                 # what is in the file
+video join   seen/ --out seen.mp4 --fps 10   # images as a video
 video walk.avi                        # shorthand for `frames`, fps 10
 ```
 
@@ -55,7 +56,7 @@ $ `deps/video/src/video.nu`
 | --- | --- |
 | `( vid_open path )` → `!VidReader VideoErr` | the first moving picture of a file |
 | `( vid_info r )` → `VidStream` | codec, size, timebase, length, rotation, colour |
-| `( vid_next r )` → `!?VidFrame VideoErr` | the next frame in the order they are shown, `F` after the last |
+| `( vid_next r )` → `!?VidFrame VideoErr` | the next frame in the order they are shown, `F` after the last; an error when the file itself could not be read, after the frames that could |
 | `( vid_seek r pts )` | go on from the frame on screen at `pts` |
 | `( vid_at r times )` | from now on only the frames on screen at these times |
 | `( vid_spread r n )` | from now on only `n` frames: the first in each nth part of the video |
@@ -161,6 +162,38 @@ every `round(rate / fps)`-th frame of an MJPEG AVI, each JPEG as it was
 recorded, or of any other video the frame on screen every `1 / fps` seconds.
 `vid_extract_count` writes frames spread over the whole video, the
 long side at most `maxside`.
+
+## Writing a video
+
+```nurl
+$ `deps/video/src/writer.nu`
+
+@ write_all ( Vec Image ) pictures s path → !i VideoErr {
+    : Image first ( vec_at [Image] pictures 0 )
+    : ~ VidWriter w \ ( vid_writer path . first width . first height 25 1 90 )
+    : ~ i k 0
+    ~ < k ( vec_len [Image] pictures ) {
+        \ ( vid_write w ( vec_at [Image] pictures k ) )
+        = k + k 1
+    }
+    ^ ( vid_writer_finish w )
+}
+```
+
+| Call | |
+| --- | --- |
+| `( vid_writer path w h num den quality )` → `!VidWriter VideoErr` | begin a video of `num / den` pictures a second, JPEGs of this quality (1 to 100); `.avi`, `.mp4`, `.m4v` or `.mov` |
+| `( vid_write w image )` | one more picture |
+| `( vid_write_at w slot image )` | …shown from `slot` on, counted in pictures; the one before stays until then |
+| `( vid_write_jpeg w bytes )` | …that is a JPEG already |
+| `( vid_writer_like path stream w h quality )`, `( vid_write_frame w frame image )` | pictures that are shown when the frames of another video are: exactly in MP4, at its average rate in AVI |
+| `( vid_writer_finish w )` → `!i VideoErr` | complete the file; how many pictures it has |
+
+The codec is Motion JPEG: every picture stands alone. VLC, mpv and ffmpeg play
+it in all three containers; browsers do not. Until it is finished the file is
+in a directory of its own beside its place, `video.part.` and six letters, which
+a writer that is dropped before removes. An AVI
+file ends at 4 GB, an MP4 does not.
 
 ## Damaged and hostile files
 
