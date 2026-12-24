@@ -1,2 +1,5 @@
 deps/
+build/
+build-san/
 *.ll
+tests/bench/data.json

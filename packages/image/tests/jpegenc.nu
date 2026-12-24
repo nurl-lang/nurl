@@ -7,6 +7,8 @@
 // tolerances are disabled (noise + chroma subsampling is legitimately far
 // from the source — Pillow's own encoder measures the same) and only
 // encode/decode structural health is checked.
+//   jpegenc one <in> <out.jpg> <quality> <subsampling>
+// Encodes one picture, for tests/jpegenc_matrix.py.
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
@@ -55,7 +57,25 @@ $ `src/image.nu`
     }
 }
 
+@ one → i {
+    : String from ( env_arg 2 )
+    : String to ( env_arg 3 )
+    : String quality ( env_arg 4 )
+    : String sub ( env_arg 5 )
+    ?? ( image_load ( string_data from ) ) {
+        T im → {
+            : ( Vec u ) enc ( jpeg_encode_sub im ( nurl_str_to_int ( string_data quality ) ) ( nurl_str_to_int ( string_data sub ) ) )
+            ?? ( write_file_bytes ( string_data to ) enc ) { T _ → { ^ 0 } F _ → { ^ 1 } }
+        }
+        F _ → { ( nurl_eprintln `load failed` ) ^ 1 }
+    }
+}
+
 @ main → i {
+    ? == ( env_args_count ) 6 {
+        : String what ( env_arg 1 )
+        ? != 0 ( nurl_str_eq ( string_data what ) `one` ) { ^ ( one ) } {}
+    } {}
     ? >= ( env_args_count ) 6 {} {
         ( nurl_eprintln `usage: jpegenc <in.png> <out444> <out420> <out422> <outgray>` )
         ^ 2

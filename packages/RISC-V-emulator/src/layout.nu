@@ -24,20 +24,42 @@
 : i H_CAUSE 44
 : i H_TVAL 45
 
+// fcsr: the exception flags in bits 0 to 4, the rounding mode in 5 to 7
+: i H_FCSR 46
+
+// The state of the floating-point unit, mstatus.FS: 0 off, 3 dirty. Off,
+// every floating-point instruction is illegal; a write to a register or to
+// fcsr makes it dirty.
+: i H_FS 47
+
+// The reservation LR makes: an offset into guest memory, -1 for none, and
+// how many bytes
+: i H_RES 48
+: i H_RES_SIZE 49
+
+// what H_CNT started from, and what the time CSR adds to the time that
+// follows from the instruction count
+: i H_LIMIT 50
+: i H_TIME_BASE 51
+
+// The time CSR moves on by one for this many instructions: 10 MHz for a
+// hart that runs a thousand million instructions a second.
+: i TIME_DIV 100
+
 : i H_F 64
 
-// The software TLB: per access kind 256 entries of two words, the page's
-// guest address and what to add to a guest address to get an offset into
-// guest memory (for fetches: into the decoded code).
-: i H_TLB_R 1024
-: i H_TLB_W 1536
-: i H_TLB_X 2048
+// The software TLB: for loads, stores and fetches, entries of two words, the
+// page's guest address and what to add to a guest address in it to get an
+// offset into guest memory (for fetches: into the decoded code).
+: i H_TLB_R 4096
+: i H_TLB_W 6144
+: i H_TLB_X 8192
 
-// log2 of the block's words
-: i HART_LOG2 12
+// words in each: 1024 entries for loads and for stores, 256 for fetches
+: i TLB_WORDS 2048
+: i TLB_X_WORDS 512
 
-// No page address has these low bits set, and no masked access address
-// either: an entry holding it never matches.
+// No page address has these low bits set: an entry holding it never matches.
 : i TLB_NONE 4095
 
 // ── why an engine returned ──────────────────────────────────────
@@ -50,6 +72,17 @@
 : i STOP_EBREAK 3
 // an exception: H_CAUSE and H_TVAL say which, pc is the instruction's
 : i STOP_TRAP 4
+
+// ── why the interpreter's loop stopped ──────────────────────────
+
+// H_CNT is used up
+: i WHY_LIMIT 0
+// the page at H_PC is not in the TLB
+: i WHY_ENTER 1
+// the record at H_PC does not hold an operation
+: i WHY_RECORD 2
+// the instruction at H_PC needs the slow way
+: i WHY_SLOW 3
 
 // ── exception causes (privileged specification, mcause) ─────────
 

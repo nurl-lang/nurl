@@ -18,6 +18,7 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/env.nu`
 $ `../src/encode.nu`
+$ `../src/decode.nu`
 
 // x5 forms addresses and long constants, x6 counts loops: the rest is free
 : i R_TMP 5
@@ -25,6 +26,9 @@ $ `../src/encode.nu`
 : i CODE_AT 65536
 : i DATA_AT 4194304
 : i DATA_SIZE 8192
+
+// the upper half of a register that holds a binary32
+: i BOXED -4294967296
 
 : Gen {
     ( Vec i ) seed
@@ -45,6 +49,8 @@ $ `../src/encode.nu`
 
 @ emit Gen g i w → v { ( bytes_push_u32_le . g code # u32 w ) }
 
+@ emit16 Gen g i w → v { ( bytes_push_u16_le . g code # u16 w ) }
+
 @ here Gen g → i { ^ + CODE_AT ( vec_len [u] . g code ) }
 
 // a value worth testing: anything, or something near an edge
@@ -56,6 +62,27 @@ $ `../src/encode.nu`
         2 → { ^ - ( below g 5 ) 2 }
         3 → { ^ + << 1 ( below g 64 ) - ( below g 3 ) 1 }
         4 → { ^ - - 0 << 1 ( below g 63 ) ( below g 2 ) }
+        _ → { ^ x }
+    }
+}
+
+// a floating-point register's worth: any bits, an edge of either format, a
+// boxed binary32 or one whose box is broken
+@ fp_value Gen g → i {
+    : i x | << ( rnd g ) 1 & ( rnd g ) 1
+    : i sign & x - -9223372036854775807 1
+    ?? ( below g 12 ) {
+        0 → { ^ | sign ( below g 4 ) }  // zero and the smallest subnormals
+        1 → { ^ | sign - 4503599627370497 ( below g 4 ) }  // around the smallest normal
+        2 → { ^ | sign - 9218868437227405313 ( below g 3 ) }  // infinity, the largest, a NaN
+        3 → { ^ | sign 9221120237041090560 }  // the quiet NaN
+        4 → { ^ | sign + 4607182418800017407 ( below g 3 ) }  // around one
+        5 → { ^ | BOXED & x 2147483651 }  // the same for binary32
+        6 → { ^ | BOXED | & x 2147483648 - 8388609 ( below g 4 ) }
+        7 → { ^ | BOXED | & x 2147483648 - 2139095041 ( below g 3 ) }
+        8 → { ^ | BOXED | & x 2147483648 + 1065353215 ( below g 3 ) }
+        9 → { ^ | BOXED & x 4294967295 }
+        10 → { ^ | sign << + 1000 ( below g 60 ) 52 }  // a power of two
         _ → { ^ x }
     }
 }
@@ -80,30 +107,100 @@ $ `../src/encode.nu`
     ( load_const g R_TMP - + DATA_AT + 2048 ( below g - DATA_SIZE 4096 ) off )
 }
 
+// any rounding mode an instruction may name: the five, or the current one
+@ any_rm Gen g → i { : i r ( below g 8 ) ^ ? | == r 5 == r 6 7 r }
+
+// x5 ← an aligned address in the data
+@ address_aligned Gen g i n → v {
+    ( load_const g R_TMP + DATA_AT & ( below g - DATA_SIZE 16 ) - 0 n )
+}
+
+// Write one of the floating-point control registers. The rounding mode
+// stays one of the five; a reserved one would make later instructions
+// illegal.
+@ set_fcsr Gen g → v {
+    ?? ( below g 3 ) {
+        0 → { ( emit g ( encode OP_CSRRWI ( dest g ) ( below g 32 ) 0 1 ) ) }
+        1 → { ( emit g ( encode OP_CSRRWI ( dest g ) ( below g 5 ) 0 2 ) ) }
+        _ → {
+            ( emit g ( encode OP_ADDI R_TMP 0 0 | << ( below g 5 ) 5 ( below g 32 ) ) )
+            ( emit g ( encode OP_CSRRW ( dest g ) R_TMP 0 3 ) )
+        }
+    }
+}
+
+// LR, a few instructions that touch no memory, and SC to the same place
+@ reserve Gen g → v {
+    : b wide == ( below g 2 ) 0
+    : i n ? wide 8 4
+    ( address_aligned g n )
+    ( emit g ( encode ? wide OP_LR_D OP_LR_W ( dest g ) R_TMP 0 0 ) )
+    : ~ i k ( below g 4 )
+    ~ > k 0 { ( emit g ( encode OP_ADDI ( dest g ) ( src g ) 0 ( rnd g ) ) ) = k - k 1 }
+    ( emit g ( encode ? wide OP_SC_D OP_SC_W ( dest g ) R_TMP ( src g ) 0 ) )
+}
+
+// A compressed instruction: random bits in the free places of a random
+// encoding, taken when it computes something without memory or a jump.
+@ compressed Gen g → v {
+    ~ T {
+        : i k + 1 ( below g COMPRESSED_COUNT )
+        : i w & 65535 | ( isa_c_match k ) & ( rnd g ) ~ ( isa_c_mask k )
+        : Ins n ( decode w )
+        : i op ( ins_op n )
+        ? == op 0 { continue } {}
+        : i cl ( isa_class op )
+        ? | | | | == cl CL_ALU == cl CL_ALUW == cl CL_ALUI == cl CL_ALUWI == cl CL_CONST {
+            ? | == ( ins_rd n ) R_TMP == ( ins_rd n ) R_LOOP { continue } {}
+            ( emit16 g w )
+            ^ v
+        } {}
+        ? | | | == cl CL_LOAD == cl CL_FLOAD == cl CL_STORE == cl CL_FSTORE {
+            ? & == cl CL_LOAD | == ( ins_rd n ) R_TMP == ( ins_rd n ) R_LOOP { continue } {}
+            ( load_const g ( ins_rs1 n ) + DATA_AT + 512 ( below g 4096 ) )
+            ( emit16 g w )
+            ^ v
+        } {}
+    }
+}
+
 // One random instruction of the straight-line kind.
 @ plain Gen g → v {
+    ? == ( below g 4 ) 0 { ( compressed g ) ^ v } {}
+    ? == ( below g 40 ) 0 { ( set_fcsr g ) ^ v } {}
+    ? == ( below g 60 ) 0 { ( reserve g ) ^ v } {}
     ~ T {
         : i op + 1 ( below g OP_COUNT )
         : i cl ( isa_class op )
+        : i at ( isa_attr op )
+        ? | | | | | == cl CL_CSR == cl CL_CSRI == cl CL_LR == cl CL_SC == cl CL_ECALL == cl CL_EBREAK { continue } {}
+        ? | | == cl CL_BRANCH == cl CL_JAL == cl CL_JALR { continue } {}
         : i imm ( rnd g )
-        ? | | | == cl CL_ALU == cl CL_ALUW == cl CL_ALUI == cl CL_ALUWI {
-            ( emit g ( encode op ( dest g ) ( src g ) ( src g ) imm ) )
-            ^ v
-        } {}
-        ? | == cl CL_CONST == cl CL_PCREL { ( emit g ( encode op ( dest g ) 0 0 imm ) ) ^ v } {}
-        ? == cl CL_FENCE { ( emit g ( encode op 0 0 0 0 ) ) ^ v } {}
-        ? == cl CL_LOAD {
+        ? | == cl CL_LOAD == cl CL_FLOAD {
             : i off - ( below g 4096 ) 2048
             ( address g off )
-            ( emit g ( encode op ( dest g ) R_TMP 0 off ) )
+            ( emit g ( encode op ? == cl CL_LOAD ( dest g ) ( src g ) R_TMP 0 off ) )
             ^ v
         } {}
-        ? == cl CL_STORE {
+        ? | == cl CL_STORE == cl CL_FSTORE {
             : i off - ( below g 4096 ) 2048
             ( address g off )
             ( emit g ( encode op 0 R_TMP ( src g ) off ) )
             ^ v
         } {}
+        ? == cl CL_AMO {
+            ( address_aligned g ( isa_p1 op ) )
+            ( emit g ( encode op ( dest g ) R_TMP ( src g ) 0 ) )
+            ^ v
+        } {}
+        ? != 0 & at AT_FLOAT {
+            : i rd ? != 0 & at AT_RD ( dest g ) ( src g )
+            ( emit g ( encode_fp op rd ( src g ) ( src g ) ( src g ) ( any_rm g ) ) )
+            ^ v
+        } {}
+        // the rest computes: registers, an immediate, or neither
+        ( emit g ( encode op ( dest g ) ( src g ) ( src g ) imm ) )
+        ^ v
     }
 }
 
@@ -130,6 +227,25 @@ $ `../src/encode.nu`
     ( patch g at ( encode op 0 a c - ( here g ) at ) )
 }
 
+// the same with the compressed branches and the compressed jump
+@ skip_c Gen g → v {
+    : i at ( here g )
+    : i kind ( below g 3 )
+    : i r ( below g 8 )
+    ( emit16 g 0 )
+    : ~ i n + 1 ( below g 4 )
+    ~ > n 0 { ( plain g ) = n - n 1 }
+    : i d - ( here g ) at
+    : i w ?? kind {
+        0 → | | 40961 0 ( imm_put_CJ d )
+        1 → | | 49153 << r 7 ( imm_put_CB d )
+        _ → | | 57345 << r 7 ( imm_put_CB d )
+    }
+    : i o - at CODE_AT
+    ( vec_put [u] . g code o # u & w 255 )
+    ( vec_put [u] . g code + o 1 # u >> w 8 )
+}
+
 // a jump over a few instructions, by JAL or through a register
 @ hop Gen g → v {
     ? == ( below g 2 ) 0 {
@@ -140,11 +256,12 @@ $ `../src/encode.nu`
         ( patch g at ( encode OP_JAL ( dest g ) 0 0 - ( here g ) at ) )
     } {
         : i at ( here g )
+        // R_TMP is even here, so an odd offset tests that JALR drops bit 0
         ( emit g ( encode OP_AUIPC R_TMP 0 0 0 ) )
         ( emit g 0 )
         : ~ i n ( below g 4 )
         ~ > n 0 { ( emit g ( encode OP_ADDI ( dest g ) ( src g ) 0 ( rnd g ) ) ) = n - n 1 }
-        ( patch g + at 4 ( encode OP_JALR ( dest g ) R_TMP 0 - ( here g ) at ) )
+        ( patch g + at 4 ( encode OP_JALR ( dest g ) R_TMP 0 + - ( here g ) at ( below g 2 ) ) )
     }
 }
 
@@ -153,7 +270,7 @@ $ `../src/encode.nu`
     ( emit g ( encode OP_ADDI R_LOOP 0 0 + 1 ( below g 9 ) ) )
     : i top ( here g )
     : ~ i n + 1 ( below g 10 )
-    ~ > n 0 { ? == ( below g 5 ) 0 { ( skip g ) } { ( plain g ) } = n - n 1 }
+    ~ > n 0 { ?? ( below g 8 ) { 0 → { ( skip g ) } 1 → { ( skip_c g ) } _ → { ( plain g ) } } = n - n 1 }
     ( emit g ( encode OP_ADDI R_LOOP R_LOOP 0 -1 ) )
     ( emit g ( encode OP_BNE 0 R_LOOP 0 - top ( here g ) ) )
 }
@@ -203,9 +320,14 @@ $ `../src/encode.nu`
     // the data: the registers' first values, then random bytes
     : ( Vec u ) data ( vec_new [u] )
     : ~ i k 0
-    ~ < k / DATA_SIZE 8 { ( bytes_push_u64_le data # u64 ( value g ) ) = k + k 1 }
+    ~ < k / DATA_SIZE 8 {
+        ( bytes_push_u64_le data # u64 ? | < k 32 & > k 64 == & k 1 0 ( value g ) ( fp_value g ) )
+        = k + k 1
+    }
 
     ( load_const g 31 DATA_AT )
+    = k 0
+    ~ < k 32 { ( emit g ( encode OP_FLD k 31 0 + 256 * k 8 ) ) = k + k 1 }
     = k 1
     ~ < k 32 { ( emit g ( encode OP_LD k 31 0 * k 8 ) ) = k + k 1 }
 
@@ -215,6 +337,7 @@ $ `../src/encode.nu`
             0 → { ( loop g ) }
             1 → { ( skip g ) }
             2 → { ( hop g ) }
+            3 → { ( skip_c g ) }
             _ → { ( plain g ) }
         }
     }
@@ -224,6 +347,10 @@ $ `../src/encode.nu`
     ( load_const g R_TMP DATA_AT )
     = k 1
     ~ < k 32 { ( emit g ( encode OP_SD 0 R_TMP k * k 8 ) ) = k + k 1 }
+    = k 0
+    ~ < k 32 { ( emit g ( encode OP_FSD 0 R_TMP k + 256 * k 8 ) ) = k + k 1 }
+    ( emit g ( encode OP_CSRRS 7 0 0 3 ) )
+    ( emit g ( encode OP_SD 0 R_TMP 7 0 ) )
     ( syscall3 g 64 1 DATA_AT DATA_SIZE )
     ( syscall3 g 93 0 0 0 )
     ?? ( write_file_bytes ( string_data ( vec_at [String] a 3 ) ) ( elf . g code data ) ) {

@@ -56,6 +56,9 @@ Shrinking box-averages (clean thumbnails), growing is bilinear. Extensions:
 | `( image_save_ppm path im )` → `b` | binary PPM (P6 / P5) |
 | `( png_decode buf )` / `( png_encode im )` | PNG directly |
 | `( jpeg_decode buf )` → `?Image` | baseline + progressive JPEG |
+| `( jpeg_info data )` → `?JpegInfo` | size and where the YCbCr planes go, nothing decoded |
+| `( jpeg_decode_into data info dst )` → `i` | the planes into a buffer you keep: 0 failed, 1 whole, 2 cut short |
+| `( jpeg_planes_image dst info )` → `Image` | those planes as a picture |
 | `( jpeg_encode im q )` → `( Vec u )` | 4:2:0 below q90, 4:4:4 from q90 |
 | `( jpeg_encode_sub im q sub )` → `( Vec u )` | force 0=4:4:4 / 1=4:2:2 / 2=4:2:0 |
 | `( ppm_decode buf )` / `( ppm_encode im )` | PPM directly |
@@ -70,6 +73,20 @@ Shrinking box-averages (clean thumbnails), growing is bilinear. Extensions:
 | `( image_get im x y c )` / `( image_set im x y c v )` | per channel |
 | `( image_get_rgba im x y )` / `( image_set_rgba im x y rgba )` | packed `0xRRGGBBAA`, channel-mapped |
 | `( image_clone im )` | deep copy |
+
+### Planes (`yuv.nu`)
+
+What a JPEG and a video frame decode to: a plane of luma and two of chroma.
+
+| Call | |
+| --- | --- |
+| `( yuv_image pic y cb cr m turn mirror )` → `Image` | planes to RGB (grey for one plane), chroma brought to full size, turned `turn` quarters clockwise, then mirrored |
+| `( yuv_shrink pic y cb cr w h )` → `YuvSmall` | every plane box-averaged to w × h |
+| `( yuv_small_image small m turn mirror )` → `Image` | …as a picture |
+| `( yuv_matrix code full )` → `YuvMatrix` | BT.601, BT.709, BT.2020 … by H.273 code point, studio or full range |
+
+`YuvPic` describes the planes: size, 8 to 16 bits a sample, and each plane's
+offset, stride and sampling factors.
 
 ### Ops (`ops.nu`, included by `image.nu`)
 
@@ -103,13 +120,12 @@ colour keys add an alpha channel), all five scanline filters. Encode:
 **JPEG decode** — 8-bit Huffman, greyscale or YCbCr, any 4:4:4 / 4:2:2 /
 4:2:0 / 4:1:1 subsampling, restart intervals, sequential (SOF0/SOF1) and
 **progressive** (SOF2: spectral selection + successive approximation, the
-format most web JPEGs use). Chroma upsampling is libjpeg's default "fancy"
-(triangular) filter, bit-matching jdsample.c for 2x1/2x2 expansion, so
-decode matches libjpeg/Pillow to within IDCT rounding even at 4:2:0;
-progressive output is bit-identical to the baseline decode of the same
-content. **Encode** — baseline JFIF, Annex K
-tables, libjpeg-style quality 1–100, 4:4:4 / 4:2:2 / 4:2:0; loss profile
-matches Pillow's encoder on the same content.
+format most web JPEGs use), with or without Huffman tables of its own. The
+inverse DCT, the chroma upsampling and the colour conversion are libjpeg's
+defaults in integers, so the pixels are the ones libjpeg-turbo and Pillow
+give, bit for bit. **Encode** — baseline JFIF, Annex K
+tables, libjpeg-style quality 1–100, 4:4:4 / 4:2:2 / 4:2:0. The coded data
+is what libjpeg-turbo and Pillow write for the same pixels, byte for byte.
 
 Not supported (clean `None` + `image_error` reason, never an out-of-bounds
 read): JPEG arithmetic coding, 12-bit, lossless/hierarchical, CMYK/YCCK;
@@ -121,17 +137,18 @@ images beyond 64 Mpx (JPEG) / 256 Mpx (PNG/PPM).
 point-mutation and LCG sweeps — 10k+ mutants per seed across six seed
 formats — under AddressSanitizer + LeakSanitizer with a hang timeout.
 Malformed input gets a clean `None`; JPEG SOF sanity (sampling factors,
-dimension caps) and a PNG preflight (pixel data must actually be present
-before the output raster is allocated) keep hostile files from costing
-gigabytes.
+dimension caps, a bound on the number of scans) and a preflight (the file
+must be long enough to hold the picture it names before anything is
+allocated for it) keep hostile files from costing gigabytes.
 
 ## Tests
 
 `./tests/image_test.sh` — deterministic ops checks (no references needed),
 then against Pillow: PNG/PPM round-trips pixel-exact, a 16-case
 hand-crafted PNG feature matrix (Pillow can't even write most of them)
-pixel-exact, JPEG decode within tolerance (baseline + progressive), JPEG
-encode re-decoded by Pillow, CLI smoke tests, the fuzz sweeps, and an ASan
+pixel-exact, JPEG decode identical over 272 files (sizes, subsampling,
+sequential and progressive, restart intervals), JPEG encode compared with
+Pillow's coded data over 240 pictures, CLI smoke tests, the fuzz sweeps, and an ASan
 pass over everything. Skips the reference parts cleanly without Pillow.
 
 ## Consumers

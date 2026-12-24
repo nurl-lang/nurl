@@ -5,429 +5,1365 @@
 $ `../mem.nu`
 $ `../code.nu`
 $ `../ops_int.nu`
+$ `../fp.nu`
 
-// Run from H_PC until H_CNT instructions have retired or something needs
-// the caller: then H_PC is exact and H_STOP says why.
-@ interp_loop Machine m → v {
-    : Cells h . m hart
-    : Cells c . m code
-    : Win w . m win
-    : ~ i cnt ( cg h H_CNT )
-    // the record of the instruction at pc, and what turns it into a pc
-    // (-1: nowhere; with no instruction left, nothing is fetched)
-    : ~ i rp ? > cnt 0 ( code_enter m ( cg h H_PC ) ) -1
-    : ~ i pcb - ( cg h H_PC ) rp
-    ~ & > cnt 0 >= rp 0 {
+// Run records from `start` on, `pcb` being what turns a record's index into
+// its instruction's address, while H_CNT lasts. Returns why it stopped
+// (WHY_*), with H_PC at the next instruction to run.
+@ interp_loop Hart h Cells c Win w i start i start_pcb → i {
+    : ~ i cnt ( hg h H_CNT )
+    : ~ i rp start
+    : ~ i pcb start_pcb
+    : ~ i why WHY_LIMIT
+    ~ > cnt 0 {
         : i w0 ( cg c rp )
         : i w1 ( cg c + rp 1 )
         ?? & w0 65535 {
-            0 → {  // seen for the first time
-                ( code_fill m rp + rp pcb )
-                continue
-            }
             1 → {  // lui
-                ( cs h & >> w0 16 63 w1 )
+                ( hs h & >> w0 16 63 w1 )
                 = rp + rp 4
             }
+            157 → {  // lui, compressed
+                ( hs h & >> w0 16 63 w1 )
+                = rp + rp 2
+            }
             2 → {  // auipc
-                ( cs h & >> w0 16 63 + + rp pcb w1 )
+                ( hs h & >> w0 16 63 + + rp pcb w1 )
                 = rp + rp 4
             }
             3 → {  // jal
-                ( cs h & >> w0 16 63 + + rp pcb 4 )
+                ( hs h & >> w0 16 63 + + rp pcb 4 )
                 = rp + rp w1
             }
-            53 → {  // jal
-                ( cs h & >> w0 16 63 + + rp pcb & >> w0 48 255 )
-                ( cs h H_PC + + rp pcb w1 )
-                = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
-                = pcb - ( cg h H_PC ) rp
+            158 → {  // jal, compressed
+                ( hs h & >> w0 16 63 + + rp pcb 2 )
+                = rp + rp w1
+            }
+            159 → {  // jal
+                : i pc + + rp pcb w1
+                ( hs h & >> w0 16 63 + + rp pcb & >> w0 48 255 )
+                = rp ( code_find h pc )
+                ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+                = pcb - pc rp
             }
             4 → {  // jalr
-                : i t & + ( cg h & >> w0 24 31 ) w1 -2
-                ( cs h & >> w0 16 63 + + rp pcb 4 )
-                ( cs h H_PC t )
-                = rp ? > cnt 1 ( code_enter m t ) -1
-                = pcb - t rp
+                : i pc & + ( hg h & >> w0 24 31 ) w1 -2
+                ( hs h & >> w0 16 63 + + rp pcb 4 )
+                = rp ( code_find h pc )
+                ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+                = pcb - pc rp
+            }
+            160 → {  // jalr, compressed
+                : i pc & + ( hg h & >> w0 24 31 ) w1 -2
+                ( hs h & >> w0 16 63 + + rp pcb 2 )
+                = rp ( code_find h pc )
+                ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+                = pcb - pc rp
             }
             5 → {  // beq
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? == x y { = rp + rp w1 } { = rp + rp 4 }
             }
-            54 → {  // beq
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+            161 → {  // beq, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ? == x y { = rp + rp w1 } { = rp + rp 2 }
+            }
+            162 → {  // beq
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? == x y {
-                    ( cs h H_PC + + rp pcb w1 )
-                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
-                    = pcb - ( cg h H_PC ) rp
+                    : i pc + + rp pcb w1
+                    = rp ( code_find h pc )
+                    ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+                    = pcb - pc rp
                 } { = rp + rp & >> w0 48 255 }
             }
             6 → {  // bne
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? != x y { = rp + rp w1 } { = rp + rp 4 }
             }
-            55 → {  // bne
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+            163 → {  // bne, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ? != x y { = rp + rp w1 } { = rp + rp 2 }
+            }
+            164 → {  // bne
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? != x y {
-                    ( cs h H_PC + + rp pcb w1 )
-                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
-                    = pcb - ( cg h H_PC ) rp
+                    : i pc + + rp pcb w1
+                    = rp ( code_find h pc )
+                    ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+                    = pcb - pc rp
                 } { = rp + rp & >> w0 48 255 }
             }
             7 → {  // blt
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? < x y { = rp + rp w1 } { = rp + rp 4 }
             }
-            56 → {  // blt
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+            165 → {  // blt
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? < x y {
-                    ( cs h H_PC + + rp pcb w1 )
-                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
-                    = pcb - ( cg h H_PC ) rp
+                    : i pc + + rp pcb w1
+                    = rp ( code_find h pc )
+                    ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+                    = pcb - pc rp
                 } { = rp + rp & >> w0 48 255 }
             }
             8 → {  // bge
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? >= x y { = rp + rp w1 } { = rp + rp 4 }
             }
-            57 → {  // bge
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+            166 → {  // bge
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? >= x y {
-                    ( cs h H_PC + + rp pcb w1 )
-                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
-                    = pcb - ( cg h H_PC ) rp
+                    : i pc + + rp pcb w1
+                    = rp ( code_find h pc )
+                    ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+                    = pcb - pc rp
                 } { = rp + rp & >> w0 48 255 }
             }
             9 → {  // bltu
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? < # u64 x # u64 y { = rp + rp w1 } { = rp + rp 4 }
             }
-            58 → {  // bltu
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+            167 → {  // bltu
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? < # u64 x # u64 y {
-                    ( cs h H_PC + + rp pcb w1 )
-                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
-                    = pcb - ( cg h H_PC ) rp
+                    : i pc + + rp pcb w1
+                    = rp ( code_find h pc )
+                    ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+                    = pcb - pc rp
                 } { = rp + rp & >> w0 48 255 }
             }
             10 → {  // bgeu
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? >= # u64 x # u64 y { = rp + rp w1 } { = rp + rp 4 }
             }
-            59 → {  // bgeu
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
+            168 → {  // bgeu
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
                 ? >= # u64 x # u64 y {
-                    ( cs h H_PC + + rp pcb w1 )
-                    = rp ? > cnt 1 ( code_enter m ( cg h H_PC ) ) -1
-                    = pcb - ( cg h H_PC ) rp
+                    : i pc + + rp pcb w1
+                    = rp ( code_find h pc )
+                    ? < rp 0 { ( hs h H_PC pc ) = cnt - cnt 1 = why WHY_ENTER break } {}
+                    = pcb - pc rp
                 } { = rp + rp & >> w0 48 255 }
             }
             11 → {  // lb
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_R ea 1 )
-                ? >= t 0 { ( cs h & >> w0 16 63 ( win_ld1s w t ) ) } {
-                    : i got ( load_slow m ea 1 )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                    ( cs h & >> w0 16 63 ( ext1s got ) )
-                }
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 1 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( hs h & >> w0 16 63 ( win_ld1s w t ) )
                 = rp + rp 4
             }
             12 → {  // lh
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_R ea 2 )
-                ? >= t 0 { ( cs h & >> w0 16 63 ( win_ld2s w t ) ) } {
-                    : i got ( load_slow m ea 2 )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                    ( cs h & >> w0 16 63 ( ext2s got ) )
-                }
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 2 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( hs h & >> w0 16 63 ( win_ld2s w t ) )
                 = rp + rp 4
             }
             13 → {  // lw
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_R ea 4 )
-                ? >= t 0 { ( cs h & >> w0 16 63 ( win_ld4s w t ) ) } {
-                    : i got ( load_slow m ea 4 )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                    ( cs h & >> w0 16 63 ( ext4s got ) )
-                }
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 4 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( hs h & >> w0 16 63 ( win_ld4s w t ) )
                 = rp + rp 4
+            }
+            169 → {  // lw, compressed
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 4 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( hs h & >> w0 16 63 ( win_ld4s w t ) )
+                = rp + rp 2
             }
             14 → {  // ld
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_R ea 8 )
-                ? >= t 0 { ( cs h & >> w0 16 63 ( win_ld8s w t ) ) } {
-                    : i got ( load_slow m ea 8 )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                    ( cs h & >> w0 16 63 ( ext8s got ) )
-                }
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 8 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( hs h & >> w0 16 63 ( win_ld8s w t ) )
                 = rp + rp 4
             }
+            170 → {  // ld, compressed
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 8 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( hs h & >> w0 16 63 ( win_ld8s w t ) )
+                = rp + rp 2
+            }
             15 → {  // lbu
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_R ea 1 )
-                ? >= t 0 { ( cs h & >> w0 16 63 ( win_ld1u w t ) ) } {
-                    : i got ( load_slow m ea 1 )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                    ( cs h & >> w0 16 63 ( ext1u got ) )
-                }
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 1 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( hs h & >> w0 16 63 ( win_ld1u w t ) )
                 = rp + rp 4
             }
             16 → {  // lhu
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_R ea 2 )
-                ? >= t 0 { ( cs h & >> w0 16 63 ( win_ld2u w t ) ) } {
-                    : i got ( load_slow m ea 2 )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                    ( cs h & >> w0 16 63 ( ext2u got ) )
-                }
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 2 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( hs h & >> w0 16 63 ( win_ld2u w t ) )
                 = rp + rp 4
             }
             17 → {  // lwu
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_R ea 4 )
-                ? >= t 0 { ( cs h & >> w0 16 63 ( win_ld4u w t ) ) } {
-                    : i got ( load_slow m ea 4 )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                    ( cs h & >> w0 16 63 ( ext4u got ) )
-                }
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 4 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( hs h & >> w0 16 63 ( win_ld4u w t ) )
                 = rp + rp 4
             }
             18 → {  // sb
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_W ea 1 )
-                ? >= t 0 { ( win_st1 w t ( cg h & >> w0 32 31 ) ) } {
-                    ( store_slow m ea 1 ( cg h & >> w0 32 31 ) )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                }
+                : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 1 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( win_st1 w t ( hg h & >> w0 32 31 ) )
                 = rp + rp 4
             }
             19 → {  // sh
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_W ea 2 )
-                ? >= t 0 { ( win_st2 w t ( cg h & >> w0 32 31 ) ) } {
-                    ( store_slow m ea 2 ( cg h & >> w0 32 31 ) )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                }
+                : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 2 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( win_st2 w t ( hg h & >> w0 32 31 ) )
                 = rp + rp 4
             }
             20 → {  // sw
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_W ea 4 )
-                ? >= t 0 { ( win_st4 w t ( cg h & >> w0 32 31 ) ) } {
-                    ( store_slow m ea 4 ( cg h & >> w0 32 31 ) )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                }
+                : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 4 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( win_st4 w t ( hg h & >> w0 32 31 ) )
                 = rp + rp 4
+            }
+            171 → {  // sw, compressed
+                : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 4 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( win_st4 w t ( hg h & >> w0 32 31 ) )
+                = rp + rp 2
             }
             21 → {  // sd
-                : i ea + ( cg h & >> w0 24 31 ) w1
-                : i t ( tlb_find h H_TLB_W ea 8 )
-                ? >= t 0 { ( win_st8 w t ( cg h & >> w0 32 31 ) ) } {
-                    ( store_slow m ea 8 ( cg h & >> w0 32 31 ) )
-                    ? != ( cg h H_STOP ) 0 { break } {}
-                }
+                : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 8 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( win_st8 w t ( hg h & >> w0 32 31 ) )
                 = rp + rp 4
+            }
+            172 → {  // sd, compressed
+                : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 8 )
+                ? < t 0 { = why WHY_SLOW break } {}
+                ( win_st8 w t ( hg h & >> w0 32 31 ) )
+                = rp + rp 2
             }
             22 → {  // addi
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 + x imm )
+                ( hs h & >> w0 16 63 + x imm )
                 = rp + rp 4
             }
-            23 → {  // slti
-                : i x ( cg h & >> w0 24 31 )
+            173 → {  // addi, compressed
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 # i < x imm )
+                ( hs h & >> w0 16 63 + x imm )
+                = rp + rp 2
+            }
+            23 → {  // slti
+                : i x ( hg h & >> w0 24 31 )
+                : i imm w1
+                ( hs h & >> w0 16 63 # i < x imm )
                 = rp + rp 4
             }
             24 → {  // sltiu
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 # i < # u64 x # u64 imm )
+                ( hs h & >> w0 16 63 # i < # u64 x # u64 imm )
                 = rp + rp 4
             }
             25 → {  // xori
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 ^^ x imm )
+                ( hs h & >> w0 16 63 ^^ x imm )
                 = rp + rp 4
             }
             26 → {  // ori
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 | x imm )
+                ( hs h & >> w0 16 63 | x imm )
                 = rp + rp 4
             }
             27 → {  // andi
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 & x imm )
+                ( hs h & >> w0 16 63 & x imm )
                 = rp + rp 4
+            }
+            174 → {  // andi, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i imm w1
+                ( hs h & >> w0 16 63 & x imm )
+                = rp + rp 2
             }
             28 → {  // slli
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 << x & imm 63 )
+                ( hs h & >> w0 16 63 << x & imm 63 )
                 = rp + rp 4
+            }
+            175 → {  // slli, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i imm w1
+                ( hs h & >> w0 16 63 << x & imm 63 )
+                = rp + rp 2
             }
             29 → {  // srli
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 # i >> # u64 x & imm 63 )
+                ( hs h & >> w0 16 63 # i >> # u64 x & imm 63 )
                 = rp + rp 4
+            }
+            176 → {  // srli, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i imm w1
+                ( hs h & >> w0 16 63 # i >> # u64 x & imm 63 )
+                = rp + rp 2
             }
             30 → {  // srai
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 >> x & imm 63 )
+                ( hs h & >> w0 16 63 >> x & imm 63 )
                 = rp + rp 4
+            }
+            177 → {  // srai, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i imm w1
+                ( hs h & >> w0 16 63 >> x & imm 63 )
+                = rp + rp 2
             }
             31 → {  // addiw
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 ( sx32 + x imm ) )
+                ( hs h & >> w0 16 63 ( sx32 + x imm ) )
                 = rp + rp 4
             }
-            32 → {  // slliw
-                : i x ( cg h & >> w0 24 31 )
+            178 → {  // addiw, compressed
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 ( sx32 << x & imm 31 ) )
+                ( hs h & >> w0 16 63 ( sx32 + x imm ) )
+                = rp + rp 2
+            }
+            32 → {  // slliw
+                : i x ( hg h & >> w0 24 31 )
+                : i imm w1
+                ( hs h & >> w0 16 63 ( sx32 << x & imm 31 ) )
                 = rp + rp 4
             }
             33 → {  // srliw
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 ( sx32 >> ( zx32 x ) & imm 31 ) )
+                ( hs h & >> w0 16 63 ( sx32 >> ( zx32 x ) & imm 31 ) )
                 = rp + rp 4
             }
             34 → {  // sraiw
-                : i x ( cg h & >> w0 24 31 )
+                : i x ( hg h & >> w0 24 31 )
                 : i imm w1
-                ( cs h & >> w0 16 63 >> ( sx32 x ) & imm 31 )
+                ( hs h & >> w0 16 63 >> ( sx32 x ) & imm 31 )
                 = rp + rp 4
             }
             35 → {  // add
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 + x y )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 + x y )
                 = rp + rp 4
+            }
+            179 → {  // add, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 + x y )
+                = rp + rp 2
             }
             36 → {  // sub
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 - x y )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 - x y )
                 = rp + rp 4
             }
+            180 → {  // sub, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 - x y )
+                = rp + rp 2
+            }
             37 → {  // sll
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 << x & y 63 )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 << x & y 63 )
                 = rp + rp 4
             }
             38 → {  // slt
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 # i < x y )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 # i < x y )
                 = rp + rp 4
             }
             39 → {  // sltu
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 # i < # u64 x # u64 y )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 # i < # u64 x # u64 y )
                 = rp + rp 4
             }
             40 → {  // xor
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 ^^ x y )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ^^ x y )
                 = rp + rp 4
             }
+            181 → {  // xor, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ^^ x y )
+                = rp + rp 2
+            }
             41 → {  // srl
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 # i >> # u64 x & y 63 )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 # i >> # u64 x & y 63 )
                 = rp + rp 4
             }
             42 → {  // sra
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 >> x & y 63 )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 >> x & y 63 )
                 = rp + rp 4
             }
             43 → {  // or
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 | x y )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 | x y )
                 = rp + rp 4
+            }
+            182 → {  // or, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 | x y )
+                = rp + rp 2
             }
             44 → {  // and
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 & x y )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 & x y )
                 = rp + rp 4
+            }
+            183 → {  // and, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 & x y )
+                = rp + rp 2
             }
             45 → {  // addw
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 ( sx32 + x y ) )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( sx32 + x y ) )
                 = rp + rp 4
+            }
+            184 → {  // addw, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( sx32 + x y ) )
+                = rp + rp 2
             }
             46 → {  // subw
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 ( sx32 - x y ) )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( sx32 - x y ) )
                 = rp + rp 4
             }
+            185 → {  // subw, compressed
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( sx32 - x y ) )
+                = rp + rp 2
+            }
             47 → {  // sllw
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 ( sx32 << x & y 31 ) )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( sx32 << x & y 31 ) )
                 = rp + rp 4
             }
             48 → {  // srlw
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 ( sx32 >> ( zx32 x ) & y 31 ) )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( sx32 >> ( zx32 x ) & y 31 ) )
                 = rp + rp 4
             }
             49 → {  // sraw
-                : i x ( cg h & >> w0 24 31 )
-                : i y ( cg h & >> w0 32 31 )
-                ( cs h & >> w0 16 63 >> ( sx32 x ) & y 31 )
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 >> ( sx32 x ) & y 31 )
                 = rp + rp 4
             }
             50 → {  // fence
                 = rp + rp 4
             }
             51 → {  // ecall
-                ( cs h H_STOP STOP_ECALL )
+                = why WHY_SLOW
                 break
             }
             52 → {  // ebreak
-                ( cs h H_STOP STOP_EBREAK )
+                = why WHY_SLOW
                 break
             }
-            _ → {  // the page ends, or the record is not an operation's
-                ( cs h H_PC + rp pcb )
-                = rp ( code_odd m w0 )
-                = pcb - ( cg h H_PC ) rp
+            186 → {  // ebreak, compressed
+                = why WHY_SLOW
+                break
+            }
+            53 → {  // fence.i
+                = rp + rp 4
+            }
+            54 → {  // csrrw
+                = why WHY_SLOW
+                break
+            }
+            55 → {  // csrrs
+                = why WHY_SLOW
+                break
+            }
+            56 → {  // csrrc
+                = why WHY_SLOW
+                break
+            }
+            57 → {  // csrrwi
+                = why WHY_SLOW
+                break
+            }
+            58 → {  // csrrsi
+                = why WHY_SLOW
+                break
+            }
+            59 → {  // csrrci
+                = why WHY_SLOW
+                break
+            }
+            60 → {  // mul
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 * x y )
+                = rp + rp 4
+            }
+            61 → {  // mulh
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( mulh_ss x y ) )
+                = rp + rp 4
+            }
+            62 → {  // mulhsu
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( mulh_su x y ) )
+                = rp + rp 4
+            }
+            63 → {  // mulhu
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( mulh_uu x y ) )
+                = rp + rp 4
+            }
+            64 → {  // div
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( div_s x y ) )
+                = rp + rp 4
+            }
+            65 → {  // divu
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( div_u x y ) )
+                = rp + rp 4
+            }
+            66 → {  // rem
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( rem_s x y ) )
+                = rp + rp 4
+            }
+            67 → {  // remu
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( rem_u x y ) )
+                = rp + rp 4
+            }
+            68 → {  // mulw
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( sx32 * x y ) )
+                = rp + rp 4
+            }
+            69 → {  // divw
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( div_sw x y ) )
+                = rp + rp 4
+            }
+            70 → {  // divuw
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( div_uw x y ) )
+                = rp + rp 4
+            }
+            71 → {  // remw
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( rem_sw x y ) )
+                = rp + rp 4
+            }
+            72 → {  // remuw
+                : i x ( hg h & >> w0 24 31 )
+                : i y ( hg h & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( rem_uw x y ) )
+                = rp + rp 4
+            }
+            73 → {  // lr.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_R ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                ( hs h H_RES t )
+                ( hs h H_RES_SIZE 4 )
+                ( hs h & >> w0 16 63 ( win_ld4s w t ) )
+                = rp + rp 4
+            }
+            74 → {  // sc.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                : b held & == ( hg h H_RES ) t == ( hg h H_RES_SIZE ) 4
+                ? held { ( win_st4 w t ( hg h & >> w0 32 31 ) ) } {}
+                ( hs h H_RES -1 )
+                ( hs h & >> w0 16 63 ? held 0 1 )
+                = rp + rp 4
+            }
+            75 → {  // amoswap.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld4s w t )
+                : i y ( amo4 ( hg h & >> w0 32 31 ) )
+                ( win_st4 w t y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            76 → {  // amoadd.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld4s w t )
+                : i y ( amo4 ( hg h & >> w0 32 31 ) )
+                ( win_st4 w t + x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            77 → {  // amoxor.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld4s w t )
+                : i y ( amo4 ( hg h & >> w0 32 31 ) )
+                ( win_st4 w t ^^ x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            78 → {  // amoand.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld4s w t )
+                : i y ( amo4 ( hg h & >> w0 32 31 ) )
+                ( win_st4 w t & x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            79 → {  // amoor.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld4s w t )
+                : i y ( amo4 ( hg h & >> w0 32 31 ) )
+                ( win_st4 w t | x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            80 → {  // amomin.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld4s w t )
+                : i y ( amo4 ( hg h & >> w0 32 31 ) )
+                ( win_st4 w t ? < x y x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            81 → {  // amomax.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld4s w t )
+                : i y ( amo4 ( hg h & >> w0 32 31 ) )
+                ( win_st4 w t ? > x y x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            82 → {  // amominu.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld4s w t )
+                : i y ( amo4 ( hg h & >> w0 32 31 ) )
+                ( win_st4 w t ? < # u64 x # u64 y x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            83 → {  // amomaxu.w
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 4 )
+                ? | < t 0 != & ea - 4 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld4s w t )
+                : i y ( amo4 ( hg h & >> w0 32 31 ) )
+                ( win_st4 w t ? > # u64 x # u64 y x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            84 → {  // lr.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_R ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                ( hs h H_RES t )
+                ( hs h H_RES_SIZE 8 )
+                ( hs h & >> w0 16 63 ( win_ld8s w t ) )
+                = rp + rp 4
+            }
+            85 → {  // sc.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                : b held & == ( hg h H_RES ) t == ( hg h H_RES_SIZE ) 8
+                ? held { ( win_st8 w t ( hg h & >> w0 32 31 ) ) } {}
+                ( hs h H_RES -1 )
+                ( hs h & >> w0 16 63 ? held 0 1 )
+                = rp + rp 4
+            }
+            86 → {  // amoswap.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld8s w t )
+                : i y ( amo8 ( hg h & >> w0 32 31 ) )
+                ( win_st8 w t y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            87 → {  // amoadd.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld8s w t )
+                : i y ( amo8 ( hg h & >> w0 32 31 ) )
+                ( win_st8 w t + x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            88 → {  // amoxor.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld8s w t )
+                : i y ( amo8 ( hg h & >> w0 32 31 ) )
+                ( win_st8 w t ^^ x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            89 → {  // amoand.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld8s w t )
+                : i y ( amo8 ( hg h & >> w0 32 31 ) )
+                ( win_st8 w t & x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            90 → {  // amoor.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld8s w t )
+                : i y ( amo8 ( hg h & >> w0 32 31 ) )
+                ( win_st8 w t | x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            91 → {  // amomin.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld8s w t )
+                : i y ( amo8 ( hg h & >> w0 32 31 ) )
+                ( win_st8 w t ? < x y x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            92 → {  // amomax.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld8s w t )
+                : i y ( amo8 ( hg h & >> w0 32 31 ) )
+                ( win_st8 w t ? > x y x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            93 → {  // amominu.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld8s w t )
+                : i y ( amo8 ( hg h & >> w0 32 31 ) )
+                ( win_st8 w t ? < # u64 x # u64 y x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            94 → {  // amomaxu.d
+                : i ea ( hg h & >> w0 24 31 )
+                : i t ( tlb_find h H_TLB_W ea 8 )
+                ? | < t 0 != & ea - 8 1 0 { = why WHY_SLOW break } {}
+                : i x ( win_ld8s w t )
+                : i y ( amo8 ( hg h & >> w0 32 31 ) )
+                ( win_st8 w t ? > # u64 x # u64 y x y )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            95 → {  // flw
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 4 )
+                ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                ( hs h + H_F & >> w0 16 31 ( box4 ( win_ld4s w t ) ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            96 → {  // fsw
+                : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 4 )
+                ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                ( win_st4 w t ( hg h + H_F & >> w0 32 31 ) )
+                = rp + rp 4
+            }
+            97 → {  // fmadd.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                : i z ( hg h + H_F & >> w0 40 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_fma h rm x y z 0 0 ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            98 → {  // fmsub.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                : i z ( hg h + H_F & >> w0 40 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_fma h rm x y z 0 1 ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            99 → {  // fnmsub.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                : i z ( hg h + H_F & >> w0 40 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_fma h rm x y z 1 0 ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            100 → {  // fnmadd.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                : i z ( hg h + H_F & >> w0 40 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_fma h rm x y z 1 1 ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            101 → {  // fadd.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_add h rm x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            102 → {  // fsub.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_sub h rm x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            103 → {  // fmul.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_mul h rm x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            104 → {  // fdiv.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_div h rm x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            105 → {  // fsqrt.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_sqrt h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            106 → {  // fsgnj.s
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_sgnj x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            107 → {  // fsgnjn.s
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_sgnjn x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            108 → {  // fsgnjx.s
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_sgnjx x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            109 → {  // fmin.s
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_min h x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            110 → {  // fmax.s
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_max h x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            111 → {  // fle.s
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( f32_le h x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            112 → {  // flt.s
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( f32_lt h x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            113 → {  // feq.s
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( f32_eq h x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            114 → {  // fcvt.w.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( f32_to_w h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            115 → {  // fcvt.wu.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( f32_to_wu h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            116 → {  // fcvt.l.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( f32_to_l h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            117 → {  // fcvt.lu.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( f32_to_lu h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            118 → {  // fcvt.s.w
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_from_w h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            119 → {  // fcvt.s.wu
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_from_wu h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            120 → {  // fcvt.s.l
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_from_l h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            121 → {  // fcvt.s.lu
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_from_lu h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            122 → {  // fclass.s
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( f32_class x ) )
+                = rp + rp 4
+            }
+            123 → {  // fmv.x.w
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( sx32 x ) )
+                = rp + rp 4
+            }
+            124 → {  // fmv.w.x
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( box32 x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            125 → {  // fld
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 8 )
+                ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                ( hs h + H_F & >> w0 16 31 ( box8 ( win_ld8s w t ) ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            187 → {  // fld, compressed
+                : i t ( tlb_find h H_TLB_R + ( hg h & >> w0 24 31 ) w1 8 )
+                ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                ( hs h + H_F & >> w0 16 31 ( box8 ( win_ld8s w t ) ) )
+                ( hs h H_FS 3 )
+                = rp + rp 2
+            }
+            126 → {  // fsd
+                : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 8 )
+                ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                ( win_st8 w t ( hg h + H_F & >> w0 32 31 ) )
+                = rp + rp 4
+            }
+            188 → {  // fsd, compressed
+                : i t ( tlb_find h H_TLB_W + ( hg h & >> w0 24 31 ) w1 8 )
+                ? | < t 0 == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                ( win_st8 w t ( hg h + H_F & >> w0 32 31 ) )
+                = rp + rp 2
+            }
+            127 → {  // fmadd.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                : i z ( hg h + H_F & >> w0 40 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_fma h rm x y z 0 0 ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            128 → {  // fmsub.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                : i z ( hg h + H_F & >> w0 40 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_fma h rm x y z 0 1 ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            129 → {  // fnmsub.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                : i z ( hg h + H_F & >> w0 40 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_fma h rm x y z 1 0 ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            130 → {  // fnmadd.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                : i z ( hg h + H_F & >> w0 40 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_fma h rm x y z 1 1 ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            131 → {  // fadd.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_add h rm x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            132 → {  // fsub.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_sub h rm x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            133 → {  // fmul.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_mul h rm x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            134 → {  // fdiv.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_div h rm x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            135 → {  // fsqrt.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_sqrt h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            136 → {  // fsgnj.d
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_sgnj x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            137 → {  // fsgnjn.d
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_sgnjn x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            138 → {  // fsgnjx.d
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_sgnjx x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            139 → {  // fmin.d
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_min h x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            140 → {  // fmax.d
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_max h x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            141 → {  // fle.d
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( f64_le h x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            142 → {  // flt.d
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( f64_lt h x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            143 → {  // feq.d
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                : i y ( hg h + H_F & >> w0 32 31 )
+                ( hs h & >> w0 16 63 ( f64_eq h x y ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            144 → {  // fcvt.w.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( f64_to_w h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            145 → {  // fcvt.wu.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( f64_to_wu h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            146 → {  // fcvt.l.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( f64_to_l h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            147 → {  // fcvt.lu.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( f64_to_lu h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            148 → {  // fcvt.d.w
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_from_w h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            149 → {  // fcvt.d.wu
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_from_wu h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            150 → {  // fcvt.d.l
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_from_l h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            151 → {  // fcvt.d.lu
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_from_lu h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            152 → {  // fclass.d
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 ( f64_class x ) )
+                = rp + rp 4
+            }
+            153 → {  // fcvt.s.d
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f32_from_f64 h rm x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            154 → {  // fcvt.d.s
+                : i rm ( fp_rm h & >> w0 45 7 )
+                ? < rm 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 ( f64_from_f32 h x ) )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            155 → {  // fmv.x.d
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h + H_F & >> w0 24 31 )
+                ( hs h & >> w0 16 63 x )
+                = rp + rp 4
+            }
+            156 → {  // fmv.d.x
+                ? == ( hg h H_FS ) 0 { = why WHY_SLOW break } {}
+                : i x ( hg h & >> w0 24 31 )
+                ( hs h + H_F & >> w0 16 31 x )
+                ( hs h H_FS 3 )
+                = rp + rp 4
+            }
+            65535 → {  // the page ends
+                : i pc + rp pcb
+                : i to ( code_find h pc )
+                ? < to 0 { = why WHY_ENTER break } {}
+                = rp to
+                = pcb - pc to
                 continue
             }
+            _ → { = why WHY_RECORD break }
         }
         = cnt - cnt 1
     }
-    ? >= rp 0 { ( cs h H_PC + rp pcb ) } {}
-    ( cs h H_CNT cnt )
+    ? >= rp 0 { ( hs h H_PC + rp pcb ) } {}
+    ( hs h H_CNT cnt )
+    ^ why
 }

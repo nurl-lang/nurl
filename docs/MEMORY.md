@@ -2441,6 +2441,23 @@ fixed:
   not take, and running the closure again after the move panics. A copy
   of such an environment takes the captures over, so running the
   original after that panics too;
+- a String, a Vec, a handle or an option of one that the body hands on
+  itself (`: g \ → i { ^ ( eat z ) }`) moves into the environment where
+  the closure is made, whatever the closure is used for: `z` is moved from
+  there on, and the environment releases it if the closure never runs. A
+  binding that only borrows its value gives the environment a copy. To go
+  on using `z`, hand over a copy, `( eat ( mem_dup z ) )`, or give `z` a
+  new value (`= z …`): that one is the binding's own, and the closure runs
+  on the value it took. This is the rule for a capture taken by value; one
+  captured by pointer (a `: ~` binding the body assigns, below) keeps its
+  value until the closure runs;
+- an `inout` parameter of the function that makes the closure stays the
+  caller's: what the body hands on of it is a copy, so the closure may run
+  again, and one with no copy is refused (one that the function takes over
+  is the function's own, §7.6, and moves: a value with a `% Drop` and no
+  copy, or a result neither of whose arms has an empty state);
+- a captured slice (`[T`) is a view of what made the closure: handing it
+  to a `sink` is refused;
 - releasing a parameter inside the body is a compile error.
 
 Accordingly, every `*_free_with` (`vec_free_with`, `box_free_with`,
@@ -2449,10 +2466,33 @@ element to its hook and then drops the container as `*_free` does. A hook
 is for teardown the element type does not do itself (counting, logging,
 closing a foreign handle), never for releasing what the container owns.
 
-A `: ~` binding the body assigns, or hands to an `inout` parameter, is
-captured by pointer (§2.3): the assignment replaces the caller's value and
-drops the old one, and the closure cannot leave the frame. Any other
-capture is taken by value, as mutable as its binding.
+A `: ~` binding the body assigns, or hands to an `inout` parameter, and a
+`: ~` struct of two fields or more are captured by pointer (§2.3): the
+assignment replaces the caller's value and drops the old one, and the
+closure cannot leave the frame. Any other capture is taken by value, as
+mutable as its binding.
+
+**A closure that gives such a binding's value away takes it from the
+binding.** Where the body hands the value to a `sink`, stores it or moves
+it into another owner, it leaves the binding's place empty. (A struct,
+option or result literal built in the body takes a copy of a value that
+has one, `@ Box { z 1 }`: the binding keeps its own, and the closure may
+run again.)
+
+- Of a value the binding only borrows where the closure runs (an element,
+  a field, a parameter) the body hands on a copy, and the binding goes on
+  borrowing. One that cannot be copied is refused there.
+- After a run the binding may have no value: reading it is an error until
+  it is given a new one, and so is running a closure that reads it, the
+  same one a second time included. (A closure may be made while the
+  binding has no value: it finds the one the binding is given before it
+  runs.) A body that gives the binding a new value before it ends leaves
+  it whole; where a `recover` catches a panic between the two, the binding
+  counts as given away.
+- Where the checker cannot see how often a closure runs (it was handed to
+  a function, or kept in a struct), a run that finds the value gone
+  panics: `a closure that gave away a value it captured was run again`. An
+  option that was given away is found `F`.
 
 ### 7.6 Drop flags, handles and copies
 
@@ -2465,8 +2505,20 @@ goes:
   value (a parameter, a borrow) `b` borrows too.
 - A value from a lending call (`vec_get`, an accessor returning what a
   parameter holds) is borrowed; a constructor's result is owned.
+- A `: ~` binding that `=` gave another value's part on some paths (`? c {
+  = w . h s } {}`) owns its value exactly where its flag is set. What
+  takes `w` (a `sink`, a container, a literal, a field) is handed a copy
+  on the other paths; a value that cannot be copied is refused there.
 - A `sink` argument clears the caller's flag, and the callee drops the
   value unless it moves it on.
+- An `inout` parameter that owns something and is handed on whole
+  (`( eat z )`, `( vec_push v z )`) leaves the caller's place empty: a null
+  handle, an option's `F`, a slice of no elements. (A number is copied, and
+  the place keeps it.) The caller goes on dropping its binding, which finds
+  nothing there, and reads it only after a new value: `= z …` in the
+  callee, or in the caller after the call. A type with a `% Drop` and no
+  copy has no empty state, nor has a result neither of whose arms has one:
+  a function that hands on such a parameter takes it over.
 - `= a ( make … )` drops the value `a` held first.
 
 **Drop glue.** A `% Drop` impl releases what only it knows how to (a raw
@@ -2588,8 +2640,11 @@ are dropped, moved and copied by the same rules:
   (an element, a payload, a field, what a call lends out of one), copies it
   in on the runs it is borrowed, and `out` owns the copy. (A `: ~` binding
   that holds a borrow already goes on borrowing: read after what it borrows
-  ended, it is refused.) A payload of a value nothing but the match holds, `?? ( mk ) { One a → { = out a } … }`,
-  is moved out of it instead. Where the owner outlives `out`, `out` borrows
+  ended, it is refused.) A payload of a value nothing but the match holds,
+  `?? ( mk ) { One a → { = out a } … }`, is moved out of it instead, and so
+  is a field of a struct that owns it and ends first (one with no empty
+  value to leave there, a result neither of whose arms has an empty state,
+  is refused). Where the owner outlives `out`, `out` borrows
   too: a walk, `= cur n`, copies nothing.
 - **A slice owns its elements.** An owned slice (a slice literal, a
   slice-returning call's result) whose element type owns something owns

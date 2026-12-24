@@ -1,12 +1,13 @@
 // src/raw.nu — the emulator's raw memory, all of it.
 //
-// Two blocks, each a power of two in size, each reached only through
-// accessors that mask the index into it. An accessor is therefore safe for
+// Three kinds of block, each a power of two in size, each reached only
+// through accessors that mask the index into it. An accessor is therefore safe for
 // every index a caller can pass, a guest-controlled one included: the worst
 // a wrong index does is name another cell of the same block. Everything
 // above this file is safe code.
 //
-//   Cells   64-bit words: the hart, the page words, the decoded code
+//   Hart    64-bit words, HART_WORDS of them: a hart's state
+//   Cells   64-bit words: the page words, the decoded code
 //   Win     bytes: the guest's memory
 //
 // A block is an untouched reservation where the host has one to give (the
@@ -28,6 +29,12 @@ $ `stdlib/core/slice.nu`
 raw : Cells { * i p i mask i span }
 
 raw : Win { * u p i mask i span }
+
+raw : Hart { * i p i span }
+
+// The hart block's size is a constant, so its accessors' mask is one too.
+: i HART_LOG2 14
+: i HART_MASK 16383
 
 // Does the host give out an address space without memory behind it? Asked
 // with the size a user-mode machine wants: a host may refuse only the large
@@ -61,6 +68,8 @@ raw @ __unblock * u p i span → v {
 
 % Drop Cells { unsafe @ drop Cells self → v { ( __unblock # *u . self p . self span ) } }
 
+% Drop Hart { unsafe @ drop Hart self → v { ( __unblock # *u . self p . self span ) } }
+
 % Drop Win { unsafe @ drop Win self → v { ( __unblock . self p . self span ) } }
 
 // 2^log2 words, all zero (log2 from 3 to 40)
@@ -69,6 +78,12 @@ unsafe @ cells_new i log2 → Cells {
     : ~ i span 0
     : *u p ( __block * n 8 span )
     ^ @ Cells { # *i p - n 1 span }
+}
+
+unsafe @ hart_block → Hart {
+    : ~ i span 0
+    : *u p ( __block << 8 HART_LOG2 span )
+    ^ @ Hart { # *i p span }
 }
 
 // 2^log2 bytes, all zero (log2 from 12 to 46)
@@ -84,6 +99,10 @@ unsafe @ win_new i log2 → Win {
 unsafe inline @ cg Cells c i k → i { ^ . . c p & k . c mask }
 
 unsafe inline @ cs Cells c i k i x → v { = . . c p & k . c mask x }
+
+unsafe inline @ hg Hart h i k → i { ^ . . h p & k HART_MASK }
+
+unsafe inline @ hs Hart h i k i x → v { = . . h p & k HART_MASK x }
 
 // n words from index k on set to x; a range that runs past the block's end
 // goes on at its start, as the accessors' masks do

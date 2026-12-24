@@ -7,11 +7,12 @@ $ `raw.nu`
 $ `layout.nu`
 
 : Machine {
-    Cells hart  // the hart block (layout.nu)
+    Hart hart  // the hart block (layout.nu)
     Win win  // the guest's memory
     Cells pages  // one word per page of it (PG_*)
     Cells code  // the decoded code (code.nu)
     Cells ctl  // the words below
+    Cells rooms  // what is free among the pages (room.nu)
 }
 
 // ── the control words ───────────────────────────────────────────
@@ -30,7 +31,7 @@ $ `layout.nu`
 : i CTL_LOG2 6
 
 // ── page words ──────────────────────────────────────────────────
-// Bits 0 to 7 are flags, 16 to 31 the page's slot in the decoded-code
+// Bits 0 to 8 are flags, 16 to 31 the page's slot in the decoded-code
 // pool, 32 to 62 the generation that slot belongs to.
 
 : i PG_R 1
@@ -41,8 +42,15 @@ $ `layout.nu`
 // the host memory behind the page has been used and is still there, so
 // mapping it again clears it first
 : i PG_USED 16
+// the page began as a copy of a part of a file
+: i PG_FILE 64
+// the page was mapped to be shared; a file's is never to be written
+: i PG_SHARED 128
+// the page is mapped and there is nothing in it: it lies behind the end of its
+// file, or the host could not read that. No permission lets anyone at it.
+: i PG_LOST 256
 
-: i PG_FLAGS 255
+: i PG_FLAGS 511
 
 : i PAGE_LOG2 12
 : i PAGE_SIZE 4096
@@ -54,7 +62,7 @@ inline @ ctl_set Machine m i k i x → v { ( cs . m ctl k x ) }
 
 // The machine stops with an exception at the current instruction.
 @ raise Machine m i cause i tval → v {
-    ( cs . m hart H_STOP STOP_TRAP )
-    ( cs . m hart H_CAUSE cause )
-    ( cs . m hart H_TVAL tval )
+    ( hs . m hart H_STOP STOP_TRAP )
+    ( hs . m hart H_CAUSE cause )
+    ( hs . m hart H_TVAL tval )
 }

@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_enum_uncopyable_payload_to_sink.nu:18:24: error: a borrowed 'Res' would have to be copied here, and it cannot be copied — pass or return the value its owner gives up (a 'sink' parameter, or the owner itself), not a borrow of it
+compiler/tests/diag_enum_uncopyable_payload_to_sink.nu:18:24: error: 'r' is a borrow here: another value still owns what it holds, and this takes it over. A 'Res' cannot be copied, so it would be released twice. Take the value out of what owns it first (an element: vec_remove or vec_pop), hand over the owner itself, or read 'r' where it is.
     ?? s { Has r → { ( eat r ) } Bare → {} }
                      ^
 error: aborting due to 1 previous error
