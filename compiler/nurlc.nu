@@ -121678,8 +121678,9 @@ unsafe @ __brace_close s s → i {
 // which the space-separated drop registry cannot carry, so it registers
 // under a named twin `%__opt.<T>` (same layout, declared at module end).
 // An error type (or a result's payload) as part of a twin's name: `%`
-// dropped, each `*` spelled `P` (`i8*` → `i8P`), so the name stays an
-// identifier and not a pointer.
+// dropped, each `*` spelled `-` (`i8*` → `i8-`), so the name stays an
+// identifier and not a pointer. No NURL name can hold a `-` or a `$`, so
+// `*A` and a struct called `AP` have names of their own.
 unsafe @ __opt_err_mangle s e → s {
     : s m ( __drop_mangle e )
     : i m_n ( nurl_str_len m )
@@ -121689,8 +121690,9 @@ unsafe @ __opt_err_mangle s e → s {
     ~ < k ( nurl_str_len m ) {
         : i ch ( nurl_str_at m_p m_n k )
         // (…and an option or result of plain words, `{ i1, i64 }`, by its
-        // shape: `{` `L`, `}` `R`, `,` `_`, spaces dropped — agora #158.)
-        = out ( nurl_str_cat out ? == ch 42 `P` ? == ch 123 `L` ? == ch 125 `R` ? == ch 44 `_` ? == ch 32 `` ( nurl_str_slice m k 1 ) )
+        // shape: `{` `L`, `}` `R`, `,` `_`, spaces dropped — agora #158 — and an
+        // inner `%` `$`: a struct can be called `double`, agora #1667.)
+        = out ( nurl_str_cat out ? == ch 42 `-` ? == ch 123 `L` ? == ch 125 `R` ? == ch 44 `_` ? == ch 37 `$` ? == ch 32 `` ( nurl_str_slice m k 1 ) )
         = k + k 1
     }
     ^ out
