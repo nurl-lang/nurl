@@ -17,6 +17,7 @@ $ `stdlib/std/time.nu`
 : ~ i g_made 0
 : ~ i g_dead 0  // those of a lower number fail the probe
 : ~ i g_panic 0
+: ~ i g_failed 0  // checks run one after another, whichever thread is at it
 
 : Res { i id Atomic drops }
 
@@ -27,6 +28,7 @@ $ `stdlib/std/time.nu`
 @ say s label b ok → v {
     ( nurl_print label )
     ( nurl_print ? ok `: ok\n` `: FAILED\n` )
+    ? ok {} { = g_failed + g_failed 1 }
 }
 
 @ tended Atomic made Atomic drops Atomic probes PoolCfg cfg PoolCare care → ( Pool Res PoolErr ) {
@@ -53,16 +55,18 @@ $ `stdlib/std/time.nu`
     : !( Pooled Res PoolErr ) PoolErr b2 ( pool_get [Res PoolErr] p )
 }
 
-// (A check that something has not happened yet runs on a limit of a minute, one
+// (A check that something has not happened yet runs on a limit of a day, one
 // that it has on a limit slept past: however slow the machine, both hold.)
 @ young → v {
     : Atomic made ( atomic_new 0 )
     : Atomic drops ( atomic_new 0 )
     : Atomic probes ( atomic_new 0 )
-    : ( Pool Res PoolErr ) p ( tended made drops probes @ PoolCfg { 2 4 0 0 } @ PoolCare { 60000 60000 } )
+    : ( Pool Res PoolErr ) p ( tended made drops probes @ PoolCfg { 2 4 0 0 } @ PoolCare { 86400000 86400000 } )
     ( say `filled` ?? ( pool_fill [Res PoolErr] p ) { T _ → == ( pool_idle [Res PoolErr] p ) 2 F _ → F } )
-    ( say `young: lent` > 3 ( take p ) )
-    ( say `used a moment ago: not probed` & > 3 ( take p ) == ( atomic_load probes ) 0 )
+    : i first ( take p )
+    ( say `young: lent` & > first 0 < first 3 )
+    : i again ( take p )
+    ( say `used a moment ago: not probed` & & > again 0 < again 3 == ( atomic_load probes ) 0 )
     ( say `…and none dropped` == ( atomic_load drops ) 0 )
 }
 
@@ -290,5 +294,5 @@ $ `stdlib/std/time.nu`
     ( spawn \ → v { ( draining T ) } )
     ( runtime_run )
     ( runtime_shutdown )
-    ^ 0
+    ^ ? > g_failed 0 1 0
 }
