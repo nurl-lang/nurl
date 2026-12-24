@@ -268,10 +268,22 @@ $ `src/pg.nu`
         }
         F e → { ( said e ) ( ok `array: of every type` F ) }
     }
-    ?? ( pg_query s `SELECT '{(1,1),(0,0)}'::box[], '{}'::json, '{a}'::text, 5::int4, '{[1,5),[7,9)}'::int4multirange` [PgVal |] ) {
+    // Bytes for a uuid, and a date for a timestamptz: as when they are sent alone.
+    : ( Vec PgVal ) uuids ( vec_new [PgVal] )
+    ( vec_push [PgVal] uuids ( pg_bytes ( vec_zeroed [u] 16 ) ) )
+    : ( Vec PgVal ) moments ( vec_new [PgVal] )
+    ( vec_push [PgVal] moments ( pg_date 0 ) )
+    ( vec_push [PgVal] moments ( pg_ts 0 ) )
+    ?? ( pg_script s `SET timezone = 'Asia/Tokyo'` ) { T _ → {} F e → { ( said e ) } }
+    ?? ( pg_query s `SELECT ($1::uuid[])[1] = $2::uuid AND ($3::timestamptz[])[1] = $4::timestamptz AND ($3::timestamptz[])[2] = $4::timestamptz` [PgVal | ( pg_array uuids ) ( pg_bytes ( vec_zeroed [u] 16 ) ) ( pg_array moments ) ( pg_date 0 )] ) {
+        T r → { ( ok `array: a uuid by its bytes, and a date as a time, whatever the zone` ?? ( pg_get_b ( pg_row r 0 ) 0 ) { T o → ?? o { T x → x F → F } F _ → F } ) }
+        F e → { ( said e ) ( ok `array: a uuid by its bytes, and a date as a time` F ) }
+    }
+    ?? ( pg_script s `RESET timezone` ) { T _ → {} F e → { ( said e ) } }
+    ?? ( pg_query s `SELECT '{(1,1),(0,0)}'::box[], '{}'::json, '{a}'::text, 5::int4, '{[1,5),[7,9)}'::int4multirange, '{1,2,3}'::line` [PgVal |] ) {
         T r → {
             : PgRow w ( pg_row r 0 )
-            ( ok `array: a box[] has another separator, and json, text and a multirange are none` & & & ( refused [? PgArray] ( pg_get_array w 4 ) ) ( refused [? PgArray] ( pg_get_array w 0 ) ) ( refused [? PgArray] ( pg_get_array w 1 ) ) & ( refused [? PgArray] ( pg_get_array w 2 ) ) ( refused [? PgArray] ( pg_get_array w 3 ) ) )
+            ( ok `array: a box[] has another separator, and json, text, a multirange and a line are none` & & & & ( refused [? PgArray] ( pg_get_array w 5 ) ) ( refused [? PgArray] ( pg_get_array w 4 ) ) ( refused [? PgArray] ( pg_get_array w 0 ) ) ( refused [? PgArray] ( pg_get_array w 1 ) ) & ( refused [? PgArray] ( pg_get_array w 2 ) ) ( refused [? PgArray] ( pg_get_array w 3 ) ) )
         }
         F e → { ( said e ) ( ok `array: what is none` F ) }
     }

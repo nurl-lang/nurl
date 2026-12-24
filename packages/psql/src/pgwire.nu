@@ -52,6 +52,8 @@ $ `stdlib/std/arc.nu`
 : i PG_NUMERIC 1700
 : i PG_UUID 2950
 : i PG_JSONB 3802
+: i PG_TIMESTAMPTZS 1185  // timestamptz[]
+: i PG_UUIDS 2951  // uuid[]
 
 // Microseconds and days between the Unix epoch and PostgreSQL's
 // (2000-01-01), the origin of its binary date and timestamp.
@@ -410,15 +412,16 @@ $ `stdlib/std/arc.nu`
         }
         PgList xs → {
             : String t ( string_new )
-            ( pgw_push_array t xs )
+            ( pgw_push_array t xs oid )
             ( __pgw_put_text out t )
         }
     }
 }
 
 // An array as text, `{1,NULL,"a \"b\""}`. A text is always in quotes, so that one
-// that reads NULL, or has a brace in it, is what it says.
-@ pgw_push_array String out ( Vec PgVal ) xs → v {
+// that reads NULL, or has a brace in it, is what it says. `oid`: the array's type,
+// 0 when it is not known.
+@ pgw_push_array String out ( Vec PgVal ) xs i oid → v {
     ( string_push_char out 123 )
     : ~ b first T
     ~ x xs {
@@ -426,16 +429,32 @@ $ `stdlib/std/arc.nu`
         = first F
         ?? x {
             PgNull → { ( string_push_str out `NULL` ) }
-            PgList inner → { ( pgw_push_array out inner ) }
+            PgList inner → { ( pgw_push_array out inner oid ) }
             PgBytes b → {
                 // `\x…`, its backslash escaped as in any quoted element.
-                ( string_push_char out 34 ) ( string_push_char out 92 ) ( string_push_char out 92 ) ( string_push_char out 120 )
+                // A uuid is its digits alone.
+                ( string_push_char out 34 )
+                ? != oid PG_UUIDS { ( string_push_char out 92 ) ( string_push_char out 92 ) ( string_push_char out 120 ) } {}
                 ( string_append out ( bytes_to_hex b ) )
                 ( string_push_char out 34 )
             }
             _ → {
                 : ( Vec u ) form ( vec_new [u] )
-                ( pgw_put_param form x 0 )
+                : ~ b plain T
+                ? == oid PG_TIMESTAMPTZS {
+                    ?? x {
+                        PgDate d → {
+                            // The day's first moment in UTC, as when it is sent
+                            // alone, and not in the session's zone.
+                            : String t ( string_with_cap 32 )
+                            ( __pgw_push_moment t - d PG_EPOCH_DAYS 0 T )
+                            ( __pgw_put_text form t )
+                            = plain F
+                        }
+                        _ → {}
+                    }
+                } {}
+                ? plain { ( pgw_put_param form x 0 ) } {}
                 : ( Slice u ) b ( slice_from_vec [u] form )
                 : i n ( slice_len [u] b )
                 ( string_push_char out 34 )

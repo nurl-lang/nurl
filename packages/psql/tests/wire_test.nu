@@ -508,6 +508,20 @@ $ `stdlib/std/rng.nu`
     ( arrs `` `none` ) ( arrs `{` `none` ) ( arrs `}` `none` ) ( arrs `{a` `none` ) ( arrs `{a,}` `none` ) ( arrs `{,a}` `none` ) ( arrs `{a}}` `none` ) ( arrs `{a}x` `none` )
     ( arrs `{{1,2},{3}}` `none` ) ( arrs `{{1},2}` `none` ) ( arrs `{1,{2}}` `none` ) ( arrs `{{}}` `none` ) ( arrs `{"a}` `none` ) ( arrs `{"a"b}` `none` ) ( arrs `{a"b"}` `none` )
     ( arrs `{"a\\` `none` ) ( arrs `[0:1]` `none` ) ( arrs `[x]={1}` `none` ) ( arrs `{{{{{{{1}}}}}}}` `none` ) ( arrs `abc` `none` ) ( arrs `{{1,2},{3,4}` `none` )
+    : ( Vec PgVal ) of_all ( vec_new [PgVal] )
+    ( vec_push [PgVal] of_all @ PgVal { PgBytes ( vec_zeroed [u] 2 ) } )
+    ( vec_push [PgVal] of_all @ PgVal { PgDate 0 } )
+    : String known ( string_new )
+    ( pgw_push_array known of_all PG_UUIDS ) ( pgw_push_array known of_all PG_TIMESTAMPTZS )
+    ( ok `array: sent as its type reads it` ( str_is known `{"0000","1970-01-01"}{"\\\\x0000","1970-01-01 00:00:00+00"}` ) )
+    // A server that says 8 bytes of a date, or none: an error, no more.
+    : ( Vec PgCol ) date ( vec_new [PgCol] )
+    ( vec_push [PgCol] date @ PgCol { ( string_from `d` ) PG_DATE 1 } )
+    : ( Vec u ) few ( vec_zeroed [u] 3 )
+    : ( Vec i ) at ( vec_new [i] )
+    ( vec_push [i] at 0 ) ( vec_push [i] at 3 )
+    : PgRow short @ PgRow { ( slice_from_vec [u] few ) ( slice_from_vec [i] at ) ( slice_from_vec [PgCol] date ) F }
+    ( ok `infinity: a date of three bytes` ?? ( pg_infinity short 0 ) { T _ → F F _ → T } )
     ( ok `array: a multirange is none` ( str_is ( arr `{[1,5),[7,9)}` 0 ) `none` ) )
     : ( Slice u ) whole ( slice_of_str `[2:3][1:2]={{a,"b\\"c"},{NULL,"d,e"}}` )
     : ~ i cut 0

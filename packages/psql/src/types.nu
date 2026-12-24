@@ -200,6 +200,7 @@ $ `row.nu`
     } {}
     : ( Slice u ) b ( _pg_cell w col )
     ? == ( _pg_cell_fmt w col ) 1 {
+        ? != ( slice_len [u] b ) ? | == oid PG_DATE == oid PG_FLOAT4 4 8 { ^ @ !i PgError { F ( _pg_not w col `as long as its type is` ) } } {}
         ? == oid PG_DATE {
             : i d ( pgw_i32 b 0 )
             ^ @ !i PgError { T ? == d 2147483647 1 ? == d -2147483648 -1 0 }
@@ -259,7 +260,7 @@ $ `row.nu`
 
 // The type of an array's elements; 0 for one not known here, whose elements
 // then read as text; -1 for a type that is no array, or one written with
-// another separator (box).
+// another separator (box). A line, `{1,2,3}`, only looks like one.
 @ __pg_elem_oid i oid → i {
     ? == oid 1000 { ^ PG_BOOL } {}
     ? == oid 1001 { ^ PG_BYTEA } {}
@@ -274,12 +275,12 @@ $ `row.nu`
     ? == oid 1115 { ^ PG_TIMESTAMP } {}
     ? == oid 1182 { ^ PG_DATE } {}
     ? == oid 1183 { ^ PG_TIME } {}
-    ? == oid 1185 { ^ PG_TIMESTAMPTZ } {}
+    ? == oid PG_TIMESTAMPTZS { ^ PG_TIMESTAMPTZ } {}
     ? == oid 1187 { ^ PG_INTERVAL } {}
     ? == oid 1231 { ^ PG_NUMERIC } {}
-    ? == oid 2951 { ^ PG_UUID } {}
+    ? == oid PG_UUIDS { ^ PG_UUID } {}
     ? == oid 3807 { ^ PG_JSONB } {}
-    ? | | | == oid 1020 == oid 114 | == oid PG_JSONB == oid PG_TEXT | | == oid PG_VARCHAR == oid 1042 == oid 705 { ^ -1 } {}
+    ? | | | | == oid 628 == oid 1020 == oid 114 | == oid PG_JSONB == oid PG_TEXT | | == oid PG_VARCHAR == oid 1042 == oid 705 { ^ -1 } {}
     ^ 0
 }
 
