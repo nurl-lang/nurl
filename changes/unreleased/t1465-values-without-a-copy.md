@@ -6,6 +6,8 @@
   name or pushed to a `Vec`, one value had two owners in safe code, and its
   destructor ran twice. Such a value now has one owner, as one that holds a
   `String` has: after `: N z a`, `z` is the value and `a` is not read again.
+  A read of `a` there compiled before and is refused. Migration: read `a` first,
+  or read `z`.
 - **The payload of an option read by position drops once** (AGORA-1465).
   `: H x . o 1  ( eat x )`, H a `% Drop` type, left `o` with the payload it
   had handed over: the destructor ran twice, a read after free where H holds
