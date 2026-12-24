@@ -1,8 +1,17 @@
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/env.nu`
+$ `stdlib/std/process.nu`
 
 @ ensure b condition s message → v {
     ? ! condition { ( nurl_panic message ) } {}
+}
+
+// Windows: how many hold rights to `path`, all of them of the shape `rights`;
+// -1 when one is of another shape.
+@ holders s path s rights → i {
+    : String listed ?? ( process_run1 `icacls` path ) { T o → ( string_from ( output_stdout o ) ) F _ → { ( nurl_panic `icacls did not run` ) } }
+    : i all ( string_count listed `:(` )
+    ^ ? == all ( string_count listed rights ) all -1
 }
 
 @ exercise → !v IoErr {
@@ -16,9 +25,13 @@ $ `stdlib/ext/env.nu`
     : FileStat info \ ( fs_stat ( string_data directory ) )
     ( ensure ( stat_is_dir info ) `tempdir exists before return` )
     : String os ( env_var_or `OS` `` )
-    ? == 0 ( nurl_str_eq ( string_data os ) `Windows_NT` ) {
+    : b windows != 0 ( nurl_str_eq ( string_data os ) `Windows_NT` )
+    ? windows {
+        // Its owner and SYSTEM, by entries of its own: an inherited one shows as (I).
+        ( ensure == ( holders ( string_data directory ) `:(OI)(CI)(F)` ) 2 `private directory access list` )
+    } {
         ( ensure == ( stat_mode_bits info ) 448 `private directory permissions` )
-    } {}
+    }
     ( string_free os )
     : String source ( path_join ( string_data directory ) `source` )
     ; { ( string_free source ) }
@@ -27,6 +40,7 @@ $ `stdlib/ext/env.nu`
     : String missing ( path_join ( string_data directory ) `missing` )
     ; { ( string_free missing ) }
     \ ( write_file ( string_data source ) `complete replacement` )
+    ? windows { ( ensure == ( holders ( string_data source ) `:(I)(F)` ) 2 `a file in a private directory is private` ) } {}
     \ ( write_file ( string_data dest ) `previous` )
     ?? ( fs_rename ( string_data missing ) ( string_data dest ) ) {
         T _ → { ( nurl_panic `missing source must fail` ) }

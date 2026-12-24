@@ -3874,6 +3874,7 @@ long long nurl_host_fd_limit(long long raise) {
 #  include <bcrypt.h>
 #  ifndef __MINGW32__
 #    pragma comment(lib, "bcrypt.lib")
+#    pragma comment(lib, "advapi32.lib")
 #  endif
 static int nurl__fs_windows_error(DWORD error) {
     switch (error) {
@@ -3887,6 +3888,42 @@ static int nurl__fs_windows_error(DWORD error) {
     default: errno = EIO; break;
     }
     return -1;
+}
+
+/* What mode 0700 is on Windows: a directory made with this descriptor, and
+ * what is made in it, admits the user it is made for and SYSTEM, and takes
+ * nothing over from its parent (SE_DACL_PROTECTED). The descriptor points
+ * into its own struct, so it is filled in place and not copied. */
+typedef struct {
+    SECURITY_ATTRIBUTES attributes;
+    SECURITY_DESCRIPTOR descriptor;
+    union { TOKEN_USER user; BYTE bytes[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } owner;
+    union { SID sid; BYTE bytes[SECURITY_MAX_SID_SIZE]; } system;
+    union { ACL acl; BYTE bytes[sizeof(ACL) + 2 * (sizeof(ACCESS_ALLOWED_ACE) + SECURITY_MAX_SID_SIZE)]; } dacl;
+} nurl__private_security;
+
+static int nurl__private_security_fill(nurl__private_security *p) {
+    const DWORD inherit = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+    HANDLE token;
+    DWORD size = sizeof p->system.bytes, used;
+    BOOL ok;
+    /* A thread that acts for another user makes the directory as that one. */
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token) &&
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 0;
+    ok = GetTokenInformation(token, TokenUser, &p->owner, sizeof p->owner, &used);
+    CloseHandle(token);
+    if (!ok ||
+        !CreateWellKnownSid(WinLocalSystemSid, NULL, &p->system.sid, &size) ||
+        !InitializeAcl(&p->dacl.acl, sizeof p->dacl.bytes, ACL_REVISION) ||
+        !AddAccessAllowedAceEx(&p->dacl.acl, ACL_REVISION, inherit, FILE_ALL_ACCESS, p->owner.user.User.Sid) ||
+        !AddAccessAllowedAceEx(&p->dacl.acl, ACL_REVISION, inherit, FILE_ALL_ACCESS, &p->system.sid) ||
+        !InitializeSecurityDescriptor(&p->descriptor, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorDacl(&p->descriptor, TRUE, &p->dacl.acl, FALSE) ||
+        !SetSecurityDescriptorControl(&p->descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) return 0;
+    p->attributes.nLength = sizeof p->attributes;
+    p->attributes.lpSecurityDescriptor = &p->descriptor;
+    p->attributes.bInheritHandle = FALSE;
+    return 1;
 }
 #endif
 
@@ -3903,7 +3940,8 @@ int nurl_fs_rename(const char *from, const char *to) {
 }
 
 /* Allocate the directory itself exclusively; an unlink/mkdir sequence after
- * mkstemp would leave a race in the primitive intended to provide isolation. */
+ * mkstemp would leave a race in the primitive intended to provide isolation.
+ * It is its owner's alone from the start on every host that has owners. */
 int nurl_fs_tempdir(char *tmpl) {
     if (!tmpl) { errno = EINVAL; return -1; }
     size_t len = strlen(tmpl);
@@ -3914,6 +3952,9 @@ int nurl_fs_tempdir(char *tmpl) {
 #ifdef _WIN32
     static const char alphabet[] =
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    nurl__private_security security;
+    if (!nurl__private_security_fill(&security))
+        return nurl__fs_windows_error(GetLastError());
     for (int attempt = 0; attempt < 128; attempt++) {
         unsigned char random[6];
         if (BCryptGenRandom(NULL, random, sizeof random,
@@ -3922,7 +3963,7 @@ int nurl_fs_tempdir(char *tmpl) {
             return -1;
         }
         for (int k = 0; k < 6; k++) tmpl[len - 6 + k] = alphabet[random[k] & 63];
-        if (CreateDirectoryA(tmpl, NULL)) return 0;
+        if (CreateDirectoryA(tmpl, &security.attributes)) return 0;
         DWORD error = GetLastError();
         if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS)
             return nurl__fs_windows_error(error);
