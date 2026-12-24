@@ -110,6 +110,35 @@ int main(void) {
             CHECK(atoll(nums[i]) == nl_atoll(nums[i]), "atoll(%s): %lld vs %lld\n",
                   nums[i], atoll(nums[i]), nl_atoll(nums[i]));
     }
+    /* Searches that nearly fit: needles with a period, in bytes that go on
+     * with it. (stdlib/nurl_find.h, the runtime's on every target.) */
+    {
+        static char h[400], n[80];
+        unsigned long long x = 88172645463325252ULL;
+#define ROLL(k) ((x ^= x << 13, x ^= x >> 7, x ^= x << 17), (int)((x >> 20) % (k)))
+        for (long t = 0; t < 300000; t++) {
+            int hl = ROLL(200), nl = 1 + ROLL(60), al = 2 + ROLL(3), p = 1 + ROLL(12);
+            int keep = 1 + ROLL(60);
+            for (int i = 0; i < nl; i++) n[i] = i < p || ROLL(30) == 0 ? (char)('a' + ROLL(al)) : n[i - p];
+            for (int i = 0; i < hl; i++) h[i] = i < p || ROLL(keep) == 0 ? (char)('a' + ROLL(al)) : h[i - p];
+            if (hl > nl && ROLL(2)) memcpy(h + ROLL(hl - nl), n, (nl_size_t)nl);
+            CHECK(memmem(h, (nl_size_t)hl, n, (nl_size_t)nl) == nl_memmem(h, (nl_size_t)hl, n, (nl_size_t)nl),
+                  "memmem of a needle with period %d\n", p);
+        }
+#undef ROLL
+        /* A megabyte of 'a's for half as many and a 'b': half a million
+         * places that fit but for one byte. A search that compares the needle
+         * at each is not done by tomorrow. */
+        nl_size_t big = 1u << 20, half = big / 2;
+        char *hay = malloc(big), *nee = malloc(half);
+        memset(hay, 'a', big);
+        for (nl_size_t at = 0; at < half; at += half / 4 - 1) {
+            memset(nee, 'a', half);
+            nee[at] = 'b';
+            CHECK(nl_memmem(hay, big, nee, half) == 0, "memmem finds what is not there\n");
+        }
+        free(hay); free(nee);
+    }
     printf("string differential: %ld checks, %ld mismatches\n", checked, bad);
     return bad ? 1 : 0;
 }

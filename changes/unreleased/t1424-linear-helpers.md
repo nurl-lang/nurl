@@ -24,6 +24,13 @@
   sentence two thirds. Opening a zip archive of 32 entries or more takes some 200
   instructions more an entry, for the table that finds them.
 
+- **A search for bytes is linear on every target** (AGORA-1424). Windows and a
+  unikernel compared the whole needle at each place where its first byte fits,
+  and so did `nurl_byte_substr`, the CSV reader's filter, everywhere. They share
+  one search now (`stdlib/nurl_find.h`), which goes over to the Two-Way
+  algorithm once the plain one compares too much. A word in a sentence is found
+  in half the time.
+
 - **A cookie jar keeps its cookies in the order it sends them** (AGORA-1424), so a
   request no longer sorts them, which took the square of their number when their
   paths grew longer, and matches them without copying the host for each.
