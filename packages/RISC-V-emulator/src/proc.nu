@@ -31,6 +31,7 @@ $ `run.nu`
     ( Vec GFile ) files
     ( Vec Root ) roots  // the directories the process may read
     ( Vec i ) unknown  // numbers of the system calls nobody answered
+    ( Vec i ) actions  // per signal what sigaction set: handler, flags, mask
     Rng rng  // entropy when time and entropy are not the host's
     // What the program reads from descriptor 0 comes from here: append up to so
     // many bytes, and return how many, 0 at the end, or a negative error number.
@@ -57,7 +58,10 @@ $ `run.nu`
 // waited for input since
 : i P_SINCE 8
 : i P_SLEPT 9
-: i P_WORDS 10
+: i P_SIGMASK 10  // the signals it has blocked
+: i P_WORDS 11
+
+: i SIGNALS 64
 
 // error numbers, as Linux numbers them
 : i ENOENT 2
@@ -69,6 +73,10 @@ $ `run.nu`
 : i ENOTDIR 20
 : i EINVAL 22
 : i EMFILE 24
+: i ENAMETOOLONG 36
+: i ETIMEDOUT 110
+: i EPERM 1
+: i ESRCH 3
 : i ENOTTY 25
 : i ESPIPE 29
 : i EAGAIN 11
@@ -82,7 +90,7 @@ $ `run.nu`
     ( vec_push [GFile] files ( std_stream FD_IN ) )
     ( vec_push [GFile] files ( std_stream FD_OUT ) )
     ( vec_push [GFile] files ( std_stream FD_ERR ) )
-    ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) files ( vec_new [Root] ) ( vec_new [i] ) ( rng_seed 1 ) input output }
+    ^ @ Proc { m ( vec_zeroed [i] P_WORDS ) files ( vec_new [Root] ) ( vec_new [i] ) ( vec_zeroed [i] * SIGNALS 3 ) ( rng_seed 1 ) input output }
 }
 
 // Let the process read what lies under a directory. Without one it can open

@@ -187,19 +187,20 @@ $ `linux_file.nu`
         93 → ( __sys_exit p a )
         94 → ( __sys_exit p a )
         96 → 1  // set_tid_address: the one thread's id
-        98 → ( __sys_futex p a c d )
+        98 → ( __sys_futex p a c d ( sys_arg p 3 ) )
         99 → 0  // set_robust_list
         101 → ( __sys_sleep p a 1 F )
-        113 → ? ( __is_clock a ) ( __put_time p c ( clock_ns p a ) 1 ) - 0 EINVAL
+        113 → ? ! ( __is_clock a ) - 0 EINVAL ? == c 0 - 0 EFAULT ( __put_time p c ( clock_ns p a ) 1 )
         114 → ? ( __is_clock a ) ( __put_time p c 1 1 ) - 0 EINVAL  // clock_getres
         115 → ( __sys_sleep p d a != & c 1 0 )  // TIMER_ABSTIME
-        123 → ( __sys_affinity p c d )
+        123 → ? ( __is_me a ) ( __sys_affinity p c d ) - 0 ESRCH
         124 → 0  // sched_yield
-        129 → ( __sys_kill p a c )
-        130 → ( __sys_kill p a c )
-        131 → ( __sys_kill p c d )
-        134 → 0  // rt_sigaction: noted by nobody, no signal comes
-        135 → 0  // rt_sigprocmask
+        // kill: 0 is its own process group
+        129 → ? ( __is_me a ) ( __sys_kill p c ) - 0 ESRCH
+        130 → ? <= a 0 - 0 EINVAL ? == a 1 ( __sys_kill p c ) - 0 ESRCH
+        131 → ? | <= a 0 <= c 0 - 0 EINVAL ? & == a 1 == c 1 ( __sys_kill p d ) - 0 ESRCH
+        134 → ( __sys_sigaction p a c d ( sys_arg p 3 ) )
+        135 → ( __sys_sigprocmask p a c d ( sys_arg p 3 ) )
         160 → ( __sys_uname p a )
         169 → ( __put_time p a ( clock_ns p 0 ) 1000 )
         172 → 1
@@ -214,10 +215,10 @@ $ `linux_file.nu`
         216 → ( sys_mremap p a c d ( sys_arg p 3 ) )
         222 → ( sys_mmap p a c d ( sys_arg p 3 ) ( sys_arg p 4 ) ( sys_arg p 5 ) )
         226 → ( sys_mprotect p a c d )
-        233 → 0  // madvise: advice
+        233 → ( sys_madvise p a c d )
         259 → 0  // riscv_flush_icache: a store already counts for fetches
-        261 → ( __sys_prlimit p c d ( sys_arg p 3 ) )
-        278 → ( __sys_getrandom p a c )
+        261 → ? ( __is_me a ) ( __sys_prlimit p c d ( sys_arg p 3 ) ) - 0 ESRCH
+        278 → ? != 0 & d -8 - 0 EINVAL ( __sys_getrandom p a c )
         _ → ( __sys_unknown p nr )
     }
     // no reservation of LR outlasts a system call, as in Linux
@@ -241,25 +242,79 @@ $ `linux_file.nu`
     ^ 0
 }
 
-// A signal to itself ends the process, as an uncaught one would; but SIGCHLD
-// 17, SIGCONT 18, SIGURG 23 and SIGWINCH 28 pass by one that does not wait
-// for them.
-@ __sys_kill Proc p i pid i sig → i {
-    ? != pid 1 { ^ -3 } {}
-    ? | < sig 0 > sig 64 { ^ - 0 EINVAL } {}
+// Does a process number mean this one? 0 is whoever asks.
+@ __is_me i pid → b { ^ | == pid 0 == pid 1 }
+
+// A signal to itself ends the process, as an uncaught one would, for no
+// handler is ever run; but not one it ignores, nor SIGCHLD 17, SIGCONT 18,
+// SIGURG 23 and SIGWINCH 28, which pass by one that does not wait for them.
+@ __sys_kill Proc p i sig → i {
+    ? | < sig 0 > sig SIGNALS { ^ - 0 EINVAL } {}
     ? | | | | == sig 0 == sig 17 == sig 18 == sig 23 == sig 28 { ^ 0 } {}
+    ? == ( vec_at [i] . p actions * - sig 1 3 ) 1 { ^ 0 } {}
     ( pset p P_SIGNAL & sig 127 )
     ( pset p P_DONE 1 )
     ^ 0
 }
 
-// With one thread nobody is ever woken, and a wait whose value still holds
-// would last for ever: it answers as a spurious wake-up.
-@ __sys_futex Proc p i addr i op i val → i {
-    ? != & op 127 0 { ^ 0 } {}
+// What a program wants done about a signal is kept and told again.
+@ __sys_sigaction Proc p i sig i new i old i size → i {
+    // SIGKILL and SIGSTOP are nobody's to handle
+    ? | | | < sig 1 > sig SIGNALS != size 8 & != new 0 | == sig 9 == sig 19 { ^ - 0 EINVAL } {}
+    : i at * - sig 1 3
+    : ( Vec u ) raw ( vec_new [u] )
+    ? != new 0 { ? ! ( mem_read . p m new 24 raw ) { ^ - 0 EFAULT } {} } {}
+    ? != old 0 {
+        : ( Vec u ) o ( vec_new [u] )
+        : ~ i k 0
+        ~ < k 3 { ( bytes_push_u64_le o # u64 ( vec_at [i] . p actions + at k ) ) = k + k 1 }
+        ? ! ( mem_write . p m old ( slice_from_vec [u] o ) F ) { ^ - 0 EFAULT } {}
+    } {}
+    ? != new 0 {
+        : ( Slice u ) f ( slice_from_vec [u] raw )
+        : ~ i k 0
+        ~ < k 3 { ( vec_put [i] . p actions + at k ( slice_u64_le f * k 8 ) ) = k + k 1 }
+    } {}
+    ^ 0
+}
+
+// SIG_BLOCK 0, SIG_UNBLOCK 1, SIG_SETMASK 2
+@ __sys_sigprocmask Proc p i how i new i old i size → i {
+    ? != size 8 { ^ - 0 EINVAL } {}
+    : i was ( pst p P_SIGMASK )
+    : ~ i now was
+    ? != new 0 {
+        : ( Vec u ) raw ( vec_new [u] )
+        ? ! ( mem_read . p m new 8 raw ) { ^ - 0 EFAULT } {}
+        : i set ( slice_u64_le ( slice_from_vec [u] raw ) 0 )
+        ?? how { 0 → { = now | was set } 1 → { = now & was ~ set } 2 → { = now set } _ → { ^ - 0 EINVAL } }
+    } {}
+    ? != old 0 {
+        : ( Vec u ) o ( vec_new [u] )
+        ( bytes_push_u64_le o # u64 was )
+        ? ! ( mem_write . p m old ( slice_from_vec [u] o ) F ) { ^ - 0 EFAULT } {}
+    } {}
+    // SIGKILL and SIGSTOP cannot be blocked
+    ( pset p P_SIGMASK & now ~ | 256 262144 )
+    ^ 0
+}
+
+// With one thread nobody is ever woken. A wait whose value still holds lasts
+// until its time is over; one without a time would last for ever and answers
+// as a spurious wake-up.
+@ __sys_futex Proc p i addr i op0 i val i time → i {
+    : i op & op0 127
+    // waking, and moving waiters: there are none
+    ? | | | == op 1 == op 3 == op 4 == op 10 { ^ 0 } {}
+    ? & != op 0 != op 9 { ^ - 0 ENOSYS } {}
+    ? != & addr 3 0 { ^ - 0 EINVAL } {}
     : ( Vec u ) raw ( vec_new [u] )
     ? ! ( mem_read . p m addr 4 raw ) { ^ - 0 EFAULT } {}
-    ^ ? == ( slice_u32_le ( slice_from_vec [u] raw ) 0 ) & val 4294967295 0 - 0 EAGAIN
+    ? != ( slice_u32_le ( slice_from_vec [u] raw ) 0 ) & val 4294967295 { ^ - 0 EAGAIN } {}
+    ? == time 0 { ^ 0 } {}
+    // FUTEX_WAIT_BITSET has a time to wait until, by CLOCK_REALTIME with 256
+    : i slept ( __sys_sleep p time ? != 0 & op0 256 0 1 == op 9 )
+    ^ ? < slept 0 slept - 0 ETIMEDOUT
 }
 
 // sched_getaffinity: processor 0 alone
@@ -283,10 +338,18 @@ $ `linux_file.nu`
     ~ < ( vec_len [u] o ) end { ( vec_push [u] o 0 ) }
 }
 
-// RLIMIT_STACK is 3, RLIMIT_NOFILE 7; everything else is unlimited
+// The limits are what they are: RLIMIT_STACK 3 and RLIMIT_NOFILE 7 are finite,
+// and a program that wants others hears that it may not.
 @ __sys_prlimit Proc p i which i new i old → i {
-    ? == old 0 { ^ 0 } {}
+    ? | < which 0 > which 15 { ^ - 0 EINVAL } {}
     : i lim ?? which { 3 → STACK_SIZE 7 → FD_MAX _ → -1 }
+    ? != new 0 {
+        : ( Vec u ) raw ( vec_new [u] )
+        ? ! ( mem_read . p m new 16 raw ) { ^ - 0 EFAULT } {}
+        : ( Slice u ) f ( slice_from_vec [u] raw )
+        ? | != ( slice_u64_le f 0 ) lim != ( slice_u64_le f 8 ) lim { ^ - 0 EPERM } {}
+    } {}
+    ? == old 0 { ^ 0 } {}
     : ( Vec u ) o ( vec_new [u] )
     ( bytes_push_u64_le o # u64 lim ) ( bytes_push_u64_le o # u64 lim )
     ^ ? ( mem_write . p m old ( slice_from_vec [u] o ) F ) 0 - 0 EFAULT

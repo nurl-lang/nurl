@@ -633,6 +633,78 @@ $ `../src/encode.nu`
     ( eq t `are new` ( load_bytes . p m DATA 8 ) 0 )
 }
 
+// what Linux answers to calls a program has a reason to make, or to get wrong
+@ test_rules Tally t → v {
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( eq t `the time to nowhere` ( call p 113 1 0 0 ) -14 )
+    ( eq t `the resolution to nowhere` ( call p 114 1 0 0 ) 0 )
+    ( eq t `clock_gettime to memory that is not there` ( call p 113 1 8 0 ) -14 )
+
+    // processes and threads that are not there
+    ( eq t `tgkill in another group` ( call p 131 2 1 15 ) -3 )
+    ( eq t `tgkill of another thread` ( call p 131 1 2 15 ) -3 )
+    ( eq t `tgkill of thread 0` ( call p 131 1 0 15 ) -22 )
+    ( eq t `the processors of another` ( call p 123 7 8 DATA ) -3 )
+    ( eq t `its own` ( call p 123 0 8 DATA ) 8 )
+
+    // limits are told and not moved
+    ( eq t `the limits of another` ( call4 p 261 7 7 0 DATA ) -3 )
+    ( eq t `descriptors` ( call4 p 261 0 7 0 DATA ) 0 )
+    ( eq t `as many as there may be` ( load_bytes . p m DATA 8 ) FD_MAX )
+    ( eq t `the same again` ( call4 p 261 0 7 DATA 0 ) 0 )
+    ( store_bytes . p m DATA 8 3 )
+    ( eq t `fewer` ( call4 p 261 0 7 DATA 0 ) -1 )
+    ( eq t `a limit there is not` ( call4 p 261 0 16 0 DATA ) -22 )
+
+    // sigaction and sigprocmask are remembered
+    ( store_bytes . p m DATA 8 1 )
+    ( store_bytes . p m + DATA 8 8 268435456 )
+    ( store_bytes . p m + DATA 16 8 0 )
+    ( eq t `ignore SIGTERM` ( call4 p 134 15 DATA 0 8 ) 0 )
+    ( eq t `ask for it` ( call4 p 134 15 0 + DATA 64 8 ) 0 )
+    ( eq t `it is ignored` ( load_bytes . p m + DATA 64 8 ) 1 )
+    ( eq t `with its flags` ( load_bytes . p m + DATA 72 8 ) 268435456 )
+    ( eq t `SIGTERM to itself` ( call p 129 0 15 0 ) 0 )
+    ( check t `passes by, ignored` == ( pst p P_DONE ) 0 )
+    ( eq t `nobody handles SIGKILL` ( call4 p 134 9 DATA 0 8 ) -22 )
+    ( eq t `a set of another size` ( call4 p 134 15 DATA 0 16 ) -22 )
+    ( store_bytes . p m DATA 8 16640 )
+    ( eq t `block SIGKILL and SIGTERM` ( call4 p 135 0 DATA 0 8 ) 0 )
+    ( eq t `ask for that` ( call4 p 135 0 0 + DATA 64 8 ) 0 )
+    ( eq t `SIGTERM is` ( load_bytes . p m + DATA 64 8 ) 16384 )
+    ( eq t `in no way there is` ( call4 p 135 3 DATA 0 8 ) -22 )
+
+    // memory given up reads as zeros, and stays
+    ( store_bytes . p m DATA 8 4711 )
+    ( eq t `MADV_FREE` ( call p 233 DATA 4096 8 ) 0 )
+    ( eq t `MADV_DONTNEED` ( call p 233 DATA 100 4 ) 0 )
+    ( eq t `zeros` ( load_bytes . p m DATA 8 ) 0 )
+    ( check t `to be written to` ( mem_allows . p m DATA 4096 PG_W ) )
+    ( eq t `what is not there` ( call p 233 4194304 4096 4 ) -12 )
+
+    // waiting on a word
+    ( eq t `it is another` ( call4 p 98 DATA 0 7 0 ) -11 )
+    ( eq t `it is that` ( call4 p 98 DATA 0 0 0 ) 0 )
+    ( store_bytes . p m + DATA 72 8 0 )
+    ( store_bytes . p m + DATA 64 8 0 )
+    ( eq t `with a time` ( call4 p 98 DATA 0 0 + DATA 64 ) -110 )
+    ( eq t `until a time` ( call4 p 98 DATA 137 0 + DATA 64 ) -110 )
+    ( eq t `half a word` ( call4 p 98 + DATA 2 0 0 0 ) -22 )
+    ( eq t `a lock of another kind` ( call4 p 98 DATA 6 0 0 ) -38 )
+
+    // flags that mean something else
+    ( eq t `neither shared nor private` ( call4 p 222 0 4096 3 32 ) -22 )
+    ( eq t `mremap to an address` ( call4 p 216 DATA 4096 8192 3 ) -22 )
+    ( eq t `getrandom` ( call p 278 DATA 8 0 ) 8 )
+    ( eq t `with flags there are not` ( call p 278 DATA 8 64 ) -22 )
+    // a piece of negative length is found before anything is written
+    ( store_bytes . p m DATA 8 DATA )
+    ( store_bytes . p m + DATA 8 8 1 )
+    ( store_bytes . p m + DATA 16 8 DATA )
+    ( store_bytes . p m + DATA 24 8 -1 )
+    ( eq t `writev of less than nothing` ( call p 66 1 DATA 2 ) -22 )
+}
+
 // LR reserves, and something comes between it and SC
 @ test_reservation Tally t → v {
     : ( Vec i ) prog ( vec4 ( encode OP_LR_D 5 11 0 0 ) ( encode OP_ECALL 0 0 0 0 ) ( encode OP_SC_D 6 11 5 0 ) ( encode OP_EBREAK 0 0 0 0 ) )
@@ -812,6 +884,7 @@ $ `../src/encode.nu`
     ( test_calls t )
     ( test_grow t )
     ( test_reservation t )
+    ( test_rules t )
     ( test_input t )
     ( test_read_error t )
     ( test_sleep t )

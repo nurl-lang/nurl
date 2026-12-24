@@ -73,6 +73,8 @@ $ `linux_file.nu`
 
 @ sys_mmap Proc p i addr i len0 i prot i flags i fd i off → i {
     ? | <= len0 0 > len0 ( pst p P_MAP_MAX ) { ^ - 0 EINVAL } {}
+    // MAP_SHARED, MAP_PRIVATE or MAP_SHARED_VALIDATE
+    ? | == & flags 15 0 > & flags 15 3 { ^ - 0 EINVAL } {}
     : i len ( page_up len0 )
     : b fixed != & flags | MAP_FIXED MAP_FIXED_NOREPLACE 0
     : b anon != & flags MAP_ANONYMOUS 0
@@ -108,6 +110,18 @@ $ `linux_file.nu`
 @ sys_munmap Proc p i va i len → i {
     ? | != & va PAGE_MASK 0 <= len 0 { ^ - 0 EINVAL } {}
     ^ ? ( mem_unmap . p m va ( page_up len ) ) 0 - 0 EINVAL
+}
+
+// madvise. MADV_DONTNEED (4) is more than advice: private memory reads as
+// zeros afterwards, and a file's as the file, which no copy can promise.
+@ sys_madvise Proc p i va i len i advice → i {
+    ? | != & va PAGE_MASK 0 < len 0 { ^ - 0 EINVAL } {}
+    ? == len 0 { ^ 0 } {}
+    ? ! ( mem_allows . p m va ( page_up len ) PG_MAP ) { ^ - 0 ENOMEM } {}
+    ? != advice 4 { ^ 0 } {}
+    ? ( __any_page p va ( page_up len ) PG_FILE ) { ^ - 0 EINVAL } {}
+    ? ! ( __any_page p va ( page_up len ) PG_SHARED ) { ( mem_zero . p m va ( page_up len ) ) } {}
+    ^ 0
 }
 
 @ sys_mprotect Proc p i va i len i prot → i {
@@ -147,6 +161,8 @@ $ `linux_file.nu`
 // pages of different kinds, which are more than one mapping: EFAULT,
 // as Linux says it.
 @ sys_mremap Proc p i va i old0 i new0 i flags → i {
+    // MREMAP_FIXED and MREMAP_DONTUNMAP are not here
+    ? != 0 & flags -2 { ^ - 0 EINVAL } {}
     ? | | != & va PAGE_MASK 0 <= new0 0 <= old0 0 { ^ - 0 EINVAL } {}
     ? | > new0 ( pst p P_MAP_MAX ) > old0 ( pst p P_MAP_MAX ) { ^ - 0 ENOMEM } {}
     : i old ( page_up old0 )

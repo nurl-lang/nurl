@@ -104,6 +104,8 @@ $ `proc.nu`
     : ( Slice u ) f ( slice_from_vec [u] raw )
     : ~ i total 0
     : ~ i k 0
+    ~ < k cnt { ? < ( slice_u64_le f + * k 16 8 ) 0 { ^ - 0 EINVAL } {} = k + k 1 }
+    = k 0
     ~ < k cnt {
         : i base ( slice_u64_le f * k 16 )
         : i len ( slice_u64_le f + * k 16 8 )
@@ -134,18 +136,18 @@ $ `proc.nu`
     ^ 0
 }
 
-// a string of the guest's, up to 4096 bytes; F when it has no end there
-@ guest_string Proc p i va → ?String {
+// a path of the guest's, at most 4096 bytes with its end, or an error
+@ guest_path Proc p i va → !String i {
     : ( Vec u ) out ( vec_new [u] )
     : ~ i at va
     ~ < ( vec_len [u] out ) PAGE_SIZE {
         : ( Vec u ) one ( vec_new [u] )
-        ? ! ( mem_read . p m at 1 one ) { ^ @ ?String { F } } {}
-        ? == # i ( vec_at [u] one 0 ) 0 { ^ @ ?String { T ( string_from_vec out ) } } {}
+        ? ! ( mem_read . p m at 1 one ) { ^ @ !String i { F - 0 EFAULT } } {}
+        ? == # i ( vec_at [u] one 0 ) 0 { ^ @ !String i { T ( string_from_vec out ) } } {}
         ( vec_push [u] out ( vec_at [u] one 0 ) )
         = at + at 1
     }
-    ^ @ ?String { F }
+    ^ @ !String i { F - 0 ENAMETOOLONG }
 }
 
 // Does the path lead to somewhere the process may read? Links and `..` are
@@ -206,7 +208,7 @@ $ `proc.nu`
 }
 
 @ sys_openat Proc p i dir i path i flags → i {
-    : String name ?? ( guest_string p path ) { T t → t F _ → { ^ - 0 EFAULT } }
+    : String name ?? ( guest_path p path ) { T t → t F e → { ^ e } }
     : i from ( __starts_at p dir name )
     ? < from 0 { ^ from } {}
     // O_ACCMODE: only reading
@@ -258,8 +260,10 @@ $ `proc.nu`
 }
 
 @ sys_fstatat Proc p i dir i path i buf i flags → i {
-    : String name ?? ( guest_string p path ) { T t → t F _ → { ^ - 0 EFAULT } }
-    // AT_EMPTY_PATH: the descriptor itself
+    : String name ?? ( guest_path p path ) { T t → t F e → { ^ e } }
+    // AT_SYMLINK_NOFOLLOW, AT_NO_AUTOMOUNT, AT_EMPTY_PATH: no more there is
+    ? != 0 & flags ~ 6400 { ^ - 0 EINVAL } {}
+    // the last: the descriptor itself
     ? & == ( string_len name ) 0 != & flags 4096 0 { ^ ( sys_fstat p dir buf ) } {}
     : i from ( __starts_at p dir name )
     ? < from 0 { ^ from } {}
