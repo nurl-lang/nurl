@@ -559,6 +559,8 @@ $ `stdlib/std/random.nu`
         ? ( __ns_wshut w . k node . k fd ) { = r - 0 ( sock_err_closed ) break } {}
         : SockTab st . ( __ns_node w . k node ) st
         ? >= sent len { = r sent break } {}
+        // Past the write deadline nothing goes out, room or not, as on a socket.
+        ? == ( sock_write_wait_ms st . k fd ( monotonic_ns ) ) 0 { = r - 0 ( sock_err_again ) break } {}
         : i n ( sock_write st . k fd src + off sent - len sent ( __ns_now ) )
         ? > n 0 {
             = sent + sent n

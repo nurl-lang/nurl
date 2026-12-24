@@ -20,4 +20,5 @@ two megabytes there and back: ok
 a wake ends the wait: ok
 the write deadline is the transport's: ok
 …and past it no wait to write: ok
+…and nothing more goes out, though there is room: ok
 shut down: a read says closed: ok
