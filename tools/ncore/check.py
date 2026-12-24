@@ -5694,8 +5694,8 @@ class FnCheck:
         """`vid` is given `rv`: a call's result?  (By a `:` or, on some path,
         by an `=`: it is one from there on.)"""
         if rv is not None and (rv[0] == "call" or (
-                rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
-                and rv[1][1] in self.called and self.fn.vars[rv[1][1]].kind == "temp")):
+                rv[0] == "use" and rv[1][0] == "v" and ("*" in rv[1][2] or (
+                    rv[1][1] in self.called and self.fn.vars[rv[1][1]].kind == "temp")))):
             self.called.add(vid)
 
     def carry_call_lent(self, vid, rv):

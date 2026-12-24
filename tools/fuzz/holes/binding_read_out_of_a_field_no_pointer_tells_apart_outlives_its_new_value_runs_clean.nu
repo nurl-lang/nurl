@@ -39,9 +39,11 @@ $ `stdlib/core/string.nu`
 
 // …and an enum of numbers by its variant and all of them: 'keep' may hold the
 // other field's.
-: | E { One i Two i i }
+: | E { One i Two i i Text String }
 
-% Drop E { @ drop E e → v { = sum + sum ?? e { One x → x Two x y → + x y } } }
+@ value E e → i { ^ ?? e { One x → x Two x y → + x y Text s → ( string_len s ) } }
+
+% Drop E { @ drop E e → v { = sum + sum ( value e ) } }
 
 : Pair { E a E b }
 
@@ -49,7 +51,7 @@ $ `stdlib/core/string.nu`
     : ~ Pair h @ Pair { @ E { One 1 } @ E { Two 10 20 } }
     : E keep ? c . h a . h b
     = . h b @ E { Two 100 200 }
-    ( want ?? keep { One x → x Two x y → + x y } ? c 1 30 `the enum kept` )
+    ( want ( value keep ) ? c 1 30 `the enum kept` )
     ( want sum ? c 30 0 `the enum replaced` )
 }
 

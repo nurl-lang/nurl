@@ -131676,15 +131676,16 @@ unsafe @ __jpb_note i cg s up s bit → v {
     : s nm ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     // (An enum is only ever changed whole: by what its variant owns.)
     ? || || || ( seq ty `%String` ) != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%dyn.` ) != 0 ( nurl_sym_len2 g_root_syms nm `__variants` ) {
-        : s ka ( __own_key cg ty a )
+        : b slots != 0 ( nurl_sym_len2 g_root_syms nm `__variants` )
+        // (One a `% Drop` runs on whatever its variant holds, by the variant
+        // and all its slots: a variant of numbers has no pointer to tell.)
+        : s ka ? && slots ( __holds_user_drop ty 0 ) `null` ( __own_key cg ty a )
         ? || == 0 ( nurl_str_len ka ) ( seq ka `null` ) {
-            // (…or, where no pointer tells, by its variant and all its slots:
-            // two enums of numbers under a `% Drop` are two values.)
-            ? == 0 ( nurl_sym_len2 g_root_syms nm `__variants` ) { ^ ( nurl_str_cat `` `` ) } {}
-            : i slots + 1 ( nurl_str_to_int ( nurl_sym_get2 g_root_syms nm `__max_payloads` ) )
+            ? ! slots { ^ ( nurl_str_cat `` `` ) } {}
+            : i n + 1 ( nurl_str_to_int ( nurl_sym_get2 g_root_syms nm `__max_payloads` ) )
             : ~ s same ( __icmp_eq cg `i64` ( __part_of cg ll a 0 ) ( __part_of cg ll b 0 ) )
             : ~ i k 1
-            ~ < k slots {
+            ~ < k n {
                 = same ( __and_i1 cg same ( __icmp_eq cg `i64` ( __part_of cg ll a k ) ( __part_of cg ll b k ) ) )
                 = k + k 1
             }
@@ -131717,10 +131718,22 @@ unsafe @ __jpb_note i cg s up s bit → v {
     : s ll ( nurl_llty vt )
     ? == 0 ( nurl_str_starts ll `{ i1, ` ) { ^ ( nurl_str_cat `false` `` ) } {}
     : b ok ( seq ( __wrap_part_key ll 0 ) bt )
-    ? && ! ok ! ( seq ( __wrap_part_key ll 1 ) bt ) { ^ ( nurl_str_cat `false` `` ) } {}
+    : b er ( seq ( __wrap_part_key ll 1 ) bt )
+    ? && ! ok ! er { ^ ( nurl_str_cat `false` `` ) } {}
     : s tag ( __part_of cg ll v 0 )
+    // (Both sides of that type: the one the result is.)
+    : ~ s pay ( __part_of cg ll v ? ok 1 2 )
+    ? && ok er {
+        : s other ( __part_of cg ll v 2 )
+        : s sel ( nurl_cg_reg cg )
+        : s bl ( nurl_llty bt )
+        ( nurl_print `  ` ) ( nurl_print sel ) ( nurl_print ` = select i1 ` ) ( nurl_print tag ) ( nurl_print `, ` ) ( nurl_print bl ) ( nurl_print ` ` ) ( nurl_print pay )
+        ( nurl_print `, ` ) ( nurl_print bl ) ( nurl_print ` ` ) ( nurl_print other ) ( nurl_print `\n` )
+        = pay sel
+    } {}
+    : s q ( __same_parts cg bt pay b F )
+    ? && ok er { ^ ? == 0 ( nurl_str_len q ) ( nurl_str_cat `true` `` ) q } {}
     : s side ? ok tag ( __not_i1 cg tag )
-    : s q ( __same_parts cg bt ( __part_of cg ll v ? ok 1 2 ) b F )
     ^ ? == 0 ( nurl_str_len q ) side ( __and_i1 cg side q )
 }
 
