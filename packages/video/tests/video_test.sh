@@ -6,9 +6,8 @@
 #
 #  What is asserted: the parts (tests/units.nu); the packets and frames of
 #  the clips in tests/data against what is recorded beside them; the
-#  packets against ffprobe's, and of MP4 and Matroska files put together at
-#  random against the lists they are made from; every way to pick frames against a
-#  full decode; the CLI's files; and that malformed input is an error, never a
+#  packets against ffprobe's, and every way to pick frames against a full
+#  decode; the CLI's files; and that malformed input is an error, never a
 #  crash: a list of bad files, then a run of the
 #  fuzzer with the sanitizers on. VIDEO_FUZZ_ROUNDS and VIDEO_FUZZ_SEED make
 #  that longer and different, VIDEO_FUZZ_KEEP=<dir> keeps what it finds.
@@ -103,7 +102,7 @@ grep -q "no such file" "$WORK/absent.txt" && [ "$rc" = "1" ] \
     || { bad "a missing file should say 'no such file' and exit 1"; vf=1; }
 [ "$vf" -eq 0 ] && ok "truncated, random and missing inputs all fail cleanly"
 
-echo "[5/9] what the package cannot read goes to ffmpeg — or says what to do"
+echo "[5/9] non-AVI containers go to ffmpeg — or say what to do"
 : > "$WORK/clip.mp4"
 "$WORK/video" frames "$WORK/clip.mp4" > "$WORK/mp4.txt" 2>&1
 rc=$?
@@ -146,48 +145,21 @@ if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
     clip() { # name, then ffmpeg's output options
         n="$WORK/$1"; shift
         ffmpeg -nostdin -loglevel error -y -f lavfi -i testsrc2=s=160x96:r=25:d=3 \
-            -f lavfi -i sine=f=440:r=8000:d=3 "$@" "$n" && MADE="$MADE $n" \
-            || bad "ffmpeg did not make $(basename "$n")"
+            -f lavfi -i sine=f=440:r=8000:d=3 "$@" "$n" && MADE="$MADE $n"
     }
     clip pcm.avi -c:v mjpeg -c:a pcm_s16le
     clip mp3.avi -c:v mjpeg -c:a libmp3lame
     clip ntsc.avi -r 30000/1001 -pix_fmt yuvj422p -c:v mjpeg -c:a ac3 -ar 32000
     clip h264.avi -c:v libx264 -bf 2 -g 20 -c:a libmp3lame
-    clip aac.mp4 -c:v mjpeg -c:a aac
-    clip pcm.mov -c:v mjpeg -c:a pcm_s24le -movflags faststart
-    clip fragments.mp4 -c:v mjpeg -c:a aac -movflags empty_moov -frag_duration 200000
-    clip bframes_h264.mp4 -c:v libx264 -bf 3 -g 20 -c:a aac
-    clip vfr_h264.mov -vf "select='not(mod(n\,3))+not(mod(n\,5))'" -vsync vfr -c:v libx264 -bf 2 -c:a pcm_s16be
-    clip dash_h264.mp4 -c:v libx264 -bf 2 -g 20 -c:a aac -movflags dash+global_sidx -frag_duration 500000
-    clip whole_h264.mp4 -c:v libx264 -bf 3 -g 40 -c:a aac
-    clip pcm.mkv -c:v mjpeg -c:a pcm_s16le
-    clip front.mkv -c:v mjpeg -c:a aac -cues_to_front 1 -reserve_index_space 5000
-    clip bframes_h264.mkv -c:v libx264 -bf 3 -g 20 -c:a aac
-    clip live_h264.mkv -c:v libx264 -bf 2 -g 20 -c:a ac3 -live 1
-    clip sound.webm -vn -c:a libopus -ar 48000
-    # begins between key packets, which leaves an edit list
-    ffmpeg -nostdin -loglevel error -y -ss 1.9 -i "$WORK/whole_h264.mp4" -t 0.8 -c copy "$WORK/trimmed_h264.mp4" \
-        && MADE="$MADE $WORK/trimmed_h264.mp4" || bad "ffmpeg did not make trimmed_h264.mp4"
 fi
 if [ -n "$PY" ] && command -v ffprobe >/dev/null 2>&1; then
-    JUDGED=""
-    for c in $CLIPS $MADE; do case $c in *_edits.*|*parts_*) ;; *) JUDGED="$JUDGED $c" ;; esac; done
-    if "$PY" tests/packets_vs_ffprobe.py "$WORK/dump" $JUDGED > "$WORK/packets.txt"; then
+    if "$PY" tests/packets_vs_ffprobe.py "$WORK/dump" $CLIPS $MADE > "$WORK/packets.txt"; then
         ok "packets of $(grep -c '^same' "$WORK/packets.txt") files are ffprobe's"
     else bad "packets differ"; grep DIFF "$WORK/packets.txt"; fi
 else skip "needs python and ffprobe"; fi
 if [ -n "$PY" ]; then
-    if "$PY" tests/make_mp4.py "$WORK/dump" "${VIDEO_MADE_FILES:-400}" "${VIDEO_FUZZ_SEED:-1}" "$WORK" > "$WORK/mp4s.txt"; then
-        ok "random MP4s: $(tail -1 "$WORK/mp4s.txt")"
-    else bad "random MP4s"; tail -5 "$WORK/mp4s.txt"; fi
-    if "$PY" tests/make_mkv.py "$WORK/dump" "${VIDEO_MADE_FILES:-400}" "${VIDEO_FUZZ_SEED:-1}" "$WORK" > "$WORK/mkvs.txt"; then
-        ok "random Matroska files: $(tail -1 "$WORK/mkvs.txt")"
-    else bad "random Matroska files"; tail -5 "$WORK/mkvs.txt"; fi
-    if "$PY" tests/odd.py "$WORK/dump" "$WORK" > "$WORK/odd.txt" 2>&1; then
-        ok "$(grep -c '^ok' "$WORK/odd.txt") files made to be slow or large are not"
-    else bad "files made to be slow or large"; grep -v '^ok' "$WORK/odd.txt" | head -20; fi
     DECODED=""
-    for c in $CLIPS $MADE; do case $c in *h264.*|*sound.*) ;; *) DECODED="$DECODED $c" ;; esac; done
+    for c in $CLIPS $MADE; do case $c in *h264.avi) ;; *) DECODED="$DECODED $c" ;; esac; done
     if "$PY" tests/selection.py "$WORK/dump" $DECODED > "$WORK/selection.txt"; then
         ok "seek, at and spread give the frames of a full decode ($(grep -c '^ok' "$WORK/selection.txt") files)"
     else bad "selection"; cat "$WORK/selection.txt"; fi
@@ -197,21 +169,12 @@ echo "[9/9] damaged files, under the sanitizers"
 mkdir -p "$WORK/keep"
 if ! NURL_SAN=1 $NURL tests/fuzz.nu "$WORK/fuzz_san" >/dev/null 2>"$WORK/build.err"; then
     bad "tests/fuzz.nu with the sanitizers"; tail -6 "$WORK/build.err"
+elif ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=use_stacks=0 \
+    "$WORK/fuzz_san" "${VIDEO_FUZZ_ROUNDS:-1500}" "${VIDEO_FUZZ_SEED:-1}" "$WORK/keep" $CLIPS > "$WORK/fuzz.txt" 2>&1; then
+    ok "$(tail -1 "$WORK/fuzz.txt")"
 else
-    # one that never ends is found by the clock: $WORK/keep/running is the file
-    ROUNDS="${VIDEO_FUZZ_ROUNDS:-1500}"
-    LIMIT=""
-    command -v timeout >/dev/null 2>&1 && LIMIT="timeout $((ROUNDS / 5 + 120))"
-    # shellcheck disable=SC2086
-    ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=use_stacks=0 \
-        $LIMIT "$WORK/fuzz_san" "$ROUNDS" "${VIDEO_FUZZ_SEED:-1}" "$WORK/keep" $CLIPS > "$WORK/fuzz.txt" 2>&1
-    rc=$?
-    if [ "$rc" = 0 ]; then ok "$(tail -1 "$WORK/fuzz.txt")"
-    else
-        if [ "$rc" = 124 ]; then bad "fuzz: a file takes forever"; else bad "fuzz"; fi
-        tail -20 "$WORK/fuzz.txt"
-        [ -n "${VIDEO_FUZZ_KEEP:-}" ] && cp "$WORK"/keep/* "$VIDEO_FUZZ_KEEP"/
-    fi
+    bad "fuzz"; tail -20 "$WORK/fuzz.txt"
+    [ -n "${VIDEO_FUZZ_KEEP:-}" ] && cp "$WORK"/keep/* "$VIDEO_FUZZ_KEEP"/
 fi
 
 echo

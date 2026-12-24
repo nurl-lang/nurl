@@ -573,14 +573,6 @@ the same way: an owner moves, a borrow is copied.
   own value back (`= x ? c x ( f )`) copies the value in where the join
   lends, and ends the views of `x` as any other new value does (§2.10):
   only what hands `x` back whole on every run, `= x ( id x )`, keeps them.
-- What a second name stands for goes along with it. `= z k`, `k` a cursor
-  over `y` (`: ~ T k y`), gives `z` the value of `y` where `z` outlives `y`,
-  and `y` is moved, as by `= z y`; so does `= z { y }`, an arm that names `y`
-  (`= z ? c y ( mk )`: moved on the paths that select it), a field store
-  through the cursor, and a binding of a call that hands `y` back whole
-  (`: T k ( id y )  = z k`). Where `z` ends no later than `y`, it is one
-  more second name of `y` instead, except that a block and a field store
-  move `y` there too.
 - A `?` / `??` that selects one of several bindings
   (`: ( Vec i ) chosen ? flag a ( make )`) moves the selected owner on the
   paths that select it. The other paths keep their own owners. It does so
@@ -589,23 +581,6 @@ the same way: an owner moves, a borrow is copied.
   An arm that reads a field (`? flag . t name a`) moves nothing: the
   field stays in its struct, and the binding borrows it on that path. The
   other arm still moves the owner it selects.
-- A binding of a join with a fresh arm, `: String e ? c m ( mk )`, in a
-  block inside that of `m` is `m` under another name where `c` holds: `m`
-  may be read, changed or given another value while `e` lives, and the
-  value goes once. (In the block of `m` itself it takes `m` over there and
-  then, as above.) What takes `e` over - a `sink`, a store, a push, a literal, a closure, a return, `=` to
-  a binding that outlives it - takes the value of `m` with it on those
-  paths, so `m` is moved on some paths, until it is given another. A
-  `: ~` binding of such a join borrows what the arm names instead: handed
-  on, it gives a copy on the paths it borrows, and a value with no copy is
-  refused. The same holds for what a call on an arm lent, and for a field
-  an arm read. A `sink` parameter that an arm names, or the payload of one,
-  goes with the binding, `: ~` or not. A parameter the function only reads
-  is lent to the binding: of a type with no copy, it is not stored through
-  it.
-- A block or an arm that names such a binding hands it back as the name
-  does: `^ { e }` and `^ ? d e ( mk )` lend the caller what `^ e` would
-  (§7.6).
 - A call whose callee takes one of its arguments over to return it takes
   that argument as `sink` (§1), so the caller's binding is consumed rather
   than aliased. A callee that only hands an `in` argument back — `^ p`, or

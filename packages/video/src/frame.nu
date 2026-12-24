@@ -59,7 +59,7 @@ $ `demux.nu`
     VidColour colour
     b key
     b hidden  // decoded for others' sake, outside what an edit list shows
-    b damaged  // part of it was made up, or rests on a picture that was
+    b damaged  // part of it was made up: its packet was not whole
 }
 
 // A frame's samples, held for as long as this is.

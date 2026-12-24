@@ -46,6 +46,8 @@ $ `stdlib/ext/http.nu`
 $ `stdlib/ext/http_pure.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
+$ `stdlib/ext/http_span.nu`
+$ `stdlib/ext/http_trace.nu`
 $ `stdlib/ext/http2_client.nu`
 $ `stdlib/ext/http3_client.nu`
 $ `stdlib/ext/cookies.nu`
@@ -914,14 +916,19 @@ $ `stdlib/core/slice.nu`
                     : ~ HcOriginImpl o ( __hc_origin_take c scheme ( string_data . u host ) port )
                     // Copy the header list per attempt (each __hc_do consumes it).
                     : ( Vec Header ) attempt ( __hc_clone_headers headers )
+                    // (Each redirect is a request of its own, and has a span of its own.)
+                    : TraceAsyncSpan span ( http_client_span ( string_data cur_method ) scheme ( string_data . u host ) port ( string_data tgt ) redirects )
+                    ( http_trace_inject attempt ( http_client_context span ) )
                     : !HttpResponse HttpClientErr rr ( __hc_do c o ( string_data cur_method ) ( string_data tgt ) attempt ? bodyless none body )
                     ?? rr {
                         F e → {
+                            ( http_client_span_failed . span span ( __hc_err_word e ) )
                             = result_kind 2
                             = err_code ( __hc_err_code e )
                             = looping F
                         }
                         T resp → {
+                            ( http_client_span_done . span span . resp status ? == . c last_proto 3 `3` ? == . c last_proto 2 `2` `1.1` )
                             ( __hc_capture_cookies c resp ( string_data . u host ) ( string_data tgt ) )
                             ? != . o is_https 0 { ( __hc_capture_alt_svc o resp ) } {}
                             : i sc . resp status
@@ -978,6 +985,20 @@ $ `stdlib/core/slice.nu`
     } {
         ( http_response_free out )
         ^ @ !HttpResponse HttpClientErr { F ? == err_code 100 # HttpClientErr HcTooManyRedirects ( __hc_conn_err err_code ) }
+    }
+}
+
+// What an error is called in a span.
+@ __hc_err_word HttpClientErr e → s {
+    ^ ?? e {
+        HcConnect → `connect`
+        HcTimeout → `timeout`
+        HcTls → `tls`
+        HcDns → `dns`
+        HcTooLarge → `too_large`
+        HcProtocol → `protocol`
+        HcDecode → `decode`
+        _ → `_OTHER`
     }
 }
 

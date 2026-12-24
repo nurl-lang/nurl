@@ -25,10 +25,10 @@
 //   ( vid_avi_extract v outdir stride ) → !i String
 //   ( vid_avi_close v )          → v        early release (optional)
 //
-// What the package reads itself needs nothing installed. A file it cannot
-// read is handed to `ffmpeg` by the calls that write files, when it is on
-// PATH; when it is not, the error says what the file is and what to install.
-// A VidAvi and a VidReader release themselves.
+// What the package reads itself needs nothing installed: MJPEG in AVI. A
+// file it cannot read is handed to `ffmpeg` by the calls that write files,
+// when it is on PATH; when it is not, the error says what the file is and
+// what to install. A VidAvi and a VidReader release themselves.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -250,18 +250,17 @@ $ `convert.nu`
     }
 }
 
-// ── ffmpeg (what the package cannot decode) ─────────────────────────
+// ── ffmpeg (everything that is not MJPEG AVI) ───────────────────────
 
-@ __vd_ffmpeg s path s outdir i fps s why → !i String {
+@ __vd_ffmpeg s path s outdir i fps → !i String {
     : String vf ( string_from `fps=` )
     ( string_push_int vf fps )
-    ^ ( __vd_ffmpeg_vf path outdir ( string_data vf ) `` why )
+    ^ ( __vd_ffmpeg_vf path outdir ( string_data vf ) `` )
 }
 
 // ffmpeg with a whole -vf filter chain of the caller's. `map` names the
-// input stream to decode (e.g. `0:v:0`); `` keeps ffmpeg's own choice. `why`
-// is what kept the package from reading the file.
-@ __vd_ffmpeg_vf s path s outdir s vf s map s why → !i String {
+// input stream to decode (e.g. `0:v:0`); `` keeps ffmpeg's own choice.
+@ __vd_ffmpeg_vf s path s outdir s vf s map → !i String {
     : String pat ( path_join outdir `%06d.jpg` )
     : ( Vec s ) args ( vec_new [s] )
     ( vec_push [s] args `-hide_banner` ) ( vec_push [s] args `-loglevel` )
@@ -285,8 +284,7 @@ $ `convert.nu`
             } {}
         }
         F _e → {
-            ( string_push_str err why )
-            ( string_push_str err `.\nThis file needs ffmpeg, and ffmpeg is not on PATH (apt install ffmpeg).` )
+            ( string_push_str err `this container needs ffmpeg to decode, and ffmpeg is not on PATH.\nInstall it (apt install ffmpeg), or record MJPEG (an .avi), which this\npackage reads by itself.` )
         }
     }
     ? != rc 0 { ^ @ !i String { F err } } {}
@@ -371,10 +369,7 @@ $ `convert.nu`
             T got → {
                 ?? got {
                     F → {
-                        ? == n 0 {
-                            : s why ( vid_trouble r )
-                            ^ @ !i String { F ( string_from ? == ( nurl_str_len why ) 0 `the video has no frames` why ) }
-                        } {}
+                        ? & == n 0 > ( nurl_str_len ( vid_trouble r ) ) 0 { ^ @ !i String { F ( string_from ( vid_trouble r ) ) } } {}
                         ^ @ !i String { T n }
                     }
                     T f → {
@@ -395,9 +390,7 @@ $ `convert.nu`
 // Extract `path` at ~`fps` frames per second into `outdir`. Returns how many
 // frames; the caller feeds the directory to the ordinary frames pipeline.
 // `verbose` gates the progress line. MJPEG in AVI keeps every
-// round(its rate / fps)-th frame, each JPEG as it was recorded; any other
-// video gives the frame on screen every 1 / fps seconds, or every frame
-// where it has fewer.
+// round(its rate / fps)-th frame, each JPEG as it was recorded.
 @ vid_extract s path i fps s outdir i verbose → !i String {
     ?? ( __vd_prepare outdir ) { T _ → {} F e → { ^ @ !i String { F e } } }
     : i want ? < fps 1 1 fps
@@ -418,40 +411,7 @@ $ `convert.nu`
         }
         F _ → {}
     }
-    ?? ( vid_open path ) {
-        T from → {
-            : ~ VidReader r from
-            ?? ( vid_rate r want 1 ) { T _ → {} F e → { ^ @ !i String { F ( vid_err_text e ) } } }
-            ?? ( __vd_drain r 0 outdir ) {
-                T n → {
-                    ? != verbose 0 {
-                        ( nurl_print `video   ` ) ( nurl_print path )
-                        ( nurl_print ` -> ` ) ( nurl_print ( nurl_str_int n ) )
-                        ( nurl_print ` frames, ` ) ( nurl_print ( nurl_str_int want ) )
-                        ( nurl_print ` a second at most\n` )
-                    } {}
-                    ^ @ !i String { T n }
-                }
-                F why → { ^ ( __vd_ffmpeg_for path outdir want ( string_data why ) verbose ) }
-            }
-        }
-        F e → {
-            : String why ( vid_err_text e )
-            ^ ( __vd_ffmpeg_for path outdir want ( string_data why ) verbose )
-        }
-    }
-}
-
-@ __vd_ffmpeg_for s path s outdir i fps s why i verbose → !i String {
-    ( __vd_say_ffmpeg path why verbose )
-    ^ ( __vd_ffmpeg path outdir fps why )
-}
-
-@ __vd_say_ffmpeg s path s why i verbose → v {
-    ? == verbose 0 { ^ } {}
-    ( nurl_print `video   ` ) ( nurl_print path )
-    ( nurl_print `: ` ) ( nurl_print why )
-    ( nurl_print ` -> ffmpeg\n` )
+    ^ ( __vd_ffmpeg path outdir want )
 }
 
 @ __vd_is_mjpeg VidAvi h → b {
@@ -510,26 +470,20 @@ $ `convert.nu`
 // frames than `count` gives each of its frames once. Returns the number of
 // frames written.
 @ vid_extract_count s path i count i maxside s outdir i fallback_fps i verbose → !i String {
-    ? <= count 0 { ^ ( vid_extract path fallback_fps outdir verbose ) } {}
-    ?? ( vid_open path ) {
-        T r → {
-            ?? ( __vd_spread r path count maxside outdir verbose ) {
-                T n → { ^ @ !i String { T n } }
-                // such as a kind of JPEG that is not decoded here
-                F why → { ^ ( __vd_ffmpeg_count path count maxside outdir fallback_fps verbose ( string_data why ) ) }
+    ? > count 0 {
+        ?? ( vid_open path ) {
+            T r → {
+                ?? ( __vd_spread r path count maxside outdir verbose ) {
+                    T n → { ? > n 0 { ^ @ !i String { T n } } {} }
+                    // such as a codec of JPEG that is not decoded here
+                    F _ → {}
+                }
             }
+            F _ → {}
         }
-        F e → {
-            : String why ( vid_err_text e )
-            ^ ( __vd_ffmpeg_count path count maxside outdir fallback_fps verbose ( string_data why ) )
-        }
-    }
-}
-
-@ __vd_ffmpeg_count s path i count i maxside s outdir i fallback_fps i verbose s why → !i String {
+    } {}
     : f dur ( vid_duration_s path )
-    ? <= dur 0.0 { ^ ( vid_extract path fallback_fps outdir verbose ) } {}
-    ( __vd_say_ffmpeg path why verbose )
+    ? | <= count 0 <= dur 0.0 { ^ ( vid_extract path fallback_fps outdir verbose ) } {}
     ?? ( __vd_prepare outdir ) { T _ → {} F e → { ^ @ !i String { F e } } }
     // The video split into `count` equal bins of dur/count seconds; the
     // first frame to land in each bin is kept. A select filter rather than
@@ -555,7 +509,7 @@ $ `convert.nu`
     } {}
     // 0:V:0 — the first MOVING video stream: never an attached picture
     // (cover art), and the same stream whatever else the file carries
-    : !i String got ( __vd_ffmpeg_vf path outdir ( string_data vf ) `0:V:0` why )
+    : !i String got ( __vd_ffmpeg_vf path outdir ( string_data vf ) `0:V:0` )
     ? != verbose 0 {
         ?? got {
             T n → {

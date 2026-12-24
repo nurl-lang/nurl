@@ -128,6 +128,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
+$ `stdlib/ext/http_telemetry.nu`
 $ `stdlib/ext/http2_conn.nu`
 $ `stdlib/core/slice.nu`
 
@@ -1153,6 +1154,7 @@ $ `stdlib/core/slice.nu`
     // tells the two apart.
     : ( @ HttpResponse HttpRequest ) f . ( __srv s ) handler
     : ~ ? HttpResponse handed @ ?HttpResponse { F }
+    : ~ HttpServed served ( http_served_none )
     : ( @ v ) call_handler \ → v { = handed @ ?HttpResponse { T ( f req ) } }
     : ~ b done F
     : ~ i n_served 0
@@ -1194,11 +1196,14 @@ $ `stdlib/core/slice.nu`
                             // answers 500 and keeps the worker; the message is
                             // logged to stderr. The journal reclaims the owned
                             // values the panic skipped (stdlib/std/panic.nu).
+                            // (Its span lasts until the response is written.)
+                            : TraceSpan span ( http_server_span served conn `1.1` req )
                             : !v PanicInfo pr ( recover call_handler )
                             ?? pr {
                                 T _ → {}
                                 F p → {
                                     ( nurl_eprintln ( nurl_str_cat `[panic] HTTP handler: ` ( string_data . p msg ) ) )
+                                    ( trace_panicked span ( string_data . p msg ) )
                                 }
                             }
                             : ?HttpResponse got ( mem_replace [? HttpResponse] handed @ ?HttpResponse { F } )
@@ -1221,6 +1226,7 @@ $ `stdlib/core/slice.nu`
                             : b at_cap ? > max_req 0 >= n_served max_req == max_req 0
                             // A draining server closes the connection after this response.
                             : b should_close | | | | req_close resp_close at_cap timed_out ( server_draining s )
+                            ( http_server_span_done span served final_resp )
                             : !v NetErr wr ( __write_response conn final_resp should_close wire )
                             // The written response goes back to this thread's
                             // stash: the next response_new reuses its header Vec,

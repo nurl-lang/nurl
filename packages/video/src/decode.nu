@@ -14,24 +14,17 @@ $ `demux.nu`
 $ `frame.nu`
 
 % VidDecoder [T] : Send {
-    // The packets that follow were coded with another setup, that of `f`.
-    @ vid_decode_setup inout T self VidStream f → !v VideoErr
     // Take one packet's bytes, in decoding order. An error says what was
     // wrong with it; the decoder goes on with the next.
     @ vid_decode_feed inout T self VidPacket p sink ( Vec u ) data → !v VideoErr
-    // The next finished frame, in the order they are shown; F when it wants
-    // more packets first. An error stands for a picture nothing came of; the
-    // next call goes on behind it.
-    @ vid_decode_next inout T self → !?VidFrame VideoErr
+    // The next finished frame, in the order they are shown; F when it needs
+    // more packets first.
+    @ vid_decode_next inout T self → ?VidFrame
     // Hand out all that is decoded without waiting for what could still be
     // shown before it. More packets may follow.
     @ vid_decode_drain inout T self → v
     // Forget everything: the next packet is a key packet somewhere else.
-    // `keep`: but for the frames that were drained and not taken yet.
-    @ vid_decode_reset inout T self b keep → v
-    // Whether decoding can begin with this one, which the file says is a key
-    // packet.
-    @ vid_decode_begins T self ( Slice u ) data → b
+    @ vid_decode_reset inout T self → v
     // Whether no other packet needs this one, so that it can be left out
     // when its own frame is not wanted.
     @ vid_decode_spare T self ( Slice u ) data → b

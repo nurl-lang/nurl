@@ -5,6 +5,7 @@
 //
 //   ( http_trace_context headers )   → SpanContext   the caller's, or none
 //   ( http_trace_headers c )         → String        the header lines for a call
+//   ( http_trace_inject headers c )  → v             the same, into a list
 //
 // A server takes the caller's context for the time it serves the request:
 //
@@ -18,11 +19,21 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/std/trace_context.nu`
 
-// Is `name` the header `want` (lower case, `n` bytes)?
-@ __trace_header_is String name s want i n → b {
+// Is `name` the header `want` (lower case, `n` bytes)? Eight bytes at a time,
+// the bit that makes a letter small set in each: of the characters a header's
+// name may have, that makes no two others the same.
+@ _header_is String name s want i n → b {
     ? != n ( string_len name ) { ^ F } {}
     : ( Slice u ) a ( string_bytes name )
     : ( Slice u ) b ( slice_of_str want )
+    ? >= n 8 {
+        : ~ i at 0
+        ~ < at - n 8 {
+            ? != | 2314885530818453536 ( slice_u64_le a at ) ( slice_u64_le b at ) { ^ F } {}
+            = at + at 8
+        }
+        ^ == | 2314885530818453536 ( slice_u64_le a - n 8 ) ( slice_u64_le b - n 8 )
+    } {}
     : ~ i k 0
     ~ < k n {
         : i c ( slice_byte a k )
@@ -40,11 +51,11 @@ $ `stdlib/std/trace_context.nu`
     : ~ i k 0
     ~ < k n {
         : Header h ( vec_at [Header] headers k )
-        ? ( __trace_header_is . h name `traceparent` 11 ) {
+        ? ( _header_is . h name `traceparent` 11 ) {
             ? >= parent 0 { ^ ( span_context_none ) } {}
             = parent k
         } {
-            ? ( __trace_header_is . h name `tracestate` 10 ) {
+            ? ( _header_is . h name `tracestate` 10 ) {
                 ? == states 0 { = first k } {}
                 = states + states 1
             } {}
@@ -62,7 +73,7 @@ $ `stdlib/std/trace_context.nu`
     = k 0
     ~ < k n {
         : Header h ( vec_at [Header] headers k )
-        ? ( __trace_header_is . h name `tracestate` 10 ) {
+        ? ( _header_is . h name `tracestate` 10 ) {
             ? > k first { ( string_push_char all 44 ) } {}
             ( string_append all . h value )
         } {}
@@ -75,4 +86,19 @@ $ `stdlib/std/trace_context.nu`
     : String out ( string_with_cap 72 )
     ? ( span_context_valid c ) { ( trace_context_push_headers out c ) } {}
     ^ out
+}
+
+// `c` in the headers of a call, instead of any trace that is there. A `c`
+// that is none changes nothing.
+@ http_trace_inject ( Vec Header ) headers SpanContext c → v {
+    ? ! ( span_context_valid c ) { ^ } {}
+    ( vec_retain [Header] headers \ Header h → b {
+        ^ ! || ( _header_is . h name `traceparent` 11 ) ( _header_is . h name `tracestate` 10 )
+    } )
+    : String parent ( string_with_cap 55 )
+    ( traceparent_push parent c )
+    ( vec_push [Header] headers ( header_new `traceparent` ( string_data parent ) ) )
+    ? ! ( tracestate_is_empty . c state ) {
+        ( vec_push [Header] headers ( header_new `tracestate` ( tracestate_text . c state ) ) )
+    } {}
 }

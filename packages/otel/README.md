@@ -2,7 +2,7 @@
 
 One line, and a program's spans go to any OpenTelemetry backend.
 
-**Status:** traces over OTLP/HTTP protobuf. **Requires:** NURL 0.107.0 or later.
+**Status:** traces over OTLP/HTTP protobuf. **Requires:** NURL 0.106.0 or later.
 
 ```toml
 [dependencies]
@@ -62,14 +62,38 @@ $ `deps/otel/src/otel.nu`
 - `trace_async_span` is a span that outlives the code that started it.
 - `trace_recording s` says whether it is worth working something out for it.
 
-A trace goes on across services with the headers of W3C Trace Context
-(`stdlib/ext/http_trace.nu`):
+## HTTP
+
+Requests need nothing of you. Every request a NURL server answers has a span,
+and so has every request a client sends, by OpenTelemetry's conventions for
+HTTP: `packages/http` and the servers under it, over HTTP/1.1, 2 and 3;
+`packages/http-client` and `stdlib/ext/http_pure.nu`. A caller's trace goes on
+here, and goes along to whoever is called, in the headers of W3C Trace
+Context: ids, flags and tracestate as they came.
+
+A server's span is named after the route, `GET /users/:id`. A handler that
+panics is recorded as an error, with the panic in it.
+
+A query string, a body, a user name in a URL and the value of `Authorization`,
+`Proxy-Authorization`, `Cookie` and `Set-Cookie` are never recorded. Other
+headers are where you name them, before the server starts:
+
+```nurl
+$ `stdlib/ext/http_telemetry.nu`
+
+: ~ HttpTelemetry t ( http_telemetry )
+( vec_push [String] . t request_headers ( string_from `x-tenant` ) )
+= . t trust_callers F       // the world can reach this server: start traces of our own, linked to the callers'
+( http_telemetry_set t )
+```
+
+For a protocol of your own, take the context from the caller's headers and
+hand it on with `stdlib/ext/http_trace.nu`:
 
 ```nurl params="( Vec Header ) headers"
 $ `stdlib/ext/http_trace.nu`
 
-: TraceScope _t ( trace_enter ( http_trace_context headers ) )   // the caller's
-: TraceSpan _s ( trace_span_kind 0 `GET /orders` TRACE_SERVER )
+: TraceSpan _s ( trace_span_from ( http_trace_context headers ) 0 `take a job` TRACE_CONSUMER )
 : String out ( http_trace_headers ( trace_current ) )            // for the calls this one makes
 ```
 
@@ -114,8 +138,9 @@ time.
 What a backend answers is logged once a minute at most, as one short line,
 without the keys it was sent in `OTEL_EXPORTER_OTLP_HEADERS`.
 
-It records what you give it, and about the process its name, number, host,
-container and Kubernetes pod. Not its arguments, not its environment.
+It records what you give it, what is said above of HTTP requests, and about
+the process its name, number, host, container and Kubernetes pod. Not its
+arguments, not its environment.
 
 What is implemented of the specification, feature by feature:
 [COMPLIANCE.md](COMPLIANCE.md).
@@ -131,11 +156,17 @@ python3 tests/test_otel.py
 ```
 
 ```bash
+python3 tests/test_http.py
+```
+
+```bash
 python3 tests/test_cost.py
 ```
 
 They decode what the package sends with OpenTelemetry's own protobuf bindings
 and compare it field by field, send it through an unmodified Collector, and
-put it before backends that refuse, hang, drip and lie. The last one counts
+put it before backends that refuse, hang, drip and lie. `test_http.py` runs one
+trace through a NURL service between services that use the official SDK for
+Python, thousands of requests at once. The last one counts
 the instructions and the allocations of a span. `NURL` names the compiler to
 test with; without it that is the checkout's, or the one installed.

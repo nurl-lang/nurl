@@ -52,7 +52,6 @@ $ `decode.nu`
 @ __mj_why → VideoErr { ^ ( vid_err_damaged ( image_error ) ) }
 
 % VidDecoder VidMjpeg {
-    @ vid_decode_setup inout VidMjpeg self VidStream f → !v VideoErr { = . self info ( mem_dup f ) ^ @ !v VideoErr { T 0 } }
     @ vid_decode_feed inout VidMjpeg self VidPacket p sink ( Vec u ) data → !v VideoErr {
         = . self ready @ ?VidFrame { F }
         : ( Slice u ) bytes ( slice_from_vec [u] data )
@@ -84,14 +83,13 @@ $ `decode.nu`
             }
         }
     }
-    @ vid_decode_next inout VidMjpeg self → !?VidFrame VideoErr {
+    @ vid_decode_next inout VidMjpeg self → ?VidFrame {
         : ?VidFrame f . self ready
         = . self ready @ ?VidFrame { F }
-        ^ @ !?VidFrame VideoErr { T f }
+        ^ f
     }
     @ vid_decode_drain inout VidMjpeg self → v {}
-    @ vid_decode_reset inout VidMjpeg self b keep → v { ? ! keep { = . self ready @ ?VidFrame { F } } {} }
-    @ vid_decode_begins VidMjpeg self ( Slice u ) data → b { ^ T }
+    @ vid_decode_reset inout VidMjpeg self → v { = . self ready @ ?VidFrame { F } }
     @ vid_decode_spare VidMjpeg self ( Slice u ) data → b { ^ T }
 }
 

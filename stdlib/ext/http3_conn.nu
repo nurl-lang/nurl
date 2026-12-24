@@ -27,10 +27,12 @@ $ `stdlib/std/udp.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
+$ `stdlib/ext/http_telemetry.nu`
 $ `stdlib/ext/http3_frame.nu`
 $ `stdlib/ext/http3_qpack.nu`
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/std/async.nu`
+$ `stdlib/std/panic.nu`
 $ `stdlib/ext/server_stream.nu`
 
 : H3Stream {
@@ -125,6 +127,7 @@ $ `stdlib/ext/server_stream.nu`
     i header_ms  // streaming mode: a request head must be whole this long after its first byte (0: no bound)
     i drain_state  // a server's graceful stop: 0 not looked at · 1 GOAWAY owed or under way · 2 sent
     b ext_connect  // our SETTINGS took extended CONNECT (RFC 9220): `:protocol` is a request's
+    HttpServed served  // what its requests' spans have in common; none until the first
 }
 
 // An H3Conn is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -484,9 +487,32 @@ $ `stdlib/ext/server_stream.nu`
     : i _n ( quic_conn_stream_send . h qc . s id wire T )
 }
 
+@ __h3_span * H3ConnImpl h HttpRequest req → TraceSpan {
+    ? ( http_served_is_none . h served ) {
+        : String peer ( udp_addr_format ( quic_conn_peer . h qc ) )
+        = . h served ( http_served T `3` ( string_data peer ) )
+    } {}
+    ^ ( http_server_span_of . h served req )
+}
+
 @ __h3_dispatch * H3ConnImpl h * H3Stream s ( @ HttpResponse HttpRequest ) handler → v {
     : HttpRequest req ( __h3_to_request s )
-    : HttpResponse resp ( handler req )
+    : TraceSpan span ? ( trace_on ) ( __h3_span h req ) ( trace_span_none )
+    // (A panic in it answers 500, as over HTTP/1.1 and 2: the server and its
+    // other connections go on.)
+    : ~ ? HttpResponse got @ ?HttpResponse { F }
+    ?? ( recover \ → v { = got @ ?HttpResponse { T ( handler req ) } } ) {
+        T _ → {}
+        F p → {
+            ( nurl_eprintln ( nurl_str_cat `[panic] HTTP/3 handler: ` ( string_data . p msg ) ) )
+            ( trace_panicked span ( string_data . p msg ) )
+        }
+    }
+    : HttpResponse resp ?? ( mem_replace [? HttpResponse] got @ ?HttpResponse { F } ) {
+        T r → r
+        F → ( response_text 500 `internal server error\n` )
+    }
+    ( http_server_span_done span . h served resp )
     ( __h3_send_response h s resp )
     = . s done 1
 }

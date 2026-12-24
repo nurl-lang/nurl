@@ -1,11 +1,5 @@
 # Changelog
 
-## [0.11.3] — 2026-12-24
-
-### Changed
-
-- Requires video 0.5: `--video` reads Motion JPEG in MP4, MOV and Matroska without ffmpeg.
-
 ## [0.11.2] — 2026-12-23
 
 Requires NURL 0.106.0.
