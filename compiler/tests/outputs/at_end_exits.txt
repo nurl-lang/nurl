@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 4
+OUTPUT
+main calls exit
+the scope of a thread has run its own
+the newest
+one that calls exit itself
+one that panics
+drop what code that panics had made
+nurl: panic in at_end code: in the code
+one with a destructor that panics
+drop what the code made
+nurl: panic in at_end code: in a destructor
+the oldest

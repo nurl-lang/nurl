@@ -2649,7 +2649,17 @@ const char* nurl_argv(long long i)    { return nurl__argv_copy(i); }
 long long   nurl_argv_count(void)     { return (long long)g_argc; }
 const char* nurl_argv_get(long long i){ return nurl__argv_copy(i); }
 
-void nurl_exit(long long code) { exit((int)code); }
+/* What runs before the program is ended by nurl_exit or by a panic nobody
+ * caught (runtime_end.c sets it); NULL: nothing. */
+void (*nurl__at_end)(void);
+
+/* (Before exit() and not from it alone: code that runs there and calls this
+ * again would leave the rest of itself undone.) */
+void nurl_exit(long long code) {
+    void (*at_end)(void) = __atomic_load_n(&nurl__at_end, __ATOMIC_ACQUIRE);
+    if (at_end) at_end();
+    exit((int)code);
+}
 
 /* Read a complete stream, preserving every byte. The initial capacity is
  * a file-size hint when available; streams grow geometrically. Look ahead
@@ -3499,6 +3509,17 @@ char *nurl_tz_name(long long secs) {
 #else
     (void)secs;
     return NULL;
+#endif
+}
+
+/* This process's number (std/sysinfo.nu: sys_pid). */
+long long nurl_pid(void) {
+#if defined(_WIN32)
+    return (long long)GetCurrentProcessId();
+#elif defined(__wasi__)
+    return 1;
+#else
+    return (long long)getpid();
 #endif
 }
 
@@ -12260,6 +12281,32 @@ void nurl_atomic_i64_store(void *p, long long v) {
     __atomic_store_n((long long*)p, v, __ATOMIC_SEQ_CST);
 #endif
 }
+/* The `bytes` bytes at `p` will be written soon (core/vec.nu:
+ * _vec_prefetch_end). */
+void nurl_prefetch_write(void *p, long long bytes) {
+    for (long long k = 0; k < bytes; k += 64) __builtin_prefetch((char *)p + k, 1, 3);
+}
+
+/* A small number for the running thread, 0 for the first that asks, 1 for the
+ * next: which of several copies of a thing it uses (std/thread.nu:
+ * thread_ordinal). */
+NURL_TLS_FN long long nurl_thread_ordinal(void) {
+    static long long next;
+#if defined(__wasi__) && !defined(__wasm_atomics__)
+    return next;
+#else
+    static __thread long long mine = -1;
+    if (__builtin_expect(mine < 0, 0)) mine = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED);
+    return mine;
+#endif
+}
+
+/* The store that lets a word's lock go (stdlib/std/span_data.nu): what was
+ * written before it is seen by whoever then reads `v` there. It says no more,
+ * so on x86-64 it is a plain store and not a locked exchange. */
+void nurl_atomic_i64_store_release(void *p, long long v) {
+    if (p) __atomic_store_n((long long*)p, v, __ATOMIC_RELEASE);
+}
 
 long long nurl_atomic_i64_fetch_add(void *p, long long d) {
     if (!p) return 0;
@@ -12917,6 +12964,16 @@ NURL_TLS_FN const char *nurl_panic_last_msg(void) {
     return nurl__panic_last_msg ? nurl__panic_last_msg : "";
 }
 
+/* The message of the panic that is unwinding this context, for a destructor
+ * it runs to tell why it runs; empty outside one. BORROWED until the
+ * recover that catches it returns. (The frame it goes to is not the top one
+ * where a release has put one of its own above.) */
+NURL_TLS_FN const char *nurl_panic_unwinding(void) {
+    if (nurl__drain_depth == 0) return "";
+    for (NurlPanicFrame *f = nurl__panic_top; f; f = f->prev) if (f->msg) return f->msg;
+    return "";
+}
+
 /* Trigger a panic. If a recover frame is active on this thread,
  * longjmp to it; the caller will observe a return of 1 from
  * nurl_recover, plus the captured message via nurl_panic_last_msg.
@@ -12941,6 +12998,8 @@ NURL_TLS_FN void nurl_panic(const char *msg) {
         }
 #endif
         fflush(stderr);
+        void (*at_end)(void) = __atomic_load_n(&nurl__at_end, __ATOMIC_ACQUIRE);
+        if (at_end) at_end();
         /* abort() skips stdio cleanup — see nurl__oom. */
         fflush(stdout);
         abort();
@@ -12988,6 +13047,7 @@ NURL_TLS_FN long long nurl_recover_lean(void *fn_ptr, void *env_ptr) {
 }
 
 NURL_TLS_FN const char *nurl_panic_last_msg(void) { return ""; }
+NURL_TLS_FN const char *nurl_panic_unwinding(void) { return ""; }
 
 static void nurl__panic_thread_exit(void) { nurl__rw_holder_free(&nurl__rw_thread_rec); nurl__rw_holder = NULL; }
 

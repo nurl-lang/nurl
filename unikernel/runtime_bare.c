@@ -188,6 +188,8 @@ struct NbCoro {
                                    * sleeping coroutine is never on two
                                    * lists through the same pointer    */
     long long    wake_at_ms;
+    NbCoro     **cond_head;       /* in a condvar's wait queue: which,  */
+    NbCoro     **cond_tail;       /* so that a deadline takes it off    */
     int          joinable;        /* survives DONE until joined        */
     int          finished;        /* body returned                     */
     NbCoro      *joiners;         /* coroutines blocked in join, via
@@ -232,6 +234,7 @@ extern void  nurl_closure_drop(void *env);
 
 /* What each coroutine carries for the library. */
 #include "../stdlib/runtime_context.c"
+#include "../stdlib/runtime_end.c"
 
 /* Defined in §8 — named here because §7's scheduler step performs the
  * parked-with-mutex handoff. A forward declaration, not an `extern`
@@ -382,12 +385,30 @@ static void nb_timer_remove(NbCoro *c) {
     }
 }
 
+/* Take `c` out of the condvar's queue it waits in, if it waits in one.
+ * Whatever wakes it but a signal, its deadline or an unpark, has to: the run
+ * queue it goes on next uses the same link. */
+static void nb_cond_leave(NbCoro *c) {
+    if (!c->cond_head) return;
+    NbCoro *prev = 0;
+    for (NbCoro *q = *c->cond_head; q; prev = q, q = q->next) {
+        if (q != c) continue;
+        if (prev) prev->next = c->next;
+        else      *c->cond_head = c->next;
+        if (*c->cond_tail == c) *c->cond_tail = prev;
+        break;
+    }
+    c->next = 0;
+    c->cond_head = c->cond_tail = 0;
+}
+
 static int nb_timers_expire(long long now) {
     int n = 0;
     while (nb_timers && nb_timers->wake_at_ms <= now) {
         NbCoro *c = nb_timers;
         nb_timers = c->tnext;
         c->tnext = 0;
+        nb_cond_leave(c);
         c->last_park_result = 0;      /* timeout, per the reactor ABI */
         c->state = NB_RUNNABLE;
         nb_rq_push(c);
@@ -431,6 +452,9 @@ static void nb_park(void) {
 }
 
 /* ── §6  Coroutine lifecycle ──────────────────────────────────────── */
+
+/* No signal ends a program here (runtime_end.c). */
+void nurl__end_watch(void) {}
 
 /* The running context's local values: the coroutine's, or the main
  * context's. */
@@ -888,16 +912,37 @@ static int nb_cond_fired(void *wp) {
     return w->c->seq != w->seq;
 }
 
+/* The running coroutine waits for a signal, `ms` milliseconds at most (< 0:
+ * no bound), with `m` released on the far side of the switch — see §7.
+ * 1 signalled, 0 the deadline passed. */
+static int nb_cond_park(NbCond *c, NbMutex *m, long long ms) {
+    NbCoro *self = nb_current;
+    nb_wq_push(&c->wq_head, &c->wq_tail, self);
+    self->cond_head = &c->wq_head;
+    self->cond_tail = &c->wq_tail;
+    self->last_park_result = 0;
+    if (ms >= 0) nb_timer_add(self, nb_now_ms() + ms);
+    self->pending_unlock = m;
+    nb_park();
+    return self->last_park_result;
+}
+
+/* A signal's half: off the timers too, and to run. */
+static void nb_cond_wake(NbCoro *w) {
+    w->cond_head = w->cond_tail = 0;
+    nb_timer_remove(w);
+    w->last_park_result = 1;
+    w->state = NB_RUNNABLE;
+    nb_rq_push(w);
+}
+
 int pthread_cond_wait(void *cp, void *mp) {
     NbCond  *c = (NbCond *)cp;
     NbMutex *m = (NbMutex *)mp;
     if (!c || !m) return 22;
 
     if (nb_current) {
-        nb_wq_push(&c->wq_head, &c->wq_tail, nb_current);
-        /* Release the mutex on the far side of the switch — see §7. */
-        nb_current->pending_unlock = m;
-        nb_park();
+        nb_cond_park(c, m, -1);
         return pthread_mutex_lock(m);
     }
     NbCondWatch w;
@@ -915,8 +960,7 @@ int pthread_cond_signal(void *cp) {
     if (!c) return 22;
     NbCoro *w = nb_wq_pop(&c->wq_head, &c->wq_tail);
     if (w) {
-        w->state = NB_RUNNABLE;
-        nb_rq_push(w);
+        nb_cond_wake(w);
     } else if (c->main_waiters) {
         c->seq++;
     }
@@ -927,27 +971,26 @@ int pthread_cond_broadcast(void *cp) {
     NbCond *c = (NbCond *)cp;
     if (!c) return 22;
     NbCoro *w;
-    while ((w = nb_wq_pop(&c->wq_head, &c->wq_tail)) != 0) {
-        w->state = NB_RUNNABLE;
-        nb_rq_push(w);
-    }
+    while ((w = nb_wq_pop(&c->wq_head, &c->wq_tail)) != 0) nb_cond_wake(w);
     if (c->main_waiters) c->seq++;
     return 0;
 }
 
-/* cond_wait_ms (stdlib/std/thread.nu): 1 signalled, 0 timed out. Only
- * the MAIN context reaches it with a deadline — stdlib code on a
- * coroutine parks with nurl_fiber_park_with_mutex_ms instead, since
- * every thread here is a coroutine — so a coroutine caller waits
- * without one: a coroutine on a condvar's queue AND the timer list
- * would be made runnable twice when both fire. Main runs whatever is
- * runnable until the signal or the deadline, sleeping only when
- * nothing is, as nurl_fiber_sleep_ms does. */
+/* cond_wait_ms (stdlib/std/thread.nu): 1 signalled, 0 timed out. A
+ * coroutine is on the condvar's queue and on the timer list, and leaves
+ * both with whichever wakes it. Main runs whatever is runnable until the
+ * signal or the deadline, sleeping only when nothing is, as
+ * nurl_fiber_sleep_ms does. */
 int nurl_cond_wait_ms(void *cp, void *mp, long long ms) {
     NbCond  *c = (NbCond *)cp;
     NbMutex *m = (NbMutex *)mp;
     if (!c || !m) return 0;
-    if (nb_current || ms < 0) return pthread_cond_wait(cp, mp) == 0;
+    if (ms < 0) return pthread_cond_wait(cp, mp) == 0;
+    if (nb_current) {
+        int woken = nb_cond_park(c, m, ms);
+        pthread_mutex_lock(m);
+        return woken;
+    }
     unsigned long long seq = c->seq;
     long long deadline = nb_now_ms() + ms;
     int fired = 0;
@@ -1514,6 +1557,7 @@ static long long nb_unpark(long long h, int front) {
      * every park/unpark pair has to answer for. */
     if (c->state != NB_PARKED) { c->wake_pending = 1; return 1; }
     nb_timer_remove(c);               /* it may have parked with a deadline */
+    nb_cond_leave(c);
     c->last_park_result = 1;          /* woken, not timed out */
     c->state = NB_RUNNABLE;
     if (front) nb_rq_push_front(c);

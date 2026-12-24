@@ -145831,8 +145831,10 @@ unsafe @ __fold_byte i p → i {
     // (stdlib/runtime_context.c).
     ? | ( seq nm `nurl_rand_id` ) ( seq nm `nurl_local_key` ) { ^ T } {}
     // A thread or a fiber starts with copies of what its closure and its
-    // starter's FiberLocals hold, made on the starter by their copy hooks.
-    ? | ( seq nm `nurl_pthread_create_owned` ) != 0 ( nurl_str_starts nm `nurl_fiber_spawn` ) { ^ T } {}
+    // starter's FiberLocals hold, made on the starter by their copy hooks;
+    // code for the program's end, with a copy of what its closure holds,
+    // which goes when its scope has run it.
+    ? | | | ( seq nm `nurl_pthread_create_owned` ) ( seq nm `nurl_end_add` ) ( seq nm `nurl_end_done` ) != 0 ( nurl_str_starts nm `nurl_fiber_spawn` ) { ^ T } {}
     ^ | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` )
 }
 

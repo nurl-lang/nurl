@@ -1,0 +1,21 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+two, one after the other:
+the second hears of a message of its length: 1 2 7 8 6 16 4 5, whole
+the second goes on
+nobody is left
+the first hears of a message of its length: 1 2 7 8 6 16 5, whole
+a start given by hand:
+it hears of a message of its length: 1 2 7 8 6 16 5, whole
+it ends now
+statuses around a length's second byte:
+it hears of a message of its length: 1 2 7 8 6 16 5 9 15, whole
+it hears of a message of its length: 1 2 7 8 6 16 5 9 15, whole
+it hears of a message of its length: 1 2 7 8 6 16 5 9 15, whole
+it hears of a message of its length: 1 2 7 8 6 16 5 9 15, whole
+it hears of a message of its length: 1 2 7 8 6 16 5 9 15, whole
+it hears of a message of its length: 1 2 7 8 6 16 5 9 15, whole
+a map under a limit:
+cut

@@ -291,6 +291,13 @@ NURL_TLS_FN void nurl_lk_enter(void *l, const char *op)  { nurl__lk_acquire((Nur
 void nurl_lk_exit(void *l, long long changed)              { nurl__lk_release((NurlLk *)l, changed); }
 NURL_TLS_FN void nurl_lk_take(void *l, const char *op)   { nurl__lk_acquire((NurlLk *)l, NURL_LK_TAKEN, op); }
 
+/* The same where it is free now: 1; else 0, at once. */
+NURL_TLS_FN long long nurl_lk_try_take(void *l) {
+    nurl_lk_word cur = NURL_LK_FREE;
+    return __atomic_compare_exchange_n(&((NurlLk *)l)->state, &cur, nurl__lk_mine(NURL_LK_ME(), NURL_LK_TAKEN), 0,
+                                       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
+
 /* The last share's drop (Locked_drop): 1 when the value is checked out
  * (locked_take, never restored), so its slot holds zero bytes nobody owns
  * and only the latch is released — running the value's drop glue there

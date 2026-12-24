@@ -1,0 +1,13 @@
+# Changelog
+
+## [0.1.0] — 2026-12-23
+
+Requires NURL 0.107.0 (`stdlib/std/trace.nu`'s spans).
+
+### Added
+
+- **Traces to any OpenTelemetry backend** (AGORA-1589): `otel_start` exports the spans of a program and its libraries over OTLP/HTTP protobuf, with gzip and TLS.
+- Sampling: always on, always off, a share by trace id, a sampler of the program's own; by the parent's decision or not.
+- A bounded queue, batches, retries with backoff and `Retry-After`, partial success, time limits on everything. What is left is sent as the program ends, by `exit`, a signal or a panic too.
+- Configuration by the standard `OTEL_*` variables, or in code. Resource attributes for the service, process, host, container and Kubernetes pod.
+- `COMPLIANCE.md`: what is implemented of the specification, feature by feature.
