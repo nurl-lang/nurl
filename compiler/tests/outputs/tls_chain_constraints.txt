@@ -17,8 +17,8 @@ not a CA: ok
 …another of its name and key sent along: ok
 the server's own as the root: ok
 …one remade with its key, for another host: ok
-in the store: a root: FAILED, -1
-…not to sign certificates: FAILED, -1
-…path length 0, the server's own below it: FAILED, -1
-…a CA between: FAILED, -1
-…another of its name and key sent along: FAILED, -1
+in the store: a root: ok
+…not to sign certificates: ok
+…path length 0, the server's own below it: ok
+…a CA between: ok
+…another of its name and key sent along: ok
