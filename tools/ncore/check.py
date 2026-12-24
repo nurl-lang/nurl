@@ -5297,7 +5297,8 @@ class FnCheck:
         # through a slice that a capture holds)
         if len(self.errors) == seen0:
             for i, a in enumerate(avs):
-                ended = [l for l in a.loans if l in self.loans and l in st.dead and l not in dead0]
+                holds = [l for _, l in a.held if l in self.loans and self.loans[l][1] in ("view", "handle")]
+                ended = [l for l in [*a.loans, *holds] if l in self.loans and l in st.dead and l not in dead0]
                 if ended:
                     self.err(line, f"argument {i + 1} is reached by this call through the closure it calls, "
                                    f"which gives {self.pname(self.loans[ended[0]][0])} a new value when it runs here")

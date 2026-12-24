@@ -27971,18 +27971,20 @@ unsafe @ eng_byte s w i k → i {
 
 // …nor by a way that no capture's place shows, `( g ( string_data ( vec_at xs
 // 0 ) ) )` with `g` replacing an element through a slice of `xs` that its
-// capture holds: a loan of an argument that was alive before the closure ran
-// (`dead0`, what was not) and has ended since.
+// capture holds: a loan of an argument, or a view that it holds (`@ W { (
+// string_data z ) }`), that was alive before the closure ran (`dead0`, what
+// was not) and has ended since.
 @ clo_args_ended i st i dead0 i avs i line → v {
     ? == ( st_dead st ) dead0 { ^ v } {}
     : ~ b hit F
     : ~ i a 0
     ~ & ! hit < a ( wv_len avs ) {
-        : i ls ( av_loans ( wv_at avs a ) )
+        : i own ( av_loans ( wv_at avs a ) )
+        : i ls ( sq_union own ( held_loans ( av_held ( wv_at avs a ) ) ) )
         : ~ i j 0
         ~ & ! hit < j ( sq_len ls ) {
             : i l ( sq_at ls j )
-            ? & & ( el_is_loan l ) ! ( sq_has dead0 l ) ( sq_has ( st_dead st ) l ) {
+            ? && & & ( el_is_loan l ) ! ( sq_has dead0 l ) ( sq_has ( st_dead st ) l ) | ( sq_has own l ) ( kind_views ( el_kind l ) ) {
                 : s who ( eng_pname ( el_place l ) )
                 ( eng_err_named line EG_EXCL ( nurl_str_cat ( nurl_str_cat3 `argument ` ( nurl_str_int + a 1 ) ` is reached by this call through the closure it calls, which gives ` ) ( nurl_str_cat who ` a new value when it runs here` ) ) who `` )
                 = hit T
