@@ -37,6 +37,13 @@ $ `stdlib/std/arc.nu`
     ^ id
 }
 
+// Why no request may be queued now. One beside a COPY could only wait for its
+// end, and on the fiber the COPY is on, that is for ever.
+@ _pg_shut inout PgTx t → PgError {
+    ? . t broken { ^ ( pg_error # PgErrKind PgConnFail ) } {}
+    ^ ( pg_error_text # PgErrKind PgMisuse `a COPY is open on this connection: end it before anything else` )
+}
+
 // Take the socket if nobody drives it (send side held): T when this
 // request is now the driver.
 @ _pg_claim inout PgTx t → b {

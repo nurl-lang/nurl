@@ -145,6 +145,7 @@ $ `stdlib/std/arc.nu`
     i sent_id  // the requests below it were handed to the socket
     b driving  // a request is driving the socket
     b broken  // the stream is lost: every request fails at once
+    b copying  // a COPY has the connection to itself: every other request fails at once
     b dirty  // a statement ran that changes more than data (_pg_mark)
     b scoped  // a transaction's closure is running (session.nu)
     i txn  // the last ReadyForQuery status: 73 idle, 84 in a transaction, 69 failed one

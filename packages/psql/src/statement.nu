@@ -85,9 +85,10 @@ $ `stdlib/std/arc.nu`
 @ _pg_describe PgConn h s name s sql → !PgCollect PgError {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken {
+    ? | . t broken . t copying {
+        : PgError why ( _pg_shut t )
         ( locked_restore [PgTx] . h tx t )
-        ^ @ !PgCollect PgError { F ( pg_error # PgErrKind PgConnFail ) }
+        ^ @ !PgCollect PgError { F why }
     } {}
     ( pgw_parse . t buf name sql )
     ( pgw_describe . t buf 83 name )
@@ -195,9 +196,10 @@ $ `stdlib/std/arc.nu`
     ~ T {
         : ( Channel PgReply ) ch ( chan_new [PgReply] )
         : ~ PgTx t ( locked_take [PgTx] . h tx )
-        ? . t broken {
+        ? | . t broken . t copying {
+            : PgError why ( _pg_shut t )
             ( locked_restore [PgTx] . h tx t )
-            ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+            ^ @ !PgResult PgError { F why }
         } {}
         ? & == tries 0 ! ( _pg_begin_in t 0 ) {
             ( locked_restore [PgTx] . h tx t )
@@ -244,9 +246,10 @@ $ `stdlib/std/arc.nu`
             ( locked_restore [PgTx] . h tx t )
             : PgStmt st \ ( __pg_prepare h sql seq )
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
-            ? . t2 broken {
+            ? | . t2 broken . t2 copying {
+                : PgError why ( _pg_shut t2 )
                 ( locked_restore [PgTx] . h tx t2 )
-                ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+                ^ @ !PgResult PgError { F why }
             } {}
             ? once { ( __pg_once_parse t2 sql st ) } {}
             ( pgw_bind . t2 buf portal ( string_data . st name ) args . st param_oids . st rfmts )
@@ -279,9 +282,10 @@ $ `stdlib/std/arc.nu`
 @ _pg_fetch PgConn h s portal i max ( Arc ( Vec PgCol ) ) cols → !PgResult PgError {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken {
+    ? | . t broken . t copying {
+        : PgError why ( _pg_shut t )
         ( locked_restore [PgTx] . h tx t )
-        ^ @ !PgResult PgError { F ( pg_error # PgErrKind PgConnFail ) }
+        ^ @ !PgResult PgError { F why }
     } {}
     ? ! ( _pg_begin_in t 0 ) {
         ( locked_restore [PgTx] . h tx t )
@@ -302,7 +306,8 @@ $ `stdlib/std/arc.nu`
     : b _always ( _pg_begin h 2 )
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
-    ? . t broken { ( locked_restore [PgTx] . h tx t ) ^ } {}
+    // (A COPY has the connection to itself: the portal ends with the transaction.)
+    ? | . t broken . t copying { ( locked_restore [PgTx] . h tx t ) ^ } {}
     ( pgw_close . t buf 80 portal )
     ( pgw_sync . t buf )
     : i id ( _pg_slot_plain t ch )
@@ -332,9 +337,10 @@ $ `stdlib/std/arc.nu`
         // One channel for the lot: the answers come back in order.
         : ( Channel PgReply ) ch ( chan_new [PgReply] )
         : ~ PgTx t ( locked_take [PgTx] . h tx )
-        ? . t broken {
+        ? | . t broken . t copying {
+            : PgError why ( _pg_shut t )
             ( locked_restore [PgTx] . h tx t )
-            ^ @ !( Vec PgResult ) PgError { F ( pg_error # PgErrKind PgConnFail ) }
+            ^ @ !( Vec PgResult ) PgError { F why }
         } {}
         ? & == tries 0 ! ( _pg_begin_in t 0 ) {
             ( locked_restore [PgTx] . h tx t )
@@ -384,9 +390,10 @@ $ `stdlib/std/arc.nu`
                 F e → { ^ @ !( Vec PgResult ) PgError { F e } }
             }
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
-            ? . t2 broken {
+            ? | . t2 broken . t2 copying {
+                : PgError why ( _pg_shut t2 )
                 ( locked_restore [PgTx] . h tx t2 )
-                ^ @ !( Vec PgResult ) PgError { F ( pg_error # PgErrKind PgConnFail ) }
+                ^ @ !( Vec PgResult ) PgError { F why }
             } {}
             // Into the cache, as _pg_extended does — or, with no room or
             // a twin prepared meanwhile, closed by the last run, before its

@@ -361,6 +361,7 @@ $ `stdlib/std/arc.nu`
         0
         F
         F
+        F  // copying
         F
         F
         . c txn
