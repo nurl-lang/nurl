@@ -9765,6 +9765,77 @@ static int nurl__rw_in_fiber(void) { return 0; }
 NURL_TLS_FN void **nurl__locals_home(void) { return &nurl__thread_locals; }
 #endif
 
+/* Bytes from the caller's frame down to the end of the stack it runs on: the
+ * fiber's own, or the thread's. 0 where that cannot be told, which a caller
+ * takes for none. What generated code is measured against before it recurses
+ * (packages/nwasm). The thread's bounds are looked up once per thread. */
+#if !defined(_WIN32) && !defined(__wasi__)
+#if defined(__GLIBC__)
+#  include <sys/resource.h>
+#  include <sys/syscall.h>
+#  include <sys/auxv.h>
+extern void *__libc_stack_end;
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+#  include <pthread_np.h>
+#endif
+static __thread char *nurl__stack_lo, *nurl__stack_hi;
+
+static void nurl__stack_bounds(char *sp) {
+    char *lo = NULL, *hi = NULL;
+#if defined(__GLIBC__)
+    /* The first thread's stack grows to its limit, counted from its very top,
+     * above the arguments and the environment: the program's file name is the
+     * last string there. pthread_getattr_np below would say the same, but
+     * reads /proc/self/maps for it. */
+    const char *fn = (const char *)getauxval(AT_EXECFN);
+    if (fn >= (char *)__libc_stack_end && sp <= (char *)__libc_stack_end
+            && getpid() == (pid_t)syscall(SYS_gettid)) {
+        struct rlimit rl;
+        size_t max = 8u << 20, pg = (size_t)sysconf(_SC_PAGESIZE);
+        if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) max = (size_t)rl.rlim_cur;
+        hi = (char *)(((uintptr_t)fn + strlen(fn) + 1 + sizeof(void *) + pg - 1) & ~(uintptr_t)(pg - 1));
+        lo = hi - max + pg;
+    }
+#endif
+#if defined(__APPLE__)
+    hi = (char *)pthread_get_stackaddr_np(pthread_self());
+    lo = hi - pthread_get_stacksize_np(pthread_self());
+#elif defined(__linux__) || defined(__FreeBSD__) || defined(__DragonFly__)
+    if (!lo) {
+        pthread_attr_t at;
+        void *base = NULL;
+        size_t size = 0;
+#  if defined(__linux__)
+        if (pthread_getattr_np(pthread_self(), &at) == 0) {
+#  else
+        if (pthread_attr_init(&at) == 0) {
+            if (pthread_attr_get_np(pthread_self(), &at) != 0) memset(&at, 0, sizeof at);
+#  endif
+            if (pthread_attr_getstack(&at, &base, &size) == 0 && base) { lo = (char *)base; hi = lo + size; }
+            pthread_attr_destroy(&at);
+        }
+    }
+#endif
+    nurl__stack_lo = lo;
+    nurl__stack_hi = hi;
+}
+
+NURL_TLS_FN long long nurl_stack_left(void) {
+    char *sp = (char *)__builtin_frame_address(0);
+#ifdef NURL_HAVE_FIBERS
+    NurlWorker *w = nurl__tls_worker;
+    if (w && w->current) {
+        char *lo = (char *)w->current->stack_lo;
+        return sp > lo && sp <= lo + w->current->stack_usable ? sp - lo : 0;
+    }
+#endif
+    if (!nurl__stack_hi) nurl__stack_bounds(sp);
+    return sp > nurl__stack_lo && sp <= nurl__stack_hi ? sp - nurl__stack_lo : 0;
+}
+#else
+long long nurl_stack_left(void) { return 0; }
+#endif
+
 /* ── §25  I/O reactor + timer wheel ─────────────────────────────── */
 /*
  * Async wrappers on EAGAIN/EWOULDBLOCK call nurl_reactor_wait_*, which
