@@ -84,13 +84,13 @@ $ `edges.nu`
         } {}
         ? ( em_stays_home e rs ) {
             : i d ( em_from_home e rd rs w )
-            ( x64_alu_ri . e o w ALU_ADD d k ) ( em_flags_tell e d )
+            ( x64_alu_ri . e o w ALU_ADD d k ) ( em_flags_tell e d ) ( em_carry_tells e w ALU_ADD )
             ( em_wrote e rd d ? word F_SX 0 )
             ^ v
         } {}
         : i a ? word ( em_use32 e rs ) ( em_use64 e rs )
         : i d ( em_dest e rd )
-        ? == a d { ( x64_alu_ri . e o w ALU_ADD d k ) ( em_flags_tell e d ) } { ( x64_lea . e o w d a -1 0 k ) }
+        ? == a d { ( x64_alu_ri . e o w ALU_ADD d k ) ( em_flags_tell e d ) ( em_carry_tells e w ALU_ADD ) } { ( x64_lea . e o w d a -1 0 k ) }
         ( em_wrote e rd d ? word F_SX 0 )
         ^ v
     } {}
@@ -239,8 +239,8 @@ $ `edges.nu`
         }
     } {
         : i op ( em_alu_of p )
-        ? == a d { ( x64_alu_rr . e o w op d c ) ( em_flags_tell e d ) } {
-            ? == c d { ( x64_alu_rr . e o w op d a ) ( em_flags_tell e d ) } {
+        ? == a d { ( x64_alu_rr . e o w op d c ) ( em_flags_tell e d ) ( em_carry_tells e w op ) } {
+            ? == c d { ( x64_alu_rr . e o w op d a ) ( em_flags_tell e d ) ( em_carry_tells e w op ) } {
                 ? == op ALU_ADD { ( x64_lea . e o w d a c 0 0 ) } {
                     ( x64_mov . e o w d a )
                     ( x64_alu_rr . e o w op d c ) ( em_flags_tell e d )
@@ -262,19 +262,19 @@ $ `edges.nu`
     ? h2 {
         ? & h1 != op ALU_SUB {
             : i d ( em_from_home e rd rs1 w )
-            ( x64_alu_rm . e o w op d RBP ( em_home rs2 ) )
+            ( x64_alu_rm . e o w op d RBP ( em_home rs2 ) ) ( em_carry_tells e w op )
             ( em_wrote e rd d f )
             ^ T
         } {}
         : i d ( em_copy_to_dest e rd rs1 w )
-        ( x64_alu_rm . e o w op d RBP ( em_home rs2 ) )
+        ( x64_alu_rm . e o w op d RBP ( em_home rs2 ) ) ( em_carry_tells e w op )
         ( em_wrote e rd d f )
         ^ T
     } {}
     ? != op ALU_SUB {
         // the other way round
         : i d ( em_copy_to_dest e rd rs2 w )
-        ( x64_alu_rm . e o w op d RBP ( em_home rs1 ) )
+        ( x64_alu_rm . e o w op d RBP ( em_home rs1 ) ) ( em_carry_tells e w op )
         ( em_wrote e rd d f )
         ^ T
     } {}
@@ -493,15 +493,29 @@ $ `edges.nu`
         : i a + ( em_const_of e rs ) imm
         ? & >= a 0 < a 2147483640 { ( em_gw_set e G_MBASE -1 ) ( em_gw_set e G_MDISP a ) ^ v } {}
     } {}
-    : b lent ( em_stays_home e rs )
+    : b lent & ( em_stays_home e rs ) == ( em_gw e G_SPARE ) 0
     ? lent { ( em_scratch_rcx e ) ( x64_ld . e o 1 RCX RBP ( em_home rs ) ) } {}
     : i h ? lent RCX ( em_use64 e rs )
     ? ! ( fa_has . e facts FA_WIDE rs ) {
-        ( x64_alu_rm . e o 1 ALU_CMP h RBP * 8 H_TOP )
-        ( em_cold_step e ( x64_jcc . e o CC_AE ) )
+        ( em_cold_step e ( x64_jcc . e o ( em_outside e h ) ) )
     } {}
     ( em_gw_set e G_MBASE h )
     ( em_gw_set e G_MDISP imm )
+}
+
+// Hold the guest address in host register h against the ends of the guest's
+// memory. The answer is the condition that is true when it lies outside.
+@ em_outside Em e i h → i {
+    ? ! . . e r halves {
+        ( x64_alu_rm . e o 1 ALU_CMP h RBP * 8 H_TOP )
+        ^ CC_AE
+    } {}
+    // nothing but its sign may lie above bit 37
+    ( x64_mov . e o 1 RAX h )
+    ( x64_shift_ri . e o 1 SH_SAR RAX 38 )
+    ( x64_alu_ri . e o 1 ALU_ADD RAX 1 )
+    ( x64_alu_ri . e o 1 ALU_CMP RAX 1 )
+    ^ CC_A
 }
 
 // This instruction may fault at the code about to be written.
@@ -544,8 +558,10 @@ $ `edges.nu`
     } {}
     : b lent ( em_stays_home e data )
     ? lent { ( x64_ld . e o ? == n 8 1 0 RAX RBP ( em_home data ) ) } {}
-    // a prologue stores the return address right out of rcx
-    : i a ? lent RAX ? == ( em_loc e data ) RCX RCX ? == n 8 ( em_use64 e data ) ( em_use32 e data )
+    // A prologue stores the return address right out of rcx; and there a loop
+    // may have left a word whose sign is still to be taken.
+    ? == n 8 { ( em_clean_sx e data ) } {}
+    : i a ? lent RAX ? ( em_passing e ( em_loc e data ) ) RCX ? == n 8 ( em_use64 e data ) ( em_use32 e data )
     ( em_may_fault e )
     ?? n {
         1 → { ( em_mem e 0 0 0 136 a 2 ) }

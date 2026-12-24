@@ -104,6 +104,13 @@ jobs:
           cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\tests\test_installer_inuse.ps1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: get-nurl.ps1 installs and upgrades whole, or leaves what is there
+        if: ${{ !inputs.update_goldens }}
+        shell: pwsh
+        run: |
+          cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\tests\test_installer_unpack.ps1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Install LLVM/clang
         # windows-latest ships a clang via Visual Studio, but pin the
         # LLVM one explicitly so build.bat's probe is stable: LLVM's own

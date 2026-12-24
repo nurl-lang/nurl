@@ -13,6 +13,10 @@
 //   --eager           translate everything the first time it is reached
 //   --stats           say what was translated
 //
+//   riscv-emulator -M virt -kernel FILE …
+//
+// is a whole machine instead, with QEMU's options: see board_cli.nu.
+//
 // Runs a static RV64 Linux program. The exit status is the program's own;
 // 128 + the signal Linux would have sent when it faults, 124 when the fuel
 // runs out, 126 when the file cannot be loaded.
@@ -24,6 +28,7 @@ $ `stdlib/std/fs.nu`
 $ `stdlib/ext/env.nu`
 $ `linux.nu`
 $ `host.nu`
+$ `board_cli.nu`
 
 : Options { i fuel b count b fixed b interpret b eager b stats i first ( Vec String ) env ( Vec String ) dirs }
 
@@ -126,6 +131,7 @@ $ `host.nu`
 @ main → i {
     ( host_outlives_pipes )
     : ( Vec String ) argv ( env_args_list )
+    ? ( is_board_command argv ) { ^ ( board_main argv ) } {}
     : Options o ( parse argv )
     ? < . o first 0 { ^ ( usage ) } {}
     : String prog ( string_clone ( vec_at [String] argv . o first ) )

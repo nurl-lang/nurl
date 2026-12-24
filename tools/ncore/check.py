@@ -1140,10 +1140,7 @@ class FnCheck:
         return self.owns_block(self.ty_of_place((pl[0], path)))
 
     def owns_block(self, ty):
-        if ty is None:
-            return False
-        he = getattr(self.prog, "handle_elem", None)
-        return ty[0] in ("vec", "String", "box") or (ty[0] == "named" and bool(he) and ty[1] in he)
+        return self.T.owns_block(ty)
 
     def ret_part_moves(self, st, op):
         """Is `op` a part of a local this function owns (a field, a payload;
@@ -2036,7 +2033,21 @@ class FnCheck:
             return AV("L", {lid}, {(vid, path)}, sub)
         if av.own == "L":
             if not path:
-                return av
+                # (a second name of the places it was made of: it holds the
+                # views they hold too, one stored into them through another
+                # name; AGORA-1560. Not the handles: one the place holds was
+                # left there when a part went to another name through this
+                # one, which holds what it was given since)
+                held = set(av.held)
+                # (one that ended itself is said above, once)
+                for a in av.alias if not (av.loans & st.dead) - PSELF else ():
+                    tav = st.vals.get(a[0])
+                    if tav is not None and tav.held:
+                        hs = {(hp, l) for hp, l in hsub(tav.held, a[1]) if l in self.loans and self.loans[l][1] == "view"}
+                        if hs:
+                            self.check_live(st, AV("N", held=hs), line, self.pname(a), held=True)
+                            held |= hs
+                return av if held == set(av.held) else AV("L", av.loans, av.alias, frozenset(held), av.call)
             if ty is not None and ty[0] in VIEW_TYPES and sub:
                 v = self.view_value(sub)
                 self.check_live(st, v, line, self.pname((vid, path)))

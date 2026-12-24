@@ -125,6 +125,9 @@ class InstallerUnpack(unittest.TestCase):
         # No signature is published for a locally served archive; without
         # this the minisign leg fails closed, which is its own control.
         env["NURL_INSTALL_INSECURE"] = "1"
+        # Run from a terminal, the installer would ask on /dev/tty whether to
+        # edit the shell's startup file, and wait.
+        env["NURL_NO_MODIFY_PATH"] = "1"
         return subprocess.run(
             ["bash", INSTALLER, "--version", VERSION, "--prefix", self.prefix],
             capture_output=True, env=env, timeout=180)

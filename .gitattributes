@@ -24,6 +24,11 @@ packages/**/*.safetensors  binary
 packages/**/*.png          binary
 packages/**/*.jpg          binary
 
+# A certificate names formal/ by the hash of its Lean sources, and the
+# release archives ship them: the same bytes in every checkout, or a bundle
+# made on one system does not verify on another.
+formal/**                  text=auto eol=lf
+
 # Keep Windows batch files as CRLF so cmd.exe is happy.
 *.bat     text eol=crlf
 *.cmd     text eol=crlf

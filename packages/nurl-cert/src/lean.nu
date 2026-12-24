@@ -693,6 +693,9 @@ $ `stdlib/std/time.nu`
     ? ! . r started {
         ( string_push_str why ` could not be checked against its sources: ` )
         ( string_push_str why ( string_data ( string_trim . r err ) ) )
+        ? ( string_contains . r err `ProcessNotFound` ) {
+            ( string_push_str why `. nurl-cert needs Lean 4 (lean and lake), and neither $LEAN, $LAKE nor PATH leads to one: install elan, https://github.com/leanprover/elan, which gets the version the proof names by itself` )
+        } {}
         ^ @ ?String { T why }
     } {}
     ( string_push_str why ` is not its sources' and lake could not make it` )

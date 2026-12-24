@@ -220,7 +220,7 @@ $ `../src/decode.nu`
     : i x ( src g )
     // the register the run goes on with, most often the one just written
     : i t ? == ( below g 10 ) 0 ( dest g ) d
-    ?? ( below g 8 ) {
+    ?? ( below g 10 ) {
         0 → {
             // a word without its sign, moved, and perhaps added to something
             ( emit g ( encode OP_SLLI d s 0 32 ) )
@@ -244,6 +244,8 @@ $ `../src/decode.nu`
             ( between g )
             ( emit g ( encode ? high OP_MUL OP_MULHU ( dest g ) ? turned x s ? turned s x 0 ) )
         }
+        5 → ( carried g )
+        6 → ( carried g )
         // a rotation, of a word or of all
         _ → {
             : b word ( chance g )
@@ -265,6 +267,26 @@ $ `../src/decode.nu`
     }
 }
 
+// An addition, whether it went over, and that added to or taken from another
+// register; or whether one register is less than another in the place of that.
+@ carried Gen g → v {
+    : i lo ( dest g )
+    : i a ? ( chance g ) lo ( src g )
+    : i b0 ( src g )
+    ? ( chance g ) { ( emit g ( encode ? == ( below g 4 ) 0 OP_ADDW OP_ADD lo a b0 0 ) ) } { ( emit g ( encode OP_ADDI lo a 0 - ( below g 5 ) 2 ) ) }
+    ( between g )
+    : i c ? == ( below g 8 ) 0 lo ( dest g )
+    ( emit g ( encode ? == ( below g 6 ) 0 OP_SLT OP_SLTU c lo ? ( chance g ) a b0 0 ) )
+    ( between g )
+    : i hi ? ( chance g ) c ( dest g )
+    : i o ? & ( chance g ) != hi c hi ( src g )
+    ? == ( below g 4 ) 0 { ( emit g ( encode OP_SUB hi o c 0 ) ) } {
+        ? ( chance g ) { ( emit g ( encode OP_ADD hi o c 0 ) ) } { ( emit g ( encode OP_ADD hi c o 0 ) ) }
+    }
+    // most often nobody asks for the carry itself again
+    ? > ( below g 3 ) 0 { ( emit g ( encode OP_ADDI c ( src g ) 0 1 ) ) } {}
+}
+
 @ chance Gen g → b { ^ == ( below g 2 ) 0 }
 
 // One random instruction of the straight-line kind, or a run of a few.
@@ -278,6 +300,7 @@ $ `../src/decode.nu`
         : i cl ( isa_class op )
         : i at ( isa_attr op )
         ? | | | | | == cl CL_CSR == cl CL_CSRI == cl CL_LR == cl CL_SC == cl CL_ECALL == cl CL_EBREAK { continue } {}
+        ? | | | == cl CL_MRET == cl CL_SRET == cl CL_WFI == cl CL_SFENCE { continue } {}
         ? | | == cl CL_BRANCH == cl CL_JAL == cl CL_JALR { continue } {}
         : i imm ( rnd g )
         ? | == cl CL_LOAD == cl CL_FLOAD {

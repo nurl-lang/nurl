@@ -19,6 +19,9 @@ REM    %PREFIX%\build\nurlc.exe          the compiler
 REM    %PREFIX%\build\nurlpkg.exe        the package manager
 REM    %PREFIX%\stdlib\                  the stdlib tree (+ runtime.o)
 REM    %PREFIX%\docs\                    the documentation tree (nurl_docs)
+REM    %PREFIX%\build\nurl-cert.exe     the certificate tool (when it was built)
+REM    %PREFIX%\formal\                  the proof's Lean sources, which nurl-cert
+REM                                      checks a program against
 REM    %PREFIX%\nurl.bat                 the .nu -> native build driver
 REM    %PREFIX%\bin\{nurl,nurlc,nurlpkg}.bat   PATH shims (set NURL_STDLIB)
 REM    %PREFIX%\env.bat                  sets NURL_STDLIB + PATH for a session
@@ -58,7 +61,7 @@ if exist "!PREFIX!\" (
   if "!SAME!"=="1" ( echo ERROR: NURL_HOME is this source tree - install to another directory 1>&2 & exit /b 1 )
 )
 
-REM The installer owns build\, stdlib\, docs\, zig\ and the driver in the
+REM The installer owns build\, stdlib\, docs\, zig\, formal\ and the driver in the
 REM prefix: an install replaces them, never overlays them (a file an earlier
 REM install left, such as a runtime.mingw.o this build did not produce, would
 REM otherwise be linked with this compiler), and --uninstall removes them. It
@@ -71,7 +74,7 @@ set "MARK=!PREFIX!\.nurl-toolchain"
 set "PRIOR=0"
 if exist "!MARK!" set "PRIOR=1"
 if exist "!PREFIX!\build\nurlc.exe" if exist "!PREFIX!\nurl.bat" set "PRIOR=1"
-if "!PRIOR!"=="0" for %%D in (build stdlib docs zig nurl.bat) do if exist "!PREFIX!\%%D" (
+if "!PRIOR!"=="0" for %%D in (build stdlib docs zig formal nurl.bat) do if exist "!PREFIX!\%%D" (
   echo ERROR: !PREFIX!\%%D exists, but !PREFIX! holds no NURL install - choose an empty directory or an earlier NURL prefix 1>&2
   exit /b 1
 )
@@ -116,7 +119,22 @@ if exist "!ROOT!\build\nurlfmt.exe" (
   copy /y "!ROOT!\build\nurlfmt.exe" "!STAGE!\build\nurlfmt.exe" >nul || goto :stage_failed
   set "HAVE_NURLFMT=1"
 ) else (
-  echo Note: build\nurlfmt.exe absent - skipping ^(run build.bat to build it^).
+  echo Note: build\nurlfmt.exe absent - skipping ^(run tools\nurlfmt\build.bat to build it^).
+)
+
+REM The certificate tool, with what it checks programs against: formal\'s Lean
+REM sources and the files that pin how they are built. Exactly the files a
+REM certificate's tree hash is over (packages\nurl-cert\src\lean.nu,
+REM __lt_wanted). Lean itself is not bundled: nurl-cert says how to get it
+REM when it is missing. (robocopy: 8 and above is a failure.)
+set "HAVE_NURL_CERT=0"
+if exist "!ROOT!\build\nurl-cert.exe" (
+  copy /y "!ROOT!\build\nurl-cert.exe" "!STAGE!\build\nurl-cert.exe" >nul || goto :stage_failed
+  robocopy "!ROOT!\formal" "!STAGE!\formal" *.lean lakefile.toml lean-toolchain lake-manifest.json /s /xd .lake /njh /njs /ndl /nfl /np >nul
+  if errorlevel 8 goto :stage_failed
+  set "HAVE_NURL_CERT=1"
+) else (
+  echo Note: build\nurl-cert.exe absent - skipping ^(run tools\nurl-cert\build.bat to build it^).
 )
 
 REM Stdlib tree (incl. runtime.o, runtime.<feature> link sentinels, canvas.o).
@@ -168,7 +186,7 @@ type nul > "!MARK!" || goto :stage_failed
 set "SCRATCH=.install-old"
 call :mkscratch || goto :stage_failed
 set "RETIRED=!SCRATCH_DIR!"
-for %%D in (build stdlib docs zig nurl.bat) do (
+for %%D in (build stdlib docs zig formal nurl.bat) do (
   if exist "!PREFIX!\%%D" move "!PREFIX!\%%D" "!RETIRED!\%%D" >nul || goto :swap_failed
   if exist "!STAGE!\%%D" (
     move "!STAGE!\%%D" "!PREFIX!\%%D" >nul || goto :swap_failed
@@ -229,6 +247,24 @@ if "!HAVE_NURLFMT!"=="1" (
   )
 )
 
+if "!HAVE_NURL_CERT!"=="1" (
+  > "!PREFIX!\bin\nurl-cert.bat" (
+    echo @echo off
+    echo setlocal DisableDelayedExpansion
+    echo for %%%%I in ^("%%~dp0.."^) do set "NURL_PREFIX=%%%%~fI"
+    echo if not defined NURL_STDLIB set "NURL_STDLIB=%%NURL_PREFIX%%"
+    echo if not defined NURLC set "NURLC=%%NURL_PREFIX%%\build\nurlc.exe"
+    echo if not defined NURL_FORMAL set "NURL_FORMAL=%%NURL_PREFIX%%\formal"
+    echo "%%NURL_PREFIX%%\build\nurl-cert.exe" %%*
+  )
+)
+
+REM A .exe of a shim's name (a nurl-cert that `nurlpkg install` put there)
+REM would be found before the shim: Windows tries .exe before .bat.
+for %%T in (nurl nurlc nurlpkg nurlfmt nurl-cert) do (
+  if exist "!PREFIX!\bin\%%T.bat" if exist "!PREFIX!\bin\%%T.exe" del /f /q "!PREFIX!\bin\%%T.exe"
+)
+
 REM ── Sourceable session env (RELOCATABLE) ──────────────────────
 > "!PREFIX!\env.bat" (
   echo @echo off
@@ -239,11 +275,10 @@ REM ── Sourceable session env (RELOCATABLE) ──────────�
 
 echo Done.
 echo.
-if "!HAVE_NURLFMT!"=="1" (
-  echo   installed:  nurl, nurlc, nurlpkg, nurlfmt  -^> !PREFIX!\bin
-) else (
-  echo   installed:  nurl, nurlc, nurlpkg  -^> !PREFIX!\bin
-)
+set "TOOLS=nurl, nurlc, nurlpkg"
+if "!HAVE_NURLFMT!"=="1" set "TOOLS=!TOOLS!, nurlfmt"
+if "!HAVE_NURL_CERT!"=="1" set "TOOLS=!TOOLS!, nurl-cert"
+echo   installed:  !TOOLS!  -^> !PREFIX!\bin
 echo   stdlib:     %%NURL_STDLIB%%        -^> !PREFIX!\stdlib
 echo   docs:                             -^> !PREFIX!\docs
 echo.
@@ -273,7 +308,7 @@ for %%D in (!PUBLISHED!) do (
   if exist "!PREFIX!\%%D\" ( rmdir /s /q "!PREFIX!\%%D" ) else ( del /q "!PREFIX!\%%D" )
   if exist "!PREFIX!\%%D" set "RB_OK=0"
 )
-for %%D in (build stdlib docs zig nurl.bat) do if exist "!RETIRED!\%%D" (
+for %%D in (build stdlib docs zig formal nurl.bat) do if exist "!RETIRED!\%%D" (
   move "!RETIRED!\%%D" "!PREFIX!\%%D" >nul || set "RB_OK=0"
 )
 if "!RB_OK!"=="1" (
@@ -304,7 +339,7 @@ REM junction or a directory symlink is removed itself (rmdir without /s),
 REM never the tree it points at.
 :rmowned
 if not exist "!RT_BASE!\" exit /b 0
-for %%D in (build stdlib docs zig nurl.bat) do (
+for %%D in (build stdlib docs zig formal nurl.bat) do (
   set "RT_ATTR="
   for %%P in ("!RT_BASE!\%%D") do set "RT_ATTR=%%~aP"
   if defined RT_ATTR if not "!RT_ATTR:l=!"=="!RT_ATTR!" rmdir "!RT_BASE!\%%D"
@@ -318,6 +353,7 @@ if exist "!PREFIX!\build"    rmdir /s /q "!PREFIX!\build"
 if exist "!PREFIX!\stdlib"   rmdir /s /q "!PREFIX!\stdlib"
 if exist "!PREFIX!\docs"     rmdir /s /q "!PREFIX!\docs"
 if exist "!PREFIX!\zig"      rmdir /s /q "!PREFIX!\zig"
+if exist "!PREFIX!\formal"   rmdir /s /q "!PREFIX!\formal"
 if exist "!PREFIX!\nurl.bat" del /q "!PREFIX!\nurl.bat"
 if exist "!PREFIX!\env.bat"  del /q "!PREFIX!\env.bat"
 if exist "!MARK!"            del /q "!MARK!"

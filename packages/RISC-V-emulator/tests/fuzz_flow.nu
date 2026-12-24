@@ -239,6 +239,48 @@ $ `fuzz_core.nu`
     ( emit g ( encode OP_JALR 1 R_TMP2 0 - to - ( here g ) 4 ) )
 }
 
+// Anything, and more often what a loop's assumptions are true of at first, for
+// else no walk would get far into one: an address, a small number, or one that
+// is within bounds once and not when it is added again and again.
+@ plausible Gen g → i {
+    ^ ?? ( below g 6 ) {
+        0 → ( value g )
+        1 → - ( below g 4096 ) 2048
+        2 → << 1 ( below g 63 )
+        3 → - 0 << 1 ( below g 63 )
+        _ → + ( data_at g ) ( below g 16384 )
+    }
+}
+
+// A tight loop that works on four registers and takes any of them for an
+// address: what a loop may grant itself, and what it may not.
+@ tight Gen g → v {
+    : i top ( here g )
+    : ~ i left + 3 ( below g 6 )
+    ~ > left 0 {
+        : i d + 10 ( below g 4 )
+        : i a + 10 ( below g 4 )
+        : i c + 10 ( below g 4 )
+        ( emit g ?? ( below g 12 ) {
+            0 → ( encode OP_LD 14 a 0 * 8 ( below g 8 ) )
+            1 → ( encode OP_SD 0 a 14 * 8 ( below g 8 ) )
+            2 → ( encode OP_ADD d a c 0 )
+            3 → ( encode OP_ADD d a c 0 )
+            4 → ( encode OP_SUB d a c 0 )
+            5 → ( encode ? == ( below g 2 ) 0 OP_OR OP_XOR d a c 0 )
+            6 → ( encode OP_ADDI d a 0 - ( below g 4096 ) 2048 )
+            7 → ( encode OP_ADDI d d 0 * 8 ( below g 200 ) )
+            8 → ( encode OP_SLLI d a 0 ( below g 5 ) )
+            9 → ( encode OP_SRLI d a 0 + 24 ( below g 12 ) )
+            10 → ( encode OP_ADDIW d a 0 ( below g 2048 ) )
+            _ → ( encode OP_LW d a 0 * 4 ( below g 8 ) )
+        } )
+        = left - left 1
+    }
+    ( emit g ( encode OP_ADDI 6 6 0 -1 ) )
+    ( emit g ( encode OP_BNE 0 6 0 - top ( here g ) ) )
+}
+
 // the registers a function keeps for its caller
 @ kept i k → i { ^ ?? k { 0 → 1 1 → R_OUTER 2 → R_MIDDLE 3 → R_INNER 4 → R_WALK _ → R_STOP } }
 
