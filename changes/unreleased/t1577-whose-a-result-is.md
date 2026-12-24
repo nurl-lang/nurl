@@ -74,3 +74,10 @@
   cannot be copied, each pushed into by its caller. Before this change more than
   4,500 of the first 20,963 used freed memory, leaked, copied what they should
   lend, or were refused.
+
+### Changed
+
+- **Less code for what is settled when the module is written** (AGORA-1577). A copy
+  whose condition is false on every path, because each arm of a join owns its value or
+  because a rule before it made the copy, is not in the module any more; the same for
+  an option and a result, whose copy is one call now.
