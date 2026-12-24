@@ -5963,6 +5963,10 @@ long long nurl_tcp_read_nowait(long long h, const char *buf, long long n) { (voi
 #endif /* __wasi__ guard for §18 */
 
 
+/* The block of context-local values (runtime_context.c) of a thread
+ * outside fibers. */
+static __thread void *nurl__thread_locals;
+
 /* ── §19  Thread by-value trampolines + WASI pthread stubs ────── */
 /*
  * Thread/mutex/cond surface is pure NURL (stdlib/std/thread.nu) over
@@ -6425,6 +6429,7 @@ typedef struct NurlWasmFiber {
     _Atomic int32_t   parked;    /* futex word for park/unpark */
     void             *tid;       /* pthread_t block, when joinable */
     struct NurlWfGroup *group;   /* the runtime_run that waits for it */
+    void             *locals;    /* what it starts with (runtime_context.c) */
 } NurlWasmFiber;
 
 /* Fibers belong to the thread that started them, exactly as the M:N
@@ -6451,6 +6456,7 @@ static NurlWfGroup *nurl__wf_group_get(void) {
 static void nurl__wf_body(void *arg) {
     NurlWasmFiber *f = (NurlWasmFiber*)arg;
     nurl__wf_group = f->group;   /* inherit, so nested spawns count here */
+    nurl__thread_locals = f->locals;
     f->fn(f->env);
     /* nurl_free, NOT free: an owned closure environment came from
      * nurl_alloc, which also records the pointer in the panic-unwind
@@ -6461,7 +6467,7 @@ static void nurl__wf_body(void *arg) {
      * intermittently, depending on whether the block had come from a
      * cache. The M:N backend frees it exactly this way. */
     if (f->own_env && f->env) { nurl_closure_drop(f->env); f->env = NULL; }
-    nurl_cc_context_end();   /* the fiber's refcount cycles, if any */
+    nurl__context_ended();
     atomic_store(&f->done, 1);
     nurl__wake(&f->done, -1);
     {
@@ -6478,27 +6484,29 @@ static void nurl__wf_body(void *arg) {
     }
 }
 
-static long long nurl__wf_spawn(void *fn, void *env, int own_env, int joinable) {
-    if (!fn) return 0;
+/* `env` is the fiber's own. */
+static long long nurl__wf_spawn(void *fn, void *env, int joinable) {
+    void *locals = nurl__locals_for_new(env);
     NurlWasmFiber *f = (NurlWasmFiber*)calloc(1, sizeof *f);
-    if (!f) return 0;
-    f->fn = (void (*)(void*))fn;
-    f->env = env;
-    f->own_env = own_env;
-    f->joinable = joinable;
-    atomic_store(&f->refs, 2);
     void **tid = (void**)calloc(1, sizeof(void*));
-    if (!tid) { free(f); return 0; }
-    f->tid = tid;
-    NurlWfGroup *g = nurl__wf_group_get();
-    f->group = g;
-    if (g) atomic_fetch_add(&g->live, 1);
-    if (pthread_create(tid, NULL, (void*)nurl__wf_body, f) != 0) {
+    if (fn && f && tid) {
+        f->fn = (void (*)(void*))fn;
+        f->env = env;
+        f->own_env = 1;
+        f->joinable = joinable;
+        atomic_store(&f->refs, 2);
+        f->tid = tid;
+        f->locals = locals;
+        NurlWfGroup *g = nurl__wf_group_get();
+        f->group = g;
+        if (g) atomic_fetch_add(&g->live, 1);
+        if (pthread_create(tid, NULL, (void*)nurl__wf_body, f) == 0)
+            return (long long)(uintptr_t)f;
         if (g) atomic_fetch_sub(&g->live, 1);
-        free(tid); free(f);
-        return 0;
     }
-    return (long long)(uintptr_t)f;
+    free(tid); free(f);
+    nurl__unstarted_drop(locals, env);
+    return 0;
 }
 
 /* Every spawn keeps its OWN copy of the closure env (docs/MEMORY.md §7.4):
@@ -6507,9 +6515,9 @@ static long long nurl__wf_spawn(void *fn, void *env, int own_env, int joinable) 
  * what the env only viewed (nurl_closure_own_copy): a `??` arm's payload
  * or a borrowed parameter the spawner's frame releases before the fiber
  * reads it. */
-long long nurl_fiber_spawn(void *fn, void *env)          { return nurl__wf_spawn(fn, nurl_closure_own_copy(env), 1, 0); }
-long long nurl_fiber_spawn_owned(void *fn, void *env)    { return nurl__wf_spawn(fn, nurl_closure_own_copy(env), 1, 0); }
-long long nurl_fiber_spawn_joinable(void *fn, void *env) { return nurl__wf_spawn(fn, nurl_closure_own_copy(env), 1, 1); }
+long long nurl_fiber_spawn(void *fn, void *env)          { return nurl__wf_spawn(fn, nurl_closure_own_copy(env), 0); }
+long long nurl_fiber_spawn_owned(void *fn, void *env)    { return nurl__wf_spawn(fn, nurl_closure_own_copy(env), 0); }
+long long nurl_fiber_spawn_joinable(void *fn, void *env) { return nurl__wf_spawn(fn, nurl_closure_own_copy(env), 1); }
 
 void nurl_fiber_join(long long fiber) {
     NurlWasmFiber *f = (NurlWasmFiber*)(uintptr_t)fiber;
@@ -6621,14 +6629,15 @@ int nurl_fcond_broadcast(void *c)          { (void)c; return 0; }
  * to call: wasm type-checks call_indirect exactly, and the SysV targets
  * discard the return through a throwaway slot on join.
  */
-typedef struct { void (*fn)(void *); void *env; } NurlThrOwned;
+typedef struct { void (*fn)(void *); void *env; void *locals; } NurlThrOwned;
 
 static void nurl__thr_owned_tramp(void *p) {
     NurlThrOwned b = *(NurlThrOwned *)p;
     free(p);
+    nurl__thread_locals = b.locals;
     b.fn(b.env);
     if (b.env) nurl_closure_drop(b.env);
-    nurl_cc_context_end();   /* the thread's refcount cycles, if any */
+    nurl__context_ended();
     nurl__journal_thread_exit();
     nurl__panic_thread_exit();
 }
@@ -6637,12 +6646,17 @@ static void nurl__thr_owned_tramp(void *p) {
  * body returns (docs/MEMORY.md §7.4); the spawner's env stays the
  * spawner's. */
 int nurl_pthread_create_owned(void *t, void *fn, void *env) {
+    /* (The copies first: either may run a copy hook of the program's, and
+     * one that panics leaves nothing else behind.) */
+    void *own = nurl_closure_own_copy(env);
+    void *locals = nurl__locals_for_new(own);
     NurlThrOwned *b = (NurlThrOwned *)malloc(sizeof *b);
-    if (!b) return 11;  /* EAGAIN */
-    b->fn  = (void (*)(void *))fn;
-    b->env = nurl_closure_own_copy(env);
-    int rc = pthread_create(t, NULL, (void *(*)(void *))nurl__thr_owned_tramp, b);
-    if (rc != 0) { nurl_closure_drop(b->env); free(b); }
+    int rc = 11;  /* EAGAIN */
+    if (b) {
+        b->fn = (void (*)(void *))fn; b->env = own; b->locals = locals;
+        rc = pthread_create(t, NULL, (void *(*)(void *))nurl__thr_owned_tramp, b);
+    }
+    if (rc != 0) { free(b); nurl__unstarted_drop(locals, own); }
     return rc;
 }
 
@@ -8020,6 +8034,9 @@ typedef struct NurlFiber {
      * inline closure (one fiber per accepted connection, say) leaked
      * its env per spawn with no correct place to free it. */
     int              own_env;
+    /* The block of context-local values it carries (runtime_context.c),
+     * NULL while it carries none. */
+    void            *locals;
     int              done_taken;     /* set after join freed it */
     /* Set (under join_m) by the worker once it is through with a finished
      * fiber — after it has swapped the fiber's recovery state back out. A
@@ -8150,6 +8167,12 @@ static pthread_mutex_t nurl__sched_life = PTHREAD_MUTEX_INITIALIZER;
 static __thread NurlWorker *nurl__tls_worker = NULL;
 /* An RwLocked holder is the running fiber when there is one (§19b). */
 static int nurl__rw_in_fiber(void) { NurlWorker *w = nurl__tls_worker; return w && w->current; }
+/* The running context's local values: the fiber's, or the thread's. */
+NURL_TLS_FN void **nurl__locals_home(void) {
+    NurlWorker *w = nurl__tls_worker;
+    NurlFiber *f = w ? w->current : NULL;
+    return f ? &f->locals : &nurl__thread_locals;
+}
 
 /* ── Context switching ───────────────────────────────────────────────
  *
@@ -8598,7 +8621,7 @@ static void nurl__fiber_entry(void *arg) {
 #endif
     if (f && f->fn) f->fn(f->env);
     if (f && f->own_env && f->env) { nurl_closure_drop(f->env); f->env = NULL; }
-    nurl_cc_context_end();   /* the fiber's refcount cycles, if any */
+    nurl__context_ended();
     if (f) f->state = NF_DONE;
 #if defined(_WIN32) && defined(__x86_64__)
     /* How far down this stack is committed: the kernel moved StackLimit
@@ -8627,7 +8650,7 @@ static void nurl__fiber_entry(unsigned hi, unsigned lo) {
     NurlFiber *f = (NurlFiber*)p;
     if (f && f->fn) f->fn(f->env);
     if (f && f->own_env && f->env) { nurl_closure_drop(f->env); f->env = NULL; }
-    nurl_cc_context_end();   /* the fiber's refcount cycles, if any */
+    nurl__context_ended();
     if (f) f->state = NF_DONE;
     NurlWorker *w = nurl__tls_worker;
     if (w) { NURL_TSAN_SWITCH(w->tsan); setcontext(&w->loop_ctx); }
@@ -8972,9 +8995,12 @@ __attribute__((noinline))
 long long nurl_fiber_spawn(void *fn, void *env) {
     if (!fn) return 0;
     nurl__sched_ensure();
-    NurlFiber *f = nurl__fiber_alloc(fn, nurl_closure_own_copy(env), 0);
+    void *own = nurl_closure_own_copy(env);
+    void *locals = nurl__locals_for_new(own);
+    NurlFiber *f = nurl__fiber_alloc(fn, own, 0);
     if (!f) nurl__fiber_spawn_failed();
     f->own_env = 1;
+    f->locals = locals;
     nurl__enqueue_new(f);
     return (long long)(uintptr_t)f;
 }
@@ -8994,9 +9020,12 @@ __attribute__((noinline))
 long long nurl_fiber_spawn_joinable(void *fn, void *env) {
     if (!fn) return 0;
     nurl__sched_ensure();
-    NurlFiber *f = nurl__fiber_alloc(fn, nurl_closure_own_copy(env), 1);
+    void *own = nurl_closure_own_copy(env);
+    void *locals = nurl__locals_for_new(own);
+    NurlFiber *f = nurl__fiber_alloc(fn, own, 1);
     if (!f) nurl__fiber_spawn_failed();
     f->own_env = 1;
+    f->locals = locals;
     nurl__enqueue_new(f);
     return (long long)(uintptr_t)f;
 }
@@ -9733,6 +9762,78 @@ void      nurl_runtime_shutdown(void) {}
 #ifndef NURL_HAVE_FIBERS
 /* No fiber migrates between threads here: a lock's holder is the thread. */
 static int nurl__rw_in_fiber(void) { return 0; }
+NURL_TLS_FN void **nurl__locals_home(void) { return &nurl__thread_locals; }
+#endif
+
+/* Bytes from the caller's frame down to the end of the stack it runs on: the
+ * fiber's own, or the thread's. 0 where that cannot be told, which a caller
+ * takes for none. What generated code is measured against before it recurses
+ * (packages/nwasm). The thread's bounds are looked up once per thread. */
+#if !defined(_WIN32) && !defined(__wasi__)
+#if defined(__GLIBC__)
+#  include <sys/resource.h>
+#  include <sys/syscall.h>
+#  include <sys/auxv.h>
+extern void *__libc_stack_end;
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+#  include <pthread_np.h>
+#endif
+static __thread char *nurl__stack_lo, *nurl__stack_hi;
+
+static void nurl__stack_bounds(char *sp) {
+    char *lo = NULL, *hi = NULL;
+#if defined(__GLIBC__)
+    /* The first thread's stack grows to its limit, counted from its very top,
+     * above the arguments and the environment: the program's file name is the
+     * last string there. pthread_getattr_np below would say the same, but
+     * reads /proc/self/maps for it. */
+    const char *fn = (const char *)getauxval(AT_EXECFN);
+    if (fn >= (char *)__libc_stack_end && sp <= (char *)__libc_stack_end
+            && getpid() == (pid_t)syscall(SYS_gettid)) {
+        struct rlimit rl;
+        size_t max = 8u << 20, pg = (size_t)sysconf(_SC_PAGESIZE);
+        if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) max = (size_t)rl.rlim_cur;
+        hi = (char *)(((uintptr_t)fn + strlen(fn) + 1 + sizeof(void *) + pg - 1) & ~(uintptr_t)(pg - 1));
+        lo = hi - max + pg;
+    }
+#endif
+#if defined(__APPLE__)
+    hi = (char *)pthread_get_stackaddr_np(pthread_self());
+    lo = hi - pthread_get_stacksize_np(pthread_self());
+#elif defined(__linux__) || defined(__FreeBSD__) || defined(__DragonFly__)
+    if (!lo) {
+        pthread_attr_t at;
+        void *base = NULL;
+        size_t size = 0;
+#  if defined(__linux__)
+        if (pthread_getattr_np(pthread_self(), &at) == 0) {
+#  else
+        if (pthread_attr_init(&at) == 0) {
+            if (pthread_attr_get_np(pthread_self(), &at) != 0) memset(&at, 0, sizeof at);
+#  endif
+            if (pthread_attr_getstack(&at, &base, &size) == 0 && base) { lo = (char *)base; hi = lo + size; }
+            pthread_attr_destroy(&at);
+        }
+    }
+#endif
+    nurl__stack_lo = lo;
+    nurl__stack_hi = hi;
+}
+
+NURL_TLS_FN long long nurl_stack_left(void) {
+    char *sp = (char *)__builtin_frame_address(0);
+#ifdef NURL_HAVE_FIBERS
+    NurlWorker *w = nurl__tls_worker;
+    if (w && w->current) {
+        char *lo = (char *)w->current->stack_lo;
+        return sp > lo && sp <= lo + w->current->stack_usable ? sp - lo : 0;
+    }
+#endif
+    if (!nurl__stack_hi) nurl__stack_bounds(sp);
+    return sp > nurl__stack_lo && sp <= nurl__stack_hi ? sp - nurl__stack_lo : 0;
+}
+#else
+long long nurl_stack_left(void) { return 0; }
 #endif
 
 /* ── §25  I/O reactor + timer wheel ─────────────────────────────── */

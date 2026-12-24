@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_join_in_an_arm_moves_the_outer_owner.nu:13:5: error: 'x' is used after it was moved on some paths: at line 12 its value was taken out of it by a match. After that 'x' is dead: free or read the value through whatever owns it now, rebind 'x' to a fresh value (= x …), or hand on a copy and keep the original: ( mem_dup x ).
+compiler/tests/diag_join_in_an_arm_moves_the_outer_owner.nu:13:5: error: 'x' is used after it was moved on some paths: at line 12 its value was given away through another name of it. After that 'x' is dead: free or read the value through whatever owns it now, rebind 'x' to a fresh value (= x …), or hand on a copy and keep the original: ( mem_dup x ).
     : i n ( eat x )
     ^
   note: a value has exactly one owner: handed on by name (bound, assigned, stored, given to a 'sink' or to a closure) it moves, and the old name holds nothing after that (docs/MEMORY.md §2.1)

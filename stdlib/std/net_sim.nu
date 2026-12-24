@@ -839,7 +839,7 @@ $ `stdlib/std/random.nu`
 
 // ── a dialer ─────────────────────────────────────────────────────
 // Node `node`'s view of the network as a NetDialer (std/net.nu): a client
-// made with it — http_client_set_dialer, pg_connect_with, redis_connect_with
+// made with it — http_client_set_dialer, a PgConfig's dialer, redis_connect_with
 // — dials from that node, so it runs over the simulated wire unchanged.
 // Hosts are nodes' addresses (netsim_node_ip), or 127.0.0.1 for the node
 // itself; the dialer keeps the network alive while it lives.

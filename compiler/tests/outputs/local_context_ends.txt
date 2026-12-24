@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+dropped: a fiber's
+collected: a fiber's cycle
+dropped: the value of a cycle
+dropped: a fiber's, with a cycle
+collected: the cycle of a value
+collected: a thread's cycle
+dropped: the value of a cycle
+main returns
+dropped: the main one's
+collected: the cycle of a value

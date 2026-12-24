@@ -9,6 +9,9 @@
 //   ( rand_u64 )                → i        full-range 64-bit signed
 //                                          (interpret as unsigned for
 //                                           round-trips through hex/string)
+//   ( rand_id64 )                 → i        a random 64-bit identifier, never 0:
+//                                          as random as rand_u64, drawn from
+//                                          a pool of its thread (about 10 ns)
 //   ( rand_range from to )      → i        uniform integer in [from, to)
 //                                          when from < to; otherwise from.
 //                                          Rejection-sampled, so unbiased.
@@ -31,6 +34,8 @@ $ `stdlib/core/vec.nu`
 // getrandom(2) on Linux, arc4random_buf on macOS, BCryptGenRandom on
 // Windows, /dev/urandom otherwise.
 & `c` @ nurl_rand_fill *u buf i n → i
+
+& `c` @ nurl_rand_id → i
 
 // 0..9 → '0' (48), 10..15 → 'a' (97).
 @ __rand_hex_digit i n → i {
@@ -56,6 +61,11 @@ $ `stdlib/core/vec.nu`
     }
     ^ v
 }
+
+// An identifier for a trace, a request, a message: unguessable, and no
+// system call for each. (A key is drawn with rand_bytes, which leaves nothing
+// of it behind in a pool.)
+@ rand_id64 → i { ^ ( nurl_rand_id ) }
 
 // n bytes straight from the OS CSPRNG.
 //

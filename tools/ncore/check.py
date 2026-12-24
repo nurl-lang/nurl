@@ -3700,8 +3700,7 @@ class FnCheck:
                     if (ty is not None and self.T.owning(ty) and ty[0] not in VIEW_TYPES and not src.call
                             and op[0] == "v" and not op[2] and self.fn.vars[op[1]].mut
                             and self.fn.vars[op[1]].kind == "local" and src.alias
-                            and all(not a[1] and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "O"
-                                    and self.fn.vars[a[0]].kind == "local" for a in src.alias)
+                            and all(self.gives_whole(st, a) for a in src.alias)
                             and self.take_payload(st, src, line)):
                         # a `: ~` cursor of a binding hands on the value it
                         # copies the handle of: the binding is moved through
@@ -4169,6 +4168,29 @@ class FnCheck:
     def av_part_lent(av):
         """May `av` be such a part?"""
         return any(isinstance(l[0], tuple) and l[0][0] == "np" for l in av.loans)
+
+    def gives_whole(self, st, a):
+        """Is place `a` a whole binding that owns its value, this function's
+        own to give away: a local, or a `sink` parameter not given up yet?
+        nurlc moves the value of either out through a cursor of it
+        (eng_gives_whole)."""
+        v = st.vals.get(a[0])
+        if a[1] or v is None:
+            return False
+        if self.fn.vars[a[0]].kind == "local":
+            return v.own == "O"
+        return v.own == "P" and a[0] in self.pidx and self.fn.modes[self.pidx[a[0]]] == "sink"
+
+    def gives_payload(self, st, a):
+        """Is place `a` the payload of an option or a result that a local of
+        this function owns (eng_own_payload_at)?"""
+        v = st.vals.get(a[0])
+        if not a[1] or "*" in a[1] or not a[1][-1].startswith("#") or v is None:
+            return False
+        if self.fn.vars[a[0]].kind != "local" or v.own != "O":
+            return False
+        ty = self.ty_of_place((a[0], a[1][:-1]))
+        return ty is not None and ty[0] in ("opt", "res")
 
     def take_payload(self, st, av, line, direct=True):
         """A value read in place out of what owns it - a binding a cursor or
@@ -5958,12 +5980,20 @@ class FnCheck:
                 if (cur is not None and cur.own == "L" and not cur.call and self.fn.vars[op[1]].mut
                         and self.fn.vars[op[1]].kind == "local" and cur.alias and dest_vid is not None
                         and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure" and self.T.owning(fty)
-                        and all(not a[1] and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "O"
-                                and self.fn.vars[a[0]].kind == "local" for a in cur.alias)
+                        and any(self.gives_whole(st, a) for a in cur.alias)
+                        and all(self.gives_whole(st, a) or self.gives_payload(st, a) for a in cur.alias)
+                        and self.read(st, op, line, (site, i), f"field {i + 1}") is not None
                         and self.take_payload(st, cur, line)):
+                    # (the cursor is read first, as every value a literal
+                    # takes is: a binding with a field taken out of it, or
+                    # given a new one, is not whole any more)
                     # a `: ~` cursor of a binding hands on the value it
                     # copies the handle of: the binding is moved into the
-                    # literal through it, and the cursor reads it there
+                    # literal through it, and the cursor reads it there. So
+                    # does one that is over a binding on some paths and over
+                    # a local option's payload on others
+                    # (eng_cursor_hands_on); one over a payload alone is
+                    # taken below, with its views of itself
                     held |= hroot(cur.held, fp)
                     went = (dest_vid, fp)
                     st.vals[op[1]] = AV("L", {self.loan(st, (site, i, "cm"), went, "handle")}, {went}, cur.held)

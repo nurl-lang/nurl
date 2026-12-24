@@ -30,27 +30,6 @@ $ `deps/cli/src/cli.nu`
 $ `pg.nu`
 $ `stdlib/core/slice.nu`
 
-@ __sslmode_code s m → i {
-    ? ( nurl_str_eq m `disable` ) { ^ 0 } {}
-    ? ( nurl_str_eq m `prefer` ) { ^ 1 } {}
-    ? ( nurl_str_eq m `require` ) { ^ 2 } {}
-    ? ( nurl_str_eq m `verify-full` ) { ^ 3 } {}
-    ^ 1
-}
-
-@ __atoi s str → i {
-    : ( Slice u ) str_v ( slice_of_str str )
-    : i n ( nurl_str_len str )
-    : ~ i v 0
-    : ~ i k 0
-    ~ < k n {
-        : i c ( slice_byte str_v k )
-        ? & >= c 48 <= c 57 { = v + * v 10 - c 48 } {}
-        = k + k 1
-    }
-    ^ v
-}
-
 // ── result rendering ───────────────────────────────────────────────
 
 // Append `s` then pad with spaces out to `width` (left-aligned).
@@ -94,9 +73,9 @@ $ `stdlib/core/slice.nu`
     : ~ i any 0
     : ~ i rr 0
     ~ < rr nr {
-        ? ( pg_result_is_null r rr col ) {} {
+        ? ( __is_null r rr col ) {} {
             = any 1
-            ? ( __is_num ( string_data ( pg_result_cell r rr col ) ) ) {} { ^ F }
+            ? ( __is_num ( string_data ( __text r rr col ) ) ) {} { ^ F }
         }
         = rr + rr 1
     }
@@ -105,6 +84,17 @@ $ `stdlib/core/slice.nu`
 
 @ __wat ( Vec u ) v i k → i {
     ?? ( vec_get [u] v k ) { T x → ^ # i x F _ → ^ 0 }
+}
+
+@ __is_null PgResult r i row i col → b { ^ ?? ( pg_is_null ( pg_row r row ) col ) { T x → x F _ → T } }
+
+// The cell as text, empty for NULL.
+@ __text PgResult r i row i col → String {
+    ?? ( pg_get_s ( pg_row r row ) col ) {
+        T o → { ?? o { T t → { ^ t } F → {} } }
+        F _ → {}
+    }
+    ^ ( string_new )
 }
 
 // Render a PgResult as a psql-style aligned table (or the command tag for
@@ -125,8 +115,8 @@ $ `stdlib/core/slice.nu`
         : ~ i w ( string_len ( pg_result_col r c ) )
         : ~ i rr 0
         ~ < rr nr {
-            ? ( pg_result_is_null r rr c ) {} {
-                : i cw ( string_len ( pg_result_cell r rr c ) )
+            ? ( __is_null r rr c ) {} {
+                : i cw ( string_len ( __text r rr c ) )
                 ? > cw w { = w cw } {}
             }
             = rr + rr 1
@@ -170,11 +160,11 @@ $ `stdlib/core/slice.nu`
             : i w ( __wat widths c )
             ? > c 0 { ( string_push_char row 124 ) } {}
             ( string_push_char row 32 )
-            ? ( pg_result_is_null r rr c ) {
+            ? ( __is_null r rr c ) {
                 : ~ i k 0
                 ~ < k w { ( string_push_char row 32 ) = k + k 1 }
             } {
-                ? == ( __wat rjust c ) 1 { ( __pad_r row ( pg_result_cell r rr c ) w ) } { ( __pad row ( pg_result_cell r rr c ) w ) }
+                ? == ( __wat rjust c ) 1 { ( __pad_r row ( __text r rr c ) w ) } { ( __pad row ( __text r rr c ) w ) }
             }
             ( string_push_char row 32 )
             = c + c 1
@@ -192,8 +182,8 @@ $ `stdlib/core/slice.nu`
 }
 
 // Run one statement and render rows / tag / error.
-@ __run_one PgConn c s sql → v {
-    ?? ( pg_query c sql ) {
+@ __run_one PgSession c s sql → v {
+    ?? ( pg_script c sql ) {
         T r → { ( __print_result r ) }
         F e → {
             ( nurl_eprint `ERROR:  ` )
@@ -236,19 +226,19 @@ $ `stdlib/core/slice.nu`
     ( nurl_print `Anything else is sent to the server as SQL (end with ';').\n` )
 }
 
-@ __conninfo PgConn c → v {
+@ __conninfo PgSession c → v {
     ( nurl_print `You are connected to database "` )
-    ( nurl_print ( string_data ( pg_conn_db_name c ) ) )
+    ( nurl_print ( string_data ( pg_conn_db_name . c conn ) ) )
     ( nurl_print `" as user "` )
-    ( nurl_print ( string_data ( pg_conn_user_name c ) ) )
+    ( nurl_print ( string_data ( pg_conn_user_name . c conn ) ) )
     ( nurl_print `" on host "` )
-    ( nurl_print ( string_data ( pg_conn_host_name c ) ) )
+    ( nurl_print ( string_data ( pg_conn_host_name . c conn ) ) )
     ( nurl_print `"` )
-    ? == ( pg_conn_tls c ) 1 { ( nurl_print ` (TLS encrypted)` ) } {}
+    ? ( pg_conn_tls . c conn ) { ( nurl_print ` (TLS encrypted)` ) } {}
     ( nurl_print `.\n` )
 }
 
-@ __describe PgConn c s tbl → v {
+@ __describe PgSession c s tbl → v {
     : String lit ( __quote_lit tbl )
     : String q ( string_with_cap 256 )
     ( string_push_str q `SELECT column_name AS column, data_type AS type, is_nullable AS nullable, column_default AS default FROM information_schema.columns WHERE table_name = ` )
@@ -258,7 +248,7 @@ $ `stdlib/core/slice.nu`
 }
 
 // Returns 1 to quit, 0 to continue. `cmd` starts with '\'.
-@ __handle_meta PgConn c s cmd → i {
+@ __handle_meta PgSession c s cmd → i {
     ? ( nurl_str_eq cmd `\q` ) { ^ 1 } {}
     ? ( nurl_str_eq cmd `\?` ) { ( __meta_help ) ^ 0 } {}
     ? ( nurl_str_eq cmd `\conninfo` ) { ( __conninfo c ) ^ 0 } {}
@@ -293,7 +283,7 @@ $ `stdlib/core/slice.nu`
 // Process one input line. Accumulates into `buf` until a ';' terminator,
 // then executes. Meta-commands act only when no statement is pending.
 // Returns 1 to quit, 0 to continue.
-@ __process_line PgConn c String buf String line → i {
+@ __process_line PgSession c String buf String line → i {
     : String t ( string_trim line )
     : i tl ( string_len t )
     ? == tl 0 { ^ 0 } {}
@@ -311,7 +301,7 @@ $ `stdlib/core/slice.nu`
     ^ 0
 }
 
-@ __repl PgConn c i tty → v {
+@ __repl PgSession c i tty → v {
     : ~ String buf ( string_new )
     : ~ b running T
     ~ running {
@@ -327,153 +317,73 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-@ __banner PgConn c → v {
+@ __banner PgSession c → v {
     ( nurl_print `psql (NURL) — pure-NURL PostgreSQL client\n` )
-    ( nurl_print `Connected to "` ) ( nurl_print ( string_data ( pg_conn_db_name c ) ) )
-    ( nurl_print `" as "` ) ( nurl_print ( string_data ( pg_conn_user_name c ) ) ) ( nurl_print `"` )
-    ? > ( string_len ( pg_conn_server_version c ) ) 0 { ( nurl_print ` (server ` ) ( nurl_print ( string_data ( pg_conn_server_version c ) ) ) ( nurl_print `)` ) } {}
-    ? == ( pg_conn_tls c ) 1 { ( nurl_print ` [TLS]` ) } {}
+    ( nurl_print `Connected to "` ) ( nurl_print ( string_data ( pg_conn_db_name . c conn ) ) )
+    ( nurl_print `" as "` ) ( nurl_print ( string_data ( pg_conn_user_name . c conn ) ) ) ( nurl_print `"` )
+    ? > ( string_len ( pg_conn_server_version . c conn ) ) 0 { ( nurl_print ` (server ` ) ( nurl_print ( string_data ( pg_conn_server_version . c conn ) ) ) ( nurl_print `)` ) } {}
+    ? ( pg_conn_tls . c conn ) { ( nurl_print ` [TLS]` ) } {}
     ( nurl_print `\nType \? for help, \q to quit.\n\n` )
 }
 
-// ── connection-info parsing ────────────────────────────────────────
-
-// postgres://[user[:pass]@]host[:port][/db][?sslmode=M]
-: ConnInfo {
-    String host
-    i port
-    String user
-    String password
-    String database
-    i sslmode
-    b has_url
-}
-
-@ __parse_url s url ConnInfo ci → ConnInfo {
-    : ( Slice u ) url_v ( slice_of_str url )
-    : ~ ConnInfo c ci
-    : i n ( nurl_str_len url )
-    : ~ i p 0
-    ? ( nurl_str_starts url `postgres://` ) { = p 11 } {}
-    ? ( nurl_str_starts url `postgresql://` ) { = p 13 } {}
-    = . c has_url T
-    : ~ i at -1
-    : ~ i slash -1
-    : ~ i k p
-    ~ < k n {
-        : i ch ( slice_byte url_v k )
-        ? & == ch 64 == at -1 { = at k } {}
-        ? & == ch 47 == slash -1 { = slash k } {}
-        = k + k 1
-    }
-    : ~ i hoststart p
-    ? & != at -1 | == slash -1 < at slash {
-        : String usrc ( string_from url )
-        : String ui ( string_substr usrc p - at p )
-        : ?i colon ( string_index_of ui `:` )
-        ?? colon {
-            T ci2 → {
-                ( string_free . c user ) = . c user ( string_substr ui 0 ci2 )
-                ( string_free . c password ) = . c password ( string_substr ui + ci2 1 - ( string_len ui ) + ci2 1 )
-            }
-            F _ → { ( string_free . c user ) = . c user ui }
-        }
-        = hoststart + at 1
-    } {}
-    : ~ i hostend ? != slash -1 slash n
-    : ~ i q -1
-    = k hoststart
-    ~ < k n { ? & == ( slice_byte url_v k ) 63 == q -1 { = q k } {} = k + k 1 }
-    ? & != q -1 | == slash -1 < q hostend { = hostend q } {}
-    : String uall ( string_from url )
-    : String hostport ( string_substr uall hoststart - hostend hoststart )
-    : ?i pc ( string_index_of hostport `:` )
-    ?? pc {
-        T pci → {
-            ( string_free . c host ) = . c host ( string_substr hostport 0 pci )
-            : String pstr ( string_substr hostport + pci 1 - ( string_len hostport ) + pci 1 )
-            = . c port ( __atoi ( string_data pstr ) )
-        }
-        F _ → { ( string_free . c host ) = . c host hostport }
-    }
-    ? != slash -1 {
-        : i dbend ? != q -1 q n
-        ( string_free . c database ) = . c database ( string_substr uall + slash 1 - dbend + slash 1 )
-    } {}
-    ? != q -1 {
-        : String qs ( string_substr uall + q 1 - n + q 1 )
-        : ?i si ( string_index_of qs `sslmode=` )
-        ?? si {
-            T sidx → {
-                : String ms ( string_substr qs + sidx 8 - ( string_len qs ) + sidx 8 )
-                = . c sslmode ( __sslmode_code ( string_data ms ) )
-            }
-            F _ → {}
-        }
-    } {}
-    ^ c
-}
+// ── connecting ─────────────────────────────────────────────────────
 
 // Connect, and if the server demands a password we don't have, prompt for
 // one on the terminal (echo disabled) and retry once — the way psql does.
-@ __connect ConnInfo ci i tty → !PgConn PgError {
-    : !PgConn PgError cr ( pg_connect ( string_data . ci host ) . ci port ( string_data . ci user ) ( string_data . ci password ) ( string_data . ci database ) . ci sslmode )
-    ?? cr {
-        T c → ^ @ !PgConn PgError { T c }
+@ __connect PgConfig cfg b tty → !PgSession PgError {
+    ?? ( pg_session cfg ) {
+        T c → { ^ @ !PgSession PgError { T c } }
         F e → {
-            : b need ?? . e kind { PgNeedPassword → T _ → F }
-            ? & need != tty 0 {
-                : String prompt ( string_with_cap 32 )
-                ( string_push_str prompt `Password for user ` )
-                ( string_push_str prompt ( string_data . ci user ) )
-                ( string_push_str prompt `: ` )
-                : String pw ( term_read_password ( string_data prompt ) )
-                ^ ( pg_connect ( string_data . ci host ) . ci port ( string_data . ci user ) ( string_data pw ) ( string_data . ci database ) . ci sslmode )
-            } { ^ @ !PgConn PgError { F e } }
+            : b need ?? . e kind { PgNeedPassword → tty _ → F }
+            ? ! need { ^ @ !PgSession PgError { F e } } {}
+            : String prompt ( string_from `Password for user ` )
+            ( string_append prompt . cfg user )
+            ( string_push_str prompt `: ` )
+            : ~ PgConfig again ( pg_config_clone cfg )
+            = . again password ( term_read_password ( string_data prompt ) )
+            ^ ( pg_session again )
         }
     }
+}
+
+// The settings: the flags, and over them the URL when there is one.
+@ __settings CliCtx x → !PgConfig PgError {
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( ctx_str x `host` )
+    = . cfg port ( ctx_int x `port` )
+    = . cfg user ( ctx_str x `user` )
+    = . cfg password ( ctx_str x `password` )
+    = . cfg database ( ctx_str x `dbname` )
+    = . cfg application_name ( string_from `psql` )
+    ?? ( pg_sslmode ( string_data ( ctx_str x `sslmode` ) ) ) {
+        T m → { = . cfg sslmode m }
+        F → { ^ @ !PgConfig PgError { F ( pg_error_text # PgErrKind PgBadConfig `--sslmode is one of disable, prefer, require and verify-full` ) } }
+    }
+    ? > ( ctx_nargs x ) 1 { ^ @ !PgConfig PgError { F ( pg_error_text # PgErrKind PgBadConfig `one argument at most, a postgres:// URL` ) } } {}
+    ? == ( ctx_nargs x ) 1 { ^ ( pg_config_over cfg ( string_data ( ctx_arg x 0 ) ) ) } {}
+    ^ @ !PgConfig PgError { T cfg }
+}
+
+@ __complain s what PgError e → v {
+    ( nurl_eprint `psql: ` )
+    ( nurl_eprint what )
+    ( nurl_eprint ( string_data ( pg_err_text e ) ) )
+    ( nurl_eprint `\n` )
 }
 
 // The whole program is one default command (psql style): flags, an optional
 // postgres://… URL positional, then one-shot -c or the REPL.
 @ __psql_go CliCtx x → i {
-    : String hostv ( ctx_str x `host` )
-    : String userv ( ctx_str x `user` )
-    : String passv ( ctx_str x `password` )
-    : String dbv ( ctx_str x `dbname` )
-    : String sslv ( ctx_str x `sslmode` )
-    : ~ ConnInfo ci @ ConnInfo {
-        hostv
-        ( ctx_int x `port` )
-        userv
-        passv
-        dbv
-        ( __sslmode_code ( string_data sslv ) )
-        F
+    : PgConfig cfg ?? ( __settings x ) {
+        T c → c
+        F e → { ( __complain `` e ) ^ 2 }
     }
     : String sql ( ctx_str x `command` )
     : b have_c > ( string_len sql ) 0
-    // an optional postgres:// / postgresql:// URL positional overrides flags
-    ? > ( ctx_nargs x ) 0 {
-        : String u ( ctx_arg x 0 )
-        : s us ( string_data u )
-        ? | ( nurl_str_starts us `postgres://` ) ( nurl_str_starts us `postgresql://` ) {
-            = ci ( __parse_url us ci )
-        } {
-            ( nurl_eprint `psql: unknown argument: ` ) ( nurl_eprint us ) ( nurl_eprint `\n` )
-        }
-    } {}
-
-    // database defaults to the user name if unset (a copy: ci owns both)
-    ? == ( string_len . ci database ) 0 {
-        = . ci database ( string_from ( string_data . ci user ) )
-    } {}
-
-    : i tty ? ( term_is_tty 0 ) 1 0
-    : !PgConn PgError cr ( __connect ci tty )
-    ?? cr {
+    : b tty ( term_is_tty 0 )
+    ?? ( __connect cfg tty ) {
         F e → {
-            ( nurl_eprint `psql: connection failed: ` ) ( nurl_eprint ( string_data ( pg_err_text e ) ) ) ( nurl_eprint `\n` )
+            ( __complain `connection failed: ` e )
             ?? . e kind {
                 PgInsecureAuth → { ( nurl_eprint `psql: the server declined TLS and asked for the password in the clear or as MD5, which anyone in the path could have asked for too; use --sslmode require (or verify-full), or --sslmode disable to send it anyway\n` ) }
                 _ → {}
@@ -489,8 +399,8 @@ $ `stdlib/core/slice.nu`
                     ( __run_one c ( string_data sql ) )
                 }
             } {
-                ? != tty 0 { ( __banner c ) } {}
-                ( __repl c tty )
+                ? tty { ( __banner c ) } {}
+                ( __repl c ? tty 1 0 )
             }
             ^ 0
         }
