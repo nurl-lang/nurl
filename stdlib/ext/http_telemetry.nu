@@ -25,6 +25,7 @@
 // A connection takes the settings as it opens: set them before the server
 // starts.
 
+$ `stdlib/core/rcbox.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -41,16 +42,22 @@ $ `stdlib/std/trace.nu`
 
 : HttpTelemetry { b trust_callers ( Vec String ) request_headers ( Vec String ) response_headers }
 
-@ __telemetry_new → ( Locked HttpTelemetry ) {
-    ^ ( locked_new [HttpTelemetry] @ HttpTelemetry { T ( vec_new [String] ) ( vec_new [String] ) } )
+: HttpTelemetrySet { ( Locked HttpTelemetry ) now }
+
+// Made as they are first asked for, and kept. (Slot 15 of the runtime's;
+// stdlib/std/tls_server.nu.)
+@ __settings → *HttpTelemetrySet {
+    : *HttpTelemetrySet there ( shared_published [HttpTelemetrySet] 15 )
+    ? != 0 # i there { ^ there } {}
+    ^ ( shared_publish_once [HttpTelemetrySet] 15 ( shared_new [HttpTelemetrySet] @ HttpTelemetrySet {
+        ( locked_new [HttpTelemetry] @ HttpTelemetry { T ( vec_new [String] ) ( vec_new [String] ) } )
+    } ) )
 }
 
-: ( Locked HttpTelemetry ) g_http_telemetry ( __telemetry_new )
-
-@ http_telemetry → HttpTelemetry { ^ ( locked_get [HttpTelemetry] g_http_telemetry ) }
+@ http_telemetry → HttpTelemetry { ^ ( locked_get [HttpTelemetry] . ( __settings ) now ) }
 
 @ http_telemetry_set HttpTelemetry t → v {
-    ( locked_set [HttpTelemetry] g_http_telemetry @ HttpTelemetry {
+    ( locked_set [HttpTelemetry] . ( __settings ) now @ HttpTelemetry {
         . t trust_callers ( __lower_names . t request_headers ) ( __lower_names . t response_headers )
     } )
 }

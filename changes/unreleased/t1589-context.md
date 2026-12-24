@@ -4,7 +4,8 @@
   `( FiberLocal T )` is one name with a value of its own in every fiber, and in
   every thread outside fibers. What a fiber or thread starts begins with a copy
   of its value; `fiber_local_with` and `fiber_local_enter` put the old value
-  back on every way out, a panic included. It may be a global set at start. A
+  back on every way out, a panic included. It may be a global set at start, or
+  be made as it is first wanted (`fiber_local_once`). A
   program that makes none runs the same instructions as before.
 - **W3C Trace Context: `stdlib/std/trace_context.nu`** (AGORA-1589). A
   `SpanContext` holds the 128-bit trace id, the span id, the sampled and
