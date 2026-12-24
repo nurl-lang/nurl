@@ -329,7 +329,6 @@ $ `src/pg.nu`
     : String out ( string_new )
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ out } }
     : i port ( port_of l )
-    : TcpListener asks ( TcpListener_share l )
     : Atomic over ( atomic_new 0 )
     : Thread th ?? ( thread_spawn \ → v {
         ?? ( tcp_accept l ) {
@@ -341,12 +340,6 @@ $ `src/pg.nu`
             F _ → {}
         }
     } ) { T x → x F _ → { ^ out } }
-    : Atomic done ( Atomic_share over )
-    : ?Thread asked ? != way 2 @ ?Thread { F } ?? ( thread_spawn \ → v {
-        // (The first to connect is the session.)
-        ~ == ( atomic_load is_up ) 0 { ( sleep_ms 1 ) }
-        ~ == ( atomic_load done ) 0 { ?? ( tcp_accept asks ) { T _ask → { ( sleep_ms 400 ) } F _ → { break } } }
-    } ) { T x → @ ?Thread { T x } F _ → @ ?Thread { F } }
     : ~ PgConfig cfg ( pg_config_new )
     = . cfg host ( string_from `127.0.0.1` )
     = . cfg port port
@@ -369,14 +362,6 @@ $ `src/pg.nu`
         F e → { ( string_push_str out ( pg_err_name e ) ) }
     }
     ( atomic_store over 1 )
-    // (A server that waits for the next cancel request sees that it is over.)
-    ?? asked {
-        T x → {
-            ?? ( tcp_connect `127.0.0.1` port ) { T _ → {} F _ → {} }
-            ( thread_join x )
-        }
-        F → {}
-    }
     ( thread_join th )
     ^ out
 }
@@ -611,6 +596,12 @@ $ `src/pg.nu`
     ( ok `copy in: its end is never answered` != & which 2 0 )
     ( ok `copy out: the cancel requests take their time` != & which 4 0 )
     ( ok `TLS: a new key in the middle of a query` ( is ( new_key ) `both answered` ) )
+    ( heard_as `listen: a server gone without a word` ( vec_new [u] ) F 200 )
+    ( heard_as `listen: one that says it is there, and is then gone` ( vec_new [u] ) T 300 )
+    ( heard_as `listen: a notification without its payload` ( note_msg `a` 1 ) F 0 )
+    ( heard_as `listen: …with nothing in it` ( note_msg `` 0 ) F 0 )
+    ( heard_as `listen: …with more than it has` ( note_msg `a` 3 ) F 0 )
+    ( heard_as `listen: rows that nobody asked for` ( stray ) F 0 )
     ( ok `cancel: taken, and the query ends` ( is ( string_data ( cut_short 0 ) ) `PgTimeout safe, goes on` ) )
     ( ok `cancel: taken, and the query does not end` ( is ( string_data ( cut_short 1 ) ) `PgTimeout unknown, PgConnFail` ) )
     ( ok `cancel: perhaps still on its way, so nothing follows` ( is ( string_data ( cut_short 2 ) ) `PgTimeout safe, PgConnFail` ) )
