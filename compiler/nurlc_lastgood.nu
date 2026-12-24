@@ -22039,7 +22039,10 @@ unsafe @ eng_byte s w i k → i {
                 : i hp ( he_path he )
                 : i l ( he_loan he )
                 ? & & & == ( ep_len hp ) + bl 1 == ( ep_parent hp ) base ( ee_is_cap ( ep_last hp ) ) == 0 & ( ee_bits ( ep_last hp ) ) EE_FN {
-                    ? & == ( el_kind l ) LK_HANDLE ! & ret == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM {
+                    // (…or that its environment took over where it was made:
+                    // the copy has one of its own, and running it leaves the
+                    // other's)
+                    ? & | == ( el_kind l ) LK_HANDLE == ( el_kind l ) LK_SHARE ! & ret == ( fv_kind ( pl_var ( el_place l ) ) ) VK_PARAM {
                         : i cty ( efp_ty f ( ee_cap_no ( ep_last hp ) ) )
                         ? & != cty ET_NONE | ( et_copyable cty ) == ( et_kind cty ) EK_CLOSURE {
                             // (a captured closure is copied as any closure kept is)
@@ -23942,6 +23945,41 @@ unsafe @ eng_byte s w i k → i {
     ( wv_drop cl ) ( wv_drop pls )
 }
 
+// An effect (`t`, a summary's) of a closure's body on a part of a capture that
+// is a view is one on what that views. Asked where the captured value is the
+// environment's own (it took it over, or is a kept copy of a closure that
+// has): the binding it came from says nothing of it.
+@ clo_own_views i st i held i base i caps i capl i t i line → v {
+    : i pk ( tp_at t 3 0 )
+    : i path ( tp_at t 3 1 )
+    ? | == path 0 == held 0 { ^ v } {}
+    : ~ i k 0
+    ~ < k ( wv_len caps ) {
+        ? && == ( wv_at caps k ) pk != ( el_kind ( wv_at capl / k 2 ) ) LK_SHARE { ^ v } {}
+        = k + k 2
+    }
+    : i cp ( ep_child base ( ee_cap pk ) )
+    : i n ( ep_len cp )
+    = k 0
+    ~ < k ( sq_len held ) {
+        : i he ( sq_at held k )
+        : i hp ( he_path he )
+        : i l ( he_loan he )
+        ? && && > ( ep_len hp ) n ( ep_prefix cp hp ) && ( el_is_loan l ) == ( el_kind l ) LK_VIEW {
+            : i rest ( ep_drop hp n )
+            : i q ( el_place l )
+            ? && && < ( ep_len rest ) ( ep_len path ) ( ep_prefix rest path ) && >= ( pl_var q ) 0 != 0 ( st_av st ( pl_var q ) ) {
+                : i below ( ep_drop path ( ep_len rest ) )
+                ( eng_effect st ( pl_make ( pl_var q ) ( ep_take ( ep_cat ( pl_path q ) below ) PATH_MAX ) ) ( tp_at t 3 2 ) line 0 )
+                // (…and in the payloads below the view's place its cut left
+                // out, AGORA-1122)
+                ? != 0 g_el_ndeep { ( eng_effect_deep st ( el_deep l ) below ( tp_at t 3 2 ) line q ) } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+}
+
 @ run_closures i st i held i wk i wa i line → v {
     ( check_live st 0 held wk wa line )
     ? ! ( held_has_clo held ) { ^ } {}
@@ -24057,6 +24095,7 @@ unsafe @ eng_byte s w i k → i {
                 : i t ( sm_at f SM_EFFECTS e )
                 : i pk ( tp_at t 3 0 )
                 ? < pk ncap {
+                    ( clo_own_views st held base caps capl t line )
                     = k 0
                     ~ < k ( wv_len caps ) {
                         // (what the env took over is its own: the body
@@ -24087,13 +24126,7 @@ unsafe @ eng_byte s w i k → i {
                                 // place its cut left out, AGORA-1122)
                                 ? != 0 g_el_ndeep { ( eng_effect_deep st ( el_deep ( wv_at capl / k 2 ) ) ( tp_at t 3 1 ) ( tp_at t 3 2 ) line place ) } {}
                             }
-                        } {
-                            // (…but through a view it holds, what that views)
-                            ? && && == ( wv_at caps k ) pk != ( tp_at t 3 1 ) 0 != held 0 {
-                                : i place ( wv_at caps + k 1 )
-                                ( eng_effect_in_views st ( pl_var place ) ( held_sub held ( ep_child base ( ee_cap pk ) ) ) ( tp_at t 3 1 ) ( tp_at t 3 2 ) line 0 ( pl_path place ) )
-                            } {}
-                        }
+                        } {}
                         = k + k 2
                     }
                 } {}

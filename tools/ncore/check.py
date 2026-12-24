@@ -4902,7 +4902,9 @@ class FnCheck:
             for hp, l in held:
                 if hp[:n] != base or len(hp) != n + 1 or not hp[n].startswith("^") or hp[n] == "^f":
                     continue
-                if l not in self.loans or self.loans[l][1] != "handle":
+                # (…or that its environment took over where it was made: the
+                # copy has one of its own, and running it leaves the other's)
+                if l not in self.loans or self.loans[l][1] not in ("handle", "share"):
                     continue
                 if ret and self.loans[l][0][0] in self.pidx:
                     continue
@@ -4994,6 +4996,19 @@ class FnCheck:
                         break
             for (k, path, eff) in sm["effects"]:
                 if k < ncap:
+                    # (what the capture's value views, where the value is the
+                    # environment's own: a change of a part of it that is a
+                    # view is one of what that views)
+                    if path and all(self.loans[cl][1] == "share" for cl in caploans.get(k, ())):
+                        for hp, l in av.held:
+                            if (hp[:n] == base and len(hp) > n + 1 and hp[n] == f"^{k}" and l in self.loans
+                                    and self.loans[l][1] == "view" and len(hp) - n - 1 < len(path)
+                                    and prefix(hp[n + 1:], tuple(path))):
+                                q = self.loans[l][0]
+                                if q[0] >= 0 and q[0] in st.vals:
+                                    rest = tuple(path)[len(hp) - n - 1:]
+                                    self.effect(st, (q[0], (q[1] + rest)[:PATH_MAX]), eff, line, 0, weak)
+                                    self.effect_deep(st, self.deep.get(l), rest, eff, line, q)
                     for place, pdt, cl in zip(caps.get(k, ()), capdeep.get(k, ()), caploans.get(k, ())):
                         # (what the env took over is its own: the body changes
                         # that, and nothing of the binding it came from, whose
@@ -5001,10 +5016,6 @@ class FnCheck:
                         # another handle may reach)
                         if self.loans[cl][1] == "share":
                             ty = self.ty_of_place(place)
-                            # (…but through a view it holds, what that views)
-                            if path:
-                                self.effect_in_views(st, place[0], hsub(av.held, base + (f"^{k}",)), tuple(path), eff,
-                                                     line, 0, weak, tuple(place[1]))
                             if ty is not None and not self.T.shared_in(ty):
                                 continue
                         cur = st.vals.get(place[0])
