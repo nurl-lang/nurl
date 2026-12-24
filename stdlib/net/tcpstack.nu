@@ -121,7 +121,7 @@ $ `stdlib/std/heap.nu`
     i gen  // bumped on every reuse of this slot
     b used
     b passive  // arrived through a listener
-    i listener  // index of the listener that spawned it, or -1
+    i listener  // the listener in whose `pending` it waits, or -1
     i armed  // the deadline its entry in `timers` stands for, 0 when it has none
 }
 
@@ -148,6 +148,7 @@ $ `stdlib/std/heap.nu`
     ( Vec ( Box TConn ) ) conns  // a block each, so a slot's address stays put
     ( Vec i ) free  // the slots of `conns` not in use
     ( HashMap ConnKey i ) by_key
+    b keyed  // `by_key` has them all: the process has a hash key
     ( Heap ConnTimer ) timers
     ( Vec ( Box TListener ) ) listeners
     i iss  // initial send sequence, advanced per connection
@@ -183,6 +184,7 @@ $ `stdlib/std/heap.nu`
     = . ts conns ( vec_new [( Box TConn )] )
     = . ts free ( vec_new [i] )
     = . ts by_key ( map_new [ConnKey i] )
+    = . ts keyed F
     = . ts timers ( heap_new [ConnTimer] )
     = . ts listeners ( vec_new [( Box TListener )] )
     = . ts iss iss_seed
@@ -242,10 +244,23 @@ $ `stdlib/std/heap.nu`
 @ __ck_end i ip i port → i { ^ | << ip 16 port }
 
 @ __ck_find * TcpStackImpl ts ConnKey k → i {
+    ? ! . ts keyed { ^ ( __ck_scan ts k ) } {}
     ^ ?? ( map_get [ConnKey i] . ts by_key k \ ConnKey x → i { ^ ( __ck_hash x ) } \ ConnKey a ConnKey b → b { ^ ( __ck_eq a b ) } ) {
         T idx → idx
         F _ → -1
     }
+}
+
+// Without a hash key every connection is looked at.
+@ __ck_scan * TcpStackImpl ts ConnKey k → i {
+    : i n ( vec_len [( Box TConn )] . ts conns )
+    : ~ i idx 0
+    ~ < idx n {
+        : *TConn c ( __tconn_ptr ts idx )
+        ? && . c used ( __ck_eq ( __conn_key c ) k ) { ^ idx } {}
+        = idx + idx 1
+    }
+    ^ -1
 }
 
 // (The peer chooses its half: the hash is the process's own.)
@@ -258,8 +273,22 @@ $ `stdlib/std/heap.nu`
 }
 
 // Connection `idx` has its four-tuple, which no other has: segments find it from
-// here on.
+// here on. Where the system had no randomness for the process's hash key, all
+// go into the map as soon as it has.
 @ __conn_named * TcpStackImpl ts i idx → v {
+    ? . ts keyed { ( __ck_put ts idx ) ^ } {}
+    ? ! ( hash_untrusted_ready ) { ^ } {}
+    = . ts keyed T
+    : i n ( vec_len [( Box TConn )] . ts conns )
+    : ~ i k 0
+    ~ < k n {
+        : *TConn c ( __tconn_ptr ts k )
+        ? . c used { ( __ck_put ts k ) } {}
+        = k + k 1
+    }
+}
+
+@ __ck_put * TcpStackImpl ts i idx → v {
     : ConnKey k ( __conn_key ( __tconn_ptr ts idx ) )
     : ?i _old ( map_set [ConnKey i] . ts by_key k idx \ ConnKey x → i { ^ ( __ck_hash x ) } \ ConnKey a ConnKey b → b { ^ ( __ck_eq a b ) } )
 }
@@ -298,11 +327,30 @@ $ `stdlib/std/heap.nu`
     ^ -1
 }
 
+@ __ck_drop * TcpStackImpl ts ConnKey k → v {
+    : ?i _gone ( map_remove [ConnKey i] . ts by_key k \ ConnKey x → i { ^ ( __ck_hash x ) } \ ConnKey a ConnKey b → b { ^ ( __ck_eq a b ) } )
+}
+
+// A connection that ends before anybody accepted it is no longer to be had
+// from its listener, which knows it by a slot that is another's soon.
+@ __pending_leave * TcpStackImpl ts * TConn c i idx → v {
+    ? < . c listener 0 { ^ } {}
+    : *TListener l ( __tlisten_ptr ts . c listener )
+    = . c listener -1
+    : i n ( vec_len [i] . l pending )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( vec_at [i] . l pending k ) idx { : ?i _it ( vec_remove [i] . l pending k ) ^ } {}
+        = k + k 1
+    }
+}
+
 @ __conn_release * TcpStackImpl ts i idx → v {
     : *TConn c ( __tconn_ptr ts idx )
     ? == # i c 0 { ^ } {}
     ? ! . c used { ^ } {}
-    : ?i _gone ( map_remove [ConnKey i] . ts by_key ( __conn_key c ) \ ConnKey x → i { ^ ( __ck_hash x ) } \ ConnKey a ConnKey b → b { ^ ( __ck_eq a b ) } )
+    ( __pending_leave ts c idx )
+    ? . ts keyed { ( __ck_drop ts ( __conn_key c ) ) } {}
     // The slot gives its Tcb up (dropped here) and keeps a null one.
     = . c tcb @ Tcb { ( shared_null [TcbImpl] ) }
     = . c used F
@@ -394,6 +442,7 @@ $ `stdlib/std/heap.nu`
     : *TcpStackImpl ts ( __TcpStack_ptr ts__h )
     : *TListener l ( __tlisten_ptr ts idx )
     ? == # i l 0 { ^ } {}
+    ~ waiting . l pending { : *TConn c ( __tconn_ptr ts waiting ) = . c listener -1 }
     ( vec_clear [i] . l pending )
     = . l used F
 }
@@ -408,6 +457,7 @@ $ `stdlib/std/heap.nu`
     ? == 0 ( vec_len [i] . l pending ) { ^ -1 } {}
     : i c ?? ( vec_get [i] . l pending 0 ) { T v → v F → -1 }
     ( vec_remove [i] . l pending 0 )
+    ? >= c 0 { : *TConn taken ( __tconn_ptr ts c ) = . taken listener -1 } {}
     ^ c
 }
 

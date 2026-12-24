@@ -260,7 +260,8 @@ $ `stdlib/std/mmap.nu`
 // `link`: from _ZIP_SCAN entries on, zip_find goes by hash chains (__zip_link).
 // Entry k stands in for bucket k: the low half of its link is the first entry
 // of that bucket, the high half the next one of the chain entry k is on (both
-// as number + 1, 0 for none).
+// as number + 1, 0 for none). In a process that gets no randomness for its
+// hash key an archive is opened without chains, and `linked` says so.
 
 // From this many entries on a name is looked for by its hash.
 : i _ZIP_SCAN 32
@@ -268,6 +269,7 @@ $ `stdlib/std/mmap.nu`
 : ZipArchiveImpl {
     i count
     ( Vec i ) entries
+    b linked
     MappedFile src
 }
 
@@ -426,8 +428,9 @@ $ `stdlib/std/mmap.nu`
     ? bad {
         ^ @ !ZipArchive ZipErr { F ZipBadArchive }
     } {}
-    ? >= count _ZIP_SCAN { ( __zip_link p ents count ) } {}
-    ^ @ !ZipArchive ZipErr { T @ ZipArchive { ( arc_new [ZipArchiveImpl] @ ZipArchiveImpl { count ents m } ) } }
+    : b linked && >= count _ZIP_SCAN ( hash_untrusted_ready )
+    ? linked { ( __zip_link p ents count ) } {}
+    ^ @ !ZipArchive ZipErr { T @ ZipArchive { ( arc_new [ZipArchiveImpl] @ ZipArchiveImpl { count ents linked m } ) } }
 }
 
 @ zip_name_at ZipArchive a i idx → ?String {
@@ -493,7 +496,7 @@ $ `stdlib/std/mmap.nu`
     : i nlen ( slice_len [u] want )
     : ( Slice u ) p ( mapped_bytes . ( arc_get [ZipArchiveImpl] . a a ) src )
     : i count ( zip_count a )
-    ? >= count _ZIP_SCAN {
+    ? . ( arc_get [ZipArchiveImpl] . a a ) linked {
         : ~ i at & ( __zip_entry a & ( hash_untrusted_bytes want ) ( __zip_mask count ) 7 ) 0xFFFFFFFF
         ~ != at 0 {
             : i e - at 1

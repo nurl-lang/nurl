@@ -5,6 +5,11 @@
   still in use was given out again: both connections then got the first one's
   segments. `tstack_connect` takes the next port that is free for that peer, and
   answers -1 when the caller names one that is not.
+- **`tstack_accept` does not offer a connection that has ended**
+  (AGORA-1426). One that was reset before anybody accepted it stayed in its
+  listener's line by its slot number, held a place there, and once the slot was
+  taken again `accept` gave out that other connection, a different peer's or
+  another listener's.
 
 ### Performance
 

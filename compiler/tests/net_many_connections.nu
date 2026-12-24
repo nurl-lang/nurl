@@ -181,5 +181,36 @@ $ `stdlib/net/tcpstack.nu`
     : ( Vec u ) got ( vec_new [u] )
     : i _r ( tstack_read d ( tstack_accept d l2 ) got 100 now ( pktbuf_new ) )
     ( nurl_println ? == ( vec_len [u] got ) ( vec_len [u] t ) `after a reset: taken again` `after a reset: not to be had` )
+
+    // One that ends before it is accepted leaves the line, and its slot, taken
+    // again by a connection to another door, is not offered in its place.
+    : i l3 ( tstack_listen d ( ip_b ) 82 2 )
+    : i l4 ( tstack_listen d ( ip_b ) 83 2 )
+    : PktBuf w1 ( pktbuf_new )
+    : i gone ( tstack_connect c ( ip_b ) 82 0 now w1 )
+    ( settle c d w1 ( pktbuf_new ) now 0 x )
+    : PktBuf w2 ( pktbuf_new )
+    ( tstack_abort c gone now w2 )
+    ( settle c d w2 ( pktbuf_new ) now 0 x )
+    : PktBuf w3 ( pktbuf_new )
+    : i other ( tstack_connect c ( ip_b ) 83 0 now w3 )
+    ( settle c d w3 ( pktbuf_new ) now 0 x )
+    ( nurl_println ? < ( tstack_accept d l3 ) 0 `reset before it was accepted: gone` `reset before it was accepted: somebody else's` )
+    : i door ( tstack_accept d l4 )
+    ( nurl_println ? && >= door 0 == ( tstack_conn_peer_port d door ) ( tstack_conn_local_port c other ) `the other door: its own` `the other door: lost` )
+    // … nor does it take a place from those that wait.
+    = k 0
+    ~ < k 5 {
+        : PktBuf w ( pktbuf_new )
+        : i it ( tstack_connect c ( ip_b ) 82 0 now w )
+        ( settle c d w ( pktbuf_new ) now 0 x )
+        ? < k 4 {
+            : PktBuf w4 ( pktbuf_new )
+            ( tstack_abort c it now w4 )
+            ( settle c d w4 ( pktbuf_new ) now 0 x )
+        } {}
+        = k + k 1
+    }
+    ( nurl_println ? >= ( tstack_accept d l3 ) 0 `after four that gave up: the fifth is let in` `after four that gave up: no room` )
     ^ 0
 }
