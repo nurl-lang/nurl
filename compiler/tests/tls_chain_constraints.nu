@@ -5,7 +5,8 @@
 // system's store. And a server's own certificate, trusted by itself, is that one
 // alone: another with the same name and key can say it is any host.
 //
-// The ROOT… certificates have one name and one key.
+// The ROOT… certificates have one name and one key; ROLLED is the same CA with a
+// new key, signed with the old one, which a path length does not count.
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
@@ -14,6 +15,7 @@ $ `stdlib/ext/env.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/pkey.nu`
+$ `stdlib/std/time.nu`
 $ `stdlib/std/tls_verify.nu`
 
 : s ROOT `-----BEGIN CERTIFICATE-----
@@ -114,6 +116,43 @@ ANI9IlL5T5h8N9o0RU2xQ3Q0Ef3wDlRcoTbv4Lj5G1IS
 -----END CERTIFICATE-----
 `
 
+: s ROLLED `-----BEGIN CERTIFICATE-----
+MIIBdjCCARugAwIBAgIUCD48zGafNtxFf4eEnAivRWXxebUwCgYIKoZIzj0EAwIw
+DzENMAsGA1UEAwwEUm9vdDAgFw0yNjEyMjQwODIyMTlaGA8yMTI2MTEzMDA4MjIx
+OVowDzENMAsGA1UEAwwEUm9vdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABCxg
+y19DdQmTrqzrjVDgqr4mv6Fx8eUn9WNlCj/P7p/YJp3YYZ+U8PTtOtRaQg7/ds+g
+6Mu3gYpND/LeYQt3a7OjUzBRMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFK47
+5S2tUjWo1PZrq257JJKPTc/uMB8GA1UdIwQYMBaAFFL4z4O84R+KJUShwpUQq3pP
+RjQDMAoGCCqGSM49BAMCA0kAMEYCIQDcTfi6B3ET2mk1VVmIqeN6M4XBPyMmwfH6
+NkOC39FtHQIhAOmETSAK9E8NdHQ3XoC4QhefC7IawSVbxHqt4hFBPk9p
+-----END CERTIFICATE-----
+`
+
+: s LEAF_OF_ROLLED `-----BEGIN CERTIFICATE-----
+MIIBiTCCAS+gAwIBAgIUKnQwKTXP09otPZ4FsHT13VdvDbQwCgYIKoZIzj0EAwIw
+DzENMAsGA1UEAwwEUm9vdDAgFw0yNjEyMjQwODIyMTlaGA8yMTI2MTEzMDA4MjIx
+OVowETEPMA0GA1UEAwwGc2VydmVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE
+lpbubwNqT26PCqMBbJ2s/KVKYsH1TrSpneRb+N19/yQAW1Olh/2i6XS//zLl4iav
+WbryfwmIBxUVLA98FYL0qaNlMGMwCQYDVR0TBAIwADAWBgNVHREEDzANggtkYi5p
+bnRlcm5hbDAdBgNVHQ4EFgQU7QJgLet0zRpdjl9jJnkZv/51hO0wHwYDVR0jBBgw
+FoAUrjvlLa1SNajU9murbnskko9Nz+4wCgYIKoZIzj0EAwIDSAAwRQIgCRxKVJ9W
+CCr4vzmU3a7D5FmGcuO1GQaHDnOBxnh4fQwCIQDP8tHpvflJJaXjDjjva4RQz9YL
+FlkqVR+xoOJg/J9KHg==
+-----END CERTIFICATE-----
+`
+
+: s MIDDLE_OF_ROLLED `-----BEGIN CERTIFICATE-----
+MIIBdjCCAR2gAwIBAgIUKnQwKTXP09otPZ4FsHT13VdvDbUwCgYIKoZIzj0EAwIw
+DzENMAsGA1UEAwwEUm9vdDAgFw0yNjEyMjQwODIyMTlaGA8yMTI2MTEzMDA4MjIx
+OVowETEPMA0GA1UEAwwGTWlkZGxlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE
+WaidbxfH9qEUcdvWCe1+Dor4TgJ31aEGzhBldGaFhaF1TAcXE3I20MkIB3pdOard
+OA9LMHqdw2tp2gGeHL14raNTMFEwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU
+OBlYDJT+vcmyT24dBpzOktcD6I8wHwYDVR0jBBgwFoAUrjvlLa1SNajU9murbnsk
+ko9Nz+4wCgYIKoZIzj0EAwIDRwAwRAIgPALDQN3eqRtzUEUyqaUYcoWl2LEusaSd
+/tfKIgDf/lsCIEYzoYYrBBVzdv6NfvoIjJtyhgclgLLIhcxOUgjRdbWE
+-----END CERTIFICATE-----
+`
+
 @ say s label i got i want → v {
     ( nurl_print label )
     ? == got want { ( nurl_print `: ok\n` ) } { ( nurl_print `: FAILED, ` ) ( nurl_print ( nurl_str_int got ) ) ( nurl_print `\n` ) }
@@ -154,7 +193,8 @@ ANI9IlL5T5h8N9o0RU2xQ3Q0Ef3wDlRcoTbv4Lj5G1IS
 // …and with that root in the system's store.
 @ stored s root ( Vec u ) presented → i {
     : String file ( env_temp_dir )
-    ( string_push_str file `/nurl_tls_chain_constraints.pem` )
+    ( string_push_str file `/nurl_tls_chain_constraints_` )
+    ( string_push_int file ( monotonic_ns ) )
     ?? ( write_file ( string_data file ) root ) { T _ → {} F _ → { ^ -1 } }
     ?? ( env_set `SSL_CERT_FILE` ( string_data file ) ) { T _ → {} F _ → { ^ -2 } }
     : i rc ( tls_chain_verify presented 1 `db.internal` )
@@ -179,6 +219,10 @@ ANI9IlL5T5h8N9o0RU2xQ3Q0Ef3wDlRcoTbv4Lj5G1IS
     ( say `…sent along` ( under ROOT_PATH_0 one_root host ) 0 )
     ( say `…a CA between` ( under ROOT_PATH_0 two host ) 5 )
     ( say `…another of its name and key sent along` ( under ROOT_PATH_0 two_root host ) 5 )
+    : ( Vec u ) rolled ( chain LEAF_OF_ROLLED ROLLED `` )
+    ( say `…the same CA with a new key between` ( under ROOT_PATH_0 rolled host ) 0 )
+    ( say `…sent along` ( under ROOT_PATH_0 ( chain LEAF_OF_ROLLED ROLLED ROOT_PATH_0 ) host ) 0 )
+    ( say `…and another CA below that` ( under ROOT_PATH_0 ( chain LEAF_OF_MIDDLE MIDDLE_OF_ROLLED ROLLED ) host ) 5 )
     ( say `not a CA` ( under ROOT_NOT_A_CA one host ) 5 )
     ( say `…another of its name and key sent along` ( under ROOT_NOT_A_CA one_root host ) 5 )
     ( say `the server's own as the root` ( under LEAF one host ) 0 )
@@ -188,5 +232,7 @@ ANI9IlL5T5h8N9o0RU2xQ3Q0Ef3wDlRcoTbv4Lj5G1IS
     ( say `…path length 0, the server's own below it` ( stored ROOT_PATH_0 one ) 0 )
     ( say `…a CA between` ( stored ROOT_PATH_0 two ) 5 )
     ( say `…another of its name and key sent along` ( stored ROOT_PATH_0 two_root ) 5 )
+    ( say `…the same CA with a new key between` ( stored ROOT_PATH_0 rolled ) 0 )
+    ( say `…sent along` ( stored ROOT_PATH_0 ( chain LEAF_OF_ROLLED ROLLED ROOT_PATH_0 ) ) 0 )
     ^ 0
 }
