@@ -22168,6 +22168,18 @@ unsafe @ eng_byte s w i k → i {
     ^ T
 }
 
+// Is `vid` a `: ~` name of one whole payload, of an option or a result that a local
+// owns outright?
+@ __eng_names_payload i st i vid → b {
+    : i av ( st_av st vid )
+    ? | == av 0 ! ( __eng_nc_name vid ) { ^ F } {}
+    ? || || || != ( av_own av ) OW_L ( av_call av ) != ( sq_len ( av_alias av ) ) 1 != ( sq_len ( av_loans av ) ) 1 { ^ F } {}
+    : i a ( sq_at ( av_alias av ) 0 )
+    ? || == ( pl_path a ) 0 ! ( __eng_arm_payload st vid a ) { ^ F } {}
+    : i rv ( st_av st ( pl_var a ) )
+    ^ && && == ( fv_kind ( pl_var a ) ) VK_LOCAL != rv 0 && == ( av_own rv ) OW_O == ( av_loans rv ) 0
+}
+
 @ __eng_lent_part i st i vid b all → b {
     : i av ( st_av st vid )
     ? | == av 0 != ( fv_kind vid ) VK_LOCAL { ^ F } {}
@@ -22187,11 +22199,11 @@ unsafe @ eng_byte s w i k → i {
         ? ! whole { ^ F } {}
         = k 0
     } {}
-    ~ < k ( sq_len al ) { ? || && != ( pl_path ( sq_at al k ) ) 0 ! ( __eng_arm_payload st vid ( sq_at al k ) ) && all ( __eng_whole_kept own al ( pl_var ( sq_at al k ) ) ) { ^ T } {} = k + k 1 }
+    ~ < k ( sq_len al ) { ? || && != ( pl_path ( sq_at al k ) ) 0 | all ! ( __eng_arm_payload st vid ( sq_at al k ) ) && all ( __eng_whole_kept own al ( pl_var ( sq_at al k ) ) ) { ^ T } {} = k + k 1 }
     = k 0
     ~ < k ( sq_len ls ) {
         : i l ( sq_at ls k )
-        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE || && != ( pl_path ( el_place l ) ) 0 ! ( __eng_arm_payload st vid ( el_place l ) ) && all ( __eng_whole_kept own al ( pl_var ( el_place l ) ) ) { ^ T } {}
+        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE || && != ( pl_path ( el_place l ) ) 0 | all ! ( __eng_arm_payload st vid ( el_place l ) ) && all ( __eng_whole_kept own al ( pl_var ( el_place l ) ) ) { ^ T } {}
         = k + k 1
     }
     ^ F
@@ -22623,14 +22635,23 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
+// Is `vid` a `: ~` local of a type with no copy?
+@ __eng_nc_name i vid → b {
+    ? | != ( fv_kind vid ) VK_LOCAL ! ( fv_mut vid ) { ^ F } {}
+    : i ty ( fv_ty vid )
+    ^ && && != ty ET_NONE ! ( et_is_view ty ) && ( et_owning ty ) ! ( et_copyable ty )
+}
+
 // Binding `vid`, about to be handed on, is one of a join: on the runs it holds
 // what an arm selected of an owner by name, that value goes with it, as it
 // does where the join is handed on itself - the owner is moved on some paths.
 // (A `: ~` binding borrows a local, and gives a copy; a `sink` parameter goes
 // with it all the same, eng_sinks_go. A field an arm selected is copied there.) What takes the value over borrows
 // nothing of them. Answers which owners went, theirs in turn included (a set).
+// (…and so it does with a `: ~` name of a value with no copy, given another on
+// some runs: on the others it goes on with the one it is a name of.)
 @ eng_owners_given i st i vid i line → i {
-    : b bound ( fx_has vid FX_JOIN_BOUND )
+    : b bound | ( fx_has vid FX_JOIN_BOUND ) ( __eng_nc_name vid )
     ? && ! bound ! ( fx_has vid FX_JOIN_LENT ) { ^ 0 } {}
     : i av ( st_av st vid )
     ? || == av 0 != ( av_own av ) OW_O { ^ 0 } {}
@@ -22850,7 +22871,7 @@ unsafe @ eng_byte s w i k → i {
     ? || ( fx_has vid FX_JOIN_BOUND ) ( fx_has vid FX_JOIN_LENT ) {
         ( eng_lent_given st vid 0 line )
         ( eng_owners_given st vid line )
-    } {}
+    } { ? && == ( st_own st vid ) OW_O ( __eng_nc_name vid ) { ( eng_owners_given st vid line ) } {} }
     ^ ( move_out st vid line )
 }
 
@@ -23236,7 +23257,9 @@ unsafe @ eng_byte s w i k → i {
                                         ^ av
                                     } {}
                                     ? & & stored ! is_ret ( eng_maybe_lent st vid ) { ( eng_maybe_lent_err line vid ( eng_what wk wa ) F ) } {}
-                                    ? && || stored named != dest_ty ET_NONE { ( eng_owners_given st vid line ) } {}
+                                    // (A second name given on to another by `:` or `=` is
+                                    // one more name: what owns the value keeps it.)
+                                    ? && || stored && named || ( fx_has vid FX_JOIN_BOUND ) ( fx_has vid FX_JOIN_LENT ) != dest_ty ET_NONE { ( eng_owners_given st vid line ) } {}
                                     // (what an arm of the join handed back names goes
                                     // with it, a binding with what that selected)
                                     : i went ? && is_ret == vkind VK_TEMP ( eng_arms_go st av line wk wa ) 0
@@ -28916,8 +28939,18 @@ unsafe @ eng_byte s w i k → i {
         : i takes ( wv_new )
         ~ < i n {
             : i op ( wv_at ops i )
-            : i src ? && && ( op_is_place op ) == ( pl_path op ) 0 ? != 0 & ( efp_flags f i ) 8 ( sm_has f SM_GIVES ( tp2 i 0 ) ) && != 0 & ( efp_flags f i ) CORE_VF_FLAGCAP ( sm_has f SM_CONSUMES i ) ( takeover_source st ( pl_var op ) ) -1
-            ? >= src 0 { ( wv_push takes ( pl_var op ) ) ( wv_push takes src ) } {}
+            ? && && ( op_is_place op ) == ( pl_path op ) 0 ? != 0 & ( efp_flags f i ) 8 ( sm_has f SM_GIVES ( tp2 i 0 ) ) && != 0 & ( efp_flags f i ) CORE_VF_FLAGCAP ( sm_has f SM_CONSUMES i ) {
+                : i vid ( pl_var op )
+                : i src ( takeover_source st vid )
+                ? >= src 0 { ( wv_push takes vid ) ( wv_push takes src ) } {
+                    // (…and one of the payload a match took out of an option or a
+                    // result, which goes with it, as where that name is handed on)
+                    ? && ( __eng_names_payload st vid ) ( take_payload st ( st_av st vid ) line T ) {
+                        ( st_put st vid ( av_make OW_O 0 0 ( av_held ( st_av st vid ) ) F ) )
+                        ? >= g_io_took 0 { ( wv_push g_io_took vid ) } {}
+                    } {}
+                }
+            } {}
             = i + i 1
         }
         // (…which ends every other name of it, as any move does)

@@ -2180,11 +2180,23 @@ class FnCheck:
         # (a parameter keeps the value a binding holds whole, unless it is a
         # `sink`; what names one local was given its value where it was
         # bound - codegen moves the drop flag -, what a join chose was not)
-        lent = lambda p: (p[1] and not self.arm_payload(st, vid, p)) or (always and (
+        lent = lambda p: (p[1] and (always or not self.arm_payload(st, vid, p))) or (always and (
             self.fn.modes[self.pidx[p[0]]] != "sink" if p[0] in self.pidx
             else av.own == "O" or len(av.alias) > 1))
         return (any(lent(a) for a in av.alias)
                 or any(l in self.loans and self.loans[l][1] == "handle" and lent(self.loans[l][0]) for l in av.loans))
+
+    def names_payload(self, st, vid):
+        """Is `vid` a `: ~` name of one whole payload, of an option or a result
+        that a local owns outright?"""
+        av = st.vals.get(vid)
+        if (av is None or not self.nc_name(vid) or av.own != "L" or av.call or len(av.alias) != 1
+                or len(av.loans) != 1):
+            return False
+        (a,) = av.alias
+        root = st.vals.get(a[0])
+        return bool(a[1] and self.arm_payload(st, vid, a) and self.fn.vars[a[0]].kind == "local"
+                    and root is not None and root.own == "O" and not root.loans)
 
     def arm_payload(self, st, vid, place):
         """Is `place` the payload of an option or a result this function has,
@@ -2316,6 +2328,12 @@ class FnCheck:
                 self.take_payload(st, AV("L", (), {a}, av.held), line)
         return out
 
+    def nc_name(self, vid):
+        """Is `vid` a `: ~` local of a type with no copy?"""
+        v = self.fn.vars[vid]
+        return (v.kind == "local" and v.mut and v.ty is not None and v.ty[0] not in VIEW_TYPES
+                and self.T.owning(v.ty) and not self.T.copyable(v.ty))
+
     def owners_given(self, st, vid, line):
         """Binding `vid`, about to be handed on, is one of a join: on the runs
         it holds what an arm selected of an owner by name, that value goes
@@ -2324,9 +2342,11 @@ class FnCheck:
         copy; a `sink` parameter goes with it all the same, sinks_go.  A field
         an arm selected is copied there.)  What takes the value over borrows
         nothing of them.  Answers which owners went, theirs in turn
-        included."""
+        included.  (…and so it does with a `: ~` name of a value with no
+        copy, given another on some runs: on the others it goes on with the
+        one it is a name of.)"""
         av = st.vals.get(vid)
-        bound = vid in self.join_bound
+        bound = vid in self.join_bound or self.nc_name(vid)
         if av is None or av.own != "O" or not bound and vid not in self.join_lent:
             return set()
         gone = set()
@@ -2713,7 +2733,9 @@ class FnCheck:
                     return av
                 if stored and not is_ret and self.maybe_lent(st, vid):
                     self.err(line, f"{what}: a borrowed value would have to be copied here, and it cannot be copied")
-                if (stored or named) and dest_ty is not None:
+                # (a second name given on to another by `:` or `=` is one more
+                # name: what owns the value keeps it)
+                if (stored or named and (vid in self.join_bound or vid in self.join_lent)) and dest_ty is not None:
                     self.owners_given(st, vid, line)
                 # (what an arm of the join handed back names goes with it, a
                 # binding with what that selected)
@@ -5118,6 +5140,11 @@ class FnCheck:
                     src = self.takeover_source(st, op[1])
                     if src is not None:
                         takes.append((op[1], src))
+                    elif self.names_payload(st, op[1]) and self.take_payload(st, st.vals[op[1]], line):
+                        # (...and one of the payload a match took out of an
+                        # option or a result, which goes with it, as where
+                        # that name is handed on)
+                        st.vals[op[1]] = AV("O", (), (), st.vals[op[1]].held)
             for _, src in takes:
                 # (...which ends every other name of it, as any move does)
                 own = st.vals[src].own
