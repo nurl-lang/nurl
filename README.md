@@ -80,7 +80,88 @@ nurl hello.nu               # in a source checkout: ./nurl.sh hello.nu, or .\nur
 ./hello                     # on Windows: .\hello.exe
 ```
 
-`nurl` compiles the file to LLVM IR with `nurlc`, then lowers and links it into an executable named after the source file (`hello`, or `hello.exe` on Windows). The tutorial at <https://nurl-lang.org/docs/tutorial> continues from here.
+`nurl` compiles the file to LLVM IR with `nurlc`, then lowers and links it into an executable named after the source file (`hello`, or `hello.exe` on Windows). The first build after an install also builds the bundled C library and takes longer than the ones after it.
+
+A program with a mistake is not built; the message says where it is and what to write:
+
+```nurl expect-error="cannot assign to immutable variable 'n'"
+@ main → i {
+    : i n 5
+    = n 6
+    ^ 0
+}
+```
+
+```text
+bad.nu:3:9: error: cannot assign to immutable variable 'n' (declared at bad.nu:2; add ': ~' there to make it mutable). …
+    = n 6
+        ^
+```
+
+The tutorial at <https://nurl-lang.org/docs/tutorial> continues from here.
+
+---
+
+## First package
+
+A project with a `nurl.toml` can use packages from [reg.nurl-lang.org](https://reg.nurl-lang.org) and has its tests run by `nurlpkg test`:
+
+```bash
+mkdir trend && cd trend
+nurlpkg init trend                     # writes nurl.toml
+nurlpkg add chart --version "^0"       # a library that draws charts in the terminal
+mkdir src tests
+```
+
+`src/trend.nu`:
+
+```nurl
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+$ `deps/chart/src/chart.nu`
+
+@ trend_line ( Vec f ) values → String {
+    : String line ( chart_sparkline values )
+    ( string_push_str line ` ` )
+    ( string_push_int line ( vec_len [f] values ) )
+    ( string_push_str line ` values` )
+    ^ line
+}
+```
+
+`src/main.nu`:
+
+```nurl ignore="imports the file above; the README's steps are run as a package"
+$ `src/trend.nu`
+
+@ main → i {
+    : ( Vec f ) values ( vec_new [f] )
+    ( vec_push [f] values 1.0 )
+    ( vec_push [f] values 3.0 )
+    ( vec_push [f] values 8.0 )
+    ( nurl_println ( string_data ( trend_line values ) ) )
+    ^ 0
+}
+```
+
+`tests/trend_test.nu`, a program that ends with status 0 when it passes:
+
+```nurl ignore="imports src/trend.nu; the README's steps are run as a package"
+$ `src/trend.nu`
+
+@ main → i {
+    : ( Vec f ) none ( vec_new [f] )
+    : String line ( trend_line none )
+    ^ ? ( nurl_str_eq ( string_data line ) ` 0 values` ) 0 1
+}
+```
+
+```bash
+nurlpkg build && ./trend               # fetches chart into deps/, prints ▁▃█ 3 values
+nurlpkg test                           # PASS trend_test
+```
+
+`nurlpkg` writes the versions it chose to `nurl.lock`. Commit that file; leave `deps/` and the built files out. The rest of the package manager: [`docs/TOOLING.md`](docs/TOOLING.md#package-manager-nurlpkg).
 
 ---
 
@@ -101,7 +182,7 @@ The structure is always `OP ARG1 … ARGN`. Types are short keywords: `i` (i64),
 }
 ```
 
-A call is always parenthesised, `( fn args )`; a bare identifier is a name lookup. Bindings are immutable unless declared with `: ~`. The type system is static, inferred and algebraic (sum types with `|`, structs), with no subtyping and no implicit conversions. The normative language reference is [`docs/spec.md`](docs/spec.md).
+A call is always parenthesised, `( fn args )`; a bare identifier is a name lookup. Bindings are immutable unless declared with `: ~`. The type system is static, inferred and algebraic (sum types with `|`, structs), with no subtyping; an integer and a float never convert into each other without a cast. The normative language reference is [`docs/spec.md`](docs/spec.md).
 
 ---
 

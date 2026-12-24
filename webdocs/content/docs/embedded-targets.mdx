@@ -1,80 +1,84 @@
 ---
 title: Unikernels and embedded targets
-description: Freestanding Unikernels (x86_64, AArch64, RISC-V64) and bare-metal microcontrollers (ESP32, RISC-V).
+description: Programs that boot without an operating system, and NURL on ESP32 microcontrollers.
 icon: Microchip
 ---
 
-NURL compiles to target-agnostic LLVM IR, making it straightforward to run without a host operating system — either as a bootable **Unikernel** appliance or directly on bare-metal microcontrollers.
+NURL's LLVM IR names no operating system, so a program can be linked to run without one: as a bootable unikernel image, or on a microcontroller.
 
 ## Unikernels (`x86_64`, `AArch64`, `RISC-V64`)
 
-[`unikernel/`](https://github.com/nurl-lang/nurl/tree/main/unikernel) turns an ordinary `.nu` program into a self-contained, bootable kernel image with no Linux kernel or host userland underneath:
+[`unikernel/`](https://github.com/nurl-lang/nurl/tree/main/unikernel) turns a `.nu` program into a kernel image that contains the program and what it needs, with no Linux underneath. From a source checkout:
 
 ```bash
-./unikernel/build_unikernel.sh app.nu -o app.elf    # x86_64 PVH ELF (QEMU / KVM / Firecracker)
-./unikernel/build_unikernel_arm64.sh app.nu          # ARM64 QEMU virt image
-./unikernel/build_unikernel_riscv64.sh app.nu        # RISC-V64 QEMU virt image
-./unikernel/build_bootable_image.sh app.elf -o app.img  # bootable BIOS + UEFI hybrid image (USB stick)
+./unikernel/build_unikernel.sh app.nu -o app.elf        # x86_64: QEMU microvm, Firecracker, cloud-hypervisor
+./unikernel/run_qemu.sh app.elf                         # boot it
+./unikernel/build_unikernel_arm64.sh app.nu             # AArch64: QEMU virt
+./unikernel/build_unikernel_riscv64.sh app.nu           # RISC-V64: QEMU virt
+./unikernel/build_bootable_image.sh app.elf -o app.img  # a disk or USB image for BIOS and UEFI PCs
 ```
 
-What is inside the unikernel target:
+The AArch64 and RISC-V64 builds use `zig cc`. The playground builds the x86_64 and AArch64 images too, and can boot them for you: `POST /build_unikernel` in [Playground and APIs](./playground-ai.mdx#compilation).
 
-- **`nolibc` + `runtime_bare.c`** — a freestanding C library (including a from-scratch `libm` and `malloc`), cooperative fiber scheduler, and hardware entropy driver (`RDRAND` / `RNDR` / VirtIO-RNG).
-- **Sub-5 ms boot** — enters directly via the PVH ELF note (`x86_64`) or `virt` boot stub (`AArch64` / `RISC-V64`), with optional SMP multi-vCPU wake (`APIC` / `PSCI` / `SBI HSM`).
-- **VirtIO-Net + sans-IO network stack** — `unikernel/net/sockets.nu` implements the standard NURL socket ABI (`tcp_*`, `udp_*`, `dns_*`, TLS 1.3, HTTP/1.1, HTTP/2, MCP) in pure NURL over `stdlib/net/` and `unikernel/drivers/virtionet.nu`.
-- **VirtIO-Blk + FAT12/16/32 & initfs** — read/write persistent block storage (`unikernel/drivers/virtioblk.nu`, `stdlib/fs/fat.nu`, `stdlib/fs/fatfs.nu`) plus baked-in read-only filesystems.
+What the image holds beside your program:
 
-See [`unikernel/README.md`](https://github.com/nurl-lang/nurl/blob/main/unikernel/README.md) for QEMU, Firecracker, and Kubernetes (`unikernel/k8s/`) deployment guides.
+- **A C library and runtime of its own** — `unikernel/nolibc/` and `unikernel/runtime_bare.c`: memory, threads and fibers as coroutines, math functions, and random numbers from the hardware. A machine with no source of randomness stops with a message.
+- **Networking** — the same `tcp_*`, `udp_*` and `dns_*` functions as on an operating system, over a TCP/IP stack written in NURL (`stdlib/net/`) and a VirtIO network driver. HTTP servers and TLS run unchanged.
+- **Files** — a read-only file system built into the image (`--fs dir`), and FAT and ext4 volumes on VirtIO block devices (`--disk`).
+
+There are no processes and no signals. [`unikernel/README.md`](https://github.com/nurl-lang/nurl/blob/main/unikernel/README.md) has the options, the limits and the demos; [`unikernel/k8s/`](https://github.com/nurl-lang/nurl/tree/main/unikernel/k8s) runs an image on Kubernetes.
 
 ## Memory-mapped I/O
 
-[`stdlib/hal/mmio.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/hal/mmio.nu)
-provides the register-level primitives used to build hardware drivers. Each primitive reads or
-writes a 32-bit word at a fixed physical address:
+[`stdlib/hal/mmio.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/hal/mmio.nu) reads and writes device registers, 32 bits at a time, at a physical address:
 
-```nu
-( mmio_read32  i addr )          → i    // load  *(u32*)addr
-( mmio_write32 i addr i32 val )  → v    // store *(u32*)addr = val
-( mmio_set32   i addr i32 mask ) → v    // *(u32*)addr |= mask
-( mmio_clear32 i addr i32 mask ) → v    // *(u32*)addr &= ~mask
+| Call | Effect |
+|---|---|
+| `( mmio_read32 addr )` | the word at `addr`, as an `i` |
+| `( mmio_write32 addr val )` | store the `i32` `val` |
+| `( mmio_set32 addr mask )` | set the bits of the `i32` `mask` |
+| `( mmio_clear32 addr mask )` | clear the bits of the `i32` `mask` |
+
+An address is a plain number the compiler cannot check, so only an `unsafe` function may call these:
+
+```nurl
+$ `stdlib/hal/mmio.nu`
+
+: i GPIO_OUT_SET 0x3FF44008
+
+unsafe @ led_on i pin → v {
+    ( mmio_write32 GPIO_OUT_SET # i32 << 1 pin )
+}
 ```
 
-Because arbitrary physical addresses bypass memory safety, `mmio_*` functions are declared `raw` and must be called from an `unsafe @` driver function. They compile to LLVM's `load volatile` / `store volatile`, so the optimizer never hoists, reorders, or coalesces an MMIO access.
+```nurl expect-error="only an 'unsafe' function"
+$ `stdlib/hal/mmio.nu`
+
+@ poke → v { ( mmio_write32 0x3FF44008 # i32 4 ) }
+```
+
+They compile to volatile loads and stores: the optimizer does not remove, merge or reorder them.
 
 ## ESP32
 
-[`stdlib/hal/esp32.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/hal/esp32.nu)
-is a register-level HAL for the classic ESP32 (Xtensa). You build it
-entirely on `mmio.nu`. There is no ESP-IDF. There is no FFI beyond the
-memory-mapped registers themselves. Register addresses are cross-checked
-against Espressif's technical reference manual.
+[`stdlib/hal/esp32.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/hal/esp32.nu) drives the GPIO pins and the first serial port of the classic ESP32 through its registers. It does not call ESP-IDF:
 
-```nu
-( esp32_gpio_enable_output i mask ) → v   // drive these pins as outputs
-( esp32_gpio_set   i mask ) → v            // set pins high
-( esp32_gpio_clear i mask ) → v            // set pins low
+| Call | Effect |
+|---|---|
+| `( esp32_gpio_enable_output mask )` | make these pins outputs |
+| `( esp32_gpio_set mask )`, `( esp32_gpio_clear mask )` | drive the pins high, low |
+| `( esp32_uart_putc ch )`, `( esp32_uart_puts text )` | write to the serial port; waits for room |
+| `( esp32_uart_getc )` | read a byte from it; waits for one |
 
-( esp32_uart_putc i ch ) → v               // blocking write, UART0
-( esp32_uart_getc )      → i               // blocking read, UART0
-```
+[`examples/esp32/`](https://github.com/nurl-lang/nurl/tree/main/examples/esp32) has a project for each of the two processor families:
 
-Both CPU families on the chip are covered, through two different
-toolchains:
+| Chips | Processor | Toolchain | Example |
+|---|---|---|---|
+| ESP32, S2, S3 | Xtensa | Espressif's clang and ESP-IDF | `idf-blink/`, `idf-uart/`: complete ESP-IDF projects |
+| ESP32-C3, C6, H2 | RISC-V | LLVM's `llc` and `riscv32-esp-elf-gcc` | `blink.nu`: a linked ELF file, not a flash image |
 
-| Chip family | ISA | Toolchain |
-|---|---|---|
-| ESP32 / S2 / S3 (classic) | Xtensa LX6/LX7 | esp-clang + ESP-IDF |
-| ESP32-C3 / C6 / H2 | RISC-V (RV32IMC) | stock LLVM `llc` |
-
-The Xtensa path has been flashed to real ESP32 silicon. It is verified
-over serial. A GPIO blink uses only NURL's register writes. A call
-crosses from C into NURL and back. `examples/esp32/` has both paths.
-`idf-blink/` is a complete ESP-IDF project. All GPIO access is NURL. C
-supplies only `app_main`. `blink.nu` targets the RISC-V chips directly
-through stock LLVM. It needs no vendor fork.
+[`examples/esp32/README.md`](https://github.com/nurl-lang/nurl/blob/main/examples/esp32/README.md) has the build steps.
 
 ## Next
 
-- [Platforms](./platforms) — the rest of NURL's cross-compile targets.
-- Build steps, prerequisites, and both toolchains in full are in
-  [`examples/esp32/README.md`](https://github.com/nurl-lang/nurl/blob/main/examples/esp32/README.md).
+- [Platforms](./platforms.mdx) — every target and its support tier.

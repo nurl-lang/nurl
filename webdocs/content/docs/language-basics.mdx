@@ -39,14 +39,14 @@ There are no block comments.
 
 | Kind | Example |
 |---|---|
-| Integer | `42`, `-7` |
+| Integer | `42`, `-7`, `0xFF` (hexadecimal), `0b101` (binary) |
 | Float | `3.14`, `-2.5e10`, `1.5e-3` |
 | String | `` `hello\n` `` (between backticks) |
 | Boolean | `T`, `F` |
 
 A string literal understands four escapes: `\n`, `\t`, `\r` and `\\`. Any other `\X` stays as the two characters (so `\d` in a regular expression needs no doubling). A string cannot contain a backtick.
 
-A `-` written directly before a digit is part of a negative literal. A `-` followed by a space is binary minus: `- x 5` is `x - 5`, and `- 0 x` negates `x`. There are no hexadecimal literals and no digit separators.
+A `-` written directly before a digit is part of a negative literal. A `-` followed by a space is binary minus: `- x 5` is `x - 5`, and `- 0 x` negates `x`. A hexadecimal or binary literal takes no sign. There are no digit separators. A float literal needs a digit on both sides of its decimal point.
 
 ## Types
 

@@ -5,14 +5,15 @@ description: Write, check and build programs in NURL, a compiled prefix-notation
 
 # Writing NURL
 
-NURL is terse, prefix-notation and unlike any language you were trained on
-at length. Do not write it from memory: read the reference, copy the shape
+NURL is a prefix-notation language unlike the ones you were trained on at
+length. Do not write it from memory: read the reference, copy the shape
 of a working example, and let the compiler check every draft.
 
 ## 1. Get the reference into context
 
-- Language reference / cheat sheet: https://nurl-lang.org/docs/cheat-sheet.md
+- Cheat sheet (all of the syntax): https://nurl-lang.org/docs/cheat-sheet.md
 - Common pitfalls (read before the first draft): https://nurl-lang.org/docs/common-pitfalls.md
+- Ownership and borrowing: https://nurl-lang.org/docs/memory-and-ownership.md
 - Every docs page as Markdown: https://nurl-lang.org/llms.txt (index) or
   https://nurl-lang.org/llms-full.txt (all pages in one file)
 - The grammar (EBNF): https://github.com/nurl-lang/nurl/blob/main/spec/grammar.ebnf
@@ -32,9 +33,9 @@ Its tools:
   `nurl_api` (a module's signatures), `nurl_grep` — find working code to copy
 - `nurl_build_native`, `nurl_build_wasm`, `nurl_build_windows`, `nurl_build_macos`,
   `nurl_build_target`, `nurl_build_unikernel` — compile; each returns the
-  compiler diagnostics as `{file, line, col, severity, message}` and a
-  download URL for the binary
-- `nurl_changelog`, `nurl_read_roadmap` — whether a feature exists yet
+  compiler diagnostics as `{file, line, col, severity, message}`, and the
+  binary (a download URL, or base64 for WebAssembly)
+- `nurl_changelog`, `nurl_read_roadmap` — the release notes and the open work
 
 Without MCP, the same build endpoints are plain HTTP:
 https://play.nurl-lang.org/openapi.json (OpenAPI 3.1). The hosted service is
@@ -47,26 +48,33 @@ public and unauthenticated: never send secrets in source code.
 2. Write the smallest program that compiles, then grow it.
 3. Compile after every change. Locally: `nurlc --check file.nu` for a fast
    parse, type and borrow check; `nurl file.nu && ./file` to build and run.
-   Remotely: `nurl_build_native` or `nurl_build_wasm`.
+   Remotely: `nurl_build_native` or `nurl_build_wasm`. The hosted server does
+   not run native binaries; `nurl_build_unikernel` with `boot=true` runs the
+   program in a virtual machine and returns what it prints.
 4. Fix the first diagnostic, not all of them; later ones are often fallout.
 5. Before you finish, run the program and compare its output with what the
    task asked for.
 
-## 4. Mistakes everyone makes first
+## 4. Common first mistakes
 
 - Calls always need parentheses: ``( nurl_print `hello` )``. A bare name is a
   lookup, not a call.
 - `^` is return; XOR is `^^` (no space between the carets).
+- Every operator takes a fixed number of operands: a and b and c is `& a & b c`.
+- A binding is type, name, value: `: i n 0`. It is immutable; `: ~ i n 0` is mutable.
 - Struct parameters are copies; declare a parameter `inout` to change the
   caller's value.
-- `i u f b s v` are type keywords, not variable names.
-- Use `Arc`, not `Rc`, for anything a thread or fiber shares.
+- `vec_get` returns an option. `vec_at` returns the element and panics when
+  the index is out of range.
+- An `Rc` cannot cross to another thread or fiber. Share a read-only value with
+  `Arc`, and one that changes with `Locked`.
 
 ## Install a local toolchain
 
 ```bash
-curl -fsSL https://nurl-lang.org/install.sh | sh
+curl -fsSL https://nurl-lang.org/install.sh | sh     # Linux, FreeBSD
 ```
 
-Windows: `irm https://nurl-lang.org/install.ps1 | iex`. Guide:
+Windows: `irm https://nurl-lang.org/install.ps1 | iex`. macOS: build from
+source. Guide:
 https://nurl-lang.org/docs/install.md

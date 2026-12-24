@@ -4,8 +4,8 @@ The bootstrap uses **clang / LLVM 15+**, the host shell and standard system
 utilities. It needs no Python, make or language-specific package manager.
 The full POSIX test suite also requires `timeout` or `gtimeout`; the Windows
 suite uses PowerShell 7. Clone the repo and run `./build.sh` (or `build.bat`
-on Windows). The committed `compiler/nurlc_lastgood.ll` snapshot boots the
-self-hosted chain.
+on Windows). The first compiler comes from a committed LLVM IR
+snapshot, `compiler/nurlc_lastgood.ll` ([Bootstrap chain](#bootstrap-chain)).
 
 Optional stdlib features (`sqlite3`, `X11`, `asound`, `opus`, `cuda`, `nvrtc`,
 `sdl2`) pull in their own system libraries at link time only when a program
@@ -34,27 +34,24 @@ PowerShell, or Git Bash all work.
 ```sh
 export PATH="$(brew --prefix llvm)/bin:$PATH"   # add to ~/.zshrc to persist
 ```
-Homebrew's LLVM is **required**, not a preference. Xcode's clang cannot
-build NURL: `Apple clang version 15.0.0` (Xcode 15.4) is not upstream
-LLVM 15 — Apple numbers its releases independently — and its IR parser
-rejects the mix of `i8*` and `ptr` that `nurlc` emits, with or without
-`-opaque-pointers`. The build detects this by probing the compiler and
-stops with this instruction rather than leaking an LLVM parse error
-about a `.ll` file you never wrote. If you keep Xcode's clang first on
-`PATH`, point the build at Homebrew's explicitly instead:
+Homebrew's LLVM is **required**. Apple numbers its clang releases
+independently of LLVM: `Apple clang version 15.0.0` (Xcode 15.4) is not
+LLVM 15, and its IR parser rejects the mix of `i8*` and `ptr` that `nurlc`
+emits. The build probes the compiler and stops with a message when it
+cannot parse this IR. To keep Xcode's clang first on `PATH`, point the
+build at Homebrew's:
 ```sh
 export CLANG="$(brew --prefix llvm)/bin/clang"
 ```
-Also `brew install coreutils` — the test runner's hang watchdog is
-`timeout(1)`, which macOS ships under no name (Homebrew installs it as
-`gtimeout`, which the runner looks for). macOS host builds are covered
-by CI on Apple Silicon; Intel host builds remain unverified. See [`PLATFORMS.md`](PLATFORMS.md).
+Also `brew install coreutils`: the test runner stops a hung test with
+`timeout(1)`, which macOS does not ship. Homebrew installs it as
+`gtimeout`, which the runner looks for. What CI verifies per platform is in
+[`PLATFORMS.md`](PLATFORMS.md).
 
 **FreeBSD** — the base system already ships `clang`; `build.sh` needs `bash`
 (`pkg install -y bash`), plus `pkgconf` + `sqlite3` for the SQLite FFI tests.
-The shipped Linux archives use the glibc ABI and do not load under musl.
-Alpine/musl requires a source build; a libc-only dependency list does not
-imply compatibility between libc ABIs (see [`PLATFORMS.md`](PLATFORMS.md)).
+
+**Alpine / musl** — a source build; the shipped Linux archives need glibc.
 
 ## Step 1 — Build the C runtime
 
@@ -67,10 +64,9 @@ clang -c stdlib/runtime.c -o stdlib/runtime.o      # Linux / macOS
 clang -c stdlib\runtime.c -o stdlib\runtime.o      # Windows
 ```
 
-> `stdlib/runtime.o` is **not** checked in (it is gitignored). `./build.sh`
-> regenerates it; note that the build compiles it with `-flto`, so after a
-> build `runtime.o` is LLVM bitcode and the build also emits a plain-ELF
-> `stdlib/runtime.native.o` for non-LTO linking (see below).
+> `stdlib/runtime.o` is not checked in. `./build.sh` compiles it with LTO,
+> so after a build it is LLVM bitcode; the build also writes
+> `stdlib/runtime.native.o`, a plain object for non-LTO linking.
 
 ## Step 2 — Bootstrap the self-hosting compiler
 
@@ -82,16 +78,17 @@ build.bat         # Windows
 The build script performs a complete bootstrap:
 
 1. Links the committed `compiler/nurlc_lastgood.ll` snapshot →
-   `build/nurlc_lastgood.bin` (stage 0 — the only step that doesn't already
-   need a working `nurlc`).
+   `build/nurlc_lastgood.bin` (stage 0).
 2. `nurlc_lastgood.bin` compiles `compiler/nurlc.nu` → `build/nurlc_self` (stage 1).
 3. `nurlc_self` compiles `compiler/nurlc.nu` again → `build/nurlc_self2` (stage 2).
+   This compile must print no warning.
 4. Verifies stages 1 and 2 produce **byte-identical LLVM IR** (the bootstrap fixed point).
 5. Atomically replaces `build/nurlc` with the completed stage 2 executable
    and updates the compiler entry at the repo root.
-6. Runs the snapshot test suite (`compiler/tests/run_tests.sh`; on
-   Windows `run_tests.ps1`, which needs PowerShell 7) and diffs against
-   the golden baseline. Each run's artifacts go under `build/tests/run.*`
+6. Builds `build/nurlfmt` and `build/nurlpkg` (on Windows, run
+   `tools\nurlfmt\build.bat` and `tools\nurlpkg\build.bat` yourself).
+7. Runs the golden tests (`compiler/tests/run_tests.sh`; on Windows
+   `run_tests.ps1`, which needs PowerShell 7). Each run's artifacts go under `build/tests/run.*`
    (`build/tests-san/` for sanitizer builds); a run keeps the newest
    `$NURL_TEST_KEEP_RUNS` (default 3) and removes older ones as it starts,
    never one still in progress.
@@ -99,20 +96,21 @@ The build script performs a complete bootstrap:
 It prints `BUILD SUCCESS & TESTS PASSED` on success, or the full log / diff
 on failure. All artefacts land under `build/`.
 
-POSIX compiler, formatter and package-manager builds preserve their previous
-executables until replacement succeeds. A failed required tool still fails
-the complete build. The POSIX program driver also links beside its destination
-and then renames the completed executable, so a running process can retain its
-old binary while a new one is published. Failed links preserve the previous
-executable and its coverage notes or macOS debug bundle.
-The Windows program driver also stages the linked executable and preserves
-the previous output on failure. MSVC debug builds publish an adjacent PDB with
-a stable embedded filename; failed publication restores the prior PDB.
+| Flag | Effect |
+|---|---|
+| `--no-tests` | Skip step 7. The fixed point still has to hold. |
+| `--quick` | Link stage 2 from parallel parts. The build is about twice as fast and the compiler retires about 1% more instructions: for test jobs and work on the tree, not for a compiler that is shipped or measured. |
+| `--san` | Build with sanitizers ([Sanitizer coverage](#sanitizer-coverage)); runs no tests. |
+| `--refresh-bootstrap` | Refresh the committed snapshot first ([Bootstrap chain](#bootstrap-chain)). |
 
-When a grammar / runtime-ABI change leaves the committed snapshot unable to
-compile the current `nurlc.nu`, refresh it with `./build.sh
---refresh-bootstrap` (uses the existing `build/nurlc` to regenerate both
-`compiler/nurlc_lastgood.nu` and `.ll`; commit both files together).
+`build.bat` takes `--no-tests`.
+
+A failed step fails the build and leaves the previous executables in place:
+the compiler, the formatter and the package manager are each built aside and
+renamed into place when complete. The program drivers (`nurl.sh`,
+`nurl.bat`) publish an executable the same way, so a running process keeps
+its old binary and a failed link keeps the previous one, with its coverage
+notes, macOS debug bundle or Windows PDB.
 
 **Clean:** `./clean.sh` / `clean.bat`.
 
@@ -143,237 +141,144 @@ clang myprogram.ll stdlib/runtime.native.o -lm -lpthread -o myprogram
 ```
 
 > Link against `stdlib/runtime.native.o` (a real ELF object), not
-> `stdlib/runtime.o` — after `./build.sh` the latter is LLVM bitcode and a
+> `stdlib/runtime.o`: after `./build.sh` the latter is LLVM bitcode, and a
 > plain `clang` link rejects it with *"file format not recognized"*. The
 > `-lm -lpthread` libraries are required.
 
 ## What ends up in the `.ll`
 
 `nurlc` emits only the functions `main` can reach. An import brings in a
-whole module — a program that imports `stdlib/ext/json.nu` for
-`json_parse` also parses `json_clone`, the pretty-printer and the float
-formatter — and emitting all of it means clang runs its `-O2` pipeline
-over code LTO then deletes at link time. Dropping it at the source of
-the IR instead is worth 30–40% of the clang step on a stdlib-heavy
-program (`examples/static_server.nu`: 1,416 emitted functions down to
-469, 6.6 s of clang down to 3.8 s). The final binary is unchanged —
-LTO was already removing the same code, just later.
+whole module, and lowering all of it would spend most of the clang step on
+code the link then deletes.
 
-Since 0.71.0 `nurlc` does not even compile a library function nothing
-reaches. The signature prescan records which names each function body
-spells and which types each signature and type declaration names;
-following them from the project's own files (every function of those is
-compiled, used or not — their diagnostics are the author's), `main`,
-every `%` block and the type of every global, a function of `stdlib/` or
-`deps/` that nothing reaches is skipped before code generation (an empty
-`main` beside the json import: 47 M compiler instructions, against 513 M
-for all of it). The hooks of a type, which the compiler calls itself
-(`Vec_drop`, `Vec_clone`, `Vec_share`, `Vec_trace`), are reached with the
-type. Should generated code still name a skipped function, it is compiled
-late from its kept source; `NURL_LAZY_TRACE`
-reports such a late compile. It is off under `--no-dce`, `--lint`, `-g`
-and for files without `main`.
+This happens in two steps:
 
-The pass runs over the finished IR text, so it needs no special
-knowledge of closures, generic monomorphisations, drop glue or dyn
-vtables: a function is live when something emitted names it. Roots are
-`main` plus anything named at module scope (a `@__vt.…` vtable constant
-holds its method thunks there). A file with **no `main`** is a module
-compiled for something else to link against, so the pass leaves it
-whole.
+- **A library function that nothing reaches is not compiled.** The signature
+  prescan records which names each function body spells and which types each
+  signature and type declaration names. `nurlc` follows them from the
+  project's own files, `main`, every `%` block and the type of every global,
+  and skips a function of `stdlib/` or `deps/` that nothing reaches. Every
+  function of the project's own files is compiled, used or not, so it gets
+  its diagnostics. The hooks of a type, which the compiler calls itself
+  (`Vec_drop`, `Vec_clone`, `Vec_share`, `Vec_trace`), are reached with the
+  type. If generated code still names a skipped function, it is compiled
+  late from its kept source; `NURL_LAZY_TRACE=1` reports that. This step is
+  off under `--no-dce`, `--lint`, `-g` and for files without `main`.
+- **A compiled function that nothing reaches is not written.** This pass runs
+  over the finished IR text: a function is live when something emitted names
+  it. Roots are `main` and anything named at module scope (a `@__vt.…`
+  vtable constant holds its method thunks there). A file with no `main` is a
+  module for something else to link against, and is written whole.
 
-Two things make it safe to have on by default: the output is a
-sub-sequence of the unfiltered IR — nothing is rewritten, reordered or
-renamed — and dropping something still referenced is an undefined
-symbol at link time, never a wrong binary.
+The output is a sub-sequence of the unfiltered IR: nothing is rewritten,
+reordered or renamed. Dropping a function that is still referenced would be
+an undefined symbol at link time, never a wrong binary.
 
-`nurlc --no-dce <file>` emits everything, which is what you want when
-diffing IR against an older compiler or linking a NURL object into a C
-program by hand.
+`nurlc --no-dce <file>` emits everything: for diffing IR between compilers,
+or for linking a NURL object into a C program by hand.
 
 ## Parallel lowering (`--split`)
 
-Even after dead-function elimination, the clang step is what a NURL
-build waits on, and it is *one* single-threaded LLVM `-O2` pipeline over
-*one* module. Lowering the compiler's own 3.2 MB of IR takes 11.3 s
-while emitting it takes 0.46 s, and idle cores stay idle: `-flto` with
-`-plugin-opt=jobs=12` parallelises only the codegen tail and still
-measures 11.1 s.
+The clang step is the longest part of a build, and over one module LLVM's
+`-O2` pipeline is single-threaded. So `nurl.sh` asks `nurlc` for the module
+*as several independent modules*, lowers them at once, and links them with
+ThinLTO, which inlines across modules through its bitcode summaries and runs
+its own backend in parallel. The whole module still reaches stdout as
+`myprogram.ll`; the parts are written beside it and removed after the link.
 
-So `nurl.sh` asks `nurlc` for the module *as several independent
-modules*, lowers them at once, and links them with ThinLTO — which
-carries cross-module inlining through its bitcode summaries and runs its
-own backend in parallel. On twelve cores, the compiler's clang step:
+ThinLTO does not import every callee across a module boundary, so a split
+program can run slightly slower than an unsplit one. Split what you rebuild
+constantly, not what you ship:
 
-| | one module, `-flto` | 12 parts, `-flto=thin` |
-|---|---:|---:|
-| clang step | 11.3 s | **2.0 s** |
-
-The whole module still reaches stdout, so `myprogram.ll` is byte for
-byte what it always was; the parts are written beside it and removed
-after the link.
-
-**The trade.** ThinLTO imports across a module boundary, but not
-unconditionally, so a caller separated from a callee it wanted inlined
-stays separated. The split-built compiler retires **3.4% more
-instructions** than the single-module one (3.242e9 vs 3.135e9 under
-`perf stat`, self-compile). A 5.6× cheaper build for 3.4% of the
-program's speed — worth it while you iterate, not worth it for what you
-ship. (That figure predates 0.73.0, which copies small functions into
-every part that calls them — below — so they inline across parts again;
-the copies cost a large program's build about a fifth: anomaly 48 s →
-58 s, against 192 s unsplit.) The drivers follow that rule rather than a
-global default:
-
-- **`nurl.sh` splits your program**, because you rebuild it constantly.
-- **`build.sh` splits the throwaway stage-1 compiler**, but links the
-  stage-2 one it installs as `build/nurlc` as a single module.
-
-The bootstrap applies the same rule to the optimisation level, not just
-the partition — see [Only stage 2 is optimised](#only-stage-2-is-optimised).
+- **`nurl.sh` splits your program**; set `NURL_SPLIT=0` for a release build.
+- **`build.sh` splits the throwaway stage-1 compiler**, and links the
+  stage-2 one it installs as `build/nurlc` as a single module (`--quick`
+  splits that one too).
 
 Controls:
 
 | | |
 |---|---|
-| `NURL_SPLIT=0` | never split — the old behaviour exactly. Use it for a release build. |
-| `NURL_SPLIT=N` | at most `N` parts (default: one per core, capped at 16). |
-| `NURL_SPLIT_MIN=BYTES` | smallest a part may be (default 131072). |
+| `NURL_SPLIT=0` | Never split. |
+| `NURL_SPLIT=N` | At most `N` parts (default: one per core, capped at 16). |
+| `NURL_SPLIT_MIN=BYTES` | Smallest a part may be (default 131072). |
 
-`N` is a *ceiling*: `nurlc` splits only as far as it can keep every part
-above the floor, so a program under ~256 KB of IR is never split at all.
-That floor is not about build time — cutting a small module up makes it
-*slower*. `bench/sort_window.nu` (10 KB of IR) runs 20–42% slower split
-at any part count, and `bench/hash_join.nu` (27 KB) 23% slower at twelve,
-while the compiler's 3.2 MB is unaffected at every count tried.
+`N` is a ceiling: `nurlc` splits only as far as it can keep every part above
+the floor, so a program under about 256 KB of IR is not split. The floor
+protects run speed: a small module cut into parts runs measurably slower.
 
-**`simd` functions stay whole.** A `simd` function (spec §3.3b) gets a
-wide clone so that its callees are inlined into it and vectorised there,
-and a callee in another part is one ThinLTO imports back only if it is
-small. So the partition keeps each `simd` function — its dispatcher,
-both clones, and the transitive closure of everything they call — in one
-part, whole, and cuts the rest of the module as usual. The closure is
-small next to the program that carries it: in `packages/agora`, 233 of
-4665 functions, 6.7% of the IR. Measured on fixed-input ML-DSA-65
-sign + verify:
+Splitting is off for `--emit-ir`, `--emit-asm`, `--certify`, `-O0`,
+`NURL_SAN`, and `--debug` / `--coverage`. `nurlc` refuses `--split` together
+with `--g`, because DWARF is a per-module metadata graph that a function's
+`!dbg` attachments point into.
 
-| | instructions | cycles |
-|---|---:|---:|
-| one module | 0.689e9 | 0.27e9 |
-| 12 parts, `simd` closure kept whole | 0.685e9 | 0.26e9 |
-| 12 parts, cut like any other code | 1.101e9 | 0.38e9 |
+How the module is divided:
 
-Before this, a module holding any `simd` function was not split at all —
-and every program that speaks TLS or post-quantum crypto holds some, so
-the largest NURL programs were exactly the ones lowered on one core.
-Measured on a 6-core / 12-thread Haswell-E:
+- A function goes to one part. The other parts declare it.
+- A small function (up to 1600 bytes of IR) is also copied as `linkonce_odr`
+  into each part that calls it, with its own small callees. ThinLTO's import
+  cannot stand in for the copy: it maps an imported function's struct types
+  onto structurally equal ones of the importing module (every `Vec` is
+  `{ ptr }`), and a call whose type differs from its callee's is never
+  inlined.
+- A `simd` function (spec §3.3b) stays in one part with its dispatcher, both
+  clones and everything they call, because its callees must be inlined into
+  the wide clone and vectorised there.
+- `private` globals follow the functions that name them. Module-level
+  globals are defined in part 0 and declared `external` in the rest. A
+  `linkonce_odr` global is replicated, because part 0 may discard one that
+  its own code does not use.
 
-| program | IR | cold build | | rebuild after a one-line edit | |
-|---|---:|---:|---:|---:|---:|
-| | | before | after | before | after |
-| `packages/agora` | 11 MB | 61.3 s | **16.6 s** | 59.4 s | **10.9 s** |
-| `packages/anomaly` | 18 MB | 106.7 s | **22.9 s** | 102.6 s | **16.6 s** |
+A reference that lands in the wrong part is an unparseable module or an
+undefined symbol, never a silently wrong binary.
+`compiler/tests/split_equivalence.sh` rebuilds a varied corpus both ways in
+every `./build.sh` that runs the tests, and compares the programs.
 
-Splitting is off for `--emit-ir`, `--emit-asm`, `-O0`, `NURL_SAN=1`, and
-`--debug` / `--coverage` — `nurlc` refuses `--split` together with `--g`,
-because DWARF is a per-module metadata graph that a function's `!dbg`
-attachments point into, and partitioning would strand them.
-
-The partition itself is a text-level pass over the finished IR, on the
-same footing as dead-function elimination above: a function goes to one
-part, everything a part does not define it declares — except a small
-function (up to 1600 bytes of IR), which is also copied as
-`linkonce_odr` into each part that calls it, with its own small callees.
-ThinLTO's import cannot stand in for the copy: it maps an imported
-function's struct types onto structurally equal ones of the importing
-module (every `Vec` is `{ ptr }` under opaque pointers), and a call whose
-type differs from its callee's is never inlined — mlp's slice loop ran
-4× slower split than unsplit. `private` globals
-follow the functions that name them, module-level globals are defined in
-part 0 and declared `external` in the rest — except a `linkonce_odr`
-one, which part 0 may discard when its own code does not use it, so it
-is replicated instead. A reference that lands in the wrong part is an
-unparseable module or an undefined symbol — loud,
-never a silently wrong binary — and `compiler/tests/split_equivalence.sh`
-rebuilds a structurally varied corpus both ways on every `./build.sh` to
-prove the programs match.
-
-Windows (`nurl.bat`) links a single module and is unaffected.
+Windows (`nurl.bat`) links a single module.
 
 ## The ThinLTO cache
 
-Parallel lowering makes one build use every core; the cache makes the
-*next* build skip most of the work. On native Linux, `nurl.sh` links
-with ThinLTO by default and keeps three caches under `~/.cache/nurl`:
+On native Linux, `nurl.sh` links with ThinLTO and keeps its caches under
+`~/.cache/nurl`, so a rebuild repeats only the work an edit touched:
 
-1. **The link's backend codegen** (`thinlto-a64/`): ThinLTO keys each
-   module's post-import optimisation and codegen by a hash of the
-   module, everything it imports, and the entire flag set (LLVM bakes
-   its own version in). `stdlib/runtime.o` is thin bitcode, so the
-   runtime — re-optimised from scratch by every full-LTO link since the
-   language existed — is a cache hit for every build after the first,
-   of *any* program. Auto-pruned to 2 GB.
-2. **The pre-link compile** (`objs/`): the `-c` step that runs the -O2
-   pipeline over the emitted `.ll` is a pure function of the IR bytes
-   and the flags, so its object is cached by content hash. A rebuild
-   whose IR didn't change — and, on a split build, every *part* an edit
-   didn't touch — is a file copy. Pruned after two weeks unused, and
-   capped at `$NURL_OBJ_CACHE_MB` (default 2048), least recently used
-   first, checked at most once an hour.
-3. **The toolchain probes** (`probes3.*`): the opaque-pointer parse
-   probe, the feature-lib trial links and the trial link that asks
-   which spelling of the ThinLTO link options the linker takes (GNU
-   ld + LLVMgold `-plugin-opt,…`, lld `--thinlto-…`; a `zig cc` named as
-   `$CLANG` takes neither, so it keeps plain `-flto`) (~190 ms, before every build,
-   answering questions about the *toolchain*) are cached keyed by the
-   compiler binary, the system library directories' mtimes, and the
-   stdlib feature sentinels — so installing a library or swapping
-   clang re-probes, and nothing else does.
+1. **The link's code generation** (`thinlto-a64/`). ThinLTO keys each
+   module's optimisation and code generation by a hash of the module,
+   everything it imports and the flags. The runtime is thin bitcode, so it is
+   a cache hit for every program after the first. Pruned to 2 GB.
+2. **The pre-link compile** (`objs/`). The object is keyed by the IR bytes
+   and the flags, so a part an edit did not touch is a file copy. Entries
+   unused for two weeks go, and the size is capped at `$NURL_OBJ_CACHE_MB`
+   (default 2048), least recently used first, checked at most once an hour.
+3. **The toolchain probes** (`probes3.*`): whether clang parses the IR,
+   which feature libraries link, and which spelling of the ThinLTO options
+   the linker takes (GNU ld with LLVMgold `-plugin-opt,…`, or lld
+   `--thinlto-…`; `zig cc` takes neither and keeps plain `-flto`). They are
+   keyed by the compiler binary, the library directories' mtimes and the
+   stdlib feature sentinels, so installing a library or changing clang
+   probes again.
 
-**The O3 link backend.** Plain ThinLTO at `-O2` loses full LTO's second
-optimisation round: `bench/sort_window`'s compare/exchange mill came out
-2.3× the instructions (branches where full LTO's second pass had found
-50 `cmov`s), and this is exactly the penalty the split-floor note above
-documents. Running the ThinLTO *backend* at O3 (`-plugin-opt,O3`; the
-pre-link compile stays at your `-O`; since 0.73.0 with
-`-align-all-functions=6`, so one function's size no longer moves
-another's hot loop across a Skylake JCC boundary) restores every such case measured —
-identical instruction counts suite-wide — and improves one outright:
-`bench/nbody` retires **36% fewer instructions** than the full-LTO
-default it replaces. The cached path is not a build-speed/run-speed
-trade; it is at worst run-speed-neutral.
+At `-O2` and `-O3` the ThinLTO backend runs at O3 (`-plugin-opt,O3`; the
+pre-link compile stays at your `-O`). This makes up for the second
+optimisation round a full-LTO link gives. `-align-all-functions=6` puts each
+function on its own cache line, so that the size of one function does not
+move another's hot loop.
 
-Measured end to end (12-core Haswell-E, warm cache, unchanged source):
-
-| build | before | first (cold) | rebuild (warm) |
-|---|---:|---:|---:|
-| empty program | 305 ms | ~310 ms | **99 ms** |
-| `bench/json_parse` | 840 ms | ~780 ms | **156 ms** |
-| `bench/json_parse`, after a one-line edit | 840 ms | — | **574 ms** |
-| `bench/http_server` (splits ×12) | 1.96 s | 1.96 s | **0.67 s** |
-
-The edit-rebuild row is the honest one: a changed module is re-optimised
-(that is the correctness contract), so what the cache buys there is the
-runtime, the probes, and every split part the edit didn't touch. For the
-fastest possible edit loop on a mid-sized program, `NURL_SPLIT_MIN=16384`
-cuts finer parts so less is re-optimised per edit (`json_parse` edit
-rebuild: 574 ms → 310 ms) — opt-in, because parts that small cost run
-speed (+7% instructions on `json_parse`; see the split-floor note).
+For the shortest edit loop on a mid-sized program, `NURL_SPLIT_MIN=16384`
+cuts finer parts, so less is optimised again per edit. Parts that small cost
+run speed.
 
 Controls:
 
 | | |
 |---|---|
-| `NURL_LTO=full` | one full-LTO module, nothing cached. Slower code than the default on Linux, not faster: `runtime.o` is ThinLTO bitcode, which a full-LTO link optimises apart from the program, so no runtime function inlines into it (`json_parse`: 6.9% more instructions). |
-| `NURL_CACHE=0` | ThinLTO still on, all three caches off. |
-| `NURL_CACHE_DIR=DIR` | move the caches (default `$XDG_CACHE_HOME/nurl`). |
-| `NURL_OBJ_CACHE_MB=N` | cap the pre-link object cache at N MB (default 2048). |
+| `NURL_LTO=full` | One full-LTO module, nothing cached. On Linux the code is slower than the default's: `runtime.o` is ThinLTO bitcode, which a full-LTO link optimises apart from the program, so no runtime function inlines into it. |
+| `NURL_CACHE=0` | ThinLTO still on, all caches off. |
+| `NURL_CACHE_DIR=DIR` | Move the caches (default `$XDG_CACHE_HOME/nurl`). |
+| `NURL_OBJ_CACHE_MB=N` | Cap the pre-link object cache at N MB (default 2048). |
 
-Scope: native Linux clang builds (GNU `ld`/`gold` load `LLVMgold.so`,
-and `lld` accepts the same `-plugin-opt` spellings). The zig-cc cross
-paths, macOS's `ld64`, and Windows (`nurl.bat`) keep the previous
-behaviour: their linkers spell these flags differently, and wiring each
-one up is tracked follow-up work.
+The ThinLTO and object caches apply to native Linux builds with clang.
+Builds through `zig cc` and on macOS link with plain `-flto`; Windows builds
+link without LTO.
 
 ## Debugging with `gdb` / `lldb` (DWARF)
 
@@ -387,18 +292,16 @@ gdb -ex 'break fizzbuzz' -ex run ./examples/fizzbuzz  # break by name
 gdb -ex 'break examples/fizzbuzz.nu:18' …             # break by source line
 ```
 
-Pass `-O0` (or `-O1`): at the default `-O2`, optimisation inlines and
-reorders enough that source-line breakpoints and `info locals` become
-unreliable — the breakpoint may never fire. `nurl.sh` writes the binary
+Pass `-O0` (or `-O1`): the default `-O2` inlines and reorders code, so a
+source-line breakpoint may never fire. `nurl.sh` writes the binary
 next to the source, so a program under `examples/` lands at
 `./examples/fizzbuzz`, not `./fizzbuzz`.
 
-Two knobs cooperate:
 - `nurlc --g <file>` emits `!DICompileUnit` / `!DISubprogram` /
   `!DILocation` / `!DILocalVariable` metadata into the IR.
-- `nurl.sh --debug` forwards `--g` AND links with `-g -rdynamic` against a
-  freshly-built non-LTO `runtime_debug.o` (LTO silently drops DWARF in the
-  current LLVM/gcc-ld pipeline, hence the side-by-side runtime build).
+- `nurl.sh --debug` forwards `--g` and links with `-g -rdynamic` against a
+  non-LTO `runtime_debug.o`, which it builds when needed: an LTO link drops
+  the DWARF.
 
 Runtime panics print a stack backtrace before aborting; pipe each frame's
 `binary+0xOFFSET` through `addr2line -e <binary>` to recover `.nu:LINE`
@@ -410,9 +313,8 @@ when `gdb` isn't installed).
 ## Line and branch coverage
 
 `--coverage` instruments generated NURL code with LLVM's GCOV pass. It
-implies `--debug` and disables split lowering and LTO. Use `-O0` when
-investigating individual source lines, and `--no-dce` when the question is
-how much of the code the tests reach:
+implies `--debug` and disables split lowering and LTO. Use `-O0` to
+investigate individual source lines:
 
 ```sh
 ./nurl.sh --coverage --no-dce -O0 src/myprog.nu build/myprog
@@ -421,13 +323,10 @@ cd build
 llvm-cov gcov -b myprog.gcda
 ```
 
-**`--no-dce` is not optional for a coverage report.** Dead-code
-elimination removes functions nothing calls, which is exactly the code a
-coverage report exists to find: without the flag such a function is gone
-before it can be counted, and the report omits the gap instead of showing
-it as never executed. On a four-function sample the difference was 88.9%
-against an honest 72.7%. The driver forwards `--no-dce` and `--keep=a,b`
-to `nurlc` for this reason.
+**A coverage report needs `--no-dce`.** Without it, a function nothing calls
+is gone before it can be counted, and the report omits the gap instead of
+showing it as never executed. The driver forwards `--no-dce` and
+`--keep=a,b` to `nurlc`.
 
 For a package's whole test suite rather than one program, `nurl-cov`
 (`packages/nurl-cov`) does the build, the run, the merge across test
@@ -478,27 +377,26 @@ NURL_SAN=thread ./nurl.sh -g prog.nu
 --sanitize-thread`) and the C runtime with ThreadSanitizer, with no other
 sanitizer beside it, and links `stdlib/runtime_tsan.o`. The allocator's
 size-class cache is off in such a build, and the runtime tells TSan which
-fiber runs where. `tools/tsan_gate.sh` runs corpus tests under it (CI:
-twelve; weekly: `--all`).
+fiber runs where. `tools/tsan_gate.sh` runs corpus tests under it: the
+scheduler, channels, locks and a TLS pair on every change, and every test
+with threads (`--all`) in the weekly fuzz run.
 
 A sanitized build needs a clang with compiler-rt, the library that holds
 the ASan runtime. `NURL_SAN=1` never builds with the bundled zig, even on an
 installed toolchain where zig is the default compiler, because `zig cc`
 ships no ASan runtime: asked for `-fsanitize=address,undefined` it keeps
-UBSan, drops ASan and exits 0. A use-after-free in that binary would run
-clean. Without a system clang, `nurl.sh` stops and says so; set
+UBSan, drops ASan and exits 0, and a use-after-free would run clean. Without a system clang, `nurl.sh` stops and says so; set
 `CLANG=/path/to/clang` for one under another name. The driver also rebuilds
-a `stdlib/runtime_san.o` that lacks ASan (one zig built before this check
-existed), and fails a build whose runtime or linked program has no
-`__asan_init`. `./build.sh --san` checks its stage 0 binary the same way.
+a `stdlib/runtime_san.o` that lacks ASan, and fails a build whose runtime or
+linked program has no `__asan_init`. `./build.sh --san` checks the compiler
+it builds the same way.
 `tools/tests/test_sanitizer_toolchain.py` covers these cases.
 
 `nurlc --sanitize-address` marks every emitted function for LLVM's ASan
 pass, including closures, drop glue, dyn/SIMD thunks and split definitions.
-The driver, bootstrap, corpus and fuzz runners use this compiler option.
-The committed bootstrap IR carries the attribute too, so stage 0 is covered
-when linked with sanitizer instrumentation. Normal builds do not run that
-pass, and ordinary compiler output omits the attribute.
+The driver, bootstrap, corpus and fuzz runners use this option. `./build.sh
+--san` links stage 0 plain; stage 1 is instrumented, compiles itself under
+the sanitizers, and becomes `build/nurlc` once the fixed point holds.
 
 Detection controls require the expected ASan report and a failing exit for
 heap out-of-bounds access, use-after-free and stack-use-after-return; valid
@@ -507,19 +405,16 @@ compile and execute split output. Optimisation can eliminate an invalid
 access or inline a stack frame, so the stack-return control runs at `-O0`.
 See [LLVM's ASan guide](https://clang.llvm.org/docs/AddressSanitizer.html).
 
-NURL does not yet emit lexical
-`llvm.lifetime` boundaries, so `-fsanitize-address-use-after-scope` does not
-establish detection after a NURL block ends. Also, `-fsanitize=undefined`
-adds UBSan checks to the **C runtime**, not source-level checks to previously
-generated NURL IR. NURL separately emits checked panic paths for invalid dynamic
-shift counts, integer division/remainder by zero, signed `MIN / -1` and
-`MIN % -1`, and out-of-range/NaN/infinite float-to-integer casts. These checks
-also apply without sanitizers and even under the deprecated
-`--no-borrowck`. Integer `+`,
-`-` and `*` wrap at their width. `tools/tests/test_arithmetic_safety.py` checks
-the source panic behavior and valid boundaries in normal, instrumented and
-split builds. Remaining lifetime and safety work is tracked in
-[the roadmap](../ROADMAP.md#release-readiness) and [ADR 0005](adr/0005-no-lexical-stack-lifetimes.md).
+What a sanitized build does not check:
+
+- **Use after a NURL block ends.** The compiler emits no lexical
+  `llvm.lifetime` boundaries, so `-fsanitize-address-use-after-scope` covers
+  the C runtime only ([ADR 0005](adr/0005-no-lexical-stack-lifetimes.md)).
+- **Undefined behaviour in generated code.** `-fsanitize=undefined` adds its
+  checks to the C runtime. NURL's own arithmetic checks are part of the
+  language and are in every build
+  ([spec](spec.md#strictly-binary-2-operands)); `tools/tests/test_arithmetic_safety.py`
+  covers them in normal, instrumented and split builds.
 
 The whole runtime corpus runs with leak detection on (`detect_leaks=1`,
 `use_stacks=0`; `LSAN_DETECT_LEAKS=0` opts out for a memory-safety-only
@@ -529,211 +424,151 @@ drop generation and nested field stores, in both module emission modes.
 
 ## Bootstrap chain
 
-Stage 0 links the committed `compiler/nurlc_lastgood.ll` snapshot —
-pre-compiled IR of `compiler/nurlc_lastgood.nu`, a checked-in mirror of the
-last self-host-stable `nurlc.nu`. Anyone with `clang` can clone and build;
-no other-language toolchain is required.
+Stage 0 links the committed snapshot, so anyone with `clang` can clone and
+build:
 
-- `compiler/nurlc_lastgood.nu` — NURL source of the snapshot (human-readable;
-  identical to `nurlc.nu` at the point it was captured).
-- `compiler/nurlc_lastgood.ll` — LLVM IR text, diffable in git and
-  target-triple-agnostic, so the same blob bootstraps Linux / macOS / Windows.
+- `compiler/nurlc_lastgood.nu` — the NURL source of the snapshot: `nurlc.nu`
+  as it was when the snapshot was taken.
+- `compiler/nurlc_lastgood.ll` — its LLVM IR. It names no target triple, so
+  the same file bootstraps Linux, macOS, FreeBSD and Windows.
 
-Snapshot refresh: `./build.sh --refresh-bootstrap` (re-runs the existing
-`build/nurlc` on the current `nurlc.nu` and overwrites both `.nu` and `.ll`;
-commit them together).
+When a grammar or runtime-ABI change leaves the snapshot unable to compile
+the current `nurlc.nu`, run `./build.sh --refresh-bootstrap`. It compiles the
+current `nurlc.nu` with the existing `build/nurlc` and overwrites both
+files; commit them together. Without the flag a build never changes them.
 
 ### Only stage 2 is optimised
 
-Stages 0 and 1 are scaffolding. Neither binary is shipped or benchmarked,
-and each one does exactly one job — compile `nurlc.nu` once — before the
-build deletes it. `build.sh` therefore links them `-O0` and keeps `-O2`
-for stage 2, the one copied to `build/nurlc`.
-
-The trade is the same one the split above makes, pushed further: a
-throwaway compiler is allowed to be slow, because what it costs to *make*
-it fast dwarfs what the speed gives back. Stage 0 is the extreme case —
-it links the committed snapshot, which is one file by definition, so it
-is the one link the split cannot help.
-
-| step | `-O2` | `-O0` |
-|---|---:|---:|
-| stage 0 link | 12.89 s | **0.75 s** |
-| stage 1 link (split) | 1.93 s | **0.30 s** |
-| stage 1 ir (emit) | 0.38 s | 0.88 s |
-| stage 2 ir (emit) | 0.35 s | 0.78 s |
-| stage 2 link | 12.54 s | 12.49 s |
-| **`build.sh --no-tests`, end to end** | **36.3 s** | **23.6 s** |
-
-Twelve cores, clang 18. The two stages get ~2× slower at the one thing
-they do and the build still comes out 35% shorter.
-
-**This cannot change what gets built.** The IR a stage emits is
-byte-identical at either level — the bootstrap fixed point (stage 1 ≡
-stage 2, byte for byte) is checked on every build and would fail loudly
-otherwise, and stage 2's own link flags are untouched, so `build/nurlc`
-is the same binary it always was.
-
-Sanitized builds (`--san`) stay `-O2` throughout: LTO is already off
-there, so the link is not the expensive part, and the instrumented
-self-compile is the stage that runs closest to CI's memory and time
-limits — `-O0` would slow down the thing that is already slowest.
+Stages 0 and 1 each compile `nurlc.nu` once and are then thrown away, so
+`build.sh` links them `-O0`: optimising them takes longer than the speed
+gives back. Stage 2, the compiler that is kept, is linked `-O2`. The level
+cannot change the result, because the IR a stage emits does not depend on it
+and the fixed-point check compares that IR in every build. In a `--san`
+build stage 1 is the compiler that is kept, and it is linked `-O2`.
 
 ## Continuous integration
 
-Every pull request, and every push to `main`, runs
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) — plus, in
-parallel, [`windows-tests.yml`](../.github/workflows/windows-tests.yml),
-and [`macos-tests.yml`](../.github/workflows/macos-tests.yml) on `main`
-and on PRs labelled `ci:macos`. A PR that touches only `webdocs/**`
-skips the code gates and builds the docs instead, one that touches only
-`formal/` or `changes/` skips the code gates too, and one that touches
-both code and either of them runs everything.
-A change that is nothing but Markdown (outside `changes/`, `webdocs/`
-and `formal/`) runs the two gate jobs and nothing else. Every check that
-reads a `.md` file is there: the doc examples compile, nurlapi's and
-nurl-mcp's docs tools, and the protobuf doc examples. That holds in the
-merge queue too, judged on the whole group against `main`.
+Every pull request and every merge-queue group runs
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml). Beside it run
+[`windows-tests.yml`](../.github/workflows/windows-tests.yml) on every pull
+request and every push to `main`, and
+[`macos-tests.yml`](../.github/workflows/macos-tests.yml) on every push to
+`main` and on pull requests labelled `ci:macos`.
 
-**A PR's own run is the fast signal.** It runs the build, the corpus and
-the gates, about 35 job-minutes. The platform and sanitizer jobs are
-FreeBSD, ASan/UBSan, the sanitizer corpus and the three unikernel jobs.
-They are 88 of the 123 job-minutes a full run takes, and they run in the
-merge queue on the commit that lands. They also run on a PR labelled
-`ci:full`. Adding the label makes the PR's own run the full set at once,
-with no push: ci-full-label.yml re-runs it (a fast run still in progress
-is stopped first), and the re-run reads the label. Any other label
-starts and cancels nothing.
-A PR that changes the compiler or
-the runtime also runs the ASan/UBSan job on its own, since that job holds
-nurlc's leak gate. Before queueing an ownership change,
-run the sanitizer gates locally (`./build.sh` then
-`compiler/tests/run_san_tests.sh`), so the queue does not eject it for
-what a local run finds: the sanitizer corpus is a required check (one
-check, "ASan + UBSan + LSan corpus", over the three shards). A skipped
-required check counts as passed, so the PR can join the queue.
+**What a change runs in `ci.yml`:**
 
-**Merging through the queue** (Agora #136). `ci.yml` also answers the
-merge queue's `merge_group` event, and there it runs every job whatever
-the paths. The queue tests `main` + the queued PRs as one commit, merges
-exactly that commit (still one squash per PR), and splits a failing
-group to find the PR that broke it. So a PR whose code does not conflict
-with `main` never has to be rebased and re-run because `main` moved:
-queue it once its own checks are green (`gh pr merge <N> --squash
---auto`), and it merges when its group passes. A PR in textual conflict
-still needs a rebase; the changelog fragments and named probes (#211,
-#212) keep those rare. The push to `main` that lands a queued commit
-runs no `ci.yml` jobs. The queue's `merge_group` run already tested that
-exact commit, and `release.yml` accepts that run. A push that did not
-come through the queue still runs everything.
-When the queue rebuilds its groups (one failed, or main moved), it
-deletes the old group branches. The first job of each new group's
-`ci.yml` run cancels the runs of `ci.yml`, `certify.yml` and
-`formal.yml` whose branch is gone, so they stop holding runners.
+| Change | Jobs |
+|---|---|
+| `webdocs/**` alone | the web docs build |
+| `formal/`, `changes/` or `CHANGELOG.md` alone | the generated-files and revert checks |
+| other Markdown alone | the two gate jobs, which hold every check that reads a `.md` file |
+| `packages/` alone, when nothing outside `packages/` uses the changed packages (`tools/ci_package_only.py`) | the two gate jobs, which compile the packages |
+| anything else, in a pull request | the build, the corpus and the gates |
+| anything else, in the merge queue | everything |
 
-**A change of packages alone** runs the two gate jobs, in a pull request
-and in the queue, when nothing outside `packages/` uses the packages it
-changes (`tools/ci_package_only.py`: no import, no script, no dependency
-of a package that is used). The gate jobs compile the packages; the
-corpus, the sanitizer corpus, FreeBSD and the unikernel jobs do not.
+The queue classifies the whole group against `main`; only the Markdown and
+`packages/` rows save it work.
 
-**The proof and the certificates in the queue** (AGORA-1070).
-`formal.yml` and `certify.yml` start for every pull request and every
-queue group. Their first job reads the diff (`tools/ci_touches.py`) and
-the expensive jobs run only for a change that touches `formal/` or the
-certificate chain; a diff that cannot be read counts as touching it.
-A change of `compiler/tests/` alone runs the interpreter gate
-(`tools/ncore/interp.sh`), the only part of the chain that reads the
-corpus, and none of the four certify jobs, unless it changes one of the
-programs that the chain's own scripts name. A change of `stdlib/` runs
-the job that certifies programs, since those programs import the
-library, and none of the other three.
-Each workflow ends in a job that always reports: **`formal gate`** and
-**`certify gate`**. A gate passes when its jobs passed, or when the
-change does not touch them, and fails on anything else (a failed, a
-cancelled or a wrongly skipped job). These two are the contexts for
-`main`'s required status checks, beside `ci.yml`'s three. Until they are
-required, a pull request that changes only `formal/` can still merge
-with its proof red or running: `ci.yml`'s required jobs are skipped for
-it, and a skipped check counts as passed. A push to `main` whose commit
-the queue already proved or certified (a `merge_group` run of the same
-sha that passed, and whose proof or certify jobs themselves passed: a
-run that skipped them proves nothing) runs neither again. A change to
-the classifier, its controls or the workflow itself always counts as
-touching: they are read from the checkout they judge.
+**The full set.** The platform and sanitizer jobs (FreeBSD, ASan/UBSan, the
+sanitizer corpus and the three unikernel jobs) take most of the runner time.
+They run in the merge queue, on the commit that lands, and on a pull request
+labelled `ci:full`. Adding the label re-runs the pull request's own run as
+the full set, with no push (`ci-full-label.yml`). A pull request that changes
+the compiler or the runtime also runs the ASan/UBSan job, which holds the
+compiler's leak gate. Before queueing an ownership change, run the sanitizer
+corpus locally (`./build.sh`, then `compiler/tests/run_san_tests.sh`): it is
+a required check, and one that finds a fault in the queue ejects the pull
+request. A skipped required check counts as passed, so a pull request can
+join the queue without the full set.
 
-**`certify.yml`'s Lean work, and its Lake cache** (AGORA-1131). F.model
-(`tools/ncore/fmodel.sh`) runs in a job of its own, `certify-fmodel`,
-beside the one that certifies the corpus. The scripts of both run their
-Lean checks `JOBS` at a time (default `nproc`): F.model's mutants,
-differentials and equations are one queue over the whole corpus, the
-slowest model's first. Each Lean run there is capped at `FMODEL_MEM` MB, and a run past the cap is run again alone and uncapped: a recursive model's kernel check takes about 10 GB, so a model that large has its checks run one at a time. Every certify job restores `formal/.lake` from an
-earlier run (`actions/cache`, keyed by the toolchain, the lakefile and
-the hash of `formal/**/*.lean`) before `lake build`. Lake builds again
-every module whose sources changed (its trace holds their hashes, not
-their times), and `tools/formal_cache_prune.sh` takes away the build of
-a module whose source is gone, which Lake would leave for an `import` to
-find. A cache saved in a pull request or a queue group is that ref's
-alone, so `lake-cache` saves main's on each push that touches the chain
-(Linux x86-64, the two jobs of the critical path). `formal.yml` builds
-from nothing: the proof gate never reads a cache.
+**The merge queue.** The queue tests `main` plus the queued pull requests as
+one commit, merges exactly that commit (one squash per pull request), and
+splits a failing group to find the one that broke it. A pull request that
+does not conflict with `main` therefore needs no rebase when `main` moves:
+queue it once its own checks are green (`gh pr merge <N> --squash --auto`).
+The push to `main` that lands a queued commit runs no `ci.yml` jobs, and
+`release.yml` accepts the queue's run for it. A push that did not come
+through the queue runs everything. The first job of each new group's run
+cancels the runs of groups the queue has dropped.
 
-**Squashing a branch** (Agora #652). Squash onto the branch's merge-base
-with `main`, never onto `main`'s tip:
+**The proof and the certificates.** `formal.yml` and `certify.yml` start for
+every pull request and every queue group. Their first job reads the diff
+(`tools/ci_touches.py`), and the expensive jobs run only for a change that
+touches `formal/` or the certificate chain; a diff that cannot be read, and a
+change to the classifier or the workflow, count as touching it. A change of
+`compiler/tests/` alone runs the interpreter gate (`tools/ncore/interp.sh`)
+and no other part of the chain, unless it changes a program the chain's own
+scripts name. A change of `stdlib/` runs the job that certifies programs, since
+those import the library, and none of the other three. Each workflow ends in a job that always reports, **`formal
+gate`** and **`certify gate`**: it passes when its jobs passed or the change
+does not touch them, and fails on anything else. A push to `main` of a commit
+that the queue proved or certified runs neither again.
+
+**`certify.yml`'s Lean work.** The certify corpus and F.model
+(`tools/ncore/fmodel.sh`) run in separate jobs. Both run their Lean checks
+`JOBS` at a time (default `nproc`). `fmodel.sh` caps each Lean run at
+`FMODEL_MEM` MB and runs one that goes past the cap again, alone and
+uncapped, because the kernel check of a recursive model needs several times
+the memory of the others. Each certify job restores `formal/.lake` from a
+cache keyed by the toolchain, the lakefile and the hash of
+`formal/**/*.lean`. Lake rebuilds a module whose sources changed, and
+`tools/formal_cache_prune.sh` removes the build of a module whose source is
+gone, which an `import` would otherwise still find. `formal.yml` reads no
+cache.
+
+**Squashing a branch.** Squash onto the branch's merge-base with `main`,
+never onto `main`'s tip:
 
 ```bash
 git fetch origin && git rebase origin/main          # only if you want main's commits under yours
 git reset --soft "$(git merge-base HEAD origin/main)" && git commit
 ```
 
-`git reset --soft origin/main && git commit` on a branch that was not
-rebased onto that `origin/main` makes a commit whose tree is older than
-its parent: it takes back every commit `main` gained since the branch
-started, tests included, so every check stays green (github#1746
-reverted github#1741 that way). The job *the change undoes no commit
+`git reset --soft origin/main && git commit` on a branch that is not rebased
+onto that `origin/main` makes a commit whose tree is older than its parent:
+it takes back every commit `main` gained since the branch started, tests
+included, so every test stays green. The job *the change undoes no commit
 already on main* fails such a pull request and lists the commits;
-`python3 tools/check_pr_reverts.py` is the same check before you push. A
-revert you intend carries a line `reverts: <sha or #PR>` in the pull
-request body, one entry per undone commit.
+`python3 tools/check_pr_reverts.py` is the same check before you push. An
+intended revert carries a line `reverts: <sha or #PR>` in the pull request
+body, one entry per undone commit.
 
 | Job / step | What it checks |
 |---|---|
-| build + bootstrap fixed point + test corpus | `build.sh` on Linux x86_64 — stage1 ≡ stage2 byte-identical IR, then the snapshot test suite. Stage 2 — the compiler the tree builds compiling `compiler/nurlc.nu` — must print no warning: nurlc's own lints apply to its source, and the build fails there with the warning shown (the same compile `tools/tests/test_lsp_toolchain.py` requires to be silent) |
+| build + bootstrap fixed point + test corpus | `build.sh` on Linux x86_64 — stage 1 and stage 2 give byte-identical IR, `nurlc.nu` compiles without a warning, and the golden tests pass |
 | the change undoes no commit already on main | `tools/check_pr_reverts.py`, on a pull request — no commit among `main`'s last 200 is undone with nothing of it kept (a file it added gone again, a file it changed byte-identical to an older `main` version) unless the pull request body says `reverts:`; part of the required check above |
 | soundness hole probes | `tools/fuzz/holes/check.sh` — every soundness probe is rejected or run clean under sanitizers |
-| lends taken on | `tools/fuzz/lend_forms.py` — every way a value comes to be borrowed, given to every way one is taken on, runs clean under the sanitizers, with the owner still holding its value or, where the value was taken out of a slot, that slot empty; or it is refused and listed in `lend_forms.refused`. That list also has the forms still open, each with its task and the faults it is known for: these pass, with those faults and no other. One listed with `aborted` ended its run at the fault, so its leaks are not known |
+| lends taken on | `tools/fuzz/lend_forms.py` — every way a value comes to be borrowed, given to every way one is taken on, runs clean under the sanitizers or is refused and listed in `lend_forms.refused`. That list also holds the known faults: such a form passes with those faults and no other |
 | formal soundness proof (Lean 4) | [`formal.yml`](../.github/workflows/formal.yml), for a change that touches `formal/`: `formal/check.sh` builds the proofs of A1, A2, A3, B, C and D (`A1.memory_safe`, `A2.memory_safe`, `A2.no_leak_end`, `A3.claim`, `A3.claim_made`, and the claim in full, `A3.claim_full`, `A3.claim_made_full`, among them), replays every declaration through the kernel, and fails unless every constant of the six libraries rests on Lean's three standard axioms only (`#formal_gate`: a `sorry`, a `native_decide` and an axiom of the proof's own all fail it). The job `formal gate` reports for every change |
 | diagnostic coverage, anchor & type-spelling gates | `tools/check_diag_coverage.sh`, `tools/check_diag_anchor.sh` and `tools/check_diag_nurl_types.sh` — every compiler diagnostic is exercised by a test, points at the right token, and names types as NURL spells them (no lowered LLVM types in a golden) |
 | self-compile peak-RSS gate | `tools/memgate.sh` — compiling the compiler must stay under the memory budget |
-| self-compile leak gate | `tools/leakgate.sh` — `nurlc compiler/nurlc.nu` must leak nothing under LSan; runs when `compiler/nurlc.nu` changes |
+| self-compile leak gate | `tools/leakgate.sh` — `nurlc compiler/nurlc.nu` must leak nothing under LSan; in the ASan/UBSan job |
 | examples & package gates | every program under `examples/` compiles (`tools/check_examples.sh`); every ```` ```nurl ```` block in `docs/`, `README.md` and the package READMEs compiles, or is rejected with the diagnostic it is annotated with (`tools/check_doc_examples.sh`); package imports and versions are consistent (`tools/check_package_imports.sh`, `tools/check_package_version_strings.sh`); every package's `src/main.nu` and `src/<name>.nu` compiles as an installed consumer compiles it, and its IR (every function, `--no-dce`) is accepted by clang (`tools/check_package_entries.py --ir`) |
 | stdlib symbol & builtins doc gates | `tools/check_stdlib_symbols.sh` and `tools/check_builtins_doc.sh` |
 | MCP servers from the checkout | `packages/nurl-mcp/tests/stdio_test.sh` (nurl-mcp built from the tree and driven over stdio as an agent drives it) and `nurlapi/e2e_local.sh --native-only` (the playground server against the checkout's toolchain: native builds, the diagnostics contract, the MCP surface) |
 | `nurlfmt --check` | the whole tree is in canonical format (no drift) |
 | HTTP leak + HTTP/2 & HTTP/3 conformance | `tools/leakcheck/run.sh`, `tools/h2spec_gate.sh` (h2spec), and `tools/h3spec_gate.sh` (49/49 h3spec over QUIC) |
 | AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer | `build.sh --san` + the whole corpus under ASan/UBSan/LSan (CI: targeted controls in one job, the corpus in three parallel shards via `NURL_SAN_SHARD=i/n`) |
-| ThreadSanitizer | `tools/tsan_gate.sh`: programs with threads and fibers, after a control program whose race must be reported |
-| FreeBSD (VM) | full build + bootstrap + corpus on a real FreeBSD 14.2 guest (`vmactions/freebsd-vm`) — a hard gate that keeps libc/`sh` portability honest |
+| ThreadSanitizer | `tools/tsan_gate.sh` — programs with threads and fibers, after a control program whose race must be reported |
+| FreeBSD (VM) | full build + bootstrap + corpus on a real FreeBSD 14.2 guest (`vmactions/freebsd-vm`) |
 | unikernel: the corpus with no libc (shard 1/2, 2/2) | the corpus built with no libc at all, plus the nolibc/runtime_bare unit gates — and the x86_64 PVH image under cloud-hypervisor as a second loader |
 | unikernel: the guest under QEMU | the guest **booted** under QEMU on x86_64, AArch64 *and* RISC-V64 — devices, network demos, TLS, DNS, disk |
 | unikernel: nurlc.wasm and the swarm appliance | `wasmc_gate.sh` (the compiler as wasm, in the guest, byte-identical IR) and `swarm_gate.sh` (the swarm-mcp appliance) |
 | Windows x86_64 (`windows-latest`) | `build.bat` — bootstrap fixed point + the Windows golden corpus (`compiler/tests/outputs-windows/`), then `nurl.bat` builds and runs a program with the bundled zig *and* with clang, and builds piped source with `nurl.bat --stdin NAME` (diagnostics name NAME) |
 | macOS ARM64 (`macos-15`, Apple Silicon) | `./build.sh` — stage1 ≡ stage2 fixed point + the full corpus against the **same goldens as Linux**, plus the `examples/` frontend gate |
 
-A local `./build.sh` reproduces the first two gates; `./build.sh --san` then
+A local `./build.sh` reproduces the first gate; `./build.sh --san` then
 `./compiler/tests/run_san_tests.sh` reproduces the sanitizer gate; and
 `./compiler/tests/nurlfmt_check.sh` reproduces the format gate. The
 unikernel gate is `unikernel/run_nolibc_tests.sh` followed by
 `unikernel/run_qemu_tests.sh` (and the `_arm64` / `_riscv64` variants —
-each needs the matching `qemu-system-*`); CI runs those as three parallel
-jobs, with `NURL_QEMU_SKIP_APPLIANCE=1` leaving `wasmc_gate.sh` and
-`swarm_gate.sh` to a job of their own. The two host-platform gates
-need those hosts.
+each needs the matching `qemu-system-*`). In CI,
+`NURL_QEMU_SKIP_APPLIANCE=1` leaves `wasmc_gate.sh` and `swarm_gate.sh` to a
+job of their own.
 
 The Linux jobs run inside a pre-baked container
 (`ghcr.io/nurl-lang/ci:ubuntu24-<date>`, a copy of `nurllang/ci` on Docker
 Hub, built from
 [`containers/ci/Dockerfile`](../containers/ci/Dockerfile)) with clang/LLVM,
 the FFI dev libraries, qemu + grub, gdb, zstd and the zig toolchain already
-installed, so no CI run reaches the Ubuntu package mirror or ziglang.org.
-CI pins the dated tag; `:latest` is never referenced.
+installed. CI pins the dated tag.

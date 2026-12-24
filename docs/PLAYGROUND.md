@@ -1,9 +1,7 @@
 # HTTP API, browser playground & MCP server
 
-A pure-NURL HTTP server under [`nurlapi/`](../nurlapi/) — the API, router,
-MCP transport and OpenAPI emitter are all written in NURL (`nurlapi/main.nu`
-compiled to a native binary at image-build time, no Python in the runtime
-image) — exposes the compiler over HTTP, hosts a Monaco-based playground
+An HTTP server written in NURL ([`nurlapi/main.nu`](../nurlapi/main.nu))
+exposes the compiler over HTTP, hosts a Monaco-based playground
 that builds and runs NURL programs as **WebAssembly (wasm32-wasi)** directly
 in the browser via
 [`@bjorn3/browser_wasi_shim`](https://github.com/bjorn3/browser_wasi_shim),
@@ -20,55 +18,54 @@ and serves a public **MCP endpoint** at `/mcp`.
 - `POST /build_wasm` — compile NURL source to `wasm32-wasi`. Body:
   `{"source":"…","filename":"main.nu","emit_ll":false,"opt":"-O2"}`.
   Response is JSON: base64-encoded wasm + compile logs. An `"ir"` field is
-  accepted and **ignored** — the build always comes from `source`. Caller IR
-  handed to clang as-is skipped every check nurlc makes on input (raw IR can
-  make the assembler read files the server can see), so the field is
-  deprecated; see the CHANGELOG security note (Agora #207).
+  accepted and **ignored**: the build always comes from `source`, because raw
+  IR would skip every check nurlc makes and can make the assembler read files
+  the server can see.
 - `POST /build` — compile to a native Linux **x86_64 ELF** (clang +
   `stdlib/runtime.native.o`). Returns build logs plus expiring download
   URLs for the `.ll` and the binary.
 - `POST /build_windows` — cross-compile to a Windows **x86_64 `.exe`** via
-  mingw-w64. Runtime is pre-built with static libcurl (Schannel TLS) so HTTP
-  works end-to-end. A program importing `stdlib/ext/postgres.nu` (libpq) is
-  refused up front with a clear message; one using the canvas
-  (`stdlib/ext/canvas.nu`, SDL2) or the microphone (`stdlib/ext/audio.nu`,
-  wasm only) fails at link time.
+  mingw-w64. HTTP and TLS are pure NURL, so the `.exe` needs no DLL for them.
+  A program using the canvas (`stdlib/ext/canvas.nu`, SDL2) or the microphone
+  (`stdlib/ext/audio.nu`, wasm only) fails at link time.
 - `POST /build_macos` — cross-compile to a macOS **x86_64 Mach-O** via `zig
   cc`. Links only libSystem; unsigned (clear the quarantine attribute before
   running). Thin wrapper over `/build_target`.
 - `POST /build_target` — cross-compile to any registered **zig target**:
   `linux-{x64,arm64,riscv64}-musl` (fully-static ELF), `linux-arm64-gnu`
   (dynamic glibc), `macos-{x64,arm64}` (Mach-O incl. native Apple Silicon).
-  Body adds `"target":"<id>"`. canvas/audio/HTTP unsupported on these targets.
+  Body adds `"target":"<id>"`. Canvas and audio are not supported on these targets.
+- `GET /targets` — the registry of targets, as JSON.
 - `POST /build_unikernel` — build a **bootable unikernel image**: the
   program compiled freestanding (unikernel nolibc + `runtime_bare`, no
-  host OS) into an x86_64 PVH ELF (QEMU microvm; the same image boots
-  under Firecracker and cloud-hypervisor) or, with `"arch":"aarch64"`,
-  an ELF + flat `Image` for QEMU `virt`. Optional `"args"` (the guest's
+  host OS) into an x86_64 PVH ELF or, with `"arch":"aarch64"`, an ELF + flat
+  `Image` for QEMU `virt` ([`unikernel/README.md`](../unikernel/README.md)). Optional `"args"` (the guest's
   argv — returned inside the boot command, never executed server-side;
   it may not contain `"` or control characters, and the returned command
   carries it as a single-quoted shell token so the caller's shell expands
   nothing in it), `"files"` (`{relative/path: base64}` baked in as a read-only
   filesystem) and `"boot": true` (boot the image server-side and return
   the guest console + exit status). The reply carries the artifact plus
-  ready-to-paste QEMU commands. The same build is exposed to agents as
-  MCP tool `nurl_build_unikernel`.
+  ready-to-paste QEMU commands.
 - `GET /download/{build_id}/{filename}` — stream a build artifact
   produced by a `/build*` endpoint. Served as
   `application/octet-stream` with `Content-Disposition: attachment` and
   `X-Content-Type-Options: nosniff`: the caller chooses the artifact's
   name, so the name never decides its MIME type. Artifacts expire
   automatically (TTL sweep, default 1 h).
-- `GET /examples`, `GET /examples/{name}` — list / fetch bundled examples.
+- `GET /examples`, `/stdlib`, `/tests`, each also with `/{name}` — list or
+  fetch the bundled examples, stdlib modules and compiler tests.
 - `GET /grammar` — current grammar rendered as HTML (from `spec/grammar.ebnf`).
-- `GET /readme` — this project's README rendered as HTML.
+- `GET /readme`, `/roadmap`, `/docs/{file}` — the project's README, roadmap
+  and `docs/`, rendered as HTML.
 - `GET /formal/{file}` — the mechanized proof's prose and probe table
   (`CLAIM.md`, `RULES.md`, `BLUEPRINT.md`, `README.md`,
   `corpus/map.tsv`), where the docs' `../formal/` links land.
-- `GET /openapi.json` — OpenAPI 3.1 schema; `GET /docs` — Swagger UI.
+- `GET /openapi.json` — OpenAPI 3.1 schema of the API; `GET /docs` — Swagger
+  UI.
 
-The endpoint set is authoritative in `GET /openapi.json` (Swagger UI at
-`/docs`).
+Requests are limited per client address: by default 20 builds and 120 MCP
+calls a minute.
 
 ## Build & run the container
 
@@ -84,56 +81,57 @@ docker run --rm -p 8000:8000 nurl-api:dev
 # → http://localhost:8000/mcp      (MCP endpoint)
 ```
 
-Or run the server binary directly without Docker, using the host's `nurlc`
-and stdlib:
+Without Docker, with the checkout's `nurlc` and stdlib
+(`nurlapi/e2e_local.sh` shows every variable that points the server at a
+checkout; the defaults are the container's paths):
 
 ```bash
 ./nurl.sh nurlapi/main.nu nurlapi/nurlapi
-./nurlapi/nurlapi   # listens on 0.0.0.0:8000
+NURLC_PATH="$PWD/build/nurlc" NURL_STDLIB_DIR="$PWD/stdlib" \
+NURL_STATIC_DIR="$PWD/nurlapi/static" NURL_OUTPUT_DIR=/tmp/nurlapi-out \
+    ./nurlapi/nurlapi   # listens on 0.0.0.0:8000
 ```
 
 See [`nurlapi/README.md`](../nurlapi/README.md) for image details and
 environment variables.
 
-## Pipeline inside the container
+## How `/build_wasm` works
 
 1. `nurlc --stdin <filename>` (the source on stdin, no file written) → LLVM
    IR on stdout.
-2. The API rewrites the IR to match the `wasm32-wasi` ABI (renames `@main` →
-   `@__main_argc_argv`, injects the target triple, inserts i32/i64 shims for
-   `malloc`/`puts` to match libc signatures).
+2. The server rewrites the IR for the `wasm32-wasi` ABI: it renames `@main` to
+   `@__main_argc_argv`, sets the target triple, and wraps libc calls whose
+   integer widths differ.
 3. `clang --target=wasm32-wasi -O2 <ir>.ll /opt/nurl/stdlib/runtime.wasm.o -o
    out.wasm` using the bundled WASI SDK (24.0).
 
 The wasm-compiled NURL runtime (`stdlib/runtime.wasm.o`) is baked into the
 image at build time.
 
-## Compiler-in-wasm (offline / embeddable)
+## The compiler as wasm
 
-The same `POST /build_wasm` pipeline can be pointed at `compiler/nurlc.nu`
-itself, producing a `nurlc.wasm` that **is** the NURL compiler:
+`compiler/nurlc.nu` is a NURL program, so it builds to wasm too. The source is
+larger than the build endpoint's request limit (8 MiB); the local builder,
+[`packages/wasmbuilder`](../packages/wasmbuilder/README.md), makes it, and any
+WASI runtime runs it, such as `wasmtime` or
+[`packages/nwasm`](../packages/nwasm/README.md):
 
 ```bash
-./startdev.sh        # one terminal: bring up the API container
-./buildwasm.sh       # → ./nurlc.wasm  (POSTs nurlc.nu to /build_wasm)
-./wasmnurl.sh examples/showcase.nu   # uses nurlc.wasm under wasmtime
+nurlpkg install wasmbuilder
+nurlpkg install nwasm
+wasmbuilder compiler/nurlc.nu -o nurlc.wasm
+nwasm run --dir . nurlc.wasm examples/fizzbuzz.nu > fizzbuzz.ll
 ```
 
-Once built, `nurlc.wasm` runs anywhere a WASI host does — `wasmtime`,
-`wasmer`, Node's WASI, or a browser shim. The bootstrap is closed:
-`nurlc.wasm` re-compiling its own source produces byte-identical IR to the
-native `nurlc`, so the wasm path is a faithful copy of the compiler — a
-lightweight regression check on cross-ABI codegen.
+`nurlc.wasm` emits byte-identical IR to the native `nurlc`
+(`unikernel/tests/wasmc_gate.sh` checks this).
 
 ## MCP server — let an LLM drive the toolchain
 
 The playground container also exposes the toolchain as a **public,
 unauthenticated [Model Context Protocol](https://modelcontextprotocol.io/)**
-endpoint, mounted at `/mcp` over Streamable HTTP. The JSON-RPC handler,
-framing and tool/resource catalog are pure NURL
-([`nurlapi/main.nu`](../nurlapi/main.nu) backed by
-`stdlib/ext/mcp_server.nu` — the one server framework every MCP server in
-the tree is built on — over `packages/http`).
+endpoint, mounted at `/mcp` over Streamable HTTP. It is built on
+`stdlib/ext/mcp_server.nu`.
 
 **Add to Claude Code / Claude Desktop:**
 ```bash
@@ -149,43 +147,38 @@ Cursor, Windsurf, Zed and other MCP-capable IDEs accept the same URL
   readme, roadmap).
 - **Search** — `nurl_api` (a module's or a registry package's API surface,
   or a term search over every stdlib declaration; `package=` opens with the
-  package's module index — each module's size and opening sentence — and
-  `module='txn'` or `'txn,db'` beside it renders those surfaces whole, so a
-  package larger than one reply is never cut mid-module) and `nurl_grep` (ranked
+  package's module index, and `module='txn'` or `'txn,db'` beside it renders
+  those surfaces whole) and `nurl_grep` (ranked
   substring search across stdlib, examples, tests and the registry).
   A `nurl_api` query no single declaration satisfies is re-run as a
-  whole-word OR ranked by coverage, so a concept-shaped query — the kind a
-  model actually types, `string builder append` or `vec_push new
-  string_new` — lands on the real functions instead of an empty result.
-- **`nurl_docs`** — this documentation tree, the questions the API surface
-  cannot answer: `MEMORY.md` (who frees what, and when), `CRYPTO.md`,
+  whole-word OR ranked by coverage, so a query such as `string builder append`
+  finds the functions.
+- **`nurl_docs`** — this documentation tree: `MEMORY.md` (who frees what, and when), `CRYPTO.md`,
   `ASYNC.md`, `PLATFORMS.md`, `spec.md`, `dev/COMPILER_INTERNALS.md`, …
   No argument lists everything with its size and title. `query=` searches
   every **section** of every document and hands back the best few with the
   keys to fetch them; `name=X outline=true` is one document's heading map;
-  `name=X section='7.4'` is one section — a few KB rather than MEMORY.md's
-  ~50 KB, and the only way to read part of `spec.md`, which exceeds the
-  per-call cap. `name=` alone still returns the whole document, `offset=`
-  pages it. `formal/` — the mechanized memory-safety proof the docs cite
-  — is part of the corpus: `formal/CLAIM.md` (what is proved),
+  `name=X section='7.4'` is one section. `name=` alone returns the document,
+  up to the per-call cap, and `offset=` pages it. `formal/`, the mechanized
+  memory-safety proof, is included: `formal/CLAIM.md` (what is proved),
   `formal/RULES.md` (each formal rule ↔ the compiler rule), and the probe
   table `formal/corpus/map.tsv`, whose rows `name=… query=h274` returns
   (`probe=… rule=… phase=… nurlc=rejected`). `name=` with `query=`
   searches that one document.
 - **`nurl_read_roadmap`** — ROADMAP.md by heading, the same way:
-  `outline=true`, `section='soundness'`, `query=`; no argument still
-  returns the whole file, `offset=` pages it.
+  `outline=true`, `section='soundness'`, `query=`; no argument returns the
+  whole file, `offset=` pages it.
+- **`nurl_changelog`** — CHANGELOG.md by release or search term.
 - **Resources** mirroring the read-tools as `nurl://` URIs (`nurl://grammar`,
   `nurl://readme`, `nurl://stdlib/<path>`, `nurl://example/<name>`, …) for
   clients that prefer resource semantics.
-- A **prompt** (`nurl_coding_assistant`) — a compact grammar + canonical
-  example primer that grounds smaller models before they write NURL.
+- A **prompt** (`nurl_coding_assistant`) — a compact grammar and example
+  primer.
 
 **Self-host:** the `/mcp` mount comes for free with the container above, or
-run the server binary directly. `nurlapi/main.nu` is a NURL program — no
-Python or Node runtime involved.
+run the server binary directly.
 
-**Asking the compiler to check harder.** Every build tool takes `flags`,
+**Compiler flags.** Every build tool takes `flags`,
 a space-separated string of nurlc flags from a fixed allow-list:
 
 | Flag | What it does |
@@ -196,11 +189,7 @@ a space-separated string of nurlc flags from a fixed allow-list:
 | `--no-cpu-dispatch` | no x86-64-v3 clone for `simd` functions, no hardware crypto tier |
 
 `--lint`'s findings arrive in `stderr` and `nurlc_errors` of an ordinary
-successful build, so a lint run is a normal build you read the
-diagnostics of. It is an
-allow-list rather than a passthrough because nurlc also takes `--keep=`
-and `--split-out=`, which name paths inside the container; anything not
-on the list is a 400 naming what is, never a silently dropped flag.
+successful build. A flag not on the list is a 400 that names the list.
 
 **Reading a build result.** `stderr` is the build's whole log, every
 stage in order (nurlc, then the C toolchain and linker), sent once;
@@ -220,12 +209,11 @@ refused with a 400.
 
 **Running what you built.** `nurl_build_native` takes `run=true` to
 execute the program and return its exit code, stdout and stderr in the
-same call — one round trip from source to output. It is **off** on the
+same call. It is **off** on the
 hosted instance and returns an error saying so, because executing a
 freshly compiled binary is unsandboxed: it gets the container's
 filesystem, network and environment. A self-hosted deployment enables it
-with `NURL_ALLOW_RUN=1`, the same switch and the same reasoning as
-`nurl-mcp --allow-run` over HTTP.
+with `NURL_ALLOW_RUN=1`.
 
 The sandboxed way to see output needs no switch: `nurl_build_unikernel`
 boots the program as its own kernel under QEMU, with no network and a
@@ -235,10 +223,7 @@ time cap, and hands back the guest console.
 fixed nesting limit: 200 levels of expressions, blocks and types inside
 one another (`--max-nesting-fixed`; set `NURL_PLAYGROUND_MAX_NESTING`
 on a self-hosted server). Past it the build fails with a diagnostic, and
-no `flags` value raises it. The bundled examples and the compiler's test
-corpus, stdlib imports included, peak below 50. A local nurlc defaults
-to 1000 and takes `--max-nesting=N` or `NURL_MAX_NESTING=N` (0 turns it
-off).
+no `flags` value raises it.
 
 **The build sandbox.** Every build tool the server starts (nurlc,
 clang, wasm-opt, zig, mingw gcc, the unikernel scripts, the QEMU smoke
@@ -260,6 +245,6 @@ force as `sandbox_status` (`landlock <abi>` when confined).
 - Build endpoints run arbitrary NURL source through `clang` inside the
   container. Each build tool is confined by the build sandbox above
   where the kernel has Landlock; beyond that, the container is the
-  isolation. Downstream binaries are returned, not executed.
-- The tool/resource catalog tracks `main`. Breaking changes to a tool
-  signature are announced in [`CHANGELOG.md`](../CHANGELOG.md).
+  isolation. Binaries are returned, not executed, unless `NURL_ALLOW_RUN`
+  is set.
+- The hosted instance runs the latest release.

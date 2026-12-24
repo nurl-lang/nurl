@@ -1,127 +1,86 @@
 ---
 title: Distributed computing
-description: A peer-to-peer stack for churning, NAT'd, mobile peer sets.
+description: A peer-to-peer stack for peers that move, sleep and sit behind NAT.
 icon: Waypoints
 ---
 
 import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
 
-`stdlib/net/` and `stdlib/dist/` build a self-contained stack. The stack
-runs distributed computation on a churning, NAT'd, mobile peer set. The
-set includes laptops and phones. They have no public IP and no open
-inbound ports. They roam between wifi and cellular. The stack sits on the
-plain socket layer from [Networking](./networking). It sits on the fiber
-runtime from [Concurrency](./concurrency). There is no external framework
-and no OS VPN tunnel.
+`stdlib/net/` and `stdlib/dist/` hold a stack for computation spread over peers without public addresses: laptops and phones behind NAT that change networks and come and go. It runs in the program itself, on the sockets of [Networking](./networking.mdx) and the fibers of [Concurrency](./concurrency.mdx); it needs no VPN and no external service but the relay and rendezvous programs you run.
 
-<Callout type="warn" title="Advanced, opt-in layer">
-  This is a deep part of the standard library. An ordinary NURL program
-  does not need it. Use it when you build a peer-to-peer application. If
-  not, use the plain [Networking](./networking) layer.
+<Callout type="info" title="An advanced layer">
+An ordinary program does not need it. For a client or a server, use the plain [Networking](./networking.mdx) layer. For calls between known servers, see `stdlib/ext/cluster.nu`.
 </Callout>
 
 ## Three invariants
 
-- **A peer is a static public key, not an address.** Every layer above the
-  wire addresses a peer by its X25519 public key. The transport keeps the
-  `pubkey → endpoint` mapping current as the peer roams.
-- **Reachability is never zero.** A pair tries a direct, hole-punched UDP
-  path first. If the NAT topology blocks it, traffic falls back to a
-  relay. Layers above never see the difference.
-- **State is eventually consistent.** No Raft, no Paxos. Convergence
-  comes from commutative, idempotent CRDT merges over gossip. Gossip
-  tolerates a mesh. The mesh re-partitions each time a phone changes
-  cells.
+- **A peer is a public key, not an address.** Every layer above the wire names a peer by its X25519 public key. The transport keeps track of the address the key is at.
+- **Direct when possible, relayed when not.** A pair tries an encrypted UDP path through both NATs. If that fails, traffic goes through a relay, and the layers above do not see the difference.
+- **State converges; there is no consensus.** No Raft, no Paxos. Replicas exchange state and merge it with operations that give the same result in any order.
 
 ## The stack, bottom to top
 
 | Layer | Modules | Job |
 |---|---|---|
-| Secure datagrams | `net/noise.nu`, `net/session.nu`, `net/securedgram.nu` | a Noise handshake, an AEAD record layer, and pubkey-addressed encrypted UDP with roaming |
-| NAT traversal | `net/stun.nu`, `net/nat.nu`, `net/relay.nu` | candidate gathering, NAT-type probing, UDP hole punching, and a dumb relay fallback |
-| Rendezvous | `net/rendezvous.nu` | a directory: peers register `pubkey → candidates`, others look them up |
-| Transport seam | `net/transport.nu` | the one API everything above addresses peers through |
-| Membership | `net/membership.nu`, `net/failuredetector.nu`, `std/lifeguard.nu` | a pubkey-keyed SWIM table with false-positive suppression for flaky mobile links |
-| Distributed data | `dist/ring.nu`, `dist/crdt.nu`, `dist/replicator.nu` | consistent-hash key ownership and convergent replicated types |
-| Compute (the Crown) | `dist/job.nu`, `dist/lease.nu`, `dist/identity.nu` | distributed work dispatch, at-least-once with fencing for side effects |
+| Secure datagrams | `net/noise.nu`, `net/session.nu`, `net/securedgram.nu` | Noise handshake, encryption, UDP addressed by public key |
+| NAT traversal | `net/stun.nu`, `net/nat.nu`, `net/relay.nu` | finding addresses, probing the NAT type, hole punching, the relay |
+| Rendezvous | `net/rendezvous.nu` | a directory: peers register their addresses, others look them up |
+| Transport | `net/transport.nu` | the interface everything above uses |
+| Membership | `net/membership.nu`, `net/failuredetector.nu`, `std/lifeguard.nu` | who is alive (SWIM) |
+| Distributed data | `dist/ring.nu`, `dist/crdt.nu`, `dist/replicator.nu` | which peer owns a key; replicated types that merge |
+| Compute | `dist/job.nu`, `dist/lease.nu`, `dist/identity.nu` | running a task on the peer that owns its key |
 
 ### The transport seam
 
-Everything above `net/transport.nu` addresses peers by public key and
-calls three functions, with no knowledge of NAT, relays, endpoints, or
-roaming:
+Everything above `net/transport.nu` names peers by public key and uses a few functions:
 
-```nu
-( transport_send t peer_pubkey payload )        // unicast
-( transport_broadcast t group_id payload )      // broadcast to a group
-( transport_recv t max )                        // → ?TransportMsg
+```nurl params="Transport t ( Vec u ) peer ( Vec u ) group ( Vec u ) payload"
+$ `stdlib/core/vec.nu`
+$ `stdlib/net/transport.nu`
+
+: !v NetErr one ( transport_send t peer payload )             // to one peer
+: !v NetErr all ( transport_broadcast t group payload )       // to a group
+: ?TransportMsg msg ( transport_recv t 65536 )                // the next message, if any
 ```
 
-Underneath, each peer uses a direct encrypted path when one is reachable.
-When it is not reachable, the peer uses a relay. The transport promotes
-to direct the moment direct data arrives. It demotes back to relay after
-a path goes quiet.
+The transport moves a peer to the direct path when direct data arrives from it, and back to the relay when the path goes quiet.
 
 ### Distributed data: CRDTs
 
-`dist/crdt.nu` gives three state-based CRDTs. Their merge is commutative,
-associative, and idempotent. Replicas converge when they exchange state:
+`dist/crdt.nu` has three types whose merge is commutative, associative and idempotent, so replicas that exchange state converge:
 
-- **PNCounter** — an increment/decrement counter. Merge by element-wise
-  max.
-- **LwwReg** — a last-writer-wins register.
-- **OrSet** — an observed-remove set. A concurrent add wins over a
-  remove.
+- **`PNCounter`** — a counter that goes up and down.
+- **`LwwReg`** — a register; the last write wins.
+- **`OrSet`** — a set; when an add and a remove happen at the same time, the add wins.
 
-`dist/ring.nu` maps keys to owning members with consistent hashing. A
-key's state and gossip traffic stay scoped to its replica set. They do
-not flood the whole group.
+`dist/ring.nu` maps each key to the peers that own it by consistent hashing, so a key's state travels between its replicas only.
 
 ### Distributed compute (the Crown)
 
-`dist/job.nu` submits a task keyed by `k`. The node that owns `k` on the
-consistent-hash ring runs it. It returns the result over the transport. A
-node that no longer owns a key forwards the task. The task goes to
-whoever owns it now. If you kill a worker, its keys re-home. The job
-still completes. `dist/lease.nu` adds fencing tokens. A side-effecting
-task still runs at most once. It does so even when two nodes both believe
-they own a key.
+`dist/job.nu` submits a task with a key. The peer that owns the key runs it and sends the result back. A peer that receives a task for a key it does not own passes it to the owner, so when a worker leaves, its keys move to other peers and the job still completes. A task runs at least once. For a task with an outside effect, the handler asks `lease_admit` in `dist/lease.nu` first, which lets the effect happen at most once even while two peers both believe they own the key.
 
 ## A working example
 
-[`examples/replicated_counter.nu`](https://github.com/nurl-lang/nurl/blob/main/examples/replicated_counter.nu)
-is the whole top of the stack in about 80 lines. Each node increments its
-own replica slot. It broadcasts its encoded counter. It merges every
-counter it receives.
+[`examples/replicated_counter.nu`](https://github.com/nurl-lang/nurl/blob/main/examples/replicated_counter.nu) is a node that counts up its own slot of a `PNCounter`, broadcasts the counter and merges every counter it receives:
 
 ```bash
 # terminal 1
-./nurl.sh examples/relay.nu 0.0.0.0 47700
-# terminals 2..n
-./nurl.sh examples/replicated_counter.nu 127.0.0.1 47700 0
-./nurl.sh examples/replicated_counter.nu 127.0.0.1 47700 1
+./nurl.sh examples/relay.nu && ./examples/relay 0.0.0.0 47700
+# terminals 2, 3, …
+./nurl.sh examples/replicated_counter.nu
+./examples/replicated_counter 127.0.0.1 47700 0
+./examples/replicated_counter 127.0.0.1 47700 1
 ```
 
-Run a few of these. They all converge to the sum of all increments.
-Other runnable pieces: `stun.nu`, `nat.nu`, `relay.nu`, `rendezvous.nu`,
-`transport.nu`, and `membership.nu` under `examples/`.
+All nodes arrive at the sum of all increments. `examples/` also has `stun.nu`, `nat.nu`, `rendezvous.nu`, `transport.nu`, `membership.nu` and `distributed_map.nu`.
 
 <Accordions>
   <Accordion title="How this is tested">
-    Beyond ordinary unit tests, the stack has a deterministic
-    chaos-simulation harness (`dist/sim.nu`). A virtual clock, an
-    in-process message bus, and seeded fault injection drive the real
-    logic. The fault injection includes drop, latency, partition, and
-    heal. The real membership, gossip, ring, CRDT, and job-dispatch logic
-    run inside a fully simulated world. A run is byte-reproducible.
-    FoundationDB and TigerBeetle use the same approach. It is possible
-    only because every layer here is a pure, time-injected state machine.
+    `dist/sim.nu` is a simulated network with a virtual clock and faults drawn from a seed: lost messages, delays, partitions. The tests run the library's own membership, replication and job code in it, and a run repeats exactly for the same seed. See [`docs/SIMULATION.md`](https://github.com/nurl-lang/nurl/blob/main/docs/SIMULATION.md).
   </Accordion>
 </Accordions>
 
 ## Next
 
-- [Networking](./networking) and [Concurrency](./concurrency) — the layers
-  underneath this stack.
-- The full phase-by-phase design, status, and known follow-ups live in
-  [`docs/DISTRIBUTED.md`](https://github.com/nurl-lang/nurl/blob/main/docs/DISTRIBUTED.md).
+- [Networking](./networking.mdx) and [Concurrency](./concurrency.mdx) — the layers below.
+- [`docs/DISTRIBUTED.md`](https://github.com/nurl-lang/nurl/blob/main/docs/DISTRIBUTED.md) — each module in detail, and the limits.

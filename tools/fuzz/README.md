@@ -1,61 +1,149 @@
-# tools/fuzz — fuzzing for nurlc and the stdlib parsers
+# tools/fuzz — fuzzing for nurlc and the stdlib
 
-Four fuzzers, all run weekly (and on demand) by
-[`.github/workflows/fuzz.yml`](../../.github/workflows/fuzz.yml), never as a
-per-PR gate. Any finding fails the run and uploads its reproducer inputs
-from `failures/` as an artifact. After every run the workflow renders
-[`FUZZRESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/FUZZRESULTS.md) via `report.py` and publishes it to
-the `bench-data` branch (the same publish-the-evidence flow `bench.yml`
-uses); the curated log
-of real bugs lives in [`FINDINGS.json`](FINDINGS.json).
+[`.github/workflows/fuzz.yml`](../../.github/workflows/fuzz.yml) runs the
+fuzzers weekly and on demand. A finding fails the run and uploads its
+reproducer inputs from `failures/` as an artifact. After every run the
+workflow renders
+[`FUZZRESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/FUZZRESULTS.md)
+with `report.py` and publishes it to the `bench-data` branch. The log of real
+bugs is [`FINDINGS.json`](FINDINGS.json).
 
-1. **Differential miscompile fuzzer, integer** (`fuzz.sh` + `gen.py`) —
-   described below: oracle-backed hunt for silent integer/float miscompiles.
-2. **Differential miscompile fuzzer, structural** (`FUZZ_GEN=struct fuzz.sh`
-   + `genprog.py`) — whole programs over the structural surface: enums with
-   N-ary mixed payloads (`i8…u64`, `f`, `s`), match with guards / literal
-   constraints / or-patterns, struct field writes, **nested aggregates and
-   struct-payload enums**, **generic functions and generic structs**
-   instantiated at every sized type (and at a concrete struct whose *name*
-   is tparam-shaped), **`?T` and `!T E` with `\` try-propagation**,
-   **traits** with a required method, a default method and a bounded
-   generic, closures (creation-time scalar capture), while/foreach loops
-   **with `break` and `continue`**, `;` defer (reachability-armed, LIFO),
-   `% Drop` destructors across scope shapes **and inside a container a
-   struct holds (a Vec, a Vec of Vecs, a Box, an option, an enum payload —
-   h209)**, string/Vec/slice ownership
-   traffic **including containers whose element is a struct**, helper calls
-   and self-recursion. The same script is the statement-level oracle.
-   `FUZZ_SAN_EVERY=N` additionally builds every Nth seed with
-   ASan+LSan+UBSan and runs it leak-detection-on: a leak or UAF in the
-   generated ownership traffic is a finding even when stdout matches — this
-   is the leg that hunts auto-drop bugs. `FUZZ_WASM_EVERY=N` compiles every
-   Nth seed to wasm32-wasi (`packages/wasmbuilder`) and runs it under the
-   reference wasmtime — a THIRD independent execution environment against
-   the same oracle, hunting target-dependent codegen (32-bit pointers, i64
-   payload slots). Requires zig + wasmtime.
-3. **Inverse oracle** (`FUZZ_GEN=reject fuzz.sh` + `genreject.py`) — the
-   other direction. The differential fuzzers emit VALID programs and ask
-   whether the answer is right; this emits programs that are **ownership
-   violations by construction** and asks whether they are caught. That is
-   the question a borrow checker is actually judged on, and the only one
-   whose failures are silent: a missed rejection compiles, runs, and
-   corrupts the heap.
+| Tool | What it does | Where it runs |
+|---|---|---|
+| `fuzz.sh` + `gen.py` (`FUZZ_GEN=int`) | [differential fuzzer](#differential-fuzzer--how-it-works): integer and float expressions | weekly |
+| `fuzz.sh` + `genprog.py` (`FUZZ_GEN=struct`) | [differential fuzzer](#structural-programs-genprogpy): whole programs | weekly |
+| `fuzz.sh` + `genreject.py` (`FUZZ_GEN=reject`) | [inverse oracle](#inverse-oracle-genrejectpy): programs that must be refused | weekly |
+| `fuzz_parsers.sh` + `fuzz_parsers.py` + `parse_harness.nu` | [parser fuzzer](#parser-fuzzer--targets-inputs-triage): untrusted bytes | weekly; a short run in CI's ASan/UBSan job |
+| `libdiff.py` + `libdiff.nu` | [the library against other implementations](#the-library-against-other-implementations-libdiffpy) | weekly; a part in CI's ASan/UBSan job |
+| `faults.sh` + `faults.c` | [fault injection](#fault-injection-faultssh) into system calls | weekly; a part in CI |
+| `typematrix.py` | [type matrix](#type-matrix-typematrixpy): every construct with every type | weekly; one shard in CI |
+| `lend_forms.py` | [lend forms](#lend-forms-lend_formspy): every way to borrow, every way to take on | CI |
+| `holes/check.sh`, `holes/open_check.sh` | soundness probes, and the [holes known open](holes/open/README.md) | CI |
+| `mutate_delete.py` | [token deletion](#token-deletion-mutate_deletepy): the compiler must answer | by hand |
+| `probe_forms.py` | asks of a list of hand-written sources: does nurlc refuse it, does clang accept its IR | by hand |
+| `leak_triage.py` | groups the leaks of a sanitized corpus run by allocation site | by hand |
+| `reduce.py` | [shrinks a finding](#reducing-a-finding-reducepy) | called by `fuzz.sh` |
 
-   A small set of violation CORES (alias double free, one binding freed
-   twice, use after move, `String` double free, loop-carried free, iterator
-   invalidation) is crossed with every CONTEXT the language offers (`?`
-   arms, `~` loops, foreach bodies, bare blocks, `;` defers, `??` arms,
-   helpers, generic bodies, trait methods, closure bodies) and nested: one
-   bug written every way the language allows.
+The generators are deterministic per seed, so a finding reproduces. Seed
+corpora are in the tree: the generators themselves, `fuzz_parsers.py`'s
+`TEXT_SEEDS`/`BINARY_SEEDS` and its protocol generators, and `corpus/`.
 
-   The oracle is a diagnostic **marker**, not an output — the compile must
-   fail *and* the message must be the one that violation deserves, so a
-   syntax error in the generator cannot pass for a working checker. Both
-   holes it found (§ Bugs found 2026-08-26) had been silent for as long as
-   the constructs existed.
+## Usage
 
-**Not random: `lend_forms.py`.** A table rather than a generator: every way a
+```sh
+# Build the compiler first (needs build/nurlc + stdlib/runtime.o).
+./build.sh
+
+# Run 200 seeds (default), 12 expressions each, depth 4:
+tools/fuzz/fuzz.sh
+
+# Custom: START COUNT EXPRS DEPTH
+tools/fuzz/fuzz.sh 1 1000 16 6
+
+# Inspect / reproduce one seed:
+python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5            # the program
+python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5 --oracle   # expected output
+```
+
+Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
+`seed_N.expected` + `seed_N.out0/.out2` + `seed_N.diff_o0` for triage.
+
+| Variable of `fuzz.sh` | Effect |
+|---|---|
+| `FUZZ_GEN` | `int` (default), `struct` or `reject` |
+| `FUZZ_SAN_EVERY=N` | also build every Nth seed with ASan, LSan and UBSan: a leak or a use after free in the generated ownership traffic is a finding even when stdout matches |
+| `FUZZ_WASM_EVERY=N` | also compile every Nth seed to wasm32-wasi (`packages/wasmbuilder`) and run it under wasmtime, a third execution environment against the same oracle. Needs zig and wasmtime |
+| `FUZZ_REDUCE=0`, `FUZZ_REDUCE_TESTS` | no reduction; the reducer's budget per finding |
+| `FUZZ_RUN_TIMEOUT` | seconds one program may run (default 40) |
+
+## Differential fuzzer — how it works
+
+`gen.py` builds a random **integer expression tree** over NURL's sized
+types (`i8 i16 i32 i64 u u16 u32 u64`) and operators (`+ - * / % & | << >>`
+and width casts `# T`). It then does two things from the *same* tree:
+
+1. **Emits a self-contained NURL program** that computes each expression
+   and prints its exact 64-bit pattern (16 hex digits, MSB first — robust
+   to arithmetic-vs-logical shift, so the print path can't mask a bug).
+2. **Computes the expected output itself**, in Python, with explicit
+   two's-complement / width / signedness semantics (the *oracle*).
+
+`fuzz.sh` compiles each program at **`-O0` and `-O2`** and requires:
+
+```
+stdout(-O0) == stdout(-O2) == oracle      (value correctness)
+exit(-O0)   == exit(-O2)   == 0           (no crash)
+```
+
+Any divergence is a compiler bug. Because the oracle is an independent
+implementation, this catches miscompiles that are wrong at *every*
+optimisation level (frontend codegen bugs) — not just opt-sensitive ones.
+
+The generator is biased toward the fragile surface: width
+coercions (`# T` trunc/sext/zext), unsigned arithmetic
+(udiv/urem/lshr/icmp-u), and mixed signed/unsigned operands.
+
+No UB is generated: divisors are positive literals (no `/0`, no
+`INT_MIN/-1`), shift amounts are `< width`, and `nurlc` emits plain
+wrapping `add`/`mul` (no `nsw`/`nuw`), so signed overflow is defined.
+
+### What `gen.py` covers
+
+- Integer expression trees: `+ - * / % & | ^^ << >>` and `# T` width casts.
+- Float arithmetic: `# i64 OP # f a # f b` (fadd/fsub/fmul/fdiv) over
+  bounded int-derived doubles, truncated back to i64 — exact f64 oracle.
+- Structs: declare a struct of random-typed fields, construct an instance
+  (field initialisers of a different type → field store coercion), and read
+  each field back — probes `gen_member` field-load + `gen_agg_lit`
+  field-store signedness.
+- `let` bindings with a declared type that may differ from the initialiser
+  (store coercion via `coerce_store_val`), plus variable reuse (binding
+  reload signedness).
+- Comparison operators (`== != < <= > >=`) — signed-vs-unsigned `icmp`.
+- `int → float → int` round-trips (`# i64 # f # T v` / `# f32`) over
+  exactly-representable values — probes `uitofp`/`sitofp`, `fptosi`, and
+  side-channel cleanliness across the float conversion, all without needing
+  to print a float bit-exactly.
+
+The hazard behind most of this list: **the LLVM integer type cannot carry
+NURL's signedness**, so the compiler carries it beside the value, and any path
+that forgets to set or clear it miscompiles. Every new path that loads,
+stores, casts or converts an integer must keep it.
+
+### Structural programs (`genprog.py`)
+
+Whole programs, with the same script as the statement-level oracle: enums with
+mixed payloads, match with guards, literal constraints and or-patterns, struct
+field writes, nested aggregates, generic functions and structs instantiated at
+every sized type and at a concrete struct whose name looks like a type
+parameter, `?T` and `!T E` with `\` propagation, traits with a required
+method, a default method and a bounded generic, closures, while and foreach
+loops with `break` and `continue`, `;` defer, `% Drop` destructors across
+scope shapes and inside a container a struct holds, string, Vec and slice
+ownership including containers of structs, helper calls and self-recursion.
+
+Not covered: trait-object (`dyn`) dispatch, and threads or `Arc` traffic.
+
+## Inverse oracle (`genreject.py`)
+
+The differential fuzzers emit valid programs and ask whether the answer is
+right. This one emits programs that are **ownership violations by
+construction** and asks whether they are caught: a missed rejection compiles,
+runs, and corrupts the heap.
+
+A small set of violation cores (alias double free, one binding freed twice,
+use after move, `String` double free, loop-carried free, iterator
+invalidation) is crossed with every context the language offers (`?` arms,
+`~` loops, foreach bodies, bare blocks, `;` defers, `??` arms, helpers,
+generic bodies, trait methods, closure bodies) and nested.
+
+The oracle is a diagnostic **marker**: the compile must fail *and* the message
+must be the one that violation deserves, so a syntax error in the generator
+cannot pass for a working checker.
+
+## Lend forms (`lend_forms.py`)
+
+Every way a
 value comes to be borrowed (an element, a payload, a field, a parameter, what a
 call or a join lends, each also under a name that hides its owner's) by every
 way one is taken on (stored in a binding that outlives the owner, handed back,
@@ -65,72 +153,46 @@ value or, where the value was taken out of a slot, that slot empty; or it must b
 refused and listed in `lend_forms.refused`. A form that is neither yet is
 listed there as `open`, with its task and the faults it is known for: it passes
 with those and with no other (one with `aborted` among them ended its run at the
-fault, so its leaks are not known). It takes about a minute, so CI's
-`build-probes` job runs it, on every change that touches code and on everything
-that goes through the merge queue (`--only REGEX` for some of it, `--keep DIR` to
-look at the programs).
+fault, so its leaks are not known). `--only REGEX` runs some of it, and `--keep DIR` keeps
+the programs.
 
-2b. **Reducer** (`reduce.py`) — not a fuzzer: the thing that makes a finding
-   usable. Called automatically by `fuzz.sh` on every finding; see
-   [Reducing a finding](#reducing-a-finding-reducepy) below.
+## Token deletion (`mutate_delete.py`)
 
-3b. **Token-deletion robustness** (`mutate_delete.py`) — not a differential
-   fuzzer and not a gate: it takes programs that compile, blanks one token
-   at a time, and requires the compiler to ANSWER each mutant — reject the
-   file, or emit the `main` the source still declares. A clean exit whose
-   module has lost main means the construct under the deleted token
-   swallowed it; a timeout means the parser spun. Deletion is the mutation
-   that matters because it produces the truncations people actually write —
-   a missing brace, a missing bracket — and the invariant needs no oracle.
+Takes programs that compile, blanks one token at a time, and requires the
+compiler to answer each mutant: reject the file, or emit the `main` the source
+still declares. A clean exit whose module has lost `main` means the construct
+under the deleted token swallowed it; a timeout means the parser spun.
 
-   ```bash
-   python3 tools/fuzz/mutate_delete.py --files 40
-   ```
+```bash
+python3 tools/fuzz/mutate_delete.py --files 40
+```
 
-   Its first run found a HANG: deleting the `]` from a call's generic
-   type-argument list (`( vec_new [i )`) spun the type-argument walk on
-   TT_EOF forever. One finding in ~80,000 mutants, which is also a result
-   about the parser — every other truncation was already answered.
+The harness copies the corpus out of the tree and runs against a private copy
+of `build/nurlc`, so a concurrent `./build.sh` cannot replace the binary
+underneath it.
 
-   The harness copies the corpus out of the tree and runs against a private
-   copy of `build/nurlc`, so a concurrent `./build.sh` cannot replace the
-   binary underneath it and a mutant can never be left in `compiler/tests/`.
+## Type matrix (`typematrix.py`)
 
-3c. **Type matrix** (`typematrix.py`) — every construct with a value of
-   every type in every one of its places, instead of random programs: a
-   type confusion is a pair, this construct and that type, and the pairs
-   can be listed. What nurlc accepts, LLVM must accept; what it refuses
-   must have a position, the source line and a caret, and none of the
-   compiler's own spellings (`i8*`, `%r4`). With `--cures` the code of the
-   error's "Write '…'" is put in the value's place, and the program must
-   compile. All 140 000 programs take about 25 minutes on 4 cores;
-   `--shard K/N` runs a part and `--only REGEX` one construct.
+Every construct with a value of every type in every one of its places. What
+nurlc accepts, LLVM must accept. What it refuses must have a position, the
+source line and a caret, and none of the compiler's own spellings (`i8*`,
+`%r4`). With `--cures` the code of the error's "Write '…'" is put in the
+value's place, and the program must compile. `--shard K/N` runs a part and
+`--only REGEX` one construct.
 
-   ```bash
-   python3 tools/fuzz/typematrix.py --cures --out /tmp/matrix
-   ```
+```bash
+python3 tools/fuzz/typematrix.py --cures --shard 1/23 --out /tmp/matrix
+```
 
-   A new construct is a line in `ONE` (one place), `DECLARED` (a place of a
-   declared type), `TWO` (two places) or `OWN` (a value in uses of its own
-   type); a new type is a line in `TYPES`.
-
-4. **Mutational parser fuzzer** (`fuzz_parsers.sh` + `fuzz_parsers.py` +
-   `parse_harness.nu`) — the untrusted-input parsers, data formats and
-   network protocols, against an ASan+UBSan+LSan harness; a crash /
-   out-of-bounds / UB / leak / oversized allocation / hang is a bug. See
-   [Parser fuzzer](#parser-fuzzer--targets-inputs-triage) below. Run it
-   locally with `./tools/fuzz/fuzz_parsers.sh [SEED] [ITERS] [TIMEOUT]`
-   after `./build.sh`.
-
-All are deterministic per seed, so a finding reproduces. Seed corpora live
-in-tree (`gen.py` / `genprog.py` generators; `fuzz_parsers.py`'s
-`TEXT_SEEDS`/`BINARY_SEEDS`, its protocol generators and `corpus/`).
+A new construct is a line in `ONE` (one place), `DECLARED` (a place of a
+declared type), `TWO` (two places) or `OWN` (a value in uses of its own type);
+a new type is a line in `TYPES`.
 
 ## Parser fuzzer — targets, inputs, triage
 
 Every file under `stdlib/` is trusted by path and uses raw memory freely,
-so a memory-safe program's remaining memory bugs live in the stdlib code
-that parses bytes somebody else chose. Those are the targets
+so the code that parses bytes somebody else chose is where a memory-safe
+program can still have a memory bug. Those are the targets
 (`parse_harness <target> <file>...`):
 
 | target | what reads the input | how it gets there |
@@ -186,13 +248,9 @@ NURL_SAN=1 ./nurl.sh -O1 tools/fuzz/parse_harness.nu /tmp/h
 
 ## Reducing a finding (`reduce.py`)
 
-A raw seed is 150–400 lines across a dozen unrelated features, and the bug is
-usually two of them interacting. Working out which two by hand costs more than
-the fix does, so `fuzz.sh` shrinks every finding before filing it: alongside
-`failures/struct_seed_N.nu` you get `failures/struct_seed_N.min.nu`, typically
-a few dozen lines. The closure-drop miscompile of 2026-08-26 came out of a
-397-line seed as 23 lines in 19 seconds — the enum, the closure and nothing
-else.
+A seed is 150–400 lines across a dozen features. `fuzz.sh` shrinks every
+finding before filing it: alongside `failures/struct_seed_N.nu` you get
+`failures/struct_seed_N.min.nu`, typically a few dozen lines.
 
 Reduction is ddmin over **statements** (brace-balanced groups, so a five-line
 `??` block is one deletable item) and then over lines, repeated until a whole
@@ -201,10 +259,7 @@ sweep changes nothing.
 The property must survive line deletion or the reducer converges on a
 different bug, so it is fingerprinted from the *original* failure — the
 normalised error message, the ASan report kind, or the specific expectation
-that disagreed — and every candidate must reproduce **that**. Without the
-fingerprint, "does not compile" is true of almost any mangled program and
-ddmin cheerfully reports a four-line file whose only problem is an undefined
-identifier it created itself.
+that disagreed — and every candidate must reproduce **that**.
 
 | mode | property | used for |
 |---|---|---|
@@ -217,72 +272,19 @@ identifier it created itself.
 `check` is why `genprog.py --selfcheck` exists. It emits the same program with
 each expected value embedded next to the expression that produces it, so the
 program is its own oracle and exits nonzero on a mismatch. Deleting a line
-then cannot desynchronise the checks that remain — which is exactly what
-deleting a line would do to the external oracle file, and why a "wrong at
-every optimisation level" miscompile could not be reduced before.
+then cannot desynchronise the checks that remain, as it would with the
+external oracle file.
 
 ```bash
 python3 tools/fuzz/genprog.py 684 --selfcheck > bug.nu
 tools/fuzz/reduce.py bug.nu --mode check -o bug.min.nu
 ```
 
-`--max-tests` bounds the compile budget (default 400, ~20–60 s); it stops with
-whatever it has rather than running unbounded, so CI can always call it.
+`--max-tests` bounds the compile budget (default 400); it then stops with
+what it has.
 `FUZZ_REDUCE=0` turns reduction off, `FUZZ_REDUCE_TESTS` sets the budget. The
 wasm leg is not reduced — its property needs wasmbuilder and wasmtime in the
 loop — so those findings keep the full program only.
-
-## Differential fuzzer — how it works
-
-`gen.py` builds a random **integer expression tree** over NURL's sized
-types (`i8 i16 i32 i64 u u16 u32 u64`) and operators (`+ - * / % & | << >>`
-and width casts `# T`). It then does two things from the *same* tree:
-
-1. **Emits a self-contained NURL program** that computes each expression
-   and prints its exact 64-bit pattern (16 hex digits, MSB first — robust
-   to arithmetic-vs-logical shift, so the print path can't mask a bug).
-2. **Computes the expected output itself**, in Python, with explicit
-   two's-complement / width / signedness semantics (the *oracle*).
-
-`fuzz.sh` compiles each program at **`-O0` and `-O2`** and requires:
-
-```
-stdout(-O0) == stdout(-O2) == oracle      (value correctness)
-exit(-O0)   == exit(-O2)   == 0           (no crash)
-```
-
-Any divergence is a compiler bug. Because the oracle is an independent
-implementation, this catches miscompiles that are wrong at *every*
-optimisation level (frontend codegen bugs) — not just opt-sensitive ones.
-
-The generator is deterministic per seed, so every failure reproduces
-exactly, and is biased toward the historically fragile surface: width
-coercions (`# T` trunc/sext/zext), unsigned arithmetic
-(udiv/urem/lshr/icmp-u), and mixed signed/unsigned operands.
-
-No UB is generated: divisors are positive literals (no `/0`, no
-`INT_MIN/-1`), shift amounts are `< width`, and `nurlc` emits plain
-wrapping `add`/`mul` (no `nsw`/`nuw`), so signed overflow is defined.
-
-## Usage
-
-```sh
-# Build the compiler first (needs build/nurlc + stdlib/runtime.o).
-./build.sh
-
-# Run 200 seeds (default), 12 expressions each, depth 4:
-tools/fuzz/fuzz.sh
-
-# Custom: START COUNT EXPRS DEPTH
-tools/fuzz/fuzz.sh 1 1000 16 6
-
-# Inspect / reproduce one seed:
-python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5            # the program
-python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5 --oracle   # expected output
-```
-
-Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
-`seed_N.expected` + `seed_N.out0/.out2` + `seed_N.diff_o0` for triage.
 
 ## Fault injection (`faults.sh`)
 
@@ -313,168 +315,3 @@ It says nothing about functions no operation calls. To add one: an operation in
 `libdiff.nu`, and in `libdiff.py` a line that makes its inputs and knows the
 answer. YAML, CBOR and MessagePack are compared only where PyYAML, cbor2 and
 msgpack are installed; the last line says so if they are not.
-
-## Probe dimensions
-
-- Integer expression trees: `+ - * / % & | ^^ << >>` and `# T` width casts.
-- Float arithmetic: `# i64 OP # f a # f b` (fadd/fsub/fmul/fdiv) over
-  bounded int-derived doubles, truncated back to i64 — exact f64 oracle.
-- Structs: declare a struct of random-typed fields, construct an instance
-  (field initialisers of a different type → field store coercion), and read
-  each field back — probes `gen_member` field-load + `gen_agg_lit`
-  field-store signedness.
-- `let` bindings with a declared type that may differ from the initialiser
-  (store coercion via `coerce_store_val`), plus variable reuse (binding
-  reload signedness).
-- Comparison operators (`== != < <= > >=`) — signed-vs-unsigned `icmp`.
-- `int → float → int` round-trips (`# i64 # f # T v` / `# f32`) over
-  exactly-representable values — probes `uitofp`/`sitofp`, `fptosi`, and
-  side-channel cleanliness across the float conversion, all without needing
-  to print a float bit-exactly.
-
-## Bugs found (2026-06-02)
-
-Seven silent miscompiles, all fixed at the root in `compiler/nurlc.nu`;
-locked in by `compiler/tests/cast_signedness.nu` + `cast_int_float.nu` +
-`struct_field_signedness.nu`.
-Every one is the same underlying hazard: **the LLVM integer type cannot
-carry NURL's signedness, so it must ride the `__last_unsigned__`
-side-channel — and any path that forgets to set/clear it miscompiles.**
-
-1. `# i64 # u 217` sign-extended an unsigned byte (−39, not 217). A nested
-   cast-to-unsigned never set `__last_unsigned__`.
-2. Signed `i8` arithmetic treated as unsigned: `gen_binary` inferred
-   unsignedness from the LLVM type `i8`, which both `u` and signed `i8`
-   share. Signed i8 `/ % >> <` picked udiv/urem/lshr/icmp-u.
-3. Unsigned int → float used `sitofp` (unsigned values went negative).
-4. Float → int ignored target signedness (no `fptoui`).
-5. A float result leaked its source int's stale unsigned flag into a later
-   `*`/`/` (negative product divided with `udiv`).
-6. Reading an unsigned struct field sign-extended (`gen_member` didn't
-   surface the field's signedness).
-7. Constructing a wider field from a narrower unsigned value sign-extended
-   (`gen_agg_lit` field-store hardcoded `sext`).
-
-## Bugs found (2026-08-03, structural generator bring-up)
-
-Four more, all fixed at the root the same day (see `FINDINGS.json` and the
-regression tests named there): a `;` defer disabling every auto-drop in its
-function (leak class), scoped defers emitting a branch to a nonexistent
-cleanup block (invalid IR), field/element stores skipping width coercion
-(invalid IR), and non-canonical narrow-int enum payload slots making a
-match literal constraint disagree with the arm's own payload binding
-(miscompile class).
-
-## Bugs found (2026-09-14, inverse oracle — first weekly CI catch)
-
-The first finding from the scheduled run rather than a hand-launched one:
-**12 of 400 reject seeds compiled clean**, and all twelve were the same
-hole in a different costume — a definite double free or use-after-move
-written inside a `;` defer body, where the defer itself sits in a `?` arm,
-a `??` arm, a `~` body or a foreach body.
-
-A defer body is not analysed where it is written; it is *replayed* at the
-function's exit, against the ownership holding there, so the walk needs to
-know which sites are armed. That was carried in the lattice as a synthetic
-per-site flag — and only a site whose flag is **definitely** `Moved` at the
-exit was replayed. Each of the four nesting contexts loses that:
-
-* a `?` arm joins armed with unarmed and gets `MaybeMoved`;
-* a `??` arm is walked in isolation and its exit state discarded entirely;
-* a `~` / foreach body drops the flag as loop-local (it has no `pre` entry).
-
-So the body was never walked at all — not conservatively, not partially.
-`;` at function top level was checked; `;` one brace deeper was not.
-
-The fix keeps the conservative reading of *arming* and separates it from the
-body: arming is conditional, the body is not. If the site runs at all, its
-own statements run in order, so a violation between bindings the body itself
-declares is unconditional. Any site the exit replay did not reach is now
-swept from an **empty** state — the same rule `??` arms already use — where
-only a binding with its own `let` row inside the body is tracked, nothing an
-outer name does can fire, and the resulting state is discarded rather than
-merged back. (`borrow_defer_nested_context.nu`, all four contexts in one
-file; 400/400 after the fix.)
-
-## Bugs found (2026-08-26, inverse oracle)
-
-Two borrow-checker soundness holes, each a **definite** double free that the
-checker rejects everywhere else and accepted here — compiling clean and
-segfaulting in the allocator at run time:
-
-1. **Inside a `??` arm.** Arms bind payload variables with no `let` row, so
-   descending with the outer flat name-keyed state would conflate an arm's
-   `v` with a same-named binding outside; the whole match was a black box.
-   Fixed by walking each arm from an EMPTY state — only a binding with its
-   own `let` row inside the arm is tracked, and that is arm-local by
-   construction. (`borrow_match_arm_double_free.nu`)
-2. **Inside a closure body.** One flag meant both "this belongs to the
-   closure, not the enclosing function" and "record nothing", so the checker
-   was off for everything written in a closure. Fixed by giving the body its
-   own recording context and its own analyze pass — a closure is its own
-   function. (`borrow_closure_body_double_free.nu`)
-
-The same sweep also turned up a language trap: a generic named `[T]` has its
-value-position `T` — the boolean literal — rewritten by monomorphisation, so
-`? T { … }` becomes `? i { … }` and fails against source nobody wrote. The
-diagnostic now names the collision (`diag_generic_tparam_bool_name.nu`).
-
-## Bugs found (2026-08-26, structural surface wave 2)
-
-Extending `genprog.py` past scalars — nested aggregates, generic
-instantiation, `?T`/`!T E`, traits, loop control, containers of structs —
-turned up three more, each fixed at the root with its own regression test:
-
-1. **A closure body dropped the enclosing frame's values.** A `^`-bodied
-   closure literal written after an owned value (`% Drop`, String, owned
-   struct field) ended the *lifted* function with the outer frame's drop
-   battery, loading an alloca that only exists in the caller. Invalid IR at
-   best; use-after-scope plus a double drop had the register resolved. Found
-   in 3 of the first 25 seeds, as soon as the generator started putting
-   droppable aggregates at function scope. (`closure_body_outer_drops.nu`)
-2. **`break` / `continue` were rejected in every foreach body**, though the
-   spec scopes both to "the innermost enclosing `~` loop body". The foreach's
-   hidden index bump lived in the body's fall-through, so a `continue` would
-   have skipped it; the bump now has its own landing pad.
-   (`foreach_break_continue.nu`)
-3. **A struct whose NAME is tparam-shaped** (`P`, `Q3`) could not be a
-   generic type argument: instantiation was decided by spelling, so
-   `( Vec P )` was skipped as still-abstract and the program died on
-   `type 'Vec__P' has no field 'ctl'` pointing into the stdlib. Now decided
-   by scope. (`generic_short_type_name.nu`)
-
-The last two were found by hand-probing the surface while writing the
-generators for it — which is the honest reason to write the generators.
-
-## Bugs found (2026-10-21, network parser targets)
-
-Two, both fixed at the source the same day (see `FINDINGS.json`):
-
-1. **HTTP/1.1 client chunk size wrapped i64** (`http1resp`, minutes into
-   its first run): `__hp_parse_chunk_size` in `stdlib/ext/http_pure.nu`
-   accumulated hex digits with no ceiling, so a 16–17-digit size became a
-   negative `chunk_remaining`, and the body copy moved the read position
-   2^62 bytes back — an ASan SEGV, and a crash on a plain build too, from
-   one response. Fixed with a 2^48 ceiling, strict size-line syntax, a
-   checked CRLF after the data, and caps on size / trailer lines and on
-   the response head (`http_client_chunked_strict`).
-2. **RSA verify did unbounded work on a peer's key**, found while chasing
-   the `csr` target's low throughput: nothing bounded the modulus or the
-   exponent a certificate chain or CSR carries, and the modpow cost grows
-   with bits(e) · bits(n)^2 — a 600-bit exponent took most of a second per
-   signature at 2048 bits, some 50× an `e = 65537` check, with nothing to
-   stop the modulus growing too. `e = 1` (sig = EM verifies anything)
-   was accepted as well. `stdlib/std/rsa.nu`
-   now refuses a modulus over 8192 bits and an exponent outside odd
-   3 .. 2^32−1 (`rsa_pubkey_bounds`).
-
-## Scope / future
-
-Covers integer + int↔float value semantics (`gen.py`) and the structural
-surface (`genprog.py`), each executed natively at `-O0`/`-O2` and, on
-sampled seeds, sanitized and on wasm32-wasi, with every finding reduced
-before it is filed. Natural extensions (tracked in TODO.md): float
-*arithmetic* with a rounding-aware oracle, trait-object (`dyn`) dispatch,
-threads / `Arc` traffic against a deterministic oracle, and borrow-checker
-soundness fuzzing (generate programs that MUST be rejected — the inverse
-oracle, where a program that *compiles* is the finding).
