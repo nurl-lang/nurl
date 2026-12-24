@@ -321,7 +321,7 @@ $ `src/pg.nu`
         ^ ( locked_apply [TcpConn i] . self c \ inout TcpConn c → i {
             : !i NetErr r ? wait ( tcp_read_into c buf max ) ( tcp_try_read_into c buf max )
             ?? r {
-                T n → { ^ ? | wait > n 0 n -1 }
+                T n → { ^ ? | wait > n 0 n -3 }
                 F e → { ^ ?? e { NetClosed → 0 _ → -1 } }
             }
         } )
@@ -329,6 +329,15 @@ $ `src/pg.nu`
     @ tt_write Wire self ( Vec u ) bytes → b {
         ^ ( locked_apply [TcpConn b] . self c \ inout TcpConn c → b { ^ ?? ( tcp_write_all c bytes ) { T _ → T F _ → F } } )
     }
+    // (A trait of a newer std/tls asks for these four as well.)
+    @ tt_try_write Wire self ( Vec u ) bytes i off → i {
+        ^ ( locked_apply [TcpConn i] . self c \ inout TcpConn c → i { ^ ?? ( tcp_try_write_wire c bytes off ) { T n → n F _ → -1 } } )
+    }
+    @ tt_wait_io Wire self b readable b writable i timeout_ms → i {
+        ^ ( locked_apply [TcpConn i] . self c \ inout TcpConn c → i { ^ ( tcp_wait_io c readable writable timeout_ms ) } )
+    }
+    @ tt_write_deadline Wire self → i { ^ 0 }
+    @ tt_shutdown Wire self b both → v { ( tt_close self ) }
     @ tt_set_timeout Wire self i ms → v {}
     @ tt_timeout_ms Wire self → i { ^ 0 }
     @ tt_set_write_deadline Wire self i ns → v {}
