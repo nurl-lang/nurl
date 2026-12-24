@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+53
+25
+21
+0
+a closure that gave away a value it captured was run again

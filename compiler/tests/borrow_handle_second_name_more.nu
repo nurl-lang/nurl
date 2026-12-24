@@ -27,9 +27,8 @@
 // The other two are reported by default too now (both were
 // --strict-borrowck only): the nested `?` makes `a` and the result alias
 // partners on the path that selected `a`, so consuming one maybe-frees
-// the other; and a closure that frees a capture frees it when it RUNS, so
-// after a use of the closure the capture is maybe-freed (docs/MEMORY.md
-// §2.1).
+// the other; and a closure that frees a capture owns it from where it is
+// made (docs/MEMORY.md §7.5).
 //
 // Three functions, because recovery is per declaration: one error each.
 

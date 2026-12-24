@@ -1,0 +1,19 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+replaced
+  eat
+  drop 1
+  drop 3
+gone
+  eat
+  drop 2
+end
+  drop 4
+replaced
+  drop 1
+gone
+  drop 2
+end
+  drop 4

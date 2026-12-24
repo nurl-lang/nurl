@@ -1,8 +1,8 @@
 // borrow_closure_free_then_read.nu — a closure that frees what it
-// captured frees it when it RUNS, not when it is made. Before its first
-// use the capture is live (reading it is fine); after a use it may be
-// freed, so a read through the captured name — or a second run — is the
-// use-after-free.
+// captured owns it from where it is made: the value moves into its
+// environment, which releases it if the closure never runs. A read through
+// the captured name is refused after that, before the closure runs and
+// after it (docs/MEMORY.md §7.5).
 
 $ `stdlib/core/vec.nu`
 
