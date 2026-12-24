@@ -243,7 +243,9 @@ $ `pool.nu`
     ( atomic_store . t now . t id )
     : PgTxnGuard g @ PgTxnGuard { ( PgConn_share . t conn ) . t id outer ( Atomic_share . t now ) ( _pg_limits_of . t conn ) }
     ( _pg_set_scoped . g conn T )
-    : R out \ ( body t )
+    // (Kept as it came: R may be v.)
+    : !R PgError out ( body t )
+    ?? out { T _ → {} F _ → { ^ out } }
     // A COPY the closure let out unfinished ends here: one that was writing
     // fails, and the transaction with it.
     ( _pg_copy_settle . g conn . g now . g id )
@@ -258,7 +260,7 @@ $ `pool.nu`
     } {}
     ? == outer 0 { ( atomic_store . g now 0 ) } {}
     ?? ( _pg_script_way . g conn commit 1 ) {
-        T _ → { ( atomic_store . g now outer ) ^ @ !R PgError { T out } }
+        T _ → { ( atomic_store . g now outer ) ^ out }
         F e → { ^ @ !R PgError { F ? == outer 0 ( pg_error_commit e ) ( pg_error_undone e ) } }
     }
 }

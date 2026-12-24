@@ -103,6 +103,17 @@ server is PostgreSQL 17 or newer.
 
 libpq's own files (`~/.postgresql/root.crt` and the like) are not looked for.
 
+## Examples
+
+Three small programs, each run by the tests against every PostgreSQL version:
+
+* [`examples/etl.nu`](examples/etl.nu) reads a table of one database as a stream, computes, and writes
+  it to another with `COPY`, all or nothing.
+* [`examples/web.nu`](examples/web.nu) is an HTTP service on a pool: errors as status codes, and an
+  end that lets the requests under way finish.
+* [`examples/worker.nu`](examples/worker.nu) takes jobs from a table as soon as `NOTIFY` tells of
+  them, each done once however many workers there are.
+
 ## Use as a command
 
 ```
@@ -538,6 +549,7 @@ runs over.
 * `tests/session_test.nu`, `copy_test.nu`, `cancel_test.nu`, `types_test.nu`, `listen_test.nu`, `pool_test.nu` —
   transactions and streams, `COPY`, time limits and stops, notifications, and every type of the
   table above, against the same server.
+* `tests/examples.sh` — the three programs of `examples/`.
 * `tests/run.sh` builds and runs them under AddressSanitizer with the NURL
   toolchain on `PATH` (or in `$NURL_HOME`): `wire`, `live [MAJOR…]`, or both.
   Without `PSQL_TEST_PORT` it starts a cluster of its own (SCRAM, a

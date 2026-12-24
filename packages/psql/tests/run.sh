@@ -4,7 +4,8 @@
 #   tests/run.sh wire            the protocol codec, and servers that break the
 #                                protocol; no PostgreSQL (AddressSanitizer)
 #   tests/run.sh live [MAJOR…]   the client against PostgreSQL (AddressSanitizer), the
-#                                command and the README's quick start; every major
+#                                command, the README's quick start and the programs
+#                                of examples/ (with curl); every major
 #                                named, or every one installed, at the same time
 #   tests/run.sh all             both (the default)
 #
@@ -236,6 +237,7 @@ live_checks() {
         printf "FAIL the README's quick start runs as written\n%s\n" "$out"
         return 1
     fi
+    PSQL_TEST_WEB_PORT=$((PSQL_TEST_PORT < 60000 ? PSQL_TEST_PORT + 1000 : 18080)) bash tests/examples.sh "$WORK" "$url" || return 1
 }
 
 # live_one NAME BIN PORT — a cluster of its own, its output kept together.
@@ -278,6 +280,7 @@ live() {
     build pool tests/pool_test.nu 1 & pids+=($!)
     build secure tests/secure_test.nu 1 & pids+=($!)
     build psql src/main.nu & pids+=($!)
+    for m in etl web worker; do build $m examples/$m.nu & pids+=($!); done
     build_quickstart & pids+=($!)
     join "${pids[@]}"
 

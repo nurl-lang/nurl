@@ -87,6 +87,7 @@ $ `src/pg.nu`
     ( ok `a transaction hands out its value` ?? made { T x → ( is x `2` ) F _ → F } )
     ( ok `…and is committed` == ( rows db ) 2 )
 
+    ( ok `a transaction without a value` ( did [v] ( pg_transaction [v] s \ PgTxn t → !v PgError { ^ ( pg_savepoint [v] t \ PgTxn u → !v PgError { ^ @ !v PgError { T 0 } } ) } ) ) )
     ( ok `an error returned early` ( how [i] ( pg_transaction [i] s \ PgTxn t → !i PgError {
         : i n \ ( put t 3 )
         : i m \ ( pg_exec t `SELECT 1/0` [PgVal |] )
