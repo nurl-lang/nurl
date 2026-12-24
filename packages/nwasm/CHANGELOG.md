@@ -1,5 +1,77 @@
 # Changelog
 
+## [3.14.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **What a call costs around the call** (AGORA-1739), in tier 8:
+  - an `i32` argument travels zero-extended, which the move into its register
+    does; the caller extended its sign and the callee took that away again;
+  - the globals stand in front of the linear memory's base, which a register
+    holds, so reading or writing one is one instruction. Writing the stack
+    pointer took six, twice in every function with a frame in the guest's
+    memory;
+  - every slot of the table keeps its function's signature id and entry, filled
+    in by the first call through it and emptied by a write to the table. The
+    entry's address is one load behind the index; it was four, one after the
+    other, and that is what a call to a function nobody can predict waits for;
+  - `memory.copy` and `memory.fill` of 1 to 64 bytes leave their bounds to the
+    guard pages; the last bytes are stored first, so a trap still comes before
+    anything is written.
+- **What LLVM does for x86 and cannot say in wasm:**
+  - a load only the operation behind it reads is that operation's memory
+    operand, whatever the address looks like;
+  - a constant in the base of an address goes into the address;
+  - a `br_table` of three cases at most is compares, which are known sooner
+    than a jump whose target is loaded;
+  - where a select in front of a loop's end is a branch, each side has a test
+    and a way back of its own, so that the predictor can tell them apart;
+  - a product with 3, 5 or 9, with each other or with a power of two, is `lea`
+    and `shl`, two cycles instead of three;
+  - loop heads stand on 32 bytes. On 16, the same loop ran 10 % faster or
+    slower with its place in the code.
+
+  Instructions of generated code in the 25 benchmark rows against 3.13.0,
+  where they changed by more than 1.5 %. `fib` has the padding in front of its
+  loop, which it enters at every call, and takes 0.92 of the time:
+
+  | | C | NURL | Rust |
+  | :-- | --: | --: | --: |
+  | binary_search | 0.90 | 0.90 | 0.91 |
+  | blake2b | 0.98 | 1.00 | 0.98 |
+  | bloom_filter | 0.92 | 1.00 | 1.00 |
+  | captured_closure_queue | 0.85 | 0.87 | 0.87 |
+  | chacha20 | 0.97 | 1.00 | 0.98 |
+  | csv_table_pipeline | 1.00 | 0.98 | 0.97 |
+  | dynamic_method_mix | 0.81 | 0.85 | 0.84 |
+  | fib | 1.04 | 1.04 | 1.05 |
+  | hash_join | 0.92 | 1.00 | 0.95 |
+  | histogram_bins | 0.93 | 1.00 | 1.00 |
+  | json_parse | 0.98 | 0.95 | 0.90 |
+  | matmul | 0.94 | 0.93 | 0.94 |
+  | payload_state_machine | 0.98 | 0.97 | 0.94 |
+  | ring_write | 0.96 | 1.00 | 1.00 |
+  | sha512 | 0.96 | 0.97 | 0.98 |
+  | x25519 | 0.98 | 1.00 | 0.97 |
+
+- **A function is compiled when it has earned it**, not at its first call.
+  Compiling a record costs a hundred times what interpreting it does, and most
+  functions of a large program run a few times. The interpreter counts calls
+  and looks at what is running every 512 records; a function whose records it
+  has run 256 times over is compiled, and a loop that gets there goes on in
+  the code, from its head, with the interpreter's values. nurlc.wasm compiling
+  `bench/json_parse.nu` takes 0.64 of the instructions, start included, and
+  0.68 of the time; `json_parse`, a program of 15 ms, takes 0.58 (C), 0.80
+  (NURL) and 0.78 (Rust) of the time it took with 3.13.0.
+  `NURL_NWASM_TIER=<passes>` sets the number, 0 compiles at the first call.
+- An out-of-bounds `memory.copy`, `memory.fill` or `memory.init` traps with
+  `memory access out of bounds` on every engine.
+- `tests/fuzz_prog.py` writes to the table between calls through it, and every
+  test compiles at the first call, except those of a new engine setting,
+  `mixed`, that goes over from interpreter to code in the middle of a run.
+
 ## [3.13.0] — 2026-12-24
 
 Requires NURL 0.106.0.

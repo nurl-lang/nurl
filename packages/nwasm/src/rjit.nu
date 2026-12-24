@@ -89,7 +89,7 @@ $ `vec.nu`
     ( Vec i ) cs_ab  // … its argument base …
     ( Vec i ) cs_nr  // … its result count (the site's slow stub needs all four) …
     ( Vec i ) cs_kind  // … 1 for a register-argument site …
-    ( Vec i ) cs_np  // … and its argument count
+    ( Vec i ) cs_np  // … and its argument count, + 256 << k for each argument k ≤ 4 that is an i32
     ( Vec i ) ci_j  // indirect call sites × 3: the jumps to the site's slow stub …
     ( Vec i ) ci_b  // … where the stub comes back to …
     ( Vec i ) ci_r  // … and the record
@@ -113,6 +113,8 @@ $ `vec.nu`
     ( Vec i ) lend  // … and that loop's furthest back edge
     ( Vec i ) inoff  // per block (n + 1): its live-in webs are [inoff[k], inoff[k+1]) …
     ( Vec i ) inweb  // … by slot, ascending
+    ( Vec i ) osw  // the webs that enter record rjs_osr …
+    ( Vec i ) osl  // … and where each is expected (ra_osr)
     ( Vec i ) wback  // per web: a web copied from it (the other direction of whint)
     ( Vec i ) dover  // per def: its place (ra.nu) …
     ( Vec i ) wstore  // … and per web: 1 when each of its defs is stored to its home as well
@@ -206,7 +208,35 @@ $ `vec.nu`
 // what the current record's address adds to its offset: a constant base, which needs no register
 @ rjs_adisp → i { ^ 40 }
 
-@ rjs_nst → i { ^ 41 }
+// 1: result 0 is an i32
+@ rjs_ri32 → i { ^ 41 }
+
+// the globals' distance in front of the memory's base (r11), 0: they are elsewhere
+@ rjs_gnear → i { ^ 42 }
+
+// a loop-head record the code can be entered at with an interpreter's frame
+// (-1: none), and the offset of that entry (0: it has none)
+@ rjs_osr → i { ^ 43 }
+
+@ rjs_osroff → i { ^ 44 }
+
+// how far the entries of the table's slots are behind their ids (__tslots_most), in bytes
+@ rjs_tsd → i { ^ 45 }
+
+// A load that is left to the record behind it, as its memory operand
+// (rj_defer): that record, -1; its use that reads it; the load's own.
+@ rjs_dr → i { ^ 46 }
+
+@ rjs_dk → i { ^ 47 }
+
+@ rjs_dl → i { ^ 48 }
+
+// … and the address, as rj_addr left it: index register and displacement
+@ rjs_dx → i { ^ 49 }
+
+@ rjs_dd → i { ^ 50 }
+
+@ rjs_nst → i { ^ 51 }
 
 @ rj_get inout Rj c i k → i { ^ ( vec_at [i] . c st k ) }
 
@@ -374,6 +404,21 @@ $ `vec.nu`
 @ rj_imul_rr inout Rj c i w i dst i src → v { ( rj_rr c 0 w 1 175 dst src 0 ) }
 
 @ rj_imul_rf inout Rj c i w i dst i s → v { ( rj_rm c 0 w 1 175 dst 3 -1 0 ( rj_home c s ) 0 ) }
+
+// dst = src * imm. The products of 3, 5 and 9 with each other or with a power
+// of two are two steps of one cycle each, a multiplier takes three.
+@ rj_mulk inout Rj c i w i dst i src i imm → v {
+    : ~ i s 0
+    : ~ i m imm
+    ~ & & > m 0 < s 31 == 0 & m 1 { = m >> m 1 = s + s 1 }
+    : i a ? == 0 % m 9 9 ? == 0 % m 5 5 ? == 0 % m 3 3 0
+    ? | <= m 0 == a 0 { ( rj_imul_rri c w dst src imm ) ^ v } {}
+    : i bb / m a
+    ? | & != bb 1 & & != bb 3 != bb 5 != bb 9 & != bb 1 != s 0 { ( rj_imul_rri c w dst src imm ) ^ v } {}
+    ( rj_lea c w dst src src ? == a 3 1 ? == a 5 2 3 0 )  // src + 2, 4 or 8 times src
+    ? != bb 1 { ( rj_lea c w dst dst dst ? == bb 3 1 ? == bb 5 2 3 0 ) } {}
+    ? != s 0 { ( rj_shift_ri c w 4 dst s ) } {}
+}
 
 @ rj_imul_rri inout Rj c i w i dst i src i imm → v {
     ? ( rj_fits8 imm ) { ( rj_rr c 0 w 0 107 dst src 0 ) ( rj_b c imm ) } {
@@ -657,9 +702,10 @@ $ `vec.nu`
 
 @ rj_sig_canon i sig → i { ^ ? < sig 0 -1 >> sig 32 }
 
-// per call record: which of the callee's parameters are i32 (bit k), so an
-// i32 argument is sign-extended where it is passed rather than where it is
-// made; without it every argument counts as read in full
+// per call record: which of the callee's parameters are i32 (bit k), and
+// whether its result is (bit 62), so an i32 argument is extended where it is
+// passed rather than where it is made; without it every argument counts as
+// read in full
 @ rj_set_pi32 inout Rj c ( Vec i ) v → v {
     : i nv ( vec_len [i] v )
     : ~ i k 0
@@ -673,12 +719,16 @@ $ `vec.nu`
 }
 
 @ rj_pi32 inout Rj c i r i k → b {
-    ? & < r ( vec_len [i] . c rpi32 ) < k 62 { ^ != 0 & ( rj_shr ( vec_at [i] . c rpi32 r ) k ) 1 } {}
+    ? & < r ( vec_len [i] . c rpi32 ) < k 63 { ^ != 0 & ( rj_shr ( vec_at [i] . c rpi32 r ) k ) 1 } {}
     ^ F
 }
 
-// argument k of call record r (use o) is an i32 whose web skips the
-// sign extension — the call must do it
+// is this function's own parameter k an i32?
+@ rj_own32 inout Rj c i k → b { ^ & < k ( vec_len [i] . c ltype ) == 0 ( vec_at [i] . c ltype k ) }
+
+// Argument k of call record r (use o) is an i32 whose web skips the sign
+// extension: a call through memory must do it, where the interpreter reads
+// arguments too.
 @ rj_argext inout Rj c i r i k i o → b {
     : i w ( vec_at [i] . c uweb o )
     ? < w 0 { ^ F } {}  // a constant: canonical in the pool
@@ -786,7 +836,7 @@ $ `vec.nu`
         ^ v
     } {}
     ? | | == op 205 == op 206 | == op 211 == op 212 { ( rj_use c b ) ( rj_use c d ) ( rj_def c a ) ^ v } {}
-    ? | == op 207 == op 208 { ( rj_use c b ) ( rj_use c d ) ( rj_use c w5 ) ( rj_def c a ) ^ v } {}
+    ? | == op 207 == op 208 { ( rj_use c b ) ( rj_use c d ) ( rj_use c & w5 4294967295 ) ( rj_def c a ) ^ v } {}
     ? | | == op 49 == op 167 == op 172 { ^ v } {}  // moves of BRM live on its edge block
     ? | | | == op 54 == op 48 == op 168 == op 169 { ( rj_use c b ) ^ v } {}
     ? == op 45 { ( rj_use c b ) ( rj_use c cc ) ^ v } {}
@@ -1420,7 +1470,8 @@ $ `vec.nu`
                 ? | | == op 50 == op 210 == op 170 {  // an i32 argument is extended where it is passed (rj_argext); call_indirect's table index is an i32
                     = sens ? < k ( rj_sig_np ( vec_at [i] . c rsig r ) ) ! ( rj_pi32 c r k ) F
                 } {}
-                ? == op 53 { = sens == 0 ( rj_rw c r 3 ) } {}  // an i32 global: rj_e_gset extends the value where it stores it
+                ? & & == op 55 == k 0 & == 1 ( rj_get c ( rjs_fast ) ) == 1 ( rj_get c ( rjs_ri32 ) ) { = sens F } {}  // an i32 result: the caller extends it
+                ? == op 53 { = sens == 0 ( rj_rw c r 3 ) } {}  // an i32 global: rj_e_gset stores the low half
                 ? == op 48 { = sens != 0 ( rj_rw c r 3 ) } {}  // IFZ of an i64 (eqz fusion) tests all 64 bits
                 ? | == op 47 & == op 46 < k 2 {  // a copy: the destination decides
                     = sens F
@@ -1723,9 +1774,16 @@ $ `vec.nu`
     ^ 0
 }
 
-// a call's one result, in rax, into def o's place
-@ rj_result inout Rj c i o → v {
+// a call's one result, in rax, into def o's place; low: only its low half
+// was handed back (an i32 of a register-argument callee)
+@ rj_result inout Rj c i o b low → v {
     : i dl ( rj_dloc c o )
+    ? & low ( rj_dcanon c o ) {
+        : i ct ? ( rj_isg dl ) dl 0
+        ( rj_movsxd c ct 0 )
+        ? != ct dl { ( rj_stg c dl ( rj_ds c o ) ct ) } {}
+        ^ v
+    } {}
     ? | ( rj_dcanon c o ) ( rj_isx dl ) { ( rj_stg c dl ( rj_ds c o ) 0 ) ^ v } {}
     : i t ? ( rj_isg dl ) dl 0
     ( rj_mov32 c t 0 )
@@ -2009,6 +2067,18 @@ $ `vec.nu`
             ( rj_move c dl ( rj_ds c od ) ( rj_uloc c oa ) ( rj_us c oa ) ) ^ v
         } {}
     } {}
+    ? & == op 9 != 0 ( rj_basek c r ) {  // a + b + k
+        : i tr ? ( rj_isg dl ) dl 0
+        : i al ( rj_uloc c oa )
+        : i bl ( rj_uloc c ob )
+        ? & ( rj_isg al ) ( rj_isg bl ) { ( rj_lea c 0 tr al bl 0 ( rj_basek c r ) ) } {
+            ? == tr bl { ( rj_opsrc c 0 0 tr al ( rj_us c oa ) ) } { ( rj_ldg c tr al ( rj_us c oa ) 0 ) ( rj_opsrc c 0 0 tr bl ( rj_us c ob ) ) }
+            ( rj_alu_ri c 0 0 tr ( rj_basek c r ) )
+        }
+        ? ( rj_dcanon c od ) { ( rj_movsxd c tr tr ) } {}
+        ? != tr dl { ( rj_stg c dl ( rj_ds c od ) tr ) } {}
+        ^ v
+    } {}
     : i nw ? ( rj_narrow c r op ) 0 w
     : b carry & & == op 0 == nw 1 ( rj_carrynext c r )
     : i _tr ( rj_alu3 c ext nw ( rj_uloc c oa ) ( rj_us c oa ) ( rj_uloc c ob ) ( rj_us c ob ) dl ( rj_ds c od ) ( rj_dcanon c od ) carry )
@@ -2080,7 +2150,7 @@ $ `vec.nu`
     ? == loc ( rjl_imm ) {
         : ~ i kq ( rj_kval c s )
         ? == w 0 { = kq ( rj_sx32 kq ) } {}
-        ? ( rj_fits32 kq ) { ( rj_imul_rri c w reg reg kq ) } { ( rj_ripop c 0 w 1 175 reg kq ) }
+        ? ( rj_fits32 kq ) { ( rj_mulk c w reg reg kq ) } { ( rj_ripop c 0 w 1 175 reg kq ) }
         ^ v
     } {}
     : i t ( rj_tmp_on c reg )
@@ -2109,11 +2179,11 @@ $ `vec.nu`
         : ~ i kq ( rj_kval c bs )
         ? == w 0 { = kq ( rj_sx32 kq ) } {}
         ? ( rj_fits32 kq ) {
-            ? ( rj_isg al ) { ( rj_imul_rri c w tr al kq ) } {
+            ? ( rj_isg al ) { ( rj_mulk c w tr al kq ) } {
                 ? == al ( rjl_mem ) {
                     ? ( rj_fits8 kq ) { ( rj_rm c 0 w 0 107 tr 3 -1 0 ( rj_home c as ) 0 ) ( rj_b c kq ) } {
                         ( rj_rm c 0 w 0 105 tr 3 -1 0 ( rj_home c as ) 0 ) ( rj_d c kq ) }
-                } { ( rj_ldg c tr al as 0 ) ( rj_imul_rri c w tr tr kq ) }
+                } { ( rj_ldg c tr al as 0 ) ( rj_mulk c w tr tr kq ) }
             }
             = done T
         } {}
@@ -2155,7 +2225,7 @@ $ `vec.nu`
         : ~ i kq 0
         ? == l2 ( rjl_imm ) { = kq ( rj_kval c s2 ) ? == w 0 { = kq ( rj_sx32 kq ) } {} } {}
         ? & == op 13 == l2 ( rjl_imm ) {
-            ? ( rj_fits32 kq ) { ( rj_imul_rri c w tr l1 kq ) ^ v } {}
+            ? ( rj_fits32 kq ) { ( rj_mulk c w tr l1 kq ) ^ v } {}
         } {}
         ? | | | == op 14 == op 15 == op 16 == op 22 {
             ? & ( rj_isg l2 ) != tr l2 { ( rj_lea c w tr l1 l2 0 0 ) ^ v } {}
@@ -2338,8 +2408,9 @@ $ `vec.nu`
     : i nf ( rj_selrun c r wd )
     : i mat ? > ( vec_at [i] . c wuse wd ) nf 1 0
     : ~ i pre 0
-    ? & == mat 1 ( rj_isg dl ) { ? & != dl al != dl bl { ( rj_rr c 0 0 0 49 dl dl 0 ) = pre 1 } {} } {}
-    : i cc ( rj_cmp c w al ( rj_us c oa ) bl ( rj_us c ob ) ( rj_cmpcc op ) )
+    : b mem == r ( rj_get c ( rjs_dr ) )  // one of the two is still in memory (rj_defer)
+    ? & == mat 1 ( rj_isg dl ) { ? & & != dl al != dl bl | ! mem != dl ( rj_get c ( rjs_aidx ) ) { ( rj_rr c 0 0 0 49 dl dl 0 ) = pre 1 } {} } {}
+    : i cc ? mem ( rj_cmpload c r op ) ( rj_cmp c w al ( rj_us c oa ) bl ( rj_us c ob ) ( rj_cmpcc op ) )
     ? == mat 1 { ( rj_setbool c cc dl ( rj_ds c od ) pre ) } {}
     ? > nf 0 { ( rj_set c ( rjs_fweb ) wd ) ( rj_set c ( rjs_fcc ) cc ) ( rj_set c ( rjs_fsel ) nf ) } {}
 }
@@ -2537,6 +2608,34 @@ $ `vec.nu`
     ( vec_put [u] . c buf - a 1 # u - ( rj_here c ) a )
 }
 
+// The branch that closes the loop, when nothing but it is left of the block
+// behind record `from` and it needs no moves to go on behind the loop; -1.
+@ rj_latch inout Rj c i from → i {
+    : i k ( vec_at [i] . c rblk from )
+    : i last - ( vec_at [i] . c blast k ) 1
+    : i op ( rj_rw c last 0 )
+    ? & | | == op 45 == op 54 | == op 38 == op 177 <= ( rj_tgtrec ( rj_rw c last 1 ) ) from {} { ^ -1 }
+    : ~ i x from
+    ~ <= x last {
+        ? | & < x last != ( rj_rw c x 0 ) ( mid_nop ) != ( vec_at [i] . c opo x ) ( vec_at [i] . c opo + x 1 ) { ^ -1 } {}
+        = x + x 1
+    }
+    ^ ? ( rj_hasfix c + ( vec_at [i] . c soff k ) 1 ) -1 last
+}
+
+// rj_e_pick for selects right in front of a loop's end: the first side gets
+// a test of its own, so each side has its own way back. The predictor then
+// tells by which one it came what was chosen, and no jump joins the two.
+@ rj_e_picklast inout Rj c i r i m i cc i latch → v {
+    : i no ( rj_jcc_fwd c ^^ cc 1 )
+    : i _y ( rj_side c r m 0 F )
+    ( rj_e_rec c latch )
+    ( rj_jmp c + latch 1 )
+    ( rj_land c no )
+    : i _n ( rj_side c r m 1 F )
+    ( rj_set c ( rjs_fsel ) 0 ) ( rj_set c ( rjs_fweb ) -1 ) ( rj_set c ( rjs_raxs ) -1 )
+}
+
 @ rj_e_sel inout Rj c i r → v {
     ? < r ( rj_get c ( rjs_done ) ) { ^ v } {}  // decided with the one in front of it
     : i ot ( rj_u c r 0 )
@@ -2559,7 +2658,8 @@ $ `vec.nu`
         : i m ( rj_picked c r left )
         ( rj_set c ( rjs_fsel ) - left - m 1 )
         ( rj_set c ( rjs_done ) + r m )
-        ( rj_e_pick c r m cc )
+        : i latch ? == left - m 1 ( rj_latch c + r m ) -1
+        ? >= latch 0 { ( rj_e_picklast c r m cc latch ) } { ( rj_e_pick c r m cc ) }
         ^ v
     } {}
     ? ! ( rj_dlive c od ) { ^ v } {}
@@ -2649,9 +2749,9 @@ $ `vec.nu`
 // (bz), nothing at all: its own register becomes the index (rjs_aidx). A
 // constant that fits the displacement with `off`, the access's own offset,
 // needs no index either (off < 0: the caller cannot do without one).
-@ rj_addr inout Rj c i bl i bs i xl i xs i hasx i bz i off → v {
+@ rj_addr inout Rj c i bl i bs i xl i xs i hasx i bz i off i k → v {
     ? | == hasx 0 == xl ( rjl_imm ) {
-        : i xk ? == hasx 0 0 ( rj_rj32 c xs )
+        : i xk ( rj_sx32 + k ? == hasx 0 0 ( rj_rj32 c xs ) )
         ? & & == bz 1 == xk 0 ( rj_isg bl ) { ( rj_set c ( rjs_aidx ) bl ) ^ v } {}
         ? == bl ( rjl_imm ) {
             : i at & + ( rj_kval c bs ) xk 4294967295
@@ -2667,10 +2767,14 @@ $ `vec.nu`
         ? != xk 0 { ( rj_alu_ri c 0 0 0 xk ) } {}
         ^ v
     } {}
-    ? & ( rj_isg bl ) ( rj_isg xl ) { ( rj_lea c 0 0 bl xl 0 0 ) ^ v } {}
+    ? & ( rj_isg bl ) ( rj_isg xl ) { ( rj_lea c 0 0 bl xl 0 k ) ^ v } {}
     ( rj_ldg c 0 bl bs 0 )
     ( rj_opsrc c 0 0 0 xl xs )  // add eax, idx — a 32-bit op zero-extends
+    ? != k 0 { ( rj_alu_ri c 0 0 0 k ) } {}
 }
+
+// what mid_base took out of record r's base: it is added to the sum
+@ rj_basek inout Rj c i r → i { ^ >> ( rj_rw c r 5 ) 32 }
 
 // a constant's low 32 bits, sign-extended (a displacement / imm32)
 @ rj_rj32 inout Rj c i s → i { ^ ( rj_sx32 ( rj_kval c s ) ) }
@@ -2703,13 +2807,127 @@ $ `vec.nu`
     ? != tr dl { ( rj_stg c dl ( rj_ds c od ) tr ) } {}
 }
 
+// the /ext of the two-operand ALU ops an x86 instruction has a memory form
+// of, 8 for a multiplication, -1 for any other op; + 16 for the i64 ones
+@ rj_aluext i op → i {
+    ? == op 0 { ^ 16 } {} ? == op 9 { ^ 0 } {}
+    ? == op 2 { ^ 20 } {} ? == op 11 { ^ 4 } {}
+    ? == op 4 { ^ 22 } {} ? == op 180 { ^ 6 } {}
+    ? == op 5 { ^ 21 } {} ? == op 185 { ^ 5 } {}
+    ? == op 7 { ^ 17 } {} ? == op 184 { ^ 1 } {}
+    ? == op 1 { ^ 24 } {} ? == op 181 { ^ 8 } {}
+    ^ -1
+}
+
+// The record right behind load r, when nothing else reads what r loads and
+// it can read it from memory itself: an ALU op of the load's width whose
+// result has a register, or a comparison somebody reads. -1 when not.
+@ rj_defer inout Rj c i r → i {
+    : i op ( rj_rw c r 0 )
+    : b w8 | | == op 18 == op 19 | == op 205 == op 207
+    : b w4 | == op 20 | == op 206 == op 208
+    ? ! | | w8 w4 == op 21 { ^ -1 } {}
+    : i w ( vec_at [i] . c dweb ( rj_dd c r 0 ) )
+    ? | != 1 ( vec_at [i] . c wuse w ) != 0 ( vec_at [i] . c wstore w ) { ^ -1 } {}
+    : i end ( vec_at [i] . c blast ( vec_at [i] . c rblk r ) )
+    : ~ i q + r 1
+    ~ & & < q end == ( rj_rw c q 0 ) ( mid_nop ) == ( vec_at [i] . c opo q ) ( vec_at [i] . c opo + q 1 ) { = q + q 1 }
+    ? | >= q end != ( vec_at [i] . c opo q ) ( vec_at [i] . c opo + q 1 ) { ^ -1 } {}
+    : i oq ( rj_rw c q 0 )
+    : i ext ( rj_aluext oq )
+    : i cop ? == oq 45 ( rj_rw c q 4 ) ? & >= oq 56 <= oq 75 oq 0  // the comparison, when it is one
+    ? & < ext 0 == cop 0 { ^ -1 } {}
+    ? & != oq 45 ! ( rj_dlive c ( rj_dd c q 0 ) ) { ^ -1 } {}  // (it would not be emitted, and the load must trap)
+    : i k ? == w ( vec_at [i] . c uweb ( rj_u c q 0 ) ) 0 1
+    ? != w ( vec_at [i] . c uweb ( rj_u c q k ) ) { ^ -1 } {}
+    : i oo ( rj_u c q - 1 k )
+    : i ol ( rj_uloc c oo )
+    : ~ b ok F
+    ? != cop 0 {
+        : b w64 >= cop 66
+        ? == ol ( rjl_imm ) {
+            : i kq ( rj_kval c ( rj_us c oo ) )
+            = ok & == k 0 ? == op 21 & ! w64 & >= kq 0 <= kq 255 ? w64 & w8 ( rj_fits32 kq ) w4
+        } { = ok & ( rj_isg ol ) ? w64 w8 w4 }
+    } {
+        ? | > ( rj_cfuse c q ) 0 > ( rj_andz c q ) 0 { ^ -1 } {}
+        : i od ( rj_dd c q 0 )
+        : i dl ( rj_dloc c od )
+        = ok & & ( rj_isg dl ) != dl 0 != ol ( rjl_imm )  // (rax has the address)
+        = ok & ok ? >= ext 16 w8 w4
+        ? & == 5 & ext 15 == k 0 { = ok F } {}
+        // (an addition into another register is one lea anyway)
+        ? & == 0 & ext 15 != ol dl { = ok F } {}
+    }
+    ? ! ok { ^ -1 } {}
+    ( rj_set c ( rjs_dk ) k )
+    ^ q
+}
+
+// load r's address is computed; record q reads from it
+@ rj_leave inout Rj c i r i q → v {
+    ( rj_set c ( rjs_dr ) q ) ( rj_set c ( rjs_dl ) r )
+    ( rj_set c ( rjs_dx ) ( rj_get c ( rjs_aidx ) ) ) ( rj_set c ( rjs_dd ) ( rj_get c ( rjs_adisp ) ) )
+}
+
+// The flags of comparison cop in record q, its operand rjs_dk in memory;
+// returns the condition that means "true".
+@ rj_cmpload inout Rj c i q i cop → i {
+    : i r ( rj_get c ( rjs_dl ) )
+    : i k ( rj_get c ( rjs_dk ) )
+    : i off ( rj_rw c r 3 )
+    : i oo ( rj_u c q - 1 k )
+    : i ol ( rj_uloc c oo )
+    : i w ? >= cop 66 1 0
+    : i cc ( rj_cmpcc cop )
+    ( rj_set c ( rjs_dr ) -1 )
+    ? != ol ( rjl_imm ) { ( rj_mrm c 0 w 0 ? == k 0 57 59 ol off 0 ) ^ cc } {}  // cmp [m],r or cmp r,[m]
+    : i kq ( rj_kval c ( rj_us c oo ) )
+    ? == 21 ( rj_rw c r 0 ) {  // a byte and a constant of one: both unsigned, whatever the comparison
+        ( rj_mrm c 0 0 0 128 7 off 0 ) ( rj_b c kq )  // cmp byte[m],k
+        ^ ? == cc 12 2 ? == cc 13 3 ? == cc 14 6 ? == cc 15 7 cc
+    } {}
+    : i ks ? == w 0 ( rj_sx32 kq ) kq
+    ? ( rj_fits8 ks ) { ( rj_mrm c 0 w 0 131 7 off 0 ) ( rj_b c ks ) } { ( rj_mrm c 0 w 0 129 7 off 0 ) ( rj_d c ks ) }  // cmp [m],k
+    ^ cc
+}
+
+// record q with its operand rjs_dk read from the address load rjs_dl computed
+@ rj_e_withload inout Rj c i q → v {
+    : i oq ( rj_rw c q 0 )
+    ( rj_set c ( rjs_fsel ) 0 ) ( rj_set c ( rjs_fweb ) -1 ) ( rj_set c ( rjs_pcc ) -1 )
+    ( rj_set c ( rjs_aidx ) ( rj_get c ( rjs_dx ) ) ) ( rj_set c ( rjs_adisp ) ( rj_get c ( rjs_dd ) ) )
+    ? == oq 45 { ( rj_br c q ( rj_cmpload c q ( rj_rw c q 4 ) ) ) ^ v } {}
+    ? & >= oq 56 <= oq 75 { ( rj_e_cmp c q ) ^ v } {}
+    : i k ( rj_get c ( rjs_dk ) )
+    : i off ( rj_rw c ( rj_get c ( rjs_dl ) ) 3 )
+    : i oo ( rj_u c q - 1 k )
+    : i ol ( rj_uloc c oo )
+    ( rj_set c ( rjs_dr ) -1 )
+    : i od ( rj_dd c q 0 )
+    : i tr ( rj_dloc c od )
+    : i ext & ( rj_aluext oq ) 15
+    : i w ? < oq 9 ? ( rj_narrow c q oq ) 0 1 0
+    : ~ i kb ? == oq 9 ( rj_basek c q ) 0  // a + b + k
+    ? != ol tr {
+        ? == tr ( rj_get c ( rjs_aidx ) ) { ( rj_mov32 c 0 tr ) ( rj_set c ( rjs_aidx ) 0 ) } {}  // it is the address too
+        ? & != kb 0 ( rj_isg ol ) { ( rj_lea c 0 tr ol -1 0 kb ) = kb 0 } { ( rj_ldg c tr ol ( rj_us c oo ) 0 ) }
+    } {}
+    ? == ext 8 { ( rj_mrm c 0 w 1 175 tr off 0 ) } { ( rj_mrm c 0 w 0 + * ext 8 3 tr off 0 ) }  // op tr,[m]
+    ? != kb 0 { ( rj_alu_ri c 0 0 tr kb ) } {}
+    ? & & == oq 0 == w 1 ( rj_carrynext c q ) { ( rj_set c ( rjs_cfpos ) ( rj_here c ) ) } {}
+    ? & == w 0 ( rj_dcanon c od ) { ( rj_movsxd c tr tr ) } {}
+}
+
 @ rj_e_load inout Rj c i r → v {
     : i op ( rj_rw c r 0 )
     : i mk ( rj_memkind op )
     : i ob ( rj_u c r 0 )
     : i ox ( rj_u c r 1 )
     : i od ( rj_dd c r 0 )
-    ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) ( rj_uloc c ox ) ( rj_us c ox ) 1 ( rj_uzx c ob ) ( rj_rw c r 3 ) )
+    : i taker ( rj_defer c r )
+    ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) ( rj_uloc c ox ) ( rj_us c ox ) 1 ( rj_uzx c ob ) ( rj_rw c r 3 ) ( rj_basek c r ) )
+    ? >= taker 0 { ( rj_leave c r taker ) ^ v } {}
     // i32.load sign-extends for the canonical i32 — unless no consumer reads the high half
     : i sg ? & == op 20 ! ( rj_dcanon c od ) 0 & >> mk 1 1
     ( rj_ldto c od >> mk 2 sg ( rj_rw c r 3 ) )
@@ -2721,7 +2939,7 @@ $ `vec.nu`
     : i oa ( rj_u c r 0 )
     : i ov ( rj_u c r 1 )
     : i off ( rj_rw c r 3 )
-    ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) off )
+    ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) off 0 )
     : i vl ( rj_uloc c ov )
     : i vs ( rj_us c ov )
     ? & ( rj_isx vl ) | == wid 8 == wid 4 {
@@ -2751,6 +2969,7 @@ $ `vec.nu`
 // LOADSHL: dst = mem[(x << k) w32 + off]; LOADSHLADD adds a base first
 @ rj_e_loadshl inout Rj c i r → v {
     : i op ( rj_rw c r 0 )
+    : i taker ( rj_defer c r )
     : b add | == op 207 == op 208
     : i o1 ( rj_u c r 0 )  // LOADSHL: x ; LOADSHLADD: base
     : i o2 ( rj_u c r 1 )  // LOADSHL: k ; LOADSHLADD: x
@@ -2764,13 +2983,17 @@ $ `vec.nu`
     ? add { = bl ( rj_uloc c o1 ) } {}
     ? & & >= kc 0 <= kc 3 & ( rj_isg xl ) | ! add ( rj_isg bl ) {
         // one 32-bit lea is the shift, the add and the wrap
-        ( rj_lea c 0 0 ? add bl -1 xl kc 0 )
+        ( rj_lea c 0 0 ? add bl -1 xl kc ? add ( rj_basek c r ) 0 )
     } {
         ? >= kc 0 {} { ( rj_ldg c 1 kl ( rj_us c ok ) 0 ) }
         ( rj_ldg c 0 xl ( rj_us c ox ) 0 )
         ? >= kc 0 { ( rj_shift_ri c 0 4 0 kc ) } { ( rj_shift_cl c 0 4 0 ) }
-        ? add { ( rj_opsrc c 0 0 0 bl ( rj_us c o1 ) ) } {}  // a 32-bit shl already zero-extended
+        ? add {  // a 32-bit shl already zero-extended
+            ( rj_opsrc c 0 0 0 bl ( rj_us c o1 ) )
+            ? != 0 ( rj_basek c r ) { ( rj_alu_ri c 0 0 0 ( rj_basek c r ) ) } {}
+        } {}
     }
+    ? >= taker 0 { ( rj_leave c r taker ) ^ v } {}
     : b is64 | == op 205 == op 207
     ( rj_ldto c ( rj_dd c r 0 ) ? is64 8 4 ? is64 0 1 ( rj_rw c r 3 ) )
 }
@@ -2781,7 +3004,7 @@ $ `vec.nu`
     : i ob ( rj_u c r 0 )
     : i ox ( rj_u c r 1 )
     : i od ( rj_dd c r 0 )
-    ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) 0 0 0 ( rj_uzx c ob ) ( rj_rw c r 3 ) )
+    ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) 0 0 0 ( rj_uzx c ob ) ( rj_rw c r 3 ) 0 )
     : i dl ( rj_dloc c od )
     : i xl ( rj_uloc c ox )
     : i xs ( rj_us c ox )
@@ -2835,16 +3058,15 @@ $ `vec.nu`
 // One parallel copy: dl[k]/ds[k] ← sl[k]/ss[k] for every k at once. A
 // move goes once nothing still pending reads its destination; a cycle is
 // broken through a register no web lives in (rj_spare). An i32 on its way
-// into a register may be extended there: ds -2 with its sign, -3 with zeros.
+// into a register may be extended there: ds -2 with its sign, -3 with zeros —
+// one that is in place already, behind the moves that read it as it was.
 @ rj_pmove inout Rj c ( Vec i ) dl ( Vec i ) ds ( Vec i ) sl ( Vec i ) ss → v {
     : ~ i left ( vec_len [i] dl )
     : ( Vec i ) done ( vec_new [i] )
     : ~ i q 0
     ~ < q left {
         ? == ( rj_place ( vec_at [i] dl q ) ( vec_at [i] ds q ) ) ( rj_place ( vec_at [i] sl q ) ( vec_at [i] ss q ) ) {
-            ( vec_push [i] done 1 )  // already in place
-            // (any other move out of this register reads an i32 as well)
-            ? <= ( vec_at [i] ds q ) -2 { ( rj_pmove1 c ( vec_at [i] dl q ) ( vec_at [i] ds q ) ( vec_at [i] sl q ) ( vec_at [i] ss q ) ) } {}
+            ( vec_push [i] done ? <= ( vec_at [i] ds q ) -2 2 1 )  // already in place
         } { ( vec_push [i] done 0 ) }
         = q + q 1
     }
@@ -2886,6 +3108,11 @@ $ `vec.nu`
                 } { = q + q 1 }
             }
         }
+    }
+    = q 0
+    ~ < q tot {
+        ? == 2 ( vec_at [i] done q ) { ( rj_pmove1 c ( vec_at [i] dl q ) ( vec_at [i] ds q ) ( vec_at [i] sl q ) ( vec_at [i] ss q ) ) } {}
+        = q + q 1
     }
 }
 
@@ -3014,9 +3241,35 @@ $ `vec.nu`
     ( rj_goto c r ( rj_tgtrec ( rj_rw c r 1 ) ) )
 }
 
+// A br_table of three cases at most, as compares, which is what LLVM makes of
+// a switch that small on x86: they are predicted one by one, and a wrong
+// guess is known sooner than one about a jump whose target is loaded.
+@ rj_e_brfew inout Rj c i r i last → v {
+    : i ab ( rj_rw c r 1 )
+    : i oi ( rj_u c r 0 )
+    : i sq ( vec_at [i] . c soff ( vec_at [i] . c rblk r ) )
+    : i dt ( rj_tgtrec ( vec_at [i] . c aux + ab * last 4 ) )
+    : b dfix ( rj_hasfix c + sq last )
+    : ~ i g ( rj_greg ( rj_uloc c oi ) )
+    ? < g 0 { ( rj_ldg c 0 ( rj_uloc c oi ) ( rj_us c oi ) 0 ) = g 0 } {}
+    : ~ i q 0
+    ~ < q last {
+        : i t ( rj_tgtrec ( vec_at [i] . c aux + ab * q 4 ) )
+        : b fix ( rj_hasfix c + sq q )
+        ? & == t dt ! | fix dfix {} {
+            ? == q 0 { ( rj_test_rr c 0 g g ) } { ( rj_alu_ri c 0 7 g q ) }  // cmp index,q
+            ? fix { ( vec_push [i] . c eq + sq q ) ( vec_push [i] . c eat ( rj_jcc_fwd c 4 ) ) } { ( rj_jcc c 4 t ) }
+        }
+        = q + q 1
+    }
+    ( rj_e_edge c + sq last )
+    ( rj_goto c r dt )
+}
+
 @ rj_e_brtbl inout Rj c i r → v {
     : i ab ( rj_rw c r 1 )
     : i last ( rj_rw c r 3 )  // the default row's index
+    ? <= last 3 { ( rj_e_brfew c r last ) ^ v } {}
     : i oi ( rj_u c r 0 )
     // ecx = min(the index, last), unsigned: a 32-bit cmov clears the high half
     ( rj_b c 185 ) ( rj_d c last )  // mov ecx, last
@@ -3127,7 +3380,10 @@ $ `vec.nu`
 // ── the register calling convention (tier 8 → tier 8) ──────────
 // A callee with at most five parameters and at most one result gets a
 // second, FAST entry: argument k arrives in rj_areg(k), the result leaves
-// in rax, and nothing is stored to or reloaded from the caller's window.
+// in rax, and nothing is stored to or reloaded from the caller's window. An
+// i32 argument arrives zero-extended; an i32 result leaves with anything in
+// its high half. Whoever reads the high half extends the sign; whoever puts
+// one where the interpreter reads it, too.
 // rcx is still the callee's frame base, rdi the context. The caller's
 // window has no part in it, so rsi is free; a frame that does not fit the
 // slab puts the arguments into its own first words and runs on the
@@ -3152,6 +3408,13 @@ $ `vec.nu`
 }
 
 @ rj_fastsig i sig → b { ^ & & & >= sig 0 ! ( rj_sig_vec sig ) <= ( rj_sig_np sig ) 5 <= ( rj_sig_nr sig ) 1 }
+
+// argument k out of its register into frame home s, as the interpreter keeps
+// it: an i32 with its sign
+@ rj_argout inout Rj c i s i k b is32 → v {
+    ? is32 { ( rj_movsxd c ( rj_areg k ) ( rj_areg k ) ) } {}
+    ( rj_stf c 1 s ( rj_areg k ) )
+}
 
 // rdi back to the context (a callee and every call-out need it there)
 @ rj_restore_ctx inout Rj c → v {
@@ -3243,8 +3506,9 @@ $ `vec.nu`
     }
 }
 
-// a register-ABI call's arguments into rdx, rax, r9, r10, r8, and use oi (≥ 0:
-// a table index) into rcx, as one parallel copy; rdi is the context behind it
+// A register-ABI call's arguments into rdx, rax, r9, r10, r8, and use oi (≥ 0:
+// a table index) into rcx, as one parallel copy; rdi is the context behind it.
+// An i32 travels zero-extended, which the move into place does.
 @ rj_args_regs inout Rj c i r i np i oi → v {
     : ( Vec i ) dl ( vec_new [i] )
     : ( Vec i ) ds ( vec_new [i] )
@@ -3253,7 +3517,7 @@ $ `vec.nu`
     : ~ i k 0
     ~ < k np {
         : i o ( rj_u c r k )
-        ( vec_push [i] dl ( rj_areg k ) ) ( vec_push [i] ds ? ( rj_argext c r k o ) -2 -1 )
+        ( vec_push [i] dl ( rj_areg k ) ) ( vec_push [i] ds ? & ( rj_pi32 c r k ) == 0 ( rj_uzx c o ) -3 -1 )
         ( vec_push [i] sl ( rj_uloc c o ) ) ( vec_push [i] ss ( rj_us c o ) )
         = k + k 1
     }
@@ -3282,7 +3546,7 @@ $ `vec.nu`
             ( vec_push [i] . c pat_at - ( rj_here c ) 4 ) ( vec_push [i] . c pat_rec ( rj_lab_fast c ) )
         } {
             ( vec_push [i] . c cs_off - ( rj_here c ) 4 ) ( vec_push [i] . c cs_fx fx )
-            ( vec_push [i] . c cs_ab ab ) ( vec_push [i] . c cs_nr nr ) ( vec_push [i] . c cs_kind 1 ) ( vec_push [i] . c cs_np np )
+            ( vec_push [i] . c cs_ab ab ) ( vec_push [i] . c cs_nr nr ) ( vec_push [i] . c cs_kind 1 ) ( vec_push [i] . c cs_np + np << & 31 ( vec_at [i] . c rpi32 r ) 8 )
         }
         ( rj_reglob c )
     } {
@@ -3318,7 +3582,7 @@ $ `vec.nu`
         : i o ( rj_dd c r k )
         ? ( rj_dlive c o ) {
             : i dl ( rj_dloc c o )
-            ? == nr 1 { ? | | fast != dl ( rjl_mem ) ! ( rj_dcanon c o ) { ( rj_result c o ) } {} } {
+            ? == nr 1 { ? | | fast != dl ( rjl_mem ) ! ( rj_dcanon c o ) { ( rj_result c o & fast ( rj_pi32 c r 62 ) ) } {} } {
                 ? != dl ( rjl_mem ) { ( rj_move c dl ( rj_ds c o ) ( rjl_mem ) ? ( rj_isvec c ( rj_ds c o ) ) ( rj_ds c o ) + ab k ) } {}
             }
         } {}
@@ -3750,47 +4014,49 @@ $ `vec.nu`
     ( rj_set c ( rjs_forbid ) - ( rj_get c ( rjs_forbid ) ) 512 )
 }
 
-// the register holding the globals base: r9 when reserved, else s loaded
-// from the context (in rdi, or saved at [rsp] when rdi was handed out)
+// the register a global is reached through: the memory's base when they are
+// in front of it, r9 when reserved for their own, else s, loaded from the
+// context (in rdi, or saved at [rsp] when rdi was handed out)
 @ rj_globase inout Rj c i s → i {
+    ? != 0 ( rj_get c ( rjs_gnear ) ) { ^ 11 } {}
     ? == 1 ( rj_get c ( rjs_glob ) ) { ^ 9 } {}
     ? ( rj_uses c 7 ) { ( rj_rm c 0 1 0 139 s 4 -1 0 0 0 ) ( rj_rm c 0 1 0 139 s s -1 0 24 0 ) } {  // mov s,[rsp]; mov s,[s+24]
         ( rj_rm c 0 1 0 139 s 7 -1 0 24 0 ) }  // mov s,[rdi+24]
     ^ s
 }
 
+// … and where cell g is from there
+@ rj_gdisp inout Rj c i g → i { ^ - * g 8 ( rj_get c ( rjs_gnear ) ) }
+
 @ rj_e_gget inout Rj c i r → v {
     : i od ( rj_dd c r 0 )
     ? ! ( rj_dlive c od ) { ^ v } {}
-    : i disp * ( rj_rw c r 2 ) 8
+    : i disp ( rj_gdisp c ( rj_rw c r 2 ) )
     : i dl ( rj_dloc c od )
     : i gb ( rj_globase c 0 )
     ? ( rj_isx dl ) { ( rj_rm c 242 0 1 16 - dl 16 gb -1 0 disp 0 ) ^ v } {}  // movsd x,[base+8g]
     : i tr ? ( rj_isg dl ) dl 0
-    ( rj_rm c 0 ? ( rj_dcanon c od ) 1 0 0 139 tr gb -1 0 disp 0 )  // mov r,[base+8g]
+    // mov r,[base+8g], or movsxd: an i32's cell has nothing to say in its high half
+    : i gw ? ( rj_dcanon c od ) 1 0
+    ( rj_rm c 0 gw 0 ? & == gw 1 == 1 ( rj_rw c r 3 ) 99 139 tr gb -1 0 disp 0 )
     ? != tr dl { ( rj_stg c dl ( rj_ds c od ) tr ) } {}
 }
 
 @ rj_e_gset inout Rj c i r → v {
     : i o ( rj_u c r 0 )
     : i l ( rj_uloc c o )
-    : i disp * ( rj_rw c r 1 ) 8
-    : i w ( vec_at [i] . c uweb o )
-    // an i32 whose web skips the sign extension gets it here
-    : b ext & == 1 ( rj_rw c r 3 ) ? < w 0 F == 0 ( vec_at [i] . c wsens w )
-    ? & ! ext | ( rj_isx l ) ( rj_isg l ) {
+    : i disp ( rj_gdisp c ( rj_rw c r 1 ) )
+    : i w ? == 1 ( rj_rw c r 3 ) 0 1  // an i32: the low half, and whoever reads it extends the sign
+    ? | ( rj_isx l ) ( rj_isg l ) {
         : i gb ( rj_globase c 0 )
-        ? ( rj_isx l ) { ( rj_rm c 242 0 1 17 - l 16 gb -1 0 disp 0 ) } { ( rj_rm c 0 1 0 137 l gb -1 0 disp 0 ) }  // movsd / mov [base+8g],v
+        ? ( rj_isx l ) { ( rj_rm c 242 0 1 17 - l 16 gb -1 0 disp 0 ) } { ( rj_rm c 0 w 0 137 l gb -1 0 disp 0 ) }  // movsd / mov [base+8g],v
         ^ v
     } {}
-    ? & ext ( rj_isg l ) { ( rj_movsxd c 0 l ) } {
-        ( rj_ldg c 0 l ( rj_us c o ) 0 )
-        ? ext { ( rj_movsxd c 0 0 ) } {}
-    }
+    ( rj_ldg c 0 l ( rj_us c o ) 0 )
     : ~ i t 9
-    ? != 1 ( rj_get c ( rjs_glob ) ) { = t ( rj_tmp_on c 0 ) } {}
+    ? & != 1 ( rj_get c ( rjs_glob ) ) == 0 ( rj_get c ( rjs_gnear ) ) { = t ( rj_tmp_on c 0 ) } {}
     : i gb ( rj_globase c t )
-    ( rj_rm c 0 1 0 137 0 gb -1 0 disp 0 )  // mov [base+8g],rax
+    ( rj_rm c 0 w 0 137 0 gb -1 0 disp 0 )  // mov [base+8g],rax
     ? != t 9 { ( rj_tmp_off c t ) } {}
 }
 
@@ -3890,39 +4156,16 @@ $ `vec.nu`
     }
 }
 
-@ rj_prologue inout Rj c → v {
-    : i np ( rj_get c ( rjs_np ) )
-    // the driver entry: the invariant registers, then the 28-byte mark
+// the invariant registers, from the context in rdi
+@ rj_invariants inout Rj c → v {
     ( rj_b c 73 ) ( rj_b c 184 ) ( rj_q c ( rj_get c ( rjs_spcell ) ) )  // movabs r8, anchor
     ( rj_b c 76 ) ( rj_b c 139 ) ( rj_b c 95 ) ( rj_b c 8 )  // mov r11,[rdi+8]
     ( rj_b c 76 ) ( rj_b c 139 ) ( rj_b c 87 ) ( rj_b c 16 )  // mov r10,[rdi+16]
     ( rj_b c 76 ) ( rj_b c 139 ) ( rj_b c 79 ) ( rj_b c 24 )  // mov r9,[rdi+24]
-    ? == np 1 { ( rj_b c 72 ) ( rj_b c 139 ) ( rj_b c 22 ) } { ( rj_b c 15 ) ( rj_b c 31 ) ( rj_b c 0 ) }  // mov rdx,[rsi] / nop3
-    ( rj_b c 73 ) ( rj_b c 139 ) ( rj_b c 8 )  // mov rcx,[r8]
-    // the memory entry (+28); a register-argument function's is a wrapper:
-    // window → argument registers, the fast entry, result → window, and
-    // the invariants a memory-ABI caller relies on
-    : b fast == 1 ( rj_get c ( rjs_fast ) )
-    ? fast {
-        : i nr ( rj_get c ( rjs_nr ) )
-        : ~ i k 0
-        ~ < k np {
-            ? | != k 0 != np 1 { ( rj_rm c 0 1 0 139 ( rj_areg k ) 6 -1 0 * k 8 0 ) } {}  // mov A[k],[rsi+8k]
-            = k + k 1
-        }
-        ( rj_push c 6 )
-        ( rj_b c 232 ) ( rj_d c 0 )  // call the fast entry
-        ( vec_push [i] . c pat_at - ( rj_here c ) 4 ) ( vec_push [i] . c pat_rec ( rj_lab_fast c ) )
-        ( rj_pop c 6 )
-        ? == nr 1 { ( rj_rm c 0 1 0 137 0 6 -1 0 0 0 ) } {}  // mov [rsi],rax
-        // rdi is the context again (the fast body gave it back)
-        ( rj_b c 73 ) ( rj_b c 184 ) ( rj_q c ( rj_get c ( rjs_spcell ) ) )  // movabs r8, anchor
-        ( rj_b c 76 ) ( rj_b c 139 ) ( rj_b c 79 ) ( rj_b c 24 )  // mov r9,[rdi+24]
-        ( rj_b c 76 ) ( rj_b c 139 ) ( rj_b c 87 ) ( rj_b c 16 )  // mov r10,[rdi+16]
-        ( rj_b c 195 )  // ret
-        ( rj_align16 c )
-        ( rj_set c ( rjs_fastoff ) ( rj_here c ) )
-    } {}
+}
+
+// what rj_epilogue takes off the stack again
+@ rj_pushes inout Rj c → v {
     : i used ( rj_get c ( rjs_used ) )
     : ~ i k 0
     ~ < k 5 {
@@ -3933,6 +4176,94 @@ $ `vec.nu`
     ? ( rj_frameless c ) {} { ( rj_push c 3 ) }
     ? ( rj_window c ) { ( rj_push c 6 ) } {}
     ? ( rj_uses c 7 ) { ( rj_push c 7 ) } {}  // the context, when rdi is handed out
+}
+
+// The entry at a loop's head, for a frame the interpreter began: called as
+// the driver calls the function, with rsi at the frame's slots, which hold
+// every value the head expects. Each goes to its frame home, and to its
+// register when it has one there; then the loop goes on. The results come
+// back in the first slots. (The driver has seen to it that the frame fits
+// the slab, __jit_callee.)
+@ rj_osr inout Rj c → v {
+    : i at ( rj_get c ( rjs_osr ) )
+    ? < at 0 { ^ v } {}
+    ( rj_align16 c )
+    ( rj_set c ( rjs_osroff ) ( rj_here c ) )
+    ( rj_invariants c )
+    ( rj_b c 73 ) ( rj_b c 139 ) ( rj_b c 8 )  // mov rcx,[r8]
+    ? == 1 ( rj_get c ( rjs_fast ) ) {  // the result comes in rax: put it into the slot
+        ( rj_push c 6 )
+        ( rj_b c 232 ) ( rj_d c 0 )  // call what follows
+        : i site - ( rj_here c ) 4
+        ( rj_pop c 6 )
+        ? == 1 ( rj_get c ( rjs_ri32 ) ) { ( rj_movsxd c 0 0 ) } {}
+        ? == 1 ( rj_get c ( rjs_nr ) ) { ( rj_rm c 0 1 0 137 0 6 -1 0 0 0 ) } {}  // mov [rsi],rax
+        ( rj_b c 195 )
+        ( rj_land c site )
+    } {}
+    ( rj_pushes c )
+    ? ( rj_frameless c ) {} { ( rj_mov_rr c 1 3 1 ) }  // mov rbx,rcx
+    : i nw ( vec_len [i] . c osw )
+    : ~ i turn 0  // the homes, the registers but rsi, rsi
+    ~ < turn 3 {
+        : ~ i k 0
+        ~ < k nw {
+            : i w ( vec_at [i] . c osw k )
+            : i l ( vec_at [i] . c osl k )
+            : i s ( vec_at [i] . c wslot w )
+            : i disp * 8 ( rj_slot c s )
+            : i wide ? & == 0 ( vec_at [i] . c wcls w ) == 1 ( vec_at [i] . c wzx w ) 0 1  // as the web's writes leave it
+            ? == turn 0 {
+                ? ( rj_frameless c ) {} {
+                    ( rj_rm c 0 wide 0 139 0 6 -1 0 disp 0 ) ( rj_stf c 1 s 0 )  // mov rax,[rsi+8s]; mov [rbx+8s],rax
+                    ? ( rj_isvec c s ) { ( rj_rm c 0 1 0 139 0 6 -1 0 + disp 8 0 ) ( rj_rm c 0 1 0 137 0 3 -1 0 + ( rj_home c s ) 8 0 ) } {}
+                }
+            } {
+                ? & ( rj_isx l ) == turn 1 {
+                    ? ( rj_isvec c s ) { ( rj_rm c 0 0 1 16 - l 16 6 -1 0 disp 0 ) } { ( rj_rm c 242 0 1 16 - l 16 6 -1 0 disp 0 ) }  // movups / movsd
+                } {}
+                ? & ( rj_isg l ) == turn ? == l 6 2 1 { ( rj_rm c 0 wide 0 139 l 6 -1 0 disp 0 ) } {}
+            }
+            = k + k 1
+        }
+        = turn + turn 1
+    }
+    ( rj_jmp c at )
+}
+
+@ rj_prologue inout Rj c → v {
+    : i np ( rj_get c ( rjs_np ) )
+    // the driver entry: the invariant registers, then the 28-byte mark
+    ( rj_invariants c )
+    ? == np 1 { ( rj_b c 72 ) ( rj_b c 139 ) ( rj_b c 22 ) } { ( rj_b c 15 ) ( rj_b c 31 ) ( rj_b c 0 ) }  // mov rdx,[rsi] / nop3
+    ( rj_b c 73 ) ( rj_b c 139 ) ( rj_b c 8 )  // mov rcx,[r8]
+    // the memory entry (+28); a register-argument function's is a wrapper:
+    // window → argument registers, the fast entry, result → window, and
+    // the invariants a memory-ABI caller relies on
+    : b fast == 1 ( rj_get c ( rjs_fast ) )
+    ? fast {
+        : i nr ( rj_get c ( rjs_nr ) )
+        : ~ i k 0
+        ~ < k np {
+            ? | != k 0 != np 1 { ( rj_rm c 0 ? ( rj_own32 c k ) 0 1 0 139 ( rj_areg k ) 6 -1 0 * k 8 0 ) } {  // mov A[k],[rsi+8k]
+                ? ( rj_own32 c k ) { ( rj_mov32 c 2 2 ) } {} }
+            = k + k 1
+        }
+        ( rj_push c 6 )
+        ( rj_b c 232 ) ( rj_d c 0 )  // call the fast entry
+        ( vec_push [i] . c pat_at - ( rj_here c ) 4 ) ( vec_push [i] . c pat_rec ( rj_lab_fast c ) )
+        ( rj_pop c 6 )
+        ? == 1 ( rj_get c ( rjs_ri32 ) ) { ( rj_movsxd c 0 0 ) } {}
+        ? == nr 1 { ( rj_rm c 0 1 0 137 0 6 -1 0 0 0 ) } {}  // mov [rsi],rax
+        // rdi is the context again (the fast body gave it back)
+        ( rj_b c 73 ) ( rj_b c 184 ) ( rj_q c ( rj_get c ( rjs_spcell ) ) )  // movabs r8, anchor
+        ( rj_b c 76 ) ( rj_b c 139 ) ( rj_b c 79 ) ( rj_b c 24 )  // mov r9,[rdi+24]
+        ( rj_b c 76 ) ( rj_b c 139 ) ( rj_b c 87 ) ( rj_b c 16 )  // mov r10,[rdi+16]
+        ( rj_b c 195 )  // ret
+        ( rj_align16 c )
+        ( rj_set c ( rjs_fastoff ) ( rj_here c ) )
+    } {}
+    ( rj_pushes c )
     ? ( rj_frameless c ) {} {
         ( rj_mov_rr c 1 3 1 )  // mov rbx,rcx
         ( rj_frame_end c )
@@ -3952,8 +4283,13 @@ $ `vec.nu`
             : i wv ( vec_at [i] . c entw q0 )
             : i sp ( vec_at [i] . c wslot wv )
             ? & > ( vec_at [i] . c wuse wv ) 0 < sp np {
-                ? ( rj_pzx c wv ) { ( rj_mov32 c ( rj_areg sp ) ( rj_areg sp ) ) } {}  // past the slab check: the interpreter never sees it
-                ( vec_push [i] dl ( vec_at [i] . c wloc wv ) ) ( vec_push [i] ds sp )
+                // the extension its web asks for and it did not arrive with, on the way into a register or before
+                : i pl ( vec_at [i] . c wloc wv )
+                : ~ i ext ? ( rj_own32 c sp ) ? ( rj_pzx c wv ) -1 -2 ? ( rj_pzx c wv ) -3 -1
+                ? & != ext -1 ! ( rj_isg pl ) {
+                    ( rj_pmove1 c ( rj_areg sp ) ext ( rj_areg sp ) -1 ) = ext -1
+                } {}
+                ( vec_push [i] dl pl ) ( vec_push [i] ds ? == ext -1 sp ext )
                 ( vec_push [i] sl ( rj_areg sp ) ) ( vec_push [i] ss -1 )
             } {}
             = q0 + q0 1
@@ -4019,7 +4355,7 @@ $ `vec.nu`
         // any (behind the slab's end there is room for them: __jit_state_init)
         : i np ( rj_get c ( rjs_np ) )
         : ~ i k 0
-        ~ < k np { ( rj_stf c 1 k ( rj_areg k ) ) = k + k 1 }
+        ~ < k np { ( rj_argout c k k ( rj_own32 c k ) ) = k + k 1 }
     } { ( rj_rm c 0 1 0 139 3 4 -1 0 ( rj_argsp c ) 0 ) }  // mov rbx,[rsp(+8)] — the args pointer
     ( rj_b c 72 ) ( rj_b c 199 ) ( rj_b c 71 ) ( rj_b c 32 ) ( rj_d c ( rj_get c ( rjs_fidx ) ) )  // mov qword[rdi+32], fidx
     ( rj_b c 72 ) ( rj_b c 199 ) ( rj_b c 71 ) ( rj_b c 40 ) ( rj_d c 0 )  // mov qword[rdi+40], 0
@@ -4047,9 +4383,9 @@ $ `vec.nu`
         ( rj_patch32 c ( vec_at [i] . c cs_off k ) ( rj_here c ) )
         : i ab ( vec_at [i] . c cs_ab k )
         ? == 1 ( vec_at [i] . c cs_kind k ) {  // register arguments → the caller's window
-            : i snp ( vec_at [i] . c cs_np k )
+            : i snp & 255 ( vec_at [i] . c cs_np k )
             : ~ i j 0
-            ~ < j snp { ( rj_stf c 1 + ab j ( rj_areg j ) ) = j + j 1 }
+            ~ < j snp { ( rj_argout c + ab j j != 0 & 1 >> ( vec_at [i] . c cs_np k ) + 8 j ) = j + j 1 }
             ( rj_lea c 1 6 3 -1 0 * ab 8 )  // lea rsi,[rbx+argbase*8]
         } {}
         ( rj_b c 72 ) ( rj_b c 199 ) ( rj_b c 71 ) ( rj_b c 40 ) ( rj_d c ab )  // mov qword[rdi+40], argbase
@@ -4079,8 +4415,10 @@ $ `vec.nu`
 }
 
 // multi-byte NOPs up to the next 16-byte boundary
-@ rj_align16 inout Rj c → v {
-    : ~ i pad & - 16 & ( rj_here c ) 15 15
+@ rj_align16 inout Rj c → v { ( rj_align c 16 ) }
+
+@ rj_align inout Rj c i to → v {
+    : ~ i pad & - to & ( rj_here c ) - to 1 - to 1
     ~ > pad 0 {
         : i k ? > pad 8 8 pad
         ? == k 1 { ( rj_b c 144 ) } {}
@@ -4169,7 +4507,7 @@ $ `vec.nu`
 @ rj_e_vmem inout Rj c i r i sub → v {
     : b store | == sub 11 & >= sub 88 <= sub 91
     : i oa ( rj_u c r 0 )
-    ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) -1 )
+    ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) -1 0 )
     : i m ( vx_linear ( rj_get c ( rjs_aidx ) ) ( rj_voffset c r ) )
     : i lane & 255 ( rj_rw c r 4 )
     ? store {
@@ -4192,8 +4530,8 @@ $ `vec.nu`
     : i x ? ( rj_isx l ) - l 16 14
     ? & set ! ( rj_isx l ) { ( rj_ldx c x l s ) } {}
     : i gb ( rj_globase c 0 )
-    : i lo * 8 ( rj_rw c r ? set 1 2 )
-    : i hi * 8 ( rj_rw c r 3 )
+    : i lo ( rj_gdisp c ( rj_rw c r ? set 1 2 ) )
+    : i hi ( rj_gdisp c ( rj_rw c r 3 ) )
     // movsd and movhpd, the halves apart
     ( rj_rm c 242 0 1 ? set 17 16 x gb -1 0 lo 0 )
     ( rj_rm c 102 0 1 ? set 23 22 x gb -1 0 hi 0 )
@@ -4270,6 +4608,7 @@ $ `vec.nu`
 // ── the record walk ─────────────────────────────────────────────
 @ rj_e_rec inout Rj c i r → v {
     : i op ( rj_rw c r 0 )
+    ? == r ( rj_get c ( rjs_dr ) ) { ( rj_e_withload c r ) ^ v } {}
     ? != op 46 { ( rj_set c ( rjs_fsel ) 0 ) ( rj_set c ( rjs_fweb ) -1 ) } {}  // flags feed only the fused SELs
     ? & != op 48 != op 54 { ( rj_set c ( rjs_pcc ) -1 ) } {}
     ( rj_set c ( rjs_adisp ) 0 )
@@ -4381,7 +4720,7 @@ $ `vec.nu`
     : ~ i r 0
     ~ < r n {
         : i tg ( vec_at [i] . c tgt r )
-        ? == tg 2 { ( rj_align16 c ) } {}  // a loop head: its speed must not depend on where code ended
+        ? == tg 2 { ( rj_align c 32 ) } {}  // a loop head: its speed must not depend on where code ended
         ( vec_push [i] . c lab ( rj_here c ) )
         ? != tg 0 { ( rj_set c ( rjs_fsel ) 0 ) ( rj_set c ( rjs_fweb ) -1 ) ( rj_set c ( rjs_raxs ) -1 ) } {}
         : i at0 ( rj_here c )
@@ -4395,6 +4734,7 @@ $ `vec.nu`
     }
     ( rj_e_far c )
     ( rj_stubs c )
+    ( rj_osr c )
     // the literal pool, 8-aligned, after everything that executes
     : i nlit ( vec_len [i] . c litv )
     ? > nlit 0 {
@@ -4441,7 +4781,7 @@ $ `vec.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vx_new 0 1 14 15 )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vx_new 0 1 14 15 )
     }
 }
 
@@ -4470,13 +4810,15 @@ $ `vec.nu`
     ( vec_clear [i] . c opw ) ( vec_clear [i] . c fo ) ( vec_clear [i] . c fdl ) ( vec_clear [i] . c fds )
     ( vec_clear [i] . c fsl ) ( vec_clear [i] . c fss ) ( vec_clear [i] . c fw ) ( vec_clear [i] . c fearly )
     ( vec_clear [i] . c eq ) ( vec_clear [i] . c eat ) ( vec_clear [i] . c wbase ) ( vec_clear [i] . c pred ) ( vec_clear [i] . c rvec )
+    ( vec_clear [i] . c osw ) ( vec_clear [i] . c osl )
     ( vx_clear . c vx )
     ( vec_extend [i] . c code code ) ( vec_extend [i] . c aux aux ) ( vec_extend [i] . c kv kv ) ( vec_extend [i] . c ltype ltype )
     : ~ i k 0
     ~ < k ( rjs_nst ) { ( vec_push [i] . c st 0 ) = k + k 1 }
     ( rj_set c ( rjs_n ) n ) ( rj_set c ( rjs_nl ) nl ) ( rj_set c ( rjs_ns ) ns )
     ( rj_set c ( rjs_np ) np ) ( rj_set c ( rjs_nr ) nr ) ( rj_set c ( rjs_sb ) sb )
-    ( rj_set c ( rjs_fweb ) -1 ) ( rj_set c ( rjs_pcc ) -1 )
+    ( rj_set c ( rjs_fweb ) -1 ) ( rj_set c ( rjs_pcc ) -1 ) ( rj_set c ( rjs_osr ) -1 )
+    ( rj_set c ( rjs_dr ) -1 )
 }
 
 // NURL_NWASM_MID: the passes of mid.nu left out, as a mask
@@ -4546,7 +4888,7 @@ $ `vec.nu`
             : i voff ( rj_voffset c r )
             ? | < voff 0 > voff 2147483631 { ( rj_fail c 10 ) ^ F } {}
         } {}
-        ? | | == op 52 == op 53 >= op 1026 { = forbid | forbid 512 ( rj_set c ( rjs_glob ) 1 ) } {}  // r9 is the globals base
+        ? & == 0 ( rj_get c ( rjs_gnear ) ) | | == op 52 == op 53 >= op 1026 { = forbid | forbid 512 ( rj_set c ( rjs_glob ) 1 ) } {}  // r9 is the globals base
         ? == op 186 { = wide T } {}
         ? | == op 69 == op 71 { = carry T } {}  // i64.lt_u, i64.gt_u
         ? | == op 7 == op 184 { ? & < - r up 64 < - r down 64 { ( vec_push [i] ors r ) } {} } {}
@@ -4571,6 +4913,7 @@ $ `vec.nu`
     ( rj_mid c wide )
     ( rj_live c )
     ? & carry == 0 & g_rjmid 4 { ? ( mid_carry c ) { ( rj_redecode c ) } {} } {}
+    ? == 0 & g_rjmid 32 { ? ( mid_base c ) { ( rj_redecode c ) } {} } {}
     ? & > ( vec_len [i] ors ) 0 == 0 & g_rjmid 16 {
         ? ( mid_swap c ors ) {  // what it dropped may have been the last to read a slot
             ( rj_redecode c )
@@ -4588,6 +4931,7 @@ $ `vec.nu`
     ( rj_zx c )
     ? == 0 & g_rjmid 8 { ( pr_run c ) } {}
     ( ra_run c a )
+    ? >= ( rj_get c ( rjs_osr ) ) 0 { ( ra_osr c a ) } {}
     ? == fidx g_rjtrace { ( ra_trace c ) } {}
     ( rj_emit c )
     ^ ! ( rj_failed c )
@@ -4834,7 +5178,7 @@ $ `vec.nu`
         : i oc ( rj_u c r 2 )
         ( rj_ldx c 0 ( rj_uloc c ob ) ( rj_us c ob ) )
         ( rj_fsrc c 242 88 0 ( rj_uloc c oc ) ( rj_us c oc ) )
-        ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) ( rj_rw c r 4 ) )
+        ( rj_addr c ( rj_uloc c oa ) ( rj_us c oa ) 0 0 0 ( rj_uzx c oa ) ( rj_rw c r 4 ) 0 )
         ( rj_mrm c 242 0 1 17 0 ( rj_rw c r 4 ) 0 )  // movsd [r11+idx+off],xmm0
         ^ v
     } {}
@@ -4846,7 +5190,7 @@ $ `vec.nu`
         : i ox ( rj_u c r 1 )
         : i xl ( rj_uloc c ox )
         : i xs ( rj_us c ox )
-        ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) 0 0 0 ( rj_uzx c ob ) ( rj_rw c r 3 ) )
+        ( rj_addr c ( rj_uloc c ob ) ( rj_us c ob ) 0 0 0 ( rj_uzx c ob ) ( rj_rw c r 3 ) 0 )
         : i off ( rj_rw c r 3 )
         : i opc ? == op 194 89 ? == op 195 88 92
         ? & ( rj_isx dl ) == dl xl {  // dst holds x: the load is the memory operand
@@ -5104,11 +5448,12 @@ $ `vec.nu`
 }
 
 // A call through the table. With the signature known here and arguments and
-// result that fit the registers, the site compares one word: the callee's
-// descriptor (__jit_publish) holds its signature's id only when it has a
-// register-argument entry, which stands beside it. Whatever else the entry is
-// — null, out of range, another signature, an import, a function not compiled
-// yet or compiled by the template tier — goes through the site's stub.
+// result that fit the registers, the site compares one word: the id the table
+// slot has (tslots, + 1; without them the callee's own, __jit_publish) is
+// that of a signature only beside a register-argument entry. Whatever
+// else the slot is — null, out of range, of another signature, an import, a
+// function not compiled yet or compiled by the template tier, one nobody
+// called through this slot before — goes through the site's stub.
 @ rj_e_callind inout Rj c i r → v {
     : i ab ( rj_rw c r 2 )
     : i sig ( vec_at [i] . c rsig r )
@@ -5120,19 +5465,30 @@ $ `vec.nu`
     : b fast & >= canon 0 ( rj_fastsig sig )
     ? fast {
         ( rj_args_regs c r np oi )
-        ( rj_rm c 0 1 0 139 6 7 -1 0 72 0 )  // mov rsi,[rdi+72] — the table's Vec
-        ( rj_rm c 0 1 0 59 1 6 -1 0 8 0 )  // cmp rcx,[rsi+8] — its length
-        ( vec_push [i] . c ci_j ( rj_jcc_fwd c 3 ) )  // jae
-        ( rj_rm c 0 1 0 139 6 6 -1 0 0 0 )  // mov rsi,[rsi] — its data
-        ( rj_rm c 0 1 0 139 6 6 1 3 0 0 )  // mov rsi,[rsi+rcx*8] — the function index
-        ( rj_alu_ri c 1 7 6 ( rj_nfuncs c ) )  // cmp rsi, functions
-        ( vec_push [i] . c ci_j ( rj_jcc_fwd c 3 ) )  // jae — a null entry (-1)
-        ( rj_shift_ri c 1 4 6 4 )  // shl rsi,4
-        ( rj_rm c 0 1 0 3 6 7 -1 0 80 0 )  // add rsi,[rdi+80] — its descriptor
-        ( rj_rm c 0 1 0 129 7 6 -1 0 0 0 ) ( rj_d c canon )  // cmp qword[rsi], canon
-        ( vec_push [i] . c ci_j ( rj_jcc_fwd c 5 ) )  // jne
-        ( rj_frame_end c )
-        ( rj_b c 255 ) ( rj_b c 86 ) ( rj_b c 8 )  // call [rsi+8]
+        ? != 0 ( rj_get c ( rjs_gnear ) ) {
+            ( rj_rm c 0 1 0 59 1 11 -1 0 -16 0 )  // cmp rcx,[r11-16] — how many slots
+            ( vec_push [i] . c ci_j ( rj_jcc_fwd c 3 ) )  // jae
+            ( rj_rm c 0 1 0 139 6 11 -1 0 -8 0 )  // mov rsi,[r11-8] — their ids
+            ( rj_rm c 0 1 0 129 7 6 1 3 0 0 ) ( rj_d c + canon 1 )  // cmp qword[rsi+rcx*8], canon + 1
+            ( vec_push [i] . c ci_j ( rj_jcc_fwd c 5 ) ) ( vec_push [i] . c ci_j -1 )  // jne
+            ( rj_rm c 0 1 0 139 6 6 1 3 ( rj_get c ( rjs_tsd ) ) 0 )  // mov rsi,[rsi+rcx*8+tsd] — the entry
+            ( rj_frame_end c )
+            ( rj_b c 255 ) ( rj_b c 214 )  // call rsi
+        } {
+            ( rj_rm c 0 1 0 139 6 7 -1 0 72 0 )  // mov rsi,[rdi+72] — the table's Vec
+            ( rj_rm c 0 1 0 59 1 6 -1 0 8 0 )  // cmp rcx,[rsi+8] — its length
+            ( vec_push [i] . c ci_j ( rj_jcc_fwd c 3 ) )  // jae
+            ( rj_rm c 0 1 0 139 6 6 -1 0 0 0 )  // mov rsi,[rsi] — its data
+            ( rj_rm c 0 1 0 139 6 6 1 3 0 0 )  // mov rsi,[rsi+rcx*8] — the function index
+            ( rj_alu_ri c 1 7 6 ( rj_nfuncs c ) )  // cmp rsi, functions
+            ( vec_push [i] . c ci_j ( rj_jcc_fwd c 3 ) )  // jae — a null entry (-1)
+            ( rj_shift_ri c 1 4 6 4 )  // shl rsi,4
+            ( rj_rm c 0 1 0 3 6 7 -1 0 80 0 )  // add rsi,[rdi+80] — its descriptor
+            ( rj_rm c 0 1 0 129 7 6 -1 0 0 0 ) ( rj_d c canon )  // cmp qword[rsi], canon
+            ( vec_push [i] . c ci_j ( rj_jcc_fwd c 5 ) )  // jne
+            ( rj_frame_end c )
+            ( rj_b c 255 ) ( rj_b c 86 ) ( rj_b c 8 )  // call [rsi+8]
+        }
         ( vec_push [i] . c ci_b ( rj_here c ) ) ( vec_push [i] . c ci_r r )
         ( rj_reglob c )
         ( rj_set c ( rjs_raxs ) -1 )
@@ -5148,7 +5504,7 @@ $ `vec.nu`
         : i o ( rj_dd c r k )
         ? ( rj_dlive c o ) {
             : i dl ( rj_dloc c o )
-            ? == nr 1 { ? | | fast != dl ( rjl_mem ) ! ( rj_dcanon c o ) { ( rj_result c o ) } {} } {
+            ? == nr 1 { ? | | fast != dl ( rjl_mem ) ! ( rj_dcanon c o ) { ( rj_result c o & fast ( rj_pi32 c r 62 ) ) } {} } {
                 ? != dl ( rjl_mem ) { ( rj_move c dl ( rj_ds c o ) ( rjl_mem ) ? ( rj_isvec c ( rj_ds c o ) ) ( rj_ds c o ) + ab k ) } {}
             }
         } {}
@@ -5186,9 +5542,9 @@ $ `vec.nu`
         : i ab ( rj_rw c r 2 )
         : i np ( rj_sig_np ( vec_at [i] . c rsig r ) )
         : ~ i j 0
-        ~ < j 3 { ( rj_land c ( vec_at [i] . c ci_j + * 3 k j ) ) = j + j 1 }
+        ~ < j 3 { : i from ( vec_at [i] . c ci_j + * 3 k j ) ? >= from 0 { ( rj_land c from ) } {} = j + j 1 }
         = j 0
-        ~ < j np { ( rj_stf c 1 + ab j ( rj_areg j ) ) = j + j 1 }
+        ~ < j np { ( rj_argout c + ab j j ( rj_pi32 c r j ) ) = j + j 1 }
         ( rj_e_viatable c r )
         ( rj_b c 233 ) ( rj_d c - - ( vec_at [i] . c ci_b k ) ( rj_here c ) 4 )  // jmp back
         = k + k 1
@@ -5207,6 +5563,22 @@ $ `vec.nu`
     ( vec_push [i] toBridge ( rj_jcc_fwd c 3 ) )  // jae
     ( rj_rm c 0 1 0 57 2 8 0 3 ( rj_get c ( rjs_sigoff ) ) 0 )  // cmp [r8+sig+rax*8],rdx
     ( vec_push [i] toBridge ( rj_jcc_fwd c 5 ) )  // jne
+    ? != 0 ( rj_get c ( rjs_gnear ) ) {
+        // the function's id and entry are the slot's from now on (no id, 0,
+        // as long as it has no register-argument entry: its own is -1 then)
+        ( rj_rm c 0 1 0 139 9 7 -1 0 32 0 )  // mov r9,[rdi+32] — the index
+        ( rj_rm c 0 1 0 59 9 11 -1 0 -16 0 )  // cmp r9,[r11-16]
+        : i past ( rj_jcc_fwd c 3 )  // jae
+        ( rj_shift_ri c 1 4 9 3 )  // shl r9,3
+        ( rj_rm c 0 1 0 3 9 11 -1 0 -8 0 )  // add r9,[r11-8]
+        ( rj_mov_rr c 1 10 0 ) ( rj_shift_ri c 1 4 10 4 )  // r10 = the function's index, << 4
+        ( rj_rm c 0 1 0 3 10 7 -1 0 80 0 )  // add r10,[rdi+80]
+        ( rj_rm c 0 1 0 139 2 10 -1 0 0 0 ) ( rj_alu_ri c 1 0 2 1 )  // mov rdx,[r10]; add rdx,1
+        ( rj_rm c 0 1 0 139 10 10 -1 0 8 0 )  // mov r10,[r10+8]
+        ( rj_rm c 0 1 0 137 2 9 -1 0 0 0 )  // mov [r9],rdx
+        ( rj_rm c 0 1 0 137 10 9 -1 0 ( rj_get c ( rjs_tsd ) ) 0 )  // mov [r9+tsd],r10
+        ( rj_land c past )
+    } {}
     ( rj_alu_ri c 1 5 0 ( rj_get c ( rjs_nimp ) ) )  // sub rax, imports
     ( vec_push [i] toBridge ( rj_jcc_fwd c 2 ) )  // jb
     ( rj_rm c 0 1 0 139 0 8 0 3 16 0 )  // mov rax,[r8+16+rax*8] — its memory entry
@@ -5226,14 +5598,14 @@ $ `vec.nu`
 }
 
 // memory.copy (fc 10) and memory.fill (fc 11) without the bridge: the
-// operands in rax/rdx/rcx, both bounds checked up front against the
-// context's memory size (no partial writes). Up to 64 bytes go by the
-// loads and stores of rj_fcb_small, more by rep movsb / rep stosb, which
-// take some thirty cycles to start. An out-of-bounds operand — and a longer
-// copy whose destination starts inside its own source, which a forward copy
-// would smear — takes the bridge, which traps with the interpreter's
-// message or does the overlap right. Returns the bridge-path sites (empty:
-// no fast path for this op).
+// operands in rax/rdx/rcx. 1 to 64 bytes go by the loads and stores of
+// rj_fcb_small, which the guard pages check like any other. More (or none)
+// have both bounds checked against the context's memory size and go by rep
+// movsb / rep stosb, which take some thirty cycles to start; an
+// out-of-bounds operand — and a copy whose destination starts inside its own
+// source, which a forward copy would smear — takes the bridge, which traps
+// or does the overlap right. Returns the bridge-path sites (empty: no fast
+// path for this op), or -1 alone: it never takes the bridge.
 @ rj_fcb_fast inout Rj c i r → ( Vec i ) {
     : ( Vec i ) br ( vec_new [i] )
     : i sub ( rj_rw c r 1 )
@@ -5245,13 +5617,28 @@ $ `vec.nu`
     : ~ i k 0
     ~ < k 3 {  // dst → rax, src / value → rdx, n → rcx
         : i o ( rj_u c r k )
-        ( vec_push [i] dl ? == k 0 0 ? == k 1 2 1 ) ( vec_push [i] ds -1 )
+        // as unsigned 32-bit values (of the fill's only the low byte counts)
+        ( vec_push [i] dl ? == k 0 0 ? == k 1 2 1 ) ( vec_push [i] ds ? | == 1 ( rj_uzx c o ) & == k 1 == sub 11 -1 -3 )
         ( vec_push [i] sl ( rj_uloc c o ) ) ( vec_push [i] ss ( rj_us c o ) )
         = k + k 1
     }
     ( rj_pmove c dl ds sl ss )
-    ( rj_mov32 c 0 0 ) ( rj_mov32 c 1 1 )  // u32 views (the value keeps its low byte)
-    ? == sub 10 { ( rj_mov32 c 2 2 ) } {}
+    : i on ( rj_u c r 2 )
+    : ~ i len -1  // when it is known
+    ? ( rj_ukonst c r 2 ) { = len & ( rj_kval c ( rj_us c on ) ) 4294967295 } {}
+    : ~ i done -1
+    ? & != len 0 <= len 64 {
+        : ~ i long -1
+        ? < len 0 {
+            ( rj_lea c 0 8 1 -1 0 -1 )  // lea r8d,[rcx-1]
+            ( rj_alu_ri c 0 7 8 63 )  // cmp r8d,63
+            = long ( rj_jcc_fwd c 7 )  // ja
+        } {}
+        ( rj_fcb_small c == sub 10 len )
+        ? >= len 0 { ( vec_push [i] br -1 ) ^ br } {}
+        = done ( rj_jmp_fwd c )
+        ( rj_land c long )
+    } {}
     ( rj_restore_ctx c )
     ( rj_rm c 0 1 0 139 8 7 -1 0 16 0 )  // mov r8,[rdi+16] — the memory size in bytes
     // scratch: r8 and r10 (r9 may be the reserved globals base)
@@ -5260,18 +5647,6 @@ $ `vec.nu`
     ? == sub 10 {
         ( rj_lea c 1 10 2 1 0 0 ) ( rj_alu_rr c 1 7 10 8 )  // lea r10,[rdx+rcx]; cmp r10,r8
         ( vec_push [i] br ( rj_jcc_fwd c 7 ) )
-    } {}
-    : i on ( rj_u c r 2 )
-    : ~ i len -1  // when it is known
-    ? ( rj_ukonst c r 2 ) { = len & ( rj_kval c ( rj_us c on ) ) 4294967295 } {}
-    : ~ i done -1
-    ? <= len 64 {
-        : ~ i long -1
-        ? < len 0 { ( rj_alu_ri c 0 7 1 64 ) = long ( rj_jcc_fwd c 7 ) } {}  // cmp ecx,64; ja
-        ( rj_fcb_small c == sub 10 len )
-        ? >= len 0 { ^ br } {}
-        = done ( rj_jmp_fwd c )
-        ( rj_land c long )
     } {}
     ? == sub 10 {
         ( rj_mov_rr c 1 10 0 ) ( rj_alu_rr c 1 5 10 2 ) ( rj_alu_rr c 1 7 10 1 )  // r10 = dst - src; cmp r10,rcx
@@ -5305,8 +5680,10 @@ $ `vec.nu`
 
 // Copies (dst rax, src rdx) or fills (value dl) rcx ≤ 64 bytes: parts of one
 // width from both ends that meet or overlap in the middle, every load of a
-// copy in front of its first store, so that it may overlap itself. `len`:
-// the length when it is known, else -1.
+// copy in front of its first store, so that it may overlap itself, and the
+// last bytes stored first: the memory ends at a page, so when the store of
+// those does not fault, none does, and nothing is written before a trap.
+// `len`: the length when it is known, else -1.
 @ rj_fcb_small inout Rj c b copy i len → v {
     ( rj_alu_rr c 1 0 0 11 )  // add rax,r11
     ? copy { ( rj_alu_rr c 1 0 2 11 ) } {
@@ -5337,8 +5714,8 @@ $ `vec.nu`
                 }
                 = k 0
                 ~ < k pairs {
-                    ( rj_fcb_part c T part * 2 k 0 F * 16 k )
                     ( rj_fcb_part c T part + * 2 k 1 0 T - 0 * part + k 1 )
+                    ( rj_fcb_part c T part * 2 k 0 F * 16 k )
                     = k + k 1
                 }
             } {
@@ -5348,8 +5725,8 @@ $ `vec.nu`
                 } {}
                 : ~ i k 0
                 ~ < k pairs {
-                    ( rj_fcb_fillpart c part F * 16 k )
                     ( rj_fcb_fillpart c part T - 0 * part + k 1 )
+                    ( rj_fcb_fillpart c part F * 16 k )
                     = k + k 1
                 }
             }
@@ -5375,6 +5752,7 @@ $ `vec.nu`
     : i d ( rj_rw c r 4 )
     : ( Vec i ) br ( rj_fcb_fast c r )
     : i nbr ( vec_len [i] br )
+    ? & == nbr 1 < ( vec_at [i] br 0 ) 0 { ^ v } {}  // nothing left for the bridge
     : ~ i done -1
     ? > nbr 0 {
         = done ( rj_jmp_fwd c )

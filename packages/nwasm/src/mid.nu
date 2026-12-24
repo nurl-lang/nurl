@@ -690,3 +690,62 @@ $ `stdlib/core/vec.nu`
     }
     ^ any
 }
+
+// ── constants in addresses ──────────────────────────────────────
+// A sum of two registers has room for a constant: where a base is itself
+// x + k, take x and leave k to the record (rj_basek). Loads with an index
+// and i32.add; all of it is mod 2^32 either way. Only when the base has no
+// other reader, or x lives on anyway: then no value lives longer for it.
+@ mid_base inout Rj c → b {
+    : ( Vec i ) at ( mid_slots c )
+    : i nreal ( rj_get c ( rjs_nreal ) )
+    : i w ( rj_get c ( rjs_w ) )
+    : ~ b any F
+    : ~ i k 0
+    ~ < k nreal {
+        : i top ( vec_at [i] . c bfirst k )
+        : i end ( vec_at [i] . c blast k )
+        : i lbase * k w
+        : ~ i r top
+        ~ < r end {
+            : i op ( rj_rw c r 0 )
+            : i mk ( rj_memkind op )
+            : b sum | == op 9 & & >= mk 0 == 0 & mk 1 ! ( rj_isconst c ( rj_rw c r 4 ) )
+            ? | sum | == op 207 == op 208 {
+                // the base: B; an addition's may be either operand
+                : ~ i f 2
+                ? ! ( mid_based c at ( rj_rw c r 2 ) r top ) { = f ? == op 9 3 0 } {}
+                ? & == f 3 ! ( mid_based c at ( rj_rw c r 3 ) r top ) { = f 0 } {}
+                ? & == op 9 | ( rj_isconst c ( rj_rw c r 2 ) ) ( rj_isconst c ( rj_rw c r 3 ) ) { = f 0 } {}
+                ? > f 0 {
+                    : i s ( rj_rw c r f )
+                    : i d ( mid_def at s top )
+                    : b swap ( rj_isconst c ( rj_rw c d 2 ) )
+                    : i x ( rj_rw c d ? swap 3 2 )
+                    : i kq ( rj_sx32 + ( rj_kval c ( rj_rw c d ? swap 2 3 ) ) >> ( rj_rw c d 5 ) 32 )
+                    ? | ( rj_bit . c lout lbase x ) == r ( mid_reader c d s end ( rj_bit . c lout lbase s ) ) {
+                        ( vec_put [i] . c code + * r 6 f x )
+                        ( vec_put [i] . c code + * r 6 5 | & ( rj_rw c r 5 ) 4294967295 << kq 32 )
+                        = any T
+                    } {}
+                } {}
+            } {}
+            ( mid_step c at r )
+            = r + r 1
+        }
+        = k + k 1
+    }
+    ^ any
+}
+
+// is slot s, as record r reads it, x + k with x still what it was?
+@ mid_based inout Rj c ( Vec i ) at i s i r i top → b {
+    ? ( rj_isconst c s ) { ^ F } {}
+    : i d ( mid_def at s top )
+    ? < d 0 { ^ F } {}
+    ? != 9 ( rj_rw c d 0 ) { ^ F } {}
+    : i a ( rj_rw c d 2 )
+    : i bb ( rj_rw c d 3 )
+    ? == ( rj_isconst c a ) ( rj_isconst c bb ) { ^ F } {}
+    ^ < ( mid_def at ? ( rj_isconst c a ) bb a top ) d
+}

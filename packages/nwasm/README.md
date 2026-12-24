@@ -319,8 +319,15 @@ native** — the `onnx` test even matches its onnxruntime reference.
 ## The JIT
 
 On a hosted x86-64 build the predecoded records are lowered to machine code per
-function, the first time each function is called; everything else — other
-architectures, wasm32 builds of `nwasm` itself, metered (`--fuel`) and
+function, when the function has earned it. Compiling a record costs a hundred
+times what interpreting it does, and most functions of a large program run a
+few times. So the interpreter runs a function first; a call counts as one pass
+over its records, and the driver looks every 512 records at which loop it is
+in. After 256 passes the function is compiled, and a loop that gets there goes
+on in the code, from its head: tier 8 makes an entry there that takes the
+interpreter's slots into its registers (`NURL_NWASM_TIER=<passes>` sets the
+number; 0 compiles everything at its first call). Everything else —
+other architectures, wasm32 builds of `nwasm` itself, metered (`--fuel`) and
 shared-memory (threads) runs — executes on the interpreter, which remains the
 semantic reference. `NURL_NWASM_JIT=0` turns the JIT off. Two tiers share one
 calling convention, one code arena and one call-out protocol, so a function of
@@ -337,8 +344,7 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   copy. Slot liveness is solved over the blocks, and each slot's independent
   values are split into *webs*.
 - **A place for every read and write, not one per value** (`src/ra.nu`). The
-  allocator walks the records with the register file in hand: 12 GPRs (r9
-  among them unless a global is read or written inside a loop) and 14 xmm
+  allocator walks the records with the register file in hand: 12 GPRs and 14 xmm
   registers. When none is free, the value read again furthest from here goes
   to its slot's frame home, where "furthest" follows the loops: a read behind
   the loop is further than any inside it, one around the back edge is as far
@@ -380,32 +386,42 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   its condition, a branch is predicted. In an innermost loop where the
   condition hangs on a load the last turn's choice led to, as in a binary
   search, the branch wins: two turns are timed both ways, by the rule LLVM has
-  for x86. So how long a `select` takes can depend on its condition, as it can
+  for x86. Right in front of the loop's end each side then gets a test and a
+  way back of its own. So how long a `select` takes can depend on its condition, as it can
   in a native program.
 - **Calls.** A tier-8 function with at most five parameters and one result
   gets a register entry (arguments in registers, the result in rax) beside
   the memory entry every other caller uses. Call sites are `call rel32`,
   linked to the callee when it is compiled — every function's code lives in
   one address-space reservation, so every link reaches. Leaves that need no
-  frame get none. `call_indirect` passes its arguments in registers as well:
-  every function has a two-word descriptor, its signature's id and its
-  register entry, and the id is filled in only once the entry exists. One
-  comparison therefore stands for null entry, signature, import and "not
-  compiled yet"; whatever it refuses goes through the memory entry or the
-  bridge, which traps with the interpreter's message.
+  frame get none. An i32 argument travels zero-extended, which the move into
+  its register does, and an i32 result with anything in its high half: who
+  reads that half extends the sign.
+- **Calls through the table.** Every slot of the table keeps two words: the
+  signature's id and the register entry of the function in it. The first call
+  through a slot fills them in, once the function has such an entry, and a
+  write to the table empties them. One comparison therefore stands for null
+  entry, signature, import and "not compiled yet", and the entry is one load
+  behind the index; whatever the comparison refuses goes through the memory
+  entry or the bridge, which traps with the interpreter's message.
+- **Globals** stand in front of the linear memory's base, which a register
+  holds, so reading or writing one is one instruction. The guest cannot
+  address them: its addresses are 32 unsigned bits and an offset of as many.
 - **Instruction selection.** Division and remainder by a constant become
   shifts or a multiply by the reciprocal; `memory.copy` / `memory.fill` run
-  inline when the ranges are in bounds, up to 64 bytes without `rep`; a compare feeding the selects behind
+  inline when the ranges are in bounds, and 1 to 64 bytes are plain loads and
+  stores, the last bytes stored first, so that the guard pages check them and
+  a trap comes before anything is written; a compare feeding the selects behind
   it, and a bit test or mask test feeding the branch behind it, become one
   flag-setting instruction (an unsigned `>` / `<=` with its operands
   exchanged, so cmov and setcc read the carry flag alone); an i32 is
-  sign-extended only when a consumer reads its high half (where a global or an
-  argument takes it, on the way there), and i64 arithmetic
+  sign-extended only when a consumer reads its high half, and i64 arithmetic
   whose high half no consumer reads runs as 32-bit instructions; an address
-  whose high half is provably clear indexes memory as it stands, and a
-  parameter no consumer reads the high half of is zero-extended on entry so
-  that a pointer parameter is one; a constant address is part of the
-  instruction; a 64-bit counter's `i64.eqz; i32.eqz;
+  whose high half is provably clear indexes memory as it stands, as every
+  pointer argument does; a constant address is part of the
+  instruction, and so is a constant in the base of one; a load only the
+  operation behind it reads is that operation's memory operand; a `br_table`
+  of three cases at most is compares; a 64-bit counter's `i64.eqz; i32.eqz;
   br_if` is a single compare-and-branch; wide
   constants come from a RIP-relative literal pool; a call's result, a return
   value and a second argument are used or made in rax, where the calling
@@ -470,7 +486,7 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   heap and whose depth limit is the `call stack exhausted` trap. That holds on
   the main thread, on any other thread and on a fiber.
 - **Guard-page memory.** On Linux/x86-64 (glibc, non-ASan) a non-shared linear
-  memory is an 8 GiB `PROT_NONE` reservation with the live pages committed in
+  memory is a 16 GiB `PROT_NONE` reservation with the live pages committed in
   place, so the emitted code carries no bounds checks at all: every address a
   masked 32-bit index plus a u32 offset can form lands inside the reservation,
   an access past the committed pages faults, and the runtime's `SIGSEGV` handler

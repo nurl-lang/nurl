@@ -311,7 +311,11 @@ $ `stdlib/core/slice.nu`
     // pages in place, so this address never moves; every reader goes
     // through __mem_base, which picks whichever representation is live.
     i mem_raw
-    ( Vec i ) globals  // mutable global values
+    // The globals' distance in front of the memory's base, 0 when they are
+    // elsewhere (no guard pages, or more of them than fit): generated code
+    // reaches one through the register that holds the base (interp_new).
+    i gnear
+    ( Vec i ) globals  // mutable global values; with gnear a view of them
     ( Vec i ) table  // runtime funcref table (mutable via table.set/grow/…)
     ( Vec i ) data_dropped  // 1 per data segment once dropped / active
     ( Vec i ) elem_dropped  // 1 per element segment once dropped / active
@@ -370,6 +374,14 @@ $ `stdlib/core/slice.nu`
     ( Vec i ) jit_laddr
     ( Vec i ) jit_lkind  // 1: a register-argument site (links to the callee's fast entry)
     ( Vec i ) jit_fast  // per defined function: tier 8's register-argument entry (0 = none)
+    // Per table slot, for the calls through the table: 1 + the signature id
+    // of the function in it, 0 when nothing is known; behind all of those,
+    // __tslots_most on, the slots' register-argument entries. The slow path
+    // of a call fills a slot in, a write to the table empties it
+    // (__tslot_drop). None without gnear: the calls find them, and how many
+    // there are, in front of the memory too (__tslots_fit).
+    ( Vec i ) tslots
+    b osr  // the interpreter's driver stopped at a loop's head to look around (__spent)
     b gpu_ok  // env/CUDA host imports enabled (opt-in; default off)
     b net_ok  // nurl_net host imports (real sockets) enabled (opt-in; default off)
     // Shared memory changes what a narrow store is allowed to touch: see
@@ -474,7 +486,7 @@ unsafe @ __it_addr inout InterpImpl x → *InterpImpl { ^ ( mem_addr x ) }
 // and re-deriving them per call means walking funcs → typeidx → types and
 // two `vec_len`s inside `module_func_type` — pure repeat work on a value
 // that is fixed for the life of the module.
-: PFunc { ( Vec i ) code ( Vec i ) aux i count i nlocals i nslots i nparams i nresults i code_start i sbase ( Vec i ) kv s pool ( Vec i ) bytes s jit i jitlen ( Vec i ) refl ( Vec ( Box Frame ) ) frames }
+: PFunc { ( Vec i ) code ( Vec i ) aux i count i nlocals i nslots i nparams i nresults i code_start i sbase ( Vec i ) kv s pool ( Vec i ) bytes s jit i jitlen ( Vec i ) refl ( Vec ( Box Frame ) ) frames i heat i osrat i osroff }
 
 // A function's compiled code goes with its record: its own mapping (jitlen
 // > 0), or a stretch of the code arena (< 0), which the arena releases.
@@ -493,6 +505,14 @@ unsafe @ __it_addr inout InterpImpl x → *InterpImpl { ^ ( mem_addr x ) }
 // widest access, rounded up a page. Every address wasm32 can form from
 // a masked index and a u32 offset lands inside it.
 @ __vmem_span → i { ^ + 17179869184 65536 }
+
+// … behind the globals' room, which the guest cannot address: an address of
+// its own is 32 unsigned bits and an offset of as many more.
+@ __vmem_front → i { ^ 65536 }
+
+// The last words of that room are tier 8's: the address of tslots at -8,
+// how many slots it has at -16.
+@ __vmem_cells → i { ^ 16 }
 
 // Guard-page memory is on wherever the runtime supports it; main.nu turns
 // it off for NURL_NWASM_GUARD=0 (the A/B and debugging escape).
@@ -540,13 +560,15 @@ unsafe @ interp_new Module m__h → Interp {
     // lets the JIT drop its bounds checks.
     = . it mem_raw 0
     ? & & == . m has_mem 1 == . m mem_shared 0 != 0 g_guard {
-        : *u gbase ( nurl_vmem_reserve ( __vmem_span ) )
-        ? != # i gbase 0 {
-            ? == 0 ( nurl_vmem_commit gbase 0 * __mpages ( __page ) ) {
+        : i gspan + ( __vmem_front ) ( __vmem_span )
+        : *u gall ( nurl_vmem_reserve gspan )
+        ? != # i gall 0 {
+            : *u gbase # *u + # i gall ( __vmem_front )
+            ? & == 0 ( nurl_vmem_commit gall 0 ( __vmem_front ) ) == 0 ( nurl_vmem_commit gbase 0 * __mpages ( __page ) ) {
                 ? == 0 ( nurl_guard_mem_add gbase ( __vmem_span ) ) {
                     = . it mem_raw # i gbase
-                } { ( nurl_vmem_release gbase ( __vmem_span ) ) }
-            } { ( nurl_vmem_release gbase ( __vmem_span ) ) }
+                } { ( nurl_vmem_release gall gspan ) }
+            } { ( nurl_vmem_release gall gspan ) }
         } {}
     } {}
     = . it mem ? != 0 . it mem_raw ( vec_new [u] ) ( vec_zeroed [u] * __mreserve ( __page ) )
@@ -577,6 +599,7 @@ unsafe @ interp_new Module m__h → Interp {
     = . it jit_laddr ( vec_new [i] )
     = . it jit_lkind ( vec_new [i] )
     = . it jit_fast ( vec_new [i] )
+    = . it tslots ( vec_new [i] )
     = . it jit_lc_pf 0
     = . it jit_co_fn 0
     = . it jit_co_env 0
@@ -600,6 +623,14 @@ unsafe @ interp_new Module m__h → Interp {
     ~ < gi ng { ( vec_push [i] . it globals ?? ( vec_get [i] . m global_init gi ) { T x → x F → 0 } ) = gi + gi 1 }
     // the high half of a v128 global is ng behind the low one
     ? != 0 . m vglobals { ( vec_extend [i] . it globals . m global_high ) } {}
+    : i ngs ( vec_len [i] . it globals )
+    ? & != 0 . it mem_raw <= * ngs 8 - ( __vmem_front ) ( __vmem_cells ) {
+        : *i near # *i - . it mem_raw ( __vmem_front )
+        = gi 0
+        ~ < gi ngs { = . near gi ( vec_at [i] . it globals gi ) = gi + gi 1 }
+        = . it globals ( vec_borrow_raw [i] near / ( __vmem_front ) 8 )
+        = . it gnear ( __vmem_front )
+    } {}
     // runtime table = the decoded initial image (mutable from here on)
     = . it table ( vec_new [i] )
     : i tn ( vec_len [i] . m table )
@@ -698,7 +729,7 @@ unsafe @ __jit_arena_unmap i arena → v {
         ( __net_close_handles . it nethandles . it netkinds )
         ? != 0 . it mem_raw {
             ( nurl_guard_mem_del # *u . it mem_raw )
-            ( nurl_vmem_release # *u . it mem_raw ( __vmem_span ) )
+            ( nurl_vmem_release # *u - . it mem_raw ( __vmem_front ) + ( __vmem_front ) ( __vmem_span ) )
         } {}
         ( vec_clear [( Box PFunc )] . it pf_owned )
         ( __jit_arena_unmap . it jit_arena )
@@ -2561,7 +2592,7 @@ unsafe @ __m3_kind inout ModuleImpl m i fi → i {
 unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
     // The record is filled in place through `pf`; the box is the owner the
     // caller keeps (it.pf_owned).
-    : ( Box PFunc ) pfb ( box_new [PFunc] @ PFunc { ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0 0 0 ( vec_new [i] ) # s 0 ( vec_new [i] ) # s 0 0 ( vec_new [i] ) ( vec_new [( Box Frame )] ) } )
+    : ( Box PFunc ) pfb ( box_new [PFunc] @ PFunc { ( vec_new [i] ) ( vec_new [i] ) 0 0 0 0 0 0 0 ( vec_new [i] ) # s 0 ( vec_new [i] ) # s 0 0 ( vec_new [i] ) ( vec_new [( Box Frame )] ) 0 -1 0 } )
     : ~ * PFunc pf # *PFunc ( box_ptr [PFunc] pfb )
     = . pf code ( vec_new [i] )
     = . pf aux ( vec_new [i] )
@@ -2801,7 +2832,7 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                                                         ( __pf_emit . pf 0 ( __R_VGG ) + SB h gi + gi ( vec_len [i] . m global_init ) 0 byte )
                                                                                         ( __vset vm h -1 ) ( __vset vm + h 1 -2 )
                                                                                         = h + h 2
-                                                                                    } { ( __pf_emit . pf 0 ( __R_GG ) + SB h gi 0 0 byte ) ( __vset vm h -1 ) = h + h 1 } ? > h maxh { = maxh h } {} } {} } {
+                                                                                    } { ( __pf_emit . pf 0 ( __R_GG ) + SB h gi ? == 127 ( vec_at [i] . m global_type gi ) 1 0 0 byte ) ( __vset vm h -1 ) = h + h 1 } ? > h maxh { = maxh h } {} } {} } {
                                                                                 ? == op 36 { : i gi ( wc_uleb c ) ? != 0 live { ? == 123 ( vec_at [i] . m global_type gi ) {
                                                                                             = h - h 2
                                                                                             ( __pf_emit . pf 0 ( __R_VGS ) gi ( __vg vm SB h ) + gi ( vec_len [i] . m global_init ) 0 byte )
@@ -3103,7 +3134,29 @@ unsafe @ __trap_backtrace inout InterpImpl it inout ModuleImpl m s top → v {
 : ~ i g_rjit 1  // tier 8 (rjit.nu) first; NURL_NWASM_RJIT=0 keeps the template tier alone (A/B, debug)
 : ~ i g_rjdbg 0  // NURL_NWASM_RJIT_DBG=1: say on stderr which functions tier 8 declined, and why
 : ~ i g_perfmap -1  // NURL_NWASM_PERFMAP=1: fd of /tmp/perf-<pid>.map (-1 = off)
+// When a function is compiled: after the interpreter has run as many records
+// of it as this many passes over all of them. Compiling a record costs a
+// hundred times what interpreting it does, and most functions of a large
+// program run a few times. A call counts as one pass, and the back edges of
+// loops are sampled (__spent); a loop that gets there goes on in the code it
+// has just been given (__jit_callee). NURL_NWASM_TIER=<passes>, 0: compile
+// everything at its first call.
+: ~ i g_ripe 256
+
 @ interp_enable_jit → v { = g_jit 1 }
+
+@ interp_tier i calls → v { = g_ripe calls }
+
+// pf, which is not compiled yet, has run `more` records: is it time?
+@ __jit_ripe inout PFunc pf i more → b {
+    ? == g_ripe 0 { ^ T } {}
+    = . pf heat + . pf heat more
+    ^ >= . pf heat * g_ripe . pf count
+}
+
+// How many records the interpreter runs between two looks at where it is
+// (fewer when functions are to be compiled early: tests).
+@ __tier_step → i { ^ ? < g_ripe 64 * 8 g_ripe 512 }
 
 @ interp_disable_rjit → v { = g_rjit 0 }
 
@@ -4600,6 +4653,30 @@ unsafe @ __jit_sigcanon inout ModuleImpl m s ftp → i {
     ^ -1
 }
 
+// How many of the table's slots tslots has room for: as many as the table
+// may ever have, within reason. A call through one past those takes the slow
+// path.
+@ __tslots_most inout InterpImpl it inout ModuleImpl m → i {
+    ? == 0 . it gnear { ^ 0 } {}
+    : i most ? >= . m table_max 0 . m table_max + 1024 * 4 ( vec_len [i] . m table )
+    ^ ? > most 65536 65536 most
+}
+
+// The calls may use the slots the table has now.
+@ __tslots_fit inout InterpImpl it inout ModuleImpl m → v {
+    ? | == 0 . it gnear == 0 . it jit_slab { ^ v } {}
+    : i tn ( vec_len [i] . it table )
+    : i most ( __tslots_most it m )
+    ( vec_put [i] . it globals / - ( __vmem_front ) ( __vmem_cells ) 8 ? > tn most most tn )
+}
+
+// n slots of the table from dst on have been written.
+@ __tslot_drop inout InterpImpl it i dst i n → v {
+    : i have / ( vec_len [i] . it tslots ) 2
+    : ~ i k 0
+    ~ & < k n < + dst k have { ( vec_put [i] . it tslots + dst k 0 ) = k + k 1 }
+}
+
 // The slots a template frame steps up the slab: its own, or the return
 // address, rbx, rsi and the pins its entry pushes when those are more
 // (__jit_run reads one bound off the other).
@@ -4634,6 +4711,12 @@ unsafe @ __jit_state_init inout InterpImpl it inout ModuleImpl m → v {
         = fk + fk 1
     }
     = . spc + + 2 nf nall # i . . ( __host it ) table ctl
+    ? != 0 . it gnear {
+        = . it tslots ( vec_zeroed [i] * 2 ( __tslots_most it m ) )
+        : *i cells # *i - . it mem_raw ( __vmem_cells )
+        = . cells 1 # i ( vec_data [i] . it tslots )
+        ( __tslots_fit it m )
+    } {}
     : ~ i lk 0
     ~ < lk nf { ( vec_push [i] . it jit_lhead -1 ) ( vec_push [i] . it jit_fast 0 ) = lk + lk 1 }
     // The inline call-out bridge: decompose a capturing closure into
@@ -5112,6 +5195,7 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
     : ( Vec i ) lt ( vec_new [i] )
     : ~ i pv 0
     : ~ i rv 0
+    : ~ b ri32 F
     : s ftp ( _module_func_type m fidx9 )
     ? != # i ftp 0 {
         : *FuncType ft # *FuncType ftp
@@ -5119,6 +5203,7 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
         : ~ i k 0
         = pv ( __vec_mask . ft params )
         = rv ( __vec_mask . ft results )
+        = ri32 & > ( vec_len [i] . ft results ) 0 == 127 ( vec_at [i] . ft results 0 )
         ~ < k npar {
             : i t ( vec_at [i] . ft params k )
             ( vec_push [i] lt ( __rj_ty t ) )
@@ -5177,6 +5262,7 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
                 = at + at ? == t 123 2 1
                 = k + k 1
             }
+            ? & > ( vec_len [i] . cf results ) 0 == 127 ( vec_at [i] . cf results 0 ) { = mask | mask << 1 62 } {}
             ( vec_push [i] pi32 mask )
         } { ( vec_push [i] rsig -1 ) ( vec_push [i] pi32 0 ) ( vec_push [i] masks 0 ) ( vec_push [i] masks 0 ) }
         = r + r 1
@@ -5187,6 +5273,10 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
     ( rj_start c . pf code . pf aux . pf kv lt n . pf nlocals . pf nslots . pf nparams . pf nresults . pf sbase )
     ( rj_set_pi32 c pi32 )
     ( rj_set_vectors c masks pv rv )
+    ? ri32 { ( rj_set c ( rjs_ri32 ) 1 ) } {}
+    ( rj_set c ( rjs_gnear ) . it gnear )
+    ( rj_set c ( rjs_osr ) . pf osrat )
+    ( rj_set c ( rjs_tsd ) * 8 ( __tslots_most it m ) )
     : i nfd ( vec_len [( Box WFunc )] . m funcs )
     : i sigoff + 16 * nfd 8
     : i tbloff + sigoff * + nfd . m num_import_funcs 8
@@ -5195,6 +5285,7 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
         ( __jit_install it m pf . c buf . c lab . c pta_off . c pta_stub . c cs_off . c cs_fx . c cs_kind n guard fidx9 )
         ? & != 0 g_rjdbg == # i . pf jit -1 { ( nurl_eprint `[rjit] compiled but not installed fidx=` ) ( nurl_eprint ( nurl_str_int fidx9 ) ) ( nurl_eprint `\n` ) } {}
         // the register-argument entry, for sites the publication links
+        ? != # i . pf jit -1 { = . pf osroff ( rj_get c ( rjs_osroff ) ) } {}
         : i foff ( rj_get c ( rjs_fastoff ) )
         : i fd - fidx9 . m num_import_funcs
         ? & & > foff 0 != # i . pf jit -1 & >= fd 0 < fd ( vec_len [i] . it jit_fast ) {
@@ -5479,7 +5570,7 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
                                 ( __jit_movsd_st_m buf xmap a )
                             } {
                                 ? == op 52 {  // global.get: rax=[r9+gidx*8]; store dst
-                                    ( __jit_b buf 73 ) ( __jit_b buf 139 ) ( __jit_b buf 129 ) ( __jit_d buf * b 8 )
+                                    ( __jit_b buf 73 ) ( __jit_b buf ? == c 1 99 139 ) ( __jit_b buf 129 ) ( __jit_d buf * b 8 )  // (movsxd for an i32)
                                     ( __jit_strax_m buf pmap xmap cvals a )
                                 } {
                                     ? == op 53 {  // global.set: [r9+gidx*8]=rax(src)
@@ -5919,12 +6010,14 @@ unsafe @ __jit_callout inout InterpImpl it inout ModuleImpl m i st * i cd → i 
     } {}
     // A non-zero tr means the callee trapped — the message is already
     // recorded; the halt check in the resume walk sees it.
-    : i tr ( __jit_callee it m callee jrb argbase )
+    : i tr ( __jit_callee it m callee jrb argbase 0 )
     ? != 0 tr { ^ 1 } {}
     ^ ? | ( __interp_trapped it ) != 0 . it halt 1 0
 }
 
-unsafe @ __jit_run inout InterpImpl it inout ModuleImpl m inout PFunc pfj i argsp → i {
+// Call compiled pfj with the driver's convention, at offset `at` of its
+// code (0: its beginning).
+unsafe @ __jit_run inout InterpImpl it inout ModuleImpl m inout PFunc pfj i argsp i at → i {
     : s jh . pfj jit
     : *i cd ( __jit_ctx_get it )
     : *i spc # *i . it jit_spcell
@@ -5946,7 +6039,7 @@ unsafe @ __jit_run inout InterpImpl it inout ModuleImpl m inout PFunc pfj i args
     = . cd 8 lim  // tier 8's frame check reads it here (no anchor register needed)
     : i occ0 . it jit_cur_cd
     = . it jit_cur_cd # i cd
-    : i status ( nurl_call_code2_sj # *u jh # *u cd # *u argsp )
+    : i status ( nurl_call_code2_sj # *u + # i jh at # *u cd # *u argsp )
     = . it jit_cur_cd occ0
     // whatever this invocation allocated is reclaimed here
     = . spc 0 sp0
@@ -5961,7 +6054,17 @@ unsafe @ __jit_run inout InterpImpl it inout ModuleImpl m inout PFunc pfj i args
 // interpreter driver, no value-stack traffic; anything else (imports,
 // non-templatable bodies, or past the recursion cap) falls back to the
 // interpreter. Returns 0 on success, non-zero on trap/halt.
-unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller_rbase i argbase → i {
+// `how`: 0, the caller is generated code. 1, it is the interpreter's own
+// driver, which goes on with the callee itself when this returns -1: in a run
+// that counts instructions or shares its memory, for a function that is not
+// compiled (yet), and where the host's stack is short, which the driver's
+// frames do not grow. 2 + a record: the driver again, whose top frame is
+// `callee`'s and stands at that record, a loop's head: run the rest of the
+// call in code, if the function has earned it. The arguments are the frame's
+// slots then, and the results come back in the first of them.
+unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller_rbase i argbase i how → i {
+    : b driver != how 0
+    ? & driver | | | == 0 g_jit != 0 . it shared_mem >= . it fuel 0 < callee . m num_import_funcs { ^ -1 } {}
     // imports and the depth cap take the interpreter's bridge
     ? < callee . m num_import_funcs {
         ( __rdo_import it m callee argbase caller_rbase )
@@ -5975,7 +6078,9 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
         = . it jit_lc_pf # i cpins
     } {}
     : ~ * PFunc pfc # *PFunc cpins
-    ? == # i . pfc jit 0 {
+    ? & driver | > g_jit_depth 11999 < ( nurl_stack_left ) 262144 { ^ -1 } {}
+    ? & == # i . pfc jit 0 ( __jit_ripe . pfc 0 ? > how 1 ( __tier_step ) . pfc count ) {
+        ? > how 1 { = . pfc osrat - how 2 } {}
         ( __jit_try it m . pfc 0 callee )
         // compiled and call-out-free: publish the direct entry so JIT
         // callers stop coming through this driver at all
@@ -5987,7 +6092,8 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
     } {}
     : s jh . pfc jit
     ? | == # i jh 0 == # i jh -1 {
-        // not JIT-able: interpret it, bridging args/results through the vs
+        ? driver { ^ -1 } {}
+        // not compiled: interpret it, bridging args/results through the vs
         : s ct ( _module_func_type m callee )
         : ~ i cp 0
         : ~ i cr 0
@@ -6000,11 +6106,19 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
         ~ > rk 0 { = rk - rk 1 = . caller_rbase + argbase rk ( __pop it ) }
         ^ 0
     } {}
+    ? > how 1 {
+        ? | == 0 . pfc osroff != - how 2 . pfc osrat { ^ -1 } {}
+        // (its frame in the slab and what it pushes must fit: this entry
+        // does not look, and there is no way back)
+        : *i spc # *i . it jit_spcell
+        : i need * 8 . pfc nslots
+        ? | > + . spc 0 + 1024 need . it jit_slab_end < ( nurl_stack_left ) + 262144 need { ^ -1 } {}
+    } {}
     // JIT-able: the entry allocates its own slab frame, reads args
     // through the pointer and writes results back there — no Frame.
     : i argsp + # i caller_rbase * argbase 8
     = g_jit_depth + g_jit_depth 1
-    : i st ? > g_jit_depth 12000 9 ( __jit_run it m . pfc 0 argsp )
+    : i st ? > g_jit_depth 12000 9 ( __jit_run it m . pfc 0 argsp ? > how 1 . pfc osroff 0 )
     = g_jit_depth - g_jit_depth 1
     ? == st 9 {  // depth cap: the interpreter has no such limit
         : ~ i ak2 0
@@ -6023,6 +6137,15 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
     ? == st 1 { ( __trap it `memory access out of bounds` ) ^ 1 } {}
     ? | ( __interp_trapped it ) != 0 . it halt { ^ 1 } {}
     ^ 0
+}
+
+// The driver's budget is gone, at a back edge. In a metered run that is the
+// end of it (T). Else the budget was only the time to the next look at what
+// is running: stop at the loop's head, for __jit_callee.
+@ __spent inout InterpImpl it → b {
+    ? >= . it fuel 0 { ( __trap it `fuel exhausted` ) ^ T } {}
+    = . it osr T
+    ^ F
 }
 
 unsafe @ __exec_func inout InterpImpl it i fidx → v {
@@ -6055,7 +6178,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
     ? & & != 0 g_jit == 0 . it shared_mem & < . it fuel 0 != # i fr0 0 {
         : *Frame fj # *Frame fr0
         : ~ * PFunc pfj # *PFunc . fj pins
-        ? == # i . pfj jit 0 {
+        ? & == # i . pfj jit 0 ( __jit_ripe . pfj 0 . pfj count ) {
             ( __jit_try it . m 0 . pfj 0 fidx )
             : s njh . pfj jit
             ? & != # i njh 0 != # i njh -1 {
@@ -6066,7 +6189,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
         : s jh . pfj jit
         ? & != # i jh 0 != # i jh -1 {
             : *i jrb ( vec_data [i] . fj regs )
-            : i status ( __jit_run it . m 0 . pfj 0 # i jrb )
+            : i status ( __jit_run it . m 0 . pfj 0 # i jrb 0 )
             ? & != 0 g_rjdbg != 0 status { ( nurl_eprint `[rjit] outermost fidx=` ) ( nurl_eprint ( nurl_str_int fidx ) ) ( nurl_eprint ` status=` ) ( nurl_eprint ( nurl_str_int status ) ) ( nurl_eprint `\n` ) } {}
             // status 8 (slab full before anything ran) falls through to the
             // interpreter driver below — the args are still in the frame.
@@ -6107,7 +6230,10 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
     // instructions before trapping, and the sentinel is restored on the
     // way out so the field keeps its public meaning.
     : i fuel0 . it fuel
-    : ~ i fuel ? < fuel0 0 4611686018427387904 fuel0
+    : b looks & & != 0 g_jit != 0 g_ripe == 0 . it shared_mem
+    : i step ( __tier_step )
+    : ~ i fuel ? < fuel0 0 ? looks step 4611686018427387904 fuel0
+    : i left ? < fuel0 0 step -1  // the budget once this one is spent
     // 1 once a call has moved the frame stack: the inner loop then ended at
     // a call, not at the end of the body, so there is nothing to return.
     : ~ i tail 0
@@ -6174,7 +6300,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                         : i v + . rbase rc . rbase . pbase + r0 4
                                                                                                                                                                         = . rbase rb v
                                                                                                                                                                         : i w5 . pbase + r0 5
-                                                                                                                                                                        ? != 0 ( __rcmp >> w5 21 v . rbase & w5 2097151 ) { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __trap it `fuel exhausted` ) ( __fr_setpos tp r0 ) = pc pend } {} } {} } {}
+                                                                                                                                                                        ? != 0 ( __rcmp >> w5 21 v . rbase & w5 2097151 ) { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __fr_setpos tp ? ( __spent it ) r0 pc ) = fuel left = pc pend } {} } {} } {}
                                                                                                                                                                     } {
                                                                                                                                                                         ? == op 39 { = . rbase ra ( f64_to_bits * ( bits_to_f64 . rbase rb ) ( bits_to_f64 . rbase rc ) ) } {  // f64.mul
                                                                                                                                                                             ? == op 40 { = . rbase ra ( f64_to_bits + ( bits_to_f64 . rbase rb ) ( bits_to_f64 . rbase rc ) ) } {  // f64.add
@@ -6182,33 +6308,35 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                     ? == op 42 { = . rbase ra ( f64_to_bits / ( bits_to_f64 . rbase rb ) ( bits_to_f64 . rbase rc ) ) } {  // f64.div
                                                                                                                                                                                         ? == op 43 { = . rbase ra ? == . rbase rb 0 1 0 } {  // i32.eqz
                                                                                                                                                                                             ? == op 44 { = . rbase ra ? == . rbase rb 0 1 0 } {  // i64.eqz
-                                                                                                                                                                                                ? == op 45 { ? != 0 ( __rcmp . pbase + r0 4 . rbase rb . rbase rc ) { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __trap it `fuel exhausted` ) ( __fr_setpos tp r0 ) = pc pend } {} } {} } {} } {  // __R_BRIFC
+                                                                                                                                                                                                ? == op 45 { ? != 0 ( __rcmp . pbase + r0 4 . rbase rb . rbase rc ) { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __fr_setpos tp ? ( __spent it ) r0 pc ) = fuel left = pc pend } {} } {} } {} } {  // __R_BRIFC
                                                                                                                                                                                                     ? == op 46 {  // __R_SEL
                                                                                                                                                                                                         : i cond . rbase . pbase + r0 4
                                                                                                                                                                                                         = . rbase ra ? != cond 0 . rbase rb . rbase rc
                                                                                                                                                                                                     } {
                                                                                                                                                                                                         ? == op 47 { = . rbase ra . rbase rb } {  // __R_MOV
-                                                                                                                                                                                                            ? == op 48 { ? == . rbase rb 0 { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __trap it `fuel exhausted` ) ( __fr_setpos tp r0 ) = pc pend } {} } {} } {} } {  // __R_IFZ
-                                                                                                                                                                                                                ? == op 49 { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __trap it `fuel exhausted` ) ( __fr_setpos tp r0 ) = pc pend } {} } {} } {  // __R_BR: backward = a loop edge — charge its length
+                                                                                                                                                                                                            ? == op 48 { ? == . rbase rb 0 { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __fr_setpos tp ? ( __spent it ) r0 pc ) = fuel left = pc pend } {} } {} } {} } {  // __R_IFZ
+                                                                                                                                                                                                                ? == op 49 { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __fr_setpos tp ? ( __spent it ) r0 pc ) = fuel left = pc pend } {} } {} } {  // __R_BR: backward = a loop edge — charge its length
                                                                                                                                                                                                                     ? == op 50 {  // __R_CALL
                                                                                                                                                                                                                         ( __fr_setpos tp pc )
                                                                                                                                                                                                                         = fuel - fuel 1
-                                                                                                                                                                                                                        : s nf9 ( __rdo_call it . m 0 tp ra rb rbase pbase r0 )
-                                                                                                                                                                                                                        ? != # i nf9 0 {  // defined callee: enter its frame without leaving the loop
-                                                                                                                                                                                                                            = tp nf9
-                                                                                                                                                                                                                            : *Frame f8 # *Frame tp
-                                                                                                                                                                                                                            : ~ * PFunc p8 # *PFunc . f8 pins
-                                                                                                                                                                                                                            = pbase ( vec_data [i] . p8 code )
-                                                                                                                                                                                                                            = rbase ( vec_data [i] . f8 regs )
-                                                                                                                                                                                                                            = pc 0
-                                                                                                                                                                                                                            = pend . f8 end
-                                                                                                                                                                                                                        } {}  // import: nothing moved, continue with the next record
+                                                                                                                                                                                                                        ? >= ( __jit_callee it . m 0 ra rbase rb 1 ) 0 {} {
+                                                                                                                                                                                                                            : s nf9 ( __rdo_call it . m 0 tp ra rb rbase pbase r0 )
+                                                                                                                                                                                                                            ? != # i nf9 0 {  // defined callee: enter its frame without leaving the loop
+                                                                                                                                                                                                                                = tp nf9
+                                                                                                                                                                                                                                : *Frame f8 # *Frame tp
+                                                                                                                                                                                                                                : ~ * PFunc p8 # *PFunc . f8 pins
+                                                                                                                                                                                                                                = pbase ( vec_data [i] . p8 code )
+                                                                                                                                                                                                                                = rbase ( vec_data [i] . f8 regs )
+                                                                                                                                                                                                                                = pc 0
+                                                                                                                                                                                                                                = pend . f8 end
+                                                                                                                                                                                                                            } {}  // import: nothing moved, continue with the next record
+                                                                                                                                                                                                                        }
                                                                                                                                                                                                                         ? != 0 . it halt { ( __fr_setpos tp r0 ) = tail 1 = pc pend } {}
                                                                                                                                                                                                                     } {
                                                                                                                                                                                                                         ? == op 51 { = . rbase ra rb } {  // __R_CONST
-                                                                                                                                                                                                                            ? == op 52 { = . rbase ra ?? ( vec_get [i] . it globals rb ) { T x → x F → 0 } } {  // __R_GG
+                                                                                                                                                                                                                            ? == op 52 { : i gv ?? ( vec_get [i] . it globals rb ) { T x → x F → 0 } = . rbase ra ? == rc 1 ( __w32 gv ) gv } {  // __R_GG (an i32's cell: its low half counts, rj_e_gset)
                                                                                                                                                                                                                                 ? == op 53 { ( vec_set [i] . it globals ra . rbase rb ) } {  // __R_GS
-                                                                                                                                                                                                                                    ? == op 54 { ? != . rbase rb 0 { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __trap it `fuel exhausted` ) ( __fr_setpos tp r0 ) = pc pend } {} } {} } {} } {  // __R_BRIF
+                                                                                                                                                                                                                                    ? == op 54 { ? != . rbase rb 0 { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __fr_setpos tp ? ( __spent it ) r0 pc ) = fuel left = pc pend } {} } {} } {} } {  // __R_BRIF
                                                                                                                                                                                                                                         ? == op 55 {  // __R_RET: the whole return, inline — no outer-loop round trip
                                                                                                                                                                                                                                             : *Frame f9 # *Frame tp
                                                                                                                                                                                                                                             : i rdst9 . f9 ret_dst
@@ -6351,7 +6479,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ? == op 165 {  // __R_TABSET
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     : i ei ( __u32 . rbase ra )
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ? >= ei ( vec_len [i] . tho table ) { ( __trap it `out of bounds table access` ) ( __fr_setpos tp r0 ) = pc pend } {
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ( vec_set [i] . tho table ei . rbase rb ) }
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ( vec_set [i] . tho table ei . rbase rb ) ( __tslot_drop it ei 1 ) }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 } {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ? == op 166 { = . rbase ra ? == . rbase rb -1 1 0 } {  // __R_ISNULL
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? == op 167 {  // __R_BRM
@@ -6359,7 +6487,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             : ~ i mk 0
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ~ < mk dd { = . rbase + rb mk . rbase + rc mk = mk + mk 1 }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             = pc ra
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __trap it `fuel exhausted` ) ( __fr_setpos tp r0 ) = pc pend } {} } {}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __fr_setpos tp ? ( __spent it ) r0 pc ) = fuel left = pc pend } {} } {}
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         } {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ? == op 168 {  // __R_BRIFM
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ? != . rbase rb 0 {
@@ -6369,7 +6497,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     : ~ i mk 0
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ~ < mk dd { = . rbase + mdst mk . rbase + msrc mk = mk + mk 1 }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     = pc ra
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __trap it `fuel exhausted` ) ( __fr_setpos tp r0 ) = pc pend } {} } {}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __fr_setpos tp ? ( __spent it ) r0 pc ) = fuel left = pc pend } {} } {}
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 } {}
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             } {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ? == op 169 {  // __R_BRTBL
@@ -6386,7 +6514,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     : ~ i mk 0
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ~ < mk mn { = . rbase + mdst mk . rbase + msrc mk = mk + mk 1 }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     = pc tgt
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? <= tgt r0 { = fuel - fuel + / - r0 tgt 6 1 ? < fuel 0 { ( __trap it `fuel exhausted` ) ( __fr_setpos tp r0 ) = pc pend } {} } {}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? <= tgt r0 { = fuel - fuel + / - r0 tgt 6 1 ? < fuel 0 { ( __fr_setpos tp ? ( __spent it ) r0 pc ) = fuel left = pc pend } {} } {}
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 } {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ? == op 170 {  // __R_CALLIND
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         : i ei & . rbase rc 4294967295
@@ -6399,16 +6527,18 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ? ! ( functype_eq . # *FuncType want 0 . # *FuncType have 0 ) { ( __trap it `call_indirect: signature mismatch` ) ( __fr_setpos tp r0 ) = pc pend } {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ( __fr_setpos tp pc )
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         = fuel - fuel 1
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        : s nf9 ( __rdo_dyn it . m 0 tp cfi rb rbase )
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? != # i nf9 0 {  // defined callee: enter its frame without leaving the loop
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            = tp nf9
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            : *Frame f8 # *Frame tp
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            : ~ * PFunc p8 # *PFunc . f8 pins
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            = pbase ( vec_data [i] . p8 code )
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            = rbase ( vec_data [i] . f8 regs )
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            = pc 0
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            = pend . f8 end
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        } {}  // import: nothing moved, continue with the next record
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? >= ( __jit_callee it . m 0 cfi rbase rb 1 ) 0 {} {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            : s nf9 ( __rdo_dyn it . m 0 tp cfi rb rbase )
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? != # i nf9 0 {  // defined callee: enter its frame without leaving the loop
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                = tp nf9
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                : *Frame f8 # *Frame tp
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                : ~ * PFunc p8 # *PFunc . f8 pins
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                = pbase ( vec_data [i] . p8 code )
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                = rbase ( vec_data [i] . f8 regs )
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                = pc 0
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                = pend . f8 end
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            } {}  // import: nothing moved, continue with the next record
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? != 0 . it halt { ( __fr_setpos tp r0 ) = tail 1 = pc pend } {}
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 }
@@ -6506,7 +6636,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     : i v ( __w32 + . rbase rc . rbase . pbase + r0 4 )
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     = . rbase rb v
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     : i w5 . pbase + r0 5
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? != 0 ( __rcmp >> w5 21 v . rbase & w5 2097151 ) { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __trap it `fuel exhausted` ) ( __fr_setpos tp r0 ) = pc pend } {} } {} } {}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? != 0 ( __rcmp >> w5 21 v . rbase & w5 2097151 ) { = pc ra ? <= ra r0 { = fuel - fuel + / - r0 ra 6 1 ? < fuel 0 { ( __fr_setpos tp ? ( __spent it ) r0 pc ) = fuel left = pc pend } {} } {} } {}
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 } {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ? == op 172 { ( __trap it `unreachable` ) ( __fr_setpos tp r0 ) = pc pend } {  // __R_UNREACH
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? == op 173 { ( __trap it `unsupported opcode` ) ( __fr_setpos tp r0 ) = pc pend } {  // __R_TRAPUN
@@ -6520,7 +6650,16 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                 } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }
                                                                 } } } } } } } } } } } } } }
         }
-        ? & == tail 0 == 0 . it halt {
+        // the loop on top may go on in code; `from` ≥ 0: it did, and here are
+        // the results
+        : ~ i from -1
+        ? . it osr {
+            = . it osr F
+            = tail 1
+            : *Frame ft # *Frame tp  // (calls have moved it since `fr`)
+            ? == 0 . it halt { ? == 0 ( __jit_callee it . m 0 . ft fidx rbase 0 + 2 / . ft pos 6 ) { = from 0 } {} } {}
+        } {}
+        ? & | == tail 0 >= from 0 == 0 . it halt {
             // fell off the end → return: results sit at slots lloc.. by
             // construction (the body ends at height = result count)
             // `sbase` / `nresults` are read from the frame being left rather
@@ -6528,7 +6667,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
             // instead of two registers held across every record.
             : *Frame ff # *Frame tp
             : ~ * PFunc dpf # *PFunc . ff pins
-            : i lloc . dpf sbase
+            : i lloc ? >= from 0 from . dpf sbase
             : i nres . dpf nresults
             : i rdst . ff ret_dst
             : s cp2 . ff prev
@@ -8738,7 +8877,7 @@ unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
         ? | == # i dp 0 & == dropped 1 > n 0 { ( __trap it `memory.init: dropped or bad data segment` ) ^ v } {}
         : *DataSeg ds # *DataSeg dp
         ? | > + src n ( vec_len [u] . ds bytes ) > + dst n . it mem_bytes {
-            ( __trap it `out of bounds memory access` ) ^ v } {}
+            ( __trap it `memory access out of bounds` ) ^ v } {}
         : *u mb # *u ( __mem_base it )
         : ~ i k 0
         ~ < k n {
@@ -8757,7 +8896,7 @@ unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
         : i src ( __u32 ( __pop it ) )
         : i dst ( __u32 ( __pop it ) )
         : i mn . it mem_bytes
-        ? | > + src n mn > + dst n mn { ( __trap it `out of bounds memory access` ) ^ v } {}
+        ? | > + src n mn > + dst n mn { ( __trap it `memory access out of bounds` ) ^ v } {}
         ( __mem_copy it dst src n )
         ^ v
     } {}
@@ -8765,7 +8904,7 @@ unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
         : i n ( __u32 ( __pop it ) )
         : i val & ( __pop it ) 255
         : i dst ( __u32 ( __pop it ) )
-        ? > + dst n . it mem_bytes { ( __trap it `out of bounds memory access` ) ^ v } {}
+        ? > + dst n . it mem_bytes { ( __trap it `memory access out of bounds` ) ^ v } {}
         ( __mem_fill it dst val n )
         ^ v
     } {}
@@ -8781,6 +8920,7 @@ unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
         : *ElemSeg es # *ElemSeg ep
         ? | > + src n ( vec_len [i] . es funcs ) > + dst n ( vec_len [i] . tho table ) {
             ( __trap it `out of bounds table access` ) ^ v } {}
+        ( __tslot_drop it dst n )
         : ~ i k 0
         ~ < k n {
             ( vec_set [i] . tho table + dst k ?? ( vec_get [i] . es funcs + src k ) { T x → x F → -1 } )
@@ -8799,6 +8939,7 @@ unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
         : i dst ( __u32 ( __pop it ) )
         : i tn ( vec_len [i] . tho table )
         ? | > + src n tn > + dst n tn { ( __trap it `out of bounds table access` ) ^ v } {}
+        ( __tslot_drop it dst n )
         ? > dst src {
             : ~ i k - n 1
             ~ >= k 0 { ( vec_set [i] . tho table + dst k ?? ( vec_get [i] . tho table + src k ) { T x → x F → -1 } ) = k - k 1 }
@@ -8818,6 +8959,7 @@ unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
         ? > + old n limit { ( __push it -1 ) ^ v } {}
         : ~ i k 0
         ~ < k n { ( vec_push [i] . tho table init ) = k + k 1 }
+        ( __tslots_fit it . m 0 )
         ( __push it old )
         ^ v
     } {}
@@ -8829,6 +8971,7 @@ unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
         ? > + dst n ( vec_len [i] . tho table ) { ( __trap it `out of bounds table access` ) ^ v } {}
         : ~ i k 0
         ~ < k n { ( vec_set [i] . tho table + dst k val ) = k + k 1 }
+        ( __tslot_drop it dst n )
         ^ v
     } {}
     // saturating float→int truncation (0..7): NaN → 0, clamp out-of-range

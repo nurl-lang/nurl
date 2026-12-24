@@ -1520,6 +1520,24 @@ $ `stdlib/core/vec.nu`
     ^ T
 }
 
+// Where the head at record rjs_osr expects each value that enters it, for an
+// entry from outside (rj_osr). None when it is no block two ways lead to.
+@ ra_osr inout Rj c inout Ra a → v {
+    : i r ( rj_get c ( rjs_osr ) )
+    : i k ( vec_at [i] . c rblk r )
+    : i ways - ( vec_at [i] . a po + k 1 ) ( vec_at [i] . a po k )
+    ? | | != r ( vec_at [i] . c bfirst k ) != 2 ( vec_at [i] . c tgt r ) & < ways 2 != k 0 { ( rj_set c ( rjs_osr ) -1 ) ^ v } {}
+    : ~ i j ( vec_at [i] . c inoff k )
+    ~ < j ( vec_at [i] . c inoff + k 1 ) {
+        : i w ( vec_at [i] . c inweb j )
+        ? & >= w 0 > ( vec_at [i] . c wuse w ) 0 {
+            : i l ( ra_whichin . a ins * 32 k ( vec_at [i] . a inm k ) w ( vec_at [i] . a last w ) )
+            ( vec_push [i] . c osw w ) ( vec_push [i] . c osl ? >= l 0 l ( rjl_mem ) )
+        } {}
+        = j + j 1
+    }
+}
+
 // Where each web's home is kept valid: behind its writes when that costs
 // less than storing it at every place it is pushed out.
 @ ra_policy inout Rj c inout Ra a → v {

@@ -600,12 +600,37 @@ class Gen:
                 out += [f"local.set {x}"]
         return out
 
+    def slot(self):
+        """The table's last slots, which hold LEAVES: one or more are written,
+        or one is called and its result counted."""
+        r = self.r
+        self.charge(8)
+        base, k = self.slots, r.random()
+        at = lambda n=1: ([f"i32.const {base + r.randrange(SLOTS + 1 - n)}"] if n > 1 or r.random() < 0.6 else
+                          self.expr("i32", 1) + [f"i32.const {SLOTS - 1}", "i32.and", f"i32.const {base}", "i32.add"])
+        f = "ref.null func" if r.random() < 0.02 else "ref.func $leaf" + (r.choice("0123") if r.random() < 0.97 else "4")
+        if k < 0.62:
+            return (["global.get $chk"] + self.leaf("i64") + self.leaf("i32") + at()
+                    + ["call_indirect (type $leaf)", "i64.add", "global.set $chk"])
+        if k < 0.80:
+            return at() + [f, "table.set 0"]
+        n = r.randint(1, 4)
+        if k < 0.86:
+            return at(n) + at(n) + [f"i32.const {n}", "table.copy"]
+        if k < 0.92:
+            return at(n) + [f, f"i32.const {n}", "table.fill 0"]
+        if k < 0.97:
+            return at(n) + [f"i32.const {r.randrange(5 - n)}", f"i32.const {n}", "table.init 0 $leaves"]
+        return [f, "i32.const 1", "table.grow 0", "drop"]
+
     def stmt(self, depth):
         r = self.r
         k = r.random()
         self.charge(2)
         if self.wides and r.random() < 0.3:
             return self.wide()
+        if self.slots and r.random() < 0.12:
+            return self.slot()
         if k < 0.42:
             return self.assign(r.randint(1, 4))
         if k < 0.50:
@@ -724,6 +749,7 @@ class Gen:
     def module(self):
         r = self.r
         nf = r.randint(2, 7)
+        self.slots = nf + 1 if r.random() < 0.4 else 0
         for k in range(nf):
             self.func(k)
         main = ['(func (export "run") (result i64)']
@@ -742,8 +768,10 @@ class Gen:
         main[0] += " (local $p i32)"
         r2 = random.Random(r.random())
         data = "".join(f"\\{r2.randrange(256):02x}" for _ in range(256))
-        head = ["(module", "(memory 1)", f'(data (i32.const 0) "{data}")', f"(table {nf + 1} funcref)",
+        head = ["(module", "(memory 1)", f'(data (i32.const 0) "{data}")', f"(table {nf + 1 + SLOTS} funcref)",
                 "(elem (i32.const 0) " + " ".join(f"$f{k}" for k in range(nf)) + ")"]
+        if self.slots:
+            head += LEAVES + [f"(elem (i32.const {nf + 1}) " + " ".join(f"$leaf{k % 4}" for k in range(SLOTS)) + ")"]
         head += [f"(global (mut {t}) ({t}.const {'i32x4 5 -6 7 ' if t == 'v128' else ''}{k + 3}))" for k, t in enumerate(self.gty)]
         head += ["(global $chk (mut i64) (i64.const 14695981039346656))"]
         for t in FLOATS:
@@ -757,7 +785,22 @@ class Gen:
         return "\n".join(head + self.out + main + [")"])
 
 
+# what the table's last slots hold, and the types of a call through them
+SLOTS = 8
+LEAVES = [
+    "(type $leaf (func (param i64 i32) (result i64)))",
+    "(func $leaf0 (type $leaf) (i64.add (local.get 0) (i64.extend_i32_s (local.get 1))))",
+    "(func $leaf1 (type $leaf) (i64.xor (i64.mul (local.get 0) (i64.const 3)) (i64.extend_i32_u (local.get 1))))",
+    "(func $leaf2 (type $leaf) (i64.load (i32.and (local.get 1) (i32.const 1023))))",
+    "(func $leaf3 (type $leaf) (loop (local.set 0 (i64.rotl (local.get 0) (i64.const 7))) "
+    "(br_if 0 (local.tee 1 (i32.and (i32.sub (local.get 1) (i32.const 1)) (i32.const 7))))) (local.get 0))",
+    "(func $leaf4 (param i64) (result i64) (local.get 0))",
+    "(elem $leaves func $leaf0 $leaf1 $leaf2 $leaf3 $leaf4)",
+]
+
+os.environ["NURL_NWASM_TIER"] = "0"  # code from the first call on, except where an engine says otherwise
 ENGINES = (("rjit", {}), ("rjit-v3", {"NURL_CPU_V4": "0"}), ("rjit-nobmi", {"NURL_NWASM_BMI2": "0"}),
+           ("mixed", {"NURL_NWASM_TIER": "2"}),
            ("tmpl", {"NURL_NWASM_RJIT": "0"}),
            ("tmpl-checks", {"NURL_NWASM_GUARD": "0"}), ("interp", {"NURL_NWASM_JIT": "0"}))
 

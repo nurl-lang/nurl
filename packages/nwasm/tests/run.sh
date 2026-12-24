@@ -40,8 +40,11 @@ build() { # source output
         cat "$OUT/build.log"; echo "FAIL $1 does not build"; exit 1
     fi
 }
-# name=environment
-ENGINES="tier8=NURL_NWASM_JIT=1 tier8-nobmi2=NURL_NWASM_BMI2=0 tier7=NURL_NWASM_RJIT=0 tier7-checks=NURL_NWASM_GUARD=0 interp=NURL_NWASM_JIT=0"
+# name=environment. Every engine compiles a function at its first call, so
+# that a test which calls one once tests its code; `mixed` interprets those
+# without a loop first and goes over to their code at the third call.
+export NURL_NWASM_TIER=0
+ENGINES="tier8=NURL_NWASM_JIT=1 tier8-nobmi2=NURL_NWASM_BMI2=0 mixed=NURL_NWASM_TIER=3 tier7=NURL_NWASM_RJIT=0 tier7-checks=NURL_NWASM_GUARD=0 interp=NURL_NWASM_JIT=0"
 
 build src/main.nu "$OUT/nwasm"
 NW="$OUT/nwasm"
