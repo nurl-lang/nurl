@@ -34,7 +34,9 @@
 - **A redirect to another origin takes no credentials along** (AGORA-1589,
   `hp_stream_open` in `stdlib/ext/http_pure.nu`, and what is built on it). The
   caller's `Authorization`, `Proxy-Authorization` and `Cookie` headers went to
-  whatever host a server pointed at. A redirect that turns the request into a
+  whatever host a server pointed at. A program whose other host needs them
+  follows that redirect itself, with a request that carries the header. A
+  redirect that turns the request into a
   GET leaves the headers behind that described its body.
 
 ### Fixed

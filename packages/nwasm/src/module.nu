@@ -176,6 +176,10 @@ $ `stdlib/core/slice.nu`
     ( Vec ( Box WImport ) ) imports  // imported functions, in index order
     i num_import_funcs  // imported funcs occupy func indices 0..n-1
     i start_func  // start-section function index (-1 = none)
+    ( Vec i ) global_high  // the high half of a v128 global's first value, else 0
+    i vglobals  // 1 when some global is a v128
+    i has_vec  // 1 when a type names v128 or a function read so far has a 0xfd instruction
+    i const_hi  // __const_expr's second result: the high half of a v128
     i ncode  // entries of the code section …
     i ndata  // … and of the data count section, -1 when there is none
     ( Vec i ) name_idx  // function indices with a "name"-section entry…
@@ -258,6 +262,7 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 @ __valtype inout Wc c inout ModuleImpl m → i {
     : i t ( wc_u8 c )
     ? ! ( mod_isval t ) { ( __mod_err m `malformed value type` ) } {}
+    ? == t 123 { = . m has_vec 1 } {}
     ^ t
 }
 
@@ -298,10 +303,18 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 // A constant expression of type `want`: one constant and `end`. Its value as
 // a slot holds it: floats as their bit patterns, a null reference as -1. An
 // imported global is all global.get could name, and there are none.
+@ __le64 inout Wc c → i {
+    : ~ i x 0
+    : ~ i k 0
+    ~ < k 8 { = x | x << ( wc_u8 c ) * k 8 = k + k 1 }
+    ^ x
+}
+
 @ __const_expr inout Wc c inout ModuleImpl m i want → i {
     : i op ( wc_u8 c )
     : ~ i val 0
     : ~ i t 0
+    = . m const_hi 0
     ? == op 65 { = val ( wc_sint c 32 ) = t 127 } {}
     ? == op 66 { = val ( wc_sint c 64 ) = t 126 } {}
     ? | == op 67 == op 68 {
@@ -310,7 +323,12 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
         ~ < k n { = val | val << ( wc_u8 c ) * k 8 = k + k 1 }
         = t ? == op 67 125 124
     } {}
-    ? & == op 253 == 12 ( wc_peek c ) { ( wc_skip c 17 ) = t 123 } {}  // v128.const (nothing runs that reads it)
+    ? & == op 253 == 12 ( wc_peek c ) {  // v128.const
+        ( wc_skip c 1 )
+        = val ( __le64 c )
+        = . m const_hi ( __le64 c )
+        = t 123
+    } {}
     ? == op 208 { = t ( wc_u8 c ) = val -1 ? ! ( mod_isref t ) { ( __mod_err m `malformed reference type` ) } {} } {}
     ? == op 210 {
         = val ( wc_u32 c ) = t 112
@@ -514,6 +532,8 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
         : i mut ( wc_u8 c )
         ? > mut 1 { ( __mod_err m `malformed mutability` ) } {}
         ( vec_push [i] . m global_init ( __const_expr c m t ) )
+        ( vec_push [i] . m global_high . m const_hi )
+        ? == t 123 { = . m vglobals 1 } {}
         ( vec_push [i] . m global_mut mut )
         = k + k 1
     }
@@ -726,7 +746,7 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
     : ~ ModuleImpl m @ ModuleImpl {
         ( vec_new [( Box FuncType )] ) ( vec_new [i] ) ( vec_new [( Box WFunc )] ) ( vec_new [( Box WExport )] )
         ( vec_new [u] ) 0 0 0 0 ( vec_new [( Box DataSeg )] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        0 ( vec_new [i] ) 0 0 ( vec_new [( Box ElemSeg )] ) ( vec_new [( Box WImport )] ) 0 -1 0 -1
+        0 ( vec_new [i] ) 0 0 ( vec_new [( Box ElemSeg )] ) ( vec_new [( Box WImport )] ) 0 -1 ( vec_new [i] ) 0 0 0 0 -1
         ( vec_new [i] ) ( vec_new [( Box NameBuf )] ) T ( vec_new [u] )
     }
     // The image stays out of `m` while it is read (the cursor borrows it)

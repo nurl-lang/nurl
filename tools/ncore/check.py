@@ -616,6 +616,7 @@ class FnCheck:
         self.call_by_fn = {}     # a call's temporary -> the callee is a function of the program
         self.vcopy_temps = set() # temporaries that are a copy of an owned raw string binding's view
         self.view_src = {}       # a binding read out of a field of another -> that binding
+        self.read_of = {}        # a `:` binding that names a part of another -> that binding, and the part
         self.slot_vars = set()   # payload bindings of a library getter's option: a container's slot
         self.block_tail = {}     # a value block's temporary: the variable its tail names
         self.join_bound = set()  # the `:` bindings of a join: what an arm selected of an owner by name is theirs
@@ -2650,7 +2651,8 @@ class FnCheck:
                 av = AV("L", {self.loan(st, site, (vid, ()), "view" if raw else "handle")} | set(more),
                         {(vid, ())}, src.held)
             else:
-                if (stored or is_ret and self.fn.vars[vid].kind != "temp" or named and dest_vid is None) and self.join_lends(st, vid, 1 if is_ret else 2):
+                if ((stored or is_ret and self.fn.vars[vid].kind != "temp" or named and dest_vid is None) and self.join_lends(st, vid, 1 if is_ret else 2)
+                        or (stored or named and dest_vid is None) and not is_ret and self.fn.vars[vid].kind != "temp" and self.call_lends(vid, src)):
                     self.err(line, f"{what}: a borrowed value would have to be copied here, and it cannot be copied")
                     return av
                 if stored and not is_ret and self.maybe_lent(st, vid):
@@ -2742,8 +2744,14 @@ class FnCheck:
                             self.err(line, f"{what}: a borrowed value would have to be copied here, and it cannot be copied")
                         went |= self.owners_given(st, a[0], line)
                         am = self.move_out(st, a[0], line)
-                        lent |= am.loans
-                        lent_of |= am.alias if am.loans else frozenset()
+                        # (not the payload a `??` arm bound of an option that is
+                        # this function's own: the arm that selects it takes it
+                        # out there, `^ ? c a y`, and what it borrows is of the
+                        # arms that do not)
+                        if not (a[0] in self.payload_bound and not self.fn.vars[a[0]].mut
+                                and all(self.owned_outright(st, self.loans[l][0][0]) for l in am.loans if l in self.loans)):
+                            lent |= am.loans
+                            lent_of |= am.alias if am.loans else frozenset()
                     self.effect(st, a, "replace", line)
                     if not a[1]:
                         st.vals[a[0]] = AV("M" if len(av.alias) == 1 else "X")
@@ -3245,7 +3253,7 @@ class FnCheck:
                     first = None
                     for ow in sorted(st.vals):
                         ov = st.vals[ow]
-                        if ow == pv or ov is None or ov.own != "L" or ov.alias not in rd:
+                        if ow == pv or ov is None or ov.own != "L" or self.read_of.get(ow) != (pv, tuple(pp)) or ov.alias not in rd:
                             continue
                         if first is None:
                             # (the first reader owns the old value outright:
@@ -4105,7 +4113,7 @@ class FnCheck:
                         # as stores it: as it was then)
                         moved, self.moved_from = cmoved[k]
                     else:
-                        if self.call_lends(op[1], src) or self.join_lends(st, op[1], 2):
+                        if self.call_lends(op[1], st.vals[op[1]]) or self.join_lends(st, op[1], 2):
                             self.err(line, f"{name} takes a borrowed value that cannot be copied")
                         # (an `inout` parameter's place is left empty, as where a
                         # consumer takes it: it goes out of the caller's binding,
@@ -4558,6 +4566,45 @@ class FnCheck:
                     st.vals[vid] = AV(av.own, av.loans, av.alias, av.held - mine, av.call)
                     return True
         return sure
+
+    def part_lost(self, st, vid, path):
+        """A closure gives the part of binding `vid` at `path` a new value.
+        Where the binding is a copy of what another keeps, on some runs or on
+        all, would nothing release it?  (Codegen's flag of such a part is the
+        function's that bound the copy.)"""
+        cur, v = st.vals.get(vid), self.fn.vars[vid]
+        if not path or "*" in path or cur is None or v.kind != "local" or v.ty is None or v.ty[0] != "named":
+            return False
+        fty = self.ty_of_place((vid, path))
+        if fty is None or fty[0] in VIEW_TYPES or not self.T.owning(fty):
+            return False
+        return bool(cur.alias) if cur.own == "L" else bool(self.lent_part_readers(st, vid, path, cur)[1])
+
+    def lent_part_readers(self, st, vid, path, cur):
+        """Binding `vid` owns its value on some runs and holds a copy of
+        another's on the others.  Its part at `path` is given a new value: the
+        bindings that read the part, and where it stands in what `vid` is a
+        copy of.  On the runs `vid` owns nothing the old part stays there, and
+        its readers read it on there."""
+        v = self.fn.vars[vid]
+        if cur is None or cur.own != "O" or not (cur.alias or cur.loans) or v.kind != "local" or not self.part_own(vid, path):
+            return [], frozenset()
+        fty = self.ty_of_place((vid, path))
+        if fty is None or fty[0] in VIEW_TYPES or fty[0] == "closure" or not self.T.owning(fty):
+            return [], frozenset()
+        srcs = [a for a in self.value_aliases(vid, cur.alias) if a[0] != vid] + self.lent_handles(vid, cur)
+        lent = frozenset((a[0], (tuple(a[1]) + path)[:PATH_MAX]) for a in srcs)
+        if not lent:
+            return [], lent
+        parts = {(vid, path + p) for p in ((), ("#T0",), ("#F0",))}
+        return [ow for ow, ov in sorted(st.vals.items()) if ov is not None and ov.own in ("L", "O") and ow != vid
+                and self.fn.vars[ow].kind != "temp" and parts & set(ov.alias)], lent
+
+    def owned_outright(self, st, vid):
+        """Does the local `vid` own its value on every run?"""
+        av = st.vals.get(vid)
+        return (vid in self.fn.vars and self.fn.vars[vid].kind != "param" and av is not None and av.own == "O"
+                and not av.loans and not av.alias)
 
     def taken_lends(self, st, places):
         """What the owners `places` names whole read on the runs they own
@@ -5580,6 +5627,15 @@ class FnCheck:
                             # may be a value of its own that holds something)
                             self.var_fresh.add(place[0])
                             continue
+                        if (eff == "replace" and path and cur is not None and cur.own in ("M", "X")
+                                and self.fn.vars[place[0]].kind == "local" and (k, (), "replace") not in sm.get("effects", ())):
+                            # (a part of what is not there any more: the body
+                            # gives the binding no whole value. One whose scope
+                            # has ended the closure may not read at all: above)
+                            self.err(line, f"{self.vname(place[0])} is used, by a closure that runs here, after it was moved")
+                        if eff == "replace" and self.part_lost(st, place[0], tuple(place[1]) + tuple(path)):
+                            self.err(line, f"a closure gives {self.pname((place[0], tuple(place[1]) + tuple(path)))} a new value, and "
+                                           f"{self.vname(place[0])} is a copy of a value another binding keeps: nothing would release it")
                         self.effect(st, (place[0], place[1] + tuple(path)), eff, line, weak=weak)
                         # (…and in the payloads below the capture's place its
                         # cut left out, AGORA-1122)
@@ -7375,6 +7431,8 @@ class FnCheck:
             _, vid, rv, ln = s
             v = self.fn.vars[vid]
             self.note_called(vid, rv)
+            if v.kind == "local" and not v.mut and rv is not None and rv[0] == "use" and rv[1][0] == "v" and rv[1][2]:
+                self.read_of[vid] = (rv[1][1], tuple(rv[1][2]))
             if rv is not None and rv[0] == "payload":
                 self.payload_bound.add(vid)
                 # (a program enum's payload: lent to the arm, read in place,
@@ -7628,6 +7686,8 @@ class FnCheck:
                 if (v.kind == "temp" and psrc is not None and psrc in self.payload_bound
                         and v.ty is not None and v.ty[0] not in VIEW_TYPES and v.ty[0] != "closure"
                         and self.T.owning(v.ty) and self.own_payload(st, st.vals.get(psrc))
+                        # (…unless it went before: `( eat a )  ^ ? c a y`)
+                        and self.check_live(st, st.vals[psrc], ln, self.vname(psrc))
                         and self.take_payload(st, st.vals[psrc], ln)):
                     # an arm's payload of an option a local owns, handed out
                     # by a value `??`: it goes over with its option - nurlc
@@ -7900,9 +7960,9 @@ class FnCheck:
                 # borrow of where that one sits (MEMORY.md §7.5)
                 new = AV("O", (), (), self.closure_owned(new.held))
             if (new.own == "L" and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure"
-                    and self.T.owning(fty) and not self.T.copyable(fty) and not new.call
+                    and self.T.owning(fty) and not self.T.copyable(fty)
                     and rv[0] == "use" and rv[1][0] == "v"
-                    and (rv[1][2] or self.fn.vars[rv[1][1]].kind != "temp")):
+                    and (rv[1][2] and not new.call or self.fn.vars[rv[1][1]].kind != "temp")):
                 # a borrowed value stored into a field - a field of a
                 # binding, a parameter, a name of either: the holder would
                 # own it, so it has to be copied, and it cannot be (MEMORY.md
@@ -7927,7 +7987,7 @@ class FnCheck:
                 rd = {frozenset({(vid, tuple(path))}),
                       frozenset((a, tuple(ap) + tuple(path)) for a, ap in cur.alias)}
                 if vid in self.called and fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES and cur.alias and any(
-                        ov is not None and ov.own == "L" and self.fn.vars[ow].kind != "temp" and ov.alias in rd
+                        ov is not None and ov.own == "L" and self.read_of.get(ow) == (vid, tuple(path)) and ov.alias in rd
                         for ow, ov in st.vals.items() if ow != vid):
                     st.pb = st.pb | {(vid, ln, tuple(path))}
                 if fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES:
@@ -7939,14 +7999,23 @@ class FnCheck:
                         # second name of: on every path, unless a `;` block
                         # does it, which may not run)
                         st.did = st.did | {(vid, tuple(path)[:PATH_MAX])}
-                st.vals[vid] = AV("L", cur.loans, cur.alias, cur.held | hroot(add, path))
+                # (a call's lend, if it was one, with a part of its own)
+                st.vals[vid] = AV("L", cur.loans, cur.alias, cur.held | hroot(add, path), cur.call)
                 if st.gone:
                     st.gone = frozenset(g for g in st.gone if not (g[0] == vid and prefix(path, g[1])))
                 return st
+            readers, lent = self.lent_part_readers(st, vid, tuple(path), cur)
+            if vid in self.called and any(self.read_of.get(ow) == (vid, tuple(path)) for ow in readers):
+                # (a copy a call lent on some runs: as on every run, above)
+                st.pb = st.pb | {(vid, ln, tuple(path))}
             # (…and a field's old value, `= . h x v`: its `% Drop` runs)
             if not self.handover(st, (vid, path), dead0):
                 self.run_dtor(st, (vid, tuple(path)), self.ty_of_place((vid, tuple(path))), ln)
             self.effect(st, (vid, path), "replace", ln)
+            for ow in readers:
+                ov = st.vals[ow]
+                st.vals[ow] = AV(ov.own, ov.loans | {self.loan(st, ("lp", ow, a), a, "handle") for a in lent},
+                                 ov.alias | lent, ov.held, ov.call)
             if mf:
                 # (a binding moved into the part: what it holds of its own
                 # parts is held of the part from here on, as for a whole
@@ -7955,6 +8024,10 @@ class FnCheck:
                 self.moved_from = mf
                 add = self.reroot(st, AV("O", (), (), add), vid, tuple(path)[:PATH_MAX]).held
             self.store_into(st, (vid, path), add)
+            if cur is not None and cur.call and v.kind == "local":
+                # (…and what a call lent on some runs it lends on them still)
+                now = st.vals[vid]
+                st.vals[vid] = AV(now.own, now.loans, now.alias, now.held, True)
             if st.gone:
                 st.gone = frozenset(g for g in st.gone if not (g[0] == vid and prefix(path, g[1])))
             return st

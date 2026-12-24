@@ -60,8 +60,8 @@ jobs:
       actions: read
     outputs:
       # `certify`: `true`, the whole chain runs; `lib`, the change is one of
-      # the library, and of the chain only the job that certifies programs
-      # reads it (the interpreter gate is a step of that job); `false`.
+      # the library, and of the chain only the programs and the parity
+      # job read it (the interpreter gate is a step of the second); `false`.
       # `interp`: the change is one of compiler tests alone, and only the
       # interpreter gate reads the corpus, so that gate runs by itself.
       # Never both.
@@ -80,7 +80,7 @@ jobs:
           # pull request merged into it, or the group's commit.
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
-          # scope: `chain` (all four jobs), `lib` (the certify programs),
+          # scope: `chain` (all five jobs), `lib` (programs and parity),
           # `tests` (the interpreter gate) or `none`. A diff that cannot be read is `chain`.
           git fetch --no-tags --depth=1 origin "$BASE" || true
           # The selftests name a few of the corpus's programs: a change to
@@ -122,7 +122,7 @@ jobs:
                 chain="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | startswith("certify ")) and .name != "certify gate" and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
                 interp="$(gh api "repos/${{ github.repository }}/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select((.name | startswith("the interpreter gate")) and .conclusion == "success")] | length' 2>/dev/null || echo 0)"
               fi
-              if [ "${chain:-0}" -ge 4 ] || { [ "$scope" = lib ] && [ "${chain:-0}" -ge 1 ]; } \
+              if [ "${chain:-0}" -ge 5 ] || { [ "$scope" = lib ] && [ "${chain:-0}" -ge 2 ]; } \
                   || { [ "$scope" = tests ] && [ "${interp:-0}" -ge 1 ]; }; then
                 echo "::notice::the merge queue certified ${{ github.sha }} (certify.yml merge_group run); this push certifies nothing again"
                 scope=none
@@ -143,7 +143,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     container:
       # The image ci.yml's build jobs use (containers/ci/Dockerfile): clang,
       # zstd and the FFI libraries the toolchain build needs.
@@ -200,7 +200,7 @@ jobs:
       - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path, D.Rename, D.EmbCert, F and what they import)
         working-directory: formal
         # (F as certify-fmodel and lake-cache build it: the same build under the same cache key)
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
@@ -220,6 +220,99 @@ jobs:
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
         run: packages/nurl-cert/tests/nurl-cert_test.sh
+      - name: Dogfood - nurl-cert's own certificate (reported, not gated)
+        # Whatever coverage the translation reaches on nurl-cert itself is
+        # what the bundle says; a program it does not cover yet is
+        # `unsupported`, with the reason in manifest.json.
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
+          NURL_FORMAL: ${{ github.workspace }}/formal
+        run: |
+          cd packages/nurl-cert
+          ../../nurl.sh --certify src/main.nu ../../build/nurl-cert-self || echo "nurl-cert's certificate: exit $? (2 unsupported, 3 refused)"
+          ../../build/nurl-cert verify ../../build/nurl-cert-self.cert --binary ../../build/nurl-cert-self
+      - name: Keep nurl-cert's own bundle
+        if: ${{ !cancelled() && hashFiles('build/nurl-cert-self.cert/manifest.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: nurl-cert-certificate
+          path: build/nurl-cert-self.cert
+          retention-days: 30
+          if-no-files-found: error
+
+  # The other half of what was one job until 2026-12-24: together they took 27
+  # to 39 minutes, twice the longest job of ci.yml's queue groups. Each half
+  # sets the toolchain and Lean up for itself (4 minutes) and takes about 21.
+  certify-parity:
+    name: certify parity (values IR, interpreter, coverage, elab in Lean)
+    needs: changes
+    if: needs.changes.outputs.certify == 'true' || needs.changes.outputs.certify == 'lib'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      # The image ci.yml's build jobs use (containers/ci/Dockerfile): clang,
+      # zstd and the FFI libraries the toolchain build needs.
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lean (the release formal/lean-toolchain names, pinned by content)
+        # As formal.yml: the release archive checked against its digest; no
+        # elan. Bumping lean-toolchain means bumping both workflows.
+        env:
+          LEAN_VERSION: "4.35.0"
+          LEAN_SHA256: "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
+        run: |
+          want="leanprover/lean4:v${LEAN_VERSION}"
+          have="$(tr -d '[:space:]' < formal/lean-toolchain)"
+          if [ "$have" != "$want" ]; then
+            echo "formal/lean-toolchain says $have; this step pins $want: update LEAN_VERSION and LEAN_SHA256" >&2
+            exit 1
+          fi
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/lean.tar.zst \
+            "https://github.com/leanprover/lean4/releases/download/v${LEAN_VERSION}/lean-${LEAN_VERSION}-linux.tar.zst"
+          echo "${LEAN_SHA256}  /tmp/lean.tar.zst" | sha256sum -c -
+          mkdir -p "$HOME/lean"
+          tar --zstd -xf /tmp/lean.tar.zst -C "$HOME/lean"
+          # Only lake and lean go on PATH: the archive's bin/ also has its
+          # own clang, which must not stand in for the toolchain's when
+          # build.sh compiles the runtime.
+          mkdir -p "$HOME/leanbin"
+          for t in lake lean; do
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$HOME/lean/lean-${LEAN_VERSION}-linux/bin/$t" > "$HOME/leanbin/$t"
+            chmod +x "$HOME/leanbin/$t"
+          done
+          echo "$HOME/leanbin" >> "$GITHUB_PATH"
+      # formal/.lake from an earlier run (AGORA-1131): Lake builds again every module
+      # whose sources or toolchain changed (its trace holds their hashes),
+      # and formal_cache_prune.sh takes away the build of a module whose
+      # source is gone. A pull request reads main's (lake-cache saves Linux x86-64's)
+      # and saves its own; formal.yml still builds from nothing. The jobs
+      # that share a key build the same modules, so whichever saves it
+      # saves the same build.
+      - name: Restore formal/'s Lake build
+        uses: actions/cache@v4
+        with:
+          path: formal/.lake
+          key: formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-${{ hashFiles('formal/**/*.lean') }}
+          restore-keys: |
+            formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
+      - name: Drop the build of a module with no source
+        shell: bash
+        run: tools/formal_cache_prune.sh
+      - name: Build the checker's modules (C.Cert, C.Cert3, C.Elab, C.Caps, D.Path, D.Rename, D.EmbCert, F and what they import)
+        working-directory: formal
+        # (F as certify-fmodel and lake-cache build it: the same build under the same cache key)
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
+      - name: Build the toolchain
+        run: ./build.sh --no-tests --quick
+      - name: Build nurl-cert
+        env:
+          NURL_STDLIB: ${{ github.workspace }}
+        run: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert
       - name: The values IR reads as the plain IR for ownership (AGORA-1021)
         env:
           NURL_CERT: ${{ github.workspace }}/build/nurl-cert
@@ -244,26 +337,6 @@ jobs:
         env:
           NURL_STDLIB: ${{ github.workspace }}
         run: tools/ncore/elab_parity.sh
-      - name: Dogfood - nurl-cert's own certificate (reported, not gated)
-        # Whatever coverage the translation reaches on nurl-cert itself is
-        # what the bundle says; a program it does not cover yet is
-        # `unsupported`, with the reason in manifest.json.
-        env:
-          NURL_STDLIB: ${{ github.workspace }}
-          NURL_CERT: ${{ github.workspace }}/build/nurl-cert
-          NURL_FORMAL: ${{ github.workspace }}/formal
-        run: |
-          cd packages/nurl-cert
-          ../../nurl.sh --certify src/main.nu ../../build/nurl-cert-self || echo "nurl-cert's certificate: exit $? (2 unsupported, 3 refused)"
-          ../../build/nurl-cert verify ../../build/nurl-cert-self.cert --binary ../../build/nurl-cert-self
-      - name: Keep nurl-cert's own bundle
-        if: ${{ !cancelled() && hashFiles('build/nurl-cert-self.cert/manifest.json') != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: nurl-cert-certificate
-          path: build/nurl-cert-self.cert
-          retention-days: 30
-          if-no-files-found: error
 
   interp:
     # A change of compiler tests alone. In a run of the whole chain this is
@@ -354,7 +427,7 @@ jobs:
         run: tools/formal_cache_prune.sh
       - name: Build F (and the checker's modules, as the job above builds them under the same cache key)
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
       - name: Build the toolchain
         run: ./build.sh --no-tests --quick
       - name: Build nurl-cert
@@ -620,7 +693,7 @@ jobs:
         run: tools/formal_cache_prune.sh
       - name: Build the checker's modules and F
         working-directory: formal
-        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 D.Drops D.Path D.Rename D.EmbCert F
+        run: lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3 C.CertG C.CapsG D.Drops D.Path D.Rename D.EmbCert F
 
   # The one check of this workflow that main can require (AGORA-1070). It
   # runs whatever became of the jobs above and passes only when the jobs
@@ -628,7 +701,7 @@ jobs:
   # alone, or none.
   gate:
     name: certify gate
-    needs: [changes, certify, interp, certify-fmodel, certify-arm64, certify-windows]
+    needs: [changes, certify, certify-parity, interp, certify-fmodel, certify-arm64, certify-windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -640,18 +713,19 @@ jobs:
           TESTS_ONLY: ${{ needs.changes.outputs.interp }}
           INTERP: ${{ needs.interp.result }}
           LINUX: ${{ needs.certify.result }}
+          PARITY: ${{ needs.certify-parity.result }}
           FMODEL: ${{ needs.certify-fmodel.result }}
           ARM64: ${{ needs.certify-arm64.result }}
           WINDOWS: ${{ needs.certify-windows.result }}
         run: |
-          echo "changes: $CHANGES, the certificates apply: $APPLIES, the interpreter gate alone: $TESTS_ONLY, interp: $INTERP, linux: $LINUX, F.model: $FMODEL, arm64: $ARM64, windows: $WINDOWS"
+          echo "changes: $CHANGES, the certificates apply: $APPLIES, the interpreter gate alone: $TESTS_ONLY, interp: $INTERP, linux: $LINUX, parity: $PARITY, F.model: $FMODEL, arm64: $ARM64, windows: $WINDOWS"
           if [ "$CHANGES" != success ]; then
             echo "::error::the job that decides whether the certificates run did not succeed ($CHANGES)"; exit 1
           fi
-          case "$APPLIES/$TESTS_ONLY/$INTERP/$LINUX/$FMODEL/$ARM64/$WINDOWS" in
-            true/false/skipped/success/success/success/success) echo "the certificates passed" ;;
-            lib/false/skipped/success/skipped/skipped/skipped) echo "the programs' certificates passed; the rest reads nothing of the library" ;;
-            false/true/success/skipped/skipped/skipped/skipped) echo "the interpreter gate passed; the rest reads nothing of the change" ;;
-            false/false/skipped/skipped/skipped/skipped/skipped) echo "the change does not touch the certificates" ;;
-            *) echo "::error::the certificates did not pass (apply: $APPLIES, interpreter alone: $TESTS_ONLY; interp $INTERP, linux $LINUX, F.model $FMODEL, arm64 $ARM64, windows $WINDOWS)"; exit 1 ;;
+          case "$APPLIES/$TESTS_ONLY/$INTERP/$LINUX/$PARITY/$FMODEL/$ARM64/$WINDOWS" in
+            true/false/skipped/success/success/success/success/success) echo "the certificates passed" ;;
+            lib/false/skipped/success/success/skipped/skipped/skipped) echo "the programs' certificates passed; the rest reads nothing of the library" ;;
+            false/true/success/skipped/skipped/skipped/skipped/skipped) echo "the interpreter gate passed; the rest reads nothing of the change" ;;
+            false/false/skipped/skipped/skipped/skipped/skipped/skipped) echo "the change does not touch the certificates" ;;
+            *) echo "::error::the certificates did not pass (apply: $APPLIES, interpreter alone: $TESTS_ONLY; interp $INTERP, linux $LINUX, parity $PARITY, F.model $FMODEL, arm64 $ARM64, windows $WINDOWS)"; exit 1 ;;
           esac

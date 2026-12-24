@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.1] — 2026-12-24
+
+- `tests/differential.py` compares zones that have a child on the same server,
+  too.
+- The README says on which systems it runs.
+
 ## [0.6.0] — 2026-12-24
 
 - `--share-port`: several processes serve on one port, one for each core.
