@@ -186,6 +186,70 @@ $ `src/pg.nu`
     ( ok `stop: …nothing is kept` == ( num s `SELECT count(*) FROM nurl_cn WHERE a = 200` ) 0 )
 }
 
+// A COPY that is told to stop, and a script with a COPY that has no data.
+@ stopped_copies PgSession s → v {
+    : PgStop stop ( pg_stop_new )
+    ( pg_set_stop s stop )
+    : Atomic sent ( atomic_new 0 )
+    : Atomic count ( Atomic_share sent )
+    : i t0 ( monotonic_ms )
+    : !i PgError r ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : ~ PgCopyIn c \ ( pg_copy_in t `COPY nurl_cn FROM STDIN` )
+        : String lines ( string_new )
+        : ~ i k 0
+        ~ < k 50000 { ( string_push_str lines `300\n` ) = k + k 1 }
+        = k 0
+        ~ < k 40 {
+            \ ( pg_copy_write c ( string_bytes lines ) )
+            : i n ( atomic_add count 1 )
+            ? == k 2 { ( pg_stop stop ) } {}
+            // Long enough for the server to take it all, so that no write waits.
+            ( sleep_ms 25 )
+            = k + k 1
+        }
+        ^ ( pg_copy_end c )
+    } )
+    ( ok `stop: a copy in, between two writes` & ( failed r `PgCancelled` ) ( took t0 0 3000 ) )
+    ( ok `stop: …at the next one` == ( atomic_load sent ) 3 )
+    ( pg_unset_stop s )
+    ( ok `stop: …nothing is kept, the connection goes on` & ( sound s ) == ( num s `SELECT count(*) FROM nurl_cn WHERE a = 300` ) 0 )
+    : PgStop end ( pg_stop_new )
+    ( pg_set_stop s end )
+    : !i PgError last ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : ~ PgCopyIn c \ ( pg_copy_rows t `nurl_cn` `a` )
+        ( pg_put_i c 301 )
+        \ ( pg_row_end c )
+        ( pg_stop end )
+        ^ ( pg_copy_end c )
+    } )
+    ( pg_unset_stop s )
+    ( ok `stop: a copy in, before its end` & ( failed last `PgCancelled` ) ( sound s ) )
+    // The closure looks away from the error: nothing is committed all the same.
+    : PgStop early ( pg_stop_new )
+    ( pg_set_stop s early )
+    : !i PgError hidden ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : i _n \ ( pg_exec t `INSERT INTO nurl_cn VALUES (302)` [PgVal |] )
+        ( pg_stop early )
+        ?? ( pg_copy_rows t `nurl_cn` `a` ) { T _ → {} F _ → {} }
+        ( pg_unset_stop t )
+        ^ @ !i PgError { T 1 }
+    } )
+    ( pg_unset_stop s )
+    ( ok `stop: a copy that did not begin fails its transaction` & ?? hidden { T _ → F F _ → T } == ( num s `SELECT count(*) FROM nurl_cn WHERE a > 299` ) 0 )
+    : PgStop idle ( pg_stop_new )
+    ( pg_set_stop s idle )
+    : i t1 ( monotonic_ms )
+    : b said ?? ( pg_script s `SELECT 1; COPY nurl_cn FROM STDIN; SELECT 2` ) { T _ → F F e → ( pg_err_is e `57014` ) }
+    ( ok `stop: not used, a script's COPY without data ends` & said ( took t1 0 3000 ) )
+    ( pg_unset_stop s )
+    ( pg_set_timeout s 5000 )
+    : i t2 ( monotonic_ms )
+    : b told ?? ( pg_script s `COPY nurl_cn FROM STDIN` ) { T _ → F F e → ( pg_err_is e `57014` ) }
+    ( ok `timeout: …at once, too` & told ( took t2 0 3000 ) )
+    ( pg_set_timeout s 0 )
+    ( ok `stop: …the connection goes on` ( sound s ) )
+}
+
 @ long_ones PgSession s → v {
     ( ok `stream: a timeout` ( failed ( pg_transaction [i] s \ PgTxn t → !i PgError {
         ( pg_set_timeout t 200 )
@@ -248,6 +312,7 @@ $ `src/pg.nu`
             ( races s )
             ( stops s )
             ( scopes s )
+            ( stopped_copies s )
             ( long_ones s )
             ( pools cfg )
             ( ok `clean up` ?? ( pg_script s `DROP TABLE nurl_cn, nurl_slow; DROP FUNCTION nurl_wait()` ) { T _ → T F e → { ( said e ) F } } )

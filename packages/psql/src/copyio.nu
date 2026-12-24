@@ -142,6 +142,21 @@ $ `conn.nu`
     ^ ?? ( vec_pop [PgCollect] . c partial ) { T x → x F → ( pgw_collect_new ) }
 }
 
+// Told to stop between two calls of a copy from this side. The server only waits
+// for data then, which a cancel does not end, so the data ends: `framed` says
+// so in place of what it held, and the server keeps nothing of the copy.
+@ __copy_halt inout PgConnImpl c ( Vec u ) framed → b {
+    ? ! & . c watched ( pg_stopped . c stop ) { ^ F } {}
+    = . c cut 2
+    = . c cut_ms ( monotonic_ms )
+    // (A cancel follows all the same when that does not end it at once.)
+    = . c ask_ms + . c cut_ms 1000
+    ( vec_clear [u] framed )
+    ( pgw_copy_fail framed `the client was told to stop` )
+    ( pgw_sync framed )
+    ^ T
+}
+
 // Send framed data of a copy from this side. F: the server refused it, or was
 // lost; the copy is over then.
 @ _pg_copy_send PgConn h ( Vec u ) framed → !v PgError {
@@ -149,6 +164,12 @@ $ `conn.nu`
     : ~ PgConnImpl c ( locked_take [PgConnImpl] . h io )
     ( _pg_turn h c )
     : ~ PgCollect col ( __copy_take c )
+    ? ( __copy_halt c framed ) {
+        : b lost | ! ( _pg_push c framed ) ! ( __copy_ready c col )
+        : PgError why ( __copy_error col lost )
+        ( __copy_over h c col lost )
+        ^ @ !v PgError { F why }
+    } {}
     : ( Vec u ) data ( vec_new [u] )
     : ~ i r ? & ( _pg_push c framed ) ( _pg_hear c ) ( __copy_read c col data ) -1
     // What was read is behind; what is left of it goes to the front.
@@ -176,6 +197,7 @@ $ `conn.nu`
     : ~ PgConnImpl c ( locked_take [PgConnImpl] . h io )
     ( _pg_turn h c )
     : ~ PgCollect col ( __copy_take c )
+    : b _halted ( __copy_halt c framed )
     : b lost | ! ( _pg_push c framed ) ! ( __copy_ready c col )
     : i n ( pg_result_affected . col res )
     : b good & ! lost == . col rc 0

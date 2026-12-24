@@ -101,7 +101,7 @@ $ `word.nu`
     ( string_push_str ask columns )
     ( string_push_str ask ` FROM ` )
     ( string_push_str ask table )
-    ? ! ( _pg_begin . t conn 0 ) { ^ @ !PgCopyIn PgError { F ( _pg_not_begun ) } } {}
+    ? ! ( _pg_begin . t conn 0 ) { ^ @ !PgCopyIn PgError { F ( _pg_txn_error t ( _pg_not_begun ) ) } } {}
     : PgCollect shape ?? ( _pg_describe . t conn `` ( string_data ask ) ) {
         T x → x
         F e → { ^ @ !PgCopyIn PgError { F ( _pg_txn_error t ( pg_error_undone e ) ) } }
