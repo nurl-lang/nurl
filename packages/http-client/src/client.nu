@@ -46,8 +46,7 @@ $ `stdlib/ext/http.nu`
 $ `stdlib/ext/http_pure.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
-$ `stdlib/ext/http_span.nu`
-$ `stdlib/ext/http_trace.nu`
+$ `stdlib/ext/http_watch.nu`
 $ `stdlib/ext/http2_client.nu`
 $ `stdlib/ext/http3_client.nu`
 $ `stdlib/ext/cookies.nu`
@@ -881,6 +880,10 @@ $ `stdlib/core/slice.nu`
 // HTTP/1.1 each is sent from where it is; over HTTP/2 and 3 they are put
 // together first.
 @ http_client_request_pieces HttpClient c__h s method s url sink ( Vec Header ) headers ( Vec ( Slice u ) ) body → !HttpResponse HttpClientErr {
+    // (A line break in a value would begin a header of its own.)
+    ~ h headers {
+        ? && ( hp_header_name_ok ( string_data . h name ) ) ( hp_header_value_ok ( string_data . h value ) ) {} { ^ @ !HttpResponse HttpClientErr { F HcOther } }
+    }
     // The client is checked out for the whole request (redirects included)
     // and back in before the result is returned.
     : ~ HttpClientImpl c ( locked_take [HttpClientImpl] . c__h l )
@@ -916,19 +919,19 @@ $ `stdlib/core/slice.nu`
                     : ~ HcOriginImpl o ( __hc_origin_take c scheme ( string_data . u host ) port )
                     // Copy the header list per attempt (each __hc_do consumes it).
                     : ( Vec Header ) attempt ( __hc_clone_headers headers )
-                    // (Each redirect is a request of its own, and has a span of its own.)
-                    : TraceAsyncSpan span ( http_client_span ( string_data cur_method ) scheme ( string_data . u host ) port ( string_data tgt ) redirects )
-                    ( http_trace_inject attempt ( http_client_context span ( http_trace_is_there attempt ) ) )
+                    // (Each redirect is a request of its own.)
+                    : HttpWatched watched ( http_sends ( string_data cur_method ) scheme ( string_data . u host ) port ( string_data tgt ) redirects )
+                    ( __hc_along attempt watched )
                     : !HttpResponse HttpClientErr rr ( __hc_do c o ( string_data cur_method ) ( string_data tgt ) attempt ? bodyless none body )
                     ?? rr {
                         F e → {
-                            ( http_client_span_failed . span span ( __hc_err_word e ) )
+                            ( http_failed watched ?? e { HcProtocol → 10 _ → ( __hc_err_code e ) } )
                             = result_kind 2
                             = err_code ( __hc_err_code e )
                             = looping F
                         }
                         T resp → {
-                            ( http_client_span_done . span span . resp status ? == . c last_proto 3 `3` ? == . c last_proto 2 `2` `1.1` )
+                            ( http_came watched . resp status ? == . c last_proto 3 `3` ? == . c last_proto 2 `2` `1.1` )
                             ( __hc_capture_cookies c resp ( string_data . u host ) ( string_data tgt ) )
                             ? != . o is_https 0 { ( __hc_capture_alt_svc o resp ) } {}
                             : i sc . resp status
@@ -988,17 +991,27 @@ $ `stdlib/core/slice.nu`
     }
 }
 
-// What an error is called in a span.
-@ __hc_err_word HttpClientErr e → s {
-    ^ ?? e {
-        HcConnect → `connect`
-        HcTimeout → `timeout`
-        HcTls → `tls`
-        HcDns → `dns`
-        HcTooLarge → `too_large`
-        HcProtocol → `protocol`
-        HcDecode → `decode`
-        _ → `_OTHER`
+// The headers as whoever hears of the request wants them.
+@ __hc_along ( Vec Header ) headers HttpWatched w → v {
+    ? == 0 g_http_watch { ^ } {}
+    : String lines ( string_new )
+    ~ h headers {
+        ( string_append lines . h name )
+        ( string_push_str lines `: ` )
+        ( string_append lines . h value )
+        ( string_push_str lines `\r\n` )
+    }
+    : ( Vec String ) wanted ( string_split ( http_along w ( string_data lines ) ) `\r\n` )
+    ? < ( vec_len [String] wanted ) 2 { ^ } {}
+    ( vec_clear [Header] headers )
+    ~ line wanted {
+        ?? ( string_index_of line `: ` ) {
+            T colon → {
+                : String name ( string_substr line 0 colon )
+                ( vec_push [Header] headers ( header_new ( string_data name ) ( string_data ( string_substr line + colon 2 - ( string_len line ) + colon 2 ) ) ) )
+            }
+            F → {}
+        }
     }
 }
 

@@ -82,7 +82,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
-$ `stdlib/ext/http_telemetry.nu`
+$ `stdlib/ext/http_watch.nu`
 $ `stdlib/core/rcbox.nu`
 
 // ── Params (path captures) ────────────────────────────────────────────
@@ -398,7 +398,7 @@ $ `stdlib/core/rcbox.nu`
             : Params params ( params_new )
             : s pattern ( string_data . impl pattern )
             ? ( __match_pattern pattern req_path params ) {
-                ( _http_route_of req . impl pattern )
+                ( http_routed pattern )
                 : ( @ HttpResponse HttpRequest Params ) f . impl handler
                 : HttpResponse resp ( f req params )
                 ( __params_recycle params )
