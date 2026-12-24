@@ -8,10 +8,35 @@ part that reads what strangers send is a function from bytes to bytes, over
 flat vectors of numbers, and `nurl --certify` turns it into theorems that
 Lean's kernel checks.
 
-This version is the engine: it reads zone files and answers requests. It has
-no server around it.
+## Run it
+
+```sh
+nurl install dnsd
+dnsd --check example.com example.com.zone      # read the zone, say what is wrong
+sudo dnsd --user nobody example.com example.com.zone example.org example.org.zone
+```
+
+| option | |
+|---|---|
+| `--listen <address>` | a numeric address to serve on; may be given again. Default: every address, IPv6 and IPv4 |
+| `--port <n>` | default 53, UDP and TCP |
+| `--user <name>` | become this user once the sockets are open |
+| `--tcp-connections <n>` | TCP connections at once; default 100. Each takes 70 KB from the start |
+| `--tcp-per-network <n>` | of one network; default 20 |
+| `--tcp-idle <seconds>` | for a request to be here whole, or a response taken; default 10 |
+| `--check` | read the zones and end; exit code 1 if one is not good |
+
+SIGTERM and SIGINT end the server. New zones need a new start.
+
+**Its rights.** It opens its sockets first, then becomes the user of `--user`
+for good (user, group and no other groups; on Linux it also sets
+`no_new_privs`), and only then reads the zone files. So that user must be able
+to read them. It never writes a file. Without `--user` it
+stays who it was started as; do not leave it root.
 
 ## What it does
+
+### Requests
 
 `respond` (`src/answer.nu`) takes the zones and the bytes of a request, and
 writes the response:
@@ -55,6 +80,25 @@ response to an opcode that is not served, or to a malformed question, holds
 none. An OPT record that could be read gets one back, with the DO bit it had
 (RFC 3225).
 
+### UDP and TCP
+
+- One thread waits for all sockets (`src/main.nu`). UDP requests are taken up
+  to 64 at once and their responses sent the same way (`src/udp.nu`).
+- An answer goes from the address that was asked. A request from port 0 gets
+  none.
+- UDP responses have at most 1232 bytes, so that the network need not cut them
+  into pieces (RFC 9715), and the system is told not to act on a reported
+  smaller path.
+- TCP (RFC 7766): requests on a connection are answered in order, any number of
+  them. A request may have 4096 bytes. A connection whose request is not here
+  whole, or whose response is not taken, within `--tcp-idle` is closed, however
+  many single bytes come or go in that time. When all rows are taken the
+  connection that is due first makes room for a new one, and a network with
+  `--tcp-per-network` connections makes room among its own.
+
+There is no limit on the responses one address gets, so a server that anybody
+can ask can be made to send traffic to somebody else.
+
 ## Zone files
 
 `zone_add` (`src/load.nu`) reads one zone from the text of its file (RFC 1035
@@ -78,13 +122,16 @@ the size of the zone.
 - An address part with a leading zero (`192.0.2.01`) is refused: programs do
   not agree on what it means.
 
-`src/engine.nu` reads a zone file up to its first zero byte.
+`src/engine.nu` reads a zone file up to its first zero byte; the server reads
+all of it.
 
 ## What is proved
 
-The certificate is about `src/engine.nu`, the engine as a program of its own:
-zones from the files its arguments name, requests in hex on standard input,
-responses on standard output.
+There are two certificates, each about a whole program.
+
+**The engine** (`src/engine.nu`): zones from the files its arguments name,
+requests in hex on standard input, responses on standard output. Everything
+that reads what strangers send, and the zone parser, is in it.
 
 | claim | status | what it says |
 |---|---|---|
@@ -93,22 +140,66 @@ responses on standard output.
 | `N.cap` | proved | it can read its arguments, files and standard input, write to standard output and standard error, and stop with an error; it writes no file, opens no connection and starts no program |
 | `Cert.elab` | proved | the term the theorems are about is the one Lean's kernel builds from the compiler's core IR |
 
-`proved` means a theorem checked by Lean's kernel on Lean's three standard
-axioms. All functions of the program are covered; none is `unsafe`, none is
-assumed. For each of them Lean's kernel also checks that the LLVM IR nurlc
-wrote releases on every path what the model releases (`Drops.lean`).
+**The server** (`src/main.nu`): the same engine with its sockets.
 
-`nurl-cert panics` finds no point where the program can stop with an error,
-except when the machine runs out of memory or stack. That is a list made by a
-tool, not a theorem.
+| claim | status | what it says |
+|---|---|---|
+| `M.safe`, `M.leak` | **conditional** | the same two sentences, if the 14 runtime calls below do what the table there says of them |
+| `N.cap` | proved | outside its own memory it can write to standard output and standard error, read files, accept network connections and use them, close descriptors it holds, handle signals, change the user it runs as, read its command line and the clock. It never starts a program, writes a file or opens a connection |
+| `Cert.elab` | proved | as above |
+
+nurl-cert writes `proved` for the server's `M.safe` and `M.leak` too, with the
+14 calls among their premises: the theorem is checked, its premises are not. So
+here it is called conditional.
+
+`proved` means a theorem checked by Lean's kernel on Lean's three standard
+axioms. All functions of both programs are covered; none is `unsafe`. For each
+of them Lean's kernel also checks that the LLVM IR nurlc wrote releases on
+every path what the model releases (`Drops.lean`).
+
+### What the server's certificate assumes
+
+Sockets, files, signals and the clock are C, and Lean does not see C. The
+server reaches them by 14 calls and no others: 13 of `stdlib/std/hostio.nu`,
+and the clock. A certificate over them is conditional: these are the
+conditions. Each is a row `lib-summary:… [assumed]` of the bundle's ledger. In
+all of them the C code keeps no pointer it was handed, and a number that names
+no open socket or file is an error.
+
+| call | what it is trusted for |
+|---|---|
+| `host_udp_open`, `host_tcp_open` | read the address text, bind a socket, answer a number |
+| `host_udp_recv` | writes datagrams, their lengths and their senders over three buffers, inside the lengths it is given |
+| `host_udp_reply` | reads the responses and their lengths inside the lengths it is given; sends only to the senders of the last batch |
+| `host_accept` | writes the peer's 24 bytes inside its buffer |
+| `host_file_open` | reads the path text, opens a file to be read |
+| `host_read` | writes inside the part of the buffer it is given |
+| `host_write` | reads inside the part of the buffer it is given |
+| `host_close` | closes what the number names, once |
+| `host_poll` | reads one Vec and writes over another inside their lengths |
+| `host_catch_signals`, `host_signal` | the handler touches only a flag and a pipe of the runtime's |
+| `host_run_as` | reads the name text; answers 0 only when the rights are gone |
+| `nurl_monotonic_ns` | answers a number |
+
+`compiler/tests/hostio_basic.nu` tests these calls with wrong numbers and
+lengths too, and the server's tests run them under AddressSanitizer.
+
+### Where it could stop with an error
+
+`nurl-cert panics` finds no point in either program where it can stop with an
+error, except when the machine runs out of memory or stack. That is a list made
+by a tool, not a theorem.
 
 ### What is not proved
 
 - That the answers are right DNS, and that a zone file is read as it was
   meant. The tests below test that, against NSD and Knot among others.
-- That it answers in time. Its loops are bounded by the length of the request
-  and of the records it sends; that is an argument, not a proof.
-- What the certificate rests on and does not prove: Lean's kernel, that the
+- That it answers in time, or at all. The engine's loops are bounded by the
+  length of the request and of the records it sends, and the server's by the
+  number of its connections; that is an argument, not a proof.
+- What other programs do with its answers, or its privacy: DNS over UDP and TCP
+  is in the clear, and its answers are not signed.
+- What the certificates rest on and do not prove: Lean's kernel, that the
   compiler's core IR states the program, how that IR is read as the
   calculus, LLVM, the linker, the C runtime and the operating system. So of
   the program the claims are proved, and of the binary they are assumed (the
@@ -130,17 +221,20 @@ says which):
 packages/dnsd/tests/certify_test.sh
 ```
 
-It builds the engine, writes its certificate, holds every status to the table
-above, and runs `nurl verify` on the bundle and the binary.
+It builds both programs, writes their certificates, holds every status and the
+list of assumptions to the tables above, and runs `nurl verify` on the bundles
+and the binaries. The server's certificate needs 14 GB of memory.
 
-The package's workflow keeps the binary and its bundle as `dnsd-certificate`,
-and a second machine, which did not make them, verifies them as anybody can:
+The package's workflow keeps the binaries and their bundles as
+`dnsd-certificate`, and a second machine, which did not make them, verifies
+them as anybody can:
 
 ```sh
 tar -xzf dnsd-certificate.tar.gz -C /tmp
 cd packages/dnsd   # of the commit they were made from
-NURL_CERT=../../build/nurl-cert NURL_FORMAL=../../formal \
-    ../../nurl.sh verify /tmp/engine.cert --binary /tmp/engine
+export NURL_CERT=../../build/nurl-cert NURL_FORMAL=../../formal
+../../nurl.sh verify /tmp/server.cert --binary /tmp/server
+../../nurl.sh verify /tmp/engine.cert --binary /tmp/engine
 ```
 
 ## Tests
@@ -158,10 +252,14 @@ NURL_CERT=../../build/nurl-cert NURL_FORMAL=../../formal \
   (needs nsd, knotd and dnspython). With `--zone` it asks all three about a
   real zone: for the root zone's 1,400 top-level domains the answers are the
   same in all three.
-- `tests/fuzz.py`: requests and zone files broken at random, best against an
-  engine built with `NURL_SAN=1` (needs dnspython).
-- `tests/certify_test.sh`: the certificate.
-- `tests/ci_setup.sh`: what the certificate needs, on a fresh Ubuntu machine.
+- `tests/fuzz.py`: requests, zone files and TCP streams broken at random, best
+  against programs built with `NURL_SAN=1` (needs dnspython).
+- `tests/server_test.py`: the server's sockets: TCP limits, slow and rude
+  clients, signals, `--user`, a request from port 0.
+- `tests/load_test.py`: floods, slow clients and packet loss at once:
+  memory stays flat, well-behaved clients are answered.
+- `tests/certify_test.sh`: the certificates.
+- `tests/ci_setup.sh`: what they need, on a fresh Ubuntu machine.
 - `tests/mutants.py`: the engine with a memory mistake put in (a use after
   free, a leak, an unchecked index, a view of a buffer that has moved), which
   nurlc must refuse, or the certificate must not call proved.

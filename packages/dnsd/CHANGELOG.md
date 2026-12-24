@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.0] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/std/hostio.nu`).
+
+- `src/main.nu`, the server: UDP in batches of up to 64, and TCP (RFC 7766)
+  with limits on connections, connections of one network, size and time.
+- It opens its sockets, becomes the user of `--user` for good, and then reads
+  its zones. `--check` only reads them.
+- The server has a certificate of its own: `N.cap` proved (it starts no
+  program, writes no file, opens no connection), `M.safe` and `M.leak`
+  conditional on 14 runtime calls that the README lists.
+- Tests of the sockets, a load test with floods, slow clients and packet loss,
+  and TCP streams in the fuzz test.
+
 ## [0.3.0] — 2026-12-24
 
 - The engine answers for all that a zone says: NXDOMAIN and NODATA with the SOA

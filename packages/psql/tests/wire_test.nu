@@ -254,7 +254,7 @@ $ `stdlib/core/slice.nu`
         T e → {
             ( ok `error: SQLSTATE` ( str_is . e code `42P01` ) )
             ( ok `error: hint` ( str_is . e hint `check the name` ) )
-            ( ok `error: one line` ( str_is ( pgw_notice_text e ) `[42P01] relation "nope" does not exist` ) )
+            ( ok `error: one line` ( str_is ( pg_err_text ( pg_error_server e ) ) `[42P01] relation "nope" does not exist` ) )
         }
         F → { ( ok `error: the notice is there` F ) }
     }

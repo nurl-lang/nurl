@@ -175,7 +175,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     vec_numbers_stored_by_index \
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
-    payload_taken_over_by_the_call_it_is_handed_to \
+    payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -1000,7 +1000,7 @@ else bad "the axiom reader's cases"; tail -3 "$TMP/au.build"; grep -v "^  ok" "$
 echo "== 3b. coverage, function by function (AGORA-1015)"
 # Two functions the translation does not cover (a raw pointer parameter),
 # one it does, and main: each its own status; the program refused with the
-# first one's reason, exactly as before.
+# first one's reason, and its name (AGORA-1644): it is not assumed either.
 mkdir -p "$TMP/cov"
 cat > "$TMP/cov/two_gaps.nu" <<'EOF3'
 @ peek_a * u p → i { ^ 0 }
@@ -1020,7 +1020,8 @@ st = {f["name"]: (f["status"], f["reason"]) for f in m["coverage"]["functions"]}
 first = sys.argv[2].removeprefix("unsupported: ")
 ok = (st["peek_a"] == ("unsupported", "type %u8*") and st["peek_b"] == ("unsupported", "type %u8*")
       and st["add"][0] == "open" and st["main"][0] == "open"
-      and m["program"]["verdict"] == "unsupported" and m["program"]["reason"] == first == st["peek_a"][1]
+      and m["program"]["verdict"] == "unsupported" and m["program"]["reason"] == "peek_a: " + first + "; neither translated nor assumed"
+      and first == st["peek_a"][1]
       and m["coverage"]["unsupported"] == 2 and m["coverage"]["open"] == 2
       and all(c["status"] != "proved" for c in m["claims"]))
 sys.exit(0 if ok else 1)
@@ -1240,7 +1241,7 @@ if grep -q "^sum	keep	.*	escapes=1	" "$KP/esc.cert/Program.core" \
     && grep -q "^accepted" "$KP/esc.out" && grep -q "M.safe assumed" "$KP/esc.out" \
     && grep -q '^def assumed : List Nat := \[0\]' "$KP/esc.cert/Program.lean" \
     && grep -q "^sum	keep	.*	keeps=1	" "$KP/k1.cert/Program.core" \
-    && grep -q "^unsupported" "$KP/k1.out" && ! grep -q "assumed" "$KP/k1.out" \
+    && grep -q "^unsupported: keep: .*it can not be assumed either (a raw-text parameter the function keeps)" "$KP/k1.out" && ! grep -q "M.safe assumed" "$KP/k1.out" \
     && [ "$k1elab" = "elabIRCond false" ] \
     && grep -q "^sum	keep	.*	keeps=0	" "$KP/k0.cert/Program.core" \
     && grep -q '^def assumed : List Nat := \[0\]' "$KP/k0.cert/Program.lean" \
@@ -2705,6 +2706,62 @@ if [ "$crc" = 0 ] && head -1 "$NC/lhs.out" | grep -q "^accepted" && grep -q "ter
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="conditional" for x in m["coverage"]["functions"]) else 1)' "$NC/library_handle_state.cert/manifest.json"
 then ok "a library handle's own state: a lock share the program does not see into (AGORA-1304, AGORA-1639)"
 else bad "a library handle's own state (AGORA-1304, certify rc $crc)"; head -3 "$NC/lhs.out"; fi
+# (AGORA-1664) A library function's result that is lent - rc_get's, arc_get's
+# and slice_at's part of what they are handed, slice_sub's option of a slice
+# of it - is no value of the caller's own in its stub: a program that reads
+# one after its source changed or went, which nurlc refuses too, is refused,
+# or its reader left untranslated. (Accepted before, with only the library's
+# functions assumed.) The nightly run asks it of every probe (coverage.sh).
+lentbad=""
+lent_probe() { # NAME: NAME.nu, not accepted, or accepted with its main assumed
+    "$C" certify "$NC/$1.nu" "${CA[@]}" > "$NC/$1.out" 2>&1
+    python3 - "$NC/$1.cert/manifest.json" <<'EOF3' || lentbad="$lentbad $1"
+import json, sys
+m = json.load(open(sys.argv[1])); st = [f["status"] for f in m["coverage"]["functions"]]
+sys.exit(0 if m["program"]["verdict"] != "accepted" or "unsupported" in st else 1)
+EOF3
+}
+for k in rc:rc:Rc arc:arc:Arc; do
+    IFS=: read -r pre mod ty <<< "$k"
+    cat > "$NC/${pre}_lent.nu" <<EOF3
+\$ \`stdlib/std/$mod.nu\`
+\$ \`stdlib/core/string.nu\`
+
+@ main → i {
+    : ( $ty String ) r ( ${pre}_new [String] ( string_from \`a string long enough to own a heap buffer\` ) )
+    : String x ( ${pre}_get [String] r )
+    ( ${pre}_free [String] r )
+    ^ ( string_len x )
+}
+EOF3
+    lent_probe "${pre}_lent"
+done
+for n in slice_sub_after_free element_lent_out_of_a_slice_field_then_its_vec_cleared_is_refused rc_view_kept_across_set_through_a_clone; do
+    cp "tools/fuzz/holes/$n.nu" "$NC/"; lent_probe "$n"
+done
+if [ -z "$lentbad" ]; then ok "a library function's lent result is not the caller's own in its stub: five reads past their source, none accepted but where its own reader is assumed (AGORA-1664)"
+else bad "a library function's lent result kept past its source, accepted (AGORA-1664):$lentbad"; fi
+# (AGORA-1644) A function that calls one outside the program with no stub of
+# its own (`sort_by`, handed a closure) is assumed, the closure's interface
+# among its callees; before, the whole program was unsupported. A literal
+# that leaves out its last fields, numbers, is a whole value. And where no
+# stub can be written, the reason names that function, with why.
+cp packages/nurl-cert/tests/calls_the_program_does_not_hold.nu "$NC/"
+"$C" certify "$NC/calls_the_program_does_not_hold.nu" "${CA[@]}" > "$NC/cnh.out" 2>&1; crc=$?
+"$C" verify "$NC/calls_the_program_does_not_hold.cert" --formal "$ROOT/formal" > "$NC/cnh.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$NC/cnh.out" \
+    && python3 - "$NC/calls_the_program_does_not_hold.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1])); st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+row = [r["what"] for r in m["ledger"] if r["id"] == "assumed-fn:sort_in_place"]
+sys.exit(0 if st["shelf"] == st["main"] == "conditional" and st["sort_in_place"] == "unsupported"
+         and len(row) == 1 and "callees [fn" in row[0] else 1)
+EOF3
+then ok "a function that calls one the program does not hold is assumed, the closure it hands on among its callees (AGORA-1644)"
+else bad "a call of a function the program does not hold (AGORA-1644, rc $crc, $vrc)"; head -3 "$NC/cnh.out"; fi
+if grep -q "main: not translated (.*), and it can not be assumed either (" "$NC/dynp.out"; then
+    ok "a program with no term: the reason names the function that is neither translated nor assumed (AGORA-1644)"
+else bad "the function that is neither translated nor assumed is not named (AGORA-1644)"; head -2 "$NC/dynp.out"; fi
 # (AGORA-1304) A payload the arm moves out whole, of a result or an option
 # a local binding holds (a buffer into a binding, a struct into an option's
 # literal): A2's match by value. Every function proved, the term the
@@ -3467,8 +3524,9 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # (AGORA-1573) …and slice_handed_back_joined_and_taken_over's pick, whose
 # join nurlc releases by a bit it reads at run time: the 13th; (AGORA-1618)
 # payload_taken_over_by_the_call_it_is_handed_to's main, results whose
-# payload an arm takes, in slots with no drop flag: the 14th
-assert own_unsup <= 14, f"expected <= 14 unsupported own functions, got {own_unsup}"
+# payload an arm takes, in slots with no drop flag: the 14th; (AGORA-1644)
+# payload_handed_back_or_up_by_its_arm's three functions, the same: the 17th
+assert own_unsup <= 17, f"expected <= 17 unsupported own functions, got {own_unsup}"
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
 u1573 = [(f["name"], f["binary_reason"]) for f in s1573["coverage"]["functions"] if f["binary"] != "proved-path-model"]
 assert u1573 == [("pick", "__nurl_fn.pick: a drop decided at run time")], f"slice_handed_back_joined_and_taken_over: {u1573}"
@@ -3484,7 +3542,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=14 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=17 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -4668,10 +4726,16 @@ $ `stdlib/std/channel.nu`
 EOF3
 cat > "$RB/libinit.nu" <<'EOF3'
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/channel.nu`
 
 : Mutex g_lock ( mutex_new )
 
 : Pair { Mutex m i n }
+
+// (named like what starts a thread, which it does not)
+@ my_pthread_create_channel → ( Channel i ) { ^ ( chan_new [i] ) }
+
+: ( Channel i ) g_ch ( my_pthread_create_channel )
 
 @ work → v { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) }
 

@@ -37,8 +37,9 @@
 //   ( host_poll         ( Vec i ) ids ( Vec i ) events i count i ms ) → i
 //        wait for the first `count` of `ids`, each of them there once:
 //        `events` says what for (1 read, 2 write) and then what came (4:
-//        closed or broken), at most `ms` milliseconds (below 0: for ever) or
-//        until a signal. How many.
+//        closed or broken; a peer that has finished sending is 1: reads
+//        give what it sent, then 0), at most `ms` milliseconds (below 0:
+//        for ever) or until a signal. How many.
 //   ( host_catch_signals )                            → i  0; not beside std/signal.nu: each takes the
 //        signals the other waits for
 //   ( host_signal )                                   → i  1 stop (SIGINT, SIGTERM), 2 read again (SIGHUP), 0 none

@@ -10,6 +10,14 @@ ipv6      [http||::1|-1|||]
 ipv6 port [wss||2001:db8::1|9000|/s|a|b]
 bare colon[http||h|-1|/p||]
 big port  none
+plus port none
+tail port none
+name port none
+two ports none
+minus portnone
+after ]   none
+v6 colon  [http||::1|-1|/p||]
+no ]      none
 no path   [http||h|-1||q=1|f]
 frag ?    [http||h|-1|||f?x]
 no host   none

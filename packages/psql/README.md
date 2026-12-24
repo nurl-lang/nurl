@@ -143,7 +143,7 @@ $ `deps/psql/src/pg.nu`
     }
     : PgConn c ?? ( pg_connect_url ( string_data url ) ) {
         T x → x
-        F e → { ( nurl_eprint ( pg_err_name e ) ) ( nurl_eprint `\n` ) ^ 1 }
+        F e → { ( nurl_eprint ( string_data ( pg_err_text e ) ) ) ( nurl_eprint `\n` ) ^ 1 }
     }
     : ( Vec PgVal ) ps ( vec_new [PgVal] )
     ( vec_push [PgVal] ps @ PgVal { PgInt 3 } )
@@ -162,7 +162,7 @@ $ `deps/psql/src/pg.nu`
             }
         }
         F e → {
-            ( nurl_eprint ( string_data ( pg_conn_lasterr c ) ) )  // [SQLSTATE] message
+            ( nurl_eprint ( string_data ( pg_err_text e ) ) )  // [SQLSTATE] message
             ( nurl_eprint `\n` )
             ^ 1
         }
@@ -174,11 +174,11 @@ $ `deps/psql/src/pg.nu`
 A pool, shared by fibers and threads (`stdlib/std/pool.nu`):
 
 ```
-: ( Pool PgConn PgErr ) pool ( pg_pool_new `db` 5432 `me` `secret` `mydb` 3 @ PoolCfg { 1 16 5000 60000 } )
+: ( Pool PgConn PgError ) pool ( pg_pool_new `db` 5432 `me` `secret` `mydb` 3 @ PoolCfg { 1 16 5000 60000 } )
 // PoolCfg { min max wait_ms idle_ms }
 ?? ( pg_pool_get pool ) {
     T g → {
-        : PgConn c ( pooled_get [PgConn PgErr] g )
+        : PgConn c ( pooled_get [PgConn PgError] g )
         ?? ( pg_query_params c `UPDATE t SET n = n + 1 WHERE id = $1` ps ) { T r → {} F e → {} }
     }             // the connection goes back here
     F e → {}      // PgPoolTimeout after wait_ms, or the connect error
@@ -188,13 +188,13 @@ A pool, shared by fibers and threads (`stdlib/std/pool.nu`):
 API:
 
 ```
-( pg_connect host port user password database sslmode ) → !PgConn PgErr
-( pg_connect_url url )                    → !PgConn PgErr     postgres://user:pw@host:port/db?sslmode=…
+( pg_connect host port user password database sslmode ) → !PgConn PgError
+( pg_connect_url url )                    → !PgConn PgError     postgres://user:pw@host:port/db?sslmode=…
 ( pg_connect_with dialer host port user password database sslmode ) / ( pg_connect_url_with dialer url )
-                                          → !PgConn PgErr     through a std/net NetDialer (a simulated network's)
-( pg_query conn sql )                     → !PgResult PgErr   simple protocol, scripts
-( pg_query_params conn sql params )       → !PgResult PgErr   ( Vec PgVal ) params
-( pg_query_many conn sql sets )           → !( Vec PgResult ) PgErr   ( Vec ( Vec PgVal ) ) sets:
+                                          → !PgConn PgError     through a std/net NetDialer (a simulated network's)
+( pg_query conn sql )                     → !PgResult PgError   simple protocol, scripts
+( pg_query_params conn sql params )       → !PgResult PgError   ( Vec PgVal ) params
+( pg_query_many conn sql sets )           → !( Vec PgResult ) PgError   ( Vec ( Vec PgVal ) ) sets:
                                             one run per set, all pipelined — one round trip
     PgVal: PgNull | PgInt i | PgFloat f | PgBool b | PgText String
          | PgBytes ( Vec u ) | PgTimestamp i (µs since 1970 UTC) | PgDate i (days since 1970)
@@ -213,13 +213,36 @@ API:
 ( pg_row_view r row col )  → ?( Slice u ) the raw cell, no copy
 ( pg_row_is_null r row col ) → b
 ( pg_result_cell r row col ) → String  ( pg_result_is_null r row col ) → b   (text view, as before)
-( pg_conn_lasterr conn ) → String   ( pg_conn_sqlstate conn ) → String
 ( pg_conn_ok conn ) → b   ( pg_conn_txn_status conn ) → i   ( pg_conn_tls conn ) → i
 ( pg_conn_set_stmt_cache conn n ) → v   ( pg_conn_stmt_count conn ) → i
-( pg_pool_new host port user password database sslmode cfg ) → ( Pool PgConn PgErr )
-( pg_pool_get pool ) → !( Pooled PgConn PgErr ) PgErr   ( pg_conn_reset conn ) → b
+( pg_pool_new host port user password database sslmode cfg ) → ( Pool PgConn PgError )
+( pg_pool_get pool ) → !( Pooled PgConn PgError ) PgError   ( pg_conn_reset conn ) → b
 ( pg_result_free r ) → v   ( pg_close conn ) → v      early releases
 ```
+
+### Errors
+
+A failed request answers with a `PgError`: `. e kind` says what failed, and
+the server's own words come with it. They belong to the request that failed,
+also when many fibers share the connection.
+
+```
+( pg_err_text e )  → String     `[23505] duplicate key value …`, or the message alone; one line,
+                                control characters in it replaced by spaces
+( pg_err_is e `23505` ) → b     the server gave this SQLSTATE
+( pg_err_info e )  → PgNotice   severity code message detail hint schema table column
+                                constraint, and position: the character of the SQL, from 1
+( pg_err_name e )  → s          the kind's name: `PgServerError`, `PgConnLost`, …
+( pg_err_retry e ) → PgRetry    whether the same work may be done again
+```
+
+`PgRetrySafe`: nothing of it was done (a serialization failure, a deadlock, no
+connection to be had, a connection lost before the request was sent); in a
+transaction, start again from its beginning.
+`PgRetryUnknown`: it, or a part of it, may have been done: the connection was
+lost after the request was sent (`PgConnLost`), other runs of a
+`pg_query_many` were committed, or a script, a `CALL` or a `DO` may have
+committed before it failed. `PgRetryNo`: it would fail the same way.
 
 A typed accessor answers `F` for NULL and for a value its type does not
 hold (`pg_row_i` of a text that is no integer); `pg_row_is_null` tells the
@@ -250,6 +273,14 @@ runs over.
 * A binary timestamptz is rendered in UTC by `pg_row_s` (the session's
   `TimeZone` is not applied); numeric, interval, arrays, json and the
   other types come as text.
+* With NURL 0.105.0 and older, TLS connections opened from several threads or
+  runtime workers at the same time can crash the program: the standard
+  library kept their TLS state in one unlocked table. It is fixed in NURL's
+  main branch, for the release after 0.105.0. Until then only a program that
+  opens its TLS connections one at a time is safe from it. A pool filled with
+  `pool_fill` before it is shared opens its first ones so, but a pool replaces
+  a lost connection when one is asked for, and after a restart of the server
+  several threads may ask at once.
 * TLS is the standard library's client: TLS 1.3 and 1.2, ECDHE over X25519
   and P-256, RSA and ECDSA P-256 / P-384 certificate chains.
 

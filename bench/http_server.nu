@@ -122,7 +122,7 @@ $ `packages/psql/src/pg.nu`
     ^ r
 }
 
-@ db_error PgErr e → HttpResponse { ^ ( response_text 500 ( pg_err_name e ) ) }
+@ db_error PgError e → HttpResponse { ^ ( response_text 500 ( pg_err_name e ) ) }
 
 // ── TechEmpower database tests ────────────────────────────────────────
 
@@ -130,12 +130,12 @@ $ `packages/psql/src/pg.nu`
 @ world_id Rng g → i { ^ + 1 ( rng_below g 10000 ) }
 
 // One World row's randomNumber.
-@ world_get PgConn c i id → !i PgErr {
+@ world_get PgConn c i id → !i PgError {
     : ( Vec PgVal ) ps ( vec_with_cap [PgVal] 1 )
     ( vec_push [PgVal] ps @ PgVal { PgInt id } )
     ?? ( pg_query_params c `SELECT id, randomnumber FROM world WHERE id = $1` ps ) {
-        T r → { ^ @ !i PgErr { T ?? ( pg_row_i r 0 1 ) { T v → v F → 0 } } }
-        F e → { ^ @ !i PgErr { F e } }
+        T r → { ^ @ !i PgError { T ?? ( pg_row_i r 0 1 ) { T v → v F → 0 } } }
+        F e → { ^ @ !i PgError { F e } }
     }
 }
 
@@ -177,7 +177,7 @@ $ `packages/psql/src/pg.nu`
 
 // The rows of `ids`, looked up one query each — all of them pipelined in
 // one round trip (pg_query_many) — their randomNumbers in order.
-@ worlds_get PgConn c ( Vec i ) ids → !( Vec i ) PgErr {
+@ worlds_get PgConn c ( Vec i ) ids → !( Vec i ) PgError {
     ?? ( pg_query_many c `SELECT id, randomnumber FROM world WHERE id = $1` ( world_params ids ) ) {
         T rs → {
             : i n ( vec_len [PgResult] rs )
@@ -187,9 +187,9 @@ $ `packages/psql/src/pg.nu`
                 ( vec_push [i] rns ?? ( pg_row_i ( vec_at [PgResult] rs k ) 0 1 ) { T v → v F → 0 } )
                 = k + k 1
             }
-            ^ @ !( Vec i ) PgErr { T rns }
+            ^ @ !( Vec i ) PgError { T rns }
         }
-        F e → { ^ @ !( Vec i ) PgErr { F e } }
+        F e → { ^ @ !( Vec i ) PgError { F e } }
     }
 }
 

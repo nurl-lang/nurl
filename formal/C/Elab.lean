@@ -223,6 +223,9 @@ def kRetost : List Nat := [114, 101, 116, 111, 115, 116]
 def kLkind : List Nat := [108, 107, 105, 110, 100]
 def kRetptr : List Nat := [114, 101, 116, 112, 116, 114]
 example : [kRetlend, kLkind, kRetptr] = ["retlend", "lkind", "retptr"].map bytesOf := by decide +kernel
+/-- `ret_borrow`: `1` where a function's result is a borrow on every call. -/
+def kRetBorrow : List Nat := [114, 101, 116, 95, 98, 111, 114, 114, 111, 119]
+example : kRetBorrow = bytesOf "ret_borrow" := by decide +kernel
 example : [kI64, kMain, kEmpty, kI8p, kString] = ["i64", "main", "", "i8*", "%String"].map enc ∧ [kSink, kKeeps, kRetOwned, kRetUnowned, kRviews, kDrops,
     kReallocs, kIreallocs, kMutates, kRetdyn, kRetAlias, kVholds, kRetclo] = ["sink", "keeps", "ret_owned", "ret_unowned", "rviews",
     "drops", "reallocs", "ireallocs", "mutates", "retdyn", "ret_alias", "vholds", "retclo"].map bytesOf := by decide +kernel
@@ -2974,11 +2977,11 @@ def viewVars (rvs : VTab) (body : List (List W)) (stat : W → Bool) (n : Nat) (
 /-- (the translator's `__lends_whole`, AGORA-1105) Does a function with
     summary `sm` hand back, on every call, a parameter or a part of one as
     a value of its own owning type (`ret_alias` with `retlend` and `lkind`,
-    no `retdyn`, not `__borrowed`)? Its result is a borrow in A2
-    (`fnElab`). -/
+    no `retdyn`, not `__borrowed`; AGORA-1664: or `ret_borrow=1` for
+    `ret_alias`)? Its result is a borrow in A2 (`fnElab`). -/
 def lendsWholeB (sm : Summary) : Bool :=
-  (sm.val kRetAlias).isSome && !borrowedB sm && sm.val kRetdyn != some [49] &&
-    (sm.val kRetlend).isSome && !((sm.val kLkind).getD []).isEmpty
+  ((sm.val kRetAlias).isSome || sm.val kRetBorrow == some [49]) && !borrowedB sm && sm.val kRetdyn != some [49] &&
+    ((sm.val kRetlend).isSome || sm.val kRetBorrow == some [49]) && !((sm.val kLkind).getD []).isEmpty
 
 /-- The lines of the body that may add a variable to `__views_of`'s set,
     in order, each as the variable it adds and the variables its words name
@@ -4476,32 +4479,15 @@ def argsOfN (prog : List CoreFn) (tops : List (List W)) (k : Nat) (want : Bool) 
     go 0 ops 0
   | none => none
 
-/-- (AGORA-1304, the translator's `__payload_taken`) Is variable `k`, of a
-    type that has something to release (`releasesB`), named by exactly one
-    statement but the `let` that binds it (a word `v<k>` or `v<k>/…`, or
-    `drop k`), and does that one move it whole: into another binding
-    (`let j use vk`, `assign vj use vk`; not a `: ~` cursor `j`, which
-    borrows it) or into an option's or a result's literal
-    (`let j agg T 1 vk`)? (AGORA-1326) Or is the last statement naming it
-    a call handing it whole, once, to a parameter taken over (a `sink`),
-    and every statement before it a call lending it whole (`argsOfN`), with
-    no `drop k`? nurlc moves such a payload out of its enum (its own slot,
-    its drop flag set down at the call), A2's match by value. -/
-def payloadTakenB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List W))
-    (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
-  releasesB tyls (tyD rvars k kEmpty) &&
-  let named := body.filter fun l =>
-    (match l with
-     | w0 :: w1 :: _ => w0 == kDrop && idOf w1 == some k
-     | _ => false) || l.any fun w => rootOf w == some k
-  let sunk := match named.reverse with
-    | l :: before => argsOfN prog tops k true l == some 1 &&
-        before.all fun b => match argsOfN prog tops k false b with
-          | some n => n ≥ 1
-          | none => false
-    | [] => false
-  sunk || match named with
-  | [[w0, w1, w2, w3]] =>
+/-- (the translator's `__moves_whole`) Does statement `l` move variable `k`
+    whole, and name it nowhere else: into another binding (`let j use vk`,
+    `assign vj use vk`; not a `: ~` cursor `j`, which borrows it), into a
+    literal (`let j agg T 1 vk`), or (AGORA-1644) back to the caller
+    (`ret vk`)? -/
+def movesWholeB (rvars : VTab) (k : Nat) (l : List W) : Bool :=
+  match l with
+  | [w0, w1] => (w0 == kRet || w0 == kRetnx) && vref w1 == some k
+  | [w0, w1, w2, w3] =>
     -- (…but not a `: ~` cursor bound to it, `let j use vk` of a named
     -- mutable `j`: a borrow of it, as `rhsS` binds one, the option left whole)
     let cur := w0 == kLet &&
@@ -4514,9 +4500,35 @@ def payloadTakenB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List
        | some (_, kk, _, _) => kk == 0 || kk == 1
        | none => false)
     (w0 == kLet || w0 == kAssign) && w2 == kUse && vref w3 == some k && !cur
-  | [w0 :: _ :: w2 :: w3 :: w4 :: w5 :: _] =>
-    w0 == kLet && w2 == kAgg && w3 == kT && w4 == kOne && vref w5 == some k
+  | w0 :: _ :: w2 :: _ :: n :: ops =>
+    w0 == kLet && w2 == kAgg && match natOf n with
+      | some m =>
+        let os := (ops.take m).filter fun w => rootOf w == some k
+        os.length == 1 && os.all fun w => vref w == some k
+      | none => false
   | _ => false
+
+/-- (AGORA-1304, the translator's `__payload_taken`) Is variable `k`, of a
+    type that has something to release (`releasesB`), taken over whole by
+    the last statement naming it (a word `v<k>` or `v<k>/…`, or `drop k`): a
+    move (`movesWholeB`), or (AGORA-1326) a call handing it whole, once, to a
+    parameter taken over (a `sink`); and is every statement before it but
+    the `let` that binds it a call lending it whole (`argsOfN`)? nurlc moves
+    such a payload out of its enum (its own slot, its drop flag set down
+    there), A2's match by value. -/
+def payloadTakenB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List W))
+    (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
+  releasesB tyls (tyD rvars k kEmpty) &&
+  let named := body.filter fun l =>
+    (match l with
+     | w0 :: w1 :: _ => w0 == kDrop && idOf w1 == some k
+     | _ => false) || l.any fun w => rootOf w == some k
+  match named.reverse with
+  | l :: before => (movesWholeB rvars k l || argsOfN prog tops k true l == some 1) &&
+      before.all fun b => match argsOfN prog tops k false b with
+        | some n => n ≥ 1
+        | none => false
+  | [] => false
 
 /-- (AGORA-1187, the translator's `__payload_lent`) Is variable `k` an
     option's or a result's payload a match lends: bound by `let k payload vY
@@ -4881,7 +4893,14 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
                   | some _ => pure (x, cp, [])
                   | none => M.fail
                 else pure (x, cp, []))
-            let vs := vcs.map (·.1)
+            -- (AGORA-1644) the last fields a literal leaves out are zero:
+            -- numbers of its own; any other left out is not translated
+            let miss := match fieldsOf c.cl.tyls (tyD c.rvars d kEmpty) with
+              | some fs => fs.drop k
+              | none => []
+            if !miss.all (fun f => intTy f.2) then M.fail else do
+            let pad ← miss.mapM fun _ => M.litTemp
+            let vs := vcs.map (·.1) ++ pad
             match vs, vs.reverse with
             | v0 :: _, last :: init => do
               let (pre, acc) ← pairUp init.dropLast last
@@ -6303,6 +6322,11 @@ the program's may be named `log`. -/
 /-- `ffi`: the summary key of a foreign function. -/
 def kFfi : List Nat := [102, 102, 105]
 example : kFfi = bytesOf "ffi" := by decide +kernel
+
+/-- `ffi_writes`: a foreign function's declaration lets it write through an
+    argument. -/
+def kFfiWrites : List Nat := [102, 102, 105, 95, 119, 114, 105, 116, 101, 115]
+example : kFfiWrites = bytesOf "ffi_writes" := by decide +kernel
 
 /-- `body_done`: the summary key of a function nurlc holds a body of. -/
 def kFfiBodyDone : List Nat := [98, 111, 100, 121, 95, 100, 111, 110, 101]
@@ -8092,11 +8116,16 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
   -- refuses it)
   if slice && rp.isSome && !wordsBelow rp fn.np then none
   let rpAny := slice && (List.range fn.np).any (numIn rp)
-  let viaLk := (sm.val kRetAlias).isSome || (slice && (sm.val kRetlend).isSome) || rdyn
+  -- (AGORA-1664: `ret_borrow=1`, a borrow on every call, whatever else the
+  -- summary names: `rc_get`'s, a part of what a handle holds)
+  -- (of a parameter: `lkind` says which. One of a global's value has none:
+  -- its body's check says whose it is, and no stub says it, `fnStubElab`)
+  let rbor := sm.val kRetBorrow == some [49] && (sm.val kLkind).isSome
+  let viaLk := (sm.val kRetAlias).isSome || (slice && (sm.val kRetlend).isSome) || rdyn || rbor
   let lentRes := own && (viaLk || rpAny)
   let lk := (sm.val kLkind).getD []
   if lentRes && startsB fn.name closureB then none
-  if lentRes && viaLk && (((sm.val kRetlend).isNone && !rdyn) || lk.isEmpty) then none
+  if lentRes && viaLk && (((sm.val kRetlend).isNone && !rdyn && !rbor) || lk.isEmpty) then none
   let lends : List (Nat × Kind) :=
     if lentRes then
       ((List.range fn.np).filter fun j =>
@@ -8306,6 +8335,22 @@ def svrHolds (sm : Summary) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) :=
   | .fn _ _ => []
   | _ => (svrKs sm fn).map fun k => (k, Kind.view)
 
+/-- (AGORA-1664, the translator's `__may_lend`) The parameters, no numbers,
+    that a function's result may lend, its summary says (`lkind`, a digit
+    each, 0 never). -/
+def mayLend (sm : Summary) (fn : CoreFn) : List Nat :=
+  (((sm.val kLkind).getD []).zipIdx.filter fun e =>
+    e.1 != 48 && decide (e.2 < fn.np) && !intTy (tyD fn.rvars e.2 kEmpty)).map (·.2)
+
+/-- (AGORA-1664, the translator's `__lk_holds`) What an owned result of a
+    stub holds where its type holds a view and its summary names nothing it
+    holds, but names the parameters it may lend (`lkind`: `slice_sub`'s
+    option of a slice of its argument): a view of each. -/
+def lkHolds (sm : Summary) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) :=
+  match rt with
+  | .fn _ _ => []
+  | _ => if !rt.holdsView then [] else (mayLend sm fn).map fun j => (j, Kind.view)
+
 /-- A function of the subset as A2's `Fn` (`__fn_init`, `__lean`): its
     variables, parameters and result numbers, buffers, views or closures
     (`tyOf`); a closure's code by `cloFnElab`. -/
@@ -8469,6 +8514,75 @@ def stubCallind (cl : CloTab) (fn : CoreFn) (views : List Nat) (tv : List Nat) (
     | _ => none
   | _ => none
 
+/-- (AGORA-1187) Does a value of this type hold a closure anywhere: a
+    closure, or one inside a `Vec`, a slice, a struct, an enum, a share, a
+    lock, a cell, a destructor type or a recursive type. -/
+def tyHoldsClo : Ty → Bool
+  | .fn _ _ => true
+  | .vec t => tyHoldsClo t
+  | .slice t => tyHoldsClo t
+  | .prod a b => tyHoldsClo a || tyHoldsClo b
+  | .sum a b => tyHoldsClo a || tyHoldsClo b
+  | .arc t => tyHoldsClo t
+  | .lk t => tyHoldsClo t
+  | .cell t => tyHoldsClo t
+  | .dtor _ t => tyHoldsClo t
+  | .rguard t => tyHoldsClo t
+  | .mus a b => tyHoldsClo a || tyHoldsClo b
+  | .mup a b => tyHoldsClo a || tyHoldsClo b
+  | .int => false
+  | .rv => false
+
+/-- The parts of a name around each `__`, the first excluded (an instance's
+    type arguments, as `__plain_callee` splits them). -/
+def instParts : List Nat → List Nat → List (List Nat)
+  | 95 :: 95 :: cs, cur => cur.reverse :: instParts cs []
+  | c :: cs, cur => instParts cs (c :: cur)
+  | [], cur => [cur.reverse]
+
+example : instParts (bytesOf "sort_by__String__i64") [] = ["sort_by", "String", "i64"].map bytesOf ∧
+    instParts (bytesOf "fork") [] = [bytesOf "fork"] := by decide +kernel
+
+/-- (AGORA-1644, the translator's `__plain_callee`) Is `f`, no function of
+    the program's (`sm`: its summary), one that calls the program back only
+    through the closures it is handed: a foreign one (`ffi`), or the
+    library's whose summary finished its body, no generic's instance or one
+    over numbers and `String`s alone? -/
+def plainCalleeB (sm : Summary) (f : W) : Bool :=
+  sm.val kFfi == some [49] ||
+    (sm.val kBodyDone == some [49] &&
+      ((instParts (wordOf f) []).drop 1).all fun w => intTyB w || w == [83, 116, 114, 105, 110, 103])
+
+example : [83, 116, 114, 105, 110, 103] = bytesOf "String" := by decide +kernel
+
+/-- (the translator's `__left_out_nothru`) Does a call of `f`, one of
+    `plainCalleeB`, with operands `ops`, change nothing through a borrow of
+    the caller's: a foreign one whose declaration says it writes to none of
+    its arguments (no `ffi_writes`), or one that moves no element's buffer
+    (`ireallocs`) and is handed, at each parameter it changes, a buffer of
+    the frame's own (`own`)? -/
+def leftOutNoThruB (sm : Summary) (own : W → Bool) (ops : List W) : Bool :=
+  if sm.val kFfi == some [49] then (sm.val kFfiWrites).isNone
+  else (sm.val kIreallocs).isNone &&
+    [kMutates, kReallocs, kDrops, kInout].all fun key =>
+      wordsBelow (sm.val key) ops.length &&
+        (ops.zipIdx).all fun e => !sumHasWord sm key e.2 || own e.1
+
+/-- The interfaces of the closures among the operands `ops` of a call of one
+    of `plainCalleeB`: the callees it may have through them. None where an
+    operand's type is not read, or holds a closure deeper. -/
+def leftOutSigmas (cl : CloTab) (fn : CoreFn) (views tv : List Nat) (ffi : Bool) : List W → List Nat → Option (List Nat)
+  | [], cs => some cs
+  | op :: ops, cs =>
+    match vref op with
+    | none => leftOutSigmas cl fn views tv ffi ops cs
+    | some k =>
+      if ffi || intTy (tyD fn.rvars k kEmpty) then leftOutSigmas cl fn views tv ffi ops cs
+      else match vlOf cl fn.rvars views [] k tv with
+        | some (.fn [σ] _) => leftOutSigmas cl fn views tv ffi ops (stubAdd cs σ)
+        | some t => if tyHoldsClo t then none else leftOutSigmas cl fn views tv ffi ops cs
+        | none => none
+
 /-- A call of `f`, in a stub's body (`stubRv`): a function of the program
     is among the callees; a library call is classed as `__stub_rv` classes
     it. -/
@@ -8585,7 +8699,21 @@ def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : Cl
           | ch => ch.all fun o => match vref o with
             | some v => ownFreshCore prog tops (startsB fn.name closureB) fn.np (sumOf tops fn.name) fn.rvars fn.body 3 v
             | none => false
-        let r := stubCall tops names f callees thru own
+        let r := match stubCall tops names f callees thru own with
+          | some q => some q
+          -- (AGORA-1644) one outside the program that calls it back through
+          -- its closures alone: a completion runs it in place, and what it
+          -- may change through a borrow is this body's change
+          | none =>
+            let sm := sumOf tops f
+            if !plainCalleeB sm f then none
+            else
+              let ops := rest'.drop 1
+              let ownB := fun (o : W) => match vref o with
+                | some v => ownFreshCore prog tops (startsB fn.name closureB) fn.np (sumOf tops fn.name) fn.rvars fn.body 3 v
+                | none => false
+              (leftOutSigmas cl fn views tv (sm.val kFfi == some [49]) ops callees).map fun cs =>
+                (cs, thru || !leftOutNoThruB sm ownB ops)
         -- (AGORA-1351) a push into a borrow is a change through it
         if prefixN vecPushB (wordOf f) && (indexOf names f).isNone then
           match rest' with
@@ -8656,25 +8784,6 @@ def stubScan (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : 
     match stubLine tops prog names cl fn views tv l callees thru with
     | some (c2, t2) => stubScan tops prog names cl fn views tv ls c2 t2
     | none => none
-
-/-- (AGORA-1187) Does a value of this type hold a closure anywhere: a
-    closure, or one inside a `Vec`, a slice, a struct, an enum, a share, a
-    lock, a cell, a destructor type or a recursive type. -/
-def tyHoldsClo : Ty → Bool
-  | .fn _ _ => true
-  | .vec t => tyHoldsClo t
-  | .slice t => tyHoldsClo t
-  | .prod a b => tyHoldsClo a || tyHoldsClo b
-  | .sum a b => tyHoldsClo a || tyHoldsClo b
-  | .arc t => tyHoldsClo t
-  | .lk t => tyHoldsClo t
-  | .cell t => tyHoldsClo t
-  | .dtor _ t => tyHoldsClo t
-  | .rguard t => tyHoldsClo t
-  | .mus a b => tyHoldsClo a || tyHoldsClo b
-  | .mup a b => tyHoldsClo a || tyHoldsClo b
-  | .int => false
-  | .rv => false
 
 /-- (AGORA-1303, the translator's `__clo_param_sigma`) The interfaces of
     the parameters (`0 … np-1`) whose type is a closure of class `any` and
@@ -8872,8 +8981,15 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     match acc with
     | .skip => .letcall 0 g [] .skip
     | _ => .seq (.letcall 0 g [] .skip) acc) s0
+  let rh := lends ++ retHolds sm params rt ++ svrHolds sm fn rt
+  let rh := freeHolds own rt (if own && rh.isEmpty then lkHolds sm fn rt else rh)
+  -- (AGORA-1664, the translator's `__may_lend`) an owned result that lends
+  -- and holds nothing, where the summary says it may lend a parameter, or
+  -- that it is a borrow of something else (`ret_borrow=1`): what a caller
+  -- keeps of it the term would not see, so no stub says it
+  if own && rh.isEmpty && (!(mayLend sm fn).isEmpty || sm.val kRetBorrow == some [49]) then none
   pure ({ params := params, resTy := rt, resOwn := own, lends := lends,
-          rholds := freeHolds own rt (lends ++ retHolds sm params rt ++ svrHolds sm fn rt),
+          rholds := rh,
           outHolds := oh, body := .seq s .panic, nvars := 0 }, [])
 
 /-- Drop exactly `n` elements, or fail if there are fewer. -/
