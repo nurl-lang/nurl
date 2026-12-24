@@ -25,6 +25,8 @@ All notable changes to the `nurllama` package.
   placeholder (`<|image_pad|>`) no longer has every request with an image
   refused: the placeholders of the images are told from the word.
 - A panic while the vision tower reads an image no longer leaves it locked.
+- A file uploaded to the web chat is a PNG or a JPEG by its bytes, not by the
+  label it came with.
 
 ## [0.46.14] — 2026-12-23
 
