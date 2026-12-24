@@ -20,7 +20,8 @@ import subprocess
 import sys
 import tempfile
 
-ENGINES = {"tier8": {}, "tier8-nobmi2": {"NURL_NWASM_BMI2": "0"}, "tier7": {"NURL_NWASM_RJIT": "0"},
+os.environ["NURL_NWASM_TIER"] = "0"  # code from the first call on, except where an engine says otherwise
+ENGINES = {"tier8": {}, "tier8-nobmi2": {"NURL_NWASM_BMI2": "0"}, "mixed": {"NURL_NWASM_TIER": "2"}, "tier7": {"NURL_NWASM_RJIT": "0"},
            "tier7-checks": {"NURL_NWASM_GUARD": "0"}, "interp": {"NURL_NWASM_JIT": "0"}}
 
 # The suite names traps as the reference interpreter does, nwasm as wasmtime.
