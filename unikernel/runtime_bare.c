@@ -1709,7 +1709,14 @@ long long nurl_bare_timer_ms(void) {
  * key on a machine nobody can log into, and a weak key that reports
  * success is precisely the hole a "later TODO" leaves behind.
  *
- * Returns 1 or does not return. */
+ * Returns 1 or does not return. Who can do without (a hash table that
+ * searches instead) asks nurl_rand_ready first: a draw of no bytes, which
+ * a platform with no source answers with -1. */
+long long nurl_rand_ready(void) {
+    unsigned char none;
+    return getrandom(&none, 0, 0) < 0 ? 0 : 1;
+}
+
 long long nurl_rand_fill(unsigned char *buf, long long n) {
     if (!buf || n <= 0) return 0;
     unsigned long want = (unsigned long)n, got = 0;

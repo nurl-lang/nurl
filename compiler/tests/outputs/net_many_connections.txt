@@ -3,6 +3,7 @@ LINK OK
 EXIT 0
 OUTPUT
 next timeouts: 0 wrong
+any order: 0 wrong
 connections that read their own: 300
 the same four-tuple: refused
 another port there: taken

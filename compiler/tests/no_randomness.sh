@@ -11,7 +11,8 @@
 #  with randomness that comes later it has them from its next rebuild on. So do
 #  the names of a zip archive, from when it is opened, and the connections of a TCP
 #  stack. The corpus programs of the list below print the same in every case:
-#  with every draw failing, and with the first 1, 2, 3, 7 and 40 failing.
+#  with every draw failing, with the first 1, 2, 3, 7 and 40 failing, and on a
+#  machine that has no source at all, where a draw would halt it.
 #
 #  Linux with clang; elsewhere it says so and passes.
 # ============================================================
@@ -34,7 +35,10 @@ fails=0
 cat > "$WORK/rand.c" <<'EOF'
 #include <stdlib.h>
 long long __real_nurl_rand_fill(unsigned char *buf, long long n);
+/* RAND_NONE: a machine without a source, which a draw would halt */
+long long __wrap_nurl_rand_ready(void) { return getenv("RAND_NONE") == 0; }
 long long __wrap_nurl_rand_fill(unsigned char *buf, long long n) {
+    if (getenv("RAND_NONE")) abort();
     static long long asked;
     const char *f = getenv("RAND_FAILS");
     long long fail = f ? atoll(f) : 0;
@@ -57,7 +61,7 @@ for t in dict_basic json_object_many_members zip_find_many_entries net_many_conn
     NURL_STDLIB="$ROOT" "$NURLC" "$SCRIPT_DIR/$t.nu" > "$WORK/$t.ll" 2> "$WORK/err" || {
         echo "no_randomness: $t does not compile"; head -5 "$WORK/err"; exit 1
     }
-    cc "$WORK/$t.ll" "$WORK/rand.o" "$WORK/rt.o" -Wl,--wrap=nurl_rand_fill -o "$WORK/$t" "${libs[@]}"
+    cc "$WORK/$t.ll" "$WORK/rand.o" "$WORK/rt.o" -Wl,--wrap=nurl_rand_fill,--wrap=nurl_rand_ready -o "$WORK/$t" "${libs[@]}"
     RAND_FAILS=0 "$WORK/$t" > "$WORK/want" 2>&1 || { echo "  $t FAIL — with randomness"; fails=$((fails + 1)); continue; }
     for n in -1 1 2 3 7 40; do
         if ! RAND_FAILS=$n "$WORK/$t" > "$WORK/got" 2>&1 || ! cmp -s "$WORK/want" "$WORK/got"; then
@@ -66,6 +70,11 @@ for t in dict_basic json_object_many_members zip_find_many_entries net_many_conn
             fails=$((fails + 1))
         fi
     done
+    if ! RAND_NONE=1 "$WORK/$t" > "$WORK/got" 2>&1 || ! cmp -s "$WORK/want" "$WORK/got"; then
+        echo "  $t FAIL — on a machine without a source"
+        diff "$WORK/want" "$WORK/got" | head -5
+        fails=$((fails + 1))
+    fi
 done
 
 if [ "$fails" -ne 0 ]; then echo "no_randomness: $fails FAILED"; exit 1; fi

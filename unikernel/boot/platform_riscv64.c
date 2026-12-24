@@ -523,7 +523,8 @@ int nanosleep(const void *req, void *rem) {
  * The rule stays absolute: no source is a panic, never a fallback.
  * A machine started without `-device virtio-rng-device` is told so by
  * name, because "your TLS handshake failed" is a much worse way to
- * learn it than "this machine has no entropy device".
+ * learn it than "this machine has no entropy device". A draw of no
+ * bytes asks whether there is a source: 0, or -1 for none.
  */
 int virtio_rng_start(const u64 *bases, int n);
 long long virtio_rng_read(void *dst, unsigned long len);
@@ -533,7 +534,9 @@ long long getrandom(void *buf, unsigned long len, unsigned int flags) {
     unsigned long done = 0;
     (void)flags;
 
-    if (!virtio_rng_start(facts.dev_base, facts.devices))
+    int source = virtio_rng_start(facts.dev_base, facts.devices);
+    if (!source && len == 0) return -1;
+    if (!source)
         pf_panic("no entropy source on this machine — RISC-V's seed CSR "
                  "(Zkr) is optional and absent here, and no virtio-rng "
                  "device was found. Start the guest with "

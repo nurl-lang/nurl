@@ -1120,6 +1120,7 @@ int nanosleep(const void *req, void *rem) {
 
 /* ── entropy ─────────────────────────────────────────────────────── */
 
+/* A draw of no bytes asks whether there is a source: 0, or -1 for none. */
 long long getrandom(void *buf, unsigned long len, unsigned int flags) {
     u32 a, b, c, d;
     unsigned char *p = (unsigned char *)buf;
@@ -1127,6 +1128,7 @@ long long getrandom(void *buf, unsigned long len, unsigned int flags) {
     (void)flags;
 
     cpuid(1, &a, &b, &c, &d);
+    if (!(c & (1u << 30)) && len == 0) return -1;
     if (!(c & (1u << 30)))
         pf_panic("no RDRAND on this vCPU and no virtio-rng — refusing to "
                  "generate keys");

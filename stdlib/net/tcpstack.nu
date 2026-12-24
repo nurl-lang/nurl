@@ -50,9 +50,7 @@ $ `stdlib/net/pktbuf.nu`
 $ `stdlib/net/stack.nu`
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/core/box.nu`
-$ `stdlib/std/hashmap.nu`
 $ `stdlib/std/hash_keyed.nu`
-$ `stdlib/std/heap.nu`
 
 // ── rx outcomes ──────────────────────────────────────────────────
 //
@@ -103,8 +101,8 @@ $ `stdlib/std/heap.nu`
 
 // ── the connection table ─────────────────────────────────────────
 //
-// A flat vector with a free list, a map from the four-tuple to the index, and
-// a heap of the connections' deadlines: what a frame or a tick costs does not
+// A flat vector with a free list, hash chains by the four-tuple through the
+// connections themselves, and a heap of their deadlines: what a frame or a tick costs does not
 // grow with the connections that have nothing to do. Connections are identified to the
 // caller by INDEX, not by pointer: an index stays valid across a
 // reallocation and can cross the FFI boundary as an integer, which is
@@ -122,17 +120,13 @@ $ `stdlib/std/heap.nu`
     b used
     b passive  // arrived through a listener
     i listener  // the listener in whose `pending` it waits, or -1
-    i armed  // the deadline its entry in `timers` stands for, 0 when it has none
+    i armed  // the time it stands in `timers` for, 0 when it does not
+    i place  // where in `timers`, -1 for nowhere
+    i chained  // the next one of its hash chain, as its number + 1, 0 for none
 }
 
 // One end and the other, each `ip << 16 | port`.
 : ConnKey { i local i remote }
-
-// Connection `conn` (as of its generation `gen`) may have something to do at
-// `at`. An entry counts while `at` is what the connection has in `armed`; a
-// deadline that moved away leaves its entry, and what is due is looked up
-// again when that one's time comes.
-: ConnTimer { i at i conn i gen }
 
 : TListener {
     i local_ip
@@ -147,9 +141,8 @@ $ `stdlib/std/heap.nu`
     NetStack net
     ( Vec ( Box TConn ) ) conns  // a block each, so a slot's address stays put
     ( Vec i ) free  // the slots of `conns` not in use
-    ( HashMap ConnKey i ) by_key
-    b keyed  // `by_key` has them all: the process has a hash key
-    ( Heap ConnTimer ) timers
+    ( Vec i ) chains  // the first of each hash chain, written as `chained`; empty while the process has no hash key
+    ( Vec i ) timers  // the connections that wait for a time, a heap by `armed`
     ( Vec ( Box TListener ) ) listeners
     i iss  // initial send sequence, advanced per connection
     i ephemeral  // next ephemeral local port
@@ -183,9 +176,8 @@ $ `stdlib/std/heap.nu`
     = . ts net ( NetStack_share net )
     = . ts conns ( vec_new [( Box TConn )] )
     = . ts free ( vec_new [i] )
-    = . ts by_key ( map_new [ConnKey i] )
-    = . ts keyed F
-    = . ts timers ( heap_new [ConnTimer] )
+    = . ts chains ( vec_new [i] )
+    = . ts timers ( vec_new [i] )
     = . ts listeners ( vec_new [( Box TListener )] )
     = . ts iss iss_seed
     = . ts ephemeral 49152
@@ -228,27 +220,42 @@ $ `stdlib/std/heap.nu`
             = . c tcb ( tcb_new )
             = . c listener -1
             = . c passive F
-            = . c armed 0
             ^ k
         }
         F _ → {}
     }
     : i n ( vec_len [( Box TConn )] . ts conns )
-    : ( Box TConn ) cb ( box_new [TConn] @ TConn { ( tcb_new ) 0 0 0 0 1 T F -1 0 } )
+    : ( Box TConn ) cb ( box_new [TConn] @ TConn { ( tcb_new ) 0 0 0 0 1 T F -1 0 -1 0 } )
     ( vec_push [( Box TConn )] . ts conns cb )
     ^ n
 }
 
-// ── the map ──────────────────────────────────────────────────────
+// ── by four-tuple ────────────────────────────────────────────────
 
 @ __ck_end i ip i port → i { ^ | << ip 16 port }
 
+@ __conn_is * TConn c ConnKey k → b {
+    ^ && == ( __ck_end . c remote_ip . c remote_port ) . k remote == ( __ck_end . c local_ip . c local_port ) . k local
+}
+
+@ __conn_key * TConn c → ConnKey {
+    ^ @ ConnKey { ( __ck_end . c local_ip . c local_port ) ( __ck_end . c remote_ip . c remote_port ) }
+}
+
+// (The peer chooses its half: the hash is the process's own.)
+@ __ck_chain * TcpStackImpl ts ConnKey k → i {
+    ^ & ( hash_untrusted_int ^^ . k remote * . k local -7046029254386353131 ) - ( vec_len [i] . ts chains ) 1
+}
+
 @ __ck_find * TcpStackImpl ts ConnKey k → i {
-    ? ! . ts keyed { ^ ( __ck_scan ts k ) } {}
-    ^ ?? ( map_get [ConnKey i] . ts by_key k \ ConnKey x → i { ^ ( __ck_hash x ) } \ ConnKey a ConnKey b → b { ^ ( __ck_eq a b ) } ) {
-        T idx → idx
-        F _ → -1
+    ? == ( vec_len [i] . ts chains ) 0 { ^ ( __ck_scan ts k ) } {}
+    : ~ i at ( vec_at [i] . ts chains ( __ck_chain ts k ) )
+    ~ > at 0 {
+        : *TConn c ( __tconn_ptr ts - at 1 )
+        ? ( __conn_is c k ) { ^ - at 1 } {}
+        = at . c chained
     }
+    ^ -1
 }
 
 // Without a hash key every connection is looked at.
@@ -257,47 +264,92 @@ $ `stdlib/std/heap.nu`
     : ~ i idx 0
     ~ < idx n {
         : *TConn c ( __tconn_ptr ts idx )
-        ? && . c used ( __ck_eq ( __conn_key c ) k ) { ^ idx } {}
+        ? && . c used ( __conn_is c k ) { ^ idx } {}
         = idx + idx 1
     }
     ^ -1
 }
 
-// (The peer chooses its half: the hash is the process's own.)
-@ __ck_hash ConnKey k → i { ^ ( hash_untrusted_int ^^ . k remote * . k local -7046029254386353131 ) }
-
-@ __ck_eq ConnKey a ConnKey b → b { ^ && == . a remote . b remote == . a local . b local }
-
-@ __conn_key * TConn c → ConnKey {
-    ^ @ ConnKey { ( __ck_end . c local_ip . c local_port ) ( __ck_end . c remote_ip . c remote_port ) }
-}
-
 // Connection `idx` has its four-tuple, which no other has: segments find it from
-// here on. Where the system had no randomness for the process's hash key, all
-// go into the map as soon as it has.
+// here on. There are as many chains as the table has slots, or up to twice as
+// many. Where the system had no randomness for the process's hash key, they
+// are made as soon as it has.
 @ __conn_named * TcpStackImpl ts i idx → v {
-    ? . ts keyed { ( __ck_put ts idx ) ^ } {}
-    ? ! ( hash_untrusted_ready ) { ^ } {}
-    = . ts keyed T
     : i n ( vec_len [( Box TConn )] . ts conns )
+    ? <= n ( vec_len [i] . ts chains ) { ( __ck_link ts idx ) ^ } {}
+    ? ! ( hash_untrusted_ready ) { ^ } {}
+    = . ts chains ( vec_zeroed [i] ( alloc_grow_pow2 0 n 8 ) )
     : ~ i k 0
     ~ < k n {
         : *TConn c ( __tconn_ptr ts k )
-        ? . c used { ( __ck_put ts k ) } {}
+        ? . c used { ( __ck_link ts k ) } {}
         = k + k 1
     }
 }
 
-@ __ck_put * TcpStackImpl ts i idx → v {
-    : ConnKey k ( __conn_key ( __tconn_ptr ts idx ) )
-    : ?i _old ( map_set [ConnKey i] . ts by_key k idx \ ConnKey x → i { ^ ( __ck_hash x ) } \ ConnKey a ConnKey b → b { ^ ( __ck_eq a b ) } )
+@ __ck_link * TcpStackImpl ts i idx → v {
+    : *TConn c ( __tconn_ptr ts idx )
+    : i chain ( __ck_chain ts ( __conn_key c ) )
+    = . c chained ( vec_at [i] . ts chains chain )
+    ( vec_put [i] . ts chains chain + idx 1 )
+}
+
+@ __ck_unlink * TcpStackImpl ts i idx → v {
+    ? == ( vec_len [i] . ts chains ) 0 { ^ } {}
+    : *TConn c ( __tconn_ptr ts idx )
+    : i chain ( __ck_chain ts ( __conn_key c ) )
+    : ~ i at ( vec_at [i] . ts chains chain )
+    ? == at + idx 1 { ( vec_put [i] . ts chains chain . c chained ) ^ } {}
+    ~ > at 0 {
+        : *TConn before ( __tconn_ptr ts - at 1 )
+        = at . before chained
+        ? == at + idx 1 { = . before chained . c chained ^ } {}
+    }
 }
 
 // ── the timers ───────────────────────────────────────────────────
+//
+// A binary heap of the connections by `armed`, each knowing its place, so one
+// that ends takes its entry along. `armed` is never past the connection's
+// deadline; a deadline that has moved away is looked at when that time comes.
 
-@ __ct_cmp ConnTimer a ConnTimer b → i {
-    ? != . a at . b at { ^ ? < . a at . b at -1 1 } {}
-    ^ - . a conn . b conn
+@ __timer_before * TcpStackImpl ts i a i b → b {
+    : i x . ( __tconn_ptr ts a ) armed
+    : i y . ( __tconn_ptr ts b ) armed
+    ^ ? != x y < x y < a b
+}
+
+@ __timer_put * TcpStackImpl ts i at i idx → v {
+    ( vec_put [i] . ts timers at idx )
+    : *TConn c ( __tconn_ptr ts idx )
+    = . c place at
+}
+
+// Connection `idx` belongs at `from` or nearer the first; those it passes move
+// down.
+@ __timer_up * TcpStackImpl ts i idx i from → v {
+    : ~ i at from
+    : ~ b going T
+    ~ && going > at 0 {
+        : i up / - at 1 2
+        : i above ( vec_at [i] . ts timers up )
+        ? ( __timer_before ts idx above ) { ( __timer_put ts at above ) = at up } { = going F }
+    }
+    ( __timer_put ts at idx )
+}
+
+// … at `from` or farther from the first; those it passes move up.
+@ __timer_down * TcpStackImpl ts i idx i from → v {
+    : i n ( vec_len [i] . ts timers )
+    : ~ i at from
+    : ~ b going T
+    ~ && going < + * at 2 1 n {
+        : ~ i down + * at 2 1
+        ? && < + down 1 n ( __timer_before ts ( vec_at [i] . ts timers + down 1 ) ( vec_at [i] . ts timers down ) ) { = down + down 1 } {}
+        : i below ( vec_at [i] . ts timers down )
+        ? ( __timer_before ts below idx ) { ( __timer_put ts at below ) = at down } { = going F }
+    }
+    ( __timer_put ts at idx )
 }
 
 // After anything that may have moved a deadline of connection `idx` closer.
@@ -305,30 +357,25 @@ $ `stdlib/std/heap.nu`
     : *TConn c ( __tconn_ptr ts idx )
     ? ! . c used { ^ } {}
     : i d ( tcb_deadline . c tcb )
-    ? && != d 0 || == . c armed 0 < d . c armed {
-        = . c armed d
-        ( heap_push [ConnTimer] . ts timers @ ConnTimer { d idx . c gen } \ ConnTimer a ConnTimer b → i { ^ ( __ct_cmp a b ) } )
-    } {}
+    ? || == d 0 && >= . c place 0 <= . c armed d { ^ } {}
+    = . c armed d
+    ? < . c place 0 { ( vec_push [i] . ts timers idx ) = . c place - ( vec_len [i] . ts timers ) 1 } {}
+    ( __timer_up ts idx . c place )
 }
 
-// Take the first entry off the heap: its connection, which has none then, or
-// -1 when the entry had been passed over.
-@ __timer_take * TcpStackImpl ts → i {
-    ?? ( heap_pop [ConnTimer] . ts timers \ ConnTimer a ConnTimer b → i { ^ ( __ct_cmp a b ) } ) {
-        T t → {
-            : *TConn c ( __tconn_ptr ts . t conn )
-            ? && && . c used == . c gen . t gen == . c armed . t at {
-                = . c armed 0
-                ^ . t conn
-            } {}
-        }
-        F _ → {}
-    }
-    ^ -1
-}
-
-@ __ck_drop * TcpStackImpl ts ConnKey k → v {
-    : ?i _gone ( map_remove [ConnKey i] . ts by_key k \ ConnKey x → i { ^ ( __ck_hash x ) } \ ConnKey a ConnKey b → b { ^ ( __ck_eq a b ) } )
+// Connection `idx` waits for no time any more. The last of the heap takes its
+// place, and goes from there to where it belongs.
+@ __timer_leave * TcpStackImpl ts i idx → v {
+    : *TConn c ( __tconn_ptr ts idx )
+    : i at . c place
+    ? < at 0 { ^ } {}
+    = . c place -1
+    = . c armed 0
+    : i last ?? ( vec_pop [i] . ts timers ) { T k → k F _ → idx }
+    ? == last idx { ^ } {}
+    ( __timer_up ts last at )
+    : *TConn moved ( __tconn_ptr ts last )
+    ( __timer_down ts last . moved place )
 }
 
 // A connection that ends before anybody accepted it is no longer to be had
@@ -350,7 +397,8 @@ $ `stdlib/std/heap.nu`
     ? == # i c 0 { ^ } {}
     ? ! . c used { ^ } {}
     ( __pending_leave ts c idx )
-    ? . ts keyed { ( __ck_drop ts ( __conn_key c ) ) } {}
+    ( __timer_leave ts idx )
+    ( __ck_unlink ts idx )
     // The slot gives its Tcb up (dropped here) and keeps a null one.
     = . c tcb @ Tcb { ( shared_null [TcbImpl] ) }
     = . c used F
@@ -753,13 +801,12 @@ $ `stdlib/std/heap.nu`
     // Each connection acts once a tick, whatever it is due next.
     : ( Vec i ) acted ( vec_new [i] )
     ~ <= ( __timer_first ts ) now {
-        : i k ( __timer_take ts )
-        ? >= k 0 {
-            : *TConn c ( __tconn_ptr ts k )
-            : i fired ( tcb_tick . c tcb now o )
-            = emitted + emitted ( __flush ts k o now out )
-            ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_release ts k ) } { ( vec_push [i] acted k ) }
-        } {}
+        : i k ( vec_at [i] . ts timers 0 )
+        ( __timer_leave ts k )
+        : *TConn c ( __tconn_ptr ts k )
+        : i fired ( tcb_tick . c tcb now o )
+        = emitted + emitted ( __flush ts k o now out )
+        ? == ( tcb_state . c tcb ) ( tcp_closed ) { ( __conn_release ts k ) } { ( vec_push [i] acted k ) }
     }
     ~ k acted { ( __conn_arm ts k ) }
     ^ emitted
@@ -768,17 +815,13 @@ $ `stdlib/std/heap.nu`
 // When the first connection has something to do, as its own deadlines say now;
 // far past any clock when none has.
 @ __timer_first * TcpStackImpl ts → i {
-    ~ T {
-        ?? ( heap_peek [ConnTimer] . ts timers ) {
-            F _ → { ^ 9223372036854775807 }
-            T t → {
-                : *TConn c ( __tconn_ptr ts . t conn )
-                ? && && . c used == . c gen . t gen && == . c armed . t at == ( tcb_deadline . c tcb ) . t at { ^ . t at } {}
-                // (passed over, or the deadline has moved: as it is now, then)
-                : i k ( __timer_take ts )
-                ? >= k 0 { ( __conn_arm ts k ) } {}
-            }
-        }
+    ~ > ( vec_len [i] . ts timers ) 0 {
+        : i k ( vec_at [i] . ts timers 0 )
+        : *TConn c ( __tconn_ptr ts k )
+        ? == . c armed ( tcb_deadline . c tcb ) { ^ . c armed } {}
+        // (the deadline has moved: as it is now, then)
+        ( __timer_leave ts k )
+        ( __conn_arm ts k )
     }
     ^ 9223372036854775807
 }

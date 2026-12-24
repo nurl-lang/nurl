@@ -553,6 +553,7 @@ int nanosleep(const void *req, void *rem) {
 
 /* ── entropy ─────────────────────────────────────────────────────── */
 
+/* A draw of no bytes asks whether there is a source: 0, or -1 for none. */
 long long getrandom(void *buf, unsigned long len, unsigned int flags) {
     unsigned char *p = (unsigned char *)buf;
     unsigned long done = 0;
@@ -560,6 +561,7 @@ long long getrandom(void *buf, unsigned long len, unsigned int flags) {
     (void)flags;
 
     __asm__ __volatile__("mrs %0, ID_AA64ISAR0_EL1" : "=r"(isar0));
+    if (((isar0 >> 60) & 0xF) == 0 && len == 0) return -1;
     if (((isar0 >> 60) & 0xF) == 0)
         pf_panic("no RNDR on this vCPU and no virtio-rng — refusing to "
                  "generate keys (use -cpu max)");

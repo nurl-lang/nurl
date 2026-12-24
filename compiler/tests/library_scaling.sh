@@ -295,7 +295,7 @@ counts() {
 for spec in xml_children:1000:440 xml_attributes:1000:440 xml_comments:1000:440 xml_references:1000:440 \
             xml_levels:50:440 path_segments:1000:440 zip_names:500:440 json_names:500:440 \
             bigint_products:5000:1000 bigint_texts:5000:1000 decimal_zeros:5000:1000 \
-            tcp_connections:100:440; do
+            tcp_connections:400:440; do
     IFS=: read -r op n limit <<< "$spec"
     read -r s1 b1 c1 m1 <<< "$(counts "$op" "$n")"
     read -r s4 b4 c4 m4 <<< "$(counts "$op" $((4 * n)))"

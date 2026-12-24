@@ -41,6 +41,19 @@ $ `stdlib/net/tcpstack.nu`
     ^ best
 }
 
+// The place in `some` of the connection with the least timeout.
+@ first_due TcpStack ts ( Vec i ) some → i {
+    : ~ i at 0
+    : ~ i best 9223372036854775807
+    : ~ i k 0
+    ~ < k ( vec_len [i] some ) {
+        : i d ( tcb_next_timeout ( tstack_conn_tcb ts ( vec_at [i] some k ) ) 0 )
+        ? < d best { = best d = at k } {}
+        = k + k 1
+    }
+    ^ at
+}
+
 @ roll inout u64 x i n → i {
     = x + * x 6364136223846793005 1442695040888963407
     ^ % # i >> x 33 n
@@ -121,6 +134,27 @@ $ `stdlib/net/tcpstack.nu`
         = steps + steps 1
     }
     ( nurl_print `next timeouts: ` ) ( nurl_print_int wrong ) ( nurl_print ` wrong\n` )
+
+    // connections that begin at any time and end in any order
+    : TcpStack e ( machine 2199023255557 ( ip_a ) 3000 )
+    : ( Vec i ) some ( vec_new [i] )
+    : ~ i late 0
+    = steps 0
+    ~ < steps 2000 {
+        ? || < ( vec_len [i] some ) 8 && < ( vec_len [i] some ) 60 == 0 ( roll x 2 ) {
+            ( vec_push [i] some ( tstack_connect e ( ip_b ) 80 0 ( roll x 100000 ) ( pktbuf_new ) ) )
+        } {
+            // (any of them, or the one that is due first)
+            : i which ? == 0 ( roll x 2 ) ( roll x ( vec_len [i] some ) ) ( first_due e some )
+            ?? ( vec_remove [i] some which ) {
+                T c → ( tstack_abort e c 0 ( pktbuf_new ) )
+                F _ → {}
+            }
+        }
+        ? != ( tstack_next_timeout e 0 ) ( least e 60 0 ) { = late + late 1 } {}
+        = steps + steps 1
+    }
+    ( nurl_print `any order: ` ) ( nurl_print_int late ) ( nurl_print ` wrong\n` )
 
     // two fresh machines, nothing lost: each connection's own bytes
     : TcpStack c ( machine 2199023255555 ( ip_a ) 9000 )

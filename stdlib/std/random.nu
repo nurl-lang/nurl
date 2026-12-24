@@ -31,6 +31,8 @@ $ `stdlib/core/vec.nu`
 // getrandom(2) on Linux, arc4random_buf on macOS, BCryptGenRandom on
 // Windows, /dev/urandom otherwise.
 & `c` @ nurl_rand_fill *u buf i n → i
+// 0 on a machine that has no source of randomness: a draw would halt it.
+& `c` @ nurl_rand_ready → i
 
 // 0..9 → '0' (48), 10..15 → 'a' (97).
 @ __rand_hex_digit i n → i {
@@ -81,7 +83,7 @@ $ `stdlib/core/vec.nu`
     : ( Vec u ) v ( vec_with_cap [u] ? > n 0 n 1 )
     ? <= n 0 { ^ @ ?( Vec u ) { T v } } {}
     : b _l ( vec_set_len [u] v n )
-    ? == ( nurl_rand_fill # *u ( vec_data [u] v ) n ) 0 { ^ @ ?( Vec u ) { F } } {}
+    ? || == ( nurl_rand_ready ) 0 == ( nurl_rand_fill # *u ( vec_data [u] v ) n ) 0 { ^ @ ?( Vec u ) { F } } {}
     ^ @ ?( Vec u ) { T v }
 }
 

@@ -96,6 +96,7 @@ void      nurl_runtime_init(long long workers);
 void      nurl_runtime_run(void);
 void      nurl_runtime_shutdown(void);
 long long nurl_rand_fill(unsigned char *buf, long long n);
+long long nurl_rand_ready(void);
 long long nurl_rwlock_size(void);
 void      nurl_rwlock_init(void *l);
 void      nurl_rwlock_destroy(void *l);
@@ -636,6 +637,7 @@ static void test_stop(void) {
 static void test_entropy(void) {
     unsigned char a[32], b[32];
     for (int i = 0; i < 32; i++) { a[i] = 0; b[i] = 0; }
+    ck(nurl_rand_ready() == 1, "there is a source to draw from");
     ck(nurl_rand_fill(a, 32) == 1, "rand_fill succeeds");
     ck(nurl_rand_fill(b, 32) == 1, "rand_fill succeeds twice");
     ck(memcmp(a, b, 32) != 0, "two fills differ");
