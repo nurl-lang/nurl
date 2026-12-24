@@ -590,7 +590,7 @@ $ `../src/encode.nu`
         ( eq t `at an address of the emulator's` ( call4 p 67 fd DATA 64 ( own_address ) ) 0 )
         : i at ( map_file p 0 4096 2 fd & ( own_address ) -4096 )
         ( check t `mapped, it is` > at 0 )
-        ( eq t `zeros` ( load_bytes . p m at 8 ) 0 )
+        ( check t `with nothing in it` ! ( mem_allows . p m at 1 PG_R ) )
     }
 }
 
