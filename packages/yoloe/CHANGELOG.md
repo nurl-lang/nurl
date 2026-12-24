@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.0] — 2026-12-24
+
+### Added
+
+- `yoloe cam --out clip.mp4`: the segmented feed as a video, each frame at the time it was seen, without ffmpeg. Requires video 0.6.
+
+### Changed
+
+- With `--out`, Ctrl-C ends the capture and completes what is written instead of killing the program.
+
 ## [0.8.6] — 2026-12-07
 
 ### Changed

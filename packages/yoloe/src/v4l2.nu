@@ -147,6 +147,24 @@ unsafe @ cam_open s path i w i h i nbuf → Camera {
 
 @ __clip255 i v → i { ^ ? < v 0 0 ? > v 255 255 v }
 
+// Sleep until there is something to read from `fd`, or from `other`, -1 for
+// none: whether it is `fd`. A signal's handler alone does not end it.
+unsafe @ cam_wait_fds i fd i other → b {
+    : i each ( posix_pollfd_size )
+    : ( Vec u ) both ( vec_zeroed [u] * 2 each )
+    : i readable ( posix_const `POLLIN` )
+    ( posix_pollfd_set ( vec_data [u] both ) 0 fd readable )
+    ( posix_pollfd_set ( vec_data [u] both ) each other readable )
+    ~ < ( poll ( vec_data [u] both ) 2 # i32 -1 ) 0 {
+        ? != ( nurl_errno_get ) ( posix_const `EINTR` ) { ^ T } {}
+    }
+    // (an error or a camera that was pulled out counts: the grab says it)
+    ^ & != 0 ( posix_pollfd_revents ( vec_data [u] both ) 0 ) == 0 ( posix_pollfd_revents ( vec_data [u] both ) each )
+}
+
+// Wait for the next frame: F when there was something on `other` first.
+@ cam_wait Camera c i other → b { ^ ( cam_wait_fds . c fd other ) }
+
 // Grab one frame: dequeue a filled buffer, convert YUYV→RGB into `rgb`
 // (packed, 3 bytes/pixel, w*h*3 bytes), and requeue. Returns T on success.
 unsafe @ cam_grab Camera c ( Vec u ) rgb → b {

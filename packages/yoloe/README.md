@@ -48,7 +48,7 @@ yoloe cam    --model M --classes C [options]                 live webcam
 | `--model <model.onnx>` | a YOLOE-seg export from `tools/export.py` (→ `yoloe-v8s-seg.onnx`); not bundled (~45 MB) |
 | `--classes <classes.txt>` | the vocabulary, **one prompt word per line** — swap it (and the model) to detect a different set of objects |
 | `--image <img>` | input for `detect`/`seg` — PNG, JPEG (baseline or progressive) or PPM, decoded natively via [`packages/image`](../image) |
-| `--out <path>` | `detect`/`seg`: the annotated output image; `cam`: a directory to save frames to (created if missing) |
+| `--out <path>` | `detect`/`seg`: the annotated output image; `cam`: a video, `.mp4` or `.mov`, or a directory to save frames to (created if missing) |
 | `--device <dev>` | `cam` webcam device (default `/dev/video0`) |
 | `--frames <N>` | `cam`: stop after N frames — **omit to run until Ctrl-C** |
 | `--boxes` | draw bounding boxes |
@@ -64,7 +64,9 @@ otherwise draws into the **terminal** as true-colour half-blocks (two
 area-averaged pixels per character cell) — which also works over SSH, with no
 X11. Force either with `--window` / `--terminal`. With no `--frames` it
 streams until you quit (any key / the window's close button, or Ctrl-C in the
-terminal); add `--out frames/` to also save each frame as a PPM. A half-block
+terminal); add `--out frames/` to also save each frame as a PPM, or `--out seg.mp4`
+for a video (Motion JPEG, each frame at the time it was seen; Ctrl-C completes
+it). A half-block
 cell holds two independently-coloured pixels — the most a colour terminal can
 show — so the
 preview's resolution is the terminal's cell grid: a bigger window (or smaller
@@ -74,7 +76,7 @@ font) gives a sharper picture.
 yoloe seg --model yoloe-v8s-seg.onnx --classes classes.txt --image dog.jpg --out out.png
 yoloe cam --model yoloe-v8s-seg.onnx --classes classes.txt              # live, in the terminal
 yoloe cam --model yoloe-v8s-seg.onnx --classes classes.txt --frames 60 --out frames/
-ffmpeg -framerate 10 -i frames/frame%05d.ppm seg.mp4                    # saved frames → video
+yoloe cam --model yoloe-v8s-seg.onnx --classes classes.txt --out seg.mp4               # …as a video
 ```
 
 `example/classes.txt` holds the default vocabulary from `tools/export.py`.

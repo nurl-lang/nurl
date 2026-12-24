@@ -1,11 +1,13 @@
 // packages/video/src/main.nu — the `video` CLI.
 //
 //   video frames <file> [--fps n] [--out dir] [--quiet]
+//   video join   <dir | images…> --out <file> [--fps n] [--quality q]
 //   video probe  <file>
 //
 // `frames` extracts JPEG frames from a video, in pure NURL where the
 // package reads the file and through ffmpeg when it is installed where it
-// does not. `probe` opens a file and says what is in it.
+// does not. `join` makes a Motion JPEG video of images. `probe` opens a file
+// and says what is in it.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -18,25 +20,30 @@ $ `source.nu`
 $ `demux.nu`
 $ `probe.nu`
 $ `video.nu`
+$ `join.nu`
 
 // Kept in step with nurl.toml by the test suite, which compares the two.
 @ __vc_version → v { ( nurl_print `video ` ) ( nurl_print ( pkg_version ) ) ( nurl_print `\n` ) }
 
 @ __vc_usage → i {
-    ( nurl_print `video — extract frames from a video file\n\n` )
+    ( nurl_print `video — frames out of a video file, and into one\n\n` )
     ( nurl_print `usage: video frames <file> [--fps n] [--out dir] [--quiet]\n` )
+    ( nurl_print `       video join   <dir | images...> --out <file> [--fps n] [--quality q]\n` )
     ( nurl_print `       video probe  <file>\n\n` )
     ( nurl_print `  frames   write every sampled frame as a JPEG, 000000.jpg on,\n` )
     ( nurl_print `           into --out (default: <video>_frames/ next to the file)\n` )
+    ( nurl_print `  join     write images as a Motion JPEG video, .mp4, .mov or .avi: those\n` )
+    ( nurl_print `           named, or a directory's in the order of their names\n` )
     ( nurl_print `  probe    say what is in the file: streams, codecs, size, rate, length\n\n` )
     ( nurl_print `options:\n` )
-    ( nurl_print `  --fps <n>    frames per second to keep (default 10)\n` )
-    ( nurl_print `  --out <dir>  where the frames go\n` )
+    ( nurl_print `  --fps <n>    frames per second to keep, or to show (default 10)\n` )
+    ( nurl_print `  --out <...>  where the frames go, or the video\n` )
+    ( nurl_print `  --quality <q>  of the pictures in a video, 1 to 100 (default 90)\n` )
     ( nurl_print `  --quiet, -q  no progress line\n` )
     ( nurl_print `  --version    print the version\n` )
     ( nurl_print `  --help, -h   this\n\n` )
-    ( nurl_print `Motion JPEG in AVI, MP4 and MOV needs nothing installed; any other\n` )
-    ( nurl_print `video is handed to ffmpeg when it is on PATH.\n` )
+    ( nurl_print `Motion JPEG in AVI, MP4, MOV and Matroska needs nothing installed; any\n` )
+    ( nurl_print `other video is handed to ffmpeg when it is on PATH.\n` )
     ^ 2
 }
 
@@ -107,6 +114,54 @@ $ `video.nu`
         }
     }
     ^ rc
+}
+
+@ __vc_join → i {
+    : ( Vec String ) inputs ( vec_new [String] )
+    : ~ s out ``
+    : ~ i fps 10
+    : ~ i quality 90
+    : i argc ( nurl_argc )
+    : ~ i k 2
+    ~ < k argc {
+        : s a ( nurl_argv k )
+        ? | | ( __vc_streq a `--fps` ) ( __vc_streq a `--out` ) ( __vc_streq a `--quality` ) {
+            ? >= + k 1 argc {
+                ( nurl_print `video: ` ) ( nurl_print a ) ( nurl_print ` needs a value\n` )
+                ^ 2
+            } {}
+            : s v ( nurl_argv + k 1 )
+            ? ( __vc_streq a `--out` ) { = out v } {}
+            ? ( __vc_streq a `--fps` ) { = fps ( nurl_str_to_int v ) } {}
+            ? ( __vc_streq a `--quality` ) { = quality ( nurl_str_to_int v ) } {}
+            = k + k 2
+        } {
+            ?? ( vid_join_inputs a inputs ) {
+                T _ → {}
+                F e → { ( __vc_line `video: ` ( vid_err_text e ) ) ^ 1 }
+            }
+            = k + k 1
+        }
+    }
+    ? | == 0 ( nurl_str_len out ) == 0 ( vec_len [String] inputs ) {
+        ( nurl_print `video: join what, and where to? — video join frames/ --out clip.mp4 --fps 10\n` )
+        ^ 2
+    } {}
+    ? | | < fps 1 < quality 1 > quality 100 {
+        ( nurl_print `video: --fps is 1 or more, --quality 1 to 100\n` )
+        ^ 2
+    } {}
+    ^ ?? ( vid_join inputs out fps quality ) {
+        T n → {
+            ( nurl_print ( nurl_str_int n ) )
+            ( nurl_print ` frames -> ` ) ( nurl_print out ) ( nurl_print `\n` )
+            0
+        }
+        F e → {
+            ( __vc_line `video: ` ( vid_err_text e ) )
+            1
+        }
+    }
 }
 
 @ __vc_line s label String text → v {
@@ -218,6 +273,7 @@ $ `video.nu`
     ? ( __vc_streq cmd `--version` ) { ( __vc_version ) ^ 0 } {}
     ? ( __vc_streq cmd `frames` ) { ^ ( __vc_frames ) } {}
     ? ( __vc_streq cmd `probe` ) { ^ ( __vc_probe ) } {}
+    ? ( __vc_streq cmd `join` ) { ^ ( __vc_join ) } {}
     // `video walk.avi` — the obvious spelling does the obvious thing:
     // treat a lone video-looking argument as `frames`.
     ? & == ( nurl_argc ) 2 ( vid_is_video cmd ) {

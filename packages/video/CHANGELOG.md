@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0] — 2026-12-24
+
+### Added
+
+- `vid_writer`, `vid_write`, `vid_write_at`, `vid_write_jpeg` and `vid_writer_finish`: pictures into a video file, Motion JPEG in AVI, MP4 or MOV, one by one. A picture can stay for several others. `vid_writer_like` and `vid_write_frame` keep the times of another video's frames. The file has its name only once it is whole.
+- `video join <dir | images...> --out clip.mp4 --fps 10`: images as a video. Baseline JPEGs go in as they are.
+
+### Changed
+
+- Where the file itself cannot be read to its end, as on a failing disk, `vid_next` gives the frames there were and then an error; it said that the video was over. Damage in a video does not end it, as before.
+
 ## [0.5.0] — 2026-12-24
 
 ### Added
