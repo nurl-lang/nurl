@@ -77309,8 +77309,10 @@ unsafe @ bck_join_state s a s b → s {
 // the compilers that build this one held bck_rec's, a copy's, as owned.)
 unsafe @ bck_row i idx → s {
     ? | < idx 0 >= idx g_bck_nrows { ^ `` } {}
-    : *s rows # *s # s g_bck_rows
-    ^ . rows idx
+    // (As it was written, bck_row_put: 8 bytes an entry, also where a
+    // pointer is 4 — `*s` would step by the target's pointers.)
+    : *i rows # *i # s g_bck_rows
+    ^ # s . rows idx
 }
 
 // Does row `idx` read anything (its field 2)? Asked without copying the
