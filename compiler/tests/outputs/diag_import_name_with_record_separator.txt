@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_import_name_with_record_separator.nu:5:1: error: cannot open import 'stdlib/corevec.nu' — its name holds the control character 0x1F, which nurlc keeps for itself. Rename the file or the directory.
+$ `stdlib/corevec.nu`
+^
