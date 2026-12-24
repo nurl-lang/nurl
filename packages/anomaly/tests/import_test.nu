@@ -165,10 +165,11 @@ $ `src/dynamic.nu`
     : ImportParse odd ( import_parse `[{"a\\u0000b":3,"c":4}]` `json` )
     ( check & ( has_key odd 0 `a` ) ( has_key odd 0 `c` ) `json: a member whose name holds a zero byte is kept` )
 
-    // Only such a name changes what is parsed: a value with a zero byte in it
-    // leaves the members beside it as they are.
+    // Each name ends at its first zero byte, at every depth, and nothing else
+    // of the text changes: two members with one name are two still.
     ( check ( parses_to `{"v":{"a":1,"a":2},"t":"\\u0000"}` `{"v":{"a":1,"a":2},"t":"\\u0000"}` ) `json: a value with a zero byte changes no name` )
-    ( check ( parses_to `{"v":[{"x\\u0000y":1,"x":2}]}` `{"v":[{"x":1}]}` ) `json: a name ends at its first zero byte, at every depth` )
+    ( check ( parses_to `{"v":{"a":1,"a":2},"x\\u0000y":0}` `{"v":{"a":1,"a":2},"x":0}` ) `json: a cut name leaves the members beside it` )
+    ( check ( parses_to `{"v":[{"x\\u0000y":1,"x":2,"":3}]}` `{"v":[{"x":1,"x":2,"":3}]}` ) `json: names are cut at every depth` )
 
     // Of members with one name the first counts, a null too.
     : ImportParse twice ( import_parse `[{"a":1,"a":2,"b":null,"b":2,"c":"-","c":3}]` `json` )

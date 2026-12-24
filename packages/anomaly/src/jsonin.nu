@@ -3,10 +3,9 @@
 // A member's name becomes the name of a column, a header, a setting: a C
 // string, which ends at its first zero byte. stdlib's json_obj_get compares
 // whole names, so a member `a\u0000b` that json_obj_keys lists would not be
-// found by the name the list gives. Where some name has a zero byte in it,
-// an_json_parse cuts the names there, at every depth, and of the members with
-// one name after that the first stays. Any other text is what json_parse
-// makes of it.
+// found by the name the list gives. an_json_parse cuts each name there, at
+// every depth. Every member stays, in its place; of several with one name
+// the first is found, as in any object.
 //
 //   ( an_json_parse text )   → !Json JsonError    json_parse, with such names
 
@@ -19,35 +18,30 @@ $ `stdlib/ext/json.nu`
     // (Only this escape makes a zero byte: a bare one is no JSON.)
     ? < ( nurl_str_find text `\\u0000` ) 0 { ^ r } {}
     ^ ?? r {
-        T j → @ !Json JsonError { T ? ( __zero_named j ) ( __plain_names j ) j }
+        T j → {
+            : JsonWriter w ( json_writer )
+            : ( Vec u ) out ( vec_new [u] )
+            ( __write_plain w out j )
+            ( json_parse_bytes out )
+        }
         F e → @ !Json JsonError { F e }
     }
 }
 
-// Does a member anywhere in `j` have a name with a zero byte in it?
-@ __zero_named Json j → b {
-    : ~ b found F
+// Writes `j` with each name up to its first zero byte (the name that
+// json_obj_each hands over is a C string).
+@ __write_plain JsonWriter w ( Vec u ) out Json j → v {
     ? ( json_is_obj j ) {
-        : ( Vec String ) names ( json_obj_keys j )
-        ~ n names { ? != ( string_len n ) ( nurl_str_len ( string_data n ) ) { = found T } {} }
-        ( json_obj_each j \ s _name Json v → v { ? ( __zero_named v ) { = found T } {} } )
-    } {}
-    ? ( json_is_arr j ) { ( json_arr_each j \ Json v → v { ? ( __zero_named v ) { = found T } {} } ) } {}
-    ^ found
-}
-
-@ __plain_names Json j → Json {
-    ? ( json_is_obj j ) {
-        : Json out ( json_obj_new )
-        ( json_obj_each j \ s name Json v → v {
-            ? ! ( json_obj_has out name ) { ( json_obj_set out name ( __plain_names v ) ) } {}
-        } )
-        ^ out
+        ( jw_obj w out )
+        ( json_obj_each j \ s name Json v → v { ( jw_key w out name ) ( __write_plain w out v ) } )
+        ( jw_end w out )
+        ^
     } {}
     ? ( json_is_arr j ) {
-        : Json out ( json_arr_new )
-        ( json_arr_each j \ Json v → v { ( json_arr_push out ( __plain_names v ) ) } )
-        ^ out
+        ( jw_arr w out )
+        ( json_arr_each j \ Json v → v { ( __write_plain w out v ) } )
+        ( jw_end w out )
+        ^
     } {}
-    ^ ( json_clone j )
+    ( jw_json w out j )
 }

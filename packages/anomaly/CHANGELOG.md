@@ -5,11 +5,9 @@
 ### Changed
 
 - **JSON from outside is read through one function**, `an_json_parse`
-  (`src/jsonin.nu`), which ends a member's name at its first zero byte and of the
-  members with one name after that keeps the first. That is how names were
-  found before; the library's lookup compares whole names now, and a member
-  `a\u0000b` would have been listed and not found. JSON without such a name is
-  parsed as before.
+  (`src/jsonin.nu`), which ends a member's name at its first zero byte. That is
+  how names were found before; the library's lookup compares whole names now, and
+  a member `a\u0000b` would have been listed and not found.
 
 ## [0.36.11] — 2026-12-19
 
