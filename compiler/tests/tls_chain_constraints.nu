@@ -15,7 +15,6 @@ $ `stdlib/ext/env.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/pkey.nu`
-$ `stdlib/std/time.nu`
 $ `stdlib/std/tls_verify.nu`
 
 : s ROOT `-----BEGIN CERTIFICATE-----
@@ -192,9 +191,7 @@ ko9Nz+4wCgYIKoZIzj0EAwIDRwAwRAIgPALDQN3eqRtzUEUyqaUYcoWl2LEusaSd
 
 // …and with that root in the system's store.
 @ stored s root ( Vec u ) presented → i {
-    : String file ( env_temp_dir )
-    ( string_push_str file `/nurl_tls_chain_constraints_` )
-    ( string_push_int file ( monotonic_ns ) )
+    : String file ?? ( fs_tempfile `` `nurl_tls_chain_` ) { T x → x F _ → { ^ -3 } }
     ?? ( write_file ( string_data file ) root ) { T _ → {} F _ → { ^ -1 } }
     ?? ( env_set `SSL_CERT_FILE` ( string_data file ) ) { T _ → {} F _ → { ^ -2 } }
     : i rc ( tls_chain_verify presented 1 `db.internal` )
