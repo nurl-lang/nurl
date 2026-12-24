@@ -8,8 +8,8 @@
   (`src/jsonin.nu`), which ends a member's name at its first zero byte and of the
   members with one name after that keeps the first. That is how names were
   found before; the library's lookup compares whole names now, and a member
-  `a\u0000b` would have been listed and not found. JSON without `\u0000` in it
-  is parsed as before.
+  `a\u0000b` would have been listed and not found. JSON without such a name is
+  parsed as before.
 
 ## [0.36.11] — 2026-12-19
 

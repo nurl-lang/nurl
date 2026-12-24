@@ -17,6 +17,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/ext/json.nu`
+$ `src/jsonin.nu`
 $ `src/importer.nu`
 $ `src/dynamic.nu`
 
@@ -120,6 +121,13 @@ $ `src/dynamic.nu`
     ( check > ( string_len . nohdr err ) 0 `csv: an empty file is an error` )
 }
 
+@ parses_to s text s want → b {
+    ^ ?? ( an_json_parse text ) {
+        T j → { : String o ( json_stringify j ) ( streq o want ) }
+        F _ → F
+    }
+}
+
 @ test_json → v {
     : ImportParse arr ( import_parse `[{"a":1},{"a":2}]` `json` )
     ( check == ( vec_len [Json] . arr rows ) 2 `json: a bare array` )
@@ -156,6 +164,11 @@ $ `src/dynamic.nu`
     // A name that holds a zero byte is a member as any other.
     : ImportParse odd ( import_parse `[{"a\\u0000b":3,"c":4}]` `json` )
     ( check & ( has_key odd 0 `a` ) ( has_key odd 0 `c` ) `json: a member whose name holds a zero byte is kept` )
+
+    // Only such a name changes what is parsed: a value with a zero byte in it
+    // leaves the members beside it as they are.
+    ( check ( parses_to `{"v":{"a":1,"a":2},"t":"\\u0000"}` `{"v":{"a":1,"a":2},"t":"\\u0000"}` ) `json: a value with a zero byte changes no name` )
+    ( check ( parses_to `{"v":[{"x\\u0000y":1,"x":2}]}` `{"v":[{"x":1}]}` ) `json: a name ends at its first zero byte, at every depth` )
 
     // Of members with one name the first counts, a null too.
     : ImportParse twice ( import_parse `[{"a":1,"a":2,"b":null,"b":2,"c":"-","c":3}]` `json` )
