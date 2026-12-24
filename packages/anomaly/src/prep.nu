@@ -863,13 +863,20 @@ $ `stdlib/core/slice.nu`
 @ anomaly_project EncPoint p ( Vec String ) feats → ( Vec f ) {
     : i nf ( vec_len [String] feats )
     : ( Vec f ) out ( vec_with_cap [f] nf )
+    // A point lists its features as the model met them, the categories of a
+    // column one after another: the next one wanted is nearly always the one
+    // behind the last.
+    : i n ( vec_len [String] . p names )
+    : ~ i next 0
     : ~ i k 0
     ~ < k nf {
         : ~ f x ( float_nan )
         ?? ( vec_get [String] feats k ) {
             T fname → {
-                : i at ( enc_find p ( string_data fname ) )
+                : b there & < next n ( string_eq ( vec_at [String] . p names ? < next n next 0 ) fname )
+                : i at ? there next ( enc_find p ( string_data fname ) )
                 ? >= at 0 {
+                    = next + at 1
                     ?? ( vec_get [f] . p vals at ) { T v2 → { = x v2 } F _ → {} }
                 } {}
             }

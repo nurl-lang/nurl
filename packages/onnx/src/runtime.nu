@@ -22,10 +22,12 @@
 // graph a run is given is BORROWED for the run; the caller keeps it.
 
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/mem.nu`
 $ `stdlib/core/string.nu`
 $ `deps/gpu/src/gpu.nu`
 $ `deps/gpukit/src/devops.nu`
 $ `model.nu`
+$ `stdlib/std/hashmap.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/floatbits.nu`
 
@@ -45,6 +47,7 @@ $ `stdlib/std/floatbits.nu`
 : EngineImpl {
     GpuKit kit
     ( Vec RTensor ) vals
+    ( HashMap String i ) named  // name → the first of `vals` with it (every node looks its inputs up)
     // The device copies of the initializers of graph `inits_gid` (0: none),
     // kept from run to run: a video's every frame runs the same graph, and
     // uploading its weights again was half of each run (46 MB a frame for
@@ -91,25 +94,13 @@ $ `stdlib/std/floatbits.nu`
 // ── initializer metadata (int64 shape/size tensors stay host-side) ──
 // Read out of the run's graph, which the caller lends for the run.
 
-@ __rt_init_find OGraph g s name → i {
-    : ( Vec OTensor ) inits . g inits
-    : ~ i k 0
-    ~ < k ( vec_len [OTensor] inits ) {
-        ?? ( vec_get [OTensor] inits k ) {
-            T t → ? ( streq2 ( string_data . t name ) name ) { ^ k } {} F _ → {}
-        }
-        = k + k 1
-    }
-    ^ -1
-}
-
 // The named initializer's k-th value, read in place out of its host
 // bytes — never a copy of the tensor: these run once per element in the
 // shape-arithmetic loops, and an initializer can be a weight block
 // hundreds of megabytes long. 0 when the initializer, or the value, is
 // not there.
 @ __init_i64 OGraph g s name i k → i {  // k-th value of an INT64 init
-    : i idx ( __rt_init_find g name )
+    : i idx ( graph_find_init g name )
     ? < idx 0 { ^ 0 } {}
     ?? ( vec_get [OTensor] . g inits idx ) {
         T t → {
@@ -122,13 +113,13 @@ $ `stdlib/std/floatbits.nu`
 }
 
 @ __init_i64_len OGraph g s name → i {
-    : i idx ( __rt_init_find g name )
+    : i idx ( graph_find_init g name )
     ? < idx 0 { ^ 0 } {}
     ?? ( vec_get [OTensor] . g inits idx ) { T t → { ^ . t nelem } F _ → { ^ 0 } }
 }
 
 @ __init_f32 OGraph g s name i k → f {  // k-th value of a FLOAT init
-    : i idx ( __rt_init_find g name )
+    : i idx ( graph_find_init g name )
     ? < idx 0 { ^ 0.0 } {}
     ?? ( vec_get [OTensor] . g inits idx ) {
         T t → {
@@ -157,14 +148,30 @@ $ `stdlib/std/floatbits.nu`
     : GpuKit kit ( gk_open ordinal )
     : b ok ( gk_ok kit )
     : GpuKit k2 ( GpuKit_share kit )
-    ^ @ Engine { ( locked_new [EngineImpl] @ EngineImpl { kit ( vec_new [RTensor] ) ( vec_new [RTensor] ) 0
+    ^ @ Engine { ( locked_new [EngineImpl] @ EngineImpl { kit ( vec_new [RTensor] ) ( map_new [String i] ) ( vec_new [RTensor] ) 0
             ( string_new ) ( string_new ) ( string_new ) ok } ) k2 }
+}
+
+// The run's tensors go, and their names with them.
+@ __rt_forget inout EngineImpl e → v {
+    ( vec_clear [RTensor] . e vals )
+    = . e named ( map_new [String i] )
+}
+
+// One more tensor in the value map, found by its name when it is the first of
+// that name.
+@ __rt_add inout EngineImpl e sink RTensor t → v {
+    ? < ( rt_find e ( string_data . t name ) ) 0 {
+        : ?i _old ( map_set [String i] . e named ( string_clone . t name ) ( vec_len [RTensor] . e vals )
+        \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+    } {}
+    ( vec_push [RTensor] . e vals t )
 }
 
 // Start a run of the caller's graph: the last run's tensors go, and the
 // graph's names are copied (see EngineImpl). The graph stays the caller's.
 @ _rt_set_graph inout EngineImpl e OGraph g → v {
-    ( vec_clear [RTensor] . e vals )
+    ( __rt_forget e )
     = . e input_name ( string_from ( string_data . g input_name ) )
     = . e output_name ( string_from ( string_data . g output_name ) )
     = . e output1_name ( string_from ( string_data . g output1_name ) )
@@ -176,7 +183,7 @@ $ `stdlib/std/floatbits.nu`
 // pass's weights + activations.
 @ rt_reset Engine h → v {
     : ~ EngineImpl e ( locked_take [EngineImpl] . h l )
-    ( vec_clear [RTensor] . e vals )
+    ( __rt_forget e )
     ( vec_clear [RTensor] . e inits )
     = . e inits_gid 0
     ( locked_restore [EngineImpl] . h l e )
@@ -198,7 +205,7 @@ $ `stdlib/std/floatbits.nu`
 @ rt_put inout EngineImpl e s name GkBuf buf sink ( Vec i ) shape → v {
     : i n ( __prod shape )
     : GkBuf b ? == ( gk_buf_len buf ) n { buf } { ( gk_buf_view buf 0 n ) }
-    ( vec_push [RTensor] . e vals @ RTensor { ( string_from name ) b shape n F } )
+    ( __rt_add e @ RTensor { ( string_from name ) b shape n F } )
 }
 
 @ __shape2 i a i b → ( Vec i ) { : ( Vec i ) v ( vec_new [i] ) ( vec_push [i] v a ) ( vec_push [i] v b ) ^ v }
@@ -209,13 +216,10 @@ $ `stdlib/std/floatbits.nu`
 }
 
 @ rt_find EngineImpl e s name → i {
-    : ( Vec RTensor ) vs . e vals
-    : ~ i k 0
-    ~ < k ( vec_len [RTensor] vs ) {
-        ?? ( vec_get [RTensor] vs k ) { T t → ? ( streq2 ( string_data . t name ) name ) { ^ k } {} F _ → {} }
-        = k + k 1
+    ^ ?? ( map_get_with [String i s] . e named name \ s x → i { ^ ( hash_string x ) } \ String a s x → b { ^ ( eq_string ( string_data a ) x ) } ) {
+        T k → k
+        F _ → -1
     }
-    ^ - 0 1
 }
 
 @ rt_at EngineImpl e i idx → RTensor {
@@ -262,7 +266,7 @@ $ `stdlib/std/floatbits.nu`
 // keeps working unchanged.
 @ __hi_put inout EngineImpl e s name sink ( Vec i ) vals → v {
     : i n ( __prod vals )
-    ( vec_push [RTensor] . e vals @ RTensor { ( string_from name ) ( gk_buf_none GK_F32 ) vals n T } )
+    ( __rt_add e @ RTensor { ( string_from name ) ( gk_buf_none GK_F32 ) vals n T } )
 }
 
 // The named value as a host int vector: a host tensor's values, else an
@@ -404,7 +408,7 @@ $ `stdlib/std/floatbits.nu`
     ? & != . g gid 0 == . g gid . e inits_gid {
         : ~ i j 0
         ~ < j ( vec_len [RTensor] . e inits ) {
-            ?? ( vec_get [RTensor] . e inits j ) { T t → { ( vec_push [RTensor] . e vals t ) } F _ → {} }
+            ?? ( vec_get [RTensor] . e inits j ) { T t → { : RTensor again ( mem_dup t ) ( __rt_add e again ) } F _ → {} }
             = j + j 1
         }
         ^

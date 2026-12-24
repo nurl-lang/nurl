@@ -178,11 +178,7 @@ $ `stdlib/std/rc.nu`
     : i hlen ( string_len . w hdr )
     : ( Vec u ) out ( vec_with_cap [u] + + 8 hlen . w dlen )
     ( bytes_push_u64_le out # u64 hlen )
-    : ~ i k 0
-    ~ < k hlen {
-        ( vec_push [u] out ( nurl_str_get ( string_data . w hdr ) k ) )
-        = k + k 1
-    }
+    ( bytes_extend_slice out ( string_bytes . w hdr ) )
     : ~ i c 0
     ~ < c ( vec_len [StwChunk] . w chunks ) {
         ?? ( vec_get [StwChunk] . w chunks c ) {
@@ -208,11 +204,7 @@ $ `stdlib/std/rc.nu`
     : i hlen ( string_len . w hdr )
     : ( Vec u ) pre ( vec_new [u] )
     ( bytes_push_u64_le pre # u64 hlen )
-    : ~ i k 0
-    ~ < k hlen {
-        ( vec_push [u] pre ( nurl_str_get ( string_data . w hdr ) k ) )
-        = k + k 1
-    }
+    ( bytes_extend_slice pre ( string_bytes . w hdr ) )
     : ~ b wok T
     ?? ( write_file_bytes path pre ) {
         T _ → {}

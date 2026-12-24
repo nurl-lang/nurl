@@ -49,6 +49,24 @@ $ `stdlib/core/slice.nu`
     ^ ok
 }
 
+// The reply `raw` coming in `step` bytes at a time: resp_scan calls it whole at
+// its last byte and not before, as resp_parse does.
+@ __scan_agrees s raw i step → b {
+    : ( Vec u ) all ( __buf raw )
+    : ( Vec u ) got ( vec_new [u] )
+    : ~ RespScan at ( resp_scan_new 0 )
+    : ~ b ok T
+    : ~ i k 0
+    ~ < k ( vec_len [u] all ) {
+        ( vec_push [u] got ( vec_at [u] all k ) )
+        = k + k 1
+        ? | == 0 % k step == k ( vec_len [u] all ) {
+            ? != ( resp_scan at got ) . ( resp_parse got 0 ) status { = ok F } {}
+        } {}
+    }
+    ^ & ok & == ( resp_scan at got ) 0 == . at at ( vec_len [u] all )
+}
+
 @ main → i {
     // ── encode: SET foo bar ──
     : ( Vec String ) cmd ( __args2 `GET` `foo` )
@@ -131,6 +149,18 @@ $ `stdlib/core/slice.nu`
     : ( Vec u ) b9 ( __buf `*2\r\n$3\r\nfoo\r\n` )
     : RespParse p9 ( resp_parse b9 0 )
     ( __ok `incomplete arr` == . p9 status 1 )
+
+    // ── a reply in pieces ──
+    : s mixed `*5\r\n:12\r\n*3\r\n+a line\r\n$-1\r\n*0\r\n$4\r\n\r\nxy\r\n*-1\r\n-ERR no\r\n`
+    : ~ b agree T
+    : ~ i step 1
+    ~ < step 12 { ? ( __scan_agrees mixed step ) {} { = agree F } = step + step 1 }
+    ( __ok `scan: whole when it can be parsed` agree )
+    : ~ RespScan bad ( resp_scan_new 0 )
+    ( __ok `scan: no reply` == ( resp_scan bad ( __buf `*2\r\n:1\r\n?2\r\n` ) ) 2 )
+    // two replies: the scan stops behind the first
+    : ~ RespScan two ( resp_scan_new 0 )
+    ( __ok `scan: one reply of two` & == ( resp_scan two ( __buf `*1\r\n:1\r\n+OK\r\n` ) ) 0 == . two at 8 )
 
     ? == g_fail 0 { ( nurl_print `\nALL PASS\n` ) ^ 0 } { ( nurl_print `\nFAILED\n` ) ^ 1 }
 }

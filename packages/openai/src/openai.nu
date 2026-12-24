@@ -493,6 +493,7 @@ $ `stdlib/std/time.nu`
 : OpenAIStream {
     HttpStream http
     String buf  // received, not yet a whole event
+    i seen  // no event ends in buf before here
     String text  // the last piece's answer text
     String thought  // the last piece's reasoning
     String content  // the answer so far
@@ -539,7 +540,7 @@ $ `stdlib/std/time.nu`
                 ? ( __oai_again c tries status # HttpErr HttpOther ) { ^ ( __oai_stream_try c bs url hdr tries ) } {}
                 ^ @ !OpenAIStream OpenAIErr { F ( __oai_status_err status ( string_data eb ) ) }
             } {}
-            : ~ OpenAIStream os @ OpenAIStream { st ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( vec_new [__OAICall] ) ( string_new ) 0 0 F ( string_new ) F }
+            : ~ OpenAIStream os @ OpenAIStream { st ( string_new ) 0 ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( vec_new [__OAICall] ) ( string_new ) 0 0 F ( string_new ) F }
             // A server that does not stream answers the whole reply at once,
             // as JSON: it becomes the stream's one piece.
             ? ( __oai_is_sse . os http ) {} {
@@ -614,10 +615,11 @@ $ `stdlib/std/time.nu`
 
 // The end of the first whole event in `buf`: the offset of its blank
 // line and that line's length (an event ends at "\n\n" or "\r\n\r\n"),
-// or -1.
-@ __oai_event_end String buf inout i sep → i {
+// or -1. `from` is where the search before this one left off: an event that
+// comes in many pieces is searched once.
+@ __oai_event_end String buf i from inout i sep → i {
     : i n ( string_len buf )
-    : ~ i k 0
+    : ~ i k from
     ~ < k - n 1 {
         : i c0 ( string_get buf k )
         ? == c0 10 {
@@ -742,15 +744,18 @@ $ `stdlib/std/time.nu`
     = . st thought ( string_new )
     ~ ! . st done {
         : ~ i sep 0
-        : i end ( __oai_event_end . st buf sep )
+        : i end ( __oai_event_end . st buf . st seen sep )
         ? >= end 0 {
             : SseEvent ev ( sse_parse_frame ( string_data . st buf ) end )
             : i rest - - ( string_len . st buf ) end sep
             = . st buf ( string_substr . st buf + end sep rest )
+            = . st seen 0
             ? > ( string_len . ev data ) 0 {
                 ? ( __oai_take_event st ( string_data . ev data ) ) { ^ T } {}
             } {}
         } {
+            // (the blank line may have begun in the last two bytes)
+            = . st seen ? > ( string_len . st buf ) 2 - ( string_len . st buf ) 2 0
             ?? ( http_stream_next . st http ) {
                 T piece → { ( string_push_str . st buf ( string_data piece ) ) }
                 F → {
