@@ -121,8 +121,8 @@ $ `check.nu`
             : ~ i o 0
             ~ < o PAGE_SIZE {
                 : i at + << pg PAGE_LOG2 o
-                : i x ( win_ld8s . a win at )
-                : i y ( win_ld8s . c win at )
+                : i x ( win_ld8s . . a bus win at )
+                : i y ( win_ld8s . . c bus win at )
                 ? != x y { ( say_diff `memory at` at x y ) ^ -1 } {}
                 = o + o 8
             }

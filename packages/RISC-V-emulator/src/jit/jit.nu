@@ -17,6 +17,7 @@ $ `../interp.nu`
 $ `store.nu`
 $ `stubs.nu`
 $ `emit.nu`
+$ `space.nu`
 
 @ the_jit Machine m → Jit { ^ ( vec_at [Jit] . m jit 0 ) }
 
@@ -31,19 +32,23 @@ $ `emit.nu`
 // ── start ───────────────────────────────────────────────────────
 
 @ jit_start Machine m → b {
-    ? | | | ! ( win_guarded . m win ) > ( ctl m M_BITS ) 38 != ( ctl m M_MAPPED ) 0 == ( nurl_cpu_x86_v3 ) 0 { ^ F } {}
+    : b system != ( ctl m M_SYSTEM ) 0
+    ? | != ( ctl m M_MAPPED ) 0 == ( nurl_cpu_x86_v3 ) 0 { ^ F } {}
+    ? system { ? ! ( win_is_shared . . m bus win ) { ^ F } {} } { ? | ! ( win_guarded . . m bus win ) > ( ctl m M_BITS ) 38 { ^ F } {} }
     : ( Vec u ) own ( vec_new [u] )
-    : Stubs st ( stubs_emit own )
-    : Arena a ( guest_arena ARENA_SIZE . m win . st fault )
+    : Stubs st ( stubs_emit own system )
+    : Views views ( views_new ? system VIEWS 0 )
+    : Arena a ? system ( view_arena ARENA_SIZE views . st fault ) ( guest_arena ARENA_SIZE . . m bus win . st fault )
     ? ! ( arena_ok a ) { ^ F } {}
     ( arena_write a 0 own )
-    : i top << 1 & ( ctl m M_BITS ) 63
-    // from here on the host's page permissions follow the guest's
-    ? ! ( win_protect . m win 0 top 0 ) { ^ F } {}
-    ( win_spare . m win T )
+    ? ! system {
+        // from here on the host's page permissions follow the guest's
+        ? ! ( win_protect . . m bus win 0 << 1 & ( ctl m M_BITS ) 63 0 ) { ^ F } {}
+        ( win_spare . . m bus win T )
+    } {}
     ( ctl_set m M_HOST_PROT 1 )
     : Hart h . m hart
-    ( hs h H_MEM ( win_addr . m win ) )
+    ( hs h H_MEM ? system ( view_at views 0 ) ( win_addr . . m bus win ) )
     ( hs h H_BOTTOM + ( arena_code a ) . st bottom )
     ( hs h H_MXCSR MXCSR_CLEAR )
     ( em_fp_constants h )
@@ -51,12 +56,15 @@ $ `emit.nu`
     ( vec_put [i] w J_HOT HOT )
     ( vec_put [i] w J_BASE & + ( vec_len [u] own ) - CODE_LINE 1 - 0 CODE_LINE )
     ( vec_push [Jit] . m jit @ Jit {
-        a st w ( cells_new STACK_LOG2 ) ( cells_new TABLES_LOG2 ) ( cells_new - ( ctl m M_BITS ) PAGE_LOG2 ) ( cells_new - ( ctl m M_BITS ) PAGE_LOG2 )
-        ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] )
+        a st w ( cells_new STACK_LOG2 ) ( cells_new TABLES_LOG2 )
+        ( cells_new ? system + PLACE_LOG2 2 - ( ctl m M_BITS ) PAGE_LOG2 )
+        ( cells_new - ( ctl m M_BITS ) PAGE_LOG2 )
+        ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [i] )
+        views ( vec_new [i] ) ( cells_new ? system 20 3 ) ( cells_new ? system - ( ctl m M_BITS ) SH_LOG2 3 )
     } )
     ( __forget_all m )
-    ( hs . m hart H_PLACES / ( cells_addr . ( the_jit m ) places ) 8 )
-    ( hs . m hart H_PLACE_COUNT << 1 - ( ctl m M_BITS ) PAGE_LOG2 )
+    ( places_seen m )
+    ? & system ! ( space_open m ) { ( jit_stop m ) ^ F } {}
     ^ T
 }
 
@@ -68,22 +76,21 @@ $ `emit.nu`
 @ jit_stop Machine m → v {
     ? ! ( has_jit m ) { ^ v } {}
     ( ctl_set m M_HOST_PROT 0 )
+    // a system machine's memory was never closed to it
+    ? != ( ctl m M_SYSTEM ) 0 { ^ v } {}
     // at the limit of page ranges this takes a few that were kept for it
-    ( win_spare . m win F )
-    ? ! ( win_protect . m win 0 << 1 & ( ctl m M_BITS ) 63 3 ) { ( nurl_panic `riscv-emulator: the host does not open the guest's memory` ) } {}
+    ( win_spare . . m bus win F )
+    ? ! ( win_protect . . m bus win 0 << 1 & ( ctl m M_BITS ) 63 3 ) { ( nurl_panic `riscv-emulator: the host does not open the guest's memory` ) } {}
 }
 
 // ── forgetting ──────────────────────────────────────────────────
 
 @ jit_flush Machine m → v {
     : Jit j ( the_jit m )
-    : ~ i r 0
-    : i n / ( vec_len [i] . j regions ) RG_WORDS
-    ~ < r n {
-        : ~ i pg ( jit_rg j r RG_PAGE )
-        ~ <= pg ( jit_rg j r RG_LAST ) { ( cs . j pages pg 0 ) ( cs . j places pg 0 ) = pg + pg 1 }
-        = r + r 1
-    }
+    : ~ i k 0
+    ~ < k ( vec_len [i] . j nodes ) { ( cs . j pages ( vec_at [i] . j nodes + k 2 ) 0 ) = k + k 3 }
+    = k 0
+    ~ < k ( vec_len [i] . j coded ) { ( cs . j places ( vec_at [i] . j coded k ) 0 ) = k + k 2 }
     ( jit_w_set j J_FLUSHES + ( jit_w j J_FLUSHES ) 1 )
     ( __forget_all m )
 }
@@ -93,6 +100,7 @@ $ `emit.nu`
     ( vec_clear [i] . j regions )
     ( vec_clear [( Vec i )] . j side )
     ( vec_clear [i] . j nodes )
+    ( vec_clear [i] . j coded )
     ( jit_w_set j J_USED ( jit_w j J_BASE ) )
     ( jit_w_set j J_TABLES 1 )
     ( jit_w_set j J_SIDE 0 )
@@ -109,11 +117,30 @@ $ `emit.nu`
     : i word ( cg . j pages pg )
     : ~ i node & word 4294967295
     ~ != node 0 {
-        ( __withdraw m ( vec_at [i] . j nodes * - node 1 2 ) )
-        = node ( vec_at [i] . j nodes + * - node 1 2 1 )
+        ( __withdraw m ( vec_at [i] . j nodes * - node 1 3 ) )
+        = node ( vec_at [i] . j nodes + * - node 1 3 1 )
     }
-    // the table stays, and so does the count of how often this has happened
+    // how often this has happened is remembered
     ? != & word 4294967295 0 { ( cs . j pages pg << + >> word JP_DROPS 1 JP_DROPS ) } {}
+}
+
+// The page of guest addresses that entry k of `coded` stands for leads to
+// other memory now, or nowhere. (space.nu asks for it.)
+@ jit_page_moved Machine m i k → v {
+    : Jit j ( the_jit m )
+    : i place ( vec_at [i] . j coded k )
+    : ~ i node & ( cg . j pages ( vec_at [i] . j coded + k 1 ) ) 4294967295
+    ~ != node 0 {
+        : i r ( vec_at [i] . j nodes * - node 1 3 )
+        ? & >= place ( jit_rg j r RG_PAGE ) <= place ( jit_rg j r RG_LAST ) { ( __withdraw m r ) } {}
+        = node ( vec_at [i] . j nodes + * - node 1 3 1 )
+    }
+    ( cs . j places place 0 )
+    // the last entry takes its place in the list
+    : i n ( vec_len [i] . j coded )
+    ( vec_put [i] . j coded k ( vec_at [i] . j coded - n 2 ) )
+    ( vec_put [i] . j coded + k 1 ( vec_at [i] . j coded - n 1 ) )
+    ( vec_truncate [i] . j coded - n 2 )
 }
 
 @ __withdraw Machine m i r → v {
@@ -127,7 +154,7 @@ $ `emit.nu`
     ~ < k ( vec_len [i] en ) {
         : i pc ( iv_at en k )
         : i off + start ( iv_at en + k 1 )
-        : i cell ( __cell m pc )
+        : i cell ( __cell j | & ( jit_rg j r RG_PAGE ) ~ PLACE_MASK & >> pc PAGE_LOG2 PLACE_MASK pc )
         ? & > cell 0 == ( cg . j tables cell ) + ( arena_code . j arena ) off { ( cs . j tables cell miss ) } {}
         // an entry begins with an instruction of seven bytes: room for a jump
         ( arena_lead . j arena off + start ( iv_at en + k 2 ) )
@@ -137,33 +164,39 @@ $ `emit.nu`
 
 // ── from guest address to code ──────────────────────────────────
 
-// where the tables hold the code address for pc, -1 when its page has none
-@ __cell Machine m i pc → i {
-    : Jit j ( the_jit m )
-    ? | < pc 0 >= pc ( hg . m hart H_TOP ) { ^ -1 } {}
-    : i t ( cg . j places >> pc PAGE_LOG2 )
+// the place of the page pc is on, in the view the hart has; -1 outside
+@ __here Machine m i pc → i {
+    ? ( rg_outside m pc ) { ^ -1 } {}
+    ^ | << ( jit_w ( the_jit m ) J_VIEW ) PLACE_LOG2 & >> pc PAGE_LOG2 PLACE_MASK
+}
+
+// where the tables hold the code address for pc, on the page at `place`; -1
+// when that has none
+@ __cell Jit j i place i pc → i {
+    ? < place 0 { ^ -1 } {}
+    : i t ( cg . j places place )
     ^ ? == t 0 -1 + / - t ( cells_addr . j tables ) 8 >> & pc PAGE_MASK 1
 }
 
 // the arena offset of the code for pc, -1 when there is none
 @ jit_find Machine m i pc → i {
     : Jit j ( the_jit m )
-    : i cell ( __cell m pc )
+    : i cell ( __cell j ( __here m pc ) pc )
     ? < cell 0 { ^ -1 } {}
     : i off - ( cg . j tables cell ) ( arena_code . j arena )
     ^ ? == off . . j st miss -1 off
 }
 
 // A page that gets code gets a table, every address of it leading to the
-// runtime. F when there is no table left.
-@ __give_table Jit j i pg → b {
-    ? != ( cg . j places pg ) 0 { ^ T } {}
+// runtime.
+@ __give_table Jit j i place i pg → v {
+    ? != ( cg . j places place ) 0 { ^ v } {}
     : i t ( jit_w j J_TABLES )
-    ? >= t << 1 - TABLES_LOG2 TABLE_LOG2 { ^ F } {}
     ( jit_w_set j J_TABLES + t 1 )
+    ( vec_push [i] . j coded place )
+    ( vec_push [i] . j coded pg )
     ( cells_fill . j tables << t TABLE_LOG2 << 1 TABLE_LOG2 + ( arena_code . j arena ) . . j st miss )
-    ( cs . j places pg + ( cells_addr . j tables ) * << t TABLE_LOG2 8 )
-    ^ T
+    ( cs . j places place + ( cells_addr . j tables ) * << t TABLE_LOG2 8 )
 }
 
 // ── translating ─────────────────────────────────────────────────
@@ -174,6 +207,7 @@ $ `emit.nu`
     : Jit j ( the_jit m )
     : i at0 ( jit_find m pc )
     ? >= at0 0 { ^ at0 } {}
+    ? ( rg_outside m pc ) { ^ -1 } {}
     : i rp ( code_enter m pc )
     ? < rp 0 { ^ -1 } {}
     : i cell + & rp -8192 + CODE_HEAT >> & rp PAGE_MASK 1
@@ -188,7 +222,7 @@ $ `emit.nu`
 
 @ __translate Machine m i pc b bold → i {
     : Jit j ( the_jit m )
-    : Region r ( region_find m pc bold )
+    : Region r ( region_find m pc bold > ( jit_w j J_HOT ) 1 )
     : i b0 ( rg_block_at r pc )
     ? < b0 0 { ^ -1 } {}
     ? == ( iv_at . r cost b0 ) 0 { ^ -1 } {}
@@ -197,7 +231,7 @@ $ `emit.nu`
     : i last >> + ( iv_at . r pc - n 1 ) 3 PAGE_LOG2
     : ~ i pg first
     ~ <= pg last {
-        ? >= >> ( cg . j pages pg ) JP_DROPS DROPS_MAX { ^ -1 } {}
+        ? >= >> ( cg . j pages >> ( fetch_page m << pg PAGE_LOG2 ) PAGE_LOG2 ) JP_DROPS DROPS_MAX { ^ -1 } {}
         = pg + pg 1
     }
     : Em e ( emit_region r )
@@ -220,18 +254,21 @@ $ `emit.nu`
     ? ! ( arena_write . j arena start . e o ) { ^ -1 } {}
     ( jit_w_set j J_USED & + + start ( em_here e ) - CODE_LINE 1 - 0 CODE_LINE )
     ( vec_push [i] . j regions start ) ( vec_push [i] . j regions + start ( em_here e ) )
-    ( vec_push [i] . j regions first ) ( vec_push [i] . j regions last ) ( vec_push [i] . j regions 0 ) ( vec_push [i] . j regions 0 )
+    : i view << ( jit_w j J_VIEW ) PLACE_LOG2
+    ( vec_push [i] . j regions | view & first PLACE_MASK ) ( vec_push [i] . j regions | view & last PLACE_MASK ) ( vec_push [i] . j regions 0 ) ( vec_push [i] . j regions 0 )
     ( jit_w_set j J_REGIONS + ( jit_w j J_REGIONS ) 1 )
     ( jit_w_set j J_SIDE + + + ( jit_w j J_SIDE ) ( vec_len [i] . e ev ) ( vec_len [i] . e site ) ( vec_len [i] . e entry ) )
     // the pages: a write to any of them must be seen
     : ~ i pg first
     ~ <= pg last {
-        ( __give_table j pg )
-        ( code_watch m pg )
-        : i word ( cg . j pages pg )
+        : i mem >> ( fetch_page m << pg PAGE_LOG2 ) PAGE_LOG2
+        ( __give_table j | view & pg PLACE_MASK mem )
+        ( code_watch m mem )
+        : i word ( cg . j pages mem )
         ( vec_push [i] . j nodes id )
         ( vec_push [i] . j nodes & word 4294967295 )
-        ( cs . j pages pg | & word << -1 JP_DROPS / ( vec_len [i] . j nodes ) 2 )
+        ( vec_push [i] . j nodes mem )
+        ( cs . j pages mem | & word << -1 JP_DROPS / ( vec_len [i] . j nodes ) 3 )
         = pg + pg 1
     }
     // the entries: the region's first is why it was made, the others serve
@@ -239,7 +276,7 @@ $ `emit.nu`
     = k 0
     : ( Vec i ) en . e entry
     ~ < k ( vec_len [i] en ) {
-        : i cell ( __cell m ( iv_at en k ) )
+        : i cell ( __cell j ( __here m ( iv_at en k ) ) ( iv_at en k ) )
         : i to + + ( arena_code . j arena ) start ( iv_at en + k 1 )
         ? & > cell 0 | == k 0 < ( jit_find m ( iv_at en k ) ) 0 { ( cs . j tables cell to ) } {}
         = k + k 3
@@ -255,6 +292,7 @@ $ `emit.nu`
 
 @ jit_run Machine m → v {
     : Hart h . m hart
+    ? & ( is_spaced m ) ! ( space_enter m ) { ( interp_run m ) ^ v } {}
     ~ & > ( hg h H_CNT ) 0 == ( hg h H_STOP ) 0 {
         // generated code may have been given up meanwhile
         ? ! ( has_jit m ) { ( interp_run m ) ^ v } {}
@@ -298,6 +336,7 @@ $ `emit.nu`
     ( __left m total run + ( hg h + H_SAVE BUDGET ) ( iv_at site + s0 SITE_CREDIT ) )
     ( hs h H_PC ( iv_at site + s0 SITE_PC ) )
     : i kind ( iv_at site + s0 SITE_KIND )
+    ? & == how LEFT_FAULT ( is_spaced m ) { ( space_fault m ) } {}
     ? == kind K_LIMIT {
         // the slice is over, or else the run nearly is
         ? > total run { ( jit_w_set j J_SLICE 0 ) } { ( interp_run m ) }

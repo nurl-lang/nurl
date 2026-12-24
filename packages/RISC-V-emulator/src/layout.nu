@@ -32,7 +32,7 @@
 // fcsr makes it dirty.
 : i H_FS 47
 
-// The reservation LR makes: an offset into guest memory, -1 for none, and
+// The reservation LR makes: a guest address, -1 for none, and
 // how many bytes
 : i H_RES 48
 : i H_RES_SIZE 49
@@ -72,7 +72,40 @@
 // value was, then per guest register a constant
 : i H_LOG 128
 
-// Where the code for a guest address is: the first of the places
+// ── the privileged state (src/priv.nu) ──────────────────────────
+// A user-mode machine leaves all of it zero. mstatus is without FS and SD,
+// which follow from H_FS.
+
+: i H_PRIV 512  // the privilege mode: 0 user, 1 supervisor, 3 machine
+: i H_MSTATUS 513
+: i H_MEDELEG 514
+: i H_MIDELEG 515
+: i H_MIE 516
+: i H_MIP 517  // the bits software sets; the devices' come on top of them
+: i H_MTVEC 518
+: i H_MSCRATCH 519
+: i H_MEPC 520
+: i H_MCAUSE 521
+: i H_MTVAL 522
+: i H_MCOUNTEREN 523
+: i H_MENVCFG 524
+: i H_STVEC 525
+: i H_SSCRATCH 526
+: i H_SEPC 527
+: i H_SCAUSE 528
+: i H_STVAL 529
+: i H_SCOUNTEREN 530
+: i H_SENVCFG 531
+: i H_SATP 532
+: i H_STIMECMP 533
+// what a write to mcycle or minstret adds to the count of instructions
+: i H_CYCLE_BASE 534
+: i H_INSTRET_BASE 535
+// the CLINT's registers: the machine-mode timer and software interrupt
+: i H_MTIMECMP 536
+: i H_MSIP 537
+
+// Where the code for a guest address is: the first of the view's places
 // (src/jit/store.nu), its host address in words, and how many there are.
 : i H_PLACES 8704
 : i H_PLACE_COUNT 8705
@@ -107,6 +140,11 @@
 : i STOP_EBREAK 3
 // an exception: H_CAUSE and H_TVAL say which, pc is the instruction's
 : i STOP_TRAP 4
+// An instruction changed what the machine around the engine has to look at:
+// a mode, an interrupt enable, a timer. It has retired.
+: i STOP_LOOK 5
+// the same, and it was WFI: nothing to do until an interrupt is pending
+: i STOP_WAIT 6
 
 // ── why the interpreter's loop stopped ──────────────────────────
 
@@ -132,6 +170,7 @@
 : i EXC_LOAD_ACCESS 5
 : i EXC_STORE_MISALIGNED 6
 : i EXC_STORE_ACCESS 7
+: i EXC_ECALL_U 8  // and 9 from supervisor mode, 11 from machine mode
 : i EXC_FETCH_PAGE 12
 : i EXC_LOAD_PAGE 13
 : i EXC_STORE_PAGE 15

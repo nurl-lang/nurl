@@ -202,7 +202,7 @@ esac
 #   bin/<other tools>    programs installed via nurlpkg install
 # Wiping the whole prefix (as this did) silently logged the user out and
 # removed every installed tool. Only the toolchain's OWN paths are replaced —
-# the four shipped binaries, build/, stdlib/, docs/, zig/, libexec/, the shims.
+# the shipped binaries, build/, stdlib/, docs/, zig/, formal/, libexec/, the shims.
 # Those directories are replaced wholesale so a file deleted upstream cannot
 # linger; everything else in the prefix is left alone.
 if [ -e "$PREFIX" ]; then
@@ -243,7 +243,7 @@ tar xzf "$tmp/$archive" -C "$stage" --strip-components=1 \
 # alive for the running process), which is what makes `nurl upgrade` —
 # nurlpkg upgrading the very tree it is executing from — safe here. The
 # Windows installer has to work around the same case differently.
-for d in build stdlib docs zig libexec; do
+for d in build stdlib docs zig formal libexec; do
     if [ -e "$stage/$d" ]; then
         rm -rf "$PREFIX/$d"
         mv "$stage/$d" "$PREFIX/$d"
@@ -308,6 +308,7 @@ smoke() {
 }
 smoke "$PREFIX/build/nurlc"
 smoke "$PREFIX/build/nurlpkg"
+smoke "$PREFIX/build/nurl-cert"
 
 # ── FFI sentinels: probe THIS machine, not the build runner ────────────
 # `stdlib/runtime.<lib>` tells nurlc that an FFI library is available.

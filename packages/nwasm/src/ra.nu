@@ -69,7 +69,8 @@ $ `stdlib/core/vec.nu`
     ( Vec i ) wcall  // records of the calls off cold paths, ascending
     ( Vec i ) wdx  // records that take rdx, ascending
     ( Vec i ) cls  // per record: rac_* bits
-    ( Vec i ) wt  // per record: what a store or load there costs, its loop depth; next to nothing on a cold path
+    ( Vec i ) wt  // per record: what a store or load there costs, how often it runs (ra_freq); next to nothing on a cold path
+    ( Vec i ) ef  // per successor-list index: how often the edge is taken
     ( Vec i ) st  // scalars: ras_*
 }
 
@@ -100,7 +101,9 @@ $ `stdlib/core/vec.nu`
 
 @ ras_occ → i { ^ 8 }  // bitmask of the registers that hold a web
 
-@ ras_n → i { ^ 9 }
+@ ras_rax → i { ^ 9 }  // 1 + the web that is in rax from its write to the next record, 0 (ra_viarax)
+
+@ ras_n → i { ^ 10 }
 
 @ ra_get inout Ra a i k → i { ^ ( vec_at [i] . a st k ) }
 
@@ -284,6 +287,7 @@ $ `stdlib/core/vec.nu`
         }
         = k + k 1
     }
+    : ( Vec i ) bf ( ra_freq c a )
     // a head's parent is the innermost loop holding the record in front of
     // it that also holds it
     ( ra_fill . a lup n -1 )
@@ -295,7 +299,7 @@ $ `stdlib/core/vec.nu`
         : i x | | ? ( rj_iscall op ) ( rac_call ) 0 ? ( rj_clobdx op ) ( rac_dx ) 0 | ? ( rj_clobcx c r ) ( rac_cx ) 0 ? > ( rj_andz c r ) 0 ( rac_test ) 0
         ( vec_push [i] . a cls x )
         : b warm == 0 ( vec_at [i] . a cold ( vec_at [i] . c rblk r ) )
-        ( vec_push [i] . a wt ? warm * 64 ( vec_at [i] . c depth r ) 1 )
+        ( vec_push [i] . a wt ? warm ( vec_at [i] bf ( vec_at [i] . c rblk r ) ) 1 )
         : ~ b pop T
         ~ & pop > ( vec_len [i] open ) 0 {
             : i h ( vec_at [i] open - ( vec_len [i] open ) 1 )
@@ -310,6 +314,69 @@ $ `stdlib/core/vec.nu`
         ? & ( rj_iscall op ) warm { ( vec_push [i] . a wcall r ) } {}
         = r + r 1
     }
+}
+
+// How often each block runs, guessed from the shape of the code: the
+// function's entry 64 times, a loop's head eight times as often as the loop
+// is entered. Of a block's ways out, one that leaves the loop is taken once
+// for seven times that one stays, one into a block with a call three times,
+// one into a loop nine times, a cold one never. What an edge gets is left in
+// ef.
+@ ra_freq inout Rj c inout Ra a → ( Vec i ) {
+    : i nreal ( rj_get c ( rjs_nreal ) )
+    : i ne ( vec_at [i] . c soff nreal )
+    ( ra_fill . a ef ne 0 )
+    : ( Vec i ) f ( vec_new [i] )
+    ( ra_fill f nreal 0 )
+    ( vec_put [i] f 0 64 )
+    : ( Vec i ) calls ( vec_new [i] )
+    ( ra_fill calls nreal 0 )
+    : ~ i r 0
+    ~ < r ( rj_get c ( rjs_n ) ) {
+        ? ( rj_iscall ( rj_rw c r 0 ) ) { ( vec_put [i] calls ( vec_at [i] . c rblk r ) 1 ) } {}
+        = r + r 1
+    }
+    : ~ i k 0
+    ~ < k nreal {
+        : ~ i x ( vec_at [i] f k )
+        : i r0 ( vec_at [i] . c bfirst k )
+        ? & == 2 ( vec_at [i] . c tgt r0 ) < x 134217728 { = x * x 8 } {}
+        ? < x 2 { = x 2 } {}  // (more than a cold path)
+        ( vec_put [i] f k x )
+        : i s0 ( vec_at [i] . c soff k )
+        : i s1 ( vec_at [i] . c soff + k 1 )
+        : i h ( vec_at [i] . c lhead - ( vec_at [i] . c blast k ) 1 )
+        : i e ? < h 0 -1 ( vec_at [i] . c lend h )
+        : ~ i sum 0
+        : ~ i q s0
+        ~ < q s1 { = sum + sum ( ra_share c a calls ( ra_target c q ) h e ) = q + q 1 }
+        = q s0
+        ~ & < q s1 > sum 0 {
+            : i t ( ra_target c q )
+            : i y / * x ( ra_share c a calls t h e ) sum
+            ( vec_put [i] . a ef q y )
+            ? > t k { ( vec_put [i] f t + ( vec_at [i] f t ) y ) } {}
+            = q + q 1
+        }
+        = k + k 1
+    }
+    ^ f
+}
+
+// block t's weight as a way out of a block in the loop [h, e]
+@ ra_share inout Rj c inout Ra a ( Vec i ) calls i t i h i e → i {
+    ? == 1 ( vec_at [i] . a cold t ) { ^ 0 } {}
+    : i r ( vec_at [i] . c bfirst t )
+    ? & >= h 0 | < r h > r e { ^ 1 } {}
+    ? == 1 ( vec_at [i] calls t ) { ^ 3 } {}
+    // a loop's head, or the block in front of one
+    ? == 2 ( vec_at [i] . c tgt r ) { ^ 9 } {}
+    : i s0 ( vec_at [i] . c soff t )
+    ? == - ( vec_at [i] . c soff + t 1 ) s0 1 {
+        : i u ( ra_target c s0 )
+        ? & > u t == 2 ( vec_at [i] . c tgt ( vec_at [i] . c bfirst u ) ) { ^ 9 } {}
+    } {}
+    ^ 7
 }
 
 // the real block successor-list entry q leads to, through its edge block
@@ -534,8 +601,11 @@ $ `stdlib/core/vec.nu`
         ? >= h2 0 { ? ( ra_has like h2 ) { ^ h2 } {} } {}
     } {}
     ? == 1 ( vec_at [i] . c wcls w ) { ^ ( ra_low open ) } {}
-    : i first & open ? cross keep ( ra_callmask )
-    ^ ( ra_order ? != first 0 first open )
+    : ~ i first & open ? cross keep ( ra_callmask )
+    ? == first 0 { = first open } {}
+    // rbp and r13 are poor bases (rj_lea)
+    ? & == 1 ( vec_at [i] . c wbase w ) != 0 & first ^^ -1 8224 { = first & first ^^ -1 8224 } {}
+    ^ ( ra_order first )
 }
 
 // the first GPR of a mask in the order they cost (rj_gpool)
@@ -565,12 +635,23 @@ $ `stdlib/core/vec.nu`
 
 // ── one record ──────────────────────────────────────────────────
 // Register l is about to be overwritten: its web moves to a register that
-// survives, one no value of this record's was just read from, or home.
+// survives, one no value of this record's was just read from, or home. When
+// this loop reads it again, and comes by here every other time or more, it
+// takes the place of a value that only waits here, for a read behind the
+// loop.
 @ ra_vacate inout Rj c inout Ra a i l i no b keep → v {
     : i w ( vec_at [i] . a reg l )
     ? & keep == 0 ( ra_get a ( ras_cold ) ) {
         : i p ( ra_get a ( ras_rec ) )
-        : i t ( ra_find c a w p | no | << 1 l ( ra_get a ( ras_freed ) ) )
+        : i not | no | << 1 l ( ra_get a ( ras_freed ) )
+        : ~ i t ( ra_find c a w p not )
+        : i h ( vec_at [i] . c lhead p )
+        ? & < t 0 >= h 0 {
+            ? & >= * 2 ( vec_at [i] . a wt p ) ( vec_at [i] . a wt h ) < ( ra_next c a w p ) ( ra_far ) {
+                = t ( ra_victim c a ( vec_at [i] . c wcls w ) p not - ( ra_far ) 1 T )
+                ? >= t 0 { ( ra_evict c a t ) } {}
+            } {}
+        } {}
         ? >= t 0 {
             ( ra_op c a 2 t l w )
             : i valid ( vec_at [i] . a val l )
@@ -600,6 +681,7 @@ $ `stdlib/core/vec.nu`
         : i w ( vec_at [i] . c uweb o )
         ? & >= w 0 == 0 ( vec_at [i] . c wflag w ) {
             : ~ i l ( vec_at [i] . a at w )
+            ? == ( ra_get a ( ras_rax ) ) + w 1 { = l 0 ( ra_set a ( ras_rax ) 0 ) } {}
             ? & < l 0 == 0 ( vec_at [i] . a die o ) {
                 : i d ( ra_next c a w r )
                 ? < d ( ra_never ) {
@@ -674,7 +756,7 @@ $ `stdlib/core/vec.nu`
 @ ra_inplace inout Rj c inout Ra a i w i r → i {
     : i op ( rj_rw c r 0 )
     // (36, 37: wrap and extend, a copy or one instruction on the register)
-    ? ! | | == op 36 == op 37 | ( rj_isalu op ) | ( rj_isfused op ) | | == op 46 == op 1024 | == op ( mid_fwd ) == op ( mid_adc ) { ^ -1 } {}
+    ? ! | | == op 36 == op 37 | ( rj_isalu op ) | ( rj_isfused op ) | | == op 46 == op 1024 & >= op ( mid_fwd ) <= op ( mid_swap64 ) { ^ -1 } {}
     : i open & ( ra_open c a ( vec_at [i] . c wcls w ) 0 ) ^^ -1 ( ra_get a ( ras_occ ) )
     ? == open 0 { ^ -1 } {}
     : i h ( ra_headreg c a w r )
@@ -703,6 +785,28 @@ $ `stdlib/core/vec.nu`
     ^ ? < l 0 0 << 1 l
 }
 
+// Should record r leave web w in rax, where the next record picks it up? It
+// saves a copy where the value is there already, a call's result, or has to
+// get there, a return value or a call's second argument. rax is every
+// lowering's scratch: it may be the result of those that build one there
+// when the place is in memory, and an operand of those that read this one
+// before they need rax themselves.
+@ ra_viarax inout Rj c inout Ra a i w i r → b {
+    ? | != 1 ( vec_at [i] . c wuse w ) != 0 ( vec_at [i] . c wcls w ) { ^ F } {}
+    : i u0 ( vec_at [i] . a uo w )
+    ? | != 1 - ( vec_at [i] . a uo + w 1 ) u0 != ( vec_at [i] . a ur u0 ) + r 1 { ^ F } {}
+    ? >= + r 1 ( vec_at [i] . c blast ( vec_at [i] . c rblk r ) ) { ^ F } {}
+    ? | != 0 & ( vec_at [i] . a cls r ) ( rac_test ) != 0 & ( vec_at [i] . a cls + r 1 ) ( rac_test ) { ^ F } {}
+    ? ! ( rj_makesrax c r ) { ^ F } {}
+    : ~ i k 0
+    : i nu - ( vec_at [i] . c uoff + r 2 ) ( vec_at [i] . c uoff + r 1 )
+    ~ & < k nu != w ( vec_at [i] . c uweb ( rj_u c + r 1 k ) ) { = k + k 1 }
+    ? == k nu { ^ F } {}  // a branch: a move on its way out reads it
+    ? ! ( rj_takesrax c + r 1 k ) { ^ F } {}
+    : i op ( rj_rw c + r 1 0 )
+    ^ | | ( rj_iscall ( rj_rw c r 0 ) ) == op 55 & ( rj_iscall op ) == k 1
+}
+
 @ ra_write inout Rj c inout Ra a i r i o → v {
     : i w ( vec_at [i] . c dweb o )
     ? == 1 ( vec_at [i] . c wflag w ) { ^ v } {}
@@ -719,6 +823,7 @@ $ `stdlib/core/vec.nu`
         ( ra_set a ( ras_mem ) 1 )
         ^ v
     } {}
+    ? ( ra_viarax c a w r ) { ( vec_put [i] . c dover o 0 ) ( ra_set a ( ras_rax ) + w 1 ) ^ v } {}
     ( ra_aside c a w r )
     : ~ i l ( ra_inplace c a w r )
     ? < l 0 { = l ( ra_find c a w r 0 ) } {}
@@ -791,23 +896,79 @@ $ `stdlib/core/vec.nu`
     ^ & < d d1 <= ( vec_at [i] . a wr d ) e
 }
 
-// the edge into block k its start state is taken from: the one walked most
-// often, the latest of equals; -1 when none was walked yet
+// The edge into block k its start state is taken from: the one whose
+// registers cost the other ways in least to match, each counted by how often
+// it is taken and once as one of them, since the first is a guess; the
+// latest of equals, and among many the one taken most. -1 when none was
+// walked yet.
 @ ra_mainedge inout Rj c inout Ra a i k → i {
+    : i j0 ( vec_at [i] . a po k )
+    : i je ( vec_at [i] . a po + k 1 )
     : ~ i best -1
     : ~ i bw 0
-    : ~ i j ( vec_at [i] . a po k )
-    : i je ( vec_at [i] . a po + k 1 )
+    : ~ i n 0
+    : ~ i sum 0
+    : ~ i j j0
     ~ < j je {
         : i q ( vec_at [i] . a pe j )
-        : i p ( vec_at [i] . a pb q )
-        ? < p k {
-            : i wt ( vec_at [i] . a wt - ( vec_at [i] . c blast p ) 1 )
+        ? < ( vec_at [i] . a pb q ) k {
+            : i wt ( vec_at [i] . a ef q )
             ? >= wt bw { = bw wt = best q } {}
+            ? > wt 0 { = n + n 1 = sum + sum wt } {}
+        } {}
+        = j + j 1
+    }
+    ? | < n 2 > n 12 { ^ best } {}
+    : i each + 1 / sum n
+    : ~ i least ( ra_never )
+    = j j0
+    ~ < j je {
+        : i q ( vec_at [i] . a pe j )
+        ? & < ( vec_at [i] . a pb q ) k > ( vec_at [i] . a ef q ) 0 {
+            : ~ i cost 0
+            : ~ i z j0
+            ~ < z je {
+                : i o ( vec_at [i] . a pe z )
+                ? & & != o q < ( vec_at [i] . a pb o ) k > ( vec_at [i] . a ef o ) 0 {
+                    = cost + cost * + each ( vec_at [i] . a ef o ) ( ra_unlike c a k ( vec_at [i] . a pb q ) ( vec_at [i] . a pb o ) )
+                } {}
+                = z + z 1
+            }
+            ? <= cost least { = least cost = best q } {}
         } {}
         = j + j 1
     }
     ^ best
+}
+
+// What the end of block o has to do to look like the end of block p, for
+// what block k reads: 1 for a move, 2 for a load or a store.
+@ ra_unlike inout Rj c inout Ra a i k i p i o → i {
+    ? == p o { ^ 0 } {}
+    : i lbase * k ( rj_get c ( rjs_w ) )
+    : i pm ( vec_at [i] . a outm p )
+    : i om ( vec_at [i] . a outm o )
+    : ~ i cost 0
+    : ~ i m pm
+    ~ != m 0 {
+        : i l ( ra_low m )
+        : i w ( ra_web ( vec_at [i] . a outs + * 32 p l ) )
+        ? ( rj_bit . c lin lbase ( vec_at [i] . c wslot w ) ) {
+            : i r ( ra_whichin . a outs * 32 o om w l )
+            ? != r l { = cost + cost ? < r 0 2 1 } {}
+        } {}
+        = m ( ra_rest m )
+    }
+    = m om
+    ~ != m 0 {
+        : i l ( ra_low m )
+        : i w ( ra_web ( vec_at [i] . a outs + * 32 o l ) )
+        ? ( rj_bit . c lin lbase ( vec_at [i] . c wslot w ) ) {
+            ? < ( ra_whichin . a outs * 32 p pm w l ) 0 { = cost + cost 2 } {}
+        } {}
+        = m ( ra_rest m )
+    }
+    ^ cost
 }
 
 // web w ← web su along an edge that ends in block k: the register su had
@@ -1005,7 +1166,7 @@ $ `stdlib/core/vec.nu`
         : i q ( vec_at [i] . a pe j )
         : i p ( vec_at [i] . a pb q )
         ? >= p k {
-            : i wt ( vec_at [i] . a wt - ( vec_at [i] . c blast p ) 1 )
+            : i wt ( vec_at [i] . a ef q )
             ? >= wt bw { = bw wt = best q } {}
         } {}
         = j + j 1
@@ -1100,7 +1261,7 @@ $ `stdlib/core/vec.nu`
     ( vec_extend [i] . a uc . a uo )
     ( ra_set a ( ras_used ) 0 ) ( ra_set a ( ras_mem ) 0 ) ( ra_set a ( ras_occ ) 0 )
     ? == 0 ( vec_len [i] . a bu ) { : b _bu ( vec_resize_zeroed [i] . a bu * 2 nreal ) } {}
-    : ~ i spare * 3 n  // records that may be walked again
+    : ~ i spare + n ? < * 2 n 1000 * 2 n 1000  // records that may be walked again: a small function's three times
     : ~ b jump F
     : ~ i k 0
     ~ < k nreal {
@@ -1130,7 +1291,7 @@ $ `stdlib/core/vec.nu`
         ~ & >= h 0 == last ( vec_at [i] . c lend ? < h 0 0 h ) {
             : i kh ( vec_at [i] . c rblk h )
             : i sn ( vec_at [i] . a seen kh )
-            ? & >= spare 0 | ( ra_pushed c a kh ) & == sn 1 ( ra_shuffled c a kh ) {
+            ? & >= spare - re h | ( ra_pushed c a kh ) & == sn 1 ( ra_shuffled c a kh ) {
                 ( vec_put [i] . a seen kh ? == sn 0 1 2 )
                 = spare - spare - re h
                 ( ra_unwalk c a h re )
@@ -1359,6 +1520,24 @@ $ `stdlib/core/vec.nu`
     ^ T
 }
 
+// Where the head at record rjs_osr expects each value that enters it, for an
+// entry from outside (rj_osr). None when it is no block two ways lead to.
+@ ra_osr inout Rj c inout Ra a → v {
+    : i r ( rj_get c ( rjs_osr ) )
+    : i k ( vec_at [i] . c rblk r )
+    : i ways - ( vec_at [i] . a po + k 1 ) ( vec_at [i] . a po k )
+    ? | | != r ( vec_at [i] . c bfirst k ) != 2 ( vec_at [i] . c tgt r ) & < ways 2 != k 0 { ( rj_set c ( rjs_osr ) -1 ) ^ v } {}
+    : ~ i j ( vec_at [i] . c inoff k )
+    ~ < j ( vec_at [i] . c inoff + k 1 ) {
+        : i w ( vec_at [i] . c inweb j )
+        ? & >= w 0 > ( vec_at [i] . c wuse w ) 0 {
+            : i l ( ra_whichin . a ins * 32 k ( vec_at [i] . a inm k ) w ( vec_at [i] . a last w ) )
+            ( vec_push [i] . c osw w ) ( vec_push [i] . c osl ? >= l 0 l ( rjl_mem ) )
+        } {}
+        = j + j 1
+    }
+}
+
 // Where each web's home is kept valid: behind its writes when that costs
 // less than storing it at every place it is pushed out.
 @ ra_policy inout Rj c inout Ra a → v {
@@ -1375,25 +1554,36 @@ $ `stdlib/core/vec.nu`
 
 // ── entry ───────────────────────────────────────────────────────
 @ ra_new → Ra {
-    : ( Vec i ) st ( vec_new [i] )
-    ( ra_fill st ( ras_n ) 0 )
     ^ @ Ra {
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) st
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [i] )
     }
+}
+
+@ ra_start inout Ra a → v {
+    ( vec_clear [i] . a uo ) ( vec_clear [i] . a ur ) ( vec_clear [i] . a uc ) ( vec_clear [i] . a wo )
+    ( vec_clear [i] . a wr ) ( vec_clear [i] . a die ) ( vec_clear [i] . a reg ) ( vec_clear [i] . a val )
+    ( vec_clear [i] . a at ) ( vec_clear [i] . a last ) ( vec_clear [i] . a pin ) ( vec_clear [i] . a ins )
+    ( vec_clear [i] . a inm ) ( vec_clear [i] . a outs ) ( vec_clear [i] . a outm ) ( vec_clear [i] . a po )
+    ( vec_clear [i] . a pe ) ( vec_clear [i] . a pb ) ( vec_clear [i] . a cold ) ( vec_clear [i] . a lup )
+    ( vec_clear [i] . a ce ) ( vec_clear [i] . a cd ) ( vec_clear [i] . a seen ) ( vec_clear [i] . a bu )
+    ( vec_clear [i] . a wcall ) ( vec_clear [i] . a wdx ) ( vec_clear [i] . a cls ) ( vec_clear [i] . a wt )
+    ( vec_clear [i] . a ef ) ( vec_clear [i] . a st )
+    ( ra_fill . a st ( ras_n ) 0 )
 }
 
 // Allocate the function. Leaves behind: uover per read and dover per
 // write; the instructions in front of each record (opo, opk …); the copy on
 // each edge (fo, fdl …); wstore per web; cxb per record; and, for the
 // prologue, wloc of the webs that are live on entry.
-@ ra_run inout Rj c → v {
+@ ra_run inout Rj c inout Ra a → v {
     : i nw ( rj_get c ( rjs_nw ) )
     : i nreal ( rj_get c ( rjs_nreal ) )
     ( rj_flagwebs c )
-    : ~ Ra a ( ra_new )
+    ( ra_start a )
     ( ra_graph c a )
     ( ra_lists c a )
     ( ra_deaths c a )
