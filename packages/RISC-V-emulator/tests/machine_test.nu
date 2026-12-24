@@ -641,6 +641,11 @@ $ `../src/encode.nu`
     ( reg_set . p m 17 178 )
     ( proc_run p 10 )
     ( eq t `a system call ends it` ( reg_get . p m 6 ) 1 )
+    // the one that ends the process, too
+    ( reg_pc_set . p m CODE )
+    ( reg_set . p m 17 93 )
+    ( proc_run p 10 )
+    ( check t `so does the last` == ( hg . . p m hart H_RES ) -1 )
 
     // another page in the place of the one it was made on
     : Machine m ( small ( vec4 ( encode OP_LR_D 5 11 0 0 ) ( encode OP_SC_D 6 11 5 0 ) ( encode OP_EBREAK 0 0 0 0 ) 0 ) ( RX ) )

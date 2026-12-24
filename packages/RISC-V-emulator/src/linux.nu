@@ -220,9 +220,9 @@ $ `linux_file.nu`
         278 → ( __sys_getrandom p a c )
         _ → ( __sys_unknown p nr )
     }
-    ? != ( pst p P_DONE ) 0 { ^ F } {}
     // no reservation of LR outlasts a system call, as in Linux
     ( hs . m hart H_RES -1 )
+    ? != ( pst p P_DONE ) 0 { ^ F } {}
     ( reg_set m 10 r )
     ( reg_pc_set m + ( reg_pc m ) 4 )
     ^ T
