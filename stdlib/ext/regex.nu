@@ -22,6 +22,10 @@
 //               | '\w' (word: [A-Za-z0-9_]) | '\W' (non-word)
 //               | '\s' (whitespace: space/tab/cr/lf) | '\S' (non-ws)
 //
+// Nothing else: a letter or a digit after `\` that is not above (`\b`, `\1`),
+// a counted repeat (`a{2}`), a lazy one (`a+?`) and `(?…)` are BadFormat, so
+// that a pattern written for another engine is refused and not taken for text.
+//
 // `.` matches any byte except `\n`. Anchors `^` and `$` are zero-width
 // and match only at text start / end (no multiline mode). All
 // quantifiers are greedy. Capture groups ARE supported: `(` … `)` both
@@ -210,7 +214,9 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
 
 // ── Escape decode ───────────────────────────────────────────────────
 // The byte an escape stands for (0..255), or 256 + the offset of the set
-// it stands for; -1 when the pattern ends at the backslash.
+// it stands for; -1 when the pattern ends at the backslash, or a letter or a
+// digit follows that stands for nothing here (`\b`, `\1`): taken for itself it
+// was a pattern that never matched what it was written for.
 
 @ __rx_decode_escape inout RxParser p → i {
     : i c ( __rx_bump p )
@@ -230,7 +236,8 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
     ? == c 115 { = which 4 } {}  // \s
     ? == c 83 { = which 5 } {}  // \S
     ? >= which 0 { ^ + 256 ( __rx_builtin_set p which ) } {}
-    // A metacharacter, or an unknown escape: the escaped byte itself.
+    // A metacharacter, or any other sign: the escaped byte itself.
+    ? | != 0 ( is_alpha c ) != 0 ( is_digit c ) { ^ -1 } {}
     ^ c
 }
 
@@ -330,6 +337,7 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
         ? == c 93 { break } {}  // ']'
         = items + items 1
         : i lo ? == c 92 ( __rx_decode_escape p ) c
+        ? < lo 0 { ^ -1 } {}
         ? >= lo 256 {
             ( __rx_set_union . p sets at - lo 256 )
             continue
@@ -341,7 +349,7 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
             = . p pos p2  // consume '-'
             : i nx ( __rx_bump p )
             = hi ? == nx 92 ( __rx_decode_escape p ) nx
-            ? >= hi 256 { ^ -1 } {}
+            ? | >= hi 256 < hi 0 { ^ -1 } {}
         } {}
         ( __rx_set_add p at lo hi )
     }
@@ -352,6 +360,18 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
 
 // Forward declaration via mutual recursion: __parse_alt and __parse_atom
 // reference each other through __parse_seq.
+
+// Does a counted repeat, `{2}`, `{1,}`, `{,3}` or `{1,3}`, stand here? The grammar has
+// none, and taken for text it matched itself. A `{` of any other kind is text.
+@ __rx_counted inout RxParser p → b {
+    ? | ( __rx_eof p ) != ( __rx_peek p ) 123 { ^ F } {}
+    : ~ i at + . p pos 1
+    : ~ i digits 0
+    ~ & < at . p len != 0 ( is_digit ( nurl_str_at . p pat . p len at ) ) { = at + at 1 = digits + digits 1 }
+    ? & < at . p len == ( nurl_str_at . p pat . p len at ) 44 { = at + at 1 } {}
+    ~ & < at . p len != 0 ( is_digit ( nurl_str_at . p pat . p len at ) ) { = at + at 1 = digits + digits 1 }
+    ^ & & > digits 0 < at . p len == ( nurl_str_at . p pat . p len at ) 125
+}
 
 @ __parse_atom inout RxParser p → i {
     ? ( __rx_eof p ) { ^ -1 } {}
@@ -395,6 +415,7 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
                         ? == c 92 {  // '\\'
                             = . p pos + . p pos 1
                             : i enc ( __rx_decode_escape p )
+                            ? < enc 0 { ^ -1 } {}
                             = frag ? >= enc 256 ( __emit_set p - enc 256 -1 ) ( __emit_char p enc )
                         } {
                             // Reject metachars that should not appear at atom start.
@@ -409,6 +430,7 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
     }
     // Quantifier
     ? < frag 0 { ^ -1 } {}
+    ? ( __rx_counted p ) { ^ -1 } {}
     ? ! ( __rx_eof p ) {
         : i q ( __rx_peek p )
         ? == q 42 { = . p pos + . p pos 1 = frag ( __emit_star p frag ) } {

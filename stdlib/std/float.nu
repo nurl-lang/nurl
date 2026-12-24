@@ -236,8 +236,8 @@ $ `stdlib/core/errors.nu`
 // The runtime's strict parse (stdlib/runtime_core.c): 0 when the whole
 // text is a number (spaces and tabs around it allowed), 1 when it is
 // empty or only spaces and tabs, 2 otherwise — no number, trailing
-// garbage, or a value out of range (overflow to ±inf, or an underflow
-// below the smallest normal: what libc reports as ERANGE). The value it
+// garbage, or a value out of range (overflow to ±inf, or underflow to
+// zero). The value it
 // read is `nurl_float_scanned`'s, asked next. One pass, and two calls of a
 // text and numbers: nothing of the program's memory goes to C to write.
 & `c` @ nurl_float_parse_strict s text → i

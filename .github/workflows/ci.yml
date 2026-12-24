@@ -777,6 +777,10 @@ jobs:
           python3 tools/tests/test_formatter.py
           bash compiler/tests/lsp_rename_smoke.sh
 
+      - name: The lockfile against deps/ (nurlpkg verify)
+        # What `nurlpkg lock` refuses to read is no match either (AGORA-1569).
+        run: python3 tools/tests/test_lock_verify.py
+
       - name: Signed registry identities and installed ecosystem
         timeout-minutes: 10
         run: |
@@ -1727,6 +1731,16 @@ jobs:
         # Here, not in build-test: that job runs close to its 30-minute
         # limit, and this one has room.
         run: FUZZ_MINUTES=0.05 FUZZ_JOBS=4 ./tools/fuzz/fuzz_parsers.sh 1 0 8
+
+      - name: The library against other implementations (libdiff, sanitized)
+        # Numbers, dates, encodings, formats and containers next to Python's
+        # answers (AGORA-1569): 20 000 cases in seconds behind a build of one
+        # program. The seed is fixed, so a pull request is not refused for a
+        # fault that was there before; the weekly run takes others.
+        # (PyYAML, cbor2 and msgpack read what the library writes.)
+        run: |
+          python3 -m pip install --quiet --target /tmp/libdiff-oracle PyYAML==6.0.3 cbor2==6.3.0 msgpack==1.2.4
+          PYTHONPATH=/tmp/libdiff-oracle python3 tools/fuzz/libdiff.py --seed 1 --n 250
 
       - name: Instrumented installed LSP and compiler stdin controls
         env:

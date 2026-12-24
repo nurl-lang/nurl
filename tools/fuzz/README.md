@@ -297,6 +297,23 @@ pass through a preloaded library; `tools/tests/test_signals_io.py` sends real
 signals to programs asleep in those. Not covered: failed calls (a full disk, no
 memory) and other systems than Linux with glibc.
 
+## The library against other implementations (`libdiff.py`)
+
+`python3 tools/fuzz/libdiff.py [--seed N] [--n ROUNDS] [--only GROUPS]` feeds
+generated inputs to one NURL program (`libdiff.nu`, built with ASan and UBSan)
+that applies library functions to them, and compares the answers with Python's:
+numbers and their text, UTF-8, encodings, paths and versions, bigint and
+decimal, dates, time zones, JSON, YAML, TOML, XML, CBOR, MessagePack, deflate,
+CSV, regular expressions, sorting and the containers (`--list` says what each
+group leaves out). It finds a wrong answer, a value lost between writing and
+reading, a valid input refused, and an input that corrupts memory. Where the
+library documents another behaviour, the check takes the documented one.
+
+It says nothing about functions no operation calls. To add one: an operation in
+`libdiff.nu`, and in `libdiff.py` a line that makes its inputs and knows the
+answer. YAML, CBOR and MessagePack are compared only where PyYAML, cbor2 and
+msgpack are installed; the last line says so if they are not.
+
 ## Probe dimensions
 
 - Integer expression trees: `+ - * / % & | ^^ << >>` and `# T` width casts.

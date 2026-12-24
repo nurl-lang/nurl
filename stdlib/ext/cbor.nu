@@ -263,8 +263,7 @@ $ `stdlib/std/bytes.nu`
     : String s ( string_with_cap + n 1 )
     : ~ i k 0
     ~ < k n { ( string_push_char s ( __cd_u8 p ) ) = k + k 1 }
-    : Json j ( json_str_lit ( string_data s ) )
-    ^ @ !Json CborErr { T j }
+    ^ @ !Json CborErr { T @ Json { JStr s } }
 }
 
 @ __cd_array inout CborDec p i n i depth → !Json CborErr {
@@ -281,27 +280,29 @@ $ `stdlib/std/bytes.nu`
     ^ @ !Json CborErr { T arr }
 }
 
+// (The members as they come, without a look at the names before: a map may be
+// long, and its sender a stranger. A name sent twice is there twice, as in JSON.)
 @ __cd_map inout CborDec p i n i depth → !Json CborErr {
-    : Json obj ( json_obj_new )
+    : ( Vec ( DictEntry Json ) ) members ( vec_new [( DictEntry Json )] )
     : ~ i k 0
     ~ < k n {
-        : !Json CborErr kv ( __cd_value p + depth 1 )
-        ?? kv {
-            T key → {
-                ? ( json_is_str key ) {} {
-                    ^ @ !Json CborErr { F @ CborErr { CborBadType } }
-                }
-                : !Json CborErr vv ( __cd_value p + depth 1 )
-                ?? vv {
-                    T val → { : b _ok ( json_obj_set obj ( json_str_data key ) val ) }
-                    F er → { ^ @ !Json CborErr { F er } }
+        ?? ( __cd_value p + depth 1 ) {
+            T jk → {
+                ?? jk {
+                    JStr key → {
+                        ?? ( __cd_value p + depth 1 ) {
+                            T val → ( vec_push [( DictEntry Json )] members ( dict_entry [Json] key val ) )
+                            F er → { ^ @ !Json CborErr { F er } }
+                        }
+                    }
+                    _ → { ^ @ !Json CborErr { F @ CborErr { CborBadType } } }
                 }
             }
             F er → { ^ @ !Json CborErr { F er } }
         }
         = k + k 1
     }
-    ^ @ !Json CborErr { T obj }
+    ^ @ !Json CborErr { T ( json_obj ( dict_from_entries [Json] members ) ) }
 }
 
 // Major 7: false/true/null, undefined→null, and float16/32/64.

@@ -42,7 +42,7 @@ na ok
 [5e] rejected: bad format
 [1e400] rejected: bad format
 [1e-400] rejected: bad format
-[1e-320] rejected: bad format
+[1e-320] ACCEPTED
 [0x10] rejected: bad format
 [-] rejected: bad format
 [] rejected: empty input

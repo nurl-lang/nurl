@@ -1,0 +1,49 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+{"don't":1}
+{"it's":"x","d":1}
+{"msg":"it's fine"}
+{"a":"5' 6\""}
+{"k":["it's","b, c","d'e"]}
+[["a: b","c"],{"e":"f # g"}]
+["foo:'bar"]
+{"a":"x # y"}
+YamlSyntax
+YamlSyntax
+YamlSyntax
+{"a":[1,2],"b":{"c":1}}
+{"a":1}
+{"a":"Aé😀😀\u001b \u0000z"}
+YamlSyntax
+YamlSyntax
+YamlSyntax
+YamlSyntax
+100
+YamlSyntax
+- "0x1f"
+- ".inf"
+- "no"
+- "On"
+- "12:30"
+- "2024-01-01"
+- "1_000"
+- "+1"
+- ".5"
+- "="
+- "<<"
+- "..."
+  read back
+- a1
+- 1a b
+- v1.2
+- "-"
+- "x: y"
+- it's
+- on call
+  read back
+"\x01": "\x00x\x7F"
+"a\x00b": 1
+"a\x00c": 2
+  read back
