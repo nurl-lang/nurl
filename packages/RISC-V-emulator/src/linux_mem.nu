@@ -111,7 +111,9 @@ $ `linux_file.nu`
     ? ! anon {
         // a copy of the file's bytes as they are now, for a shared mapping too
         : i got ( file_read_into p fd off va len T )
-        ? < got 0 { ( mem_unmap . p m va len ) ^ got } {}
+        // Bytes the host cannot read are none to be had: the mapping is there,
+        // and touching it faults, as Linux raises SIGBUS.
+        ? < got 0 { ( mem_protect . p m va len 0 ) } {}
         ( mem_mark . p m va len ? != 0 & flags MAP_SHARED | PG_FILE PG_SHARED PG_FILE )
     } { ? != 0 & flags MAP_SHARED { ( mem_mark . p m va len PG_SHARED ) } {} }
     ^ va

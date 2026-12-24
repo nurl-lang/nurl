@@ -593,6 +593,24 @@ $ `../src/encode.nu`
     }
 }
 
+// A file that breaks off: the host opens a directory for reading and then does
+// not read it.
+@ test_read_error Tally t → v {
+    : PFile broken ?? ( pfile_open `tests/env` PFILE_READ_NOWAIT ) { T f → f F _ → { ^ v } }
+    : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( proc_deterministic p )
+    ( pset p P_MAP_MAX 8388608 )
+    ( pset p P_MAP_TOP 8388608 )
+    ( vec_push [GFile] . p files @ GFile { FD_FILE @ ?PFile { T broken } 0 } )
+    : i fd - ( vec_len [GFile] . p files ) 1
+    ( eq t `read` ( call p 63 fd DATA 64 ) -5 )
+    ( store_bytes . p m DATA 8 4711 )
+    : i at ( map_file p 0 4096 2 fd 0 )
+    ( check t `mapped it is there` & > at 0 ( mem_allows . p m at 4096 PG_MAP ) )
+    ( check t `and not to be touched` ! ( mem_allows . p m at 1 PG_R ) )
+    ( eq t `the rest stays` ( load_bytes . p m DATA 8 ) 4711 )
+}
+
 // where the emulator has something of its own
 @ own_address → i {
     : String maps ?? ( read_file `/proc/self/maps` ) { T x → x F _ → { ^ 4096 } }
@@ -1064,6 +1082,7 @@ $ `../src/encode.nu`
     ( test_rules t )
     ( test_input t )
     ( test_process_files t )
+    ( test_read_error t )
     ( test_sleep t )
     ( test_self_modifying t )
     ( test_pages t )

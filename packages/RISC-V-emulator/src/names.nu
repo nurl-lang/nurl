@@ -149,7 +149,9 @@ $ `stdlib/std/path.nu`
             : String here ( string_substr at 0 - ( string_len at ) ( string_len part ) )
             ^ ( __follow roots here to + links 1 )
         } {}
-        ? & more ! ( stat_is_dir st ) { ^ @ ?String { F } } {}
+        // To open a pipe or a device can be to do something with it. Neither is
+        // there for a guest.
+        ? ! | ( stat_is_dir st ) & ! more ( stat_is_file st ) { ^ @ ?String { F } } {}
         ( string_push_char at 47 )
     }
     ^ ? ( roots_hold roots at ) @ ?String { T at } @ ?String { F }
