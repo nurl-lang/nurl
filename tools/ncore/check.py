@@ -5923,13 +5923,16 @@ class FnCheck:
                 if (cur is not None and cur.own == "L" and not cur.call and self.fn.vars[op[1]].mut
                         and self.fn.vars[op[1]].kind == "local" and cur.alias and dest_vid is not None
                         and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure" and self.T.owning(fty)
+                        and any(self.gives_whole(st, a) for a in cur.alias)
                         and all(self.gives_whole(st, a) or self.gives_payload(st, a) for a in cur.alias)
                         and self.take_payload(st, cur, line)):
-                    # a `: ~` cursor of a binding, of a local option's
-                    # payload, or of either as the path goes, hands on the
-                    # value it copies the handle of: what owns it is moved
-                    # into the literal through it, and the cursor reads it
-                    # there (eng_cursor_hands_on)
+                    # a `: ~` cursor of a binding hands on the value it
+                    # copies the handle of: the binding is moved into the
+                    # literal through it, and the cursor reads it there. So
+                    # does one that is over a binding on some paths and over
+                    # a local option's payload on others
+                    # (eng_cursor_hands_on); one over a payload alone is
+                    # taken below, with its views of itself
                     held |= hroot(cur.held, fp)
                     went = (dest_vid, fp)
                     st.vals[op[1]] = AV("L", {self.loan(st, (site, i, "cm"), went, "handle")}, {went}, cur.held)
