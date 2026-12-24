@@ -45,10 +45,12 @@ You can use TLS in two ways:
   `tcp_listen_tls`. ALPN (needed for HTTP/2) is negotiated on a listener
   made with `tcp_listen_tls_with_alpn`, and offered by a client through
   `tcp_connect_tls_alpn`. Per-hostname SNI certificates (`tcp_tls_add_sni`),
-  mutual TLS client-certificate verification (`tcp_tls_require_client_cert`),
   live certificate reload (`tcp_tls_reload`), and dual classical + post-quantum
   certificate listeners (`tcp_listen_tls_dual`) are all built in. For STARTTLS
-  upgrades on an existing `TcpConn` in safe code, use `tcp_starttls`.
+  upgrades on an existing `TcpConn` in safe code, use `tcp_starttls`, or
+  `tcp_starttls_with` for a private CA, a client certificate or a check of the
+  chain without the host name. (The TLS server does not ask its clients for a
+  certificate yet.)
 - **Pure-NURL TLS 1.3**, in `stdlib/std/tls.nu` / `tls_server.nu` — a
   from-scratch handshake, record layer, and certificate verification with
   no OpenSSL and no FFI beyond the plain TCP socket. By default it negotiates

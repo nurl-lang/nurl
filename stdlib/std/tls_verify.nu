@@ -15,9 +15,13 @@
 //     11 leaf EKU not serverAuth · 12 CA lacks keyCertSign
 //     13 pathLenConstraint exceeded · 14 name-chaining mismatch
 //   (callers treat any non-zero as failure; codes are for diagnostics.)
+//
+//   ( tls_roots_pem pem ) → ?TlsRoots   a program's own roots, for
+//   tls_cert_verify_as and std/tls.nu's TlsClient
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/time.nu`
@@ -192,43 +196,72 @@ $ `stdlib/std/x509.nu`
     ^ F
 }
 
-// Is the top presented cert anchored to the system trust store? True when
-// some store cert either (a) shares `top`'s subject + public key (top is
-// a trusted root, possibly a cross-signed variant), or (b) has subject ==
-// top.issuer and validly signed `top` (root not sent in the chain). Scans
-// the PEM bundle once.
+// Does the trusted certificate `c` anchor `top`, the last one presented?
+// Either (a) it shares `top`'s subject and public key (top is a trusted root,
+// possibly a cross-signed variant), or (b) its subject is `top`'s issuer and
+// it validly signed `top` (root not sent in the chain).
+@ __v_anchors X509 c X509 top → b {
+    ? & ( bytes_eq . c subject . top subject ) ( __v_pubkey_eq c top ) { ^ T } {}
+    // Case (b): the store cert signs `top`, so it acts as a
+    // CA and MUST itself be one (basicConstraints cA:TRUE).
+    ? & ( bytes_eq . c subject . top issuer ) & . c is_ca ( __v_in_validity c ) {
+        ^ ( __v_sig_check c . top sig_alg . top sig . top tbs )
+    } {}
+    ^ F
+}
+
+// The next certificate of a PEM bundle, from `p` on: where to go on after
+// it (-1: there is none), and the certificate, `ok` F when it does not parse.
+: PemCert { i next X509 cert }
+
+@ __v_next_cert ( Vec u ) bundle i p → PemCert {
+    : i bs ( __v_find_str bundle p `-----BEGIN CERTIFICATE-----` )
+    ? < bs 0 { ^ @ PemCert { -1 ( __v_x509_none ) } } {}
+    : i from + bs ( nurl_str_len `-----BEGIN CERTIFICATE-----` )
+    : i es ( __v_find_str bundle from `-----END CERTIFICATE-----` )
+    ? < es 0 { ^ @ PemCert { -1 ( __v_x509_none ) } } {}
+    : ( Vec u ) der ( __v_pem_block bundle from es )
+    ^ @ PemCert { + es ( nurl_str_len `-----END CERTIFICATE-----` ) ( x509_parse der ) }
+}
+
+// Is the top presented cert anchored to the system trust store? Scans the
+// PEM bundle once.
 @ __v_anchor_ok X509 top → b {
     : ( Vec u ) bundle ( __v_load_bundle )
-    : i n ( vec_len [u] bundle )
-    : i beglen ( nurl_str_len `-----BEGIN CERTIFICATE-----` )
-    : i endlen ( nurl_str_len `-----END CERTIFICATE-----` )
     : ~ i p 0
-    : ~ b ok F
-    : ~ b done F
-    ~ & ! done < p n {
-        : i bs ( __v_find_str bundle p `-----BEGIN CERTIFICATE-----` )
-        ? < bs 0 { = done T } {
-            : i b64start + bs beglen
-            : i es ( __v_find_str bundle b64start `-----END CERTIFICATE-----` )
-            ? < es 0 { = done T } {
-                : ( Vec u ) der ( __v_pem_block bundle b64start es )
-                : X509 c ( x509_parse der )
-                ? . c ok {
-                    ? & ( bytes_eq . c subject . top subject ) ( __v_pubkey_eq c top ) {
-                        = ok T = done T
-                    } {
-                        // Case (b): the store cert signs `top`, so it acts as a
-                        // CA and MUST itself be one (basicConstraints cA:TRUE).
-                        ? & ( bytes_eq . c subject . top issuer ) & . c is_ca ( __v_in_validity c ) {
-                            ? ( __v_sig_check c . top sig_alg . top sig . top tbs ) { = ok T = done T } {}
-                        } {}
-                    }
-                } {}
-                = p + es endlen
-            }
-        }
+    ~ >= p 0 {
+        : PemCert e ( __v_next_cert bundle p )
+        ? & . . e cert ok ( __v_anchors . e cert top ) { ^ T } {}
+        = p . e next
     }
-    ^ ok
+    ^ F
+}
+
+// The certificates a program trusts in place of the system's: a private
+// CA's, or a server's own. Read once, shared by every connection.
+: TlsRoots { ( Arc ( Vec X509 ) ) certs }
+
+// Trust the certificates of a PEM bundle, and no others; those that do not
+// parse are left out. F when that leaves none: a file that is not what it
+// should be is not to be taken for "trust nobody", nor for "as usual".
+@ tls_roots_pem ( Vec u ) pem → ?TlsRoots {
+    : ( Vec X509 ) certs ( vec_new [X509] )
+    : ~ i p 0
+    ~ >= p 0 {
+        : PemCert e ( __v_next_cert pem p )
+        = p . e next
+        ? . . e cert ok { ( vec_push [X509] certs . e cert ) } {}
+    }
+    ? == ( vec_len [X509] certs ) 0 { ^ @ ?TlsRoots { F } } {}
+    ^ @ ?TlsRoots { T @ TlsRoots { ( arc_new [( Vec X509 )] certs ) } }
+}
+
+@ TlsRoots_share TlsRoots r → TlsRoots { ^ @ TlsRoots { ( arc_clone [( Vec X509 )] . r certs ) } }
+
+@ __v_rooted TlsRoots r X509 top → b {
+    : ( Vec X509 ) certs ( arc_get [( Vec X509 )] . r certs )
+    ~ c certs { ? ( __v_anchors c top ) { ^ T } {} }
+    ^ F
 }
 
 // Decode the base64 between two PEM markers into DER.
@@ -299,6 +332,12 @@ $ `stdlib/std/x509.nu`
 // chain links + trust anchor. Shared by the TLS 1.3 and 1.2 paths. Same
 // return codes as tls_cert_verify (0 ok).
 @ tls_chain_verify ( Vec u ) cert_msg i is12 s hostname → i {
+    ^ ( tls_chain_verify_as cert_msg is12 hostname T @ ?TlsRoots { F } )
+}
+
+// tls_chain_verify against `roots` in place of the system's trust store, when
+// there are any; and without the host name unless `named`.
+@ tls_chain_verify_as ( Vec u ) cert_msg i is12 s hostname b named ? TlsRoots roots → i {
     : ( Vec i ) starts ( vec_new [i] )
     : ( Vec i ) lens ( vec_new [i] )
     : i count ( __v_certlist cert_msg is12 starts lens )
@@ -314,7 +353,7 @@ $ `stdlib/std/x509.nu`
     ? ! . leaf ok { = rc 2 } {}
 
     // Hostname + leaf validity.
-    ? == rc 0 { ? ! ( x509_matches_host leaf hostname ) { = rc 7 } {} } {}
+    ? & named == rc 0 { ? ! ( x509_matches_host leaf hostname ) { = rc 7 } {} } {}
     ? == rc 0 { ? ! ( __v_in_validity leaf ) { = rc 8 } {} } {}
     // If the leaf carries an EKU, it MUST assert serverAuth (or anyEKU): a
     // cert issued for clientAuth / e-mail / code-signing must not be accepted
@@ -349,15 +388,17 @@ $ `stdlib/std/x509.nu`
         = li + li 1
     }
 
-    // Anchor the top cert to the system trust store.
+    // Anchor the top cert to the given roots, or the system trust store.
     ? == rc 0 {
         : i ts ?? ( vec_get [i] starts - count 1 ) { T x → x F _ → 0 }
         : i tl ?? ( vec_get [i] lens - count 1 ) { T x → x F _ → 0 }
         : ( Vec u ) tder ( bytes_slice cert_msg ts + ts tl )
         : X509 top ( x509_parse tder )
-        ? ! ( __v_anchor_ok top ) {
-            ? ! ( __v_sys_trusts cert_msg starts lens count ) { = rc 5 } {}
-        } {}
+        : b rooted ?? roots {
+            T r → ( __v_rooted r top )
+            F → | ( __v_anchor_ok top ) ( __v_sys_trusts cert_msg starts lens count )
+        }
+        ? ! rooted { = rc 5 } {}
     } {}
 
     ^ rc
@@ -391,20 +432,21 @@ $ `stdlib/std/x509.nu`
     ^ == ( nurl_sys_chain_trusted # *u ( vec_data [u] chain ) ( vec_len [u] chain ) ) 1
 }
 
+// The leaf certificate (DER) of a Certificate message; empty when it has none.
+@ tls_leaf_der ( Vec u ) cert_msg i is12 → ( Vec u ) {
+    : ( Vec i ) starts ( vec_new [i] )
+    : ( Vec i ) lens ( vec_new [i] )
+    ? == ( __v_certlist cert_msg is12 starts lens ) 0 { ^ ( vec_new [u] ) } {}
+    : i at ( vec_at [i] starts 0 )
+    ^ ( bytes_slice cert_msg at + at ( vec_at [i] lens 0 ) )
+}
+
 // Leaf public key (parsed) from a Certificate message — for verifying the
 // TLS 1.2 ServerKeyExchange signature.
 @ tls_leaf_cert ( Vec u ) cert_msg i is12 → X509 {
-    : ( Vec i ) starts ( vec_new [i] )
-    : ( Vec i ) lens ( vec_new [i] )
-    : i count ( __v_certlist cert_msg is12 starts lens )
-    ? == count 0 {
-        ^ ( __v_x509_none )
-    } {}
-    : i ls ?? ( vec_get [i] starts 0 ) { T x → x F _ → 0 }
-    : i ll ?? ( vec_get [i] lens 0 ) { T x → x F _ → 0 }
-    : ( Vec u ) der ( bytes_slice cert_msg ls + ls ll )
-    : X509 leaf ( x509_parse der )
-    ^ leaf
+    : ( Vec u ) der ( tls_leaf_der cert_msg is12 )
+    ? == ( vec_len [u] der ) 0 { ^ ( __v_x509_none ) } {}
+    ^ ( x509_parse der )
 }
 
 // Verify a signature with the leaf's public key under a TLS SignatureScheme
@@ -435,11 +477,16 @@ $ `stdlib/std/x509.nu`
 }
 
 @ tls_cert_verify ( Vec u ) cert_msg i cv_scheme ( Vec u ) cv_sig ( Vec u ) th_cert s hostname → i {
+    ^ ( tls_cert_verify_as cert_msg cv_scheme cv_sig th_cert hostname T @ ?TlsRoots { F } )
+}
+
+// tls_cert_verify with the roots and the name as in tls_chain_verify_as.
+@ tls_cert_verify_as ( Vec u ) cert_msg i cv_scheme ( Vec u ) cv_sig ( Vec u ) th_cert s hostname b named ? TlsRoots roots → i {
     : X509 leaf ( tls_leaf_cert cert_msg 0 )
     ? ! . leaf ok { ^ 2 } {}
     : i alg ( __v_scheme_alg cv_scheme )
     ? == alg 0 { ^ 9 } {}
     ? ! ( tls_cv_verify cert_msg cv_scheme cv_sig th_cert ) { ^ 3 } {}
     // Hostname + chain + anchor.
-    ^ ( tls_chain_verify cert_msg 0 hostname )
+    ^ ( tls_chain_verify_as cert_msg 0 hostname named roots )
 }

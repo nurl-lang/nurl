@@ -18,6 +18,9 @@
 //   ( tcp_write_all2      TcpConn c ( Vec u ) head ( Vec u ) body ) → ! v NetErr
 //   ( tcp_write_str       TcpConn c s text )                → ! v NetErr
 //   ( tcp_sendfile        TcpConn c PFile f i off i len )   → ! i NetErr  sendfile(2) where it can
+//   ( tcp_starttls_with   TcpConn c s name TlsClient how i deadline_ns )
+//                                                           → ! v NetErr  TLS on the client's own terms
+//   ( tcp_tls_peer_cert   TcpConn c )                       → ( Vec u )  the server's certificate (DER)
 //   ( tcp_tls_ktls        TcpConn c )                       → i    kTLS handover, see std/tls.nu
 //   ( tcp_close_listener  TcpListener l )                   → v    early close (optional)
 //   ( tcp_close_conn      TcpConn c )                       → v    early close (optional)
@@ -861,6 +864,15 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
     ^ ( __tcp_listen_tls_impl host port backlog cert_path key_path alpn_protocols pq_cert_path pq_key_path )
 }
 
+// The certificate the server presented for itself (DER), on a TLS client
+// conn: what a channel binding is made of (RFC 5929, tls-server-end-point).
+// Empty for a plaintext conn, a server's, and a resumed session's.
+@ tcp_tls_peer_cert TcpConn c → ( Vec u ) {
+    : i tp ( __conn_tlsptr c )
+    ? == tp 0 { ^ ( vec_new [u] ) } {}
+    ^ ( tls_peer_cert # TlsConn tp )
+}
+
 // Read the negotiated ALPN protocol off a TLS conn — a client conn (kind
 // 1), a STARTTLS upgrade, or a conn accepted by a tcp_listen_tls_with_alpn
 // listener (kind 2). Returns "" for plaintext conns or when no ALPN was
@@ -1437,11 +1449,21 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // a runtime socket or another transport alike. A failed handshake leaves
 // the conn closed.
 @ tcp_starttls_until TcpConn c s server_name b verify i deadline_ns → !v NetErr {
-    ? ( __tc_is_nt c ) { ^ ( __starttls_over c server_name verify deadline_ns ) } {}
+    : ~ TlsClient how ( tls_client_new )
+    ? ! verify { = . how check # TlsCheck TlsCheckNone } {}
+    ^ ( tcp_starttls_with c server_name how deadline_ns )
+}
+
+// tcp_starttls_until on the terms of `how` (std/tls.nu, TlsClient): roots of
+// the caller's own, the check it wants, a certificate to show, the ALPN
+// protocols to offer (tcp_alpn_protocol reads the answer). On a conn that has
+// just connected it is TLS from the first byte.
+@ tcp_starttls_with TcpConn c s server_name TlsClient how i deadline_ns → !v NetErr {
+    ? ( __tc_is_nt c ) { ^ ( __starttls_over c server_name how deadline_ns ) } {}
     : i tp ( __conn_tlsptr c )
     ? != tp 0 { ^ @ !v NetErr { T 0 } } {}
     : i fd . ( __tci c ) raw
-    : !TlsConn TlsErr r ? > deadline_ns 0 ( __starttls_fd_until fd server_name verify deadline_ns ) ? verify ( tls_attach_verify fd server_name ) ( tls_attach fd server_name )
+    : !TlsConn TlsErr r ( __starttls_fd fd server_name how deadline_ns )
     ?? r {
         F _ → {
             // A failed handshake (or a certificate refused) closed the
@@ -1514,10 +1536,8 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
     }
 }
 
-// tls_attach_full_until over the conn's own socket (no ALPN, no session).
-@ __starttls_fd_until i fd s server_name b verify i deadline_ns → !TlsConn TlsErr {
-    ^ ( tls_attach_full_until fd server_name `` ( vec_new [u] ) ? verify 1 0 deadline_ns )
-}
+// tls_attach_with over the conn's own socket.
+@ __starttls_fd i fd s server_name TlsClient how i deadline_ns → !TlsConn TlsErr { ^ ( tls_attach_with fd server_name how deadline_ns ) }
 
 // A failed handshake's error: NetTimeout once its deadline has passed.
 @ __starttls_err i deadline_ns → NetErr {
@@ -1529,10 +1549,10 @@ raw @ net_dialer_over sink %NetDialer d → NetDialer {
 // over its transport, which the TLS connection takes over, and the conn
 // becomes a TLS client conn holding it — every copy sees the upgrade, as
 // over a runtime socket. A failed handshake has closed the transport.
-@ __starttls_over TcpConn c s server_name b verify i deadline_ns → !v NetErr {
+@ __starttls_over TcpConn c s server_name TlsClient how i deadline_ns → !v NetErr {
     : i w ( __tc_take_nt c )
     ? == w 0 { ^ @ !v NetErr { F # NetErr NetClosed } } {}
-    : !TlsConn TlsErr r ( tls_attach_over ( dyn TlsTransport @ NtTlsStream { w } ) server_name `` ( vec_new [u] ) ? verify 1 0 deadline_ns )
+    : !TlsConn TlsErr r ( tls_attach_over_with ( dyn TlsTransport @ NtTlsStream { w } ) server_name how deadline_ns )
     ?? r {
         T tc → {
             : *TcpConnImpl p ( __tci c )

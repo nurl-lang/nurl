@@ -1,0 +1,19 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+roots: ours, itself, another's, two: ok
+roots: nothing in an empty file, junk, a torn one, a key: ok
+a new client does not trust it: ok
+…nor the chain alone: ok
+no check: ok
+its CA: ok
+its CA after another: ok
+its own certificate: ok
+another of the same name: ok
+…for the chain too: ok
+another name: ok
+…where the chain is enough: ok
+a protocol: ok
+the server's choice of two: ok
+once more: ok
