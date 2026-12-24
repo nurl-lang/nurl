@@ -1015,8 +1015,8 @@ open A2 C
         // marked parameters, any of them: C.Elab.elabIRMarked)
         : b has_a > ( vec_len [AssumedRow] assumed_rows ) 0
         : String what ( string_from `the core IR and its words, the part of the translation the kernel does not check: nurlc --emit-core, and the core IR as words (packages/nurl-cert/src/words.nu); the term is checked by the kernel (Elab.lean, theorem Cert.elab: ` )
-        ( string_push_str what ? marked `C.Elab.elabIRMarked builds P (with stubs at assumed, if any, and the parameters it changes through a borrow marked), its spawn wrappers and entry`
-        ? globs `C.Elab.elabIRG builds P (with stubs at assumed, if any), the globals' declarations (globals), its spawn wrappers (spawns) and entry`
+        ( string_push_str what ? globs `C.Elab.elabIRG builds P (with stubs at assumed, if any, and the parameters it changes through a borrow marked, if any), the globals' declarations (globals), its spawn wrappers (spawns) and entry`
+        ? marked `C.Elab.elabIRMarked builds P (with stubs at assumed, if any, and the parameters it changes through a borrow marked), its spawn wrappers and entry`
         ? & threads has_a `C.Elab.elabIR3Cond builds P (with stubs at assumed), its spawn wrappers (spawns) and entry`
         ? threads `C.Elab.elabIR3 builds P, its spawn wrappers (spawns) and entry`
         ? has_a `C.Elab.elabIRCond builds P (with stubs at assumed) and entry`

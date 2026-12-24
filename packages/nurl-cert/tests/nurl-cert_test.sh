@@ -5843,6 +5843,18 @@ if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$MK/cert.out" &&
     && grep -q "C.Elab.elabIRMarked ir \[\] false (C.Elab.marksOf P)" "$MK/p.cert/Elab.lean"; then
     ok "a part handed to a function that changes it: accepted, its parameter marked, Cert.elab proved"
 else bad "a part handed to a function that changes it (certify $crc, verify $vrc)"; tail -5 "$MK/cert.out" "$MK/ver.out" | sed 's/^/        /'; fi
+# (AGORA-1639) The same program with a module global set at start: Cert.elab
+# is about elabIRG, which marks the parameters too, and the ledger says so.
+{ echo '$ `stdlib/std/channel.nu`'; cat tools/ncore/elab/payload_changed_by_a_function_it_is_handed_to.nu
+    printf '\n@ boot → ( Channel i ) { ^ ( chan_new [i] ) }\n\n: ( Channel i ) g_ch ( boot )\n'; } > "$MK/pg.nu"
+"$C" certify "$MK/pg.nu" "${CA[@]}" --out "$MK/pg.cert" > "$MK/pg.out" 2>&1; crc=$?
+"$C" verify "$MK/pg.cert" --formal "$ROOT/formal" > "$MK/pg.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "M.safe proved" "$MK/pg.out" && grep -q "term: Cert.elab" "$MK/pg.out" \
+    && [ "$(grep -c 'thru := \[0\], thruPart := \[0\]' "$MK/pg.cert/Program.lean")" = 2 ] \
+    && grep -q "C.Elab.elabIRG builds P (with stubs at assumed, if any, and the parameters it changes through a borrow marked" "$MK/pg.cert/manifest.json" \
+    && ! grep -q "C.Elab.elabIRMarked builds" "$MK/pg.cert/manifest.json"; then
+    ok "marked parameters beside a module global set at start: elabIRG, in Cert.elab and in the ledger (AGORA-1639)"
+else bad "marked parameters beside a module global (AGORA-1639, certify $crc, verify $vrc)"; tail -4 "$MK/pg.out" "$MK/pg.vout"; fi
 # (AGORA-1528) The part handed on twice, and an owner handed to the same
 # function, lent for the call in a binding of its own.
 "$C" certify tools/ncore/elab/part_handed_on_twice_and_an_owner.nu "${CA[@]}" --out "$MK/two.cert" > "$MK/two.out" 2>&1; crc=$?
