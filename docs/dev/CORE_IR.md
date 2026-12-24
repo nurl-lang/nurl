@@ -781,15 +781,16 @@ text of §2) and:
 - refuses an IR older than version 2 (`cert_core_version_ok`);
 - translates each function into a term of `formal/A2`'s calculus
   (`packages/nurl-cert/src/tolean.nu`), written as `Program.lean` for the
-  verified checker of `formal/C` to decide. A program with an `init` line,
-  or a type whose `ty` line has `k`, runs code no statement shows, and is
-  refused whole;
+  verified checker of `formal/C` to decide. Each `init` line is a
+  module global's declaration in the term (`globals`, A3.6): the function
+  that makes it and its type. A program with a type whose `ty` line has `k`
+  runs code no statement shows, and is refused whole;
 - writes the IR as words (`packages/nurl-cert/src/words.nu`) into
   `Elab.lean`, where the Lean kernel builds the term from the words itself
   (`C.Elab.elabIR`) and proves it is `Program.lean`'s (`Cert.elab`); a
   bundle with `Elab.lean` does not rest on the translator for the term.
-  `C.Elab` passes over `prim` and `unsafe` lines and refuses an `init`
-  line (`topLineOk`);
+  `C.Elab` passes over `prim` and `unsafe` lines and reads the `init` lines
+  into those declarations (`declsOf`, `elabIRG`);
 - makes the ledger's `unsafe-<n>` rows from the `unsafe` lines, which
   `nurl-cert verify` makes again from `Program.core`;
 - for the functional model (`F.model`), compiles again with

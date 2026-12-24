@@ -96,6 +96,7 @@ EXPECT_CERTIFY="host_answers_a_batch_of_datagrams host_answers_from_a_moved_vec_
     chan_int_sent_and_received chan_string_sent_and_received chan_string_read_after_its_send_refused
     thread_body_reads_a_vec_after_its_move_refused thread_channel_read_after_an_alias_took_it_refused
     thread_sends_on_a_channel_main_receives thread_spawned_with_a_number_capture
+    thread_sends_on_a_global_channel text_read_after_it_went_into_a_global_channel_refused
     runtime_text_written_out runtime_texts_compared runtime_fresh_text_from_a_number
     runtime_text_written_out_after_its_string_is_freed_refused
     runtime_text_compared_after_its_sink_refused runtime_fresh_text_joined_after_its_sink_refused
@@ -228,7 +229,16 @@ compare_one() {
         sed -e '/^import /d' -e '/^open /d' -e '/^#eval /d' "$W/r/$k.tl"   # the translator's term
         echo "end T"; echo
         cat "$W/r/$k.words"; echo; echo
-        if grep -q ', thru := \[' "$W/r/$k.tl"; then
+        if grep -q '^def globals ' "$W/r/$k.tl"; then
+        # (AGORA-1639) a program with globals set at start: their
+        # declarations too
+        thr='!T.spawns.isEmpty'
+        echo "#eval IO.println (if C.Elab.elabIsG ir [] false ($thr) T.globals T.P T.spawns T.entry then \"match\" else"
+        echo "  match C.Elab.elabIRG ir [] false (C.Elab.marksOf T.P) with"
+        echo "  | some (D, _, Q, sq, e) => \"DIFF\\n\" ++ \"\\n\".intercalate (Q.map Show.fn) ++ \"\\nglobals \" ++ toString (D.map (·.1)) ++ \"\\nspawns \" ++ toString sq ++ \"\\nentry \" ++ Show.s e"
+        echo "  | none => \"none\")"
+        [ "$KERNEL" = 1 ] && echo "theorem same : C.Elab.elabIRG ir [] false (C.Elab.marksOf T.P) = some (T.globals, $thr, T.P, T.spawns, T.entry) := C.Elab.elabIsG_sound _ _ _ _ _ _ _ _ (by decide +kernel)"
+        elif grep -q ', thru := \[' "$W/r/$k.tl"; then
         # (AGORA-1316) a program with lent parameters changed in place: its
         # own marks put on the term the words build
         thr=false; sp='[]'
