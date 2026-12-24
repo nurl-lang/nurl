@@ -736,6 +736,10 @@ if not defined CERT_BIN (
     exit /b 1
 )
 if not defined NURL_FORMAL if exist "!SCRIPTDIR!formal\lakefile.toml" set "NURL_FORMAL=!SCRIPTDIR!formal"
+REM A bundle names its compiler `clang`, and verify makes the object again with
+REM the one it finds: let that be the clang this driver builds with, also when
+REM another (Lean brings one) comes first on PATH.
+if exist "C:\Program Files\LLVM\bin\clang.exe" set "PATH=C:\Program Files\LLVM\bin;!PATH!"
 exit /b 0
 
 :do_verify

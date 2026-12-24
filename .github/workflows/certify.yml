@@ -559,10 +559,11 @@ jobs:
           exit $fail
       - name: nurl.bat --certify and nurl.bat verify, the object bound
         # As a user runs them, from a directory with a space in its name.
-        # LLVM's clang first: Lean's bin/, on PATH here, has one of its own.
+        # Lean's bin/ goes first on PATH and has a clang of its own: verify has
+        # to make the object with the one nurl.bat built it with all the same.
         shell: pwsh
         run: |
-          $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
+          $env:Path = "$(lean --print-prefix)\bin;$env:Path"
           $env:NURL_ZIG = "none"
           $d = "$env:RUNNER_TEMP\certify me"
           New-Item -ItemType Directory -Force $d | Out-Null

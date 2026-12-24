@@ -51,6 +51,7 @@ function New-Prefix([switch]$Installed) {
     if ($Installed) {
         Write-Tree $script:prefix @{
             "bin\nurl.bat" = "old nurl"; "bin\nurlc.bat" = "old nurlc"
+            "bin\nurlfmt.bat" = "old nurlfmt"; "build\nurlfmt.exe" = "old formatter"
             "bin\mytool.exe" = "installed by nurlpkg"; "bin\nurl-cert.exe" = "from the registry"
             "build\nurlc.exe" = "old compiler"; "build\gone-upstream" = "x"
             "stdlib\core\string.nu" = "old stdlib"; "nurl.bat" = "old driver"
@@ -125,6 +126,7 @@ try {
     Check ((Read-Text "build\nurlc.exe") -eq "new compiler" -and (Read-Text "bin\nurl.bat") -eq "new nurl" -and
         (Read-Text "stdlib\core\string.nu") -eq "new stdlib" -and (Read-Text "nurl.bat") -eq "new driver") "it replaces the toolchain"
     Check ($null -eq (Read-Text "build\gone-upstream")) "a file the release dropped does not linger"
+    Check ($null -eq (Read-Text "bin\nurlfmt.bat")) "nor does the command of a tool it came without"
     Check ((Read-Text "credentials") -eq "publish-token" -and (Read-Text "models\big.gguf") -eq "pretend" -and
         (Read-Text "bin\mytool.exe") -eq "installed by nurlpkg") "the user's own files stay"
     Check ((Read-Text "bin\nurl-cert.bat") -eq "new nurl-cert" -and $null -eq (Read-Text "bin\nurl-cert.exe")) `

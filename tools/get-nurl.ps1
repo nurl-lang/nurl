@@ -257,7 +257,10 @@ try {
     }
     # (.exe names too: a NURL_HOME that once held them, or a nurl-cert that
     # `nurlpkg install` put there, would be found before the .bat shim.)
-    foreach ($f in @("nurl.exe", "nurlc.exe", "nurlfmt.exe", "nurlpkg.exe", "nurl-cert.exe")) {
+    # (And the shims of the tools an archive may come without: left behind,
+    # they would call an executable that is gone.)
+    foreach ($f in @("nurl.exe", "nurlc.exe", "nurlfmt.exe", "nurlpkg.exe", "nurl-cert.exe",
+                     "nurlfmt.bat", "nurl-cert.bat")) {
         Remove-ToolchainPath (Join-Path $Prefix "bin\$f")
     }
     foreach ($d in @("build", "stdlib", "docs", "zig", "formal", "libexec")) {
