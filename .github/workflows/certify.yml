@@ -557,6 +557,28 @@ jobs:
               || { echo "FAIL: $1: verify"; cat "$out/$1.verify"; fail=1; }
           done
           exit $fail
+      - name: nurl.bat --certify and nurl.bat verify, the object bound
+        # As a user runs them, from a directory with a space in its name.
+        # LLVM's clang first: Lean's bin/, on PATH here, has one of its own.
+        shell: pwsh
+        run: |
+          $env:Path = "C:\Program Files\LLVM\bin;$env:Path"
+          $env:NURL_ZIG = "none"
+          $d = "$env:RUNNER_TEMP\certify me"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item tools\ncore\certify\vec_push_len.nu "$d\vpl.nu"
+          $bat = "$env:GITHUB_WORKSPACE\nurl.bat"
+          Set-Location $d
+          cmd /c "call `"$bat`" --certify vpl.nu vpl"
+          if ($LASTEXITCODE -ne 0) { throw "nurl.bat --certify: exit $LASTEXITCODE" }
+          $log = cmd /c "call `"$bat`" verify vpl.cert --binary vpl.exe"
+          $rc = $LASTEXITCODE
+          $log
+          if ($rc -ne 0) { throw "nurl.bat verify: exit $rc" }
+          if (-not ($log -match "ok    B.bind")) { throw "the object is not bound" }
+          cmd /c "call `"$bat`" verify vpl.cert --binary vpl.nu" | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw "nurl.bat verify accepts another file as the binary" }
+          exit 0
 
   # On a push to main, formal/'s Lake build is saved for the pull requests
   # (a cache saved in a pull request or in the merge queue is that ref's

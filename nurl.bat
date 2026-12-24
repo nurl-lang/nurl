@@ -33,6 +33,12 @@ REM                           needs, so that a function nothing
 REM                           calls is reported rather than removed)
 REM    --keep=a,b           Forwarded to nurlc: keep these functions
 REM                           even when nothing in the module calls them
+REM    --certify            After the build, write a memory-safety
+REM                           certificate beside the binary (<output>.cert\,
+REM                           docs/dev/CERTIFICATE.md) with nurl-cert. The
+REM                           exit code is then the certificate's (0 proved,
+REM                           2 unsupported, 3 refused).
+REM                           `nurl verify <output>.cert` checks it again.
 REM
 REM  Examples:
 REM    nurl.bat hello.nu               → hello.exe
@@ -55,6 +61,7 @@ set "DEBUG_INFO=0"
 set "CLI_OPT="
 set "NURLC_DIAG="
 set "STDIN_NAME="
+set "CERTIFY=0"
 
 REM -- version / upgrade: whole-toolchain commands, no source file --
 REM `nurl upgrade` is the canonical name for a toolchain upgrade (it is
@@ -69,6 +76,9 @@ if /i "%~1"=="upgrade"      goto do_upgrade
 if /i "%~1"=="update"       goto do_upgrade
 if /i "%~1"=="self-update"  goto do_upgrade
 if /i "%~1"=="self-upgrade" goto do_upgrade
+REM `nurl verify prog.cert [--binary prog.exe]`: check a certificate bundle
+REM again (docs/dev/CERTIFICATE.md). No compiler is involved.
+if /i "%~1"=="verify"       goto do_verify
 
 :parse_flags
 if /i "%~1"=="--emit-ir"  ( set "EMIT_IR=1"     & shift & goto parse_flags )
@@ -88,6 +98,7 @@ if /i "%~1"=="--no-borrowck"     ( set "NURLC_DIAG=%NURLC_DIAG% --no-borrowck"  
 if /i "%~1"=="--strict-borrowck" ( set "NURLC_DIAG=%NURLC_DIAG% --strict-borrowck" & shift & goto parse_flags )
 if /i "%~1"=="--strict-arity"    ( set "NURLC_DIAG=%NURLC_DIAG% --strict-arity"    & shift & goto parse_flags )
 if /i "%~1"=="--no-strict-arity" ( set "NURLC_DIAG=%NURLC_DIAG% --no-strict-arity" & shift & goto parse_flags )
+if /i "%~1"=="--certify"         ( set "CERTIFY=1" & shift & goto parse_flags )
 if /i "%~1"=="--no-dce"          ( set "NURLC_DIAG=%NURLC_DIAG% --no-dce"          & shift & goto parse_flags )
 REM `--keep=a,b` carries a value, so it is matched by prefix. Delayed
 REM expansion is still off here (see the setlocal at the top), so the
@@ -98,6 +109,10 @@ REM `--stdin NAME`: the program arrives on stdin and nurlc knows it as NAME
 REM (its diagnostics read NAME:6:12, not a temp file's path). The one
 REM positional argument left, if any, is the output.
 if /i "%~1"=="--stdin" ( set "STDIN_NAME=%~2" & shift & shift & goto parse_flags )
+if "%CERTIFY%"=="1" if defined STDIN_NAME (
+    echo ERROR: --certify needs the source as a file ^(a certificate hashes the files it rests on^). 1>&2
+    exit /b 1
+)
 if defined STDIN_NAME goto stdin_names
 
 if "%~1"=="" (
@@ -106,11 +121,13 @@ if "%~1"=="" (
     echo  Flags: --emit-ir ^| --emit-asm ^| -O0..-O3 ^| -g ^| --debug
     echo         --no-borrowck ^| --strict-borrowck ^| --strict-arity ^| --no-strict-arity
     echo         --no-dce ^| --keep=a,b ^| --stdin NAME ^(source on stdin, known as NAME^)
+    echo         --certify ^(a memory-safety certificate, ^<output^>.cert\, beside the binary^)
     echo.
     echo  Compiles a NURL source file to a native Windows executable.
     echo.
     echo  nurl --version ^| -v         Print the toolchain version.
     echo  nurl upgrade [--check]      Upgrade the toolchain in place.
+    echo  nurl verify ^<prog.cert^> [--binary prog.exe]   Check a certificate again.
     echo  The intermediate .ll file is kept alongside the output.
     exit /b 1
 )
@@ -271,6 +288,9 @@ if "!EMIT_IR!"=="1" (
 )
 set "NURLC_G="
 if "!DEBUG_INFO!"=="1" set "NURLC_G=--g"
+REM --certify: each binding's slot is named in a comment of the IR, as
+REM nurl-cert's own nurlc run does; without it the two IRs differ.
+if "!CERTIFY!"=="1" set "NURLC_G=!NURLC_G! --slot-names"
 if defined STDIN_NAME (
     "!NURLC!" !NURLC_G!!NURLC_DIAG! --stdin "!SRCFILE!" > "!LLFILE!"
 ) else (
@@ -554,7 +574,26 @@ if errorlevel 1 (
     rmdir /s /q "!LINK_DIR!"
     exit /b 1
 )
-!CC! !NURL_OPT! !CC_OPT_FIX! !DEBUG_FLAG! !DEBUG_LINK_FLAGS! "!LLFILE!" "!RUNTIME!" !EXTRA_OBJS! -o nurl-link.exe !EXTRA_LIBS! -lwinhttp -lws2_32 -lbcrypt -ladvapi32
+REM --certify with clang: compile the module by itself, from stdin, into an
+REM object whose bytes `nurl-cert verify --binary` can make again from the
+REM bundle's Program.ll, and link that. (Clang writes the time of day into a
+REM Windows object unless told not to: -mno-incremental-linker-compatible.) zig's cc is not a compiler that
+REM verify replays, so a binary it built is certified without this binding.
+set "CERT_OBJ="
+set "CERT_CC_FLAGS=!NURL_OPT! -mno-incremental-linker-compatible"
+set "LINK_IN=!LLFILE!"
+if "!CERTIFY!"=="1" if "!USING_ZIG!"=="0" if "!DEBUG_INFO!"=="0" if not defined NURLC_DIAG set "CERT_OBJ=!LINK_DIR!\cert.o"
+if defined CERT_OBJ (
+    !CC! !CERT_CC_FLAGS! -c -x ir - -o cert.o < "!LLFILE!"
+    if errorlevel 1 (
+        popd
+        rmdir /s /q "!LINK_DIR!"
+        echo ERROR: clang could not compile !LLFILE!
+        exit /b 1
+    )
+    set "LINK_IN=cert.o"
+)
+!CC! !NURL_OPT! !CC_OPT_FIX! !DEBUG_FLAG! !DEBUG_LINK_FLAGS! "!LINK_IN!" "!RUNTIME!" !EXTRA_OBJS! -o nurl-link.exe !EXTRA_LIBS! -lwinhttp -lws2_32 -lbcrypt -ladvapi32
 set "LINK_RC=!errorlevel!"
 popd
 if not "!LINK_RC!"=="0" (
@@ -621,7 +660,8 @@ if exist "!LINK_PDB!" (
 )
 move /Y "!LINK_OUTPUT!" "!EXEFILE!" >nul
 if errorlevel 1 goto restore_link_pdb
-rmdir /s /q "!LINK_DIR!"
+REM nurl-cert still reads the object: --certify removes the directory itself.
+if not defined CERT_OBJ rmdir /s /q "!LINK_DIR!"
 goto link_published
 
 :invalid_link_artifact
@@ -663,9 +703,49 @@ if defined SDL2_BINDIR if exist "!SDL2_BINDIR!\SDL2.dll" (
 
 echo.
 echo Done: !EXEFILE!
-endlocal
+if "!CERTIFY!"=="0" (
+    endlocal
+    goto :eof
+)
 
-goto :eof
+call :find_nurl_cert
+if errorlevel 1 (
+    if defined CERT_OBJ rmdir /s /q "!LINK_DIR!"
+    exit /b 1
+)
+echo Certifying: !OUTBASE!.cert
+if defined CERT_OBJ (
+    "!CERT_BIN!" certify "!SRCFILE!" --binary "!EXEFILE!" --llvm-ir "!LLFILE!" --obj "!CERT_OBJ!" --cc clang --cc-flags "!CERT_CC_FLAGS!" --out "!OUTBASE!.cert" --nurlc "!NURLC!"
+) else (
+    "!CERT_BIN!" certify "!SRCFILE!" --binary "!EXEFILE!" --out "!OUTBASE!.cert" --nurlc "!NURLC!"
+)
+set "CERT_RC=!errorlevel!"
+if defined CERT_OBJ rmdir /s /q "!LINK_DIR!"
+exit /b !CERT_RC!
+
+REM The certificate tool (packages/nurl-cert), in CERT_BIN: %NURL_CERT%, else
+REM this toolchain's own, else the one on PATH. NURL_FORMAL, the proof it
+REM checks against, defaults to this toolchain's.
+:find_nurl_cert
+set "CERT_BIN=!NURL_CERT!"
+if not defined CERT_BIN if exist "!SCRIPTDIR!build\nurl-cert.exe" set "CERT_BIN=!SCRIPTDIR!build\nurl-cert.exe"
+if not defined CERT_BIN for %%I in (nurl-cert.exe) do set "CERT_BIN=%%~$PATH:I"
+if not defined CERT_BIN (
+    echo ERROR: nurl-cert not found ^(%%NURL_CERT%%, this toolchain's build\, or PATH^). 1>&2
+    echo        In a source checkout, build it: tools\nurl-cert\build.bat 1>&2
+    exit /b 1
+)
+if not defined NURL_FORMAL if exist "!SCRIPTDIR!formal\lakefile.toml" set "NURL_FORMAL=!SCRIPTDIR!formal"
+exit /b 0
+
+:do_verify
+REM The arguments go to a child through %*, whole, so none is parsed again.
+setlocal EnableDelayedExpansion
+call :find_nurl_cert
+if errorlevel 1 exit /b 1
+setlocal DisableDelayedExpansion
+"%CERT_BIN%" %*
+exit /b %ERRORLEVEL%
 
 :show_version
 set "SDIR=%~dp0"

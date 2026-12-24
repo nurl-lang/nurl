@@ -19,6 +19,9 @@
 #    $PREFIX/build/nurlpkg          the package manager
 #    $PREFIX/stdlib/                the stdlib tree (+ runtime.o, sentinels)
 #    $PREFIX/docs/                  the documentation tree (nurl-mcp nurl_docs)
+#    $PREFIX/build/nurl-cert        the certificate tool (when it was built)
+#    $PREFIX/formal/                the proof's Lean sources, which nurl-cert
+#                                   checks a program against
 #    $PREFIX/nurl.sh               the .nu → native build driver
 #    $PREFIX/bin/{nurl,nurlc,nurlpkg}   PATH shims (export NURL_STDLIB)
 #    $PREFIX/env                   sourceable: exports NURL_STDLIB + PATH
@@ -39,7 +42,7 @@ if [[ -e "$PREFIX" && "$PREFIX" -ef "$ROOT" ]]; then
     echo "ERROR: NURL_HOME is this source tree — install to another directory" >&2; exit 1
 fi
 
-# The installer owns build/, stdlib/, docs/, zig/ and the driver in the
+# The installer owns build/, stdlib/, docs/, zig/, formal/ and the driver in the
 # prefix: an install replaces them, never overlays them (a file an earlier
 # install left, such as a runtime object this build did not produce, would
 # otherwise be linked with this compiler), and --uninstall removes them. It
@@ -48,7 +51,7 @@ fi
 # or, from before the marker, the compiler beside its driver. In any other
 # prefix these directories must not exist, so one no NURL install made is
 # never removed.
-OWNED=(build stdlib docs zig nurl.sh)
+OWNED=(build stdlib docs zig formal nurl.sh)
 MARK="$PREFIX/.nurl-toolchain"
 if ! [[ -f "$MARK" || ( -x "$PREFIX/build/nurlc" && -f "$PREFIX/nurl.sh" ) ]]; then
     for d in "${OWNED[@]}"; do
@@ -60,7 +63,7 @@ if ! [[ -f "$MARK" || ( -x "$PREFIX/build/nurlc" && -f "$PREFIX/nurl.sh" ) ]]; t
 fi
 
 if [[ "${1:-}" == "--uninstall" ]]; then
-    rm -rf "$PREFIX/bin" "$PREFIX/build" "$PREFIX/stdlib" "$PREFIX/docs" "$PREFIX/zig" "$PREFIX/nurl.sh" "$PREFIX/env" "$MARK"
+    rm -rf "$PREFIX/bin" "$PREFIX/build" "$PREFIX/stdlib" "$PREFIX/docs" "$PREFIX/zig" "$PREFIX/formal" "$PREFIX/nurl.sh" "$PREFIX/env" "$MARK"
     echo "Removed NURL toolchain from $PREFIX"
     echo "(You may want to drop the 'source $PREFIX/env' line from your shell rc.)"
     exit 0
@@ -132,6 +135,23 @@ if [[ -x "$ROOT/build/nurlfmt" ]]; then
     HAVE_NURLFMT=1
 else
     echo "Note: build/nurlfmt absent — skipping (run ./build.sh to build it; nurl_fmt tooling will be unavailable)."
+fi
+
+# The certificate tool, with what it checks programs against: formal/'s Lean
+# sources and the files that pin how they are built. Exactly the files a
+# certificate's tree hash is over (packages/nurl-cert/src/lean.nu,
+# __lt_wanted), so a bundle made with a release and one made in a checkout of
+# its commit name the same tree. Lean itself is not bundled: nurl-cert says
+# how to get it when it is missing.
+HAVE_NURL_CERT=0
+if [[ -x "$ROOT/build/nurl-cert" ]]; then
+    install -m755 "$ROOT/build/nurl-cert" "$STAGE/build/nurl-cert"
+    ( cd "$ROOT" && find formal -name .lake -prune -o -type f \
+        \( -name '*.lean' -o -name lakefile.toml -o -name lean-toolchain -o -name lake-manifest.json \) -print \
+        | tar -cf - -T - ) | tar -xf - -C "$STAGE"
+    HAVE_NURL_CERT=1
+else
+    echo "Note: build/nurl-cert absent — skipping (run ./tools/nurl-cert/build.sh to build it; 'nurl --certify' and 'nurl verify' will be unavailable)."
 fi
 
 # Stdlib tree — including runtime.o, the runtime.<feature> link sentinels
@@ -254,6 +274,18 @@ EOF
     chmod +x "$PREFIX/bin/nurlfmt"
 fi
 
+if [[ "$HAVE_NURL_CERT" == "1" ]]; then
+    cat > "$PREFIX/bin/nurl-cert" <<'EOF'
+#!/bin/sh
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+export NURL_STDLIB="${NURL_STDLIB:-$HERE}"
+export NURLC="${NURLC:-$HERE/build/nurlc}"
+export NURL_FORMAL="${NURL_FORMAL:-$HERE/formal}"
+exec "$HERE/build/nurl-cert" "$@"
+EOF
+    chmod +x "$PREFIX/bin/nurl-cert"
+fi
+
 # ── Sourceable env (bash / zsh / POSIX sh) ─────────────────────────────
 # bash and zsh can self-locate the sourced file (so a moved/extracted tree
 # still resolves) — but POSIX sh (dash/ash, FreeBSD /bin/sh) has no portable
@@ -286,11 +318,10 @@ EOF
 
 echo "Done."
 echo
-if [[ "$HAVE_NURLFMT" == "1" ]]; then
-    echo "  installed:  nurl, nurlc, nurlpkg, nurlfmt  → $PREFIX/bin"
-else
-    echo "  installed:  nurl, nurlc, nurlpkg  → $PREFIX/bin"
-fi
+TOOLS="nurl, nurlc, nurlpkg"
+if [[ "$HAVE_NURLFMT" == "1" ]]; then TOOLS="$TOOLS, nurlfmt"; fi
+if [[ "$HAVE_NURL_CERT" == "1" ]]; then TOOLS="$TOOLS, nurl-cert"; fi
+echo "  installed:  $TOOLS  → $PREFIX/bin"
 echo "  stdlib:     \$NURL_STDLIB                  → $PREFIX/stdlib"
 echo "  docs:                                     → $PREFIX/docs"
 echo
