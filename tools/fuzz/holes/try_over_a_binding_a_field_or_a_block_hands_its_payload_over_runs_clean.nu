@@ -78,5 +78,9 @@ $ `stdlib/core/vec.nu`
         ?? ( places t ) { T n → { = sum + sum n } F e → { = sum + sum e } }
         = t + t 1
     }
-    ^ ? == sum 1996 0 1
+    ? != sum 1996 {
+        ( nurl_eprintln ( nurl_str_cat `probe check failed: the sum is ` ( nurl_str_int sum ) ) )
+        ^ 1
+    } {}
+    ^ 0
 }

@@ -23,7 +23,7 @@ $ `gen/exec.nu`
     : i pc ( hg . m hart H_PC )
     : i rp ( code_enter m pc )
     ? < rp 0 { ^ WHY_LIMIT } {}
-    : i why ( interp_loop . m hart . m code . m win rp - pc rp heads )
+    : i why ( interp_loop . m hart . m code . . m bus win rp - pc rp heads )
     ( __answer m why )
     ^ why
 }
@@ -67,7 +67,7 @@ $ `gen/exec.nu`
     : Hart h . m hart
     : i cnt ( hg h H_CNT )
     ( hs h H_CNT 1 )
-    : i why ( interp_loop h . m code . m win rp pcb F )
+    : i why ( interp_loop h . m code . . m bus win rp pcb F )
     ( hs h H_CNT - cnt - 1 ( hg h H_CNT ) )
     ^ why
 }
@@ -87,7 +87,7 @@ $ `gen/exec.nu`
     ? | == op 0 & == ( hg h H_FS ) 0 != 0 & ( isa_attr op ) AT_FLOAT { ( raise_illegal m ) ^ v } {}
     ? | == cl CL_LOAD == cl CL_FLOAD {
         : i got ( load_slow m ea size )
-        ? != ( hg h H_STOP ) 0 { ^ v } {}
+        ? == ( hg h H_STOP ) STOP_TRAP { ^ v } {}
         ? == cl CL_LOAD { ( hs h ( ins_rd n ) ( extend got size == ( isa_p2 op ) P_S ) ) } {
             ( hs h + H_F ( ins_rd n ) ? == size 4 ( box4 got ) got )
             ( hs h H_FS 3 )
@@ -98,13 +98,13 @@ $ `gen/exec.nu`
     ? | == cl CL_STORE == cl CL_FSTORE {
         : i val ( hg h + ( ins_rs2 n ) ? == cl CL_STORE 0 H_F )
         ( store_slow m ea size val )
-        ? == ( hg h H_STOP ) 0 { ( __step m n ) } {}
+        ? != ( hg h H_STOP ) STOP_TRAP { ( __step m n ) } {}
         ^ v
     } {}
     ? | == cl CL_CSR == cl CL_CSRI {
         : i val ? == cl CL_CSR x ( ins_rs1 n )
         : i old ( csr_op m ( isa_p1 op ) . n imm val ( ins_rs1 n ) ( ins_rd n ) )
-        ? != ( hg h H_STOP ) 0 { ^ v } {}
+        ? == ( hg h H_STOP ) STOP_TRAP { ^ v } {}
         ( hs h ( ins_rd n ) old )
         ( __step m n )
         ^ v
@@ -112,6 +112,33 @@ $ `gen/exec.nu`
     ? | | == cl CL_LR == cl CL_SC == cl CL_AMO { ( __atomic m x size == cl CL_LR ) ^ v } {}
     ? == cl CL_ECALL { ( hs h H_STOP STOP_ECALL ) ^ v } {}
     ? == cl CL_EBREAK { ( hs h H_STOP STOP_EBREAK ) ^ v } {}
+    ? != ( ctl m M_SYSTEM ) 0 { ( __privileged m n cl ) ^ v } {}
+    ( raise_illegal m )
+}
+
+// MRET, SRET, WFI and SFENCE.VMA. Each leaves the engine: what comes next
+// is for the machine around it to see.
+@ __privileged Machine m Ins n i cl → v {
+    : Hart h . m hart
+    ? | == cl CL_MRET == cl CL_SRET {
+        ? ! ( trap_return m == cl CL_MRET ) { ^ v } {}
+        // pc is where it returns to
+        ( hs h H_CNT - ( hg h H_CNT ) 1 )
+        ( hs h H_STOP STOP_LOOK )
+        ^ v
+    } {}
+    ? == cl CL_WFI {
+        ? ! ( may_wait m ) { ( raise_illegal m ) ^ v } {}
+        ( __step m n )
+        ( hs h H_STOP STOP_WAIT )
+        ^ v
+    } {}
+    ? & == cl CL_SFENCE ( may_fence m ) {
+        ( tlb_clear_all m )
+        ( space_fence m ( hg h ( ins_rs1 n ) ) == ( ins_rs1 n ) 0 )
+        ( __step m n )
+        ^ v
+    } {}
     ( raise_illegal m )
 }
 

@@ -10,33 +10,15 @@
 // or compare, and for the NaN their floating-point results may be.
 //
 // One step is enough, for the bounds of the facts move with the number of
-// instructions: at most 2^11 a step, and a run has at most 2^20 of them.
+// instructions: at most 2^11 a step, and a run has at most 2^20 of them. How
+// facts are carried from block to block is walk_test.nu's to check.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `../src/run.nu`
 $ `../src/encode.nu`
 $ `check.nu`
-
-: i STEP 2048  // what one instruction may move a bound by
-
-// how far out a NEAR and a WIDE value may be once a run has moved them by `d`
-@ near_by i d → i { ^ + 4294971392 d }
-
-@ wide_by i d → i { ^ + 300647718912 d }
-
-@ within i x i lo i hi → b { ^ & >= x lo <= x hi }
-
-// Which facts are true of x on a machine whose memory lies in [low, top)? A
-// bit each, as in facts.nu.
-@ true_of i x i low i top i d → i {
-    : i word ? == x ( sx32 x ) 1 0
-    : i small ? ( within x - -17179869184 d + 17179869184 d ) 2 0
-    : i near ? ( within x - low ( near_by d ) + top ( near_by d ) ) 4 0
-    : i wide ? ( within x - low ( wide_by d ) + top ( wide_by d ) ) 8 0
-    : i span ? ( within x - -292057776128 d + 292057776128 d ) 16 0
-    ^ | | | | word small near wide span
-}
+$ `bounds.nu`
 
 // numbers at the edges, on both sides of zero
 @ edges i low i top i d → ( Vec i ) {
@@ -217,6 +199,9 @@ $ `check.nu`
         : [i moved [i | 0 1073741824 2147479552]
         ~ d moved { ( test_all t 0 top d ) }
     }
+    // a system machine's addresses lie on both sides of zero
+    : [i moved [i | 0 1073741824 2147479552]
+    ~ d moved { ( test_all t -274877906944 274877906944 d ) }
     ( test_others t )
     ^ ( verdict t `facts_test` )
 }

@@ -31,8 +31,7 @@ $ `lower.nu`
     ( x64_test_ri . e o h - size 1 )
     ( em_cold_step e ( x64_jcc . e o CC_NE ) )
     ? ! ( fa_has . e facts FA_WIDE rs ) {
-        ( x64_alu_rm . e o 1 ALU_CMP h RBP * 8 H_TOP )
-        ( em_cold_step e ( x64_jcc . e o CC_AE ) )
+        ( em_cold_step e ( x64_jcc . e o ( em_outside e h ) ) )
     } {}
     ( em_gw_set e G_MBASE h )
     ( em_gw_set e G_MDISP 0 )

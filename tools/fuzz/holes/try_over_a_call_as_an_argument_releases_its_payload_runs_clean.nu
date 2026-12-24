@@ -36,4 +36,11 @@ $ `stdlib/core/string.nu`
 
 @ run s h → i { ^ + + ( of ( read h ) ) ( of ( tail h ) ) + ( of ( sunk h ) ) ( of ( both h ) ) }
 
-@ main → i { ^ ? == + ( run `db.example.com` ) ( run `` ) 84 0 1 }
+@ main → i {
+    : i sum + ( run `db.example.com` ) ( run `` )
+    ? != sum 84 {
+        ( nurl_eprintln ( nurl_str_cat `probe check failed: the sum is ` ( nurl_str_int sum ) ) )
+        ^ 1
+    } {}
+    ^ 0
+}

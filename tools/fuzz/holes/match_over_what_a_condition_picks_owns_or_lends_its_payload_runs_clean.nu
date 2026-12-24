@@ -38,5 +38,9 @@ $ `stdlib/core/string.nu`
         = sum + sum + ( fresh t ) ( either t )
         = t + t 1
     }
-    ^ ? == sum 1300 0 1
+    ? != sum 1300 {
+        ( nurl_eprintln ( nurl_str_cat `probe check failed: the sum is ` ( nurl_str_int sum ) ) )
+        ^ 1
+    } {}
+    ^ 0
 }

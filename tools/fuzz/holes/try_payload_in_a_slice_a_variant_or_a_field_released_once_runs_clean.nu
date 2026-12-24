@@ -60,5 +60,9 @@ $ `stdlib/std/panic.nu`
         ( recover \ → v { : i n ( of ( late 1 ) ) } )
         = t + t 1
     }
-    ^ ? == sum 497 0 1
+    ? != sum 497 {
+        ( nurl_eprintln ( nurl_str_cat `probe check failed: the sum is ` ( nurl_str_int sum ) ) )
+        ^ 1
+    } {}
+    ^ 0
 }

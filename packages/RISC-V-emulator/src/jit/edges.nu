@@ -189,16 +189,18 @@ $ `fstate.nu`
     : i live ( iv_at . r live b0 )
     : ~ i free 0
     : ~ i h 0
-    ~ < h 16 { ? & ( em_allocatable h ) == ( vec_at [i] . e own h ) -1 { = free | free << 1 h } {} = h + h 1 }
+    ~ < h 16 { ? & != 0 & >> ALLOCATABLE h 1 == ( vec_at [i] . e own h ) -1 { = free | free << 1 h } {} = h + h 1 }
     : ~ i v 1
     ~ < v 32 {
         : i f ( em_t_fl t v )
         ? != 0 & f F_CONST {
             : ~ i to ( em_t_loc t v )
-            // somebody reads it: a register, when there is one to spare
+            // somebody reads it: a register, when there is one to spare, and
+            // the one it has at a region's edge if it can
             ? & & < to 0 != 0 free != 0 & live ( rg_bit v ) {
-                = to ( nurl_ctz free )
-                = free & free - free 1
+                : i liked ( em_canon_host v )
+                = to ? & >= liked 0 != 0 & free << 1 & liked 15 liked ( nurl_ctz free )
+                = free & free ~ << 1 to
             } {}
             ( em_t_put t v to ? < to 0 0 F_DIRTY 0 )
         } {}
@@ -209,7 +211,8 @@ $ `fstate.nu`
 }
 
 // How much a loop would like to have each register in hand: its uses and
-// writes, one eight times as much for each loop further in.
+// writes, one eight times as much for each loop further in. A call reads and
+// writes all that a region's edge has in hand.
 @ __weights Region r i h → ( Vec i ) {
     : ( Vec i ) w ( vec_zeroed [i] 64 )
     : i d0 ( iv_at . r depth h )
@@ -224,6 +227,12 @@ $ `fstate.nu`
             ( __add_bits w ( iv_at . r writes k ) each )
             = k + k 1
         }
+        : i t ( iv_at . r term b0 )
+        ? | == t T_CALL == t T_ICALL {
+            ( __add_bits w EDGE_SAVED * 2 each )
+            // which every callee has to keep, so somebody wants them
+            ( __add_bits w EDGE_KEPT each )
+        } {}
         = b0 + b0 1
     }
     ^ w
@@ -239,11 +248,13 @@ $ `fstate.nu`
 }
 
 // the registers a loop reads
-@ em_loop_uses Region r i h → i {
+@ em_loop_uses Region r i h → i { ^ ( __gather r h . r reads ) }
+
+@ __gather Region r i h ( Vec i ) sets → i {
     : ~ i m 0
     : ~ i k ( iv_at . r first h )
     : i end ( iv_at . r last ( iv_at . r loop_end h ) )
-    ~ < k end { = m | m ( iv_at . r reads k ) = k + k 1 }
+    ~ < k end { = m | m ( iv_at sets k ) = k + k 1 }
     ^ m
 }
 
@@ -251,7 +262,7 @@ $ `fstate.nu`
 @ __ways_in Region r i h → i {
     : i end ( iv_at . r loop_end h )
     : i e0 ( rg_block_at r . r entry )
-    : ~ i n ? & >= e0 h <= e0 end 1 0
+    : ~ i n ? & & >= e0 h <= e0 end ! ( rg_late r ) 1 0
     : ~ i b0 0
     ~ < b0 ( rg_blocks r ) {
         ? | < b0 h > b0 end {
@@ -265,6 +276,10 @@ $ `fstate.nu`
     ^ n
 }
 
+// A loop with a call works with registers that a region's edge has at home,
+// too. So many host registers at most are kept free for them.
+: i ROOM 2
+
 @ __loop_table Em e i h → ( Vec i ) {
     : Region r . e r
     : i defs ( rg_loop_defs r h )
@@ -274,8 +289,9 @@ $ `fstate.nu`
 
     : ( Vec i ) t ( vec_zeroed [i] 128 )
     : ( Vec i ) w ( __weights r h )
-    // a loop with a call has every register at the region's edge once a
-    // round anyway; only those are worth holding
+    // a loop with a call has every register at its place at a region's edge
+    // once a round anyway; only those are worth holding, and not the return
+    // address, which the call writes
     : b calls ( rg_loop_calls r h )
     : ~ i constants 0  // registers the loop reads whose value is known
     : ~ i v 1
@@ -286,21 +302,28 @@ $ `fstate.nu`
             = constants | constants & ( rg_bit v ) ( em_loop_uses r h )
             ( vec_put [i] w v 0 )
         } {}
-        ? & calls < ( em_canon_host v ) 0 { ( vec_put [i] w v 0 ) } {}
+        ? & calls | == v 1 < ( em_canon_host v ) 0 { ( vec_put [i] w v 0 ) } {}
         = v + v 1
     }
-    // the ten most wanted, each where it already is when it can
+    // how many it may hold that only its calls want
+    : i own & | ( em_loop_uses r h ) ( __gather r h . r writes ) - RG_INTS 2
+    : i others ( nurl_popcnt & own ~ EDGE_SAVED )
+    : ~ i passed ? calls - - 10 ( nurl_popcnt & own EDGE_SAVED ) ? < others ROOM others ROOM 0
+    // the most wanted, ten or eleven, each where it already is when it can
+    : i hosts ? == ( iv_at . e spare h ) 0 ALLOCATABLE | ALLOCATABLE << 1 RCX
+    : i most ( nurl_popcnt hosts )
     : ~ i taken 0
     : ~ i chosen 0
     : ~ i n 0
-    ~ < n 10 {
+    ~ < n most {
         : ~ i best 0
         = v 1
         ~ < v 32 {
-            ? & > ( iv_at w v ) ( iv_at w best ) == 0 & chosen ( rg_bit v ) { = best v } {}
+            ? & & > ( iv_at w v ) ( iv_at w best ) == 0 & chosen ( rg_bit v ) | > passed 0 != 0 & own ( rg_bit v ) { = best v } {}
             = v + v 1
         }
         ? == best 0 { break } {}
+        ? == 0 & own ( rg_bit best ) { = passed - passed 1 } {}
         = chosen | chosen ( rg_bit best )
         ? >= ( em_loc_a e best ) 0 { = taken | taken << 1 ( em_loc_a e best ) } {}
         = n + n 1
@@ -312,7 +335,7 @@ $ `fstate.nu`
             ? < to 0 {
                 : i liked ? == v 1 -1 ( em_canon_host v )
                 ? & >= liked 0 == 0 & >> taken ? < liked 0 0 liked 1 { = to liked } {
-                    = to ( nurl_ctz & ALLOCATABLE ~ taken )
+                    = to ( nurl_ctz & hosts ~ taken )
                 }
                 = taken | taken << 1 to
             } {}
@@ -328,7 +351,7 @@ $ `fstate.nu`
     ~ < v 32 {
         : i now ( em_loc_a e v )
         ? & & & >= now 0 == ( iv_at t v ) 0 != 0 & ( iv_at . r live h ) ( rg_bit v ) == 0 & >> taken ? < now 0 0 now 1 {
-            ? & ! calls | == 0 constants != 0 & ALLOCATABLE & ~ taken ~ << 1 now {
+            ? & ! calls | == 0 constants != 0 & hosts & ~ taken ~ << 1 now {
                 ( em_t_put t v now | & ( em_fl e v ) F_DIRTY ? == 0 & need ( rg_bit v ) F_SX 0 0 )
                 = taken | taken << 1 now
             } {}

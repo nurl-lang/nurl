@@ -919,7 +919,8 @@ open A2 C
 // Both come from the bundle, so only what nurl.sh --certify itself records is
 // replayed: a clang by its plain name (`clang`, `clang-<N>`, or `cc`, which
 // nurl.sh takes only when it is clang; `.exe` allowed), and the optimisation,
-// LTO, opaque-pointer and warning switches it passes. Anything else (another
+// LTO, opaque-pointer and warning switches it passes, and the one with which
+// clang writes no time of day into a Windows object (nurl.bat). Anything else (another
 // program, `-fplugin=`, `-Xclang -load`, `-o`, a response file) would let a
 // bundle run code of its choice on the verifier's machine. "" when it replays.
 @ __ct_is_digits String t i from → b {
@@ -942,7 +943,7 @@ open A2 C
 }
 
 @ __ct_replay_flag s f → b {
-    : String w ( string_from `-O0 -O1 -O2 -O3 -Os -Oz -flto -flto=thin -Wno-override-module` )
+    : String w ( string_from `-O0 -O1 -O2 -O3 -Os -Oz -flto -flto=thin -Wno-override-module -mno-incremental-linker-compatible` )
     : ( Vec String ) ok ( string_split w ` ` )
     : i n ( vec_len [String] ok )
     : ~ i k 0

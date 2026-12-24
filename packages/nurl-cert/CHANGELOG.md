@@ -16,10 +16,12 @@
 
 ### Changed
 
+- **`verify` replays an object built with `-mno-incremental-linker-compatible`** (AGORA-1388), which `nurl --certify` passes on Windows: without it clang writes the time of day into the object, and no second compile gives the same bytes.
 - **A library handle two threads may use at once is a lock share in the term** (AGORA-1639): `.lk .int` for a `Mutex`, a `Locked T`, an `Arc T`, an `Atomic`, a `TcpListener` (nurlc's `t` on the `ty` line), where it was a cell, `.cell .int`, which A3 calls not `Sync`. 114 terms of the corpus differ in that type alone, and no verdict changed.
 
 ### Fixed
 
+- **Where Lean is not installed, the message says so and names what to install** (AGORA-1388). It was `could not start lake: ProcessNotFound`.
 - **The built-in table of runtime functions that may stop knows four more** (AGORA-1589): `nurl_rand_id`, `nurl_local_key`, `nurl_pthread_create_owned`, which runs the copy hooks of what a thread begins with, and `nurl_runtime_shutdown`, which may run destructors.
 - **A stub says all its function's summary says, or is not made** (AGORA-1678). Three things were left out of the stub of a program's own function: that running a closure it hands back changes what the function was handed, that it stored a view of a value into that same value, and that a buffer may move through another name of a parameter. A caller that read such a value afterwards was accepted. `nurlc` refuses these programs itself. The nightly run now also checks that the line `nurlc` rejects is never in a translated function of an accepted program.
 - **A closure bound to a name and handed back by it does not own what it captured** (AGORA-1678), unless the core IR says so.
