@@ -474,6 +474,7 @@ $ `stdlib/std/arc.nu`
     ? PgNotice err  // the ErrorResponse, when rc is 3
     i txn  // ReadyForQuery's status: 73 'I' idle, 84 'T' in a transaction, 69 'E' failed one
     b done
+    i ended  // statements completed: 0 none, 1 some, 2 one that may have committed
 }
 
 @ pgw_collect_new → PgCollect { ^ ( pgw_collect_for ( pg_result_empty ) ) }
@@ -482,7 +483,7 @@ $ `stdlib/std/arc.nu`
 // statement, executed without a Describe (pgw_result_with) — or in the
 // columns its own RowDescription will say.
 @ pgw_collect_for sink PgResult res → PgCollect {
-    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F }
+    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 }
 }
 
 // One backend message, type `mtype`, body [off, end) of `buf`.
@@ -504,6 +505,10 @@ $ `stdlib/std/arc.nu`
         = . . c res tag_off ( vec_len [u] . . c res data )
         = . . c res tag_len - e off
         ( vec_extend_range [u] . . c res data buf off - e off )
+        // COMMIT and PREPARE TRANSACTION, by their first letter; so are CREATE
+        // and others that commit nothing, which errs on the safe side.
+        : i first ( slice_byte ( slice_from_vec [u] buf ) off )
+        = . c ended ? | == . c ended 2 | == first 67 == first 80 2 1
         ^
     } {}
     ? == mtype 90 {

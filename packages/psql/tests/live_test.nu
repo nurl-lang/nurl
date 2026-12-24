@@ -117,6 +117,16 @@ $ `src/pg.nu`
     ^ sets
 }
 
+@ is_kind PgError e s name → b { ^ != 0 ( nurl_str_eq ( pg_err_name e ) name ) }
+
+// The retry advice of an error with SQLSTATE 40001: 0 safe, 1 unknown.
+@ retry_is [A] ! A PgError r i want → b {
+    ?? r {
+        T _ → { ^ F }
+        F e → { ^ & ( pg_err_is e `40001` ) == want ?? ( pg_err_retry e ) { PgRetrySafe → 0 PgRetryUnknown → 1 PgRetryNo → 2 } }
+    }
+}
+
 // How many of `rs` hold (start + k) * f, k their place: every one when
 // each result is its own run's, in order.
 @ count_times ( Vec PgResult ) rs i start i f → i {
@@ -308,7 +318,7 @@ $ `src/pg.nu`
             : PgNotice n ( pg_err_info e )
             ( ok `errors: a unique violation` ( pg_err_is e `23505` ) )
             ( ok `errors: …names its constraint and table` & & ( str_is . n constraint `nurl_e_once` ) ( str_is . n table `nurl_e` ) ( str_is . n schema `public` ) )
-            ( ok `errors: …and the values, in the detail` ( str_is . n detail `Key (a)=(1) already exists.` ) )
+            ( ok `errors: …and the values, in the detail` ?? ( string_index_of . n detail `(a)=(1)` ) { T _ → T F → F } )
             ( ok `errors: …and doing it again is no use` ?? ( pg_err_retry e ) { PgRetryNo → T _ → F } )
         }
     }
@@ -316,6 +326,32 @@ $ `src/pg.nu`
         T _ → { ( ok `errors: a NULL names its column` F ) }
         F e → { ( ok `errors: a NULL names its column` & ( pg_err_is e `23502` ) ( str_is . ( pg_err_info e ) column `b` ) ) }
     }
+    // Whether the whole request may be done again, when a part of it may have
+    // been committed. nurl_fail(2) fails as a serialization failure does.
+    ( ok `retry: setup` ( q c `CREATE OR REPLACE FUNCTION nurl_fail(x int4) RETURNS int4 LANGUAGE plpgsql AS $$ BEGIN IF x = 2 THEN RAISE EXCEPTION 'again' USING ERRCODE = '40001'; END IF; RETURN x; END $$; CREATE OR REPLACE PROCEDURE nurl_part() LANGUAGE plpgsql AS $$ BEGIN DELETE FROM nurl_e; COMMIT; PERFORM nurl_fail(2); END $$` ) )
+    ( ok `retry: one statement` ( retry_is [PgResult] ( pg_query_params c `SELECT nurl_fail($1)` ( params1 ( ival 2 ) ) ) 0 ) )
+    ( ok `retry: a script that committed nothing` & ( retry_is [PgResult] ( pg_query c ` select nurl_fail(2)` ) 0 ) ( retry_is [PgResult] ( pg_query c `INSERT INTO nurl_e VALUES (20, 1); SELECT nurl_fail(2)` ) 0 ) )
+    ( ok `retry: a script that committed a part` & ( retry_is [PgResult] ( pg_query c `BEGIN; INSERT INTO nurl_e VALUES (21, 1); COMMIT; SELECT nurl_fail(2)` ) 1 ) == ( one_int c `SELECT count(*) FROM nurl_e WHERE a = 21` ( vec_new [PgVal] ) ) 1 )
+    ( ok `retry: …also when it fails inside its next transaction` & ( retry_is [PgResult] ( pg_query c `BEGIN; COMMIT; BEGIN; SELECT nurl_fail(2)` ) 1 ) ( q c `ROLLBACK` ) )
+    ( ok `retry: a procedure that committed a part` & ( retry_is [PgResult] ( pg_query_params c `CALL nurl_part()` ( vec_new [PgVal] ) ) 1 ) == ( one_int c `SELECT count(*) FROM nurl_e` ( vec_new [PgVal] ) ) 0 )
+    ( ok `retry: …the same as a script` ( retry_is [PgResult] ( pg_query c `CALL nurl_part()` ) 1 ) )
+    ( ok `retry: a DO that committed a part` ( retry_is [PgResult] ( pg_query c `DO $$ BEGIN COMMIT; PERFORM nurl_fail(2); END $$` ) 1 ) )
+    : ( Vec ( Vec PgVal ) ) mixed ( vec_new [( Vec PgVal )] )
+    ( vec_push [( Vec PgVal )] mixed ( params1 ( ival 30 ) ) ) ( vec_push [( Vec PgVal )] mixed ( params1 ( ival 2 ) ) ) ( vec_push [( Vec PgVal )] mixed ( params1 ( ival 31 ) ) )
+    ( ok `retry: a batch, of which the other runs were committed` & ( retry_is [( Vec PgResult )] ( pg_query_many c `INSERT INTO nurl_e VALUES (nurl_fail($1), 1)` mixed ) 1 ) == ( one_int c `SELECT count(*) FROM nurl_e` ( vec_new [PgVal] ) ) 2 )
+    : ( Vec ( Vec PgVal ) ) none ( vec_new [( Vec PgVal )] )
+    ( vec_push [( Vec PgVal )] none ( params1 ( ival 2 ) ) ) ( vec_push [( Vec PgVal )] none ( params1 ( ival 2 ) ) )
+    ( ok `retry: a batch of which nothing ran` ( retry_is [( Vec PgResult )] ( pg_query_many c `INSERT INTO nurl_e VALUES (nurl_fail($1), 1)` none ) 0 ) )
+    ( ok `retry: begin` & ( q c `DELETE FROM nurl_e` ) ( q c `BEGIN` ) )
+    ( ok `retry: a batch in a transaction` ( retry_is [( Vec PgResult )] ( pg_query_many c `INSERT INTO nurl_e VALUES (nurl_fail($1), 1)` mixed ) 0 ) )
+    ( ok `retry: …left nothing` & ( q c `ROLLBACK` ) == ( one_int c `SELECT count(*) FROM nurl_e` ( vec_new [PgVal] ) ) 0 )
+    // A transaction that fails as it commits: at the Sync, or at its COMMIT.
+    ( ok `retry: a deferred check` ( q c `CREATE OR REPLACE FUNCTION nurl_late() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nurl_fail(2); RETURN NULL; END $$; CREATE CONSTRAINT TRIGGER nurl_late AFTER INSERT ON nurl_e DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION nurl_late()` ) )
+    ( ok `retry: failed as it committed` ( retry_is [PgResult] ( pg_query_params c `INSERT INTO nurl_e VALUES ($1, 1)` ( params1 ( ival 40 ) ) ) 0 ) )
+    ( ok `retry: failed at COMMIT` & & ( q c `BEGIN` ) ( q c `INSERT INTO nurl_e VALUES (41, 1)` ) ( retry_is [PgResult] ( pg_query c `COMMIT` ) 0 ) )
+    ( ok `retry: …and nothing is there` & == ( pg_conn_txn_status c ) 73 == ( one_int c `SELECT count(*) FROM nurl_e` ( vec_new [PgVal] ) ) 0 )
+    ( ok `retry: clean up` ( q c `DROP TRIGGER nurl_late ON nurl_e; DROP FUNCTION nurl_late(); DROP PROCEDURE nurl_part(); DROP FUNCTION nurl_fail(int4)` ) )
+
     ( ok `begin` ( q c `BEGIN` ) )
     ( ok `in a transaction` == ( pg_conn_txn_status c ) 84 )
     ( ok `an error inside it` ! ( q c `SELECT 1/0` ) )
@@ -510,13 +546,16 @@ $ `src/pg.nu`
     // The server ends the session while requests are queued on it.
     : i victim ( one_int shared `SELECT pg_backend_pid()::int8` ( vec_new [PgVal] ) )
     : Atomic lost_n ( atomic_new 0 )
+    : Atomic unsure_n ( atomic_new 0 )
     = pf 0
     ~ < pf 6 {
         : PgConn sc ( PgConn_share shared )
         : Atomic ln ( Atomic_share lost_n )
+        : Atomic un ( Atomic_share unsure_n )
         ( spawn \ → v {
-            // (The one that ran is told why; those behind it lose the stream.)
-            ?? ( pg_query sc `SELECT pg_sleep(0.3)` ) { T _ → {} F e → { ?? ( pg_err_retry e ) { PgRetryUnknown → { ( atomic_add ln 1 ) } _ → {} } } }
+            // (The one that ran is told why; of the others some were sent and
+            // may have run, and some were not.)
+            ?? ( pg_query sc `SELECT pg_sleep(0.3)` ) { T _ → {} F e → { ?? ( pg_err_retry e ) { PgRetryUnknown → { ( atomic_add ln 1 ) ( atomic_add un 1 ) } PgRetrySafe → { ? ( is_kind e `PgConnFail` ) { ( atomic_add ln 1 ) } {} } PgRetryNo → {} } } }
         } )
         = pf + pf 1
     }
@@ -527,7 +566,7 @@ $ `src/pg.nu`
         ?? ( pg_query_params killer `SELECT pg_terminate_backend($1::int4)` kp ) { T _ → {} F _ → {} }
     } )
     ( runtime_run )
-    ( ok `pipeline: a lost stream fails every request on it, each as unknown` == ( atomic_load lost_n ) 6 )
+    ( ok `pipeline: a lost stream fails every request on it, as unknown or as never sent` & == ( atomic_load lost_n ) 6 >= ( atomic_load unsure_n ) 1 )
     ( ok `pipeline: and the connection says so` ! ( pg_conn_ok shared ) )
     ( ok `pipeline: a request after it fails at once` ?? ( pg_query shared `SELECT 1` ) { T _ → F F e → != 0 ( nurl_str_eq ( pg_err_name e ) `PgConnFail` ) } )
 

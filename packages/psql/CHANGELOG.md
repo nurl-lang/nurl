@@ -6,7 +6,7 @@ Requires NURL 0.78.0.
 
 ### Changed (breaking)
 
-- A failed request answers with a `PgError`, a struct, where it was the enum `PgErr`: match on `. e kind`. It carries what the server said of this request: SQLSTATE, message, detail, hint, schema, table, column, constraint and position. `pg_err_text`, `pg_err_is` and `pg_err_info` read it, and `pg_err_retry` says whether the same work may be done again.
+- A failed request answers with a `PgError`, a struct, where it was the enum `PgErr`: match on `. e kind`. It carries what the server said of this request: SQLSTATE, message, detail, hint, schema, table, column, constraint and position. `pg_err_text`, `pg_err_is` and `pg_err_info` read it, and `pg_err_retry` says whether the same work may be done again: the whole request, so a script or a `pg_query_many` that may have committed a part is `PgRetryUnknown`. `pg_err_text` is always one line, without control characters.
 - `pg_conn_lasterr` and `pg_conn_sqlstate` are gone; use `pg_err_text` and `pg_err_is` on the error. With several fibers on one connection they could return another request's error: 65 of 6400 in a test with 32 fibers.
 - A connection lost while a request is on its way is `PgConnLost`: the request may have run. `PgConnFail` means it was never sent.
 - `pgw_notice_text` is `pg_err_text`; `PgNotice` has five more fields.
@@ -14,6 +14,7 @@ Requires NURL 0.78.0.
 ### Fixed
 
 - The login follows the protocol's order. The server must prove with its SCRAM signature that it knows the password before the client takes the login as done; a server that left the proof out was accepted.
+- A server that hangs up on the request for TLS is `PgConnFail` with every sslmode; with `require` and `verify-full` it was reported as a server that does not offer TLS.
 
 ### Added
 

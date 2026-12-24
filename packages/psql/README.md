@@ -227,7 +227,8 @@ the server's own words come with it. They belong to the request that failed,
 also when many fibers share the connection.
 
 ```
-( pg_err_text e )  → String     `[23505] duplicate key value …`, or the message alone
+( pg_err_text e )  → String     `[23505] duplicate key value …`, or the message alone; one line,
+                                control characters in it replaced by spaces
 ( pg_err_is e `23505` ) → b     the server gave this SQLSTATE
 ( pg_err_info e )  → PgNotice   severity code message detail hint schema table column
                                 constraint, and position: the character of the SQL, from 1
@@ -235,10 +236,13 @@ also when many fibers share the connection.
 ( pg_err_retry e ) → PgRetry    whether the same work may be done again
 ```
 
-`PgRetrySafe`: nothing was done (a serialization failure, a deadlock, no
-connection to be had); in a transaction, start again from its beginning.
-`PgRetryUnknown`: it may have been done, as when the connection is lost after
-the request was sent (`PgConnLost`). `PgRetryNo`: it would fail the same way.
+`PgRetrySafe`: nothing of it was done (a serialization failure, a deadlock, no
+connection to be had, a connection lost before the request was sent); in a
+transaction, start again from its beginning.
+`PgRetryUnknown`: it, or a part of it, may have been done: the connection was
+lost after the request was sent (`PgConnLost`), other runs of a
+`pg_query_many` were committed, or a script, a `CALL` or a `DO` may have
+committed before it failed. `PgRetryNo`: it would fail the same way.
 
 A typed accessor answers `F` for NULL and for a value its type does not
 hold (`pg_row_i` of a text that is no integer); `pg_row_is_null` tells the

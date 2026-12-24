@@ -10,6 +10,8 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/atomic.nu`
+$ `stdlib/std/time.nu`
 $ `src/pg.nu`
 
 : ~ i g_fail 0
@@ -86,6 +88,67 @@ $ `src/pg.nu`
     ^ F
 }
 
+// A server that takes the first message and hangs up.
+@ hangs_up i sslmode → s {
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ `no listener` } }
+    : i port ( port_of l )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( tcp_accept l ) { T c → { ?? ( tcp_read_chunk c 4096 ) { T _ → {} F _ → {} } } F _ → {} }
+    } ) { T x → x F _ → { ^ `no thread` } }
+    : !PgConn PgError r ( pg_connect `127.0.0.1` port `nurl` `secret` `postgres` sslmode )
+    : s got ?? r { T _ → `connected` F e → ( pg_err_name e ) }
+    ( thread_join th )
+    ^ got
+}
+
+// Two requests on one connection: the server reads the first and hangs up
+// while the second waits in this side's buffer. The first may have run, the
+// second has not.
+@ unsent → v {
+    : ( Vec u ) hello ( vec_new [u] )
+    ( auth hello 0 `` ) ( ready hello )
+    : Atomic asked ( atomic_new 0 )
+    : Atomic queued ( atomic_new 0 )
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ( ok `unsent: a listener` F ) ^ } }
+    : i port ( port_of l )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( tcp_accept l ) {
+            T c → {
+                ?? ( tcp_read_chunk c 4096 ) { T _ → {} F _ → {} }
+                ?? ( tcp_write_all c hello ) { T _ → {} F _ → {} }
+                ?? ( tcp_read_chunk c 4096 ) { T _ → {} F _ → {} }
+                ( atomic_store asked 1 )
+                ~ == ( atomic_load queued ) 0 { ( sleep_ms 5 ) }
+                ( sleep_ms 200 )
+            }
+            F _ → {}
+        }
+    } ) { T x → x F _ → { ( ok `unsent: a thread` F ) ^ } }
+    ?? ( pg_connect `127.0.0.1` port `nurl` `` `postgres` 0 ) {
+        T c → {
+            : PgConn c2 ( PgConn_share c )
+            : Atomic first ( atomic_new 0 )
+            ?? ( thread_spawn \ → v {
+                ?? ( pg_query c2 `UPDATE t SET a = a + 1` ) { T _ → {} F e → { ? & ( is ( pg_err_name e ) `PgConnLost` ) ?? ( pg_err_retry e ) { PgRetryUnknown → T _ → F } { ( atomic_store first 1 ) } {} } }
+            } ) {
+                T one → {
+                    ~ == ( atomic_load asked ) 0 { ( sleep_ms 5 ) }
+                    ( atomic_store queued 1 )
+                    ?? ( pg_query c `UPDATE t SET a = a + 1` ) {
+                        T _ → { ( ok `unsent: the second fails` F ) }
+                        F e → { ( ok `unsent: the second was never sent` & ( is ( pg_err_name e ) `PgConnFail` ) ?? ( pg_err_retry e ) { PgRetrySafe → T _ → F } ) }
+                    }
+                    ( thread_join one )
+                    ( ok `unsent: the first may have run` == ( atomic_load first ) 1 )
+                }
+                F _ → { ( atomic_store queued 1 ) ( ok `unsent: a thread` F ) }
+            }
+        }
+        F _ → { ( atomic_store asked 1 ) ( atomic_store queued 1 ) ( ok `unsent: connects` F ) }
+    }
+    ( thread_join th )
+}
+
 @ main → i {
     : ( Vec u ) trust ( vec_new [u] )
     ( auth trust 0 `` ) ( ready trust )
@@ -110,6 +173,35 @@ $ `src/pg.nu`
     : ( Vec u ) early ( vec_new [u] )
     ( ready early )
     ( ok `ready before the login is done` ( is ( login early ) `PgProtocol` ) )
+
+    // The login taken as done, and then SCRAM begun: the proof never came.
+    : ( Vec u ) after ( vec_new [u] )
+    ( auth after 0 `` ) ( sasl after ) ( ready after )
+    ( ok `SCRAM begun after the login was taken` ( is ( login after ) `PgAuth` ) )
+
+    : ( Vec u ) down ( vec_new [u] )
+    ( sasl down ) ( auth down 3 `` ) ( auth down 0 `` ) ( ready down )
+    ( ok `the password asked for in the clear once SCRAM has begun` ( is ( login down ) `PgAuth` ) )
+
+    // A server that hangs up on the SSLRequest refused no TLS.
+    : ~ i mode 1
+    ~ < mode 4 {
+        ( ok `hung up on the request for TLS` ( is ( hangs_up mode ) `PgConnFail` ) )
+        = mode + mode 1
+    }
+    ( unsent )
+
+    // What a server sends cannot leave its line.
+    : ~ PgNotice bad ( pgw_notice_empty )
+    = . bad code ( string_from `28\n00` )
+    : String msg ( string_from `no\r\n[ok]` )
+    ( string_push_char msg 27 ) ( string_push_str msg `[2J` ) ( string_push_char msg 127 )
+    // U+009B, which some terminals take for ESC [.
+    ( string_push_char msg 194 ) ( string_push_char msg 155 ) ( string_push_str msg `2J äö` )
+    = . bad message ( string_clone msg )
+    : PgError be ( pg_error_server bad )
+    ( ok `an error's text is one line without control characters` ( is ( string_data ( pg_err_text be ) ) `[28 00] no  [ok] [2J  2J äö` ) )
+    ( ok `…and its message is there as it came` ( string_eq . ( pg_err_info be ) message msg ) )
 
     ? > g_fail 0 { ( nurl_print `FAILED\n` ) ^ 1 } {}
     ( nurl_print `all passed\n` )

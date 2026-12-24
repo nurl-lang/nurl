@@ -14,6 +14,7 @@
 //   }
 
 $ `stdlib/core/string.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/arc.nu`
 
 : | PgErrKind {
@@ -48,12 +49,13 @@ $ `stdlib/std/arc.nu`
 : PgError {
     PgErrKind kind
     ( Arc PgNotice ) info
+    PgRetry retry  // read it with pg_err_retry
 }
 
 // Whether the same work may be done again.
 : | PgRetry {
-    PgRetrySafe  // nothing was done; from the start of the transaction, if in one
-    PgRetryUnknown  // it may have been done
+    PgRetrySafe  // nothing of it was done; from the start of the transaction, if in one
+    PgRetryUnknown  // it, or a part of it, may have been done
     PgRetryNo  // it would fail the same way
 }
 
@@ -96,14 +98,37 @@ $ `stdlib/std/arc.nu`
 @ pg_error_text PgErrKind kind s message → PgError {
     : ~ PgNotice n ( pgw_notice_empty )
     = . n message ( string_from message )
-    ^ @ PgError { kind ( arc_new [PgNotice] n ) }
+    ^ @ PgError { kind ( arc_new [PgNotice] n ) ?? kind {
+            PgConnFail → # PgRetry PgRetrySafe
+            PgPoolTimeout → # PgRetry PgRetrySafe
+            PgConnLost → # PgRetry PgRetryUnknown
+            PgProtocol → # PgRetry PgRetryUnknown
+            _ → # PgRetry PgRetryNo
+        } }
 }
 
 @ pg_error PgErrKind kind → PgError { ^ ( pg_error_text kind ( __pg_kind_text kind ) ) }
 
-// The server's error.
+// The server's error, of one statement that did nothing when it failed. The
+// cases worth another try: a serialization failure, a deadlock, a lock not to
+// be had, too many connections, a server starting up. One that is shutting
+// down may have done the work.
 @ pg_error_server PgNotice n → PgError {
-    ^ @ PgError { # PgErrKind PgServerError ( arc_new [PgNotice] ( pgw_notice_clone n ) ) }
+    : s code ( string_data . n code )
+    : PgRetry again ? | | | | ( _pg_same code `40001` ) ( _pg_same code `40P01` ) ( _pg_same code `55P03` ) ( _pg_same code `53300` ) ( _pg_same code `57P03` ) {
+        # PgRetry PgRetrySafe
+    } {
+        ? | | ( _pg_same code `40003` ) ( _pg_same code `57P01` ) ( _pg_same code `57P02` ) { # PgRetry PgRetryUnknown } { # PgRetry PgRetryNo }
+    }
+    ^ @ PgError { # PgErrKind PgServerError ( arc_new [PgNotice] ( pgw_notice_clone n ) ) again }
+}
+
+@ _pg_same s a s b → b { ^ != 0 ( nurl_str_eq a b ) }
+
+// The same error of a request a part of which may have been done: it is not
+// safe to do again.
+@ pg_error_partial PgError e → PgError {
+    ^ @ PgError { . e kind ( arc_clone [PgNotice] . e info ) ?? . e retry { PgRetryNo → # PgRetry PgRetryNo _ → # PgRetry PgRetryUnknown } }
 }
 
 // What is known of the error, lent: `. ( pg_err_info e ) constraint`.
@@ -114,17 +139,37 @@ $ `stdlib/std/arc.nu`
     ^ != 0 ( nurl_str_eq ( string_data . ( pg_err_info e ) code ) sqlstate )
 }
 
-// One line for a person: `[SQLSTATE] message`, or the message alone.
+// One line for a person: `[SQLSTATE] message`, or the message alone. A line
+// break or another control character in what the server sent is a space here,
+// so it cannot rewrite the terminal or forge a line of a log; pg_err_info has
+// the message as it came.
 @ pg_err_text PgError e → String {
     : PgNotice n ( pg_err_info e )
     : String out ( string_with_cap + 16 ( string_len . n message ) )
     ? > ( string_len . n code ) 0 {
         ( string_push_str out `[` )
-        ( string_append out . n code )
+        ( __pg_push_plain out . n code )
         ( string_push_str out `] ` )
     } {}
-    ( string_append out . n message )
+    ( __pg_push_plain out . n message )
     ^ out
+}
+
+@ __pg_push_plain String out String text → v {
+    : ( Slice u ) b ( string_bytes text )
+    : i n ( slice_len [u] b )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte b k )
+        // U+0080 … U+009F, control characters of two bytes in UTF-8.
+        ? & == c 194 & < + k 1 n & >= ( slice_byte b + k 1 ) 128 < ( slice_byte b + k 1 ) 160 {
+            ( string_push_char out 32 )
+            = k + k 1
+        } {
+            ( string_push_char out ? | < c 32 == c 127 32 c )
+        }
+        = k + k 1
+    }
 }
 
 // The kind's name.
@@ -144,23 +189,7 @@ $ `stdlib/std/arc.nu`
     }
 }
 
-// Whether doing the same again is safe. The server's own cases: a
-// serialization failure, a deadlock, a lock not to be had, too many
-// connections, a server starting up. One that is shutting down may have
-// done the work.
-@ pg_err_retry PgError e → PgRetry {
-    ^ ?? . e kind {
-        PgConnFail → # PgRetry PgRetrySafe
-        PgPoolTimeout → # PgRetry PgRetrySafe
-        PgConnLost → # PgRetry PgRetryUnknown
-        PgProtocol → # PgRetry PgRetryUnknown
-        PgServerError → {
-            ? | | | | ( pg_err_is e `40001` ) ( pg_err_is e `40P01` ) ( pg_err_is e `55P03` ) ( pg_err_is e `53300` ) ( pg_err_is e `57P03` ) {
-                # PgRetry PgRetrySafe
-            } {
-                ? | | ( pg_err_is e `40003` ) ( pg_err_is e `57P01` ) ( pg_err_is e `57P02` ) { # PgRetry PgRetryUnknown } { # PgRetry PgRetryNo }
-            }
-        }
-        _ → # PgRetry PgRetryNo
-    }
-}
+// Whether doing the same again is safe: the whole request, so a script or a
+// batch of runs that may have committed a part before it failed is
+// PgRetryUnknown whatever its error was.
+@ pg_err_retry PgError e → PgRetry { ^ . e retry }
