@@ -723,6 +723,18 @@ $ `util.nu`
                     // statement to Lean's reader (`readIn`), a header-shaped
                     // `sum` or `ty` line too
                     ? & own ! ( __wd_first t a z header `v` ) { ( __wd_calls t a z header m ) } {}
+                    // (AGORA-1639) …and the function an `init` line has the
+                    // entry call before `main`
+                    ? & == depth 0 ( __wd_first t a z header `init` ) {
+                        : ( Vec i ) w2 ( vec_new [i] )
+                        ( __wd_word t a z header 2 w2 )
+                        : i s2 ( vec_at [i] w2 0 )
+                        ? >= s2 0 {
+                            : String nm ( string_new )
+                            ( string_push_window nm t s2 - ( vec_at [i] w2 1 ) s2 )
+                            : ?i _i ( map_set [String i] m nm 1 \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String x String y → b { ^ ( eq_string ( string_data x ) ( string_data y ) ) } )
+                        } {}
+                    } {}
                 }
             }
         } {}
