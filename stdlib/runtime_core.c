@@ -2487,13 +2487,41 @@ long long nurl_byte_substr(const char *hay, long long hlen,
                       (const unsigned char*)needle, (nurl_find_size)nlen);
 }
 
-/* Count occurrences of `target` in p[0..len). memchr loop — glibc
- * dispatches to SSE2/AVX2 internally. */
+/* Eight bytes as one word, for the byte scans of a target without SSE2:
+ * wasm without simd128, AArch64, RISC-V. */
+#define NURL_BYTES(b) (0x0101010101010101ull * (unsigned char)(b))
+
+static inline unsigned long long nurl__word8(const char *p) {
+    unsigned long long w;
+    memcpy(&w, p, 8);
+    return w;
+}
+
+/* The high bit of every byte of w that is zero, exactly. */
+static inline unsigned long long nurl__zero_bytes(unsigned long long w) {
+    unsigned long long low7 = NURL_BYTES(0x7f);
+    return ~(((w & low7) + low7) | w | low7);
+}
+
+/* The same in fewer steps, but a byte above a zero one may be marked as
+ * well: enough to find the first. */
+static inline unsigned long long nurl__zero_bytes_from_first(unsigned long long w) {
+    return (w - NURL_BYTES(1)) & ~w & NURL_BYTES(0x80);
+}
+
+/* Count occurrences of `target` in p[0..len). A libc has a vector memchr,
+ * or, on wasm, one that reads a byte at a time. */
 long long nurl_count_byte(const char *p, long long len, long long target) {
     if (!p || len <= 0) return 0;
     unsigned char t = (unsigned char)target;
     long long n = 0;
     const char *end = p + len;
+#if defined(__wasm__)
+    for (; end - p >= 8; p += 8) {
+        n += __builtin_popcountll(nurl__zero_bytes(nurl__word8(p) ^ NURL_BYTES(t)));
+    }
+    for (; p < end; p++) n += (unsigned char)*p == t;
+#endif
     while (p < end) {
         const void *q = memchr(p, (int)t, (size_t)(end - p));
         if (!q) break;
@@ -2503,8 +2531,8 @@ long long nurl_count_byte(const char *p, long long len, long long target) {
     return n;
 }
 
-/* Offset of first byte in p[0..len) matching any of b0/b1/b2, else `len`.
- * SSE2-vectorised (16 bytes/iter). Used by CSV cell scanners
+/* Offset of first byte in p[0..len) matching any of b0/b1/b2, else `len`:
+ * sixteen bytes a step with SSE2, eight without. Used by CSV cell scanners
  * (delim/'\n'/'\r'); duplicate a byte to scan for fewer targets. */
 long long nurl_scan_byte3(const char *p, long long len,
                           long long b0, long long b1, long long b2) {
@@ -2526,6 +2554,14 @@ long long nurl_scan_byte3(const char *p, long long len,
         int mask = _mm_movemask_epi8(m);
         if (mask) return i + __builtin_ctz(mask);
         i += 16;
+    }
+#elif __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    for (; i + 8 <= len; i += 8) {
+        unsigned long long w = nurl__word8(p + i);
+        unsigned long long m = nurl__zero_bytes_from_first(w ^ NURL_BYTES(d0))
+                             | nurl__zero_bytes_from_first(w ^ NURL_BYTES(d1))
+                             | nurl__zero_bytes_from_first(w ^ NURL_BYTES(d2));
+        if (m) return i + (__builtin_ctzll(m) >> 3);
     }
 #endif
     while (i < len) {
