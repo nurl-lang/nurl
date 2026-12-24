@@ -172,30 +172,10 @@ $ `proc.nu`
     ^ @ !String i { F - 0 ENAMETOOLONG }
 }
 
-// Is a place, without links and ending in `/`, in a directory the process was
-// given? Only `/` separates names: a file `data\x` is not in `data`.
-@ __inside Proc p String at → b {
-    : i n ( vec_len [Root] . p roots )
-    : ~ i k 0
-    ~ < k n {
-        ? & ( string_starts_with at ( string_data . ( vec_at [Root] . p roots k ) path ) ) ( __root_stands p k ) { ^ T } {}
-        = k + k 1
-    }
-    ^ F
-}
-
-// Does the path lead there, once links and `..` have been followed?
+// Does a path of the host's lead into a directory the process was given, once
+// links have been followed?
 @ path_allowed Proc p s path → b {
-    ^ ?? ( path_canonical ( path_new path ) ) { T c → ( __inside p ( string_concat ( string_from ( path_str c ) ) ( string_from `/` ) ) ) F _ → F }
-}
-
-// Is directory k still the one the process got, and not another that has
-// taken its name since?
-@ __root_stands Proc p i k → b {
-    ^ ?? ( fs_stat ( string_data . ( vec_at [Root] . p roots k ) path ) ) {
-        T st → & == . st dev . ( vec_at [Root] . p roots k ) dev == . st ino . ( vec_at [Root] . p roots k ) ino
-        F _ → F
-    }
+    ^ ?? ( path_canonical ( path_new path ) ) { T c → ( roots_hold . p roots ( string_concat ( string_from ( path_str c ) ) ( string_from `/` ) ) ) F _ → F }
 }
 
 // Open what a guest calls `name`, for reading, when it lies in a directory it
@@ -204,23 +184,13 @@ $ `proc.nu`
 // found first; since another file can be there a moment later, what counts is
 // where the opened one is.
 @ __open_allowed Proc p String name → !PFile i {
-    ~ r . p roots {
-        : ?String rest ( root_rest r name )
-        ?? rest {
-            T x → {
-                : ?String place ( root_follow r x \ String at → b { ( __inside p at ) } )
-                ^ ?? place { T at → ( __open_at p ( string_data at ) ) F _ → @ !PFile i { F - 0 ENOENT } }
-            }
-            F _ → {}
-        }
-    }
-    ^ @ !PFile i { F - 0 ENOENT }
+    ^ ?? ( roots_find . p roots name ) { T at → ( __open_at p at ) F _ → @ !PFile i { F - 0 ENOENT } }
 }
 
 // `at` ends in `/`, which only a directory may
-@ __open_at Proc p s at → !PFile i {
-    : i n ( nurl_str_len at )
-    : String path ? > n 1 ( string_substr ( string_from at ) 0 - n 1 ) ( string_from at )
+@ __open_at Proc p String at → !PFile i {
+    : i n ( string_len at )
+    : String path ? > n 1 ( string_substr at 0 - n 1 ) ( string_clone at )
     : PFile f ?? ( pfile_open ( string_data path ) PFILE_READ_NOWAIT ) { T got → got F _ → { ^ @ !PFile i { F - 0 EACCES } } }
     ? ! ( __is_allowed p ( string_data path ) f ) { ^ @ !PFile i { F - 0 ENOENT } } {}
     ^ @ !PFile i { T f }

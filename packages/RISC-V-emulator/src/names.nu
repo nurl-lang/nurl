@@ -102,10 +102,19 @@ $ `stdlib/std/path.nu`
     ^ ? < depth 0 @ ?String { F } @ ?String { T rest }
 }
 
-// Follow `rest` from the directory and return the place it leads to, without
-// links; nothing when a part of it is not there or `inside` says that it is
-// somewhere else. What comes after such a part is not looked at.
-@ root_follow Root r String rest ( @ b String ) inside → ?String {
+// The place that a guest calls `name`, without links; nothing when the name
+// comes to none of the directories, or leads to nothing in them.
+@ roots_find ( Vec Root ) roots String name → ?String {
+    ~ r roots {
+        ?? ( root_rest r name ) { T rest → { ^ ( __follow roots r rest ) } F _ → {} }
+    }
+    ^ @ ?String { F }
+}
+
+// Follow `rest` from directory r, one part at a time. At the first that is not
+// there, or lies outside of all the directories, it is over: what comes after
+// such a part is not looked at.
+@ __follow ( Vec Root ) roots Root r String rest → ?String {
     : ~ String at ( string_clone . r path )
     : ~ i k 0
     ~ < k ( string_len rest ) {
@@ -121,9 +130,22 @@ $ `stdlib/std/path.nu`
                 F _ → { ^ @ ?String { F } }
             }
         }
-        ? ! ( inside at ) { ^ @ ?String { F } } {}
+        ? ! ( roots_hold roots at ) { ^ @ ?String { F } } {}
     }
     ^ @ ?String { T at }
+}
+
+// Is a place, without links and ending in `/`, in one of the directories? Only
+// `/` separates names: a file `data\x` is not in `data`.
+@ roots_hold ( Vec Root ) roots String at → b {
+    ~ r roots { ? & ( string_starts_with at ( string_data . r path ) ) ( __stands r ) { ^ T } {} }
+    ^ F
+}
+
+// Is the directory still the one the process got, and not another that has
+// taken its name since?
+@ __stands Root r → b {
+    ^ ?? ( fs_stat ( string_data . r path ) ) { T st → & == . st dev . r dev == . st ino . r ino F _ → F }
 }
 
 // the part of `name` that begins at k, up to the next `/`
