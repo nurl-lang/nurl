@@ -2957,20 +2957,6 @@ for v in grown gone; do
 done
 if [ "$curbad" = 0 ]; then ok "a cursor over a Vec handed back: proved; read after the Vec grew or was given away: refused (AGORA-1758)"
 else bad "a cursor over a Vec handed back (AGORA-1758)"; head -2 "$NC/cur_ok.out" "$NC/cur_grown.out" "$NC/cur_gone.out"; fi
-# (AGORA-1758) A global of the library's that no function of the program
-# names (stdlib/std/trace.nu's, in every program with an HTTP client) is not
-# in the term, and the ledger names it; one the program names is
-cat > "$NC/lib_glob.nu" <<'EOF3'
-$ `stdlib/std/trace.nu`
-
-@ main → i { ^ ? ( trace_on ) 1 0 }
-EOF3
-"$C" certify "$NC/lib_glob.nu" "${CA[@]}" > "$NC/lg.out" 2>&1; lgrc=$?
-"$C" verify "$NC/lib_glob.cert" "${CA[@]}" > "$NC/lgv.out" 2>&1; lgvrc=$?
-if [ "$lgrc" = 0 ] && [ "$lgvrc" = 0 ] && ! grep -q "^def globals" "$NC/lib_glob.cert/Program.lean" \
-    && grep -q '"lib-summary:g_trace_sdks"' "$NC/lib_glob.cert/manifest.json"; then
-    ok "the library's own globals are left out of the term and named in the ledger (AGORA-1758)"
-else bad "the library's own globals (AGORA-1758, rc $lgrc, $lgvrc)"; head -3 "$NC/lg.out"; tail -2 "$NC/lgv.out"; fi
 # (AGORA-1738, review of github#3705) An `unsafe` function that replaces what
 # an Arc shares, itself (it may take its share over: the other shares still
 # read the payload) or through a closure, has no stub, whatever its summary

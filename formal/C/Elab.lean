@@ -10427,22 +10427,6 @@ def initsOf (tops : List (List W)) : List W :=
     | [kInit, _, f, _] => some f
     | _ => none
 
-/-- (AGORA-1758, the translator's `core_init_private`) The lines without the
-    globals that are the library's alone: an `init` line whose setter is a
-    function of the standard library's (its record is in `fns`, with its
-    file) and none of the program's own, and whose global no statement of
-    one of those names (a word that begins `g:` and its name). Such a global is state of the library's own
-    functions. -/
-def privInits (fns : List CoreFn) (tops : List (List W)) : List (List W) :=
-  if !(tops.any fun l => match l with | kInit :: _ => true | _ => false) then tops else
-  let own := fns.filter fun f => !startsB f.file stdlibB
-  tops.filter fun l => match l with
-    | [kInit, g, f, _] =>
-      let w := [103, 58] ++ wordOf g
-      !(fns.any fun x => x.name == f && startsB x.file stdlibB) ||
-        own.any fun x => x.name == f || x.body.any fun b => b.any fun a => prefixN w (wordOf a)
-    | _ => true
-
 /-- (AGORA-1187) The program's functions, in order (`__mod_base_x`): its
     own, whose file is not the standard library's, and each `libStubCand`
     library function an own function calls (or, AGORA-1639, the entry point,
@@ -10738,9 +10722,6 @@ def elabLTG (gl : Bool) (ls : Lines) (A : List Nat) (cond : Bool) (T : List (Nat
   -- (AGORA-1315) …and each copy nurlc never makes a `use` (`copyifUse`)
   let tops := headNF (topLines ls false)
   let fns := (← fnsOfL ls).map fun f => (deferExpand (copyifUse tops f)).nf
-  -- (AGORA-1758) the library's own globals are left out of what the term
-  -- declares
-  let tops := headNF (privInits fns tops)
   -- (AGORA-1187) the library functions the program's own call, each
   -- assumed; one whose stub cannot be built over that program (its
   -- signature is outside the translation) is left out, and the program

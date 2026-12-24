@@ -13427,13 +13427,6 @@ $ `marks.nu`
 }
 
 @ __mod_base_x CoreIR ir ( HashMap String i ) excl b lib → TlMod {
-    // (AGORA-1758) the library's own globals are left out of what the term
-    // declares (core_init_private), before anything reads the list
-    : ~ i gk - ( vec_len [CoreInit] . ir inits ) 1
-    ~ >= gk 0 {
-        ? ( core_init_private ir gk ) { : ?CoreInit _g ( vec_remove [CoreInit] . ir inits gk ) } {}
-        = gk - gk 1
-    }
     // (AGORA-1187) each function's top-level deferred blocks in place
     // (__defer_expand), but in the values mode
     // (AGORA-1315) …and a copy nurlc never makes a `use` of the answer it
