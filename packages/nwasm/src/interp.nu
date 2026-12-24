@@ -398,6 +398,8 @@ $ `stdlib/core/slice.nu`
     i sp_global  // cached global index of `__stack_pointer` (-2 = not looked up)
     ( Vec i ) import_ids  // per import: its dispatch number (__wasi_resolve; -3 = not yet)
     ( Vec i ) import_sigs  // per import: params | results << 16 (-1 = not yet)
+    ( Vec Rj ) rj  // tier 8's tables while no function is being compiled: one of each, or none …
+    ( Vec Ra ) ra  // … and its register allocator's
     // The module this instance runs, held so it outlives every user of `mod`
     // (owner only; a thread borrows its owner's).
     Module modh
@@ -514,6 +516,8 @@ unsafe @ interp_new Module m__h → Interp {
     = . it pfuncs ( vec_new [s] )
     = . it import_ids ( vec_new [i] )
     = . it import_sigs ( vec_new [i] )
+    = . it rj ( vec_new [Rj] )
+    = . it ra ( vec_new [Ra] )
     = . it pf_owned ( vec_new [( Box PFunc )] )
     = . it jit_ctx_mem ( vec_new [( Vec i )] )
     = . it vs ( vec_new [i] )
@@ -864,6 +868,8 @@ unsafe @ __interp_thread_new inout InterpImpl parent → ( Arc InterpImpl ) {
     = . it pfuncs ( vec_new [s] )
     = . it import_ids ( vec_new [i] )
     = . it import_sigs ( vec_new [i] )
+    = . it rj ( vec_new [Rj] )
+    = . it ra ( vec_new [Ra] )
     = . it pf_owned ( vec_new [( Box PFunc )] )
     = . it jit_ctx_mem ( vec_new [( Vec i )] )
     : i nf ( vec_len [( Box WFunc )] . m funcs )
@@ -5175,13 +5181,17 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
         } { ( vec_push [i] rsig -1 ) ( vec_push [i] pi32 0 ) ( vec_push [i] masks 0 ) ( vec_push [i] masks 0 ) }
         = r + r 1
     }
-    : ~ Rj c ( rj_new . pf code . pf aux . pf kv lt n . pf nlocals . pf nslots . pf nparams . pf nresults . pf sbase )
+    // the compiler's own tables serve one function after the other
+    : ~ Rj c ?? ( vec_pop [Rj] . it rj ) { T x → x F → ( rj_new ) }
+    : ~ Ra a ?? ( vec_pop [Ra] . it ra ) { T x → x F → ( ra_new ) }
+    ( rj_start c . pf code . pf aux . pf kv lt n . pf nlocals . pf nslots . pf nparams . pf nresults . pf sbase )
     ( rj_set_pi32 c pi32 )
     ( rj_set_vectors c masks pv rv )
     : i nfd ( vec_len [( Box WFunc )] . m funcs )
     : i sigoff + 16 * nfd 8
     : i tbloff + sigoff * + nfd . m num_import_funcs 8
-    ? ( rj_compile c rsig . m num_import_funcs . it jit_spcell ( nurl_code_trap_addr ) . it jit_co_fn . it jit_co_env fidx9 sigoff tbloff ) {
+    : b done ( rj_compile c a rsig . m num_import_funcs . it jit_spcell ( nurl_code_trap_addr ) . it jit_co_fn . it jit_co_env fidx9 sigoff tbloff )
+    ? done {
         ( __jit_install it m pf . c buf . c lab . c pta_off . c pta_stub . c cs_off . c cs_fx . c cs_kind n guard fidx9 )
         ? & != 0 g_rjdbg == # i . pf jit -1 { ( nurl_eprint `[rjit] compiled but not installed fidx=` ) ( nurl_eprint ( nurl_str_int fidx9 ) ) ( nurl_eprint `\n` ) } {}
         // the register-argument entry, for sites the publication links
@@ -5190,13 +5200,14 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
         ? & & > foff 0 != # i . pf jit -1 & >= fd 0 < fd ( vec_len [i] . it jit_fast ) {
             ( vec_put [i] . it jit_fast fd + # i . pf jit foff )
         } {}
-        ^ T
     } {}
-    ? != 0 g_rjdbg {
+    ? & ! done != 0 g_rjdbg {
         ( nurl_eprint `[rjit] declined fidx=` ) ( nurl_eprint ( nurl_str_int fidx9 ) )
         ( nurl_eprint ` reason=` ) ( nurl_eprint ( nurl_str_int ( rj_get c ( rjs_fail ) ) ) ) ( nurl_eprint `\n` )
     } {}
-    ^ F
+    ( vec_push [Rj] . it rj c )
+    ( vec_push [Ra] . it ra a )
+    ^ done
 }
 
 unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 → v {

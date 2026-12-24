@@ -1536,25 +1536,36 @@ $ `stdlib/core/vec.nu`
 
 // ── entry ───────────────────────────────────────────────────────
 @ ra_new → Ra {
-    : ( Vec i ) st ( vec_new [i] )
-    ( ra_fill st ( ras_n ) 0 )
     ^ @ Ra {
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) st
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [i] )
     }
+}
+
+@ ra_start inout Ra a → v {
+    ( vec_clear [i] . a uo ) ( vec_clear [i] . a ur ) ( vec_clear [i] . a uc ) ( vec_clear [i] . a wo )
+    ( vec_clear [i] . a wr ) ( vec_clear [i] . a die ) ( vec_clear [i] . a reg ) ( vec_clear [i] . a val )
+    ( vec_clear [i] . a at ) ( vec_clear [i] . a last ) ( vec_clear [i] . a pin ) ( vec_clear [i] . a ins )
+    ( vec_clear [i] . a inm ) ( vec_clear [i] . a outs ) ( vec_clear [i] . a outm ) ( vec_clear [i] . a po )
+    ( vec_clear [i] . a pe ) ( vec_clear [i] . a pb ) ( vec_clear [i] . a cold ) ( vec_clear [i] . a lup )
+    ( vec_clear [i] . a ce ) ( vec_clear [i] . a cd ) ( vec_clear [i] . a seen ) ( vec_clear [i] . a bu )
+    ( vec_clear [i] . a wcall ) ( vec_clear [i] . a wdx ) ( vec_clear [i] . a cls ) ( vec_clear [i] . a wt )
+    ( vec_clear [i] . a ef ) ( vec_clear [i] . a st )
+    ( ra_fill . a st ( ras_n ) 0 )
 }
 
 // Allocate the function. Leaves behind: uover per read and dover per
 // write; the instructions in front of each record (opo, opk …); the copy on
 // each edge (fo, fdl …); wstore per web; cxb per record; and, for the
 // prologue, wloc of the webs that are live on entry.
-@ ra_run inout Rj c → v {
+@ ra_run inout Rj c inout Ra a → v {
     : i nw ( rj_get c ( rjs_nw ) )
     : i nreal ( rj_get c ( rjs_nreal ) )
     ( rj_flagwebs c )
-    : ~ Ra a ( ra_new )
+    ( ra_start a )
     ( ra_graph c a )
     ( ra_lists c a )
     ( ra_deaths c a )

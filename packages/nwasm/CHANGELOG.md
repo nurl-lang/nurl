@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.9.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A program starts faster** (AGORA-1719): tier 8 keeps its tables between
+  functions. It used to allocate some 120 vectors for each function it
+  compiled and grow them from nothing. Instructions outside generated code, 25
+  benchmark rows against 3.8.0: 0.80 for NURL's modules, 0.88 for Rust's, 0.95
+  for C's (geometric means); json_parse's 52 million are 43 million. The
+  generated code is the same.
+
 ## [3.8.0] — 2026-12-24
 
 Requires NURL 0.106.0.

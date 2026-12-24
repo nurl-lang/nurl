@@ -4314,15 +4314,9 @@ $ `vec.nu`
 }
 
 // ── entry ───────────────────────────────────────────────────────
-@ rj_new ( Vec i ) code ( Vec i ) aux ( Vec i ) kv ( Vec i ) ltype i n i nl i ns i np i nr i sb → Rj {
-    : ( Vec i ) st ( vec_new [i] )
-    : ~ i k 0
-    ~ < k ( rjs_nst ) { ( vec_push [i] st 0 ) = k + k 1 }
-    ( vec_put [i] st ( rjs_n ) n ) ( vec_put [i] st ( rjs_nl ) nl ) ( vec_put [i] st ( rjs_ns ) ns )
-    ( vec_put [i] st ( rjs_np ) np ) ( vec_put [i] st ( rjs_nr ) nr ) ( vec_put [i] st ( rjs_sb ) sb )
-    ( vec_put [i] st ( rjs_fweb ) -1 ) ( vec_put [i] st ( rjs_pcc ) -1 )
+@ rj_new → Rj {
     ^ @ Rj {
-        ( vec_new [u] ) st ( vec_clone [i] code ) ( vec_clone [i] aux ) ( vec_clone [i] kv ) ( vec_clone [i] ltype )
+        ( vec_new [u] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
@@ -4333,8 +4327,43 @@ $ `vec.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vx_new 0 1 14 15 )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vx_new 0 1 14 15 )
     }
+}
+
+// The context for a function, in one that may have served another: some
+// ninety vectors that have grown to their size once.
+@ rj_start inout Rj c ( Vec i ) code ( Vec i ) aux ( Vec i ) kv ( Vec i ) ltype i n i nl i ns i np i nr i sb → v {
+    ( vec_clear [u] . c buf ) ( vec_clear [i] . c st ) ( vec_clear [i] . c code ) ( vec_clear [i] . c aux )
+    ( vec_clear [i] . c kv ) ( vec_clear [i] . c ltype ) ( vec_clear [i] . c rsig ) ( vec_clear [i] . c uoff )
+    ( vec_clear [i] . c uslot ) ( vec_clear [i] . c uweb ) ( vec_clear [i] . c doff ) ( vec_clear [i] . c dslot )
+    ( vec_clear [i] . c dweb ) ( vec_clear [i] . c bfirst ) ( vec_clear [i] . c blast ) ( vec_clear [i] . c btgt )
+    ( vec_clear [i] . c bmd ) ( vec_clear [i] . c bms ) ( vec_clear [i] . c bmn ) ( vec_clear [i] . c soff )
+    ( vec_clear [i] . c ssucc ) ( vec_clear [i] . c rblk ) ( vec_clear [i] . c eblk ) ( vec_clear [i] . c lin )
+    ( vec_clear [i] . c lout ) ( vec_clear [i] . c emoff ) ( vec_clear [i] . c emu ) ( vec_clear [i] . c emd )
+    ( vec_clear [i] . c uf ) ( vec_clear [i] . c nslot ) ( vec_clear [i] . c entw ) ( vec_clear [i] . c wslot )
+    ( vec_clear [i] . c wcls ) ( vec_clear [i] . c wwt ) ( vec_clear [i] . c wuse ) ( vec_clear [i] . c wloc )
+    ( vec_clear [i] . c whint ) ( vec_clear [i] . c wsens ) ( vec_clear [i] . c cxb ) ( vec_clear [i] . c wzx )
+    ( vec_clear [i] . c cs_off ) ( vec_clear [i] . c cs_fx ) ( vec_clear [i] . c cs_ab ) ( vec_clear [i] . c cs_nr )
+    ( vec_clear [i] . c cs_kind ) ( vec_clear [i] . c cs_np ) ( vec_clear [i] . c ci_j ) ( vec_clear [i] . c ci_b )
+    ( vec_clear [i] . c ci_r ) ( vec_clear [i] . c depth ) ( vec_clear [i] . c callr ) ( vec_clear [i] . c tgt )
+    ( vec_clear [i] . c lab ) ( vec_clear [i] . c pat_at ) ( vec_clear [i] . c pat_rec ) ( vec_clear [i] . c pta_off )
+    ( vec_clear [i] . c pta_stub ) ( vec_clear [i] . c ptr_off ) ( vec_clear [i] . c ptr_rec ) ( vec_clear [i] . c litv )
+    ( vec_clear [i] . c lsite ) ( vec_clear [i] . c lidx ) ( vec_clear [i] . c uover ) ( vec_clear [i] . c wflag )
+    ( vec_clear [i] . c rpi32 ) ( vec_clear [i] . c lhead ) ( vec_clear [i] . c lend ) ( vec_clear [i] . c inoff )
+    ( vec_clear [i] . c inweb ) ( vec_clear [i] . c wback ) ( vec_clear [i] . c dover ) ( vec_clear [i] . c wstore )
+    ( vec_clear [i] . c opo ) ( vec_clear [i] . c opk ) ( vec_clear [i] . c opx ) ( vec_clear [i] . c opy )
+    ( vec_clear [i] . c opw ) ( vec_clear [i] . c fo ) ( vec_clear [i] . c fdl ) ( vec_clear [i] . c fds )
+    ( vec_clear [i] . c fsl ) ( vec_clear [i] . c fss ) ( vec_clear [i] . c fw ) ( vec_clear [i] . c fearly )
+    ( vec_clear [i] . c eq ) ( vec_clear [i] . c eat ) ( vec_clear [i] . c wbase ) ( vec_clear [i] . c rvec )
+    ( vx_clear . c vx )
+    ( vec_extend [i] . c code code ) ( vec_extend [i] . c aux aux ) ( vec_extend [i] . c kv kv ) ( vec_extend [i] . c ltype ltype )
+    : ~ i k 0
+    ~ < k ( rjs_nst ) { ( vec_push [i] . c st 0 ) = k + k 1 }
+    ( rj_set c ( rjs_n ) n ) ( rj_set c ( rjs_nl ) nl ) ( rj_set c ( rjs_ns ) ns )
+    ( rj_set c ( rjs_np ) np ) ( rj_set c ( rjs_nr ) nr ) ( rj_set c ( rjs_sb ) sb )
+    ( rj_set c ( rjs_fweb ) -1 ) ( rj_set c ( rjs_pcc ) -1 )
 }
 
 // NURL_NWASM_MID: the passes of mid.nu left out, as a mask
@@ -4375,7 +4404,7 @@ $ `vec.nu`
 // function — record and stub labels in `lab`, absolute jump-table entries in
 // pta_off/pta_stub (page-relative) — false to leave it to the template tier
 // (`rjs_fail` says why).
-@ rj_compile inout Rj c ( Vec i ) rsig i nimp i spcell i trapfn i cofn i coenv i fidx i sigoff i tbloff → b {
+@ rj_compile inout Rj c inout Ra a ( Vec i ) rsig i nimp i spcell i trapfn i cofn i coenv i fidx i sigoff i tbloff → b {
     ( rj_set c ( rjs_sigoff ) sigoff ) ( rj_set c ( rjs_tbloff ) tbloff )
     ( rj_set c ( rjs_nimp ) nimp ) ( rj_set c ( rjs_spcell ) spcell ) ( rj_set c ( rjs_trapfn ) trapfn )
     ( rj_set c ( rjs_cofn ) cofn ) ( rj_set c ( rjs_coenv ) coenv ) ( rj_set c ( rjs_fidx ) fidx )
@@ -4424,7 +4453,7 @@ $ `vec.nu`
     ( rj_facts c )
     ( rj_sens c )
     ( rj_zx c )
-    ( ra_run c )
+    ( ra_run c a )
     ? == fidx g_rjtrace { ( ra_trace c ) } {}
     ( rj_emit c )
     ^ ! ( rj_failed c )
