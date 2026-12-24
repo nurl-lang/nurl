@@ -198,17 +198,26 @@ $ `stdlib/std/x509.nu`
     ^ F
 }
 
-// Does the trusted certificate `c` anchor `top`, the last one presented?
-// Either (a) it shares `top`'s subject and public key (top is a trusted root,
-// possibly a cross-signed variant), or (b) its subject is `top`'s issuer and
-// it validly signed `top` (root not sent in the chain).
-@ __v_anchors X509 c X509 top → b {
-    ? & ( bytes_eq . c subject . top subject ) ( __v_pubkey_eq c top ) { ^ T } {}
-    // Case (b): the store cert signs `top`, so it acts as a
-    // CA and MUST itself be one (basicConstraints cA:TRUE).
-    ? & ( bytes_eq . c subject . top issuer ) & . c is_ca ( __v_in_validity c ) {
-        ^ ( __v_sig_check c . top sig_alg . top sig . top tbs )
+// May the trusted certificate `c` sign with `below` certificates of CAs between
+// it and the server's own? What the chain shows of it does not count: whoever
+// has its key can make a certificate that says otherwise.
+@ __v_may_sign X509 c i below → b {
+    ? | ! . c is_ca ! ( __v_in_validity c ) { ^ F } {}
+    ? & . c has_ku ! . c ku_cert_sign { ^ F } {}
+    ^ | < . c path_len 0 >= . c path_len below
+}
+
+// Does the trusted certificate `c` anchor `top`, at place `at` of the chain
+// (0: the server's own)? Either (a) it is `top`, or, above the server's own,
+// has its subject and public key (top is a trusted root, possibly a
+// cross-signed variant); or (b) its subject is `top`'s issuer and it validly
+// signed `top` (root not sent in the chain).
+@ __v_anchors X509 c X509 top i at → b {
+    ? & ( bytes_eq . c subject . top subject ) ( __v_pubkey_eq c top ) {
+        // (The server's own has to be the very one: its names are in it.)
+        ? ? == at 0 ( bytes_eq . c tbs . top tbs ) ( __v_may_sign c - at 1 ) { ^ T } {}
     } {}
+    ? & ( bytes_eq . c subject . top issuer ) ( __v_may_sign c at ) { ^ ( __v_sig_check c . top sig_alg . top sig . top tbs ) } {}
     ^ F
 }
 
@@ -228,12 +237,12 @@ $ `stdlib/std/x509.nu`
 
 // Is the top presented cert anchored to the system trust store? Scans the
 // PEM bundle once.
-@ __v_anchor_ok X509 top → b {
+@ __v_anchor_ok X509 top i at → b {
     : ( Vec u ) bundle ( __v_load_bundle )
     : ~ i p 0
     ~ >= p 0 {
         : PemCert e ( __v_next_cert bundle p )
-        ? & . . e cert ok ( __v_anchors . e cert top ) { ^ T } {}
+        ? & . . e cert ok ( __v_anchors . e cert top at ) { ^ T } {}
         = p . e next
     }
     ^ F
@@ -263,13 +272,13 @@ $ `stdlib/std/x509.nu`
 
 @ TlsRoots_share TlsRoots r → TlsRoots { ^ @ TlsRoots { ( arc_clone [( Vec X509 )] . r certs ) } }
 
-@ __v_rooted TlsRoots r X509 top → b {
+@ __v_rooted TlsRoots r X509 top i at → b {
     : ( Vec X509 ) certs ( arc_get [( Vec X509 )] . r certs )
-    ~ c certs { ? ( __v_anchors c top ) { ^ T } {} }
+    ~ c certs { ? ( __v_anchors c top at ) { ^ T } {} }
     ^ F
 }
 
-@ __v_own_root ? TlsRoots roots X509 c → b { ^ ?? roots { T r → ( __v_rooted r c ) F → F } }
+@ __v_own_root ? TlsRoots roots X509 c i at → b { ^ ?? roots { T r → ( __v_rooted r c at ) F → F } }
 
 // Decode the base64 between two PEM markers into DER.
 @ __v_pem_block ( Vec u ) bundle i b64start i end → ( Vec u ) {
@@ -370,7 +379,7 @@ $ `stdlib/std/x509.nu`
     // Chain links: cert[i] signed by cert[i+1]. Roots of the caller's own end
     // the chain at the first certificate they anchor, whatever the server
     // sent after it: the leaf itself may be the root.
-    : ~ b rooted & == rc 0 ( __v_own_root roots leaf )
+    : ~ b rooted & == rc 0 ( __v_own_root roots leaf 0 )
     : ~ i li 0
     ~ & & == rc 0 ! rooted < li - count 1 {
         : i cs ?? ( vec_get [i] starts li ) { T x → x F _ → 0 }
@@ -394,7 +403,7 @@ $ `stdlib/std/x509.nu`
             // L9: name chaining — child.issuer DN must equal issuer.subject DN.
             ? & == rc 0 ! ( bytes_eq . child issuer . issuer subject ) { = rc 14 } {}
             ? & == rc 0 ! ( __v_sig_check issuer . child sig_alg . child sig . child tbs ) { = rc 4 } {}
-            ? == rc 0 { = rooted ( __v_own_root roots issuer ) } {}
+            ? == rc 0 { = rooted ( __v_own_root roots issuer + li 1 ) } {}
         }
         = li + li 1
     }
@@ -408,7 +417,7 @@ $ `stdlib/std/x509.nu`
         : X509 top ( x509_parse tder )
         = rooted ?? roots {
             T _ → F
-            F → | ( __v_anchor_ok top ) ( __v_sys_trusts cert_msg starts lens count )
+            F → | ( __v_anchor_ok top - count 1 ) ( __v_sys_trusts cert_msg starts lens count )
         }
         ? ! rooted { = rc 5 } {}
     } {}

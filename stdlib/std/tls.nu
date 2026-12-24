@@ -3392,15 +3392,16 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
 
 // A handshake message in the clear, in as many records as it takes. (What
 // cannot be written is noticed by the read that follows.)
-@ __send_plain_all inout TlsConnImpl c ( Vec u ) msg → v {
+@ __send_plain_all inout TlsConnImpl c ( Vec u ) msg → !v TlsErr {
     : i n ( vec_len [u] msg )
     : ~ i off 0
     ~ < off n {
         : i end ? > + off 16384 n n + off 16384
         : !v TlsErr w ( _send_plain c 22 ( bytes_slice msg off end ) )
-        ?? w { T _ → {} F _ → {} }
+        ?? w { T _ → {} F e → { ^ @ !v TlsErr { F e } } }
         = off end
     }
+    ^ @ !v TlsErr { T 0 }
 }
 
 // The kind of the identity's key is in the certificate_types of a TLS 1.2
@@ -3517,7 +3518,7 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
         ( _u24 list ( vec_len [u] chain ) )
         ( _tls_cat list chain )
         : ( Vec u ) cert ( _tls_hs_wrap 11 list )
-        ( __send_plain_all c cert )
+        ?? ( __send_plain_all c cert ) { T _ → {} F e → { ^ ( __fail c e ) } }
         ( _tls_cat tr cert )
     } {}
 
@@ -3530,7 +3531,7 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
     ( vec_push [u] cke # u cklen )
     ( _tls_cat cke ckpub )
     : !v TlsErr ckw ( _send_plain c 22 cke )
-    ?? ckw { T _ → {} F _ → {} }
+    ?? ckw { T _ → {} F e → { ^ ( __fail c e ) } }
     ( _tls_cat tr cke )
 
     // ── CertificateVerify: everything so far, signed (RFC 5246 §7.4.8) ──
@@ -3538,7 +3539,7 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
         ?? . how ident {
             T a → {
                 : ( Vec u ) verify ( _tls_hs_wrap 15 ( _tls_shown_sign a ( sha256_pure tr ) tr ) )
-                ( __send_plain_all c verify )
+                ?? ( __send_plain_all c verify ) { T _ → {} F e → { ^ ( __fail c e ) } }
                 ( _tls_cat tr verify )
             }
             F → {}
@@ -3549,7 +3550,7 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
     : ( Vec u ) ccs ( vec_with_cap [u] 1 )
     ( vec_push [u] ccs # u 1 )
     : !v TlsErr cw ( _send_plain c 20 ccs )
-    ?? cw { T _ → {} F _ → {} }
+    ?? cw { T _ → {} F e → { ^ ( __fail c e ) } }
 
     : ( Vec u ) th_c ( sha256_pure tr )
     : ( Vec u ) cfin_vd ( __prf12 master `client finished` th_c 12 )
@@ -3558,7 +3559,7 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
     ( _u24 finmsg 12 )
     ( _tls_cat finmsg cfin_vd )
     : !v TlsErr fw ( __send_record_12 c 22 finmsg )
-    ?? fw { T _ → {} F _ → {} }
+    ?? fw { T _ → {} F e → { ^ ( __fail c e ) } }
     ( _tls_cat tr finmsg )
 
     // ── server ChangeCipherSpec + Finished ──
