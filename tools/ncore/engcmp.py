@@ -19,7 +19,8 @@ Exit status 1 if anything differs.  With --verdicts, a program the engine
 did not finish (a timeout, nurlc killed or crashing, no `eng verdict`
 line) is no verdict: it is listed apart as "did not run", never counted as
 agreeing or differing, and the exit status is 2 if any did (1 still wins
-when a verdict differs).  Every difference is listed, sorted, so two runs
+when a verdict differs).  A program that both skip is counted, and is no
+failure.  Every difference is listed, sorted, so two runs
 on one compiler print the same lines (AGORA-912).
 """
 
@@ -184,7 +185,7 @@ def _verdict_job(job):
 def verdicts(results, jobs):
     """The engine's verdict on every program of a `run.py` results
     file against the reference's verdict in it."""
-    ref, marks, unread = {}, {}, {}
+    ref, marks, unread, skipped = {}, {}, {}, {}
     made = None
     for line in open(results, encoding="utf-8"):
         f = line.rstrip("\n").split("\t")
@@ -193,7 +194,10 @@ def verdicts(results, jobs):
         if len(f) < 3:
             continue
         marks[f[0]] = f[-1]
-        if f[1] in ("crash", "skip") or "did not finish" in f[2]:
+        if f[1] == "skip":
+            skipped[f[0]] = f[2]
+            continue
+        if f[1] == "crash" or "did not finish" in f[2]:
             unread[f[0]] = f[2]
             continue
         ref[f[0]] = "runs-clean" if f[2] == "runs-clean" else "rejected"
@@ -203,14 +207,14 @@ def verdicts(results, jobs):
         return 2
     holes = os.path.join(ROOT, "tools", "fuzz", "holes")
     work = []
-    for name in sorted(ref):
+    for name in sorted([*ref, *skipped]):
         path = name if os.path.isabs(name) else os.path.join(holes, name)
         for sub in (("compiler", "tests"), ("examples",)):
             if not os.path.exists(path):
                 path = os.path.join(ROOT, *sub, name)
         work.append((name, path))
     # (a program the reference checker gave up on has no verdict to compare)
-    same, differ, norun = 0, [], [(name, "the reference checker: " + why) for name, why in unread.items()]
+    same, both, differ, norun = 0, 0, [], [(name, "the reference checker: " + why) for name, why in unread.items()]
     with ProcessPoolExecutor(max_workers=jobs) as ex:
         for name, verdict, errs, mark in ex.map(_verdict_job, work):
             if verdict.startswith(NORUN):
@@ -218,6 +222,13 @@ def verdicts(results, jobs):
             elif mark != marks[name]:
                 # (a verdict on another IR is none on this one)
                 norun.append((name, "its core IR is not the one run.py judged: the program, an import or nurlc is another"))
+            elif name in skipped:
+                # (a program neither has a verdict on, for what it is made
+                # of, is a gap both know of, no run that failed)
+                if verdict == "skip":
+                    both += 1
+                else:
+                    norun.append((name, f"the reference checker skips it ({skipped[name]}), the engine says {verdict}"))
             elif verdict == ref[name]:
                 same += 1
             else:
@@ -227,6 +238,7 @@ def verdicts(results, jobs):
     for name, why in sorted(norun):
         print(f"{name}: did not run: {why}")
     print(f"engcmp: {same} of {same + len(differ)} programs get the reference's verdict"
+          + (f"; {both} skipped by both" if both else "")
           + (f"; {len(norun)} did not run (no verdict, not compared)" if norun else ""))
     return 1 if differ else (2 if norun else 0)
 

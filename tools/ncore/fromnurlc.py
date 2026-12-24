@@ -19,6 +19,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 
 from ir import Unsupported, FnIR, Program, Var
 
@@ -73,15 +74,19 @@ class TypeInfo:
 
 def nurlc_binary():
     """The compiler every probe is run through, as an absolute path: NURLC
-    (as a shell reads it: a bare name is looked up on PATH, a path starts at
-    the directory the run was started in, or else at the repository's root),
+    (as a shell reads it: a bare name is a command on PATH and nothing else,
+    a path starts at the directory the run was started in, or else at the
+    repository's root),
     else the repository's build/nurlc. The check that it exists and the
     launch (with cwd=ROOT) then name the same file."""
     env = os.environ.get("NURLC")
     if not env:
         return os.path.join(ROOT, "build", "nurlc")
     if os.path.basename(env) == env:
-        return os.path.abspath(shutil.which(env) or env)
+        found = shutil.which(env)
+        if found is None:
+            sys.exit(f"NURLC={env}: no such command on PATH. A file is named with its directory: NURLC=./{env}")
+        return os.path.abspath(found)
     from_root = os.path.join(ROOT, env)
     return from_root if not os.path.exists(env) and os.path.exists(from_root) else os.path.abspath(env)
 
