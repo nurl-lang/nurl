@@ -585,6 +585,8 @@ $ `stdlib/core/box.nu`
     : *TConn c ( __tconn_ptr ts idx )
     ? == # i c 0 { ^ } {}
     ? ! . c used { ^ } {}
+    // Nobody reads from here on, so the connection may go when it is over.
+    = . c finished F
     : PktBuf o ( pktbuf_new )
     ( tcb_close . c tcb now o )
     ( __flush ts idx o now out )

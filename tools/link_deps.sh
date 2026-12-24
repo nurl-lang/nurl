@@ -17,9 +17,19 @@
 set -euo pipefail
 PKG="$(cd "${1:?usage: tools/link_deps.sh PACKAGE_DIR}" && pwd)"
 
-# link DIR — the dependencies DIR's manifest names, into PKG/deps
+seen=":"
+
+# link DIR — the dependencies DIR's manifest names, into PKG/deps; each
+# directory once, however many packages lead to it
 link() {
-    local dir="$1" name rel at
+    local dir="$1" rows name rel at
+    case "$seen" in *":$dir:"*) return 0 ;; esac
+    seen="$seen$dir:"
+    if [ ! -r "$dir/nurl.toml" ]; then
+        echo "link_deps.sh: $dir has no nurl.toml that can be read" >&2
+        exit 1
+    fi
+    rows="$(sed -n '/^\[dependencies\]/,/^\[/s/^\([A-Za-z0-9_-]*\) *= *{.*path *= *"\([^"]*\)".*/\1\t\2/p' "$dir/nurl.toml")"
     while IFS=$'\t' read -r name rel; do
         [ -n "$name" ] || continue
         case "$rel" in /*) ;; *) rel="$dir/$rel" ;; esac
@@ -27,6 +37,6 @@ link() {
         mkdir -p "$PKG/deps"
         [ -e "$PKG/deps/$name" ] || ln -sfn "$at" "$PKG/deps/$name"
         link "$at"
-    done < <(sed -n '/^\[dependencies\]/,/^\[/s/^\([A-Za-z0-9_-]*\) *= *{.*path *= *"\([^"]*\)".*/\1\t\2/p' "$dir/nurl.toml")
+    done <<< "$rows"
 }
 link "$PKG"

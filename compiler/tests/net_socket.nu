@@ -70,11 +70,24 @@ $ `stdlib/net/socket.nu`
 
 @ again → i { ^ - 0 ( sock_err_again ) }
 
+// How many connections the stack keeps, of the first few it can have.
+@ kept TcpStack ts → i {
+    : ~ i n 0
+    : ~ i k 0
+    ~ < k 8 {
+        : ~ i gen 1
+        ~ < gen 8 { ? ( tstack_conn_live ts k gen ) { = n + n 1 } {} = gen + gen 1 }
+        = k + k 1
+    }
+    ^ n
+}
+
 // The end of one direction: said by one side, then by both. A stack of its
 // own, whose clock runs far ahead.
 @ one_direction → v {
     : NetStack net ( stack_new ( lo_mac ) ( lo_ip ) ( lo_mask ) 0 )
-    : SockTab st ( sock_new ( tstack_new net 1000 ) ( lo_ip ) )
+    : TcpStack ts ( tstack_new net 1000 )
+    : SockTab st ( sock_new ts ( lo_ip ) )
     : i l0 ( sock_listen st 0 0 4 )
     : i lp ( sock_local_port st l0 )
     : ( Vec u ) req ( bytes_from_str `GET /` )
@@ -134,8 +147,27 @@ $ `stdlib/net/socket.nu`
     ( pb `a connection that is over wakes nobody: ` == ( sock_next_timeout st 2000000 ) -1 )
     ( sock_close st c8 2000000 )
     ( sock_close st s8 2000000 )
-    ( sock_close st l0 2000000 )
-    ( pb `and leaves nothing behind: ` == ( sock_open_count st ) 0 )
+    ( pb `once both have closed, no connection is kept: ` == ( kept ts ) 0 )
+
+    // Closed while the stack still waits for stray segments: nobody is left
+    // to read, so the connection goes when the wait is over.
+    : i c9 ( sock_connect st ( lo_ip ) lp 0 2000100 )
+    ( pump st 2000100 8 )
+    ( sock_tick st 2001200 )
+    ( pump st 2001200 12 )
+    : i s9 ( sock_accept st l0 )
+    ( sock_finish st c9 2001200 )
+    ( pump st 2001200 12 )
+    ( sock_finish st s9 2001200 )
+    ( pump st 2001200 12 )
+    ( pb `the side that ended first waits: ` == ( sock_state st c9 ) ( tcp_time_wait ) )
+    ( sock_close st c9 2001300 )
+    ( sock_close st s9 2001300 )
+    ( pb `only that wait keeps a connection: ` == ( kept ts ) 1 )
+    ( sock_tick st 2900000 )
+    ( pb `and when it is over, none is kept: ` == ( kept ts ) 0 )
+    ( sock_close st l0 2900000 )
+    ( pb `and no socket is left: ` == ( sock_open_count st ) 0 )
 }
 
 @ main → i {
