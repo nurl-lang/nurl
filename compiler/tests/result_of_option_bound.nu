@@ -7,8 +7,9 @@
 // matched and dropped here: a value, no value, an error, and an error that
 // is dropped unread; then the same through a trait object.
 //
-// That name is no other type's: a struct called as the option of a Point
-// would be spelled in letters (Li1_PointR) has a result of its own beside it.
+// That name is no other type's: structs called as an option of a Point and
+// one of an i would be spelled in letters (Li1_PointR, Li1_i64R) have
+// results of their own beside those.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -38,6 +39,19 @@ $ `stdlib/core/vec.nu`
     ^ @ !Li1_PointR Err { T @ Li1_PointR { ( string_from `a text long enough to lie on the heap` ) } }
 }
 
+// Not looked at, only dropped: each through its own layout.
+: Li1_i64R { String text }
+
+@ number i n → !?i Err {
+    ? == n 0 { ^ @ !?i Err { F @ Err { Bad ( string_from `no number, long enough for the heap` ) } } } {}
+    ^ @ !?i Err { T @ ?i { T n } }
+}
+
+@ named_so i n → !Li1_i64R Err {
+    ? == n 0 { ^ @ !Li1_i64R Err { F @ Err { Bad ( string_from `no text, long enough for the heap` ) } } } {}
+    ^ @ !Li1_i64R Err { T @ Li1_i64R { ( string_from `a text long enough to lie on the heap` ) } }
+}
+
 @ say_named ! Li1_PointR Err r → v {
     ?? r {
         F e → { ?? e { Bad m → { ( nurl_print ( string_data m ) ) } } }
@@ -65,6 +79,8 @@ $ `stdlib/core/vec.nu`
         ( say r )
         : !Li1_PointR Err other ( named k )
         ( say_named other )
+        : !?i Err _number ( number k )
+        : !Li1_i64R Err _named_so ( named_so k )
         = k + k 1
     }
     : !?Point Err _unread ( make 0 )

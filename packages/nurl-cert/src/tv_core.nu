@@ -1616,8 +1616,13 @@ $ `shape.nu`
     } {}
     ? | != 0 ( nurl_str_eq nm `nurl_mutex_lock` ) != 0 ( nurl_str_eq nm `nurl_mutex_unlock` ) { ^ 1 } {}
     ? | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` ) { ^ 1 } {}
-    // (`runtime_run` inside a fiber)
-    ? != 0 ( nurl_str_eq nm `nurl_runtime_run` ) { ^ 1 } {}
+    // (`runtime_run` inside a fiber; what a fiber that never ran was to begin
+    // with, released by a stop)
+    ? | != 0 ( nurl_str_eq nm `nurl_runtime_run` ) != 0 ( nurl_str_eq nm `nurl_runtime_shutdown` ) { ^ 1 } {}
+    // (No random numbers to be had; one kind of FiberLocal too many.)
+    ? | != 0 ( nurl_str_eq nm `nurl_rand_id` ) != 0 ( nurl_str_eq nm `nurl_local_key` ) { ^ 1 } {}
+    // (The copy hooks of what a new thread begins with; a fiber's below.)
+    ? != 0 ( nurl_str_eq nm `nurl_pthread_create_owned` ) { ^ 1 } {}
     ? | | >= ( nurl_str_find nm `fiber` ) 0 >= ( nurl_str_find nm `park` ) 0 >= ( nurl_str_find nm `yield` ) 0 { ^ 1 } {}
     ? | >= ( nurl_str_find nm `sched` ) 0 >= ( nurl_str_find nm `async` ) 0 { ^ 1 } {}
     ^ 0

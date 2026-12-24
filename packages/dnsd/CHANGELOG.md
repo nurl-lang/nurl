@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0] — 2026-12-24
+
+- Response rate limiting (`--rate`): over UDP a network gets so many responses
+  a second of one kind; of the others every second one is sent cut, so that a
+  real client can ask over TCP.
+- SIGHUP reads the zone files again. The new zones are served if all of them
+  are good, else the old ones stay.
+
 ## [0.4.0] — 2026-12-24
 
 Requires NURL 0.106.0 (`stdlib/std/hostio.nu`).

@@ -386,12 +386,19 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   Calls out of JIT code (imports, `memory.grow`, the bulk-memory/`fc` bridge)
   go to a handler that does the work with the interpreter's own machinery, so
   every engine always agrees — the correctness gates are byte-identical output
-  across all three, including a `nurlc.wasm` self-compile, and
+  across all three, including the compiler as a guest (`nurlc.wasm`), and
   `tests/fuzz_diff.sh`, which runs random modules on every engine against the
   reference wasmtime.
 - **Traps carry their real message** (`unreachable`, `integer divide by zero`,
   bounds), same text as the interpreter; JIT frames don't record positions, so
   backtraces come from interpreted frames only.
+- **Recursion ends in a trap.** Generated code calls on the host's stack and
+  keeps its frames in a slab of its own, and the entry's one check bounds
+  both: a frame takes at least as much of the slab as its entry pushes on the
+  stack, and the slab is taken to be no longer than the stack that is left. A
+  call that finds no room runs on the interpreter, whose frames are on the
+  heap and whose depth limit is the `call stack exhausted` trap. That holds on
+  the main thread, on any other thread and on a fiber.
 - **Guard-page memory.** On Linux/x86-64 (glibc, non-ASan) a non-shared linear
   memory is an 8 GiB `PROT_NONE` reservation with the live pages committed in
   place, so the emitted code carries no bounds checks at all: every address a
@@ -424,12 +431,12 @@ wasm modules. Two figures worth stating here:
 
 ## Self-hosting
 
-The NURL compiler runs on this runtime: `nurlc.wasm nurlc.nu` compiles the
-full ~52k-line compiler — ownership rules on — **byte-identically to the
-native compiler** (re-checked for 2.4.0). On the 47k-line compiler of the
-time that took 4.7 s at 134 MB peak RSS (i7-5930K, 2026-10-07). The
-runtime aborts loudly on OOM (`nurl: out of memory`) rather than handing back
-a NULL that address 0 makes writable on wasm32.
+The NURL compiler runs on this runtime: what `nurlc.wasm` makes of a program
+is **byte for byte the native compiler's IR** (`tests/run.sh` checks it on
+every engine). Its own source is too much for it: as a wasm module the
+compiler needs more memory than the 4 GiB a 32-bit guest can have for it, on
+any runtime (AGORA-1658). It then stops loudly (`nurl: out of memory`) rather
+than going on with a NULL that address 0 makes writable on wasm32.
 
 ## Layout
 
@@ -456,13 +463,16 @@ It runs from any directory of a NURL checkout after `./build.sh`; all but
   /tmp/it`, with `NURL_NWASM_RJIT=0` (tier 7), `NURL_NWASM_JIT=0` (the
   interpreter), `NURL_NWASM_PIN=0`, `NURL_NWASM_GUARD=0` or
   `NURL_NWASM_BMI2=0` in its environment.
+- **Endless recursion** (`tests/stack_test.nu`) again under stack limits of
+  8 MiB, 512 KiB and 200 KiB.
 - **Random programs against the reference wasmtime**, on every engine:
   `tests/fuzz_prog.py <nwasm-binary> --n 4000` writes structured programs with
   more live values than registers, `tests/fuzz_diff.sh <nwasm-binary> 400`
-  random instructions, `tests/divconst_diff.sh <nwasm-binary>` divisions by
+  random instructions, called with values that find edges, `tests/divconst_diff.sh <nwasm-binary>` divisions by
   constants.
 - **The NURL compiler as a guest**: `nurlc.wasm` compiles programs of the
-  compiler's own corpus, and the IR must be the native compiler's.
+  compiler's own corpus and this package's decoder, and the IR must be the
+  native compiler's.
 - **Host imports**: `tests/net_test.sh` runs one socket program native and as
   wasm and compares the output.
 

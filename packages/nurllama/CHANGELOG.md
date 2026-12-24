@@ -2,6 +2,42 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.47.0] — 2026-12-24
+
+### Added
+
+- NemoChonk sees images (AGORA-1571): its Pixtral projector, the `mmproj-*.gguf`
+  of its repositories, is read — in the web chat, over both APIs and from ncode.
+  Checked against HF transformers' PixtralVisionModel with the real projector
+  (relative error 4e-5) and, with a tiny one, against numpy down to the reply.
+- The 3.3 GB tower takes no memory from the text: its blocks go through the
+  device one at a time while an image is read, in memory the expert cache lends.
+  NemoChonk-Nano-95B on an RTX 4090 keeps the 5553 experts it had on the device,
+  and its decode speed. A 1595-token screenshot is read in 2.1 s beside the
+  running model.
+- The web chat says beside a picture or a video that the model does not see it,
+  before it is sent and at the message. `GET /web/models` has `sees` once a model
+  is loaded.
+
+### Fixed
+
+- A message, a file or an earlier reply that spells the model's own image
+  placeholder (`<|image_pad|>`) no longer has every request with an image
+  refused: the placeholders of the images are told from the word.
+- A panic while the vision tower reads an image no longer leaves it locked.
+- A file uploaded to the web chat is a PNG or a JPEG by its bytes, not by the
+  label it came with.
+
+## [0.46.14] — 2026-12-23
+
+### Performance
+
+- A prompt's experts square their hidden values before they store them, not
+  after (AGORA-1583). NemoChonk's ReLU² was a kernel of its own that read and
+  wrote 84 MB a chunk and layer once more; the product up does it to its sums
+  now, on a device with tensor cores. 64 000 tokens on an RTX 4090: 17.8 s to
+  the first token for 18.3, the same text.
+
 ## [0.46.13] — 2026-12-23
 
 ### Fixed

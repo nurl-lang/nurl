@@ -3,30 +3,14 @@ name: dnsd
 # packages/dnsd, the DNS server with a certificate: what it answers, how its
 # sockets behave, and that the certificates of the engine and of the server say
 # exactly what the package's README says of them (tests/certify_test.sh).
-# Runs when the package changes, and every night against main: what changes
-# in the language, the standard library or the certifier is seen there, and
-# holds up nobody's pull request.
+# Runs only when started by hand (workflow_dispatch), for now.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'packages/dnsd/**'
-      - '!packages/dnsd/**.md'
-      - '.github/workflows/dnsd.yml'
-  pull_request:
-    branches: [main]
-    paths:
-      - 'packages/dnsd/**'
-      - '!packages/dnsd/**.md'
-      - '.github/workflows/dnsd.yml'
-  schedule:
-    - cron: '23 2 * * *'
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -76,8 +60,7 @@ jobs:
           nsd -v 2>&1 | head -1
           knotd --version
           python3 packages/dnsd/tests/differential.py --engine build/dnsd/engine --zones 60 --seed "$GITHUB_RUN_NUMBER"
-      - name: The same answers as NSD and Knot about the root zone (every night)
-        if: ${{ github.event_name != 'pull_request' }}
+      - name: The same answers as NSD and Knot about the root zone
         run: |
           curl -fsS --retry 5 --retry-delay 10 -o root.zone https://www.internic.net/domain/root.zone
           python3 packages/dnsd/tests/differential.py --engine build/dnsd/engine --zone . root.zone

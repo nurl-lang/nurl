@@ -1,0 +1,11 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+/first 200
+/panic [panic] HTTP/2 handler: the handler fell over
+500
+/between 200
+/panic/again [panic] HTTP/2 handler: the handler fell over
+500
+/last 200

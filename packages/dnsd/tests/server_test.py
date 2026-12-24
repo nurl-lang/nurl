@@ -23,6 +23,8 @@ $TTL 300
 ns1 A 192.0.2.53
 www A 192.0.2.%d
 long TXT "%s"
+out1 CNAME www.example.net.
+out2 CNAME www.example.org.
 """ % (80, '" "'.join(["x" * 250] * 8))
 
 bad = 0
@@ -320,6 +322,82 @@ def slow_reader():
         s.close()
 
 
+def reload():
+    with Server() as d:
+        ask = lambda: (d.ask(query("www.example.com")) or b"?")[-1]
+        hold("before the reload", ask() == 80)
+        keep = d.tcp()
+        d.write(ZONE.replace("192.0.2.80", "192.0.2.81"))
+        d.p.send_signal(signal.SIGHUP)
+        end = time.time() + 10
+        while ask() != 81 and time.time() < end:
+            time.sleep(0.05)
+        hold("SIGHUP: the new zone is served", ask() == 81)
+        keep.sendall(frame(query("www.example.com")))
+        hold("over a connection from before, too", (answer(keep) or b"?")[-1] == 81)
+        keep.close()
+        d.write(ZONE.replace("192.0.2.80", "192.0.2.800"))
+        d.p.send_signal(signal.SIGHUP)
+        hold("SIGHUP: a bad zone is said to be one", d.said("not an address") and d.said("stay as they were"), d.errors())
+        hold("and the old one stays", ask() == 81)
+        os.unlink(d.file)
+        d.p.send_signal(signal.SIGHUP)
+        hold("so it does when the file is gone", d.said("cannot read") and ask() == 81, d.errors())
+        for _ in range(20):  # many at once
+            d.p.send_signal(signal.SIGHUP)
+        hold("many signals at once", ask() == 81)
+
+
+def flood(d, q):
+    """Ask `q` a thousand times: how many whole answers came, how many cut ones, and what the cut ones were."""
+    with d.udp() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+        for k in range(1000):
+            s.send(q)
+            if k % 100 == 99:
+                time.sleep(0.01)
+        s.settimeout(0.5)
+        full = 0
+        cut = []
+        try:
+            while True:
+                a = s.recv(999)
+                if a[2] & 2:
+                    cut.append(a)
+                else:
+                    full += 1
+        except TimeoutError:
+            pass
+    return full, len(cut), set(cut)
+
+
+def rate():
+    whole = lambda a: a is not None and not a[2] & 2
+    with Server("--rate", "20") as d:
+        full, cut, _ = flood(d, query("www.example.com"))
+        hold("a flood of one question: a second's worth of answers, half of the rest cut, half none", 20 <= full <= 30 and 460 <= cut <= 500, (full, cut))
+        hold("another name has its own limit", whole(d.ask(query("ns1.example.com"))))
+        full, cut, _ = flood(d, query("out1.example.com"))
+        hold("so has an alias that leads out of the zone", 20 <= full <= 30 and 460 <= cut <= 500, (full, cut))
+        hold("and another such alias", whole(d.ask(query("out2.example.com"))))
+        full, cut, said = flood(d, struct.pack("!6H", 7, 0, 0, 0, 0, 0))
+        hold("a flood of requests without a question: the same", 20 <= full <= 30 and 460 <= cut <= 500, (full, cut))
+        hold("the cut ones are a header: FORMERR and TC", said == {struct.pack("!6H", 7, 0x8201, 0, 0, 0, 0)}, said)
+        hold("the aliases do not share the limit of the errors", whole(d.ask(query("out2.example.com"))))
+        with d.tcp() as s:
+            s.sendall(frame(query("www.example.com")))
+            hold("and TCP none", (answer(s) or b"?")[-1] == 80)
+        time.sleep(1.2)
+        a = d.ask(query("www.example.com"))
+        hold("a second later it is over", whole(a))
+    with Server("--rate", "1") as d:
+        flood(d, query("www.example.com"))
+        d.write(ZONE.replace("ns1 A 192.0.2.53", "a A 192.0.2.1\nns1 A 192.0.2.53"))
+        d.p.send_signal(signal.SIGHUP)
+        hold("a reload", d.said("record sets: 8"), d.errors())
+        hold("new zones start with new limits", all(whole(d.ask(query(n + ".example.com"))) for n in ("www", "a", "ns1", "long")))
+
+
 def start():
     def run(*argv):
         r = subprocess.run([binary, *argv], capture_output=True, text=True, timeout=20)
@@ -358,6 +436,12 @@ def as_root():
         hold("--user: no other groups, no capability, no way back", st["Groups"].split() in ([], [str(nobody.pw_gid)])
              and int(st["CapEff"], 16) == 0 and int(st["CapPrm"], 16) == 0 and st["NoNewPrivs"].strip() == "1", (st["Groups"], st["CapEff"], st["CapPrm"]))
         hold("--user: it serves", d.ask(query("www.example.com")) is not None)
+        d.write(ZONE.replace("192.0.2.80", "192.0.2.81"))
+        d.p.send_signal(signal.SIGHUP)
+        end = time.time() + 10
+        while (d.ask(query("www.example.com")) or b"?")[-1] != 81 and time.time() < end:
+            time.sleep(0.05)
+        hold("--user: it reads a zone its user can read again", (d.ask(query("www.example.com")) or b"?")[-1] == 81, d.errors())
         # a request that says it is from port 0
         q = query("www.example.com")
         with socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_UDP) as raw, \
@@ -387,6 +471,8 @@ def main():
     ipv6()
     limits()
     slow_reader()
+    reload()
+    rate()
     start()
     if os.geteuid() == 0:
         as_root()

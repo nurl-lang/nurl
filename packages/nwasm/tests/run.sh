@@ -7,7 +7,7 @@
 #
 #   1. the unit suites (tests/*_test.nu), each on tier 8, tier 8 without
 #      BMI2, tier 7, tier 7 without pins, tier 7 with bounds checks and the
-#      interpreter
+#      interpreter; endless recursion again on small stacks
 #   2. random programs against the reference wasmtime: structured ones
 #      (fuzz_prog.py), random instructions (fuzz_diff.sh), division by
 #      constants (divconst_diff.sh)
@@ -58,6 +58,13 @@ for t in tests/*_test.nu; do
         fi
     done
 done
+# the same recursion with less stack than the main thread usually has
+for e in $ENGINES; do
+    for kb in 8192 512 200; do
+        (ulimit -s $kb && env "${e#*=}" "$OUT/t_stack") > "$OUT/stack.out" 2>&1 && pass "stack ${e%%=*} ${kb}K" \
+            || { fail "stack ${e%%=*} ${kb}K"; tail -20 "$OUT/stack.out"; }
+    done
+done
 build tests/rjit_smoke.nu "$OUT/rjit_smoke"
 "$OUT/rjit_smoke" > "$OUT/smoke.out" 2>&1 && pass rjit_smoke || { fail rjit_smoke; tail -20 "$OUT/smoke.out"; }
 
@@ -76,8 +83,8 @@ if [ "${1:-}" != quick ]; then
     if ! (cd "$ROOT" && "$OUT/wasmbuilder" -q compiler/nurlc.nu -o "$OUT/nurlc.wasm") > "$OUT/build.log" 2>&1; then
         cat "$OUT/build.log"; fail "nurlc.wasm does not build"
     else
-        for p in hello vec_basic async_mn json_basic hashmap; do
-            src="compiler/tests/$p.nu"
+        for src in compiler/tests/{hello,vec_basic,async_mn,json_basic,hashmap}.nu packages/nwasm/src/module.nu; do
+            p=$(basename "$src" .nu)
             (cd "$ROOT" && "$NURLC" "$src") > "$OUT/want.ll" 2> "$OUT/want.err" && [ -s "$OUT/want.ll" ] || { fail "$src: $(head -c 300 "$OUT/want.err")"; continue; }
             for e in $ENGINES; do
                 (cd "$ROOT" && env "${e#*=}" "$NW" run --dir . "$OUT/nurlc.wasm" "$src") > "$OUT/got.ll" 2> "$OUT/got.err" \

@@ -34,8 +34,8 @@ needs nothing from the host either.
     form otherwise (which the server parses as the inferred type);
   * **binary results** for the fixed-width types (int2/4/8, oid, float4/8,
     bool, uuid, date, time, timestamp/timestamptz, bytea), text for the
-    rest, read through **typed accessors** (`pg_row_i`, `pg_row_f`, …)
-    that answer `?T` — `F` for NULL;
+    rest, read through **typed accessors** (`pg_get_i`, `pg_get_f`, …)
+    that tell a value, NULL and an error apart;
   * a per-connection **prepared-statement cache** keyed by SQL text:
     the first run of a statement prepares it (one extra round trip), every
     later run is one round trip; bounded (64 by default), the least
@@ -44,7 +44,7 @@ needs nothing from the host either.
     altered under it) is prepared again transparently, outside a
     transaction;
   * the **simple protocol** for scripts — any number of statements in one
-    `pg_query`, text results, the last statement's rows kept.
+    `pg_script`, text results, the last statement's rows kept.
   Backend `ErrorResponse`s are surfaced with their SQLSTATE, message,
   detail and hint; the transaction status is tracked.
 * **Implicit pipelining** — the copies of one `PgConn` on any number of
@@ -58,12 +58,9 @@ needs nothing from the host either.
   way. The transaction status is the session's: BEGIN … COMMIT through
   copies used at the same time interleaves with their other requests —
   take a pooled connection (below) for a transaction.
-* **A connection pool** — `pg_pool_new` over the standard library's
-  `Pool` (`stdlib/std/pool.nu`): connections made on demand up to a
-  bound, a checkout that waits (bounded) when all are lent — parking the
-  fiber on a fiber, blocking the thread on a thread — and gives the
-  connection back when its guard goes. A connection that lost its stream
-  is dropped, one left inside a transaction is rolled back first.
+* **A connection pool, sessions and transactions** — `pg_pool`,
+    `pg_session` and `pg_transaction`, over the standard library's
+    `std/pool.nu`; a checkout is a guard, and returns by itself.
 * **A psql-style front end** — aligned result tables (numeric columns
   right-justified, NULLs blank, an `(N rows)` footer), backslash
   meta-commands, a multi-line REPL that accumulates a statement until its
@@ -71,22 +68,21 @@ needs nothing from the host either.
 
 ## sslmode
 
-| mode          | code | behaviour                                            |
-|---------------|------|------------------------------------------------------|
-| `disable`     | 0    | plaintext only                                        |
-| `prefer`      | 1    | TLS if the server offers it, no certificate check (the CLI's default, as libpq's) |
-| `require`     | 2    | TLS mandatory, no certificate check                   |
-| `verify-full` | 3    | TLS mandatory + chain & hostname verified against the system trust store |
+| mode          | `PgSslMode`       | behaviour                                            |
+|---------------|-------------------|------------------------------------------------------|
+| `disable`     | `PgSslDisable`    | plaintext only                                        |
+| `prefer`      | `PgSslPrefer`     | TLS if the server offers it, no certificate check (the default, as libpq's) |
+| `require`     | `PgSslRequire`    | TLS mandatory, no certificate check                   |
+| `verify-full` | `PgSslVerifyFull` | TLS mandatory + chain & hostname verified against the system trust store |
 
-`prefer` stays the command's default for psql compatibility (`$PGSSLMODE`
-overrides it, as for libpq), but it cannot stop a downgrade: anyone in the
+`prefer` is the default of the command (`$PGSSLMODE` overrides it) and of
+`pg_config`, as it is libpq's, but it cannot stop a downgrade: anyone in the
 path can answer the SSLRequest with "no". So under `prefer` a server that
 declined TLS gets the password only through SCRAM-SHA-256, which never
 reveals it; one that asks for it in the clear or as MD5 (a hash anyone in
 the path could have asked for, and crack offline) is refused with
-`PgInsecureAuth` — `disable` is the explicit way to send it anyway. The
-library takes `sslmode` from its caller with no default: **use
-`verify-full` (3) for any server reached over a network.** `require`
+`PgInsecureAuth` — `disable` is the explicit way to send it anyway. **Use
+`verify-full` for any server reached over a network.** `require`
 encrypts but does not authenticate the server, so it stops a passive
 listener and not an active one. A server with a certificate the system
 trust store does not know (self-signed) cannot be verified yet — there is
@@ -141,19 +137,21 @@ $ `deps/psql/src/pg.nu`
         T u → u
         F → { ( nurl_eprint `set DATABASE_URL\n` ) ^ 1 }
     }
-    : PgConn c ?? ( pg_connect_url ( string_data url ) ) {
+    : PgConfig cfg ?? ( pg_config ( string_data url ) ) {
         T x → x
         F e → { ( nurl_eprint ( string_data ( pg_err_text e ) ) ) ( nurl_eprint `\n` ) ^ 1 }
     }
-    : ( Vec PgVal ) ps ( vec_new [PgVal] )
-    ( vec_push [PgVal] ps @ PgVal { PgInt 3 } )
-    ( vec_push [PgVal] ps @ PgVal { PgText ( string_from `O'Brien` ) } )
-    ?? ( pg_query_params c `SELECT id, $2::text AS name FROM generate_series(1, $1::int4) AS id` ps ) {
+    : PgConn c ?? ( pg_connect cfg ) {
+        T x → x
+        F e → { ( nurl_eprint ( string_data ( pg_err_text e ) ) ) ( nurl_eprint `\n` ) ^ 1 }
+    }
+    ?? ( pg_query c `SELECT id, $2::text AS name FROM generate_series(1, $1::int4) AS id` [ PgVal | ( pg_i 3 ) ( pg_s `O'Brien` ) ] ) {
         T r → {
             : ~ i k 0
             ~ < k . r nrows {
-                : i id ?? ( pg_row_i r k 0 ) { T x → x F → -1 }  // F: NULL
-                : String name ?? ( pg_row_s r k 1 ) { T s → s F → ( string_from `NULL` ) }
+                : PgRow row ( pg_row r k )
+                : i id ?? ( pg_get_i row 0 ) { T o → ?? o { T x → x F → 0 } F _ → 0 }  // the inner F: NULL
+                : String name ?? ( pg_get_s row 1 ) { T o → ?? o { T s → s F → ( string_new ) } F _ → ( string_new ) }
                 ( nurl_print ( nurl_str_int id ) )
                 ( nurl_print ` ` )
                 ( nurl_print ( string_data name ) )
@@ -171,53 +169,129 @@ $ `deps/psql/src/pg.nu`
 }
 ```
 
-A pool, shared by fibers and threads (`stdlib/std/pool.nu`):
+### Settings
+
+A `PgConfig` says where a connection goes, and how. It is read from a URL, put
+together from its parts, or both:
 
 ```
-: ( Pool PgConn PgError ) pool ( pg_pool_new `db` 5432 `me` `secret` `mydb` 3 @ PoolCfg { 1 16 5000 60000 } )
-// PoolCfg { min max wait_ms idle_ms }
-?? ( pg_pool_get pool ) {
-    T g → {
-        : PgConn c ( pooled_get [PgConn PgError] g )
-        ?? ( pg_query_params c `UPDATE t SET n = n + 1 WHERE id = $1` ps ) { T r → {} F e → {} }
-    }             // the connection goes back here
-    F e → {}      // PgPoolTimeout after wait_ms, or the connect error
+: ~ PgConfig cfg ( pg_config_new )          // the defaults below
+= . cfg host ( string_from `db.example.com` )
+= . cfg sslmode # PgSslMode PgSslVerifyFull
+
+( pg_config url )           → !PgConfig PgError   postgres://user:pw@host:port/db?sslmode=…
+( pg_config_over cfg url )  → !PgConfig PgError   what the URL says, and cfg for the rest
+( pg_config_clone cfg )     → PgConfig
+( pg_sslmode `require` )    → ?PgSslMode
+```
+
+| field              | default     | in a URL                     |
+|--------------------|-------------|------------------------------|
+| `host`, `port`     | `localhost`, 5432 | `host:port`; IPv6 in `[ ]` |
+| `user`, `password` | `postgres`, none  | `user:password@`       |
+| `database`         | the one named as the user | `/database`    |
+| `sslmode`          | `PgSslPrefer` | `sslmode=`                 |
+| `application_name` | none        | `application_name=`          |
+| `connect_ms`       | 10000       | `connect_timeout=`, in whole seconds |
+| `stmt_cache`       | 64          |                              |
+| `dialer`           | the kernel's sockets |                     |
+
+`connect_ms` bounds name lookup, TLS and login together; 0 is no limit.
+The parts of a URL are percent-encoded: `@` in a password is `%40`. A setting
+the client does not take is an error (`PgBadConfig`), and no error repeats the
+URL. `dialer` takes a `std/net` `NetDialer`, so the client runs over a
+simulated network too.
+
+Four things run a query, and the query is written the same way on each:
+
+| type        | what it is                                               | for |
+|-------------|----------------------------------------------------------|-----|
+| `PgConn`    | one connection shared by any number of fibers and threads, pipelined | queries |
+| `PgPool`    | connections lent one query at a time                     | queries |
+| `PgSession` | a connection of your own, from a pool or a config        | queries, transactions, scripts, `SET` |
+| `PgTxn`     | a transaction, inside its closure                        | queries, savepoints |
+
+A `PgConn` and a `PgPool` refuse, before it is sent, a statement that would
+change the connection for the next request: `BEGIN`, `SET`, `LISTEN`,
+`CREATE TEMP TABLE` and the like (`PgMisuse`). It is told by its first words, so
+a `SELECT … INTO TEMP` or a table made in the schema `pg_temp` is sent; a pool
+clears the connection after it, and on a `PgConn` the table stays. What a
+function in a query does cannot be told: one that leaves something on the
+connection, as `pg_advisory_lock` and `set_config` do, belongs in a `pg_script`
+on a session. After any script the session is cleared before its connection
+goes back to the pool.
+
+A pool:
+
+```
+: PgPool db ( pg_pool cfg @ PoolCfg { 1 16 5000 60000 } )   // min max wait_ms idle_ms
+?? ( pg_exec db `UPDATE t SET n = n + 1 WHERE id = $1` [ PgVal | ( pg_i 7 ) ] ) {
+    T rows → {}
+    F e → {}      // PgPoolTimeout after wait_ms, a connect error, or the query's own
 }
 ```
+
+A transaction is a closure: `T` commits, an error or a panic rolls back.
+
+```
+: PgSession s \ ( pg_session db )           // lent until s goes out of scope
+: i moved \ ( pg_transaction [i] s \ PgTxn t → !i PgError {
+    : i a \ ( pg_exec t `UPDATE account SET sum = sum - 10 WHERE id = $1` [ PgVal | ( pg_i 1 ) ] )
+    : i b \ ( pg_exec t `UPDATE account SET sum = sum + 10 WHERE id = $1` [ PgVal | ( pg_i 2 ) ] )
+    ^ @ !i PgError { T + a b }
+} )
+```
+
+`pg_savepoint t …` does the same for a part of it. A closure that answers `T`
+after a request on `t` failed, on the server or before it was sent, gets
+`PgRolledBack`: nothing was committed. Reading a value is no request: return
+the error of a `pg_get_i` that has to roll back. When the connection is lost during COMMIT the answer is `PgCommitUnknown`; lost
+before it, the error is safe to retry: the transaction's changes to the data are
+undone. What a rollback does not undo is done again by a retry: a sequence moved
+with `setval`, a mail sent from the closure. Nothing is retried for you. While
+the closure runs, its session takes no `pg_script`, `COMMIT` or `ROLLBACK`. The compiler
+refuses to send a session or a transaction to another fiber or thread.
+
+A connection goes back to its pool rolled back. When more than plain
+queries ran on it (a script, a `SET`, a `CREATE`, a `DO`, a `SELECT … INTO`), it is also cleared
+with `DISCARD ALL`, one more round trip.
 
 API:
 
 ```
-( pg_connect host port user password database sslmode ) → !PgConn PgError
-( pg_connect_url url )                    → !PgConn PgError     postgres://user:pw@host:port/db?sslmode=…
-( pg_connect_with dialer host port user password database sslmode ) / ( pg_connect_url_with dialer url )
-                                          → !PgConn PgError     through a std/net NetDialer (a simulated network's)
-( pg_query conn sql )                     → !PgResult PgError   simple protocol, scripts
-( pg_query_params conn sql params )       → !PgResult PgError   ( Vec PgVal ) params
-( pg_query_many conn sql sets )           → !( Vec PgResult ) PgError   ( Vec ( Vec PgVal ) ) sets:
+( pg_connect cfg )                        → !PgConn PgError     cfg: a PgConfig, see Settings
+( pg_query x sql [ PgVal | … ] )       → !PgResult PgError   `$1`, `$2`, … are the values in order
+( pg_exec x sql [ PgVal | … ] )        → !i PgError          the number of rows changed
+( pg_query_vec x sql values )          → !PgResult PgError   the values in a ( Vec PgVal ), for a
+                                            number known only at run time
+( pg_query_many x sql sets )           → !( Vec PgResult ) PgError   ( Vec ( Vec PgVal ) ) sets:
                                             one run per set, all pipelined — one round trip
-    PgVal: PgNull | PgInt i | PgFloat f | PgBool b | PgText String
-         | PgBytes ( Vec u ) | PgTimestamp i (µs since 1970 UTC) | PgDate i (days since 1970)
+( pg_script session sql )                 → !PgResult PgError   several statements, no values
+    values: ( pg_i 42 ) ( pg_f 1.5 ) ( pg_b T ) ( pg_s `text` ) ( pg_str string ) ( pg_null )
+            ( pg_bytes vec )  ( pg_ts µs since 1970 UTC )  ( pg_date days since 1970 )
 ( pg_result_nrows r ) ( pg_result_ncols r ) → i        (also the fields . r nrows / . r ncols)
 ( pg_result_col r col ) → String   ( pg_result_col_type r col ) → i (OID: PG_INT4, PG_TEXT, …)
 ( pg_result_col_fmt r col ) → i (0 text, 1 binary)
 ( pg_result_col_index r name ) → ?i   ( pg_result_tag r ) → String   ( pg_result_affected r ) → i
-( pg_row_i r row col )     → ?i        int2/4/8, oid (bool as 0/1), or a text cell holding one
-( pg_row_f r row col )     → ?f        float4/8, integers, a numeric's text
-( pg_row_b r row col )     → ?b
-( pg_row_s r row col )     → ?String   any cell as text (binary ones rendered PostgreSQL's way;
-                                       a timestamptz in UTC, `+00`)
-( pg_row_bytes r row col ) → ?( Vec u ) bytea decoded (binary or `\x` text), a uuid's 16 bytes
-( pg_row_ts r row col )    → ?i        timestamp / timestamptz / date as µs since 1970 UTC
-( pg_row_date r row col )  → ?i        date (or a timestamp's day) as days since 1970
-( pg_row_view r row col )  → ?( Slice u ) the raw cell, no copy
-( pg_row_is_null r row col ) → b
-( pg_result_cell r row col ) → String  ( pg_result_is_null r row col ) → b   (text view, as before)
-( pg_conn_ok conn ) → b   ( pg_conn_txn_status conn ) → i   ( pg_conn_tls conn ) → i
+( pg_row r k ) → PgRow                    row k, from 0, as a view of the result
+( pg_first r ) → ?PgRow                   the first row, F when there is none
+( pg_get_i row col )     → !?i PgError    int2/4/8, oid, or a text or numeric that is an integer
+( pg_get_f row col )     → !?f PgError    float4/8, integers, numeric: the nearest double
+( pg_get_b row col )     → !?b PgError
+( pg_get_s row col )     → !?String PgError    any cell as text (a timestamptz in UTC, `+00`)
+( pg_get_bytes row col ) → !?( Vec u ) PgError    a bytea, or a uuid's 16 bytes
+( pg_get_ts row col )    → !?i PgError    timestamp / timestamptz / date as µs since 1970 UTC
+( pg_get_date row col )  → !?i PgError    date (or a timestamp's day) as days since 1970
+( pg_get_view row col )  → !?( Slice u ) PgError   a text's or bytea's bytes in place, no copy
+( pg_is_null row col )   → !b PgError
+( pg_conn_ok conn ) → b   ( pg_conn_txn_status conn ) → i   ( pg_conn_tls conn ) → b
 ( pg_conn_set_stmt_cache conn n ) → v   ( pg_conn_stmt_count conn ) → i
-( pg_pool_new host port user password database sslmode cfg ) → ( Pool PgConn PgError )
-( pg_pool_get pool ) → !( Pooled PgConn PgError ) PgError   ( pg_conn_reset conn ) → b
-( pg_result_free r ) → v   ( pg_close conn ) → v      early releases
+( pg_pool cfg limits ) → PgPool           ( pg_pool_fill db ) → !v PgError   connect `min` now
+( pg_pool_close db ) → v   ( pg_pool_evict db ) → i   ( pg_pool_live / _idle / _waiting db ) → i
+( pg_session db )  ( pg_session cfg ) → !PgSession PgError      `. s conn` is its PgConn
+( pg_transaction [R] s \ PgTxn t → !R PgError { … } ) → !R PgError
+( pg_transaction_with [R] s opts … )      PgTxnOpts { isolation read_only deferrable }
+( pg_savepoint [R] t \ PgTxn u → !R PgError { … } ) → !R PgError
 ```
 
 ### Errors
@@ -244,14 +318,16 @@ lost after the request was sent (`PgConnLost`), other runs of a
 `pg_query_many` were committed, or a script, a `CALL` or a `DO` may have
 committed before it failed. `PgRetryNo`: it would fail the same way.
 
-A typed accessor answers `F` for NULL and for a value its type does not
-hold (`pg_row_i` of a text that is no integer); `pg_row_is_null` tells the
-two apart. Nothing is released by hand: a `PgConn` is a handle whose last
+A typed accessor answers three things apart: a value, `F` for NULL, and an
+error (`PgBadValue`) for a column that is not there or a cell that is not what
+was asked for. A value that would come out wrong is an error too: a number that
+does not fit, `infinity` as a time. The error names the column, never the value.
+Nothing is released by hand: a `PgConn` is a handle whose last
 owner sends Terminate and closes the TLS session or socket, a `PgResult`
 is a plain value (its columns shared with the statement that made it),
 a pool checkout a guard. A `PgConn` may be shared by threads and fibers:
 their requests are pipelined on it. A pool is the way to give each its own
-session (a transaction).
+connection for as long as it needs it.
 
 The protocol codec (`src/pgwire.nu`) holds no socket and no lock:
 frontend messages are appended to a buffer, backend messages framed out of
@@ -260,9 +336,7 @@ runs over.
 
 ## Limitations
 
-* A transaction belongs to the connection, not to the fiber that began it:
-  other fibers' requests on the same `PgConn` run inside it. Take a
-  connection from the pool for a transaction.
+* A transaction works on a `PgSession`, one fiber at a time.
 * Every result is read whole into memory.
 * `SCRAM-SHA-256-PLUS` (channel binding) is not offered; SASLprep is the
   identity map (fine for the ASCII passwords used in practice).
@@ -270,7 +344,7 @@ runs over.
 * `verify-full` trusts the system store only (no `sslrootcert`), and there
   are no client certificates. A TLS connection fails when the server asks
   for a client certificate, as PostgreSQL does when `ssl_ca_file` is set.
-* A binary timestamptz is rendered in UTC by `pg_row_s` (the session's
+* A binary timestamptz is rendered in UTC by `pg_get_s` (the session's
   `TimeZone` is not applied); numeric, interval, arrays, json and the
   other types come as text.
 * With NURL 0.105.0 and older, TLS connections opened from several threads or
@@ -278,7 +352,7 @@ runs over.
   library kept their TLS state in one unlocked table. It is fixed in NURL's
   main branch, for the release after 0.105.0. Until then only a program that
   opens its TLS connections one at a time is safe from it. A pool filled with
-  `pool_fill` before it is shared opens its first ones so, but a pool replaces
+  `pg_pool_fill` before it is shared opens its first ones so, but a pool replaces
   a lost connection when one is asked for, and after a restart of the server
   several threads may ask at once.
 * TLS is the standard library's client: TLS 1.3 and 1.2, ECDHE over X25519
@@ -289,6 +363,9 @@ runs over.
 * `tests/wire_test.nu` — the codec, no server: messages byte for byte,
   framing, the collector over hand-built streams, every decoder and
   renderer.
+* `tests/config_test.nu` — settings and URLs, no server.
+* `tests/hostile_test.nu` — servers that break the protocol during the login,
+  or stop answering in the middle of it.
 * `tests/live_test.nu` — against a server named by `PSQL_TEST_PORT` (and
   `_HOST` / `_USER` / `_PASSWORD` / `_DB`): sslmode's verdicts and SCRAM,
   both protocols, typed round trips through real columns, the statement

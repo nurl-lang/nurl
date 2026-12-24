@@ -3091,11 +3091,18 @@ $ `stdlib/core/slice.nu`
 : ~ i g_lm_kvt 16
 
 // Device bytes the next llm_open leaves free on its first device beyond
-// what it measures for itself — a vision tower's (vision.nu: vis_reserve),
-// loaded after the model, when the context is sized to the device.
+// what it measures for itself — a vision tower's (vision.nu: vis_need),
+// loaded after the model, when the context is sized to the device. `lent`:
+// they are wanted for a moment at a time, and an expert cache that shares its
+// memory keeps none free for them (llm_lend).
 : ~ i g_lm_reserve 0
 
-@ llm_set_reserve i bytes → v { = g_lm_reserve ? > bytes 0 bytes 0 }
+: ~ b g_lm_reserve_lent F
+
+@ llm_set_reserve i bytes b lent → v {
+    = g_lm_reserve ? > bytes 0 bytes 0
+    = g_lm_reserve_lent lent
+}
 
 // The MTP file the next llm_open of a qwen4exp model drafts with ("" none):
 // the converter's mtp-<name>-<quant>.gguf, which the main file (converted
@@ -4430,7 +4437,9 @@ $ `stdlib/core/slice.nu`
         // for a chat's system prompt)
         : i cmin ? < . m n_ctx LM_CTX_MIN . m n_ctx LM_CTX_MIN
         ? & & xel == ndc 1 < fit cmin {
-            : i base - free0 res0
+            // (not the memory a cache lends: with experts in one, the tower
+            // finds it there, or reads its images smaller)
+            : i base - free0 - res0 ? g_lm_reserve_lent g_lm_reserve 0
             : i cws ( __lm_xc_ctx base per0 xws )
             : ~ i c ? < cws LM_XC_CTX cws LM_XC_CTX
             ? > c . m n_ctx { = c . m n_ctx } {}
@@ -5121,12 +5130,12 @@ $ `stdlib/core/slice.nu`
     ^ r
 }
 
-// Does the model read images (a Qwen-VL language model: M-RoPE's sections)?
-// T when the model whose metadata is `gg` reads image rows (M-RoPE's
-// sections given: qwen35, qwen35moe, qwen4exp) — llm_media_ok before it
-// is loaded.
+// T when the model whose metadata is `gg` reads image rows (qwen35,
+// qwen35moe, qwen4exp with M-RoPE's sections; nemochonk, which has no
+// rotary) — llm_media_ok before it is loaded.
 @ llm_meta_media_ok Gguf gg → b {
     : s arch ( gguf_kv_str_or gg `general.architecture` `` )
+    ? != 0 ( nurl_str_eq arch `nemochonk` ) { ^ T } {}
     ? | | != 0 ( nurl_str_eq arch `qwen35` ) != 0 ( nurl_str_eq arch `qwen35moe` ) != 0 ( nurl_str_eq arch `qwen4exp` ) {} { ^ F }
     : String sk ( __lm_key arch `rope.dimension_sections` )
     : i ski ( gguf_find_kv gg ( string_data sk ) )
@@ -5136,9 +5145,11 @@ $ `stdlib/core/slice.nu`
 
 @ llm_media_ok Llm h → b {
     : ~ b r F
-    ( __lm_with h \ inout LlmImpl m → v { = r > ( vec_len [i] . m msec ) 0 } )
+    ( __lm_with h \ inout LlmImpl m → v { = r ( __lm_reads_media m ) } )
     ^ r
 }
+
+@ __lm_reads_media LlmImpl m → b { ^ | > ( vec_len [i] . m msec ) 0 . . m nc on }
 
 @ llm_n_embd Llm h → i {
     : ~ i r 0
@@ -5165,7 +5176,8 @@ $ `stdlib/core/slice.nu`
 // an image — its first cache row, its tokens, its tokens across and down —
 // in order, and `rows` their tokens' rows (f32, n_embd each, in the same
 // order), read in place of the image tokens' embeddings. Every later
-// evaluation rotates its rows by the positions they make (M-RoPE). No spans:
+// evaluation rotates its rows by the positions they make (M-RoPE; an image
+// whose rows other tokens stand between is a span a row). No spans:
 // a text-only sequence. F (and nothing set) when the model reads no images
 // or the rows are not the spans'.
 @ llm_set_media Llm h ( Vec i ) spans ( Vec u ) rows → b {
@@ -5175,7 +5187,7 @@ $ `stdlib/core/slice.nu`
     ~ < k ns { = nt + nt ( vec_at [i] spans + * k 4 1 ) = k + k 1 }
     : ~ b ok F
     ( __lm_with h \ inout LlmImpl m → v {
-        = ok & & == % ( vec_len [i] spans ) 4 0 == ( vec_len [u] rows ) * * nt . m n_embd 4 | == ns 0 > ( vec_len [i] . m msec ) 0
+        = ok & & == % ( vec_len [i] spans ) 4 0 == ( vec_len [u] rows ) * * nt . m n_embd 4 | == ns 0 ( __lm_reads_media m )
         ? ok {
             = . m msp ( vec_clone [i] spans )
             = . m mrows ( vec_clone [u] rows )
@@ -5647,6 +5659,21 @@ $ `stdlib/core/slice.nu`
     ^ ? < b 0 0 b
 }
 
+// The cache's slots, `slots` of them beside the memory kept for a tower that
+// wants it only at times (llm_set_reserve): with that memory among them when
+// they can then lend as much (__lm_store_most) — or when a token's experts of
+// every layer would not fit without it, and the tower makes do.
+@ __lm_xc_lending LlmImpl m LmXcShape x i slots i all b grow → i {
+    ? & & g_lm_reserve_lent > g_lm_reserve 0 grow {} { ^ slots }
+    : i per ( __lm_xc_per x )
+    : ~ i n + slots / g_lm_reserve per
+    ? > n all { = n all } {}
+    ? < slots * . m n_expert_used . m n_moe { ^ n } {}
+    : i a / n 2
+    : i b - n * 2 . m n_expert
+    ^ ? >= * per ? < a b a b g_lm_reserve n slots
+}
+
 // Will the routed experts be streamed through the expert cache — asked for,
 // or because they do not fit the memory that is free now, whatever else
 // takes some of it before they load?
@@ -5688,7 +5715,8 @@ $ `stdlib/core/slice.nu`
             // have no room worth the block)
             ? & == mib 0 <= free later { ^ <= * all ( __lm_xc_per x ) free } {}
             : i room ? > mib 0 * mib 1048576 ( __lm_xp_budget - free later grows )
-            : i fit / room ( __lm_xc_per x )
+            : i fit0 / room ( __lm_xc_per x )
+            : i fit ? > mib 0 fit0 ( __lm_xc_lending m x fit0 all grows )
             ? ( _lm_verbose ) {
                 : String fm ( string_from `[nurllama] experts beside an MTP block: about ` )
                 ( string_push_int fm fit ) ( string_push_str fm ` of ` ) ( string_push_int fm all )
@@ -5755,7 +5783,7 @@ $ `stdlib/core/slice.nu`
         ^ @ !v String { F ( string_from `nurllama: NURLLAMA_EXPERT_CACHE / NURLLAMA_EXPERT_SLOTS stream the routed experts through one device's cache, and a model split across devices keeps them whole on their layers' devices — unset them, or run this model on one device (--gpus N)` ) }
     } {}
     ? > mib 0 { = budget * mib 1048576 } {}
-    : i slots ( __lm_xc_slots x all budget forced )
+    : ~ i slots ( __lm_xc_slots x all budget forced )
     ? > forced 0 {} {
         // they all fit: up whole, as any weight (EXL3 still per expert) —
         // across a split always, each layer's on its own device (the split
@@ -5779,6 +5807,7 @@ $ `stdlib/core/slice.nu`
         ? ( __lm_split m ) {
             ^ @ !v String { F ( string_from `nurllama: a model split across devices keeps its routed experts whole on their layers' devices — EXL3 experts and NURLLAMA_EXPERT_CACHE stream through one device's cache; run this model on one device (--gpus N)` ) }
         } {}
+        ? == mib 0 { = slots ( __lm_xc_lending m x slots all . m ctx_grow ) } {}
         ? < slots . m n_expert_used {
             : String msg ( string_from `nurllama: the device has room for ` )
             ( string_push_int msg slots )
@@ -10257,6 +10286,111 @@ $ `stdlib/core/slice.nu`
     ^ ( gk_buf_ok . m lm_store )
 }
 
+// ── memory lent to others ───────────────────────────────────────────────
+
+// Where buffers of need[k] floats go in the cache's last `r` slots: for each
+// the block and the float it starts at, two numbers; empty when they do not
+// fit. Each goes where most is left.
+@ __lm_lend_lay LlmImpl m ( Vec i ) need i r → ( Vec i ) {
+    : ( Vec i ) at ( vec_new [i] )
+    : ( Vec i ) left ( vec_new [i] )
+    : ( Vec i ) out ( vec_new [i] )
+    : ~ i p 0
+    ~ < p . m xp_np {
+        : i a ( __lm_line / + * - . . m xc slots r ( vec_at [i] . . m xc stride p ) 3 4 )
+        ( vec_push [i] at a )
+        ( vec_push [i] left - ( gk_buf_len ( vec_at [GkBuf] . . m xc pool p ) ) a )
+        = p + p 1
+    }
+    : ~ i k 0
+    ~ < k ( vec_len [i] need ) {
+        : i nf ( __lm_line ( vec_at [i] need k ) )
+        : ~ i q 0
+        = p 1
+        ~ < p . m xp_np { ? > ( vec_at [i] left p ) ( vec_at [i] left q ) { = q p } {} = p + p 1 }
+        ? > nf ( vec_at [i] left q ) { ^ ( vec_new [i] ) } {}
+        ( vec_push [i] out q ) ( vec_push [i] out ( vec_at [i] at q ) )
+        ( vec_set [i] at q + ( vec_at [i] at q ) nf )
+        ( vec_set [i] left q - ( vec_at [i] left q ) nf )
+        = k + k 1
+    }
+    ^ out
+}
+
+// The cache's last slots given up for such buffers, as few as hold them, and
+// where each is; empty, and nothing given up, when the model streams no
+// experts, they cannot spare as much, or the device failed.
+@ __lm_lend inout LlmImpl m ( Vec i ) need → ( Vec i ) {
+    : ~ ( Vec i ) lay ( vec_new [i] )
+    ? | | ! . . m xc on ( __lm_split m ) == 0 ( vec_len [GkBuf] . . m xc pool ) { ^ lay } {}
+    : b _s ( gk_sync . m kit )
+    ( __lm_store_drop m )
+    // (the fewest slots they fit in: from what their bytes ask for)
+    : ~ i sum 0
+    : ~ i k 0
+    ~ < k ( vec_len [i] need ) { = sum + sum * 4 ( vec_at [i] need k ) = k + k 1 }
+    : ~ i per 0
+    = k 0
+    ~ < k . m xp_np { = per + per ( vec_at [i] . . m xc stride k ) = k + k 1 }
+    : i most ( __lm_store_most m )
+    : ~ i r + / sum per 1
+    ~ & == 0 ( vec_len [i] lay ) <= r most {
+        = lay ( __lm_lend_lay m need r )
+        ? == 0 ( vec_len [i] lay ) { = r + r 1 } {}
+    }
+    ? == 0 ( vec_len [i] lay ) { ^ lay } {}
+    : i n . . m xc slots
+    ( __lm_ram_size m * . m n_moe . m n_expert r )
+    ? ( __lm_xc_lend m - n r n ) {} { ^ ( vec_new [i] ) }
+    = . . m xc tail r
+    ? ( _lm_verbose ) {
+        : String vm ( string_from `[nurllama] ` )
+        ( string_push_int vm r )
+        ( string_push_str vm ` expert slots lent: ` )
+        ( string_push_int vm / sum 1048576 )
+        ( string_push_str vm ` MiB` )
+        ( nurl_eprintln ( string_data vm ) )
+    } {}
+    ^ lay
+}
+
+@ __lm_lent LlmImpl m ( Vec i ) need ( Vec i ) lay → ( Vec GkBuf ) {
+    : ( Vec GkBuf ) out ( vec_new [GkBuf] )
+    : ~ i k 0
+    ~ < k ( vec_len [i] need ) {
+        ( vec_push [GkBuf] out ( gk_buf_view ( vec_at [GkBuf] . . m xc pool ( vec_at [i] lay * 2 k ) ) ( vec_at [i] lay + * 2 k 1 ) ( vec_at [i] need k ) ) )
+        = k + k 1
+    }
+    ^ out
+}
+
+// Device memory for somebody else for a while (a vision tower's work,
+// vision.nu): a buffer of need[k] floats for every k, from the end of the
+// expert cache, as a prompt's residuals have it — the experts there move into
+// colder slots or to RAM. None when the model streams no experts or they
+// cannot spare as much. llm_lend_back ends it, and an evaluation would: the
+// caller keeps the model to itself between the two.
+@ llm_lend Llm h ( Vec i ) need → ( Vec GkBuf ) {
+    ? == 0 ( vec_len [i] need ) { ^ ( vec_new [GkBuf] ) } {}
+    : ~ ( Vec i ) lay ( vec_new [i] )
+    ( __lm_with h \ inout LlmImpl m → v { = lay ( __lm_lend m need ) } )
+    ? == 0 ( vec_len [i] lay ) { ^ ( vec_new [GkBuf] ) } {}
+    : i _g ( locked_take [i] g_lm_gpu )
+    : ( Vec GkBuf ) r ( locked_apply [LlmImpl ( Vec GkBuf )] . h l \ inout LlmImpl m → ( Vec GkBuf ) { ^ ( __lm_lent m need lay ) } )
+    ( locked_restore [i] g_lm_gpu 0 )
+    ^ r
+}
+
+// The buffers are the cache's again.
+@ llm_lend_back Llm h sink ( Vec GkBuf ) lent → v {
+    ? == 0 ( vec_len [GkBuf] lent ) { ^ } {}
+    ( __lm_with h \ inout LlmImpl m → v {
+        // (what the borrower launched is over before an expert goes there)
+        : b _s ( gk_sync . m kit )
+        ( __lm_store_drop m )
+    } )
+}
+
 @ __lm_store_on LlmImpl m → b { ^ | > . . m xc tail 0 ( gk_buf_ok . m lm_store ) }
 
 @ __lm_store_drop inout LlmImpl m → v {
@@ -10915,14 +11049,17 @@ $ `stdlib/core/slice.nu`
         : GkBuf tof ( gk_buf_view . . . m xc flow tab + + t0 ne 1 + ne 1 )
         : GkBuf slt ( gk_buf_view . . . m xc flow tab + + t0 * 2 ne 2 ne )
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+        : ~ b acted F
         : ~ i k 0
         ~ < k - nw 1 {
             : LmW w ( vec_at [LmW] pws k )
             : GkBuf y ? & == nw 3 == k 0 ( mem_dup . m moe_gate ) ( mem_dup . m moe_up )
-            = ok & ok ( lk_gemm_experts_rd kit T . w w x d y ff perm seg tof slt ff d K tiles ne p )
+            // (a gateless expert's activation on the way out)
+            = acted & == nw 2 ( lk_gemm_experts_rd_act kit . . m nc lim . w w x d y ff perm seg tof slt ff d K tiles ne p )
+            ? acted {} { = ok & ok ( lk_gemm_experts_rd kit T . w w x d y ff perm seg tof slt ff d K tiles ne p ) }
             = k + k 1
         }
-        = ok & ok ( __lm_xp_actn m * n ff p )
+        ? acted {} { = ok & ok ( __lm_xp_actn m * n ff p ) }
         : LmW wd ( vec_at [LmW] pws - nw 1 )
         = ok & ok ( lk_gemm_experts_rd kit F . wd w ( __lm_xp_hid m ) ff . . . m xc flow down d perm seg tof slt d ff 1 tiles ne p )
         = ok & ok ( lk_run p )

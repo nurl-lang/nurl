@@ -273,7 +273,8 @@ class Reader:
                 self.prog.unclonable.add(name)
             # (a handle over one payload: the ones listed, and any other
             # library handle with one type argument - a guard, a pool)
-            if len(info.targs) == 1 and (info.base in HANDLES_OF_ONE or info.cls == 0):
+            if len(info.targs) == 1 and (info.base in HANDLES_OF_ONE
+                                         or info.cls == 0 and not self.plain_pair(info)):
                 # a handle over one payload: `*` is the payload
                 self.prog.handle_elem[name] = self.conv(info.targs[0])
                 if info.base in SHARED_HANDLES:
@@ -289,6 +290,14 @@ class Reader:
                 self.prog.structs[name] = [(self.conv(ft), fn) for fn, ft in info.fields]
             return ("named", name, ())
         return ("i",)
+
+    def plain_pair(self, info):
+        # a library struct that is no handle: the payload itself beside numbers
+        # and Strings (`DictEntry V`: a key, a link, a value)
+        fts = [ft for _, ft in info.fields]
+        pay = info.targs[0]
+        return pay in fts and len(fts) > 1 and all(
+            ft == pay or ft == "%String" or ft in SCALAR_NAMES for ft in fts)
 
     # -- one function ----------------------------------------------------
     def operand(self, tok, fn):
