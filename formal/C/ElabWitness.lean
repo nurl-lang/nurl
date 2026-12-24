@@ -1162,6 +1162,35 @@ example : tyR [] [] tyFuel [] (enc "{ i1, i64, %Vec__i64 }") = some (.sum (.vec 
 example : tyR [] [] tyFuel [] (enc "{ i1, i64, %Vec__i64 }") ≠ some (.sum .int (.vec .int)) := by
   decide +kernel
 
+/-! ### Witnesses (the host by number, AGORA-1615) -/
+
+/-- A program over one Vec `v` (`v1`) and a call of the host. -/
+def irHost (op : List String) : SIR :=
+  irM vsVec (bodyVec ++ [["eval", "call"] ++ op, ["ret", "c"]]) []
+
+/-- The kernel's term for `host_accept`, which writes over a Vec: an element
+    of it (`v`, slot 2), whichever, becomes any number (slot 3) through a
+    borrow (slot 4); its length stays. The listener's number is untracked
+    here, and so is the answer. -/
+def pHost : Prog := [
+  { params := [], resTy := .int, resOwn := false, lends := [], rholds := [], outHolds := [],
+    body := .block (.seq (.letv 2 (.new .int) (.letv 3 (.expr .any)
+      (.seq (.letv 4 (.borrow 2) (.edit false 4 (.set .any 3))) (.assign 0 (.expr .any))))) (.exit 0)),
+    nvars := 6 }]
+example : elabS (irHost ["host_accept", "2", "c", "v1"]) = some (pHost, .letcall 0 0 [] .skip) :=
+  elabLIs_sound _ _ _ (by decide +kernel)
+
+example : (elabS (irHost ["host_udp_reply", "3", "c", "v1", "v1"])).isSome := by decide +kernel
+example : (elabS (irHost ["host_random", "0"])).isSome := by decide +kernel
+/-- Refused as the translator refuses them: another count of operands, a
+    number where a Vec belongs, and a name of the family that is none of its
+    calls. -/
+example : (elabS (irHost ["host_accept", "1", "c"])).isNone := by decide +kernel
+example : (elabS (irHost ["host_accept", "3", "c", "v1", "c"])).isNone := by decide +kernel
+example : (elabS (irHost ["host_accept", "2", "c", "c"])).isNone := by decide +kernel
+example : (elabS (irHost ["host_acceptt", "2", "c", "v1"])).isNone := by decide +kernel
+example : (elabS (irHost ["host_udp_send", "2", "c", "v1"])).isNone := by decide +kernel
+
 /-! ### Conditional stub elaboration witness (AGORA-1036) -/
 
 def irCondW : SIR := [

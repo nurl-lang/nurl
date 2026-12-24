@@ -134,6 +134,12 @@ one() {
         http_response_recycle|http_server_drain|net_listen_opts|fdlimit_accept)
             echo "SKIP $name (pins the host kernel's TCP)"; return 0 ;;
     esac
+    # stdlib/std/hostio.nu is the host kernel's sockets, files, signals and
+    # users by number (runtime_ffi.c §21b); this runtime has none of them.
+    case "$name" in
+        hostio_basic)
+            echo "SKIP $name (pins the host kernel's sockets by number)"; return 0 ;;
+    esac
     # A deadline against a peer that never answers: the NURL socket layer
     # sees that nothing can ever make the wait succeed (loopback only, no
     # runnable coroutine) and fails it AT ONCE — by design, see

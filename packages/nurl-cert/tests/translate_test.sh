@@ -402,6 +402,37 @@ awk '/^fn\tmain\t/{m=1} m && /^let [0-9]* call canvas_open 2 / && !d {$5 = "1"; 
     "$TMP/host.core" > "$TMP/host3.core"
 expect_unsupported "canvas_open of one operand" "$TMP/host3.core" "call of canvas_open, not in the program"
 
+echo "== 1a2b. the host by number (stdlib/std/hostio.nu, AGORA-1615)"
+# A call's numbers are read, a text's or a Vec's length is read, a Vec the
+# host writes over is changed through a borrow, its length as it was; the
+# answer is an untracked number.
+cat > "$TMP/hio.nu" <<'NU'
+$ `stdlib/core/vec.nu`
+$ `stdlib/std/hostio.nu`
+@ step i sk ( Vec u ) buf ( Vec i ) lens ( Vec u ) peers → i {
+    : i n ( host_udp_recv sk buf 512 lens peers )
+    ^ ? > n 0 ( host_udp_reply sk buf lens ) 0
+}
+@ main → i {
+    : ( Vec u ) buf ( vec_new [u] )
+    : ( Vec i ) lens ( vec_new [i] )
+    : ( Vec u ) peers ( vec_new [u] )
+    : i sk ( host_udp_open `127.0.0.1` 0 F )
+    ^ ( step sk buf lens peers )
+}
+NU
+"$NURLC" --emit-core "$TMP/hio.nu" > "$TMP/hio.core" 2> /dev/null || bad "hio: nurlc --emit-core"
+rc=$(tl "$TMP/hio.core")
+if [ "$rc" = 0 ] && [ "$(grep -o '(\.edit false [0-9]* (\.set \.any [0-9]*))' "$TMP/out" | wc -l)" = 3 ] \
+    && [ "$(grep -o '(\.expr (\.len ' "$TMP/out" | wc -l)" = 2 ]; then
+    ok "a batch received is three Vecs changed through borrows, one answered two lengths read"
+else bad "a batch received is three Vecs changed through borrows, one answered two lengths read (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
+awk '/^fn\tstep\t/{m=1} m && /call host_udp_recv 5 / && !d {sub(/host_udp_recv 5 /, "host_udp_recv 4 "); NF = NF - 1; print; d=1; next} {print}' \
+    "$TMP/hio.core" > "$TMP/hio2.core"
+expect_unsupported "host_udp_recv of four operands" "$TMP/hio2.core" "call of host_udp_recv, not in the program"
+sed 's/call host_udp_reply 3 /call host_udp_send 3 /' "$TMP/hio.core" > "$TMP/hio3.core"
+expect_unsupported "a host call that is none of the module's" "$TMP/hio3.core" "call of host_udp_send, not in the program"
+
 echo "== 1a3. data enums (AGORA-1187)"
 # A data enum is its variants' payloads in sums nested to the right: a
 # literal `inl`/`inr`, a match `isl` down the chain, a payload lent

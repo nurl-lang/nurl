@@ -464,6 +464,24 @@ Its `quick` input smoke-tests the harness at one repetition per cell and
 publishes nothing; its `scale` input runs the suite at xN and publishes
 `WASMRESULTS-xN.md` beside the x1 report.
 
+## Two builds of the runtime — `nwasm_ab.py`
+
+[`nwasm_ab.py`](nwasm_ab.py) runs several builds of `packages/nwasm`, and
+wasmtime, on the suite's wasm modules, interleaved on one host, and prints
+the least CPU time of each cell beside its ratio to the first engine's.
+
+```bash
+python3 bench/nwasm_ab.py --engine base=/tmp/nwasm-main --engine new=/tmp/nwasm --wasmtime
+python3 bench/nwasm_ab.py --engine t8=/tmp/nwasm --engine t7=NURL_NWASM_RJIT=0:/tmp/nwasm --rows sieve,fib
+```
+
+A code generator's change can gain on one CPU family and lose on another: a
+value that is stored and read back costs seven or eight cycles on AMD's Zen 3
+to 5 and next to nothing on a Sapphire Rapids. The `nwasm` workflow therefore
+measures on GitHub's own runners when it is started by hand with
+`compare_with` set to a branch: the two builds and wasmtime, one table for each
+runner it was given, with the runner's CPU above it.
+
 ## Beyond wall clock
 
 [`perfstat.sh`](perfstat.sh) builds the NURL binaries and reports
