@@ -374,7 +374,7 @@ IFS=$'\n' names=($(printf '%s\n' "${names[@]}" | LC_ALL=C sort)); unset IFS
 # the shards close in size and cost, and the n shards together are
 # exactly the unsharded set — no test can fall between two of them.
 if [[ -n "${NURL_SAN_SHARD:-}" ]]; then
-    if [[ ! "$NURL_SAN_SHARD" =~ ^([0-9]+)/([0-9]+)$ ]] \
+    if [[ ! "$NURL_SAN_SHARD" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] \
         || (( BASH_REMATCH[2] < 1 || BASH_REMATCH[1] < 1 || BASH_REMATCH[1] > BASH_REMATCH[2] )); then
         echo "ERROR: NURL_SAN_SHARD must be i/n with 1 <= i <= n (got '$NURL_SAN_SHARD')" >&2; exit 2
     fi

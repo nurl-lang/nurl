@@ -111272,7 +111272,8 @@ unsafe @ str_has_index s list i k → b {
         : ~ s al ( nurl_sym_get2 syms uptr `__alias` )
         ~ != 0 ( nurl_str_len al ) {
             : s w ( str_first_word al ) = al ( str_skip_word al )
-            ? != 0 ( nurl_sym_len2 syms w `__pname` ) { ( mem_udrop_alias_lend syms cg uptr `` ) }
+            // (…nor from under a second name of a `sink` parameter: its own.)
+            ? & != 0 ( nurl_sym_len2 syms w `__pname` ) ! ( __param_owned_slot syms w ) { ( mem_udrop_alias_lend syms cg uptr `` ) }
             // (Not the whole the cursor's value is part of: __part_src.)
             { ? ( __src_keeps syms uptr w ) {} { ( mem_cursor_src_goes syms cg uptr w own0 givers kflag ) } }
         }
