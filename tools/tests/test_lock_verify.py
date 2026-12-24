@@ -35,16 +35,25 @@ class LockVerifyTest(unittest.TestCase):
         self.expect(1, 'missing: b', LOCK % ('a', '1.0.0') + LOCK % ('b', '1.0.0'), {'a': MANIFEST % ('a', '1.0.0')})
         self.expect(1, 'unexpected: b', LOCK % ('a', '1.0.0'), {'a': MANIFEST % ('a', '1.0.0'), 'b': None})
         self.expect(1, 'no nurl.lock', None, {})
+        self.expect(0, 'nurl.lock matches deps/', 'version = 1\n', {})
 
     def test_unreadable_manifest(self):
         for text, why in ((MANIFEST % ('a', '1.0.0') + 'description = "x\\u0000y"\n', 'ManifestBadShape'),
                           ('[package\n', 'ManifestParseFailed'), ('', 'ManifestReadFailed'), ('[package]\nname = "a"\n', 'ManifestMissingVersion')):
             self.expect(1, 'unreadable: deps/a/nurl.toml (%s)' % why, LOCK % ('a', '1.0.0'), {'a': text})
+            self.expect(1, 'unreadable: deps/a/nurl.toml (%s)' % why, '[[package]]\nname = "a"\n', {'a': text})
+        self.expect(1, 'unreadable: deps/a/nurl.toml (ManifestReadFailed)', LOCK % ('a', '1.0.0'), {'a': None})
 
     def test_unreadable_lock(self):
         # (`"1.0.0\0x"` read as a C string is the version that is there)
-        for lock, why in ((LOCK % ('a', '1.0.0\\u0000x'), 'LockBadShape'), ('package = 1\n', 'LockBadShape'), ('[[package\n', 'LockParseFailed')):
+        # (and an empty file is a write that did not finish)
+        for lock, why in (('', 'LockReadFailed'), (LOCK % ('a', '1.0.0') + '\0' + LOCK % ('b', '1.0.0'), 'LockBadShape'),
+                          (LOCK % ('a', '1.0.0\\u0000x'), 'LockBadShape'), ('package = 1\n', 'LockBadShape'), ('[[package\n', 'LockParseFailed')):
             self.expect(1, 'cannot read nurl.lock: ' + why, lock, {'a': MANIFEST % ('a', '1.0.0')})
+
+    def test_incomplete_entry(self):
+        self.expect(1, 'nameless', LOCK % ('a', '1.0.0') + '[[package]]\nversion = "1.0.0"\n', {'a': MANIFEST % ('a', '1.0.0')})
+        self.expect(1, 'version drift: a lock= deps=1.0.0', '[[package]]\nname = "a"\n', {'a': MANIFEST % ('a', '1.0.0')})
 
 
 if __name__ == '__main__':

@@ -1770,11 +1770,15 @@ unsafe @ __update_candidate Manifest m Dep d → !String i {
             // inline against deps/<name>/nurl.toml.
             : ( Vec String ) expected ( vec_new [String] )
             ~ pkg locked {
-                ? > ( string_len . pkg name ) 0 {
+                ? == ( string_len . pkg name ) 0 {
+                    ( nurl_eprintln `  nameless: a [[package]] of nurl.lock has no name` )
+                    = rc 1
+                } {
                     : String mfpath ( string_from `deps/` )
                     ( string_push_str mfpath ( string_data . pkg name ) )
-                    ( string_push_str mfpath `/nurl.toml` )
-                    ? & > ( string_len . pkg version ) 0 ( file_exists ( string_data mfpath ) ) {
+                    // (One that is not there is missing, below.)
+                    ? ( file_exists ( string_data mfpath ) ) {
+                        ( string_push_str mfpath `/nurl.toml` )
                         ?? ( manifest_load ( string_data mfpath ) ) {
                             T m → {
                                 ? ! ( string_eq . pkg version . m version ) {
@@ -1799,7 +1803,7 @@ unsafe @ __update_candidate Manifest m Dep d → !String i {
                         }
                     } {}
                     ( vec_push [String] expected ( string_clone . pkg name ) )
-                } {}
+                }
             }
 
             // Collect actual entries from deps/.

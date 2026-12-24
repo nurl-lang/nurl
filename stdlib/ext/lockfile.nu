@@ -49,7 +49,7 @@ $ `stdlib/std/fs.nu`
 
 : | LockErr {
     LockParseFailed  // TOML didn't parse
-    LockReadFailed  // file couldn't be read
+    LockReadFailed  // the file could not be read, or is empty
     LockBadShape  // `package` present but not an array-of-tables, or a text holds a zero byte
 }
 
@@ -199,8 +199,12 @@ $ `stdlib/std/fs.nu`
     ?? ( read_file path ) {
         F _ → { ^ @ !( Vec LockPkg ) LockErr { F LockReadFailed } }
         T text → {
-            : !( Vec LockPkg ) LockErr result ( lock_parse ( string_data text ) )
-            ^ result
+            // (Every lockfile begins with its format line: an empty one is a
+            // write that did not finish, not a list of no packages. And the
+            // parser reads up to a zero byte.)
+            ? == ( string_len text ) 0 { ^ @ !( Vec LockPkg ) LockErr { F LockReadFailed } } {}
+            ? != ( string_len text ) ( nurl_str_len ( string_data text ) ) { ^ @ !( Vec LockPkg ) LockErr { F LockBadShape } } {}
+            ^ ( lock_parse ( string_data text ) )
         }
     }
 }
