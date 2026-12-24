@@ -719,8 +719,7 @@ jobs, with `NURL_QEMU_SKIP_APPLIANCE=1` leaving `wasmc_gate.sh` and
 need those hosts.
 
 The Linux jobs run inside a pre-baked container
-(`ghcr.io/nurl-lang/ci:ubuntu24-<date>`, a copy of `nurllang/ci` on Docker
-Hub, built from
+(`nurllang/ci:ubuntu24-<date>`, built from
 [`containers/ci/Dockerfile`](../containers/ci/Dockerfile)) with clang/LLVM,
 the FFI dev libraries, qemu + grub, gdb, zstd and the zig toolchain already
 installed, so no CI run reaches the Ubuntu package mirror or ziglang.org.
