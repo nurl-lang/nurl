@@ -4942,7 +4942,6 @@ unsafe @ note_unsafe_item s pos s what → v {
 // as the handle - drop glue, `__dropif`, clone and trace hooks, the borrow
 // rules (AGORA-1192). Read by __vec_sp.
 : ~ i g_own_vec 0
-: ~ i g_own_box 0  // …and a `Box`
 // Whether this function's walk has recorded any view dependency
 // (bck_dep_add), and statement `vpass` rows pending (bck_stash_vpass).
 : ~ i g_bck_has_deps 0
@@ -14912,6 +14911,12 @@ unsafe @ eng_keep_fn → v {
     = g_et_vo ( wv_new ) = g_et_vx ( im_new )
 }
 
+// The names of library types the engine reads by what they are.
+@ __etn_known i n → b {
+    ^ | | | | | | | | | | == n g_etn_String == n g_etn_Vec == n g_etn_Box == n g_etn_Rc == n g_etn_Arc == n g_etn_Shared
+    == n g_etn_Channel == n g_etn_Locked == n g_etn_RwLocked == n g_etn_Deque == n g_etn_Set
+}
+
 @ __et_scalar_name i n → b {
     ^ | | | | | | | | | | | | == n g_etn_i64 == n g_etn_i1 == n g_etn_double == n g_etn_float == n g_etn_void == n g_etn_empty == n g_etn_i8 == n g_etn_u8 == n g_etn_i16 == n g_etn_i32 == n g_etn_u16 == n g_etn_u32 == n g_etn_u64
 }
@@ -15054,20 +15059,24 @@ unsafe @ eng_keep_fn → v {
     : ~ s arg ( __inst_targ ty 0 )
     ~ != 0 ( nurl_str_len arg ) { = ac + ac 1 = arg ( __inst_targ ty ac ) }
     : i a0 ? > ac 0 ( et_of ( __core_in ( nurl_llty ( __inst_targ ty 0 ) ) ) ) ET_NONE
-    ? & == base g_etn_String == ac 0 { ( wv_put g_et + * t ET_W ET_KIND EK_STRING ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
-    ? && == base g_etn_Vec && == ac 1 == 0 g_own_vec { ( wv_put g_et + * t ET_W ET_KIND EK_VEC ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
-    ? && == base g_etn_Box && == ac 1 == 0 g_own_box { ( wv_put g_et + * t ET_W ET_KIND EK_BOX ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
+    // (A name the engine knows stands for the library's type, where a file of the
+    // library's declared it: a program's own `String`, `Box` or `Rc` is a struct
+    // like any other - AGORA-1740.)
+    : b lib && ( __etn_known base ) ( __ty_std_named ty ( __lty_base_name ty ) )
+    ? && == base g_etn_String && == ac 0 lib { ( wv_put g_et + * t ET_W ET_KIND EK_STRING ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
+    ? && == base g_etn_Vec && == ac 1 lib { ( wv_put g_et + * t ET_W ET_KIND EK_VEC ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
+    ? && == base g_etn_Box && == ac 1 lib { ( wv_put g_et + * t ET_W ET_KIND EK_BOX ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
     ? & == base g_etn_Slice == ac 1 { ( wv_put g_et + * t ET_W ET_KIND EK_SLICE ) ( wv_put g_et + * t ET_W ET_E1 a0 ) ( wv_put g_et + * t ET_W ET_FLAGS flags ) ^ t } {}
     ( wv_put g_et + * t ET_W ET_KIND EK_NAMED )
     ? & != 0 g_frozen_impls ( __thr_marked `Frozen##` ty ( __lty_base_name ty ) ) { = flags | flags ETF_FROZEN } {}
-    : b shared | | == base g_etn_Rc == base g_etn_Arc == base g_etn_Shared
-    : b of_one | | | | | shared == base g_etn_Channel == base g_etn_Locked == base g_etn_RwLocked == base g_etn_Deque == base g_etn_Set
+    : b shared & lib | | == base g_etn_Rc == base g_etn_Arc == base g_etn_Shared
+    : b of_one | shared & lib | | | | == base g_etn_Channel == base g_etn_Locked == base g_etn_RwLocked == base g_etn_Deque == base g_etn_Set
     ? & == ac 1 | of_one & == 0 ( et_at t ET_CLS ) ! ( __et_plain_pair t ty ) {
         // a handle over one payload: `*` is the payload
         ( wv_put g_et + * t ET_W ET_E1 a0 )
         = flags | flags ETF_HANDLE
         ? shared { = flags | flags ETF_SHARED } {}
-        ? == base g_etn_Arc { = flags | flags ETF_ARC } {}
+        ? & lib == base g_etn_Arc { = flags | flags ETF_ARC } {}
     } {
         ? != 0 ( et_at t ET_V_N ) { = flags | flags ETF_ENUM } {
             ? != 0 nf { = flags | flags ETF_STRUCT } {}
@@ -75783,15 +75792,12 @@ unsafe @ bck_stash_move s name i line s cause → v {
 // `Vec` is the library's? Asked by the file's canonical key against the
 // selected root's (__trust_key, as bck_trusted_file asks): a path the file
 // was read by - a link to it, `..` in it - names the same file.
-@ __core_vec_file s f → b { ^ ( __core_file f `core/vec.nu` ) }
-
-// Is `f` the standard library's file `name` (its path below the library's root)?
-@ __core_file s f s name → b {
+@ __core_vec_file s f → b {
     ? ! ( bck_trusted_file f ) { ^ F } {}
     // (g_trust_roots: the root's key, `/` and `\n`, set by bck_trusted_file)
     : i rn ( nurl_str_find g_trust_roots `\n` )
     ? < rn 0 { ^ F } {}
-    ^ ( __trust_key_eq ( __trust_key f ) ( nurl_str_cat ( nurl_str_slice g_trust_roots 0 rn ) name ) )
+    ^ ( __trust_key_eq ( __trust_key f ) ( nurl_str_cat ( nurl_str_slice g_trust_roots 0 rn ) `core/vec.nu` ) )
 }
 
 @ __ty_std_named s ty s name → b {
@@ -143476,9 +143482,6 @@ unsafe @ priv_resolve i lex i syms s fname → s {
                                             // (a generic `Vec` of the program's own:
                                             // no instance is the library's, __vec_sp)
                                             ? & ( seq name `Vec` ) ! ( __core_vec_file ( nurl_lex_filename lex ) ) { = g_own_vec 1 } {}
-                                            // (…nor a `Box`: the engine reads the
-                                            // library's by what it is, et_of)
-                                            ? & ( seq name `Box` ) ! ( __core_file ( nurl_lex_filename lex ) `core/box.nu` ) { = g_own_box 1 } {}
                                             ( __scan_template_decl lex T )
                                         }
                                     }

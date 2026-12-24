@@ -31,11 +31,12 @@
   that has no copy, a second name of the parameter, `: H y a` or `= z a`, took the
   caller's value over, and `^ ( id a )`, `^ ? c y ( mk )` or `= a ( mk )  ^ a` said
   that the result was the caller's own: the value was released twice.
-- **A program with a generic `Box` of its own is checked** (AGORA-1740), and so is
-  one that reads a slice's `ptr`. The ownership check took that `Box` for the
-  library's, gave the whole module up, and what it had not judged was compiled:
-  a use after a move or after a release anywhere in it was not found. A module
-  that the check cannot read is an error now.
+- **A program with a type of its own called `String` or `Box` is checked**
+  (AGORA-1740), and so is one that reads a slice's `ptr`. The ownership check took
+  such a type for the library's, could not read its fields, gave the whole module
+  up, and what it had not judged was compiled: a use after a move or after a
+  release anywhere in it was not found. A module that the check cannot read is an
+  error now.
 - **A lend is not silently a copy** (AGORA-1577). `: Bx b p  ^ . b v`,
   `^ ? c ( id b ) y`, `: String s ( vec_at [String] v 0 )  ^ s` and their like
   handed back a copy where `^ . p v` lends, so what the caller changed through

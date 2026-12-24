@@ -232,7 +232,7 @@ class Reader:
             return self.conv_memo[t]
         info = self.types.get(t)
         if (t.startswith("%") and not t.endswith("*") and info is not None
-                and not (info.base == "String" and not info.targs)
+                and not (info.base == "String" and not info.targs and self.librarys(info))
                 and not (info.base in ("Vec", "Box", "Slice") and len(info.targs) == 1 and self.librarys(info))):
             # a struct, an enum or a handle that holds itself meets itself
             # on the way down: by its name, which is what it will be. (A
@@ -250,9 +250,10 @@ class Reader:
 
     @staticmethod
     def librarys(info):
-        """Is a type named `Vec` or `Box` the library's, by the one field that has?
-        A program's own of that name is a struct like any other (AGORA-1740)."""
-        field = {"Vec": "ctl", "Box": "ptr"}.get(info.base)
+        """Is a type named `String`, `Vec` or `Box` the library's, by the one field
+        that has? A program's own of that name is a struct like any other
+        (AGORA-1740)."""
+        field = {"String": "ctl", "Vec": "ctl", "Box": "ptr"}.get(info.base)
         return field is None or [n for n, _ in info.fields] == [field]
 
     def conv1(self, t):
@@ -279,7 +280,7 @@ class Reader:
             name = t[1:]
             if info is None:
                 return ("named", name, ())
-            if info.base == "String" and not info.targs:
+            if info.base == "String" and not info.targs and self.librarys(info):
                 return ("String",)
             if info.base == "Vec" and len(info.targs) == 1 and self.librarys(info):
                 return ("vec", self.conv(info.targs[0]))
