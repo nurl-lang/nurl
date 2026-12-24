@@ -37,7 +37,29 @@ $ `stdlib/core/string.nu`
     ( want sum 0 `nothing dropped yet` )
 }
 
+// …and an enum of numbers by its variant and all of them: 'keep' may hold the
+// other field's.
+: | E { One i Two i i }
+
+% Drop E { @ drop E e → v { = sum + sum ?? e { One x → x Two x y → + x y } } }
+
+: Pair { E a E b }
+
+@ enums b c → v {
+    : ~ Pair h @ Pair { @ E { One 1 } @ E { Two 10 20 } }
+    : E keep ? c . h a . h b
+    = . h b @ E { Two 100 200 }
+    ( want ?? keep { One x → x Two x y → + x y } ? c 1 30 `the enum kept` )
+    ( want sum ? c 30 0 `the enum replaced` )
+}
+
 @ main → i {
+    ( enums T )
+    ( want sum 331 `an enum of the other field` )
+    = sum 0
+    ( enums F )
+    ( want sum 331 `an enum of the field replaced` )
+    = sum 0
     ( f T T )
     ( want sum 33 `read out of the field` )
     = sum 0

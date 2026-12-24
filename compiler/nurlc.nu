@@ -63849,6 +63849,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 }
 
 @ __select_key i cg s c s a s b → s {
+    ? ( seq c `true` ) { ^ ( nurl_str_cat a `` ) } {}
     : s r ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = select i1 ` ) ( nurl_print c ) ( nurl_print `, i8* ` ) ( nurl_print a ) ( nurl_print `, i8* ` ) ( nurl_print b ) ( nurl_print `\n` )
     ^ r
@@ -65084,6 +65085,8 @@ unsafe @ __src_has_raw_ptr s text → b {
 // taken for lent after a lending call and leaked (agora #687).
 @ mem_udrop_bind_flag i syms i cg s ptr s vty i rhs_tt s rhs_val s rhs_borrow s rhs_reg → v {
     ( __llocal_note syms ptr rhs_tt rhs_val )
+    // (What a call lent it before is past: __fs_take_cond.)
+    ? != 0 ( nurl_sym_len2 syms ptr `__lentcopy` ) { ( nurl_sym_def syms ( nurl_str_cat ptr `__lentcopy` ) `` ) } {}
     // (A payload matched out of an option field, `?? . r o { T x → = out x }`:
     // it leaves a struct that is dropped before this binding, as `= out . r
     // name` does; of one that outlives it, this binding views it.)
@@ -131636,7 +131639,19 @@ unsafe @ __jpb_note i cg s up s bit → v {
     // (An enum is only ever changed whole: by what its variant owns.)
     ? || || || ( seq ty `%String` ) != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%dyn.` ) != 0 ( nurl_sym_len2 g_root_syms nm `__variants` ) {
         : s ka ( __own_key cg ty a )
-        ? || == 0 ( nurl_str_len ka ) ( seq ka `null` ) { ^ ( nurl_str_cat `` `` ) } {}
+        ? || == 0 ( nurl_str_len ka ) ( seq ka `null` ) {
+            // (…or, where no pointer tells, by its variant and all its slots:
+            // two enums of numbers under a `% Drop` are two values.)
+            ? == 0 ( nurl_sym_len2 g_root_syms nm `__variants` ) { ^ ( nurl_str_cat `` `` ) } {}
+            : i slots + 1 ( nurl_str_to_int ( nurl_sym_get2 g_root_syms nm `__max_payloads` ) )
+            : ~ s same ( __icmp_eq cg `i64` ( __part_of cg ll a 0 ) ( __part_of cg ll b 0 ) )
+            : ~ i k 1
+            ~ < k slots {
+                = same ( __and_i1 cg same ( __icmp_eq cg `i64` ( __part_of cg ll a k ) ( __part_of cg ll b k ) ) )
+                = k + k 1
+            }
+            ^ same
+        } {}
         ^ ( __icmp_eq cg `i8*` ka ( __own_key cg ty b ) )
     } {}
     : b own || || all ( __nc_drop_ty ty ) ( __is_libh ty )
