@@ -27,6 +27,8 @@ $ `stdlib/std/arc.nu`
 : i PG_NUMERIC 1700
 : i PG_UUID 2950
 : i PG_JSONB 3802
+: i PG_TIMESTAMPTZS 1185  // timestamptz[]
+: i PG_UUIDS 2951  // uuid[]
 
 // Microseconds and days between the Unix epoch and PostgreSQL's
 // (2000-01-01), the origin of its binary date and timestamp.
