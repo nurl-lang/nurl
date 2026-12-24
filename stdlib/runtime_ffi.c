@@ -7686,8 +7686,9 @@ long long nurl_host_close(long long id) {
 /* Wait until one of the first `count` numbers of `ids` can go on, a signal
  * that nurl_host_catch_signals asked for came, or `ms` have passed (below 0:
  * for ever). events[k] says what for (1 to read, 2 to write) and holds the
- * answer after (4: closed or broken, or no number of this table). How many
- * have one. */
+ * answer after (4: closed or broken, or no number of this table; a peer that
+ * has finished sending is 1: reads give what it sent, then 0). How many have
+ * one. */
 long long nurl_host_poll(const long long *ids, long long nids, long long *events, long long nevents, long long count, long long ms) {
     if (count < 0 || count > nids || count > nevents || count > NURL_HOST_MAX) return NURL_HOST_ERR;
     if (count > 0 && (!ids || !events)) return NURL_HOST_ERR;  /* (an empty Vec has no storage) */
@@ -7728,7 +7729,11 @@ long long nurl_host_poll(const long long *ids, long long nids, long long *events
         long long got = 0;
         if (used[k].e) {
             short v = r > 0 ? p[used[k].at].revents : 0;
-            got = (v & POLLIN ? 1 : 0) | (v & POLLOUT ? 2 : 0) | (v & (POLLERR | POLLHUP | POLLNVAL) ? 4 : 0);
+            /* A hang-up with something to read is the read's to tell: macOS
+             * reports one when the peer has only finished sending, and may
+             * still take an answer. */
+            int over = v & (POLLERR | POLLNVAL) || (v & POLLHUP && !(v & POLLIN));
+            got = (v & POLLIN ? 1 : 0) | (v & POLLOUT ? 2 : 0) | (over ? 4 : 0);
             nurl__host_put(used[k].e);
         } else if (ids[k] != 0) got = 4;
         events[k] = got;
