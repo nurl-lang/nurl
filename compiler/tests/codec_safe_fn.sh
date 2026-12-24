@@ -87,9 +87,11 @@ check_safe "$J" "writer-already-safe" \
 
 check_safe "$J" "reader-guard" \
     json_parse_slice json_parse json_parse_bytes \
-    __jp_eof __jp_byte_at __jp_peek __jp_skip_ws __jp_match_kw __jp_fail \
+    __jp_eof __jp_byte_at __jp_peek __jp_token __jp_match_kw __jp_fail \
     __jp_err_at __jp_number __jp_hex_digit __jp_push_utf8 __jp_read_hex4 \
-    __jp_string __jp_value __jp_array __jp_object __jp_parse_root
+    __jp_no_string __jp_string __jp_value __jp_scalar __jp_array __jp_object \
+    __jp_parse_root \
+    json_obj_get json_obj_set json_obj_each json_obj_keys
 
 check_safe "$M" "msgpack" \
     msgpack_err_name msgpack_encode msgpack_decode \

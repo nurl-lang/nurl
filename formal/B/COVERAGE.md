@@ -16,7 +16,7 @@ other half: **a function that is not named is cited by no model**, and a file wi
 function has no model at all.
 
 - **Files listed**: 39, of which 29 hold raw code; with at least one named function: 34; with none: 5.
-- **Functions in those files**: 1522; named in `formal/B/`: 315.
+- **Functions in those files**: 1523; named in `formal/B/`: 315.
 
 | file | raw code | functions | named | not named |
 |---|---|---:|---:|---:|
@@ -47,7 +47,7 @@ function has no model at all.
 | `stdlib/std/mmap.nu` | yes | 14 | 14 | 0 |
 | `stdlib/std/net.nu` | yes | 150 | 8 | 142 |
 | `stdlib/std/pfile.nu` | yes | 19 | 4 | 15 |
-| `stdlib/std/random.nu` | no | 6 | 1 | 5 |
+| `stdlib/std/random.nu` | no | 7 | 1 | 6 |
 | `stdlib/std/rc.nu` | yes | 25 | 13 | 12 |
 | `stdlib/std/rsa_mont.nu` | yes | 56 | 6 | 50 |
 | `stdlib/std/rwlock.nu` | yes | 18 | 17 | 1 |
@@ -226,7 +226,7 @@ Not named: `PFile_share`, `PFile_drop`, `__pfile_fd`, `_pfile_fd`, `__pfile_err`
 
 Named: `rand_hex_str`.
 
-Not named: `__rand_hex_digit`, `rand_u64`, `rand_id64`, `rand_bytes`, `rand_range`.
+Not named: `__rand_hex_digit`, `rand_u64`, `rand_id64`, `rand_bytes`, `rand_try_bytes`, `rand_range`.
 
 ## `stdlib/std/rc.nu`
 

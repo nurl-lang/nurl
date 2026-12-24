@@ -10915,14 +10915,17 @@ $ `stdlib/core/slice.nu`
         : GkBuf tof ( gk_buf_view . . . m xc flow tab + + t0 ne 1 + ne 1 )
         : GkBuf slt ( gk_buf_view . . . m xc flow tab + + t0 * 2 ne 2 ne )
         : ~ ( Vec GkLaunch ) p ( vec_new [GkLaunch] )
+        : ~ b acted F
         : ~ i k 0
         ~ < k - nw 1 {
             : LmW w ( vec_at [LmW] pws k )
             : GkBuf y ? & == nw 3 == k 0 ( mem_dup . m moe_gate ) ( mem_dup . m moe_up )
-            = ok & ok ( lk_gemm_experts_rd kit T . w w x d y ff perm seg tof slt ff d K tiles ne p )
+            // (a gateless expert's activation on the way out)
+            = acted & == nw 2 ( lk_gemm_experts_rd_act kit . . m nc lim . w w x d y ff perm seg tof slt ff d K tiles ne p )
+            ? acted {} { = ok & ok ( lk_gemm_experts_rd kit T . w w x d y ff perm seg tof slt ff d K tiles ne p ) }
             = k + k 1
         }
-        = ok & ok ( __lm_xp_actn m * n ff p )
+        ? acted {} { = ok & ok ( __lm_xp_actn m * n ff p ) }
         : LmW wd ( vec_at [LmW] pws - nw 1 )
         = ok & ok ( lk_gemm_experts_rd kit F . wd w ( __lm_xp_hid m ) ff . . . m xc flow down d perm seg tof slt d ff 1 tiles ne p )
         = ok & ok ( lk_run p )

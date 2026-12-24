@@ -95,6 +95,12 @@ $ `stdlib/std/bytes.nu`
     ^ @ !( Vec u ) CborErr { T out }
 }
 
+@ __cbor_enc_text String s ( Vec u ) out → v {
+    : i len ( string_len s )
+    ( __cbor_head out 3 len )
+    ( __cbor_push_bytes out ( string_data s ) len )
+}
+
 // Append the encoding of `j`. Returns 0 on success, 1 on depth overflow.
 @ __cbor_enc Json j ( Vec u ) out i depth → i {
     ? > depth CBOR_MAX_DEPTH { ^ 1 } {}
@@ -105,19 +111,23 @@ $ `stdlib/std/bytes.nu`
             0
         }
         JNum s → { ( __cbor_enc_num s out ) 0 }
-        JStr s → {
-            : i len ( string_len s )
-            ( __cbor_head out 3 len )
-            ( __cbor_push_bytes out ( string_data s ) len )
-            0
-        }
+        JStr s → { ( __cbor_enc_text s out ) 0 }
         JArr v → {
             ( __cbor_head out 4 ( vec_len [Json] v ) )
             ( __cbor_enc_elems v out depth )
         }
         JObj v → {
-            ( __cbor_head out 5 / ( vec_len [Json] v ) 2 )
-            ( __cbor_enc_elems v out depth )
+            : i n ( dict_len [Json] v )
+            ( __cbor_head out 5 n )
+            : ~ i k 0
+            : ~ i rc 0
+            ~ & < k n == rc 0 {
+                : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
+                ( __cbor_enc_text . e key out )
+                = rc ( __cbor_enc . e val out + depth 1 )
+                = k + k 1
+            }
+            rc
         }
     }
 }

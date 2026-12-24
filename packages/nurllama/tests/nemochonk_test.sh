@@ -199,7 +199,7 @@ if [ "$BACKENDS" != cpu ]; then
     # (the layout is one for tensor cores: elsewhere nothing is read in RAM)
     dev=$(sed -n 's/^\[nurllama\] device: //p' "$WORK/srv" | head -1)
     cap=$(nvidia-smi --query-gpu=name,compute_cap --format=csv,noheader 2>/dev/null | grep -F "$dev," | head -1 | sed 's/.*, *//')
-    far=$(awk -v c="${cap:-?}" 'BEGIN { print c == "?" ? "?" : c >= 8 ? 1 : 0 }')
+    far=$(awk -v c="${cap:-?}" 'BEGIN { if (c == "?") print "?"; else print (c >= 8) }')
     [ "$far" = 1 ] || echo "  SKIP down projections read in RAM: tensor cores of ${dev:-the device}: ${cap:-unknown}"
     for e in "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=64" "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=28" "NURLLAMA_EXPERT_SLOTS=100 NURLLAMA_EXPERT_RAM=64" "NURLLAMA_EXPERT_SLOTS=130 NURLLAMA_EXPERT_RAM=0"; do
         got=$(MODEL=cols TOKENS=60 prompts $e)

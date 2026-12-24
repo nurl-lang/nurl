@@ -479,10 +479,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      image: nurllang/ci:ubuntu24-20261109
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - name: Reject broken formatter and package-manager builds
@@ -584,10 +584,10 @@ jobs:
       # apt mirror degraded repeatedly (2026-08-19) and every job whose
       # first step was `apt-get update` burned its whole timeout there.
       # Pin the DATED tag; :latest is never referenced from CI.
-      image: nurllang/ci:ubuntu24-20261109
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout
@@ -634,10 +634,10 @@ jobs:
       # apt mirror degraded repeatedly (2026-08-19) and every job whose
       # first step was `apt-get update` burned its whole timeout there.
       # Pin the DATED tag; :latest is never referenced from CI.
-      image: nurllang/ci:ubuntu24-20261109
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout
@@ -1008,10 +1008,10 @@ jobs:
       # apt mirror degraded repeatedly (2026-08-19) and every job whose
       # first step was `apt-get update` burned its whole timeout there.
       # Pin the DATED tag; :latest is never referenced from CI.
-      image: nurllang/ci:ubuntu24-20261109
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout
@@ -1388,10 +1388,10 @@ jobs:
         shard: [1, 2]
     timeout-minutes: 20
     container:
-      image: nurllang/ci:ubuntu24-20261109
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
 
     # Two gates, and they are different questions. The first asks
     # whether the ordinary test corpus still runs with no libc linked —
@@ -1461,10 +1461,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
-      image: nurllang/ci:ubuntu24-20261109
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -1540,10 +1540,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     container:
-      image: nurllang/ci:ubuntu24-20261109
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -1659,10 +1659,10 @@ jobs:
     # build plus the targeted controls: 16-24 min, by the runner it gets.
     timeout-minutes: 40
     container:
-      image: nurllang/ci:ubuntu24-20261109
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout
@@ -1849,10 +1849,10 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     container:
-      image: nurllang/ci:ubuntu24-20261109
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
       credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout
