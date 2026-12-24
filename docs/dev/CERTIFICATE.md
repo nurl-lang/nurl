@@ -209,7 +209,8 @@ theorem Cert.m_race : ∀ C, A3.Reach … C → ¬ A3.Race P C
   Not certified: a global whose type does not synchronise itself in the
   model, and one made by a function that can start a thread or a fiber
   (`cert_make_starts_thread`, asked again by `verify`): the model makes the
-  globals on one thread.
+  globals on one thread. (A thread that may run the program's code: the
+  runtime's own helpers, the name lookup's and the reactor's, run none.)
 
 ### M.unsafe
 
@@ -442,11 +443,13 @@ tested (`tools/ncore/interp.sh`), not proved.
 
 ### Code outside `main`
 
-The term's entry is a call of `main`, and every claim is about its runs.
-Code the binary runs where the core IR shows no call refuses the program
-rather than being passed over: a global's start-up initialiser (the core
-IR's `init` record), and a handle type of the program's own with a copy,
-share, trace or thread-crossing hook (`X_clone`, `X_share`, `X_trace`,
+The term's entry is a call of `main`, and every claim is about its runs,
+and about what runs before it: the functions that make the module globals
+set at start (the core IR's `init` records), which the term declares in
+`globals` and the claims run first, in order (`A3.Made`). Other code the
+binary runs where the core IR shows no call refuses the program rather than
+being passed over: a handle type of the program's own with a copy, share,
+trace or thread-crossing hook (`X_clone`, `X_share`, `X_trace`,
 `X_sendck`; nurlc marks the type's `ty` line `k`), which makes every
 function with a value of the type `unsupported`.
 [`TRANSLATION_TRUST.md`](TRANSLATION_TRUST.md#code-the-binary-runs-that-no-statement-of-the-core-ir-shows)

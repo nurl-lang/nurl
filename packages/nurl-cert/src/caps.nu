@@ -881,7 +881,10 @@ $ `coreir.nu`
             : ~ i h 0
             ~ < h ( vec_len [String] work ) {
                 : String f ( string_clone ( vec_at [String] work h ) )
-                ? | ( string_contains f `pthread_create` ) ( string_starts_with f `nurl_fiber_spawn` ) {
+                // (the scheduler's start and run too: their workers run fibers.
+                // The runtime's own helpers, the name lookup's and the reactor's,
+                // run no code of the program's)
+                ? | | ( string_contains f `pthread_create` ) ( string_starts_with f `nurl_fiber_spawn` ) | ( nc_is f `nurl_runtime_init` ) ( nc_is f `nurl_runtime_run` ) {
                     : String o ( string_from `the global ` )
                     ( string_push_str o ( string_data ( vec_at [String] w 1 ) ) )
                     ( string_push_str o ` is set at start by ` )

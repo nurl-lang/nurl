@@ -201,7 +201,13 @@ open A2 C
     : ( Vec String ) libs ( vec_new [String] )
     : !String String r ? all ( tolean_translate_fns ( string_data text ) miss stubs libs bodies ) ( tolean_translate ( string_data text ) )
     ^ ?? r {
-        T lean → @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs libs }
+        T lean → {
+            // (AGORA-1639: a global made by what may start a thread is no
+            // global of the model's, `A3.Made`: the program has no term)
+            : String mst ( cert_make_starts_thread ( string_data text ) )
+            ? > ( string_len mst ) 0 { ^ @ Translated { F ( string_new ) mst ( vec_new [TlMiss] ) ( vec_new [TlStub] ) ( vec_new [String] ) } } {}
+            ^ @ Translated { T ( __ct_depth ( __ct_reframe ( string_data lean ) ) ) ( string_new ) miss stubs libs }
+        }
         F why → @ Translated { F ( string_new ) why miss stubs libs }
     }
 }
@@ -1678,14 +1684,6 @@ open A2 C
             = nv . sh nv
             = threads . sh threads
             = globs . sh globs
-            // (AGORA-1639: a global made by what may start a thread)
-            ? globs {
-                : String mst ( cert_make_starts_thread ( string_data . r1 out ) )
-                ? > ( string_len mst ) 0 {
-                    = verdict ( string_from `unsupported` )
-                    = reason mst
-                } {}
-            } {}
             = cond > ( vec_len [i] . sh assumed ) 0
         } {
             = verdict ( string_from `unsupported` )

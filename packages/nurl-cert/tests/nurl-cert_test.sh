@@ -4625,10 +4625,10 @@ for ch in 's/^def globals : .*/def globals : List (Nat × Ty) := [(1, (.lk (.pro
     rm -rf "$RB/noinit.cert"; cp -r "$RB/init.cert" "$RB/noinit.cert"
     sed -i "$ch" "$RB/noinit.cert/Program.lean"
     cmp -s "$RB/init.cert/Program.lean" "$RB/noinit.cert/Program.lean" && { echo "        $ch: changed nothing"; continue; }
-    python3 - "$RB/noinit.cert" <<'EOF3'
+    python3 - "$RB/noinit.cert" "$RB/init.cert" <<'EOF3' || { echo "        $ch: the manifest's hash was not made to agree"; continue; }
 import hashlib, sys
 d = sys.argv[1]; m = open(d + "/manifest.json", encoding="utf-8").read()
-old = hashlib.sha256(open(d.replace("noinit", "init") + "/Program.lean", "rb").read()).hexdigest()
+old = hashlib.sha256(open(sys.argv[2] + "/Program.lean", "rb").read()).hexdigest()
 new = hashlib.sha256(open(d + "/Program.lean", "rb").read()).hexdigest()
 assert old in m; open(d + "/manifest.json", "w", encoding="utf-8").write(m.replace(old, new))
 EOF3
@@ -4697,6 +4697,19 @@ $ `stdlib/std/thread.nu`
 
 @ main → i { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) ^ 0 }
 EOF3
+cat > "$RB/rtinit.nu" <<'EOF3'
+$ `stdlib/std/thread.nu`
+$ `stdlib/std/async.nu`
+
+@ boot → Mutex {
+    ( runtime_init 1 )
+    ^ ( mutex_new )
+}
+
+: Mutex g_lock ( boot )
+
+@ main → i { ( mutex_lock g_lock ) ( mutex_unlock g_lock ) ^ 0 }
+EOF3
 "$C" certify "$RB/badinit.nu" "${CA[@]}" --out "$RB/badinit.cert" > "$RB/badinit.out" 2>&1; brc=$?
 "$C" certify "$RB/libinit.nu" "${CA[@]}" --out "$RB/libinit.cert" > "$RB/libinit.out" 2>&1; lrc=$?
 "$C" verify "$RB/libinit.cert" --formal "$ROOT/formal" > "$RB/libinit.vout" 2>&1; lvrc=$?
@@ -4705,7 +4718,10 @@ if [ "$brc" = 3 ] && grep -q "the verified checker refuses the program (C.certOK
     && [ "$lrc" = 0 ] && [ "$lvrc" = 0 ] && grep -q "term: Cert.elab" "$RB/libinit.out" && grep -q "M.race assumed" "$RB/libinit.out" \
     && grep -q "so it starts no thread" "$RB/libinit.cert/manifest.json" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(k) == "conditional" for k in ("work", "held", "whole", "main")) else 1)' "$RB/libinit.cert/manifest.json" \
-    && [ "$src" = 2 ] && grep -q "the global g_lock is set at start by boot, which can start a thread" "$RB/spinit.out"; then
+    && [ "$src" = 2 ] && grep -q "the global g_lock is set at start by boot, which can start a thread" "$RB/spinit.out" \
+    && "$C" verify "$RB/spinit.cert" --formal "$ROOT/formal" > "$RB/spinit.vout" 2>&1 \
+    && ! "$C" certify "$RB/rtinit.nu" "${CA[@]}" --out "$RB/rtinit.cert" > "$RB/rtinit.out" 2>&1 \
+    && grep -q "which can start a thread (nurl_runtime_init)" "$RB/rtinit.out"; then
     ok "a global's initialiser that reads freed text is refused; the library's mutex_new is assumed, its global locked by two threads, given to a binding, a struct and a result; one that starts a thread is not certified (AGORA-1639)"
 else bad "a global's initialiser, wrong, the library's or a thread's (AGORA-1639, rc $brc, $lrc, $lvrc, $src)"; head -4 "$RB/badinit.out" "$RB/libinit.out" "$RB/spinit.out"; fi
 
