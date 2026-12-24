@@ -23,6 +23,8 @@ random model this script writes itself.
     vision MMPROJ W H MODE MAX      that image through the projector's tower,
                                     at most MAX tokens of it: the grid, then
                                     the tokens' rows, a value a line
+    see2 MODEL MMPROJ "id … id" N   … whose two [IMG] are a 100 x 60 rgb image
+                                    and a 300 x 200 rgba one, in this order
     see MODEL MMPROJ W H MODE "id … id" N
                                     N greedy ids behind a prompt whose first
                                     [IMG] is that image (another is a word)
@@ -653,6 +655,20 @@ def main():
         m, out = Model(sys.argv[2]), []
         for _ in range(int(sys.argv[8])):
             out.append(int(m.logits(ids + out, rows).argmax()))
+        print(' '.join(map(str, out)))
+    elif cmd == 'see2':
+        two = [see(sys.argv[3], picture(100, 60, 'rgb'), 1 << 30), see(sys.argv[3], picture(300, 200, 'rgba'), 1 << 30)]
+        ids, k = [], 0
+        for i in (int(x) for x in sys.argv[4].split()):
+            if i == IMG:
+                (nx, ny), k = two[k][0], k + 1
+                for y in range(ny):
+                    ids += [IMG] * nx + [IMG_END if y == ny - 1 else IMG_BREAK]
+            else:
+                ids.append(i)
+        m, out = Model(sys.argv[2]), []
+        for _ in range(int(sys.argv[5])):
+            out.append(int(m.logits(ids + out, np.concatenate([r for _, r in two])).argmax()))
         print(' '.join(map(str, out)))
     elif cmd == 'mtplogits':
         ids = [int(x) for x in sys.argv[4].split()]

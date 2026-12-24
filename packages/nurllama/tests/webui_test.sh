@@ -196,7 +196,10 @@ h=$(curl -s -D - -o /dev/null -b "$WORK/j1" "$base/web/uploads/$pid")
 grep -qi '^Content-Type: image/png' <<<"$h" && grep -qi '^Content-Disposition: inline' <<<"$h" && ok "a picture is served inline" || bad "png served: $h"
 m1=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/x-odd' --data-binary @"$WORK/p.png" "$base/web/uploads?name=odd" | jget 'd["mime"]')
 m2=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"$WORK/note.txt" "$base/web/uploads?name=no.png" | jget 'd["mime"]')
-[ "$m1 $m2" = "image/png application/octet-stream" ] && ok "a PNG is one by its bytes, not its label" || bad "types by bytes: $m1 $m2"
+printf '\x00\x01\x02\x03' > "$WORK/bin"
+m3=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"$WORK/bin" "$base/web/uploads?name=bin.png" | jget 'd["mime"]')
+m4=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: video/mp2t' --data-binary @"$WORK/bin" "$base/web/uploads?name=v.ts" | jget 'd["mime"]')
+[ "$m1 $m2 $m3 $m4" = "image/png text/plain application/octet-stream video/mp2t" ] && ok "a file is a picture, a text or neither by its bytes, not its label" || bad "types by bytes: $m1 $m2 $m3 $m4"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST --data-binary '' "$base/web/uploads?name=e")" = 400 ] && ok "an empty upload is refused" || bad "empty upload"
 [ "$(curl -s -b "$WORK/j1" "$base/web/api-sessions")" = "[]" ] && ok "no API sessions yet" || bad "api sessions not empty"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/api-sessions/7")" = 404 ] && ok "an unknown API session is 404" || bad "unknown api session"

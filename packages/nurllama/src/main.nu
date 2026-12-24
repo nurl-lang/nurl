@@ -104,7 +104,8 @@ $ `stdlib/core/slice.nu`
                 ~ < k ( json_arr_len cv ) {
                     ?? ( json_arr_get cv k ) {
                         T p → {
-                            ? != 0 ( nurl_str_eq ( string_data ( __nl_jstr p `type` `` ) ) `text` ) { ( string_push_str out ( string_data ( __nl_jstr p `text` `` ) ) ) } { ( string_push_str out ( string_data ( chat_image_mark ) ) ) }
+                            // (rendered, not run: which image is all one)
+                            ? != 0 ( nurl_str_eq ( string_data ( __nl_jstr p `type` `` ) ) `text` ) { ( string_push_str out ( string_data ( __nl_jstr p `text` `` ) ) ) } { ( string_push_str out ( string_data ( chat_image_mark 0 ) ) ) }
                         }
                         F → {}
                     }

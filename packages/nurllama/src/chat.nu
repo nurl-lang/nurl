@@ -201,51 +201,74 @@ $ `deps/gguf/src/gguf.nu`
 
 @ __chat_text ChatMsg m → s { ^ ( string_data . m content ) }
 
-// What stands for an image in a message's text until a prompt is made of it
-// (chat_spell_images): a mark of this process's own, a random word between two
-// U+FDD0 (a code point Unicode keeps for a program's own use) — so no text that
-// comes in has it. The words a dialect has for an image may well be what
-// somebody asks about.
-@ __chat_mark0 → ( Locked String ) {
-    : String m ( string_from `﷐` )
-    ( string_push_str m ( string_data ( uuid_v4 ) ) )
-    ( string_push_str m `﷐` )
-    ^ ( locked_new [String] m )
-}
+// What stands for image `k` of a request in a message's text until a prompt
+// is made of it (chat_spell_images): its number between two words of this
+// process's own, each a random one beside U+FDD0 (a code point Unicode keeps
+// for a program's own use) — so no text that comes in has it, and an image
+// stays its message's wherever a template puts that. The words a dialect has
+// for an image may well be what somebody asks about.
+@ __chat_mark0 → ( Locked String ) { ^ ( locked_new [String] ( uuid_v4 ) ) }
 
 : ( Locked String ) g_chat_mark ( __chat_mark0 )
 
-@ chat_image_mark → String { ^ ( locked_get [String] g_chat_mark ) }
-
-// `text` with its images as dialect `style` spells them.
-@ chat_spell_images i style String text → String {
-    : String mark ( chat_image_mark )
-    ? < ( nurl_str_find ( string_data text ) ( string_data mark ) ) 0 { ^ ( string_clone text ) } {}
-    ^ ( string_replace text ( string_data mark ) ? == style CHAT_MISTRAL `[IMG]` `<|vision_start|><|image_pad|><|vision_end|>` )
+@ __chat_mark_open → String {
+    : String o ( string_from `﷐` )
+    ( string_push_str o ( string_data ( locked_get [String] g_chat_mark ) ) )
+    ( string_push_char o 58 )
+    ^ o
 }
 
-// The placeholders of the spelled text, in order: T for one an image stands
-// behind, F for one somebody wrote — the token is the same.
-@ chat_image_pads i style String text → ( Vec b ) {
-    : ( Vec b ) o ( vec_new [b] )
+@ __chat_mark_close → String {
+    : String o ( string_from `:` )
+    ( string_push_str o ( string_data ( locked_get [String] g_chat_mark ) ) )
+    ( string_push_str o `﷐` )
+    ^ o
+}
+
+@ chat_image_mark i k → String {
+    : String o ( __chat_mark_open )
+    ( string_push_int o k )
+    ( string_push_str o ( string_data ( __chat_mark_close ) ) )
+    ^ o
+}
+
+// A text with its images as dialect `style` spells them, and the placeholders
+// in it, in order: the number of the image behind each, -1 for one somebody
+// wrote — the token is the same.
+: ChatSpelled { String text ( Vec i ) pads }
+
+@ chat_spell_images i style String marked → ChatSpelled {
+    : ( Vec i ) pads ( vec_new [i] )
+    : String open ( __chat_mark_open )
+    : String close ( __chat_mark_close )
     : s pad ? == style CHAT_MISTRAL `[IMG]` `<|image_pad|>`
-    : i np ( nurl_str_len pad )
-    : String mark ( chat_image_mark )
-    : i nm ( string_len mark )
-    : ( Slice u ) tv ( slice_of_str ( string_data text ) )
+    : ( Slice u ) tv ( slice_of_str ( string_data marked ) )
     : ( Slice u ) pv ( slice_of_str pad )
-    : ( Slice u ) mv ( slice_of_str ( string_data mark ) )
+    : ( Slice u ) ov ( slice_of_str ( string_data open ) )
     : i n ( slice_len [u] tv )
+    : i np ( slice_len [u] pv )
+    : i no ( slice_len [u] ov )
+    : i nc ( string_len close )
     : i p0 ( slice_byte pv 0 )
-    : i m0 ( slice_byte mv 0 )
+    : i o0 ( slice_byte ov 0 )
+    : String out ( string_with_cap + n 64 )
     : ~ i k 0
     ~ < k n {
         : i c ( slice_byte tv k )
-        ? & & == c m0 <= + k nm n ( slice_bytes_eq ( slice_window [u] tv k nm ) mv ) { ( vec_push [b] o T ) = k + k nm } {
-            ? & & == c p0 <= + k np n ( slice_bytes_eq ( slice_window [u] tv k np ) pv ) { ( vec_push [b] o F ) = k + k np } { = k + k 1 }
+        ? & & == c o0 <= + k no n ( slice_bytes_eq ( slice_window [u] tv k no ) ov ) {
+            : ~ i num 0
+            = k + k no
+            ~ & < k n != ( slice_byte tv k ) 58 { = num + * num 10 - ( slice_byte tv k ) 48 = k + k 1 }
+            = k + k nc
+            ( vec_push [i] pads num )
+            ( string_push_str out ? == style CHAT_MISTRAL `[IMG]` `<|vision_start|><|image_pad|><|vision_end|>` )
+        } {
+            ? & & == c p0 <= + k np n ( slice_bytes_eq ( slice_window [u] tv k np ) pv ) { ( vec_push [i] pads -1 ) } {}
+            ( string_push_char out c )
+            = k + k 1
         }
     }
-    ^ o
+    ^ @ ChatSpelled { out pads }
 }
 
 @ __chat_is ChatMsg m s want → b { ^ ? ( nurl_str_eq ( __chat_role m ) want ) T F }
@@ -743,7 +766,8 @@ $ `deps/gguf/src/gguf.nu`
 @ __chat_mistral ( Vec ChatMsg ) msgs ChatOpts o → String {
     : ~ String out ( string_new )
     : i n ( vec_len [ChatMsg] msgs )
-    : String mark ( chat_image_mark )
+    : String mopen ( __chat_mark_open )
+    : String mclose ( __chat_mark_close )
     : ~ b set F
     : ~ b text F  // the run has text the next message's is set apart from
     : ~ i strip -1  // the assistant message whose trailing spaces go
@@ -772,9 +796,9 @@ $ `deps/gguf/src/gguf.nu`
             }
             ? first { ( string_push_str out `[INST]` ) } {}
             ? > ( string_len . m content ) 0 {
-                ? & text ! ( string_starts_with . m content ( string_data mark ) ) { ( string_push_str out `\n\n` ) } {}
+                ? & text ! ( string_starts_with . m content ( string_data mopen ) ) { ( string_push_str out `\n\n` ) } {}
                 ( string_push_str out ( __chat_text m ) )
-                = text ! ( string_ends_with . m content ( string_data mark ) )
+                = text ! ( string_ends_with . m content ( string_data mclose ) )
             } {}
             ? last { ( string_push_str out `[/INST]` ) } {}
         } {}
@@ -1545,7 +1569,8 @@ $ `deps/gguf/src/gguf.nu`
 // The same, with the template's switches (see ChatOpts); a style without
 // such a switch ignores it, as its template does.
 @ chat_render_opts i style ( Vec ChatMsg ) msgs ChatOpts o → String {
-    ^ ( chat_spell_images style ( chat_render_marked style msgs o ) )
+    : ChatSpelled sp ( chat_spell_images style ( chat_render_marked style msgs o ) )
+    ^ ( string_clone . sp text )
 }
 
 // … its images still marked (chat_image_mark), for a caller that has them.

@@ -1730,14 +1730,15 @@ $ `deps/hub/src/hub.nu`
     }
 }
 
-// A prompt's tokens, and for each image placeholder among them whether an
-// image stands behind it (chat_image_pads): the same word in somebody's text
-// is a word.
-: ImgPrompt { ( Vec i ) ids ( Vec b ) real }
+// A prompt's tokens, and for each image placeholder among them the number of
+// the image behind it, -1 for none (chat_spell_images): the same word in
+// somebody's text is a word.
+: ImgPrompt { ( Vec i ) ids ( Vec i ) pads }
 
 @ __api_prompt_ids Tok t String marked i nimg → ImgPrompt {
-    ? == nimg 0 { ^ @ ImgPrompt { ( tok_encode t ( string_data marked ) T ) ( vec_new [b] ) } } {}
-    ^ @ ImgPrompt { ( tok_encode t ( string_data ( chat_spell_images g_api_style marked ) ) T ) ( chat_image_pads g_api_style marked ) }
+    ? == nimg 0 { ^ @ ImgPrompt { ( tok_encode t ( string_data marked ) T ) ( vec_new [i] ) } } {}
+    : ChatSpelled sp ( chat_spell_images g_api_style marked )
+    ^ @ ImgPrompt { ( tok_encode t ( string_data . sp text ) T ) ( vec_clone [i] . sp pads ) }
 }
 
 // The tokens with each image's placeholder made its image's (`grids`: two
@@ -1779,7 +1780,7 @@ $ `deps/hub/src/hub.nu`
     ^ o
 }
 
-@ __api_pad_real ImgPrompt pr i k → b { ^ ?? ( vec_get [b] . pr real k ) { T r → r F → F } }
+@ __api_pad_real ImgPrompt pr i k → b { ^ ?? ( vec_get [i] . pr pads k ) { T r → >= r 0 F → F } }
 
 // The tokens image `b` takes in a prompt, when the memo knows it; -1 when not.
 @ __api_vis_memo_tokens ImgToks it ( Vec u ) b → i {
@@ -1811,7 +1812,7 @@ $ `deps/hub/src/hub.nu`
         } {}
         = k + k 1
     }
-    ? & == np nimg == seen ( vec_len [b] . pr real ) { ^ ( string_new ) } {}
+    ? & == np nimg == seen ( vec_len [i] . pr pads ) { ^ ( string_new ) } {}
     : String em ( string_from `the prompt has ` ) ( string_push_int em np ) ( string_push_str em ` image placeholder(s) for ` )
     ( string_push_int em nimg ) ( string_push_str em ` image(s)` )
     ^ em
@@ -1922,9 +1923,17 @@ $ `deps/hub/src/hub.nu`
     : ~ ( Vec u ) rows ( vec_new [u] )
     : ~ ( Vec i ) grid ( vec_new [i] )
     : ~ ( Vec i ) hs ( vec_new [i] )
+    // (in the order the prompt has them: a template may have moved a message)
+    : ( Vec i ) order ( vec_new [i] )
+    ~ < k ( vec_len [i] . pr pads ) {
+        : i num ( vec_at [i] . pr pads k )
+        ? & >= num 0 < num nimg { ( vec_push [i] order num ) } {}
+        = k + k 1
+    }
+    ? == nimg ( vec_len [i] order ) {} { ^ ( string_from `the prompt's images are not the request's` ) }
     = k 0
     ~ < k nimg {
-        : ( Vec u ) b ( vec_at [( Vec u )] imgs k )
+        : ( Vec u ) b ( vec_at [( Vec u )] imgs ( vec_at [i] order k ) )
         : ( Vec i ) h ( __api_img_hash b )
         ?? ( __api_vis_rows m b h ) {
             T o → {
@@ -2366,7 +2375,7 @@ $ `deps/hub/src/hub.nu`
                                 }
                                 : String ie ( __api_img_data ( string_data url ) imgs )
                                 ? > ( string_len ie ) 0 { ^ ie } {}
-                                ( string_push_str out ( string_data ( chat_image_mark ) ) )
+                                ( string_push_str out ( string_data ( chat_image_mark - ( vec_len [( Vec u )] imgs ) 1 ) ) )
                                 = last_text F
                             } {
                                 ? ( nurl_str_eq tys `text` ) {} {
@@ -2816,7 +2825,7 @@ $ `deps/hub/src/hub.nu`
                                 ( string_push_str m ( string_data e ) )
                                 ^ m
                             } {}
-                            ( string_push_str out ( string_data ( chat_image_mark ) ) )
+                            ( string_push_str out ( string_data ( chat_image_mark - ( vec_len [( Vec u )] imgs ) 1 ) ) )
                         }
                         F → {}
                     }
@@ -4324,7 +4333,7 @@ $ `deps/hub/src/hub.nu`
                                             ? ( __web_is_image bs ) {
                                                 ? == mode 1 {
                                                     ( vec_push [( Vec u )] imgs bs )
-                                                    ( string_push_str pre ( string_data ( chat_image_mark ) ) )
+                                                    ( string_push_str pre ( string_data ( chat_image_mark - ( vec_len [( Vec u )] imgs ) 1 ) ) )
                                                 } {}
                                                 = seen T
                                             } {}
@@ -4415,11 +4424,7 @@ $ `deps/hub/src/hub.nu`
     : ~ String mime ?? ( header_get . req headers `Content-Type` ) { T v → v F → ( string_new ) }
     = mime ( string_trim mime )
     ? | == 0 ( string_len mime ) > ( string_len mime ) 200 { = mime ( string_from `application/octet-stream` ) } {}
-    // (a PNG or a JPEG is one by its bytes, whatever the label: the page and
-    // the model go by the same word)
-    ? ( __web_is_image . req body ) { = mime ( string_from ? == ( vec_at [u] . req body 0 ) 137 `image/png` `image/jpeg` ) } {
-        ? | != 0 ( nurl_str_eq ( string_data mime ) `image/png` ) != 0 ( nurl_str_eq ( string_data mime ) `image/jpeg` ) { = mime ( string_from `application/octet-stream` ) } {}
-    }
+    = mime ( __web_type_of . req body mime )
     : String dir ( __web_uploads_dir )
     : !v IoErr _d ( dir_create_all ( string_data dir ) )
     : String file ( uuid_v4 )
@@ -4446,6 +4451,21 @@ $ `deps/hub/src/hub.nu`
     : b _4 ( json_obj_set o `size` ( json_int size ) )
     : String txt ( json_stringify o )
     ^ ( __web_json resp ( string_data txt ) )
+}
+
+// The type of an uploaded file labelled `mime`, by its bytes where the label
+// says a picture, video or sound, or nothing: what the page tells of a file —
+// whether the model sees it — goes by the type. A PNG or a JPEG is one; what
+// says so and is not is some file; and a text the model is given whole is a
+// text (browsers call TypeScript's .ts a video).
+@ __web_type_of ( Vec u ) body String mime → String {
+    : s m ( string_data mime )
+    : b svg != 0 ( nurl_str_starts m `image/svg` )
+    ? & ( __web_may_be_image m ) ( __web_is_image body ) { ^ ( string_from ? == ( vec_at [u] body 0 ) 137 `image/png` `image/jpeg` ) } {}
+    : b media & ! svg | | != 0 ( nurl_str_starts m `image/` ) != 0 ( nurl_str_starts m `video/` ) != 0 ( nurl_str_starts m `audio/` )
+    ? & & media <= ( vec_len [u] body ) WEB_TEXT_MAX ( opt_is_some [String] ( __web_as_text body ) ) { ^ ( string_from `text/plain` ) } {}
+    ? | != 0 ( nurl_str_eq m `image/png` ) != 0 ( nurl_str_eq m `image/jpeg` ) { ^ ( string_from `application/octet-stream` ) } {}
+    ^ ( string_clone mime )
 }
 
 // The type a browser may show `m0` in place as ("": it downloads): the

@@ -325,11 +325,15 @@ PYEOF
     "$PY" $REF see "$WORK/chat.gguf" "$WORK/mm.gguf" 300 200 rgba "$("$NL" tokenize "$WORK/chat.gguf" "[IMG]$SHORT")" 12 > "$WORK/raw.ids" &
     wait
     "$PY" $REF see "$WORK/chat.gguf" "$WORK/mm.gguf" 300 200 rgba "$("$NL" tokenize "$WORK/chat.gguf" "$head[IMG]An [IMG] is[/INST]")" 12 > "$WORK/word.ids"
-    for w in see blind raw word; do "$NL" detok "$WORK/chat.gguf" $(cat "$WORK/$w.ids") > "$WORK/$w.txt"; done
+    # (two calls' results, each an image, sent in the other order: the template
+    # puts them in the calls', and each keeps its own)
+    "$PY" $REF picture 100 60 rgb "$WORK/a.png"
+    "$PY" $REF see2 "$WORK/chat.gguf" "$WORK/mm.gguf" "$("$NL" tokenize "$WORK/chat.gguf" "${head}go[/INST][TOOL_CALLS]f[ARGS]{}[TOOL_CALLS]g[ARGS]{}</s>[TOOL_RESULTS][IMG][/TOOL_RESULTS][TOOL_RESULTS][IMG][/TOOL_RESULTS]")" 12 > "$WORK/tools.ids"
+    for w in see blind raw word tools; do "$NL" detok "$WORK/chat.gguf" $(cat "$WORK/$w.ids") > "$WORK/$w.txt"; done
     mkdir -p "$WORK/home"
     # ask <port>: the same words without the image, with it, without; the image
-    # and a text that says [IMG] itself; and with it past the chat template,
-    # over ollama's generate
+    # and a text that says [IMG] itself; two tools' images; and the image past
+    # the chat template, over ollama's generate
     ask() {
         "$PY" - "$1" "$SHORT" "$WORK" <<'PYEOF'
 import base64, json, re, sys, urllib.request
@@ -346,6 +350,14 @@ for want, parts, say in (('blind', [], text), ('see', [img], text), ('blind', []
     m = json.load(urllib.request.urlopen(r, timeout=120))['choices'][0]['message']
     ref = open('%s/%s.txt' % (w, want), 'rb').read().decode('utf-8', 'replace')
     if not same(m['content'], ref): sys.exit("    %s: %r, the reference %r" % (want, m['content'], ref))
+pic = lambda f: [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(open(w + f, 'rb').read()).decode()}}]
+call = lambda i, n: dict(id=i, type='function', function=dict(name=n, arguments='{}'))
+b = dict(messages=[dict(role='user', content='go'), dict(role='assistant', content=None, tool_calls=[call('1', 'f'), call('2', 'g')]),
+                   dict(role='tool', tool_call_id='2', content=pic('/p.png')), dict(role='tool', tool_call_id='1', content=pic('/a.png'))],
+         max_tokens=12, temperature=0, reasoning_effort='low')
+r = urllib.request.Request('http://127.0.0.1:%s/v1/chat/completions' % port, json.dumps(b).encode(), {'Content-Type': 'application/json'})
+got, ref = json.load(urllib.request.urlopen(r, timeout=120))['choices'][0]['message']['content'], open(w + '/tools.txt', 'rb').read().decode('utf-8', 'replace')
+if not same(got, ref): sys.exit("    two tools' images: %r, the reference %r" % (got, ref))
 b = dict(model='', prompt=text, images=[img['image_url']['url'].split(',')[1]], stream=False, options=dict(temperature=0, num_predict=12))
 r = urllib.request.Request('http://127.0.0.1:%s/api/generate' % port, json.dumps(b).encode(), {'Content-Type': 'application/json'})
 got, ref = json.load(urllib.request.urlopen(r, timeout=120))['response'], open(w + '/raw.txt', 'rb').read().decode('utf-8', 'replace')
@@ -359,7 +371,7 @@ PYEOF
         for _ in $(seq 1 100); do curl -s -m 2 -o /dev/null "http://127.0.0.1:$port/api/tags" && break; sleep 0.1; done
         ask "$port" && r=1 || r=0
         kill $srv; wait $srv 2>/dev/null
-        [ "$(grep -c 'expert slots lent' "$WORK/srv")" = $([ $sl = 1000 ] && echo 1 || echo 0) ] || { r=0; echo "    lent, or not, otherwise than expected"; }
+        [ "$(grep -c 'expert slots lent' "$WORK/srv")" = $([ $sl = 1000 ] && echo 2 || echo 0) ] || { r=0; echo "    lent, or not, otherwise than expected"; }
         [ $r = 1 ] && ok "a reply about an image, and the ones around it, $sl expert slots (0: all resident)" || { bad "a reply about an image, $sl expert slots"; tail -3 "$WORK/srv"; }
     done
 fi
