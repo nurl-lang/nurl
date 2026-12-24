@@ -204,6 +204,11 @@ Each replaces those after it. Enforced:
 
 - **Chain signatures** — each certificate is verified against the next cert's
   key, up to a trusted root.
+- **Name chaining** — a certificate's issuer must be the same name as the
+  subject of the one that signed it (`x509_name_eq`, RFC 5280 §7.1): the string
+  type of a value, white space around it, a run of it and ASCII case do not
+  count, as in OpenSSL. Letters outside ASCII are compared as code points,
+  without case folding or normalization, and a malformed name is equal to none.
 - **Basic Constraints** — every signing (issuer) certificate must assert
   `cA:TRUE`; `pathLenConstraint` is honoured. Without this any leaf could
   sign for any host.

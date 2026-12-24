@@ -1,0 +1,37 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+the same bytes: ok
+another string type, spaces, case: ok
+a run of white space: ok
+a space is not none: ok
+only white space, and nothing: ok
+BMPString: ok
+UniversalString: ok
+TeletexString is Latin-1: ok
+case outside ASCII: ok
+a longer value: ok
+another attribute type: ok
+a value of no string type: ok
+…has a case: ok
+…is no string: ok
+several RDNs: ok
+…in another order: ok
+…one fewer: ok
+…one that differs: ok
+an RDN of two in another order: ok
+…one that differs: ok
+…one fewer: ok
+…two RDNs of one: ok
+two of one type, the same bytes: ok
+…in another order: ok
+…once and twice: ok
+…three, another one twice: ok
+…three, the same one twice: ok
+sixteen the other way round: ok
+seventeen: ok
+the empty name: ok
+…and another: ok
+a character across two values: ok
+malformed names: 16

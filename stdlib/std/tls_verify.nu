@@ -21,6 +21,7 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/std/fs.nu`
@@ -200,7 +201,7 @@ $ `stdlib/std/x509.nu`
 
 // A CA's certificate for itself, a new key signed with the old one: a path
 // length does not count it (RFC 5280 §4.2.1.9).
-@ __v_self_issued X509 c → b { ^ ( bytes_eq . c issuer . c subject ) }
+@ __v_self_issued X509 c → b { ^ ( x509_name_eq . c issuer . c subject ) }
 
 // May the trusted certificate `c` sign with `below` certificates of CAs, those
 // self-issued not counted, between it and the server's own? What the chain shows of it does not count: whoever
@@ -217,12 +218,12 @@ $ `stdlib/std/x509.nu`
 // cross-signed variant); or (b) its subject is `top`'s issuer and it validly
 // signed `top` (root not sent in the chain).
 @ __v_anchors X509 c X509 top i below → b {
-    ? & ( bytes_eq . c subject . top subject ) ( __v_pubkey_eq c top ) {
+    ? & ( x509_name_eq . c subject . top subject ) ( __v_pubkey_eq c top ) {
         // (The server's own has to be the very one: its names are in it.)
         ? ? < below 0 ( bytes_eq . c tbs . top tbs ) ( __v_may_sign c below ) { ^ T } {}
     } {}
     : i under ? | < below 0 ! ( __v_self_issued top ) + below 1 below
-    ? & ( bytes_eq . c subject . top issuer ) ( __v_may_sign c under ) { ^ ( __v_sig_check c . top sig_alg . top sig . top tbs ) } {}
+    ? & ( x509_name_eq . c subject . top issuer ) ( __v_may_sign c under ) { ^ ( __v_sig_check c . top sig_alg . top sig . top tbs ) } {}
     ^ F
 }
 
@@ -285,33 +286,16 @@ $ `stdlib/std/x509.nu`
 
 @ __v_own_root ? TlsRoots roots X509 c i below → b { ^ ?? roots { T r → ( __v_rooted r c below ) F → F } }
 
-// Decode the base64 between two PEM markers into DER.
+// Decode the base64 between two PEM markers into DER; the decoder passes over
+// the line ends.
 @ __v_pem_block ( Vec u ) bundle i b64start i end → ( Vec u ) {
-    : String b64 ( string_new )
-    : ~ i i b64start
-    ~ < i end {
-        : i ch ( __v_bget bundle i )
-        ? & != ch 10 != ch 13 { ( string_push_char b64 ch ) } {}
-        = i + i 1
-    }
-    : ( Vec u ) der ?? ( b64_decode_vec ( string_data b64 ) ) { T v → v F _ → ( vec_new [u] ) }
-    ^ der
+    : String b64 ( bytes_to_str ( bytes_slice bundle b64start end ) )
+    ^ ?? ( b64_decode_vec ( string_data b64 ) ) { T v → v F _ → ( vec_new [u] ) }
 }
 
 // First index of literal `needle` in `hay` at/after `from`, or -1.
 @ __v_find_str ( Vec u ) hay i from s needle → i {
-    : i hn ( vec_len [u] hay )
-    : i nn ( nurl_str_len needle )
-    ? == nn 0 { ^ from } {}
-    : ~ i i from
-    ~ <= + i nn hn {
-        : ~ b m T
-        : ~ i j 0
-        ~ & m < j nn { ? != ( __v_bget hay + i j ) ( nurl_str_at needle nn j ) { = m F } {} = j + j 1 }
-        ? m { ^ i } {}
-        = i + i 1
-    }
-    ^ -1
+    ^ ( slice_find_bytes ( slice_from_vec [u] hay ) from ( slice_of_str needle ) )
 }
 
 // Read the CA bundle: SSL_CERT_FILE if set, else the first existing
@@ -407,8 +391,8 @@ $ `stdlib/std/x509.nu`
             // intermediate CAs as sit below `issuer` (among cert[1..li]).
             ? & > li 0 ! ( __v_self_issued child ) { = below + below 1 } {}
             ? & == rc 0 & >= . issuer path_len 0 < . issuer path_len below { = rc 13 } {}
-            // L9: name chaining — child.issuer DN must equal issuer.subject DN.
-            ? & == rc 0 ! ( bytes_eq . child issuer . issuer subject ) { = rc 14 } {}
+            // L9: name chaining — child.issuer must be the same name as issuer.subject.
+            ? & == rc 0 ! ( x509_name_eq . child issuer . issuer subject ) { = rc 14 } {}
             ? & == rc 0 ! ( __v_sig_check issuer . child sig_alg . child sig . child tbs ) { = rc 4 } {}
             ? == rc 0 { = rooted ( __v_own_root roots issuer below ) } {}
         }
