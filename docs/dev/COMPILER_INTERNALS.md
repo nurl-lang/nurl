@@ -1321,6 +1321,7 @@ generated from.
 | `g_iter_refused` | :57120 | `__iter_refused_note`, `walk_release` | Where a closure that changes a container a `~` loop iterates was refused, run inside that loop … |
 | `g_iter_resolved` | :57136 | `resolve_pending_iter_mut` | 1 once resolve_pending_iter_mut has run: the by-name answers are known, and a walk parked until the summaries … |
 | `g_jn_head` | :537 | `fe_round`, `stmt_loop` | 1: the join being made is a loop head's with a round (av_join, held_new) |
+| `g_jmv_n` | :5172 | `__jpb_ask` | How many answers on a join's binding codegen asked of the engine: did it take its owners for good (`@.__nurl_jmv.<n>`, `__jpb_emit_answers`, `__eng_answer_join`)? |
 | `g_join_aat` | :5140 | `__join_arm_enter` | …where that join starts, when only its text says whether its value is taken (it heads a statement: … |
 | `g_join_adepth` | :5135 | `__join_arm_enter`, `gen_block_expr`, `gen_cond`, `gen_match` | The arm of a join the next `?` / `??` — or the block it ends — is the value of: `g_join_adepth` the depth … |
 | `g_join_ascope` | :5136 | `__join_arm_enter` |  |

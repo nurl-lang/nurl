@@ -1009,6 +1009,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_core_asn_op 0  // the operand the last core_assign stored (core_cpcopy_mark)
 : ~ i g_core_let_dup 0  // 1: the `:` binding core_let makes next was given a copy of its value by codegen (a raw view a value block lent out of its own local, AGORA-953): it gets CORE_VF_CPCOPY
 : i CORE_VF_FLAGCAP 8192  // a capture's flag: a value its binding owns that cannot be copied, captured by a closure that stays in the frame: the env carries the binding's drop flag (h236) - the body takes it over only where it moves it out, and the frame releases it otherwise; the closure's own release releases nothing of it (AGORA-877)
+: i CORE_VF_ASK 65536  // a variable's flags above this bit: 1 + the number of the answer codegen wants of the engine on it (__jpb_ask); the core IR's text leaves it out
 : i CORE_VF_SLOT 256  // a variable's flag: a call's temporary whose payload nurlc reads from a slot it can name, and takes out of it where a consumer takes the payload (mem_note_vec_get, mem_vget_consume)
 : ~ i g_core_slotget 0  // 1: the call just generated read a slot nurlc can name (mem_note_vec_get); its temporary gets CORE_VF_SLOT (core_call)
 : i CORE_VS 1048576
@@ -5168,6 +5169,7 @@ unsafe @ note_unsafe_item s pos s what → v {
 // Did a `:` binding of a join take an owner over yet, in this function
 // (__jpb_attach)?
 : ~ i g_jpb_any 0
+: ~ i g_jmv_n 0  // how many answers on a join's binding codegen asked of the engine (`@.__nurl_jmv.<n>`: __jpb_ask)
 // What the function being compiled hands back when it answers "owned"
 // (agora #594, mem_ost_note) — per function, gen_fn_decl_concrete:
 //   `none`  its registers that are an option / result literal holding
@@ -15635,6 +15637,9 @@ unsafe @ eng_keep_fn → v {
 // from, where a consumer takes the payload (CORE_VF_SLOT).
 @ fv_cpcopy i vid → b { ? < vid 0 { ^ F } {} ^ != 0 & ( ev vid 4 ) CORE_VF_CPCOPY }
 
+// The answer codegen wants on it: 1 + its number, 0 for none (__jpb_ask).
+@ fv_ask i vid → i { ? < vid 0 { ^ 0 } {} ^ / ( ev vid 4 ) CORE_VF_ASK }
+
 @ fv_kept i vid → b { ? < vid 0 { ^ F } {} ^ != 0 & ( ev vid 4 ) CORE_VF_KEPT }
 
 @ fv_agglend i vid → b { ? < vid 0 { ^ F } {} ^ != 0 & ( ev vid 4 ) CORE_VF_AGGLEND }
@@ -23140,7 +23145,22 @@ unsafe @ eng_byte s w i k → i {
     ^ T
 }
 
-@ eng_handover i st i place i sat → v {
+// Is a lend of the place `pv`.`pp` - or of the payload of what it holds,
+// `t0` / `f0` - that `av` holds one of `dead`?
+@ __eng_lend_ended i dead i av i pv i pp i t0 i f0 → b {
+    ? == dead 0 { ^ F } {}
+    : i loans ( av_loans av )
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        : i lp ( pl_path ( el_place l ) )
+        ? && & & ( el_is_loan l ) == ( pl_var ( el_place l ) ) pv | | == lp pp == lp t0 == lp f0 ( sq_has dead l ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+@ eng_handover i st i place i sat i dead0 → v {
     : i pv ( pl_var place )
     : i pp ( pl_path place )
     : i t0 ( ep_child pp ( ee_pay g_etn_T 0 ) )
@@ -23204,7 +23224,10 @@ unsafe @ eng_byte s w i k → i {
                 // back to itself after: `= other` frees the old value under
                 // it. Its loan ends there instead, as the walk has it -
                 // agora #881, #886)
-                ? & & & ok ! ( eng_ho_on av -1 ) ! & == own OW_O == ( av_loans av ) 0 ( __eng_linked vid pv sat ) {
+                // (…nor one whose borrow of the place had ended before the
+                // store: what a closure that ran gave the place since is
+                // not what it reads)
+                ? && & & & ok ! ( eng_ho_on av -1 ) ! & == own OW_O == ( av_loans av ) 0 ( __eng_linked vid pv sat ) ! ( __eng_lend_ended dead0 av pv pp t0 f0 ) {
                     : i ty ( fv_ty vid )
                     // (…nor a binding of another type than the place it
                     // reads - an option a call wrapped the place's value in,
@@ -29665,6 +29688,7 @@ unsafe @ eng_byte s w i k → i {
     ? & & & & == kind VK_LOCAL ! ( fv_mut vid ) from_temp >= src 0 ( fx_has src FX_CALL_TWICE ) { ( fx_set vid FX_CALL_TWICE ) } {}
     : b plain_ty & & != vty ET_NONE ! ( et_is_view vty ) != ( et_kind vty ) EK_CLOSURE
     : i nown ( av_own new )
+    : ~ b sel_gone F
     ? & & & & & & & ! mut == kind VK_LOCAL from_temp ! ( av_call new ) != ( av_alias new ) 0 | == nown OW_L & == nown OW_O != ( av_loans new ) 0 & plain_ty ! ( et_scalar vty ) ! jparts {
         // a `?` / `??` (or a value block) that selects among owners moves
         // the one it selects into the binding, on the paths that select it
@@ -29697,6 +29721,7 @@ unsafe @ eng_byte s w i k → i {
                 }
             } {}
             = new ( av_make OW_O went 0 ( av_held new ) F )
+            = sel_gone T
         } {
             // (…and one whose other arms lend the caller's values - a
             // parameter, a part of one - moves the owners it selects on
@@ -29727,6 +29752,7 @@ unsafe @ eng_byte s w i k → i {
                     = a 0
                     ~ < a ( sq_len owners ) { ( st_put st ( pl_var ( sq_at owners a ) ) ( av_make OW_X 0 0 0 F ) ) = a + a 1 }
                     = new ( av_make OW_O lent ( sq_minus al owners ) ( av_held new ) F )
+                    = sel_gone T
                 } {}
             } {}
         }
@@ -29775,6 +29801,7 @@ unsafe @ eng_byte s w i k → i {
             } {}
         } {}
     }
+    ? && == kind VK_LOCAL != 0 ( fv_ask vid ) { ( __eng_answer_join - ( fv_ask vid ) 1 sel_gone ) } {}
     ? & & & & == ( av_own new ) OW_L == kind VK_LOCAL >= src 0 ( fx_has src FX_CALL_MIXED ) & != vty ET_NONE ! ( et_is_view vty ) {
         // what the call handed back is the caller's own on the calls that
         // made it fresh: the binding owns it there and releases it, and
@@ -29880,6 +29907,7 @@ unsafe @ eng_byte s w i k → i {
 
 // The `assign` at `at`, to a place.
 @ stmt_assign i st i at i target i ln → v {
+    : i dead0 ( st_dead st )
     : i vid ( pl_var target )
     : i path ( pl_path target )
     : i rv + at 2
@@ -30185,7 +30213,7 @@ unsafe @ eng_byte s w i k → i {
         ? | == cown OW_O == cown OW_P {
             // (the old value is released: its destructor runs on it)
             ( eng_dtor_release st target vty ln 0 )
-            ( eng_handover st target at )
+            ( eng_handover st target at dead0 )
             // (what it ends may be cut to the loans some value holds: the
             // state's, and the new value's, which is not stored yet -
             // __dd_keep_held)
@@ -30426,7 +30454,7 @@ unsafe @ eng_byte s w i k → i {
     // the value it replaces goes to a binding read out of that part, as a
     // struct cursor's field store hands it over - AGORA-877)
     ? ( __eng_ptr_root target ) { ( __eng_ptr_handover st vid path ) } {}
-    ( eng_handover st target at )
+    ( eng_handover st target at dead0 )
     // (…where the engine reads raw bodies, a store of a value that owns
     // nothing - a number written through a `vec_data` pointer - releases
     // nothing wherever its place is reached through a lend: the place it
@@ -33889,6 +33917,15 @@ unsafe @ eng_print_types → v {
     ( __eng_answer_view ( nurl_sym_get g_pending_impl `viewflags` ) )
 }
 
+// `@.__nurl_jmv.<n>`: did a `:` binding of a join take the owners it selects
+// for good (`gone`), or does it only borrow them? (__jpb_ask.) Said each time
+// the engine walks the binding: once a borrow, it is one.
+@ __eng_answer_join i n b gone → v {
+    : s k ( nurl_str_cat `eans#@.__nurl_jmv.` ( nurl_str_int n ) )
+    ? && gone != 0 ( nurl_sym_len g_pending_impl k ) { ^ v } {}
+    ( nurl_sym_def g_pending_impl k ? gone `1` `0` )
+}
+
 // The engine's answer for each `@.__nurl_view` codegen asked for: may the
 // call's result view argument `index` - lend it, or hold it or a view of it
 // (a `sink` slice handed back, a struct keeping a view) -, so the temporary
@@ -35337,7 +35374,7 @@ unsafe @ __core_o s x → v {
         ( __core_o `v\t` ) ( __core_oi k )
         ( __core_o `\t` ) ( __core_oi ( __ct_get CT_VARS + b 2 ) )
         ( __core_o `\t` ) ( __core_oi ( __ct_get CT_VARS + b 3 ) )
-        ( __core_o `\t` ) ( __core_oi ( __ct_get CT_VARS + b 4 ) )
+        ( __core_o `\t` ) ( __core_oi & ( __ct_get CT_VARS + b 4 ) - CORE_VF_ASK 1 )
         ( __core_o `\t` ) ( __core_oi ( __ct_get CT_VARS + b 5 ) )
         ( __core_o `\t` ) ( __core_oi ( __ct_get CT_VARS + b 6 ) )
         ( __core_o `\t` ) ( __core_o ( __core_str ( __ct_get CT_VARS b ) ) )
@@ -111334,6 +111371,7 @@ unsafe @ bck_scalar_lty s t → b {
 }
 
 @ emit_sink_flags → v {
+    ( __jpb_emit_answers )
     : b ncf ( __nc_flags_any )
     // (Cursor walks: a first/skip_word step copied the whole rest of
     // the list, quadratic in its length — agora #237.)
@@ -131480,6 +131518,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? == 0 ( nurl_str_len moved ) { ^ v } {}
     = g_jpb_any 1
     ( nurl_sym_def syms ( nurl_str_cat ptr `__jpb` ) moved )
+    // (…and its variable in the core form: __jpb_ask.)
+    ? && == 1 g_core_live == 0 ( nurl_sym_len2 syms ptr `__mutsl` ) {
+        ( nurl_sym_def syms ( nurl_str_cat ptr `__jpbcv` ) ( nurl_sym_get2 syms ( nurl_sym_get2 syms ptr `__bname` ) `__cv` ) )
+    } {}
     // (…and who took it, by the owner: __jpb_call_back.)
     : ~ s rest ( nurl_str_cat moved `` )
     ~ != 0 ( nurl_str_len rest ) {
@@ -131586,6 +131628,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
 
 @ __jpb_settle1 i syms i cg s up s cond → v {
     ( __jpb_call_back syms cg up `` cond )
+    ( __jpb_own_again syms cg up cond )
+}
+
+// What `up`, a join's binding itself, gave back since it takes again.
+@ __jpb_own_again i syms i cg s up s cond → v {
     : ~ s rest ( nurl_sym_get2 syms up `__jpb` )
     ~ != 0 ( nurl_str_len rest ) {
         : s src ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -131760,13 +131807,66 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // `: ~ N m n`, of a value with no copy: what reads that value reads on when a
 // closure gives `m` another. Nor one whose join's binding the closure gives
 // away: that binding answers.)
+// …unless the binding took it for good, the owner being gone from there on:
+// the closure can only give the owner another value, and the binding reads
+// on. It keeps the value, whatever becomes of the owner (`slot` is cleared).
 @ __jpb_settle_owners i syms i cg → v {
     : s at ( nurl_str_int g_bck_closure_depth )
     : ~ s rest ( nurl_sym_get syms `__jpb_owners__` )
     ~ != 0 ( nurl_str_len rest ) {
         : s src ( str_first_word rest ) = rest ( str_skip_word rest )
         : s d ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? && && ( seq d at ) == 0 ( nurl_sym_len2 syms src `__ncname` ) ! ( __jpb_env_reads syms src ) { ( __jpb_settle1 syms cg src `` ) } {}
+        ? && && ( seq d at ) == 0 ( nurl_sym_len2 syms src `__ncname` ) ! ( __jpb_env_reads syms src ) {
+            : ~ s bys ( nurl_sym_get2 syms src `__jpbby` )
+            ~ != 0 ( nurl_str_len bys ) {
+                : s by ( str_first_word bys ) = bys ( str_skip_word bys )
+                : s slot ( str_first_word bys ) = bys ( str_skip_word bys )
+                : s good ( __jpb_ask syms cg by src )
+                : s held ( __jpb_held cg ( mem_udrop_flag_get syms cg by ) slot )
+                ( __jpb_back_held syms cg by src ? == 0 ( nurl_str_len good ) held ( __and_not cg held good ) )
+                ? != 0 ( nurl_str_len good ) {
+                    : s left ( __and_not cg ( __load_of cg `i1` slot ) good )
+                    ( nurl_print `  store i1 ` ) ( nurl_print left ) ( nurl_print `, ptr ` ) ( nurl_print slot ) ( nurl_print `\n` )
+                } {}
+            }
+            ( __jpb_own_again syms cg src `` )
+        } {}
+    }
+}
+
+// Did `by`, a `:` binding of a join, take its owner `src` for good? An i1 the
+// engine answers when it has read the function (__eng_answer_join); `` where
+// it did not for certain: a `: ~` one borrows, and so does one that dies
+// before its owner.
+@ __jpb_ask i syms i cg s by s src → s {
+    : s cvs ( nurl_sym_get2 syms by `__jpbcv` )
+    ? || == 0 ( nurl_str_len cvs ) < ( nurl_str_to_int ( nurl_sym_get2 syms src `__depth` ) ) ( nurl_str_to_int ( nurl_sym_get2 syms by `__depth` ) ) { ^ ( nurl_str_cat `` `` ) } {}
+    : i cv ( nurl_str_to_int cvs )
+    ? | < cv 0 != / cv CORE_VS g_core_saved { ^ ( nurl_str_cat `` `` ) } {}
+    : i vid % cv CORE_VS
+    : ~ i n / ( __ct_get CT_VARS + * vid CORE_VW 4 ) CORE_VF_ASK
+    ? == n 0 {
+        // (15 bits of the flags' word)
+        ? >= g_jmv_n 32766 { ^ ( nurl_str_cat `` `` ) } {}
+        = g_jmv_n + g_jmv_n 1
+        = n g_jmv_n
+        ( core_var_or_flag vid * n CORE_VF_ASK )
+    } {}
+    : s r ( nurl_cg_reg cg )
+    ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_jmv.` ( nurl_str_int - n 1 ) ) r )
+    ^ r
+}
+
+// …the answers' constants, at the module's end. (A body the engine does not
+// read: for good, as the walk has it.)
+@ __jpb_emit_answers → v {
+    : ~ i k 0
+    ~ < k g_jmv_n {
+        : s nm ( nurl_str_cat `@.__nurl_jmv.` ( nurl_str_int k ) )
+        ( nurl_print nm ) ( nurl_print ` = private constant i1 ` )
+        ( nurl_print ? != 0 g_eng_ans ( nurl_str_cat3 `#EA#S` nm `#1#` ) `true` )
+        ( nurl_print `\n` )
+        = k + k 1
     }
 }
 

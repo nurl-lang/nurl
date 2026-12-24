@@ -4022,7 +4022,7 @@ class FnCheck:
                           av.held, av.call)
         return st.vals[vid]
 
-    def handover(self, st, place):
+    def handover(self, st, place, dead0):
         """A store replacing a place whose old value a binding reads - the
         place itself, or a part of it - hands that old value over to the
         binding (MEMORY.md §7.6, agora #265): it owns it from here on.  A
@@ -4066,6 +4066,10 @@ class FnCheck:
             # (…and where another place it may read is replaced: codegen links
             # it to the binding that took the field's old value alone)
             if self.ho_on(av):
+                continue
+            # (…nor one whose borrow of the place had ended before the store:
+            # what a closure that ran gave the place since is not what it reads)
+            if any(l in dead0 and self.loans.get(l, (None,))[0] in here for l in av.loans):
                 continue
             # (…nor a binding codegen never linked to the place's variable
             # before this statement - one `=` gave a call's lend of it, `= o
@@ -6755,6 +6759,7 @@ class FnCheck:
                     self.did_follows(st, vid, rv)
             return st
         if k == "assign":
+            dead0 = st.dead
             _, (vid, path), rv, ln = s
             v = self.fn.vars[vid]
             cur = st.vals.get(vid)
@@ -6953,7 +6958,7 @@ class FnCheck:
                 if cur is not None and cur.own in ("O", "P"):
                     # (the old value is released - unless a binding that reads
                     # it was handed it - and its `% Drop` runs: agora #766)
-                    if not self.handover(st, (vid, ())):
+                    if not self.handover(st, (vid, ()), dead0):
                         self.run_dtor(st, (vid, ()), v.ty, ln)
                     self.effect(st, (vid, ()), "replace", ln)
                 elif cur is not None and cur.own == "X":
@@ -7140,7 +7145,7 @@ class FnCheck:
                     st.gone = frozenset(g for g in st.gone if not (g[0] == vid and prefix(path, g[1])))
                 return st
             # (…and a field's old value, `= . h x v`: its `% Drop` runs)
-            if not self.handover(st, (vid, path)):
+            if not self.handover(st, (vid, path), dead0):
                 self.run_dtor(st, (vid, tuple(path)), self.ty_of_place((vid, tuple(path))), ln)
             self.effect(st, (vid, path), "replace", ln)
             if mf:
