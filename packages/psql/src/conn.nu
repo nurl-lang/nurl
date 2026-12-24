@@ -1129,6 +1129,8 @@ $ `stdlib/std/arc.nu`
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
             ? | . t2 broken . t2 copying {
                 : PgError why ( _pg_shut t2 )
+                // The server has the statement: kept, it is closed like any other.
+                ( vec_push [PgStmt] . t2 stmts st )
                 ( locked_restore [PgTx] . h tx t2 )
                 ^ @ !PgResult PgError { F why }
             } {}
@@ -1261,6 +1263,8 @@ $ `stdlib/std/arc.nu`
             : ~ PgTx t2 ( locked_take [PgTx] . h tx )
             ? | . t2 broken . t2 copying {
                 : PgError why ( _pg_shut t2 )
+                // The server has the statement: kept, it is closed like any other.
+                ( vec_push [PgStmt] . t2 stmts st )
                 ( locked_restore [PgTx] . h tx t2 )
                 ^ @ !( Vec PgResult ) PgError { F why }
             } {}

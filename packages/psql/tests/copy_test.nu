@@ -7,8 +7,10 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/env.nu`
+$ `stdlib/std/atomic.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/panic.nu`
+$ `stdlib/std/thread.nu`
 $ `src/pg.nu`
 
 : ~ i g_fail 0
@@ -352,6 +354,43 @@ $ `src/pg.nu`
     ( ok `beside: …sound` ( sound s ) )
 }
 
+// Copies begin on a connection while another thread prepares statements on it.
+// A statement whose run a copy kept out is still closed: the server holds none
+// that the cache does not know of.
+@ overlap PgSession s → v {
+    : PgConn other ( PgConn_share . s conn )
+    : Atomic over ( atomic_new 0 )
+    : Atomic told ( Atomic_share over )
+    : Thread th ?? ( thread_spawn \ → v {
+        : ~ i k 0
+        ~ < k 4000 {
+            : String sql ( string_from `SELECT ` )
+            ( string_push_int sql k )
+            ?? ( pg_query other ( string_data sql ) [PgVal |] ) { T _ → {} F _ → {} }
+            = k + k 1
+        }
+        ( atomic_store told 1 )
+    } ) { T x → x F _ → { ( ok `overlap: a thread` F ) ^ } }
+    : ~ i copies 0
+    ~ == ( atomic_load over ) 0 {
+        ?? ( pg_transaction [i] s \ PgTxn t → !i PgError {
+            : i _one \ ( pg_exec t `SELECT 1` [PgVal |] )
+            : ~ PgCopyOut o \ ( pg_copy_out t `COPY (SELECT 1) TO STDOUT` )
+            ~ \ ( pg_copy_next o ) {}
+            ^ @ !i PgError { T 1 }
+        } ) { T n → { = copies + copies n } F _ → {} }
+    }
+    ( thread_join th )
+    ( ok `overlap: copies ran meanwhile` > copies 0 )
+    ( pg_conn_set_stmt_cache . s conn 0 )
+    ( ok `overlap: a query` == ( num s `SELECT 1` ) 1 )
+    : i left ( num s `SELECT count(*) FROM pg_prepared_statements` )
+    ( ok `overlap: no statement stays on the server` <= left 1 )
+    ? > left 1 { ( nurl_print `  left: ` ) ( nurl_print ( nurl_str_int left ) ) ( nurl_print `\n` ) } {}
+    ( pg_conn_set_stmt_cache . s conn 64 )
+    ( ok `overlap: …sound` ( sound s ) )
+}
+
 // 300 MB that nobody reads: let go as they come.
 @ waste PgSession s → v {
     : i before ( peak )
@@ -430,6 +469,7 @@ $ `src/pg.nu`
             ( rows s )
             ( data_out s )
             ( beside s )
+            ( overlap s )
             ( waste s )
             ( lost cfg )
             ( ok `clean up` ?? ( pg_script s `DROP TABLE nurl_cp, nurl_cp_no, nurl_cp_loud, nurl_ty, nurl_tx2, nurl_many; DROP FUNCTION nurl_no(), nurl_loud()` ) { T _ → T F e → { ( said e ) F } } )
