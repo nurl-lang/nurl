@@ -1,5 +1,37 @@
 # Changelog
 
+## [3.1.9] — 2026-12-24
+
+Requires NURL 0.106.0 (`nurl_stack_left`).
+
+### Fixed
+
+- **Recursion without end is a trap on every stack** (AGORA-1654). Generated
+  code calls on the host's stack but checked only the slab its frames live in.
+  A function whose frame is small beside what its entry pushes (no locals, or
+  five values kept across the call), or one that calls through the table, ran
+  out of stack first, and the process ended with a signal. The check now
+  bounds both, and costs no instruction more: a frame takes at least as much
+  of the slab as its entry pushes, and the slab is taken to be no longer than
+  the stack that is left. Every version with a JIT is affected;
+  `NURL_NWASM_JIT=0` avoids it.
+- **Tier 8 could count a loop down forever.** `n = n - 1; br_if n` closes a
+  loop on a value it has just changed. Where the value lived in memory and was
+  read twice or more between its start and the loop, those reads shared a
+  register, and the loop's own read shared it too: from the second turn on it
+  read the count from before the loop. The compiler as a guest failed on
+  `packages/nwasm/src/module.nu` with an out-of-bounds trap.
+
+### Changed
+
+- `tests/fuzz_prog.py` counts loops down as well, and finds the above when its
+  fix is taken out. `tests/fuzz_diff.sh` calls functions that take parameters,
+  with values that find edges (four times as many calls that return a value),
+  and a crash, a timeout or an error that is no trap never passes there
+  either; until now it could compare two engines that had both failed to find
+  the function. `tests/run.sh` runs `tests/stack_test.nu` under small stack
+  limits and compiles this package's decoder with `nurlc.wasm`.
+
 ## [3.1.8] — 2026-12-23
 
 Requires NURL 0.75.0.

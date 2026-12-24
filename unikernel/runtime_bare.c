@@ -1427,6 +1427,9 @@ long long nurl_fiber_spawn_joinable(void *fn, void *env) {
     return (long long)(unsigned long)c;
 }
 
+/* No code is generated here, and nobody asks (stdlib/runtime_ffi.c). */
+long long nurl_stack_left(void) { return 0; }
+
 void nurl_fiber_yield(void) {
     if (nb_current) {
         nb_current->state = NB_RUNNABLE;

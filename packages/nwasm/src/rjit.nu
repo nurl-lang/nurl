@@ -2211,7 +2211,9 @@ $ `stdlib/core/vec.nu`
                     }
                     ? go {
                         = end ? > e2 end e2 end
-                        ? <= hi end { = best b = bend end = blate late = bmask mask } {}
+                        // a branch that writes the web may not lead back in: `n = n - 1; br_if`
+                        // closes a loop whose next turn reads the new n
+                        ? & <= hi end < hi dnext { = best b = bend end = blate late = bmask mask } {}
                         ? == ( vec_at [i] urec b ) dnext { = go F } {}  // read, then written: the register goes stale
                         = b + b 1
                         ? | >= b u1 > - b a 64 { = go F } {}
@@ -3376,8 +3378,18 @@ $ `stdlib/core/vec.nu`
 
 @ rj_frameless Rj c → b { ^ == 1 ( rj_get c ( rjs_fl ) ) }
 
-// lea rcx,[rbx + nslots*8] — the callee's frame base (the end of ours)
-@ rj_frame_end Rj c → v { ( rj_lea c 1 1 3 -1 0 * ( rj_get c ( rjs_ns ) ) 8 ) }
+// lea rcx,[rbx + 8*step] — the callee's frame base (the end of ours): past
+// our slots, and at least as far as our entry pushed on the host's stack —
+// the return address, rbx, rsi, rdi, the callee-saved registers — which the
+// slab check bounds that way too (__jit_run)
+@ rj_frame_end Rj c → v {
+    : ~ i step ? ( rj_uses c 7 ) 4 3
+    : ~ i k 0
+    ~ < k 5 { ? ( rj_uses c ( rj_saved k ) ) { = step + step 1 } {} = k + k 1 }
+    : i ns ( rj_get c ( rjs_ns ) )
+    ? > ns step { = step ns } {}
+    ( rj_lea c 1 1 3 -1 0 * step 8 )
+}
 
 // a memory-ABI call's arguments into the window [rbx + 8*(ab + k)], each i32
 // one the web left zero-extended sign-extended there
