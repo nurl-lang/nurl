@@ -9,8 +9,8 @@
 //
 // A row holds the time its network's next response of that kind is due if
 // they came evenly (the generic cell rate algorithm): one response moves it
-// by `interval`, and one is over the limit when it is due more than a second
-// from now. Every second response over the limit is sent as a truncated one,
+// by `interval`, and one is over the limit when that would be more than a
+// second from now: after a quiet second a second's worth can go at once. Every second response over the limit is sent as a truncated one,
 // so a client that really asked can ask over TCP; the others are dropped.
 
 $ `stdlib/core/vec.nu`
@@ -57,7 +57,7 @@ $ `zone.nu`
     : i r ( _rate_row t key )
     : b mine == ( num t + r R_KEY ) key
     : i due ? & mine > ( num t + r R_DUE ) now ( num t + r R_DUE ) now
-    : b over > - due now 1000000000
+    : b over > - + due interval now 1000000000
     : i n ? mine + ( num t + r R_OVER ) ? over 1 0 0
     ( put t + r R_KEY key )
     ( put t + r R_DUE ? over due + due interval )

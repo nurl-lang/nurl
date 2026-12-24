@@ -429,6 +429,22 @@ A program the checker refuses, or the translation does not cover yet,
 gets no proved claim. See [`nurl-cert/README.md`](nurl-cert/README.md) and
 [`docs/dev/CERTIFICATE.md`](../docs/dev/CERTIFICATE.md).
 
+## `dnsd/` — an authoritative DNS server (installable program)
+
+Serves the zones it is given over UDP and TCP; it never resolves, forwards or
+caches. Its engine, which reads what strangers send, and its zone parser have a
+certificate with `M.safe` and `M.leak` proved; those of the whole server are
+conditional on a short list of runtime calls. Its answers are compared with
+NSD's and Knot's.
+
+```
+nurlpkg install dnsd
+dnsd --check example.com example.com.zone               # read the zone, say what is wrong
+sudo dnsd --user nobody example.com example.com.zone    # serve it on port 53
+```
+
+See [`dnsd/README.md`](dnsd/README.md).
+
 ## The full loop
 
 ```bash

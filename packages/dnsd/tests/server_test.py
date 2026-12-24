@@ -391,6 +391,7 @@ def rate():
         a = d.ask(query("www.example.com"))
         hold("a second later it is over", whole(a))
     with Server("--rate", "1") as d:
+        hold("--rate 1: one, not two", [whole(d.ask(query("www.example.com"))) for _ in range(2)] == [True, False])
         flood(d, query("www.example.com"))
         d.write(ZONE.replace("ns1 A 192.0.2.53", "a A 192.0.2.1\nns1 A 192.0.2.53"))
         d.p.send_signal(signal.SIGHUP)
@@ -421,6 +422,25 @@ def start():
             hold("a port in use", code == 1 and "in use" in err, (code, err))
         code, _, err = run("--listen", "localhost", "--port", str(free_port()), "example.com", z)
         hold("a name is no address: nothing is resolved", code == 1, (code, err))
+
+
+def shared():
+    with Server("--share-port") as a:
+        port, zone = a.port, a.file
+        b = subprocess.Popen([binary, "--listen", "127.0.0.1", "--port", str(port), "--share-port", "example.com", zone], stderr=subprocess.PIPE)
+        b.stderr.readline()
+        time.sleep(0.1)
+        r = subprocess.run([binary, "--listen", "127.0.0.1", "--port", str(port), "example.com", zone], capture_output=True, text=True, timeout=20)
+        hold("--share-port: a server without it cannot join", r.returncode == 1 and "in use" in r.stderr, r.stderr)
+        hold("--share-port: 100 clients of two servers are answered", all(a.ask(query("www.example.com", ident=k)) for k in range(100)))
+        for how in ("udp", "tcp"):
+            times = []
+            for p in (a.p.pid, b.pid):
+                with open(f"/proc/{p}/net/{how}") as f:  # both have the port
+                    times.append(sum(f":{port:04X} " in l.split()[1] + " " for l in f))
+            hold(f"--share-port: both have the {how.upper()} port", times[0] >= 2, times)
+        b.send_signal(signal.SIGTERM)
+        hold("--share-port: when one ends the other serves everybody", b.wait(10) == 0 and all(a.ask(query("www.example.com", ident=k)) for k in range(50)))
 
 
 def as_root():
@@ -474,6 +494,7 @@ def main():
     reload()
     rate()
     start()
+    shared()
     if os.geteuid() == 0:
         as_root()
     print(f"server_test: {bad} failures")
