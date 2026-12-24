@@ -2468,7 +2468,10 @@ class FnCheck:
                                    f"and it cannot be copied")
                 if cur is not None and (cur.own == "O" or (cur.own == "P" and b in self.pidx)):
                     self.part_lent_gone(st, b, line)
-                    if self.join_lends(st, b):
+                    # (a literal has no flag for one field: it would own on
+                    # every run what a call lent it on some, AGORA-1774)
+                    if self.join_lends(st, b) or (not getattr(self.fn.vars[vid], "agglend", False)
+                                                  and self.own_on_some_runs(cur, self.fn.vars[b].ty)):
                         self.err(line, f"{self.vname(b)} borrows its value on some paths, and it cannot be copied")
                     self.owners_given(st, b, line)
                     cur = st.vals[b]
@@ -4659,13 +4662,42 @@ class FnCheck:
             return False
         return any(self.slot_no_empty(p, seen | {ty}) for _, p in self.dtor_parts(ty))
 
-    def take_payload(self, st, av, line, direct=True):
+    def own_on_some_runs(self, av, ty):
+        """Is `av`, of a type `ty` with no copy, what a call lends on some runs
+        and makes on the others?"""
+        return (av.own == "O" and bool(av.loans) and ty is not None and ty[0] not in VIEW_TYPES
+                and self.T.owns_handle(ty) and not self.T.copyable(ty)
+                and any(l in self.loans and self.loans[l][1] == "handle" and (
+                    av.call or (isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l")) for l in av.loans))
+
+    def runs_lent(self, st, places):
+        """What the parts `places` of owners are lent on some runs: a part of
+        a value that a call lends on some runs, `: ?K o ( pick v c )`, is lent
+        on those runs too.  Only of a part that has no copy: any other is
+        copied where it is lent."""
+        out = set()
+        for vid, path in places:
+            root = st.vals.get(vid)
+            if not path or root is None or root.own != "O" or not root.loans:
+                continue
+            pty, ty = self.ty_of_place((vid, path)), self.fn.vars[vid].ty
+            if pty is None or not self.T.owns_handle(pty) or self.T.copyable(pty) or ty is None or ty[0] in VIEW_TYPES:
+                continue
+            out |= {l for l in root.loans if l in self.loans and self.loans[l][1] == "handle" and (
+                root.call or vid in self.call_binds or (isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l"))}
+        return frozenset(out)
+
+    def take_payload(self, st, av, line, direct=True, named=False):
         """A value read in place out of what owns it - a binding a cursor or
         a join names, a field, an element, a payload - is taken out of its
         owner when it is consumed: the owner (or that part of it) is moved,
-        on some paths only when the value may be one of several."""
+        on some paths only when the value may be one of several.  (`named`: a
+        binding takes it, whose drop flag tells on which runs it is lent;
+        nothing else can.)"""
         if not av.alias or self.av_part_lent(av):
             return False
+        if not named and self.runs_lent(st, av.alias):
+            self.err(line, "a part of a value that is a borrow on some paths is handed on, and it cannot be copied")
         roots = []
         for vid, path in av.alias:
             root = st.vals.get(vid)
@@ -7508,7 +7540,7 @@ class FnCheck:
                     # struct's, so the binding borrows whatever it is given)
                     field = any(a[1] and "*" not in a[1] and not any(e.startswith("#") for e in a[1])
                                 for a in new.alias)
-                    went = self.taken_lends(st, new.alias)
+                    went, runs = self.taken_lends(st, new.alias), self.runs_lent(st, new.alias)
                     named = {a for a in new.alias if not new.call or (
                         self.named_directly(new, a) and not self.call_lent_of(new, a[0]))}
                     # (…or, where the other arms lend the caller's values - a
@@ -7521,14 +7553,14 @@ class FnCheck:
                     if (not field and named == set(new.alias) and all(r is not None and r.own == "O" for r in roots)
                             and all(self.fn.vars[a[0]].depth >= v.depth for a in new.alias)
                             and all(self.is_value_place(v.ty, a, True) for a in new.alias)
-                            and self.take_payload(st, new, ln)):
+                            and self.take_payload(st, new, ln, named=True)):
                         if jmixed:
                             # (owning its value on the other paths, it moved
                             # what it selects on the paths that select it only)
                             for a in new.alias:
                                 if st.vals.get(a[0]) is not None and st.vals[a[0]].own == "M":
                                     st.vals[a[0]] = AV("X")
-                        new = AV("O", went, (), new.held)
+                        new = AV("O", frozenset(went) | runs, (), new.held, bool(runs))
                     elif owners and all(self.fn.vars[a[0]].kind == "param" for a in new.alias if a not in owners):
                         lent = self.taken_lends(st, owners) | {
                             l for l in new.loans if not (l in self.loans and (self.loans[l][0][0], ()) in owners)}
@@ -7548,9 +7580,12 @@ class FnCheck:
                     roots = [st.vals.get(a[0]) for a in sel]
                     if (all(r is not None and r.own == "O" for r in roots)
                             and all(self.fn.vars[a[0]].depth >= v.depth for a in sel)
-                            and all(self.is_value_place(v.ty, a, True) for a in sel)
-                            and self.take_payload(st, AV("L", new.loans, sel, new.held), ln)):
-                        new = AV("O", (), (), new.held)
+                            and all(self.is_value_place(v.ty, a, True) for a in sel)):
+                        # (…with what its option is lent on some runs: `y` is
+                        # lent it on those, by its own drop flag)
+                        runs = self.runs_lent(st, sel)
+                        if self.take_payload(st, AV("L", new.loans, sel, new.held), ln, named=True):
+                            new = AV("O", runs, (), new.held, bool(runs))
                     elif (not self.T.copyable(v.ty) and self.T.owning(v.ty)
                           and any(a[1] and a[1][-1].startswith("#") and any(not e.startswith("#") for e in a[1])
                                   for a in sel)):
@@ -7686,15 +7721,17 @@ class FnCheck:
                     # over with its option, as nurlc moves it (the option is
                     # moved on that path; agora #336)
                     st.vals[psrc] = AV("O", (), (), self.held_of_own(st, st.vals[psrc], psrc))
+                runs = self.runs_lent(st, st.vals[psrc].alias) if psrc in self.payload_bound and psrc in st.vals else frozenset()
                 if (v.kind == "temp" and psrc is not None and psrc in self.payload_bound
                         and v.ty is not None and v.ty[0] not in VIEW_TYPES and v.ty[0] != "closure"
                         and self.T.owning(v.ty) and self.own_payload(st, st.vals.get(psrc))
-                        and self.take_payload(st, st.vals[psrc], ln)):
+                        and self.take_payload(st, st.vals[psrc], ln, named=True)):
                     # an arm's payload of an option a local owns, handed out
                     # by a value `??`: it goes over with its option - nurlc
                     # moves it (the option is moved on that path, read after
-                    # it is a possibly-moved value; agora #175)
-                    st.vals[psrc] = AV("O", (), (), self.held_of_own(st, st.vals[psrc], psrc))
+                    # it is a possibly-moved value; agora #175). With what its
+                    # option is lent on some runs (AGORA-1774)
+                    st.vals[psrc] = AV("O", runs, (), self.held_of_own(st, st.vals[psrc], psrc), bool(runs))
                 src_var = self.fn.vars.get(rv[1][1]) if (rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]) else None
                 # (a binding codegen gave a value of its own - the copy-in or
                 # the keyed takeover it marks cpcopy, read just below - is

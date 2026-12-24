@@ -22253,7 +22253,9 @@ unsafe @ eng_byte s w i k → i {
             ? | == ( st_own st b ) OW_O & == ( st_own st b ) OW_P >= ( fv_pidx b ) 0 {
                 ? == ( st_own st b ) OW_O { ( eng_ho_goes st b line ) } {}
                 ? != 0 g_f_np { ( part_lent_gone st b line ) } {}
-                ( eng_lent_given st b 0 line )
+                // (a literal has no flag for one field: it would own on every
+                // run what a call lent it on some, AGORA-1774)
+                ? && ! ( fv_agglend vid ) ( eng_own_on_some_runs st b ) { ( eng_lent_given_err b line ) } { ( eng_lent_given st b 0 line ) }
                 ( eng_owners_given st b line )
                 : ~ i bls ( av_loans ( st_av st b ) )
                 // (…in a literal handed back, or nested in one, which keeps
@@ -22670,7 +22672,10 @@ unsafe @ eng_byte s w i k → i {
 
 // …and here it is handed on.
 @ eng_lent_given i st i vid i how i line → v {
-    ? ! ( eng_join_lends st vid how ) { ^ } {}
+    ? ( eng_join_lends st vid how ) { ( eng_lent_given_err vid line ) } {}
+}
+
+@ eng_lent_given_err i vid i line → v {
     ( eng_err_named line EG_NOCOPY ( nurl_str_cat ( eng_vname vid ) ` borrows its value on some paths, and it cannot be copied` ) ( eng_vname vid ) `` )
 }
 
@@ -23763,7 +23768,60 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// The loans of `av`, the value of `vid`, that say a call lent it on some runs and
+// made it on the others.
+@ eng_call_runs i av i vid → i {
+    : i loans ? || == av 0 != ( av_own av ) OW_O 0 ( av_loans av )
+    ? == loans 0 { ^ 0 } {}
+    : b called || ( av_call av ) ( fx_has vid FX_CALL_BIND )
+    : ~ i out 0
+    : ~ i j 0
+    ~ < j ( sq_len loans ) {
+        : i l ( sq_at loans j )
+        ? && && ( el_is_loan l ) == ( el_kind l ) LK_HANDLE || called == ( el_tag l ) TG_L { = out ( sq_add out l ) } {}
+        = j + j 1
+    }
+    ^ out
+}
+
+// …of a type that has no copy to stand in for it on the runs it is lent.
+@ eng_own_on_some_runs i st i vid → b {
+    : i ty ( fv_ty vid )
+    ? || || || == ty ET_NONE ( et_is_view ty ) ! ( et_owns_handle ty ) ( et_copyable ty ) { ^ F } {}
+    ^ != 0 ( eng_call_runs ( st_av st vid ) vid )
+}
+
+// What the parts `al` (places) of owners are lent on some runs: a part of a
+// value that a call lends on some runs, `: ?K o ( pick v c )`, is lent on those
+// runs too. Only of a part that has no copy: any other is copied where it is
+// lent.
+@ eng_runs_lent i st i al → i {
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len al ) {
+        : i a ( sq_at al k )
+        : i vid ( pl_var a )
+        : i runs ? == ( pl_path a ) 0 0 ( eng_call_runs ( st_av st vid ) vid )
+        ? != runs 0 {
+            : i pty ( eng_ty_of a )
+            : i ty ( fv_ty vid )
+            ? && && && && != pty ET_NONE != ty ET_NONE ! ( et_is_view ty ) ( et_owns_handle pty ) ! ( et_copyable pty ) { = out ( sq_union out runs ) } {}
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// …taken by what has no drop flag of its own to tell on which runs it is
+// lent (a binding has one: __take_payload, eng_runs_lent): refused there.
 @ take_payload i st i av i line b direct → b {
+    ? && ! && != 0 g_f_np ( av_part_lent av ) != 0 ( eng_runs_lent st ( av_alias av ) ) {
+        ( eng_err_named line EG_NOCOPY `a part of a value that is a borrow on some paths is handed on, and it cannot be copied` ( eng_vname ( pl_var ( sq_at ( av_alias av ) 0 ) ) ) `` )
+    } {}
+    ^ ( __take_payload st av line direct )
+}
+
+@ __take_payload i st i av i line b direct → b {
     : i alias ( av_alias av )
     : i n ( sq_len alias )
     ? || == n 0 && != 0 g_f_np ( av_part_lent av ) { ^ F } {}
@@ -31236,8 +31294,9 @@ unsafe @ eng_byte s w i k → i {
             ? | | | | != ( st_own st pv ) OW_O < ( fv_depth pv ) ( fv_depth vid ) ! ( eng_is_value_place vty ( sq_at al a ) T ) & != pp 0 ( eng_path_fields pp ) & acall ! ( named_directly new ( sq_at al a ) ) { = all F } {}
             = a + a 1
         }
-        : i went ? all ( eng_taken_lends st al ) 0
-        ? & all ( take_payload st new ln T ) {
+        : i runs ( eng_runs_lent st al )
+        : i went ? all ( sq_union ( eng_taken_lends st al ) runs ) 0
+        ? & all ( __take_payload st new ln T ) {
             // (where it owns its value on the other paths, what it selects
             // is moved on the paths that select it only)
             ? == nown OW_O {
@@ -31248,7 +31307,7 @@ unsafe @ eng_byte s w i k → i {
                     = a + a 1
                 }
             } {}
-            = new ( av_make OW_O went 0 ( av_held new ) F )
+            = new ( av_make OW_O went 0 ( av_held new ) != runs 0 )
             = sel_gone T
             ? ( vars_fresh al ) { ( fx_set vid FX_VAR_FRESH ) } {}
             ? ( vars_whole_with al FX_SINK_NAME ) { ( fx_set vid FX_SINK_NAME ) } {}
@@ -31310,8 +31369,11 @@ unsafe @ eng_byte s w i k → i {
                     ? | | != ( st_own st pv ) OW_O < ( fv_depth pv ) ( fv_depth vid ) ! ( eng_is_value_place vty ( sq_at sel a ) T ) { = all F } {}
                     = a + a 1
                 }
-                ? & all ( take_payload st ( av_make OW_L loans sel ( av_held new ) F ) ln T ) {
-                    = new ( av_make OW_O 0 0 ( av_held new ) F )
+                // (…with what its option is lent on some runs: the binding is
+                // lent it on those, by its own drop flag)
+                : i runs ( eng_runs_lent st sel )
+                ? & all ( __take_payload st ( av_make OW_L loans sel ( av_held new ) F ) ln T ) {
+                    = new ( av_make OW_O runs 0 ( av_held new ) != runs 0 )
                     ( fx_set vid FX_VAR_FRESH )
                 } {
                     ? & ! ( et_copyable vty ) ( et_owning vty ) {
@@ -31555,9 +31617,11 @@ unsafe @ eng_byte s w i k → i {
             // value `??`: it goes over with its option - the walk moves it
             // (the option is moved on that path, read after it is a
             // possibly-moved value)
+            // (…with what its option is lent on some runs, AGORA-1774)
             : i pav ( st_av st psrc )
             : i pre ( st_dead st )
-            ? ( take_payload st pav ln T ) { ( st_put st psrc ( av_make OW_O 0 0 ( eng_held_of_own st pav ( pl_make psrc 0 ) pre ) F ) ) } {}
+            : i runs ( eng_runs_lent st ( av_alias pav ) )
+            ? ( __take_payload st pav ln T ) { ( st_put st psrc ( av_make OW_O runs 0 ( eng_held_of_own st pav ( pl_make psrc 0 ) pre ) != runs 0 ) ) } {}
         } {}
         ? & & & & != kind VK_TEMP >= psrc 0 == ( fv_kind psrc ) VK_LOCAL ! ( fv_mut psrc ) & & != vty ET_NONE ! ( et_is_view vty ) & != ( et_kind vty ) EK_CLOSURE ( et_owning vty ) {
             : i fav ( st_av st psrc )

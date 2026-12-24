@@ -4,19 +4,47 @@
 #
 # `open FORM KINDS : TASK FAULTS`: a form that is neither refused nor clean yet,
 # and what it does. Any other fault of it fails the run.
+open hbase.elit noc : AGORA-1805 leak
 open hbase.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbase.mflp str enu stc vec opt : AGORA-1473 leak
+open hbase.mflp noc : AGORA-1804 aborted heap-use-after-free
+open hbase.mfs noc : AGORA-1804 SEGV aborted heap-use-after-free
 open hbase.mlit str enu stc vec opt : AGORA-1473 leak
+open hbase.mlit noc : AGORA-1804 aborted heap-use-after-free
+open hbase.molit noc : AGORA-1804 aborted heap-use-after-free
 open hbase.mpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hbase.mpush noc : AGORA-1804 SEGV aborted heap-use-after-free
 open hbase.push str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.mflp str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hbor.mflp noc : AGORA-1804 aborted heap-use-after-free
+open hbor.mfs noc : AGORA-1804 SEGV aborted heap-use-after-free
 open hbor.mlit str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hbor.mlit noc : AGORA-1804 aborted heap-use-after-free
 open hbor.molit str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hbor.molit noc : AGORA-1804 aborted heap-use-after-free
 open hbor.mpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hbor.mpush noc : AGORA-1804 SEGV aborted heap-use-after-free
 open hbor.push str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hid.elit enu stc opt : AGORA-1473 leak
 open hid.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hid.mfs noc : AGORA-1804 SEGV aborted heap-use-after-free
+open letid.eatflat noc : AGORA-1547 aborted heap-use-after-free
+open letid.mfle noc : AGORA-1547 aborted heap-use-after-free
+open par.elit noc : AGORA-1805 leak
+open par.mflp noc : AGORA-1804 SEGV aborted heap-use-after-free
+open par.mlit noc : AGORA-1804 SEGV aborted heap-use-after-free
+open par.molit noc : AGORA-1804 SEGV aborted heap-use-after-free
+open parloop.elit noc : AGORA-1805 leak
+open parloop.mflp noc : AGORA-1804 SEGV aborted heap-use-after-free
+open parloop.mlit noc : AGORA-1804 SEGV aborted heap-use-after-free
+open parloop.molit noc : AGORA-1804 SEGV aborted heap-use-after-free
+open pl2tmp.elit noc : AGORA-1806 SEGV aborted heap-use-after-free
+open pl2tmp.inout noc : AGORA-1806 SEGV aborted heap-use-after-free
+open pl2tmp.lit noc : AGORA-1806 SEGV aborted heap-use-after-free
+open pl2tmp.mio noc : AGORA-1806 SEGV aborted heap-use-after-free
+open pl2tmp.olit noc : AGORA-1806 SEGV aborted heap-use-after-free
+open somebj.flat noc : AGORA-1807 leak
 at.mleat str enu stc vec opt
 atat.mleat str enu stc vec opt
 atpf.deat str enu stc vec opt

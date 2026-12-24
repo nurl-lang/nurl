@@ -2779,7 +2779,11 @@ are dropped, moved and copied by the same rules:
   it is handed on only where every path gave it a value of its own. A
   match's payload goes on under such a name too (`T x → { : ~ H y x … }`),
   with the fields it was given; a name that may be either of two payloads
-  given a field (`: ~ H u y  ? c { = u z } {}`) is only read. A returned
+  given a field (`: ~ H u y  ? c { = u z } {}`) is only read. A payload of an
+  option or a result that a call lends on some runs and makes on others
+  (`: ?H o ( pick v c )`) is lent on the runs its option is: it can be read,
+  bound (`: H y ?? o { T x → x … }`) and handed back, which answers per call,
+  and an error is what any other taker of it gets. A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
   in. An option or a result of one does have such a state, a `F` or a
