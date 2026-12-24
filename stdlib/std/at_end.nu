@@ -31,7 +31,7 @@ $ `stdlib/std/panic.nu`
 
 & `c` @ nurl_end_done i id → v
 
-raw : AtEnd { i id ( Arc ( @ v ) ) body }
+raw : AtEnd { i id ( @ v ) body }
 
 unsafe % Send AtEnd {}
 
@@ -45,7 +45,7 @@ unsafe % Sync AtEnd {}
 unsafe @ AtEnd_drop sink AtEnd h → v {
     ? != 0 ( nurl_end_claim . h id ) {
         : AtEndClaim _c @ AtEndClaim { . h id }
-        : ( @ v ) run ( arc_get [( @ v )] . h body )
+        : ( @ v ) run . h body
         ( run )
     } {}
 }
@@ -59,9 +59,11 @@ unsafe @ AtEnd_drop sink AtEnd h → v {
 
 unsafe @ at_end sink ( @ v ) body → AtEnd {
     ( mem_send_check [( @ v )] body `at_end` )
-    // (In an Arc, which only takes what two threads may have.)
+    // (In an Arc, which only takes what two threads may have. The scope keeps a
+    // copy of its own: it may be cut off by exit, with nothing to give back.)
+    : ( @ v ) own ( mem_dup body )
     : ( Arc ( @ v ) ) kept ( arc_new [( @ v )] body )
     : ( @ v ) last \ → v { ( __at_end_run ( arc_get [( @ v )] kept ) ) }
     : i id ( nurl_end_add # *u last 0 # *u last 1 )
-    ^ @ AtEnd { id kept }
+    ^ @ AtEnd { id own }
 }
