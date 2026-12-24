@@ -14,8 +14,6 @@ $ `stdlib/std/net.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/thread.nu`
 
-: i PORT 18951
-
 @ answer HttpRequest req → HttpResponse {
     ? ( string_starts_with . req path `/panic` ) { ( panic `the handler fell over` ) } {}
     ^ ( response_text 200 `ok` )
@@ -37,10 +35,11 @@ $ `stdlib/std/thread.nu`
 }
 
 @ main → i {
-    : TcpListener l ?? ( tcp_listen `127.0.0.1` PORT ) { T x → x F _ → { ( nurl_println `no port` ) ^ 1 } }
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ( nurl_println `no port` ) ^ 1 } }
+    : i port ( tcp_local_port l )
     : HttpServer server ( server_new_with_timeout l \ HttpRequest req → HttpResponse { ^ ( answer req ) } 5000 )
     : Thread t ?? ( thread_spawn \ → v { : !v NetErr _r ( server_run_once server ) } ) { T x → x F _ → { ( nurl_println `no thread` ) ^ 1 } }
-    ?? ( h2_client_connect_h2c `127.0.0.1` PORT ) {
+    ?? ( h2_client_connect_h2c `127.0.0.1` port ) {
         T client → {
             ( asked client `/first` )
             ( asked client `/panic` )

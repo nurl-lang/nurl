@@ -144,9 +144,9 @@ raw : Fiber { s raw b joinable }
 @ fiber_join sink Fiber f → v {
     : i raw # i . f raw
     : b joinable . f joinable
-    // The join releases what the handle names. It gives the handle up before:
-    // where the fiber never ran, a destructor of a value it was to begin with
-    // may panic out of the join, and nothing is left to release then either.
+    // The join releases what the handle names, so the handle is given up
+    // before: on a unikernel the join of a fiber that never ran drops the
+    // values it was to begin with, and a destructor may panic out of it.
     ( mem_forget f )
     ? joinable { ( nurl_fiber_join raw ) } {}
 }

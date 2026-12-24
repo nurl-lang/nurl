@@ -22,6 +22,8 @@
   `trace_enter`, `trace_with`. `trace_start`, `trace_set`, `trace_clear`,
   `trace_current_trace`, `trace_current_span`, `trace_new_span`,
   `trace_hex16`, `traceparent_format` and the 64-bit `TraceParsed` are gone.
+  `traceparent_parse` is in `stdlib/std/trace_context.nu`: it takes a
+  `( Slice u )` instead of a text and answers a `?SpanContext`.
 
 ### Fixed
 
@@ -30,7 +32,8 @@
   served beside another read and overwrote its ids. An incoming trace id also
   lost its upper 64 bits, its flags were always written as sampled, and
   tracestate was dropped, which cut the trace for every service after a NURL
-  one. `stdlib/ext/cluster.nu` hands the caller's context on as it came.
+  one. `stdlib/ext/cluster.nu` keeps the caller's trace id and tracestate and
+  sends a child span's id with them.
 - **A panic in the copy of what a thread or a fiber starts with** (AGORA-1589).
   `thread_spawn` copies what the closure holds; where a copy hook of the
   program's panicked, the new thread's handle was left behind. And the
