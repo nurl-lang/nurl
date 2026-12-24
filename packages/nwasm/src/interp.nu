@@ -23,6 +23,8 @@ $ `stdlib/std/thread.nu`
 $ `stdlib/std/random.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/arc.nu`
+$ `floats.nu`
+$ `simd.nu`
 $ `module.nu`
 $ `rjit.nu`
 $ `validate.nu`
@@ -592,6 +594,8 @@ unsafe @ interp_new Module m__h → Interp {
     : i ng ( vec_len [i] . m global_init )
     : ~ i gi 0
     ~ < gi ng { ( vec_push [i] . it globals ?? ( vec_get [i] . m global_init gi ) { T x → x F → 0 } ) = gi + gi 1 }
+    // the high half of a v128 global is ng behind the low one
+    ? != 0 . m vglobals { ( vec_extend [i] . it globals . m global_high ) } {}
     // runtime table = the decoded initial image (mutable from here on)
     = . it table ( vec_new [i] )
     : i tn ( vec_len [i] . m table )
@@ -853,6 +857,8 @@ unsafe @ __interp_thread_new inout InterpImpl parent → ( Arc InterpImpl ) {
     : i ng ( vec_len [i] . m global_init )
     : ~ i gi 0
     ~ < gi ng { ( vec_push [i] . it globals ?? ( vec_get [i] . m global_init gi ) { T x → x F → 0 } ) = gi + gi 1 }
+    // the high half of a v128 global is ng behind the low one
+    ? != 0 . m vglobals { ( vec_extend [i] . it globals . m global_high ) } {}
     // Predecoded bodies are per-Interp (the cache is filled lazily and
     // mutated in place), so a thread decodes what it actually runs.
     = . it pfuncs ( vec_new [s] )
@@ -978,9 +984,7 @@ unsafe @ __thread_unregister inout InterpImpl it → v {
                                     ? | == sub 15 | == sub 16 == sub 17 { ( wc_uleb c ) } {} } } } } } } }  // table.grow/size/fill
         ^ v
     } {}
-    // 0xfd prefix (SIMD / v128). These are unsupported at execution, but their
-    // immediates must still be skipped correctly here so block/`end`/`else`
-    // scanning is not thrown off by a 0x0b/0x05 byte living inside them.
+    // 0xfd prefix (vectors)
     ? == op 253 {
         : i sub ( wc_uleb c )
         ? | == sub 12 == sub 13 { ( wc_skip c 16 ) } {  // v128.const / i8x16.shuffle
@@ -1003,21 +1007,30 @@ unsafe @ __thread_unregister inout InterpImpl it → v {
 // Block types are a signed LEB (s33): -64 (0x40) = void, other negatives are a
 // single valtype, non-negative = an index into the type section (multi-value).
 
-// Parameter count of a block type.
+// The slots values of these types take: a v128 takes two, its low half first.
+@ __nslots ( Vec i ) ts → i {
+    : i n ( vec_len [i] ts )
+    : ~ i r n
+    : ~ i k 0
+    ~ < k n { ? == 123 ( vec_at [i] ts k ) { = r + r 1 } {} = k + k 1 }
+    ^ r
+}
+
+// Parameter slots of a block type.
 @ __bt_params inout ModuleImpl m i bt → i {
     ? < bt 0 { ^ 0 } {}
     ?? ( vec_get [( Box FuncType )] . m types bt ) {
-        T x → { : FuncType ft ( box_get [FuncType] x ) ^ ( vec_len [i] . ft params ) }
+        T x → { : FuncType ft ( box_get [FuncType] x ) ^ ( __nslots . ft params ) }
         F → { ^ 0 }
     }
 }
 
-// Result count of a block type.
+// Result slots of a block type.
 @ __bt_results inout ModuleImpl m i bt → i {
     ? == bt -64 { ^ 0 } {}
-    ? < bt 0 { ^ 1 } {}
+    ? < bt 0 { ^ ? == bt -5 2 1 } {}
     ?? ( vec_get [( Box FuncType )] . m types bt ) {
-        T x → { : FuncType ft ( box_get [FuncType] x ) ^ ( vec_len [i] . ft results ) }
+        T x → { : FuncType ft ( box_get [FuncType] x ) ^ ( __nslots . ft results ) }
         F → { ^ 0 }
     }
 }
@@ -1107,18 +1120,6 @@ unsafe @ __thread_unregister inout InterpImpl it → v {
 
 @ __popc64 i x → i { : ~ i n 0 : ~ i k 0 ~ < k 64 { = n + n & ( __lshr64 x k ) 1 = k + k 1 } ^ n }
 
-// ── float↔int conversion helpers ─────────────────────────────────
-// NaN tests on the IEEE-754 bit patterns. (NURL's float `!=` lowers to
-// `fcmp one` — ordered — so the x≠x trick cannot see NaN; inspect bits.)
-@ __f64_nan i bits → b { ^ > & bits 9223372036854775807 9218868437227405312 }
-
-@ __f32_nan i bits → b { ^ > & bits 2147483647 2139095040 }
-
-// 2^63 and 2^64 as f64 (too big for a float literal's integer part).
-@ __f_2p63 → f { ^ ( bits_to_f64 4890909195324358656 ) }
-
-@ __f_2p64 → f { ^ ( bits_to_f64 4895412794951729152 ) }
-
 // Trapping float→int truncation core (wasm's two distinct traps): NaN →
 // `invalid conversion to integer`; trunc(x) outside [lo, hi) → `integer
 // overflow`. Returns the integral value as f64.
@@ -1127,32 +1128,6 @@ unsafe @ __thread_unregister inout InterpImpl it → v {
     : f t ( trunc x )
     ? ! & >= t lo < t hi { ( __trap it `integer overflow` ) ^ 0.0 } {}
     ^ t
-}
-
-// Saturating counterpart (0xfc 0..7): NaN → 0, below lo → imin, at/above hi →
-// imax, else the truncated value. (Targets whose values fit an i64 cell.)
-@ __trunc_sat b isnan f x f lo f hi i imin i imax → i {
-    ? isnan { ^ 0 } {}
-    : f t ( trunc x )
-    ? < t lo { ^ imin } {}
-    ? >= t hi { ^ imax } {}
-    ^ # i t
-}
-
-// An integral f64 in [0, 2^64) → its u64 bit pattern in the i64 cell (values
-// ≥ 2^63 wrap into the negative half; NURL integer add wraps).
-@ __f_to_u64 f t → i {
-    ? >= t ( __f_2p63 ) { ^ + # i - t ( __f_2p63 ) -9223372036854775808 } {}
-    ^ # i t
-}
-
-// Saturating trunc to u64 (needs __f_to_u64 for the in-range conversion).
-@ __trunc_sat_u64 b isnan f x → i {
-    ? isnan { ^ 0 } {}
-    : f t ( trunc x )
-    ? < t 0.0 { ^ 0 } {}
-    ? >= t ( __f_2p64 ) { ^ -1 } {}
-    ^ ( __f_to_u64 t )
 }
 
 // ── linear memory ────────────────────────────────────────────────
@@ -1458,7 +1433,18 @@ unsafe @ __frame_recycle s pp → v {
 @ __R_MULHU64 → i { ^ 186 }  // A=dst B=s1 C=s2: dst = the high 64 bits of the unsigned 128-bit s1·s2 (__m3_emit)
 @ __R_UNREACH → i { ^ 172 }
 
-@ __R_TRAPUN → i { ^ 173 }  // unsupported opcode (0xfd/unknown)
+@ __R_TRAPUN → i { ^ 173 }  // unsupported opcode
+// Vector instruction `sub` (behind 0xfd) is record 512 + sub, its operands
+// where simd.nu's simd_shape says; those that only move a vector:
+@ __R_SIMD → i { ^ 512 }
+
+@ __R_VMOV → i { ^ 1024 }  // A ← B
+
+@ __R_VSEL → i { ^ 1025 }  // A ← D ≠ 0 ? B : C
+
+@ __R_VGG → i { ^ 1026 }  // A ← global B, its high half global C
+
+@ __R_VGS → i { ^ 1027 }  // global A, its high half global C ← B
 
 @ __R_ATOM → i { ^ 174 }  // vs bridge: A=sub B=memarg offset C=srcbase D=pops<<1|push
 @ __R_FCB → i { ^ 171 }  // vs bridge: A=sub B=idx-imm C=srcbase D=pops<<1|push
@@ -1825,12 +1811,12 @@ unsafe @ __frame_recycle s pp → v {
 // One open block/loop/if during predecode. `patches` holds forward-branch
 // sites that must learn "the record index just past this frame's end":
 // value site*2 → record A-field, site*2+1 → aux word `site`.
-: PBlk { i kind i base i params i results i live_entry i t0 i else_br ( Vec i ) patches }
+: PBlk { i kind i base i params i results i live_entry i t0 i else_br i bt ( Vec i ) patches }
 
 // (Boxed in the open-block list: a *PBlk into one stays put while the list
 // grows.)
-@ __pblk_new i kind i base i params i results i live i t0 → ( Box PBlk ) {
-    ^ ( box_new [PBlk] @ PBlk { kind base params results live t0 -1 ( vec_new [i] ) } )
+@ __pblk_new i kind i base i params i results i live i t0 i bt → ( Box PBlk ) {
+    ^ ( box_new [PBlk] @ PBlk { kind base params results live t0 -1 bt ( vec_new [i] ) } )
 }
 
 // npops of the vs-bridged float/conversion family: compares and the binary
@@ -1961,7 +1947,7 @@ unsafe @ __fuse_addbr inout PFunc pf i lastp i labfloor i tgt i lop i lb i lc i 
 // condition slot for br_if (-1 = unconditional). `h` is the height AFTER any
 // condition pop. Fills patch sites for forward targets. Returns nothing; the
 // caller handles liveness.
-unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open i k i cond i sb i h i byte i lastp i labfloor → v {
+unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open ( Vec i ) vm i k i cond i sb i h i byte i lastp i labfloor → v {
     : i n ( vec_len [( Box PBlk )] open )
     ? >= k n { ( __pf_emit pf ( __R_TRAPUN ) 0 0 0 0 byte ) ^ v } {}
     : s bp ?? ( vec_get [( Box PBlk )] open - - n 1 k ) { T x → # s ( box_ptr [PBlk] x ) F → # s 0 }
@@ -1981,8 +1967,23 @@ unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open i k i cond i sb 
             { = rec ( __pf_emit pf ( __R_BRIF ) tgt cond 0 0 byte ) }
         }
     } {
-        ? < cond 0 { = rec ( __pf_emit pf ( __R_BRM ) tgt dst src arity byte ) }
-        { = rec ( __pf_emit pf ( __R_BRIFM ) tgt cond | << dst 20 src arity byte ) }
+        : ~ b vecs F
+        : ~ i j 1
+        ~ < j arity { ? ( __is_vec vm + - h arity j ) { = vecs T } {} = j + j 1 }
+        ? vecs {  // a move for each value, jumped over when the condition is 0
+            : i skip ? < cond 0 -1 ( __pf_emit pf ( __R_IFZ ) -1 cond 0 0 byte )
+            = j 0
+            ~ < j arity {
+                : b wide ( __is_vec vm + - h arity + j 1 )
+                ( __pf_emit pf ? wide ( __R_VMOV ) ( __R_MOV ) + dst j + src j 0 0 byte )
+                = j + j ? wide 2 1
+            }
+            = rec ( __pf_emit pf ( __R_BR ) tgt 0 0 0 byte )
+            ? >= skip 0 { ( vec_set [i] . pf code + * skip 6 1 ( vec_len [i] . pf code ) ) } {}
+        } {
+            ? < cond 0 { = rec ( __pf_emit pf ( __R_BRM ) tgt dst src arity byte ) }
+            { = rec ( __pf_emit pf ( __R_BRIFM ) tgt cond | << dst 20 src arity byte ) }
+        }
     }
     ? != . blk kind 1 { ( vec_push [i] . blk patches * rec 2 ) } {}
 }
@@ -2011,7 +2012,41 @@ unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open i k i cond i sb 
 // to dead code goes through a flush, and no alias is recorded when dead.
 @ __vg ( Vec i ) vm i sb i k → i {
     : i sl ?? ( vec_get [i] vm k ) { T x → x F → -1 }
-    ^ ? < sl 0 + sb k sl
+    ^ ? < sl 0 + sb k & sl 1048575
+}
+
+// A v128 takes two heights. The map holds the slot of its low half with bit
+// 40 set when it is an alias, and -2 at the height of its high half always:
+// that is how `drop`, `select` and a branch know a vector from two scalars.
+// A module without vectors has neither.
+@ __vec_alias i slot → i { ^ | slot 1099511627776 }
+
+@ __is_vec ( Vec i ) vm i hi → b { ^ == -2 ?? ( vec_get [i] vm hi ) { T x → x F → -1 } }
+
+// The heights from `at` on hold fresh values of these types, and nothing
+// is above them.
+@ __vmark ( Vec i ) vm i at ( Vec i ) ts → v {
+    ~ > ( vec_len [i] vm ) at { : ?i gone ( vec_pop [i] vm ) }
+    ~ < ( vec_len [i] vm ) at { ( vec_push [i] vm -1 ) }
+    : ~ i k 0
+    ~ < k ( vec_len [i] ts ) {
+        ( vec_push [i] vm -1 )
+        ? == 123 ( vec_at [i] ts k ) { ( vec_push [i] vm -2 ) } {}
+        = k + k 1
+    }
+}
+
+// The types a block takes (or, `res`, leaves).
+@ __bt_types ModuleImpl m i bt b res → ( Vec i ) {
+    ? < bt 0 {
+        : ( Vec i ) one ( vec_new [i] )
+        ? & res != bt -64 { ( vec_push [i] one ? == bt -5 123 127 ) } {}
+        ^ one
+    } {}
+    ?? ( vec_get [( Box FuncType )] . m types bt ) {
+        T x → { : FuncType ft ( box_get [FuncType] x ) ^ ( vec_clone [i] ? res . ft results . ft params ) }
+        F → { ^ ( vec_new [i] ) }
+    }
 }
 
 // ── the per-function constant pool ───────────────────────────────
@@ -2051,6 +2086,23 @@ unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open i k i cond i sb 
     ( vec_push [i] kv cv )
 }
 
+// A v128 constant: two entries next to each other.
+@ __kfind2 ( Vec i ) kv i lo i hi → i {
+    : i n ( vec_len [i] kv )
+    : ~ i k 0
+    ~ < + k 1 n {
+        ? & == lo ( vec_at [i] kv k ) == hi ( vec_at [i] kv + k 1 ) { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+@ __kintern2 ( Vec i ) kv i lo i hi → v {
+    ? | >= ( __kfind2 kv lo hi ) 0 > + ( vec_len [i] kv ) 2 ( __kcap ) { ^ v } {}
+    ( vec_push [i] kv lo )
+    ( vec_push [i] kv hi )
+}
+
 // One structural walk of the body collecting the distinct constants. Every
 // other opcode is stepped over by `__skip_imm`, the same routine the decoder
 // already trusts for immediate layout, so this cannot desynchronise.
@@ -2070,7 +2122,12 @@ unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open i k i cond i sb 
             ? == op 66 { : i cv ( wc_sleb c ) ( __kintern kv cv ) } {
                 ? == op 67 { : i cv ( __read_le c 4 ) ( __kintern kv cv ) } {
                     ? == op 68 { : i cv ( __read_le c 8 ) ( __kintern kv cv ) } {
-                        ( __skip_imm c op ) } } } }
+                        ? == op 253 { = . m has_vec 1 } {}
+                        ? & == op 253 == 12 ( wc_peek c ) {
+                            ( wc_skip c 1 )
+                            : i lo ( __read_le c 8 )
+                            ( __kintern2 kv lo ( __read_le c 8 ) )
+                        } { ( __skip_imm c op ) } } } } }
         // A hostile immediate can decode to a length that moves the cursor
         // backwards; this scan only reads, so it just has to end. Forcing it
         // forward makes termination a property of the loop rather than of
@@ -2098,13 +2155,17 @@ unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open i k i cond i sb 
 // Materialise every alias below `h` into its canonical slot, then reset the
 // whole map. `h` = 0 makes it a pure reset; `live` = 0 means nothing was
 // aliased in the first place, so the reset alone is the whole job.
+@ __emit_mov inout PFunc pf i to i from i byte → v {
+    ( __pf_emit pf ? > from 1048575 ( __R_VMOV ) ( __R_MOV ) & to 1048575 & from 1048575 0 0 byte )
+}
+
 @ __vflush inout PFunc pf ( Vec i ) vm i sb i h i live i byte → v {
     : i n ( vec_len [i] vm )
     : ~ i k 0
     ~ < k n {
         : i sl ?? ( vec_get [i] vm k ) { T x → x F → -1 }
         ? >= sl 0 {
-            ? & < k h != 0 live { ( __pf_emit pf ( __R_MOV ) + sb k sl 0 0 byte ) } {}
+            ? & < k h != 0 live { ( __emit_mov pf + sb k sl byte ) } {}
             ( vec_set [i] vm k -1 )
         } {}
         = k + k 1
@@ -2170,7 +2231,7 @@ unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open i k i cond i sb 
     : i dstat + * lastp 6 1
     ? != ?? ( vec_get [i] . pf code dstat ) { T x → x F → -1 } + sb hm1 { ^ F } {}
     ? ( __valias vm hm1 li ) { ^ F } {}
-    ( vec_set [i] . pf code dstat li )
+    ( vec_set [i] . pf code dstat & li 1048575 )
     ^ T
 }
 
@@ -2183,12 +2244,20 @@ unsafe @ __emit_branch inout PFunc pf ( Vec ( Box PBlk ) ) open i k i cond i sb 
     : ~ i k 0
     ~ < k lim {
         : i sl ?? ( vec_get [i] vm k ) { T x → x F → -1 }
-        ? == sl li {
-            ? != 0 live { ( __pf_emit pf ( __R_MOV ) + sb k li 0 0 byte ) } {}
+        ? == sl li {  // (a vector's `li` carries the flag, as its aliases do)
+            ? != 0 live { ( __emit_mov pf + sb k li byte ) } {}
             ( vec_set [i] vm k -1 )
         } {}
         = k + k 1
     }
+}
+
+// Slot `li` (a vector's flagged) takes the value at height `at`.
+@ __set_local inout PFunc pf ( Vec i ) vm i lastp i sb i at i li i live i byte → v {
+    ? ( __fold_set pf vm lastp sb at li ) { ^ v } {}
+    : i sv ( __vg vm sb at )
+    ( __vkill pf vm sb at li live byte )
+    ( __pf_emit pf ? > li 1048575 ( __R_VMOV ) ( __R_MOV ) & li 1048575 sv 0 0 byte )
 }
 
 // ── the predecoder ───────────────────────────────────────────────
@@ -2407,6 +2476,82 @@ unsafe @ __m3_kind inout ModuleImpl m i fi → i {
     }
 }
 
+@ __local_slots ( Vec i ) lsl ( Vec i ) ts → v {
+    : ~ i at 0
+    : i n ( vec_len [i] lsl )
+    ? > n 0 { : i last ( vec_at [i] lsl - n 1 ) = at + & last 1048575 ? > last 1048575 2 1 } {}
+    : ~ i k 0
+    ~ < k ( vec_len [i] ts ) {
+        : b wide == 123 ( vec_at [i] ts k )
+        ( vec_push [i] lsl ? wide ( __vec_alias at ) at )
+        = at + at ? wide 2 1
+        = k + k 1
+    }
+}
+
+// Local `li`'s slot, flagged as an alias in the map is when it is a vector.
+@ __lslot ( Vec i ) lsl i li → i { ^ ? == 0 ( vec_len [i] lsl ) li ( vec_at [i] lsl li ) }
+
+@ __type_arity ModuleImpl m i ti → i {
+    ?? ( vec_get [( Box FuncType )] . m types ti ) {
+        T x → { : FuncType ft ( box_get [FuncType] x ) ^ ( vec_len [i] . ft params ) }
+        F → { ^ 0 }
+    }
+}
+
+// A 0xfd instruction whose opcode byte is read: its record, the map and the
+// new height.
+@ __pre_simd inout PFunc pf ( Vec i ) vm ( Vec i ) kv i L i sb i h i live inout Wc c i byte → i {
+    : i sub ( wc_uleb c )
+    : i shape ( simd_shape sub )
+    // immediates
+    : ~ i x 0
+    : ~ i y 0
+    ? | == sub 12 == sub 13 { = x ( __read_le c 8 ) = y ( __read_le c 8 ) } {}
+    ? | <= sub 11 & >= sub 84 <= sub 93 { ( wc_uleb c ) = x & ( wc_uleb c ) 4294967295 } {}
+    ? | & >= sub 84 <= sub 91 & >= sub 21 <= sub 34 { = y ( wc_u8 c ) } {}
+    ? == 0 live { ^ h } {}
+    ? == sub 12 {
+        : i k ( __kfind2 kv x y )
+        ? >= k 0 { ( __vset vm h ( __vec_alias + L k ) ) } {
+            ( __pf_emit pf + ( __R_SIMD ) sub + sb h x y 0 byte )
+            ( __vset vm h -1 )
+        }
+        ( __vset vm + h 1 -2 )
+        ^ + h 2
+    } {}
+    // the operands, the last one on top
+    : ~ i nh h
+    : ~ i d 0
+    : ~ i cc 0
+    : ~ i b 0
+    : ~ i a 0
+    ? != 0 & shape 48 { = nh - nh ? != 0 & shape 32 2 1 = d ( __vg vm sb nh ) } {}
+    ? != 0 & shape 12 { = nh - nh ? != 0 & shape 8 2 1 = cc ( __vg vm sb nh ) } {}
+    ? != 0 & shape 3 { = nh - nh ? != 0 & shape 2 2 1 = b ( __vg vm sb nh ) } {}
+    ? != 0 & shape 256 { = nh - nh 1 = a ( __vg vm sb nh ) } { = a + sb nh }
+    ? | <= sub 11 | == sub 92 == sub 93 { = cc x } {}
+    ? & >= sub 84 <= sub 87 { = d | << x 8 y } {}
+    ? & >= sub 88 <= sub 91 { = cc x = d y } {}
+    ? & >= sub 21 <= sub 34 { ? != 0 & shape 4 { = d y } { = cc y } } {}
+    ? == sub 13 { = d x } {}
+    ( __pf_emit pf + ( __R_SIMD ) sub a b cc d byte )
+    ? == sub 13 { ( vec_set [i] . pf code - ( vec_len [i] . pf code ) 1 y ) } {}
+    ? != 0 & shape 192 {
+        ( __vset vm nh -1 )
+        ? != 0 & shape 128 { ( __vset vm + nh 1 -2 ) } {}
+        = nh + nh ? != 0 & shape 128 2 1
+    } {}
+    ^ nh
+}
+
+// Is the last record a vector instruction that writes its slot A?
+@ __simd_folds PFunc pf → b {
+    : i op ( vec_at [i] . pf code - ( vec_len [i] . pf code ) 6 )
+    ? | < op ( __R_SIMD ) == op ( __R_VGS ) { ^ F } {}
+    ^ | >= op 1024 != 0 & 192 ( simd_shape - op ( __R_SIMD ) )
+}
+
 unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
     // The record is filled in place through `pf`; the box is the owner the
     // caller keeps (it.pf_owned).
@@ -2420,18 +2565,24 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
     : ~ i nresults 0
     ? != # i ftp 0 {
         : *FuncType ftt # *FuncType ftp
-        = nparams ( vec_len [i] . ftt params )
-        = nresults ( vec_len [i] . ftt results )
+        = nparams ( __nslots . ftt params )
+        = nresults ( __nslots . ftt results )
     } {}
     : ( Vec i ) locals ( _func_locals m f )
-    : i L + nparams ( vec_len [i] locals )
+    : i L + nparams ( __nslots locals )
+    // the locals' slots; empty while local k is slot k
+    : ( Vec i ) lsl ( vec_new [i] )
+    ? & != 0 . m has_vec != # i ftp 0 {
+        : *FuncType ftt # *FuncType ftp
+        ? != L + ( vec_len [i] . ftt params ) ( vec_len [i] locals ) { ( __local_slots lsl . ftt params ) ( __local_slots lsl locals ) } {}
+    } {}
     = . pf nlocals L
     // declared locals of a reference type start out null (-1), not zero
     = . pf refl ( vec_new [i] )
     : ~ i rlk 0
     ~ < rlk ( vec_len [i] locals ) {
         : i rlt ( vec_at [i] locals rlk )
-        ? | == rlt 111 == rlt 112 { ( vec_push [i] . pf refl + nparams rlk ) } {}
+        ? | == rlt 111 == rlt 112 { ( vec_push [i] . pf refl & 1048575 ( __lslot lsl + ? != # i ftp 0 ( __type_arity m . f typeidx ) 0 rlk ) ) } {}
         = rlk + rlk 1
     }
     // Locals occupy [0, L); the constant pool [L, L + |kv|); the operand
@@ -2444,7 +2595,7 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
     = . pf kv kv
     : ( Vec ( Box PBlk ) ) open ( vec_new [( Box PBlk )] )
     // the function body behaves as one enclosing block returning the results
-    ( vec_push [( Box PBlk )] open ( __pblk_new 0 0 0 nresults 1 -1 ) )
+    ( vec_push [( Box PBlk )] open ( __pblk_new 0 0 0 nresults 1 -1 . f typeidx ) )
     : ~ Wc c ( wc_new . m code )
     = . c pos . f code_start
     = . c len . f code_end
@@ -2468,7 +2619,7 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
             : i p ( __bt_params m bt )
             : i r ( __bt_results m bt )
             : i t0 ? == op 3 / ( vec_len [i] . pf code ) 6 -1
-            ( vec_push [( Box PBlk )] open ( __pblk_new ? == op 3 1 0 - h p p r live t0 ) )
+            ( vec_push [( Box PBlk )] open ( __pblk_new ? == op 3 1 0 - h p p r live t0 bt ) )
         } {
             ? == op 4 {  // if: pop cond, IFZ to else/end (patched)
                 = labfloor / ( vec_len [i] . pf code ) 6
@@ -2480,8 +2631,8 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                     : i cnd ( __vg vm SB h )
                     ( __vflush . pf 0 vm SB h live byte )
                     : i rec ( __pf_emit . pf 0 ( __R_IFZ ) -1 cnd 0 0 byte )
-                    ( vec_push [( Box PBlk )] open ( __pblk_new 2 - h p p r 1 rec ) )
-                } { ( vec_push [( Box PBlk )] open ( __pblk_new 2 h p r 0 -1 ) ) }
+                    ( vec_push [( Box PBlk )] open ( __pblk_new 2 - h p p r 1 rec bt ) )
+                } { ( vec_push [( Box PBlk )] open ( __pblk_new 2 h p r 0 -1 bt ) ) }
             } {
                 ? == op 5 {  // else
                     = labfloor / ( vec_len [i] . pf code ) 6
@@ -2497,6 +2648,7 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                             ? >= . blk t0 0 { ( vec_set [i] . pf code + * . blk t0 6 1 ( vec_len [i] . pf code ) ) = . blk t0 -1 } {}
                             = h + . blk base . blk params
                             = live 1
+                            ? != 0 . m has_vec { ( __vmark vm . blk base ( __bt_types m . blk bt F ) ) } {}
                         } {}
                     } {}
                 } {
@@ -2527,12 +2679,16 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                 { ( vec_set [i] . pf aux / site 2 here ) }
                                 = pk + pk 1
                             }
-                            ? != 0 out { = h + . blk base . blk results = live 1 } { = live 0 }
+                            ? != 0 out {
+                                = h + . blk base . blk results
+                                = live 1
+                                ? != 0 . m has_vec { ( __vmark vm . blk base ( __bt_types m . blk bt T ) ) } {}
+                            } { = live 0 }
                         } {}
                     } {
                         ? == op 12 {  // br
                             : i k ( wc_uleb c )
-                            ? != 0 live { ( __vflush . pf 0 vm SB h live byte ) ( __emit_branch . pf 0 open k -1 SB h byte -1 -1 ) = live 0 } {}
+                            ? != 0 live { ( __vflush . pf 0 vm SB h live byte ) ( __emit_branch . pf 0 open vm k -1 SB h byte -1 -1 ) = live 0 } {}
                         } {
                             ? == op 13 {  // br_if: pop cond, branch on it, fall through otherwise
                                 : i k ( wc_uleb c )
@@ -2540,7 +2696,8 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                     = h - h 1
                                     : i cnd ( __vg vm SB h )
                                     ( __vflush . pf 0 vm SB h live byte )
-                                    ( __emit_branch . pf 0 open k cnd SB h byte lastp labfloor )
+                                    ( __emit_branch . pf 0 open vm k cnd SB h byte lastp labfloor )
+                                    ? != 0 . m has_vec { = labfloor / ( vec_len [i] . pf code ) 6 } {}  // the branch may have jumped over moves
                                 } {}
                             } {
                                 ? == op 14 {  // br_table
@@ -2591,9 +2748,10 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                     : s ct ( _module_func_type m fi )
                                                     : ~ i cp 0
                                                     : ~ i cr 0
-                                                    ? != # i ct 0 { : *FuncType ctt # *FuncType ct = cp ( vec_len [i] . ctt params ) = cr ( vec_len [i] . ctt results ) } {}
+                                                    ? != # i ct 0 { : *FuncType ctt # *FuncType ct = cp ( __nslots . ctt params ) = cr ( __nslots . ctt results ) } {}
                                                     ( __pf_emit . pf 0 ? < fi . m num_import_funcs ( __R_CALLIMP ) ( __R_CALL ) fi + SB - h cp 0 0 byte )
                                                     = h + - h cp cr
+                                                    ? != 0 . m has_vec { ( __vmark vm - h cr ( __bt_types m ( _vd_functype m fi ) T ) ) } {}
                                                     ? > h maxh { = maxh h } {}
                                                 }
                                             } {}
@@ -2607,27 +2765,41 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                     : s ct ?? ( vec_get [( Box FuncType )] . m types ti ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 }
                                                     : ~ i cp 0
                                                     : ~ i cr 0
-                                                    ? != # i ct 0 { : *FuncType ctt # *FuncType ct = cp ( vec_len [i] . ctt params ) = cr ( vec_len [i] . ctt results ) } {}
+                                                    ? != # i ct 0 { : *FuncType ctt # *FuncType ct = cp ( __nslots . ctt params ) = cr ( __nslots . ctt results ) } {}
                                                     ( __pf_emit . pf 0 ( __R_CALLIND ) ti + SB - h cp idxs 0 byte )
                                                     = h + - h cp cr
+                                                    ? != 0 . m has_vec { ( __vmark vm - h cr ( __bt_types m ti T ) ) } {}
                                                     ? > h maxh { = maxh h } {}
                                                 } {}
                                             } {
                                                 ? == op 0 { ? != 0 live { ( __vflush . pf 0 vm SB 0 live byte ) ( __pf_emit . pf 0 ( __R_UNREACH ) 0 0 0 0 byte ) = live 0 } {} } {
                                                     ? == op 1 {} {  // nop
-                                                        ? == op 26 { ? != 0 live { = h - h 1 } {} } {  // drop
+                                                        ? == op 26 { ? != 0 live { = h - h ? ( __is_vec vm - h 1 ) 2 1 } {} } {  // drop
                                                             ? | == op 27 == op 28 {  // select (typed select folds to the same record)
                                                                 ? == op 28 { : i tc ( wc_uleb c ) ( wc_skip c tc ) } {}
-                                                                ? != 0 live {
-                                                                    ( __pf_emit . pf 0 ( __R_SEL ) + SB - h 3 ( __vg vm SB - h 3 ) ( __vg vm SB - h 2 ) ( __vg vm SB - h 1 ) byte ) ( __vset vm - h 3 -1 )
-                                                                    = h - h 2
-                                                                } {}
+                                                                ? & != 0 live ( __is_vec vm - h 2 ) {
+                                                                    ( __pf_emit . pf 0 ( __R_VSEL ) + SB - h 5 ( __vg vm SB - h 5 ) ( __vg vm SB - h 3 ) ( __vg vm SB - h 1 ) byte )
+                                                                    ( __vset vm - h 5 -1 )
+                                                                    = h - h 3
+                                                                } {
+                                                                    ? != 0 live {
+                                                                        ( __pf_emit . pf 0 ( __R_SEL ) + SB - h 3 ( __vg vm SB - h 3 ) ( __vg vm SB - h 2 ) ( __vg vm SB - h 1 ) byte ) ( __vset vm - h 3 -1 )
+                                                                        = h - h 2
+                                                                    } {}
+                                                                }
                                                             } {
-                                                                ? == op 32 { : i li ( wc_uleb c ) ? != 0 live { ( __vset vm h li ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
-                                                                    ? == op 33 { : i li ( wc_uleb c ) ? != 0 live { ? ( __fold_set . pf 0 vm lastp SB - h 1 li ) {} { : i sv ( __vg vm SB - h 1 ) ( __vkill . pf 0 vm SB - h 1 li live byte ) ( __pf_emit . pf 0 ( __R_MOV ) li sv 0 0 byte ) } = h - h 1 } {} } {
-                                                                        ? == op 34 { : i li ( wc_uleb c ) ? != 0 live { ? ( __fold_set . pf 0 vm lastp SB - h 1 li ) {} { : i sv ( __vg vm SB - h 1 ) ( __vkill . pf 0 vm SB - h 1 li live byte ) ( __pf_emit . pf 0 ( __R_MOV ) li sv 0 0 byte ) } ( __vset vm - h 1 li ) } {} } {
-                                                                            ? == op 35 { : i gi ( wc_uleb c ) ? != 0 live { ( __pf_emit . pf 0 ( __R_GG ) + SB h gi 0 0 byte ) ( __vset vm h -1 ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
-                                                                                ? == op 36 { : i gi ( wc_uleb c ) ? != 0 live { ( __pf_emit . pf 0 ( __R_GS ) gi ( __vg vm SB - h 1 ) 0 0 byte ) = h - h 1 } {} } {
+                                                                ? == op 32 { : i li ( __lslot lsl ( wc_uleb c ) ) ? != 0 live { ( __vset vm h li ) = h + h 1 ? > li 1048575 { ( __vset vm h -2 ) = h + h 1 } {} ? > h maxh { = maxh h } {} } {} } {
+                                                                    ? == op 33 { : i li ( __lslot lsl ( wc_uleb c ) ) ? != 0 live { = h - h ? > li 1048575 2 1 ( __set_local . pf 0 vm lastp SB h li live byte ) } {} } {
+                                                                        ? == op 34 { : i li ( __lslot lsl ( wc_uleb c ) ) ? != 0 live { : i th - h ? > li 1048575 2 1 ( __set_local . pf 0 vm lastp SB th li live byte ) ( __vset vm th li ) } {} } {
+                                                                            ? == op 35 { : i gi ( wc_uleb c ) ? != 0 live { ? == 123 ( vec_at [i] . m global_type gi ) {
+                                                                                        ( __pf_emit . pf 0 ( __R_VGG ) + SB h gi + gi ( vec_len [i] . m global_init ) 0 byte )
+                                                                                        ( __vset vm h -1 ) ( __vset vm + h 1 -2 )
+                                                                                        = h + h 2
+                                                                                    } { ( __pf_emit . pf 0 ( __R_GG ) + SB h gi 0 0 byte ) ( __vset vm h -1 ) = h + h 1 } ? > h maxh { = maxh h } {} } {} } {
+                                                                                ? == op 36 { : i gi ( wc_uleb c ) ? != 0 live { ? == 123 ( vec_at [i] . m global_type gi ) {
+                                                                                            = h - h 2
+                                                                                            ( __pf_emit . pf 0 ( __R_VGS ) gi ( __vg vm SB h ) + gi ( vec_len [i] . m global_init ) 0 byte )
+                                                                                        } { ( __pf_emit . pf 0 ( __R_GS ) gi ( __vg vm SB - h 1 ) 0 0 byte ) = h - h 1 } } {} } {
                                                                                     ? == op 37 { ( wc_uleb c ) ? != 0 live { ( __pf_emit . pf 0 ( __R_TABGET ) + SB - h 1 ( __vg vm SB - h 1 ) 0 0 byte ) ( __vset vm - h 1 -1 ) } {} } {
                                                                                         ? == op 38 { ( wc_uleb c ) ? != 0 live { ( __pf_emit . pf 0 ( __R_TABSET ) ( __vg vm SB - h 2 ) ( __vg vm SB - h 1 ) 0 0 byte ) = h - h 2 } {} } {
                                                                                             ? == op 65 { : i cv ( wc_sleb c ) ? != 0 live { ( __kbind . pf 0 vm kv L SB h ( __w32 cv ) live byte ) = h + h 1 ? > h maxh { = maxh h } {} } {} } {
@@ -2748,10 +2920,13 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
                                                                                                                                                                 ? > h maxh { = maxh h } {}
                                                                                                                                                             } {}
                                                                                                                                                         } {
-                                                                                                                                                            // unsupported (0xfd and anything unknown): keep alignment,
-                                                                                                                                                            // trap if ever executed
-                                                                                                                                                            ? == op 253 { ( __skip_imm c op ) } {}
-                                                                                                                                                            ? != 0 live { ( __vflush . pf 0 vm SB 0 live byte ) ( __pf_emit . pf 0 ( __R_TRAPUN ) 0 0 0 0 byte ) } {}
+                                                                                                                                                            ? == op 253 {
+                                                                                                                                                                = h ( __pre_simd . pf 0 vm kv L SB h live c byte )
+                                                                                                                                                                ? > h maxh { = maxh h } {}
+                                                                                                                                                            } {
+                                                                                                                                                                // unknown: a trap if ever executed
+                                                                                                                                                                ? != 0 live { ( __vflush . pf 0 vm SB 0 live byte ) ( __pf_emit . pf 0 ( __R_TRAPUN ) 0 0 0 0 byte ) } {}
+                                                                                                                                                            }
                                                                                                                                                         }
                                                                                                                                                     } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }
         // Arm the fold for the next instruction. Every arm above that is
@@ -2766,7 +2941,10 @@ unsafe @ __predecode inout ModuleImpl m WFunc f → ( Box PFunc ) {
         // consumed, and be a stack slot — so an alias sitting in between
         // can enable a fold but never corrupt one; __wrap_skippable's
         // comment covers the skipped-wrap case.)
-        = lastp ? & != 0 live ( __straightline op ) ? == recs0 ( vec_len [i] . pf code ) lastp - / ( vec_len [i] . pf code ) 6 1 -1
+        : b same == recs0 ( vec_len [i] . pf code )
+        : b folds | ( __straightline op ) & == op 253 | same ( __simd_folds . pf 0 )
+        = lastp ? & != 0 live folds ? same lastp - / ( vec_len [i] . pf code ) 6 1 -1
+        ? & != 0 . m has_vec != 0 live { ~ > ( vec_len [i] vm ) h { : ?i gone ( vec_pop [i] vm ) } } {}
     }
     // The body's last record is always an explicit return when the final
     // `end` was reachable — the return arm performs the whole frame
@@ -3717,7 +3895,7 @@ unsafe @ __jit_call_win inout ModuleImpl m i op i a → i {
         ? == op 170 { = ct ?? ( vec_get [( Box FuncType )] . m types a ) { T x → # s ( box_ptr [FuncType] x ) F → # s 0 } } {} }
     ? == # i ct 0 { ^ -1 } {}
     : *FuncType cf # *FuncType ct
-    ^ + * ( vec_len [i] . cf params ) 65536 ( vec_len [i] . cf results )
+    ^ + * ( __nslots . cf params ) 65536 ( __nslots . cf results )
 }
 
 // Is slot s provably dead at record `start` — overwritten before any
@@ -4905,15 +5083,42 @@ unsafe @ __jit_install inout InterpImpl it inout ModuleImpl m inout PFunc pf ( V
 // Tier 8: compile pf with the register allocator (rjit.nu). Guard-page mode
 // only — it emits no bounds checks. False leaves the function to the
 // template tier.
+// The slots of values of these types that hold a vector's low half, a bit
+// each; -1 when there is one past bit 61.
+@ __vec_mask ( Vec i ) ts → i {
+    : ~ i mask 0
+    : ~ i at 0
+    : ~ i k 0
+    ~ < k ( vec_len [i] ts ) {
+        ? == 123 ( vec_at [i] ts k ) {
+            ? > at 61 { ^ -1 } {}
+            = mask | mask << 1 at
+            = at + at 1
+        } {}
+        = at + at 1
+        = k + k 1
+    }
+    ^ mask
+}
+
 unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 i guard → b {
     : i n . pf count
     : ( Vec i ) lt ( vec_new [i] )
+    : ~ i pv 0
+    : ~ i rv 0
     : s ftp ( _module_func_type m fidx9 )
     ? != # i ftp 0 {
         : *FuncType ft # *FuncType ftp
         : i npar ( vec_len [i] . ft params )
         : ~ i k 0
-        ~ < k npar { ( vec_push [i] lt ( __rj_ty ( vec_at [i] . ft params k ) ) ) = k + k 1 }
+        = pv ( __vec_mask . ft params )
+        = rv ( __vec_mask . ft results )
+        ~ < k npar {
+            : i t ( vec_at [i] . ft params k )
+            ( vec_push [i] lt ( __rj_ty t ) )
+            ? == t 123 { ( vec_push [i] lt ( __rj_ty t ) ) } {}  // its high half's slot
+            = k + k 1
+        }
     } {}
     : i di - fidx9 . m num_import_funcs
     ? & >= di 0 < di ( vec_len [( Box WFunc )] . m funcs ) {
@@ -4923,12 +5128,19 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
             : ( Vec i ) locals ( _func_locals m . wf 0 )
             : i nloc ( vec_len [i] locals )
             : ~ i k 0
-            ~ < k nloc { ( vec_push [i] lt ( __rj_ty ( vec_at [i] locals k ) ) ) = k + k 1 }
+            ~ < k nloc {
+                : i t ( vec_at [i] locals k )
+                ( vec_push [i] lt ( __rj_ty t ) )
+                ? == t 123 { ( vec_push [i] lt ( __rj_ty t ) ) } {}
+                = k + k 1
+            }
         } {}
     } {}
+    ? & != 0 | pv rv | | < | pv rv 0 > . pf nparams 62 > . pf nresults 62 { ^ F } {}
     // per record: a call's callee arity, and which of its parameters are i32
     : ( Vec i ) rsig ( vec_new [i] )
     : ( Vec i ) pi32 ( vec_new [i] )
+    : ( Vec i ) masks ( vec_new [i] )  // … and which slots start a vector: of its parameters, of its results
     : ( Vec i ) code . pf code
     : ~ i r 0
     ~ < r n {
@@ -4942,17 +5154,30 @@ unsafe @ __rj_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9 
         ? != # i cft 0 {
             : *FuncType cf # *FuncType cft
             : i canon ? == op 170 ( __jit_sigcanon m cft ) 0
-            ( vec_push [i] rsig + + << canon 32 * ( vec_len [i] . cf params ) 65536 ( vec_len [i] . cf results ) )
+            : i cpv ( __vec_mask . cf params )
+            : i crv ( __vec_mask . cf results )
+            : i np ( __nslots . cf params )
+            // more slots than the masks have bits
+            ? & != 0 | cpv crv | | < | cpv crv 0 > np 62 > ( __nslots . cf results ) 62 { ^ F } {}
+            ( vec_push [i] rsig + + + << canon 32 * np 65536 ( __nslots . cf results ) ? == 0 | cpv crv 0 2147483648 )
+            ( vec_push [i] masks cpv ) ( vec_push [i] masks crv )
             : i npar ( vec_len [i] . cf params )
             : ~ i mask 0
             : ~ i k 0
-            ~ < k npar { ? & < k 62 == 127 ( vec_at [i] . cf params k ) { = mask | mask << 1 k } {} = k + k 1 }
+            : ~ i at 0  // its slot
+            ~ < k npar {
+                : i t ( vec_at [i] . cf params k )
+                ? & < at 62 == 127 t { = mask | mask << 1 at } {}
+                = at + at ? == t 123 2 1
+                = k + k 1
+            }
             ( vec_push [i] pi32 mask )
-        } { ( vec_push [i] rsig -1 ) ( vec_push [i] pi32 0 ) }
+        } { ( vec_push [i] rsig -1 ) ( vec_push [i] pi32 0 ) ( vec_push [i] masks 0 ) ( vec_push [i] masks 0 ) }
         = r + r 1
     }
     : ~ Rj c ( rj_new . pf code . pf aux . pf kv lt n . pf nlocals . pf nslots . pf nparams . pf nresults . pf sbase )
     ( rj_set_pi32 c pi32 )
+    ( rj_set_vectors c masks pv rv )
     : i nfd ( vec_len [( Box WFunc )] . m funcs )
     : i sigoff + 16 * nfd 8
     : i tbloff + sigoff * + nfd . m num_import_funcs 8
@@ -5264,8 +5489,8 @@ unsafe @ __jit_try inout InterpImpl it inout ModuleImpl m inout PFunc pf i fidx9
                                             : ~ i wres 0
                                             ? != # i ctw 0 {
                                                 : *FuncType ctwf # *FuncType ctw
-                                                = wargs ( vec_len [i] . ctwf params )
-                                                = wres ( vec_len [i] . ctwf results )
+                                                = wargs ( __nslots . ctwf params )
+                                                = wres ( __nslots . ctwf results )
                                             } {}
                                             : i wspan ? > wargs wres wargs wres
                                             : ~ i pinw 0  // 1 = some int pin lives in [b, b+wspan)
@@ -5669,7 +5894,7 @@ unsafe @ __jit_callout inout InterpImpl it inout ModuleImpl m i st * i cd → i 
         : s ct20 ( _module_func_type m callee )
         : ~ i cp20 0
         : ~ i cr20 0
-        ? != # i ct20 0 { : *FuncType ctt20 # *FuncType ct20 = cp20 ( vec_len [i] . ctt20 params ) = cr20 ( vec_len [i] . ctt20 results ) } {}
+        ? != # i ct20 0 { : *FuncType ctt20 # *FuncType ct20 = cp20 ( __nslots . ctt20 params ) = cr20 ( __nslots . ctt20 results ) } {}
         : ~ i ak20 0
         ~ < ak20 cp20 { ( __push it . jrb + argbase ak20 ) = ak20 + ak20 1 }
         : i sg20 g_jit
@@ -5755,7 +5980,7 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
         : s ct ( _module_func_type m callee )
         : ~ i cp 0
         : ~ i cr 0
-        ? != # i ct 0 { : *FuncType ctt # *FuncType ct = cp ( vec_len [i] . ctt params ) = cr ( vec_len [i] . ctt results ) } {}
+        ? != # i ct 0 { : *FuncType ctt # *FuncType ct = cp ( __nslots . ctt params ) = cr ( __nslots . ctt results ) } {}
         : ~ i ak 0
         ~ < ak cp { ( __push it . caller_rbase + argbase ak ) = ak + ak 1 }
         ( __exec_func it callee )
@@ -5776,10 +6001,7 @@ unsafe @ __jit_callee inout InterpImpl it inout ModuleImpl m i callee * i caller
         ~ < ak2 np { ( __push it . caller_rbase + argbase ak2 ) = ak2 + ak2 1 }
         ( __exec_func it callee )
         ? | ( __interp_trapped it ) != 0 . it halt { ^ 1 } {}
-        : s ct2 ( _module_func_type m callee )
-        : ~ i cr2 0
-        ? != # i ct2 0 { : *FuncType ctt2 # *FuncType ct2 = cr2 ( vec_len [i] . ctt2 results ) } {}
-        : ~ i rk2 cr2
+        : ~ i rk2 . pfc nresults
         ~ > rk2 0 { = rk2 - rk2 1 = . caller_rbase + argbase rk2 ( __pop it ) }
         ^ 0
     } {}
@@ -6027,18 +6249,18 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                     ? == op 78 { = . rbase ra ( __mem_load it + & + . rbase rb . rbase . pbase + r0 4 4294967295 rc 1 1 ) ? != 0 . it halt { ( __fr_setpos tp r0 ) = pc pend } {} } {  // i64.load8_s
                                                                                                                                                                                                                                                                                                                                         ? == op 79 { = . rbase ra ( __mem_load it + & + . rbase rb . rbase . pbase + r0 4 4294967295 rc 2 1 ) ? != 0 . it halt { ( __fr_setpos tp r0 ) = pc pend } {} } {  // i64.load16_s
                                                                                                                                                                                                                                                                                                                                             ? == op 80 { = . rbase ra ( __mem_load it + & + . rbase rb . rbase . pbase + r0 4 4294967295 rc 4 1 ) ? != 0 . it halt { ( __fr_setpos tp r0 ) = pc pend } {} } {  // i64.load32_s
-                                                                                                                                                                                                                                                                                                                                                ? == op 81 { = . rbase ra ( __f32_cmp 91 . rbase rb . rbase rc ) } {  // f32.eq
-                                                                                                                                                                                                                                                                                                                                                    ? == op 82 { = . rbase ra ( __f32_cmp 92 . rbase rb . rbase rc ) } {  // f32.ne
-                                                                                                                                                                                                                                                                                                                                                        ? == op 83 { = . rbase ra ( __f32_cmp 93 . rbase rb . rbase rc ) } {  // f32.lt
-                                                                                                                                                                                                                                                                                                                                                            ? == op 84 { = . rbase ra ( __f32_cmp 94 . rbase rb . rbase rc ) } {  // f32.gt
-                                                                                                                                                                                                                                                                                                                                                                ? == op 85 { = . rbase ra ( __f32_cmp 95 . rbase rb . rbase rc ) } {  // f32.le
-                                                                                                                                                                                                                                                                                                                                                                    ? == op 86 { = . rbase ra ( __f32_cmp 96 . rbase rb . rbase rc ) } {  // f32.ge
-                                                                                                                                                                                                                                                                                                                                                                        ? == op 87 { = . rbase ra ( __f64_cmp 97 . rbase rb . rbase rc ) } {  // f64.eq
-                                                                                                                                                                                                                                                                                                                                                                            ? == op 88 { = . rbase ra ( __f64_cmp 98 . rbase rb . rbase rc ) } {  // f64.ne
-                                                                                                                                                                                                                                                                                                                                                                                ? == op 89 { = . rbase ra ( __f64_cmp 99 . rbase rb . rbase rc ) } {  // f64.lt
-                                                                                                                                                                                                                                                                                                                                                                                    ? == op 90 { = . rbase ra ( __f64_cmp 100 . rbase rb . rbase rc ) } {  // f64.gt
-                                                                                                                                                                                                                                                                                                                                                                                        ? == op 91 { = . rbase ra ( __f64_cmp 101 . rbase rb . rbase rc ) } {  // f64.le
-                                                                                                                                                                                                                                                                                                                                                                                            ? == op 92 { = . rbase ra ( __f64_cmp 102 . rbase rb . rbase rc ) } {  // f64.ge
+                                                                                                                                                                                                                                                                                                                                                ? == op 81 { = . rbase ra ( _f32_cmp 91 . rbase rb . rbase rc ) } {  // f32.eq
+                                                                                                                                                                                                                                                                                                                                                    ? == op 82 { = . rbase ra ( _f32_cmp 92 . rbase rb . rbase rc ) } {  // f32.ne
+                                                                                                                                                                                                                                                                                                                                                        ? == op 83 { = . rbase ra ( _f32_cmp 93 . rbase rb . rbase rc ) } {  // f32.lt
+                                                                                                                                                                                                                                                                                                                                                            ? == op 84 { = . rbase ra ( _f32_cmp 94 . rbase rb . rbase rc ) } {  // f32.gt
+                                                                                                                                                                                                                                                                                                                                                                ? == op 85 { = . rbase ra ( _f32_cmp 95 . rbase rb . rbase rc ) } {  // f32.le
+                                                                                                                                                                                                                                                                                                                                                                    ? == op 86 { = . rbase ra ( _f32_cmp 96 . rbase rb . rbase rc ) } {  // f32.ge
+                                                                                                                                                                                                                                                                                                                                                                        ? == op 87 { = . rbase ra ( _f64_cmp 97 . rbase rb . rbase rc ) } {  // f64.eq
+                                                                                                                                                                                                                                                                                                                                                                            ? == op 88 { = . rbase ra ( _f64_cmp 98 . rbase rb . rbase rc ) } {  // f64.ne
+                                                                                                                                                                                                                                                                                                                                                                                ? == op 89 { = . rbase ra ( _f64_cmp 99 . rbase rb . rbase rc ) } {  // f64.lt
+                                                                                                                                                                                                                                                                                                                                                                                    ? == op 90 { = . rbase ra ( _f64_cmp 100 . rbase rb . rbase rc ) } {  // f64.gt
+                                                                                                                                                                                                                                                                                                                                                                                        ? == op 91 { = . rbase ra ( _f64_cmp 101 . rbase rb . rbase rc ) } {  // f64.le
+                                                                                                                                                                                                                                                                                                                                                                                            ? == op 92 { = . rbase ra ( _f64_cmp 102 . rbase rb . rbase rc ) } {  // f64.ge
                                                                                                                                                                                                                                                                                                                                                                                                 ? == op 93 { = . rbase ra ( __runary 103 . rbase rb ) } {  // i32.clz
                                                                                                                                                                                                                                                                                                                                                                                                     ? == op 94 { = . rbase ra ( __runary 104 . rbase rb ) } {  // i32.ctz
                                                                                                                                                                                                                                                                                                                                                                                                         ? == op 95 { = . rbase ra ( __runary 105 . rbase rb ) } {  // i32.popcnt
@@ -6057,30 +6279,30 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                             ? == op 108 { = . rbase ra ( __rdiv it 130 . rbase rb . rbase rc ) ? != 0 . it halt { ( __fr_setpos tp r0 ) = pc pend } {} } {  // i64.rem_u
                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ? == op 109 { = . rbase ra ( __rotl64 . rbase rb . rbase rc ) } {  // i64.rotl
                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ? == op 110 { = . rbase ra ( __rotr64 . rbase rb . rbase rc ) } {  // i64.rotr
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? == op 111 { = . rbase ra ( __f32_unary 139 . rbase rb ) } {  // f32.abs
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 112 { = . rbase ra ( __f32_unary 140 . rbase rb ) } {  // f32.neg
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? == op 113 { = . rbase ra ( __f32_unary 141 . rbase rb ) } {  // f32.ceil
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 114 { = . rbase ra ( __f32_unary 142 . rbase rb ) } {  // f32.floor
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? == op 115 { = . rbase ra ( __f32_unary 143 . rbase rb ) } {  // f32.trunc
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 116 { = . rbase ra ( __f32_unary 144 . rbase rb ) } {  // f32.nearest
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? == op 117 { = . rbase ra ( __f32_unary 145 . rbase rb ) } {  // f32.sqrt
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 118 { = . rbase ra ( __f32_binary 146 . rbase rb . rbase rc ) } {  // f32.add
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? == op 119 { = . rbase ra ( __f32_binary 147 . rbase rb . rbase rc ) } {  // f32.sub
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 120 { = . rbase ra ( __f32_binary 148 . rbase rb . rbase rc ) } {  // f32.mul
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? == op 121 { = . rbase ra ( __f32_binary 149 . rbase rb . rbase rc ) } {  // f32.div
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 122 { = . rbase ra ( __f32_binary 150 . rbase rb . rbase rc ) } {  // f32.min
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? == op 123 { = . rbase ra ( __f32_binary 151 . rbase rb . rbase rc ) } {  // f32.max
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 124 { = . rbase ra ( __f32_binary 152 . rbase rb . rbase rc ) } {  // f32.copysign
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? == op 111 { = . rbase ra ( _f32_unary 139 . rbase rb ) } {  // f32.abs
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 112 { = . rbase ra ( _f32_unary 140 . rbase rb ) } {  // f32.neg
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? == op 113 { = . rbase ra ( _f32_unary 141 . rbase rb ) } {  // f32.ceil
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 114 { = . rbase ra ( _f32_unary 142 . rbase rb ) } {  // f32.floor
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? == op 115 { = . rbase ra ( _f32_unary 143 . rbase rb ) } {  // f32.trunc
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 116 { = . rbase ra ( _f32_unary 144 . rbase rb ) } {  // f32.nearest
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? == op 117 { = . rbase ra ( _f32_unary 145 . rbase rb ) } {  // f32.sqrt
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 118 { = . rbase ra ( _f32_binary 146 . rbase rb . rbase rc ) } {  // f32.add
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? == op 119 { = . rbase ra ( _f32_binary 147 . rbase rb . rbase rc ) } {  // f32.sub
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 120 { = . rbase ra ( _f32_binary 148 . rbase rb . rbase rc ) } {  // f32.mul
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? == op 121 { = . rbase ra ( _f32_binary 149 . rbase rb . rbase rc ) } {  // f32.div
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 122 { = . rbase ra ( _f32_binary 150 . rbase rb . rbase rc ) } {  // f32.min
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? == op 123 { = . rbase ra ( _f32_binary 151 . rbase rb . rbase rc ) } {  // f32.max
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 124 { = . rbase ra ( _f32_binary 152 . rbase rb . rbase rc ) } {  // f32.copysign
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ? == op 125 { = . rbase ra & . rbase rb 9223372036854775807 } {  // f64.abs
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ? == op 126 { = . rbase ra ^^ . rbase rb -9223372036854775808 } {  // f64.neg
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? == op 127 { = . rbase ra ( __f64_unary 155 . rbase rb ) } {  // f64.ceil
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 128 { = . rbase ra ( __f64_unary 156 . rbase rb ) } {  // f64.floor
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? == op 129 { = . rbase ra ( __f64_unary 157 . rbase rb ) } {  // f64.trunc
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 130 { = . rbase ra ( __f64_unary 158 . rbase rb ) } {  // f64.nearest
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        ? == op 127 { = . rbase ra ( _f64_unary 155 . rbase rb ) } {  // f64.ceil
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 128 { = . rbase ra ( _f64_unary 156 . rbase rb ) } {  // f64.floor
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? == op 129 { = . rbase ra ( _f64_unary 157 . rbase rb ) } {  // f64.trunc
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 130 { = . rbase ra ( _f64_unary 158 . rbase rb ) } {  // f64.nearest
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? == op 131 { = . rbase ra ( f64_to_bits ( sqrt ( bits_to_f64 . rbase rb ) ) ) } {  // f64.sqrt
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 132 { = . rbase ra ( __f64_binary 164 . rbase rb . rbase rc ) } {  // f64.min
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? == op 133 { = . rbase ra ( __f64_binary 165 . rbase rb . rbase rc ) } {  // f64.max
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 134 { = . rbase ra ( __f64_binary 166 . rbase rb . rbase rc ) } {  // f64.copysign
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            ? == op 132 { = . rbase ra ( _f64_binary 164 . rbase rb . rbase rc ) } {  // f64.min
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? == op 133 { = . rbase ra ( _f64_binary 165 . rbase rb . rbase rc ) } {  // f64.max
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ? == op 134 { = . rbase ra ( _f64_binary 166 . rbase rb . rbase rc ) } {  // f64.copysign
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? == op 135 { = . rbase ra ( __convert it 168 . rbase rb ) ? != 0 . it halt { ( __fr_setpos tp r0 ) = pc pend } {} } {  // i32.trunc_f32_s
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ? == op 136 { = . rbase ra ( __convert it 169 . rbase rb ) ? != 0 . it halt { ( __fr_setpos tp r0 ) = pc pend } {} } {  // i32.trunc_f32_u
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ? == op 137 { = . rbase ra ( __convert it 170 . rbase rb ) ? != 0 . it halt { ( __fr_setpos tp r0 ) = pc pend } {} } {  // i32.trunc_f64_s
@@ -6278,7 +6500,7 @@ unsafe @ __exec_func inout InterpImpl it i fidx → v {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     ? == op 172 { ( __trap it `unreachable` ) ( __fr_setpos tp r0 ) = pc pend } {  // __R_UNREACH
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ? == op 173 { ( __trap it `unsupported opcode` ) ( __fr_setpos tp r0 ) = pc pend } {  // __R_TRAPUN
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ? == op 186 { = . rbase ra # i ( nurl_umulhi # u64 . rbase rb # u64 . rbase rc ) } {  // __R_MULHU64
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ( __trap it `unsupported opcode` ) ( __fr_setpos tp r0 ) = pc pend
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ? >= op ( __R_SIMD ) { : *Frame vf # *Frame tp : ~ * PFunc vpf # *PFunc . vf pins ( __simd_exec it op . vf regs . vpf code r0 ) ? != 0 . it halt { ( __fr_setpos tp r0 ) = pc pend } {} } { ( __trap it `unsupported opcode` ) ( __fr_setpos tp r0 ) = pc pend }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }
@@ -6412,7 +6634,7 @@ unsafe @ __rdo_import inout InterpImpl it inout ModuleImpl m i callee i argbase 
     ? < sig 0 {
         : s wt ( _module_func_type m callee )
         = sig 0
-        ? != # i wt 0 { : *FuncType wft # *FuncType wt = sig | ( vec_len [i] . wft params ) << ( vec_len [i] . wft results ) 16 } {}
+        ? != # i wt 0 { : *FuncType wft # *FuncType wt = sig | ( __nslots . wft params ) << ( __nslots . wft results ) 16 } {}
         ( vec_put [i] . it import_sigs callee sig )
     } {}
     : i np & sig 65535
@@ -6498,85 +6720,61 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
 // flush it forced was most of another 30 %; nbody spent 45 % of its records
 // moving values into place for it.
 
-@ __f64_unary i op i ab → i {
-    ? == op 153 { ^ & ab 9223372036854775807 } {}  // f64.abs (clear sign)
-    ? == op 154 { ^ ^^ ab -9223372036854775808 } {}  // f64.neg (flip sign)
-    : f x ( bits_to_f64 ab )
-    ? == op 155 { ^ ( f64_to_bits ( ceil x ) ) } {}  // f64.ceil
-    ? == op 156 { ^ ( f64_to_bits ( floor x ) ) } {}  // f64.floor
-    ? == op 157 { ^ ( f64_to_bits ( trunc x ) ) } {}  // f64.trunc
-    ? == op 158 { ^ ( f64_to_bits ( float_round_even x ) ) } {}  // f64.nearest
-    ^ ( f64_to_bits ( sqrt x ) )  // 159 f64.sqrt
+// a frame's vector in slot `slot` and the one behind it
+@ __vget ( Vec i ) regs i slot → V2 { ^ @ V2 { ( vec_at [i] regs slot ) ( vec_at [i] regs + slot 1 ) } }
+
+@ __vput ( Vec i ) regs i slot V2 x → v { ( vec_put [i] regs slot . x lo ) ( vec_put [i] regs + slot 1 . x hi ) }
+
+// The vector instruction at record offset `at` (its operands: simd_shape).
+@ __simd_exec inout InterpImpl it i op ( Vec i ) regs ( Vec i ) code i at → v {
+    : i a ( vec_at [i] code + at 1 )
+    : i b0 ( vec_at [i] code + at 2 )
+    : i cc ( vec_at [i] code + at 3 )
+    : i d ( vec_at [i] code + at 4 )
+    ? == op ( __R_VMOV ) { ( __vput regs a ( __vget regs b0 ) ) ^ v } {}
+    ? == op ( __R_VSEL ) { ( __vput regs a ( __vget regs ? != 0 & ( vec_at [i] regs d ) 4294967295 b0 cc ) ) ^ v } {}
+    ? == op ( __R_VGG ) { ( __vput regs a @ V2 { ( vec_at [i] . it globals b0 ) ( vec_at [i] . it globals cc ) } ) ^ v } {}
+    ? == op ( __R_VGS ) { ( vec_set [i] . it globals a ( vec_at [i] regs b0 ) ) ( vec_set [i] . it globals cc ( vec_at [i] regs + b0 1 ) ) ^ v } {}
+    : i sub - op ( __R_SIMD )
+    ? | <= sub 11 & >= sub 84 <= sub 93 { ( __simd_mem it sub a b0 cc d regs ) ^ v } {}
+    ? == sub 12 { ( __vput regs a @ V2 { b0 cc } ) ^ v } {}
+    ? == sub 13 { ( __vput regs a ( simd_shuffle ( __vget regs b0 ) ( __vget regs cc ) @ V2 { d ( vec_at [i] code + at 5 ) } ) ) ^ v } {}
+    : i shape ( simd_shape sub )
+    : V2 z @ V2 { 0 0 }
+    : V2 va ? != 0 & shape 2 ( __vget regs b0 ) @ V2 { ( vec_at [i] regs b0 ) 0 }
+    : V2 vb ? != 0 & shape 8 ( __vget regs cc ) ? != 0 & shape 4 @ V2 { ( vec_at [i] regs cc ) 0 } z
+    : V2 vd ? != 0 & shape 32 ( __vget regs d ) z
+    // the scalar operand of a shift, or the lane
+    : i n ? & >= sub 21 <= sub 34 ? != 0 & shape 4 d cc ? != 0 & shape 4 ( vec_at [i] regs cc ) 0
+    : V2 r ( simd_op sub va vb vd n )
+    ? != 0 & shape 64 { ( vec_put [i] regs a . r lo ) } { ( __vput regs a r ) }
 }
 
-@ __f64_binary i op i ab i bb → i {
-    ? == op 166 { ^ | & ab 9223372036854775807 & bb -9223372036854775808 } {}  // copysign
-    : f a ( bits_to_f64 ab )
-    : f b ( bits_to_f64 bb )
-    ? == op 160 { ^ ( f64_to_bits + a b ) } {}
-    ? == op 161 { ^ ( f64_to_bits - a b ) } {}
-    ? == op 162 { ^ ( f64_to_bits * a b ) } {}
-    ? == op 163 { ^ ( f64_to_bits / a b ) } {}
-    // min/max, wasm semantics: any NaN → canonical NaN; min(±0,∓0) = −0 (sign
-    // OR on the bits), max(±0,∓0) = +0 (sign AND).
-    ? | ( __f64_nan ab ) ( __f64_nan bb ) { ^ 9221120237041090560 } {}
-    ? & == & ab 9223372036854775807 0 == & bb 9223372036854775807 0 {
-        ^ ? == op 164 | ab bb & ab bb } {}
-    ? == op 164 { ^ ( f64_to_bits ? < a b a b ) } {}  // min
-    ^ ( f64_to_bits ? > a b a b )  // 165 max
-}
-
-@ __f64_cmp i op i ab i bb → i {
-    // unordered: NaN makes `ne` true and every other comparison false
-    ? | ( __f64_nan ab ) ( __f64_nan bb ) { ^ ? == op 98 1 0 } {}
-    : f a ( bits_to_f64 ab )
-    : f b ( bits_to_f64 bb )
-    ? == op 97 { ^ ? == a b 1 0 } {}
-    ? == op 98 { ^ ? != a b 1 0 } {}
-    ? == op 99 { ^ ? < a b 1 0 } {}
-    ? == op 100 { ^ ? > a b 1 0 } {}
-    ? == op 101 { ^ ? <= a b 1 0 } {}
-    ^ ? >= a b 1 0  // 102
-}
-
-@ __f32_unary i op i ab → i {
-    ? == op 139 { ^ & ab 2147483647 } {}  // f32.abs
-    ? == op 140 { ^ & ^^ ab 2147483648 4294967295 } {}  // f32.neg
-    : f x # f ( bits_to_f32 ab )
-    ? == op 141 { ^ ( f32_to_bits # f32 ( ceil x ) ) } {}
-    ? == op 142 { ^ ( f32_to_bits # f32 ( floor x ) ) } {}
-    ? == op 143 { ^ ( f32_to_bits # f32 ( trunc x ) ) } {}
-    ? == op 144 { ^ ( f32_to_bits # f32 ( float_round_even x ) ) } {}
-    ^ ( f32_to_bits # f32 ( sqrt x ) )  // 145
-}
-
-@ __f32_binary i op i ab i bb → i {
-    ? == op 152 { ^ & | & ab 2147483647 & bb 2147483648 4294967295 } {}  // copysign
-    : f32 a ( bits_to_f32 ab )
-    : f32 b ( bits_to_f32 bb )
-    ? == op 146 { ^ ( f32_to_bits + a b ) } {}
-    ? == op 147 { ^ ( f32_to_bits - a b ) } {}
-    ? == op 148 { ^ ( f32_to_bits * a b ) } {}
-    ? == op 149 { ^ ( f32_to_bits / a b ) } {}
-    // min/max, wasm semantics (see the f64 twin)
-    ? | ( __f32_nan ab ) ( __f32_nan bb ) { ^ 2143289344 } {}
-    ? & == & ab 2147483647 0 == & bb 2147483647 0 {
-        ^ ? == op 150 | ab bb & ab bb } {}
-    ? == op 150 { ^ ( f32_to_bits ? < a b a b ) } {}
-    ^ ( f32_to_bits ? > a b a b )  // 151
-}
-
-@ __f32_cmp i op i ab i bb → i {
-    // unordered: NaN makes `ne` true and every other comparison false
-    ? | ( __f32_nan ab ) ( __f32_nan bb ) { ^ ? == op 92 1 0 } {}
-    : f32 b ( bits_to_f32 bb )
-    : f32 a ( bits_to_f32 ab )
-    ? == op 91 { ^ ? == a b 1 0 } {}
-    ? == op 92 { ^ ? != a b 1 0 } {}
-    ? == op 93 { ^ ? < a b 1 0 } {}
-    ? == op 94 { ^ ? > a b 1 0 } {}
-    ? == op 95 { ^ ? <= a b 1 0 } {}
-    ^ ? >= a b 1 0  // 96
+// The ones that touch memory. All of an access is in bounds before any of
+// it happens.
+@ __simd_mem inout InterpImpl it i sub i a i b0 i cc i d ( Vec i ) regs → v {
+    : b store | == sub 11 & >= sub 88 <= sub 91
+    : b lane & >= sub 84 <= sub 91
+    : i n ? | == sub 0 == sub 11 16 ? | == sub 7 | == sub 84 == sub 88 1 ? | == sub 8 | == sub 85 == sub 89 2 ? | == sub 9 | == sub 92 | == sub 86 == sub 90 4 8
+    : i ea + & ( vec_at [i] regs ? store a b0 ) 4294967295 ? & lane ! store >> d 8 cc
+    ? > + ea n . it mem_bytes {
+        ( __trap_oob it ? store `memory store out of bounds` `memory load out of bounds` ea n )
+        ^ v
+    } {}
+    ? store {
+        ? == sub 11 {
+            ( __mem_store it ea 8 ( vec_at [i] regs b0 ) )
+            ( __mem_store it + ea 8 8 ( vec_at [i] regs + b0 1 ) )
+            ^ v
+        } {}
+        ( __mem_store it ea n ( v2_lane ( __vget regs b0 ) * 8 n d ) )
+        ^ v
+    } {}
+    : i x ( __mem_load it ea ? == n 16 8 n 0 )
+    ? == sub 0 { ( __vput regs a @ V2 { x ( __mem_load it + ea 8 8 0 ) } ) ^ v } {}
+    ? lane { ( __vput regs a ( v2_put ( __vget regs cc ) * 8 n & d 255 x ) ) ^ v } {}
+    ? <= sub 6 { ( __vput regs a ( v2_widen << 8 / - sub 1 2 == 1 & sub 1 @ V2 { x 0 } ) ) ^ v } {}
+    ( __vput regs a ? >= sub 92 @ V2 { x 0 } ( v2_splat x * 8 n ) )
 }
 
 // The int↔float conversions (0xa7..0xbf). Reinterpret (0xbc..0xbf) is the
@@ -6591,21 +6789,21 @@ inline @ __rcmp i op i a i b → i {  // the internal compare codes, i32 then i6
     ? | == op 189 == op 191 { ^ ab } {}  // the 64-bit reinterprets: the same bits
     // trapping float→int truncation (NaN / out-of-range → trap, per spec)
     ? == op 168 {  // i32.trunc_f32_s
-        ^ ( __w32 # i ( __trunc_ck it ( __f32_nan ab ) # f ( bits_to_f32 ab ) -2147483648.0 2147483648.0 ) ) } {}
+        ^ ( __w32 # i ( __trunc_ck it ( _f32_nan ab ) # f ( bits_to_f32 ab ) -2147483648.0 2147483648.0 ) ) } {}
     ? == op 169 {  // i32.trunc_f32_u  (trunc(-0.9) = -0.0 ≥ 0.0 → valid 0)
-        ^ ( __w32 # i ( __trunc_ck it ( __f32_nan ab ) # f ( bits_to_f32 ab ) 0.0 4294967296.0 ) ) } {}
+        ^ ( __w32 # i ( __trunc_ck it ( _f32_nan ab ) # f ( bits_to_f32 ab ) 0.0 4294967296.0 ) ) } {}
     ? == op 170 {  // i32.trunc_f64_s
-        ^ ( __w32 # i ( __trunc_ck it ( __f64_nan ab ) ( bits_to_f64 ab ) -2147483648.0 2147483648.0 ) ) } {}
+        ^ ( __w32 # i ( __trunc_ck it ( _f64_nan ab ) ( bits_to_f64 ab ) -2147483648.0 2147483648.0 ) ) } {}
     ? == op 171 {  // i32.trunc_f64_u
-        ^ ( __w32 # i ( __trunc_ck it ( __f64_nan ab ) ( bits_to_f64 ab ) 0.0 4294967296.0 ) ) } {}
+        ^ ( __w32 # i ( __trunc_ck it ( _f64_nan ab ) ( bits_to_f64 ab ) 0.0 4294967296.0 ) ) } {}
     ? == op 174 {  // i64.trunc_f32_s
-        ^ # i ( __trunc_ck it ( __f32_nan ab ) # f ( bits_to_f32 ab ) - 0.0 ( __f_2p63 ) ( __f_2p63 ) ) } {}
+        ^ # i ( __trunc_ck it ( _f32_nan ab ) # f ( bits_to_f32 ab ) - 0.0 ( _f_2p63 ) ( _f_2p63 ) ) } {}
     ? == op 175 {  // i64.trunc_f32_u
-        ^ ( __f_to_u64 ( __trunc_ck it ( __f32_nan ab ) # f ( bits_to_f32 ab ) 0.0 ( __f_2p64 ) ) ) } {}
+        ^ ( _f_to_u64 ( __trunc_ck it ( _f32_nan ab ) # f ( bits_to_f32 ab ) 0.0 ( _f_2p64 ) ) ) } {}
     ? == op 176 {  // i64.trunc_f64_s
-        ^ # i ( __trunc_ck it ( __f64_nan ab ) ( bits_to_f64 ab ) - 0.0 ( __f_2p63 ) ( __f_2p63 ) ) } {}
+        ^ # i ( __trunc_ck it ( _f64_nan ab ) ( bits_to_f64 ab ) - 0.0 ( _f_2p63 ) ( _f_2p63 ) ) } {}
     ? == op 177 {  // i64.trunc_f64_u
-        ^ ( __f_to_u64 ( __trunc_ck it ( __f64_nan ab ) ( bits_to_f64 ab ) 0.0 ( __f_2p64 ) ) ) } {}
+        ^ ( _f_to_u64 ( __trunc_ck it ( _f64_nan ab ) ( bits_to_f64 ab ) 0.0 ( _f_2p64 ) ) ) } {}
     ? == op 178 { ^ ( f32_to_bits # f32 ( __w32 ab ) ) } {}  // f32.convert_i32_s
     ? == op 179 { ^ ( f32_to_bits # f32 & ab 4294967295 ) } {}  // f32.convert_i32_u
     ? == op 180 { ^ ( f32_to_bits # f32 ab ) } {}  // f32.convert_i64_s
@@ -8625,27 +8823,27 @@ unsafe @ __exec_fc inout InterpImpl it i sub i bop → v {
     // saturating float→int truncation (0..7): NaN → 0, clamp out-of-range
     ? == sub 0 {  // i32.trunc_sat_f32_s
         : i ab ( __pop it )
-        ( __push it ( __w32 ( __trunc_sat ( __f32_nan ab ) # f ( bits_to_f32 ab ) -2147483648.0 2147483648.0 -2147483648 2147483647 ) ) ) ^ v } {}
+        ( __push it ( __w32 ( _trunc_sat ( _f32_nan ab ) # f ( bits_to_f32 ab ) -2147483648.0 2147483648.0 -2147483648 2147483647 ) ) ) ^ v } {}
     ? == sub 1 {  // i32.trunc_sat_f32_u
         : i ab ( __pop it )
-        ( __push it ( __w32 ( __trunc_sat ( __f32_nan ab ) # f ( bits_to_f32 ab ) 0.0 4294967296.0 0 4294967295 ) ) ) ^ v } {}
+        ( __push it ( __w32 ( _trunc_sat ( _f32_nan ab ) # f ( bits_to_f32 ab ) 0.0 4294967296.0 0 4294967295 ) ) ) ^ v } {}
     ? == sub 2 {  // i32.trunc_sat_f64_s
         : i ab ( __pop it )
-        ( __push it ( __w32 ( __trunc_sat ( __f64_nan ab ) ( bits_to_f64 ab ) -2147483648.0 2147483648.0 -2147483648 2147483647 ) ) ) ^ v } {}
+        ( __push it ( __w32 ( _trunc_sat ( _f64_nan ab ) ( bits_to_f64 ab ) -2147483648.0 2147483648.0 -2147483648 2147483647 ) ) ) ^ v } {}
     ? == sub 3 {  // i32.trunc_sat_f64_u
         : i ab ( __pop it )
-        ( __push it ( __w32 ( __trunc_sat ( __f64_nan ab ) ( bits_to_f64 ab ) 0.0 4294967296.0 0 4294967295 ) ) ) ^ v } {}
+        ( __push it ( __w32 ( _trunc_sat ( _f64_nan ab ) ( bits_to_f64 ab ) 0.0 4294967296.0 0 4294967295 ) ) ) ^ v } {}
     ? == sub 4 {  // i64.trunc_sat_f32_s
         : i ab ( __pop it )
-        ( __push it ( __trunc_sat ( __f32_nan ab ) # f ( bits_to_f32 ab ) - 0.0 ( __f_2p63 ) ( __f_2p63 ) -9223372036854775808 9223372036854775807 ) ) ^ v } {}
+        ( __push it ( _trunc_sat ( _f32_nan ab ) # f ( bits_to_f32 ab ) - 0.0 ( _f_2p63 ) ( _f_2p63 ) -9223372036854775808 9223372036854775807 ) ) ^ v } {}
     ? == sub 5 {  // i64.trunc_sat_f32_u
         : i ab ( __pop it )
-        ( __push it ( __trunc_sat_u64 ( __f32_nan ab ) # f ( bits_to_f32 ab ) ) ) ^ v } {}
+        ( __push it ( _trunc_sat_u64 ( _f32_nan ab ) # f ( bits_to_f32 ab ) ) ) ^ v } {}
     ? == sub 6 {  // i64.trunc_sat_f64_s
         : i ab ( __pop it )
-        ( __push it ( __trunc_sat ( __f64_nan ab ) ( bits_to_f64 ab ) - 0.0 ( __f_2p63 ) ( __f_2p63 ) -9223372036854775808 9223372036854775807 ) ) ^ v } {}
+        ( __push it ( _trunc_sat ( _f64_nan ab ) ( bits_to_f64 ab ) - 0.0 ( _f_2p63 ) ( _f_2p63 ) -9223372036854775808 9223372036854775807 ) ) ^ v } {}
     ? == sub 7 {  // i64.trunc_sat_f64_u
         : i ab ( __pop it )
-        ( __push it ( __trunc_sat_u64 ( __f64_nan ab ) ( bits_to_f64 ab ) ) ) ^ v } {}
+        ( __push it ( _trunc_sat_u64 ( _f64_nan ab ) ( bits_to_f64 ab ) ) ) ^ v } {}
     ( __trap it `unsupported 0xfc op` )
 }

@@ -2764,7 +2764,8 @@ to write one it reads, panics instead of waiting for itself.
 ### 9.14 Drop check
 
 A value whose destructor may read a view it holds uses that view when it
-is dropped; a source of the view that ends before that drop is rejected.
+is dropped; a source of the view that ends before that drop is rejected. So is a
+view of a part of the same value that the value's release lets go first.
 ([docs/MEMORY.md §2.14](MEMORY.md))
 
 ### 9.15 What is NOT checked

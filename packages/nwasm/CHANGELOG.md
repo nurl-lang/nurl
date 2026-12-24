@@ -1,5 +1,26 @@
 # Changelog
 
+## [3.6.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Added
+
+- **128-bit vectors** (AGORA-1709): all of `simd128`. A module with a vector
+  instruction used to trap when it ran one. `src/simd.nu` computes them for the
+  interpreter, `src/vec.nu` is their machine code for tier 8 on an x86-64-v3
+  CPU (AVX2; `vpmullq` where it has AVX-512), and a `v128` lives in an xmm register, in calls and across
+  branches too. Tier 7 leaves a function with vectors to the interpreter.
+
+  The C and Rust benchmark programs built with `-msimd128`, 50 modules, user
+  time against wasmtime with the module compiled ahead of time while nwasm
+  compiles as it runs: geometric mean 0.94 (x25519 0.35, poly1305 0.42, matmul
+  0.81; json_parse 1.34 in C and 1.66 in Rust, programs of 13 and 14 ms).
+  Modules without vectors compile to the same code as before.
+- `tests/run.sh` runs the official SIMD suite (25 476 assertions on each
+  engine); `tests/fuzz_prog.py` writes programs with every vector instruction,
+  and `tests/fuzz_diff.sh` has them too.
+
 ## [3.5.0] — 2026-12-24
 
 Requires NURL 0.106.0.

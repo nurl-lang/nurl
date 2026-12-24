@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0] — 2026-12-24
+
+### Added
+
+- `views.nu`: the pictures a run is made of, one at a time, from image files or straight out of a video — of each stretch the sharpest frame, measured on its brightness as decoded. A codec the video package has no decoder for goes through ffmpeg and files, and so does a video of which nothing can be decoded. `rv_trouble` says what was wrong on the way.
+- `sh_measure`: the focus measure of a picture's brightness that is in memory.
+
 ## [0.1.5] — 2026-12-24
 
 ### Changed

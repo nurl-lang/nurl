@@ -1,8 +1,8 @@
 // packages/map-anything/src/main.nu — the CLI.
 //
 //   map-anything photos/                 images → cloud.ply
-//   map-anything walk.avi                video (MJPEG-AVI in pure NURL,
-//                                        other codecs via ffmpeg)
+//   map-anything walk.mp4                video (MJPEG in pure NURL, other
+//                                        codecs via ffmpeg)
 //   map-anything photos/ --view          open the browser viewer after
 //   map-anything view cloud.ply          just view an existing cloud
 //   map-anything serve --host 0.0.0.0 --password "$PW"
@@ -53,6 +53,7 @@ $ `preproc.nu`
 $ `sky.nu`
 $ `deps/recon-kit/src/voxel.nu`
 $ `deps/recon-kit/src/sharp.nu`
+$ `deps/recon-kit/src/views.nu`
 $ `deps/recon-kit/src/scene.nu`
 $ `deps/recon-kit/src/mesh.nu`
 $ `deps/recon-kit/src/serve.nu`
@@ -83,7 +84,7 @@ $ `stdlib/core/slice.nu`
     ( nurl_print `                      runs are Sim3-stitched from overlapping windows\n` )
     ( nurl_print `  --overlap N         views shared between windows (default 6)\n` )
     ( nurl_print `  --stride N          take every Nth input (default 1)\n` )
-    ( nurl_print `  --fps N             extract a video at a fixed N frames/s instead (full size)\n` )
+    ( nurl_print `  --fps N             take N frames a second of a video instead (full size)\n` )
     ( nurl_print `  --pixel-stride N    emit every Nth pixel in x and y (default 1)\n` )
     ( nurl_print `  --conf-pct P        drop the P% least confident pixels (default off)\n` )
     ( nurl_print `  --mask-sky          drop sky pixels via skyseg.onnx (fetched on first use)\n` )
@@ -292,7 +293,7 @@ $ `stdlib/core/slice.nu`
     f voxel  // fuse on a grid of this many metres (0 = every pixel)
     i align  // view-alignment sweeps per window (0 = the heads' poses as they are)
     String scene  // --scene FILE: keep the views (cameras, depths, masks, colours) for `mesh`
-    ( Vec String ) frames
+    RkViews views
     i bad  // 0 run, 1 error, 2 help, 3 view-subcommand
     String viewfile
     String vhost
@@ -418,28 +419,24 @@ $ `stdlib/core/slice.nu`
     }
     ? < pstride 1 { = pstride 1 } {}
     ? < stride 1 { = stride 1 } {}
-    // a video becomes a frames directory, as the reference's demo does
+    // A video: its frames come straight out of the decoder. With a view
+    // budget and no --fps they are taken across the WHOLE video, the
+    // sharpest of three candidates for each view, scaled to 1024 px — twice
+    // what the model reads. --fps, or --max-views 0, is a fixed rate at full
+    // size. Only a codec the video package has no decoder for goes through
+    // ffmpeg and a directory of frames.
+    : ~ ? RkViews shots @ ?RkViews { F }
     ? & == bad 0 > ( nurl_str_len video ) 0 {
         ? == ( vec_len [String] fr ) 0 {} {
             ( nurl_print `map-anything: give a video or frames, not both\n` )
             = bad 1
         }
         ? == bad 0 {
-            : String fdir ( vid_frames_dir video )
-            // With a view budget and no --fps, frames are taken across the
-            // WHOLE video: three candidates per view, spread evenly over
-            // its length (sh_pick then keeps the sharpest of each three),
-            // scaled to 1024 px — twice what the model reads. --fps, or
-            // --max-views 0, is the old fixed rate at full size.
             : b spread & > maxviews 0 ! fpsgiven
-            : !i String got ? spread ( vid_extract_count video * 3 maxviews 1024 ( string_data fdir ) fps verbose ) ( vid_extract video fps ( string_data fdir ) verbose )
-            ?? got {
-                T n → {
-                    ? > n 0 { ? ( __ma_dir fr ( string_data fdir ) ) {} { = bad 1 } } {
-                        ( nurl_print `map-anything: the video yielded no frames\n` )
-                        = bad 1
-                    }
-                }
+            ? < fps 1 { = fps 1 } {}
+            : String fdir ( vid_frames_dir video )
+            ?? ( rv_open video @ RkWant { maxviews ? spread 0 fps 0 stride ? spread 1024 0 } ( string_data fdir ) verbose ) {
+                T v → { = shots @ ?RkViews { T v } }
                 F e → {
                     ( nurl_print `map-anything: ` )
                     ( nurl_print ( string_data e ) ) ( nurl_print `\n` )
@@ -469,9 +466,10 @@ $ `stdlib/core/slice.nu`
     ? & == bad 0 & > maxviews 0 > ( vec_len [String] fr ) maxviews {
         ( sh_pick fr maxviews verbose )
     } {}
-    ? & == bad 0 == ( vec_len [String] fr ) 0 { = bad 2 } {}
+    : RkViews views ?? shots { T v → v F → ( rv_files fr ) }
+    ? & == bad 0 == ( rv_count views ) 0 { = bad 2 } {}
     ^ @ Opts { ( string_from model ) ( string_from out ) ( string_from video ) view port ascii verbose maxviews stride fps
-        pstride confpct maskedges masksky window overlap domask mvneed mvtol voxel align ( string_from scene ) fr bad ( string_from viewfile ) ( string_from vhost ) vtls }
+        pstride confpct maskedges masksky window overlap domask mvneed mvtol voxel align ( string_from scene ) views bad ( string_from viewfile ) ( string_from vhost ) vtls }
 }
 
 // ── main ────────────────────────────────────────────────────────────
@@ -479,7 +477,7 @@ $ `stdlib/core/slice.nu`
 @ main → i {
     ? & > ( nurl_argc ) 1 ( __ma_streq ( nurl_argv 1 ) `serve` ) { ^ ( rk_serve ( ma_app ) ) } {}
     ? & > ( nurl_argc ) 1 ( __ma_streq ( nurl_argv 1 ) `mesh` ) { ^ ( ms_main `map-anything` ) } {}
-    : Opts o ( __ma_parse )
+    : ~ Opts o ( __ma_parse )
     ? == . o bad 2 {
         ( __ma_usage )
         ^ ? < ( nurl_argc ) 2 1 0
@@ -506,25 +504,35 @@ $ `stdlib/core/slice.nu`
     }
 
     // decode + shared target size
-    : i nv ( vec_len [String] . o frames )
     : ( Vec Image ) imgs ( vec_new [Image] )
     : ~ f aspect_sum 0.0
-    : ~ i k 0
-    ~ < k nv {
-        : ~ s fp ``
-        ?? ( vec_get [String] . o frames k ) { T st → { = fp ( string_data st ) } F → {} }
-        ?? ( pp_open fp ) {
+    : ~ b coming T
+    ~ coming {
+        ?? ( rv_next . o views ) {
             F e → {
+                ( nurl_print `map-anything: ` )
                 ( nurl_print ( string_data e ) ) ( nurl_print `\n` )
                 ^ 1
             }
-            T im → {
-                = aspect_sum + aspect_sum / # f . im width # f . im height
-                ( vec_push [Image] imgs im )
+            T got → {
+                ?? got {
+                    F → { = coming F }
+                    T im → {
+                        = aspect_sum + aspect_sum / # f . im width # f . im height
+                        ( vec_push [Image] imgs ( pp_rgb im ) )
+                    }
+                }
             }
         }
-        = k + k 1
     }
+    : String trouble ( rv_trouble . o views )
+    ? > ( string_len trouble ) 0 { ( nurl_print `map-anything: in the video, ` ) ( nurl_print ( string_data trouble ) ) ( nurl_print `\n` ) } {}
+    : i nv ( vec_len [Image] imgs )
+    : ~ i k 0
+    ? == nv 0 {
+        ( nurl_print `map-anything: the video yielded no frames\n` )
+        ^ 1
+    } {}
     : i target ( pp_pick_target / aspect_sum # f nv )
     : i w ( pp_target_w target )
     : i h ( pp_target_h target )

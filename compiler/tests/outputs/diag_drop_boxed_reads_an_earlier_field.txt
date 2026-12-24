@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_drop_boxed_reads_an_earlier_field.nu:23:1: error: in 'L', 't' is given a view of 'p', which is released before it, and the destructor of what the '%Say' object boxes reads that view. Declare 'p' after 't', so it is released later, or have 't' hold a copy that owns its data (string_from, slice_to_vec).
+@ main → i { : N p ( mkn 1 ) : Tk t @ Tk { ( string_data . p own ) 2 } : L l @ L { p ( dyn Say t ) } ( nurl_println `body` ) ^ 0 }
+^
+  note: a value is released part by part: its own destructor ('% Drop') first, then those of its fields in the order they are declared, a container's elements one after the other. A destructor reads what its part holds, and a view of a part released before it would be read after it is gone (docs/MEMORY.md §2.14)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

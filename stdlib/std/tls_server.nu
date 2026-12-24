@@ -119,6 +119,8 @@ $ `stdlib/std/arc.nu`
 //   11  P-256 affine odd multiples 1·G, 3·G … 127·G for signature verification (std/ecdsa_p256.nu)
 //   12  ML-KEM NTT zeta tables, scalar and per-lane (std/mlkem.nu)
 //   13  the key of the hash for untrusted map keys (std/hash_keyed.nu)
+//   14  the registered instrumentation scopes (std/otel_scope.nu)
+//   15  what HTTP servers record of a request (ext/http_telemetry.nu)
 
 @ _tls_ticket_key_ensure → i {
     : i made ( once_published 1 )
