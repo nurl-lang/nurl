@@ -66,7 +66,7 @@ refused and listed in `lend_forms.refused`. A form that is neither yet is
 listed there as `open`, with its task and the faults it is known for: it passes
 with those and with no other (one with `aborted` among them ended its run at the
 fault, so its leaks are not known). It takes about a minute, so CI's
-`build-gates` job runs it, on every change that touches code and on everything
+`build-probes` job runs it, on every change that touches code and on everything
 that goes through the merge queue (`--only REGEX` for some of it, `--keep DIR` to
 look at the programs).
 
