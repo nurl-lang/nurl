@@ -68293,6 +68293,30 @@ unsafe @ __src_has_raw_ptr s text → b {
         : s src ? __self ( mem_udrop_reg_of syms g_let_self_src ) ( mem_udrop_ptr_of syms rhs_val )
         // (A `:` binding of it only borrows.)
         ? && && != 0 g_jpb_any ! ( seq src ptr ) != 0 ( nurl_sym_len2 syms ptr `__live` ) { ( __jpb_settle syms cg src ) } {}
+        // `: T e m` in a loop, `m` a `: ~` binding from outside it: an `=`
+        // further on in the body may have given `m` its value on the run
+        // before, whatever the marks say that the text has set so far. The
+        // name takes the value over where `m`'s flag says it owns one, as the
+        // engine has it, and is a borrow on the other runs, by its own flag.
+        // Read by the marks, the value of the run before was released by
+        // nobody, or one that `m` was only lent was released. (AGORA-1697)
+        ? && && && && == 0 ( nurl_sym_len syms `__assign_name__` ) ! __self == 0 ( nurl_sym_len2 syms ptr `__mutsl` ) ( __turned_ahead syms src ) && ( __clone_supported ty syms ) == 0 ( nurl_sym_len2 syms src `__pname` ) {
+            : s tf ( mem_udrop_flag_get syms cg src )
+            ( mem_udrop_flag_set syms cg ptr tf )
+            ( mem_udrop_flag_set syms cg src `0` )
+            ( __sb syms ptr `` )
+            ( __mlent_note syms ptr tf F )
+            ^ v
+        } {}
+        // (A `: ~` one is a cursor over `m`, which keeps its value, whichever
+        // of the two it is on this run.)
+        ? && && && && == 0 ( nurl_sym_len syms `__assign_name__` ) ! __self != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) ( __turned_ahead syms src ) && ( __clone_supported ty syms ) == 0 ( nurl_sym_len2 syms src `__pname` ) {
+            ( mem_udrop_link_alias syms ptr src )
+            ( __mark_ownflag syms ptr src )
+            ( mem_udrop_flag_set syms cg ptr `0` )
+            ( __sb syms ptr `` )
+            ^ v
+        } {}
         // (An element of a slice, or a part of one, under another name: the
         // slice's still - gen_call's `sink`.)
         ? & != 0 ( nurl_str_len src ) != 0 ( nurl_sym_len2 syms src `__slel` ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__slel` ) ( nurl_sym_get2 syms src `__slel` ) ) } {
@@ -132037,6 +132061,15 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     : s m ( nurl_sym_get2 syms ptr `__mutsl` )
     ? == 0 ( nurl_str_len m ) { ^ F } {}
     ^ | ( seq m `t` ) > g_loop_nest ( nurl_str_to_int m )
+}
+
+// …is it one of a loop outside of which `ptr` was bound, with a drop flag of
+// its own to tell by?
+@ __turned_ahead i syms s ptr → b {
+    ? | == 0 g_loop_nest == 0 ( nurl_str_len ptr ) { ^ F } {}
+    : s m ( nurl_sym_get2 syms ptr `__mutsl` )
+    ? | == 0 ( nurl_str_len m ) == 0 ( nurl_sym_len2 syms ptr `__live` ) { ^ F } {}
+    ^ && ! ( seq m `t` ) > g_loop_nest ( nurl_str_to_int m )
 }
 
 // The drop slots whose own value goes with what the cursor `up` holds, where
