@@ -1252,6 +1252,7 @@ generated from.
 | `g_fx_lent` | :672 | `eng_check_fn` | …a call's temporary: the arguments the call may hand back whole (a sequence of operands) |
 | `g_fx_litp` | :671 | `eng_check_fn` | …a literal temporary: the parameters it names whole (a set) |
 | `g_fx_nocopy` | :669 | `eng_check_fn` | …a literal temporary: the field (1-based) it holds a borrowed value in that cannot be copied, 0 none |
+| `g_fx_tail` | :673 | `eng_check_fn` | …a value block's temporary: the variable its tail names + 1 (check.py's block_tail) |
 | `g_fx_vpath` | :674 | `eng_check_fn` | …and the path of that field |
 | `g_fx_vsrc` | :673 | `eng_check_fn` | …a binding read out of a field of another: that binding + 1 |
 | `g_gc_open` | :5474 | `__gc_open_push` | a wv handle (0 is one): -1 until the first call needs it |
