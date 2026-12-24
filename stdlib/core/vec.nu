@@ -307,10 +307,15 @@ inline @ __vec_place s ctl i z i new_cap i bytes → v {
     ^ @ ( Vec A ) { ctl }
 }
 
+// A size past what memory can hold panics before anything is allocated
+// (alloc_size), so nothing is left behind.
 @ vec_with_cap [A] i n → ( Vec A ) {
+    ? <= n 0 { ^ ( vec_new [A] ) } {}
+    : i cap ? > n 4 n 4
+    : s data ( nurl_alloc ( alloc_size Z A cap ) )
     : s ctl ( nurl_zalloc 24 )
-    : i want ? > n 0 n 0
-    ? > want 0 { ( __vec_grow [A] ctl want ) } {}
+    ( nurl_vctl_set ctl 0 # i data )
+    ( nurl_vctl_set ctl 2 cap )
     ^ @ ( Vec A ) { ctl }
 }
 
@@ -449,13 +454,12 @@ raw @ vec_stash [A] i kind sink ( Vec A ) v i max → v {
 // Bitwise zero has to be a valid A — the same trivial-element-type rule
 // as `vec_extend` / `vec_map`. `n <= 0` is an empty Vec with no buffer.
 @ vec_zeroed [A] i n → ( Vec A ) {
+    ? <= n 0 { ^ ( vec_new [A] ) } {}
+    : s data ( nurl_zalloc ( alloc_size Z A n ) )
     : s ctl ( nurl_zalloc 24 )
-    ? > n 0 {
-        : s data ( nurl_zalloc ( alloc_size Z A n ) )
-        ( nurl_vctl_set ctl 0 # i data )
-        ( nurl_vctl_set ctl 1 n )
-        ( nurl_vctl_set ctl 2 n )
-    } {}
+    ( nurl_vctl_set ctl 0 # i data )
+    ( nurl_vctl_set ctl 1 n )
+    ( nurl_vctl_set ctl 2 n )
     ^ @ ( Vec A ) { ctl }
 }
 
