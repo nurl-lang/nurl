@@ -383,6 +383,8 @@ raw : __CProcResult { i res }
     // by the child's copy of the buffer and emitted TWICE. Drain it
     // before the fork — the standard pre-fork discipline.
     ( nurl_flush_stdout )
+    : i sigpipe ( posix_const `SIGPIPE` )
+    : *u sig_dfl # *u ( posix_const `SIG_DFL` )
     : i pid ( fork )
     ? < pid 0 {
         : i e ( nurl_errno_get )
@@ -397,6 +399,11 @@ raw : __CProcResult { i res }
         // pipe end (the sideband's read end too), then execvp; on failure
         // write errno to the sideband and _exit(127).
         ? group { ( setpgid 0 0 ) } {}
+        // An ignored signal stays ignored over exec. A child writes into our
+        // pipe and has to end when we have closed it, not report an error on
+        // the terminal: whether this process ignores SIGPIPE (a server does,
+        // and so may whoever started it) is no business of the child's.
+        ( signal sigpipe sig_dfl )
         ? > ( nurl_str_len cwd ) 0 {
             ? < # i ( chdir cwd ) 0 {
                 ( __write_exec_errno ( __pipe_fd err_p 1 ) | ( nurl_errno_get ) ( __CHDIR_FAILED ) )
