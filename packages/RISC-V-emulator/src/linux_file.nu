@@ -37,10 +37,17 @@ $ `proc.nu`
 // or a negative error. An error after some of it is a short read, and the
 // next one finds it again; but `mapping` has no next one, so there it is an
 // error. It also writes to pages the guest may not.
-@ file_read_into Proc p i fd i off i buf i n b mapping → i {
+//
+// A file has as many bytes as the host says it is long. Those that Linux makes
+// up as they are read, about processes above all, are 0 long and so empty here,
+// wherever they are mounted: one of them is the emulator's memory.
+@ file_read_into Proc p i fd i off i buf i n0 b mapping → i {
     ? < off 0 { ^ - 0 EINVAL } {}
     ?? . ( vec_at [GFile] . p files fd ) f {
         T file → {
+            : i size ?? ( pfile_stat file ) { T st → . st size F _ → { ^ - 0 EIO } }
+            ? >= off size { ^ 0 } {}
+            : i n ? > n0 - size off - size off n0
             : ~ i done 0
             ~ < done n {
                 : i k ? > - n done IO_CHUNK IO_CHUNK - n done
@@ -197,9 +204,8 @@ $ `proc.nu`
     ^ @ !PFile i { T f }
 }
 
-// Is it a file about the host's processes, as Linux has them in /proc? One of
-// those is this process's memory, with whatever else is in it. No grant means
-// that, not even one of `/`.
+// Is it one of the host's files about processes, where Linux has them? No grant
+// means those, not even one of `/`. Mounted elsewhere they read as empty.
 @ __of_a_process PFile f → b {
     : FileStat own ?? ( fs_stat `/proc/self/stat` ) { T st → st F _ → { ^ F } }
     ^ ?? ( pfile_stat f ) { T st → == . st dev . own dev F _ → T }

@@ -565,38 +565,38 @@ $ `../src/encode.nu`
     ( eq t `is not allowed` ( call p 56 -100 DATA 0 ) -2 )
 }
 
-// A file that can be read up to a point and not from there on: memory of
-// this very process, with a hole behind it. Only Linux has it.
-@ test_read_error Tally t → v {
-    : String maps ?? ( read_file `/proc/self/maps` ) { T x → x F _ → { ^ v } }
-    : ( Vec String ) lines ( string_split maps `\n` )
-    : ~ i end 0
-    ~ line lines {
-        : ( Vec String ) ends ( string_split ( vec_at [String] ( string_split line ` ` ) 0 ) `-` )
-        ? == ( vec_len [String] ends ) 2 {
-            // the first run of regions without a hole
-            ? | == end 0 == ( hex_of ( vec_at [String] ends 0 ) ) end { = end ( hex_of ( vec_at [String] ends 1 ) ) } {}
-        } {}
-    }
+// The host's files about processes. Only Linux has them.
+@ test_process_files Tally t → v {
+    ? ?? ( fs_stat `/proc/self/mem` ) { T _ → F F _ → T } { ^ v } {}
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
     ( proc_deterministic p )
-    // no grant opens it: it is the emulator's memory
+    ( pset p P_MAP_MAX 8388608 )
+    ( pset p P_MAP_TOP 8388608 )
+    // no grant opens them
     ( check t `everything there is` ( proc_allow_dir p `/` ) )
     ( put_name p ( string_from `/proc/self/mem` ) )
     ( eq t `is not the emulator's memory` ( call p 56 -100 DATA 0 ) -13 )
     ( eq t `nor what it says of it` ( call4 p 79 -100 DATA + DATA 512 0 ) -13 )
     ( put_name p ( string_from `/proc/self/statm` ) )
     ( eq t `nor any other file about a process` ( call p 56 -100 DATA 0 ) -13 )
-    // so it is put in the process's hands behind its back
-    : PFile broken ?? ( pfile_open `/proc/self/mem` PFILE_READ_NOWAIT ) { T f → f F _ → { ^ v } }
-    ( vec_push [GFile] . p files @ GFile { FD_FILE @ ?PFile { T broken } 0 } )
-    : i fd - ( vec_len [GFile] . p files ) 1
-    ( pset p P_MAP_MAX 8388608 )
-    ( pset p P_MAP_TOP 8388608 )
-    ( check t `up to there it can be mapped` > ( map_file p 0 4096 2 fd - end 4096 ) 0 )
-    : i held ( ctl . p m M_MAPPED )
-    ( eq t `a mapping of more fails` ( map_file p 0 8192 2 fd - end 4096 ) -5 )
-    ( eq t `and leaves nothing` ( ctl . p m M_MAPPED ) held )
+    // One that got in all the same, by another way than /proc, is empty.
+    : [s names [s | `/proc/self/mem` `/proc/self/maps`]
+    ~ name names {
+        : PFile f ?? ( pfile_open name PFILE_READ_NOWAIT ) { T x → x F _ → { ( check t name F ) continue } }
+        ( vec_push [GFile] . p files @ GFile { FD_FILE @ ?PFile { T f } 0 } )
+        : i fd - ( vec_len [GFile] . p files ) 1
+        ( eq t name ( call p 63 fd DATA 64 ) 0 )
+        ( eq t `at an address of the emulator's` ( call4 p 67 fd DATA 64 ( own_address ) ) 0 )
+        : i at ( map_file p 0 4096 2 fd & ( own_address ) -4096 )
+        ( check t `mapped, it is` > at 0 )
+        ( eq t `zeros` ( load_bytes . p m at 8 ) 0 )
+    }
+}
+
+// where the emulator has something of its own
+@ own_address → i {
+    : String maps ?? ( read_file `/proc/self/maps` ) { T x → x F _ → { ^ 4096 } }
+    ^ ( hex_of ( vec_at [String] ( string_split maps `-` ) 0 ) )
 }
 
 @ hex_of String t → i {
@@ -1063,7 +1063,7 @@ $ `../src/encode.nu`
     ( test_reservation t )
     ( test_rules t )
     ( test_input t )
-    ( test_read_error t )
+    ( test_process_files t )
     ( test_sleep t )
     ( test_self_modifying t )
     ( test_pages t )

@@ -19,10 +19,12 @@ environment but what `--env` gives it: `NAME=VALUE`, or
 those that lie under a `--dir`. A name has to lead there by its text, or the
 host does not even look for it; and what counts then is where the opened file
 is, after links have been followed. Files about the host's processes (`/proc`)
-stay shut whatever was given, for one of them is the emulator's memory. That
-holds against the program, not against others on the host who may rename or
-replace the directory while it runs. A file it maps is a copy of what the file
-held then. `--dir` takes a host whose paths begin with `/`. With
+stay shut whatever was given, for one of them is the emulator's memory; and no
+file yields more bytes than the host says it is long, so where such files are
+mounted in another place they are empty. All that holds against the program, not
+against others on the host who may rename or replace the directory while it
+runs. A file it maps is a copy of what the file held then. `--dir` takes a host
+whose paths begin with `/`. With
 `--deterministic` its clocks count its instructions and its random bytes come
 from a fixed seed, in place of the host's: for tests, not for a program that
 keeps secrets.
