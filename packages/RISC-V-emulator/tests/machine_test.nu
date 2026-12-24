@@ -604,11 +604,13 @@ $ `../src/encode.nu`
     ( vec_push [GFile] . p files @ GFile { FD_FILE @ ?PFile { T broken } 0 } )
     : i fd - ( vec_len [GFile] . p files ) 1
     ( eq t `read` ( call p 63 fd DATA 64 ) -5 )
-    ( store_bytes . p m DATA 8 4711 )
     : i at ( map_file p 0 4096 2 fd 0 )
-    ( check t `mapped it is there` & > at 0 ( mem_allows . p m at 4096 PG_MAP ) )
-    ( check t `and not to be touched` ! ( mem_allows . p m at 1 PG_R ) )
-    ( eq t `the rest stays` ( load_bytes . p m DATA 8 ) 4711 )
+    ( check t `mapped` > at 0 )
+    ( check t `it is not to be touched` ! ( mem_allows . p m at 1 PG_R ) )
+    ( eq t `nor made so` ( call p 226 at 4096 1 ) -12 )
+    // over memory of its own: that is gone, as Linux has it
+    ( eq t `in a place of the program's choice` ( map_file p DATA 4096 | MAP_FIXED 2 fd 0 ) DATA )
+    ( check t `nothing to touch there either` ! ( mem_allows . p m DATA 1 PG_R ) )
 }
 
 // where the emulator has something of its own
