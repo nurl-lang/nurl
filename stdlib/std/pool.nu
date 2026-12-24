@@ -126,7 +126,8 @@ $ `stdlib/std/time.nu`
     ( Vec i ) since  // when each idle one came back (monotonic ms)
     ( Vec i ) dies  // when each idle one is too old (monotonic ms); 0: never
     i made  // how many there have been
-    i live  // made and not yet dropped: lent + idle + being made
+    i live  // made and not yet gone: lent + idle + being made + being dropped
+    i dying  // those of them that are being dropped, or will be
     PoolCfg cfg
     ( @ !A E ) make
     ( @ b A ) check
@@ -167,12 +168,13 @@ $ `stdlib/std/time.nu`
 // back and wakes as many waiters. Once a resource is made, the place is the
 // resource's and the record is forgotten (AGORA-1085: the place was kept for
 // good, and the pool's capacity shrank by one at every such panic).
-: PoolSlot [A E] { * ( PoolImpl A E ) p i n }
+: PoolSlot [A E] { * ( PoolImpl A E ) p i n b dying }
 
 @ PoolSlot_drop [A E] sink ( PoolSlot A E ) s → v {
     : *( PoolImpl A E ) p . s p
     ( mutex_lock . p m )
     = . p live - . p live . s n
+    ? . s dying { = . p dying - . p dying . s n } {}
     : ~ i k 0
     ~ < k . s n { ( __pool_wake_one [A E] p ) = k + k 1 }
     ( mutex_unlock . p m )
@@ -182,7 +184,7 @@ $ `stdlib/std/time.nu`
 // are free once they are gone, not before: `live` counts what exists.
 @ __pool_bury [A E] * ( PoolImpl A E ) p ( Vec A ) dead → v {
     ? == ( vec_len [A] dead ) 0 { ^ } {}
-    : ~ ( PoolSlot A E ) places @ ( PoolSlot A E ) { p ( vec_len [A] dead ) }
+    : ~ ( PoolSlot A E ) places @ ( PoolSlot A E ) { p ( vec_len [A] dead ) T }
     ( vec_clear [A] dead )
 }
 
@@ -218,6 +220,7 @@ $ `stdlib/std/time.nu`
             ( vec_new [i] )
             0
             0
+            0
             k
             make
             check
@@ -251,7 +254,7 @@ $ `stdlib/std/time.nu`
 @ __pool_take_expired [A E] * ( PoolImpl A E ) p i now ( Vec A ) dead → v {
     : i ttl . . p cfg idle_ms
     ? <= ttl 0 { ^ } {}
-    ~ & > ( vec_len [A] . p idle ) 0 > - . p live ( vec_len [A] dead ) . . p cfg min {
+    ~ & > ( vec_len [A] . p idle ) 0 > - . p live . p dying . . p cfg min {
         ? <= - now ( vec_at [i] . p since 0 ) ttl { break } {}
         ( __pool_take_out [A E] p 0 dead )
     }
@@ -262,7 +265,7 @@ $ `stdlib/std/time.nu`
     : ?i _t ( vec_remove [i] . p since k )
     : ?i _d ( vec_remove [i] . p dies k )
     ?? ( vec_remove [A] . p idle k ) {
-        T x → { ( vec_push [A] dead x ) }
+        T x → { ( vec_push [A] dead x ) = . p dying + . p dying 1 }
         F → {}
     }
 }
@@ -360,7 +363,7 @@ $ `stdlib/std/time.nu`
             = . p made + . p made 1
             : i nth . p made
             ( mutex_unlock . p m )
-            : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p 1 }
+            : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p 1 F }
             : ( @ !A E ) mk . p make
             ?? ( mk ) {
                 T x → {
@@ -428,19 +431,21 @@ $ `stdlib/std/time.nu`
         ( __pool_wake_one [A E] p )
         ( mutex_unlock . p m )
     } {
+        = . p dying + . p dying 1
         ( mutex_unlock . p m )
-        : ~ ( PoolSlot A E ) place @ ( PoolSlot A E ) { p 1 }
+        : ~ ( PoolSlot A E ) place @ ( PoolSlot A E ) { p 1 T }
         { : A last x }
     }
 }
 
 // Make resources until `min` are alive (a warm start). The first
-// factory error is handed back; what was made by then stays.
+// factory error is handed back; what was made by then stays. Resources that
+// are being dropped hold their places under `max`: it does not wait for them.
 @ pool_fill [A E] ( Pool A E ) pool → !v E {
     : *( PoolImpl A E ) p ( shared_ptr [( PoolImpl A E )] . pool ctl )
     ~ T {
         ( mutex_lock . p m )
-        ? | . p closed >= . p live . . p cfg min {
+        ? | | . p closed >= - . p live . p dying . . p cfg min >= . p live . . p cfg max {
             ( mutex_unlock . p m )
             ^ @ !v E { T 0 }
         } {}
@@ -448,7 +453,7 @@ $ `stdlib/std/time.nu`
         = . p made + . p made 1
         : i nth . p made
         ( mutex_unlock . p m )
-        : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p 1 }
+        : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p 1 F }
         : ( @ !A E ) mk . p make
         ?? ( mk ) {
             T x → {
@@ -496,7 +501,7 @@ $ `stdlib/std/time.nu`
     = . p closed T
     ~ > ( vec_len [A] . p idle ) 0 {
         ?? ( vec_pop [A] . p idle ) {
-            T x → { ( vec_push [A] dead x ) }
+            T x → { ( vec_push [A] dead x ) = . p dying + . p dying 1 }
             F → {}
         }
     }

@@ -130,11 +130,45 @@ $ `stdlib/std/time.nu`
     @ drop Slow r → v { ( sleep_ms 60 ) : i _d ( atomic_add . r drops 1 ) }
 }
 
+// Wait, ten seconds or so at most, until `a` is set.
+@ until Atomic a → v {
+    : ~ i waited 0
+    ~ & == ( atomic_load a ) 0 < waited 10000 { ( sleep_ms 1 ) = waited + waited 1 }
+}
+
+// Two evictions at a time, each with slow drops: `min` stay all the same.
+@ evicting → v {
+    : Atomic drops ( atomic_new 0 )
+    : ( Pool Slow PoolErr ) p ( pool_new [Slow PoolErr]
+    \ → !Slow PoolErr { ^ @ !Slow PoolErr { T @ Slow { drops } } }
+    \ Slow r → b { ^ T }
+    @ PoolCfg { 2 4 0 40 }
+    # PoolErr PoolTimeout
+    # PoolErr PoolClosed )
+    {
+        : ( Vec ( Pooled Slow PoolErr ) ) out ( vec_new [( Pooled Slow PoolErr )] )
+        : ~ i n 0
+        ~ < n 4 {
+            ?? ( pool_get [Slow PoolErr] p ) { T g → { ( vec_push [( Pooled Slow PoolErr )] out g ) } F _ → {} }
+            = n + n 1
+        }
+    }
+    ( sleep_ms 80 )
+    : Atomic first ( atomic_new 0 )
+    : Thread th ?? ( thread_spawn \ → v { ( atomic_store first ( pool_evict_idle [Slow PoolErr] p ) ) } ) { T x → x F _ → { ( say `a thread` F ) ^ } }
+    ( sleep_ms 30 )
+    : i second ( pool_evict_idle [Slow PoolErr] p )
+    ( thread_join th )
+    ( say `two evictions at a time: two go` == + ( atomic_load first ) second 2 )
+    ( say `…and min stay` & == ( atomic_load drops ) 2 == ( pool_live [Slow PoolErr] p ) 2 )
+}
+
 @ slowly → v {
     : Atomic drops ( atomic_new 0 )
     : Atomic making ( atomic_new 0 )
+    : Atomic gate ( atomic_new 0 )
     : ( Pool Slow PoolErr ) p ( pool_new [Slow PoolErr]
-    \ → !Slow PoolErr { : i _m ( atomic_add making 1 ) ( sleep_ms 60 ) ^ @ !Slow PoolErr { T @ Slow { drops } } }
+    \ → !Slow PoolErr { : i _m ( atomic_add making 1 ) ( until gate ) ^ @ !Slow PoolErr { T @ Slow { drops } } }
     \ Slow r → b { ^ T }
     @ PoolCfg { 1 2 0 0 }
     # PoolErr PoolTimeout
@@ -143,6 +177,8 @@ $ `stdlib/std/time.nu`
     : Thread th ?? ( thread_spawn \ → v { ?? ( pool_fill [Slow PoolErr] p ) { T _ → {} F _ → {} } } ) { T x → x F _ → { ( say `a thread` F ) ^ } }
     : ~ i waited 0
     ~ & == ( atomic_load making ) 0 < waited 10000 { ( sleep_ms 1 ) = waited + waited 1 }
+    ( pool_close [Slow PoolErr] p )
+    ( atomic_store gate 1 )
     ( say `closed while one is made: drained` ( pool_drain [Slow PoolErr] p 10000 ) )
     ( say `…and it is dropped by then` == ( atomic_load drops ) 1 )
     ( thread_join th )
@@ -173,6 +209,7 @@ $ `stdlib/std/time.nu`
     ( draining F )
     ( slowly )
     ( returning )
+    ( evicting )
     ( runtime_init 2 )
     ( spawn \ → v { ( draining T ) } )
     ( runtime_run )
