@@ -260,8 +260,19 @@ $ `src/pg.nu`
     }
 }
 
+@ cursors PgTxn t → i { ^ ( int_of ( pg_query t `SELECT count(*) FROM pg_cursors WHERE name LIKE 'nurl_p%'` [PgVal |] ) ) }
+
 @ streams PgConfig cfg PgSession s → v {
-    ( sums s `stream: 200000 rows in order` `SELECT g FROM generate_series(1, 200000) g` 1000000 20000100000 )
+    ( ok `stream: 200000 rows in order, each once` ?? ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : ~ PgRows rs \ ( pg_stream t `SELECT g FROM generate_series(1, 200000) g` [PgVal |] )
+        : ~ i n 0
+        : ~ b each T
+        ~ \ ( pg_next rs ) {
+            = n + n 1
+            = each & each == n ?? \ ( pg_get_i ( pg_current rs ) 0 ) { T x → x F → 0 }
+        }
+        ^ @ !i PgError { T ? each n -1 }
+    } ) { T n → == n 200000 F _ → F } )
     ( sums s `stream: none` `SELECT 1 WHERE false` 1000 0 )
     ( sums s `stream: just one batch` `SELECT g FROM generate_series(1, 64) g` 1000 2080 )
     ( sums s `stream: one more than a batch` `SELECT g FROM generate_series(1, 65) g` 1000 2145 )
@@ -288,7 +299,10 @@ $ `src/pg.nu`
     } ) ) )
     ( ok `stream: closed when left early` ( did [i] ( pg_transaction [i] s \ PgTxn t → !i PgError {
         : i sum \ ( drain t `SELECT g FROM generate_series(1, 200000) g` 100 )
-        ( ok `stream: …no cursor of it` == 0 ( int_of ( pg_query t `SELECT count(*) FROM pg_cursors WHERE name LIKE 'nurl_p%'` [PgVal |] ) ) )
+        ( ok `stream: …no cursor of it` == 0 ( cursors t ) )
+        : i one \ ( drain t `SELECT 1` 10 )
+        : i more \ ( drain t `SELECT g FROM generate_series(1, 5000) g` 10000 )
+        ( ok `stream: …nor of one read to its end` == 0 ( cursors t ) )
         ^ @ !i PgError { T sum }
     } ) ) )
     ?? ( pg_transaction [i] s \ PgTxn t → !i PgError { ^ ( drain t `SELECT 100 / (1500 - g) FROM generate_series(1, 2000) g` 5000 ) } ) {

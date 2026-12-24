@@ -8,7 +8,9 @@
 //
 // The rows come from the server in batches, and the next batch is asked for
 // when the last one has been read: a slow reader holds the server back, and
-// the memory in use is a batch, whatever the length of the result. A row is a
+// the memory in use is a batch, whatever the length of the result: 64 rows at
+// first, then as many as make some 256 KiB when they are as wide as the last
+// ones. (The protocol limits rows, not bytes: 64 rows of 1 MB are 64 MB.) A row is a
 // view that the next pg_next ends; the compiler refuses to use it after that.
 //
 // It reads in a transaction, as a cursor does. Other statements may run on the
@@ -39,6 +41,7 @@ $ `word.nu`
     i at  // the current row of `page`, -1 before the first
     i want  // how many rows `page` was to hold
     b more  // the server has not said that it was the last
+    b open  // the portal is on the server, read to its end or not
 }
 
 % NotSend PgRows {}
@@ -46,7 +49,7 @@ $ `word.nu`
 % Drop PgRows {
     @ drop PgRows r → v {
         // A transaction that has ended has closed it.
-        ? & . r more > ( atomic_load . . r txn now ) 0 { ( _pg_close_portal . . r txn conn ( string_data . r portal ) ) } {}
+        ? & . r open > ( atomic_load . . r txn now ) 0 { ( _pg_close_portal . . r txn conn ( string_data . r portal ) ) } {}
     }
 }
 
@@ -66,7 +69,7 @@ $ `word.nu`
         T page → {
             : b more & == . page tag_len 0 == . page nrows PG_STREAM_FIRST
             : PgTxn own @ PgTxn { ( PgConn_share . t conn ) . t id ( Atomic_share . t now ) ( Atomic_share . t last ) ( Atomic_share . t failed ) }
-            ^ @ !PgRows PgError { T @ PgRows { own portal page -1 PG_STREAM_FIRST more } }
+            ^ @ !PgRows PgError { T @ PgRows { own portal page -1 PG_STREAM_FIRST more T } }
         }
         F e → { ^ @ !PgRows PgError { F ( _pg_txn_error t ( pg_error_undone e ) ) } }
     }
@@ -93,7 +96,9 @@ $ `word.nu`
                 = . r at 0
             }
             F e → {
+                // (With an error the transaction has failed, and it is gone.)
                 = . r more F
+                = . r open F
                 ^ @ !b PgError { F ( _pg_txn_error . r txn ( pg_error_undone e ) ) }
             }
         }

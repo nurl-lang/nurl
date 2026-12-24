@@ -266,10 +266,13 @@ A result of any length is read row by row with a stream:
 } )
 ```
 
-The rows come in batches of about 256 KiB, the next one asked for when the
-last is read, so the memory does not grow with the result: the whole program
-took 4.0 MB for a hundred thousand rows and 4.4 MB for ten million. Other
-statements may run on the transaction between two rows.
+The rows come in batches, the next one asked for when the last is read, so the
+memory does not grow with the length of the result: the whole program took
+4.0 MB for a hundred thousand rows and 4.4 MB for ten million. The first batch
+is 64 rows; the later ones are as many as make about 256 KiB when they are as
+wide as those before. The protocol limits rows and not bytes, so very wide rows
+make larger batches. Other statements may run on the transaction between two
+rows.
 
 A connection goes back to its pool rolled back. When more than plain
 queries ran on it (a script, a `SET`, a `CREATE`, a `DO`, a `SELECT … INTO`), it is also cleared
