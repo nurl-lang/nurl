@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+in an arm, blocks: 0
+the first text, long enough for the heap
+none, and a text long enough for the heap
+the first text, long enough for the heap
+the first text, long enough for the heap
+a local text, long enough for the heap

@@ -38,13 +38,13 @@ that every row names one.
 | `canvas_present` | `(.letv _ (.expr (.len v)) rest)` | — | `assumed` | 0 | 13 |
 | `canvas_should_close` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 13 |
 | `canvas_sleep` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 13 |
-| `nurl_strdup` | `(.letv x (.new .int) rest)` | `B.nurl_strdup_refines` | `proved` | 1 | 11 |
 | `nurl_print_int` | `(.letv x (.expr i) rest)` | `B.nurl_print_int_refines` | `proved` | 1 | 10 |
 | `slice_from_vec__*` | `(.letv x (.view v) rest)` | `B.slice_from_vec_refines` | `proved` | 9 | 1 |
 | `nurl_str_cat` | `(.letv x (.new .int) rest)` | `B.nurl_str_cat_refines` | `proved` | 8 | 2 |
 | `string_push_int` | `(seqS (.letv b (.borrow v) (.edit thru b (.push c))) rest)` | `B.string_push_int_refines` | `proved` | 0 | 10 |
 | `slice_byte` | `(.letv k (.expr (.slen w)) (.letv x (.expr .any) rest))` | `B.slice_byte_refines` | `proved` | 2 | 7 |
 | `slice_len__*` | `(.letv x (.expr (.slen w)) rest)` | `B.slice_len_refines` | `proved` | 7 | 1 |
+| `nurl_strdup` | `(.letv x (.new .int) rest)` | `B.nurl_strdup_refines` | `proved` | 1 | 7 |
 | `canvas_close` | `(.letv x (.expr .any) rest) [reads its numbers]` | — | `assumed` | 0 | 8 |
 | `vec_with_cap__*` | `(.ite .any (.letv x (.new T) (seqS (.letv b (.borrow x) (.letv k (.expr (.len b)) (.seq (.edit thru b (.push c)) (.edit thru b (.trunc (.var k)))))) rest)) .panic)` | `B.vec_with_cap_refines` | `proved` | 0 | 8 |
 | `chan_new__*` | `(.letv x (.lockNew (.prod (.vec T) .int) p) rest)` | `B.chan_new_refines` | `proved` | 7 | 0 |

@@ -17,6 +17,7 @@ checker the way the compiler lowered it.
 """
 import os
 import subprocess
+import tempfile
 
 from ir import Unsupported, FnIR, Program, Var
 
@@ -48,6 +49,20 @@ def nurlc_binary():
     cwd=ROOT) then name the same file."""
     env = os.environ.get("NURLC")
     return os.path.abspath(env) if env else os.path.join(ROOT, "build", "nurlc")
+
+
+def writes_old_ir(nurlc):
+    """Is `nurlc` one of an older tree, whose core IR is not read here?
+    Asked before a sweep, which would skip every probe and leave a results
+    file of skips."""
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, "one.nu")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write("@ main → i { ^ 0 }\n")
+        r = subprocess.run([nurlc, "--emit-core", src], cwd=ROOT, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+    said = [int(l.split("\t")[1]) for l in r.stdout.splitlines() if l.startswith("version\t")]
+    return r.returncode == 0 and (not said or said[-1] < IR_VERSION)
 
 
 def emit_core(path):
@@ -279,7 +294,8 @@ class Reader:
                 self.prog.unclonable.add(name)
             # (a handle over one payload: the ones listed, and any other
             # library handle with one type argument - a guard, a pool)
-            if len(info.targs) == 1 and (info.base in HANDLES_OF_ONE or info.cls == 0):
+            if len(info.targs) == 1 and (info.base in HANDLES_OF_ONE
+                                         or info.cls == 0 and not self.plain_pair(info)):
                 # a handle over one payload: `*` is the payload
                 self.prog.handle_elem[name] = self.conv(info.targs[0])
                 if info.base in SHARED_HANDLES:
@@ -295,6 +311,14 @@ class Reader:
                 self.prog.structs[name] = [(self.conv(ft), fn) for fn, ft in info.fields]
             return ("named", name, ())
         return ("i",)
+
+    def plain_pair(self, info):
+        # a library struct that is no handle: the payload itself beside numbers
+        # and Strings (`DictEntry V`: a key, a link, a value)
+        fts = [ft for _, ft in info.fields]
+        pay = info.targs[0]
+        return pay in fts and len(fts) > 1 and all(
+            ft == pay or ft == "%String" or ft in SCALAR_NAMES for ft in fts)
 
     # -- one function ----------------------------------------------------
     def operand(self, tok, fn):

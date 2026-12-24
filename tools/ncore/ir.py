@@ -419,8 +419,8 @@ class Types:
                 return he[ty[1]]
         if ty and ty[0] == "String":
             return ("u",)
-        # an enum of the program's whose container payloads all hold one
-        # element type (`Json`: `JArr ( Vec Json )`, `JObj ( Vec Json )`):
+        # an enum of the program's whose container payloads (a Vec, a Slice,
+        # a Box) all hold one element type (`Json`: `JArr ( Vec Json )`):
         # `*` is an element of one of them - what a walk down it reaches
         if ty and ty[0] == "named" and ty[1] in self.prog.enums:
             es = set()

@@ -423,6 +423,13 @@ $ `stdlib/core/vec.nu`
     ^ ( __yaml_flow_scalar text n p F )
 }
 
+// A parsed value goes into its list or map as it is: a field given to a
+// `sink` leaves its struct, where a store of `. ev val` would copy it, once
+// for every value around it.
+@ __yaml_push Json arr sink Json val → v { ( json_arr_push arr val ) }
+
+@ __yaml_set Json obj s key sink Json val → v { ( json_obj_set obj key val ) }
+
 @ __yaml_flow_seq s text i n i pos i depth → __YFlow {
     : Json arr ( json_arr_new )
     : ~ i p + pos 1
@@ -433,7 +440,7 @@ $ `stdlib/core/vec.nu`
     ~ & ! done ok {
         : __YFlow ev ( __yaml_flow_value text n p + depth 1 )
         ? ! . ev ok { = ok F = done T } {
-            ( json_arr_push arr . ev val )
+            ( __yaml_push arr . ev val )
             = p ( __yaml_skip_sp text . ev pos n )
             ? >= p n { = ok F = done T } {
                 : i c ( nurl_str_at text n p )
@@ -466,7 +473,7 @@ $ `stdlib/core/vec.nu`
                 = p ( __yaml_skip_sp text + p 1 n )
                 : __YFlow vv ( __yaml_flow_value text n p + depth 1 )
                 ? ! . vv ok { = ok F = done T } {
-                    ( json_obj_set obj ( string_data keystr ) . vv val )
+                    ( __yaml_set obj ( string_data keystr ) . vv val )
                     = p ( __yaml_skip_sp text . vv pos n )
                     ? >= p n { = ok F = done T } {
                         : i c ( nurl_str_at text n p )
@@ -765,7 +772,7 @@ $ `stdlib/core/vec.nu`
             }
         }
         JObj v → {
-            ? == 0 ( vec_len [Json] v ) { ( string_push_str out ` {}` ) ( string_push_char out 10 ) } {
+            ? == 0 ( dict_len [Json] v ) { ( string_push_str out ` {}` ) ( string_push_char out 10 ) } {
                 ( string_push_char out 10 )
                 ( __yaml_emit_map out v child )
             }
@@ -778,21 +785,16 @@ $ `stdlib/core/vec.nu`
     }
 }
 
-@ __yaml_emit_map String out ( Vec Json ) v i indent → v {
-    : i n ( vec_len [Json] v )
+@ __yaml_emit_map String out ( Dict Json ) v i indent → v {
+    : i n ( dict_len [Json] v )
     : ~ i k 0
     ~ < k n {
         ( __yaml_indent out indent )
-        : ?Json ek ( vec_get [Json] v k )
-        ?? ek { T jk → ( __yaml_render_scalar out jk ) F → {} }
+        : ( DictEntry Json ) e ( dict_entry_at [Json] v k )
+        ( __yaml_render_string out ( string_data . e key ) )
         ( string_push_char out 58 )
-        ? < + k 1 n {
-            : ?Json ev ( vec_get [Json] v + k 1 )
-            ?? ev { T jv → ( __yaml_emit_valpart out jv + indent 2 ) F → ( string_push_char out 10 ) }
-        } {
-            ( string_push_char out 10 )
-        }
-        = k + k 2
+        ( __yaml_emit_valpart out . e val + indent 2 )
+        = k + k 1
     }
 }
 
@@ -814,7 +816,7 @@ $ `stdlib/core/vec.nu`
             ? == 0 ( vec_len [Json] v ) { ( __yaml_indent out indent ) ( string_push_str out `[]` ) ( string_push_char out 10 ) } { ( __yaml_emit_seq out v indent ) }
         }
         JObj v → {
-            ? == 0 ( vec_len [Json] v ) { ( __yaml_indent out indent ) ( string_push_str out `{}` ) ( string_push_char out 10 ) } { ( __yaml_emit_map out v indent ) }
+            ? == 0 ( dict_len [Json] v ) { ( __yaml_indent out indent ) ( string_push_str out `{}` ) ( string_push_char out 10 ) } { ( __yaml_emit_map out v indent ) }
         }
         _ → {
             ( __yaml_indent out indent )

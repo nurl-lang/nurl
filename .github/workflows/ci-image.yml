@@ -1,0 +1,60 @@
+# The image the container jobs run in (containers/ci/Dockerfile), copied from
+# Docker Hub to GitHub's own registry. Docker Hub allows an account some 200
+# pulls in six hours; a push to a pull request and its turn in the merge queue
+# take a dozen each, and on 2026-12-23 every container job of every pull
+# request failed before its first step (AGORA-1629). ghcr.io does not count
+# pulls from Actions.
+#
+# A new image: build and push it as containers/ci/Dockerfile says, put its tag
+# into TAG below and push that; once this workflow has run, put the tag into
+# the jobs that use it.
+name: ci-image
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/ci-image.yml']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-image
+
+env:
+  TAG: ubuntu24-20261109
+
+jobs:
+  copy:
+    name: the CI image is on ghcr.io
+    # (a fork's token may not write packages)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Copy the image, unless it is there
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HUB_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DST: ghcr.io/${{ github.repository_owner }}/ci
+        run: |
+          set -euo pipefail
+          src="docker.io/nurllang/ci:$TAG" dst="$DST:$TAG"
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if docker buildx imagetools inspect "$dst"; then echo "$dst is there"; exit 0; fi
+          echo "$HUB_TOKEN" | docker login -u "$HUB_USER" --password-stdin
+          # (Docker Hub may refuse for as long as its six hours take to pass:
+          # one try every four minutes)
+          for try in $(seq 1 20); do
+            if docker buildx imagetools create -t "$dst" "$src"; then
+              docker buildx imagetools inspect "$dst"
+              exit 0
+            fi
+            echo "::notice::try $try: Docker Hub did not give it"
+            sleep 240
+          done
+          echo "::error::$src could not be copied"
+          exit 1
