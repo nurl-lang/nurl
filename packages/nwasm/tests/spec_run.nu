@@ -5,6 +5,7 @@
 //   I <line> <module.wasm>                         must not decode, or not validate
 //   U <line> <module.wasm>                         must fail to instantiate
 //   R <line> <export, hex> <args> = <results>      must return these
+//   A <line> <export, hex> <args> =                must return; what does not matter
 //   T <line> <export, hex> <args> = <message, hex> must trap; the message begins so (a|b: or so)
 //
 // A value is <type>:<bits, decimal>; a result may be f32:c / f32:a (a canonical
@@ -116,7 +117,7 @@ $ `src/validate.nu`
                 }
             }
         } {}
-        ? | ( string_starts_with kind `R` ) ( string_starts_with kind `T` ) {
+        ? | | ( string_starts_with kind `R` ) ( string_starts_with kind `T` ) ( string_starts_with kind `A` ) {
             : String name ( unhex ( word ws 2 ) )
             : i fx ( module_export_func m ( string_data name ) )
             : ~ i k 3
@@ -141,7 +142,7 @@ $ `src/validate.nu`
             } {
                 : i want - ( vec_len [String] ws ) k
                 ( string_push_str why ( string_data trap ) )
-                ? & == 0 ( string_len why ) != n want { ( string_push_str why `another number of results` ) } {}
+                ? & & == 0 ( string_len why ) != n want ( string_starts_with kind `R` ) { ( string_push_str why `another number of results` ) } {}
                 : ~ i j 0
                 ~ & == 0 ( string_len why ) < j want {
                     : String w ( vec_at [String] ws + k j )

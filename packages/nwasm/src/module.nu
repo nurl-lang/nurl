@@ -15,6 +15,7 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/box.nu`
 $ `stdlib/std/bytes.nu`
+$ `stdlib/std/sort.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/core/slice.nu`
 
@@ -368,14 +369,35 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
                 ( __mod_err m ? == kind 0 `unknown function` ? == kind 1 `unknown table` ? == kind 2 `unknown memory` `unknown global` )
             } {}
         }
-        : ~ i e ( vec_len [( Box WExport )] . m exports )
-        ~ > e 0 {
-            = e - e 1
-            ? ( bytes_eq nm . ( box_get [WExport] ( vec_at [( Box WExport )] . m exports e ) ) name ) { ( __mod_err m `duplicate export name` ) = e 0 } {}
-        }
         ( vec_push [( Box WExport )] . m exports ( box_new [WExport] @ WExport { nm kind idx } ) )
         = k + k 1
     }
+    // each name once: sorted, two of the same stand side by side
+    : ( Vec i ) by ( vec_new [i] )
+    = k 0
+    ~ < k ( vec_len [( Box WExport )] . m exports ) { ( vec_push [i] by k ) = k + k 1 }
+    : ( Vec ( Box WExport ) ) ex . m exports
+    ( sort_by [i] by \ i a i b → i { ^ ( __name_cmp ( __export_name ex a ) ( __export_name ex b ) ) } )
+    = k 1
+    ~ < k ( vec_len [i] by ) {
+        ? ( bytes_eq ( __export_name ex ( vec_at [i] by - k 1 ) ) ( __export_name ex ( vec_at [i] by k ) ) ) { ( __mod_err m `duplicate export name` ) } {}
+        = k + k 1
+    }
+}
+
+@ __export_name ( Vec ( Box WExport ) ) ex i k → ( Vec u ) { ^ . ( box_get [WExport] ( vec_at [( Box WExport )] ex k ) ) name }
+
+// byte strings in the order of a dictionary: < 0, 0, > 0
+@ __name_cmp ( Vec u ) a ( Vec u ) b → i {
+    : i na ( vec_len [u] a )
+    : i nb ( vec_len [u] b )
+    : ~ i k 0
+    ~ & < k na < k nb {
+        : i d - # i ( vec_at [u] a k ) # i ( vec_at [u] b k )
+        ? != d 0 { ^ d } {}
+        = k + k 1
+    }
+    ^ - na nb
 }
 
 // Start section: a function that takes and returns nothing.
@@ -642,7 +664,7 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
 // (function names) for diagnostics; anything else is skipped.
 @ __decode_custom_sec inout Wc c inout ModuleImpl m i sec_end → v {
     : ( Vec u ) id ( __name c m `bad custom section name length` )
-    ? | ! . m ok ! ( __name_eq id `name` ) { = . c pos sec_end ^ v } {}
+    ? | | . c bad ! . m ok ! ( __name_eq id `name` ) { = . c pos sec_end ^ v } {}
     ~ < . c pos sec_end {
         : i sub ( wc_u8 c )
         : i ssize ( wc_u32 c )

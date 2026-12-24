@@ -87,6 +87,10 @@ $ `src/module.nu`
     // at offset 65530 of a one-page memory.
     ( ck_reject `data seg past memory:  ` `0061736d0100000005030100010b12010041faff030b0a00000000000000000000` )
 
+    // A section size in six bytes, on a name section: only what is inside one
+    // may be nonsense.
+    ( ck_reject `name section's header:  ` `0061736d0100000000858080808000046e616d65` )
+    ( ck_reject `an export twice:        ` `0061736d01000000010401600000030201000709020161000001610000` )
     // A run of locals is as long as it says, however few bytes are left.
     ( ck_accept `a run of 2000 locals:  ` ( hex_bytes `0061736d010000000105016000017f03020100070501016600000a0e010c01d00f7e20cf0f5041296a0b` ) )
     // 20 000 functions of a million locals each, in 280 KB: decoding must not

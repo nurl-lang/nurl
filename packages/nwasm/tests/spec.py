@@ -67,7 +67,7 @@ def script(wast, work):
                        capture_output=True, text=True)
     out = collections.Counter()
     if p.returncode:
-        return None, collections.Counter({"file: " + p.stderr.strip().split("\n")[0][:80]: 1})
+        return None, "%s: wasm-tools cannot read it: %s" % (name, p.stderr.strip()[:300])
     lines, usable, names = [], False, {}
     for c in json.load(open(d + "/x.json"))["commands"]:
         kind, line = c["type"], c["line"]
@@ -98,6 +98,8 @@ def script(wast, work):
             f = a["field"].encode().hex() or "-"
             if kind in ("assert_trap", "assert_exhaustion"):
                 lines.append("T %d %s %s" % (line, f, " ".join(args + ["=", TRAPS.get(c["text"], c["text"]).encode().hex()])))
+            elif kind == "action":
+                lines.append("A %d %s %s" % (line, f, " ".join(args + ["="])))
             else:
                 lines.append("R %d %s %s" % (line, f, " ".join(args + ["="] + want)))
         else:
@@ -127,9 +129,11 @@ def main():
     left, total, failed = collections.Counter(), collections.Counter(), 0
     with tempfile.TemporaryDirectory() as work, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as ex:
         for f, (path, out) in zip(files, ex.map(lambda f: script(f, work), files)):
-            left += out
             if path is None:
+                print("FAIL " + out)
+                failed += 1
                 continue
+            left += out
             for e, env in engines.items():
                 try:
                     p = subprocess.run([a.runner, path], capture_output=True, text=True, errors="replace",

@@ -92,7 +92,10 @@ def change(b, rnd, anywhere):
 
 
 def verdict(cmd):
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return -1, "no answer in 60 s"
     return p.returncode, (p.stderr + p.stdout).strip().split("\n")[0][:160]
 
 
@@ -120,7 +123,7 @@ def one(seed, nwasm, mods, work, keep):
     # an implementation's own limit: 50 000 locals there, a million here
     outside = outside or "too many locals" in ref
     state = "valid" if rc == 0 else "invalid"
-    if nc not in (0, 1) or (rc == 0) != (nc == 0) and not outside:
+    if rc < 0 or nc not in (0, 1) or (rc == 0) != (nc == 0) and not outside:
         state = "DISAGREE"
         if keep:
             os.makedirs(keep, exist_ok=True)
