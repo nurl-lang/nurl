@@ -173,8 +173,8 @@ seven libraries and the documents' and summaries' lines are present.
 **CI.** `.github/workflows/formal.yml` runs `./check.sh` with the toolchain
 installed from the release archive, checked against a pinned SHA-256
 (bumping `lean-toolchain` means bumping the workflow's `LEAN_VERSION` and
-`LEAN_SHA256`), and then `python3 tools/formal_b_coverage.py --check`. Its
-job `formal gate` reports on every pull request and merge-queue group: it
+`LEAN_SHA256`), and then writes `python3 tools/formal_b_coverage.py`'s list
+into the run's summary. Its job `formal gate` reports on every pull request and merge-queue group: it
 passes when the proof passed, or when the change does not touch the proof
 (`tools/ci_touches.py`: nothing under `formal/` outside `formal/rules/`,
 and not the workflow). `.github/workflows/ci.yml` checks on every
