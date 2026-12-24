@@ -423,10 +423,10 @@ def join_own(a, b):
 
 
 class State:
-    __slots__ = ("vals", "dead", "bottom", "defers", "gone", "pb", "pbd", "cop")
+    __slots__ = ("vals", "dead", "bottom", "defers", "gone", "pb", "pbd", "cop", "did")
 
     def __init__(self, vals=None, dead=frozenset(), bottom=False, defers=(), gone=frozenset(), pb=frozenset(),
-                 pbd=frozenset(), cop=frozenset()):
+                 pbd=frozenset(), cop=frozenset(), did=frozenset()):
         self.vals = dict(vals or {})
         self.dead = frozenset(dead)
         self.bottom = bottom
@@ -443,12 +443,15 @@ class State:
         # own, released where the cursor is given a new value or its scope
         # ends (the walk's BCK_MAYBE_OWNED)
         self.cop = frozenset(cop)
+        # (variable, path): …on every path here: that part is not the one the
+        # variable was a second name of
+        self.did = frozenset(did)
 
     def copy(self):
-        return State(self.vals, self.dead, self.bottom, self.defers, self.gone, self.pb, self.pbd, self.cop)
+        return State(self.vals, self.dead, self.bottom, self.defers, self.gone, self.pb, self.pbd, self.cop, self.did)
 
     def key(self):
-        return (self.bottom, self.dead, self.defers, self.gone, self.pb, self.pbd, self.cop,
+        return (self.bottom, self.dead, self.defers, self.gone, self.pb, self.pbd, self.cop, self.did,
                 tuple(sorted(((k, v.key()) for k, v in self.vals.items()), key=repr)))
 
 
@@ -462,6 +465,17 @@ def held_new(a, b):
     for hp, l in a:
         at.setdefault(l, []).append(hp)
     return frozenset((hp, l) for hp, l in b if (hp, l) in a or not any(prefix(p, hp) for p in at.get(l, ())))
+
+
+def did_both(a, b):
+    """The parts two paths both gave a value of their own (State.did): one
+    inside a part the other gave whole was given on both."""
+    if not a or not b:
+        return frozenset()
+
+    def within(x, y):
+        return any(d[0] == x[0] and prefix(d[1], x[1]) for d in y)
+    return frozenset({x for x in a if within(x, b)} | {x for x in b if within(x, a)})
 
 
 def join(a, b, fc=None, head=False):
@@ -495,7 +509,7 @@ def join(a, b, fc=None, head=False):
     # a block armed on one path may run: it is checked as if it does
     defers = a.defers + tuple(d for d in b.defers if d not in a.defers)
     return State(vals, a.dead | b.dead, defers=defers, gone=a.gone | b.gone, pb=a.pb | b.pb, pbd=a.pbd & b.pbd,
-                 cop=a.cop | b.cop)
+                 cop=a.cop | b.cop, did=did_both(a.did, b.did))
 
 
 VIEW_TYPES = ("s", "slice")
@@ -3446,7 +3460,7 @@ class FnCheck:
             self.take_views_on(st, tkv, dest_vid, avs)
         for (k, path) in sm.get("gone", ()):
             if k < len(ops) and ops[k][0] == "v":
-                st.gone = st.gone | {(ops[k][1], ops[k][2] + tuple(path))}
+                self.part_gone(st, (ops[k][1], ops[k][2] + tuple(path)))
         # what the callee may do inside a shared payload, whichever handle it
         # reaches it through
         for (ty, tail, eff) in sm.get("regions", ()):
@@ -3905,7 +3919,7 @@ class FnCheck:
                     # taken out of it: the result owns the part, the rest
                     # goes with the temporary (MEMORY.md §1, Temporaries)
                     held |= hsub(av.held, tuple(path))
-                    st.gone = st.gone | {(ops[k][1], tuple(path))}
+                    self.part_gone(st, (ops[k][1], tuple(path)))
                     part = True
                     continue
                 loans |= av.loans
@@ -4202,8 +4216,24 @@ class FnCheck:
                 # and so is an enum's payload slot; an option's payload has
                 # no empty state, the option still says it is there
                 # (agora #170).
-                st.gone = st.gone | {(vid, path)}
+                self.part_gone(st, (vid, path))
         return True
+
+    def part_gone(self, st, place):
+        """Part `place` was taken out of its owner: it is gone by each second
+        name of the owner too, until that name is given a new one.  (Not a
+        part of an element, for which one a name reads is not known; nor by a
+        name of the part itself, whose handle ends with the take; nor by one
+        that was given a part of its own there on every path.)"""
+        gv, gp = place
+        add = {place}
+        if gp and "*" not in gp:
+            for r, av in st.vals.items():
+                if r != gv:
+                    add |= {(r, gp[len(a[1]):]) for a in av.alias
+                            if a[0] == gv and a[1] != gp and prefix(a[1], gp)}
+        add = {g for g in add if g == place or not any(d[0] == g[0] and prefix(d[1], g[1]) for d in st.did)}
+        st.gone = st.gone | add
 
     def store_sibling_view(self, st, vid, add):
         """What `add` holds, stored into `vid`, that views inside the
@@ -4834,7 +4864,7 @@ class FnCheck:
             for (k, path) in sm.get("gone", ()):
                 if k < ncap:
                     for place in caps.get(k, ()):
-                        st.gone = st.gone | {(place[0], tuple(place[1]) + tuple(path))}
+                        self.part_gone(st, (place[0], tuple(place[1]) + tuple(path)))
             for pj, add, lk in cap_stores:
                 if lk is not None:
                     j, k, src, kind, dpath = lk
@@ -5906,7 +5936,7 @@ class FnCheck:
                     # held of the field it moved into - AGORA-869)
                     held |= self.reroot_part(st, hroot(hsub(st.vals[op[1]].held, tuple(op[2])), fp), op, dest_vid, fp)
                     self.effect(st, (op[1], tuple(op[2])), "take", line)
-                    st.gone = st.gone | {(op[1], tuple(op[2])[:PATH_MAX])}
+                    self.part_gone(st, (op[1], tuple(op[2])[:PATH_MAX]))
                     continue
                 self.moved_from = None
                 was = cur.own if cur is not None else None
@@ -6946,6 +6976,8 @@ class FnCheck:
                 self.closure_moved_into(st, rv, vid)
                 if st.gone:
                     st.gone = frozenset(g for g in st.gone if g[0] != vid)
+                if st.did:
+                    st.did = frozenset(d for d in st.did if d[0] != vid)
                 return st
             fty = self.ty_of_place((vid, path))
             if (fty is not None and path[0] not in ("*",) and not path[0].startswith(("#", "^"))
@@ -7056,10 +7088,18 @@ class FnCheck:
                         ov is not None and ov.own == "L" and self.fn.vars[ow].kind != "temp" and ov.alias in rd
                         for ow, ov in st.vals.items() if ow != vid):
                     st.pb = st.pb | {(vid, ln, tuple(path))}
-                if new.own == "O" and fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES:
-                    # (the value stored is the copy's own: released with it)
-                    st.cop = st.cop | {(vid, tuple(path)[:PATH_MAX])}
+                if fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES:
+                    if new.own == "O":
+                        # (the value stored is the copy's own: released with it)
+                        st.cop = st.cop | {(vid, tuple(path)[:PATH_MAX])}
+                    if cur.alias and not self.in_defer:
+                        # (…and, one it borrows too, not the part it was a
+                        # second name of: on every path, unless a `;` block
+                        # does it, which may not run)
+                        st.did = st.did | {(vid, tuple(path)[:PATH_MAX])}
                 st.vals[vid] = AV("L", cur.loans, cur.alias, cur.held | hroot(add, path))
+                if st.gone:
+                    st.gone = frozenset(g for g in st.gone if not (g[0] == vid and prefix(path, g[1])))
                 return st
             # (…and a field's old value, `= . h x v`: its `% Drop` runs)
             if not self.handover(st, (vid, path)):
@@ -7421,7 +7461,7 @@ class FnCheck:
             # taken, as by a consuming callee
             cv, cp = took
             if cp:
-                out.gone = out.gone | {(cv, tuple(cp))}
+                self.part_gone(out, (cv, tuple(cp)))
             elif out.vals.get(cv) is not None and out.vals[cv].own not in ("M", "X", "D", "U"):
                 if cv in self.fe_walking:
                     # (an enclosing loop's element: that loop moved it out)
