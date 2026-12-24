@@ -29,12 +29,13 @@
 // API:
 //   ( dict_new          [V] )             → ( Dict V )
 //   ( dict_from_entries [V] v )           → ( Dict V )   the entries as they are, equal keys too
-//   ( dict_entry        [V] key val )     → ( DictEntry V )   the key up to its first zero byte
-//   ( dict_entry_plain  [V] key val )     → ( DictEntry V )   from a key with no zero byte in it
+//   ( dict_entry        [V] key val )     → ( DictEntry V )
 //   ( dict_len          [V] d )           → i
 //   ( dict_get          [V] d key )       → ? V          the first entry with that key
 //   ( dict_has          [V] d key )       → b
 //   ( dict_set          [V] d key val )   → b            T: a new key, at the end; F: replaced in place
+//   ( dict_get_bytes    [V] d bytes )     → ? V          dict_get for a key as a ( Slice u )
+//   ( dict_add          [V] d key val )   → b            a String key; F: it was there, nothing is changed
 //   ( dict_key_at       [V] d k )         → String       the key of entry k, in order
 //   ( dict_val_at       [V] d k )         → V            its value
 //   ( dict_entry_at     [V] d k )         → ( DictEntry V )   both, with one check: `. e key`, `. e val`
@@ -100,9 +101,8 @@ $ `stdlib/std/hash_keyed.nu`
     }
 }
 
-// The number of the first entry whose key is `name`, or -1.
-@ _dict_find [V] ( Dict V ) d s name → i {
-    : ( Slice u ) key ( slice_of_str name )
+// The number of the first entry whose key is `key`, or -1.
+@ _dict_find [V] ( Dict V ) d ( Slice u ) key → i {
     : ( Vec ( DictEntry V ) ) v . d entries
     : i n ( vec_len [( DictEntry V )] v )
     ? | < n _DICT_SCAN == 0 & . ( vec_at [( DictEntry V )] v 0 ) link _DICT_ON {
@@ -129,16 +129,10 @@ $ `stdlib/std/hash_keyed.nu`
 
 @ dict_new [V] → ( Dict V ) { ^ @ ( Dict V ) { ( vec_new [( DictEntry V )] ) } }
 
-// An entry's key is the C string a lookup takes, so it ends at its first zero
-// byte: a key that dict_key_at gives is one that dict_get finds, whoever wrote
-// it.
-@ dict_entry [V] sink String key sink V val → ( DictEntry V ) {
-    ? != ( nurl_str_len ( string_data key ) ) ( string_len key ) { ^ ( dict_entry_plain [V] ( string_from ( string_data key ) ) val ) } {}
-    ^ ( dict_entry_plain [V] key val )
-}
-
-// …from a key that is known to hold no zero byte.
-@ dict_entry_plain [V] sink String key sink V val → ( DictEntry V ) { ^ @ ( DictEntry V ) { key 0 val } }
+// A key is all of its bytes. One with a zero byte in it is no key that an `s`
+// spells: `dict_get` and `dict_has` do not take it for the shorter one, and
+// `dict_get_bytes` finds it.
+@ dict_entry [V] sink String key sink V val → ( DictEntry V ) { ^ @ ( DictEntry V ) { key 0 val } }
 
 // The Dict of the entries in `v`, taken as they are, equal keys included.
 @ dict_from_entries [V] sink ( Vec ( DictEntry V ) ) v → ( Dict V ) {
@@ -180,28 +174,43 @@ $ `stdlib/std/hash_keyed.nu`
 @ dict_val_at [V] ( Dict V ) d i k → V { ^ . ( vec_at [( DictEntry V )] . d entries k ) val }
 
 @ dict_get [V] ( Dict V ) d s key → ?V {
+    ^ ( dict_get_bytes [V] d ( slice_of_str key ) )
+}
+
+@ dict_get_bytes [V] ( Dict V ) d ( Slice u ) key → ?V {
     : i at ( _dict_find [V] d key )
     ? < at 0 { ^ @ ?V { F # V 0 } } {}
     : V val ( dict_val_at [V] d at )
     ^ @ ?V { T val }
 }
 
-@ dict_has [V] ( Dict V ) d s key → b { ^ >= ( _dict_find [V] d key ) 0 }
+@ dict_has [V] ( Dict V ) d s key → b { ^ >= ( _dict_find [V] d ( slice_of_str key ) ) 0 }
 
 @ dict_set [V] ( Dict V ) d s key V val → b {
     : ( Vec ( DictEntry V ) ) v . d entries
-    : i at ( _dict_find [V] d key )
+    : i at ( _dict_find [V] d ( slice_of_str key ) )
     ? >= at 0 {
         : *( DictEntry V ) e ( _dict_slot [V] v at )
         = . e val val
         ^ F
     } {}
+    ( _dict_push [V] v ( dict_entry [V] ( string_from key ) val ) )
+    ^ T
+}
+
+@ dict_add [V] ( Dict V ) d String key V val → b {
+    ? >= ( _dict_find [V] d ( string_bytes key ) ) 0 { ^ F } {}
+    ( _dict_push [V] . d entries ( dict_entry [V] ( string_clone key ) val ) )
+    ^ T
+}
+
+// A new entry, at the end.
+@ _dict_push [V] ( Vec ( DictEntry V ) ) v sink ( DictEntry V ) added → v {
     // The links are made anew at every power of two; between two of them the
     // entry joins its chain, where there are chains.
     : i n + ( vec_len [( DictEntry V )] v ) 1
     : b anew & >= n _DICT_SCAN == & n - n 1 0
     : b chain ? anew ( _dict_may_chain n ) & > n _DICT_SCAN != 0 & . ( vec_at [( DictEntry V )] v 0 ) link _DICT_ON
-    ( vec_push [( DictEntry V )] v ( dict_entry [V] ( string_from key ) val ) )
+    ( vec_push [( DictEntry V )] v added )
     ? chain { ( _dict_index [V] v ? anew 0 - n 1 ) } {}
-    ^ T
 }

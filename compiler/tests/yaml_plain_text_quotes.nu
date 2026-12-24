@@ -56,6 +56,6 @@ $ `stdlib/ext/yaml.nu`
     // what another reader takes for something else than text is quoted
     ( write `["0x1f",".inf","no","On","12:30","2024-01-01","1_000","+1",".5","=","<<","..."]` )
     ( write `["a1","1a b","v1.2","-","x: y","it's","on call"]` )
-    ( write `{"\\u0001":"\\u0000x\\u007f","a\\u0002b":1,"a\\u0003c":2}` )
+    ( write `{"\\u0001":"\\u0000x\\u007f","a\\u0000b":1,"a\\u0000c":2}` )
     ^ 0
 }

@@ -1,7 +1,7 @@
 // An object of thousands of members is built, read back from each format a
 // Json is written in, copied, compared and changed: the members stay in the
-// order they were set in, a name finds the first member it has, and it ends at
-// its first zero byte in every format.
+// order they were set in, a name finds the first member it has, and is all of
+// its bytes in every format.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -91,7 +91,8 @@ $ `stdlib/ext/yaml.nu`
     }
 }
 
-// `"a\u0000b"` is the member "a": listed, found, replaced and written so.
+// `"a\u0000b"` is not the member "a": listed and written whole, and a set of "a"
+// adds one.
 @ zero_byte i more → b {
     : String t ( string_from `{"a\\u0000b":7` )
     : ~ i k 0
@@ -104,25 +105,26 @@ $ `stdlib/ext/yaml.nu`
     ( string_push_str t `}` )
     ?? ( json_parse ( string_data t ) ) {
         T o → {
-            ? != ( value_of o `a` ) 7 { ^ F } {}
+            ? ( json_obj_has o `a` ) { ^ F } {}
             : String listed ( vec_at [String] ( json_obj_keys o ) 0 )
-            ? != ( string_len listed ) 1 { ^ F } {}
+            ? != ( string_len listed ) 3 { ^ F } {}
             : b _set ( json_obj_set o `a` ( json_int 8 ) )
-            ^ & == ( vec_len [String] ( json_obj_keys o ) ) + more 1 ( string_starts_with ( json_stringify o ) `{"a":8` )
+            ? != ( value_of o `a` ) 8 { ^ F } {}
+            ^ & == ( vec_len [String] ( json_obj_keys o ) ) + more 2 ( string_starts_with ( json_stringify o ) `{"a\\u0000b":7` )
         }
         F _ → { ^ F }
     }
 }
 
-// A text keeps what is behind its zero byte, a name does not; in every format.
+// A text keeps what is behind its zero byte, and so does a name; in every format.
 @ zero_byte_tail → b {
     : Json names ( parsed `[{"a":1},{"a\\u0000b":1}]` )
     : Json texts ( parsed `["a","a\\u0000b"]` )
-    : b ok & ( json_eq ( item names 0 ) ( item names 1 ) ) ! ( json_eq ( item texts 0 ) ( item texts 1 ) )
+    : b ok & ! ( json_eq ( item names 0 ) ( item names 1 ) ) ! ( json_eq ( item texts 0 ) ( item texts 1 ) )
     // The map {"a\0b": 1} as MessagePack and as CBOR.
     : Json mp ?? ( msgpack_decode ( hex `81a361006201` ) ) { T j → j F _ → @ Json { JNull } }
     : Json cb ?? ( cbor_decode ( hex `a16361006201` ) ) { T j → j F _ → @ Json { JNull } }
-    ^ & ok & ( json_eq mp ( item names 0 ) ) ( json_eq cb ( item names 0 ) )
+    ^ & ok & ( json_eq mp ( item names 1 ) ) ( json_eq cb ( item names 1 ) )
 }
 
 @ hex s digits → ( Vec u ) { ^ ?? ( bytes_from_hex digits ) { T v → v F _ → ( vec_new [u] ) } }

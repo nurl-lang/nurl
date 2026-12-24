@@ -435,9 +435,7 @@ $ `stdlib/std/utf8.nu`
 // Adds the pair to `obj`; F for a key it has already (YAML 1.2 §3.2.1.3: the
 // keys of a mapping are unique), where one of the two values would be lost.
 @ __yaml_put Json obj String key Json val → b {
-    : s name ( string_data key )
-    ? ( json_obj_has obj name ) { ^ F } {}
-    ^ ( json_obj_set obj name val )
+    ^ ?? obj { JObj v → ( dict_add [Json] v key val ) _ → F }
 }
 
 // ── Flow collections ([..] / {..]}) ───────────────────────────────────

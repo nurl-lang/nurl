@@ -390,8 +390,7 @@ WORDS = ["", "~", "null", "true", "False", "yes", "no", "1", "-1", "1.5", "0x1f"
 
 
 def tree(g, depth=0):
-    """a JSON value: what YAML, CBOR and MessagePack are fed with too. Left out:
-    a member's name with a zero byte, where stdlib/std/dict.nu ends it"""
+    """a JSON value: what YAML, CBOR and MessagePack are fed with too"""
     r = g.r
     word = lambda: "".join(r.choice([chr(r.randrange(32, 127)), chr(r.randrange(32, 127)), chr(r.randrange(0xA1, 0x800)), "\n", "\t", " ", ":",
                                      "#", "-", '"', "'", "\\", "😀", "\x7f", "\x01", "\x00"]) for _ in range(r.randrange(1, 8)))
@@ -403,7 +402,7 @@ def tree(g, depth=0):
     if k == 4: return r.randrange(-300, 300)
     if k == 5: return r.choice(WORDS)
     if k < 8: return [tree(g, depth + 1) for _ in range(r.randrange(4))]
-    return {r.choice(WORDS) if r.random() < 0.4 else word().replace("\x00", ""): tree(g, depth + 1) for _ in range(r.randrange(4))}
+    return {r.choice(WORDS) if r.random() < 0.4 else word(): tree(g, depth + 1) for _ in range(r.randrange(4))}
 
 
 def same(a, b):
@@ -414,12 +413,6 @@ def same(a, b):
     if isinstance(a, list): return len(a) == len(b) and all(map(same, a, b))
     if isinstance(a, dict): return list(a) == list(b) and all(same(a[k], b[k]) for k in a)
     return a == b
-
-
-def cut_name(v):
-    """does a member's name hold a zero byte?"""
-    if isinstance(v, list): return any(map(cut_name, v))
-    return isinstance(v, dict) and any("\x00" in k or cut_name(x) for k, x in v.items())
 
 
 def is_json(v):
@@ -447,7 +440,7 @@ def json_text(g):
             continue
         except ValueError:
             v = json
-        if v is not json and (cut_name(v) or re.search("[\ud800-\udfff]", json.dumps(v, ensure_ascii=False))): continue
+        if v is not json and re.search("[\ud800-\udfff]", json.dumps(v, ensure_ascii=False)): continue
         g.add("json", [bytes(b)], "!" if v is json else is_json(v), bytes(b))
 
 
