@@ -26,7 +26,8 @@ echo "[ops] build + run tests/ops.nu (deterministic, no references)"
 if ! $NURL tests/ops.nu "$WORK/ops" >/dev/null 2>"$WORK/ops_build.err"; then
     echo "FAIL: could not build ops:"; tail -8 "$WORK/ops_build.err"; exit 1
 fi
-if ! "$WORK/ops" | sed 's/^/  /'; then echo "== image tests: FAIL"; exit 1; fi
+"$WORK/ops" | sed 's/^/  /'
+if [ "${PIPESTATUS[0]}" -ne 0 ]; then echo "== image tests: FAIL"; exit 1; fi
 if NURL_SAN=1 $NURL tests/ops.nu "$WORK/ops_san" >/dev/null 2>&1; then
     if "$WORK/ops_san" >"$WORK/ops_san.out" 2>&1 && ! grep -qE "ERROR: AddressSanitizer|detected memory leaks" "$WORK/ops_san.out"; then
         echo "  PASS ops ASan clean"
@@ -183,7 +184,8 @@ Image.fromarray(a,"RGB").save(f"{W}/grad.png")
 rng=np.random.default_rng(7)
 Image.fromarray((rng.random((29,37,3))*255).astype(np.uint8),"RGB").save(f"{W}/noise.png")
 PY
-if ! "$WORK/jpegenc" "$WORK/grad.png" "$WORK/e444.jpg" "$WORK/e420.jpg" "$WORK/e422.jpg" "$WORK/egray.jpg" | sed 's/^/  /'; then
+"$WORK/jpegenc" "$WORK/grad.png" "$WORK/e444.jpg" "$WORK/e420.jpg" "$WORK/e422.jpg" "$WORK/egray.jpg" | sed 's/^/  /'
+if [ "${PIPESTATUS[0]}" -ne 0 ]; then
     echo "  FAIL jpegenc (smooth)"; V=1
 fi
 # odd-size noise: structural health only (chroma subsampling loss is inherent)

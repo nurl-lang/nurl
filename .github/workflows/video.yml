@@ -55,14 +55,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ffmpeg, Pillow and the build's libraries
+      - name: Install ffmpeg, Pillow, NumPy and the build's libraries
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             ffmpeg python3-pip pkg-config zstd \
             libcurl4-openssl-dev libssl-dev libsqlite3-dev \
             libpq-dev zlib1g-dev libzstd-dev
-          python3 -m pip install --break-system-packages 'pillow==11.*'
+          python3 -m pip install --break-system-packages 'pillow==11.*' numpy
+          # without them the comparisons are skipped, which must not pass here
+          python3 -c 'import PIL, numpy'
           # clang with the sanitizers' runtime, pinned
           sudo ./tools/install-llvm.sh --link /usr/local/bin
           clang --version
