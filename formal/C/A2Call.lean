@@ -921,6 +921,15 @@ theorem callBackAt_sound {P : Prog} {D : List Var} {T0 : CtxT Entry} {F : List V
     · cases h
   · cases h
 
+/-- May the call change the caller's context (`callPostT`)? Where it takes an
+    argument over or changes one, changes something through a borrow
+    (`Fn.thru`), or is handed a closure that may change what it captured by
+    name (`mutNames`). Any other hands back the caller's tree as it is. -/
+def callChangesB (Γ : Ctx) (fn : Fn) (args : List Var) : Bool :=
+  (fn.params.any fun p => match p.1 with
+    | .inp => false
+    | _ => true) || !fn.thru.isEmpty || !(mutNames Γ args).isEmpty
+
 /-- A2's calls decided on the tree: `callB2`'s verdict and result, the
     context after the call as a tree. Only a direct call that changes something
     through a borrow is decided from another tree than the caller's: any
@@ -928,13 +937,14 @@ theorem callBackAt_sound {P : Prog} {D : List Var} {T0 : CtxT Entry} {F : List V
 def callB2T (P : Prog) (D : List Var) : CallDec := fun pre T F f args =>
   match P[f]? with
   | some fn =>
-    if fn.thru.isEmpty || !pre then callB2At P D T F f fn args
-    else callBackAt P D (preThruT T fn args) F f fn args
+    if fn.thru.isEmpty || !pre then forceAns (callChangesB T.get fn args) (callB2At P D T F f fn args)
+    else forceAns true (callBackAt P D (preThruT T fn args) F f fn args)
   | none => none
 
 theorem callB2T_OK (P : Prog) (D : List Var) : CallDec.OK P D (callB2T P D) := by
   intro pre T F f args E T1 hs hD h
   unfold callB2T at h
+  simp only [forceAns_eq] at h
   split at h
   · rename_i fn hfn
     split at h

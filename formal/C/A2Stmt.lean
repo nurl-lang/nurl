@@ -960,13 +960,97 @@ def moveTree (y : Var) (E : Entry) (T : CtxT Entry) (F : List Var) : Option (Ent
     | none => none
   else none
 
+/-- A struct literal on the context's tree (AGORA-1599): `inferRhs2d`'s
+    `.pair`, each field through `pushArgT`. -/
+def pairT (T : CtxT Entry) (F : List Var) (y z : Var) : Option (Entry × CtxT Entry) :=
+  match liveE2 T.get y with
+  | some Ey => match pushArgT T F y Ey Ey.ty with
+    | some (Dy, T1) => match liveE2 T1.get z with
+      | some Ez => match pushArgT T1 F z Ez Ez.ty with
+        | some (Dz, T2) =>
+          if (!Ez.mode.ownSlot || !(decide (z ∈ roots Dy))) && Ey.ty.sliceFlat && Ez.ty.sliceFlat then
+            some (⟨.prod Ey.ty Ez.ty, .own, true, [], Dy ++ Dz, false, false, false, false⟩, T2)
+          else none
+        | none => none
+      | none => none
+    | none => none
+  | none => none
+
+theorem pairT_OK {D : List Var} {T : CtxT Entry} {F : List Var} {y z : Var} {E : Entry} {T1 : CtxT Entry}
+    (hs : Supported2 T.get D) (hD : ∀ v ∈ (Rhs.pair y z).vars, v ∈ D) (h : pairT T F y z = some (E, T1)) :
+    RhsT T.get F (.pair y z) E T1.get ∧ Supported2 T1.get D := by
+  unfold pairT at h
+  split at h
+  · rename_i Ey hEy
+    obtain ⟨hy, hyl⟩ := liveE2_some hEy
+    split at h
+    · rename_i Dy Ta hpa
+      obtain ⟨pa, sa⟩ := pushArgT_sound hs hpa
+      have sa' := sa (hD y (by simp [Rhs.vars]))
+      split at h
+      · rename_i Ez hEz
+        obtain ⟨hz, hzl⟩ := liveE2_some hEz
+        split at h
+        · rename_i Dz Tb hpb
+          obtain ⟨pb, sb⟩ := pushArgT_sound sa' hpb
+          split at h
+          · rename_i hc
+            simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+            simp only [Bool.and_eq_true] at hc
+            obtain ⟨⟨hc, hfy⟩, hfz⟩ := hc
+            refine ⟨.pair hy hyl pa hz hzl pb (fun ho => ?_) ⟨hfy, hfz⟩, sb (hD z (by simp [Rhs.vars]))⟩
+            simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at hc
+            rcases hc with h0 | h0
+            · rw [ho] at h0; cases h0
+            · exact h0
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- An enum literal on the context's tree (AGORA-1599): its payload `y`
+    through `pushArgT`, `b` the type of the other payload, `mk` the enum of
+    the payload's type (`inferRhs2d`'s `.inl` and `.inr`). -/
+def sumT (T : CtxT Entry) (F : List Var) (y : Var) (b : Ty) (mk : Ty → Ty) : Option (Entry × CtxT Entry) :=
+  match liveE2 T.get y with
+  | some Ey =>
+    if b.ok && Ey.ty.sliceFlat && b.sliceFlat then
+      match pushArgT T F y Ey Ey.ty with
+      | some (Ds, T1) => some (⟨mk Ey.ty, .own, true, [], Ds, false, false, false, false⟩, T1)
+      | none => none
+    else none
+  | none => none
+
+theorem sumT_OK {D : List Var} {T : CtxT Entry} {F : List Var} {y : Var} {b : Ty} {mk : Ty → Ty} {E : Entry}
+    {T1 : CtxT Entry} (hs : Supported2 T.get D) (hD : y ∈ D) (h : sumT T F y b mk = some (E, T1)) :
+    ∃ Ey Ds, T.get y = some Ey ∧ Ey.live = true ∧ PushArg T.get F y Ey Ey.ty Ds T1.get ∧ b.ok = true ∧
+      (Ey.ty.sliceFlat = true ∧ b.sliceFlat = true) ∧
+      E = ⟨mk Ey.ty, .own, true, [], Ds, false, false, false, false⟩ ∧ Supported2 T1.get D := by
+  unfold sumT at h
+  split at h
+  · rename_i Ey hEy
+    obtain ⟨hy, hyl⟩ := liveE2_some hEy
+    split at h
+    · rename_i hb
+      split at h
+      · rename_i Ds Ta hpa
+        obtain ⟨pa, sa⟩ := pushArgT_sound hs hpa
+        simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+        simp only [Bool.and_eq_true] at hb
+        exact ⟨Ey, Ds, hy, hyl, pa, hb.1.1, ⟨hb.1.2, hb.2⟩, rfl, sa hD⟩
+      · cases h
+    · cases h
+  · cases h
+
 /-- Opt-in tree-preserving RHS decider for deciders extending `inferRhs2` on
     core forms (`expr`, `new`, `slit`, `var`); a form that keeps the context
     (`Rhs.keeps`: `borrow`, `at`, `view`, `sat`, `fst`, `snd`, `getl`,
     `getr`) is decided by `R` on the tree's reads and keeps the tree, where
     it was read back into a table over the whole domain (AGORA-1075: 80
-    `vec_at`s in one function cost the kernel 33 s and 2.7 GB); other forms
-    delegate to `R`. -/
+    `vec_at`s in one function cost the kernel 33 s and 2.7 GB), and so do
+    a struct and an enum literal (`pairT`, `sumT`, AGORA-1599: each store to
+    a struct's field makes the struct again); other forms delegate to `R`. -/
 def rhsTreeFast (D : List Var) (R : RhsDec) : RhsTreeDec := fun T F r =>
   match r with
   | .expr e => if checkExpr2 T.get e then some (intE, T) else none
@@ -983,6 +1067,9 @@ def rhsTreeFast (D : List Var) (R : RhsDec) : RhsTreeDec := fun T F r =>
       | .bor => some ({ E with dtor := false, dbind := false }, T)
       | _ => none
     | none => none
+  | .pair y z => pairT T F y z
+  | .inl y b => sumT T F y b fun t => .sum t b
+  | .inr a y => sumT T F y a fun t => .sum a t
   | _ =>
     if r.keeps then
       match R T.get F r with
@@ -1054,6 +1141,17 @@ theorem rhsTreeFast_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK
         exact ⟨.copyBor hy hl hm, hs⟩
       · cases h
     · cases h
+  | pair y z =>
+    simp only [rhsTreeFast] at h
+    exact pairT_OK hs hD h
+  | inl y b =>
+    simp only [rhsTreeFast] at h
+    obtain ⟨Ey, Ds, hy, hyl, pa, hb, hf, rfl, s1⟩ := sumT_OK hs (hD y (by simp [Rhs.vars])) h
+    exact ⟨.inl hy hyl pa hb hf, s1⟩
+  | inr a y =>
+    simp only [rhsTreeFast] at h
+    obtain ⟨Ey, Ds, hy, hyl, pa, ha, hf, rfl, s1⟩ := sumT_OK hs (hD y (by simp [Rhs.vars])) h
+    exact ⟨.inr hy hyl pa ha hf, s1⟩
   | _ =>
     simp only [rhsTreeFast] at h
     split at h
@@ -1381,6 +1479,106 @@ theorem stmtT_settleT {P : Prog} {ξ : Exits} {T : CtxT Entry} {F : List Var} {s
   rcases settleT_weaker T vs with e | w
   · rw [e] at ht; exact ht
   · exact .sub w ht (Or.inl rfl)
+/-! ### A context handed on in constructor form (AGORA-1599)
+
+A context a statement ends in is a term: a table settled, set and mapped.
+The kernel hands it to the next statement as it is, unreduced, and reduces it
+again for each path that reads it (its cache answers for one term, and the
+reads below a call ask through many), so a statement's check cost the
+statements before it. `forceT` builds the tree it stands for once, node by
+node, each entry's lists and flags too, and hands that on: what reads it then
+finds constructors. An entry's type is handed on as it is: it is a type of the
+program, or a part of one. It is the idea of `C.Elab.headNF`, for a value
+that is needed whole. -/
+
+/-- `k b`, with `b` reduced first. -/
+def forceB {α : Type} (b : Bool) (k : Bool → α) : α :=
+  match b with
+  | true => k true
+  | false => k false
+
+def forceKind {α : Type} (x : Kind) (k : Kind → α) : α :=
+  match x with
+  | .self => k .self
+  | .inner => k .inner
+  | .innerAt i => k (.innerAt i)
+  | .view => k .view
+  | .name b t => k (.name b t)
+  | .share => k .share
+  | .own => k .own
+
+def forceDeps {α : Type} : List Dep → (List Dep → α) → α
+  | [], k => k []
+  | ⟨r, x⟩ :: ds, k => forceKind x fun x => forceDeps ds fun ds => k (⟨r, x⟩ :: ds)
+
+def forceMode {α : Type} (m : Mode) (k : Mode → α) : α :=
+  match m with
+  | .own => k .own
+  | .inout b => k (.inout b)
+  | .rootb => k .rootb
+  | .bor => k .bor
+  | .region => k .region
+  | .dyn => k .dyn
+
+def forceE {α : Type} (E : Entry) (k : Entry → α) : α :=
+  match E with
+  | ⟨t, m, l, p, h, d, db, fr, hf⟩ =>
+    forceMode m fun m => forceB l fun l => forceDeps p fun p => forceDeps h fun h => forceB d fun d =>
+    forceB db fun db => forceB fr fun fr => forceB hf fun hf => k ⟨t, m, l, p, h, d, db, fr, hf⟩
+
+def forceO {α : Type} (o : Option Entry) (k : Option Entry → α) : α :=
+  match o with
+  | none => k none
+  | some E => forceE E fun E => k (some E)
+
+/-- `k T`, with the tree `T` built first. -/
+def forceT {α : Type} : CtxT Entry → (CtxT Entry → α) → α
+  | .empty, k => k .empty
+  | .node v l r, k => forceO v fun v => forceT l fun l => forceT r fun r => k (.node v l r)
+
+theorem forceB_eq {α : Type} (b : Bool) (k : Bool → α) : forceB b k = k b := by cases b <;> rfl
+
+theorem forceKind_eq {α : Type} (x : Kind) (k : Kind → α) : forceKind x k = k x := by cases x <;> rfl
+
+theorem forceDeps_eq {α : Type} : ∀ (ds : List Dep) (k : List Dep → α), forceDeps ds k = k ds
+  | [], _ => rfl
+  | ⟨r, x⟩ :: ds, k => by simp only [forceDeps, forceKind_eq, forceDeps_eq ds]
+
+theorem forceMode_eq {α : Type} (m : Mode) (k : Mode → α) : forceMode m k = k m := by cases m <;> rfl
+
+theorem forceE_eq {α : Type} (E : Entry) (k : Entry → α) : forceE E k = k E := by
+  cases E; simp only [forceE, forceMode_eq, forceB_eq, forceDeps_eq]
+
+theorem forceO_eq {α : Type} (o : Option Entry) (k : Option Entry → α) : forceO o k = k o := by
+  cases o with
+  | none => rfl
+  | some E => simp only [forceO, forceE_eq]
+
+/-- A forced context is the context: what is checked is what was. -/
+theorem forceT_eq {α : Type} : ∀ (T : CtxT Entry) (k : CtxT Entry → α), forceT T k = k T
+  | .empty, _ => rfl
+  | .node v l r, k => by simp only [forceT, forceO_eq, forceT_eq l, forceT_eq r]
+
+/-- What a call answers, handed on. Where the call may have changed the
+    context (`changes`), its result's entry and the context after it are
+    built first. A call that changes nothing hands back the caller's own
+    tree, which is built already: building it again would cost each plain
+    call a walk of the context. -/
+def forceAns (changes : Bool) (r : Option (Entry × CtxT Entry)) : Option (Entry × CtxT Entry) :=
+  if changes then
+    match r with
+    | some (E, T1) => forceE E fun E => forceT T1 fun T1 => some (E, T1)
+    | none => none
+  else r
+
+theorem forceAns_eq (changes : Bool) (r : Option (Entry × CtxT Entry)) : forceAns changes r = r := by
+  cases changes with
+  | false => rfl
+  | true =>
+    cases r with
+    | none => rfl
+    | some p => simp only [forceAns, forceE_eq, forceT_eq, ite_true]
+
 /-- The tree a push ends in, settled (AGORA-1078): its duplicates dropped
     at the entries of `vs` (`settleT`), where the tree the push started from
     is well formed (the `sub` step needs both ends weaker than themselves).
@@ -2840,8 +3038,9 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
             noPinT y T && dtorSafeT T .replace false y &&
             (!a.holdsDtor || (decide (x ∈ s.movedFirst) && decide (x ∉ s.assigns))) &&
             (!b.holdsDtor || (decide (z ∈ s.movedFirst) && decide (z ∉ s.assigns))) && ownFreeB y E then
-          match checkStmt2Tc chk P RT C D (tblOf D (setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
-              x ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b)))) F s with
+          match forceT ((((killT .replace false y T).set y (some { E with live := false, dtor := false })).set
+              x (some ((Rhs.var y).bindE x (compE E a)))).set z (some ((Rhs.var y).bindE z (compE E b))))
+              (fun T2 => checkStmt2Tc chk P RT C D T2 F s) with
           | some TΔ =>
             match exitScopeTree TΔ z with
             | some T1 => exitScopeTree T1 x
@@ -3552,7 +3751,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
     · cases h
   | unpair y x z s ih =>
     intro ξ T F TΔ hck hs hD h
-    simp only [checkStmt2Tc] at h
+    simp only [checkStmt2Tc, forceT_eq] at h
     split at h
     · rename_i E hE
       split at h
@@ -3571,10 +3770,11 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
               have hzD : z ∈ D := hD z (by simp [Stmt.vars])
               have hs1 := supported2_setE (supported2_setE (supported2_setE (supported2_kill hs .replace false y) hyD
                 { E with live := false, dtor := false }) hxD ((Rhs.var y).bindE x (compE E a))) hzD ((Rhs.var y).bindE z (compE E b))
-              have hself : (tblOf D (setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
-                  x ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b)))).get =
+              have hself : ((((killT .replace false y T).set y (some { E with live := false, dtor := false })).set
+                  x (some ((Rhs.var y).bindE x (compE E a)))).set z (some ((Rhs.var y).bindE z (compE E b)))).get =
                   setE (setE (setE (kill .replace false y T.get) y { E with live := false, dtor := false })
-                    x ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b)) := ctxOfTbl_self hs1
+                    x ((Rhs.var y).bindE x (compE E a))) z ((Rhs.var y).bindE z (compE E b)) := by
+                rw [set_get_eq_upd, set_get_eq_upd, set_get_eq_upd, killT_get]; rfl
               obtain ⟨t0, s0⟩ := ih (ξ := (ξ.under x).under z) (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2)) (by rwa [hself])
                 (fun v hv => hD v (by simp [Stmt.vars, hv])) h0
               rw [hself] at t0

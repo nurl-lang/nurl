@@ -59,7 +59,8 @@ command -v lake > /dev/null || export PATH="$HOME/.elan/bin:$PATH"
 # each program written for this test, and the certify programs in the
 # subset. (A regression that makes elabIR answer `none` for one, or
 # nurlc fail on one, is a failure, not one more program outside the subset.)
-EXPECT_CERTIFY="cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec
+EXPECT_CERTIFY="host_answers_a_batch_of_datagrams host_answers_from_a_moved_vec_refused host_reads_into_a_moved_vec_refused
+    cursor_over_a_vec int_recursion_early_return joins_each_freeing_a_different_vec
     string_grown_by_chars view_kept_across_a_char_push_refused
     slice_bytes_read_past_its_end slice_byte_read_after_its_vec_grew_refused
     string_grown_by_a_field_byte string_grown_by_a_one_field_struct_byte
@@ -73,7 +74,7 @@ EXPECT_CERTIFY="cursor_over_a_vec int_recursion_early_return joins_each_freeing_
     payload_pushed_into_where_it_is_matched payload_pushed_into_under_a_view_of_it_refused
     pushed_through_a_cursor
     slice_handed_back_joined_and_taken_over slice_measured_after_a_call_took_it_refused
-    slice_written_through_a_parameter bool_matched_by_its_two_values
+    slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values
     payload_taken_over_by_the_call_it_is_handed_to payload_read_after_a_call_took_it_refused
     view_taken_after_the_pushes view_kept_across_a_realloc_refused
     view_kept_across_pushes_in_a_loop_refused view_kept_across_a_clear_refused
@@ -95,6 +96,7 @@ EXPECT_CERTIFY="cursor_over_a_vec int_recursion_early_return joins_each_freeing_
     chan_int_sent_and_received chan_string_sent_and_received chan_string_read_after_its_send_refused
     thread_body_reads_a_vec_after_its_move_refused thread_channel_read_after_an_alias_took_it_refused
     thread_sends_on_a_channel_main_receives thread_spawned_with_a_number_capture
+    thread_sends_on_a_global_channel text_read_after_it_went_into_a_global_channel_refused
     runtime_text_written_out runtime_texts_compared runtime_fresh_text_from_a_number
     runtime_text_written_out_after_its_string_is_freed_refused
     runtime_text_compared_after_its_sink_refused runtime_fresh_text_joined_after_its_sink_refused
@@ -227,7 +229,16 @@ compare_one() {
         sed -e '/^import /d' -e '/^open /d' -e '/^#eval /d' "$W/r/$k.tl"   # the translator's term
         echo "end T"; echo
         cat "$W/r/$k.words"; echo; echo
-        if grep -q ', thru := \[' "$W/r/$k.tl"; then
+        if grep -q '^def globals ' "$W/r/$k.tl"; then
+        # (AGORA-1639) a program with globals set at start: their
+        # declarations too
+        thr='!T.spawns.isEmpty'
+        echo "#eval IO.println (if C.Elab.elabIsG ir [] false ($thr) T.globals T.P T.spawns T.entry then \"match\" else"
+        echo "  match C.Elab.elabIRG ir [] false (C.Elab.marksOf T.P) with"
+        echo "  | some (D, _, Q, sq, e) => \"DIFF\\n\" ++ \"\\n\".intercalate (Q.map Show.fn) ++ \"\\nglobals \" ++ toString (D.map (·.1)) ++ \"\\nspawns \" ++ toString sq ++ \"\\nentry \" ++ Show.s e"
+        echo "  | none => \"none\")"
+        [ "$KERNEL" = 1 ] && echo "theorem same : C.Elab.elabIRG ir [] false (C.Elab.marksOf T.P) = some (T.globals, $thr, T.P, T.spawns, T.entry) := C.Elab.elabIsG_sound _ _ _ _ _ _ _ _ (by decide +kernel)"
+        elif grep -q ', thru := \[' "$W/r/$k.tl"; then
         # (AGORA-1316) a program with lent parameters changed in place: its
         # own marks put on the term the words build
         thr=false; sp='[]'

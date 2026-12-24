@@ -1,8 +1,8 @@
 [package]
 name = "dnsd"
-version = "0.2.0"
+version = "0.3.0"
 nurl-version = "0.106.0"
-description = "An authoritative DNS server in pure NURL whose memory safety is a theorem Lean's kernel checks (nurl-cert). This version is a part of its engine: it reads zone files and answers for the names and types they hold. It has no server."
+description = "An authoritative DNS server in pure NURL whose memory safety is a theorem Lean's kernel checks (nurl-cert). This version is its engine: zone files, exact answers, wildcards, aliases, referrals and truncation, compared with NSD and Knot. It has no server around it."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nurl-lang/nurl/tree/main/packages/dnsd"
 
