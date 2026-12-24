@@ -27,20 +27,21 @@ wrote out.png
 
 ```
 objdet <model.onnx> <image.{png,jpg,ppm}> [out.{png,jpg,ppm}] # single image
+objdet <model.onnx> --video <clip> <out.{mp4,mov,avi}>        # video to video
 objdet <model.onnx> --video <in_dir> <out_dir> <count>        # frame sequence
 ```
 
 Stills are decoded and encoded natively (PNG / JPEG / PPM, by extension) —
-feed it a photo straight from a camera. `in_dir`/`out_dir` hold
-`frame00000.ppm`, `frame00001.ppm`, … The video mode reuses one GPU engine
-(kernels compiled once) across all frames; use ffmpeg for the container:
+feed it a photo straight from a camera. A video goes in and comes out as a
+file, through the [video](../video) package: every frame with its boxes drawn,
+shown when it was shown in the original. The output is Motion JPEG, without
+sound; which codecs can be read is in that package's README. Or `in_dir` and
+`out_dir` hold `frame00000.ppm`, `frame00001.ppm`, … Either way one GPU engine
+(kernels compiled once) serves all frames.
 
 ```
 objdet tinyyolov2-8.onnx photo.jpg out.png
-
-ffmpeg -i clip.mp4 -vf fps=10 in/frame%05d.ppm     # video → frames
-objdet tinyyolov2-8.onnx --video in out $(ls in | wc -l)
-ffmpeg -framerate 10 -i out/frame%05d.ppm out.mp4  # frames → video
+objdet tinyyolov2-8.onnx --video clip.mp4 seen.mp4
 ```
 
 Non-416×416 images are bilinear-resized to the model input; boxes are
@@ -88,7 +89,8 @@ holds the reference generator (`gen_ref.py`, needs `onnx`+`onnxruntime`).
 ## Requirements
 
 - NVIDIA driver (`libcuda.so`) + NVRTC (`libnvrtc.so`) — via `onnx` → `gpu`.
-- Images as PPM (P6); `ffmpeg`/ImageMagick for other formats and video.
+- Images as PNG, JPEG or PPM (P6). A clip in a codec the [video](../video)
+  package cannot read has to be converted first, with `ffmpeg` for one.
 
 ## Status
 

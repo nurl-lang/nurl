@@ -8,7 +8,7 @@
 #  the clips in tests/data against what is recorded beside them; the
 #  packets against ffprobe's, and of MP4 and Matroska files put together at
 #  random against the lists they are made from; every way to pick frames against a
-#  full decode; the CLI's files; and that malformed input is an error, never a
+#  full decode; the CLI's files; the videos it writes; and that malformed input is an error, never a
 #  crash: a list of bad files, then a run of the
 #  fuzzer with the sanitizers on. VIDEO_FUZZ_ROUNDS and VIDEO_FUZZ_SEED make
 #  that longer and different, VIDEO_FUZZ_KEEP=<dir> keeps what it finds.
@@ -38,8 +38,8 @@ skip() { echo "  SKIP $1"; SKIP=$((SKIP+1)); }
 # The dependency as an installed package has it.
 [ -e deps/image ] || { mkdir -p deps && ln -s ../../image deps/image; }
 
-echo "[1/9] everything builds"
-for p in src/main.nu:video tests/units.nu:units tests/dump.nu:dump; do
+echo "[1/10] everything builds"
+for p in src/main.nu:video tests/units.nu:units tests/dump.nu:dump tests/write.nu:write; do
     if ! $NURL "${p%%:*}" "$WORK/${p##*:}" >/dev/null 2>"$WORK/build.err"; then
         bad "${p%%:*}"; tail -6 "$WORK/build.err"
         echo; echo "$PASS passed, $FAIL failed, $SKIP skipped"; exit 1
@@ -47,7 +47,7 @@ for p in src/main.nu:video tests/units.nu:units tests/dump.nu:dump; do
 done
 ok "built"
 
-echo "[2/9] --version agrees with nurl.toml"
+echo "[2/10] --version agrees with nurl.toml"
 manifest=$(sed -n 's/^version = "\(.*\)"/\1/p' nurl.toml | head -1)
 got=$("$WORK/video" --version)
 if [ "$got" = "video $manifest" ]; then
@@ -56,7 +56,7 @@ else
     bad "--version says '$got', manifest says '$manifest'"
 fi
 
-echo "[3/9] MJPEG AVI: probe, fps stride, re-extraction replaces"
+echo "[3/10] MJPEG AVI: probe, fps stride, re-extraction replaces"
 if [ -z "$PY" ] || ! "$PY" -c "import PIL" 2>/dev/null; then
     skip "needs a python with Pillow"
 else
@@ -85,7 +85,7 @@ else
     [ "$vf" -eq 0 ] && ok "probe right, stride right, re-extraction replaces, --out lands"
 fi
 
-echo "[4/9] malformed input is an error, not a crash"
+echo "[4/10] malformed input is an error, not a crash"
 vf=0
 printf 'RIFF\x04\x00\x00\x00AVI ' > "$WORK/trunc.avi"
 "$WORK/video" frames "$WORK/trunc.avi" > "$WORK/trunc.txt" 2>&1
@@ -103,7 +103,7 @@ grep -q "no such file" "$WORK/absent.txt" && [ "$rc" = "1" ] \
     || { bad "a missing file should say 'no such file' and exit 1"; vf=1; }
 [ "$vf" -eq 0 ] && ok "truncated, random and missing inputs all fail cleanly"
 
-echo "[5/9] what the package cannot read goes to ffmpeg — or says what to do"
+echo "[5/10] what the package cannot read goes to ffmpeg — or says what to do"
 : > "$WORK/clip.mp4"
 "$WORK/video" frames "$WORK/clip.mp4" > "$WORK/mp4.txt" 2>&1
 rc=$?
@@ -123,12 +123,12 @@ else
     fi
 fi
 
-echo "[6/9] times, index, reading, frames"
+echo "[6/10] times, index, reading, frames"
 if "$WORK/units" > "$WORK/units.txt"; then ok "$(grep -c '^  ok' "$WORK/units.txt") checks"; else
     bad "tests/units.nu"; grep FAIL "$WORK/units.txt"
 fi
 
-echo "[7/9] the clips in tests/data"
+echo "[7/10] the clips in tests/data"
 CLIPS=""
 vf=0; n=0
 for c in tests/data/*; do
@@ -139,7 +139,7 @@ for c in tests/data/*; do
 done
 [ "$vf" -eq 0 ] && ok "$n clips give the packets and frames recorded for them"
 
-echo "[8/9] packets against ffprobe, selections against a full decode"
+echo "[8/10] packets against ffprobe, selections against a full decode"
 MADE=""
 [ -f "$WORK/walk.avi" ] && MADE="$WORK/walk.avi"
 if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
@@ -193,7 +193,35 @@ if [ -n "$PY" ]; then
     else bad "selection"; cat "$WORK/selection.txt"; fi
 else skip "needs python"; fi
 
-echo "[9/9] damaged files, under the sanitizers"
+echo "[9/10] videos the package writes"
+mkdir -p "$WORK/written"
+vf=0
+# shellcheck disable=SC2086
+"$WORK/write" "$WORK/written" $CLIPS > "$WORK/write.txt" || { bad "tests/write.nu"; cat "$WORK/write.txt"; vf=1; }
+# the CLI: images to a video and back
+if [ -d "$WORK/walk_frames" ]; then
+    for c in avi mp4; do
+        "$WORK/video" join "$WORK/walk_frames" --out "$WORK/written/joined.$c" --fps 12 > "$WORK/join.txt" 2>&1 \
+            || { bad "video join to .$c failed"; cat "$WORK/join.txt"; vf=1; }
+    done
+    # (out of an AVI a JPEG comes as it is)
+    "$WORK/video" frames "$WORK/written/joined.avi" --fps 12 --out "$WORK/again" -q > /dev/null 2>&1
+    diff -r "$WORK/walk_frames" "$WORK/again" > /dev/null || { bad "images joined and taken apart again differ"; vf=1; }
+fi
+if command -v ffprobe >/dev/null 2>&1 && command -v ffmpeg >/dev/null 2>&1; then
+    for c in "$WORK"/written/*; do
+        said=$(ffmpeg -nostdin -v error -i "$c" -f null - 2>&1)
+        [ -z "$said" ] || { bad "ffmpeg on $(basename "$c"): $said"; vf=1; }
+    done
+    # (of an AVI's empty chunks ffprobe makes packets, this package none)
+    # shellcheck disable=SC2046
+    if [ -n "$PY" ] && ! "$PY" tests/packets_vs_ffprobe.py "$WORK/dump" $(ls "$WORK"/written/* | grep -v held.avi) > "$WORK/written.txt"; then
+        bad "packets of written files differ from ffprobe's"; grep DIFF "$WORK/written.txt"; vf=1
+    fi
+fi
+[ "$vf" -eq 0 ] && ok "$(tail -1 "$WORK/write.txt"), $(ls "$WORK/written" | wc -l | tr -d ' ') files"
+
+echo "[10/10] damaged files, under the sanitizers"
 mkdir -p "$WORK/keep"
 if ! NURL_SAN=1 $NURL tests/fuzz.nu "$WORK/fuzz_san" >/dev/null 2>"$WORK/build.err"; then
     bad "tests/fuzz.nu with the sanitizers"; tail -6 "$WORK/build.err"

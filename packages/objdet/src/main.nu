@@ -1,6 +1,7 @@
 // packages/objdet/src/main.nu — object detection from pure NURL on the GPU.
 //
 //   objdet <model.onnx> <image.{png,jpg,ppm}> [out.{png,jpg,ppm}]
+//   objdet <model.onnx> --video <clip> <out.{mp4,mov,avi}>
 //   objdet <model.onnx> --video <in_dir> <out_dir> <count>
 //
 // Loads any tiny-YOLOv2-style ONNX detector (e.g. the ONNX model-zoo
@@ -8,10 +9,9 @@
 // grid into labelled boxes (packages objdet/detect), prints them, and (for
 // an image) writes an annotated image. Stills are read/written natively via
 // packages/image (PNG, baseline+progressive JPEG, PPM) — no ImageMagick.
-// The video mode runs a frame sequence frame00000.ppm … reusing one GPU
-// engine (kernels compiled once); use ffmpeg for the container:
-//   ffmpeg -i clip.mp4 -vf fps=10 in/frame%05d.ppm
-//   ffmpeg -framerate 10 -i out/frame%05d.ppm out.mp4
+// The video mode reuses one GPU engine (kernels compiled once) for all frames:
+// of a video file, which becomes another one with the boxes drawn and every
+// frame at its time (packages/video), or of a sequence frame00000.ppm ….
 
 $ `stdlib/core/io.nu`
 $ `stdlib/core/string.nu`
@@ -21,6 +21,8 @@ $ `stdlib/ext/env.nu`
 $ `deps/onnx/src/pb.nu`
 $ `deps/onnx/src/model.nu`
 $ `deps/onnx/src/runtime.nu`
+$ `deps/video/src/video.nu`
+$ `deps/video/src/writer.nu`
 $ `image.nu`
 $ `detect.nu`
 
@@ -85,10 +87,38 @@ $ `detect.nu`
     ^ ( string_from ( nurl_str_cat4 dir `/frame` ( string_data pad ) ( nurl_str_cat3 ( string_data num ) `.ppm` `` ) ) )
 }
 
+// A video with the boxes drawn, frame by frame.
+@ run_clip Engine e OGraph g s from s to f conf f iou → !i VideoErr {
+    : ~ VidReader r \ ( vid_open from )
+    : ~ ? VidFrame next \ ( vid_next r )
+    : VidStream info ( vid_info r )
+    : ~ i w . info width
+    : ~ i h . info height
+    ?? next { T f → { = w ( vid_frame_width f ) = h ( vid_frame_height f ) } F → {} }
+    : ~ VidWriter out \ ( vid_writer_like to info w h 90 )
+    : ~ b more T
+    ~ more {
+        ?? next {
+            F → { = more F }
+            T f → {
+                : Image im ( vid_frame_image f 0 )
+                : Image rgb ? == ( image_channels im ) 3 im ( image_convert im 3 )
+                ( p `frame ` ) ( pn . out pictures ) ( p `:\n` )
+                ( detect_image e g rgb conf iou )
+                \ ( vid_write_frame out f rgb )
+            }
+        }
+        ? more { = next \ ( vid_next r ) } {}
+    }
+    ? > ( nurl_str_len ( vid_trouble r ) ) 0 { ( p `note: ` ) ( p ( vid_trouble r ) ) ( p `\n` ) } {}
+    ^ ( vid_writer_finish out )
+}
+
 @ main → i {
     : ( Vec String ) av ( env_args_list )
     ? < ( vec_len [String] av ) 3 {
         ( p `usage: objdet <model.onnx> <image.{png,jpg,ppm}> [out.{png,jpg,ppm}]\n` )
+        ( p `       objdet <model.onnx> --video <clip> <out.{mp4,mov,avi}>\n` )
         ( p `       objdet <model.onnx> --video <in_dir> <out_dir> <count>\n` )
         ^ 2
     } {}
@@ -107,6 +137,17 @@ $ `detect.nu`
     ? ( streqm ( string_data a2 ) `--video` ) {
         : String indir ?? ( vec_get [String] av 3 ) { T x → x F _ → ( string_new ) }
         : String outdir ?? ( vec_get [String] av 4 ) { T x → x F _ → ( string_new ) }
+        ? == 1 ( nurl_path_type ( string_data indir ) ) {
+            : i rc ?? ( run_clip e g ( string_data indir ) ( string_data outdir ) conf iou ) {
+                T n → { ( p `wrote ` ) ( pn n ) ( p ` frames to ` ) ( p ( string_data outdir ) ) ( p `\n` ) 0 }
+                F err → {
+                    : String why ( vid_err_text err )
+                    ( p `objdet: ` ) ( p ( string_data why ) ) ( p `\n` )
+                    1
+                }
+            }
+            ( rt_close e ) ^ rc
+        } {}
         : i count ?? ( vec_get [String] av 5 ) { T x → ( nurl_str_to_int ( string_data x ) ) F _ → 0 }
         : ~ i fr 0
         ~ < fr count {

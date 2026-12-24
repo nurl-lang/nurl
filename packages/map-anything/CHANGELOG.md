@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.11.4] — 2026-12-24
+
+### Changed
+
+- Requires video 0.6. No code changed in this package.
+
 ## [0.11.3] — 2026-12-24
 
 ### Changed
