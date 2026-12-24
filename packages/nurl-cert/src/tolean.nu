@@ -1546,6 +1546,30 @@ $ `marks.nu`
 
 @ __lib_state_drops s d → b { ^ & & ( __has d `s` ) ( __has d `l` ) ! ( __has d `k` ) }
 
+// (AGORA-1644) Is `ty` a handle of the standard library that holds values of
+// the program's own and runs none of its code where it is copied or released
+// (`o` on its `ty` line, nurlc's __core_lib_opaque: an `( Arc Impl )`, a
+// `( HashMap String Entry )`)? Its state is not the term's to see. (C.Elab's
+// opaqueTy.)
+@ __lib_opaque TlMod m s ty → b {
+    : i k ( core_ty_index . m ir ty )
+    ? < k 0 { ^ F } {}
+    ^ ( __lib_opaque_drops ( string_data . ( vec_at [CoreTy] . . m ir tys k ) drops ) )
+}
+
+@ __lib_opaque_drops s d → b { ^ & & ( __has d `o` ) ( __has d `l` ) ! ( __has d `k` ) }
+
+// Its A2 type: a share, as a library state's (`__lib_share_ty`), where a
+// copy of it is one (`h`); else an owned buffer of such shares, `.vec (.cell
+// .int)`, made and released once, lent and handed on whole. (Of shares and
+// not of numbers: a result lent out of one is no view a stub's signature
+// could state, and the rule on what holds a cell share refuses it,
+// __fn_stub.)
+@ __lib_opaque_ty TlMod m s ty → String {
+    : s d ( string_data . ( vec_at [CoreTy] . . m ir tys ( core_ty_index . m ir ty ) ) drops )
+    ^ ? ( __has d `h` ) ( __lib_share_ty m ty ) ( string_from `(.vec (.cell .int))` )
+}
+
 // (AGORA-1639) The A2 type of such a share: a lock block's, `.lk .int`,
 // where the `ty` line says that two threads may use the shares at once
 // (`t`: a `Mutex`, a `Locked T`, an `Arc T`, an `Atomic`, a `TcpListener`),
@@ -1639,11 +1663,17 @@ $ `marks.nu`
 }
 
 // chan_elem: a channel's element type, where it holds no destructor
-// value: an integer, a String, or a Vec of integers.
+// value: an integer, a String, a Vec of integers, or (AGORA-1644) any named
+// type built of numbers, buffers, structs, enums and shares alone: no view,
+// no closure (`__plain_pay`; C.Elab's chanElemTy).
 @ __chan_elem TlMod m inout TlSt t s ty → !String String {
     ? | | ( __int_ty ty ) ( __sc ty ) | ( __eq ty `String` ) ( __eq ty `%String` ) { ^ ( __lean_ty m t ty ) } {}
     : String st ( __lstrip_pct ty )
     ? & ( __sw ( string_data st ) `Vec__` ) ( __int_ty ( string_data ( __from ( string_data st ) 5 ) ) ) { ^ ( __lean_ty m t ty ) } {}
+    ?? ( __lean_ty m t ( string_data ( __f1 `%%` ( string_data st ) ) ) ) {
+        T x → { ? ( __plain_pay ( string_data x ) ) { ^ @ !String String { T x } } {} }
+        F _ → {}
+    }
     ^ @ !String String { F ( __f1 `a channel of %` ty ) }
 }
 
@@ -2237,6 +2267,8 @@ $ `marks.nu`
             } {}
         } {}
     } {}
+    // (AGORA-1644) a library handle that holds values of the program's
+    ? ( __lib_opaque m t2 ) { ^ @ !String String { T ( __lib_opaque_ty m t2 ) } } {}
     ? | ( __eq t2 `%str` ) ( __eq t2 `str` ) {
         // a raw string held in a value is a view of a buffer someone else owns
         ^ @ !String String { T ( string_from `(.slice .int)` ) }
@@ -2304,6 +2336,25 @@ $ `marks.nu`
 // (gen_env_allocation: `__capture_lends`, no copy and no release): the
 // translation holds a view of it (`(.slice .int)`), and the function's
 // result holds that view (`retclo`). (C.Elab's lendCaps.)
+// (AGORA-1644) So is one of any other closure, which nurlc's environment
+// holds as the parameter's handle too, where neither the function nor the
+// code changes it (`__cap_of_lent`): A2's capture by name is of a binding
+// that owns its slot, and a borrowed parameter stays as it is for the whole
+// scope, so it is captured by a view (A2.CapsOK).
+@ __cap_of_lent TlMod m i p i sid i q i k → b {
+    ? ! ( __borrowed_param m p sid ) { ^ F } {}
+    ^ & & == 0 & ( __vflags m q k ) 8 ! ( __changes m q k ) ! ( __replaces m q k )
+}
+
+// (AGORA-1644) Is variable `k` of function `p`, no closure's code, a
+// parameter it borrows and changes in no way (its A2 mode `.inp`)?
+// (C.Elab's borrowedParam.)
+@ __borrowed_param TlMod m i p i k → b {
+    ? | != ( __vkind m p k ) 0 ( __sw ( __name m p ) `__closure_` ) { ^ F } {}
+    ? != 0 & ( __vflags m p k ) 6 { ^ F } {}
+    ^ == 0 ( string_len ( __summary_change m ( __name m p ) k ) )
+}
+
 @ __lend_caps TlMod m → ( Vec ( Vec i ) ) {
     : i nf ( vec_len [i] . m prog )
     : ( Vec ( Vec i ) ) yes ( vec_new [( Vec i )] )
@@ -2329,12 +2380,13 @@ $ `marks.nu`
                     ~ < j nck {
                         : i k ( vec_at [i] ck j )
                         : s kty ( __vtyd m q k `` )
-                        ? & != 0 & ( __vflags m q k ) 2048 | ( __eq kty `%String` ) ( __eq kty `%Vec__i64` ) {
+                        ? | ( __eq kty `%String` ) ( __eq kty `%Vec__i64` ) {
                             : s w ? < + 5 j nw ( __wd m p l + 5 j ) ``
                             : ~ b lend F
                             ? ( __vref w ) {
                                 : i sid ( __pint_from w 1 )
-                                = lend & == ( __vkind m p sid ) 0 == 0 & ( __vflags m p sid ) 4
+                                = lend & & == ( __vkind m p sid ) 0 == 0 & ( __vflags m p sid ) 4
+                                | != 0 & ( __vflags m q k ) 2048 ( __cap_of_lent m p sid q k )
                             } {}
                             : ( Vec i ) yq ( vec_clone [i] ( vec_at [( Vec i )] yes q ) )
                             : ( Vec i ) nq ( vec_clone [i] ( vec_at [( Vec i )] no q ) )
@@ -2403,6 +2455,8 @@ $ `marks.nu`
     // (AGORA-1319) a closure of class `lent`: the literal's copy of it
     // (`Rhs.dup`, nurlc's `nurl_closure_clone`), moved into the environment
     ? & ( __sw ( string_data lt ) `(.fn [` ) ( __ew ( string_data lt ) `] .lent)` ) { ^ @ !String String { T lt } } {}
+    // (AGORA-1644) any other type that holds no view and no closure
+    ? ( __plain_pay ( string_data lt ) ) { ^ @ !String String { T lt } } {}
     ^ @ !String String { F ( __f1 `a capture of type %` ty ) }
 }
 
@@ -2416,6 +2470,8 @@ $ `marks.nu`
 @ __named_cap TlMod m inout TlSt t i q i k → !b String {
     // (AGORA-1187: a static capture is held by value, __stat_caps)
     ? ( __stat_cap m q k ) { ^ @ !b String { T F } } {}
+    // (AGORA-1644: a lending capture is, as a view, __lend_caps)
+    ? ( __lends_cap m q k ) { ^ @ !b String { T F } } {}
     // (AGORA-1319: a closure of class `lent` is held by value: its copy,
     // nurlc's `nurl_closure_clone`, `Rhs.dup`)
     ? ( __lent_ty m ( __vty m q k ) ) { ^ @ !b String { T F } } {}
@@ -3926,6 +3982,12 @@ $ `marks.nu`
             // copy of the view, as a view's binding is: there is no buffer
             // of the binding's own to borrow)
             ? & & & ! assign != dest ( __nil ) & & == kd 1 != 0 & fd 1 | == ky 0 == ky 1 ! ( __in . t views y ) {
+                ^ @ !String String { T ( __f1 `.borrow %` ( string_data ( __ns ( __var t y ) ) ) ) }
+            } {}
+            // (AGORA-1644) raw text a parameter lends, copied to a temporary or
+            // a binding: another name of the caller's text, a borrow of it
+            // (where the parameter is a view already, a copy of the view)
+            ? & & & ! assign != dest ( __nil ) & y_s == ky 0 & & == 0 & fy 6 ! ( __in . t views y ) ! ( __in . t views dest ) {
                 ^ @ !String String { T ( __f1 `.borrow %` ( string_data ( __ns ( __var t y ) ) ) ) }
             } {}
             // (AGORA-1103) an `inout` parameter has no drop flag to hand its
@@ -6469,16 +6531,20 @@ $ `marks.nu`
             : String why ( __lent_taken m t r off f cx T )
             ? > ( string_len why ) 0 { ^ @ !String String { F ( __u m p ( string_data why ) ) } } {}
         } {}
+        // (AGORA-1644: a lending capture is a view, __lend_caps: its element
+        // is read as a slice's, `.sat`)
+        : s vop ( __opw m t r off 3 n 0 )
+        : s at ? & & . t closure ( __vref vop ) ( __lend_var m t ( __pint_from vop 1 ) ) `.sat` `.at`
         : Pre pre ( __pre_new )
         : String i \ ( __operand m t ( __opw m t r off 3 n 1 ) T pre )
         ? == x ( __nil ) {
             : i tt ( __fresh t )
             : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-            : String a ( __f3 `(.letv % (.at % %) .skip)` ( string_data ( __ns tt ) ) ( string_data ( __ns y ) ) ( string_data i ) )
+            : String a ( __f4 `(.letv % (% % %) .skip)` ( string_data ( __ns tt ) ) at ( string_data ( __ns y ) ) ( string_data i ) )
             ^ ( __ok ( __wrap pre ( string_data ( __seq ( string_data a ) rest ) ) ) )
         } {}
         : i y \ ( __rd m t ( __opw m t r off 3 n 0 ) fpre )
-        ^ ( __ok ( __wrap pre ( string_data ( __f4 `(.letv % (.at % %) %)` ( string_data ( __ns x ) ) ( string_data ( __ns y ) ) ( string_data i ) rest ) ) ) )
+        ^ ( __ok ( __wrap pre ( string_data ( __f5 `(.letv % (% % %) %)` ( string_data ( __ns x ) ) at ( string_data ( __ns y ) ) ( string_data i ) rest ) ) ) )
     } {}
     ? & & ( __sw f `slice_len__` ) == n 1 ! ( __isc ( __opw m t r off 3 n 0 ) ) {
         = x ( __xf t x )
@@ -7471,7 +7537,15 @@ $ `marks.nu`
                         ( vec_push [i] tcdst a )
                         ( vec_push [i] texts a )
                         ( __sink_copy_note m t r j a )
-                    } {}
+                    } {
+                        // (AGORA-1644) a view handed to a raw-text parameter
+                        // that is neither a view nor a `sink`: one the callee
+                        // keeps or lets escape. Its type is an owner's, which
+                        // a view is not: not translated
+                        ? & & & ! vp ( __in . t views ya ) ( __eq ( __vtyd m fi j `` ) `i8*` ) ! g_tl_vals {
+                            ^ @ !String String { F ( __u m p `a view handed to a raw-text parameter the callee lets escape` ) }
+                        } {}
+                    }
                 } {}
             }
         }
@@ -7697,6 +7771,12 @@ $ `marks.nu`
         : i csid ( __pint_from ( string_data ( vec_at [String] caps j ) ) 1 )
         : i cki ( vec_at [i] ckv j )
         : ~ String ct \ ( __cap_ty m t q ( __vty m p csid ) )
+        // (AGORA-1644) an option or a result the environment owns a copy of
+        // (2048 on no handle, gen_env_allocation: the binding keeps its
+        // own): the copy is not translated
+        ? & != 0 & ( __vflags m q cki ) 2048 ( __sw ( __vty m p csid ) `{ i1, ` ) {
+            ^ @ !String String { F ( __u m p `a copy of an option or a result captured by a returned closure` ) }
+        } {}
         // (AGORA-1187) a capture its environment owns by the core IR's flag
         // (2048) taken from a parameter the function does not take as
         // `sink`: nurlc lends it (`__capture_lends`, no copy, no release);
@@ -7718,6 +7798,13 @@ $ `marks.nu`
         : s c ( string_data ( vec_at [String] named j ) )
         : i v \ ( __pvar m t c )
         : String md \ ( __cap_mode m t q ( vec_at [i] ck j ) )
+        // (AGORA-1644) A2 captures by name a binding that owns its slot,
+        // which a parameter the function borrows does not
+        // (A2.CapsOK, `ownSlot`): one of a type no view of it is
+        // translated of (__lend_caps) is not translated
+        ? ( __borrowed_param m p ( __pint_from c 1 ) ) {
+            ^ @ !String String { F ( __u m p ( string_data ( __f1 `a borrowed parameter of type % captured by name` ( __vty m p ( __pint_from c 1 ) ) ) ) ) }
+        } {}
         : String vl \ ( __vlean m t ( __pint_from c 1 ) )
         ? > j 0 { ( string_push_str cs `, ` ) } {}
         ( string_push_str cs ( string_data ( __f3 `(%, %, %)` ( string_data ( __ns v ) ) ( string_data md ) ( string_data vl ) ) ) )
@@ -10148,6 +10235,56 @@ $ `marks.nu`
     ^ out
 }
 
+// Is `x` a number's decimal digits, one at least?
+@ __digits s x → b {
+    : ( Slice u ) b ( slice_of_str x )
+    : i n ( slice_len [u] b )
+    : ~ i j 0
+    ~ < j n { ? | < ( slice_byte b j ) 48 > ( slice_byte b j ) 57 { ^ F } {} = j + j 1 }
+    ^ > n 0
+}
+
+// (AGORA-1644) Does `oh`, the `outHolds` text of function `f`, name every
+// view its summary says it leaves in a parameter (`vkeeps`, a word `h>k`: a
+// view of parameter k in h; `h>%k`: what k holds, too; `k`: in one of them)?
+// Any other word (`h>.s`, a view of a field stored beside it) it cannot say.
+// A word of an `h` whose type holds no view says nothing, it is given a copy;
+// nor does one of an `h` the function takes over.
+// (C.Elab's keepsSaid.)
+@ __keeps_said TlMod m inout TlSt t s f s oh → b {
+    : String v ( string_from ( __sval m f `vkeeps` `` ) )
+    ? < ( string_len v ) 2 { ^ T } {}
+    : ( Vec String ) ws ( string_split ( string_substr v 1 - ( string_len v ) 1 ) ` ` )
+    : ~ i j 0
+    ~ < j ( vec_len [String] ws ) {
+        : s w ( string_data ( vec_at [String] ws j ) )
+        : i g ( nurl_str_find w `>` )
+        : String h ? < g 0 ( string_new ) ( __sl w 0 g )
+        : ~ String k ? < g 0 ( string_from w ) ( __from w + g 1 )
+        ? & >= g 0 ( __sw ( string_data k ) `%` ) { = k ( __from w + g 2 ) } {}
+        // (…of a type that holds no view: what it is given is a copy; or
+        // taken over: nothing of it is left with the caller)
+        ? & >= g 0 ( __digits ( string_data h ) ) {
+            : ~ b closed F
+            ? < ( __pint ( string_data h ) ) ( __np m . t p ) {
+                ?? ( __vlean m t ( __pint ( string_data h ) ) ) {
+                    T hx → { = closed & ! ( __has ( string_data hx ) `.slice` ) ! | ( __has ( string_data hx ) `] .any)` ) ( __has ( string_data hx ) `] .lent)` ) }
+                    F _ → {}
+                }
+            } {}
+            ? & ! closed < ( __pint ( string_data h ) ) ( __np m . t p ) {
+                ?? ( __mode m t ( __pint ( string_data h ) ) ) { T md → { = closed ( __eq ( string_data md ) `.sink` ) } F _ → {} }
+            } {}
+            ? closed { = j + j 1 continue } {}
+        } {}
+        ? ! ( __digits ( string_data k ) ) { ^ F } {}
+        : String e ? < g 0 ( __f1 `, %, .view)` ( string_data k ) ) ( __f2 `(%, %, .view)` ( string_data h ) ( string_data k ) )
+        ? ! ( __has oh ( string_data e ) ) { ^ F } {}
+        = j + j 1
+    }
+    ^ T
+}
+
 // A function's own `outHolds` (its summary's `vholds`, its modes).
 @ __out_holds TlMod m s f ( Vec String ) modes i shift → String {
     ^ ( __holds_of ( __hold_pairs m f ( vec_len [String] modes ) ) modes shift )
@@ -10480,6 +10617,77 @@ $ `marks.nu`
 
 // ── The program ──────────────────────────────────────────────────────
 
+// (AGORA-1678) May function `f` hand back what it was handed, its summary
+// says (`retclo`, `retcap`, `ret_alias`, a digit of `lkind`; one not
+// finished says nothing: it may)? (C.Elab's handsBackB.)
+@ __hands_back TlMod m s f → b {
+    ? ! ( __eq ( __sval m f `body_done` `` ) `1` ) { ^ T } {}
+    ? | | ( __shas m f `retclo` ) ( __shas m f `retcap` ) ( __shas m f `ret_alias` ) { ^ T } {}
+    : ( Slice u ) b ( slice_of_str ( __sval m f `lkind` `` ) )
+    : ~ i j 0
+    ~ < j ( slice_len [u] b ) { ? != ( slice_byte b j ) 48 { ^ T } {} = j + j 1 }
+    ^ F
+}
+
+// (AGORA-1678) May function `p` hand back a value made from variable `x`,
+// bound at line `li`: into another variable that is no number (a move, a
+// literal, a payload, the result of a call that may hand back what it was
+// handed, __hands_back), then a `ret` of one? Twice over the lines after it,
+// for a loop. (C.Elab's leavesB.)
+@ __clo_leaves TlMod m i p i li i x → b {
+    : i nl ( __nl m p )
+    : ( Vec i ) ts ( vec_new [i] )
+    ( vec_push [i] ts x )
+    : ~ i round 0
+    ~ < round 2 {
+        : ~ i l + li 1
+        ~ < l nl {
+            : i nw ( __nw m p l )
+            : s w0 ( __wd m p l 0 )
+            ? >= nw 2 {
+                ? | ( __eq w0 `ret` ) ( __eq w0 `retnx` ) {
+                    ? ( __in ts ( __root_id ( __wd m p l 1 ) ) ) { ^ T } {}
+                } {
+                    : b lt ( __eq w0 `let` )
+                    ? | lt ( __eq w0 `assign` ) {
+                        : ~ b hit F
+                        : ~ i j 2
+                        ~ & ! hit < j nw { = hit ( __in ts ( __root_id ( __wd m p l j ) ) ) = j + j 1 }
+                        // (a call that hands nothing it was handed back)
+                        ? & & hit > nw 3 ( __eq ( __wd m p l 2 ) `call` ) { = hit ( __hands_back m ( __wd m p l 3 ) ) } {}
+                        ? hit {
+                            : i k ? lt ( __pint ( __wd m p l 1 ) ) ( __root_id ( __wd m p l 1 ) )
+                            ? & & >= k 0 ! ( __in ts k ) ! ( __int_ty ( __vtyd m p k `` ) ) { ( vec_push [i] ts k ) } {}
+                        } {}
+                    } {}
+                }
+            } {}
+            = l + l 1
+        }
+        = round + round 1
+    }
+    ^ F
+}
+
+// (AGORA-1678) Does the core IR say that an environment of closure code `q`
+// owns its capture `j` (in the code's order): taken over (flag 4), given away
+// by the body (64), or returned where it is made (2048)? (C.Elab's capOwnedB.)
+@ __cap_owned TlMod m i q i j → b {
+    ? < q 0 { ^ F } {}
+    : ( Vec i ) ids ( __ids_sorted m q )
+    : ~ i c 0
+    : ~ i k 0
+    ~ < k ( vec_len [i] ids ) {
+        : i id ( vec_at [i] ids k )
+        ? == ( __vkind m q id ) 3 {
+            ? == c j { ^ != 0 & ( __vflags_raw m q id ) 2116 } {}
+            = c + c 1
+        } {}
+        = k + k 1
+    }
+    ^ F
+}
+
 // moved_caps: per closure code, the captures (its kind-3 variables) that
 // every literal of it moves into the environment: the creating function
 // releases the binding nowhere and reads it no more after the literal
@@ -10488,6 +10696,9 @@ $ `marks.nu`
 // it (`__is_handle_ty`); the capture is a view of the binding (AGORA-1076:
 // a closure handed back over a local raw string reads freed memory, as
 // nurlc says).
+// (AGORA-1678) A closure of `code` the function may hand back moves a
+// capture in only where the IR says that its environment owns it
+// (__cap_owned, __clo_leaves; C.Elab's isMovedQ).
 @ __moved_caps TlMod m → ( Vec ( Vec i ) ) {
     : i nf ( vec_len [i] . m prog )
     : ( Vec ( Vec i ) ) out ( vec_new [( Vec i )] )
@@ -10542,7 +10753,11 @@ $ `marks.nu`
                                 }
                                 = l + l 1
                             }
-                            ? & ! dropped ! used { ( vec_push [i] moved j ) } {}
+                            // (AGORA-1678: not one the function may hand
+                            // back, where the IR does not say that the
+                            // environment owns the capture: nurlc's holds
+                            // the handle, and the frame releases the value)
+                            ? & & ! dropped ! used | ( __cap_owned m ( __mget . m names code ) j ) ! ( __clo_leaves m p li ( __pint ( __wd m p li 1 ) ) ) { ( vec_push [i] moved j ) } {}
                         } {}
                     } {}
                     = j + j 1
@@ -11311,6 +11526,10 @@ $ `marks.nu`
     String why
 }
 
+// (AGORA-1644) Is A2 type `x` one of `__cell_pay_ok`'s that holds no
+// closure either (C.Elab's cellPayB)?
+@ __plain_pay s x → b { ^ & ( __cell_pay_ok x ) ! ( __has x `.fn ` ) }
+
 // (AGORA-1187) Is A2 type `x` (its text) built only of numbers, buffers,
 // pairs, sums, lock shares, cell shares and (AGORA-1293) closures of class
 // `send`? Such a payload is a cell's (`Ty.ok` of `.cell x`: no view, no
@@ -11687,6 +11906,14 @@ $ `marks.nu`
     ^ ( string_substr e k - ( string_len e ) k )
 }
 
+// (AGORA-1644) Is `f` one of the runtime's own functions, declared by no
+// `&` line, that calls nothing back and writes to none of its arguments: the
+// command line, a bit count, a panic, a byte read, a copy of a buffer?
+// (C.Elab's runtimeReaders.)
+@ __runtime_reader s f → b {
+    ^ | | ( __eq f `nurl_argc` ) ( __eq f `nurl_argv` ) | | ( __eq f `nurl_panic` ) ( __eq f `nurl_popcnt` ) | ( __eq f `mem_dup` ) ( __eq f `nurl_peek` )
+}
+
 // (AGORA-1644) Is `f`, no function of the program's (`si`: its summary's
 // index), one that calls the program back only through the closures it is
 // handed: a foreign one, or the library's whose summary finished its body, no
@@ -11694,7 +11921,7 @@ $ `marks.nu`
 // plainCalleeB.)
 @ __plain_callee TlMod m s f i si → b {
     ? < si 0 { ^ F } {}
-    ? ( __eq ( __sval m f `ffi` `` ) `1` ) { ^ T } {}
+    ? | ( __eq ( __sval m f `ffi` `` ) `1` ) ( __runtime_reader f ) { ^ T } {}
     ? ! ( __eq ( __sval m f `body_done` `` ) `1` ) { ^ F } {}
     : i at ( nurl_str_find f `__` )
     ? < at 0 { ^ T } {}
@@ -11715,6 +11942,7 @@ $ `marks.nu`
 // buffer, and is handed at each parameter it changes a buffer of the frame's
 // own (`__own_fresh`)? (C.Elab's leftOutNoThruB.)
 @ __left_out_nothru TlMod m i p i l i off s f b ffi → b {
+    ? ( __runtime_reader f ) { ^ T } {}
     ? ffi { ^ ! ( __shas m f `ffi_writes` ) } {}
     ? | ! ( __eq ( __sval m f `body_done` `` ) `1` ) ( __shas m f `ireallocs` ) { ^ F } {}
     : i na ( __pcount ( __wd m p l + off 2 ) )
@@ -11963,7 +12191,11 @@ $ `marks.nu`
     ? & ( __sw ( string_data . t res_ty ) `(.slice` ) | . t res_own & & & ( __borrowed m snm ) ! static_view ! g_tl_rptr ! g_tl_svr {
         ^ @ !String String { F ( __u m p `stub: a result that views what the function was handed` ) }
     } {}
-    : String params \ ( __fn_params m t )
+    // (AGORA-1678) `ireallocs` alone: a buffer reached from the parameter,
+    // its own through another name of it, may move. A checked body shows
+    // which; a stub says the most, `.drop` (C.Elab's fnStubElab)
+    : String params0 \ ( __fn_params m t )
+    : String params ? . t closure params0 ( string_replace params0 `(.inout .dropIn)` `(.inout .drop)` )
     // (AGORA-1187) a library function that can be handed a closure: its body
     // calls it, the closure's interface, which a stub, its statements left
     // out, does not name. No real body would then complete the stub
@@ -12147,6 +12379,15 @@ $ `marks.nu`
     ? ! . t closure {
         : ( Vec String ) modes \ ( __param_modes m t )
         = oh ( __out_holds m ( __name m p ) modes 0 )
+        // (AGORA-1644) A stub says all its summary says of what the caller is
+        // left with: a view the function leaves in a parameter that the
+        // signature does not name (`vkeeps`: a view of a value stored into
+        // the value itself), or a closure it hands back that changes what
+        // the function was handed (`retclomut`; a result holds a view of
+        // it, never its change), is a premise no real body meets, and the
+        // caller would keep a view the run ends
+        ? ! ( __keeps_said m t ( __name m p ) ( string_data oh ) ) { ^ @ !String String { F ( __u m p `stub: a view the function leaves in a parameter, which its signature does not say` ) } } {}
+        ? ( __shas m ( __name m p ) `retclomut` ) { ^ @ !String String { F ( __u m p `stub: a closure handed back that changes what the function was handed` ) } } {}
     } {
         : i ci ( vec_at [i] . m code_cu p )
         ? >= ci 0 {
@@ -12303,7 +12544,7 @@ $ `marks.nu`
     : ~ i ti 0
     ~ < ti nty {
         : CoreTy ct ( vec_at [CoreTy] . ir tys ti )
-        ? & ( __has ( string_data . ct drops ) `d` ) ! ( __lib_state_drops ( string_data . ct drops ) ) {
+        ? & ( __has ( string_data . ct drops ) `d` ) ! | ( __lib_state_drops ( string_data . ct drops ) ) ( __lib_opaque_drops ( string_data . ct drops ) ) {
             ( __mset dty ( string_data . ct name ) 1 )
         } {}
         = ti + ti 1
@@ -12714,7 +12955,7 @@ $ `marks.nu`
         : CoreTy ct ( vec_at [CoreTy] . ir tys k )
         // (AGORA-1304: a library handle's state, `s`, is a cell share, its
         // destructor the library's alone)
-        ? & ( __has ( string_data . ct drops ) `d` ) ! ( __lib_state_drops ( string_data . ct drops ) ) { ( __mset dtor ( string_data . ct name ) 1 ) } {}
+        ? & ( __has ( string_data . ct drops ) `d` ) ! | ( __lib_state_drops ( string_data . ct drops ) ) ( __lib_opaque_drops ( string_data . ct drops ) ) { ( __mset dtor ( string_data . ct name ) 1 ) } {}
         // (a hooked handle, `k`: marked 2, and refused first by __dtor_of)
         ? ( __has ( string_data . ct drops ) `k` ) { ( __mset dtor ( string_data . ct name ) 2 ) } {}
         = k + k 1

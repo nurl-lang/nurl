@@ -18,8 +18,8 @@
 # formal/README.md between its `coverage:begin` and `coverage:end` marks:
 # the table there is generated, not edited by hand. With the hole sweep, it
 # exits 1 when a probe nurlc rejects has M.safe or M.leak proved, or is
-# accepted with only library functions assumed, and names it (AGORA-1076,
-# AGORA-1664).
+# accepted with only library functions assumed, or with the line nurlc rejects
+# in a translated function, and names it (AGORA-1076, AGORA-1664, AGORA-1678).
 #
 #  Needs: build/nurlc, Lean, formal/ built (as nurl-cert_test.sh).
 #  Env:   NURL_CERT  a built nurl-cert (default: build/nurl-cert)
@@ -177,10 +177,14 @@ printf 'Certified on %s.\n' "$host" >> "$table"
 guard=0
 for c in "${corpora[@]}"; do
     [ "$c" = holes ] || continue
-    proved_rejected="$(python3 - "$OUT/holes" tools/fuzz/holes <<'EOF2'
-import json, os, re, sys
+    proved_rejected="$(NURLC="$NURLC" python3 - "$OUT/holes" tools/fuzz/holes <<'EOF2'
+import json, os, re, subprocess, sys
 out, src = sys.argv[1], sys.argv[2]
 bad = []
+def error_line(path):
+    r = subprocess.run([os.environ['NURLC'], path], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    m = re.search(re.escape(path) + r':(\d+):\d+: error: ', r.stderr.decode('utf-8', 'replace'))
+    return int(m[1]) if m else 0
 for f in sorted(os.listdir(src)):
     if not f.endswith('.nu'):
         continue
@@ -208,6 +212,21 @@ for f in sorted(os.listdir(src)):
     if not hit and man['program']['verdict'] == 'accepted' and fns \
             and all(x['status'] in ('proved', 'conditional') for x in fns):
         hit = ['accepted, only library functions assumed']
+    # (AGORA-1678: or accepted, and the function nurlc's error is in is
+    # translated, neither it nor one around it assumed: a stub it calls says
+    # less than its summary, or the term says something else than the code)
+    if not hit and man['program']['verdict'] == 'accepted':
+        ln = error_line(os.path.join(src, f))
+        if ln:
+            ir = open(os.path.join(out, f[:-3] + '.cert', 'Program.core'), encoding='utf-8', errors='replace').read()
+            st = {x['name']: x['status'] for x in fns}
+            around = []
+            for m in re.finditer(r'^fn\t([^\t]+)\t.*?^endfn$', ir, re.S | re.M):
+                ls = [int(x) for x in re.findall(r'^line (\d+)', m[0], re.M)]
+                if m[1] in st and ls and min(ls) <= ln <= max(ls):
+                    around.append(st[m[1]])
+            if around and 'unsupported' not in around:
+                hit = ['accepted, with the rejected line in a translated function']
     if hit:
         bad.append(f[:-3] + ' (' + ', '.join(hit) + ')')
 print('; '.join(bad))
@@ -215,7 +234,7 @@ EOF2
 )" || { echo "coverage.sh: the scan of the rejected probes' claims did not run (python3, or a manifest it could not read)" >&2; exit 1; }
     if [ -n "$proved_rejected" ]; then
         guard=1
-        printf '\nA hole probe nurlc rejects has a memory claim proved, or accepted with only library functions assumed (the model, or a stub, says something else than the code): %s.\n' \
+        printf '\nA hole probe nurlc rejects has a memory claim proved, or is accepted with only library functions assumed, or with the rejected line in a translated function (the model, or a stub, says something else than the code): %s.\n' \
             "$proved_rejected" >> "$table"
     fi
 done

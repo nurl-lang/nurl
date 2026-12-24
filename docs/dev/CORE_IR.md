@@ -207,7 +207,7 @@ temporary of the value block it was bound in, -1 for none. `<flags>`
 
 `ty` lists every type the IR mentions, and the types those hold
 (`core_print_types`). `<class>` is the borrow walk's binding class
-(`bck_bind_class`). Then one digit and eight letters, each letter its own
+(`bck_bind_class`). Then one digit and nine letters, each letter its own
 or `-`:
 
 | position | meaning |
@@ -218,9 +218,10 @@ or `-`:
 | `h` | its copy is a share of one object |
 | `t` | two threads may use those shares at once ([MEMORY.md §6.5](../MEMORY.md)) |
 | `z` | a field of it moves whole into a returned literal |
-| `k` | a handle of the program's own with a copy, share, trace or crossing hook (`S_clone`, `S_share`, `S_trace` or `S_sendck` beside its `S_drop`, in a file that is not the standard library's): the compiler calls the hook where a value is copied, traced or sent, at no call the IR shows, so a reader that follows the program by its calls must know the type (`__core_own_hooked`) |
+| `k` | a handle of the program's own with a copy, share, trace or crossing hook (`S_clone`, `S_share`, `S_trace` or `S_sendck` beside its `S_drop`, in a file that is not the standard library's): the compiler calls the hook where a value is copied, traced or sent, at no call the IR shows, so a reader that follows the program by its calls must know the type (`__core_own_hooked`). A `S_share` whose body only shares the handles its value holds (`@ Kit_share Kit k → Kit { ^ @ Kit { ( arc_clone [State] . k st ) } }`) does what a copy of the struct does, and is no such hook (`__core_hook_plain`) |
 | `l` | the standard library defines it: a named type whose base is declared in a file of the standard library, or one whose file nurlc does not know. The raw pointers among its fields (an `Rc`'s `ctl`, a `Cell`'s `ptr` into its sibling block) are the library's to manage, where a raw string field of a struct of the program's own is a view of text ([MEMORY.md §2.13](../MEMORY.md); `__core_lib_ty`) |
 | `s` | a share of a standard library handle's state that holds and runs nothing of the program's own: a library handle whose copy is a share of one object, with no hook of the program's own, whose fields and type arguments reach only the library's types, numbers and pointers (`Mutex`, `Response`, `Regex`, the `( Shared T )` inside each; `__core_lib_state`) |
+| `o` | a copyable handle of the standard library whose state may hold values of the program's own, and that still runs none of the program's code where it is copied, released or sent (`( Arc State )`, `( HashMap String Entry )`): all it holds, at any depth, is numbers, `String`s, `Vec`s, structs and enums of those and other such handles; no closure, no `dyn` value, no pointer or raw text, no `% Drop` of the program's own and no hook that is `k`. Not one whose layout shows all it holds, a `Vec` of plain entries (`( Dict Json )`): a reader has its fields (`__core_lib_opaque`) |
 
 Then its base name and its layout: `A` and its type arguments, `F` and its
 fields (name, type), `V` and its variants (name, payload count, payload
@@ -243,7 +244,12 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   `lkind=20`, …; `core_print_sum` writes the list). One line for each
   function built, for the template of each instance, and for each
   function called that has no body here (a function of the runtime, an
-  extern: `ret_owned`, `ffi`, `ffi_writes`). It answers for a function
+  extern: `ret_owned`, `ffi`, `ffi_writes`). `ret_borrow=1` is a result
+  that is a borrow on every call, and a word `%k` of `rviews` (a copy of
+  the views argument k holds) is left out where that argument's type can
+  hold no view (`__core_rviews`). `retclomut=0` names the
+  parameters whose storage a run of the closure the function hands back may
+  change (`__core_retclo_mut`). The list answers for a function
   whose body crosses the raw boundary while its summary is not declared
   in source ([ADR 0004](../adr/0004-ownership-engine-over-core-ir.md),
   D2): the trust the compiler places in that function, written down.

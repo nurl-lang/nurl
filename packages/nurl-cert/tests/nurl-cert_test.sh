@@ -176,6 +176,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
+    closure_reads_a_borrowed_parameter \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -1203,7 +1204,8 @@ else bad "fiber spawn: expected accepted conditionally with drop__Fiber assumed 
 #                              builds no term either (the kernel's mirror);
 #   keeps=0 (the Vec):         a stub (only raw text is withheld one);
 #   keeps=1 sink=1:            a stub, in both (a raw string the function
-#                              takes over is a `sink`, not kept).
+#                              takes over is a `sink`, not kept: no view of
+#                              it is left in `h`, no `vkeeps` word).
 KP="$TMP/keeper"; mkdir -p "$KP"
 cat > "$KP/keeper.nu" <<'EOF3'
 $ `stdlib/core/string.nu`
@@ -1224,8 +1226,9 @@ $ `stdlib/core/vec.nu`
 }
 EOF3
 for kv in k1:keeps=1 k0:keeps=0 ks:keeps=1\\tsink=1; do
-    printf '#!/bin/sh\nif [ "$1" = --emit-core ]; then "%s" "$@" | sed "/^sum\tkeep\t/ s/escapes=1/%s/"; else exec "%s" "$@"; fi\n' \
-        "$NURLC" "${kv#*:}" "$NURLC" > "$KP/nurlc-${kv%%:*}"
+    nv=; [ "${kv%%:*}" = ks ] && nv='; s/=:0>1/=:/g'
+    printf '#!/bin/sh\nif [ "$1" = --emit-core ]; then "%s" "$@" | sed "/^sum\tkeep\t/ s/escapes=1/%s/%s"; else exec "%s" "$@"; fi\n' \
+        "$NURLC" "${kv#*:}" "$nv" "$NURLC" > "$KP/nurlc-${kv%%:*}"
     chmod +x "$KP/nurlc-${kv%%:*}"
 done
 "$C" certify "$KP/keeper.nu" "${CA[@]}" --out "$KP/esc.cert" > "$KP/esc.out" 2>&1
@@ -2741,6 +2744,39 @@ for n in slice_sub_after_free element_lent_out_of_a_slice_field_then_its_vec_cle
 done
 if [ -z "$lentbad" ]; then ok "a library function's lent result is not the caller's own in its stub: five reads past their source, none accepted but where its own reader is assumed (AGORA-1664)"
 else bad "a library function's lent result kept past its source, accepted (AGORA-1664):$lentbad"; fi
+# (AGORA-1644) A library handle over the program's own types, in a handle of
+# the program's whose `_share` only shares it: every function that makes,
+# shares or sends one is translated, and what is assumed is the library's.
+cp packages/nurl-cert/tests/handle_over_library_handles.nu tools/ncore/certify/closure_reads_a_borrowed_parameter.nu "$NC/"
+"$C" certify "$NC/handle_over_library_handles.nu" "${CA[@]}" > "$NC/hlh.out" 2>&1; crc=$?
+"$C" verify "$NC/handle_over_library_handles.cert" --formal "$ROOT/formal" > "$NC/hlh.vout" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "term: Cert.elab" "$NC/hlh.out" \
+    && python3 - "$NC/handle_over_library_handles.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1])); st = {f["name"]: f["status"] for f in m["coverage"]["functions"]}
+sys.exit(0 if all(st[k] == "conditional" for k in ("Kit_drop", "kit_new", "enter", "main")) else 1)
+EOF3
+then ok "a handle over library handles that hold the program's own types: translated, the library's functions assumed (AGORA-1644)"
+else bad "a handle over library handles (AGORA-1644, rc $crc, $vrc)"; head -3 "$NC/hlh.out"; fi
+# …and one whose `_share` does more keeps its `k`: no code hides behind a copy
+sed 's/@ Kit_share Kit k → Kit {/@ Kit_share Kit k → Kit { ( nurl_println `shared` )/' "$NC/handle_over_library_handles.nu" > "$NC/hlh_hook.nu"
+"$C" certify "$NC/hlh_hook.nu" "${CA[@]}" > "$NC/hlhk.out" 2>&1; crc=$?
+if [ "$crc" = 2 ] && grep -q "a handle of the program's own: a hook of it" "$NC/hlhk.out"; then
+    ok "a handle whose _share does more than share is not translated (AGORA-1644)"
+else bad "a handle whose _share prints (AGORA-1644, rc $crc)"; head -2 "$NC/hlhk.out"; fi
+# (AGORA-1644) A closure reading what its function borrows holds a view of
+# it: proved whole. One of a type no view of it is translated of is left out
+"$C" certify "$NC/closure_reads_a_borrowed_parameter.nu" "${CA[@]}" > "$NC/crb.out" 2>&1; crc=$?
+sed 's/( Vec i ) v i k/( Vec String ) v i k/; s/( vec_at \[i\] v j )/( vec_len [String] v )/; s/: ( Vec i ) v ( vec_new \[i\] )/: ( Vec String ) v ( vec_new [String] )/; s/( vec_push \[i\] v 4 )//; s/( vec_push \[i\] v 5 )//; s/( vec_len \[i\] v )/( vec_len [String] v )/' "$NC/closure_reads_a_borrowed_parameter.nu" > "$NC/crb_strings.nu"
+"$C" certify "$NC/crb_strings.nu" "${CA[@]}" > "$NC/crbs.out" 2>&1; crc2=$?
+if [ "$crc" = 0 ] && grep -q "M.safe proved" "$NC/crb.out" && [ "$crc2" = 0 ] \
+    && python3 - "$NC/crb_strings.cert/manifest.json" <<'EOF3'
+import json, sys
+m = json.load(open(sys.argv[1])); f = {x["name"]: x for x in m["coverage"]["functions"]}
+sys.exit(0 if f["total"]["status"] == "unsupported" and "captured by name" in f["total"].get("reason", "") and f["longer"]["status"] == "conditional" else 1)
+EOF3
+then ok "a closure reads what its function borrows through a view of it: proved; a Vec of Strings it captures by name is assumed, not refused (AGORA-1644)"
+else bad "a closure over a borrowed parameter (AGORA-1644, rc $crc, $crc2)"; head -3 "$NC/crb.out" "$NC/crbs.out"; fi
 # (AGORA-1644) A function that calls one outside the program with no stub of
 # its own (`sort_by`, handed a closure) is assumed, the closure's interface
 # among its callees; before, the whole program was unsupported. A literal
@@ -2762,6 +2798,20 @@ else bad "a call of a function the program does not hold (AGORA-1644, rc $crc, $
 if grep -q "main: not translated (.*), and it can not be assumed either (" "$NC/dynp.out"; then
     ok "a program with no term: the reason names the function that is neither translated nor assumed (AGORA-1644)"
 else bad "the function that is neither translated nor assumed is not named (AGORA-1644)"; head -2 "$NC/dynp.out"; fi
+# (AGORA-1678) A stub of a program's own function says all its summary says,
+# or is not made: a closure it hands back that will grow what it was handed,
+# a view it stores beside the value viewed, a buffer moved through another
+# name. And a closure handed back by its name owns only what the core IR says.
+# The reader, translated, is refused, or the program has no certificate.
+stubbad=""
+for n in returned_closure_reserving_a_captured_argument_run_by_the_caller self_view_pushed_into_a_by_value_structs_vec_field_then_its_string_grown_is_refused closure_capturing_by_reference_re_pointed_at_a_parameter_before_it_runs closure_bound_then_returned_over_a_local; do
+    cp "tools/fuzz/holes/$n.nu" "$NC/"
+    "$C" certify "$NC/$n.nu" "${CA[@]}" > "$NC/$n.out" 2>&1; crc=$?
+    [ "$crc" = 0 ] && stubbad="$stubbad $n"
+done
+if [ -z "$stubbad" ] && grep -q "a closure handed back that changes what the function was handed" "$NC/returned_closure_reserving_a_captured_argument_run_by_the_caller.out"; then
+    ok "a stub says all its function's summary says, or is not made: four reads after a change it left out, none accepted (AGORA-1678)"
+else bad "a stub that leaves out what its function's summary says (AGORA-1678):$stubbad"; fi
 # (AGORA-1304) A payload the arm moves out whole, of a result or an option
 # a local binding holds (a buffer into a binding, a struct into an option's
 # literal): A2's match by value. Every function proved, the term the
@@ -3525,8 +3575,10 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # join nurlc releases by a bit it reads at run time: the 13th; (AGORA-1618)
 # payload_taken_over_by_the_call_it_is_handed_to's main, results whose
 # payload an arm takes, in slots with no drop flag: the 14th; (AGORA-1644)
-# payload_handed_back_or_up_by_its_arm's three functions, the same: the 17th
-assert own_unsup <= 17, f"expected <= 17 unsupported own functions, got {own_unsup}"
+# payload_handed_back_or_up_by_its_arm's three functions, the same: the 17th;
+# (AGORA-1644) closure_reads_a_borrowed_parameter's two closures, whose slot
+# for a capture the environment lends has no drop flag: the 19th
+assert own_unsup <= 19, f"expected <= 19 unsupported own functions, got {own_unsup}"
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
 u1573 = [(f["name"], f["binary_reason"]) for f in s1573["coverage"]["functions"] if f["binary"] != "proved-path-model"]
 assert u1573 == [("pick", "__nurl_fn.pick: a drop decided at run time")], f"slice_handed_back_joined_and_taken_over: {u1573}"
@@ -3542,7 +3594,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=17 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=19 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
@@ -5066,7 +5118,7 @@ EOF3
 "$C" certify "$RB/hook.nu" "${CA[@]}" --out "$RB/hook.cert" > "$RB/hook.out" 2>&1; hrc=$?
 "$NURLC" --emit-core "$RB/hook.nu" > "$RB/hook.core" 2>/dev/null
 if [ "$hrc" = 2 ] && grep -q "type %X, a handle of the program's own: a hook of it (copy, share, trace or crossing) runs where the core IR shows no call" "$RB/hook.out" \
-    && grep -qE "^ty${T}%X${T}[0-9]+${T}1c----k--${T}" "$RB/hook.core" && ! grep -qE "^ty${T}%Vec__i64${T}[0-9]+${T}[^${T}]*k" "$RB/hook.core"; then
+    && grep -qE "^ty${T}%X${T}[0-9]+${T}1c----k---${T}" "$RB/hook.core" && ! grep -qE "^ty${T}%Vec__i64${T}[0-9]+${T}[^${T}]*k" "$RB/hook.core"; then
     ok "a program's own handle with a copy hook: its ty line says so (k), the library's does not, and a function with a value of it is unsupported"
 else bad "an own handle's hook is refused (rc=$hrc)"; head -5 "$RB/hook.out"; fi
 
