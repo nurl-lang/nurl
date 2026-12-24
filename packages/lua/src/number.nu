@@ -19,12 +19,11 @@ $ `stdlib/std/float.nu`
     ^ @ ?i { F }
 }
 
-// (std's `is_digit` and the like answer an `i`.)
-@ ch_space i c → b { ^ != 0 ( is_space c ) }
+@ ch_space i c → b { ^ | == c 32 & >= c 9 <= c 13 }
 
 @ ch_digit i c → b { ^ & >= c 48 <= c 57 }
 
-@ ch_alpha i c → b { ^ != 0 ( is_alpha c ) }
+@ ch_alpha i c → b { ^ | & >= c 65 <= c 90 & >= c 97 <= c 122 }
 
 @ push_hex String o i x i width b upper → v {
     : ( Slice u ) digits ( slice_of_str ? upper `0123456789ABCDEF` `0123456789abcdef` )
