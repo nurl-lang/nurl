@@ -23921,12 +23921,12 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
-// The loans of `av`, the value of `vid`, that say a call lent it on some runs and
-// made it on the others.
+// The loans of `av`, the value of `vid` (-1: of no variable), that say a call lent
+// it on some runs and made it on the others.
 @ eng_call_runs i av i vid → i {
     : i loans ? || == av 0 != ( av_own av ) OW_O 0 ( av_loans av )
     ? == loans 0 { ^ 0 } {}
-    : b called || ( av_call av ) ( fx_has vid FX_CALL_BIND )
+    : b called || ( av_call av ) && >= vid 0 ( fx_has vid FX_CALL_BIND )
     : ~ i out 0
     : ~ i j 0
     ~ < j ( sq_len loans ) {
@@ -32254,9 +32254,11 @@ unsafe @ eng_byte s w i k → i {
             = new ( av_make OW_O 0 0 ( av_held new ) F )
         } {}
         ? == cown OW_P {
-            ? & & & == ( av_own new ) OW_L & != vty ET_NONE ! ( et_is_view vty ) ( et_owning vty ) ! ( et_copyable vty ) {
+            : b some_runs && && >= ( fv_pidx vid ) g_f_ncap == ( av_own new ) OW_O != 0 ( eng_call_runs new -1 )
+            ? & & & || some_runs == ( av_own new ) OW_L & != vty ET_NONE ! ( et_is_view vty ) ( et_owning vty ) ! ( et_copyable vty ) {
                 // the caller's binding owns what it is given: a lend is
-                // copied in, and this one has no copy
+                // copied in, and this one has no copy (one that is lent on
+                // some runs only as well, AGORA-1806)
                 ( eng_err_named ln EG_NOCOPY ( nurl_str_cat ( eng_vname vid ) `: a borrowed value would have to be copied here, and it cannot be copied` ) ( eng_vname vid ) `` )
             } {}
             // (…and one that has a copy, given to an `inout` parameter - not
@@ -70256,6 +70258,19 @@ unsafe @ __jt_reg i cg → s {
     ^ ( nurl_str_cat ( nurl_sym_get2 syms o `__etake` ) `` )
 }
 
+// …of a payload that nothing else names: its enum lies in a match's temporary.
+// Empty for any other. (On the runs a call lent that enum the take leaves it as it
+// is, by the temporary's flag, and the engine refuses who would keep the payload:
+// eng_own_on_some_runs.)
+@ __etake_mtmp i syms s name → s {
+    ? == 0 g_etake_n { ^ ( nurl_str_cat `` `` ) } {}
+    : s rec ( __etake_rec syms name )
+    ? == 0 ( nurl_str_len rec ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s slot ( str_first_word rec )
+    ? == 0 ( nurl_sym_len2 syms slot `__mtmpslot` ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( nurl_str_cat rec `` )
+}
+
 // Take a payload out of the enum in `slot`: its i64 slot is zeroed (a zero
 // slot is moved out — the enum's drop and copy skip it), and a heap box it
 // was in is freed, its value already loaded into the payload binding. An
@@ -99461,10 +99476,13 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // very binding, `?? ( bump o ) { T x → { = o x } … }`, is asked by its
         // key: its own value handed back stays, and nothing is released.
         ? & & & & & & & & != 0 g_auto_drop_strings != 0 ( nurl_str_len ptr ) __tg_io ( is_ident_tok bck_rhs_tt ) ! ( seq bck_rhs_val name ) & ! __io_move ! __io_bparam ! __io_keyed
-        & ( __type_needs_drop vt syms ) ( __clone_supported vt syms ) ! ( str_contains_word __io_ral ptr ) {
+        & ( __type_needs_drop vt syms ) || ( __clone_supported vt syms ) != 0 ( nurl_str_len ( __etake_mtmp syms bck_rhs_val ) ) ! ( str_contains_word __io_ral ptr ) {
             : s __io_rec ? == 0 g_etake_n `` ( __etake_rec syms bck_rhs_val )
             : s __io_tk ? & != 0 ( nurl_str_len __io_rec ) != 0 ( nurl_sym_len2 syms ( str_first_word __io_rec ) `__mtmpslot` ) ( mem_enum_take syms cg __io_rec ) ``
-            = store_val ( __io_replace syms cg name vt ptr __ud_iop __io_oty bck_rhs_val store_val ? == 0 ( nurl_str_len __io_tk ) ( nurl_str_cat `1` `` ) ? ( seq __io_tk `true` ) ( nurl_str_cat `0` `` ) ( __not_i1 cg __io_tk ) )
+            // (A type with no copy is never copied: the engine refuses it where
+            // the match only borrows its enum.)
+            : s __io_cc ? || ( seq __io_tk `true` ) ! ( __clone_supported vt syms ) ( nurl_str_cat `0` `` ) ? == 0 ( nurl_str_len __io_tk ) ( nurl_str_cat `1` `` ) ( __not_i1 cg __io_tk )
+            = store_val ( __io_replace syms cg name vt ptr __ud_iop __io_oty bck_rhs_val store_val __io_cc )
         } {}
         : ~ s __ud_borrow ( nurl_str_cat ( __rhs_borrow_of syms val ) `` )
         // A closure's own parameter assigned whole over a binding the closure
@@ -105135,6 +105153,13 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                     ? ! ( __ty_holds_view_p fty ) { ( nurl_sym_set_deep syms `__fn_retpart__` __mx_rp0 ) } {}
                 } {}
             } {}
+        } {}
+        // …and a payload with no copy of an enum that a match keeps in a temporary
+        // of its own, `?? ( mk ) { One a → { ^ @ E { a 1 } } … }`: it goes into the
+        // literal, taken out of there as `^ a` takes it (AGORA-1806).
+        ? && && && agg_moves_fields ( seq fld_lent `1` ) ( is_ident_tok fld_first_tt ) ! ( __clone_supported fty syms ) {
+            : s __fmt ( __etake_mtmp syms fld_first_val )
+            ? != 0 ( nurl_str_len __fmt ) { ( mem_enum_take syms cg __fmt ) = fld_lent `` } {}
         } {}
         : ~ b fld_view_lend F
         ? & & & agg_moves_fields ( seq fld_lent `1` ) ( is_ident_tok fld_first_tt ) == g_bck_closure_depth 0 {
