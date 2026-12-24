@@ -766,6 +766,8 @@ $ `util.nu`
 }
 
 @ ll_store_flag s line → LlFlagStore {
+    // (no `i1` in the line: no store of one; skip the parse)
+    ? < ( nurl_str_find line `i1` ) 0 { ^ @ LlFlagStore { 0 F ( string_new ) ( string_new ) } } {}
     : LlStore ms ( ll_parse_store line )
     ? | != . ms status 1 ! ( nc_is . ms ty `i1` ) {
         ^ @ LlFlagStore { 0 F ( string_new ) ( string_new ) }
@@ -787,6 +789,8 @@ $ `util.nu`
 }
 
 @ ll_load_flag s line → LlPair {
+    // (no `i1` in the line: no load of one; skip the parse)
+    ? < ( nurl_str_find line `i1` ) 0 { ^ @ LlPair { 0 ( string_new ) ( string_new ) } } {}
     : LlLoad ml ( ll_parse_load line )
     ? | != . ml status 1 ! ( nc_is . ml ty `i1` ) {
         ^ @ LlPair { 0 ( string_new ) ( string_new ) }
