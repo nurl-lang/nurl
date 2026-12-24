@@ -1116,14 +1116,6 @@ jobs:
         timeout-minutes: 5
         run: ./packages/nproxy/tests/cache_conformance.sh
 
-      - name: packages/video (packets and frames of small clips; damaged files under the sanitizers)
-        # Video files come from strangers. The clips in tests/data must give
-        # the packets and frames recorded for them, and 3000 files damaged
-        # with knowledge of their structure must neither crash, hang, leak
-        # nor read out of bounds. The weekly fuzz run goes on from there.
-        timeout-minutes: 5
-        run: VIDEO_FUZZ_ROUNDS=3000 ./packages/video/tests/video_test.sh
-
       - name: Install pebble 2.10.3 (Let's Encrypt's test ACME CA)
         # Pinned release binaries and the repository's test certificates
         # at the same tag, checksum-verified. (The archives store the

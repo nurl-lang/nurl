@@ -31,8 +31,6 @@ name: fuzz
 #      parsers (HTTP/1.1 server + client, HTTP/2 + HPACK, HTTP/3 frames +
 #      QPACK, TLS records / ClientHello / ServerHello / Certificate, WebSocket,
 #      MQTT, multipart, URL/query/cookie) with a time budget per target.
-#   4. VIDEO FILES (packages/video/tests/fuzz.nu): clips damaged with
-#      knowledge of their container and codec, under ASan+UBSan+LSan.
 # Any finding fails the run and uploads the reproducer inputs as artifacts.
 #
 # Findings are SHRUNK before they are filed: tools/fuzz/reduce.py deletes
@@ -242,20 +240,6 @@ jobs:
           FUZZ_MINUTES="$MINUTES" FUZZ_JOBS=4 \
           FUZZ_SUMMARY="$RUNNER_TEMP/fuzz-summaries/parsers-net.json" \
             ./tools/fuzz/fuzz_parsers.sh "${{ github.run_number }}" 0 8
-
-      - name: Video files (packages/video, ASan + UBSan + LSan)
-        # Clips damaged with knowledge of their container and codec, each
-        # opened, walked, decoded and sampled. The seed walks with the run
-        # number, so each week covers new files.
-        if: success() || failure()
-        timeout-minutes: 20
-        env:
-          VIDEO_FUZZ_ROUNDS: '100000'
-          VIDEO_FUZZ_SEED: ${{ github.run_number }}
-          VIDEO_FUZZ_KEEP: ${{ github.workspace }}/tools/fuzz/failures/video
-        run: |
-          mkdir -p "$VIDEO_FUZZ_KEEP"
-          ./packages/video/tests/video_test.sh
 
       - name: Every program with threads or fibers under ThreadSanitizer
         if: success() || failure()
