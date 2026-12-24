@@ -2,6 +2,16 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.46.14] — 2026-12-23
+
+### Performance
+
+- A prompt's experts square their hidden values before they store them, not
+  after (AGORA-1583). NemoChonk's ReLU² was a kernel of its own that read and
+  wrote 84 MB a chunk and layer once more; the product up does it to its sums
+  now, on a device with tensor cores. 64 000 tokens on an RTX 4090: 17.8 s to
+  the first token for 18.3, the same text.
+
 ## [0.46.13] — 2026-12-23
 
 ### Fixed

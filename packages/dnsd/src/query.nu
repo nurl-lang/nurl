@@ -30,7 +30,8 @@ $ `nums.nu`
 : i A_NODE 19  // the same, or -1 when it does not exist
 : i A_ENCL 20  // the longest name at or above it that exists
 : i A_OWNER 21  // where in the response that name is
-: i A_SLOTS 22
+: i A_KIND 22  // what the response says, for rate limiting: the node it is about, below -15 no such name in a zone, else an error
+: i A_SLOTS 23
 
 : i DROP -1  // no response at all
 

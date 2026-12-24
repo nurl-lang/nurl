@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+JSON arrays: ok
+JSON objects: ok
+YAML flow lists: ok
+YAML flow maps: ok
+XML: ok

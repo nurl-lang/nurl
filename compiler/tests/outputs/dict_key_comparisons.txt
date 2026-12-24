@@ -1,0 +1,24 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+0 512: under two keys a lookup
+0 1024: under two keys a lookup
+0 2048: under two keys a lookup
+0 4096: under two keys a lookup
+1 512: under two keys a lookup
+1 1024: under two keys a lookup
+1 2048: under two keys a lookup
+1 4096: under two keys a lookup
+2 512: under two keys a lookup
+2 1024: under two keys a lookup
+2 2048: under two keys a lookup
+2 4096: under two keys a lookup
+3 512: under two keys a lookup
+3 1024: under two keys a lookup
+3 2048: under two keys a lookup
+3 4096: under two keys a lookup
+4 512: under two keys a lookup
+4 1024: under two keys a lookup
+4 2048: under two keys a lookup
+4 4096: under two keys a lookup

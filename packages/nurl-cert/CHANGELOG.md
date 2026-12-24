@@ -13,6 +13,10 @@
 ### Fixed
 
 - **A library function's lent result is not the caller's own** (AGORA-1664). The stub of `rc_get`, `arc_get` and `slice_at` said that the caller owns the result, and `slice_sub`'s option of a slice held nothing, though their summaries say what they lend. A program that read such a value after its source was changed or released was accepted, with only the library's functions assumed. `nurlc` refuses these programs itself, so no wrong certificate could be made from one; the certificate now refuses them on its own too. A stub whose summary says that the result may lend an argument, and that would say nothing of it, is not made. 102 of the repository's test programs lose a certificate that rested on such a stub, 62 of them programs that `nurlc` refuses; no example and no package does.
+- **A match's payload is taken out by the last statement that names it** (AGORA-1644): handed back by its arm (`T s → { ^ s }`), read and then put into a literal, or an error handed up in a result of another type (`F e → { ^ @ !A E { F e } }`). It was taken out only where one statement alone named it; else the term lent it, and the checker refused the function.
+- **A function that calls one the program does not hold can be assumed** (AGORA-1644): a foreign function, or the library's with no stub of its own (`sort_by`, handed a closure). One such call left the whole program `unsupported`.
+- **A struct literal that leaves out its last fields, numbers, is a whole value** (AGORA-1644). Its term was some fields short, and refused.
+- **The reason a program is `unsupported` names the function that decides it** (AGORA-1644): the first that is neither translated nor assumed, with both reasons. It named the first function not translated, which may well be assumed.
 
 ## [0.20.0] — 2026-12-23
 
@@ -31,6 +35,7 @@ Requires NURL 0.107.0.
 - **A match on a bool by `T`, `F` and `_` is a choice of its arms** (AGORA-1573), as a match on a number is. It was read as an option's, and the function refused.
 - **`tv` follows a temporary registered with the panic journal for one call** (AGORA-1573). The journal's slot is a second name of the value, which stays its register's, or the struct literal's that carries it already. `certify` stopped with "by-value release of already-released, sunk, or borrowed value" or "returns a value it released or handed on" on such a function. A temporary that is journaled and then never released is now a mismatch; it was missed.
 - **`vterm` refuses a loop over a Vec or a slice by name** (AGORA-1573): `foreach (values)`. It printed Lean text that does not elaborate, and exited 0.
+- **A value of a recursive type reached through a struct is translated** (AGORA-1416): `( Dict Json )`, a dictionary of values that may hold such a dictionary. A program that called a function of one was `unsupported`.
 
 ## [0.19.1] — 2026-12-23
 

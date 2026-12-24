@@ -39,11 +39,11 @@ under `stdlib/` directly.
 
 ## Collections
 
-`hashmap.nu`, `btree.nu`, `ordmap.nu` (insertion-ordered map), `set.nu`,
-`deque.nu`, `heap.nu`, `bitset.nu`, `lru.nu` — plus `arena.nu` for
-bump-allocated batches, and `arc.nu` / `rc.nu` for shared ownership
-(`Arc` is thread-safe, `Rc` is single-threaded — see
-[Concurrency](./concurrency)).
+`hashmap.nu`, `dict.nu` (text keys, in the order they were set),
+`btree.nu`, `ordmap.nu` (a sorted array of keys), `set.nu`, `deque.nu`,
+`heap.nu`, `bitset.nu`, `lru.nu` — plus `arena.nu` for bump-allocated
+batches, and `arc.nu` / `rc.nu` for shared ownership (`Arc` is
+thread-safe, `Rc` is single-threaded — see [Concurrency](./concurrency)).
 
 ## Numbers, SIMD, and encoding
 

@@ -2545,6 +2545,33 @@ float v = ok ? (v0 / (1.0f + expf(-v0))) * LD(u, e) : 0.0f;
 // one 64-bit shared load per fragment pair (rows 12 words apart: no bank
 // conflicts). `dq` writes v0..v15 for row `drow`'s block at `bp`,
 // sub-block `sb`, half `dhf`.
+// Where __lk_gemm's text has all its sums and has stored none: what a caller
+// puts here (__lk_gemm_act) is done to them first.
+: s LK_GEMM_SUMS `{ }
+`
+
+// `gen` with ReLU² (lk_relu2, `lim` its clamp) on every sum before it is
+// stored: the products up of a gateless expert, whose activation read and
+// wrote them all once more.
+@ __lk_gemm_act String gen → String {
+    : ~ String o ( string_from `{
+    float l = (float)lim;
+` )
+    : i n * 8 / g_lk_gemm_n 16
+    : ~ i k 0
+    ~ < k n {
+        : String ks ( string_new )
+        ( string_push_int ks k )
+        ( string_push_str o ( string_data ( string_replace ( string_from `    c@ = l > 0.0f ? l * tanhf(c@ / l) : c@;
+    c@ = c@ > 0.0f ? c@ * c@ : 0.0f;
+` ) `@` ( string_data ks ) ) ) )
+        = k + k 1
+    }
+    ( string_push_str o `}
+` )
+    ^ ( string_replace gen LK_GEMM_SUMS ( string_data o ) )
+}
+
 // (for a file that decodes its own way: `dq` as here, defining v0 … v15)
 @ _lk_gemm i bs i blkel s dq → String { ^ ( __lk_gemm bs blkel dq ) }
 
@@ -2648,6 +2675,7 @@ long long xrow = xoff + (xlive ? gpos : 0) * cols;
     ( string_push_str o `    SYNC();
 }
 ` )
+    ( string_push_str o LK_GEMM_SUMS )
     // the stores: c[(mt·4 + nt)·4 + q] is row wm·32 + mt·16 + g (+8 for q ≥ 2),
     // position wn·32 + nt·8 + 2·t4 (+1 for odd q)
     : ~ i mt2 0
@@ -7905,11 +7933,22 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
 // of all rounds) and its place in the round (perm's index: its hidden row).
 // The projection up reads the first and writes the second (`up`), the one
 // down reads the second and writes the first.
+// … the projection up with its ReLU² (lk_relu2's, `lim`). F with nothing
+// recorded where the sums are not the tensor cores'.
+@ lk_gemm_experts_rd_act GpuKit kit f lim LkW w GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff GkBuf xslot i rows i cols i xk i tiles i n_expert inout ( Vec GkLaunch ) plan → b {
+    ? ( __lk_gexp_tc kit ) {} { ^ F }
+    ^ ( __lk_gemm_experts_act kit w 0 x xs y ys perm seg toff xslot rows rows cols xk tiles n_expert LK_GEXP_UP @ ?f { T lim } plan )
+}
+
 @ lk_gemm_experts_rd GpuKit kit b up LkW w GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff GkBuf xslot i rows i cols i xk i tiles i n_expert inout ( Vec GkLaunch ) plan → b {
     ^ ( __lk_gemm_experts kit w 0 x xs y ys perm seg toff xslot rows rows cols xk tiles n_expert ? up LK_GEXP_UP LK_GEXP_DOWN plan )
 }
 
 @ __lk_gemm_experts GpuKit kit LkW w i boff GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff GkBuf xslot i rows i rstride i cols i xk i tiles i n_expert i form inout ( Vec GkLaunch ) plan → b {
+    ^ ( __lk_gemm_experts_act kit w boff x xs y ys perm seg toff xslot rows rstride cols xk tiles n_expert form @ ?f { F } plan )
+}
+
+@ __lk_gemm_experts_act GpuKit kit LkW w i boff GkBuf x i xs GkBuf y i ys GkBuf perm GkBuf seg GkBuf toff GkBuf xslot i rows i rstride i cols i xk i tiles i n_expert i form ? f act inout ( Vec GkLaunch ) plan → b {
     ( _lk_env )
     : i gt . w gt
     ? ( lk_gemm_experts_ok kit gt cols ) {} { ^ F }
@@ -7930,7 +7969,15 @@ long long xrow = ((xlive ? LD(XPERM, seg0 + gpos) : 0) / xk) * gxs;` )
     ? == gt 14 ( __lk_gemm_xfor kit 210 256 ( string_data ( __lk_gemm_dq_q6k ) ) )
     ? == gt 20 ( __lk_gemm_xfor kit 18 32 ( string_data ( __lk_gemm_dq_iq4nl ) ) )
     ( __lk_gemm_xfor kit 136 256 ( string_data ( __lk_gemm_dq_iq4xs ) ) )
-    : String text ? >= form LK_GEXP_UP ( __lk_gemm_placed gen == form LK_GEXP_UP ) ( __lk_gemm_grouped_sl gen == form LK_GEXP_SLOTS )
+    : ~ String text ? >= form LK_GEXP_UP ( __lk_gemm_placed gen == form LK_GEXP_UP ) ( __lk_gemm_grouped_sl gen == form LK_GEXP_SLOTS )
+    ?? act {
+        T lim → {
+            ( gk_call_f64 c `lim` lim )
+            ( string_push_str name `_act` )
+            = text ( __lk_gemm_act text )
+        }
+        F → {}
+    }
     ^ ( _lk_rec kit c ( string_data name ) ( string_data text ) * / + rows 127 128 tiles 256 plan )
 }
 
