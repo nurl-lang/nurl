@@ -134967,9 +134967,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
         // A payload the arm only borrowed (an option a struct field keeps)
         // that cannot be copied: the join cannot hand it to an owner.
         ? & & != 0 ( nurl_str_len up ) ( __nc_drop_ty ty ) ( seq ( nurl_sym_get2 syms up `__sborrow` ) `1` ) {
-            // (…where the engine answers for what is handed on, the arm lends
-            // it, as `. p f` in its place does: who takes it over refuses it.)
-            ? ( __eng_says_returns ) {
+            // (…but of a join handed back or bound: the arm lends it there, as
+            // `. p f` in its place does, and the engine answers for what is
+            // handed on.)
+            ? & == jdepth 0 ( __eng_says_returns ) {
                 = g_nc_words 1
                 ( __nc_copy_die_of syms retid ty )
                 = g_nc_words 0
