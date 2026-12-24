@@ -283,10 +283,19 @@ $ `marks.nu`
 
 // (AGORA-1187) The arms of a match on a number: two or more, `_` the
 // last, every other an integer literal (digits, a `-` before them), as
-// nurlc prints a literal pattern (C.Elab's intArmsB).
+// nurlc prints a literal pattern; or (AGORA-1573) a bool's, `T` and `F`,
+// either of them last in place of `_` (C.Elab's intArmsB).
 @ __int_arms ( Vec String ) arms → b {
     : i na ( vec_len [String] arms )
     ? < na 2 { ^ F } {}
+    : ~ b tf T
+    : ~ i z 0
+    ~ < z na {
+        : s an ( string_data ( vec_at [String] arms z ) )
+        ? ! | | ( __eq an `T` ) ( __eq an `F` ) & == z - na 1 ( __eq an `_` ) { = tf F } {}
+        = z + z 1
+    }
+    ? tf { ^ T } {}
     ? ! ( __eq ( string_data ( vec_at [String] arms - na 1 ) ) `_` ) { ^ F } {}
     : ~ i q 0
     ~ < q - na 1 {
@@ -479,6 +488,9 @@ $ `marks.nu`
     ( Vec i ) named
     ( Vec i ) prms
     ( Vec i ) lits
+    // (AGORA-1639) those of `lits` that read a global, and what each reads
+    ( Vec i ) glv
+    ( Vec String ) glr
     // copies nurlc makes for the statement translated (__field_var), each
     // bound around it as a literal temporary is: the variable, its `.new`,
     // the loop that fills it
@@ -1534,6 +1546,23 @@ $ `marks.nu`
 
 @ __lib_state_drops s d → b { ^ & & ( __has d `s` ) ( __has d `l` ) ! ( __has d `k` ) }
 
+// (AGORA-1639) The A2 type of such a share: a lock block's, `.lk .int`,
+// where the `ty` line says that two threads may use the shares at once
+// (`t`: a `Mutex`, a `Locked T`, an `Arc T`, an `Atomic`, a `TcpListener`),
+// a type that synchronises itself (`Ty.sync`); else a cell's, `.cell .int`
+// (a `Regex`, a `File`). Neither's payload is the program's to see.
+// (C.Elab's `libShareTy`.)
+@ __lib_share_ty TlMod m s ty → String {
+    : s d ( string_data . ( vec_at [CoreTy] . . m ir tys ( core_ty_index . m ir ty ) ) drops )
+    ^ ( string_from ? ( __has d `t` ) `(.lk .int)` `(.cell .int)` )
+}
+
+// Is A2 type `x` (its text) the share of a library handle's state?
+@ __lib_share s x → b { ^ | ( __eq x `(.cell .int)` ) ( __eq x `(.lk .int)` ) }
+
+// Is it a `Vec` of them?
+@ __lib_share_vec s x → b { ^ | ( __eq x `(.vec (.cell .int))` ) ( __eq x `(.vec (.lk .int))` ) }
+
 // _struct_ty: a struct, its fields nested in pairs to the right; `dt`:
 // a destructor struct's fields (dtor_field_ty), else lean_ty's. A raw
 // string field (`i8*`) is a view of the text it was made from in a
@@ -1707,11 +1736,16 @@ $ `marks.nu`
 // (AGORA-1326) How the program's function `f` takes its argument `j`:
 // 1 taken over (a `sink`, declared or by the walk's summary and not
 // `inout`: __vflags' bit 4), 0 lent (neither `sink` nor `inout`), -1 for an
-// `inout` one, one past its parameters, or a function not in the program.
-// (C.Elab's argTakenB.)
+// `inout` one, or one past its parameters. Of a function not in the
+// program its summary says what it takes over (`string_free`, `vec_free`:
+// a `sink`; `vec_push`'s value: kept) and by its silence, or where it has
+// none, what it only reads or changes in place. (C.Elab's argTakenB.)
 @ __arg_taken TlMod m s f i j → i {
     : i fi ( __mget . m names f )
-    ? < fi 0 { ^ -1 } {}
+    ? < fi 0 {
+        ? | ( __sum_has_word m f `sink` j ) & ( __sum_has_word m f `keeps` j ) ! ( __svr_keep_m m f j ) { ^ 1 } {}
+        ^ 0
+    } {}
     ? >= j ( __np m fi ) { ^ -1 } {}
     : i fl ( __vflags m fi j )
     ? != 0 & fl 4 { ^ 1 } {}
@@ -1745,29 +1779,55 @@ $ `marks.nu`
     ^ cnt
 }
 
+// Does statement `l` of function `p` move variable `k` whole, and name it
+// nowhere else: into another binding (`let j use vk`, `assign vj use vk`;
+// not a `: ~` cursor `j`, which borrows it), into a literal (`let j agg T 1
+// vk`), or (AGORA-1644) back to the caller (`ret vk`)? (C.Elab's
+// movesWholeB.)
+@ __moves_whole TlMod m i p i k i l → b {
+    : i nw ( __nw m p l )
+    : s w0 ( __wd m p l 0 )
+    ? == nw 2 { ^ & | ( __eq w0 `ret` ) ( __eq w0 `retnx` ) ( __is_var ( __wd m p l 1 ) k ) } {}
+    ? == nw 4 {
+        ? ! & | ( __eq w0 `let` ) ( __eq w0 `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) ( __is_var ( __wd m p l 3 ) k ) { ^ F } {}
+        // (…but not a `: ~` cursor bound to it, `let j use vk` of a named
+        // mutable `j`: a borrow of it, as __rhs binds one, the option left
+        // whole)
+        : i dj ( __nid ( __wd m p l 1 ) )
+        : i kk ( __vkind m p k )
+        ^ ! & & & ( __eq w0 `let` ) == ( __vkind m p dj ) 1 != 0 & ( __vflags_raw m p dj ) 1 | == kk 0 == kk 1
+    } {}
+    ? | < nw 5 ! & ( __eq w0 `let` ) ( __eq ( __wd m p l 2 ) `agg` ) { ^ F } {}
+    : i n ( __pcount ( __wd m p l 4 ) )
+    : ~ i hits 0
+    : ~ i j 0
+    ~ & < j n < + 5 j nw {
+        : s o ( __wd m p l + 5 j )
+        ? == ( __root_id o ) k {
+            ? ! ( __is_var o k ) { ^ F } {}
+            = hits + hits 1
+        } {}
+        = j + j 1
+    }
+    ^ == hits 1
+}
+
 // (AGORA-1304) Is variable `k` of function `p`, of a type that has
-// something to release (its `ty` line's drops start `1`), named by exactly
-// one statement but the `let` that binds it, and does that one move it
-// whole: into another binding (`let j use vk`, `assign vj use vk`; not a
-// `: ~` cursor `j`, which borrows it) or into an option's or a result's
-// literal (`let j agg T 1 vk`)? No `drop k`, no
-// other word `vk` or `vk/…`. (AGORA-1326) Or is the last statement naming
-// it a call handing it whole, once, to a parameter taken over (a `sink`),
-// and every statement before it a call lending it whole (__args_of), with
-// no `drop k`? nurlc moves such a payload out of its enum (its own slot,
-// its drop flag set down at the call), A2's match by value. (C.Elab's
+// something to release (its `ty` line's drops start `1`), taken over whole
+// by the last statement naming it: a move (__moves_whole), or (AGORA-1326) a
+// call handing it whole, once, to a parameter taken over (a `sink`); and is
+// every statement before it but the `let` that binds it a call lending it
+// whole (__args_of)? nurlc moves such a payload out of its enum (its own
+// slot, its drop flag set down there), A2's match by value. (C.Elab's
 // payloadTakenB.)
 @ __payload_taken TlMod m i p i k → b {
     : i ti ( core_ty_index . m ir ( __vtyd m p k `` ) )
     ? < ti 0 { ^ F } {}
     ? ! ( __sw ( string_data . ( vec_at [CoreTy] . . m ir tys ti ) drops ) `1` ) { ^ F } {}
     : i nl ( __nl m p )
-    : ~ i named 0
-    : ~ b moved F
-    // (AGORA-1326) the last statement naming it, and whether every one
-    // before it lends it whole to a call (__args_of): no list kept
+    // (the last statement naming it, and whether every one before it lends
+    // it whole to a call: no list kept)
     : ~ i last -1
-    : ~ b lent T
     : ~ i l 0
     ~ < l nl {
         : i nw ( __nw m p l )
@@ -1779,39 +1839,26 @@ $ `marks.nu`
             = j + j 1
         }
         ? hit {
-            = named + named 1
-            ? & lent >= last 0 { ? < ( __args_of m p k 0 last ) 1 { = lent F } {} } {}
+            ? >= last 0 { ? < ( __args_of m p k 0 last ) 1 { ^ F } {} } {}
             = last l
-            ? & & == nw 4 | ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 0 ) `assign` ) & ( __eq ( __wd m p l 2 ) `use` ) & ( __vref ( __wd m p l 3 ) ) == ( __pint_from ( __wd m p l 3 ) 1 ) k {
-                // (…but not a `: ~` cursor bound to it, `let j use vk` of a
-                // named mutable `j`: a borrow of it, as __rhs binds one, the
-                // option left whole)
-                : i dj ( __nid ( __wd m p l 1 ) )
-                : i kk ( __vkind m p k )
-                : b cur & & & ( __eq ( __wd m p l 0 ) `let` ) == ( __vkind m p dj ) 1 != 0 & ( __vflags_raw m p dj ) 1 | == kk 0 == kk 1
-                ? ! cur { = moved T } {}
-            } {}
-            ? & & >= nw 6 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `agg` ) & & ( __eq ( __wd m p l 3 ) `T` ) ( __eq ( __wd m p l 4 ) `1` ) & ( __vref ( __wd m p l 5 ) ) == ( __pint_from ( __wd m p l 5 ) 1 ) k { = moved T } {}
         } {}
         = l + l 1
     }
-    ? & == named 1 moved { ^ T } {}
-    // (AGORA-1326) the last a call handing it whole, once, to a parameter
-    // taken over (C.Elab's payloadTakenB, its `sunk`)
-    ? | < last 0 ! lent { ^ F } {}
-    ^ == ( __args_of m p k 1 last ) 1
+    ? < last 0 { ^ F } {}
+    ^ | ( __moves_whole m p k last ) == ( __args_of m p k 1 last ) 1
 }
 
 // (AGORA-1187) Is variable `k` of function `p` an option's or a result's
 // payload a match lends: bound by `let k payload vY T 0`, and not taken out
-// of its enum (__payload_taken)? (C.Elab's payloadLentB.)
+// of its enum (__payload_taken), which only a local's may be, no
+// parameter's? (C.Elab's payloadLentB.)
 @ __payload_lent TlMod m i p i k → b {
     : i nl ( __nl m p )
     : ~ i l 0
     ~ < l nl {
         ? & & == ( __nw m p l ) 6 ( __eq ( __wd m p l 0 ) `let` ) & == ( __nid ( __wd m p l 1 ) ) k ( __eq ( __wd m p l 2 ) `payload` ) {
             ? ! & & ( __eq ( __wd m p l 4 ) `T` ) ( __eq ( __wd m p l 5 ) `0` ) ( __vref ( __wd m p l 3 ) ) { ^ F } {}
-            ^ ! ( __payload_taken m p k )
+            ^ | < ( __pint_from ( __wd m p l 3 ) 1 ) ( __np m p ) ! ( __payload_taken m p k )
         } {}
         = l + l 1
     }
@@ -2136,10 +2183,12 @@ $ `marks.nu`
     // only through the library's functions (assumed stubs, which change it
     // in place through any share, as a cell's payload is changed), a copy is
     // a call the IR shows (`S_share`), and dropping the last share runs the
-    // library's code alone. The payload is not the program's to see: a
+    // library's code alone. (AGORA-1639: one two threads may use at once is a
+    // lock block's share, `__lib_share_ty`.) The payload is not the
+    // program's to see: a
     // number. A stub's result that views it stays refused (`__fn_stub`).
     // (`%Thread`, a number where the program spawns, is not taken.)
-    ? & ( __lib_state m t2 ) ! ( __eq t2 `%Thread` ) { ^ @ !String String { T ( string_from `(.cell .int)` ) } } {}
+    ? & ( __lib_state m t2 ) ! ( __eq t2 `%Thread` ) { ^ @ !String String { T ( __lib_share_ty m t2 ) } } {}
     ? ( __sw t2 `%Shared__` ) {
         // (AGORA-1187) the standard library's `Shared T` (stdlib/core/rcbox.nu:
         // a counted handle to one state that the library changes in place
@@ -2310,7 +2359,7 @@ $ `marks.nu`
 // (.cell .int))`: its result lends an element, the share itself? (C.Elab's
 // fnStubElab, `shareElem`.)
 @ __share_elem_read TlMod m i p s cty → b {
-    ? ! ( __eq cty `(.vec (.cell .int))` ) { ^ F } {}
+    ? ! ( __lib_share_vec cty ) { ^ F } {}
     ? ! ( __eq ( __file m p ) `stdlib/core/vec.nu` ) { ^ F } {}
     : s nm ( __name m p )
     ^ ( __sw nm `vec_get__` )
@@ -2333,9 +2382,9 @@ $ `marks.nu`
     : String lt \ ( __lean_ty m t ty )
     ? | | ( __eq ( string_data lt ) `.int` ) ( __eq ( string_data lt ) `(.vec .int)` ) ( __eq ( string_data lt ) `(.vec (.vec .int))` ) { ^ @ !String String { T lt } } {}
     ? & & . m threaded ( __in . m spawned q ) ( __sw ( string_data lt ) `(.lk ` ) { ^ @ !String String { T lt } } {}
-    ? ( __sw ( string_data lt ) `(.cell ` ) { ^ @ !String String { T lt } } {}
+    ? | ( __sw ( string_data lt ) `(.cell ` ) ( __lib_share ( string_data lt ) ) { ^ @ !String String { T lt } } {}
     // (AGORA-1187) …or a `Vec` of them (a `Vec Regex`)
-    ? ( __eq ( string_data lt ) `(.vec (.cell .int))` ) { ^ @ !String String { T lt } } {}
+    ? ( __lib_share_vec ( string_data lt ) ) { ^ @ !String String { T lt } } {}
     // (AGORA-1319) a closure of class `lent`: the literal's copy of it
     // (`Rhs.dup`, nurlc's `nurl_closure_clone`), moved into the environment
     ? & ( __sw ( string_data lt ) `(.fn [` ) ( __ew ( string_data lt ) `] .lent)` ) { ^ @ !String String { T lt } } {}
@@ -2514,6 +2563,7 @@ $ `marks.nu`
 }
 
 @ __pvar TlMod m TlSt t s op → !i String {
+    ? ( __sw op `g:` ) { ^ @ !i String { F ( __u m . t p ( string_data ( __f1 `a use of the global % that the translation does not cover` ( string_data ( __from op 2 ) ) ) ) ) } } {}
     ? ! ( __vref op ) { ^ @ !i String { F ( __u m . t p ( string_data ( __f1 `the place % where a variable is needed` op ) ) ) } } {}
     ^ @ !i String { T ( __var t ( __pint_from op 1 ) ) }
 }
@@ -2913,7 +2963,8 @@ $ `marks.nu`
             ? | < nw 4 ! ( __vref ( __wd m p l 3 ) ) { ^ F } {}
             : i y ( __pint_from ( __wd m p l 3 ) 1 )
             ? & == nw 6 ( __eq ( __wd m p l 2 ) `payload` ) {
-                : b t0 & ( __eq ( __wd m p l 4 ) `T` ) ( __eq ( __wd m p l 5 ) `0` )
+                : s vn ( __wd m p l 4 )
+                : b t0 & ( __eq ( __wd m p l 5 ) `0` ) | ( __eq vn `T` ) & ( __eq vn `F` ) ( __is_result ( __vtyd m p y `` ) )
                 ^ ! & & t0 >= y ( __np m p ) ( __payload_taken m p k )
             } {}
             ^ & & == nw 4 ( __eq ( __wd m p l 2 ) `use` ) ( __cursor m t k y )
@@ -3148,7 +3199,7 @@ $ `marks.nu`
     // C.Elab.operandP reads it the same way)
     ? | ( __eq op `c` ) ( __is_cnum op ) { ^ @ !String String { T ( string_from `.any` ) } } {}
     ? & ( __has op `/` ) has_pre {
-        : i x \ ( __field_temp m t op pre )
+        : i x \ ( __rd m t op pre )
         ^ @ !String String { T ( __f1 `(.var %)` ( string_data ( __ns x ) ) ) }
     } {}
     ? ( __vref op ) {
@@ -3731,9 +3782,13 @@ $ `marks.nu`
         ^ @ !String String { T ( __f1 `.getr %` ( string_data ( __ns x ) ) ) }
     } {}
     ? & ( __eq k `payload` ) & ( __eq ( __rw m t r off 2 ) `F` ) ( __eq ( __rw m t r off 3 ) `0` ) {
-        // a result's error, its first variant's payload, lent
+        // a result's error, its first variant's payload, lent; or taken
+        // out of a local binding's, as a `T` arm's is (`.takel`)
         ? & ( __vref w1 ) ( __is_result ( __vtyd m p ( __pint_from w1 1 ) `` ) ) {
             : i x \ ( __pvar m t w1 )
+            ? & & >= ( __pint_from w1 1 ) ( __np m p ) != dest ( __nil ) ( __payload_taken m p dest ) {
+                ^ @ !String String { T ( __f1 `.takel %` ( string_data ( __ns x ) ) ) }
+            } {}
             ^ @ !String String { T ( __f1 `.getl %` ( string_data ( __ns x ) ) ) }
         } {}
         // (AGORA-1187) an option's `None` arm: no value, but nurlc binds its
@@ -3752,7 +3807,7 @@ $ `marks.nu`
         // destructor value: the checker refuses any other); the values
         // layer has no such binding yet
         ? != dest ( __nil ) {
-            : String lt \ ( __lean_ty m t ( __vtyd m p dest `i64` ) )
+            : String lt ? ( __in . t slo dest ) \ ( __vlean m t dest ) \ ( __lean_ty m t ( __vtyd m p dest `i64` ) )
             ? ! ( __eq ( string_data lt ) `.int` ) {
                 // (AGORA-1187) a join of raw text whose every arm is a
                 // literal (__lit_join): a view of static text, in both
@@ -3799,28 +3854,18 @@ $ `marks.nu`
         ? g_tl_vals { ^ @ !String String { T ( __f1 `.text [.lit %]` ( string_data bs ) ) } } {}
         ^ @ !String String { T ( string_from `.new .int` ) }
     } {}
-    ? & ( __eq k `use` ) ( __in . t slp ( __place_id w1 ) ) {
-        // (AGORA-1187) a slice parameter of numbers: its length, or an
-        // element read bounds-checked at an index the IR does not carry
-        // (__slice_param_ok)
-        : i y ( __var t ( __place_id w1 ) )
-        ? ( __ew w1 `/length` ) { ^ @ !String String { T ( __f1 `.expr (.slen %)` ( string_data ( __ns y ) ) ) } } {}
-        // (the values mode has no read of a view's element, `.sat`: not
-        // translated there)
-        ? g_tl_vals { ^ @ !String String { F ( __u m p `an element read of a slice parameter (values)` ) } } {}
-        ^ @ !String String { T ( __f1 `.sat % .any` ( string_data ( __ns y ) ) ) }
-    } {}
-    ? & & ( __eq k `use` ) ( __ew w1 `/length` ) ( __in . t slo ( __place_id w1 ) ) {
-        // (AGORA-1187) a slice literal's length: its buffer's
-        : i y ( __var t ( __place_id w1 ) )
-        ^ @ !String String { T ( __f1 `.expr (.len %)` ( string_data ( __ns y ) ) ) }
-    } {}
-    ? & & ( __eq k `use` ) ( __ew w1 `/*` ) ( __in . t slo ( __place_id w1 ) ) {
-        // (AGORA-1187) an element of a slice literal's buffer, a number:
-        // read bounds-checked at an index the IR does not carry
-        // (__slice_lits)
-        : i y \ ( __pvar m t ( string_data ( __sl w1 0 -2 ) ) )
-        ^ @ !String String { T ( __f1 `.at % .any` ( string_data ( __ns y ) ) ) }
+    ? ( __eq k `use` ) {
+        // (AGORA-1187) a number read out of a slice (__slice_num_rhs); the
+        // values mode has no read of a view's element, `.sat`: not
+        // translated there
+        : String nr ( __slice_num_rhs t w1 )
+        ? > ( string_len nr ) 0 {
+            ? & g_tl_vals ( __sw ( string_data nr ) `.sat` ) { ^ @ !String String { F ( __u m p `an element read of a slice parameter (values)` ) } } {}
+            ^ @ !String String { T nr }
+        } {}
+        // (AGORA-1639) a global set at start: a share of its own
+        : String gr ( __glob_rhs m t w1 )
+        ? > ( string_len gr ) 0 { ^ @ !String String { T gr } } {}
     } {}
     ? & ( __eq k `use` ) ( __has w1 `/` ) {
         // a field's value: an integer is read through the pairs; an owning
@@ -4002,6 +4047,16 @@ $ `marks.nu`
             = j + j 1
         }
         ? < n 2 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `struct of % field(s)` ( string_data ( __ns n ) ) ) ) ) } } {}
+        // (AGORA-1644) the last fields a literal leaves out are zero:
+        // numbers of its own; any other left out is not translated
+        ? >= dfs 0 {
+            : i nf ( __nf m dfs )
+            ~ < j nf {
+                ? ! ( __int_ty ( __fty m dfs j ) ) { ^ @ !String String { F ( __u m p `a literal that leaves out a field that is no number` ) } } {}
+                ( vec_push [i] vs ( __lit_temp t ) )
+                = j + j 1
+            }
+        } {}
         : i nv ( vec_len [i] vs )
         : ~ i acc ( vec_at [i] vs - nv 1 )
         : ~ i q - nv 2
@@ -5142,6 +5197,9 @@ $ `marks.nu`
 // checks that read no line first, then the cursor's binding, then the
 // literal's use.)
 @ __field_var TlMod m inout TlSt t s op i dest → !i String {
+    // (AGORA-1639: a global set at start, a share of its own)
+    : String gr ( __glob_rhs m t op )
+    ? > ( string_len gr ) 0 { ^ @ !i String { T ( __glob_temp t gr ) } } {}
     : i x \ ( __pvar m t op )
     : i p . t p
     : i y ( __pint_from op 1 )
@@ -5181,15 +5239,71 @@ $ `marks.nu`
     ^ @ !i String { T c }
 }
 
+// (AGORA-1639) The read of a module global set at start (`g:<name>` of an
+// `init` line, the lines numbered in order): `.glob g t`, a new share of
+// what it holds (A3.6); "" for any other operand. (C.Elab's globAt.)
+@ __glob_rhs TlMod m inout TlSt t s op → String {
+    ? | ! ( __sw op `g:` ) g_tl_vals { ^ ( string_new ) } {}
+    : ~ i k 0
+    ~ < k ( vec_len [CoreInit] . . m ir inits ) {
+        : CoreInit gi ( vec_at [CoreInit] . . m ir inits k )
+        ? ( __eq ( string_data . gi global ) ( string_data ( __from op 2 ) ) ) {
+            ?? ( __lean_ty m t ( string_data . gi ty ) ) {
+                T ty → { ^ ( __f2 `.glob % %` ( string_data ( __ns k ) ) ( string_data ty ) ) }
+                F _ → { ^ ( string_new ) }
+            }
+        } {}
+        = k + k 1
+    }
+    ^ ( string_new )
+}
+
+// That read as a temporary, bound around the statement that consumes it, as
+// a literal's is (C.Elab's globTemp).
+@ __glob_temp inout TlSt t String rhs → i {
+    : i x ( __lit_temp t )
+    ( vec_push [i] . t glv x )
+    ( vec_push [String] . t glr rhs )
+    ^ x
+}
+
 @ __argvar TlMod m inout TlSt t s op → !i String {
     ? ( __eq op `c` ) { ^ @ !i String { T ( __lit_temp t ) } } {}
+    : String gr ( __glob_rhs m t op )
+    ? > ( string_len gr ) 0 { ^ @ !i String { T ( __glob_temp t gr ) } } {}
     ^ ( __pvar m t op )
+}
+
+// (AGORA-1187, AGORA-1573) The right-hand side that reads the number `op`
+// out of a slice: the length of an owned one's buffer (`t.slo`) or of the
+// view a parameter is (`t.slp`), or an element, bounds-checked at an index
+// the IR does not carry, or carries (`v3/#1`) and the term does not; "" for
+// any other operand. (C.Elab's sliceNumR.)
+@ __slice_num_rhs TlSt t s op → String {
+    ? ! ( __has op `/` ) { ^ ( string_new ) } {}
+    : i k ( __place_id op )
+    : b own ( __in . t slo k )
+    ? ! | own ( __in . t slp k ) { ^ ( string_new ) } {}
+    : String y ( __ns ( __var t k ) )
+    ? ( __eq ( string_data ( __from op ( nurl_str_find op `/` ) ) ) `/length` ) { ^ ( __f1 ? own `.expr (.len %)` `.expr (.slen %)` ( string_data y ) ) } {}
+    ? ! ( __slice_elt op k ) { ^ ( string_new ) } {}
+    ^ ( __f1 ? own `.at % .any` `.sat % .any` ( string_data y ) )
 }
 
 // rd: an argument the call only reads: a field (`v3/name`) read through
 // the pairs into a temporary of `fpre`, or a whole variable.
 @ __rd TlMod m inout TlSt t s op Pre fpre → !i String {
+    // (AGORA-1573: a number read out of a slice)
+    : String nr ( __slice_num_rhs t op )
+    ? & > ( string_len nr ) 0 ! g_tl_vals {
+        : i x ( __fresh t )
+        ( __pre_add fpre x ( string_data nr ) )
+        ^ @ !i String { T x }
+    } {}
     ? ( __has op `/` ) { ^ ( __field_temp m t op fpre ) } {}
+    // (AGORA-1639: a global set at start, a share of its own)
+    : String gr ( __glob_rhs m t op )
+    ? > ( string_len gr ) 0 { ^ @ !i String { T ( __glob_temp t gr ) } } {}
     ^ ( __pvar m t op )
 }
 
@@ -5236,6 +5350,66 @@ $ `marks.nu`
     ? | | | ( __eq f `canvas_sleep` ) ( __eq f `audio_bin` ) ( __eq f `audio_freq_of` ) ( __eq f `audio_is_silent` ) { ^ 1 } {}
     ? ( __eq f `audio_out_open` ) { ^ 2 } {}
     ^ -1
+}
+
+// The host by number (AGORA-1615: stdlib/std/hostio.nu over the C runtime's
+// table of sockets and files): what its operands are, one letter each after
+// a `=`: `n` a number, `t` a text it reads, `r` a Vec of numbers it reads,
+// `w` one whose elements it writes over, its length unchanged. `` for any
+// other function. The host keeps nothing of them. (C.Elab's `hostCallB`,
+// the rows of B.summaryTable.)
+@ __host_call s f → s {
+    ? ! ( __sw f `host_` ) { ^ `` } {}
+    ? ( __eq f `host_udp_open` ) { ^ `=tnn` } {}
+    ? ( __eq f `host_tcp_open` ) { ^ `=tnn` } {}
+    ? ( __eq f `host_port` ) { ^ `=n` } {}
+    ? ( __eq f `host_udp_recv` ) { ^ `=nwnww` } {}
+    ? ( __eq f `host_udp_reply` ) { ^ `=nrr` } {}
+    ? ( __eq f `host_accept` ) { ^ `=nw` } {}
+    ? ( __eq f `host_file_open` ) { ^ `=t` } {}
+    ? ( __eq f `host_read` ) { ^ `=nwnn` } {}
+    ? ( __eq f `host_write` ) { ^ `=nrnn` } {}
+    ? ( __eq f `host_close` ) { ^ `=n` } {}
+    ? ( __eq f `host_poll` ) { ^ `=rwnn` } {}
+    ? ( __eq f `host_catch_signals` ) { ^ `=` } {}
+    ? ( __eq f `host_signal` ) { ^ `=` } {}
+    ? ( __eq f `host_run_as` ) { ^ `=t` } {}
+    ? ( __eq f `host_random` ) { ^ `=` } {}
+    ^ ``
+}
+
+// Does the host write over a Vec of the call `f`'s?
+@ __host_fills s f → b { ^ > ( nurl_str_find ( __host_call f ) `w` ) 0 }
+
+// A host call's operands from `j` on, in order, then `rest`: a number read;
+// a text's or a Vec's length read, checked live; a Vec changed through a
+// borrow, an element of it any number (as `vec_set`'s). (C.Elab's
+// `hostArgsS`, its fresh variables in the same order.)
+@ __host_args TlMod m inout TlSt t s f s kinds i r i off i n i j s rest Pre fpre → !String String {
+    ? >= j n { ^ ( __ok ( string_from rest ) ) } {}
+    : ( Slice u ) kv ( slice_of_str kinds )
+    : i kd ( slice_byte kv + j 1 )
+    : s o ( __opw m t r off 3 n j )
+    ? & ( __isc o ) | == kd 110 == kd 116 { ^ ( __host_args m t f kinds r off n + j 1 rest fpre ) } {}
+    ? == kd 110 {
+        : Pre pre ( __pre_new )
+        : String e \ ( __operand m t o T pre )
+        : i y ( __fresh t )
+        : String st \ ( __host_args m t f kinds r off n + j 1 rest fpre )
+        : String lt ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data e ) ( string_data st ) )
+        ^ ( __ok ( __wrap pre ( string_data lt ) ) )
+    } {}
+    ? == kd 119 {
+        : i c ( __lit_temp t )
+        : i y \ ( __rd m t o fpre )
+        : String ed ( __edit_through t y ( string_data ( __f1 `(.set .any %)` ( string_data ( __ns c ) ) ) ) ( __own_fresh m . t p o ) )
+        : String st \ ( __host_args m t f kinds r off n + j 1 rest fpre )
+        ^ ( __ok ( __seq ( string_data ed ) ( string_data st ) ) )
+    } {}
+    : i tt ( __fresh t )
+    : String e \ ( __read m t f o fpre )
+    : String st \ ( __host_args m t f kinds r off n + j 1 rest fpre )
+    ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) ) )
 }
 
 // A framebuffer or a block of samples handed to the host for the call
@@ -5699,6 +5873,14 @@ $ `marks.nu`
         ? == x ( __nil ) { ^ ( __ok ( string_from rest ) ) } {}
         ^ ( __ok ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) )
     } {}
+    : s hk ( __host_call f )
+    ? & > ( nurl_str_len hk ) 0 == n - ( nurl_str_len hk ) 1 {
+        // (AGORA-1615) a call of the host by number: what it does with each
+        // operand, then a number the model does not track
+        ? g_tl_vals { ^ @ !String String { F ( __u m p ( string_data ( __f1 `% (values)` f ) ) ) } } {}
+        : String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        ^ ( __host_args m t f hk r off n 0 ( string_data st ) fpre )
+    } {}
     ? | == n ( __host_num f ) & ( __eq f `canvas_open` ) == n 2 {
         // (AGORA-1187) a host call: the reads of its numbers, in order, then
         // a number the model does not track; canvas_open's a fresh Vec of
@@ -6037,11 +6219,12 @@ $ `marks.nu`
         // nurlc's copy hook makes one where it does not move it
         // (__nurl_cloneif_T); where it moves it, the enum's drop releases
         // the one A2 left there, the same count (C.Elab's vec_push rule)
-        ? & & ( __eq ( string_data el ) `(.cell .int)` ) ( __vref yop ) ( __payload_lent m p ( __pint_from yop 1 ) ) {
+        ? & & ( __lib_share ( string_data el ) ) ( __vref yop ) ( __payload_lent m p ( __pint_from yop 1 ) ) {
             : i cv ( __fresh t )
             : String cs ( __ns cv )
             : String inner ( __seq ( string_data ( __f2 pfm ( string_data vs ) ( string_data cs ) ) ) rest )
-            ^ ( __ok ( __f3 `(.letv % (.cellClone %) %)` ( string_data cs ) ( string_data ( __ns y ) ) ( string_data inner ) ) )
+            : s cfm ? ( __eq ( string_data el ) `(.lk .int)` ) `(.letv % (.lockClone %) %)` `(.letv % (.cellClone %) %)`
+            ^ ( __ok ( __f3 cfm ( string_data cs ) ( string_data ( __ns y ) ) ( string_data inner ) ) )
         } {}
         ? ( __eq ( string_data el ) `(.slice .int)` ) {
             // a raw string pushed where it is held in a value: the Vec keeps
@@ -6444,14 +6627,12 @@ $ `marks.nu`
 
 // (AGORA-1187) A slice parameter of numbers (`[i src`, `{ T*, i64 }`)
 // that function `q` takes lent (no `sink`, no `inout`) and only reads: its
-// length (`let x use vj/length`) or an element into a number (`let x use
-// vj/*`, bounds-checked as nurlc checks it). A view, A2's `.slice .int`.
+// length or an element (__slice_num_read), bounds-checked as nurlc checks
+// it, or a loop over it. A view, A2's `.slice .int`.
 @ __slice_param_ok TlMod m i q i j → b {
     ? | >= j ( __np m q ) ! ( __vhas m q j ) { ^ F } {}
     ? | != ( __vkind m q j ) 0 ! ( __num_slice_ty m ( __vty m q j ) ) { ^ F } {}
     ? != 0 & ( __vflags m q j ) 6 { ^ F } {}
-    : String vlen ( __f1 `v%/length` ( string_data ( __ns j ) ) )
-    : String vel ( __f1 `v%/*` ( string_data ( __ns j ) ) )
     : i nl ( __nl m q )
     : ~ i l 0
     ~ < l nl {
@@ -6460,13 +6641,10 @@ $ `marks.nu`
         ~ < k nw {
             : s w ( __wd m q l k )
             ? | ( __is_var w j ) ( __is_place_under w j ) {
-                ? ! & & == nw 4 == k 3 & ( __eq ( __wd m q l 0 ) `let` ) ( __eq ( __wd m q l 2 ) `use` ) { ^ F } {}
-                ? ! | ( __eq w ( string_data vlen ) ) ( __eq w ( string_data vel ) ) { ^ F } {}
-                : s xw ( __wd m q l 1 )
-                ? ! ( __isdig xw ) { ^ F } {}
-                : i x ( __pint xw )
-                ? | ! ( __is_id xw x ) ! ( __vhas m q x ) { ^ F } {}
-                ? ! ( __num_el m ( __vty m q x ) ) { ^ F } {}
+                // (AGORA-1573: a loop over it, `foreach x vj`)
+                ? ! & & == nw 3 == k 2 & ( __eq ( __wd m q l 0 ) `foreach` ) ( __is_var w j ) {
+                    ? ! ( __slice_num_read m q l k j ) { ^ F } {}
+                } {}
             } {}
             = k + k 1
         }
@@ -6522,6 +6700,224 @@ $ `marks.nu`
     ^ out
 }
 
+// (AGORA-1573) Is `w` an element of the slice variable `b`: `v<b>/*`, or at
+// a literal index, `v<b>/#k`? (C.Elab's slicePlaceB, but for the length.)
+@ __slice_elt s w i b → b {
+    ? ! ( __is_place_under w b ) { ^ F } {}
+    : String f ( __from w + 1 ( nurl_str_find w `/` ) )
+    ^ | ( __eq ( string_data f ) `*` ) & ( __sw ( string_data f ) `#` ) ( __isdig ( string_data ( __from ( string_data f ) 1 ) ) )
+}
+
+// (AGORA-1573) Is `w`, what an `assign` stores into, a number of the
+// function's: a variable of a number type, or an element of a slice of
+// numbers? (C.Elab's numDstB.)
+@ __num_dst TlMod m i p s w → b {
+    : i x ( __var_id w )
+    ? >= x 0 { ^ & ( __vhas m p x ) ( __num_el m ( __vty m p x ) ) } {}
+    : i y ( __place_id w )
+    ^ & & >= y 0 ( __slice_elt w y ) ( __num_slice_ty m ( __vtyd m p y `` ) )
+}
+
+// (AGORA-1573) Is word `j` of line `l` a number of the slice of numbers
+// `b`: its length `v<b>/length` or an element, read where a number goes
+// (bound or given to one, computed with, handed to a call, or handed back),
+// or an element given one? (C.Elab's sliceNumLine.)
+@ __slice_num_read TlMod m i p i l i j i b → b {
+    : s w ( __wd m p l j )
+    ? ! ( __is_place_under w b ) { ^ F } {}
+    : b elt ( __slice_elt w b )
+    ? ! | elt ( __ew w `/length` ) { ^ F } {}
+    : i nw ( __nw m p l )
+    : s w0 ( __wd m p l 0 )
+    : s w1 ( __wd m p l 1 )
+    ? & == nw 2 | ( __eq w0 `ret` ) ( __eq w0 `retnx` ) { ^ T } {}
+    ? < nw 4 { ^ F } {}
+    : s w2 ( __wd m p l 2 )
+    ? & & ( __eq w0 `eval` ) ( __eq w1 `scalar` ) >= j 3 { ^ T } {}
+    ? & & ( __eq w0 `eval` ) ( __eq w1 `call` ) >= j 4 { ^ T } {}
+    ? & & ( __eq w0 `let` ) ( __eq w2 `call` ) >= j 5 { ^ T } {}
+    : b asg ( __eq w0 `assign` )
+    ? ! | asg ( __eq w0 `let` ) { ^ F } {}
+    ? & asg ! ( __num_dst m p w1 ) { ^ F } {}
+    : b sca & ( __eq w2 `scalar` ) >= nw 5
+    ? ! | sca & ( __eq w2 `use` ) == nw 4 { ^ F } {}
+    ? == j 1 { ^ & asg elt } {}
+    ? sca { ^ >= j 4 } {}
+    ? asg { ^ T } {}
+    : i x ? ( __isdig w1 ) ( __pint w1 ) -1
+    ^ & & >= x 0 ( __vhas m p x ) ( __num_el m ( __vty m p x ) )
+}
+
+// (AGORA-1187, AGORA-1573) Is word `j` of line `l`, the variable `b` or a
+// place under it, a use of an owned slice that leaves it where it is: a loop
+// over it, a view of it handed to a function that only reads it, a copy of
+// it made for a struct's field, or, of numbers (`num`), its length or an
+// element read into a number? (C.Elab's sliceReadLine.)
+@ __slice_read_ok TlMod m i p i l i j i b b num → b {
+    : i nw ( __nw m p l )
+    : s w ( __wd m p l j )
+    // (a loop over it: `foreach x vb`)
+    : ~ b each & & == nw 3 == j 2 & ( __eq ( __wd m p l 0 ) `foreach` ) ( __is_var w b )
+    // (AGORA-1187: handed whole to a slice parameter of numbers of
+    // a function of the program's own that only reads it, a view
+    // of it: `__view_param`, __slice_param_ok)
+    // (AGORA-1187: given to a struct literal of the program's own
+    // as a field of a slice of numbers, which nurlc copies it into:
+    // `let x agg - n … vb …`, __field_var)
+    ? & & & ! each ( __is_var w b ) > nw 4 & & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `agg` ) ( __eq ( __wd m p l 3 ) `-` ) {
+        : s dw ( __wd m p l 1 )
+        : i dx ? ( __isdig dw ) ( __pint dw ) -1
+        : i dfs ? & >= dx 0 ( __vhas m p dx ) ( __sfields m ( __vty m p dx ) ) -1
+        : i fj - j 5
+        ? & & & >= dfs 0 >= ( __nf m dfs ) 2 & >= fj 0 < fj ( __nf m dfs ) ! ( __lib_ty m ( __vty m p dx ) ) {
+            ? ( __num_slice_ty m ( __fty m dfs fj ) ) { = each T } {}
+        } {}
+    } {}
+    ? & ! each ( __is_var w b ) {
+        : ~ i c0 -1
+        : ~ i fq -1
+        ? & > nw 3 & ( __eq ( __wd m p l 0 ) `eval` ) ( __eq ( __wd m p l 1 ) `call` ) { = c0 4 = fq ( __mget . m names ( __wd m p l 2 ) ) } {}
+        ? & > nw 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `call` ) { = c0 5 = fq ( __mget . m names ( __wd m p l 3 ) ) } {}
+        ? & & >= c0 0 >= fq 0 >= j c0 {
+            ? & ! ( __sw ( __file m fq ) `stdlib/` ) & ( __num_slice_ty m ( __vtyd m fq - j c0 `` ) ) ( __view_param m fq - j c0 ) { = each T } {}
+        } {}
+    } {}
+    // (its length or an element, a number)
+    ^ | each & num ( __slice_num_read m p l j b )
+}
+
+// (AGORA-1573) Does a call of `f` hand back a slice of numbers of its own: a
+// function of the program's, its result such a slice, which nurlc marks
+// owned (`ret_owned`; a lent one names what it views)? (C.Elab's
+// ownSliceCall.)
+@ __own_slice_call TlMod m s f → b {
+    : i fq ( __mget . m names f )
+    ? < fq 0 { ^ F } {}
+    ^ & & & ( __num_slice_ty m ( __ret m fq ) ) ( __shas m f `ret_owned` ) ! ( __borrowed m f ) ! ( __sw ( __file m fq ) `stdlib/` )
+}
+
+// (AGORA-1573) Is parameter `j` of function `q` a slice of numbers it takes
+// over: declared `sink`, in no closure's code? (C.Elab's sinkSliceP.)
+@ __sink_slice TlMod m i q i j → b {
+    ^ & & & < j ( __np m q ) == & ( __vflags m q j ) 6 4 ( __num_slice_ty m ( __vtyd m q j `` ) ) ! ( __sw ( __name m q ) `__closure_` )
+}
+
+// (AGORA-1573) The slices of numbers function `p` owns beyond the literals
+// __slice_lits takes: each a local bound once, by a literal, by a call that
+// hands back its own (__own_slice_call) or from a temporary of those, or a
+// `sink` parameter, whose every use is one the term has: a read
+// (__slice_read_ok), a move into the binding, into a `sink` parameter
+// (__sink_slice) or into the result, or a new value given to it. One use of
+// another kind leaves the variable, and all it is bound from, untranslated.
+// (C.Elab's sliceOwned.)
+@ __slice_owned TlMod m i p ( Vec i ) lits → ( Vec i ) {
+    : ~ ( Vec i ) c ( vec_new [i] )
+    ? ( __sw ( __name m p ) `__closure_` ) { ^ c } {}
+    : ( Vec i ) ids ( __ids_sorted m p )
+    : i n ( vec_len [i] ids )
+    : ~ i q 0
+    ~ < q n {
+        : i k ( vec_at [i] ids q )
+        ? & & & ( __num_slice_ty m ( __vty m p k ) ) ! ( __in lits k ) != ( __vkind m p k ) 3 | != ( __vkind m p k ) 0 ( __sink_slice m p k ) {
+            ( vec_push [i] c k )
+        } {}
+        = q + q 1
+    }
+    : ~ b again > ( vec_len [i] c ) 0
+    ~ again {
+        = again F
+        : ( Vec i ) d ( vec_new [i] )
+        = q 0
+        ~ < q ( vec_len [i] c ) {
+            ? ( __slice_owned_ok m p ( vec_at [i] c q ) c ) { ( vec_push [i] d ( vec_at [i] c q ) ) } { = again T }
+            = q + q 1
+        }
+        = c d
+    }
+    ^ c
+}
+
+// (AGORA-1573) Is the named slice `k`, given to a join's temporary at line
+// `l`, named by no later line but another arm's of the same join? The join
+// takes it over then; one named again is lent to it, which the term does
+// not say. (In C.Elab's sliceOwnedLines.)
+@ __slice_last TlMod m i p i l i k → b {
+    : i nl ( __nl m p )
+    : ~ i q + l 1
+    ~ < q nl {
+        : i nw ( __nw m p q )
+        : b arm & & == nw 4 ( __eq ( __wd m p q 0 ) `assign` ) & ( __is_var ( __wd m p q 3 ) k ) ( __eq ( __wd m p q 1 ) ( __wd m p l 1 ) )
+        ? ! arm {
+            : ~ i j 1
+            ~ < j nw {
+                : s w ( __wd m p q j )
+                ? | ( __is_var w k ) ( __is_place_under w k ) { ^ F } {}
+                = j + j 1
+            }
+        } {}
+        = q + q 1
+    }
+    ^ T
+}
+
+// (AGORA-1573) Does the term have each use of the slice `k`, `c` the slices
+// taken so far (__slice_owned): where it comes from, its reads, and the one
+// move that ends it? (C.Elab's sliceOwnedLines.)
+@ __slice_owned_ok TlMod m i p i k ( Vec i ) c → b {
+    : b par == ( __vkind m p k ) 0
+    : i nl ( __nl m p )
+    : ~ i nlet 0
+    : ~ i l 0
+    ~ < l nl {
+        : i nw ( __nw m p l )
+        : s w0 ( __wd m p l 0 )
+        : b islet & > nw 3 ( __eq w0 `let` )
+        ? & & > nw 1 ( __eq w0 `let` ) ( __is_id ( __wd m p l 1 ) k ) {
+            // where it comes from
+            = nlet + nlet 1
+            : b join & & == nw 3 ( __eq ( __wd m p l 2 ) `none` ) == ( __vkind m p k ) 2
+            ? & ! join < nw 4 { ^ F } {}
+            : s w2 ( __wd m p l 2 )
+            // (the temporary a value join gives each arm's value)
+            : s w3 ? join `` ( __wd m p l 3 )
+            ? ! | | & ( __eq w2 `agg` ) ( __eq w3 `-` ) & ( __eq w2 `call` ) ( __own_slice_call m w3 )
+            | join & & ( __eq w2 `use` ) ( __in c ( __var_id w3 ) ) == ( __vkind m p ( __var_id w3 ) ) 2 { ^ F } {}
+        } {}
+        : ~ i j 1
+        ~ < j nw {
+            : s w ( __wd m p l j )
+            ? | ( __is_var w k ) ( __is_place_under w k ) {
+                : ~ b ok ( __slice_read_ok m p l j k T )
+                ? & ! ok ( __is_var w k ) {
+                    // moved: into the binding, the result, or a parameter
+                    // taken over; or given a new value
+                    ? & & & islet == nw 4 == j 3 ( __eq ( __wd m p l 2 ) `use` ) {
+                        = ok & == ( __vkind m p k ) 2 ( __in c ( __pint ( __wd m p l 1 ) ) )
+                    } {}
+                    ? & & == nw 2 | ( __eq w0 `ret` ) ( __eq w0 `retnx` ) ( __own_slice_call m ( __name m p ) ) { = ok T } {}
+                    ? & & & == nw 4 == j 1 ( __eq w0 `assign` ) ( __eq ( __wd m p l 2 ) `use` ) {
+                        : i y ( __var_id ( __wd m p l 3 ) )
+                        = ok & & ! par ( __in c y ) | == ( __vkind m p y ) 2 == ( __vkind m p k ) 2
+                    } {}
+                    ? & & & == nw 4 == j 3 ( __eq w0 `assign` ) ( __eq ( __wd m p l 2 ) `use` ) {
+                        : i x ( __var_id ( __wd m p l 1 ) )
+                        = ok & ( __in c x ) | == ( __vkind m p k ) 2 & == ( __vkind m p x ) 2 ( __slice_last m p l k )
+                    } {}
+                    : ~ i c0 -1
+                    : ~ i fq -1
+                    ? & > nw 3 & ( __eq w0 `eval` ) ( __eq ( __wd m p l 1 ) `call` ) { = c0 4 = fq ( __mget . m names ( __wd m p l 2 ) ) } {}
+                    ? & > nw 4 & islet ( __eq ( __wd m p l 2 ) `call` ) { = c0 5 = fq ( __mget . m names ( __wd m p l 3 ) ) } {}
+                    ? & & >= c0 0 >= fq 0 >= j c0 { = ok ( __sink_slice m fq - j c0 ) } {}
+                } {}
+                ? ! ok { ^ F } {}
+            } {}
+            = j + j 1
+        }
+        = l + l 1
+    }
+    ^ == nlet ? par 0 1
+}
+
 // The binding the slice literal's temporary `a` moves into, where it is
 // the only use of either but the binding's reads (above): a `foreach` over
 // it, and, of numbers (`num`), an element read into a number; -1 else.
@@ -6563,43 +6959,7 @@ $ `marks.nu`
         ~ < j nw {
             : s w ( __wd m p l j )
             ? | ( __is_var w b ) ( __is_place_under w b ) {
-                // (a loop over it: `foreach x vb`)
-                : ~ b each & & == nw 3 == j 2 & ( __eq ( __wd m p l 0 ) `foreach` ) ( __is_var w b )
-                // (AGORA-1187: handed whole to a slice parameter of numbers of
-                // a function of the program's own that only reads it, a view
-                // of it: `__view_param`, __slice_param_ok)
-                // (AGORA-1187: given to a struct literal of the program's own
-                // as a field of a slice of numbers, which nurlc copies it into:
-                // `let x agg - n … vb …`, __field_var)
-                ? & & & ! each ( __is_var w b ) > nw 4 & & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `agg` ) ( __eq ( __wd m p l 3 ) `-` ) {
-                    : s dw ( __wd m p l 1 )
-                    : i dx ? ( __isdig dw ) ( __pint dw ) -1
-                    : i dfs ? & >= dx 0 ( __vhas m p dx ) ( __sfields m ( __vty m p dx ) ) -1
-                    : i fj - j 5
-                    ? & & & >= dfs 0 >= ( __nf m dfs ) 2 & >= fj 0 < fj ( __nf m dfs ) ! ( __lib_ty m ( __vty m p dx ) ) {
-                        ? ( __num_slice_ty m ( __fty m dfs fj ) ) { = each T } {}
-                    } {}
-                } {}
-                ? & ! each ( __is_var w b ) {
-                    : ~ i c0 -1
-                    : ~ i fq -1
-                    ? & > nw 3 & ( __eq ( __wd m p l 0 ) `eval` ) ( __eq ( __wd m p l 1 ) `call` ) { = c0 4 = fq ( __mget . m names ( __wd m p l 2 ) ) } {}
-                    ? & > nw 4 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `call` ) { = c0 5 = fq ( __mget . m names ( __wd m p l 3 ) ) } {}
-                    ? & & >= c0 0 >= fq 0 >= j c0 {
-                        ? & ! ( __sw ( __file m fq ) `stdlib/` ) & ( __num_slice_ty m ( __vtyd m fq - j c0 `` ) ) ( __view_param m fq - j c0 ) { = each T } {}
-                    } {}
-                } {}
-                // (its length, `let x use vb/length`, or an element read into
-                // a number, `let x use vb/*`)
-                ? & ! each ! & & & num == nw 4 == j 3 & ( __eq ( __wd m p l 0 ) `let` ) ( __eq ( __wd m p l 2 ) `use` ) { ^ -1 } {}
-                ? ! each {
-                    ? ! | ( __eq w ( string_data ( __f1 `v%/*` ( string_data ( __ns b ) ) ) ) ) ( __eq w ( string_data ( __f1 `v%/length` ( string_data ( __ns b ) ) ) ) ) { ^ -1 } {}
-                    : s xw ( __wd m p l 1 )
-                    ? ! ( __isdig xw ) { ^ -1 } {}
-                    : i x ( __pint xw )
-                    ? | ! ( __is_id xw x ) ! ( __vhas m p x ) { ^ -1 } {}
-                    ? ! ( __num_el m ( __vty m p x ) ) { ^ -1 } {}
-                } {}
+                ? ! ( __slice_read_ok m p l j b num ) { ^ -1 } {}
             } {}
             = j + j 1
         }
@@ -6748,15 +7108,16 @@ $ `marks.nu`
 }
 
 // (AGORA-1105) lends_whole: does `f` hand back, on every call, a parameter
-// or a part of one, as a value of its own owning type (`ret_alias` with
-// `lkind`, no `retdyn`)? Such a result is a borrow in A2 (__fn_sig_init).
+// or a part of one, as a value of its own owning type (`ret_alias`, or,
+// AGORA-1664, `ret_borrow=1`, with `lkind`, no `retdyn`)? Such a result is a
+// borrow in A2 (__fn_sig_init).
 @ __lends_whole TlMod m s f → b {
-    ? ! ( __shas m f `ret_alias` ) { ^ F } {}
+    ? ! | ( __shas m f `ret_alias` ) ( __eq ( __sval m f `ret_borrow` `` ) `1` ) { ^ F } {}
     ? ( __borrowed m f ) { ^ F } {}
     ? ( __eq ( __sval m f `retdyn` `` ) `1` ) { ^ F } {}
     // (`retlend`: the result lends; a raw string handed through, `retpass`,
     // is not lent)
-    ? ! ( __shas m f `retlend` ) { ^ F } {}
+    ? ! | ( __shas m f `retlend` ) ( __eq ( __sval m f `ret_borrow` `` ) `1` ) { ^ F } {}
     ^ > ( nurl_str_len ( __sval m f `lkind` `` ) ) 0
 }
 
@@ -6996,12 +7357,17 @@ $ `marks.nu`
                 } {}
             }
         } {
-            ? ( __eq op `c` ) { = a ( __lit_temp t ) } {
+            // (AGORA-1639) a global set at start: a share of its own
+            : String ggr ( __glob_rhs m t op )
+            ? | ( __eq op `c` ) > ( string_len ggr ) 0 { = a ? ( __eq op `c` ) ( __lit_temp t ) ( __glob_temp t ggr ) } {
                 // (AGORA-1187) a field that holds a number: its projection,
                 // read where it is handed on; any other field is not
                 // translated (a part of a value handed on whole)
                 : ~ b numf F
-                ? ( __has op `/` ) {
+                // (AGORA-1573: or a number read out of a slice)
+                : b snum & ! g_tl_vals > ( string_len ( __slice_num_rhs t op ) ) 0
+                ? snum { = a \ ( __rd m t op fpre ) } {}
+                ? & ! snum ( __has op `/` ) {
                     : String fty \ ( __vty_place m t op )
                     : b fnum | ( __int_ty ( string_data fty ) ) & ( __scalar_enum m ( string_data fty ) ) ! ( __dtor_has m ( string_data fty ) )
                     // (AGORA-1187) any other field handed to a parameter the
@@ -7730,17 +8096,20 @@ $ `marks.nu`
         // `foreach x v … end` over a Vec: the loop holds a borrow of the
         // container for its whole run (a view of it), and lends each
         // element through it (`sat`); an index counts up, stepped before
-        // the body so `continue` keeps it; the blocks as `loop`'s
+        // the body so `continue` keeps it; the blocks as `loop`'s (the
+        // value layer has no read of a view's element, so no such loop)
+        ? g_tl_vals { ^ @ !b String { F ( __u m p `foreach (values)` ) } } {}
         : i k ( __block_of m p ls + a 1 b )
         ( __need m p r0 3 )
         : s xs h2
         : i xid ? ( __isdig_from xs 1 ) ( __pint_from xs 1 ) -1
         // (AGORA-1187: or a slice literal's buffer, __slice_lits)
         : b slit & >= xid 0 ( __in . t slo xid )
-        ? & ! slit ! ( __sw ( __vtyd m p xid `` ) `%Vec__` ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `foreach over %` xs ) ) ) } } {}
+        ? & & ! slit ! & >= xid 0 ( __in . t slp xid ) ! ( __sw ( __vtyd m p xid `` ) `%Vec__` ) { ^ @ !b String { F ( __u m p ( string_data ( __f1 `foreach over %` xs ) ) ) } } {}
         : ~ String lt ( string_new )
-        ? slit { = lt \ ( __vlean m t xid ) } { = lt \ ( __lean_ty m t ( __vty m p xid ) ) }
-        ? ( __has ( string_data lt ) `(.slice` ) { ^ @ !b String { F ( __u m p `foreach over a Vec of views` ) } } {}
+        : b spar & >= xid 0 ( __in . t slp xid )
+        ? | slit spar { = lt \ ( __vlean m t xid ) } { = lt \ ( __lean_ty m t ( __vty m p xid ) ) }
+        ? & ! spar ( __has ( string_data lt ) `(.slice` ) { ^ @ !b String { F ( __u m p `foreach over a Vec of views` ) } } {}
         : i v \ ( __pvar m t xs )
         : i x ( __var t ( __pint h1 ) )
         : i ix ( __fresh t )
@@ -8127,44 +8496,50 @@ $ `marks.nu`
         : String rs ( __ns . t rslot )
         : ~ String asg ( string_new )
         : ~ b int_ F
-        ? & ! ( __eq h1 `c` ) ! ( __eq h1 `-` ) { = int_ \ ( __is_int m t h1 ) } {}
-        ? & ( __eq h1 `c` ) ( __eq ( string_data . t res_ty ) `(.slice .int)` ) {
-            // AGORA-980: a literal handed back as a view is a static
-            // block's text (`Rhs.slit`); AGORA-1117: its bytes, which a
-            // values IR carries (`[]` when it has none)
-            : String lb ( __vbytes m p ? < r0 0 - -1 r0 r0 F )
-            = asg ( __f2 `(.assign % (.slit %))` ( string_data rs ) ? == 0 ( string_len lb ) `[]` ( string_data lb ) )
-        } {
-            ? & & ! ( __eq h1 `-` ) ! ( __eq h1 `c` ) ! int_ {
-                : i v \ ( __pvar m t h1 )
-                = asg ( __f2 `(.assign % (.var %))` ( string_data rs ) ( string_data ( __ns v ) ) )
-                // (AGORA-1286) a fresh answer goes into the owner cell, and
-                // the result lends its payload; a parameter's is lent as it is
-                ? & . t dcell ! ( __dc_lent m p . t np ( __pint_from h1 1 ) ) {
-                    ? ! ( __dc_fresh m p ( __pint_from h1 1 ) ) {
-                        ^ @ !b String { F ( __u m p `an answer per call neither fresh nor a parameter's` ) }
-                    } {}
-                    : String cs ( __ns . t np )
-                    = asg ( __f5 `(.seq (.assign % (.inr .int %)) (.assign % (.getr %)))` ( string_data cs ) ( string_data ( __ns v ) ) ( string_data rs ) ( string_data cs ) `` )
-                } {}
+        // (AGORA-1573: a number read out of a slice)
+        : ~ String nr ? g_tl_vals ( string_new ) ( __slice_num_rhs t h1 )
+        // (AGORA-1639: or a share of a global set at start)
+        ? == ( string_len nr ) 0 { = nr ( __glob_rhs m t h1 ) } {}
+        ? & & ! ( __eq h1 `c` ) ! ( __eq h1 `-` ) == 0 ( string_len nr ) { = int_ \ ( __is_int m t h1 ) } {}
+        ? > ( string_len nr ) 0 { = asg ( __f2 `(.assign % (%))` ( string_data rs ) ( string_data nr ) ) } {
+            ? & ( __eq h1 `c` ) ( __eq ( string_data . t res_ty ) `(.slice .int)` ) {
+                // AGORA-980: a literal handed back as a view is a static
+                // block's text (`Rhs.slit`); AGORA-1117: its bytes, which a
+                // values IR carries (`[]` when it has none)
+                : String lb ( __vbytes m p ? < r0 0 - -1 r0 r0 F )
+                = asg ( __f2 `(.assign % (.slit %))` ( string_data rs ) ? == 0 ( string_len lb ) `[]` ( string_data lb ) )
             } {
-                // (AGORA-1187) a closure code's constant answer where its
-                // result is a nested type (`{ i1, T, E }`): nurlc's zeroed
-                // value, no number; not translated (C.Elab takes no such
-                // closure type, `nestedOrPtrB`)
-                ? & & . t closure ( __eq h1 `c` ) ( __sw ( __ret m p ) `{` ) {
-                    // (AGORA-1319) …but an option of a number's zeroed value
-                    // is `none` (its tag 0): `.inl 0`
-                    ? ! ( __eq ( string_data . t res_ty ) `(.sum .int .int)` ) {
-                        ^ @ !b String { F ( __u m p ( string_data ( __f1 `a constant handed back as a value of type %` ( __ret m p ) ) ) ) }
+                ? & & ! ( __eq h1 `-` ) ! ( __eq h1 `c` ) ! int_ {
+                    : i v \ ( __pvar m t h1 )
+                    = asg ( __f2 `(.assign % (.var %))` ( string_data rs ) ( string_data ( __ns v ) ) )
+                    // (AGORA-1286) a fresh answer goes into the owner cell, and
+                    // the result lends its payload; a parameter's is lent as it is
+                    ? & . t dcell ! ( __dc_lent m p . t np ( __pint_from h1 1 ) ) {
+                        ? ! ( __dc_fresh m p ( __pint_from h1 1 ) ) {
+                            ^ @ !b String { F ( __u m p `an answer per call neither fresh nor a parameter's` ) }
+                        } {}
+                        : String cs ( __ns . t np )
+                        = asg ( __f5 `(.seq (.assign % (.inr .int %)) (.assign % (.getr %)))` ( string_data cs ) ( string_data ( __ns v ) ) ( string_data rs ) ( string_data cs ) `` )
                     } {}
-                    : i z0 ( __fresh t )
-                    : i o0 ( __fresh t )
-                    = asg ( __f5 `(.letv % (.expr (.lit 0)) (.letv % (.inl % .int) (.assign % (.var %))))` ( string_data ( __ns z0 ) ) ( string_data ( __ns o0 ) ) ( string_data ( __ns z0 ) ) ( string_data rs ) ( string_data ( __ns o0 ) ) )
                 } {
-                    : ~ String v ( string_from `(.lit 0)` )
-                    ? ! ( __eq h1 `-` ) { = v \ ( __operand0 m t h1 ) } {}
-                    = asg ( __f2 `(.assign % (.expr %))` ( string_data rs ) ( string_data v ) )
+                    // (AGORA-1187) a closure code's constant answer where its
+                    // result is a nested type (`{ i1, T, E }`): nurlc's zeroed
+                    // value, no number; not translated (C.Elab takes no such
+                    // closure type, `nestedOrPtrB`)
+                    ? & & . t closure ( __eq h1 `c` ) ( __sw ( __ret m p ) `{` ) {
+                        // (AGORA-1319) …but an option of a number's zeroed value
+                        // is `none` (its tag 0): `.inl 0`
+                        ? ! ( __eq ( string_data . t res_ty ) `(.sum .int .int)` ) {
+                            ^ @ !b String { F ( __u m p ( string_data ( __f1 `a constant handed back as a value of type %` ( __ret m p ) ) ) ) }
+                        } {}
+                        : i z0 ( __fresh t )
+                        : i o0 ( __fresh t )
+                        = asg ( __f5 `(.letv % (.expr (.lit 0)) (.letv % (.inl % .int) (.assign % (.var %))))` ( string_data ( __ns z0 ) ) ( string_data ( __ns o0 ) ) ( string_data ( __ns z0 ) ) ( string_data rs ) ( string_data ( __ns o0 ) ) )
+                    } {
+                        : ~ String v ( string_from `(.lit 0)` )
+                        ? ! ( __eq h1 `-` ) { = v \ ( __operand0 m t h1 ) } {}
+                        = asg ( __f2 `(.assign % (.expr %))` ( string_data rs ) ( string_data v ) )
+                    }
                 }
             }
         }
@@ -8259,6 +8634,23 @@ $ `marks.nu`
             : String ev ( __wrap pre ( string_data ( __guarded ( string_data ( __f2 `(.letv % (%) .skip)` ( string_data ( __ns xe ) ) ( string_data rv ) ) ) ) ) )
             : String ch ( __fstore_chain t ( __var t y ) fk nfs )
             ( vec_push [String] . r sv ( __f2 `(.seq % %)` ( string_data ev ) ( string_data ch ) ) )
+            ( vec_push [i] . r fr 2 )
+            ( __rcall r li + a 1 b ti )
+            ^ @ !b String { T T }
+        } {}
+    } {}
+    // (AGORA-1573) a number stored into an element of a slice (`assign vS/*
+    // rhs`): the right-hand side evaluated, then the element reached as a
+    // read of it is, live and in bounds. A2 tracks no number a buffer
+    // holds, so the store is no more than that; the values mode does.
+    ? & & & ( __eq w `assign` ) ( __has h1 `/` ) > ( __lnw m p r0 ) 3 & ! g_tl_vals | ( __eq h2 `scalar` ) ( __eq h2 `use` ) {
+        : String at ? ( __ew h1 `/length` ) ( string_new ) ( __slice_num_rhs t h1 )
+        ? > ( string_len at ) 0 {
+            : i xe ( __fresh t )
+            : Pre pre ( __pre_new )
+            : String rv \ ( __rhs m t r0 2 ( __nil ) T pre F )
+            : String ev ( __wrap pre ( string_data ( __guarded ( string_data ( __f2 `(.letv % (%) .skip)` ( string_data ( __ns xe ) ) ( string_data rv ) ) ) ) ) )
+            ( vec_push [String] . r sv ( __f3 `(.seq % (.letv % (%) .skip))` ( string_data ev ) ( string_data ( __ns ( __fresh t ) ) ) ( string_data at ) ) )
             ( vec_push [i] . r fr 2 )
             ( __rcall r li + a 1 b ti )
             ^ @ !b String { T T }
@@ -8367,7 +8759,14 @@ $ `marks.nu`
                 } {}
                 = pq + pq 1
             }
-            = st ( __f2 ? pad `(.letv % (.expr (.k ⟨64, true⟩ 0)) %)` `(.letv % (.expr .any) %)` ( string_data lq ) ( string_data st ) )
+            // (AGORA-1639) or a global's read
+            : ~ i gq - ( vec_len [i] . t glv ) 1
+            ~ & >= gq 0 != ( vec_at [i] . t glv gq ) lv { = gq - gq 1 }
+            ? >= gq 0 {
+                = st ( __f3 `(.letv % (%) %)` ( string_data lq ) ( string_data ( vec_at [String] . t glr gq ) ) ( string_data st ) )
+            } {
+                = st ( __f2 ? pad `(.letv % (.expr (.k ⟨64, true⟩ 0)) %)` `(.letv % (.expr .any) %)` ( string_data lq ) ( string_data st ) )
+            }
             : ?i _o ( vec_pop [i] . t lits )
             = q - q 1
         }
@@ -8466,7 +8865,8 @@ $ `marks.nu`
         : String step ( __f2 `(.assign % (.expr (.add (.var %) (.lit 1))))` ( string_data is ) ( string_data is ) )
         : String each ( __f5 `(.letv % (.sat % (.var %)) (.seq % %))` ( string_data ( __ns f4 ) ) ( string_data ws ) ( string_data is ) ( string_data step ) ( string_data inner ) )
         : String lp ( __f4 `(.loop (.ite (.lt (.var %) (.slen %)) (.block %) (.exit 0)))` ( string_data is ) ( string_data ws ) ( string_data each ) `` )
-        : String blk ( __f5 `(.block (.letv % (.expr (.lit 0)) (.letv % (.view %) %)))` ( string_data is ) ( string_data ws ) ( string_data ( __ns f7 ) ) ( string_data lp ) `` )
+        // (AGORA-1573: a slice parameter's is the view it is)
+        : String blk ( __f5 ? ( __in . t slp f7 ) `(.block (.letv % (.expr (.lit 0)) (.letv % (.var %) %)))` `(.block (.letv % (.expr (.lit 0)) (.letv % (.view %) %)))` ( string_data is ) ( string_data ws ) ( string_data ( __ns f7 ) ) ( string_data lp ) `` )
         ( vec_push [String] . r sv blk )
         ( vec_push [i] . r fr 2 )
         ( __rcall r f0 + f1 1 f2 f3 )
@@ -9065,8 +9465,11 @@ $ `marks.nu`
     = . t named ( vec_new [i] )
     = . t prms ( vec_new [i] )
     = . t lits ( vec_new [i] )
+    = . t glv ( vec_new [i] )
+    = . t glr ( vec_new [String] )
     = . t pads ( vec_new [i] )
     = . t slo ( __slice_lits m t p )
+    ( vec_append [i] . t slo ( __slice_owned m p . t slo ) )
     = . t slp ( __slice_params m p )
     // (a split's mapping a failed translation left behind is no next
     // function's)
@@ -9215,7 +9618,8 @@ $ `marks.nu`
         = j + j 1
     }
     ? ( __is_dtor m ( __ret m p ) ) { ^ @ !v String { F ( __u m p `a destructor value handed back` ) } } {}
-    : String rt \ ( __lean_ty m t ( __ret m p ) )
+    // (AGORA-1573: a slice of numbers of its own: the owned buffer)
+    : String rt ? ( __own_slice_call m name ) ( string_from `(.vec .int)` ) \ ( __lean_ty m t ( __ret m p ) )
     = . t res_own ! ( __eq ( string_data rt ) `.int` )
     = . t res_ty rt
     // (AGORA-1074: a borrowed raw-text parameter is a view; a closure
@@ -9334,7 +9738,13 @@ $ `marks.nu`
     } {}
     : b lslice & sres ( __shas m name `retlend` )
     // (AGORA-1187: …nor here, __lends_sink_only)
-    : b vialk & ! sinko | | ( __shas m name `ret_alias` ) lslice rdyn
+    // (AGORA-1664: `ret_borrow=1`, a borrow on every call, whatever else the
+    // summary names: rc_get's and arc_get's, a part of what a handle holds)
+    // (…of a parameter, that is: `lkind` says which. One of a global's value
+    // (a lock's share in a struct) has none: its body's check says whose it
+    // is, and no stub says it)
+    : b rbor & ( __eq ( __sval m name `ret_borrow` `` ) `1` ) ( __shas m name `lkind` )
+    : b vialk & ! sinko | | | ( __shas m name `ret_alias` ) lslice rdyn rbor
     ? & & | vialk rp ! bor . t res_own {
         // (AGORA-1105) a result that hands back a parameter, or a part of
         // one, on every call (`lkind`, a digit per parameter: 0 never, 1
@@ -9345,7 +9755,7 @@ $ `marks.nu`
         : s lk ( __sval m name `lkind` `` )
         // (closure code: its interface's result is owned, and `lkind` counts
         // the code's parameters, environment included or not: not translated)
-        ? | . t closure & vialk | == 0 ( nurl_str_len lk ) ! | ( __shas m name `retlend` ) rdyn {
+        ? | . t closure & vialk | == 0 ( nurl_str_len lk ) ! | | ( __shas m name `retlend` ) rdyn rbor {
             ? | lslice rp { ^ @ !v String { F ( __u m p `a lent slice handed back` ) } } {}
             ^ @ !v String { F ( __u m p ( string_data ( __f1 `a result aliasing parameter %` ( __sval m name `ret_alias` `` ) ) ) ) }
         } {}
@@ -9972,6 +10382,38 @@ $ `marks.nu`
         = j + j 1
     }
     ^ @ !String String { T out }
+}
+
+// (AGORA-1664) What an owned result of a stub holds where its type holds a
+// view and its summary names nothing it holds, but names the parameters it
+// may lend (`lkind`: slice_sub's option of a slice of its argument): a view
+// of each. (C.Elab's lkHolds.)
+@ __lk_holds TlMod m TlSt t → String {
+    : String out ( string_new )
+    ? | ! ( __has ( string_data . t res_ty ) `(.slice` ) ( __sw ( string_data . t res_ty ) `(.fn ` ) { ^ out } {}
+    : s lk ( __sval m ( __name m . t p ) `lkind` `` )
+    : ( Slice u ) b ( slice_of_str lk )
+    : ~ i j 0
+    ~ & < j ( slice_len [u] b ) < j ( __np m . t p ) {
+        ? & != ( slice_byte b j ) 48 ! ( __int_ty ( __vtyd m . t p j `` ) ) {
+            ? > ( string_len out ) 0 { ( string_push_str out `, ` ) } {}
+            ( string_push_str out ( string_data ( __f1 `(%, .view)` ( string_data ( __ns j ) ) ) ) )
+        } {}
+        = j + j 1
+    }
+    ^ out
+}
+
+// (AGORA-1664) Does the summary of function `p` say its result may lend a
+// parameter that is no number (`lkind`, a digit each, 0 never)?
+@ __may_lend TlMod m i p → b {
+    : ( Slice u ) b ( slice_of_str ( __sval m ( __name m p ) `lkind` `` ) )
+    : ~ i j 0
+    ~ & < j ( slice_len [u] b ) < j ( __np m p ) {
+        ? & != ( slice_byte b j ) 48 ! ( __int_ty ( __vtyd m p j `` ) ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
 }
 
 @ __fn_lends TlSt t → String {
@@ -11138,6 +11580,7 @@ $ `marks.nu`
 // Is `f` a known non-own intrinsic that changes elements through a borrow
 // (`.edit true` in `__intrinsic_`)?
 @ __stub_is_thru_intr s f → b {
+    ? ( __host_fills f ) { ^ T } {}
     ^ | | | | | | | | ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` )
     ( __sw f `vec_shrink_to_fit__` ) ( __eq f `string_push_str` ) ( __eq f `string_push_char` )
     ( __sw f `vec_set__` ) ( __sw f `vec_put__` ) ( __eq f `string_push_int` )
@@ -11174,6 +11617,7 @@ $ `marks.nu`
     // (AGORA-1299) the standard library's `Box T`: `box_new`, `box_get`
     ? | ( __sw f `box_new__` ) ( __sw f `box_get__` ) { ^ T } {}
     ? | | >= ( __host_num f ) 0 ( __host_vec_read f ) ( __eq f `canvas_open` ) { ^ T } {}
+    ? > ( nurl_str_len ( __host_call f ) ) 0 { ^ ! ( __host_fills f ) } {}
     ^ | | ( __eq f `thread_join` ) ( __eq f `slice_byte` ) ( __eq f `slice_index_unquoted` )
 }
 
@@ -11199,6 +11643,83 @@ $ `marks.nu`
 // (AGORA-1263) Is core function `f` a library call the translation lowers
 // itself (its result bound to the binding, not to a temporary): tv's test.
 @ tolean_lib_call s f → b { ^ ( __lib_call_name f ) }
+
+// Is every operand that library call `f` (its operands from word `off` on)
+// changes through a borrow the frame's own buffer (`__own_fresh`)? Of a
+// host call those are the Vecs it writes over, of another its first
+// operand. (C.Elab's `stubChanged`.)
+@ __stub_changes_own TlMod m i p i l i off s f → b {
+    : i nw ( __nw m p l )
+    : s hk ( __host_call f )
+    ? == ( nurl_str_len hk ) 0 { ^ & < off nw ( __own_fresh m p ( __wd m p l off ) ) } {}
+    : ( Slice u ) kv ( slice_of_str hk )
+    : ~ b own T
+    : ~ i j 1
+    ~ < j ( slice_len [u] kv ) {
+        : i at - + off j 1
+        ? == ( slice_byte kv j ) 119 { = own & own & < at nw ( __own_fresh m p ( __wd m p l at ) ) } {}
+        = j + j 1
+    }
+    ^ own
+}
+
+// A reason without the `<name>: ` it starts with, and without `stub: `.
+@ __after_name String e s name → String {
+    : ~ i k 0
+    : String pre ( __f1 `%: ` name )
+    ? ( string_starts_with e ( string_data pre ) ) { = k ( string_len pre ) } {}
+    ? ( string_starts_with ( string_substr e k - ( string_len e ) k ) `stub: ` ) { = k + k 6 } {}
+    ^ ( string_substr e k - ( string_len e ) k )
+}
+
+// (AGORA-1644) Is `f`, no function of the program's (`si`: its summary's
+// index), one that calls the program back only through the closures it is
+// handed: a foreign one, or the library's whose summary finished its body, no
+// generic's instance or one over numbers and `String`s alone? (C.Elab's
+// plainCalleeB.)
+@ __plain_callee TlMod m s f i si → b {
+    ? < si 0 { ^ F } {}
+    ? ( __eq ( __sval m f `ffi` `` ) `1` ) { ^ T } {}
+    ? ! ( __eq ( __sval m f `body_done` `` ) `1` ) { ^ F } {}
+    : i at ( nurl_str_find f `__` )
+    ? < at 0 { ^ T } {}
+    : ( Vec String ) ws ( string_split ( string_from f ) `__` )
+    : ~ i k 1
+    ~ < k ( vec_len [String] ws ) {
+        : s w ( string_data ( vec_at [String] ws k ) )
+        ? ! | ( __int_ty w ) | ( __eq w `String` ) ( __eq w `f64` ) { ^ F } {}
+        = k + k 1
+    }
+    ^ > ( vec_len [String] ws ) 1
+}
+
+// (AGORA-1644) Does the call at word offset `off` of line `l`, of a function
+// `f` outside the program, change nothing through a borrow of function `p`'s:
+// a foreign one whose declaration says it writes to none of its arguments (no
+// `ffi_writes`), or one whose summary finished its body, moves no element's
+// buffer, and is handed at each parameter it changes a buffer of the frame's
+// own (`__own_fresh`)? (C.Elab's leftOutNoThruB.)
+@ __left_out_nothru TlMod m i p i l i off s f b ffi → b {
+    ? ffi { ^ ! ( __shas m f `ffi_writes` ) } {}
+    ? | ! ( __eq ( __sval m f `body_done` `` ) `1` ) ( __shas m f `ireallocs` ) { ^ F } {}
+    : i na ( __pcount ( __wd m p l + off 2 ) )
+    : ( Vec String ) keys ( string_split ( string_from `mutates reallocs drops inout` ) ` ` )
+    : ~ i q 0
+    ~ < q ( vec_len [String] keys ) {
+        : s key ( string_data ( vec_at [String] keys q ) )
+        ? ( __shas m f key ) {
+            // (a word that is no parameter's number, `0.__x`: a part of one)
+            ? ! ( __sum_words_below m f key na ) { ^ F } {}
+            : ~ i j 0
+            ~ < j na {
+                ? & ( __sum_has_word m f key j ) ! ( __own_fresh m p ( __wd m p l + + off 3 j ) ) { ^ F } {}
+                = j + j 1
+            }
+        } {}
+        = q + q 1
+    }
+    ^ T
+}
 
 // Classify rvalue at word offset `off` of line `l` in function `p` for a stub:
 // records own callees / closure interfaces in `callees` and sets `has_thru`
@@ -11237,11 +11758,10 @@ $ `marks.nu`
             ^ @ !v String { T }
         } {}
         ? ( __stub_is_thru_intr f ) {
-            // (AGORA-1298) a change of the frame's own buffer (`__own_fresh`
-            // of its first operand) is `edit false` in the body: no change
-            // through a borrow, as the stub's `hasThru` must be the body's
-            : s op0 ? < + off 3 nw ( __wd m p l + off 3 ) ``
-            ? ! ( __own_fresh m p op0 ) { = has_thru T } {}
+            // (AGORA-1298) a change of the frame's own buffer is `edit false`
+            // in the body: no change through a borrow, as the stub's
+            // `hasThru` must be the body's
+            ? ! ( __stub_changes_own m p l + off 3 f ) { = has_thru T } {}
             ^ @ !v String { T }
         } {}
         ? ( __stub_is_nonthru_intr f ) {
@@ -11265,7 +11785,41 @@ $ `marks.nu`
         & ! ( __shas m f `ireallocs` ) & ! ( __shas m f `drops` ) ! ( __shas m f `inout` ) {
             ^ @ !v String { T }
         } {}
-        ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: cannot classify call of % for hasThru` f ) ) ) }
+        // (AGORA-1644) any other callee outside the program: a foreign one, or
+        // the library's with no stub of its own. A completion runs it in place,
+        // so what it may change through a borrow is this body's change, and a
+        // closure it is handed is one this body may call. One that could call
+        // the program in another way, a method through a `dyn` value or an
+        // instance over a type whose traits the program implements, is not
+        // answered for (`__plain_callee`).
+        ? ! ( __plain_callee m f si ) { ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: cannot classify call of % for hasThru` f ) ) ) } } {}
+        : i na ( __pcount ( __wd m p l + off 2 ) )
+        : b ffi & >= si 0 ( __eq ( __sval m f `ffi` `` ) `1` )
+        : ~ i j 0
+        ~ < j na {
+            : s op ( __wd m p l + + off 3 j )
+            ? & ( __vref op ) ! | ffi ( __int_ty ( __vtyd m p ( __pint_from op 1 ) `` ) ) {
+                : String at \ ( __vlean m t ( __pint_from op 1 ) )
+                ? ( __sw ( string_data at ) `(.fn [` ) {
+                    : i sg \ ( __fn_sigma ( string_data at ) )
+                    ? ! ( __in callees sg ) {
+                        ( vec_push [i] callees sg )
+                        ( vec_push [String] callee_names ( __f1 `fn%` ( string_data ( __ns sg ) ) ) )
+                    } {}
+                } {
+                    ? ( __has ( string_data at ) `(.fn [` ) {
+                        ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: a value holding closures handed to %` f ) ) ) }
+                    } {}
+                }
+            } {}
+            = j + j 1
+        }
+        // (yes is always a body's: one may change a buffer of its own through
+        // a borrow. No is said only where the callee's summary shows it: a
+        // foreign function that writes nothing, or a library one that changes
+        // parameters handed only what this frame made)
+        ? ( __left_out_nothru m p l off f ffi ) {} { = has_thru T }
+        ^ @ !v String { T }
     } {}
     ^ @ !v String { F ( __u m p ( string_data ( __f1 `stub: cannot classify rvalue %` rw ) ) ) }
 }
@@ -11456,7 +12010,7 @@ $ `marks.nu`
     ~ < cj cnp {
         ?? ( __lean_ty m t ( __vtyd m p cj `` ) ) {
             T cty → {
-                ? & ( __has ( string_data cty ) `(.cell` ) ! & == cj 0 ( __share_elem_read m p ( string_data cty ) ) {
+                ? & | ( __has ( string_data cty ) `(.cell` ) ( __has ( string_data cty ) `(.lk .int)` ) ! & == cj 0 ( __share_elem_read m p ( string_data cty ) ) {
                     : String pre ( __f1 `(%,` ( string_data ( __ns cj ) ) )
                     : i nle ( vec_len [String] . t lends )
                     : ~ i q 0
@@ -11562,7 +12116,14 @@ $ `marks.nu`
         = q - q 1
     }
     : String body ( __f1 `(.seq % .panic)` ( string_data s ) )
-    : String rh ( __free_holds own ( string_data . t res_ty ) \ ( __rholds m t lends ) )
+    : String rh0 \ ( __rholds m t lends )
+    : String rh ( __free_holds own ( string_data . t res_ty ) ? & . t res_own == 0 ( string_len rh0 ) ( __lk_holds m t ) rh0 )
+    // (AGORA-1664) An owned result that lends nothing and holds nothing,
+    // where the summary says it may lend a parameter (`lkind`), or that it
+    // is a borrow of something else (`ret_borrow=1`): what a caller keeps
+    // of it past its source's end the term would not see, so no stub says
+    // it. (C.Elab's fnStubElab.)
+    ? & & . t res_own == 0 ( string_len rh ) | ( __may_lend m p ) ( __eq ( __sval m ( __name m p ) `ret_borrow` `` ) `1` ) { ^ @ !String String { F ( __u m p `stub: a result that may be lent, as a value of the caller's own` ) } } {}
     : String a ( __f5 `{ params := [%], resTy := %, resOwn := %, lends := [%], rholds := [%],\n` ( string_data params ) ( string_data . t res_ty ) own ( string_data lends ) ( string_data rh ) )
     // (what its `inout` parameters are left holding: the real function's,
     // which the stub's signature is, `SameSig`; a closure code's, its
@@ -11751,6 +12312,14 @@ $ `marks.nu`
                 = l + l 1
             }
         } {}
+        = k + k 1
+    }
+    // (AGORA-1639) …and each that sets a global of the program's at start:
+    // the entry point calls it
+    = k 0
+    ~ < k ( vec_len [CoreInit] . ir inits ) {
+        : i g ( __mget lib ( string_data . ( vec_at [CoreInit] . ir inits k ) func ) )
+        ? >= g 0 { : b _t ( vec_set [b] take g T ) } {}
         = k + k 1
     }
     // (AGORA-1305) …and, in turn, each such function a taken one calls
@@ -12289,7 +12858,7 @@ $ `marks.nu`
     : ~ i k1 0
     ~ < k1 ( vec_len [i] . mm spawned ) { ( vec_push [i] wsig -1 ) = k1 + k1 1 }
     ^ @ TlSt { ( vec_new [String] ) ( vec_len [i] . mm prog ) ( vec_new [String] ) 0 0 0 F ( vec_new [i] ) ( vec_new [i] ) 0 ( vec_new [i] ) F ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 ( string_new ) F ( vec_new [i] ) ( vec_new [String] ) wsig -1 ( vec_new [i] ) ( vec_new [b] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) F 0 ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) }
 }
 
 // (AGORA-1127) Program function `p`'s variables as its term in Program.lean
@@ -12503,13 +13072,11 @@ $ `marks.nu`
     // function, which is never translated as a proved body), so one that is
     // not an integer refuses the IR rather than reading as 0 (AGORA-1068).
     : CoreIR ir \ ( core_read_strict text )
-    // Code the binary runs that no statement of the IR shows (AGORA-1068).
-    // The term's entry is `main` alone, so a program with such code is
-    // refused whole, as C.Elab refuses it (`topLineOk`), until the term's
-    // entry is the binary's:
+    // Code the binary runs that no statement of the IR shows (AGORA-1068):
     // - a global set at start: the entry point calls its initialiser
-    //   before `main` (an `init` line);
-    ? > ( vec_len [CoreInit] . ir inits ) 0 {
+    //   before `main` (an `init` line), a declaration of the term's (A3.6,
+    //   AGORA-1639, below); the values mode's entry is `main` alone;
+    ? & g_tl_vals > ( vec_len [CoreInit] . ir inits ) 0 {
         : CoreInit gi ( vec_at [CoreInit] . ir inits 0 )
         ^ @ !String String { F ( __f2 `the global % is set at start by %, which runs before main: not translated yet` ( string_data . gi global ) ( string_data . gi func ) ) }
     } {}
@@ -12566,7 +13133,8 @@ $ `marks.nu`
     ? ! filled { ( __mod_fill mm ) } {}
     : ~ TlSt t ( __st_new mm )
     // (A3: a program that spawns is decided by A3's checker, C.Cert3)
-    : ~ String out ( string_from ? . mm threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
+    // (AGORA-1639: with globals set at start, C.CertG's, spawning or not)
+    : ~ String out ( string_from ? > ( vec_len [CoreInit] . . mm ir inits ) 0 `import C.CertG\nopen A2 C\n\n` ? . mm threaded `import C.Cert3\nopen A2 C\n\n` `import C.A2Prog\nopen A2 C\n\n` )
     // Every function is translated, also after one that is not (AGORA-1015):
     // each one the translation does not cover goes into `miss` with its
     // reason, and the program is refused with the first of them, as
@@ -12576,6 +13144,7 @@ $ `marks.nu`
     : ~ i p 0
     : ~ String first ( string_new )
     : ~ String first_own ( string_new )
+    : ~ String no_stub ( string_new )
     : ~ b failed F
     : ~ b stub_ok all
     : ( Vec i ) assumed ( vec_new [i] )
@@ -12621,7 +13190,18 @@ $ `marks.nu`
                             ( vec_set [String] texts p ( string_clone sl ) )
                             ( vec_push [i] assumed p )
                         }
-                        F _se → {
+                        F se → {
+                            // (AGORA-1644: the first own function that is
+                            // neither translated nor assumed is why the
+                            // program has no term: it is named, with both
+                            // reasons)
+                            ? & == 0 ( string_len no_stub ) ! ( __sw ( __file mm p ) `stdlib/` ) {
+                                : String w0 ( __after_name e ( __name mm p ) )
+                                : String w1 ( __after_name se ( __name mm p ) )
+                                = no_stub ? ( eq_string ( string_data w0 ) ( string_data w1 ) )
+                                ( __f2 `%: %; neither translated nor assumed` ( __name mm p ) ( string_data w0 ) )
+                                ( __f3 `%: not translated (%), and it can not be assumed either (%)` ( __name mm p ) ( string_data w0 ) ( string_data w1 ) )
+                            } {}
                             : b _c ( vec_truncate [String] . t clo_list nclo0 )
                             : b _d ( vec_truncate [String] . t expanding nexp0 )
                             : b _s ( vec_truncate [b] . t rvhit nrv0 )
@@ -12654,6 +13234,7 @@ $ `marks.nu`
     : b cond & & & failed stub_ok > na 0 < na nfn
     ? & failed ! cond {
         ( vec_clear [TlStub] stubs )
+        ? > ( string_len no_stub ) 0 { ^ @ !String String { F no_stub } } {}
         ? > ( string_len first_own ) 0 { ^ @ !String String { F first_own } } {}
         ^ @ !String String { F first }
     } {}
@@ -12875,8 +13456,30 @@ $ `marks.nu`
     }
     ( string_push_str out `]\ndef entry : Stmt := .letcall 0 ` )
     ( string_push_int out main_ix )
+    // (AGORA-1639) the globals set at start, in the order the entry point
+    // makes them: the function that makes each, and its type (C.Elab's
+    // declsOf)
+    : i ngl ( vec_len [CoreInit] . . mm ir inits )
+    ? > ngl 0 {
+        ( string_push_str out ` [] .skip\ndef globals : List (Nat × Ty) := [` )
+        : ~ i gk 0
+        ~ < gk ngl {
+            : CoreInit gi ( vec_at [CoreInit] . . mm ir inits gk )
+            : i gf ( __mget . mm names ( string_data . gi func ) )
+            ? < gf 0 {
+                ^ @ !String String { F ( __f2 `the global % is set at start by %, which is not translated` ( string_data . gi global ) ( string_data . gi func ) ) }
+            } {}
+            : String gt \ ( __lean_ty mm t ( string_data . gi ty ) )
+            ? > gk 0 { ( string_push_str out `, ` ) } {}
+            ( string_push_str out ( string_data ( __f2 `(%, %)` ( string_data ( __ns gf ) ) ( string_data gt ) ) ) )
+            = gk + gk 1
+        }
+        ( string_push_str out `]` )
+        // (a program that spawns nothing has none, and A3's claims)
+        ? ! . mm threaded { ( string_push_str out `\ndef spawns : List Nat := []` ) } {}
+    } { ( string_push_str out ` [] .skip` ) }
     ? . mm threaded {
-        ( string_push_str out ` [] .skip\ndef spawns : List Nat := [` )
+        ( string_push_str out `\ndef spawns : List Nat := [` )
         = wj 0
         ~ < wj nsp {
             ? > wj 0 { ( string_push_str out `, ` ) } {}
@@ -12891,26 +13494,27 @@ $ `marks.nu`
                 ( string_push_int out ( vec_at [i] assumed ai ) )
                 = ai + ai 1
             }
-            ( string_push_str out `]\n\n#eval certOK3BA P spawns assumed entry 1\n` )
+            ( string_push_str out ? > ngl 0 `]\n\n#eval certOKGBA P spawns assumed (decls globals) entry 1\n` `]\n\n#eval certOK3BA P spawns assumed entry 1\n` )
         } {
-            ( string_push_str out `]\n\n#eval certOK3B P spawns entry 1\n` )
+            ( string_push_str out ? > ngl 0 `]\n\n#eval certOKGB P spawns (decls globals) entry 1\n` `]\n\n#eval certOK3B P spawns entry 1\n` )
         }
         // the spawn sites name their wrapper `@W<j>@` until the wrappers'
         // indices are known
         ^ @ !String String { T ( __subst_wrappers ( string_data out ) + nfn nclo ) }
     } {}
     ? cond {
-        ( string_push_str out ` [] .skip\ndef assumed : List Nat := [` )
+        ( string_push_str out `\ndef assumed : List Nat := [` )
         : ~ i ai 0
         ~ < ai na {
             ? > ai 0 { ( string_push_str out `, ` ) } {}
             ( string_push_int out ( vec_at [i] assumed ai ) )
             = ai + ai 1
         }
-        ( string_push_str out `]\n\n#eval certOK2BA P assumed entry 1\n` )
+        ( string_push_str out ? > ngl 0 `]\n\n#eval certOKGBA P [] assumed (decls globals) entry 1\n` `]\n\n#eval certOK2BA P assumed entry 1\n` )
         ^ @ !String String { T out }
     } {}
-    ( string_push_str out ` [] .skip\n\n#eval progOK2B P && (checkA2 P entry.vars (fun _ => none) [] entry).isSome && stmtCodesB P entry\n` )
+    ? > ngl 0 { ( string_push_str out `\n\n#eval certOKGB P [] (decls globals) entry 1\n` ) ^ @ !String String { T out } } {}
+    ( string_push_str out `\n\n#eval progOK2B P && (checkA2 P entry.vars (fun _ => none) [] entry).isSome && stmtCodesB P entry\n` )
     ^ @ !String String { T out }
 }
 

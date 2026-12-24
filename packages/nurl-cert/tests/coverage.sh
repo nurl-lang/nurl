@@ -17,13 +17,14 @@
 # Prints the Markdown tables. --readme also writes them into
 # formal/README.md between its `coverage:begin` and `coverage:end` marks:
 # the table there is generated, not edited by hand. With the hole sweep, it
-# exits 1 when a probe nurlc rejects has M.safe or M.leak proved, and names
-# it (AGORA-1076).
+# exits 1 when a probe nurlc rejects has M.safe or M.leak proved, or is
+# accepted with only library functions assumed, and names it (AGORA-1076,
+# AGORA-1664).
 #
 #  Needs: build/nurlc, Lean, formal/ built (as nurl-cert_test.sh).
 #  Env:   NURL_CERT  a built nurl-cert (default: build/nurl-cert)
 #         JOBS       parallel certify runs (default: nproc, at most one per
-#                    3 GB of available memory)
+#                    3 GB of available memory, 10 GB for tests)
 #         COV_OUT    keep the bundles here (default: a temporary directory);
 #                    a program whose bundle is there already is not certified
 #                    again, so a corpus can be run in parts and resumed
@@ -33,17 +34,20 @@ cd "$ROOT"
 export NURL_STDLIB="$ROOT"
 NURLC="$ROOT/build/nurlc"
 CERT="${NURL_CERT:-$ROOT/build/nurl-cert}"
-# (Lean takes up to about 2.5 GB for one program: no more runs at once than
-# the available memory holds at 3 GB each, nor than there are cores)
-if [ -z "${JOBS:-}" ]; then
-    JOBS="$(nproc 2>/dev/null || echo 4)"
+# (jobs_for GB: no more runs at once than the available memory holds at GB
+# each, Lean's peak for one program, nor than there are cores)
+jobs_for() {
+    [ -n "${JOBS:-}" ] && { echo "$JOBS"; return; }
+    local n avail_kb by_mem
+    n="$(nproc 2>/dev/null || echo 4)"
     avail_kb="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null)"
     if [ -n "$avail_kb" ]; then
-        by_mem=$(( avail_kb / (3 * 1024 * 1024) ))
+        by_mem=$(( avail_kb / ($1 * 1024 * 1024) ))
         [ "$by_mem" -lt 1 ] && by_mem=1
-        [ "$by_mem" -lt "$JOBS" ] && JOBS="$by_mem"
+        [ "$by_mem" -lt "$n" ] && n="$by_mem"
     fi
-fi
+    echo "$n"
+}
 readme=0
 corpora=()
 for a in "$@"; do
@@ -129,11 +133,13 @@ for c in "${corpora[@]}"; do
     mkdir -p "$OUT/$c"
     roots=""
     [ "$c" = packages ] && { pkg_roots; roots="$OUT/roots"; }
+    # (the net_* tests take up to 9.8 GB each, and sort side by side)
+    gb=3; [ "$c" = tests ] && gb=10
     # (xargs appends `<name> <source>` as $6 and $7: names of the checkout's
     # files, with no space. A program is certified from $5/<name> when $5 is
     # given (a package's own root), else from the checkout, $4. The
     # directories are fixed arguments, so a space in them stays in one.)
-    programs "$c" | xargs -P "$JOBS" -L 1 sh -c \
+    programs "$c" | xargs -P "$(jobs_for "$gb")" -L 1 sh -c \
         '[ -f "$1/$6.cert/manifest.json" ] || { if [ -n "$5" ]; then cd "$5/$6"; else cd "$4"; fi && "$0" certify "$7" --out "$1/$6.cert" --nurlc "$2" --formal "$3"; } > "$1/$6.log" 2>&1; :' \
         "$CERT" "$OUT/$c" "$NURLC" "$ROOT/formal" "$ROOT" "$roots" 2>/dev/null || true
     "$CERT" coverage "$OUT/$c" | sed "1s|^### .*|### $c|" >> "$table"
@@ -192,8 +198,16 @@ for f in sorted(os.listdir(src)):
     if not os.path.exists(mp):
         continue
     with open(mp, encoding='utf-8') as fh:
-        claims = {c['id']: c['status'] for c in json.load(fh).get('claims', [])}
+        man = json.load(fh)
+    claims = {c['id']: c['status'] for c in man.get('claims', [])}
     hit = [k for k in ('M.safe', 'M.leak') if claims.get(k) == 'proved']
+    # (AGORA-1664: or accepted with every function of its own translated: only
+    # library functions are assumed, so one of their stubs says too much - a
+    # lent result as the caller's own, say)
+    fns = man.get('coverage', {}).get('functions', [])
+    if not hit and man['program']['verdict'] == 'accepted' and fns \
+            and all(x['status'] in ('proved', 'conditional') for x in fns):
+        hit = ['accepted, only library functions assumed']
     if hit:
         bad.append(f[:-3] + ' (' + ', '.join(hit) + ')')
 print('; '.join(bad))
@@ -201,7 +215,7 @@ EOF2
 )" || { echo "coverage.sh: the scan of the rejected probes' claims did not run (python3, or a manifest it could not read)" >&2; exit 1; }
     if [ -n "$proved_rejected" ]; then
         guard=1
-        printf '\nA hole probe nurlc rejects has a memory claim proved (the model says something else than the code): %s.\n' \
+        printf '\nA hole probe nurlc rejects has a memory claim proved, or accepted with only library functions assumed (the model, or a stub, says something else than the code): %s.\n' \
             "$proved_rejected" >> "$table"
     fi
 done

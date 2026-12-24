@@ -1,0 +1,84 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+-- datagrams
+opened: yes
+a port: yes
+the address is in use
+a name is no address: yes
+nothing there=-1
+ready=1
+batch=3
+length 0=3
+length 1=7
+length 2=0
+first byte of 1=116
+family=4
+the sender's port: yes
+answered=2
+a batch is answered once=0
+the first gets ONE
+the second gets nothing
+the third gets empty
+the fourth=1
+too long an answer=-2
+an answer of -1 bytes=-2
+its client gets nothing
+the batch is still there=1
+its client gets ONE
+a slot of 0=-2
+a slot larger than the buffer=-2
+close=0
+close again=-2
+recv when closed=-2
+-- a connection
+listens: yes
+nobody there=-1
+no room for the peer=-2
+ready=1
+accepted: yes
+family=4
+nothing sent=-1
+written=5
+written past the end=-2
+written from below 0=-2
+read past the end=-2
+a huge length=-2
+the client got=5
+from=50
+ready=1
+read=3
+where=97
+beside it=55
+a datagram call on it=-2
+ready=1
+the end=0
+close=0
+read when closed=-2
+close=0
+-- a file
+opened: yes
+read=6
+read=4
+the end=0
+not to be written=-2
+close=0
+a directory is no file: yes
+nor is what is not there: yes
+-- numbers of nothing
+error=-8
+error=-8
+error=-8
+error=-8
+error=-8
+error=-8
+poll of more than there are=-2
+poll of none=0
+poll of empty Vecs=0
+-- signals, users, random
+no signal is caught yet=0
+catch=0
+none came=0
+no such user: yes
+random: yes

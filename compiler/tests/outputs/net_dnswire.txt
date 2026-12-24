@@ -1,0 +1,43 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+header bytes:          12
+id:                    48879
+flags:                 33792
+counts as one number:  65538
+last byte:             4
+byte past the end:     -1
+u16 over the end:      -1
+u32 over the end:      -1
+negative offset:       -1
+u32 across the start:  -1
+patched:               513
+patch keeps the length:12
+u32 round trip:        4294967295
+past a plain name:     13
+past a pointed name:   19
+labels only, plain:    13
+labels only, pointer:  -1
+name past the end:     -1
+name before the start: -1
+cut before the zero:   -1
+cut inside a label:    -1
+cut inside a pointer:  -1
+text:                  [www.example]
+text through a pointer:[ftp.example]
+the root:              []
+past the end:          []
+a pointer to itself:   []
+a pointer forwards:    []
+a loop of two:         []
+half a pointer:        -1
+half a pointer:        []
+a label of 64:         -1
+a label of 64:         []
+a name of 255 bytes:   255
+its text:              253
+one of 256:            -1
+one of 256:            []
+odd bytes escaped:     [a\.b\\.\000\200\032]
+net_dnswire done

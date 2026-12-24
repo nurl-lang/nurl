@@ -1,0 +1,152 @@
+// src/code.nu — the decoded code the interpreter runs.
+//
+// A page the guest has executed from owns a slot of CODE_STRIDE words. The
+// record of the instruction at byte o of the page is words o and o + 1 of
+// its slot, so finding the record of any address is an index, whatever has
+// been decoded before. A record is filled the first time it is reached; a
+// zero word means "not yet". The slots form a pool: when it is full, the
+// generation moves on and every slot is free again, without a sweep.
+
+$ `machine.nu`
+$ `decode.nu`
+$ `gen/exec_codes.nu`
+
+: i CODE_STRIDE 8192
+: i CODE_STRIDE_LOG2 13
+
+// Records that are not an operation: the end of the page, an instruction
+// whose second half is on the next page, and bytes that encode nothing.
+: i CODE_PAGE_END 65535
+: i CODE_CROSS 65534
+: i CODE_ILLEGAL 65533
+
+// Slot 0 is not a page's: an instruction that crosses pages is decoded into
+// it each time, since its second half may change with the other page.
+// A slot's word CODE_HOME holds the window offset of the page it decodes.
+: i CODE_HOME 4104
+
+// Does the page at window offset `off` have a slot?
+inline @ code_in_page Machine m i off → b { ^ >= ( code_slot m >> off PAGE_LOG2 ) 0 }
+
+@ code_slot Machine m i pg → i {
+    : i w ( cg . m pages pg )
+    ? != >> w 32 ( ctl m M_CODE_GEN ) { ^ -1 } {}
+    : i slot & >> w 16 65535
+    ^ ? == slot 0 -1 slot
+}
+
+@ code_give_slot Machine m i pg → i {
+    : ~ i slot ( ctl m M_NEXT_SLOT )
+    ? >= slot ( ctl m M_SLOTS ) {
+        ( ctl_set m M_CODE_GEN + ( ctl m M_CODE_GEN ) 1 )
+        : ~ i k 0
+        ~ < k 512 { ( cs . m hart + H_TLB_X k TLB_NONE ) = k + k 2 }
+        = slot 1
+    } {}
+    ( ctl_set m M_NEXT_SLOT + slot 1 )
+    : i base << slot CODE_STRIDE_LOG2
+    ( cells_fill . m code base PAGE_SIZE 0 )
+    ( cs . m code + base PAGE_SIZE CODE_PAGE_END )
+    ( cs . m code + base CODE_HOME << pg PAGE_LOG2 )
+    ( cs . m pages pg | | & ( cg . m pages pg ) PG_FLAGS << slot 16 << ( ctl m M_CODE_GEN ) 32 )
+    // stores to the page must be seen from now on
+    : ~ i k 0
+    ~ < k 512 { ( cs . m hart + H_TLB_W k TLB_NONE ) = k + k 2 }
+    ^ slot
+}
+
+// The record index of the instruction at pc; -1, with the exception raised,
+// when the guest may not execute there.
+inline @ code_enter Machine m i pc → i {
+    : i k + H_TLB_X & >> pc 11 510
+    ^ ? == ( cg . m hart k ) & pc -4096 + & pc PAGE_MASK ( cg . m hart + k 1 ) ( code_enter_slow m pc )
+}
+
+@ code_enter_slow Machine m i pc → i {
+    : i off ( fetch_page m pc )
+    ? < off 0 { ( raise m EXC_FETCH_PAGE pc ) ^ -1 } {}
+    : i pg >> off PAGE_LOG2
+    : ~ i slot ( code_slot m pg )
+    ? < slot 0 { = slot ( code_give_slot m pg ) } {}
+    : i base << slot CODE_STRIDE_LOG2
+    : i k + H_TLB_X & >> pc 11 510
+    ( cs . m hart k & pc -4096 )
+    ( cs . m hart + k 1 base )
+    ^ + base & pc PAGE_MASK
+}
+
+// the window offset of the page pc lies in when it may be executed, else -1
+@ fetch_page Machine m i pc → i {
+    ? >= # u64 pc # u64 << 1 & ( ctl m M_BITS ) 63 { ^ -1 } {}
+    : i pg >> pc PAGE_LOG2
+    ? == & ( cg . m pages pg ) PG_X 0 { ^ -1 } {}
+    ^ << pg PAGE_LOG2
+}
+
+// Write the record of an instruction. `far` asks for the form that does not
+// assume the target of a jump to be in the same page.
+@ code_put Machine m i rp Ins n b far → v {
+    : i op ( ins_op n )
+    : ~ i code op
+    ? == ( ins_len n ) 2 { = code ( isa_short op ) } {}
+    ? far { : i fc ( isa_far op ) ? != fc 0 { = code fc } {} } {}
+    ( cs . m code rp | & . n w -65536 code )
+    ( cs . m code + rp 1 . n imm )
+}
+
+// Fill the record at rp, the instruction at pc.
+@ code_fill Machine m i rp i pc → v {
+    : i base & rp -8192
+    : i at & rp PAGE_MASK
+    : i off + ( cg . m code + base CODE_HOME ) at
+    : i half ( win_ld2u . m win off )
+    ? & == at 4094 == & half 3 3 { ( cs . m code rp CODE_CROSS ) ^ v } {}
+    : Ins n ( decode ? == & half 3 3 ( win_ld4u . m win off ) half )
+    ? == ( ins_op n ) 0 { ( cs . m code rp CODE_ILLEGAL ) ^ v } {}
+    : i t + at . n imm
+    ( code_put m rp n | < t 0 >= t PAGE_SIZE )
+}
+
+// The record at H_PC is not an operation. Returns where to go on, -1 when
+// the machine stops here.
+@ code_odd Machine m i w0 → i {
+    : i pc ( cg . m hart H_PC )
+    ?? w0 {
+        65535 → { ^ ( code_enter m pc ) }
+        65534 → {
+            : i o1 ( fetch_page m pc )
+            ? < o1 0 { ( raise m EXC_FETCH_PAGE pc ) ^ -1 } {}
+            : i o2 ( fetch_page m + pc 2 )
+            ? < o2 0 { ( raise m EXC_FETCH_PAGE + pc 2 ) ^ -1 } {}
+            : i raw | ( win_ld2u . m win + o1 4094 ) << ( win_ld2u . m win o2 ) 16
+            : Ins n ( decode raw )
+            ? == ( ins_op n ) 0 { ( raise m EXC_ILLEGAL raw ) ^ -1 } {}
+            ( code_put m 0 n T )
+            ( cs . m code 4 CODE_PAGE_END )
+            ^ 0
+        }
+        _ → {
+            : i off ( fetch_page m pc )
+            ? < off 0 { ( raise m EXC_FETCH_PAGE pc ) ^ -1 } {}
+            : i half ( win_ld2u . m win + off & pc PAGE_MASK )
+            : b wide & == & half 3 3 < & pc PAGE_MASK 4093
+            ( raise m EXC_ILLEGAL ? wide ( win_ld4u . m win + off & pc PAGE_MASK ) half )
+            ^ -1
+        }
+    }
+}
+
+// n bytes at window offset `off`, inside one page, are about to change:
+// drop the records that read them. A record covers up to CODE_SPAN bytes
+// from its instruction's first.
+: i CODE_SPAN 16
+
+@ code_changed Machine m i off i n → v {
+    : i slot ( code_slot m >> off PAGE_LOG2 )
+    ? < slot 0 { ^ v } {}
+    : i base << slot CODE_STRIDE_LOG2
+    : i at & off PAGE_MASK
+    : i lo & - at - CODE_SPAN 2 -2
+    : i from ? < lo 0 0 lo
+    ( cells_fill . m code + base from - + at n from 0 )
+}

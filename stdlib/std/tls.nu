@@ -2077,10 +2077,10 @@ unsafe @ _tls_ktls_read_into inout TlsConnImpl c i peer ( Vec u ) dst i max → 
 //   ( _cli_hs_server_hello h sh )         → i        0 ok · alert description otherwise. With TLS 1.2
 //                                                    chosen `version` is 12, nothing is derived, `sh`
 //                                                    is kept, and the caller decides what to do
-//   ( _cli_hs_message h m )               → i        EncryptedExtensions / Certificate /
-//                                                    CertificateVerify / Finished; 0 ok · alert
-//                                                    description. After the Finished `state` is 3 and
-//                                                    out_fin, c_ap / s_ap, res_master are set
+//   ( _cli_hs_message h m )               → i        EncryptedExtensions / CertificateRequest /
+//                                                    Certificate / CertificateVerify / Finished; 0 ok
+//                                                    · alert description. After the Finished `state`
+//                                                    is 3 and out_fin, c_ap / s_ap, res_master are set
 //   ( _cli_hs_err h )                     → TlsErr   what a failure was, in the record layer's terms
 //   ( _cli_hs_out_ch h ) … ( _cli_hs_s_ap h )         the machine's fields, read (Vecs lent)
 //
@@ -2095,6 +2095,10 @@ unsafe @ _tls_ktls_read_into inout TlsConnImpl c i peer ( Vec u ) dst i max → 
 // `cv_sig` and `th_cert` are captured for `tls_cert_verify`, exactly as
 // the record layer has always done (`__verify_conn`). A resumed
 // handshake captures nothing — the PSK authenticates the server.
+//
+// A server that asks for a client certificate is answered with an empty
+// Certificate message (RFC 8446 §4.4.2: this client has none to send);
+// whether to go on without one is the server's decision.
 
 // The machine's state, behind the CliHs handle below. Sealed (`raw`):
 // the handshake trusts its keys and buffers to be the ones it set.
@@ -2139,7 +2143,10 @@ raw : CliHsImpl {
     ( Vec u ) th_cert  // transcript hash through Certificate
     i cv_scheme  // CertificateVerify SignatureScheme
     ( Vec u ) out_ch  // the ClientHello, to send in the clear
-    ( Vec u ) out_fin  // the client Finished, to send under c_hs
+    ( Vec u ) out_fin  // the client's last flight, to send under c_hs: the Finished, after an empty Certificate when one was asked for
+    i ee_seen  // 1 once the server sent its EncryptedExtensions
+    i cert_asked  // 1 once the server sent a CertificateRequest
+    ( Vec u ) cert_ctx  // its certificate_request_context, echoed in the answer
     ( Vec u ) sh  // the ServerHello, kept only for a TLS 1.2 fallback
 }
 
@@ -2197,6 +2204,9 @@ raw : CliHsImpl {
     = . h cv_scheme 0
     = . h out_ch ( vec_new [u] )
     = . h out_fin ( vec_new [u] )
+    = . h ee_seen 0
+    = . h cert_asked 0
+    = . h cert_ctx ( vec_new [u] )
     = . h sh ( vec_new [u] )
     // A usable exported session becomes the pre_shared_key offer; the
     // server may still decline it (rotated ticket key, expired, or no
@@ -2444,6 +2454,8 @@ raw : CliHsImpl {
     // Nothing but the flight belongs here: a hello, EndOfEarlyData, a
     // ticket or a KeyUpdate before the Finished is unexpected_message.
     ? | | | | == t 1 == t 2 == t 4 == t 5 == t 24 { ^ ( __cli_hs_fail h 1 10 ) } {}
+    // EncryptedExtensions opens the flight, once (RFC 8446 §4.3.1).
+    ? != == t 8 == . h ee_seen 0 { ^ ( __cli_hs_fail h 1 10 ) } {}
 
     ? == t 20 {
         // Finished: the MAC is over the transcript BEFORE this message.
@@ -2453,13 +2465,26 @@ raw : CliHsImpl {
         ? okfin {} { ^ ( __cli_hs_fail h 1 51 ) }
         ( sha256_update . h trh m )
         // application traffic secrets: transcript through the server
-        // Finished — also what our own Finished is computed over
+        // Finished
         : ( Vec u ) th_sf ( sha256_snapshot . h trh )
         // master_secret derives three secrets: prepared once.
         : HmacSha256 mk ( hmac_sha256_key . h master )
         = . h c_ap ( derive_secret_prk mk `c ap traffic` th_sf )
         = . h s_ap ( derive_secret_prk mk `s ap traffic` th_sf )
-        : ( Vec u ) cfin ( _finished_mac . h c_hs th_sf )
+        // The client's flight: the Finished — after the empty Certificate
+        // a CertificateRequest is owed, which its MAC then covers.
+        : ~ ( Vec u ) cfin ( _finished_mac . h c_hs th_sf )
+        : ( Vec u ) flight ( vec_with_cap [u] 48 )
+        ? == . h cert_asked 1 {
+            : i cl ( vec_len [u] . h cert_ctx )
+            ( vec_push [u] flight # u 11 )
+            ( _u24 flight + cl 4 )
+            ( vec_push [u] flight # u cl )
+            ( bytes_extend_bytes flight . h cert_ctx )
+            ( _u24 flight 0 )
+            ( sha256_update . h trh flight )
+            = cfin ( _finished_mac . h c_hs ( sha256_snapshot . h trh ) )
+        } {}
         : ( Vec u ) finmsg ( vec_with_cap [u] 36 )
         ( vec_push [u] finmsg # u 20 )
         ( _u24 finmsg 32 )
@@ -2470,12 +2495,14 @@ raw : CliHsImpl {
         ( sha256_update . h trh finmsg )
         : ( Vec u ) th_cf ( sha256_final . h trh )
         = . h res_master ( derive_secret_prk mk `res master` th_cf )
-        = . h out_fin finmsg
+        ( bytes_extend_bytes flight finmsg )
+        = . h out_fin flight
         = . h state 3
         ^ 0
     } {}
 
     ? == t 8 {
+        = . h ee_seen 1
         // EncryptedExtensions — the negotiated ALPN. The server must
         // pick from OUR list (RFC 7301 §3.2); anything else is a
         // protocol violation answered with no_application_protocol.
@@ -2501,6 +2528,16 @@ raw : CliHsImpl {
             : ( Vec u ) xb ( bytes_slice m xo + xo xl )
             ( bytes_extend_bytes . h ext_in xb )
         } {}
+    } {}
+    ? == t 13 {
+        // CertificateRequest: context(1+n), extensions(2+n). Once, ahead of
+        // the server's Certificate, and never in a resumed handshake.
+        ? | | == . h cert_asked 1 == . h resumed 1 > ( vec_len [u] . h cert_msg ) 0 { ^ ( __cli_hs_fail h 1 10 ) } {}
+        : i cl ( _t_bget m 4 )
+        ? > + 7 cl ( vec_len [u] m ) { ^ ( __cli_hs_fail h 1 50 ) } {}
+        ? != + + 7 cl ( _rdint m + 5 cl 2 ) ( vec_len [u] m ) { ^ ( __cli_hs_fail h 1 50 ) } {}
+        = . h cert_asked 1
+        = . h cert_ctx ( bytes_slice m 5 + 5 cl )
     } {}
     ? == t 11 {
         = . h cert_msg ( bytes_slice m 0 ( vec_len [u] m ) )
@@ -3294,6 +3331,7 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
     : ~ i kx_curve 29  // named_curve from ServerKeyExchange: 29 x25519, 23 secp256r1
     : ~ i err 0
     : ~ i done 0
+    : ~ b cert_asked F
     ~ & == done 0 == err 0 {
         : !( Vec u ) TlsErr mr ( __next_hs c )
         ?? mr {
@@ -3321,6 +3359,7 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
                     ( _tls_cat signed eparams )
                     = . c th_cert signed
                 } {}
+                ? == t 13 { = cert_asked T } {}
                 ? == t 14 { = done 1 } {}
                 ( _tls_cat tr msg )
             }
@@ -3357,6 +3396,18 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
     ( bytes_extend_bytes cs_seed srand )
     : ( Vec u ) master ( __prf12 pms `master secret` cs_seed 48 )
     ( __tls12_setkeys c master random srand )
+
+    // ── Certificate, when the server asked for one: this client has none,
+    // and says so with an empty list (RFC 5246 §7.4.6) ──
+    ? cert_asked {
+        : ( Vec u ) nocert ( vec_with_cap [u] 7 )
+        ( vec_push [u] nocert # u 11 )
+        ( _u24 nocert 3 )
+        ( _u24 nocert 0 )
+        : !v TlsErr nw ( _send_plain c 22 nocert )
+        ?? nw { T _ → {} F _ → {} }
+        ( _tls_cat tr nocert )
+    } {}
 
     // ── ClientKeyExchange (plaintext handshake) ──
     // body = pubkey_len(1) || pubkey ; handshake length = 1 + len(pubkey)

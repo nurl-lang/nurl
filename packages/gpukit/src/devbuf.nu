@@ -49,6 +49,17 @@ raw : GkBBuf {
     ? GkMem mem
 }
 
+// Bytes in pieces: page-locked memory of the host in parts that come and go,
+// one after another for the kernels that read them (dev.nu: gk_pieces;
+// checked.nu: gk_call_pieces_in). `tab` is what a kernel finds them by: the
+// shift from a byte to its piece, then each one's address and length (0: it
+// is not there).
+raw : GkPiecesImpl { GpuKit kit GkBuf tab i n i shift ( Vec GpuPinned ) held }
+
+: GkPieces { ( Arc GkPiecesImpl ) a }
+
+@ GkPieces_share GkPieces t → GkPieces { ^ @ GkPieces { ( arc_clone [GkPiecesImpl] . t a ) } }
+
 // The owner of one pooled block: its device pointer and the kit whose
 // pool it came from (held, so the kit — and its device — outlive it).
 // A census kit's block is `host` itself — bytes this owner holds, given
@@ -76,6 +87,9 @@ raw : GkMemImpl { i dptr GpuKit kit ( Vec u ) host GpuPinned pin }
         F → { ^ ( gk_gpu kit ) }
     }
 }
+
+// Does it lie in the host's page-locked memory (gk_pinned_buf)?
+@ _gk_mem_pinned ? GkMem m → b { ?? m { T x → { ^ ( gpu_pinned_ok . ( arc_get [GkMemImpl] . x a ) pin ) } F → { ^ F } } }
 
 @ _gk_buf_gpu GkBuf b GpuKit kit → Gpu { ^ ( _gk_mem_gpu . b mem kit ) }
 
