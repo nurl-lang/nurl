@@ -5330,6 +5330,66 @@ $ `marks.nu`
     ^ -1
 }
 
+// The host by number (AGORA-1615: stdlib/std/hostio.nu over the C runtime's
+// table of sockets and files): what its operands are, one letter each after
+// a `=`: `n` a number, `t` a text it reads, `r` a Vec of numbers it reads,
+// `w` one whose elements it writes over, its length unchanged. `` for any
+// other function. The host keeps nothing of them. (C.Elab's `hostCallB`,
+// the rows of B.summaryTable.)
+@ __host_call s f → s {
+    ? ! ( __sw f `host_` ) { ^ `` } {}
+    ? ( __eq f `host_udp_open` ) { ^ `=tnn` } {}
+    ? ( __eq f `host_tcp_open` ) { ^ `=tnn` } {}
+    ? ( __eq f `host_port` ) { ^ `=n` } {}
+    ? ( __eq f `host_udp_recv` ) { ^ `=nwnww` } {}
+    ? ( __eq f `host_udp_reply` ) { ^ `=nrr` } {}
+    ? ( __eq f `host_accept` ) { ^ `=nw` } {}
+    ? ( __eq f `host_file_open` ) { ^ `=t` } {}
+    ? ( __eq f `host_read` ) { ^ `=nwnn` } {}
+    ? ( __eq f `host_write` ) { ^ `=nrnn` } {}
+    ? ( __eq f `host_close` ) { ^ `=n` } {}
+    ? ( __eq f `host_poll` ) { ^ `=rwnn` } {}
+    ? ( __eq f `host_catch_signals` ) { ^ `=` } {}
+    ? ( __eq f `host_signal` ) { ^ `=` } {}
+    ? ( __eq f `host_run_as` ) { ^ `=t` } {}
+    ? ( __eq f `host_random` ) { ^ `=` } {}
+    ^ ``
+}
+
+// Does the host write over a Vec of the call `f`'s?
+@ __host_fills s f → b { ^ > ( nurl_str_find ( __host_call f ) `w` ) 0 }
+
+// A host call's operands from `j` on, in order, then `rest`: a number read;
+// a text's or a Vec's length read, checked live; a Vec changed through a
+// borrow, an element of it any number (as `vec_set`'s). (C.Elab's
+// `hostArgsS`, its fresh variables in the same order.)
+@ __host_args TlMod m inout TlSt t s f s kinds i r i off i n i j s rest Pre fpre → !String String {
+    ? >= j n { ^ ( __ok ( string_from rest ) ) } {}
+    : ( Slice u ) kv ( slice_of_str kinds )
+    : i kd ( slice_byte kv + j 1 )
+    : s o ( __opw m t r off 3 n j )
+    ? & ( __isc o ) | == kd 110 == kd 116 { ^ ( __host_args m t f kinds r off n + j 1 rest fpre ) } {}
+    ? == kd 110 {
+        : Pre pre ( __pre_new )
+        : String e \ ( __operand m t o T pre )
+        : i y ( __fresh t )
+        : String st \ ( __host_args m t f kinds r off n + j 1 rest fpre )
+        : String lt ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns y ) ) ( string_data e ) ( string_data st ) )
+        ^ ( __ok ( __wrap pre ( string_data lt ) ) )
+    } {}
+    ? == kd 119 {
+        : i c ( __lit_temp t )
+        : i y \ ( __rd m t o fpre )
+        : String ed ( __edit_through t y ( string_data ( __f1 `(.set .any %)` ( string_data ( __ns c ) ) ) ) ( __own_fresh m . t p o ) )
+        : String st \ ( __host_args m t f kinds r off n + j 1 rest fpre )
+        ^ ( __ok ( __seq ( string_data ed ) ( string_data st ) ) )
+    } {}
+    : i tt ( __fresh t )
+    : String e \ ( __read m t f o fpre )
+    : String st \ ( __host_args m t f kinds r off n + j 1 rest fpre )
+    ^ ( __ok ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data st ) ) )
+}
+
 // A framebuffer or a block of samples handed to the host for the call
 // alone (canvas_present, audio_out_push): the Vec's length read, checked
 // live, as a text written out is; the host keeps nothing.
@@ -5790,6 +5850,14 @@ $ `marks.nu`
         // process's arguments: a number the model does not track
         ? == x ( __nil ) { ^ ( __ok ( string_from rest ) ) } {}
         ^ ( __ok ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest ) )
+    } {}
+    : s hk ( __host_call f )
+    ? & > ( nurl_str_len hk ) 0 == n - ( nurl_str_len hk ) 1 {
+        // (AGORA-1615) a call of the host by number: what it does with each
+        // operand, then a number the model does not track
+        ? g_tl_vals { ^ @ !String String { F ( __u m p ( string_data ( __f1 `% (values)` f ) ) ) } } {}
+        : String st ? == x ( __nil ) ( string_from rest ) ( __f2 `(.letv % (.expr .any) %)` ( string_data ( __ns x ) ) rest )
+        ^ ( __host_args m t f hk r off n 0 ( string_data st ) fpre )
     } {}
     ? | == n ( __host_num f ) & ( __eq f `canvas_open` ) == n 2 {
         // (AGORA-1187) a host call: the reads of its numbers, in order, then
@@ -11451,6 +11519,7 @@ $ `marks.nu`
 // Is `f` a known non-own intrinsic that changes elements through a borrow
 // (`.edit true` in `__intrinsic_`)?
 @ __stub_is_thru_intr s f → b {
+    ? ( __host_fills f ) { ^ T } {}
     ^ | | | | | | | | ( __sw f `vec_clear__` ) ( __sw f `vec_truncate__` ) ( __sw f `vec_reserve__` )
     ( __sw f `vec_shrink_to_fit__` ) ( __eq f `string_push_str` ) ( __eq f `string_push_char` )
     ( __sw f `vec_set__` ) ( __sw f `vec_put__` ) ( __eq f `string_push_int` )
@@ -11487,6 +11556,7 @@ $ `marks.nu`
     // (AGORA-1299) the standard library's `Box T`: `box_new`, `box_get`
     ? | ( __sw f `box_new__` ) ( __sw f `box_get__` ) { ^ T } {}
     ? | | >= ( __host_num f ) 0 ( __host_vec_read f ) ( __eq f `canvas_open` ) { ^ T } {}
+    ? > ( nurl_str_len ( __host_call f ) ) 0 { ^ ! ( __host_fills f ) } {}
     ^ | | ( __eq f `thread_join` ) ( __eq f `slice_byte` ) ( __eq f `slice_index_unquoted` )
 }
 
@@ -11512,6 +11582,25 @@ $ `marks.nu`
 // (AGORA-1263) Is core function `f` a library call the translation lowers
 // itself (its result bound to the binding, not to a temporary): tv's test.
 @ tolean_lib_call s f → b { ^ ( __lib_call_name f ) }
+
+// Is every operand that library call `f` (its operands from word `off` on)
+// changes through a borrow the frame's own buffer (`__own_fresh`)? Of a
+// host call those are the Vecs it writes over, of another its first
+// operand. (C.Elab's `stubChanged`.)
+@ __stub_changes_own TlMod m i p i l i off s f → b {
+    : i nw ( __nw m p l )
+    : s hk ( __host_call f )
+    ? == ( nurl_str_len hk ) 0 { ^ & < off nw ( __own_fresh m p ( __wd m p l off ) ) } {}
+    : ( Slice u ) kv ( slice_of_str hk )
+    : ~ b own T
+    : ~ i j 1
+    ~ < j ( slice_len [u] kv ) {
+        : i at - + off j 1
+        ? == ( slice_byte kv j ) 119 { = own & own & < at nw ( __own_fresh m p ( __wd m p l at ) ) } {}
+        = j + j 1
+    }
+    ^ own
+}
 
 // Classify rvalue at word offset `off` of line `l` in function `p` for a stub:
 // records own callees / closure interfaces in `callees` and sets `has_thru`
@@ -11550,11 +11639,10 @@ $ `marks.nu`
             ^ @ !v String { T }
         } {}
         ? ( __stub_is_thru_intr f ) {
-            // (AGORA-1298) a change of the frame's own buffer (`__own_fresh`
-            // of its first operand) is `edit false` in the body: no change
-            // through a borrow, as the stub's `hasThru` must be the body's
-            : s op0 ? < + off 3 nw ( __wd m p l + off 3 ) ``
-            ? ! ( __own_fresh m p op0 ) { = has_thru T } {}
+            // (AGORA-1298) a change of the frame's own buffer is `edit false`
+            // in the body: no change through a borrow, as the stub's
+            // `hasThru` must be the body's
+            ? ! ( __stub_changes_own m p l + off 3 f ) { = has_thru T } {}
             ^ @ !v String { T }
         } {}
         ? ( __stub_is_nonthru_intr f ) {

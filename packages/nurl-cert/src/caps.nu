@@ -36,10 +36,10 @@ $ `coreir.nu`
 
 // The classes a claim names, in the order a sentence lists them. `compute`
 // and `mem` are not among them: they stay inside the process.
-: s CAPS_DOORS `stdio.out stdio.err stdio.in fs.read fs.write fs.meta net.connect net.listen net.dns net.io fd fd.std proc.exec proc.signal sys.info env args clock random thread device exit panic ffi.unknown`
+: s CAPS_DOORS `stdio.out stdio.err stdio.in fs.read fs.write fs.meta net.connect net.listen net.dns net.io fd fd.std proc.exec proc.signal proc.user sys.info env args clock random thread device exit panic ffi.unknown`
 
 // The classes a row of the table may name.
-: s CAPS_CLASSES `compute mem stdio.out stdio.err stdio.in fs.read fs.write fs.meta net.connect net.listen net.dns net.io fd fd.std proc.exec proc.signal sys.info env args clock random thread device exit panic`
+: s CAPS_CLASSES `compute mem stdio.out stdio.err stdio.in fs.read fs.write fs.meta net.connect net.listen net.dns net.io fd fd.std proc.exec proc.signal proc.user sys.info env args clock random thread device exit panic`
 
 @ cert_caps_door s c → b {
     : ( Vec String ) ds ( string_split ( string_from CAPS_DOORS ) ` ` )
@@ -67,6 +67,7 @@ $ `coreir.nu`
     ? ( nc_is ( string_from c ) `fd.std` ) { ^ `read or write a descriptor by its number, standard input, output and error among them` } {}
     ? ( nc_is ( string_from c ) `proc.exec` ) { ^ `start other programs` } {}
     ? ( nc_is ( string_from c ) `proc.signal` ) { ^ `send or handle signals` } {}
+    ? ( nc_is ( string_from c ) `proc.user` ) { ^ `change the user it runs as` } {}
     ? ( nc_is ( string_from c ) `sys.info` ) { ^ `read facts about the host, its users or other processes` } {}
     ? ( nc_is ( string_from c ) `env` ) { ^ `read or change the environment` } {}
     ? ( nc_is ( string_from c ) `args` ) { ^ `read its command line` } {}
@@ -94,6 +95,7 @@ $ `coreir.nu`
     ? ( nc_is ( string_from c ) `fd.std` ) { ^ `lukea tai kirjoittaa kuvaajaa sen numerolla, myös vakiosyötettä, -tulostetta ja -virhettä` } {}
     ? ( nc_is ( string_from c ) `proc.exec` ) { ^ `käynnistää muita ohjelmia` } {}
     ? ( nc_is ( string_from c ) `proc.signal` ) { ^ `lähettää tai käsitellä signaaleja` } {}
+    ? ( nc_is ( string_from c ) `proc.user` ) { ^ `vaihtaa käyttäjää, jona se toimii` } {}
     ? ( nc_is ( string_from c ) `sys.info` ) { ^ `lukea tietoja koneesta, sen käyttäjistä tai muista prosesseista` } {}
     ? ( nc_is ( string_from c ) `env` ) { ^ `lukea tai muuttaa ympäristöä` } {}
     ? ( nc_is ( string_from c ) `args` ) { ^ `lukea komentoriviään` } {}
