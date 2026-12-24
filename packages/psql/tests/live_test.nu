@@ -364,6 +364,13 @@ $ `src/pg.nu`
         T rs → { ( ok `stale many: re-prepared, new shape` & == ( vec_len [PgResult] rs ) 2 & == . ( vec_at [PgResult] rs 0 ) ncols 3 ( opt_i_is ( cell_i ( vec_at [PgResult] rs 0 ) 0 2 ) 9 ) ) }
         F e → { ( ok `stale many: re-prepared, new shape` F ) ( nurl_print ( string_data ( pg_err_text e ) ) ) ( nurl_print `\n` ) }
     }
+    // A function's own error with the code of a stale statement: run once.
+    ( ok `not stale: setup` ( q c `CREATE SEQUENCE nurl_ran; CREATE FUNCTION nurl_0a(n int8) RETURNS int8 LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('nurl_ran'); IF n > 1 THEN RAISE EXCEPTION 'no' USING ERRCODE = '0A000'; END IF; RETURN n; END $$` ) )
+    ( ok `not stale: cached` == ( one_int c `SELECT nurl_0a($1)` ( params1 ( ival 1 ) ) ) 1 )
+    ( ok `not stale: the function's error` ?? ( pg_query_vec c `SELECT nurl_0a($1)` ( params1 ( ival 2 ) ) ) { T _ → F F e → ( pg_err_is e `0A000` ) } )
+    ( ok `not stale: …in a batch` ?? ( pg_query_many c `SELECT nurl_0a($1)` ( int_sets 2 1 ) ) { T _ → F F e → ( pg_err_is e `0A000` ) } )
+    ( ok `not stale: it ran three times, not five` == ( one_int c `SELECT last_value FROM nurl_ran` ( vec_new [PgVal] ) ) 3 )
+    ( ok `not stale: clean up` ( q c `DROP FUNCTION nurl_0a(int8); DROP SEQUENCE nurl_ran` ) )
     ( ok `DEALLOCATE ALL under the cache` ( q c `DEALLOCATE ALL` ) )
     ( ok `…prepared again` == ( one_int c `SELECT $1::int8 + 100` ( params1 ( ival 3 ) ) ) 103 )
     ( pg_conn_set_stmt_cache c 0 )

@@ -521,6 +521,7 @@ $ `stdlib/std/arc.nu`
     b done
     i ended  // statements completed: 0 none, 1 some, 2 one whose work a rollback leaves in place, too (__pgw_stays)
     i copy  // a COPY began: 0 none, 1 from this side, 2 from the server
+    b bound  // a BindComplete came: the statement may have run
 }
 
 // Whether the statement with this command tag did what a later rollback does
@@ -545,7 +546,7 @@ $ `stdlib/std/arc.nu`
 // statement, executed without a Describe (pgw_result_with) — or in the
 // columns its own RowDescription will say.
 @ pgw_collect_for sink PgResult res → PgCollect {
-    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 0 }
+    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 0 F }
 }
 
 // One backend message, type `mtype`, body [off, end) of `buf`.
@@ -581,10 +582,11 @@ $ `stdlib/std/arc.nu`
         ^
     } {}
     ? == mtype 116 { = . c param_oids @ ?( Vec i ) { T ( pgw_param_desc buf off end ) } ^ } {}
+    ? == mtype 50 { = . c bound T ^ } {}
     ? == mtype 110 { = . c described T ^ } {}
     ? == mtype 71 { = . c copy 1 ^ } {}
     ? == mtype 72 { = . c copy 2 ^ } {}
-    // 49 ParseComplete, 50 BindComplete, 51 CloseComplete, 73
+    // 49 ParseComplete, 51 CloseComplete, 73
     // EmptyQueryResponse, 115 PortalSuspended, 78 NoticeResponse, 83
     // ParameterStatus, 65 NotificationResponse, 75 BackendKeyData: nothing
     // to fold.

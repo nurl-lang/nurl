@@ -1023,8 +1023,11 @@ $ `stdlib/std/arc.nu`
 // The server no longer has the statement as it was described: it was
 // deallocated (26000, DISCARD ALL / DEALLOCATE), or a table it reads
 // changed shape under it (0A000, "cached plan must not change result type").
-@ __pg_stale_err ? PgNotice err → b {
-    ?? err {
+// It finds out as it binds the parameters. After that the same codes are the
+// statement's own, a function's say, and what it did would be done twice.
+@ __pg_stale PgCollect col → b {
+    ? . col bound { ^ F } {}
+    ?? . col err {
         T e → {
             : s code ( string_data . e code )
             ^ | != 0 ( nurl_str_eq code `26000` ) != 0 ( nurl_str_eq code `0A000` )
@@ -1089,7 +1092,7 @@ $ `stdlib/std/arc.nu`
             : PgCollect col ( __pg_wait h ch id drive )
             // A stale statement outside a transaction failed before it did
             // anything: close it, prepare it afresh and run it once more.
-            ? & & == tries 0 == . col rc 3 & == . col txn 73 ( __pg_stale_err . col err ) {
+            ? & & == tries 0 == . col rc 3 & == . col txn 73 ( __pg_stale col ) {
                 = tries 1
                 ( __pg_forget h ( __pg_stmt_name sseq ) )
             } {
@@ -1260,7 +1263,7 @@ $ `stdlib/std/arc.nu`
             = partial T
             ? ! failed { ( vec_push [PgResult] out . col res ) } {}
         } {
-            ? & & & may_retry == k 0 == . col rc 3 & == . col txn 73 ( __pg_stale_err . col err ) { = stale T } {}
+            ? & & & may_retry == k 0 == . col rc 3 & == . col txn 73 ( __pg_stale col ) { = stale T } {}
             : PgError e ( __pg_fail col ( __pg_kept col sql ) )
             ?? ( pg_err_retry e ) { PgRetryUnknown → { = partial T } _ → {} }
             ? ! failed {

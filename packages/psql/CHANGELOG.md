@@ -36,6 +36,7 @@ Requires NURL 0.105.0.
 - The year of a time or date past 9999 in text form (`pg_get_s`) had a wrong first character.
 - A time before 290279-12-22 BC given as a parameter was sent as another one: it now goes as text, and the server refuses it.
 - A connection goes back to its pool without the settings, channels, temporary tables and locks that a script, or any statement that is more than a query (`SET`, `CREATE`, `DO`, `SELECT … INTO`), left on it. What a function in a query does is not noticed; the README says how to call one.
+- A cached statement whose function raised `0A000` or `26000` itself ran twice, with what it did outside the transaction (a `nextval`). It is run again only when the server found the statement stale, before it ran.
 - A `COPY … FROM STDIN` in a `pg_script` hung: it now fails, as it has no data. The data of a `COPY … TO STDOUT` in one was dropped in silence: it is now an error.
 - A server that hangs up during the login gives `PgConnFail`; it was `PgProtocol`.
 
