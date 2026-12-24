@@ -19,6 +19,13 @@ All notable changes to the `nurllama` package.
   before it is sent and at the message. `GET /web/models` has `sees` once a model
   is loaded.
 
+### Fixed
+
+- A message, a file or an earlier reply that spells the model's own image
+  placeholder (`<|image_pad|>`) no longer has every request with an image
+  refused: the placeholders of the images are told from the word.
+- A panic while the vision tower reads an image no longer leaves it locked.
+
 ## [0.46.14] — 2026-12-23
 
 ### Performance

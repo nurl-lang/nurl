@@ -730,7 +730,8 @@ While it reads one, its blocks go through two slots of the model's device, one
 read from the disk while another goes up and a third runs; the memory for
 that — 0.7 GB for a 1595-token image — is lent by the expert cache and given
 back, so the experts the text uses keep their room. (A model whose experts
-all fit the device leaves the room free instead.) An image is resized as
+all fit the device leaves the room free instead; where memory is short all the
+same, the image is read smaller.) An image is resized as
 Mistral's own processor resizes it: its longer side at most 1540 pixels, up
 to 3025 tokens, or `NURLLAMA_IMAGE_TOKENS`. A 1849 × 959 screenshot, 1595
 tokens, is read in 1.8 s on an RTX 4090 with the file in memory, 2.1 s from
