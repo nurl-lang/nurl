@@ -574,7 +574,7 @@ $ `stdlib/std/source.nu`
 : i MV_INTO 3  // moved into what eng_what (word 1, word 2) names
 : i MV_CLO 4  // taken over by a closure
 : i MV_LOOP 5  // moved out of the container a loop walks
-: i MV_TAKE 6  // its value taken out by a match of it
+: i MV_TAKE 6  // its value given away through another name of it: a cursor, a join, an arm's binding
 : i MV_SEL 7  // one of the values a join selected between, moved where it was selected
 : i MV_RET 8  // handed back
 : i MV_SCOPE 9  // released at its block's end
@@ -18237,7 +18237,7 @@ unsafe @ eng_byte s w i k → i {
     ? == how MV_INTO { ^ ( nurl_str_cat `it was moved into ` ( mv_dest a c 4 ) ) } {}
     ? == how MV_CLO { ^ ( nurl_str_cat `a closure took it over` `` ) } {}
     ? == how MV_LOOP { ^ ( nurl_str_cat `a loop moved it out of the container it walks` `` ) } {}
-    ? == how MV_TAKE { ^ ( nurl_str_cat `its value was taken out of it by a match` `` ) } {}
+    ? == how MV_TAKE { ^ ( nurl_str_cat `its value was given away through another name of it` `` ) } {}
     ? == how MV_NAME { ^ ( nurl_str_cat3 `the value went with ` ( eng_vname a ) `, which may be a second name of it` ) } {}
     ? == how MV_SEL { ^ ( nurl_str_cat `it is one of the values a join selected between, and the value selected was moved` `` ) } {}
     ? == how MV_RET { ^ ( nurl_str_cat `it was handed back` `` ) } {}
@@ -26721,7 +26721,7 @@ unsafe @ eng_byte s w i k → i {
                                     : ~ i a 0
                                     ~ & all < a ( sq_len al ) {
                                         : i pa ( sq_at al a )
-                                        ? ! & & == ( pl_path pa ) 0 == ( st_own st ( pl_var pa ) ) OW_O == ( fv_kind ( pl_var pa ) ) VK_LOCAL { = all F } {}
+                                        ? ! ( eng_gives_whole st pa ) { = all F } {}
                                         = a + a 1
                                     }
                                     ? & all ( take_payload st src line T ) {
@@ -29007,6 +29007,10 @@ unsafe @ eng_byte s w i k → i {
                 ? & & & & & & & != cur 0 == cown OW_L ! ( av_call cur ) ( fv_mut ov ) == ( fv_kind ov ) VK_LOCAL != ( av_alias cur ) 0 have_dest & fplain ( et_owning fty ) {
                     : i al ( av_alias cur )
                     : b all ( eng_cursor_hands_on st al )
+                    // (the cursor is read first, as every value a literal
+                    // takes is: a binding with a field taken out of it, or
+                    // given a new one, is not whole any more)
+                    ? all { ( eng_read st op line TG_ARG + * at 256 i ) } {}
                     ? & all ( take_payload st cur line T ) {
                         // a `: ~` cursor of a binding hands on the value it
                         // copies the handle of: the binding is moved into the
@@ -32590,7 +32594,7 @@ unsafe @ eng_byte s w i k → i {
 
 // Does a `: ~` cursor whose value is a lend of the places `al`, stored into a
 // literal, hand on the value of what it is a cursor over: is each of them a
-// local that owns its value outright, or the payload of an option or a
+// binding this function may give away (eng_gives_whole), or the payload of an option or a
 // result a local owns (a cursor of a `??` arm's payload)? nurlc's
 // mem_lent_cond moves the value out of each such owner there (its flag, the
 // option's slot: mem_note_kept), and copies only where none owns it (agora
@@ -32599,10 +32603,22 @@ unsafe @ eng_byte s w i k → i {
     : ~ i a 0
     ~ < a ( sq_len al ) {
         : i pa ( sq_at al a )
-        ? ! | & & == ( pl_path pa ) 0 == ( st_own st ( pl_var pa ) ) OW_O == ( fv_kind ( pl_var pa ) ) VK_LOCAL ( eng_own_payload_at st pa ) { ^ F } {}
+        ? ! | ( eng_gives_whole st pa ) ( eng_own_payload_at st pa ) { ^ F } {}
         = a + a 1
     }
     ^ T
+}
+
+// Is `pa` a whole binding that owns its value, this function's own to give
+// away: a local, or a `sink` parameter not given up yet? nurlc moves the
+// value of either out through a cursor of it.
+@ eng_gives_whole i st i pa → b {
+    ? != ( pl_path pa ) 0 { ^ F } {}
+    : i v ( pl_var pa )
+    : i own ( st_own st v )
+    ? == ( fv_kind v ) VK_LOCAL { ^ == own OW_O } {}
+    : i pk ( fv_pidx v )
+    ^ && == own OW_P && >= pk g_f_ncap == ( fp_mode pk ) PM_SINK
 }
 
 // Is no step of `path` an element (`*`)?
