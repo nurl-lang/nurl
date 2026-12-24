@@ -213,6 +213,8 @@ live_checks() {
     limited "$WORK/pool" || { echo "FAIL pool_test exited with $?"; return 1; }
     limited "$WORK/secure" || { echo "FAIL secure_test exited with $?"; return 1; }
     PSQL_TEST_TIMEOUT="${PSQL_TEST_TIMEOUT:-300}" limited "$WORK/cut" || { echo "FAIL cut_test exited with $?"; return 1; }
+    # (No length that a server claims is worth an allocation of 64 MiB here.)
+    ASAN_OPTIONS="${ASAN_OPTIONS:-}:max_allocation_size_mb=64" limited "$WORK/fuzz" || { echo "FAIL fuzz_test exited with $?"; return 1; }
     limited "$WORK/cancel" || { echo "FAIL cancel_test exited with $?"; return 1; }
     local out url rc
     out="$(PGPASSWORD="$PSQL_TEST_PASSWORD" limited "$WORK/psql" -h "$PSQL_TEST_HOST" -p "$PSQL_TEST_PORT" \
@@ -283,6 +285,7 @@ live() {
     build pool tests/pool_test.nu 1 & pids+=($!)
     build secure tests/secure_test.nu 1 & pids+=($!)
     build cut tests/cut_test.nu & pids+=($!)
+    build fuzz tests/fuzz_test.nu 1 & pids+=($!)
     build psql src/main.nu & pids+=($!)
     for m in etl web worker; do build $m examples/$m.nu & pids+=($!); done
     build_quickstart & pids+=($!)
