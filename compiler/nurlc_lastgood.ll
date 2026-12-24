@@ -133153,8 +133153,8 @@ entry:
   %r767 = alloca i1
   %r769 = alloca i64
   %r777 = alloca i64
-  %r833 = alloca i64
   %r837 = alloca i64
+  %r841 = alloca i64
   %r0 = call i1 @__nurl_fn.check_live(i64 %st, i64 0, i64 %held, i64 %wk, i64 %wa, i64 %line)
   %r1 = call i1 @__nurl_fn.held_has_clo(i64 %held)
   %r2 = xor i1 %r1, 1
@@ -134388,152 +134388,160 @@ end_219:
   %r807 = load i1, i1* %r767
   br i1 %r807, label %and_right_225, label %and_end_226
 and_right_225:
-  %r808 = load i64, i64* %r23
-  %r809 = load i64, i64* %r740
-  %r810 = call i64 @__nurl_fn.efp_flags(i64 %r808, i64 %r809)
-  %r811 = and i64 %r810, 64
-  %r812 = icmp ne i64 0, %r811
+  %r808 = load i64, i64* %r763
+  %r809 = call i64 @__nurl_fn.el_tag(i64 %r808)
+  %r810 = icmp ne i64 %r809, 28
   br label %and_end_226
 and_end_226:
-  %r813 = phi i1 [ 0, %end_219 ], [ %r812, %and_right_225 ]
-  br i1 %r813, label %then_227, label %else_228
-then_227:
-  %r814 = call i64 @__nurl_fn.st_dead(i64 %st)
-  %r815 = load i64, i64* %r763
-  %r816 = call i64 @__nurl_fn.sq_add(i64 %r814, i64 %r815)
-  call void @__nurl_fn.wv_put(i64 %st, i64 1, i64 %r816)
-  %r817 = load i64, i64* %r763
-  %r818 = load i64, i64* %r757
-  call void @__nurl_fn.el_end_note(i64 %r817, i64 %line, i64 3, i64 %r818, i64 0)
-  br label %end_229
-else_228:
-  br label %end_229
-end_229:
+  %r811 = phi i1 [ 0, %end_219 ], [ %r810, %and_right_225 ]
+  br i1 %r811, label %and_right_227, label %and_end_228
+and_right_227:
+  %r812 = load i64, i64* %r23
+  %r813 = load i64, i64* %r740
+  %r814 = call i64 @__nurl_fn.efp_flags(i64 %r812, i64 %r813)
+  %r815 = and i64 %r814, 64
+  %r816 = icmp ne i64 0, %r815
+  br label %and_end_228
+and_end_228:
+  %r817 = phi i1 [ 0, %and_end_226 ], [ %r816, %and_right_227 ]
+  br i1 %r817, label %then_229, label %else_230
+then_229:
+  %r818 = call i64 @__nurl_fn.st_dead(i64 %st)
+  %r819 = load i64, i64* %r763
+  %r820 = call i64 @__nurl_fn.sq_add(i64 %r818, i64 %r819)
+  call void @__nurl_fn.wv_put(i64 %st, i64 1, i64 %r820)
+  %r821 = load i64, i64* %r763
+  %r822 = load i64, i64* %r757
+  call void @__nurl_fn.el_end_note(i64 %r821, i64 %line, i64 3, i64 %r822, i64 0)
+  br label %end_231
+else_230:
+  br label %end_231
+end_231:
   br label %end_207
 else_206:
   br label %end_207
 end_207:
-  %r819 = load i64, i64* %r36
-  %r820 = add i64 %r819, 2
-  store i64 %r820, i64* %r36
+  %r823 = load i64, i64* %r36
+  %r824 = add i64 %r823, 2
+  store i64 %r824, i64* %r36
   br label %loop_check_202
 loop_exit_204:
   br label %end_201
 else_200:
   br label %end_201
 end_201:
-  %r821 = load i64, i64* %r512
-  %r822 = add i64 %r821, 1
-  store i64 %r822, i64* %r512
+  %r825 = load i64, i64* %r512
+  %r826 = add i64 %r825, 1
+  store i64 %r826, i64* %r512
   br label %loop_check_196
 loop_exit_198:
-  %r823 = load atomic i64, i64* @g_fc_weak monotonic, align 8
-  %r824 = icmp ne i64 0, %r823
-  br i1 %r824, label %then_230, label %else_231
-then_230:
+  %r827 = load atomic i64, i64* @g_fc_weak monotonic, align 8
+  %r828 = icmp ne i64 0, %r827
+  br i1 %r828, label %then_232, label %else_233
+then_232:
   store i64 0, i64* %r36
-  br label %loop_check_233
-loop_check_233:
-  %r825 = load i64, i64* %r36
-  %r826 = load i64, i64* %r33
-  %r827 = call i64 @__nurl_fn.wv_len(i64 %r826)
-  %r828 = icmp slt i64 %r825, %r827
-  br i1 %r828, label %loop_body_234, label %loop_exit_235
-loop_body_234:
-  %r829 = load i64, i64* %r33
-  %r830 = load i64, i64* %r36
-  %r831 = add i64 %r830, 1
-  %r832 = call i64 @__nurl_fn.wv_at(i64 %r829, i64 %r831)
-  store i64 %r832, i64* %r833
-  %r834 = load i64, i64* %r833
-  %r835 = call i64 @__nurl_fn.pl_var(i64 %r834)
-  %r836 = call i64 @__nurl_fn.st_own(i64 %st, i64 %r835)
+  br label %loop_check_235
+loop_check_235:
+  %r829 = load i64, i64* %r36
+  %r830 = load i64, i64* %r33
+  %r831 = call i64 @__nurl_fn.wv_len(i64 %r830)
+  %r832 = icmp slt i64 %r829, %r831
+  br i1 %r832, label %loop_body_236, label %loop_exit_237
+loop_body_236:
+  %r833 = load i64, i64* %r33
+  %r834 = load i64, i64* %r36
+  %r835 = add i64 %r834, 1
+  %r836 = call i64 @__nurl_fn.wv_at(i64 %r833, i64 %r835)
   store i64 %r836, i64* %r837
-  %r838 = load i64, i64* %r23
-  %r839 = load i64, i64* %r33
-  %r840 = load i64, i64* %r36
-  %r841 = call i64 @__nurl_fn.wv_at(i64 %r839, i64 %r840)
-  %r842 = call i64 @__nurl_fn.tp2(i64 %r841, i64 1)
-  %r843 = call i1 @__nurl_fn.sm_has(i64 %r838, i64 30, i64 %r842)
-  br i1 %r843, label %and_right_236, label %and_end_237
-and_right_236:
-  %r844 = load i64, i64* %r833
-  %r845 = call i64 @__nurl_fn.pl_path(i64 %r844)
-  %r846 = icmp eq i64 %r845, 0
-  br label %and_end_237
-and_end_237:
-  %r847 = phi i1 [ 0, %loop_body_234 ], [ %r846, %and_right_236 ]
+  %r838 = load i64, i64* %r837
+  %r839 = call i64 @__nurl_fn.pl_var(i64 %r838)
+  %r840 = call i64 @__nurl_fn.st_own(i64 %st, i64 %r839)
+  store i64 %r840, i64* %r841
+  %r842 = load i64, i64* %r23
+  %r843 = load i64, i64* %r33
+  %r844 = load i64, i64* %r36
+  %r845 = call i64 @__nurl_fn.wv_at(i64 %r843, i64 %r844)
+  %r846 = call i64 @__nurl_fn.tp2(i64 %r845, i64 1)
+  %r847 = call i1 @__nurl_fn.sm_has(i64 %r842, i64 30, i64 %r846)
   br i1 %r847, label %and_right_238, label %and_end_239
 and_right_238:
   %r848 = load i64, i64* %r837
-  %r849 = icmp eq i64 %r848, 2
-  br i1 %r849, label %or_end_241, label %or_right_240
-or_right_240:
-  %r850 = load i64, i64* %r837
-  %r851 = icmp eq i64 %r850, 3
-  br label %or_end_241
-or_end_241:
-  %r852 = phi i1 [ 1, %and_right_238 ], [ %r851, %or_right_240 ]
+  %r849 = call i64 @__nurl_fn.pl_path(i64 %r848)
+  %r850 = icmp eq i64 %r849, 0
   br label %and_end_239
 and_end_239:
-  %r853 = phi i1 [ 0, %and_end_237 ], [ %r852, %or_end_241 ]
-  br i1 %r853, label %and_right_242, label %and_end_243
-and_right_242:
-  %r854 = load i64, i64* %r35
-  %r855 = load i64, i64* %r36
-  %r857 = icmp eq i64 2, 0
-  %r856 = sdiv i64 %r855, 2
-  %r858 = call i64 @__nurl_fn.wv_at(i64 %r854, i64 %r856)
-  %r859 = call i64 @__nurl_fn.el_kind(i64 %r858)
-  %r860 = icmp ne i64 %r859, 4
-  br label %and_end_243
-and_end_243:
-  %r861 = phi i1 [ 0, %and_end_239 ], [ %r860, %and_right_242 ]
-  br i1 %r861, label %then_244, label %else_245
-then_244:
-  %r862 = load i64, i64* %r833
-  %r863 = call i64 @__nurl_fn.pl_var(i64 %r862)
-  %r864 = call i64 @__nurl_fn.av_make(i64 7, i64 0, i64 0, i64 0, i1 0)
-  call void @__nurl_fn.st_put(i64 %st, i64 %r863, i64 %r864)
-  %r865 = load i64, i64* %r833
-  %r866 = call i64 @__nurl_fn.pl_var(i64 %r865)
-  call void @__nurl_fn.mv_note(i64 %r866, i64 %line, i64 4, i64 0, i64 0)
-  br label %end_246
-else_245:
-  br label %end_246
-end_246:
-  %r867 = load i64, i64* %r36
-  %r868 = add i64 %r867, 2
-  store i64 %r868, i64* %r36
-  br label %loop_check_233
-loop_exit_235:
-  br label %end_232
-else_231:
-  br label %end_232
-end_232:
-  %r869 = load i64, i64* %r23
-  %r870 = load i64, i64* %r33
-  %r871 = load i64, i64* %r28
-  call void @__nurl_fn.run_cap_invokes(i64 %st, i64 %r869, i64 %r870, i64 %r871, i64 %wk, i64 %wa, i64 %line)
-  %r872 = load i64, i64* %r33
-  call void @__nurl_fn.wv_drop(i64 %r872)
-  %r873 = load i64, i64* %r35
-  call void @__nurl_fn.wv_drop(i64 %r873)
+  %r851 = phi i1 [ 0, %loop_body_236 ], [ %r850, %and_right_238 ]
+  br i1 %r851, label %and_right_240, label %and_end_241
+and_right_240:
+  %r852 = load i64, i64* %r841
+  %r853 = icmp eq i64 %r852, 2
+  br i1 %r853, label %or_end_243, label %or_right_242
+or_right_242:
+  %r854 = load i64, i64* %r841
+  %r855 = icmp eq i64 %r854, 3
+  br label %or_end_243
+or_end_243:
+  %r856 = phi i1 [ 1, %and_right_240 ], [ %r855, %or_right_242 ]
+  br label %and_end_241
+and_end_241:
+  %r857 = phi i1 [ 0, %and_end_239 ], [ %r856, %or_end_243 ]
+  br i1 %r857, label %and_right_244, label %and_end_245
+and_right_244:
+  %r858 = load i64, i64* %r35
+  %r859 = load i64, i64* %r36
+  %r861 = icmp eq i64 2, 0
+  %r860 = sdiv i64 %r859, 2
+  %r862 = call i64 @__nurl_fn.wv_at(i64 %r858, i64 %r860)
+  %r863 = call i64 @__nurl_fn.el_kind(i64 %r862)
+  %r864 = icmp ne i64 %r863, 4
+  br label %and_end_245
+and_end_245:
+  %r865 = phi i1 [ 0, %and_end_241 ], [ %r864, %and_right_244 ]
+  br i1 %r865, label %then_246, label %else_247
+then_246:
+  %r866 = load i64, i64* %r837
+  %r867 = call i64 @__nurl_fn.pl_var(i64 %r866)
+  %r868 = call i64 @__nurl_fn.av_make(i64 7, i64 0, i64 0, i64 0, i1 0)
+  call void @__nurl_fn.st_put(i64 %st, i64 %r867, i64 %r868)
+  %r869 = load i64, i64* %r837
+  %r870 = call i64 @__nurl_fn.pl_var(i64 %r869)
+  call void @__nurl_fn.mv_note(i64 %r870, i64 %line, i64 4, i64 0, i64 0)
+  br label %end_248
+else_247:
+  br label %end_248
+end_248:
+  %r871 = load i64, i64* %r36
+  %r872 = add i64 %r871, 2
+  store i64 %r872, i64* %r36
+  br label %loop_check_235
+loop_exit_237:
+  br label %end_234
+else_233:
+  br label %end_234
+end_234:
+  %r873 = load i64, i64* %r23
+  %r874 = load i64, i64* %r33
+  %r875 = load i64, i64* %r28
+  call void @__nurl_fn.run_cap_invokes(i64 %st, i64 %r873, i64 %r874, i64 %r875, i64 %wk, i64 %wa, i64 %line)
+  %r876 = load i64, i64* %r33
+  call void @__nurl_fn.wv_drop(i64 %r876)
+  %r877 = load i64, i64* %r35
+  call void @__nurl_fn.wv_drop(i64 %r877)
   br label %end_9
 else_8:
   br label %end_9
 end_9:
-  %r874 = load i64, i64* %r10
-  %r875 = add i64 %r874, 2
-  store i64 %r875, i64* %r10
+  %r878 = load i64, i64* %r10
+  %r879 = add i64 %r878, 2
+  store i64 %r879, i64* %r10
   br label %loop_check_4
 loop_exit_6:
-  %r876 = load i64, i64* %r8
-  call void @__nurl_fn.wv_drop(i64 %r876)
-  %r877 = load i64, i64* %r4
-  store atomic i64 %r877, i64* @g_ek_ctx monotonic, align 8
-  %r878 = load i64, i64* %r6
-  store atomic i64 %r878, i64* @g_ek_arg monotonic, align 8
+  %r880 = load i64, i64* %r8
+  call void @__nurl_fn.wv_drop(i64 %r880)
+  %r881 = load i64, i64* %r4
+  store atomic i64 %r881, i64* @g_ek_ctx monotonic, align 8
+  %r882 = load i64, i64* %r6
+  store atomic i64 %r882, i64* @g_ek_arg monotonic, align 8
   call void @__nurl_rawstr_release(i1 true, ptr %r485)
   call void @__nurl_rawstr_release(i1 true, ptr %r465)
   call void @__nurl_rawstr_release(i1 true, ptr %r294)
@@ -381348,7 +381356,7 @@ loop_exit_3:
   ret i64 %ne
 }
 
-@.str.14736 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:60988:14\00"
+@.str.14736 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:60991:14\00"
 define i64 @__nurl_fn.__drop_word_end__fp3(%Slice__u8 %lv, i64 %n, i64 %p) sanitize_address {
 entry:
   %r0 = alloca %Slice__u8
@@ -382810,14 +382818,14 @@ end_180:
 @.str.14748 = private unnamed_addr constant [16 x i8] c"__dsnap_udrop__\00"
 @.str.14749 = private unnamed_addr constant [1 x i8] c"\00"
 @.str.14750 = private unnamed_addr constant [15 x i8] c"__user_drops__\00"
-@.str.14751 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61197:40\00"
-@.str.14752 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61199:24\00"
-@.str.14753 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61203:24\00"
-@.str.14754 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61207:24\00"
-@.str.14755 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61220:17\00"
-@.str.14756 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61221:16\00"
-@.str.14757 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61222:15\00"
-@.str.14758 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61223:15\00"
+@.str.14751 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61200:40\00"
+@.str.14752 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61202:24\00"
+@.str.14753 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61206:24\00"
+@.str.14754 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61210:24\00"
+@.str.14755 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61223:17\00"
+@.str.14756 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61224:16\00"
+@.str.14757 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61225:15\00"
+@.str.14758 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:61226:15\00"
 define void @__nurl_fn.mem_rawstr_release_one(i64 %syms, i8* %ptr) sanitize_address {
 entry:
   %r2 = alloca i8*
@@ -803239,10 +803247,10 @@ end_3:
   ret i8* %r93
 }
 
-@.str.33540 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116518:12\00"
+@.str.33540 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116521:12\00"
 @.str.33541 = private unnamed_addr constant [1 x i8] c"\00"
-@.str.33542 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116519:20\00"
-@.str.33543 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116519:42\00"
+@.str.33542 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116522:20\00"
+@.str.33543 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116522:42\00"
 define i1 @__nurl_fn.__bsv_lpre__fp3(%Slice__u8 %v, %Vec__i64 %ls, %Vec__i64 %rwd, i64 %rw, i64 %k, i8* %w, i1 %whole) sanitize_address {
 entry:
   %r0 = alloca %Slice__u8
@@ -803372,9 +803380,9 @@ end_14:
   ret i1 %r96
 }
 
-@.str.33544 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116524:12\00"
-@.str.33545 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116529:11\00"
-@.str.33546 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116530:13\00"
+@.str.33544 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116527:12\00"
+@.str.33545 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116532:11\00"
+@.str.33546 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116533:13\00"
 define linkonce_odr i1 @__nurl_fn.__bsv_lhas__fp3(%Slice__u8 %v, %Vec__i64 %ls, %Vec__i64 %rwd, i64 %rw, i64 %k, i8* %w) sanitize_address alwaysinline {
 entry:
   %vc1.e = extractvalue %Vec__i64 %ls, 0
@@ -803501,9 +803509,9 @@ loop_exit_6:
   ret i1 0
 }
 
-@.str.33547 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116539:12\00"
-@.str.33548 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116540:15\00"
-@.str.33549 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116542:13\00"
+@.str.33547 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116542:12\00"
+@.str.33548 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116543:15\00"
+@.str.33549 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116545:13\00"
 define i8* @__nurl_fn.__bsv_param_ll__fp3(i8* %pty, i8* %pnm) sanitize_address {
 entry:
   %r0 = alloca i64
@@ -806457,7 +806465,7 @@ loop_exit_182:
   ret i8* %r1895
 }
 
-@.str.33573 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:116605:9\00"
+@.str.33573 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:116608:9\00"
 @.str.33574 = private unnamed_addr constant [7 x i8] c"entry:\00"
 @.str.33575 = private unnamed_addr constant [1 x i8] c"\00"
 @.str.33576 = private unnamed_addr constant [1 x i8] c"\00"
@@ -806475,9 +806483,9 @@ loop_exit_182:
 @.str.33588 = private unnamed_addr constant [1 x i8] c"\00"
 @.str.33589 = private unnamed_addr constant [3 x i8] c"  \00"
 @.str.33590 = private unnamed_addr constant [11 x i8] c" = alloca \00"
-@.str.33591 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116660:21\00"
+@.str.33591 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116663:21\00"
 @.str.33592 = private unnamed_addr constant [1 x i8] c"\00"
-@.str.33593 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116662:21\00"
+@.str.33593 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116665:21\00"
 @.str.33594 = private unnamed_addr constant [3 x i8] c"  \00"
 @.str.33595 = private unnamed_addr constant [35 x i8] c" = getelementptr inbounds i8, ptr \00"
 @.str.33596 = private unnamed_addr constant [8 x i8] c", i64 0\00"
@@ -806486,7 +806494,7 @@ loop_exit_182:
 @.str.33599 = private unnamed_addr constant [7 x i8] c", ptr \00"
 @.str.33600 = private unnamed_addr constant [2 x i8] c"\0A\00"
 @.str.33601 = private unnamed_addr constant [3 x i8] c", \00"
-@.str.33602 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116673:13\00"
+@.str.33602 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116676:13\00"
 @.str.33603 = private unnamed_addr constant [2 x i8] c"0\00"
 @.str.33604 = private unnamed_addr constant [2 x i8] c"(\00"
 @.str.33605 = private unnamed_addr constant [1 x i8] c"\00"
@@ -806509,7 +806517,7 @@ loop_exit_182:
 @.str.33622 = private unnamed_addr constant [1 x i8] c"\00"
 @.str.33623 = private unnamed_addr constant [2 x i8] c" \00"
 @.str.33624 = private unnamed_addr constant [2 x i8] c",\00"
-@.str.33625 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116735:29\00"
+@.str.33625 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116738:29\00"
 @.str.33626 = private unnamed_addr constant [1 x i8] c"\00"
 @.str.33627 = private unnamed_addr constant [11 x i8] c"ptr byval(\00"
 @.str.33628 = private unnamed_addr constant [9 x i8] c") align \00"
@@ -806532,14 +806540,14 @@ loop_exit_182:
 @.str.33645 = private unnamed_addr constant [6 x i8] c"call \00"
 @.str.33646 = private unnamed_addr constant [12 x i8] c" tail call \00"
 @.str.33647 = private unnamed_addr constant [7 x i8] c" call \00"
-@.str.33648 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116757:21\00"
-@.str.33649 = private unnamed_addr constant [38 x i8] c"compiler/nurlc_lastgood.nu:116759:100\00"
+@.str.33648 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116760:21\00"
+@.str.33649 = private unnamed_addr constant [38 x i8] c"compiler/nurlc_lastgood.nu:116762:100\00"
 @.str.33650 = private unnamed_addr constant [1 x i8] c"\00"
-@.str.33651 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116769:16\00"
-@.str.33652 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116772:16\00"
+@.str.33651 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116772:16\00"
+@.str.33652 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116775:16\00"
 @.str.33653 = private unnamed_addr constant [2 x i8] c"\0A\00"
-@.str.33654 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116776:20\00"
-@.str.33655 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116777:22\00"
+@.str.33654 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116779:20\00"
+@.str.33655 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:116780:22\00"
 @.str.33656 = private unnamed_addr constant [2 x i8] c"\0A\00"
 define i64 @__nurl_fn.__bsv_load_align__fp3(i8* %ld, i64 %dflt) sanitize_address {
 entry:
@@ -973719,8 +973727,8 @@ entry:
   ret i8* %r19
 }
 
-@.str.43645 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142175:23\00"
-@.str.43646 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142175:45\00"
+@.str.43645 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142178:23\00"
+@.str.43646 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142178:45\00"
 define i64 @__nurl_fn.__rv_name_end__fp3(%Slice__u8 %tv, i64 %n, i64 %p) sanitize_address {
 entry:
   %r0 = alloca %Slice__u8
@@ -974777,8 +974785,8 @@ dead_31:
   ret i64 0
 }
 
-@.str.43664 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142339:19\00"
-@.str.43665 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142348:15\00"
+@.str.43664 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142342:19\00"
+@.str.43665 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142351:15\00"
 define linkonce_odr %Vec__i64 @__nurl_fn.__rv_nx_grow__fp3(%Slice__u8 %fv, %Vec__i64 %nx) sanitize_address alwaysinline {
 entry:
   %vc1.e = extractvalue %Vec__i64 %nx, 0
@@ -974922,12 +974930,12 @@ loop_exit_3:
   ret %Vec__i64 %r96
 }
 
-@.str.43666 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142367:15\00"
-@.str.43667 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142371:13\00"
-@.str.43668 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142372:35\00"
-@.str.43669 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142372:13\00"
-@.str.43670 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142373:35\00"
-@.str.43671 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142373:13\00"
+@.str.43666 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142370:15\00"
+@.str.43667 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142374:13\00"
+@.str.43668 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142375:35\00"
+@.str.43669 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142375:13\00"
+@.str.43670 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142376:35\00"
+@.str.43671 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142376:13\00"
 define i64 @__nurl_fn.__rv_nx_find__fp3(%Slice__u8 %fv, %Vec__i64 %nx, i8* %x) sanitize_address {
 entry:
   %r0 = alloca %Slice__u8
@@ -974972,7 +974980,7 @@ end_3:
   ret i64 %r31
 }
 
-@.str.43672 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142385:10\00"
+@.str.43672 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142388:10\00"
 define i64 @__nurl_fn.__rv_nx_def__fp3(%Slice__u8 %fv, %Vec__i64 %nx, i8* %x) sanitize_address {
 entry:
   %r0 = alloca %Slice__u8
@@ -975007,7 +975015,7 @@ end_3:
   ret i64 %r22
 }
 
-@.str.43673 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142393:11\00"
+@.str.43673 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142396:11\00"
 define i64 @__nurl_fn.__rv_nx_nst__fp3(%Slice__u8 %fv, %Vec__i64 %nx, i8* %x) sanitize_address {
 entry:
   %r0 = alloca %Slice__u8
@@ -975042,7 +975050,7 @@ end_3:
   ret i64 %r21
 }
 
-@.str.43674 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:142400:9\00"
+@.str.43674 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:142403:9\00"
 define i1 @__nurl_fn.__rv_nx_within__fp3(%Slice__u8 %fv, %Vec__i64 %nx, i8* %x, i64 %lo, i64 %hi) sanitize_address {
 entry:
   %r0 = alloca %Slice__u8
@@ -975090,7 +975098,7 @@ and_end_5:
   ret i1 %r30
 }
 
-@.str.43675 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142407:11\00"
+@.str.43675 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142410:11\00"
 define i1 @__nurl_fn.__rv_at__fp3(%Slice__u8 %fv, i64 %p, i8* %lit) sanitize_address {
 entry:
   %r0 = alloca %Slice__u8
@@ -975541,8 +975549,8 @@ end_10:
   ret i1 %r89
 }
 
-@.str.43680 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142466:15\00"
-@.str.43681 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142467:32\00"
+@.str.43680 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142469:15\00"
+@.str.43681 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142470:32\00"
 @.str.43682 = private unnamed_addr constant [8 x i8] c"alloca \00"
 define i8* @__nurl_fn.__rv_fresh__fp3() sanitize_address {
 entry:
@@ -975655,7 +975663,7 @@ loop_exit_3:
   ret i64 %r22
 }
 
-@.str.43684 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142482:17\00"
+@.str.43684 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142485:17\00"
 define linkonce_odr i1 @__nurl_fn.__rv_dom__fp3(i8* %fd, %Vec__i64 %ls, %Vec__i64 %bst, i64 %si, i64 %lj) sanitize_address alwaysinline {
 entry:
   %vc1.e = extractvalue %Vec__i64 %ls, 0
@@ -975963,14 +975971,14 @@ loop_exit_9:
   ret i1 1
 }
 
-@.str.43685 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:142497:5\00"
-@.str.43686 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142501:17\00"
-@.str.43687 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142503:18\00"
-@.str.43688 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142504:31\00"
+@.str.43685 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:142500:5\00"
+@.str.43686 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142504:17\00"
+@.str.43687 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142506:18\00"
+@.str.43688 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142507:31\00"
 @.str.43689 = private unnamed_addr constant [8 x i8] c"label %\00"
-@.str.43690 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142516:43\00"
-@.str.43691 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142517:21\00"
-@.str.43692 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142518:21\00"
+@.str.43690 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142519:43\00"
+@.str.43691 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142520:21\00"
+@.str.43692 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:142521:21\00"
 @.str.43693 = private unnamed_addr constant [8 x i8] c"label %\00"
 define void @__nurl_fn.__rv_pre__fp3(i8* %ln) sanitize_address {
 entry:
@@ -981778,10 +981786,10 @@ end_6:
   ret i1 1
 }
 
-@.str.43877 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143019:9\00"
-@.str.43878 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143019:32\00"
-@.str.43879 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143024:5\00"
-@.str.43880 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143025:5\00"
+@.str.43877 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143022:9\00"
+@.str.43878 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143022:32\00"
+@.str.43879 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143027:5\00"
+@.str.43880 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143028:5\00"
 define linkonce_odr i1 @__nurl_fn.__rv_ind_try__fp3(i8* %fd, %Vec__i64 %ls, %Vec__i64 %bst, i8* %sl, i64 %c, i1 %rec) sanitize_address alwaysinline {
 entry:
   %vc1.e = extractvalue %Vec__i64 %ls, 0
@@ -982682,39 +982690,39 @@ loop_exit_3:
   ret i1 %r682
 }
 
-@.str.43881 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143037:5\00"
-@.str.43882 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143038:5\00"
-@.str.43883 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143047:16\00"
-@.str.43884 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143048:22\00"
-@.str.43885 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143049:22\00"
+@.str.43881 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143040:5\00"
+@.str.43882 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143041:5\00"
+@.str.43883 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143050:16\00"
+@.str.43884 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143051:22\00"
+@.str.43885 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143052:22\00"
 @.str.43886 = private unnamed_addr constant [1 x i8] c"\00"
-@.str.43887 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143051:33\00"
-@.str.43888 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143052:23\00"
+@.str.43887 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143054:33\00"
+@.str.43888 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143055:23\00"
 @.str.43889 = private unnamed_addr constant [4 x i8] c"i64\00"
 @.str.43890 = private unnamed_addr constant [2 x i8] c" \00"
 @.str.43891 = private unnamed_addr constant [5 x i8] c"#ivl\00"
 @.str.43892 = private unnamed_addr constant [4 x i8] c"add\00"
 @.str.43893 = private unnamed_addr constant [4 x i8] c"sub\00"
-@.str.43894 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143067:40\00"
-@.str.43895 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143068:40\00"
-@.str.43896 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143069:40\00"
-@.str.43897 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143070:40\00"
+@.str.43894 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143070:40\00"
+@.str.43895 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143071:40\00"
+@.str.43896 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143072:40\00"
+@.str.43897 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143073:40\00"
 @.str.43898 = private unnamed_addr constant [4 x i8] c"add\00"
 @.str.43899 = private unnamed_addr constant [4 x i8] c"add\00"
 @.str.43900 = private unnamed_addr constant [2 x i8] c" \00"
-@.str.43901 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143082:34\00"
-@.str.43902 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143083:34\00"
+@.str.43901 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143085:34\00"
+@.str.43902 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143086:34\00"
 @.str.43903 = private unnamed_addr constant [1 x i8] c"\00"
 @.str.43904 = private unnamed_addr constant [13 x i8] c"  br label %\00"
 @.str.43905 = private unnamed_addr constant [10 x i8] c"  br i1 %\00"
-@.str.43906 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143105:33\00"
-@.str.43907 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143105:57\00"
-@.str.43908 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143106:33\00"
-@.str.43909 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143106:57\00"
-@.str.43910 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143108:70\00"
-@.str.43911 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143108:90\00"
-@.str.43912 = private unnamed_addr constant [38 x i8] c"compiler/nurlc_lastgood.nu:143108:157\00"
-@.str.43913 = private unnamed_addr constant [38 x i8] c"compiler/nurlc_lastgood.nu:143108:177\00"
+@.str.43906 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143108:33\00"
+@.str.43907 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143108:57\00"
+@.str.43908 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143109:33\00"
+@.str.43909 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143109:57\00"
+@.str.43910 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143111:70\00"
+@.str.43911 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143111:90\00"
+@.str.43912 = private unnamed_addr constant [38 x i8] c"compiler/nurlc_lastgood.nu:143111:157\00"
+@.str.43913 = private unnamed_addr constant [38 x i8] c"compiler/nurlc_lastgood.nu:143111:177\00"
 define i1 @__nurl_fn.__rv_ind_edge__fp3(%Vec__i64 %bst, i8* %t, i8* %head, i64 %b, i64 %lo, i64 %hi, i64 %c, %Vec__i64 %elo, %Vec__i64 %ehi, %Vec__i64 %eset) sanitize_address {
 entry:
   %r0 = alloca %Vec__i64
@@ -982854,14 +982862,14 @@ end_17:
   ret i1 1
 }
 
-@.str.43914 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143133:12\00"
-@.str.43915 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143134:9\00"
-@.str.43916 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143134:35\00"
-@.str.43917 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143134:61\00"
-@.str.43918 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143136:16\00"
-@.str.43919 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143136:40\00"
-@.str.43920 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143137:16\00"
-@.str.43921 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143137:40\00"
+@.str.43914 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143136:12\00"
+@.str.43915 = private unnamed_addr constant [36 x i8] c"compiler/nurlc_lastgood.nu:143137:9\00"
+@.str.43916 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143137:35\00"
+@.str.43917 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143137:61\00"
+@.str.43918 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143139:16\00"
+@.str.43919 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143139:40\00"
+@.str.43920 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143140:16\00"
+@.str.43921 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143140:40\00"
 define void @__nurl_fn.__rv_ind_split__fp3(i8* %fd, %Vec__i64 %ls, i8* %cn, i8* %cur, %Vec__i64 %va, %Vec__i64 %vb) sanitize_address {
 entry:
   %r0 = alloca %Vec__i64
@@ -983272,19 +983280,19 @@ end_23:
   ret void
 }
 
-@.str.43925 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143167:12\00"
-@.str.43926 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143168:12\00"
+@.str.43925 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143170:12\00"
+@.str.43926 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143171:12\00"
 @.str.43927 = private unnamed_addr constant [4 x i8] c"slt\00"
-@.str.43928 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143169:38\00"
+@.str.43928 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143172:38\00"
 @.str.43929 = private unnamed_addr constant [4 x i8] c"sle\00"
-@.str.43930 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143170:34\00"
+@.str.43930 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143173:34\00"
 @.str.43931 = private unnamed_addr constant [4 x i8] c"sgt\00"
-@.str.43932 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143171:38\00"
+@.str.43932 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143174:38\00"
 @.str.43933 = private unnamed_addr constant [4 x i8] c"sge\00"
-@.str.43934 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143172:34\00"
+@.str.43934 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143175:34\00"
 @.str.43935 = private unnamed_addr constant [3 x i8] c"eq\00"
-@.str.43936 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143174:20\00"
-@.str.43937 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143175:20\00"
+@.str.43936 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143177:20\00"
+@.str.43937 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143178:20\00"
 define linkonce_odr i64 @__nurl_fn.__rv_ind_defl__fp3(i8* %fd, %Vec__i64 %ls, i8* %x) sanitize_address alwaysinline {
 entry:
   %vc1.e = extractvalue %Vec__i64 %ls, 0
@@ -986652,7 +986660,7 @@ end_22:
   ret void
 }
 
-@.str.44035 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143441:28\00"
+@.str.44035 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:143444:28\00"
 @.str.44036 = private unnamed_addr constant [6 x i8] c"  br \00"
 @.str.44037 = private unnamed_addr constant [10 x i8] c"  br i1 %\00"
 @.str.44038 = private unnamed_addr constant [10 x i8] c", label %\00"
@@ -995310,21 +995318,21 @@ loop_exit_6:
   ret %Vec__i64 %r450
 }
 
-@.str.44259 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144172:16\00"
-@.str.44260 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144173:18\00"
+@.str.44259 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144175:16\00"
+@.str.44260 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144176:18\00"
 @.str.44261 = private unnamed_addr constant [6 x i8] c"load \00"
 @.str.44262 = private unnamed_addr constant [23 x i8] c"  call void @__dropif_\00"
-@.str.44263 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144187:26\00"
-@.str.44264 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144195:25\00"
-@.str.44265 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144196:25\00"
-@.str.44266 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144198:31\00"
-@.str.44267 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144201:25\00"
-@.str.44268 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144203:28\00"
-@.str.44269 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144204:32\00"
-@.str.44270 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144205:37\00"
-@.str.44271 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144206:41\00"
-@.str.44272 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144209:62\00"
-@.str.44273 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144209:37\00"
+@.str.44263 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144190:26\00"
+@.str.44264 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144198:25\00"
+@.str.44265 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144199:25\00"
+@.str.44266 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144201:31\00"
+@.str.44267 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144204:25\00"
+@.str.44268 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144206:28\00"
+@.str.44269 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144207:32\00"
+@.str.44270 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144208:37\00"
+@.str.44271 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144209:41\00"
+@.str.44272 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144212:62\00"
+@.str.44273 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144212:37\00"
 define void @__nurl_fn.__rv_puts__fp3(i8* %fd, i64 %a, i64 %b, i64 %part) sanitize_address {
 entry:
   %r0 = alloca i64
@@ -995477,8 +995485,8 @@ entry:
   ret i8* %r20
 }
 
-@.str.44274 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144289:57\00"
-@.str.44275 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144289:80\00"
+@.str.44274 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144292:57\00"
+@.str.44275 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144292:80\00"
 define i1 @__nurl_fn.__rv_ren_ok__fp3(i8* %nm) sanitize_address {
 entry:
   %r1 = getelementptr [7 x i8], [7 x i8]* @.str.44276, i64 0, i64 0
@@ -999977,10 +999985,10 @@ loop_exit_13:
   ret void
 }
 
-@.str.44383 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144826:26\00"
+@.str.44383 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144829:26\00"
 @.str.44384 = private unnamed_addr constant [12 x i8] c"loop_check_\00"
-@.str.44385 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144826:83\00"
-@.str.44386 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144840:36\00"
+@.str.44385 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144829:83\00"
+@.str.44386 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144843:36\00"
 @.str.44387 = private unnamed_addr constant [13 x i8] c"  br label %\00"
 @.str.44388 = private unnamed_addr constant [6 x i8] c".rvg\0A\00"
 @.str.44389 = private unnamed_addr constant [7 x i8] c".rvg:\0A\00"
@@ -999996,7 +1000004,7 @@ loop_exit_13:
 @.str.44399 = private unnamed_addr constant [29 x i8] c"  call void @llvm.assume(i1 \00"
 @.str.44400 = private unnamed_addr constant [3 x i8] c")\0A\00"
 @.str.44401 = private unnamed_addr constant [2 x i8] c"\0A\00"
-@.str.44402 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144866:23\00"
+@.str.44402 = private unnamed_addr constant [37 x i8] c"compiler/nurlc_lastgood.nu:144869:23\00"
 @g_fold_flags = global i64 0
 
 @g_fold_map = global i64 0

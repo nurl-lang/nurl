@@ -2502,9 +2502,10 @@ goes:
   on the other paths; a value that cannot be copied is refused there.
 - A `sink` argument clears the caller's flag, and the callee drops the
   value unless it moves it on.
-- An `inout` parameter handed on whole (`( eat z )`, `( vec_push v z )`)
-  leaves the caller's place empty: a null handle, an option's `F`, a slice
-  of no elements. The caller goes on dropping its binding, which finds
+- An `inout` parameter that owns something and is handed on whole
+  (`( eat z )`, `( vec_push v z )`) leaves the caller's place empty: a null
+  handle, an option's `F`, a slice of no elements. (A number is copied, and
+  the place keeps it.) The caller goes on dropping its binding, which finds
   nothing there, and reads it only after a new value: `= z …` in the
   callee, or in the caller after the call. A type with a `% Drop` and no
   copy has no empty state, nor has a result neither of whose arms has one:

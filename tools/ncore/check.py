@@ -5075,9 +5075,11 @@ class FnCheck:
                         # (…one the env took over where the closure was made:
                         # what still holds this closure's captures holds one
                         # that is gone. A closure run by its name holds none
-                        # from here.)
+                        # from here. A copy an owner keeps has a share of its
+                        # own, and other copies have theirs, all named alike:
+                        # its second run is stopped by the environment.)
                         for l in caploans.get(k, ()):
-                            if self.loans[l][1] == "share":
+                            if self.loans[l][1] == "share" and not (isinstance(l, tuple) and l[0] == "share"):
                                 st.dead = st.dead | {l}
                                 self.end_set(l, (line, "replace"))
             if weak:

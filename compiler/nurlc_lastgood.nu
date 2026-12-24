@@ -24207,8 +24207,11 @@ unsafe @ eng_byte s w i k → i {
                             // (…one the env took over where the closure was
                             // made: what still holds this closure's captures
                             // holds one that is gone. A closure run by its
-                            // name holds none from here, clo_gave_away.)
-                            ? && env != 0 & ( efp_flags f pk ) CORE_VF_TAKEN {
+                            // name holds none from here, clo_gave_away. A copy
+                            // an owner keeps has a share of its own, and other
+                            // copies have theirs, all named alike: its second
+                            // run is stopped by the environment.)
+                            ? && && env != ( el_tag cl ) TG_SHARE != 0 & ( efp_flags f pk ) CORE_VF_TAKEN {
                                 ( wv_put st ST_DEAD ( sq_add ( st_dead st ) cl ) )
                                 ( el_end_note cl line EF_REPLACE place 0 )
                             } {}

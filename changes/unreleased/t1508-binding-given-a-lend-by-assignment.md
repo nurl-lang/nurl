@@ -8,6 +8,5 @@
   field and a field store in the place of the `sink`. The callee now gets
   a copy on the runs the value is another's, by `w`'s drop flag, and `w`'s
   own value on the others. A value that cannot be copied (its type has a
-  `% Drop` and no `% Clone`, or is an option, a result or a struct that
-  holds one) is refused there: give `w` only values of its own, taken out
+  `% Drop`, or is an option, a result or a struct that holds one) is refused there: give `w` only values of its own, taken out
   of a container with `vec_remove` or `vec_pop`.
