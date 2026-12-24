@@ -1,5 +1,23 @@
 # Changelog
 
+## [3.16.0] — 2026-12-25
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **The context goes back into its register only where something else may be
+  there** (AGORA-1821), in tier 8. A function that gives rdi to a value of its
+  own loaded the context from the stack in front of every call, whether that
+  value was near or not; a program optimised as one module is one large function
+  that does. A callee returns rdi as it got it, so a pass over the blocks
+  (`ra_ctx`) says at which calls the load is needed, and a loop that calls and
+  leaves rdi alone gets the context on the way in.
+
+  Instructions of generated code: `dynamic_method_mix` 0.97 (NURL, Rust),
+  `captured_closure_queue` 0.98 (NURL, Rust), `json_parse` 0.997 (NURL). No row
+  executes more.
+
 ## [3.15.1] — 2026-12-25
 
 Requires NURL 0.106.0.
