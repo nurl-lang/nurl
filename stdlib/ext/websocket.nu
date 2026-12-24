@@ -84,6 +84,7 @@ $ `stdlib/std/net.nu`
 $ `stdlib/std/url.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
+$ `stdlib/ext/http_span.nu`
 $ `stdlib/ext/compress.nu`
 
 // ── Types ─────────────────────────────────────────────────────────────
@@ -462,6 +463,7 @@ $ `stdlib/ext/compress.nu`
     : !HttpResponse WsErr rr ( ws_handshake_response_for req subprotocol )
     ?? rr {
         T resp → {
+            ( http_server_answers . resp status )
             : ( Vec u ) wire ( response_serialize resp )
             : !v NetErr wr ( tcp_write_all conn wire )
             ?? wr {
@@ -2199,6 +2201,7 @@ $ `stdlib/ext/compress.nu`
     ?? rr {
         F e → { ^ @ !WsDeflate WsErr { F e } }
         T resp → {
+            ( http_server_answers . resp status )
             : ~ b negotiated F
             : ~ WsDeflateConfig agreed ( ws_deflate_default_config )
             ? . policy enabled {

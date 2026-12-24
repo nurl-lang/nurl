@@ -907,6 +907,8 @@ unsafe & `c` @ nurl_tcp_listen_opts s host i port i backlog i flags → i
 // nothing else about the connection looks different; a server that
 // wants to log, require or report post-quantum key exchange has no
 // other way to find out.
+@ tcp_is_tls TcpConn c → b { ^ != 0 ( __conn_tlsptr c ) }
+
 @ tcp_tls_group TcpConn c → i {
     : i tp ( __conn_tlsptr c )
     ? == tp 0 { ^ 0 } {}

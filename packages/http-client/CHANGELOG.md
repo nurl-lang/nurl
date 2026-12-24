@@ -1,8 +1,16 @@
 # Changelog
 
+## [0.3.11] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/ext/http_span.nu`).
+
+### Added
+
+- **A request has a span and takes the trace along** (AGORA-1589), one for each redirect, by OpenTelemetry's conventions for HTTP. The URL is recorded without its query and without a user's name and password. Without an SDK (`packages/otel`) a request pays one test.
+
 ## [0.3.10] — 2026-12-23
 
-Requires NURL 0.107.0 (stdlib/ext/http_pure.nu's `hp_conn_from_tcp`, `hp_conn_set_deadline` and `hp_stream_open_on_pieces`).
+Requires NURL 0.106.0 (stdlib/ext/http_pure.nu's `hp_conn_from_tcp`, `hp_conn_set_deadline` and `hp_stream_open_on_pieces`).
 
 ### Added
 

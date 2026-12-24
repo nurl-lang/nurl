@@ -1,8 +1,9 @@
 name: otel
 
 # packages/otel, OpenTelemetry for NURL: what it sends, decoded by
-# OpenTelemetry's own bindings and sent through its Collector; backends that
-# misbehave; what a span costs.
+# OpenTelemetry's own bindings and sent through its Collector; a trace that
+# runs through services of two languages; backends that misbehave; what a span
+# costs.
 #
 # It runs for the package's own changes, and every night. With `release` the
 # package is tested as its users have it, with the latest NURL release; as
@@ -34,7 +35,7 @@ permissions:
 
 jobs:
   tests:
-    name: spans, exporter, cost (${{ matrix.nurl }})
+    name: spans, HTTP, exporter, cost (${{ matrix.nurl }})
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +92,15 @@ jobs:
           PYTHONPATH: /tmp/otel-oracle
           NURL_SAN: 1
         run: python3 packages/otel/tests/test_otel.py
+      - name: One trace through NURL and Python services, over HTTP/1.1, 2 and 3
+        env:
+          PYTHONPATH: /tmp/otel-oracle
+        run: python3 packages/otel/tests/test_http.py
+      - name: The same under the sanitizers
+        env:
+          PYTHONPATH: /tmp/otel-oracle
+          NURL_SAN: 1
+        run: python3 packages/otel/tests/test_http.py
       - name: What a span costs, in instructions and allocations
         run: python3 packages/otel/tests/test_cost.py
       - name: The generated names and the compliance table are what their sources say

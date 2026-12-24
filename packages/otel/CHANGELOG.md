@@ -1,8 +1,16 @@
 # Changelog
 
+## [0.1.1] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/ext/http_telemetry.nu`).
+
+### Added
+
+- README: the spans of HTTP requests, which the standard library's servers and clients make, and what they record (AGORA-1589).
+
 ## [0.1.0] — 2026-12-23
 
-Requires NURL 0.107.0 (`stdlib/std/trace.nu`'s spans).
+Requires NURL 0.106.0 (`stdlib/std/trace.nu`'s spans).
 
 ### Added
 

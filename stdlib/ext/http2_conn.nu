@@ -70,6 +70,7 @@ $ `stdlib/std/time.nu`
 $ `stdlib/ext/http.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
+$ `stdlib/ext/http_telemetry.nu`
 $ `stdlib/ext/http2_frame.nu`
 $ `stdlib/ext/http2_hpack.nu`
 $ `stdlib/core/slice.nu`
@@ -275,6 +276,7 @@ $ `stdlib/core/mem.nu`
     // request may be an extended CONNECT (`:method CONNECT` with
     // `:protocol`, a WebSocket over this stream): h2_conn_new_buffered_ext
     b ext_connect
+    HttpServed served  // what its requests' spans have in common; none until the first
 }
 
 // Send what the connection still has queued — best effort, never waits:
@@ -415,6 +417,7 @@ $ `stdlib/core/mem.nu`
         ( h2_frame_writer tcp 1048576 )
         F
         ext_connect
+        ( http_served_none )
     }
     ^ @ !H2Connection H2ConnErr { T c }
 }
@@ -2057,11 +2060,13 @@ $ `stdlib/core/mem.nu`
     ( __h2_set_stream c idx s )
     : ~ H2Answer ans @ H2Answer { @ ?HttpResponse { F } F }
     : ( @ HttpResponse HttpRequest ) f handler
+    : TraceSpan span ( http_server_span . c served . c tcp `2` req )
     : !v PanicInfo recovered ( recover \ → v { = . ans resp @ ?HttpResponse { T ( f req ) } = . ans done T } )
     ?? recovered {
         T _ → {}
         F info → {
             ( nurl_eprintln ( nurl_str_cat `[panic] HTTP/2 handler: ` ( string_data . info msg ) ) )
+            ( trace_panicked span ( string_data . info msg ) )
         }
     }
     // The handler's response, or — when it panicked — the prebuilt panic
@@ -2070,6 +2075,7 @@ $ `stdlib/core/mem.nu`
         T hr → hr
         F → ( mem_replace [HttpResponse] . c panic_resp ( response_text 500 `internal server error\n` ) )
     }
+    ( http_server_span_done span . c served response )
     ? > ( vec_len [u] . response body ) - ( h2_default_max_buffered_bytes ) ( __h2_buffered_bytes c pending ) {
         ^ ( h2_stream_reset c sid ( h2_err_enhance_your_calm ) )
     } {}

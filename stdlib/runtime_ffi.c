@@ -11052,6 +11052,20 @@ static int nurl__reactor_wait_k(nurl_np_fd_t fd, short events, long long timeout
                    "outside a fiber (the blocking calls, or a thread per connection)");
 #endif
 
+    /* "Is it ready now?" is asked of the socket itself. A readiness edge
+     * answers once: a caller that asked, was told yes, and asked again
+     * before it read was told no, and then waited for an edge that had come
+     * already (an HTTP/2 client's reader, in a program with more than four
+     * fibers: with fewer the wait spins, and asks the socket too). Not
+     * ready: the wait goes on below, so that others run meanwhile. */
+    if (timeout_ms == 0 && fd >= 0) {
+        nurl_pollfd_t probe;
+        probe.fd = (nurl_sockfd_t)fd;
+        probe.events = events;
+        probe.revents = 0;
+        if (nurl__poll(&probe, 1, 0) > 0) return 1;
+    }
+
     /* Spin-then-park (nurl__spin_ready); every way out of this wait
      * reports its length to the fiber's estimate. */
     long long spin_cap = nurl__spin_cap();
