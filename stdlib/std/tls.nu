@@ -2573,7 +2573,7 @@ raw : CliHsImpl {
 // EncryptedExtensions, checked to be one we offered) is stored in
 // `c.alpn_sel`.
 @ __tls_handshake i raw s server_name s alpn ( Vec u ) sess → !TlsConn TlsErr {
-    ^ ( __tls_handshake_until raw server_name alpn sess @ ?TlsShown { F } 0 )
+    ^ ( __tls_handshake_until raw server_name alpn sess ( __cli_no_terms ) 0 )
 }
 
 // __tls_handshake bounded by `deadline_ns` (absolute nurl_monotonic_ns;
@@ -2584,17 +2584,17 @@ raw : CliHsImpl {
 // deadline fails the handshake (TlsRead / TlsWrite; the caller, who
 // knows the deadline, reports it as a timeout). The 20 s read timeout
 // is what the established connection keeps either way.
-@ __tls_handshake_until i raw s server_name s alpn ( Vec u ) sess ? TlsShown ident i deadline_ns → !TlsConn TlsErr {
+@ __tls_handshake_until i raw s server_name s alpn ( Vec u ) sess TlsClient how i deadline_ns → !TlsConn TlsErr {
     // The connection owns the socket from here, on every path: a connect
     // that failed is closed with it (it used to be left open).
     : TlsConn c__h ( _tls_conn_new raw )
     ? != ( nurl_tcp_err_kind raw ) 0 { ^ @ !TlsConn TlsErr { F # TlsErr TlsConnect } } {}
-    ^ ( __tls_handshake_on c__h server_name alpn sess ident deadline_ns )
+    ^ ( __tls_handshake_on c__h server_name alpn sess how deadline_ns )
 }
 
 // The client handshake on a connection made over a socket or a
 // transport: its I/O knobs go to whichever it has.
-@ __tls_handshake_on sink TlsConn c__h s server_name s alpn ( Vec u ) sess ? TlsShown ident i deadline_ns → !TlsConn TlsErr {
+@ __tls_handshake_on sink TlsConn c__h s server_name s alpn ( Vec u ) sess TlsClient how i deadline_ns → !TlsConn TlsErr {
     : ~ * TlsConnImpl c ( __TlsConn_ptr c__h )
     ? > deadline_ns 0 {
         = . c hs_deadline_ns deadline_ns
@@ -2605,7 +2605,7 @@ raw : CliHsImpl {
     // The handshake machine goes with this scope, on every path out of it.
     : CliHs hs__h ( _cli_hs_new server_name alpn sess )
     : ~ * CliHsImpl hs ( __CliHs_ptr hs__h )
-    : !v TlsErr r ( __cli_connect . c 0 . hs 0 ident )
+    : !v TlsErr r ( __cli_connect . c 0 . hs 0 server_name how )
     ?? r {
         T _ → {
             // The established connection keeps no handshake deadline. (A
@@ -2630,7 +2630,7 @@ raw : CliHsImpl {
 // handshake (absolute monotonic ns; 0 = none). The connection owns `t`
 // from here, on every path.
 @ tls_attach_over sink %TlsTransport t s server_name s alpn ( Vec u ) sess i verify i deadline_ns → !TlsConn TlsErr {
-    : !TlsConn TlsErr r ( __tls_handshake_on ( _tls_conn_over t ) server_name alpn sess @ ?TlsShown { F } deadline_ns )
+    : !TlsConn TlsErr r ( __tls_handshake_on ( _tls_conn_over t ) server_name alpn sess ( __cli_no_terms ) deadline_ns )
     ? != verify 0 { ^ ( __verify_conn r server_name ) } {}
     ^ r
 }
@@ -2642,13 +2642,13 @@ raw : CliHsImpl {
 // take. A new one is the safe one, and says nothing more than it has to:
 //
 //   : ~ TlsClient how ( tls_client_new )
-//   = . how roots ( tls_roots_pem ca_pem )       trust this CA, not the system's
+//   = . how roots @ ?TlsRoots { T \ ( tls_roots_pem ca_pem ) }   trust this CA, not the system's
 //   = . how check # TlsCheck TlsCheckChain       …and any name it vouches for
 //   ( tls_client_show how id )                   a certificate, for a server that asks (tls_ident_pem)
 //   = . how alpn ( string_from `h2 http/1.1` )   the protocols to offer, the preferred first
 //
-// `roots` stays F when the PEM has no certificate, and F means the system's:
-// look at what tls_roots_pem answers.
+// tls_roots_pem answers an error when the PEM has no certificate. `roots` left
+// F means the system's.
 : | TlsCheck {
     TlsCheckNone  // no check: whoever is in between can be the server
     TlsCheckChain  // the chain ends in a trusted root; the name is not compared
@@ -2673,25 +2673,32 @@ raw : CliHsImpl {
 // requires: `raw` is a live runtime TCP handle the TlsConn then owns (as
 // for every tls_attach*; a program reaches it through tcp_starttls_with).
 raw @ tls_attach_with i raw s server_name TlsClient how i deadline_ns → !TlsConn TlsErr {
-    ^ ( __verify_as ( __tls_handshake_until raw server_name ( string_data . how alpn ) ( vec_new [u] ) . how ident deadline_ns ) server_name how )
+    ^ ( __tls_handshake_until raw server_name ( string_data . how alpn ) ( vec_new [u] ) how deadline_ns )
 }
 
 // tls_attach_with over transport `t`, as tls_attach_over.
 @ tls_attach_over_with sink %TlsTransport t s server_name TlsClient how i deadline_ns → !TlsConn TlsErr {
-    ^ ( __verify_as ( __tls_handshake_on ( _tls_conn_over t ) server_name ( string_data . how alpn ) ( vec_new [u] ) . how ident deadline_ns ) server_name how )
+    ^ ( __tls_handshake_on ( _tls_conn_over t ) server_name ( string_data . how alpn ) ( vec_new [u] ) how deadline_ns )
 }
 
-@ __verify_as sink ! TlsConn TlsErr r s server_name TlsClient how → !TlsConn TlsErr {
-    ^ ?? . how check {
-        TlsCheckNone → r
-        TlsCheckChain → ( __verify_conn_as r server_name F . how roots )
-        TlsCheckName → ( __verify_conn_as r server_name T . how roots )
-    }
+// The terms of the functions that check afterwards, or not at all.
+@ __cli_no_terms → TlsClient { ^ @ TlsClient { # TlsCheck TlsCheckNone @ ?TlsRoots { F } @ ?TlsShown { F } ( string_new ) } }
+
+// The end of a handshake with a server that `how` does not trust. It comes
+// before anything of the client's is sent: whoever asks for its certificate
+// is known by then.
+@ __cli_distrust inout TlsConnImpl c → !v TlsErr {
+    ( __cli_say_alert c 42 )  // bad_certificate
+    ^ ( __cli_abort c # TlsErr TlsBadCert )
 }
+
+@ __cli_named TlsClient how → b { ^ ?? . how check { TlsCheckName → T _ → F } }
+
+@ __cli_checks TlsClient how → b { ^ ?? . how check { TlsCheckNone → F _ → T } }
 
 // The record layer around the machine: ClientHello out, the server's
 // flight in, Finished out, keys installed on `c`.
-@ __cli_connect inout TlsConnImpl c inout CliHsImpl hs ? TlsShown ident → !v TlsErr {
+@ __cli_connect inout TlsConnImpl c inout CliHsImpl hs s server_name TlsClient how → !v TlsErr {
     // ── ClientHello ──
     ( _cli_hs_start_in hs )
     // The offered ticket stays on the connection: a resumed handshake
@@ -2737,7 +2744,7 @@ raw @ tls_attach_with i raw s server_name TlsClient how i deadline_ns → !TlsCo
         ? & > ( vec_len [u] sel12 ) 0 ( _alpn_offered_packed . hs alpn sel12 ) {
             = . c alpn_sel sel12
         } {}
-        ^ ( __tls12_handshake c sh priv cpub random sessid ch tr ident )
+        ^ ( __tls12_handshake c sh priv cpub random sessid ch tr server_name how )
     } {}
     = . c kx_group . hs kx_group
     = . c resumed . hs resumed
@@ -2755,7 +2762,12 @@ raw @ tls_attach_with i raw s server_name TlsClient how i deadline_ns → !TlsCo
         ?? mr {
             F e → { ^ ( __cli_abort c e ) }
             T msg → {
-                = rc ( _cli_hs_message_in hs msg ident )
+                // Everything the server proves itself with has come by its
+                // Finished, which the client's own flight follows.
+                ? & & == ( _t_bget msg 0 ) 20 != . hs resumed 1 ( __cli_checks how ) {
+                    ? != 0 ( tls_cert_verify_as . hs cert_msg . hs cv_scheme . hs cv_sig . hs th_cert server_name ( __cli_named how ) . how roots ) { ^ ( __cli_distrust c ) } {}
+                } {}
+                = rc ( _cli_hs_message_in hs msg . how ident )
             }
         }
     }
@@ -2979,7 +2991,7 @@ raw @ tls_attach_with i raw s server_name TlsClient how i deadline_ns → !TlsCo
 // requires: `raw` is a live runtime TCP handle the TlsConn then owns (as
 // for every tls_attach*; a program reaches it through tcp_starttls).
 raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i deadline_ns → !TlsConn TlsErr {
-    : !TlsConn TlsErr r ( __tls_handshake_until raw server_name alpn sess @ ?TlsShown { F } deadline_ns )
+    : !TlsConn TlsErr r ( __tls_handshake_until raw server_name alpn sess ( __cli_no_terms ) deadline_ns )
     ? != verify 0 { ^ ( __verify_conn r server_name ) } {}
     ^ r
 }
@@ -2993,10 +3005,8 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
 // Shared post-handshake verification used by both tls_connect and
 // tls_attach_verify: check the certificate (TLS 1.3 CertificateVerify or
 // TLS 1.2 ServerKeyExchange sig + chain + hostname) and close on failure.
-@ __verify_conn sink ! TlsConn TlsErr r s server_name → !TlsConn TlsErr { ^ ( __verify_conn_as r server_name T @ ?TlsRoots { F } ) }
-
-// …against `roots` when there are any, and the name only when `named`.
-@ __verify_conn_as sink ! TlsConn TlsErr r s server_name b named ? TlsRoots roots → !TlsConn TlsErr {
+@ __verify_conn sink ! TlsConn TlsErr r s server_name → !TlsConn TlsErr {
+    : ?TlsRoots roots @ ?TlsRoots { F }
     ?? r {
         F e → { ^ @ !TlsConn TlsErr { F e } }
         T h → {
@@ -3004,7 +3014,7 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
             // A resumed connection carries no certificate: the PSK it was
             // established from authenticates the server as the issuer of
             // the ticket, which was verified when that session was made.
-            : i rc ? == . c resumed 1 0 ? == . c version 12 ( __verify12 . c 0 server_name named roots ) ( tls_cert_verify_as . c cert_msg . c cv_scheme . c cv_sig . c th_cert server_name named roots )
+            : i rc ? == . c resumed 1 0 ? == . c version 12 ( __verify12 . c 0 server_name T roots ) ( tls_cert_verify_as . c cert_msg . c cv_scheme . c cv_sig . c th_cert server_name T roots )
             ? == rc 0 {
                 ^ @ !TlsConn TlsErr { T h }
             } {
@@ -3391,11 +3401,21 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
     }
 }
 
+// The kind of the identity's key is in the certificate_types of a TLS 1.2
+// CertificateRequest: rsa_sign 1, ecdsa_sign 64. (ML-DSA has none there.)
+@ __cli_type_in ( Vec u ) m TlsIdent id → b {
+    : i type ? == . id keytype 0 64 ? == . id keytype 1 1 -1
+    : i n ( _t_bget m 4 )
+    : ~ i k 0
+    ~ < k n { ? == ( _t_bget m + 5 k ) type { ^ T } {} = k + k 1 }
+    ^ F
+}
+
 // Drive the TLS 1.2 handshake after ServerHello. Consumes all the passed
 // buffers. On success returns the established (encrypted) connection;
 // the certificate chain + ServerKeyExchange signature material are
 // captured on `c` for the verifier (cv_sig / cv_scheme / th_cert).
-@ __tls12_handshake inout TlsConnImpl c ( Vec u ) sh ( Vec u ) priv ( Vec u ) cpub ( Vec u ) random ( Vec u ) sessid ( Vec u ) ch ( Vec u ) tr ? TlsShown ident → !v TlsErr {
+@ __tls12_handshake inout TlsConnImpl c ( Vec u ) sh ( Vec u ) priv ( Vec u ) cpub ( Vec u ) random ( Vec u ) sessid ( Vec u ) ch ( Vec u ) tr s server_name TlsClient how → !v TlsErr {
     : ( Vec u ) srand ( bytes_slice sh 6 38 )
     // M1: we always offer TLS 1.3 in supported_versions, so negotiating 1.2
     // here means a possible forced downgrade — abort on the RFC 8446 sentinel.
@@ -3441,8 +3461,8 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
                 ? == t 13 {
                     // certificate_types(1+n), then supported_signature_algorithms.
                     = cert_asked T
-                    ?? ident {
-                        T a → { = cert_fits ( __cli_scheme_in msg + 5 ( _t_bget msg 4 ) ( _tls_ident_scheme ( arc_get [TlsIdent] . a id ) ) ) }
+                    ?? . how ident {
+                        T a → { = cert_fits & ( __cli_type_in msg ( arc_get [TlsIdent] . a id ) ) ( __cli_scheme_in msg + 5 ( _t_bget msg 4 ) ( _tls_ident_scheme ( arc_get [TlsIdent] . a id ) ) ) }
                         F → {}
                     }
                 } {}
@@ -3462,6 +3482,10 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
     : i want_pk ? == kx_curve 29 32 ? == kx_curve 23 65 0
     ? | | != kx_type 3 == want_pk 0 != ( vec_len [u] spub ) want_pk {
         ^ ( __fail c # TlsErr TlsHandshake )
+    } {}
+    // Before the client says who it is.
+    ? ( __cli_checks how ) {
+        ? != 0 ( __verify12 c server_name ( __cli_named how ) . how roots ) { ^ ( __cli_distrust c ) } {}
     } {}
 
     // ── ECDHE + master secret ──
@@ -3486,7 +3510,7 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
     // ── Certificate, when the server asked for one: the client's, or an
     // empty list when it has none the server takes (RFC 5246 §7.4.6) ──
     ? cert_asked {
-        : ( Vec u ) chain ?? ident { T a → ? cert_fits ( _tls_chain12 . ( arc_get [TlsIdent] . a id ) chain ) ( vec_new [u] ) F → ( vec_new [u] ) }
+        : ( Vec u ) chain ?? . how ident { T a → ? cert_fits ( _tls_chain12 . ( arc_get [TlsIdent] . a id ) chain ) ( vec_new [u] ) F → ( vec_new [u] ) }
         : ( Vec u ) list ( vec_new [u] )
         ( _u24 list ( vec_len [u] chain ) )
         ( _tls_cat list chain )
@@ -3509,7 +3533,7 @@ raw @ tls_attach_full_until i raw s server_name s alpn ( Vec u ) sess i verify i
 
     // ── CertificateVerify: everything so far, signed (RFC 5246 §7.4.8) ──
     ? & cert_asked cert_fits {
-        ?? ident {
+        ?? . how ident {
             T a → {
                 : ( Vec u ) verify ( _tls_hs_wrap 15 ( _tls_shown_sign a ( sha256_pure tr ) tr ) )
                 ( __send_plain_all c verify )

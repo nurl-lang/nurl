@@ -94,7 +94,10 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
 
 // What a connection on the terms `how` came to: `connected`, or the error;
 // then the protocol it settled on.
-@ dial i port s name TlsClient how → String {
+@ dial i port s name TlsClient how → String { ^ ( dial_to port name how LEAF_PEM ) }
+
+// …to the server with the certificate `pem`.
+@ dial_to i port s name TlsClient how s pem → String {
     : TcpConn c ?? ( tcp_connect `127.0.0.1` port ) { T x → x F _ → { ^ ( string_from `no connection` ) } }
     ?? ( tcp_starttls_with c name how 0 ) {
         F e → { ^ ( string_from ( net_err_name e ) ) }
@@ -102,7 +105,7 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
     }
     ?? ( tcp_read_chunk c 16 ) { T v → { ? != ( vec_len [u] v ) 1 { ^ ( string_from `nothing read` ) } {} } F _ → { ^ ( string_from `not read` ) } }
     ?? ( tcp_write_all c ( tcp_tls_peer_cert c ) ) { T _ → {} F _ → {} }
-    : ( Vec u ) der ?? ( pem_to_der LEAF_PEM ) { T v → v F _ → ( vec_new [u] ) }
+    : ( Vec u ) der ?? ( pem_to_der pem ) { T v → v F _ → ( vec_new [u] ) }
     ? ! ( bytes_eq der ( tcp_tls_peer_cert c ) ) { ^ ( string_from `another certificate` ) } {}
     : String out ( string_from `connected` )
     : String proto ( tcp_alpn_protocol c )
@@ -120,21 +123,23 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
     ^ @ TlsClient { check ?? roots { T r → @ ?TlsRoots { T ( TlsRoots_share r ) } F → @ ?TlsRoots { F } } @ ?TlsShown { F } ( string_from alpn ) }
 }
 
+@ pem_roots ( Vec u ) pem → ?TlsRoots { ^ ?? ( tls_roots_pem pem ) { T r → @ ?TlsRoots { T r } F _ → @ ?TlsRoots { F } } }
+
 @ main → i {
     : ( Arc TlsIdent ) id ?? ( tls_ident_pem ( string_from LEAF_PEM ) ( string_from LEAF_KEY ) ) { T x → x F _ → { ( say `the server's identity` F ) ^ 1 } }
     : ?TlsRoots system @ ?TlsRoots { F }
-    : ?TlsRoots ours ( tls_roots_pem ( bytes_from_str CA_PEM ) )
-    : ?TlsRoots itself ( tls_roots_pem ( bytes_from_str LEAF_PEM ) )
+    : ?TlsRoots ours ( pem_roots ( bytes_from_str CA_PEM ) )
+    : ?TlsRoots itself ( pem_roots ( bytes_from_str LEAF_PEM ) )
     : X509SelfSigned other ( x509_selfsigned_p256 `db.internal` 30 )
     : String two ( string_clone . other cert_pem )
-    : ?TlsRoots theirs ( tls_roots_pem ( bytes_from_str ( string_data two ) ) )
+    : ?TlsRoots theirs ( pem_roots ( bytes_from_str ( string_data two ) ) )
     ( string_push_str two CA_PEM )
-    : ?TlsRoots both ( tls_roots_pem ( bytes_from_str ( string_data two ) ) )
+    : ?TlsRoots both ( pem_roots ( bytes_from_str ( string_data two ) ) )
     ( say `roots: ours, itself, another's, two` & & & ?? ours { T _ → T F → F } ?? itself { T _ → T F → F } ?? theirs { T _ → T F → F } ?? both { T _ → T F → F } )
-    : ?TlsRoots empty ( tls_roots_pem ( bytes_from_str `` ) )
-    : ?TlsRoots junk ( tls_roots_pem ( bytes_from_str `-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n` ) )
-    : ?TlsRoots cut ( tls_roots_pem ( bytes_from_str `-----BEGIN CERTIFICATE-----\nAAAA` ) )
-    : ?TlsRoots key ( tls_roots_pem ( bytes_from_str LEAF_KEY ) )
+    : ?TlsRoots empty ( pem_roots ( bytes_from_str `` ) )
+    : ?TlsRoots junk ( pem_roots ( bytes_from_str `-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n` ) )
+    : ?TlsRoots cut ( pem_roots ( bytes_from_str `-----BEGIN CERTIFICATE-----\nAAAA` ) )
+    : ?TlsRoots key ( pem_roots ( bytes_from_str LEAF_KEY ) )
     ( say `roots: nothing in an empty file, junk, a torn one, a key` ! | | | ?? empty { T _ → T F → F } ?? junk { T _ → T F → F } ?? cut { T _ → T F → F } ?? key { T _ → T F → F } )
 
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ( say `a listener` F ) ^ 1 } }
@@ -160,5 +165,17 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
     // After all of these, one more: the roots are still what they were.
     ( say `once more` ( is ( dial port `db.internal` ( terms name ours `` ) ) `connected` ) )
     ( thread_join th )
+
+    // A server's own certificate as the root, with a post-quantum key.
+    : X509SelfSigned quantum ( x509_selfsigned_mldsa 44 `db.internal` 30 )
+    : X509SelfSigned another ( x509_selfsigned_mldsa 44 `db.internal` 30 )
+    : ( Arc TlsIdent ) qid ?? ( tls_ident_pem ( string_clone . quantum cert_pem ) ( string_clone . quantum key_pem ) ) { T x → x F _ → { ( say `an ML-DSA identity` F ) ^ 1 } }
+    : ?TlsRoots pinned ( pem_roots ( bytes_from_str ( string_data . quantum cert_pem ) ) )
+    : ?TlsRoots wrong ( pem_roots ( bytes_from_str ( string_data . another cert_pem ) ) )
+    : i two_dials 2
+    : Thread th2 ?? ( thread_spawn \ → v { ( serve l qid two_dials ) } ) { T x → x F _ → { ( say `a thread` F ) ^ 1 } }
+    ( say `ML-DSA: its own certificate` ( is ( dial_to port `db.internal` ( terms name pinned `` ) ( string_data . quantum cert_pem ) ) `connected` ) )
+    ( say `…and another of the same name` ( is ( dial_to port `db.internal` ( terms name wrong `` ) ( string_data . quantum cert_pem ) ) `NetTlsHandshake` ) )
+    ( thread_join th2 )
     ^ 0
 }

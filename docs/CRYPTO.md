@@ -208,7 +208,8 @@ TLS 1.2-ECDHE-AEAD fallback on the client. The protocol-level controls:
   roots of its own, the chain without the host name, no check.
 - **Client certificates.** A client with an identity answers a
   CertificateRequest with its chain and a CertificateVerify over the
-  transcript, in TLS 1.3 and 1.2, when the server lists its signature scheme;
+  transcript, in TLS 1.3 and 1.2, once the server's own certificate has
+  passed the check, and when the server lists its signature scheme;
   otherwise with an empty Certificate. The server side does not ask for one.
 - **Key schedule.** HKDF-Expand-Label / Derive-Secret per RFC 8446, with
   handshake and application traffic secrets correctly separated and transcript

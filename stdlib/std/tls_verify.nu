@@ -16,7 +16,7 @@
 //     13 pathLenConstraint exceeded · 14 name-chaining mismatch
 //   (callers treat any non-zero as failure; codes are for diagnostics.)
 //
-//   ( tls_roots_pem pem ) → ?TlsRoots   a program's own roots, for
+//   ( tls_roots_pem pem ) → !TlsRoots TlsRootsErr   a program's own roots, for
 //   tls_cert_verify_as and std/tls.nu's TlsClient
 
 $ `stdlib/core/string.nu`
@@ -193,6 +193,8 @@ $ `stdlib/std/x509.nu`
     ? == . a key_alg 1 { ^ & ( bytes_eq . a rsa_n . b rsa_n ) ( bytes_eq . a rsa_e . b rsa_e ) } {}
     ? == . a key_alg 2 { ^ ( bytes_eq . a ec_point . b ec_point ) } {}
     ? == . a key_alg 3 { ^ ( bytes_eq . a ec_point . b ec_point ) } {}
+    // ML-DSA: the parameter set, and the key.
+    ? == . a key_alg 4 { ^ & == . a ec_curve . b ec_curve ( bytes_eq . a ec_point . b ec_point ) } {}
     ^ F
 }
 
@@ -241,10 +243,13 @@ $ `stdlib/std/x509.nu`
 // CA's, or a server's own. Read once, shared by every connection.
 : TlsRoots { ( Arc ( Vec X509 ) ) certs }
 
+: | TlsRootsErr { TlsNoRoots }
+
 // Trust the certificates of a PEM bundle, and no others; those that do not
-// parse are left out. F when that leaves none: a file that is not what it
-// should be is not to be taken for "trust nobody", nor for "as usual".
-@ tls_roots_pem ( Vec u ) pem → ?TlsRoots {
+// parse are left out. An error when that leaves none: a file that is not what
+// it should be is not to be taken for "the system's, as usual", which is what
+// an empty option means to the client.
+@ tls_roots_pem ( Vec u ) pem → !TlsRoots TlsRootsErr {
     : ( Vec X509 ) certs ( vec_new [X509] )
     : ~ i p 0
     ~ >= p 0 {
@@ -252,8 +257,8 @@ $ `stdlib/std/x509.nu`
         = p . e next
         ? . . e cert ok { ( vec_push [X509] certs . e cert ) } {}
     }
-    ? == ( vec_len [X509] certs ) 0 { ^ @ ?TlsRoots { F } } {}
-    ^ @ ?TlsRoots { T @ TlsRoots { ( arc_new [( Vec X509 )] certs ) } }
+    ? == ( vec_len [X509] certs ) 0 { ^ @ !TlsRoots TlsRootsErr { F # TlsRootsErr TlsNoRoots } } {}
+    ^ @ !TlsRoots TlsRootsErr { T @ TlsRoots { ( arc_new [( Vec X509 )] certs ) } }
 }
 
 @ TlsRoots_share TlsRoots r → TlsRoots { ^ @ TlsRoots { ( arc_clone [( Vec X509 )] . r certs ) } }
