@@ -45,10 +45,15 @@ $ `pool.nu`
     }
 }
 
+@ __pg_in_closure → PgError {
+    ^ ( pg_error_text # PgErrKind PgMisuse `a transaction is open on this session, and ends with its closure: use the PgTxn that the closure was given` )
+}
+
 % PgRun PgSession {
     @ pg_run PgSession self s sql PgArgs args → !PgResult PgError {
         : i effect ( _pg_effect sql )
         ? == effect 3 { ^ @ !PgResult PgError { F ( _pg_no_copy ) } } {}
+        ? & == effect 1 ( _pg_scoped . self conn ) { ^ @ !PgResult PgError { F ( __pg_in_closure ) } } {}
         ? != effect 0 { ( _pg_mark . self conn ) } {}
         ^ ( _pg_extended . self conn sql args )
     }
@@ -56,14 +61,17 @@ $ `pool.nu`
     @ pg_query_many PgSession self s sql ( Vec ( Vec PgVal ) ) sets → !( Vec PgResult ) PgError {
         : i effect ( _pg_effect sql )
         ? == effect 3 { ^ @ !( Vec PgResult ) PgError { F ( _pg_no_copy ) } } {}
+        ? & == effect 1 ( _pg_scoped . self conn ) { ^ @ !( Vec PgResult ) PgError { F ( __pg_in_closure ) } } {}
         ? != effect 0 { ( _pg_mark . self conn ) } {}
         ^ ( _pg_many . self conn sql sets )
     }
 }
 
 // Several statements in one text, without values, as one round trip. The
-// answer is the last one's, its cells as text.
+// answer is the last one's, its cells as text. Not inside pg_transaction: a
+// COMMIT in the text would end it.
 @ pg_script PgSession s s sql → !PgResult PgError {
+    ? ( _pg_scoped . s conn ) { ^ @ !PgResult PgError { F ( __pg_in_closure ) } } {}
     ( _pg_mark . s conn )
     ^ ( _pg_script . s conn sql )
 }
@@ -106,6 +114,7 @@ $ `pool.nu`
 
 % Drop PgTxnGuard {
     @ drop PgTxnGuard g → v {
+        ? == . g outer 0 { ( _pg_set_scoped . g conn F ) } {}
         ? == ( atomic_load . g now ) . g id {
             ( atomic_store . g now . g outer )
             : String undo ( string_from `ROLLBACK` )
@@ -168,6 +177,7 @@ $ `pool.nu`
     ?? ( _pg_script . t conn begin ) { T _ → {} F e → { ^ @ !R PgError { F ( pg_error_undone e ) } } }
     ( atomic_store . t now . t id )
     : PgTxnGuard g @ PgTxnGuard { ( PgConn_share . t conn ) . t id outer ( Atomic_share . t now ) }
+    ( _pg_set_scoped . g conn T )
     : R out \ ( body t )
     // T: it is to be kept, unless a call in it failed, whatever the closure
     // made of the error. When it failed on the server that has undone it

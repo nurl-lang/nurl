@@ -213,8 +213,10 @@ Four things run a query, and the query is written the same way on each:
 
 A `PgConn` and a `PgPool` refuse, before it is sent, a statement that would
 change the connection for the next request: `BEGIN`, `SET`, `LISTEN`,
-`CREATE TEMP TABLE` and the like (`PgMisuse`). It is told by its words. What a
-function or a `DO` block does cannot be told: one that leaves something on the
+`CREATE TEMP TABLE` and the like (`PgMisuse`). It is told by its first words, so
+a `SELECT … INTO TEMP` or a table made in the schema `pg_temp` is sent; a pool
+clears the connection after it, and on a `PgConn` the table stays. What a
+function in a query does cannot be told: one that leaves something on the
 connection, as `pg_advisory_lock` and `set_config` do, belongs in a `pg_script`
 on a session. After any script the session is cleared before its connection
 goes back to the pool.
@@ -244,11 +246,14 @@ A transaction is a closure: `T` commits, an error or a panic rolls back.
 after a request on `t` failed, on the server or before it was sent, gets
 `PgRolledBack`: nothing was committed. Reading a value is no request: return
 the error of a `pg_get_i` that has to roll back. When the connection is lost during COMMIT the answer is `PgCommitUnknown`; lost
-before it, the error is safe to retry. Nothing is retried for you. The compiler
+before it, the error is safe to retry: the transaction's changes to the data are
+undone. What a rollback does not undo is done again by a retry: a sequence moved
+with `setval`, a mail sent from the closure. Nothing is retried for you. While
+the closure runs, its session takes no `pg_script`, `COMMIT` or `ROLLBACK`. The compiler
 refuses to send a session or a transaction to another fiber or thread.
 
 A connection goes back to its pool rolled back. When more than plain
-queries ran on it (a script, a `SET`, a `CREATE`, a `DO`), it is also cleared
+queries ran on it (a script, a `SET`, a `CREATE`, a `DO`, a `SELECT … INTO`), it is also cleared
 with `DISCARD ALL`, one more round trip.
 
 API:

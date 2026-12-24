@@ -162,38 +162,35 @@ $ `src/pg.nu`
         ^ @ !i PgError { T 0 }
     } ) `PgMisuse` ) )
     ( ok `nothing of it is there` & == ( rows db ) 6 ( idle s ) )
+    // …and by a script that commits, which a rollback could not take back.
+    : PgSession s4 ( twin s )
+    ( ok `a COMMIT through its session, hidden` ( how [i] ( pg_transaction [i] s \ PgTxn t → !i PgError {
+        : i n \ ( put t 14 )
+        ?? ( pg_script s4 `COMMIT` ) { T _ → {} F _ → {} }
+        ?? ( pg_exec s4 `COMMIT` [PgVal |] ) { T _ → {} F _ → {} }
+        : i m \ ( pg_exec t `SELECT 1/0` [PgVal |] )
+        ^ @ !i PgError { T n }
+    } ) `PgServerError` ) )
+    ( ok `…commits nothing` & == ( rows db ) 6 ( idle s ) )
+    ( ok `…and the session takes a script again` ( did [PgResult] ( pg_script s `SELECT 1` ) ) )
 
     ( ok `pool: BEGIN` ( how [i] ( pg_exec db `BEGIN` [PgVal |] ) `PgMisuse` ) )
     ( ok `pool: SET` ( how [i] ( pg_exec db ` set TimeZone = 'UTC'` [PgVal |] ) `PgMisuse` ) )
     ( ok `pool: LISTEN` ( how [i] ( pg_exec db `LISTEN x` [PgVal |] ) `PgMisuse` ) )
     ( ok `pool: COPY` ( how [i] ( pg_exec db `COPY nurl_tx FROM STDIN` [PgVal |] ) `PgMisuse` ) )
     ( ok `session: COPY` ( how [i] ( pg_exec s `COPY nurl_tx FROM STDIN` [PgVal |] ) `PgMisuse` ) )
-    ( ok `pool: a temporary table` & & ( how [i] ( pg_exec db `CREATE TEMP TABLE nurl_left (a int4)` [PgVal |] ) `PgMisuse` ) ( how [i] ( pg_exec db `create or replace /* no */ local temporary view nurl_left AS SELECT 1` [PgVal |] ) `PgMisuse` ) ( how [i] ( pg_exec db `SELECT 'a' AS b INTO -- x
-  Temp nurl_left` [PgVal |] ) `PgMisuse` ) )
-    ( ok `pool: …by its schema, explained and run, after an escaped quote` & & & & ( how [i] ( pg_exec db `SELECT 1 AS a INTO U&"pg\\005ftemp".nurl_left` [PgVal |] ) `PgMisuse` ) ( how [i] ( pg_exec db `CREATE TABLE pg_temp.nurl_left (a int4)` [PgVal |] ) `PgMisuse` ) ( how [i] ( pg_exec db `SELECT 1 AS a INTO TABLE "pg_temp".nurl_left` [PgVal |] ) `PgMisuse` ) ( how [i] ( pg_exec db `EXPLAIN (ANALYZE, COSTS off) CREATE TEMP TABLE nurl_left AS SELECT 1` [PgVal |] ) `PgMisuse` ) ( how [i] ( pg_exec db `SELECT E'a''\\'' AS v INTO TEMP nurl_left` [PgVal |] ) `PgMisuse` ) )
-    ( ok `pool: …but a name that only looks like it is not one` & ( did [PgResult] ( pg_query db `EXPLAIN SELECT 1 AS pg_temp` [PgVal |] ) ) ( did [i] ( pg_exec db `CREATE VIEW nurl_view AS SELECT 1 AS pg_temp` [PgVal |] ) ) )
-    ( ok `pool: …nor a table called pg_temp` ( did [i] ( pg_exec db `CREATE TABLE pg_temp (a int4)` [PgVal |] ) ) )
-    ( ok `pool: …nor a schema called "PG_TEMP"` & & ( did [i] ( pg_exec db `CREATE SCHEMA "PG_TEMP"` [PgVal |] ) ) ( did [i] ( pg_exec db `CREATE TABLE "PG_TEMP".nurl_left (a int4)` [PgVal |] ) ) ( did [i] ( pg_exec db `DROP SCHEMA "PG_TEMP" CASCADE` [PgVal |] ) ) )
-    ( ok `pool: …both gone` ( did [i] ( pg_exec db `DROP VIEW nurl_view` [PgVal |] ) ) )
-    ( ok `…and the table` ( did [i] ( pg_exec db `DROP TABLE pg_temp` [PgVal |] ) ) )
-    ( ok `pool: EXPLAIN that runs nothing` & & ( did [i] ( pg_exec db `EXPLAIN CREATE TEMP TABLE nurl_left AS SELECT 1` [PgVal |] ) ) ( did [i] ( pg_exec db `EXPLAIN (ANALYZE false, COSTS off) CREATE TEMP TABLE nurl_left AS SELECT 1` [PgVal |] ) ) ( did [i] ( pg_exec db `EXPLAIN (VERBOSE, ANALYZE 'off') CREATE TEMP TABLE nurl_left AS SELECT 1` [PgVal |] ) ) )
-    ( ok `pool: …and that runs it` & & & ( how [i] ( pg_exec db `EXPLAIN (/* ) */ ANALYZE) CREATE TEMP TABLE nurl_left AS SELECT 1` [PgVal |] ) `PgMisuse` ) ( how [i] ( pg_exec db `EXPLAIN (COSTS off, ANALYZE) CREATE TEMP TABLE nurl_left AS SELECT 1` [PgVal |] ) `PgMisuse` ) ( how [i] ( pg_exec db `EXPLAIN (ANALYZE on) CREATE TEMP TABLE nurl_left AS SELECT 1` [PgVal |] ) `PgMisuse` ) ( how [i] ( pg_exec db `EXPLAIN analyse CREATE TEMP TABLE nurl_left AS SELECT 1` [PgVal |] ) `PgMisuse` ) )
-    ( ok `pool: a text over two lines` & ( how [i] ( pg_exec db `SELECT E'a' -- more\n '\\'' AS v INTO TEMP nurl_left` [PgVal |] ) `PgMisuse` ) ( did [i] ( pg_exec db `SELECT E'a'\n '\\' INTO TEMP nurl_left' AS v` [PgVal |] ) ) )
+    ( ok `pool: a temporary table` & & ( how [i] ( pg_exec db `CREATE TEMP TABLE nurl_left (a int4)` [PgVal |] ) `PgMisuse` ) ( how [i] ( pg_exec db `create or replace /* no */ local temporary view nurl_left AS SELECT 1` [PgVal |] ) `PgMisuse` ) ( did [i] ( pg_exec db `CREATE TABLE temp (a int4)` [PgVal |] ) ) )
+    ( ok `…a table called temp is none` ( did [i] ( pg_exec db `DROP TABLE temp` [PgVal |] ) ) )
     // What the text does not tell is cleared before the next one gets it.
     ( ok `pool: a temporary table made out of sight is gone` & ( did [i] ( pg_exec db `DO $$ BEGIN EXECUTE 'CREATE TEMP TABLE nurl_left (a int4)'; END $$` [PgVal |] ) ) ( gone db ) )
+    ( ok `pool: …by SELECT INTO` & ( did [i] ( pg_exec db `SELECT 'a\\' AS b INTO TEMP nurl_left` [PgVal |] ) ) ( gone db ) )
+    ( ok `pool: …by WITH` & ( did [i] ( pg_exec db `WITH x AS (SELECT 1 AS a) SELECT a INTO TEMP nurl_left FROM x` [PgVal |] ) ) ( gone db ) )
+    ( ok `pool: …in pg_temp` & ( did [i] ( pg_exec db `CREATE TABLE pg_temp.nurl_left (a int4)` [PgVal |] ) ) ( gone db ) )
+    ( ok `pool: …under EXPLAIN` & ( did [i] ( pg_exec db `EXPLAIN (ANALYZE) CREATE TEMP TABLE nurl_left AS SELECT 1` [PgVal |] ) ) ( gone db ) )
+    : ( Vec ( Vec PgVal ) ) none ( vec_new [( Vec PgVal )] )
+    ( vec_push [( Vec PgVal )] none ( vec_new [PgVal] ) )
+    ( ok `pool: …in a batch` & ( did [( Vec PgResult )] ( pg_query_many db `SELECT 1 AS a INTO TEMP nurl_left` none ) ) ( gone db ) )
     ( ok `pool: EXPLAIN of a query` ( did [i] ( pg_exec db `EXPLAIN ANALYZE SELECT 1` [PgVal |] ) ) )
-    : String long ( string_from `SELECT length('` )
-    : ~ i pairs 0
-    ~ < pairs 200000 { ( string_push_str long `in` ) = pairs + pairs 1 }
-    ( string_push_str long `')` )
-    : i asked ( monotonic_ms )
-    ( ok `pool: a long text is no work` & == ( int_of ( pg_query db ( string_data long ) [PgVal |] ) ) 400000 < - ( monotonic_ms ) asked 5000 )
-    : String words ( string_from `SELECT length('` )
-    = pairs 0
-    ~ < pairs 50000 { ( string_push_str words `into /* ` ) = pairs + pairs 1 }
-    ( string_push_str words `')` )
-    : i again ( monotonic_ms )
-    ( ok `pool: …nor is one full of INTO and comments` & == ( int_of ( pg_query db ( string_data words ) [PgVal |] ) ) 400000 < - ( monotonic_ms ) again 2000 )
     ?? ( pg_script s `SELECT 1; COPY nurl_tx FROM STDIN; SELECT 2` ) {
         T _ → { ( ok `script: COPY FROM STDIN fails, and does not hang` F ) }
         F e → { ( ok `script: COPY FROM STDIN fails, and does not hang` ( pg_err_is e `57014` ) ) }
@@ -217,7 +214,6 @@ $ `src/pg.nu`
         ^ ( pg_exec t `DELETE FROM nurl_tx WHERE a > 97` [PgVal |] )
     } ) ) )
     ( ok `…nothing of either is there` == ( int_of ( pg_query s `SELECT count(*) FROM nurl_tx WHERE a > 97` [PgVal |] ) ) 0 )
-    ( ok `pool: …only where the words mean one` ( is ( text_of ( pg_query db `SELECT concat('into temp x', E'\\'into temp', $$ into temp $$, $a$ $$ into temp $a$, "into temp x") FROM (SELECT '!'::text AS "into temp x") q -- into temp y` [PgVal |] ) ) `into temp x'into temp into temp  $$ into temp !` ) )
     ( ok `pool: a word that only begins like one of them` == ( int_of ( pg_query db `(SELECT 5)` [PgVal |] ) ) 5 )
 }
 
@@ -286,6 +282,15 @@ $ `src/pg.nu`
     }
 }
 
+// An INTO that belongs to an INSERT costs no cleaning: the statement is still
+// prepared for the next borrower.
+@ kept_prepared PgConfig cfg → v {
+    : PgPool one ( pg_pool cfg @ PoolCfg { 0 1 1000 60000 } )
+    ( ok `pool: INSERT INTO in a WITH` ( did [PgResult] ( pg_query one `WITH added AS (INSERT INTO nurl_tx VALUES ($1) RETURNING a), gone AS (DELETE FROM nurl_tx WHERE a = 77) SELECT a FROM added` [PgVal | ( pg_i 77 )] ) ) )
+    ( ok `…is still prepared after it` == ( int_of ( pg_query one `SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE 'WITH added%'` [PgVal |] ) ) 1 )
+    ( ok `…and gone from the table` ( did [i] ( pg_exec one `DELETE FROM nurl_tx WHERE a = 77` [PgVal |] ) ) )
+}
+
 @ carried PgConfig cfg → v {
     // One connection, so each borrower gets the one before it had.
     : PgPool one ( pg_pool cfg @ PoolCfg { 0 1 1000 60000 } )
@@ -346,6 +351,7 @@ $ `src/pg.nu`
             ( options db s )
             ( lost db )
             ( carried cfg )
+            ( kept_prepared cfg )
             ( ok `clean up` ( did [PgResult] ( pg_script s `DROP TABLE nurl_tx; DROP FUNCTION nurl_slow()` ) ) )
         }
         F e → { ( said e ) ( ok `a session of its own` F ) }

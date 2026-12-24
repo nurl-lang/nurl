@@ -532,6 +532,13 @@ $ `stdlib/std/arc.nu`
     ^ F
 }
 
+// A SELECT that answered without columns: SELECT … INTO, which made a table —
+// or a query that selects nothing, which nobody writes.
+@ _pgw_made_table PgCollect c → b {
+    ? | != . . c res ncols 0 < . . c res tag_len 6 { ^ F } {}
+    ^ ( slice_bytes_eq ( slice_window [u] ( slice_from_vec [u] . . c res data ) . . c res tag_off 6 ) ( slice_of_str `SELECT` ) )
+}
+
 @ pgw_collect_new → PgCollect { ^ ( pgw_collect_for ( pg_result_empty ) ) }
 
 // An answer whose rows come in the columns `res` already has — a cached

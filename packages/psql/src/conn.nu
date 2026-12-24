@@ -136,6 +136,7 @@ $ `stdlib/std/arc.nu`
     b driving  // a request is driving the socket
     b broken  // the stream is lost: every request fails at once
     b dirty  // a statement ran that changes more than data (_pg_mark)
+    b scoped  // a transaction's closure is running (session.nu)
     i txn  // the last ReadyForQuery status: 73 idle, 84 in a transaction, 69 failed one
     ( Vec PgStmt ) stmts  // the statement cache
     i stmt_cap
@@ -401,6 +402,7 @@ $ `stdlib/std/arc.nu`
                     // and goes to its request.
                     : ~ PgTx t ( locked_take [PgTx] . h tx )
                     = . t txn . got txn
+                    ? ( _pgw_made_table got ) { = . t dirty T } {}
                     : ?PgSlot head ( vec_remove [PgSlot] . t pending 0 )
                     ( locked_restore [PgTx] . h tx t )
                     ?? head {
@@ -865,6 +867,7 @@ $ `stdlib/std/arc.nu`
         F
         F
         F
+        F
         . c txn
         ( vec_new [PgStmt] )
         . cfg stmt_cache
@@ -1271,6 +1274,21 @@ $ `stdlib/std/arc.nu`
     ? & stale ! partial { ^ @ !b PgError { T T } } {}
     ?? ferr { T e → { ^ @ !b PgError { F ? & partial ! in_txn ( pg_error_partial e ) e } } F → {} }
     ^ @ !b PgError { T F }
+}
+
+// ── a transaction's closure ───────────────────────────────────────
+// While it runs, nothing but its own end ends the transaction (session.nu).
+@ _pg_set_scoped PgConn h b on → v {
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    = . t scoped on
+    ( locked_restore [PgTx] . h tx t )
+}
+
+@ _pg_scoped PgConn h → b {
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    : b r . t scoped
+    ( locked_restore [PgTx] . h tx t )
+    ^ r
 }
 
 // ── back to a pool ────────────────────────────────────────────────

@@ -58,7 +58,7 @@ $ `stdlib/std/arc.nu`
 
 // Whether the same work may be done again.
 : | PgRetry {
-    PgRetrySafe  // nothing of it was done; from the start of the transaction, if in one
+    PgRetrySafe  // it changed no data; from the start of the transaction, if in one. (A sequence stays where it was moved.)
     PgRetryUnknown  // it, or a part of it, may have been done
     PgRetryNo  // it would fail the same way
 }
@@ -145,7 +145,8 @@ $ `stdlib/std/arc.nu`
 }
 
 // The same error inside a transaction that was not committed, and now cannot
-// be: whatever was done of it is undone.
+// be: what it did to the data is undone. (A sequence is not, nor what a
+// function did outside the database.)
 @ pg_error_undone PgError e → PgError {
     ^ @ PgError { . e kind ( arc_clone [PgNotice] . e info ) ?? . e retry { PgRetryNo → # PgRetry PgRetryNo _ → # PgRetry PgRetrySafe } }
 }
