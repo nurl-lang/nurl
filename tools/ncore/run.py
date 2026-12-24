@@ -14,7 +14,6 @@ code: a refusal there is a rule written too coarsely).
 import os
 import signal
 import sys
-import tempfile
 import collections
 import traceback
 
@@ -174,13 +173,7 @@ def _timed_out(signum, frame):
 
 
 def one(job):
-    """One probe's outcome: (name, status, detail, first error, the IR it is
-    the verdict on)."""
-    fromnurlc.IR_MARK = "-"
-    return outcome(job) + (fromnurlc.IR_MARK,)
-
-
-def outcome(job):
+    """One probe's outcome: (name, status, detail, first error)."""
     path = job
     exp = expected(path)
     name = os.path.basename(path)
@@ -252,7 +245,6 @@ def main(argv):
     if not (os.path.isfile(nc) and os.access(nc, os.X_OK)):
         print(f"run.py: no nurlc at {nc}: build it (./build.sh) or set NURLC=<binary>", file=sys.stderr)
         return 2
-    made = fromnurlc.made_by()
     work = files
     if jobs > 1 and len(files) > 3:
         import multiprocessing
@@ -260,7 +252,6 @@ def main(argv):
             done = pool.map(one, work, chunksize=8)
     else:
         done = [one(w) for w in work]
-    rows, done = done, [row[:4] for row in done]
     counts = collections.Counter()
     skips = collections.Counter()
     mism = {"false_accept": [], "false_reject": []}
@@ -296,16 +287,8 @@ def main(argv):
         # (results_nurlc.tsv is the full sweep's: engcmp.py --verdicts reads
         # it as the reference, so a run over some probes writes its own)
         out = "results_clean.tsv" if CLEAN else "results_nurlc.tsv" if whole else "results_subset.tsv"
-        # (a file of its own beside the old one: two sweeps may end at once)
-        fd, tmp = tempfile.mkstemp(prefix=out + ".", dir=HERE)
-        try:
-            with open(fd, "w", encoding="utf-8") as f:
-                f.write(f"#made-by\t{made}\n")
-                f.write("".join(f"{n}\t{st}\t{err if err else detail}\t{mark}\n" for n, st, detail, err, mark in rows))
-            os.replace(tmp, os.path.join(HERE, out))
-        except BaseException:
-            os.unlink(tmp)
-            raise
+        with open(os.path.join(HERE, out), "w", encoding="utf-8") as f:
+            f.write("".join(f"{n}\t{st}\t{err if err else detail}\n" for n, st, detail, err in done))
     if whole and not CLEAN:
         return disagreements(done, write_list)
     return 0
