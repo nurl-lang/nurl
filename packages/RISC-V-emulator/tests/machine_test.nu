@@ -376,15 +376,53 @@ $ `../src/encode.nu`
 // a process reads only below the directories it was given
 @ spelled Tally t s from s name s want → v { ( check t name ( string_eq ( spelled_out ( string_from from ) ( string_from name ) ) ( string_from want ) ) ) }
 
+// what the host is asked for when a guest says `name`; `` for nothing
+@ asks Tally t Root r s name s want → v {
+    : String got ?? ( root_ask r ( string_from name ) ) { T x → x F _ → ( string_new ) }
+    ? ( string_eq got ( string_from want ) ) { ( check t name T ) ^ v } {}
+    ( check t ( nurl_str_cat4 name ` asks for "` ( string_data got ) `"` ) F )
+}
+
 @ test_names Tally t → v {
-    ( spelled t `/home/me` `a/b` `/home/me/a/b/` )
-    ( spelled t `/home/me` `/a//b/` `/a/b/` )
-    ( spelled t `/home/me` `./a/../b/.` `/home/me/b/` )
-    ( spelled t `/home/me` `../../../..` `/` )
-    ( spelled t `/home/me` `` `/home/me/` )
+    ( spelled t `/home/me/` `a/b` `/home/me/a/b/` )
+    ( spelled t `/home/me/` `/a//b/` `/a/b/` )
+    ( spelled t `/home/me/` `./a/../b/.` `/home/me/b/` )
+    ( spelled t `/home/me/` `../../../..` `/` )
+    ( spelled t `/home/me/` `` `/home/me/` )
     ( spelled t `/` `..a/...` `/..a/.../` )
     ( spelled t `/` `a\..\b` `/a\..\b/` )
+
+    // /srv/data, which the guest may also call /home/me/data
+    : Root r @ Root { ( string_from `/srv/data/` ) ( string_from `/home/me/data/` ) ( string_from `/home/me/` ) 0 0 }
+    ( asks t r `data/x` `/srv/data/x` )
+    ( asks t r `./data//x/../y/` `/srv/data/x/../y/` )
+    ( asks t r `/home/me/data/x` `/srv/data/x` )
+    ( asks t r `/srv/data` `/srv/data/` )
+    ( asks t r `/srv//./data/x` `/srv/data/x` )
+    ( asks t r `../me/data/x` `/srv/data/x` )
+    ( asks t r `../../srv/data/x` `/srv/data/x` )
+    ( asks t r `/srv/other` `` )
+    ( asks t r `/srv/database` `` )
+    ( asks t r `/srv/data\x` `` )
+    ( asks t r `x` `` )
+    // through something outside, or out and in again
+    ( asks t r `/srv/probe/../data/x` `` )
+    ( asks t r `probe/../data/x` `` )
+    ( asks t r `data/../data/x` `` )
+    ( asks t r `/srv/data/x/../../data/x` `` )
+    ( asks t r `/srv/data/..` `` )
+    // the working directory lies in it
+    : Root w @ Root { ( string_from `/home/` ) ( string_from `/home/` ) ( string_from `/home/me/` ) 0 0 }
+    ( asks t w `x` `/home/me/x` )
+    ( asks t w `../you/x` `/home/me/../you/x` )
+    ( asks t w `../../home/x` `` )
+    : Root all @ Root { ( string_from `/` ) ( string_from `/` ) ( string_from `/home/me/` ) 0 0 }
+    ( asks t all `x` `/home/me/x` )
+    ( asks t all `/etc/passwd` `/etc/passwd` )
 }
+
+// a path without links in it, from the root on
+@ real String path → String { ^ ?? ( path_canonical ( path_new ( string_data path ) ) ) { T c → ( string_from ( path_str c ) ) F _ → ( string_clone path ) } }
 
 @ test_files Tally t → v {
     : Proc p ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
@@ -408,11 +446,11 @@ $ `../src/encode.nu`
     ( eq t `not beside it` ( call p 56 -100 DATA 0 ) -2 )
 
     // a link inside that leads outside, and one that stays
-    : String dir ?? ( fs_tempdir `` `rv` ) { T d → d F _ → { ( check t `a temporary directory` F ) ^ v } }
+    : String dir ?? ( fs_tempdir `` `rv` ) { T d → ( real d ) F _ → { ( check t `a temporary directory` F ) ^ v } }
     : String here ( string_concat dir ( string_from `/inside` ) )
     : String out ( string_concat dir ( string_from `/out` ) )
     : String in ( string_concat dir ( string_from `/in` ) )
-    : String away ?? ( fs_tempdir `` `rv` ) { T d → ( string_concat d ( string_from `/secret` ) ) F _ → { ( check t `another directory` F ) ^ v } }
+    : String away ?? ( fs_tempdir `` `rv` ) { T d → ( string_concat ( real d ) ( string_from `/secret` ) ) F _ → { ( check t `another directory` F ) ^ v } }
     ? ! & & & ( made t here `0123456789` ) ( made t away `secret` ) ( linked t `inside` in ) ( linked t ( string_data away ) out ) { ^ v } {}
     ( check t `another directory` ( proc_allow_dir p ( string_data dir ) ) )
     ( put_name p out )
@@ -428,6 +466,7 @@ $ `../src/encode.nu`
     // a name outside that would lead inside is not looked up
     : String back ( string_concat away ( string_from `.back` ) )
     ? ! ( linked t ( string_data here ) back ) { ^ v } {}
+    ( check t `it leads there` ?? ( fs_stat ( string_data back ) ) { T s2 → == . s2 size 10 F _ → F } )
     ( put_name p back )
     ( eq t `a link from outside` ( call p 56 -100 DATA 0 ) -2 )
     ( eq t `its status, too` ( call4 p 79 -100 DATA + DATA 512 0 ) -2 )
@@ -435,6 +474,16 @@ $ `../src/encode.nu`
     ( eq t `the host still has to find every part` ( call p 56 -100 DATA 0 ) -2 )
     ( put_name p ( string_concat dir ( string_from `/.//inside` ) ) )
     ( eq t `the long way round` ( call p 57 ( call p 56 -100 DATA 0 ) 0 0 ) 0 )
+
+    // given by a name whose `..` means one thing behind a link and another as
+    // text: only the first counts
+    : Proc q ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) ( no_input ) ( half_taken ) )
+    ( check t `a way through a link` ?? ( dir_create_all ( string_data ( string_concat dir ( string_from `/a/b` ) ) ) ) { T _ → T F _ → F } )
+    : String deep ( string_concat dir ( string_from `/deep` ) )
+    ? ! ( linked t `a/b` deep ) { ^ v } {}
+    ( check t `leads to a` ( proc_allow_dir q ( string_data ( string_concat deep ( string_from `/..` ) ) ) ) )
+    ( put_name q here )
+    ( eq t `and gives no more` ( call q 56 -100 DATA 0 ) -2 )
 
     // what fstat says is the file's own, and as it is now
     ( eq t `fstat` ( call p 80 a + DATA 512 0 ) 0 )

@@ -172,17 +172,6 @@ $ `proc.nu`
     ^ @ !String i { F - 0 ENAMETOOLONG }
 }
 
-// Does the name itself lie under a directory the process was given, as that
-// was named or as it is without links? Only such names are looked up at all, so
-// the guest cannot have the host look for others, or wait for them.
-@ __named_inside Proc p String name → b {
-    ~ r . p roots {
-        : String whole ( spelled_out . r from name )
-        ? | ( string_starts_with whole ( string_data . r named ) ) ( string_starts_with whole ( string_data . r path ) ) { ^ T } {}
-    }
-    ^ F
-}
-
 // Does the path lead to somewhere the process may read? Links and `..` are
 // followed first. Only `/` separates names: a file `data\x` is not in `data`.
 @ path_allowed Proc p s path → b {
@@ -206,16 +195,22 @@ $ `proc.nu`
     }
 }
 
-// Open what a path names, for reading, when it lies under an allowed
-// directory. The guest hears of no file it could not read either: all that
-// leads nowhere, whatever stands in the way, is ENOENT. The name has to lie
-// inside by its text, and so does the place it leads to, before anything is
-// opened; but a name can lead elsewhere a moment later, so what counts is where
-// the opened file is.
-@ __open_allowed Proc p s name → !PFile i {
-    ? | ! ( __named_inside p ( string_from name ) ) ! ( path_allowed p name ) { ^ @ !PFile i { F - 0 ENOENT } } {}
-    : PFile f ?? ( pfile_open name PFILE_READ_NOWAIT ) { T got → got F _ → { ^ @ !PFile i { F - 0 EACCES } } }
-    ? ! ( __is_allowed p name f ) { ^ @ !PFile i { F - 0 ENOENT } } {}
+// Open what a guest calls `name`, for reading, when it lies in a directory it
+// was given (names.nu). The guest hears of no file it could not read either:
+// all that leads nowhere, whatever stands in the way, is ENOENT. A link can
+// lead out, so the place is looked at before anything is opened; and it can
+// lead elsewhere a moment later, so what counts is where the opened file is.
+@ __open_allowed Proc p String name → !PFile i {
+    ~ r . p roots {
+        ?? ( root_ask r name ) { T ask → { ^ ( __open_at p ( string_data ask ) ) } F _ → {} }
+    }
+    ^ @ !PFile i { F - 0 ENOENT }
+}
+
+@ __open_at Proc p s path → !PFile i {
+    ? ! ( path_allowed p path ) { ^ @ !PFile i { F - 0 ENOENT } } {}
+    : PFile f ?? ( pfile_open path PFILE_READ_NOWAIT ) { T got → got F _ → { ^ @ !PFile i { F - 0 EACCES } } }
+    ? ! ( __is_allowed p path f ) { ^ @ !PFile i { F - 0 ENOENT } } {}
     ^ @ !PFile i { T f }
 }
 
@@ -252,7 +247,7 @@ $ `proc.nu`
     : ~ i fd 0
     ~ & < fd ( vec_len [GFile] . p files ) != ( fd_kind p fd ) FD_FREE { = fd + fd 1 }
     ? >= fd FD_MAX { ^ - 0 EMFILE } {}
-    : PFile f ?? ( __open_allowed p ( string_data name ) ) { T got → got F e → { ^ e } }
+    : PFile f ?? ( __open_allowed p name ) { T got → got F e → { ^ e } }
     : b plain ?? ( pfile_stat f ) { T st → ( stat_is_file st ) F _ → F }
     ? ! plain { ^ - 0 EACCES } {}
     // O_DIRECTORY
@@ -305,7 +300,7 @@ $ `proc.nu`
     : String name ?? ( guest_path p path ) { T t → t F e → { ^ e } }
     : i from ( __starts_at p dir name )
     ? < from 0 { ^ from } {}
-    ^ ?? ( __open_allowed p ( string_data name ) ) { T f → - 0 EINVAL F e → e }
+    ^ ?? ( __open_allowed p name ) { T f → - 0 EINVAL F e → e }
 }
 
 @ sys_fstatat Proc p i dir i path i buf i flags → i {
@@ -321,7 +316,7 @@ $ `proc.nu`
     } {}
     : i from ( __starts_at p dir name )
     ? < from 0 { ^ from } {}
-    : PFile f ?? ( __open_allowed p ( string_data name ) ) { T got → got F e → { ^ e } }
+    : PFile f ?? ( __open_allowed p name ) { T got → got F e → { ^ e } }
     ^ ?? ( pfile_stat f ) {
         T st → ? ( stat_is_file st ) ( __put_stat p buf | S_IFREG 292 st ) ? ( stat_is_dir st ) ( __put_stat p buf | S_IFDIR 365 st ) - 0 EACCES
         F _ → - 0 ENOENT

@@ -16,9 +16,9 @@ riscv-emulator --deterministic ./program
 The program reads the standard input the command was started with. It sees no
 environment but what `--env` gives it: `NAME=VALUE`, or
 `NAME` for the value it has here. It can open files for reading, and only
-those that lie under a `--dir`: by their name, or the host does not even look
-for them, and by where the opened file is, after links and `..` have been
-followed. That holds against the program, not
+those that lie under a `--dir`. A name has to lead there by its text, or the
+host does not even look for it; and what counts then is where the opened file
+is, after links have been followed. That holds against the program, not
 against others on the host who may rename or replace the directory while it
 runs. A file it maps is a copy of what the file held then. With
 `--deterministic` its clocks count its instructions and its random bytes come
@@ -121,5 +121,7 @@ from a Linux kernel on x86-64: the same program, `tests/calls.c`, runs there
 and on the emulator.
 
 Under the sanitizers three of the 25 programs run. A process has a small
-address space there, in which some lengths are out of reach, so the calls about
-clocks and files are made, but their answers are not compared.
+address space there, in which some lengths are out of reach: the groups `c`
+(clocks, and `getrandom`, `prlimit64`, `sched_getaffinity` and `ioctl`) and `f`
+(files) of `tests/calls.c` are run, but their answers are not compared. The
+groups for futex, signals, `kill`, memory and mapped files are.

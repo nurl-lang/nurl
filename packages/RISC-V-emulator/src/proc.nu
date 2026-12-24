@@ -7,6 +7,7 @@ $ `stdlib/std/path.nu`
 $ `stdlib/std/pfile.nu`
 $ `stdlib/std/rng.nu`
 $ `run.nu`
+$ `names.nu`
 
 // An open file description, with a file only for FD_FILE: the three standard
 // streams are the embedder's.
@@ -20,11 +21,6 @@ $ `run.nu`
 
 // how many descriptors a process may have open
 : i FD_MAX 256
-
-// a directory: its path without links and as it was named, both from the root
-// and ending in `/`; the working directory then, for relative names; and which
-// directory it was when the process got it
-: Root { String path String named String from i dev i ino }
 
 : Proc {
     Machine m
@@ -102,45 +98,7 @@ $ `run.nu`
 // no file at all. F, with nothing allowed, when there is none of that name.
 // Its reads wait for the storage there, on the thread that runs the machine.
 @ proc_allow_dir Proc p s dir → b {
-    : String path ?? ( path_canonical ( path_new dir ) ) { T c → ( string_from ( path_str c ) ) F _ → { ^ F } }
-    : FileStat st ?? ( fs_stat ( string_data path ) ) { T x → x F _ → { ^ F } }
-    ? ! ( stat_is_dir st ) { ^ F } {}
-    ? ! ( string_ends_with path `/` ) { ( string_push_str path `/` ) } {}
-    : String from ?? ( path_canonical ( path_new `.` ) ) { T c → ( string_from ( path_str c ) ) F _ → ( string_from `/` ) }
-    : String named ( spelled_out from ( string_from dir ) )
-    ( vec_push [Root] . p roots @ Root { path named from . st dev . st ino } )
-    ^ T
-}
-
-// A name from the root on, ending in `/`, without `.` and `..`, by its text
-// alone: nobody asks the host. Relative names start at `from`.
-@ spelled_out String from String name → String {
-    : ( Vec String ) parts ( vec_new [String] )
-    ? ! ( string_starts_with name `/` ) { ( __spell parts from ) } {}
-    ( __spell parts name )
-    : String whole ( string_from `/` )
-    ~ x parts {
-        ( string_append whole x )
-        ( string_push_char whole 47 )
-    }
-    ^ whole
-}
-
-@ __spell ( Vec String ) parts String name → v {
-    : i n ( string_len name )
-    : ~ String part ( string_new )
-    : ~ i k 0
-    ~ <= k n {
-        : i c ? == k n 47 ( string_get name k )
-        ? == c 47 {
-            : s x ( string_data part )
-            ? != 0 ( nurl_str_eq x `..` ) { : ?String _last ( vec_pop [String] parts ) } {
-                ? & > ( string_len part ) 0 == 0 ( nurl_str_eq x `.` ) { ( vec_push [String] parts ( string_clone part ) ) } {}
-            }
-            = part ( string_new )
-        } { ( string_push_char part c ) }
-        = k + k 1
-    }
+    ?? ( root_of dir ) { T r → { ( vec_push [Root] . p roots r ) ^ T } F _ → { ^ F } }
 }
 
 // Have clocks count instructions and random bytes come from a fixed seed, for
