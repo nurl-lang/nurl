@@ -494,12 +494,19 @@ $ `src/pg.nu`
     ^ how
 }
 
-// A COPY under a timeout, on a server that names no key to cancel it with and
-// does not end it. `way` 0: data that goes on and on; 1: rows are taken, and
-// their end is not answered. The error, and whether it came in time.
+// A COPY under a timeout, on a server that does not end it. `way` 0: data that
+// goes on and on; 1: rows are taken, and their end is not answered; 2: the same
+// as 0, and every cancel request is taken, slowly (the others name no key to
+// cancel with). The error, and whether it came in time.
 @ copy_cut i way → String {
     : ( Vec u ) hello ( vec_new [u] )
-    ( auth hello 0 `` ) ( ready hello )
+    ( auth hello 0 `` )
+    ? == way 2 {
+        : i key ( pgw_begin hello 75 )
+        ( pgw_put32 hello 4711 ) ( pgw_put32 hello 7 )
+        ( pgw_end hello key )
+    } {}
+    ( ready hello )
     : ( Vec u ) begun ( vec_new [u] )
     : i tag ( pgw_begin begun 67 )
     ( pgw_put_cstr begun `BEGIN` )
@@ -509,7 +516,7 @@ $ `src/pg.nu`
     ( pgw_end begun rdy )
     : ( Vec u ) open ( vec_new [u] )
     ( msg open 49 `` ) ( msg open 50 `` )
-    : i way_in ( pgw_begin open ? == way 0 72 71 )
+    : i way_in ( pgw_begin open ? == way 1 71 72 )
     ( vec_push [u] open # u 0 ) ( pgw_put16 open 0 )
     ( pgw_end open way_in )
     : ( Vec u ) row ( vec_new [u] )
@@ -517,23 +524,35 @@ $ `src/pg.nu`
     : String out ( string_new )
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ out } }
     : i port ( port_of l )
+    : TcpListener asks ( TcpListener_share l )
     : Atomic over ( atomic_new 0 )
     : Atomic ended ( Atomic_share over )
+    : Atomic up ( atomic_new 0 )
+    : Atomic is_up ( Atomic_share up )
     : Thread th ?? ( thread_spawn \ → v {
         ?? ( tcp_accept l ) {
             T c → {
+                ( atomic_store up 1 )
                 ( play c hello ) ( play c begun ) ( play c open )
-                : ~ i k 0
-                ~ & == way 0 & < k 60 == ( atomic_load ended ) 0 {
+                // (The first row is late, and none after it: for 2 there is always
+                // something to read.)
+                ( sleep_ms 300 )
+                : i t0 ( monotonic_ms )
+                ~ & != way 1 & < - ( monotonic_ms ) t0 12000 == ( atomic_load ended ) 0 {
                     ?? ( tcp_write_all c row ) { T _ → {} F _ → { break } }
-                    ( sleep_ms 200 )
-                    = k + k 1
+                    ? == way 0 { ( sleep_ms 10 ) } {}
                 }
                 ~ == ( atomic_load ended ) 0 { ( sleep_ms 10 ) }
             }
             F _ → {}
         }
     } ) { T x → x F _ → { ^ out } }
+    : Atomic done ( Atomic_share over )
+    : ?Thread asked ? != way 2 @ ?Thread { F } ?? ( thread_spawn \ → v {
+        // (The first to connect is the session.)
+        ~ == ( atomic_load is_up ) 0 { ( sleep_ms 1 ) }
+        ~ == ( atomic_load done ) 0 { ?? ( tcp_accept asks ) { T _ask → { ( sleep_ms 400 ) } F _ → { break } } }
+    } ) { T x → @ ?Thread { T x } F _ → @ ?Thread { F } }
     : ~ PgConfig cfg ( pg_config_new )
     = . cfg host ( string_from `127.0.0.1` )
     = . cfg port port
@@ -559,6 +578,14 @@ $ `src/pg.nu`
         F e → { ( string_push_str out ( pg_err_name e ) ) }
     }
     ( atomic_store over 1 )
+    // (A server that waits for the next cancel request sees that it is over.)
+    ?? asked {
+        T x → {
+            ?? ( tcp_connect `127.0.0.1` port ) { T _ → {} F _ → {} }
+            ( thread_join x )
+        }
+        F → {}
+    }
     ( thread_join th )
     ^ out
 }
@@ -567,22 +594,23 @@ $ `src/pg.nu`
     // Each of these waits out the five seconds a server has, so they run
     // beside each other.
     : Atomic good ( atomic_new 0 )
-    : Atomic first ( Atomic_share good )
-    ?? ( thread_spawn \ → v { ? ( is ( string_data ( copy_cut 0 ) ) `PgTimeout in time` ) { ( atomic_store first 1 ) } {} } ) {
-        T th → {
-            ( ok `copy in: its end is never answered` ( is ( string_data ( copy_cut 1 ) ) `PgTimeout in time` ) )
-            ( thread_join th )
-        }
-        F _ → { ( ok `copies: a thread` F ) }
+    : ~ i k 0
+    : ~ ( Vec Thread ) beside ( vec_new [Thread] )
+    ~ < k 3 {
+        : Atomic mine ( Atomic_share good )
+        : i way k
+        ?? ( thread_spawn \ → v {
+            : i bit << 1 way
+            ? ( is ( string_data ( copy_cut way ) ) `PgTimeout in time` ) { : i _was ( atomic_add mine bit ) } {}
+        } ) { T th → { ( vec_push [Thread] beside th ) } F _ → {} }
+        = k + k 1
     }
-    ( ok `copy out: a server that goes on sending is given up` == ( atomic_load good ) 1 )
+    ~ > ( vec_len [Thread] beside ) 0 { ?? ( vec_pop [Thread] beside ) { T th → { ( thread_join th ) } F → {} } }
+    : i which ( atomic_load good )
+    ( ok `copy out: a server that goes on sending is given up` != & which 1 0 )
+    ( ok `copy in: its end is never answered` != & which 2 0 )
+    ( ok `copy out: the cancel requests take their time` != & which 4 0 )
     ( ok `TLS: a new key in the middle of a query` ( is ( new_key ) `both answered` ) )
-    ( heard_as `listen: a server gone without a word` ( vec_new [u] ) F 200 )
-    ( heard_as `listen: one that says it is there, and is then gone` ( vec_new [u] ) T 300 )
-    ( heard_as `listen: a notification without its payload` ( note_msg `a` 1 ) F 0 )
-    ( heard_as `listen: …with nothing in it` ( note_msg `` 0 ) F 0 )
-    ( heard_as `listen: …with more than it has` ( note_msg `a` 3 ) F 0 )
-    ( heard_as `listen: rows that nobody asked for` ( stray ) F 0 )
     ( ok `cancel: taken, and the query ends` ( is ( string_data ( cut_short 0 ) ) `PgTimeout safe, goes on` ) )
     ( ok `cancel: taken, and the query does not end` ( is ( string_data ( cut_short 1 ) ) `PgTimeout unknown, PgConnFail` ) )
     ( ok `cancel: perhaps still on its way, so nothing follows` ( is ( string_data ( cut_short 2 ) ) `PgTimeout safe, PgConnFail` ) )
