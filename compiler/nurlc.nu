@@ -25675,7 +25675,7 @@ unsafe @ eng_byte s w i k → i {
         } {}
         = e + e 1
     }
-    ( eng_inout_taken st takes ( ef_at f EF_NAME ) line )
+    ( eng_inout_taken st takes 0 line )
     ( wv_drop takes )
 }
 
@@ -26017,8 +26017,11 @@ unsafe @ eng_byte s w i k → i {
 // or a part of it, another value. A `: ~` name of a local that owns such a value
 // outright takes it over: noted on `takes`, with that local, for eng_inout_taken.
 // Any other name that does not own its value may not go there.
+// (Of a binding a closure's body reached by pointer, that body says so to whoever
+// makes the closure: SM_GIVES.)
 @ eng_inout_lent i st i sm i k i op s who i line i takes → v {
     : i vid ( pl_var op )
+    ? ( fv_byref vid ) { ( __eng_param_given st vid ) ^ } {}
     : i src ? == ( pl_path op ) 0 ( takeover_source st vid ) -1
     ? >= src 0 { ( wv_push takes vid ) ( wv_push takes src ) ^ } {}
     : i av ( st_av st vid )
@@ -26062,7 +26065,8 @@ unsafe @ eng_byte s w i k → i {
     }
 }
 
-// …after the call: each such name owns the value, and the local is moved.
+// …after the call (`name`, 0 a closure): each such name owns the value, and the
+// local is moved.
 @ eng_inout_taken i st i takes i name i line → v {
     : ~ i k 0
     ~ < k ( wv_len takes ) {
@@ -26075,7 +26079,7 @@ unsafe @ eng_byte s w i k → i {
             ( st_put st src ( av_make OW_M 0 0 0 F ) )
             ? < g_f_took 0 { = g_f_took ( im_new ) } {}
             ( im_put g_f_took vid + src 1 )
-            ( mv_note src line MV_CALL name 0 )
+            ( mv_note src line ? == name 0 MV_CLO MV_CALL name 0 )
             ( rehome_views st src ( pl_make vid 0 ) )
             ? >= g_io_took 0 { ( wv_push g_io_took vid ) } {}
         } {}
@@ -28905,6 +28909,30 @@ unsafe @ eng_byte s w i k → i {
     : b ret_s ? | ! walked == rt 0 F == ( et_kind ( et_of_ptr rt ) ) EK_S
     : i n ( wv_len ops )
     : ~ i i 0
+    // (a second name of a local's value that the body gives away: the name owns
+    // that value from here on, and the local is moved - as at a call that gives
+    // it another, eng_inout_lent)
+    ? && have walked {
+        : i takes ( wv_new )
+        ~ < i n {
+            : i op ( wv_at ops i )
+            : i src ? && && ( op_is_place op ) == ( pl_path op ) 0 ? != 0 & ( efp_flags f i ) 8 ( sm_has f SM_GIVES ( tp2 i 0 ) ) && != 0 & ( efp_flags f i ) CORE_VF_FLAGCAP ( sm_has f SM_CONSUMES i ) ( takeover_source st ( pl_var op ) ) -1
+            ? >= src 0 { ( wv_push takes ( pl_var op ) ) ( wv_push takes src ) } {}
+            = i + i 1
+        }
+        // (…which ends every other name of it, as any move does)
+        = i 0
+        ~ < i ( wv_len takes ) {
+            : i src ( wv_at takes + i 1 )
+            : i own ( st_own st src )
+            : i went ( eng_give st src line )
+            ( st_put st src ( av_make own 0 0 ( av_held went ) F ) )
+            = i + i 2
+        }
+        ( eng_inout_taken st takes 0 line )
+        ( wv_drop takes )
+        = i 0
+    } {}
     ~ < i n {
         : i op ( wv_at ops i )
         ? & != 0 g_eng_rawwalk ( op_is_place op ) { ( rawf_touch op ( st_av st ( pl_var op ) ) ) } {}
@@ -28941,12 +28969,13 @@ unsafe @ eng_byte s w i k → i {
             } {}
             // (…nor what the body hands on where the env does not take the
             // capture: a part a holder keeps, or an option or a result with no
-            // copy, which the binding releases too)
+            // copy, which the binding releases too; nor a value another binding
+            // owns, where this frame's flag for it is out of the body's reach)
             ? & & & & ! taken have walked ( op_is_place op ) ( sm_has f SM_CONSUMES i ) {
                 : i cty ( eng_ty_of op )
                 ? & & & != cty ET_NONE ! ( et_is_view cty ) ( et_owning cty ) ! ( et_copyable cty ) {
                     : i ck ( et_kind cty )
-                    ? | | == ck EK_OPT == ck EK_RES & == ( av_own av ) OW_L ( av_part_alias av ) {
+                    ? | | == ck EK_OPT == ck EK_RES & == ( av_own av ) OW_L | ( av_part_alias av ) & == 0 & ( efp_flags f i ) CORE_VF_FLAGCAP != ( av_alias av ) 0 {
                         ( eng_clo_nocopy_err line op av )
                     } {}
                 } {}
@@ -30931,7 +30960,9 @@ unsafe @ eng_byte s w i k → i {
         : i ops ( wv_new )
         : ~ i j 0
         ~ < j n { ( wv_push ops ( eng_op ( ec + + at 3 j ) ) ) = j + j 1 }
+        ? > g_ioq_n 0 { ( __eng_io_ask ) } {}
         : i av ( make_closure st f ops at line )
+        ? > g_ioq_n 0 { ( __eng_io_answer + at 3 n ) } {}
         ( wv_drop ops )
         ^ av
     } {}
@@ -37278,14 +37309,23 @@ unsafe @ eng_print_types → v {
 // A closure literal before its body: what it captures (`caps`, names of
 // the enclosing function's bindings) is read here, in the enclosing
 // function, and its body's IR begins — the captures its first variables.
-@ core_closure_begin i syms s caps s fname s file i line s ret_ty → v {
+// `curs`: those of them that are second names, `name slot` pairs in that order
+// (__cursor_caps); what was asked about each, `slot constant` pairs.
+@ core_closure_begin i syms s caps s curs s fname s file i line s ret_ty → s {
     : ~ s rest ( nurl_str_cat caps `` )
+    : ~ s crest ( nurl_str_cat curs `` )
+    : ~ s asks ``
     // (an enclosing function only named, core_raw_use: no operands)
     ? != 1 g_core_live { = rest ( nurl_str_cat `` `` ) } {}
     ~ != 0 ( nurl_str_len rest ) {
         : s nm ( str_first_word rest )
         = rest ( str_skip_word rest )
         ( core_push ( core_name_op syms nm ( nurl_sym_get syms nm ) ) )
+        ? ( seq ( str_first_word crest ) nm ) {
+            = crest ( str_skip_word crest )
+            = asks ( nurl_str_cat4 asks ( str_first_word crest ) ` ` ( nurl_str_cat ( __cursor_ask ) ` ` ) )
+            = crest ( str_skip_word crest )
+        } {}
     }
     ( core_fn_begin fname file line g_core_fflags `` )
     // (…built whole: what its body names of the enclosing function's is
@@ -37300,6 +37340,7 @@ unsafe @ eng_print_types → v {
     }
     ? != 0 ( nurl_str_len g_nc_own_caps ) { ( core_capture_owned g_nc_own_caps ) } {}
     ( core_scope_begin )
+    ^ asks
 }
 
 // …and after it: a body that falls off with a value (`falls`) returns it;
@@ -64739,13 +64780,15 @@ unsafe @ mem_path_to_indices s path → s {
     // whichever route moves it on — a `sink` argument, a push, a store, a
     // return. Cleared all through its owner links, the one the join did
     // not select was dropped by no one, agora #628. One source that a `:`
-    // binding is over needs no test: mem_cursor_own0's flag answers it.)
+    // binding is over needs no test: mem_cursor_own0's flag answers it - as it
+    // does beside the identity for a value with no copy, which a closure may have
+    // given the cursor.)
     ? ( __alias_whole_srcs_many syms ptr ) {
         ( mem_udrop_optparam_taken syms ptr )
         : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
         ~ != 0 ( nurl_str_len rest ) {
             : s src ( str_first_word rest ) = rest ( str_skip_word rest )
-            ? | ( __part_src syms ptr src ) ( __src_stays syms ptr src keep ) {} { ( __src_leaves_by_identity syms cg src ptr ? ( __mlent_ever syms ptr ) own0 `` ) ( mem_udrop_param_moved syms src ) }
+            ? | ( __part_src syms ptr src ) ( __src_stays syms ptr src keep ) {} { ( __src_leaves_by_identity syms cg src ptr ? | ( __mlent_ever syms ptr ) ( __nc_drop_ty ( nurl_sym_get2 syms ptr `__udty` ) ) own0 `` ) ( mem_udrop_param_moved syms src ) }
         }
         ^ v
     } {}
@@ -68072,26 +68115,67 @@ unsafe @ __src_has_raw_ptr s text → b {
     ^ | == 0 ( nurl_sym_len2 syms src `__pname` ) ( __param_owned_slot syms src )
 }
 
-// Such a name, `nm`, is handed to a call by its address, the last operand of the
-// core form: where the call gives it another value, which releases the one it
-// holds, the name owns that value from here on, and the binding it was a second
-// name of is moved (docs/MEMORY.md §2.4). The engine says so of this very call
+// The owner slot of `nm` where it is such a name: of a value with no copy that
+// another binding owns, not a String or a Vec, a name of one of which stays a
+// cursor. `` otherwise.
+@ __nc_cursor_of i syms s nm → s {
+    : s up ( mem_udrop_ptr_of syms nm )
+    ? | == 0 ( nurl_str_len up ) == 0 ( nurl_sym_len2 syms up `__alias` ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s ty ( nurl_sym_get2 syms up `__udty` )
+    ? | ( __is_handle_ty ty ) ! ( __nc_drop_ty ty ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ up
+}
+
+// Does what is written into the core form here with its last operand, such a name,
+// make it the owner of its value (docs/MEMORY.md §2.4)? A call handed it by its
+// address and giving it another value, which releases the one it holds; a closure
+// that captures it and gives it away. The engine answers for this very place
 // (__eng_io_answer): what a closure run there does is known to it alone. The
 // question's number is the operand's third word, unused in a place that is a
-// variable. Not a String or a Vec: a name of one stays a cursor.
-@ __cursor_inout_takes i syms i cg s nm → v {
-    : s up ( mem_udrop_ptr_of syms nm )
-    ? | == 0 ( nurl_str_len up ) == 0 ( nurl_sym_len2 syms up `__alias` ) { ^ } {}
-    : s ty ( nurl_sym_get2 syms up `__udty` )
-    ? | ( __is_handle_ty ty ) ! ( __nc_drop_ty ty ) { ^ } {}
-    : ~ s takes `1`
+// variable. An i1 constant's name; `` where the function is not built.
+@ __cursor_ask → s {
     : i op ? == 1 g_core_live ( __ct_get CT_OS - g_core_os_n 1 ) -1
-    ? >= op 2 {
-        = takes ( nurl_cg_reg cg )
-        ( emit_sink_flag_load ( nurl_str_cat `@.__nurl_iot.` ( nurl_str_int g_ioq_n ) ) takes )
-        = g_ioq_n + g_ioq_n 1
-        ( __ct_set CT_PL + * - op 2 3 2 g_ioq_n )
-    } {}
+    ? < op 2 { ^ ( nurl_str_cat `` `` ) } {}
+    = g_ioq_n + g_ioq_n 1
+    ( __ct_set CT_PL + * - op 2 3 2 g_ioq_n )
+    ^ ( nurl_str_cat `@.__nurl_iot.` ( nurl_str_int - g_ioq_n 1 ) )
+}
+
+@ __cursor_inout_takes i syms i cg s nm → v {
+    : s up ( __nc_cursor_of syms nm )
+    ? != 0 ( nurl_str_len up ) { ( __cursor_takes syms cg up ( __cursor_ask ) ) } {}
+}
+
+// The captures `caps` of a closure made here that are such names, and whose drop
+// flag the closure reaches in this frame: `name slot` pairs.
+@ __cursor_caps i syms s caps → s {
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat caps `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s up ? | ( __is_capture_byref nm syms ) ( str_contains_word g_nc_flag_caps nm ) ( __nc_cursor_of syms nm ) ``
+        ? != 0 ( nurl_str_len up ) { = out ( nurl_str_cat4 out nm ` ` ( nurl_str_cat up ` ` ) ) } {}
+    }
+    ^ out
+}
+
+// …once its body is built, whose core form asked `asks` about them.
+@ __cursor_caps_take i syms i cg s curs s asks → v {
+    : ~ s rest ( nurl_str_cat curs `` )
+    : ~ s arest ( nurl_str_cat asks `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s up ( str_first_word ( str_skip_word rest ) )
+        = rest ( str_skip_words rest 2 )
+        ( __cursor_takes syms cg up ( str_first_word ( str_skip_word arest ) ) )
+        = arest ( str_skip_words arest 2 )
+    }
+}
+
+// Where the i1 constant `ask` says so (``: it does), the cursor `up` owns its value
+// from here on, and the binding it was a second name of is moved.
+@ __cursor_takes i syms i cg s up s ask → v {
+    : ~ s takes `1`
+    ? != 0 ( nurl_str_len ask ) { = takes ( nurl_cg_reg cg ) ( emit_sink_flag_load ask takes ) } {}
     : s own ( mem_udrop_flag_get syms cg up )
     : s now ( __and_not cg takes own )
     ? != 0 g_ff_any { ( mem_ff_kept_moved syms cg up ( __not_i1 cg now ) ) ( nurl_sym_def syms ( nurl_str_cat up `__ffleave` ) `` ) } {}
@@ -107814,6 +107898,23 @@ unsafe @ __l2n_list s lst → s {
     ^ out
 }
 
+// …of those, the ones a closure that may leave this frame takes over: not a `: ~`
+// name of another binding's value, which it borrows as that name does. (Where such
+// a closure may outlive that binding, the engine refuses it.)
+@ __nc_own_names i syms s names → s {
+    ? == 0 ( nurl_str_len names ) { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat names `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s v ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s p ( nurl_sym_get2 syms v `__ptr` )
+        ? && != 0 ( nurl_sym_len2 syms p `__mutsl` ) != 0 ( nurl_sym_len2 syms p `__alias` ) {} {
+            = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat v `` ) ( nurl_str_cat3 out ` ` v )
+        }
+    }
+    ^ out
+}
+
 // The by-pointer captures (`__is_capture_byref`) whose binding owns its
 // value under a drop flag: the env carries a pointer to that flag too, so
 // a value the closure assigns over the binding (`recover \ → v { = resp (
@@ -109810,7 +109911,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     : b clo_stays & & & != 0 ( nurl_str_len clo_bind_name ) ! clo_returned ! clo_detach_lit
     ! ( __clo_bind_escapes lex syms clo_bind_name body_start_pos )
     = g_nc_flag_caps ( __nc_flag_caps captured_vars syms ! clo_stays )
-    = g_nc_own_caps ( __nc_flag_caps captured_vars syms clo_stays )
+    = g_nc_own_caps ( __nc_own_names syms ( __nc_flag_caps captured_vars syms clo_stays ) )
     : i captured_count ( count_words captured_vars )
     // What it can capture, for the thread-shared cycle rules (published
     // when the literal is done: the body may build closures of its own).
@@ -110022,6 +110123,9 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     // capture a parameter of the function being compiled?", and after
     // the push that question can no longer be asked.
     : s outer_param_names ( nurl_sym_get syms `__fn_param_names__` )
+    // (…and which captures are second names of another binding's value.)
+    : s __cl_curs ? == 0 g_auto_drop_strings `` ( __cursor_caps syms captured_vars )
+    : ~ s __cl_asks ``
     // Build closure body symtable: copy outer scope + add params + captured vars
     ( nurl_sym_push syms )
     : i body_syms syms
@@ -110162,7 +110266,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
 
     : i __cc_h g_core_os_n
     ? != 0 g_core_live {
-        ( core_closure_begin syms captured_vars closure_fn_name ( nurl_lex_filename lex ) __cl_line0 ret_type )
+        = __cl_asks ( core_closure_begin syms captured_vars __cl_curs closure_fn_name ( nurl_lex_filename lex ) __cl_line0 ret_type )
         ? clo_returned { ( core_capture_envown syms captured_vars ) } {}
     } {}
     // Register closure parameters
@@ -111309,6 +111413,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     : ~ s env_ptr `null`
     ? > captured_count 0
     {
+        ( __cursor_caps_take syms cg __cl_curs __cl_asks )
         = g_env_owns_handles ? clo_returned 1 ? != 0 ( nurl_str_len clo_released ) 2 0
         = g_env_released clo_released
         = g_env_moved clo_moved

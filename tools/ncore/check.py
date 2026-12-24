@@ -2674,6 +2674,14 @@ class FnCheck:
                 # a `sink` parameter is the function's own: handed to a new
                 # holder, it moves there
                 av = self.move_out(st, vid, line)
+            elif (src.own == "P" and getattr(self.fn.vars[vid], "byref", False) and vid in self.pidx
+                  and self.pidx[vid] < self.ncap and dv is not None and dv.kind != "temp" and not raw and not stored
+                  and vty is not None and vty[0] != "closure" and self.T.owning(vty) and not is_ret
+                  and not lend_owner(vid)):
+                # a capture taken by pointer is the frame's binding itself,
+                # reached with its drop flag: handed by name to another
+                # binding it moves, as it does in its own frame (agora #634)
+                av = self.move_out(st, vid, line)
             elif (src.own == "P" and stored and vid in self.pidx and self.pidx[vid] < self.ncap
                   and not getattr(self.fn.vars[vid], "byref", False) and not raw and vty is not None
                   and vty[0] != "closure" and self.T.owning(vty) and not self.T.copyable(vty)):
@@ -3122,6 +3130,29 @@ class FnCheck:
         self.inout_taken(st, takes)
         return out
 
+    def takeover_source(self, st, vid):
+        """The local or `sink` parameter that `vid` - a `: ~` copy of a struct or
+        an enum, no handle - copied whole and still borrows, where that
+        binding owns its value outright; None otherwise."""
+        # (or where a call made the copy the owner on another path, a loop's
+        # earlier round or an arm: the copy there and the local moved, and
+        # taken over again both agree - AGORA-1228)
+        v, av = self.fn.vars[vid], st.vals.get(vid)
+        again = av is not None and av.own == "O" and vid in self.io_took
+        if (av is None or not (av.own == "L" or again) or av.call or len(av.alias) != 1 or len(av.loans) != 1
+                or v.kind != "local" or not v.mut or v.ty is None or v.ty[0] != "named"
+                or v.ty[1] in self.prog.handle_elem or not self.T.owning(v.ty)):
+            return None
+        (src, spath), = av.alias
+        cur = st.vals.get(src)
+        sink = src in self.pidx and self.fn.modes[self.pidx[src]] == "sink"
+        if (spath or cur is None or cur.loans or cur.own != ("X" if again else "P" if sink else "O")
+                or again and (self.io_took[vid] != src or not av.loans.isdisjoint(st.dead))
+                or not (sink or (src not in self.pidx and self.fn.vars[src].kind == "local"))
+                or self.loans.get(next(iter(av.loans))) != ((src, ()), "handle")):
+            return None
+        return src
+
     def inout_lent(self, st, sm, base, ops, who, line):
         """The operands `ops` handed to `who`, the parameters of `sm` from `base`
         on. A `: ~` copy of a local that owns a struct or an enum outright,
@@ -3134,27 +3165,19 @@ class FnCheck:
         takes = []
         modes = sm["modes"][base:]
         for k, op in enumerate(ops):
-            if (op is None or op[0] != "v" or op[2] or k >= len(modes) or modes[k] != "inout"
+            if (op is None or op[0] != "v" or k >= len(modes) or modes[k] != "inout"
                     or not self.releases_in(sm, base + k, op)):
                 continue
-            # (or where a call made the copy the owner on another path, a loop's
-            # earlier round or an arm: the copy there and the local moved, and
-            # taken over again both agree - AGORA-1228)
-            v, av = self.fn.vars[op[1]], st.vals.get(op[1])
-            again = av is not None and av.own == "O" and op[1] in self.io_took
-            if (av is None or not (av.own == "L" or again) or av.call or len(av.alias) != 1 or len(av.loans) != 1
-                    or v.kind != "local" or not v.mut or v.ty is None or v.ty[0] != "named"
-                    or v.ty[1] in self.prog.handle_elem or not self.T.owning(v.ty)):
+            if op[1] in self.stale_caps:
+                # (a binding a closure's body reached by pointer: that body
+                # says so to whoever makes the closure, `gives`)
+                self.param_given(st, op[1])
                 continue
-            (src, spath), = av.alias
-            cur = st.vals.get(src)
-            sink = src in self.pidx and self.fn.modes[self.pidx[src]] == "sink"
-            if (spath or cur is None or cur.loans or cur.own != ("X" if again else "P" if sink else "O")
-                    or again and (self.io_took[op[1]] != src or not av.loans.isdisjoint(st.dead))
-                    or not (sink or (src not in self.pidx and self.fn.vars[src].kind == "local"))
-                    or self.loans.get(next(iter(av.loans))) != ((src, ()), "handle")):
+            if op[2]:
                 continue
-            takes.append((op[1], src))
+            src = self.takeover_source(st, op[1])
+            if src is not None:
+                takes.append((op[1], src))
         for k, op in enumerate(ops):
             if (op is None or op[0] != "v" or k >= len(modes) or modes[k] != "inout" or op[1] in self.pidx
                     or any(vid == op[1] for vid, _ in takes)
@@ -5081,6 +5104,26 @@ class FnCheck:
         held = {(("^f",), ("clo", fname))}
         body = self.prog.fns.get(fname)
         sm = self.summ.get(fname) or {}
+        # (a second name of a local's value that the body gives away: the name
+        # owns that value from here on, and the local is moved - as at a call
+        # that gives it another, inout_lent)
+        if body is not None and sm:
+            takes = []
+            for i, op in enumerate(ops):
+                if op[0] != "v" or op[2] or i >= len(body.params):
+                    continue
+                cv = body.vars[body.params[i]]
+                if ((i, 0) in map(tuple, sm.get("gives", ())) if getattr(cv, "byref", False)
+                        else getattr(cv, "flagcap", False) and i in sm.get("consumes", ())):
+                    src = self.takeover_source(st, op[1])
+                    if src is not None:
+                        takes.append((op[1], src))
+            for _, src in takes:
+                # (...which ends every other name of it, as any move does)
+                own = st.vals[src].own
+                st.vals[src] = AV(own, (), (), self.give(st, src, line).held)
+                self.moved_from = None
+            self.inout_taken(st, takes)
         # the captures the body hands back a view of
         vback = ({k for (k, _, kind) in sm.get("lends", ()) if kind == "view"}
                  | {k for (_, k, _, kind) in sm.get("rholds", ()) if kind == "view"})
@@ -5124,10 +5167,12 @@ class FnCheck:
             elif not taken and body is not None and op[0] == "v" and i in sm.get("consumes", ()):
                 # (…nor what the body hands on where the env does not take the
                 # capture: such a part, or an option or a result with no copy,
-                # which the binding releases too)
+                # which the binding releases too; nor a value another binding
+                # owns, where this frame's flag for it is out of the body's reach)
                 cty = self.ty_of_place((op[1], op[2]))
                 if (cty is not None and cty[0] not in VIEW_TYPES and self.T.owning(cty) and not self.T.copyable(cty)
-                        and (part or cty[0] in ("opt", "res"))):
+                        and (part or cty[0] in ("opt", "res")
+                             or av.own == "L" and av.alias and not getattr(body.vars[body.params[i]], "flagcap", False))):
                     self.err(line, "a closure takes over a borrowed value that cannot be copied")
             # (…and a handle the body gives away: codegen moves it into the env
             # where the closure is made, whatever the closure's use, and a
