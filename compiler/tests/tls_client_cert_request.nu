@@ -30,6 +30,7 @@ $ `stdlib/std/thread.nu`
 $ `stdlib/std/tls.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/pkey.nu`
+$ `stdlib/std/x509_gen.nu`
 
 // An RSA certificate of a client, and an EC one.
 : s RSA_PEM `-----BEGIN CERTIFICATE-----
@@ -453,6 +454,11 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
     ( say `tls13_rsa_certificate` == ( shown13 RSA_PEM RSA_KEY 2052 ) 1 )
     ( say `tls13_ec_where_only_rsa_is_taken` == ( shown13 EC_PEM EC_KEY 2052 ) 0 )
     ( say `tls13_rsa_where_only_ec_is_taken` == ( shown13 RSA_PEM RSA_KEY 1027 ) 0 )
+    : X509SelfSigned quantum ( x509_selfsigned_mldsa 44 `client` 30 )
+    : s q_pem ( string_data . quantum cert_pem )
+    : s q_key ( string_data . quantum key_pem )
+    ( say `tls13_mldsa_certificate` == ( shown13 q_pem q_key 2308 ) 1 )
+    ( say `tls13_mldsa_where_only_rsa_is_taken` == ( shown13 q_pem q_key 2052 ) 0 )
 
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ( nurl_print `listen failed\n` ) ^ 1 } }
     : i port ( port_of l )
