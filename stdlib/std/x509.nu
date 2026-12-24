@@ -8,6 +8,7 @@
 // flag. No OpenSSL.
 //
 //   ( x509_parse der ) → X509      (.ok = F on malformed input)
+//   ( x509_name_eq a b ) → b       two distinguished names are the same name
 //
 // Signature/key algorithm codes (sig_alg / key_alg):
 //   sig_alg: 1 rsa_pkcs1_sha256  2 _sha384  3 _sha512
@@ -23,7 +24,9 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
+$ `stdlib/std/utf8.nu`
 
 @ __x509_bget ( Vec u ) v i k → i {
     ?? ( vec_get [u] v k ) { T x → ^ # i x F _ → ^ -1 }
@@ -154,15 +157,19 @@ $ `stdlib/std/bytes.nu`
     ^ r
 }
 
-// Compare an OID element's content bytes to a hex literal.
+// Compare an OID element's content bytes to a hex literal, in lower case.
 @ _der_oid_is ( Vec u ) b DerTlv t s hexoid → b {
-    : ( Vec u ) want ?? ( bytes_from_hex hexoid ) { T v → v F _ → ( vec_new [u] ) }
-    : i wl ( vec_len [u] want )
-    ? != . t len wl { ^ F } {}
-    : ~ b eq T
-    : ~ i i 0
-    ~ < i wl { ? != ( __x509_bget b + . t start i ) ( __x509_bget want i ) { = eq F } {} = i + i 1 }
-    ^ eq
+    : ( Slice u ) d ( slice_from_vec [u] b )
+    : ( Slice u ) hex ( slice_of_str hexoid )
+    ? | == . t ok 0 != * 2 . t len ( slice_len [u] hex ) { ^ F } {}
+    : ~ i k 0
+    ~ < k . t len {
+        : i byte ( slice_byte d + . t start k )
+        ? | != ( slice_byte hex * 2 k ) ( __rand_nibble >> byte 4 )
+        != ( slice_byte hex + * 2 k 1 ) ( __rand_nibble & byte 15 ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
 }
 
 : X509 {
@@ -478,6 +485,184 @@ $ `stdlib/std/bytes.nu`
 
     = . out ok T
     ^ out
+}
+
+// ── Distinguished names ───────────────────────────────────────────────
+// Whether two names (the `subject` and `issuer` of an X509: a whole DER
+// Name) are the same name by RFC 5280 §7.1: as many RDNs, in the same
+// order, each with the same attributes in any order. An attribute's type is
+// compared as an OID, its value as text: whichever string type it is written
+// in, white space at its ends left out and every run of it one space, ASCII
+// letters without their case. A value of another type is compared as bytes. A
+// malformed name is equal to none, itself included.
+//
+// That is what OpenSSL compares. §7.1 also folds the case of letters outside
+// ASCII and normalizes them (NFKC); here, as in OpenSSL, such letters have to
+// be the same code points. A chain that breaks that is refused, and the
+// tables it takes would make every TLS program a fifth larger.
+
+// One character of a value: the code point, and where the next one begins.
+// -1: the value has ended; -2: it is malformed.
+: __NameCh { i cp i next }
+
+// Is `tag` a string type whose values are compared as text? UTF8String,
+// PrintableString, TeletexString (read as Latin-1), IA5String, VisibleString,
+// UniversalString, BMPString.
+@ __name_is_text i tag → b {
+    ^ | | | | | | == tag 12 == tag 19 == tag 20 == tag 22 == tag 26 == tag 28 == tag 30
+}
+
+@ __name_char ( Slice u ) d i tag i pos i end → __NameCh {
+    ? >= pos end { ^ @ __NameCh { -1 pos } } {}
+    : ~ i cp ( slice_byte d pos )
+    : ~ i width 1
+    ? & == tag 12 >= cp 128 {
+        : Utf8Dec u ( utf8_decode_at d pos )
+        ? == . u ok 0 { ^ @ __NameCh { -2 pos } } {}
+        = cp . u cp
+        = width . u width
+    } {}
+    ? | == tag 30 == tag 28 {
+        = width ? == tag 30 2 4
+        ? > + pos width end { ^ @ __NameCh { -2 pos } } {}
+        : ~ i k 1
+        ~ < k width { = cp | << cp 8 ( slice_byte d + pos k ) = k + k 1 }
+        ? | > cp UTF8_MAX & >= cp 55296 <= cp 57343 { ^ @ __NameCh { -2 pos } } {}
+    } {}
+    ? > + pos width end { ^ @ __NameCh { -2 pos } } {}
+    ? & >= cp 65 <= cp 90 { = cp + cp 32 } {}
+    ? & >= cp 9 <= cp 13 { = cp 32 } {}
+    ^ @ __NameCh { cp + pos width }
+}
+
+// The first character at or after `pos` that is no white space.
+@ __name_solid ( Slice u ) d i tag i pos i end → __NameCh {
+    : ~ __NameCh c ( __name_char d tag pos end )
+    ~ == . c cp 32 { = c ( __name_char d tag . c next end ) }
+    ^ c
+}
+
+// The character after `c`, a run of white space as one space, that at the
+// end left out. The run is walked again for what follows it: twice at most.
+@ __name_after ( Slice u ) d i tag __NameCh c i end → __NameCh {
+    ? == . c cp 32 { ^ ( __name_solid d tag . c next end ) } {}
+    : __NameCh n ( __name_char d tag . c next end )
+    ? != . n cp 32 { ^ n } {}
+    : __NameCh solid ( __name_solid d tag . n next end )
+    ^ ? < . solid cp 0 solid n
+}
+
+@ __name_text_eq ( Slice u ) da DerTlv a ( Slice u ) db DerTlv b2 → b {
+    : i ea + . a start . a len
+    : i eb + . b2 start . b2 len
+    : ~ __NameCh ca ( __name_solid da . a tag . a start ea )
+    : ~ __NameCh cb ( __name_solid db . b2 tag . b2 start eb )
+    ~ & == . ca cp . cb cp >= . ca cp 0 {
+        = ca ( __name_after da . a tag ca ea )
+        = cb ( __name_after db . b2 tag cb eb )
+    }
+    ^ & == . ca cp -1 == . cb cp -1
+}
+
+@ __name_bytes_eq ( Slice u ) da DerTlv a ( Slice u ) db DerTlv b2 → b {
+    ? | != . a tag . b2 tag != . a len . b2 len { ^ F } {}
+    : ~ i k 0
+    ~ < k . a len {
+        ? != ( slice_byte da + . a start k ) ( slice_byte db + . b2 start k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// The element after `t` inside the element that ends at `end`.
+@ __name_step ( Vec u ) v DerTlv t i end → DerTlv { ^ ( __der_strict_at v + . t start . t len end ) }
+
+// An AttributeTypeAndValue, SEQUENCE { type OBJECT IDENTIFIER, value ANY }
+// and nothing after it. ok = 0 in `value`: it is something else.
+: __NameAttr { DerTlv kind DerTlv value }
+
+@ __name_attr ( Vec u ) v DerTlv attr → __NameAttr {
+    : i end + . attr start . attr len
+    : DerTlv none @ DerTlv { 0 0 0 0 0 }
+    ? | == . attr ok 0 != . attr tag 48 { ^ @ __NameAttr { none none } } {}
+    : DerTlv kind ( __der_strict_at v . attr start end )
+    ? | | == . kind ok 0 != . kind tag 6 == . kind len 0 { ^ @ __NameAttr { none none } } {}
+    : DerTlv value ( __name_step v kind end )
+    ? != + . value start . value len end { ^ @ __NameAttr { none none } } {}
+    ^ @ __NameAttr { kind value }
+}
+
+// How many attributes the RDN `a` has; -1 when it is no SET, one of them is
+// malformed, or there are more than 16. Looks at no value.
+@ __name_count ( Vec u ) va DerTlv a → i {
+    ? | == . a ok 0 != . a tag 49 { ^ -1 } {}
+    : i end + . a start . a len
+    : ~ i count 0
+    : ~ i p . a start
+    ~ < p end {
+        : DerTlv t ( __der_strict_at va p end )
+        ? | == . . ( __name_attr va t ) value ok 0 == count 16 { ^ -1 } {}
+        = count + count 1
+        = p + . t start . t len
+    }
+    ^ count
+}
+
+// How many attributes of the RDN `a` say what `x` does.
+@ __name_times ( Vec u ) vx __NameAttr x ( Vec u ) va DerTlv a → i {
+    : ( Slice u ) dx ( slice_from_vec [u] vx )
+    : ( Slice u ) da ( slice_from_vec [u] va )
+    : i end + . a start . a len
+    : ~ i times 0
+    : ~ i p . a start
+    ~ < p end {
+        : DerTlv t ( __der_strict_at va p end )
+        : __NameAttr y ( __name_attr va t )
+        ? ( __name_bytes_eq dx . x kind da . y kind ) {
+            : b text & ( __name_is_text . . x value tag ) ( __name_is_text . . y value tag )
+            ? ? text ( __name_text_eq dx . x value da . y value ) ( __name_bytes_eq dx . x value da . y value ) { = times + times 1 } {}
+        } {}
+        = p + . t start . t len
+    }
+    ^ times
+}
+
+// Are two RDNs the same set: as many attributes, each of them as often in one
+// as in the other? They are counted first, and at most 16 are compared, so
+// the time is linear in the text whatever a peer sends.
+@ __name_rdn_eq ( Vec u ) va DerTlv a ( Vec u ) vb DerTlv b2 → b {
+    : i count ( __name_count va a )
+    ? | < count 1 != count ( __name_count vb b2 ) { ^ F } {}
+    : i end + . a start . a len
+    : ~ i p . a start
+    ~ < p end {
+        : DerTlv t ( __der_strict_at va p end )
+        : __NameAttr x ( __name_attr va t )
+        // (Malformed text is not even once in its own RDN.)
+        : i times ( __name_times va x va a )
+        ? | < times 1 != times ( __name_times va x vb b2 ) { ^ F } {}
+        = p + . t start . t len
+    }
+    ^ T
+}
+
+@ x509_name_eq ( Vec u ) a ( Vec u ) b2 → b {
+    : i ea ( vec_len [u] a )
+    : i eb ( vec_len [u] b2 )
+    : DerTlv na ( __der_strict_at a 0 ea )
+    : DerTlv nb ( __der_strict_at b2 0 eb )
+    ? | | | == . na ok 0 == . nb ok 0 != . na tag 48 != . nb tag 48 { ^ F } {}
+    ? | != + . na start . na len ea != + . nb start . nb len eb { ^ F } {}
+    : ~ i pa . na start
+    : ~ i pb . nb start
+    ~ & < pa ea < pb eb {
+        : DerTlv ra ( __der_strict_at a pa ea )
+        : DerTlv rb ( __der_strict_at b2 pb eb )
+        ? ! ( __name_rdn_eq a ra b2 rb ) { ^ F } {}
+        = pa + . ra start . ra len
+        = pb + . rb start . rb len
+    }
+    ^ & == pa ea == pb eb
 }
 
 // Case-insensitive hostname match against the certificate SANs, honoring

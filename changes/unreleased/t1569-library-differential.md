@@ -15,10 +15,10 @@
 
 ### Changed
 
-- **A key given twice in a YAML mapping or a TOML table is an error, and so is a TOML table opened twice** (AGORA-1569), as both languages have it. TOML kept both values and gave the first, YAML the last.
+- **A key given twice in a YAML mapping or a TOML table is an error, and so is a TOML table opened twice** (AGORA-1569), as both languages have it. TOML kept both values and gave the first, YAML the last. Migration: leave the pair that counted.
 - **TOML refuses** two pairs on one line, a line break inside `"…"` (a forgotten quote took the next line) and `022`.
 - **YAML refuses** text after a closing quote or bracket (`"a": 1` written `"a":1` was the string `a`) and escapes it does not have (`"\d+"`).
-- **`regex_compile` refuses syntax it does not have** (AGORA-1569): counted repeats (`a{2}`) and unknown escapes (`\b`, `\1`). It took them for text, and the pattern matched itself.
+- **`regex_compile` refuses syntax it does not have** (AGORA-1569): counted repeats (`a{2}`) and unknown escapes (`\b`, `\1`). It took them for text, and the pattern matched itself. Migration: `aa` for `a{2}`, `aaa*` for `a{2,}`, `a\{2}` where the text is meant; there is no word boundary and no back-reference.
 
 ### Added
 
