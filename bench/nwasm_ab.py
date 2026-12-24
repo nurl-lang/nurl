@@ -114,7 +114,9 @@ def main():
                 if text != want or math.isnan(t):
                     bad.append(f"{cell[0]}.{cell[1]} {name}: other output or a failure")
                     t = math.nan
-                best[cell, name] = min(best.get((cell, name), math.inf), t)
+                # a cell that failed once has no time: min() would forget a NaN
+                old = best.get((cell, name), math.inf)
+                best[cell, name] = math.nan if math.isnan(t) or math.isnan(old) else min(old, t)
         wasmraw.log("  %s.%s" % cell)
     host = wasmraw.host_facts()
     out = [f"CPU: {host['cpu_model']} (`{host['cpu_family']}`), scale ×{a.scale}, least of {a.reps} runs, ms of CPU time", ""]
@@ -125,10 +127,12 @@ def main():
         v = [best[cell, n] for n in names]
         q = [x / v[0] for x in v[1:]]
         for n, x in zip(names[1:], q):
-            logs.setdefault((cell[1], n), []).append(math.log(x))
-        out.append("| %s.%s | " % cell + " | ".join([f"{x * 1000:.1f}" for x in v] + [f"{x:.3f}" for x in q]) + " |")
+            if not math.isnan(x):
+                logs.setdefault((cell[1], n), []).append(math.log(x))
+        out.append("| %s.%s | " % cell + " | ".join(["–" if math.isnan(x) else f"{x * k:{d}}" for x, k, d in
+                                                      [(x, 1000, ".1f") for x in v] + [(x, 1, ".3f") for x in q]]) + " |")
     for lang in langs:
-        g = [f"{math.exp(sum(logs[lang, n]) / len(logs[lang, n])):.3f}" for n in names[1:]]
+        g = [f"{math.exp(sum(v) / len(v)):.3f}" if v else "–" for v in (logs.get((lang, n)) for n in names[1:])]
         out.append(f"| geometric mean, {lang} | " + " | ".join([""] * len(names) + g) + " |")
     out += [""] + sorted(set(bad))
     text = "\n".join(out) + "\n"

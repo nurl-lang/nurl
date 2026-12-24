@@ -11,13 +11,14 @@ counters compared against spilled bounds, selects, br_table, bulk memory,
 indirect calls. Every module exports `run`, which folds each function's
 results, the globals and the memory into one i64; that number must be the
 same on tier 8, tier 8 without BMI2, tier 7, tier 7 with bounds checks, the
-interpreter and wasmtime (a trap must be a trap everywhere).
+interpreter and wasmtime (a trap must be the same trap everywhere).
 
 Needs wasm-tools and wasmtime on PATH.
 """
 import argparse
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -442,6 +443,13 @@ ENGINES = (("rjit", {}), ("rjit-nobmi", {"NURL_NWASM_BMI2": "0"}), ("tmpl", {"NU
            ("tmpl-checks", {"NURL_NWASM_GUARD": "0"}), ("interp", {"NURL_NWASM_JIT": "0"}))
 
 
+# the same trap in wasmtime's words and in nwasm's
+WASMTIME_SAYS = {"wasm `unreachable` instruction executed": "unreachable",
+                 "undefined element: out of bounds table access": "call_indirect: index out of range",
+                 "uninitialized element": "call_indirect: null table element",
+                 "indirect call type mismatch": "call_indirect: signature mismatch"}
+
+
 def run(cmd, env=None):
     try:
         p = subprocess.run(cmd, env=dict(os.environ, **(env or {})), capture_output=True, text=True, timeout=60)
@@ -449,7 +457,14 @@ def run(cmd, env=None):
         return "TIMEOUT", ""
     if p.returncode == 0:
         return "V:" + p.stdout.strip(), ""
-    return ("CRASH" if p.returncode < 0 or "panic" in p.stderr else "T"), p.stderr.strip()[-300:]
+    said = (p.stdout + p.stderr).strip()
+    trap = p.returncode > 0 and re.search(r"^nwasm: trap: (.*)|^ *(?:\d+: )?wasm trap: (.*)", said, re.M)
+    if not trap or "panic" in said:
+        return f"CRASH({p.returncode})", said[-300:]
+    kind = trap[1] or trap[2]
+    if "memory" in kind and "out of bounds" in kind:     # the interpreter adds the address
+        kind = "memory access out of bounds"
+    return "T:" + WASMTIME_SAYS.get(kind, kind), said[-300:]
 
 
 def one(seed, nwasm, work, keep):
@@ -463,8 +478,8 @@ def one(seed, nwasm, work, keep):
         return seed, "GENERATOR", p.stderr[:400]
     ref, rmsg = run(["wasmtime", "run", "-C", "cache=n", "--invoke", "run", base + ".wasm"])
     got = {n: run([nwasm, "run", "--invoke", "run", base + ".wasm"], e) for n, e in ENGINES}
-    bad = {n: v for n, v in got.items() if v[0] != ref}
-    if bad:
+    # a value or a trap from everyone, and the same one: five equal timeouts test nothing
+    if ref[:2] not in ("V:", "T:") or any(v[0] != ref for v in got.values()):
         if keep:
             os.makedirs(keep, exist_ok=True)
             for x in (".wat", ".wasm"):
@@ -484,6 +499,8 @@ def main():
     ap.add_argument("--keep", help="directory for modules that diverge")
     ap.add_argument("--print", action="store_true", help="print the program of --seed and stop")
     a = ap.parse_args()
+    if a.n < 1:
+        ap.error("--n: at least one program")
     if a.print:
         print(Gen(a.seed).module())
         return 0
@@ -491,7 +508,7 @@ def main():
     with tempfile.TemporaryDirectory() as work, ThreadPoolExecutor(a.jobs) as ex:
         for seed, st, msg in ex.map(lambda s: one(s, a.nwasm, work, a.keep), range(a.seed, a.seed + a.n)):
             if st == "ok":
-                ntrap += msg == "T"
+                ntrap += msg.startswith("T:")
             else:
                 nbad += 1
                 print(f"{st} seed={seed} {msg}", flush=True)

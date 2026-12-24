@@ -53,6 +53,7 @@ $ `src/wasi_ir.nu`
     ( string_push_str ir `@.str.1 = private unnamed_addr constant [22 x i8] c"define i32 @main(i32)\00", align 1\n` )
     // Drop glue's tail call, as code and as a compiler's own data.
     ( string_push_str ir `@.str.2 = private unnamed_addr constant [23 x i8] c"  musttail call void @\00", align 1\n` )
+    ( string_push_str ir `declare void @glue.from1(i8*)\n` )
     ( string_push_str ir `define void @glue(i8* %p) {\n  musttail call void @glue.from1(i8* %p)\n  ret void\n}\n` )
     // A POSIX-only symbol declared with the width the NURL source chose:
     // std/thread.nu says `→ i32`, and the stub has to say i32 too or

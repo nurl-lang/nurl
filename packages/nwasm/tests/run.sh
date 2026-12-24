@@ -78,11 +78,10 @@ if [ "${1:-}" != quick ]; then
     else
         for p in hello vec_basic async_mn json_basic hashmap; do
             src="compiler/tests/$p.nu"
-            (cd "$ROOT" && "$NURLC" "$src") > "$OUT/want.ll" 2> "$OUT/want.err"
-            [ -s "$OUT/want.ll" ] || { fail "$src: $(head -c 300 "$OUT/want.err")"; continue; }
+            (cd "$ROOT" && "$NURLC" "$src") > "$OUT/want.ll" 2> "$OUT/want.err" && [ -s "$OUT/want.ll" ] || { fail "$src: $(head -c 300 "$OUT/want.err")"; continue; }
             for e in $ENGINES; do
-                (cd "$ROOT" && env "${e#*=}" "$NW" run --dir . "$OUT/nurlc.wasm" "$src") > "$OUT/got.ll" 2> "$OUT/got.err"
-                cmp -s "$OUT/got.ll" "$OUT/want.ll" && pass "nurlc.wasm $p ${e%%=*}" \
+                (cd "$ROOT" && env "${e#*=}" "$NW" run --dir . "$OUT/nurlc.wasm" "$src") > "$OUT/got.ll" 2> "$OUT/got.err" \
+                    && cmp -s "$OUT/got.ll" "$OUT/want.ll" && pass "nurlc.wasm $p ${e%%=*}" \
                     || fail "nurlc.wasm $p ${e%%=*}: not the native compiler's IR: $(head -c 300 "$OUT/got.err")"
             done
         done
