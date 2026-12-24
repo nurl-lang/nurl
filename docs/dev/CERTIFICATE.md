@@ -54,7 +54,8 @@ axioms. `fast` has compiled code decide them (`native_decide`); its claims
 are `validated`, not `proved`, and the ledger gains the `lean-compiler`
 row.
 
-**What they need.** `lean` on `PATH` (elan's, run inside `formal/`, picks
+**What they need.** The toolchain's archives and installers bring
+`nurl-cert` and `formal/`'s sources (`<prefix>/formal`), not Lean. `lean` on `PATH` (elan's, run inside `formal/`, picks
 `formal/`'s toolchain), or `--lean PATH` / `$LEAN`; and `lake` (`$LAKE`,
 else the one beside `lean`, else `lake` on `PATH`). Before each Lean run
 they run `lake build` in `formal/` of exactly the modules that run
@@ -614,7 +615,8 @@ file and passes it to certify, which records `hashes.object` and
 again with those switches and checks that the object matches
 `hashes.object` byte for byte. It runs the compiler only when `cc` is a
 plain clang name (`clang`, `clang-<N>`, `cc`) and every switch is one of
-`-O0`…`-O3`, `-Os`, `-Oz`, `-flto`, `-flto=thin`, `-Wno-override-module`
+`-O0`…`-O3`, `-Os`, `-Oz`, `-flto`, `-flto=thin`, `-Wno-override-module`,
+`-mno-incremental-linker-compatible` (no time of day in a Windows object)
 and the pair `-Xclang -opaque-pointers`; anything else fails the check
 without running (and certify refuses it). nurl.sh passes nurlc's target
 switch on to certify (`--nurlc-target aarch64` or `no-cpu-dispatch`,

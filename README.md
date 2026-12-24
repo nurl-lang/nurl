@@ -30,7 +30,7 @@ flowchart LR
 
 ## Install
 
-Prebuilt toolchain (`nurl`, `nurlc`, `nurlpkg`, `nurlfmt`) for Linux x86_64 and ARM64 (glibc 2.28 or later), FreeBSD x86_64 and Windows x86_64. The Linux and Windows archives bundle `zig cc`, so building a program there needs no system compiler; on FreeBSD it needs clang 15 or later.
+Prebuilt toolchain (`nurl`, `nurlc`, `nurlpkg`, `nurlfmt`, `nurl-cert`) for Linux x86_64 and ARM64 (glibc 2.28 or later), FreeBSD x86_64 and Windows x86_64. The Linux and Windows archives bundle `zig cc`, so building a program there needs no system compiler; on FreeBSD it needs clang 15 or later.
 
 ```bash
 curl -fsSL https://nurl-lang.org/install.sh | sh
