@@ -1,5 +1,44 @@
 # Changelog
 
+## [3.2.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **Tier 8 has a new register allocator** (`src/ra.nu`, AGORA-1642). The old
+  one gave each value one place for its whole life, so a value that waits
+  outside a loop held a register inside it, one the loop needs could live in
+  memory throughout, and a value that lives across a bounds check's panic call
+  was kept from the caller-saved registers by a call that never runs. Now
+  every read and every write has a place of its own:
+  - when registers run out, the value read again furthest from here leaves
+    its register, and "furthest" follows the loops;
+  - a path that ends in `unreachable` costs the hot path nothing;
+  - a loop starts with what it ends with in registers: a loop that pushed
+    something out is walked again with that in hand;
+  - a value goes to memory once, behind its write or where it leaves its
+    register, whichever is the colder place;
+  - where two paths meet with different registers, the edge moves the
+    difference together with its own values.
+
+  Instructions of generated code in the benchmark rows against 3.1.8 (all 25
+  for NURL and C, 17 for Rust):
+
+  | module by | geometric mean | the rows that moved most |
+  | :-- | --: | :-- |
+  | NURL | 0.965 | chacha20 0.82, captured_closure_queue 0.87, packet_classifier 0.88, safe_record_array 0.88, blake2b 0.92, payload_state_machine 0.93, dynamic_method_mix 0.94, sha512 0.95 |
+  | C | 0.961 | chacha20 0.79, blake2b 0.81, packet_classifier 0.88, payload_state_machine 0.91, captured_closure_queue 0.94, prefix_scan 0.94, matmul 0.94, dynamic_method_mix 0.95 |
+  | Rust | 0.953 | chacha20 0.78, blake2b 0.84, packet_classifier 0.87, captured_closure_queue 0.93, json_parse 0.93, payload_state_machine 0.95 |
+
+  Up: x25519 1.02 (NURL) and 1.04 (C), poly1305 1.02–1.03, nbody (NURL) 1.02,
+  hash_join (Rust) 1.01.
+- A cycle of register moves goes through rax, not through an xmm register and
+  back, and the remainder of a division by a constant is a subtraction, not a
+  negation and an addition.
+- `NURL_NWASM_RJIT_TRACE=<fidx>` prints where every read and write of a
+  function went, and the moves, loads and stores between its records.
+
 ## [3.1.9] — 2026-12-24
 
 Requires NURL 0.106.0 (`nurl_stack_left`).
