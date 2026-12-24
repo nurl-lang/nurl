@@ -73668,6 +73668,10 @@ unsafe @ bck_stash_move s name i line s cause → v {
     ^ ( nurl_str_starts t `%Vec__` )
 }
 
+// Is `ty` the standard library's Box of something? A program's own type of
+// that name is a type like any other.
+@ __std_box_ty s ty → b { ^ && != 0 ( nurl_str_starts ty `%Box__` ) ( __ty_std_named ty `Box` ) }
+
 // Is `f` the standard library's core/vec.nu, the one file whose generic
 // `Vec` is the library's? Asked by the file's canonical key against the
 // selected root's (__trust_key, as bck_trusted_file asks): a path the file
@@ -86588,7 +86592,7 @@ unsafe @ __rc_direct s lty → s {
             ? & != 0 ( nurl_str_starts item `%Weak__` ) ( __ty_std_named item `Weak` ) {
                 = out ( __bar_add out ( nurl_str_cat `%Rc__` ( nurl_str_slice item 7 - ( nurl_str_len item ) 7 ) ) )
             } {
-                : b boxed & != 0 ( nurl_str_starts item `%Box__` ) ( __ty_std_named item `Box` )
+                : b boxed ( __std_box_ty item )
                 // (…as a trait object's boxed value is: agora #738.)
                 ( __tw_kids walk ? boxed ( nurl_llty ( __inst_targ item 0 ) ) ? != 0 ( nurl_str_starts item `%dyn.` ) ( __dyn_impl_tys item ) ( __ty_kids g_root_syms item F ) )
             }
@@ -120049,6 +120053,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
     ? != 0 ( nurl_str_starts lt `%Locked__` ) { ^ ( __ty_std_named lt `Locked` ) } {}
     ? != 0 ( nurl_str_starts lt `%Arc__` ) { ^ ( __ty_std_named lt `Arc` ) } {}
     ? != 0 ( nurl_str_starts lt `%Channel__` ) { ^ ( __ty_std_named lt `Channel` ) } {}
+    ? != 0 ( nurl_str_starts lt `%FiberLocal__` ) { ^ ( __ty_std_named lt `FiberLocal` ) } {}
     ^ ( __ty_std_named lt ( nurl_str_slice lt 1 - ( nurl_str_len lt ) 1 ) )
 }
 
@@ -120080,7 +120085,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
         // and a Channel's value Send, an Arc's payload Sync. Asked here, at
         // the module's end, where every marker and every struct is known.
         ? ( __init_global_ty_std ll ) {} {
-            ( die_file_rec ( nurl_sym_get2 g_root_syms g `__initglobal_at` ) ( nurl_str_cat4 `the global '` g `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), Mutex, Cond or Semaphore, the standard library's — and '` ( nurl_str_cat ( __zty_show ll ) `' is this program's own type of that name. Keep changing state in a Locked.` ) ) )
+            ( die_file_rec ( nurl_sym_get2 g_root_syms g `__initglobal_at` ) ( nurl_str_cat4 `the global '` g `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond or Semaphore, the standard library's — and '` ( nurl_str_cat ( __zty_show ll ) `' is this program's own type of that name. Keep changing state in a Locked.` ) ) )
         } {}
         : s nosync ( __thr_check g_root_syms ll 1 )
         ? != 0 ( nurl_str_len nosync ) {
@@ -120099,7 +120104,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
 // name is the library's, and what it holds, is asked at the module's end
 // (emit_global_inits).
 @ __init_global_ty_ok s lt → b {
-    ? | | != 0 ( nurl_str_starts lt `%Locked__` ) != 0 ( nurl_str_starts lt `%Arc__` ) != 0 ( nurl_str_starts lt `%Channel__` ) { ^ T } {}
+    ? | | | != 0 ( nurl_str_starts lt `%Locked__` ) != 0 ( nurl_str_starts lt `%Arc__` ) != 0 ( nurl_str_starts lt `%Channel__` ) != 0 ( nurl_str_starts lt `%FiberLocal__` ) { ^ T } {}
     ^ ( str_contains_word `%Mutex %Cond %Semaphore` lt )
 }
 
@@ -120914,7 +120919,7 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
             : s __gi_call ? ( priv_is_private __gi_fn ) ( priv_mangle_for __gi_fn ( priv_file_id ) ) __gi_fn
             : s __gi_ll ( nurl_llty lt )
             ? ( __init_global_ty_ok __gi_ll ) {} {
-                ( die lex ( nurl_str_cat3 `the global '` cname ( nurl_str_cat3 `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), Mutex, Cond or Semaphore — not '` ( __zty_show __gi_ll ) `'. Keep changing state in a Locked.` ) ) )
+                ( die lex ( nurl_str_cat3 `the global '` cname ( nurl_str_cat3 `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond or Semaphore — not '` ( __zty_show __gi_ll ) `'. Keep changing state in a Locked.` ) ) )
             }
             ( nurl_print `@` ) ( nurl_print cname ) ( nurl_print ` = global ` ) ( nurl_print __gi_ll ) ( nurl_print ` zeroinitializer\n\n` )
             ( nurl_sym_def syms cname lt )
@@ -122298,7 +122303,8 @@ unsafe @ __hmemo_open s key → i {
     // A trait object runs the destructor of what it boxes: one of the
     // trait's impls (`implsof##`, known from the signature scan).
     ? != 0 ( nurl_str_starts ty `%dyn.` ) { ^ ( __dyn_drop_may_read_view ( nurl_str_slice ty 5 - ( nurl_str_len ty ) 5 ) ) } {}
-    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? & ( __has_user_drop ty ) ( __ty_holds_view ty 0 ) { ^ T } {}
+    ? || != 0 ( __vec_sp ty ) ( __std_box_ty ty ) {
         ^ ( __drop_may_read_view ( __vec_elem_llvm ty ) )
     } {}
     // An option's payload (__opt_payload: an option or a result of one
@@ -122331,7 +122337,6 @@ unsafe @ __hmemo_open s key → i {
         }
         ^ F
     } {}
-    ? & ( __has_user_drop ty ) ( __ty_holds_view ty 0 ) { ^ T } {}
     ? | == 0 g_root_syms != ( nurl_str_get ty 0 ) 37 { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
@@ -122438,7 +122443,8 @@ unsafe @ __hmemo_open s key → i {
     ? == ( nurl_str_get ty - ( nurl_str_len ty ) 1 ) 42 { ^ F } {}
     ? | ( __is_closure_llty ty ) != 0 ( nurl_str_starts ty `%dyn.` ) { ^ T } {}
     ? ( seq ty `%String` ) { ^ F } {}
-    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? ( __has_user_drop ty ) { ^ T } {}
+    ? || != 0 ( __vec_sp ty ) ( __std_box_ty ty ) {
         ^ ( __drop_runs_code ( __vec_elem_llvm ty ) )
     } {}
     // An owned slice (a struct's field, an option's payload) runs what its
@@ -122454,7 +122460,7 @@ unsafe @ __hmemo_open s key → i {
         ? != 0 ( nurl_str_len ( __opt_clo_payload ty ) ) { ^ T } {}
         ^ || ( __drop_runs_code ( __opt_payload ty ) ) ( __drop_runs_code ( __wrap_part ty 1 ) )
     } {}
-    ? | ( __is_libh ty ) ( __has_user_drop ty ) { ^ T } {}
+    ? ( __is_libh ty ) { ^ T } {}
     ? | == 0 g_root_syms != ( nurl_str_get ty 0 ) 37 { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
@@ -122553,7 +122559,7 @@ unsafe @ __hmemo_open s key → i {
     ? ( seq ty `%String` ) { ^ T } {}
     ? ! ( __core_lib_ty ty ) { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - n 1 )
-    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? || != 0 ( __vec_sp ty ) ( __std_box_ty ty ) {
         ^ ( __lib_state_closed ( __vec_elem_llvm ty ) lib )
     } {}
     ? ( __owned_slice_ty ty ) { ^ ( __lib_state_closed ( __owned_slice_elem ty ) lib ) } {}
@@ -122703,7 +122709,7 @@ unsafe @ __holds_user_drop s ty i depth → b {
 
 @ __hud_walk s ty i depth → b {
     ? | | ( __has_user_drop ty ) != 0 ( nurl_sym_len2 g_impl_name_syms `synthdrop##` ty ) ( __is_moveonly_libh ty ) { ^ T } {}
-    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
+    ? || != 0 ( __vec_sp ty ) ( __std_box_ty ty ) {
         ^ ( __holds_user_drop ( __vec_elem_llvm ty ) + depth 1 )
     } {}
     // (…a result's error too: `! i Res` with Res a `% Drop` held nobody's
@@ -144352,8 +144358,16 @@ unsafe @ __fold_byte i p → i {
     // wait parks a fiber, too.
     ? != 0 ( nurl_str_starts nm `nurl_lk_` ) { ^ | | ( seq nm `nurl_lk_enter` ) ( seq nm `nurl_lk_take` ) ( seq nm `nurl_lk_await` ) } {}
     ? | ( seq nm `nurl_mutex_lock` ) ( seq nm `nurl_mutex_unlock` ) { ^ T } {}
-    // runtime_run inside a fiber (stdlib/runtime_ffi.c).
-    ? ( seq nm `nurl_runtime_run` ) { ^ T } {}
+    // runtime_run inside a fiber (stdlib/runtime_ffi.c); the destructors of
+    // what a fiber that never ran was to begin with, where a stop releases
+    // it (unikernel/runtime_bare.c).
+    ? | ( seq nm `nurl_runtime_run` ) ( seq nm `nurl_runtime_shutdown` ) { ^ T } {}
+    // The system's random source failed; one key of a FiberLocal too many
+    // (stdlib/runtime_context.c).
+    ? | ( seq nm `nurl_rand_id` ) ( seq nm `nurl_local_key` ) { ^ T } {}
+    // A thread or a fiber starts with copies of what its closure and its
+    // starter's FiberLocals hold, made on the starter by their copy hooks.
+    ? | ( seq nm `nurl_pthread_create_owned` ) != 0 ( nurl_str_starts nm `nurl_fiber_spawn` ) { ^ T } {}
     ^ | != 0 ( nurl_str_starts nm `nurl_call_code` ) != 0 ( nurl_str_starts nm `nurl_cpu_launch` )
 }
 

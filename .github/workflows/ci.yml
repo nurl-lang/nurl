@@ -1296,6 +1296,14 @@ jobs:
         # (no HTTP/3 curl on the runner) and reports SKIP here.
         run: H3SPEC="$HOME/.local/bin/h3spec" ./tools/h3spec_gate.sh
 
+      - name: "W3C Trace Context conformance gate (the W3C's validation suite, level 2, strict)"
+        # The suite is pinned by commit in the script. It drives a NURL
+        # service that takes a caller's trace and hands it on; the gate wants
+        # its positive totals line.
+        run: |
+          python3 -m pip install --quiet --target /tmp/w3c-trace aiohttp==3.14.5
+          PYTHONPATH=/tmp/w3c-trace ./tools/w3c_trace_gate.sh
+
       - name: DWARF debug-info gate
         # The plain corpus never builds with --debug, so it can't catch a
         # broken !DI emission. This builds the --debug regression

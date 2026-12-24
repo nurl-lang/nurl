@@ -152,7 +152,13 @@ void *mmap(void *addr, unsigned long len, int prot, int flags, int fd, long off)
     return (void *)r;
 }
 int   getpid(void)                                  { return (int)nl_ret(nl_syscall6(SYS_getpid_,0,0,0,0,0,0)); }
-int   fork(void)                                    { return (int)nl_ret(nl_syscall6(SYS_fork_,0,0,0,0,0,0)); }
+/* What the runtime does in a forked child (stdlib/runtime_context.c). */
+__attribute__((weak)) void nurl__ids_atfork_child(void);
+int   fork(void) {
+    int pid = (int)nl_ret(nl_syscall6(SYS_fork_,0,0,0,0,0,0));
+    if (pid == 0 && nurl__ids_atfork_child) nurl__ids_atfork_child();
+    return pid;
+}
 int   waitpid(int pid, int *status, int opts)       { return (int)nl_ret(nl_syscall6(SYS_wait4_, pid, (long)status, opts, 0, 0, 0)); }
 int   pipe(int fds[2])                              { return (int)nl_ret(nl_syscall6(SYS_pipe_, (long)fds, 0, 0, 0, 0, 0)); }
 int   dup2(int a, int b)                            { return (int)nl_ret(nl_syscall6(SYS_dup2_, a, b, 0, 0, 0, 0)); }
