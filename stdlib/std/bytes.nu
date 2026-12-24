@@ -292,26 +292,8 @@ $ `stdlib/core/slice.nu`
 // First index where `needle` starts inside `v`. Empty needle → 0
 // (mirrors `string_index_of`'s convention). Returns None if no match.
 @ bytes_index_of ( Vec u ) v ( Vec u ) needle → ?i {
-    : i n ( vec_len [u] v )
-    : i m ( vec_len [u] needle )
-    ? == m 0 { ^ @ ?i { T 0 } } {}
-    ? > m n { ^ @ ?i { F 0 } } {}
-    : *u p ( vec_data [u] v )
-    : *u q ( vec_data [u] needle )
-    : i last + - n m 1
-    : ~ i k 0
-    ~ < k last {
-        : ~ i j 0
-        : ~ b ok T
-        ~ < j m {
-            : u x . p + k j
-            : u y . q j
-            ? != x y { = ok F = j m } { = j + j 1 }
-        }
-        ? ok { ^ @ ?i { T k } } {}
-        = k + k 1
-    }
-    ^ @ ?i { F 0 }
+    : i at ( slice_find_bytes ( slice_from_vec [u] v ) 0 ( slice_from_vec [u] needle ) )
+    ^ ? < at 0 @ ?i { F 0 } @ ?i { T at }
 }
 
 // ── Prefix / suffix ────────────────────────────────────────────────

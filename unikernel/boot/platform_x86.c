@@ -1120,13 +1120,15 @@ int nanosleep(const void *req, void *rem) {
 
 /* ── entropy ─────────────────────────────────────────────────────── */
 
+/* With flags & 1 a draw that cannot be had is -1 and not the end of the
+ * machine (runtime_bare.c, nurl_rand_try). */
 long long getrandom(void *buf, unsigned long len, unsigned int flags) {
     u32 a, b, c, d;
     unsigned char *p = (unsigned char *)buf;
     unsigned long done = 0;
-    (void)flags;
 
     cpuid(1, &a, &b, &c, &d);
+    if (!(c & (1u << 30)) && (flags & 1)) return -1;
     if (!(c & (1u << 30)))
         pf_panic("no RDRAND on this vCPU and no virtio-rng — refusing to "
                  "generate keys");
@@ -1138,6 +1140,7 @@ long long getrandom(void *buf, unsigned long len, unsigned int flags) {
         do {
             __asm__ __volatile__("rdrand %0; setc %1" : "=r"(v), "=qm"(ok));
         } while (!ok && ++tries < 32);
+        if (!ok && (flags & 1)) return -1;
         if (!ok) pf_panic("RDRAND failed repeatedly — refusing to continue");
         for (int i = 0; i < 8 && done < len; i++, done++)
             p[done] = (unsigned char)(v >> (i * 8));

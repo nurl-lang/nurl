@@ -192,6 +192,12 @@ raw @ __tt_release i w → v { : ( Shared TlsTransportBox ) _back ( shared_from_
 
 unsafe & `c` @ nurl_ktls_rtype i conn → i
 
+// Two-segment send: `b1[0..n1)` then `b2[0..n2)` through ONE
+// sendmsg(2)/WSASend, returning the count written across both (short
+// counts allowed; -1 = nothing written, err_kind set). With one segment
+// empty it is exactly nurl_tcp_write. Declared here rather than in the
+// compiler preamble, like the other stdlib-only runtime entry points
+// (std/net.nu, which imports this file, writes with it as well).
 unsafe & `c` @ nurl_tcp_write2 i conn *u b1 i n1 *u b2 i n2 → i
 
 : | TlsErr {

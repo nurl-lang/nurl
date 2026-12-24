@@ -3,7 +3,7 @@ module
 @[expose] public section
 
 /-!
-# B25: RSA's Montgomery rows (`stdlib/std/rsa_mont.nu`)
+# B25: RSA's Montgomery rows (`stdlib/std/rsa_mont.nu`), and big integers' row
 
 `_rm_mul_d` and `_rm_sqr_d` run their raw kernels over `RsaTmp.t`, a
 scratch of `2 n + 1` limbs, through `vec_data`. The row forms zero only
@@ -25,8 +25,13 @@ before it is written depends on the schedule:
 `n ≤ k < 2 n` over the digit it no longer needs. A column reads `a[i]`,
 `b[k - i]`, `qp[i]`, `m[k - i]`.
 
+`__big_addmul` (`stdlib/std/bigint.nu`) runs one `nurl_mac_row` over two views,
+`row` and `a`: `slice_prefix` cuts `row` to the length of `a`, and panics when
+it is shorter. It is the only raw code of that file.
+
 Proven:
 
+* `bigAddmul_ok`: every limb the row reads or writes lies in its view;
 * `mulRows_ok`: before row `k`, `[0, n + k)` holds written limbs. The row's
   range `[k, k + n)` is inside it, and its carry slot `k + n` lies
   outside every earlier row's range, so the store loses no sum. After
@@ -104,5 +109,19 @@ theorem mulGen_high {n k i : Nat} (hk1 : n ≤ k) (hi1 : k - n + 1 ≤ i) (hi2 :
     i < n ∧ k - i < n ∧ k - n < i ∧ k - n < n ∧
       ∀ k' i', k < k' → k' - n + 1 ≤ i' → k - n < i' := by
   refine ⟨by omega, by omega, by omega, by omega, fun k' i' _ _ => by omega⟩
+
+/-- `slice_prefix` of a view of `row` limbs at `n`: the first `n` of them, or
+    `none`, the panic, when it holds fewer. -/
+def cutTo (row n : Nat) : Option Nat := if n < row + 1 then some n else none
+
+/-- **`__big_addmul`.** The row runs over `n` limbs, the length of the cut
+    view: it reads limb `i < n` of both views and writes that of `row`, and
+    both hold it. -/
+theorem bigAddmul_ok {row a n i : Nat} (h : cutTo row a = some n) (hi : i < n) :
+    i < row ∧ i < a := by
+  unfold cutTo at h
+  split at h
+  · cases h; exact ⟨by omega, hi⟩
+  · cases h
 
 end B.RM

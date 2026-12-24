@@ -128,6 +128,9 @@ cache_inputs() {
     printf '%s\n' \
         "$ROOT/stdlib/runtime_core.c" "$ROOT/stdlib/runtime_ctx.c" \
         "$ROOT/unikernel/runtime_bare.c" \
+        "$ROOT"/stdlib/nurl_find.h "$ROOT"/stdlib/nurl_detmath.h "$ROOT"/stdlib/nurl_pow5_table.h \
+        "$ROOT"/stdlib/nurl_rctx.h "$ROOT"/stdlib/runtime_context.c "$ROOT"/stdlib/runtime_locked.c \
+        "$NOLIBC"/nolibc.h "$NOLIBC"/math_tables.h \
         "$NOLIBC"/string.c "$NOLIBC"/malloc.c "$NOLIBC"/stdio.c \
         "$NOLIBC"/dtoa.c "$NOLIBC"/math.c "$NOLIBC"/misc.c \
         "$NOLIBC"/setjmp_riscv64.S \

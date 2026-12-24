@@ -61,6 +61,7 @@
 #include <stddef.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include "nurl_find.h"
 /* errno, re-derived on every access. errno is a thread-local, and libc
  * declares its accessor `const` (glibc/musl `__errno_location`, Apple and
  * FreeBSD `__error`), so the compiler may compute its address once per
@@ -459,13 +460,9 @@ void *memmem(const void *haystack, size_t hlen,
              const void *needle,  size_t nlen) {
     if (nlen == 0) return (void*)haystack;
     if (!haystack || !needle || hlen < nlen) return NULL;
-    const unsigned char *h = (const unsigned char*)haystack;
-    const unsigned char *n = (const unsigned char*)needle;
-    for (size_t i = 0; i + nlen <= hlen; i++) {
-        if (h[i] == n[0] && memcmp(h + i, n, nlen) == 0)
-            return (void*)(h + i);
-    }
-    return NULL;
+    long long at = nurl__find((const unsigned char*)haystack, hlen,
+                              (const unsigned char*)needle, nlen);
+    return at < 0 ? NULL : (void*)((const unsigned char*)haystack + at);
 }
 
 /* mmap / munmap / madvise — unreachable on Windows callers; provided
@@ -2480,21 +2477,14 @@ long long nurl_float_parse_strict(const char *p) {
 double nurl_float_scanned(void) { return nurl__float_scanned; }
 
 /* First-occurrence offset of needle in hay[0..hlen), or -1 if absent.
- * Empty needle returns 0. Beats glibc memmem on short inputs by
- * skipping its Two-Way preprocessing. */
+ * Empty needle returns 0. Beats glibc memmem on short inputs, whose
+ * preprocessing it needs only for a needle that nearly fits everywhere. */
 long long nurl_byte_substr(const char *hay, long long hlen,
                            const char *needle, long long nlen) {
     if (nlen <= 0) return 0;
     if (!hay || hlen < nlen || !needle) return -1;
-    unsigned char n0 = (unsigned char)needle[0];
-    long long last = hlen - nlen;
-    for (long long i = 0; i <= last; i++) {
-        if ((unsigned char)hay[i] != n0) continue;
-        if (nlen == 1 || memcmp(hay + i, needle, (size_t)nlen) == 0) {
-            return i;
-        }
-    }
-    return -1;
+    return nurl__find((const unsigned char*)hay, (nurl_find_size)hlen,
+                      (const unsigned char*)needle, (nurl_find_size)nlen);
 }
 
 /* Count occurrences of `target` in p[0..len). memchr loop — glibc

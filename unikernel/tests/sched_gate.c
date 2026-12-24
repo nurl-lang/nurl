@@ -87,6 +87,7 @@ void      nurl_runtime_init(long long workers);
 void      nurl_runtime_run(void);
 void      nurl_runtime_shutdown(void);
 long long nurl_rand_fill(unsigned char *buf, long long n);
+long long nurl_rand_try(unsigned char *buf, long long n);
 long long nurl_rwlock_size(void);
 void      nurl_rwlock_init(void *l);
 void      nurl_rwlock_destroy(void *l);
@@ -636,6 +637,9 @@ static void test_entropy(void) {
      * accident; 32 zero bytes from a real CSPRNG has probability
      * 2^-256. */
     ck(zeros < 32, "rand_fill wrote something");
+    ck(nurl_rand_try(b, 32) == 1 && memcmp(a, b, 32) != 0, "rand_try draws too");
+    /* (an unmapped destination: see "entropy-fault") */
+    ck(nurl_rand_try((unsigned char *)8, 32) == 0, "rand_try says there is none, and goes on");
 }
 
 /* ── the deadlock scenarios ─────────────────────────────────────── */

@@ -34,6 +34,9 @@ $ `stdlib/core/vec.nu`
 // getrandom(2) on Linux, arc4random_buf on macOS, BCryptGenRandom on
 // Windows, /dev/urandom otherwise.
 & `c` @ nurl_rand_fill *u buf i n → i
+// The same where the caller can do without: on a machine under no operating
+// system a failure of the one above halts it, one of this is a 0.
+& `c` @ nurl_rand_try *u buf i n → i
 
 & `c` @ nurl_rand_id → i
 
@@ -91,7 +94,7 @@ $ `stdlib/core/vec.nu`
     : ( Vec u ) v ( vec_with_cap [u] ? > n 0 n 1 )
     ? <= n 0 { ^ @ ?( Vec u ) { T v } } {}
     : b _l ( vec_set_len [u] v n )
-    ? == ( nurl_rand_fill # *u ( vec_data [u] v ) n ) 0 { ^ @ ?( Vec u ) { F } } {}
+    ? == ( nurl_rand_try # *u ( vec_data [u] v ) n ) 0 { ^ @ ?( Vec u ) { F } } {}
     ^ @ ?( Vec u ) { T v }
 }
 

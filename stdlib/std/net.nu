@@ -2150,13 +2150,6 @@ unsafe & `c` @ nurl_tcp_conn_shutdown i handle i both → v
 
 // ── Writing ────────────────────────────────────────────────────────
 
-// Two-segment send: `b1[0..n1)` then `b2[0..n2)` through ONE
-// sendmsg(2)/WSASend, returning the count written across both (short
-// counts allowed; -1 = nothing written, err_kind set). With one segment
-// empty it is exactly nurl_tcp_write. Declared here rather than in the
-// compiler preamble, like the other stdlib-only runtime entry points.
-unsafe & `c` @ nurl_tcp_write2 i conn *u b1 i n1 *u b2 i n2 → i
-
 unsafe & `c` @ nurl_tcp_sendfile i conn i fd i off i n → i
 
 // The one blocking send loop behind tcp_write_all, tcp_write_str and

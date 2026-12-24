@@ -5,8 +5,9 @@
 // ( Vec K ) / ( Vec V ) arrays kept in lock-step; lookup is O(log n)
 // binary search, insert/remove are O(n) (the shift), and ordered
 // iteration is O(1) per step. This is the "flat map" shape — simpler
-// and more cache-friendly than a B-tree for small/medium maps; swap the
-// backing for a B-tree later if O(log n) writes become the bottleneck.
+// and more cache-friendly than a B-tree for small/medium maps. For a map
+// of many thousand keys that arrive out of order, or that leave again, take
+// `stdlib/std/btree.nu`: its inserts and removals are O(log n).
 //
 // Ordering is decided by a key comparator `cmp : (@ i K K)` passed to
 // every keyed call (same convention as sort_by / hashmap's hash_fn):

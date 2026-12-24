@@ -1,0 +1,6 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+periodic needles: 0 wrong, many found
+a megabyte that nearly fits: not there

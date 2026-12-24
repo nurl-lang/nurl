@@ -2,6 +2,8 @@
 // through a Dict is collected (docs/MEMORY.md §7.7), and a Dict that holds a
 // handle whose copies are one state crosses to another thread only with
 // every owner of that state (§6.5).
+//
+// requires: live
 
 $ `stdlib/core/string.nu`
 $ `stdlib/dist/crdt.nu`

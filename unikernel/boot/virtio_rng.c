@@ -114,7 +114,14 @@ static u8                 rng_buf[256]     __attribute__((aligned(64)));
 
 static u64 rng_base;            /* 0 = no device found (or not looked) */
 static int rng_ready;
+static int rng_none;            /* looked for and not found, or it stopped
+                                 * answering: nobody looks or waits again */
 static u16 rng_last_used;
+
+/* How long a device is waited for, in looks at memory and in reads of a
+ * register (each of which leaves a guest): a second or so. */
+#define RNG_LOOKS 100000000UL
+#define RNG_READS 1000000UL
 
 static inline u32 mmio_r32(u64 base, u32 off) {
     return *(volatile u32 *)(unsigned long)(base + off);
@@ -132,7 +139,8 @@ static int rng_init_at(u64 base) {
     if (mmio_r32(base, R_DEVICE_ID) != DEV_ID_ENTROPY) return 0;
 
     mmio_w32(base, R_STATUS, 0);                        /* reset        */
-    while (mmio_r32(base, R_STATUS) != 0) { }
+    for (unsigned long reads = 0; mmio_r32(base, R_STATUS) != 0; reads++)
+        if (reads > RNG_READS) return 0;                /* never came back */
     mmio_w32(base, R_STATUS, S_ACKNOWLEDGE);
     mmio_w32(base, R_STATUS, S_ACKNOWLEDGE | S_DRIVER);
 
@@ -193,6 +201,7 @@ static int rng_init_at(u64 base) {
  * answer rather than a boot-time panic it did not cause. */
 int virtio_rng_start(const u64 *bases, int n) {
     if (rng_ready) return 1;
+    if (rng_none) return 0;
     for (int i = 0; i < n; i++) {
         if (!bases[i]) continue;
         if (rng_init_at(bases[i])) {
@@ -201,6 +210,7 @@ int virtio_rng_start(const u64 *bases, int n) {
             return 1;
         }
     }
+    rng_none = 1;
     return 0;
 }
 
@@ -232,7 +242,7 @@ long long virtio_rng_read(void *dst, unsigned long len) {
      * to hang; the caller's panic path is a better answer. */
     unsigned long spins = 0;
     while (rng_used.idx == rng_last_used) {
-        if (++spins > 100000000UL) return -1;
+        if (++spins > RNG_LOOKS) { rng_ready = 0; rng_none = 1; return -1; }
         __asm__ __volatile__("" ::: "memory");
     }
     u32 got = rng_used.ring[rng_last_used % QSIZE].len;
