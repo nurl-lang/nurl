@@ -7687,7 +7687,8 @@ long long nurl_host_close(long long id) {
  * that nurl_host_catch_signals asked for came, or `ms` have passed (below 0:
  * for ever). events[k] says what for (1 to read, 2 to write) and holds the
  * answer after (4: closed or broken, or no number of this table; a peer that
- * has finished sending is 1, and the read gives 0). How many have one. */
+ * has finished sending is 1: reads give what it sent, then 0). How many have
+ * one. */
 long long nurl_host_poll(const long long *ids, long long nids, long long *events, long long nevents, long long count, long long ms) {
     if (count < 0 || count > nids || count > nevents || count > NURL_HOST_MAX) return NURL_HOST_ERR;
     if (count > 0 && (!ids || !events)) return NURL_HOST_ERR;  /* (an empty Vec has no storage) */
