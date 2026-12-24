@@ -95,6 +95,7 @@ wire() {
     build hostile tests/hostile_test.nu 1 & pids+=($!)
     build config tests/config_test.nu 1 & pids+=($!)
     build login tests/login_test.nu 1 & pids+=($!)
+    build sim tests/sim_test.nu 1 & pids+=($!)
     refuses tests/refused_spawn.nu "NotSend\|not Send" & pids+=($!)
     refuses tests/refused_row.nu "holds a view of" & pids+=($!)
     join "${pids[@]}"
@@ -102,6 +103,7 @@ wire() {
     limited "$WORK/hostile"
     limited "$WORK/config"
     limited "$WORK/login"
+    limited "$WORK/sim"
 }
 
 # A program the compiler has to refuse, and why.
@@ -210,6 +212,7 @@ live_checks() {
     limited "$WORK/listen" || { echo "FAIL listen_test exited with $?"; return 1; }
     limited "$WORK/pool" || { echo "FAIL pool_test exited with $?"; return 1; }
     limited "$WORK/secure" || { echo "FAIL secure_test exited with $?"; return 1; }
+    PSQL_TEST_TIMEOUT="${PSQL_TEST_TIMEOUT:-300}" limited "$WORK/cut" || { echo "FAIL cut_test exited with $?"; return 1; }
     limited "$WORK/cancel" || { echo "FAIL cancel_test exited with $?"; return 1; }
     local out url rc
     out="$(PGPASSWORD="$PSQL_TEST_PASSWORD" limited "$WORK/psql" -h "$PSQL_TEST_HOST" -p "$PSQL_TEST_PORT" \
@@ -279,13 +282,16 @@ live() {
     build listen tests/listen_test.nu 1 & pids+=($!)
     build pool tests/pool_test.nu 1 & pids+=($!)
     build secure tests/secure_test.nu 1 & pids+=($!)
+    build cut tests/cut_test.nu & pids+=($!)
     build psql src/main.nu & pids+=($!)
     for m in etl web worker; do build $m examples/$m.nu & pids+=($!); done
     build_quickstart & pids+=($!)
     join "${pids[@]}"
 
     if [ -n "${PSQL_TEST_PORT:-}" ]; then live_checks; return; fi
-    local port="${PSQL_TEST_BASE_PORT:-55400}"
+    # Below the ports a system gives to outgoing connections (32768 and up on
+    # Linux), of which the tests make thousands: one of those could sit on it.
+    local port="${PSQL_TEST_BASE_PORT:-15400}"
     if [ ${#majors[@]} -eq 0 ]; then live_one path "$(dirname "$(command -v initdb)")" "$port"; return; fi
     pids=()
     for m in "${majors[@]}"; do live_one "$m" "$PG_ROOT/$m/bin" $((port + m)) & pids+=($!); done

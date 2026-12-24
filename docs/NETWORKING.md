@@ -261,8 +261,9 @@ in-place upgrade.
 `net_dialer_over` makes a dialer of any `% NetDialer` implementation; like
 `tcp_conn_over` it is `raw` (the dialer is held in a word until agora #248
 lets a thread-shared handle hold the trait object itself).
-`compiler/tests/net_sim_clients.nu` runs http-client and psql (against a
-minimal PostgreSQL server) over a NetSim with no socket opened.
+`compiler/tests/net_sim_clients.nu` runs http-client, and
+`packages/psql/tests/sim_test.nu` psql (against a minimal PostgreSQL server),
+over a NetSim with no socket opened.
 
 ## MQTT 5.0 client — `stdlib/ext/mqtt.nu`
 
