@@ -1,5 +1,6 @@
 module
 
+public import C.Look
 public import C.A2Chan
 
 @[expose] public section
@@ -139,7 +140,7 @@ theorem fitsB_sound {q : Cross} {te : Ty} {cs : List (Var × PMode × Ty)} (h : 
     value of a type shares, so what was accepted stays accepted. -/
 def packClass (P : Prog) (ms : List Nat) (te : Ty) (cs : List (Var × PMode × Ty)) : Cross :=
   match ms with
-  | [m] => match P[m]? with
+  | [m] => match fnOf P m with
     | some fn => match fn.params with
       | (_, .fn ms' q) :: _ => if decide (ms' = ms) && fitsB q te cs then q else .any
       | _ => .any

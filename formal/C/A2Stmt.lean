@@ -1,5 +1,6 @@
 module
 
+public import C.Look
 public import C.A2Panic
 public import C.A2Weaker
 public import C.Dedup
@@ -1169,7 +1170,7 @@ theorem rhsTreeFast_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK
 /-- `letcall`'s destructor premise: a call handing back an owned value of a
     destructor type binds it to a `letd` first thing, and assigns it nothing. -/
 def dtorHeadB (P : Prog) (f : Nat) (x : Var) (s : Stmt) : Bool :=
-  match P[f]? with
+  match fnOf P f with
   | some fn => !(fn.resOwn && fn.resTy.holdsDtor) || (decide (x ∈ s.movedFirst) && decide (x ∉ s.assigns))
   | none => true
 
@@ -1177,7 +1178,7 @@ theorem dtorHeadB_sound {P : Prog} {f : Nat} {x : Var} {s : Stmt} (h : dtorHeadB
     ∀ fn, P[f]? = some fn → fn.resOwn = true → fn.resTy.holdsDtor = true → x ∈ s.movedFirst ∧ x ∉ s.assigns := by
   intro fn hf ho hd
   unfold dtorHeadB at h
-  rw [hf] at h
+  rw [fnOf_eq, hf] at h
   simp only [ho, hd, Bool.and_self, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at h
   exact h
 
@@ -1706,96 +1707,128 @@ theorem lockPay_sound {E : Entry} {t : Ty} (h : lockPay E.ty = some t) : E.lockO
   revert h
   cases E.ty <;> simp [lockPay]
 
-/-- A function of the set `S` changes no elements through a borrow and
-    calls only functions of `S`. -/
-def thruOKFn (P : Prog) (S : List Nat) (f : Nat) : Bool :=
-  match P[f]? with
-  | some fn => !fn.body.hasThru && fn.body.calls.all fun g => decide (g ∈ S)
-  | none => false
+/-- No function of the program changes elements through a borrow by itself:
+    then none does through a call either (`ThruFn.none`). Most programs have
+    no such function, and this asks each body once. -/
+def thruNoneB (P : Prog) : Bool := P.all fun fn => !fn.body.hasThru
 
-/-- `S` is closed: each of its functions is `thruOKFn`. -/
-def thruClosedB (P : Prog) (S : List Nat) : Bool := S.all (thruOKFn P S)
-
-/-- A closed set holds no function that changes elements through a borrow,
-    directly or through a call (`ThruFn`). -/
-theorem thruClosedB_sound {P : Prog} {S : List Nat} (hc : thruClosedB P S = true) :
-    ∀ {f : Nat}, ThruFn P f → f ∉ S := by
-  intro f ht
+theorem ThruFn.none {P : Prog} (h : thruNoneB P = true) {f : Nat} : ¬ ThruFn P f := by
+  intro ht
   induction ht with
   | here hP hb =>
-    intro hf
-    simp only [thruClosedB, List.all_eq_true] at hc
-    have := hc _ hf
-    simp only [thruOKFn, hP, hb, Bool.not_true, Bool.false_and] at this
-    cases this
-  | call hP hg _ ih =>
-    intro hf
-    apply ih
-    simp only [thruClosedB, List.all_eq_true] at hc
-    have := hc _ hf
-    simp only [thruOKFn, hP, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at this
-    exact this.2 _ hg
+    have := List.all_eq_true.mp h _ (List.mem_of_getElem? hP)
+    rw [hb] at this; cases this
+  | call _ _ _ ih => exact ih
 
-/-- The candidate thru-free set: every index, filtered once per function,
-    until a round removes nothing (its fixpoint; `thruClosedB` checks the
-    result, so where it stops needs no proof). -/
-def thruFreeIter (P : Prog) : Nat → List Nat → List Nat
-  | 0, S => S
-  | n + 1, S => let S' := S.filter (thruOKFn P S); if S'.length = S.length then S else thruFreeIter P n S'
+/-- Does `fn` change elements through a borrow, or call a function of the
+    set `S` (`bitB`)? -/
+def thruIn (S : Nat) (fn : Fn) : Bool := fn.body.hasThru || fn.body.calls.any (bitB S)
 
-def thruFreeSet (P : Prog) : List Nat := thruFreeIter P P.length (List.range P.length)
-
-/-- `¬ ThruFn P σ`, decided: `σ` is in the thru-free set, and that set is
-    closed (checked, so its construction need not be trusted). -/
-def noThruB (P : Prog) (σ : Nat) : Bool :=
-  decide (σ ∈ thruFreeSet P) && thruClosedB P (thruFreeSet P)
-
-theorem noThruB_sound {P : Prog} {σ : Nat} (h : noThruB P σ = true) : ¬ ThruFn P σ := by
-  simp only [noThruB, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact fun ht => thruClosedB_sound h.2 ht h.1
-
-/-- One round of the through-changing set: every function whose body
-    changes elements through a borrow, or calls one of `S`. -/
-def thruStep (P : Prog) (S : List Nat) : List Nat :=
-  (List.range P.length).filter fun f => match P[f]? with
-    | some fn => fn.body.hasThru || fn.body.calls.any (· ∈ S)
-    | none => false
+/-- One round of the through-changing set: `S` and every function of `fns`
+    (the program's from index `f` on) that is `thruIn` what the round has
+    found so far. A function mostly calls functions before it, so that one
+    round finds nearly all; a chain of calls to functions after it takes a
+    round a call. -/
+def thruStep : List Fn → Nat → Nat → Nat
+  | [], _, S => S
+  | fn :: fns, f, S => match bitB S f || !thruIn S fn with
+    | true => thruStep fns (f + 1) S
+    | false => thruStep fns (f + 1) (bitSet S f)
 
 /-- The through-changing set, grown round by round from nothing until a
     round adds nothing (at most one round per function). A search of every
     call chain (`n` calls deep from each function) was exponential in the
     depth. -/
-def thruIter (P : Prog) : Nat → List Nat → List Nat
+def thruIter (P : Prog) : Nat → Nat → Nat
   | 0, S => S
-  | n + 1, S => let S' := thruStep P S; if S' = S then S else thruIter P n S'
+  | n + 1, S => let S' := thruStep P 0 S; match Nat.beq S' S with
+    | true => S
+    | false => thruIter P n S'
 
-def thruSet (P : Prog) : List Nat := thruIter P P.length []
+/-- The functions that change elements through a borrow, directly or through
+    a call, as a set (`bitB`). -/
+def thruSet (P : Prog) : Nat := thruIter P P.length 0
 
-theorem thruStep_sound {P : Prog} {S : List Nat} (hS : ∀ g ∈ S, ThruFn P g) :
-    ∀ f ∈ thruStep P S, ThruFn P f := by
-  intro f hf
-  simp only [thruStep, List.mem_filter] at hf
-  obtain ⟨_, h⟩ := hf
-  split at h
-  · rename_i fn hfn
-    simp only [Bool.or_eq_true, List.any_eq_true, decide_eq_true_eq] at h
-    rcases h with h | ⟨g, hg, hgS⟩
-    · exact .here hfn h
-    · exact .call hfn hg (hS g hgS)
-  · cases h
+theorem thruStep_sound {P : Prog} : ∀ {fns : List Fn} {f S : Nat},
+    (∀ i fn, fns[i]? = some fn → P[f + i]? = some fn) → (∀ g, bitB S g = true → ThruFn P g) →
+    ∀ g, bitB (thruStep fns f S) g = true → ThruFn P g
+  | [], _, _, _, hS => hS
+  | fn :: fns, f, S, hP, hS => by
+    have hP' : ∀ i fn', fns[i]? = some fn' → P[f + 1 + i]? = some fn' := fun i fn' h => by
+      have := hP (i + 1) fn' (by simpa using h)
+      rwa [← Nat.add_assoc, Nat.add_right_comm] at this
+    simp only [thruStep]
+    split
+    · exact thruStep_sound hP' hS
+    · rename_i hc
+      refine thruStep_sound hP' fun g hg => ?_
+      rw [bitB_set, Bool.or_eq_true, decide_eq_true_eq] at hg
+      rcases hg with hg | rfl
+      · exact hS g hg
+      · simp only [thruIn, Bool.or_eq_false_iff, Bool.not_eq_false', Bool.or_eq_true, List.any_eq_true] at hc
+        rcases hc.2 with h | ⟨g', hg', hgS⟩
+        · exact .here (hP 0 fn rfl) h
+        · exact .call (hP 0 fn rfl) hg' (hS g' hgS)
 
-theorem thruIter_sound {P : Prog} : ∀ {n : Nat} {S : List Nat}, (∀ g ∈ S, ThruFn P g) →
-    ∀ f ∈ thruIter P n S, ThruFn P f
+theorem thruIter_sound {P : Prog} : ∀ {n S : Nat}, (∀ g, bitB S g = true → ThruFn P g) →
+    ∀ f, bitB (thruIter P n S) f = true → ThruFn P f
   | 0, _, hS => hS
   | n + 1, S, hS => by
     simp only [thruIter]
     split
     · exact hS
-    · exact thruIter_sound (thruStep_sound hS)
+    · exact thruIter_sound (thruStep_sound (fun i fn h => by simpa using h) hS)
 
 /-- `ThruFn P f`, found: `f` is in the through-changing set. -/
-theorem thruSet_sound {P : Prog} {f : Nat} (h : f ∈ thruSet P) : ThruFn P f :=
-  thruIter_sound (fun _ h => by cases h) f h
+theorem thruSet_sound {P : Prog} {f : Nat} (h : bitB (thruSet P) f = true) : ThruFn P f :=
+  thruIter_sound (fun g h => by rw [bitB_zero] at h; cases h) f h
+
+/-- `S` misses no function: one of `fns` (from index `f` on) that is
+    `thruIn S` is in it. -/
+def thruClosedB (S : Nat) : List Fn → Nat → Bool
+  | [], _ => true
+  | fn :: fns, f => (bitB S f || !thruIn S fn) && thruClosedB S fns (f + 1)
+
+theorem thruClosedB_at {S : Nat} : ∀ {fns : List Fn} {f i : Nat} {fn : Fn}, thruClosedB S fns f = true →
+    fns[i]? = some fn → thruIn S fn = true → bitB S (f + i) = true
+  | [], _, _, _, _, h, _ => by simp at h
+  | fn0 :: fns, f, 0, fn, hc, h, ht => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    simp only [thruClosedB, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hc
+    rcases hc.1 with h | h
+    · exact h
+    · rw [ht] at h; cases h
+  | fn0 :: fns, f, i + 1, fn, hc, h, ht => by
+    simp only [thruClosedB, Bool.and_eq_true] at hc
+    have := thruClosedB_at hc.2 (by simpa using h) ht
+    rwa [Nat.add_assoc, Nat.add_comm 1 i] at this
+
+/-- Such a set holds every function that changes elements through a borrow,
+    directly or through a call. -/
+theorem thruClosedB_sound {P : Prog} {S : Nat} (hc : thruClosedB S P 0 = true) :
+    ∀ {f : Nat}, ThruFn P f → bitB S f = true := by
+  intro f ht
+  induction ht with
+  | here hP hb =>
+    have := thruClosedB_at hc hP (by rw [thruIn, hb]; rfl)
+    rwa [Nat.zero_add] at this
+  | call hP hg _ ih =>
+    have := thruClosedB_at hc hP (by
+      rw [thruIn, Bool.or_eq_true]; exact Or.inr (List.any_eq_true.mpr ⟨_, hg, ih⟩))
+    rwa [Nat.zero_add] at this
+
+/-- `¬ ThruFn P σ`, decided: no function is one, or `σ` is outside the
+    through-changing set and that set misses none (checked, so that this need
+    not be proved of how it is grown). -/
+def noThruB (P : Prog) (σ : Nat) : Bool :=
+  thruNoneB P || (!bitB (thruSet P) σ && thruClosedB (thruSet P) P 0)
+
+theorem noThruB_sound {P : Prog} {σ : Nat} (h : noThruB P σ = true) : ¬ ThruFn P σ := by
+  simp only [noThruB, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at h
+  rcases h with h | ⟨h, hc⟩
+  · exact ThruFn.none h
+  · exact fun ht => by rw [thruClosedB_sound hc ht] at h; cases h
 
 /-- `ThruFn P f → t.holdsView = false`, decided: `t` holds no views, or `f`
     is in the closed thru-free set. -/
@@ -1812,7 +1845,7 @@ theorem thruViewB_sound {P : Prog} {f : Nat} {t : Ty} (h : thruViewB P f t = tru
 /-- `DtorOK`, decided: the destructor's signature, and `ThruFn`'s premise
     (`thruViewB`: the payload holds no views, or `f` is thru-free). -/
 def dtorOKB (P : Prog) (f : Nat) (ty : Ty) : Bool :=
-  match P[f]? with
+  match fnOf P f with
   | some fn => decide (fn.params = [(.inp, ty)]) && decide (fn.resTy = .int) && !fn.resOwn &&
       decide (fn.lends = []) && decide (fn.rholds = []) && decide (fn.outHolds = []) && thruViewB P f ty &&
       decide (fn.thruOn = [])
@@ -1820,6 +1853,7 @@ def dtorOKB (P : Prog) (f : Nat) (ty : Ty) : Bool :=
 
 theorem dtorOKB_sound {P : Prog} {f : Nat} {ty : Ty} (h : dtorOKB P f ty = true) : DtorOK P f ty := by
   unfold dtorOKB at h
+  rw [fnOf_eq] at h
   revert h
   cases hf : P[f]? with
   | none => intro h; cases h
@@ -2417,7 +2451,7 @@ theorem glueSigB_sound {P : Prog} {f : Nat} {t : Ty} {fn : Fn} (h : glueSigB P f
 /-- A struct's glue: its body takes the value apart first thing, and does
     nothing else (`GlueOK`). -/
 def glueOKB (P : Prog) (f : Nat) (t : Ty) : Bool :=
-  match P[f]?, prodOf2 t with
+  match fnOf P f, prodOf2 t with
   | some fn, some _ =>
     glueSigB P f t fn && (match fn.body with
       | .unpair y _ _ s => decide (y = 0) && s.pureGlue
@@ -2436,7 +2470,7 @@ theorem glueOKB_sound {P : Prog} {f : Nat} {t : Ty} (h : glueOKB P f t = true) :
     · rename_i y x z s hbody
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hb
       obtain ⟨rfl, hg⟩ := hb
-      exact ⟨fn, a, b, hf, prodOf2_some ht, hp, hr, ho, hl, hh, hoh, hv, x, z, s, hbody, hg⟩
+      exact ⟨fn, a, b, fnOf_eq P f ▸ hf, prodOf2_some ht, hp, hr, ho, hl, hh, hoh, hv, x, z, s, hbody, hg⟩
     · cases hb
   · cases h
 
@@ -2474,7 +2508,7 @@ theorem takesPayB_right {s : Stmt} (h : takesPayB false s = true) : ∃ y g k, s
 /-- An enum's glue: its body matches on the tag, and each arm only moves a
     payload that holds a destructor value out to its `letd` (`EnumGlueOK`). -/
 def enumGlueOKB (P : Prog) (f : Nat) (t : Ty) : Bool :=
-  match P[f]?, sumOf2 t with
+  match fnOf P f, sumOf2 t with
   | some fn, some (a, b) =>
     glueSigB P f t fn && (match fn.body with
       | .ite c sa sb => decide (c = .isl 0) && sa.pureGlue && sb.pureGlue &&
@@ -2494,7 +2528,7 @@ theorem enumGlueOKB_sound {P : Prog} {f : Nat} {t : Ty} (h : enumGlueOKB P f t =
     · rename_i c sa sb hbody
       simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true'] at hb
       obtain ⟨⟨⟨⟨rfl, hga⟩, hgb⟩, hta⟩, htb⟩ := hb
-      refine ⟨fn, a, b, sa, sb, hf, sumOf2_some ht, hp, hr, ho, hl, hh, hoh, hv, hbody, hga, hgb, ?_, ?_⟩
+      refine ⟨fn, a, b, sa, sb, fnOf_eq P f ▸ hf, sumOf2_some ht, hp, hr, ho, hl, hh, hoh, hv, hbody, hga, hgb, ?_, ?_⟩
       · intro hd; rcases hta with h0 | h0
         · rw [hd] at h0; cases h0
         · exact takesPayB_left h0
@@ -2542,7 +2576,7 @@ theorem takeOKB_sound {P : Prog} {Γ : Ctx} {r : Rhs} (h : takeOKB P Γ r = true
 /-- A struct's or an enum's glue with an impl, for the parts' glue `h` and
     the impl `i` its body names (`ImplGlueOK`). -/
 def implGlueAtB (P : Prog) (f : Nat) (t : Ty) (h i : Nat) : Bool :=
-  match P[f]? with
+  match fnOf P f with
   | some fn =>
     t.isStruct && glueSigB P f t fn && (glueOKB P h t || enumGlueOKB P h t) && dtorOKB P i (.dtor h t) &&
       (match fn.body with
@@ -2563,7 +2597,7 @@ theorem implGlueAtB_sound {P : Prog} {f : Nat} {t : Ty} {h i : Nat} (hc : implGl
     · rename_i w h' y r i' args v e hbody
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hb
       obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩ := hb
-      refine ⟨fn, w, r, e, hf, hst, hp, hr, ho, hl, hh, hoh, hv, ?_, dtorOKB_sound hd, hbody⟩
+      refine ⟨fn, w, r, e, fnOf_eq P f ▸ hf, hst, hp, hr, ho, hl, hh, hoh, hv, ?_, dtorOKB_sound hd, hbody⟩
       rcases hg with hg | hg
       · exact Or.inl (glueOKB_sound hg)
       · exact Or.inr (enumGlueOKB_sound hg)
@@ -2572,7 +2606,7 @@ theorem implGlueAtB_sound {P : Prog} {f : Nat} {t : Ty} {h i : Nat} (hc : implGl
 
 /-- The glue with an impl, its parts' glue and impl read off its body. -/
 def implGlueOKB (P : Prog) (f : Nat) (t : Ty) : Bool :=
-  match P[f]? with
+  match fnOf P f with
   | some fn =>
     match fn.body with
     | .letd _ h (.var _) (.letcall _ i _ _) => implGlueAtB P f t h i
@@ -2591,14 +2625,14 @@ theorem implGlueOKB_sound {P : Prog} {f : Nat} {t : Ty} (hc : implGlueOKB P f t 
 /-- A closure's glue: its body calls the closure's drop method on it, owned,
     first thing, and then only sets its result (`ClosureGlueOK`). -/
 def closureGlueOKB (P : Prog) (f : Nat) (t : Ty) : Bool :=
-  match P[f]?, t with
+  match fnOf P f, t with
   | some fn, .fn ms q =>
     decide (q = .dropd) && glueSigB P f t fn &&
       (match fn.body with
         | .callcE _ c j zs (.assign v (.expr _)) =>
           decide (c = 0) && decide (zs = []) && decide (v = 1) &&
             (match ms[j]? with
-              | some σ => (match P[σ]? with
+              | some σ => (match fnOf P σ with
                   | some sig => decide (sig.params = [(.sink, .dtor f t)])
                   | none => false)
               | none => false)
@@ -2621,7 +2655,7 @@ theorem closureGlueOKB_sound {P : Prog} {f : Nat} {t : Ty} (hc : closureGlueOKB 
       · rename_i σ hσ
         split at hm
         · rename_i sig hsig
-          exact ⟨fn, ms, j, σ, sig, r, e, hf, rfl, hp, hr, ho, hl, hh, hoh, hv, hσ, hsig,
+          exact ⟨fn, ms, j, σ, sig, r, e, fnOf_eq P f ▸ hf, rfl, hp, hr, ho, hl, hh, hoh, hv, hσ, fnOf_eq P σ ▸ hsig,
             of_decide_eq_true hm, hbody⟩
         · cases hm
       · cases hm
@@ -2868,7 +2902,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       else none
     | none => none
   | T, F, .letrec x f s =>
-    match P[f]? with
+    match fnOf P f with
     | some fn =>
       if (!chk || s.src) ∧ T.get x = none ∧ x ∉ F ∧ fn.params = [] ∧ fn.resTy = .int ∧ fn.resOwn = false then
         match C false T F f [] with
@@ -2965,7 +2999,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
     | some Ec =>
       match fnTysOf Ec.ty.undtor with
       | some (ms, _) =>
-        match P[σ]? with
+        match fnOf P σ with
         | some sig =>
           if (!chk || k.src) ∧ T.get x = none ∧ x ∉ F ∧ ms[j]? = some σ ∧ sig.params.head? = some (.inp, Ec.ty) ∧
               (∀ o ∈ sig.outHolds, o.2.1 ≠ 0) ∧
@@ -2989,7 +3023,7 @@ def checkStmt2Tc (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : Li
       | some (ms, q) =>
         match ms[j]? with
         | some σ =>
-          match P[σ]? with
+          match fnOf P σ with
           | some sig =>
             if (!chk || k.src) ∧ T.get x = none ∧ x ∉ F ∧ sig.lends = [] ∧ sig.rholds = [] ∧ sig.outHolds = [] ∧
                 (sig.resOwn = true → sig.resTy.holdsDtor = true → x ∈ k.movedFirst ∧ x ∉ k.assigns) then
@@ -3416,7 +3450,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
             rw [hself] at t0
             obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
             rw [hΔ]
-            exact ⟨.letrec hsrc hx hF hfn hp hr ho hct t0 he, supported2_exitScope s0 x⟩
+            exact ⟨.letrec hsrc hx hF (fnOf_eq P _ ▸ hfn) hp hr ho hct t0 he, supported2_exitScope s0 x⟩
           · cases h
         · cases h
       · cases h
@@ -3638,7 +3672,7 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                   rw [hself] at t1
                   obtain ⟨he, hΔ⟩ := exitScopeTree_sound h
                   rw [hΔ]
-                  exact ⟨.callc hsrc hx hF hEc (fnTysOf_some hms) hj hsig hhd hout hct (recvApartB_sound hap)
+                  exact ⟨.callc hsrc hx hF hEc (fnTysOf_some hms) hj (fnOf_eq P _ ▸ hsig) hhd hout hct (recvApartB_sound hap)
                     t1 he hdk (noReplB_sound hnrB), supported2_exitScope s0 x⟩
                 · cases h
               · cases h
@@ -3693,7 +3727,8 @@ theorem checkStmt2Tc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDe
                         · exact Or.inl (sendLeB_sound hq)
                         · exact Or.inr hq
                       rw [hΔ]
-                      exact ⟨.callcE (b := b0) hsrc hx hF hEc (fnTysOf_some hms) (canDoB2_sound hcd) hq' hj hsig
+                      exact ⟨.callcE (b := b0) hsrc hx hF hEc (fnTysOf_some hms) (canDoB2_sound hcd) hq' hj
+                        (fnOf_eq P _ ▸ hsig)
                         (callcEArgB_sound harg) hle hrh hoh (noPinT_sound hnp) (dtorSafeT_sound hds) hct t0
                         he (noThruB_sound hnt) hdk (by have := noReplB_sound hnrB; rwa [hk] at this)
                         (ownFreeB_sound hofc),

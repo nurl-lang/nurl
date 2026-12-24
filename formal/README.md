@@ -314,6 +314,7 @@ code, the functions a model names.
 | `C/A2Stmt.lean`, `C/A2Exit.lean`, `C/A2Tail.lean`, `C/A2Weaker.lean` | A2's statements, exits carried as obligations, bodies that end in an exit, joins by weakening (`C.checkStmt2_sound`, `C.weaker2B_sound`) |
 | `C/A2Call.lean`, `C/A2Panic.lean`, `C/A2Prog.lean` | A2's calls (`C.callThruOKB_sound`, `C.checkA2_sound`), well-formedness and `panic` (`C.panicToB_sound`), whole programs (`C.checked_program_safe2`) |
 | `C/Dedup.lean` | dependency lists kept free of duplicates |
+| `C/Look.lean` | a program's functions looked up by blocks (`C.fnOf`) and sets of functions as numbers (`C.maskOf`), so that neither takes the kernel steps in proportion to the program |
 | `C/A3Prog.lean` | A3's conditions decided: spawned functions, globals (`C.checked_claim_made_full`) |
 | `C/Elab.lean` | the core IR as words, and the term built from them in the kernel (`C.Elab.elabIR`, `C.Elab.elabIR3`, `C.Elab.elabIRCond`) |
 | `C/Cert.lean`, `C/Cert3.lean` | a program's certificate: one boolean verdict (`C.certOK2B`, `C.certOK3B`) and the claims it gives (`C.cert_safe`, `C.cert_leak_end`, `C.cert_leak_panic`, `C.cert3_safe`, `C.cert3_race`, `C.cert3_leak`) |

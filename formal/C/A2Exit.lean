@@ -812,7 +812,7 @@ def callcPreXT (chk : Bool) (P : Prog) (RT : RhsTreeDec) (C : CallDec) (D : List
     | some Ec =>
       match fnTysOf Ec.ty.undtor with
       | some (ms, _) =>
-        match P[σ]? with
+        match fnOf P σ with
         | some sig =>
           if (!chk || k.src) ∧ T.get x = none ∧ x ∉ F ∧ ms[j]? = some σ ∧ sig.params.head? = some (.inp, Ec.ty) ∧
               (∀ o ∈ sig.outHolds, o.2.1 ≠ 0) ∧
@@ -1522,6 +1522,7 @@ theorem checkXTc_sound {chk : Bool} {P : Prog} {RT : RhsTreeDec} {C : CallDec} {
                           obtain ⟨s0, e0, t0, tl0⟩ := ih (srcInh hck (fun h => by simp [Stmt.src] at h <;> first | exact h | exact h.1 | exact h.2))
                             (settleT_supported hs2 _) (fun v hv => hD v (by simp [Stmt.vars, hv])) hrs
                           obtain ⟨heE', hokE'⟩ := oblUnderT_sound e0 hE'
+                          rw [fnOf_eq] at hsig
                           obtain ⟨hend, hΔ⟩ := exitScopeTree_sound hstep
                           unfold XSoundT; simp only [hΔ]
                           refine ⟨supported2_exitScope s0 x, heE',
