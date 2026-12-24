@@ -55387,11 +55387,21 @@ unsafe @ gen_call_body i lex i syms i cg → s {
     ^ & ( seq ( str_first_word made ) up ) == 0 ( nurl_str_len ( str_skip_word ( str_skip_word made ) ) )
 }
 
+// May an arm's bindings end with it, for all that the type `ty` of its value
+// says? Of a type that holds no address, yes; in safe code of a struct, a
+// closure or a slice that may hold one too: the ownership engine ends the
+// arm's bindings with the arm, and refuses a value that views one of them or
+// captured it by pointer (AGORA-1727).
+@ __arm_ends_its_own s ty → b {
+    ? ( __ty_no_address ty 0 ) { ^ T } {}
+    ^ && ! ( bck_unsafe_ctx ) == 0 ( nurl_str_ends ( nurl_llty ty ) `*` )
+}
+
 // Whether an arm's value of type `ty` is copied where it is lent and may be
 // backed by the arm (`out`, mem_arm_out's answer).
 @ __arm_copies i syms s ty s out → b {
     ? | g_arm_sure ( seq out `true` ) { ^ F } {}
-    ? | ! ( __ty_no_address ty 0 ) ! ( __ty_owns ty syms ) { ^ F } {}
+    ? | ! ( __arm_ends_its_own ty ) ! ( __ty_owns ty syms ) { ^ F } {}
     ^ & ! ( __nc_held_ty ty ) ( __clone_supported ty syms )
 }
 
@@ -55505,7 +55515,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
 // (`only`: the arm made nothing but the binding it hands on - what that one
 // does not own is then lent from outside, __arm_made_only.)
 @ mem_arm_out i syms i cg s ty i tt0 s v0 s froot s hown b only i scope → s {
-    ? ! ( __ty_no_address ty 0 ) { ^ ( nurl_str_cat `` `` ) } {}
+    ? ! ( __arm_ends_its_own ty ) { ^ ( nurl_str_cat `` `` ) } {}
     // (A value that owns nothing and holds no address is plain data.)
     ? | | only ( seq hown `true` ) ! ( __ty_owns ty syms ) { ^ ( nurl_str_cat `true` `` ) } {}
     : i ht ( __arm_eff_tt syms tt0 )
