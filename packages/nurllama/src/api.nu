@@ -115,7 +115,6 @@ $ `deps/hub/src/hub.nu`
 : ~ i g_api_style 0
 : ~ i g_api_tfmt 1  // how the resident model writes a function call (TOOLS_*)
 : ~ b g_api_tools F  // its template takes tools (chat_takes_tools): the web chat offers it MCP tools
-: ~ b g_api_sees F  // it has its vision tower: a PNG or JPEG is an image to it
 
 // Config for the wizard-started server (`nurllama start`): the default
 // model the web UI chats with and the bearer token (empty = open access).
@@ -136,10 +135,11 @@ $ `deps/hub/src/hub.nu`
     String model
     String weights  // serve --weights (empty = none)
     b tools  // the loaded model (`name`) takes tools: set with its name
+    b sees  // … and has its vision tower: a PNG or JPEG is an image to it
 }
 
 @ __api_cfg0 → ( Locked ApiCfg ) {
-    ^ ( locked_new [ApiCfg] @ ApiCfg { ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) F } )
+    ^ ( locked_new [ApiCfg] @ ApiCfg { ( string_new ) ( string_new ) ( string_new ) ( string_new ) ( string_new ) F F } )
 }
 
 : ( Locked ApiCfg ) g_api_cfg ( __api_cfg0 )
@@ -257,13 +257,21 @@ $ `deps/hub/src/hub.nu`
 
 @ __api_set_model s m → v { ( __api_cfg_set 3 m ) }
 
-// The model loaded now (`name`, "" none) and whether its template takes
-// tools, set together.
-@ __api_set_loaded s name b takes → v {
+// The model loaded now (`name`, "" none), whether its template takes tools
+// and whether it has its vision tower, set together.
+@ __api_set_loaded s name b takes b sees → v {
     : ~ ApiCfg c ( locked_take [ApiCfg] g_api_cfg )
     = . c name ( string_from name )
     = . c tools takes
+    = . c sees sees
     ( locked_restore [ApiCfg] g_api_cfg c )
+}
+
+// … its name and whether it sees, as they were at one moment.
+: ApiLoaded { String name b sees }
+
+@ __api_loaded → ApiLoaded {
+    ^ ( locked_apply [ApiCfg ApiLoaded] g_api_cfg \ inout ApiCfg c → ApiLoaded { ^ @ ApiLoaded { ( string_clone . c name ) . c sees } } )
 }
 
 // Whether a chat with `model` may be offered tools, asked before the
@@ -301,7 +309,7 @@ $ `deps/hub/src/hub.nu`
     // (an image's rows are the projector's: another model's differ)
     ( locked_set [( Vec VisMemo )] g_api_vismemo ( vec_new [VisMemo] ) )
     ( locked_set [? Llm] g_api_llm @ ?Llm { F } )
-    ( __api_set_loaded `` F )
+    ( __api_set_loaded `` F F )
 }
 
 // ── before the first request ────────────────────────────────────────
@@ -543,8 +551,7 @@ $ `deps/hub/src/hub.nu`
                     = g_api_style style
                     = g_api_tfmt tfmt
                     = g_api_tools takes
-                    = g_api_sees ( __api_vision_on )
-                    ( __api_set_loaded name takes )
+                    ( __api_set_loaded name takes ( __api_vision_on ) )
                     : b _ht ( llm_heat_load m ( string_data ( __api_heat_path name ) ) )
                     ^ ( string_new )
                 }
@@ -1790,8 +1797,7 @@ $ `deps/hub/src/hub.nu`
 }
 
 // Why prompt `pr` cannot carry `nimg` images ("" it can): the model's
-// vocabulary has no word for an image, or the marks are not one an image (a
-// text that came with one: CHAT_IMAGE).
+// vocabulary has no word for an image, or the marks are not one an image.
 @ __api_pad_check Tok t ImgPrompt pr i nimg → String {
     ? == nimg 0 { ^ ( string_new ) } {}
     : i pad . ( __api_img_toks t ) pad
@@ -1840,8 +1846,11 @@ $ `deps/hub/src/hub.nu`
             // (the memory it works in from the model's expert cache, when it
             // streams its experts)
             : ( Vec GkBuf ) lent ( llm_lend m ( vis_scratch v . im width . im height ) )
-            : !VisOut String res ( vis_encode v im lent )
+            : ~ ! VisOut String res @ !VisOut String { F ( string_new ) }
+            // (given back whatever happens)
+            : !v PanicInfo pr ( recover \ → v { = res ( vis_encode v im lent ) } )
             ( llm_lend_back m lent )
+            ?? pr { T _ → {} F pi → { = res @ !VisOut String { F ( string_from ( string_data . pi msg ) ) } } }
             ^ res
         }
         F → { ^ @ !VisOut String { F ( string_from `this model has no vision projector, so it cannot see images (put its mmproj-*.gguf beside the model, or pull it from the model's repository)` ) } }
@@ -2357,7 +2366,7 @@ $ `deps/hub/src/hub.nu`
                                 }
                                 : String ie ( __api_img_data ( string_data url ) imgs )
                                 ? > ( string_len ie ) 0 { ^ ie } {}
-                                ( string_push_str out CHAT_IMAGE )
+                                ( string_push_str out ( string_data ( chat_image_mark ) ) )
                                 = last_text F
                             } {
                                 ? ( nurl_str_eq tys `text` ) {} {
@@ -2807,7 +2816,7 @@ $ `deps/hub/src/hub.nu`
                                 ( string_push_str m ( string_data e ) )
                                 ^ m
                             } {}
-                            ( string_push_str out CHAT_IMAGE )
+                            ( string_push_str out ( string_data ( chat_image_mark ) ) )
                         }
                         F → {}
                     }
@@ -4315,7 +4324,7 @@ $ `deps/hub/src/hub.nu`
                                             ? ( __web_is_image bs ) {
                                                 ? == mode 1 {
                                                     ( vec_push [( Vec u )] imgs bs )
-                                                    ( string_push_str pre CHAT_IMAGE )
+                                                    ( string_push_str pre ( string_data ( chat_image_mark ) ) )
                                                 } {}
                                                 = seen T
                                             } {}
@@ -4406,6 +4415,11 @@ $ `deps/hub/src/hub.nu`
     : ~ String mime ?? ( header_get . req headers `Content-Type` ) { T v → v F → ( string_new ) }
     = mime ( string_trim mime )
     ? | == 0 ( string_len mime ) > ( string_len mime ) 200 { = mime ( string_from `application/octet-stream` ) } {}
+    // (a PNG or a JPEG is one by its bytes, whatever the label: the page and
+    // the model go by the same word)
+    ? ( __web_is_image . req body ) { = mime ( string_from ? == ( vec_at [u] . req body 0 ) 137 `image/png` `image/jpeg` ) } {
+        ? | != 0 ( nurl_str_eq ( string_data mime ) `image/png` ) != 0 ( nurl_str_eq ( string_data mime ) `image/jpeg` ) { = mime ( string_from `application/octet-stream` ) } {}
+    }
     : String dir ( __web_uploads_dir )
     : !v IoErr _d ( dir_create_all ( string_data dir ) )
     : String file ( uuid_v4 )
@@ -4703,11 +4717,12 @@ $ `deps/hub/src/hub.nu`
     }
     : Json o ( json_obj_new )
     : b _1 ( json_obj_set o `current` ( json_str_lit ( string_data ( __api_cfg_model ) ) ) )
-    : b _2 ( json_obj_set o `resident` ( json_str_lit ( string_data ( __api_cfg_name ) ) ) )
+    : ApiLoaded now ( __api_loaded )
+    : b _2 ( json_obj_set o `resident` ( json_str_lit ( string_data . now name ) ) )
     : b _3 ( json_obj_set o `models` arr )
     : b _4 ( json_obj_set o `efforts` ( __api_efforts ( string_data ( __api_cfg_model ) ) ) )
     // (whether the loaded model sees images; not known of one not loaded)
-    ? ( __api_resident ) { : b _5 ( json_obj_set o `sees` ( json_bool g_api_sees ) ) } {}
+    ? > ( string_len . now name ) 0 { : b _5 ( json_obj_set o `sees` ( json_bool . now sees ) ) } {}
     : HttpResponse resp ( response_new 200 )
     : String txt ( json_stringify o )
     ^ ( __web_json resp ( string_data txt ) )

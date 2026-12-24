@@ -194,6 +194,9 @@ printf '\x89PNG\r\n\x1a\n' > "$WORK/p.png"
 pid=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"$WORK/p.png" "$base/web/uploads?name=p.png" | jget 'd["id"]')
 h=$(curl -s -D - -o /dev/null -b "$WORK/j1" "$base/web/uploads/$pid")
 grep -qi '^Content-Type: image/png' <<<"$h" && grep -qi '^Content-Disposition: inline' <<<"$h" && ok "a picture is served inline" || bad "png served: $h"
+m1=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/x-odd' --data-binary @"$WORK/p.png" "$base/web/uploads?name=odd" | jget 'd["mime"]')
+m2=$(curl -s -b "$WORK/j1" -X POST -H 'Content-Type: image/png' --data-binary @"$WORK/note.txt" "$base/web/uploads?name=no.png" | jget 'd["mime"]')
+[ "$m1 $m2" = "image/png application/octet-stream" ] && ok "a PNG is one by its bytes, not its label" || bad "types by bytes: $m1 $m2"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" -X POST --data-binary '' "$base/web/uploads?name=e")" = 400 ] && ok "an empty upload is refused" || bad "empty upload"
 [ "$(curl -s -b "$WORK/j1" "$base/web/api-sessions")" = "[]" ] && ok "no API sessions yet" || bad "api sessions not empty"
 [ "$(curl -s -o /dev/null -w '%{http_code}' -b "$WORK/j1" "$base/web/api-sessions/7")" = 404 ] && ok "an unknown API session is 404" || bad "unknown api session"

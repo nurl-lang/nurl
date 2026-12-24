@@ -663,10 +663,7 @@ def main():
         import json
         chat = json.load(open(sys.argv[2], encoding='utf-8'))[int(sys.argv[3])]
         want = chat.pop('want')
-        # (what stands for an image in a message's text: src/chat.nu CHAT_IMAGE)
-        flat = [dict(m, content=''.join(q.get('text', '\ufdd0') for q in m['content']))
-                if isinstance(m.get('content'), list) else m for m in chat['messages']]
-        json.dump(dict(chat, messages=flat), open(sys.argv[4], 'w', encoding='utf-8'), ensure_ascii=False)
+        json.dump(chat, open(sys.argv[4], 'w', encoding='utf-8'), ensure_ascii=False)
         if len(sys.argv) > 5:
             from jinja2.sandbox import ImmutableSandboxedEnvironment
             env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)

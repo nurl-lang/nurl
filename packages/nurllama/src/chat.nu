@@ -67,7 +67,9 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/option.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/char.nu`
+$ `stdlib/std/thread.nu`
 $ `stdlib/ext/json.nu`
+$ `stdlib/ext/uuid.nu`
 $ `deps/gguf/src/gguf.nu`
 
 : i CHAT_PLAIN 0
@@ -200,15 +202,26 @@ $ `deps/gguf/src/gguf.nu`
 @ __chat_text ChatMsg m → s { ^ ( string_data . m content ) }
 
 // What stands for an image in a message's text until a prompt is made of it
-// (chat_spell_images): U+FDD0, a code point Unicode keeps for a program's own
-// use, so no text that comes in has it — the words a dialect has for an image
-// may well be what somebody asks about.
-: s CHAT_IMAGE `﷐`
+// (chat_spell_images): a mark of this process's own, a random word between two
+// U+FDD0 (a code point Unicode keeps for a program's own use) — so no text that
+// comes in has it. The words a dialect has for an image may well be what
+// somebody asks about.
+@ __chat_mark0 → ( Locked String ) {
+    : String m ( string_from `﷐` )
+    ( string_push_str m ( string_data ( uuid_v4 ) ) )
+    ( string_push_str m `﷐` )
+    ^ ( locked_new [String] m )
+}
+
+: ( Locked String ) g_chat_mark ( __chat_mark0 )
+
+@ chat_image_mark → String { ^ ( locked_get [String] g_chat_mark ) }
 
 // `text` with its images as dialect `style` spells them.
 @ chat_spell_images i style String text → String {
-    ? < ( nurl_str_find ( string_data text ) CHAT_IMAGE ) 0 { ^ ( string_clone text ) } {}
-    ^ ( string_replace text CHAT_IMAGE ? == style CHAT_MISTRAL `[IMG]` `<|vision_start|><|image_pad|><|vision_end|>` )
+    : String mark ( chat_image_mark )
+    ? < ( nurl_str_find ( string_data text ) ( string_data mark ) ) 0 { ^ ( string_clone text ) } {}
+    ^ ( string_replace text ( string_data mark ) ? == style CHAT_MISTRAL `[IMG]` `<|vision_start|><|image_pad|><|vision_end|>` )
 }
 
 // The placeholders of the spelled text, in order: T for one an image stands
@@ -217,10 +230,11 @@ $ `deps/gguf/src/gguf.nu`
     : ( Vec b ) o ( vec_new [b] )
     : s pad ? == style CHAT_MISTRAL `[IMG]` `<|image_pad|>`
     : i np ( nurl_str_len pad )
-    : i nm ( nurl_str_len CHAT_IMAGE )
+    : String mark ( chat_image_mark )
+    : i nm ( string_len mark )
     : ( Slice u ) tv ( slice_of_str ( string_data text ) )
     : ( Slice u ) pv ( slice_of_str pad )
-    : ( Slice u ) mv ( slice_of_str CHAT_IMAGE )
+    : ( Slice u ) mv ( slice_of_str ( string_data mark ) )
     : i n ( slice_len [u] tv )
     : i p0 ( slice_byte pv 0 )
     : i m0 ( slice_byte mv 0 )
@@ -729,6 +743,7 @@ $ `deps/gguf/src/gguf.nu`
 @ __chat_mistral ( Vec ChatMsg ) msgs ChatOpts o → String {
     : ~ String out ( string_new )
     : i n ( vec_len [ChatMsg] msgs )
+    : String mark ( chat_image_mark )
     : ~ b set F
     : ~ b text F  // the run has text the next message's is set apart from
     : ~ i strip -1  // the assistant message whose trailing spaces go
@@ -757,9 +772,9 @@ $ `deps/gguf/src/gguf.nu`
             }
             ? first { ( string_push_str out `[INST]` ) } {}
             ? > ( string_len . m content ) 0 {
-                ? & text ! ( string_starts_with . m content CHAT_IMAGE ) { ( string_push_str out `\n\n` ) } {}
+                ? & text ! ( string_starts_with . m content ( string_data mark ) ) { ( string_push_str out `\n\n` ) } {}
                 ( string_push_str out ( __chat_text m ) )
-                = text ! ( string_ends_with . m content CHAT_IMAGE )
+                = text ! ( string_ends_with . m content ( string_data mark ) )
             } {}
             ? last { ( string_push_str out `[/INST]` ) } {}
         } {}
@@ -1533,7 +1548,7 @@ $ `deps/gguf/src/gguf.nu`
     ^ ( chat_spell_images style ( chat_render_marked style msgs o ) )
 }
 
-// … its images still marked (CHAT_IMAGE), for a caller that has them.
+// … its images still marked (chat_image_mark), for a caller that has them.
 @ chat_render_marked i style ( Vec ChatMsg ) msgs ChatOpts o → String {
     // (these templates write tools and their results themselves)
     ? == style CHAT_QWEN4 { ^ ( __chat_qwen4 msgs o ) } {}

@@ -868,7 +868,13 @@
   }
   function setSees(m) {
     var was = sees; sees = m.resident && m.resident === m.current && "sees" in m ? m.sees : null;
-    if (was !== sees && pending.length) drawPending();
+    if (was === sees) return;
+    drawPending(); g("chat").querySelectorAll(".msg.user .col").forEach(noteUnseen);
+  }
+  // … at a message of this browser's own chat, for the model there is now
+  function noteUnseen(col) {
+    var o = col.querySelector(".unseen"); if (o) o.remove();
+    var n = col.atts && apiCur === null ? unseen(col.atts) : null; if (n) col.appendChild(n);
   }
   function renderAtts(col, atts) {
     if (!atts || !atts.length) return;
@@ -954,7 +960,7 @@
   function userMsg(text, atts, id) {
     var c = addMsg("user"); if (id) c.parentNode.dataset.id = id;
     if (text) c.appendChild(el("div", "body", text));
-    renderAtts(c, atts);
+    renderAtts(c, atts); c.atts = atts; noteUnseen(c);
     scroll(true); return c;
   }
   function addActions(col, text, id) {
@@ -1013,7 +1019,7 @@
   function readOnly(on) { g("composer").classList.toggle("ro", on); }
   function leaveApi() {
     apiCur = null; apiVer = -1; clearTimeout(apiTimer); readOnly(false); drawApis();
-    remCur = null; remVer = -1; remMcp = null; remMcpTxt = ""; closeMcp(); clearTimeout(remTimer); g("composer").classList.remove("rem"); g("inp").placeholder = "Message the model…" + enterHint(); drawRems();
+    remCur = null; remVer = -1; remMcp = null; remMcpTxt = ""; closeMcp(); clearTimeout(remTimer); g("composer").classList.remove("rem"); g("inp").placeholder = "Message the model…" + enterHint(); drawRems(); drawPending();
   }
   async function openConv(id) {
     leaveApi();
@@ -1078,7 +1084,7 @@
     var sentFiles = pending.slice(), started = false;
     unpreview(sentFiles); pending = []; drawPending();
     g("inp").value = ""; grow();
-    var ucol = userMsg(text, atts), no = unseen(atts); if (no) ucol.appendChild(no);
+    var ucol = userMsg(text, atts);
     var col = addMsg("assistant");
     // (the reasoning gathers in a fold either way; the Think box decides
     // whether the fold starts open — a click opens or shuts it any time)
@@ -1320,7 +1326,7 @@
   }
   function openRem(id) {
     leaveApi();
-    cur = null; remCur = id; remVer = -1; remHead = null;
+    cur = null; remCur = id; remVer = -1; remHead = null; drawPending();
     g("chat").innerHTML = "<div id='empty'>loading…</div>";
     g("composer").classList.add("rem"); g("inp").placeholder = "Write to ncode…" + (coarse() ? "" : "  (Enter sends; it takes the message when it is free)");
     drawConvs(); drawRems(); setCtx(null); pollRem(); g("inp").focus();

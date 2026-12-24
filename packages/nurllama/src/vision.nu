@@ -911,7 +911,8 @@ $ `kernels.nu`
     : ~ b r T
     : ~ i k 0
     ~ < k ( vec_len [i] tis ) {
-        = r & r ?? ( gguf_tensor_at g ( vec_at [i] tis k ) ) { T t → ( __pix_plain t keep ) F → F }
+        // (and in the file the projector was opened by, not another part of it)
+        = r & r ?? ( gguf_tensor_at g ( vec_at [i] tis k ) ) { T t → & == . t part 0 ( __pix_plain t keep ) F → F }
         = k + k 1
     }
     ^ r

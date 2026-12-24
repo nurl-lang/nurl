@@ -93,6 +93,31 @@ $ `start.nu`
 $ `stdlib/std/term.nu`
 $ `stdlib/core/slice.nu`
 
+// A message's content for `chat-template`: a string, or an array of parts —
+// text, and anything else an image.
+@ __nl_content Json mo → String {
+    ?? ( json_obj_get mo `content` ) {
+        T cv → {
+            ? ( json_is_arr cv ) {
+                : String out ( string_new )
+                : ~ i k 0
+                ~ < k ( json_arr_len cv ) {
+                    ?? ( json_arr_get cv k ) {
+                        T p → {
+                            ? != 0 ( nurl_str_eq ( string_data ( __nl_jstr p `type` `` ) ) `text` ) { ( string_push_str out ( string_data ( __nl_jstr p `text` `` ) ) ) } { ( string_push_str out ( string_data ( chat_image_mark ) ) ) }
+                        }
+                        F → {}
+                    }
+                    = k + k 1
+                }
+                ^ out
+            } {}
+        }
+        F → {}
+    }
+    ^ ( __nl_jstr mo `content` `` )
+}
+
 // A string field of a JSON object, or `def`.
 @ __nl_jstr Json j s key s def → String {
     ?? ( json_obj_get j key ) {
@@ -1019,7 +1044,7 @@ $ `stdlib/core/slice.nu`
                                     // (the server's own spellings: developer is system, a
                                     // legacy function result a tool turn)
                                     = role ( _api_role_name role )
-                                    : String content ( __nl_jstr mo `content` `` )
+                                    : String content ( __nl_content mo )
                                     : ~ ChatMsg cm ( _api_chat_msg ( string_data role ) content mo `reasoning_content` )
                                     : String ce ( _oai_msg_calls mo cm )
                                     ? > ( string_len ce ) 0 { ^ ( __nl_err ce ) } {}
