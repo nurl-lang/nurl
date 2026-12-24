@@ -346,6 +346,10 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   that no store and load land on a loop's own dependency chain (ChaCha20's
   and BLAKE2b's state words). A read finds its value in a register, loads it
   back into one, or takes the home as a memory operand.
+- **Rare paths cost the common ones little.** How often a block runs is guessed
+  from the shape of the code: eight turns a loop, one in eight of them leaving
+  it, a way into a block with a call less than half as likely as one into a
+  block without. Every store and load is weighed by it.
 - **Cold paths cost the hot ones nothing.** A path that ends in `unreachable`
   (a bounds check's panic) counts neither as a read nor as a call to live
   through; what its call destroys is stored on that path. Elsewhere a value
@@ -357,7 +361,8 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   the loop only passes through wait in memory outside it. It starts with them
   in the registers they come to the loop in; only if the loop then moves them
   about does a third walk take the back edge's registers, and the way in does
-  the moving. Where two paths meet with different registers, the edge carries
+  the moving. Where paths meet with different registers, the block takes the
+  state that costs the other ways in least, and each edge carries
   the difference in the same parallel copy as its own moves.
 - **One store per value, or one per way out**: a home is written behind each
   write of its value or where the value is pushed out, whichever costs less by

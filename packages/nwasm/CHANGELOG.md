@@ -1,5 +1,33 @@
 # Changelog
 
+## [3.8.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **Tier 8's register allocator guesses how often each path is taken**
+  (AGORA-1718). It knew how deep in loops a record sits, so a call on a rare
+  path through a loop cost the common one its registers:
+  `payload_state_machine` kept its loop counter in memory for a call made in
+  1.4 % of the iterations. Now the shape of the code says how often a block
+  runs (loops, ways out of them, calls, cold paths), stores and loads are
+  weighed by it, and where paths meet, the block starts with the registers
+  that cost the other ways in least to match. A value a loop reads again
+  behind a call takes the register of one that only waits for the loop to end.
+
+  Instructions of generated code in the 25 benchmark rows against 3.7.0; every
+  row not named is within 1.5 %, none is above 1:
+
+  | | NURL | C | Rust |
+  | :-- | --: | --: | --: |
+  | payload_state_machine | 0.98 | 0.93 | 0.90 |
+  | captured_closure_queue | 0.97 | 1.00 | 0.96 |
+  | csv_table_pipeline | 1.00 | 0.99 | 0.97 |
+  | hash_join | 0.96 | 0.98 | 0.99 |
+  | dynamic_method_mix | 0.98 | 1.00 | 1.00 |
+  | geometric mean, all rows | 0.996 | 0.996 | 0.992 |
+
 ## [3.7.0] — 2026-12-24
 
 Requires NURL 0.106.0.
