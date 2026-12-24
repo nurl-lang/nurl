@@ -1,8 +1,8 @@
 # Changelog
 
-## [0.13.0] — unreleased
+## [0.13.0] — 2026-12-24
 
-Requires NURL 0.78.0.
+Requires NURL 0.105.0.
 
 ### Added
 
@@ -12,7 +12,7 @@ Requires NURL 0.78.0.
 
 - `LISTEN` as a query is refused on a session and in a transaction as well. What it would have brought was dropped in silence.
 
-## [0.12.0] — unreleased
+## [0.12.0] — 2026-12-24
 
 Requires NURL 0.105.0.
 

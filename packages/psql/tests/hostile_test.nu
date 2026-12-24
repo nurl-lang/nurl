@@ -518,7 +518,7 @@ $ `src/pg.nu`
     = . cfg port port
     = . cfg sslmode # PgSslMode PgSslRequire
     : ~ s how `nothing`
-    ?? ( pg_listen cfg [s | `jobs` ] ) {
+    ?? ( pg_listen cfg [s | `jobs`] ) {
         T made → {
             : ~ PgListener l made
             : ~ i k 0
