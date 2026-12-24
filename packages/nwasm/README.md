@@ -376,6 +376,12 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   carry, so a multi-word addition is `add`, `adc`. And bytes put together in
   reverse order, by any tree of shifts, rotates and masks, are a `bswap`: the
   pass follows each byte to the value it comes from.
+- **A `select` is a cmov or a branch** (`src/predict.nu`). A cmov waits for
+  its condition, a branch is predicted. In an innermost loop where the
+  condition hangs on a load the last turn's choice led to, as in a binary
+  search, the branch wins: two turns are timed both ways, by the rule LLVM has
+  for x86. So how long a `select` takes can depend on its condition, as it can
+  in a native program.
 - **Calls.** A tier-8 function with at most five parameters and one result
   gets a register entry (arguments in registers, the result in rax) beside
   the memory entry every other caller uses. Call sites are `call rel32`,
@@ -418,7 +424,7 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   function tier 8 declined and why; `NURL_NWASM_RJIT_TRACE=<fidx>` prints
   where every read and write of a function went and the moves, loads and
   stores between its records; `NURL_NWASM_MID=<mask>` leaves passes of the
-  middle end out (1 products, 2 loads, 4 carries, 16 byte order); `NURL_NWASM_PERFMAP=1` writes
+  middle end out (1 products, 2 loads, 4 carries, 8 selects as branches, 16 byte order); `NURL_NWASM_PERFMAP=1` writes
   `/tmp/perf-<pid>.map` so `perf` names JIT frames.
 
 ### Tier 7: the template JIT
@@ -509,6 +515,7 @@ src/module.nu   wasm binary decoder: byte cursor, LEB128, sections (incl. import
 src/interp.nu   the predecoder, the interpreter, the template JIT (tier 7) and the JIT runtime: control flow, integer + float ops, the WASI host calls
 src/rjit.nu     the register-allocating JIT (tier 8): liveness, webs, lowering, the x86-64 encoder
 src/ra.nu       its register allocator
+src/predict.nu  which selects it turns into a branch
 src/mid.nu      its middle end: 128-bit products, store-to-load forwarding, carries,
                 byte order
 src/main.nu     CLI: WASI command mode (run _start) and direct --invoke mode

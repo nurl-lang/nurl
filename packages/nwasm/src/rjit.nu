@@ -36,6 +36,7 @@
 $ `stdlib/core/vec.nu`
 $ `ra.nu`
 $ `mid.nu`
+$ `predict.nu`
 $ `simd.nu`
 $ `vec.nu`
 
@@ -130,6 +131,7 @@ $ `vec.nu`
     ( Vec i ) eq  // edges whose copies sit behind the function's code …
     ( Vec i ) eat  // … and the branch that leads to each
     ( Vec i ) wbase  // per web: 1 when it is the base of a scaled address (rbp and r13 cost an instruction there)
+    ( Vec i ) pred  // per record: 1 for a select that becomes a branch (predict.nu); empty when none does
     ( Vec i ) rvec  // per record × 2: a call's argument and result slots with a vector's low half, as masks
     Vx vx  // the vector instructions' encoder: temporaries xmm0, xmm1, 14 and 15
 }
@@ -198,10 +200,13 @@ $ `vec.nu`
 
 @ rjs_rv → i { ^ 38 }
 
-// what the current record's address adds to its offset: a constant base, which needs no register
-@ rjs_adisp → i { ^ 39 }
+// the record behind the selects the last branch decided (rj_e_pick)
+@ rjs_done → i { ^ 39 }
 
-@ rjs_nst → i { ^ 40 }
+// what the current record's address adds to its offset: a constant base, which needs no register
+@ rjs_adisp → i { ^ 40 }
+
+@ rjs_nst → i { ^ 41 }
 
 @ rj_get inout Rj c i k → i { ^ ( vec_at [i] . c st k ) }
 
@@ -2476,7 +2481,64 @@ $ `vec.nu`
     ( rj_ldg c t loc s 1 ) ( rj_cmov_rr c 1 cc reg t ) ( rj_tmp_off c t )
 }
 
+// is record r a select that branches (predict.nu)?
+@ rj_picks inout Rj c i r → b { ^ ? < r ( vec_len [i] . c pred ) == 1 ( vec_at [i] . c pred r ) F }
+
+// How many selects from record r on one branch decides: the ones behind it on
+// the same flags, `fsel` of them, as far as nothing sits between them.
+@ rj_picked inout Rj c i r i fsel → i {
+    : ~ i m 1
+    ~ & < m 4 & <= m fsel ( rj_picks c + r m ) {
+        : i q + r m
+        ? != ( vec_at [i] . c opo q ) ( vec_at [i] . c opo + q 1 ) { ^ m } {}
+        ? == 1 ( vec_at [i] . c wstore ( vec_at [i] . c dweb ( rj_dd c - q 1 0 ) ) ) { ^ m } {}
+        = m + m 1
+    }
+    ^ m
+}
+
+// the moves of one side (k: 0 the values of a true condition, 1 of a false
+// one) of the m selects from r; `count` only says how many there are
+@ rj_side inout Rj c i r i m i k b count → i {
+    : ~ i n 0
+    : ~ i q r
+    ~ < q + r m {
+        : i od ( rj_dd c q 0 )
+        : i o ( rj_u c q k )
+        : i dl ( rj_dloc c od )
+        : i sl ( rj_uloc c o )
+        ? & ( rj_dlive c od ) != ( rj_place dl ( rj_ds c od ) ) ( rj_place sl ( rj_us c o ) ) {
+            = n + n 1
+            ? ! count { ( rj_move c dl ( rj_ds c od ) sl ( rj_us c o ) ) } {}
+        } {}
+        = q + q 1
+    }
+    ^ n
+}
+
+// The m selects from r as a branch on cc: around the moves of one side when
+// the other has none, else a jump more behind the first.
+@ rj_e_pick inout Rj c i r i m i cc → v {
+    : i yes ( rj_side c r m 0 T )
+    : i no ( rj_side c r m 1 T )
+    ? & == yes 0 == no 0 { ^ v } {}
+    ( rj_b c | 112 ? == yes 0 cc ^^ cc 1 ) ( rj_b c 0 )  // jcc rel8
+    : i a ( rj_here c )
+    ? > yes 0 { : i _y ( rj_side c r m 0 F ) } {}
+    ? & > yes 0 > no 0 {
+        ( rj_b c 235 ) ( rj_b c 0 )  // jmp rel8
+        : i b0 ( rj_here c )
+        ( vec_put [u] . c buf - a 1 # u - b0 a )
+        : i _n ( rj_side c r m 1 F )
+        ( vec_put [u] . c buf - b0 1 # u - ( rj_here c ) b0 )
+        ^ v
+    } {}
+    ? > no 0 { : i _n ( rj_side c r m 1 F ) } {}
+    ( vec_put [u] . c buf - a 1 # u - ( rj_here c ) a )
+}
+
 @ rj_e_sel inout Rj c i r → v {
+    ? < r ( rj_get c ( rjs_done ) ) { ^ v } {}  // decided with the one in front of it
     : i ot ( rj_u c r 0 )
     : i of ( rj_u c r 1 )
     : i oc ( rj_u c r 2 )
@@ -2492,6 +2554,14 @@ $ `vec.nu`
         ? ! ( rj_dlive c od ) { ^ v } {}
         ( rj_testop c 0 ( rj_uloc c oc ) ( rj_us c oc ) )  // the condition is an i32
     }
+    ? ( rj_picks c r ) {
+        : i left ( rj_get c ( rjs_fsel ) )
+        : i m ( rj_picked c r left )
+        ( rj_set c ( rjs_fsel ) - left - m 1 )
+        ( rj_set c ( rjs_done ) + r m )
+        ( rj_e_pick c r m cc )
+        ^ v
+    } {}
     ? ! ( rj_dlive c od ) { ^ v } {}
     : i tl ( rj_uloc c ot )
     : i fl ( rj_uloc c of )
@@ -4371,7 +4441,7 @@ $ `vec.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vx_new 0 1 14 15 )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vx_new 0 1 14 15 )
     }
 }
 
@@ -4399,7 +4469,7 @@ $ `vec.nu`
     ( vec_clear [i] . c opo ) ( vec_clear [i] . c opk ) ( vec_clear [i] . c opx ) ( vec_clear [i] . c opy )
     ( vec_clear [i] . c opw ) ( vec_clear [i] . c fo ) ( vec_clear [i] . c fdl ) ( vec_clear [i] . c fds )
     ( vec_clear [i] . c fsl ) ( vec_clear [i] . c fss ) ( vec_clear [i] . c fw ) ( vec_clear [i] . c fearly )
-    ( vec_clear [i] . c eq ) ( vec_clear [i] . c eat ) ( vec_clear [i] . c wbase ) ( vec_clear [i] . c rvec )
+    ( vec_clear [i] . c eq ) ( vec_clear [i] . c eat ) ( vec_clear [i] . c wbase ) ( vec_clear [i] . c pred ) ( vec_clear [i] . c rvec )
     ( vx_clear . c vx )
     ( vec_extend [i] . c code code ) ( vec_extend [i] . c aux aux ) ( vec_extend [i] . c kv kv ) ( vec_extend [i] . c ltype ltype )
     : ~ i k 0
@@ -4516,6 +4586,7 @@ $ `vec.nu`
     ( rj_facts c )
     ( rj_sens c )
     ( rj_zx c )
+    ? == 0 & g_rjmid 8 { ( pr_run c ) } {}
     ( ra_run c a )
     ? == fidx g_rjtrace { ( ra_trace c ) } {}
     ( rj_emit c )

@@ -1,5 +1,26 @@
 # Changelog
 
+## [3.12.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **A `select` whose condition comes late is a branch** (AGORA-1722,
+  `src/predict.nu`). A cmov waits for its condition. In a binary search the
+  condition is the load at the address the last select chose, so every turn
+  waited for a load; a branch is predicted, and the next load starts at once.
+  Wasm gives a compiler no choice but `select`, so tier 8 decides: it times
+  two turns of an innermost loop with every select waiting and with every one
+  predicted, and branches where that shortens the path and the condition comes
+  a quarter of a misprediction behind the values. It is the rule LLVM has for
+  x86. Selects behind it on the same condition share the branch.
+
+  User time against 3.11.0 at ten times the work, least of eleven runs:
+  binary_search 0.91 (NURL), 0.99 (C), 0.80 (Rust). No other benchmark row
+  runs such a loop.
+- `NURL_NWASM_MID=8` keeps every select a cmov, for comparison.
+
 ## [3.11.0] — 2026-12-24
 
 Requires NURL 0.106.0.
