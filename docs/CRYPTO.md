@@ -41,7 +41,7 @@ Sources live in `stdlib/std/` (with JWT and SSH protocol helpers in `stdlib/ext/
 | CSR | `csr` | PKCS#10 (RFC 2986) parser, generator (ECDSA P-256, Ed25519), self-signature verifier (ECDSA P-256, Ed25519, RSA, ML-DSA), and CA certificate issuance |
 | JWT & SSH | `ext/jwt`, `ext/http_jwt`, `ssh`, `ext/ssh_ed25519` | HS256, EdDSA (Ed25519), ES256 (ECDSA P-256 + SHA-256, RFC 7518 §3.1), HTTP bearer-auth middleware, OpenSSH key/signature handling |
 | ACME | `ext/acme` | certificates from a CA such as Let's Encrypt (RFC 8555): account, order, http-01, finalize with a P-256 CSR, the PEM chain; flattened JWS signed ES256; renewal in the CA's ARI window (RFC 9773) or at two thirds of the life; `x509_gen`'s `ec_p256_key_new` / `ec_p256_key_pem` make and keep its keys |
-| TLS | `tls` (client, 1.3 + 1.2 fallback), `tls_server` (1.3) | record layer, key schedule, handshake; the client offers `X25519MLKEM768` first |
+| TLS | `tls` (client, 1.3 + 1.2 fallback), `tls_server` (1.3), `tls_ident` (certificate + key of either side) | record layer, key schedule, handshake; the client offers `X25519MLKEM768` first |
 | Randomness | `random` (CSPRNG), `rng` (xoshiro256\*\*, **not** crypto) | |
 | Constant-time | `subtle` | length-independent secret comparison |
 
@@ -203,7 +203,14 @@ TLS 1.2-ECDHE-AEAD fallback on the client. The protocol-level controls:
 - **Verify-full by default.** `tls_connect` checks the CertificateVerify
   signature against the leaf key, the full certificate chain, the hostname,
   and the validity window, and closes the connection (`TlsBadCert`) on any
-  failure. The non-verifying path is a separately-named opt-in.
+  failure. The non-verifying path is a separately-named opt-in. A `TlsClient`
+  (`tls_client_new`) starts from the same defaults and changes them by name:
+  roots of its own, the chain without the host name, no check.
+- **Client certificates.** A client with an identity answers a
+  CertificateRequest with its chain and a CertificateVerify over the
+  transcript, in TLS 1.3 and 1.2, once the server's own certificate has
+  passed the check, and when the server lists its signature scheme;
+  otherwise with an empty Certificate. The server side does not ask for one.
 - **Key schedule.** HKDF-Expand-Label / Derive-Secret per RFC 8446, with
   handshake and application traffic secrets correctly separated and transcript
   hashes taken at the right message boundaries. The Finished MAC is verified in
@@ -227,7 +234,8 @@ TLS 1.2-ECDHE-AEAD fallback on the client. The protocol-level controls:
 `x509.nu` is a focused DER parser; `tls_verify.nu` is the chain-validation
 policy. Trust anchors come from the system bundle
 (`/etc/ssl/certs/ca-certificates.crt`, then `/etc/pki/tls/certs/ca-bundle.crt`,
-then `/etc/ssl/cert.pem`). Enforced:
+then `/etc/ssl/cert.pem`), or from the program (`tls_roots_pem`), which then
+replaces the system's. Enforced:
 
 - **Chain signatures** — each certificate is verified against the next cert's
   key, up to a trusted root.
