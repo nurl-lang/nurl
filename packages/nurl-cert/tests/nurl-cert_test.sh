@@ -3003,6 +3003,13 @@ for v in arc_swap arc_swap_clo; do
 done
 if [ "$swbad" = 0 ]; then ok "an unsafe function that replaces an Arc's payload, itself or through a closure: no stub (AGORA-1738)"
 else bad "an unsafe function that replaces an Arc's payload (AGORA-1738)"; head -2 "$NC/arc_swap.out" "$NC/arc_swap_clo.out"; fi
+# (AGORA-1644) What a scalar instruction answers has no value in the model of
+# what a program computes: `fmodel` says so, and writes no model that names it
+NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$ROOT/tools/ncore/certify/scalar_instructions.nu" > "$NC/si.core" 2> /dev/null
+"$C" fmodel "$NC/si.core" > "$NC/si.lean" 2> "$NC/si.err"; sic=$?
+if [ "$sic" = 2 ] && grep -q "^unsupported: bits: nurl_[a-z]* (values)" "$NC/si.err"; then
+    ok "a scalar instruction: no model of its value, said so (AGORA-1644)"
+else bad "a scalar instruction in the values mode (AGORA-1644, exit $sic)"; head -2 "$NC/si.err"; fi
 # (AGORA-1758) A slice of numbers handed back that `rviews` names a parameter
 # of: a lent slice of it. Read while the parameter stands: a certificate, the
 # library's window assumed; read after what it views changed: refused

@@ -6170,6 +6170,8 @@ $ `marks.nu`
         // (`__ffi_text_ar`): as `nurl_str_to_int`, its text read, checked
         // live, then a number the model does not track; bound to other
         // than a number, it is no such call
+        // (what it answers has no value in the model of what a program computes)
+        ? g_tl_vals { ^ @ !String String { F ( __u m p ( string_data ( __f1 `% (values)` f ) ) ) } } {}
         ? == off 2 {
             ? ! ( __int_ty ( __vtyd m p ( __pint ( __rw m t r 0 1 ) ) `` ) ) {
                 ^ @ !String String { F ( __u m p ( string_data ( __f1 `a foreign function of a text (%) bound to other than a number` f ) ) ) }
@@ -6195,6 +6197,8 @@ $ `marks.nu`
         // number the model does not track. Handed anything but numbers (a
         // literal, or a variable of a number type), or bound to other than
         // a number, it is no such call.
+        // (what it answers has no value in the model of what a program computes)
+        ? g_tl_vals { ^ @ !String String { F ( __u m p ( string_data ( __f1 `% (values)` f ) ) ) } } {}
         : ~ i j 0
         ~ < j n {
             : s o ( __opw m t r off 3 n j )
