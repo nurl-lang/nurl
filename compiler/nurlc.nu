@@ -10494,7 +10494,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     = g_ret_cc -1
     = g_ret_sup -1
     = g_ret_gate 0
-    ? && && ( __eng_says_returns ) ( __is_hown_ty ( nurl_get_last_type ) ) ! ( mem_is_slice_ty ( nurl_get_last_type ) ) {
+    ? && ( __eng_says_returns ) ( __is_hown_ty ( nurl_get_last_type ) ) {
         = g_ret_sites + g_ret_sites 1
         = g_ret_gate g_ret_sites
         ( nurl_sym_set_deep syms `__fn_ret_asks__` `1` )
@@ -12381,7 +12381,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // (Not one owned only where this function takes the parameters it lends
     // over, __aw_sinkbit: what it hands back is still the caller's value.)
     ? & ! ( seq hbit `false` ) ! __aw_sinkbit { ( nurl_sym_set_deep syms `__fn_ret_fresh__` `1` ) } {}
-    : b __rs_done | | | | | ret_name_copied ret_field_copy ret_call_copied ret_pl_copied ret_slice_taken | != 0 ( nurl_str_len ret_pl_taken ) != 0 __ret_bcopy
+    : b __rs_done | | | | ret_name_copied ret_field_copy ret_call_copied ret_pl_copied | != 0 ( nurl_str_len ret_pl_taken ) != 0 __ret_bcopy
     : s __rs_told ( nurl_str_cat hbit `` )
     = val ( mem_ret_settle syms cg lt val hbit __rs_done )
     : s __rs_bit ( nurl_sym_get syms `__ret_bit__` )
@@ -34246,7 +34246,6 @@ unsafe @ eng_print_types → v {
     ? | | ! ( __eng_answers_for f ) ( ef_is_closure f ) != ( sm_word sm SM_STATE ) 1 { ^ 0 } {}
     : i rt ( ef_at f EF_RET )
     ? | == rt 0 ! ( et_owning ( et_of rt ) ) { ^ 0 } {}
-    ? ( __et_is_slice_val ( et_of rt ) ) { ^ 0 } {}
     : i res ( sm_word sm SM_RES )
     ? == res RES_OWN { ^ 1 } {}
     ? != res RES_LENT { ^ 0 } {}
@@ -59614,7 +59613,7 @@ unsafe @ __is_fall_value_stmt i lex i syms i tt → b {
     // AGORA-1577.)
     ? | == tt TT_QUEST == tt TT_QUESTQUEST {
         : s rty ( nurl_llty ( nurl_sym_get syms `__fn_ret_ty__` ) )
-        ? ! | ( __nc_drop_ty rty ) & ( __is_hown_ty rty ) ! ( mem_is_slice_ty rty ) { ^ F } {}
+        ? ! | ( __nc_drop_ty rty ) ( __is_hown_ty rty ) { ^ F } {}
         ^ ( __fall_join_is_tail lex syms )
     } {}
     ? & & & & != tt TT_LPAREN != tt TT_DOT != tt TT_AT != tt TT_LBRACE != tt TT_BACKSLASH { ^ F } {}
@@ -62672,7 +62671,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // (Copied where the function takes the parameter over: mem_ret_settle.)
     ? && == 0 g_bck_closure_depth ! ( bck_unsafe_ctx ) {
         : s rty ( nurl_sym_get syms `__fn_ret_ty__` )
-        ? && && ( __is_hown_ty rty ) ! ( mem_is_slice_ty rty ) ( __clone_supported rty syms ) { ^ v } {}
+        ? && ( __is_hown_ty rty ) ( __clone_supported rty syms ) { ^ v } {}
     } {}
     ~ != 0 ( nurl_str_len rest ) {
         : i nl ( nurl_str_find rest `\n` )
@@ -132171,11 +132170,6 @@ unsafe @ __jpb_note i cg s up s bit → v {
 @ mem_blk_value_own i syms i cg s val i tt s tv i depth s old_user s old_structs s old_slices → s {
     : s ty ( nurl_get_last_type )
     ? | == 0 g_auto_drop_strings ( mem_arm_drop_safe ty ) { ^ ( nurl_str_cat val `` ) } {}
-    ? ( mem_is_slice_ty ty ) {
-        ? != 0 ( nurl_sym_len syms `__last_slice_owned__` ) { ^ ( nurl_str_cat val ` true` ) } {}
-        : s sb ( __arm_slice_bit syms cg tt ty )
-        ^ ( nurl_str_cat3 val ` ` ? == 0 ( nurl_str_len sb ) `false` sb )
-    } {}
     // (…nor of a type no bit answers for: a closure is told by its value,
     // __clo_temp_owner.)
     ? ! | ( __is_handle_ty ( __udrop_regty ty ) ) ( __nc_drop_ty ty ) { ^ ( nurl_str_cat val `` ) } {}
