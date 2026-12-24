@@ -312,6 +312,83 @@ $ `src/pg.nu`
     ^ out
 }
 
+// A listener whose server sends `what` after the LISTEN and then says nothing
+// more, and what two waits came to. `answers`: it answers when it is asked
+// whether it is there, once.
+@ listens ( Vec u ) what b answers → String {
+    : ( Vec u ) hello ( vec_new [u] )
+    ( auth hello 0 `` ) ( ready hello )
+    : ( Vec u ) taken ( vec_new [u] )
+    : i tag ( pgw_begin taken 67 )
+    ( pgw_put_cstr taken `LISTEN` )
+    ( pgw_end taken tag )
+    ( ready taken )
+    ( bytes_extend_bytes taken what )
+    : ( Vec u ) empty ( vec_new [u] )
+    ( msg empty 73 `` ) ( ready empty )
+    : String out ( string_new )
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ out } }
+    : i port ( port_of l )
+    : Atomic over ( atomic_new 0 )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( tcp_accept l ) {
+            T c → {
+                ( play c hello ) ( play c taken )
+                ? answers { ( play c empty ) } {}
+                ~ == ( atomic_load over ) 0 { ( sleep_ms 5 ) }
+            }
+            F _ → {}
+        }
+    } ) { T x → x F _ → { ^ out } }
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `127.0.0.1` )
+    = . cfg port port
+    = . cfg sslmode # PgSslMode PgSslDisable
+    ?? ( pg_listen cfg [s | `a`] ) {
+        T l0 → {
+            : ~ PgListener q l0
+            = . q idle_ms 100
+            : ~ i k 0
+            ~ < k 2 {
+                // (A connection that is given up is not to be made again.)
+                ? == k 1 { = . . q cfg port 1 } {}
+                ?? ( pg_wait q 5000 ) {
+                    T ev → { ( string_push_str out ?? ev { PgNotify _ → `note ` PgMissed → `missed ` PgQuiet → `quiet ` } ) }
+                    F e → { ( string_push_str out ( pg_err_name e ) ) ( string_push_str out ` ` ) }
+                }
+                = k + k 1
+            }
+        }
+        F e → { ( string_push_str out ( pg_err_name e ) ) }
+    }
+    ( atomic_store over 1 )
+    ( thread_join th )
+    ^ out
+}
+
+@ stray → ( Vec u ) { : ( Vec u ) out ( vec_new [u] ) ( msg out 68 `xx` ) ^ out }
+
+// A NotificationResponse whose body, after the process, is `rest`.
+@ note_msg s rest i zeros → ( Vec u ) {
+    : ( Vec u ) out ( vec_new [u] )
+    : i at ( pgw_begin out 65 )
+    ( pgw_put32 out 7 )
+    ( pgw_put_raw out rest )
+    : ~ i k 0
+    ~ < k zeros { ( vec_push [u] out # u 0 ) = k + k 1 }
+    ( pgw_end out at )
+    ^ out
+}
+
+// It ended with the connection given up, after `least` milliseconds or later:
+// 100 of silence before it is asked and 100 for the answer, and 100 more when
+// an answer came.
+@ heard_as s name sink ( Vec u ) what b answers i least → v {
+    : i t0 ( monotonic_ms )
+    : String got ( listens what answers )
+    ( ok name & ( is ( string_data got ) `missed PgConnFail ` ) >= - ( monotonic_ms ) t0 least )
+}
+
 // The server's end of a connection, for std/tls to run over: that way a test
 // has the TlsConn, which can change its key.
 : Wire { ( Locked TcpConn ) c }
@@ -395,6 +472,63 @@ $ `src/pg.nu`
             ( pg_set_stop s ( pg_stop_new ) )
             ?? ( pg_script s `` ) { T _ → {} F e → { = how ( pg_err_name e ) } }
             ?? ( pg_script s `` ) { T _ → {} F e → { = how ( pg_err_name e ) } }
+        }
+        F e → { = how ( pg_err_name e ) }
+    }
+    ( thread_join th )
+    ^ how
+}
+
+// The same while a listener waits: a notification comes after the new key.
+@ heard_after_new_key → s {
+    : X509SelfSigned cert ( x509_selfsigned_p256 `localhost` 1 )
+    : ( Arc TlsIdent ) id ?? ( tls_ident_pem ( string_clone . cert cert_pem ) ( string_clone . cert key_pem ) ) { T x → x F _ → { ^ `no identity` } }
+    : ( Vec u ) hello ( vec_new [u] )
+    ( auth hello 0 `` ) ( ready hello )
+    : ( Vec u ) empty ( vec_new [u] )
+    ( msg empty 73 `` ) ( ready empty )
+    : ( Vec u ) note ( vec_new [u] )
+    : i at ( pgw_begin note 65 )
+    ( pgw_put32 note 7 ) ( pgw_put_cstr note `jobs` ) ( pgw_put_cstr note `42` )
+    ( pgw_end note at )
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ `no listener` } }
+    : i port ( port_of l )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( tcp_accept l ) {
+            T c → {
+                ( play c ( bytes_from_str `S` ) )
+                ?? ( tls_accept_over ( dyn TlsTransport @ Wire { ( locked_new [TcpConn] c ) } ) id ( vec_new [u] ) ) {
+                    T t → {
+                        ( tls_play t hello )
+                        ( tls_play t empty )
+                        ?? ( tls_key_update t T ) { T _ → {} F _ → {} }
+                        ( sleep_ms 100 )
+                        ?? ( tls_server_write t note ) { T _ → {} F _ → {} }
+                        : ( Vec u ) got ( vec_new [u] )
+                        ?? ( tls_server_read_into t got 4096 ) { T _ → {} F _ → {} }
+                    }
+                    F _ → {}
+                }
+            }
+            F _ → {}
+        }
+    } ) { T x → x F _ → { ^ `no thread` } }
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `127.0.0.1` )
+    = . cfg port port
+    = . cfg sslmode # PgSslMode PgSslRequire
+    : ~ s how `nothing`
+    ?? ( pg_listen cfg [s | `jobs`] ) {
+        T made → {
+            : ~ PgListener l made
+            : ~ i k 0
+            ~ < k 2 {
+                ?? ( pg_wait l 2000 ) {
+                    T ev → ?? ev { PgNotify _ → { = how `heard` } PgMissed → {} PgQuiet → {} }
+                    F e → { = how ( pg_err_name e ) }
+                }
+                = k + k 1
+            }
         }
         F e → { = how ( pg_err_name e ) }
     }
@@ -518,7 +652,14 @@ $ `src/pg.nu`
     ( ok `copy out: a server that goes on sending is given up` != & which 1 0 )
     ( ok `copy in: its end is never answered` != & which 2 0 )
     ( ok `copy out: the cancel requests take their time` != & which 4 0 )
+    ( ok `TLS: a new key while a listener waits` ( is ( heard_after_new_key ) `heard` ) )
     ( ok `TLS: a new key in the middle of a query` ( is ( new_key ) `both answered` ) )
+    ( heard_as `listen: a server gone without a word` ( vec_new [u] ) F 200 )
+    ( heard_as `listen: one that says it is there, and is then gone` ( vec_new [u] ) T 300 )
+    ( heard_as `listen: a notification without its payload` ( note_msg `a` 1 ) F 0 )
+    ( heard_as `listen: …with nothing in it` ( note_msg `` 0 ) F 0 )
+    ( heard_as `listen: …with more than it has` ( note_msg `a` 3 ) F 0 )
+    ( heard_as `listen: rows that nobody asked for` ( stray ) F 0 )
     ( ok `cancel: taken, and the query ends` ( is ( string_data ( cut_short 0 ) ) `PgTimeout safe, goes on` ) )
     ( ok `cancel: taken, and the query does not end` ( is ( string_data ( cut_short 1 ) ) `PgTimeout unknown, PgConnFail` ) )
     ( ok `cancel: perhaps still on its way, so nothing follows` ( is ( string_data ( cut_short 2 ) ) `PgTimeout safe, PgConnFail` ) )
