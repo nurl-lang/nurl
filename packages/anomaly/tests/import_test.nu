@@ -166,10 +166,23 @@ $ `src/dynamic.nu`
     ( check & ( has_key odd 0 `a` ) ( has_key odd 0 `c` ) `json: a member whose name holds a zero byte is kept` )
 
     // Each name ends at its first zero byte, at every depth, and nothing else
-    // of the text changes: two members with one name are two still.
+    // of the text changes: two members with one name are two still, and a
+    // value keeps its bytes.
     ( check ( parses_to `{"v":{"a":1,"a":2},"t":"\\u0000"}` `{"v":{"a":1,"a":2},"t":"\\u0000"}` ) `json: a value with a zero byte changes no name` )
     ( check ( parses_to `{"v":{"a":1,"a":2},"x\\u0000y":0}` `{"v":{"a":1,"a":2},"x":0}` ) `json: a cut name leaves the members beside it` )
-    ( check ( parses_to `{"v":[{"x\\u0000y":1,"x":2,"":3}]}` `{"v":[{"x":1,"x":2,"":3}]}` ) `json: names are cut at every depth` )
+    ( check ( parses_to `{"v":[{"\\"x\\\\u0000\\u0000y\\"\\u0000" : 1,"x":2,"\\u0000":3}]}` `{"v":[{"\\"x\\\\u0000":1,"x":2,"":3}]}` ) `json: names are cut at every depth` )
+    : String raw ( string_from `{"x\\u0000":0,"v":"` )
+    ( string_push_char raw 255 )
+    ( string_push_str raw `"}` )
+    ?? ( an_json_parse ( string_data raw ) ) {
+        T j → {
+            ?? ( json_obj_get j `v` ) {
+                T v → { : s x ( json_as_str v ) ( check & == ( nurl_str_len x ) 1 == ( nurl_str_get x 0 ) 255 `json: a value keeps its bytes` ) }
+                F → ( check F `json: a value keeps its bytes` )
+            }
+        }
+        F _ → ( check F `json: a value keeps its bytes` )
+    }
 
     // Of members with one name the first counts, a null too.
     : ImportParse twice ( import_parse `[{"a":1,"a":2,"b":null,"b":2,"c":"-","c":3}]` `json` )
