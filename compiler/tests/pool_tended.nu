@@ -99,17 +99,20 @@ $ `stdlib/std/time.nu`
     : Atomic drops ( atomic_new 0 )
     : Atomic probes ( atomic_new 0 )
     : Atomic out ( atomic_new 0 )
+    : Atomic gate ( atomic_new 0 )
     : ( Pool Res PoolErr ) p ( tended made drops probes @ PoolCfg { 0 4 0 0 } @ PoolCare { -1 0 } )
     ( two p )
     : ~ i k 0
     ~ < k 3 {
         ( spawn_or_thread fiber \ → v {
-            ?? ( pool_get [Res PoolErr] p ) { T g → { : i _o ( atomic_add out 1 ) ( sleep_ms 60 ) } F _ → {} }
+            ?? ( pool_get [Res PoolErr] p ) { T g → { : i _o ( atomic_add out 1 ) ~ == ( atomic_load gate ) 0 { ( sleep_ms 1 ) } } F _ → {} }
         } )
         = k + k 1
     }
-    ~ < ( atomic_load out ) 3 { ( sleep_ms 1 ) }
+    : ~ i waited 0
+    ~ & < ( atomic_load out ) 3 < waited 10000 { ( sleep_ms 1 ) = waited + waited 1 }
     ( say `three are out: not in time` ! ( pool_drain [Res PoolErr] p 5 ) )
+    ( atomic_store gate 1 )
     ( say `closed meanwhile` == ( take p ) -1 )
     ( say `…and with time, all are back` ( pool_drain [Res PoolErr] p 5000 ) )
     ( say `every one dropped` == ( atomic_load drops ) ( atomic_load made ) )
@@ -120,10 +123,56 @@ $ `stdlib/std/time.nu`
     ? fiber { ( spawn f ) } { ?? ( thread_spawn f ) { T t → ( thread_detach t ) F _ → {} } }
 }
 
+// Slow to make and slow to drop: what the pool answers for in the meantime.
+: Slow { Atomic drops }
+
+% Drop Slow {
+    @ drop Slow r → v { ( sleep_ms 60 ) : i _d ( atomic_add . r drops 1 ) }
+}
+
+@ slowly → v {
+    : Atomic drops ( atomic_new 0 )
+    : Atomic making ( atomic_new 0 )
+    : ( Pool Slow PoolErr ) p ( pool_new [Slow PoolErr]
+    \ → !Slow PoolErr { : i _m ( atomic_add making 1 ) ( sleep_ms 60 ) ^ @ !Slow PoolErr { T @ Slow { drops } } }
+    \ Slow r → b { ^ T }
+    @ PoolCfg { 1 2 0 0 }
+    # PoolErr PoolTimeout
+    # PoolErr PoolClosed )
+    // Closed while pool_fill makes one.
+    : Thread th ?? ( thread_spawn \ → v { ?? ( pool_fill [Slow PoolErr] p ) { T _ → {} F _ → {} } } ) { T x → x F _ → { ( say `a thread` F ) ^ } }
+    : ~ i waited 0
+    ~ & == ( atomic_load making ) 0 < waited 10000 { ( sleep_ms 1 ) = waited + waited 1 }
+    ( say `closed while one is made: drained` ( pool_drain [Slow PoolErr] p 10000 ) )
+    ( say `…and it is dropped by then` == ( atomic_load drops ) 1 )
+    ( thread_join th )
+}
+
+@ returning → v {
+    : Atomic drops ( atomic_new 0 )
+    : Atomic out ( atomic_new 0 )
+    : ( Pool Slow PoolErr ) p ( pool_new [Slow PoolErr]
+    \ → !Slow PoolErr { ^ @ !Slow PoolErr { T @ Slow { drops } } }
+    \ Slow r → b { ^ T }
+    @ PoolCfg { 0 1 0 0 }
+    # PoolErr PoolTimeout
+    # PoolErr PoolClosed )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( pool_get [Slow PoolErr] p ) { T g → { ( atomic_store out 1 ) ( sleep_ms 30 ) } F _ → {} }
+    } ) { T x → x F _ → { ( say `a thread` F ) ^ } }
+    : ~ i waited 0
+    ~ & == ( atomic_load out ) 0 < waited 10000 { ( sleep_ms 1 ) = waited + waited 1 }
+    ( say `the last one comes back: drained` ( pool_drain [Slow PoolErr] p 10000 ) )
+    ( say `…when it is dropped, not before` == ( atomic_load drops ) 1 )
+    ( thread_join th )
+}
+
 @ main → i {
     ( probing )
     ( ageing )
     ( draining F )
+    ( slowly )
+    ( returning )
     ( runtime_init 2 )
     ( spawn \ → v { ( draining T ) } )
     ( runtime_run )

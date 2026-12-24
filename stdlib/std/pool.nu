@@ -160,21 +160,30 @@ $ `stdlib/std/time.nu`
 
 @ __pool_now → i { ^ / ( monotonic_ns ) 1000000 }
 
-// A place reserved in `live` while the caller's `make` runs, unlocked: the
-// record is a binding of the reserving frame, so a `make` that panics under
-// a `recover` finds it in the journal, and its drop gives the place back
-// and wakes a waiter — as a `make` that answers with an error does. Once the
-// resource is made, the place is the resource's and the record is
-// forgotten (AGORA-1085: the place was kept for good, and the pool's
-// capacity shrank by one at every such panic).
-: PoolSlot [A E] { * ( PoolImpl A E ) p }
+// `n` places counted in `live` that this frame answers for: the one reserved
+// while the caller's `make` runs, unlocked, or those of resources that are being
+// dropped. The record is a binding of the frame, so a `make` or a drop that
+// panics under a `recover` finds it in the journal, and its drop gives the places
+// back and wakes as many waiters. Once a resource is made, the place is the
+// resource's and the record is forgotten (AGORA-1085: the place was kept for
+// good, and the pool's capacity shrank by one at every such panic).
+: PoolSlot [A E] { * ( PoolImpl A E ) p i n }
 
 @ PoolSlot_drop [A E] sink ( PoolSlot A E ) s → v {
     : *( PoolImpl A E ) p . s p
     ( mutex_lock . p m )
-    = . p live - . p live 1
-    ( __pool_wake_one [A E] p )
+    = . p live - . p live . s n
+    : ~ i k 0
+    ~ < k . s n { ( __pool_wake_one [A E] p ) = k + k 1 }
     ( mutex_unlock . p m )
+}
+
+// Drop resources that left the pool, no lock held (it may do I/O). Their places
+// are free once they are gone, not before: `live` counts what exists.
+@ __pool_bury [A E] * ( PoolImpl A E ) p ( Vec A ) dead → v {
+    ? == ( vec_len [A] dead ) 0 { ^ } {}
+    : ~ ( PoolSlot A E ) places @ ( PoolSlot A E ) { p ( vec_len [A] dead ) }
+    ( vec_clear [A] dead )
 }
 
 // A resource comes to rest on top of the idle stack. Lock held.
@@ -184,12 +193,11 @@ $ `stdlib/std/time.nu`
     ( vec_push [i] . p since ( __pool_now ) )
 }
 
-// When a resource made now is too old. Lock not needed: the count only
-// spreads them.
-@ __pool_dies [A E] * ( PoolImpl A E ) p → i {
+// When the `nth` resource, made now, is too old.
+@ __pool_dies [A E] * ( PoolImpl A E ) p i nth → i {
     : i age . . p care age_ms
     ? <= age 0 { ^ 0 } {}
-    : i k % . p made 8
+    : i k % nth 8
     ^ - + ( __pool_now ) age / * / age 8 k 8
 }
 
@@ -243,7 +251,7 @@ $ `stdlib/std/time.nu`
 @ __pool_take_expired [A E] * ( PoolImpl A E ) p i now ( Vec A ) dead → v {
     : i ttl . . p cfg idle_ms
     ? <= ttl 0 { ^ } {}
-    ~ & > ( vec_len [A] . p idle ) 0 > . p live . . p cfg min {
+    ~ & > ( vec_len [A] . p idle ) 0 > - . p live ( vec_len [A] dead ) . . p cfg min {
         ? <= - now ( vec_at [i] . p since 0 ) ttl { break } {}
         ( __pool_take_out [A E] p 0 dead )
     }
@@ -257,9 +265,6 @@ $ `stdlib/std/time.nu`
         T x → { ( vec_push [A] dead x ) }
         F → {}
     }
-    = . p live - . p live 1
-    // (A place to make one opened: a waiter may want it.)
-    ( __pool_wake_one [A E] p )
 }
 
 // The idle ones that are too old go to `dead`, however few are left. Lock held.
@@ -325,6 +330,12 @@ $ `stdlib/std/time.nu`
         : i now ( __pool_now )
         ( __pool_take_expired [A E] p now dead )
         ( __pool_take_old [A E] p now dead )
+        ? > ( vec_len [A] dead ) 0 {
+            ( mutex_unlock . p m )
+            ( __pool_bury [A E] p dead )
+            ( mutex_lock . p m )
+            continue
+        } {}
         ?? ( vec_pop [A] . p idle ) {
             T x → {
                 : i since ?? ( vec_pop [i] . p since ) { T t → t F → now }
@@ -336,7 +347,7 @@ $ `stdlib/std/time.nu`
                 // It lay there for long: look at it first. (A checkout by
                 // now, so a probe that panics gives its place back.)
                 : ( @ b A ) look . p probe
-                ? ( look . g val ) { ^ @ !( Pooled A E ) E { T g } } {}
+                ? & ( look . g val ) | == dies 0 < ( __pool_now ) dies { ^ @ !( Pooled A E ) E { T g } } {}
                 ( pool_discard [A E] g )
                 ( mutex_lock . p m )
                 continue
@@ -347,13 +358,14 @@ $ `stdlib/std/time.nu`
             // Reserve the place, then make the resource unlocked.
             = . p live + . p live 1
             = . p made + . p made 1
+            : i nth . p made
             ( mutex_unlock . p m )
-            : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p }
+            : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p 1 }
             : ( @ !A E ) mk . p make
             ?? ( mk ) {
                 T x → {
                     ( mem_forget slot )
-                    ^ @ !( Pooled A E ) E { T @ ( Pooled A E ) { ( shared_clone [( PoolImpl A E )] . pool ctl ) x ( __pool_dies [A E] p ) } }
+                    ^ @ !( Pooled A E ) E { T @ ( Pooled A E ) { ( shared_clone [( PoolImpl A E )] . pool ctl ) x ( __pool_dies [A E] p nth ) } }
                 }
                 // (the place goes back with slot's drop)
                 F e → { ^ @ !( Pooled A E ) E { F e } }
@@ -405,19 +417,21 @@ $ `stdlib/std/time.nu`
     // §6.5) — a copy the borrower kept of what pooled_get lent.
     ( mem_send_check [A] x `pool return` )
     : *( PoolImpl A E ) p ( shared_ptr [( PoolImpl A E )] sh )
-    : ~ b keep & ! gone | == dies 0 < ( __pool_now ) dies
+    : ~ b keep ! gone
     ? keep {
         : ( @ b A ) ck . p check
         = keep ( ck x )
     } {}
     ( mutex_lock . p m )
-    ? & keep ! . p closed {
+    ? & & keep ! . p closed | == dies 0 < ( __pool_now ) dies {
         ( __pool_push_idle [A E] p x dies )
+        ( __pool_wake_one [A E] p )
+        ( mutex_unlock . p m )
     } {
-        = . p live - . p live 1
+        ( mutex_unlock . p m )
+        : ~ ( PoolSlot A E ) place @ ( PoolSlot A E ) { p 1 }
+        { : A last x }
     }
-    ( __pool_wake_one [A E] p )
-    ( mutex_unlock . p m )
 }
 
 // Make resources until `min` are alive (a warm start). The first
@@ -432,14 +446,21 @@ $ `stdlib/std/time.nu`
         } {}
         = . p live + . p live 1
         = . p made + . p made 1
+        : i nth . p made
         ( mutex_unlock . p m )
-        : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p }
+        : ~ ( PoolSlot A E ) slot @ ( PoolSlot A E ) { p 1 }
         : ( @ !A E ) mk . p make
         ?? ( mk ) {
             T x → {
                 ( mem_send_check [A] x `pool_fill` )
                 ( mutex_lock . p m )
-                ( __pool_push_idle [A E] p x ( __pool_dies [A E] p ) )
+                ? . p closed {
+                    // (closed meanwhile: dropped here, then its place)
+                    ( mutex_unlock . p m )
+                    { : A last x }
+                    ^ @ !v E { T 0 }
+                } {}
+                ( __pool_push_idle [A E] p x ( __pool_dies [A E] p nth ) )
                 ( __pool_wake_one [A E] p )
                 ( mutex_unlock . p m )
                 ( mem_forget slot )
@@ -461,7 +482,9 @@ $ `stdlib/std/time.nu`
     ( __pool_take_expired [A E] p ( __pool_now ) dead )
     ( __pool_take_old [A E] p ( __pool_now ) dead )
     ( mutex_unlock . p m )
-    ^ ( vec_len [A] dead )
+    : i n ( vec_len [A] dead )
+    ( __pool_bury [A E] p dead )
+    ^ n
 }
 
 // No more checkouts: every waiter is woken and gets closed_err, the idle
@@ -473,7 +496,7 @@ $ `stdlib/std/time.nu`
     = . p closed T
     ~ > ( vec_len [A] . p idle ) 0 {
         ?? ( vec_pop [A] . p idle ) {
-            T x → { ( vec_push [A] dead x ) = . p live - . p live 1 }
+            T x → { ( vec_push [A] dead x ) }
             F → {}
         }
     }
@@ -482,6 +505,7 @@ $ `stdlib/std/time.nu`
     ~ > ( vec_len [i] . p fibers ) 0 { ( __pool_wake_one [A E] p ) }
     ( cond_broadcast . p c )
     ( mutex_unlock . p m )
+    ( __pool_bury [A E] p dead )
 }
 
 // Close the pool and wait, `ms` milliseconds at most (< 0: no bound), until
