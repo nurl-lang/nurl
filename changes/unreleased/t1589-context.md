@@ -24,7 +24,18 @@
   `trace_current_trace`, `trace_current_span`, `trace_new_span`,
   `trace_hex16`, `traceparent_format` and the 64-bit `TraceParsed` are gone.
   `traceparent_parse` is in `stdlib/std/trace_context.nu`: it takes a
-  `( Slice u )` instead of a text and answers a `?SpanContext`.
+  `( Slice u )` instead of a text and answers a `?SpanContext`. Migration:
+
+  | before | now |
+  |---|---|
+  | `( trace_start )` | `: TraceScope t ( trace_enter ( span_context_root ) )` |
+  | `( trace_set tid sid )` | `trace_enter` or `trace_with` with the `SpanContext` |
+  | `( trace_clear )` | the end of that scope |
+  | `( trace_current_trace )` | `( trace_id_hex ( trace_current ) )`, a String |
+  | `( trace_current_span )` | `( span_id_hex ( trace_current ) )`, a String |
+  | `( trace_new_span )` | `( span_context_child ctx )` |
+  | `( traceparent_format tid sid )` | `( traceparent_push out ctx )`, `out` a String |
+  | `( traceparent_parse text )` | `( traceparent_parse ( slice_of_str text ) )` |
 
 ### Fixed
 
@@ -41,6 +52,7 @@
   compiler took a spawn for a call that cannot unwind, so a field taken out of
   an `inout` parameter could be spawned across before it was given a new value:
   a panic there left the caller an emptied field. That is refused now.
+  Migration: give the field its new value before the spawn.
 - **A program's own generic called `Box` is a type of its own** (AGORA-1589).
   The compiler took it for `stdlib/core/box.nu`'s where it asks what dropping
   a value runs: a `Vec` of them left the elements after a destructor that

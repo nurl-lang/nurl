@@ -1,8 +1,8 @@
 ### Fixed
 
 - **A borrowed value given to what outlives its owner is copied where its type
-  can be copied, however it was borrowed** (AGORA-1471), but for the forms under
-  Known issues; one that cannot is refused, as before. These compiled in safe
+  can be copied, however it was borrowed** (AGORA-1471), but for the forms listed
+  in `docs/LIMITATIONS.md`; one that cannot is refused, as before. These compiled in safe
   code and read or released freed memory, or leaked:
   - a payload of an element, `?? ( vec_at v 0 ) { Node t → { ^ t } … }`, and a
     field of a loop's element or of what a call lends, `^ . ( vec_at v 0 ) f`,
@@ -34,8 +34,7 @@
   Programs of these forms that were refused for a borrow the compiler could not
   explain now compile too. `tools/fuzz/lend_forms.py` builds 20,175 ways to
   borrow a value and take it on, and CI holds each of them clean under the
-  sanitizers or refused, except the forms of the known issue below, each
-  listed by name.
+  sanitizers or refused, except forms that `docs/LIMITATIONS.md` lists.
   One form is newly refused: an option lent by a call given a call's lend, `??
   ( wrap ( vec_at v 0 ) ) { T o → … }`, handed to a `sink` by its name, as a
   value of any other type was. Hand it `( mem_dup o )`.
@@ -70,8 +69,7 @@
   or pushed, on the runs `a` was not `o`'s; on the others `o`'s value was
   released under it.
 
-- **What a `: ~` cursor hands on is the value it holds** (AGORA-1521; AGORA-1508,
-  under Known issues, is left). `: ~ String a o` given another value by `=`, on
+- **What a `: ~` cursor hands on is the value it holds** (AGORA-1521). `: ~ String a o` given another value by `=`, on
   some path or in some round of a loop, and then passed to a `sink`, pushed,
   stored in a field, put in a literal or given a second name (`: String w a`): it
   hands on the value where it owns it, and a copy where it borrows one. `o` keeps its value. The compiler asked
@@ -97,18 +95,3 @@
   declaration with an operand missing, an error further down could name that
   operator, or say that a binding of a different function had swallowed its
   statement.
-
-### Known issues
-
-- Forms of the above that still release a value twice, or read it after its
-  release, are listed in `docs/LIMITATIONS.md`, each with what to write until it
-  is fixed: a cursor over one binding given to another that outlives it
-  (AGORA-1488), a returned literal with a closure beside a borrowed `String`
-  (AGORA-1494), a binding that an `=` gave an element of a `Vec` on some paths
-  and that is then handed to a `sink` (AGORA-1508), and a part of a value that a
-  join picks, handed to a `sink` or given to an outer binding (AGORA-1547). In
-  each of them a copy, `( mem_dup x )`, is right.
-
-- A parameter given a second name and then stored, `: String t p` and
-  `( vec_push v t )` with `p` a parameter, is released twice or leaks in some
-  forms (AGORA-1473). Declare `p` as `sink`, or store `( mem_dup p )`.

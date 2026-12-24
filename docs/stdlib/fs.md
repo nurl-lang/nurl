@@ -5,8 +5,13 @@ Import `stdlib/std/fs.nu` for filesystem operations returning `! T IoErr`.
 `fs_tempdir(dir, prefix)` exclusively creates a uniquely named directory and
 returns its owned `String` path. An empty `dir` means the platform's temp
 directory, `env_temp_dir()`, as in Go's `os.MkdirTemp("", prefix)` and Python's
-`tempfile.mkdtemp()`; pass `.` for the current directory. POSIX directories start with mode `0700`; Windows inherits the parent directory's
-ACL. Creation uses the directory operation itself, with no intervening unlink.
+`tempfile.mkdtemp()`; pass `.` for the current directory. The directory is its
+owner's alone from the start: mode `0700` on POSIX, and on Windows an access
+list that names the current user and SYSTEM and inherits nothing from the
+parent directory. On Windows a file made in it gets the same access list and
+keeps it when `fs_rename` moves it elsewhere on the volume. A file that
+`fs_copy_file` creates gets the access list of the directory it goes to; one it
+overwrites keeps its own. Creation uses the directory operation itself, with no intervening unlink.
 WASI creation remains subject to preopened directory capabilities. The nolibc
 provider uses the platform entropy and directory operations; a guest with no
 writable filesystem reports its filesystem error. The caller removes the directory with
