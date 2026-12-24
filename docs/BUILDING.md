@@ -498,9 +498,9 @@ touches `formal/` or the certificate chain; a diff that cannot be read, and a
 change to the classifier or the workflow, count as touching it. A change of
 `compiler/tests/` alone runs the interpreter gate (`tools/ncore/interp.sh`)
 and no other part of the chain, unless it changes a program the chain's own
-scripts name. A change of `stdlib/` runs the job that certifies programs, since
-those import the library, and none of the other three. Each workflow ends in a job that always reports, **`formal
-gate`** and **`certify gate`**: it passes when its jobs passed or the change
+scripts name. A change of `stdlib/` runs the job that certifies programs and
+the parity job, since those programs import the library, and none of the other
+three. Each workflow ends in a job that always reports, **`formal gate`** and **`certify gate`**: it passes when its jobs passed or the change
 does not touch them, and fails on anything else. A push to `main` of a commit
 that the queue proved or certified runs neither again.
 
