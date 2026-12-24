@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_main_result_type.nu:6:12: error: 'main' hands back 'i', the program's exit status, or 'v' for a status of 0, not 'String': nothing after it could read or release another value.
+@ main → String { ^ ( string_from `abc` ) }
+         ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

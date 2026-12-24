@@ -3022,6 +3022,10 @@ to the three ways it might not:
   then `( mem_take x )` empties `p f`, as handing `. p f` to a consumer
   (`( vec_free [u] . p buf )`) does: a later store there replaces nothing
   `x` owns.
+  A field whose type has a destructor and no empty value (a `% Drop` type,
+  a `!A B` with one on both sides) cannot be taken so, and is refused: the
+  struct would run the destructor again. A whole element, `: T x . p k`, is
+  a slot its container gives up, and is taken whatever its type.
 
 A value written back into the slot it was read from (`mem_put_back`, or
 `: item . p k … = . p k item`) replaces nothing either: the slot still
