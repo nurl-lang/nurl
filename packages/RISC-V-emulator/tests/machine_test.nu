@@ -590,6 +590,12 @@ $ `../src/encode.nu`
     ( eq t `the end, after a while` ( call q 63 0 DATA 100 ) 0 )
     : i busy ( clock_ns q 3 )
     ( check t `waiting is not the process's time` < busy - ( monotonic_ns ) + ( pst q P_SINCE ) 29000000 )
+
+    // what it waited for before it had the clock is not taken off
+    : Proc r ( proc_new ( small ( vec4 ( encode OP_ECALL 0 0 0 0 ) 0 0 0 ) ( RX ) ) \ i n ( Vec u ) out → i { ( sleep_ms 5 ) ^ 0 } ( half_taken ) )
+    ( eq t `the end once more` ( call r 63 0 DATA 100 ) 0 )
+    ( proc_use_host r )
+    ( check t `time does not begin below zero` >= ( clock_ns r 2 ) 0 )
 }
 
 // mremap: what grows is one mapping, and a guard page stays one

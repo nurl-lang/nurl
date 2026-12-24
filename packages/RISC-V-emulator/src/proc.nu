@@ -111,6 +111,9 @@ $ `run.nu`
 @ pset Proc p i k i x → v { ( vec_put [i] . p st k x ) }
 
 // The process has been doing nothing since `began`, by the host's clock.
-@ proc_idled Proc p i began → v { ( pset p P_SLEPT + ( pst p P_SLEPT ) - ( monotonic_ns ) began ) }
+@ proc_idled Proc p i began → v {
+    // before it had that clock, its time was not this one
+    ? != ( pst p P_HOST ) 0 { ( pset p P_SLEPT + ( pst p P_SLEPT ) - ( monotonic_ns ) began ) } {}
+}
 
 @ sys_arg Proc p i k → i { ^ ( reg_get . p m + 10 k ) }
