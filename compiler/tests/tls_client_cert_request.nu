@@ -250,7 +250,12 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
     ( bytes_extend_bytes tr sfin )
     : ( Vec u ) out ( _cli_hs_out_fin h )
     : ( Vec u ) nocert ( empty_certificate 5 )
-    ? ( bytes_eq ( bytes_slice out 0 ( vec_len [u] nocert ) ) nocert ) { ^ 0 } {}
+    ? ( bytes_eq ( bytes_slice out 0 ( vec_len [u] nocert ) ) nocert ) {
+        // …and the Finished after it, and nothing else.
+        ( bytes_extend_bytes tr nocert )
+        ( bytes_extend_bytes nocert ( hs_msg 20 ( _finished_mac ( _cli_hs_c_hs h ) ( sha256_pure tr ) ) ) )
+        ^ ? ( bytes_eq out nocert ) 0 -1
+    } {}
     // Certificate
     : ( Vec u ) der ( der_of pem )
     : ( Vec u ) body ( vec_new [u] )
@@ -359,7 +364,7 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
     ^ got
 }
 
-// The TLS 1.2 script: a request for a certificate of a kind of key (`types`: 1
+// The TLS 1.2 script, a server whose certificate is EC_PEM: a request for a certificate of a kind of key (`types`: 1
 // RSA, 64 EC) that signs with `scheme`. What comes of it, by `wanted`:
 //   0  bit 1: the client's first message after the flight is a Certificate
 //      with an empty list; bit 2: the ClientKeyExchange follows
@@ -370,14 +375,23 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
     : ( Vec u ) hello ( vec_new [u] )
     ? ! ( read_records c hello 1 ) { ^ -2 } {}
     : ( Vec u ) fl ( vec_new [u] )
-    ( bytes_extend_bytes fl ( server_hello 49199 F ) )
+    ( bytes_extend_bytes fl ( server_hello 49195 F ) )
     : ( Vec u ) nocert ( vec_new [u] )
     ( _u24 nocert 0 )
-    ( bytes_extend_bytes fl ( hs_msg 11 nocert ) )
+    : ( Vec u ) der ( der_of EC_PEM )
+    : ( Vec u ) chain ( vec_new [u] )
+    ( _u24 chain + ( vec_len [u] der ) 3 )
+    ( _u24 chain ( vec_len [u] der ) )
+    ( bytes_extend_bytes chain der )
+    ( bytes_extend_bytes fl ( hs_msg 11 chain ) )
     : ( Vec u ) ske ( vec_new [u] )
     ( vec_push [u] ske # u 3 ) ( _tls_u16 ske 29 ) ( vec_push [u] ske # u 32 )
     ( push_pub ske )
-    ( _tls_u16 ske 2052 ) ( _tls_u16 ske 0 )
+    // Signed over both randoms and the key.
+    : ( Vec u ) signed ( bytes_slice hello 11 43 )
+    ( fill signed 7 32 )
+    ( bytes_extend_bytes signed ske )
+    ( bytes_extend_bytes ske ( _tls_shown_sign ( tls_shown ( ident_of EC_PEM EC_KEY ) ) ( sha256_pure signed ) signed ) )
     ( bytes_extend_bytes fl ( hs_msg 12 ske ) )
     : ( Vec u ) req ( vec_new [u] )
     ( vec_push [u] req # u 1 ) ( vec_push [u] req # u types )
@@ -404,13 +418,17 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
 : ~ i g_seen12 0
 : ~ i g_shown12 0
 : ~ i g_type12 0
+: ~ i g_trusted12 0
 : ~ i g_untrusted12 0
 
-@ shows12 i port TlsCheck check → v {
+@ shows12 i port TlsCheck check s root → v {
     ?? ( tcp_connect `127.0.0.1` port ) {
         T c → {
             : ~ TlsClient how ( tls_client_new )
             = . how check check
+            ? > ( nurl_str_len root ) 0 {
+                = . how roots ?? ( tls_roots_pem ( bytes_from_str root ) ) { T r → @ ?TlsRoots { T r } F _ → @ ?TlsRoots { F } }
+            } {}
             ( tls_client_show how ( ident_of EC_PEM EC_KEY ) )
             ?? ( tcp_starttls_with c `localhost` how 0 ) { T _ → { ( say `tls12_script_completed` T ) } F _ → {} }
         }
@@ -442,19 +460,23 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
         = g_seen12 ( serve12 l 1 2052 0 )
         = g_shown12 ( serve12 l 64 1027 1 )
         = g_type12 ( serve12 l 1 1027 0 )
+        = g_trusted12 ( serve12 l 64 1027 1 )
         = g_untrusted12 ( serve12 l 64 1027 2 )
     } ) { T x → x F _ → { ( nurl_print `spawn failed\n` ) ^ 1 } }
     ?? ( tls_connect_insecure `127.0.0.1` port `localhost` ) { T _ → { ( say `tls12_script_completed` T ) } F _ → {} }
     // Again, with a certificate that the server takes; with one whose kind of
-    // key it does not; and to a server that the client does not trust.
-    ( shows12 port # TlsCheck TlsCheckNone )
-    ( shows12 port # TlsCheck TlsCheckNone )
-    ( shows12 port # TlsCheck TlsCheckChain )
+    // key it does not; to a server that the client trusts; and to the same one
+    // when it does not.
+    ( shows12 port # TlsCheck TlsCheckNone `` )
+    ( shows12 port # TlsCheck TlsCheckNone `` )
+    ( shows12 port # TlsCheck TlsCheckChain EC_PEM )
+    ( shows12 port # TlsCheck TlsCheckChain `` )
     ( thread_join th )
     ( say `tls12_empty_certificate` & >= g_seen12 0 == & g_seen12 1 1 )
     ( say `tls12_then_key_exchange` & >= g_seen12 0 == & g_seen12 2 2 )
     ( say `tls12_certificate_and_signature` == g_shown12 7 )
     ( say `tls12_another_kind_of_key` == g_type12 3 )
+    ( say `tls12_shown_to_the_trusted` == g_trusted12 7 )
     ( say `tls12_nothing_shown_to_the_untrusted` == g_untrusted12 1 )
     ^ 0
 }

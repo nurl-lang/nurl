@@ -14,6 +14,7 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/pkey.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/time.nu`
 $ `stdlib/std/tls.nu`
 $ `stdlib/std/x509_gen.nu`
 
@@ -97,9 +98,11 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
 @ dial i port s name TlsClient how → String { ^ ( dial_to port name how LEAF_PEM ) }
 
 // …to the server with the certificate `pem`.
-@ dial_to i port s name TlsClient how s pem → String {
+@ dial_to i port s name TlsClient how s pem → String { ^ ( dial_until port name how pem 0 ) }
+
+@ dial_until i port s name TlsClient how s pem i within_ns → String {
     : TcpConn c ?? ( tcp_connect `127.0.0.1` port ) { T x → x F _ → { ^ ( string_from `no connection` ) } }
-    ?? ( tcp_starttls_with c name how 0 ) {
+    ?? ( tcp_starttls_with c name how ? > within_ns 0 + ( monotonic_ns ) within_ns 0 ) {
         F e → { ^ ( string_from ( net_err_name e ) ) }
         T _ → {}
     }
@@ -177,5 +180,34 @@ pS5DNWzbGULL7gk7wRSk6OCiXaEZq04CNw==
     ( say `ML-DSA: its own certificate` ( is ( dial_to port `db.internal` ( terms name pinned `` ) ( string_data . quantum cert_pem ) ) `connected` ) )
     ( say `…and another of the same name` ( is ( dial_to port `db.internal` ( terms name wrong `` ) ( string_data . quantum cert_pem ) ) `NetTlsHandshake` ) )
     ( thread_join th2 )
+
+    // The server sends its CA along; its own certificate is still the root.
+    : String whole ( string_from LEAF_PEM )
+    ( string_push_str whole CA_PEM )
+    : ( Arc TlsIdent ) wid ?? ( tls_ident_pem whole ( string_from LEAF_KEY ) ) { T x → x F _ → { ( say `an identity of two` F ) ^ 1 } }
+    : i sweep 120
+    : i all + sweep 4
+    : Thread th3 ?? ( thread_spawn \ → v { ( serve l wid all ) } ) { T x → x F _ → { ( say `a thread` F ) ^ 1 } }
+    ( say `with its CA: its own certificate` ( is ( dial port `db.internal` ( terms name itself `` ) ) `connected` ) )
+    ( say `…its CA` ( is ( dial port `db.internal` ( terms name ours `` ) ) `connected` ) )
+    ( say `…another of the same name` ( is ( dial port `db.internal` ( terms name theirs `` ) ) `NetTlsHandshake` ) )
+
+    // A deadline that passes anywhere in the handshake: it fails, or the
+    // connection works.
+    : i t0 ( monotonic_ns )
+    : String _once ( dial port `db.internal` ( terms name ours `` ) )
+    : i step / * - ( monotonic_ns ) t0 2 sweep
+    : ~ b sound T
+    : ~ i k 1
+    ~ <= k sweep {
+        : String got ( dial_until port `db.internal` ( terms name ours `` ) LEAF_PEM * k step )
+        ? & == 0 ( nurl_str_eq ( string_data got ) `connected` ) == 0 ( nurl_str_eq ( string_data got ) `NetTimeout` ) {
+            ( nurl_print ( string_data got ) ) ( nurl_print `\n` )
+            = sound F
+        } {}
+        = k + k 1
+    }
+    ( say `a deadline anywhere: a timeout, or a connection` sound )
+    ( thread_join th3 )
     ^ 0
 }

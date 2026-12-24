@@ -2790,15 +2790,17 @@ raw @ tls_attach_with i raw s server_name TlsClient how i deadline_ns → !TlsCo
     // change_cipher_spec for middlebox compatibility
     : ( Vec u ) ccs ( vec_with_cap [u] 1 )
     ( vec_push [u] ccs # u 1 )
+    // (A deadline may have passed while the server was checked. What the client
+    // has not sent, the server does not have: no handshake.)
     : !v TlsErr cw ( _send_plain c 20 ccs )
-    ?? cw { T _ → {} F _ → {} }
+    ?? cw { T _ → {} F e → { ^ ( __cli_abort c e ) } }
     // (A long certificate chain takes more than one record.)
     : ~ i off 0
     : i flen ( vec_len [u] . hs out_fin )
     ~ < off flen {
         : i end ? > + off 16384 flen flen + off 16384
         : !v TlsErr fw ( __send_encrypted c 22 ( bytes_slice . hs out_fin off end ) )
-        ?? fw { T _ → {} F _ → {} }
+        ?? fw { T _ → {} F e → { ^ ( __cli_abort c e ) } }
         = off end
     }
 

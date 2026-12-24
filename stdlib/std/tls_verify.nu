@@ -269,6 +269,8 @@ $ `stdlib/std/x509.nu`
     ^ F
 }
 
+@ __v_own_root ? TlsRoots roots X509 c → b { ^ ?? roots { T r → ( __v_rooted r c ) F → F } }
+
 // Decode the base64 between two PEM markers into DER.
 @ __v_pem_block ( Vec u ) bundle i b64start i end → ( Vec u ) {
     : String b64 ( string_new )
@@ -365,9 +367,12 @@ $ `stdlib/std/x509.nu`
     // as a TLS server certificate.
     ? == rc 0 { ? & . leaf has_eku ! . leaf eku_server { = rc 11 } {} } {}
 
-    // Chain links: cert[i] signed by cert[i+1].
+    // Chain links: cert[i] signed by cert[i+1]. Roots of the caller's own end
+    // the chain at the first certificate they anchor, whatever the server
+    // sent after it: the leaf itself may be the root.
+    : ~ b rooted & == rc 0 ( __v_own_root roots leaf )
     : ~ i li 0
-    ~ & == rc 0 < li - count 1 {
+    ~ & & == rc 0 ! rooted < li - count 1 {
         : i cs ?? ( vec_get [i] starts li ) { T x → x F _ → 0 }
         : i cl ?? ( vec_get [i] lens li ) { T x → x F _ → 0 }
         : i is2 ?? ( vec_get [i] starts + li 1 ) { T x → x F _ → 0 }
@@ -389,18 +394,20 @@ $ `stdlib/std/x509.nu`
             // L9: name chaining — child.issuer DN must equal issuer.subject DN.
             ? & == rc 0 ! ( bytes_eq . child issuer . issuer subject ) { = rc 14 } {}
             ? & == rc 0 ! ( __v_sig_check issuer . child sig_alg . child sig . child tbs ) { = rc 4 } {}
+            ? == rc 0 { = rooted ( __v_own_root roots issuer ) } {}
         }
         = li + li 1
     }
 
-    // Anchor the top cert to the given roots, or the system trust store.
-    ? == rc 0 {
+    // Without roots of the caller's own, the system trust store anchors the
+    // top one.
+    ? & == rc 0 ! rooted {
         : i ts ?? ( vec_get [i] starts - count 1 ) { T x → x F _ → 0 }
         : i tl ?? ( vec_get [i] lens - count 1 ) { T x → x F _ → 0 }
         : ( Vec u ) tder ( bytes_slice cert_msg ts + ts tl )
         : X509 top ( x509_parse tder )
-        : b rooted ?? roots {
-            T r → ( __v_rooted r top )
+        = rooted ?? roots {
+            T _ → F
             F → | ( __v_anchor_ok top ) ( __v_sys_trusts cert_msg starts lens count )
         }
         ? ! rooted { = rc 5 } {}

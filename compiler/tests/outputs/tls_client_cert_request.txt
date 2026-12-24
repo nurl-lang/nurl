@@ -16,3 +16,6 @@ tls13_rsa_where_only_ec_is_taken=T
 tls12_empty_certificate=T
 tls12_then_key_exchange=T
 tls12_certificate_and_signature=T
+tls12_another_kind_of_key=T
+tls12_shown_to_the_trusted=T
+tls12_nothing_shown_to_the_untrusted=T

@@ -17,3 +17,9 @@ another name: ok
 a protocol: ok
 the server's choice of two: ok
 once more: ok
+ML-DSA: its own certificate: ok
+…and another of the same name: ok
+with its CA: its own certificate: ok
+…its CA: ok
+…another of the same name: ok
+a deadline anywhere: a timeout, or a connection: ok
