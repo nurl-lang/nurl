@@ -1860,6 +1860,140 @@ $ `tv_core.nu`
     ^ ( ll_map_has . ctx ret_fresh ( string_data cn ) )
 }
 
+// (AGORA-1608) The registers the walk may take up at the call that makes
+// them: each the result of a call whose summary says it is the caller's on
+// every call, of a type that owns something. Those stay whose every use is
+// one the walk reads (__tv_eager_use; the liveness pass, which meets every
+// use, takes out the others): the release by value under a true flag, an
+// argument of a call with a summary (lent, or handed to a `sink`), or the
+// length or an element's address of the slice it is. Whatever path to a
+// return does not release it or hand it on leaks it, which the return's
+// check (or that of a register gone dead) sees. A value with any other use
+// (stored, joined, put into a literal, handed back) is taken up where that
+// use is met, as before.
+@ __tv_eager_cands TvCtx ctx LlMod m TvPtrInfo pi → ( HashMap String i ) {
+    : ( HashMap String i ) out ( map_new [String i] )
+    : ( Vec String ) regs ( map_keys [String i] . pi def_idx )
+    : i nr ( vec_len [String] regs )
+    : ~ i k 0
+    ~ < k nr {
+        : s rn ( string_data ( vec_at [String] regs k ) )
+        : s rhs ( string_data ( vec_at [String] . pi def_rhs ( ll_map_get . pi def_idx rn ) ) )
+        ? & ( __tv_call_ret_aggr rhs ) ( __tv_ret_strict ctx rhs ) {
+            // (a named type that owns, or a slice, `{ T*, i64 }`)
+            : String ty ( __tv_call_ty rhs )
+            ? | ( tv_owns ctx m ( string_data ty ) ) ( string_ends_with ty `*, i64 }` ) { ( ll_map_set out rn 1 ) } {}
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
+// (AGORA-1608) Is the register line `ls` defines read by nothing but
+// `getelementptr`s, and by casts of it read by nothing else either? `todo`:
+// the registers to ask about, each once (a type's name reads as a register
+// does, `%P*`, and casts in code never run may name each other).
+@ __tv_only_indexed TvPtrInfo pi s ls → b {
+    : ( Vec String ) todo ( vec_new [String] )
+    : ~ i srs 0
+    ?? ( ll_lhs_reg ( slice_of_str ls ) srs ) {
+        T rn → { ( vec_push [String] todo rn ) }
+        F → { ^ F }
+    }
+    : i nl ( vec_len [String] . pi all_lines )
+    : ~ i q 0
+    ~ < q ( vec_len [String] todo ) {
+        : String rn ( string_clone ( vec_at [String] todo q ) )
+        : ~ i k 0
+        ~ < k nl {
+            : s l2 ( string_data ( vec_at [String] . pi all_lines k ) )
+            : ( Vec String ) rg ( vec_new [String] )
+            ( ll_find_regs l2 rg )
+            : ~ i j ? >= ( ll_rhs_pos ( slice_of_str l2 ) ) 0 1 0
+            ~ < j ( vec_len [String] rg ) {
+                ? & ( eq_string ( string_data ( vec_at [String] rg j ) ) ( string_data rn ) ) < ( nurl_str_find l2 ` = getelementptr ` ) 0 {
+                    ? < ( nurl_str_find l2 ` = bitcast ` ) 0 { ^ F } {}
+                    : String to ( string_clone ( vec_at [String] rg 0 ) )
+                    : ~ b seen F
+                    : ~ i e 0
+                    ~ < e ( vec_len [String] todo ) {
+                        ? ( eq_string ( string_data ( vec_at [String] todo e ) ) ( string_data to ) ) { = seen T } {}
+                        = e + e 1
+                    }
+                    ? ! seen { ( vec_push [String] todo to ) } {}
+                } {}
+                = j + j 1
+            }
+            = k + k 1
+        }
+        = q + q 1
+    }
+    ^ T
+}
+
+// (AGORA-1608) The type a call's right-hand side `rhs` names, between
+// `call` and the callee; "" where it is none.
+@ __tv_call_ty s rhs → String {
+    : String ty ( string_new )
+    : i c0 ( nurl_str_find rhs `call ` )
+    : i c1 ( nurl_str_find rhs ` @` )
+    ? & >= c0 0 > c1 + c0 5 { ( string_push_window ty ( slice_of_str rhs ) + c0 5 - c1 + c0 5 ) } {}
+    ^ ty
+}
+
+// (AGORA-1608) Is `rhs` a call whose summary says the result is the
+// caller's on every call, tied to no parameter (`ret_fresh` 2)?
+@ __tv_ret_strict TvCtx ctx s rhs → b {
+    : i a ( nurl_str_find rhs ` @` )
+    : i b ( nurl_str_find rhs `(` )
+    ? | < a 0 < b + a 3 { ^ F } {}
+    : String cn ( string_new )
+    ( string_push_window cn ( slice_of_str rhs ) + a 2 - b + a 2 )
+    ^ == ( ll_map_get . ctx ret_fresh ( string_data cn ) ) 2
+}
+
+// (AGORA-1608) Is `reg` (through its copies) the result of a call nurlc
+// marks a borrow on every call (`ret_fresh` 3)? Not the caller's to release
+// or to hand to a `sink`.
+@ __tv_is_borrowed TvCtx ctx TvPtrInfo pi ( HashMap String i ) tmp_alias ( Vec String ) tmp_src s reg → b {
+    : String root ( __tv_tmp_root tmp_alias tmp_src reg )
+    : i di ( ll_map_get . pi def_idx ( string_data root ) )
+    ? < di 0 { ^ F } {}
+    : LlCall dc ( ll_parse_call ( string_data ( vec_at [String] . pi def_rhs di ) ) )
+    ? | ! . dc has_callee ! ( string_starts_with . dc callee `@` ) { ^ F } {}
+    : String cn ( string_substr . dc callee 1 - ( string_len . dc callee ) 1 )
+    ^ == ( ll_map_get . ctx ret_fresh ( string_data cn ) ) 3
+}
+
+// (AGORA-1608) Does line `ls` use every register it reads in a way the walk
+// follows for a value taken up at its call (__tv_eager_cands)?
+@ __tv_eager_use TvCtx ctx LlMod m TvPtrInfo pi s ls → b {
+    // (`extractvalue { T*, i64 } %r, 1`: a slice's length)
+    : i ev ( nurl_str_find ls ` = extractvalue { ` )
+    ? >= ev 0 {
+        : i se ( nurl_str_find ls `*, i64 } %` )
+        : i cm ( nurl_str_find ls `, ` )
+        ? & & > se ev == cm + se 1 != 0 ( nurl_str_ends ls `, 1` ) { ^ T } {}
+    } {}
+    // (a field read out that nothing reads, or only an element's address is
+    // made of: a slice's pointer, `getelementptr T, T* %p, i64 %k`)
+    ? >= ( nurl_str_find ls ` = extractvalue ` ) 0 { ^ ( __tv_only_indexed pi ls ) } {}
+    : LlPair pd ( ll_dropifv ls )
+    ? == . pd status 1 { ^ | ( nc_is . pd a `true` ) ( nc_is . pd a `1` ) } {}
+    : LlCall pc ( ll_parse_call ls )
+    ? | | ! . pc is_call ! . pc has_callee | ! . pc has_args ! ( string_starts_with . pc callee `@` ) { ^ F } {}
+    : String cn ( string_substr . pc callee 1 - ( string_len . pc callee ) 1 )
+    : i csi ( ll_map_get . ctx sink_of ( string_data cn ) )
+    // (one that hands back a value which owns, and which its summary does not
+    // call its caller's on every call, may hand back the argument, lent, as
+    // it is or in a struct: another name of it, whose uses are not read here)
+    ? & ( __tv_call_ret_aggr ls ) != ( ll_map_get . ctx ret_fresh ( string_data cn ) ) 2 {
+        : String rt ( __tv_call_ty ls )
+        ? | ( tv_owns ctx m ( string_data rt ) ) ( string_ends_with rt `*, i64 }` ) { ^ F } {}
+    } {}
+    ^ & >= csi 0 == ( vec_len [String] . pc arg_regs ) ( vec_at [i] . ctx sink_arity csi )
+}
+
 // (AGORA-1206) Is `reg` the result of a call whose summary says it hands
 // back a raw text the caller owns (`ret_owned=str`, ctx.raw_fresh)?
 // The words of an instruction line, split at spaces, commas, parentheses
@@ -4431,6 +4565,10 @@ $ `tv_core.nu`
     : ( Vec String ) phi_dst ( vec_new [String] )
     : ( HashMap String i ) refd ( map_new [String i] )
     : ( HashMap String i ) pdst ( map_new [String i] )
+    // (AGORA-1608) the results the walk takes up at the call that makes
+    // them: the candidates, less those with a use it does not read
+    : ( HashMap String i ) eager ( __tv_eager_cands ctx m pinfo )
+    : b has_eager > ( map_len [String i] eager ) 0
     = bi 0
     ~ < bi nb {
         ( ll_map_set lab_idx ( string_data . ( vec_at [LlBlock] . f blocks bi ) label ) bi )
@@ -4504,6 +4642,7 @@ $ `tv_core.nu`
                             : String plab ( string_clone ( vec_at [String] rgs - ngr 1 ) )
                             : String plab_name ( string_substr plab 1 - ( string_len plab ) 1 )
                             : i pbi ( ll_map_get lab_idx ( string_data plab_name ) )
+                            ? has_eager { ( ll_map_del eager ( string_data rv ) ) } {}
                             ? >= pbi 0 {
                                 ( vec_push [String] phi_reg rv )
                                 ( vec_push [i] phi_pred pbi )
@@ -4521,6 +4660,7 @@ $ `tv_core.nu`
                 : ~ i ri 0
                 ~ < ri nrg {
                     : s rn ( string_data ( vec_at [String] rgs ri ) )
+                    ? & & has_eager ( ll_map_has eager rn ) ! ( __tv_eager_use ctx m pinfo ln ) { ( ll_map_del eager rn ) } {}
                     // (AGORA-1128) only a value is live: a line's `%name`s
                     // also take in a branch's labels and named types, which
                     // nothing defines, so each was live in every block before
@@ -6757,7 +6897,12 @@ $ `tv_core.nu`
                                         // the literal's later fields are made: the literal's
                                         // (AGORA-1573)
                                         : b jcar & ( vec_at [b] slot_jonly si ) == ( ll_map_get tmp_roots ( string_data ( __tv_tmp_root tmp_alias tmp_src sv ) ) ) 2
-                                        ? & & & & sv_reg < vs 0 ! jcar ( __tv_tmp_named f sv ) ! | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
+                                        // (AGORA-1608: or any call's result that is the
+                                        // caller's, a library call's too, where the slot is
+                                        // the journal's)
+                                        : i svdi ? ( vec_at [b] slot_jonly si ) ( ll_map_get . pinfo def_idx sv ) -1
+                                        : b jown & >= svdi 0 ( __tv_ret_strict ctx ( string_data ( vec_at [String] . pinfo def_rhs svdi ) ) )
+                                        ? & & & & sv_reg < vs 0 ! jcar | jown ( __tv_tmp_named f sv ) ! | ( __tv_is_raw_fresh ctx m pinfo raw_fresh_cache sv ) ( ll_map_has raw_sink_p sv ) {
                                             ( vec_set [i] pend_tk si ( vec_len [String] treg_names ) )
                                             ( vec_push [String] treg_names ( string_from sv ) )
                                         } {}
@@ -6943,6 +7088,9 @@ $ `tv_core.nu`
                     // A value the model does not track yet: a temporary, taken up
                     // here; anything else released under a flag that may be set is
                     // a release the model cannot read.
+                    ? & & < vs 0 == on 1 ( __tv_is_borrowed ctx pinfo tmp_alias tmp_src vr ) {
+                        ^ ( __tv_res_unsup fname `a release of a result its callee only lends` )
+                    } {}
                     ? & < vs 0 != on 0 {
                         ? & == on 1 ! ( ll_map_has . meta reg_maybe vr ) {
                             = vs ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta vr )
@@ -7323,6 +7471,9 @@ $ `tv_core.nu`
                                 // A temporary handed on: taken up here, so a release
                                 // or a second hand-on after it is seen.
                                 ? & < vs 0 ( ll_is_reg sr ) {
+                                    ? & == 0 ( string_len lax_mis ) ( __tv_is_borrowed ctx pinfo tmp_alias tmp_src sr ) {
+                                        ^ ( __tv_res_unsup fname `a result its callee only lends handed to a sink` )
+                                    } {}
                                     = vs ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta sr )
                                 } {}
                                 ? >= vs 0 {
@@ -7396,10 +7547,20 @@ $ `tv_core.nu`
                         : i tvs ( ll_map_get vslot_map ( string_data . pc res ) )
                         : TvOp tput @ TvOp { OP_PUT tvs 0 }
                         ? ! ( tv_step_abs abs tput ) {
+                            // (AGORA-1608: one whose every use the walk reads
+                            // was let go of on no way back here)
+                            ? ( ll_map_has eager ( string_data . pc res ) ) {
+                                ^ ( __tv_res_mis_at fname `value leaks where its call runs again` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                            } {}
                             ^ ( __tv_res_unsup fname `a temporary still owned where its call runs again` )
                         } {}
                         ( vec_push [TvOp] ops tput )
                         ( ll_map_del . meta reg_slot ( string_data . pc res ) )
+                    } {}
+                    // (AGORA-1608) a value the walk reads every use of: its
+                    // from here on, so a path that never lets go of it leaks it
+                    ? & > ( string_len . pc res ) 0 ( ll_map_has eager ( string_data . pc res ) ) {
+                        : i _ev ( __tv_tmp_slot ctx pinfo vslot_map total_slots tmp_alias tmp_src tmp_roots abs ops meta ( string_data . pc res ) )
                     } {}
                     // (AGORA-1126) a result that is a view of the arguments the
                     // call lends back whole (__tv_lent_call_view) is no temporary
@@ -7967,6 +8128,21 @@ $ `tv_core.nu`
                 } {}
             } {}
 
+            // 12d. (AGORA-1608) a length or an element's address read out of a
+            // value taken up at its call (__tv_eager_use): a read of it
+            ? & & ! handled > ( map_len [String i] eager ) 0 >= ( nurl_str_find ls ` = extractvalue ` ) 0 {
+                : ( Vec String ) erg ( vec_new [String] )
+                ( ll_find_regs ls erg )
+                // (the last: a type's name reads as a register does)
+                : i nerg ( vec_len [String] erg )
+                ? & > nerg 1 ( ll_map_has eager ( string_data ( vec_at [String] erg - nerg 1 ) ) ) {
+                    ? & ! ( __tv_use_read abs ops meta pinfo ( string_data ( vec_at [String] erg - nerg 1 ) ) ) == 0 ( string_len lax_mis ) {
+                        ^ ( __tv_res_unsup fname `a value used after it may have been released or handed on` )
+                    } {}
+                    = handled T
+                } {}
+            } {}
+
             // 13. Catch-all: an owed value used in an unhandled instruction -> unsupported
             ? ! handled {
                 : ( Slice u ) lt ( slice_of_str ls )
@@ -8085,7 +8261,14 @@ $ `tv_core.nu`
             ~ < ri nrk {
                 : s rn ( string_data ( vec_at [String] rks ri ) )
                 : i vs ( ll_map_get . meta reg_slot rn )
-                ? & >= vs n_fixed ! ( __tv_live pinfo live_out lob rn ) {
+                // (AGORA-1608: a value taken up at its call and owned still
+                // stays owed: the return that is reached without letting go of
+                // it is where it leaks, or the call that makes it again. A path
+                // that ends in a panic reaches neither: what a `recover` frees
+                // is the journal's to answer.)
+                : b eowed & & > ( map_len [String i] eager ) 0 ( ll_map_has eager rn ) & >= vs n_fixed >= ( tv_ss_grp abs vs ) 0
+                ? & eowed ! ( __tv_live pinfo live_out lob rn ) { ( ll_map_del . meta reg_slot rn ) } {}
+                ? & & >= vs n_fixed ! eowed ! ( __tv_live pinfo live_out lob rn ) {
                     ? & ! ( __tv_slot_in_live_agg meta vs pinfo live_out lob ) ! ( tv_vec_has_i live_vs vs ) {
                         : i sk ( vec_at [i] . abs sk vs )
                         ? & != sk SS_EMPTY != sk SS_CLEARED {

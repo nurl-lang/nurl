@@ -51,7 +51,11 @@ $ `shape.nu`
     ( HashMap String i ) under_recover
     // D0c (--sums): llvm functions whose result is a fresh owned value (a
     // summary with no `ret_unowned=1` and no `rviews`): a call result the
-    // model tracks as a temporary (AGORA-1017 review)
+    // model tracks as a temporary (AGORA-1017 review). (AGORA-1608) 2 where
+    // the summary ties the result to no parameter either: owned by the
+    // caller on every call; 3 where nurlc marks the result a borrow
+    // (`ret_borrow=1`): handed on as it is, but not the caller's to release;
+    // 1 where it names another way the result may be lent
     ( HashMap String i ) ret_fresh
     // keep a refused function's graph for its refutation (`--refute-lean`)
     b want_ref
@@ -420,6 +424,10 @@ $ `shape.nu`
                     : ~ b h_runown F
                     : ~ b h_rviews F
                     : ~ b h_rstr F
+                    // (AGORA-1608) a pointer or a source of the result's that
+                    // is a parameter's
+                    : ~ b h_tied F
+                    : ~ b h_borrow F
                     : ~ i ci 3
                     ~ < ci nc {
                         : String kv ( vec_at [String] cols ci )
@@ -432,6 +440,8 @@ $ `shape.nu`
                         ? ( string_starts_with kv `lkind=` ) { = lmask ( __tv_lkind_mask kv ) } {}
                         ? ( nc_is kv `retdyn=1` ) { = rdyn T } {}
                         ? ( string_starts_with kv `ret_alias=` ) { = h_alias T } {}
+                        ? | ( string_starts_with kv `retptr=` ) ( string_starts_with kv `lsrc=` ) { = h_tied T } {}
+                        ? ( nc_is kv `ret_borrow=1` ) { = h_borrow T } {}
                         ? ( string_starts_with kv `retlend=` ) { = h_rlend T } {}
                         ? ( string_starts_with kv `ret_owned=` ) { = h_rown T } {}
                         ? ( nc_is kv `ret_owned=str` ) { = h_rstr T } {}
@@ -479,7 +489,8 @@ $ `shape.nu`
                     : String lln ( tv_ll_name ( string_data ( vec_at [String] cols 1 ) ) )
                     : i slot_i ( vec_len [i] . ctx sink_arity )
                     ( ll_map_set . ctx sink_of ( string_data lln ) slot_i )
-                    ? fresh { ( ll_map_set . ctx ret_fresh ( string_data lln ) 1 ) } {}
+                    : i fkind ? | | rdyn h_rlend | | h_alias h_tied != lmask 0 1 ? h_borrow 3 2
+                    ? fresh { ( ll_map_set . ctx ret_fresh ( string_data lln ) fkind ) } {}
                     // (AGORA-1218) register the mangled NURL symbol as 1, and
                     // the bare C runtime name (e.g. `nurl_str_int`) as 2 only
                     // when distinct: value 2 matches only a declared external
@@ -499,7 +510,7 @@ $ `shape.nu`
                         : String tn ( string_clone lln )
                         ( string_push_str tn ( tv_tier_suffix ti ) )
                         ( ll_map_set . ctx sink_of ( string_data tn ) slot_i )
-                        ? fresh { ( ll_map_set . ctx ret_fresh ( string_data tn ) 1 ) } {}
+                        ? fresh { ( ll_map_set . ctx ret_fresh ( string_data tn ) fkind ) } {}
                         ? h_rstr { ( ll_map_set . ctx raw_fresh ( string_data tn ) 1 ) } {}
                         = ti + ti 1
                     }
