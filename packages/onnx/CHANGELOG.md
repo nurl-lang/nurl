@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.13.2] — 2026-12-23
+
+### Performance
+
+- **A node finds its inputs and a graph its initializers by hash** (AGORA-1426).
+  Every lookup compared the names of all tensors before it, for each input of
+  each node on every run, and for each element of a shape read from an
+  initializer.
+
 ## [0.13.1] — 2026-12-07
 
 ### Changed

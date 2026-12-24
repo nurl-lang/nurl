@@ -1064,6 +1064,11 @@ $ `sql.nu`
     ^ ( string_concat ( string_from `Seq Scan on ` ) ( string_clone . m name ) )
 }
 
+// The table a statement changes, locked against CREATE INDEX until `x` ends.
+@ __writable_or_fail Db d Txn x String name → TableInfo {
+    ^ ?? ( db_writable d x name ) { T t → t F → ( __table_or_fail d name ) }
+}
+
 @ __table_or_fail Db d String name → TableInfo {
     ^ ?? ( db_table d name ) {
         T t → t
@@ -1333,19 +1338,22 @@ $ `sql.nu`
     : ( Vec ( Vec Value ) ) rows ( vec_new [( Vec Value )] )
     : i we . st where_e
     : Access acc ( __pick_access m . st ex we )
+    // The dead versions met on the way are taken out.
+    : i horizon ( txn_horizon ( db_txnmgr d ) )
+    : ~ ( Vec i ) dead ( vec_new [i] )
     ? >= . acc index 0 {
         : IndexDef idef ( vec_at [IndexDef] . m indexes . acc index )
         : ~ BtCursor cur ( bt_cursor )
         : ~ ( Vec u ) key ( vec_new [u] )
         ~ ( bt_cursor_next ( db_store d ) . idef ix cur ( slice_from_vec [u] . acc lo ) ( slice_from_vec [u] . acc hi ) key ) {
             : i tid ( key_tid ( slice_from_vec [u] key ) )
-            ?? ( tbl_fetch ( db_store d ) ( db_txnmgr d ) . x snap . m t tid ) {
+            ?? ( tbl_fetch_dead ( db_store d ) ( db_txnmgr d ) . x snap . m t tid horizon dead ) {
                 T r → { ? | < we 0 ( eval_true xs we r ) { ( vec_push [i] tids tid ) ( vec_push [( Vec Value )] rows r ) } {} }
                 F → {}
             }
         }
     } {
-        ( tbl_scan ( db_store d ) ( db_txnmgr d ) . x snap . m t \ i tid ( Vec Value ) row → b {
+        ( tbl_scan_dead ( db_store d ) ( db_txnmgr d ) . x snap . m t horizon dead \ i tid ( Vec Value ) row → b {
             ? | < we 0 ( eval_true xs we row ) {
                 ( vec_push [i] tids tid )
                 ( vec_push [( Vec Value )] rows ( vec_clone_with [Value] row \ Value v → Value { ^ ( val_clone v ) } ) )
@@ -1353,11 +1361,12 @@ $ `sql.nu`
             ^ T
         } )
     }
+    ( db_prune d m dead )
     ^ @ Targets { tids rows }
 }
 
 @ exec_insert Db d inout Txn x inout Stmt st → Result {
-    : TableInfo ti ( __table_or_fail d . st table )
+    : TableInfo ti ( __writable_or_fail d x . st table )
     : TableMeta m ( ti_meta ti )
     : i ncols ( vec_len [ColDef] . m cols )
     // Where each value goes.
@@ -1392,7 +1401,7 @@ $ `sql.nu`
 }
 
 @ exec_update Db d inout Txn x inout Stmt st → Result {
-    : TableInfo ti ( __table_or_fail d . st table )
+    : TableInfo ti ( __writable_or_fail d x . st table )
     : TableMeta m ( ti_meta ti )
     : Targets tg ( __targets d x m st )
     : ~ Scope sc ( scope_new )
@@ -1422,7 +1431,7 @@ $ `sql.nu`
 }
 
 @ exec_delete Db d inout Txn x inout Stmt st → Result {
-    : TableInfo ti ( __table_or_fail d . st table )
+    : TableInfo ti ( __writable_or_fail d x . st table )
     : TableMeta m ( ti_meta ti )
     : Targets tg ( __targets d x m st )
     : ~ i n 0

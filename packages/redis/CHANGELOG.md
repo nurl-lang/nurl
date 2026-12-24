@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.8] — 2026-12-23
+
+### Added
+
+- `resp_scan`: how far a reply has come in, resumable (`resp_scan_new`).
+
+### Performance
+
+- **A large reply is parsed once, when it is whole** (AGORA-1426). It was parsed
+  from its start after every 16 KB that came in: an array of 200 000 elements took
+  2.2 seconds, and takes 0.03.
+
 ## [0.3.7] — unreleased
 
 Requires the NURL with std/net's `NetDialer`.

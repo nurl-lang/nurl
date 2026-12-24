@@ -83,8 +83,12 @@ $ `stdlib/std/unicat.nu`
     ( Vec f ) scores
     ( Vec i ) ttype
     ( HashMap String i ) lookup  // its own copy of every piece
-    ( HashMap String i ) ranks
-    ( Vec String ) rankkeys
+    // The BPE merge rules, over symbols: a piece's symbol is its id, and a
+    // text the rules name that is no piece has a number above them (`extra`).
+    // left << 32 | right → rank << 32 | what the two become.
+    ( HashMap i i ) merges
+    ( HashMap String i ) extra
+    ( Vec i ) byte_sym  // the symbol of one byte of text (PRE_GEMMA4: of an ASCII character, 32 for `▁`), -1 for none
     ( Vec String ) byte_enc
     ( Vec i ) byte_id
     i pre
@@ -115,7 +119,7 @@ $ `stdlib/std/unicat.nu`
 
 // A tokenizer with no vocabulary: what an engine record holds before its
 // model's tokenizer is loaded (it encodes nothing and decodes nothing).
-@ tok_empty → Tok { ^ @ Tok { ( arc_new [TokImpl] @ TokImpl { 0 ( vec_new [String] ) ( vec_new [f] ) ( vec_new [i] ) ( map_new [String i] ) ( map_new [String i] ) ( vec_new [String] ) ( vec_new [String] ) ( vec_new [i] ) 0 0 0 0 F F F ( vec_new [i] ) ( vec_new [i] ) } ) } }
+@ tok_empty → Tok { ^ @ Tok { ( arc_new [TokImpl] @ TokImpl { 0 ( vec_new [String] ) ( vec_new [f] ) ( vec_new [i] ) ( map_new [String i] ) ( map_new [i i] ) ( map_new [String i] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [i] ) 0 0 0 0 F F F ( vec_new [i] ) ( vec_new [i] ) } ) } }
 
 // ── string-keyed map helpers (yoloe/bpe.nu idiom) ───────────────────
 @ __tk_set ( HashMap String i ) m s key i val → v {
@@ -225,29 +229,31 @@ $ `stdlib/std/unicat.nu`
     // model's segmentation — so it is not silently wrong, merely unmerged.
 
     // piece → id (last one wins on a duplicate piece, like llama.cpp's
-    // token_to_id map), and for BPE "A B" → merge rank: maps of their own
-    // copies of the text, built before the pieces move into the Tok.
+    // token_to_id map): a map of its own copies of the text, built before the
+    // pieces move into the Tok.
     : ( HashMap String i ) lookup ( map_with_cap [String i] * nvocab 2 \ String x → i { ^ ( hash_string ( string_data x ) ) } )
     : ~ i k 0
     ~ < k nvocab {
         ?? ( vec_get [String] pieces k ) { T p → { ( __tk_set lookup ( string_data p ) k ) } F → {} }
         = k + k 1
     }
-    : ( HashMap String i ) ranks ( map_new [String i] )
-    ? == mode TOK_BPE {
-        = k 0
-        ~ < k ( vec_len [String] merges ) {
-            ?? ( vec_get [String] merges k ) { T own → { ( __tk_set ranks ( string_data own ) k ) } F → {} }
-            = k + k 1
-        }
-    } {}
+    : ( HashMap String i ) extra ( map_new [String i] )
+    : i nrules ? == mode TOK_BPE ( vec_len [String] merges ) 0
+    : ( HashMap i i ) rules ( map_with_cap [i i] nrules \ i x → i { ^ ( __tk_pair_hash x ) } )
+    : String one ( string_new )
+    : String both ( string_new )
+    = k 0
+    ~ < k nrules {
+        ( __tk_rule rules lookup extra nvocab ( vec_at [String] merges k ) k one both )
+        = k + k 1
+    }
 
     // Built here, then shared: an Arc's payload is fixed once made, so every
     // reader below takes it through arc_get with no lock.
     // (gemma4's BPE has no byte remap: its bytes are `<0xNN>` pieces)
     : b spm_bytes | == mode TOK_SPM == . spec pre PRE_GEMMA4
     : ~ TokImpl t @ TokImpl {
-        mode pieces scores types lookup ranks merges
+        mode pieces scores types lookup rules extra ( vec_new [i] )
         ? spm_bytes ( vec_new [String] ) ( _tk_build_byte_enc )
         ( vec_new [i] ) . spec pre . spec bos . spec eos . spec unk
         . spec add_bos . spec add_eos . spec add_space_prefix
@@ -311,7 +317,62 @@ $ `stdlib/std/unicat.nu`
         }
     }
 
+    // byte → symbol, what a pre-token is merged from
+    ? == mode TOK_BPE {
+        = k 0
+        ~ < k 256 {
+            ( vec_push [i] . t byte_sym ? spm_bytes ( __tk_ascii_symbol t k ) ( __tk_symbol t ( string_data ( vec_at [String] . t byte_enc k ) ) ) )
+            = k + k 1
+        }
+    } {}
+
     ^ @ !Tok String { T @ Tok { ( arc_new [TokImpl] t ) } }
+}
+
+// The merge rule `text`, "A B", of rank `rank`, into `rules`. No symbol holds a
+// space (a space is `Ġ` or `▁` in one), so a text with more or fewer spaces, or
+// nothing on one side, is a rule for nothing. `one` and `both` are scratch.
+@ __tk_rule ( HashMap i i ) rules ( HashMap String i ) lookup ( HashMap String i ) extra i nvocab String text i rank String one String both → v {
+    : ( Slice u ) t ( string_bytes text )
+    : i n ( slice_len [u] t )
+    : ( Slice u ) space ( slice_of_str ` ` )
+    : i cut ( slice_find_bytes t 0 space )
+    ? | | < cut 1 == cut - n 1 >= ( slice_find_bytes t + cut 1 space ) 0 { ^ } {}
+    ( string_clear one )
+    ( string_push_window one t + cut 1 - - n cut 1 )
+    ( string_clear both )
+    ( string_push_window both t 0 cut )
+    : i a ( __tk_name lookup extra nvocab both )
+    ( string_append both one )
+    : i pair | << a 32 ( __tk_name lookup extra nvocab one )
+    : ?i _old ( map_set [i i] rules pair | << rank 32 ( __tk_name lookup extra nvocab both ) \ i x → i { ^ ( __tk_pair_hash x ) } \ i x i y → b { ^ == x y } )
+}
+
+// The symbol of `text`, a number of its own when it has none yet.
+@ __tk_name ( HashMap String i ) lookup ( HashMap String i ) extra i nvocab String text → i {
+    ?? ( __tk_get lookup ( string_data text ) ) { T id → { ^ id } F → {} }
+    ?? ( __tk_get extra ( string_data text ) ) { T id → { ^ id } F → {} }
+    : i id + nvocab ( map_len [String i] extra )
+    ( __tk_set extra ( string_data text ) id )
+    ^ id
+}
+
+// The symbol of `text`, or -1.
+@ __tk_symbol TokImpl t s text → i {
+    ^ ?? ( __tk_get . t lookup text ) {
+        T id → id
+        F → ?? ( __tk_get . t extra text ) { T id → id F → -1 }
+    }
+}
+
+// The symbol of an ASCII character in gemma4's escaped text, where a space is
+// `▁`; -1 for what is no ASCII character.
+@ __tk_ascii_symbol TokImpl t i c → i {
+    ? == c 32 { ^ ( __tk_symbol t `▁` ) } {}
+    ? | == c 0 >= c 128 { ^ -1 } {}
+    : String one ( string_new )
+    ( string_push_char one c )
+    ^ ( __tk_symbol t ( string_data one ) )
 }
 
 // Let go of `t` now rather than at the end of its owner's scope.
@@ -878,26 +939,137 @@ $ `stdlib/std/unicat.nu`
     ^ + lead - r q
 }
 
-// BPE-merge one pre-token (raw bytes text[off..off+len)) and append ids.
-@ __tk_bpe_word TokImpl t ( Slice u ) text_v i off i len ( Vec i ) out → v {
-    // word = remapped single-byte symbols
-    : ( Vec String ) word ( vec_new [String] )
-    : ~ i j 0
-    ~ < j len {
-        : i bv ( slice_byte text_v + off j )
-        ?? ( vec_get [String] . t byte_enc bv ) {
-            T e → { ( vec_push [String] word ( string_clone e ) ) }
-            F → {}
-        }
-        = j + j 1
+// ── BPE merging ─────────────────────────────────────────────────────
+//
+// The symbols of a pre-token are a linked list. Every neighbouring pair that a
+// rule joins lies in a heap, the lowest rank first and the leftmost of equal
+// ones; the first is taken out and joined, and only the two pairs it makes are
+// looked up. n symbols take O(n log n), however long the pre-token is (a run of
+// letters, a line without spaces). llama.cpp's llm_bigram_bpe order.
+//
+// Symbol k: its number, the rule that joins it to the next one (as `merges`
+// gives it, -1 for none), its neighbours (-1 at the ends), and where its text
+// begins. A joined symbol lives on in the left one's place. An entry of the heap
+// is rank << 32 | k, and holds while symbol k has a rule of that rank.
+// The columns are kept from one pre-token to the next.
+: TkWork { ( Vec i ) sym ( Vec i ) rule ( Vec i ) nxt ( Vec i ) prv ( Vec i ) at ( Vec i ) heap String text }
+
+@ __tk_work → TkWork {
+    ^ @ TkWork { ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( string_new ) }
+}
+
+// Room for a pre-token of `n` symbols. (n - 1 pairs at first, and two more for
+// each of at most n - 1 joins.)
+@ __tk_room TkWork w i n → v {
+    ? >= ( vec_len [i] . w sym ) n { ^ } {}
+    : b _a ( vec_resize_zeroed [i] . w sym n )
+    : b _b ( vec_resize_zeroed [i] . w rule n )
+    : b _c ( vec_resize_zeroed [i] . w nxt n )
+    : b _d ( vec_resize_zeroed [i] . w prv n )
+    : b _e ( vec_resize_zeroed [i] . w at n )
+    : b _f ( vec_resize_zeroed [i] . w heap * 3 n )
+}
+
+// The hash of a pair: many share their right symbol, the low half, so the high
+// half has to reach the low bits that pick a slot.
+@ __tk_pair_hash i pair → i {
+    : i m * pair -7046029254386353131
+    ^ ^^ m >> m 32
+}
+
+// The rule that joins symbols `a` and `b`, or -1.
+@ __tk_joins TokImpl t i a i b2 → i {
+    ? | < a 0 < b2 0 { ^ -1 } {}
+    ^ ?? ( map_get [i i] . t merges | << a 32 b2 \ i x → i { ^ ( __tk_pair_hash x ) } \ i x i y → b { ^ == x y } ) { T r → r F → -1 }
+}
+
+@ __tk_heap_push ( Slice i ) h i n i x → v {
+    : ~ i k n
+    ~ > k 0 {
+        : i up / - k 1 2
+        : i y ( slice_at [i] h up )
+        ? <= y x { ( slice_put [i] h k x ) ^ } {}
+        ( slice_put [i] h k y )
+        = k up
     }
+    ( slice_put [i] h 0 x )
+}
+
+// Take the first of the `n` entries out: the last one sinks from its place.
+@ __tk_heap_pop ( Slice i ) h i n → v {
+    : i last - n 1
+    : i x ( slice_at [i] h last )
+    : ~ i k 0
+    : ~ i c 1
+    ~ < c last {
+        ? & < + c 1 last < ( slice_at [i] h + c 1 ) ( slice_at [i] h c ) { = c + c 1 } {}
+        : i y ( slice_at [i] h c )
+        ? <= x y { ( slice_put [i] h k x ) ^ } {}
+        ( slice_put [i] h k y )
+        = k c
+        = c + * 2 k 1
+    }
+    ( slice_put [i] h k x )
+}
+
+// Join the `n` symbols in `w` by the rules, until none applies. What is left is
+// the list from symbol 0 on.
+@ __tk_merge TokImpl t TkWork w i n → v {
+    : ( Slice i ) sym ( slice_from_vec [i] . w sym )
+    : ( Slice i ) rule ( slice_from_vec [i] . w rule )
+    : ( Slice i ) nxt ( slice_from_vec [i] . w nxt )
+    : ( Slice i ) prv ( slice_from_vec [i] . w prv )
+    : ( Slice i ) h ( slice_from_vec [i] . w heap )
+    : ~ i left 0  // the entries in the heap
+    : ~ i k 0
+    ~ < k n {
+        : i r ? < + k 1 n ( __tk_joins t ( slice_at [i] sym k ) ( slice_at [i] sym + k 1 ) ) -1
+        ( slice_put [i] rule k r )
+        ( slice_put [i] prv k - k 1 )
+        ( slice_put [i] nxt k ? < + k 1 n + k 1 -1 )
+        ? >= r 0 { ( __tk_heap_push h left | & r -4294967296 k ) = left + left 1 } {}
+        = k + k 1
+    }
+    ~ > left 0 {
+        : i top ( slice_at [i] h 0 )
+        ( __tk_heap_pop h left )
+        = left - left 1
+        : i l & top 4294967295
+        : i r ( slice_at [i] rule l )
+        ? & >= r 0 == >> r 32 >> top 32 {
+            : i gone ( slice_at [i] nxt l )
+            : i after ( slice_at [i] nxt gone )
+            : i joined & r 4294967295
+            ( slice_put [i] sym l joined )
+            ( slice_put [i] rule gone -1 )
+            ( slice_put [i] nxt l after )
+            : ~ i next -1
+            ? >= after 0 {
+                ( slice_put [i] prv after l )
+                = next ( __tk_joins t joined ( slice_at [i] sym after ) )
+                ? >= next 0 { ( __tk_heap_push h left | & next -4294967296 l ) = left + left 1 } {}
+            } {}
+            ( slice_put [i] rule l next )
+            : i before ( slice_at [i] prv l )
+            ? >= before 0 {
+                : i new ( __tk_joins t ( slice_at [i] sym before ) joined )
+                ( slice_put [i] rule before new )
+                ? >= new 0 { ( __tk_heap_push h left | & new -4294967296 before ) = left + left 1 } {}
+            } {}
+        } {}
+    }
+}
+
+// BPE-merge one pre-token (raw bytes text[off..off+len)) and append ids.
+@ __tk_bpe_word TokImpl t ( Slice u ) text_v i off i len TkWork w ( Vec i ) out → v {
     // ignore_merges (llama3, glm4, qwen4, tekken): a pre-token that is a whole piece is that piece
     ? | | == . t pre PRE_LLAMA3 == . t pre PRE_QWEN4 | == . t pre PRE_TEKKEN == . t pre PRE_TEKKEN3 {
-        : String whole ( string_new )
-        : ~ i w 0
-        ~ < w ( vec_len [String] word ) {
-            ?? ( vec_get [String] word w ) { T a → { ( string_push_str whole ( string_data a ) ) } F → {} }
-            = w + w 1
+        : String whole . w text
+        ( string_clear whole )
+        : ~ i k 0
+        ~ < k len {
+            ( string_append whole ( vec_at [String] . t byte_enc ( slice_byte text_v + off k ) ) )
+            = k + k 1
         }
         ?? ( __tk_get . t lookup ( string_data whole ) ) {
             T id → {
@@ -907,64 +1079,22 @@ $ `stdlib/std/unicat.nu`
             F → {}
         }
     } {}
-    // lowest-rank adjacent pair merges first (yoloe __bpe idiom, ranks
-    // keyed as "A B" exactly as the merges array stores them)
-    : String key ( string_new )
-    : ~ b again T
-    ~ again {
-        = again F
-        : ~ i best -1
-        : ~ i best_rank 2147483647
-        : ~ i k 0
-        ~ < k - ( vec_len [String] word ) 1 {
-            ( string_clear key )
-            ?? ( vec_get [String] word k ) {
-                T a → { ( string_push_str key ( string_data a ) ) }
-                F → {}
-            }
-            ( string_push_char key 32 )
-            ?? ( vec_get [String] word + k 1 ) {
-                T b3 → { ( string_push_str key ( string_data b3 ) ) }
-                F → {}
-            }
-            ?? ( __tk_get . t ranks ( string_data key ) ) {
-                T r → {
-                    ? < r best_rank {
-                        = best k
-                        = best_rank r
-                    } {}
-                }
-                F → {}
-            }
-            = k + k 1
-        }
-        ? >= best 0 {
-            // concat word[best] ++ word[best+1], drop word[best+1]: the right
-            // piece leaves the word first, so the append reads a String of its own
-            ?? ( vec_remove [String] word + best 1 ) {
-                T b3 → {
-                    ?? ( vec_get [String] word best ) {
-                        T a → { ( string_push_str a ( string_data b3 ) ) }
-                        F → {}
-                    }
-                }
-                F → {}
-            }
-            = again T
-        } {}
+    ( __tk_room w len )
+    : ( Slice i ) sym ( slice_from_vec [i] . w sym )
+    : ~ i j 0
+    ~ < j len {
+        ( slice_put [i] sym j ( vec_at [i] . t byte_sym ( slice_byte text_v + off j ) ) )
+        = j + j 1
     }
-    : ~ i k 0
-    ~ < k ( vec_len [String] word ) {
-        ?? ( vec_get [String] word k ) {
-            T a → {
-                ?? ( __tk_get . t lookup ( string_data a ) ) {
-                    T id → { ( vec_push [i] out id ) }
-                    F → { ? >= . t unk 0 { ( vec_push [i] out . t unk ) } {} }
-                }
-            }
-            F → {}
+    ( __tk_merge t w len )
+    : i n_pieces ( vec_len [String] . t pieces )
+    = j 0
+    ~ >= j 0 {
+        : i id ( slice_at [i] sym j )
+        ? & >= id 0 < id n_pieces { ( vec_push [i] out id ) } {
+            ? >= . t unk 0 { ( vec_push [i] out . t unk ) } {}
         }
-        = k + k 1
+        = j ( vec_at [i] . w nxt j )
     }
 }
 
@@ -981,61 +1111,26 @@ $ `stdlib/std/unicat.nu`
     : b tk | num3 == . t pre PRE_TEKKEN
     : ~ i p 0
     : ~ i digits 0
+    : TkWork w ( __tk_work )
     ~ < p n {
         : i len ? tk ( __tk_pretoken_len_tekken text_v p n num3 digits ) ? q2
         ( __tk_pretoken_len_qwen2 text_v p n marks ? == . t pre PRE_LLAMA3 3 1 ) ( __tk_pretoken_len text_v p n )
-        ( __tk_bpe_word t text_v p ? < len 1 1 len out )
+        ( __tk_bpe_word t text_v p ? < len 1 1 len w out )
         = p + p ? < len 1 1 len
     }
 }
 
 // ── gemma4 BPE encode (PRE_GEMMA4) ──────────────────────────────────
 
-// Push the pair (left, right) if a merge joins their texts: its rank as a
-// negative score, so the bigram heap pops the lowest rank first, the
-// leftmost among equal ones — llama.cpp's llm_bigram_bpe order.
-@ __tk_g4_try TokImpl t ( Slice u ) e_v String key ( Vec i ) starts ( Vec i ) lens ( Vec f ) sc ( Vec i ) lf ( Vec i ) rt ( Vec i ) sz i left i right → v {
-    ? | < left 0 < right 0 { ^ v } {}
-    : i n1 ( _tk_geti lens left 0 )
-    : i n2 ( _tk_geti lens right 0 )
-    ( string_clear key )
-    ( string_push_window key e_v ( _tk_geti starts left 0 ) n1 )
-    ( string_push_char key 32 )
-    ( string_push_window key e_v ( _tk_geti starts right 0 ) n2 )
-    ?? ( __tk_get . t ranks ( string_data key ) ) {
-        T r → { ( __tk_bg_push sc lf rt sz - 0.0 # f r left right + n1 n2 ) }
-        F → {}
-    }
-}
-
-// One merged symbol's id(s): its piece, else its bytes' `<0xNN>` pieces
-// (a byte with none is dropped, as llama.cpp drops it).
-@ __tk_g4_emit TokImpl t ( Slice u ) e_v i off i len ( Vec i ) out → v {
-    : String sym ( string_new )
-    ( string_push_window sym e_v off len )
-    ?? ( __tk_get . t lookup ( string_data sym ) ) {
-        T id → { ( vec_push [i] out id ) }
-        F → {
-            : ~ i j 0
-            ~ < j len {
-                : i bid ( _tk_geti . t byte_id ( slice_byte e_v + off j ) -1 )
-                ? >= bid 0 { ( vec_push [i] out bid ) } {}
-                = j + j 1
-            }
-        }
-    }
-}
-
-// One chunk (e_v[off, off + len): a run of newlines or a run of none):
-// its characters merged by rank through the bigram heap — only the two
-// pairs a merge creates are looked up (rescanning every pair per merge is
-// quadratic, and a gemma4 chunk is a whole line).
-@ __tk_g4_chunk TokImpl t ( Slice u ) e_v i off i len String key ( Vec i ) out → v {
+// One chunk (e_v[off, off + len): a run of newlines or a run of none): its
+// characters merged by rank. A symbol that is no piece is its bytes' `<0xNN>`
+// pieces (a byte with none is dropped, as llama.cpp drops it).
+@ __tk_g4_chunk TokImpl t ( Slice u ) e_v i off i len TkWork w ( Vec i ) out → v {
     : i end + off len
     ? == ( slice_byte e_v off ) 10 {
-        : String w ( string_new )
-        ( string_push_window w e_v off len )
-        ?? ( __tk_get . t lookup ( string_data w ) ) {
+        ( string_clear . w text )
+        ( string_push_window . w text e_v off len )
+        ?? ( __tk_get . t lookup ( string_data . w text ) ) {
             T id → {
                 ( vec_push [i] out id )
                 ^
@@ -1043,53 +1138,44 @@ $ `stdlib/std/unicat.nu`
             F → {}
         }
     } {}
-    : ( Vec i ) starts ( vec_new [i] )
-    : ( Vec i ) lens ( vec_new [i] )
-    : ( Vec i ) nxt ( vec_new [i] )
-    : ( Vec i ) prv ( vec_new [i] )
+    ( __tk_room w len )
+    : ( Slice i ) sym ( slice_from_vec [i] . w sym )
+    : ( Slice i ) at ( slice_from_vec [i] . w at )
     : ~ i p off
-    : ~ i nsym 0
+    : ~ i n 0
     ~ < p end {
-        : i w ( __tk_cp_len e_v p end )
-        ( vec_push [i] starts p )
-        ( vec_push [i] lens w )
-        ( vec_push [i] nxt + nsym 1 )
-        ( vec_push [i] prv - nsym 1 )
-        = nsym + nsym 1
-        = p + p w
+        : i wide ( __tk_cp_len e_v p end )
+        ( slice_put [i] at n p )
+        ( slice_put [i] sym n ( __tk_g4_symbol t e_v p wide . w text ) )
+        = n + n 1
+        = p + p wide
     }
-    ( vec_set [i] nxt - nsym 1 -1 )
-    : ( Vec f ) hsc ( vec_new [f] )
-    : ( Vec i ) hlf ( vec_new [i] )
-    : ( Vec i ) hrt ( vec_new [i] )
-    : ( Vec i ) hsz ( vec_new [i] )
+    ( __tk_merge t w n )
+    : i n_pieces ( vec_len [String] . t pieces )
     : ~ i j 0
-    ~ < j - nsym 1 {
-        ( __tk_g4_try t e_v key starts lens hsc hlf hrt hsz j + j 1 )
-        = j + j 1
-    }
-    ~ > ( vec_len [f] hsc ) 0 {
-        : i l ( _tk_geti hlf 0 0 )
-        : i r ( _tk_geti hrt 0 0 )
-        : i size ( _tk_geti hsz 0 0 )
-        ( __tk_bg_pop hsc hlf hrt hsz )
-        : i ll ( _tk_geti lens l 0 )
-        : i rl ( _tk_geti lens r 0 )
-        ? & & > ll 0 > rl 0 == + ll rl size {
-            ( vec_set [i] lens l + ll rl )
-            ( vec_set [i] lens r 0 )
-            : i nn ( _tk_geti nxt r -1 )
-            ( vec_set [i] nxt l nn )
-            ? >= nn 0 { ( vec_set [i] prv nn l ) } {}
-            ( __tk_g4_try t e_v key starts lens hsc hlf hrt hsz ( _tk_geti prv l -1 ) l )
-            ( __tk_g4_try t e_v key starts lens hsc hlf hrt hsz l nn )
-        } {}
-    }
-    = j 0
     ~ >= j 0 {
-        ( __tk_g4_emit t e_v ( _tk_geti starts j 0 ) ( _tk_geti lens j 0 ) out )
-        = j ( _tk_geti nxt j -1 )
+        : i id ( slice_at [i] sym j )
+        : i next ( vec_at [i] . w nxt j )
+        ? & >= id 0 < id n_pieces { ( vec_push [i] out id ) } {
+            : i stop ? >= next 0 ( slice_at [i] at next ) end
+            : ~ i q ( slice_at [i] at j )
+            ~ < q stop {
+                : i bid ( vec_at [i] . t byte_id ( slice_byte e_v q ) )
+                ? >= bid 0 { ( vec_push [i] out bid ) } {}
+                = q + q 1
+            }
+        }
+        = j next
     }
+}
+
+// The symbol of the character e_v[p, p + wide), or -1; `text` is scratch.
+@ __tk_g4_symbol TokImpl t ( Slice u ) e_v i p i wide String text → i {
+    ? == wide 1 { ^ ( vec_at [i] . t byte_sym ( slice_byte e_v p ) ) } {}
+    ? & & == wide 3 == ( slice_byte e_v p ) 226 & == ( slice_byte e_v + p 1 ) 150 == ( slice_byte e_v + p 2 ) 129 { ^ ( vec_at [i] . t byte_sym 32 ) } {}
+    ( string_clear text )
+    ( string_push_window text e_v p wide )
+    ^ ( __tk_symbol t ( string_data text ) )
 }
 
 @ __tk_g4_encode TokImpl t s text ( Vec i ) out → v {
@@ -1104,13 +1190,13 @@ $ `stdlib/std/unicat.nu`
     }
     : ( Slice u ) e_v ( slice_of_str ( string_data esc ) )
     : i en ( slice_len [u] e_v )
-    : String key ( string_new )
+    : TkWork w ( __tk_work )
     = p 0
     ~ < p en {
         : i nl ? == ( slice_byte e_v p ) 10 1 0
         : ~ i q + p 1
         ~ & < q en == nl ? == ( slice_byte e_v q ) 10 1 0 { = q + q 1 }
-        ( __tk_g4_chunk t e_v p - q p key out )
+        ( __tk_g4_chunk t e_v p - q p w out )
         = p q
     }
 }
