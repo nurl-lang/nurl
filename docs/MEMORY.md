@@ -269,8 +269,10 @@ shared as a handle a thread's closure captured is (§6.5): what a
 `Locked` or a `Channel` holds must be Send, an `Arc`'s payload Sync.
 `: ( Locked ( Rc i ) ) g ( make )` is refused — two threads copying the
 `Rc` out would race on its count. A read borrows the
-handle; `: ( Locked T ) h g`, a struct field or a `^ g` clone it, so the
-global is never moved or dropped.
+handle, and so does a name, `: ( Locked T ) h g`. Whoever takes a value
+over gets a share of its own: a struct field, a container, a `sink`, and
+the caller of a function that hands `g` back. So the global is never
+moved or dropped.
 
 ### Parameter passing conventions
 
@@ -3053,6 +3055,10 @@ to the three ways it might not:
   then `( mem_take x )` empties `p f`, as handing `. p f` to a consumer
   (`( vec_free [u] . p buf )`) does: a later store there replaces nothing
   `x` owns.
+  A field whose type has a destructor and no empty value (a `% Drop` type,
+  a `!A B` with one on both sides) cannot be taken so, and is refused: the
+  struct would run the destructor again. A whole element, `: T x . p k`, is
+  a slot its container gives up, and is taken whatever its type.
 
 A value written back into the slot it was read from (`mem_put_back`, or
 `: item . p k … = . p k item`) replaces nothing either: the slot still

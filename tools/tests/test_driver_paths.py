@@ -79,6 +79,60 @@ class DriverPathsTest(unittest.TestCase):
     def test_forced_split_keeps_each_object_path_intact(self):
         self.check_build(1)
 
+    def test_what_the_compiler_says_does_not_depend_on_a_blank_in_the_path(self):
+        # Records of the compiler keep a file name among words parted by
+        # blanks (AGORA-1786): the same tree, once under a directory with a
+        # blank, gives the same IR and the same messages.
+        # (Names of one length: the IR holds panic positions with their sizes.)
+        plain = self.directory / 'tool-chain'
+        shutil.copytree(self.toolchain / 'stdlib', plain / 'stdlib',
+                        ignore=shutil.ignore_patterns('*.o'))
+        names = ['btree_basic', 'closure_type_args', 'clone_basic',
+                 'deque_ring_oracle', 'diag_match_lent_uncopyable_payload_out',
+                 'diag_mem_take_non_binding', 'diag_main_result_type',
+                 # (reported after the module, out of records of their own)
+                 'diag_stale_borrow_forward', 'diag_stale_borrow_indirect',
+                 'diag_stale_borrow_kept_forward',
+                 'diag_view_read_after_a_raw_release_in_a_callee']
+        names += sorted(p.stem for p in (ROOT / 'compiler/tests').glob('diag_thread*.nu'))[:12]
+        answers = []
+        for root in (self.toolchain, plain):
+            sources = root / 'sources'
+            sources.mkdir()
+            said = {}
+            for name in names:
+                shutil.copy2(ROOT / f'compiler/tests/{name}.nu', sources / f'{name}.nu')
+                run = subprocess.run(
+                    [str(ROOT / 'build/nurlc'), str(sources / f'{name}.nu')], cwd=root,
+                    env={**os.environ, 'NURL_STDLIB': str(root)},
+                    capture_output=True, timeout=60)
+                said[name] = (run.returncode, (run.stdout + run.stderr).replace(
+                    str(root).encode(), b'ROOT'))
+            answers.append(said)
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual(answers[0][name], answers[1][name])
+
+    def test_a_name_with_the_records_own_separator_is_refused(self):
+        # A blank stands in a record as 0x1F: read back, `tool<0x1F>chain`
+        # would be the library under `tool chain`.
+        other = self.directory / (self.toolchain.name.replace(' ', '\x1f'))
+        self.assertNotEqual(other, self.toolchain)
+        (other / 'stdlib').mkdir(parents=True)
+        (other / 'stdlib/mine.nu').write_text(
+            '@ peek i a → i { : *i p # *i a ^ . p 0 }\n', encoding='utf-8')
+        main = self.directory / 'main.nu'
+        main.write_text(f'$ `{other}/stdlib/mine.nu`\n@ main → i {{ ^ ( peek 8 ) }}\n',
+                        encoding='utf-8')
+        for source in (main, other / 'stdlib/mine.nu'):
+            with self.subTest(source=source.name):
+                run = subprocess.run(
+                    [str(ROOT / 'build/nurlc'), str(source)],
+                    env={**os.environ, 'NURL_STDLIB': str(self.toolchain)},
+                    capture_output=True, timeout=60)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn(b'control character 0x1F', run.stderr)
+
     def atomic_environment(self, directory):
         return {**os.environ, 'NURL_STDLIB': str(ROOT), 'CLANG': self.clang,
                 'NURL_SAN': '0', 'NURL_SPLIT': '0', 'NURL_CACHE': '0',
