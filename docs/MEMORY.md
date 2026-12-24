@@ -988,6 +988,10 @@ vec_at p 0 )`, then `( vec_push [u] e 1 )`) ends, at the call, the
 caller's views into that element's buffer, as the same push written in
 place does; its handles of the elements stay.
 
+How deep the buffer lies does not matter: a call that grows `. . . . r b a z
+s`, or `. ( vec_at . . r in rows 0 ) name`, ends the views of that String, and
+leaves the ones beside it.
+
 A function whose body uses raw memory is not followed statement by
 statement. What it does to a parameter is taken for all of the buffers in
 the fields it names: `unsafe @ grow Res r → v { … ( string_push_str . r name
@@ -996,7 +1000,8 @@ field the body does not name. A body that names `r` whole ends them all.
 
 A borrow of a place shares what is stored there later through another name.
 After `: ~ P k . o p` and `: ~ P y . o p`, a view put into `. k v` is one `y`
-holds too, and it must outlive every read of `y`.
+holds too, and it must outlive every read of `y`, until `. y v` is given a
+`Vec` of its own.
 
 The same holds wherever the element comes from. A value lent out of a
 binding and handed straight to a callee that grows or clears it — an

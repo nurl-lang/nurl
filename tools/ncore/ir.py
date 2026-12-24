@@ -247,6 +247,19 @@ class Types:
             return True
         return False
 
+    def nodrop(self, ty):
+        """Is there nothing to release in a value of this type: a struct or
+        an enum of views and numbers, an option or a result of such?"""
+        if ty is None:
+            return False
+        if ty[0] == "named":
+            return ty[1] in getattr(self.prog, "nodrop", ())
+        if ty[0] in ("opt", "res"):
+            ps = ty[1:2] if ty[0] == "opt" else ty[1:3]
+            return (all(p is not None and (self.is_scalar(p) or self.nodrop(p)) for p in ps)
+                    and not all(self.is_scalar(p) for p in ps))
+        return False
+
     def owning(self, ty, seen=()):
         """Does a value of this type own heap memory when it is an owner?"""
         if self.is_scalar(ty):
@@ -416,28 +429,31 @@ class Types:
                 ty, _ = self.field(ty, p)
         return ty
 
-    def buffers(self, ty, path=()):
+    def buffers(self, ty, path=(), seen=()):
         """The buffers a value of this type holds in itself, each by the path
         of its owner: a Vec's, a String's, a Box's, a handle's payload, in a
-        field, an option, a variant. Not one inside an element of another,
-        and three steps deep, as a summary's places are. Nor an Arc's
+        field, an option, a variant, however deep. Not one inside an element
+        of another. An enum that holds itself has no end: where a type comes
+        again, the place itself stands for all it holds. Nor an Arc's
         payload, which nothing changes: it is frozen. nurlc's eng_buffers."""
         if ty is None or self.is_scalar(ty):
             return []
         if self.owns_block(ty):
             return [] if ty[0] == "named" and ty[1] in getattr(self.prog, "arcs", ()) else [path]
-        if len(path) >= 3:
-            return []
         if ty[0] in ("opt", "res", "named"):
+            if ty[0] == "named":
+                if ty in seen:
+                    return [path]
+                seen = seen + (ty,)
             out = []
             if ty[0] == "named" and ty[1] in self.prog.structs:
                 for fty, fname in self.prog.structs[ty[1]]:
-                    out += self.buffers(norm(fty), path + (fname,))
+                    out += self.buffers(norm(fty), path + (fname,), seen)
                 return out
             # (an option's `F` holds nothing)
             for v, tys in (self.variants(ty) or [])[:1 if ty[0] == "opt" else None]:
                 for i, pt in enumerate(tys):
-                    out += self.buffers(pt, path + (f"#{v}{i}",))
+                    out += self.buffers(pt, path + (f"#{v}{i}",), seen)
             return out
         return []
 

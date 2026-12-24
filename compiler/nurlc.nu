@@ -669,6 +669,7 @@ $ `stdlib/std/source.nu`
 : i EF_TAKE 4  // a part is moved out of where it lived
 : i EF_END 5  // the binding itself ends
 : i EF_PERMUTE 6  // its elements change slots, none is released
+: i EF_BELOW 7  // (kills_paths alone) an EF_DROP of a place that is no container: anything it holds, however deep, may go
 : ~ i g_fc_final 0  // 1: the run that reports (the summaries have settled)
 : ~ i g_fc_errs -1  // the module's findings, 3 words each: function, line, message (all interned)
 : ~ i g_fc_unsup 0  // the function being checked holds something the engine has no rule for: why (interned), 0 none
@@ -15436,6 +15437,20 @@ unsafe @ eng_keep_fn → v {
     ^ | ! ( et_flag t ETF_CLONE ) ( __et_all_scalar t )
 }
 
+// Is there nothing to release in a value of this type: a struct or an enum of
+// views and numbers, an option or a result of such?
+@ et_nodrop i t → b {
+    ? < t 0 { ^ F } {}
+    : i kind ( et_kind t )
+    ? == kind EK_NAMED { ^ ! ( et_flag t ETF_DROPS ) } {}
+    ? | == kind EK_OPT == kind EK_RES {
+        : i a ( et_at t ET_E1 )
+        : i b ? == kind EK_RES ( et_at t ET_E2 ) a
+        ^ & & | ( et_scalar a ) ( et_nodrop a ) | ( et_scalar b ) ( et_nodrop b ) ! & ( et_scalar a ) ( et_scalar b )
+    } {}
+    ^ F
+}
+
 // Does a value of this type own heap memory when it is an owner?
 @ __et_owning i t → b {
     ? ( et_scalar t ) { ^ F } {}
@@ -16861,9 +16876,21 @@ unsafe @ eng_keep_fn → v {
 
 // Is `vid`, a copy of a struct, another value than the one it was copied from: a
 // part of it was taken out (ST_GONE), or given a value of its own - one it owns
-// on some path (ST_COP), or any on every one (ST_DID)?
+// on some path (ST_COP), or any on every one (ST_DID)? (A part that owns
+// nothing, a view, makes it no other value: codegen tells by what is owned.)
 @ st_has_own_part i st i vid → b {
-    ^ || || ( __sq_has_var ( wv_at st ST_COP ) vid ) ( __sq_has_var ( st_did st ) vid ) ( __sq_has_var ( st_gone st ) vid )
+    ? || ( __sq_has_var ( wv_at st ST_COP ) vid ) ( __sq_has_var ( st_gone st ) vid ) { ^ T } {}
+    : i did ( st_did st )
+    : ~ i k 0
+    ~ < k ( sq_len did ) {
+        : i d ( sq_at did k )
+        ? && >= d 4294967296 == ( pl_var d ) vid {
+            : i t ( eng_ty_of d )
+            ? && ( et_owning t ) ! ( et_is_view t ) { ^ T } {}
+        } {}
+        = k + k 1
+    }
+    ^ F
 }
 
 @ __sq_has_var i set i vid → b {
@@ -17520,6 +17547,31 @@ inline @ st_nextv i st i v → i {
     }
     : i out ( sq_set_of_wv tmp )
     ( wv_drop tmp )
+    ^ out
+}
+
+// What a copy of an argument holds, one with `held`, made by a callee whose
+// summary is of state `state` (SM_STATE). A literal in a call's argument
+// shows the callee the bindings it names and leaves them their owners'
+// (TG_LIT): a copy the callee keeps has copies of those, and holds only the
+// views they hold, which are in `held` too. Such a loan goes where the part
+// has a copy, or nothing to release (its words are copied); a raw string's or
+// a view's is its address, still the binding's.
+// Only a body the engine walked says that what it keeps is a copy
+// (AGORA-1798).
+@ held_of_copy i held i state → i {
+    ? | == held 0 != state 1 { ^ held } {}
+    : ~ i out held
+    : i n ( sq_len held )
+    : ~ i k 0
+    ~ < k n {
+        : i l ( he_loan ( sq_at held k ) )
+        ? && & ( el_is_loan l ) == ( el_kind l ) LK_HANDLE == ( el_tag l ) TG_LIT {
+            : i ty ( eng_ty_of ( el_place l ) )
+            ? | ( et_nodrop ty ) & & & & & != ty ET_NONE ( et_owning ty ) ( et_copyable ty ) ! ( et_is_view ty ) != ( et_kind ty ) EK_S != ( et_kind ty ) EK_CLOSURE { = out ( sq_del out ( sq_at held k ) ) } {}
+        } {}
+        = k + k 1
+    }
     ^ out
 }
 
@@ -19642,13 +19694,19 @@ unsafe @ eng_byte s w i k → i {
 // place `q` where it is KP_OF (asked only when a rule needs it).
 @ kp_ty i q i qty → i { ? == qty KP_OF { ^ ( eng_ty_of q ) } {} ? == qty KP_ANY { ^ ET_NONE } {} ^ qty }
 
-@ kills_paths i eff i pp i q i qty i qp i k b pscalar → b {
+// `cut`: the loan's place is cut short (PATH_MAX, a summary's three steps):
+// the loan is of something below it, and of which part is not known, so a
+// change anywhere inside may be one to it or around it (AGORA-1559).
+@ kills_paths i eff i pp i q i qty i qp i k b pscalar b cut → b {
     ? | | | | == k LK_SHARE == k LK_HELD == k LK_HELDIN == k LK_STALE == eff EF_PERMUTE { ^ F } {}
     // (a value that owns nothing - numbers, and views of what others own -
     // releases nothing when it is given a new value: what was lent through
     // it is where it was. `pscalar`: the effect is a replace, a drop or a
     // take of such a place.)
     ? & pscalar | == k LK_HANDLE == k LK_VIEW { ^ F } {}
+    ? && && && cut != eff EF_END | == k LK_HANDLE == k LK_VIEW ( ep_prefix qp pp ) {
+        ^ || || != eff EF_REALLOC == k LK_VIEW ( et_holds_views ( kp_ty q qty ) )
+    } {}
     ? == eff EF_TAKE {
         // a part moved out of where it lived: what was lent out of that
         // part ends, a handle of the value around it does not
@@ -19665,7 +19723,7 @@ unsafe @ eng_byte s w i k → i {
     } {}
     ? ( ep_prefix pp qp ) {
         // the effect is on an ancestor of the loan's place
-        ? == eff EF_REPLACE { ^ T } {}
+        ? | == eff EF_REPLACE == eff EF_BELOW { ^ T } {}
         ? == eff EF_DROP {
             : ~ i r qp
             ~ > ( ep_len r ) ( ep_len pp ) {
@@ -19684,7 +19742,7 @@ unsafe @ eng_byte s w i k → i {
         // something inside it - a summary's place cut short, `o.#T0.inner.#T0`
         // for `o.#T0.inner.#T0.name`: a buffer that moves or goes in there
         // may be the one it views, agora #411)
-        ? & == k LK_VIEW | | == eff EF_REALLOC == eff EF_REPLACE == eff EF_DROP {
+        ? & == k LK_VIEW | | | == eff EF_REALLOC == eff EF_REPLACE == eff EF_DROP == eff EF_BELOW {
             : i qt ( kp_ty q qty )
             // (…save the elements behind a sealed representation's own
             // pointer given new values through a view of it - a foreign
@@ -19709,6 +19767,23 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// Effect `eff` on a place of type `t`, as kills_paths asks it: a drop of what
+// is no container (a struct a callee releases a part of, or changes further in
+// than its summary says) may be one of anything the place holds.
+@ eff_at i eff i t → i { ^ ? && == eff EF_DROP ! ( et_owns_block t ) EF_BELOW eff }
+
+// The type at the real end of a loan whose place was cut, by its deep tails
+// `dt`: KP_ANY where that is not known.
+@ dt_real_end i dt → i {
+    : ~ i k 0
+    ~ < k ( sq_len dt ) {
+        : i d ( sq_at dt k )
+        ? ( dt_anchor d ) { : i e ( dt_end d ) ^ ? == e ET_NONE KP_ANY e } {}
+        = k + k 1
+    }
+    ^ KP_ANY
+}
+
 // Does effect `eff` on place `p` end loan `l`?
 @ eng_kills i eff i p i l b sc → b {
     ? ! ( el_is_loan l ) { ^ F } {}
@@ -19730,7 +19805,8 @@ unsafe @ eng_byte s w i k → i {
         ? ( ix_apart g_kill_ix ( pl_path p ) ( el_idx l ) ( pl_path q ) ) { = g_kill_spared 1 ^ F } {}
     } {}
     : b pscalar & | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE | sc ( eng_owns_nothing p )
-    ? & == ( pl_var q ) ( pl_var p ) ( kills_paths eff ( pl_path p ) q KP_OF ( pl_path q ) k pscalar ) { ^ T } {}
+    : b cut != ( el_deep l ) 0
+    ? && == ( pl_var q ) ( pl_var p ) ( kills_paths ( eff_at eff ( eng_ty_of p ) ) ( pl_path p ) q ? cut ( dt_real_end ( el_deep l ) ) KP_OF ( pl_path q ) k pscalar cut ) { ^ T } {}
     ? & & & == eff EF_TAKE ( el_cap l ) == ( pl_var q ) ( pl_var p ) & ( ep_prefix ( pl_path q ) ( pl_path p ) ) != k LK_REF {
         // (a closure that captured the value around the part taken may
         // read that part when it runs)
@@ -19750,7 +19826,7 @@ unsafe @ eng_byte s w i k → i {
     ~ < a ( sq_len qs ) {
         : ~ i b b0
         ~ < b ( sq_len ps ) {
-            ? & == ( sq_at qs a ) ( sq_at ps b ) ( kills_paths eff ( sq_at ps + b 1 ) q KP_OF ( sq_at qs + a 1 ) k pscalar ) { ^ T } {}
+            ? & == ( sq_at qs a ) ( sq_at ps b ) ( kills_paths ( eff_at eff ( eng_ty_of p ) ) ( sq_at ps + b 1 ) q ? cut ( dt_real_end ( el_deep l ) ) KP_OF ( sq_at qs + a 1 ) k pscalar cut ) { ^ T } {}
             = b + b 2
         }
         = a + a 2
@@ -19762,7 +19838,7 @@ unsafe @ eng_byte s w i k → i {
         : i d ( sq_at dq a )
         : ~ i b b0
         ~ < b ( sq_len ps ) {
-            ? & & ! ( dt_anchor d ) == ( dt_ty d ) ( sq_at ps b ) ( kills_paths eff ( sq_at ps + b 1 ) q ( deep_ty d ) ( dt_below d ) k pscalar ) { ^ T } {}
+            ? & & ! ( dt_anchor d ) == ( dt_ty d ) ( sq_at ps b ) ( kills_paths ( eff_at eff ( eng_ty_of p ) ) ( sq_at ps + b 1 ) q ( deep_ty d ) ( dt_below d ) k pscalar F ) { ^ T } {}
             = b + b 2
         }
         = a + a 1
@@ -19774,16 +19850,58 @@ unsafe @ eng_byte s w i k → i {
 // `ty`: ends what was lent out of any payload of that type. (`via`: the
 // parameter of this function, a handle itself, it is made through + 1,
 // 0 none - kept with it in the summary.)
-// The path a summary keeps of an effect `eff` at `p`: its first three
-// elements - and the element after them when that is an element (`*`)
-// and the effect gives a part a new value or takes it: a field of an
-// element changed is a change to that element, not to its container's
-// own handle - a slot behind a Box or a Shared is two below its handle
-// already (AGORA-877) -, and a float written into an element of a Vec
-// field of an element (`. g data` of `tp.grads[*]`, written through a
-// copy of the element) is no new value of the field, which would end the
-// caller's copy of the element (AGORA-877's flip: every mode).
-@ eff_path i p i eff → i { ^ ( eff_path_t ET_NONE p eff ) }
+// How much of path `p`, into a value of type `rt`, a summary keeps of an
+// effect there: its first three elements, the fields and payloads that follow
+// them, one element of a container (`*`), and the fields and payloads after
+// that. A part a value holds in itself is only so deep, save in a type that
+// holds itself (`Node Tree Tree`, an expression in Boxes): past the third
+// step the path ends before a type comes again, and at the third where one
+// has, so the paths a summary holds stay few. (Cut at three, an effect on a
+// String four fields down was one on a struct, which has no buffer: a view of
+// it outlived the call that grew it, AGORA-1559. And a number written into an
+// element of a Vec field of an element, `. g data` of `tp.grads[*]`, is no new
+// value of the element: AGORA-877.)
+@ eff_keep i rt i p → i {
+    : i n ( ep_len p )
+    : ~ i keep 3
+    ? <= n 3 { ^ keep } {}
+    // (the element is kept whatever its type: a change to what a container
+    // holds is no change of the container)
+    : ~ b star F
+    : ~ b on && != rt ET_NONE ! || ( __eff_ty_again rt p 2 ) ( __eff_ty_again rt p 3 )
+    : ~ b more T
+    ~ && more < keep n {
+        : i e ( ep_at p keep )
+        ? == e EE_STAR { = more ! star = star T } { = more && && on ! ( ee_is_cap e ) ! ( __eff_ty_again rt p + keep 1 ) }
+        ? more { = keep + keep 1 } {}
+        ? && more == e EE_STAR { = on && on ! ( __eff_ty_again rt p keep ) } {}
+    }
+    ^ keep
+}
+
+// Is the type of the place `k` steps down path `p`, in a value of type `rt`,
+// one the path has been in before - or not known, which it may be (a field
+// behind a trait object: a plan's `src.src.src`)?
+@ __eff_ty_again i rt i p i k → b {
+    : i t ( eng_ty_at rt ( ep_take p k ) )
+    ? == t ET_NONE { ^ T } {}
+    ? != ( et_kind t ) EK_NAMED { ^ F } {}
+    : ~ i j 0
+    ~ < j k {
+        ? == t ( eng_ty_at rt ( ep_take p j ) ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+// What a summary says of effect `eff` at `p` whose path it keeps as `kept`:
+// one cut short is of something below what is kept, not of that itself - a
+// buffer that moves, or elements released, somewhere inside.
+@ eff_cut i p i kept i eff → i { ^ ? && == eff EF_REALLOC < ( ep_len kept ) ( ep_len p ) EF_DROP eff }
+
+// The path a summary keeps of an effect at `p` inside the payload of the
+// shared handle type `ty`.
+@ eff_path i ty i p → i { ^ ( ep_take p ( eff_keep ( eng_ty_at ty ( ep_child 0 EE_STAR ) ) p ) ) }
 
 // …of a path into a value of type `rt` (ET_NONE: not known). Where the
 // engine reads raw bodies, a path that goes inside a value that orders
@@ -19796,9 +19914,8 @@ unsafe @ eng_byte s w i k → i {
 // where its own payload changed, or a Locked where what it guards did -,
 // which ends every copy of the handle and is no change an ordering value
 // makes (eng_change_ordered) - AGORA-877.
-@ eff_path_t i rt i p i eff → i {
-    : ~ i keep 3
-    ? & & | == eff EF_REPLACE == eff EF_TAKE > ( ep_len p ) 3 == ( ep_at p 3 ) EE_STAR { = keep 4 } {}
+@ eff_path_t i rt i p → i {
+    : ~ i keep ( eff_keep rt p )
     // (…and, in every mode, a change inside the payload of a shared handle
     // that goes on below where it would be cut - `.client.a[*].transport`,
     // a handle the payload holds changed through a copy of the payload: cut
@@ -19831,14 +19948,15 @@ unsafe @ eng_byte s w i k → i {
         // and no further, within twice PATH_MAX: a cycle that would carry
         // it deeper still is cut at PATH_MAX, so the paths a summary holds
         // stay finitely many - AGORA-869)
-        ? whole { = keep ? > ( ep_len p ) PATH_MAX PATH_MAX ( ep_len p ) } {}
+        ? && whole < keep PATH_MAX { = keep ? > ( ep_len p ) PATH_MAX PATH_MAX ( ep_len p ) } {}
         ? & & != jo 0 >= jo keep < jo * 2 PATH_MAX { = keep ? > ( ep_len p ) + jo 1 + jo 1 ( ep_len p ) } {}
     } {}
     ^ ( ep_take p keep )
 }
 
 @ region_effect i st i ty i tail i eff i via → v {
-    = g_s_regions ( sq_add g_s_regions ( tp4 ty ( eff_path tail eff ) eff via ) )
+    = g_s_regions ( sq_add g_s_regions ( tp4 ty ( eff_path ty tail ) ( eff_cut tail ( eff_path ty tail ) eff ) via ) )
+    : i keff ( eff_at eff ( eng_ty_at ( eng_ty_at ty ( ep_child 0 EE_STAR ) ) tail ) )
     : ~ i dead ( st_dead st )
     : i n ( wv_len g_el_shared )
     : ~ i x 0
@@ -19850,7 +19968,7 @@ unsafe @ eng_byte s w i k → i {
             : ~ i a 0
             : ~ b hit F
             ~ & ! hit < a ( sq_len qs ) {
-                ? & == ( sq_at qs a ) ty ( kills_paths eff tail q KP_OF ( sq_at qs + a 1 ) ( el_kind l ) F ) { = hit T } {}
+                ? & == ( sq_at qs a ) ty ( kills_paths keff tail q ? != ( el_deep l ) 0 ( dt_real_end ( el_deep l ) ) KP_OF ( sq_at qs + a 1 ) ( el_kind l ) F != ( el_deep l ) 0 ) { = hit T } {}
                 = a + a 2
             }
             // (…and the payloads its cut left out, AGORA-1122)
@@ -19858,7 +19976,7 @@ unsafe @ eng_byte s w i k → i {
             = a 0
             ~ & ! hit < a ( sq_len dq ) {
                 : i d ( sq_at dq a )
-                ? & & ! ( dt_anchor d ) == ( dt_ty d ) ty ( kills_paths eff tail q ( deep_ty d ) ( dt_below d ) ( el_kind l ) F ) { = hit T } {}
+                ? & & ! ( dt_anchor d ) == ( dt_ty d ) ty ( kills_paths keff tail q ( deep_ty d ) ( dt_below d ) ( el_kind l ) F F ) { = hit T } {}
                 = a + a 1
             }
             ? hit { ( __dd_add l ) ( el_end_note l g_fc_line eff 0 EN_SHARED ) } {}
@@ -20556,7 +20674,8 @@ unsafe @ eng_byte s w i k → i {
         }
     } {}
     ? & >= ( fv_pidx vid ) 0 != eff EF_END {
-        = g_s_effects ( sq_add g_s_effects ( tp3 ( fv_pidx vid ) ( eff_path_t ( fv_ty vid ) path eff ) eff ) )
+        : i kept ( eff_path_t ( fv_ty vid ) path )
+        = g_s_effects ( sq_add g_s_effects ( tp3 ( fv_pidx vid ) kept ( eff_cut path kept eff ) ) )
     } {}
     ? != eff EF_END {
         // an effect inside a shared payload is one on that handle type's
@@ -20575,7 +20694,9 @@ unsafe @ eng_byte s w i k → i {
         ~ < a ( sq_len ts ) {
             : i ty ( sq_at ts a )
             ? ! & own == a 0 {
-                = g_s_regions ( sq_add g_s_regions ( tp4 ty ( eff_path ( sq_at ts + a 1 ) eff ) eff ? == a 0 via 0 ) )
+                : i tail ( sq_at ts + a 1 )
+                : i kept ( eff_path ty tail )
+                = g_s_regions ( sq_add g_s_regions ( tp4 ty kept ( eff_cut tail kept eff ) ? == a 0 via 0 ) )
             } {}
             ? & ( et_flag ty ETF_ARC ) ! ( eng_change_ordered vid path ( ep_len ( sq_at ts + a 1 ) ) ) {
                 // every thread holding a copy of the Arc reads its payload:
@@ -21232,8 +21353,9 @@ unsafe @ eng_byte s w i k → i {
 // AGORA-1560). (Its views alone: a handle the place holds is one left there
 // when a part went to another name through this one - `: ( Vec u ) out . s
 // body  = . s body ( vec_new [u] )`, `s` of `t`'s slot - and this one holds
-// what it was given since.)
-@ __eng_read_lent i st i av i line → i {
+// what it was given since. Nor the views in a part `vid`, the name read, was
+// given anew on every path here: `= . k v fresh`, ST_DID.)
+@ __eng_read_lent i st i vid i av i line → i {
     : i al ( av_alias av )
     : ~ i rheld ( av_held av )
     : ~ i k 0
@@ -21241,7 +21363,13 @@ unsafe @ eng_byte s w i k → i {
         : i a ( sq_at al k )
         : i tav ( st_av st ( pl_var a ) )
         ? & != tav 0 != ( av_held tav ) 0 {
-            : i hs ( held_views ( held_sub ( av_held tav ) ( pl_path a ) ) )
+            : i hv ( held_views ( held_sub ( av_held tav ) ( pl_path a ) ) )
+            : ~ i hs hv
+            : ~ i j 0
+            ~ && != ( st_did st ) 0 < j ( sq_len hv ) {
+                ? ( __st_own_part st vid ( he_path ( sq_at hv j ) ) ) { = hs ( sq_del hs ( sq_at hv j ) ) } {}
+                = j + j 1
+            }
             ? != hs 0 {
                 ( check_live st 0 hs WK_PLACE a line )
                 = rheld ( sq_union rheld hs )
@@ -21356,7 +21484,7 @@ unsafe @ eng_byte s w i k → i {
     } {}
     ? == own OW_L {
         // (one that ended itself is said above, once)
-        ? == path 0 { ^ ? | g_rd_given_new ! live av ( __eng_read_lent st av line ) } {}
+        ? == path 0 { ^ ? | g_rd_given_new ! live av ( __eng_read_lent st vid av line ) } {}
         ? & ( et_is_view ty ) != sub 0 {
             : i v ( view_value sub )
             ( check_live st ( av_loans v ) 0 WK_PLACE op line )
@@ -23095,9 +23223,10 @@ unsafe @ eng_byte s w i k → i {
         : b have_dv >= dest_vid 0
         : i vkind ( fv_kind vid )
         : b is_s & != vty ET_NONE == ( et_kind vty ) EK_S
-        ? & & & != vty ET_NONE == ( et_kind vty ) EK_NAMED ! ( et_flag vty ETF_DROPS ) == sown OW_P {
+        ? & ( et_nodrop vty ) == sown OW_P {
             // a parameter with nothing to release (a struct of views and
-            // numbers): its new holder is given a copy of its words, which
+            // numbers, an option of one): its new holder is given a copy of
+            // its words, which
             // holds the views it holds and nothing of the parameter itself
             = av ( av_make OW_N 0 0 ( av_held src ) F )
         } {
@@ -28510,7 +28639,7 @@ unsafe @ eng_byte s w i k → i {
                 }
             } {
                 ? == kind LK_HELDIN { = add ( held_root ( captured_held ( av_held src ) ) dpath ) } {
-                    ? == kind LK_HELD { = add ( held_root ( held_sub ( av_held src ) spath ) dpath ) } {
+                    ? == kind LK_HELD { = add ( held_root ( held_sub ( held_of_copy ( av_held src ) ( smb sb SM_STATE ) ) spath ) dpath ) } {
                         = add ( held_from ( av_loans src ) dpath )
                         : i al ( av_alias src )
                         : ~ i a 0
@@ -28630,7 +28759,7 @@ unsafe @ eng_byte s w i k → i {
                     // argument holds - vec_pop's `#T0 0 * held` of a Vec of
                     // Trees, AGORA-1364)
                     : b roomless & have_dest ( et_held_roomless ( eng_ty_at ( fv_ty dest ) dpath ) )
-                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_sub ( av_held av ) rpath ) dpath F F ) dpath ) ) } {}
+                    ? ! roomless { = held ( sq_union held ( held_root ( __closure_owned_at ( held_sub ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) rpath ) dpath F F ) dpath ) ) } {}
                     ? & & & == rpath 0 == dpath 0 == ( av_own av ) OW_L have_dest {
                         ? ( et_is_view ( fv_ty dest ) ) {
                             // a copy of a view is that view
@@ -28799,7 +28928,7 @@ unsafe @ eng_byte s w i k → i {
                 : i ok ( wv_at ops lk )
                 ? == lkind LK_HELD {
                     // what the argument holds, handed back as the value itself
-                    = loans ( sq_union loans ( held_loans ( held_sub ( av_held av ) lpath ) ) )
+                    = loans ( sq_union loans ( held_loans ( held_sub ( held_of_copy ( av_held av ) ( smb sb SM_STATE ) ) lpath ) ) )
                 } {
                     ? & & & == lkind LK_HANDLE == lpath 0 ( smw_has ( smb sb SM_CONSUMES ) lk ) ! ( sq_has whole_set lk ) {
                         // an argument the callee took over and hands back as it
@@ -29374,7 +29503,7 @@ unsafe @ eng_byte s w i k → i {
                                 : i aty ? ( op_is_place aop ) ( eng_ty_of aop ) ET_NONE
                                 ? & & & & ! hit ( op_is_place aop ) == ( pl_var aop ) ( pl_var ch ) != ( sm_mode f + ncap a ) PM_SINK & != aty ET_NONE ! ( et_scalar aty ) {
                                     : b psc & | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE ( eng_owns_nothing ch )
-                                    ? ( kills_paths eff ( pl_path ch ) aop KP_OF ( pl_path aop ) LK_HANDLE psc ) {
+                                    ? ( kills_paths ( eff_at eff ( eng_ty_of ch ) ) ( pl_path ch ) aop KP_OF ( pl_path aop ) LK_HANDLE psc F ) {
                                         ( eng_err_named line EG_EXCL ( nurl_str_cat ( nurl_str_cat3 `argument ` ( nurl_str_int + a 1 ) ` is reached by this call through the closure it calls, which gives ` ) ( nurl_str_cat ( eng_pname ch ) ` a new value when it runs here` ) ) ( eng_pname ch ) `` )
                                         = hit T
                                     } {}
@@ -29854,7 +29983,7 @@ unsafe @ eng_byte s w i k → i {
                         : i pld ( wv_new )
                         ? & >= ai 0 < ai n {
                             : i av ( wv_at avs ai )
-                            ? == lkind LK_HELD { = vloans ( sq_union vloans ( held_loans ( held_sub ( av_held av ) lpath ) ) ) } {
+                            ? == lkind LK_HELD { = vloans ( sq_union vloans ( held_loans ( held_sub ( held_of_copy ( av_held av ) ( sm_word f SM_STATE ) ) lpath ) ) ) } {
                                 ? != ( av_own av ) OW_N {
                                     = vloans ( sq_union vloans ( av_loans av ) )
                                     ( sq_to_wv ( av_alias av ) pls )
@@ -29935,7 +30064,7 @@ unsafe @ eng_byte s w i k → i {
                     } {}
                     ? & >= ai 0 < ai n {
                         : i av ( wv_at avs ai )
-                        ? == kind LK_HELD { = out ( sq_union out ( held_root ( held_sub ( av_held av ) rpath ) dpath ) ) } {
+                        ? == kind LK_HELD { = out ( sq_union out ( held_root ( held_sub ( held_of_copy ( av_held av ) ( sm_word f SM_STATE ) ) rpath ) dpath ) ) } {
                             ? | == kind LK_VIEW == kind LK_HANDLE {
                                 : i op ( wv_at ops + ai 1 )
                                 = out ( sq_union out ( held_from ( av_loans av ) dpath ) )
@@ -32274,12 +32403,12 @@ unsafe @ eng_byte s w i k → i {
             : i cpl ( pl_make vid ( ep_take path PATH_MAX ) )
             // (the value stored is the copy's own: released with it)
             ? == ( av_own new ) OW_O { ( wv_put st ST_COP ( sq_add ( wv_at st ST_COP ) cpl ) ) } {}
-            // (…and, one it borrows too, not the part it was a second name of:
-            // on every path, unless a `;` block does it, which may not run)
-            ? && != ( av_alias cur ) 0 == g_chain_on 0 {
-                ( wv_put st ST_DID ( sq_add ( st_did st ) cpl ) )
-                = g_f_did 1
-            } {}
+        } {}
+        // (…and, one it borrows too, not the part it was a second name of: on
+        // every path, unless a `;` block does it, which may not run)
+        ? && && && != ( av_alias cur ) 0 == g_chain_on 0 != fty ET_NONE ! ( et_scalar fty ) {
+            ( wv_put st ST_DID ( sq_add ( st_did st ) ( pl_make vid ( ep_take path PATH_MAX ) ) ) )
+            = g_f_did 1
         } {}
         // (a call's lend, if it was one, with a part of its own)
         ( st_put st vid ( av_make OW_L ( av_loans cur ) ( av_alias cur ) ( sq_union ( av_held cur ) ( held_root add path ) ) ( av_call cur ) ) )
@@ -33680,37 +33809,45 @@ unsafe @ eng_byte s w i k → i {
 
 // The buffers a value of type `t` holds in itself, each by the path of its
 // owner below `p`, onto `out`: a Vec's, a String's, a Box's, a handle's
-// payload, in a field, an option, a variant. Not one inside an element of
-// another; three steps deep, as a summary's places are.
-@ eng_buffers i t i p i out → v {
+// payload, in a field, an option, a variant, however deep. Not one inside an
+// element of another. An enum that holds itself (`Node Tree Tree`) has no end:
+// where a type comes again, the place itself stands for all it holds. `rt`:
+// the type `p` starts at, parameter `k`'s; of its buffers, those the function
+// names (`pf`, __pfield_named).
+@ eng_buffers i rt i t i p s pf i k i out → v {
     ? | == t ET_NONE ( et_scalar t ) { ^ } {}
+    ? && != p 0 ! ( __pfield_named pf k p ) { ^ } {}
     // (…nor an Arc's payload, which nothing changes: it is frozen)
     ? ( et_owns_block t ) { ? ! ( et_flag t ETF_ARC ) { ( wv_push out p ) } {} ^ } {}
-    ? >= ( ep_len p ) 3 { ^ } {}
     : i kind ( et_kind t )
     ? | == kind EK_OPT == kind EK_RES {
-        ( eng_buffers ( et_at t ET_E1 ) ( ep_child p ( ee_pay g_etn_T 0 ) ) out )
-        ? == kind EK_RES { ( eng_buffers ( et_at t ET_E2 ) ( ep_child p ( ee_pay g_etn_F 0 ) ) out ) } {}
+        ( eng_buffers rt ( et_at t ET_E1 ) ( ep_child p ( ee_pay g_etn_T 0 ) ) pf k out )
+        ? == kind EK_RES { ( eng_buffers rt ( et_at t ET_E2 ) ( ep_child p ( ee_pay g_etn_F 0 ) ) pf k out ) } {}
         ^
     } {}
     ? != kind EK_NAMED { ^ } {}
-    : ~ i k 0
+    : ~ i j 0
+    ~ < j ( ep_len p ) {
+        ? == t ( eng_ty_at rt ( ep_take p j ) ) { ( wv_push out p ) ^ } {}
+        = j + j 1
+    }
+    = j 0
     ? ( et_flag t ETF_STRUCT ) {
-        ~ < k ( et_at t ET_F_N ) {
-            ( eng_buffers ( et_field_ty t k ) ( ep_child p ( ee_of ( et_field_name t k ) ) ) out )
-            = k + k 1
+        ~ < j ( et_at t ET_F_N ) {
+            ( eng_buffers rt ( et_field_ty t j ) ( ep_child p ( ee_of ( et_field_name t j ) ) ) pf k out )
+            = j + j 1
         }
         ^
     } {}
     ? ! ( et_flag t ETF_ENUM ) { ^ } {}
-    ~ < k ( et_at t ET_V_N ) {
-        : i at ( __et_variant_at t k )
+    ~ < j ( et_at t ET_V_N ) {
+        : i at ( __et_variant_at t j )
         : ~ i q 0
         ~ < q ( wv_at g_et_w + at 1 ) {
-            ( eng_buffers ( et_of ( wv_at g_et_w + + at 2 q ) ) ( ep_child p ( ee_pay ( wv_at g_et_w at ) q ) ) out )
+            ( eng_buffers rt ( et_of ( wv_at g_et_w + + at 2 q ) ) ( ep_child p ( ee_pay ( wv_at g_et_w at ) q ) ) pf k out )
             = q + q 1
         }
-        = k + k 1
+        = j + j 1
     }
 }
 
@@ -33760,16 +33897,17 @@ unsafe @ eng_byte s w i k → i {
     ( wv_push effects ( tp3 k ? elems ( ep_child 0 EE_STAR ) 0 eff ) )
     ? | == pty ET_NONE ( et_owns_block pty ) { ^ } {}
     : i bufs ( wv_new )
-    ( eng_buffers pty 0 bufs )
+    ( eng_buffers pty pty 0 pf k bufs )
     : ~ i b 0
     ~ < b ( wv_len bufs ) {
         : i bp ( wv_at bufs b )
-        ? ( __pfield_named pf k bp ) {
-            : i bt ( eng_ty_at pty bp )
-            ? ( et_flag bt ETF_SHARED ) { ? >= regions 0 { ( wv_push regions ( tp4 bt 0 eff 0 ) ) } {} } {
-                ( wv_push effects ( tp3 k ? elems ( ep_child bp EE_STAR ) bp eff ) )
+        : i bt ( eng_ty_at pty bp )
+        ? ( et_flag bt ETF_SHARED ) { ? >= regions 0 { ( wv_push regions ( tp4 bt 0 eff 0 ) ) } {} } {
+            ? ( et_owns_block bt ) { ( wv_push effects ( tp3 k ? elems ( ep_child bp EE_STAR ) bp eff ) ) } {
+                // (anything it holds: eff_at)
+                ( wv_push effects ( tp3 k bp EF_DROP ) )
             }
-        } {}
+        }
         = b + b 1
     }
     ( wv_drop bufs )
@@ -33841,14 +33979,12 @@ unsafe @ eng_byte s w i k → i {
             : ~ i p 0
             ? >= dot 0 {
                 : ~ s rel ( nurl_str_slice w + dot 1 - - ( nurl_str_len w ) dot 1 )
-                : ~ i cnt 0
-                ~ & != 0 ( nurl_str_len rel ) < cnt 3 {
+                ~ != 0 ( nurl_str_len rel ) {
                     : i d2 ( nurl_str_find rel `.` )
                     ? < d2 0 { = p ( ep_child p ( ee_str rel ) ) = rel ( nurl_str_cat `` `` ) } {
                         = p ( ep_child p ( ee_str ( nurl_str_slice rel 0 d2 ) ) )
                         = rel ( nurl_str_slice rel + d2 1 - - ( nurl_str_len rel ) d2 1 )
                     }
-                    = cnt + cnt 1
                 }
             } {}
             ( wv_push effects ( tp3 ( nurl_str_to_int ks ) p EF_DROP ) )

@@ -73,17 +73,21 @@ def derive(prog, fn, ws):
     shared = getattr(prog, "shared", ())
     held = {k: [p for p in T.buffers(pty[k]) if names(k, p)] for k in range(n)}
     is_shared = lambda k, p: T.at(pty[k], p)[1:2] and T.at(pty[k], p)[0] == "named" and T.at(pty[k], p)[1] in shared
-    owners = lambda k: {()} | {p for p in held[k] if p and not is_shared(k, p)}
+    owners = lambda k: {()} | {p for p in held[k] if p and not is_shared(k, p) and T.owns_block(T.at(pty[k], p))}
     effects = {(k, p, "realloc") for k in reallocs for p in owners(k)}
     # (its contents changed: what was lent out of an element ends - also
     # where its buffer may move too, which ends only the views of the
     # buffer, not the elements a lend handed out: an `lru_put` that evicts)
     effects |= {(k, p + ("*",), "replace") for k in mutates for p in owners(k)}
     effects |= {(k, p + ("*",), "realloc") for k in _idx(ws, "ireallocs", n) for p in owners(k)}
+    # (…and a place that stands for all it holds, an enum met again inside
+    # itself: anything in it may go)
+    effects |= {(k, p, "drop") for k in set(reallocs) | set(mutates) | set(_idx(ws, "ireallocs", n))
+                for p in held[k] if p and not T.owns_block(T.at(pty[k], p))}
     for w in ws.get("drops", "").split():
         k, _, rel = w.partition(".")
         if k.isdigit() and int(k) < n:
-            effects.add((int(k), tuple(rel.split("."))[:3] if rel else (), "drop"))
+            effects.add((int(k), tuple(rel.split(".")) if rel else (), "drop"))
     for w in ws.get("replaces", "").split():
         k, _, f = w.partition(".")
         if k.isdigit() and int(k) < n:
