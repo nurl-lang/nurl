@@ -7,7 +7,8 @@
 //   --dir DIR         let the program read what lies under DIR (repeatable)
 //   --fuel N          stop after N instructions
 //   --count           say how many instructions retired
-//   --deterministic   clocks and random bytes are the same in every run
+//   --deterministic   clocks count instructions, random bytes come from a
+//                     fixed seed
 //
 // Runs a static RV64 Linux program. The exit status is the program's own;
 // 128 + the signal Linux would have sent when it faults, 124 when the fuel

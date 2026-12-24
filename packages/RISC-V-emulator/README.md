@@ -20,8 +20,8 @@ those that lie under a `--dir`: what counts is where the opened file is, after
 links and `..` have been followed. That holds against the program, not
 against others on the host who may rename or replace the directory while it
 runs. A file it maps is a copy of what the file held then. With
-`--deterministic` its clocks count instructions and its random bytes come from
-a fixed seed, so neither differs from one run to the next.
+`--deterministic` its clocks count its instructions and its random bytes come
+from a fixed seed, in place of the host's.
 
 `--fuel` counts instructions, not time: a program that sleeps, waits for its
 input or reads a file uses none while it does. Under `--deterministic` it does
