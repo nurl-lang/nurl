@@ -14078,7 +14078,9 @@ void *nurl_code_arena(long long n, long long *rx) {
     int fd = (int)syscall(SYS_memfd_create, "nurl-code", 1L /* MFD_CLOEXEC */);
     if (fd < 0) return 0;
     void *w = MAP_FAILED, *x = MAP_FAILED;
-    if (ftruncate(fd, (off_t)n) == 0) {
+    int rc;
+    NURL__AGAIN(rc, ftruncate(fd, (off_t)n));
+    if (rc == 0) {
         w = mmap(0, (size_t)n, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         x = mmap(0, (size_t)n, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0);
     }
@@ -14315,7 +14317,9 @@ long long nurl_vmem_discard(void *base, long long off, long long len) {
 long long nurl_vmem_shared(long long n) {
     int fd = (int)syscall(SYS_memfd_create, "nurl-vmem", 1L /* MFD_CLOEXEC */);
     if (fd < 0) return -1;
-    if (n <= 0 || ftruncate(fd, (off_t)n) != 0) { close(fd); return -1; }
+    int rc = -1;
+    if (n > 0) NURL__AGAIN(rc, ftruncate(fd, (off_t)n));
+    if (rc != 0) { close(fd); return -1; }
     return fd;
 }
 void nurl_vmem_shared_free(long long fd) {
