@@ -9,6 +9,9 @@
 - A binding of a call that lends on one path and makes a value on another
   (`: String w ( pick b c )`), handed back by name, was released twice on
   the runs that had made the value.
+- Two values that share an `Arc` or another library handle were taken for one:
+  `: Item keep ? c . h a . h b  = . h b new`, `Item` a struct of an `Arc` and
+  a String, ended the wrong one, and `keep` read freed memory.
 - The same for the payload of an option inside an option:
   `?? o { T q → { = o new … q … } … }` of a `??String o` compared `q` by
   the outer option's layout, or freed the old value under it.

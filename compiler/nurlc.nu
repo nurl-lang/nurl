@@ -63817,16 +63817,45 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ^ & == 0 ( nurl_sym_len2 g_root_syms sname `__variants` ) != 0 ( nurl_sym_len2 g_root_syms sname `__field_count` )
 }
 
-// Struct `ty`'s first field that keys it whatever it holds, or -1.
+// Struct `ty`'s first field that keys it whatever it holds, or -1. (Not a
+// library handle: an `Arc` in two values may be one, shared.)
 @ __own_key_field s ty → i {
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     : i fc ( nurl_str_to_int ( nurl_sym_get2 g_root_syms sname `__field_count` ) )
     : ~ i i 0
     ~ < i fc {
-        ? ( __own_key_sure ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) ) ) { ^ i } {}
+        : s ft ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) )
+        ? && ! ( __is_libh ft ) ( __own_key_sure ft ) { ^ i } {}
         = i + i 1
     }
     ^ -1
+}
+
+// Can a value of type `ty`, a part of another, be told by a library handle
+// alone? Two values that share one are no single value.
+@ __holds_share s ty → b {
+    ? ( __is_libh ty ) { ^ T } {}
+    ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ || ( __holds_share ( __wrap_part_key ty 0 ) ) ( __holds_share ( __wrap_part_key ty 1 ) ) } {}
+    ^ ( __enum_share ty 0 )
+}
+
+// …an enum: by a variant with more than `least` payloads.
+@ __enum_share s ty i least → b {
+    ? != ( nurl_str_get ty 0 ) 37 { ^ F } {}
+    : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
+    : s scan ( nurl_str_cat ( nurl_sym_get2 g_root_syms sname `__variants` ) `` )
+    : i n ( nurl_str_len scan )
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __word_end scan n p ) : s vname ( __span_dup scan p e ) = p + e 1
+        : i pc ( nurl_str_to_int ( nurl_sym_get2 g_root_syms vname `__paycount` ) )
+        : ~ i k 0
+        ~ && > pc least < k pc {
+            ? ( __is_libh ( nurl_sym_get g_root_syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int k ) ) ) ) { ^ T } {}
+            = k + k 1
+        }
+    }
+    ^ F
 }
 
 @ __libh_opens_at_ptr s ty → b {
@@ -63850,7 +63879,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ? != 0 ( nurl_str_starts ty `{ i1, ` ) { ^ & ( __own_keyed ( __wrap_part_key ty 0 ) ) ( __own_keyed ( __wrap_part_key ty 1 ) ) } {}
     ? ( __own_key_sure ty ) { ^ T } {}
     ? | ( __is_libh ty ) ( __has_user_drop ty ) { ^ F } {}
-    ? ! ( __plain_struct_ty ty ) { ^ & == ( nurl_str_get ty 0 ) 37 ( __enum_keyed ty F ) } {}
+    ? ! ( __plain_struct_ty ty ) { ^ && & == ( nurl_str_get ty 0 ) 37 ( __enum_keyed ty F ) ! ( __enum_share ty 1 ) } {}
     // (once per struct, as __own_key_sure)
     ? != 0 ( nurl_sym_len2 g_impl_name_syms `keyed##` ty ) { ^ ( seq ( nurl_sym_get2 g_impl_name_syms `keyed##` ty ) `1` ) } {}
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
@@ -63858,7 +63887,8 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : ~ b all T
     : ~ i i 0
     ~ & all < i fc {
-        ? ! ( __own_keyed ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) ) ) { = all F } {}
+        : s ft ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) )
+        ? || ! ( __own_keyed ft ) ( __holds_share ft ) { = all F } {}
         = i + i 1
     }
     ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `keyed##` ty ) ? all `1` `0` )
@@ -63950,21 +63980,22 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 }
 
 // `cond`, and the field `idx` of the `sty` at `ptr` still holds `val` (the
-// same identity, __fview_key) — or `cond` alone when neither has a key. A
+// same identity, __fview_key; by all it owns where no key tells, __same_parts)
+// — or `cond` alone when it owns nothing. A
 // binding read out of a field that a store replacing the field handed the
 // old value (h196) owns that value; taking the binding on must leave the
 // field's new value where it is, or it was lost (agora #265).
 @ __field_holds_cond i cg s ptr s sty s idx s fty s val s cond → s {
-    : s vk ( __fview_key cg fty val )
-    ? == 0 ( nurl_str_len vk ) { ^ ( nurl_str_cat cond `` ) } {}
+    : b keyed ( __own_keyed fty )
+    : s vk ? keyed ( __fview_key cg fty val ) ``
+    ? && == 0 ( nurl_str_len vk ) || keyed ! ( __ty_owning fty ) { ^ ( nurl_str_cat cond `` ) } {}
     : s g ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print g ) ( nurl_print ` = getelementptr ` ) ( nurl_print sty ) ( nurl_print `, ptr ` ) ( nurl_print ptr ) ( nurl_print `, i32 0` ) ( nurl_print ( __ff_gep_path idx ) ) ( nurl_print `\n` )
     : s fv ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print fv ) ( nurl_print ` = load ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `, ptr ` ) ( nurl_print g ) ( nurl_print `\n` )
-    : s fk ( __fview_key cg fty fv )
-    ? == 0 ( nurl_str_len fk ) { ^ ( nurl_str_cat cond `` ) } {}
-    : s same ( nurl_cg_reg cg )
-    ( nurl_print `  ` ) ( nurl_print same ) ( nurl_print ` = icmp eq i8* ` ) ( nurl_print vk ) ( nurl_print `, ` ) ( nurl_print fk ) ( nurl_print `\n` )
+    : s fk ? keyed ( __fview_key cg fty fv ) ``
+    : s same ? keyed ? == 0 ( nurl_str_len fk ) `` ( __icmp_eq cg `i8*` vk fk ) ( __same_parts cg fty val fv T )
+    ? == 0 ( nurl_str_len same ) { ^ ( nurl_str_cat cond `` ) } {}
     : s r ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = and i1 ` ) ( nurl_print cond ) ( nurl_print `, ` ) ( nurl_print same ) ( nurl_print `\n` )
     ^ r
@@ -131725,8 +131756,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? || || || ( seq ty `%String` ) != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%dyn.` ) != 0 ( nurl_sym_len2 g_root_syms nm `__variants` ) {
         : b slots != 0 ( nurl_sym_len2 g_root_syms nm `__variants` )
         // (One a `% Drop` runs on whatever its variant holds, by the variant
-        // and all its slots: a variant of numbers has no pointer to tell.)
-        : s ka ? && slots ( __holds_user_drop ty 0 ) `null` ( __own_key cg ty a )
+        // and all its slots: a variant of numbers has no pointer to tell. So
+        // is one that two values may share a handle in.)
+        : s ka ? && slots || ( __holds_user_drop ty 0 ) ( __enum_share ty 1 ) `null` ( __own_key cg ty a )
         ? || == 0 ( nurl_str_len ka ) ( seq ka `null` ) {
             ? ! slots { ^ ( nurl_str_cat `` `` ) } {}
             : i n + 1 ( nurl_str_to_int ( nurl_sym_get2 g_root_syms nm `__max_payloads` ) )
