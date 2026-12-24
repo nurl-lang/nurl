@@ -3,8 +3,9 @@
 // The host must not be reached however wild a guest's address is. A guest
 // address is compared with the end of memory before it is used, unless what
 // is known of it keeps the access inside the guard areas on both sides,
-// which are 2^38 + 2^35 bytes each. Memory is at most 2^38 bytes. Known are
-// sets of integer registers, each with a bound on their values:
+// which are 2^38 + 2^35 bytes each. Memory is at most 2^38 bytes from zero up,
+// and on a system machine as many below it. Known are sets of integer
+// registers, each with a bound on their values:
 //
 //   WORD   a sign-extended 32-bit number
 //   SMALL  at most 2^34 away from zero
@@ -98,7 +99,8 @@ $ `region.nu`
 
 @ __difference i a i c → i {
     ? & == a M_WORD == c M_WORD { ^ | M_SMALL M_NEAR } {}
-    ^ | ? & != 0 & a 4 != 0 & c 4 M_SPAN 0 ? & != 0 & a 4 != 0 & c 16 M_WIDE 0
+    // (a kernel's address and a user's lie up to 2^39 apart: that is no SPAN)
+    ^ ? & != 0 & a 4 != 0 & c 16 M_WIDE 0
 }
 
 @ __shifted i p i a i k → i {
@@ -247,10 +249,12 @@ $ `region.nu`
     : ( Vec i ) in ( vec_new [i] )
     : ~ i k 0
     ~ < k * n FA_SETS { ( vec_push [i] in -1 ) = k + k 1 }
-    // from outside nothing is known: at the entry, and after a call
+    // From outside nothing is known: at the entry, and after a call. A side
+    // door tests what the other ways bring; what comes to those from outside
+    // comes in at the head of the outermost loop.
     : ( Vec i ) f ( vec_zeroed [i] FA_SETS )
     : i e0 ( rg_block_at r . r entry )
-    ? >= e0 0 { ( __meet in e0 f near small ) } {}
+    ? >= e0 0 { ( __meet in ? ( rg_late r ) ( __outermost r e0 ) e0 f near small ) } {}
     = b0 0
     ~ < b0 n {
         : i t ( iv_at . r term b0 )
@@ -275,6 +279,13 @@ $ `region.nu`
         }
     }
     ^ in
+}
+
+// the head of the outermost loop that block b0 is in
+@ __outermost Region r i b0 → i {
+    : ~ i h 0
+    ~ & < h b0 < ( iv_at . r loop_end h ) b0 { = h + h 1 }
+    ^ h
 }
 
 @ rg_facts_at ( Vec i ) in i b0 ( Vec i ) f → v {

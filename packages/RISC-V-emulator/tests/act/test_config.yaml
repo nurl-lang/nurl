@@ -1,0 +1,7 @@
+# The architecture tests' framework (riscv-arch-test, ACT 4) reads this.
+name: riscv-emulator
+compiler_exe: clang
+ref_model_exe: sail_riscv_sim
+udb_config: riscv-emulator.yaml
+linker_script: link.ld
+dut_include_dir: .

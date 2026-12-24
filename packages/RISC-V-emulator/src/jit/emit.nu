@@ -52,14 +52,15 @@ $ `atomic.nu`
 }
 
 // Leave for guest address pc, every register at its place at a region's
-// edge: through a jump that is turned to the code there once it exists.
+// edge: through a jump that is turned to the code there once it exists. Where
+// that was only cut off, it is as hot as this; what has never run is not.
 @ em_leave_to Em e i pc → v {
     ( em_conform e ( em_canon_table ) F )
     ( em_refund e ( em_credit e ) )
     : i site ( x64_jmp . e o )
     ( x64_patch32 . e o site ( em_here e ) )
     ( em_ext_call e X_LEAVE )
-    ( em_add_site e ( em_here e ) K_NEXT pc 0 ( em_gw e G_START ) ( vec_len [i] . e ev ) site )
+    ( em_add_site e ( em_here e ) ? ( rg_unmet . e r pc ) K_LINK K_NEXT pc 0 ( em_gw e G_START ) ( vec_len [i] . e ev ) site )
 }
 
 @ em_ext_call Em e i which → v { ( vec_push [i] . e ext ( x64_call . e o ) ) ( vec_push [i] . e ext which ) }
@@ -205,9 +206,17 @@ $ `atomic.nu`
 // going on to block b0. Nothing is known here, so everything the block
 // counts on is tested.
 @ region_entry Em e i pc i b0 → v {
+    ( __note_entry e pc )
+    ( __way_in e pc b0 )
+}
+
+@ __note_entry Em e i pc → v {
     ( vec_push [i] . e entry pc )
     ( vec_push [i] . e entry ( em_here e ) )
     ( vec_push [i] . e entry -1 )
+}
+
+@ __way_in Em e i pc i b0 → v {
     ( em_pay e ( iv_at . . e r cost b0 ) 0 pc T )
     ( em_before_block e b0 )
     ? != ( em_gw e G_FLOATS ) 0 {
@@ -334,8 +343,7 @@ $ `atomic.nu`
         } {}
         ? != 0 & near ( rg_bit x ) {
             // inside the guest's memory
-            ( x64_alu_rm . e o 1 ALU_CMP h RBP * 8 H_TOP )
-            ( __refuse e b0 CC_AE )
+            ( __refuse e b0 ( em_outside e h ) )
         } {}
         ? != 0 & small ( rg_bit x ) { ( __check_width e b0 h 34 ) } {
             ? & != 0 & span ( rg_bit x ) == 0 & near ( rg_bit x ) { ( __check_width e b0 h 38 ) } {}
@@ -435,8 +443,10 @@ $ `atomic.nu`
     : i first ( iv_at . r first b0 )
     : i last ( iv_at . r last b0 )
     ? ( em_block_open e b0 ) {
-        // only jumps back lead here: as at a region's edge
-        ( em_table_load e ( em_canon_table ) )
+        // only jumps back lead here: as in the loop around it, or else at a
+        // region's edge
+        : i around ( __loop_around e b0 )
+        ( em_table_load e ? < around 0 ( em_canon_table ) ( __places e around ) )
         ( em_decide e b0 )
     } {}
     // where a loop's code lies decides how fast it runs, a fifth either way
@@ -444,17 +454,23 @@ $ `atomic.nu`
     ( vec_put [i] . e label b0 ( em_here e ) )
     // others come here with other flags
     ( em_gw_set e G_FLAGS_AT -1 )
+    ( em_gw_set e G_CARRY_AT -1 )
     ( em_table_load e ( vec_at [( Vec i )] . e maps b0 ) )
     // where the enclosing loop holds each register, or else a region's edge
     : i lp ( iv_at . r loop b0 )
+    : b known & >= lp 0 ! ( em_block_open e ? < lp 0 b0 lp )
+    : ~ i homed 0
     : ~ i gr 0
     ~ < gr 64 {
-        : i held ? | < lp 0 ( em_block_open e ? < lp 0 b0 lp ) -1 ( em_t_loc ( vec_at [( Vec i )] . e maps ? < lp 0 b0 lp ) gr )
+        : i held ? known ( em_t_loc ( vec_at [( Vec i )] . e maps lp ) gr ) -1
         ( vec_put [i] . e want gr ? >= held 0 held ( em_canon_host gr ) )
+        ? & & known < held 0 < gr 32 { = homed | homed ( rg_bit gr ) } {}
         = gr + gr 1
     }
+    ( em_gw_set e G_HOMED homed )
     ( rg_facts_at . e known b0 . e facts )
     ( em_gw_set e G_BLOCK b0 )
+    ( em_gw_set e G_SPARE ( iv_at . e spare b0 ) )
     ( em_gw_set e G_END last )
     ( em_gw_set e G_CREDIT ( iv_at . r cost b0 ) )
     : i plain ? == t T_FALL last - last 1
@@ -477,12 +493,39 @@ $ `atomic.nu`
     ( em_end_jalr e b0 plain t )
 }
 
+// Where the loop that block h heads has the integer registers, and its
+// constants. What it writes nowhere is as good at home as it was at the head;
+// nothing else that its table says need be so further on in the loop.
+@ __places Em e i h → ( Vec i ) {
+    : ( Vec i ) t ( vec_at [( Vec i )] . e maps h )
+    : i defs ( rg_loop_defs . e r h )
+    : ( Vec i ) out ( vec_zeroed [i] TABLE_WORDS )
+    : ~ i v 1
+    ~ < v 32 {
+        : i held ? >= ( em_t_loc t v ) 0 F_DIRTY 0
+        : i f ? == 0 & defs ( rg_bit v ) & ( em_t_fl t v ) | F_CONST F_DIRTY held
+        ( em_t_put out v ( em_t_loc t v ) f ( em_t_kv t v ) )
+        = v + v 1
+    }
+    ^ out
+}
+
+// the innermost loop that block b0 is in and does not head, and that has its
+// table; -1 for none
+@ __loop_around Em e i b0 → i {
+    : ~ i h - b0 1
+    ~ & >= h 0 | < ( iv_at . . e r loop_end h ) b0 ( em_block_open e h ) { = h - h 1 }
+    ^ h
+}
+
 @ emit_region Region r → Em {
     : Em e ( em_new r )
     : i n ( rg_blocks r )
     : i b0 ( rg_block_at r . r entry )
-    ( region_entry e . r entry b0 )
-    ? != b0 0 { ( em_jump_block e ( x64_jmp . e o ) b0 ) } {}
+    ? ( rg_late r ) { ( __note_entry e . r entry ) } {
+        ( region_entry e . r entry b0 )
+        ? != b0 0 { ( em_jump_block e ( x64_jmp . e o ) b0 ) } {}
+    }
     : ~ i k 0
     ~ < k n { ( emit_block e k ) = k + k 1 }
     ( emit_cold e )
@@ -495,10 +538,22 @@ $ `atomic.nu`
     ^ e
 }
 
-@ __has_entry Em e i pc → b {
-    : ~ i k 0
-    ~ < k ( vec_len [i] . e entry ) { ? == ( iv_at . e entry k ) pc { ^ T } {} = k + k 3 }
-    ^ F
+// where in the list, from `k` on, the entry at pc is noted; -1 when nowhere
+@ __entry_from Em e i k0 i pc → i {
+    : ~ i k k0
+    ~ < k ( vec_len [i] . e entry ) { ? == ( iv_at . e entry k ) pc { ^ k } {} = k + k 3 }
+    ^ -1
+}
+
+// The code of an entry after everything else.
+@ __side_door Em e i pc i b0 → v {
+    ( em_table_load e ( em_canon_table ) )
+    : i before ( vec_len [i] . e cold )
+    ( __way_in e pc b0 )
+    ( em_jump_block e ( x64_jmp . e o ) b0 )
+    // its way out for want of budget follows at once
+    : ~ i p before
+    ~ < p ( vec_len [i] . e cold ) { ( emit_piece e p ) = p + p COLD_WORDS }
 }
 
 // One piece of the code nobody waits for: the entry at q of `cold`.
@@ -542,19 +597,23 @@ $ `atomic.nu`
     : ~ i k 0
     : ~ i q 0
     ~ < q ( vec_len [i] . e cold ) { ( emit_piece e q ) = q + q COLD_WORDS }
+    // the region's own entry, when that is a side door
+    ? ( rg_late . e r ) {
+        : i pc . . e r entry
+        : i known ( __entry_from e 3 pc )
+        ? >= known 0 { ( vec_put [i] . e entry 1 ( iv_at . e entry + known 1 ) ) } {
+            ( vec_put [i] . e entry 1 ( em_here e ) )
+            ( __side_door e pc ( rg_block_at . e r pc ) )
+        }
+    } {}
     // a loop's head is entered from outside too: when the budget ran out in
     // it, or a jump the region does not know leads there
     : ~ i b0 0
     ~ < b0 ( rg_blocks . e r ) {
         : i pc ( iv_at . . e r pc ( iv_at . . e r first b0 ) )
-        ? & >= ( iv_at . . e r loop_end b0 ) 0 ! ( __has_entry e pc ) {
-            ( em_table_load e ( em_canon_table ) )
-            : i before ( vec_len [i] . e cold )
-            ( region_entry e pc b0 )
-            ( em_jump_block e ( x64_jmp . e o ) b0 )
-            // its way out for want of budget follows at once
-            : ~ i p before
-            ~ < p ( vec_len [i] . e cold ) { ( emit_piece e p ) = p + p COLD_WORDS }
+        ? & >= ( iv_at . . e r loop_end b0 ) 0 < ( __entry_from e 0 pc ) 0 {
+            ( __note_entry e pc )
+            ( __side_door e pc b0 )
         } {}
         = b0 + b0 1
     }

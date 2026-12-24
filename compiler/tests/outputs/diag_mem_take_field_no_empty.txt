@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_mem_take_field_no_empty.nu:16:16: error: mem_take can not take 'x' out of the field it was read from: a '!E E' has a destructor and no empty value, so the struct the field is in would run that destructor again, on a value nobody made. Take the whole struct out of its container (vec_pop, vec_remove) and use its field, or keep the field as an option, whose 'F' is empty.
+    ( mem_take x )
+               ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
