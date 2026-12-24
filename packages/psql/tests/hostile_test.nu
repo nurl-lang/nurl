@@ -229,7 +229,91 @@ $ `src/pg.nu`
     ?? ( tcp_write_all c answer ) { T _ → {} F _ → {} }
 }
 
+// A session with a timeout whose query is not answered. `way` is what becomes
+// of the cancel request: 0 taken and done with, and the query is answered; 1
+// the same, and the query is not; 2 nobody hangs up; 3 nobody listens. The
+// error's name, then the retry advice, then what a request after it gets.
+@ cut_short i way → String {
+    : ( Vec u ) hello ( vec_new [u] )
+    ( auth hello 0 `` )
+    : i key ( pgw_begin hello 75 )
+    ( pgw_put32 hello 4711 ) ( pgw_put32 hello -559038737 )
+    ( pgw_end hello key )
+    ( ready hello )
+    : ( Vec u ) ended ( vec_new [u] )
+    : i bad ( pgw_begin ended 69 )
+    ( pgw_put_cstr ended `SERROR` ) ( pgw_put_cstr ended `C57014` ) ( pgw_put_cstr ended `Mcanceling statement` )
+    ( vec_push [u] ended # u 0 )
+    ( pgw_end ended bad )
+    ( ready ended )
+    : ( Vec u ) empty ( vec_new [u] )
+    ( msg empty 73 `` ) ( ready empty )
+    : String out ( string_new )
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ out } }
+    : i port ( port_of l )
+    : Atomic over ( atomic_new 0 )
+    : Atomic right ( atomic_new 0 )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( tcp_accept l ) {
+            T c → {
+                ( play c hello )
+                ?? ( tcp_read_chunk c 4096 ) { T _ → {} F _ → {} }
+                ? == way 3 { ( tcp_close_listener l ) } {
+                    ?? ( tcp_accept l ) {
+                        T k → {
+                            ?? ( tcp_read_chunk k 64 ) {
+                                T ask → {
+                                    : ( Slice u ) b ( slice_from_vec [u] ask )
+                                    ? & & == ( slice_len [u] b ) 16 == ( pgw_i32 b 4 ) 80877102 & == ( pgw_i32 b 8 ) 4711 == ( pgw_i32 b 12 ) -559038737 { ( atomic_store right 1 ) } {}
+                                }
+                                F _ → {}
+                            }
+                            ? == way 2 {
+                                ( sleep_ms 100 )
+                                ?? ( tcp_write_all c ended ) { T _ → {} F _ → {} }
+                                ~ == ( atomic_load over ) 0 { ( sleep_ms 10 ) }
+                            } {}
+                        }
+                        F _ → {}
+                    }
+                }
+                ? == way 0 { ?? ( tcp_write_all c ended ) { T _ → {} F _ → {} } ( play c empty ) } {}
+                ~ == ( atomic_load over ) 0 { ( sleep_ms 10 ) }
+            }
+            F _ → {}
+        }
+    } ) { T x → x F _ → { ^ out } }
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `127.0.0.1` )
+    = . cfg port port
+    = . cfg sslmode # PgSslMode PgSslDisable
+    ?? ( pg_session cfg ) {
+        T s → {
+            ( pg_set_timeout s 100 )
+            ?? ( pg_script s `SELECT 1` ) {
+                T _ → { ( string_push_str out `answered` ) }
+                F e → {
+                    ( string_push_str out ( pg_err_name e ) )
+                    ( string_push_str out ?? ( pg_err_retry e ) { PgRetrySafe → ` safe, ` PgRetryUnknown → ` unknown, ` PgRetryNo → ` no, ` } )
+                }
+            }
+            ( pg_set_timeout s 0 )
+            : !PgResult PgError next ( pg_script s `` )
+            ( string_push_str out ?? next { T _ → `goes on` F e → ( pg_err_name e ) } )
+        }
+        F e → { ( string_push_str out ( pg_err_name e ) ) }
+    }
+    ( atomic_store over 1 )
+    ( thread_join th )
+    ? & < way 3 == ( atomic_load right ) 0 { ( string_push_str out `, a wrong cancel request` ) } {}
+    ^ out
+}
+
 @ main → i {
+    ( ok `cancel: taken, and the query ends` ( is ( string_data ( cut_short 0 ) ) `PgTimeout safe, goes on` ) )
+    ( ok `cancel: taken, and the query does not end` ( is ( string_data ( cut_short 1 ) ) `PgTimeout unknown, PgConnFail` ) )
+    ( ok `cancel: perhaps still on its way, so nothing follows` ( is ( string_data ( cut_short 2 ) ) `PgTimeout safe, PgConnFail` ) )
+    ( ok `cancel: nobody takes it` ( is ( string_data ( cut_short 3 ) ) `PgTimeout unknown, PgConnFail` ) )
     : ( Vec u ) trust ( vec_new [u] )
     ( auth trust 0 `` ) ( ready trust )
     ( ok `a server that asks for nothing connects` ( is ( login trust ) `connected` ) )

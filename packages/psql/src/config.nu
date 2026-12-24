@@ -34,6 +34,7 @@ $ `err.nu`
     PgSslMode sslmode
     String application_name  // as pg_stat_activity shows it; empty: none
     i connect_ms  // for name lookup, TLS and login together; 0: no limit
+    i query_ms  // for each request of a session or a pool, unless pg_set_timeout says otherwise; 0: no limit
     i stmt_cache  // prepared statements kept per connection; 0: none
     NetDialer dialer  // what makes the socket: the kernel, or a simulated network's node
 }
@@ -49,6 +50,7 @@ $ `err.nu`
         # PgSslMode PgSslPrefer
         ( string_new )
         10000
+        0
         64
         ( net_dialer_kernel )
     }
@@ -64,6 +66,7 @@ $ `err.nu`
         . c sslmode
         ( string_clone . c application_name )
         . c connect_ms
+        . c query_ms
         . c stmt_cache
         ( NetDialer_share . c dialer )
     }
@@ -181,6 +184,7 @@ $ `err.nu`
         ^ `a zero byte in the host, user, password, database or application_name`
     } {}
     ? < . c connect_ms 0 { ^ `connect_ms is negative` } {}
+    ? < . c query_ms 0 { ^ `query_ms is negative` } {}
     ? < . c stmt_cache 0 { ^ `stmt_cache is negative` } {}
     ^ ``
 }

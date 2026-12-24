@@ -541,6 +541,7 @@ $ `stdlib/std/arc.nu`
     i copy  // a COPY began: 0 none, 1 from this side, 2 from the server
     b bound  // a BindComplete came: the statement may have run
     b stale  // the server found the prepared statement gone or out of date, and ran nothing
+    i cut  // it was to be cut short: 0 no, 1 its time was up, 2 it was told to stop
 }
 
 // Whether the statement with this command tag did what a later rollback does
@@ -565,7 +566,7 @@ $ `stdlib/std/arc.nu`
 // statement, executed without a Describe (pgw_result_with) — or in the
 // columns its own RowDescription will say.
 @ pgw_collect_for sink PgResult res → PgCollect {
-    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 0 F F }
+    ^ @ PgCollect { res @ ?( Vec i ) { F # ( Vec i ) 0 } F 0 @ ?PgNotice { F # PgNotice 0 } 0 F 0 0 F F 0 }
 }
 
 // One backend message, type `mtype`, body [off, end) of `buf`.

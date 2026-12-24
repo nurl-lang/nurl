@@ -11,6 +11,7 @@ $ `stdlib/std/hash_md5.nu`
 $ `stdlib/std/random.nu`
 $ `err.nu`
 $ `config.nu`
+$ `cancel.nu`
 $ `scram.nu`
 $ `pgwire.nu`
 $ `query.nu`
@@ -77,6 +78,14 @@ $ `stdlib/std/arc.nu`
 // interleaves with their other requests — the pool lends a connection to
 // one borrower at a time for that.
 
+// The settings of the connection, without the password, and the address of the
+// server that has it. (Behind one word: the driver's state is copied out and
+// in for each turn at the socket.)
+: PgReach {
+    PgConfig way
+    String peer
+}
+
 // The socket and what reads it — the driver's. During startup, before the
 // connection is shared, it is the whole state.
 : PgConnImpl {
@@ -86,8 +95,16 @@ $ `stdlib/std/arc.nu`
     i rpos
     ( Vec u ) txbuf  // the frontend messages being sent
     PgNotice err  // startup's ErrorResponse
-    i be_pid
-    i be_key
+    ( Vec u ) key  // BackendKeyData as it came: what a cancel request names
+    ( Arc PgReach ) reach  // how to get to the server again
+    i turn  // the request these limits are of (PgTx.turn)
+    i until  // the monotonic time it is to be done by, 0 none
+    b watched  // `stop` can end it
+    PgStop stop
+    i cut  // it is being cut short: 1 its time was up, 2 it was told to stop
+    i cut_ms  // since when
+    i ask_ms  // when the server is next asked to
+    b doubt  // a cancel may still be on its way: no request may follow
     String srv_ver  // server_version from ParameterStatus (for the banner)
     i started  // 1 once the StartupMessage went out: say Terminate on close
     b broken  // an I/O or protocol failure: the stream is lost
@@ -148,6 +165,10 @@ $ `stdlib/std/arc.nu`
     String db_name  // connection identity, for the banner and \conninfo
     String user_name
     String host_name
+    ( Arc PgLimits ) limits  // for the requests to come
+    i turn  // counts the calls that took their limits
+    i until  // this one's: the monotonic time it is to be done by, 0 none
+    i way  // …and what it is for (_pg_begin)
     ( Arc ( Vec PgCol ) ) nocols  // the description of a request that brings its own
 }
 
@@ -280,7 +301,8 @@ $ `stdlib/std/arc.nu`
 }
 
 // One read onto rxbuf, first dropping the bytes already read when they
-// are the larger part of it. F on EOF or error.
+// are the larger part of it. F on EOF or error, or when a request that was to
+// be cut short does not end.
 @ _pg_fill inout PgConnImpl c → b {
     ? > . c rpos 0 {
         ? | >= . c rpos ( vec_len [u] . c rxbuf ) >= * . c rpos 2 ( vec_len [u] . c rxbuf ) {
@@ -288,10 +310,154 @@ $ `stdlib/std/arc.nu`
             = . c rpos 0
         } {}
     } {}
+    ? ( __pg_limited c ) {
+        ~ T {
+            : i n ?? ( tcp_try_read_into . c conn . c rxbuf 65536 ) { T k → k F _ → -1 }
+            // (rows that keep coming are no reason to go on)
+            ? > n 0 { ? == ( __pg_check c ) -2 { = . c broken T ^ F } {} ^ T } {}
+            ? | < n 0 ! ( _pg_await c F ) { = . c broken T ^ F } {}
+        }
+    } {}
     ?? ( tcp_read_into . c conn . c rxbuf 65536 ) {
         T n → { ? <= n 0 { = . c broken T ^ F } {} ^ T }
         F _ → { = . c broken T ^ F }
     }
+}
+
+// ── limits ────────────────────────────────────────────────────────
+// How long the server has to end a request it was asked to end, before the
+// connection is given up.
+: i PG_CUT_GRACE_MS 5000
+
+// How much of that the asking may take, so that the answer is still read.
+: i PG_ASK_MS 2000
+
+// How often a PgStop is looked at.
+: i PG_STOP_LOOK_MS 20
+
+// A call is about to send a request: its time begins. `way` 0: a request like
+// any other, not sent at all when it was told to stop before (F). 1: one that
+// ends something and is sent in any case. 2: one that undoes something, which
+// a stop does not end either. 3: more of a COPY.
+@ _pg_begin PgConn h i way → b {
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    : b go ( __pg_begin_in t way )
+    ( locked_restore [PgTx] . h tx t )
+    ^ go
+}
+
+// …for a caller that has the send side already.
+@ __pg_begin_in inout PgTx t i way → b {
+    : PgLimits l ( arc_get [PgLimits] . t limits )
+    // Without limits, now or for the call before, there is nothing to say.
+    ? & & == . l ms 0 ! . l watched & == . t until 0 == . t way 2 { ^ T } {}
+    = . t turn + . t turn 1
+    = . t until ? > . l ms 0 + ( monotonic_ms ) . l ms 0
+    // (2 stands for a call that no stop ends, one without a stop too)
+    = . t way ? . l watched way 2
+    ? == way 3 { = . t way ? . l watched 3 4 } {}
+    ^ | ! & . l watched ( pg_stopped . l stop ) != way 0
+}
+
+// The error of a call that was told to stop before it began.
+@ _pg_not_begun → PgError { ^ ( pg_error # PgErrKind PgCancelled ) }
+
+// The limits of the call that is on, for the driver.
+@ __pg_turn inout PgConnImpl c inout PgTx t → v {
+    ? == . c turn . t turn { ^ } {}
+    = . c turn . t turn
+    = . c until . t until
+    = . c watched & != . t way 2 != . t way 4
+    ? . c watched { = . c stop ( PgStop_share . ( arc_get [PgLimits] . t limits ) stop ) } {}
+    ? & >= . t way 3 != . c cut 0 {
+        // A COPY that is on its way out: the server gets its time anew.
+        = . c cut_ms ( monotonic_ms )
+        = . c ask_ms . c cut_ms
+        ^
+    } {}
+    = . c cut 0
+}
+
+@ _pg_turn PgConn h inout PgConnImpl c → v {
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    ( __pg_turn c t )
+    ( locked_restore [PgTx] . h tx t )
+}
+
+@ __pg_limited inout PgConnImpl c → b { ^ | > . c until 0 . c watched }
+
+// The shorter of two waits, a negative one being for ever.
+@ __pg_sooner i a i b → i { ^ ? < a 0 b ? | < b 0 < a b a b }
+
+// See to the limits: a request whose time is up, or that was told to stop, has
+// the server asked to end it, and its answer is waited for as before. How long
+// to wait before the next look, -1 for ever; -2 when the answer does not come.
+@ __pg_check inout PgConnImpl c → i {
+    ? & ! ( __pg_limited c ) == . c cut 0 { ^ -1 } {}
+    : ~ i now ( monotonic_ms )
+    ? == . c cut 0 {
+        ? & . c watched ( pg_stopped . c stop ) { = . c cut 2 } {
+            ? & > . c until 0 >= now . c until { = . c cut 1 } {}
+        }
+        ? == . c cut 0 {
+            ^ ( __pg_sooner ? . c watched PG_STOP_LOOK_MS -1 ? > . c until 0 - . c until now -1 )
+        } {}
+        = . c cut_ms now
+        = . c ask_ms now
+    } {}
+    : i end + . c cut_ms PG_CUT_GRACE_MS
+    ? >= now end { ^ -2 } {}
+    ? . c doubt { ^ - end now } {}
+    // A batch is many requests, and each cancel ends one: ask again while the
+    // answer to the last one is not in.
+    ? >= now . c ask_ms {
+        : i asked ( _pg_ask_cancel . ( arc_get [PgReach] . c reach ) way ( string_data . ( arc_get [PgReach] . c reach ) peer ) . c tls . c key ? < end + now PG_ASK_MS end + now PG_ASK_MS )
+        = now ( monotonic_ms )
+        = . c ask_ms + now ? == asked 1 100 500
+        ? < asked 0 { = . c doubt T } {}
+    } {}
+    ^ ? > end now ( __pg_sooner - end now ? > . c ask_ms now - . c ask_ms now 0 ) 0
+}
+
+// Wait until the socket can be read (or written, with `writable`), the limits
+// seen to meanwhile. F when the wait fails, or a request does not end.
+@ _pg_await inout PgConnImpl c b writable → b {
+    ~ T {
+        : i wait ( __pg_check c )
+        ? == wait -2 { ^ F } {}
+        : i r ( tcp_wait_io . c conn T writable wait )
+        ? != r 0 { ^ > r 0 } {}
+    }
+    ^ F
+}
+
+// ── writing ───────────────────────────────────────────────────────
+// Send `data` while taking in what the server says: it may have to be read
+// from before it reads on.
+@ _pg_push inout PgConnImpl c ( Vec u ) data → b {
+    ? ! . c tls { ^ ( __pg_wire c data ) } {}
+    : ( Vec u ) wire ( vec_with_cap [u] + ( vec_len [u] data ) 1024 )
+    : i _control ( tcp_prepare_control_to . c conn wire )
+    : ( Vec u ) none ( vec_new [u] )
+    ?? ( tcp_prepare_write2_to . c conn wire data none ) { T _ → {} F _ → { ^ F } }
+    ^ ( __pg_wire c wire )
+}
+
+@ __pg_wire inout PgConnImpl c ( Vec u ) wire → b {
+    : i n ( vec_len [u] wire )
+    : ~ i at 0
+    ~ < at n {
+        : i sent ?? ( tcp_try_write_wire . c conn wire at ) { T k → k F _ → -1 }
+        ? < sent 0 { ^ F } {}
+        = at + at sent
+        ? == sent 0 { ? | ! ( _pg_await c T ) ! ( _pg_hear c ) { ^ F } {} } {}
+    }
+    ^ T
+}
+
+// Take in what has come, without waiting for more.
+@ _pg_hear inout PgConnImpl c → b {
+    ^ ?? ( tcp_try_read_into . c conn . c rxbuf 65536 ) { T _ → T F _ → F }
 }
 
 // ── the pipeline ──────────────────────────────────────────────────
@@ -365,11 +531,19 @@ $ `stdlib/std/arc.nu`
     ( bytes_extend_bytes . c txbuf . t buf )
     ( vec_clear [u] . t buf )
     = . t sent_id . t next_id
+    ( __pg_turn c t )
     ? > ( vec_cap [u] . t buf ) PG_BUF_KEEP { = . t buf ( vec_with_cap [u] 1024 ) } {}
     ( locked_restore [PgTx] . h tx t )
     : ~ b ok T
     ? > ( vec_len [u] . c txbuf ) 0 {
-        ?? ( tcp_write_all . c conn . c txbuf ) { T _ → {} F _ → { = ok F } }
+        // A large batch: the server can stop reading until its answers are read.
+        ? | ( __pg_limited c ) > ( vec_len [u] . c txbuf ) PG_BUF_KEEP {
+            : ( Vec u ) out . c txbuf
+            = . c txbuf ( vec_with_cap [u] 1024 )
+            = ok ( _pg_push c out )
+        } {
+            ?? ( tcp_write_all . c conn . c txbuf ) { T _ → {} F _ → { = ok F } }
+        }
     } {}
     ( vec_clear [u] . c txbuf )
     ? > ( vec_cap [u] . c txbuf ) PG_BUF_KEEP { = . c txbuf ( vec_with_cap [u] 1024 ) } {}
@@ -429,6 +603,7 @@ $ `stdlib/std/arc.nu`
     : ~ ? PgCollect mine @ ?PgCollect { F # PgCollect 0 }
     : ~ b have F
     : ~ b lost . c broken
+    : ~ b out F
     ~ & ! have ! lost {
         // Every answer already read, to its request.
         : ~ b more T
@@ -455,23 +630,33 @@ $ `stdlib/std/arc.nu`
             }
         }
         ? & ! have ! lost {
-            // What was queued goes out, then the next answer is read.
-            ? ! ( _pg_send_queued h c ) { = . c broken T = lost T } {}
+            // What was queued goes out, then the next answer is read. Behind
+            // a request that may be cut short nothing goes out: a cancel
+            // could hit it.
+            ? ! & out ( __pg_limited c ) {
+                ? ! ( _pg_send_queued h c ) { = . c broken T = lost T } {}
+                = out T
+            } {}
             ? ! lost { ? ! ( _pg_fill c ) { = lost T } {} } {}
         } {}
     }
     // Leaving with its own answer: what was queued meanwhile goes out
     // first, so the next requests are on the wire while the socket
     // changes hands rather than after.
+    ? . c doubt { = lost T } {}
     ? & have ! lost {
         ? ! ( _pg_send_queued h c ) { = . c broken T = lost T } {}
     } {}
     ? lost { = . c broken T } {}
+    : i cut . c cut
     ( locked_restore [PgConnImpl] . h io c )
     : b sent ( _pg_leave h id lost )
     // Its own answer — or, when the stream was lost before it came, the
     // lost stream's.
-    ^ ?? mine { T x → x F → ( __pg_lost sent ) }
+    ?? mine { T x → { ^ x } F → {} }
+    : ~ PgCollect gone ( __pg_lost sent )
+    = . gone cut cut
+    ^ gone
 }
 
 // The collector for request `sl`'s answer: in its statement's columns when
@@ -521,7 +706,7 @@ $ `stdlib/std/arc.nu`
         = . c rpos + at n
         // A COPY in a script: the server waits for data that nobody brings.
         ? == mtype 71 { ( pgw_copy_fail . c txbuf `a script has no data for COPY FROM STDIN: use pg_copy_in` ) } {}
-        ? . col done { ^ @ !PgCollect i { T col } } {}
+        ? . col done { = . col cut . c cut ^ @ !PgCollect i { T col } } {}
     }
     ^ @ !PgCollect i { F -1 }
 }
@@ -536,12 +721,17 @@ $ `stdlib/std/arc.nu`
     ? == . col rc 3 {
         ?? . col err {
             T n → {
-                : PgError e ( pg_error_server n )
+                // 57014: query_canceled, and this side had asked for it.
+                : PgError e ? & != . col cut 0 != 0 ( nurl_str_eq ( string_data . n code ) `57014` )
+                @ PgError { ( _pg_cut_kind . col cut ) ( arc_new [PgNotice] ( pgw_notice_clone n ) ) # PgRetry PgRetrySafe }
+                ( pg_error_server n )
                 ^ ? == kept 0 e ? == kept 1 ( pg_error_unsure e ) ( pg_error_partial e )
             }
             F → {}
         }
     } {}
+    // Given up: the server was asked to end it, and did not say that it has.
+    ? & != . col cut 0 != . col rc 4 { ^ ( pg_error_partial ( pg_error ( _pg_cut_kind . col cut ) ) ) } {}
     ^ ( pg_error ? == . col rc 4 # PgErrKind PgConnFail # PgErrKind PgConnLost )
 }
 
@@ -741,8 +931,7 @@ $ `stdlib/std/arc.nu`
                         } {}
                     } {}
                     ? == t 75 {
-                        = . c be_pid ( __rd32 pl 0 )
-                        = . c be_key ( __rd32 pl 4 )
+                        = . c key ( vec_clone [u] pl )
                     } {}
                     ? == t 78 {} {}  // NoticeResponse
                     ? == t 90 { = . c txn ( __bget pl 0 ) = done 1 = rc ? authed 0 1 } {}  // ReadyForQuery
@@ -758,20 +947,6 @@ $ `stdlib/std/arc.nu`
     ^ @ !v PgError { F ( pg_error # PgErrKind PgAuth ) }
 }
 
-// ── connection ────────────────────────────────────────────────────
-// Ask the server for TLS (SSLRequest) on the plaintext connection. Returns
-// 'S'(83) if it agrees, 'N'(78) if not, <0 on I/O failure.
-@ __pg_ssl_request TcpConn conn → i {
-    : ( Vec u ) req ( vec_new [u] )
-    ( pgw_put32 req 8 )
-    ( pgw_put32 req 80877103 )
-    ?? ( tcp_write_all conn req ) { T _ → {} F _ → { ^ -1 } }
-    ?? ( tcp_read_chunk conn 1 ) {
-        T one → { ? == ( vec_len [u] one ) 0 { ^ -1 } {} ^ ( __bget one 0 ) }
-        F _ → { ^ -1 }
-    }
-}
-
 // `e`, or, when it is only the consequence of a time limit that has passed
 // (at_ms, monotonic; 0 none), the limit.
 @ __pg_late i at_ms PgError e → PgError {
@@ -785,42 +960,27 @@ $ `stdlib/std/arc.nu`
     ^ e
 }
 
+// …for whoever wants the bare connection, which any number of fibers may use
+// at a time. A limit is for one that has it alone.
 @ pg_connect PgConfig cfg → !PgConn PgError {
+    ? > . cfg query_ms 0 { ^ @ !PgConn PgError { F ( pg_error_text # PgErrKind PgBadConfig `query_ms is for a pool or a session: use pg_pool or pg_session` ) } } {}
+    ^ ( _pg_connect cfg )
+}
+
+@ _pg_connect PgConfig cfg → !PgConn PgError {
     : s wrong ( pgc_wrong cfg )
     ? > ( nurl_str_len wrong ) 0 { ^ @ !PgConn PgError { F ( pg_error_text # PgErrKind PgBadConfig wrong ) } } {}
-    : s host ( string_data . cfg host )
     : i at_ms ? > . cfg connect_ms 0 + ( monotonic_ms ) . cfg connect_ms 0
-    // The dialer connects the socket: the kernel's, or a node's of a
-    // simulated network (std/net_sim.nu's netsim_dialer). The client runs
-    // over either unchanged, TLS included.
-    : TcpConn conn ?? ( net_dial . cfg dialer host . cfg port . cfg connect_ms ) {
-        T c → c
-        F _ → { ^ @ !PgConn PgError { F ( __pg_late at_ms ( pg_error # PgErrKind PgConnFail ) ) } }
+    : ~ i got_tls 0
+    : TcpConn conn ?? ( _pg_dial cfg ( string_data . cfg host ) at_ms got_tls ) {
+        T x → x
+        F e → { ^ @ !PgConn PgError { F ( __pg_late at_ms e ) } }
     }
-    ? > at_ms 0 {
-        ( tcp_set_read_deadline conn at_ms )
-        ( tcp_set_write_deadline conn * at_ms 1000000 )
-    } {}
-    // ── optional TLS upgrade (SSLRequest → pure-NURL TLS, in place) ──
-    : b ask ?? . cfg sslmode { PgSslDisable → F _ → T }
-    : b must ?? . cfg sslmode { PgSslRequire → T PgSslVerifyFull → T _ → F }
-    : b verify ?? . cfg sslmode { PgSslVerifyFull → T _ → F }
-    : ~ b tls F
-    : ~ b plain_fallback F
-    ? ask {
-        : i resp ( __pg_ssl_request conn )
-        ? == resp 83 {
-            ?? ( tcp_starttls_until conn host verify * at_ms 1000000 ) {
-                T _ → { = tls T }
-                F _ → { ^ @ !PgConn PgError { F ( __pg_late at_ms ( pg_error # PgErrKind PgTls ) ) } }
-            }
-        } {
-            // No answer, or no TLS.
-            ? < resp 0 { ^ @ !PgConn PgError { F ( __pg_late at_ms ( pg_error # PgErrKind PgConnFail ) ) } } {}
-            ? must { ^ @ !PgConn PgError { F ( pg_error_text # PgErrKind PgTls `the server does not offer TLS` ) } } {}
-            = plain_fallback T
-        }
-    } {}
+    : b tls == got_tls 1
+    : b plain_fallback == got_tls 2
+    : ~ PgConfig way ( pg_config_clone cfg )
+    = . way password ( string_new )
+    : String peer ( _pg_peer cfg conn )
     // The server names the database after the user when none is given; the
     // connection says which one it is, so the choice is made here.
     : String database ? > ( string_len . cfg database ) 0 ( string_clone . cfg database ) ( string_clone . cfg user )
@@ -833,8 +993,16 @@ $ `stdlib/std/arc.nu`
         0
         ( vec_with_cap [u] 1024 )
         ( pgw_notice_empty )
+        ( vec_new [u] )
+        ( arc_new [PgReach] @ PgReach { way peer } )
         0
         0
+        F
+        ( pg_stop_new )
+        0
+        0
+        0
+        F
         ( string_new )
         0
         F
@@ -893,6 +1061,10 @@ $ `stdlib/std/arc.nu`
         database
         ( string_clone . cfg user )
         ( string_clone . cfg host )
+        ( arc_new [PgLimits] ( _pg_limits . cfg query_ms ) )
+        0
+        0
+        2
         ( arc_new [( Vec PgCol )] ( vec_new [PgCol] ) )
     }
     ^ @ !PgConn PgError { T @ PgConn { ( locked_new [PgTx] t ) ( locked_new [PgConnImpl] c ) } }
@@ -902,13 +1074,20 @@ $ `stdlib/std/arc.nu`
 // Any number of statements, without parameters; text cells. The result is
 // the last statement's. Never put a value into the text: pg_query takes it
 // beside the SQL.
-@ _pg_script PgConn h s sql → !PgResult PgError {
+@ _pg_script PgConn h s sql → !PgResult PgError { ^ ( _pg_script_way h sql 0 ) }
+
+// `way` as _pg_begin has it.
+@ _pg_script_way PgConn h s sql i way → !PgResult PgError {
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
     ? | . t broken . t copying {
         : PgError why ( _pg_shut t )
         ( locked_restore [PgTx] . h tx t )
         ^ @ !PgResult PgError { F why }
+    } {}
+    ? ! ( __pg_begin_in t way ) {
+        ( locked_restore [PgTx] . h tx t )
+        ^ @ !PgResult PgError { F ( _pg_not_begun ) }
     } {}
     ( pgw_query . t buf sql )
     : i id ( __pg_slot_plain t ch )
@@ -1087,6 +1266,10 @@ $ `stdlib/std/arc.nu`
             ( locked_restore [PgTx] . h tx t )
             ^ @ !PgResult PgError { F why }
         } {}
+        ? & == tries 0 ! ( __pg_begin_in t 0 ) {
+            ( locked_restore [PgTx] . h tx t )
+            ^ @ !PgResult PgError { F ( _pg_not_begun ) }
+        } {}
         = . t clock + . t clock 1
         : i at ? > . t stmt_cap 0 ( __pg_stmt_find t sql hsh ) -1
         ? >= at 0 {
@@ -1168,6 +1351,10 @@ $ `stdlib/std/arc.nu`
         ( locked_restore [PgTx] . h tx t )
         ^ @ !PgResult PgError { F why }
     } {}
+    ? ! ( __pg_begin_in t 0 ) {
+        ( locked_restore [PgTx] . h tx t )
+        ^ @ !PgResult PgError { F ( _pg_not_begun ) }
+    } {}
     ( pgw_execute . t buf portal max )
     ( pgw_sync . t buf )
     : i id ( __pg_slot t ch cols )
@@ -1180,6 +1367,7 @@ $ `stdlib/std/arc.nu`
 
 // Close a portal. An error is a lost connection, and the portal is gone with it.
 @ _pg_close_portal PgConn h s portal → v {
+    : b _always ( _pg_begin h 2 )
     : ( Channel PgReply ) ch ( chan_new [PgReply] )
     : ~ PgTx t ( locked_take [PgTx] . h tx )
     // (A COPY has the connection to itself: the portal ends with the transaction.)
@@ -1217,6 +1405,10 @@ $ `stdlib/std/arc.nu`
             : PgError why ( _pg_shut t )
             ( locked_restore [PgTx] . h tx t )
             ^ @ !( Vec PgResult ) PgError { F why }
+        } {}
+        ? & == tries 0 ! ( __pg_begin_in t 0 ) {
+            ( locked_restore [PgTx] . h tx t )
+            ^ @ !( Vec PgResult ) PgError { F ( _pg_not_begun ) }
         } {}
         = . t clock + . t clock 1
         : i at ? > . t stmt_cap 0 ( __pg_stmt_find t sql hsh ) -1
@@ -1371,6 +1563,7 @@ $ `stdlib/std/arc.nu`
     : b ok ! . t broken
     : b dirty . t dirty
     : i txn . t txn
+    = . t limits ( arc_new [PgLimits] ( _pg_limits . ( arc_get [PgLimits] . t limits ) own_ms ) )
     ( locked_restore [PgTx] . h tx t )
     ? ! ok { ^ F } {}
     ? != txn 73 {
@@ -1385,4 +1578,18 @@ $ `stdlib/std/arc.nu`
         ( locked_restore [PgTx] . h tx t2 )
     } {}
     ^ == ( pg_conn_txn_status h ) 73
+}
+
+// What the requests from now on are held to.
+@ _pg_limits_of PgConn h → PgLimits {
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    : PgLimits l ( _pg_limits_clone ( arc_get [PgLimits] . t limits ) )
+    ( locked_restore [PgTx] . h tx t )
+    ^ l
+}
+
+@ _pg_limits_set PgConn h sink PgLimits l → v {
+    : ~ PgTx t ( locked_take [PgTx] . h tx )
+    = . t limits ( arc_new [PgLimits] l )
+    ( locked_restore [PgTx] . h tx t )
 }
