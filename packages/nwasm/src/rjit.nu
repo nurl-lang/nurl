@@ -5227,11 +5227,13 @@ $ `vec.nu`
 
 // memory.copy (fc 10) and memory.fill (fc 11) without the bridge: the
 // operands in rax/rdx/rcx, both bounds checked up front against the
-// context's memory size (no partial writes), then rep movsb / rep stosb.
-// An out-of-bounds operand — and a copy whose destination starts inside
-// its own source, which a forward copy would smear — takes the bridge,
-// which traps with the interpreter's message or does the overlap right.
-// Returns the bridge-path sites (empty: no fast path for this op).
+// context's memory size (no partial writes). Up to 64 bytes go by the
+// loads and stores of rj_fcb_small, more by rep movsb / rep stosb, which
+// take some thirty cycles to start. An out-of-bounds operand — and a longer
+// copy whose destination starts inside its own source, which a forward copy
+// would smear — takes the bridge, which traps with the interpreter's
+// message or does the overlap right. Returns the bridge-path sites (empty:
+// no fast path for this op).
 @ rj_fcb_fast inout Rj c i r → ( Vec i ) {
     : ( Vec i ) br ( vec_new [i] )
     : i sub ( rj_rw c r 1 )
@@ -5258,6 +5260,20 @@ $ `vec.nu`
     ? == sub 10 {
         ( rj_lea c 1 10 2 1 0 0 ) ( rj_alu_rr c 1 7 10 8 )  // lea r10,[rdx+rcx]; cmp r10,r8
         ( vec_push [i] br ( rj_jcc_fwd c 7 ) )
+    } {}
+    : i on ( rj_u c r 2 )
+    : ~ i len -1  // when it is known
+    ? ( rj_ukonst c r 2 ) { = len & ( rj_kval c ( rj_us c on ) ) 4294967295 } {}
+    : ~ i done -1
+    ? <= len 64 {
+        : ~ i long -1
+        ? < len 0 { ( rj_alu_ri c 0 7 1 64 ) = long ( rj_jcc_fwd c 7 ) } {}  // cmp ecx,64; ja
+        ( rj_fcb_small c == sub 10 len )
+        ? >= len 0 { ^ br } {}
+        = done ( rj_jmp_fwd c )
+        ( rj_land c long )
+    } {}
+    ? == sub 10 {
         ( rj_mov_rr c 1 10 0 ) ( rj_alu_rr c 1 5 10 2 ) ( rj_alu_rr c 1 7 10 1 )  // r10 = dst - src; cmp r10,rcx
         ( vec_push [i] br ( rj_jcc_fwd c 2 ) )  // jb: dst inside [src, src+n) → bridge
     } {}
@@ -5271,7 +5287,87 @@ $ `vec.nu`
         ( rj_b c 243 ) ( rj_b c 170 )  // rep stosb
     }
     ( rj_pop c 6 ) ( rj_pop c 7 )
+    ? >= done 0 { ( rj_land c done ) } {}
     ^ br
+}
+
+// `wid` bytes (1, 2, 4, 8, 16) between register k of a small copy (r8, r10;
+// xmm0..3) and [base + disp], or [base + rcx + disp] when `end`
+@ rj_fcb_part inout Rj c b store i wid i k i base b end i disp → v {
+    : i idx ? end 1 -1
+    ? == wid 16 { ( rj_rm c 0 0 1 ? store 17 16 k base idx 0 disp 0 ) ^ v } {}  // movups
+    : i g ? == k 0 8 10
+    : i pfx ? & store == wid 2 102 0
+    : i w ? == wid 8 1 0
+    ? store { ( rj_rm c pfx w 0 ? == wid 1 136 137 g base idx 0 disp ? == wid 1 2 0 ) ^ v } {}
+    ? >= wid 4 { ( rj_rm c 0 w 0 139 g base idx 0 disp 0 ) } { ( rj_rm c 0 0 1 ? == wid 1 182 183 g base idx 0 disp 0 ) }
+}
+
+// Copies (dst rax, src rdx) or fills (value dl) rcx ≤ 64 bytes: parts of one
+// width from both ends that meet or overlap in the middle, every load of a
+// copy in front of its first store, so that it may overlap itself. `len`:
+// the length when it is known, else -1.
+@ rj_fcb_small inout Rj c b copy i len → v {
+    ( rj_alu_rr c 1 0 0 11 )  // add rax,r11
+    ? copy { ( rj_alu_rr c 1 0 2 11 ) } {
+        // the byte eight times over, in rdx
+        ( rj_rr c 0 0 1 182 2 2 1 )  // movzx edx,dl
+        ( rj_mov_ri c 8 72340172838076673 0 )
+        ( rj_rr c 0 1 1 175 2 8 0 )  // imul rdx,r8
+    }
+    : ( Vec i ) out ( vec_new [i] )
+    : ~ i wid 32  // twice sixteen from either end
+    ~ >= wid 1 {
+        // this width serves from `wid` bytes on (17 and more: sixteen)
+        : i least ? == wid 32 33 ? == wid 16 17 wid
+        : ~ i less -1
+        ? < len 0 {
+            ( rj_alu_ri c 0 7 1 least )
+            = less ( rj_jcc_fwd c 2 )  // jb
+        } {}
+        ? | < len 0 >= len least {
+            : i part ? > wid 16 16 wid
+            : i pairs ? > wid 16 2 1
+            ? copy {
+                : ~ i k 0
+                ~ < k pairs {
+                    ( rj_fcb_part c F part * 2 k 2 F * 16 k )
+                    ( rj_fcb_part c F part + * 2 k 1 2 T - 0 * part + k 1 )
+                    = k + k 1
+                }
+                = k 0
+                ~ < k pairs {
+                    ( rj_fcb_part c T part * 2 k 0 F * 16 k )
+                    ( rj_fcb_part c T part + * 2 k 1 0 T - 0 * part + k 1 )
+                    = k + k 1
+                }
+            } {
+                ? == part 16 {
+                    ( rj_movq_xg c 0 2 )
+                    ( rj_rr c 102 0 1 108 0 0 0 )  // punpcklqdq xmm0,xmm0
+                } {}
+                : ~ i k 0
+                ~ < k pairs {
+                    ( rj_fcb_fillpart c part F * 16 k )
+                    ( rj_fcb_fillpart c part T - 0 * part + k 1 )
+                    = k + k 1
+                }
+            }
+            ? >= len 0 { ^ v } {}
+            ( vec_push [i] out ( rj_jmp_fwd c ) )
+        } {}
+        ? >= less 0 { ( rj_land c less ) } {}
+        = wid / wid 2
+    }
+    : ~ i k 0
+    ~ < k ( vec_len [i] out ) { ( rj_land c ( vec_at [i] out k ) ) = k + k 1 }
+}
+
+// a part of a small fill, from rdx or xmm0
+@ rj_fcb_fillpart inout Rj c i wid b end i disp → v {
+    : i idx ? end 1 -1
+    ? == wid 16 { ( rj_rm c 0 0 1 17 0 0 idx 0 disp 0 ) ^ v } {}  // movups
+    ( rj_rm c ? == wid 2 102 0 ? == wid 8 1 0 0 ? == wid 1 136 137 2 0 idx 0 disp ? == wid 1 2 0 )
 }
 
 @ rj_e_fcb inout Rj c i r → v {

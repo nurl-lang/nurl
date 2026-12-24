@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.13.0] — 2026-12-24
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- **Short `memory.copy` and `memory.fill` in tier 8** (AGORA-1728) are loads and
+  stores of one width from both ends, up to 64 bytes; `rep movsb` and
+  `rep stosb` take some thirty cycles to start and serve what is longer. All
+  loads come before the first store, so a short copy may overlap itself
+  without the bridge. NURL copies short strings: json_parse takes 0.93 of the
+  time (its wasm module, ten times the work, least of 41 runs). The other rows
+  do not change.
+
 ## [3.12.0] — 2026-12-24
 
 Requires NURL 0.106.0.

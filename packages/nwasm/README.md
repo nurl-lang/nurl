@@ -395,7 +395,7 @@ no linear memory at all. A function it cannot lower falls to tier 7.
   bridge, which traps with the interpreter's message.
 - **Instruction selection.** Division and remainder by a constant become
   shifts or a multiply by the reciprocal; `memory.copy` / `memory.fill` run
-  inline when the ranges are in bounds; a compare feeding the selects behind
+  inline when the ranges are in bounds, up to 64 bytes without `rep`; a compare feeding the selects behind
   it, and a bit test or mask test feeding the branch behind it, become one
   flag-setting instruction (an unsigned `>` / `<=` with its operands
   exchanged, so cmov and setcc read the carry flag alone); an i32 is
