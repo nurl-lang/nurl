@@ -81,6 +81,7 @@ $ `conn.nu`
     : b _sent ( _pg_leave h -1 gone )
 }
 
+// Why it was cut short is in `col`, put there after the last read or write.
 @ __copy_error PgCollect col b lost → PgError {
     ? & lost != . col cut 0 { ^ ( pg_error_partial ( pg_error ( _pg_cut_kind . col cut ) ) ) } {}
     ? lost { ^ ( pg_error # PgErrKind PgConnLost ) } {}
@@ -129,6 +130,7 @@ $ `conn.nu`
         ? ! ( _pg_send_queued h c ) { = r -1 } {}
     } {}
     ? >= r 0 { ? ! ( __copy_ready c col ) { = r -1 } {} } {}
+    = . col cut . c cut
     : PgError why ? & >= r 0 & == . col copy 0 == . col rc 0
     ( pg_error_text # PgErrKind PgMisuse `this statement carries no data between here and the server` )
     ? & >= r 0 != . col copy 0
@@ -150,6 +152,7 @@ $ `conn.nu`
     = . c cut 2
     = . c cut_ms ( monotonic_ms )
     // (A cancel follows all the same when that does not end it at once.)
+    = . c seen_ms . c cut_ms
     = . c ask_ms + . c cut_ms 1000
     ( vec_clear [u] framed )
     ( pgw_copy_fail framed `the client was told to stop` )
@@ -166,6 +169,7 @@ $ `conn.nu`
     : ~ PgCollect col ( __copy_take c )
     ? ( __copy_halt c framed ) {
         : b lost | ! ( _pg_push c framed ) ! ( __copy_ready c col )
+        = . col cut . c cut
         : PgError why ( __copy_error col lost )
         ( __copy_over h c col lost )
         ^ @ !v PgError { F why }
@@ -184,6 +188,7 @@ $ `conn.nu`
         ( pgw_sync . c txbuf )
         ? | ! ( _pg_send_queued h c ) ! ( __copy_ready c col ) { = r -1 } {}
     } {}
+    = . col cut . c cut
     : PgError why ( __copy_error col < r 0 )
     ( __copy_over h c col < r 0 )
     ^ @ !v PgError { F why }
@@ -201,6 +206,7 @@ $ `conn.nu`
     : b lost | ! ( _pg_push c framed ) ! ( __copy_ready c col )
     : i n ( pg_result_affected . col res )
     : b good & ! lost == . col rc 0
+    = . col cut . c cut
     : PgError why ( __copy_error col lost )
     ( __copy_over h c col lost )
     ? good { ^ @ !i PgError { T n } } {}
@@ -234,6 +240,7 @@ $ `conn.nu`
         ^ @ !b PgError { T T }
     } {}
     : b good & == r 90 == . col rc 0
+    = . col cut . c cut
     : PgError why ( __copy_error col < r 0 )
     ( __copy_over h c col < r 0 )
     ? good { ^ @ !b PgError { T F } } {}

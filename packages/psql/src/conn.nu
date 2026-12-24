@@ -103,6 +103,7 @@ $ `stdlib/std/arc.nu`
     PgStop stop
     i cut  // it is being cut short: 1 its time was up, 2 it was told to stop
     i cut_ms  // since when
+    i seen_ms  // when that was last looked at
     i ask_ms  // when the server is next asked to
     b doubt  // a cancel may still be on its way: no request may follow
     String srv_ver  // server_version from ParameterStatus (for the banner)
@@ -300,6 +301,15 @@ $ `stdlib/std/arc.nu`
     }
 }
 
+// Send what TLS itself has to say: a peer that changes its key can ask for the
+// same, and nothing more is read before that is answered.
+@ __pg_answer_tls inout PgConnImpl c → b {
+    ? ! . c tls { ^ T } {}
+    : ( Vec u ) wire ( vec_new [u] )
+    ? <= ( tcp_prepare_control_to . c conn wire ) 0 { ^ T } {}
+    ^ ( __pg_wire c wire )
+}
+
 // One read onto rxbuf, first dropping the bytes already read when they
 // are the larger part of it. F on EOF or error, or when a request that was to
 // be cut short does not end.
@@ -315,7 +325,7 @@ $ `stdlib/std/arc.nu`
             : i n ?? ( tcp_try_read_into . c conn . c rxbuf 65536 ) { T k → k F _ → -1 }
             // (rows that keep coming are no reason to go on)
             ? > n 0 { ? == ( __pg_check c ) -2 { = . c broken T ^ F } {} ^ T } {}
-            ? | < n 0 ! ( _pg_await c F ) { = . c broken T ^ F } {}
+            ? | | < n 0 ! ( __pg_answer_tls c ) ! ( _pg_await c F ) { = . c broken T ^ F } {}
         }
     } {}
     ?? ( tcp_read_into . c conn . c rxbuf 65536 ) {
@@ -370,9 +380,12 @@ $ `stdlib/std/arc.nu`
     = . c watched & != . t way 2 != . t way 4
     ? . c watched { = . c stop ( PgStop_share . ( arc_get [PgLimits] . t limits ) stop ) } {}
     ? & >= . t way 3 != . c cut 0 {
-        // A COPY that is on its way out: the server gets its time anew.
-        = . c cut_ms ( monotonic_ms )
-        = . c ask_ms . c cut_ms
+        // A COPY that is on its way out. The time between two calls is the
+        // caller's, not the server's, and does not count.
+        : i away - ( monotonic_ms ) . c seen_ms
+        = . c cut_ms + . c cut_ms away
+        = . c ask_ms + . c ask_ms away
+        = . c seen_ms + . c seen_ms away
         ^
     } {}
     = . c cut 0
@@ -405,6 +418,7 @@ $ `stdlib/std/arc.nu`
         = . c cut_ms now
         = . c ask_ms now
     } {}
+    = . c seen_ms now
     : i end + . c cut_ms PG_CUT_GRACE_MS
     ? >= now end { ^ -2 } {}
     ? . c doubt { ^ - end now } {}
@@ -444,13 +458,17 @@ $ `stdlib/std/arc.nu`
 }
 
 @ __pg_wire inout PgConnImpl c ( Vec u ) wire → b {
-    : i n ( vec_len [u] wire )
+    : ~ i n ( vec_len [u] wire )
     : ~ i at 0
     ~ < at n {
         : i sent ?? ( tcp_try_write_wire . c conn wire at ) { T k → k F _ → -1 }
         ? < sent 0 { ^ F } {}
         = at + at sent
-        ? == sent 0 { ? | ! ( _pg_await c T ) ! ( _pg_hear c ) { ^ F } {} } {}
+        ? == sent 0 {
+            ? | ! ( _pg_await c T ) ! ( _pg_hear c ) { ^ F } {}
+            // (what TLS has to say goes behind what is sealed already)
+            = n + n ( tcp_prepare_control_to . c conn wire )
+        } {}
     }
     ^ T
 }
@@ -1006,6 +1024,7 @@ $ `stdlib/std/arc.nu`
         0
         F
         ( pg_stop_new )
+        0
         0
         0
         0

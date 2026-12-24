@@ -12,6 +12,9 @@ $ `stdlib/std/net.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/atomic.nu`
 $ `stdlib/std/time.nu`
+$ `stdlib/std/tls.nu`
+$ `stdlib/std/tls_server.nu`
+$ `stdlib/std/x509_gen.nu`
 $ `src/pg.nu`
 
 : ~ i g_fail 0
@@ -309,7 +312,170 @@ $ `src/pg.nu`
     ^ out
 }
 
+// The server's end of a connection, for std/tls to run over: that way a test
+// has the TlsConn, which can change its key.
+: Wire { ( Locked TcpConn ) c }
+
+% TlsTransport Wire {
+    @ tt_read Wire self ( Vec u ) buf i max b wait → i {
+        ^ ( locked_apply [TcpConn i] . self c \ inout TcpConn c → i {
+            : !i NetErr r ? wait ( tcp_read_into c buf max ) ( tcp_try_read_into c buf max )
+            ?? r {
+                T n → { ^ ? | wait > n 0 n -1 }
+                F e → { ^ ?? e { NetClosed → 0 _ → -1 } }
+            }
+        } )
+    }
+    @ tt_write Wire self ( Vec u ) bytes → b {
+        ^ ( locked_apply [TcpConn b] . self c \ inout TcpConn c → b { ^ ?? ( tcp_write_all c bytes ) { T _ → T F _ → F } } )
+    }
+    @ tt_set_timeout Wire self i ms → v {}
+    @ tt_timeout_ms Wire self → i { ^ 0 }
+    @ tt_set_write_deadline Wire self i ns → v {}
+    @ tt_close Wire self → v { ( locked_with [TcpConn] . self c \ TcpConn c → v { ( tcp_close_conn c ) } ) }
+    @ tt_peer Wire self → s { ^ `` }
+}
+
+// Over TLS: take what the client sends, and answer with that.
+@ tls_play TlsConn t ( Vec u ) answer → v {
+    : ( Vec u ) got ( vec_new [u] )
+    ?? ( tls_server_read_into t got 4096 ) { T _ → {} F _ → {} }
+    ?? ( tls_server_write t answer ) { T _ → {} F _ → {} }
+}
+
+// A server that changes its TLS key in the middle of a query and asks the
+// client to do the same. The session can be told to stop, and is not.
+@ new_key → s {
+    : X509SelfSigned cert ( x509_selfsigned_p256 `localhost` 1 )
+    : ( Arc TlsIdent ) id ?? ( tls_ident_pem ( string_clone . cert cert_pem ) ( string_clone . cert key_pem ) ) { T x → x F _ → { ^ `no identity` } }
+    : ( Vec u ) hello ( vec_new [u] )
+    ( auth hello 0 `` ) ( ready hello )
+    : ( Vec u ) empty ( vec_new [u] )
+    ( msg empty 73 `` ) ( ready empty )
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ `no listener` } }
+    : i port ( port_of l )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( tcp_accept l ) {
+            T c → {
+                ( play c ( bytes_from_str `S` ) )
+                ?? ( tls_accept_over ( dyn TlsTransport @ Wire { ( locked_new [TcpConn] c ) } ) id ( vec_new [u] ) ) {
+                    T t → {
+                        ( tls_play t hello )
+                        : ( Vec u ) got ( vec_new [u] )
+                        ?? ( tls_server_read_into t got 4096 ) { T _ → {} F _ → {} }
+                        ?? ( tls_key_update t T ) { T _ → {} F _ → {} }
+                        ( sleep_ms 100 )
+                        ?? ( tls_server_write t empty ) { T _ → {} F _ → {} }
+                        // Under the new keys, both ways.
+                        ( tls_play t empty )
+                        ?? ( tls_server_read_into t got 4096 ) { T _ → {} F _ → {} }
+                    }
+                    F _ → {}
+                }
+            }
+            F _ → {}
+        }
+    } ) { T x → x F _ → { ^ `no thread` } }
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `127.0.0.1` )
+    = . cfg port port
+    = . cfg sslmode # PgSslMode PgSslRequire
+    : ~ s how `both answered`
+    ?? ( pg_session cfg ) {
+        T s → {
+            ( pg_set_stop s ( pg_stop_new ) )
+            ?? ( pg_script s `` ) { T _ → {} F e → { = how ( pg_err_name e ) } }
+            ?? ( pg_script s `` ) { T _ → {} F e → { = how ( pg_err_name e ) } }
+        }
+        F e → { = how ( pg_err_name e ) }
+    }
+    ( thread_join th )
+    ^ how
+}
+
+// A COPY under a timeout, on a server that names no key to cancel it with and
+// does not end it. `way` 0: data that goes on and on; 1: rows are taken, and
+// their end is not answered. The error, and whether it came in time.
+@ copy_cut i way → String {
+    : ( Vec u ) hello ( vec_new [u] )
+    ( auth hello 0 `` ) ( ready hello )
+    : ( Vec u ) begun ( vec_new [u] )
+    : i tag ( pgw_begin begun 67 )
+    ( pgw_put_cstr begun `BEGIN` )
+    ( pgw_end begun tag )
+    : i rdy ( pgw_begin begun 90 )
+    ( vec_push [u] begun # u 84 )
+    ( pgw_end begun rdy )
+    : ( Vec u ) open ( vec_new [u] )
+    ( msg open 49 `` ) ( msg open 50 `` )
+    : i way_in ( pgw_begin open ? == way 0 72 71 )
+    ( vec_push [u] open # u 0 ) ( pgw_put16 open 0 )
+    ( pgw_end open way_in )
+    : ( Vec u ) row ( vec_new [u] )
+    ( msg row 100 `1\n` )
+    : String out ( string_new )
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ out } }
+    : i port ( port_of l )
+    : Atomic over ( atomic_new 0 )
+    : Atomic ended ( Atomic_share over )
+    : Thread th ?? ( thread_spawn \ → v {
+        ?? ( tcp_accept l ) {
+            T c → {
+                ( play c hello ) ( play c begun ) ( play c open )
+                : ~ i k 0
+                ~ & == way 0 & < k 60 == ( atomic_load ended ) 0 {
+                    ?? ( tcp_write_all c row ) { T _ → {} F _ → { break } }
+                    ( sleep_ms 200 )
+                    = k + k 1
+                }
+                ~ == ( atomic_load ended ) 0 { ( sleep_ms 10 ) }
+            }
+            F _ → {}
+        }
+    } ) { T x → x F _ → { ^ out } }
+    : ~ PgConfig cfg ( pg_config_new )
+    = . cfg host ( string_from `127.0.0.1` )
+    = . cfg port port
+    = . cfg sslmode # PgSslMode PgSslDisable
+    ?? ( pg_session cfg ) {
+        T s → {
+            : i t0 ( monotonic_ms )
+            : !i PgError r ( pg_transaction [i] s \ PgTxn t → !i PgError {
+                ( pg_set_timeout t 100 )
+                ? == way 1 {
+                    : ~ PgCopyIn c \ ( pg_copy_in t `COPY t FROM STDIN` )
+                    \ ( pg_copy_write c ( slice_of_str `1\n` ) )
+                    ^ ( pg_copy_end c )
+                } {}
+                : ~ PgCopyOut o \ ( pg_copy_out t `COPY t TO STDOUT` )
+                ~ \ ( pg_copy_next o ) {}
+                ^ @ !i PgError { T 0 }
+            } )
+            ( string_push_str out ?? r { T _ → `ended` F e → ( pg_err_name e ) } )
+            : i ms - ( monotonic_ms ) t0
+            ( string_push_str out ? & > ms 4000 < ms 9000 ` in time` ` not in time` )
+        }
+        F e → { ( string_push_str out ( pg_err_name e ) ) }
+    }
+    ( atomic_store over 1 )
+    ( thread_join th )
+    ^ out
+}
+
 @ main → i {
+    // Each of these waits out the five seconds a server has, so they run
+    // beside each other.
+    : Atomic good ( atomic_new 0 )
+    : Atomic first ( Atomic_share good )
+    ?? ( thread_spawn \ → v { ? ( is ( string_data ( copy_cut 0 ) ) `PgTimeout in time` ) { ( atomic_store first 1 ) } {} } ) {
+        T th → {
+            ( ok `copy in: its end is never answered` ( is ( string_data ( copy_cut 1 ) ) `PgTimeout in time` ) )
+            ( thread_join th )
+        }
+        F _ → { ( ok `copies: a thread` F ) }
+    }
+    ( ok `copy out: a server that goes on sending is given up` == ( atomic_load good ) 1 )
+    ( ok `TLS: a new key in the middle of a query` ( is ( new_key ) `both answered` ) )
     ( ok `cancel: taken, and the query ends` ( is ( string_data ( cut_short 0 ) ) `PgTimeout safe, goes on` ) )
     ( ok `cancel: taken, and the query does not end` ( is ( string_data ( cut_short 1 ) ) `PgTimeout unknown, PgConnFail` ) )
     ( ok `cancel: perhaps still on its way, so nothing follows` ( is ( string_data ( cut_short 2 ) ) `PgTimeout safe, PgConnFail` ) )
