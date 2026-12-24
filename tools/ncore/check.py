@@ -7926,11 +7926,13 @@ class FnCheck:
                     # in - the capture owns the copy (nurlc, agora #864)
                     new = AV("O", (), (), new.held)
                 if cur is not None and cur.own == "P":
-                    if (new.own == "L" and v.ty is not None and v.ty[0] not in VIEW_TYPES
+                    if ((new.own == "L" or self.pidx[vid] >= self.ncap and self.own_on_some_runs(new, v.ty))
+                            and v.ty is not None and v.ty[0] not in VIEW_TYPES
                             and self.T.owning(v.ty) and not self.T.copyable(v.ty)):
                         # the caller's binding owns what it is given: a
                         # lend is copied in, and this one has no copy
-                        # (MEMORY.md §2.12, agora #697)
+                        # (MEMORY.md §2.12, agora #697; one that is lent on
+                        # some runs only, AGORA-1806)
                         self.err(ln, f"{v.name}: a borrowed value would have to be copied here, "
                                      f"and it cannot be copied")
                     # (…and one that has a copy, given to an `inout` parameter -

@@ -38,11 +38,6 @@ open parloop.elit noc : AGORA-1805 leak
 open parloop.mflp noc : AGORA-1804 SEGV aborted heap-use-after-free
 open parloop.mlit noc : AGORA-1804 SEGV aborted heap-use-after-free
 open parloop.molit noc : AGORA-1804 SEGV aborted heap-use-after-free
-open pl2tmp.elit noc : AGORA-1806 SEGV aborted heap-use-after-free
-open pl2tmp.inout noc : AGORA-1806 SEGV aborted heap-use-after-free
-open pl2tmp.lit noc : AGORA-1806 SEGV aborted heap-use-after-free
-open pl2tmp.mio noc : AGORA-1806 SEGV aborted heap-use-after-free
-open pl2tmp.olit noc : AGORA-1806 SEGV aborted heap-use-after-free
 open somebj.flat noc : AGORA-1807 leak
 at.arm noc
 at.cap noc
