@@ -664,7 +664,7 @@ open A2 C
         `a spawn moves the closure to a new thread, its captures held by value; thread_spawn_owned's failure is outside the model, and the closure is moved where nurlc copies its environment (a use after the spawn is refused)` note who mc )
     } {}
     ? != 0 ( nurl_str_eq id `enc-cells` ) {
-        ^ ( mj_row id `the standard library's Shared T (a counted handle: base Shared, one type argument, a library drop) is A3.5's cell share, cell T, of a payload of numbers, buffers, pairs, sums, lock and cell shares; a share of another library handle's state is cell int, or, where two threads may use the shares at once (the ty line's t: a Mutex, a Locked T, an Arc T), a lock block's, lk int`
+        ^ ( mj_row id `the standard library's Shared T (a counted handle: base Shared, one type argument, a library drop) is A3.5's cell share, cell T, of a payload of numbers, buffers, pairs, sums, lock and cell shares; a share of another library handle's state is cell int, or, where two threads may use the shares at once (the ty line's t: a Mutex, a Locked T, an Arc T), a lock block's, lk int; a library handle that holds values of the program's own (the ty line's o: a HashMap String Entry) is such a share where a copy of it is one, else a buffer of shares, vec (cell int)`
         `every copy of the handle is one state, which the library alone changes in place and the last owner's drop releases; the library's calls on it are assumed functions, each a premise of its own (AGORA-1187)` note who mc )
     } {}
     ? != 0 ( nurl_str_eq id `enc-globals` ) {

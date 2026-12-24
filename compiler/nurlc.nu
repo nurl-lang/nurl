@@ -35837,12 +35837,15 @@ unsafe @ eng_print_types → v {
 // calls where no statement of the IR shows a call: `S_clone` / `S_share`
 // where a value is copied, `S_trace` where the collector walks one,
 // `S_sendck` where one crosses to a thread (the `k` of its `ty` line)? The
-// drop hook is the `d`.
+// drop hook is the `d`. A share hook that only shares the handles its value
+// holds (docs/MEMORY.md's idiom, `@ X_share X h → X { ^ @ X { ( arc_clone
+// [XImpl] . h a ) } }`) is no such code: a copy of `X` is a copy of the
+// struct it is (AGORA-1644).
 @ __core_own_hooked s ty → b {
     ? ! ( __is_libh ty ) { ^ F } {}
     : s sn ( __libh_base ty )
     ? == 0 ( nurl_str_len sn ) { ^ F } {}
-    ^ | | | ( __core_own_op sn `clone` ) ( __core_own_op sn `share` ) ( __core_own_op sn `trace` ) ( __core_own_op sn `sendck` )
+    ^ | | | ( __core_own_op sn `clone` ) & ( __core_own_op sn `share` ) ! ( __core_hook_plain sn ) ( __core_own_op sn `trace` ) ( __core_own_op sn `sendck` )
 }
 
 // A type argument's, a field's or a payload's type on a `ty` line: its
@@ -35897,6 +35900,10 @@ unsafe @ eng_print_types → v {
         // (AGORA-1304: a share of a standard library handle's state that
         // holds and runs nothing of the program's own, __core_lib_state)
         ( __core_o ? ( __core_lib_state ty ) `s` `-` )
+        // (AGORA-1644: a library handle that holds values of the program's,
+        // and still runs none of its code where it is copied or released,
+        // __core_lib_opaque)
+        ( __core_o ? & ( __clone_supported ty syms ) ( __core_lib_opaque ty ) `o` `-` )
         : i c0 ( nurl_str_get ty 0 )
         : b ptr == ( nurl_str_get ty - n 1 ) 42
         ( __core_o `\t` )
@@ -36276,6 +36283,13 @@ unsafe @ __core_o s x → v {
     ^ + at 2
 }
 
+// The program's own `X_share` functions whose bodies only share what their
+// handle holds.
+: ~ i g_core_hookp 0
+
+// Each printed function's parameter types, one a line.
+: ~ i g_core_ptys 0
+
 // The function just built, as text: `fn`, its variables, its statements
 // one a line, `endfn`.
 @ core_print_fn → v {
@@ -36305,8 +36319,34 @@ unsafe @ __core_o s x → v {
         ( __core_o `\n` )
         = k + k 1
     }
+    // (its parameters' types, for __core_rviews)
+    ? > g_core_nparam 0 {
+        ? == 0 g_core_ptys { = g_core_ptys ( nurl_sym_new ) } {}
+        : ~ s pt ( nurl_str_cat `` `` )
+        : ~ i pk 0
+        ~ < pk g_core_nparam {
+            = pt ( nurl_str_cat3 pt ( __core_str ( __ct_get CT_VARS + * pk CORE_VW 1 ) ) `\n` )
+            = pk + pk 1
+        }
+        ( nurl_sym_def g_core_ptys ( __core_str g_core_fname ) pt )
+    } {}
+    // (a program's own `X_share`: does it nothing but share what its handle
+    // holds? the `k` of `X`'s `ty` line, __core_hook_plain)
+    : s hname ( __core_str g_core_fname )
+    : b hook & != 0 ( nurl_str_ends hname `_share` ) ! ( bck_trusted_file ( __core_str g_core_ffile ) )
+    : ~ b plain T
+    // (under `?`, what is asked of it later, a word each: a hook of the
+    // program's own that it calls, and, `#n`, a type whose release may run
+    // no code; `+`: the values it makes, `-`: those it hands on whole)
+    ? hook {
+        ? == 0 g_core_hookp { = g_core_hookp ( nurl_sym_new ) } {}
+        ( nurl_sym_def g_core_hookp `?` `.` )
+        ( nurl_sym_def g_core_hookp `+` `` )
+        ( nurl_sym_def g_core_hookp `-` `` )
+    } {}
     : ~ i at 0
     ~ < at g_core_code_n {
+        ? & hook plain { = plain ( __core_hook_stmt at ) } {}
         = g_core_opix 0
         = g_core_pann 0
         = at ( __core_o_stmt at )
@@ -36319,7 +36359,106 @@ unsafe @ __core_o s x → v {
         } {}
         ( __core_o `\n` )
     }
+    ? & hook plain {
+        ( __core_hook_rest )
+        ( nurl_sym_def g_core_hookp hname ( nurl_sym_get g_core_hookp `?` ) )
+    } {}
     ( __core_o `endfn\n` )
+}
+
+// Is the statement at word `at` one a hook may hold that only shares what
+// its handle holds: a share of a library handle (`arc_clone`, `rc_clone`,
+// `Locked_share`, `shared_clone`, …) or a call of another such hook, a move,
+// a literal, a return, a release of a temporary? No branch, no loop, no
+// other call. What its values' releases run is asked of their types, once
+// all are known (__core_hook_rest, __core_hook_all).
+@ __core_hook_stmt i at → b {
+    : i op ( __ct_get CT_CODE at )
+    ? == op CO_RET { ( __core_hook_on ( __ct_get CT_CODE + at 1 ) ) ^ T } {}
+    ? | | | | == op CO_SCOPE == op CO_END == op CO_LINE == op CO_DROP == op CO_NOP { ^ T } {}
+    ? != op CO_LET { ^ F } {}
+    ( nurl_sym_append_word g_core_hookp `+` ( nurl_str_int ( __ct_get CT_CODE + at 1 ) ) )
+    : i k ( __ct_get CT_CODE + at 2 )
+    ? == k RV_USE { ^ T } {}
+    ? == k RV_AGG {
+        : i n ( __ct_get CT_CODE + at 5 )
+        : ~ i j 0
+        ~ < j n { ( __core_hook_on ( __ct_get CT_CODE + + at 6 j ) ) = j + j 1 }
+        ^ T
+    } {}
+    ? != k RV_CALL { ^ F } {}
+    : s f ( __core_str ( __ct_get CT_CODE + at 3 ) )
+    : s g ( bck_prim_name f )
+    ? ! | != 0 ( nurl_str_ends g `_share` ) != 0 ( nurl_str_ends g `_clone` ) { ^ F } {}
+    : s f0 ( nurl_sym_get2 g_generic_syms g `__src_file` )
+    : s sf ? != 0 ( nurl_str_len f0 ) f0 ( nurl_sym_get2 g_vis_syms g `__src_file` )
+    ? == 0 ( nurl_str_len sf ) { ^ F } {}
+    ? ( bck_trusted_file sf ) { ^ T } {}
+    // (one of the program's own: noted, and asked itself, __core_hook_all -
+    // its name says nothing of what it does)
+    ? == 0 ( nurl_str_ends g `_share` ) { ^ F } {}
+    ( nurl_sym_append_word g_core_hookp `?` f )
+    ^ T
+}
+
+// The operand `op` of a hook's return or literal: a temporary, whole, is
+// handed on and not released here.
+@ __core_hook_on i op → v {
+    ? < op 2 { ^ } {}
+    : i p * - op 2 3
+    : i var ( __ct_get CT_PL p )
+    ? | < var 0 >= ( __ct_get CT_PL + p 1 ) 0 { ^ } {}
+    ? == ( __ct_get CT_VARS + * var CORE_VW 2 ) VK_TEMP { ( nurl_sym_append_word g_core_hookp `-` ( nurl_str_int var ) ) } {}
+}
+
+// The hook just walked: the type of each value it made and may release, and
+// of each parameter it takes over (flag 4), goes to its list (`#n`, the
+// interned type).
+@ __core_hook_rest → v {
+    : s made ( nurl_sym_get g_core_hookp `+` )
+    : s on ( nurl_sym_get g_core_hookp `-` )
+    : ~ i k 0
+    ~ < k g_core_var_n {
+        : i b * k CORE_VW
+        : s ks ( nurl_str_int k )
+        : b own ? == ( __ct_get CT_VARS + b 2 ) VK_PARAM != 0 & ( __ct_get CT_VARS + b 4 ) 4 & ( str_contains_word made ks ) ! ( str_contains_word on ks )
+        ? own { ( nurl_sym_append_word g_core_hookp `?` ( nurl_str_cat `#` ( nurl_str_int ( __ct_get CT_VARS + b 1 ) ) ) ) } {}
+        = k + k 1
+    }
+}
+
+// May the release of a value of `ty` that a hook made run code of the
+// program's? A share of a library handle is never the last one there: the
+// handle it was made from holds another.
+@ __core_hook_ty_runs s ty → b {
+    ? ! ( __drop_runs_code ty ) { ^ F } {}
+    ^ ! & & ( __core_lib_ty ty ) ( __is_libh ty ) & ( seq ( __libh_copy_op ty ) `share` ) ! ( __libh_hook_own ty )
+}
+
+// Does the program's own function `f` only share what it is handed: its
+// statements (__core_hook_stmt), what the releases in it run, and so each
+// such function it calls, `d` calls deep at the most?
+@ __core_hook_all s f i d → b {
+    ? | | <= d 0 == 0 g_core_hookp == 0 ( nurl_sym_len g_core_hookp f ) { ^ F } {}
+    : ~ s r ( str_skip_word ( nurl_sym_get g_core_hookp f ) )
+    ~ != 0 ( nurl_str_len r ) {
+        : s w ( str_first_word r )
+        ? == ( nurl_str_get w 0 ) 35 {
+            ? ( __core_hook_ty_runs ( __core_str ( nurl_str_to_int ( nurl_str_slice w 1 - ( nurl_str_len w ) 1 ) ) ) ) { ^ F } {}
+        } {
+            ? ! ( __core_hook_all w - d 1 ) { ^ F } {}
+        }
+        = r ( str_skip_word r )
+    }
+    ^ T
+}
+
+// Does the share hook of the program's own handle `sn` only share what the
+// handle holds, itself and through what it calls?
+// (A generic handle's is not asked: no.)
+@ __core_hook_plain s sn → b {
+    ? == 0 g_core_hookp { ^ F } {}
+    ^ ( __core_hook_all ( nurl_str_cat sn `_share` ) 8 )
 }
 
 // The function just built: listed for core_print_sums.
@@ -36399,6 +36538,108 @@ unsafe @ __ws_syncd s f i np → s {
     ^ ! ( seq ( nurl_sym_get2 g_pending_impl `ostmemo##` f ) `0` )
 }
 
+// The words of `f`'s result answer `rv` (g_fn_rviews) that say something:
+// `%k`, a copy of the views argument k holds, says nothing where that
+// argument's type can hold none - what `__own_state_closed` answers for, a
+// handle of the program's own among them (`@ X_share X h → X`, whose walk
+// answers `:%0`). (AGORA-1644)
+@ __core_rviews s f s rv → s {
+    ? | < ( nurl_str_find rv `%` ) 0 == 0 g_core_ptys { ^ rv } {}
+    : s tys ( nurl_sym_get g_core_ptys f )
+    ? == 0 ( nurl_str_len tys ) { ^ rv } {}
+    : i n ( nurl_str_len rv )
+    : ~ s out ( nurl_str_cat `:` `` )
+    : ~ i p ? == ( nurl_str_get rv 0 ) 58 1 0
+    ~ < p n {
+        : s w ( __next_item rv n 44 p )
+        : ~ b gone F
+        ? & > ( nurl_str_len w ) 1 == ( nurl_str_get w 0 ) 37 {
+            : s ks ( nurl_str_slice w 1 - ( nurl_str_len w ) 1 )
+            : i k ( nurl_str_to_int ks )
+            ? ( seq ( nurl_str_int k ) ks ) {
+                : i tn ( nurl_str_len tys )
+                : ~ i tp 0
+                : ~ i j 0
+                ~ & < j k < tp tn { : s _t ( __next_item tys tn 10 tp ) = j + j 1 }
+                ? < tp tn { = gone ( __own_state_closed ( __next_item tys tn 10 tp ) F ) } {}
+            } {}
+        } {}
+        ? ! gone { = out ( nurl_str_cat3 out ? == 1 ( nurl_str_len out ) `` `,` w ) } {}
+    }
+    ^ out
+}
+
+// (AGORA-1644) The parameters of `f` whose storage a run of the closure it
+// hands back may change (move, free or give another value), from what that
+// closure's body does to what it captured (`retcloeff`): a call that takes
+// over or changes the argument, by its callee's summary, one through a
+// closure nobody knows, an assignment, or the same through the closure
+// another function hands back (`rce#cn#j#L`), followed. A reader of the
+// summary that drops this would let a caller keep a view of the argument
+// across a run (nurl-cert's stubs).
+@ __core_retclo_mut i syms s f → s {
+    ? == 0 ( nurl_sym_len2 g_pending_impl `retcloeff##` f ) { ^ ( nurl_str_cat `` `` ) } {}
+    ^ ( __core_retclo_mut_in syms f ( nurl_str_cat3 ` ` f ` ` ) )
+}
+
+@ __core_retclo_mut_in i syms s f s seen → s {
+    : ~ s out ``
+    : ~ s rest ( nurl_sym_get2 g_pending_impl `retcloeff##` f )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w0 ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s w ? == ( nurl_str_get w0 0 ) 126 ( nurl_str_slice w0 1 - ( nurl_str_len w0 ) 1 ) ( nurl_str_cat w0 `` )
+        // (`^…`: a handle that is no parameter's, the closure's own)
+        ? != ( nurl_str_get w 0 ) 37 { continue } {}
+        : i c1 ( nurl_str_find w `:` )
+        ? < c1 0 { continue } {}
+        : s nm ( nurl_str_slice w 1 - c1 1 )
+        : i dot ( nurl_str_find nm `.` )
+        : s k ? < dot 0 ( nurl_str_cat nm `` ) ( nurl_str_slice nm 0 dot )
+        ? ( str_contains_word out k ) { continue } {}
+        : s tail ( nurl_str_slice w + c1 1 - - ( nurl_str_len w ) c1 1 )
+        : i c2 ( nurl_str_find tail `:` )
+        : s cal ? < c2 0 ( nurl_str_cat tail `` ) ( nurl_str_slice tail 0 c2 )
+        : s aix ? < c2 0 ( nurl_str_cat `0` `` ) ( nurl_str_slice tail + c2 1 - - ( nurl_str_len tail ) c2 1 )
+        ? ( __core_eff_changes syms cal aix seen ) { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat k `` ) ( nurl_str_cat3 out ` ` k ) } {}
+    }
+    ^ out
+}
+
+// May the effect `cal`:`aix` change what it is of? (`seen`: the functions
+// whose answer is being made; one of them again adds nothing.)
+@ __core_eff_changes i syms s cal s aix s seen → b {
+    ? ( nurl_str_starts cal `rce#` ) {
+        // (`rce#cn#j#L`: what the closure `cn` hands back does to its j)
+        : s t ( nurl_str_slice cal 4 - ( nurl_str_len cal ) 4 )
+        : i h ( nurl_str_find t `#` )
+        ? < h 0 { ^ T } {}
+        : s cn ( nurl_str_slice t 0 h )
+        : s t2 ( nurl_str_slice t + h 1 - - ( nurl_str_len t ) h 1 )
+        : i h2 ( nurl_str_find t2 `#` )
+        : s j ? < h2 0 ( nurl_str_cat t2 `` ) ( nurl_str_slice t2 0 h2 )
+        ? ( str_contains_word seen cn ) { ^ F } {}
+        ^ ( str_contains_word ( __core_retclo_mut_in syms cn ( nurl_str_cat3 seen cn ` ` ) ) j )
+    } {}
+    ? ( nurl_str_starts cal `rcq#` ) {
+        // (`rcq#cn#k#L#aix#cal`: an effect of a closure handed to `cn`)
+        : ~ s t ( nurl_str_cat cal `` )
+        : ~ i q 0
+        : ~ s a ``
+        ~ < q 5 {
+            : i h ( nurl_str_find t `#` )
+            ? < h 0 { ^ T } {}
+            = a ( nurl_str_slice t 0 h )
+            = t ( nurl_str_slice t + h 1 - - ( nurl_str_len t ) h 1 )
+            = q + q 1
+        }
+        ^ ( __core_eff_changes syms t a seen )
+    } {}
+    // (`@assign`, `@opaqueclo`, and a callee whose summary is not final)
+    ? | == ( nurl_str_get cal 0 ) 64 == 0 ( nurl_sym_len2 syms cal `__body_done` ) { ^ T } {}
+    ? | | ( str_contains_word ( nurl_sym_get g_fn_mutates cal ) aix ) ( str_contains_word ( nurl_sym_get g_fn_reallocs cal ) aix ) ( str_contains_word ( __core_tab g_fn_ireallocs cal ) aix ) { ^ T } {}
+    ^ | | ( str_contains_word ( __core_tab g_fn_drops cal ) aix ) ( str_contains_word ( nurl_sym_get g_fn_sink cal ) aix ) ( str_contains_word ( nurl_sym_get g_fn_inout cal ) aix )
+}
+
 @ core_print_sum i syms s f i np → v {
     ( __core_o `sum\t` ) ( __core_o f ) ( __core_o `\t` ) ( __core_oi np )
     ( __core_sum_kv `sink` ( __core_tab g_fn_sink f ) )
@@ -36417,7 +36658,7 @@ unsafe @ __ws_syncd s f i np → s {
     ( __core_sum_kv `vkeeps` ( __core_tab g_fn_vkeeps f ) )
     ( __core_sum_kv `vholds` ( __core_tab g_fn_vholds f ) )
     ( __core_sum_kv `vkpend` ( __core_tab g_fn_vkpend f ) )
-    ( __core_sum_kv `rviews` ( __core_tab g_fn_rviews f ) )
+    ( __core_sum_kv `rviews` ( __core_rviews f ( __core_tab g_fn_rviews f ) ) )
     ( __core_sum_kv `vcopies` ( __core_tab g_fn_vcopies f ) )
     ( __core_sum_kv `ret_alias` ( __core_tab g_fn_ret_alias f ) )
     ( __core_sum_kv `unverified` ( __core_tab g_fn_unverified f ) )
@@ -36440,6 +36681,7 @@ unsafe @ __ws_syncd s f i np → s {
     ( __core_sum_kv `retclo` ( __core_tab g_pending_impl ( nurl_str_cat `retclo##` f ) ) )
     ( __core_sum_kv `retcap` ( __core_tab g_pending_impl ( nurl_str_cat `retcap##` f ) ) )
     ( __core_sum_kv `retcloeff` ( __core_tab g_pending_impl ( nurl_str_cat `retcloeff##` f ) ) )
+    ( __core_sum_kv `retclomut` ( __core_retclo_mut syms f ) )
     ( __core_sum_kv `ret_owned` ( nurl_str_cat ( nurl_sym_get2 syms f `__ret_owned` ) `` ) )
     // (…and where the function hands back, as is, what a callee lends:
     // mem_fn_lends, which codegen asks whether a call's result is its
@@ -123970,6 +124212,135 @@ unsafe @ __hmemo_open s key → i {
     ? ! ( seq ( __libh_copy_op ty ) `share` ) { ^ F } {}
     ? | ( __core_own_hooked ty ) ( __libh_hook_own ty ) { ^ F } {}
     ^ ( __lib_state_closed ty F )
+}
+
+// (AGORA-1644) Is a value of `ty` a standard library handle whose state may
+// hold values of the program's own, and that still runs none of the
+// program's code where it is copied, released or sent - the `o` of its `ty`
+// line? Everything it holds, at any depth, is a number, a `String`, a `Vec`
+// or another such handle of these, or a struct or an enum of them: no
+// closure, no trait object, no pointer or raw text the program chose (a view
+// of its memory), no type with a `% Drop`, a drop hook that does anything or
+// a copy hook that does more than share (`__core_own_hooked`). nurl-cert
+// reads such a value as an owner whose state it does not see: a share, where
+// a copy is one (`h`), else a buffer. Asked of a type that copies (`c`): a
+// lock's guard, which must not outlive its lock, is none. Nor is a handle
+// whose own layout shows all it holds, a `Vec` of plain entries (a `Dict`):
+// a reader has its fields.
+@ __core_lib_opaque s ty → b {
+    ? ! ( __core_lib_ty ty ) { ^ F } {}
+    ? ! ( __is_libh ty ) { ^ F } {}
+    ? ( __core_lib_state ty ) { ^ F } {}
+    ? ! ( __core_raw_layout ty `` ) { ^ F } {}
+    ^ ( __own_state_closed ty F )
+}
+
+// Does the layout of the library's type `ty` reach a raw pointer, through the
+// library's own structs and the elements of its `Vec`s? (A field that is one
+// of its type arguments is what the program gave it, asked of on its own.)
+@ __core_raw_layout s ty s seen → b {
+    ? | == 0 g_root_syms ( str_contains_word seen ty ) { ^ F } {}
+    : i n ( nurl_str_len ty )
+    ? | < n 2 != ( nurl_str_get ty 0 ) 37 { ^ F } {}
+    ? ! ( __core_lib_ty ty ) { ^ F } {}
+    : s in ( nurl_str_cat3 seen ` ` ty )
+    : s sname ( nurl_str_slice ty 1 - n 1 )
+    : s fcs ( nurl_sym_get2 g_root_syms sname `__field_count` )
+    ? == 0 ( nurl_str_len fcs ) { ^ F } {}
+    : i fc ( nurl_str_to_int fcs )
+    : ~ i j 0
+    ~ < j fc {
+        : ~ s f ( nurl_str_cat ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int j ) `__type` ) ) ) `` )
+        ~ != 0 ( __vec_sp f ) { = f ( nurl_str_cat ( __vec_elem_llvm f ) `` ) }
+        : i fnl ( nurl_str_len f )
+        ? & > fnl 0 == ( nurl_str_get f - fnl 1 ) 42 { ^ T } {}
+        ? & ! ( seq f `%String` ) ( __core_raw_layout f in ) { ^ T } {}
+        = j + j 1
+    }
+    ^ F
+}
+
+: ~ i g_osc_memo 0
+
+// `__lib_state_closed`, the program's own types let in.
+@ __own_state_closed s ty b lib → b {
+    : b top == g_osc_memo 0
+    ? top { = g_osc_memo ( nurl_sym_new ) } {}
+    : s key ( nurl_str_cat ? lib `L` `P` ty )
+    : i known ( nurl_sym_int g_osc_memo key )
+    : ~ b r T
+    ? >= known 0 { = r != known 0 } {
+        ( nurl_sym_def g_osc_memo key `2` )
+        = r ( __osc_walk ty lib )
+        ( nurl_sym_set g_osc_memo key ? r `1` `0` )
+    }
+    ? top { ( nurl_sym_free g_osc_memo ) = g_osc_memo 0 } {}
+    ^ r
+}
+
+@ __osc_walk s ty b lib → b {
+    : i n ( nurl_str_len ty )
+    ? == n 0 { ^ F } {}
+    ? == ( nurl_str_get ty - n 1 ) 42 { ^ lib } {}
+    ? | ( __is_closure_llty ty ) != 0 ( nurl_str_starts ty `%dyn.` ) { ^ F } {}
+    ? != 0 ( nurl_str_starts ty `{ i1, ` ) {
+        ? != 0 ( nurl_str_len ( __opt_clo_payload ty ) ) { ^ F } {}
+        ? ! ( __own_state_closed ( __opt_payload ty ) lib ) { ^ F } {}
+        : s e ( __wrap_part ty 1 )
+        ^ | == 0 ( nurl_str_len e ) ( __own_state_closed e lib )
+    } {}
+    ? | == ( nurl_str_get ty 0 ) 123 == ( nurl_str_get ty 0 ) 91 { ^ F } {}
+    // (A number.)
+    ? != ( nurl_str_get ty 0 ) 37 { ^ T } {}
+    ? & ( __has_user_drop ty ) ! ( bck_trusted_file ( nurl_sym_get2 g_impl_name_syms `dropfile##` ty ) ) { ^ F } {}
+    ? ( seq ty `%String` ) { ^ T } {}
+    : s sname ( nurl_str_slice ty 1 - n 1 )
+    ? | != 0 ( __vec_sp ty ) != 0 ( nurl_str_starts ty `%Box__` ) {
+        ^ ( __own_state_closed ( __vec_elem_llvm ty ) lib )
+    } {}
+    ? ( __owned_slice_ty ty ) { ^ ( __own_state_closed ( __owned_slice_elem ty ) lib ) } {}
+    : b libty ( __core_lib_ty ty )
+    ? ( __is_libh ty ) {
+        ? | ( __libh_hook_own ty ) ( __core_own_hooked ty ) { ^ F } {}
+        : ~ s rest ( nurl_sym_get2 g_impl_name_syms `libhta##` ty )
+        : b targs != 0 ( nurl_str_len rest )
+        : ~ i k 0
+        ~ != 0 ( nurl_str_len rest ) {
+            : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+            ? != 0 ( nurl_str_starts w `dyn_` ) { ^ F } {}
+            ? ! ( __own_state_closed ( __libh_targ ty k ) lib ) { ^ F } {}
+            = k + k 1
+        }
+        // (A library's generic handle holds what it was given; a program's
+        // own holds what its fields say, below.)
+        ? & targs libty { ^ T } {}
+    } {}
+    ? == 0 g_root_syms { ^ F } {}
+    : b inner & libty | lib < ( nurl_str_find sname `__` ) 0
+    : s vlist ( nurl_sym_get2 g_root_syms sname `__variants` )
+    ? != 0 ( nurl_str_len vlist ) {
+        : ~ s scan ( nurl_str_cat vlist `` )
+        ~ != 0 ( nurl_str_len scan ) {
+            : s vname ( str_first_word scan ) = scan ( str_skip_word scan )
+            : s pcs ( nurl_sym_get2 g_root_syms vname `__paycount` )
+            : i pc ? != 0 ( nurl_str_len pcs ) ( nurl_str_to_int pcs ) 0
+            : ~ i k 0
+            ~ < k pc {
+                ? ! ( __own_state_closed ( nurl_sym_get g_root_syms ( nurl_str_cat3 vname `__payload__` ( nurl_str_int k ) ) ) inner ) { ^ F } {}
+                = k + k 1
+            }
+        }
+        ^ T
+    } {}
+    : s fcs ( nurl_sym_get2 g_root_syms sname `__field_count` )
+    ? == 0 ( nurl_str_len fcs ) { ^ F } {}
+    : i fc ( nurl_str_to_int fcs )
+    : ~ i j 0
+    ~ < j fc {
+        ? ! ( __own_state_closed ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int j ) `__type` ) ) ) inner ) { ^ F } {}
+        = j + j 1
+    }
+    ^ T
 }
 
 // Does everything a value of `ty` holds belong to the standard library
