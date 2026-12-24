@@ -6,9 +6,11 @@
 // request), asks nothing of the system, and its work is bounded by the
 // name's length, the size of the response and the record sets it sends.
 //
-// The answer holds the records of the name and type asked for, when the zone
-// has them; a response holds nothing beside them but an OPT record when the
-// request had one (RFC 6891).
+// The algorithm is RFC 1034 §4.3.2 with RFC 4592's wildcards. What a
+// response holds beside the answer is what the protocol needs and no more:
+// the SOA record of a negative answer (RFC 2308), the NS records of a
+// referral and its glue (RFC 9471), an OPT record when the request had one
+// (RFC 6891).
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/net/dnswire.nu`
@@ -16,6 +18,7 @@ $ `nums.nu`
 $ `zone.nu`
 $ `query.nu`
 
+: i MAX_CHAIN 16  // CNAME records followed in one answer
 : i COMP_MAX 64  // numbers in `comp`: 32 names a response can point back to
 
 // ── writing ─────────────────────────────────────────────────────
@@ -152,6 +155,108 @@ $ `query.nu`
     ( put a A_AR 0 )
 }
 
+// Nothing of the type, or no such name: the zone's SOA record says how
+// long that holds (RFC 2308 §3).
+@ _negative Zone z ( Vec i ) a ( Vec i ) comp i rcode ( Vec u ) out → b {
+    : i zi ( num a A_ZONE )
+    ( put a A_AA 1 )
+    ( put a A_RCODE rcode )
+    ( put_name z a comp ( z_zone z zi Z_APEX ) out )
+    ( _put_ref_body z a comp ( z_zone z zi Z_SOA ) ( z_zone z zi Z_NEGTTL ) out )
+    ( _count a A_NS 1 )
+    ^ ( _fits a out )
+}
+
+// The records of set `s` with the name of node `n` as their owner, into the
+// additional section. F when they do not fit; the response is then as
+// before.
+@ _put_glue_set Zone z ( Vec i ) a ( Vec i ) comp i n i s ( Vec u ) out → b {
+    : i start ( vec_len [u] out )
+    : i noted ( vec_len [i] comp )
+    : i count ( z_set z s S_COUNT )
+    : ~ i at ( z_set z s S_AT )
+    : ~ i k 0
+    ~ & < k count ( _fits a out ) {
+        : i len + 10 | << ( z_data z + at 10 ) 8 ( z_data z + at 11 )
+        ( put_name z a comp n out )
+        ( _put_data z + at 2 len out )
+        = at + + at 2 len
+        = k + k 1
+    }
+    ? ( _fits a out ) { ( _count a A_AR count ) ^ T } {}
+    : b _o ( vec_truncate [u] out start )
+    : b _c ( vec_truncate [i] comp noted )
+    ^ F
+}
+
+// The addresses of type `type` that node `from` holds for the name of `n`.
+@ _put_glue Zone z ( Vec i ) a ( Vec i ) comp i n i from i type ( Vec u ) out → b {
+    : i s ( z_find_set z from type )
+    ? < s 0 { ^ T } {}
+    ^ ( _put_glue_set z a comp n s out )
+}
+
+// The node whose records are those of the name of node `n`: itself, or the
+// wildcard that stands for it when it does not exist, or -1.
+@ _holder Zone z i n → i {
+    ? == 0 & ( z_node z n N_FLAGS ) N_INZONE { ^ -1 } {}
+    ? ( z_exists z n ) { ^ n } {}
+    : ~ i up n
+    ~ & > up 0 ! ( z_exists z up ) { = up ( z_node z up N_PARENT ) }
+    ^ ? >= ( z_node z up N_CUT ) 0 -1 ( z_node z up N_WILD )
+}
+
+// Every address of the name of node `n`. F when they do not all fit.
+@ _put_addresses Zone z ( Vec i ) a ( Vec i ) comp i n i from ( Vec u ) out → b {
+    : b four ( _put_glue z a comp n from DNS_TYPE_A out )
+    : b six ( _put_glue z a comp n from DNS_TYPE_AAAA out )
+    ^ & four six
+}
+
+// The addresses of the servers of set `s` that lie in this zone: those
+// below the cut itself (`inside`), without which nobody can reach the
+// child, or the others. F when one does not fit.
+@ _glue Zone z ( Vec i ) a ( Vec i ) comp i cut i s b inside ( Vec u ) out → b {
+    : i first ( z_set z s S_AT )
+    : i end + first ( z_set z s S_COUNT )
+    : ~ b ok T
+    : ~ i r first
+    ~ & ok < r end {
+        : i n ( z_ref z r R_NAME )
+        : i from ? == inside == ( z_node z n N_CUT ) cut ( _holder z n ) -1
+        ? >= from 0 { = ok ( _put_addresses z a comp n from out ) } {}
+        = r + r 1
+    }
+    ^ ok
+}
+
+// The records of set `s`, NS records of the cut, in the authority section.
+// F when they do not fit.
+@ _put_servers Zone z ( Vec i ) a ( Vec i ) comp i cut i s ( Vec u ) out → b {
+    : i first ( z_set z s S_AT )
+    : i end + first ( z_set z s S_COUNT )
+    : ~ i r first
+    ~ & < r end ( _fits a out ) {
+        ( put_name z a comp cut out )
+        ( _put_ref_body z a comp r -1 out )
+        = r + r 1
+    }
+    ( _count a A_NS - end first )
+    ^ ( _fits a out )
+}
+
+// The zone does not hold the name: the servers that do, and the glue. In a
+// referral AA stays as it is: set only when a CNAME of this zone led here.
+// Glue below the cut must be there or TC says it is not (RFC 9471 §3.1); a
+// sibling's is given where there is room.
+@ _referral Zone z ( Vec i ) a ( Vec i ) comp i cut ( Vec u ) out → b {
+    : i s ( z_find_set z cut DNS_TYPE_NS )
+    ? ! ( _put_servers z a comp cut s out ) { ^ F } {}
+    ? ! ( _glue z a comp cut s T out ) { ^ F } {}
+    : b _some ( _glue z a comp cut s F out )
+    ^ T
+}
+
 // ── finding ─────────────────────────────────────────────────────
 
 // Label k's place in the request, of a name of `nl` labels that ends at
@@ -205,18 +310,96 @@ $ `query.nu`
     ^ T
 }
 
+// The same of a name the zone's data gave as node `n`.
+@ _go_to Zone z ( Vec i ) a i n → v {
+    : ~ i up n
+    ~ & > up 0 ! ( z_exists z up ) { = up ( z_node z up N_PARENT ) }
+    ( put a A_SELF n )
+    ( put a A_NODE ? ( z_exists z n ) n -1 )
+    ( put a A_ENCL up )
+}
+
 // ── the answer ──────────────────────────────────────────────────
 
-// The records the question asks for, when the zone holds them and answers
-// for them itself. Everything else a zone can say (no such name or type,
-// a referral, an alias, a wildcard) is SERVFAIL in this version. F when the
-// response does not fit.
-@ _exact Zone z ( Vec i ) a ( Vec i ) comp ( Vec u ) out → b {
-    : i n ( num a A_NODE )
-    : i s ? | < n 0 >= ( z_node z n N_CUT ) 0 -1 ( z_find_set z n ( num a A_QTYPE ) )
-    ? < s 0 { ( put a A_RCODE DNS_SERVFAIL ) ^ T } {}
+// The records of node `n` for the question's type, or that there are none.
+// ANY gets one set of those the name has (RFC 8482 §4.1).
+@ _final Zone z ( Vec i ) a ( Vec i ) comp i n ( Vec u ) out → b {
+    : i t ( num a A_QTYPE )
+    : i any ? > ( z_node z n N_SETS ) 0 ( z_node z n N_SET ) -1
+    : i s ? == t DNS_TYPE_ANY any ( z_find_set z n t )
+    ? < s 0 { ^ ( _negative z a comp DNS_NOERROR out ) } {}
     ( put a A_AA 1 )
-    ^ ( put_set z a comp s DNS_HEADER A_AN out )
+    ^ ( put_set z a comp s ( num a A_OWNER ) A_AN out )
+}
+
+// Set `s` is a CNAME for the name looked up: write it and go to its target.
+// T when the target is a name of this zone that was not here before (`seen`
+// holds the owners so far).
+@ _alias Zone z ( Vec i ) a ( Vec i ) comp i s ( Vec i ) seen ( Vec u ) out → b {
+    : i target ( z_ref z ( z_set z s S_AT ) R_NAME )
+    ( put a A_AA 1 )
+    : i own ( num a A_OWNER )
+    ( put a A_OWNER + ( _here a out ) 12 )
+    ? ! ( put_set z a comp s own A_AN out ) { ^ F } {}
+    : i at ( _written comp target )
+    ? >= at 0 { ( put a A_OWNER at ) } {}
+    ? | == 0 & ( z_node z target N_FLAGS ) N_INZONE ( _has seen target ) { ^ F } {}
+    ( vec_push [i] seen target )
+    ( _go_to z a target )
+    ^ T
+}
+
+@ _has ( Vec i ) v i x → b {
+    : i n ( vec_len [i] v )
+    : ~ i k 0
+    ~ < k n {
+        ? == ( num v k ) x { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+// The zone cut the name looked up is at or below, or -1. At the cut itself
+// a DS record is this zone's (RFC 4035 §3.1.4.1).
+@ _cut Zone z ( Vec i ) a → i {
+    : i node ( num a A_NODE )
+    : i cut ( z_node z ( num a A_ENCL ) N_CUT )
+    ^ ? & == node cut == ( num a A_QTYPE ) DNS_TYPE_DS -1 cut
+}
+
+// Where the name's records are: its node, or the wildcard that stands for a
+// name that does not exist (RFC 4592 §3.3.1), or -1.
+@ _source Zone z ( Vec i ) a → i {
+    : i node ( num a A_NODE )
+    ^ ? >= node 0 node ( z_node z ( num a A_ENCL ) N_WILD )
+}
+
+// The CNAME set that answers for node `n`, or -1.
+@ _alias_of Zone z ( Vec i ) a i n → i {
+    : i t ( num a A_QTYPE )
+    ? | == t DNS_TYPE_CNAME == t DNS_TYPE_ANY { ^ -1 } {}
+    ^ ( z_find_set z n DNS_TYPE_CNAME )
+}
+
+// Follow the question to its end. F when the response does not fit.
+@ _follow Zone z ( Vec i ) a ( Vec i ) comp ( Vec i ) seen ( Vec u ) out → b {
+    ( vec_clear [i] seen )
+    ( vec_push [i] seen ( num a A_SELF ) )
+    ( put a A_OWNER DNS_HEADER )
+    : ~ i hops 0
+    ~ <= hops MAX_CHAIN {
+        : i cut ( _cut z a )
+        ? >= cut 0 { ^ ( _referral z a comp cut out ) } {}
+        : i n ( _source z a )
+        ? < n 0 { ^ ( _negative z a comp DNS_NXDOMAIN out ) } {}
+        : i s ( _alias_of z a n )
+        ? < s 0 { ^ ( _final z a comp n out ) } {}
+        // one more than are followed: the client has those before it
+        ? == hops MAX_CHAIN { ^ ( _fits a out ) } {}
+        ? ! ( _alias z a comp s seen out ) { ^ ( _fits a out ) } {}
+        = hops + hops 1
+    }
+    ^ ( _fits a out )
 }
 
 // A type that names no record: a transfer (RFC 5936, RFC 1995: refused
@@ -235,7 +418,7 @@ $ `query.nu`
     : b ours ? | == class DNS_CLASS_IN == class DNS_CLASS_ANY ( _locate z q a w ) F
     ? ! ours { ( put a A_RCODE DNS_REFUSED ) ^ } {}
     ( _note_question z a comp )
-    ? ! ( _exact z a comp out ) { ( _truncated a out ) } {}
+    ? ! ( _follow z a comp w out ) { ( _truncated a out ) } {}
     // an answer to class ANY is never authoritative (RFC 1035 §6.2)
     ? == class DNS_CLASS_ANY { ( put a A_AA 0 ) } {}
 }

@@ -28,7 +28,8 @@
 //   scheme    lowercased; "" only when parse fails (then None anyway)
 //   userinfo  "" when absent
 //   host      "" only on parse failure; bracketed IPv6 keeps no brackets
-//   port      explicit port, or -1 when absent (use url_port_or_default)
+//   port      explicit port, or -1 when absent (use url_port_or_default);
+//             anything else after the host's ':' fails the parse
 //   path      "" when absent (callers default to "/")
 //   query     raw, without '?'; "" when absent
 //   fragment  raw, without '#'; "" when absent
@@ -241,7 +242,9 @@ $ `stdlib/core/vec.nu`
         = h0 hp
         ~ & < hp auth_end != ( nurl_str_at in n hp ) 93 { = hp + hp 1 }
         = h1 hp
-        ? & < hp auth_end == ( nurl_str_at in n hp ) 93 { = hp + hp 1 } {}
+        // no ']' before the authority ends → invalid URL
+        ? == hp auth_end { ^ @ ?Url { F # Url 0 } } {}
+        = hp + hp 1
     } {
         ~ & < hp auth_end != ( nurl_str_at in n hp ) 58 { = hp + hp 1 }
         = h1 hp
@@ -267,13 +270,16 @@ $ `stdlib/core/vec.nu`
             = hp + hp 1
         }
         // An out-of-range port → invalid URL (rather than a 16-bit-wrapped
-        // small number). A bare ':' with no digits stays lenient (no port),
-        // matching the prior behaviour.
+        // small number). A bare ':' is an empty port (RFC 3986 §3.2.3): none.
         ? over {
             ^ @ ?Url { F # Url 0 }
         } {}
         ? anyd { = port pv } {}
     } {}
+    // Bytes between the host or the port and the end of the authority
+    // (`h:+80`, `h:60x`, `[::1]x`) are neither: an invalid URL, or a caller
+    // would connect to a port nobody wrote.
+    ? != hp auth_end { ^ @ ?Url { F # Url 0 } } {}
     = pos auth_end
 
     // path: up to '?' or '#'

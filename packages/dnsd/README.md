@@ -8,9 +8,8 @@ part that reads what strangers send is a function from bytes to bytes, over
 flat vectors of numbers, and `nurl --certify` turns it into theorems that
 Lean's kernel checks.
 
-This version holds a part of the engine: it reads zone files, and answers for
-the names and types they hold. It has no server, and no answers for what a
-zone does not hold or holds as an alias, a wildcard or a referral.
+This version is the engine: it reads zone files and answers requests. It has
+no server around it.
 
 ## What it does
 
@@ -26,8 +25,23 @@ writes the response:
 | a name in no zone, a class other than IN and ANY, a zone transfer (AXFR, IXFR) | REFUSED |
 | a question type that is none: OPT, TKEY, TSIG | FORMERR |
 | MAILA, MAILB | NOTIMP |
-| a name and a type the zone holds | the records; with AA set, unless the class is ANY (RFC 1035 §6.2) |
-| any other name or type in a zone, and all from a zone cut down | SERVFAIL |
+| a name in a zone | the answer |
+
+The answer is what RFC 1034 §4.3.2 says, with these points:
+
+- **No such name, or nothing of the type**: NXDOMAIN or NOERROR with the zone's
+  SOA record, its TTL the lesser of its own and its last field (RFC 2308). A
+  name that exists only as a part of others exists.
+- **Wildcards** as RFC 4592 has them.
+- **Aliases**: a CNAME record is followed while its target lies in the same
+  zone, at most 16 times. The last name's code counts (RFC 6604).
+- **Delegation**: the NS records of the zone cut, without AA, and the addresses
+  this zone has for the servers. Those below the cut must fit, or TC is set
+  (RFC 9471); the others are left out when there is no room. The DS record of
+  a child is answered by its parent.
+- **ANY** gets one record set (RFC 8482). An answer to class ANY never has AA
+  (RFC 1035 §6.2).
+- A response has no additional records but those of a referral and OPT.
 
 Names in a response are compressed. A response larger than the client takes,
 and over UDP than 1232 bytes, is cut to its question and has TC set.
@@ -91,7 +105,7 @@ tool, not a theorem.
 ### What is not proved
 
 - That the answers are right DNS, and that a zone file is read as it was
-  meant. `tests/engine_test.py` and `tests/zone_test.py` test that.
+  meant. The tests below test that, against NSD and Knot among others.
 - That it answers in time. Its loops are bounded by the length of the request
   and of the records it sends; that is an argument, not a proof.
 - What the certificate rests on and does not prove: Lean's kernel, that the
@@ -119,12 +133,35 @@ packages/dnsd/tests/certify_test.sh
 It builds the engine, writes its certificate, holds every status to the table
 above, and runs `nurl verify` on the bundle and the binary.
 
+The package's workflow keeps the binary and its bundle as `dnsd-certificate`,
+and a second machine, which did not make them, verifies them as anybody can:
+
+```sh
+tar -xzf dnsd-certificate.tar.gz -C /tmp
+cd packages/dnsd   # of the commit they were made from
+NURL_CERT=../../build/nurl-cert NURL_FORMAL=../../formal \
+    ../../nurl.sh verify /tmp/engine.cert --binary /tmp/engine
+```
+
 ## Tests
 
 - `tests/engine_test.py`: requests and the responses they must get, byte for
   byte.
 - `tests/zone_test.py`: zone files: the data of every type byte for byte,
   names and TTLs, and what is refused, at which line and why.
+- `tests/answer_test.py`: what is answered for names a zone holds, does not
+  hold, aliases, delegates or covers with a wildcard; the example zone of
+  RFC 4592 with that document's own questions.
+- `tests/differential.py`: zones and queries generated together, in which
+  wildcards, delegations, aliases and empty non-terminals meet in every way,
+  asked of dnsd, NSD and Knot; an answer that differs from both is a failure
+  (needs nsd, knotd and dnspython). With `--zone` it asks all three about a
+  real zone: for the root zone's 1,400 top-level domains the answers are the
+  same in all three.
 - `tests/fuzz.py`: requests and zone files broken at random, best against an
   engine built with `NURL_SAN=1` (needs dnspython).
 - `tests/certify_test.sh`: the certificate.
+- `tests/ci_setup.sh`: what the certificate needs, on a fresh Ubuntu machine.
+- `tests/mutants.py`: the engine with a memory mistake put in (a use after
+  free, a leak, an unchecked index, a view of a buffer that has moved), which
+  nurlc must refuse, or the certificate must not call proved.
