@@ -188,6 +188,16 @@ $ `src/prep.nu`
         }
         F _ → {}
     }
+    // A feature cannot have a name with a zero byte in it.
+    ?? ( json_parse `{"stat\\u0000us": "ok"}` ) {
+        T j3 → {
+            ?? ( anomaly_preprocess m j3 ) {
+                T _ → { ( check F `names: a zero byte in one is refused` ) }
+                F e → { ( check ( string_contains e `zero byte` ) `names: a zero byte in one is refused` ) }
+            }
+        }
+        F _ → { ( check F `names: the point is JSON` ) }
+    }
     // Sorted order: alert before warn regardless of arrival order.
     : ( Vec String ) fs ( meta_derived_feats m )
     ( check ( feat_eq fs 0 `status_alert` ) `cats: sorted feat[0] status_alert` )

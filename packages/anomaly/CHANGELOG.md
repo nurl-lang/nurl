@@ -4,9 +4,12 @@
 
 ### Fixed
 
-- **An imported JSON row is read member by member**, not by asking for each of
-  its names again: a member whose name holds a zero byte is found. Of members
-  with one name the first counts, as before.
+- **An imported JSON row, and a record of an HTTP source, is read member by
+  member**, not by asking for each of its names again: a member whose name
+  holds a zero byte is found. Of members with one name the first counts, as
+  before.
+- **A point with a feature whose name holds a zero byte is refused** with that
+  reason. The feature was read under the name's first part.
 
 ## [0.36.11] — 2026-12-19
 

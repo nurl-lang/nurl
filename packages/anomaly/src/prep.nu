@@ -771,7 +771,8 @@ $ `stdlib/core/slice.nu`
                             } {
                             }
                         }
-                        F _ → {}
+                        // (A name that holds a zero byte is no feature's.)
+                        F _ → { = err ( string_from `a feature's name holds a zero byte` ) }
                     }
                 }
             }

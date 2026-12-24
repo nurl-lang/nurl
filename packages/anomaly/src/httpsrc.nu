@@ -38,50 +38,36 @@ $ `wfs.nu`
 // learns the names.
 @ __hs_flatten Json node Json row ( Vec String ) cols s parent i depth → v {
     ? > depth HTTP_DEPTH_MAX { ^ } {}
-    : ( Vec String ) keys ( json_obj_keys node )
-    : i n ( vec_len [String] keys )
-    : ~ i k 0
-    ~ < k n {
-        ?? ( vec_get [String] keys k ) {
-            T key → {
-                : ~ String name ( string_new )
-                ? > ( nurl_str_len parent ) 0 {
-                    ( string_push_str name parent )
-                    ( string_push_char name 95 )
+    ( _imp_members node \ s key Json v → v {
+        : ~ String name ( string_new )
+        ? > ( nurl_str_len parent ) 0 {
+            ( string_push_str name parent )
+            ( string_push_char name 95 )
+        } {}
+        ( string_push_str name key )
+        ? ( json_is_obj v ) {
+            ( __hs_flatten v row cols ( string_data name ) + depth 1 )
+        } {
+            ? ( json_obj_has row ( string_data name ) ) {} {
+                ? ( json_is_num v ) {
+                    ( json_obj_set row ( string_data name ) ( json_clone v ) )
+                    ( _wfs_col_add cols ( string_data name ) )
                 } {}
-                ( string_push_str name ( string_data key ) )
-                ?? ( json_obj_get node ( string_data key ) ) {
-                    T v → {
-                        ? ( json_is_obj v ) {
-                            ( __hs_flatten v row cols ( string_data name ) + depth 1 )
-                        } {
-                            ? ( json_obj_has row ( string_data name ) ) {} {
-                                ? ( json_is_num v ) {
-                                    ( json_obj_set row ( string_data name ) ( json_clone v ) )
-                                    ( _wfs_col_add cols ( string_data name ) )
-                                } {}
-                                ? ( json_is_bool v ) {
-                                    ( json_obj_set row ( string_data name ) ( json_int ? ( json_bool_val v ) 1 0 ) )
-                                    ( _wfs_col_add cols ( string_data name ) )
-                                } {}
-                                ? ( json_is_str v ) {
-                                    : s txt ( json_str_data v )
-                                    : i tl ( nurl_str_len txt )
-                                    ? & > tl 0 <= tl HTTP_TEXT_MAX {
-                                        ( json_obj_set row ( string_data name ) ( json_str_lit txt ) )
-                                        ( _wfs_col_add cols ( string_data name ) )
-                                    } {}
-                                } {}
-                            }
-                        }
-                    }
-                    F _ → {}
-                }
+                ? ( json_is_bool v ) {
+                    ( json_obj_set row ( string_data name ) ( json_int ? ( json_bool_val v ) 1 0 ) )
+                    ( _wfs_col_add cols ( string_data name ) )
+                } {}
+                ? ( json_is_str v ) {
+                    : s txt ( json_str_data v )
+                    : i tl ( nurl_str_len txt )
+                    ? & > tl 0 <= tl HTTP_TEXT_MAX {
+                        ( json_obj_set row ( string_data name ) ( json_str_lit txt ) )
+                        ( _wfs_col_add cols ( string_data name ) )
+                    } {}
+                } {}
             }
-            F _ → {}
         }
-        = k + k 1
-    }
+    } )
 }
 
 // One JSON object → one record with its clock, into `rows`.

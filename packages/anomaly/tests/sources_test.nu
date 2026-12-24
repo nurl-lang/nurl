@@ -996,6 +996,16 @@ b,2.5`
         T r0 → { ( check & ( jhas r0 `current_temperature_2m` ) == ( jint r0 `timestamp` ) 7000 `http pivot: whole answer flattened, no clock → now` ) }
         F _ → { ( check F `http pivot: whole` ) }
     }
+    // A name that holds a zero byte ends there, and of members with one name the
+    // first counts, a null too.
+    : WfsPivot pz ( http_pivot `{"a\\u0000b":7,"c":4,"c":5,"d":null,"d":6,"e":{"f\\u0000":8}}` `` `none` 7000 )
+    ?? ( vec_get [Json] . pz rows 0 ) {
+        T row → {
+            : String txt ( json_stringify row )
+            ( check == ( nurl_str_eq ( string_data txt ) `{"a":7,"c":4,"e_f":8,"timestamp":7000}` ) 1 `http: a name with a zero byte, and names given twice` )
+        }
+        F _ → { ( check F `http: a name with a zero byte: a row` ) }
+    }
     : WfsPivot pm ( http_pivot JSON_OBJECT `nowhere.here` `` 1 )
     ( check ( string_contains . pm err `nothing at the path` ) `http pivot: a missing path says so` )
     : WfsPivot pj ( http_pivot `<html>` `` `` 1 )

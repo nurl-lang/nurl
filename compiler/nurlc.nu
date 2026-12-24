@@ -25494,14 +25494,16 @@ unsafe @ eng_byte s w i k → i {
                             ( eng_err_named line EG_EXCL ( nurl_str_cat ( nurl_str_cat3 ( eng_in_call name ) `argument ` ( nurl_str_int + m 1 ) ) ( nurl_str_cat ` views what the call changes through argument ` ( nurl_str_int + k 1 ) ) ) ( eng_pname place ) ( eng_fname name ) )
                         } {}
                     } {
-                        // (…save a view held inside the part a core library
+                        // (…save a view held inside the part a library
                         // function replaces or releases, which goes with
-                        // it: its declared summary reads nothing of the old
-                        // part after - `rc_set` over a payload whose field
-                        // views a sibling field. A function the engine
-                        // walked may, under a view it copied out first: its
-                        // own check trusts the caller's here - AGORA-869)
-                        : i hl ? & == ( smb sb SM_STATE ) 2 | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE ( held_loans ( held_outside ( av_held av ) ( tp_at t 3 1 ) ) ) ( held_loans ( av_held av ) )
+                        // it: it reads nothing of the old part after -
+                        // `rc_set` over a payload whose field views a
+                        // sibling field, `btree_set` over the entries of a
+                        // tree whose values each view their own buffer. A
+                        // function of the program's may, under a view it
+                        // copied out first: its own check trusts the
+                        // caller's here - AGORA-869, AGORA-1490)
+                        : i hl ? & | == ( smb sb SM_STATE ) 2 ( __eng_lib_callee name ) | | == eff EF_REPLACE == eff EF_DROP == eff EF_TAKE ( held_loans ( held_outside ( av_held av ) ( tp_at t 3 1 ) ) ) ( held_loans ( av_held av ) )
                         ? | ( would_kill st place eff hl 0 ) & >= shown 0 ( would_kill st shown eff ( shown_loans hl shown ) 0 ) {
                             // an argument is frozen for the call - a part of it
                             // may not view what the call changes in another part

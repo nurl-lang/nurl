@@ -2885,13 +2885,14 @@ class FnCheck:
                     # what the call changes there)
                     self.err(line, f"{name}: argument {m + 1} views what the call changes through argument {k + 1}")
                 elif m == k and any(self.would_kill(st, pl, eff, hloans(
-                        # (…save a view held inside the part a core library
+                        # (…save a view held inside the part a library
                         # function replaces or releases, which goes with it:
-                        # its declared summary reads nothing of the old part
-                        # after - `rc_set` over a payload whose field views a
-                        # sibling field; AGORA-869)
+                        # it reads nothing of the old part after - `rc_set`
+                        # over a payload whose field views a sibling field,
+                        # `btree_set` over the entries of a tree whose values
+                        # each view their own buffer; AGORA-869, AGORA-1490)
                         {(hp, l) for hp, l in av.held if not prefix(tuple(path), hp)}
-                        if self.declared(name) and eff in ("replace", "drop", "take") else av.held))
+                        if (self.declared(name) or self.lib_callee(name)) and eff in ("replace", "drop", "take") else av.held))
                                     for pl in [place] + self.lit_places(av, tuple(path))):
                     # A2: an argument is frozen for the call - a part of it may
                     # not view what the call changes in another part
