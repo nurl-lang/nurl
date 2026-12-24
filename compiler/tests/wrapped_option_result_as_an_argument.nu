@@ -12,6 +12,8 @@ $ `stdlib/core/slice.nu`
 : P2 { i a i b }
 : Buf { ( Vec u ) b }
 : Hold { ? P2 p }
+// Named as LLVM names a float: the two types' names stay apart.
+: double { i a }
 
 @ bad → Bad { ^ @ Bad { ( string_from `no` ) } }
 
@@ -53,6 +55,14 @@ $ `stdlib/core/slice.nu`
 
 @ held_sum ! ? Hold Bad r → i { ^ ?? r { T o → ?? o { T h → ?? . h p { T x → + . x a . x b F → -1 } F → -2 } F _ → -3 } }
 
+@ dbl → !?double Bad { ^ @ !?double Bad { T @ ?double { T @ double { 41 } } } }
+
+@ dbl_of ! ? double Bad r → i { ^ ?? r { T o → ?? o { T x → . x a F → -1 } F _ → -2 } }
+
+@ flt → !?f Bad { ^ @ !?f Bad { T @ ?f { T 1.5 } } }
+
+@ flt_of ! ? f Bad r → f { ^ ?? r { T o → ?? o { T x → x F → 0.0 } F _ → 0.0 } }
+
 @ yn b x → v { ( nurl_print ? x ` T` ` F` ) }
 
 @ main → i {
@@ -65,6 +75,7 @@ $ `stdlib/core/slice.nu`
     ( nurl_print `\nvec ` ) ( nurl_print ( nurl_str_int ( buf_len ( buf ) ) ) )
     ( nurl_print `\nstring ` ) ( show ( text ) )
     ( nurl_print `\nnested ` ) ( nurl_print ( nurl_str_int ( held_sum ( held ) ) ) )
+    ( nurl_print `\ndouble ` ) ( nurl_print ( nurl_str_int ( dbl_of ( dbl ) ) ) ) ( yn > ( flt_of ( flt ) ) 1.25 )
     ( nurl_print `\n` )
     ^ 0
 }
