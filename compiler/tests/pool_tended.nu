@@ -53,13 +53,25 @@ $ `stdlib/std/time.nu`
     : !( Pooled Res PoolErr ) PoolErr b2 ( pool_get [Res PoolErr] p )
 }
 
+// (A check that something has not happened yet runs on a limit of a minute, one
+// that it has on a limit slept past: however slow the machine, both hold.)
+@ young → v {
+    : Atomic made ( atomic_new 0 )
+    : Atomic drops ( atomic_new 0 )
+    : Atomic probes ( atomic_new 0 )
+    : ( Pool Res PoolErr ) p ( tended made drops probes @ PoolCfg { 2 4 0 0 } @ PoolCare { 60000 60000 } )
+    ( say `filled` ?? ( pool_fill [Res PoolErr] p ) { T _ → == ( pool_idle [Res PoolErr] p ) 2 F _ → F } )
+    ( say `young: lent` > 3 ( take p ) )
+    ( say `used a moment ago: not probed` & > 3 ( take p ) == ( atomic_load probes ) 0 )
+    ( say `…and none dropped` == ( atomic_load drops ) 0 )
+}
+
 @ probing → v {
     : Atomic made ( atomic_new 0 )
     : Atomic drops ( atomic_new 0 )
     : Atomic probes ( atomic_new 0 )
     : ( Pool Res PoolErr ) p ( tended made drops probes @ PoolCfg { 0 2 0 0 } @ PoolCare { 20 0 } )
     ( two p )
-    ( say `used a moment ago: not probed` & == ( take p ) 1 == ( atomic_load probes ) 0 )
     ( sleep_ms 40 )
     ( say `idle for long: probed, and lent` & > ( take p ) 0 == ( atomic_load probes ) 1 )
     ( sleep_ms 40 )
@@ -80,19 +92,21 @@ $ `stdlib/std/time.nu`
     : Atomic drops ( atomic_new 0 )
     : Atomic probes ( atomic_new 0 )
     : ( Pool Res PoolErr ) p ( tended made drops probes @ PoolCfg { 2 4 0 0 } @ PoolCare { -1 80 } )
-    ( say `filled` ?? ( pool_fill [Res PoolErr] p ) { T _ → == ( pool_idle [Res PoolErr] p ) 2 F _ → F } )
-    ( say `young: lent` > 3 ( take p ) )
+    : b full ?? ( pool_fill [Res PoolErr] p ) { T _ → T F _ → F }
     ( sleep_ms 100 )
-    ( say `too old in the pool: a new one` & == ( take p ) 3 == ( atomic_load drops ) 2 )
+    ( say `too old in the pool: a new one` & & full == ( take p ) 3 >= ( atomic_load drops ) 2 )
+    : ~ i before 0
     {
         : !( Pooled Res PoolErr ) PoolErr g ( pool_get [Res PoolErr] p )
+        = before ( atomic_load drops )
         ( sleep_ms 100 )
-        ( say `lent for longer than its age` == ( atomic_load drops ) 2 )
+        ( say `lent for longer than its age` == ( atomic_load drops ) before )
     }
-    ( say `…and dropped as it comes back` & == ( atomic_load drops ) 3 == ( pool_live [Res PoolErr] p ) 0 )
+    ( say `…and dropped as it comes back` & == ( atomic_load drops ) + before 1 == ( pool_live [Res PoolErr] p ) 0 )
     ( two p )
     ( sleep_ms 100 )
-    ( say `evicted for their age, below min` & == ( pool_evict_idle [Res PoolErr] p ) 2 == ( pool_live [Res PoolErr] p ) 0 )
+    : i _e ( pool_evict_idle [Res PoolErr] p )
+    ( say `evicted for their age, below min` & == ( atomic_load drops ) + before 3 == ( pool_live [Res PoolErr] p ) 0 )
 }
 
 @ draining b fiber → v {
@@ -112,7 +126,7 @@ $ `stdlib/std/time.nu`
     }
     : ~ i waited 0
     ~ & < ( atomic_load out ) 3 < waited 10000 { ( sleep_ms 1 ) = waited + waited 1 }
-    ( say `three are out: not in time` ! ( pool_drain [Res PoolErr] p 5 ) )
+    ( say `three are out: not in time` & == ( atomic_load out ) 3 ! ( pool_drain [Res PoolErr] p 5 ) )
     ( atomic_store gate 1 )
     ( say `closed meanwhile` == ( take p ) -1 )
     ( say `…and with time, all are back` ( pool_drain [Res PoolErr] p 5000 ) )
@@ -200,22 +214,32 @@ $ `stdlib/std/time.nu`
     ( say `…while it was being made` == ( atomic_load late ) 0 )
 }
 
+// The pool is closed while one is lent; as that one comes back, its drop takes
+// its time, and until it is over the pool is not drained.
 @ returning → v {
     : Atomic drops ( atomic_new 0 )
+    : Atomic entered ( atomic_new 0 )
+    : Atomic gate ( atomic_new 0 )
     : Atomic out ( atomic_new 0 )
-    : ( Pool Slow PoolErr ) p ( pool_new [Slow PoolErr]
-    \ → !Slow PoolErr { ^ @ !Slow PoolErr { T @ Slow { drops } } }
-    \ Slow r → b { ^ T }
+    : Atomic back ( atomic_new 0 )
+    : ( Pool Held PoolErr ) p ( pool_new [Held PoolErr]
+    \ → !Held PoolErr { ^ @ !Held PoolErr { T @ Held { entered gate drops } } }
+    \ Held r → b { ^ T }
     @ PoolCfg { 0 1 0 0 }
     # PoolErr PoolTimeout
     # PoolErr PoolClosed )
     : Thread th ?? ( thread_spawn \ → v {
-        ?? ( pool_get [Slow PoolErr] p ) { T g → { ( atomic_store out 1 ) ( sleep_ms 30 ) } F _ → {} }
+        ?? ( pool_get [Held PoolErr] p ) { T g → { ( atomic_store out 1 ) : b _b ( until back ) } F _ → {} }
     } ) { T x → x F _ → { ( say `a thread` F ) ^ } }
-    : ~ i waited 0
-    ~ & == ( atomic_load out ) 0 < waited 10000 { ( sleep_ms 1 ) = waited + waited 1 }
-    ( say `the last one comes back: drained` ( pool_drain [Slow PoolErr] p 10000 ) )
-    ( say `…when it is dropped, not before` == ( atomic_load drops ) 1 )
+    : b lent ( until out )
+    ( pool_close [Held PoolErr] p )
+    ( say `closed with one lent` & lent == ( atomic_load entered ) 0 )
+    ( atomic_store back 1 )
+    : b dropping ( until entered )
+    ( say `it comes back, and is being dropped` & dropping == ( atomic_load drops ) 0 )
+    ( say `…so the pool is not drained` & == ( pool_live [Held PoolErr] p ) 1 ! ( pool_drain [Held PoolErr] p 0 ) )
+    ( atomic_store gate 1 )
+    ( say `…and is when that is over` & ( pool_drain [Held PoolErr] p 10000 ) == ( atomic_load drops ) 1 )
     ( thread_join th )
 }
 
@@ -253,6 +277,7 @@ $ `stdlib/std/time.nu`
 }
 
 @ main → i {
+    ( young )
     ( probing )
     ( ageing )
     ( draining F )

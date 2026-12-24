@@ -2,13 +2,14 @@ COMPILE OK
 LINK OK
 EXIT 0
 OUTPUT
+filled: ok
+young: lent: ok
 used a moment ago: not probed: ok
+…and none dropped: ok
 idle for long: probed, and lent: ok
 both dead: dropped, and a new one made: ok
 a probe that panics: ok
 …keeps no place: ok
-filled: ok
-young: lent: ok
 too old in the pool: a new one: ok
 lent for longer than its age: ok
 …and dropped as it comes back: ok
@@ -21,8 +22,10 @@ drained again: ok
 closed while one is made: drained: ok
 …and it is dropped by then: ok
 …while it was being made: ok
-the last one comes back: drained: ok
-…when it is dropped, not before: ok
+closed with one lent: ok
+it comes back, and is being dropped: ok
+…so the pool is not drained: ok
+…and is when that is over: ok
 one eviction at its drops: ok
 …a second finds none to drop: ok
 …two went in all: ok
