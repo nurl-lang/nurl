@@ -1,3 +1,5 @@
+// inout_parameter_an_arm_of_a_binding_names_stays_the_callers: `: N e ? c z ( mk )`, z an `inout` parameter whose type has a `% Drop`: the caller's value was released at the end of `e`.
+// map: §2.4 | A2 | runs-clean | - | AGORA-1692: what an `inout` parameter holds is its caller's, also as an arm's value
 $ `stdlib/core/string.nu`
 
 : N { String s i n }

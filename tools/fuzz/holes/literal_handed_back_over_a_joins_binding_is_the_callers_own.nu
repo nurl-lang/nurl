@@ -1,3 +1,5 @@
+// literal_handed_back_over_a_joins_binding_is_the_callers_own: `: S e ? c p ( mk )  ^ @ Box { e 1 }`: where the binding was given the parameter, the literal went back with p's value as the caller's own, and both released it. It is a copy there.
+// map: §7.6 | A2 | runs-clean | - | AGORA-1692: a returned literal owns every field or lends every field
 $ `stdlib/core/string.nu`
 
 : S { String s i n }
