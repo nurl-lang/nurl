@@ -41327,13 +41327,10 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
             // (A `false` one is not written where the module's writer folds
             // the flags (__fold_flag reads an absent argmust as false): nearly
             // every one is false, and their lines were the module's text for
-            // nothing — 680 of them, 33 KB, in nurlc's own. With nothing
-            // folding — --no-dce alone, the module printed as it stands — every
-            // one is written.)
-            : b folds ( __dce_folds_flags )
-            ? | must ! folds {
+            // nothing — 680 of them, 33 KB, in nurlc's own.)
+            ? must {
                 ( nurl_print `@.__nurl_argmust.` ) ( nurl_print mnum )
-                ( nurl_print ` = private constant i1 ` ) ( nurl_print ? must `true` `false` ) ( nurl_print `\n` )
+                ( nurl_print ` = private constant i1 true\n` )
             } {}
         } {}
     }
@@ -142650,11 +142647,6 @@ unsafe @ __dce_index i mlen → i {
 
 @ __san_attr → s { ^ ? == g_sanitize_address 2 ` sanitize_thread` ` sanitize_address` }
 
-// Does the module's writer fold the flag constants (__ir_fold_range)? It
-// does on every path but the one that prints the module as it stands:
-// no dead-code pass, no split, no sanitizer (__dce_emit_module).
-@ __dce_folds_flags → b { ^ | | != 0 g_dce != 0 g_split_max != 0 g_sanitize_address }
-
 // Every source read (including deferred diagnostic excerpts and import
 // replay) sees one snapshot of each file per invocation: an editor save
 // between scan and emission must not combine two versions into spurious
@@ -146752,6 +146744,23 @@ unsafe @ __jrnl_index_labels i m i cap i lsta i kinda i nl → v {
     }
 }
 
+// Does the push on line [p2, e) register nothing: is its destructor a select
+// that a consume flag answering no makes null? The runtime passes such a
+// push over. (mem_journal_push_userdrop writes the flag's load, the select
+// and the push one after another; the flags are settled by now, and folded
+// into the text only after this.)
+@ __jrnl_push_none i p0 i p1 i p2 i e → b {
+    ? == 0 g_fold_flags { ^ F } {}
+    : i c ( __fold_reg + p0 2 p1 )
+    ? | < c 0 ! ( __fold_at g_fold_end ` = load i1, ptr @.__nurl_` 25 ) { ^ F } {}
+    ? != 0 ( __fold_flag + g_fold_end 16 p1 ) { ^ F } {}
+    : i d ( __fold_reg + p1 2 p2 )
+    ? | < d 0 ! ( __fold_at g_fold_end ` = select i1 ` 13 ) { ^ F } {}
+    ? != c ( __fold_reg + g_fold_end 13 p2 ) { ^ F } {}
+    ? < ( __fold_find g_fold_end p2 `, ptr null` 10 0 ) 0 { ^ F } {}
+    ^ & ( __fold_last_arg p2 e ) == d ( __fold_reg g_fold_x e )
+}
+
 // Drop the registration of every handle binding that no panic can meet
 // while it is held, with its forgets. A registration is held on exactly
 // the paths from its push to a forget of the same slot, and a panic starts
@@ -146767,6 +146776,11 @@ unsafe @ __jrnl_index_labels i m i cap i lsta i kinda i nl → v {
 // of its forgets or pushes, whichever registration that one belongs to,
 // and no forget another registration still needs is ever removed (that
 // would leave the journal holding a stack slot past its frame).
+//
+// A push without a destructor registers nothing (__jrnl_push_none), so a
+// slot that has no other is blanked too, its forgets above all: an `inout`
+// parameter's slot is the caller's, and a forget left standing ended the
+// caller's registration (AGORA-1706).
 //
 // (It replaces a test that kept a registration whenever a call that may
 // panic stood anywhere between its push and the END of the function: in a
@@ -146863,7 +146877,7 @@ unsafe @ __jrnl_slot_elide i fi → v {
     = k 0
     ~ < k nl {
         : i id . sid k
-        ? & == . kind k 1 != 0 . ok id {
+        ? & & == . kind k 1 != 0 . ok id ! & > k 1 ( __jrnl_push_none . lst - k 2 . lst - k 1 . lst k - . lst + k 1 1 ) {
             // The search from this push: paths stop at the slot's own forget
             // or push, a ret or an unreachable; a call that may panic, a
             // switch whose arms go on to later lines, a path off the end, or
@@ -148660,9 +148674,8 @@ unsafe @ __dce_emit_module s mod i mlen → v {
         ? > ( nurl_str_len vm ) 0 { ( __dce_emit_module vm ( strlen vm ) ) ^ v } {}
     } {}
     = g_split_n 0
-    // Neither pass wants the index — hand the module straight to stdout.
-    // (…nor a byval rewrite, which goes function by function: __ir_write_function)
-    ? & & & & == 0 g_dce == 0 g_split_max == 0 g_sanitize_address ! g_dce_unw_pass ! g_bsv_on { ( __dce_print_range 0 mlen ) ^ v } {}
+    // (`--no-dce` alone goes the same way, with every function live: the
+    // journal elision below also takes out what must not run, AGORA-1706.)
     : i n ( __dce_index mlen )
     ? & == 0 n g_dce_unw_pass { ( resolve_unw_refills ) ^ v } {}
     ? == 0 n { ( __sp_whole mlen ) ^ v } {}
