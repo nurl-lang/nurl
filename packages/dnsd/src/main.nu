@@ -385,10 +385,13 @@ $ `files.nu`
 
 @ _rate_limits ( Vec i ) o → ( Vec i ) {
     : ( Vec i ) lim ( vec_new [i] )
-    ( zeros lim 3 )
+    ( zeros lim 4 )
     ( put lim LIM_SEED ( host_random ) )
     : i rate ( num o O_RATE )
-    ( put lim LIM_INTERVAL ? > rate 0 ( _quotient SECOND rate ) 0 )
+    // rounded up, so that a second never has more than `rate` of them
+    : i interval ? > rate 0 ( _quotient - + SECOND rate 1 rate ) 0
+    ( put lim LIM_INTERVAL interval )
+    ( put lim LIM_WINDOW * interval rate )
     ^ lim
 }
 

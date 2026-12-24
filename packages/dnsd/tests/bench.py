@@ -2,8 +2,8 @@
 """bench.py DNSD [--hosts N] [--seconds N]: queries a second, latency and memory
 of dnsd, and of NSD and Knot where they are installed, over the same zone.
 
-Each server has one process or worker, on core 0; dnsperf asks from the other
-cores with 1200 queries under way. The servers run one after the other, three
+Each server has one process or worker, on the first core this program may use;
+dnsperf asks from the others with 1200 queries under way. The servers run one after the other, three
 rounds, and the middle one of each is printed. Response rate limiting is off in
 all three. Needs dnsperf, taskset and at least 3 cores."""
 import argparse
@@ -102,7 +102,9 @@ def main():
     ap.add_argument("--nsd", default=shutil.which("nsd"))
     ap.add_argument("--knotd", default=shutil.which("knotd"))
     o = ap.parse_args()
-    cores = os.cpu_count()
+    core, *others = sorted(os.sched_getaffinity(0))
+    if len(others) < 2:
+        raise SystemExit("bench.py needs 3 cores: one for the server, two to ask")
     with tempfile.TemporaryDirectory() as d:
         write_zone(f"{d}/zone", o.hosts)
         write_queries(f"{d}/queries", o.hosts)
@@ -120,11 +122,11 @@ def main():
         runs = {k: [] for k in servers}
         for _ in range(3):
             for name, argv in servers.items():
-                p = subprocess.Popen(["taskset", "-c", "0", *argv], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                p = subprocess.Popen(["taskset", "-c", str(core), *argv], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 try:
                     time.sleep(2 + o.hosts / 100000)
-                    r = subprocess.run(["taskset", "-c", f"1-{cores - 1}", "dnsperf", "-s", "127.0.0.1", "-p", str(port), "-d", f"{d}/queries",
-                                        "-l", str(o.seconds), "-c", "12", "-T", str(cores - 1), "-q", "1200"], capture_output=True, text=True)
+                    r = subprocess.run(["taskset", "-c", ",".join(map(str, others)), "dnsperf", "-s", "127.0.0.1", "-p", str(port), "-d", f"{d}/queries",
+                                        "-l", str(o.seconds), "-c", "12", "-T", str(len(others)), "-q", "1200"], capture_output=True, text=True)
                     if p.poll() is not None or r.returncode != 0:
                         raise SystemExit(f"{name} ended with {p.poll()}, dnsperf with {r.returncode}: {r.stderr[-500:]}")
                     qps = float(re.search(r"Queries per second:\s+([\d.]+)", r.stdout)[1])
