@@ -55,11 +55,20 @@ $ `tv_core.nu`
     ^ | ( ll_map_has . ctx may_panic ns ) ! ( ll_map_has . ctx known_fn ns )
 }
 
+// (`@__nurl_cloneif_T` copies by `@__nurl_clone_T` where its flag holds, so it
+// may stop where that one may: with an element cloner that runs code.)
 @ __tv_can_panic TvCtx ctx s callee → b {
     : i n ( nurl_str_len callee )
     ? == n 0 { ^ T } {}
     : ( Slice u ) t ( slice_of_str callee )
     ? != ( slice_byte t 0 ) 64 { ^ T } {}
+    ? && . ctx has_may_panic != 0 ( nurl_str_starts callee `@__nurl_cloneif` ) {
+        : ~ i us 15
+        ~ && < us n != ( slice_byte t us ) 95 { = us + us 1 }
+        : String clone ( string_from `__nurl_clone` )
+        ( string_push_window clone t us - n us )
+        ^ | ( ll_map_has . ctx may_panic ( string_data clone ) ) ! ( ll_map_has . ctx known_fn ( string_data clone ) )
+    } {}
     ? ( _tv_nopanic_callee callee ) { ^ F } {}
     : String nm ( string_new )
     ( string_push_window nm t 1 - n 1 )
