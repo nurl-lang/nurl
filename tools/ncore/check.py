@@ -8350,11 +8350,13 @@ class FnCheck:
                     if new.own == "O":
                         # (the value stored is the copy's own: released with it)
                         st.cop = st.cop | {(vid, tuple(path)[:PATH_MAX])}
-                if fty0 is not None and not self.T.is_scalar(fty0) and cur.alias and not self.in_defer:
+                if (fty0 is not None and not self.T.is_scalar(fty0) and cur.alias and not self.in_defer
+                        and len(path) <= PATH_MAX):
                     # (…and, one it borrows too, not the part it was a second
                     # name of: on every path, unless a `;` block does it,
-                    # which may not run)
-                    st.did = st.did | {(vid, tuple(path)[:PATH_MAX])}
+                    # which may not run; and not one deeper than a place is
+                    # followed: cut, it would stand for the parts beside it)
+                    st.did = st.did | {(vid, tuple(path))}
                 # (a call's lend, if it was one, with a part of its own)
                 st.vals[vid] = AV("L", cur.loans, cur.alias, cur.held | hroot(add, path), cur.call)
                 if st.gone:

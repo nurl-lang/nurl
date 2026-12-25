@@ -6282,7 +6282,7 @@ if ( cd packages/nurl-cert && build_prog tests/parts_unit.nu "$PT/parts_unit" -O
              "$CC/cond.cert" "$CC/tcond.cert" "$RB/init.cert"; do
         n="$(basename "$b" .cert)"; rm -rf "$PT/$n"; cp -r "$b" "$PT/$n"
         "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/$n" 200 > "$PT/$n.out" 2>&1
-        if grep -Eq '^verdict [2-9][0-9]* parts, M.safe proved, M.leak proved; Cert.elab [2-9][0-9]* parts, proved$' "$PT/$n.out"; then npt=$((npt + 1))
+        if grep -Eq '^verdict ([2-9]|[1-9][0-9]+) parts, M.safe proved, M.leak proved; Cert.elab ([2-9]|[1-9][0-9]+) parts, proved$' "$PT/$n.out"; then npt=$((npt + 1))
         else bad5="$bad5 $n: $(tail -1 "$PT/$n.out")"; fi
     done
     if [ -z "$bad5" ]; then ok "in parts, $npt bundles prove what they prove whole (one thread, assumed functions, threads, both, globals)"
@@ -6306,7 +6306,7 @@ open(p, "w").write(t[:i] + s + t[j:])
 sys.exit(0 if c == 1 else 1)
 EOFP
             "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
-            if grep -Eq '; Cert.elab [2-9][0-9]* parts, open$' "$PT/x.out"; then npt=$((npt + 1))
+            if grep -Eq '; Cert.elab ([2-9]|[1-9][0-9]+) parts, open$' "$PT/x.out"; then npt=$((npt + 1))
             else bad5="$bad5 $n fn$k: $(tail -1 "$PT/x.out")"; fi
             k=$((k + 1))
         done
