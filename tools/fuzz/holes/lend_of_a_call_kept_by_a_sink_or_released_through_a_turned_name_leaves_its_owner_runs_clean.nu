@@ -60,7 +60,15 @@ $ `stdlib/core/vec.nu`
     : ~ String w p
     = w ( pick c p )
     : ( @ i ) h \ → i { ^ ( eat w ) }
-    ^ + + ( g ) ( h ) ( string_len p )
+    // (lent by a name that owns a value on one path: that one keeps it)
+    : ~ String o ( mk 4 )
+    : ~ String q o
+    ? c { = q ( mk 2 ) } {}
+    : String u ( id q )
+    : ( @ i ) k \ → i { ^ ( eat u ) }
+    : i n ( k )
+    = o ( mk 3 )
+    ^ - + + + ( g ) ( h ) ( string_len p ) n 32
 }
 
 @ main → i {
