@@ -25552,14 +25552,16 @@ unsafe @ eng_byte s w i k → i {
                 // lend of it, `= o ( id other )`, however often it is given
                 // back to itself after: `= other` frees the old value under
                 // it. Its loan ends there instead, as the walk has it -
-                // agora #881, #886)
+                // agora #881, #886. But where a binding before it takes the
+                // old value on every run, that one keeps it alive, and this
+                // one reads it there: AGORA-1879)
                 // (…nor a copy of a struct whose part was taken, or given a value
                 // of its own: it is not the old value any more, and nurlc tells
                 // by the whole)
                 // (…nor one whose borrow of the place had ended before the
                 // store: what a closure that ran gave the place since is
                 // not what it reads)
-                ? && && & & & ok ! ( eng_ho_on av -1 ) ! & == own OW_O == ( av_loans av ) 0 ( __eng_linked vid pv sat ) ! ( st_has_own_part st vid ) ! ( __eng_lend_ended dead0 av pv pp t0 f0 ) {
+                ? && && & & & ok ! ( eng_ho_on av -1 ) ! & == own OW_O == ( av_loans av ) 0 || && sure != takers 0 ( __eng_linked vid pv sat ) ! ( st_has_own_part st vid ) ! ( __eng_lend_ended dead0 av pv pp t0 f0 ) {
                     : i ty ( fv_ty vid )
                     // (…nor a binding of another type than the place it
                     // reads - an option a call wrapped the place's value in,
@@ -39131,7 +39133,8 @@ unsafe @ eng_print_types → v {
     ( core_var_or_flag % cv CORE_VS CORE_VF_SECOND )
 }
 
-// The `:` binding `name` of a call's result, at slot `ptr`: where codegen
+// The `:` binding `name` of a call's result, or of a block that ends in the call,
+// at slot `ptr`: where codegen
 // linked it to no owner (no `__alias` - the callee not compiled yet, so
 // nothing it hands back is known here), a store replacing an owner hands
 // it nothing, and the core IR says so: CORE_VF_UNLINKED (AGORA-1005).
@@ -102487,7 +102490,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                 ( mem_udrop_bind_flag syms cg ptr rvt ( __blk_bind_tt __own_tt __blk_lend ) __own_val rhs_borrow val )
                 ( __cursor_op_takes syms cg ptr __lbt g_core_let_op )
                 ( mem_lent_state syms ptr )
-                ? & == 1 g_core_live == bck_rhs_tt TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
+                ? & == 1 g_core_live || == bck_rhs_tt TT_LPAREN && == bck_rhs_tt TT_LBRACE == g_blk_tail_eff TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
                 ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr ) ( mem_blk_tail_copy_slot syms cg ptr rvt ptr __rhs_r0 val ) } {}
                 ( __most_init syms name ptr val __blk_lend )
                 ( mem_journal_push_userdrop syms cg ptr rvt )
@@ -102918,7 +102921,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                     ( mem_udrop_bind_flag syms cg ptr rpt ( __blk_bind_tt __own_tt __blk_lend ) __own_val rhs_borrow val )
                     ( __cursor_op_takes syms cg ptr __lbt g_core_let_op )
                     ( mem_lent_state syms ptr )
-                    ? & == 1 g_core_live == bck_rhs_tt TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
+                    ? & == 1 g_core_live || == bck_rhs_tt TT_LPAREN && == bck_rhs_tt TT_LBRACE == g_blk_tail_eff TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
                     ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr ) ( mem_blk_tail_copy_slot syms cg ptr rpt ptr __rhs_r0 val ) } {}
                     ( __most_init syms name ptr val __blk_lend )
                     ( mem_journal_push_userdrop syms cg ptr rpt )

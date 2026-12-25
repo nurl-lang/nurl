@@ -5066,7 +5066,9 @@ class FnCheck:
             # ( id other )`, however often it is given back to itself after:
             # `= other` frees the old value under it. Its loan ends there
             # instead - agora #881, #886)
-            if not self.linked(vid, place[0]):
+            # (But where a binding before it takes the old value on every run,
+            # that one keeps it alive, and this one reads it there: AGORA-1879)
+            if not (sure and takers) and not self.linked(vid, place[0]):
                 continue
             # (…nor a copy of a struct whose part was taken, or given a value of
             # its own: it is not the old value any more, and codegen tells by
