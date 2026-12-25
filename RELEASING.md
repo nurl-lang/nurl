@@ -64,6 +64,9 @@ test covers:
   prints the release's Known issues entry from the same files (the
   argument names the holes the release closed); paste it under
   `### Known issues` in the new section.
+- What the last release had right and `main` has wrong: the last run of
+  [`ownmatrix.yml`](.github/workflows/ownmatrix.yml) (nightly) is green, or
+  every program it lists is mended or a known issue of this release.
 - The proof's change table: `python3 tools/formal_rules.py --write`
   regenerates the table "Changes to MEMORY.md and what they do to the
   proof" in `formal/RULES.md` from `formal/rules/t<N>.md`, one file per
