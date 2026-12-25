@@ -110898,8 +110898,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             = g_lc_want 1
             // (…in a literal handed back, a parameter's value that an arm names is
             // the caller's, and so is the literal then: a lend, CORE_VF_AGGLEND.)
-            ? agg_returned { ( __join_sel_params_stay syms fty ) } {}
-            = fld_lent ( __kept_lent_cond syms cg fty fld_eff_tt fld_first_val )
+            ? && agg_returned ( __join_sel_params_stay syms fty ) { = fld_lent ( nurl_str_cat `1` `` ) } {
+                = fld_lent ( __kept_lent_cond syms cg fty fld_eff_tt fld_first_val )
+            }
             // (…and a join whose arms are all a global set at start: none owns
             // anything, so no arm says who does. AGORA-1773)
             ? && && == 0 ( nurl_str_len fld_lent ) | == fld_eff_tt TT_QUEST == fld_eff_tt TT_QUESTQUEST && == 0 ( nurl_sym_len syms `__last_join_own__` ) ( __start_global_any syms ( nurl_sym_get syms `__last_phi_idents__` ) ) { = fld_lent ( nurl_str_cat `1` `` ) } {}
@@ -141596,8 +141597,9 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         ^ ( __not_i1 cg own )
     } {}
     // (A join of values with no copy lends what it selected on the runs that its
-    // own answer says so, and nothing can be copied there: AGORA-1487.)
-    ? && || == tt TT_QUEST == tt TT_QUESTQUEST ( __nc_held_ty ty ) {
+    // own answer says so, and nothing can be copied there: AGORA-1487. Where the
+    // engine answers, it refuses that lend, and what an arm names has gone over.)
+    ? && && || == tt TT_QUEST == tt TT_QUESTQUEST ( __nc_held_ty ty ) ! ( __eng_says_takes ) {
         : s jo ( nurl_sym_get syms `__last_join_own__` )
         ? || ( seq jo `true` ) ( __park_nc_join syms g_stmt_lex ty `=` 0 `` ) { ^ ( nurl_str_cat `` `` ) } {}
         ^ ? == 0 ( nurl_str_len jo ) ( nurl_str_cat `1` `` ) ( __not_i1 cg jo )
@@ -143152,6 +143154,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // with `by`, a store of it took away what `src` was still read for.
 // (AGORA-1835)
 @ __jpb_leave_owner i syms i cg s by s src s slot → v {
+    // (A join of arms that surely own says `true` for good, and the binding was
+    // made its value's owner: from here on its flag tells.)
+    ( __mlent_note syms by `` T )
     : s good ( __jpb_ask syms cg by src )
     : s held ( __jpb_held_still syms cg by src ( __jpb_held cg ( mem_udrop_flag_get syms cg by ) slot ) )
     ( __jpb_back_held syms cg by src ? == 0 ( nurl_str_len good ) held ( __and_not cg held good ) )
@@ -143874,10 +143879,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
 
 // Of the names the arms of the join just made give away, a value with no copy,
 // those of parameters the caller keeps are left out, and their second names: they
-// are lent.
-@ __join_sel_params_stay i syms s ty → v {
+// are lent. Were there no others?
+@ __join_sel_params_stay i syms s ty → b {
     : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` )
-    ? || == 0 ( nurl_str_len rest ) ! ( __nc_held_ty ty ) { ^ v } {}
+    ? || == 0 ( nurl_str_len rest ) ! ( __nc_held_ty ty ) { ^ F } {}
     : ~ s go ``
     ~ != 0 ( nurl_str_len rest ) {
         : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -143885,6 +143890,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
         ? ( __borrowed_param_name syms ( __pmove_param syms nm ) ) {} { = go ( nurl_str_cat4 go nm ` ` ( nurl_str_cat sel ` ` ) ) }
     }
     ( nurl_sym_def syms `__last_join_vbsel__` go )
+    ^ == 0 ( nurl_str_len go )
 }
 
 // A join bound to `name` lends its value on some path at least: noted for a
