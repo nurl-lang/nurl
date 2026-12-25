@@ -76,6 +76,10 @@ class CompilerCleanupTest(unittest.TestCase):
                 self.assertNotIn(value, bits, '%s and %s are the same bit' % (name, bits.get(value)))
                 bits[value] = name
             self.assertGreater(len(bits), 3, prefix)
+        # The same of the tags that keep the engine's memo keys apart.
+        tags = re.findall(r'^: i (TG_[A-Z_0-9]+) (\d+)', source, re.M)
+        self.assertGreater(len(tags), 30)
+        self.assertEqual(len({value for _, value in tags}), len(tags), sorted(tags, key=lambda t: int(t[1])))
 
     def test_all_corpus_rejections_release_the_compilation(self):
         # Derive the sweep from current golden verdicts instead of preserving

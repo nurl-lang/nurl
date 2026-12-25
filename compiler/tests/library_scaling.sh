@@ -13,9 +13,12 @@
 #  TCP connections opened, one of them written to n times while the others
 #  idle; two replicated sets of n elements merged, and one element that comes
 #  and goes n times; a hash ring of n members; n peers, identities, leases, job
-#  results and peers of a secure node; n files whose names begin alike, made
-#  and listed in one directory of a FAT disk; n UDP sockets, each sent to,
-#  closed and opened again.
+#  results and peers of a secure node; n files whose names begin alike, made in
+#  one directory of a FAT disk, and each looked up, listed, renamed and removed;
+#  n UDP sockets, each sent to, closed and opened again; n tasks of an MCP
+#  server, each found by its id; n jobs of a cluster node, submitted and then
+#  their results taken; n connections made one after another to a listener n
+#  fibers accept on.
 #
 #  Four counts, so the gate depends on no clock and no machine: the steps the
 #  library's own code takes (the edges of its control flow, counted by the
@@ -24,13 +27,11 @@
 #  start, a digit at a time over the whole number so far and a limb at a time
 #  over the other factor show in the first, a value copied once a level in the
 #  second, a document measured again for each of its parts in the last
-#  (AGORA-1424, 1423, 1416, 1478, 1426).
+#  (AGORA-1424, 1423, 1416, 1478, 1426, 1731, 1733).
 #
 #  At 4n a linear operation does 4x the work and a quadratic one 16x. The limit
 #  is 4.4x, 5.6x for what sorts or keeps an order, and 10x for the products of
-#  long numbers, which take n^1.58. A FAT directory has no index, so each new
-#  file reads the names there are: 17x for those, where a name tried after
-#  another against all of them made it 100x and more.
+#  long numbers, which take n^1.58.
 #
 #  Linux with clang; elsewhere it says so and passes.
 #  Exit 0 iff every count of every operation stays under its limit.
@@ -114,12 +115,16 @@ $ `stdlib/dist/ring.nu`
 $ `stdlib/dist/identity.nu`
 $ `stdlib/dist/lease.nu`
 $ `stdlib/dist/job.nu`
-$ `stdlib/ext/env.nu`
+$ `stdlib/std/fs.nu`
 $ `stdlib/fs/blkdev_file.nu`
 $ `stdlib/fs/fat.nu`
 $ `stdlib/fs/fatfs.nu`
 $ `stdlib/fs/fatfmt.nu`
 $ `stdlib/net/socket.nu`
+$ `stdlib/ext/mcp_tasks.nu`
+$ `stdlib/std/async.nu`
+$ `stdlib/std/net.nu`
+$ `stdlib/std/atomic.nu`
 
 // `head`, `n` times `unit`, `tail`.
 @ many s head s unit i n s tail → String {
@@ -272,6 +277,131 @@ $ `stdlib/net/socket.nu`
     ^ ? == ( tstack_read b last got * 5 n now ( pktbuf_new ) ) * 5 n 1 0
 }
 
+@ fat_path s prefix i k → String {
+    : String o ( string_from `/dir/` )
+    ( string_push_str o prefix )
+    ( string_append o ( name k ) )
+    ^ o
+}
+
+// n files made in a directory of a new volume, then `op` with each.
+@ fat_files i n s op → i {
+    : String img ?? ( fs_tempfile `` `scaling` ) { T p → p F _ → { ^ 0 } }
+    ; { ?? ( file_delete ( string_data img ) ) { T _ → {} F _ → {} } }
+    : i dev ( blkfile_create ( string_data img ) 16384 )
+    ? ! & ( fat_format dev `SCALING` ) ( fat_mount dev T ) { ^ 0 } {}
+    : ~ b ok == ( fatfs_mkdir `/dir` ) 0
+    : ~ i k 0
+    ~ < k n {
+        : i h ( fatfs_open ( string_data ( fat_path `` k ) ) | | ( fo_rdwr ) ( fo_creat ) ( fo_excl ) )
+        ? | < h 0 != ( fatfs_close h ) 0 { = ok F } {}
+        = k + k 1
+    }
+    = k 0
+    ? != 0 ( nurl_str_eq op `fat_lookups` ) {
+        ~ < k n { ? ! ( fatfs_exists ( string_data ( fat_path `` k ) ) ) { = ok F } {} = k + k 1 }
+    } {}
+    ? != 0 ( nurl_str_eq op `fat_renames` ) {
+        ~ < k n { ? != 0 ( fatfs_rename ( string_data ( fat_path `` k ) ) ( string_data ( fat_path `new ` k ) ) ) { = ok F } {} = k + k 1 }
+        = k 0
+        ~ < k n { ? != 0 ( fatfs_unlink ( string_data ( fat_path `new ` k ) ) ) { = ok F } {} = k + k 1 }
+        ? != 0 ( fatfs_rmdir `/dir` ) { = ok F } {}
+    } {}
+    ? != 0 ( nurl_str_eq op `fat_listing` ) {
+        // (mounted anew: the first reading of a directory there is)
+        ( fat_unmount )
+        = ok & ok ( fat_mount dev F )
+        : i h ( fatfs_open `/dir` 0 )
+        : String one ( string_new )
+        ~ ( fatfs_readdir h one ) { = k + k 1 ( string_clear one ) }
+        ? != k + n 2 { = ok F } {}
+    } {}
+    ( fat_unmount )
+    ( blkfile_close dev )
+    ^ ? ok 1 0
+}
+
+// n tasks with a TTL, each asked for by its id, as a client's poll does.
+@ mcp_polls i n → i {
+    : McpTaskStore store ( mcp_task_store_new )
+    : ( Vec McpTask ) made ( vec_new [McpTask] )
+    : ~ i k 0
+    ~ < k n {
+        ( vec_push [McpTask] made ( mcp_task_create store `tools/call` `t` ( json_obj_new ) + 60000 k 0 ) )
+        = k + k 1
+    }
+    : ~ i found 0
+    ~ t made {
+        : Json params ( json_obj_new )
+        ( json_obj_set params `taskId` ( json_str_lit ( mcp_task_id t ) ) )
+        ? ( json_obj_has ( mcp_tasks_handle_get store ( json_int 1 ) params ) `result` ) { = found + found 1 } {}
+    }
+    ^ ? == found n 1 0
+}
+
+// n jobs of a node that owns every key: submitted, then each result taken. Once
+// more, so that what the first round leaves behind would show.
+@ job_rounds i n → i {
+    : ( Vec u ) me ( bytes_from_str `a node` )
+    : Ring ring ( ring_new )
+    ( ring_add_member ring me 8 )
+    : JobNode node ( job_node_new ( transport_none ) ring me 1 )
+    ( job_register node 0 \ ( Vec u ) p → ( Vec u ) { ^ ( bytes_slice p 0 ( vec_len [u] p ) ) } )
+    : ~ i taken 0
+    : ~ i round 0
+    ~ < round 2 {
+        : ( Vec i ) ids ( vec_new [i] )
+        : ~ i k 0
+        ~ < k n { ( vec_push [i] ids ( job_submit node 0 me me ) ) = k + k 1 }
+        ~ id ids {
+            ? ( job_has node id ) { ?? ( job_await node id ) { T _ → { = taken + taken 1 } F → {} } } {}
+        }
+        = round + round 1
+    }
+    ^ ? == taken * 2 n 1 0
+}
+
+@ port_of TcpListener l → i {
+    : String a ( tcp_local_addr l )
+    : ~ i port 0
+    : ~ i k 0
+    ~ < k ( string_len a ) {
+        : i ch ( string_get a k )
+        = port ? == ch 58 0 ? && >= ch 48 <= ch 57 + * port 10 - ch 48 port
+        = k + k 1
+    }
+    ^ port
+}
+
+// n fibers accept on one listener, and n connections come one after another.
+@ accepts i n → i {
+    ( runtime_init 1 )
+    : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ^ 0 } }
+    : i port ( port_of l )
+    : Atomic taken ( atomic_new 0 )
+    : ~ i k 0
+    ~ < k n {
+        ( spawn_owned \ → v {
+            : ~ b open T
+            ~ open {
+                ?? ( tcp_accept_transport l ) { T c → { : i _t ( atomic_add taken 1 ) } F _ → { = open F } }
+            }
+        } )
+        = k + k 1
+    }
+    ( spawn_owned \ → v {
+        : ~ i j 0
+        ~ < j n {
+            ?? ( tcp_connect `127.0.0.1` port ) { T c → { ~ <= ( atomic_load taken ) j { ( sleep_ms 1 ) } } F _ → {} }
+            = j + j 1
+        }
+        ( tcp_close_listener l )
+    } )
+    ( runtime_run )
+    ( runtime_shutdown )
+    ^ ? == ( atomic_load taken ) n 1 0
+}
+
 // Two sets of n elements merged into one, over the wire as well.
 @ sets_merged i n → i {
     : OrSet a ( orset_new )
@@ -326,28 +456,6 @@ $ `stdlib/net/socket.nu`
     ^ ? == ( pncounter_value c ) n 1 0
 }
 
-@ fat_files i n → i {
-    : ?String img ( env_get `FAT_IMG` )
-    : i dev ?? img { T path → ( blkfile_create ( string_data path ) 32768 ) F → -1 }
-    ? || || < dev 0 ! ( fat_format dev `SCALING` ) ! ( fat_mount dev T ) { ^ 0 } {}
-    ? < ( fatfs_mkdir `/d` ) 0 { ^ 0 } {}
-    : ~ i k 0
-    ~ < k n {
-        : String path ( string_from `/d/a long name ` )
-        ( string_push_int path + 1000000 k )
-        : i h ( fatfs_open ( string_data path ) | ( fo_rdwr ) ( fo_creat ) )
-        ? || < h 0 != ( fatfs_close h ) 0 { ^ 0 } {}
-        = k + k 1
-    }
-    : i dir ( fatfs_open `/d` 0 )
-    : ~ i seen 0
-    : ~ b more T
-    ~ more { : String name ( string_new ) ? ( fatfs_readdir dir name ) { = seen + seen 1 } { = more F } }
-    ( fat_unmount )
-    ( blkfile_close dev )
-    ^ ? == seen + n 2 1 0
-}
-
 // n sockets open: a datagram for each, and each closed and opened again.
 @ sockets i n → i {
     : i lo ( ipv4_make 127 0 0 1 )
@@ -396,8 +504,11 @@ $ `stdlib/net/socket.nu`
     ? != 0 ( nurl_str_eq op `set_history` ) { = ok ( set_history n ) } {}
     ? != 0 ( nurl_str_eq op `ring_members` ) { = ok ( ring_members n ) } {}
     ? != 0 ( nurl_str_eq op `cluster` ) { = ok ( cluster n ) } {}
-    ? != 0 ( nurl_str_eq op `fat_files` ) { = ok ( fat_files n ) } {}
     ? != 0 ( nurl_str_eq op `open_sockets` ) { = ok ( sockets n ) } {}
+    ? != 0 ( nurl_str_eq op `mcp_polls` ) { = ok ( mcp_polls n ) } {}
+    ? != 0 ( nurl_str_eq op `job_rounds` ) { = ok ( job_rounds n ) } {}
+    ? != 0 ( nurl_str_eq op `accepts` ) { = ok ( accepts n ) } {}
+    ? ( string_starts_with ( string_from op ) `fat_` ) { = ok ( fat_files n op ) } {}
     ^ ? == ok 1 0 1
 }
 EOF
@@ -422,7 +533,7 @@ cc "$WORK/ops.o" "$WORK/count.o" "$WORK/rt.o" -o "$WORK/ops" "${libs[@]}"
 # however long the row.)
 counts() {
     rm -f "$WORK/count"
-    COUNT_TO="$WORK/count" FAT_IMG="$WORK/fat.img" NURL_CPU_ADX=0 "$WORK/ops" "$1" "$2" || return
+    COUNT_TO="$WORK/count" NURL_CPU_ADX=0 "$WORK/ops" "$1" "$2" || return
     cat "$WORK/count"
 }
 
@@ -430,7 +541,9 @@ for spec in xml_children:1000:440 xml_attributes:1000:440 xml_comments:1000:440 
             xml_levels:50:440 path_segments:1000:440 zip_names:500:440 json_names:500:440 \
             bigint_products:5000:1000 bigint_texts:5000:1000 decimal_zeros:5000:1000 \
             tcp_connections:400:440 sets_merged:500:560 set_history:500:440 ring_members:300:560 \
-            cluster:500:440 fat_files:50:1700 open_sockets:500:440; do
+            cluster:500:440 open_sockets:500:440 \
+            fat_creates:500:440 fat_lookups:500:440 fat_renames:500:440 \
+            fat_listing:500:440 mcp_polls:500:440 job_rounds:500:440 accepts:100:440; do
     IFS=: read -r op n limit <<< "$spec"
     read -r s1 b1 c1 m1 <<< "$(counts "$op" "$n")"
     read -r s4 b4 c4 m4 <<< "$(counts "$op" $((4 * n)))"

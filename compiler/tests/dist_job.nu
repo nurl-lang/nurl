@@ -66,21 +66,31 @@ $ `stdlib/dist/job.nu`
     ( pb `result recorded after submit: ` ( job_has n tid ) )
     : ( Vec u ) want ( bytes4 10 0 0 0 )  // 1-byte [10]; compare just elem 0
     ( pb `awaited result is sum=10: ` ?? ( job_await n tid ) { T r → { : b ok == ?? ( vec_get [u] r 0 ) { T x → # i x F → -1 } 10 ( vec_free [u] r ) ok } F → F } )
+    ( pb `a result is handed over once: ` & ! ( job_has n tid ) ?? ( job_await n tid ) { T _ → F F → T } )
     ( pb `await unknown task → None: ` ?? ( job_await n 999999 ) { T r → { ( vec_free [u] r ) F } F → T } )
     ( vec_free [u] want )
 
     // ── idempotent result recording (at-least-once safe) ─────────
     : ( Vec u ) p1 ( bytes4 1 0 0 0 )
-    : ( Vec u ) r1 ( job_build_result 555 p1 )
+    : i asked ( _job_unique n )
+    : ( Vec u ) r1 ( job_build_result asked p1 )
     : JobMsg m1 ( jobmsg_decode r1 )
     ( job_on_result n m1 )
     ( jobmsg_free m1 ) ( vec_free [u] r1 ) ( vec_free [u] p1 )
     : ( Vec u ) p2 ( bytes4 2 0 0 0 )  // duplicate task_id, different bytes
-    : ( Vec u ) r2 ( job_build_result 555 p2 )
+    : ( Vec u ) r2 ( job_build_result asked p2 )
     : JobMsg m2 ( jobmsg_decode r2 )
     ( job_on_result n m2 )
-    ( jobmsg_free m2 ) ( vec_free [u] r2 ) ( vec_free [u] p2 )
-    ( pb `duplicate delivery is idempotent (keeps first): ` ?? ( job_await n 555 ) { T r → { : b ok == ?? ( vec_get [u] r 0 ) { T x → # i x F → -1 } 1 ( vec_free [u] r ) ok } F → F } )
+    ( pb `duplicate delivery is idempotent (keeps first): ` ?? ( job_await n asked ) { T r → { : b ok == ?? ( vec_get [u] r 0 ) { T x → # i x F → -1 } 1 ( vec_free [u] r ) ok } F → F } )
+
+    ( job_on_result n m2 )
+    ( pb `a delivery after that is dropped: ` ! ( job_has n asked ) )
+    ( job_on_result n ( jobmsg_decode ( job_build_result 555 p2 ) ) )
+    ( pb `a result nobody asked for is dropped: ` ! ( job_has n 555 ) )
+    : i given_up ( _job_unique n )
+    ( job_forget n given_up )
+    ( job_on_result n ( jobmsg_decode ( job_build_result given_up p2 ) ) )
+    ( pb `a forgotten task's result is dropped: ` ! ( job_has n given_up ) )
 
     ( job_node_free n )
     ( ring_free ring )

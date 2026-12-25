@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_slice_from_an_address_and_a_length.nu:2:26: error: a slice made from an address and a length ('@ [i { p n }') is raw memory, which only an 'unsafe' function may touch: every index is checked against that length, and nothing says the memory behind it is that long. Write the elements, '[i | a b c]'; for a part of a sequence take a Slice of its Vec, '( slice_prefix [T] ( slice_from_vec [T] v ) n )' or slice_window (stdlib/core/slice.nu), or iterate it up to n. If this function genuinely manages that memory and you vouch for its memory safety, declare it 'unsafe @ name …'.
+@ longer [i v → [i { ^ @ [i { . v ptr 100000 } }
+                       ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

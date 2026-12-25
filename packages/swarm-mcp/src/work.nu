@@ -13,7 +13,7 @@
 //
 // Float tasks fold in f64 over the same integer range (x is the index cast to
 // double) and ship the partial as its f64 bit pattern through the same 8-byte
-// result codec; the coordinator reinterprets it (see main.nu tids_combine).
+// result codec; the coordinator reinterprets it (see main.nu results_combine).
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
