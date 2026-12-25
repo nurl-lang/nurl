@@ -54138,7 +54138,7 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                 ? ( __nc_held_ty at ) { ( mem_ff_kept_moved syms cg uptr `` ) } {}
                 ( mem_udrop_flag_set syms cg uptr `0` )
                 // (What its join selected goes by __jsel_goes, that one alone.)
-                ? ( __jsel_has syms bck_arg_val ) {} { ? && && positional ( __clone_supported at syms ) ( __alias_gone_by_identity syms cg bck_arg_val uptr `` __own0 ) {} { ( mem_udrop_alias_move_copied syms cg uptr & & & & positional summary_callee ( str_has_index callee_sink arg_idx ) ( __clone_supported at syms ) | ( __lent_by_call syms bck_arg_tt bck_arg_val ) != 0 ( nurl_str_len ( __cursor_givers syms uptr ) ) __own0 ) } }
+                ? ( __jsel_has syms bck_arg_val ) {} { ? && && positional ( __clone_supported at syms ) ( __alias_gone_by_identity syms cg bck_arg_val uptr `` __own0 ) {} { ( mem_udrop_alias_move_copied syms cg uptr & & & & positional summary_callee ( str_has_index callee_sink arg_idx ) ( __clone_supported at syms ) || || ( __lent_by_call syms bck_arg_tt bck_arg_val ) != 0 ( nurl_str_len ( __cursor_givers syms uptr ) ) ( __lent_for_sure syms uptr ) __own0 ) } }
                 ? != 0 g_ff_any { ( nurl_sym_def syms ( nurl_str_cat uptr `__ffleave` ) `` ) } {}
                 // A local this scope owns outright, handed to a release
                 // function: a candidate for the redundant-free lint.
@@ -69496,7 +69496,7 @@ unsafe @ mem_path_to_indices s path → s {
     // inferred `sink`, as before: only what is dropped changes here, not
     // which programs are accepted.)
     : s givers ? copied ( __cursor_givers syms ptr ) ``
-    ? & copied | ( __lent_by_bit syms ptr ) != 0 ( nurl_str_len givers ) {
+    ? && copied || || ( __lent_by_bit syms ptr ) != 0 ( nurl_str_len givers ) ( __lent_for_sure syms ptr ) {
         ( mem_udrop_optparam_taken syms ptr )
         : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
         ~ != 0 ( nurl_str_len rest ) {
@@ -137890,9 +137890,11 @@ unsafe @ __die_at_fn s fname s what s msg → v {
 // on the value it owns, and on the other runs a copy: its owners keep theirs,
 // and may be read again. So a binding of it (`: String w a`) hands on w's or
 // a's own value, and never o's - a's while w still holds it (__giver_holds).
+// A parameter behind such a cursor keeps its value too: `: ~ String z p  = z
+// ( pick c p )` hands on what the call made, or a copy, and p may be read.
 // `` for any other cursor: one over a payload takes that out of its option, a
-// parameter's value is the caller's to hand over, and one no `=` turned hands
-// on its owner's value.
+// parameter's value under a name no `=` turned is the caller's to hand over,
+// and one no `=` turned hands on its owner's value.
 @ __cursor_givers i syms s up → s {
     : s ty ( nurl_sym_get2 syms up `__udty` )
     : ~ s al ( nurl_sym_get2 syms up `__alias` )
@@ -137901,7 +137903,7 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     : ~ b turned ( __cursor_turned syms up )
     ~ != 0 ( nurl_str_len al ) {
         : s w ( str_first_word al ) = al ( str_skip_word al )
-        ? | | != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) ! ( seq ( nurl_sym_get2 syms w `__udty` ) ty ) { ^ ( nurl_str_cat `` `` ) } {}
+        ? | | && ! turned != 0 ( nurl_sym_len2 syms w `__pname` ) != 0 ( nurl_sym_len2 syms w `__optparam` ) ! ( seq ( nurl_sym_get2 syms w `__udty` ) ty ) { ^ ( nurl_str_cat `` `` ) } {}
         ? ! turned {
             = own ( nurl_str_cat3 own ` ` w )
             = turned ( __cursor_turned syms w )
@@ -138026,6 +138028,14 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     ^ F
 }
 
+// Is the slot `up` bound to what a call lends on every run out of what it is a
+// cursor over, `: String v ( id a )`, of a type with a copy? A `sink` that keeps
+// it is handed a copy, and `a` keeps its value: it may be read on.
+@ __lent_for_sure i syms s up → b {
+    ? || == 0 ( nurl_sym_len2 syms up `__alias` ) ! ( seq ( nurl_sym_get2 syms up `__sborrow` ) `1` ) { ^ F } {}
+    ^ ( __clone_supported ( nurl_sym_get2 syms up `__udty` ) syms )
+}
+
 // Where a `sink` handed identifier `val` - lent where `lent` says
 // (mem_lent_cond) - has to be handed a copy: the runs on which it holds a lend
 // that handing it over takes out of nothing. `` where there are none, or where
@@ -138058,6 +138068,7 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     ? != 0 ( nurl_sym_len2 syms up `__jlent` ) { ^ ( nurl_str_cat lent `` ) } {}
     : s givers ( __cursor_givers syms up )
     ? != 0 ( nurl_str_len givers ) { ^ ( __not_i1 cg ( __givers_own syms cg up givers ) ) } {}
+    ? ( __lent_for_sure syms up ) { ^ ( nurl_str_cat `1` `` ) } {}
     : ~ s al ( nurl_sym_get2 syms up `__alias` )
     // (…and one an `=` gave a borrow, a field say, has nothing to give up on
     // those runs either; nor has one whose field an `=` took over.)
@@ -143116,10 +143127,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
             // over is handed a copy, or refused. A register to a `:` binding, as
             // a parameter's answer below. One with no copy out of a match's
             // temporary is this function's own, and does go: its name ends with
-            // the join's value, as the engine has it, eng_pays_go.)
+            // the join's value, as the engine has it, eng_pays_go. Not to a `: ~`
+            // name, which only borrows what an arm names: g_arm_cur.)
             : i around ? == 0 jdepth ? == 0 g_jpb_on -1 g_jpb_depth0 jdepth
             ? && && != 0 ( nurl_str_len rec ) >= around 0 | <= ( nurl_sym_depth_of syms retid ) around ( __etake_outer syms retid around ) {
-                ? || ( __clone_supported ty syms ) == 0 ( nurl_str_len ( __etake_mtmp syms retid ) ) {
+                ? || || != g_arm_cur 0 ( __clone_supported ty syms ) == 0 ( nurl_str_len ( __etake_mtmp syms retid ) ) {
                     ? == 0 jdepth { ^ ( __and_i1 cg ( nurl_str_cat `true` `` ) ( nurl_str_cat `false` `` ) ) } {}
                     ^ ( nurl_str_cat `false` `` )
                 } {}
