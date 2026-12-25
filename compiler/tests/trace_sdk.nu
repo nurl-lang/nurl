@@ -11,15 +11,7 @@ $ `stdlib/std/thread.nu`
 $ `stdlib/std/time.nu`
 $ `stdlib/std/trace.nu`
 
-@ sdk s name → TraceSdk {
-    ^ @ TraceSdk {
-        TRACE_SAMPLE_ALL TRACE_SAMPLE_ALL TRACE_SAMPLE_ALL TRACE_SAMPLE_ALL TRACE_SAMPLE_ALL
-        @ ?( @ TraceSampleAnswer TraceSampleAsk ) { F }
-        ( trace_default_limits )
-        @ ?( @ v TraceSpanRef SpanContext ) { F }
-        \ inout TraceSpanData d → v { ( ended name d ) }
-    }
-}
+@ sdk s name → TraceSdk { ^ ( trace_sdk \ inout TraceSpanData d → v { ( ended name d ) } ) }
 
 // The message, walked to its end: its fields' numbers, and whether what each
 // says of its length holds.
