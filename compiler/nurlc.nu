@@ -29881,6 +29881,12 @@ unsafe @ eng_byte s w i k → i {
                                 }
                             }
                             = held ( sq_union held ( held_sub ( av_held av ) lpath ) )
+                            // (…one that is this function's own on some calls goes on in the
+                            // result, and its views of its own parts with it. AGORA-1842)
+                            ? && && have_dest == lpath 0 && ( op_is_place ok ) && && == ( pl_path ok ) 0 == ( fv_kind ( pl_var ok ) ) VK_TEMP ( fx_has ( pl_var ok ) FX_CALL_MIXED ) {
+                                = held ( eng_held_of_own st ( av_make OW_L 0 ( sq_add 0 ( pl_make ( pl_var ok ) 0 ) ) held F ) ( pl_make dest 0 ) ( st_dead st ) )
+                                ( fx_set dest FX_CALL_MIXED )
+                            } {}
                         }
                     }
                 }
@@ -73170,8 +73176,9 @@ unsafe @ __src_has_raw_ptr s text → b {
         // no later than what a `: ~` one is a second name of: it is one more. One
         // that outlives a `:` name takes what that one has.)
         ? && && != 0 g_jpb_any ! || ( seq src ptr ) && == 0 ( nurl_sym_len2 syms src `__jpbcur` ) ( __jpb_took_from syms src ptr ) != 0 ( nurl_sym_len2 syms ptr `__live` ) {
-            ? ( __jpb_owners_outlive syms src ptr ) { ( __jpb_second syms cg ptr src ) } {
-                ? < ( nurl_str_to_int ( nurl_sym_get2 syms ptr `__depth` ) ) ( nurl_str_to_int ( nurl_sym_get2 syms src `__depth` ) ) { ( __jpb_settle syms cg src ) } { ( __jpb_settle_name syms cg src ) }
+            : b outlives < ( nurl_str_to_int ( nurl_sym_get2 syms ptr `__depth` ) ) ( nurl_str_to_int ( nurl_sym_get2 syms src `__depth` ) )
+            ? && ! && outlives == 0 ( nurl_sym_len2 syms src `__jpbcur` ) ( __jpb_owners_outlive syms src ptr ) { ( __jpb_second syms cg ptr src ) } {
+                ? outlives { ( __jpb_settle syms cg src ) } { ( __jpb_settle_name syms cg src ) }
             }
         } {}
         // `: T e m` in a loop, `m` a `: ~` binding from outside it: an `=`
