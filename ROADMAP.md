@@ -37,10 +37,6 @@ diagnostics, policy and release engineering, not new language surface.
   accepts that use freed memory, leak or run a destructor wrongly. Each is
   listed with its task and how to stay clear of it in
   [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md#soundness).
-- **Reported leak without a minimal reproduction** — a struct built
-  around a borrowed handle parameter, taken for lent by its caller, whose
-  fresh buffers leak (AGORA-1221): find a minimal reproduction, then fix
-  it or list it as an open hole.
 - **Mechanized proof and certificates** ([`formal/`](formal/README.md)) —
   phase C (nurlc's verdicts tied to the proof by certificate) for every
   program nurlc accepts, the rest of phase D (code generation), and phase
@@ -56,10 +52,8 @@ diagnostics, policy and release engineering, not new language surface.
 - **No accepted program fails in clang** — type-aware fuzzing and a CI
   gate for the invariant that nothing nurlc accepts is rejected by
   clang or LLVM (AGORA-1379).
-- **Diagnostics** — every diagnostic audited so that a weaker model can
-  fix the program from the message alone (AGORA-1380); the
-  diagnostics in `tools/diag_coverage_baseline.txt` that no test reaches
-  are reached by one or removed.
+- **Diagnostics** — the diagnostics in `tools/diag_coverage_baseline.txt`
+  that no test reaches are reached by one or removed.
 - **`Z` on wasm32** — `Z s` and `Z *T` are 8 on every target, while a
   wasm32 pointer is 4 bytes: decide whether `Z` is the target's storage
   size, and make the compiler, runtime and spec agree.
