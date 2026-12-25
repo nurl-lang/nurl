@@ -7,21 +7,21 @@ $ `stdlib/core/string.nu`
 : P { i x i y }
 : Q { P a P b }
 
-@ field P p → i { ^ p . x }
+@ field P p → i { ^ p.x }
 
-@ field_of_field Q q → i { ^ + q . a . x q . b . y }
+@ field_of_field Q q → i { ^ + q.a.x q.b.y }
 
-@ element [i xs → i { ^ xs . 0 }
+@ element [i xs → i { ^ xs.0 }
 
-@ length [i xs → i { : i n xs . length ^ n }
+@ length [i xs → i { : i n xs.length ^ n }
 
-@ of_a_call → i { ^ ( mk ) . y }
+@ of_a_call → i { ^ ( mk ).y }
 
-@ stored → i { : ~ P p ( mk ) = p . x 5 ^ . p x }
+@ stored → i { : ~ P p ( mk ) = p.x 5 ^ . p x }
 
-@ method String t → i { ^ t . len () }
+@ method String t → i { ^ t.len() }
 
-@ unknown_method String t → i { ^ t . shout () }
+@ unknown_method String t → i { ^ t.shout() }
 
 @ no_call String t → i {
     length
