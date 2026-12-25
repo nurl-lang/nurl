@@ -135,11 +135,11 @@ def all_sources(t):
 WAYS = {
     "ret": "^ X", "call": "^ ( id X )", "calls": "^ ( id ( id X ) )", "bound": ": V r X ^ r", "bound_call": ": V r ( id X ) ^ r",
     "call_changed": "^ ( again X )", "call_below": "^ ( below X )", "mutable": ": ~ V r X ^ r", "block": "^ { X }", "blocks": "^ { { X } }", "block_call": "^ { ( id X ) }",
-    "join": "^ ? c X y", "join_bound": ": V r ? c X y ^ r", "join_call": "^ ? c ( id X ) y", "match": "^ ?? ( may c ) { T _n → X F → y }", "join_blocks": "^ ? c { { X } } { y }",
+    "join": "^ ? c X y", "join_bound": ": V r ? c X y ^ r", "join_mutable": ": ~ V r ? c X y ^ r", "match_mutable": ": ~ V r ?? ( may c ) { T _n → X F → y } ^ r", "join_call": "^ ? c ( id X ) y", "match": "^ ?? ( may c ) { T _n → X F → y }", "join_blocks": "^ ? c { { X } } { y }",
     "pick": "^ ( pick c X y )", "pick_bound": ": V r ( pick c X y ) ^ r", "early": "? ! c { ^ y } {} ^ X",
     "assigned": ": ~ V r y ? c { = r X } {} ^ r", "assigned_call": ": ~ V r y ? c { = r ( id X ) } {} ^ r",
     "second_of_assigned": ": ~ V r y ? c { = r X } {} : V q r ^ q", "join_fresh": "^ ? c X ( mk )", "early_fresh": "? ! c { ^ ( mk ) } {} ^ X",
-    "assigned_fresh": ": ~ V r X ? c {} { = r ( mk ) } ^ r", "join_local": ": V m ( mk ) ^ ? c X m", "join_local_bound": ": V m ( mk ) : V r ? c X m ^ r",
+    "assigned_fresh": ": ~ V r X ? c {} { = r ( mk ) } ^ r", "join_local": ": V m ( mk ) ^ ? c X m", "join_local_bound": ": V m ( mk ) : V r ? c X m ^ r", "join_local_mutable": ": V m ( mk ) : ~ V r ? c X m ^ r",
     "assigned_through": ": ~ V r y ? c { = r X } {} ^ ( id r )", "made_through": ": ~ V r ( mk ) ? c { = r X } {} ^ ( id r )", "made": ": ~ V r ( mk ) ? c { = r X } {} ^ r",
     "block_join": "^ { ? c X y }", "block_join_local": "^ { : V m ( mk ) ? c X m }", "block_join_name": "^ { : V m X ? c m y }", "block_join_match": "^ { : V m ( mk ) ?? ( may c ) { T _n → X F → m } }",
     "arm_join_local": "^ ? c { : V m ( mk ) ? c X m } { y }", "defer_join": "; { ( nurl_print `` ) } ^ ? c X y", "defer_join_local": ": V m ( mk ) ; { ( nurl_print `` ) } ^ ? c X m",
@@ -156,7 +156,7 @@ KNOWN = {r"\.made\.in_block(_\w+)?\.assigned_call$": "AGORA-1641", r"\.(inout_)?
          r"^(?!nocopy)\w+\.inout_field\.second\.(falls_)?(block|defer)_join$": "AGORA-1646",
          r"^maybe\.(inout_)?element\.at\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1646",
          r"^closure\.made\.in_block_lent\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1822"}
-FRESH = {"join_fresh", "early_fresh", "assigned_fresh", "join_local", "join_local_bound", "made_through", "made", "early_literal", "early_named",
+FRESH = {"join_fresh", "early_fresh", "assigned_fresh", "join_local", "join_local_bound", "join_local_mutable", "made_through", "made", "early_literal", "early_named",
          "block_join_local", "block_join_match", "defer_join_local", "falls_block_join_local", "falls_join_local"}
 
 # the fields of a literal, by where the value is: what comes before, the value,
@@ -253,7 +253,7 @@ def given_program(t, names, texts):
     return "\n".join(lines) + "\n"
 
 
-SHOWS = {"block_join", "block_join_local", "block_join_name", "block_join_match", "arm_join_local", "defer_join", "defer_join_local", "falls_block_join", "falls_block_join_local"}
+SHOWS = {"join_local_mutable", "block_join", "block_join_local", "block_join_name", "block_join_match", "arm_join_local", "defer_join", "defer_join_local", "falls_block_join", "falls_block_join_local"}
 
 
 def functions():
@@ -351,8 +351,9 @@ def expected(name, c):
     # (`^ ( id r )` of a name that holds a value of the function's own on the
     # other runs: what the call lends out of it is copied)
     if way == "made_through" and not other and src != "made": return ["1 2 0", "1 0 0"]
-    # (a join at the end of a block, or under a `;`, moves nothing out of its
-    # arms: where one may show a local's value, what the other lends is copied)
+    # (a join at the end of a block, or under a `;`, or one that a `: ~` name is
+    # given, moves nothing out of its arms: where one may show a local's value,
+    # what the other lends is copied)
     if way in SHOWS and (src in ("made",) or "( mk )" in WAYS[way] or way == "block_join_name"):
         return ["1 0 2", "1 0 0"] if other and way not in FRESH else ["1 0 0"] if other or src == "made" else ["1 2 0", "1 0 0"]
     if other: return ["1 0 0"] if way in FRESH else ["1 0 2", "1 0 0"] if src == "made" else ["1 0 2"]
