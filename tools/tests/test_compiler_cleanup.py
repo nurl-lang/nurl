@@ -2,6 +2,7 @@
 """Rejected compilation must preserve diagnostics, emit no IR and release owners."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -63,6 +64,18 @@ class CompilerCleanupTest(unittest.TestCase):
         for case in cases:
             with self.subTest(case=case):
                 self.reject(ROOT/f'compiler/tests/{case}.nu', '--check')
+
+    def test_flag_bits_of_the_engine_are_distinct(self):
+        # Two branches that each take the next free bit merge without a
+        # conflict, and one flag then means both (AGORA-1577, twice in a day).
+        source = (ROOT / 'compiler/nurlc.nu').read_text()
+        for prefix in ('FX_', 'ETF_'):
+            bits = {}
+            for name, value in re.findall(r'^: i (%s[A-Z_0-9]+) (\d+)' % prefix, source, re.M):
+                self.assertEqual(int(value) & (int(value) - 1), 0, name)
+                self.assertNotIn(value, bits, '%s and %s are the same bit' % (name, bits.get(value)))
+                bits[value] = name
+            self.assertGreater(len(bits), 3, prefix)
 
     def test_all_corpus_rejections_release_the_compilation(self):
         # Derive the sweep from current golden verdicts instead of preserving

@@ -1,7 +1,8 @@
 // vec_parameter_kept_on_one_path_loop_element_handed_back: `~ x p { ^ x }`, p a `( Vec String )` the function pushes into a Vec on another path: the element went to the caller while the function released p
 // Closed: a `~` loop element lends what its container is, judged as a returned binding is (__pfo_bind_lends, agora #765 / #677 item A).
 // main 9052104: AddressSanitizer: heap-use-after-free.
-// map: §7.6 | A2 | rejected | - | agora #765: a loop element of a kept parameter handed back
+// Since AGORA-1577 accepted: what a return lends out of a parameter the function takes over is copied, however it is reached.
+// map: §7.6 | A2 | runs-clean | - | agora #765: a loop element of a kept parameter handed back
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

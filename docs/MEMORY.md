@@ -2779,10 +2779,7 @@ are dropped, moved and copied by the same rules:
   over a lend, one filled in through an `inout` parameter or by a
   closure, or one given in an earlier round of a loop makes the function
   answer per call, and a binding whose every value is a lend, or holds
-  nothing, still lends. A borrowed binding handed back by name (`: S e (
-  vec_at [S] va 0 )`, then `^ e`) goes out as it is only from a function
-  whose own returns answer per call; from any other the caller gets a
-  copy.
+  nothing, still lends.
 - **Values that cannot be copied.** A `% Drop` value with no clone (a
   sqlite `Database`, a `Statement`, a struct of plain numbers with a
   destructor of its own, such as a file descriptor), or an option or a
@@ -2800,7 +2797,11 @@ are dropped, moved and copied by the same rules:
   it is handed on only where every path gave it a value of its own. A
   match's payload goes on under such a name too (`T x → { : ~ H y x … }`),
   with the fields it was given; a name that may be either of two payloads
-  given a field (`: ~ H u y  ? c { = u z } {}`) is only read. A returned
+  given a field (`: ~ H u y  ? c { = u z } {}`) is only read. A payload of an
+  option or a result that a call lends on some runs and makes on others
+  (`: ?H o ( pick v c )`) is lent on the runs its option is: it can be read,
+  bound (`: H y ?? o { T x → x … }`) and handed back, which answers per call,
+  and an error is what any other taker of it gets. A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
   in. An option or a result of one does have such a state, a `F` or a
@@ -2827,8 +2828,12 @@ are dropped, moved and copied by the same rules:
 - **A literal handed back with a borrowed field beside a field of its
   own** (`^ @ P { . h name ( string_from … ) }`) copies the borrowed
   field, so the literal owns every field; with every field borrowed it
-  stays a lend and nothing is copied. A borrowed field that cannot be
-  copied beside a field of the literal's own is an error.
+  stays a lend and nothing is copied. How a field is written does not
+  matter: a second name of a parameter (`: V r p  ^ @ P { r ( mk ) }`) and
+  what a call lends are borrowed fields. Two fields that name one value,
+  `@ Q { p r ( mk ) }`, do not share it: the later one gets a copy. A
+  borrowed field that cannot be copied beside a field of the literal's own
+  is an error.
 - **An `in` parameter handed back in a literal** (`^ @ K { p }`, `^ @ E {
   V p }`, a literal nested in one, or in an option or a result literal:
   `^ @ ?K { T @ K { p } }`) is lent, as `^ p` is: the caller keeps its
@@ -2850,7 +2855,9 @@ are dropped, moved and copied by the same rules:
   copied is not refused. This applies where the callee is compiled
   already and lends on every return, or answers per call. It does not
   apply under a `;` block, which still reads `s`, or in a closure's
-  body.
+  body, or to an `s` that holds another's value on some path (`: ~ V s (
+  mk )  ? c { = s p } {}`) and can be copied: what the call lends out of
+  that one is copied.
 - **A field read out of a call's result** (`. ( mk ) f`) leaves the
   temporary, and the temporary's other fields are dropped there: whatever
   takes the read owns the field, one that cannot be copied too
@@ -2880,8 +2887,26 @@ are dropped, moved and copied by the same rules:
   at the end of an arm is judged with the arm: `? c { : String z ( mk )
   ? d z x } y` yields a value of its own where `d` holds, and `x` itself
   where it does not.
-- **Returns.** A returned binding that does not own what it holds is
-  copied on the way out, so the caller always owns the result.
+- **Returns.** Whose a function's result is does not depend on how the
+  return is written. `^ x`, `^ ( id x )`, a value block or a `?` / `??`
+  around it, a second name of it, a `: ~` name that `=` pointed at it on
+  some path, and the value a body falls off with all answer alike:
+  - a parameter the caller keeps, or a part of one, is lent. A change
+    through the result is a change to the caller's own value;
+  - a value the function made is the caller's: it moves out whole, and a
+    part of one, or what a call lent out of one, is copied, since the rest
+    is released on the way out (refused for a value that cannot be copied).
+    So is a parameter the function takes over, a `sink` or one it hands to
+    a `sink` on another path, and a part of one. A copy of a borrowed
+    struct that was given a part of its own (`: ~ Rec r p  = . r name ( mk
+    )`) goes out as a copy of the whole;
+  - where the paths differ, the function answers per call. A result that is
+    on some path such a part, or such a lend, is the caller's own on every
+    path that does not hand it over as it is.
+- **A value nobody takes** is released where its statement ends, whoever
+  made it: a call's result, what an arm of a `?` or `??` without a value
+  ends in, and what a bare `{ … }` ends in. What the call lent stays with
+  its owner.
 
 **Ownership primitives** for library code:
 
