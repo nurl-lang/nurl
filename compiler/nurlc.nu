@@ -106013,7 +106013,10 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // made is not.)
         : b __ud_again ? == __ud_tt TT_LPAREN __ud_clend || ( is_ident_tok bck_rhs_tt ) __aj
         ? && != 0 g_jpb_any ! ( seq bck_rhs_val name ) { ( __jpb_leave syms cg __ud_ptr vt store_val __ud_again ) } {}
-        ? & & & != 0 ( nurl_str_len __ud_ptr ) ! ( seq bck_rhs_val name ) | | == 0 ( nurl_str_len __ud_borrow ) __ud_self_lend __ud_other_lend ! __ud_same
+        // (…and a name of an enum with no copy, told apart from the old value by its
+        // key above: what it is lent out of is no part of that one.)
+        : b __ud_name_kept && && ( is_ident_tok bck_rhs_tt ) != 0 ( nurl_str_len __ud_kept ) ( __nc_enum vt )
+        ? & & & != 0 ( nurl_str_len __ud_ptr ) ! ( seq bck_rhs_val name ) | | | == 0 ( nurl_str_len __ud_borrow ) __ud_self_lend __ud_other_lend __ud_name_kept ! __ud_same
         {  // (By the type the binding was registered with: an option /
             // result binding's drop is its twin `%__opt.T` — the value type
             // `{ i1, T }` names no drop, and the old value was lost.)
