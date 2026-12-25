@@ -1,0 +1,17 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+lit
+a text of its own on the heap 1
+a literal
+a text of its own on the heap 2
+a literal
+a text of its own on the heap 3
+z
+a literal
+a text of its own on the heap 4
+a literal
+123456789
+z
+a text of its own on the heap 6
