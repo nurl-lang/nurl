@@ -30,6 +30,7 @@ public import C.Cert3
 public import C.Elab
 public import C.ElabWitness
 public import C.ElabParts
+public import C.ElabReaders
 public import C.Complete
 public import C.Complete3
 public import C.CertG
@@ -109,6 +110,7 @@ summary and a type's line up in a tree by name (`C/Names.lean`), and walks
 lists with functions written on `List.rec` (`C/Fast.lean`); the checkers'
 context tree is read and changed on its own recursor (`C/Dedup.lean`:
 `CtxT.get`, `CtxT.set`). Each is proved equal to the plain definition,
-which compiled code runs. A large program's verdict (`C/Parts.lean`) and
-term (`C/ElabParts.lean`) are several theorems, each about a range of its
-functions, so that the memory is the largest part's. -/
+which compiled code runs (the reader's lookups: `C/ElabReaders.lean`). A
+large program's verdict (`C/Parts.lean`) and term (`C/ElabParts.lean`) are
+several theorems, each about a range of its functions, so that the memory
+is the largest part's. -/

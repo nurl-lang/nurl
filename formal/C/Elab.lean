@@ -999,7 +999,7 @@ example : kSharedW = enc "Shared" := by decide +kernel
 def sharedPay (tyls : List (List W)) (t : W) : Option W :=
   if !prefixN sharedPfxB (wordOf t) then none else
   match lastTyLine tyls t with
-  | some (_ :: _ :: _ :: drops :: base :: _ :: na :: targ :: _) =>
+  | some (_ :: _ :: _ :: drops :: base :: kA :: na :: targ :: _) =>
     if base == kSharedW && natOf na == some 1 && (wordOf drops).containsK 108 then some targ else none
   | _ => none
 
@@ -1014,19 +1014,19 @@ example : arcPfxB = bytesOf "%Arc__" ∧ kArcM = enc "[arc" := by decide +kernel
     library's `Arc T`: base `Arc`, one type argument, drops with `l`, `h` and
     `t` and without `k`. -/
 def arcLine0 : List W → Option (W × Bool)
-  | _ :: name :: _ :: drops :: base :: _ :: na :: _ =>
+  | kTy :: name :: _ :: drops :: base :: kA :: na :: _ =>
       let d := wordOf drops
       some (name, base == kArcW && natOf na == some 1 && byteInB 108 d && byteInB 104 d && byteInB 116 d && !byteInB 107 d)
-  | _ :: name :: _ => some (name, false)
+  | kTy :: name :: _ => some (name, false)
   | _ => none
 
 /-- …and the word of that `T`. -/
 def arcLine : List W → Option (W × Option W)
-  | _ :: name :: _ :: drops :: base :: _ :: na :: targ :: _ =>
+  | kTy :: name :: _ :: drops :: base :: kA :: na :: targ :: _ =>
       let d := wordOf drops
       some (name, if base == kArcW && natOf na == some 1 && byteInB 108 d && byteInB 104 d && byteInB 116 d && !byteInB 107 d then
         some targ else none)
-  | _ :: name :: _ => some (name, none)
+  | kTy :: name :: _ => some (name, none)
   | _ => none
 
 /-- (AGORA-1738) The payload of the standard library's `Arc T` (`__arc_pay`):
@@ -1043,6 +1043,15 @@ def arcPay (tyls : List (List W)) (t : W) : Option W :=
 /-- Is `t` such an `Arc` (`arcPay`), its payload raw text or not? -/
 def arcPay0 (tyls : List (List W)) (t : W) : Bool :=
   prefixN arcPfxB (wordOf t) && (match lastOfName arcLine0 tyls t with | some b => b | none => false)
+
+-- (a line that is no `ty` line says nothing of a type, whatever its name; and
+-- a field's count is no type argument's)
+example :
+    let arc := ["ty", "%Arc__i64", "0", "1c-ht--l--", "Arc", "A", "1", "i64", "F", "1", "ctl", "i8*", "V", "0"].map enc
+    let sum := ["sum", "%Arc__i64", "0"].map enc
+    let plain := ["ty", "%Arc__i64", "0", "1c-ht--l--", "Arc", "F", "1", "x", "i64", "V", "0"].map enc
+    arcPay [arc, sum] (enc "%Arc__i64") = some (enc "i64") ∧ arcPay0 [arc, sum] (enc "%Arc__i64") = true ∧
+    arcPay [plain] (enc "%Arc__i64") = none ∧ arcPay0 [plain] (enc "%Arc__i64") = false := by decide +kernel
 
 /-- (AGORA-1738, `__arc_pay_ok`) Is the type one an `Arc`'s payload may be:
     built of numbers, buffers, pairs, sums, lock and `Arc` shares (no cell
@@ -1066,13 +1075,14 @@ def boxPfxB : List Nat := bytesOf "%Box__"
 def boxStdB (tyls : List (List W)) (t : W) : Bool :=
   prefixN boxPfxB (wordOf t) &&
   match lastTyLine tyls t with
-  | some (_ :: _ :: _ :: drops :: base :: _ :: na :: _) =>
+  | some (_ :: _ :: _ :: drops :: base :: kA :: na :: _) =>
     base == kBoxW && natOf na == some 1 && (wordOf drops).containsK 108
   | _ => false
 
 example : boxStdB [["ty", "%Box__E", "0", "1c-----l", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%Box__E") = true ∧
     boxStdB [["ty", "%Box__E", "0", "1c------", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%Box__E") = false ∧
-    boxStdB [["ty", "%Box__E", "0", "1c-----l", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%E") = false := by decide +kernel
+    boxStdB [["ty", "%Box__E", "0", "1c-----l", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%E") = false ∧
+    boxStdB [["ty", "%Box__E", "0", "1c-----l", "Box", "F", "1", "x", "i64", "V", "0"].map enc] (enc "%Box__E") = false := by decide +kernel
 
 /-- (AGORA-1187) A payload a cell may hold, as `__cell_pay_ok` reads its
     text: built of numbers, buffers, pairs, sums, lock and cell shares
