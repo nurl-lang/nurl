@@ -256,11 +256,11 @@ def sources(t):
                            place='a'),
         'pos': S(pre=f': ~ {o} q @ {o} {{ T {mk} }}', expr='. q 1', place='. q 1'),
         'pos_name': S(pre=f': ~ {o} q @ {o} {{ T {mk} }} : {ty} a . q 1', expr='a', place='. q 1'),
-        'enum': S(pre=f': EN_{k} q @ EN_{k} {{ V {mk} }}', open='?? q { V a → {', close='} W a → { ^ a } }', expr='a', place='a'),
+        'enum': S(pre=f': EN_{k} q @ EN_{k} {{ V{k} {mk} }}', open=f'?? q {{ V{k} a → {{', close=f'}} W{k} a → {{ ^ a }} }}', expr='a', place='a'),
         # (an enum matched on the spot, one that is a parameter, an option that is one)
-        'enum_tmp': S(open=f'?? ( mken_{k} 1 ) {{ V a → {{', close='} W a → { ^ a } }', expr='a', place='a'),
-        'enum_param': S(open='?? q { V a → {', close='} W a → { ^ a } }', expr='a', place='a', sig=f'EN_{k} q',
-                        cpre=f': EN_{k} pa ( mken_{k} 1 )', cpost=f'?? pa {{ V a → ( us_{k} a ) W a → 0 }}', cint=True),
+        'enum_tmp': S(open=f'?? ( mken_{k} 1 ) {{ V{k} a → {{', close=f'}} W{k} a → {{ ^ a }} }}', expr='a', place='a'),
+        'enum_param': S(open=f'?? q {{ V{k} a → {{', close=f'}} W{k} a → {{ ^ a }} }}', expr='a', place='a', sig=f'EN_{k} q',
+                        cpre=f': EN_{k} pa ( mken_{k} 1 )', cpost=f'?? pa {{ V{k} a → ( us_{k} a ) W{k} a → 0 }}', cint=True),
         'payload_param': S(open='?? q { T a → {', close=f'}} {F0} }}', expr='a', place='a', sig=f'{o} q',
                            cpre=f': {o} pa @ {o} {{ T {mk} }}', cpost=f'?? pa {{ T a → ( us_{k} a ) F → 0 }}', cint=True),
         # (what a call lends on some runs only: an element, an option of one -
@@ -355,7 +355,7 @@ def consumers(t):
         'lit': (f': B_{k} y @ B_{k} {{ @X@ 1 }}', '. y f'),
         'litarg': (f'@R@ ( usb_{k} @ B_{k} {{ @X@ 1 }} ) @E@', ''),
         'optlit': (f': {o} y @ {o} {{ T @X@ }} @R@ ?? y {{ T q → {us % "q"} F → -8 }} @E@', ''),
-        'enumlit': (f': EN_{k} y @ EN_{k} {{ V @X@ }} @R@ ?? y {{ V q → {us % "q"} W q → q }} @E@', ''),
+        'enumlit': (f': EN_{k} y @ EN_{k} {{ V{k} @X@ }} @R@ ?? y {{ V{k} q → {us % "q"} W{k} q → q }} @E@', ''),
         'sllit': (f': [{ty} y [{ty} | @X@ ] : i yk 0', '. y yk'),
         'generic': (f'@R@ - ( keep_{k} [{ty}] @X@ ) 1 @0@', ''),
         'capture': (f': {ty} z @X@ : ( @ i ) g \\ → i {{ ^ {us % "z"} }} @R@ ( g ) @E@', ''),
@@ -399,10 +399,10 @@ def extra(t):
         return ''
     r = f'!{ty} i' if ty[0] not in '([' else f'! {ty} i'
     return f''': W1_{k} {{ {o} q i k }}
-: | EN_{k} {{ V {ty} W i }}
+: | EN_{k} {{ V{k} {ty} W{k} i }}
 @ usb_{k} B_{k} w → i {{ ^ ( us_{k} . w f ) }}
 @ mkr_{k} i n → {r} {{ ^ @ {r} {{ T ( mk_{k} n ) }} }}
-@ mken_{k} i n → EN_{k} {{ ^ @ EN_{k} {{ V ( mk_{k} n ) }} }}
+@ mken_{k} i n → EN_{k} {{ ^ @ EN_{k} {{ V{k} ( mk_{k} n ) }} }}
 {'' if not in_vec(t) else f"""@ pickat_{k} b c ( Vec {ty} ) v → {ty} {{ ? c {{ ^ ( vec_at [{ty}] v 0 ) }} {{}} ^ ( mk_{k} 5 ) }}
 @ some_{k} b c ( Vec {ty} ) v → {o} {{ ? c {{ ^ ( vec_get [{ty}] v 0 ) }} {{}} ^ @ {o} {{ T ( mk_{k} 5 ) }} }}
 """}@ picko_{k} b c {o} x → {o} {{ ? c {{ ^ x }} {{}} ^ @ {o} {{ T ( mk_{k} 5 ) }} }}

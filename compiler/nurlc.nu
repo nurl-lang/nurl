@@ -69408,10 +69408,11 @@ unsafe @ mem_path_to_indices s path → s {
     // given the cursor.)
     ? ( __alias_whole_srcs_many syms ptr ) {
         ( mem_udrop_optparam_taken syms ptr )
+        : ~ s stay ? || | ( __mlent_ever syms ptr ) ( __nc_drop_ty ( nurl_sym_get2 syms ptr `__udty` ) ) ( __ud_shares syms ptr ) ( nurl_str_cat own0 `` ) ``
         : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
         ~ != 0 ( nurl_str_len rest ) {
             : s src ( str_first_word rest ) = rest ( str_skip_word rest )
-            ? | ( __part_src syms ptr src ) ( __src_stays syms ptr src keep ) {} { ( __src_leaves_by_identity syms cg src ptr ? | ( __mlent_ever syms ptr ) ( __nc_drop_ty ( nurl_sym_get2 syms ptr `__udty` ) ) own0 `` ) ( mem_udrop_param_moved syms src ) }
+            ? | ( __part_src syms ptr src ) ( __src_stays syms ptr src keep ) {} { = stay ( __src_leaves_next syms cg src ptr stay ) ( mem_udrop_param_moved syms src ) }
         }
         ^ v
     } {}
@@ -69788,6 +69789,10 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         ( __nc_copy_die_of syms ( nurl_str_cat `?` ( nurl_sym_get2 syms ptr `__bname` ) ) ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) )
     } {}
     : b __many ( __alias_many syms ptr )
+    // (A cursor that hands on a handle of its own leaves its sources theirs:
+    // __ud_shares.)
+    : b __sh && && ! __settled ! __copied1 && != 0 ( nurl_sym_len2 syms ptr `__alias` ) ( __ud_shares syms ptr )
+    : ~ s __stay ? __sh ( __or_i1 cg __cp ( mem_cursor_own0 syms cg ptr ) ) ( nurl_str_cat __cp `` )
     : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
     ~ != 0 ( nurl_str_len rest ) {
         : s src ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -69818,7 +69823,11 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         // gives it up, as where a `sink` takes it, mem_udrop_alias_move_own.)
         // (…and one it reaches by way of a binding that borrows from it, where
         // the route copies what it lends: what was copied stays. __lent_via)
-        ? || || __settled __copied1 ( __part_of_src syms ptr src ) {} { ? || || __pcall __many && != 0 ( nurl_str_len __cp ) ( __lent_via syms ptr src ) { ( __src_leaves_by_identity syms cg src ptr __cp ) } { ( mem_alias_src_leaves syms cg src ptr __cp ) } }
+        ? || || __settled __copied1 ( __part_of_src syms ptr src ) {} {
+            : s __f0 ? __sh ( mem_udrop_flag_get syms cg src ) ``
+            ? || || __pcall __many && != 0 ( nurl_str_len __cp ) ( __lent_via syms ptr src ) { ( __src_leaves_by_identity syms cg src ptr __stay ) } { ( mem_alias_src_leaves syms cg src ptr __stay ) }
+            ? __sh { = __stay ( __or_i1 cg __stay ( __and_not cg __f0 ( mem_udrop_flag_get syms cg src ) ) ) } {}
+        }
     }
 }
 
@@ -70116,6 +70125,21 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     }
     ^ acc
 }
+
+// …where `ptr` is over several sources, asked one after the other with what the
+// last one answered: one of them gives its value up. Two that hold handles of
+// one block hold the same key, and the second keeps its own.
+@ __src_leaves_next i syms i cg s src s ptr s stay → s {
+    : b sh ( __ud_shares syms ptr )
+    : s was ? sh ( mem_udrop_flag_get syms cg src ) ``
+    ( __src_leaves_by_identity syms cg src ptr stay )
+    ? ! sh { ^ ( nurl_str_cat stay `` ) } {}
+    ^ ( __or_i1 cg stay ( __and_not cg was ( mem_udrop_flag_get syms cg src ) ) )
+}
+
+// Can the slot `ptr` hold a handle of its own on the block another slot holds,
+// an `Rc`? The identity key is one for both: its flag tells.
+@ __ud_shares i syms s ptr → b { ^ ( __holds_share ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) ) }
 
 // `src` stops owning its value where `ptr` holds that very value, told by
 // the identity key __own_by_identity reads (mem_ud_ident_key: an option or
@@ -140336,7 +140360,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
     ~ != 0 ( nurl_str_len al ) {
         : s w ( str_first_word al ) = al ( str_skip_word al )
-        ? ( __part_src syms ptr w ) {} { ( __src_leaves_by_identity syms cg w ptr nk ) }
+        ? ( __part_src syms ptr w ) {} { = nk ( __src_leaves_next syms cg w ptr nk ) }
     }
     ^ T
 }
@@ -143143,10 +143167,11 @@ unsafe @ __jpb_note i cg s up s bit → v {
             : s aid ? && | == 0 g_jpb_on ! ( __clone_supported ty syms ) ( __alias_param_reg syms up ) ( __own_by_identity syms cg up T -1 ) ``
             : s pr ? != 0 ( nurl_str_len aid ) aid ( mem_udrop_flag_get syms cg up )
             ? != 0 ( nurl_str_len aid ) {
+                : ~ s pown ? ( __ud_shares syms up ) ( mem_cursor_own0 syms cg up ) ``
                 : ~ s pal ( nurl_sym_get2 syms up `__alias` )
                 ~ != 0 ( nurl_str_len pal ) {
                     : s w ( str_first_word pal ) = pal ( str_skip_word pal )
-                    ? ( nurl_sym_has_word syms `__user_drops__` w ) { ( __src_leaves_by_identity syms cg w up `` ) } {}
+                    ? ( nurl_sym_has_word syms `__user_drops__` w ) { = pown ( __src_leaves_next syms cg w up pown ) } {}
                 }
             } {}
             ? && != 0 g_jpb_on ( __clone_supported ty syms ) { ( __jpb_note cg up `-` ) } {}
@@ -143182,7 +143207,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
             // is the one's or the other's, AGORA-1807.)
             : s __aid ? || | != 0 ( nurl_sym_len2 syms retid `__mutable` ) != 0 ( nurl_str_len ( __call_owned_by syms up ) ) ( __pay_of_lent_opt syms up ) ( __own_by_identity syms cg up T keep ) ``
             ? != 0 ( nurl_str_len __aid ) {
-                : s __iown ? ( __mlent_ever syms up ) ( mem_cursor_own0 syms cg up ) ``
+                : ~ s __iown ? || ( __mlent_ever syms up ) ( __ud_shares syms up ) ( mem_cursor_own0 syms cg up ) ``
                 ( mem_udrop_flag_set syms cg up `0` )
                 ? & != 0 g_jpb_on == hjd 0 { ( __jpb_note cg up __aid ) } {}
                 ( mem_udrop_optparam_taken syms up )
@@ -143196,7 +143221,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
                     } {}
                     ? | ( __part_src syms up iw ) ( __src_stays syms up iw keep ) {} {
                         ? | | & == 0 ( nurl_sym_len2 syms iw `__pname` ) == 0 ( nurl_sym_len2 syms iw `__optparam` ) ( __param_owned_slot syms iw ) ( nurl_sym_has_word syms `__user_drops__` iw )
-                        { ( __src_leaves_by_identity syms cg iw up __iown ) } { ( mem_udrop_flag_set syms cg iw `0` ) }
+                        { = __iown ( __src_leaves_next syms cg iw up __iown ) } { ( mem_udrop_flag_set syms cg iw `0` ) }
                         ( mem_udrop_param_moved syms iw )
                     }
                 }
