@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_pick_without_a_copy_taken.nu:17:5: error: 'eat' takes a borrowed value that cannot be copied. What is picked here stays with 'a' and 'b'. Give it a name first, ': !Res i picked ? …', and use 'picked' in its place: a binding takes over the value that it is given.
+    ?? ? > ( nurl_argc ) 1 { a } { b } { T v → { ( eat v ) } F _ → {} }
+    ^
+  note: the value here is borrowed (its owner keeps it), and where it goes needs a value of its own: a borrowed value is copied there, but its type has no copy (docs/MEMORY.md §7.6)
+error: compilation aborted — 1 ownership violation (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)
