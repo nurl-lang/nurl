@@ -34717,6 +34717,21 @@ unsafe @ eng_byte s w i k → i {
     ^ ! known
 }
 
+// Effect `eff` on what every shared handle in a value of type `t` shares, onto
+// `regions`, but where two threads may use the shares at once (eng_buffers).
+@ __derive_shared_in i t i eff i regions → v {
+    : i shs ( wv_new )
+    ( et_shared_in t shs )
+    : ~ i q 0
+    ~ < q ( wv_len shs ) {
+        : i sh ( wv_at shs q )
+        : i r ( tp4 sh 0 eff 0 )
+        ? ! | | ( et_flag sh ETF_ARC ) ( et_flag sh ETF_TSHARE ) ( __wv_has regions r ) { ( wv_push regions r ) } {}
+        = q + q 1
+    }
+    ( wv_drop shs )
+}
+
 // A summary's effect on parameter `k`, of type `pty`, as the walk says it: of
 // the parameter as a whole, whichever of its buffers it is. A parameter that
 // is a buffer's owner is that one. A struct, an option or an enum has none of
@@ -34740,8 +34755,10 @@ unsafe @ eng_byte s w i k → i {
         : i bt ( eng_ty_at pty bp )
         ? ( et_flag bt ETF_SHARED ) { ? >= regions 0 { ( wv_push regions ( tp4 bt 0 eff 0 ) ) } {} } {
             ? ( et_owns_block bt ) { ( wv_push effects ( tp3 k ? elems ( ep_child bp EE_STAR ) bp eff ) ) } {
-                // (anything it holds: eff_at)
+                // (anything it holds: eff_at - and what a handle in it
+                // shares, every share's)
                 ( wv_push effects ( tp3 k bp EF_DROP ) )
+                ? >= regions 0 { ( __derive_shared_in bt ? == eff EF_REALLOC EF_DROP eff regions ) } {}
             }
         }
         = b + b 1
