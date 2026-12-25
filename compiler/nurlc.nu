@@ -8420,6 +8420,36 @@ unsafe @ __arg_param_lend_root i syms → s {
     ^ ( __roots_have_lend_chain syms roots0 )
 }
 
+// What says that `name` is a payload of an enum of the function being compiled,
+// or another name of one: gone.
+@ __payload_marks_forget i syms s name → v {
+    ? != 0 ( nurl_sym_len2 syms name `__enum_pl` ) { ( nurl_sym_def syms ( nurl_str_cat name `__enum_pl` ) `` ) } {}
+    ? != 0 ( nurl_sym_len2 syms name `__ekeep_tmp` ) { ( nurl_sym_def syms ( nurl_str_cat name `__ekeep_tmp` ) `` ) } {}
+    ? != 0 ( nurl_sym_len2 syms name `__etake` ) { ( nurl_sym_def syms ( nurl_str_cat name `__etake` ) `` ) } {}
+    ? != 0 ( nurl_sym_len2 syms name `__etake_of` ) { ( nurl_sym_def syms ( nurl_str_cat name `__etake_of` ) `` ) } {}
+    ? != 0 ( nurl_sym_len2 syms name `__etake_ofm` ) { ( nurl_sym_def syms ( nurl_str_cat name `__etake_ofm` ) `` ) } {}
+}
+
+// The payloads bound where a closure stands are the enclosing function's to
+// release with their enum, by a flag that is a register of that function. In
+// the closure's body, a function of its own, they are no payloads: a capture is
+// the env's, by whatever name it was captured and wherever that name leads
+// (`: ?String z a`, a the payload). Their names, for the body to begin with.
+@ __epl_name_note i syms s name → v {
+    : s had ( nurl_sym_get syms `__epl_names__` )
+    ( nurl_sym_def syms `__epl_names__` ? == 0 ( nurl_str_len had ) ( nurl_str_cat name `` ) ( nurl_str_cat3 had ` ` name ) )
+}
+
+@ __epl_names_end i body_syms → v {
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get body_syms `__epl_names__` ) `` )
+    ? == 0 ( nurl_str_len rest ) { ^ } {}
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ( __payload_marks_forget body_syms w )
+    }
+    ( nurl_sym_def body_syms `__epl_names__` `` )
+}
+
 // Is `nm` a `??` payload of an enum this frame releases on the way out —
 // owned (a take record, mem_enum_take_note) or kept whole
 // (__payload_lent_of_frame) — or such a payload under another name? A call
@@ -63824,7 +63854,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                 } {}
                 // (An enum's payload: lent by the enum, h231.)
                 ( nurl_sym_def syms ( nurl_str_cat pv0 `__enum_pl` ) ? pt0_is_opt_bool `` `1` )
-                ? ! pt0_is_opt_bool { = g_epl_n + g_epl_n 1 } {}
+                ? ! pt0_is_opt_bool { = g_epl_n + g_epl_n 1 ( __epl_name_note syms pv0 ) } {}
                 // (…and on its slot: a field read out of it is known by the
                 // slot, __fsrc, agora #559.)
                 ( nurl_sym_def syms ( nurl_str_cat vp0 `__enum_plp` ) ? pt0_is_opt_bool `` `1` )
@@ -64099,6 +64129,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                 ( nurl_sym_def syms ( nurl_str_cat pv1 `__ptr` ) vp1 )
                 ( nurl_sym_def syms ( nurl_str_cat pv1 `__enum_pl` ) `1` )
                 = g_epl_n + g_epl_n 1
+                ( __epl_name_note syms pv1 )
                 ( nurl_sym_def syms ( nurl_str_cat vp1 `__enum_plp` ) `1` )
                 ( mem_note_plend syms pv1 match_first_tt __arm_var __m_ser )
                 ( mem_note_plroot syms pv1 __arm_root )
@@ -64137,6 +64168,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                 ( nurl_sym_def syms ( nurl_str_cat pv2 `__ptr` ) vp2 )
                 ( nurl_sym_def syms ( nurl_str_cat pv2 `__enum_pl` ) `1` )
                 = g_epl_n + g_epl_n 1
+                ( __epl_name_note syms pv2 )
                 ( nurl_sym_def syms ( nurl_str_cat vp2 `__enum_plp` ) `1` )
                 ( mem_note_plend syms pv2 match_first_tt __arm_var __m_ser )
                 ( mem_note_plroot syms pv2 __arm_root )
@@ -74798,6 +74830,7 @@ unsafe @ __jt_reg i cg → s {
 @ mem_enum_take_note i syms s pv i reg i pidx s pt s ety → v {
     ? ! ( __payload_needs_drop pt syms ) { ^ v } {}
     = g_etake_n + g_etake_n 1
+    ( __epl_name_note syms pv )
     ( nurl_sym_def syms ( nurl_str_cat pv `__etakedp` ) ( nurl_str_int ( nurl_sym_depth syms ) ) )
     ( nurl_sym_def syms ( nurl_str_cat pv `__etake` ) ( nurl_str_cat4 ( nurl_str_cat `%r` ( nurl_str_int - reg 1 ) ) ` ` ( nurl_str_int + pidx 1 ) ( nurl_str_cat4 ` ` ( nurl_str_int ( enum_payload_storage pt syms ) ) ` ` ety ) ) )
 }
@@ -107199,6 +107232,7 @@ unsafe @ __agg_shape_clash s vty s dty → b {
     // (An enum's payload: lent by the enum, h231.)
     ( nurl_sym_def syms ( nurl_str_cat pvi `__enum_pl` ) `1` )
     = g_epl_n + g_epl_n 1
+    ( __epl_name_note syms pvi )
     ( nurl_sym_def syms ( nurl_str_cat vpi `__enum_plp` ) `1` )
     ? != 0 g_auto_drop_strings
     { : s akey ( nurl_str_cat `drop##` pti )
@@ -115693,6 +115727,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     // last emitted), which clang rejects as `use of undefined value`.
     ( nurl_sym_def body_syms `__cur_lbl__` `entry` )
     ( nurl_sym_def body_syms `__clo_cap_ptrs__` `` )
+    ( __epl_names_end body_syms )
     // (The literal whose body this is: what a closure it hands back does is
     // recorded under it, `lr#`, __clo_note_ret_effs; agora #838.)
     ( nurl_sym_def body_syms `__clo_self__` closure_fn_name )
@@ -116119,6 +116154,9 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
             // slot through a register the body has not got. Agora #463.)
             ( nurl_sym_def body_syms ( nurl_str_cat cap_name `__vget` ) `` )
             ( nurl_sym_def body_syms ( nurl_str_cat cap_name `__vgetl` ) `` )
+            // (…and another name of a payload, `: ?String z a`: a capture, as
+            // the payload itself is, __epl_names_end. AGORA-1881.)
+            ( __payload_marks_forget body_syms cap_name )
             ( nurl_sym_def body_syms ( nurl_str_cat cap_name `__iocap` ) ? cap_io `1` `` )
             ( __join_marks_forget body_syms cap_name )
             ? cap_io {
