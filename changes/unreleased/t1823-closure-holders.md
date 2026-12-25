@@ -14,3 +14,6 @@
   there** (AGORA-1823), as a Vec is; what it was lent from was released twice.
 - **A call's result that owns something and holds a view**, given at once to a
   call that may hand it back, is released where it is not (AGORA-1695).
+- **An option's `F` beside a parameter in a returned literal gives nothing away**
+  (AGORA-1823): `^ @ W { t @ ?String { F } }` lends `t`, as the code always did;
+  the ownership check took the argument for given away and refused its next use.

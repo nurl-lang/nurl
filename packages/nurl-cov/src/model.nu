@@ -21,6 +21,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/fs.nu`
+$ `stdlib/std/hashmap.nu`
 $ `gcov.nu`
 $ `lines.nu`
 $ `stdlib/std/arc.nu`
@@ -44,6 +45,11 @@ $ `stdlib/core/slice.nu`
     ( Vec i ) count  // indexed by line number: executions
     ( Vec i ) branches  // stride CBR_W
     ( Vec CovFn ) funcs
+    // Where each lies, so that folding an object in takes time in proportion to
+    // the object: line << 32 | ordinal → its row's place in `branches`, and
+    // `<line> <name>` → its place in `funcs`.
+    ( HashMap i i ) branch_at
+    ( HashMap String i ) func_at
 }
 
 : Cov {
@@ -111,6 +117,8 @@ $ `stdlib/core/slice.nu`
         ( vec_new [i] )
         ( vec_new [i] )
         ( vec_new [CovFn] )
+        ( map_new [i i] )
+        ( map_new [String i] )
     } )
     ^ n
 }
@@ -161,23 +169,24 @@ $ `stdlib/core/slice.nu`
     ~ < k n {
         : i l ( linetab_br_at t k LBR_LINE )
         ? != l line { = line l = idx 0 } {}
-        ( __cov_branch_add . f branches l idx
+        ( __cov_branch_add f l idx
         ( linetab_br_at t k LBR_COUNT ) )
         = idx + idx 1
         = k + k 1
     }
 }
 
-@ __cov_branch_add ( Vec i ) br i line i idx i count → v {
-    : i n ( vec_len [i] br )
-    : ~ i k 0
-    ~ < k n {
-        ? & == line ( __cov_at br + k CBR_LINE ) == idx ( __cov_at br + k CBR_IDX ) {
-            ( vec_set [i] br + k CBR_COUNT + count ( __cov_at br + k CBR_COUNT ) )
+@ __cov_branch_add CovFile f i line i idx i count → v {
+    : ( Vec i ) br . f branches
+    : i key | << line 32 idx
+    ?? ( map_get [i i] . f branch_at key \ i x → i { ^ ( hash_int x ) } \ i a i b → b { ^ == a b } ) {
+        T k → {
+            ( vec_put [i] br + k CBR_COUNT + count ( vec_at [i] br + k CBR_COUNT ) )
             ^ v
-        } {}
-        = k + k CBR_W
+        }
+        F _ → {}
     }
+    : ?i _new ( map_set [i i] . f branch_at key ( vec_len [i] br ) \ i x → i { ^ ( hash_int x ) } \ i a i b → b { ^ == a b } )
     ( vec_push [i] br line )
     ( vec_push [i] br idx )
     ( vec_push [i] br count )
@@ -191,29 +200,29 @@ $ `stdlib/core/slice.nu`
         : i line ( linetab_fn_at t k LFN_LINE )
         : i fi ( linetab_fn_at t k LFN_FN )
         ? > ( gcov_fn_nblocks o fi ) 0 {
-            ( __cov_fn_add . f funcs ( gcov_fn_name o fi ) line
+            ( __cov_fn_add f ( gcov_fn_name o fi ) line
             ( gcov_block_count o fi 0 ) )
         } {}
         = k + k 1
     }
 }
 
-@ __cov_fn_add ( Vec CovFn ) funcs s name i line i called → v {
-    : i n ( vec_len [CovFn] funcs )
-    : ~ i k 0
-    ~ < k n {
-        ?? ( vec_get [CovFn] funcs k ) {
-            T e → ? & == . e line line
-            != 0 ( nurl_str_eq ( string_data . e name ) name ) {
-                ( vec_set [CovFn] funcs k
-                @ CovFn { . e name line + . e called called } )
-                ^ v
-            } {}
-            F _ → {}
+@ __cov_fn_add CovFile f s name i line i called → v {
+    : String key ( string_new )
+    ( string_push_int key line )
+    ( string_push_char key 32 )
+    ( string_push_str key name )
+    ?? ( map_get [String i] . f func_at key \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+        T k → {
+            : CovFn e ( vec_at [CovFn] . f funcs k )
+            ( vec_put [CovFn] . f funcs k @ CovFn { ( string_from name ) line + . e called called } )
+            ^ v
         }
-        = k + k 1
+        F _ → {}
     }
-    ( vec_push [CovFn] funcs @ CovFn { ( string_from name ) line called } )
+    : ?i _new ( map_set [String i] . f func_at key ( vec_len [CovFn] . f funcs )
+    \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+    ( vec_push [CovFn] . f funcs @ CovFn { ( string_from name ) line called } )
 }
 
 // ── Dropping files out of the picture ────────────────────────────

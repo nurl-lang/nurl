@@ -1,10 +1,10 @@
 [package]
 name = "otel"
-version = "0.1.1"
+version = "0.1.2"
 nurl-version = "0.106.0"
 description = "OpenTelemetry for NURL: the SDK behind the standard library's tracing API. Spans go in batches to any OTLP backend over HTTP, with sampling, retries, a bounded queue that never holds the program up, and configuration by the standard OTEL_* environment variables. Libraries call the API in the standard library (stdlib/std/trace.nu) and need no part of this package; a program adds it in one line. Pure NURL. Requires NURL 0.106.0."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nurl-lang/nurl/tree/main/packages/otel"
 
 [dependencies]
-http-client = { path = "../http-client", version = "^0.3.11" }
+http-client = { path = "../http-client", version = "^0.3.12" }

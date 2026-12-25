@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.0] — 2026-12-25
+
+Requires NURL 0.105.0.
+
+### Added
+
+- `pg_listen` and `pg_wait`: notifications, heard on a connection of its own, also while nothing else happens. A lost connection is made again, and `PgMissed` says that notifications may have been missed, at the start too.
+
+### Changed
+
+- `LISTEN` as a query is refused on a session and in a transaction as well. What it would have brought was dropped in silence.
+
 ## [0.12.0] — 2026-12-24
 
 Requires NURL 0.105.0.

@@ -66,6 +66,10 @@
   parameter is: `? z { ( eat p ) … } {}  ^ ( vec_at [String] p 0 )`. It was
   refused ("hands back what a call lends out of a parameter it takes over on
   another path"), in some spellings only. A value with no copy is refused still.
+- **Less code for what is settled when the module is written** (AGORA-1577). A copy
+  whose condition is false on every path, because each arm of a join owns its value or
+  because a rule before it made the copy, is not in the module any more; the same for
+  an option and a result, whose copy is one call now.
 
 ### Added
 

@@ -70,7 +70,9 @@ chmod +x "$output"
         self.env = {**os.environ, 'PATH': f'{self.bin}:{os.environ["PATH"]}',
                     'CLANG': str(self.bin / 'clang'), 'NURL_SAN': '0',
                     'NURL_TEST_JOBS': '2', 'NURL_SAN_JOBS': '2',
-                    'NURL_COMPILE_TIMEOUT': '0.2', 'FAULT': 'reject',
+                    # (Long enough for a loaded machine to start the stand-in
+                    # compiler; the tests of a hang set their own, short.)
+                    'NURL_COMPILE_TIMEOUT': '5', 'FAULT': 'reject',
                     'NURL_COMPILER_STARTED': str(self.root / 'compiler-started'),
                     'XDG_CACHE_HOME': str(self.root / 'cache')}
         self.fixture('should_fail_probe', '@ main → i { ^ 0 }\n')
@@ -210,6 +212,7 @@ chmod +x "$output"
             for san in self.runners:
                 with self.subTest(fault=fault, san=san):
                     self.env['FAULT'] = fault
+                    self.env['NURL_COMPILE_TIMEOUT'] = '0.2' if fault == 'hang' else '5'
                     r = self.run_runner(san, 'should_fail_probe')
                     self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
 
@@ -217,6 +220,7 @@ chmod +x "$output"
         for fault in ('accept', 'crash', 'hang', 'error', 'worker'):
             with self.subTest(fault=fault):
                 self.env['FAULT'] = fault
+                self.env['NURL_COMPILE_TIMEOUT'] = '0.2' if fault == 'hang' else '5'
                 gold = self.tests / 'outputs/should_fail_probe.txt'
                 before = gold.read_bytes()
                 windows_gold = self.tests / 'outputs-windows/should_fail_probe.txt'

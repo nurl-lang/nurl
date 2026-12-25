@@ -1175,7 +1175,7 @@ $ `stdlib/std/source.nu`
 @ __nc_words_keep s file i line i col s msg → v {
     ? == 0 g_nc_words_t { = g_nc_words_t ( nurl_sym_new ) } {}
     ( nurl_sym_def g_nc_words_t ( nurl_str_int g_nc_words_n )
-    ( nurl_str_cat4 ( nurl_str_cat3 ( nurl_str_int line ) ` ` ( nurl_str_int col ) ) ( nurl_str_cat ` ` file ) `\n` msg ) )
+    ( nurl_str_cat4 ( nurl_str_cat3 ( nurl_str_int line ) ` ` ( nurl_str_int col ) ) ( nurl_str_cat ` ` ( __rec_file_back file ) ) `\n` msg ) )
     = g_nc_words_n + g_nc_words_n 1
 }
 
@@ -30901,9 +30901,9 @@ unsafe @ eng_byte s w i k → i {
             : i cown ? != cur 0 ( av_own cur ) OW_NONE
             : b fplain & & != fty ET_NONE ! ( et_is_view fty ) != ( et_kind fty ) EK_CLOSURE
             // (a literal nested in this one that lends the parameters it
-            // names whole is no value of its own, nor is an option that holds
-            // none)
-            ? & & & & & == cown OW_O == ( fv_kind ov ) VK_TEMP ! ( fx_has ov FX_TEMP_NONE ) & != fty ET_NONE ! ( et_is_view fty ) ( et_owning fty ) ! & != 0 ( wv_at g_fx_litp ov ) ! ( fx_has ov FX_LIT_MIXED ) { = owned_fresh T } {}
+            // names whole is no value of its own; nor is an option's `F`, which
+            // holds nothing, for codegen either)
+            ? & & & & == cown OW_O == ( fv_kind ov ) VK_TEMP & != fty ET_NONE ! ( et_is_view fty ) ( et_owning fty ) ! | ( fx_has ov FX_TEMP_NONE ) & != 0 ( wv_at g_fx_litp ov ) ! ( fx_has ov FX_LIT_MIXED ) { = owned_fresh T } {}
             // (…and a `sink` parameter named whole: the function's own, it
             // moves in, so the literal holds a value of its own beside the
             // `in` ones - nurlc's gen_agg_lit, AGORA-995)
@@ -36136,8 +36136,8 @@ unsafe @ eng_print_types → v {
 // The engine, on the module the walk just compiled: what it says goes
 // after the IR's own text. `eng verdict` is `runs-clean`, `rejected`, or
 // `skip` with the reason; `eng err` a finding (function, line, message).
-// Did the engine refuse line `line` of `file` for a lend that has no copy, or
-// that ends with the frame?
+// Did the engine refuse line `line` of `file` (by its own name, __rec_file_back)
+// for a lend that has no copy, or that ends with the frame?
 @ eng_refused_lend s file i line → b {
     : ~ i f 0
     ~ < f ( ef_n ) {
@@ -36146,7 +36146,7 @@ unsafe @ eng_print_types → v {
             : ~ i k 0
             ~ < k ( wv_len errs ) {
                 : i grp % ( wv_at errs + k 2 ) EG_ADVISED
-                ? && == ( wv_at errs k ) line && | | == grp EG_NOCOPY == grp EG_ESCAPE == grp EG_RETLEND ( seq ( eng_str ( ef_at f EF_FILE ) ) file ) { ^ T } {}
+                ? && == ( wv_at errs k ) line && | | == grp EG_NOCOPY == grp EG_ESCAPE == grp EG_RETLEND ( seq ( __rec_file_back ( eng_str ( ef_at f EF_FILE ) ) ) file ) { ^ T } {}
                 = k + k 4
             }
         } {}
@@ -137436,6 +137436,20 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // code; what a closure hands back is always its caller's own.
 @ __eng_says_returns → b { ^ & & != 0 g_eng_ans == 0 g_bck_closure_depth ! ( bck_unsafe_ctx ) }
 
+// The copy of an option or a result, on the runs `cond` says, as one call. (What a
+// return copies is settled at module end, and is mostly nothing: then the call goes,
+// __fold_value_line, and with it all that took the payload out and put it back.)
+@ __emit_cloneif_whole i cg s ty s val s cond → s {
+    ( nurl_sym_def g_impl_name_syms `fldcopy##` cond )
+    ( __clone_request ty )
+    : s c ( mem_lent_reg cg cond )
+    : s ll ( nurl_llty ty )
+    : s r ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = call ` ) ( nurl_print ll ) ( nurl_print ` @__nurl_cloneif_` ) ( nurl_print ( __drop_mangle ty ) )
+    ( nurl_print `(i1 ` ) ( nurl_print c ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `)\n` )
+    ^ r
+}
+
 // The last step of a `^` in safe code (AGORA-1577): what the engine says of
 // this site is done to `val`, whatever the rules before made of the way the
 // value is spelled. `bit`: their answer to "is it this function's to give"
@@ -137456,7 +137470,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
             ? ! ( seq bit `false` ) { = need ( __and_i1 cg need ( __not_i1 cg bit ) ) } {}
         } {}
         ? >= g_ret_cc 0 { = need ( __and_i1 cg need ( __not_i1 cg ( nurl_str_cat `%r` ( nurl_str_int g_ret_cc ) ) ) ) } {}
-        = out ( mem_emit_cloneif cg ty out need )
+        = out ? == 0 ( nurl_str_len ( __wrap_twin ty ) ) ( mem_emit_cloneif cg ty out need ) ( __emit_cloneif_whole cg ty out need )
         ? ! ( seq bit `true` ) { = own ? ( seq bit `false` ) ( nurl_str_cat need `` ) ( __or_i1 cg bit need ) } {}
     } {}
     // (What a join's arms or a binding's drop flag say of this run is so: the
@@ -149516,8 +149530,10 @@ unsafe @ __dce_print_range i from i to → v {
 // the writer folds them itself:
 //
 //   %rN = load i1, ptr @.__nurl_k.M          → the constant
-//   %rN = xor / and / or i1 A, B             → a constant, or A / B
+//   %rN = xor / and / or i1 A, B             → a constant, or A / B (a value
+//                                               and its negation; not not A)
 //   %rN = select i1 C, T A, T B              → A or B, once C is known
+//   %rN = phi i1 [ A, %L ], [ B, %M ], …     → a constant, where each is it
 //   %rN = call T @__nurl_cloneif[k|kr]_T(…) → its operand when no copy
 //                                               is made; a plain
 //                                               __nurl_cloneif_T when one is
@@ -149549,6 +149565,8 @@ unsafe @ __dce_print_range i from i to → v {
 // pending store not yet known to be live (same bits, 0 none; in a first
 // round, a store of an unknown value also carries its g_fold_dstores
 // entry + 1 from bit 3 up).
+// Of a register that is another's negation, words 4 and 5 are the byte range of
+// that one's name (4: + 1), and 3 is 0 (__fold_not).
 : ~ i g_fold_map 0
 : ~ i g_fold_cap 0
 : ~ i g_fold_touched 0
@@ -151418,6 +151436,49 @@ unsafe @ __fold_scan_line i ls i le → v {
     ? g_fold_dep { ( __fold_rec_line ls le ) } {}
 }
 
+// `%r = xor i1 X, 1`, X the text [a, b) of a register not known yet: `r` is not X
+// (words 4 and 5, which only a flag's register uses otherwise) - or Y, where X is
+// itself not Y.
+@ __fold_not i r i a i b → v {
+    : i x ( __fold_reg a b )
+    ? | < x 0 != g_fold_end b { ^ } {}
+    ? != 0 ( __fold_get x 3 ) { ^ } {}
+    : i of ( __fold_get x 4 )
+    ? != 0 of { ( __fold_set r 2 - of 1 ( __fold_get x 5 ) ) } {
+        ( __fold_put r 4 + a 1 )
+        ( __fold_put r 5 b )
+    }
+}
+
+// Is the register at [a, b) the negation of the one at [c, d)?
+@ __fold_is_not i a i b i c i d → b {
+    : i x ( __fold_reg a b )
+    ? | < x 0 != g_fold_end b { ^ F } {}
+    ? | != 0 ( __fold_get x 3 ) == 0 ( __fold_get x 4 ) { ^ F } {}
+    : i y ( __fold_reg - ( __fold_get x 4 ) 1 ( __fold_get x 5 ) )
+    : i z ( __fold_reg c d )
+    ^ & & >= y 0 == y z == g_fold_end d
+}
+
+// A join's bit, `[ A, %L ], [ B, %M ]` at `p`: the constant that every arm brings.
+// (`^ ? c ( mk ) ( mk )`: whose the value is, is known here and not where the arms
+// were compiled, and so is that the copy of what is not owned is none.)
+@ __fold_phi i r i p i le → v {
+    : ~ i at p
+    : ~ i all -1
+    ~ ( __fold_at at `[ ` 2 ) {
+        : i te ( __fold_tok_end + at 2 le )
+        ( __fold_operand + at 2 te T )
+        ? | != g_fold_k 1 & >= all 0 != all g_fold_x { ^ } {}
+        = all g_fold_x
+        : i x ( __fold_find te le ` ]` 2 1 )
+        ? < x 0 { ^ } {}
+        = at + + te x 2
+        ? ( __fold_at at `, ` 2 ) { = at + at 2 } {}
+    }
+    ? & >= all 0 == at le { ( __fold_set r 1 all 0 ) } {}
+}
+
 // The value of line [ls, le), from what is known of the registers it reads.
 unsafe @ __fold_value_line i ls i le → v {
     ? ! ( __fold_at ls `  %r` 4 ) { ^ v } {}
@@ -151451,7 +151512,10 @@ unsafe @ __fold_value_line i ls i le → v {
             : i val ? == op 1 ^^ ax bx ? == op 2 & ax bx | ax bx
             ( __fold_set r 1 val 0 ) ^ v
         } {}
-        ? == op 1 { ^ v } {}
+        ? == op 1 {
+            ? & & == ak 2 == bk 1 == bx 1 { ( __fold_not r ax ay ) } {}
+            ^ v
+        } {}
         // and / or with one constant: the absorbing value, or the other side.
         ? == ak 1 {
             ? == ax ? == op 2 0 1 { ( __fold_set r 1 ax 0 ) } { ( __fold_set r bk bx by ) }
@@ -151459,7 +151523,10 @@ unsafe @ __fold_value_line i ls i le → v {
         } {}
         ? == bk 1 {
             ? == bx ? == op 2 0 1 { ( __fold_set r 1 bx 0 ) } { ( __fold_set r ak ax ay ) }
+            ^ v
         } {}
+        // …and with the value's own negation: `false`, or `true`.
+        ? & & == ak 2 == bk 2 | ( __fold_is_not ax ay bx by ) ( __fold_is_not bx by ax ay ) { ( __fold_set r 1 ? == op 2 0 1 0 ) } {}
         ^ v
     } {}
     ? & == c0 115 ( __fold_at o `select i1 ` 10 ) {
@@ -151492,6 +151559,7 @@ unsafe @ __fold_value_line i ls i le → v {
         ( __fold_set r g_fold_k g_fold_x g_fold_y )
         ^ v
     } {}
+    ? & == c0 112 ( __fold_at o `phi i1 ` 7 ) { ( __fold_phi r + o 7 le ) ^ v } {}
     ? != c0 99 { ^ v } {}
     // Per-call ownership of a callee that answers statically: its constant.
     ? ( __fold_at o `call i1 @__nurl_ret_own(ptr @.__nurl_retdyn.` 44 ) {

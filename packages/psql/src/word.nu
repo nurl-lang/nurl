@@ -86,7 +86,7 @@ $ `err.nu`
 // What a statement does beyond its own answer, as its first words say: 0
 // nothing, 1 it begins, ends or divides a transaction, 2 it changes the session
 // (a setting, a channel, a cursor, a temporary table), 3 it is a COPY, whose
-// data does not come as an answer; -1 it is more than a query (CREATE, DO,
+// data does not come as an answer, 4 it is a LISTEN; -1 it is more than a query (CREATE, DO,
 // CALL, …), and may leave something in the session: it runs, and a pool clears
 // the connection after it.
 //
@@ -111,9 +111,10 @@ $ `err.nu`
     : s v ( string_data word )
     ? | | | ( _pg_same v `begin` ) ( _pg_same v `start` ) ( _pg_same v `commit` ) ( _pg_same v `end` ) { ^ 1 } {}
     ? | | | | ( _pg_same v `rollback` ) ( _pg_same v `abort` ) ( _pg_same v `savepoint` ) ( _pg_same v `release` ) ( _pg_same v `prepare` ) { ^ 1 } {}
-    ? | | | ( _pg_same v `set` ) ( _pg_same v `reset` ) ( _pg_same v `listen` ) ( _pg_same v `unlisten` ) { ^ 2 } {}
+    ? | | ( _pg_same v `set` ) ( _pg_same v `reset` ) ( _pg_same v `unlisten` ) { ^ 2 } {}
     ? | | | ( _pg_same v `discard` ) ( _pg_same v `declare` ) ( _pg_same v `deallocate` ) ( _pg_same v `load` ) { ^ 2 } {}
     ? ( _pg_same v `copy` ) { ^ 3 } {}
+    ? ( _pg_same v `listen` ) { ^ 4 } {}
     ? | ( _pg_same v `show` ) ( _pg_same v `table` ) { ^ 0 } {}
     ? ( _pg_same v `create` ) { ^ ? ( __pg_makes_temp b k ) 2 -1 } {}
     // (`(SELECT …)` begins with no word.)
@@ -122,10 +123,14 @@ $ `err.nu`
 
 // The error for a statement with that effect on a connection others use.
 @ _pg_not_here i effect → PgError {
-    ? == effect 3 { ^ ( _pg_no_copy ) } {}
+    ? >= effect 3 { ^ ( _pg_not_as_query effect ) } {}
     ^ ( pg_error_text # PgErrKind PgMisuse ? == effect 1
     `a transaction needs a connection of its own: take a session (pg_session) and use pg_transaction`
     `this statement changes the session for whoever uses the connection next: take one of your own (pg_session)` )
 }
 
-@ _pg_no_copy → PgError { ^ ( pg_error_text # PgErrKind PgMisuse `COPY does not run as a query: use pg_copy_rows, pg_copy_in or pg_copy_out` ) }
+@ _pg_not_as_query i effect → PgError { ^ ( pg_error_text # PgErrKind PgMisuse ( _pg_as_query effect ) ) }
+
+@ _pg_as_query i effect → s {
+    ^ ? == effect 3 `COPY does not run as a query: use pg_copy_rows, pg_copy_in or pg_copy_out` `nobody would hear the notifications here: use pg_listen`
+}
