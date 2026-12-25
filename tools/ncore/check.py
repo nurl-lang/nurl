@@ -713,6 +713,8 @@ class FnCheck:
         # binding given one whole - nurlc keeps an owner flag for it (the
         # engine's FX_JOIN_TEMP / FX_JOIN_VAR, eng_kept_lend; agora #887)
         self.join_temps = set()
+        self.pay_arms = set()  # joins' values, and bindings of them, that an arm gave one of tmp_pays by its name
+        self.tmp_pays = set()  # payloads with no copy of a program enum that a match keeps in a temporary
         self.join_vars = set()
         # A binding (`: T e`, not `: ~`) given a call's temporary whole, or
         # such a binding whole: nurlc keeps the call's per-call answer for it
@@ -2405,6 +2407,9 @@ class FnCheck:
         (Where an arm names a binding that borrows a value with no copy, what
         the join is bound to borrows it as well.)"""
         v = self.fn.vars[vid]
+        if self.tmp_pays and rv is not None and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and (
+                rv[1][1] in self.pay_arms or rv[1][1] in self.tmp_pays and vid in self.join_temps):
+            self.pay_arms.add(vid)
         if vid in self.join_temps and rv is not None and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]:
             s = self.fn.vars[rv[1][1]]
             if rv[1][1] in self.join_lent and s.ty is not None and not self.T.copyable(s.ty):
@@ -2451,6 +2456,24 @@ class FnCheck:
         return sorted(own | {self.loans[l][0] for l in av.loans
                              if l in self.loans and self.loans[l][1] == "handle" and not self.loans[l][0][1]
                              and not (isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l")})
+
+    def pays_go(self, st, vid, line):
+        """`vid`, a join's value or a binding of one, ends here or goes to
+        another holder.  An arm that names a payload with no copy of a match's
+        temporary takes it out of there, so on those runs the payload's name
+        ends with it (AGORA-1871)."""
+        av = st.vals.get(vid)
+        if vid not in self.pay_arms or av is None or av.own not in ("O", "L", "X"):
+            return
+        for a in self.selected(av):
+            x = a[0]
+            if (x != vid and x in self.tmp_pays and x in st.vals and st.vals[x].own == "O"
+                    # (…where no binding given the join's value holds it on)
+                    and not any(b != vid and w.own in ("O", "L") and b in self.pay_arms
+                                and (b in self.join_bound or b in self.join_lent)
+                                and a in self.selected(w) for b, w in st.vals.items() if w is not None)):
+                self.effect(st, a, "replace", line)
+                st.vals[x] = AV("X")
 
     def sink_pay(self, st, pl, takes=False):
         """Is `pl` a `sink` parameter that this function still has, named
@@ -2744,6 +2767,7 @@ class FnCheck:
         if self.join_lends(st, vid):
             self.err(line, f"{self.vname(vid)} borrows its value on some paths, and it cannot be copied")
         self.owners_given(st, vid, line)
+        self.pays_go(st, vid, line)
         return self.move_out(st, vid, line)
 
     def move_out(self, st, vid, line):
@@ -4831,6 +4855,8 @@ class FnCheck:
                 # (one the call took is moved already: what it held is in
                 # `avs`, AGORA-869)
                 took = k in cmoved
+                if not took:
+                    self.pays_go(st, ops[k][1], line)
                 moved = avs[k] if took else self.move_out(st, ops[k][1], line)
                 # (…and what it only borrowed on some path, `( f ? c a ( mk ) )`,
                 # the result borrows through this call: it selects no owner. But
@@ -8131,6 +8157,7 @@ class FnCheck:
                 continue
             if st.cop:
                 self.cop_release(st, vid, line)
+            self.pays_go(st, vid, line)
             if av.own in ("O", "X"):
                 vty = self.fn.vars[vid].ty
                 if av.held and vty is not None and vty[0] == "named" and vty[1] in getattr(self.prog, "udrop", ()):
@@ -8293,6 +8320,9 @@ class FnCheck:
                     sty = self.ty_of_place((sop[1], tuple(sop[2])))
                     if sty is not None and sty[0] == "named" and sty[1] in self.prog.enums:
                         self.enum_lent.add(vid)
+                        if (self.fn.vars[sop[1]].kind == "temp" and not sop[2] and v.ty is not None
+                                and self.T.owns_handle(v.ty) and not self.T.copyable(v.ty)):
+                            self.tmp_pays.add(vid)
                     # (…and an option's payload, the option kept by a binding,
                     # a parameter or a field, or a temporary that holds a lend
                     # - `vec_get`'s result: the arm works on a copy too. A
@@ -8966,6 +8996,12 @@ class FnCheck:
         if k == "eval":
             _, rv, ln = s
             self.rvalue(st, rv, ln, 99, None, "value")
+            if self.tmp_pays and rv[0] in ("call", "callind"):
+                # (nothing views the arguments after it, so codegen releases a
+                # join's value here, not at the statement's end)
+                for op in rv[2] if rv[0] == "call" else rv[1]:
+                    if op[0] == "v" and not op[2] and op[1] in self.join_temps:
+                        self.pays_go(st, op[1], ln)
             return st
         if k == "gstore":
             # a module global outlives every frame: it may hold no view of a
@@ -8979,6 +9015,7 @@ class FnCheck:
             _, vid, ln = s
             if st.cop:
                 self.cop_release(st, vid, ln)
+            self.pays_go(st, vid, ln)
             av = st.vals.get(vid)
             if av and av.own == "O":
                 self.run_dtor(st, (vid, ()), self.join_ty.get(vid, self.fn.vars[vid].ty), ln)
