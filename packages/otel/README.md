@@ -3,7 +3,8 @@
 One line, and a program's traces, metrics and logs go to any OpenTelemetry
 backend.
 
-**Status:** traces, metrics and logs over OTLP/HTTP protobuf; metrics for Prometheus. **Requires:** NURL 0.106.0 or later.
+**Status:** traces, metrics and logs over OTLP/HTTP (protobuf and JSON) and
+OTLP/gRPC; metrics for Prometheus. **Requires:** NURL 0.106.0 or later.
 
 ```toml
 [dependencies]
@@ -161,6 +162,36 @@ $ `stdlib/ext/http_telemetry.nu`
 ( http_telemetry_set t )
 ```
 
+## gRPC
+
+Calls of `packages/gRPC`, a client's and a server's, have a span and a duration
+too, by the conventions for gRPC, and take the trace along in their metadata. A
+server says where the work for a call is done, so that the spans made there are
+under the call's:
+
+```nurl params="GrpcServer server GrpcServerEvent event"
+$ `deps/grpc/src/grpc.nu`
+
+: RpcServing _s ( grpc_server_enter server . event stream_id )
+```
+
+## Baggage
+
+Names and values for every service a request passes, `stdlib/std/baggage.nu`:
+
+```nurl
+$ `stdlib/std/baggage.nu`
+
+: BaggageScope _b ( baggage_enter ( baggage_set ( baggage_current ) `shop.tenant` `acme` ) )
+```
+
+It is in no span, metric or log record unless you write it there. Everybody on
+the way reads it: keep secrets out of it. `trust_callers F` keeps a stranger's
+baggage out as it does his trace, and `OTEL_PROPAGATORS` says what goes to other
+services at all.
+
+## A protocol of your own
+
 For a protocol of your own, take the context from the caller's headers and
 hand it on with `stdlib/ext/http_trace.nu`:
 
@@ -180,7 +211,10 @@ The standard variables, read by `otel_start`:
 | `OTEL_SDK_DISABLED` | `false` |
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | the name given to `otel_start` |
 | `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | `otlp`; or `none` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`, `…_TRACES_ENDPOINT`, `…_METRICS_ENDPOINT`, `…_LOGS_ENDPOINT` | `http://localhost:4318` |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`, `…_TRACES_PROTOCOL` and so on | `http/protobuf`; or `http/json`, `grpc` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `…_TRACES_ENDPOINT` and so on | `http://localhost:4318`, for gRPC `http://localhost:4317` |
+| `OTEL_EXPORTER_OTLP_INSECURE` | `false`: a gRPC address without a scheme means TLS |
+| `OTEL_PROPAGATORS` | `tracecontext,baggage`; or one of them, or `none` |
 | `OTEL_EXPORTER_OTLP_HEADERS`, `…_TIMEOUT`, `…_COMPRESSION` | none, `10000` ms, `none` (or `gzip`) |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` |
 | `OTEL_BSP_*`, `OTEL_BLRP_*` | a queue of 2048 spans and one of 2048 log records, batches of 512, every 5 s and every 1 s |
@@ -249,14 +283,31 @@ python3 tests/test_logs.py
 ```
 
 ```bash
+python3 tests/test_json.py
+```
+
+```bash
+python3 tests/test_grpc.py
+```
+
+```bash
+python3 tests/test_rpc.py
+```
+
+```bash
+python3 tests/test_soak.py
+```
+
+```bash
 python3 tests/test_cost.py
 ```
 
 They decode what the package sends with OpenTelemetry's own protobuf bindings
 and compare it field by field, send it through an unmodified Collector, and
-put it before backends that refuse, hang, drip and lie. `test_http.py` runs one
+put it before backends that refuse, hang, drip and lie. `test_soak.py` tells
+thousands of things a second to one that comes and goes, and watches the memory. `test_http.py` runs one
 trace through a NURL service between services that use the official SDK for
-Python, thousands of requests at once. `test_metrics.py` runs random programs of
+Python, thousands of requests at once, and `test_rpc.py` does so over gRPC. `test_metrics.py` runs random programs of
 measurements here and in that SDK and compares every data point, and reads what
 Prometheus gets with Prometheus' own client. The last one counts the
 instructions and the allocations of a span, a measurement and a log record. `NURL` names the compiler to

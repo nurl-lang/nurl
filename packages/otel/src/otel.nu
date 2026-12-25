@@ -28,8 +28,10 @@
 // program.
 
 $ `stdlib/ext/http_telemetry.nu`
+$ `stdlib/ext/rpc_telemetry.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/at_end.nu`
+$ `stdlib/std/baggage.nu`
 $ `stdlib/std/log.nu`
 $ `stdlib/std/log_record.nu`
 $ `stdlib/std/time.nu`
@@ -53,7 +55,10 @@ $ `worker.nu`
 @ otel_start_with OtelConfig c → Otel {
     : ~ OtelSignals on @ OtelSignals { @ ?OtelPipe { F } @ ?OtelMetrics { F } @ ?OtelPipe { F } }
     ? ! . c disabled {
+        ( trace_propagate . c trace_crosses )
+        ( baggage_propagate . c baggage_crosses )
         ? ! ( http_telemetry_on ) { ( log_warn `otel: another listener has the HTTP servers and clients; their requests are neither traced nor measured` ) } {}
+        ? ! ( rpc_telemetry_on ) { ( log_warn `otel: another listener has the RPC servers and clients; their calls are neither traced nor measured` ) } {}
         ? ?? . c traces { OtelExporterNone → F _ → T } { = . on spans ( __started [OtelPipe] ( otel_spans_start c ) ) } {}
         ? ?? . c metrics { OtelExporterNone → F _ → T } { = . on metrics ( __started [OtelMetrics] ( otel_metrics_start c ) ) } {}
         ? ?? . c logs_exporter { OtelExporterNone → F _ → T } { = . on logs ( __started [OtelPipe] ( otel_logs_start c ) ) } {}

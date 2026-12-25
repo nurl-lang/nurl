@@ -8,6 +8,7 @@
 $ `metadata.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/ext/http2_server.nu`
+$ `stdlib/ext/rpc_watch.nu`
 
 : GrpcServerLimits {
     i max_message
@@ -40,6 +41,7 @@ $ `stdlib/ext/http2_server.nu`
     ( Vec Header ) trailers
     b finish_requested
     ( Vec Header ) request_trailers
+    RpcCall watched  // who hears of the call knows it by this
 }
 
 : GrpcServer {
@@ -336,6 +338,17 @@ $ `stdlib/ext/http2_server.nu`
     ^ @ !v GrpcError { T 0 }
 }
 
+// While what this returns lives, the code works for call `sid`: the spans it
+// makes are under the call's, what it asks others takes the call's trace
+// along, and the caller's baggage is the current one. One line where a
+// handler begins:
+//
+//   : RpcServing _s ( grpc_server_enter server . event stream_id )
+@ grpc_server_enter GrpcServer server i sid → RpcServing {
+    : i idx ( __grpc_server_index server sid )
+    ^ ? < idx 0 ( rpc_enter ( rpc_unwatched ) ) ( rpc_enter . ( __grpc_server_get . server calls idx ) watched )
+}
+
 // Success means the message was accepted. The caller keeps its input; the
 // server owns the encoded frame until all bytes have reached the peer.
 @ grpc_server_send inout GrpcServer server i sid ( Vec u ) message → !v GrpcError {
@@ -365,6 +378,7 @@ $ `stdlib/ext/http2_server.nu`
         ?? hr { T _ → {} F e → { ^ @ !v GrpcError { F e } } }
     } {}
     ( __grpc_call_finish server idx trailers )
+    ( grpc_call_over . ( __grpc_server_get . server calls idx ) watched . status code T )
     ^ ( grpc_server_flush server )
 }
 
@@ -419,6 +433,7 @@ $ `stdlib/ext/http2_server.nu`
         = . call outgoing_pos 0
         = . call output_finished T
         = . call cancelled T
+        ( grpc_call_over . call watched code T )
         ( __grpc_slot_put server idx call )
     } {}
     ^ @ !v GrpcError { T 0 }
@@ -499,7 +514,8 @@ $ `stdlib/ext/http2_server.nu`
         T decoder → {
             : GrpcServerCall call @ GrpcServerCall { sid ( string_from method ) decoder deadline_ns
                 . event end_stream F F F F ( __grpc_accept_gzip ( grpc_header_value headers `grpc-accept-encoding` ) )
-                GRPC_IDENTITY ( vec_new [u] ) 0 ( grpc_metadata_new ) F ( grpc_metadata_new ) }
+                GRPC_IDENTITY ( vec_new [u] ) 0 ( grpc_metadata_new ) F ( grpc_metadata_new )
+                ( rpc_called `grpc` ( grpc_method_name method ) ( string_from ( tcp_peer_addr . . server transport tcp ) ) metadata ) }
             ( vec_push [GrpcServerCall] . server calls call )
             ^ @ !GrpcServerEvent GrpcError { T @ GrpcServerEvent {
                     ( grpc_server_event_open ) sid ( string_from method ) metadata ( vec_new [u] ) GRPC_OK } }
@@ -591,6 +607,7 @@ $ `stdlib/ext/http2_server.nu`
         ? == kind ( h2_event_reset ) {
             : ~ GrpcServerCall reset ( __grpc_slot_take server idx )
             = . reset cancelled T
+            ( grpc_call_over . reset watched GRPC_CANCELLED T )
             ( __grpc_slot_put server idx reset )
             ^ @ !GrpcServerEvent GrpcError { T ( __grpc_server_event ( grpc_server_event_cancelled ) sid ( grpc_reset_status . event error_code ) ) }
         } {}

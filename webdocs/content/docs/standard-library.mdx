@@ -64,7 +64,7 @@ In `std/`: `hashmap.nu`, `dict.nu` (text keys, kept in insertion order), `set.nu
 ## Networking
 
 - In `std/`: `net.nu` (TCP), `udp.nu`, `dns.nu`, `unixsock.nu`, `url.nu`, `tls.nu`, `tls_server.nu`, `quic_*.nu`, and `net_sim.nu`, a simulated network for tests.
-- In `ext/`: `http.nu` (client), `http_server.nu` with `http_router.nu`, `http_middleware.nu`, `http_static.nu`, `http_multipart.nu`, `http_watch.nu` (who hears of a request), `http_telemetry.nu` (spans of them) and others, `http2_*.nu`, `http3_*.nu`, `websocket.nu`, `mqtt.nu`, `smtp.nu` and `acme.nu` (certificates from Let's Encrypt).
+- In `ext/`: `http.nu` (client), `http_server.nu` with `http_router.nu`, `http_middleware.nu`, `http_static.nu`, `http_multipart.nu`, `http_watch.nu` (who hears of a request), `http_telemetry.nu` (spans of them), `rpc_watch.nu` and `rpc_telemetry.nu` (the same for RPC calls) and others, `http2_*.nu`, `http3_*.nu`, `websocket.nu`, `mqtt.nu`, `smtp.nu` and `acme.nu` (certificates from Let's Encrypt).
 
 See [Networking](./networking.mdx).
 
@@ -85,7 +85,7 @@ The primitives are in `std/`: hashes (`hash.nu`, `hash_*.nu`), encryption, signa
 
 ## Diagnostics and dev tools
 
-`panic.nu` ([Error handling](./error-handling.mdx#panics)), `log.nu`, `log_record.nu` (a log record with typed attributes, for `otel` to send), `bench.nu` ([Testing and benchmarking](./testing-and-benchmarking.mdx)), `trace.nu` (spans in the style of OpenTelemetry; the package `otel` sends them to a server), `metric.nu` (counters, gauges and histograms; `otel` sends them, `ext/prometheus.nu` shows them to Prometheus), `at_end.nu` (runs code when the program ends) and `ext/nurldoc.nu`.
+`panic.nu` ([Error handling](./error-handling.mdx#panics)), `log.nu`, `log_record.nu` (a log record with typed attributes, for `otel` to send), `bench.nu` ([Testing and benchmarking](./testing-and-benchmarking.mdx)), `trace.nu` (spans in the style of OpenTelemetry; the package `otel` sends them to a server), `metric.nu` (counters, gauges and histograms; `otel` sends them, `ext/prometheus.nu` shows them to Prometheus), `baggage.nu` (names and values that go along with a request), `at_end.nu` (runs code when the program ends) and `ext/nurldoc.nu`.
 
 ## AI and MCP
 

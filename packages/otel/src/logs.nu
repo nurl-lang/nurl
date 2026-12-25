@@ -24,7 +24,7 @@ $ `queue.nu`
 // Records are kept from here on. (What the exporter itself has to say stays
 // here: sent to a backend in trouble, it would only be more trouble.)
 @ otel_logs_start OtelConfig c → ?OtelPipe {
-    ?? ( otel_pipe_start `log records` . c logs_to . c logs c ) {
+    ?? ( otel_pipe_start `log records` `Logs` . c logs_to . c logs c ) {
         T started → {
             : ~ OtelPipe p started
             : OtelQueue into ( mem_dup . p queue )

@@ -10,7 +10,7 @@ $ `sampler.nu`
 
 // Spans are recorded from here on.
 @ otel_spans_start OtelConfig c → ?OtelPipe {
-    ?? ( otel_pipe_start `spans` . c traces_to . c spans c ) {
+    ?? ( otel_pipe_start `spans` `Traces` . c traces_to . c spans c ) {
         T started → {
             : ~ OtelPipe p started
             : OtelQueue into ( mem_dup . p queue )
