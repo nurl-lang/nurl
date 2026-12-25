@@ -354,6 +354,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_agg_lit_last 0  // does the literal just built keep a field as a lend (g_agg_lit_lends, for the literal it is nested in)
 : ~ i g_agg_lit_copied 0  // the literal being built copied every field it was given lent, beside one of its own (CORE_VF_AGGCOPY, AGORA-1577)
 : ~ i g_alias_lends 0  // how many times a name handed on was a second name of a parameter, lent with it (mem_udrop_alias_lend)
+: ~ b g_ret_lit_lend F  // is the lend being noted a returned literal's (__ret_call_joins_lend)?
 : ~ i g_agg_lit_lends 0  // the literal being built keeps a field as the lend it is - no copy, the return answers per run (CORE_VF_AGGLEND, agora #907)
 : ~ i g_core_vb -1  // the temporary of the innermost value block open, -1 none: what is bound inside is that block's
 : ~ i g_core_vb_tail -1  // the operand a value block just ended stands for when it is a binding of its own (core_vblock_end), -1 none
@@ -7169,9 +7170,10 @@ unsafe @ nurl_cg_lbl i h s hint → s {
             ? ( __is_vec_get cn ) { ? == ai 0 { ( __record_param_idx syms `__fn_retpart__` r ) } {} }
             { ( __retfwd_note self ( nurl_str_cat4 cn `:` ( nurl_str_int ai ) ( nurl_str_cat `:` ( nurl_str_int pi ) ) ) ) }
         } {
-            // (…or a second name of one, `: String u o  ^ @ ?String { T ( pick
-            // c u ) }`: the parameters it is a cursor over.)
-            : ~ s al ? || == 0 ( nurl_str_len up ) != 0 ( nurl_str_starts cn `vec_get` ) `` ( nurl_sym_get2 syms up `__alias` )
+            // (…or, in a returned literal, a second name of one, `: String u o
+            // ^ @ ?String { T ( pick c u ) }`: the parameters it is a cursor
+            // over. `^ ( pick c u )` has them from its value, gen_ret.)
+            : ~ s al ? || || ! g_ret_lit_lend == 0 ( nurl_str_len up ) != 0 ( nurl_str_starts cn `vec_get` ) `` ( nurl_sym_get2 syms up `__alias` )
             ~ != 0 ( nurl_str_len al ) {
                 : s w ( str_first_word al ) = al ( str_skip_word al )
                 : s wp ( nurl_sym_get2 syms w `__pname` )
@@ -8134,7 +8136,8 @@ unsafe @ __arg_param_lend_root i syms → s {
     ? | | ( seq lo `-` ) == 0 ( nurl_str_len up ) != 0 ( nurl_str_len ( str_skip_word ( str_skip_word ( str_skip_word h ) ) ) ) { ^ ( nurl_str_cat `` `` ) } {}
     // (An element of a local slice that went through two calls, `^ ( id ( id .
     // xs i ) )`, is part of that local, not the local.)
-    ? ! ( seq ( nurl_llty ( __udty_val ( nurl_sym_get2 syms up `__udty` ) ) ) ( nurl_llty ( nurl_get_last_type ) ) ) { ^ ( nurl_str_cat `` `` ) } {}
+    : s lty ( nurl_llty ( __udty_val ( nurl_sym_get2 syms up `__udty` ) ) )
+    ? && ( mem_is_slice_ty lty ) ! ( seq lty ( nurl_llty ( nurl_get_last_type ) ) ) { ^ ( nurl_str_cat `` `` ) } {}
     // (Whether the call lent on this run is its own answer: the per-call bit
     // a result that has one carries (mem_capture_hown), else the callee's
     // module-end one — it lends on every run, and answers per call on none.
@@ -13759,18 +13762,6 @@ inline @ core_pop → i {
         = g_core_tmp_n - g_core_tmp_n 1
         ( core_w CO_DROP ) ( core_w ( __ct_get CT_TMPS g_core_tmp_n ) )
     }
-}
-
-// A literal of type `ty` that is a statement by itself: it takes over what it
-// was given by name, as one a binding is made with does, and is released where
-// it stands. As its value the bare operand would lend those names back.
-@ core_discard_literal s ty → v {
-    ? != 1 g_core_live { ^ } {}
-    : i op ( core_pop )
-    : i vid ( core_var_new `a literal nothing takes` ty 1 0 g_core_line )
-    ( core_w CO_LET ) ( core_w vid ) ( core_w RV_USE ) ( core_w op )
-    ( core_w CO_DROP ) ( core_w vid )
-    ( core_push 0 )
 }
 
 // `name` is bound to variable `vid` in the scope `syms` is in. The mark
@@ -44466,14 +44457,13 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
             ( mem_drop_value_field syms cg sty val tok )
         } }
     {}
-    // …and one of any other type that owns something, whole: what a call, a
-    // join or a literal made and nothing took is released here.
+    // …and one of any other type that owns something, whole: what a call or a
+    // join made and nothing took is released here.
     : s dty ( nurl_get_last_type )
     // (A bare block has said it above: what it did not hand up is the code
     // around it's.)
     : s bit ? == tt TT_LBRACE `` ( mem_value_own syms cg val tt dty )
     ? != 0 ( nurl_str_len bit ) {
-        ? ( __tt_makes tt ) { ( core_discard_literal dty ) } {}
         ( mem_release_value syms cg dty val bit )
     } {}
     : s env ( __clo_temp_owner syms val )
@@ -137829,7 +137819,9 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // parameter an arm names, by its own name or a second one (`: String u o`),
 // may be what goes back.
 @ __ret_call_joins_lend i syms → v {
+    = g_ret_lit_lend T
     ( mem_ret_param_lend_via syms ( nurl_sym_get syms `__last_call_lend_key__` ) ? != 0 ( nurl_str_len g_call_proots ) ( nurl_str_cat g_call_proots `` ) ? != 0 ( nurl_str_len g_call_roots ) ( nurl_str_cat g_call_roots `` ) ( nurl_sym_get syms `__last_call_args__` ) )
+    = g_ret_lit_lend F
     : ~ s rest ( nurl_sym_get syms `__last_call_join_phi__` )
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
