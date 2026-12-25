@@ -3917,17 +3917,17 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # main releases a raw text vec_at_loc hands over at run time via select on
 # nurl_ret_owned_get through a non-escaping shuttle alloca, AGORA-1209,
 # which an immutable raw alias's slot is too, AGORA-1254)
-# (AGORA-1573) …and slice_handed_back_joined_and_taken_over's pick, whose
-# join nurlc releases by a bit it reads at run time: the 13th; (AGORA-1618)
-# payload_taken_over_by_the_call_it_is_handed_to's main, results whose
-# payload an arm takes, in slots with no drop flag: the 14th; (AGORA-1644)
-# payload_handed_back_or_up_by_its_arm's three functions, the same: the 17th;
+# (AGORA-1618) payload_taken_over_by_the_call_it_is_handed_to's main, results
+# whose payload an arm takes, in slots with no drop flag: the 13th; (AGORA-1644)
+# payload_handed_back_or_up_by_its_arm's three functions, the same: the 16th;
 # (AGORA-1644) closure_reads_a_borrowed_parameter's two closures, whose slot
-# for a capture the environment lends has no drop flag: the 19th
-assert own_unsup <= 19, f"expected <= 19 unsupported own functions, got {own_unsup}"
+# for a capture the environment lends has no drop flag: the 18th
+assert own_unsup <= 18, f"expected <= 18 unsupported own functions, got {own_unsup}"
+# (AGORA-1573) slice_handed_back_joined_and_taken_over's pick hands over one of
+# two slices, each its own on every run: no drop is decided at run time
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
 u1573 = [(f["name"], f["binary_reason"]) for f in s1573["coverage"]["functions"] if f["binary"] != "proved-path-model"]
-assert u1573 == [("pick", "__nurl_fn.pick: a drop decided at run time")], f"slice_handed_back_joined_and_taken_over: {u1573}"
+assert u1573 == [], f"slice_handed_back_joined_and_taken_over: {u1573}"
 # (AGORA-1280) owner_declared_before_its_value's pick hands back its join,
 # the phi of its arms' fresh values, which nurlc notes: proved-path-model
 o1280 = json.load(open(os.path.join(root, "owner_declared_before_its_value", "owner_declared_before_its_value.cert", "manifest.json"), encoding="utf-8"))
@@ -3940,7 +3940,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=19 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=18 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean

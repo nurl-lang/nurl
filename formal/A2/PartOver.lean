@@ -14,7 +14,7 @@ public import A2.HandOverAny
 
   - `close_typed`: a struct taken apart, changed inside and put together again
     is the struct, live and whole, whatever was done inside, as long as both
-    components are there again at the end;
+    components are there again at the end, neither a view of the other;
   - `partOver_typed`: so a part at any path is given a new value while any
     number of names read its old one. Every reader reads on in the cell, the
     struct owns its new value whole, and a binding that depends on none of the
