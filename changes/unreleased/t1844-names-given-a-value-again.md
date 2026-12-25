@@ -31,6 +31,9 @@
   two parameters given away so is refused: no flag says which it was.
   `: ~ H v a : H z v`, z given away by a closure, stopped the program the same
   way.
+- **A closure given back to its name is not released** (AGORA-1844).
+  `: ~ ( @ i ) v a  = v a`, or `= v { a }`: v had the environment of a already,
+  and the store released it as the old one. Calling either read freed memory.
 - **A parameter in a literal goes only where the literal goes** (AGORA-1844).
   `( rd @ B { a 1 } )`, a a parameter with no copy and `rd` a function that only
   reads: a temporary that the caller passed for a was released by nobody.

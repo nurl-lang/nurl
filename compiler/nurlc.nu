@@ -103588,10 +103588,11 @@ unsafe @ gen_assign i lex i syms i cg → v {
                 ? != 0 ( nurl_str_len __asn_slot ) ( mem_clo_owner_of syms cg bck_rhs_val ) ``
                 ? ( mem_clo_in_list syms name ) {
                     // (…and one that had given this binding its env before,
-                    // `: ~ ( @ i ) v a  = v a`, owns none to give: the
-                    // binding keeps the env it has. Released, it was called
-                    // through both names afterwards, AGORA-1844.)
-                    ? && && __asn_move_env == 0 ( nurl_str_len __asn_env ) && ! __asn_call_env != 0 ( nurl_str_len __asn_slot ) {
+                    // `: ~ ( @ i ) v a  = v a`, by its name or as a block's
+                    // tail, `= v { a }`, owns none to give: the binding keeps the env it
+                    // has. Released, it was called through both names
+                    // afterwards, AGORA-1844.)
+                    ? && || ( is_ident_tok bck_rhs_tt ) ( __holds_join bck_rhs_tt ) != 0 ( nurl_str_len __asn_slot ) {
                         : s kept ( mem_emit_closure_env_drop_unless syms cg name __asn_slot vt val )
                         : s had ( nurl_cg_reg cg )
                         ( nurl_print `  ` ) ( nurl_print had ) ( nurl_print ` = icmp ne i8* ` ) ( nurl_print __asn_owner ) ( nurl_print `, null\n` )
@@ -103630,7 +103631,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
                 // AGORA-953, one of AGORA-242's twins.)
                 ? & & != 0 ( nurl_str_len __asn_slot ) ( __is_closure_ty vt ) ! & ( is_ident_tok bck_rhs_tt ) ( seq bck_rhs_val name )
                 { ? ( mem_clo_in_list syms name )
-                    { ? ( is_ident_tok bck_rhs_tt ) { : s __kept ( mem_emit_closure_env_drop_unless syms cg name __asn_slot vt val ) } { ( mem_emit_closure_env_drop syms cg name ) } }
+                    { ? || ( is_ident_tok bck_rhs_tt ) ( __holds_join bck_rhs_tt ) { : s __kept ( mem_emit_closure_env_drop_unless syms cg name __asn_slot vt val ) } { ( mem_emit_closure_env_drop syms cg name ) } }
                     {}
                     ( mem_clo_mark_lent syms name T ) }
                 {} }
