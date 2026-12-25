@@ -84,7 +84,7 @@ nurl hello.nu               # in a source checkout: ./nurl.sh hello.nu, or .\nur
 
 A program with a mistake is not built; the message says where it is and what to write:
 
-```nurl expect-error="cannot assign to immutable variable 'n'"
+```nurl expect-error="'n' is bound without a '~', so it does not change"
 @ main → i {
     : i n 5
     = n 6
@@ -93,7 +93,7 @@ A program with a mistake is not built; the message says where it is and what to 
 ```
 
 ```text
-bad.nu:3:9: error: cannot assign to immutable variable 'n' (declared at bad.nu:2; add ': ~' there to make it mutable). …
+bad.nu:3:9: error: 'n' is bound without a '~', so it does not change. Write ': ~ i n' for ': i n' on line 2.
     = n 6
         ^
 ```

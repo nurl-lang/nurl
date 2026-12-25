@@ -1,0 +1,13 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_field_unnamed.nu:4:11: error: a field is its type and then its name, and this 'i' has no name. Give it one, ': P { i x i y }', or leave it out.
+: P { i x i }
+          ^
+compiler/tests/diag_field_unnamed.nu:6:7: error: a field is its type and then its name, and this 'i' has no name. Give it one, ': P { i x i y }', or leave it out.
+: Q { i i y }
+      ^
+compiler/tests/diag_field_unnamed.nu:8:11: error: a field is its type and then its name, and this 'T' has no name. Give it one, ': P { i x i y }', or leave it out.
+: R [T] { T }
+          ^
+error: aborting due to 3 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

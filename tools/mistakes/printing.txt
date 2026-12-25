@@ -1,0 +1,11 @@
+@ main → i {
+    : i n 4
+    : s t `text`
+    println!("{}", n);
+    printf("%d\n", n + 1);
+    print("a line")
+    console.log(t)
+    fmt.Println(n)
+    print(t)
+    ^ 0
+}

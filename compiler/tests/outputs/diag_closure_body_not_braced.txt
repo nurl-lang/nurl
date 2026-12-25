@@ -1,0 +1,10 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_closure_body_not_braced.nu:4:46: error: expected '{' to open the closure body, found '^' (return). A closure is '\ params → ret { body }' — the body is ALWAYS braced, even for one expression: '\ i x → i { ^ + x 1 }'. Its type is written '( @ ret params )', e.g. '( @ i i )' for that closure.
+@ returned → v { : ( @ i i ) g \ i x → i ^ x }
+                                         ^
+compiler/tests/diag_closure_body_not_braced.nu:6:45: error: expected '{' to open the closure body, found '+'. A closure is '\ params → ret { body }' — the body is ALWAYS braced, even for one expression: '\ i x → i { ^ + x 1 }'. Its type is written '( @ ret params )', e.g. '( @ i i )' for that closure.
+@ a_value → v { : ( @ i i ) g \ i x → i + x 1 }
+                                        ^
+error: aborting due to 2 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

@@ -1,0 +1,25 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_name_before_type.nu:4:7: error: a type stands before the name it is for. Write 'i x' for 'x i'.
+: P { x i }
+      ^
+compiler/tests/diag_name_before_type.nu:6:13: error: a type stands before the name it is for. Write 'i x' for 'x i'.
+@ parameter x i → i { ^ x }
+            ^
+compiler/tests/diag_name_before_type.nu:8:12: error: a type stands before the name it is for. Write 'P p' for 'p P'.
+@ a_struct p P → i { ^ 0 }
+           ^
+compiler/tests/diag_name_before_type.nu:10:11: error: a parameter is its type and then its name, and this 'i' has no name. Write 'i a', or a better name, for it. A function that takes none has nothing before its '→': '@ f → i'.
+@ unnamed i → i { ^ 1 }
+          ^
+compiler/tests/diag_name_before_type.nu:12:11: error: a parameter is its type and then its name, and 'x' has no type. Write 'i x', with the type it has in place of 'i'.
+@ untyped x → i { ^ x }
+          ^
+compiler/tests/diag_name_before_type.nu:14:25: error: a type stands before the name it is for. Write 'i x' for 'x i'.
+@ closure → i { : g \ x i → i { ^ x } ^ ( g 1 ) }
+                      ^
+compiler/tests/diag_name_before_type.nu:16:33: error: a parameter is its type and then its name, and this 'i' has no name. Write 'i a', or a better name, for it.
+@ closure_unnamed → i { : g \ i → i { ^ 1 } ^ ( g 1 ) }
+                              ^
+error: aborting due to 7 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

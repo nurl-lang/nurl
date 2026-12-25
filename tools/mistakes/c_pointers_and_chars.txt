@@ -1,0 +1,14 @@
+@ count s text u want → i {
+    int n = 0;
+    int i = 0;
+    while (i < strlen(text)) {
+        if (text[i] == want) { n++; }
+        i++;
+    }
+    return n;
+}
+
+@ main → i {
+    ( nurl_println_int ( count `banana` # u 97 ) )
+    ^ 0
+}

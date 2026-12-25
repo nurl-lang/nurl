@@ -42,10 +42,11 @@ unsafe @ main → i {
     ( nurl_print ( nurl_str_int sum ) )
     ( nurl_print `\n` )
 
-    // `~ expr` as a statement (complement, value discarded) — grammar
-    // alternative 3 — must still parse.
-    ~ 7
-    ( nurl_print `complement_stmt: ok\n` )
+    // `~ expr` with no block behind it is a value, its bits flipped.
+    : i flipped { ~ 7 }
+    ( nurl_print `complement: ` )
+    ( nurl_print ( nurl_str_int flipped ) )
+    ( nurl_print `\n` )
 
     ( nurl_free # *v st )
     ^ 0

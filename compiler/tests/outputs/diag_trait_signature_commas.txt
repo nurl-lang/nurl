@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_trait_signature_commas.nu:5:5: error: the parameters of a function stand side by side, 'type name type name', with nothing between them. Write '@ add T a T b → T' for '@ add T a , T b → T'.
+    @ add T a , T b → T
+    ^

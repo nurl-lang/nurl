@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_type_parameter_without_its_trait.nu:2:12: error: '@ same [ … ]' lists type parameters, each a name or a name and the trait it needs, up to a ']': '@ same [A B: Eq] A a B b → b'. Found ']'.
+@ same [A :] A a → A { ^ a }
+           ^

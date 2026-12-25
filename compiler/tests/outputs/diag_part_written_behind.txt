@@ -1,0 +1,31 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_part_written_behind.nu:10:23: error: a part of a value is read with the '.' in front of the value. Write '. p x' for 'p.x'.
+@ field P p → i { ^ p.x }
+                    ^
+compiler/tests/diag_part_written_behind.nu:12:32: error: a part of a value is read with the '.' in front of the value. Write '+ . . q a x . . q b y' for '+ q.a.x q.b.y'.
+@ field_of_field Q q → i { ^ + q.a.x q.b.y }
+                             ^
+compiler/tests/diag_part_written_behind.nu:14:27: error: a part of a value is read with the '.' in front of the value. Write '. xs 0'.
+@ element [i xs → i { ^ xs.0 }
+                        ^
+compiler/tests/diag_part_written_behind.nu:16:30: error: a part of a value is read with the '.' in front of the value. Write '. xs length' for 'xs.length'.
+@ length [i xs → i { : i n xs.length ^ n }
+                           ^
+compiler/tests/diag_part_written_behind.nu:18:29: error: a part of a value is read with the '.' in front of the value. Write '. <value> y'.
+@ of_a_call → i { ^ ( mk ).y }
+                          ^
+compiler/tests/diag_part_written_behind.nu:20:35: error: a part of a value is read with the '.' in front of the value. Write '. p x'.
+@ stored → i { : ~ P p ( mk ) = p.x 5 ^ . p x }
+                                ^
+compiler/tests/diag_part_written_behind.nu:22:29: error: a call has its name inside the parentheses, and blanks between its arguments. Write '( string_len t )' for 't.len()'.
+@ method String t → i { ^ t.len() }
+                          ^
+compiler/tests/diag_part_written_behind.nu:24:37: error: '.shout(' calls a method, and NURL has none: a function takes the value as its first argument, '( shout t … )'. A String's functions start with 'string_', a Vec's with 'vec_' and take its type: '( vec_len [i] v )'.
+@ unknown_method String t → i { ^ t.shout() }
+                                  ^
+compiler/tests/diag_part_written_behind.nu:27:5: error: 'length' is a function, and a name alone calls nothing: a call is '( name args )', the name and its arguments inside the parentheses.
+    length
+    ^
+error: aborting due to 9 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

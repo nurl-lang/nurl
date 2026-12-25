@@ -1,0 +1,16 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_store_and_arm_without_a_value.nu:9:5: error: '. q x' is given no value: the next line's '^' was read as it, and returns. An assignment is '= . q x <value>'.
+    = . q x
+    ^
+compiler/tests/diag_store_and_arm_without_a_value.nu:15:5: error: '. b 0' is given no value: the next line's '^' was read as it, and returns. An assignment is '= . b 0 <value>'.
+    = . b 0
+    ^
+compiler/tests/diag_store_and_arm_without_a_value.nu:21:5: error: '^' returns from the function here, and '. q x' gets no value. Leave the '^' out, or return without the assignment.
+    = . q x ^ 3
+    ^
+compiler/tests/diag_store_and_arm_without_a_value.nu:26:9: error: this arm has no body: 'F' on the next line was read as it. An arm that does nothing is 'T v → {}'.
+        T v →
+        ^
+error: aborting due to 4 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

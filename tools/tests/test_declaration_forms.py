@@ -416,10 +416,8 @@ STATEMENTS = [
     # return as its value and the body has none left — and the IR on the
     # way there was not: the store landed after the block's terminator.
     ("bind_value_is_return", ": i a",                             "rejects"),
-    # The legal twin, which the '^'-vs-'^^' warning keeps compiling:
-    # `^ k` returns and the binding is dead code, but the block is
-    # well-formed.
-    ("bind_value_is_return_live", ": i x ^ k\n    ^ x",            "compiles"),
+    # …with a return behind it: `^ k` returns, and `x` never has a value.
+    ("bind_value_is_return_live", ": i x ^ k\n    ^ x",            "rejects"),
     # An element INDEX is an integer. The read side has always said so
     # ('. xs 1.5' is "expected a field name or an index"); the five
     # index-STORE paths never asked, and emitted a getelementptr with a

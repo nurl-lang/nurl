@@ -1,0 +1,13 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_quoted_texts.nu:4:17: error: a double quote (") does not open a string. Write '`text`' for '"text"'. There is no other quote syntax, and a backtick inside a string ends it.
+@ one → s { ^ "text" }
+              ^
+compiler/tests/diag_quoted_texts.nu:6:17: error: a character is its number: 'a' is 97 (a 'u' or an 'i'). A string of one is `a`.
+@ two → u { ^ 'a' }
+              ^
+compiler/tests/diag_quoted_texts.nu:8:19: error: a single quote (') does not open a string. Write '`text`' for ''text''. There is no other quote syntax, and a backtick inside a string ends it.
+@ three → s { ^ 'text' }
+                ^
+error: aborting due to 3 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

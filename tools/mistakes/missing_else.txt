@@ -1,0 +1,8 @@
+@ main → i {
+    : i x 5
+    ? > x 3 { ( nurl_println_int x ) }
+    ? > x 4 {
+        ( nurl_println_int 4 )
+    }
+    ^ 0
+}

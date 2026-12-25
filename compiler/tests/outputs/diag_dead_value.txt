@@ -1,0 +1,25 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_dead_value.nu:10:5: error: this statement has no effect: it makes a value that nothing takes. Bind it (': T name …'), return it ('^ …'), or remove it. Where it was meant as an operand of the line before, that line's operators are one short: each takes a fixed number of operands.
+    a
+    ^
+compiler/tests/diag_dead_value.nu:15:5: error: this statement has no effect: it makes a value that nothing takes. Bind it (': T name …'), return it ('^ …'), or remove it. Where it was meant as an operand of the line before, that line's operators are one short: each takes a fixed number of operands.
+    + a 1
+    ^
+compiler/tests/diag_dead_value.nu:20:5: error: this statement has no effect: it makes a value that nothing takes. Bind it (': T name …'), return it ('^ …'), or remove it. Where it was meant as an operand of the line before, that line's operators are one short: each takes a fixed number of operands.
+    # i8 a
+    ^
+compiler/tests/diag_dead_value.nu:25:5: error: this statement has no effect: it makes a value that nothing takes. Bind it (': T name …'), return it ('^ …'), or remove it. Where it was meant as an operand of the line before, that line's operators are one short: each takes a fixed number of operands.
+    . p x
+    ^
+compiler/tests/diag_dead_value.nu:30:5: error: this statement has no effect: it makes a value that nothing takes. Bind it (': T name …'), return it ('^ …'), or remove it. Where it was meant as an operand of the line before, that line's operators are one short: each takes a fixed number of operands.
+    5
+    ^
+compiler/tests/diag_dead_value.nu:35:5: error: this statement has no effect: it makes a value that nothing takes. Bind it (': T name …'), return it ('^ …'), or remove it. Where it was meant as an operand of the line before, that line's operators are one short: each takes a fixed number of operands.
+    @ Pt { 1 2 }
+    ^
+compiler/tests/diag_dead_value.nu:43:9: error: this statement has no effect: it makes a value that nothing takes. Bind it (': T name …'), return it ('^ …'), or remove it. Where it was meant as an operand of the line before, that line's operators are one short: each takes a fixed number of operands.
+        u
+        ^
+error: aborting due to 7 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

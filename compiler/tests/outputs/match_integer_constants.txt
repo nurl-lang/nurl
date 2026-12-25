@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+red
+blue
+seven, green or minus three
+seven, green or minus three
+seven, green or minus three
+other
+low
+122
+1213
+12
+2
