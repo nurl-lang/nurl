@@ -455,125 +455,461 @@ $ `stdlib/core/slice.nu`
     ^ T
 }
 
-// Find `want` (already decoded to code points) in the directory whose
-// first cluster is `dirclus`. One pass, assembling long names as it
-// goes.
-@ fat_dir_find * FatVol v i dirclus ( Vec i ) want → FatEnt {
+// A walk over a directory's files, from one name to the next: `idx` is the
+// entry it stands before, `name` the last one's code points.
+: DirWalk {
+    DirPos p
+    i idx
+    ( Vec i ) lfn
+    ( Vec i ) name
+}
+
+@ __dw_new DirPos p i idx → DirWalk { ^ @ DirWalk { p idx ( vec_new [i] ) ( vec_new [i] ) } }
+
+// The next file or directory, its long name assembled on the way (or its
+// short one taken, when the long one is another file's). `found` F: there is
+// none, or, with `err`, the device failed.
+@ __dw_next * FatVol v inout DirWalk w → FatEnt {
     : ~ FatEnt res ( __ent_none )
-    : ~ DirPos p ( __dp_new v dirclus )
     : ~ i lfn_sum - 0 1
     : ~ i lfn_start 0
     : ~ i lfn_n 0
-    : ( Vec i ) lfn ( vec_new [i] )
-    : ~ i idx 0
     : ~ i guard 0
-    : i guard_max 4194304
-
-    = . res dirclus dirclus
-    ~ && ! . p done < guard guard_max {
+    = . res dirclus . . w p dirclus
+    ~ && ! . . w p done < guard 4194304 {
         = guard + guard 1
-        : i lba ( __dp_lba p )
-        : i off ( __dp_off p )
+        : i lba ( __dp_lba . w p )
+        : i off ( __dp_off . w p )
         : i b0 ( fat_rd8 v lba off )
-        ? < b0 0 { = . res err T = . p done T } {
-            ? == b0 0 {
-                = . p done T
-            } {
-                ? == b0 229 {
-                    = lfn_sum - 0 1
-                    = lfn_n 0
-                    ( vec_clear [i] lfn )
-                    ( __dp_advance v p )
-                    = idx + idx 1
-                } {
-                    : i attr ( __ent_attr v p )
-                    ? == & attr 63 ( fat_attr_lfn ) {
-                        : i ord & b0 63
-                        ? || < ord 1 > ord 20 {
-                            = lfn_sum - 0 1
-                            = lfn_n 0
-                        } {
-                            ? != 0 & b0 64 {
-                                = lfn_sum ( fat_rd8 v lba + off 13 )
-                                = lfn_n ord
-                                = lfn_start idx
-                                ( vec_clear [i] lfn )
-                                : ~ i z 0
-                                ~ < z * ord 13 { ( vec_push [i] lfn - 0 1 ) = z + z 1 }
-                            } {}
-                            ? && > lfn_n 0 <= ord lfn_n {
-                                ? == ( fat_rd8 v lba + off 13 ) lfn_sum {
-                                    : ~ i j 0
-                                    ~ < j 13 {
-                                        : i ch ( __lfn_char v lba off j )
-                                        : b _s ( vec_set [i] lfn + * - ord 1 13 j ch )
-                                        = j + j 1
-                                    }
-                                } { = lfn_n 0 }
-                            } {}
-                        }
-                        ( __dp_advance v p )
-                        = idx + idx 1
-                    } {
-                        // A short entry. It ends whatever long-name run
-                        // preceded it — matching or not.
-                        ? == & attr ( fat_attr_volid ) ( fat_attr_volid ) {
-                            = lfn_n 0
-                            ( __dp_advance v p )
-                            = idx + idx 1
-                        } {
-                            : ( Vec i ) name ( vec_new [i] )
-                            : ~ b have_long F
-                            ? > lfn_n 0 {
-                                : i sum ( __sfn_checksum v lba off )
-                                ? == sum lfn_sum {
-                                    : ~ i j 0
-                                    : i m ( vec_len [i] lfn )
-                                    : ~ b bad F
-                                    ~ < j m {
-                                        : i ch ?? ( vec_get [i] lfn j ) { T x → x F → - 0 1 }
-                                        ? || == ch 0 == ch 65535 { = j m } {
-                                            ? < ch 0 { = bad T = j m } {
-                                                ( vec_push [i] name ch )
-                                                = j + j 1
-                                            }
-                                        }
-                                    }
-                                    ? ! bad { = have_long T } { ( vec_clear [i] name ) }
-                                } {}
-                            } {}
-                            ? ! have_long {
-                                ( vec_clear [i] name )
-                                : b _o ( __sfn_cps v lba off name )
-                            } {}
-                            ? ( __cps_eq_ci name want ) {
-                                = . res found T
-                                = . res lba lba
-                                = . res off off
-                                = . res attr attr
-                                = . res first_clus ( __ent_first_clus v lba off )
-                                = . res size ( __ent_size v lba off )
-                                = . res idx idx
-                                ? have_long {
-                                    = . res first_idx lfn_start
-                                    = . res nslots + lfn_n 1
-                                } {
-                                    = . res first_idx idx
-                                    = . res nslots 1
-                                }
-                                = . p done T
-                            } {
-                                = lfn_n 0
-                                ( __dp_advance v p )
-                                = idx + idx 1
-                            }
+        ? < b0 0 { = . res err T = . . w p done T ^ res } {}
+        ? == b0 0 { = . . w p done T ^ res } {}
+        : i idx . w idx
+        : i attr ? == b0 229 0 ( __ent_attr v . w p )
+        ( __dp_advance v . w p )
+        = . w idx + idx 1
+        ? == b0 229 { = lfn_n 0 continue } {}
+        ? == & attr 63 ( fat_attr_lfn ) {
+            : i ord & b0 63
+            ? || < ord 1 > ord 20 { = lfn_n 0 continue } {}
+            ? != 0 & b0 64 {
+                = lfn_sum ( fat_rd8 v lba + off 13 )
+                = lfn_n ord
+                = lfn_start idx
+                ( vec_clear [i] . w lfn )
+                : ~ i z 0
+                ~ < z * ord 13 { ( vec_push [i] . w lfn - 0 1 ) = z + z 1 }
+            } {}
+            ? && > lfn_n 0 <= ord lfn_n {
+                ? == ( fat_rd8 v lba + off 13 ) lfn_sum {
+                    : ~ i j 0
+                    ~ < j 13 {
+                        : b _s ( vec_set [i] . w lfn + * - ord 1 13 j ( __lfn_char v lba off j ) )
+                        = j + j 1
+                    }
+                } { = lfn_n 0 }
+            } {}
+            continue
+        } {}
+        // A short entry. It ends whatever long-name run preceded it —
+        // matching or not.
+        ? != 0 & attr ( fat_attr_volid ) { = lfn_n 0 continue } {}
+        ( vec_clear [i] . w name )
+        : ~ b have_long F
+        ? > lfn_n 0 {
+            ? == ( __sfn_checksum v lba off ) lfn_sum {
+                : ~ i j 0
+                : i m ( vec_len [i] . w lfn )
+                : ~ b bad F
+                ~ < j m {
+                    : i ch ( vec_at [i] . w lfn j )
+                    ? || == ch 0 == ch 65535 { = j m } {
+                        ? < ch 0 { = bad T = j m } {
+                            ( vec_push [i] . w name ch )
+                            = j + j 1
                         }
                     }
                 }
-            }
-        }
+                ? ! bad { = have_long T } { ( vec_clear [i] . w name ) }
+            } {}
+        } {}
+        ? ! have_long { : b _o ( __sfn_cps v lba off . w name ) } {}
+        = . res found T
+        = . res lba lba
+        = . res off off
+        = . res attr attr
+        = . res first_clus ( __ent_first_clus v lba off )
+        = . res size ( __ent_size v lba off )
+        = . res idx idx
+        = . res first_idx ? have_long lfn_start idx
+        = . res nslots ? have_long + lfn_n 1 1
+        ^ res
     }
     ^ res
+}
+
+// Find `want` (already decoded to code points) in the directory whose
+// first cluster is `dirclus`: through its index, or by a walk over it.
+@ fat_dir_find * FatVol v i dirclus ( Vec i ) want → FatEnt {
+    : i at ( __ix_at v dirclus )
+    ? >= at 0 { ^ ( __ix_find v at ( __ix_name_hash want ) want ( vec_new [u] ) ) } {}
+    : ~ DirWalk w ( __dw_new ( __dp_new v dirclus ) 0 )
+    ~ T {
+        : FatEnt e ( __dw_next v w )
+        ? || ! . e found ( __cps_eq_ci . w name want ) {
+            ( __ix_walked v dirclus . w idx )
+            ^ e
+        } {}
+    }
+    ^ ( __ent_none )
+}
+
+// ── the index of a directory ────────────────────────────────────────
+//
+// A lookup, a create, a rename and a remove each read a directory from its
+// start, which is cheap for one of a few sectors. One that keeps being read
+// gets an index, made by one more walk once the walks over it have read
+// twice as many entries as it has: then n files cost n steps, and a
+// directory looked at now and then costs what it did.
+//
+// Per name there is one word of `table`, a hash and the entry its run begins
+// at, and one more for the short name. The entry is read and compared each
+// time, so a hash that two names share costs a look and says nothing wrong.
+// The disk is written exactly as without an index. A failed write, a second
+// entry of one name and an unmounted volume end it; so does the end of the
+// directory itself.
+
+: i __IX_MAX 8  // directories with an index at once
+
+: i __IX_RUN 21  // entries of the longest name
+
+: i __IX_HOLES 0  // words of `n`
+
+: i __IX_AGE 1
+
+// Where the index of `dirclus` is in `dirs`, or -1.
+@ __ix_at * FatVol v i dirclus → i {
+    : ( Vec FatDirIx ) dirs . v dirs
+    : ~ i k 0
+    ~ < k ( vec_len [FatDirIx] dirs ) {
+        ? == . ( vec_at [FatDirIx] dirs k ) dirclus dirclus {
+            = . v clock + . v clock 1
+            ( vec_put [i] . ( vec_at [FatDirIx] dirs k ) n __IX_AGE . v clock )
+            ^ k
+        } {}
+        = k + k 1
+    }
+    ^ - 0 1
+}
+
+// Forget the index of `dirclus`: its clusters are somebody else's now, or
+// what was written into it is not certain.
+@ __ix_drop * FatVol v i dirclus → v {
+    : ~ i k 0
+    ~ < k ( vec_len [FatDirIx] . v dirs ) {
+        ? == . ( vec_at [FatDirIx] . v dirs k ) dirclus dirclus {
+            : ?FatDirIx _gone ( vec_remove [FatDirIx] . v dirs k )
+        } { = k + k 1 }
+    }
+    = k 0
+    ~ < k ( vec_len [i] . v walked ) {
+        ? == ( vec_at [i] . v walked k ) dirclus { ( vec_put [i] . v walked + k 1 0 ) } {}
+        = k + k 2
+    }
+}
+
+// A walk over `dirclus` read `n` entries. The directory gets its index when
+// that has come to twice what it holds.
+@ __ix_walked * FatVol v i dirclus i n → v {
+    ? < n 16 { ^ } {}
+    : ( Vec i ) w . v walked
+    : ~ i k 0
+    ~ && < k ( vec_len [i] w ) != ( vec_at [i] w k ) dirclus { = k + k 2 }
+    ? == k ( vec_len [i] w ) {
+        // (Few directories are walked at a time: the oldest makes room.)
+        ? >= k * 4 __IX_MAX {
+            : ?i _a ( vec_remove [i] w 0 )
+            : ?i _b ( vec_remove [i] w 0 )
+            = k - k 2
+        } {}
+        ( vec_push [i] w dirclus )
+        ( vec_push [i] w 0 )
+    } {}
+    ( vec_put [i] w + k 1 + ( vec_at [i] w + k 1 ) n )
+    ? >= ( vec_at [i] w + k 1 ) * 2 ( __dir_held v dirclus n ) {
+        ( vec_put [i] w + k 1 0 )
+        ( __ix_make v dirclus )
+    } {}
+}
+
+// About what `dirclus` holds, when a walk read `n` entries of it: those, or a
+// whole cluster.
+@ __dir_held * FatVol v i dirclus i n → i {
+    : i per ? == dirclus 0 ( fat_ents_per_sector ) * . v spc ( fat_ents_per_sector )
+    ^ ? > n per n per
+}
+
+@ __ix_hash i h i c → i {
+    : i x * ^^ h c 1099511628211
+    ^ ^^ x >> & x 9223372036854775807 32
+}
+
+@ __ix_seal i h → i { ^ & ^^ h >> & h 9223372036854775807 23 2147483647 }
+
+@ __ix_name_hash ( Vec i ) name → i {
+    : ~ i h 7809847782465536322
+    ~ c name { = h ( __ix_hash h ( __upper c ) ) }
+    ^ ( __ix_seal h )
+}
+
+@ __ix_name11_hash ( Vec u ) name11 → i {
+    : ~ i h 5871781006564002453
+    ~ c name11 { = h ( __ix_hash h # i c ) }
+    ^ ( __ix_seal h )
+}
+
+// Entry `idx` of a directory with an index: O(1), its clusters are known.
+@ __ix_pos * FatVol v FatDirIx x i idx → DirPos {
+    : i per ( fat_ents_per_sector )
+    : i sec / idx per
+    : ~ DirPos p @ DirPos { . x dirclus 0 0 0 0 % idx per F F }
+    ? == . x dirclus 0 {
+        = . p fixed T
+        = . p lba + . v root_start sec
+        = . p left - . v root_secs sec
+        ? <= . p left 0 { = . p done T } {}
+        ^ p
+    } {}
+    : i c / sec . v spc
+    ? >= c ( vec_len [i] . x clus ) { = . p done T ^ p } {}
+    = . p clus ( vec_at [i] . x clus c )
+    = . p sec_in_clus % sec . v spc
+    = . p lba + ( fat_clus_lba v . p clus ) . p sec_in_clus
+    ^ p
+}
+
+@ __ix_capacity * FatVol v FatDirIx x → i {
+    ^ * ( fat_ents_per_sector ) ? == . x dirclus 0 . v root_secs * . v spc ( vec_len [i] . x clus )
+}
+
+// The file whose run begins at an entry `hash` is filed under and that has
+// this name — the short one, `name11`, when `want` is empty.
+@ __ix_find * FatVol v i at i hash ( Vec i ) want ( Vec u ) name11 → FatEnt {
+    : FatDirIx x ( vec_at [FatDirIx] . v dirs at )
+    : ~ i slot ( __tab_next . x names hash hash )
+    ~ >= slot 0 {
+        : i first ( __tab_value . x names slot )
+        : ~ DirWalk w ( __dw_new ( __ix_pos v x first ) first )
+        : FatEnt e ( __dw_next v w )
+        ? . e err { ^ e } {}
+        ? . e found {
+            ? ? > ( vec_len [i] want ) 0 ( __cps_eq_ci . w name want ) ( __same_name11 v . e lba . e off name11 ) { ^ e } {}
+        } {}
+        = slot ( __tab_next . x names hash + slot 1 )
+    }
+    : ~ FatEnt none ( __ent_none )
+    = . none dirclus . x dirclus
+    ^ none
+}
+
+@ __same_name11 * FatVol v i lba i off ( Vec u ) name11 → b {
+    : ~ i k 0
+    ~ < k 11 {
+        ? != ( fat_rd8 v lba + off k ) ( fat_vb name11 k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// ── its hash tables ──
+
+@ __tab_new → FatIxTab { ^ @ FatIxTab { ( vec_zeroed [i] 64 ) ( vec_zeroed [i] 2 ) } }
+
+// The next word under `hash` at or past `slot`, or -1.
+@ __tab_next FatIxTab t i hash i slot → i {
+    : ( Vec i ) words . t words
+    : i mask - ( vec_len [i] words ) 1
+    : ~ i at & slot mask
+    ~ != 0 ( vec_at [i] words at ) {
+        : i word ( vec_at [i] words at )
+        ? && > word 0 == >> word 32 hash { ^ at } {}
+        = at & + at 1 mask
+    }
+    ^ - 0 1
+}
+
+@ __tab_value FatIxTab t i at → i { ^ - & ( vec_at [i] . t words at ) 4294967295 1 }
+
+@ __tab_add FatIxTab t i hash i value → v {
+    : ( Vec i ) words . t words
+    ? >= * 4 + ( vec_at [i] . t n 1 ) 1 * 3 ( vec_len [i] words ) { ( __tab_rehash t ) } {}
+    : i mask - ( vec_len [i] words ) 1
+    : ~ i at & hash mask
+    ~ > ( vec_at [i] words at ) 0 { = at & + at 1 mask }
+    ? == ( vec_at [i] words at ) 0 { ( vec_put [i] . t n 1 + ( vec_at [i] . t n 1 ) 1 ) } {}
+    ( vec_put [i] words at | << hash 32 + value 1 )
+    ( vec_put [i] . t n 0 + ( vec_at [i] . t n 0 ) 1 )
+}
+
+// Room for twice the words there are; the places taken away are gone.
+@ __tab_rehash FatIxTab t → v {
+    : ( Vec i ) words . t words
+    : ( Vec i ) old ( vec_with_cap [i] ( vec_at [i] . t n 0 ) )
+    ~ word words { ? > word 0 { ( vec_push [i] old word ) } {} }
+    : ~ i size 64
+    ~ < size * 2 ( vec_len [i] old ) { = size * size 2 }
+    ( vec_clear [i] words )
+    : b _z ( vec_resize_zeroed [i] words size )
+    : i mask - size 1
+    ~ word old {
+        : ~ i at & >> word 32 mask
+        ~ != ( vec_at [i] words at ) 0 { = at & + at 1 mask }
+        ( vec_put [i] words at word )
+    }
+    ( vec_put [i] . t n 1 ( vec_len [i] old ) )
+}
+
+@ __tab_take FatIxTab t i hash i value → v {
+    : ~ i at ( __tab_next t hash hash )
+    ~ >= at 0 {
+        ? == ( __tab_value t at ) value {
+            ( vec_put [i] . t words at - 0 1 )
+            ( vec_put [i] . t n 0 - ( vec_at [i] . t n 0 ) 1 )
+            ^
+        } {}
+        = at ( __tab_next t hash + at 1 )
+    }
+}
+
+@ __ent_name11 * FatVol v FatEnt e → ( Vec u ) {
+    : ( Vec u ) out ( vec_with_cap [u] 11 )
+    : ~ i k 0
+    ~ < k 11 { ( vec_push [u] out # u ( fat_rd8 v . e lba + . e off k ) ) = k + k 1 }
+    ^ out
+}
+
+// Is entry `idx` free — never used, or used and given back? F past the end.
+@ __ix_free * FatVol v FatDirIx x i idx → b {
+    : ~ DirPos p ( __ix_pos v x idx )
+    ? . p done { ^ F } {}
+    : i b0 ( fat_rd8 v ( __dp_lba p ) ( __dp_off p ) )
+    ^ || == b0 0 == b0 229
+}
+
+@ __ix_note_hole FatDirIx x i start i len → v {
+    ? < len 1 { ^ } {}
+    ( vec_push [i] ( vec_at [( Vec i )] . x holes ? > len __IX_RUN __IX_RUN len ) start )
+    ( vec_put [i] . x n __IX_HOLES + ( vec_at [i] . x n __IX_HOLES ) 1 )
+}
+
+// The first entry of `need` free ones in a row, or -1: a place given back if
+// there is one that long, else the first past those that were tried. What a
+// hole was noted as may have been used since, so each of its entries is asked.
+@ __ix_find_run * FatVol v FatDirIx x i need → i {
+    : ~ i len need
+    ~ <= len __IX_RUN {
+        : ( Vec i ) noted ( vec_at [( Vec i )] . x holes len )
+        ~ > ( vec_len [i] noted ) 0 {
+            : i start ?? ( vec_pop [i] noted ) { T s → s F → 0 }
+            ( vec_put [i] . x n __IX_HOLES - ( vec_at [i] . x n __IX_HOLES ) 1 )
+            : ~ i found - 0 1
+            : ~ i run 0
+            : ~ i k 0
+            ~ <= k len {
+                ? && < k len ( __ix_free v x + start k ) { = run + run 1 } {
+                    // The end of a run, inside the hole or with it.
+                    : i from - + start k run
+                    ? && < found 0 >= run need {
+                        = found from
+                        ( __ix_note_hole x + from need - run need )
+                    } { ( __ix_note_hole x from ? < run len run 0 ) }
+                    = run 0
+                }
+                = k + k 1
+            }
+            ? >= found 0 { ^ found } {}
+        }
+        = len + len 1
+    }
+    : ~ i idx ( vec_at [i] . x tails need )
+    : i end ( __ix_capacity v x )
+    : ~ i run 0
+    ~ < idx end {
+        = run ? ( __ix_free v x idx ) + run 1 0
+        = idx + idx 1
+        ? == run need {
+            // Nothing as long begins before this one, nor anything longer.
+            : ~ i k need
+            ~ <= k __IX_RUN {
+                ? < ( vec_at [i] . x tails k ) idx { ( vec_put [i] . x tails k idx ) } {}
+                = k + k 1
+            }
+            ^ - idx need
+        } {}
+    }
+    ( vec_put [i] . x tails need - end run )
+    ^ - 0 1
+}
+
+// The entries [first, first + len) were given back: with the free ones
+// around them, as far as a name can reach.
+@ __ix_freed * FatVol v FatDirIx x i first i len → v {
+    ? > ( vec_at [i] . x n __IX_HOLES ) + 1024 ( __ix_capacity v x ) {
+        // More notes than entries: most say nothing any more.
+        ~ noted . x holes { ( vec_clear [i] noted ) }
+        ( vec_put [i] . x n __IX_HOLES 0 )
+        : ~ i k 0
+        ~ <= k __IX_RUN { ( vec_put [i] . x tails k 0 ) = k + k 1 }
+        ^
+    } {}
+    : ~ i from first
+    ~ && && > from 0 < - first from __IX_RUN ( __ix_free v x - from 1 ) { = from - from 1 }
+    : ~ i to + first len
+    ~ && < - to first __IX_RUN ( __ix_free v x to ) { = to + to 1 }
+    ( __ix_note_hole x from - to from )
+}
+
+// The index of `dirclus`, by a walk over all of it. None is made of a
+// directory that cannot be read to its end, or that has one name twice.
+@ __ix_make * FatVol v i dirclus → v {
+    : ( Vec i ) clus ( vec_new [i] )
+    ? != dirclus 0 {
+        : ~ i c dirclus
+        ~ && ( fat_clus_ok v c ) <= ( vec_len [i] clus ) . v nclus {
+            ( vec_push [i] clus c )
+            = c ( fat_next_clus v c )
+        }
+        ? < c 0 { ^ } {}
+    } {}
+    : ( Vec ( Vec i ) ) holes ( vec_with_cap [( Vec i )] + __IX_RUN 1 )
+    : ~ i k 0
+    ~ <= k __IX_RUN { ( vec_push [( Vec i )] holes ( vec_new [i] ) ) = k + k 1 }
+    : FatDirIx x @ FatDirIx { dirclus clus ( __tab_new ) ( __tab_new ) ( vec_zeroed [i] + __IX_RUN 1 ) holes ( vec_zeroed [i] 2 ) }
+    // (Room is made first: one that has not been looked into longest goes.)
+    ? >= ( vec_len [FatDirIx] . v dirs ) __IX_MAX {
+        : ~ i old 0
+        : ~ i j 1
+        ~ < j ( vec_len [FatDirIx] . v dirs ) {
+            ? < ( vec_at [i] . ( vec_at [FatDirIx] . v dirs j ) n __IX_AGE ) ( vec_at [i] . ( vec_at [FatDirIx] . v dirs old ) n __IX_AGE ) { = old j } {}
+            = j + j 1
+        }
+        : ?FatDirIx _gone ( vec_remove [FatDirIx] . v dirs old )
+    } {}
+    ( vec_push [FatDirIx] . v dirs x )
+    : i at - ( vec_len [FatDirIx] . v dirs ) 1
+    : ~ DirWalk w ( __dw_new ( __dp_new v dirclus ) 0 )
+    : ( Vec u ) no ( vec_new [u] )
+    ~ T {
+        : FatEnt e ( __dw_next v w )
+        ? . e err { ( __ix_drop v dirclus ) ^ } {}
+        ? ! . e found { ^ } {}
+        : FatIxTab names . ( vec_at [FatDirIx] . v dirs at ) names
+        ? > ( vec_len [i] . w name ) 0 {
+            : i hash ( __ix_name_hash . w name )
+            ? . ( __ix_find v at hash . w name no ) found { ( __ix_drop v dirclus ) ^ } {}
+            ( __tab_add names hash . e first_idx )
+        } {}
+        ( __tab_add names ( __ix_name11_hash ( __ent_name11 v e ) ) . e first_idx )
+    }
 }
 
 // ── path resolution ─────────────────────────────────────────────────
@@ -674,8 +1010,11 @@ $ `stdlib/core/slice.nu`
 // Which cluster of a directory's chain holds entry `idx`, from 0.
 @ __dp_clus_no * FatVol v i idx → i { ^ / idx * ( fat_ents_per_sector ) . v spc }
 
-// …found from the start of the chain: a step for each cluster before it.
+// …found by the directory's index, or from the start of the chain: a step for
+// each cluster before it.
 @ __dp_seek * FatVol v i dirclus i idx → DirPos {
+    : i at ( __ix_at v dirclus )
+    ? >= at 0 { ^ ( __ix_pos v ( vec_at [FatDirIx] . v dirs at ) idx ) } {}
     ^ ( __dp_park v dirclus ? == dirclus 0 0 ( fat_walk_chain v dirclus ( __dp_clus_no v idx ) ) idx )
 }
 
@@ -684,6 +1023,11 @@ $ `stdlib/core/slice.nu`
 // limit, not this code's, and `root_ents` is where it is written down.
 @ __dir_extend * FatVol v i dirclus → b {
     ? == dirclus 0 { ^ F } {}
+    : i at ( __ix_at v dirclus )
+    ? >= at 0 {
+        : ( Vec i ) clus . ( vec_at [FatDirIx] . v dirs at ) clus
+        ^ ( __dir_extend_at v dirclus ( vec_at [i] clus - ( vec_len [i] clus ) 1 ) )
+    } {}
     : ~ i cur dirclus
     : ~ i guard 0
     : i limit + . v nclus 2
@@ -691,9 +1035,7 @@ $ `stdlib/core/slice.nu`
         : i nxt ( fat_next_clus v cur )
         ? < nxt 0 { ^ F } {}
         ? == nxt 0 {
-            : i c ( fat_extend_chain v cur )
-            ? == c 0 { ^ F } {}
-            ^ ( fat_zero_clus v c )
+            ^ ( __dir_extend_at v dirclus cur )
         } {}
         = cur nxt
         = guard + guard 1
@@ -701,11 +1043,23 @@ $ `stdlib/core/slice.nu`
     ^ F
 }
 
+@ __dir_extend_at * FatVol v i dirclus i last → b {
+    : i c ( fat_extend_chain v last )
+    ? == c 0 { ^ F } {}
+    // (Its last owner may have been a directory.)
+    ( __ix_drop v c )
+    : i at ( __ix_at v dirclus )
+    ? >= at 0 { ( vec_push [i] . ( vec_at [FatDirIx] . v dirs at ) clus c ) } {}
+    ^ ( fat_zero_clus v c )
+}
+
 // The index of the first of `need` consecutive free slots, or -1.
 // Both spellings of free count: 0xE5 is a deleted entry and 0x00 is
 // one that was never used, and the second also ends the directory —
 // but the SPACE after it exists, so it is free rather than absent.
 @ __dir_find_run * FatVol v i dirclus i need → i {
+    : i at ( __ix_at v dirclus )
+    ? && >= at 0 <= need __IX_RUN { ^ ( __ix_find_run v ( vec_at [FatDirIx] . v dirs at ) need ) } {}
     : ~ DirPos p ( __dp_new v dirclus )
     : ~ i idx 0
     : ~ i run_start 0
@@ -758,6 +1112,8 @@ $ `stdlib/core/slice.nu`
 // long names can generate one short name, and a directory holding two
 // identical short entries is one a checker calls corrupt.
 @ __sfn_exists * FatVol v i dirclus ( Vec u ) name11 → b {
+    : i at ( __ix_at v dirclus )
+    ? >= at 0 { ^ . ( __ix_find v at ( __ix_name11_hash name11 ) ( vec_new [i] ) name11 ) found } {}
     : ~ b hit F
     ( __sfn_each v dirclus \ i lba i off → b {
         : ~ i k 0
@@ -902,8 +1258,29 @@ $ `stdlib/core/slice.nu`
     }
     ? == ( vec_len [i] base ) 0 { ( vec_push [i] base 95 ) } {}
 
-    // The first number that no name in the directory has with this basis.
-    // One walk collects them: a tail is this basis' when writing it again
+    // With an index: where the last one like it ended, and up from there.
+    : i at ( __ix_at v dirclus )
+    ? >= at 0 {
+        : ~ i hash 0
+        ~ c ext { = hash ( __ix_hash hash c ) }
+        = hash ( __ix_hash hash 46 )
+        ~ c base { = hash ( __ix_hash hash c ) }
+        = hash ( __ix_seal hash )
+        : FatIxTab bases . ( vec_at [FatDirIx] . v dirs at ) bases
+        : i known ( __tab_next bases hash hash )
+        : ~ i seq ? < known 0 1 + ( __tab_value bases known ) 1
+        ? > seq 999999 { = seq 1 } {}
+        ( __sfn_tailed base ext seq out11 )
+        ~ ( __sfn_exists v dirclus out11 ) {
+            = seq + seq 1
+            ? > seq 999999 { ^ F } {}
+            ( __sfn_tailed base ext seq out11 )
+        }
+        ? < known 0 { ( __tab_add bases hash seq ) } { ( vec_put [i] . bases words known | << hash 32 + seq 1 ) }
+        ^ T
+    } {}
+    // Without: the first number that no name in the directory has with this
+    // basis. One walk collects them: a tail is this basis' when writing it again
     // gives the same name.
     : ( Vec i ) taken ( vec_new [i] )
     ( __sfn_each v dirclus \ i lba i off → b {
@@ -1050,6 +1427,14 @@ $ `stdlib/core/slice.nu`
             = . res size size
         } { = . res err T }
     } { = . res err T }
+    : i ix ( __ix_at v dirclus )
+    ? >= ix 0 {
+        ? . res found {
+            : FatIxTab names . ( vec_at [FatDirIx] . v dirs ix ) names
+            ( __tab_add names ( __ix_name_hash name ) at )
+            ( __tab_add names ( __ix_name11_hash name11 ) at )
+        } { ( __ix_drop v dirclus ) }
+    } {}
     ^ res
 }
 
@@ -1062,6 +1447,16 @@ $ `stdlib/core/slice.nu`
 @ fat_dir_remove * FatVol v FatEnt e → b {
     ? ! . v rw { ^ F } {}
     ? ! . e found { ^ F } {}
+    // Its names, while they can be read.
+    : i ix ( __ix_at v . e dirclus )
+    : ~ i long 0
+    : ~ i short 0
+    ? >= ix 0 {
+        : ~ DirWalk w ( __dw_new ( __ix_pos v ( vec_at [FatDirIx] . v dirs ix ) . e first_idx ) . e first_idx )
+        : FatEnt _there ( __dw_next v w )
+        = long ( __ix_name_hash . w name )
+        = short ( __ix_name11_hash ( __ent_name11 v e ) )
+    } {}
     : ~ DirPos p ( __dp_seek v . e dirclus . e first_idx )
     : ~ i k 0
     : ~ b ok T
@@ -1072,6 +1467,14 @@ $ `stdlib/core/slice.nu`
             = k + k 1
         }
     }
+    ? >= ix 0 {
+        ? ok {
+            : FatDirIx x ( vec_at [FatDirIx] . v dirs ix )
+            ( __tab_take . x names long . e first_idx )
+            ( __tab_take . x names short . e first_idx )
+            ( __ix_freed v x . e first_idx . e nslots )
+        } { ( __ix_drop v . e dirclus ) }
+    } {}
     ^ ok
 }
 
@@ -1548,6 +1951,7 @@ $ `stdlib/core/slice.nu`
     : i c ( fat_extend_chain v 0 )
     ? == c 0 { ^ ( fe_nospc ) } {}
     ? ! ( fat_zero_clus v c ) { ^ ( fe_io ) } {}
+    ( __ix_drop v c )
 
     : i lba ( fat_clus_lba v c )
     : ( Vec u ) n11 ( __name11_new )
@@ -1611,6 +2015,7 @@ $ `stdlib/core/slice.nu`
     ? == 0 & . e attr ( fat_attr_dir ) { ^ ( fe_notdir ) } {}
     ? ! ( __dir_is_empty v . e first_clus ) { ^ ( fe_notempty ) } {}
     ? ! ( fat_dir_remove v e ) { ^ ( fe_io ) } {}
+    ( __ix_drop v . e first_clus )
     ? > . e first_clus 0 {
         ? ! ( fat_free_chain v . e first_clus ) { ^ ( fe_io ) } {}
     } {}
@@ -1655,6 +2060,7 @@ $ `stdlib/core/slice.nu`
             ^ 0
         } {}
         ? ! ( fat_dir_remove v dst ) { ^ ( fe_io ) } {}
+        ? d_dir { ( __ix_drop v . dst first_clus ) } {}
         ? > . dst first_clus 0 {
             ? ! ( fat_free_chain v . dst first_clus ) { ^ ( fe_io ) } {}
         } {}
@@ -1796,81 +2202,11 @@ $ `stdlib/core/slice.nu`
     ? == # i f 0 { ^ - 0 1 } {}
     ? ! . f isdir { ^ - 0 1 } {}
 
-    : ~ DirPos p ( __dp_park v . f first ( __clus_for v f ( __dp_clus_no v . f pos ) ) . f pos )
-    : ( Vec i ) lfn ( vec_new [i] )
-    : ( Vec i ) name ( vec_new [i] )
-    : ~ i lfn_sum - 0 1
-    : ~ i lfn_n 0
-    : ~ i got - 0 1
-    : ~ i guard 0
-
-    ~ && ! . p done < guard 4194304 {
-        = guard + guard 1
-        : i lba ( __dp_lba p )
-        : i off ( __dp_off p )
-        : i b0 ( fat_rd8 v lba off )
-        ? < b0 0 { = . p done T } {
-            ? == b0 0 { = . p done T } {
-                = . f pos + . f pos 1
-                ? == b0 229 {
-                    = lfn_n 0
-                    ( __dp_advance v p )
-                } {
-                    : i attr ( __ent_attr v p )
-                    ? == & attr 63 ( fat_attr_lfn ) {
-                        : i ord & b0 63
-                        ? && >= ord 1 <= ord 20 {
-                            ? != 0 & b0 64 {
-                                = lfn_sum ( fat_rd8 v lba + off 13 )
-                                = lfn_n ord
-                                ( vec_clear [i] lfn )
-                                : ~ i z 0
-                                ~ < z * ord 13 { ( vec_push [i] lfn - 0 1 ) = z + z 1 }
-                            } {}
-                            ? && > lfn_n 0 <= ord lfn_n {
-                                ? == ( fat_rd8 v lba + off 13 ) lfn_sum {
-                                    : ~ i j 0
-                                    ~ < j 13 {
-                                        : b _s ( vec_set [i] lfn + * - ord 1 13 j ( __lfn_char v lba off j ) )
-                                        = j + j 1
-                                    }
-                                } { = lfn_n 0 }
-                            } {}
-                        } { = lfn_n 0 }
-                        ( __dp_advance v p )
-                    } {
-                        ? != 0 & attr ( fat_attr_volid ) {
-                            = lfn_n 0
-                            ( __dp_advance v p )
-                        } {
-                            ( vec_clear [i] name )
-                            : ~ b have_long F
-                            ? > lfn_n 0 {
-                                ? == ( __sfn_checksum v lba off ) lfn_sum {
-                                    : ~ i j 0
-                                    : i m ( vec_len [i] lfn )
-                                    ~ < j m {
-                                        : i ch ?? ( vec_get [i] lfn j ) { T x → x F → - 0 1 }
-                                        ? || || == ch 0 == ch 65535 < ch 0 { = j m } {
-                                            ( vec_push [i] name ch )
-                                            = j + j 1
-                                        }
-                                    }
-                                    = have_long T
-                                } {}
-                            } {}
-                            ? ! have_long {
-                                ( vec_clear [i] name )
-                                : b _o ( __sfn_cps v lba off name )
-                            } {}
-                            ( fat_cps_to_utf8 name out )
-                            = got attr
-                            = . p done T
-                        }
-                    }
-                }
-            }
-        }
-    }
-    ^ got
+    : DirPos from ( __dp_park v . f first ( __clus_for v f ( __dp_clus_no v . f pos ) ) . f pos )
+    : ~ DirWalk w ( __dw_new from . f pos )
+    : FatEnt e ( __dw_next v w )
+    = . f pos . w idx
+    ? ! . e found { ^ - 0 1 } {}
+    ( fat_cps_to_utf8 . w name out )
+    ^ . e attr
 }

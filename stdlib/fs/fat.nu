@@ -66,6 +66,23 @@ $ `stdlib/core/rcbox.nu`
 
 // ── the volume ──────────────────────────────────────────────────────
 
+// A directory's names in memory, and its free places (stdlib/fs/fatfs.nu,
+// "the index of a directory"). The disk says what is so: whatever this
+// points at is read there before it is used.
+: FatDirIx {
+    i dirclus
+    ( Vec i ) clus  // the directory's clusters, in order; none for the fixed root
+    FatIxTab names  // a name's hash, and the entry its run begins at
+    FatIxTab bases  // the hash of what a `NAME~1` is made of, and the last number given
+    ( Vec i ) tails  // per length: no free run that long begins before here, but for the holes
+    ( Vec ( Vec i ) ) holes  // per length: where runs that long were freed
+    ( Vec i ) n  // holes noted, and when the index was last asked
+}
+
+// Open addressing: a word is 0 (free), -1 (taken away) or a hash of 31 bits
+// above 1 + a value of 32. `n`: words there are, places they have used up.
+: FatIxTab { ( Vec i ) words ( Vec i ) n }
+
 : FatVol {
     i spc  // sectors per cluster
     i rsvd  // reserved sectors, i.e. where FAT #0 starts
@@ -95,6 +112,9 @@ $ `stdlib/core/rcbox.nu`
     i last  // the slot used last: the next byte is most often in it
     // ── scratch for direct (uncached) transfers ──
     ( Vec u ) scratch
+    // ── directories with an index, and what the others have cost ──
+    ( Vec FatDirIx ) dirs
+    ( Vec i ) walked  // pairs: a directory, entries read looking in it
 }
 
 : ~ ( Shared FatVol ) g_vol_h 0
@@ -401,6 +421,8 @@ $ `stdlib/core/rcbox.nu`
     = . v rw writable
     = . v dirty F
     = . v dev dev
+    = . v dirs ( vec_new [FatDirIx] )
+    = . v walked ( vec_new [i] )
     ( __cache_init v )
     = g_vol_h vbox
     = g_vol ( shared_addr [FatVol] g_vol_h )

@@ -1301,6 +1301,15 @@ $ `stdlib/std/heap.nu`
     ^ || > ( tcb_recv_queue_len c ) 0 ( tcb_fin_rcvd c )
 }
 
+// How many connections wait to be accepted on listener `fd`; 0 once it is
+// shut.
+@ sock_accepts_waiting SockTab st__h i fd → i {
+    : *SockTabImpl st ( __SockTab_ptr st__h )
+    : *Sock s ( __sock st fd )
+    ? || == # i s 0 . s shut { ^ 0 } {}
+    ^ ? == . s kind ( sock_kind_listener ) ( tstack_pending_count . st ts . s idx ) 0
+}
+
 @ sock_writable SockTab st__h i fd → b {
     : *SockTabImpl st ( __SockTab_ptr st__h )
     : *Sock s ( __sock st fd )

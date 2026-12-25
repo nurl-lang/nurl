@@ -143,6 +143,7 @@ $ `stdlib/core/vec.nu`
 $ `stdlib/core/rcbox.nu`
 $ `stdlib/core/mem.nu`
 $ `stdlib/std/thread.nu`
+$ `stdlib/std/hash_keyed.nu`
 
 // ── Constants ───────────────────────────────────────────────────────
 
@@ -325,7 +326,15 @@ $ `stdlib/std/thread.nu`
 // The task in place (borrowed: good while `h` is).
 @ __mt_ptr McpTask h → *McpTaskImpl { ^ ( shared_ptr [McpTaskImpl] . h ctl ) }
 
-: McpTaskStoreImpl { ( Vec McpTask ) tasks Mutex mu }
+// `tasks` is in the order of making. A task is found in the bucket its id's
+// keyed hash (stdlib/std/hash_keyed.nu) names: a power of two of them, at
+// least as many as there are tasks.
+: McpTaskStoreImpl {
+    ( Vec McpTask ) tasks
+    ( Vec ( Vec McpTask ) ) buckets
+    i lapse_ms  // no task's TTL runs out before this; -1: none has one
+    Mutex mu
+}
 
 // A handle on the store in an rcbox: every copy — the caller's, the one a
 // server keeps (mcp_server_set_task_store) — is the same task list, and
@@ -343,11 +352,35 @@ $ `stdlib/std/thread.nu`
 
 @ McpTaskStore_drop sink McpTaskStore h → v {}
 
+@ __mts_ptr McpTaskStore h → *McpTaskStoreImpl { ^ ( shared_ptr [McpTaskStoreImpl] . h ctl ) }
+
+// The number of the bucket for `id`; there is one.
+@ __mts_bucket McpTaskStore store s id → i {
+    ^ & ( hash_untrusted id ) - ( vec_len [( Vec McpTask )] . ( __mts_ptr store ) buckets ) 1
+}
+
+@ __mts_into_bucket McpTaskStore store McpTask t → v {
+    : ( Vec McpTask ) b ( vec_at [( Vec McpTask )] . ( __mts_ptr store ) buckets ( __mts_bucket store ( mcp_task_id t ) ) )
+    ( vec_push [McpTask] b ( McpTask_share t ) )
+}
+
+// Room for one task more: twice the buckets when there are too few.
+@ __mts_buckets_grow McpTaskStore store → v {
+    : *McpTaskStoreImpl p ( __mts_ptr store )
+    : i have ( vec_len [( Vec McpTask )] . p buckets )
+    ? < ( vec_len [McpTask] . p tasks ) have { ^ } {}
+    ( vec_clear [( Vec McpTask )] . p buckets )
+    : ~ i k ? == have 0 16 * 2 have
+    ~ > k 0 { ( vec_push [( Vec McpTask )] . p buckets ( vec_new [McpTask] ) ) = k - k 1 }
+    : ( Vec McpTask ) all . p tasks
+    ~ t all { ( __mts_into_bucket store t ) }
+}
+
 // The store's task list (its own, lent).
 @ __mts_tasks McpTaskStore h → ( Vec McpTask ) { ^ . ( shared_ptr [McpTaskStoreImpl] . h ctl ) tasks }
 
 @ mcp_task_store_new → McpTaskStore {
-    ^ @ McpTaskStore { ( shared_new [McpTaskStoreImpl] @ McpTaskStoreImpl { ( vec_new [McpTask] ) ( mutex_new ) } ) }
+    ^ @ McpTaskStore { ( shared_new [McpTaskStoreImpl] @ McpTaskStoreImpl { ( vec_new [McpTask] ) ( vec_new [( Vec McpTask )] ) -1 ( mutex_new ) } ) }
 }
 
 // The store's lock, and a task's (the same one).
@@ -388,7 +421,16 @@ $ `stdlib/std/thread.nu`
 // Drop the k-th task from the list (and with it the task, unless a
 // handle still holds it).
 @ __mcp_task_remove McpTaskStore store i k → v {
-    ?? ( vec_remove [McpTask] ( __mts_tasks store ) k ) { T _gone → {} F _ → {} }
+    ?? ( vec_remove [McpTask] ( __mts_tasks store ) k ) {
+        T gone → {
+            : s id ( mcp_task_id gone )
+            : ( Vec McpTask ) b ( vec_at [( Vec McpTask )] . ( __mts_ptr store ) buckets ( __mts_bucket store id ) )
+            : ~ i at 0
+            ~ && < at ( vec_len [McpTask] b ) == 0 ( nurl_str_eq ( mcp_task_id ( vec_at [McpTask] b at ) ) id ) { = at + at 1 }
+            : ?McpTask _t ( vec_remove [McpTask] b at )
+        }
+        F _ → {}
+    }
 }
 
 // Index of the eviction victim: the oldest terminal task, else index 0.
@@ -425,7 +467,11 @@ $ `stdlib/std/thread.nu`
             ( string_from method ) ( string_from tool ) args
             ( json_null ) ( json_null ) ( json_obj_new ) ( json_obj_new ) 0 0 ( __mts_mu store )
         } ) }
+    ( __mts_buckets_grow store )
+    ( __mts_into_bucket store t )
     ( vec_push [McpTask] ( __mts_tasks store ) ( McpTask_share t ) )
+    : *McpTaskStoreImpl p ( __mts_ptr store )
+    = . p lapse_ms ( __mcp_task_sooner . p lapse_ms ( __mcp_task_ends ( __mt_ptr t ) ) )
     ^ t
 }
 
@@ -443,34 +489,40 @@ $ `stdlib/std/thread.nu`
 @ mcp_task_find McpTaskStore store s id → ?McpTask {
     : Mutex m ( __mts_mu store )
     ( mutex_lock m )
-    : ?McpTask t ( __mcp_task_share_at store ( __mcp_task_find_l store id ) )
+    : ?McpTask t ( __mcp_task_find_l store id )
     ( mutex_unlock m )
     ^ t
 }
 
-// The index of the task with this id (the lock held), -1 when none. An
-// id is a bearer token, so it is compared in constant time
-// (std/subtle.nu): how long a lookup takes says nothing of how much of a
-// guessed id matched a real one.
-@ __mcp_task_find_l McpTaskStore store s id → i {
-    ? == ( nurl_str_len id ) 0 { ^ -1 } {}
-    : i n ( vec_len [McpTask] ( __mts_tasks store ) )
-    : ~ i k 0
-    ~ < k n {
-        : *McpTaskImpl t ( __mcp_task_at store k )
-        ? ( constant_time_eq ( string_data . t id ) id ) { ^ k } {}
-        = k + k 1
-    }
-    ^ -1
+// The task with this id (the lock held). An id is a bearer token, and how long
+// a lookup takes says nothing of how much of a guessed one matched a real one:
+// which bucket it looks in hangs on a key of the process's own, and the ids
+// there are compared in constant time (std/subtle.nu).
+@ __mcp_task_find_l McpTaskStore store s id → ?McpTask {
+    : ( Vec ( Vec McpTask ) ) bs . ( __mts_ptr store ) buckets
+    ? == ( vec_len [( Vec McpTask )] bs ) 0 { ^ @ ?McpTask { F } } {}
+    : ( Vec McpTask ) b ( vec_at [( Vec McpTask )] bs ( __mts_bucket store id ) )
+    ~ t b { ? ( constant_time_eq ( mcp_task_id t ) id ) { ^ @ ?McpTask { T ( McpTask_share t ) } } {} }
+    ^ @ ?McpTask { F }
 }
 
 // A task with a finite TTL is discardable once `createdAt + ttlMs` has
 // elapsed. The spec lets the server mark it failed and delete it at any
 // point after that; this store deletes.
 @ __mcp_task_expired * McpTaskImpl t i now → b {
-    ? < . t ttl_ms 0 { ^ F } {}
-    ^ > now + . t created_ms . t ttl_ms
+    : i ends ( __mcp_task_ends t )
+    ^ && >= ends 0 > now ends
 }
+
+// The last moment the task may still be asked for; -1 when it has no TTL.
+@ __mcp_task_ends * McpTaskImpl t → i {
+    ? < . t ttl_ms 0 { ^ -1 } {}
+    : i ends + . t created_ms . t ttl_ms
+    ^ ? < ends 0 0x7FFFFFFFFFFFFFFF ends
+}
+
+// The earlier of two such moments.
+@ __mcp_task_sooner i a i b → i { ^ ? || < a 0 && >= b 0 < b a b a }
 
 // Drop every expired task. Returns how many were dropped. Handlers call
 // this before a lookup so an expired id reads as unknown.
@@ -483,6 +535,9 @@ $ `stdlib/std/thread.nu`
 }
 
 @ __mcp_task_store_sweep_l McpTaskStore store i now → i {
+    : *McpTaskStoreImpl p ( __mts_ptr store )
+    ? || < . p lapse_ms 0 <= now . p lapse_ms { ^ 0 } {}
+    : ~ i lapse -1
     : ~ i dropped 0
     : ~ i k 0
     ~ < k ( vec_len [McpTask] ( __mts_tasks store ) ) {
@@ -490,9 +545,11 @@ $ `stdlib/std/thread.nu`
             ( __mcp_task_remove store k )
             = dropped + dropped 1
         } {
+            = lapse ( __mcp_task_sooner lapse ( __mcp_task_ends ( __mcp_task_at store k ) ) )
             = k + k 1
         }
     }
+    = . p lapse_ms lapse
     ^ dropped
 }
 
@@ -835,10 +892,10 @@ $ `stdlib/std/thread.nu`
     ?? t { T j → { ^ ( json_as_str j ) } F _ → { ^ `` } }
 }
 
-// Sweep expired tasks, then look up (the lock held): the task's index,
-// -1 when unknown or already expired — the spec explicitly allows
+// Sweep expired tasks, then look up (the lock held): F when the
+// task is unknown or already expired — the spec explicitly allows
 // reporting a purged task as not found.
-@ __mcp_tasks_lookup McpTaskStore store Json params → i {
+@ __mcp_tasks_lookup McpTaskStore store Json params → ?McpTask {
     : i _dropped ( __mcp_task_store_sweep_l store ( now_ms ) )
     ^ ( __mcp_task_find_l store ( __mcp_tasks_param_id params ) )
 }
@@ -847,8 +904,10 @@ $ `stdlib/std/thread.nu`
 @ mcp_tasks_handle_get McpTaskStore store Json id Json params → Json {
     : Mutex m ( __mts_mu store )
     ( mutex_lock m )
-    : i k ( __mcp_tasks_lookup store params )
-    : Json out ? < k 0 ( mcp_task_invalid_id_response id `Failed to retrieve task: task not found or expired` ) ( mcp_response_result id ( __mcp_task_detail_l ( __mcp_task_at store k ) ) )
+    : Json out ?? ( __mcp_tasks_lookup store params ) {
+        T t → ( mcp_response_result id ( __mcp_task_detail_l ( __mt_ptr t ) ) )
+        F → ( mcp_task_invalid_id_response id `Failed to retrieve task: task not found or expired` )
+    }
     ( mutex_unlock m )
     ^ out
 }
@@ -859,16 +918,18 @@ $ `stdlib/std/thread.nu`
 @ mcp_tasks_handle_update McpTaskStore store Json id Json params → Json {
     : Mutex m ( __mts_mu store )
     ( mutex_lock m )
-    : i k ( __mcp_tasks_lookup store params )
-    ? >= k 0 {
-        : ?Json ir ( json_obj_get params `inputResponses` )
-        ?? ir {
-            T iv → { : i _taken ( __mcp_task_put_input_responses ( __mcp_task_at store k ) ( json_clone iv ) ) }
-            F _ → {}
+    : b known ?? ( __mcp_tasks_lookup store params ) {
+        T t → {
+            ?? ( json_obj_get params `inputResponses` ) {
+                T iv → { : i _taken ( __mcp_task_put_input_responses ( __mt_ptr t ) ( json_clone iv ) ) }
+                F _ → {}
+            }
+            T
         }
-    } {}
+        F → F
+    }
     ( mutex_unlock m )
-    ? < k 0 {
+    ? ! known {
         ^ ( mcp_task_invalid_id_response id `Failed to update task: task not found or expired` )
     } {}
     ^ ( mcp_response_result id ( json_obj_new ) )
@@ -879,13 +940,16 @@ $ `stdlib/std/thread.nu`
 @ mcp_tasks_handle_cancel McpTaskStore store Json id Json params → Json {
     : Mutex m ( __mts_mu store )
     ( mutex_lock m )
-    : i k ( __mcp_tasks_lookup store params )
-    ? >= k 0 {
-        : *McpTaskImpl t ( __mcp_task_at store k )
-        ? ( mcp_task_status_is_terminal . t status ) {} { = . t cancel_req 1 }
-    } {}
+    : b known ?? ( __mcp_tasks_lookup store params ) {
+        T h → {
+            : *McpTaskImpl t ( __mt_ptr h )
+            ? ( mcp_task_status_is_terminal . t status ) {} { = . t cancel_req 1 }
+            T
+        }
+        F → F
+    }
     ( mutex_unlock m )
-    ? < k 0 {
+    ? ! known {
         ^ ( mcp_task_invalid_id_response id `Failed to cancel task: task not found or expired` )
     } {}
     ^ ( mcp_response_result id ( json_obj_new ) )
