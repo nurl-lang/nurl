@@ -508,7 +508,7 @@ raw @ _tls_conn_new i raw → TlsConn {
 // the deadline has passed. (No deadline: T, nothing touched.)
 // Rounded UP, plus the 1 ms the reactor's millisecond clock can fire
 // early by; a wait that ends early all the same is waited out
-// (__tls_woke_early). So a read that times out has really reached the
+// (__tls_wait_left). So a read that times out has really reached the
 // deadline, which is how the caller tells a timeout from a failure.
 @ __tls_arm TlsConnImpl c → b {
     ? <= . c hs_deadline_ns 0 { ^ T } {}
@@ -520,15 +520,19 @@ raw @ _tls_conn_new i raw → TlsConn {
     ^ T
 }
 
-// A thread's read that timed out: did it wake before its deadline? A
-// system may end a socket's wait a little early by the clock the deadline
-// is kept in (Windows does, by a millisecond or two). The read then waits
-// again for what is left. F where the connection's own read timeout was
-// the sooner of the two: that one has run out.
-@ __tls_woke_early TlsConnImpl c → b {
+// A thread's read that timed out before its deadline: wait for what is
+// left. A system may end a socket's wait early by the clock the deadline
+// is kept in (Windows counts it in ticks of up to 15.6 ms, and the one
+// under way counts as whole). T: read again, or find the deadline passed
+// (__tls_arm). F: the read has timed out: the deadline is here, or the
+// connection's own read timeout was the sooner of the two; or the socket
+// cannot be waited on.
+@ __tls_wait_left TlsConnImpl c → b {
     ? <= . c hs_deadline_ns 0 { ^ F } {}
     ? & > . c rd_timeout_ms 0 == ( nurl_tcp_timeout_ms . c fd ) . c rd_timeout_ms { ^ F } {}
-    ^ < ( nurl_monotonic_ns ) . c hs_deadline_ns
+    : i left_ns - . c hs_deadline_ns ( nurl_monotonic_ns )
+    ? <= left_ns 0 { ^ F } {}
+    ^ >= ( nurl_tcp_wait_io . c fd 1 / + left_ns 999999 1000000 ) 0
 }
 
 // Over a transport rather than a socket (std/net.nu asks, to send a
@@ -766,10 +770,9 @@ raw @ _tls_conn_new i raw → TlsConn {
         }
         ? < got 0 {
             ? | timed_out == ( nurl_tcp_err_kind raw ) 7 {
-                // (A thread's read only. A fiber's wait keeps the deadline's
-                // own clock, and is F as well where the reactor could not
-                // wait at all: again at once would spin.)
-                ? & & ! timed_out == . c read_nowait 0 ( __tls_woke_early c ) { continue } {}
+                // (A thread's read only: a fiber's wait keeps the
+                // deadline's own clock.)
+                ? && && ! timed_out == . c read_nowait 0 ( __tls_wait_left c ) { continue } {}
                 = . c read_timed_out 1
             } {}
             ^ @ !i TlsErr { F # TlsErr TlsRead }
