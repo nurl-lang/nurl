@@ -142727,9 +142727,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
 }
 
 // An arm's answer for g_join_nc: its bit `hown`, the callee `call` that bit
-// is of (g_arm_call), what else answers for it (g_arm_nc).
+// is of (g_arm_call), what else answers for it (g_arm_nc; `-`: nothing can).
 @ __arm_nc s hown s call s nc → s {
-    ^ ( nurl_str_cat ? ( seq hown `true` ) `!` ? != 0 ( nurl_str_len call ) call ? != 0 ( nurl_str_len nc ) nc `-` `` )
+    ^ ( nurl_str_cat ? && ( seq hown `true` ) ! ( seq nc `-` ) `!` ? != 0 ( nurl_str_len call ) call ? != 0 ( nurl_str_len nc ) nc `-` `` )
 }
 
 // The value a bare block hands up (its last statement's, `tt` `tv`), and whose
@@ -142802,7 +142802,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
                 : s tk ( mem_enum_take syms cg rec )
                 ( bck_note_payload_taken syms ( str_first_word rec ) g_stmt_line )
                 = g_arm_fresh 1
-                ( __arm_nc_is ( nurl_sym_get2 syms ( str_first_word rec ) `__takecn` ) )
+                // (One bound around the join can be read after it, which the
+                // engine does not see: with no copy, no join of it is owned.)
+                ( __arm_nc_is ? && ! ( __clone_supported ty syms ) <= ( nurl_sym_depth_of syms retid ) jdepth `-` ( nurl_sym_get2 syms ( str_first_word rec ) `__takecn` ) )
                 ^ tk
             } {}
         } {}
