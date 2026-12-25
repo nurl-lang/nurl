@@ -2619,9 +2619,10 @@ class FnCheck:
         """Is `vid`, holding `av`, a binding of what a call lends on some runs
         only, of a type with no copy?  Kept, it would be its owner's too.
         (Or a call's temporary: a result over a join that lends on some runs,
-        `( same ? c . w f ( mk ) )`, is that lend there.)"""
-        ty = self.fn.vars[vid].ty
-        temp = self.fn.vars[vid].kind == "temp" and vid not in self.join_temps and any(
+        `( same ? c . w f ( mk ) )`, is that lend there, and so is a `: ~`
+        name given one.)"""
+        ty, var = self.fn.vars[vid].ty, self.fn.vars[vid]
+        temp = (var.kind == "temp" and vid not in self.join_temps or var.kind == "local" and var.mut) and any(
             l in self.loans and self.loans[l][1] == "handle" and isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l"
             for l in av.loans)
         return (av.own == "O" and bool(av.loans) and (av.call or vid in self.call_binds or temp) and ty is not None
@@ -3877,7 +3878,7 @@ class FnCheck:
                                        f"while argument {m + 1} views it")
                         break
             if (avs[k].own == "O" and avs[k].loans and op[0] == "v"
-                    and (avs[k].call or op[1] in self.call_binds or self.join_lends(st, op[1]))
+                    and (avs[k].call or op[1] in self.call_binds or self.call_lends(op[1], avs[k]) or self.join_lends(st, op[1]))
                     and (self.join_lends(st, op[1]) or (k < len(sm["modes"]) and sm["modes"][k] == "sink")
                          or any(r[1] == k for r in sm.get("rholds", ()))
                          or any(x[2] == k for x in sm.get("stores", ())))):

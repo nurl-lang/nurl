@@ -23484,9 +23484,10 @@ unsafe @ eng_byte s w i k → i {
 }
 
 // …or a call's temporary: a result over a join that lends on some runs,
-// `( same ? c . w f ( mk ) )`, is that lend there (AGORA-1547).
+// `( same ? c . w f ( mk ) )`, is that lend there (AGORA-1547), and so is a
+// `: ~` name given one (AGORA-1844).
 @ eng_temp_lent i st i vid → b {
-    ? || != ( fv_kind vid ) VK_TEMP ( fx_has vid FX_JOIN_TEMP ) { ^ F } {}
+    ? ! || && == ( fv_kind vid ) VK_TEMP ! ( fx_has vid FX_JOIN_TEMP ) && == ( fv_kind vid ) VK_LOCAL ( fv_mut vid ) { ^ F } {}
     : i loans ( av_loans ( st_av st vid ) )
     : ~ i k 0
     ~ < k ( sq_len loans ) {
@@ -28616,7 +28617,7 @@ unsafe @ eng_byte s w i k → i {
                     // caller's: a copy too, AGORA-1526.)
                     = copied ( sq_add copied ck ) = done T
                 } {}
-                ? & & & & & ! done ownop == ckind VK_LOCAL == cown OW_O || ( fx_has ov FX_CALL_BIND ) ( eng_join_lends st ov 0 ) != ( av_loans ( wv_at avs ck ) ) 0 {
+                ? & & & & & ! done ownop == ckind VK_LOCAL == cown OW_O || || ( fx_has ov FX_CALL_BIND ) ( eng_call_lends st ov ) ( eng_join_lends st ov 0 ) != ( av_loans ( wv_at avs ck ) ) 0 {
                     // a binding of what a call lends on some runs only, handed
                     // to a callee that takes it: on the runs the call lent, it
                     // is a copy of a handle its owner keeps, and a value with

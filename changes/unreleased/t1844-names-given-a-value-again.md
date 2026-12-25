@@ -18,6 +18,8 @@
     the caller's argument (AGORA-1804);
   - `~ s v { ? c { = r s } {} }  ^ @ B { r 1 }`, v a parameter: the literal owned
     an element that v keeps. Refused, in an option as well (AGORA-1804);
+  - `: ~ H z ( id ? c a ( mk ) )  ( eat z )`, or z given it by `=`: a, which z is
+    where c holds, was released twice. Refused, as an immutable z was;
   - a struct whose only owned field is an enum, or a struct around one, leaked
     where a second name of it was handed back, or was released under the option
     that held it. It has a copy; nothing told its value from another's;
