@@ -6,23 +6,35 @@ calculus has no rule for that. It has an encoding in its own rules: an
 a **take** of the old value into the cell ([`TAKE_DESIGN.md`](TAKE_DESIGN.md)).
 
 `A2/HandOverAny.lean` types the hand-over itself, in any program, for a value
-of any type that owns something and holds no view, read by any number of names
-`bs`, the first of which has the cell `c`:
+of any type that owns something, whether or not it holds views, read by any
+number of names `bs`, the first of which has the cell `c`:
 
 - `hands_typed`: `hands x c bs a` moves `x`'s value into `c` and points each of
   `bs` at it. It is typed in every context that satisfies `HandOK`: `x` is a
-  live owner, `c` an owned option of that type, each of `bs` a borrow of it, and
-  no borrowed parameter and no destructor binding views them;
-- `handOverGive_typed`: … and `x` is given the value of `n`, an owner: `= x n`;
-- `fieldOver_typed`: the same of a struct's first field, `= . o f n`: `o` is
-  taken apart (`unpair`), the field's binding hands its value over, and `o` is
-  put together with the new value.
+  live owner, `c` an owned option of that type, each of `bs` a borrow of it, no
+  borrowed parameter and no destructor binding views them, and the value views
+  none of them;
+- `handOverGive_typed`: … and `x` is given the value of `n`, an owner: `= x n`.
 
-What the context says then: the owner, or the struct, owns its new value
-(`give_owner`, `field_owner`); each reader is live and reads the cell, so the
-new value ended none of them (`give_reader`, `field_reader`); a binding that
-depends on none of them is as it was (`give_other`, `field_other`). `two_readers`
-and `field_read_on` meet the premises in a concrete context each.
+What the context says then: the owner owns its new value (`give_owner`); each
+reader is live and reads the cell, so the new value ended none of them
+(`give_reader`); a binding that depends on none of them is as it was
+(`give_other`). Views go along: the cell and the readers hold what `x` held, and
+`x` what `n` held. `two_readers` meets the premises in a concrete context.
+
+`A2/PartOver.lean` does the same for a part at any path into a struct, a nest of
+pairs in the calculus: `= . o f n`, `= . . o f g n`.
+
+- `close_typed`: a struct taken apart, changed inside by any statement and put
+  together again is the struct, live and whole, if both components are there
+  again at the end. A component is a number, a slice or a value that owns
+  something;
+- `partOver_typed`: by induction on the path, the part is given a new value
+  while any number of names read its old one. `Given` says what is left: the
+  struct owns its value whole and views no more than the old and the new value
+  did, each reader reads the cell, and a binding that depends on none of the
+  names is as it was;
+- `part_read_on`: a field of a field, in a struct that holds a view.
 
 So `A2.memory_safe` and `A2.no_leak_end` hold of every program the rules type
 with such hand-overs in it, wherever they stand.
@@ -88,10 +100,8 @@ value again.
 
 - **`= o ( f … o … )`**, where a call may give the owner its own value back:
   an identity test on the owner itself, not a hand-over to a borrower.
-- **A value that holds views**: what it holds would have to be followed into the
-  cell.
-- **A field other than a struct's first**: the calculus has pairs, and a later
-  field is the first of a nested one, taken apart in turn. No theorem composes
-  the steps.
+- **A value that views one of the names of the hand-over**, itself among them
+  (a struct that views its own `String`): its views would have to move with it,
+  as `letk` moves them.
 - **A value whose type has a destructor**: it is bound by `letd`, whose binding
   the calculus gives no new value.
