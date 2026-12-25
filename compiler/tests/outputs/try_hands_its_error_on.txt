@@ -1,0 +1,13 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+13
+an empty text
+42
+not a digit at 1
+the caller's text
+the caller's text
+5
+65
+none
