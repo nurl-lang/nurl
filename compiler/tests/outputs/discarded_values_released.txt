@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+raw live: 0
+some live: 0
+lent live: 0
+text live: 0
+nums live: 0
+maybe live: 0
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddmade live: 0
+.......taken live: 0
+bound in a block of an arm
+made in a block of an arm
+bound deeper
+bound in a matched arm
+made in a matched arm
+made in the other arm
