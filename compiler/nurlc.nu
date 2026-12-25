@@ -42112,6 +42112,16 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
     }
 }
 
+// The temporaries that calls left to whoever uses their result, which may view them:
+// the result is gone, and so are they (AGORA-1833).
+@ mem_view_temps_drop i syms i cg → v {
+    ? == 0 ( nurl_sym_len syms `__deferred_temps__` ) { ^ v } {}
+    ( mem_view_temps_eaten ( nurl_sym_get syms `__deferred_ids__` ) `1` )
+    ( mem_drop_arg_temps syms cg ( nurl_sym_get syms `__deferred_temps__` ) )
+    ( nurl_sym_def syms `__deferred_temps__` `` )
+    ( nurl_sym_def syms `__deferred_ids__` `` )
+}
+
 // A statement whose value is thrown away: if that value is an owned closure
 // temporary (a call's result, a join, a literal), nothing else will drop
 // its env, so drop it here.
@@ -42123,6 +42133,7 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
         ? != 0 ( nurl_str_len up ) {
             ( nurl_sym_def syms `__blk_value_own__` `` )
             ( mem_release_value syms cg ( nurl_get_last_type ) val up )
+            ( mem_view_temps_drop syms cg )
             ^ v
         } {}
     } {}
@@ -42263,6 +42274,8 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
         ( emit_dbg_eol )
         ( __clo_tmp_set `` ) }
     {}
+    // …and the temporaries the call left to whoever uses its result: nobody does.
+    ? | == tt TT_LPAREN == tt TT_QUEST { ( mem_view_temps_drop syms cg ) } {}
 }
 
 // A closure value entering an owning place (a struct field): the env a
@@ -56236,7 +56249,12 @@ unsafe @ __ty_no_address s ty0 i depth → b {
     ^ ( nurl_str_cat ? == 0 ( nurl_str_len slice_bit ) `false` slice_bit `` )
 }
 
-@ mem_arm_result_park s lbl s ty s val s hown → v {
+// (`viewed`: the drop words of the temporaries it views, `ids` theirs.)
+@ mem_arm_result_park s lbl s ty s val s hown s viewed s ids → v {
+    ? != 0 ( nurl_str_len viewed ) {
+        ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_viewed` ) viewed )
+        ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_viewids` ) ids )
+    } {}
     ( nurl_sym_set g_fn_escapes ( nurl_str_cat lbl `__x_result` ) ( nurl_str_cat4 hown ` ` val ( nurl_str_cat ` ` ( __park_ty ty ) ) ) )
 }
 
@@ -56278,6 +56296,13 @@ unsafe @ __ty_no_address s ty0 i depth → b {
                 : s ty ( __unpark_ty ( str_skip_word rest0 ) )
                 ( mem_release_value syms cg ty val bit )
             } {}
+        } {}
+        // (…and the temporaries that value views. A `?` with a value hands its arms'
+        // on, with it, to whoever takes it.)
+        : s viewed ( nurl_sym_get g_fn_escapes ( nurl_str_cat lbl `__x_viewed` ) )
+        ? && != 0 ( nurl_str_len viewed ) || ( seq discard_join end_label ) != 0 ( nurl_sym_len g_fn_escapes ( nurl_str_cat lbl `__x_viewhere` ) ) {
+            ( mem_drop_arg_temps syms cg viewed )
+            ( mem_view_temps_eaten ( nurl_sym_get g_fn_escapes ( nurl_str_cat lbl `__x_viewids` ) ) `1` )
         } {}
         ? & ! drop != 0 ( nurl_str_len hown )
         { : ~ s urest ( nurl_sym_get g_fn_escapes ukey )
@@ -57047,7 +57072,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
                 = t_via_exit T
                 = c_exits ( mem_exits_join c_exits ( nurl_str_cat3 tlbl `>` lend ) )
             } {}
-            ( mem_arm_result_park tlbl tt2 tv t_xown )
+            ( mem_arm_result_park tlbl tt2 tv t_xown t_dtw t_dti )
         } {}
         ( mem_drop_new_closure_envs syms cg old_closure_t )
         ( nurl_print `  br label %` )
@@ -57315,7 +57340,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
                 = e_via_exit T
                 = c_exits ( mem_exits_join c_exits ( nurl_str_cat3 elbl `>` lend ) )
             } {}
-            ( mem_arm_result_park elbl et2 ev e_xown )
+            ( mem_arm_result_park elbl et2 ev e_xown e_dtw e_dti )
         } {}
         ( mem_drop_new_closure_envs syms cg old_closure_e )
         ( nurl_print `  br label %` )
@@ -60225,7 +60250,12 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                     = arm_via_exit T
                     = m_exits ( mem_exits_join m_exits ( nurl_str_cat3 arm_lbl `>` end_label ) )
                 } {}
-                ( mem_arm_result_park arm_lbl arm_type arm_result arm_xown )
+                ( mem_arm_result_park arm_lbl arm_type arm_result arm_xown ( nurl_sym_get syms `__deferred_temps__` ) ( nurl_sym_get syms `__deferred_ids__` ) )
+                // (An arm's temporaries end with the arm.)
+                ? != 0 ( nurl_sym_len syms `__deferred_temps__` ) {
+                    ( nurl_sym_set g_fn_escapes ( nurl_str_cat arm_lbl `__x_viewhere` ) `1` )
+                    ( nurl_sym_def syms `__deferred_temps__` `` )
+                } {}
             } {}
             ? == arm_did_ret 0
             { ( mem_drop_new_closure_envs syms cg old_closure_m ) } {}
@@ -62399,8 +62429,16 @@ unsafe @ __blk_leave b val → v {
             : s __blk_jo ? __blk_ret_val ( nurl_sym_get syms `__last_join_own__` ) ``
             : s __blk_jal ? __blk_ret_val ( nurl_sym_get syms `__last_join_arm_lends__` ) ``
             : s __blk_jsl ? __blk_ret_val ( nurl_sym_get syms `__last_join_scr_lend__` ) ``
+            // (A tail call's result may view temporaries: they go with it.)
+            : b __blk_dt & & any == __tail_tt TT_LPAREN == g_did_ret 0
+            : s __blk_dtw ? __blk_dt ( nurl_sym_get syms `__deferred_temps__` ) ``
+            : s __blk_dti ? != 0 ( nurl_str_len __blk_dtw ) ( nurl_sym_get syms `__deferred_ids__` ) ``
             ( nurl_sym_pop syms )
             ( nurl_sym_def syms `__cur_lbl__` __blk_lbl )
+            ? != 0 ( nurl_str_len __blk_dtw ) {
+                ( nurl_sym_def syms `__deferred_temps__` __blk_dtw )
+                ( nurl_sym_def syms `__deferred_ids__` __blk_dti )
+            } {}
             ? __blk_ret_val {
                 ( nurl_sym_def syms `__last_join_own__` __blk_jo )
                 ( nurl_sym_def syms `__last_join_arm_lends__` __blk_jal )
@@ -67721,13 +67759,18 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ? != 0 ( nurl_str_starts at `{ i1, ` ) { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
     ( __dropifv_request at )
     : ~ s when ( nurl_str_cat bit `` )
+    : ~ s later ``
     ? hv {
         : s viewed ( nurl_cg_reg cg )
         ( emit_sink_flag_load ( mem_view_own_flag call_name fname arg_idx ) viewed )
         = when ( __and_not cg bit viewed )
+        // (…one it does view goes with whoever uses the result: AGORA-1833.)
+        : s r2 ( nurl_cg_reg cg )
+        = later ( nurl_str_cat4 `f|` r2 `|` ( nurl_str_cat ( __and_i1 cg bit viewed ) ` ` ) )
+        ( nurl_sym_def syms `__deferred_temps__` ( __words_join ( nurl_sym_get syms `__deferred_temps__` ) ( nurl_str_cat4 `h|` r2 ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) ) )
     } {}
     : s r ( nurl_cg_reg cg )
-    ^ ( nurl_str_cat4 ( nurl_str_cat4 `f|` r `|` when ) ` ` ( nurl_str_cat4 `h|` r ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
+    ^ ( nurl_str_cat4 ( nurl_str_cat4 later `f|` r ( nurl_str_cat `|` when ) ) ` ` ( nurl_str_cat4 `h|` r ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
 }
 
 // The temporaries argument `arg_idx` (`av`, type `at`, spelled from token
