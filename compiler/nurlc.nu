@@ -32237,15 +32237,22 @@ unsafe @ eng_byte s w i k → i {
                 // owner-slot flag - and its next value releases it, so what
                 // viewed it ends then
                 ( st_put st vid ( av_make OW_O ( av_loans new ) 0 ( av_held new ) F ) )
-            } {
-                ? & & == cown OW_O == ( av_own new ) OW_L ( av_call new ) {
-                    // (an owner given a call's lend holds its own copy of the
-                    // handle from here on: no longer "what a call lent")
-                    // (one with no copy has none of its own: what it holds
-                    // stays the lender's, AGORA-1508)
-                    ( st_put st vid ( av_make OW_L ( av_loans new ) ( av_alias new ) ( av_held new ) & ( et_owns_handle vty ) ! ( et_copyable vty ) ) )
-                } { ( st_put st vid new ) }
-            }
+            } { ? && && && == ( av_own new ) OW_L == kind VK_LOCAL && >= msrc 0 ( fx_has msrc FX_CALL_MIXED ) && != vty ET_NONE ! ( et_is_view vty ) {
+                    // …and a slot of any other owning type the same: what the
+                    // binding `: ~ T x ( f … )` of that call holds (stmt_let),
+                    // `= x ( f … )` leaves in it. Left a borrow only, `^ ( vec_at
+                    // x 0 )` handed back the element of a Vec that the slot owned
+                    // on this run and released on the way out (AGORA-1834).
+                    ( st_put st vid ( av_make OW_O ( av_loans new ) ( av_alias new ) ( av_held new ) F ) )
+                } {
+                    ? & & == cown OW_O == ( av_own new ) OW_L ( av_call new ) {
+                        // (an owner given a call's lend holds its own copy of the
+                        // handle from here on: no longer "what a call lent")
+                        // (one with no copy has none of its own: what it holds
+                        // stays the lender's, AGORA-1508)
+                        ( st_put st vid ( av_make OW_L ( av_loans new ) ( av_alias new ) ( av_held new ) & ( et_owns_handle vty ) ! ( et_copyable vty ) ) )
+                    } { ( st_put st vid new ) }
+                } }
             // (…and a `: ~` slot of any owning type given a binding of such a
             // call is such a binding itself, as the one bound from the call
             // is (FX_CALL_MIXED): its value is the caller's own on the calls

@@ -2785,9 +2785,9 @@ are dropped, moved and copied by the same rules:
 - **Call results.** Whether a call returns an owned value or a borrow of
   an argument is taken from the callee's summary. A function that lends
   on some paths and returns a fresh value on others answers per call, at
-  run time. A binding bound to such a call, and a `??` payload matched
-  straight out of one, borrows the argument and may own its value
-  besides: on the calls that handed the value over it is released with
+  run time. A binding bound to such a call or given its result by `=`,
+  and a `??` payload matched straight out of one, borrows the argument
+  and may own its value besides: on the calls that handed the value over it is released with
   the binding (or at the end of the `??`), so a view of it may not be
   handed back or stored where it outlives the binding, and a payload that
   cannot be copied may not be wrapped in a returned literal
