@@ -9,3 +9,16 @@
   parameter** (AGORA-1503). `@ f sink Msg m → i { : Msg k m  ^ ( send k ) }`
   released the enum twice, and a push of `k`, a literal with it and `^ k` were
   refused. All four hand it on, as they do a struct.
+- **A second name of a name that borrows on some paths borrows there, too**
+  (AGORA-1503). After `: ~ H a o  ? c { = a ( mk ) } {}  : H z a  ( eat z )`,
+  `o` could be read though its destructor had run. It is refused now, as after
+  `( eat a )`. So is a closure that gives `z` away, or that is handed back
+  holding it: hand `z` over outside the closure.
+- **`= z p` releases what `z` held where `p` is a parameter of an enum type**
+  (AGORA-1503). It leaked, as did `= z ( f p )` where `f` hands its argument
+  back.
+- **`= z { a }` moves a `sink` parameter `a`, as `= z a` does** (AGORA-1503).
+  `a` could be read after `z` had released its value.
+- **What a call lends on some runs, assigned to a name, goes to no `sink`**
+  (AGORA-1503). `: H b ( pick c a )  = v b  ( eat v )` released what `a` held.
+  Refused, as `( eat b )` is.

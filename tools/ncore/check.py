@@ -2524,7 +2524,10 @@ class FnCheck:
             return None
         (x, xp), = av.alias
         xv, xs = self.fn.vars[x], st.vals.get(x)
-        if (xp or x in (e, vid) or xv.kind != "local" or xs is None or xs.own != "O" or xs.loans
+        # (…a `sink` parameter's too, where the type has no copy)
+        sunk = x in self.pidx and self.fn.modes[self.pidx[x]] == "sink" and not self.T.copyable(xv.ty)
+        if (xp or x in (e, vid) or xv.kind != "local" and not sunk or xs is None
+                or xs.own != ("P" if sunk else "O") or xs.loans
                 or xv.ty is None or xv.ty != ev.ty or xv.ty[0] in VIEW_TYPES or xv.ty[0] == "closure"
                 or not self.T.owns_handle(xv.ty)):
             return None
@@ -5452,6 +5455,7 @@ class FnCheck:
                              # a second name of a `: ~` one an `=` gave its own
                              # on the others)
                              or av.own == "O" and self.fn.vars[op[1]].kind == "local"
+                             and op[1] not in self.join_bound and op[1] not in self.join_lent
                              and self.maybe_lent(st, op[1], always=True))):
                     self.err(line, "a closure takes over a borrowed value that cannot be copied")
             # (…and a handle the body gives away: codegen moves it into the env

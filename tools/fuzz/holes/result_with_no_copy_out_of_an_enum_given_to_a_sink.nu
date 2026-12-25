@@ -1,7 +1,7 @@
 // result_with_no_copy_out_of_an_enum_given_to_a_sink: an enum's payload that is a
 // result (or an option) of a value with no copy goes to a `sink`. The enum
 // keeps it, as it keeps any payload.
-// map: §2.2 | rust | rejected | - | a payload without the `!` was refused; this one was released twice (AGORA-1518)
+// map: §2.2 | A2 | rejected | - | a payload without the `!` was refused; this one was released twice (AGORA-1518)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

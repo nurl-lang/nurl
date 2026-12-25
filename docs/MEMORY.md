@@ -588,7 +588,13 @@ the same way: an owner moves, a borrow is copied.
   through the cursor, and a binding of a call that hands `y` back whole
   (`: T k ( id y )  = z k`). Where `z` ends no later than `y`, it is one
   more second name of `y` instead, except that a block and a field store
-  move `y` there too.
+  move `y` there too. A value with no copy moves by `= z k` in either case.
+- Of a type with no copy, a name that holds another's value on some paths
+  (`: ~ H a o  ? c { = a ( mk ) } {}`) hands that value on where it holds it,
+  and so does a second name of it (`: H z a`): `( eat z )` moves `o` on those
+  paths, and `o` is not read after. A closure that gives such a name away, or
+  that is handed back with it, is refused: it cannot take the value out of
+  `o`.
 - A `?` / `??` that selects one of several bindings
   (`: ( Vec i ) chosen ? flag a ( make )`) moves the selected owner on the
   paths that select it. The other paths keep their own owners. It does so
@@ -605,7 +611,8 @@ the same way: an owner moves, a borrow is copied.
   `l`. An arm that only lends (a field, a parameter the function reads, what
   a call hands back of its argument) is refused there: nothing can be
   copied, and the owner keeps the value. One with a copy is copied where an
-  arm names it.
+  arm names it. An element of a slice literal is given so, too. A block that
+  ends in a name is that name: `( eat { a } )` is refused where `( eat a )` is.
 - A `:` binding of a join whose arms name payloads or cursors,
   `: T z ? c w x`, is lent the one its arm names, and handing `z` on hands
   that one on: the option it was matched out of is moved, and the other

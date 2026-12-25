@@ -18,10 +18,15 @@
   - a literal bound in a block inside an argument's literal,
     `( f @ O { { : ?H l @ ?H { T ( mk ) }  l } 7 } )`, was released by the call
     and by its binding.
+- **An enum's payload that is an option or a result of a value with no copy
+  stays the enum's** (AGORA-1518). `( eat a )`, a store and a literal released it
+  a second time. Refused, as any other payload with no copy is; `^ @ B { a 1 }`
+  takes it out of an enum that only the match holds.
 
 ### Changed
 
 - **A `sink` takes a join or a block directly** (AGORA-1518).
   `( eat ? c a ( mk ) )`, `( eat { : H l ( mk ) l } )` and `@ G { ? c a b 1 }`
   were refused for a value with no copy; they compile, and the owner an arm names
-  is moved on that path.
+  is moved on that path. An element of a slice literal, `[H | ? c a b ]`, takes
+  them as well.

@@ -1,6 +1,6 @@
 // call_lend_assigned_to_a_name_and_pushed: `b` is what `pick` lends of `a` on some
 // runs. Assigned to `v` it is that lend still, and a push would keep it.
-// map: §2.2, §2.6 | rust | rejected | - | refused for `b`, and for a name bound to it; not for one it was assigned to (AGORA-1503)
+// map: §2.2, §2.6 | A2 | rejected | - | refused for `b`, and for a name bound to it; not for one it was assigned to (AGORA-1503)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 
