@@ -151,7 +151,6 @@ WAYS = {
     "falls_arm_block_call": "? c { { ( id X ) } } { y }", "falls_arms": "? c { ? c { { X } } { y } } { y }", "falls_match": "?? ( may c ) { T _n → { { X } } F → y }",
 }
 KNOWN = {r"\.made\.in_block(_\w+)?\.assigned_call$": "AGORA-1641", r"\.(inout_)?whole\.changed\.falls_arms$": "AGORA-1646",
-         r"\.literal\.(part|second|third|mutable|call|call_part|bound_call|join|assigned)\.variant$": "AGORA-1707",
          r"\.(inout_)?(element|option)\.second\.(falls_)?(block|defer)_join$": "AGORA-1646",
          r"^(?!nocopy)\w+\.inout_field\.second\.(falls_)?(block|defer)_join$": "AGORA-1646",
          r"^maybe\.(inout_)?element\.at\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1646",
@@ -174,7 +173,12 @@ SHAPES = {
     "first": ("Th", "^ @ Th { X ( mk ) ( mk ) }"), "last": ("Th", "^ @ Th { ( mk ) ( mk ) X }"), "option": ("?Tw", "^ @ ?Tw { T @ Tw { X ( mk ) } }"),
     "enum": ("Et", "^ @ Et { Two @ Tw { X ( mk ) } }"), "arm": ("Tw", "^ ? c @ Tw { X ( mk ) } @ Tw { ( mk ) X }"), "bound": ("Tw", ": Tw z @ Tw { X ( mk ) } ^ z"),
     "pair": ("Tw", "^ @ Tw { X Y }"), "pair_own": ("Th", "^ @ Th { X Y ( mk ) }"), "variant": ("Ev", "^ @ Ev { Both X ( mk ) }"),
+    "variant_last": ("Ev", "^ @ Ev { Both ( mk ) X }"), "variant_pair": ("Ev", "^ @ Ev { Both X Y }"), "variant_pair_own": ("Ev", "^ @ Ev { All X Y ( mk ) }"),
+    "variant_option": ("?Ev", "^ @ ?Ev { T @ Ev { Both X ( mk ) } }"), "variant_field": ("Fv", "^ @ Fv { @ Ev { Both X ( mk ) } 1 }"),
+    # (a struct is kept in a box, which is the literal's own)
+    "variant_box": ("Ev", "^ @ Ev { Box @ Tw { ( mk ) ( mk ) } X }"), "variant_box_lent": ("Ev", "^ @ Ev { Box x X }"), "variant_bound": ("Ev", ": Ev z @ Ev { Both X ( mk ) } ^ z"),
 }
+TWO = {"pair", "pair_own", "variant_pair", "variant_pair_own"}
 # (two names of one value, which goes into one field only)
 SAME = [{"local", "second_local"}, {"taken", "second_taken"}]
 
@@ -184,7 +188,7 @@ def literals(t):
     out, v = {}, TYPES[t][0]
     for shape, (result, text) in SHAPES.items():
         for one in FIELDS:
-            for two in FIELDS if shape in ("pair", "pair_own") else [None]:
+            for two in FIELDS if shape in TWO else [None]:
                 if two == one or {one, two} in SAME: continue
                 both = [one] + ([two] if two else [])
                 befores = [FIELDS[f][0] for f in both]
@@ -197,7 +201,7 @@ def literals(t):
 def lends(name):
     """is the literal a lend of the caller's values, every field of it?"""
     _, _, fields, shape = name.split(".")
-    return shape == "pair" and all(FIELDS[f][2] for f in fields.split("-"))
+    return shape in ("pair", "variant_pair") and all(FIELDS[f][2] for f in fields.split("-"))
 
 
 def literal_program(t, names, texts):
@@ -208,11 +212,13 @@ def literal_program(t, names, texts):
     for k, name in enumerate(names):
         _, _, fields, shape = name.split(".")
         # (a parameter named whole beside a value of the literal's own is taken over)
-        p = "( mk )" if "name" in fields.split("-") and shape not in ("arm", "bound") and not lends(name) else "p"
+        p = "( mk )" if "name" in fields.split("-") and shape not in ("arm", "bound", "variant_bound", "variant_field") and not lends(name) else "p"
         call = "( h%d c x %s q ( mk ) )" % (k, p)
+        each = lambda fields: " ".join("%s ( nurl_println_int %s )" % (push % f, length % f) for f in fields)
+        ev = "?? %%s { Both a b → { %s } All a b c → { %s } Box t b → { %s } Neither → {} }" % (each("ab"), each("abc"), each([". t a", ". t b", "b"]))
         use = {"Th": ": Th r CALL " + show("r", "abc"), "Tw": ": Tw r CALL " + show("r", "ab"), "?Tw": "?? CALL { T r → { %s } F → {} }" % show("r", "ab"),
                "Et": "?? CALL { Two r → { %s } None → {} }" % show("r", "ab"),
-               "Ev": "?? CALL { Both a b → { %s } Neither → {} }" % " ".join("%s ( nurl_println_int %s )" % (push % f, length % f) for f in "ab")}[SHAPES[shape][0]]
+               "Ev": ev % "CALL", "?Ev": "?? CALL { T r → { %s } F → {} }" % (ev % "r"), "Fv": ": Fv r CALL " + ev % ". r v"}[SHAPES[shape][0]]
         lines += ["    ? == k %d { { %s } } {}" % (k, use.replace("CALL", call))]
     lines += ["    " + " ".join("( nurl_println_int %s )" % (length % o) for o in (". x a", ". x b", "p", "q")), "}"] + ENTRY
     return "\n".join(lines) + "\n"
@@ -293,7 +299,7 @@ def prelude(t):
              ": Rc { ( Vec i ) v i n }", ": | Eg { Nu Fu ( Vec i ) }", ": Cs { ( @ i b ) f }",
              "@ mkcs → Cs { : ( Vec i ) v ( vec_new [i] ) ^ @ Cs { \\ b more → i { ? more { ( vec_push [i] v 1 ) } {} ^ ( vec_len [i] v ) } } }",
              "@ clpush Cs x → v { : ( @ i b ) g . x f : i _n ( g T ) }", "@ cllen Cs x → i { : ( @ i b ) g . x f ^ ( g F ) }", ": Bx { %s v i n }" % v, ": | En { No Has %s }" % v, ": | Eb { Nob Hasb Bx }", ": Ob { ?%s v i n }" % v,
-             ": Tw { %s a %s b }" % (v, v), ": Th { %s a %s b %s c }" % (v, v, v), ": | Et { None Two Tw }", ": | Ev { Neither Both %s %s }" % (v, v),
+             ": Tw { %s a %s b }" % (v, v), ": Th { %s a %s b %s c }" % (v, v, v), ": | Et { None Two Tw }", ": | Ev { Neither Both %s %s All %s %s %s Box Tw %s }" % ((v,) * 6), ": Fv { Ev v i n }",
              "@ mk → %s { ^ %s }" % (v, new),
              "@ may b c → ?i { ? c { ^ @ ?i { T 1 } } {} ^ @ ?i { F } }",
              "@ id %s a → %s { ^ a }" % (v, v),
@@ -329,7 +335,7 @@ def expected(name, c):
     original's and the other parameter's after two"""
     _, src, acc, way = name.split(".")
     if src == "literal":
-        if not lends(name): return ["1 1 1 0 0 0 0" if SHAPES[way][0] == "Th" else "1 1 0 0 0 0"]
+        if not lends(name): return ["1 1 1 0 0 0 0" if SHAPES[way][0] == "Th" or way in ("variant_pair_own", "variant_box", "variant_box_lent") else "1 1 0 0 0 0"]
         # (two names of one value: the second push is one into the same value)
         a, b = ("x" if "part" in f else "q" if f == "join" and not c else "p" for f in acc.split("-"))
         return ["1 %d %d 0 %d %d" % ((2 if a == b else 1,) + tuple((a + b).count(o) for o in "xpq"))]

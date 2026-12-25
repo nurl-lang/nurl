@@ -225,7 +225,7 @@ A2's modules add to A1's, by subject:
 | `Region`, `RegionMem`, `ThruPre`, `ThruLiftKinds`, `SubDcKill` | a parameter's region of views; calls into code that changes what its parameters' views point into (`CallThruOK`) |
 | `CapClause`, `CapsEval`, `CapsLive`, `CapsStore`, `StepCaps`, `FrameClause`, `FrameCall`, `KillVarsStep` | captures by name through every step |
 | `DynCell` | a result owned on one path and lent on another, as an owner cell and a borrow, typed for a direct call (`pick_ok`) |
-| `HandOver`, `HandOverAny` | an owner's old value handed over to the bindings that read it by name, as an owner cell and a `take`: two whole programs, and the hand-over of an owner's or a field's value as a typing rule, in any context (`handOverGive_typed`, `fieldOver_typed`) |
+| `HandOver`, `HandOverAny`, `PartOver` | an owner's old value handed over to the bindings that read it by name, as an owner cell and a `take`: two whole programs, and the hand-over of an owner's or a field's value as a typing rule, in any context (`handOverGive_typed`; a part at any depth, `partOver_typed`) |
 | `Count` | the count of a block's shares (`Mem.count`), above zero for a block reached through counted shares from an owned slot (`MInv.count_pos`) |
 | `Layout` | a tree's addresses are its nodes' control blocks and buffers (`ctls_datas_perm`), and no control block of an owned tree is a buffer of one (`ctl_ne_data`): the fact nurlc's `Vec` TBAA tags assert |
 | `Reach`, `ReachDefs` | a run reads the program only at the functions of a set closed under the program's names (`A2.fns_step`, `A2.step_agree`): N.cap's base |

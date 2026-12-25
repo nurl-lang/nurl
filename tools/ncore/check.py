@@ -612,6 +612,7 @@ class FnCheck:
         self.rh_now = set()      # the views a move made in this statement, of a moved value's buffer where that went (rehome_views; nurlc's g_rh_now)
         self.dep_loans = set()   # what a taken-over capture borrows: the closure depends on it, a part taken ends it (agora #887)
         self.blk_parts = {}      # a value block's temporary -> the parts of the block's own locals it was given a copy of
+        self.lit_boxed = set()   # …of those, the ones a variant's box holds it in
         self.lit_nocopy = {}     # a literal temporary -> its field that borrows a value with no copy
         self.lit_lendcopy = set()  # literal temporaries around a part of a parameter that can be copied
         self.call_by_fn = {}     # a call's temporary -> the callee is a function of the program
@@ -798,6 +799,7 @@ class FnCheck:
                         else:
                             rets(part)
         rets(fn.body)
+        self.ret_temps = set(self.ret_aggs)
         work = [v for v in self.ret_aggs if v in aggs]
         self.ret_aggs = set(work)
         while work:
@@ -2849,6 +2851,20 @@ class FnCheck:
                 return True
         return any(self.fn.vars[a[0]].blk == blk for a in av.alias)
 
+    def boxed_over_params(self, av):
+        """Is `av`, a literal with a variant's box, a lend of nothing but
+        parameters named whole?"""
+        return av.own == "L" and bool(av.alias) and all(not a[1] and a[0] in self.pidx for a in av.alias)
+
+    def boxed_goes(self, st, vid, av, line):
+        """The literal `vid`, `av`, leaves the function: the parameters in
+        its box are taken over with it, and it owns them."""
+        mine = {l for l in av.loans | hloans(av.held)
+                if self.loans.get(l, (None,))[0] in av.alias and self.loans[l][1] == "handle"}
+        self.take_payload(st, av, line)
+        st.vals[vid] = AV("O", (), (), {(hp, l) for hp, l in av.held if l not in mine})
+        return st.vals[vid]
+
     def transfer(self, st, op, line, site, dest_depth, dest_ty, what, copy_ok=False, is_ret=False,
                  lend_owner=lambda vid: False, dest_vid=None, named=False, stored=False, keep_lend=False,
                  cursor=False):
@@ -2872,8 +2888,16 @@ class FnCheck:
             # (taken by something other than a return: the copy is made)
             av = AV("O", (), (), av.held)
             st.vals[op[1]] = av
-        if op[0] == "v" and not op[2] and op[1] in self.lit_nocopy and not is_ret and to_temp:
+        if (to_temp and op[0] == "v" and not op[2] and op[1] in self.lit_boxed and dest_vid in self.ret_temps
+                and self.boxed_over_params(av)):
+            # (…handed back out of a value block or a join's arm, `^ { @ U {
+            # One p } }`: a variant's box is the result's own, and p goes in
+            # it there, as it does in `^ @ U { One p }`, AGORA-1805)
+            av = self.boxed_goes(st, op[1], av, line)
+        elif op[0] == "v" and not op[2] and op[1] in self.lit_nocopy and not is_ret and to_temp:
             self.lit_nocopy[dest_vid] = self.lit_nocopy[op[1]]
+            if op[1] in self.lit_boxed:
+                self.lit_boxed.add(dest_vid)
         elif op[0] == "v" and not op[2] and op[1] in self.lit_nocopy and not is_ret:
             self.err(line, f"field {self.lit_nocopy[op[1]]}: a borrowed value would have to be copied here, "
                            f"and it cannot be copied")
@@ -3933,7 +3957,8 @@ class FnCheck:
                                        f"while argument {m + 1} views it")
                         break
             if (avs[k].own == "O" and avs[k].loans and op[0] == "v"
-                    and (avs[k].call or op[1] in self.call_binds or self.call_lends(op[1], avs[k]) or self.join_lends(st, op[1]))
+                    and (avs[k].call or (op[1] in st.vals and st.vals[op[1]].call)
+                         or op[1] in self.call_binds or self.call_lends(op[1], avs[k]) or self.join_lends(st, op[1]))
                     and (self.join_lends(st, op[1]) or (k < len(sm["modes"]) and sm["modes"][k] == "sink")
                          or any(r[1] == k for r in sm.get("rholds", ()))
                          or any(x[2] == k for x in sm.get("stores", ())))):
@@ -4254,6 +4279,14 @@ class FnCheck:
                     # the callee does to its own copy is not done to the
                     # caller's (MEMORY.md §7.5)
                     copied.add(k)
+        # a variant's literal over an `in` parameter with no copy,
+        # `( keep @ U { One p } )`, which the callee hands back: the box is
+        # the literal's own and goes with the result, so p goes in it, as in
+        # `^ @ U { One p }` (AGORA-1805, AGORA-1831)
+        for k in sorted({x[0] for x in sm["lends"]}):
+            if (k < len(ops) and k not in sm["consumes"] and ops[k][0] == "v" and not ops[k][2]
+                    and ops[k][1] in self.lit_boxed and self.boxed_over_params(avs[k])):
+                avs[k] = self.boxed_goes(st, ops[k][1], avs[k], line)
         # a field a `sink` takes out of a struct whose `% Drop` reads it: the
         # destructor runs at the struct's end and reads the emptied field
         # (agora #929) - any struct along the path, `o.inner.buf` read by
@@ -7379,6 +7412,7 @@ class FnCheck:
                 # which would read as named twice - review of github#2280)
                 for tbl in (self.lit_params, self.lit_twice, self.lit_mixed, self.lit_nocopy):
                     tbl.pop(dest_vid, None)
+                self.lit_boxed.discard(dest_vid)
             names = self.agg_paths(ty, variant, len(ops))
             held = set()
             lent = {}
@@ -7434,14 +7468,17 @@ class FnCheck:
                     self.fresh_string_kept(st, op, cur, line, "a field")
                 if dest_vid is not None and self.fn.vars[dest_vid].kind == "temp" and cur is not None:
                     wrapper = ty is not None and ty[0] in ("opt", "res")
+                    up = self.lit_params_up(op[1], wrapper)
                     if (not wrapper and cur.own == "P" and self.fn.modes[self.pidx[op[1]]] == "in"
                             and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure"
                             and self.T.owning(fty)
                             # (…not a struct a returned enum literal holds in
                             # a box: codegen copied it in, and says so by not
                             # marking the literal a lend; AGORA-1577)
+                            # (…a handle sits in the enum's slot itself, and is
+                            # treated as a struct's field; AGORA-1707)
                             and not (variant is not None and dest_vid in self.ret_aggs and self.T.copyable(fty)
-                                     and not getattr(self.fn.vars[dest_vid], "agglend", False))
+                                     and not self.in_slot(fty) and not getattr(self.fn.vars[dest_vid], "agglend", False))
                             # (…nor in one that only may have a value of its
                             # own beside it: copied, not taken over)
                             and not (getattr(self.fn.vars[dest_vid], "aggpcopy", False) and self.T.copyable(fty))):
@@ -7450,20 +7487,22 @@ class FnCheck:
                         # literal keeps the caller's argument (below, `ret`)
                         if op[1] in self.lit_params.get(dest_vid, ()):
                             self.lit_twice.setdefault(dest_vid, set()).add(op[1])
+                            self.lit_twice_nocopy(dest_vid, {op[1]}, line)
                         self.lit_params.setdefault(dest_vid, set()).add(op[1])
-                    elif (op[1] in self.lit_params and (wrapper or not self.lit_mixed.get(op[1]))
-                          and (wrapper or variant is None or dest_vid not in self.ret_aggs
+                    elif (up and (wrapper or variant is None or dest_vid not in self.ret_aggs
+                                  or self.in_slot(fty) or fty is not None and not self.T.copyable(fty)
                                or getattr(self.fn.vars[dest_vid], "agglend", False))):
                         # (…or as the payload of an option or a result, or in
                         # a literal nested in this one that lends them - each
                         # name counted, a nested literal's twice included)
                         mine = self.lit_params.setdefault(dest_vid, set())
-                        tw = (mine & self.lit_params[op[1]]) | self.lit_twice.get(op[1], set())
+                        tw = (mine & up) | self.lit_twice.get(op[1], set())
                         if tw:
                             self.lit_twice.setdefault(dest_vid, set()).update(tw)
-                        mine.update(self.lit_params[op[1]])
                         if self.lit_mixed.get(op[1]):
                             self.lit_mixed[dest_vid] = True
+                            self.lit_twice_nocopy(dest_vid, mine & up, line)
+                        mine.update(up)
                 if (cur is not None and cur.own == "L" and not cur.call and self.fn.vars[op[1]].mut
                         and self.fn.vars[op[1]].kind == "local" and cur.alias and dest_vid is not None
                         and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure" and self.T.owning(fty)
@@ -7510,8 +7549,7 @@ class FnCheck:
                 was = cur.own if cur is not None else None
                 carried = None
                 if (ty is not None and op[0] == "v" and not op[2]
-                        and op[1] in self.lit_nocopy and op[1] in self.lit_params
-                        and (ty[0] in ("opt", "res") or not self.lit_mixed.get(op[1]))
+                        and op[1] in self.lit_nocopy and self.lit_params_up(op[1], ty[0] in ("opt", "res"))
                         and dest_vid is not None and self.fn.vars[dest_vid].kind == "temp"):
                     # (a literal that keeps an `in` parameter with no copy,
                     # as the payload of an option or a result literal, or a
@@ -7528,6 +7566,8 @@ class FnCheck:
                                    dest_vid=dest_vid if nested else None)
                 if carried is not None:
                     self.lit_nocopy[dest_vid] = carried
+                    if op[1] in self.lit_boxed:
+                        self.lit_boxed.add(dest_vid)
                 if dest_vid is not None:
                     av = self.reroot(st, av, dest_vid, (names[i],))
                     if op[0] == "v" and op[2] and dest_vid in self.ret_aggs and self.ret_part_moves(st, op):
@@ -7570,9 +7610,17 @@ class FnCheck:
                                 and av.alias and (all(a[0] in self.pidx and a[1] for a in av.alias)
                                                   or (op[0] == "v" and not op[2] and (
                                                       op[1] in self.lit_params.get(dest_vid, ())
-                                                      or (op[1] in self.lit_params
-                                                          and ((ty is not None and ty[0] in ("opt", "res"))
-                                                               or not self.lit_mixed.get(op[1]))))))):
+                                                      or self.lit_params_up(op[1], ty is not None and ty[0] in ("opt", "res")))))):
+                            if (variant is not None and ty[0] == "named" and dest_vid in self.ret_aggs and not self.in_slot(fty)
+                                    and (getattr(dv, "agglend", False) or all(a[0] in self.pidx and a[1] for a in av.alias))
+                                    and not (op[0] == "v" and not op[2]
+                                             and (op[1] in self.lit_params.get(dest_vid, ()) or self.lit_params_up(op[1], False)))):
+                                # the box a variant keeps the payload in is a value
+                                # of the literal's own, so the payload is no lend;
+                                # a parameter named whole is taken over beside it
+                                # (AGORA-1805)
+                                self.err(line, f"payload {i + 1}: the variant keeps it in a block of its own, and a "
+                                               f"borrowed value would have to be copied into that, which it cannot be")
                             # a part of a parameter, read in place: the
                             # literal is a lend of the caller's value, good
                             # to hand back as it is and nothing else
@@ -7583,6 +7631,9 @@ class FnCheck:
                             nc_loans |= av.loans
                             nc_alias |= av.alias
                             self.lit_nocopy[dest_vid] = i + 1
+                            if (variant is not None and ty[0] == "named" and not self.in_slot(fty)
+                                    and not all(a[0] in self.pidx and a[1] for a in av.alias)):
+                                self.lit_boxed.add(dest_vid)
                             # (a PART of a parameter: one named whole is the
                             # caller's argument, moved into the result, h207)
                             uncopy_lent = uncopy_lent or all(a[0] in self.pidx and a[1] for a in av.alias)
@@ -7719,7 +7770,16 @@ class FnCheck:
                 tv = st.vals.get(op[1])
                 palias = frozenset(q if self.pay_wrapped(q, pty, op) else (q[0], (q[1] + (tag,))[:PATH_MAX])
                                    for q in (tv.alias if tv is not None else ()))
-                return self.lent_part(AV("O", av.loans, palias, sub, av.call and bool(av.loans)))
+                # (…and one with no copy is what a call lends on some runs, as
+                # its option is: only its owner's to give away there,
+                # agora #1832)
+                some = (pty is not None and pty[0] not in VIEW_TYPES and self.T.owns_handle(pty)
+                        and not self.T.copyable(pty) and any(
+                            l in self.loans and self.loans[l][1] == "handle" and (
+                                av.call or op[1] in self.call_binds
+                                or (isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l"))
+                            for l in av.loans))
+                return self.lent_part(AV("O", av.loans, palias, sub, some or av.call and bool(av.loans)))
             if pty is not None and not self.T.owning(pty) and not self.T.view_capable(pty):
                 # (a payload with no room for a view or a handle - an error
                 # code and an offset - borrows nothing, whatever its option
@@ -7786,6 +7846,30 @@ class FnCheck:
             fs = self.prog.structs[ty[1]]
             return [fs[i][1] or str(i) for i in range(min(n, len(fs)))] + [str(i) for i in range(len(fs), n)]
         return ["*"] * n
+
+    def in_slot(self, fty):
+        """Is a payload of this type a word of the enum itself, a handle that is
+        one pointer (nurlc's enum_payload_storage 2), and not in a box?"""
+        return fty in getattr(self.prog, "slots", ())
+
+    def lit_params_up(self, vid, wrapper):
+        """The parameters the literal `vid` names whole that the one it is nested
+        in is a lend of, or takes over with it: all of them, or beside a value
+        of its own those with no copy (codegen copied the others). An option
+        or a result (`wrapper`) hands on the literal as it is."""
+        ps = self.lit_params.get(vid, set())
+        if wrapper or not self.lit_mixed.get(vid):
+            return ps
+        return {p for p in ps if not self.T.copyable(self.fn.vars[p].ty)}
+
+    def lit_twice_nocopy(self, dest, params, line):
+        """A literal that takes over the parameters it names whole names one of
+        them in two of its fields: the value goes into one, and with no copy
+        there is none for the other."""
+        for p in sorted(params):
+            if self.lit_mixed.get(dest) and not self.T.copyable(self.fn.vars[p].ty):
+                self.err(line, f"a literal takes over '{self.fn.vars[p].name}' for one of its fields and names it in "
+                               f"another: that one would have to be given a copy, and it cannot be copied")
 
     def ty_of_field(self, ty, variant, i):
         if ty is None:
