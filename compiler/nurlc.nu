@@ -134167,8 +134167,9 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     : s st ( nurl_sym_get2 syms src `__udty` )
     : s pt ( nurl_sym_get2 syms ptr `__udty` )
     ? | | == 0 ( nurl_str_len st ) ( seq st pt ) != 0 ( nurl_str_starts st `%__opt.` ) { ^ F } {}
-    // (asked of the type, not of an option's registration twin)
-    ^ ( __clone_supported ( __udty_val pt ) syms )
+    // (…and of a type with no copy as well: on the runs it is lent it stays with the
+    // whole, whose release was forgotten. AGORA-1807.)
+    ^ T
 }
 
 // Does the cursor `ptr` reach `src` only through a binding that borrows from it
