@@ -1157,13 +1157,18 @@ $ `tv_core.nu`
     ? ! ( __te_has v x ) { ( vec_push [i] v x ) } {}
 }
 
-// `v` without `x` (a set: order is not kept), in place.
+// `v` without `x`, in place, the others in the order they had (so an
+// ascending set stays one, and `__te_sorted` has nothing to move).
 @ __te_del_in ( Vec i ) v i x → v {
     : i n ( vec_len [i] v )
     : ~ i k 0
     ~ < k n {
         ? == ( vec_at [i] v k ) x {
-            ( vec_put [i] v k ( vec_at [i] v - n 1 ) )
+            : ~ i q + k 1
+            ~ < q n {
+                ( vec_put [i] v - q 1 ( vec_at [i] v q ) )
+                = q + q 1
+            }
             ?? ( vec_pop [i] v ) { T _ → {} F → {} }
             ^
         } {}
@@ -1179,25 +1184,46 @@ $ `tv_core.nu`
     ^ T
 }
 
-// The set `v`, ascending.
+// The set `v`, ascending: each element put in from the end, which costs one
+// step where `v` is ascending already, as most sets here are.
 @ __te_sorted ( Vec i ) v → ( Vec i ) {
     : i n ( vec_len [i] v )
     : ( Vec i ) o ( vec_with_cap [i] n )
     : ~ i k 0
     ~ < k n {
         : i x ( vec_at [i] v k )
-        ? ! ( __te_has o x ) {
+        : i no ( vec_len [i] o )
+        : ~ i j no
+        ~ & > j 0 > ( vec_at [i] o - j 1 ) x { = j - j 1 }
+        ? | == j 0 != ( vec_at [i] o - j 1 ) x {
             ( vec_push [i] o x )
-            : ~ i j - ( vec_len [i] o ) 1
-            ~ & > j 0 > ( vec_at [i] o - j 1 ) x {
-                ( vec_put [i] o j ( vec_at [i] o - j 1 ) )
-                = j - j 1
+            : ~ i q no
+            ~ > q j {
+                ( vec_put [i] o q ( vec_at [i] o - q 1 ) )
+                = q - q 1
             }
             ( vec_put [i] o j x )
         } {}
         = k + k 1
     }
     ^ o
+}
+
+// `v` itself where it is ascending already, as nearly all are here; else
+// the set in a buffer of its own.
+@ __te_sorted_own sink ( Vec i ) v → ( Vec i ) {
+    : i n ( vec_len [i] v )
+    : ~ i k 1
+    : ~ b asc T
+    {
+        : ( Slice i ) s ( slice_from_vec [i] v )
+        ~ & asc < k n {
+            = asc < ( slice_at [i] s - k 1 ) ( slice_at [i] s k )
+            = k + k 1
+        }
+    }
+    ? asc { ^ v } {}
+    ^ ( __te_sorted v )
 }
 
 @ __te_union ( Vec i ) a ( Vec i ) b → ( Vec i ) {
@@ -1590,6 +1616,17 @@ $ `tv_core.nu`
     ( __te_undo k z jr )
 }
 
+// Is prefix `m`'s promise asked about (`chk`, empty where none is)?
+@ __te_chk ( Vec b ) chk i m → b { ^ & < m ( vec_len [b] chk ) ( vec_at [b] chk m ) }
+
+// Does the chunk `p` copy a register or a slot?
+@ __te_copies ( Vec TvOp ) p → b {
+    : i n ( vec_len [TvOp] p )
+    : ~ i t 0
+    ~ < t n { ? == . ( vec_at [TvOp] p t ) kind OP_COPY { ^ T } {} = t + t 1 }
+    ^ F
+}
+
 // `__te_shadow j fuel k0 z0 p0 q'` for `q'` each prefix of `q`, the first
 // `m` operations for every `m` from 0 to `q`'s length (element m), in one
 // walk over `q`. The walks over `q`'s prefixes are the
@@ -1598,7 +1635,7 @@ $ `tv_core.nu`
 // over `p` alone (`__te_sh_tail`), and where the walk stops short of m,
 // the m-th stops there too. So a chunk's search costs one walk and a tail
 // per prefix, not a walk per prefix, and keeps no prefix's sets: where
-// `chk` holds for m (one element per prefix), the m-th tells whether its
+// `chk` holds for m (one element per prefix, or none), the m-th tells whether its
 // sets keep (w1, w2), and `__te_shadow` gives the sets of the one prefix
 // the search takes.
 @ __te_shadow_all b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p0 ( Vec TvOp ) q ( Vec b ) chk ( Vec i ) w1 ( Vec i ) w2 → TeShs {
@@ -1615,7 +1652,7 @@ $ `tv_core.nu`
     : ~ b failed F
     ~ ! failed {
         ? == qi ( vec_len [b] . out ok ) {
-            ( __te_sh_tail j n steps k z p pi ( vec_at [b] chk qi ) w1 w2 out )
+            ( __te_sh_tail j n steps k z p pi ( __te_chk chk qi ) w1 w2 out )
             ? == qi nq { ^ out } {}
         } {}
         // (here qi < nq: the walk over the whole of q, which has not ended)
@@ -1817,9 +1854,7 @@ $ `tv_core.nu`
 @ __te_shadow_al_all b j i fuel ( Vec i ) k0 ( Vec i ) z0 ( Vec TvOp ) p ( Vec TvOp ) q ( Vec b ) chk ( Vec i ) w1 ( Vec i ) w2 → TeShs {
     : TeShs out @ TeShs { ( vec_new [b] ) ( vec_new [i] ) ( vec_new [b] ) }
     : i nq ( vec_len [TvOp] q )
-    : ~ b copies F
-    : ~ i t 0
-    ~ < t ( vec_len [TvOp] p ) { ? == . ( vec_at [TvOp] p t ) kind OP_COPY { = copies T } {} = t + t 1 }
+    : b copies ( __te_copies p )
     : ( Vec TvOp ) qq ( vec_new [TvOp] )
     : ~ i m 0
     ~ <= m nq {
@@ -1827,7 +1862,7 @@ $ `tv_core.nu`
             : TeSh sh ( __te_shadow_al j fuel k0 z0 p qq )
             ( vec_push [b] . out ok . sh ok )
             ( vec_push [i] . out steps . sh steps )
-            ( vec_push [b] . out kept & & . sh ok ( vec_at [b] chk m ) & ( __te_sub . sh k w1 ) ( __te_sub w2 . sh z ) )
+            ( vec_push [b] . out kept & & . sh ok ( __te_chk chk m ) & ( __te_sub . sh k w1 ) ( __te_sub w2 . sh z ) )
         } {
             ( vec_push [b] . out ok F )
             ( vec_push [i] . out steps 0 )
@@ -2107,16 +2142,16 @@ $ `tv_core.nu`
     : i ns ( vec_len [TvOp] . st ops )
     : i big 1000000000
     // (with `wantk`, the prefixes that end at (wi, wk), whose sets must
-    // keep the promise)
+    // keep the promise; none asked for without it)
     : ( Vec b ) chk ( vec_new [b] )
-    : ~ i t0 0
-    ~ <= t0 ns {
-        ? wantk {
+    ? wantk {
+        : ~ i t0 0
+        ~ <= t0 ns {
             : TePos e0 ( __te_ch_pos c st ai ak t0 )
             ( vec_push [b] chk | & == . e0 bi wi == . e0 bk wk & == 1 ( vec_at [i] . c ctr 4 ) ( __te_ret_eq c wi wk . e0 bi . e0 bk ) )
-        } { ( vec_push [b] chk F ) }
-        = t0 + t0 1
-    }
+            = t0 + t0 1
+        }
+    } {}
     // (the shadow over each prefix of the line, from one walk)
     : TeShs shs ( __te_shadow_all . c j big k1 k2 p . st ops chk w1 w2 )
     : TeCh r ( __te_chunk_pick c st ai ak k1 k2 p want wi wk wantk w1 w2 shs F )
@@ -2128,6 +2163,8 @@ $ `tv_core.nu`
     // differed from there on, and a loop's head promise grew to hold
     // every owner the loop moves - owners_rotated_in_a_loop, AGORA-1196.)
     ? & . r ok | want wantk { ^ r } {}
+    // (a chunk that copies nothing has no alias to walk through)
+    ? & . r ok ! ( __te_copies p ) { ^ r } {}
     : TeShs sha ( __te_shadow_al_all . c j big k1 k2 p . st ops chk w1 w2 )
     : TeCh r2 ( __te_chunk_pick c st ai ak k1 k2 p want wi wk wantk w1 w2 sha T )
     ? . r2 ok {
@@ -2228,8 +2265,7 @@ $ `tv_core.nu`
                 // (the sets at its end: the walk over this prefix alone)
                 : TeSh sh ? al ( __te_shadow_al . c j big k1 k2 p qq ) ( __te_shadow . c j big k1 k2 p qq )
                 ? ! . sh ok { ^ ( __te_ch_why 2 ) } {}
-                : TeCh got @ TeCh { T qq . e bi . e bk ( __te_sorted . sh k ) ( __te_sorted . sh z ) }
-                ? | want ! al { ^ got } {}
+                ? | want ! al { ^ @ TeCh { T qq . e bi . e bk ( __te_sorted_own . sh k ) ( __te_sorted_own . sh z ) } } {}
                 // (through aliases, with no end sought: the shortest prefix
                 // whose shadow leaves the fewest slots that may differ. A
                 // longer one takes in the loads of the statements after,
@@ -2237,7 +2273,7 @@ $ `tv_core.nu`
                 // slot with them; and an alias lives within its chunk, so
                 // the load of a register the next statement copies through
                 // is that statement's.)
-                ? | ! . best ok <= ( vec_len [i] . got k1 ) ( vec_len [i] . best k1 ) { = best got } {}
+                ? | ! . best ok <= ( vec_len [i] . sh k ) ( vec_len [i] . best k1 ) { = best @ TeCh { T qq . e bi . e bk ( __te_sorted_own . sh k ) ( __te_sorted_own . sh z ) } } {}
             } {}
         } {}
         = cur ? want + cur 1 - cur 1
