@@ -3476,7 +3476,9 @@ class FnCheck:
                                      and self.pidx[src] >= self.ncap)
         if (spath or cur is None or cur.loans or cur.own != ("X" if again else "P" if sink else "O")
                 or again and (self.io_took[vid] != src or not av.loans.isdisjoint(st.dead))
-                or not (sink or (src not in self.pidx and self.fn.vars[src].kind == "local"))
+                # (…nor a payload an arm borrows: the enum it came out of
+                # releases it)
+                or not (sink or (src not in self.pidx and self.fn.vars[src].kind == "local" and src not in self.enum_lent))
                 # (one loan for each place that gave it the value: `? c { = v a } {}`)
                 or any(self.loans.get(l) != ((src, ()), "handle") for l in av.loans)):
             return None
@@ -5695,6 +5697,10 @@ class FnCheck:
                                  not getattr(body.vars[body.params[i]], "flagcap", False)
                                  or any(self.fn.vars[a[0]].kind == "local" for a in av.alias)
                                  or len(av.alias) > 1 and op[1] not in self.join_bound)
+                             # (…nor one whose flag it is not given at all: a
+                             # match's payload, or a name of one)
+                             or av.own == "O" and self.fn.vars[op[1]].kind == "local"
+                             and not getattr(body.vars[body.params[i]], "flagcap", False)
                              # (…nor one that names another's value on some runs,
                              # a second name of a `: ~` one an `=` gave its own
                              # on the others)

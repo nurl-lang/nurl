@@ -22764,7 +22764,8 @@ unsafe @ eng_byte s w i k → i {
     : s who ? ( op_is_place op ) ( eng_pname op ) ( nurl_str_cat `a value it captures` `` )
     : i ty ? ( op_is_place op ) ( eng_ty_of op ) ET_NONE
     : s what ? == ty ET_NONE ( nurl_str_cat `it` `` ) ( nurl_str_cat3 `a '` ( llvm_to_nurl ( eng_str ( et_at ty ET_NAME ) ) ) `'` )
-    : b lent | ( av_call av ) == ( av_own av ) OW_L
+    : i kd ? == ty ET_NONE EK_OPT ( et_kind ty )
+    : b lent || ( av_call av ) || == ( av_own av ) OW_L && != kd EK_OPT != kd EK_RES
     ( eng_err_h line EG_NOCOPY ( nurl_str_cat4
     ( nurl_str_cat3 `this closure gives ` who ` away when it runs, and ` )
     ( nurl_str_cat3 ? lent `another value still owns what it holds: ` `the binding keeps it: ` what ` cannot be copied, so it would be released twice. ` )
@@ -27178,7 +27179,8 @@ unsafe @ eng_byte s w i k → i {
     : i pi ( fv_pidx src )
     : b sink & >= pi 0 | == ( fp_mode pi ) PM_SINK && && clo ! ( fv_mut vid ) && == ( fp_mode pi ) PM_IN >= pi g_f_ncap
     ? | == cur 0 != ( av_loans cur ) 0 { ^ -1 } {}
-    ? ! | sink & < pi 0 == ( fv_kind src ) VK_LOCAL { ^ -1 } {}
+    // (…nor a payload an arm borrows: the enum it came out of releases it)
+    ? ! | sink & < pi 0 && == ( fv_kind src ) VK_LOCAL ! ( fx_has src FX_ENUM_LENT ) { ^ -1 } {}
     // (one loan for each place that gave it the value: `? c { = v a } {}`)
     : i loans ( av_loans av )
     : ~ b dead F
@@ -30279,12 +30281,13 @@ unsafe @ eng_byte s w i k → i {
             // capture: a part a holder keeps, or an option or a result with no
             // copy, which the binding releases too; nor a value another binding
             // owns, where this frame's flag for it is out of the body's reach, or
-            // says of one of two owners: the name did not take it over, above)
+            // says of one of two owners: the name did not take it over, above;
+            // nor one whose flag it is not given at all, a match's payload)
             ? & & & & ! taken have walked ( op_is_place op ) ( sm_has f SM_CONSUMES i ) {
                 : i cty ( eng_ty_of op )
                 ? & & & != cty ET_NONE ! ( et_is_view cty ) ( et_owning cty ) ! ( et_copyable cty ) {
                     : i ck ( et_kind cty )
-                    ? | | == ck EK_OPT == ck EK_RES & == ( av_own av ) OW_L | ( av_part_alias av ) & | | == 0 & ( efp_flags f i ) CORE_VF_FLAGCAP ( __av_of_local av ) && > ( sq_len ( av_alias av ) ) 1 ! ( fx_has ( pl_var op ) FX_JOIN_BOUND ) != ( av_alias av ) 0 {
+                    ? | | | == ck EK_OPT == ck EK_RES && == 0 & ( efp_flags f i ) CORE_VF_FLAGCAP && == okind VK_LOCAL == ( av_own av ) OW_O & == ( av_own av ) OW_L | ( av_part_alias av ) & | | == 0 & ( efp_flags f i ) CORE_VF_FLAGCAP ( __av_of_local av ) && > ( sq_len ( av_alias av ) ) 1 ! ( fx_has ( pl_var op ) FX_JOIN_BOUND ) != ( av_alias av ) 0 {
                         ( eng_clo_nocopy_err line op av )
                     } {
                         // (…nor one that names another's value on some runs, a
@@ -113289,6 +113292,15 @@ unsafe @ __l2n_list s lst → s {
     ^ & == c 102 ( seq lt `float` )
 }
 
+// Is the capture `v`, of a type with no copy, a payload its arm only borrows, or a
+// name of one? Its flag says for good that it owns nothing, and the enum still
+// releases it: the body is not told that it may give it away, and the engine
+// refuses a body that does, as `( eat v )` outside a closure is refused.
+@ __cap_lent_payload i syms s v → b {
+    ? ( seq ( nurl_sym_get2 syms v `__enum_pl` ) `1` ) { ^ T } {}
+    ^ && != 0 g_lview_n != 0 ( nurl_str_len ( __lent_view_root syms v F ) )
+}
+
 // The captures that cannot be copied which carry their binding's drop flag
 // (g_nc_flag_caps): owned by a binding of this frame, captured by value,
 // in a closure that is not returned or detached here.
@@ -113302,7 +113314,7 @@ unsafe @ __l2n_list s lst → s {
         ? & & ! ( __is_capture_byref v syms ) ! ( __is_handle_ty t ) ( __nc_drop_ty t ) {
             : s p ( nurl_sym_get2 syms v `__ptr` )
             ? & & & != 0 ( nurl_str_len p ) != 0 ( nurl_sym_len2 syms p `__live` ) != 0 ( nurl_sym_len2 syms p `__udty` )
-            == 0 ( nurl_sym_len2 syms p `__outer_owned` ) {
+            && == 0 ( nurl_sym_len2 syms p `__outer_owned` ) ! ( __cap_lent_payload syms v ) {
                 = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat v `` ) ( nurl_str_cat3 out ` ` v )
             } {}
         } {}
