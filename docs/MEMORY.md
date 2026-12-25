@@ -269,8 +269,10 @@ shared as a handle a thread's closure captured is (§6.5): what a
 `Locked` or a `Channel` holds must be Send, an `Arc`'s payload Sync.
 `: ( Locked ( Rc i ) ) g ( make )` is refused — two threads copying the
 `Rc` out would race on its count. A read borrows the
-handle; `: ( Locked T ) h g`, a struct field or a `^ g` clone it, so the
-global is never moved or dropped.
+handle, and so does a name, `: ( Locked T ) h g`. Whoever takes a value
+over gets a share of its own: a struct field, a container, a `sink`, and
+the caller of a function that hands `g` back. So the global is never
+moved or dropped.
 
 ### Parameter passing conventions
 

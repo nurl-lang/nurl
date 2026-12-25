@@ -439,6 +439,9 @@ jobs:
         # clean (Agora #232). No toolchain.
         shell: bash
         run: python3 tools/tests/test_holes_check.py
+      - name: The ownership matrix makes the programs it says it makes
+        shell: bash
+        run: python3 tools/tests/test_ownmatrix.py
       - name: Tree sweep time-limit controls
         # tools/tree_sweep.sh against stand-in compilers: a compile that
         # hangs is stopped at NURL_SWEEP_TIMEOUT and named first, one far
@@ -703,6 +706,35 @@ jobs:
         # or refused and listed, or listed as open with the faults it is
         # known for (no other fault of it passes). A minute on four cores.
         run: python3 tools/fuzz/lend_forms.py
+
+      - name: Who owns a value, against the base commit (the ownership matrix)
+        # tools/fuzz/ownmatrix.py: small safe functions over how a value is
+        # reached, handed on, and left behind, ten million of them. Some are
+        # wrong on main (docs/LIMITATIONS.md), so a change answers for those
+        # that its base's compiler has right and its own has wrong. 16,000 a
+        # run: every pair of a way in and a way out once, the type and the
+        # rest drawn anew each time (the seed is printed). Seven minutes, two
+        # thirds of them the base's compiler; none where neither the compiler
+        # nor the library differs.
+        env:
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          SEED: ${{ github.run_id }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ -n "$GROUP_BASE" ]; then
+            base="$GROUP_BASE"
+            git fetch -q --no-tags --depth=1 origin "$base"
+          else
+            # (what is checked out for a pull request is its merge with main)
+            git fetch -q --no-tags --depth=2 origin "$GITHUB_SHA"
+            base="$(git rev-parse "$GITHUB_SHA^1")"
+          fi
+          if git diff --quiet "$base" "$GITHUB_SHA" -- compiler/nurlc.nu stdlib tools/fuzz/ownmatrix.py; then
+            echo "The compiler and the library are those of $base."
+            exit 0
+          fi
+          echo "seed $SEED, base $base"
+          python3 tools/fuzz/ownmatrix.py --count 16000 --seed "$SEED" --base "$base"
 
       - name: Every hole listed as open still is one
         # tools/fuzz/holes/open: docs/LIMITATIONS.md's list is written from

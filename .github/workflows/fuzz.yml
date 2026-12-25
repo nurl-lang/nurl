@@ -42,9 +42,10 @@ name: fuzz
 # message / ASan report kind / the specific expectation that disagreed) so the
 # reducer cannot drift onto an unrelated breakage of its own making.
 #
-# Every knob the legs take is a workflow_dispatch input. `seed_start` is the
-# one worth moving: a weekly run pinned at seed 1 re-tests the same programs
-# forever, while walking the start covers ground no run has seen.
+# Every knob the legs take is a workflow_dispatch input. The first seed of a
+# weekly run moves with the run's number, so every week covers programs no run
+# has seen; `seed_start` repeats a range a finding came from (each leg prints
+# its own).
 #
 # Every run also renders FUZZRESULTS.md (tools/fuzz/report.py) and publishes
 # it to the bench-data branch (tools/bench_data.sh) — the same
@@ -69,12 +70,10 @@ on:
       net_parser_minutes:
         description: 'parser fuzzer (network protocols): minutes per target'
         default: '4'
-      # A weekly run that starts at seed 1 re-tests the same programs every
-      # week. Moving the start walks the corpus into ground no run has
-      # covered; keeping it pinned re-tests a range a finding came from.
+      # (empty: the next range, 2,000 seeds after the last run's)
       seed_start:
-        description: 'first seed for both differential legs'
-        default: '1'
+        description: 'first seed for the differential legs (empty: the next range)'
+        default: ''
       struct_stmts:
         description: 'structural: statements per program (breadth per seed)'
         default: '14'
@@ -160,9 +159,14 @@ jobs:
           ./nurl.sh packages/wasmbuilder/src/main.nu "$RUNNER_TEMP/wasmbuilder"
           echo "FUZZ_WASMBUILDER=$RUNNER_TEMP/wasmbuilder" >> "$GITHUB_ENV"
 
+      - name: Another range of seeds every run
+        # 2,000 seeds after the last run's: more than the longest leg takes by
+        # default. A dispatched run that asks for more reaches into the next.
+        run: echo "WEEK_SEED=$(( GITHUB_RUN_NUMBER * 2000 + 1 ))" >> "$GITHUB_ENV"
+
       - name: Differential miscompile fuzzer (integer)
         env:
-          SEED_START: ${{ github.event.inputs.seed_start || '1' }}
+          SEED_START: ${{ github.event.inputs.seed_start || env.WEEK_SEED }}
           SEEDS: ${{ github.event.inputs.diff_seeds || '1500' }}
           WASM_EVERY: ${{ github.event.inputs.wasm_every || '5' }}
           REDUCE_TESTS: ${{ github.event.inputs.reduce_tests || '400' }}
@@ -175,7 +179,7 @@ jobs:
       - name: Differential miscompile fuzzer (structural + sanitizer leg)
         if: success() || failure()          # run even if the int leg found something
         env:
-          SEED_START: ${{ github.event.inputs.seed_start || '1' }}
+          SEED_START: ${{ github.event.inputs.seed_start || env.WEEK_SEED }}
           SEEDS: ${{ github.event.inputs.struct_seeds || '600' }}
           STMTS: ${{ github.event.inputs.struct_stmts || '14' }}
           DEPTH: ${{ github.event.inputs.struct_depth || '3' }}
@@ -197,7 +201,7 @@ jobs:
         # compiles, runs, and corrupts the heap). No sanitizer or wasm leg:
         # nothing here is meant to run.
         env:
-          SEED_START: ${{ github.event.inputs.seed_start || '1' }}
+          SEED_START: ${{ github.event.inputs.seed_start || env.WEEK_SEED }}
           SEEDS: ${{ github.event.inputs.reject_seeds || '400' }}
           DEPTH: ${{ github.event.inputs.reject_depth || '3' }}
         run: |

@@ -1,9 +1,9 @@
 # tools/fuzz — fuzzing for nurlc and the stdlib
 
 [`.github/workflows/fuzz.yml`](../../.github/workflows/fuzz.yml) runs the
-fuzzers weekly and on demand. A finding fails the run and uploads its
-reproducer inputs from `failures/` as an artifact. After every run the
-workflow renders
+fuzzers weekly, each time from new seeds, and on demand. A finding fails the
+run and uploads its reproducer inputs from `failures/` as an artifact. After
+every run the workflow renders
 [`FUZZRESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/FUZZRESULTS.md)
 with `report.py` and publishes it to the `bench-data` branch. The log of real
 bugs is [`FINDINGS.json`](FINDINGS.json).
@@ -18,6 +18,7 @@ bugs is [`FINDINGS.json`](FINDINGS.json).
 | `faults.sh` + `faults.c` | [fault injection](#fault-injection-faultssh) into system calls | weekly; a part in CI |
 | `typematrix.py` | [type matrix](#type-matrix-typematrixpy): every construct with every type | weekly; one shard in CI |
 | `lend_forms.py` | [lend forms](#lend-forms-lend_formspy): every way to borrow, every way to take on | CI |
+| `ownmatrix.py` | [ownership matrix](#ownership-matrix-ownmatrixpy): who owns a value, against another compiler | [nightly](../../.github/workflows/ownmatrix.yml); a sample in CI |
 | `holes/check.sh`, `holes/open_check.sh` | soundness probes, and the [holes known open](holes/open/README.md) | CI |
 | `mutate_delete.py` | [token deletion](#token-deletion-mutate_deletepy): the compiler must answer | by hand |
 | `probe_forms.py` | asks of a list of hand-written sources: does nurlc refuse it, does clang accept its IR | by hand |
@@ -329,6 +330,42 @@ each value's destructor runs once. `--refused` compiles the listed ones too (the
 weekly run does) and finds those that are not refused any more; `--write` writes
 the list anew. It says nothing of raw strings and slices, and of a closure only
 as a field.
+
+## Ownership matrix (`ownmatrix.py`)
+
+A program of the matrix is one safe function. It reaches a value of one of 23
+types by one of 60 sources (a parameter, a cursor, an element, what a call lends
+on some runs …), perhaps passes it through a call, a block, a join or a second
+name, hands it to one of 34 consumers (a `sink`, a push, a literal, a capture,
+`^` …), then reads or replaces the place it came from, in one of five contexts,
+and leaves by one of four exits: ten million programs. nurlc may refuse one. One
+it accepts must run clean under ASan and LSan, read the numbers its values
+carry, and run each destructor once.
+
+```sh
+python3 tools/fuzz/ownmatrix.py --count 4000 --seed 7      # a sample
+python3 tools/fuzz/ownmatrix.py --base origin/main         # …and what main does with it
+python3 tools/fuzz/ownmatrix.py --show H/field/sink/none/top/end      # one program
+python3 tools/fuzz/ownmatrix.py --all --type H,oH --consumer push,lit --context top --exit end
+```
+
+Some of these programs are wrong on main: the holes behind them are in
+[`holes/open`](holes/open/README.md). So a plain run's exit status is no gate.
+With `--base REF` the same programs run with REF's compiler as well, built from
+REF's own snapshot, and only one that REF has right and this compiler has wrong
+counts. CI does that with 16,000 programs for every change of the compiler or the
+library, against its base commit; the nightly run with 60,000 against the last
+release. Each draws a new range and prints its seed. Programs newly refused are
+listed and do not fail the run: whether a refusal is right is for the author to
+say.
+
+It says nothing of two values in one expression, of a value that goes through
+several functions, or of threads. A sample of 16,000 holds each
+pair of a source and a consumer once, with one type in one context, so a fault
+that needs more can pass a pull request's run and turn up on a later night: three
+samples were drawn against github#3731, which had brought three such faults, and
+two of them showed one. A type or a form that a
+hole found by hand needs belongs in `TYPES`, `sources` or `consumers`.
 
 ## Fault injection (`faults.sh`)
 
