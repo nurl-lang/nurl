@@ -4820,14 +4820,13 @@ class FnCheck:
                     loans.add(self.loan_al(st, (site, "l", k), av, srcal[pl], path, kind, sm, k, ix=pix))
                 held |= hsub(av.held, tuple(path))
                 if (dest_vid is not None and not path and ops[k][0] == "v" and not ops[k][2]
-                        and ops[k][1] in self.call_mixed and self.fn.vars[ops[k][1]].kind == "temp"
-                        and (self.fn.vars[ops[k][1]].ty is None or self.T.copyable(self.fn.vars[ops[k][1]].ty))):
+                        and ops[k][1] in self.call_mixed and self.fn.vars[ops[k][1]].kind == "temp"):
                     # (…one that is this function's own on some calls goes on
-                    # in the result, and its views of its own parts with it.
-                    # Not one with no copy: who keeps that result has to know
-                    # it for a lend)
+                    # in the result, and its views of its own parts with it)
                     held = set(self.held_of_own(st, AV("L", (), {(ops[k][1], ())}, held), dest_vid))
-                    self.call_mixed.add(dest_vid)
+                    if self.fn.vars[dest_vid].ty is not None and self.T.copyable(self.fn.vars[dest_vid].ty):
+                        # (one with no copy stays a lend for what takes it)
+                        self.call_mixed.add(dest_vid)
             if whole or part:
                 # (its own on the calls that handed a temporary back, a lend
                 # of the other arguments on the rest: owned per call)
