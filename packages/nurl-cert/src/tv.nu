@@ -1578,7 +1578,8 @@ $ `tv_core.nu`
 // in registers, a `select` or a `phi` of two too: every slot that an operand can
 // be derived from counts. The journal's calls only register an address.
 @ __tv_moved_touched TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx s ls → v {
-    ? >= ( nurl_str_find ls `@nurl_journal_` ) 0 { ^ } {}
+    : LlCall jc ( ll_parse_call ls )
+    ? && && . jc is_call . jc has_callee ( string_starts_with . jc callee `@nurl_journal_` ) { ^ } {}
     : ( Vec String ) work ( vec_new [String] )
     : ( HashMap String i ) seen ( map_new [String i] )
     ( __tv_regs_into ls seen work )
