@@ -520,7 +520,7 @@ raw @ _tls_conn_new i raw → TlsConn {
     ^ T
 }
 
-// A wait that ran out: did it wake before the deadline it was given? A
+// A thread's read that timed out: did it wake before its deadline? A
 // system may end a socket's wait a little early by the clock the deadline
 // is kept in (Windows does, by a millisecond or two). The read then waits
 // again for what is left. F where the connection's own read timeout was
@@ -766,7 +766,10 @@ raw @ _tls_conn_new i raw → TlsConn {
         }
         ? < got 0 {
             ? | timed_out == ( nurl_tcp_err_kind raw ) 7 {
-                ? & == . c read_nowait 0 ( __tls_woke_early c ) { continue } {}
+                // (A thread's read only. A fiber's wait keeps the deadline's
+                // own clock, and is F as well where the reactor could not
+                // wait at all: again at once would spin.)
+                ? & & ! timed_out == . c read_nowait 0 ( __tls_woke_early c ) { continue } {}
                 = . c read_timed_out 1
             } {}
             ^ @ !i TlsErr { F # TlsErr TlsRead }
