@@ -21,34 +21,47 @@ $ `stdlib/std/atomic.nu`
 $ `stdlib/std/time.nu`
 $ `exec.nu`
 
-// Lines out of a byte stream: what has arrived but not been read yet.
+// Lines out of a byte stream: what has arrived, handed out up to `at` and
+// searched for a newline up to `seen`, so a line is searched once however many
+// pieces it comes in, and lines that came together are not moved one by one.
 : LineReader {
     TcpConn c
     ( Vec u ) buf
+    i at
+    i seen
     b eof
 }
 
-@ line_reader TcpConn c → LineReader { ^ @ LineReader { c ( vec_new [u] ) F } }
+@ line_reader TcpConn c → LineReader { ^ @ LineReader { c ( vec_new [u] ) 0 0 F } }
 
 // The next line (without its newline); none at the end of the stream.
 @ read_line_from inout LineReader r → ?String {
     ~ T {
-        : ( Slice u ) b ( slice_from_vec [u] . r buf )
-        : ~ i k 0
-        ~ & < k ( slice_len [u] b ) != ( slice_byte b k ) 10 { = k + k 1 }
-        ? < k ( slice_len [u] b ) {
+        : i n ( vec_len [u] . r buf )
+        : ~ i k . r seen
+        ~ & < k n != # i ( vec_at [u] . r buf k ) 10 { = k + k 1 }
+        ? < k n {
+            : i end ? & > k . r at == # i ( vec_at [u] . r buf - k 1 ) 13 - k 1 k
             : String line ( string_new )
-            ( string_push_window line b 0 ? & > k 0 == ( slice_byte b - k 1 ) 13 - k 1 k )
-            : ( Vec u ) rest ( slice_to_vec [u] ( slice_window [u] b + k 1 - - ( slice_len [u] b ) k 1 ) )
-            = . r buf rest
+            ( string_push_window line ( slice_from_vec [u] . r buf ) . r at - end . r at )
+            = . r at + k 1
+            = . r seen + k 1
             ^ @ ?String { T line }
         } {}
+        = . r seen n
         ? . r eof {
-            ? == 0 ( vec_len [u] . r buf ) { ^ @ ?String { F } } {}
+            ? == . r at n { ^ @ ?String { F } } {}
             : String line ( string_new )
-            ( string_push_window line b 0 ( slice_len [u] b ) )
-            = . r buf ( vec_new [u] )
+            ( string_push_window line ( slice_from_vec [u] . r buf ) . r at - n . r at )
+            = . r at n
             ^ @ ?String { T line }
+        } {}
+        // What was handed out goes before more is read: less than one read's
+        // worth stays, or a line that has not ended.
+        ? > . r at 0 {
+            = . r buf ( slice_to_vec [u] ( slice_window [u] ( slice_from_vec [u] . r buf ) . r at - n . r at ) )
+            = . r seen - n . r at
+            = . r at 0
         } {}
         ?? ( tcp_read_chunk . r c 65536 ) {
             T chunk → {

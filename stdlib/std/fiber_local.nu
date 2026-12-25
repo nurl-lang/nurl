@@ -75,19 +75,34 @@ $ `stdlib/core/mem.nu`
 
 & `c` @ nurl_atomic_i64_load sync *u p → i
 
+& `c` @ nurl_atomic_i64_store sync *u p i x → v
+
 & `c` @ nurl_atomic_i64_cas sync *u p i expect i desired → i
+
+& `c` @ nurl_sleep_blocking_ms i ms → i
 
 // The FiberLocal of a module that many programs have and few need: made as it
 // is first wanted, and nothing as the program starts. `word`: a global of the
-// module's own, 0 at first, then its key plus one.
+// module's own, 0 at first, then its key plus one. (Keys are few and never
+// given back, so one thread makes it, -1 there meanwhile, and others wait.)
 unsafe @ fiber_local_once [A : Send : Sync] * u word → ( FiberLocal A ) {
-    : i there ( nurl_atomic_i64_load word )
-    ? != there 0 { ^ @ ( FiberLocal A ) { # *A - there 1 } } {}
-    : ( FiberLocal A ) made ( fiber_local_new [A] )
-    : i first ( nurl_atomic_i64_cas word 0 + # i . made key 1 )
-    // (Two threads at once: the second one's key stays unused.)
-    ^ ? == first 0 made @ ( FiberLocal A ) { # *A - first 1 }
+    ~ T {
+        : i there ( nurl_atomic_i64_load word )
+        ? > there 0 { ^ @ ( FiberLocal A ) { # *A - there 1 } } {}
+        ? && == there 0 == 0 ( nurl_atomic_i64_cas word 0 -1 ) {
+            : FiberLocalMaking _m @ FiberLocalMaking { word }
+            : ( FiberLocal A ) made ( fiber_local_new [A] )
+            ( nurl_atomic_i64_store word + # i . made key 1 )
+            ^ made
+        } {}
+        : i _s ( nurl_sleep_blocking_ms 0 )
+    }
 }
+
+// (No key to be had is a panic: whoever comes next finds out for itself.)
+raw : FiberLocalMaking { * u word }
+
+unsafe @ FiberLocalMaking_drop sink FiberLocalMaking m → v { : i _w ( nurl_atomic_i64_cas . m word -1 0 ) }
 
 // Where this context's value stands, null while it has none: good until
 // anything sets a FiberLocal here. For library code that reads a part of a
