@@ -105171,20 +105171,14 @@ unsafe @ gen_assign i lex i syms i cg → v {
         } {}
         ? __io_move {
             ( __jpb_settle_store syms cg __io_src )
-            : s __io_f ( mem_udrop_flag_get syms cg __io_src )
-            : s __io_l ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __io_l ) ( nurl_print ` = xor i1 ` ) ( nurl_print __io_f ) ( nurl_print `, 1\n` )
+            // (One with no copy that is a `sink` parameter's is this function's
+            // own; where the engine answers, it has refused any other lend.)
+            : b __io_own && && ( __nc_drop_ty vt ) ( __eng_says_takes ) && ( __param_owned_slot syms __io_src ) == 0 ( nurl_sym_len2 syms __io_src `__sinkflag` )
+            : s __io_l ? __io_own ( nurl_str_cat `0` `` ) ( __not_i1 cg ( mem_udrop_flag_get syms cg __io_src ) )
             = store_val ( __io_replace syms cg name vt ptr __ud_iop __io_oty bck_rhs_val store_val __io_l )
             ( mem_udrop_flag_set syms cg __io_src `0` )
             // (…and the walk is told, on this handover's own row: AGORA-959.)
             ? & != g_borrowck 0 == g_bck_rec_off 0 { ( __ioc_mark_copy name bck_rhs_val bck_line ) } {}
-        } {}
-        // (A `sink` parameter that is an enum with no copy has its value in a
-        // slot of its own, `__enum_owner`: it moves out of that one.)
-        : s __io_eo ? && && && && ! __io_move != 0 g_auto_drop_strings != 0 ( nurl_str_len ptr ) __tg_io && ( is_ident_tok bck_rhs_tt ) ( __nc_enum vt ) ( nurl_sym_get2 syms bck_rhs_val `__enum_owner` ) ``
-        ? && && != 0 ( nurl_str_len __io_eo ) == 0 ( nurl_sym_len2 syms __io_eo `__sinkflag` ) ( nurl_sym_has_word syms `__user_drops__` __io_eo ) {
-            ( __fs_rawdrop_old cg ( __io_live_and syms cg __ud_iop `true` ) vt ptr )
-            ( mem_udrop_flag_set syms cg __io_eo `0` )
         } {}
         // …while a binding whose value another owner keeps is copied in: a
         // parameter the function only borrows (h201: `= o b` with `b` a
