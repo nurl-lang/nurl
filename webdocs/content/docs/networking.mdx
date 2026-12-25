@@ -1,106 +1,102 @@
 ---
 title: Networking
-description: TCP, UDP, DNS, HTTP, TLS, and MQTT.
+description: TCP, UDP, DNS, HTTP, TLS, QUIC and MQTT.
 icon: Globe
 ---
 
-NURL reaches the network through a pure-POSIX socket layer in the C
-runtime. No external framework exists at that layer. Every primitive is
-dual-stack IPv4/IPv6. Each integrates with the [fiber reactor](./concurrency)
-for async I/O.
+The standard library reaches the network through sockets in the C runtime, for IPv4 and IPv6. The protocols above them are written in NURL. On a [fiber](./concurrency.mdx#fibers) a call that waits parks the fiber; on a thread it blocks the thread. The reference is [`docs/NETWORKING.md`](https://github.com/nurl-lang/nurl/blob/main/docs/NETWORKING.md).
 
 ## TCP, UDP, and DNS
 
-| Layer | Functions | Notes |
+| Layer | Module | Functions |
 |---|---|---|
-| TCP server | `tcp_listen` / `tcp_listen_tls`, `tcp_accept` | full HTTP/1.1 stack layers on top (routing, static files, middleware, WebSockets) |
-| TCP client | `tcp_connect`, `tcp_connect_tls` | the `verify` flag on the TLS variant turns on certificate-chain and hostname verification |
-| UDP | `udp_bind`, `udp_connect`, `udp_send_to` / `udp_recv_from`, multicast helpers | sync and fiber-aware async on every call |
-| DNS | `dns_resolve host`, `dns_resolve_port host port`, `dns_reverse ip` | wraps the system resolver (`getaddrinfo` / `getnameinfo`) |
+| TCP server | `stdlib/std/net.nu` | `tcp_listen`, `tcp_listen_tls`, `tcp_accept` |
+| TCP client | `stdlib/std/net.nu` | `tcp_connect`, `tcp_connect_timeout`, `tcp_connect_tls` |
+| Reading and writing | `stdlib/std/net.nu` | `tcp_read_chunk`, `tcp_read_into`, `tcp_write_all`, `tcp_write_str` |
+| UDP | `stdlib/std/udp.nu` | `udp_bind`, `udp_connect`, `udp_send_to`, `udp_recv_from`, multicast |
+| DNS | `stdlib/std/dns.nu` | `dns_resolve host`, `dns_resolve_port host port`, `dns_reverse ip`: the system's resolver |
 
-`stdlib/std/net.nu`, `stdlib/std/udp.nu`, and `stdlib/std/dns.nu` hold
-these.
+A connection is a `TcpConn`, a shared handle that closes itself when its last owner goes. This program is server and client in one:
+
+```nurl
+$ `stdlib/std/net.nu`
+$ `stdlib/std/bytes.nu`
+
+@ talk → !v NetErr {
+    : TcpListener listener \ ( tcp_listen `127.0.0.1` 0 )      // 0: any free port
+    : TcpConn client \ ( tcp_connect `127.0.0.1` ( tcp_local_port listener ) )
+    : TcpConn server \ ( tcp_accept listener )
+    \ ( tcp_write_str client `ping` )
+    : ( Vec u ) got \ ( tcp_read_chunk server 64 )
+    ( nurl_println_int ( vec_len [u] got ) )                   // 4
+    ^ @ !v NetErr { T 0 }
+}
+
+@ main → i {
+    ^ ?? ( talk ) { T _ → 0 F _ → 1 }
+}
+```
 
 ## HTTP
 
-[`stdlib/ext/http_server.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/ext/http_server.nu)
-and its neighbors (`http_router.nu`, `http_middleware.nu`,
-`http_static.nu`, `http_multipart.nu`) build a routing HTTP/1.1 server on
-top of the TCP layer. `server_run_pool` drives it on a thread pool.
-`server_run_async` drives the same handlers on fibers with no code
-changes. Routing, middleware, and the request parser are ordinary
-functions either way.
+The package `http` ([`packages/http`](https://github.com/nurl-lang/nurl/tree/main/packages/http)) is the short way to a server. Add it with `nurlpkg add http --version "^0"`:
 
-`stdlib/ext/http.nu` / `http_cli.nu` are the HTTP **client** side, and
-`http2_client.nu` / `http2_server.nu` / `http2_frame.nu` / `http2_hpack.nu`
-implement HTTP/2.
+```nurl
+$ `deps/http/src/http.nu`
+
+@ main → i {
+    : HttpApp app ( http_app_new )
+    ( http_app_get app `/hi/:name` \ HttpRequest req Params p → HttpResponse {
+        ^ ( response_text 200 `hello\n` )
+    } )
+    ^ ( http_app_listen app `127.0.0.1` 8080 )      // serves until stopped
+}
+```
+
+It is built on `stdlib/ext/http_server.nu` and its neighbours for routing, middleware, static files, uploads and WebSockets. The same handlers run on threads (`server_run_pool`) or on fibers (`server_run_async`). Every listener speaks HTTP/1.1 and HTTP/2; `http_app_listen_tls` serves HTTP/3 beside them.
+
+`stdlib/ext/http.nu` is an HTTP/1.1 client (`http_get`, `http_post`, …). `http2_client.nu` and `http3_client.nu` are the clients for the newer versions.
 
 ## TLS
 
-You can use TLS in two ways:
+TLS 1.3 is written in NURL on the library's own [cryptography](./cryptography.mdx); a program that uses it links `libc` only.
 
-- **At the socket layer**, via `tcp_listen_tls` / `tcp_connect_tls`, which
-  drive the pure-NURL stack below over a plain socket — the HTTP server
-  stack picks this up transparently by swapping `tcp_listen` for
-  `tcp_listen_tls`. ALPN (needed for HTTP/2) is negotiated on a listener
-  made with `tcp_listen_tls_with_alpn`, and offered by a client through
-  `tcp_connect_tls_alpn`. Per-hostname SNI certificates (`tcp_tls_add_sni`),
-  live certificate reload (`tcp_tls_reload`), and dual classical + post-quantum
-  certificate listeners (`tcp_listen_tls_dual`) are all built in. For STARTTLS
-  upgrades on an existing `TcpConn` in safe code, use `tcp_starttls`, or
-  `tcp_starttls_with` for a private CA, a client certificate or a check of the
-  chain without the host name. (The TLS server does not ask its clients for a
-  certificate yet.)
-- **Pure-NURL TLS 1.3**, in `stdlib/std/tls.nu` / `tls_server.nu` — a
-  from-scratch handshake, record layer, and certificate verification with
-  no OpenSSL and no FFI beyond the plain TCP socket. By default it negotiates
-  hybrid post-quantum **`X25519MLKEM768`** key exchange (falling back to X25519
-  or P-256) with ChaCha20-Poly1305 or AES-128/256-GCM, and supports both classical
-  and ML-DSA (FIPS 204) certificates. It verifies against the system trust store by
-  default. (`tls_attach` / `tls_attach_verify` operate on raw socket descriptors
-  and are `raw` / `unsafe`-only; prefer `tcp_starttls` on `TcpConn` in safe code.)
+- **Server.** `tcp_listen_tls` takes a certificate and a key file and is otherwise used like `tcp_listen`. `tcp_listen_tls_with_alpn` also negotiates a protocol, `tcp_listen_tls_dual` serves a post-quantum certificate beside a classical one, `tcp_tls_add_sni` adds a host name with its own certificate, and `tcp_tls_reload` replaces a certificate while the server runs. The server is TLS 1.3 only and cannot ask a client for a certificate.
+- **Client.** `tcp_connect_tls host port server_name verify` checks the certificate chain and the host name when `verify` is non-zero. It falls back to TLS 1.2 for a server without 1.3.
+- **STARTTLS.** `tcp_starttls` turns an open `TcpConn` into a TLS one. `tcp_starttls_with` does it with a private CA, a client certificate or a different check.
 
-Either way, a program that uses TLS links `libc` only.
+Certificates are checked against the system's trust store, or against the file `$SSL_CERT_FILE` names.
 
 ## QUIC and HTTP/3
 
-`stdlib/std/quic*.nu` (`quic_conn.nu`, `quic_packet.nu`, `quic_frame.nu`, `quic_tls.nu`, `quic_recovery.nu`, `quic_client.nu`, `quic_server.nu`, and helpers) implements a pure-NURL **QUIC v1** transport (RFC 9000, RFC 9001 TLS 1.3 key schedule and header protection, RFC 9002 loss detection and congestion control) over UDP sockets.
-
-On top of QUIC, `stdlib/ext/http3_client.nu`, `http3_server.nu`, `http3_frame.nu`, and `http3_qpack.nu` provide **HTTP/3** (RFC 9114) and **QPACK** header compression (RFC 9204), passing 49/49 `h3spec` conformance checks.
+`stdlib/std/quic_*.nu` is a QUIC version 1 transport over UDP (RFC 9000, 9001 and 9002), with a client and a server. `stdlib/ext/http3_client.nu`, `http3_server.nu`, `http3_frame.nu` and `http3_qpack.nu` put HTTP/3 (RFC 9114) and its header compression (RFC 9204) on it. CI runs the conformance suite `h3spec` against the server.
 
 ## MQTT
 
-[`stdlib/ext/mqtt.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/ext/mqtt.nu)
-is a full MQTT 5.0 client over the TCP/TLS layer, with no dependency
-beyond the standard library (its TLS is the pure-NURL client stack):
+[`stdlib/ext/mqtt.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/ext/mqtt.nu) is an MQTT 5.0 client. It connects over TLS and checks the broker's certificate unless the configuration's `tls_verify` is off:
 
-```nu
+```nurl
 $ `stdlib/ext/mqtt.nu`
 
+@ report → !v MqttErr {
+    : MqttClient client \ ( mqtt_connect `broker.example.com` 8883 `client-id` `user` `pass` )
+    \ ( mqtt_subscribe client `sensors/#` )
+    \ ( mqtt_publish1 client `sensors/temp` `21.4` )
+    ( mqtt_disconnect client )
+    ^ @ !v MqttErr { T 0 }
+}
+
 @ main → i {
-    : !MqttClient MqttErr r ( mqtt_connect
-        `broker.example.com` 8883 `client-id` `user` `pass` )
-    ?? r {
-        T cl → {
-            ( mqtt_subscribe cl `sensors/#` )
-            ( mqtt_publish1 cl `sensors/temp` `21.4` )
-            ( mqtt_disconnect cl )
-            ^ 0
-        }
-        F e → { ( nurl_eprint ( mqtt_err_name e ) ) ^ 1 }
+    ?? ( report ) {
+        T _ → { ^ 0 }
+        F e → { ( nurl_eprintln ( mqtt_err_name e ) ) ^ 1 }
     }
 }
 ```
 
-It covers QoS 0/1/2 publishing with the full acknowledgment handshake,
-multi-topic subscribe, TLS by default (`tls_verify` on), and typed errors
-that separate transport faults from broker rejections. NURL does not yet support pipelined
-(multiple-in-flight) publishing. One packet is in
-flight at a time.
+`mqtt_publish`, `mqtt_publish1` and `mqtt_publish2` publish with QoS 0, 1 and 2. A publish waits for the broker's acknowledgment, so one message is in flight at a time. `mqtt_receive` returns the next message, and `mqtt_listen` receives on a thread of its own.
 
 ## Next
 
-- [Cryptography](./cryptography) — the primitives TLS and MQTT sit on.
-- [Concurrency](./concurrency) — how these calls behave inside a fiber.
-- For the exhaustive endpoint and flag list, see
-  [`docs/NETWORKING.md`](https://github.com/nurl-lang/nurl/blob/main/docs/NETWORKING.md).
+- [Cryptography](./cryptography.mdx) — what TLS is built on.
+- [Concurrency](./concurrency.mdx) — threads and fibers.
