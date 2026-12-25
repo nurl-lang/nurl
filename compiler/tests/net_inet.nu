@@ -54,6 +54,14 @@ $ `stdlib/net/inet.nu`
     ^ same
 }
 
+// `n` bytes of 17 34 from `off` on, a zero for each that is not there
+@ range_reads i off i n s want → b {
+    : ( Vec u ) out ( vec_new [u] )
+    ( vec_push [u] out # u 9 )
+    ( inet_push_range out ( hex `1122` ) off n )
+    ^ != 0 ( nurl_str_eq ( string_data ( bytes_to_hex out ) ) want )
+}
+
 @ main → i {
     // ── RFC 1071 checksum, real IPv4 header ──────────────────────
     // 45 00 00 73 00 00 40 00 40 11 c0a80001 c0a800c7, checksum b861.
@@ -152,5 +160,8 @@ $ `stdlib/net/inet.nu`
     ( pb `broadcast mac: ` ( mac_is_broadcast ( mac_broadcast ) ) )
     ( pb `broadcast is multicast: ` ( mac_is_multicast ( mac_broadcast ) ) )
     ( pb `unicast not multicast: ` ! ( mac_is_multicast 2199023255553 ) )
+    ( pb `a range that begins before the bytes: ` && ( range_reads -1 3 `09001122` ) ( range_reads -3 2 `090000` ) )
+    ( pb `a range that ends after them: ` && ( range_reads 1 3 `09220000` ) ( range_reads 5 2 `090000` ) )
+    ( pb `a range of nothing: ` && ( range_reads 0 0 `09` ) ( range_reads -2 0 `09` ) )
     ^ 0
 }

@@ -95,6 +95,7 @@ $ `stdlib/net/pktbuf.nu`
         ? && == what 13 is { ( sock_close st fd now ) ( vec_put [b] open - fd 3 F ) } {}
         ? && == what 14 && is != kind ( sock_kind_listener ) { ( sock_abort st fd now ) ( vec_put [b] open - fd 3 F ) } {}
         ? && == what 15 == 0 ( roll x 4 ) { ? is { ( sock_shutdown st fd ) } {} } {}
+        ? && && == what 15 == kind ( sock_kind_conn ) == 0 ( roll x 2 ) { : b _f ( sock_finish st fd now ) } {}
         ? && == what 16 room {
             : i u ( sock_udp_bind_opts st ( lo ) + 9000 ( roll x 6 ) == 0 ( roll x 2 ) )
             ( opened open before u )
@@ -166,12 +167,31 @@ $ `stdlib/net/pktbuf.nu`
     ^ ( sock_udp_pending st to )
 }
 
+// A writer in front of a full send queue is told that writing has ended.
+@ full_then_finished → b {
+    : SockTab st ( table )
+    : i _l ( sock_listen st ( lo ) 8000 8 )
+    : i c ( sock_connect st ( lo ) 8000 0 0 )
+    : ~ i k 0
+    ~ < k 9 { : i _n ( sock_loopback st 0 ) = k + k 1 }
+    : ( Vec u ) data ( vec_new [u] )
+    = k 0
+    ~ < k 4096 { ( vec_push [u] data # u 7 ) = k + k 1 }
+    ~ > ( sock_write st c data 0 4096 0 ) 0 {}
+    : b full ! ( sock_writable st c )
+    ~ >= ( sock_next_stirred st ) 0 {}
+    ? ! ( sock_finish st c 0 ) { ^ F } {}
+    : b named == ( sock_next_stirred st ) c
+    ^ && && full named ( sock_writable st c )
+}
+
 @ main → i {
     : ~ u64 x 11
     : SockTab st ( table )
     ( history st 20000 x )
     ( nurl_print `a random history: ` ) ( nurl_print_int g_wrong ) ( nurl_print ` wrong\n` )
     ( nurl_println ? && ( reader_behind 3000 1 ) ( reader_behind 3000 50 ) `a reader that stays behind: every datagram, in order` `a reader that stays behind: wrong` )
+    ( nurl_println ? ( full_then_finished ) `the end of writing wakes a writer: yes` `the end of writing wakes a writer: NO` )
     ( nurl_print `nobody reads: ` ) ( nurl_print_int ( unread 0 ) ) ( nurl_print ` empty ones wait, ` )
     ( nurl_print_int ( unread 1000 ) ) ( nurl_print ` of 1000 bytes\n` )
     ^ 0

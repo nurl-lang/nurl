@@ -4,4 +4,5 @@ EXIT 0
 OUTPUT
 a random history: 0 wrong
 a reader that stays behind: every datagram, in order
-nobody reads: 833 empty ones wait, 169 of 1000 bytes
+the end of writing wakes a writer: yes
+nobody reads: 832 empty ones wait, 169 of 1000 bytes

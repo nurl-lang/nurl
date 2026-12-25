@@ -87,7 +87,9 @@ $ `stdlib/core/slice.nu`
 // have.
 @ inet_push_range ( Vec u ) out ( Vec u ) src i off i n → v {
     : i end + ( vec_len [u] out ) n
-    ( vec_extend_range [u] out src off n )
+    : ~ i at off
+    ~ && < at 0 < ( vec_len [u] out ) end { ( vec_push [u] out # u 0 ) = at + at 1 }
+    ( vec_extend_range [u] out src at - end ( vec_len [u] out ) )
     ~ < ( vec_len [u] out ) end { ( vec_push [u] out # u 0 ) }
 }
 

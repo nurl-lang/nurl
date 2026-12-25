@@ -241,15 +241,15 @@ $ `stdlib/core/rcbox.nu`
     ( vec_push [PeerState] . n peers ( __peer_new pubkey host port + at 1 ) )
     // (added twice, the first one is found)
     ? < ( __place_of n pubkey ) 0 {
-        : ?i _none ( map_set [( Vec u ) i] . n places ( __cpy pubkey ) at \ ( Vec u ) k → i { ^ ( __pk_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } )
+        : ?i _none ( map_set [( Vec u ) i] . n places ( __cpy pubkey ) at \ ( Vec u ) k → i { ^ ( __sdg_pk_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } )
     } {}
 }
 
-@ __pk_hash ( Vec u ) pk → i { ^ ( hash_untrusted_bytes ( slice_from_vec [u] pk ) ) }
+@ __sdg_pk_hash ( Vec u ) pk → i { ^ ( hash_untrusted_bytes ( slice_from_vec [u] pk ) ) }
 
 // Where the peer with this pubkey is in the node's list, or -1.
 @ __place_of * SecureNodeImpl n ( Vec u ) pk → i {
-    ^ ?? ( map_get [( Vec u ) i] . n places pk \ ( Vec u ) k → i { ^ ( __pk_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } ) {
+    ^ ?? ( map_get [( Vec u ) i] . n places pk \ ( Vec u ) k → i { ^ ( __sdg_pk_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } ) {
         T at → at
         F → -1
     }

@@ -119,47 +119,69 @@ $ `stdlib/std/time.nu`
     i age_ms
 }
 
-// Fibers in line, the oldest first. A place is known by its ticket, so a fiber
-// that gives up empties its place without looking for it, however many wait.
+// Fibers in line, the oldest first, each known by its ticket. They stand in the
+// order of their tickets, so one that gives up finds its place by halving.
 : PoolLine {
-    ( Vec i ) places  // fiber handles; 0: taken, or gave up
+    ( Vec i ) tickets
+    ( Vec i ) places  // the fiber of each ticket; 0: it gave up
     i head  // the first place not served yet
-    i base  // the ticket of place 0
+    i next  // the next ticket
     i n  // how many wait
 }
 
 // Join the line: the ticket.
 @ __pool_line_join inout PoolLine l i fiber → i {
+    : i ticket . l next
+    = . l next + ticket 1
+    ( vec_push [i] . l tickets ticket )
     ( vec_push [i] . l places fiber )
     = . l n + . l n 1
-    ^ - + . l base ( vec_len [i] . l places ) 1
+    ^ ticket
 }
 
 // Leave the line, if nobody has taken the place yet.
 @ __pool_line_leave inout PoolLine l i ticket → v {
-    : i at - ticket . l base
-    ? || < at . l head == ( vec_at [i] . l places at ) 0 { ^ } {}
-    ( vec_set [i] . l places at 0 )
+    : ~ i lo . l head
+    : ~ i hi ( vec_len [i] . l tickets )
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        ? < ( vec_at [i] . l tickets mid ) ticket { = lo + mid 1 } { = hi mid }
+    }
+    ? || >= lo ( vec_len [i] . l tickets ) != ( vec_at [i] . l tickets lo ) ticket { ^ } {}
+    ? == ( vec_at [i] . l places lo ) 0 { ^ } {}
+    ( vec_set [i] . l places lo 0 )
     = . l n - . l n 1
+    ( __pool_line_trim l )
 }
 
-// Take the oldest fiber out of the line, 0 when nobody waits. The places in
-// front of it are cut off when they are half of all.
+// Take the places nobody stands in any more out of the line, once they are
+// more than those somebody stands in. So each is looked at a few times at most,
+// and the line is as long as what waits, not as what ever waited.
+@ __pool_line_trim inout PoolLine l → v {
+    ? <= ( vec_len [i] . l places ) + 8 * 2 . l n { ^ } {}
+    : ( Vec i ) tickets ( vec_with_cap [i] . l n )
+    : ( Vec i ) places ( vec_with_cap [i] . l n )
+    : ~ i k . l head
+    ~ < k ( vec_len [i] . l places ) {
+        : i fiber ( vec_at [i] . l places k )
+        ? != fiber 0 { ( vec_push [i] tickets ( vec_at [i] . l tickets k ) ) ( vec_push [i] places fiber ) } {}
+        = k + k 1
+    }
+    = . l tickets tickets
+    = . l places places
+    = . l head 0
+}
+
+// Take the oldest fiber out of the line, 0 when nobody waits.
 @ __pool_line_next inout PoolLine l → i {
     : ~ i fiber 0
     ~ && == fiber 0 < . l head ( vec_len [i] . l places ) {
         = fiber ( vec_at [i] . l places . l head )
         = . l head + . l head 1
     }
-    ? != fiber 0 { = . l n - . l n 1 } {}
-    ? >= * . l head 2 ( vec_len [i] . l places ) {
-        : ( Vec i ) rest ( vec_with_cap [i] - ( vec_len [i] . l places ) . l head )
-        : ~ i k . l head
-        ~ < k ( vec_len [i] . l places ) { ( vec_push [i] rest ( vec_at [i] . l places k ) ) = k + k 1 }
-        = . l places rest
-        = . l base + . l base . l head
-        = . l head 0
-    } {}
+    ? == fiber 0 { ^ 0 } {}
+    = . l n - . l n 1
+    ( __pool_line_trim l )
     ^ fiber
 }
 
@@ -273,7 +295,7 @@ $ `stdlib/std/time.nu`
             care
             timeout_err
             closed_err
-            @ PoolLine { ( vec_new [i] ) 0 0 0 }
+            @ PoolLine { ( vec_new [i] ) ( vec_new [i] ) 0 0 0 }
             0
             F
         } ) }

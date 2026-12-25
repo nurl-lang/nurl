@@ -48,3 +48,6 @@ mac octet 5: YES
 broadcast mac: YES
 broadcast is multicast: YES
 unicast not multicast: YES
+a range that begins before the bytes: YES
+a range that ends after them: YES
+a range of nothing: YES

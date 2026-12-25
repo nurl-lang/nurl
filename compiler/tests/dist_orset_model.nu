@@ -123,6 +123,8 @@ $ `stdlib/dist/replicator.nu`
     ( say `200 removals later the state is as large: ` == ( vec_len [u] ( orset_encode busy ) ) before )
 
     // Bytes that are no encoding are refused and change nothing.
+    : ( Vec u ) whole ( orset_encode busy )
+    : ~ b untouched T
     : ~ b refused T
     = k 0
     ~ < k ( vec_len [u] bytes ) {
@@ -130,12 +132,14 @@ $ `stdlib/dist/replicator.nu`
         : ~ i j 0
         ~ < j k { ( vec_push [u] cut ( vec_at [u] bytes j ) ) = j + j 1 }
         ? ( orset_merge_bytes busy cut ) { = refused F } {}
+        ? ( crdt_in_sync ( orset_encode busy ) whole ) {} { = untouched F }
         = k + k 1
     }
     ( vec_push [u] bytes # u 0 )
     ? ( orset_merge_bytes busy bytes ) { = refused F } {}
     ( say `a cut or overlong payload is refused: ` refused )
-    ( say `and changed nothing: ` == ( vec_len [u] ( orset_encode busy ) ) before )
+    ? ( crdt_in_sync ( orset_encode busy ) whole ) {} { = untouched F }
+    ( say `and changed nothing: ` untouched )
 
     : PNCounter c ( pncounter_new )
     ( pncounter_inc c 9 4 )

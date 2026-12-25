@@ -347,7 +347,8 @@ replicas converge by exchanging state — no coordination, no consensus.
   seen and does not hold was removed, so a removal leaves no tombstone and the
   state is as large as the set, not as its history. A merge keeps a tag the
   other side has not seen yet → **a concurrent add wins over a remove**. A
-  replica that lost its state merges a peer's before it adds, or takes a new id.
+  replica that lost its state takes a new id: under the old one it would give
+  out a tag again that others have seen, and no peer need know the last one.
 
 Replicas are small integer ids, supplied by `dist/identity` (below).
 

@@ -28,6 +28,7 @@
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/ext/http_telemetry.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/at_end.nu`
 $ `stdlib/std/atomic.nu`
@@ -125,6 +126,7 @@ $ `worker.nu`
         ^ ( __otel_off )
     } {}
     : OtelQueue q . ( __worker_of p ) queue
+    ? ! ( http_telemetry_on ) { ( log_warn `otel: another listener has the HTTP servers and clients; their requests have no spans` ) } {}
     : i trace_sdk ( trace_install ( otel_trace_sdk c \ inout TraceSpanData d → v {
         ? ( span_context_sampled . d ctx ) {
             ?? ( otel_queue_begin q . d scope ( _span_size d ) ) {

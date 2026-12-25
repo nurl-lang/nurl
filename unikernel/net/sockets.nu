@@ -704,7 +704,9 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
         ^ ? ( __ready fd for_write ) 1 0
     } {}
     : i start ( __ms )
-    : i slot ( __waiter_add fd for_write admit )
+    // (Joined where the wait first blocks: a number that names no socket is
+    // ready at once, and the list has a place for every number below its last.)
+    : ~ i slot -1
     : ~ i rc -1
     : ~ b again T
     ~ again {
@@ -725,6 +727,7 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
                 // wait, so the RTO, and with it the next wait, grew 1.6×
                 // a window: 13 s for a 4 MB send that takes 0.2 s hosted.
                 ? == 0 ( sock_pending_frames ( __tab ) ) {
+                    ? < slot 0 { = slot ( __waiter_add fd for_write admit ) } {}
                     ? >= slot 0 {
                         : i unused ( nurl_bare_park_ms ( __park_ms now timeout_ms start ) )
                     } {

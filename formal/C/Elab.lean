@@ -983,6 +983,56 @@ def sharedPay (tyls : List (List W)) (t : W) : Option W :=
     | kTy :: name :: _ => if name == t then none else acc
     | _ => acc) none
 
+/-- (AGORA-1738) `Arc`, `%Arc__`, and the word `[arc` that marks, in the types
+    being expanded, that an `Arc`'s payload is written out. -/
+def kArcW : W := enc "Arc"
+def arcPfxB : List Nat := [37, 65, 114, 99, 95, 95]
+def kArcM : W := 0x16372615b
+example : arcPfxB = bytesOf "%Arc__" ∧ kArcM = enc "[arc" := by decide +kernel
+
+/-- (AGORA-1738) The payload of the standard library's `Arc T` (`__arc_pay`):
+    a type named `%Arc__…` whose last `ty` line has base `Arc`, one type
+    argument, drops with `l`, `h` and `t` and without `k`; none for any
+    other, nor for raw text. -/
+def arcPay (tyls : List (List W)) (t : W) : Option W :=
+  if !prefixN arcPfxB (wordOf t) then none else
+  match tyls.foldl (fun acc l => match l with
+    | kTy :: name :: _ :: drops :: base :: kA :: na :: targ :: _ =>
+        if name == t then
+          (let d := wordOf drops
+           if base == kArcW && natOf na == some 1 && byteInB 108 d && byteInB 104 d && byteInB 116 d && !byteInB 107 d then
+             some targ else none)
+        else acc
+    | kTy :: name :: _ => if name == t then none else acc
+    | _ => acc) none with
+  | some pay =>
+    if (findB i8pB (wordOf pay) 0).isSome || pay == kStrW || pay == kPctStrW || pay == kSW then none else some pay
+  | none => none
+
+/-- Is `t` such an `Arc` (`arcPay`), its payload raw text or not? -/
+def arcPay0 (tyls : List (List W)) (t : W) : Bool :=
+  prefixN arcPfxB (wordOf t) &&
+  (tyls.foldl (fun acc l => match l with
+    | kTy :: name :: _ :: drops :: base :: kA :: na :: _ =>
+        if name == t then
+          (let d := wordOf drops
+           base == kArcW && natOf na == some 1 && byteInB 108 d && byteInB 104 d && byteInB 116 d && !byteInB 107 d)
+        else acc
+    | kTy :: name :: _ => if name == t then false else acc
+    | _ => acc) false)
+
+/-- (AGORA-1738, `__arc_pay_ok`) Is the type one an `Arc`'s payload may be:
+    built of numbers, buffers, pairs, sums, lock and `Arc` shares (no cell
+    share, which two threads may not use at once)? -/
+def arcPayB : Ty → Bool
+  | .int => true
+  | .lk t => arcPayB t
+  | .arc t => arcPayB t
+  | .vec t => arcPayB t
+  | .prod a b => arcPayB a && arcPayB b
+  | .sum a b => arcPayB a && arcPayB b
+  | _ => false
+
 /-- (AGORA-1299) `Box` and `%Box__`. -/
 def kBoxW : W := enc "Box"
 def boxPfxB : List Nat := bytesOf "%Box__"
@@ -1013,6 +1063,7 @@ def cellPayB : Ty → Bool
   | .sum a b => cellPayB a && cellPayB b
   | .lk t => cellPayB t
   | .cell t => cellPayB t
+  | .arc t => cellPayB t
   | _ => false
 
 example : sharedPay [["ty", "%Shared__R", "0", "1c-h---l", "Shared", "A", "1", "%R", "F", "1", "ctl", "i8*", "V", "0"].map enc] (enc "%Shared__R") = some (enc "%R") ∧
@@ -1277,6 +1328,14 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
           else none
         | 37 :: _ =>
           if !structNameB cs || exp.contains t || dts.any (·.1 == t) then none
+          -- (AGORA-1738) the standard library's `Arc T` where all of T is
+          -- written out: A3.1's share of a frozen payload, a question of T
+          -- only (`__arc_pay`); one inside another's payload that is not is
+          -- refused, which makes the outer one no such type either
+          else if let some x := (arcPay tyls t).bind fun pay =>
+              (tyR tyls dts f (kArcM :: t :: exp.filter fun e => prefixN arcPfxB (wordOf e)) pay).bind fun x =>
+                if arcPayB x then some (Ty.arc x) else none then some x
+          else if exp.contains kArcM && (arcPay0 tyls t) then none
           -- (AGORA-1304) a share of a standard library handle's state that
           -- holds and runs nothing of the program's own (`libStateB`): a cell
           -- share whose payload the program does not see, `.cell .int`, or
@@ -1606,6 +1665,13 @@ def boxNullB : List Nat := [98, 111, 120, 95, 110, 117, 108, 108, 95, 95]
 def boxZeroB : List Nat := [98, 111, 120, 95, 122, 101, 114, 111, 95, 95]
 example : boxNewB = bytesOf "box_new__" ∧ boxGetB = bytesOf "box_get__" ∧
     boxNullB = bytesOf "box_null__" ∧ boxZeroB = bytesOf "box_zero__" := by decide +kernel
+/-- (AGORA-1738) `arc_new__`, `arc_clone__`, `arc_get__`: the standard
+    library's `Arc T`. -/
+def arcNewB : List Nat := [97, 114, 99, 95, 110, 101, 119, 95, 95]
+def arcCloneB : List Nat := [97, 114, 99, 95, 99, 108, 111, 110, 101, 95, 95]
+def arcGetB : List Nat := [97, 114, 99, 95, 103, 101, 116, 95, 95]
+example : arcNewB = bytesOf "arc_new__" ∧ arcCloneB = bytesOf "arc_clone__" ∧
+    arcGetB = bytesOf "arc_get__" := by decide +kernel
 def vecLenB : List Nat := [118, 101, 99, 95, 108, 101, 110, 95, 95]
 def vecFreeB : List Nat := [118, 101, 99, 95, 102, 114, 101, 101, 95, 95]
 def vecAtB : List Nat := [118, 101, 99, 95, 97, 116, 95, 95]
@@ -1867,6 +1933,7 @@ def intrinsicFam : List (Nat × List (List Nat) × List (List Nat)) := [
     audioFreqOfB, audioSampleRateB, audioIsSilentB, audioReadyB, audioOutOpenB, audioOutPushB], []),
   (0x73747570, [putsB], []),
   (0x5f786f62, [], [boxNewB, boxGetB]),
+  (0x5f637261, [], [arcNewB, arcCloneB, arcGetB]),
   (0x646e6172, [randHexStrB], []),
   (0x74736f68, [hostUdpOpenB, hostTcpOpenB, hostPortB, hostUdpRecvB, hostUdpReplyB, hostAcceptB, hostFileOpenB, hostReadB, hostWriteB, hostCloseB, hostPollB, hostCatchSignalsB, hostSignalB, hostRunAsB, hostRandomB], [])]
 
@@ -1881,7 +1948,7 @@ def lo4 : List Nat → Nat
 
 /-- The families' keys are their names' first four bytes, and the two
     lists are the names `__intrinsic_` tests. -/
-example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi", "puts", "box_", "rand", "host"].map
+example : intrinsicFam.map (·.1) = ["vec_", "nurl", "stri", "slic", "chan", "Chan", "thre", "canv", "audi", "puts", "box_", "arc_", "rand", "host"].map
     (fun w => lo4 (bytesOf w)) := by decide +kernel
 example : intrinsicExact = [
     "nurl_println", "nurl_println_int", "nurl_str_cat", "nurl_str_len", "nurl_print",
@@ -1903,7 +1970,7 @@ example : intrinsicPrefix = [
     "vec_truncate__", "vec_reserve__", "vec_shrink_to_fit__", "vec_set__", "vec_put__",
     "vec_with_cap__", "vec_get__", "slice_from_vec__", "slice_len__",
     "chan_send__", "chan_recv__", "chan_new__", "chan_try_recv__", "chan_close__",
-    "Channel_share__", "box_new__", "box_get__"].map bytesOf := by decide +kernel
+    "Channel_share__", "box_new__", "box_get__", "arc_new__", "arc_clone__", "arc_get__"].map bytesOf := by decide +kernel
 
 /-- Is `f` a library call the translator makes a construct of, by its
     name's bytes against every name (`intrinsicName_eq`: this is the test
@@ -2264,19 +2331,22 @@ def dropsB (sm : Summary) (j : Nat) : Bool :=
   | none => false
   | some cs => (wordsOf cs []).any fun w => decIs w j || (w.contains 46 && decIs (w.takeWhile (· != 46)) j)
 
-/-- (AGORA-1187, the translator's `__cs_rv_plain`) The parameters a
-    summary's `rviews` names, each its own buffer (after the `:`,
-    comma-separated, digits alone, one at least); none where any word is
-    another (`^k`, `%k`), or longer than 18 digits (a number past what an
-    index is read as). -/
-def rvPlain (sm : Summary) : List Nat :=
+/-- (AGORA-1187, the translator's `__cs_rv_named`) The parameters a
+    summary's `rviews` names (after the `:`, between commas or blanks, one
+    at least), each once: `k`, its own buffer or handle, and (AGORA-1758)
+    `%k`, what it views itself; none where any word is another (`^k`), or
+    longer than 18 digits (a number past what an index is read as). -/
+def rvNamed (sm : Summary) : List Nat :=
   match sm.val kRviews with
   | none => []
   | some v =>
-    let body := v.dropWhile (· == 58)
-    if body.isEmpty then [] else
-    let ps := piecesAt 44 body []
-    if ps.all (fun tk => !tk.isEmpty && tk.length ≤ 18 && (digitsN tk 0).isSome) then ps.filterMap (digitsN · 0) else []
+    let ps := ((piecesAt 44 (v.dropWhile (· == 58)) []).flatMap (piecesAt 32 · [])).filter (!·.isEmpty)
+    let ds := ps.map fun tk => match tk with
+      | 37 :: r => r
+      | _ => tk
+    if ds.all (fun tk => !tk.isEmpty && tk.length ≤ 18 && (digitsN tk 0).isSome) then
+      (ds.filterMap (digitsN · 0)).foldl (fun a k => if a.contains k then a else a ++ [k]) []
+    else []
 
 /-- (AGORA-1187, the translator's `__svr_keep`) Does a function keep its
     parameter `j` only in the value it hands back, as a view: its summary's
@@ -2289,7 +2359,7 @@ def rvPlain (sm : Summary) : List Nat :=
 def svrKeepB (sm : Summary) (j : Nat) : Bool :=
   sumHasWord sm kKeeps j && !sumHasWord sm kSink j && !sumHasWord sm kEscapes j &&
     (sm.val kRetAlias).isNone && (sm.val kRetOwned).isNone && (sm.val kRetclo).isNone &&
-    sm.val kRetdyn != some [49] && sm.val kRetUnowned != some [49] && (rvPlain sm).contains j
+    sm.val kRetdyn != some [49] && sm.val kRetUnowned != some [49] && (rvNamed sm).contains j
 
 /-- The parameters the walk inferred consumed (`sink=`) or kept (`keeps=`):
     the callee owns them (`__flags`). (AGORA-1187) Not one kept only in the
@@ -5880,10 +5950,14 @@ def atElemTy (c : Ctx) (fb : List Nat) : Option Ty :=
 /-- (AGORA-1716) Is `f` a `vec_at` of an element that is lent: neither a
     number nor a view, read out as it is? -/
 def atLentB (c : Ctx) (f : W) : Bool :=
-  prefixN vecAtB (wordOf f) && match atElemTy c (wordOf f) with
+  (prefixN vecAtB (wordOf f) && match atElemTy c (wordOf f) with
     | some .int => false
     | some (.slice .int) => false
-    | _ => true
+    | _ => true) ||
+  -- (AGORA-1738: or an `arc_get` of a payload that is no number)
+  (prefixN arcGetB (wordOf f) && match tyOf c.cl (encB (arcPfxB ++ (wordOf f).drop 9)) with
+    | some (.arc .int) => false
+    | _ => true)
 
 /-- The `vec_…` calls (`intrP`). -/
 def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
@@ -5953,13 +6027,13 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
           | none => M.fail
       -- (AGORA-1187) a library handle's share a match lends (`payloadLentB`),
       -- kept by the Vec: a share of its own (the translator's rule)
-      | some x@(.cell .int) | some x@(.lk .int) =>
+      | some x@(.cell .int) | some x@(.lk .int) | some x@(.arc _) =>
         if cur || o1 == kC then M.fail
         else if (match vref o1 with
             | some k => payloadLentB c.np c.prog c.tops c.cl.tyls c.rvars c.body k
             | none => false) then do
           let cv ← M.fresh
-          pure (fp0, .letv cv (if x == .cell .int then .cellClone y else .lockClone y) (seqS (← pushAt fld v cv) rest))
+          pure (fp0, .letv cv (match x with | .arc _ => .arcClone y | .cell _ => .cellClone y | _ => .lockClone y) (seqS (← pushAt fld v cv) rest))
         else do pure (fp0, seqS (← pushAt fld v y) rest)
       | some _ => if cur || o1 == kC then M.fail else do pure (fp0, seqS (← pushAt fld v y) rest)
       | none => M.fail
@@ -6514,6 +6588,23 @@ def ffiNumB : List (List Nat × Nat) :=
     ("nurl_runtime_is_cooperative", 0), ("nurl_float_scanned", 0)] : List (String × Nat)).map
     fun p => (bytesOf p.1, p.2)
 
+/-- (AGORA-1644) The compiler's own scalar instructions, of numbers alone,
+    and their operand counts (`__scalar_prim_ar`): nurlc defines each in the
+    module itself, over an LLVM intrinsic or wide arithmetic. -/
+def scalarPrimB : List (List Nat × Nat) :=
+  ([("nurl_cpu_x86_v3", 0), ("nurl_ctz", 1), ("nurl_clz", 1), ("nurl_popcnt", 1), ("nurl_bswap32", 1),
+    ("nurl_bswap64", 1), ("nurl_rotl32", 2), ("nurl_rotr32", 2), ("nurl_rotl64", 2),
+    ("nurl_rotr64", 2), ("nurl_umulhi", 2), ("nurl_smulhi", 2), ("nurl_addc_lo", 3),
+    ("nurl_addc_hi", 3), ("nurl_subb_lo", 3), ("nurl_subb_hi", 3), ("nurl_mac_lo", 4),
+    ("nurl_mac_hi", 4)] : List (String × Nat)).map fun p => (bytesOf p.1, p.2)
+
+/-- Is `f` one of them in this module: its `sum` line has no arity and
+    nothing to say (`__scalar_prim`)? A function of the program of that name
+    has a body, and one it declares an `ffi`. -/
+def scalarPrimOfB (tops : List (List W)) (f : W) : Bool :=
+  (scalarPrimB.any fun p => p.1 == wordOf f) &&
+    tops.any fun l => match l with | [k, g, z] => k == kSum && g == f && z == kZero | _ => false
+
 /-- (AGORA-1310) The foreign functions of a text and numbers alone and their
     operand counts, the text first (`__ffi_text_ar`): each reads its text up
     to its NUL and answers a number. -/
@@ -6524,7 +6615,9 @@ def ffiTextB : List (List Nat × Nat) :=
 /-- Is a call of `f` with `n` operands one of a foreign function of numbers
     alone (`__ffi_leaf`)? -/
 def ffiLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
-  ffiOfB tops f && ffiNumB.contains (wordOf f, n)
+  (ffiOfB tops f && ffiNumB.contains (wordOf f, n)) ||
+    -- (AGORA-1644: or a scalar instruction of the compiler's)
+    (scalarPrimOfB tops f && scalarPrimB.contains (wordOf f, n))
 
 /-- …of one of a text and numbers alone (`__ffi_text_leaf`)? -/
 def ffiTextLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
@@ -6557,6 +6650,38 @@ def ffiCallsOkB (tops : List (List W)) : List W → Bool
         | some k => ffiNumB.contains (wordOf g, k) || ffiTextB.contains (wordOf g, k)
         | none => false
       | _ => true) && ffiCallsOkB tops r
+
+/-- (AGORA-1738) The A2 type of the `Arc` that `arc_new__T`, `arc_clone__T`
+    and `arc_get__T` (`k` bytes before the T) are of. -/
+def arcOfFn (cl : CloTab) (fb : List Nat) (k : Nat) : Option Ty := tyOf cl (encB (arcPfxB ++ fb.drop k))
+
+/-- (AGORA-1738, `__intrinsic_`'s `arc_` rules) A3.1's `Arc`: the value moves
+    into a fresh block, a new share, the payload lent. Of a payload the term
+    cannot show: refused. -/
+def intrArcP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
+    M (List (Nat × Rhs) × Stmt) :=
+  if prefixN arcNewB fb then
+    match ops, arcOfFn c.cl fb 9 with
+    | [o], some (.arc t) => do
+      let x ← xfS x0
+      let y ← argvarS c o
+      pure ([], letvS c x (.arcNew t y) rest)
+    | _, _ => M.fail
+  else if prefixN arcCloneB fb then
+    match ops, arcOfFn c.cl fb 11 with
+    | [o], some (.arc _) => if o == kC then M.fail else do
+      let x ← xfS x0
+      let (fp, y) ← rdF c o
+      pure (fp, .letv x (.arcClone y) rest)
+    | _, _ => M.fail
+  else if prefixN arcGetB fb then
+    match ops, arcOfFn c.cl fb 9 with
+    | [o], some (.arc _) => if o == kC then M.fail else do
+      let x ← xfS x0
+      let (fp, y) ← rdF c o
+      pure (fp, .letv x (.arcGet y) rest)
+    | _, _ => M.fail
+  else M.fail
 
 /-- (AGORA-1299) The standard library's `Box T` calls (`intrP`): `box_new x`,
     `vec_new`'s node with the value pushed (`B.box_new_refines`), and
@@ -6638,6 +6763,7 @@ def intrP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
   -- (AGORA-1187) libc's `puts`: `nurl_println`'s write (`B.puts_refines`)
   else if k == 0x73747570 then (if wordOf f == putsB then textOutP c ops x0 rest else M.fail)
   else if k == 0x5f786f62 then intrBoxP c (wordOf f) ops x0 rest
+  else if k == 0x5f637261 then intrArcP c (wordOf f) ops x0 rest
   else if k == 0x74736f68 then intrHostioP c (wordOf f) ops x0 rest
   -- (AGORA-1327) `rand_hex_str`: a fresh String of hex digits, after its
   -- count's read (a number: a field's projection, checked live), or the
@@ -6729,7 +6855,7 @@ def elemTempB (body : List (List W)) (k : Nat) : Bool :=
   match body.find? (fun l => match l with
       | w0 :: w1 :: _ :: _ :: _ => w0 == kLet && idOf w1 == some k
       | _ => false) with
-  | some (_ :: _ :: h :: f :: _) => h == kCall && prefixN vecAtB (wordOf f)
+  | some (_ :: _ :: h :: f :: _) => h == kCall && (prefixN vecAtB (wordOf f) || prefixN arcGetB (wordOf f))
   | _ => false
 
 /-- (the translator's `__lent_taken`) A call of `f`, whose result lends an
@@ -6812,6 +6938,8 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
                 else if unl && slash && ((w0 == kEval && w1 == kScalar) || (w0 == kLet && lw ≥ 4 && w2 == kScalar)) then true
                 else if k == 1 && w0 == kDrop then true
                 else if k == 1 && w0 == kRet && !unl && c.resLent then true
+                -- (a number field of it, handed back, is a number: AGORA-1738)
+                else if unl && slash && k == 1 && w0 == kRet && numPlaceB c wk then true
                 else
                   let ci : Option Nat :=
                     if w0 == kLet && lw ≥ 4 && w2 == kCall then some 3
@@ -8145,16 +8273,44 @@ def opsOk (l : List W) : Bool :=
             let nops := l.length - (cp + 1)
             if h == kAgg then decide (n ≤ nops) else n == nops
 
-/-- (AGORA-1187, the translator's `__svr_ks`) The raw-text parameters a
-    struct handed back holds views of: a function handing back other than
-    raw text, no closure's code, whose `rviews` names parameters, each one
-    below `np`, of raw text, that it keeps only there (`svrKeepB`). None
+/-- (AGORA-1758, the translator's `__cs_plain_res`) Does no answer alias, or
+    come per call, or as a closure or marked owned or as a view of nothing? -/
+def plainResB (sm : Summary) : Bool :=
+  (sm.val kRetAlias).isNone && (sm.val kRetOwned).isNone && (sm.val kRetclo).isNone &&
+    sm.val kRetdyn != some [49] && sm.val kRetUnowned != some [49]
+
+/-- (AGORA-1187, the translator's `__svr_ks`) The parameters a struct handed
+    back holds views of: a function handing back other than raw text, no
+    closure's code, whose `rviews` names parameters, each one below `np`, of
+    raw text, that it keeps only there (`svrKeepB`), or (AGORA-1758), where
+    it hands back a named struct, of any type but a number. None
     otherwise. Its result is owned, and holds a view of each. -/
 def svrKs (sm : Summary) (fn : CoreFn) : List Nat :=
   if fn.ret == kI8p || startsB fn.name closureB then [] else
-  let ks := rvPlain sm
-  if !ks.isEmpty && ks.all (fun k => decide (k < fn.np) && svrKeepB sm k && tyD fn.rvars k kEmpty == kI8p) then ks
+  let ks := rvNamed sm
+  if ks.isEmpty then [] else
+  -- (AGORA-1758: a struct or an enum of its own name)
+  let rt := wordOf fn.ret
+  let wide := rt.head? == some 37 && !(prefixN sliceTyB rt || prefixN vecTyB rt || fn.ret == kString) && plainResB sm
+  if ks.all (fun k => decide (k < fn.np) &&
+      (if tyD fn.rvars k kEmpty == kI8p then svrKeepB sm k
+       else wide && !intTy (tyD fn.rvars k kEmpty) && (svrKeepB sm k ||
+         !(sumHasWord sm kKeeps k || sumHasWord sm kSink k || sumHasWord sm kEscapes k)))) then ks
   else []
+
+/-- (AGORA-1758, the translator's `__lent_slice_fn`) Does the function hand
+    back a slice of numbers whose `rviews` names parameters only, each one
+    `lkind` or `retptr` names too: a lent slice (`lentSig`), a borrow of
+    each? -/
+def lentSliceB (sm : Summary) (fn : CoreFn) : Bool :=
+  let rt := wordOf fn.ret
+  let ks := rvNamed sm
+  let lk := (sm.val kLkind).getD []
+  prefixN sliceTyB rt && intTyB (rt.drop 8) && !startsB fn.name closureB && plainResB sm && !ks.isEmpty &&
+    ks.all fun k => decide (k < fn.np) && (numIn (sm.val kRetptr) k ||
+      match lk[k]? with
+      | some ch => 49 ≤ ch && ch ≤ 57
+      | none => false)
 
 /-- (AGORA-1187) Is `f` a function of the program handing back a struct
     holding views of raw-text parameters (`svrKs`)? Its result views the
@@ -8752,7 +8908,7 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   -- (AGORA-1187) a struct handed back holding views of raw-text parameters
   -- it keeps only there (`svrKs`): an owned result that holds them
   let svr := svrKs sm fn
-  if borrowedB sm && !lit && vcl.isEmpty && !rawc && !clov && !clol && svr.isEmpty then none
+  if borrowedB sm && !lit && vcl.isEmpty && !rawc && !clov && !clol && svr.isEmpty && !lentSliceB sm fn then none
   let (rt, slice) := if lit || !vcl.isEmpty || rawc then (Ty.slice .int, true) else (rt, slice)
   let prmIds := (fn.vars.filter (·.2.1 == 0)).map (·.1)
   let (own, lends) ← if lit then pure (false, [])
@@ -8888,9 +9044,13 @@ example : instParts (bytesOf "sort_by__String__i64") [] = ["sort_by", "String", 
 /-- (AGORA-1644, `__runtime_reader`) The runtime's own functions, declared
     by no `&` line, that call nothing back and write to none of their
     arguments. -/
-def runtimeReaders : List W := [0x1636772615f6c72756e, 0x1766772615f6c72756e, 0x163696e61705f6c72756e, 0x1746e63706f705f6c72756e, 0x17075645f6d656d, 0x16b6565705f6c72756e]
+def runtimeReaders : List W := [0x1636772615f6c72756e, 0x1766772615f6c72756e, 0x163696e61705f6c72756e, 0x17075645f6d656d, 0x16b6565705f6c72756e]
 
-example : runtimeReaders = ["nurl_argc", "nurl_argv", "nurl_panic", "nurl_popcnt", "mem_dup", "nurl_peek"].map enc := by decide +kernel
+example : runtimeReaders = ["nurl_argc", "nurl_argv", "nurl_panic", "mem_dup", "nurl_peek"].map enc := by decide +kernel
+
+/-- One of them, or a scalar instruction of the compiler's (`scalarPrimB`,
+    `__runtime_reader`). -/
+def runtimeReader (f : W) : Bool := runtimeReaders.contains f || scalarPrimB.any fun p => p.1 == wordOf f
 
 /-- (AGORA-1644, the translator's `__plain_callee`) Is `f`, no function of
     the program's (`sm`: its summary), one that calls the program back only
@@ -8898,7 +9058,7 @@ example : runtimeReaders = ["nurl_argc", "nurl_argv", "nurl_panic", "nurl_popcnt
     library's whose summary finished its body, no generic's instance or one
     over numbers and `String`s alone? -/
 def plainCalleeB (sm : Summary) (f : W) : Bool :=
-  sm.val kFfi == some [49] || runtimeReaders.contains f ||
+  sm.val kFfi == some [49] || runtimeReader f ||
     (sm.val kBodyDone == some [49] &&
       ((instParts (wordOf f) []).drop 1).all fun w => intTyB w || w == [83, 116, 114, 105, 110, 103])
 
@@ -8911,7 +9071,7 @@ example : [83, 116, 114, 105, 110, 103] = bytesOf "String" := by decide +kernel
     (`ireallocs`) and is handed, at each parameter it changes, a buffer of
     the frame's own (`own`)? -/
 def leftOutNoThruB (sm : Summary) (f : W) (own : W → Bool) (ops : List W) : Bool :=
-  if runtimeReaders.contains f then true
+  if runtimeReader f then true
   else if sm.val kFfi == some [49] then (sm.val kFfiWrites).isNone
   else (sm.val kIreallocs).isNone &&
     [kMutates, kReallocs, kDrops, kInout].all fun key =>
@@ -9003,7 +9163,7 @@ def stubPushB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : Co
       | some (_ :: _ :: w2 :: w3 :: rest) =>
         if w2 == kCall then
           -- (a struct holding views of raw text it was handed is owned)
-          prefixN vecAtB (wordOf w3) || prefixN boxGetB (wordOf w3) ||
+          prefixN vecAtB (wordOf w3) || prefixN boxGetB (wordOf w3) || prefixN arcGetB (wordOf w3) ||
             (borrowedB (sumOf tops w3) && !svrCalleeB tops prog w3)
         else if w2 != kPayload && w2 != kUse then false
         else if hasSlash w3 then true
@@ -9207,8 +9367,17 @@ def rptrLends (cl : CloTab) (sm : Summary) (fn : CoreFn) : List Nat :=
     it is refused, not assumed. -/
 def boxUnvaluedB (f : W) : Bool := prefixN boxNullB (wordOf f) || prefixN boxZeroB (wordOf f)
 
+/-- (a summary's `syncd`) The parameters changed only through a handle that
+    locks for itself. -/
+def kSyncd : List Nat := [115, 121, 110, 99, 100]
+example : kSyncd = bytesOf "syncd" := by decide +kernel
+
+/-- The standard library's `Arc` module (`stdlib/std/arc.nu`). -/
+def kArcFile : W := 0x1756e2e6372612f6474732f62696c647473
+example : kArcFile = enc "stdlib/std/arc.nu" := by decide +kernel
+
 /-- (AGORA-1674) Does a value of this type hold a share threads have in
-    common (the translator's `(.lk ` in its text)? -/
+    common (the translator's `(.lk ` or `(.arc ` in its text)? -/
 def tyHoldsLk : Ty → Bool
   | .lk _ => true
   | .cell t => tyHoldsLk t
@@ -9216,7 +9385,7 @@ def tyHoldsLk : Ty → Bool
   | .slice t => tyHoldsLk t
   | .prod a b => tyHoldsLk a || tyHoldsLk b
   | .sum a b => tyHoldsLk a || tyHoldsLk b
-  | .arc t => tyHoldsLk t
+  | .arc _ => true
   | .dtor _ t => tyHoldsLk t
   | .rguard t => tyHoldsLk t
   | .mus a b => tyHoldsLk a || tyHoldsLk b
@@ -9260,11 +9429,6 @@ def cloKeyB (cs : List Nat) : List Nat :=
   else if prefixN sendB cs || prefixN takeB cs || prefixN [108, 101, 110, 116, 58] cs then cs.drop 5
   else cs
 
-/-- (a summary's `syncd`) The parameters changed only through a handle that
-    locks for itself. -/
-def kSyncd : List Nat := [115, 121, 110, 99, 100]
-example : kSyncd = bytesOf "syncd" := by decide +kernel
-
 /-- (AGORA-1674, the translator's `__clo_lit_of`) The code of the closure
     variable `k` holds, where it is bound to a literal of the same function,
     through bindings, and never assigned. -/
@@ -9287,16 +9451,18 @@ def cloLitOf (fn : CoreFn) : Nat → Nat → Option W
     `cs` change its parameter `j`, but for what it changes through a handle
     that locks for itself (a send on a channel the parameter holds)? With
     `code`, only that code is asked. -/
-def cloChangesB (tops : List (List W)) (cl : CloTab) (cs : List Nat) (j : Nat) (code : Option W) : Bool :=
+def cloChangesB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (cs : List Nat) (j : Nat) (code : Option W) : Bool :=
   cl.cc.any fun e => wordOf e.2 == cs && (code.map (· == e.1)).getD true &&
     (let sm := sumOf tops e.1
-     codeBits sm j != 0 && !sumHasWord sm kSyncd j)
+     -- (`syncd` in safe code only: an `unsafe` one's `arc_set` says it too)
+     codeBits sm j != 0 && !(sumHasWord sm kSyncd j &&
+       prog.any fun f => f.name == e.1 && (natOf f.flags).any (· % 2 == 0)))
 
 /-- (AGORA-1674, the translator's `__stub_share_changed`) Does a function of
     the program's own call a closure whose type's codes change their
     parameter with what a shared handle lends? A2 changes a share's contents
     under its lock only, so no body that meets the signature does this. -/
-def shareChangedB (tops : List (List W)) (cl : CloTab) (fn : CoreFn) : Bool :=
+def shareChangedB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) : Bool :=
   !startsB fn.file stdlibB && fn.body.any fun l =>
     let rest := match l with
       | _ :: h1 :: r1 => if h1 == kCallind then r1 else match r1 with
@@ -9308,7 +9474,7 @@ def shareChangedB (tops : List (List W)) (cl : CloTab) (fn : CoreFn) : Bool :=
       | some k =>
         let cs := cloKeyB (wordOf (tyD fn.rvars k kEmpty))
         let ads := cloAddrsB cs
-        (idxFrom 0 args).any fun e => (cloChangesB tops cl cs e.1 (cloLitOf fn 8 k) || ads.getD (e.1 + 1) false) &&
+        (idxFrom 0 args).any fun e => (cloChangesB tops prog cl cs e.1 (cloLitOf fn 8 k) || ads.getD (e.1 + 1) false) &&
           shareLentB tops cl fn 8 e.2
       | none => false
     | _ => false
@@ -9327,6 +9493,13 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let sk := sumOf tops fn.name
   if (List.range fn.np).any (fun j => tyD fn.rvars j kEmpty == kI8p && sumHasWord sk kKeeps j &&
       !sumHasWord sk kSink j && !svrKeepB sk j) then none
+  -- (AGORA-1738) what an `Arc` shares, changed in place: A2's payload is
+  -- frozen (`__fn_stub`); not, in safe code, through a handle in it that
+  -- locks for itself (an `unsafe` function's `arc_set` says `syncd` too), nor
+  -- where the Arc module's own release takes a share over
+  if (List.range fn.np).any (fun j => (changeOf sk j).isSome && !(sumHasWord sk kSyncd j && (natOf fn.flags).any (· % 2 == 0)) &&
+      !(fn.file == kArcFile && (sinkP sk j || bitB (baseFlags fn.rvars j) 2)) &&
+      match tyOf cl (tyD fn.rvars j kEmpty) with | some (.arc _) => true | _ => false) then none
   -- (AGORA-1573: the slices of numbers it owns, `sliceOwned`)
   let slo := headNF (slicesOf cl prog tops fn)
   -- (AGORA-1573: a slice of numbers of its own handed back, which has no
@@ -9357,7 +9530,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     | some v => v == [58] || v.isEmpty
     | none => true
   let rpl := if borrowedB sm && !stat && rvNone && !litOnlyB fn.rvars fn.body then rptrLends cl sm fn else []
-  if borrowedB sm && !stat && rpl.isEmpty && (svrKs sm fn).isEmpty then none
+  if borrowedB sm && !stat && rpl.isEmpty && (svrKs sm fn).isEmpty && !lentSliceB sm fn then none
   -- (AGORA-1193) a slice handed back is assumed only as nurlc marks it
   -- lent (`lentSig`): a borrow of the parameters `lkind` names
   let (own, lends) ← if rpl.isEmpty then lentSig sm fn own slice
@@ -9400,7 +9573,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
       pure (params, outHoldsOf sm params 0)
   -- (AGORA-1674) what a shared handle lends, handed to a closure that
   -- changes it: no body that meets the signature does this
-  if shareChangedB tops cl fn then none
+  if shareChangedB tops prog cl fn then none
   -- (AGORA-1187) a library function that can be handed a closure: its body
   -- calls it, which a stub, its statements left out, does not name, so no
   -- real body would complete it (`Completes`: the same calls). Left out,
@@ -10478,6 +10651,10 @@ example : kCopyif = enc "__nurl_ret_copyif" := by decide +kernel
 def kStrdup : W := 0x17075647274735f6c72756e
 example : kStrdup = enc "nurl_strdup" := by decide +kernel
 
+/-- `__nurl_ret_copy_v`, that copy of a type that may hold views (AGORA-1644). -/
+def kCopyv : W := 0x1765f79706f635f7465725f6c72756e5f5f
+example : kCopyv = enc "__nurl_ret_copy_v" := by decide +kernel
+
 /-- (AGORA-1315, the translator's `core_copyif_dead`) Is line `l`, after
     line `prev`, a copy nurlc never makes: `let y call __nurl_ret_copyif 1
     vx` right after `let x call g …`, where g's own summary (`body_done=1`)
@@ -10487,11 +10664,12 @@ example : kStrdup = enc "nurl_strdup" := by decide +kernel
     (AGORA-1324) …and `let y call nurl_strdup 1 vx` there, x no raw text
     (its type in `rvs`, the function's variables), where g's summary also
     names no `retlend` and no `retdyn`: gen_ret's copy of what g may lend,
-    made on the runs g lent, on none here. -/
+    made on the runs g lent, on none here. (AGORA-1644: or
+    `__nurl_ret_copy_v`, that copy of a type that may hold views.) -/
 def copyifDead (tops : List (List W)) (rvs : VTab) (prev l : List W) : Bool :=
   match prev, l with
   | kLet :: x :: kCall :: g :: _, [kLet, _, kCall, c, n, o] =>
-    (c == kCopyif || c == kStrdup) && n == kOne && (idOf x).isSome && vref o == idOf x &&
+    (c == kCopyif || c == kStrdup || c == kCopyv) && n == kOne && (idOf x).isSome && vref o == idOf x &&
       let sm := sumOf tops g
       sm.val kBodyDone == some [49] && ((sm.val kLkind).getD []).all (· == 48) &&
       (c == kCopyif ||
@@ -10513,7 +10691,7 @@ def copyifGo (tops : List (List W)) (rvs : VTab) : List W → List (List W) → 
 /-- A function's body with every copy nurlc never makes a `use`
     (`__copyif_use`); the same body where it has none. -/
 def copyifUse (tops : List (List W)) (fn : CoreFn) : CoreFn :=
-  if fn.body.any (fun l => l[3]? == some kCopyif || l[3]? == some kStrdup) then
+  if fn.body.any (fun l => l[3]? == some kCopyif || l[3]? == some kStrdup || l[3]? == some kCopyv) then
     { fn with body := copyifGo tops fn.rvars [] fn.body } else fn
 
 -- g lends no argument: the copy is never made, a use of g's answer

@@ -94,7 +94,8 @@ $ `shape.nu`
     // (--sums, AGORA-1126) llvm fn -> 1 where its result lends an argument
     // on every call as a value of its own owning type: tolean.nu's
     // __lends_whole, read off the same `sum` line (`ret_alias`, `retlend`,
-    // a `lkind` naming a parameter, no `retdyn`, a result not a view type).
+    // or `ret_borrow=1`, a `lkind` naming a parameter, no `retdyn`, a result
+    // not a view type).
     // A2 binds such a result as a borrow (`resOwn = false`); nurlc binds it
     // as a view, with no drop flag
     ( HashMap String i ) lend_whole
@@ -530,7 +531,9 @@ $ `shape.nu`
                     // (AGORA-1126) a result not a view type (__borrowed): one
                     // the summary owns, or one with no `ret_unowned` nor views
                     : b r_view & ! h_rown | h_runown h_rviews
-                    ? & & > lm 0 & h_alias h_rlend ! r_view { ( vec_push [String] lw_cand ( string_clone lln ) ) } {}
+                    // (AGORA-1738: or `ret_borrow=1`, as __lends_whole reads it:
+                    // an `arc_get`'s payload, a `vec_at`'s element)
+                    ? & & > lm 0 | h_borrow & h_alias h_rlend ! r_view { ( vec_push [String] lw_cand ( string_clone lln ) ) } {}
                     ? > lm 0 {
                         ( ll_map_set . ctx lend_of ( string_data lln ) lm )
                         : ~ i lti 0

@@ -4,8 +4,7 @@
   elements it has and the highest one it has seen of each replica, so its state is
   as large as the set and not as its history. `orset_adds` and `orset_tombs` are
   gone: `orset_tags` with `orset_seen` is the state, and `orset_elems` lists the
-  elements. A replica that lost its state must merge a peer's before it adds, or
-  take a new id.
+  elements. A replica that lost its state must take a new id.
 - **The bytes that `dist/replicator.nu` sends have changed** (AGORA-1426): counts
   are 32 bits, and a set travels without tombstones. Nodes of an older version
   and of this one do not read each other's counters and sets. Counts were 16 bits,

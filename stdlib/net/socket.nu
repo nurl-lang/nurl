@@ -690,7 +690,7 @@ $ `stdlib/std/heap.nu`
     ? == # i b 0 { ^ } {}
     : i waiting - ( pktbuf_count . b q ) . b head
     : i bytes - ( pktbuf_total . b q ) ( pktbuf_start . b q . b head )
-    ? > + + bytes . r payload_len * waiting 256 ( sock_udp_recv_buf_max ) { ^ } {}
+    ? > + + bytes . r payload_len * + waiting 1 256 ( sock_udp_recv_buf_max ) { ^ } {}
     // Those read already go once they are at least as much as those that wait.
     ? && > . b head waiting >= - ( pktbuf_total . b q ) bytes bytes {
         ( pktbuf_drop_front . b q . b head )
@@ -907,7 +907,10 @@ $ `stdlib/std/heap.nu`
     : *Sock s ( __sock st fd )
     ? == # i s 0 { ^ F } {}
     ? | . s shut ! ( __live st s ) { ^ F } {}
-    ^ ( tstack_finish . st ts . s idx now . st out )
+    ? ! ( tstack_finish . st ts . s idx now . st out ) { ^ F } {}
+    // (Writing has ended: a writer in line has to find that out.)
+    ( __stir st - fd ( __fd_base ) )
+    ^ T
 }
 
 @ sock_is_shutdown SockTab st__h i fd → b {

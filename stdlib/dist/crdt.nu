@@ -198,9 +198,9 @@ $ `stdlib/std/int.nu`
 // seen. An add the remover had not seen is therefore kept: a concurrent add
 // WINS over a remove.
 //
-// A replica that lost its state counts from 0 again, and the others take its
-// new tags for old ones. It merges a peer's state before it adds, or takes a
-// new id.
+// A replica that lost its state takes a new id. Under the old one it would
+// count from 0, or from what a peer has seen of it, and the others would take
+// its new tags for old ones.
 // ════════════════════════════════════════════════════════════════
 
 : OrTag {
