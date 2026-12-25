@@ -472,6 +472,19 @@ if not errorlevel 1 (
     )
 )
 
+REM ── SQLite: the one that is part of Windows ──────────────────
+REM stdlib\ext\sqlite.nu declares sqlite3_* and Windows has them in
+REM System32\winsqlite3.dll. clang finds the import library in the Windows
+REM SDK; the bundled zig has none, and its linker takes the DLL itself.
+findstr /R /C:"@sqlite3_[a-z]" "!LLFILE!" >nul 2>&1
+if not errorlevel 1 (
+    if "!MINGW_ABI!"=="1" (
+        set EXTRA_LIBS=!EXTRA_LIBS! "!SystemRoot!\System32\winsqlite3.dll"
+    ) else (
+        set EXTRA_LIBS=!EXTRA_LIBS! -lwinsqlite3
+    )
+)
+
 REM ── Win32 dynamic-loader shims (dlopen / dlsym / dlclose) ────
 REM packages\gpu's CPU backend binds the POSIX loader (& `c` @ dlopen …) to
 REM load the host object it JIT-builds its kernels into. Those three symbols
