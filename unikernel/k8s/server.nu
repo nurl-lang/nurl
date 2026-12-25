@@ -25,31 +25,14 @@
 //   GET /info     JSON, for a machine
 //   GET /metrics  Prometheus text
 $ `stdlib/std/async.nu`
+$ `stdlib/std/atomic.nu`
 $ `stdlib/ext/http_server.nu`
 $ `stdlib/ext/http_router.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/ext/env.nu`
 
-// ── shared counters ──────────────────────────────────────────────────
-//
-// Slot 0 = requests served. A `Vec` is a boxed handle onto a shared
-// control block, so every closure that captured it mutates the SAME
-// counter — a scalar binding would be captured by value and each
-// handler would count its own private zero.
-
-@ stat_get ( Vec i ) c i idx → i {
-    ?? ( vec_get [i] c idx ) {
-        T n → ^ n
-        F → ^ 0
-    }
-    ^ 0
-}
-
-@ stat_bump ( Vec i ) c i idx → i {
-    : i n + 1 ( stat_get c idx )
-    ( vec_set [i] c idx n )
-    ^ n
-}
+// How many requests were served is an Atomic: the handlers run at the same
+// time, and every one of them holds the same counter.
 
 @ uptime_ms i boot_ns → i {
     ^ / - ( monotonic_ns ) boot_ns 1000000
@@ -57,8 +40,8 @@ $ `stdlib/ext/env.nu`
 
 // ── handlers ─────────────────────────────────────────────────────────
 
-@ h_root ( Vec i ) c i boot_ns String pod String platform → HttpResponse {
-    : i n ( stat_bump c 0 )
+@ h_root Atomic served i boot_ns String pod String platform → HttpResponse {
+    : i n + ( atomic_add served 1 ) 1
     : String b ( string_with_cap 512 )
     ( string_push_str b `NURL HTTP server\n\n` )
     // The same program has two bottom edges, and only one of them gets
@@ -88,13 +71,13 @@ $ `stdlib/ext/env.nu`
     ^ r
 }
 
-@ h_health ( Vec i ) c → HttpResponse {
-    ( stat_bump c 0 )
+@ h_health Atomic served → HttpResponse {
+    : i _n ( atomic_add served 1 )
     ^ ( response_text 200 `ok\n` )
 }
 
-@ h_info ( Vec i ) c i boot_ns String pod String platform b use_tls → HttpResponse {
-    : i n ( stat_bump c 0 )
+@ h_info Atomic served i boot_ns String pod String platform b use_tls → HttpResponse {
+    : i n + ( atomic_add served 1 ) 1
     : Json j ( json_obj_new )
     ( json_obj_set j `server` ( json_str_lit `nurl-http` ) )
     ( json_obj_set j `pod` ( json_str_lit ( string_data pod ) ) )
@@ -112,8 +95,8 @@ $ `stdlib/ext/env.nu`
     ^ r
 }
 
-@ h_metrics ( Vec i ) c i boot_ns → HttpResponse {
-    : i n ( stat_bump c 0 )
+@ h_metrics Atomic served i boot_ns → HttpResponse {
+    : i n + ( atomic_add served 1 ) 1
     : String b ( string_with_cap 256 )
     ( string_push_str b `# HELP nurl_requests_total Requests served since boot.\n` )
     ( string_push_str b `# TYPE nurl_requests_total counter\nnurl_requests_total ` )
@@ -153,8 +136,7 @@ $ `stdlib/ext/env.nu`
         F → 8080
     }
 
-    : ( Vec i ) counters ( vec_new [i] )
-    ( vec_push [i] counters 0 )
+    : Atomic served ( atomic_new 0 )
 
     // TLS when the launcher supplied a certificate, plaintext when it
     // did not. Same program, same routes, same everything above the
@@ -182,13 +164,13 @@ $ `stdlib/ext/env.nu`
         T listener → {
             : Router rt ( router_new )
             ( router_get rt `/`
-            \ HttpRequest req Params ps → HttpResponse { ^ ( h_root counters boot_ns pod platform ) } )
+            \ HttpRequest req Params ps → HttpResponse { ^ ( h_root served boot_ns pod platform ) } )
             ( router_get rt `/healthz`
-            \ HttpRequest req Params ps → HttpResponse { ^ ( h_health counters ) } )
+            \ HttpRequest req Params ps → HttpResponse { ^ ( h_health served ) } )
             ( router_get rt `/info`
-            \ HttpRequest req Params ps → HttpResponse { ^ ( h_info counters boot_ns pod platform use_tls ) } )
+            \ HttpRequest req Params ps → HttpResponse { ^ ( h_info served boot_ns pod platform use_tls ) } )
             ( router_get rt `/metrics`
-            \ HttpRequest req Params ps → HttpResponse { ^ ( h_metrics counters boot_ns ) } )
+            \ HttpRequest req Params ps → HttpResponse { ^ ( h_metrics served boot_ns ) } )
 
             : ( @ HttpResponse HttpRequest ) app
             \ HttpRequest req → HttpResponse { ^ ( router_handle rt req ) }
@@ -198,6 +180,8 @@ $ `stdlib/ext/env.nu`
             ( nurl_print ( nurl_str_int port ) )
             ( nurl_print ? use_tls ` (TLS)` `` )
             ( nurl_print `\n` )
+            // (Now, not when the buffer is full: a launcher waits for this line.)
+            ( nurl_flush_stdout )
 
             : !v NetErr rr ( server_run_async srv )
             ?? rr {

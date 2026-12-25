@@ -22,12 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         tar \
         make \
         libsdl2-dev \
-        libcurl4-openssl-dev \
-        libssl-dev \
-        zlib1g-dev \
         libsqlite3-dev \
-        libpq-dev \
-        libzstd-dev \
         pkg-config \
         binaryen \
         gcc-mingw-w64-x86-64 \
@@ -57,35 +52,6 @@ RUN curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o /tmp/wasi-sdk.tar
     && mkdir -p /opt/wasi-sdk \
     && tar -xzf /tmp/wasi-sdk.tar.gz -C /opt/wasi-sdk --strip-components=1 \
     && rm /tmp/wasi-sdk.tar.gz
-
-# --- Static libcurl for mingw-w64 -------------------
-ARG CURL_VERSION=8.10.1
-RUN curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o /tmp/curl.tar.xz \
-        "https://curl.se/download/curl-${CURL_VERSION}.tar.xz" \
-    && mkdir -p /tmp/curl-src \
-    && tar -xJf /tmp/curl.tar.xz -C /tmp/curl-src --strip-components=1 \
-    && cd /tmp/curl-src \
-    && ./configure \
-        --host=x86_64-w64-mingw32 \
-        --prefix=/opt/curl-mingw \
-        --with-schannel \
-        --disable-shared \
-        --enable-static \
-        --disable-ldap \
-        --disable-ldaps \
-        --disable-docs \
-        --disable-manual \
-        --without-libpsl \
-        --without-libidn2 \
-        --without-zlib \
-        --without-brotli \
-        --without-zstd \
-        --without-nghttp2 \
-        --without-librtmp \
-    && make -j"$(nproc)" \
-    && make install \
-    && cd / \
-    && rm -rf /tmp/curl.tar.xz /tmp/curl-src
 
 # --- Zig toolchain (for macOS cross-compile) ------------------
 # Pinned by content as well as version: ziglang.org's own digest for
@@ -123,24 +89,11 @@ RUN /opt/wasi-sdk/bin/clang --target=wasm32-wasi -O2 \
     && /opt/wasi-sdk/bin/clang --target=wasm32-wasi -O2 \
         -c stdlib/audio_wasm.c -o stdlib/audio.wasm.o
 
-# 3. Windows (x86_64-w64-mingw32) — two runtime variants.
-# mingw's PE linker does not honour --gc-sections for COFF, so unused
-# runtime code (notably static libcurl + its bcrypt/crypt32/secur32
-# Schannel deps) cannot be dropped at link time. Instead we ship a lean
-# default object built WITHOUT libcurl, plus a curl-enabled variant the
-# server selects only when the program references the nurl_curl_* bridge
-# (i.e. pulls in stdlib/ext/http.nu). Non-HTTP exes thus skip libcurl
-# entirely. -ffunction-sections/-fdata-sections are kept so the user IR
-# can still be trimmed and in case a future ld improves PE gc.
+# 3. Windows (x86_64-w64-mingw32). -ffunction-sections/-fdata-sections so
+# that a program can be trimmed at the link, as far as mingw's PE linker does.
 RUN x86_64-w64-mingw32-gcc -O2 \
         -ffunction-sections -fdata-sections \
         -c stdlib/runtime.c -o stdlib/runtime.win.o
-RUN x86_64-w64-mingw32-gcc -O2 \
-        -ffunction-sections -fdata-sections \
-        -DNURL_HAVE_LIBCURL -DCURL_STATICLIB \
-        -I/opt/curl-mingw/include \
-        -c stdlib/runtime.c -o stdlib/runtime.win.curl.o \
-    && echo 1 > stdlib/runtime.win.curl
 
 # 4. macOS x86_64 (kept as runtime.mac.o for /build_macos backwards
 #    compat; /build_target reads the same triple via runtime.macos-x64.o).
@@ -192,11 +145,8 @@ RUN clang -O2 -Wall -Wextra -Werror -std=c11 \
 # Stage 2: Final runtime image
 FROM debian:bookworm-slim
 
-# FFI -dev packages must match the builder stage above: build.sh enables
-# curl / openssl / sqlite3 / libpq / zlib / zstd in runtime.o from the
-# `*.pc` files it sees, and the native build link here must resolve the
-# matching -lcurl / -lssl / -lsqlite3 / -lpq / -lz / -lzstd. Keeping both
-# stages in sync is what stops `ld: cannot find -lz` at link time.
+# libsqlite3-dev in both stages: build.sh compiles the runtime with SQLite
+# when it finds it, and the native build links here with -lsqlite3.
 # binutils: the plain (non-mingw) ld/objcopy/nm — the unikernel build
 # embeds the initfs with `ld -r -b binary` + objcopy and measures a
 # program's undefined symbols with nm, all on the request path.
@@ -215,12 +165,7 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libc6-dev \
         libgcc-12-dev \
-        libcurl4-openssl-dev \
-        libssl-dev \
-        zlib1g-dev \
         libsqlite3-dev \
-        libpq-dev \
-        libzstd-dev \
         ca-certificates \
         binaryen \
         binutils \
@@ -244,8 +189,6 @@ ENV NURLC_PATH=/opt/nurl/build/nurlc \
     NURL_CANVAS_WASM_O=/opt/nurl/stdlib/canvas.wasm.o \
     NURL_AUDIO_WASM_O=/opt/nurl/stdlib/audio.wasm.o \
     NURL_RUNTIME_WIN_O=/opt/nurl/stdlib/runtime.win.o \
-    NURL_RUNTIME_WIN_CURL_O=/opt/nurl/stdlib/runtime.win.curl.o \
-    NURL_MINGW_CURL_PREFIX=/opt/curl-mingw \
     NURL_MINGW_GCC=/usr/bin/x86_64-w64-mingw32-gcc \
     NURL_ZIG=/opt/zig/zig \
     ZIG_GLOBAL_CACHE_DIR=/opt/zig-cache \
@@ -281,7 +224,6 @@ COPY --from=builder /src/build/nurlc             /opt/nurl/build/nurlc
 COPY --from=builder /src/build/nurl-sandbox      /opt/nurl/build/nurl-sandbox
 COPY --from=builder /src/stdlib                  /opt/nurl/stdlib
 COPY --from=builder /opt/wasi-sdk                /opt/wasi-sdk
-COPY --from=builder /opt/curl-mingw              /opt/curl-mingw
 COPY --from=builder /opt/zig                     /opt/zig
 # Per-target runtime objects are inside /src/stdlib (covered above) but
 # the pre-warmed cache rides separately so the first /build_target per

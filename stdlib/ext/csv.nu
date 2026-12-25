@@ -4,7 +4,7 @@
 //
 //   Streaming, per-row:
 //     CSVReader      — line-by-line scan, owns the input String
-//     CSVDictReader  — header-mapped HashMap rows
+//     CSVDictReader  — rows as a ( Dict String ), a cell under its column's name
 //     CSVWriter      — line-by-line writer over a FILE*
 //     CSVDictWriter  — header-mapped writer
 //
@@ -56,7 +56,7 @@ $ `stdlib/core/option.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/std/sort.nu`
 $ `stdlib/std/cmp.nu`
-$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/dict.nu`
 $ `stdlib/core/rcbox.nu`
 
 // ── Dialect ────────────────────────────────────────────────────────
@@ -261,36 +261,24 @@ $ `stdlib/core/rcbox.nu`
     ^ @ CSVDictReader { ( shared_new [CSVDictReaderImpl] @ CSVDictReaderImpl { h ( CSVReader_share r ) } ) }
 }
 
-@ csv_dict_reader_next CSVDictReader dr__h → ?( HashMap s String ) {
+// The next row, its cells under the names the header gives them, in the
+// header's order (std/dict.nu: `( dict_get [String] row `name` )`). Of two
+// columns with one name the later one's cell is there; a cell past the header
+// is not.
+@ csv_dict_reader_next CSVDictReader dr__h → ?( Dict String ) {
     : *CSVDictReaderImpl dr ( __CSVDictReader_ptr dr__h )
-    : ?( Vec String ) row_opt ( csv_reader_next . dr reader )
-    ?? row_opt {
+    ?? ( csv_reader_next . dr reader ) {
         T row → {
-            : ( HashMap s String ) map ( map_new [s String] )
-            : ( Vec String ) hdr . dr header
-            : i n_header ( vec_len [String] hdr )
-            : i n_row ( vec_len [String] row )
-            : i n ? < n_header n_row n_header n_row
-            : ~ i i 0
-            ~ < i n {
-                : ?String k_opt ( vec_get [String] hdr i )
-                : ?String v_opt ( vec_get [String] row i )
-                ?? k_opt {
-                    T k → {
-                        ?? v_opt {
-                            T v → {
-                                ( map_set [s String] map ( string_data k ) ( string_clone v ) \ s x → i { ^ ( hash_string x ) } \ s a s b → b { ^ ( eq_string a b ) } )
-                            }
-                            F → {}
-                        }
-                    }
-                    F → {}
-                }
-                = i + i 1
+            : ( Dict String ) out ( dict_new [String] )
+            : ( Vec String ) names . dr header
+            : ~ i k 0
+            ~ && < k ( vec_len [String] names ) < k ( vec_len [String] row ) {
+                : b _new ( dict_set_bytes [String] out ( string_bytes ( vec_at [String] names k ) ) ( string_clone ( vec_at [String] row k ) ) )
+                = k + k 1
             }
-            ^ @ ?( HashMap s String ) { T map }
+            ^ @ ?( Dict String ) { T out }
         }
-        F → { ^ @ ?( HashMap s String ) { F # ( HashMap s String ) 0 } }
+        F → { ^ @ ?( Dict String ) { F ( dict_new [String] ) } }
     }
 }
 
@@ -400,25 +388,14 @@ $ `stdlib/core/rcbox.nu`
     ( csv_writer_writerow . dw writer . dw fieldnames )
 }
 
-@ csv_dict_writer_writerow CSVDictWriter dw__h ( HashMap s String ) row → v {
+// Write the cells of `row` that have a field's name, in the order of the
+// fields; a field the row does not have is an empty cell.
+@ csv_dict_writer_writerow CSVDictWriter dw__h ( Dict String ) row → v {
     : *CSVDictWriterImpl dw ( __CSVDictWriter_ptr dw__h )
-    : ( Vec String ) fns . dw fieldnames
-    : i n ( vec_len [String] fns )
-    : ( Vec String ) line ( vec_with_cap [String] n )
-    : ~ i i 0
-    ~ < i n {
-        : ?String k_opt ( vec_get [String] fns i )
-        ?? k_opt {
-            T k → {
-                : ?String v_opt ( map_get [s String] row ( string_data k ) \ s x → i { ^ ( hash_string x ) } \ s a s b → b { ^ ( eq_string a b ) } )
-                ?? v_opt {
-                    T v → ( vec_push [String] line ( string_clone v ) )
-                    F → ( vec_push [String] line ( string_new ) )
-                }
-            }
-            F → ( vec_push [String] line ( string_new ) )
-        }
-        = i + i 1
+    : ( Vec String ) names . dw fieldnames
+    : ( Vec String ) line ( vec_with_cap [String] ( vec_len [String] names ) )
+    ~ name names {
+        ( vec_push [String] line ?? ( dict_get_bytes [String] row ( string_bytes name ) ) { T v → ( string_clone v ) F → ( string_new ) } )
     }
     ( csv_writer_writerow . dw writer line )
 }
