@@ -74223,7 +74223,7 @@ unsafe @ __jt_reg i cg → s {
             : i b2 ( nurl_str_find tv `|` )
             : s ty ( __unpark_ty ( nurl_str_slice tv 0 b2 ) )
             : s v ( nurl_str_slice tv + b2 1 - - ( nurl_str_len tv ) b2 1 )
-            : s fnv ? ( __is_handle_ty ty ) ( __hjdrop_fn ty ) ? ( __owned_slice_ty ty ) ( __slice_jthunk_of ty ) ( __jthunk_of ty )
+            : s fnv ? ( __is_handle_ty ty ) ( __hjdrop_fn ty ) ( __jthunk_of ty )
             ? != 0 ( nurl_str_len fnv ) { = out ( __words_join out ( mem_journal_push_temp_fn cg ty v c fnv ) ) } {}
         } {}
         = out ( __words_join out w )
