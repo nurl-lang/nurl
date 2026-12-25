@@ -262,7 +262,7 @@ State that every thread shares and safe code reaches lives in a global
 function of no arguments, once before `main`, and nothing writes `g`
 afterwards. Its type must synchronise itself — the standard library's
 `( Locked T )`, `( Arc T )`, `( Channel T )`, `( FiberLocal T )`, `Mutex`,
-`Cond` or `Semaphore`, not a type of the program's own that took one of those
+`Cond`, `Semaphore` or `Metric`, not a type of the program's own that took one of those
 names — a `( Vec T )` pushed from two threads through it would race, so
 it is rejected. And every thread reads the one value, so it is
 shared as a handle a thread's closure captured is (§6.5): what a
@@ -609,6 +609,13 @@ the same way: an owner moves, a borrow is copied.
   goes with the binding, `: ~` or not. A parameter the function only reads
   is lent to the binding: of a type with no copy, it is not stored through
   it.
+- A `??` over a `?` or a `??` that is not bound first, `?? ? c a b { T v → … }`,
+  lends its payload where the arms name what others own: taken over, `v` is a
+  copy, and with no copy it is refused. `: !Res i p ? c a b  ?? p { … }` takes
+  what it names over.
+- A try is a match: `\ e` hands its payload over, and its error on, as
+  `?? e { T v → v  F x → ^ @ !T E { F x } }` does. `( eat \ q )` takes the value
+  out of `q`, and what `( size \ ( conf h ) )` reads is released after the call.
 - A block or an arm that names such a binding hands it back as the name
   does: `^ { e }` and `^ ? d e ( mk )` lend the caller what `^ e` would
   (§7.6).

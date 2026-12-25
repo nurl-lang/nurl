@@ -87,7 +87,7 @@ seq_ shape_block "a value block's tail lands in a temporary" '^let [0-9]+ none$'
 # The operand of `|` that may not run is in the else of the first.
 seq_ shape_short "a short-circuit operand is conditional" '^if c$' '^else$' '^scope$' '^eval call string_len 1 v0$' '^end$' '^end$'
 # A try: the error arm returns, the other arm's payload is the value.
-seq_ shape_try "a try matches its call's result" '^let [0-9]+ call parse 1 v0$' '^match v[0-9]+$' '^arm F$' '^ret v[0-9]+$' '^arm T$' '^let [0-9]+ payload v[0-9]+ T 0$' '^end$'
+seq_ shape_try "a try matches its call's result" '^let [0-9]+ call parse 1 v0$' '^match v[0-9]+$' '^arm T$' '^let [0-9]+ payload v[0-9]+ T 0$' '^arm F$' '^ret v[0-9]+$' '^end$'
 # A closure: its captures are read where it is made, its body is a function.
 want shape_closure "a closure literal names its captures" '^let [0-9]+ closure __closure_[0-9]+ 2 v[0-9]+ v[0-9]+$'
 want shape_closure "a call through a closure value" '^eval callind 2 v[0-9]+ c$'
