@@ -5,13 +5,19 @@ $ `stdlib/core/vec.nu`
 
 : | EN { V String W i }
 : H { i n String t }
+
 % Drop H { @ drop H h → v { ( nurl_print ( nurl_str_int . h n ) ) } }
+
 : | HN { X H Y i }
 
 @ mk → String { ^ ( string_from `a text long enough for the heap` ) }
+
 @ us String x → i { ^ ( string_len x ) }
+
 @ eat sink String x → i { ^ ( us x ) }
+
 @ mkh i n → H { ^ @ H { n ( mk ) } }
+
 @ ush H x → i { ^ ( us . x t ) }
 
 @ copied b c → i {

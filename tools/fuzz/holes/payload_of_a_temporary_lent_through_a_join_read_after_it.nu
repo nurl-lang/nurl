@@ -3,10 +3,13 @@
 $ `stdlib/core/string.nu`
 
 : H { i n String t }
+
 % Drop H { @ drop H h → v { ( nurl_println_int . h n ) } }
+
 : | EN { V H W i }
 
 @ mk i n → H { ^ @ H { n ( string_from `a text long enough for the heap` ) } }
+
 @ us H x → i { ^ ( string_len . x t ) }
 
 @ f b c → i {
