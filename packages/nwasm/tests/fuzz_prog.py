@@ -124,6 +124,8 @@ class Gen:
         self.copies = self.r.random() < 0.25      # loops that copy a byte a turn
         self.bytes = self.r.random() < 0.3        # byte orders put together by hand
         self.budget = 400_000
+        self.q = random.Random(seed ^ 0xC01D)     # what the cold calls draw from
+        self.cold = False
 
     # ── expressions ─────────────────────────────────────────────
     def const(self, t):
@@ -739,12 +741,34 @@ class Gen:
         ks = [q for q, x in enumerate(self.f.locals) if x == t and q not in self.busy]
         return out + ([f"local.set {r.choice(ks)}"] if ks else ["drop"])
 
+    def coldcall(self):
+        """A call on a path that ends in a trap, now and then taken: code the
+        compiler lays out last and does not count among the function's calls."""
+        q = self.q
+        ks = [k for k, x in enumerate(self.f.locals) if x in INTS]
+        if not ks:
+            return []
+        k = q.choice(ks)
+        t = self.f.locals[k]
+        m = q.choice((7, 63, 255, 1023))
+        out = [f"local.get {k}", f"{t}.const {m}", f"{t}.and", f"{t}.const {q.randrange(m + 1)}", f"{t}.eq", "if"]
+        for _ in range(q.choice((1, 1, 2))):
+            g = q.choice(self.funcs)
+            for j, t in enumerate(g.params):
+                ls = [i for i, x in enumerate(self.f.locals) if x == t]
+                out += ["i32.const 2"] if g.rec and j == 0 else [f"local.get {q.choice(ls)}"] if ls else self.const(t)
+            out += ["i32.const " + str(g.idx), f"call_indirect (type $t{g.idx})"] if q.random() < 0.25 else [f"call $f{g.idx}"]
+            out += ["drop"] * len(g.results)
+        return out + ["unreachable", "end"]
+
     def block(self, n, depth):
         out = []
         for _ in range(n):
             if self.f.cost > self.budget:
                 break
             out += self.stmt(depth)
+            if self.cold and self.q.random() < 0.2:
+                out += self.coldcall()
         return out
 
     # ── functions ───────────────────────────────────────────────
@@ -769,7 +793,9 @@ class Gen:
         f.locals = f.params + [r.choice(self.types) for _ in range(nl)]
         f.rec = self.calls and not leaf and np > 0 and f.params[0] == "i32" and r.random() < 0.5
         self.f, self.mult, self.busy, self.brk, self.nlab = f, 4 if f.rec else 1, {0} if f.rec else set(), [], 0
-        calls, self.calls = self.calls, self.calls and not leaf
+        # calls on cold paths, in half of these functions no others
+        self.cold = bool(self.funcs) and self.q.random() < 0.15
+        calls, self.calls = self.calls, self.calls and not leaf and not (self.cold and not f.rec and self.q.random() < 0.5)
         body = self.block(r.randint(1, 3) if leaf else r.randint(1, 9 if nl > 6 else 5), 0)
         if f.rec:
             body += ["local.get 0", "i32.const 0", "i32.gt_s", "if"]

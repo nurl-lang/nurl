@@ -1586,7 +1586,8 @@ $ `stdlib/core/vec.nu`
     : i nreal ( rj_get c ( rjs_nreal ) )
     ( ra_fill . c ctxd n 0 )
     ( ra_fill . c ctxe ( vec_at [i] . c soff nreal ) 0 )
-    ? | ! ( ra_has ( ra_get a ( ras_used ) ) 7 ) == 0 ( vec_len [i] . a wcall ) { ^ v } {}
+    // (every call counts, those on cold paths too: `callr`, not `wcall`)
+    ? | ! ( ra_has ( ra_get a ( ras_used ) ) 7 ) == 0 ( vec_len [i] . c callr ) { ^ v } {}
     : ( Vec i ) out ( vec_new [i] )  // per block, as ra_ctxout
     : ( Vec i ) din ( vec_new [i] )  // per block: 1 when it may start with something else in rdi
     : ( Vec i ) webs ( vec_new [i] )  // blocks in front of this one that touch rdi themselves
