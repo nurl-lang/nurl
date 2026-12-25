@@ -85,7 +85,7 @@ virt    <virtual callee> <impl function>…
 sum     <function> <parameter count> (<key>=<words>)…
 init    <global> <function> <type>
 unsafe  <file:line what>
-version 4
+version 5
 ```
 
 The `prim` lines come first, then one `fn` … `endfn` block per function
@@ -156,7 +156,7 @@ ty	%Point	1	0---------	Point	A	0	F	2	x	i64	y	i64	V	0
 ty	i64	1	0---------		A	0	F	0	V	0
 sum	shift	2	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
 sum	main	0	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
-version	4
+version	5
 ```
 
 The sum `+ . p x d` is a computation of numbers: it is evaluated
@@ -238,7 +238,8 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   `eng_prims`), one line for each function the IR calls or defines, by
   name or template (`core_print_prims`). tools/ncore's checker reads
   these; it keeps no copy of its own.
-- `sum` lists what the fused walk's own summaries hold for a function
+- `sum` lists what the fused walk's own summaries and the ownership engine's
+  hold for a function
   once every one is final: the tables of
   [COMPILER_INTERNALS.md](COMPILER_INTERNALS.md) ("escape analysis") by
   name, an empty answer left out (`sink=1`, `reallocs=0`, `rviews=:%0`,
@@ -254,7 +255,18 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   whose body crosses the raw boundary while its summary is not declared
   in source ([ADR 0004](../adr/0004-ownership-engine-over-core-ir.md),
   D2): the trust the compiler places in that function, written down.
-  `tools/ncore/derive.py` reads it. `pfields` names, for a body that may
+  `tools/ncore/derive.py` reads it. The engine's words are joined to the
+  walk's in `sink` (a parameter taken over: `serve` hands it to a thread in a
+  closure), `drops`, `reallocs`, `ireallocs` and `replaces` (of an `inout`
+  parameter, or one of a closure's body), where the walk has none of the
+  parameter (`__core_eng_words`, AGORA-1830): they are the answers callers
+  are checked by. `thru` names any other parameter whose function changes
+  something the caller lends through it, `capmut` the variables of a
+  closure body's captures that it changes, and `rlend` the parameters the
+  result views, or holds a view of, that no other word of the line names.
+  Of a result that the engine says is the caller's own on every call,
+  viewing and holding nothing of a parameter, the line has no `ret_alias`,
+  `retlend`, `retpart`, `ret_borrow`, `lsrc` or `lkind`. `pfields` names, for a body that may
   use raw memory, the fields it reads a parameter by (`pfields=0.in.name`),
   or the parameter whole (`0`): an effect the walk says of the parameter
   is one on what those fields hold.
@@ -275,10 +287,11 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   that a call leaves nothing in an `inout` argument that the callee hands on
   whole, for an option, a slice and a result one of whose arms has an empty
   value as for a handle, and that the callee takes any other result over
-  (docs/MEMORY.md §7.6). Without the line, an IR that lacks such records
+  (docs/MEMORY.md §7.6); from version 5 the engine's words in a `sum` line.
+  Without the line, an IR that lacks such records
   cannot be told from one of a program that needs none, so a reader refuses
   an IR older than what it relies on: nurl-cert's certify one below version
-  2 (`cert_core_version_ok`), tools/ncore one below version 4
+  5 (`cert_core_version_ok`), tools/ncore one below version 4
   (`IR_VERSION`). A new flag of a `v` line leaves the version as it is: a
   program with a flag that tools/ncore does not know is one it does not
   check (`VF_KNOWN`); its types are compared all the same.
@@ -605,8 +618,10 @@ source) are in [ROADMAP.md](../../ROADMAP.md), "Compiler architecture".
 The IR above is built for ownership: it says that a number was computed,
 not which. `--emit-core=values` prints the same IR with the values a
 functional model needs (`formal/F`): what each computation of numbers is,
-each constant's value, each string literal's bytes. It does not run with
-the engine (`--engine…` is refused beside it). In every other mode
+each constant's value, each string literal's bytes. The engine runs beside
+it for the `sum` lines, on the words before ` :: ` alone
+(`__core_plain_words`), so both forms have the same ones; the engine's own
+output is of the plain IR (`--engine…` is refused beside it). In every other mode
 `g_core_vals` is 0 and the builder takes none of the paths below.
 
 ### 8.1 The grammar
