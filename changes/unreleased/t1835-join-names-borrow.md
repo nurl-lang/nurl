@@ -7,7 +7,8 @@
   freed memory. The same with every store of `a`: a field, `vec_push`, an option
   or enum literal, an `inout` parameter, and with a second name of it,
   `: String r a`. `e` keeps its value, and what is stored is a copy. Handing `a`
-  itself to a `sink`, or back with `^`, takes the value, as before.
+  itself to a `sink`, back with `^`, or by `=` to a binding that outlives it
+  (`= o a`), takes the value, as before.
 - **`: ~ String a ? c e ( mk )`, `e` a `sink` parameter, lends `e`** (AGORA-1835),
   as it lends a local; it was taken for good, and `e` used after `a` had ended
   was freed memory.
