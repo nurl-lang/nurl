@@ -61706,23 +61706,28 @@ unsafe @ gen_cond i lex i syms i cg → s {
     ^ ( nurl_str_cat3 ( nurl_str_int - 0 << 1 - w 1 ) `..` ( nurl_str_int - << 1 - w 1 1 ) )
 }
 
-// The numbers `done` that earlier arms of a match over an integer take, and
-// those of this arm, `ints`, unless it has a guard: one that is there already
-// never comes to this arm. (`text`: how its first number is written.)
-@ __int_arm_once i lex s done s ints s text b guarded i line i col → s {
+// The numbers of this arm of a match over an integer, `ints`: one that an arm
+// before it takes never comes here. What an arm without a guard takes is kept
+// by name, in the match's own names (`pre`): a list of them, looked through and
+// built anew at every arm, grew with the square of the arms. (`text`: how its
+// first number is written.)
+@ __int_arm_once i lex i syms s pre s ints s text b guarded i line i col → v {
     : ~ s rest ( nurl_str_cat ints `` )
-    : ~ s out ( nurl_str_cat done `` )
     : ~ b first T
     ~ != 0 ( nurl_str_len rest ) {
         : s n ( str_first_word rest ) = rest ( str_skip_word rest )
-        ? ( str_contains_word done n ) {
+        ? != 0 ( nurl_sym_len2 syms pre n ) {
             : s who ? & first ! ( seq text n ) ( nurl_str_cat4 `'` text `', which is ` n ) ( nurl_str_cat3 `'` n `'` )
             ( die_pos lex line col ( nurl_str_cat3 `an arm before this one takes ` who `, so this one never does. Remove it here, or give one of them another number.` ) )
         } {}
-        ? ! guarded { = out ? == 0 ( nurl_str_len out ) n ( nurl_str_cat3 out ` ` n ) } {}
         = first F
     }
-    ^ out
+    ? guarded { ^ v } {}
+    = rest ( nurl_str_cat ints `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        ( nurl_sym_def syms ( nurl_str_cat pre ( str_first_word rest ) ) `1` )
+        = rest ( str_skip_word rest )
+    }
 }
 
 // The number the file's constant `name` is, where the pattern `name` stands in
@@ -62525,6 +62530,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     // each built anew for every arm, n arms cost O(n²) bytes (AGORA-1431).
     : s m_arms_k ( nurl_str_cat `__marms` ( nurl_str_int __m_ser ) )
     : s m_phi_k ( nurl_str_cat `__mphi` ( nurl_str_int __m_ser ) )
+    : s m_ints_k ( nurl_str_cat3 `__mint` ( nurl_str_int __m_ser ) `#` )
     : ~ b any_str_owner F
     // String / Vec join ownership (docs/MEMORY.md §7.6): per arm, whether
     // the value it hands the join is owned — a payload or local it moves
@@ -62660,7 +62666,6 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     // (the variants the arms cover: a word set, word_key)
     : i seen_set ( im_new )
     : ~ i has_wildcard 0
-    : ~ s ints_done ``  // the numbers the arms before this one take, over an integer
     // (the arm read last: where it starts, its arrow's line, and where its
     // body does)
     : ~ i __la_line 0
@@ -62948,7 +62953,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
                     // the match value, an integer. No enum tag, no payload,
                     // no exhaustiveness contribution.
                     ( __int_pattern_check lex syms match_type pattern_name match_var_name pat_line pat_col )
-                    = ints_done ( __int_arm_once lex ints_done ( nurl_str_cat3 pattern_name ` ` or_ints ) pat_text != 0 has_guard pat_line pat_col )
+                    ( __int_arm_once lex syms m_ints_k ( nurl_str_cat3 pattern_name ` ` or_ints ) pat_text != 0 has_guard pat_line pat_col )
                     = next_label ( nurl_cg_lbl cg `next` )
                     : ~ s cmp_reg ``
                     : ~ s ints ? == 0 ( nurl_str_len or_ints ) ( nurl_str_cat pattern_name `` ) ( nurl_str_cat3 pattern_name ` ` or_ints )
