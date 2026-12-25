@@ -303,7 +303,7 @@ $ `stdlib/std/thread.nu`
     ( Vec i ) readable
     i idle_timeout
     i last_activity
-    i rx_authed  // packets that decrypted: what commits a peer-address move
+    i rx_authed  // Handshake and 1-RTT packets that decrypted: what commits a peer-address move
     i handshake_done_sent
     i confirmed
     i close_code
@@ -1645,7 +1645,9 @@ $ `stdlib/std/thread.nu`
     } {}
     ( __qc_rx_record c space pn )
     = . c last_activity . c now
-    = . c rx_authed + . c rx_authed 1
+    // (Not an Initial: its keys come from the DCID, which everybody on the way
+    // has read, so that it opens proves nothing of who sent it, and where.)
+    ? != space 0 { = . c rx_authed + . c rx_authed 1 } {}
     // a Handshake packet proves the address (§8.1) and ends Initial (§4.9.1)
     ? == space 1 {
         = . c validated 1
@@ -1702,7 +1704,8 @@ $ `stdlib/std/thread.nu`
     // (Not last_activity: a send moves that too, so a packet decrypted
     // in the millisecond the connection last sent would lose its move.)
     // A spoofed datagram never decrypts, so it never migrates the
-    // connection. (RFC 9000 §9 — a path must be validated by an
+    // connection; an Initial does, for anybody, and does not count: the
+    // address a Retry's token proved stays the one that is answered. (RFC 9000 §9 — a path must be validated by an
     // authenticated packet before it is used.)
     : b __addr_changed & != . c validated 0 ! ( bytes_eq from . c peer )
     : i __authed_before . c rx_authed

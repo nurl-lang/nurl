@@ -475,7 +475,7 @@ fi
 if [ $# -eq 0 ] && command -v curl >/dev/null 2>&1; then
     demos=$((demos + 1))
     if "$ROOT/unikernel/build_unikernel.sh" "$ROOT/unikernel/k8s/server.nu" -o "$ROOT/build/unikernel/k8sd.elf" >/dev/null \
-        && SMOKE_BUDGET_MS="${SMOKE_BUDGET_MS:-10000}" "$ROOT/unikernel/k8s/smoke.sh" "$ROOT/build/unikernel/k8sd.elf"; then
+        && SMOKE_BUDGET_MS="${SMOKE_BUDGET_MS:-10000}" SMOKE_PORT="${SMOKE_PORT:-18798}" "$ROOT/unikernel/k8s/smoke.sh" "$ROOT/build/unikernel/k8sd.elf"; then
         echo "PASS k8s server (healthz, info, metrics, two clients at once)"
     else
         echo "FAIL k8s server"; fails=$((fails + 1))

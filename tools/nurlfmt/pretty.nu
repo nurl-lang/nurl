@@ -397,7 +397,7 @@ unsafe @ __pp_next_is_decl FmtToks ts i k i n → b {
                     // the body `{` closes it. An `→` emitted inside the
                     // header is a return-type arrow; any other `→` (match
                     // arm) is NOT type context for the token that follows.
-                    ? ( __pp_text_eq text `@` ) { = in_decl_hdr T = in_params & == bd 0 == pd 0 } {}
+                    ? ( __pp_text_eq text `@` ) { = in_decl_hdr T ? & == bd 0 == pd 0 { = in_params T } {} } {}
                     ? & ( __pp_text_eq text `→` ) & == bd 0 == pd 0 { = in_params F } {}
                     ? ( __pp_text_eq text `\` ) { = in_decl_hdr T } {}
                     ? ( __pp_text_eq text `{` ) { = in_decl_hdr F } {}

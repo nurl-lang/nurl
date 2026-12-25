@@ -214,8 +214,10 @@ refused with a 400.
 **Running what you built.** `nurl_build_native` takes `run=true` to
 execute the program and return its exit code, stdout and stderr in the
 same call, under `run`. It is **off** on the hosted instance: its
-`nurl_build_native` has no `run`, and a request that asks for it anyway, over
-MCP or `POST /build`, is an error (403) and builds nothing. Executing a
+`nurl_build_native` has no `run`, and a request that asks for it anyway is an
+error and builds nothing: `POST /build` answers 403, and over MCP the result
+has `isError: true` (its HTTP status is 200, as for every tool result).
+Executing a
 freshly compiled binary is unsandboxed: it gets the container's
 filesystem, network and environment. A self-hosted deployment enables it
 with `NURL_ALLOW_RUN=1`.

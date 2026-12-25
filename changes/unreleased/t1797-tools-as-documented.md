@@ -7,4 +7,4 @@
 
 ### Removed
 
-- `buildwasm.sh` and `wasmnurl.sh` (AGORA-1797). They could not work: the server answers JSON, not the binary they asked for, and the compiler's source is larger than the body it takes. *Migration:* packages/wasmbuilder compiles a program, the compiler too, to WebAssembly on your machine, and packages/nwasm runs it.
+- `buildwasm.sh` and `wasmnurl.sh` (AGORA-1797). They could not work: the server answers JSON, not the binary they asked for, and the compiler's source is larger than the body it takes. *Migration:* packages/wasmbuilder compiles a program, the compiler too, to WebAssembly on your machine, and packages/nwasm runs it. Whoever had a `nurlc.wasm` and used it for native programs runs it on nwasm the same way (it writes LLVM IR) and links that IR with `clang -O2 out.ll stdlib/runtime.o -o prog -lm -lpthread -ldl`, which is what the script did.

@@ -176,7 +176,7 @@ $ `stdlib/std/float.nu`
 : __TIndex {
     ( Dict __TSlot ) slots
     i tables  // how many inline tables have a number
-    i depth  // of the arrays and inline tables open here
+    i depth  // of the tables and arrays open here, a header's too
 }
 
 @ __t_slot_key i table String key → String {
@@ -218,6 +218,14 @@ $ `stdlib/std/float.nu`
     : i at ( vec_len [TomlEntry] . ( vec_at [__TNode] nodes up ) entries )
     ( vec_push [TomlEntry] . ( vec_at [__TNode] nodes up ) entries @ TomlEntry { ( string_clone key ) @ TomlValue { TBool F } } )
     ^ ( __t_node nodes is_array up at )
+}
+
+// How deep a node lies: the tables and arrays around it.
+@ __t_depth ( Vec __TNode ) nodes i node → i {
+    : ~ i d 0
+    : ~ i at . ( vec_at [__TNode] nodes node ) up
+    ~ >= at 0 { = d + d 1 = at . ( vec_at [__TNode] nodes at ) up }
+    ^ d
 }
 
 // The nodes as one value. A node's number is above the one it is in, so from
@@ -763,7 +771,13 @@ $ `stdlib/std/float.nu`
                 : HeaderResult hr ( __t_parse_header src n pos )
                 ? . hr ok {
                     ?? ( __t_open idx nodes . hr path . hr as_array ) {
-                        T opened → { = table opened }
+                        T opened → {
+                            = table opened
+                            // (What stands under the header is that deep already,
+                            // as toml_stringify writes it: one limit for both.)
+                            = . idx depth ( __t_depth nodes opened )
+                            ? > . idx depth TOML_MAX_DEPTH { = err T = ek # TomlErr TomlSyntax } {}
+                        }
                         F error → { ^ @ !TomlValue TomlErr { F error } }
                     }
                 } { = err T = ek # TomlErr TomlSyntax }

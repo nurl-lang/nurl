@@ -60,7 +60,9 @@ $ `stdlib/ext/toml.nu`
     ?? ( toml_parse ( string_data doc ) ) {
         T v → {
             : String text ( toml_stringify v )
-            ( nurl_print ? > ( string_len text ) 0 ` parsed, written\n` ` parsed\n` )
+            // (Read back, and written the same again.)
+            : b same ?? ( toml_parse ( string_data text ) ) { T back → ( string_eq text ( toml_stringify back ) ) F _ → F }
+            ( nurl_print ? same ` parsed, written and read back\n` ` parsed, read back DIFFERENT\n` )
         }
         F e → { ( nurl_print ` ` ) ( nurl_print ( toml_err_name e ) ) ( nurl_print `\n` ) }
     }
@@ -83,9 +85,13 @@ $ `stdlib/ext/toml.nu`
     ( toml `arrays` ( nested `x = ` t `[` `1` `]` ) )
     ( toml `tables` ( nested `x = ` t `{a = ` `1` `}` ) )
     ( toml `header keys` ( nested `[a` - t 1 `.a` `]\nx = 1\n` `` ) )
+    ( toml `arrays under a header` ( nested `[a]\nx = ` - t 1 `[` `1` `]` ) )
+    ( toml `arrays under a table of an array` ( nested `[[a.b]]\nx = ` - t 3 `[` `1` `]` ) )
     ( toml `arrays, one more` ( nested `x = ` + t 1 `[` `1` `]` ) )
     ( toml `tables, one more` ( nested `x = ` + t 1 `{a = ` `1` `}` ) )
     ( toml `header keys, one more` ( nested `[a` t `.a` `]\nx = 1\n` `` ) )
+    ( toml `arrays under a header, one more` ( nested `[a]\nx = ` t `[` `1` `]` ) )
+    ( toml `arrays under a table of an array, one more` ( nested `[[a.b]]\nx = ` - t 2 `[` `1` `]` ) )
     ( toml `100,000 arrays` ( nested `x = ` 100000 `[` `` `` ) )
     ( toml `100,000 header keys` ( nested `[a` 100000 `.a` `]` `` ) )
 }

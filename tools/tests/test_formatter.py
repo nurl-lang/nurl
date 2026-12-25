@@ -63,6 +63,8 @@ unsafe % Send W {}
 
 @ f %Pet p i n %Pet q → %Pet { ^ p }
 
+@ h ( @ i i ) cb %Pet p → i { ^ 0 }
+
 @ g → i { ^ % 7 3 }
 """.encode()
         self.assertEqual(self.run_fmt(data=source).stdout, source)
