@@ -159,12 +159,13 @@ The claim says nothing about a program that uses one of these forms
 - a function that changes what its parameter's views point into, called
   with an argument that holds views (`A2/HeldViewThruWitness.lean`);
 - an owner given a new value while a binding still reads its old one, where the
-  value holds views, or the owner may be given its own value back by a call
-  (`= o ( f … o … )`). Of an owner or a struct's field of any other type that
-  owns something (`String`, `Vec`, struct, option, result), with any number of
-  readers, the hand-over is typed in every context that allows it
-  (`A2.HandOver.handOverGive_typed`, `A2.HandOver.fieldOver_typed`), once the
-  program is written with the first reader's owner cell;
+  owner may be given its own value back by a call (`= o ( f … o … )`), the
+  value views one of the bindings the hand-over names, or its type has a
+  destructor. Otherwise the hand-over is typed in every context that allows it,
+  with any number of readers, once the program is written with the first
+  reader's owner cell: of an owner of any type that owns something, whether or
+  not it holds views (`A2.HandOver.handOverGive_typed`), and of a field, or a
+  field of a field at any depth (`A2.HandOver.partOver_typed`);
 - a hand-over out of an `inout` parameter of a `Vec` of views or of a
   library handle;
 - a run-once closure other than one of one capture read once in its body's
