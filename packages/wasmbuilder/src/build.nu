@@ -83,6 +83,8 @@ $ `stdlib/core/slice.nu`
     // program links to 1,126,353 bytes of which 3,070 are code
     // and 1,121,271 are DWARF. Stripping is a link flag, not a
     // post-pass, so it needs no binaryen and costs no build time.
+    b no_lto  // compile the program apart from the runtime instead of
+    // optimising both as one module at link time
 }
 
 // Split a space-separated flag string into owned Strings (caller frees).
@@ -113,7 +115,34 @@ $ `stdlib/core/slice.nu`
 }
 
 @ wb_opts_default → WbOpts {
-    ^ @ WbOpts { `-O2` T F F F `` `` `` F F F }
+    ^ @ WbOpts { `-O2` T F F F `` `` `` F F F F }
+}
+
+// Is the module optimised as one at link time? A NURL function is visible
+// outside its module as LLVM IR has it, so clang alone keeps every one of
+// them, inlines none for having a single caller, and knows no call of the
+// runtime's; the link sees that nothing else calls either. nurl.sh links
+// native programs the same way.
+//
+// Not where the target's features are the caller's (`-matomics` of a
+// threads build, `-msimd128`): they are flags of the compile, the bitcode of
+// a `.ll` does not carry them, and the link would generate code without
+// them. Not for a debugger or `-O0`, which want the code as it is written.
+// Only with zig, whose compiler and linker are one LLVM. And not for a
+// program whose IR (`ir_len` bytes) is past 32 MiB: optimised as one module
+// the compiler itself took 256 s and 3.6 GB instead of 138 s and 2.5 GB, and
+// ran no faster for it, since what is inlined there is mostly cold code.
+@ __wb_lto WbCompiler cc WbOpts opts i ir_len → b {
+    ? > ir_len 33554432 { ^ F } {}
+    ? | | | ! . cc is_zig . opts no_lto . opts threads . opts debug { ^ F } {}
+    ? != 0 ( nurl_str_eq . opts opt `-O0` ) { ^ F } {}
+    : ( Vec String ) fl ( string_split_borrow . opts extra_cflags )
+    : ~ i k 0
+    ~ < k ( vec_len [String] fl ) {
+        ? ( string_starts_with ( vec_at [String] fl k ) `-m` ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
 }
 
 @ __wb_say b quiet s msg → v {
@@ -247,6 +276,11 @@ $ `stdlib/core/slice.nu`
         ? > ( string_len feat ) 0 { ( string_push_char feat 45 ) } {}
         ( string_push_str feat `threads` )
     } {}
+    : b lto ( __wb_lto cc opts ( string_len ir_fixed ) )
+    ? lto {
+        ? > ( string_len feat ) 0 { ( string_push_char feat 45 ) } {}
+        ( string_push_str feat `lto` )
+    } {}
     : !String String ror ( wb_ensure_wasm_obj_feat cc `runtime.c` ( string_data feat ) )
     : ~ String runtime_o ( string_new )
     ?? ror { T p → { = runtime_o p } F e → {
@@ -255,14 +289,14 @@ $ `stdlib/core/slice.nu`
 
     : ~ String canvas_o ( string_new )
     ? uses_canvas {
-        : !String String cor ( wb_ensure_wasm_obj cc `canvas_wasm.c` )
+        : !String String cor ( wb_ensure_wasm_obj_feat cc `canvas_wasm.c` ? lto `lto` `` )
         ?? cor { T p → { = canvas_o p } F e → {
                 ^ @ !v String { F e }
             } }
     } {}
     : ~ String audio_o ( string_new )
     ? uses_audio {
-        : !String String aor ( wb_ensure_wasm_obj cc `audio_wasm.c` )
+        : !String String aor ( wb_ensure_wasm_obj_feat cc `audio_wasm.c` ? lto `lto` `` )
         ?? aor { T p → { = audio_o p } F e → {
                 ^ @ !v String { F e }
             } }
@@ -275,6 +309,45 @@ $ `stdlib/core/slice.nu`
     ?? wr { T _ → {} F _ → {
             ^ @ !v String { F ( string_from `could not write the intermediate .ll (is the output directory writable?)` ) }
         } }
+
+    // Optimised as one module, the program is compiled to bitcode first and
+    // wasm-ld does the rest with the runtime's: it takes bitcode for what it
+    // is. (`-flto` on the link itself would have zig build its libc and
+    // compiler-rt as bitcode too, and every link optimise them: 0.7 s
+    // against 0.1 s for a small program.)
+    : String bc_path ( string_from out_wasm )
+    ( string_push_str bc_path `.bc.o` )
+    ? lto {
+        : ( Vec s ) cargs ( vec_new [s] )
+        ( vec_push [s] cargs `cc` )
+        ( vec_push [s] cargs `--target=wasm32-wasi` )
+        ( vec_push [s] cargs . opts opt )
+        ( vec_push [s] cargs `-Xclang` )
+        ( vec_push [s] cargs . opts opt )
+        ( vec_push [s] cargs `-Wno-override-module` )
+        ( wb_push_lto_flags cargs )
+        ( vec_push [s] cargs `-c` )
+        ( vec_push [s] cargs ( string_data ll_path ) )
+        ( vec_push [s] cargs `-o` )
+        ( vec_push [s] cargs ( string_data bc_path ) )
+        : ~ String cerr ( string_new )
+        : ~ b cok F
+        ?? ( process_run ( string_data . cc cmd ) cargs `` ) {
+            T o → {
+                = cok ( output_success o )
+                ? cok {} {
+                    ( string_push_str cerr `wasm compile failed:\n` )
+                    ( string_push_str cerr ( output_stderr o ) )
+                }
+            }
+            F _ → { ( string_push_str cerr `could not run the wasm compiler` ) }
+        }
+        ? cok {} {
+            ? . opts keep_ll {} { ( file_delete ( string_data ll_path ) ) }
+            ( file_delete ( string_data bc_path ) )
+            ^ @ !v String { F cerr }
+        }
+    } {}
 
     ( __wb_say . opts quiet `wasmbuilder: linking .wasm (zig cc --target=wasm32-wasi)` )
     : ( Vec s ) args ( vec_new [s] )
@@ -347,7 +420,7 @@ $ `stdlib/core/slice.nu`
         ?? ( vec_get [String] fl fk ) { T x → { ( vec_push [s] args ( string_data x ) ) } F _ → {} }
         = fk + fk 1
     }
-    ( vec_push [s] args ( string_data ll_path ) )
+    ( vec_push [s] args ( string_data ? lto bc_path ll_path ) )
     ( vec_push [s] args ( string_data runtime_o ) )
     ? uses_canvas { ( vec_push [s] args ( string_data canvas_o ) ) } {}
     ? uses_audio { ( vec_push [s] args ( string_data audio_o ) ) } {}
@@ -379,6 +452,7 @@ $ `stdlib/core/slice.nu`
         }
     }
     ? . opts keep_ll {} { ( file_delete ( string_data ll_path ) ) }
+    ? lto { ( file_delete ( string_data bc_path ) ) } {}
     ? link_ok {} { ^ @ !v String { F link_err } }
 
     // 5. optional asyncify wrap (canvas-in-browser programs). Restricted

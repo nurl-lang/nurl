@@ -32,7 +32,7 @@ $ `stdlib/core/slice.nu`
 // mismatch and the whole build fails.
 //
 // To keep the replaces oblivious to string-constant data we mask every
-// `@` that lives on a constant line (any line carrying `c"`) to a
+// `@` that lives on a constant line (any line carrying ` c"`) to a
 // sentinel before rewriting, then restore it at the very end. The
 // sentinel has no `@`, so none of the `@name(` patterns can match it,
 // and the gate checks (`string_contains res ...`) stop seeing
@@ -67,7 +67,8 @@ $ `stdlib/core/slice.nu`
         ?? le {
             T line → {
                 ? > i 0 { ( string_push_char out 10 ) } {}
-                ? ( string_contains line `c"` ) {
+                // (the space: `allockind("alloc")` ends in c" as well)
+                ? ( string_contains line ` c"` ) {
                     : String e ( string_replace line ( __wb_ir_at_sentinel ) ( __wb_ir_at_esc ) )
                     : String m ( string_replace e `@` ( __wb_ir_at_mask ) )
                     ( string_push_str out ( string_data m ) )
@@ -431,6 +432,128 @@ $ `stdlib/core/slice.nu`
     ^ out
 }
 
+// What nurlc says of an allocator where it declares it — `noalias`, and
+// behind the parameters `allockind("alloc") allocsize(0) …` — said at every
+// call of it as well. When the program and the runtime are optimised as one
+// module the runtime's definition takes the declaration's place, and what
+// the declaration said is gone: a block nothing reads any more kept its
+// stores. An attribute of a call stays with the call.
+//
+// `name` is a function of one parameter that carries no attributes itself.
+@ __wb_alloc_attrs String ir s name → String {
+    : String decl ( __wb_ir_decl_line ir name )
+    : ~ String attrs ( string_new )
+    ?? ( string_index_of decl `)` ) {
+        T close → { = attrs ( string_substr decl + close 1 - - ( string_len decl ) close 1 ) }
+        F _ → {}
+    }
+    // LLVM reads this one against the named function's own attributes, which
+    // are the runtime's by then: it stays with the declaration.
+    = attrs ( string_replace attrs ` "alloc-variant-zeroed"="nurl_zalloc"` `` )
+    ? | == 0 ( string_len attrs ) ! ( string_starts_with decl `declare noalias ` ) { ^ ( string_from ( string_data ir ) ) } {}
+    : String call ( string_from ` call i8* @` )
+    ( string_push_str call name )
+    ( string_push_char call 40 )
+    : ( Vec String ) lines ( string_split ir `\n` )
+    : String out ( string_with_cap + ( string_len ir ) 4096 )
+    : ~ i k 0
+    ~ < k ( vec_len [String] lines ) {
+        : String line ( vec_at [String] lines k )
+        ? > k 0 { ( string_push_char out 10 ) } {}
+        : ~ i at -1
+        : ~ i end -1
+        ?? ( string_index_of line ( string_data call ) ) {
+            T p → {
+                = at p
+                = end p
+                ~ & < end ( string_len line ) != 41 ( string_get line end ) { = end + end 1 }
+                ? >= end ( string_len line ) { = at -1 } {}
+            }
+            F _ → {}
+        }
+        ? < at 0 { ( string_push_str out ( string_data line ) ) } {
+            ( string_push_str out ( string_data ( string_substr line 0 at ) ) )
+            ( string_push_str out ` call noalias` )
+            ( string_push_str out ( string_data ( string_substr line + at 5 - end + at 4 ) ) )
+            ( string_push_str out ( string_data attrs ) )
+            ( string_push_str out ( string_data ( string_substr line + end 1 - ( string_len line ) + end 1 ) ) )
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+// Is `line` a load or store through register `reg`: `reg` its last operand,
+// in front of the end or of an attachment?
+@ __wb_goes_through String line String reg → b {
+    ? ! | ( string_starts_with line `  store ` ) ( string_contains line ` = load ` ) { ^ F } {}
+    : ~ i end ( string_len line )
+    ?? ( string_index_of line `, !` ) { T x → { = end x } F _ → {} }
+    ?? ( string_index_of line `, align ` ) { T x → { ? < x end { = end x } {} } F _ → {} }
+    : i n ( string_len reg )
+    : i at - end n
+    ? | < at 2 != 32 ( string_get line - at 1 ) { ^ F } {}
+    : ~ i k 0
+    ~ < k n { ? != ( string_get line + at k ) ( string_get reg k ) { ^ F } {} = k + k 1 }
+    ^ T
+}
+
+// The register of `  %r = getelementptr T, T* %p, i32 0, i32 K, …`, a field's
+// address, or of `… [N x i8*], [N x i8*]* %p, i64 0, i64 K`, a method
+// table's slot; empty for any other line.
+@ __wb_field_reg String line → String {
+    : ~ i at -1
+    ?? ( string_index_of line ` = getelementptr ` ) { T x → { = at x } F _ → {} }
+    ? | < at 3 ! ( string_starts_with line `  %` ) { ^ ( string_new ) } {}
+    : ~ i ix -1
+    ?? ( string_index_of line `, i32 0, i32 ` ) { T x → { = ix + x 8 } F _ → {} }
+    ? < ix 0 {
+        ? ( string_contains line ` = getelementptr [` ) {
+            ? ( string_contains line ` x i8*]* %` ) {
+                ?? ( string_index_of line `, i64 0, i64 ` ) { T x → { = ix + x 8 } F _ → {} }
+            } {}
+        } {}
+    } {}
+    ? | < ix 0 ! ( string_contains line `* %` ) {
+        ? | < ix 0 ! ( string_contains line `, ptr %` ) { ^ ( string_new ) } {}
+    } {}
+    // constant indices alone to the end of the line
+    : ~ i k ix
+    ~ < k ( string_len line ) {
+        : i c ( string_get line k )
+        ? ! | | & >= c 48 <= c 57 == c 32 | == c 44 == c 105 { ^ ( string_new ) } {}
+        = k + k 1
+    }
+    ^ ( string_substr line 2 - at 2 )
+}
+
+// An address nurlc computes for a field, or for a method in its table, and
+// loads or stores on the next line lies in the object its base points at:
+// `inbounds`. The machine has a constant offset in every load and store, and
+// LLVM may use it only for an address known not to wrap; without the word
+// each field costs an addition.
+@ __wb_field_inbounds String ir → String {
+    : ( Vec String ) lines ( string_split ir `\n` )
+    : i n ( vec_len [String] lines )
+    : String out ( string_with_cap + ( string_len ir ) 4096 )
+    : ~ i k 0
+    ~ < k n {
+        : String line ( vec_at [String] lines k )
+        ? > k 0 { ( string_push_char out 10 ) } {}
+        : ~ b in F
+        ? < + k 1 n {
+            : String reg ( __wb_field_reg line )
+            ? > ( string_len reg ) 0 { = in ( __wb_goes_through ( vec_at [String] lines + k 1 ) reg ) } {}
+        } {}
+        ? in {
+            : String w ( string_replace line ` = getelementptr ` ` = getelementptr inbounds ` )
+            ( string_push_str out ( string_data w ) )
+        } { ( string_push_str out ( string_data line ) ) }
+        = k + k 1
+    }
+    ^ out
+}
+
 @ wb_prepare_ir_for_wasi String ir → String {
     ^ ( wb_prepare_ir_for_wasi_opts ir F )
 }
@@ -472,6 +595,16 @@ $ `stdlib/core/slice.nu`
     //     chain is as long as the type has fields, so the hint is enough.
     : String r1e ( string_replace res ` musttail call void @` ` tail call void @` )
     = res r1e
+
+    // 1d. An allocator's attributes at its calls.
+    : String r1f ( __wb_alloc_attrs res `nurl_alloc` )
+    = res r1f
+    : String r1g ( __wb_alloc_attrs res `nurl_zalloc` )
+    = res r1g
+
+    // 1e. Fields and methods lie in their objects.
+    : String r1h ( __wb_field_inbounds res )
+    = res r1h
 
     // 2. Prepend WASM triple and datalayout.
     : String head ( string_from `target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-n32:64-S128-ni:1:10:20"\ntarget triple = "wasm32-unknown-wasi"\n` )

@@ -2,15 +2,10 @@ $ `stdlib/core/string.nu`
 
 @ txt → String { ^ ( string_from `a text long enough for the heap` ) }
 
-: B { String s i k }
+: B { ? String o i k }
 
-@ eat sink String x → v {}
+@ eat sink ? String x → i { ^ ?? x { T s → ( string_len s ) F → 0 } }
 
-@ both b c → i {
-    : B w @ B { ( txt ) 1 }
-    : String k ? c . w s . w s
-    ( eat k )
-    ^ 1
-}
+@ mkb → B { ^ @ B { @ ?String { T ( txt ) } 1 } }
 
-@ main → i { ( nurl_println_int + ( both T ) ( both F ) ) ^ 0 }
+@ main → i { ( nurl_println_int ( eat { . ( mkb ) o } ) ) ^ 0 }
