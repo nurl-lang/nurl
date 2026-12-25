@@ -122,7 +122,7 @@ ${proofFacts}
 
 ## Built for generated code
 
-NURL keeps generated code easy to parse. Fixed arity removes precedence ambiguity, short dependency windows limit context, and the grammar fits on one page.
+Every operator has a fixed number of operands, so there is no precedence to get wrong, and the compiler’s messages say what to write instead.
 
 ${why}
 
@@ -136,7 +136,7 @@ ${certifyCommands}
 
 ${certifyClaims.map(({ id, title, description }) => `- **${title}** (\`${id}\`): ${description}`).join('\n')}
 
-A program the translation does not cover yet is reported as unsupported, never as proved. Format: ${repoUrl}/blob/main/docs/dev/CERTIFICATE.md · The claim: ${repoUrl}/blob/main/formal/CLAIM.md · [Formal verification](${siteUrl}/docs/formal-verification.md)
+A program the translation does not cover is reported as unsupported, never as proved. Format: ${repoUrl}/blob/main/docs/dev/CERTIFICATE.md · The claim: ${repoUrl}/blob/main/formal/CLAIM.md · [Formal verification](${siteUrl}/docs/formal-verification.md)
 
 ## Prefix notation, end to end
 
@@ -154,7 +154,7 @@ FizzBuzz:
 ${fizzBuzzExample}
 \`\`\`
 
-See the [language reference](${siteUrl}/docs/cheat-sheet.md) for generics, traits, pattern matching, errors, channels, compile-time evaluation, and async runtime support.
+See the [cheat sheet](${siteUrl}/docs/cheat-sheet.md) for the whole syntax: generics, traits, pattern matching, errors, and channels.
 
 ## Measured runtime performance
 
@@ -166,7 +166,7 @@ ${benchRows}
 ## Start with NURL
 
 - **Try it in the browser:** ${playgroundUrl}
-- **Install a release** ([install guide](${siteUrl}/docs/install.md)); macOS has no prebuilt archive yet, build from source:
+- **Install a release** ([install guide](${siteUrl}/docs/install.md)); macOS has no prebuilt archive, build from source:
 ${installCommands.map(({ os, note, command }) => `  - ${os} (${note}): \`${command}\``).join('\n')}
 - **Build from source:** Linux, macOS, FreeBSD: \`${buildFromSource.linux.replace('\n', ' && ')}\`; Windows (PowerShell): \`${buildFromSource.windows.replace('\n', '; ')}\`
 - **Editor support:** the VS Code extension also works in Cursor and Windsurf, with diagnostics, completion, and formatting. [Editor guide](${siteUrl}/docs/editor-and-tooling.md)
@@ -177,7 +177,7 @@ The compiler emits target-agnostic LLVM IR for desktop, server, browser, unikern
 
 ## Standard library
 
-${releaseFacts[2][0]} modules of plain NURL source, included with the toolchain: network (TCP, UDP, post-quantum TLS 1.3, QUIC, HTTP/1.1–3, WebSocket, MQTT, SMTP, peer-to-peer), data (JSON, Protobuf, Zstandard, TOML, YAML, XML, MessagePack, CBOR, CSV, PostgreSQL, SQLite), concurrency (threads, mutexes, channels, atomics, a stackful M:N async runtime), core (collections, arbitrary-precision numbers, regex, crypto, compression, UUIDs, paths, processes), AI and MCP (Anthropic API, MCP clients, servers, sessions, registries), and tooling (LSP, formatter, doc tools, test and benchmark runners, a differential fuzzer). [Browse the standard library](${siteUrl}/docs/standard-library.md)
+${releaseFacts[2][0]} modules of plain NURL source, included with the toolchain: network (TCP, UDP, post-quantum TLS 1.3, QUIC, HTTP/1.1–3, WebSocket, MQTT, SMTP, peer-to-peer), data (JSON, Protobuf, Zstandard, TOML, YAML, XML, MessagePack, CBOR, CSV, SQLite), concurrency (threads, mutexes, channels, atomics, a stackful M:N async runtime), core (collections, arbitrary-precision numbers, regex, crypto, compression, UUIDs, paths, processes), AI and MCP (an Anthropic API client, MCP clients and servers), and tooling (a benchmark harness, logging, tracing, a documentation generator, a simulated network). [Browse the standard library](${siteUrl}/docs/standard-library.md)
 
 ## NURL projects
 
@@ -185,7 +185,7 @@ ${projects.map(({ title, description, href }) => `- [${title}](${href}): ${descr
 
 ## Packages
 
-The registry supports semver ranges, reproducible lockfiles, and signed tarballs verified by \`nurlpkg\` before unpacking: \`nurlpkg search whisper\`, \`nurlpkg install nq\`, \`nurlpkg add tensor\`, \`nurlpkg publish\`. Registry: ${registryUrl}. Popular packages:
+The registry supports semver ranges, reproducible lockfiles, and signed tarballs verified by \`nurlpkg\` before unpacking: \`nurlpkg search whisper\`, \`nurlpkg install nq\`, \`nurlpkg add tensor\`, \`nurlpkg publish\`. Registry: ${registryUrl}. Some packages:
 
 ${packages.map(({ name, blurb }) => `- [${name}](${packageUrl(name)}): ${blurb}`).join('\n')}
 

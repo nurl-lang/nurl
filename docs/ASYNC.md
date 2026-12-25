@@ -22,32 +22,26 @@ $ `stdlib/std/async.nu`
 ## 1. The model
 
 - **Stackful.** Each fiber owns a real (mmap'd) stack, switched by
-  swapping the callee-saved registers and `rsp` (see §5) — so *any*
-  existing function can yield anywhere beneath any call depth. No
-  compiler transformation, no state machines, no colouring. The cost is
-  address space per fiber (a 1 MiB reservation that becomes memory only
-  as deep as the fiber goes, §5) instead of Go-style movable stacks; the
-  benefit is that every existing nurlc IR pattern works unchanged.
+  swapping the callee-saved registers and `rsp` (see §5), so *any*
+  function can yield beneath any call depth, with no compiler
+  transformation and no state machine. The cost is address space per
+  fiber: a 1 MiB reservation that becomes memory only as deep as the
+  fiber goes (§5). Stacks do not move.
 - **M:N.** `runtime_init workers` starts a pool of OS threads
   (`workers = 0` reads `$NURL_WORKERS`, defaulting to the core count).
   Fibers are scheduled onto whichever worker is free.
 - **Work stealing.** Each worker keeps a run queue (mutex-protected
-  FIFO); an idle worker steals the front half of a victim's queue. This
-  is deliberately simple — a lock-free deque is unnecessary at the
-  scale the runtime currently serves.
+  FIFO); an idle worker steals the front half of a victim's queue.
 - **Service order.** A worker runs fibers in the order they became
   runnable. Every push onto a run queue stamps the fiber from one
   clock; the worker takes the older of its own queue's head and the
   global queue's head, and a yield re-stamps the fiber behind
   everything that became runnable meanwhile. So a worker never runs a
   fiber while an older one waits in its queues: not a spawn ahead of
-  an unparked fiber, not fresh I/O ahead of older I/O. Until agora
-  #113 the local queue simply came first, and on a saturated worker
-  fibers spilled or unparked onto the global queue were overtaken by
-  everything pushed locally after them. tls-bench measured that as
-  handshake p99 at 1.4–4.5× p50 where rustls stayed near 1.3×;
-  `compiler/tests/sched_ready_order` measured the order itself (a
-  reader overtaken by 55 of 99 later ones before, none after).
+  an unparked fiber, not fresh I/O ahead of older I/O. A saturated
+  worker would otherwise let new local work overtake fibers on the
+  global queue, which raises tail latency.
+  `compiler/tests/sched_ready_order.nu` checks the order.
 - **Admission.** A fiber parked in an accept runs as soon as its
   listener is polled ready, ahead of everything queued: the netpoller
   hands it back to run now, the poll(2) reactor puts it at the head of
@@ -56,35 +50,19 @@ $ `stdlib/std/async.nu`
   Accepting is how the connections waiting in the kernel's queue enter
   the service order (each one's fiber is stamped when it is spawned),
   and it is cheap: an accept and a spawn per connection. Queued at the
-  tail like any woken fiber, the accept first waited a whole pass of the
-  run queue, and everything that became runnable meanwhile went ahead of
-  connections that had arrived before it. On a saturated TLS server a
-  new connection then waited one pass in the kernel's queue and another
-  in the run queue, by however much work happened to be queued at each:
-  the handshake latency spread over 4–11 ms where rustls held 5–8 ms
-  (agora #113, measured per connection by joining the client's and the
-  server's timestamps on the source port). With admission the accept
-  waits at most one poll window, and the spread is inside rustls's own
-  run-to-run range: handshake p99/p50 medians of three runs 1.57 against
-  rustls's 1.62 (full X25519, 2.25 before) and 1.57 against 1.46
-  (resumed, 1.85 before); rustls's ratio moved between 1.42 and 2.05 on
-  that host. `compiler/tests/sched_accept_admission` holds the bound: a
-  connection is accepted within half a pass of a 64-fiber queue (before:
-  never, a full pass and more). It counts from the connection's arrival
-  in the listener's queue (`tcp_listener_pending`), not from the
-  client's `connect()`: on macOS the server side of a loopback handshake
-  completes a kernel step later, and with every CPU busy that step waits
-  for the busy worker's next `kevent` (agora #500). The bound needs a busy worker to poll
-  I/O itself, which the netpoller's workers do (Linux, macOS, FreeBSD,
-  Windows). Where the reactor is a thread of its own (the poll(2)
-  fallback), the wake waits for that thread's time slice first: before
-  the netpoller ran there, 4 070 dispatches on the loaded FreeBSD CI VM
-  and 88–1 673 on a Windows laptop with 16 CPU hogs, where the
-  netpoller holds it at 16 (agora #137).
+  tail like any woken fiber, the accept would wait a whole pass of the
+  run queue, and work that became runnable meanwhile would go ahead of
+  connections that arrived before it. With admission the accept waits at
+  most one poll window: `compiler/tests/sched_accept_admission.nu` checks
+  that a connection is accepted within half a pass of a 64-fiber queue,
+  counted from its arrival in the listener's queue
+  (`tcp_listener_pending`). The bound needs a busy worker to poll I/O
+  itself, which the netpoller's workers do (Linux, macOS, FreeBSD,
+  Windows). Where the reactor is a thread of its own (the `poll(2)`
+  fallback), the wake waits for that thread's time slice first.
 - **Netpoller (Linux, macOS, FreeBSD, Windows).** There is no reactor
   thread on these hosts: an IDLE
-  WORKER becomes the I/O poller (the Go netpoller / tokio driver
-  shape). It takes the poll lease and blocks in `epoll_wait` itself; a
+  WORKER becomes the I/O poller. It takes the poll lease and blocks in `epoll_wait` itself; a
   ready fiber resumes directly on that worker — no queue hop, no
   cross-thread wake chain, no core migration. That direct run is for
   an idle worker only: what a busy worker's poll wakes joins the
@@ -96,12 +74,9 @@ $ `stdlib/std/async.nu`
   acquisition). The split is what bounds tail latency: under
   saturation stealing never fires (it needs an empty thief queue), so
   an unbounded local haul would drain a 100-event burst at one core's
-  speed — measured as a multi-ms p99. Workers also run a cadence poll
-  (every 16th dispatch, whatever is queued) so the epoll instance is
-  drained continuously instead of only when the queues run dry. Ready
-  I/O enters the service order when it is polled, so this also bounds
-  how long it waits unpolled; without it the pool lives in
-  feast-famine cycles. Sockets are registered once per fd lifetime
+  speed. Workers also poll at every 16th dispatch, whatever is queued:
+  ready I/O enters the service order when it is polled, so this bounds
+  how long it waits unpolled. Sockets are registered once per fd lifetime
   (`EPOLLIN|EPOLLOUT|EPOLLET`, persistent); readiness edges that
   arrive while a fiber is busy are banked in per-fd ready bits, so
   under load the next wait consumes the bit and skips the park
@@ -127,7 +102,7 @@ $ `stdlib/std/async.nu`
   is already true, a socket's first registration is followed by one
   zero-timeout probe. A socket has at most one notification queued,
   and an edge raised while it waits to be dequeued is dropped, not
-  added to its event mask (AGORA-1235): a dequeued notification
+  added to its event mask: a dequeued notification
   vouches only for the directions it carries, so the slot marks the
   others blind, and the socket is asked about a blind direction before
   a fiber parks on it, or at once when one already is. A reader woken
@@ -144,7 +119,8 @@ $ `stdlib/std/async.nu`
 
 | Function | Meaning |
 |---|---|
-| `runtime_init i workers → v` | start the pool (0 ⇒ `$NURL_WORKERS`, default cores) |
+| `runtime_init i workers → v` | start the pool (0 ⇒ `$NURL_WORKERS`, default one per CPU the process may use; at most 64). The first `spawn` does this when nothing has; a call while the pool runs does nothing |
+| `runtime_worker_count → i` | the pool's worker threads; 0 while it does not run |
 | `runtime_run → v` | block until the pending-fiber count reaches 0 or the runtime is stopped; inside a fiber it panics |
 | `runtime_shutdown → v` | stop: wake the workers and join them, and abandon the fibers that have not ended; inside a fiber it asks for the stop, and `runtime_run` (or a thread's `fiber_join`) finishes it. The next `spawn` starts the runtime anew |
 | `spawn ( @ v ) body → Fiber` | fire-and-forget fiber |
@@ -152,29 +128,33 @@ $ `stdlib/std/async.nu`
 | `fiber_join sink Fiber f → v` | wait until a joinable fiber finishes, or a stop abandons it; a fiber parks meanwhile, a thread blocks; takes the handle |
 | `yield → v` | cooperative reschedule point |
 | `fiber_current → ?Fiber` | the running fiber, `None` outside fiber context |
-| `fiber_worker_id → i` | index of the worker executing this fiber |
-| `wait_readable i fd i timeout_ms → i` | park until fd readable / timeout |
-| `wait_writable i fd i timeout_ms → i` | park until fd writable / timeout |
+| `fiber_worker_id → i` | index of the worker executing this fiber, −1 outside a worker |
+| `wait_readable i fd i timeout_ms → i` | park until fd is readable: 1 ready, 0 timeout, −1 outside a fiber; a negative timeout waits without a limit |
+| `wait_writable i fd i timeout_ms → i` | the same for writable |
 
-`Fiber` is a sealed, move-only handle (`raw : Fiber { s raw b joinable }` with its own drop): copying one moves it, and `fiber_join` takes it, so a fiber is joined at most once. A joinable handle dropped without a join detaches its fiber (the runtime frees the block when the body ends); a handle from `spawn` or `fiber_current` is not joinable and never touches the runtime block. `sleep_ms` lives in
-`stdlib/std/time.nu`; inside a fiber it parks on the timer wheel instead
-of blocking the worker.
+A ready answer is a hint: it may report an event that an earlier read has
+already used, or one from the connection being set up. Wait only after a
+read or write reported that it would block, and try again after the wait.
+
+`Fiber` is a sealed, move-only handle: binding it to another name moves
+it, and `fiber_join` takes it, so a fiber is joined at most once. The join
+of a handle from `spawn` or `fiber_current`, which is not joinable, returns
+at once. `sleep_ms` lives in `stdlib/std/time.nu`; inside a fiber it parks
+the fiber instead of blocking the worker.
 
 ## 3. Async I/O
 
-The socket layer (`stdlib/std/net.nu`) provides fiber-aware variants of
-the blocking primitives:
+The socket operations of `stdlib/std/net.nu` look at the context they run
+in. `tcp_accept`, `tcp_read_chunk`, `tcp_read_into`, `tcp_write_all` and
+the rest park on a fiber until the socket is ready, and block on a thread.
+So the HTTP request parser, response builder, router and middleware are
+plain functions that work identically under `server_run_pool` (threads)
+and `server_run_async` (fibers).
 
-- `tcp_accept_async` — park on the listener until a connection arrives
-- `tcp_read_chunk_async` — park until readable, then read
-- `tcp_write_all_async` — park on write backpressure
-
-Called **outside** fiber context (or on a platform where fibers are
-stubbed — §5), each falls back to its blocking counterpart
-transparently. Everything above the socket layer is colouring-free by
-construction: the HTTP request parser, response builder, router and
-middleware are plain functions that work identically under
-`server_run_pool` (threads) and `server_run_async` (fibers).
+`tcp_accept_async`, `tcp_read_chunk_async` and `tcp_write_all_async` are
+the fiber halves of these calls. Use them on a fiber only: on a thread they
+do not wait. Where the call would block, `tcp_accept_async` returns
+`NetAccept` and the other two `NetTimeout` at once.
 
 **Channels are fiber-aware** (`stdlib/std/channel.nu`): `chan_send` /
 `chan_recv` park the calling fiber on the channel's waiter list and
@@ -192,58 +172,45 @@ lends it, and drops one that is too old; `pool_drain` closes the pool and waits
 for the lent ones, for a program that ends.
 
 **`server_run_async`** (`stdlib/ext/http_server.nu`) drives the HTTP
-server on fibers: an accept fiber spawns one fiber per connection. It
-returns when the listener closes and the fiber pool drains. Since 0.46.0
-the three serve paths share one `__serve_accepted` — so keep-alive, the
-request-line timeout and the DoS limits are literally the same code
-under `server_run`, `server_run_pool` and `server_run_async`, rather
-than three implementations that were supposed to agree. (They did not:
-the async path had neither admission control nor a per-connection idle
-timeout before that.)
+server on fibers: one accept fiber per worker (`server_set_acceptors`
+sets another number) and one fiber per connection. Call `runtime_init`
+first: a pool that is not running has no workers to count, and the server
+gets one accept fiber. It returns when the
+listener is closed and every connection has ended. Keep-alive, the
+request-line timeout and the DoS limits are the same code
+(`__serve_accepted`) under `server_run`, `server_run_pool` and
+`server_run_async`.
 
-**TLS works on the fiber path** as of 0.46.0, which is what makes it a
-deployment mode rather than a demo. Two things had to change. First,
-`std/tls.nu`'s `__fill` / `_tls_sock_write` are context-aware: on a
-fiber, `EAGAIN` parks on the reactor and the worker moves to another
-connection; off a fiber they block exactly as before, so a threaded
-caller is unaffected. Second, the handshake moved off the accept fiber
-— `tcp_accept_transport` accepts without handshaking and
-`tcp_conn_complete_tls` runs the handshake on the *connection's* own
-fiber, so handshakes overlap instead of serialising one behind another
-(675 → 7 034 handshakes/s on a 12-core i7-5930K). A connection whose
-handshake fails is now one failed connection; a plain-TCP probe against
-a TLS port used to take the whole accept loop down with it.
+**TLS on fibers.** A TLS read or write that would block parks the fiber,
+and the worker moves to another connection. The handshake runs on the
+connection's own fiber, not on the accept fiber, so handshakes overlap,
+and a failed one, such as a plain-TCP probe of a TLS port, ends that
+connection only. A server with its own accept loop gets the same with
+`tcp_accept_transport`, which accepts without a handshake, and
+`tcp_conn_complete_tls` on the connection's fiber.
 
-**Outbound connects park too.** `tcp_connect` (and everything built on
-it: `tcp_connect_tls*`, the psql, redis and HTTP clients) used to run a
-blocking `getaddrinfo` and a blocking `connect(2)` even on a fiber, so a
-slow DNS answer or a SYN to an unreachable host stalled the whole
-worker and every fiber queued on it. On a fiber the socket is now
-non-blocking and the fiber parks for writability on the netpoller; a
-name is resolved by `getaddrinfo` on a small resolver thread pool
-(`stdlib/runtime_ffi.c` §18-r) and the fiber parks on the job's
-completion signal meanwhile (an eventfd, a pipe, or a loopback socket on
-Windows). `tcp_connect_timeout` puts one deadline
-over both, on the netpoller's timer heap. The same pass fixed a
-scheduler starvation: a worker whose local queue never emptied — a
-fiber yielding in a loop — never looked at the netpoller or the global
-queue, so timer, I/O and unpark wakes on that worker waited for as long
-as it kept yielding. (Then every 128th dispatch looked at both first;
-since #113 the cadence poll and the service order cover it.)
+**Outbound connects park too.** On a fiber `tcp_connect` (and what is built
+on it: `tcp_connect_tls*`, the psql, redis and HTTP clients) connects a
+non-blocking socket and parks for writability. `getaddrinfo` resolves a
+name on a small resolver thread pool (`stdlib/runtime_ffi.c` §18-r)
+while the fiber parks on the job's completion signal (an eventfd, a pipe,
+or on Windows a self-connected loopback UDP socket, because `WSAPoll` waits
+on sockets only). `tcp_connect_timeout` puts one deadline over both.
 
-`packages/http` exposes this as **`http_app_async n`** — fiber per
-connection, `n` worker pthreads, `0` meaning one per CPU the *process*
-may run on — the affinity mask (`taskset`, cpusets) capped by the
-container's cgroup CPU quota (`sys_available_parallelism`), not the
-machine's CPU count; a pool larger than that only time-slices against
-itself.
+`packages/http` exposes this as **`http_app_async a n`**: a fiber per
+connection and `n` worker threads. `0` means one per CPU the *process* may
+use (`sys_available_parallelism`): the affinity mask (`taskset`, cpusets)
+capped by the container's cgroup CPU quota, not the machine's CPU count.
 
 ## 4. Semantics worth knowing
 
 - **`runtime_run` waits for pending = 0.** Every `spawn` bumps a pending
   count; every completed fiber decrements it. A server's accept fiber
-  keeps the count non-zero on purpose — stop it via `server_stop` /
-  `runtime_shutdown`.
+  keeps the count non-zero, so `runtime_run` does not return while it
+  accepts. `server_stop` closes the listener and `runtime_shutdown` stops
+  the runtime; `server_drain s deadline_ms` stops gracefully: it also
+  closes idle keep-alive connections, whose fibers would otherwise wait out
+  the idle timeout, and bounds the wait for requests in flight.
 - **A stop ends its fibers for good.** `runtime_shutdown` abandons a fiber
   that has not ended where it stands, and nothing runs it again: a channel
   send, a signal or a deadline passes it by and goes to the next waiter, a
@@ -255,10 +222,11 @@ itself.
 - **Crossing fibers follows the same ownership rules as threads.** A
   `spawn` closure moves its owned captures (naming one again is an error)
   and takes its own share of each `Channel` / `Mutex` / `Arc` / `Locked` /
-  `RwLocked` / `Atomic` ([`MEMORY.md` §6.2](MEMORY.md)); state fibers
-  change lives in a `( Locked T )`, an `( RwLocked T )` or an `Atomic`, or
-  goes through a `Channel`, and an `Arc` shares a value nobody changes ([`MEMORY.md` §6.5](MEMORY.md); see
-  [Operational caveats](#operational-caveats)).
+  `RwLocked` / `Atomic` ([`MEMORY.md` §6.2](MEMORY.md)). A `: ~`
+  by-reference capture may not reach it ([`MEMORY.md` §2.3](MEMORY.md)).
+  State fibers change lives in a `( Locked T )`, an `( RwLocked T )` or an
+  `Atomic`, or goes through a `Channel`; an `Arc` shares a value nobody
+  changes ([`MEMORY.md` §6.5](MEMORY.md)).
 - **A value can follow a fiber.** A `( FiberLocal T )` (`stdlib/std/fiber_local.nu`)
   has one value per fiber, and one per thread outside fibers; a fiber or
   thread starts with a copy of its starter's. `fiber_local_with` sets it for the
@@ -272,9 +240,7 @@ itself.
   `locked_await`, `sem_acquire`; `chan_recv`; `pool_get` — parks the
   waiting fiber and lets its worker run the others, the one it waits
   for included; on a thread it sleeps the thread. Fibers and threads
-  may share each of them. (A `Cond` used to be a plain
-  `pthread_cond_t`: a fiber waiting on one stopped its worker, and two
-  fibers sharing a `Locked` on one worker deadlocked — agora #255.)
+  may share each of them.
   A `Mutex` itself is still the OS mutex: hold it for a few
   instructions, never across I/O or a sleep — `locked_take` /
   `locked_restore` are the way to keep a value across a park.
@@ -292,8 +258,7 @@ has two backends:
   depends on the instruction set alone, so it needs no libc support at
   all (including musl, macOS ARM64 where Apple's `ucontext` is broken, and
   freestanding unikernels), and it does not pay `swapcontext`'s `sigprocmask`
-  syscall: 8 M yields through the scheduler take 0.38 s against ucontext's
-  6.90 s, with `sys` time going from 2.1 s to zero.
+  syscall on every switch.
 - **`ucontext`** (`getcontext`/`makecontext`/`swapcontext`) — fallback on
   other POSIX architectures whose libcs ship a working one.
 
@@ -304,90 +269,48 @@ has two backends:
 | FreeBSD / NetBSD / DragonFly (x86_64 / arm64) | ✔ own asm switch (`runtime_ctx.c`, `ucontext` fallback on other ISAs) |
 | Unikernel (x86_64 / arm64 / riscv64) | ✔ own asm switch (`runtime_bare.c`) |
 | Windows x64 (MSVC-target clang and MinGW) | ✔ own asm switch (`runtime_ctx.c`), `VirtualAlloc` stacks |
-| OpenBSD | stubbed (removed `swapcontext`) |
-| Windows arm64, WASI | stubbed |
+| WASI with threads (`wasmbuilder --threads`) | each fiber is a thread of its own; socket calls block that thread |
+| WASI without threads, Windows arm64 | stubbed |
 
-The I/O backend is the netpoller — `epoll` on Linux, `kqueue` on macOS
-and FreeBSD, a completion port fed by `ProcessSocketNotifications` on
-Windows (build 20348+) — and a `poll(2)` reactor thread on the other
-POSIX hosts. On Windows the resolver pool's completion signal is a
-self-connected loopback UDP socket (`WSAPoll` waits on sockets only). It
-starts only where fibers are enabled.
+**What "stubbed" means.** With no backend `spawn` returns a null handle and
+*the closure never runs at all*. A program that spawns work and prints the
+result gets zeros and exit 0: a silent wrong answer, not a slower right
+one. Treat a stubbed platform as "no async", not as "async without
+concurrency".
 
-**What "stubbed" means, precisely.** The `*_async` I/O calls do degrade
-to their blocking forms and stay correct. `spawn` does **not**: with no
-backend it returns a null handle and *the closure never runs at all*.
-A program that spawns work and prints the result gets zeros and exit 0
-— a silent wrong answer, not a slower right one. Treat a stubbed
-platform as "no async", not as "async without concurrency".
-
-**Where the backend exists, a spawn that fails is now loud.** It used to
-have the same shape as the stub for a different reason: `spawn` returns
-a `Fiber`, not a `Result`, so when the runtime could not allocate a
-fiber's stack the caller was handed a handle to nothing. Measured on a
-4 MiB unikernel guest, a program that asked for 200 fibers got eleven,
-printed the count of the eleven as though that were the answer, and
-exited 0. Both runtimes now print
+**A spawn that fails stops the program.** `spawn` returns a `Fiber`, not a
+`Result`, so when the runtime cannot allocate a fiber's stack it aborts, as
+it does when `malloc` fails:
 
 ```text
-nurl: cannot create a fiber — out of memory for its stack (11 live)
+nurl: cannot create a fiber — out of memory for its stack (or the stack could not be protected)
 ```
 
-and abort, the way the runtime already aborts when `malloc` fails — a
-fiber's stack is an allocation like any other, and "this machine is too
-small for this program" is a thing to say rather than to hide. A fiber's
+On a unikernel the message ends in the number of live fibers, `(11 live)`,
+and a fiber's stack is a fixed 64 KiB. On a hosted platform a
 stack reserves **1 MiB of address space** (4 MiB in a `NURL_SAN=1` build,
 whose frames are several times larger) and becomes memory only as deep
 as the fiber goes: an idle fiber costs a few KiB of RSS on Linux and
 macOS, and about 20 KiB of commit charge on Windows, where the stack
-grows a page at a time through a guard page as a thread's does. So the
-same program recurses as deep in a `-O0` or sanitized build, whose
-frames are larger, as in a `-O2` one. A recycled stack keeps at most its
+grows a page at a time through a guard page as a thread's does. A fiber
+that goes past the reservation faults on the guard page below it. Frames
+are larger at `-O0` than at `-O2`, so the same program recurses less deep
+there. A recycled stack keeps at most its
 top 64 KiB as memory. Budget the RSS your fibers' deepest calls reach
 when sizing a machine; the address space is free on 64-bit.
 
-## 6. Design lineage
-
-The shape pulls from Go's M:N scheduler, Boost.Fiber's runtime API
-contour, and BEAM's "each task is a tiny stack" discipline. The major
-deviation from Go: no movable stacks. NURL accepts the fixed
-stack-per-fiber memory cost in exchange for *no* compiler machinery for
-stack relocation — which is what keeps arbitrary existing code legal
-inside a fiber.
-
----
-
 ## Operational caveats
 
-The fiber runtime is designed to look and feel like ordinary code (no
-`async`/`await` colouring), but a few platform and usage realities leak
-through. None of these are *language* surprises the compiler can diagnose —
-they are runtime/operational notes; the compiler's own diagnostics cover the
-source-level traps.
-
-- **One async call flips the handle to non-blocking.** Once any of
-  `tcp_accept_async` / `tcp_read_chunk_async` / `tcp_write_all_async` runs on
-  a `TcpListener` / `TcpConn`, the underlying socket has `O_NONBLOCK` set. A
-  subsequent **sync** call on the same handle from a non-fiber context then
-  surfaces `EAGAIN` as `NetTimeout`. Stay in async mode for that handle, or
-  call `tcp_set_nonblock_*` to flip it back.
-- **`runtime_run` blocks until `pending = 0`.** Every un-reaped `spawn` (the
-  fire-and-forget shape) bumps the pending count; every fiber that runs to
-  completion decrements it. A long-running accept fiber that never returns
-  keeps `runtime_run` blocked forever — which is exactly what a server wants.
-  Call `server_stop` / `runtime_shutdown` to stop on demand, or
-  `server_drain s deadline_ms` for a graceful stop that also closes idle
-  keep-alive connections (their fibers would otherwise wait out the idle
-  timeout) and bounds the wait for requests in flight.
-- **A spawned closure moves what it captures.** A `: ~` by-reference
-  capture may not reach a `spawn` closure, as for `thread_spawn` (see
-  [`MEMORY.md` §2.3](MEMORY.md)); for shared mutable state across fibers
-  use a `( Locked T )` (e.g. `( Locked ( Vec i ) )`) or a `Channel` rather
-  than a stack struct — an `Arc` is for a value nobody changes.
+- **A wait on a fiber leaves the socket non-blocking.** Once a fiber has
+  accepted, read or written on a `TcpListener` / `TcpConn`, or a `*_async`
+  call has run on it, the socket has `O_NONBLOCK` set. A call on the same
+  handle from a thread then returns `NetTimeout` where it would block. Use
+  the handle from fibers only, or set the mode back with
+  `tcp_set_nonblock_listener l 0` / `tcp_set_nonblock_conn c 0`.
 
 ### Implementation notes (runtime maintainers)
 
-- **TLS reads must stay un-inlined under LTO.** Any `runtime.c §24` function
+- **Thread-local reads must stay un-inlined under LTO.** Any `runtime_ffi.c` §24 function
   that reads `nurl__tls_worker` carries `__attribute__((noinline))`:
   cross-TU inlining of a `__thread` access under `clang -O2 -flto` lowers the
   segment-register-relative load incorrectly, returning a stale/NULL worker
@@ -401,13 +324,9 @@ source-level traps.
   waits take — every wait counts, a spin that caught the fd and a park
   alike — and spins only while that estimate is below the cap, for twice
   the estimate plus a margin (the whole cap before it has one). A
-  closed-loop peer (c=1, plaintext or TLS) answers within the window
-  and skips the park — ~28 k req/s at c=1 against ~12 k without the spin
-  — while a client with think time, an idle keep-alive connection or a
-  listener stops being spun on after a wait or two. The window used to be
-  a fixed 256 poll(2) calls (80–250 µs, by the machine's syscall cost)
-  on every wait, which at 500–2000 req/s on one connection cost 235–484
-  µs of CPU per request; it is 72–84 µs now (tokio: 65–76). The cap is
+  peer that sends its next request at once answers within the window
+  and skips the park, while a client with think time, an idle keep-alive
+  connection or a listener stops being spun on after a wait or two. The cap is
   `NURL_SPIN_US` (µs; 0 = never spin), else 100 µs, else 0 under a
   cgroup CPU quota or with one usable CPU; and only a runtime with at
   most 4 live fibers spins at all, so a loaded server does not burn

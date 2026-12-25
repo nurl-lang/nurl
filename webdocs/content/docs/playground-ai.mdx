@@ -1,205 +1,142 @@
 ---
 title: Playground and APIs
-description: Live Playground, API and NURL MCP endpoint. 
+description: The online playground, its HTTP API and the hosted MCP server.
 icon: BrainCircuit
 ---
 
 import { FlaskConical } from 'lucide-react';
 
-NURL has an official **online playground** where you can run NURL code directly in your browser. The same site gives HTTP APIs and an MCP server to integrate with AI assistants.
+The playground compiles NURL on a server and runs the result in your browser. The same server has an HTTP API and an MCP endpoint for AI assistants. The reference is [`docs/PLAYGROUND.md`](https://github.com/nurl-lang/nurl/blob/main/docs/PLAYGROUND.md).
 
 <Card icon={<FlaskConical />} href="https://play.nurl-lang.org" title="Go to play.nurl-lang.org">
-    Write NURL code in a web editor, run and build programs, download native binaries, browse examples, and share your code.
+    Write, build and run a program, download binaries, browse the examples.
 </Card>
 
 <Callout type="warn" title="Security & Availability">
-- The hosted playground is **unauthenticated and public** — do not send secrets
-- Build logs may be recorded; assume source code is logged
-- For production or sensitive work, [self-host](#selfhosting)
-- Build endpoints sandbox compilation with container-level isolation
-- Artifacts expire automatically (default: 1 hour)
+The hosted service is public and has no login. Assume that the source you send is logged, and never send secrets. Download links expire after an hour. For private work, [run your own](#selfhosting).
 </Callout>
 
-<Callout type="info" title="API Stability">
-- The tool and resource catalog tracks the `main` branch
-- Breaking changes to tool signatures are announced in [`CHANGELOG.md`](https://github.com/nurl-lang/nurl/blob/main/CHANGELOG.md)
-</Callout>
-The playground runs in your browser. It uses a WASI shim to run WebAssembly after compilation. There is no server-side execution.
+Programs run as WebAssembly in the browser, not on the server. The one exception is a unikernel build with `"boot": true`, which boots in a virtual machine without a network.
+
 ## HTTP API Endpoints
 
-The playground server exposes the following endpoints:
-
-### Playground & Documentation
-- `GET /` - playground UI with editor, examples and build tools
-- `GET /docs` - Swagger UI showing all available endpoints
-- `GET /openapi.json` - OpenAPI 3.1 schema for programmatic discovery
+[`GET /openapi.json`](https://play.nurl-lang.org/openapi.json) is the complete list, as an OpenAPI 3.1 schema; `GET /docs` shows it in a browser.
 
 ### Compilation
 
-**WebAssembly (browser execution)**
+Every build endpoint takes a JSON body with the program in `source`:
+
 ```bash
-POST /build_wasm
-Content-Type: application/json
-
-{
-  "source": "@ main → i { ^ + 1 2 }",
-  "filename": "main.nu",
-  "emit_ll": false,
-  "opt": "-O2"
-}
+curl -s https://play.nurl-lang.org/build \
+  -H 'Content-Type: application/json' \
+  -d '{"source": "@ main → i { ^ + 1 2 }", "filename": "main.nu"}'
 ```
-Returns: base64-encoded wasm bytecode and compilation logs.
 
-**Diagnostics**
+| Endpoint | Result |
+|---|---|
+| `POST /build_wasm` | a `wasm32-wasi` module, base64 in the answer |
+| `POST /build` | a Linux x86_64 executable |
+| `POST /build_windows` | a Windows x86_64 `.exe` |
+| `POST /build_macos` | a macOS x86_64 executable, unsigned |
+| `POST /build_target` | the platform named in `"target"`: `linux-x64-musl`, `linux-arm64-musl`, `linux-riscv64-musl`, `linux-arm64-gnu`, `macos-x64` or `macos-arm64` |
+| `POST /build_unikernel` | a bootable image; `"arch"` is `x86_64` or `aarch64`, `"files"` adds files, `"boot": true` boots it and returns its console |
 
-Every build endpoint answers with `stderr` (the whole log, each stage in
-order) and `nurlc_errors`: one `{file, line, col, severity, message}`
-per compiler diagnostic — front end, lint and borrow checker alike —
-named by the `filename` you sent, plus a `fix` (`insert_line`, `text`)
-when the cure is one import line to add.
+`GET /targets` lists the platforms. The answer links the binaries for download (`GET /download/{build_id}/{filename}`). Programs that use the canvas or audio modules build for the browser only, and the canvas also for Linux x86_64. Before you run a macOS binary, clear its quarantine attribute: `xattr -d com.apple.quarantine <file>`.
 
-**Linux (x86_64 ELF)**
-```bash
-POST /build
-```
-Compiles to native x86_64 binary with static linking. Returns build logs and temporary download URLs.
-
-**Windows (x86_64 .exe)**
-```bash
-POST /build_windows
-```
-Cross-compiles via mingw-w64. FFI functions like canvas and audio are rejected.
-
-**macOS (x86_64 Mach-O)**
-```bash
-POST /build_macos
-```
-Cross-compiles via zig cc, linking only libSystem. These are unsigned binaries. Clear the quarantine attribute before you run them.
-
-**Cross-platform targets**
-```bash
-POST /build_target
-
-{
-  "source": "...",
-  "target": "linux-arm64-musl"
-}
-```
-Supported targets:
-- `linux-x64-musl`, `linux-arm64-musl`, `linux-riscv64-musl` (fully static)
-- `linux-arm64-gnu` (dynamic glibc)
-- `macos-x64`, `macos-arm64` (Mach-O, Apple Silicon native)
-
-Canvas, audio, and HTTP are unsupported on these targets.
-
-**Bootable Unikernel (`x86_64` PVH / `AArch64` QEMU `virt`)**
-```bash
-POST /build_unikernel
-
-{
-  "source": "@ main → i { ( nurl_print `hello from guest\\n` ) ^ 0 }",
-  "arch": "x86_64",
-  "boot": true
-}
-```
-Builds a freestanding unikernel image (`x86_64` or `aarch64`), optionally baking in files via `files` and booting it under QEMU (`boot: true`) to return guest serial output.
+**Diagnostics.** The answer holds the whole log in `stderr`, and the compiler's messages in `nurlc_errors`, one `{file, line, col, severity, message}` each. A message that one import line would cure also has a `fix` with `insert_line` and `text`.
 
 ### Resources & Examples
-- `GET /examples` - list all bundled examples
-- `GET /examples/{name}` - fetch a specific example
-- `GET /grammar` - NURL grammar (rendered)
-- `GET /readme` - project README (rendered)
-- `GET /targets` - list available compilation targets
-- `GET /download/{build_id}/{filename}` - download a compiled binary (expires after 1 hour)
+
+| Endpoint | Result |
+|---|---|
+| `GET /examples`, `GET /examples/{name}` | the bundled example programs |
+| `GET /stdlib`, `GET /stdlib/{name}` | the standard library's source |
+| `GET /stdlib-docs` | the standard library's API reference |
+| `GET /grammar`, `GET /readme`, `GET /roadmap` | these documents as web pages |
 
 ### Health & Diagnostics
-- `GET /health` - liveness check; reports if the compiler is available
+
+`GET /health` says whether the compiler is available.
 
 ## MCP Server Integration
 
-The playground has a **public [Model Context Protocol](https://modelcontextprotocol.io/)** endpoint. It lets AI assistants build and inspect NURL code.
+The [Model Context Protocol](https://modelcontextprotocol.io/) endpoint lets an AI assistant build and inspect NURL code. It needs no login and no local toolchain:
 
-```
+```text
 https://play.nurl-lang.org/mcp
 ```
 
 ### Add to Claude Code
+
 ```bash
 claude mcp add --transport http nurl https://play.nurl-lang.org/mcp
 ```
 
-### Add to Claude Desktop
-Add to `claude_desktop_config.json`:
-```json
-{
-  "mcpServers": {
-    "nurl": {
-      "url": "http-sse://play.nurl-lang.org/mcp"
-    }
-  }
-}
-```
+Other MCP clients take the same URL, with the transport `http` (also called `streamable-http`).
 
 ### Available Tools & Resources
 
-**Tools:**
-- `nurl_build_*` - compile to native (`nurl_build_native`, with `run=true` to execute it; `nurl_build_windows`, `nurl_build_macos`), WebAssembly (`nurl_build_wasm`), cross-targets (`nurl_build_target`), or a bootable unikernel (`nurl_build_unikernel`); every result carries the located `nurlc_errors`
-- `nurl_api` / `nurl_grep` - a stdlib module's or a registry package's API surface (`package=` opens with its module index, `module=` picks modules), declaration search, and ranked search across stdlib, examples, tests and the registry
-- `nurl_docs` - the `docs/` tree and `formal/` (the memory-safety proof and its probe table), by section, outline or query
-- `nurl_list_*` / `nurl_read_*` - browse and read examples, stdlib modules, tests, grammar, README, and the roadmap (by heading: `outline`, `section`, `query`)
-- `nurl_changelog` - the release notes
+| Tool | Purpose |
+|---|---|
+| `nurl_build_native`, `nurl_build_wasm`, `nurl_build_windows`, `nurl_build_macos`, `nurl_build_target`, `nurl_build_unikernel` | compile; every result has the located `nurlc_errors` |
+| `nurl_api` | the functions and types of a standard library module or a registry package |
+| `nurl_grep` | search the standard library, the examples, the tests and the registry |
+| `nurl_docs` | the documents in `docs/` and `formal/`, by section or query |
+| `nurl_list_examples`, `nurl_list_stdlib`, `nurl_list_tests`, `nurl_read_example`, `nurl_read_stdlib`, `nurl_read_test` | list and read source files |
+| `nurl_read_grammar`, `nurl_read_readme`, `nurl_read_roadmap`, `nurl_changelog` | read these documents |
 
-**Resources** (`nurl://` URIs):
-- `nurl://grammar` - language grammar
-- `nurl://readme` - README
-- `nurl://stdlib/<path>` - standard library modules
-- `nurl://example/<name>` - examples
-- `nurl://test/<name>` - test files
+`nurl_build_native` can also run the program (`run=true`), but only on a server of your own that allows it. Resources mirror the reading tools under `nurl://` addresses, such as `nurl://grammar` and `nurl://stdlib/{path}`. The prompt `nurl_coding_assistant` is a short grammar with examples.
 
-**Prompt:**
-- `nurl_coding_assistant` - compact grammar + canonical examples to ground smaller models
+To give an agent the toolchain on your own machine, use [`nurl-mcp`](./editor-and-tooling.mdx#mcp-server-nurl-mcp).
 
 ## Self-Hosting `nurlapi` [#selfhosting]
 
+The server is a NURL program, [`nurlapi/main.nu`](https://github.com/nurl-lang/nurl/tree/main/nurlapi).
+
 ### Docker
+
 ```bash
-# From repository root
+# from the repository root
 docker build -f nurlapi/Dockerfile -t nurl-api:dev .
 docker run --rm -p 8000:8000 nurl-api:dev
-# → http://localhost:8000/
-# → http://localhost:8000/docs
-# → http://localhost:8000/mcp
+# http://localhost:8000/      the playground
+# http://localhost:8000/mcp   the MCP endpoint
 ```
 
 ### Binary
+
 ```bash
 ./nurl.sh nurlapi/main.nu nurlapi/nurlapi
-./nurlapi/nurlapi   # listens on 0.0.0.0:8000
+./nurlapi/nurlapi             # listens on 0.0.0.0:8000
 ```
 
 ### Environment variables
 
+The paths below are the container's. A binary run on its own needs them set to your checkout.
+
 | Variable | Default | Purpose |
 |---|---|---|
-| `PORT` / `NURL_PORT` | `8000` | HTTP listen port |
-| `NURLAPI_WORKERS` | `8` | HTTP server worker thread/fiber count |
-| `NURL_ALLOW_RUN` | `0` | Enable native host code execution endpoints (`1` to allow) |
-| `NURLAPI_RATE_LIMIT` | `60` | Per-IP requests per minute on build endpoints |
-| `NURL_API_URL` | `http://localhost:8000` | Public base URL advertised in download links and MCP |
-| `NURLC_PATH` | `/opt/nurl/build/nurlc` | Path to the `nurlc` compiler binary |
-| `NURL_WORK_ROOT` | `/opt/nurl` | Working directory for temporary build artifacts |
-| `NURL_DOWNLOAD_TTL_SEC` | `3600` | Seconds before compiled download artifacts expire |
+| `NURL_PORT` | `8000` | the port |
+| `NURL_WORKERS` | `16` | worker threads |
+| `NURL_COMPILE_SLOTS` | `4` | compilations at a time |
+| `NURL_BUILDS_PER_MIN` | `20` | build requests per minute from one address |
+| `NURL_MCP_PER_MIN` | `120` | MCP requests per minute from one address |
+| `NURL_PUBLIC_URL` | taken from the request | the address used in download links |
+| `NURL_OUTPUT_TTL_SECS` | `3600` | how long a built file can be downloaded |
+| `NURL_ALLOW_RUN` | off | `1` lets `nurl_build_native` run programs on the server, without a sandbox |
+| `NURLC_PATH` | `/opt/nurl/build/nurlc` | the compiler |
+| `NURL_STDLIB_DIR` | `/opt/nurl/stdlib` | the standard library |
+| `NURL_WORK_ROOT` | `/opt/nurl` | the toolchain's root directory |
+| `NURL_OUTPUT_DIR` | `/app/output` | where built files are kept |
 
-See [`nurlapi/README.md`](https://github.com/nurl-lang/nurl/tree/main/nurlapi) for full container and deployment details.
+[`nurlapi/README.md`](https://github.com/nurl-lang/nurl/blob/main/nurlapi/README.md) describes the container.
 
 ## Compiler-in-WebAssembly
 
-You can compile the NURL compiler itself to WebAssembly. This makes an offline, embeddable `nurlc.wasm`:
+The compiler compiles to WebAssembly too. The result, `nurlc.wasm`, runs in any WASI host and produces the same LLVM IR as the native compiler:
 
 ```bash
-./startdev.sh        # start the API container
-./buildwasm.sh       # → ./nurlc.wasm
-./wasmnurl.sh examples/showcase.nu  # run with wasmtime
+./startdev.sh                          # start the API container (in another terminal)
+./buildwasm.sh                         # writes ./nurlc.wasm
+./wasmnurl.sh examples/showcase.nu     # compile with it, under wasmtime
 ```
-
-The bootstrapped compiler runs on any WASI host: `wasmtime`, `wasmer`, Node.js, or a browser. It produces byte-identical IR to the native compiler, serving as a faithful cross-ABI regression check.
