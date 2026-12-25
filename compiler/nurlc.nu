@@ -142683,6 +142683,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // Binding `nm` is handed to a literal or a store, or to `callee`.
 @ __named_goes i syms i cg s nm s callee s fname i arg_idx s at s callee_sink b summary → v {
     ? == 0 ( nurl_str_len callee ) { ( mem_note_kept syms cg nm T `` ) ^ } {}
+    // (What a join's name has of an owner that outlives it, first: as gen_call
+    // does for a name that stands there itself.)
+    ? != 0 g_jpb_any { ( __jpb_settle_arg syms cg at TT_IDENT nm callee fname arg_idx ( str_has_index callee_sink arg_idx ) ) } {}
     ( mem_arg_consumption syms cg callee fname arg_idx TT_IDENT nm at callee_sink summary T )
 }
 
