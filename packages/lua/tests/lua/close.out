@@ -1,0 +1,25 @@
+close	c	nil
+close	b	nil
+close	a	nil
+closed file	closed file
+close	b	nil
+close	a	nil
+1	2	3
+closed file
+close	b	close.lua:20: x
+close	a	close.lua:20: x
+false	close.lua:20: x
+b fails after	x
+close	a	y
+false	y
+close	a1	nil
+close	b2	nil
+close	a2	nil
+close	a	nil
+1	2
+close	b	nil
+close	a	nil
+true	dead
+1
+2
+close	loop	nil
