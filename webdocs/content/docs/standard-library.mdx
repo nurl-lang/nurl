@@ -1,148 +1,101 @@
 ---
 title: Standard library tour
-description: What lives in core/, std/, and ext/, grouped by category.
+description: What is in stdlib/, grouped by purpose.
 icon: Library
 ---
 
-The standard library is plain `.nu` source. You pull it in with `$`-imports.
-No separate package step is necessary. It spans seven layers (243 modules total):
+The standard library is NURL source in [`stdlib/`](https://github.com/nurl-lang/nurl/tree/main/stdlib). It comes with the toolchain; a program imports the modules it uses by path:
 
-| Layer | Path | Contents |
-|---|---|---|
-| `core` | `stdlib/core/` | Built into every program's assumptions: strings, vectors, Option/Result, slices, memory helpers |
-| `std` | `stdlib/std/` | The general-purpose standard library: collections, I/O, time, threads, TLS 1.3, QUIC, post-quantum and classical crypto |
-| `ext` | `stdlib/ext/` | Higher-level modules: HTTP/1.1, HTTP/2, HTTP/3, JSON, Protobuf, Zstandard, SQLite, PostgreSQL, package management, MCP |
-| `net` | `stdlib/net/` | Sans-I/O protocol engines (TCP, UDP, DNS, DHCP, ARP, IPv4, Ethernet) and encrypted peer-to-peer transport |
-| `dist` | `stdlib/dist/` | Distributed systems primitives: gossip, SWIM membership, Raft, CRDTs |
-| `hal` | `stdlib/hal/` | Hardware abstraction layer: volatile MMIO and bare-metal microcontroller drivers |
-| `fs` | `stdlib/fs/` | FAT12/16/32 filesystem (format, `mkfs`, POSIX-shaped file API) over a block device |
+```nurl
+$ `stdlib/std/time.nu`
 
-Every module is plain-text and readable. The fastest way to see a module's
-exact function signatures: use `nurl_read_stdlib` (via the
-[NURL MCP server](./playground-ai#mcp-server-integration)) or open the file
-under `stdlib/` directly.
+@ main → i {
+    : i start ( monotonic_ms )
+    ( sleep_ms 20 )
+    ( nurl_println_int - ( monotonic_ms ) start )      // about 20
+    ^ 0
+}
+```
+
+| Folder | Contents |
+|---|---|
+| `stdlib/core/` | strings, vectors, slices, options and results |
+| `stdlib/std/` | collections, files, time, threads, sockets, TLS and QUIC, cryptography |
+| `stdlib/ext/` | HTTP, data formats, SQLite, MCP, the parts of the package manager |
+| `stdlib/net/` | a TCP/IP stack without I/O of its own, and a peer-to-peer transport |
+| `stdlib/dist/` | replicated data and jobs over peers |
+| `stdlib/hal/` | device registers, VirtIO, ESP32 |
+| `stdlib/fs/` | FAT and ext4 file systems on a block device |
+
+Each module begins with a comment that lists its functions. The API reference generated from the source is at [play.nurl-lang.org/stdlib-docs](https://play.nurl-lang.org/stdlib-docs), and an agent reads it with the MCP tool `nurl_api` ([Playground and APIs](./playground-ai.mdx#mcp-server-integration)). Larger libraries, among them PostgreSQL (`psql`), Redis, HTTP servers (`http`) and machine learning, are packages in the [registry](https://reg.nurl-lang.org).
 
 ## Core
 
 | Module | Contents |
 |---|---|
-| `string.nu` | the managed `String` type and its operations |
-| `vec.nu` | `Vec[T]`, a growable array |
-| `option.nu` / `result.nu` | combinators for `?T` and `!T E` — see [Error handling](./error-handling) |
-| `slice.nu` | first-class tracked slice views (`slice_from_vec`, `slice_window`, `slice_of_str`) |
-| `mem.nu` | low-level allocation helpers |
-| `box.nu` / `cell.nu` / `pair.nu` | small owned-value wrappers |
-| `char.nu` | character classification |
-| `io.nu` | basic input/output |
-| `errors.nu` | shared error-value shapes |
-| `symtab.nu` / `posix.nu` | compiler/runtime-facing helpers |
+| `string.nu` | `String`, a growable string that owns its bytes, and functions on raw strings |
+| `vec.nu` | `Vec`, a growable array |
+| `slice.nu` | `Slice`, a view of consecutive elements |
+| `option.nu`, `result.nu` | functions on `?T` and `!T E`; see [Error handling](./error-handling.mdx) |
+| `box.nu`, `pair.nu` | one value on the heap; two values together |
+| `char.nu` | classes of characters |
+| `io.nu` | printing and reading lines |
+| `errors.nu` | error enums shared by the library |
+| `mem.nu`, `cell.nu` | allocation for `unsafe` code |
 
 ## Collections
 
-`hashmap.nu`, `dict.nu` (text keys, in the order they were set),
-`btree.nu`, `ordmap.nu` (a sorted array of keys), `set.nu`, `deque.nu`,
-`heap.nu`, `bitset.nu`, `lru.nu` — plus `arena.nu` for bump-allocated
-batches, and `arc.nu` / `rc.nu` for shared ownership (`Arc` is
-thread-safe, `Rc` is single-threaded — see [Concurrency](./concurrency)).
+In `std/`: `hashmap.nu`, `dict.nu` (text keys, kept in insertion order), `set.nu`, `btree.nu` and `ordmap.nu` (sorted keys), `deque.nu`, `heap.nu` (priority queue), `bitset.nu`, `lru.nu` (a cache of fixed size) and `arena.nu`. `sort.nu` sorts and searches a `Vec`; `iter.nu` has ranges and lazy iterators. `rc.nu` and `arc.nu` share one value between owners, within a thread and between threads.
 
 ## Numbers, SIMD, and encoding
 
-`int.nu`, `float.nu`, `floatbits.nu`, `bigint.nu`, `decimal.nu`, `fft.nu`,
-and `simd.nu` (`v128` / `v256` vector operations) for numeric work; `encode.nu`,
-`utf8.nu`, `unicat.nu` (Unicode general categories) and `uninorm.nu` (the normal
-forms NFC, NFD, NFKC and NFKD) for text
-encoding; `fmt.nu` for formatted output.
+- Numbers: `int.nu`, `float.nu`, `floatbits.nu`, `bigint.nu`, `decimal.nu`, `fft.nu`, `random.nu` (from the operating system) and `rng.nu` (seeded, for simulations).
+- SIMD: `simd.nu` scans and copies bytes with vector instructions.
+- Text and bytes: `fmt.nu` (fills `{}` in a text), `encode.nu` (hex and base64), `bytes.nu`, `utf8.nu`, `unicat.nu` (Unicode categories), `uninorm.nu` (Unicode normalization), and `ext/regex.nu`.
 
 ## I/O and the operating system
 
-`fs.nu` (filesystem), `pfile.nu` (`PFile`: positional reads and writes shared
-by threads), `mmap.nu` (`file_map` read-only memory-mapped file views),
-`bufio.nu` (buffered I/O), `path.nu`, `process.nu`, `args.nu`, `env.nu` (`ext/`),
-`signal.nu`, `term.nu`, `progress.nu`, `fswatch.nu`.
+`fs.nu` (files and directories), `pfile.nu` (reads and writes at an offset, from any thread), `mmap.nu` (a file mapped read-only), `bufio.nu` (buffered reading), `path.nu`, `process.nu` (runs a program), `args.nu` (command-line options), `ext/env.nu` (environment and arguments), `signal.nu`, `term.nu`, `progress.nu`, `sysinfo.nu`, and `fswatch.nu` (Linux only). A guide to `fs.nu` is in [`docs/stdlib/fs.md`](https://github.com/nurl-lang/nurl/blob/main/docs/stdlib/fs.md).
 
 ## Time and concurrency
 
-`time.nu`, `thread.nu` (incl. `Locked [T]`), `atomic.nu` (`Atomic`),
-`fiber_local.nu` (`FiberLocal [T]`), `rwlock.nu` (`RwLocked [T]`), `front.nu` (`Front [A]`), `channel.nu`,
-`async.nu`, `async_ffi.nu` — see [Concurrency](./concurrency) for the full
-picture.
+`time.nu`, `thread.nu` (threads, `Mutex`, `Locked`), `atomic.nu`, `rwlock.nu`, `front.nu`, `channel.nu`, `async.nu` (fibers), `fiber_local.nu`, `pool.nu` (a pool of reusable resources), `par.nu` (a loop spread over threads) and `supervisor.nu` (restarts fibers that fail). See [Concurrency](./concurrency.mdx).
 
 ## Networking
 
-`net.nu`, `dns.nu`, `udp.nu`, `unixsock.nu`, `url.nu`, `tls.nu`,
-`tls_server.nu`, `tls_ident.nu`, `tls_verify.nu`, and the pure-NURL QUIC stack (`quic_conn.nu`,
-`quic_packet.nu`, `quic_frame.nu`, `quic_tls.nu`, `quic_recovery.nu`, `quic_client.nu`, `quic_server.nu`, and helpers)
-in `std/`; the HTTP/1.1, HTTP/2, and HTTP/3 stack (`http.nu`, `http_server.nu`,
-`http_router.nu`, `http_middleware.nu`, `http2_*.nu`, `http3_client.nu`,
-`http3_server.nu`, `http3_frame.nu`, `http3_qpack.nu`, `http_telemetry.nu`,
-and more),
-`websocket.nu`, `mqtt.nu` in `ext/`. See
-[Networking](./networking) for a guided tour.
+- In `std/`: `net.nu` (TCP), `udp.nu`, `dns.nu`, `unixsock.nu`, `url.nu`, `tls.nu`, `tls_server.nu`, `quic_*.nu`, and `net_sim.nu`, a simulated network for tests.
+- In `ext/`: `http.nu` (client), `http_server.nu` with `http_router.nu`, `http_middleware.nu`, `http_static.nu`, `http_multipart.nu`, `http_watch.nu` (who hears of a request), `http_telemetry.nu` (spans of them) and others, `http2_*.nu`, `http3_*.nu`, `websocket.nu`, `mqtt.nu`, `smtp.nu` and `acme.nu` (certificates from Let's Encrypt).
+
+See [Networking](./networking.mdx).
 
 ## Cryptography
 
-Post-quantum primitives `mlkem.nu` (FIPS 203 ML-KEM-512/768/1024),
-`mldsa.nu` (FIPS 204 ML-DSA-44/65/87), and `slhdsa.nu` (FIPS 205 SLH-DSA-SHAKE);
-classical primitives `aes_gcm.nu`, `chacha20poly1305.nu`, `ecdsa_p256.nu`,
-`ed25519.nu`, `x25519.nu`, `rsa.nu`; the `hash_*.nu` family (`hash_sha256.nu`,
-`hash_sha512.nu`, `hash_sha3.nu` for FIPS 202 SHA3/SHAKE, `hash_blake2b.nu`,
-`hash_blake3.nu`, `hash_sha1.nu`, `hash_md5.nu`); `hkdf.nu`, `pbkdf2.nu`,
-`scrypt.nu`, `minisign.nu`, `subtle.nu` (constant-time comparisons),
-`x509.nu` / `x509_gen.nu`, `csr.nu` (PKCS#10), and `pkey.nu` (encrypted PKCS#8 v2)
-in `std/`; `crypto.nu`, `jwt.nu`, `http_jwt.nu`
-in `ext/`. See [Cryptography](./cryptography).
-
-`aes_gcm.nu` runs on the language's hardware crypto tier where the CPU has
-AES-NI and PCLMULQDQ, or AES and PMULL on AArch64 (`nurl_v128_aesenc`,
-`nurl_v128_clmul_*`; ~3 GB/s on a Haswell, on par with the same kernel in C
-intrinsics), on its VAES tiers where the CPU has
-VAES and VPCLMULQDQ (`nurl_v256_*` on ymm, `nurl_v512_*` on zmm under
-AVX-512: two and four blocks per instruction, ~8–11 GB/s on a Sapphire
-Rapids) and on a constant-time bitsliced cipher everywhere else; TLS picks
-AES-128-GCM on such a CPU and ChaCha20-Poly1305 otherwise.
+The primitives are in `std/`: hashes (`hash.nu`, `hash_*.nu`), encryption, signatures, key exchange, post-quantum algorithms and certificates. [Cryptography](./cryptography.mdx) lists them. `ext/crypto.nu` gathers the common ones behind one import, and `ext/jwt.nu` handles JSON Web Tokens.
 
 ## Data formats and serialization
 
-`json.nu`, `msgpack.nu`, `cbor.nu`, `protobuf.nu`, `toml.nu`, `yaml.nu`, `xml.nu`,
-`csv.nu`, `serde.nu` (a `Serialize` trait), `zip.nu`, `tar.nu`,
-`compress.nu`, `deflate.nu`, and `zstd.nu` (pure-NURL RFC 8878 Zstandard compressor and decompressor).
-
-`protobuf.nu` provides checked Protocol Buffers wire readers and writers for
-all scalar types, borrowed byte/submessage views, UTF-8 strings, packed fields
-and groups. Message schemas remain in application code. See the
-[protobuf guide](https://github.com/nurl-lang/nurl/blob/main/docs/stdlib/protobuf.md)
-for the API, ownership contract, limits and examples.
+- Text formats, in `ext/`: `json.nu`, `toml.nu`, `yaml.nu`, `xml.nu`, `csv.nu`, and `serde.nu`, a `Serialize` trait for JSON.
+- Binary formats, in `ext/`: `msgpack.nu`, `cbor.nu` and `protobuf.nu` ([guide](https://github.com/nurl-lang/nurl/blob/main/docs/stdlib/protobuf.md)).
+- Archives and compression: `ext/zip.nu`, `ext/tar.nu`, `ext/compress.nu` (zlib, gzip and Zstandard), `std/deflate.nu`, `std/zstd.nu`.
+- `ext/sqlite.nu` binds the SQLite library, which must be installed.
 
 ## Packages and the registry
 
-`manifest.nu`, `resolver.nu`, `semver.nu`, `lockfile.nu`,
-`registry_index.nu`, `pkg_fetch.nu`, `pkg_publish.nu`, `update_check.nu` —
-the pieces `nurlpkg` is built from. See
-[Editor and tooling](./editor-and-tooling).
+`manifest.nu`, `resolver.nu`, `semver.nu`, `lockfile.nu`, `registry_index.nu`, `pkg_fetch.nu` and `pkg_publish.nu` in `ext/` are the parts `nurlpkg` is made of. See [Editor and tooling](./editor-and-tooling.mdx#package-manager-nurlpkg).
 
 ## Diagnostics and dev tools
 
-`bench.nu`, `log.nu`, `panic.nu` (see [Error handling](./error-handling)),
-`trace.nu` (the current trace and its spans, OpenTelemetry's tracing API;
-`packages/otel` sends them to a backend), `at_end.nu` (something to run at the
-program's end, however it ends), `sort.nu`, `cmp.nu`, `random.nu`,
-`rng.nu`, `lifeguard.nu` (false-positive suppression for failure
-detectors), `dos.nu` (abuse-resistance limits), `nurldoc.nu`.
+`panic.nu` ([Error handling](./error-handling.mdx#panics)), `log.nu`, `bench.nu` ([Testing and benchmarking](./testing-and-benchmarking.mdx)), `trace.nu` (spans in the style of OpenTelemetry; the package `otel` sends them to a server), `at_end.nu` (runs code when the program ends) and `ext/nurldoc.nu`.
+
+## AI and MCP
+
+`ext/anthropic.nu` calls the Anthropic Messages API. `ext/mcp_server.nu` writes a [Model Context Protocol](https://modelcontextprotocol.io/) server; `ext/mcp_client.nu` and `ext/mcp_stdio.nu` are clients over HTTP and over a child process.
 
 ## Distributed computing and embedded
 
-`stdlib/net/` and `stdlib/dist/` build a peer-to-peer stack — encrypted
-transport, NAT traversal, membership/failure detection, and CRDTs — on
-top of the socket layer above. See [Distributed computing](./distributed-computing).
-`stdlib/hal/` holds hardware-facing code (now an ESP32
-memory-mapped I/O layer) for embedded targets — see
-[Embedded targets](./embedded-targets). Both are advanced, opt-in layers.
+`stdlib/net/` and `stdlib/dist/` are described in [Distributed computing](./distributed-computing.mdx), `stdlib/hal/` in [Unikernels and embedded targets](./embedded-targets.mdx).
 
 ## Next
 
-- [Networking](./networking)
-- [Cryptography](./cryptography)
-- [Distributed computing](./distributed-computing) and [Embedded targets](./embedded-targets)
-- Runnable examples for many of these modules are in
-  [`examples/`](https://github.com/nurl-lang/nurl/tree/main/examples) — see
-  [Next steps](./next-steps).
+- [Networking](./networking.mdx) and [Cryptography](./cryptography.mdx)
+- [`examples/`](https://github.com/nurl-lang/nurl/tree/main/examples) — programs that use many of these modules.

@@ -91,8 +91,8 @@ $ `src/table.nu`
     : TxnCtx x @ TxnCtx { xid 1 }
     : ( Vec i ) fa ( find_acct st m snap t a )
     : ( Vec i ) fb ( find_acct st m snap t b )
-    : i _a ( tbl_update st m x snap t ( vec_at [i] fa 0 ) ( acct_row a - ( vec_at [i] fa 1 ) amt ) )
-    : i _b ( tbl_update st m x snap t ( vec_at [i] fb 0 ) ( acct_row b + ( vec_at [i] fb 1 ) amt ) )
+    : i _a ( tbl_update st m x snap t ( vec_at [i] fa 0 ) ( acct_row a - ( vec_at [i] fa 1 ) amt ) \ i _p → v {} )
+    : i _b ( tbl_update st m x snap t ( vec_at [i] fb 0 ) ( acct_row b + ( vec_at [i] fb 1 ) amt ) \ i _p → v {} )
 }
 
 @ main → i {
@@ -126,7 +126,7 @@ $ `src/table.nu`
                     ( vec_push [Value] row @ Value { VInt me } )
                     ( vec_push [Value] row @ Value { VInt + k j } )
                     ( vec_push [Value] row @ Value { VText ( string_from `a row of text` ) } )
-                    : i _t ( tbl_insert st t x row )
+                    : i _t ( tbl_insert st t x row \ i _p → v {} )
                     = j + j 1
                 }
                 ( txn_commit m w xid )
@@ -138,7 +138,7 @@ $ `src/table.nu`
     }
     ~ h ts { ( thread_join h ) }
     : i ab ( txn_begin m )
-    : i _t ( tbl_insert st t @ TxnCtx { ab 0 } ( acct_row 99 99 ) )
+    : i _t ( tbl_insert st t @ TxnCtx { ab 0 } ( acct_row 99 99 ) \ i _p → v {} )
     ( txn_abort m w ab )
 
     : i rx ( txn_begin m )
@@ -179,7 +179,7 @@ $ `src/table.nu`
     : Table bank ( new_table st 2 aty )
     : i bx ( txn_begin m )
     : ~ i a 0
-    ~ < a NACC { : i _i ( tbl_insert st bank @ TxnCtx { bx 0 } ( acct_row a START ) ) = a + a 1 }
+    ~ < a NACC { : i _i ( tbl_insert st bank @ TxnCtx { bx 0 } ( acct_row a START ) \ i _p → v {} ) = a + a 1 }
     ( txn_commit m w bx )
 
     : Atomic retries ( atomic_new 0 )

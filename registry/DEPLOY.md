@@ -2,16 +2,13 @@
 
 A Cloudflare Worker (`registry/src/index.ts`) backed by **R2** (the static
 read path: `index/*.json` + `pkgs/**/*.tar.gz`) and **D1** (users, tokens,
-package ownership, versions). The NURL client (`nurlpkg install` /
-`nurlpkg publish`) drives this exact contract.
+package ownership, versions). The client is `nurlpkg`.
 
-**Status: LIVE in production at https://reg.nurl-lang.org.** It serves real
-packages today (e.g. `nq` and `md2html`, published 2026-06-20), and the
-default `nurlpkg install <name>` resolves against it. The sections below are
-the reference for *reproducing* or re-provisioning that deployment — the
-production instance is already wired.
+The production instance is https://reg.nurl-lang.org, which
+`nurlpkg install <name>` uses by default. The sections below set up an
+instance of your own.
 
-## Provisioning an instance (reference — production is already live)
+## Provisioning an instance
 
 1. **A GitHub OAuth App** (https://github.com/settings/developers → *New OAuth App*)
    - Homepage URL: `https://reg.nurl-lang.org`
@@ -51,7 +48,8 @@ The registry signs every published tarball with a project Ed25519 key
 (minisign legacy `Ed` format — a raw signature over the `.tar.gz` bytes, since
 Web Crypto lacks BLAKE2b). `nurlpkg` pins the matching **public** key and
 verifies with its pure-NURL minisign implementation, so a compromised R2/CDN
-can't substitute tarball bytes. Verification is **mandatory + fail-closed**.
+can't substitute tarball bytes. A tarball with a missing or wrong signature
+is refused.
 
 - `REG_SIGN_KEY` is the base64 32-byte Ed25519 **seed**. The pinned public key
   lives in `stdlib/ext/pkg_fetch.nu` (`__pkg_reg_pubkey`) and the keyid
@@ -60,10 +58,11 @@ can't substitute tarball bytes. Verification is **mandatory + fail-closed**.
   same key. Signing with a **different** key (self-hosted registry, local
   tests) additionally requires `REG_SIGN_KEYID` (16 hex chars): the keyid
   inside the public key your clients pin (bytes 2..10 of its base64 payload).
-  A wrong keyid makes every client reject the signature.
-- **One-time backfill** — packages published *before* signing was enabled have
-  no `.minisig`, so after the first deploy that sets `REG_SIGN_KEY`, sign them
-  all (idempotent; auth = presenting the seed itself):
+  A wrong keyid makes every client reject the signature. Clients of a
+  self-hosted registry pin its key with `$NURL_REGISTRY_PUBKEY`.
+- **Backfill** — a package published without `REG_SIGN_KEY` set has no
+  `.minisig`. This signs every such package (idempotent; it is authorised by
+  presenting the seed):
 
   ```bash
   curl -X POST https://reg.nurl-lang.org/api/v1/admin/sign-backfill \
@@ -74,24 +73,23 @@ can't substitute tarball bytes. Verification is **mandatory + fail-closed**.
   the old `.minisig` objects) **and** updating the pin in `pkg_fetch.nu` +
   `REG_SIGN_KEYID` in a client release — treat it like a CA rotation.
 
-Point `reg.nurl-lang.org` at the Worker (Workers → custom domain) and the
-read path is a cacheable CDN; the write path (`/api/v1/publish`) is the
-authenticated Worker route.
+Point the domain at the Worker (Workers → custom domain).
 
 ## Secrets — where each one lives
 
 | Secret | Home | How |
 |---|---|---|
 | `GITHUB_CLIENT_SECRET`, `TOKEN_PEPPER`, `REG_SIGN_KEY` | Cloudflare (encrypted) | `wrangler secret put` — never in repo/wrangler.jsonc |
-| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions repo secrets | used by the deploy workflow (placeholders pre-created) |
-| local dev values | `registry/.dev.vars` | gitignored (`.dev.vars.*`); keys: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `TOKEN_PEPPER`, `REGISTRY_URL`, `REG_SIGN_KEY`. `test-local.sh` writes it automatically (with a deterministic test key). |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | GitHub Actions repo secrets | used by the deploy workflow |
+| local dev values | `registry/.dev.vars` | gitignored; keys: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `TOKEN_PEPPER`, `REGISTRY_URL`, `REG_SIGN_KEY`, `REG_SIGN_KEYID`. `test-local.sh` writes it automatically (with a deterministic test key). |
 | `GITHUB_CLIENT_ID` | `wrangler.jsonc` `vars` | public, fine to commit |
 
 The `CLOUDFLARE_API_TOKEN` for CI: Cloudflare dashboard → My Profile → API
 Tokens → *Edit Cloudflare Workers* template (add R2 + D1 edit). Put it (and
-your account id) into the repo's GitHub Actions secrets; the
-`.github/workflows/registry-deploy.yml` workflow deploys on push to `main`
-that touches `registry/`.
+your account id) into the repo's GitHub Actions secrets. The
+`.github/workflows/registry-deploy.yml` workflow then applies the D1
+migrations and deploys. It is started by hand (Actions → *Deploy registry
+Worker* → Run workflow).
 
 ## Publishing flow (end users)
 
@@ -110,11 +108,10 @@ nurlpkg install
 server-side, enforces first-publisher name ownership, and treats published
 versions as immutable.
 
-## Tokens, name hygiene, rate limits (M9)
+## Tokens, name hygiene, rate limits
 
-- **Expiry.** Every token expires **90 days** after minting (pre-hardening
-  tokens were backfilled by migration `0002` to expire 90 days after it ran).
-  A 401 on a previously working setup usually means an expired token — sign
+- **Expiry.** A token from `nurlpkg login` expires **90 days** after minting.
+  A 401 on a setup that worked usually means an expired token — sign
   in again (`nurlpkg login`) to rotate. Revoke early with `nurlpkg logout
   --revoke`.
 - **Scoped tokens (CI).** `POST /api/v1/token/new` with an existing
@@ -130,25 +127,31 @@ versions as immutable.
   ```
 
   Scoped tokens can publish/yank only their listed packages and cannot mint
-  further tokens.
+  further tokens. `ttl_days` is 1–365 (default 90).
 - **Name hygiene.** New package names are rejected when they are reserved
   (toolchain/stdlib/route names: `nurl`, `nurlc`, `std`, `api`, …) or
   **lookalikes** of an existing package owned by someone else — normalised
   match (separators dropped, digit homoglyphs folded: `imag3` ≈ `image`) or
   edit distance ≤ 1 (`htttp` vs `http`). The owner of a package may publish
   near its own name (`http` → `http2`).
-- **Rate limits** (D1 fixed-window): publish 30/h per user, token mint 10/h
-  (per IP for OAuth, per user for `/token/new`), search 120/min per IP.
-  Exceeding returns 429 + `retry-after`. Defaults are overridable via
-  `RL_PUBLISH_PER_HOUR` / `RL_MINT_PER_HOUR` / `RL_SEARCH_PER_MIN` /
-  `RL_TOKEN_NEW_PER_HOUR` (used by the local test harness).
+- **Rate limits** (D1 fixed-window). Exceeding one returns 429 +
+  `retry-after`.
+
+  | Limit | Default | Variable |
+  |---|---|---|
+  | publish, per user | 30/h (60/h in `wrangler.jsonc`) | `RL_PUBLISH_PER_HOUR` |
+  | OAuth token mint, per IP | 10/h | `RL_MINT_PER_HOUR` |
+  | `/token/new`, per user | 10/h | `RL_TOKEN_NEW_PER_HOUR` |
+  | search, per IP | 120/min | `RL_SEARCH_PER_MIN` |
 
 ## Local testing (no account)
 
 `registry/test-local.sh` runs the Worker under `wrangler dev` (miniflare
 simulates R2 + D1), seeds a token into the local D1, and drives the real
 `nurlpkg` binary through a full publish → install round-trip plus
-immutability (409) and bad-token (401) rejections:
+immutability (409), bad-token (401), name and rate-limit rejections.
+`nurlpkg publish` compiles the package first, so it needs an installed
+toolchain under `~/.nurl`, or in the directory `$NURL_STDLIB` names:
 
 ```bash
 ./build.sh                 # build/nurlpkg

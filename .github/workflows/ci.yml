@@ -884,6 +884,9 @@ jobs:
         # globally unique.
         run: ./tools/check_stdlib_symbols.sh
 
+      - name: a program that speaks HTTP brings no telemetry along
+        run: python3 tools/check_plain_http.py
+
       - name: no raw call that a signal can interrupt in the library
         run: ./tools/check_restarted_calls.sh
 

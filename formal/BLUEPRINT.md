@@ -25,7 +25,7 @@ context, run from the empty store. Their statements are in §6.
 
 ```mermaid
 flowchart TD
-  subgraph CompileTime["1. Typing (A2/Typing.lean)"]
+  subgraph CompileTime["1. Typing (A2/Typing.lean, A2/Invariant.lean)"]
     Prog["ProgOK P, StmtT P (empty context) s"]
     Summary["kill, Eff.kills, CallT, CapsOK"]
     Prog --- Summary
@@ -41,7 +41,7 @@ flowchart TD
 
   subgraph CoreEngine["3. The invariant (Invariant.lean, Preservation.lean, Progress.lean)"]
     Pres["A2.preservation: a step keeps StmtT and Inv"]
-    ProgThm["A2.progress': typed and Inv, then finished or a step applies"]
+    ProgThm["A2.progress': typed and Inv, then finished, waiting for a lock or a channel, or a step applies"]
     Cover["Covers m': every allocated address lies in an owned tree or a live block's payload"]
     Unwind["A2.panic_unwind: the unwinding keeps the invariant"]
   end
@@ -120,8 +120,8 @@ flowchart BT
   DropSlot["Frees & DropSlot<br/>(A2/Semantics.lean)"]
   Step["Step, Steps, Stuck<br/>(A2/Semantics.lean)"]
   Kill["kill, exitScope, derive<br/>(A2/Typing.lean)"]
-  CallT["CallT & FnOK<br/>(A2/Typing.lean)"]
-  StmtT["RhsT & StmtT<br/>(A2/Typing.lean)"]
+  CallT["CallT (A2/Typing.lean)<br/>FnOK (A2/Invariant.lean)"]
+  StmtT["RhsT (A2/Typing.lean)<br/>StmtT (A2/Invariant.lean)"]
   HeapOK["HeapOK<br/>(A2/Invariant.lean)"]
   Covers["Covers<br/>(A2/Invariant.lean)"]
   Inv["Inv m Γ F s<br/>(A2/Invariant.lean)"]

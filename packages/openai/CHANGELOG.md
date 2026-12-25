@@ -2,6 +2,13 @@
 
 All notable changes to this package are documented here.
 
+## [0.2.1] — 2026-12-23
+
+### Performance
+
+- **A streamed event that comes in many pieces is searched for its end once**
+  (AGORA-1426), not from its start after every piece.
+
 ## [0.2.0] — 2026-12-18
 
 Requires NURL 0.100.0.

@@ -592,6 +592,23 @@ $ `stdlib/std/arc.nu`
     ^ oids
 }
 
+// NotificationResponse.
+: PgNote {
+    String channel
+    String payload
+    i pid  // of the server process that sent it
+}
+
+@ pgw_notification ( Vec u ) buf i off i end → ?PgNote {
+    : ( Slice u ) b ( slice_from_vec [u] buf )
+    ? < - end off 6 { ^ @ ?PgNote { F } } {}
+    : i name ( __pgw_cstr_end b + off 4 end )
+    ? >= name - end 1 { ^ @ ?PgNote { F } } {}
+    : i text ( __pgw_cstr_end b + name 1 end )
+    ? != text - end 1 { ^ @ ?PgNote { F } } {}
+    ^ @ ?PgNote { T @ PgNote { ( __pgw_str b + off 4 name ) ( __pgw_str b + name 1 text ) ( pgw_i32 b off ) } }
+}
+
 // ── the answer to one request ─────────────────────────────────────
 // What the backend says between a request and its ReadyForQuery, folded
 // as it arrives. rc: 0 ok, 3 the server reported an error (`err`), 1 the

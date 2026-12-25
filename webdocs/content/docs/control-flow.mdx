@@ -94,7 +94,7 @@ $ `stdlib/core/vec.nu`
 
 ## Defer: `;`
 
-`; { body }` runs the body when the enclosing function returns, however it returns: at the end of the body, through `^`, or through `\` (see [Error handling](./error-handling.mdx)). Several defers run in reverse order. A defer runs only if its `;` statement was reached, and a defer in a loop body runs once, not once per iteration.
+`; { body }` runs the body when the enclosing function returns, however it returns: at the end of the body, through `^`, or through `\` (see [Error handling](./error-handling.mdx)). Several defers run in reverse order. A defer runs only if its `;` statement was reached, and a defer in a loop body runs once, not once per iteration. A panic that leaves the function does not run its defers.
 
 ```nurl
 @ step i k → v {

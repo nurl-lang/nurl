@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.3] — 2026-12-23
+
+### Performance
+
+- **Folding a test binary in takes time in proportion to the binary**
+  (AGORA-1426). Each branch and function searched all those of its file so
+  far.
+
 ## [0.3.2] — 2026-11-20
 
 ### Fixed

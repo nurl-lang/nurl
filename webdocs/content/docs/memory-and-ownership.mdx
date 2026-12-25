@@ -79,7 +79,7 @@ Nothing, in safe code. The compiler releases `String`, `Vec`, owning structs and
 
 Release functions such as `string_free`, `vec_free` or `file_close` remain for releasing a value early, before its scope ends. `nurlc --lint` reports one that sits where the scope ends anyway (`[redundant-free]`).
 
-Memory managed by hand exists only inside `unsafe` functions: raw allocations from `nurl_alloc` behind a `*T` pointer (released with `nurl_free`), and values given up with `( mem_forget x )`. See [spec §3.3d](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33d-unsafe--the-raw-memory-boundary-grammar-v28).
+Memory managed by hand exists only inside `unsafe` functions: raw allocations from `nurl_alloc` behind a `*T` pointer (released with `nurl_free`), and values given up with `( mem_forget x )`. See [spec §3.3d](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33d-unsafe--the-raw-memory-boundary).
 
 ## Views
 
@@ -113,7 +113,7 @@ The borrow checker runs on every compile; `--no-borrowck` turns it off, is depre
 [`docs/MEMORY.md` §5](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md#5-summary-of-checks) lists every check and the section that explains it. Each diagnostic names the rule and a change that satisfies it.
 
 <Callout type="info" title="The guarantee">
-Every program the compiler accepts, outside the bodies of `unsafe` functions and its `unsafe` assertions, is memory-safe and leak-free: no use after free, no double free, no read through a dangling view, no out-of-bounds access, no data race, and everything it allocated is released, on the panic path as on the normal one. [`formal/CLAIM.md`](https://github.com/nurl-lang/nurl/blob/main/formal/CLAIM.md) states which parts of this are proven in Lean 4 and under which hypotheses; [Formal verification](./formal-verification.mdx) shows the proof.
+Every program the compiler accepts, outside the bodies of `unsafe` functions and its `unsafe` assertions, is memory-safe and leak-free: no use after free, no double free, no read through a dangling view, no out-of-bounds access, no data race, and everything it allocated is released, on the panic path as on the normal one. Exceptions are the open soundness holes: accepted programs that break it, listed in [`docs/LIMITATIONS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/LIMITATIONS.md#soundness). [`formal/CLAIM.md`](https://github.com/nurl-lang/nurl/blob/main/formal/CLAIM.md) states which parts of this are proven in Lean 4 and under which hypotheses; [Formal verification](./formal-verification.mdx) has a browser of the proof.
 </Callout>
 
 ## Threads

@@ -1,11 +1,11 @@
 // packages/nurldb/src/table.nu — rows of a table, through transactions.
 //
-//   ( tbl_insert st t x row )              → i    the new version's TID
+//   ( tbl_insert st t x row full )         → i    the new version's TID
 //   ( tbl_scan st tm snap t f )            → v    f gets (tid, row) for each
 //                                                  version the snapshot sees;
 //                                                  F from f stops the scan
 //   ( tbl_fetch st tm snap t tid )         → ?( Vec Value )
-//   ( tbl_update st tm x snap t tid row )  → i    the new version's TID, or
+//   ( tbl_update st tm x snap t tid row full ) → i  the new version's TID, or
 //                                                  -1: not there to update
 //   ( tbl_delete st tm x snap t tid )      → b    F: not there to delete
 //
@@ -31,6 +31,8 @@ $ `stdlib/std/thread.nu`
 $ `stdlib/std/atomic.nu`
 $ `stdlib/std/arc.nu`
 $ `stdlib/std/panic.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/set.nu`
 $ `page.nu`
 $ `bufpool.nu`
 $ `heap.nu`
@@ -38,13 +40,41 @@ $ `ovf.nu`
 $ `txn.nu`
 $ `value.nu`
 
+// Where the next page for inserts comes from: pages that dead versions left
+// with room, each here once, then the chain's end, which grows.
+: Space {
+    i end
+    ( Vec i ) pages
+    ( Set i ) listed
+}
+
+// Dead versions a statement does not come across again are looked for as the
+// table grows: tbl_sweep looks at the chain's pages in turn, from `hand` on. A
+// round that met none, with none made since it began, is the last until some
+// transaction deletes, replaces or rolls back.
+: Sweep {
+    i hand
+    i began  // `__gone` when the round began
+    b met
+    b idle
+}
+
+// Pages looked at each time inserts need another page.
+: i SWEEP_PAGES 2
+
+// A page goes on that list with this many bytes free.
+: i ROOMY 2048
+
 // A table as the storage layer knows it: its pages and its row shape.
 // Shared by every thread working on the table.
 : TableImpl {
     i id
     i root  // the first heap page
     Atomic last  // the page inserts go to
-    ( Locked i ) grow  // the same, held while the chain grows by a page
+    ( Locked Space ) space
+    Mutex pruning  // held while dead versions are taken out (db.nu's db_prune)
+    Atomic claims  // versions deleted or replaced so far
+    ( Locked Sweep ) sweep
     ( Vec i ) types  // column types, for decoding
 }
 
@@ -55,7 +85,7 @@ $ `value.nu`
 @ Table_drop sink Table t → v {}
 
 @ table_new i id i root i last ( Vec i ) types → Table {
-    ^ @ Table { ( arc_new [TableImpl] @ TableImpl { id root ( atomic_new last ) ( locked_new [i] last ) types } ) }
+    ^ @ Table { ( arc_new [TableImpl] @ TableImpl { id root ( atomic_new last ) ( locked_new [Space] @ Space { last ( vec_new [i] ) ( set_new [i] ) } ) ( mutex_new ) ( atomic_new 0 ) ( locked_new [Sweep] @ Sweep { root -1 F F } ) types } ) }
 }
 
 @ table_id Table t → i { ^ . ( arc_get [TableImpl] . t a ) id }
@@ -75,7 +105,9 @@ $ `value.nu`
 : i CLAIM_MINE 1
 : i CLAIM_GONE 2
 
-@ tbl_insert Store st Table tb TxnCtx x ( Vec Value ) row → i {
+// Insert `row`. `full` is called at most once, with the page inserts went to
+// when the row does not fit there: it may take that page's dead versions out.
+@ tbl_insert Store st Table tb TxnCtx x ( Vec Value ) row ( @ v i ) full → i {
     : TableImpl t ( arc_get [TableImpl] . tb a )
     // Long TEXT values out of line first (ovf.nu): what is left of a row
     // is larger than a page only with hundreds of columns.
@@ -83,6 +115,7 @@ $ `value.nu`
     : ( Vec u ) tup ( tuple_build_ext . x xid . x cid row ext )
     : ( Slice u ) tv ( slice_from_vec [u] tup )
     ? > ( slice_len [u] tv ) - - PAGE_SIZE HP_SLOTS 8 { ( panic `nurldb: a row larger than a page` ) } {}
+    : ~ b asked F
     ~ T {
         : i pid ( atomic_load . t last )
         {
@@ -90,26 +123,59 @@ $ `value.nu`
             : i slot ( heap_put st pw tv )
             ? >= slot 0 { ^ ( tid_of pid slot ) } {}
         }
-        // Full: grow the chain (unless another thread just did).
-        ( locked_update [i] . t grow \ inout i last → v {
-            ? == last pid {
-                : PageWrite np ( heap_new_page st )
-                : i npid ( page_write_pid np )
-                {
-                    : PageWrite old ( pool_write . st pool pid )
-                    ( heap_link st old npid )
-                }
-                = last npid
-                ( atomic_store . t last npid )
-            } {}
-        } )
+        ? asked { ( __next_page st t pid ) } { = asked T ( full pid ) }
     }
 }
+
+@ __pid_hash i x → i { ^ ( hash_int x ) }
+
+// Page `pid` is full: give inserts another, unless another thread just did.
+@ __next_page Store st TableImpl t i pid → v {
+    ( locked_update [Space] . t space \ inout Space s → v {
+        ? != ( atomic_load . t last ) pid { ^ } {}
+        ?? ( vec_pop [i] . s pages ) {
+            T p → {
+                : b _r ( set_remove [i] . s listed p \ i x → i { ^ ( __pid_hash x ) } \ i a i b → b { ^ == a b } )
+                ( atomic_store . t last p )
+                ^
+            }
+            F → {}
+        }
+        : PageWrite np ( heap_new_page st )
+        : i npid ( page_write_pid np )
+        {
+            : PageWrite old ( pool_write . st pool . s end )
+            ( heap_link st old npid )
+        }
+        = . s end npid
+        ( atomic_store . t last npid )
+    } )
+}
+
+// Dead versions were taken out of page `pid`, and it has `room` bytes free.
+@ tbl_has_room Table tb i pid i room → v {
+    : TableImpl t ( arc_get [TableImpl] . tb a )
+    ? < room ROOMY { ^ } {}
+    ( locked_update [Space] . t space \ inout Space s → v {
+        ? == ( atomic_load . t last ) pid { ^ } {}
+        ? ( set_add [i] . s listed pid \ i x → i { ^ ( __pid_hash x ) } \ i a i b → b { ^ == a b } ) { ( vec_push [i] . s pages pid ) } {}
+    } )
+}
+
+// Run `f` while no other thread takes versions out of the table.
+@ tbl_pruning Table tb ( @ v ) f → v { ( mutex_with . ( arc_get [TableImpl] . tb a ) pruning f ) }
 
 // The versions of page `pid` of `t` that `snap` sees, appended to `rows`
 // (their TIDs to `tids`): the page's latch is let go before this returns.
 // The next page of the chain comes back (NO_PAGE at its end).
 @ tbl_page_rows Store st TxnMgr tm Snapshot snap Table tb i pid inout ( Vec ( Vec Value ) ) rows inout ( Vec i ) tids → i {
+    : ~ ( Vec i ) dead ( vec_new [i] )
+    ^ ( __page_rows st tm snap tb pid rows tids 0 dead )
+}
+
+// The same, and with a `horizon` other than 0 the TIDs of the versions no
+// snapshot sees, appended to `dead`.
+@ __page_rows Store st TxnMgr tm Snapshot snap Table tb i pid inout ( Vec ( Vec Value ) ) rows inout ( Vec i ) tids i horizon inout ( Vec i ) dead → i {
     : TableImpl t ( arc_get [TableImpl] . tb a )
     : PageRead pr ( pool_read . st pool pid )
     : ( Slice u ) p ( page_bytes pr )
@@ -121,11 +187,65 @@ $ `value.nu`
             ? ( tuple_visible tm snap tup ) {
                 ( vec_push [i] tids ( tid_of pid k ) )
                 ( vec_push [( Vec Value )] rows ( tuple_row_full st tup . t types ) )
-            } {}
+            } { ? & != horizon 0 ( tuple_dead tm horizon tup ) { ( vec_push [i] dead ( tid_of pid k ) ) } {} }
         } {}
         = k + k 1
     }
     ^ ( pg_next p )
+}
+
+// What page `pid` holds for db.nu's db_prune.
+: PageLook {
+    ( Vec i ) dead  // the versions no snapshot sees
+    b dying  // some that a snapshot may still see are deleted
+    i next
+}
+
+@ tbl_look Store st TxnMgr tm i pid i horizon → PageLook {
+    : ( Vec i ) dead ( vec_new [i] )
+    : ~ b dying F
+    : PageRead pr ( pool_read . st pool pid )
+    : ( Slice u ) p ( page_bytes pr )
+    : i ns ( hp_nslots p )
+    : ~ i k 0
+    ~ < k ns {
+        : ( Slice u ) tup ( hp_tuple p k )
+        ? > ( slice_len [u] tup ) 0 {
+            ? ( tuple_dead tm horizon tup ) { ( vec_push [i] dead ( tid_of pid k ) ) } {
+                ? != ( th_xmax tup ) 0 { ? != ( clog_get tm ( th_xmax tup ) ) XS_ABORTED { = dying T } {} } {}
+            }
+        } {}
+        = k + k 1
+    }
+    ^ @ PageLook { dead dying ( pg_next p ) }
+}
+
+@ __gone TxnMgr tm TableImpl t → i { ^ + ( atomic_load . t claims ) ( txn_aborts tm ) }
+
+// The dead versions of the next SWEEP_PAGES pages of the round, none when the
+// last round left nothing to look for.
+@ tbl_sweep Store st TxnMgr tm Table tb i horizon → ( Vec i ) {
+    : TableImpl t ( arc_get [TableImpl] . tb a )
+    ^ ( locked_apply [Sweep ( Vec i )] . t sweep \ inout Sweep s → ( Vec i ) {
+        : ( Vec i ) out ( vec_new [i] )
+        : i now ( __gone tm t )
+        ? & . s idle == now . s began { ^ out } {}
+        : ~ i k 0
+        ~ < k SWEEP_PAGES {
+            ? == . s hand . t root {
+                = . s idle & ! . s met == now . s began
+                = . s began now
+                = . s met F
+                ? . s idle { ^ out } {}
+            } {}
+            : PageLook l ( tbl_look st tm . s hand horizon )
+            ? | . l dying > ( vec_len [i] . l dead ) 0 { = . s met T } {}
+            ( vec_append [i] out . l dead )
+            = . s hand ? == . l next NO_PAGE . t root . l next
+            = k + k 1
+        }
+        ^ out
+    } )
 }
 
 // Every page of the chain, in order (a parallel scan deals them out).
@@ -144,28 +264,18 @@ $ `value.nu`
 
 // Call `f` with each version of `t` that `snap` sees, page by page.
 @ tbl_scan Store st TxnMgr tm Snapshot snap Table tb ( @ b i ( Vec Value ) ) f → v {
-    : TableImpl t ( arc_get [TableImpl] . tb a )
-    : ~ i pid . t root
+    : ~ ( Vec i ) dead ( vec_new [i] )
+    ( tbl_scan_dead st tm snap tb 0 dead f )
+}
+
+// The same, with the TIDs of the versions no snapshot sees (`horizon`, 0: do
+// not look) appended to `dead`.
+@ tbl_scan_dead Store st TxnMgr tm Snapshot snap Table tb i horizon inout ( Vec i ) dead ( @ b i ( Vec Value ) ) f → v {
+    : ~ i pid ( table_root tb )
     ~ != pid NO_PAGE {
-        : ( Vec i ) tids ( vec_new [i] )
-        : ( Vec ( Vec Value ) ) rows ( vec_new [( Vec Value )] )
-        {
-            : PageRead pr ( pool_read . st pool pid )
-            : ( Slice u ) p ( page_bytes pr )
-            : i ns ( hp_nslots p )
-            : ~ i k 0
-            ~ < k ns {
-                : ( Slice u ) tup ( hp_tuple p k )
-                ? > ( slice_len [u] tup ) 0 {
-                    ? ( tuple_visible tm snap tup ) {
-                        ( vec_push [i] tids ( tid_of pid k ) )
-                        ( vec_push [( Vec Value )] rows ( tuple_row_full st tup . t types ) )
-                    } {}
-                } {}
-                = k + k 1
-            }
-            = pid ( pg_next p )
-        }
+        : ~ ( Vec i ) tids ( vec_new [i] )
+        : ~ ( Vec ( Vec Value ) ) rows ( vec_new [( Vec Value )] )
+        = pid ( __page_rows st tm snap tb pid rows tids horizon dead )
         : i n ( vec_len [i] tids )
         : ~ i k 0
         ~ < k n {
@@ -211,11 +321,20 @@ $ `value.nu`
 
 // The row at `tid` if `snap` sees that version.
 @ tbl_fetch Store st TxnMgr tm Snapshot snap Table tb i tid → ?( Vec Value ) {
+    : ~ ( Vec i ) dead ( vec_new [i] )
+    ^ ( tbl_fetch_dead st tm snap tb tid 0 dead )
+}
+
+// The same; `tid` goes on `dead` when no snapshot sees the version (`horizon`,
+// 0: do not look).
+@ tbl_fetch_dead Store st TxnMgr tm Snapshot snap Table tb i tid i horizon inout ( Vec i ) dead → ?( Vec Value ) {
     : TableImpl t ( arc_get [TableImpl] . tb a )
     : PageRead pr ( pool_read . st pool ( tid_pid tid ) )
     : ( Slice u ) tup ( hp_tuple ( page_bytes pr ) ( tid_slot tid ) )
-    ? | == ( slice_len [u] tup ) 0 ! ( tuple_visible tm snap tup ) { ^ @ ?( Vec Value ) { F } } {}
-    ^ @ ?( Vec Value ) { T ( tuple_row_full st tup . t types ) }
+    ? == ( slice_len [u] tup ) 0 { ^ @ ?( Vec Value ) { F } } {}
+    ? ( tuple_visible tm snap tup ) { ^ @ ?( Vec Value ) { T ( tuple_row_full st tup . t types ) } } {}
+    ? & != horizon 0 ( tuple_dead tm horizon tup ) { ( vec_push [i] dead tid ) } {}
+    ^ @ ?( Vec Value ) { F }
 }
 
 @ abort_serialization → v {
@@ -230,7 +349,7 @@ $ `value.nu`
 // when this statement's own transaction already did, or CLAIM_GONE when the
 // version is not there. Waits out a running claimant; panics on a
 // conflict that snapshot isolation cannot resolve.
-@ tbl_claim Store st TxnMgr tm TxnCtx x Snapshot snap i tid → i {
+@ tbl_claim Store st TxnMgr tm TxnCtx x Snapshot snap Table tb i tid → i {
     ~ T {
         : ~ i holder 0
         {
@@ -243,6 +362,7 @@ $ `value.nu`
             : i st0 ? == xmax 0 XS_ABORTED ( clog_get tm xmax )
             ? == st0 XS_ABORTED {
                 ( heap_set_x st pw ( tid_slot tid ) . x xid . x cid 0 )
+                ( atomic_add . ( arc_get [TableImpl] . tb a ) claims 1 )
                 ^ CLAIM_OK
             } {}
             ? == st0 XS_COMMITTED {
@@ -258,13 +378,13 @@ $ `value.nu`
 }
 
 @ tbl_delete Store st TxnMgr tm TxnCtx x Snapshot snap Table t i tid → b {
-    ^ == ( tbl_claim st tm x snap tid ) CLAIM_OK
+    ^ == ( tbl_claim st tm x snap t tid ) CLAIM_OK
 }
 
 // Replace the row at `tid` with `row`: the old version claimed, a new one
-// inserted. CLAIM_MINE (this statement already replaced it — reached again
+// inserted (`full` as for tbl_insert). CLAIM_MINE (this statement already replaced it — reached again
 // through an index, say) and CLAIM_GONE leave it be: -1.
-@ tbl_update Store st TxnMgr tm TxnCtx x Snapshot snap Table t i tid ( Vec Value ) row → i {
-    ? != ( tbl_claim st tm x snap tid ) CLAIM_OK { ^ -1 } {}
-    ^ ( tbl_insert st t x row )
+@ tbl_update Store st TxnMgr tm TxnCtx x Snapshot snap Table t i tid ( Vec Value ) row ( @ v i ) full → i {
+    ? != ( tbl_claim st tm x snap t tid ) CLAIM_OK { ^ -1 } {}
+    ^ ( tbl_insert st t x row full )
 }

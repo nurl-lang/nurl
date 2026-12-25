@@ -137,24 +137,20 @@ $ `stdlib/std/thread.nu`
     ~ < k n { ( vec_push [u] a ?? ( vec_get [u] b k ) { T x → x F _ → # u 0 } ) = k + k 1 }
 }
 
-// Read exactly one full reply from the socket. Reads more bytes whenever the
-// buffered prefix is an incomplete RESP value, then drops the consumed bytes.
+// Read exactly one full reply from the socket: more bytes while the buffered
+// prefix is an incomplete RESP value (resp_scan goes over each byte once), then
+// one parse, and the consumed bytes are dropped.
 @ __r_read_reply inout RedisConnImpl c → !RedisReply RedisErr {
-    : ~ b spin T
-    ~ spin {
-        : RespParse p ( resp_parse . c rxbuf 0 )
-        ? == . p status 0 {
-            : i consumed . p consumed
-            : i have ( vec_len [u] . c rxbuf )
-            : ( Vec u ) rest ( bytes_slice . c rxbuf consumed have )
-            = . c rxbuf rest
-            ^ @ !RedisReply RedisErr { T . p reply }  // the reply leaves the parse result
-        } {}
-        ? == . p status 2 { ^ @ !RedisReply RedisErr { F # RedisErr RedisProtocol } } {}
-        // incomplete: the partial arena goes with `p`; pull more bytes
+    : ~ RespScan at ( resp_scan_new 0 )
+    : ~ i st ( resp_scan at . c rxbuf )
+    ~ == st 1 {
         ? == ( __r_fill c ) 0 { ^ @ !RedisReply RedisErr { F # RedisErr RedisIo } } {}
+        = st ( resp_scan at . c rxbuf )
     }
-    ^ @ !RedisReply RedisErr { F # RedisErr RedisIo }
+    : RespParse p ( resp_parse . c rxbuf 0 )
+    ? | != st 0 != . p status 0 { ^ @ !RedisReply RedisErr { F # RedisErr RedisProtocol } } {}
+    = . c rxbuf ( bytes_slice . c rxbuf . p consumed ( vec_len [u] . c rxbuf ) )
+    ^ @ !RedisReply RedisErr { T . p reply }  // the reply leaves the parse result
 }
 
 // ── command round-trip ─────────────────────────────────────────────

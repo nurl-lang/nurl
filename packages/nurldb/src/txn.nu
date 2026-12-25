@@ -12,6 +12,8 @@
 //   ( txn_begin m )                     → Txn
 //   ( txn_snapshot m x cid )            → Snapshot
 //   ( tuple_visible m s tuple )         → b
+//   ( txn_horizon m )                   → i
+//   ( tuple_dead m horizon tuple )      → b    no snapshot sees it any more
 //   ( txn_commit m wal x )              → v    durable before it returns
 //   ( txn_finish_readonly m x )         → v    one that wrote nothing
 //   ( txn_abort m wal x )               → v
@@ -45,6 +47,8 @@ $ `stdlib/std/atomic.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/rwlock.nu`
 $ `stdlib/std/panic.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/set.nu`
 $ `wal.nu`
 $ `logrec.nu`
 $ `heap.nu`
@@ -68,9 +72,13 @@ $ `heap.nu`
     ( Vec i ) active  // ids in [xmin, xmax) still running then
 }
 
+// Of the transactions running, `active` holds the ids and `lows`, at the same
+// place, the lowest id that each may still find running: its own, or what its
+// snapshot says (Snapshot.xmin).
 : TxnState {
     i next
     ( Vec i ) active
+    ( Vec i ) lows
 }
 
 : LockEntry {
@@ -80,7 +88,16 @@ $ `heap.nu`
     b granted
 }
 
-: LockTable { ( Vec LockEntry ) entries }
+// The requests for each resource in the order they came, and by transaction
+// the resources it has asked for and the one request it waits on: taking or
+// releasing a lock looks at its own queue, however many locks there are.
+: LockTable {
+    ( Vec ( Vec LockEntry ) ) queues
+    ( HashMap i i ) place  // resource → its queue's place in `queues`
+    ( Vec i ) free  // the places no resource has
+    ( HashMap i ( Vec i ) ) asked
+    ( HashMap i i ) waits  // transaction → the resource
+}
 
 : TxnMgrImpl {
     ( Locked TxnState ) state
@@ -105,9 +122,9 @@ $ `heap.nu`
     ? < ( vec_len [u] c ) + XID_BOOT 1 { : b _r ( vec_resize_zeroed [u] c + XID_BOOT 1 ) } {}
     ( vec_put [u] c XID_BOOT # u XS_COMMITTED )
     ^ @ TxnMgr { ( arc_new [TxnMgrImpl] @ TxnMgrImpl {
-            ( locked_new [TxnState] @ TxnState { next ( vec_new [i] ) } )
+            ( locked_new [TxnState] @ TxnState { next ( vec_new [i] ) ( vec_new [i] ) } )
             ( rw_new [( Vec u )] c )
-            ( locked_new [LockTable] @ LockTable { ( vec_new [LockEntry] ) } )
+            ( locked_new [LockTable] @ LockTable { ( vec_new [( Vec LockEntry )] ) ( map_new [i i] ) ( vec_new [i] ) ( map_new [i ( Vec i )] ) ( map_new [i i] ) } )
             ( atomic_new 0 ) ( atomic_new 0 ) ( atomic_new 0 )
         } ) }
 }
@@ -152,6 +169,7 @@ $ `heap.nu`
         : i id . s next
         = . s next + id 1
         ( vec_push [i] . s active id )
+        ( vec_push [i] . s lows id )
         ^ id
     } )
     : b _g ( lock_acquire m xid - 0 xid LK_X )
@@ -165,22 +183,37 @@ $ `heap.nu`
         : ( Vec i ) act ( vec_clone [i] . s active )
         : ~ i lo . s next
         ~ a act { ? < a lo { = lo a } {} }
+        : i me ( __active_at s xid )
+        ? & >= me 0 < lo ( vec_at [i] . s lows me ) { ( vec_put [i] . s lows me lo ) } {}
         ^ @ Snapshot { xid cid lo . s next act }
     } )
 }
 
+@ __active_at TxnState s i xid → i {
+    : ~ i k 0
+    ~ a . s active { ? == a xid { ^ k } {} = k + k 1 }
+    ^ -1
+}
+
 @ __active_remove TxnMgr m i xid → v {
     ( locked_update [TxnState] . ( arc_get [TxnMgrImpl] . m a ) state \ inout TxnState s → v {
-        : i n ( vec_len [i] . s active )
-        : ~ i k 0
-        ~ < k n {
-            ? == ( vec_at [i] . s active k ) xid {
-                ( vec_put [i] . s active k ( vec_at [i] . s active - n 1 ) )
-                : ?i _p ( vec_pop [i] . s active )
-                ^
-            } {}
-            = k + k 1
-        }
+        : i k ( __active_at s xid )
+        ? < k 0 { ^ } {}
+        : i last - ( vec_len [i] . s active ) 1
+        ( vec_put [i] . s active k ( vec_at [i] . s active last ) )
+        ( vec_put [i] . s lows k ( vec_at [i] . s lows last ) )
+        : ?i _p ( vec_pop [i] . s active )
+        : ?i _q ( vec_pop [i] . s lows )
+    } )
+}
+
+// Every snapshot in use, and every one still to be taken, counts the
+// transactions below this id as finished.
+@ txn_horizon TxnMgr m → i {
+    ^ ( locked_apply [TxnState i] . ( arc_get [TxnMgrImpl] . m a ) state \ inout TxnState s → i {
+        : ~ i lo . s next
+        ~ a . s lows { ? < a lo { = lo a } {} }
+        ^ lo
     } )
 }
 
@@ -248,67 +281,153 @@ $ `heap.nu`
     ^ ! ( snap_committed m s xmax )
 }
 
+// Is the version `t` one that no snapshot sees, now or later? Its maker
+// aborted, or the transaction that deleted it committed and is below `horizon`
+// (txn_horizon).
+@ tuple_dead TxnMgr m i horizon ( Slice u ) t → b {
+    : i xmax ( th_xmax t )
+    ? & != xmax 0 < xmax horizon { ? == ( clog_get m xmax ) XS_COMMITTED { ^ T } {} } {}
+    ^ == ( clog_get m ( th_xmin t ) ) XS_ABORTED
+}
+
 // ── the lock manager ───────────────────────────────────────────────────
 
 @ __lk_compat i a i b → b { ^ & == a LK_S == b LK_S }
 
-// The transactions `txn`'s waiting request on `res` (mode `mode`) waits
-// for: holders it is incompatible with, and incompatible requests queued
-// ahead of it.
-@ __lk_blockers LockTable t i txn i res i mode → ( Vec i ) {
-    : ( Vec i ) out ( vec_new [i] )
-    : ( Vec LockEntry ) es . t entries
-    ~ e es {
-        ? & == . e res res != . e txn txn {
-            ? ! ( __lk_compat . e mode mode ) { ( vec_push [i] out . e txn ) } {}
-        } {}
-    }
-    ^ out
+@ __lk_hash i x → i { ^ ( hash_int ^^ x >> x 32 ) }
+
+@ __lk_get ( HashMap i i ) m i k → i {
+    ^ ?? ( map_get [i i] m k \ i x → i { ^ ( __lk_hash x ) } \ i a i b → b { ^ == a b } ) { T v → v F → -1 }
 }
 
-// What `txn` is waiting for (its one ungranted request), or -1 res.
-@ __lk_waiting LockTable t i txn → LockEntry {
-    : ( Vec LockEntry ) es . t entries
-    ~ e es { ? & == . e txn txn ! . e granted { ^ @ LockEntry { . e res . e txn . e mode F } } {} }
-    ^ @ LockEntry { 0 -1 0 F }
+@ __lk_put ( HashMap i i ) m i k i v → v { : ?i _o ( map_set [i i] m k v \ i x → i { ^ ( __lk_hash x ) } \ i a i b → b { ^ == a b } ) }
+
+@ __lk_del ( HashMap i i ) m i k → v { : ?i _o ( map_remove [i i] m k \ i x → i { ^ ( __lk_hash x ) } \ i a i b → b { ^ == a b } ) }
+
+@ __lk_queue LockTable t i at → ( Vec LockEntry ) { ^ ( vec_at [( Vec LockEntry )] . t queues at ) }
+
+// The place of the queue of `res`, an empty one when it has none yet.
+@ __lk_open LockTable t i res → i {
+    : i at ( __lk_get . t place res )
+    ? >= at 0 { ^ at } {}
+    : ~ i new ?? ( vec_pop [i] . t free ) { T k → k F → -1 }
+    ? < new 0 {
+        = new ( vec_len [( Vec LockEntry )] . t queues )
+        ( vec_push [( Vec LockEntry )] . t queues ( vec_new [LockEntry] ) )
+    } {}
+    ( __lk_put . t place res new )
+    ^ new
+}
+
+@ __lk_asked LockTable t i txn → ?( Vec i ) {
+    ^ ( map_get [i ( Vec i )] . t asked txn \ i x → i { ^ ( __lk_hash x ) } \ i a i b → b { ^ == a b } )
+}
+
+// Whether something stands in the way of the request at place `k` of a queue: a
+// holder, or a request that came before it (first come, first served), of
+// another transaction and in a mode that conflicts. Each such transaction is
+// put on `who` when `all`; else the first settles it.
+@ __lk_blocked ( Vec LockEntry ) q i k b all ( Vec i ) who → b {
+    : LockEntry me ( vec_at [LockEntry] q k )
+    : ~ b any F
+    : ~ i j 0
+    ~ < j ( vec_len [LockEntry] q ) {
+        : LockEntry e ( vec_at [LockEntry] q j )
+        ? & & != . e txn . me txn | . e granted < j k ! ( __lk_compat . e mode . me mode ) {
+            ? ! all { ^ T } {}
+            = any T
+            ( vec_push [i] who . e txn )
+        } {}
+        = j + j 1
+    }
+    ^ any
+}
+
+// The place of `txn`'s request in a queue that is not granted, or -1.
+@ __lk_place ( Vec LockEntry ) q i txn → i {
+    : ~ i k 0
+    ~ < k ( vec_len [LockEntry] q ) {
+        : LockEntry e ( vec_at [LockEntry] q k )
+        ? & == . e txn txn ! . e granted { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
 }
 
 // Would `start` waiting close a cycle in the waits-for graph?
 @ __lk_cycle LockTable t i start → b {
-    : ( Vec i ) seen ( vec_new [i] )
+    : ( Set i ) seen ( set_new [i] )
     : ( Vec i ) todo ( vec_new [i] )
     ( vec_push [i] todo start )
     ~ > ( vec_len [i] todo ) 0 {
         : i cur ?? ( vec_pop [i] todo ) { T c → c F → -1 }
-        : LockEntry w ( __lk_waiting t cur )
-        ? >= . w txn 0 {
-            : ( Vec i ) bl ( __lk_blockers t cur . w res . w mode )
-            ~ who bl {
-                ? == who start { ^ T } {}
-                : ~ b known F
-                ~ sn seen { ? == sn who { = known T } {} }
-                ? ! known { ( vec_push [i] seen who ) ( vec_push [i] todo who ) } {}
+        : i res ( __lk_get . t waits cur )
+        ? != res -1 {
+            : ( Vec i ) who ( vec_new [i] )
+            : ( Vec LockEntry ) q ( __lk_queue t ( __lk_get . t place res ) )
+            : i k ( __lk_place q cur )
+            ? >= k 0 { : b _b ( __lk_blocked q k T who ) } {}
+            ~ w who {
+                ? == w start { ^ T } {}
+                ? ( set_add [i] seen w \ i x → i { ^ ( __lk_hash x ) } \ i a i b → b { ^ == a b } ) { ( vec_push [i] todo w ) } {}
             }
         } {}
     }
     ^ F
 }
 
-// Can `txn`'s request at index `k` be granted now?
-@ __lk_grantable LockTable t i k → b {
-    : LockEntry me ( vec_at [LockEntry] . t entries k )
-    : ~ i j 0
-    ~ < j ( vec_len [LockEntry] . t entries ) {
-        : LockEntry e ( vec_at [LockEntry] . t entries j )
-        ? & == . e res . me res != . e txn . me txn {
-            // a holder, or a waiter queued ahead (first come, first served)
-            ? | . e granted < j k {
-                ? ! ( __lk_compat . e mode . me mode ) { ^ F } {}
-            } {}
+// One look at the request of `txn` for `res`: made if it has none yet. 1: it
+// holds the lock, 0: waiting for it would deadlock (the request is withdrawn),
+// none: it waits.
+@ __lk_step LockTable t i txn i res i mode → ?i {
+    : i at ( __lk_open t res )
+    // Already held as strongly: nothing to do.
+    : ( Vec LockEntry ) held ( __lk_queue t at )
+    ~ e held { ? & & == . e txn txn . e granted >= . e mode mode { ^ @ ?i { T 1 } } {} }
+    : ~ i mine ( __lk_place ( __lk_queue t at ) txn )
+    : b first < mine 0
+    ? first {
+        = mine ( vec_len [LockEntry] ( __lk_queue t at ) )
+        ( vec_push [LockEntry] ( __lk_queue t at ) @ LockEntry { res txn mode F } )
+        ( __lk_note t txn res )
+    } {}
+    ? ! ( __lk_blocked ( __lk_queue t at ) mine F ( vec_new [i] ) ) {
+        : LockEntry e ( vec_at [LockEntry] ( __lk_queue t at ) mine )
+        ( vec_put [LockEntry] ( __lk_queue t at ) mine @ LockEntry { res txn . e mode T } )
+        ? ! first { ( __lk_del . t waits txn ) } {}
+        ^ @ ?i { T 1 }
+    } {}
+    ? first {
+        ( __lk_put . t waits txn res )
+        ? ( __lk_cycle t txn ) {
+            : ?LockEntry _w ( vec_pop [LockEntry] ( __lk_queue t at ) )
+            ( __lk_del . t waits txn )
+            ^ @ ?i { T 0 }
         } {}
-        = j + j 1
+    } {}
+    ^ @ ?i { F }
+}
+
+@ __lk_note LockTable t i txn i res → v {
+    ?? ( __lk_asked t txn ) {
+        T rs → ( vec_push [i] rs res )
+        F → {
+            : ( Vec i ) rs ( vec_new [i] )
+            ( vec_push [i] rs res )
+            : ?( Vec i ) _n ( map_set [i ( Vec i )] . t asked txn rs \ i x → i { ^ ( __lk_hash x ) } \ i a i b → b { ^ == a b } )
+        }
     }
-    ^ T
+}
+
+// Take every request of `txn` for `res` back, and the queue with the last one.
+@ __lk_leave LockTable t i txn i res → v {
+    : i at ( __lk_get . t place res )
+    ? < at 0 { ^ } {}
+    ( vec_retain [LockEntry] ( __lk_queue t at ) \ LockEntry e → b { ^ != . e txn txn } )
+    ? == ( vec_len [LockEntry] ( __lk_queue t at ) ) 0 {
+        ( __lk_del . t place res )
+        ( vec_push [i] . t free at )
+    } {}
 }
 
 // Take `res` in `mode` for `txn`, waiting while another transaction holds
@@ -316,34 +435,7 @@ $ `heap.nu`
 // withdrawn, and the caller aborts its transaction.
 @ lock_acquire TxnMgr m i txn i res i mode → b {
     : TxnMgrImpl x ( arc_get [TxnMgrImpl] . m a )
-    : i got ( locked_await [LockTable i] . x locks \ inout LockTable t → ?i {
-        : i n ( vec_len [LockEntry] . t entries )
-        : ~ i mine -1
-        : ~ i k 0
-        ~ < k n {
-            : LockEntry e ( vec_at [LockEntry] . t entries k )
-            ? & == . e res res == . e txn txn {
-                // Already held as strongly: nothing to do.
-                ? & . e granted >= . e mode mode { ^ @ ?i { T 1 } } {}
-                ? ! . e granted { = mine k } {}
-            } {}
-            = k + k 1
-        }
-        ? < mine 0 {
-            ( vec_push [LockEntry] . t entries @ LockEntry { res txn mode F } )
-            = mine n
-            ? ( __lk_cycle t txn ) {
-                : ?LockEntry _w ( vec_pop [LockEntry] . t entries )
-                ^ @ ?i { T 0 }
-            } {}
-        } {}
-        ? ( __lk_grantable t mine ) {
-            : LockEntry e ( vec_at [LockEntry] . t entries mine )
-            ( vec_put [LockEntry] . t entries mine @ LockEntry { . e res . e txn . e mode T } )
-            ^ @ ?i { T 1 }
-        } {}
-        ^ @ ?i { F 0 }
-    } )
+    : i got ( locked_await [LockTable i] . x locks \ inout LockTable t → ?i { ^ ( __lk_step t txn res mode ) } )
     ? == got 0 { ( atomic_add . x deadlocks 1 ) ^ F } {}
     ^ T
 }
@@ -351,7 +443,11 @@ $ `heap.nu`
 // Release every lock `txn` holds or waits for (at its end).
 @ lock_release_all TxnMgr m i txn → v {
     ( locked_update [LockTable] . ( arc_get [TxnMgrImpl] . m a ) locks \ inout LockTable t → v {
-        ( vec_retain [LockEntry] . t entries \ LockEntry e → b { ^ != . e txn txn } )
+        ( __lk_del . t waits txn )
+        ?? ( map_remove [i ( Vec i )] . t asked txn \ i x → i { ^ ( __lk_hash x ) } \ i a i b → b { ^ == a b } ) {
+            T rs → { ~ res rs { ( __lk_leave t txn res ) } }
+            F → {}
+        }
     } )
 }
 
@@ -360,8 +456,6 @@ $ `heap.nu`
 // let go at once. F: the wait would deadlock.
 @ txn_wait_for TxnMgr m i me i other → b {
     ? ! ( lock_acquire m me - 0 other LK_S ) { ^ F } {}
-    ( locked_update [LockTable] . ( arc_get [TxnMgrImpl] . m a ) locks \ inout LockTable t → v {
-        ( vec_retain [LockEntry] . t entries \ LockEntry e → b { ^ | != . e txn me != . e res - 0 other } )
-    } )
+    ( locked_update [LockTable] . ( arc_get [TxnMgrImpl] . m a ) locks \ inout LockTable t → v { ( __lk_leave t me - 0 other ) } )
     ^ T
 }

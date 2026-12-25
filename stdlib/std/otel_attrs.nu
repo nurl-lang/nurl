@@ -140,6 +140,8 @@ inline @ __attr_open inout OtelAttrs a s key i kn u64 bit i any → *u {
     : i len ( vec_len [u] . a bytes )
     ? | | | | | | == kn 0 >= body 128 < - ( vec_cap [u] . a bytes ) len + body 2 > + len body - OTEL_ATTRS_MAX_BYTES 2
     == 0 # i bit != 0 # i & . a keys bit >= . a count . a max { ^ ( __attr_open_any a key kn bit any ) } {}
+    // (The length first: it is checked against what was read just now.)
+    : b _ok ( vec_set_len [u] . a bytes + + len body 2 )
     = . a keys | . a keys bit
     = . a count + . a count 1
     : *u p # *u + # i ( vec_data [u] . a bytes ) len
@@ -150,7 +152,6 @@ inline @ __attr_open inout OtelAttrs a s key i kn u64 bit i any → *u {
     ( nurl_memcpy # s + # i p 4 key kn )
     = . p + kn 4 # u 18
     = . p + kn 5 # u any
-    ( _wire_wrote . a bytes + body 2 )
     ^ # *u + # i p + kn 6
 }
 
