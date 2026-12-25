@@ -39,8 +39,6 @@ $ `stdlib/core/slice.nu`
 
 @ get_runtime_win_o → String { ^ ( env_var_or `NURL_RUNTIME_WIN_O` `/opt/nurl/stdlib/runtime.win.o` ) }
 
-@ get_runtime_win_curl_o → String { ^ ( env_var_or `NURL_RUNTIME_WIN_CURL_O` `/opt/nurl/stdlib/runtime.win.curl.o` ) }
-
 @ get_runtime_mac_o → String { ^ ( env_var_or `NURL_RUNTIME_MAC_O` `/opt/nurl/stdlib/runtime.mac.o` ) }
 
 @ get_zig → String { ^ ( env_var_or `NURL_ZIG` `/opt/zig/zig` ) }
@@ -58,8 +56,6 @@ $ `stdlib/core/slice.nu`
 @ get_tests_dir → String { ^ ( env_var_or `NURL_TESTS_DIR` `/opt/nurl/compiler/tests` ) }
 
 @ get_mingw_gcc → String { ^ ( env_var_or `NURL_MINGW_GCC` `/usr/bin/x86_64-w64-mingw32-gcc` ) }
-
-@ get_mingw_curl_prefix → String { ^ ( env_var_or `NURL_MINGW_CURL_PREFIX` `/opt/curl-mingw` ) }
 
 @ get_roadmap_path → String { ^ ( env_var_or `NURL_ROADMAP_PATH` `/opt/nurl/ROADMAP.md` ) }
 
@@ -1011,13 +1007,12 @@ unsafe @ rl_allow s key i limit → b {
 
 // Stamp the shared BuildResponse fields onto `res`. Caller owns `res`.
 //
-// Every byte of compiler output appears ONCE: `stderr` is the build's
+// Every byte of compiler output appears ONCE: `build_log` is the build's
 // whole log, every stage in order (nurlc, then the C/link toolchain), and
 // `nurlc_errors` is nurlc's part of it parsed. Which stage failed is
-// `nurlc_returncode` / `clang_returncode`. The per-stage copies this
-// response used to carry beside the combined log (`nurlc_stderr`,
-// `clang_stderr`, `clang_stdout`) doubled what an agent pays for every
-// failed build and said nothing the log does not.
+// `nurlc_returncode` / `clang_returncode`. `build_stdout` is what the
+// toolchain printed there. Neither is the program's own output, which is
+// only ever under `run` (or `boot_result`).
 //
 // `ll_artifact` / `binary_artifact` are emitted as `null` here so every
 // response has the same key set; success paths overwrite them via
@@ -1025,7 +1020,7 @@ unsafe @ rl_allow s key i limit → b {
 @ stamp_build_response Json res s status s message s filename
 b uses_canvas
 i nurlc_rc s nurlc_stderr i nurlc_stdout_bytes
-i clang_rc s build_stdout s build_stderr → v {
+i clang_rc s build_stdout s build_log → v {
     ( json_obj_set res `status` ( json_str_lit status ) )
     ( json_obj_set res `message` ( json_str_lit message ) )
     ( json_obj_set res `filename` ( json_str_lit filename ) )
@@ -1037,35 +1032,25 @@ i clang_rc s build_stdout s build_stderr → v {
     ? == clang_rc - 0 1
     { ( json_obj_set res `clang_returncode` ( json_null ) ) }
     { ( json_obj_set res `clang_returncode` ( json_int clang_rc ) ) }
-    ( json_obj_set res `stdout` ( json_str_or_null build_stdout ) )
-    ( json_obj_set res `stderr` ( json_str_or_null build_stderr ) )
+    ( json_obj_set res `build_stdout` ( json_str_or_null build_stdout ) )
+    ( json_obj_set res `build_log` ( json_str_or_null build_log ) )
     ( json_obj_set res `nurlc_errors` ( parse_nurlc_diagnostics nurlc_stderr ) )
     ( json_obj_set res `ll_artifact` ( json_null ) )
     ( json_obj_set res `binary_artifact` ( json_null ) )
 }
 
-// Append the native-build runtime libs to the clang command. Matches
-// what nurl.sh produces locally so a /build link succeeds against the
-// committed stdlib/runtime.native.o (FFI-rich: libcurl + openssl +
-// sqlite3 + libpq + zlib).
+// The libraries a native build links beside its runtime: the C library's own
+// and, as nurl.sh does, SQLite, which stdlib/ext/sqlite.nu calls.
 //
 // `-Wl,--as-needed` MUST precede the `-l` flags: it makes the linker
 // keep a DT_NEEDED entry only for a library the program actually
-// references a symbol from — without it every downloaded binary carried
-// hard deps on libpq/libsqlite3/libcurl/… and failed to LOAD on any box
-// missing one of them (`error while loading shared libraries:
-// libpq.so.5`), even for a hello world. Same flag, same position, as
-// nurl.sh's local link line.
+// references a symbol from. Without it every downloaded binary, a hello
+// world too, needs libsqlite3 on the box it is loaded on.
 @ push_native_runtime_libs ( Vec s ) args → v {
     ( vec_push [s] args `-Wl,--as-needed` )
     ( vec_push [s] args `-lm` )
     ( vec_push [s] args `-lpthread` )
-    ( vec_push [s] args `-lcurl` )
-    ( vec_push [s] args `-lssl` )
-    ( vec_push [s] args `-lcrypto` )
     ( vec_push [s] args `-lsqlite3` )
-    ( vec_push [s] args `-lpq` )
-    ( vec_push [s] args `-lz` )
 }
 
 // Build a 200 OK JSON response for the nurlc-failed-before-link path.
@@ -1088,42 +1073,23 @@ i clang_rc s build_stdout s build_stderr → v {
     ^ hr
 }
 
-// Detect a native-only library dependency that the WebAssembly / Windows
-// cross-builds can't satisfy (those targets don't ship the library), so we
-// can report a clear message instead of the raw linker wall of undefined
-// symbols (e.g. `undefined symbol: PQexec`). Returns a human description of
-// the library, or empty if the source needs none. Keyed off the stdlib
-// import path — the reliable signal.
-@ native_only_dep s source → s {
-    ? >= ( nurl_str_find source `stdlib/ext/postgres.nu` ) 0
-    { ^ `the PostgreSQL client (libpq, via stdlib/ext/postgres.nu)` } {}
-    ^ ``
-}
-
-// A clean "BUILD FAILED" JSON response for a program whose native-only
-// dependency has no build on `target` ("WebAssembly" / "Windows"). Renders
-// through the playground's normal failure path (status=error, message +
-// stderr), not a scary linker dump.
-@ unsupported_target_response s filename s libdesc s target → HttpResponse {
-    : String msg ( string_from `This program uses ` )
-    ( string_push_str msg libdesc )
-    ( string_push_str msg `, which has no ` )
-    ( string_push_str msg target )
-    ( string_push_str msg ` build — only the Native (Linux) target can link it. Switch to the Native target to build and run this example.` )
-    : Json res ( json_obj_new )
-    ( stamp_build_response res `error` ( string_data msg ) filename F
-    0 `` 0 - 0 1 `` `` )
-    : String body ( json_stringify res )
-    : HttpResponse hr ( response_text 200 ( string_data body ) )
-    ( response_set_header hr `Content-Type` `application/json` )
-    ^ hr
-}
-
 @ get_body_str HttpRequest req → String {
     : i blen ( vec_len [u] . req body )
     : String body_str ( string_with_cap + blen 1 )
     : ~ i bi 0 ~ < bi blen { : ?u co ( vec_get [u] . req body bi ) ?? co { T c → { ( string_push_char body_str c ) } F → {} } = bi + bi 1 } ( _string_seal body_str )
     ^ body_str
+}
+
+// The answer to `run: true` on a server that runs nothing: an error, and no
+// build. A build that says ok with the refusal inside it reads as "the program
+// printed nothing".
+@ run_refused_response → HttpResponse {
+    : Json res ( json_obj_new )
+    ( json_obj_set res `error` ( json_str_lit `running built programs is disabled on this server - it is unsandboxed code execution against the container's filesystem, network and environment. Set NURL_ALLOW_RUN=1 to enable it, or use build_unikernel, which boots the program under QEMU with no network and a time cap. Nothing was built: ask without run for the build alone.` ) )
+    : String body ( json_stringify res )
+    : HttpResponse hr ( response_text 403 ( string_data body ) )
+    ( response_set_header hr `Content-Type` `application/json` )
+    ^ hr
 }
 
 // ── Build handler (Native Linux) ─────────────────────────────────────
@@ -1149,6 +1115,8 @@ i clang_rc s build_stdout s build_stderr → v {
             ? != 0 ( string_len __badf )
             {
                 ^ ( bad_flag_response __badf ) } {}
+
+            ? && ( get_common_bool root `run` F ) ! ( run_allowed ) { ^ ( run_refused_response ) } {}
 
             : String build_id ( create_build_id )
             : String build_dir ( path_join ( string_data ( get_output_dir ) ) ( string_data build_id ) )
@@ -1196,7 +1164,7 @@ i clang_rc s build_stdout s build_stderr → v {
                                         : Json res ( json_obj_new )
                                         ( stamp_build_response res
                                         ? == c_rc 0 `ok` `error`
-                                        ? == c_rc 0 `compiled nurl → native binary` `build failed (see stderr)`
+                                        ? == c_rc 0 `compiled nurl → native binary` `build failed (see build_log)`
                                         filename uses_canvas
                                         n_rc n_se n_so_bytes
                                         c_rc c_so ( string_data combined_stderr ) )
@@ -1210,20 +1178,10 @@ i clang_rc s build_stdout s build_stderr → v {
                                             ( json_obj_set res `binary_artifact`
                                             ( make_artifact_json ( string_data bin_name )
                                             ?? bn_sz { T s → s F _ → 0 } ( string_data build_id ) ) )
-                                            // Compile-and-run in one call, when the
-                                            // operator has enabled it. Refusing loudly
-                                            // beats ignoring the flag: a caller that
-                                            // asked to run and got only a build would
-                                            // read the silence as "it printed nothing".
+                                            // Compile and run in one call.
                                             ? ( get_common_bool root `run` F ) {
-                                                ? ( run_allowed ) {
-                                                    ( __run_built_binary res ( string_data bin_path ) )
-                                                } {
-                                                    : Json rj ( json_obj_new )
-                                                    ( json_obj_set rj `error` ( json_str_lit `running built programs is disabled on this server - it is unsandboxed code execution against the container's filesystem, network and environment. Set NURL_ALLOW_RUN=1 to enable it, or use build_unikernel, which boots the program under QEMU with no network and a time cap.` ) )
-                                                    ( json_obj_set res `run` rj )
-                                                } }
-                                            {}
+                                                ( __run_built_binary res ( string_data bin_path ) )
+                                            } {}
                                         } {}
 
                                         : String body ( json_stringify res )
@@ -1261,12 +1219,6 @@ i clang_rc s build_stdout s build_stderr → v {
             ? == ( nurl_str_len source ) 0 { ^ ( response_text 400 `{"error":"source is required"}\n` ) } {}
             : s filename ( get_common_json root `filename` `main.nu` )
             ? ! ( build_filename_ok filename ) { ^ ( bad_filename_response ) } {}
-            // Native-only dependency (e.g. libpq) → no wasm build; report
-            // cleanly instead of dumping the wasm-ld undefined-symbol wall.
-            : s __wasm_nodep ( native_only_dep source )
-            ? != 0 ( nurl_str_len __wasm_nodep )
-            {
-                ^ ( unsupported_target_response filename __wasm_nodep `WebAssembly` ) } {}
             // Caller-selectable compiler flags (allow-listed). Validated
             // here, at the top, so a bad one is a 400 rather than a build
             // that quietly did not do what was asked.
@@ -1455,7 +1407,7 @@ i clang_rc s build_stdout s build_stderr → v {
                             ( json_obj_set res `status` ( json_str_lit ? == c_rc 0 `ok` `error` ) )
                             // Match native handler's message text so the playground's
                             // build-info chip ("compiled" vs "build failed") agrees.
-                            ( json_obj_set res `message` ( json_str_lit ? == c_rc 0 `compiled nurl → wasm32-wasi` `build failed (see stderr)` ) )
+                            ( json_obj_set res `message` ( json_str_lit ? == c_rc 0 `compiled nurl → wasm32-wasi` `build failed (see build_log)` ) )
                             ( json_obj_set res `filename` ( json_str_lit filename ) )
                             ( json_obj_set res `wasm_base64` ( json_null ) )
                             ( json_obj_set res `wasm_bytes` ( json_int 0 ) )
@@ -1465,7 +1417,7 @@ i clang_rc s build_stdout s build_stderr → v {
                             // One log, every stage (nurlc, wasi-clang, wasm-opt),
                             // as stamp_build_response writes it — no per-stage
                             // copies beside it.
-                            ( json_obj_set res `stderr` ( json_str_or_null ( string_data combined_stderr ) ) )
+                            ( json_obj_set res `build_log` ( json_str_or_null ( string_data combined_stderr ) ) )
                             ( json_obj_set res `llvm_ir` ? & ! links_only | emit_ll != c_rc 0 { ( json_str_lit ( string_data ir_fixed ) ) } { ( json_null ) } )
                             ( json_obj_set res `uses_canvas` ( json_bool uses_canvas ) )
                             ( json_obj_set res `uses_audio` ( json_bool uses_audio ) )
@@ -1528,12 +1480,6 @@ i clang_rc s build_stdout s build_stderr → v {
             ? == ( nurl_str_len source ) 0 { ^ ( response_text 400 `{"error":"source is required"}\n` ) } {}
             : s filename ( get_common_json root `filename` `main.nu` )
             ? ! ( build_filename_ok filename ) { ^ ( bad_filename_response ) } {}
-            // Native-only dependency (e.g. libpq) → no Windows cross-build;
-            // report cleanly instead of the mingw undefined-reference wall.
-            : s __win_nodep ( native_only_dep source )
-            ? != 0 ( nurl_str_len __win_nodep )
-            {
-                ^ ( unsupported_target_response filename __win_nodep `Windows` ) } {}
             // Caller-selectable compiler flags (allow-listed). Validated
             // here, at the top, so a bad one is a 400 rather than a build
             // that quietly did not do what was asked.
@@ -1565,7 +1511,7 @@ i clang_rc s build_stdout s build_stderr → v {
 
                                 // Two-step build: (1) clang --target=mingw -c → .o,
                                 // (2) x86_64-w64-mingw32-gcc to link with libgcc /
-                                // libwinpthread / static libcurl. Single-step clang link
+                                // libwinpthread. Single-step clang link
                                 // fails on -lgcc lookup since clang's mingw driver can't
                                 // resolve mingw-w64's installed support libs by itself.
                                 : String obj_path ( path_join ( string_data build_dir ) `main.o` )
@@ -1600,24 +1546,12 @@ i clang_rc s build_stdout s build_stderr → v {
                                         // binary (~halves the .exe on its own). --gc-sections
                                         // is kept too, but mingw's PE linker barely acts on it
                                         // — it does NOT drop unused runtime code on COFF the
-                                        // way ELF ld does. That dead-code removal is handled
-                                        // instead by the curl-variant split below.
+                                        // way ELF ld does.
                                         ( vec_push [s] link_args `-s` )
                                         ( vec_push [s] link_args `-Wl,--gc-sections` )
                                         ( vec_push [s] link_args ( string_data obj_path ) )
 
-                                        // Pick the runtime variant. The default runtime.win.o
-                                        // is built WITHOUT libcurl; a program only needs the
-                                        // curl bridge when it pulls in stdlib/ext/http.nu,
-                                        // which surfaces as nurl_curl_* references in the IR.
-                                        // For those we swap in runtime.win.curl.o and link
-                                        // static libcurl + its Schannel deps. This keeps
-                                        // libcurl (a few hundred KB of .text, plus the
-                                        // bcrypt/crypt32/secur32 imports) out of every
-                                        // non-HTTP exe — which PE --gc-sections cannot do.
-                                        : String curl_marker ( path_join ( string_data ( get_stdlib_dir ) ) `runtime.win.curl` )
-                                        : b uses_curl & ( file_exists ( string_data curl_marker ) ) >= ( nurl_str_find ( output_stdout n_out ) `nurl_curl` ) 0
-                                        : String rt_win_o ? uses_curl ( get_runtime_win_curl_o ) ( get_runtime_win_o )
+                                        : String rt_win_o ( get_runtime_win_o )
                                         ( vec_push [s] link_args ( string_data rt_win_o ) )
 
                                         // Static-link libgcc + winpthread so the .exe doesn't
@@ -1631,32 +1565,11 @@ i clang_rc s build_stdout s build_stderr → v {
                                         ( vec_push [s] link_args `-Wl,-Bstatic` )
                                         ( vec_push [s] link_args `-lpthread` )
                                         ( vec_push [s] link_args `-Wl,-Bdynamic` )
-                                        : String curl_L ( string_with_cap 64 )
-                                        ? uses_curl {
-                                            ( string_push_str curl_L `-L` )
-                                            ( string_push_str curl_L ( string_data ( get_mingw_curl_prefix ) ) )
-                                            ( string_push_str curl_L `/lib` )
-                                            ( vec_push [s] link_args ( string_data curl_L ) )
-                                            ( vec_push [s] link_args `-lcurl` )
-                                            ( vec_push [s] link_args `-lws2_32` )
-                                            ( vec_push [s] link_args `-lcrypt32` )
-                                            ( vec_push [s] link_args `-lbcrypt` )
-                                            ( vec_push [s] link_args `-lncrypt` )
-                                            ( vec_push [s] link_args `-lsecur32` )
-                                            ( vec_push [s] link_args `-ladvapi32` )
-                                        } {
-                                            // The curl-free runtime still carries the TCP
-                                            // (winsock), random (advapi32/bcrypt) and WinHTTP
-                                            // paths. Without libcurl the HTTP backend falls
-                                            // back to WinHTTP (nurl_http_perform_full_to), so
-                                            // -lwinhttp is required even for non-HTTP programs
-                                            // since the whole object is linked. These are all
-                                            // tiny system import libs — no static bloat.
-                                            ( vec_push [s] link_args `-lws2_32` )
-                                            ( vec_push [s] link_args `-ladvapi32` )
-                                            ( vec_push [s] link_args `-lbcrypt` )
-                                            ( vec_push [s] link_args `-lwinhttp` )
-                                        }
+                                        // What the runtime calls of Windows itself (sockets,
+                                        // random numbers, accounts): small import libraries.
+                                        ( vec_push [s] link_args `-lws2_32` )
+                                        ( vec_push [s] link_args `-ladvapi32` )
+                                        ( vec_push [s] link_args `-lbcrypt` )
                                         ( vec_push [s] link_args `-o` )
                                         ( vec_push [s] link_args ( string_data bin_path ) )
                                         : !Output ProcessErr link_res ( run_tool ( string_data build_dir ) ( string_data ( get_mingw_gcc ) ) link_args )
@@ -1678,7 +1591,7 @@ i clang_rc s build_stdout s build_stderr → v {
                                                 : Json res ( json_obj_new )
                                                 ( stamp_build_response res
                                                 ? ok `ok` `error`
-                                                ? ok `compiled nurl → windows .exe` `build failed (see stderr)`
+                                                ? ok `compiled nurl → windows .exe` `build failed (see build_log)`
                                                 filename F
                                                 n_rc n_se n_so_bytes
                                                 final_rc c_so ( string_data combined_stderr ) )
@@ -1761,7 +1674,7 @@ i clang_rc s build_stdout s build_stderr → v {
                                         : Json res ( json_obj_new )
                                         ( stamp_build_response res
                                         ? == z_rc 0 `ok` `error`
-                                        ? == z_rc 0 `compiled nurl → macOS Mach-O` `build failed (see stderr)`
+                                        ? == z_rc 0 `compiled nurl → macOS Mach-O` `build failed (see build_log)`
                                         filename F
                                         n_rc n_se n_so_bytes
                                         z_rc z_so ( string_data combined_stderr ) )
@@ -2064,7 +1977,7 @@ i clang_rc s build_stdout s build_stderr → v {
     ( __oa_path paths `/health` `get` `Liveness probe` `Returns 200 OK with a small JSON payload.` )
     ( __oa_path paths `/build` `post` `Compile NURL source to a native x86_64 Linux binary (mirrors nurl.sh)` `nurlc → LLVM IR → clang link → ELF. Returns BuildResponse with ll_artifact + binary_artifact download URLs on success.` )
     ( __oa_path paths `/build_wasm` `post` `Compile NURL source to a wasm32-wasi WebAssembly module` `nurlc → wasi-clang link → .wasm. Returns base64 wasm + canvas/audio FFI flags + wasm_artifact/ll_artifact download URLs; links_only:true omits the inline base64.` )
-    ( __oa_path paths `/build_windows` `post` `Cross-compile to a Windows .exe via mingw-w64` `nurlc → clang+mingw link → PE/COFF. Static libcurl + Schannel TLS.` )
+    ( __oa_path paths `/build_windows` `post` `Cross-compile to a Windows .exe via mingw-w64` `nurlc → clang+mingw link → PE/COFF. One file, no DLLs to ship.` )
     ( __oa_path paths `/build_macos` `post` `Cross-compile to a macOS x86_64 Mach-O binary via zig cc` `Unsigned — clear quarantine attribute before running on macOS.` )
     ( __oa_path paths `/build_target` `post` `Cross-compile to a registered zig target (linux-arm64-musl, riscv64, …)` `See GET /targets for available target ids.` )
     ( __oa_path paths `/build_unikernel` `post` `Build a bootable unikernel image (x86_64 PVH/microvm or AArch64 QEMU virt)` `nurlc → freestanding link against unikernel/nolibc + runtime_bare. Body: source, filename?, arch? ("x86_64" default | "aarch64"), args? (guest argv, display only), files? ({relative/path: base64} baked into the image as a read-only filesystem), boot? (boot it server-side and return the guest console). Returns elf_artifact + image size + ready-to-paste qemu boot commands.` )
@@ -3775,13 +3688,13 @@ i clang_rc s build_stdout s build_stderr → v {
     : Json arr ( json_arr_new )
     ( __push_target arr `wasm` `WebAssembly · wasm32-wasi` `WebAssembly` `/build_wasm` T `runs in-browser · full canvas/audio FFI` )
     ( __push_target arr `linux-x64` `Linux x86_64 · native (glibc)` `Linux` `/build` F `full FFI: HTTP / sqlite / canvas` )
-    ( __push_target arr `linux-x64-musl` `Linux x86_64 · musl (static)` `Linux` `/build_target` F `static ELF · no HTTP/canvas/audio` )
-    ( __push_target arr `linux-arm64-musl` `Linux ARM64 · musl (static)` `Linux` `/build_target` F `static ELF · no HTTP/canvas/audio` )
-    ( __push_target arr `linux-arm64-gnu` `Linux ARM64 · glibc` `Linux` `/build_target` F `dynamic ELF (glibc 2.31+) · no HTTP/canvas/audio` )
-    ( __push_target arr `linux-riscv64-musl` `Linux RISC-V 64 · musl (static)` `Linux` `/build_target` F `static ELF · no HTTP/canvas/audio` )
-    ( __push_target arr `macos-x64` `macOS x86_64 · Intel` `macOS` `/build_target` F `libSystem only · no HTTP/canvas/audio` )
-    ( __push_target arr `macos-arm64` `macOS ARM64 · Apple Silicon` `macOS` `/build_target` F `libSystem only · no HTTP/canvas/audio` )
-    ( __push_target arr `windows-x64` `Windows x86_64 · .exe (mingw-w64)` `Windows` `/build_windows` F `static libcurl HTTP · no canvas/audio` )
+    ( __push_target arr `linux-x64-musl` `Linux x86_64 · musl (static)` `Linux` `/build_target` F `static ELF · no canvas/audio` )
+    ( __push_target arr `linux-arm64-musl` `Linux ARM64 · musl (static)` `Linux` `/build_target` F `static ELF · no canvas/audio` )
+    ( __push_target arr `linux-arm64-gnu` `Linux ARM64 · glibc` `Linux` `/build_target` F `dynamic ELF (glibc 2.31+) · no canvas/audio` )
+    ( __push_target arr `linux-riscv64-musl` `Linux RISC-V 64 · musl (static)` `Linux` `/build_target` F `static ELF · no canvas/audio` )
+    ( __push_target arr `macos-x64` `macOS x86_64 · Intel` `macOS` `/build_target` F `libSystem only · no canvas/audio` )
+    ( __push_target arr `macos-arm64` `macOS ARM64 · Apple Silicon` `macOS` `/build_target` F `libSystem only · no canvas/audio` )
+    ( __push_target arr `windows-x64` `Windows x86_64 · .exe (mingw-w64)` `Windows` `/build_windows` F `one file, no DLLs · no canvas/audio` )
     ( __push_target arr `unikernel-x64` `Unikernel x86_64 · bootable image (QEMU microvm)` `Unikernel` `/build_unikernel` F `boots as its own kernel · pure-NURL TCP/IP + TLS · no fork/exec/signals, no sqlite/canvas` )
     ( __push_target arr `unikernel-arm64` `Unikernel AArch64 · bootable image (QEMU virt)` `Unikernel` `/build_unikernel` F `the same image on the other architecture · device tree instead of a command line · no fork/exec/signals, no sqlite/canvas` )
     : String body ( json_stringify arr )
@@ -3918,7 +3831,7 @@ i clang_rc s build_stdout s build_stderr → v {
                                         : Json res ( json_obj_new )
                                         ( stamp_build_response res
                                         ? == z_rc 0 `ok` `error`
-                                        ? == z_rc 0 `compiled nurl → zig target` `build failed (see stderr)`
+                                        ? == z_rc 0 `compiled nurl → zig target` `build failed (see build_log)`
                                         filename F
                                         n_rc n_se n_so_bytes
                                         z_rc z_so ( string_data combined_stderr ) )
@@ -4365,11 +4278,11 @@ unsafe @ __uk_exit_code s log → i {
                             ? ( __uk_is_arm arch )
                             `compiled nurl → bootable AArch64 unikernel image (QEMU virt)`
                             `compiled nurl → bootable x86_64 PVH unikernel image`
-                            `build failed (see stderr)` ) )
+                            `build failed (see build_log)` ) )
                             ( json_obj_set res `filename` ( json_str_lit filename ) )
                             ( json_obj_set res `arch` ( json_str_lit arch ) )
                             ( json_obj_set res `script_returncode` ( json_int t_rc ) )
-                            ( json_obj_set res `stderr` ( json_str_lit ( output_stderr t_out ) ) )
+                            ( json_obj_set res `build_log` ( json_str_lit ( output_stderr t_out ) ) )
                             // The script's log carries nurlc's diagnostics (indented
                             // under its own header); the same structured view
                             // every other build tool answers with.
@@ -4524,7 +4437,7 @@ unsafe @ __uk_exit_code s log → i {
     : Json sc ( mcp_schema_obj )
     ( mcp_schema_prop sc `source` `string` `NURL source code (full file contents)` T )
     ( mcp_schema_prop sc `filename` `string` `The name diagnostics give the program (main.nu:6:12: …) and the stem of the built artifacts: one plain file name, [A-Za-z0-9._-]. Default main.nu.` F )
-    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in the compiler stderr of an otherwise normal build), --strict-borrowck, --no-strict-arity, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
+    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in build_log and nurlc_errors of an otherwise normal build), --strict-borrowck, --no-strict-arity, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
     ^ sc
 }
 
@@ -4540,7 +4453,7 @@ unsafe @ __uk_exit_code s log → i {
     ( json_arr_push __target_vals ( json_str_lit `macos-arm64` ) )
     ( mcp_schema_prop_enum sc `target` `string` `Cross-compile target id` __target_vals T )
     ( mcp_schema_prop sc `filename` `string` `The name diagnostics give the program (main.nu:6:12: …) and the stem of the built artifacts: one plain file name, [A-Za-z0-9._-]. Default main.nu.` F )
-    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in the compiler stderr of an otherwise normal build), --strict-borrowck, --no-strict-arity, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
+    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in build_log and nurlc_errors of an otherwise normal build), --strict-borrowck, --no-strict-arity, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
     ^ sc
 }
 
@@ -4644,13 +4557,15 @@ unsafe @ __uk_exit_code s log → i {
     ^ result
 }
 
-// The native build tool's schema, with the opt-in `run`.
+// The native build tool's schema, with `run` where this server runs programs.
 @ __mcp_schema_build_native → Json {
     : Json sc ( mcp_schema_obj )
     ( mcp_schema_prop sc `source` `string` `NURL source code (full file contents)` T )
     ( mcp_schema_prop sc `filename` `string` `The name diagnostics give the program (main.nu:6:12: …) and the stem of the built artifacts: one plain file name, [A-Za-z0-9._-]. Default main.nu.` F )
-    ( mcp_schema_prop sc `run` `boolean` `Also run the compiled binary and return exit code, stdout, stderr. Unsandboxed code execution — disabled unless the operator set NURL_ALLOW_RUN=1 (asking while off returns an error, not a silent build). nurl_build_unikernel is the sandboxed alternative.` F )
-    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in the compiler stderr of an otherwise normal build), --strict-borrowck, --no-strict-arity, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
+    ? ( run_allowed ) {
+        ( mcp_schema_prop sc `run` `boolean` `Also run the compiled binary; its exit code, stdout and stderr come back under run. Unsandboxed code execution: nurl_build_unikernel is the sandboxed alternative.` F )
+    } {}
+    ( mcp_schema_prop sc `flags` `string` `Space-separated nurlc flags, allow-listed: --lint (report an allocation nothing owns — the findings arrive in build_log and nurlc_errors of an otherwise normal build), --strict-borrowck, --no-strict-arity, --no-cpu-dispatch. Anything else is a 400, not a silent drop.` F )
     ^ sc
 }
 
@@ -5446,7 +5361,9 @@ unsafe @ __uk_exit_code s log → i {
     ( mcp_server_set_cache_policy srv 3600000 3600000 `public` )
 
     ( mcp_server_add_tool_full srv `nurl_build_native`
-    `Compile NURL source to an x86_64 Linux ELF. Returns status, compiler stderr, and download URLs for the binary + .ll. run=true also executes it and returns exit code + output (see the run parameter for when that is allowed).`
+    ? ( run_allowed )
+    `Compile NURL source to an x86_64 Linux ELF. Returns status, build_log (the compiler's and linker's output), and download URLs for the binary + .ll. run=true also executes it and returns exit code + output under run.`
+    `Compile NURL source to an x86_64 Linux ELF. Returns status, build_log (the compiler's and linker's output), and download URLs for the binary + .ll. The program is not run: nurl_build_unikernel boots it and returns what it prints.`
     ( __mcp_schema_build_native ) F F T F
     \ Json a → Json { ^ ( __mcp_tool_build_source_filename `/build` F a ) } )
     ( mcp_server_add_tool_full srv `nurl_build_wasm`
@@ -5454,7 +5371,7 @@ unsafe @ __uk_exit_code s log → i {
     ( __mcp_schema_source_filename ) F F T F
     \ Json a → Json { ^ ( __mcp_tool_build_source_filename `/build_wasm` T a ) } )
     ( mcp_server_add_tool_full srv `nurl_build_windows`
-    `Cross-compile NURL source to a Windows x86_64 .exe (mingw-w64; static libcurl + Schannel TLS). Returns status, stderr, and a download URL.`
+    `Cross-compile NURL source to a Windows x86_64 .exe (mingw-w64; one file, no DLLs to ship). Returns status, build_log, and a download URL.`
     ( __mcp_schema_source_filename ) F F T F
     \ Json a → Json { ^ ( __mcp_tool_build_source_filename `/build_windows` F a ) } )
     ( mcp_server_add_tool_full srv `nurl_build_macos`

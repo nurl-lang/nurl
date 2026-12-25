@@ -49,8 +49,8 @@ And it costs more than moving text:
   Every open branch that touches it conflicts with a split as a whole.
 - **The toolchain assumes one file.** The bootstrap snapshot refresh
   (`build.sh --refresh-bootstrap`), `tools/tree_sweep.sh`'s export of a
-  base commit, the wasm build through the API (`buildwasm.sh`), the
-  unikernel self-host gates, the language server, the source gates
+  base commit, the wasm build of the compiler
+  (`unikernel/tests/wasmc_gate.sh`), the unikernel self-host gates, the language server, the source gates
   (`tools/check_bck_writes.sh` and others) and the CI path filter of the
   compiler's leak gate all name the one file. Some of them would go on
   passing on a split compiler without checking it.

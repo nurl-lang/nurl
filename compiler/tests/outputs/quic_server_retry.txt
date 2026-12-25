@@ -1,0 +1,38 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+token, taken back: ok
+token, 15 s later: ok
+token, too old: ok
+token, from before it was made: ok
+token, another port: ok
+token, another address: ok
+token, another connection ID: ok
+token, another server: ok
+token, any byte changed: ok
+token, cut anywhere: ok
+-- the limit at 4
+forged: connections: ok
+forged: Retries: ok
+clients connect: ok
+…by a Retry: ok
+…a connection for each: ok
+-- the limit at 0
+forged: connections: ok
+forged: Retries: ok
+clients connect: ok
+…by a Retry: ok
+…a connection for each: ok
+-- below the limit
+forged: connections: ok
+forged: Retries: ok
+clients connect: ok
+…by a Retry: ok
+…a connection for each: ok
+-- one after another, the limit at 1
+forged: connections: ok
+forged: Retries: ok
+clients connect: ok
+…by a Retry: ok
+…a connection for each: ok

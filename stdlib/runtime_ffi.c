@@ -6035,10 +6035,18 @@ int nurl_cond_wait_ms(void *cv, void *m, long long ms) {
 #  ifdef NURL_WIN32_PTHREAD_SHIM
     /* The shim's condvar is a Win32 CONDITION_VARIABLE over an SRW lock,
      * whose wait already takes a relative timeout in ms (INFINITE is
-     * reserved, so clamp just below it). */
-    DWORD w = ms >= (long long)INFINITE ? INFINITE - 1 : (DWORD)ms;
-    if (SleepConditionVariableSRW((pthread_cond_t *)cv, (pthread_mutex_t *)m, w, 0)) return 1;
-    return GetLastError() != ERROR_TIMEOUT;
+     * reserved, so clamp just below it). Windows counts that in ticks of
+     * up to 15.6 ms, the one under way as a whole one, so a wait can end
+     * early by most of a tick: it has timed out once the time has passed. */
+    if (ms >= (long long)INFINITE) ms = (long long)INFINITE - 1;
+    long long end = nurl_monotonic_ns() + ms * 1000000LL;
+    for (;;) {
+        if (SleepConditionVariableSRW((pthread_cond_t *)cv, (pthread_mutex_t *)m, (DWORD)ms, 0)) return 1;
+        if (GetLastError() != ERROR_TIMEOUT) return 1;
+        long long left = end - nurl_monotonic_ns();
+        if (left <= 0) return 0;
+        ms = (left + 999999LL) / 1000000LL;
+    }
 #  else
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);

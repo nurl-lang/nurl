@@ -520,8 +520,15 @@ docker image is present it also makes one `curl --http3-only` request.
 ngtcp2 + nghttp3) measures performance; the results are in
 [`bench/HTTP3_RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/HTTP3_RESULTS.md).
 
-Limits of the server: no 0-RTT, no Retry / address-validation
-tokens, no `preferred_address`, no stateless-reset emission, no ECN
+An Initial's source address may be forged. While 1,024 connections of a loop
+(`QUIC_RETRY_AT`, `quic_server_set_retry_at`) wait for their peer to prove
+its address, the server opens no more of them: it answers an Initial by a
+Retry (RFC 9000 §8.1.2) and keeps nothing. A client comes back with the
+Retry's token, which is good for its address, for that one connection and
+for 15 seconds, and is connected one round trip later. Below the limit
+nobody gets a Retry. `quic_server_retried` counts them.
+
+Limits of the server: no 0-RTT, no NEW_TOKEN frames, no `preferred_address`, no stateless-reset emission, no ECN
 marking, no path migration beyond following a validated peer address, no
 server push, no extended CONNECT in the ordinary (buffered) server mode —
 the streaming mode offers it on request (above); 1-RTT packets that arrive before the
