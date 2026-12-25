@@ -507,8 +507,9 @@ raw @ _tls_conn_new i raw → TlsConn {
 // of the deadline, or the socket's own timeout when that is sooner. F:
 // the deadline has passed. (No deadline: T, nothing touched.)
 // Rounded UP, plus the 1 ms the reactor's millisecond clock can fire
-// early by: a read that times out has really reached the deadline,
-// which is how the caller tells a timeout from a failure.
+// early by; a wait that ends early all the same is waited out
+// (__tls_woke_early). So a read that times out has really reached the
+// deadline, which is how the caller tells a timeout from a failure.
 @ __tls_arm TlsConnImpl c → b {
     ? <= . c hs_deadline_ns 0 { ^ T } {}
     : i left_ns - . c hs_deadline_ns ( nurl_monotonic_ns )
@@ -517,6 +518,17 @@ raw @ _tls_conn_new i raw → TlsConn {
     ? & > . c rd_timeout_ms 0 < . c rd_timeout_ms ms { = ms . c rd_timeout_ms } {}
     ( _tls_io_timeout c ms )
     ^ T
+}
+
+// A wait that ran out: did it wake before the deadline it was given? A
+// system may end a socket's wait a little early by the clock the deadline
+// is kept in (Windows does, by a millisecond or two). The read then waits
+// again for what is left. F where the connection's own read timeout was
+// the sooner of the two: that one has run out.
+@ __tls_woke_early TlsConnImpl c → b {
+    ? <= . c hs_deadline_ns 0 { ^ F } {}
+    ? & > . c rd_timeout_ms 0 == ( nurl_tcp_timeout_ms . c fd ) . c rd_timeout_ms { ^ F } {}
+    ^ < ( nurl_monotonic_ns ) . c hs_deadline_ns
 }
 
 // Over a transport rather than a socket (std/net.nu asks, to send a
@@ -753,7 +765,10 @@ raw @ _tls_conn_new i raw → TlsConn {
             } { = timed_out T }
         }
         ? < got 0 {
-            ? | timed_out == ( nurl_tcp_err_kind raw ) 7 { = . c read_timed_out 1 } {}
+            ? | timed_out == ( nurl_tcp_err_kind raw ) 7 {
+                ? & == . c read_nowait 0 ( __tls_woke_early c ) { continue } {}
+                = . c read_timed_out 1
+            } {}
             ^ @ !i TlsErr { F # TlsErr TlsRead }
         } {}
         ? == got 0 { ^ @ !i TlsErr { F # TlsErr TlsClosed } } {}
