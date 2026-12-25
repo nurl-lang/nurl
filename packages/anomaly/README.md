@@ -6,8 +6,7 @@ history has accumulated, and judge each point with several detectors at
 once — isolation forests over different time windows, a range guard, a
 flatline guard, an optional autoencoder and an optional seasonal forecast.
 
-**Status:** stable. **Requires:** NURL 0.91.0 or later (through the `gpu`
-dependency).
+**Status:** stable. **Requires:** NURL 0.106.0 or later.
 
 `anomaly` is a library, a CLI, an HTTP/JSON service with a web dashboard,
 and an MCP endpoint (`/mcp`) through which an agent uses the same API under

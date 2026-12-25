@@ -118,9 +118,9 @@ $ `view.nu`
 
 // ── requests ───────────────────────────────────────────────────────
 
-// `shots` as requests of at most `max` points (0: as many as fit), scope by
-// scope.
-@ otlp_metrics ( Vec MetricShot ) shots ( Vec OtelView ) views i max ( Vec u ) resource ( Vec ( Vec u ) ) scopes → ( Vec OtlpMetricsRequest ) {
+// `shots` as requests of at most `max` points (0: any number) and about
+// `max_bytes`, scope by scope.
+@ otlp_metrics ( Vec MetricShot ) shots ( Vec OtelView ) views i max i max_bytes ( Vec u ) resource ( Vec ( Vec u ) ) scopes → ( Vec OtlpMetricsRequest ) {
     : ( Vec OtlpMetricsRequest ) out ( vec_new [OtlpMetricsRequest] )
     // What the request at hand has so far: whole ScopeMetrics, the metrics of
     // the scope at hand, the points of the metric at hand.
@@ -136,7 +136,7 @@ $ `view.nu`
                     ( __point points shot p )
                     = count + count 1
                     : i size + + ( vec_len [u] request ) ( vec_len [u] metrics ) ( vec_len [u] points )
-                    ? || == count max > size OTLP_MAX_REQUEST {
+                    ? || == count max > size - max_bytes / max_bytes 16 {
                         ( __metric metrics shot views points )
                         ( __scope request metrics ( vec_at [( Vec u )] scopes k ) )
                         ( vec_push [OtlpMetricsRequest] out @ OtlpMetricsRequest { ( __request request resource ) count } )

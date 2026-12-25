@@ -83,11 +83,7 @@ $ `stdlib/net/ipv4.nu`
     ( bytes_push_u16_be out # u16 & dst_port 65535 )
     ( bytes_push_u16_be out # u16 & total 65535 )
     ( bytes_push_u16_be out # u16 0 )  // checksum placeholder
-    : ~ i k 0
-    ~ < k pay_len {
-        ( vec_push [u] out ?? ( vec_get [u] payload + pay_off k ) { T x → x F → # u 0 } )
-        = k + k 1
-    }
+    ( inet_push_range out payload pay_off pay_len )
     : i s ( inet_sum_add ( ip4_pseudo_sum src_ip dst_ip ( ip_proto_udp ) total ) out start total )
     : ~ i ck ( inet_finish s )
     // RFC 768: a computed zero is transmitted as all-ones, because a

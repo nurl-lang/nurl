@@ -495,7 +495,7 @@ $ `stdlib/core/option.nu`
 //   <exe-dir>/../share/whisper/views/…    (nurlpkg install)
 //   views/index.html                      (running from the package dir)
 @ __srv_page_path → String {
-    : !String IoErr exe ( fs_readlink `/proc/self/exe` )
+    : !String IoErr exe ( env_exe_path )
     ?? exe {
         T ep → {
             : String bindir ( path_dirname ( string_data ep ) )

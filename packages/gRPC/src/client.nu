@@ -10,10 +10,11 @@
 // functions are optional early releases.
 // Sending borrows protobuf bytes. Receiving transfers an owned GrpcMessage.
 $ `stdlib/ext/http2_client.nu`
+$ `stdlib/ext/rpc_watch.nu`
 $ `stdlib/std/rc.nu`
 $ `metadata.nu`
 
-: GrpcClientImpl { H2Client transport String scheme String authority b owns_transport }
+: GrpcClientImpl { H2Client transport String scheme String authority b owns_transport String user_agent }
 
 // A transport the client opened is disconnected with it; a lent one stays
 // connected for whoever lent it. The fields (the transport handle, the
@@ -41,6 +42,7 @@ $ `metadata.nu`
     GrpcStatus status
     ( Vec Header ) headers
     ( Vec Header ) trailers
+    RpcCall watched  // who hears of the call knows it by this
 }
 : GrpcUnaryResponse { ( Vec u ) data ( Vec Header ) headers ( Vec Header ) trailers GrpcStatus status }
 
@@ -51,7 +53,7 @@ $ `metadata.nu`
 // A client over a transport the caller keeps owning (and closes itself).
 @ grpc_client_from_h2 H2Client transport s scheme s authority → GrpcClient {
     // the caller keeps its own copy of the transport
-    : GrpcClientImpl c @ GrpcClientImpl { ( H2Client_share transport ) ( string_from scheme ) ( string_from authority ) F }
+    : GrpcClientImpl c @ GrpcClientImpl { ( H2Client_share transport ) ( string_from scheme ) ( string_from authority ) F ( string_new ) }
     ^ @ GrpcClient { ( rc_new [GrpcClientImpl] c ) }
 }
 
@@ -71,27 +73,64 @@ $ `metadata.nu`
     ^ ( grpc_error code ( h2_client_err_name error ) )
 }
 
-@ __grpc_client_connected sink H2Client transport s scheme s host i port → GrpcClient {
+@ __grpc_client_connected sink H2Client transport s scheme s host i port s user_agent → GrpcClient {
     : String authority ( string_new )
     : String host_text ( string_from host )
     ? & ( string_contains host_text `:` ) ! ( string_starts_with host_text `[` ) {
         ( string_push_char authority 91 ) ( string_push_str authority host ) ( string_push_char authority 93 )
     } { ( string_push_str authority host ) }
     ( string_push_char authority 58 ) ( string_push_int authority port )
-    : GrpcClientImpl c @ GrpcClientImpl { transport ( string_from scheme ) authority T }
+    : GrpcClientImpl c @ GrpcClientImpl { transport ( string_from scheme ) authority T ( string_from user_agent ) }
     ^ @ GrpcClient { ( rc_new [GrpcClientImpl] c ) }
 }
 
 @ grpc_client_connect_h2c s host i port → !GrpcClient GrpcError {
     ^ ?? ( h2_client_connect_h2c host port ) {
-        T transport → @ !GrpcClient GrpcError { T ( __grpc_client_connected transport `http` host port ) }
+        T transport → @ !GrpcClient GrpcError { T ( __grpc_client_connected transport `http` host port `` ) }
         F e → @ !GrpcClient GrpcError { F ( __grpc_client_transport_error e ) }
     }
 }
 
 @ grpc_client_connect_tls s host i port b verify → !GrpcClient GrpcError {
     ^ ?? ( h2_client_connect_tls host port verify ) {
-        T transport → @ !GrpcClient GrpcError { T ( __grpc_client_connected transport `https` host port ) }
+        T transport → @ !GrpcClient GrpcError { T ( __grpc_client_connected transport `https` host port `` ) }
+        F e → @ !GrpcClient GrpcError { F ( __grpc_client_transport_error e ) }
+    }
+}
+
+// How to connect. `timeout_ms`: the longest it may take, from the name lookup
+// to HTTP/2's first frames; 0: no limit but the transport's own.
+: GrpcDial { String host i port b tls b verify i timeout_ms String user_agent }
+
+// In the clear, within 30 s; change what should be otherwise.
+@ grpc_dial s host i port → GrpcDial {
+    ^ @ GrpcDial { ( string_from host ) port F T 30000 ( string_concat ( string_from `grpc-nurl/` ) ( string_from ( pkg_version ) ) ) }
+}
+
+@ grpc_client_dial GrpcDial d → !GrpcClient GrpcError {
+    : s host ( string_data . d host )
+    : i until ? > . d timeout_ms 0 + ( monotonic_ms ) . d timeout_ms 0
+    : !TcpConn NetErr dialed ? . d tls
+    ( tcp_connect_tls_timeout host . d port host ? . d verify 1 0 `h2` ( vec_new [u] ) . d timeout_ms )
+    ( tcp_connect_timeout host . d port . d timeout_ms )
+    : TcpConn conn ?? dialed {
+        T c → c
+        F e → { ^ @ !GrpcClient GrpcError { F ( grpc_error ?? e { NetTimeout → GRPC_DEADLINE_EXCEEDED _ → GRPC_UNAVAILABLE } ?? e { NetTimeout → `no connection in time` NetTlsHandshake → `the TLS handshake failed` _ → `no connection` } ) } }
+    }
+    ? . d tls {
+        ? == 0 ( nurl_str_eq ( string_data ( tcp_alpn_protocol conn ) ) `h2` ) {
+            ^ @ !GrpcClient GrpcError { F ( grpc_error GRPC_UNAVAILABLE `the server does not speak HTTP/2` ) }
+        } {}
+    } {}
+    ( tcp_set_timeout conn 30000 )
+    // (A server that accepts and then says nothing is no server.)
+    ? > until 0 { ( tcp_set_read_deadline conn until ) } {}
+    : TcpConn opened ( TcpConn_share conn )
+    ^ ?? ( h2_client_attach conn ) {
+        T transport → {
+            ( tcp_set_read_deadline opened 0 )
+            @ !GrpcClient GrpcError { T ( __grpc_client_connected transport ? . d tls `https` `http` host . d port ( string_data . d user_agent ) ) }
+        }
         F e → @ !GrpcClient GrpcError { F ( __grpc_client_transport_error e ) }
     }
 }
@@ -117,6 +156,7 @@ $ `metadata.nu`
     }
     ( vec_push [Header] headers ( header_new `content-type` `application/grpc` ) )
     ( vec_push [Header] headers ( header_new `te` `trailers` ) )
+    ? > ( string_len . client user_agent ) 0 { ( vec_push [Header] headers ( header_new `user-agent` ( string_data . client user_agent ) ) ) } {}
     ( vec_push [Header] headers ( header_new `grpc-accept-encoding` `identity,gzip` ) )
     ( vec_push [Header] headers ( header_new `grpc-encoding` ( grpc_encoding_name . opts encoding ) ) )
     : ~ i deadline 0
@@ -132,15 +172,21 @@ $ `metadata.nu`
             ^ @ !GrpcCall GrpcError { F e }
         }
     }
+    : RpcCall watched ( rpc_calls `grpc` ( grpc_method_name path ) . client authority )
+    : ( Vec Header ) more ( rpc_along watched headers )
+    // (What a listener adds goes only where there is room for it.)
+    : b fits || ! ( rpc_is_watched ) ?? ( grpc_request_headers_check_size more ( string_data . client scheme ) ( string_data . client authority ) path . opts max_metadata ) { T _ → T F _ → F }
     : !i H2ClientErr opened ( h2_client_open_deadline . client transport `POST`
-    ( string_data . client scheme ) ( string_data . client authority ) path headers deadline )
+    ( string_data . client scheme ) ( string_data . client authority ) path ? fits more headers deadline )
     : i sid ?? opened { T id → id F e → {
-            ^ @ !GrpcCall GrpcError { F ( __grpc_client_transport_error e ) }
+            : GrpcError why ( __grpc_client_transport_error e )
+            ( grpc_call_over watched . why code F )
+            ^ @ !GrpcCall GrpcError { F why }
         } }
     ^ @ !GrpcCall GrpcError { T @ GrpcCall { ( GrpcClient_share client__h ) sid decoder
             . opts max_send_message . opts max_metadata . opts encoding F F
             ( grpc_status GRPC_UNKNOWN `status not received` )
-            ( grpc_metadata_new ) ( grpc_metadata_new ) } }
+            ( grpc_metadata_new ) ( grpc_metadata_new ) watched } }
 }
 
 @ grpc_call_cancel inout GrpcCall call → !v GrpcError {
@@ -267,6 +313,7 @@ $ `metadata.nu`
         T m → m F e → { ^ @ !v GrpcError { F e } }
     }
     = . call status status = . call trailers metadata = . call status_checked T
+    ( grpc_call_over . call watched . . call status code F )
     ^ @ !v GrpcError { T 0 }
 }
 
@@ -279,6 +326,12 @@ $ `metadata.nu`
 // Receive one message, or present=false after successful final status. The
 // same primitive supports unary and all three streaming RPC cardinalities.
 @ grpc_call_receive inout GrpcCall call → !GrpcMessage GrpcError {
+    : !GrpcMessage GrpcError r ( __grpc_call_receive call )
+    ?? r { T _ → {} F e → { ( grpc_call_over . call watched . e code F ) } }
+    ^ r
+}
+
+@ __grpc_call_receive inout GrpcCall call → !GrpcMessage GrpcError {
     // a share of the transport, not a view of the call: the loop below
     // changes the call
     : H2Client transport ( H2Client_share . ( rc_get [GrpcClientImpl] . . call client a ) transport )

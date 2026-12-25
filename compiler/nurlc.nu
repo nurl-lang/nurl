@@ -5638,6 +5638,10 @@ unsafe @ note_unsafe_item s pos s what → v {
 // remove, in a cycle of them, is split at module end (__vabi_cycles), whose
 // tables are kept here too.
 : ~ i g_vabi_tab 0
+// The `simd` functions that choose between their clones by the CPU's level
+// alone, no crypto tier and no wide vector in the signature, by IR name: `3`,
+// or `4` with a third clone. A clone calls their clones (__ir_simd_calls).
+: ~ i g_simd_plain 0
 // Functions whose own IR uses a hardware crypto primitive, by IR name
 // (emit_fn_ir) — what a deferred `simd` function's calls are checked
 // against when flush_simd_deferred decides its tier.
@@ -32436,15 +32440,22 @@ unsafe @ eng_byte s w i k → i {
                 // owner-slot flag - and its next value releases it, so what
                 // viewed it ends then
                 ( st_put st vid ( av_make OW_O ( av_loans new ) 0 ( av_held new ) F ) )
-            } {
-                ? & & == cown OW_O == ( av_own new ) OW_L ( av_call new ) {
-                    // (an owner given a call's lend holds its own copy of the
-                    // handle from here on: no longer "what a call lent")
-                    // (one with no copy has none of its own: what it holds
-                    // stays the lender's, AGORA-1508)
-                    ( st_put st vid ( av_make OW_L ( av_loans new ) ( av_alias new ) ( av_held new ) & ( et_owns_handle vty ) ! ( et_copyable vty ) ) )
-                } { ( st_put st vid new ) }
-            }
+            } { ? && && && == ( av_own new ) OW_L == kind VK_LOCAL && >= msrc 0 ( fx_has msrc FX_CALL_MIXED ) && != vty ET_NONE ! ( et_is_view vty ) {
+                    // …and a slot of any other owning type the same: what the
+                    // binding `: ~ T x ( f … )` of that call holds (stmt_let),
+                    // `= x ( f … )` leaves in it. Left a borrow only, `^ ( vec_at
+                    // x 0 )` handed back the element of a Vec that the slot owned
+                    // on this run and released on the way out (AGORA-1834).
+                    ( st_put st vid ( av_make OW_O ( av_loans new ) ( av_alias new ) ( av_held new ) F ) )
+                } {
+                    ? & & == cown OW_O == ( av_own new ) OW_L ( av_call new ) {
+                        // (an owner given a call's lend holds its own copy of the
+                        // handle from here on: no longer "what a call lent")
+                        // (one with no copy has none of its own: what it holds
+                        // stays the lender's, AGORA-1508)
+                        ( st_put st vid ( av_make OW_L ( av_loans new ) ( av_alias new ) ( av_held new ) & ( et_owns_handle vty ) ! ( et_copyable vty ) ) )
+                    } { ( st_put st vid new ) }
+                } }
             // (…and a `: ~` slot of any owning type given a binding of such a
             // call is such a binding itself, as the one bound from the call
             // is (FX_CALL_MIXED): its value is the caller's own on the calls
@@ -121471,6 +121482,38 @@ unsafe @ __ir_cut_all s h0 s pat → s {
     ^ ( nurl_str_cat4 head `\nentry:\n` gl rest )
 }
 
+// `ir`, a clone's body, with every call to a plainly dispatched `simd`
+// function (g_simd_plain) pointed at its clone of the same level. `wide` is
+// that level's suffix. A `.x86v3` clone of a function without a third one may
+// run where the CPU has x86-64-v4, so there it leaves a function with one to
+// its dispatcher, which knows better.
+unsafe @ __ir_simd_calls s ir s wide b four → s {
+    ? == g_simd_plain 0 { ^ ( nurl_str_cat ir `` ) } {}
+    : i n ( strlen ir )
+    : *u p # *u ir
+    : ~ s out ``
+    : ~ i done 0
+    : ~ i k 0
+    ~ < k n {
+        : i rel ( nurl_memmem_range # s + # i p k - n k `@` 1 )
+        ? < rel 0 { = k n continue } {}
+        : i st + + k rel 1
+        : ~ i e st
+        ~ & < e n ( __dce_ident_byte # i . p e ) { = e + e 1 }
+        ? & & > e st < e n == 40 # i . p e {
+            : s has ( nurl_sym_get g_simd_plain ( nurl_str_slice ir st - e st ) )
+            : b third ( seq has `4` )
+            : s to ? == 0 ( nurl_str_len has ) `` ? ( seq wide `.x86v4` ) ? third `.x86v4` `.x86v3` ? & third ( seq wide `.x86v3` ) ? four `.x86v3` `` wide
+            ? != 0 ( nurl_str_len to ) {
+                = out ( nurl_str_cat3 out ( nurl_str_slice ir done - e done ) to )
+                = done e
+            } {}
+        } {}
+        = k e
+    }
+    ^ ( nurl_str_cat out ( nurl_str_slice ir done - n done ) )
+}
+
 // ── CPU dispatch: the `simd` prefix (grammar v2.6) ─────────────────
 //
 // A `simd @ f …` is emitted three times: the body under `@f.base`,
@@ -121496,10 +121539,11 @@ unsafe @ __ir_cut_all s h0 s pat → s {
 // wide feature set and vectorises there, while the copy inlined into
 // `@f.base` does not.
 //
-// Recursive self-calls inside the body are deliberately NOT renamed to
-// the clone. They keep calling `@f`, i.e. they re-enter through the
-// dispatcher — one correctly-predicted branch per recursion, against
-// the alternative of rewriting call sites inside IR text.
+// Calls between marked functions stay on their level: a clone runs only
+// where the dispatcher's question was answered for it, so it calls the
+// other's clone and not its dispatcher (__ir_simd_calls), itself included.
+// A program can mark every step of a hot path and pays for one dispatch at
+// its top.
 unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl → v {
     // Everything from "\nentry:\n" onwards is the body, verbatim. The
     // header is rebuilt rather than patched: the caller still holds the
@@ -121566,13 +121610,15 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     : s v3q `call i32 @nurl_cpu_x86_v3()`
     : s v4q `call i32 @nurl_cpu_x86_v4()`
     : s body_w3 ( __ir_subst_all body v3q `add i32 0, 1` )
+    // (`.base` of a crypto body also runs where only the tier is missing.)
+    : s body_b ? > crypto 0 ( nurl_str_cat body `` ) ( __ir_simd_calls body `.base` F )
     : s body_w ? == slvl 4 ( __ir_subst_all body_w3 v4q `add i32 0, 0` ) ( nurl_str_cat body_w3 `` )
 
     // Both clones stay calls: the dispatcher picks one at run time, and
     // a clone compiled for more than the baseline must never be merged
     // into it (__ir_hdr_noinline says why LLVM alone does not ensure it).
     : s base_attrs ? > crypto 0 ( nurl_str_cat ` noinline` ( __crypto_tier_attrs crypto ) ) ``
-    : s base_body ? > crypto 0 ( nurl_str_cat3 `\nentry:\n` ( __crypto_gate_line crypto ) ( nurl_str_slice body 8 - ( strlen body ) 8 ) ) ( __ir_subst_all ( __ir_subst_all body v3q `add i32 0, 0` ) v4q `add i32 0, 0` )
+    : s base_body ? > crypto 0 ( nurl_str_cat3 `\nentry:\n` ( __crypto_gate_line crypto ) ( nurl_str_slice body 8 - ( strlen body ) 8 ) ) ( __ir_subst_all ( __ir_subst_all body_b v3q `add i32 0, 0` ) v4q `add i32 0, 0` )
     : s hdr_b ( nurl_str_cat ( nurl_str_cat3 `define ` cret ` @` )
     ( nurl_str_cat3 lname `.base(` ( nurl_str_cat4 cparams `)` base_attrs ` {` ) ) )
     ( emit_hoisted ( nurl_str_cat hdr_b base_body ) )
@@ -121582,7 +121628,7 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
     : s hdr_w ( nurl_str_cat ( nurl_str_cat3 `define ` cret ` @` )
     ( nurl_str_cat3 lname `.x86v3(` ( nurl_str_cat4 cparams
     `) noinline "target-cpu"="x86-64-v3" "target-features"="+avx,+avx2,+bmi,+bmi2,+f16c,+fma,+lzcnt,+movbe,+popcnt,+sse4.2,+xsave` wide_feat `" {` ) ) )
-    ( emit_hoisted ( nurl_str_cat hdr_w body_w ) )
+    ( emit_hoisted ( nurl_str_cat hdr_w ( __ir_simd_calls body_w `.x86v3` == slvl 4 ) ) )
 
     // `simd v4` (grammar v2.12): the same body once more for x86-64-v4,
     // AVX-512 F/BW/CD/DQ/VL on top of v3 — 32 vector registers, VPROLD,
@@ -121593,7 +121639,8 @@ unsafe @ emit_multiversion s fn_ir s lname s ret_ll s params i crypto i slvl →
         : s hdr_4 ( nurl_str_cat ( nurl_str_cat3 `define ` cret ` @` )
         ( nurl_str_cat3 lname `.x86v4(` ( nurl_str_cat4 cparams
         `) noinline "target-cpu"="x86-64-v4" "target-features"="+avx,+avx2,+bmi,+bmi2,+f16c,+fma,+lzcnt,+movbe,+popcnt,+sse4.2,+xsave,+avx512f,+avx512bw,+avx512cd,+avx512dq,+avx512vl` wide_feat `" {` ) ) )
-        ( emit_hoisted ( nurl_str_cat hdr_4 ( __ir_subst_all body_w3 v4q `add i32 0, 1` ) ) )
+        : s body_4 ( __ir_subst_all body_w3 v4q `add i32 0, 1` )
+        ( emit_hoisted ( nurl_str_cat hdr_4 ( __ir_simd_calls body_4 `.x86v4` T ) ) )
     } {}
 
     // The dispatcher. `params` doubles as the argument list: it is
@@ -139164,6 +139211,13 @@ unsafe @ __rt_decl_ptypes s region → s {
     ( emit `  %vl.v = load <4 x i32>, i8* %p, align 1` )
     ( emit `  ret <4 x i32> %vl.v` )
     ( emit `}` )
+    // Bring the cache line at `p` near, for a load to come. A hint: it reads
+    // nothing and traps on no address.
+    ( emit `define linkonce_odr void @nurl_prefetch(i8* %p) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  call void @llvm.prefetch.p0(i8* %p, i32 0, i32 3, i32 1)` )
+    ( emit `  ret void` )
+    ( emit `}` )
     ( emit `define linkonce_odr void @nurl_v128_st(i8* %p, <4 x i32> %v) alwaysinline {` )
     ( emit `entry:` )
     ( emit `  store <4 x i32> %v, i8* %p, align 1` )
@@ -139515,6 +139569,294 @@ unsafe @ __rt_decl_ptypes s region → s {
     ( emit `  %z4.r = shufflevector <4 x i32> %a, <4 x i32> %b, <4 x i32> <i32 2, i32 3, i32 6, i32 7>` )
     ( emit `  ret <4 x i32> %z4.r` )
     ( emit `}` )
+    // ── 8- and 16-bit lanes ─────────────────────────────────────────
+    // What picture, sound and quantised samples are made of: saturating and
+    // averaging bytes, 16-bit arithmetic, the way from one width to the
+    // other and back. Each is one instruction on SSE2 and, but for madd16
+    // and packus16, on NEON.
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_add16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wa.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wa.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %wa.s = add <8 x i16> %wa.x, %wa.y` )
+    ( emit `  %wa.r = bitcast <8 x i16> %wa.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wa.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_sub8(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wb.x = bitcast <4 x i32> %a to <16 x i8>` )
+    ( emit `  %wb.y = bitcast <4 x i32> %b to <16 x i8>` )
+    ( emit `  %wb.s = sub <16 x i8> %wb.x, %wb.y` )
+    ( emit `  %wb.r = bitcast <16 x i8> %wb.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wb.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_sub16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wc.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wc.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %wc.s = sub <8 x i16> %wc.x, %wc.y` )
+    ( emit `  %wc.r = bitcast <8 x i16> %wc.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wc.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_mul16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wd.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wd.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %wd.s = mul <8 x i16> %wd.x, %wd.y` )
+    ( emit `  %wd.r = bitcast <8 x i16> %wd.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wd.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_adds8u(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %we.x = bitcast <4 x i32> %a to <16 x i8>` )
+    ( emit `  %we.y = bitcast <4 x i32> %b to <16 x i8>` )
+    ( emit `  %we.s = call <16 x i8> @llvm.uadd.sat.v16i8(<16 x i8> %we.x, <16 x i8> %we.y)` )
+    ( emit `  %we.r = bitcast <16 x i8> %we.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %we.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_subs8u(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wf.x = bitcast <4 x i32> %a to <16 x i8>` )
+    ( emit `  %wf.y = bitcast <4 x i32> %b to <16 x i8>` )
+    ( emit `  %wf.s = call <16 x i8> @llvm.usub.sat.v16i8(<16 x i8> %wf.x, <16 x i8> %wf.y)` )
+    ( emit `  %wf.r = bitcast <16 x i8> %wf.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wf.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_min8u(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wg.x = bitcast <4 x i32> %a to <16 x i8>` )
+    ( emit `  %wg.y = bitcast <4 x i32> %b to <16 x i8>` )
+    ( emit `  %wg.s = call <16 x i8> @llvm.umin.v16i8(<16 x i8> %wg.x, <16 x i8> %wg.y)` )
+    ( emit `  %wg.r = bitcast <16 x i8> %wg.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wg.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_max8u(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wh.x = bitcast <4 x i32> %a to <16 x i8>` )
+    ( emit `  %wh.y = bitcast <4 x i32> %b to <16 x i8>` )
+    ( emit `  %wh.s = call <16 x i8> @llvm.umax.v16i8(<16 x i8> %wh.x, <16 x i8> %wh.y)` )
+    ( emit `  %wh.r = bitcast <16 x i8> %wh.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wh.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_min16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wi.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wi.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %wi.s = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %wi.x, <8 x i16> %wi.y)` )
+    ( emit `  %wi.r = bitcast <8 x i16> %wi.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wi.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_max16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wj.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wj.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %wj.s = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %wj.x, <8 x i16> %wj.y)` )
+    ( emit `  %wj.r = bitcast <8 x i16> %wj.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wj.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_avg8u(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wk.x = bitcast <4 x i32> %a to <16 x i8>` )
+    ( emit `  %wk.y = bitcast <4 x i32> %b to <16 x i8>` )
+    ( emit `  %wk.w = zext <16 x i8> %wk.x to <16 x i16>` )
+    ( emit `  %wk.z = zext <16 x i8> %wk.y to <16 x i16>` )
+    ( emit `  %wk.t = add nuw nsw <16 x i16> %wk.w, %wk.z` )
+    ( emit `  %wk.u = add nuw nsw <16 x i16> %wk.t, <i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1>` )
+    ( emit `  %wk.v = lshr <16 x i16> %wk.u, <i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1>` )
+    ( emit `  %wk.s = trunc <16 x i16> %wk.v to <16 x i8>` )
+    ( emit `  %wk.r = bitcast <16 x i8> %wk.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wk.r` )
+    ( emit `}` )
+    // Signed 16 × 16 → 32, the products of each pair of lanes added: the
+    // step under every filter and dot product of 16-bit numbers.
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_madd16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wl.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wl.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %wl.w = sext <8 x i16> %wl.x to <8 x i32>` )
+    ( emit `  %wl.z = sext <8 x i16> %wl.y to <8 x i32>` )
+    ( emit `  %wl.m = mul nsw <8 x i32> %wl.w, %wl.z` )
+    ( emit `  %wl.e = shufflevector <8 x i32> %wl.m, <8 x i32> poison, <4 x i32> <i32 0, i32 2, i32 4, i32 6>` )
+    ( emit `  %wl.o = shufflevector <8 x i32> %wl.m, <8 x i32> poison, <4 x i32> <i32 1, i32 3, i32 5, i32 7>` )
+    ( emit `  %wl.r = add <4 x i32> %wl.e, %wl.o` )
+    ( emit `  ret <4 x i32> %wl.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_eq8(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wm.x = bitcast <4 x i32> %a to <16 x i8>` )
+    ( emit `  %wm.y = bitcast <4 x i32> %b to <16 x i8>` )
+    ( emit `  %wm.c = icmp eq <16 x i8> %wm.x, %wm.y` )
+    ( emit `  %wm.s = sext <16 x i1> %wm.c to <16 x i8>` )
+    ( emit `  %wm.r = bitcast <16 x i8> %wm.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wm.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_eq16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wn.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wn.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %wn.c = icmp eq <8 x i16> %wn.x, %wn.y` )
+    ( emit `  %wn.s = sext <8 x i1> %wn.c to <8 x i16>` )
+    ( emit `  %wn.r = bitcast <8 x i16> %wn.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wn.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_eq32(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wo.c = icmp eq <4 x i32> %a, %b` )
+    ( emit `  %wo.r = sext <4 x i1> %wo.c to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wo.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_gt16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wp.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wp.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %wp.c = icmp sgt <8 x i16> %wp.x, %wp.y` )
+    ( emit `  %wp.s = sext <8 x i1> %wp.c to <8 x i16>` )
+    ( emit `  %wp.r = bitcast <8 x i16> %wp.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wp.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_gt32(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wq.c = icmp sgt <4 x i32> %a, %b` )
+    ( emit `  %wq.r = sext <4 x i1> %wq.c to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wq.r` )
+    ( emit `}` )
+    // Two vectors of narrower lanes into one, held to the range: signed
+    // 16-bit to unsigned 8-bit, signed 32-bit to signed 16-bit. Each is
+    // clamped by itself: clamped as one vector of twice the width, they are
+    // computed in that width where there is one, with more instructions.
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_packus16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wr.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wr.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %wr.la = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %wr.x, <8 x i16> zeroinitializer)` )
+    ( emit `  %wr.ha = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %wr.la, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)` )
+    ( emit `  %wr.ta = trunc <8 x i16> %wr.ha to <8 x i8>` )
+    ( emit `  %wr.lb = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %wr.y, <8 x i16> zeroinitializer)` )
+    ( emit `  %wr.hb = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %wr.lb, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)` )
+    ( emit `  %wr.tb = trunc <8 x i16> %wr.hb to <8 x i8>` )
+    ( emit `  %wr.s = shufflevector <8 x i8> %wr.ta, <8 x i8> %wr.tb, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7, i32 8, i32 9, i32 10, i32 11, i32 12, i32 13, i32 14, i32 15>` )
+    ( emit `  %wr.r = bitcast <16 x i8> %wr.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wr.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_packs32(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %ws.la = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %a, <4 x i32> <i32 -32768, i32 -32768, i32 -32768, i32 -32768>)` )
+    ( emit `  %ws.ha = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %ws.la, <4 x i32> <i32 32767, i32 32767, i32 32767, i32 32767>)` )
+    ( emit `  %ws.ta = trunc <4 x i32> %ws.ha to <4 x i16>` )
+    ( emit `  %ws.lb = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %b, <4 x i32> <i32 -32768, i32 -32768, i32 -32768, i32 -32768>)` )
+    ( emit `  %ws.hb = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %ws.lb, <4 x i32> <i32 32767, i32 32767, i32 32767, i32 32767>)` )
+    ( emit `  %ws.tb = trunc <4 x i32> %ws.hb to <4 x i16>` )
+    ( emit `  %ws.s = shufflevector <4 x i16> %ws.ta, <4 x i16> %ws.tb, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>` )
+    ( emit `  %ws.r = bitcast <8 x i16> %ws.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %ws.r` )
+    ( emit `}` )
+    // Interleave: with a zero vector they widen, with each other four
+    // rounds of them transpose a 16 × 16 block of bytes.
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_unpacklo8(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wt.x = bitcast <4 x i32> %a to <16 x i8>` )
+    ( emit `  %wt.y = bitcast <4 x i32> %b to <16 x i8>` )
+    ( emit `  %wt.s = shufflevector <16 x i8> %wt.x, <16 x i8> %wt.y, <16 x i32> <i32 0, i32 16, i32 1, i32 17, i32 2, i32 18, i32 3, i32 19, i32 4, i32 20, i32 5, i32 21, i32 6, i32 22, i32 7, i32 23>` )
+    ( emit `  %wt.r = bitcast <16 x i8> %wt.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wt.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_unpackhi8(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wu.x = bitcast <4 x i32> %a to <16 x i8>` )
+    ( emit `  %wu.y = bitcast <4 x i32> %b to <16 x i8>` )
+    ( emit `  %wu.s = shufflevector <16 x i8> %wu.x, <16 x i8> %wu.y, <16 x i32> <i32 8, i32 24, i32 9, i32 25, i32 10, i32 26, i32 11, i32 27, i32 12, i32 28, i32 13, i32 29, i32 14, i32 30, i32 15, i32 31>` )
+    ( emit `  %wu.r = bitcast <16 x i8> %wu.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wu.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_unpacklo16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wv.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wv.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %wv.s = shufflevector <8 x i16> %wv.x, <8 x i16> %wv.y, <8 x i32> <i32 0, i32 8, i32 1, i32 9, i32 2, i32 10, i32 3, i32 11>` )
+    ( emit `  %wv.r = bitcast <8 x i16> %wv.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wv.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_unpackhi16(<4 x i32> %a, <4 x i32> %b) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %ww.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %ww.y = bitcast <4 x i32> %b to <8 x i16>` )
+    ( emit `  %ww.s = shufflevector <8 x i16> %ww.x, <8 x i16> %ww.y, <8 x i32> <i32 4, i32 12, i32 5, i32 13, i32 6, i32 14, i32 7, i32 15>` )
+    ( emit `  %ww.r = bitcast <8 x i16> %ww.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %ww.r` )
+    ( emit `}` )
+    // Shifts by one count for all lanes, taken modulo the lane's width as
+    // `<<` on a number of that width is.
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_shl16(<4 x i32> %a, i64 %n) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wx.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wx.k0 = trunc i64 %n to i32` )
+    ( emit `  %wx.k = and i32 %wx.k0, 15` )
+    ( emit `  %wx.q = trunc i32 %wx.k to i16` )
+    ( emit `  %wx.i = insertelement <8 x i16> poison, i16 %wx.q, i32 0` )
+    ( emit `  %wx.d = shufflevector <8 x i16> %wx.i, <8 x i16> poison, <8 x i32> zeroinitializer` )
+    ( emit `  %wx.s = shl <8 x i16> %wx.x, %wx.d` )
+    ( emit `  %wx.r = bitcast <8 x i16> %wx.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wx.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_shr16(<4 x i32> %a, i64 %n) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wy.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wy.k0 = trunc i64 %n to i32` )
+    ( emit `  %wy.k = and i32 %wy.k0, 15` )
+    ( emit `  %wy.q = trunc i32 %wy.k to i16` )
+    ( emit `  %wy.i = insertelement <8 x i16> poison, i16 %wy.q, i32 0` )
+    ( emit `  %wy.d = shufflevector <8 x i16> %wy.i, <8 x i16> poison, <8 x i32> zeroinitializer` )
+    ( emit `  %wy.s = lshr <8 x i16> %wy.x, %wy.d` )
+    ( emit `  %wy.r = bitcast <8 x i16> %wy.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wy.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_sra16(<4 x i32> %a, i64 %n) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wz.x = bitcast <4 x i32> %a to <8 x i16>` )
+    ( emit `  %wz.k0 = trunc i64 %n to i32` )
+    ( emit `  %wz.k = and i32 %wz.k0, 15` )
+    ( emit `  %wz.q = trunc i32 %wz.k to i16` )
+    ( emit `  %wz.i = insertelement <8 x i16> poison, i16 %wz.q, i32 0` )
+    ( emit `  %wz.d = shufflevector <8 x i16> %wz.i, <8 x i16> poison, <8 x i32> zeroinitializer` )
+    ( emit `  %wz.s = ashr <8 x i16> %wz.x, %wz.d` )
+    ( emit `  %wz.r = bitcast <8 x i16> %wz.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wz.r` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_shl32(<4 x i32> %a, i64 %n) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wba.k0 = trunc i64 %n to i32` )
+    ( emit `  %wba.k = and i32 %wba.k0, 31` )
+    ( emit `  %wba.i = insertelement <4 x i32> poison, i32 %wba.k, i32 0` )
+    ( emit `  %wba.d = shufflevector <4 x i32> %wba.i, <4 x i32> poison, <4 x i32> zeroinitializer` )
+    ( emit `  %wba.s = shl <4 x i32> %a, %wba.d` )
+    ( emit `  ret <4 x i32> %wba.s` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_shr32(<4 x i32> %a, i64 %n) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wbb.k0 = trunc i64 %n to i32` )
+    ( emit `  %wbb.k = and i32 %wbb.k0, 31` )
+    ( emit `  %wbb.i = insertelement <4 x i32> poison, i32 %wbb.k, i32 0` )
+    ( emit `  %wbb.d = shufflevector <4 x i32> %wbb.i, <4 x i32> poison, <4 x i32> zeroinitializer` )
+    ( emit `  %wbb.s = lshr <4 x i32> %a, %wbb.d` )
+    ( emit `  ret <4 x i32> %wbb.s` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_sra32(<4 x i32> %a, i64 %n) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wbc.k0 = trunc i64 %n to i32` )
+    ( emit `  %wbc.k = and i32 %wbc.k0, 31` )
+    ( emit `  %wbc.i = insertelement <4 x i32> poison, i32 %wbc.k, i32 0` )
+    ( emit `  %wbc.d = shufflevector <4 x i32> %wbc.i, <4 x i32> poison, <4 x i32> zeroinitializer` )
+    ( emit `  %wbc.s = ashr <4 x i32> %a, %wbc.d` )
+    ( emit `  ret <4 x i32> %wbc.s` )
+    ( emit `}` )
+    ( emit `define linkonce_odr <4 x i32> @nurl_v128_bcast16(i64 %n) alwaysinline {` )
+    ( emit `entry:` )
+    ( emit `  %wbd.q = trunc i64 %n to i16` )
+    ( emit `  %wbd.i = insertelement <8 x i16> poison, i16 %wbd.q, i32 0` )
+    ( emit `  %wbd.s = shufflevector <8 x i16> %wbd.i, <8 x i16> poison, <8 x i32> zeroinitializer` )
+    ( emit `  %wbd.r = bitcast <8 x i16> %wbd.s to <4 x i32>` )
+    ( emit `  ret <4 x i32> %wbd.r` )
+    ( emit `}` )
     // Reverse the sixteen bytes. The byte-order flip of a whole block:
     // GHASH reads its blocks big-endian, and so does every counter mode
     // that keeps its counter in the last four bytes. A literal shuffle
@@ -139585,6 +139927,15 @@ unsafe @ __rt_decl_ptypes s region → s {
     ( emit `  ret <4 x i32> %z1.r` )
     ( emit `}` )
     ( emit `declare <4 x i32> @llvm.fshl.v4i32(<4 x i32>, <4 x i32>, <4 x i32>)` )
+    ( emit `declare void @llvm.prefetch.p0(i8* nocapture readonly, i32 immarg, i32 immarg, i32 immarg)` )
+    ( emit `declare <16 x i8> @llvm.uadd.sat.v16i8(<16 x i8>, <16 x i8>)` )
+    ( emit `declare <16 x i8> @llvm.usub.sat.v16i8(<16 x i8>, <16 x i8>)` )
+    ( emit `declare <16 x i8> @llvm.umin.v16i8(<16 x i8>, <16 x i8>)` )
+    ( emit `declare <16 x i8> @llvm.umax.v16i8(<16 x i8>, <16 x i8>)` )
+    ( emit `declare <8 x i16> @llvm.smin.v8i16(<8 x i16>, <8 x i16>)` )
+    ( emit `declare <8 x i16> @llvm.smax.v8i16(<8 x i16>, <8 x i16>)` )
+    ( emit `declare <4 x i32> @llvm.smin.v4i32(<4 x i32>, <4 x i32>)` )
+    ( emit `declare <4 x i32> @llvm.smax.v4i32(<4 x i32>, <4 x i32>)` )
     // ── scalar bit primitives ─────────────────────────────────────
     //
     // The scalar half of the same story: operations every ISA has an
@@ -140773,6 +141124,24 @@ unsafe @ __ir_calls_level s ir i set → i {
     = g_simd_defer_n + g_simd_defer_n 1
 }
 
+// Fill g_simd_plain from the functions held back, before any is written.
+@ __simd_plain_note → v {
+    ? == g_simd_defer_n 0 { ^ } {}
+    = g_simd_plain ( nurl_sym_new )
+    : ~ i i 0
+    ~ < i g_simd_defer_n {
+        : s k ( nurl_str_int i )
+        : s ir ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.ir` ) )
+        : i tier | ( __ir_crypto_level ir ) | ( __ir_calls_crypto ir ) ( __ir_calls_level ir g_crypto_inl )
+        : b wide ( __vabi_sig ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.r` ) ) ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.p` ) ) )
+        ? & == tier 0 ! wide {
+            ( nurl_sym_def g_simd_plain ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.n` ) )
+            ? == 4 ( nurl_str_to_int ( nurl_sym_get g_simd_defer ( nurl_str_cat k `.v` ) ) ) `4` `3` )
+        } {}
+        = i + i 1
+    }
+}
+
 // Every function is generated: emit the held-back `simd` functions. One
 // joins a crypto tier when its body uses a crypto primitive or calls a
 // function whose body does — the second so that the helpers a kernel
@@ -140810,6 +141179,7 @@ unsafe @ __ir_calls_level s ir i set → i {
         = c + c 1
     }
     = g_crypto_defer_n 0
+    ? != g_cpu_dispatch 0 { ( __simd_plain_note ) } {}
     : ~ i i 0
     ~ < i g_simd_defer_n {
         : s k ( nurl_str_int i )
@@ -140833,6 +141203,7 @@ unsafe @ __ir_calls_level s ir i set → i {
 @ register_simd_syms i syms → v {
     ( nurl_sym_def syms `nurl_v128_ld` `v128` )
     ( nurl_sym_def syms `nurl_v128_st` `void` )
+    ( nurl_sym_def syms `nurl_prefetch` `void` )
     ( nurl_sym_def syms `nurl_v128_ldn` `v128` )
     ( nurl_sym_def syms `nurl_v128_stn` `void` )
     ( nurl_sym_def syms `nurl_v128_zero` `v128` )
@@ -140861,6 +141232,36 @@ unsafe @ __ir_calls_level s ir i set → i {
     ( nurl_sym_def syms `nurl_v128_unpackhi32` `v128` )
     ( nurl_sym_def syms `nurl_v128_unpacklo64` `v128` )
     ( nurl_sym_def syms `nurl_v128_unpackhi64` `v128` )
+    ( nurl_sym_def syms `nurl_v128_add16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_sub8` `v128` )
+    ( nurl_sym_def syms `nurl_v128_sub16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_mul16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_adds8u` `v128` )
+    ( nurl_sym_def syms `nurl_v128_subs8u` `v128` )
+    ( nurl_sym_def syms `nurl_v128_min8u` `v128` )
+    ( nurl_sym_def syms `nurl_v128_max8u` `v128` )
+    ( nurl_sym_def syms `nurl_v128_min16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_max16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_avg8u` `v128` )
+    ( nurl_sym_def syms `nurl_v128_madd16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_eq8` `v128` )
+    ( nurl_sym_def syms `nurl_v128_eq16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_eq32` `v128` )
+    ( nurl_sym_def syms `nurl_v128_gt16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_gt32` `v128` )
+    ( nurl_sym_def syms `nurl_v128_packus16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_packs32` `v128` )
+    ( nurl_sym_def syms `nurl_v128_unpacklo8` `v128` )
+    ( nurl_sym_def syms `nurl_v128_unpackhi8` `v128` )
+    ( nurl_sym_def syms `nurl_v128_unpacklo16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_unpackhi16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_shl16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_shr16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_sra16` `v128` )
+    ( nurl_sym_def syms `nurl_v128_shl32` `v128` )
+    ( nurl_sym_def syms `nurl_v128_shr32` `v128` )
+    ( nurl_sym_def syms `nurl_v128_sra32` `v128` )
+    ( nurl_sym_def syms `nurl_v128_bcast16` `v128` )
     ( nurl_sym_def syms `nurl_v128_eqmask8` `u64` )
     ( nurl_sym_def syms `nurl_v128_ltmask8` `u64` )
     ( nurl_sym_def syms `nurl_v128_sltmask8` `u64` )

@@ -70,14 +70,9 @@ unsafe @ main → i {
 
     // replica set: 2 distinct owners
     : ( Vec u ) rk ( mkkey 999983 )
-    : ( Vec s ) reps ( ring_owners r rk 2 )
-    ( pb `replica set size 2: ` == ( vec_len [s] reps ) 2 )
-    : s r0 ?? ( vec_get [s] reps 0 ) { T x → x F → # s 0 }
-    : s r1 ?? ( vec_get [s] reps 1 ) { T x → x F → # s 0 }
-    : *RingPoint rp0 # *RingPoint r0
-    : *RingPoint rp1 # *RingPoint r1
-    ( pb `replicas distinct: ` ! ( veq . rp0 owner . rp1 owner ) )
-    ( vec_free [s] reps )
+    : ( Vec ( Vec u ) ) reps ( ring_owners r rk 2 )
+    ( pb `replica set size 2: ` == ( vec_len [( Vec u )] reps ) 2 )
+    ( pb `replicas distinct: ` ! ( veq ( vec_at [( Vec u )] reps 0 ) ( vec_at [( Vec u )] reps 1 ) ) )
     ( vec_free [u] rk )
 
     // consistent hashing: removing C only re-homes C's keys

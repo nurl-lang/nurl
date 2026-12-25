@@ -26,6 +26,7 @@ reject 1..2.3: YES
 reject empty: YES
 reject 1.2.3.4x: YES
 reject 0300.1.2.3: YES
+sums as RFC 1071 defines them: YES
 mask /24: YES
 mask /0: YES
 mask /32: YES
@@ -47,3 +48,6 @@ mac octet 5: YES
 broadcast mac: YES
 broadcast is multicast: YES
 unicast not multicast: YES
+a range that begins before the bytes: YES
+a range that ends after them: YES
+a range of nothing: YES

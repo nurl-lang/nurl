@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.15.1] — 2026-12-25
+
+Requires NURL 0.106.0.
+
+### Fixed
+
+- **nwasm installs and runs on Windows** (AGORA-1788). It called `mprotect`,
+  which Windows does not have, so the link failed. The pages of generated code
+  are opened again through the runtime now (`nurl_code_open`), which answers
+  on every platform; on Windows a module is interpreted.
+- `tests/run.ps1` builds nwasm on Windows and runs the unit suites there.
+
 ## [3.15.0] — 2026-12-24
 
 Requires NURL 0.106.0.

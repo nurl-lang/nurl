@@ -8,6 +8,7 @@ connections that read their own: 300
 the same four-tuple: refused
 another port there: taken
 after a reset: taken again
+after 60000 bytes: the room is given back
 reset before it was accepted: gone
 the other door: its own
 after four that gave up: the fifth is let in

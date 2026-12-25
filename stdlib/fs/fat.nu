@@ -92,6 +92,7 @@ $ `stdlib/core/rcbox.nu`
     ( Vec i ) cdirty
     ( Vec i ) cage
     i clock
+    i last  // the slot used last: the next byte is most often in it
     // ── scratch for direct (uncached) transfers ──
     ( Vec u ) scratch
 }
@@ -148,6 +149,7 @@ $ `stdlib/core/rcbox.nu`
         = k + k 1
     }
     = . v clock 0
+    = . v last 0
     = . v scratch ( vec_new [u] )
 }
 
@@ -172,12 +174,14 @@ $ `stdlib/core/rcbox.nu`
 // device refused, which is the one answer above this that must not be
 // confused with "a sector of zeros".
 @ __cache_slot * FatVol v i lba → i {
+    ? == ( __ci . v clba . v last ) lba { ^ . v last } {}
     : i n ( fat_cache_slots )
     : ~ i k 0
     = . v clock + . v clock 1
     ~ < k n {
         ? == ( __ci . v clba k ) lba {
             : b _a ( vec_set [i] . v cage k . v clock )
+            = . v last k
             ^ k
         } {}
         = k + k 1
@@ -201,6 +205,7 @@ $ `stdlib/core/rcbox.nu`
     : b _l ( vec_set [i] . v clba victim lba )
     : b _d ( vec_set [i] . v cdirty victim 0 )
     : b _g2 ( vec_set [i] . v cage victim . v clock )
+    = . v last victim
     ^ victim
 }
 
