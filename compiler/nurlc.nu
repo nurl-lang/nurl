@@ -51193,6 +51193,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 = arg_fread ( nurl_sym_get syms `__last_field_read__` )
                 = arg_ofcall ( nurl_sym_get syms `__last_member_of_call__` )
                 = arg_tfown ( nurl_sym_get syms `__last_tmp_field_own__` )
+                // (It left the call's result with the read, so nothing lends it: a
+                // callee that keeps it was handed a copy, and it leaked itself.)
+                ? & != 0 ( nurl_str_len arg_tfown ) ( __clone_supported at syms ) { = arg_lent ? ( seq arg_tfown `true` ) `` ( __not_i1 cg arg_tfown ) } {}
             } {}
             // A field read through a pointer (`. . data k name`): where it lives.
             = arg_faddr ? == bck_arg_tt TT_DOT ( nurl_sym_get syms `__last_field_addr__` ) ``
