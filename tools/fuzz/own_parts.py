@@ -34,9 +34,6 @@ SANITIZE = {"LSAN_OPTIONS": "use_stacks=0:use_registers=0", "ASAN_OPTIONS": "det
 
 KNOWN = [
     (r"^literal\..*\.enum\.", "AGORA-1707"),
-    (r"^nested\.nc\.en\.(num|param)\.(name|call|second)\.", "AGORA-1805"),
-    (r"^field\.(nc|p|opt|optp|vec|en|res|nest)\.(param|param2|paramret|clocap)$", "AGORA-1503"),
-    (r"^payload\.en\..*\.bindeat$", "AGORA-1503"),
     (r"^payload\.clo\.(error|callerror)\.", "AGORA-1512"),
     (r"^payload\.res\w+\..*\.push$", "AGORA-1517"),
 ]
