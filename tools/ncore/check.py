@@ -6849,7 +6849,9 @@ class FnCheck:
                 if (cur is not None and cur.own == "O" and self.fn.vars[op[1]].kind == "temp"
                         and fty is not None and fty[0] not in VIEW_TYPES and self.T.owning(fty)
                         # (a literal nested in this one that lends the
-                        # parameters it names whole is no value of its own)
+                        # parameters it names whole is no value of its own,
+                        # nor is an option that holds none)
+                        and not self.temp_none.get(op[1])
                         and not (op[1] in self.lit_params and not self.lit_mixed.get(op[1]))):
                     owned_fresh = True
                 if (ty is not None and ty[0] == "slice" and cur is not None and cur.own in ("O", "P")
