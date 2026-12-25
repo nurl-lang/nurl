@@ -22,6 +22,11 @@
 //
 // A TID is pid * 65536 + slot.
 //
+// A free slot is given to the next tuple. A TID is free only when no index
+// names it and no snapshot sees what it held (db.nu's db_prune), so a TID
+// kept past that finds an empty slot or a version of a transaction that
+// began later — which its own snapshot does not see.
+//
 // Every change goes through the log first (logrec.nu): under the page's
 // write latch the record is appended, the change applied, and the page's
 // LSN set to the record's. The same functions apply the record during
@@ -108,6 +113,47 @@ $ `value.nu`
         = k + k 1
     }
     ^ ns
+}
+
+// The bytes no slot and no tuple takes: what the page has room for once its
+// tuples are moved together (hp_pack).
+@ hp_room ( Slice u ) p → i {
+    : ~ i used 0
+    : ~ i k ( hp_nslots p )
+    ~ > k 0 {
+        = k - k 1
+        = used + used ( slice_u16_le p + + HP_SLOTS * 4 k 2 )
+    }
+    ^ - - PAGE_SIZE ( slice_u16_le p HP_LO ) used
+}
+
+// Take the tuple in `slot` out: the slot is free, its bytes are there until
+// hp_pack.
+@ hp_free ( Slice u ) p i slot → v {
+    ( slice_put_u16_le p + HP_SLOTS * 4 slot 0 )
+    ( slice_put_u16_le p + + HP_SLOTS * 4 slot 2 0 )
+}
+
+// Move the tuples together at the end of the page, in the order of their
+// slots, which stay as they are.
+@ hp_pack ( Slice u ) p → v {
+    : ( Vec u ) was ( slice_to_vec [u] p )
+    : ( Slice u ) old ( slice_from_vec [u] was )
+    : ~ i hi PAGE_SIZE
+    : i ns ( hp_nslots p )
+    : ~ i k 0
+    ~ < k ns {
+        : i at + HP_SLOTS * 4 k
+        : i off ( slice_u16_le old at )
+        ? != off 0 {
+            : i n ( slice_u16_le old + at 2 )
+            = hi - hi n
+            ( slice_copy [u] ( slice_window [u] p hi n ) ( slice_window [u] old off n ) )
+            ( slice_put_u16_le p at hi )
+        } {}
+        = k + k 1
+    }
+    ( slice_put_u16_le p HP_HI & hi 65535 )
 }
 
 // The tuple in `slot`: its bytes, or an empty window for a free slot.
@@ -202,10 +248,17 @@ $ `value.nu`
     : i _l ( log_page st pw r )
 }
 
-// Insert tuple `t` into the page under `pw` if it fits: its slot, or -1.
+// Insert tuple `t` into the page under `pw` if it fits, the others moved
+// together first when that makes the room: its slot, or -1.
 @ heap_put Store st PageWrite pw ( Slice u ) t → i {
     : ( Slice u ) p ( page_bytes_mut pw )
-    ? ! ( hp_fits p ( slice_len [u] t ) ) { ^ -1 } {}
+    ? ! ( hp_fits p ( slice_len [u] t ) ) {
+        ? < ( hp_room p ) + ( slice_len [u] t ) 4 { ^ -1 } {}
+        ( hp_pack p )
+        : ( Vec u ) r ( rec_new R_HEAP_PACK 5 )
+        ( rec_u32 r ( page_write_pid pw ) )
+        : i _l ( log_page st pw r )
+    } {}
     : i slot ( hp_pick_slot p )
     : ( Vec u ) r ( rec_new R_HEAP_INSERT + 11 ( slice_len [u] t ) )
     ( rec_u32 r ( page_write_pid pw ) )
@@ -229,6 +282,19 @@ $ `value.nu`
     : i _l ( log_page st pw r )
 }
 
+// Take the tuples in `slots` out of the page under `pw` (logged): versions
+// no snapshot can see, that no index names any more.
+@ heap_free Store st PageWrite pw ( Vec i ) slots → v {
+    : ( Vec u ) r ( rec_new R_HEAP_FREE + 7 * 2 ( vec_len [i] slots ) )
+    ( rec_u32 r ( page_write_pid pw ) )
+    ( rec_u16 r ( vec_len [i] slots ) )
+    ~ k slots {
+        ( hp_free ( page_bytes_mut pw ) k )
+        ( rec_u16 r k )
+    }
+    : i _l ( log_page st pw r )
+}
+
 // ── redo ───────────────────────────────────────────────────────────────
 
 // Apply a page record `r` to the page `p` it names (recovery.nu has
@@ -246,6 +312,14 @@ $ `value.nu`
     ? == kind R_HEAP_SETX {
         ( hp_set_x p ( slice_u16_le r 5 ) ( slice_u64_le r 7 ) ( slice_u32_le r 15 ) ( slice_u64_le r 19 ) )
     } {}
+    ? == kind R_HEAP_FREE {
+        : ~ i k ( slice_u16_le r 5 )
+        ~ > k 0 {
+            = k - k 1
+            ( hp_free p ( slice_u16_le r + 7 * 2 k ) )
+        }
+    } {}
+    ? == kind R_HEAP_PACK { ( hp_pack p ) } {}
     ? == kind R_LINK { ( pg_set_next p ( slice_u32_le r 5 ) ) } {}
     ? == kind R_PAGE_IMAGE {
         ( slice_copy [u] p ( slice_window [u] r 5 PAGE_SIZE ) )

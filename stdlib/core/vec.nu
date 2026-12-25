@@ -396,7 +396,7 @@ inline @ __vec_place s ctl i z i new_cap i bytes → v {
 // type), for the library code that owns the kinds below.
 //
 // Kinds in use (0..7): 0 HttpResponse headers, 1 HttpResponse body,
-// 2 header Strings (string_stash), 3 router Params.
+// 2 header Strings (string_stash), 3 router Params, 4 a span's bytes, and as zeroed blocks 5 spans, 7 HTTP requests heard of.
 & `libc` @ nurl_stash_pop i kind → s
 
 & `libc` @ nurl_stash_push i kind s ctl → i

@@ -1,7 +1,8 @@
 // string_parameter_kept_on_one_path_handed_back_as_a_lend_on_the_other: agora #743 — `( vec_push [String] log p )` on one path, `^ ( f0 p )` (f0 handing p back) on the other: p was released and its value handed back
 // Closed: a return that hands back what a call may lend out of a parameter the function takes over on another path is refused at module end, where whether it takes it over is known (__pfo_lend_note, resolve_pfo_lends; agora #743).
 // main 3b63ee3b: accepted; AddressSanitizer: heap-use-after-free.
-// map: §7.6 | A2 | rejected | - | agora #743: `( vec_push [String] log p )` on one path, `^ ( f0 p )` (f0 handing p back) on the other: p was released and its value handed back
+// Since AGORA-1577 accepted: what a return lends out of a parameter the function takes over is copied, however it is reached.
+// map: §7.6 | A2 | runs-clean | - | agora #743: `( vec_push [String] log p )` on one path, `^ ( f0 p )` (f0 handing p back) on the other: p was released and its value handed back
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 

@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_match_bool_value_uncovered.nu:4:24: error: non-exhaustive match: this '??' over a 'b' gives a value and has no arm for one of 'T' and 'F'. Handle both, or add a wildcard arm '_ → value': the uncovered path would yield an undefined value, not a zero.
+@ pick b yes → i { ^ ?? yes { T → 3 } }
+                     ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

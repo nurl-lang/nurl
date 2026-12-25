@@ -14,6 +14,8 @@
 //
 //   ( resp_encode args )            → ( Vec u )      request bytes
 //   ( resp_parse buf start )        → RespParse      one reply (or Incomplete)
+//   ( resp_scan_new start )         → RespScan       how far a reply has come in
+//   ( resp_scan at buf )            → i              0 whole · 1 more to come · 2 malformed
 //   ( resp_reply_free reply )       → v              early release (optional)
 //
 // Node walking (power users):
@@ -23,6 +25,7 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
 
 // RNode.kind: 0 nil · 1 integer · 2 string (simple or bulk) · 3 error · 4 array
 : RNode {
@@ -61,12 +64,6 @@ $ `stdlib/core/slice.nu`
     ( vec_push [u] v # u 13 ) ( vec_push [u] v # u 10 )
 }
 
-@ __resp_push_s ( Vec u ) v s raw i n → v {
-    : ( Slice u ) raw_v ( slice_of_str raw )
-    : ~ i k 0
-    ~ < k n { ( vec_push [u] v # u ( slice_byte raw_v k ) ) = k + k 1 }
-}
-
 // Append the decimal ASCII of `n` (handles negatives, for completeness).
 @ __resp_push_int_ascii ( Vec u ) v i n → v {
     ? == n 0 { ( vec_push [u] v # u 48 ) } {
@@ -96,7 +93,7 @@ $ `stdlib/core/slice.nu`
         ( vec_push [u] out # u 36 )  // '$'
         ( __resp_push_int_ascii out alen )
         ( __resp_push_crlf out )
-        ( __resp_push_s out ( string_data a ) alen )
+        ( bytes_extend_slice out ( string_bytes a ) )
         ( __resp_push_crlf out )
         = k + k 1
     }
@@ -121,10 +118,7 @@ $ `stdlib/core/slice.nu`
 }
 
 @ __resp_slice ( Vec u ) buf i from i to → String {
-    : String out ( string_with_cap ? > - to from 0 - to from 1 )
-    : ~ i k from
-    ~ < k to { ( string_push_char out ( __rbget buf k ) ) = k + k 1 }
-    ^ out
+    ^ ( string_from_slice ( slice_from_vec [u] buf ) from - to from )
 }
 
 // Signed decimal integer from buf[from,to).
@@ -226,6 +220,44 @@ $ `stdlib/core/slice.nu`
     : i root ( __resp_val b buf ( vec_len [u] buf ) )
     // the arena moves out of the builder into the reply
     ^ @ RespParse { . b status @ RedisReply { . b nodes root } . b cur }
+}
+
+// How much of a reply has come in: where its next value begins, how many are
+// still to come (an array's own elements among them), and from where the end of
+// that value's first line is to be looked for.
+: RespScan { i at i left i line }
+
+@ resp_scan_new i start → RespScan { ^ @ RespScan { start 1 + start 1 } }
+
+// Go on over what has come in since the last call: 0 when the reply is whole
+// (resp_parse has all it needs, once), 1 when more bytes are needed, 2 when they
+// are no reply. A reply read in many pieces is gone over once.
+@ resp_scan inout RespScan s ( Vec u ) buf → i {
+    : i end ( vec_len [u] buf )
+    ~ > . s left 0 {
+        ? >= . s at end { ^ 1 } {}
+        : i tb ( __rbget buf . s at )
+        : i le ( __resp_find_crlf buf . s line end )
+        ? < le 0 {
+            // (the last byte may be the '\r' of the line's end)
+            ? > - end 1 . s line { = . s line - end 1 } {}
+            ^ 1
+        } {}
+        : ~ i next + le 2
+        : ~ i more -1
+        ? | == tb 36 == tb 42 {
+            : i n ( __resp_parse_int buf + . s at 1 le )
+            ? & == tb 36 >= n 0 {
+                = next + + next n 2
+                ? > next end { ^ 1 } {}
+            } {}
+            ? & == tb 42 >= n 0 { = more - n 1 } {}
+        } { ? & & != tb 43 != tb 45 != tb 58 { ^ 2 } {} }
+        = . s at next
+        = . s line + next 1
+        = . s left + . s left more
+    }
+    ^ 0
 }
 
 // Let go of `r` now rather than at the end of its owner's scope.

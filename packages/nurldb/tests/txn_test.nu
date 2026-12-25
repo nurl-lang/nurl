@@ -105,6 +105,41 @@ $ `src/txn.nu`
     ( check `whenever both collided, one was refused` >= ( atomic_load both ) 300 )
     ( nurl_print `  (deadlocks detected: ` ) ( nurl_print_int ( txn_deadlocks m ) ) ( nurl_println `)` )
 
+    // One holder and five more in line for the same lock: each has it in turn,
+    // and none of them is taken for a deadlock.
+    : i dead ( txn_deadlocks m )
+    : i first ( txn_begin m )
+    ( check `the first has the lock` ( lock_acquire m first 5000 LK_X ) )
+    : Atomic got ( atomic_new 0 )
+    : ( Vec Thread ) line ( vec_new [Thread] )
+    : ~ i p 0
+    ~ < p 5 {
+        : !Thread ThreadErr r ( thread_spawn \ → v {
+            : i x ( txn_begin m )
+            ? ( lock_acquire m x 5000 LK_X ) { ( atomic_add got 1 ) } {}
+            ( txn_commit m w x )
+        } )
+        ?? r { T th → { ( vec_push [Thread] line th ) } F _ → {} }
+        ( sleep_ms 5 )
+        = p + p 1
+    }
+    ( check `they wait` == ( atomic_load got ) 0 )
+    ( txn_commit m w first )
+    ~ th line { ( thread_join th ) }
+    ( check `then each has it, and nothing was a deadlock` & == ( atomic_load got ) 5 == ( txn_deadlocks m ) dead )
+
+    // A transaction with very many locks: taking one more, and giving all of
+    // them back, looks at its own queues.
+    : i many ( txn_begin m )
+    : ~ b all T
+    : ~ i q 0
+    ~ < q 200000 { ? ( lock_acquire m many + 100000 q LK_X ) {} { = all F } = q + q 1 }
+    ( check `200,000 locks in one transaction` all )
+    ( txn_commit m w many )
+    : i after ( txn_begin m )
+    ( check `which are free again` & ( lock_acquire m after 100000 LK_X ) ( lock_acquire m after 299999 LK_X ) )
+    ( txn_commit m w after )
+
     // Waiting for another transaction to end.
     : i holder ( txn_begin m )
     : Atomic done ( atomic_new 0 )

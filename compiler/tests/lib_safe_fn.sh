@@ -47,15 +47,15 @@ done)
 cat > "$L/stdlib/ext/zz_lib_safe_fn.nu" <<'EOF'
 $ `stdlib/ext/json.nu`
 
-// A safe function of the library: `field` hands back an owned clone, and
-// `view` a view of it, released on return.
+// A safe function of the library: `field` hands back a copy of its own, and
+// `view` a view of that, released on return.
 @ first Json r → ?Json {
     ?? ( json_obj_get r `c` ) { T cs → { ^ ( json_arr_get cs 0 ) } F → {} }
     ^ @ ?Json { F }
 }
 @ field Json r s f → ?Json {
     ?? ( first r ) {
-        T ch → { ?? ( json_obj_get ch `m` ) { T m → { ^ ( json_obj_get m f ) } F → {} } }
+        T ch → { ?? ( json_obj_get ch `m` ) { T m → { ^ ( mem_dup ( json_obj_get m f ) ) } F → {} } }
         F → {}
     }
     ^ @ ?Json { F }

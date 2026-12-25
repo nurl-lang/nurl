@@ -177,7 +177,9 @@ declaration is one of:
 | `('pub')? % Name [T]? (: Super+)? { ... }` | trait (`: Super` = supertraits; body may hold `type Item` assoc-type decls; §4.9) |
 | `('pub')? ('unsafe')? % Trait [T]? type { methods }` | impl (body may hold `type Item Concrete` assoc-type bindings; `unsafe` only on `% Send` / `% Sync`, §3.3d) |
 
-There is exactly one entry point, `main`. It returns either `i` — the
+There is exactly one entry point, `main`. It takes no parameters (the
+command line is read with `nurl_argv_count` and `nurl_argv_get`, or
+`stdlib/std/args.nu`) and returns either `i` — the
 value becomes the process exit code, truncated to 32 bits — or `v`, in
 which case the process exits `0`.
 
@@ -1912,7 +1914,7 @@ to `void`, which the enclosing return/let then flags.
 ?? expr { arm* }
 ```
 
-Pattern match on enum, `?T`, or `!T E`. Each arm is
+Pattern match on an enum, `?T`, `!T E`, a `b` or an integer. Each arm is
 `variant_or_pattern payload* → result`. Exhaustiveness is checked at
 compile time: every variant MUST be covered, or a `_` wildcard arm
 MUST be present. An arm for a variant that an earlier unconditional arm
@@ -1921,6 +1923,10 @@ constrained and guarded arms for a variant precede its unconditional
 arm. Arms are tried in source order, and the first whose pattern and
 guard match is taken.
 
+A match on a `b` or an integer that gives a value needs an arm for every
+value too: `T` and `F`, or a `_` arm (an integer always needs the `_`). Used
+as a statement it may leave arms out, and does nothing for the rest.
+
 Every arm that reaches the end of a value-producing match must produce
 a value. A match with a fallthrough arm that produces no value can
 still be used as a statement.
@@ -1928,7 +1934,8 @@ still be used as a statement.
 A pattern is one of:
 
 - `IDENT` — a variant name (or the boolean pattern `T`/`F` when
-  matching `?T`).
+  matching `?T`, `!T E` or a `b`).
+- `INT` — an integer literal, when matching an integer.
 - `_` — wildcard, covers all otherwise-unmatched variants.
 - `IDENT | IDENT ...` — an **or-pattern**: one arm covering several
   tag-only variants (`Spring | Summer → ...`). Or-patterns take no
