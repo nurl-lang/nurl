@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.0] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/ext/rpc_watch.nu`).
+
+### Added
+
+- **A call has a span and a duration** (AGORA-1589), a client's and a server's, by OpenTelemetry's conventions for gRPC, and takes the trace and the baggage along in its metadata. Metadata, messages and a status' text are not recorded. `packages/otel` turns it on; a program without it holds none of it.
+- `grpc_server_enter server stream_id`: the code after it works for that call, and its spans are under the call's.
+- **`grpc_client_dial`: connecting within a time** (AGORA-1589). A `GrpcDial` says host, port, TLS, how long it may take from the name lookup to HTTP/2's first frames, and the user agent. `grpc_client_connect_h2c` and `grpc_client_connect_tls` wait as long as the system does.
+
 ## [0.3.3] — 2026-12-19
 
 Requires NURL 0.73.0.

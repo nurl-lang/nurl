@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+absolute: yes
+there: yes
+the name it was started under: yes
+its directory is there: yes

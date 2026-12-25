@@ -322,8 +322,19 @@ if "$NURLC" --cpu-dispatch "$V4SRC" > "$WORK/v4.ll" 2> "$WORK/v4.err"; then
         bad "simd v4: base, x86v3 and x86-64-v4 clones" "base=$nb v3=$n3 v4=$n4 (want 2 each)"
     fi
     nq=$(grep -c '%__mv4r = call i32 @nurl_cpu_x86_v4()' "$WORK/v4.ll")
-    if [ "$nq" -eq 3 ]; then ok "simd v4: each dispatcher asks nurl_cpu_x86_v4" "$nq"
-    else bad "simd v4: each dispatcher asks nurl_cpu_x86_v4" "$nq calls (want 3)"; fi
+    if [ "$nq" -eq 4 ]; then ok "simd v4: each dispatcher asks nurl_cpu_x86_v4" "$nq"
+    else bad "simd v4: each dispatcher asks nurl_cpu_x86_v4" "$nq calls (want 4)"; fi
+    # A clone calls the clones of its own level, not the dispatchers; a
+    # plain `simd` function's `.x86v3`, which a v4 CPU runs too, leaves a
+    # function with a v4 clone to that one's dispatcher.
+    calls() { # function, clone: what it calls, by name and clone
+        awk -v f="$1" -v c="$2" '$0 ~ "^define .*@__nurl_fn\\." f "(__fp[0-9]+)?\\." c "\\(" {p=1; next} p && /^}/ {p=0} p' "$WORK/v4.ll" |
+            grep -oE '@__nurl_fn\.(twice|thrice)[a-z0-9_.]*\(' | sed 's/@__nurl_fn\.//; s/__fp[0-9]*//; s/($//' | tr '\n' ' '
+    }
+    got="$(calls nested base)/$(calls nested x86v3)/$(calls nested x86v4)/$(calls plain base)/$(calls plain x86v3)"
+    want="twice.base thrice.base /twice.x86v3 thrice.x86v3 /twice.x86v4 thrice.x86v3 /twice.base thrice.base /twice thrice.x86v3 "
+    if [ "$got" = "$want" ]; then ok "simd clones call clones of their own level" "nested, plain"
+    else bad "simd clones call clones of their own level" "$got (want $want)"; fi
     # Inside a clone, the probes its dispatcher answered are constants:
     # `level` asks none in any of its three clones, while plain-`simd`
     # `level3` still asks v4 in its `.x86v3` (which a v4 CPU runs) and

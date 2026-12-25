@@ -72,6 +72,25 @@ jobs:
             build/nwasm-tests/smith/ref_*.wasm
           if-no-files-found: ignore
 
+  # Windows has no executable pages for it: it interprets there. That it links
+  # is half of what this asks: one function only POSIX has, and it does not.
+  windows:
+    name: nwasm on Windows
+    if: ${{ !inputs.compare_with }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM/clang
+        shell: pwsh
+        run: ./tools/install-llvm.ps1
+      - name: Build the toolchain
+        shell: cmd
+        run: call build.bat --no-tests
+      - name: Test
+        shell: pwsh
+        run: packages/nwasm/tests/run.ps1
+
   # The effect of a change on the CPUs GitHub's runners have (AMD and Intel,
   # the luck of the draw): both builds and wasmtime on the same modules, each
   # table from one host. A manual run; nothing is published.

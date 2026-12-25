@@ -13,6 +13,7 @@ $ `config.nu`
 $ `otlp_metrics.nu`
 $ `out.nu`
 $ `view.nu`
+$ `way.nu`
 $ `worker.nu`
 
 : OtelMetrics { OtelWorker worker OtelOut out MetricReader reader ( Vec OtelView ) views i batch }
@@ -63,7 +64,7 @@ $ `worker.nu`
     } {}
     : OtelMetrics s @ OtelMetrics {
         ( otel_worker_new ( otel_bell_new ) . c metric_interval_ms )
-        ( otel_out_new `data points` . c metrics_to . c metric_timeout_ms c )
+        ( otel_out_new `data points` `Metrics` . c metrics_to . c metric_timeout_ms c )
         ?? . c temporality {
             OtelCumulative → ( metric_reader F F )
             OtelDelta → ( metric_reader T T )
@@ -72,7 +73,7 @@ $ `worker.nu`
         ( mem_dup . c views )
         . c metric_batch
     }
-    ? ! ( otel_worker_start ( mem_dup . s worker ) \ → b { ^ F } \ → v { ( __export_metrics s ) } ) { ^ @ ?OtelMetrics { F } } {}
+    ? ! ( otel_worker_start ( mem_dup . s worker ) \ → b { ^ F } \ → ( @ v ) { : OtlpWay way ( otel_out_way . s out ) ^ \ → v { ( __export_metrics s way ) } } ) { ^ @ ?OtelMetrics { F } } {}
     ^ @ ?OtelMetrics { T s }
 }
 
@@ -80,13 +81,13 @@ $ `worker.nu`
 
 @ otel_metrics_lost OtelMetrics s → i { ^ ( atomic_load . . s out lost ) }
 
-@ __export_metrics OtelMetrics s → v {
+@ __export_metrics OtelMetrics s OtlpWay way → v {
     : ( Vec MetricShot ) shots ( metric_read . s reader )
     : ( Vec ( Vec u ) ) scopes ( otel_scope_messages )
-    : ( Vec OtlpMetricsRequest ) requests ( otlp_metrics shots . s views . s batch . . s out resource scopes )
+    : ( Vec OtlpMetricsRequest ) requests ( otlp_metrics shots . s views . s batch ( otlp_max_request . . s out to ) . . s out resource scopes )
     ~ r requests {
         : ( Vec ( Slice u ) ) whole ( vec_new [( Slice u )] )
         ( vec_push [( Slice u )] whole ( slice_from_vec [u] . r bytes ) )
-        : b _all ( otel_out_send . s out . s worker whole . r points )
+        : b _all ( otel_out_send . s out way . s worker whole . r points )
     }
 }

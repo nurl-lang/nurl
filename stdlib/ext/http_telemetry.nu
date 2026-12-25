@@ -17,7 +17,7 @@
 //   ( http_telemetry_set t )
 //
 //   trust_callers     T: the trace a request comes with goes on here, sampled
-//                     as its caller decided. F, for a server the world can
+//                     as its caller decided, and so does its baggage. F, for a server the world can
 //                     reach: each request starts a trace of its own, linked
 //                     to its caller's.
 //   request_headers, response_headers
@@ -37,6 +37,7 @@ $ `stdlib/ext/http_span.nu`
 $ `stdlib/ext/http_trace.nu`
 $ `stdlib/ext/http_watch.nu`
 $ `stdlib/ext/http_watch_server.nu`
+$ `stdlib/std/baggage.nu`
 $ `stdlib/std/metric_data.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/otel_scope.nu`
@@ -98,8 +99,10 @@ $ `stdlib/std/trace.nu`
 
 inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServedImpl] . h ctl ) }
 
-// `peer` as tcp_peer_addr says it, address:port. `protocol`: 1.1, 2 or 3.
-@ http_served b tls s protocol s peer → HttpServed {
+: NetPeer { String address i port }
+
+// The two parts of what tcp_peer_addr says, address:port.
+@ _net_peer s peer → NetPeer {
     : ( Slice u ) p ( slice_of_str peer )
     : ~ i colon . p len
     : ~ i k . p len
@@ -110,12 +113,17 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
     // (An IPv6 address stands in brackets.)
     : b bracketed && > colon 1 && == 91 ( slice_byte p 0 ) == 93 ( slice_byte p - colon 1 )
     : i from ? bracketed 1 0
+    ^ @ NetPeer { ( string_from_slice p from - ? bracketed - colon 1 colon from ) ( __digits p + colon 1 . p len ) }
+}
+
+// `peer` as tcp_peer_addr says it. `protocol`: 1.1, 2 or 3.
+@ http_served b tls s protocol s peer → HttpServed {
+    : NetPeer from ( _net_peer peer )
     ^ @ HttpServed { ( shared_new [HttpServedImpl] @ HttpServedImpl {
             ( otel_scope `nurl.http.server` `` )
             ? tls `https` `http`
             protocol
-            ( string_from_slice p from - ? bracketed - colon 1 colon from )
-            ( __digits p + colon 1 . p len )
+            ( string_clone . from address ) . from port
             ( http_telemetry )
             ( _attrs_new _SPAN_ATTR OTEL_ATTRS_MAX -1 0 ) 0 ( string_new ) ( string_new )
         } ) }
@@ -194,7 +202,7 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
         : i len ( string_len . h name )
         ? == len 4 { ? ( _header_is . h name `host` 4 ) { = . at host k } {} } {
             ? == len 10 { ? ( _header_is . h name `user-agent` 10 ) { = . at agent k } {} } {
-                ? && == len 11 ( _header_is . h name `traceparent` 11 ) { = . at parent k } {}
+                ? && && == len 11 ( _header_is . h name `traceparent` 11 ) ( trace_crosses ) { = . at parent k } {}
             }
         }
         = k + k 1
@@ -253,6 +261,17 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
     ? > ( vec_len [String] . . c set request_headers ) 0 {
         ( __header_attrs a ATTR_HTTP_REQUEST_HEADER_ . . c set request_headers . req headers )
     } {}
+}
+
+// The baggage a request came with, current while its handler runs: where
+// baggage is let in at all, and this server trusts its callers.
+@ __baggage_of HttpRequest req → BaggageScope {
+    ? ! ( baggage_crosses ) { ^ ( baggage_stay ) } {}
+    // (What a request before this one on the connection brought has gone with
+    // it; the server's own fiber has none.)
+    : Baggage b ( http_baggage . req headers )
+    ? || ( baggage_is_empty b ) ! . ( http_telemetry ) trust_callers { ^ ( baggage_stay ) } {}
+    ^ ( baggage_enter b )
 }
 
 // The span of a request that has been read. It is current while its handler
@@ -350,11 +369,11 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
 // ── listening ──────────────────────────────────────────────────────
 
 // What is kept of a request while it is under way: a server's span or a
-// client's, the number of the server's connection, and what it takes to
-// measure the one or the other. Its block goes to the next one of its thread
+// client's, the caller's baggage, the number of the server's connection, and
+// what it takes to measure the one or the other. Its block goes to the next one of its thread
 // (core/vec.nu's stash). `began` 0: a server's that is not measured, or has
 // been. `method`: a word of the library's.
-: HttpSeen { TraceSpan served TraceAsyncSpan sent i peer i began i method HttpTimed timed }
+: HttpSeen { TraceSpan served TraceAsyncSpan sent i peer i began i method HttpTimed timed BaggageScope baggage }
 
 : i __SEEN_STASH 7
 
@@ -379,11 +398,13 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
 @ __asked i peer HttpRequest req → i {
     : i began ( http_server_clock )
     : TraceSpan s ? ( trace_on ) ( __span_of_peer peer req ) ( trace_span_none )
-    ? && == began 0 == 0 . s does { ^ 0 } {}
+    : BaggageScope baggage ( __baggage_of req )
+    ? && && == began 0 == 0 . s does ?? . baggage hold { T _ → F F → T } { ^ 0 } {}
     : *HttpSeen r ( __seen_new )
     = . r served s
     = . r peer peer
     = . r began began
+    = . r baggage baggage
     = . r method # i ( http_method_known ( string_data . req method ) )
     ^ # i r
 }
@@ -418,12 +439,14 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
     ^ # i r
 }
 
-// The trace goes along: the request's own, or the one the code works for.
+// The trace goes along, the request's own or the one the code works for, and
+// so does the baggage.
 @ __along i at s lines → String {
     : b given ( _http_names_a_trace lines )
     : TraceAsyncSpan none ( trace_async_none )
     : SpanContext c ? == at 0 ( http_client_context none given ) ( http_client_context . # *HttpSeen at sent given )
-    ^ ? ( span_context_valid c ) ( _http_lines_traced lines c ) ( string_new )
+    : String baggage ( _http_baggage_leaving )
+    ^ ? || ( span_context_valid c ) > ( string_len baggage ) 0 ( _http_lines_traced lines c baggage ) ( string_new )
 }
 
 // Do the header lines name a trace?
@@ -438,8 +461,9 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
     ^ F
 }
 
-// The header lines with those of trace `c` instead of any that are there.
-@ _http_lines_traced s lines SpanContext c → String {
+// The header lines with those of trace `c` and with `baggage` instead of any
+// that are there; without the one or the other where it is none or empty.
+@ _http_lines_traced s lines SpanContext c String baggage → String {
     : ( Slice u ) all ( slice_of_str lines )
     : String out ( string_with_cap + . all len 80 )
     : ~ i at 0
@@ -448,14 +472,20 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
         ~ && < end . all len != 10 ( slice_byte all end ) { = end + end 1 }
         : i next ? < end . all len + end 1 end
         : String line ( string_to_lower ( string_from_slice all at ? < - next at 12 - next at 12 ) )
-        ? || ( string_starts_with line `traceparent:` ) ( string_starts_with line `tracestate:` ) {} {
+        : b ours ? ( span_context_valid c ) || ( string_starts_with line `traceparent:` ) ( string_starts_with line `tracestate:` ) F
+        ? || ours && > ( string_len baggage ) 0 ( string_starts_with line `baggage:` ) {} {
             ( string_push_window out all at - next at )
         }
         = at next
     }
     // (The last line may come without its end.)
     ? && > ( string_len out ) 0 != 10 ( string_get out - ( string_len out ) 1 ) { ( string_push_str out `\r\n` ) } {}
-    ( trace_context_push_headers out c )
+    ? ( span_context_valid c ) { ( trace_context_push_headers out c ) } {}
+    ? > ( string_len baggage ) 0 {
+        ( string_push_str out `baggage: ` )
+        ( string_append out baggage )
+        ( string_push_str out `\r\n` )
+    } {}
     ^ out
 }
 

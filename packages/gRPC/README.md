@@ -3,13 +3,13 @@
 A native gRPC client and server for NURL over HTTP/2, carrying protobuf
 bytes in unary, client-streaming, server-streaming and bidirectional calls.
 
-**Status:** stable. **Requires:** NURL 0.73.0 or later.
+**Status:** stable. **Requires:** NURL 0.106.0 or later.
 
 ## Install
 
 ```toml
 [dependencies]
-grpc = "^0.3"
+grpc = "^0.4"
 ```
 
 ```nurl
@@ -70,6 +70,17 @@ deadline), send/receive message limits, metadata limit, and `GRPC_IDENTITY` or
 `GRPC_GZIP` request compression. Default message size is 4 MiB; default metadata
 size is 8 KiB. Limits apply to both compressed and decompressed message bytes.
 `grpc_call_cancel` cancels one call; dropping an unfinished call cancels it too.
+
+To connect within a time, or with a user agent of your own, dial:
+
+```nurl
+$ `deps/grpc/src/client.nu`
+
+: ~ GrpcDial d ( grpc_dial `localhost` 50051 )
+= . d tls T
+= . d timeout_ms 2000       // the name lookup, both handshakes and HTTP/2's first frames
+: !GrpcClient GrpcError dialed ( grpc_client_dial d )
+```
 
 ## Server
 
@@ -135,6 +146,20 @@ and [HTTP-to-gRPC fallback status mapping](https://github.com/grpc/grpc/blob/mas
 It does not generate code from `.proto` files. Use the
 [standard protobuf codec](https://github.com/nurl-lang/nurl/blob/main/docs/stdlib/protobuf.md) for service-specific
 message readers and writers; the transport accepts any payload serializer.
+
+## Telemetry
+
+In a program that exports telemetry (`packages/otel`) every call has a span and
+a duration by OpenTelemetry's conventions for gRPC, and takes the trace and the
+baggage along in its metadata. Metadata, messages and a status' text are never
+recorded. In a server, one line where the work for a call begins puts that
+work under the call's span:
+
+```nurl params="GrpcServer server GrpcServerEvent event"
+$ `deps/grpc/src/server.nu`
+
+: RpcServing _s ( grpc_server_enter server . event stream_id )
+```
 
 ## Limits
 

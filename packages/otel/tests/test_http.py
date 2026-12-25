@@ -23,7 +23,8 @@ import time
 import unittest
 import urllib.request
 
-from opentelemetry import trace as otel
+from opentelemetry import baggage, trace as otel
+from opentelemetry.baggage.propagation import W3CBaggagePropagator
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
@@ -93,7 +94,7 @@ def started(backend):
 
 
 class HttpTest(test_otel.OtelTest):
-    deps = ("otel", "http-client", "http")
+    deps = ("otel", "grpc", "http-client", "http")
 
     @contextmanager
     def service(self, backend, flags="", name="nurl service", **env):
@@ -380,6 +381,63 @@ class Spans(HttpTest):
             {"traceparent": good, "tracestate": "a=" + "v" * 7000})))
         self.assertEqual([s.parent_span_id.hex() for s in spans], [""] * 4 + ["00f067aa0ba902b7"] * 2)
         self.assertEqual([s.trace_state for s in spans], [""] * 6)
+
+
+class Baggage(HttpTest):
+    """Names and values that go along with a request, read by OpenTelemetry's
+    own propagator."""
+
+    @staticmethod
+    def members(header):
+        return dict(baggage.get_all(W3CBaggagePropagator().extract({"baggage": header} if header else {})))
+
+    def asked(self, sent, flags="", **env):
+        """What the handler saw, and what went on to the next service."""
+        with Backend() as b, PythonService(Backend()) as last:
+            with self.service(b, flags, **env) as nurl:
+                saw = self.get(f"{nurl}/baggage?{last.url}/next", **sent).decode("utf-8")
+                self.assertEqual(self.get(f"{nurl}/baggage"), b"")
+            self.on = [h for _, h in last.heard]
+            self.sent = b"".join(body for _, _, _, body in b.requests)
+        self.assertEqual(len(self.on), 2)
+        self.assertEqual(self.on[0].get("baggage"), self.on[1].get("baggage"))
+        return dict(line.split("=", 1) for line in saw.splitlines()), self.members(self.on[0].get("baggage"))
+
+    def test_across(self):
+        ctx = baggage.set_baggage("shop.tenant", "Zażółć, \"gęślą\" 100 %; ja=źń")
+        headers = {}
+        W3CBaggagePropagator().inject(headers, baggage.set_baggage("second", "2", ctx))
+        there = {"shop.tenant": "Zażółć, \"gęślą\" 100 %; ja=źń", "second": "2"}
+        saw, on = self.asked(headers)
+        self.assertEqual((saw, on), (there, there | {"nurl": "was, here"}))
+        # (It is for the services, and in nothing a backend is sent.)
+        self.assertNotIn("gęślą".encode(), self.sent)
+
+    def test_metadata_goes_on(self):
+        self.asked({"baggage": "a=1;ttl=5;secret, b=2"})
+        self.assertEqual(self.on[0]["baggage"], "a=1;ttl=5;secret,b=2,nurl=was%2C%20here")
+
+    def test_kept_out(self):
+        good = {"baggage": "a=1", "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}
+        trace = lambda h: h.get("traceparent", "")[3:35]
+        self.assertEqual(self.asked(good)[1], {"a": "1", "nurl": "was, here"})
+        self.assertEqual(trace(self.on[0]), good["traceparent"][3:35])
+        self.assertEqual(self.asked(good, "untrusted")[0], {})
+        self.assertEqual(self.asked(good, OTEL_PROPAGATORS="tracecontext"), ({}, {}))
+        self.assertEqual(trace(self.on[0]), good["traceparent"][3:35])
+        self.assertEqual(self.asked(good, OTEL_PROPAGATORS="baggage")[1], {"a": "1", "nurl": "was, here"})
+        self.assertEqual(trace(self.on[0]), "")
+        self.assertEqual(self.asked(good, OTEL_PROPAGATORS="none"), ({}, {}))
+        self.assertEqual(trace(self.on[0]), "")
+        self.assertEqual(self.asked(good, OTEL_SDK_DISABLED="true"), ({}, {}))
+
+    def test_what_a_stranger_sends(self):
+        many = ",".join(f"k{n}=v" for n in range(200))
+        for header, saw in (("", {}), (",,,", {}), ("=1,a,b c=2,d=3", {"d": "3"}), ("a=%zz%4", {"a": "%zz%4"}), ("a=%00b", {"a": "\ufffdb"}),
+                            ("a=" + "x" * 7000, {"a": "x" * 7000}),
+                            (many, {f"k{n}": "v" for n in range(64)})):
+            with self.subTest(header[:30]):
+                self.assertEqual(self.asked({"baggage": header})[0], saw)
 
 
 class Measured(HttpTest):
