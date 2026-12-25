@@ -1,18 +1,14 @@
 # NURL on ESP32
 
-Firmware written in **NURL**, compiled through LLVM, running on real ESP32
-silicon. NURL emits target-triple-agnostic LLVM IR and lets `clang`/`llc` do
-native codegen, so any LLVM target is reachable in principle. ESP32 has two
-CPU families and both are covered here:
+Firmware written in **NURL** for both CPU families of the ESP32. NURL emits
+LLVM IR with no target triple, and `clang` or `llc` makes the machine code:
 
-| Chip family | ISA | Toolchain | Status |
+| Chip family | ISA | Toolchain | Here |
 |---|---|---|---|
-| **ESP32 / S2 / S3 (classic)** | Xtensa LX6/LX7 | esp-clang + ESP-IDF | ✅ **runs on hardware** — `idf-blink/` |
-| **ESP32-C3 / C6 / H2** | RISC-V (RV32IMC) | stock LLVM `llc` | ✅ NURL → linked ELF — `blink.nu` etc. |
+| **ESP32 / S2 / S3 (classic)** | Xtensa LX6/LX7 | esp-clang + ESP-IDF | `idf-blink/`, `idf-uart/`: ESP-IDF projects to flash |
+| **ESP32-C3 / C6 / H2** | RISC-V (RV32IMC) | stock LLVM `llc` | `blink.nu`: a linked ELF |
 
-The Xtensa blink was flashed to an **ESP32-D0WDQ6** and verified over serial:
-a steady ~3 Hz GPIO2 blink driven entirely by NURL's memory-mapped register
-writes, plus a `nurl_ping() = 42` proving the C→NURL call boundary.
+`idf-blink/` logs over serial:
 
 ```
 I (342) nurl-blink: NURL on ESP32 (Xtensa) — GPIO driven by NURL via esp-clang
@@ -32,13 +28,14 @@ timing (a bare busy-loop would trip the watchdog).
 
 The pipeline runs automatically from the IDF build (see `main/CMakeLists.txt`):
 
-```
-nurl_blink.nu --(nurlc)--> .ll --(esp-clang --target=xtensa-esp32-elf)--> .o
-                                                              │
-                                          linked into the IDF firmware ELF
+```mermaid
+flowchart LR
+    A[nurl_blink.nu] -->|nurlc| B[.ll]
+    B -->|esp-clang --target=xtensa-esp32-elf| C[.o]
+    C --> D[IDF firmware ELF]
 ```
 
-`nurl_led_setup` lowers to exactly the register pokes you'd hand-write:
+`nurl_led_setup` lowers to register writes:
 
 ```asm
 nurl_led_setup:
@@ -76,15 +73,14 @@ change the pin mask + the IO_MUX address in `nurl/nurl_blink.nu`.
 
 ---
 
-## Xtensa: UART echo, fully NURL-driven (`idf-uart/`)
+## Xtensa: UART echo (`idf-uart/`)
 
-A second ESP-IDF project that shows NURL doing **bidirectional** hardware I/O,
-not just output. The whole read-echo cycle is in NURL — C's `app_main` calls
+A second ESP-IDF project, with input as well as output. The whole read-echo cycle is in NURL — C's `app_main` calls
 `nurl_uart_echo()` once and never returns. NURL polls UART0's RX FIFO and
 writes its TX FIFO directly through device registers (TX via the APB FIFO, RX
 via the AHB FIFO at `0x60000000` to dodge an ESP32 RX erratum).
 
-It's built on a **new hardware-abstraction stdlib**:
+It is built on the stdlib's hardware layer:
 
 - `stdlib/hal/mmio.nu`  — generic 32-bit MMIO primitives (`mmio_read32` /
   `mmio_write32` / `mmio_set32` / `mmio_clear32`).
@@ -97,21 +93,19 @@ idf.py set-target esp32
 idf.py -p /dev/ttyUSB0 flash monitor      # type — NURL echoes every byte
 ```
 
-Verified on hardware: typing `Hello, NURL!⏎` returns `Hello, NURL!` with the
-Enter turned into a fresh `> ` prompt, all by NURL register pokes.
+Typing `Hello, NURL!⏎` returns `Hello, NURL!` and a fresh `> ` prompt.
 
-**`-O0` matters here.** `esp32_uart_getc/putc` spin on a FIFO-status read, and
-NURL has no `volatile`, so at `-O2` LLVM's LICM can hoist that read out of the
-loop and the spin never exits. `gen_object.sh` builds the UART object at `-O0`;
-the blink (no spin loops) stays at `-O2`. The task watchdog is turned off in
+The HAL's accesses are volatile (`volatile_load` / `volatile_store`), so the
+optimiser does not hoist the FIFO-status read out of the wait loop. The task
+watchdog is turned off in
 `sdkconfig.defaults` because the echo task intentionally owns the CPU.
 
 ---
 
 ## RISC-V: build a linked ELF (stock LLVM)
 
-`blink.nu` is the same blink for the RISC-V ESP32 variants. Stock LLVM's
-`riscv32` backend is fully mature, so no esp-clang is needed — `build.sh`
+`blink.nu` is the same blink for the RISC-V ESP32 variants. Stock LLVM has the
+`riscv32` backend, so no esp-clang is needed: `build.sh`
 takes it all the way to a linked ELF with the installed `riscv32-esp-elf-gcc`:
 
 ```sh
@@ -123,29 +117,20 @@ ESP32-C3 IRAM base `0x4037C000`), not a flash image — see "What this is NOT".
 
 ---
 
-## Why Xtensa needs esp-clang (and RISC-V doesn't)
+## Why Xtensa needs esp-clang
 
-Both `clang --print-targets` and `llc --version` on a stock Ubuntu LLVM 18
-list `xtensa - Xtensa 32`, so the target is *registered*. But it can't emit
-code: `llc -march=xtensa -filetype=obj|asm|null` all fail with `target does
-not support generation of this file type` — even `-filetype=null`, meaning the
-Xtensa **MC / AsmPrinter** layer is incomplete in upstream LLVM 18. A target
-appearing in `--print-targets` only means its registration stub + descriptive
-tables are compiled in; it does **not** mean it can produce `.o`/`.s`.
-
-Espressif's **esp-clang** (LLVM 15 fork) has those lower layers implemented,
-so it emits real Xtensa objects — which then link cleanly against the GCC-built
-ESP-IDF (`call8` ↔ `entry`/`retw.n`, same windowed ABI).
-
-RISC-V's `riscv32` backend has been complete in upstream LLVM for years, so the
-stock toolchain handles ESP32-C3/C6/H2 directly.
+Stock LLVM 18 lists `xtensa` among its targets but cannot emit code for it:
+`llc -march=xtensa -filetype=obj` fails with `target does not support
+generation of this file type`. Espressif's **esp-clang** has the missing
+layers, and its objects link against the GCC-built ESP-IDF (`call8` ↔
+`entry`/`retw.n`, the same windowed ABI).
 
 ---
 
 ## Files
 
 ```
-idf-blink/                 ESP-IDF project — Xtensa GPIO blink, runs on hardware
+idf-blink/                 ESP-IDF project — Xtensa GPIO blink
   main/app_main.c          C entry: vTaskDelay timing + serial log; calls into NURL
   main/CMakeLists.txt      auto-runs nurlc + esp-clang, links the NURL object
   nurl/nurl_blink.nu       all GPIO register control, in NURL
@@ -155,7 +140,7 @@ idf-blink/                 ESP-IDF project — Xtensa GPIO blink, runs on hardwa
 idf-uart/                  ESP-IDF project — Xtensa UART echo, fully NURL-driven
   main/app_main.c          C entry: hands UART0 to NURL and never returns
   nurl/nurl_uart.nu        greeting + RX->TX echo loop; imports stdlib/hal/esp32.nu
-  nurl/gen_object.sh       same pipeline, built at -O0 (MMIO spin loops)
+  nurl/gen_object.sh       same pipeline, built at -O0
 
 blink.nu                   RISC-V (ESP32-C3) blink — buildable with stock LLVM
 blink_xtensa.nu            standalone Xtensa blink (IR/codegen demo, no IDF)
@@ -172,12 +157,11 @@ The reusable hardware HAL lives in the main tree:
 
 The RISC-V `build.sh` output is a **linkable ELF**, not a flashable image — a
 real boot needs the 2nd-stage bootloader header and a partition layout, which
-ESP-IDF supplies (that's exactly what `idf-blink/` does for Xtensa). To flash a
+ESP-IDF supplies, as in `idf-blink/`. To flash a
 RISC-V ESP32, wrap `blink.nu`'s object in an ESP-IDF project the same way.
 
-Two correctness notes for real hardware:
-- **Volatile**: NURL has no `volatile`, so MMIO stores are plain stores. At
-  `-O2` the writes here survive (distinct addresses, called across function
-  boundaries), but a heavy-duty driver wants true volatile semantics.
+Two notes for real hardware:
+- **Volatile**: the blinks' own `poke` is a plain store. A driver uses
+  `stdlib/hal/mmio.nu`, whose accesses are volatile.
 - **Timing**: the blink's pace comes from FreeRTOS `vTaskDelay`, not a NURL
-  busy-loop — that keeps the watchdog fed.
+  busy-loop, which keeps the watchdog fed.

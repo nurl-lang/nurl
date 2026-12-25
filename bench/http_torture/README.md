@@ -1,8 +1,7 @@
 # HTTP torture — NURL vs Rust, the numbers a hello-world bench hides
 
-`bench/run_http.sh` is a **closed-loop, 14-byte-body** peer bench. It is
-honest about what it measures, but two things it cannot see decide whether
-a server is actually fast in production:
+`bench/run_http.sh` is a **closed-loop, 14-byte-body** peer bench. Two things
+it cannot see decide whether a server is fast in production:
 
 1. **Closed loop measures burst, not sustainable rate.** `oha -c N` holds N
    connections open and fires the next request the instant one returns, so
@@ -15,18 +14,17 @@ a server is actually fast in production:
    megabytes. Per-byte costs in how a server forms and writes a body are
    invisible at 14 bytes and dominant at a megabyte.
 
-This harness fixes both. It is **open-loop** (`oha -q <rate>
+This harness is **open-loop** (`oha -q <rate>
 --latency-correction`, which back-charges the latency a coordinated-omission
 run would hide) over **1 KB / 16 KB / 1 MB** bodies, and it measures the
-**tail** (p50 / p99 / p99.9), which is what the load generator's honest
-numbers are.
+**tail** (p50 / p99 / p99.9).
 
 ## What it measures
 
 | Dimension | Question it answers |
 |---|---|
 | `capacity` | The highest offered rate the server sustains with achieved ≥ 97% of target **and** p99 ≤ `KNEE_MS` — the real ceiling, found by a doubling-then-bisection knee search (body-size agnostic: works at 1 MB's few-thousand req/s and 1 KB's past-200k alike). |
-| `loadlevels` | p50 / p99 / p99.9 at **50 / 80 / 95 %** of that capacity — how the tail behaves as you approach the ceiling — and the server's **CPU µs per request** at each of the three (`/proc/<pid>/stat` utime+stime around the cell, divided by the exact response count). The 80 % cell of 1 KB and 16 KB runs `TAIL_RUNS` (3) times and reports median [min–max], so no single 20 s sample carries a tail claim. `cpu`, the separate CPU dimension this replaced, is accepted as an alias of `loadlevels` for one release. |
+| `loadlevels` | p50 / p99 / p99.9 at **50 / 80 / 95 %** of that capacity — how the tail behaves as you approach the ceiling — and the server's **CPU µs per request** at each of the three (`/proc/<pid>/stat` utime+stime around the cell, divided by the exact response count). The 80 % cell of 1 KB and 16 KB runs `TAIL_RUNS` (3) times and reports median [min–max], so no single 20 s sample carries a tail claim. `cpu` is an alias of `loadlevels`. |
 | `churn` | Connection churn: a fresh TCP connection per request (no keep-alive) — accept + teardown cost. |
 | `slowloris` | Many byte-at-a-time clients held open while a fast client is measured — does slow-client resource capture starve normal traffic? |
 | `keepalive` | Many concurrent keep-alive connections — per-connection state cost at scale. |
@@ -113,6 +111,4 @@ on cores 0-1, the generator on 2-3), published to the `bench-data` branch
 the same way `bench/HTTP_RESULTS.md` and `bench/PQ_RESULTS.md` are. Its header names
 the host and links the run. Absolute numbers there are a fraction of a
 workstation's; read the two servers against each other on the same
-cores. Workstation runs (12 threads, servers on 0-5 / generator on 6-11)
-are posted in the pull requests that changed the numbers (#1053, #1054,
-#1055), not published. When citing a cell, say which host produced it.
+cores. When citing a cell, say which host produced it.

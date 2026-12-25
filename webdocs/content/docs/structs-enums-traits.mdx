@@ -33,7 +33,7 @@ A struct parameter arrives by value: the function receives a copy, a write to on
 
 ### Sealed structs: `raw :`
 
-A struct declared with `raw` in front keeps its fields to `unsafe` and `raw` code. Safe code can hold, pass and drop such a value, but cannot read or write its fields or build one with `@ Name { … }`; it goes through the functions the defining module provides. The standard library's containers and handles are sealed this way, so safe code cannot forge a pointer or a length.
+A struct declared with `raw` in front keeps the writing of its fields to `unsafe` and `raw` code. Safe code can hold, pass, read and drop such a value, but cannot write its fields or build one with `@ Name { … }`; it goes through the functions the defining module provides. The standard library's containers and handles are sealed this way, so safe code cannot forge a pointer or a length.
 
 ```nurl expect-error="only an 'unsafe' function may touch"
 raw : Counter { i hits }
@@ -46,33 +46,31 @@ raw : Counter { i hits }
 
 ## Enums
 
-`: | Name { … }` declares an enum. Each variant is a name followed by zero or more payload types. `@ Name { Variant payload… }` builds a value; `??` matches it (see [Control flow](./control-flow.mdx#match-)). An enum that contains itself does so through a container, such as a `Box` or a `Vec`:
+`: | Name { … }` declares an enum. Each variant is a name followed by zero or more payload types. `@ Name { Variant payload… }` builds a value; `??` matches it (see [Control flow](./control-flow.mdx#match-)). A payload may be the enum itself; the compiler keeps such a payload in a heap block:
 
 ```nurl
-$ `stdlib/core/box.nu`
-
 : | Expr {
     Num i
-    Neg ( Box Expr )
-    Add ( Box Expr ) ( Box Expr )
+    Neg Expr
+    Add Expr Expr
 }
 
 @ eval Expr e → i {
     ^ ?? e {
         Num n   → n
-        Neg x   → - 0 ( eval ( box_get [Expr] x ) )
-        Add a b → + ( eval ( box_get [Expr] a ) ) ( eval ( box_get [Expr] b ) )
+        Neg x   → - 0 ( eval x )
+        Add a b → + ( eval a ) ( eval b )
     }
 }
 
 @ main → i {
-    : Expr two @ Expr { Num 2 }
-    : Expr minus_five @ Expr { Neg ( box_new [Expr] @ Expr { Num 5 } ) }
-    : Expr sum @ Expr { Add ( box_new [Expr] two ) ( box_new [Expr] minus_five ) }
+    : Expr sum @ Expr { Add @ Expr { Num 2 } @ Expr { Neg @ Expr { Num 5 } } }
     ( nurl_println_int ( eval sum ) )      // -3
     ^ 0
 }
 ```
+
+A struct cannot hold a value of its own type; hold it in a `( Box T )`, an `( Rc T )` or a `( Vec T )`.
 
 `?T` and `!T E` are enums too; see [Error handling](./error-handling.mdx).
 

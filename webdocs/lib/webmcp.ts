@@ -23,8 +23,9 @@ const setup = {
   agent_skill: `${siteUrl}/.well-known/agent-skills/nurl/SKILL.md`,
   docs: { index: `${siteUrl}/llms.txt`, all_in_one: `${siteUrl}/llms-full.txt` },
   install: {
-    linux_macos: `curl -fsSL ${siteUrl}/install.sh | sh`,
+    linux_freebsd: `curl -fsSL ${siteUrl}/install.sh | sh`,
     windows: `irm ${siteUrl}/install.ps1 | iex`,
+    macos: `build from source: ${siteUrl}/docs/install.md`,
   },
   registry: registryUrl,
   playground: playgroundUrl,
