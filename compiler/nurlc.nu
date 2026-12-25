@@ -110896,6 +110896,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // A borrowed String / Vec stored into the aggregate: its copy.
         ? ! ( is_ident_tok fld_first_tt ) {
             = g_lc_want 1
+            // (…in a literal handed back, a parameter's value that an arm names is
+            // the caller's, and so is the literal then: a lend, CORE_VF_AGGLEND.)
+            ? agg_returned { ( __join_sel_params_stay syms fty ) } {}
             = fld_lent ( __kept_lent_cond syms cg fty fld_eff_tt fld_first_val )
             // (…and a join whose arms are all a global set at start: none owns
             // anything, so no arm says who does. AGORA-1773)
@@ -143867,6 +143870,21 @@ unsafe @ __jpb_note i cg s up s bit → v {
         ( nurl_print on ) ( nurl_print `:\n` )
         ( nurl_sym_def syms `__cur_lbl__` on )
     }
+}
+
+// Of the names the arms of the join just made give away, a value with no copy,
+// those of parameters the caller keeps are left out, and their second names: they
+// are lent.
+@ __join_sel_params_stay i syms s ty → v {
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` )
+    ? || == 0 ( nurl_str_len rest ) ! ( __nc_held_ty ty ) { ^ v } {}
+    : ~ s go ``
+    ~ != 0 ( nurl_str_len rest ) {
+        : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s sel ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ( __borrowed_param_name syms ( __pmove_param syms nm ) ) {} { = go ( nurl_str_cat4 go nm ` ` ( nurl_str_cat sel ` ` ) ) }
+    }
+    ( nurl_sym_def syms `__last_join_vbsel__` go )
 }
 
 // A join bound to `name` lends its value on some path at least: noted for a
