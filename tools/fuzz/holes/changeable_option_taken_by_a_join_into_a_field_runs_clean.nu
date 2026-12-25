@@ -47,12 +47,15 @@ $ `stdlib/core/vec.nu`
     ^ . ( vec_at [H] v 0 ) n
 }
 
+@ want i got i is s what → v {
+    ? != got is { ( nurl_eprint `probe check failed: ` ) ( nurl_eprintln what ) } {}
+}
+
 @ main → i {
-    ( nurl_println_int + * 10 ( field T ) ( field F ) )
-    ( nurl_println_int + * 10 ( of_a_call T ) ( of_a_call F ) )
-    ( nurl_println_int + * 10 ( literal T ) ( literal F ) )
-    ( nurl_println_int + * 10 ( pushed T ) ( pushed F ) )
-    ( nurl_print `left open: ` )
-    ( nurl_println_int g_open )
+    ( want + * 10 ( field T ) ( field F ) 21 `a field` )
+    ( want + * 10 ( of_a_call T ) ( of_a_call F ) 12 `out of a call` )
+    ( want + * 10 ( literal T ) ( literal F ) 13 `a literal` )
+    ( want + * 10 ( pushed T ) ( pushed F ) 41 `pushed` )
+    ( want g_open 0 `values left open` )
     ^ 0
 }
