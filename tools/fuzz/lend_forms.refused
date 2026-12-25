@@ -22,8 +22,6 @@ open hbor.molit noc : AGORA-1804 aborted heap-use-after-free
 open hbor.mpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.mpush noc : AGORA-1804 SEGV aborted heap-use-after-free
 open hid.elit enu stc opt : AGORA-1473 leak
-open letid.eatflat noc : AGORA-1547 aborted heap-use-after-free
-open letid.mfle noc : AGORA-1547 aborted heap-use-after-free
 open par.mflp noc : AGORA-1804 SEGV aborted heap-use-after-free
 open par.mlit noc : AGORA-1804 SEGV aborted heap-use-after-free
 open par.molit noc : AGORA-1804 SEGV aborted heap-use-after-free
