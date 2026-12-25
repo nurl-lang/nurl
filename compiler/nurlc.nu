@@ -41304,8 +41304,9 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     ? | | ( nurl_sym_has_word g_fn_sink fname arg )
     ( nurl_sym_has_word g_fn_keeps fname arg )
     ( nurl_sym_has_word g_fn_escapes fname arg ) { ^ F } {}
-    ? | ( nurl_sym_has_word g_fn_ret_param fname arg )
-    ( nurl_sym_has_word g_fn_ret_alias fname arg ) { ^ F } {}
+    // (A number read out of the argument and handed back, `F e → e`, is no part of it.)
+    ? & | ( nurl_sym_has_word g_fn_ret_param fname arg ) ( nurl_sym_has_word g_fn_ret_alias fname arg )
+    ! ( __ret_holds_no_address ( nurl_sym_get g_root_syms fname ) ) { ^ F } {}
     ? ( mem_ffi_arg_local syms fname index ) { ^ T } {}
     ? ( nurl_sym_has_word g_fn_unverified fname arg ) { ^ F } {}
     : b fresh ( seq ( __ret_owned_of syms fname ) `str` )
@@ -58321,6 +58322,8 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     = g_m_heldcol __m_hcol0
     = g_m_heldtys ( nurl_str_cat __m_held0 __m_heldtys )
     : s match_type ( nurl_get_last_type )
+    // (A temporary the matched call's result may view: it lives on for the arms.)
+    ? & == match_first_tt TT_LPAREN != 0 ( nurl_sym_len syms `__deferred_temps__` ) { ( mem_view_temps_own syms cg ) ( nurl_set_last_type match_type ) } {}
     // (A field the read took out of a call's result — `?? . ( mk ) ev`, a
     // user enum's field, gen_member's `__last_tmp_field_own__` — is its own
     // exactly where that flag says the call handed its result over: the
@@ -67936,6 +67939,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         ? | ( __ret_holds_no_address __crt ) __dt_fresh {
             : s __dtw ( nurl_str_cat __dtmp `` )
             : s __dti ( nurl_sym_get syms `__deferred_ids__` )
+            : ~ s __dtl ``
             // (A closure's parameters are always borrowed, gen_closure_expr.)
             ? | shadowed ( mem_consumer_arg_drop_safe syms call_name arg_idx ) {
                 = owned ? == 0 ( nurl_str_len owned ) ( nurl_str_cat __dtw `` ) ( nurl_str_cat3 owned ` ` __dtw )
@@ -67949,9 +67953,12 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                 : s __dtg ( mem_gate_drop_words cg __dtw __dtk )
                 = owned ? == 0 ( nurl_str_len owned ) ( nurl_str_cat __dtg `` ) ( nurl_str_cat3 owned ` ` __dtg )
                 ( mem_view_temps_eaten __dti ( nurl_str_cat3 call_name ` ` ( nurl_str_int arg_idx ) ) )
+                // (…but where this one hands its argument back: then it is the
+                // call further out that uses it. AGORA-1833.)
+                ? ! ( __ret_holds_no_address __crt ) { = __dtl ( mem_gate_drop_words cg __dtw ( __not_i1 cg __dtk ) ) } {}
             }
-            ( nurl_sym_def syms `__deferred_temps__` `` )
-            ( nurl_sym_def syms `__deferred_ids__` `` )
+            ( nurl_sym_def syms `__deferred_temps__` __dtl )
+            ? == 0 ( nurl_str_len __dtl ) { ( nurl_sym_def syms `__deferred_ids__` `` ) } {}
         } {}
     } {}
     // (…and one that cannot be copied, a `% Drop` value or a struct
@@ -69565,6 +69572,30 @@ unsafe @ __src_has_raw_ptr s text → b {
     // match's owner's does: the next round released the round before again.)
     ? != 0 g_loop_nest { ( nurl_sym_def syms ( nurl_str_cat tp `__tmpclr` ) `1` ) } {}
     ^ tp
+}
+
+// The temporaries that calls left to whoever uses their result, which may view
+// them (`__deferred_temps__`), where a match takes that result: no call consumes
+// it, and the arms read it. Each gets an owner for the rest of the scope, on the
+// runs its word says it is there to drop (AGORA-1833).
+@ mem_view_temps_own i syms i cg → v {
+    : ~ s rest ( nurl_sym_get syms `__deferred_temps__` )
+    : ~ s other ``
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? != 0 ( nurl_str_starts w `h|` ) {
+            : s t ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
+            : i b1 ( nurl_str_find t `|` )
+            : s u ( nurl_str_slice t + b1 1 - - ( nurl_str_len t ) b1 1 )
+            : i b2 ( nurl_str_find u `|` )
+            : s _tp ( __mb_tmp_owner syms cg ( __unpark_ty ( nurl_str_slice u 0 b2 ) ) ( nurl_str_slice u + b2 1 - - ( nurl_str_len u ) b2 1 ) ( nurl_str_slice t 0 b1 ) )
+        } { ? != 0 ( nurl_str_starts w `j|` ) { ( mem_drop_arg_temps syms cg w ) } { = other ( __words_join other w ) } }
+    }
+    ? == 0 ( nurl_str_len other ) {
+        ( mem_view_temps_eaten ( nurl_sym_get syms `__deferred_ids__` ) `1` )
+        ( nurl_sym_def syms `__deferred_ids__` `` )
+    } {}
+    ( nurl_sym_def syms `__deferred_temps__` other )
 }
 
 // Member `idx` (value `res`, type `ft`) of an option or a result `ov` (type
