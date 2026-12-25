@@ -275,6 +275,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 tools/fuzz/handback.py --only nocopy. --refused
 
+      - name: Whose is a part that a value was given, or is asked for (own_parts, sanitized)
+        # 4,000 of some 17,000 programs, others each run (AGORA-1494, AGORA-1749,
+        # AGORA-1501).
+        if: ${{ !cancelled() }}
+        run: python3 tools/fuzz/own_parts.py --sample 4000 --seed "${{ github.run_number }}"
+
       - name: Render FUZZRESULTS.md
         if: always()
         run: |
