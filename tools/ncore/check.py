@@ -7793,7 +7793,11 @@ class FnCheck:
                         # field hands its readers the old value; a whole
                         # value given another ends what reads it)
                         jalias = frozenset(a for a in jsrc.alias if a[1]) if v.mut else jsrc.alias
-                new = self.rvalue(st, rv, ln, v.depth, v.ty, v.name, dest_vid=vid,
+                # (a raw text an arm's call was handed, which waits for the
+                # enclosing statement's end, may view what the arm bound:
+                # nothing reads it after the call, and it is no owner)
+                at_depth = 99 if v.carried and v.ty == "i8*" else v.depth
+                new = self.rvalue(st, rv, ln, at_depth, v.ty, v.name, dest_vid=vid,
                                   lend_owner=(lambda x: True) if v.mut else (lambda x: False))
                 if jalias and new.own == "O" and not new.alias:
                     new = AV("O", new.loans, jalias, new.held, new.call)

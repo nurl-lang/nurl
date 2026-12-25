@@ -32121,7 +32121,12 @@ unsafe @ eng_byte s w i k → i {
             = sk + sk 1
         }
     } {}
-    : ~ i new ( eng_rvalue st rv ln ( fv_depth vid ) vty WK_VAR vid ? | mut ( fv_second vid ) TF_LEND_OWNER 0 vid )
+    // (A raw text an arm's call was handed, which waits for the enclosing
+    // statement's end (core_arm_end), may view what the arm bound: nothing
+    // reads it after the call, and it is no owner. What the call lent of it is
+    // judged where the join takes the arm's value.)
+    : i at_depth ? && && ( fv_carried vid ) != vty ET_NONE == ( et_kind vty ) EK_S 99 ( fv_depth vid )
+    : ~ i new ( eng_rvalue st rv ln at_depth vty WK_VAR vid ? | mut ( fv_second vid ) TF_LEND_OWNER 0 vid )
     // (A raw string binding codegen gave a copy of its own - the raw view a
     // value block lent out of one of its own locals, CORE_VF_CPCOPY on the
     // binding (gen_let_or_struct's `__blk_slend`, AGORA-953): it owns the
@@ -141598,8 +141603,8 @@ unsafe @ __jpb_note i cg s up s bit → v {
 @ __ret_text_asks i syms i tt → b {
     ? | | == 0 g_auto_drop_strings == 0 g_eng_ans ( bck_unsafe_ctx ) { ^ F } {}
     ? ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) { ^ F } {}
-    ? & == 0 ( nurl_sym_len syms `__user_drops__` ) == 0 ( nurl_sym_len syms `__owned_strings__` ) { ^ F } {}
-    ? | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE { ^ ( __frame_owns_any syms ) } {}
+    ? ! ( __frame_owns_any syms ) { ^ F } {}
+    ? | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE { ^ T } {}
     ? != tt TT_LPAREN { ^ F } {}
     : s args ( nurl_sym_get syms `__last_call_args__` )
     : i n ( nurl_str_len args )
