@@ -102,6 +102,16 @@ inline @ _wire_put_be64 * u p i at u64 x → i {
     ( otlp_push out bytes )
 }
 
+@ otlp_push_varint ( Vec u ) out i x → v { ( _wire_wrote out ( _wire_put_varint ( _wire_room out 10 ) 0 x ) ) }
+
+// Eight bytes, the lowest first; and a field of them.
+@ otlp_push_word ( Vec u ) out i x → v { ( _wire_wrote out ( _wire_put_le ( _wire_room out 8 ) 0 x 8 ) ) }
+
+@ otlp_push_fixed ( Vec u ) out i tag i x → v {
+    ( vec_push [u] out # u tag )
+    ( otlp_push_word out x )
+}
+
 // ── reading back what was written here ─────────────────────────────
 
 // The varint at `at`, which moves past it.
