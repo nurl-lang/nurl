@@ -355,9 +355,9 @@ $ `panics.nu`
 
 // `translate`: the term on stdout, or `unsupported: <why>` on stderr and
 // exit 2 (the prototype's output and exit code); a core IR it cannot read is
-// exit 1, and so is one of a format older than 2 (no `init` records, so a
-// start-up initialiser would be left out of the term unsaid; certify and
-// verify refuse it the same way, AGORA-1068).
+// exit 1, and so is one of a format older than 5 (its summaries leave out
+// parameters a function takes over; certify and verify refuse it the same
+// way, AGORA-1068, AGORA-1830).
 @ __cmd_translate String target → i {
     : String text ?? ( nc_read ( string_data target ) ) {
         T x → x
@@ -367,7 +367,7 @@ $ `panics.nu`
         }
     }
     ? ! ( cert_core_version_ok ( string_data text ) ) {
-        ( nc_eprint2 `nurl-cert: the core IR is of a format older than 2 (no init or unsafe records, AGORA-1068): ` ( string_data target ) )
+        ( nc_eprint2 `nurl-cert: the core IR is of a format older than 5 (it leaves out parameters a function takes over, AGORA-1830): ` ( string_data target ) )
         ^ 1
     } {}
     ^ ?? ( tolean_translate ( string_data text ) ) {
