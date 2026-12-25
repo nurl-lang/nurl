@@ -1136,6 +1136,7 @@ mv1 a_binding_moved_into_a_call_its_flag_left_up_is_caught '/store i1 0/d'
 mv1 a_binding_moved_into_a_call_a_field_of_it_cleared_before_the_read 's/^  %r23 = load/  %zf = getelementptr %C, ptr %r3, i32 0, i32 0\n  store %Vec__i64 zeroinitializer, ptr %zf\n&/' "validated 0, unsupported 1, mismatch 0"
 mv1 a_binding_moved_into_a_call_its_address_handed_on_before_the_read 's/^  %r23 = load/  %zf = getelementptr %C, ptr %r3, i32 0, i32 0\n  call void @__nurl_zero_if.9(i1 true, ptr %zf)\n&/' "validated 0, unsupported 1, mismatch 0"
 mv1 a_binding_moved_into_a_call_a_field_of_it_cleared_by_a_selected_address 's/^  %r23 = load/  %zf = getelementptr %C, ptr %r3, i32 0, i32 0\n  %zs = select i1 true, ptr %zf, ptr %zf\n  store %Vec__i64 zeroinitializer, ptr %zs\n&/' "validated 0, unsupported 1, mismatch 0"
+mv1 a_binding_moved_into_a_call_a_field_of_it_cleared_by_an_address_named_load 's/^  %r23 = load/  %load = getelementptr %C, ptr %r3, i32 0, i32 0\n  %zs = bitcast ptr %load to ptr\n  store %Vec__i64 zeroinitializer, ptr %zs\n&/' "validated 0, unsupported 1, mismatch 0"
 # (the callee keeps it, so it may still be there: no answer, never `validated`)
 mv1 a_binding_moved_into_a_call_read_after_it_is_not_validated 's/^  ret %M .*/  %zq = load %C, %C* %r3\n  %zr = call i64 @__nurl_fn.full(%C %zq)\n&/' "validated 0,"
 # (AGORA-1840) A capture given away in a call through a value: no answer.

@@ -1552,9 +1552,22 @@ $ `tv_core.nu`
 }
 
 // Does an instruction hand on an address that one of its operands holds:
-// anything but what reads memory, calls, or compares.
+// anything but what reads memory, calls, or compares. By its opcode, the word
+// the line starts with: an operand may be named `%load`.
 @ __tv_passes_address s rhs → b {
-    ^ && && && && < ( nurl_str_find rhs `load ` ) 0 < ( nurl_str_find rhs `call ` ) 0 < ( nurl_str_find rhs `icmp ` ) 0 < ( nurl_str_find rhs `fcmp ` ) 0 < ( nurl_str_find rhs `alloca ` ) 0
+    : ( Vec String ) ow ( __tv_operands rhs )
+    ? == 0 ( vec_len [String] ow ) { ^ F } {}
+    : s op ( string_data ( vec_at [String] ow 0 ) )
+    : ~ i k 0
+    : ( Vec s ) ends ( vec_new [s] )
+    ( vec_push [s] ends `load` ) ( vec_push [s] ends `call` ) ( vec_push [s] ends `invoke` )
+    ( vec_push [s] ends `tail` ) ( vec_push [s] ends `musttail` ) ( vec_push [s] ends `notail` )
+    ( vec_push [s] ends `icmp` ) ( vec_push [s] ends `fcmp` ) ( vec_push [s] ends `alloca` )
+    ~ < k ( vec_len [s] ends ) {
+        ? != 0 ( nurl_str_eq op ( vec_at [s] ends k ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
 }
 
 // A store into a part of a slot (`store i8* null, ptr %field`, `%field` a
