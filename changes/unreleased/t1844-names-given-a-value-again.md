@@ -20,6 +20,8 @@
     an element that v keeps. Refused, in an option as well (AGORA-1804);
   - `: ~ H z ( id ? c a ( mk ) )  ( eat z )`, or z given it by `=`: a, which z is
     where c holds, was released twice. Refused, as an immutable z was;
+  - `: ~ G v ( mk )  = v a`, G an enum and a a payload of a parameter's: the
+    old value of v leaked;
   - a struct whose only owned field is an enum, or a struct around one, leaked
     where a second name of it was handed back, or was released under the option
     that held it. It has a copy; nothing told its value from another's;
@@ -44,6 +46,9 @@
   (AGORA-1857). `( eat ? c a ( mk ) )`, a an `inout` option: the caller's binding
   is empty after the call, as after `( eat a )`, and reading it is refused until
   it is given a value again.
+- **A `sink` parameter with no copy may be stored into an `inout` one**
+  (AGORA-1860). `@ set inout H z sink H p → v { = z p }` was refused for a struct
+  and taken for an enum.
 - **More programs with a second name of a value with no copy compile**
   (AGORA-1844): a parameter handed back whole under a name of its own,
   `: ~ H v a  = v a  ^ @ ?H { T v }`.

@@ -28759,7 +28759,7 @@ unsafe @ eng_byte s w i k → i {
                     // caller's: a copy too, AGORA-1526.)
                     = copied ( sq_add copied ck ) = done T
                 } {}
-                ? & & & & & ! done ownop == ckind VK_LOCAL == cown OW_O || || ( fx_has ov FX_CALL_BIND ) || ( eng_call_lends st ov ) ( av_call ( st_av st ov ) ) ( eng_join_lends st ov 0 ) != ( av_loans ( wv_at avs ck ) ) 0 {
+                ? & & & & & ! done ownop == ckind VK_LOCAL == cown OW_O || || || ( fx_has ov FX_CALL_BIND ) ( av_call ( st_av st ov ) ) ( eng_call_lends st ov ) ( eng_join_lends st ov 0 ) != ( av_loans ( wv_at avs ck ) ) 0 {
                     // a binding of what a call lends on some runs only, handed
                     // to a callee that takes it: on the runs the call lent, it
                     // is a copy of a handle its owner keeps, and a value with
@@ -104077,9 +104077,10 @@ unsafe @ gen_assign i lex i syms i cg → v {
         } {}
         ? __io_move {
             ( __jpb_settle_store syms cg __io_src )
-            : s __io_f ( mem_udrop_flag_get syms cg __io_src )
-            : s __io_l ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print __io_l ) ( nurl_print ` = xor i1 ` ) ( nurl_print __io_f ) ( nurl_print `, 1\n` )
+            // (One with no copy that is a `sink` parameter's is this function's
+            // own; where the engine answers, it has refused any other lend.)
+            : b __io_own && && ( __nc_drop_ty vt ) ( __eng_says_takes ) && ( __param_owned_slot syms __io_src ) == 0 ( nurl_sym_len2 syms __io_src `__sinkflag` )
+            : s __io_l ? __io_own ( nurl_str_cat `0` `` ) ( __not_i1 cg ( mem_udrop_flag_get syms cg __io_src ) )
             = store_val ( __io_replace syms cg name vt ptr __ud_iop __io_oty bck_rhs_val store_val __io_l )
             ( mem_udrop_flag_set syms cg __io_src `0` )
             // (…and the walk is told, on this handover's own row: AGORA-959.)
@@ -104667,7 +104668,10 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // made is not.)
         : b __ud_again ? == __ud_tt TT_LPAREN __ud_clend || ( is_ident_tok bck_rhs_tt ) __aj
         ? && != 0 g_jpb_any ! ( seq bck_rhs_val name ) { ( __jpb_leave syms cg __ud_ptr vt store_val __ud_again ) } {}
-        ? & & & != 0 ( nurl_str_len __ud_ptr ) ! ( seq bck_rhs_val name ) | | == 0 ( nurl_str_len __ud_borrow ) __ud_self_lend __ud_other_lend ! __ud_same
+        // (…and a name of an enum with no copy, told apart from the old value by its
+        // key above: what it is lent out of is no part of that one.)
+        : b __ud_name_kept && && ( is_ident_tok bck_rhs_tt ) != 0 ( nurl_str_len __ud_kept ) ( __nc_enum vt )
+        ? & & & != 0 ( nurl_str_len __ud_ptr ) ! ( seq bck_rhs_val name ) | | | == 0 ( nurl_str_len __ud_borrow ) __ud_self_lend __ud_other_lend __ud_name_kept ! __ud_same
         {  // (By the type the binding was registered with: an option /
             // result binding's drop is its twin `%__opt.T` — the value type
             // `{ i1, T }` names no drop, and the old value was lost.)
@@ -109755,8 +109759,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             = g_lc_want 1
             // (…in a literal handed back, a parameter's value that an arm names is
             // the caller's, and so is the literal then: a lend, CORE_VF_AGGLEND.)
-            ? agg_returned { ( __join_sel_params_stay syms fty ) } {}
-            = fld_lent ( __kept_lent_cond syms cg fty fld_eff_tt fld_first_val )
+            ? && agg_returned ( __join_sel_params_stay syms fty ) { = fld_lent ( nurl_str_cat `1` `` ) } {
+                = fld_lent ( __kept_lent_cond syms cg fty fld_eff_tt fld_first_val )
+            }
             // (…and a join whose arms are all a global set at start: none owns
             // anything, so no arm says who does. AGORA-1773)
             ? && && == 0 ( nurl_str_len fld_lent ) | == fld_eff_tt TT_QUEST == fld_eff_tt TT_QUESTQUEST && == 0 ( nurl_sym_len syms `__last_join_own__` ) ( __start_global_any syms ( nurl_sym_get syms `__last_phi_idents__` ) ) { = fld_lent ( nurl_str_cat `1` `` ) } {}
@@ -140354,12 +140359,11 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
         ^ ( __not_i1 cg own )
     } {}
     // (A join of values with no copy lends what it selected on the runs that its
-    // own answer says so, and nothing can be copied there: AGORA-1487.)
-    ? && || == tt TT_QUEST == tt TT_QUESTQUEST ( __nc_held_ty ty ) {
+    // own answer says so, and nothing can be copied there: AGORA-1487. Where the
+    // engine answers, it refuses that lend, and what an arm names has gone over.)
+    ? && && || == tt TT_QUEST == tt TT_QUESTQUEST ( __nc_held_ty ty ) ! ( __eng_says_takes ) {
         : s jo ( nurl_sym_get syms `__last_join_own__` )
-        // (…where the engine answers for what is taken over, an arm that lends is
-        // refused by it, and what an arm names has gone over just above.)
-        ? || || ( seq jo `true` ) ( __park_nc_join syms g_stmt_lex ty `=` 0 `` ) ( __eng_says_takes ) { ^ ( nurl_str_cat `` `` ) } {}
+        ? || ( seq jo `true` ) ( __park_nc_join syms g_stmt_lex ty `=` 0 `` ) { ^ ( nurl_str_cat `` `` ) } {}
         ^ ? == 0 ( nurl_str_len jo ) ( nurl_str_cat `1` `` ) ( __not_i1 cg jo )
     } {}
     ? & & | == tt TT_DOT ( is_ident_tok tt ) != 0 ( nurl_str_starts ty `{ i1, ` ) ( __nc_held_ty ty ) {
@@ -141697,6 +141701,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? == 0 ( nurl_str_len moved ) { ^ v } {}
     = g_jpb_any 1
     ( nurl_sym_def syms ( nurl_str_cat ptr `__jpb` ) moved )
+    // (Whose the value is, the flag says from here on, also where every arm
+    // handed one over for certain: __jpb_leave_owner. AGORA-1835)
+    ? == 0 ( nurl_sym_len2 syms ptr `__sborrow` ) { ( __sb syms ptr `dyn` ) } {}
     // (…and its variable in the core form: __jpb_ask.)
     ? && && == 1 g_core_live == 0 ( nurl_sym_len2 syms ptr `__mutsl` ) == 0 ( nurl_sym_len2 syms ptr `__jpbcv` ) {
         ( nurl_sym_def syms ( nurl_str_cat ptr `__jpbcv` ) ( nurl_sym_get2 syms ( nurl_sym_get2 syms ptr `__bname` ) `__cv` ) )
@@ -142468,10 +142475,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
 
 // Of the names the arms of the join just made give away, a value with no copy,
 // those of parameters the caller keeps are left out, and their second names: they
-// are lent.
-@ __join_sel_params_stay i syms s ty → v {
+// are lent. Were there no others?
+@ __join_sel_params_stay i syms s ty → b {
     : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` )
-    ? || == 0 ( nurl_str_len rest ) ! ( __nc_held_ty ty ) { ^ v } {}
+    ? || == 0 ( nurl_str_len rest ) ! ( __nc_held_ty ty ) { ^ F } {}
     : ~ s go ``
     ~ != 0 ( nurl_str_len rest ) {
         : s nm ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -142479,6 +142486,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
         ? ( __borrowed_param_name syms ( __pmove_param syms nm ) ) {} { = go ( nurl_str_cat4 go nm ` ` ( nurl_str_cat sel ` ` ) ) }
     }
     ( nurl_sym_def syms `__last_join_vbsel__` go )
+    ^ == 0 ( nurl_str_len go )
 }
 
 // A join bound to `name` lends its value on some path at least: noted for a
@@ -143156,9 +143164,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
                 ( nurl_print `  ` ) ( nurl_print o ) ( nurl_print ` = or i1 ` ) ( nurl_print r ) ( nurl_print `, ` ) ( nurl_print wf ) ( nurl_print `\n` )
                 = r o
             }
-            // (Not one that a later read of it takes its value back from the
-            // name the join was given, __jpb_note: that name only borrows then.)
-            = g_arm_sure && ! && __bind ( __clone_supported ty syms ) ( __sure_owner syms up retid )
+            = g_arm_sure ( __sure_owner syms up retid )
             : s whole ? g_arm_sure `` ( __arm_whole syms up retid )
             ? != 0 ( nurl_str_len whole ) {
                 : s slot ( str_first_word whole )

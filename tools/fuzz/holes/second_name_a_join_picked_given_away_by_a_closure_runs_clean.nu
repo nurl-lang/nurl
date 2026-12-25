@@ -6,6 +6,7 @@
 // map: §2.2, §7.5 | A2 | runs-clean | - | what the arm named is the environment's
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/panic.nu`
 
 : H { i n String t }
 
@@ -25,4 +26,9 @@ $ `stdlib/core/vec.nu`
 
 @ each b c → v { ( nurl_println_int ( named c ) ) ( nurl_println_int ( given c ) ) ( nurl_println_int ( unrun c ) ) }
 
-@ main → i { ( each T ) ( each F ) ^ 0 }
+// (A panic ends the program without a word to a sanitizer: it is said here.)
+@ main → i {
+    : !v PanicInfo r ( recover \ → v { ( each T ) ( each F ) } )
+    ?? r { T → {} F _ → { ( nurl_eprintln `probe check failed: a closure gave away what it does not own` ) } }
+    ^ 0
+}

@@ -1,5 +1,6 @@
 // sink_parameter_a_join_assigned_to_a_name_runs_clean: `= z ? c p ( mk 2 )`, `p` a
-// `sink` parameter: `z` owns what it is given, on every path, and hands it on.
+// `sink` parameter: where the arm named p, z is a second name of its value. It
+// hands that on, and p may be read after z was given another (read_after).
 // map: §2.2, §2.4 | A2 | runs-clean | - | released twice where the arm named a local, and read after its destructor, in v0.105.0 (AGORA-1518)
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`

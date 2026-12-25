@@ -3957,8 +3957,8 @@ class FnCheck:
                                        f"while argument {m + 1} views it")
                         break
             if (avs[k].own == "O" and avs[k].loans and op[0] == "v"
-                    and (avs[k].call or (op[1] in st.vals and st.vals[op[1]].call)
-                         or op[1] in self.call_binds or self.call_lends(op[1], avs[k]) or self.join_lends(st, op[1]))
+                    and (avs[k].call or (op[1] in st.vals and st.vals[op[1]].call) or op[1] in self.call_binds
+                         or self.call_lends(op[1], avs[k]) or self.join_lends(st, op[1]))
                     and (self.join_lends(st, op[1]) or (k < len(sm["modes"]) and sm["modes"][k] == "sink")
                          or any(r[1] == k for r in sm.get("rholds", ()))
                          or any(x[2] == k for x in sm.get("stores", ())))):
