@@ -97,12 +97,14 @@ jobs:
       - name: The official H.264 conformance streams
         if: inputs.conformance
         run: |
-          at=https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance
-          sed -n 's/^\(AVCv1\|FRExt\) \([^ ]*\) .*/\1 \2/p' packages/video/tests/h264_official.txt |
-          while read -r dir name; do
-            mkdir -p "$RUNNER_TEMP/h264/$dir"
-            curl -fsSL --retry 5 --retry-delay 5 -o "$RUNNER_TEMP/h264/$dir/$name.zip" "$at/$dir/$name.zip"
-          done
+          sums=$GITHUB_WORKSPACE/packages/video/tests/h264_official.sha256
+          mkdir -p "$RUNNER_TEMP/h264/AVCv1" "$RUNNER_TEMP/h264/FRExt"
+          cd "$RUNNER_TEMP/h264"
+          while read -r _ file; do
+            curl -fsSL --retry 5 --retry-delay 5 -o "$file" \
+              "https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/$file"
+          done < "$sums"
+          sha256sum -c --quiet "$sums"
           echo "H264_CONFORMANCE=$RUNNER_TEMP/h264" >> "$GITHUB_ENV"
 
       - name: packages/image

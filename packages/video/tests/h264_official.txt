@@ -5,6 +5,8 @@
 #   directory archive stream frames md5       all samples, by the archive's own YUV file
 #   directory archive stream refused reason   not decoded here, and what is said
 #
+# h264_official.sha256 has the checksums of the archives themselves.
+#
 # Of alphaconformanceG the archive has the picture and the alpha as streams of
 # their own, three frames longer; the checksum is of the first 40 frames.
 AVCv1 AUD_MW_E AUD_MW_E.264 100 e96fe5054de0329a8868d06003375cdb
