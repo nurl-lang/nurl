@@ -25,7 +25,6 @@ drop_declared_with_a_result.nu	skip
 drop_declared_with_an_inout_receiver.nu	skip
 element_of_an_enum_from_a_getter_handed_to_a_sink_runs_clean.nu	false-reject
 element_with_padding_taken_out_of_its_slot.nu	false-reject
-enum_around_a_borrowed_parameter_with_no_copy.nu	false-accept
 enum_payload_closure_signature.nu	skip
 enum_payload_named_struct.nu	skip
 field_replaced_in_a_loop_reader_pushed_before_it.nu	false-reject

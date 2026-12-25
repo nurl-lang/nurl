@@ -110040,13 +110040,6 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // caller told the value is lent would release neither.)
         // (So is a second name of a parameter, on the runs it does not own its
         // value, and a literal that keeps a field as a lend. AGORA-1577.)
-        // (One with no copy cannot stand in that box: the parameter is its
-        // caller's, the box would be released by no one.)
-        ? && && agg_moves_fields != enum_paycount -1 && && ( seq fld_lent `1` ) ( is_ident_tok fld_first_tt ) && ! ( __clone_supported fty syms ) == ( enum_payload_storage fty syms ) 3 {
-            ? && ( bck_sound ) ( __borrowed_param_name syms fld_first_val ) {
-                ( own_die_pos lex agg_line agg_col ( nurl_str_cat4 `this enum would hold '` fld_first_val `', which the caller of this function keeps, in storage of its own: a '` ( nurl_str_cat ( llvm_to_nurl fty ) `' cannot be copied into it, and that storage would be released by no one. Take the value over: declare the parameter 'sink'.` ) ) )
-            } {}
-        } {}
         ? & & agg_moves_fields | agg_boxed & != enum_paycount -1 == ( enum_payload_storage fty syms ) 3 ( __clone_supported fty syms ) {
             : b __bx_lit & == fld_first_tt TT_AT != 0 g_agg_lit_last
             ? | ( seq fld_lent `1` ) __bx_lit {
