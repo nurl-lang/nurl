@@ -137901,6 +137901,8 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     : s ty ( nurl_sym_get2 syms up `__udty` )
     : ~ s al ( nurl_sym_get2 syms up `__alias` )
     ? | | == 0 ( nurl_str_len al ) == 0 ( nurl_sym_len2 syms up `__live` ) ! ( __clone_supported ty syms ) { ^ ( nurl_str_cat `` `` ) } {}
+    // (What a call lent it for certain is nobody's to give: __lent_for_sure.)
+    ? ( __lent_for_sure syms up ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s own ( nurl_str_cat up `` )
     : ~ b turned ( __cursor_turned syms up )
     ~ != 0 ( nurl_str_len al ) {
