@@ -609,6 +609,13 @@ the same way: an owner moves, a borrow is copied.
   goes with the binding, `: ~` or not. A parameter the function only reads
   is lent to the binding: of a type with no copy, it is not stored through
   it.
+- A `??` over a `?` or a `??` that is not bound first, `?? ? c a b { T v → … }`,
+  lends its payload where the arms name what others own: taken over, `v` is a
+  copy, and with no copy it is refused. `: !Res i p ? c a b  ?? p { … }` takes
+  what it names over.
+- A try is a match: `\ e` hands its payload over, and its error on, as
+  `?? e { T v → v  F x → ^ @ !T E { F x } }` does. `( eat \ q )` takes the value
+  out of `q`, and what `( size \ ( conf h ) )` reads is released after the call.
 - A block or an arm that names such a binding hands it back as the name
   does: `^ { e }` and `^ ? d e ( mk )` lend the caller what `^ e` would
   (§7.6).
