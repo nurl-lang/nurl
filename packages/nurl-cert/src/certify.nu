@@ -1816,7 +1816,7 @@ open A2 C
     : ~ ( Vec String ) caps_axioms ( vec_new [String] )
     : ~ String caps_status ( string_from `open` )
     ? ( nc_is verdict `accepted` ) {
-        : String claims ( cert_claims_lean prof nv threads cond globs )
+        : String claims ( cert_claims_lean prof nv threads cond globs . tr lean ( cert_verdict_part ) )
         ? ! ( nc_write ( string_data claims_path ) ( string_data claims ) ) { ^ ( __ct_fail `cannot write Claims.lean` ) } {}
         // C.Elab: does the kernel build this very term from the core IR's
         // words? Lean decides, in the claims' run, for every term
@@ -1826,7 +1826,7 @@ open A2 C
         // stubs) get no Elab.lean in this step (AGORA-1033).
         : ~ b try_elab F
         ? ( cert_elab_candidate ( string_data . tr lean ) ) {
-            ?? ( cert_elab_lean . r1 out threads cond globs ( cert_marked ( string_data . tr lean ) ) ( cert_rec_depth . tr lean ) ( cert_lib_names tr ) ) {
+            ?? ( cert_elab_lean . r1 out threads cond globs ( cert_marked ( string_data . tr lean ) ) ( cert_rec_depth . tr lean ) ( cert_lib_names tr ) . tr lean ( cert_elab_part ) ) {
                 T el → { = try_elab ( nc_write ( string_data elab_path ) ( string_data el ) ) }
                 F → {}
             }

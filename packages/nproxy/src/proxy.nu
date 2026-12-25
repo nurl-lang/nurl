@@ -66,6 +66,7 @@ $ `proxy_cache.nu`
     ( bytes_extend_slice o ( slice_window [u] b . h p_off - te . h p_off ) )
     ( bytes_extend_str o ` HTTP/1.1\r\n` )
     : ~ i xff -1
+    : b traced ( tel_rewrites . cx tel )
     : ~ i k 0
     ~ < k n {
         : i kind ( hd_kind hs k )
@@ -82,13 +83,16 @@ $ `proxy_cache.nu`
                 ( bytes_extend_str o `\r\n` )
             } {}
         } {
-            ( bytes_extend_slice o ( slice_window [u] b ( hd_name_off hs k ) ( hd_name_len hs k ) ) )
-            ( bytes_extend_str o `: ` )
-            ( bytes_extend_slice o ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
-            ( bytes_extend_str o `\r\n` )
+            ? && && traced == kind 0 ( tel_drops . cx tel b hs k ) {} {
+                ( bytes_extend_slice o ( slice_window [u] b ( hd_name_off hs k ) ( hd_name_len hs k ) ) )
+                ( bytes_extend_str o `: ` )
+                ( bytes_extend_slice o ( slice_window [u] b ( hd_value_off hs k ) ( hd_value_len hs k ) ) )
+                ( bytes_extend_str o `\r\n` )
+            }
         }
         = k + k 1
     }
+    ? traced { ( tel_head_fields . cx tel o ) } {}
     // the request's authority (an absolute-form target's, else its
     // Host); an HTTP/1.0 request may have none, and HTTP/1.1, which it
     // goes on as, needs one: the upstream's name then, as nginx's
@@ -561,6 +565,7 @@ $ `proxy_cache.nu`
             ^ T
         } {}
         : UpServer srv ( vec_at [UpServer] . cfg servers k )
+        ? ( tel_on ) { ( tel_ask . cx tel . cx out srv attempts ) } {}
         : ~ b reused T
         : TcpConn up ?? ( __px_idle cx u k . cfg keepalive_ms now ) {
             T c → c
@@ -569,6 +574,7 @@ $ `proxy_cache.nu`
                 ?? ( tcp_connect_timeout ( string_data . srv host ) . srv port . cfg connect_ms ) {
                     T c → c
                     F _ → {
+                        ? ( tel_on ) { ( tel_unanswered . cx tel `connect` ) } {}
                         ( up_failed u cfg k ( monotonic_ms ) )
                         = tried | tried ( up_bit k )
                         continue
@@ -582,6 +588,7 @@ $ `proxy_cache.nu`
         // whole exchange, RFC 9111 §4.2.3)
         = . fl req_time ( now_seconds )
         ? ! ( __px_send up . cx out ) {
+            ? ( tel_on ) { ( tel_unanswered . cx tel `send` ) } {}
             ( up_end u k )
             ? ! reused {
                 ( up_failed u cfg k ( monotonic_ms ) )
@@ -600,6 +607,7 @@ $ `proxy_cache.nu`
             : b ok ? . h chunked {
                 : i pr ( __px_pump_chunked cx rb up cs mx )
                 ? | == pr -2 == pr -4 {
+                    ? ( tel_on ) { ( tel_unanswered . cx tel `request_body` ) } {}
                     // the upstream connection, with half a body sent on
                     // it, goes with this scope
                     ( up_end u k )
@@ -609,6 +617,7 @@ $ `proxy_cache.nu`
                 == pr 0
             } ( __px_pump_len cx up body_left )
             ? ! ok {
+                ? ( tel_on ) { ( tel_unanswered . cx tel `request_body` ) } {}
                 ( up_end u k )
                 ( __px_fail cx fl od 502 ho )
                 ^ T
@@ -620,6 +629,7 @@ $ `proxy_cache.nu`
         : i got ( __px_read_head cx up )
         ? >= got 0 {
             : i r ( __px_response rt cx up h got rb upg offer wskey fl od )
+            ? ( tel_on ) { ( tel_answered . cx tel ) } {}
             ( up_end u k )
             ? != & r 8 0 {
                 // the stale entry could not be validated: the request again,
@@ -640,6 +650,7 @@ $ `proxy_cache.nu`
             } {}
             ^ != & r 1 0
         } {
+            ? ( tel_on ) { ( tel_unanswered . cx tel ? == got -1 `closed` ? == got -3 `timeout` `protocol` ) } {}
             ( up_end u k )
             : b again & idem ! streamed
             ? & & == got -1 reused again {
@@ -719,7 +730,7 @@ $ `proxy_cache.nu`
                 ^ 5
             }
         }
-        ? | >= . r status 200 == . r status 101 { break } {}
+        ? | >= . r status 200 == . r status 101 { = . . cx tel up_status . r status break } {}
         ( bytes_drop_front . cx ub end )
         : i got ( __px_read_head cx up )
         ? < got 0 {

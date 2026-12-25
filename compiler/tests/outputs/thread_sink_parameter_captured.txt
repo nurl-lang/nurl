@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+8
+16
+24
+64
+128
+32
+not spawned
+40

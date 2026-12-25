@@ -238,7 +238,7 @@ packages/dnsd/tests/certify_test.sh
 
 It builds both programs, writes their certificates, holds every status and the
 list of assumptions to the tables above, and runs `nurl verify` on the bundles
-and the binaries. The server's certificate needs 14 GB of memory.
+and the binaries. The server's certificate needs 5 GB of memory.
 
 The package's workflow keeps the binaries and their bundles as
 `dnsd-certificate`, and a second machine, which did not make them, verifies

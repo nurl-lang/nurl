@@ -484,14 +484,14 @@ $ `summaries.nu`
         } {}
         : i slots ?? ( json_get m `program.slots` ) { T j → ( json_as_int j ) F → -1 }
         ( __vf_check t == slots . sh nv `the claims are stated over the program's slots` `` )
-        : String want ( cert_claims_lean ( string_data prof ) . sh nv threads cond globs )
+        : String want ( cert_claims_lean ( string_data prof ) . sh nv threads cond globs ptext ( cert_verdict_part ) )
         : String have ?? ( nc_read ( string_data claims_path ) ) { T x → x F → ( string_new ) }
         ( __vf_check t ( string_eq want have ) `Claims.lean is the claims' template, byte for byte` `its statements or proofs were edited` )
         ? elab {
             ( __vf_hash t m bundle `Elab.lean` `elab_lean` )
             : String core_text ?? ( nc_read ( string_data ( nc_join bundle `Program.core` ) ) ) { T x → x F → ( string_new ) }
             : String ehave ?? ( nc_read ( string_data elab_path ) ) { T x → x F → ( string_new ) }
-            : b esame ?? ( cert_elab_lean core_text threads cond globs ( cert_marked ( string_data ptext ) ) ( cert_rec_depth ptext ) libs ) { T w → ( string_eq w ehave ) F → F }
+            : b esame ?? ( cert_elab_lean core_text threads cond globs ( cert_marked ( string_data ptext ) ) ( cert_rec_depth ptext ) libs ptext ( cert_elab_part ) ) { T w → ( string_eq w ehave ) F → F }
             ( __vf_check t esame `Elab.lean is Program.core's words and the template, byte for byte`
             `its words, statement or proof are not what nurl-cert makes of Program.core` )
         } {}

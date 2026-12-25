@@ -1,0 +1,16 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_generic_with_bounds_without_type_args.nu:15:32: error: generic function 'twice' needs explicit type argument(s): write ( twice [C] … ) — NURL does not infer generic type arguments from value arguments.
+@ a Conn c → i { ^ ( twice c ) }
+                             ^
+compiler/tests/diag_generic_with_bounds_without_type_args.nu:17:33: error: generic function 'pair' needs explicit type argument(s): write ( pair [A B] … ) — NURL does not infer generic type arguments from value arguments.
+@ b Conn c → i { ^ ( pair c 1 ) }
+                              ^
+compiler/tests/diag_generic_with_bounds_without_type_args.nu:19:26: error: generic function 'empty' needs explicit type argument(s): write ( empty [C] … ) — NURL does not infer generic type arguments from value arguments.
+@ c → v { ?? ( empty 1 ) { T x → {} F → {} } }
+                       ^
+compiler/tests/diag_generic_with_bounds_without_type_args.nu:21:31: error: 'f' is a closure here, and a '[' right after a callee's name opens type arguments, which a closure does not take. If the '[' is a slice literal, the first argument, name it first: ': [i xs [i | 1 2]', then pass 'xs'.
+@ d ( @ i i ) f → i { ^ ( f [i] 3 ) }
+                            ^
+error: aborting due to 4 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

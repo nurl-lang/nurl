@@ -1,0 +1,19 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+1
+a text that is long enough
+26
+26
+a text that is long enough
+less
+2
+44
+7
+a text that is long enough
+14
+5
+32
+a name that is long enough 1
+a name that is long enough 2
