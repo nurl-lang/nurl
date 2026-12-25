@@ -49460,7 +49460,13 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                     // drops its own value - handed over too, the original
                     // was released by no one, as #824 found for a literal;
                     // agora #840.)
-                    ? | | __byid & positional ( __src_keeps syms uptr asrc ) & ( seq __usb `1` ) ( __clone_supported at syms ) {} { ( mem_cursor_src_goes syms cg uptr asrc __own0 ? positional __givers `` sflag ) } } }
+                    ? | | __byid & positional ( __src_keeps syms uptr asrc ) & ( seq __usb `1` ) ( __clone_supported at syms ) {} {
+                        // (…a capture of a closure's body so, where the callee
+                        // takes it: mem_udrop_flag_set)
+                        ( nurl_sym_def syms `__flag_by__` sflag )
+                        ( mem_cursor_src_goes syms cg uptr asrc __own0 ? positional __givers `` sflag )
+                        ( nurl_sym_def syms `__flag_by__` `` )
+                    } } }
         } {}
     } {}
     // (…and what a join selected for this name, of a type with no copy. One with
@@ -64572,7 +64578,8 @@ unsafe @ mem_path_to_indices s path → s {
         ( nurl_sym_def syms ( nurl_str_cat ptr `__live` ) flag ) }
     {}
     ? && && != 0 g_clo_brf_n ! || ( seq val `1` ) ( seq val `true` ) != ( __reg_no ptr ) g_clo_brf_asn {
-        ( __clo_brf_given syms ptr `1` )
+        : s by ( nurl_sym_get syms `__flag_by__` )
+        ( __clo_brf_given syms ptr ? == 0 ( nurl_str_len by ) `1` by )
         ( __clo_brf_empty syms cg ptr flag ? ( seq val `0` ) `` ( __not_i1 cg val ) )
     } {}
     : s now ( __io_gated syms cg ptr val )
@@ -68142,9 +68149,13 @@ unsafe @ __src_has_raw_ptr s text → b {
 }
 
 // Is `ptr` the slot of a `: ~` name of a type with no copy, and `src` that of a
-// binding of this function's own (no parameter its caller may keep)?
+// binding of this function's own (no parameter its caller may keep)? Or of any
+// name of what a closure's body captured by value: the environment, or the frame
+// the closure was made in, keeps that.
 @ __nc_cursor_slot i syms s ptr s src s ty → b {
-    ? | == 0 ( nurl_sym_len2 syms ptr `__mutsl` ) ! ( __nc_drop_ty ty ) { ^ F } {}
+    ? ! ( __nc_drop_ty ty ) { ^ F } {}
+    ? != 0 ( nurl_sym_len2 syms src `__capval` ) { ^ T } {}
+    ? == 0 ( nurl_sym_len2 syms ptr `__mutsl` ) { ^ F } {}
     ^ | == 0 ( nurl_sym_len2 syms src `__pname` ) ( __param_owned_slot syms src )
 }
 
@@ -68318,7 +68329,7 @@ unsafe @ __src_has_raw_ptr s text → b {
         // nothing of its source, which is read on. Taken over by the name, the
         // source's value was released there, AGORA-1503, AGORA-1579. A
         // parameter's goes to the name, __pmove below.)
-        ? & & & & | ( __is_handle_ty ty ) ( __nc_cursor_slot syms ptr src ty ) != 0 ( nurl_str_len src ) ! ( seq src ptr ) ! ( amv_moves rhs_val )
+        ? & & & & | ( __is_handle_ty ty ) ( __nc_cursor_slot syms ptr src ty ) != 0 ( nurl_str_len src ) ! ( seq src ptr ) | ! ( amv_moves rhs_val ) != 0 ( nurl_sym_len2 syms src `__capval` )
         <= ( nurl_str_to_int ( nurl_sym_get2 syms src `__depth` ) ) ( nurl_str_to_int ( nurl_sym_get2 syms ptr `__depth` ) )
         { ? & != 0 ( nurl_sym_len syms `__assign_name__` ) ( __plp_of syms src ) { ( __link_owner_cursor syms ptr src ) } { ( mem_udrop_link_alias syms ptr src ) }
             ( __mark_ownflag syms ptr src )
@@ -110616,6 +110627,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__brfty` ) ( nurl_sym_get body_syms fv ) )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__outer_owned` ) `1` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__udty` ) fvty )
+            ? ( str_contains_word g_nc_flag_caps fv ) { ( nurl_sym_def body_syms ( nurl_str_cat bp `__capval` ) `1` ) } {}
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__sborrow` ) `` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__alias` ) `` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__borrowers` ) `` )
@@ -110652,6 +110664,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__live` ) ofg )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__outer_owned` ) `1` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__udty` ) ovt )
+            ( nurl_sym_def body_syms ( nurl_str_cat bp `__capval` ) `1` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__sborrow` ) `` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__alias` ) `` )
             ( nurl_sym_def body_syms ( nurl_str_cat bp `__borrowers` ) `` )
