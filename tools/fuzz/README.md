@@ -18,6 +18,7 @@ bugs is [`FINDINGS.json`](FINDINGS.json).
 | `faults.sh` + `faults.c` | [fault injection](#fault-injection-faultssh) into system calls | weekly; a part in CI |
 | `typematrix.py` | [type matrix](#type-matrix-typematrixpy): every construct with every type | weekly; one shard in CI |
 | `lend_forms.py` | [lend forms](#lend-forms-lend_formspy): every way to borrow, every way to take on | CI |
+| `own_parts.py` | [own parts](#whose-is-a-part-own_partspy): a part a value was given or is asked for | nightly |
 | `ownmatrix.py` | [ownership matrix](#ownership-matrix-ownmatrixpy): who owns a value, against another compiler | [nightly](../../.github/workflows/ownmatrix.yml); a sample in CI |
 | `holes/check.sh`, `holes/open_check.sh` | soundness probes, and the [holes known open](holes/open/README.md) | CI |
 | `mutate_delete.py` | [token deletion](#token-deletion-mutate_deletepy): the compiler must answer | by hand |
@@ -292,6 +293,17 @@ python3 tools/fuzz/gen.py 42 --exprs 12 --depth 5 --oracle   # expected output
 Failures are saved under `tools/fuzz/failures/` as `seed_N.nu` +
 `seed_N.expected` + `seed_N.out0/.out2` + `seed_N.diff_o0` for triage.
 
+## Whose is a part (`own_parts.py`)
+
+`python3 tools/fuzz/own_parts.py [--only REGEX] [--sample N --seed S]` compiles
+and runs programs of four families under ASan and LSan: a returned literal with
+a field of its own beside one it was lent, a literal nested in one, a field
+given to a copy that borrows its struct, and a payload read by its number that
+may not be there. A program is right where it is refused for one of the reasons
+in `REFUSED`, or where it runs clean with as many destructors as values made.
+`--show NAME` prints one. There are some 17,000; fuzz.yml draws 4,000 a run,
+other ones each time. `KNOWN` names, by its task, what is known to go wrong.
+
 ## Whose is what a function hands back (`handback.py`)
 
 `python3 tools/fuzz/handback.py [--only TEXT] [--show NAME]` compiles 30502
@@ -318,11 +330,11 @@ as a field.
 ## Ownership matrix (`ownmatrix.py`)
 
 A program of the matrix is one safe function. It reaches a value of one of 23
-types by one of 60 sources (a parameter, a cursor, an element, what a call lends
+types by one of 66 sources (a parameter, a cursor, an element, what a call lends
 on some runs …), perhaps passes it through a call, a block, a join or a second
 name, hands it to one of 34 consumers (a `sink`, a push, a literal, a capture,
 `^` …), then reads or replaces the place it came from, in one of five contexts,
-and leaves by one of four exits: ten million programs. nurlc may refuse one. One
+and leaves by one of four exits: twelve million programs. nurlc may refuse one. One
 it accepts must run clean under ASan and LSan, read the numbers its values
 carry, and run each destructor once.
 
@@ -337,14 +349,14 @@ Some of these programs are wrong on main: the holes behind them are in
 [`holes/open`](holes/open/README.md). So a plain run's exit status is no gate.
 With `--base REF` the same programs run with REF's compiler as well, built from
 REF's own snapshot, and only one that REF has right and this compiler has wrong
-counts. CI does that with 16,000 programs for every change of the compiler or the
+counts. CI does that with 19,000 programs for every change of the compiler or the
 library, against its base commit; the nightly run with 60,000 against the last
 release. Each draws a new range and prints its seed. Programs newly refused are
 listed and do not fail the run: whether a refusal is right is for the author to
 say.
 
 It says nothing of two values in one expression, of a value that goes through
-several functions, or of threads. A sample of 16,000 holds each
+several functions, or of threads. A sample of 19,000 holds each
 pair of a source and a consumer once, with one type in one context, so a fault
 that needs more can pass a pull request's run and turn up on a later night: three
 samples were drawn against github#3731, which had brought three such faults, and
