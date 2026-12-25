@@ -70157,7 +70157,7 @@ unsafe @ __src_has_raw_ptr s text → b {
     // keeps it.)
     ? | & ( __is_handle_ty ty ) ! | | == rhs_tt TT_LPAREN == rhs_tt TT_AT ( is_ident_tok rhs_tt )
     | & | == rhs_tt TT_QUEST == rhs_tt TT_QUESTQUEST | ( __is_handle_ty ( __udrop_regty ty ) ) ( __nc_drop_ty ty )
-    & & == rhs_tt TT_LBRACE ( __blk_tail_lends syms cg ) ( __is_handle_ty ( __udrop_regty ty ) )
+    & & == rhs_tt TT_LBRACE ( __blk_tail_lends syms cg ) | ( __is_handle_ty ( __udrop_regty ty ) ) ( __nc_drop_ty ty )
     { ( mem_udrop_flag_set syms cg ptr `0` ) ( __sb syms ptr `1` ) }
     // Fresh: owned — also after an earlier move cleared the flag
     // (`( vec_free v ) = v ( vec_new )`).
@@ -138446,7 +138446,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
             ( __jpb_note cg up `-` )
             ^ ( __and_i1 cg ( mem_udrop_flag_get syms cg up ) ( nurl_str_cat `false` `` ) )
         } {}
-        ? & != 0 ( nurl_str_len up ) | > ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) hjd ( __param_owned_slot syms up ) {
+        ? & != 0 ( nurl_str_len up ) | > ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) hjd && == jdepth 0 ( __param_owned_slot syms up ) {
             // (A binding whose flag is a call's own answer hands over what
             // it holds by identity, __own_by_identity: a source of its own
             // — a local, or a parameter this function owns, that the call

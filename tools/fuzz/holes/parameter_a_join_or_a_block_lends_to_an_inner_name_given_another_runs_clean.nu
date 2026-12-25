@@ -1,0 +1,65 @@
+// parameter_a_join_or_a_block_lends_to_an_inner_name_given_another_runs_clean: a
+// `: ~` name of an inner block holds a parameter's value on some runs, an arm's or
+// what a call in a block handed back, and is given another: the parameter is read
+// after.
+// map: §2.2, §7.6 | A2 | runs-clean | - | the join took a `sink` parameter for good: use after free, in v0.105.0 too (AGORA-1835)
+$ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
+
+: ~ i g_live 0
+
+: H { i n String t }
+
+% Drop H { @ drop sink H h → v { = g_live - g_live . h n } }
+
+@ mk i n → H { = g_live + g_live n ^ @ H { n ( string_from `a text that is long enough for the heap` ) } }
+
+@ see H h → i { ^ + . h n - ( string_len . h t ) 39 }
+
+@ eat sink H h → i { ^ ( see h ) }
+
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+: | G { Full H Bare i }
+
+@ mkg i n → G { ^ @ G { Full ( mk n ) } }
+
+@ seeg G x → i { ^ ?? x { Full h → ( see h ) Bare n → n } }
+
+@ pick b c G x → G { ? c { ^ x } {} ^ ( mkg 5 ) }
+
+@ out_of_a_join sink H a b c → i {
+    : ~ i r 0
+    {
+        : ~ H z ? c a ( mk 2 )
+        = r ( see z )
+        = z ( mk 7 )
+        = r + * 10 r ( see z )
+    }
+    ^ + * 10 r ( see a )
+}
+
+@ out_of_a_blocks_call G a b c → i {
+    : ~ i r 0
+    {
+        : ~ G z ( mkg 7 )
+        = z { ( pick c a ) }
+        = r ( seeg z )
+        = z ( mkg 8 )
+        = r + * 10 r ( seeg z )
+    }
+    ^ + * 10 r ( seeg a )
+}
+
+@ main → i {
+    ( check == ( out_of_a_join ( mk 1 ) T ) 171 `a join, the parameter` )
+    ( check == ( out_of_a_join ( mk 1 ) F ) 271 `a join, the other` )
+    {
+        : G p ( mkg 1 )
+        ( check == ( out_of_a_blocks_call p T ) 181 `a block's call, the parameter` )
+        ( check == ( out_of_a_blocks_call p F ) 581 `a block's call, a fresh one` )
+        ( check == ( seeg p ) 1 `the caller's own` )
+    }
+    ( check == g_live 0 `every destructor ran once` )
+    ^ 0
+}
