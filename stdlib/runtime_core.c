@@ -12460,6 +12460,27 @@ void nurl_atomic_i64_store(void *p, long long v) {
     __atomic_store_n((long long*)p, v, __ATOMIC_SEQ_CST);
 #endif
 }
+/* A double kept in a word that several threads change (stdlib/std/metric.nu's
+ * sums, smallest and greatest values). Relaxed: a reader takes each word for
+ * what it is, and no other memory hangs on it. */
+static double nurl__f64_of(long long w) { double x; memcpy(&x, &w, sizeof x); return x; }
+static long long nurl__word_of(double x) { long long w; memcpy(&w, &x, sizeof w); return w; }
+void nurl_atomic_f64_add(void *p, double x) {
+    long long was = __atomic_load_n((long long*)p, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(nurl__f64_of(was) + x), 1,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+void nurl_atomic_f64_min(void *p, double x) {
+    long long was = __atomic_load_n((long long*)p, __ATOMIC_RELAXED);
+    while (x < nurl__f64_of(was) &&
+           !__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(x), 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+void nurl_atomic_f64_max(void *p, double x) {
+    long long was = __atomic_load_n((long long*)p, __ATOMIC_RELAXED);
+    while (x > nurl__f64_of(was) &&
+           !__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(x), 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+
 /* The `bytes` bytes at `p` will be written soon (core/vec.nu:
  * _vec_prefetch_end). */
 void nurl_prefetch_write(void *p, long long bytes) {

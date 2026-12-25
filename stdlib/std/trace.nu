@@ -336,7 +336,8 @@ inline @ trace_span_none → TraceSpan { ^ ( __span_nothing ) }
     : ~ TraceState state ? has_parent ( TraceState_share . parent state ) ( tracestate_none )
     : ~ ? OtelAttrs extra @ ?OtelAttrs { F }
     ?? . sdk sampler {
-        T sdk_sampler → {
+        T sampler → {
+            : ( @ TraceSampleAnswer TraceSampleAsk ) sdk_sampler . # *( ArcImpl ( @ TraceSampleAnswer TraceSampleAsk ) ) . sampler ctl value
             : TraceSampleAnswer a ( sdk_sampler @ TraceSampleAsk {
                 ? has_parent ( mem_dup parent ) ( span_context_none ) hi lo name kind
                 ? == 0 # i spec ( otel_attrs ) ( mem_dup . spec attrs )
@@ -360,7 +361,7 @@ inline @ trace_span_none → TraceSpan { ^ ( __span_nothing ) }
     ? != 0 # i spec { ( __span_take_spec d spec ) } {}
     ?? extra { T a → { ( _attrs_merge . d attrs a ) } F → {} }
     ( _span_close ref )
-    ?? . sdk started { T sdk_started → { ( sdk_started ref ? has_parent parent ( span_context_none ) ) } F → {} }
+    ?? . sdk started { T started → { : ( @ v TraceSpanRef SpanContext ) sdk_started . # *( ArcImpl ( @ v TraceSpanRef SpanContext ) ) . started ctl value ( sdk_started ref ? has_parent parent ( span_context_none ) ) } F → {} }
     ^ @ ?TraceEntry { T @ TraceEntry { ctx ref } }
 }
 
@@ -469,7 +470,7 @@ inline @ __entry_ref * TraceStack t i at → TraceSpanRef {
 }
 
 inline @ _span_nearest_filled * TraceSpanData d → v {
-    ( nurl_atomic_i64_store_release # *u - # i d ( mem_offset_of [TraceSpanCell] data ) 0 )
+    ( _brief_unlock # *u - # i d ( mem_offset_of [TraceSpanCell] data ) )
 }
 
 // Does a sampler look at more than the parent and the trace's number? What is
@@ -493,7 +494,8 @@ inline @ _span_nearest_filled * TraceSpanData d → v {
     = . d end_ns ? != end_ns 0 end_ns + . d start_ns - ( nurl_monotonic_ns ) . d start_tick
     = . d ended T
     : *TraceSdk sdk # *TraceSdk . d sdk
-    : ( @ v inout TraceSpanData ) sdk_ended . sdk ended
+    // (Out of its field, not by arc_get: a closure a call answers is a copy.)
+    : ( @ v inout TraceSpanData ) sdk_ended . # *( ArcImpl ( @ v inout TraceSpanData ) ) . . sdk ended ctl value
     : ~ * TraceSpanCell c ( shared_ptr [TraceSpanCell] . ref ctl )
     ( sdk_ended . c data )
     // The bytes were for whoever was told: the buffer is the next span's.
