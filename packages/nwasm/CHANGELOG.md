@@ -18,6 +18,11 @@ Requires NURL 0.106.0.
   `captured_closure_queue` 0.98 (NURL, Rust), `json_parse` 0.997 (NURL). No row
   executes more.
 
+### Fixed
+
+- A module with a data segment past 2 GiB was refused ("data segment does not
+  fit in linear memory"): its offset was read as a signed number.
+
 ## [3.15.1] — 2026-12-25
 
 Requires NURL 0.106.0.
