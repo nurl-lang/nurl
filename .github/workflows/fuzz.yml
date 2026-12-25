@@ -23,6 +23,8 @@ name: fuzz
 #   2c. TYPE MATRIX (tools/fuzz/typematrix.py): every construct with a value
 #      of every type in each of its places. What nurlc accepts, LLVM must;
 #      what it refuses, the code its message says to write must mend.
+#   2d. ALTERED PROGRAMS (tools/fuzz/alter.py): programs of the tree, one word
+#      of each changed, held to the same two demands as the matrix.
 #   3. mutational parser fuzzer (tools/fuzz/fuzz_parsers.sh): mutate seeds for
 #      the untrusted-input parsers against an ASan+UBSan+LSan harness; any
 #      crash / OOB / UB / leak / oversized allocation / hang is a finding.
@@ -215,6 +217,14 @@ jobs:
         run: |
           FUZZ_SUMMARY="$RUNNER_TEMP/fuzz-summaries/typematrix.json" \
             python3 tools/fuzz/typematrix.py --cures --backend
+
+      - name: Altered programs (one slip each)
+        if: success() || failure()
+        # Programs of the tree with one word changed: accepted by nurlc and
+        # by LLVM, or refused where the slip is. Another seed every week.
+        run: |
+          FUZZ_SUMMARY="$RUNNER_TEMP/fuzz-summaries/altered.json" \
+            python3 tools/fuzz/alter.py --n 60000 --seed "$GITHUB_RUN_NUMBER" --backend
 
       - name: Parser fuzzer (ASan + UBSan)
         if: success() || failure()

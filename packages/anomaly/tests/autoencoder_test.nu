@@ -118,7 +118,7 @@ $ `src/dynamic.nu`
     ~ < k 240 {
         : f pres + 1.0 ( lcg_u01 )
         : ~ f flow * 2.0 pres
-        ? == % k 20 19 { = flow + 1.0 * 3.0 ( lcg_u01 ) }  // broken correlation
+        ? == % k 20 19 { = flow + 1.0 * 3.0 ( lcg_u01 ) } {}  // broken correlation
         ( ingest2 mo pres flow + T0 * k 60 )
         = k + k 1
     }

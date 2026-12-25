@@ -1,9 +1,9 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_void_holds_no_value.nu:11:9: error: 'v' cannot be a parameter type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
+compiler/tests/diag_void_holds_no_value.nu:11:9: error: 'v' cannot be a parameter type: 'v' has no value, so nothing holds one. A function that takes nothing has no parameters: '@ f → i'.
 @ takes v x → i { ^ 0 }
         ^
-compiler/tests/diag_void_holds_no_value.nu:13:31: error: 'v' cannot be a binding type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
+compiler/tests/diag_void_holds_no_value.nu:13:31: error: 'v' cannot be a binding type: 'v' has no value, so nothing holds one. Run the call as a statement of its own, '( f )'.
 @ binds ( @ v i ) g → v { : v r ( g 1 ) }
                             ^
 compiler/tests/diag_void_holds_no_value.nu:15:11: error: '?v' cannot be the return type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').

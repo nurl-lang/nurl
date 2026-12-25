@@ -20,16 +20,15 @@
         : b div3 == 0 % i 3
         : b div5 == 0 % i 5
 
-        ? & div3 div5
-        { ( nurl_print `FizzBuzz\n` ) }
-        ? div3
-        { ( nurl_print `Fizz\n` ) }
-        ? div5
-        { ( nurl_print `Buzz\n` ) }
-        // nurl_str_cat lives in stdlib/core/string.nu — call without
-        // importing it would emit `@nurl_str_cat` without a `declare`
-        // and fail at link. Use the runtime's nurl_println_int instead.
-        { ( nurl_println_int i ) }
+        ? & div3 div5 {
+            ( nurl_print `FizzBuzz\n` )
+        } ? div3 {
+            ( nurl_print `Fizz\n` )
+        } ? div5 {
+            ( nurl_print `Buzz\n` )
+        } {
+            ( nurl_println_int i )
+        }
 
         = i + i 1
     }

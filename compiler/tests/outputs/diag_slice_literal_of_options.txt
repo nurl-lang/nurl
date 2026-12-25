@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_slice_literal_of_options.nu:5:20: error: element 1 of this slice literal is 'i', and the slice's declared element type is '?Point' (an option). Nothing converts 'i' into '?Point'. '?Point' is written '@ ?Point { T <Point> }', and without a value '{ F }'.
+    : r [? Point | 7]
+                   ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

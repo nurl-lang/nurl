@@ -1,13 +1,4 @@
-080b833f7959  unknown field or variable ' ' — it is not a field of the struct being accessed, nor a binding in sco
-1919b534d625  volatile_store expects a typed pointer '*T' first, so it knows the width to write. Write '( volatile
-3cc2e514ea86  inout field argument to ' ' must be '. <binding> <field>' naming a plain struct binding
-3ef3446b70cc  ' ' is a compiler-auto-dropped value; passing it to a 'sink' parameter is not yet supported - pass a
 4fd2d2fa785d  expected a parameter name after its type in this closure's parameter list, found . Parameters are wr
-737e4e2f64a2  an or-pattern's variants cannot bind payloads — the arms would disagree about what the name holds. L
 812c266928da  a supertrait ':' clause belongs on the trait DECLARATION ('% Name : Base { ... }'), not on an impl. 
-89608f397d6c  cannot mutate immutable parameter ' ' — parameters are immutable bindings. Copy it into a ': ~' loca
 9ef4f77193b2  the type parameters of '@ [ … ]' are never closed — add the ']' that ends the list.
-a7b912fa462f  expected '→' after the match guard, found . A guarded arm is 'Variant payload ? guard → body' — the 
-af5a83d74d0f  cannot cast ' ' to an integer — '# i expr' converts numbers and pointers, not this type. There are n
-d82fbf1f85b6  an or-pattern cannot mix a literal constraint with variant names — write the literal case as its own
 e13f6093bfb5  expected '{' to open the closure body, found . A closure is '\\ params → ret { body }' — the body is

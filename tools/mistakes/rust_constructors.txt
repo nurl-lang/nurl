@@ -1,0 +1,25 @@
+$ `stdlib/core/string.nu`
+
+: Point { x i, y i }
+
+: | Shape { Dot, Circle i }
+
+@ make x i, y i → Point { ^ ( Point x y ) }
+
+@ half i n → ?i {
+    ? != 0 % n 2 { ^ None } {}
+    ^ ( Some / n 2 )
+}
+
+@ check i n → !i s {
+    ? < n 0 { ^ ( Err `negative` ) } {}
+    ^ ( Ok n )
+}
+
+@ main → i {
+    : Point p ( make 1 2 )
+    ( nurl_println_int . p y )
+    ?? ( half 8 ) { T v → ( nurl_println_int v ) F → {} }
+    ?? ( check 3 ) { T v → ( nurl_println_int v ) F e → ( nurl_println e ) }
+    ^ 0
+}

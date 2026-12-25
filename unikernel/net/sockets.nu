@@ -92,6 +92,9 @@ $ `stdlib/hal/mmio.nu`
 // on a coroutine. This is what a socket wait uses INSTEAD of polling.
 & `c` @ nurl_bare_park_ms i ms → i
 
+// Let `ms` pass on the main context, with nothing to run.
+& `c` @ nurl_sleep_blocking_ms i ms → i
+
 // A nurl_fiber_wake for this coroutine while its socket wait is a
 // wakeable one (runtime_bare.c nurl_fiber_park_io_with_mutex_ms): 1 yes.
 & `c` @ nurl_bare_io_woken → i
@@ -671,7 +674,8 @@ unsafe @ __drive i now → i {
 // waits for ever, and timeout_ms == 0 is a POLL — answer "is it ready
 // right now" and return without waiting. 1 = ready, 0 = the deadline
 // passed (or a poll found nothing), -1 = nothing can ever make it
-// ready (see the header).
+// ready (see the header), which a wait with a deadline never says: it
+// takes its time, as a kernel's does.
 //
 // The zero case is load-bearing, not a degenerate deadline: callers
 // probe readiness with 0 to decide whether a read would block (the
@@ -731,11 +735,16 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
                     ? >= slot 0 {
                         : i unused ( nurl_bare_park_ms ( __park_ms now timeout_ms start ) )
                     } {
-                        ? == ( nurl_bare_poll ) 0 {
-                            ? == 0 . ( __shim ) has_device {
+                        ? && == ( nurl_bare_poll ) 0 == 0 . ( __shim ) has_device {
+                            // Nobody will make it ready. A wait with a
+                            // deadline takes that long all the same, or a
+                            // loop around it spins.
+                            ? > timeout_ms 0 {
+                                : i _s ( nurl_sleep_blocking_ms ( __park_ms ( __ms ) timeout_ms start ) )
+                            } {
                                 = rc -1
                                 = again F
-                            } {}
+                            }
                         } {}
                     }
                 } {}
@@ -808,9 +817,10 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
 @ nurl_tcp_unref i handle → v { ( nurl_tcp_close handle ) }
 
 // A connection shut from another context (the HTTP server's drain): the
-// same shut as a listener's — both ways, whichever `both` asks — and the
-// same wake.
+// same shut as a listener's, and the same wake; with `both` the peer is told
+// the end first, after what was written.
 @ nurl_tcp_conn_shutdown i handle i both → v {
+    ? != both 0 { : b _f ( sock_finish ( __tab ) handle ( __ms ) ) ( __drive ( __ms ) ) } {}
     ( sock_shutdown ( __tab ) handle )
     ( __wake_ready )
 }

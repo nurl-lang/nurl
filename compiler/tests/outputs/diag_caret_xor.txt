@@ -1,0 +1,13 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_caret_xor.nu:9:15: error: '^' returns from the function, and the exclusive or is '^^'. Write ': i x ^^ a b' for ': i x ^ a b'.
+    : i x ^ a b
+              ^
+compiler/tests/diag_caret_xor.nu:14:9: error: '^' returns 'a', and 'b' behind it never runs. The operator that takes both stands in front of them, as in '^ + a b' (the exclusive or is '^^'); otherwise leave 'b' out.
+    ^ a b
+        ^
+compiler/tests/diag_caret_xor.nu:18:9: error: '^' returns 'a', and '42' behind it never runs. The operator that takes both stands in front of them, as in '^ + a 42' (the exclusive or is '^^'); otherwise leave '42' out.
+    ^ a 42
+        ^
+error: aborting due to 3 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

@@ -1,0 +1,6 @@
+@ main → i {
+    : s a `x`
+    ? a == "x" { ( nurl_println `same` ) } {}
+    ? ( a != `y` ) { ( nurl_println `other` ) } {}
+    ^ 0
+}

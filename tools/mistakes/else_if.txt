@@ -1,0 +1,14 @@
+@ grade i n → s {
+    if (n >= 90) {
+        return "A";
+    } else if (n >= 80) {
+        return "B";
+    } else {
+        return "C";
+    }
+}
+
+@ main → i {
+    ( nurl_println ( grade 85 ) )
+    ^ 0
+}

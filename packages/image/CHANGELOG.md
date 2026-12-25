@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.2] — 2026-12-24
+
+### Changed
+
+- The PNG header's size check ends with its own empty else block, which the
+  next compiler asks of a `?` statement (AGORA-1380). No behaviour changed.
+
 ## [0.8.1] — 2026-12-24
 
 ### Changed

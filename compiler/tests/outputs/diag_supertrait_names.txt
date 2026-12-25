@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_supertrait_names.nu:10:1: error: 'P' is a type, and behind the ':' of a trait stand the traits it requires. To implement 'Show' for it, write '% Show P' for '% Show : Base P'.
+% Show : Base P { @ show P p → i { ^ . p x } }
+^

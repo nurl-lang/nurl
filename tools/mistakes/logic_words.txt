@@ -1,0 +1,8 @@
+@ ok i a i b → b {
+    ^ a > 1 and not (b == 2 or b == 3)
+}
+
+@ main → i {
+    ? ok(2, 4) { ( nurl_println `ok` ) } {}
+    ^ 0
+}

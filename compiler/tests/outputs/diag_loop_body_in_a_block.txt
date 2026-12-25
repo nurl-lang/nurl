@@ -1,0 +1,19 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_loop_body_in_a_block.nu:5:20: error: a loop's body stands in a block. Write '~ < n 3 { ( nurl_println_int n ) }' for '~ < n 3 ( nurl_println_int n )'.
+@ call i n → v { ~ < n 3 ( nurl_println_int n ) }
+                 ^
+compiler/tests/diag_loop_body_in_a_block.nu:7:22: error: a loop's body stands in a block. Write '~ p { [i | 3 4] }' for '~ p [i | 3 4]'.
+@ slice [i p → v { ~ p [i | 3 4] }
+                   ^
+compiler/tests/diag_loop_body_in_a_block.nu:9:24: error: a loop's body stands in a block. Write '~ p { ( nurl_println_int 1 ) }' for '~ p ( nurl_println_int 1 )'.
+@ option ? i p → v { ~ p ( nurl_println_int 1 ) }
+                     ^
+compiler/tests/diag_loop_body_in_a_block.nu:12:5: error: '~ n' flips the bits of a value, and nothing takes it. A loop has its body in a block: '~ n { … }'.
+    ~ n
+    ^
+compiler/tests/diag_loop_body_in_a_block.nu:16:34: error: '~' takes an integer (its bits flipped), a 'b' (not) or a float (its sign), and this is '[i' (a slice). Write '~ . p 0'. (A loop is written '~ <condition> { … }', a mutable binding ': ~ <type> <name> <value>'.)
+@ value_of_a_slice [i p → [i { ~ p }
+                               ^
+error: aborting due to 5 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

@@ -20,7 +20,7 @@ $ `stdlib/std/arc.nu`
         : ( Vec u ) buf . b buf
         ( vec_push_word_u8 buf 1 4 F )
         ( vec_push_word_u8 buf 2 4 F )
-        ^ + start ( vec_len [u] buf )
+        + start ( vec_len [u] buf )
     }
     ( nurl_println ( nurl_str_int n ) )
     ^ 0

@@ -142,7 +142,8 @@ raw @ _tls_sock_write2 i fd ( Vec u ) head ( Vec u ) body → b {
 % TlsTransport [T] : Send Sync {
     // Append up to `max` bytes to `buf`: how many (> 0); 0 when the peer
     // has closed; -2 when the read timeout passed; -3, with `wait` F, when
-    // nothing is there yet; another value < 0 for an error.
+    // nothing is there yet; -4 when the peer reset the connection; another
+    // value < 0 for an error.
     @ tt_read T self ( Vec u ) buf i max b wait → i
     // All of `bytes`, or F.
     @ tt_write T self ( Vec u ) bytes → b
@@ -464,6 +465,10 @@ raw @ _tls_conn_new i raw → TlsConn {
 // std/net.nu, which reports that as NetTimeout.
 @ _tls_read_timed_out TlsConn c__h → b { ^ == . ( __TlsConn_ptr c__h ) read_timed_out 1 }
 
+// Did the last read over a transport fail because the peer reset it? (On a
+// socket the runtime's error kind says it.)
+@ _tls_read_reset TlsConn c__h → b { ^ == . ( __TlsConn_ptr c__h ) read_timed_out 3 }
+
 // One read waits at most the socket's timeout as a whole, as a plain
 // read waits at most that long for its one receive: counted from the
 // read's first wait, the bound spans every wait after it — for the
@@ -678,6 +683,7 @@ raw @ _tls_conn_new i raw → TlsConn {
             ? == got -2 { = . c read_timed_out 1 } {}
             // (nothing there yet, for a read that does not wait)
             ? == got -3 { = . c read_timed_out 2 } {}
+            ? == got -4 { = . c read_timed_out 3 } {}
             ^ @ !i TlsErr { F # TlsErr TlsRead }
         } {}
         ? == got 0 { ^ @ !i TlsErr { F # TlsErr TlsClosed } } {}
@@ -976,6 +982,33 @@ raw @ _tls_conn_new i raw → TlsConn {
 @ tls_read_into TlsConn c__h ( Vec u ) dst i max → !i TlsErr {
     : ~ * TlsConnImpl c ( __TlsConn_ptr c__h )
     ^ ( _tls_read_into_in . c 0 0 dst max )
+}
+
+// What has come, without waiting for more: up to `max` decrypted bytes
+// appended to `dst`. Ok(0): nothing yet (a session ticket, a key update or a
+// part of a record may have been taken in); TlsClosed: the end.
+@ tls_try_read_into TlsConn c__h ( Vec u ) dst i max → !i TlsErr {
+    : ~ * TlsConnImpl c ( __TlsConn_ptr c__h )
+    ^ ( _tls_try_read_into_in . c 0 0 dst max )
+}
+
+@ _tls_try_read_into_in inout TlsConnImpl c i peer ( Vec u ) dst i max → !i TlsErr {
+    ? <= max 0 { ^ @ !i TlsErr { T 0 } } {}
+    : i previous . c read_nowait
+    = . c read_nowait 1
+    : !i TlsErr got ( _tls_read_into_in c peer dst max )
+    = . c read_nowait previous
+    ?? got {
+        T n → { ^ ? == n 0 @ !i TlsErr { F TlsClosed } @ !i TlsErr { T n } }
+        F e → {
+            : b nothing ?? e {
+                TlsRead → | != . c update_pending 0 ? != . c tw 0 == . c read_timed_out 2 == ( nurl_tcp_err_kind . c fd ) 7
+                TlsProtocol → != . c fatal_alert 0
+                _ → F
+            }
+            ^ ? nothing @ !i TlsErr { T 0 } @ !i TlsErr { F e }
+        }
+    }
 }
 
 // Strip TLS 1.3 inner padding: trailing zeros then the real content type.

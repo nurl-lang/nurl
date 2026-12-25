@@ -2588,10 +2588,16 @@ run again.)
   runs.) A body that gives the binding a new value before it ends leaves
   it whole; where a `recover` catches a panic between the two, the binding
   counts as given away.
+- A closure that took a value over where it was made and gives it away runs
+  once: a second run that the function shows (another call, a loop, a call
+  of a function that runs it, a second name of it) is an error. One to run
+  more often gives a copy, `( eat ( mem_dup z ) )`, or gives `z` a new value
+  before it ends.
 - Where the checker cannot see how often a closure runs (it was handed to
   a function, or kept in a struct), a run that finds the value gone
   panics: `a closure that gave away a value it captured was run again`. An
-  option that was given away is found `F`.
+  option that was given away, by itself or in a struct that owns nothing
+  else, is found `F`.
 
 ### 7.6 Drop flags, handles and copies
 

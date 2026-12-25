@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_supertrait_before_type_parameter.nu:8:1: error: a trait's type parameter stands before the ':'. Write '% Show [T] : Base' for '% Show : Base [T]'.
+% Show : Base [T] {
+^

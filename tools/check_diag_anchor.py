@@ -51,11 +51,12 @@ AT_EOF_OK = re.compile(
 # on that subject, not on the token after it. `^ . s` at the end of a block
 # really does run out of source at the '}', and "found '}'" is the honest
 # answer; so is "unexpected '}' at the top level" for a stray brace, where
-# the brace is not where the parser noticed — it is the mistake. Either
-# verb, immediately followed by the quoted delimiter, is the marker: a
+# the brace is not where the parser noticed — it is the mistake; and so is
+# "this '}' closes nothing". Any of these words,
+# immediately followed by the quoted delimiter, is the marker: a
 # message that merely mentions a brace somewhere in its cure text ("box it
 # as '* T'") does not match and is still checked.
-NAMES_CLOSER = re.compile(r"\b(found|unexpected) '[)\]}]'")
+NAMES_CLOSER = re.compile(r"\b(found|unexpected|this|one) '[)\]}]'")
 
 # `<path>:<line>:<col>: error|warning: <msg>` — the shape every emitter
 # that has a file prints (die_file_pos included: a deferred check re-reads

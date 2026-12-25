@@ -1,0 +1,65 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_number_outside_its_type.nu:10:17: error: the global 'global_byte' is 300, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+: u global_byte 300
+                ^
+compiler/tests/diag_number_outside_its_type.nu:11:20: error: the global 'global_minus' is -1, and 'u64' holds 0..18446744073709551615. The 'u64' of the same 64 bits is written '18446744073709551615'.
+: u64 global_minus -1
+                   ^
+compiler/tests/diag_number_outside_its_type.nu:12:17: error: the global 'global_flag' is 2, and 'b' holds T and F. Write 'T'.
+: b global_flag 2
+                ^
+compiler/tests/diag_number_outside_its_type.nu:16:25: error: the value is 300, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+@ binding → v { : u x 300 }
+                      ^
+compiler/tests/diag_number_outside_its_type.nu:18:26: error: the value is -1, and 'u' holds 0..255. The 'u' of the same 8 bits is written '255'.
+@ negative → v { : u x -1 }
+                       ^
+compiler/tests/diag_number_outside_its_type.nu:20:25: error: the value is 200, and 'i8' holds -128..127. The 'i8' of the same 8 bits is written '-56'.
+@ signed → v { : i8 x 200 }
+                      ^
+compiler/tests/diag_number_outside_its_type.nu:22:22: error: the value is 9223372036854775808, and 'i' holds -9223372036854775808..9223372036854775807. Write a number in that range, or make the type 'u64', which holds this one.
+@ wide → v { : i x 9223372036854775808 }
+                   ^
+compiler/tests/diag_number_outside_its_type.nu:24:36: error: the value is 70000, and 'u16' holds 0..65535. Write a number in that range, or make the type 'i', which holds this one.
+@ assigned → v { : ~ u16 x 0 = x 70000 }
+                                 ^
+compiler/tests/diag_number_outside_its_type.nu:26:29: error: argument 1 ('x') to 'take' is 256, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+@ argument → i { ^ ( take 256 ) }
+                          ^
+compiler/tests/diag_number_outside_its_type.nu:28:47: error: argument 2 to 'vec_push' is 300, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+@ pushed ( Vec u ) v → v { ( vec_push [u] v 300 ) }
+                                            ^
+compiler/tests/diag_number_outside_its_type.nu:30:27: error: field 'b' of 'S' is 128, and 'i8' holds -128..127. The 'i8' of the same 8 bits is written '-128'.
+@ field → S { ^ @ S { 1 128 F } }
+                        ^
+compiler/tests/diag_number_outside_its_type.nu:32:42: error: the value is -5, and 'u' holds 0..255. The 'u' of the same 8 bits is written '251'.
+@ field_stored inout S s → v { = . s a -5 }
+                                       ^
+compiler/tests/diag_number_outside_its_type.nu:34:36: error: element 3 of this slice literal is 300, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+@ element → v { : [u xs [u | 1 2 300] }
+                                 ^
+compiler/tests/diag_number_outside_its_type.nu:36:30: error: the payload is 300, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+@ option → ?u { ^ @ ?u { T 300 } }
+                           ^
+compiler/tests/diag_number_outside_its_type.nu:38:34: error: the payload is 300, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+@ result → !i u { ^ @ !i u { F 300 } }
+                               ^
+compiler/tests/diag_number_outside_its_type.nu:40:32: error: the payload of 'Byte' is 300, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+@ payload → E { ^ @ E { Byte 300 } }
+                             ^
+compiler/tests/diag_number_outside_its_type.nu:42:29: error: '+' works at the width of its typed operand, and 'u' holds 0..255: 300 does not fit. Write '+ # i x 300'.
+@ operand u x → i { ^ # i + x 300 }
+                          ^
+compiler/tests/diag_number_outside_its_type.nu:44:28: error: the value may be 300, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+@ joined b c → v { : u x ? c 300 1 }
+                         ^
+compiler/tests/diag_number_outside_its_type.nu:46:29: error: the value may be 300, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+@ matched i k → v { : u x ?? k { 1 → 3 2 → 300 _ → 2 } }
+                          ^
+compiler/tests/diag_number_outside_its_type.nu:48:22: error: the value is 300, and 'u' holds 0..255. Write a number in that range, or make the type 'i', which holds this one.
+@ returned → u { ^ 300 }
+                   ^
+error: too many errors (20) — stopping here
+error: aborting due to 20 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

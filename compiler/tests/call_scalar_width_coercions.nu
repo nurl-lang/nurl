@@ -24,7 +24,8 @@
     : b t T
     ( nurl_print ( nurl_str_int ( widen t ) ) ) ( nurl_print `\n` )
     ( nurl_print ( nurl_str_int ( scale x : 4 ) ) ) ( nurl_print `\n` )
-    : [u xs [u | 1 2 300]
+    : i wide 300
+    : [u xs [u | 1 2 wide]
     : i last 2
     ( nurl_print ( nurl_str_int # i . xs last ) ) ( nurl_print `\n` )
     ^ 0

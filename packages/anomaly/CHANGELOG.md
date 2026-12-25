@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.36.14] — 2026-12-25
+
+### Fixed
+
+- The autoencoder test gives the model the measurements whose correlation is
+  broken. A `?` with no second block took the line that ingests them for its
+  else branch, and every twentieth one was left out.
+
 ## [0.36.13] — 2026-12-25
 
 Requires NURL 0.106.0.

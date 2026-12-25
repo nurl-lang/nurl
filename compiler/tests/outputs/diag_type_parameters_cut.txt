@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_type_parameters_cut.nu:4:5: error: the type parameters of '@ f [ … ]' are never closed — add the ']' that ends the list.
+@ f [A : Show
+    ^

@@ -1,7 +1,11 @@
 COMPILE FAIL
 ERRORS
 compiler/tests/diag_view_read_after_a_raw_release_in_a_callee.nu:17:9: error: pointer 'd' borrowed from 'v' is stale: 'v' was mutated on line 16 and may have reallocated its buffer
+    ^ . d 0
+        ^
   note: take the view again after the mutation (d = ( string_data / vec_data … v ) ), or read through the owner
 compiler/tests/diag_view_read_after_a_raw_release_in_a_callee.nu:25:9: error: pointer 'd' borrowed from 'v' is stale: 'v' was mutated on line 24 and may have reallocated its buffer
+    ^ . d 0
+        ^
   note: take the view again after the mutation (d = ( string_data / vec_data … v ) ), or read through the owner
 error: compilation aborted — 2 borrow-checker violations (each message names the rule and a way to satisfy it; the rules are conservative — a correct program they reject is worth reporting at https://github.com/nurl-lang/nurl/issues)

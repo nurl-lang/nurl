@@ -1,0 +1,13 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_raw_operations.nu:8:47: error: volatile_store expects a typed pointer '*T' first, so it knows the width to write. Write '( volatile_store p v )' where p is '*u32' or similar; cast with '# *u32 addr' if you hold a raw address.
+unsafe @ store i a → v { ( volatile_store a 5 ) }
+                                            ^
+compiler/tests/diag_raw_operations.nu:10:30: error: type 'P' has no field 'nosuch'. Its fields are 'x'.
+unsafe @ field * P a → v { = . a nosuch 5 }
+                           ^
+compiler/tests/diag_raw_operations.nu:14:75: error: 'e' holds a raw string or a slice that this function releases field by field, so a 'sink' cannot take it over. Hold a String or a Vec in that field, or leave 'sink' out of the parameter.
+unsafe @ given → v { : E e @ E { [i | 1 2] ( nurl_str_int 5 ) } ( eat e ) }
+                                                                        ^
+error: aborting due to 3 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

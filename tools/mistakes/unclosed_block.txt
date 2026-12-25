@@ -1,0 +1,10 @@
+// stops: this '{' has no '}' before the next declaration, on line 10
+@ f i a → i {
+    ? > a 1 {
+        ( nurl_println_int a )
+    ^ a
+}
+
+
+// (the caller)
+@ main → i { ^ ( f 0 ) }

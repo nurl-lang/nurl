@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_call_at_the_top_level.nu:4:1: error: this statement is in no function, and a file holds declarations only. What a program does starts in its main: '@ main → i { … ^ 0 }'. Put the statement there.
+( greet )
+^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
