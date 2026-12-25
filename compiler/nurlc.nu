@@ -69027,6 +69027,8 @@ unsafe @ __src_has_raw_ptr s text → b {
             // __pmove below - AGORA-876.)
             : b __opl && && != 0 ( nurl_sym_len syms `__assign_name__` ) ( __src_lends_param syms src ) ! ( __nc_drop_ty ty )
             ? __opl { ( __link_owner_cursor syms ptr src ) ( __mark_ownflag syms ptr src ) ( __slot_lent_on_param syms ptr src ) } {}
+            // (…and of one a join lent a parameter, __jpb_note.)
+            ? != 0 ( nurl_sym_len2 syms src `__jlent` ) { ( nurl_sym_set_deep syms ( nurl_str_cat ptr `__jlent` ) ( nurl_sym_get2 syms src `__jlent` ) ) } {}
             // (…a second name of that value for whoever reads it through
             // either: __jpb_settle_owners.)
             ? && == 0 ( nurl_sym_len syms `__assign_name__` ) ( __nc_drop_ty ty ) { ( nurl_sym_def syms ( nurl_str_cat ptr `__ncname` ) `1` ) } {}
@@ -132820,6 +132822,9 @@ unsafe @ __die_at_fn s fname s what s msg → v {
         ^ ( nurl_str_cat lent `` )
     } {}
     ? != 0 ( nurl_sym_len2 syms up `__fsrc` ) { ^ ( nurl_str_cat `` `` ) } {}
+    // (A binding a join lent a parameter, __jpb_note, gives nothing up on that
+    // run: its flag says which.)
+    ? != 0 ( nurl_sym_len2 syms up `__jlent` ) { ^ ( nurl_str_cat lent `` ) } {}
     : s givers ( __cursor_givers syms up )
     ? != 0 ( nurl_str_len givers ) { ^ ( __not_i1 cg ( __givers_own syms cg up givers ) ) } {}
     : ~ s al ( nurl_sym_get2 syms up `__alias` )
@@ -136394,8 +136399,14 @@ unsafe @ __jpb_begin i syms b mutable i tt → v {
 // An arm moved owner `up` into the binding being made (mem_arm_hown): a
 // slot of its own says so on this path — false on the others, the
 // hoister clears it at entry and __jpb_putback after every use. (`bit`:
-// whether it moved, an i1.)
+// whether it moved, an i1. `-`: the arm only lent it, a parameter; what takes
+// the binding's value over is handed a copy on that path, __sink_lend_cond.
+// Then its slot in the list is `-` too.)
 unsafe @ __jpb_note i cg s up s bit → v {
+    ? ( seq bit `-` ) {
+        = g_jpb_list ( nurl_str_cat4 g_jpb_list ? == 0 ( nurl_str_len g_jpb_list ) `` ` ` up ` -` )
+        ^ v
+    } {}
     : ~ s slot ``
     : ~ s rest ( nurl_str_cat g_jpb_list `` )
     ~ & != 0 ( nurl_str_len rest ) == 0 ( nurl_str_len slot ) {
@@ -136417,8 +136428,8 @@ unsafe @ __jpb_note i cg s up s bit → v {
     : ~ s rest ( nurl_str_cat g_jpb_last `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s w ( str_first_word rest ) = rest ( str_skip_word rest )
-        = rest ( str_skip_word rest )
-        ? ( seq w up ) { ^ T } {}
+        : s slot ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? & ( seq w up ) ! ( seq slot `-` ) { ^ T } {}
     }
     ^ F
 }
@@ -136427,12 +136438,16 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // (Not an arm's own binding: it is gone.)
 @ __jpb_attach i syms s ptr s all → v {
     : ~ s moved ``
+    : ~ s lent ``
     : ~ s from ( nurl_str_cat all `` )
     ~ != 0 ( nurl_str_len from ) {
         : s src ( str_first_word from ) = from ( str_skip_word from )
         : s slot ( str_first_word from ) = from ( str_skip_word from )
-        ? ( nurl_sym_has_word syms `__user_drops__` src ) { = moved ( nurl_str_cat4 moved src ` ` ( nurl_str_cat slot ` ` ) ) } {}
+        ? ( seq slot `-` ) { = lent ( __words_join lent src ) } {
+            ? ( nurl_sym_has_word syms `__user_drops__` src ) { = moved ( nurl_str_cat4 moved src ` ` ( nurl_str_cat slot ` ` ) ) } {}
+        }
     }
+    ? != 0 ( nurl_str_len lent ) { ( nurl_sym_def syms ( nurl_str_cat ptr `__jlent` ) lent ) } {}
     ? == 0 ( nurl_str_len moved ) { ^ v } {}
     = g_jpb_any 1
     ( nurl_sym_def syms ( nurl_str_cat ptr `__jpb` ) moved )
@@ -137177,7 +137192,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
             // cursor holds it: `? z { ( eat p ) … } {} : T b p  ^ ? c b y`.
             // Handed back, that is: bound, `: T r ? c b y`, it is lent, and
             // what takes `r` over is given a copy.)
-            : s aid ? && == 0 g_jpb_on ( __alias_param_reg syms up ) ( __own_by_identity syms cg up T -1 ) ``
+            : s aid ? && | == 0 g_jpb_on ! ( __clone_supported ty syms ) ( __alias_param_reg syms up ) ( __own_by_identity syms cg up T -1 ) ``
             : s pr ? != 0 ( nurl_str_len aid ) aid ( mem_udrop_flag_get syms cg up )
             ? != 0 ( nurl_str_len aid ) {
                 : ~ s pal ( nurl_sym_get2 syms up `__alias` )
@@ -137186,6 +137201,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
                     ? ( nurl_sym_has_word syms `__user_drops__` w ) { ( __src_leaves_by_identity syms cg w up `` ) } {}
                 }
             } {}
+            ? && != 0 g_jpb_on ( __clone_supported ty syms ) { ( __jpb_note cg up `-` ) } {}
             ( mem_udrop_flag_set syms cg up `0` )
             ^ pr
         } {}
@@ -137194,7 +137210,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
         // register, as any arm's that depends on the run: by a plain `false`, `r`
         // would be a borrow for certain, and copied into a literal handed back,
         // which lends it.)
-        ? && && != 0 g_jpb_on == jdepth 0 && && != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__pname` ) ! ( __param_owned_slot syms up ) { ^ ( __and_i1 cg ( mem_udrop_flag_get syms cg up ) ( nurl_str_cat `false` `` ) ) } {}
+        ? && && && != 0 g_jpb_on == jdepth 0 && && != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__pname` ) ! ( __param_owned_slot syms up ) ( __clone_supported ty syms ) {
+            ( __jpb_note cg up `-` )
+            ^ ( __and_i1 cg ( mem_udrop_flag_get syms cg up ) ( nurl_str_cat `false` `` ) )
+        } {}
         ? & != 0 ( nurl_str_len up ) | > ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) hjd ( __param_owned_slot syms up ) {
             // (A binding whose flag is a call's own answer hands over what
             // it holds by identity, __own_by_identity: a source of its own

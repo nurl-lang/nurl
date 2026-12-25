@@ -709,12 +709,12 @@ jobs:
 
       - name: Who owns a value, against the base commit (the ownership matrix)
         # tools/fuzz/ownmatrix.py: small safe functions over how a value is
-        # reached, handed on, and left behind, ten million of them. Some are
+        # reached, handed on, and left behind, twelve million of them. Some are
         # wrong on main (docs/LIMITATIONS.md), so a change answers for those
-        # that its base's compiler has right and its own has wrong. 16,000 a
+        # that its base's compiler has right and its own has wrong. 19,000 a
         # run: every pair of a way in and a way out once, the type and the
-        # rest drawn anew each time (the seed is printed). Seven minutes, two
-        # thirds of them the base's compiler; none where neither the compiler
+        # rest drawn anew each time (the seed is printed). Six minutes, half
+        # of them the base's compiler; none where neither the compiler
         # nor the library differs.
         env:
           GROUP_BASE: ${{ github.event.merge_group.base_sha }}
@@ -734,7 +734,7 @@ jobs:
             exit 0
           fi
           echo "seed $SEED, base $base"
-          python3 tools/fuzz/ownmatrix.py --count 16000 --seed "$SEED" --base "$base"
+          python3 tools/fuzz/ownmatrix.py --count 19000 --seed "$SEED" --base "$base"
 
       - name: Every hole listed as open still is one
         # tools/fuzz/holes/open: docs/LIMITATIONS.md's list is written from
