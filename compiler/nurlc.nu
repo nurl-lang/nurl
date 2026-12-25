@@ -67924,6 +67924,10 @@ unsafe @ mem_path_to_indices s path → s {
     ^ | == 0 ( nurl_sym_len2 syms src `__pname` ) ( __param_owned_slot syms src )
 }
 
+// Whether the cursor `ptr` is over two or more sources, by whichever way it
+// reaches them: which of them its value is, is told by identity.
+@ __alias_many i syms s ptr → b { ^ != 0 ( nurl_str_len ( str_skip_word ( nurl_sym_get2 syms ptr `__alias` ) ) ) }
+
 // Whether the cursor `ptr` is over two or more whole sources (a join of
 // bindings), not parts of one.
 @ __alias_whole_srcs_many i syms s ptr → b {
@@ -68204,7 +68208,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // says it lent — __call_owned_by: `__agg_lends_call__`, which leaves a
     // per-call answer standing, agora #459.)
     : b __pcall != 0 ( nurl_str_len ( __call_owned_by syms ptr ) )
-    : b __many != 0 ( nurl_str_len ( str_skip_word ( nurl_sym_get2 syms ptr `__alias` ) ) )
+    : b __many ( __alias_many syms ptr )
     : ~ s rest ( nurl_sym_get2 syms ptr `__alias` )
     ~ != 0 ( nurl_str_len rest ) {
         : s src ( str_first_word rest ) = rest ( str_skip_word rest )
@@ -68501,7 +68505,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         // the payload of one of two options, leaves only where the cursor
         // holds it: __wrap_differs.)
         : ~ s stays ( nurl_str_cat copied `` )
-        ? && != 0 ( nurl_str_starts st `%__opt.` ) || || != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) != 0 ( nurl_sym_len2 syms ptr `__repsl` ) ( __alias_whole_srcs_many syms ptr ) {
+        ? && != 0 ( nurl_str_starts st `%__opt.` ) || || != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) != 0 ( nurl_sym_len2 syms ptr `__repsl` ) ( __alias_many syms ptr ) {
             : s ne ( __wrap_differs cg src st ptr pt )
             ? != 0 ( nurl_str_len ne ) { = stays ( __or_i1 cg stays ne ) } {}
         } {}
