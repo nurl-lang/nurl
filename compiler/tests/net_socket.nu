@@ -286,10 +286,10 @@ $ `stdlib/net/socket.nu`
 
     ( sock_abort st s2 4100 )
     ( pump st 4100 12 )
-    ( pb `the reset peer reads as closed: ` == ( sock_read st c2 got2 8 4100 ) - 0 ( sock_err_closed ) )
-    ( pb `the error is on the fd too: ` == ( sock_err st c2 ) ( sock_err_closed ) )
+    ( pb `the reset peer reads as reset: ` == ( sock_read st c2 got2 8 4100 ) - 0 ( sock_err_reset ) )
+    ( pb `the error is on the fd too: ` == ( sock_err st c2 ) ( sock_err_reset ) )
     ( pb `a reset connection is readable — the waiter must wake: ` ( sock_readable st c2 ) )
-    ( pb `writing to it fails, and not with "again": ` == ( sock_write st c2 req 0 4 4100 ) - 0 ( sock_err_closed ) )
+    ( pb `writing to it fails, and not with "again": ` == ( sock_write st c2 req 0 4 4100 ) - 0 ( sock_err_reset ) )
     ( sock_close st c2 4200 )
 
     // close() with unread receive data is an abort, not an orderly FIN:
@@ -303,7 +303,7 @@ $ `stdlib/net/socket.nu`
     ( pb `the peer has unread data before close: ` ( sock_readable st s5 ) )
     ( sock_close st s5 4320 )
     ( pump st 4320 12 )
-    ( pb `close with unread data resets the sender: ` == ( sock_write st c5 req 0 4 4330 ) - 0 ( sock_err_closed ) )
+    ( pb `close with unread data resets the sender: ` == ( sock_write st c5 req 0 4 4330 ) - 0 ( sock_err_reset ) )
     ( sock_close st c5 4340 )
 
     // A clean close can send FIN, but payload already in flight may arrive
@@ -316,7 +316,7 @@ $ `stdlib/net/socket.nu`
     ( sock_close st s6 4410 )
     ( pb `data can be queued before the FIN reaches its peer: ` == ( sock_write st c6 req 0 4 4410 ) 4 )
     ( pump st 4410 16 )
-    ( pb `data arriving after close resets the sender: ` == ( sock_write st c6 req 0 4 4420 ) - 0 ( sock_err_closed ) )
+    ( pb `data arriving after close resets the sender: ` == ( sock_write st c6 req 0 4 4420 ) - 0 ( sock_err_reset ) )
     ( sock_close st c6 4430 )
 
     // ── backlog, and two connections at once ─────────────────────

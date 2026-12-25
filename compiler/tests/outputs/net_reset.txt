@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+sockets: closed, what was sent: all of it
+sockets: …then: NetClosed
+sockets: shut both ways, what was sent: the last word
+sockets: …then: NetClosed
+sockets: …and nothing more goes out: refused
+simulated: closed, what was sent: all of it
+simulated: …then: NetClosed
+simulated: shut both ways, what was sent: the last word
+simulated: …then: NetClosed
+simulated: …and nothing more goes out: refused
+simulated: reset: NetReset

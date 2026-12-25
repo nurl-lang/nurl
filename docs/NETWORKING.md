@@ -166,7 +166,7 @@ Node `k` answers to `10.0.0.<k+1>`. `netsim_listen net node port`
 give the same results and the same `NetErr`s as the kernel's sockets:
 a taken port is `NetAddrInUse`, a refused connect `NetClosed`, a deadline
 `NetTimeout`, a peer's close `NetClosed` after everything it sent was
-read. `http_app_serve app listener` (packages/http) serves a listener the
+read, a reset `NetReset`. `http_app_serve app listener` (packages/http) serves a listener the
 caller made, so a test serves the very app `main` builds.
 
 Waiting is the runtime's: a fiber parks and a thread blocks, for as long

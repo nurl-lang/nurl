@@ -684,12 +684,15 @@ $ `stdlib/std/random.nu`
         ? ( __ns_holds w . k node . k fd . k sid ) {
             // The read side (a listener: accepting) refuses from here, and
             // a reader parked on it wakes to find that out; `both` shuts
-            // the write side too.
-            ( sock_shutdown . ( __ns_node w . k node ) st . k fd )
+            // the write side too: what was written goes out, then the end,
+            // as shutdown(SHUT_RDWR) does. (A listener has no such side.)
+            : *NsNode nd ( __ns_node w . k node )
             ? both {
-                : *NsNode nd ( __ns_node w . k node )
+                : b _f ( sock_finish . nd st . k fd ( __ns_now ) )
                 : b _s ( vec_set [i] . nd wshut - . k fd 3 1 )
             } {}
+            ( sock_shutdown . nd st . k fd )
+            ( __ns_settle w )
             ( __ns_wake_all w )
         } {}
         ( __ns_unlock w )

@@ -70,7 +70,8 @@
 //   NetAccept       3   accept(2) failed
 //   NetRead         4   recv(2) failed (non-timeout)
 //   NetWrite        5   send(2) failed (non-timeout, non-closed)
-//   NetClosed       6   peer reset / clean EOF on read
+//   NetClosed       6   the clean end: the peer closed after all it sent
+//                       was read; or this side has closed the connection
 //   NetTimeout      7   EAGAIN/EWOULDBLOCK after SO_*TIMEO
 //   NetOther        8   anything else / unsupported target (WASI); also
 //                       the TLS-listener feature the pure server lacks
@@ -91,6 +92,10 @@
 //                       / tcp_starttls (tls.nu). A TCP connect that fails
 //                       under tcp_connect_tls* reports its own error
 //                       (NetTimeout, NetOther, …), not this
+//   NetReset        14  the peer reset the connection, or it was lost: what
+//                       was read of it may be cut short. A body that ends
+//                       with the connection is whole after NetClosed, not
+//                       after this
 //
 // Platform notes:
 //
@@ -135,6 +140,7 @@ $ `stdlib/std/waker.nu`
     NetTlsCertLoad
     NetTlsKeyLoad
     NetTlsHandshake
+    NetReset
 }
 
 // Listener and connection are intentionally distinct types — the
@@ -483,7 +489,7 @@ raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIden
         ^ ?? ( nt_read_into ( __nt . self w ) buf max wait ) {
             // (Nothing there yet, when not waiting: not the end of stream.)
             T n → ? & ! wait == n 0 -3 n
-            F e → ?? e { NetClosed → 0 NetTimeout → -2 _ → -1 }
+            F e → ?? e { NetClosed → 0 NetTimeout → -2 NetReset → -4 _ → -1 }
         }
     }
     @ tt_write NtTlsStream self ( Vec u ) bytes → b { ^ ?? ( nt_write ( __nt . self w ) bytes ) { T _ → T F _ → F } }
@@ -585,6 +591,7 @@ raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIden
         NetTlsCertLoad → `NetTlsCertLoad`
         NetTlsKeyLoad → `NetTlsKeyLoad`
         NetTlsHandshake → `NetTlsHandshake`
+        NetReset → `NetReset`
     }
 }
 
@@ -610,6 +617,7 @@ raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIden
     ? == ek 10 { ^ # NetErr NetTlsCertLoad } {}
     ? == ek 11 { ^ # NetErr NetTlsKeyLoad } {}
     ? == ek 12 { ^ # NetErr NetTlsHandshake } {}
+    ? == ek 14 { ^ # NetErr NetReset } {}
     ^ # NetErr NetOther
 }
 
@@ -1788,7 +1796,9 @@ unsafe & `c` @ nurl_tcp_finish i handle → i
             // on time (a timeout, a record's bound, a deadline), not on
             // the connection
             ? ( _tls_read_timed_out # TlsConn ( __conn_tlsptr c ) ) { ^ # NetErr NetTimeout } {}
-            ? == ( nurl_tcp_err_kind ( __conn_fd c ) ) 7 { ^ # NetErr NetTimeout } {}
+            ? ( _tls_read_reset # TlsConn ( __conn_tlsptr c ) ) { ^ # NetErr NetReset } {}
+            : i ek ( nurl_tcp_err_kind ( __conn_fd c ) )
+            ? | == ek 7 == ek 14 { ^ ( _net_err_of ek ) } {}
         }
         _ → {}
     }
@@ -1871,7 +1881,8 @@ unsafe & `c` @ nurl_tcp_finish i handle → i
 // the family: TLS conns route through the record layer, fibers park on
 // the reactor for EAGAIN, plain threads block.
 //
-// Ok(n) = n > 0 bytes appended. EOF is Err(NetClosed), a fiber-side
+// Ok(n) = n > 0 bytes appended. EOF is Err(NetClosed), a connection that
+// was reset instead of ended Err(NetReset), a fiber-side
 // deadline overrun Err(NetTimeout) — identical to tcp_read_chunk.
 @ tcp_read_into TcpConn c ( Vec u ) buf i max → !i NetErr {
     ? <= max 0 { ^ @ !i NetErr { T 0 } } {}
@@ -2044,25 +2055,14 @@ unsafe & `c` @ nurl_tcp_finish i handle → i
     : i raw ( __conn_fd c )
     : i tls ( __conn_tlsptr c )
     ? != tls 0 {
-        : TlsConn conn # TlsConn tls
-        : *TlsConnImpl state ( _tls_ptr conn )
-        : i previous . state read_nowait
-        = . state read_nowait 1
-        : !i TlsErr result ? == . ( __tci c ) kind 2 ( tls_server_read_into conn bytes max ) ( tls_read_into conn bytes max )
-        = . state read_nowait previous
-        ?? result {
-            T count → {
-                ? == count 0 { ^ @ !i NetErr { F NetClosed } } {}
-                ^ @ !i NetErr { T count }
-            }
+        : ~ * TlsConnImpl state ( _tls_ptr # TlsConn tls )
+        ?? ( _tls_try_read_into_in . state 0 ? == . ( __tci c ) kind 2 1 0 bytes max ) {
+            T count → { ^ @ !i NetErr { T count } }
             F error → {
-                ?? error {
-                    TlsRead → { ? | != . state update_pending 0 ? ( __tc_tls_tt c ) ( tls_transport_would_block conn ) == ( nurl_tcp_err_kind raw ) 7 { ^ @ !i NetErr { T 0 } } {} }
-                    TlsProtocol → { ? != . state fatal_alert 0 { ^ @ !i NetErr { T 0 } } {} }
-                    TlsClosed → { ^ @ !i NetErr { F NetClosed } }
-                    _ → {}
-                }
-                ^ @ !i NetErr { F NetRead }
+                ^ @ !i NetErr { F ?? error {
+                        TlsClosed → # NetErr NetClosed
+                        _ → ? | ( _tls_read_reset # TlsConn tls ) == ( nurl_tcp_err_kind raw ) 14 # NetErr NetReset # NetErr NetRead
+                    } }
             }
         }
     } {}

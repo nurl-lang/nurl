@@ -536,6 +536,7 @@ $ `stdlib/std/source.nu`
 : i EE_FN 4  // `^f`: the closure's body
 : i EE_STAR 0  // element 0 is `*`
 : i BUFS_MAX 256  // the buffers of a raw function's parameter are told apart up to this many (eng_buffers)
+: i BUFS_SEEN_MAX 4096  // …and looked for in this many of its parts
 : i PATH_MAX 5  // a loan's place is followed this deep and no further
 : i KP_OF -2  // kills_paths: the loan's type is its place's (kp_ty)
 : i KP_ANY -3  // kills_paths: the loan's type is not known, and may be any (a deep tail's: deep_ty)
@@ -32945,8 +32946,10 @@ unsafe @ eng_byte s w i k → i {
         } {}
         // (…and, one it borrows too, not the part it was a second name of: on
         // every path, unless a `;` block does it, which may not run)
-        ? && && && != ( av_alias cur ) 0 == g_chain_on 0 != fty ET_NONE ! ( et_scalar fty ) {
-            ( wv_put st ST_DID ( sq_add ( st_did st ) ( pl_make vid ( ep_take path PATH_MAX ) ) ) )
+        // (…and not one deeper than a place is followed: cut, it would stand
+        // for the parts beside it too)
+        ? && && && && != ( av_alias cur ) 0 == g_chain_on 0 != fty ET_NONE ! ( et_scalar fty ) <= ( ep_len path ) PATH_MAX {
+            ( wv_put st ST_DID ( sq_add ( st_did st ) ( pl_make vid path ) ) )
             = g_f_did 1
         } {}
         // (a call's lend, if it was one, with a part of its own)
@@ -34351,11 +34354,12 @@ unsafe @ eng_byte s w i k → i {
 // payload, in a field, an option, a variant, however deep. Not one inside an
 // element of another. An enum that holds itself (`Node Tree Tree`) has no end,
 // and enums of enums have a buffer for each way through them: where a type
-// comes again, and from the BUFS_MAX'th buffer on, the place itself stands for
-// all it holds. `rt`:
+// comes again, from the BUFS_MAX'th buffer on, and from the BUFS_SEEN_MAX'th
+// part looked at (`seen`, a count of one word: enums of enums with nothing at
+// the end that changes), the place itself stands for all it holds. `rt`:
 // the type `p` starts at, parameter `k`'s; of its buffers, those the function
 // names (`pf`, __pfield_named).
-@ eng_buffers i rt i t i p s pf i k i out → v {
+@ eng_buffers i rt i t i p s pf i k i out i seen → v {
     ? | == t ET_NONE ( et_scalar t ) { ^ } {}
     ? && != p 0 ! ( __pfield_named pf k p ) { ^ } {}
     // (…nor what a handle shares that two threads may use at once: another
@@ -34363,11 +34367,12 @@ unsafe @ eng_byte s w i k → i {
     // payload is frozen, a Locked's lent to nobody)
     ? | ( et_flag t ETF_ARC ) ( et_flag t ETF_TSHARE ) { ^ } {}
     ? ( et_owns_block t ) { ( wv_push out p ) ^ } {}
-    ? >= ( wv_len out ) BUFS_MAX { ( wv_push out p ) ^ } {}
+    ( wv_put seen 0 + ( wv_at seen 0 ) 1 )
+    ? | >= ( wv_len out ) BUFS_MAX > ( wv_at seen 0 ) BUFS_SEEN_MAX { ( wv_push out p ) ^ } {}
     : i kind ( et_kind t )
     ? | == kind EK_OPT == kind EK_RES {
-        ( eng_buffers rt ( et_at t ET_E1 ) ( ep_child p ( ee_pay g_etn_T 0 ) ) pf k out )
-        ? == kind EK_RES { ( eng_buffers rt ( et_at t ET_E2 ) ( ep_child p ( ee_pay g_etn_F 0 ) ) pf k out ) } {}
+        ( eng_buffers rt ( et_at t ET_E1 ) ( ep_child p ( ee_pay g_etn_T 0 ) ) pf k out seen )
+        ? == kind EK_RES { ( eng_buffers rt ( et_at t ET_E2 ) ( ep_child p ( ee_pay g_etn_F 0 ) ) pf k out seen ) } {}
         ^
     } {}
     ? != kind EK_NAMED { ^ } {}
@@ -34379,7 +34384,7 @@ unsafe @ eng_byte s w i k → i {
     = j 0
     ? ( et_flag t ETF_STRUCT ) {
         ~ < j ( et_at t ET_F_N ) {
-            ( eng_buffers rt ( et_field_ty t j ) ( ep_child p ( ee_of ( et_field_name t j ) ) ) pf k out )
+            ( eng_buffers rt ( et_field_ty t j ) ( ep_child p ( ee_of ( et_field_name t j ) ) ) pf k out seen )
             = j + j 1
         }
         ^
@@ -34389,7 +34394,7 @@ unsafe @ eng_byte s w i k → i {
         : i at ( __et_variant_at t j )
         : ~ i q 0
         ~ < q ( wv_at g_et_w + at 1 ) {
-            ( eng_buffers rt ( et_of ( wv_at g_et_w + + at 2 q ) ) ( ep_child p ( ee_pay ( wv_at g_et_w at ) q ) ) pf k out )
+            ( eng_buffers rt ( et_of ( wv_at g_et_w + + at 2 q ) ) ( ep_child p ( ee_pay ( wv_at g_et_w at ) q ) ) pf k out seen )
             = q + q 1
         }
         = j + j 1
@@ -34442,7 +34447,10 @@ unsafe @ eng_byte s w i k → i {
     ( wv_push effects ( tp3 k ? elems ( ep_child 0 EE_STAR ) 0 eff ) )
     ? | == pty ET_NONE ( et_owns_block pty ) { ^ } {}
     : i bufs ( wv_new )
-    ( eng_buffers pty pty 0 pf k bufs )
+    : i seen ( wv_new )
+    ( wv_push seen 0 )
+    ( eng_buffers pty pty 0 pf k bufs seen )
+    ( wv_drop seen )
     : ~ i b 0
     ~ < b ( wv_len bufs ) {
         : i bp ( wv_at bufs b )
@@ -105424,8 +105432,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // with none, by identity is by its flag, which fld_lent says.)
             // (…an owner re-pointed at a parameter, `= r a`, included: its
             // own flag says, __call_owned_by - AGORA-1234.)
-            // (…and of a parameter this function owns, `sink`. AGORA-1843)
-            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) | != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) ( __alias_owned_param syms __iup ) {
+            // (…and of any owner of this frame, a `sink` parameter among them, that
+            // the return hands over by its identity. AGORA-1843)
+            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) | != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) ( __alias_of_local syms __iup ) {
                 = fld_idown ( __own_by_identity syms cg __iup F -1 )
                 // (…and copied nowhere it takes that value over: a second name's
                 // own flag says only whether the first one's call made it one.)
@@ -105634,9 +105643,12 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // sources keep their own, agora #476. Not a returned option's or
         // result's payload: one lent on some runs only is not copied there,
         // the function answers "lent" per call and the value leaves as it is,
-        // its sources' with it.)
+        // its sources' with it. One out of an owner of this frame that no key
+        // tells it by, fld_idown, is copied, below: that owner keeps it.
+        // AGORA-1843)
         { = g_cur_lent_local ? __fcl_on 1 0
-            ( mem_note_kept syms cg fld_first_val T ? & agg_returned agg_is_wrap `` fld_lent )
+            : b goes & & agg_returned agg_is_wrap ! && && == 0 ( nurl_str_len fld_idown ) ( seq fld_lent `1` ) ( __alias_of_local syms ( mem_udrop_ptr_of syms fld_first_val ) )
+            ( mem_note_kept syms cg fld_first_val T ? goes `` fld_lent )
             = g_cur_lent_local 0
             // (…which handed its sources over, or kept them where it was
             // copied: gen_ret does not hand them over again — `settled`.)
@@ -114859,7 +114871,11 @@ unsafe @ str_has_index s list i k → b {
     // (A binding a call may have lent a value that cannot be copied:
     // judged as a store of that call's result, agora #200.)
     ? != 0 g_ncl_n { ( __nc_bind_store_park syms g_stmt_lex g_stmt_line name ( nurl_sym_get syms name ) `=` 0 `` ) } {}
-    ( mem_record_kept_param syms name )
+    // (A name that `=` gave a parameter's value, `= v a  : B y @ B { v 1 }`: where
+    // the store takes a copy of what it is lent, nothing of a is stored, and its
+    // caller releases what it gave for a. AGORA-1843)
+    : b copy && && != 0 ( nurl_str_len copied ) < ( __param_index syms name ) 0 ( __clone_supported ( nurl_sym_get syms name ) syms )
+    ? copy {} { ( mem_record_kept_param syms name ) }
     // (A local copy of a view parameter — `: s t p` — stored: the view is
     // that parameter's, kept as the parameter stored by name is. Only a
     // parameter that owns nothing: keeping it ties the caller's holder to
@@ -114871,7 +114887,7 @@ unsafe @ str_has_index s list i k → b {
             ? & >= ( __param_index syms pw ) 0 ! ( __type_needs_drop ( nurl_sym_get syms pw ) syms ) { ( mem_record_kept_param syms pw ) } {}
         }
     } {}
-    ? ! ( __self_param_keeps_nothing syms name ) {
+    ? && ! copy ! ( __self_param_keeps_nothing syms name ) {
         ? owned_store { ( __record_param_idx syms `__fn_inferred_store__` name ) }
         { ( __record_param_idx syms `__fn_inferred_handkeep__` name ) }
     } {}
@@ -135425,16 +135441,6 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ? | | == 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__pname` ) != 0 ( nurl_sym_len2 syms up `__optparam` ) { ^ F } {}
     ? ( __llocal_of syms up ) { ^ T } {}
     ^ ( __bind_part_of_local syms up )
-}
-
-// Is a parameter this function owns among the sources of the cursor `up`?
-@ __alias_owned_param i syms s up → b {
-    : ~ s al ( nurl_sym_get2 syms up `__alias` )
-    ~ != 0 ( nurl_str_len al ) {
-        : s w ( str_first_word al ) = al ( str_skip_word al )
-        ? ( __param_owned_slot syms w ) { ^ T } {}
-    }
-    ^ F
 }
 
 // Is the binding with drop slot `up` a cursor over an owner of this frame,
