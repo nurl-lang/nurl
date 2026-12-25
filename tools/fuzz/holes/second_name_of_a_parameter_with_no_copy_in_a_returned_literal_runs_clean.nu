@@ -40,4 +40,11 @@ $ `stdlib/core/string.nu`
     ^ + + . . x f n . . y f n + + zn wn + . . . u g f n . . . v g f n
 }
 // (1 + 2 + 1 + 3 where lent, 4 four times where not; 1 + 5 both times)
-@ main → i { : i r + ( run T ) ( run F ) ^ + g_live - r 35 }
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+@ main → i {
+    : i r + ( run T ) ( run F )
+    ( check == r 35 `the values read` )
+    ( check == g_live 0 `every destructor ran once` )
+    ^ 0
+}

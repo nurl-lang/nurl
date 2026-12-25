@@ -45,4 +45,11 @@ $ `stdlib/core/string.nu`
     ^ + . a n + oe en
 }
 
-@ main → i { : i r ( run ) ^ + g_live - r 23 }
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+@ main → i {
+    : i r ( run )
+    ( check == r 23 `the values that were given` )
+    ( check == g_live 0 `every destructor ran once` )
+    ^ 0
+}

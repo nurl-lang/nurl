@@ -9,4 +9,10 @@ $ `stdlib/core/string.nu`
 
 @ f → String { : [String v [String | ( mk 1 ) ( mk 2 )] ^ ( id ( id . v 0 ) ) }
 @ g → String { : [[String v [[String | [String | ( mk 1 )]] ^ ( id ( id . . v 0 0 ) ) }
-@ main → i { : String a ( f ) : String b ( g ) ^ - + ( string_len a ) ( string_len b ) 62 }
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+@ main → i {
+    : String a ( f ) : String b ( g )
+    ( check == + ( string_len a ) ( string_len b ) 62 `the values read` )
+    ^ 0
+}

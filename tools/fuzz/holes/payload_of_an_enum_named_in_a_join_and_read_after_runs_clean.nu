@@ -23,4 +23,9 @@ $ `stdlib/core/string.nu`
 
 @ both b c → i { ^ + ( h1 c ) ( h2 c ) }
 
-@ main → i { ^ - + ( both T ) ( both F ) 240 }
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+@ main → i {
+    ( check == + ( both T ) ( both F ) 248 `the values read` )
+    ^ 0
+}

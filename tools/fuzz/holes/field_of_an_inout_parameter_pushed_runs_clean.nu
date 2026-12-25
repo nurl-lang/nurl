@@ -9,4 +9,11 @@ $ `stdlib/core/string.nu`
 
 @ f inout B w → i { : ~ ( Vec String ) xs ( vec_new [String] ) ( vec_push [String] xs . w f ) ^ ( vec_len [String] xs ) }
 
-@ main → i { : ~ B b @ B { ( mk 1 ) 1 } : i n ( f b ) ^ - + n ( string_len . b f ) 32 }
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+@ main → i {
+    : ~ B b @ B { ( mk 1 ) 1 } : i n ( f b )
+    ( check == n 1 `the element pushed` )
+    ( check == ( string_len . b f ) 31 `the field that stays` )
+    ^ 0
+}

@@ -12,4 +12,10 @@ $ `stdlib/core/string.nu`
 @ f → String { ?? ( mke 1 ) { V a → { : ~ String v a = v a : String z v ^ z } W n → { ^ ( mk 4 ) } } }
 @ g → [i { ?? ( mks 1 ) { X a → { : ~ [i v a = v a : [i z v ^ z } Y n → { ^ [i | 4] } } }
 @ h → String { ?? ( mke 1 ) { V a → { : ~ String v a ^ v } W n → { ^ ( mk 4 ) } } }
-@ main → i { : [i x ( g ) ^ - + + ( string_len ( f ) ) ( string_len ( h ) ) . x length 65 }
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+@ main → i {
+    : [i x ( g )
+    ( check == + + ( string_len ( f ) ) ( string_len ( h ) ) . x length 65 `the values read` )
+    ^ 0
+}

@@ -20,4 +20,9 @@ $ `stdlib/core/string.nu`
     ^ + + ( string_len a ) ( string_len b ) ( string_len p )
 }
 
-@ main → i { ^ - + ( run T ) ( run F ) 186 }
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+@ main → i {
+    ( check == + ( run T ) ( run F ) 186 `the values read` )
+    ^ 0
+}

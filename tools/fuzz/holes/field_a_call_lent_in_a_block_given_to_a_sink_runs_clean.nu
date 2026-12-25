@@ -21,4 +21,9 @@ $ `stdlib/core/string.nu`
 
 @ h → i { ^ ( eat { . ( mkb ) f } ) }
 
-@ main → i { ^ - + ( f ) + ( g ) ( h ) 155 }
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+@ main → i {
+    ( check == + ( f ) + ( g ) ( h ) 155 `the values read` )
+    ^ 0
+}

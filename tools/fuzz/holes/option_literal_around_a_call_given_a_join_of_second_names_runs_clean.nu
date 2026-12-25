@@ -19,4 +19,9 @@ $ `stdlib/core/string.nu`
 
 @ run b c → i { : ?String r ( f c ( mk 1 ) ( mk 2 ) ) ^ + ( len r ) ( len ( g c ( mk 3 ) ) ) }
 
-@ main → i { ^ - + ( run T ) ( run F ) 120 }
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+@ main → i {
+    ( check == + ( run T ) ( run F ) 124 `the values read` )
+    ^ 0
+}

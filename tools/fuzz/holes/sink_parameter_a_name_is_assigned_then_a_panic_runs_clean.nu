@@ -21,4 +21,9 @@ $ `stdlib/std/panic.nu`
     ^ r
 }
 
-@ main → i { ^ - + ( g T ) ( g F ) 62 }
+@ check b ok s what → v { ? ! ok { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` what ) ) } {} }
+
+@ main → i {
+    ( check == + ( g T ) ( g F ) 64 `the values read` )
+    ^ 0
+}
