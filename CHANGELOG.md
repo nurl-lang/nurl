@@ -3063,7 +3063,7 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
 
 ### Known issues
 
-- **Thirteen soundness holes are open**: agora #1845 (an option of a
+- **Fourteen soundness holes are open**: agora #1845 (an option of a
   value with no copy, bound to a join that lends on some runs, whose
   payload is pushed), #1861 (a struct literal over a parameter with no
   copy, handed back or handed to a call out of a join's arm), #1862 (a
@@ -3080,7 +3080,8 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   binding whose value is a block that ends in a struct literal), #1903
   (an element with no copy that `vec_get` lent, bound in a literal),
   #1904 (an option that an enum's arm took out of a temporary, handed on
-  under a second name) and #1906 (a value with no copy that a call may
+  under a second name), #1905 (a call's result where a destructor of its
+  temporary panics) and #1906 (a value with no copy that a call may
   lend, put into a literal). `docs/LIMITATIONS.md` gives each one's
   shape and how to stay clear of it.
   Closed in this release: AGORA-1204, and the holes found since v0.105.0
@@ -3090,9 +3091,6 @@ Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/)
   `: ~` name of a join only borrowed it (`: ~ H z ? c a ( mk )`).
   v0.105.0 compiled it. Until the fix ships, give the temporary a name before
   the match (`: E e ( mk )  ?? e { … }`).
-- **A call's result is lost where a destructor panics** (AGORA-1905): when
-  a temporary argument's `% Drop` panics after the call, and `recover`
-  catches it, the value the call returned is not released. In v0.105.0 too.
 
 ## [0.105.0] — 2026-12-21
 
