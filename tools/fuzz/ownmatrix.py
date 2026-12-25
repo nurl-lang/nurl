@@ -809,7 +809,9 @@ def main():
         ensure_san(a.root)
         # (one thread builds the base's compiler while this one's programs run)
         building = cf.ThreadPoolExecutor(1).submit(base_root, a.base, tmp) if a.base else None
-        mine = run_all(Runner(a.nurlc, a.root, tmp, a.opt), cells, a)
+        run = Runner(a.nurlc, a.root, tmp, a.opt)
+        mine = run_all(run, cells, a)
+        apart = alone(run, mine, a)
         if a.tsv:
             with open(a.tsv, 'w') as out:
                 for n, (v, d) in sorted(mine.items()):
@@ -830,6 +832,8 @@ def main():
             print(f'newly refused {n}  {d}')
         if len(refused) > 40:
             print(f'… {len(refused) - 40} more')
+    for n, v, d in apart:
+        print(f'{v:7} {n}  alone, and refused beside others, a fault of this tool: {d}')
     for n, v, d in fails[:200]:
         print(f'{v:7} {n}  {d}')
     if len(fails) > 200:
@@ -841,7 +845,7 @@ def main():
         print(f'{len(fails)} to act on')
     if fails:
         print(f'one of them alone: tools/fuzz/ownmatrix.py --show {fails[0][0]}')
-    return 1 if fails else 0
+    return 1 if fails or apart else 0
 
 
 OK = ('clean', 'refused')
@@ -851,6 +855,19 @@ def run_all(run, cells, a):
     chunks = [cells[i:i + a.batch] for i in range(0, len(cells), a.batch)]
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         return {'/'.join(c): (v, d) for got in ex.map(run.batch, chunks) for c, v, d in got}
+
+
+def alone(run, got, a):
+    """The programs refused beside others that nurlc accepts alone, of a few:
+    one that two programs of a batch make together, a name both declare, hides
+    what either does."""
+    if a.batch < 2:
+        return []
+    no = sorted(n for n, (v, _) in got.items() if v == 'refused')
+    few = random.Random(a.seed).sample(no, min(len(no), 60))
+    with cf.ThreadPoolExecutor(a.jobs) as ex:
+        res = ex.map(lambda n: run.batch([tuple(n.split('/'))]), few)
+        return [(n, v, got[n][1]) for n, r in zip(few, res) for _, v, _ in r if v != 'refused']
 
 
 def ensure_san(root):

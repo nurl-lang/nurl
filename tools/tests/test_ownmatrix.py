@@ -7,6 +7,7 @@ the numbers it calls right are right. (That it finds faults is seen by running
 it: CI does.)"""
 import argparse
 import os
+import re
 import sys
 import unittest
 
@@ -52,6 +53,13 @@ class OwnMatrix(unittest.TestCase):
         self.assertEqual(self.right('String/inoutp/in/set_read/loop/end'), (103030303, 103030303))
         # a panic in the first turn where the condition holds
         self.assertEqual(self.right('String/local/in/none/top/panic'), (-5, 1))
+
+    def test_the_types_of_a_batch_share_no_variant(self):
+        cells = [(t, 'enum', 'in', 'none', 'top', 'end') for t in om.TBY]
+        cells = [c for c in cells if om.exists(c)]
+        names = re.findall(r'^: \| EN_\w+ \{ (\w+) .* (\w+) i \}', om.program(cells)[0], re.M)
+        self.assertEqual(len(names), len({c[0] for c in cells}))
+        self.assertEqual(len({v for p in names for v in p}), 2 * len(names))
 
     def test_a_program_is_one_file_with_a_line_range_a_cell(self):
         cells = [('H', 'local', 'sink', 'none', 'top', 'end'), ('String', 'mut', 'push', 'read', 'arm', 'early')]
