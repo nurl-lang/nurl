@@ -30,19 +30,19 @@ $ `stdlib/std/net_sim.nu`
 
 @ send TcpConn c s text → v { ?? ( tcp_write_str c text ) { T _ → {} F _ → {} } }
 
-: Pair { TcpConn client TcpConn server }
+: Ends { TcpConn client TcpConn server }
 
 // A connection's two ends, the server's having read nothing.
-@ system_pair → Pair {
+@ system_pair → Ends {
     : TcpListener l ?? ( tcp_listen `127.0.0.1` 0 ) { T x → x F _ → { ( nurl_panic `no listener` ) } }
     : TcpConn c ?? ( tcp_connect `127.0.0.1` ( tcp_local_port l ) ) { T x → x F _ → { ( nurl_panic `no connection` ) } }
-    ^ @ Pair { c ?? ( tcp_accept l ) { T x → x F _ → { ( nurl_panic `nobody came` ) } } }
+    ^ @ Ends { c ?? ( tcp_accept l ) { T x → x F _ → { ( nurl_panic `nobody came` ) } } }
 }
 
-@ sim_pair NetSim net i port → Pair {
+@ sim_pair NetSim net i port → Ends {
     : TcpListener l ?? ( netsim_listen net 0 port ) { T x → x F _ → { ( nurl_panic `no listener` ) } }
     : TcpConn c ?? ( netsim_connect net 1 `10.0.0.1` port 5000 ) { T x → x F _ → { ( nurl_panic `no connection` ) } }
-    ^ @ Pair { c ?? ( tcp_accept l ) { T x → x F _ → { ( nurl_panic `nobody came` ) } } }
+    ^ @ Ends { c ?? ( tcp_accept l ) { T x → x F _ → { ( nurl_panic `nobody came` ) } } }
 }
 
 // What the server's end does to a client that waits in a read.
@@ -64,7 +64,7 @@ $ `stdlib/std/net_sim.nu`
     : NetSim net ( netsim_new 2 7 0 1 0 )
     ( check `simulated: ` ( sim_pair net 1001 ) ( sim_pair net 1002 ) )
     // Closing with something unread resets the connection.
-    : Pair p ( sim_pair net 1003 )
+    : Ends p ( sim_pair net 1003 )
     ( send . p client `a question nobody reads` )
     ?? ( tcp_wait_io . p server T F 5000 ) { 1 → {} _ → ( nurl_println `nothing came FAILED` ) }
     ( tcp_close_conn . p server )

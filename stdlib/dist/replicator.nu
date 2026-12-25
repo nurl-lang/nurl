@@ -10,145 +10,143 @@
 // merge_bytes on receipt — see examples/replicated_counter.nu).
 //
 // Wire: integers are 8-byte big-endian (i64 bit pattern via u64), counts are
-// 2-byte big-endian.
-//   PNCounter : u16 ninc, (i64 id, i64 amt)*ninc, u16 ndec, (i64 id, i64 amt)*ndec
+// 4-byte big-endian.
+//   PNCounter : totals(inc) ++ totals(dec);  totals = u32 n, (i64 replica,
+//               i64 amount)*n by ascending replica
 //   LwwReg    : i64 value, i64 ts, i64 replica
-//   OrSet     : tags(adds) ++ tags(tombs);  tags = u16 n, (i64 elem,
-//               i64 replica, i64 seq)*n
-// PNCounter slots carry their replica id on the wire so a receiver merges by
-// id, not by position — replicas discovered in different orders still converge.
+//   OrSet     : totals(seen) ++ u32 n, (i64 elem, i64 replica, i64 seq)*n by
+//               ascending element and replica
+// The order makes an encoding CANONICAL: two replicas with the same state,
+// however they came by it, send the same bytes, so crdt_digest compares equal
+// when they are in sync.
+//
+// A payload comes from the network: `*_decode` answers None for one that is
+// cut short, has bytes left over or is out of order, and `*_merge_bytes`
+// leaves the replica as it is.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/std/bytes.nu`
 $ `stdlib/dist/crdt.nu`
 $ `stdlib/dist/ring.nu`
 
-// A decoder cursor is the buffer plus an offset the readers advance in
-// place (`inout`): nothing to allocate, nothing to release.
-@ __rc_u16 ( Vec u ) b inout i off → i { : i v ?? ( bytes_read_u16_be b off ) { T x → # i x F → 0 } = off + off 2 ^ v }
+@ __rc_put ( Vec u ) b i n → v { ( bytes_push_u64_be b # u64 n ) }
 
-@ __rc_u64 ( Vec u ) b inout i off → i { : i v ?? ( bytes_read_u64_be b off ) { T x → # i x F → 0 } = off + off 8 ^ v }
+// The integer at `off`, which moves past it.
+@ __rc_get ( Vec u ) b inout i off → i { : i v ?? ( bytes_read_u64_be b off ) { T x → # i x F → 0 } = off + off 8 ^ v }
 
-// ── PNCounter ────────────────────────────────────────────────────
-// Emit the sparse (id, amt) slots in ASCENDING id order so the encoding is
-// CANONICAL: two replicas holding the same logical state (possibly inserted in
-// different orders) produce byte-identical output, which is what makes the
-// crdt_digest anti-entropy compare equal when they are in sync.
-@ __pn_put ( Vec u ) b ( Vec i ) ids ( Vec i ) amts → v {
-    : i n ( vec_len [i] ids )
-    ( bytes_push_u16_be b # u16 n )
-    : ( Vec i ) used ( vec_new [i] )
-    : ~ i u 0
-    ~ < u n { ( vec_push [i] used 0 ) = u + u 1 }
-    : ~ i out 0
-    ~ < out n {
-        : ~ i best - 0 1
-        : ~ i bid 0
-        : ~ i k 0
-        ~ < k n {
-            ? == ?? ( vec_get [i] used k ) { T x → x F → 1 } 0 {
-                : i idk ?? ( vec_get [i] ids k ) { T x → x F → 0 }
-                ? | == best - 0 1 < idk bid { = best k = bid idk } {}
-            } {}
-            = k + k 1
-        }
-        ( vec_set [i] used best 1 )
-        ( bytes_push_u64_be b # u64 ?? ( vec_get [i] ids best ) { T t → t F → 0 } )
-        ( bytes_push_u64_be b # u64 ?? ( vec_get [i] amts best ) { T t → t F → 0 } )
-        = out + out 1
-    }
+// The count at `off` of entries of `size` bytes: -1 where the buffer does not
+// hold them all.
+@ __rc_count ( Vec u ) b inout i off i size → i {
+    : i n ?? ( bytes_read_u32_be b off ) { T x → # i x F → -1 }
+    = off + off 4
+    ^ ? > n / - ( vec_len [u] b ) off size -1 n
 }
 
+@ __rc_totals_put ( Vec u ) b ReplicaMap m → v {
+    ( bytes_push_u32_be b # u32 ( vec_len [ReplicaNum] . m at ) )
+    ~ e . m at { ( __rc_put b . e id ) ( __rc_put b . e n ) }
+}
+
+@ __rc_totals_get ( Vec u ) b inout i off → ?ReplicaMap {
+    : i n ( __rc_count b off 16 )
+    ? < n 0 { ^ @ ?ReplicaMap { F } } {}
+    : ( Vec ReplicaNum ) at ( vec_with_cap [ReplicaNum] n )
+    : ~ b ok T
+    : ~ i last 0
+    : ~ i k 0
+    ~ < k n {
+        : i id ( __rc_get b off )
+        ? && > k 0 <= id last { = ok F } {}
+        ( vec_push [ReplicaNum] at @ ReplicaNum { id ( __rc_get b off ) } )
+        = last id
+        = k + k 1
+    }
+    ^ ? ok @ ?ReplicaMap { T @ ReplicaMap { at } } @ ?ReplicaMap { F }
+}
+
+// ── PNCounter ────────────────────────────────────────────────────
 @ pncounter_encode PNCounter c → ( Vec u ) {
     : ( Vec u ) b ( vec_new [u] )
-    ( __pn_put b ( pncounter_inc_ids c ) ( pncounter_inc_amts c ) )
-    ( __pn_put b ( pncounter_dec_ids c ) ( pncounter_dec_amts c ) )
+    ( __rc_totals_put b ( pncounter_incs c ) )
+    ( __rc_totals_put b ( pncounter_decs c ) )
     ^ b
 }
 
-@ __pn_get ( Vec u ) buf inout i off ( Vec i ) ids ( Vec i ) amts → v {
-    : i n ( __rc_u16 buf off )
-    : ~ i k 0
-    ~ < k n { ( vec_push [i] ids ( __rc_u64 buf off ) ) ( vec_push [i] amts ( __rc_u64 buf off ) ) = k + k 1 }
+@ pncounter_decode ( Vec u ) buf → ?PNCounter {
+    : ~ i off 0
+    : ReplicaMap inc \ ( __rc_totals_get buf off )
+    : ReplicaMap dec \ ( __rc_totals_get buf off )
+    ? != off ( vec_len [u] buf ) { ^ @ ?PNCounter { F } } {}
+    ^ @ ?PNCounter { T ( pncounter_of inc dec ) }
 }
 
-@ pncounter_decode ( Vec u ) buf → PNCounter {
-    : PNCounter c ( pncounter_new )
-    : ~ i off 0
-    ( __pn_get buf off ( pncounter_inc_ids c ) ( pncounter_inc_amts c ) )
-    ( __pn_get buf off ( pncounter_dec_ids c ) ( pncounter_dec_amts c ) )
-    ^ c
-}
-// Decode a peer's encoded counter and merge it into this one.
-@ pncounter_merge_bytes PNCounter c ( Vec u ) buf → v {
-    : PNCounter o ( pncounter_decode buf )
-    ( pncounter_merge c o )
+// Decode a peer's encoded counter and merge it into this one. Answers whether
+// the payload was one.
+@ pncounter_merge_bytes PNCounter c ( Vec u ) buf → b {
+    ^ ?? ( pncounter_decode buf ) {
+        T o → { ( pncounter_merge c o ) T }
+        F → F
+    }
 }
 
 // ── LwwReg ───────────────────────────────────────────────────────
 @ lww_encode LwwReg r → ( Vec u ) {
     : ( Vec u ) b ( vec_new [u] )
-    ( bytes_push_u64_be b # u64 . r value )
-    ( bytes_push_u64_be b # u64 . r ts )
-    ( bytes_push_u64_be b # u64 . r replica )
+    ( __rc_put b . r value )
+    ( __rc_put b . r ts )
+    ( __rc_put b . r replica )
     ^ b
 }
 
-@ lww_decode ( Vec u ) buf → LwwReg {
+@ lww_decode ( Vec u ) buf → ?LwwReg {
+    ? != ( vec_len [u] buf ) 24 { ^ @ ?LwwReg { F } } {}
     : ~ i off 0
-    : i v ( __rc_u64 buf off )
-    : i ts ( __rc_u64 buf off )
-    : i rep ( __rc_u64 buf off )
-    ^ @ LwwReg { v ts rep }
+    : i v ( __rc_get buf off )
+    : i ts ( __rc_get buf off )
+    ^ @ ?LwwReg { T @ LwwReg { v ts ( __rc_get buf off ) } }
 }
 
-@ lww_merge_bytes LwwReg r ( Vec u ) buf → LwwReg { ^ ( lww_merge r ( lww_decode buf ) ) }
+// The winner of `r` and the peer's register in `buf`; `r` where there is none.
+@ lww_merge_bytes LwwReg r ( Vec u ) buf → LwwReg { ^ ?? ( lww_decode buf ) { T o → ( lww_merge r o ) F → r } }
 
 // ── OrSet ────────────────────────────────────────────────────────
-@ __ortags_put ( Vec u ) b ( Vec OrTag ) tags → v {
-    : i n ( vec_len [OrTag] tags )
-    ( bytes_push_u16_be b # u16 n )
-    : ~ i k 0
-    ~ < k n {
-        : OrTag t ( vec_at [OrTag] tags k )
-        ( bytes_push_u64_be b # u64 . t elem )
-        ( bytes_push_u64_be b # u64 . t replica )
-        ( bytes_push_u64_be b # u64 . t seq )
-        = k + k 1
-    }
-}
-
 @ orset_encode OrSet s → ( Vec u ) {
     : ( Vec u ) b ( vec_new [u] )
-    ( __ortags_put b ( orset_adds s ) )
-    ( __ortags_put b ( orset_tombs s ) )
+    ( __rc_totals_put b ( orset_seen s ) )
+    : ( Vec OrTag ) tags ( orset_tags s )
+    ( bytes_push_u32_be b # u32 ( vec_len [OrTag] tags ) )
+    ~ t tags { ( __rc_put b . t elem ) ( __rc_put b . t replica ) ( __rc_put b . t seq ) }
     ^ b
 }
 
-@ __ortags_get ( Vec u ) buf inout i off ( Vec OrTag ) into → v {
-    : i n ( __rc_u16 buf off )
+@ orset_decode ( Vec u ) buf → ?OrSet {
+    : OrSet s ( orset_new )
+    ^ ? ( orset_merge_bytes s buf ) @ ?OrSet { T s } @ ?OrSet { F }
+}
+
+// Decode a peer's encoded set and merge it into this one. Answers whether the
+// payload was one.
+@ orset_merge_bytes OrSet s ( Vec u ) buf → b {
+    : ~ i off 0
+    : ReplicaMap seen ?? ( __rc_totals_get buf off ) { T m → m F → { ^ F } }
+    : i n ( __rc_count buf off 24 )
+    ? < n 0 { ^ F } {}
+    : ( Vec OrTag ) tags ( vec_with_cap [OrTag] n )
     : ~ i k 0
     ~ < k n {
-        : i ev ( __rc_u64 buf off )
-        : i rv ( __rc_u64 buf off )
-        : i sv ( __rc_u64 buf off )
-        ( vec_push [OrTag] into @ OrTag { ev rv sv } )
+        : i elem ( __rc_get buf off )
+        : i replica ( __rc_get buf off )
+        : OrTag t @ OrTag { elem replica ( __rc_get buf off ) }
+        ? && > k 0 ! ( ortag_before ( vec_at [OrTag] tags - k 1 ) t ) { ^ F } {}
+        ? > . t seq ( replica_map_get seen replica ) { ^ F } {}
+        ( vec_push [OrTag] tags t )
         = k + k 1
     }
-}
-
-@ orset_decode ( Vec u ) buf → OrSet {
-    : OrSet s ( orset_new )
-    : ~ i off 0
-    ( __ortags_get buf off ( orset_adds s ) )
-    ( __ortags_get buf off ( orset_tombs s ) )
-    ^ s
-}
-
-@ orset_merge_bytes OrSet s ( Vec u ) buf → v {
-    : OrSet o ( orset_decode buf )
-    ( orset_merge s o )
+    ? != off ( vec_len [u] buf ) { ^ F } {}
+    ( orset_merge_tags s tags seen )
+    ^ T
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -166,60 +164,23 @@ $ `stdlib/dist/ring.nu`
 // its result.
 // ════════════════════════════════════════════════════════════════
 
-@ __rep_veq ( Vec u ) a ( Vec u ) b → b {
-    : i n ( vec_len [u] a )
-    ? != n ( vec_len [u] b ) { ^ F } {}
-    : ~ b e T : ~ i k 0
-    ~ & e < k n {
-        : i x ?? ( vec_get [u] a k ) { T t → # i t F → -1 }
-        : i y ?? ( vec_get [u] b k ) { T t → # i t F → -2 }
-        ? != x y { = e F } {}
-        = k + k 1
-    }
-    ^ e
-}
-
 // A compact divergence summary of an encoded CRDT (FNV-1a/64). Two replicas
 // with equal digests are in sync and skip the transfer; differing digests
 // trigger a pull. Cheap to gossip in an anti-entropy digest round.
 @ crdt_digest ( Vec u ) bytes → i {
     : ~ i h 0xcbf29ce484222325
-    : i n ( vec_len [u] bytes )
-    : ~ i k 0
-    ~ < k n {
-        : i bj ?? ( vec_get [u] bytes k ) { T x → # i x F → 0 }
-        = h ^^ h & bj 255
-        = h * h 0x100000001b3
-        = k + k 1
-    }
+    ~ x bytes { = h * ^^ h # i x 0x100000001b3 }
     ^ h
 }
 
 // Is `self_pk` in the replica set for `key` (the R members clockwise from the
 // key's position)? A node uses this to decide whether to store / accept a
 // key's state.
-@ is_replica Ring r ( Vec u ) key i nrep ( Vec u ) self_pk → b {
-    : ( Vec s ) owners ( ring_owners r key nrep )
-    : i n ( vec_len [s] owners )
-    : ~ b found F : ~ i k 0
-    ~ & ! found < k n {
-        : s pp ?? ( vec_get [s] owners k ) { T x → x F → # s 0 }
-        ? != # i pp 0 {
-            : *RingPoint p # *RingPoint pp
-            ? ( __rep_veq . p owner self_pk ) { = found T } {}
-        } {}
-        = k + k 1
-    }
-    ^ found
-}
+@ is_replica Ring r ( Vec u ) key i nrep ( Vec u ) self_pk → b { ^ ( ring_is_owner r key nrep self_pk ) }
 
 // How many replicas a key actually has (≤ nrep, ≤ distinct members) — the
 // fan-out of a delta. O(R), independent of cluster size N.
-@ replica_fanout Ring r ( Vec u ) key i nrep → i {
-    : ( Vec s ) owners ( ring_owners r key nrep )
-    : i n ( vec_len [s] owners )
-    ^ n
-}
+@ replica_fanout Ring r ( Vec u ) key i nrep → i { ^ ( ring_owner_count r key nrep ) }
 
 // Do two encoded states agree? (Anti-entropy: skip the pull when they do.)
 @ crdt_in_sync ( Vec u ) a ( Vec u ) b → b { ^ == ( crdt_digest a ) ( crdt_digest b ) }

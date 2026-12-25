@@ -2254,6 +2254,27 @@ class FnCheck:
         elif src in self.join_lent:
             self.join_lent.add(vid)
 
+    def picks(self, st, vid, av):
+        """The bindings that the arms of `vid` name, the value `av` of a `?` or
+        a `??` (or of a block that ends in one): a set of places, an arm's own
+        arms' among them."""
+        if self.fn.vars[vid].kind != "temp" or av is None or av.call:
+            return set()
+        if not (vid in self.join_bound or vid in self.join_lent
+                or vid in self.join_temps and vid not in self.block_temps):
+            return set()
+        out = set()
+        for a in av.alias:
+            if self.fn.vars[a[0]].kind != "temp":
+                out.add(a)
+            elif a[0] != vid:
+                out |= self.picks(st, a[0], st.vals.get(a[0]))
+        # (…or, beside an arm that made its value, what it holds a handle of)
+        return out | {self.loans[l][0] for l in av.loans
+                      if l in self.loans and self.loans[l][1] == "handle"
+                      and self.fn.vars[self.loans[l][0][0]].kind != "temp"
+                      and not (isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l")}
+
     def selected(self, av):
         """The owners `av`, a join's value, is on some runs: named by an arm,
         whole.  (By its aliases, or by what it holds a handle of: a `: ~`
@@ -2483,7 +2504,7 @@ class FnCheck:
                     # (a literal has no flag for one field: it would own on
                     # every run what a call lent it on some, AGORA-1774)
                     if self.join_lends(st, b) or (not getattr(self.fn.vars[vid], "agglend", False)
-                                                  and self.own_on_some_runs(cur, self.fn.vars[b].ty)):
+                                                  and self.own_on_some_runs(cur, self.fn.vars[b].ty, into_literal=True)):
                         self.err(line, f"{self.vname(b)} borrows its value on some paths, and it cannot be copied")
                     self.owners_given(st, b, line)
                     cur = st.vals[b]
@@ -4720,12 +4741,16 @@ class FnCheck:
             return False
         return any(self.slot_no_empty(p, seen | {ty}) for _, p in self.dtor_parts(ty))
 
-    def own_on_some_runs(self, av, ty):
+    def own_on_some_runs(self, av, ty, into_literal=False):
         """Is `av`, of a type `ty` with no copy, what a call lends on some runs
-        and makes on the others?"""
+        and makes on the others?  (`into_literal`: a literal takes it.  An option
+        or a result that is lent out of a local whole brings the local's value
+        along then, told apart by its buffer.)"""
+        wrap = into_literal and ty is not None and ty[0] in ("opt", "res")
         return (av.own == "O" and bool(av.loans) and ty is not None and ty[0] not in VIEW_TYPES
                 and self.T.owns_handle(ty) and not self.T.copyable(ty)
-                and any(l in self.loans and self.loans[l][1] == "handle" and (
+                and any(l in self.loans and self.loans[l][1] == "handle"
+                        and not (wrap and not self.loans[l][0][1] and self.fn.vars[self.loans[l][0][0]].kind == "local") and (
                     av.call or (isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l")) for l in av.loans))
 
     def runs_lent(self, st, places):
@@ -7057,11 +7082,25 @@ class FnCheck:
             mty = self.fn.vars[op[1]].ty if op[0] == "v" else None
             own_dtor = (mty is not None and mty[0] == "named"
                         and ("drop__" + mty[1]) in getattr(self.prog, "fn_flags", ()))
-            if (op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "temp" and av.own == "O"
+            # (…nor of what a `?` or a `??` picked where an arm names a binding:
+            # that one keeps it, and a payload with no copy is a lend of it,
+            # not to be taken - which binding it is part of, no flag says)
+            picks = set()
+            if (op[0] == "v" and not op[2] and pty is not None and pty[0] != "slice" and self.T.owning(pty)
+                    and not self.T.copyable(pty)):
+                picks = self.picks(st, op[1], av)
+            if (not picks and op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "temp" and av.own == "O"
                     and not own_dtor):
                 # (…not of one with a destructor of its own: it runs on the
                 # whole value, payloads and all - a payload is a lend of it,
                 # agora #641)
+                # (…and a view in it is a copy of the view: of a call that lent
+                # nothing and holds nothing there, it views nothing of this
+                # frame, `?? ( parse x ) { … F e → ^ @ !i s { F e } }`. A slice
+                # owns its buffer there.)
+                if (pty is not None and pty[0] in VIEW_TYPES and pty[0] != "slice" and not av.loans
+                        and self.view_value(sub).own != "L"):
+                    return NONE
                 if dest_vid is not None:
                     sub = self.rebase_self(st, sub, op[1], tag, dest_vid)
                 # (…of a call's temporary that is its own on some calls and a
@@ -7093,7 +7132,7 @@ class FnCheck:
                     return AV("L", v.loans | av.loans, v.alias, frozenset())
                 return NONE
             loans, alias = set(av.loans), set()
-            for a in av.alias:
+            for a in picks or av.alias:
                 wrapped = self.pay_wrapped(a, pty, op)
                 pl = a if wrapped else (a[0], (a[1] + (tag,))[:PATH_MAX])
                 if wrapped:
@@ -7114,7 +7153,7 @@ class FnCheck:
             if (dest_vid is not None and av.call and not lent_by_fn and not shared and op[0] == "v" and not op[2]
                     and self.fn.vars[op[1]].kind == "temp" and alias and all("*" in a[1] for a in alias)):
                 self.slot_vars.add(dest_vid)
-            return AV("L", loans, alias, sub, lent_by_fn or shared)
+            return AV("L", loans, set() if picks else alias, sub, lent_by_fn or shared)
         raise CheckError(f"rvalue {k}")
 
     def pay_wrapped(self, a, pty, op):
@@ -7965,6 +8004,12 @@ class FnCheck:
                     # flag - and its next value releases it, so what viewed
                     # it ends then
                     st.vals[vid] = AV("O", new.loans, frozenset(), new.held)
+                elif (new.own == "L" and v.kind == "local" and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
+                      and rv[1][1] in self.call_mixed and v.ty is not None and v.ty[0] not in VIEW_TYPES):
+                    # ...and a slot of any other owning type the same: what the
+                    # binding of that call holds, `= x ( f ... )` leaves in it
+                    # (AGORA-1834)
+                    st.vals[vid] = AV("O", new.loans, new.alias, new.held)
                 elif cur is not None and cur.own == "O" and new.own == "L" and new.call:
                     # (an owner given a call's lend holds its own copy of
                     # the handle from here on: no longer "what a call lent")
@@ -8070,10 +8115,17 @@ class FnCheck:
                 # holds what the one it was copied from holds, and is no
                 # borrow of where that one sits (MEMORY.md §7.5)
                 new = AV("O", (), (), self.closure_owned(new.held))
+            if (new.own == "L" and src in self.join_temps - self.block_temps and fty is not None and self.T.owning(fty)
+                    and not self.T.copyable(fty)):
+                # (the `sink` parameters that the arms of a `?` or a `??` name
+                # go with it into the field, `= . q e ? c x z`.  What a block
+                # ends in stays put.)
+                new = self.without(new, self.sinks_go(st, new, ln))
             if (new.own == "L" and fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure"
                     and self.T.owning(fty) and not self.T.copyable(fty)
                     and rv[0] == "use" and rv[1][0] == "v"
-                    and (rv[1][2] and not new.call or self.fn.vars[rv[1][1]].kind != "temp")):
+                    and (rv[1][2] and not new.call or self.fn.vars[rv[1][1]].kind != "temp"
+                         or rv[1][1] in self.join_temps)):
                 # a borrowed value stored into a field - a field of a
                 # binding, a parameter, a name of either: the holder would
                 # own it, so it has to be copied, and it cannot be (MEMORY.md

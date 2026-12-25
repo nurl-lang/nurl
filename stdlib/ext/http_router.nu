@@ -80,6 +80,7 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
 $ `stdlib/ext/http_watch.nu`
@@ -155,6 +156,7 @@ $ `stdlib/core/rcbox.nu`
 : RouteImpl {
     String method
     String pattern
+    i fixed  // so many bytes at its start are in every path it matches
     ( @ HttpResponse HttpRequest Params ) handler
 }
 
@@ -195,7 +197,7 @@ $ `stdlib/core/rcbox.nu`
 // copied (a stored closure is a clone). All three live inside the route's
 // rcbox; the `Route` handle stored in the vec is a single pointer.
 @ router_any Router r s method s pattern ( @ HttpResponse HttpRequest Params ) handler → v {
-    : Route route @ Route { ( shared_new [RouteImpl] @ RouteImpl { ( string_from method ) ( string_from pattern ) handler } ) }
+    : Route route @ Route { ( shared_new [RouteImpl] @ RouteImpl { ( string_from method ) ( string_from pattern ) ( __fixed_len ( slice_of_str pattern ) ) handler } ) }
     ( vec_push [Route] . r routes route )
 }
 
@@ -232,129 +234,82 @@ $ `stdlib/core/rcbox.nu`
 // Returns T on full match (and `params` is populated), F otherwise. On
 // a F return, `params` may have been partially populated: each route
 // tries with a fresh Params (dropped at the end of its attempt).
-@ __match_pattern s pattern s path Params params → b {
-    : i pn ( nurl_str_len pattern )
-    : i sn ( nurl_str_len path )
+@ __match_pattern ( Slice u ) pattern ( Slice u ) path Params params → b {
+    : i pn ( slice_len [u] pattern )
+    : i sn ( slice_len [u] path )
     : ~ i pi 0
     : ~ i si 0
-    : ~ b ok T
-    : ~ b done F
-
-    ~ & ok ! done {
-        ? >= pi pn {
-            = done T
+    ~ < pi pn {
+        : i p_end ( __segment_end pattern pi )
+        // The first byte of a pattern's segment says its kind.
+        : i first ? < pi p_end ( slice_byte pattern pi ) 0
+        // The rest of the path. It MUST be the pattern's last segment:
+        // nothing after it could be reached.
+        ? == first 42 {
+            ( __capture params pattern + pi 1 p_end path si sn )
+            ^ T
+        } {}
+        : i s_end ( __segment_end path si )
+        ? == first 58 {
+            // (No capture is empty: ":id" does not match in a "//".)
+            ? <= s_end si { ^ F } {}
+            ( __capture params pattern + pi 1 p_end path si s_end )
         } {
-            // Pattern-segment bounds: pi → p_end (not inclusive of '/').
-            : ~ i p_end pi
-            ~ & < p_end pn != ( nurl_str_at pattern pn p_end ) 47 {
-                = p_end + p_end 1
-            }
-            // First byte of pattern segment classifies its kind.
-            : i first ? < pi p_end ( nurl_str_at pattern pn pi ) 0
-
-            ? == first 42 {
-                // Wildcard tail: pattern[pi+1..p_end] is the capture name,
-                // path[si..sn] is the value. Wildcard MUST be the final
-                // pattern segment — anything after it would be unreachable.
-                : String name ( __subraw_to_string pattern + pi 1 p_end )
-                : String value ( __subraw_to_string path si sn )
-                : QueryPair qp @ QueryPair { name value }
-                ( vec_push [QueryPair] . params entries qp )
-                = pi pn
-                = si sn
-                = done T
-            } {
-                // Path-segment bounds: si → s_end.
-                : ~ i s_end si
-                ~ & < s_end sn != ( nurl_str_at path sn s_end ) 47 {
-                    = s_end + s_end 1
-                }
-
-                ? == first 58 {
-                    // Named capture. The path segment must be non-empty (we
-                    // refuse to match :id against a "//" gap).
-                    ? <= s_end si {
-                        = ok F
-                    } {
-                        : String name ( __subraw_to_string pattern + pi 1 p_end )
-                        : String value ( __subraw_to_string path si s_end )
-                        : QueryPair qp @ QueryPair { name value }
-                        ( vec_push [QueryPair] . params entries qp )
-                        = pi p_end
-                        = si s_end
-                    }
-                } {
-                    // Literal. Lengths must match, then bytewise compare.
-                    : i p_len - p_end pi
-                    : i s_len - s_end si
-                    ? != p_len s_len {
-                        = ok F
-                    } {
-                        : ~ i k 0
-                        ~ & ok < k p_len {
-                            ? != ( nurl_str_at pattern pn + pi k ) ( nurl_str_at path sn + si k ) {
-                                = ok F
-                            } {}
-                            = k + k 1
-                        }
-                        ? ok {
-                            = pi p_end
-                            = si s_end
-                        } {}
-                    }
-                }
-
-                // After consuming a segment, advance over the joining '/' if
-                // present in BOTH strings, or fail if one has '/' and the
-                // other doesn't (mismatched segment counts).
-                ? ok {
-                    : b p_has_slash & < pi pn == ( nurl_str_at pattern pn pi ) 47
-                    : b s_has_slash & < si sn == ( nurl_str_at path sn si ) 47
-                    ? p_has_slash {
-                        ? s_has_slash {
-                            = pi + pi 1
-                            = si + si 1
-                        } {
-                            = ok F
-                        }
-                    } {
-                        ? s_has_slash {
-                            = ok F
-                        } {}
-                    }
-                } {}
-            }
+            ? != - p_end pi - s_end si { ^ F } {}
+            ? ! ( slice_bytes_eq ( slice_window [u] pattern pi - p_end pi ) ( slice_window [u] path si - s_end si ) ) { ^ F } {}
         }
+        // Both go on behind a '/', or both end here.
+        ? != < p_end pn < s_end sn { ^ F } {}
+        ? == p_end pn { ^ T } {}
+        = pi + p_end 1
+        = si + s_end 1
     }
-
-    // Pattern fully consumed but path has trailing bytes → strict-trailing
-    // mismatch.
-    ? & ok < si sn { = ok F } {}
-
-    ^ ok
+    ^ == si sn
 }
 
-// Internal helper: copy bytes `raw[from..to)` into a fresh owned String.
-// Used by the pattern matcher to extract capture names + values. Empty
-// or inverted ranges yield an empty String.
-@ __subraw_to_string s raw i from i to → String {
-    : i n ( nurl_str_len raw )
-    : i len - to from
-    ? <= len 0 { ^ ( string_new ) } {}
-    : String out ( string_with_cap len )
+// Where the segment starting at `from` ends: at a '/', or with the text.
+@ __segment_end ( Slice u ) text i from → i {
+    : i n ( slice_len [u] text )
     : ~ i k from
-    ~ < k to {
-        ( string_push_char out ( nurl_str_at raw n k ) )
-        = k + k 1
+    ~ && < k n != ( slice_byte text k ) 47 { = k + k 1 }
+    ^ k
+}
+
+@ __capture Params params ( Slice u ) pattern i name_from i name_to ( Slice u ) path i from i to → v {
+    : String name ( string_with_cap - name_to name_from )
+    ( string_push_window name pattern name_from - name_to name_from )
+    : String value ( string_with_cap - to from )
+    ( string_push_window value path from - to from )
+    ( vec_push [QueryPair] . params entries @ QueryPair { name value } )
+}
+
+// How many bytes of a pattern are the same in every path it matches: those
+// before its first segment that is a capture or a wildcard.
+@ __fixed_len ( Slice u ) pattern → i {
+    : i n ( slice_len [u] pattern )
+    : ~ i k 0
+    ~ < k n {
+        : i c ( slice_byte pattern k )
+        ? | == c 58 == c 42 { ^ k } {}
+        = k ( __segment_end pattern k )
+        ? < k n { = k + k 1 } {}
     }
-    ^ out
+    ^ n
+}
+
+// Does `path` begin as every path of this route does? Most routes of a
+// large router are passed over by this alone.
+@ __may_match * RouteImpl impl ( Slice u ) path → b {
+    : i n . impl fixed
+    ? > n ( slice_len [u] path ) { ^ F } {}
+    ^ ( slice_bytes_eq ( slice_window [u] ( string_bytes . impl pattern ) 0 n ) ( slice_window [u] path 0 n ) )
 }
 
 // ── Dispatch ──────────────────────────────────────────────────────────
 //
-// Linear scan over the registered routes. Method match comes first
-// (cheap nurl_str_eq), then pattern match (allocates per-attempt
-// Params; freed on miss before continuing). The first match wins;
+// The routes in the order they were registered. One whose fixed start is
+// not the path's, or with another method, is passed over; for the rest the
+// pattern is matched, into a Params of its own. The first match wins;
 // the matched handler runs, the response propagates out, Params is
 // freed.
 //
@@ -367,7 +322,7 @@ $ `stdlib/core/rcbox.nu`
     : i n ( vec_len [Route] . r routes )
     : *Route data ( vec_data [Route] . r routes )
     : s req_method ( string_data . req method )
-    : s req_path ( string_data . req path )
+    : ( Slice u ) path ( string_bytes . req path )
 
     // OPTIONS — RFC 7231 §4.3.7. Don't dispatch to any handler; the
     // router knows which methods exist for `req_path` and answers
@@ -375,7 +330,7 @@ $ `stdlib/core/rcbox.nu`
     // FastAPI / Express / most modern HTTP frameworks do out of the
     // box for CORS preflight and probe traffic.
     ? != 0 ( nurl_str_eq req_method `OPTIONS` ) {
-        ^ ( __router_options r req_path )
+        ^ ( __router_options r path )
     } {}
 
     // HEAD — per RFC 7231 §4.3.2, "the server MUST NOT send a message
@@ -390,15 +345,13 @@ $ `stdlib/core/rcbox.nu`
         : Route route . data k
         : *RouteImpl impl ( shared_ptr [RouteImpl] . route ctl )
         : s rmethod ( string_data . impl method )
-        : b method_ok
-        | | != 0 ( nurl_str_eq rmethod `*` )
-        != 0 ( nurl_str_eq rmethod req_method )
-        & is_head != 0 ( nurl_str_eq rmethod `GET` )
-        ? method_ok {
+        ? && ( __may_match impl path )
+        || || != 0 ( nurl_str_eq rmethod req_method )
+        != 0 ( nurl_str_eq rmethod `*` )
+        && is_head != 0 ( nurl_str_eq rmethod `GET` ) {
             : Params params ( params_new )
-            : s pattern ( string_data . impl pattern )
-            ? ( __match_pattern pattern req_path params ) {
-                ( http_routed pattern )
+            ? ( __match_pattern ( string_bytes . impl pattern ) path params ) {
+                ( http_routed ( string_data . impl pattern ) )
                 : ( @ HttpResponse HttpRequest Params ) f . impl handler
                 : HttpResponse resp ( f req params )
                 ( __params_recycle params )
@@ -428,7 +381,7 @@ $ `stdlib/core/rcbox.nu`
 // OPTIONS — collect distinct methods registered against patterns
 // matching `path`, add HEAD if GET is among them, always include
 // OPTIONS itself; return 204 No Content with `Allow:` header.
-@ __router_options Router r s path → HttpResponse {
+@ __router_options Router r ( Slice u ) path → HttpResponse {
     : i n ( vec_len [Route] . r routes )
     : *Route data ( vec_data [Route] . r routes )
     : ( Vec String ) methods ( vec_new [String] )
@@ -439,18 +392,14 @@ $ `stdlib/core/rcbox.nu`
     ~ < k n {
         : Route route . data k
         : *RouteImpl impl ( shared_ptr [RouteImpl] . route ctl )
-        : s pattern ( string_data . impl pattern )
+        : ( Slice u ) pattern ( string_bytes . impl pattern )
         // Skip root-level catch-alls ("/*path", "/*anything") — they
         // match every URL by design and would otherwise advertise GET
         // for paths that have no real handler. They still serve as
         // 404-fallbacks during regular GET dispatch above.
-        : i plen ( nurl_str_len pattern )
-        : ~ b is_root_catchall F
-        ? & >= plen 2 & == ( nurl_str_at pattern plen 0 ) 47 == ( nurl_str_at pattern plen 1 ) 42 {
-            = is_root_catchall T
-        } {}
+        : b is_root_catchall & == ( slice_byte pattern 0 ) 47 == ( slice_byte pattern 1 ) 42
         : Params params ( params_new )
-        ? & ! is_root_catchall ( __match_pattern pattern path params ) {
+        ? && && ! is_root_catchall ( __may_match impl path ) ( __match_pattern pattern path params ) {
             = matched T
             : s rmethod ( string_data . impl method )
             // Dedup.

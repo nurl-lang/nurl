@@ -66,75 +66,75 @@ Traces	[Sampling](specification/trace/sdk.md#sampling)	Fetch InstrumentationScop
 Traces	[Sampling](specification/trace/sdk.md#sampling)	[TraceIdRatioBased sampler implements OpenTelemetry tracestate `th` field](specification/trace/sdk.md#traceidratiobased)	-	it decides as that field's rules ask, and does not write it
 Traces	[Sampling](specification/trace/sdk.md#sampling)	[CompositeSampler and built-in ComposableSamplers](specification/trace/sdk.md#compositesampler)	-
 Traces	[Sampling](specification/trace/sdk.md#sampling)	[Sampler: AlwaysRecord](specification/trace/sdk.md#alwaysrecord)	-
-Baggage		Basic support	-
-Baggage		Use official header name `baggage`	-
-Metrics		The API provides a way to set and get a global default `MeterProvider`.	-
-Metrics		It is possible to create any number of `MeterProvider`s.	-
-Metrics		`MeterProvider` provides a way to get a `Meter`.	-
-Metrics		`get_meter` accepts name, `version` and `schema_url`.	-
+Baggage		Basic support	+	`stdlib/std/baggage.nu`
+Baggage		Use official header name `baggage`	+
+Metrics		The API provides a way to set and get a global default `MeterProvider`.	+	the program has one, by itself
+Metrics		It is possible to create any number of `MeterProvider`s.	-	a program has one
+Metrics		`MeterProvider` provides a way to get a `Meter`.	+	`otel_scope`
+Metrics		`get_meter` accepts name, `version` and `schema_url`.	-	no `schema_url`
 Metrics		`get_meter` accepts `attributes`.	-
-Metrics		When an invalid `name` is specified a working `Meter` implementation is returned as a fallback.	-
-Metrics		The fallback `Meter` `name` property keeps its original invalid value.	-
-Metrics		Associate `Meter` with `InstrumentationScope`.	-
-Metrics		`Counter` instrument is supported.	-
-Metrics		`AsynchronousCounter` instrument is supported.	-
-Metrics		`Histogram` instrument is supported.	-
-Metrics		`AsynchronousGauge` instrument is supported.	-
-Metrics		`Gauge` instrument is supported.	-
-Metrics		`UpDownCounter` instrument is supported.	-
-Metrics		`AsynchronousUpDownCounter` instrument is supported.	-
-Metrics		Instruments have `name`	-
-Metrics		Instruments have kind.	-
-Metrics		Instruments have an optional unit of measure.	-
-Metrics		Instruments have an optional description.	-
-Metrics		A valid instrument MUST be created and warning SHOULD be emitted when multiple instruments are registered under the same `Meter` using the same `name`.	-
-Metrics		Duplicate instrument registration name conflicts are resolved by using the first-seen for the stream name.	-
-Metrics		It is possible to register two instruments with same `name` under different `Meter`s.	-
-Metrics		Instrument names conform to the specified syntax.	-
-Metrics		Instrument units conform to the specified syntax.	-
-Metrics		Instrument descriptions conform to the specified syntax.	-
-Metrics		Instrument supports the advisory ExplicitBucketBoundaries parameter.	-
+Metrics		When an invalid `name` is specified a working `Meter` implementation is returned as a fallback.	+
+Metrics		The fallback `Meter` `name` property keeps its original invalid value.	+
+Metrics		Associate `Meter` with `InstrumentationScope`.	+
+Metrics		`Counter` instrument is supported.	+
+Metrics		`AsynchronousCounter` instrument is supported.	+	`metric_observe_counter`
+Metrics		`Histogram` instrument is supported.	+
+Metrics		`AsynchronousGauge` instrument is supported.	+	`metric_observe_gauge`
+Metrics		`Gauge` instrument is supported.	+
+Metrics		`UpDownCounter` instrument is supported.	+
+Metrics		`AsynchronousUpDownCounter` instrument is supported.	+	`metric_observe_up_down`
+Metrics		Instruments have `name`	+
+Metrics		Instruments have kind.	+
+Metrics		Instruments have an optional unit of measure.	+
+Metrics		Instruments have an optional description.	+
+Metrics		A valid instrument MUST be created and warning SHOULD be emitted when multiple instruments are registered under the same `Meter` using the same `name`.	+
+Metrics		Duplicate instrument registration name conflicts are resolved by using the first-seen for the stream name.	+
+Metrics		It is possible to register two instruments with same `name` under different `Meter`s.	+
+Metrics		Instrument names conform to the specified syntax.	+	one that does not is kept, with a warning
+Metrics		Instrument units conform to the specified syntax.	+
+Metrics		Instrument descriptions conform to the specified syntax.	+
+Metrics		Instrument supports the advisory ExplicitBucketBoundaries parameter.	+	`metric_histogram_with`
 Metrics		Instrument supports the advisory Attributes parameter.	-
 Metrics		Instrument supports the advisory OptIn parameter.	-
-Metrics		Synchronous instruments support Bind to pre-associate attributes.	-
-Metrics		All methods of `MeterProvider` are safe to be called concurrently.	-
-Metrics		All methods of `Meter` are safe to be called concurrently.	-
-Metrics		All methods of any instrument are safe to be called concurrently.	-
-Metrics		`MeterProvider` allows a `Resource` to be specified.	-
-Metrics		A specified `Resource` can be associated with all the produced metrics from any `Meter` from the `MeterProvider`.	-
-Metrics		The supplied `name`, `version` and `schema_url` arguments passed to the `MeterProvider` are used to create an `InstrumentationLibrary` instance stored in the `Meter`.	-
-Metrics		The supplied `name`, `version` and `schema_url` arguments passed to the `MeterProvider` are used to create an `InstrumentationScope` instance stored in the `Meter`.	-
-Metrics		Configuration is managed solely by the `MeterProvider`.	-
-Metrics		The `MeterProvider` provides methods to update the configuration	-
+Metrics		Synchronous instruments support Bind to pre-associate attributes.	+	`metric_bind`
+Metrics		All methods of `MeterProvider` are safe to be called concurrently.	+
+Metrics		All methods of `Meter` are safe to be called concurrently.	+
+Metrics		All methods of any instrument are safe to be called concurrently.	+
+Metrics		`MeterProvider` allows a `Resource` to be specified.	+
+Metrics		A specified `Resource` can be associated with all the produced metrics from any `Meter` from the `MeterProvider`.	+
+Metrics		The supplied `name`, `version` and `schema_url` arguments passed to the `MeterProvider` are used to create an `InstrumentationLibrary` instance stored in the `Meter`.	+	without `schema_url`
+Metrics		The supplied `name`, `version` and `schema_url` arguments passed to the `MeterProvider` are used to create an `InstrumentationScope` instance stored in the `Meter`.	+	without `schema_url`
+Metrics		Configuration is managed solely by the `MeterProvider`.	+
+Metrics		The `MeterProvider` provides methods to update the configuration	-	it holds from the start to the end
 Metrics		The updated configuration applies to all already returned `Meter`s.	-
-Metrics		There is a way to register `View`s with a `MeterProvider`.	-
-Metrics		The `View` instrument selection criteria is as specified.	-
-Metrics		The `View` instrument selection criteria supports wildcards.	-
-Metrics		The `View` instrument selection criteria supports the match-all wildcard.	-
-Metrics		The `View` allows configuring the name, description, attributes keys and aggregation of the resulting metric stream.	-
+Metrics		There is a way to register `View`s with a `MeterProvider`.	+	`OtelConfig.views`
+Metrics		The `View` instrument selection criteria is as specified.	-	by the instrument's name
+Metrics		The `View` instrument selection criteria supports wildcards.	+
+Metrics		The `View` instrument selection criteria supports the match-all wildcard.	+
+Metrics		The `View` allows configuring the name, description, attributes keys and aggregation of the resulting metric stream.	+
 Metrics		The `View` allows configuring excluded attribute keys of resulting metric stream.	-
 Metrics		The `View` allows configuring the exemplar reservoir of resulting metric stream.	-
-Metrics		The SDK allows more than one `View` to be specified per instrument.	-
+Metrics		The SDK allows more than one `View` to be specified per instrument.	-	the first that matches holds
 Metrics		The `MeterProvider` supports configuring `view_matching_mode` to enable composable View matching.	-
-Metrics		The `Drop` aggregation is available.	-
-Metrics		The `Default` aggregation is available.	-
-Metrics		The `Default` aggregation uses the specified aggregation by instrument.	-
-Metrics		The `Sum` aggregation is available.	-
-Metrics		The `LastValue` aggregation is available.	-
-Metrics		The `ExplicitBucketHistogram` aggregation is available.	-
-Metrics		The `ExponentialBucketHistogram` aggregation is available.	-
-Metrics		The metrics Reader implementation supports registering metric Exporters	-
-Metrics		The metrics Reader implementation supports configuring the default aggregation on the basis of instrument kind.	-
-Metrics		The metrics Reader implementation supports configuring the default temporality on the basis of instrument kind.	-
-Metrics		The metrics Exporter has access to the aggregated metrics data (aggregated points, not raw measurements).	-
-Metrics		The metrics Exporter `export` function can not be called concurrently from the same Exporter instance.	-
-Metrics		The metrics Exporter `export` function does not block indefinitely.	-
-Metrics		The metrics Exporter `export` function receives a batch of metrics.	-
-Metrics		The metrics Exporter `export` function returns `Success` or `Failure`.	-
-Metrics		The metrics Exporter provides a `ForceFlush` function.	-
-Metrics		The metrics Exporter `ForceFlush` can inform the caller whether it succeeded, failed or timed out.	-
-Metrics		The metrics Exporter provides a `shutdown` function.	-
-Metrics		The metrics Exporter `shutdown` function do not block indefinitely.	-
+Metrics		The `Drop` aggregation is available.	+
+Metrics		The `Default` aggregation is available.	+
+Metrics		The `Default` aggregation uses the specified aggregation by instrument.	+
+Metrics		The `Sum` aggregation is available.	+	a counter's; a view does not choose it
+Metrics		The `LastValue` aggregation is available.	+	a gauge's; a view does not choose it
+Metrics		The `ExplicitBucketHistogram` aggregation is available.	+
+Metrics		The `ExponentialBucketHistogram` aggregation is available.	+
+Metrics		The metrics Reader implementation supports registering metric Exporters	-	the exporter is the package's own
+Metrics		The metrics Reader implementation supports configuring the default aggregation on the basis of instrument kind.	-	a histogram's, `exponential_histograms`; for the others there are views
+Metrics		The metrics Reader implementation supports configuring the default temporality on the basis of instrument kind.	+	cumulative, delta or low memory
+Metrics		The metrics Exporter has access to the aggregated metrics data (aggregated points, not raw measurements).	+
+Metrics		The metrics Exporter `export` function can not be called concurrently from the same Exporter instance.	+
+Metrics		The metrics Exporter `export` function does not block indefinitely.	+
+Metrics		The metrics Exporter `export` function receives a batch of metrics.	+
+Metrics		The metrics Exporter `export` function returns `Success` or `Failure`.	+
+Metrics		The metrics Exporter provides a `ForceFlush` function.	+	`otel_flush`
+Metrics		The metrics Exporter `ForceFlush` can inform the caller whether it succeeded, failed or timed out.	-	it says whether all was sent
+Metrics		The metrics Exporter provides a `shutdown` function.	+	`otel_shutdown`
+Metrics		The metrics Exporter `shutdown` function do not block indefinitely.	+
 Metrics		The metrics SDK samples `Exemplar`s from measurements.	-
 Metrics		Exemplar sampling can be disabled.	-
 Metrics		The metrics SDK supports SDK-wide exemplar filter configuration	-
@@ -152,29 +152,29 @@ Metrics		The metrics SDK provides an `AlignedHistogramBucketExemplarReservoir` t
 Metrics		A metric Producer accepts an optional metric Filter	-
 Metrics		The metric Reader implementation supports registering metric Filter and passing them  its registered metric Producers	-
 Metrics		The metric SDK's metric Producer implementations uses the metric Filter	-
-Metrics		Metric SDK implements [cardinality limit](./specification/metrics/sdk.md#cardinality-limits)	-
-Metrics		Metric SDK supports configuring cardinality limit at MeterReader level	-
-Metrics		Metric SDK supports configuring cardinality limit per metric (using Views)	-
-Metrics		Metric SDK supports per-timeseries cumulative start timestamps	-
-Metrics		The metric SDK's periodic Reader implementation supports the `maxExportBatchSize` parameter	-
-Logs		LoggerProvider.Get Logger	-
+Metrics		Metric SDK implements [cardinality limit](./specification/metrics/sdk.md#cardinality-limits)	+
+Metrics		Metric SDK supports configuring cardinality limit at MeterReader level	+	`OtelConfig.series_max`
+Metrics		Metric SDK supports configuring cardinality limit per metric (using Views)	+	`OtelView.series_max`
+Metrics		Metric SDK supports per-timeseries cumulative start timestamps	+
+Metrics		The metric SDK's periodic Reader implementation supports the `maxExportBatchSize` parameter	+
+Logs		LoggerProvider.Get Logger	+	`otel_scope`
 Logs		LoggerProvider.Get Logger accepts attributes	-
-Logs		LoggerProvider.Shutdown	-
-Logs		LoggerProvider.ForceFlush	-
-Logs		Logger.Emit(LogRecord)	-
-Logs		Logger.Emit(LogRecord) with Exception parameter	-
-Logs		LogRecord.Set EventName	-
-Logs		Logger.Enabled	-
-Logs		Ergonomic API	-
+Logs		LoggerProvider.Shutdown	+	`otel_shutdown`, and by itself however the program ends
+Logs		LoggerProvider.ForceFlush	+	`otel_flush`
+Logs		Logger.Emit(LogRecord)	+	`log_emit`
+Logs		Logger.Emit(LogRecord) with Exception parameter	N/A	no exceptions
+Logs		LogRecord.Set EventName	+	`LogRecord.event`
+Logs		Logger.Enabled	+	`log_exported`, one answer for all severities
+Logs		Ergonomic API	+	`stdlib/std/log.nu`
 Logs		SimpleLogRecordProcessor	-
-Logs		BatchLogRecordProcessor	-
+Logs		BatchLogRecordProcessor	+
 Logs		Can plug custom LogRecordProcessor	-
 Logs		LogRecordProcessor.Enabled	-
-Logs		OTLP/gRPC exporter	-
-Logs		OTLP/HTTP exporter	-
+Logs		OTLP/gRPC exporter	+
+Logs		OTLP/HTTP exporter	+
 Logs		OTLP File exporter	-
 Logs		Can plug custom LogRecordExporter	-
-Logs		Trace Context Injection	-
+Logs		Trace Context Injection	+
 Resource		Create from Attributes	+
 Resource		Create empty	+
 Resource		[Merge (v2)](specification/resource/sdk.md#merge)	+
@@ -188,8 +188,8 @@ Context Propagation		Set value for Context	+	`fiber_local_set`
 Context Propagation		Attach Context	+	`fiber_local_enter`, `trace_enter`
 Context Propagation		Detach Context	+	when its scope ends
 Context Propagation		Get current Context	-	each value is a `FiberLocal` of its own; there is no object that holds them all
-Context Propagation		Composite Propagator	-
-Context Propagation		Global Propagator	-
+Context Propagation		Composite Propagator	+	`tracecontext` and `baggage`, together or either
+Context Propagation		Global Propagator	+	`trace_propagate`, `baggage_propagate`
 Context Propagation		TraceContext Propagator	+	`stdlib/ext/http_trace.nu`
 Context Propagation		B3 Propagator	-
 Context Propagation		Jaeger Propagator	-
@@ -205,31 +205,31 @@ Environment Variables		OTEL_SDK_DISABLED	+
 Environment Variables		OTEL_RESOURCE_ATTRIBUTES	+
 Environment Variables		OTEL_SERVICE_NAME	+
 Environment Variables		OTEL_LOG_LEVEL	-
-Environment Variables		OTEL_PROPAGATORS	-
+Environment Variables		OTEL_PROPAGATORS	+	`tracecontext`, `baggage` and `none`
 Environment Variables		OTEL_BSP_*	+
-Environment Variables		OTEL_BLRP_*	-
-Environment Variables		OTEL_EXPORTER_OTLP_*	-	all but `CERTIFICATE`, `CLIENT_KEY` and `CLIENT_CERTIFICATE`; of the protocols, `http/protobuf`
+Environment Variables		OTEL_BLRP_*	+
+Environment Variables		OTEL_EXPORTER_OTLP_*	-	all but `CERTIFICATE`, `CLIENT_KEY` and `CLIENT_CERTIFICATE`
 Environment Variables		OTEL_TRACES_EXPORTER	+	`otlp` and `none`
-Environment Variables		OTEL_METRICS_EXPORTER	-
-Environment Variables		OTEL_LOGS_EXPORTER	-
+Environment Variables		OTEL_METRICS_EXPORTER	+	`otlp` and `none`; for Prometheus see `stdlib/ext/prometheus.nu`
+Environment Variables		OTEL_LOGS_EXPORTER	+	`otlp` and `none`
 Environment Variables		OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT	+
 Environment Variables		OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT	+
 Environment Variables		OTEL_SPAN_EVENT_COUNT_LIMIT	+
 Environment Variables		OTEL_SPAN_LINK_COUNT_LIMIT	+
 Environment Variables		OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT	+
 Environment Variables		OTEL_LINK_ATTRIBUTE_COUNT_LIMIT	+
-Environment Variables		OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT	-
-Environment Variables		OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT	-
+Environment Variables		OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT	+
+Environment Variables		OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT	+
 Environment Variables		OTEL_TRACES_SAMPLER	+
 Environment Variables		OTEL_TRACES_SAMPLER_ARG	+
 Environment Variables		OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT	+
 Environment Variables		OTEL_ATTRIBUTE_COUNT_LIMIT	+
-Environment Variables		OTEL_METRIC_EXPORT_INTERVAL	-
-Environment Variables		OTEL_METRIC_EXPORT_TIMEOUT	-
-Environment Variables		OTEL_METRIC_EXPORT_MAX_BATCH_SIZE	-
+Environment Variables		OTEL_METRIC_EXPORT_INTERVAL	+
+Environment Variables		OTEL_METRIC_EXPORT_TIMEOUT	+
+Environment Variables		OTEL_METRIC_EXPORT_MAX_BATCH_SIZE	+
 Environment Variables		OTEL_METRICS_EXEMPLAR_FILTER	-
-Environment Variables		OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE	-
-Environment Variables		OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION	-
+Environment Variables		OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE	+
+Environment Variables		OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION	+
 Environment Variables		OTEL_CONFIG_FILE	-
 Declarative configuration		`Parse` a configuration file	-
 Declarative configuration		The `Parse` operation accepts the configuration YAML file format	-
@@ -250,47 +250,47 @@ Exporters		[Exporter interface](specification/trace/sdk.md#span-exporter)	-
 Exporters		[Exporter interface has `ForceFlush`](specification/trace/sdk.md#forceflush-2)	-
 Exporters		Standard output (logging)	-
 Exporters		In-memory (mock exporter)	-
-Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/gRPC Exporter	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/gRPC Exporter	+
 Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP binary Protobuf Exporter	+
-Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP JSON Protobuf Exporter	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP JSON Protobuf Exporter	+
 Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP gzip Content-Encoding support	+
-Exporters	**[OTLP](specification/protocol/otlp.md)**	Enforces request size limit	+	64 MiB
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Enforces request size limit	+	64 MiB, 4 MiB for gRPC
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Enforces response size limit	+	4 MiB
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Concurrent sending	-	one request at a time
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors retryable responses with backoff	+
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors non-retryable responses	+
-Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors throttling response	+	`Retry-After`, in seconds or as a date
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors throttling response	+	`Retry-After`, in seconds or as a date; `RetryInfo`
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Multi-destination spec compliance	-
 Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceSpans and ScopeSpans	-	in ResourceSpans
-Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceMetrics and ScopeMetrics	-
-Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceLogs and ScopeLogs	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceMetrics and ScopeMetrics	-	in ResourceMetrics
+Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceLogs and ScopeLogs	-	in ResourceLogs
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors the [user agent spec](specification/protocol/exporter.md#user-agent)	+
-Exporters	**[OTLP](specification/protocol/otlp.md)**	[Partial Success](https://github.com/open-telemetry/opentelemetry-proto/blob/main/docs/specification.md#partial-success) messages are handled and logged for OTLP/gRPC	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	[Partial Success](https://github.com/open-telemetry/opentelemetry-proto/blob/main/docs/specification.md#partial-success) messages are handled and logged for OTLP/gRPC	+
 Exporters	**[OTLP](specification/protocol/otlp.md)**	[Partial Success](https://github.com/open-telemetry/opentelemetry-proto/blob/main/docs/specification.md#partial-success-1) messages are handled and logged for OTLP/HTTP	+
-Exporters	**[OTLP](specification/protocol/otlp.md)**	Metric Exporter configurable temporality preference	-
-Exporters	**[OTLP](specification/protocol/otlp.md)**	Metric Exporter configurable default aggregation	-
-Exporters	**Prometheus**	[Metadata Deduplication](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
-Exporters	**Prometheus**	[Name Sanitization](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
-Exporters	**Prometheus**	[UNIT Metadata](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
-Exporters	**Prometheus**	[Unit Suffixes](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
-Exporters	**Prometheus**	[Unit Full Words](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
-Exporters	**Prometheus**	[HELP Metadata](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
-Exporters	**Prometheus**	[TYPE Metadata](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	-
-Exporters	**Prometheus**	[otel_scope_name and otel_scope_version labels on all Metrics](specification/compatibility/prometheus_and_openmetrics.md#instrumentation-scope-1)	-
-Exporters	**Prometheus**	[otel_scope_[attribute] labels on all Metrics](specification/compatibility/prometheus_and_openmetrics.md#instrumentation-scope-1)	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Metric Exporter configurable temporality preference	+
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Metric Exporter configurable default aggregation	+
+Exporters	**Prometheus**	[Metadata Deduplication](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	+
+Exporters	**Prometheus**	[Name Sanitization](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	+
+Exporters	**Prometheus**	[UNIT Metadata](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	+	in OpenMetrics
+Exporters	**Prometheus**	[Unit Suffixes](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	+
+Exporters	**Prometheus**	[Unit Full Words](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	+
+Exporters	**Prometheus**	[HELP Metadata](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	+
+Exporters	**Prometheus**	[TYPE Metadata](specification/compatibility/prometheus_and_openmetrics.md#metric-metadata-1)	+
+Exporters	**Prometheus**	[otel_scope_name and otel_scope_version labels on all Metrics](specification/compatibility/prometheus_and_openmetrics.md#instrumentation-scope-1)	+
+Exporters	**Prometheus**	[otel_scope_[attribute] labels on all Metrics](specification/compatibility/prometheus_and_openmetrics.md#instrumentation-scope-1)	-	a scope has none
 Exporters	**Prometheus**	[otel_scope labels can be disabled](specification/compatibility/prometheus_and_openmetrics.md#instrumentation-scope-1)	-
-Exporters	**Prometheus**	[Gauges become Prometheus Gauges](specification/compatibility/prometheus_and_openmetrics.md#gauges-1)	-
-Exporters	**Prometheus**	[Cumulative Monotonic Sums become Prometheus Counters](specification/compatibility/prometheus_and_openmetrics.md#sums)	-
-Exporters	**Prometheus**	[Prometheus Counters have _total suffix by default](specification/compatibility/prometheus_and_openmetrics.md#sums)	-
+Exporters	**Prometheus**	[Gauges become Prometheus Gauges](specification/compatibility/prometheus_and_openmetrics.md#gauges-1)	+
+Exporters	**Prometheus**	[Cumulative Monotonic Sums become Prometheus Counters](specification/compatibility/prometheus_and_openmetrics.md#sums)	+
+Exporters	**Prometheus**	[Prometheus Counters have _total suffix by default](specification/compatibility/prometheus_and_openmetrics.md#sums)	+
 Exporters	**Prometheus**	[Prometheus Counters _total suffixing can be disabled](specification/compatibility/prometheus_and_openmetrics.md#sums)	-
-Exporters	**Prometheus**	[Cumulative Non-Monotonic Sums become Prometheus Gauges](specification/compatibility/prometheus_and_openmetrics.md#sums)	-
-Exporters	**Prometheus**	[Delta Non-Monotonic Sums become Cumulative Prometheus Counters](specification/compatibility/prometheus_and_openmetrics.md#sums)	-
-Exporters	**Prometheus**	[Cumulative Histograms become Prometheus Histograms](specification/compatibility/prometheus_and_openmetrics.md#histograms-1)	-
-Exporters	**Prometheus**	[Delta Histograms become Cumulative Prometheus Histograms](specification/compatibility/prometheus_and_openmetrics.md#histograms-1)	-
-Exporters	**Prometheus**	[Attributes Keys are Sanitized](specification/compatibility/prometheus_and_openmetrics.md#metric-attributes)	-
-Exporters	**Prometheus**	[Colliding sanitized attribute keys are merged](specification/compatibility/prometheus_and_openmetrics.md#metric-attributes)	-
+Exporters	**Prometheus**	[Cumulative Non-Monotonic Sums become Prometheus Gauges](specification/compatibility/prometheus_and_openmetrics.md#sums)	+
+Exporters	**Prometheus**	[Delta Non-Monotonic Sums become Cumulative Prometheus Counters](specification/compatibility/prometheus_and_openmetrics.md#sums)	N/A	what Prometheus reads is cumulative
+Exporters	**Prometheus**	[Cumulative Histograms become Prometheus Histograms](specification/compatibility/prometheus_and_openmetrics.md#histograms-1)	+
+Exporters	**Prometheus**	[Delta Histograms become Cumulative Prometheus Histograms](specification/compatibility/prometheus_and_openmetrics.md#histograms-1)	N/A	what Prometheus reads is cumulative
+Exporters	**Prometheus**	[Attributes Keys are Sanitized](specification/compatibility/prometheus_and_openmetrics.md#metric-attributes)	+
+Exporters	**Prometheus**	[Colliding sanitized attribute keys are merged](specification/compatibility/prometheus_and_openmetrics.md#metric-attributes)	+
 Exporters	**Prometheus**	[Exemplars for Histograms and Monotonic sums](specification/compatibility/prometheus_and_openmetrics.md#exemplar-conversion)	-
-Exporters	**Prometheus**	[`target_info` metric from Resource](specification/compatibility/prometheus_and_openmetrics.md#resource-attributes-1)	-
+Exporters	**Prometheus**	[`target_info` metric from Resource](specification/compatibility/prometheus_and_openmetrics.md#resource-attributes-1)	+	`prometheus_target`
 SDK Self-Observability	**Span metrics**	[`otel.sdk.span.started`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkspanstarted)	-
 SDK Self-Observability	**Span metrics**	[`otel.sdk.span.live`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkspanlive)	-
 SDK Self-Observability	**Span metrics**	[`otel.sdk.processor.span.queue.size`](https://opentelemetry.io/docs/specs/semconv/otel/sdk-metrics/#metric-otelsdkprocessorspanqueuesize)	-

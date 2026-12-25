@@ -12460,6 +12460,27 @@ void nurl_atomic_i64_store(void *p, long long v) {
     __atomic_store_n((long long*)p, v, __ATOMIC_SEQ_CST);
 #endif
 }
+/* A double kept in a word that several threads change (stdlib/std/metric.nu's
+ * sums, smallest and greatest values). Relaxed: a reader takes each word for
+ * what it is, and no other memory hangs on it. */
+static double nurl__f64_of(long long w) { double x; memcpy(&x, &w, sizeof x); return x; }
+static long long nurl__word_of(double x) { long long w; memcpy(&w, &x, sizeof w); return w; }
+void nurl_atomic_f64_add(void *p, double x) {
+    long long was = __atomic_load_n((long long*)p, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(nurl__f64_of(was) + x), 1,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+void nurl_atomic_f64_min(void *p, double x) {
+    long long was = __atomic_load_n((long long*)p, __ATOMIC_RELAXED);
+    while (x < nurl__f64_of(was) &&
+           !__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(x), 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+void nurl_atomic_f64_max(void *p, double x) {
+    long long was = __atomic_load_n((long long*)p, __ATOMIC_RELAXED);
+    while (x > nurl__f64_of(was) &&
+           !__atomic_compare_exchange_n((long long*)p, &was, nurl__word_of(x), 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+}
+
 /* The `bytes` bytes at `p` will be written soon (core/vec.nu:
  * _vec_prefetch_end). */
 void nurl_prefetch_write(void *p, long long bytes) {
@@ -12574,6 +12595,57 @@ long long nurl_is_inf(double x) { return isinf(x) ? 1 : 0; }
 #  include <unistd.h>      /* getcwd, chdir, setenv, unsetenv */
 #  include <dirent.h>      /* opendir, readdir, closedir */
 #endif
+
+/* The file of the running program, absolute, with its symbolic links
+ * followed where the system does that (env_exe_path in stdlib/ext/env.nu).
+ * On Windows in the code page the rest of the file layer speaks. "" where
+ * there is no such file (wasm, the unikernel) or the system does not say.
+ * Owned. */
+#if defined(__APPLE__)
+#  include <mach-o/dyld.h>  /* _NSGetExecutablePath */
+#elif defined(__FreeBSD__)
+#  include <sys/types.h>
+#  include <sys/sysctl.h>
+#endif
+char *nurl_exe_path(void) {
+    char *r = NULL;
+#if defined(__wasm__) || (defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+#elif defined(__APPLE__)
+    uint32_t n = 0;
+    _NSGetExecutablePath(NULL, &n);  /* says how much room it needs */
+    char *b = (char *)malloc((size_t)n + 1);
+    char *real = b && _NSGetExecutablePath(b, &n) == 0 ? realpath(b, NULL) : NULL;
+    if (real) r = nurl_strdup(real);
+    free(real);
+    free(b);
+#elif defined(__FreeBSD__)
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PATHNAME, -1 };
+    size_t n = 0;
+    if (sysctl(mib, 4, NULL, &n, NULL, 0) == 0 && n > 0) {
+        char *b = (char *)calloc(n + 1, 1);
+        if (b && sysctl(mib, 4, b, &n, NULL, 0) == 0) r = nurl_strdup(b);
+        free(b);
+    }
+#elif defined(_WIN32) || defined(__linux__)
+    /* Neither says how long the path is, only that it did not fit. */
+    for (size_t cap = 512; !r && cap <= 65536; cap *= 2) {
+        char *b = (char *)malloc(cap);
+        if (!b) break;
+#  ifdef _WIN32
+        long long n = (long long)GetModuleFileNameA(NULL, b, (DWORD)cap);
+#  else
+        long long n = (long long)readlink("/proc/self/exe", b, cap);
+#  endif
+        if (n > 0 && (size_t)n < cap) {
+            b[n] = 0;
+            r = nurl_strdup(b);
+        }
+        free(b);
+        if (n <= 0) break;
+    }
+#endif
+    return r ? r : nurl_strdup("");
+}
 
 /* ── Idle SQLite connections (stdlib/ext/sqlite.nu, sqlite_open_pooled) ──
  *
@@ -14223,6 +14295,7 @@ NURL_TLS_FN void nurl_cc_context_end(void) {
 #if defined(__wasm__) || defined(_WIN32) || !defined(__x86_64__) || (defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
 void *nurl_code_alloc(long long n) { (void)n; return 0; }
 long long nurl_code_seal(void *p, long long n) { (void)p; (void)n; return -1; }
+long long nurl_code_open(void *p, long long n) { (void)p; (void)n; return -1; }
 void nurl_code_free(void *p, long long n) { (void)p; (void)n; }
 #else
 #include <sys/mman.h>
@@ -14237,6 +14310,10 @@ long long nurl_code_seal(void *p, long long n) {
     __builtin___clear_cache((char *)p, (char *)p + n);
 #endif
     return 0;
+}
+/* The way back: sealed pages are writable again, and not executable. */
+long long nurl_code_open(void *p, long long n) {
+    return mprotect(p, (size_t)n, PROT_READ | PROT_WRITE) == 0 ? 0 : -1;
 }
 void nurl_code_free(void *p, long long n) { if (p) munmap(p, (size_t)n); }
 #endif

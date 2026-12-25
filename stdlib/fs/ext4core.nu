@@ -164,7 +164,7 @@ $ `stdlib/fs/fserr.nu`
     b csum  // metadata_csum
     b gdtcsum  // gdt_csum (uninit_bg), crc16 over the descriptors
     i seed  // the metadata checksum seed
-    i hashv  // directory hash version, unsigned adjustment included
+    i hashv  // directory hash version, as the superblock names it
     ( Vec i ) hseed  // s_hash_seed, four words
     i first_ino
     i want_extra  // s_want_extra_isize

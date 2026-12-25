@@ -55,11 +55,10 @@ $ `stdlib/core/slice.nu`
 
 & `c` @ nurl_code_free *u p i n → v
 
-// Page permissions for the JIT code arena (PROT_READ|PROT_WRITE = 3,
-// PROT_READ|PROT_EXEC = 5): functions are packed into shared pages, so a
-// page holding sealed code turns writable only while a neighbour is copied
-// in, then executable again.
-& `c` @ mprotect *u addr i len i32 prot → i32
+// The way back from nurl_code_seal: functions are packed into shared pages,
+// so a page holding sealed code turns writable only while a neighbour is
+// copied in, then executable again.
+& `c` @ nurl_code_open *u p i n → i
 
 // NURL_NWASM_PERFMAP=1: a perf JIT map (/tmp/perf-<pid>.map, "start size
 // name" per line), which `perf report` reads to name generated code
@@ -5006,7 +5005,7 @@ unsafe @ __jit_arena_alloc inout InterpImpl it i n → i {
         : i rspan 1073741824
         : *u rv ( nurl_vmem_reserve rspan )
         ? != # i rv 0 {
-            ? == 0 ( mprotect rv 4096 # i32 3 ) {
+            ? == 0 ( nurl_vmem_commit rv 0 4096 ) {
                 : *i rh # *i rv
                 = . rh 0 0
                 = . rh 1 - 0 rspan
@@ -5031,7 +5030,7 @@ unsafe @ __jit_arena_alloc inout InterpImpl it i n → i {
     : i p + . it jit_arena . it jit_arena_used
     = . it jit_arena_used + . it jit_arena_used need
     : i lo ( __jit_pg_lo p )
-    ? != 0 ( mprotect # *u lo - ( __jit_pg_hi + p n ) lo # i32 3 ) { ^ 0 } {}
+    ? != 0 ( nurl_code_open # *u lo - ( __jit_pg_hi + p n ) lo ) { ^ 0 } {}
     ^ p
 }
 
@@ -5074,9 +5073,9 @@ unsafe @ __jit_publish inout InterpImpl it i d i ent → v {
         ? != tgt 0 {
             : i lo ( __jit_pg_lo site )
             : i hi ( __jit_pg_hi + site 4 )
-            ? == 0 ( mprotect # *u lo - hi lo # i32 3 ) {
+            ? == 0 ( nurl_code_open # *u lo - hi lo ) {
                 : b _ok ( __jit_put_rel32 site tgt )
-                : i32 _r ( mprotect # *u lo - hi lo # i32 5 )
+                : i _r ( nurl_code_seal # *u lo - hi lo )
             } {}
         } {}
         = sk ( vec_at [i] . it jit_lnext sk )
@@ -5129,7 +5128,7 @@ unsafe @ __jit_install inout InterpImpl it inout ModuleImpl m inout PFunc pf ( V
         = ck + ck 1
     }
     : i plo ( __jit_pg_lo pa )
-    ? != 0 ( mprotect # *u plo - ( __jit_pg_hi + + pa len 16 ) plo # i32 5 ) { = . pf jit # s -1 ^ v } {}
+    ? != 0 ( nurl_code_seal # *u plo - ( __jit_pg_hi + + pa len 16 ) plo ) { = . pf jit # s -1 ^ v } {}
     ? >= g_perfmap 0 { ( __perfmap_add m fidx9 pa len ) } {}
     ? != 0 g_jitdump {  // decimal byte stream; tools/jitdump.py turns it back into objdump input
         ( nurl_eprint `[jitdump] cs=` ) ( nurl_eprint ( nurl_str_int . pf code_start ) )

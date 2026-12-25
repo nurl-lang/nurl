@@ -75,11 +75,7 @@ $ `stdlib/net/ipv4.nu`
     ( bytes_push_u16_be out # u16 0 )  // checksum placeholder
     ( bytes_push_u16_be out # u16 & id 65535 )
     ( bytes_push_u16_be out # u16 & seq 65535 )
-    : ~ i k 0
-    ~ < k pay_len {
-        ( vec_push [u] out ?? ( vec_get [u] payload + pay_off k ) { T x → x F → # u 0 } )
-        = k + k 1
-    }
+    ( inet_push_range out payload pay_off pay_len )
     : i ck ( inet_checksum out start + 8 pay_len )
     : b _a ( vec_set [u] out + start 2 # u & >> ck 8 255 )
     : b _b ( vec_set [u] out + start 3 # u & ck 255 )

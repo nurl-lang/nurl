@@ -110,20 +110,21 @@ $ `stdlib/hal/mmio.nu`
 // std/async.nu does it.
 & `c` @ nurl_fiber_spawn *u fn *u env → i
 
+// A coroutine that waits for `fd`. `adm` 1 means an accept's waiter, woken
+// to the head of the run queue.
+: Waiter { i fd i wr i coro i adm i prev i next }
+
 : Shim {
     NetStack net
     TcpStack ts
     SockTab st
     ( Vec i ) peer  // cached "ip:port" per fd slot — see nurl_tcp_peer_addr
-    // The waiter registry: who is parked on which fd. Parallel
-    // vectors rather than a vector of structs, because a Vec of
-    // pointers is not a thing here and they are always written
-    // together. `coro` 0 means the slot is free; `adm` 1 means an
-    // accept's waiter, woken to the head of the run queue.
-    ( Vec i ) w_fd
-    ( Vec i ) w_wr
-    ( Vec i ) w_coro
-    ( Vec i ) w_adm
+    // The waiter registry: who is parked on which fd. The waiters of
+    // one fd are a chain, first come first; so are the free places.
+    ( Vec Waiter ) waiters
+    ( Vec i ) w_first  // by fd: the first of its chain, -1 for none
+    ( Vec i ) w_last
+    i w_free  // the first free place, -1 for none
     i has_device
     i dns_ip  // the resolver: dns= cmdline key, else DHCP option 6; 0 = none
     i dns_port  // 53 unless dns=ip:port said otherwise
@@ -165,10 +166,10 @@ unsafe @ __shim → *Shim {
     = . sh ts ( tstack_new . sh net & now 4294967295 )
     = . sh st ( sock_new . sh ts ( __lo_ip ) )
     = . sh peer ( vec_new [i] )
-    = . sh w_fd ( vec_new [i] )
-    = . sh w_wr ( vec_new [i] )
-    = . sh w_coro ( vec_new [i] )
-    = . sh w_adm ( vec_new [i] )
+    = . sh waiters ( vec_new [Waiter] )
+    = . sh w_first ( vec_new [i] )
+    = . sh w_last ( vec_new [i] )
+    = . sh w_free -1
     = . sh has_device have
     // nurl_alloc Z is sizeof-and-malloc, NOT calloc — a recycled block
     // arrives holding the last one's bytes, so every field is written.
@@ -520,52 +521,65 @@ unsafe @ __waiter_add i fd i for_write i admit → i {
     : *Shim sh ( __shim )
     : i me ( nurl_fiber_current )
     ? == me 0 { ^ -1 } {}  // the main context cannot park inside itself
-    : i n ( vec_len [i] . sh w_coro )
-    : ~ i k 0
-    ~ < k n {
-        ? == 0 ?? ( vec_get [i] . sh w_coro k ) { T x → x F → 1 } {
-            : b _a ( vec_set [i] . sh w_fd k fd )
-            : b _b ( vec_set [i] . sh w_wr k for_write )
-            : b _c ( vec_set [i] . sh w_coro k me )
-            : b _d ( vec_set [i] . sh w_adm k admit )
-            ^ k
-        } {}
-        = k + k 1
+    ~ <= ( vec_len [i] . sh w_first ) fd {
+        ( vec_push [i] . sh w_first -1 )
+        ( vec_push [i] . sh w_last -1 )
     }
-    ( vec_push [i] . sh w_fd fd )
-    ( vec_push [i] . sh w_wr for_write )
-    ( vec_push [i] . sh w_coro me )
-    ( vec_push [i] . sh w_adm admit )
-    ^ n
+    : i last ( vec_at [i] . sh w_last fd )
+    : Waiter w @ Waiter { fd for_write me admit last -1 }
+    : ~ i slot . sh w_free
+    ? < slot 0 {
+        = slot ( vec_len [Waiter] . sh waiters )
+        ( vec_push [Waiter] . sh waiters w )
+    } {
+        = . sh w_free . ( vec_at [Waiter] . sh waiters slot ) next
+        ( vec_put [Waiter] . sh waiters slot w )
+    }
+    ? < last 0 { ( vec_put [i] . sh w_first fd slot ) } { ( __waiter_link . sh waiters last slot ) }
+    ( vec_put [i] . sh w_last fd slot )
+    ^ slot
+}
+
+// `next` (-1: nobody) comes after the waiter in place `slot`.
+@ __waiter_link ( Vec Waiter ) all i slot i next → v {
+    : ~ Waiter w ( vec_at [Waiter] all slot )
+    = . w next next
+    ( vec_put [Waiter] all slot w )
 }
 
 unsafe @ __waiter_del i slot → v {
     ? < slot 0 { ^ } {}
     : *Shim sh ( __shim )
-    ? >= slot ( vec_len [i] . sh w_coro ) { ^ } {}
-    : b _ok ( vec_set [i] . sh w_coro slot 0 )
+    : Waiter w ( vec_at [Waiter] . sh waiters slot )
+    ? < . w prev 0 { ( vec_put [i] . sh w_first . w fd . w next ) } { ( __waiter_link . sh waiters . w prev . w next ) }
+    ? < . w next 0 { ( vec_put [i] . sh w_last . w fd . w prev ) } {
+        : ~ Waiter n ( vec_at [Waiter] . sh waiters . w next )
+        = . n prev . w prev
+        ( vec_put [Waiter] . sh waiters . w next n )
+    }
+    ( vec_put [Waiter] . sh waiters slot @ Waiter { 0 0 0 0 -1 . sh w_free } )
+    = . sh w_free slot
 }
 
 // Wake every parked waiter whose fd has become ready. Called after
 // anything that can change readiness — frames delivered, a timer fired,
-// a shutdown. Unparking a coroutine that is not parked is banked as a
-// permit by the runtime, so waking one that is mid-check is harmless.
+// a shutdown — and asks only the waiters of the sockets that it touched
+// (sock_next_stirred). Unparking a coroutine that is not parked is banked
+// as a permit by the runtime, so waking one that is mid-check is harmless.
 unsafe @ __wake_ready → v {
     : *Shim sh ( __shim )
     : i me ( nurl_fiber_current )
-    : i n ( vec_len [i] . sh w_coro )
-    : ~ i k 0
-    ~ < k n {
-        : i coro ?? ( vec_get [i] . sh w_coro k ) { T x → x F → 0 }
-        ? && != coro 0 != coro me {
-            : i fd ?? ( vec_get [i] . sh w_fd k ) { T x → x F → 0 }
-            : i wr ?? ( vec_get [i] . sh w_wr k ) { T x → x F → 0 }
-            ? ( __ready fd wr ) {
-                : i adm ?? ( vec_get [i] . sh w_adm k ) { T x → x F → 0 }
-                ? != adm 0 { ( nurl_bare_unpark_admit coro ) } { : i _w ( nurl_fiber_unpark coro ) }
+    : ~ i fd ( sock_next_stirred . sh st )
+    ~ >= fd 0 {
+        : ~ i k ? < fd ( vec_len [i] . sh w_first ) ( vec_at [i] . sh w_first fd ) -1
+        ~ >= k 0 {
+            : Waiter w ( vec_at [Waiter] . sh waiters k )
+            ? && != . w coro me ( __ready fd . w wr ) {
+                ? != . w adm 0 { ( nurl_bare_unpark_admit . w coro ) } { : i _w ( nurl_fiber_unpark . w coro ) }
             } {}
-        } {}
-        = k + k 1
+            = k . w next
+        }
+        = fd ( sock_next_stirred . sh st )
     }
 }
 
@@ -597,8 +611,9 @@ unsafe @ __drive i now → i {
     : PktBuf w ( sock_take_out st )
     : i n ( pktbuf_count w )
     : ~ i k 0
+    : ( Vec u ) f ( vec_new [u] )
     ~ < k n {
-        : ( Vec u ) f ( vec_new [u] )
+        ( vec_clear [u] f )
         ( pktbuf_copy_to f w k )
         ? ( __frame_is_local f ) {
             : i _r ( sock_rx st f now )
@@ -612,8 +627,8 @@ unsafe @ __drive i now → i {
     // Then in: everything the device has for us.
     ? != . sh has_device 0 {
         : ~ b more T
+        : ( Vec u ) in ( vec_with_cap [u] 2048 )
         ~ more {
-            : ( Vec u ) in ( vec_with_cap [u] 2048 )
             ( vec_set_len [u] in 2048 )
             : i len ( netdev_rx # s ( vec_data [u] in ) 2048 )
             ? > len 0 {
@@ -693,7 +708,9 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
         ^ ? ( __ready fd for_write ) 1 0
     } {}
     : i start ( __ms )
-    : i slot ( __waiter_add fd for_write admit )
+    // (Joined where the wait first blocks: a number that names no socket is
+    // ready at once, and the list has a place for every number below its last.)
+    : ~ i slot -1
     : ~ i rc -1
     : ~ b again T
     ~ again {
@@ -714,6 +731,7 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
                 // wait, so the RTO, and with it the next wait, grew 1.6×
                 // a window: 13 s for a 4 MB send that takes 0.2 s hosted.
                 ? == 0 ( sock_pending_frames ( __tab ) ) {
+                    ? < slot 0 { = slot ( __waiter_add fd for_write admit ) } {}
                     ? >= slot 0 {
                         : i unused ( nurl_bare_park_ms ( __park_ms now timeout_ms start ) )
                     } {

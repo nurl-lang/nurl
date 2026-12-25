@@ -15,70 +15,43 @@
 // from membership on join/leave (hysteresis to damp churn is a follow-up).
 //
 // A Ring is a handle: every copy is the same ring, and its last owner
-// releases it (ring_free is an early release, optional). The *RingPoint
-// pointers ring_owner / ring_owners hand out are the ring's, valid while
-// it lives and is not changed.
+// releases it (ring_free is an early release, optional).
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
-$ `stdlib/std/bytes.nu`
-$ `stdlib/std/sort.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/rcbox.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
+$ `stdlib/std/sort.nu`
 
-@ __ring_cpy ( Vec u ) v → ( Vec u ) {
-    : ( Vec u ) o ( vec_with_cap [u] ( vec_len [u] v ) )
-    ( vec_extend [u] o v )
-    ^ o
-}
-
-@ __ring_veq ( Vec u ) a ( Vec u ) b → b {
-    : i n ( vec_len [u] a )
-    ? != n ( vec_len [u] b ) { ^ F } {}
-    : ~ b e T : ~ i k 0
-    ~ & e < k n {
-        : i x ?? ( vec_get [u] a k ) { T t → # i t F → -1 }
-        : i y ?? ( vec_get [u] b k ) { T t → # i t F → -2 }
-        ? != x y { = e F } {}
-        = k + k 1
-    }
-    ^ e
-}
-
-// FNV-1a 64-bit over a byte vector (wraps in i64 two's complement).
-@ __ring_hash ( Vec u ) data → i {
-    : ~ i h 0xcbf29ce484222325
-    : i n ( vec_len [u] data )
+// FNV-1a 64-bit over bytes (wraps in i64 two's complement), from the state
+// `h` on.
+@ __ring_hash_on i h ( Slice u ) data → i {
+    : ~ i at h
+    : i n ( slice_len [u] data )
     : ~ i k 0
-    ~ < k n {
-        : i bj ?? ( vec_get [u] data k ) { T x → # i x F → 0 }
-        = h ^^ h & bj 255
-        = h * h 0x100000001b3
-        = k + k 1
-    }
-    ^ h
+    ~ < k n { = at * ^^ at # i ( slice_at [u] data k ) 0x100000001b3 = k + k 1 }
+    ^ at
 }
 
-// Distinct ring position for member `pubkey`'s vnode `v`.
-@ __ring_point_hash ( Vec u ) pubkey i v → i {
-    : ( Vec u ) buf ( vec_with_cap [u] + ( vec_len [u] pubkey ) 4 )
-    ( vec_extend [u] buf pubkey )
-    ( bytes_push_u32_be buf # u32 v )
-    : i h ( __ring_hash buf )
-    ^ h
-}
+@ __ring_hash ( Vec u ) data → i { ^ ( __ring_hash_on 0xcbf29ce484222325 ( slice_from_vec [u] data ) ) }
 
 : RingPoint {
     i hash
-    ( Vec u ) owner
+    i member  // its owner's place among the members
 }
 
 : RingImpl {
-    ( Vec RingPoint ) points  // sorted ascending by signed hash
+    ( Vec ( Vec u ) ) members  // their pubkeys
+    ( HashMap ( Vec u ) i ) places  // …and where each is
+    ( Vec RingPoint ) points
+    i settled  // so many points, the first, are in ascending order of hash
 }
 
 // A Ring is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
-// every copy is the same state, and the last owner releases it — the
-// points are values in a Vec, dropped with it.
+// every copy is the same state, and the last owner releases it.
 : Ring { ( Shared RingImpl ) ctl }
 
 @ Ring_share Ring h → Ring { ^ @ Ring { ( shared_clone [RingImpl] . h ctl ) } }
@@ -88,10 +61,7 @@ $ `stdlib/core/rcbox.nu`
 @ __Ring_ptr Ring h → *RingImpl { ^ ( shared_ptr [RingImpl] . h ctl ) }
 
 @ ring_new → Ring {
-    : ( Shared RingImpl ) r__box ( shared_zero [RingImpl] )
-    : *RingImpl r ( shared_ptr [RingImpl] r__box )
-    = . r points ( vec_new [RingPoint] )
-    ^ @ Ring { r__box }
+    ^ @ Ring { ( shared_new [RingImpl] @ RingImpl { ( vec_new [( Vec u )] ) ( map_new [( Vec u ) i] ) ( vec_new [RingPoint] ) 0 } ) }
 }
 
 // Let go of `r` now rather than at the end of its owner's scope.
@@ -102,109 +72,165 @@ $ `stdlib/core/rcbox.nu`
     ^ ( vec_len [RingPoint] . r points )
 }
 
-// Point `idx` in place — the *RingPoint ring_owner / ring_owners hand out.
-@ __ring_at * RingImpl r i idx → s {
-    ^ # s + # i ( vec_data [RingPoint] . r points ) * idx Z RingPoint
+@ __ring_member_hash ( Vec u ) pubkey → i { ^ ( hash_untrusted_bytes ( slice_from_vec [u] pubkey ) ) }
+
+// The place of a member, -1 for a pubkey that is none.
+@ __ring_place * RingImpl r ( Vec u ) pubkey → i {
+    ^ ?? ( map_get [( Vec u ) i] . r places pubkey \ ( Vec u ) k → i { ^ ( __ring_member_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } ) {
+        T at → at
+        F → -1
+    }
 }
 
-@ __ring_sort * RingImpl r → v {
-    ( sort_by [RingPoint] . r points \ RingPoint a RingPoint b → i {
-        : i ha . a hash
-        : i hb . b hash
-        ? < ha hb { ^ - 0 1 } {}
-        ? > ha hb { ^ 1 } {}
-        ^ 0
-    } )
+@ __ring_set_place * RingImpl r ( Vec u ) pubkey i at → v {
+    : ?i _old ( map_set [( Vec u ) i] . r places ( vec_clone [u] pubkey ) at \ ( Vec u ) k → i { ^ ( __ring_member_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } )
 }
 
-// Place a member at `vnodes` points on the ring.
+// Place a member at `vnodes` points on the ring. One that is there already is
+// placed anew.
 @ ring_add_member Ring r__h ( Vec u ) pubkey i vnodes → v {
     : *RingImpl r ( __Ring_ptr r__h )
+    ( ring_remove_member r__h pubkey )
+    : i at ( vec_len [( Vec u )] . r members )
+    ( vec_push [( Vec u )] . r members ( vec_clone [u] pubkey ) )
+    ( __ring_set_place r pubkey at )
+    // Point `v` is the hash of the pubkey and `v` in four bytes.
+    : i head ( __ring_hash pubkey )
     : ~ i v 0
     ~ < v vnodes {
-        ( vec_push [RingPoint] . r points @ RingPoint { ( __ring_point_hash pubkey v ) ( __ring_cpy pubkey ) } )
+        : ( Vec u ) tail ( vec_with_cap [u] 4 )
+        ( bytes_push_u32_be tail # u32 v )
+        ( vec_push [RingPoint] . r points @ RingPoint { ( __ring_hash_on head ( slice_from_vec [u] tail ) ) at } )
         = v + v 1
     }
-    ( __ring_sort r )
 }
 
-// Remove all of a member's points (keys it owned re-home clockwise). The
-// points that stay are compacted to the front in place (still sorted); the
-// member's end up behind them and are cut off.
+@ __ring_sort ( Vec RingPoint ) points → v {
+    ( sort_by [RingPoint] points \ RingPoint a RingPoint b → i { ^ ? < . a hash . b hash -1 ? > . a hash . b hash 1 0 } )
+}
+
+// Bring the points in order: those added since the last lookup are sorted by
+// themselves and merged in, so members that join one after another are sorted
+// once.
+@ __ring_settle * RingImpl r → v {
+    : ( Vec RingPoint ) points . r points
+    : i n ( vec_len [RingPoint] points )
+    : i old . r settled
+    ? == old n { ^ } {}
+    : ( Vec RingPoint ) added ( vec_with_cap [RingPoint] - n old )
+    : ~ i k old
+    ~ < k n { ( vec_push [RingPoint] added ( vec_at [RingPoint] points k ) ) = k + k 1 }
+    ( __ring_sort added )
+    // From the end: each point goes where nothing unread lies.
+    : ~ i left - old 1
+    : ~ i right - - n old 1
+    = k - n 1
+    ~ >= right 0 {
+        ? && >= left 0 > . ( vec_at [RingPoint] points left ) hash . ( vec_at [RingPoint] added right ) hash {
+            ( vec_set [RingPoint] points k ( vec_at [RingPoint] points left ) )
+            = left - left 1
+        } {
+            ( vec_set [RingPoint] points k ( vec_at [RingPoint] added right ) )
+            = right - right 1
+        }
+        = k - k 1
+    }
+    = . r settled n
+}
+
+// Remove all of a member's points (keys it owned re-home clockwise). The last
+// member takes its place.
 @ ring_remove_member Ring r__h ( Vec u ) pubkey → v {
     : *RingImpl r ( __Ring_ptr r__h )
-    : ( Vec RingPoint ) pts . r points
-    : i n ( vec_len [RingPoint] pts )
-    : *RingPoint d ( vec_data [RingPoint] pts )
+    : i gone ( __ring_place r pubkey )
+    ? < gone 0 { ^ } {}
+    ( __ring_settle r )
+    : i last - ( vec_len [( Vec u )] . r members ) 1
+    : ( Vec RingPoint ) points . r points
     : ~ i keep 0
     : ~ i k 0
-    ~ < k n {
-        ? ! ( __ring_veq . . d k owner pubkey ) {
-            ? != keep k { : b _sw ( vec_swap [RingPoint] pts keep k ) } {}
+    ~ < k ( vec_len [RingPoint] points ) {
+        : RingPoint p ( vec_at [RingPoint] points k )
+        ? != . p member gone {
+            ( vec_set [RingPoint] points keep @ RingPoint { . p hash ? == . p member last gone . p member } )
             = keep + keep 1
         } {}
         = k + k 1
     }
-    : b _cut ( vec_truncate [RingPoint] pts keep )
+    : b _cut ( vec_truncate [RingPoint] points keep )
+    = . r settled keep
+    : ?i _place ( map_remove [( Vec u ) i] . r places pubkey \ ( Vec u ) k → i { ^ ( __ring_member_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } )
+    ?? ( vec_pop [( Vec u )] . r members ) {
+        T moved → {
+            ? != gone last {
+                ( __ring_set_place r moved gone )
+                ( vec_set [( Vec u )] . r members gone moved )
+            } {}
+        }
+        F → {}
+    }
 }
 
 // First point index with hash >= kh (binary search), wrapping to 0.
 @ __ring_first_idx * RingImpl r i kh → i {
+    ( __ring_settle r )
     : i n ( vec_len [RingPoint] . r points )
-    : *RingPoint d ( vec_data [RingPoint] . r points )
     : ~ i lo 0
     : ~ i hi n
     ~ < lo hi {
         : i mid + lo / - hi lo 2
-        ? < . . d mid hash kh { = lo + mid 1 } { = hi mid }
+        ? < . ( vec_at [RingPoint] . r points mid ) hash kh { = lo + mid 1 } { = hi mid }
     }
     ^ ? >= lo n 0 lo
 }
 
-// The *RingPoint owning `key` (0 on an empty ring). Borrowed (ring-owned).
-@ ring_owner Ring r__h ( Vec u ) key → s {
-    : *RingImpl r ( __Ring_ptr r__h )
-    : i n ( vec_len [RingPoint] . r points )
-    ? == n 0 { ^ # s 0 } {}
-    : i kh ( __ring_hash key )
-    ^ ( __ring_at r ( __ring_first_idx r kh ) )
-}
-
 // Owner pubkey for `key`, copied (the caller's). None on an empty ring.
 @ ring_owner_pk Ring r__h ( Vec u ) key → ?( Vec u ) {
-    : s pp ( ring_owner r__h key )
-    ? == # i pp 0 { ^ @ ?( Vec u ) { F # ( Vec u ) 0 } } {}
-    : *RingPoint p # *RingPoint pp
-    ^ @ ?( Vec u ) { T ( __ring_cpy . p owner ) }
-}
-
-@ __owners_has ( Vec s ) acc ( Vec u ) pk → b {
-    : i n ( vec_len [s] acc )
-    : ~ b found F : ~ i k 0
-    ~ & ! found < k n {
-        : s pp ?? ( vec_get [s] acc k ) { T x → x F → # s 0 }
-        ? != # i pp 0 { : *RingPoint p # *RingPoint pp ? ( __ring_veq . p owner pk ) { = found T } {} } {}
-        = k + k 1
-    }
-    ^ found
-}
-
-// The replica set for `key`: up to `nrep` DISTINCT owners clockwise from the
-// primary. Returns borrowed *RingPoint pointers (ring-owned) in a Vec that is
-// the caller's.
-@ ring_owners Ring r__h ( Vec u ) key i nrep → ( Vec s ) {
     : *RingImpl r ( __Ring_ptr r__h )
-    : ( Vec s ) out ( vec_new [s] )
+    ^ ?? ( vec_get [RingPoint] . r points ( __ring_first_idx r ( __ring_hash key ) ) ) {
+        T p → @ ?( Vec u ) { T ( vec_clone [u] ( vec_at [( Vec u )] . r members . p member ) ) }
+        F → @ ?( Vec u ) { F }
+    }
+}
+
+// The places of up to `nrep` DISTINCT members clockwise from `key`.
+@ __ring_places * RingImpl r ( Vec u ) key i nrep → ( Vec i ) {
+    : ( Vec i ) out ( vec_new [i] )
     : i n ( vec_len [RingPoint] . r points )
-    ? == n 0 { ^ out } {}
-    : i kh ( __ring_hash key )
-    : i start ( __ring_first_idx r kh )
+    : i start ( __ring_first_idx r ( __ring_hash key ) )
     : ~ i steps 0
-    ~ & < steps n < ( vec_len [s] out ) nrep {
-        : s pp ( __ring_at r % + start steps n )
-        : *RingPoint p # *RingPoint pp
-        ? ! ( __owners_has out . p owner ) { ( vec_push [s] out pp ) } {}
+    ~ && < steps n < ( vec_len [i] out ) nrep {
+        : i at . ( vec_at [RingPoint] . r points % + start steps n ) member
+        : ~ b have F
+        ~ x out { ? == x at { = have T } {} }
+        ? have {} { ( vec_push [i] out at ) }
         = steps + steps 1
     }
     ^ out
+}
+
+// The replica set for `key`: the pubkeys, copied, of up to `nrep` DISTINCT
+// owners clockwise from the primary.
+@ ring_owners Ring r__h ( Vec u ) key i nrep → ( Vec ( Vec u ) ) {
+    : *RingImpl r ( __Ring_ptr r__h )
+    : ( Vec ( Vec u ) ) out ( vec_new [( Vec u )] )
+    : ( Vec i ) places ( __ring_places r key nrep )
+    ~ at places { ( vec_push [( Vec u )] out ( vec_clone [u] ( vec_at [( Vec u )] . r members at ) ) ) }
+    ^ out
+}
+
+// Is `pubkey` in the replica set for `key`? Copies nothing.
+@ ring_is_owner Ring r__h ( Vec u ) key i nrep ( Vec u ) pubkey → b {
+    : *RingImpl r ( __Ring_ptr r__h )
+    : i want ( __ring_place r pubkey )
+    : ~ b found F
+    : ( Vec i ) places ( __ring_places r key nrep )
+    ~ at places { ? == at want { = found T } {} }
+    ^ found
+}
+
+// How many distinct owners the replica set for `key` has.
+@ ring_owner_count Ring r__h ( Vec u ) key i nrep → i {
+    : *RingImpl r ( __Ring_ptr r__h )
+    ^ ( vec_len [i] ( __ring_places r key nrep ) )
 }

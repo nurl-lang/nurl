@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.36.13] — 2026-12-25
+
+Requires NURL 0.106.0.
+
+### Fixed
+
+- The dashboard and the program that runs an analysis task are found on every platform: both looked for the program's own path in `/proc`, which only Linux has (AGORA-1825). anomaly installs on Windows, whose own SQLite it uses (AGORA-1793).
+
 ## [0.36.12] — 2026-12-24
 
 ### Performance

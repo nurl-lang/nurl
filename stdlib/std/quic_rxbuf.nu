@@ -18,8 +18,8 @@
 // Storage is one byte buffer grown to the highest offset seen plus a
 // sorted, merged list of [start,end) ranges. The read position is kept
 // with the buffer: bytes before it are dead and reclaimed when the
-// buffer is compacted (every time the dead prefix exceeds 16 KB), so a
-// long-lived stream does not grow without bound.
+// buffer is compacted (once the dead prefix is 16 KB and a quarter of
+// what waits), so a long-lived stream does not grow without bound.
 
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
@@ -189,12 +189,14 @@ raw : QuicRxBufImpl {
     ^ ( __qrb_bget . r buf - + . r consumed k . r base )
 }
 
-// Drop the dead prefix once it is worth a copy.
+// Drop the dead prefix once it is worth a copy: what stays is moved, so it goes
+// when it is a quarter of that. A byte is moved four times at most then, however
+// full the window is.
 @ __qrb_compact inout QuicRxBufImpl r → v {
     : i dead - . r consumed . r base
-    ? < dead 16384 { ^ } {}
-    : ( Vec u ) keep ( bytes_slice . r buf dead ( vec_len [u] . r buf ) )
-    = . r buf keep
+    : i live - ( vec_len [u] . r buf ) dead
+    ? || < dead 16384 < * 4 dead live { ^ } {}
+    ? <= live 0 { = . r buf ( vec_new [u] ) } { ( bytes_drop_front . r buf dead ) }
     = . r base . r consumed
     // the first range starts at or before consumed by construction;
     // ranges are absolute offsets, nothing to shift.
