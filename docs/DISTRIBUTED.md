@@ -335,8 +335,8 @@ clockwise (the replica set). Removing a member re-homes **only its keys** — th
 consistent-hashing property. FNV-1a/64 hashing, sorted points, binary-search
 lookup.
 
-`ring_new` · `ring_add_member` / `ring_remove_member` · `ring_owner` /
-`ring_owner_pk` · `ring_owners` · `ring_point_count`.
+`ring_new` · `ring_add_member` / `ring_remove_member` · `ring_owner_pk` ·
+`ring_owners` · `ring_is_owner` · `ring_owner_count` · `ring_point_count`.
 
 ### `dist/crdt.nu` — convergent replicated types
 
@@ -347,9 +347,17 @@ replicas converge by exchanging state — no coordination, no consensus.
   value = Σinc − Σdec.
 - **LwwReg** — last-writer-wins register; higher timestamp wins, ties broken
   deterministically by replica id.
-- **OrSet** — observed-remove set; each add carries a unique `(replica, seq)`
-  tag, a remove tombstones observed tags, an element is present iff it has a
-  non-tombstoned add-tag → **a concurrent add wins over a remove**.
+- **OrSet** — observed-remove set of integers; each add carries a unique
+  `(replica, seq)` tag, and the state holds the tags that keep an element
+  present, plus the highest `seq` seen of each replica. A tag that a state has
+  seen and does not hold was removed, so a removal leaves no tombstone and the
+  state is as large as the set, not as its history. A merge keeps a tag the
+  other side has not seen yet → **a concurrent add wins over a remove**. A
+  peer's state is taken at its word: one that claims to have seen a tag and does
+  not hold it has removed it. So exchange sets only with nodes that may also
+  remove from them. A replica that lost its state takes a new id: under the old
+  one it would give out a tag again that others have seen, and no peer need know
+  the last one.
 
 Replicas are integer ids, supplied by `dist/identity` (below).
 
@@ -376,7 +384,9 @@ Turns a CRDT into something that travels: `*_encode` serializes it to an opaque
 byte payload that rides `transport_send` / `transport_broadcast`, and
 `*_merge_bytes` decodes a received payload and merges it into the local replica.
 Because the op is a CRDT merge, repeated anti-entropy exchanges converge.
-`pncounter_encode` / `pncounter_decode` / `pncounter_merge_bytes`, and the
+Equal states have equal encodings. A payload that is cut short, overlong or out
+of order is refused: `*_decode` answers None and `*_merge_bytes` changes
+nothing. `pncounter_encode` / `pncounter_decode` / `pncounter_merge_bytes`, and the
 same for `lww_` and `orset_`.
 
 Broadcasting to the whole group costs O(N) per delta, so a program can scope
@@ -395,7 +405,7 @@ executes at-least-once; its effect is idempotent or leased.**
 
 ### `dist/job.nu` — distributed work dispatch
 
-Submit a task keyed by `k`; `ring_owner(k)` executes it via a registered closure
+Submit a task keyed by `k`; the key's owner on the ring executes it via a registered closure
 handler; the result returns to the submitter over the transport and is recorded
 by `task_id`, so duplicate delivery is harmless. A node that receives a SUBMIT
 for a key it **no longer owns** (the ring changed) **forwards** it to the

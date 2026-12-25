@@ -29,36 +29,21 @@
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
 $ `stdlib/core/rcbox.nu`
-$ `stdlib/core/box.nu`
-
-@ __ls_veq ( Vec u ) a ( Vec u ) b → b {
-    : i n ( vec_len [u] a )
-    ? != n ( vec_len [u] b ) { ^ F } {}
-    : ~ b e T : ~ i k 0
-    ~ & e < k n {
-        : i x ?? ( vec_get [u] a k ) { T t → # i t F → -1 }
-        : i y ?? ( vec_get [u] b k ) { T t → # i t F → -2 }
-        ? != x y { = e F } {}
-        = k + k 1
-    }
-    ^ e
-}
-
-@ __ls_cpy ( Vec u ) v → ( Vec u ) {
-    : ( Vec u ) o ( vec_with_cap [u] ( vec_len [u] v ) )
-    ( vec_extend [u] o v )
-    ^ o
-}
-
-: LeaseEntry {
-    ( Vec u ) key  // resource key
-    i token  // highest epoch admitted for this key
-    ( Vec i ) applied  // idempotency keys (task_ids) already admitted
-}
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
 
 : LeaseTableImpl {
-    ( Vec ( Box LeaseEntry ) ) entries
+    ( HashMap ( Vec u ) i ) places  // of each resource key: where its entries are
+    ( Vec i ) tokens  // by place: the highest epoch admitted for the key
+    ( HashMap LeaseTask b ) applied  // the tasks admitted, each for its key
+}
+
+: LeaseTask {
+    i place
+    i idem  // idempotency key (task_id)
 }
 
 // A LeaseTable is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -72,41 +57,34 @@ $ `stdlib/core/box.nu`
 @ __LeaseTable_ptr LeaseTable h → *LeaseTableImpl { ^ ( shared_ptr [LeaseTableImpl] . h ctl ) }
 
 @ lease_new → LeaseTable {
-    : ( Shared LeaseTableImpl ) t__box ( shared_zero [LeaseTableImpl] )
-    : *LeaseTableImpl t ( shared_ptr [LeaseTableImpl] t__box )
-    = . t entries ( vec_new [( Box LeaseEntry )] )
-    ^ @ LeaseTable { t__box }
+    ^ @ LeaseTable { ( shared_new [LeaseTableImpl] @ LeaseTableImpl { ( map_new [( Vec u ) i] ) ( vec_new [i] ) ( map_new [LeaseTask b] ) } ) }
 }
 
 // Let go of `t` now rather than at the end of its owner's scope.
 @ lease_free sink LeaseTable t → v {}
 
-@ __lease_find * LeaseTableImpl t ( Vec u ) key → s {
-    : i n ( vec_len [( Box LeaseEntry )] . t entries )
-    : ~ s found # s 0
-    : ~ i k 0
-    ~ & == # i found 0 < k n {
-        : s pp # s ( box_ptr [LeaseEntry] ( vec_at [( Box LeaseEntry )] . t entries k ) )
-        ? != # i pp 0 { : *LeaseEntry e # *LeaseEntry pp ? ( __ls_veq . e key key ) { = found pp } {} } {}
-        = k + k 1
-    }
-    ^ found
-}
+@ __lease_hash ( Vec u ) key → i { ^ ( hash_untrusted_bytes ( slice_from_vec [u] key ) ) }
 
-@ __applied_has ( Vec i ) v i idem → b {
-    : i n ( vec_len [i] v )
-    : ~ b has F : ~ i k 0
-    ~ & ! has < k n { ? == ?? ( vec_get [i] v k ) { T x → x F → -1 } idem { = has T } {} = k + k 1 }
-    ^ has
+// The place of `key`, -1 for one never admitted.
+@ __lease_find * LeaseTableImpl t ( Vec u ) key → i {
+    ^ ?? ( map_get [( Vec u ) i] . t places key \ ( Vec u ) k → i { ^ ( __lease_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } ) {
+        T at → at
+        F → -1
+    }
 }
 
 // The current (highest admitted) epoch for a key; 0 if never seen.
 @ lease_token LeaseTable t__h ( Vec u ) key → i {
     : *LeaseTableImpl t ( __LeaseTable_ptr t__h )
-    : s pp ( __lease_find t key )
-    ? == # i pp 0 { ^ 0 } {}
-    : *LeaseEntry e # *LeaseEntry pp
-    ^ . e token
+    ^ ?? ( vec_get [i] . t tokens ( __lease_find t key ) ) { T token → token F → 0 }
+}
+
+// Record that task `idem` was admitted at `place`; F when it was before.
+@ __lease_apply * LeaseTableImpl t i place i idem → b {
+    ^ ?? ( map_set [LeaseTask b] . t applied @ LeaseTask { place idem } T \ LeaseTask k → i { ^ ( hash_untrusted_int ^^ . k idem ( hash_untrusted_int . k place ) ) } \ LeaseTask a LeaseTask b → b { ^ && == . a place . b place == . a idem . b idem } ) {
+        T _ → F
+        F → T
+    }
 }
 
 // Admit a side-effecting execution for (key, epoch) with idempotency key
@@ -118,21 +96,14 @@ $ `stdlib/core/box.nu`
 //   * else record `idem` and admit (T).
 @ lease_admit LeaseTable t__h ( Vec u ) key i epoch i idem → b {
     : *LeaseTableImpl t ( __LeaseTable_ptr t__h )
-    : s pp ( __lease_find t key )
-    ? == # i pp 0 {
-        : ( Box LeaseEntry ) e__b ( box_zero [LeaseEntry] )
-        : *LeaseEntry e # *LeaseEntry ( box_ptr [LeaseEntry] e__b )
-        = . e key ( __ls_cpy key )
-        = . e token epoch
-        = . e applied ( vec_new [i] )
-        ( vec_push [i] . e applied idem )
-        ( vec_push [( Box LeaseEntry )] . t entries e__b )
-        ^ T
+    : i place ( __lease_find t key )
+    ? < place 0 {
+        : i new ( vec_len [i] . t tokens )
+        : ?i _none ( map_set [( Vec u ) i] . t places ( vec_clone [u] key ) new \ ( Vec u ) k → i { ^ ( __lease_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } )
+        ( vec_push [i] . t tokens epoch )
+        ^ ( __lease_apply t new idem )
     } {}
-    : *LeaseEntry e # *LeaseEntry pp
-    ? < epoch . e token { ^ F } {}  // stale epoch — fenced out
-    = . e token epoch  // advance (epoch >= token)
-    ? ( __applied_has . e applied idem ) { ^ F } {}  // duplicate — already ran
-    ( vec_push [i] . e applied idem )
-    ^ T
+    ? < epoch ( vec_at [i] . t tokens place ) { ^ F } {}  // stale epoch — fenced out
+    ( vec_set [i] . t tokens place epoch )  // advance (epoch >= token)
+    ^ ( __lease_apply t place idem )  // F for a duplicate — already ran
 }

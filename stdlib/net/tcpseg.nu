@@ -191,11 +191,7 @@ $ `stdlib/net/ipv4.nu`
         ( vec_push [u] out # u & ? >= wscale 0 wscale 0 255 )
         ( vec_push [u] out # u 0 )  // end-of-options pad to a 4-byte boundary
     } {}
-    : ~ i k 0
-    ~ < k pay_len {
-        ( vec_push [u] out ?? ( vec_get [u] payload + pay_off k ) { T x → x F → # u 0 } )
-        = k + k 1
-    }
+    ( inet_push_range out payload pay_off pay_len )
     : i total + doff pay_len
     : i s ( inet_sum_add ( ip4_pseudo_sum src_ip dst_ip ( ip_proto_tcp ) total ) out start total )
     : i ck ( inet_finish s )

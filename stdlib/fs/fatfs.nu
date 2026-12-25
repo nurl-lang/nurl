@@ -649,16 +649,34 @@ $ `stdlib/core/slice.nu`
 
 // ── positioning and growth ──────────────────────────────────────────
 
-// A cursor parked on entry `idx`, counting from the start of the
-// directory. Re-walking from the beginning is O(n) where remembering
-// the cursor would be O(1) — and a directory is a handful of sectors,
-// while a saved cursor that outlived the directory it pointed into is
-// a class of bug this trades away.
-@ __dp_seek * FatVol v i dirclus i idx → DirPos {
+// A cursor parked on entry `idx`, counting from the start of directory
+// `dirclus`, given the cluster the entry lies in (0 past the end). The
+// fixed root has no clusters: its sector follows from the index.
+@ __dp_park * FatVol v i dirclus i clus i idx → DirPos {
     : ~ DirPos p ( __dp_new v dirclus )
-    : ~ i k 0
-    ~ && < k idx ! . p done { ( __dp_advance v p ) = k + k 1 }
+    ? . p done { ^ p } {}
+    : i sec / idx ( fat_ents_per_sector )
+    ? . p fixed {
+        = . p left - . v root_secs sec
+        = . p lba + . v root_start sec
+        ? <= . p left 0 { = . p done T } {}
+    } {
+        ? <= clus 0 { = . p done T } {
+            = . p clus clus
+            = . p sec_in_clus % sec . v spc
+            = . p lba + ( fat_clus_lba v clus ) . p sec_in_clus
+        }
+    }
+    = . p eidx % idx ( fat_ents_per_sector )
     ^ p
+}
+
+// Which cluster of a directory's chain holds entry `idx`, from 0.
+@ __dp_clus_no * FatVol v i idx → i { ^ / idx * ( fat_ents_per_sector ) . v spc }
+
+// …found from the start of the chain: a step for each cluster before it.
+@ __dp_seek * FatVol v i dirclus i idx → DirPos {
+    ^ ( __dp_park v dirclus ? == dirclus 0 0 ( fat_walk_chain v dirclus ( __dp_clus_no v idx ) ) idx )
 }
 
 // One more zeroed cluster on the end of a directory's chain. The fixed
@@ -720,35 +738,76 @@ $ `stdlib/core/slice.nu`
 
 @ __name11_set ( Vec u ) o i k i c → v { : b _s ( vec_set [u] o k # u & c 255 ) }
 
-// Is this exact 8.3 name already taken in the directory? Two different
-// long names can generate one short name, and a directory holding two
-// identical short entries is one a checker calls corrupt.
-@ __sfn_exists * FatVol v i dirclus ( Vec u ) name11 → b {
+// Hand each short name in the directory to `see`, by where its eleven bytes
+// lie, until it answers T or the directory ends.
+@ __sfn_each * FatVol v i dirclus ( @ b i i ) see → v {
     : ~ DirPos p ( __dp_new v dirclus )
-    : ~ b hit F
     : ~ i guard 0
     ~ && ! . p done < guard 4194304 {
         = guard + guard 1
         : i lba ( __dp_lba p )
         : i off ( __dp_off p )
         : i b0 ( fat_rd8 v lba off )
-        ? < b0 0 { = . p done T } {
-            ? == b0 0 { = . p done T } {
-                : i attr ( __ent_attr v p )
-                ? && != b0 229 != & attr 63 ( fat_attr_lfn ) {
-                    : ~ b same T
-                    : ~ i k 0
-                    ~ < k 11 {
-                        : i c ( fat_rd8 v lba + off k )
-                        ? != c ( fat_vb name11 k ) { = same F = k 11 } { = k + k 1 }
-                    }
-                    ? same { = hit T = . p done T } {}
-                } {}
-                ? ! . p done { ( __dp_advance v p ) } {}
-            }
+        ? <= b0 0 { = . p done T } {
+            ? && && != b0 229 != & ( __ent_attr v p ) 63 ( fat_attr_lfn ) ( see lba off ) { = . p done T } { ( __dp_advance v p ) }
         }
     }
+}
+
+// Is this exact 8.3 name already taken in the directory? Two different
+// long names can generate one short name, and a directory holding two
+// identical short entries is one a checker calls corrupt.
+@ __sfn_exists * FatVol v i dirclus ( Vec u ) name11 → b {
+    : ~ b hit F
+    ( __sfn_each v dirclus \ i lba i off → b {
+        : ~ i k 0
+        ~ && < k 11 == ( fat_rd8 v lba + off k ) ( fat_vb name11 k ) { = k + k 1 }
+        = hit == k 11
+        ^ hit
+    } )
     ^ hit
+}
+
+// Write `base` with the tail `~seq` and `ext` into `out11`. How many digits
+// the tail needs decides how much of the basis survives: `~1` leaves six
+// characters, `~999999` leaves one.
+@ __sfn_tailed ( Vec i ) base ( Vec i ) ext i seq ( Vec u ) out11 → v {
+    : ~ i digits 1
+    : ~ i probe seq
+    ~ >= probe 10 { = digits + digits 1 = probe / probe 10 }
+    : i keep - 7 digits
+    : i take ? > ( vec_len [i] base ) keep keep ( vec_len [i] base )
+    : ~ i j 0
+    ~ < j 11 { ( __name11_set out11 j 32 ) = j + j 1 }
+    = j 0
+    ~ < j take { ( __name11_set out11 j ( vec_at [i] base j ) ) = j + j 1 }
+    ( __name11_set out11 take 126 )  // '~'
+    : ~ i d digits
+    : ~ i rest seq
+    ~ > d 0 {
+        ( __name11_set out11 + take d + % rest 10 48 )
+        = rest / rest 10
+        = d - d 1
+    }
+    = j 0
+    ~ < j ( vec_len [i] ext ) { ( __name11_set out11 + 8 j ( vec_at [i] ext j ) ) = j + j 1 }
+}
+
+// The number of the tail `~seq` in the short name at `lba`/`off`, 0 when it
+// has none.
+@ __sfn_tail * FatVol v i lba i off → i {
+    : ~ i at 7
+    : ~ i seq 0
+    : ~ i unit 1
+    ~ && > at 0 == ( fat_rd8 v lba + off at ) 32 { = at - at 1 }
+    : ~ i c ( fat_rd8 v lba + off at )
+    ~ && && > at 0 >= c 48 <= c 57 {
+        = seq + seq * unit - c 48
+        = unit * unit 10
+        = at - at 1
+        = c ( fat_rd8 v lba + off at )
+    }
+    ^ ? && == c 126 > unit 1 seq 0
 }
 
 // Can this name be stored as a short name with nothing lost? Returns
@@ -843,39 +902,31 @@ $ `stdlib/core/slice.nu`
     }
     ? == ( vec_len [i] base ) 0 { ( vec_push [i] base 95 ) } {}
 
-    : ~ i seq 1
-    : ~ b ok F
-    ~ && ! ok <= seq 999999 {
-        // How many digits the tail needs decides how much of the basis
-        // survives: `~1` leaves six characters, `~999999` leaves one.
-        : ~ i digits 1
-        : ~ i probe seq
-        ~ >= probe 10 { = digits + digits 1 = probe / probe 10 }
-        : i keep - - 8 digits 1
-        : i take ? > ( vec_len [i] base ) keep keep ( vec_len [i] base )
-        : ~ i j 0
-        ~ < j 11 { ( __name11_set out11 j 32 ) = j + j 1 }
-        = j 0
-        ~ < j take {
-            ( __name11_set out11 j ?? ( vec_get [i] base j ) { T x → x F → 95 } )
-            = j + j 1
-        }
-        ( __name11_set out11 take 126 )  // '~'
-        : ~ i d digits
-        : ~ i rest seq
-        ~ > d 0 {
-            ( __name11_set out11 + + take d % rest 10 + 48 0 )
-            = rest / rest 10
-            = d - d 1
-        }
-        = j 0
-        ~ < j ( vec_len [i] ext ) {
-            ( __name11_set out11 + 8 j ?? ( vec_get [i] ext j ) { T x → x F → 95 } )
-            = j + j 1
-        }
-        ? ! ( __sfn_exists v dirclus out11 ) { = ok T } { = seq + seq 1 }
-    }
-    ^ ok
+    // The first number that no name in the directory has with this basis.
+    // One walk collects them: a tail is this basis' when writing it again
+    // gives the same name.
+    : ( Vec i ) taken ( vec_new [i] )
+    ( __sfn_each v dirclus \ i lba i off → b {
+        : i seq ( __sfn_tail v lba off )
+        ? > seq 0 {
+            ( __sfn_tailed base ext seq out11 )
+            : ~ i k 0
+            ~ && < k 11 == ( fat_rd8 v lba + off k ) ( fat_vb out11 k ) { = k + k 1 }
+            ? == k 11 { ( vec_push [i] taken seq ) } {}
+        } {}
+        ^ F
+    } )
+    // Of 1 to m+1, one is free when m are taken.
+    : i m ( vec_len [i] taken )
+    : ( Vec b ) used ( vec_new [b] )
+    : ~ i z 0
+    ~ <= z m { ( vec_push [b] used F ) = z + z 1 }
+    ~ seq taken { ? <= seq + m 1 { : b _s ( vec_set [b] used - seq 1 T ) } {} }
+    : ~ i free 1
+    ~ && <= free m ( vec_at [b] used - free 1 ) { = free + free 1 }
+    ? > free 999999 { ^ F } {}
+    ( __sfn_tailed base ext free out11 )
+    ^ T
 }
 
 // ── writing entries ─────────────────────────────────────────────────
@@ -1730,8 +1781,9 @@ $ `stdlib/core/slice.nu`
 // ── readdir ─────────────────────────────────────────────────────────
 
 // Names, one call at a time, out of a handle opened on a directory.
-// `pos` on the handle is the entry index, so the caller holds the
-// cursor and this file holds none.
+// `pos` on the handle is the entry index, and the handle's chain cursor
+// the cluster it lies in, as for a file: each call goes on where the last
+// one stopped.
 @ fatfs_readdir i h String out → b { ^ >= ( fatfs_readdir_attr h out ) 0 }
 
 // The same, with the entry's attribute byte — which is how a caller
@@ -1744,7 +1796,7 @@ $ `stdlib/core/slice.nu`
     ? == # i f 0 { ^ - 0 1 } {}
     ? ! . f isdir { ^ - 0 1 } {}
 
-    : ~ DirPos p ( __dp_seek v . f first . f pos )
+    : ~ DirPos p ( __dp_park v . f first ( __clus_for v f ( __dp_clus_no v . f pos ) ) . f pos )
     : ( Vec i ) lfn ( vec_new [i] )
     : ( Vec i ) name ( vec_new [i] )
     : ~ i lfn_sum - 0 1

@@ -1964,7 +1964,7 @@ cp packages/nurl-cert/tests/route_handler_kept_in_a_cell.nu packages/nurl-cert/t
 "$C" verify "$NC/route_handler_kept_in_a_cell.cert" --formal "$ROOT/formal" > "$NC/rhk.vout" 2>&1; vrc=$?
 if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && head -1 "$NC/rhk.out" | grep -q "^accepted" \
     && grep -q "(.sink, (.fn \[[0-9]*\] .send))" "$NC/route_handler_kept_in_a_cell.cert/Program.lean" \
-    && grep -q "(.cell (.prod (.vec .int) (.prod (.vec .int) (.fn \[[0-9]*\] .send))))" "$NC/route_handler_kept_in_a_cell.cert/Program.lean" \
+    && grep -q "(.cell (.prod (.vec .int) (.prod (.vec .int) \((.prod .int \)\{0,1\}(.fn \[[0-9]*\] .send))))" "$NC/route_handler_kept_in_a_cell.cert/Program.lean" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if f.get("main")=="conditional" and f.get("__closure_1")=="conditional" else 1)' "$NC/route_handler_kept_in_a_cell.cert/manifest.json"
 then ok "a route's handler kept in the router's cell: closures of class send there and at router_get, main translated (AGORA-1293)"
 else bad "a route's handler kept in the router's cell (AGORA-1293, certify rc $crc, verify rc $vrc)"; head -3 "$NC/rhk.out"; fi

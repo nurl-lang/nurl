@@ -40,6 +40,10 @@ $ `stdlib/ext/crypto.nu`
 $ `stdlib/net/securedgram.nu`
 $ `stdlib/net/relay.nu`
 $ `stdlib/core/rcbox.nu`
+$ `stdlib/core/slice.nu`
+$ `stdlib/std/bytes.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/hash_keyed.nu`
 
 // ── path modes ───────────────────────────────────────────────────
 @ mode_none → i { ^ 0 }
@@ -52,19 +56,6 @@ $ `stdlib/core/rcbox.nu`
     : ( Vec u ) o ( vec_with_cap [u] ( vec_len [u] v ) )
     ( vec_extend [u] o v )
     ^ o
-}
-
-@ __tveq ( Vec u ) a ( Vec u ) b → b {
-    : i n ( vec_len [u] a )
-    ? != n ( vec_len [u] b ) { ^ F } {}
-    : ~ b e T : ~ i k 0
-    ~ & e < k n {
-        : i x ?? ( vec_get [u] a k ) { T t → # i t F → -1 }
-        : i y ?? ( vec_get [u] b k ) { T t → # i t F → -2 }
-        ? != x y { = e F } {}
-        = k + k 1
-    }
-    ^ e
 }
 
 // ── per-peer path state ──────────────────────────────────────────
@@ -121,6 +112,7 @@ $ `stdlib/core/rcbox.nu`
     ? SecureNode node
     ? RelayClient relay
     ( Vec PeerPath ) peers
+    ( HashMap ( Vec u ) i ) places  // where each peer is among them, by pubkey
 }
 
 // A Transport is a handle on its state in an rcbox (stdlib/core/rcbox.nu):
@@ -147,7 +139,7 @@ $ `stdlib/core/rcbox.nu`
 // copy the caller kept would be a second owner the transport's thread
 // crossings refuse (docs/MEMORY.md 6.5). Its drop closes the legs.
 @ transport_open sink ? SecureNode node sink ? RelayClient relay → Transport {
-    ^ @ Transport { ( shared_new [TransportImpl] @ TransportImpl { node relay ( vec_new [PeerPath] ) } ) }
+    ^ @ Transport { ( shared_new [TransportImpl] @ TransportImpl { node relay ( vec_new [PeerPath] ) ( map_new [( Vec u ) i] ) } ) }
 }
 
 // Open over the relay leg alone (no direct UDP path), taking it over.
@@ -166,23 +158,20 @@ $ `stdlib/core/rcbox.nu`
 @ __tp_has_relay ? RelayClient relay → i { ^ ?? relay { T _r → 1 F → 0 } }
 
 // The index of the peer with public key `pk` in `peers`, -1 for none.
-@ __tp_find ( Vec PeerPath ) peers ( Vec u ) pk → i {
-    : i n ( vec_len [PeerPath] peers )
-    : ~ i k 0
-    ~ < k n {
-        ?? ( vec_get [PeerPath] peers k ) {
-            T p → { ? ( __tveq . p pubkey pk ) { ^ k } {} }
-            F → {}
-        }
-        = k + k 1
+@ __tp_hash ( Vec u ) pk → i { ^ ( hash_untrusted_bytes ( slice_from_vec [u] pk ) ) }
+
+@ __tp_find * TransportImpl t ( Vec u ) pk → i {
+    ^ ?? ( map_get [( Vec u ) i] . t places pk \ ( Vec u ) k → i { ^ ( __tp_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } ) {
+        T at → at
+        F → -1
     }
-    ^ -1
 }
 
 // Register a peer; it starts on the relay leg (or none if no relay).
 @ transport_add_peer Transport t__h ( Vec u ) pubkey → v {
     : *TransportImpl t ( __Transport_ptr t__h )
-    ? >= ( __tp_find . t peers pubkey ) 0 { ^ v } {}
+    ? >= ( __tp_find t pubkey ) 0 { ^ v } {}
+    : ?i _none ( map_set [( Vec u ) i] . t places ( vec_clone [u] pubkey ) ( vec_len [PeerPath] . t peers ) \ ( Vec u ) k → i { ^ ( __tp_hash k ) } \ ( Vec u ) a ( Vec u ) b → b { ^ ( bytes_eq a b ) } )
     ( vec_push [PeerPath] . t peers ( peer_path_new pubkey ( __tp_has_relay . t relay ) ) )
 }
 
@@ -204,7 +193,7 @@ $ `stdlib/core/rcbox.nu`
 @ transport_send Transport t__h ( Vec u ) pubkey ( Vec u ) payload → !v NetErr {
     : *TransportImpl t ( __Transport_ptr t__h )
     : i hr ( __tp_has_relay . t relay )
-    : i k ( __tp_find . t peers pubkey )
+    : i k ( __tp_find t pubkey )
     // Unknown peer: no direct path is known (it was never added / no
     // candidate), so reach it over the relay if one is configured. The seam's
     // contract is "address ANY pubkey" — requiring transport_add_peer first
@@ -270,7 +259,7 @@ $ `stdlib/core/rcbox.nu`
         T node → {
             ?? ( securedgram_recv node max ) {
                 T rd → {
-                    : i k ( __tp_find . t peers . rd peer_pubkey )
+                    : i k ( __tp_find t . rd peer_pubkey )
                     ? >= k 0 { : b _u ( vec_update [PeerPath] . t peers k \ inout PeerPath p → v { ( transport_note_direct p ) } ) } {}
                     ^ @ ?TransportMsg { T @ TransportMsg { ( __tcpy . rd peer_pubkey ) ( __tcpy . rd data ) } }
                 }
