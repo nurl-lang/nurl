@@ -74435,7 +74435,9 @@ unsafe @ __jt_reg i cg → s {
         // ends first: `{ : g f … }` released f's env at its `}` — every
         // round, in a loop body — and f was called after it. The new
         // binding is a second name of a closure f still owns. Agora #614.)
-        { ? & & src_owned ! ( mem_clo_deferred syms rhs_val ) >= ( nurl_sym_depth_of syms rhs_val ) ( nurl_sym_depth syms )
+        // (…nor into a `: ~` name, which an `=` may give another closure: it
+        // released this one, and f was called after it.)
+        { ? && && src_owned == 0 ( nurl_sym_len2 syms name `__mutable` ) && ! ( mem_clo_deferred syms rhs_val ) >= ( nurl_sym_depth_of syms rhs_val ) ( nurl_sym_depth syms )
             { = owner ( mem_clo_owner_of syms cg rhs_val ) = owns T
                 ( mem_clo_release_source syms rhs_val ) }
             { ? & src_owned == 1 g_core_live { ( core_second_name syms name ) } {} } } }
