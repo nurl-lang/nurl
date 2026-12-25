@@ -8,13 +8,13 @@ public import A2.HandOverAny
   A2 — the hand-over of any part of an owner's value to the bindings that read
   it, in any program (`A2/HANDOVER_DESIGN.md`, AGORA-1670).
 
-  `A2/HandOverAny.lean` types `= x n` and `= . o f n` for the first field `f`.
+  `A2/HandOverAny.lean` types `= x n`, of a whole owner. This is `= . o f n`.
   A struct of the program's is a nest of pairs, and a part of it stands at a
   path: into the first or the second component, any number of times. Here
 
   - `close_typed`: a struct taken apart, changed inside and put together again
     is the struct, live and whole, whatever was done inside, as long as both
-    components are owned again at the end;
+    components are there again at the end;
   - `partOver_typed`: so a part at any path is given a new value while any
     number of names read its old one. Every reader reads on in the cell, the
     struct owns its new value whole, and a binding that depends on none of the

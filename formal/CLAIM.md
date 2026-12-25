@@ -165,10 +165,13 @@ The claim says nothing about a program that uses one of these forms
   reader's owner cell: of an owner of any type that owns something, whether or
   not it holds views (`A2.HandOver.handOverGive_typed`), and of a field, or a
   field of a field at any depth (`A2.HandOver.partOver_typed`). On some runs
-  only, as in `= o ( f … o … )` where the call may give the owner its own value
-  back, it is typed in a function with no borrowed parameter, no `inout`
-  parameter of a narrower bound and no binding a destructor runs for
-  (`A2.HandOver.condOver_typed`);
+  only, `? c { = o n }`, it is typed in a function with no borrowed parameter,
+  no `inout` parameter of a narrower bound and no binding a destructor runs for,
+  where neither the values nor the readers hold a closure by name
+  (`A2.HandOver.condOver_typed`). Of `= o ( f … o … )`, where the call may give
+  the owner its own value back, that is the hand-over alone: that the call's
+  result, a borrow of `o` on some runs, becomes the new value `n` on the others
+  is not typed;
 - a hand-over out of an `inout` parameter of a `Vec` of views or of a
   library handle;
 - a run-once closure other than one of one capture read once in its body's
