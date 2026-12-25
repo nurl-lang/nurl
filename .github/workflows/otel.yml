@@ -75,7 +75,7 @@ jobs:
       - name: Install the OpenTelemetry Collector 0.167.0
         # The project's own release binary, checksum-verified.
         run: |
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/otelcol.tgz \
+          curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o /tmp/otelcol.tgz \
             https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.167.0/otelcol_0.167.0_linux_amd64.tar.gz
           echo "e8a6ff7207221f7db70772c3eb9fdacee8d90153c8809fb34cfc2bf3037b02b2  /tmp/otelcol.tgz" | sha256sum -c -
           mkdir -p /tmp/otelcol && tar -xzf /tmp/otelcol.tgz -C /tmp/otelcol otelcol
