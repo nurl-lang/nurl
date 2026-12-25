@@ -720,7 +720,9 @@ before the call, or a match's payload bound out of the match (`: ~ T x ??
 r { T v → v … }`). A `: ~` name of a value that cannot be copied, taken from
 a local that owns it outright (a `let`, a `sink` parameter), may be passed
 so: such a call makes it the owner, and the local is moved there
-— reading it afterwards is a use of a moved value. Such a call in
+— reading it afterwards is a use of a moved value. So does a call that is
+handed a field of it (`: ~ Job j a  ( mem_replace [T] . j w x )`): what the
+field owned may leave, and another value stays. Such a call in
 a loop, or in an arm met by a path where the copy took over already,
 takes over again: on every path it is then the owner and the local is
 moved. That holds only while no other move of the local has ended the

@@ -585,7 +585,7 @@ class FnCheck:
         # reads it after the unwind, as after a normal exit (nurlc's
         # g_s_unw_stores): it goes into the summary's `stores`
         self.s_unw_stores = set()
-        self.s_gives = set()     # (capture by pointer, 0): its entry value given away; (…, 1): gone where the body may unwind
+        self.s_gives = set()     # (capture by pointer, 0): its entry value given away; (…, 1): gone where the body may unwind; (…, 2), (`inout` parameter, 3): a part of it may be taken out, may_empty
         self.s_unw_sclos = set()  # ...and the closure bodies it holds there (CodeRabbit on github#2569)
         self.s_consumes = set()
         self.s_twice = set()     # parameters a returned literal names more than once
@@ -2324,18 +2324,20 @@ class FnCheck:
                 return False
         return True
 
-    def param_given(self, st, vid):
+    def param_given(self, st, vid, what=0):
         """Parameter `vid` gives away the value it had on entry: the function
         takes that over. A closure's capture held by pointer may be given
         another before the body ends, so what its binding is left with is read
         off the states at the exits; that it gave away the one it was run with
         - some part of it, not given a new value first (`stale`) - is kept
-        beside it (`gives`, AGORA-1507)."""
+        beside it (`gives`, AGORA-1507).  (`what` 2: it hands a part of it to
+        a function that may take out what that owns, may_empty: a name that
+        only lends the value has to own it first.)"""
         if vid in self.stale_caps:
             # (what it holds may be another capture's by now, `= t a`)
             for _, l in st.vals[vid].held:
                 if stale_of(l) >= 0:
-                    self.s_gives.add((self.pidx[stale_of(l)], 0))
+                    self.s_gives.add((self.pidx[stale_of(l)], what))
         else:
             self.s_consumes.add(self.pidx[vid])
 
@@ -3172,6 +3174,16 @@ class FnCheck:
                 return True
         return False
 
+    def may_empty(self, sm, k, op):
+        """`op` is handed `inout` to a raw function that the walk's tables
+        answer for: may what it owns be taken out of it, another value coming
+        in - mem_replace - which no table says?  Or to a function that hands
+        it on to one."""
+        if not sm.get("derived") and (k, 3) not in map(tuple, sm.get("gives", ())):
+            return False
+        ty = self.ty_of_place((op[1], op[2]))
+        return ty is not None and ty[0] not in VIEW_TYPES and self.T.owning(ty)
+
     def apply_call(self, st, rv, line, dest_vid=None):
         """A call - and whether it moved a `~` loop's element out: one whose
         binding is moved by it, or a part of which it took (AGORA-1073)."""
@@ -3345,15 +3357,20 @@ class FnCheck:
         takes = []
         modes = sm["modes"][base:]
         for k, op in enumerate(ops):
-            if (op is None or op[0] != "v" or k >= len(modes) or modes[k] != "inout"
-                    or not self.releases_in(sm, base + k, op)):
+            if op is None or op[0] != "v" or k >= len(modes) or modes[k] != "inout":
+                continue
+            ends = self.releases_in(sm, base + k, op)
+            if not ends and not self.may_empty(sm, base + k, op):
                 continue
             if op[1] in self.stale_caps:
                 # (a binding a closure's body reached by pointer: that body
                 # says so to whoever makes the closure, `gives`)
-                self.param_given(st, op[1])
+                self.param_given(st, op[1], 0 if ends else 2)
                 continue
-            if op[2]:
+            if not ends and op[1] in self.pidx and self.fn.modes[self.pidx[op[1]]] == "inout":
+                # (...and of a parameter handed on, this function's callers
+                # are told)
+                self.s_gives.add((self.pidx[op[1]], 3))
                 continue
             src = self.takeover_source(st, op[1])
             if src is not None:
@@ -3361,7 +3378,8 @@ class FnCheck:
         for k, op in enumerate(ops):
             if (op is None or op[0] != "v" or k >= len(modes) or modes[k] != "inout" or op[1] in self.pidx
                     or any(vid == op[1] for vid, _ in takes)
-                    or not self.releases_in(sm, base + k, op)):
+                    or not (self.releases_in(sm, base + k, op)
+                            or self.may_empty(sm, base + k, op) and self.nc_local(op[1]))):
                 continue
             av = st.vals.get(op[1])
             if av is None or av.own not in ("L", "O"):
@@ -5380,7 +5398,7 @@ class FnCheck:
                 if op[0] != "v" or op[2] or i >= len(body.params):
                     continue
                 cv = body.vars[body.params[i]]
-                if ((i, 0) in map(tuple, sm.get("gives", ())) if getattr(cv, "byref", False)
+                if (not {(i, 0), (i, 2)}.isdisjoint(map(tuple, sm.get("gives", ()))) if getattr(cv, "byref", False)
                         else getattr(cv, "flagcap", False) and i in sm.get("consumes", ())):
                     src = self.takeover_source(st, op[1])
                     if src is not None:

@@ -886,7 +886,7 @@ $ `stdlib/std/source.nu`
 : i SM_PUTBACK 25  // the parameters it writes back into the slot they were read from (mem_put_back): stored as they are, nothing there released
 : i SM_TWICE 26  // 1: it hands back a literal naming a parameter twice - a lend in part, no return handover (check.py's twice, AGORA-995)
 : i SM_DEEP 28  // (parameter, path, deep tail): a loan the summary keeps on (parameter, path) may be on a place inside that payload, below the cut (cut_tails, dt_*, AGORA-1122)
-: i SM_GIVES 30  // (capture by pointer, 0): the body gives away the value its binding held when it was run; (…, 1): it has given the capture's value away where it may unwind, so a caught panic leaves the binding without one (AGORA-1507)
+: i SM_GIVES 30  // (capture by pointer, 0): the body gives away the value its binding held when it was run; (…, 1): it has given the capture's value away where it may unwind, so a caught panic leaves the binding without one (AGORA-1507); (…, 2), (`inout` parameter, 3): what a part of it owns may be taken out (__sm_may_empty)
 : i SM_RMOVES 29  // (where in the result + 2, `sink` parameter k): k's value is there whole, nothing of it changed since the call, so what it views of its own parts the result views of its own there; (1, k) a return where it is released whole at the function's exit, untouched, and nothing of it is in the result; (0, k) a return where neither holds. eng_rmoves, AGORA-869
 : i SM_HANDKEEPS 27  // the parameters it keeps in memory managed by hand without taking them over (the walk's keeps and handkeeps, not consumed): a caller hands such an argument over, codegen's @.__nurl_sink (AGORA-877)
 : i RES_NONE 0
@@ -22826,13 +22826,17 @@ unsafe @ eng_byte s w i k → i {
 // the exits; that it gave away the one it was run with - some part of it, not
 // given a new value first (LK_STALE) - is kept beside it (SM_GIVES).
 // (What `vid` holds may be another capture's by now, `= t a`: that one's.)
-@ __eng_param_given i st i vid → v {
+@ __eng_param_given i st i vid → v { ( __eng_param_does st vid 0 ) }
+
+// (`what` 2: it hands a part of it to a function that may take out what that owns,
+// __sm_may_empty. A name that only lends the value has to own it first.)
+@ __eng_param_does i st i vid i what → v {
     ? ( fv_byref vid ) {
         : i held ( av_held ( st_av st vid ) )
         : ~ i k 0
         ~ < k ( sq_len held ) {
             : i of ( __stale_of ( he_loan ( sq_at held k ) ) )
-            ? >= of 0 { = g_s_gives ( sq_add g_s_gives ( tp2 ( fv_pidx of ) 0 ) ) } {}
+            ? >= of 0 { = g_s_gives ( sq_add g_s_gives ( tp2 ( fv_pidx of ) what ) ) } {}
             = k + k 1
         }
         ^
@@ -26491,7 +26495,7 @@ unsafe @ eng_byte s w i k → i {
     : i takes ( wv_new )
     ~ < e np {
         : i p ( wv_at places e )
-        ? & & >= p 0 == ( sm_mode f + e ncap ) PM_INOUT ( sm_releases_in f + e ncap p ) { ( eng_inout_lent st f + e ncap p `the closure` line takes ) } {}
+        ? & & >= p 0 == ( sm_mode f + e ncap ) PM_INOUT | ( sm_releases_in f + e ncap p ) ( __sm_may_empty f + e ncap p ) { ( eng_inout_lent st f + e ncap p `the closure` line takes ) } {}
         = e + e 1
     }
     = e 0
@@ -26809,6 +26813,15 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// `op` is handed `inout` to a raw function that the walk's tables answer for: may
+// what it owns be taken out of it, another value coming in - mem_replace - which no
+// table says? Or to a function that hands it on to one.
+@ __sm_may_empty i sm i k i op → b {
+    ? && != ( sm_word sm SM_STATE ) 3 ! ( sm_has sm SM_GIVES ( tp2 k 3 ) ) { ^ F } {}
+    : i ty ( eng_ty_of op )
+    ^ && != ty ET_NONE && ! ( et_is_view ty ) ( et_owning ty )
+}
+
 // (AGORA-1340) Does the callee give its `inout` parameter `k` a new value
 // only of a type with nothing to release - a struct of numbers and views,
 // no destructor - wherever it gives one (its summary's replaces of `k`,
@@ -26887,9 +26900,13 @@ unsafe @ eng_byte s w i k → i {
 // makes the closure: SM_GIVES.)
 @ eng_inout_lent i st i sm i k i op s who i line i takes → v {
     : i vid ( pl_var op )
-    ? ( fv_byref vid ) { ( __eng_param_given st vid ) ^ } {}
-    : i src ? == ( pl_path op ) 0 ( takeover_source st vid ) -1
+    : b ends ( sm_releases_in sm k op )
+    ? ( fv_byref vid ) { ( __eng_param_does st vid ? ends 0 2 ) ^ } {}
+    // (…and of a parameter handed on, this function's callers are told: SM_GIVES 3.)
+    ? && ! ends && >= ( fv_pidx vid ) 0 == ( fp_mode ( fv_pidx vid ) ) PM_INOUT { = g_s_gives ( sq_add g_s_gives ( tp2 ( fv_pidx vid ) 3 ) ) ^ } {}
+    : i src ( takeover_source st vid )
     ? >= src 0 { ( wv_push takes vid ) ( wv_push takes src ) ^ } {}
+    ? && ! ends ! ( __eng_nc_local vid ) { ^ } {}
     : i av ( st_av st vid )
     : ~ i t 0
     ~ < t ( wv_len takes ) { ? == ( wv_at takes t ) vid { ^ } {} = t + t 2 }
@@ -26919,8 +26936,10 @@ unsafe @ eng_byte s w i k → i {
     ? == 0 ( wv_len g_io_took ) { ^ } {}
     : ~ i j 0
     ~ < j n {
-        : i p - ( ec + at j ) 2
-        ? && >= p 0 && < ( ep p 1 ) 0 && >= ( ep p 0 ) 0 > ( ep p 2 ) 0 {
+        : ~ i p - ( ec + at j ) 2
+        // (Of a part, `( mem_replace [T] . j w x )`: the variable's place says.)
+        ~ && >= p 0 >= ( ep p 1 ) 0 { = p ( ep p 1 ) }
+        ? && >= p 0 && >= ( ep p 0 ) 0 > ( ep p 2 ) 0 {
             : ~ i k 0
             ~ < k ( wv_len g_io_took ) {
                 ? == ( wv_at g_io_took k ) ( ep p 0 ) { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#io` ( nurl_str_int - ( ep p 2 ) 1 ) ) `1` ) } {}
@@ -26980,7 +26999,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i k 0
     ~ < k n {
         : i op ( wv_at ops k )
-        ? & & ( op_is_place op ) == ( sm_mode sm k ) PM_INOUT ( sm_releases_in sm k op ) { ( eng_inout_lent st sm k op ( eng_fname name ) line takes ) } {}
+        ? & & ( op_is_place op ) == ( sm_mode sm k ) PM_INOUT | ( sm_releases_in sm k op ) ( __sm_may_empty sm k op ) { ( eng_inout_lent st sm k op ( eng_fname name ) line takes ) } {}
         = k + k 1
     }
     : i mo0 g_call_mo
@@ -29817,7 +29836,7 @@ unsafe @ eng_byte s w i k → i {
         : i takes ( wv_new )
         ~ < i n {
             : i op ( wv_at ops i )
-            ? && && ( op_is_place op ) == ( pl_path op ) 0 ? != 0 & ( efp_flags f i ) 8 ( sm_has f SM_GIVES ( tp2 i 0 ) ) && != 0 & ( efp_flags f i ) CORE_VF_FLAGCAP ( sm_has f SM_CONSUMES i ) {
+            ? && && ( op_is_place op ) == ( pl_path op ) 0 ? != 0 & ( efp_flags f i ) 8 | ( sm_has f SM_GIVES ( tp2 i 0 ) ) ( sm_has f SM_GIVES ( tp2 i 2 ) ) && != 0 & ( efp_flags f i ) CORE_VF_FLAGCAP ( sm_has f SM_CONSUMES i ) {
                 : i vid ( pl_var op )
                 : i src ( takeover_source st vid )
                 ? >= src 0 { ( wv_push takes vid ) ( wv_push takes src ) } {
@@ -54737,7 +54756,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 // Pass the field's address so the callee mutates exactly
                 // that field of the caller's struct in place.
                 : s __io_path ? ( is_ident_tok ( nurl_lex_peek2_type lex ) ) ( nurl_str_cat3 bck_arg_root `.` ( nurl_lex_peek2_val lex ) ) ``
+                : s __io_root ( nurl_str_cat ( nurl_lex_peek_val lex ) `` )
                 = av ( gen_inout_field_addr lex syms cg fname )
+                ( __cursor_inout_takes syms cg __io_root )
                 = at ( nurl_get_last_type )
                 = arg_sx ? != 0 ( nurl_str_len __io_path ) ( nurl_str_cat __io_path `` ) ( nurl_str_cat `*` `` )
                 // (A field that holds storage: one a borrow can be taken from.)
@@ -72626,8 +72647,10 @@ unsafe @ __src_has_raw_ptr s text → b {
 @ __cursor_ask → s {
     : i op ? == 1 g_core_live ( __ct_get CT_OS - g_core_os_n 1 ) -1
     ? < op 2 { ^ ( nurl_str_cat `` `` ) } {}
+    : ~ i p - op 2
+    ~ >= ( __ct_get CT_PL + * p 3 1 ) 0 { = p ( __ct_get CT_PL + * p 3 1 ) }
     = g_ioq_n + g_ioq_n 1
-    ( __ct_set CT_PL + * - op 2 3 2 g_ioq_n )
+    ( __ct_set CT_PL + * p 3 2 g_ioq_n )
     ^ ( nurl_str_cat `@.__nurl_iot.` ( nurl_str_int - g_ioq_n 1 ) )
 }
 
