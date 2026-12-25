@@ -33965,8 +33965,11 @@ unsafe @ eng_byte s w i k → i {
 @ eng_buffers i rt i t i p s pf i k i out → v {
     ? | == t ET_NONE ( et_scalar t ) { ^ } {}
     ? && != p 0 ! ( __pfield_named pf k p ) { ^ } {}
-    // (…nor an Arc's payload, which nothing changes: it is frozen)
-    ? ( et_owns_block t ) { ? ! ( et_flag t ETF_ARC ) { ( wv_push out p ) } {} ^ } {}
+    // (…nor what a handle shares that two threads may use at once: another
+    // thread may read it now, so nothing changes it under a borrow - an Arc's
+    // payload is frozen, a Locked's lent to nobody)
+    ? | ( et_flag t ETF_ARC ) ( et_flag t ETF_TSHARE ) { ^ } {}
+    ? ( et_owns_block t ) { ( wv_push out p ) ^ } {}
     ? >= ( wv_len out ) BUFS_MAX { ( wv_push out p ) ^ } {}
     : i kind ( et_kind t )
     ? | == kind EK_OPT == kind EK_RES {

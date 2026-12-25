@@ -437,20 +437,22 @@ class Types:
         """The buffers a value of this type holds in itself, each by the path
         of its owner: a Vec's, a String's, a Box's, a handle's payload, in a
         field, an option, a variant, however deep. Not one inside an element
-        of another; nor an Arc's payload, which nothing changes: it is
-        frozen. Of those, the ones `named(path)`. An enum that holds itself
+        of another; nor what a handle shares that two threads may use at
+        once, which nothing changes under a borrow (an Arc's payload, a
+        Locked's). Of those, the ones `named(path)`. An enum that holds itself
         has no end, and enums of enums have a buffer for each way through
         them: where a type comes again, and from the BUFS_MAX'th buffer on,
         the place itself stands for all it holds. nurlc's eng_buffers."""
         out = []
-        arcs = getattr(self.prog, "arcs", ())
+        fixed = set(getattr(self.prog, "arcs", ())) | set(getattr(self.prog, "thread_share", ()))
 
         def walk(ty, path, seen):
             if ty is None or self.is_scalar(ty) or (path and not named(path)):
                 return
+            if ty[0] == "named" and ty[1] in fixed:
+                return
             if self.owns_block(ty):
-                if not (ty[0] == "named" and ty[1] in arcs):
-                    out.append(path)
+                out.append(path)
                 return
             if len(out) >= BUFS_MAX:
                 out.append(path)
