@@ -77,6 +77,15 @@ the translated probe `closure_sinks_its_capture_called_once_runs_clean`
 environment (`lent_refused`).
 
 The translation (`__take_scan` in `packages/nurl-cert/src/tolean.nu`, and
-`takeCodeB` / `takeValsOf` in `C/Elab.lean`) gives this form to a closure of
-one capture that is read once, in the body's first statement. The checker
-refuses what it writes for any other run-once closure.
+`takeCodeB` / `takeValsOf` in `C/Elab.lean`) gives this form to a closure
+that gives a capture away in its body's first statement, read nowhere else: a
+later run stops there, before anything else of it.
+
+Of several captures (AGORA-1840) each one given away is an option of its own
+in the environment, a pair of all of them, and the others stay in it as they
+are. The code's first step takes the environment apart (`Stmt.unpair`), each
+such capture out of its option (`take`), and puts the environment together
+again (`assign 0 (pair …)`); then it reads the others out of it, lent. A
+capture taken is declared before that (`Rhs.undef`), so the parts' scopes end
+before the body, and an early return leaves none of them. No rule of A2 is new
+for it. A run-once closure of another form is left out with its reason.

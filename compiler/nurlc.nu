@@ -45012,6 +45012,58 @@ unsafe @ __exit_ahead i lex i syms → b {
     ^ out
 }
 
+// The lines that release the temporaries `words` (`h|cond|type|value`,
+// mem_drop_arg_temps): those that an argument of a call views, `__hand_viewed__`,
+// which are the call's once the argument is made.
+@ __hand_viewed i syms s words → s {
+    : ~ s rest ( nurl_str_cat words `` )
+    : ~ s out ``
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? != 0 ( nurl_str_starts w `h|` ) {
+            : s tail ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
+            : i b1 ( nurl_str_find tail `|` )
+            : s tv ( nurl_str_slice tail + b1 1 - - ( nurl_str_len tail ) b1 1 )
+            : i b2 ( nurl_str_find tv `|` )
+            = out ( nurl_str_cat out ( __hand_value syms ( __unpark_ty ( nurl_str_slice tv 0 b2 ) ) ( nurl_str_slice tv + b2 1 - - ( nurl_str_len tv ) b2 1 ) ( nurl_str_slice tail 0 b1 ) ) )
+        } {}
+    }
+    ^ out
+}
+
+// Argument `ix` of a call of `cn` (`gn`), the value `av` of type `at`, is in hand
+// while the later ones are made, and a way out that one of them takes releases it.
+// `words`: what the call releases of it after the callee is done; `owner`: a raw
+// string's buffer; `own`: where the value is the call's (__hand_own); `lit`: a
+// literal's own fields; `env`: a temporary closure's environment, or, where
+// `takes_env`, that of whatever closure went in; `viewed`: the temporaries it views.
+@ __hand_arg i syms i cg s cn s gn i ix b shadowed s at s av s words s owner s own s lit s env b takes_env s viewed → v {
+    : ~ s hand ( __hand_forgets words )
+    ? ( seq ( nurl_llty at ) `i8*` ) {
+        ? != 0 ( nurl_str_len owner ) { = hand ( nurl_str_cat4 hand `r\t` owner `\n` ) } {}
+    } {
+        ? ( __is_closure_ty at ) {
+            // (A `sink` holds what goes in: the temporary, or a copy.)
+            ? takes_env { = hand ( nurl_str_cat hand ( __hand_fields syms cg ( nurl_str_cat3 at `|1|` av ) `true` ) ) } {
+                ? != 0 ( nurl_str_len env ) { = hand ( nurl_str_cat4 hand `c\t` env `\n` ) } {}
+            }
+        } {
+            // (Handed over, to a `sink` or a callee that keeps it, it is
+            // the call's - a copy of its own where it was lent.)
+            : ~ s cond ( nurl_str_cat own `` )
+            ? && ! ( seq cond `true` ) ! shadowed {
+                : s kept ( nurl_cg_reg cg )
+                : s nk ( mem_arg_not_kept cg cn gn ix F )
+                ( nurl_print `  ` ) ( nurl_print kept ) ( nurl_print ` = xor i1 ` ) ( nurl_print nk ) ( nurl_print `, 1\n` )
+                = cond ? || == 0 ( nurl_str_len cond ) ( seq cond `false` ) kept ( __or_i1 cg cond kept )
+                ? != 0 ( nurl_str_len lit ) { = hand ( nurl_str_cat hand ( __hand_fields syms cg lit nk ) ) } {}
+            } { ? != 0 ( nurl_str_len lit ) { = hand ( nurl_str_cat hand ( __hand_fields syms cg lit `true` ) ) } {} }
+            ? != 0 ( nurl_str_len cond ) { = hand ( nurl_str_cat hand ( __hand_value syms at av cond ) ) } {}
+        }
+    }
+    ( __hand_push ( nurl_str_cat hand ( __hand_viewed syms viewed ) ) )
+}
+
 // The way out taken here releases what is in hand from `from` on, newest first.
 @ __hand_release i from → v {
     : ~ i k - g_hand_n 1
@@ -53053,6 +53105,8 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     : ~ s lend_idx ``
     : ~ s string_transfers ``
     : i origin_result ( origin_new )
+    : i __hand0 g_hand_n
+    : ~ s closure_envs_free ``
     : ~ i posk 0
     : ~ b seen_named F
     ~ != ( nurl_lex_type lex ) TT_RPAREN {
@@ -53092,6 +53146,8 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         : i __ka_ln ( nurl_lex_line lex )
         : i __ka_cl ( nurl_lex_col lex )
         : i __ka_off ( nurl_lex_cur_start lex )
+        ( nurl_sym_def syms `__last_closure_env__` `` )
+        ( __clo_tmp_set `` )
         // (An option or a result literal is told what the callee does with it, as
         // a positional one is: over a binding it lends the binding, or moves it.)
         : i __awn_saved g_agg_wrap_named
@@ -53130,6 +53186,14 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
             ( nurl_sym_def syms `__agg_blk_call__` __ab_call0 )
         } {}
         : s __kw_own ? __kw_lit ( nurl_sym_get syms `__agg_arg_own__` ) ``
+        // (In hand while the later arguments are made, as a positional one is.)
+        : i __xa_t0 ( nurl_str_len owned_temps )
+        : ~ b __xa F
+        : ~ s __xa_own ``
+        ? && && != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RPAREN ( __hand_type ( nurl_get_last_type ) syms ) {
+            = __xa ( __exit_ahead lex syms )
+            ? && __xa ! ( is_ident_tok origin_tt ) { = __xa_own ( __hand_own syms cg origin_tt av ) } {}
+        } {}
         ( nurl_sym_def syms `__agg_arg_sink__` __kws_saved )
         ( nurl_sym_def syms `__agg_arg_call__` __kwc_saved )
         ( nurl_sym_def syms `__agg_arg_own__` __kwo_saved )
@@ -53229,8 +53293,30 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         } {}
         : s __at_p ? != 0 & g_argtmp_set 2 ( nurl_sym_get syms `__argtmp_part__` ) ``
         ? != 0 ( nurl_str_len __at_p ) { = lend_part ( nurl_str_cat3 lend_part ` ` __at_p ) } {}
-
+        // (A temporary closure is this call's, dropped after it, as a positional
+        // one is: given by name out of its place, it was released by nobody.)
+        : ~ s __cle ``
+        ? & != 0 g_auto_drop_strings ( __is_closure_ty at ) {
+            = __cle ( nurl_str_cat ( __clo_temp_owner syms av ) `` )
+            ? == 0 ( nurl_str_len __cle ) { = __cle ( nurl_str_cat ( nurl_sym_get syms `__last_closure_env__` ) `` ) } {}
+            ? != 0 ( nurl_str_len __cle ) {
+                = closure_envs_free ( nurl_str_cat3 closure_envs_free ? == 0 ( nurl_str_len closure_envs_free ) `` ` ` __cle )
+                : s __clj ( mem_journal_push_cloenv cg __cle )
+                = owned_temps ? == 0 ( nurl_str_len owned_temps ) __clj ( nurl_str_cat3 owned_temps ` ` __clj )
+            } {}
+        } {}
+        ( nurl_sym_def syms `__last_closure_env__` `` )
+        ( __clo_tmp_set `` )
+        : s __hv ( nurl_str_cat ( nurl_sym_get syms `__hand_viewed__` ) `` )
+        ( nurl_sym_def syms `__hand_viewed__` `` )
+        : s __hw ( nurl_str_slice owned_temps __xa_t0 - ( nurl_str_len owned_temps ) __xa_t0 )
+        ? __xa { ( __hand_arg syms cg fname fname slot F at av __hw argument_owner __xa_own __kw_own __cle F __hv ) } {
+            ? && && != 0 g_auto_drop_strings != 0 ( nurl_str_len __hv ) != ( nurl_lex_type lex ) TT_RPAREN {
+                ? ( __exit_ahead lex syms ) { ( __hand_push ( nurl_str_cat ( __hand_forgets __hw ) ( __hand_viewed syms __hv ) ) ) } {}
+            } {}
+        }
     }
+    = g_hand_n __hand0
     ( expect lex TT_RPAREN )
     ? == 1 g_core_live { ( core_kw_note __ck_h __ck_slots ) } {}
     ( mem_emit_string_arg_transfers cg string_transfers )
@@ -53252,7 +53338,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     ? ( seq rlt `void` )
     { ( nurl_print `  call void @` ) ( nurl_print ( llvm_source_fn fname ) )
         ( nurl_print `(` ) ( nurl_print argstr ) ( nurl_print `)` ) ( emit_dbg_eol )
-        ( mem_drop_arg_temps syms cg owned_temps )
+        ( mem_drop_arg_temps syms cg owned_temps ) ( mem_drop_closure_temps closure_envs_free )
         ( nurl_set_last_type `void` )
         ^ ( nurl_str_cat `undef` `` ) }
     {}
@@ -53265,7 +53351,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
     ( mem_capture_hown syms cg fname `` rlt )
     ( mem_raw_lendback syms cg fname raw_lends res rlt )
     = res ( mem_own_lendback syms cg fname res rlt lend_one lend_part lend_idx )
-    ( mem_drop_arg_temps syms cg owned_temps )
+    ( mem_drop_arg_temps syms cg owned_temps ) ( mem_drop_closure_temps closure_envs_free )
     ( nurl_set_last_type rlt )
     ^ res
 }
@@ -58798,31 +58884,19 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ( nurl_str_cat rest_argstr ( nurl_str_cat4 `, ` __atl ` ` __dl_val ) )
         }
         ? & < arg_idx 62 ( __mx_scalar_ty at ) { = __mx_sc | __mx_sc << 1 arg_idx } {}
+        // (A view is no owner, and what it looks into is in hand all the same:
+        // left behind by a later argument's `\` or `^`, it stood in the journal
+        // by a slot of a frame that was gone, and was released by nobody.)
+        : s __hv ( nurl_str_cat ( nurl_sym_get syms `__hand_viewed__` ) `` )
+        ( nurl_sym_def syms `__hand_viewed__` `` )
+        ? && && && ! __xa != 0 g_auto_drop_strings != 0 ( nurl_str_len __hv ) != ( nurl_lex_type lex ) TT_RPAREN {
+            ? ( __exit_ahead lex syms ) {
+                ( __hand_push ( nurl_str_cat ( __hand_forgets ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) ) ( __hand_viewed syms __hv ) ) )
+            } {}
+        } {}
         ? && __xa ! is_inout_arg {
-            : ~ s hand ( __hand_forgets ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) )
-            ? ( seq ( nurl_llty at ) `i8*` ) {
-                ? != 0 ( nurl_str_len argument_owner ) { = hand ( nurl_str_cat4 hand `r\t` argument_owner `\n` ) } {}
-            } {
-                ? ( __is_closure_ty at ) {
-                    // (A `sink` holds what goes in: the temporary, or a copy.)
-                    ? __clo_sink { = hand ( nurl_str_cat hand ( __hand_fields syms cg ( nurl_str_cat3 at `|1|` av ) `true` ) ) } {
-                        ? != 0 ( nurl_str_len __xa_env ) { = hand ( nurl_str_cat4 hand `c\t` __xa_env `\n` ) } {}
-                    }
-                } {
-                    // (Handed over, to a `sink` or a callee that keeps it, it is
-                    // the call's - a copy of its own where it was lent.)
-                    : ~ s cond __xa_own
-                    ? && ! ( seq cond `true` ) ! __callee_shadowed {
-                        : s kept ( nurl_cg_reg cg )
-                        : s nk ( mem_arg_not_kept cg call_name fname arg_idx F )
-                        ( nurl_print `  ` ) ( nurl_print kept ) ( nurl_print ` = xor i1 ` ) ( nurl_print nk ) ( nurl_print `, 1\n` )
-                        = cond ? || == 0 ( nurl_str_len cond ) ( seq cond `false` ) kept ( __or_i1 cg cond kept )
-                        ? != 0 ( nurl_str_len arg_lit_own ) { = hand ( nurl_str_cat hand ( __hand_fields syms cg arg_lit_own nk ) ) } {}
-                    } { ? != 0 ( nurl_str_len arg_lit_own ) { = hand ( nurl_str_cat hand ( __hand_fields syms cg arg_lit_own `true` ) ) } {} }
-                    ? != 0 ( nurl_str_len cond ) { = hand ( nurl_str_cat hand ( __hand_value syms at av cond ) ) } {}
-                }
-            }
-            ( __hand_push hand )
+            ( __hand_arg syms cg call_name fname arg_idx __callee_shadowed at av
+            ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) argument_owner __xa_own arg_lit_own __xa_env __clo_sink __hv )
         } {}
         = arg_idx + arg_idx 1
     }
@@ -72329,11 +72403,13 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         ( __ret_borrows_no_arg syms call_name arg_idx )
         ? | ( __ret_holds_no_address __crt ) __dt_fresh {
             : s __dtw ( nurl_str_cat __dtmp `` )
+            // (A later argument may leave the function: nobody has them then.)
+            ( nurl_sym_def syms `__hand_viewed__` ( nurl_str_cat __dtw `` ) )
             : s __dti ( nurl_sym_get syms `__deferred_ids__` )
             : ~ s __dtl ``
             // (A closure's parameters are always borrowed, gen_closure_expr.)
             ? | shadowed ( mem_consumer_arg_drop_safe syms call_name arg_idx ) {
-                = owned ? == 0 ( nurl_str_len owned ) ( nurl_str_cat __dtw `` ) ( nurl_str_cat3 owned ` ` __dtw )
+                = owned ( __words_join owned ( mem_journal_deferred cg __dtw ) )
                 ( mem_view_temps_eaten __dti `1` )
             } {
                 // A callee not compiled yet, or one that may keep it: its
@@ -72342,7 +72418,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                 : s __dtk ( nurl_cg_reg cg )
                 ( emit_sink_flag_load ( mem_argdrop_flag call_name fname arg_idx ) __dtk )
                 : s __dtg ( mem_gate_drop_words cg __dtw __dtk )
-                = owned ? == 0 ( nurl_str_len owned ) ( nurl_str_cat __dtg `` ) ( nurl_str_cat3 owned ` ` __dtg )
+                = owned ( __words_join owned ( mem_journal_deferred cg __dtg ) )
                 ( mem_view_temps_eaten __dti ( nurl_str_cat3 call_name ` ` ( nurl_str_int arg_idx ) ) )
                 // (…but where this one hands its argument back: then it is the
                 // call further out that uses it. AGORA-1833.)
@@ -74450,6 +74526,34 @@ unsafe @ __jt_reg i cg → s {
     ( nurl_print `  call void @nurl_journal_push_drop2(ptr ` ) ( nurl_print js ) ( nurl_print `, ptr ` )
     ( nurl_print jf ) ( nurl_print `, ptr ` ) ( nurl_print fnv ) ( nurl_print `)\n` )
     ^ ( nurl_str_cat `j|` js )
+}
+
+// The temporaries `words` (`h|cond|type|value`, mem_drop_arg_temps) that an
+// inner call left for this one, as its result views them (`( f ( string_data
+// ( mk ) ) )`), are the caller's while the later arguments and this callee
+// run, as an argument of its own is: the inner call's registration of each
+// ended when it returned, and a panic here left it to nobody (AGORA-1867).
+// Each is journaled for this call; the words, each after the one that ends
+// its registration.
+@ mem_journal_deferred i cg s words → s {
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat words `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ( nurl_str_starts w `h|` ) {
+            : s tail ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
+            : i b1 ( nurl_str_find tail `|` )
+            : s c ( nurl_str_slice tail 0 b1 )
+            : s tv ( nurl_str_slice tail + b1 1 - - ( nurl_str_len tail ) b1 1 )
+            : i b2 ( nurl_str_find tv `|` )
+            : s ty ( __unpark_ty ( nurl_str_slice tv 0 b2 ) )
+            : s v ( nurl_str_slice tv + b2 1 - - ( nurl_str_len tv ) b2 1 )
+            : s fnv ? ( __is_handle_ty ty ) ( __hjdrop_fn ty ) ( __jthunk_of ty )
+            ? != 0 ( nurl_str_len fnv ) { = out ( __words_join out ( mem_journal_push_temp_fn cg ty v c fnv ) ) } {}
+        } {}
+        = out ( __words_join out w )
+    }
+    ^ out
 }
 
 // A temporary closure's env (an argument's: the literal, or a call's

@@ -1537,12 +1537,81 @@ $ `tv_core.nu`
         ( ll_map_del . meta kept ( string_data sk ) )
     } {}
     ? == ( map_len [String i] . meta moved_to ) 0 { ^ } {}
+    // (…and where its own last value went, AGORA-1867)
+    : String own ( string_new )
+    ( string_push_int own si )
+    ( ll_map_del . meta moved_to ( string_data own ) )
     : ( Vec String ) ks ( map_keys [String i] . meta moved_to )
     : i n ( vec_len [String] ks )
     : ~ i k 0
     ~ < k n {
         : s ky ( string_data ( vec_at [String] ks k ) )
         ? == ( ll_map_get . meta moved_to ky ) si { ( ll_map_del . meta moved_to ky ) } {}
+        = k + k 1
+    }
+}
+
+// Does an instruction hand on an address that one of its operands holds:
+// anything but what reads memory, calls, or compares. By its opcode, the word
+// the line starts with: an operand may be named `%load`.
+@ __tv_passes_address s rhs → b {
+    : ( Vec String ) ow ( __tv_operands rhs )
+    ? == 0 ( vec_len [String] ow ) { ^ F } {}
+    : s op ( string_data ( vec_at [String] ow 0 ) )
+    : ~ i k 0
+    : ( Vec s ) ends ( vec_new [s] )
+    ( vec_push [s] ends `load` ) ( vec_push [s] ends `call` ) ( vec_push [s] ends `invoke` )
+    ( vec_push [s] ends `tail` ) ( vec_push [s] ends `musttail` ) ( vec_push [s] ends `notail` )
+    ( vec_push [s] ends `icmp` ) ( vec_push [s] ends `fcmp` ) ( vec_push [s] ends `alloca` )
+    ~ < k ( vec_len [s] ends ) {
+        ? != 0 ( nurl_str_eq op ( vec_at [s] ends k ) ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// A store into a part of a slot (`store i8* null, ptr %field`, `%field` a
+// `getelementptr` into it), or a call handed its address, may change what the
+// memory holds: it is no longer the value of the register that the slot's own
+// value moved into (__tv_reload), nor any that is known: the link is -2, and a
+// read of the slot has no answer. The address may come by any way that keeps it
+// in registers, a `select` or a `phi` of two too: every slot that an operand can
+// be derived from counts. The journal's calls only register an address.
+@ __tv_moved_touched TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx s ls → v {
+    : LlCall jc ( ll_parse_call ls )
+    ? && && . jc is_call . jc has_callee ( string_starts_with . jc callee `@nurl_journal_` ) { ^ } {}
+    : ( Vec String ) work ( vec_new [String] )
+    : ( HashMap String i ) seen ( map_new [String i] )
+    ( __tv_regs_into ls seen work )
+    : ~ i k 0
+    ~ < k ( vec_len [String] work ) {
+        : String w ( string_clone ( vec_at [String] work k ) )
+        : i si ( ll_map_get slot_idx ( string_data w ) )
+        ? >= si 0 {
+            : String sk ( string_new )
+            ( string_push_int sk si )
+            ? >= ( ll_map_get . meta moved_to ( string_data sk ) ) 0 { ( ll_map_set . meta moved_to ( string_data sk ) -2 ) } {}
+        } {
+            : i di ( ll_map_get . pi def_idx ( string_data w ) )
+            ? >= di 0 {
+                : String rhs ( string_clone ( vec_at [String] . pi def_rhs di ) )
+                ? ( __tv_passes_address ( string_data rhs ) ) { ( __tv_regs_into ( string_data rhs ) seen work ) } {}
+            } {}
+        }
+        = k + k 1
+    }
+}
+
+// The registers a line names, each once, after those already in `work`.
+@ __tv_regs_into s ls ( HashMap String i ) seen ( Vec String ) work → v {
+    : ( Vec String ) ow ( __tv_operands ls )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ow ) {
+        : String w ( string_clone ( vec_at [String] ow k ) )
+        ? && ( ll_is_reg ( string_data w ) ) ! ( ll_map_has seen ( string_data w ) ) {
+            ( ll_map_set seen ( string_data w ) 1 )
+            ( vec_push [String] work w )
+        } {}
         = k + k 1
     }
 }
@@ -1563,6 +1632,27 @@ $ `tv_core.nu`
     : String vk ( string_new )
     ( string_push_int vk vs )
     ( ll_map_set . meta moved_to ( string_data vk ) si )
+}
+
+// (AGORA-1867) `%r = load T, %slot` of a slot whose flag is down and whose
+// value a register holds (`moved_to`, set where the load that moved it out
+// was read): nurlc moves a binding into a call's argument first, its flag
+// down, and still reads the binding's slot for a later argument and for the
+// call (`( blank c ( full c ) )`). The memory holds the same value: `r` is one
+// more name of the register's, read there. F where no register holds it.
+@ __tv_reload inout TvAbs abs ( Vec TvOp ) ops TvMeta meta ( HashMap String i ) vslot_map inout i total_slots i si s r → b {
+    : i v ( __tv_moved_slot abs meta si )
+    ? | == v si < ( tv_ss_grp abs v ) 0 { ^ F } {}
+    : i vr ( __tv_get_vslot vslot_map total_slots r abs )
+    ? == vr v { ^ F } {}
+    : TvOp rop @ TvOp { OP_READ v 0 }
+    ? ! ( tv_step_abs abs rop ) { ^ F } {}
+    ( vec_push [TvOp] ops rop )
+    : TvOp cop @ TvOp { OP_COPY vr v }
+    ? ! ( tv_step_abs abs cop ) { ^ F } {}
+    ( vec_push [TvOp] ops cop )
+    ( ll_map_set . meta reg_slot r vr )
+    ^ T
 }
 
 // (AGORA-1280) Does the call `d` (a definition's right-hand side) hand back
@@ -1964,20 +2054,136 @@ $ `tv_core.nu`
     ^ F
 }
 
-// (AGORA-1637) Does the function call through a value: a line with a call
-// that names no function (`call i64 %r19(…)`)?
-@ __tv_calls_value TvPtrInfo pi → b {
-    : i nl ( vec_len [String] . pi all_lines )
+// (AGORA-1637, AGORA-1840) A call through a value (`call i64 %r19(…)`, no
+// function named), line `li` of `lines`: each owned value it is handed is marked
+// so in `abs` (`hv`). An argument the walk follows is its own value, there or
+// released. One it does not (raw text) is what the slot it was loaded out of
+// still holds, where the block loads it and gives the slot nothing after that.
+// No summary says what such a callee does with them. Each slot is `noted` with
+// `pos`, how many of the block's ops come before the call.
+@ __tv_hand_to_value inout TvAbs abs ( HashMap String i ) reg_slot ( Vec String ) slot_names ( Vec String ) lines i li i pos ( Vec i ) noted → v {
+    : s l ( string_data ( vec_at [String] lines li ) )
+    : i c ( nurl_str_find l `call ` )
+    ? | < c 0 >= ( nurl_str_find l ` @` ) 0 { ^ } {}
+    // (its arguments: past the callee's own register and its `(`)
+    : ( Slice u ) t ( slice_of_str l )
+    : ~ i a c
+    ~ & < a ( slice_len [u] t ) ! & == ( slice_byte t a ) 40 ( __tv_after_reg t a ) { = a + a 1 }
+    : ( Vec String ) args ( vec_new [String] )
+    ( __tv_regs_from t a args )
     : ~ i k 0
-    ~ < k nl {
-        : s l ( string_data ( vec_at [String] . pi all_lines k ) )
-        ? & >= ( nurl_str_find l `call ` ) 0 < ( nurl_str_find l ` @` ) 0 { ^ T } {}
+    ~ < k ( vec_len [String] args ) {
+        : s r ( string_data ( vec_at [String] args k ) )
+        : ~ i sl ( ll_map_get reg_slot r )
+        ? < sl 0 { = sl ( __tv_loaded_from slot_names lines li r ) } {}
+        ? & >= sl 0 < sl ( vec_len [i] . abs sk ) {
+            ( tv_abs_hand abs sl )
+            ( vec_push [i] noted pos )
+            ( vec_push [i] noted sl )
+        } {}
         = k + k 1
     }
-    ^ F
 }
 
-// (AGORA-1637) Is `reg` a parameter of `f` that is raw text (`i8*`)?
+// The marks of the calls noted (`__tv_hand_to_value`) with `pos` ops before them.
+@ __tv_hand_noted inout TvAbs abs ( Vec i ) noted i pos → v {
+    : ~ i k 0
+    ~ < + k 1 ( vec_len [i] noted ) {
+        ? & == ( vec_at [i] noted k ) pos < ( vec_at [i] noted + k 1 ) ( vec_len [i] . abs sk ) { ( tv_abs_hand abs ( vec_at [i] noted + k 1 ) ) } {}
+        = k + k 2
+    }
+}
+
+// The slot that register `r` was loaded out of above line `li` of its block, if
+// nothing was stored there since; -1 where that is not so.
+@ __tv_loaded_from ( Vec String ) slot_names ( Vec String ) lines i li s r → i {
+    : String def ( __tv_cn_cat3 `  ` r ` = ` )
+    : ~ i k - li 1
+    ~ >= k 0 {
+        : s l ( string_data ( vec_at [String] lines k ) )
+        ? != 0 ( nurl_str_starts l ( string_data def ) ) {
+            // (raw text, whole: of nothing else would the call hold the slot's value)
+            ? < ( nurl_str_find l ` = load i8*, ` ) 0 { ^ -1 } {}
+            : String p ( ll_last_word l )
+            : ~ i q + k 1
+            ~ < q li {
+                : s m ( string_data ( vec_at [String] lines q ) )
+                ? & != 0 ( nurl_str_starts m `  store ` ) ( eq_string ( string_data ( ll_last_word m ) ) ( string_data p ) ) { ^ -1 } {}
+                = q + q 1
+            }
+            ^ ( __tv_slot_named slot_names ( string_data p ) )
+        } {}
+        = k - k 1
+    }
+    ^ -1
+}
+
+@ __tv_slot_named ( Vec String ) slot_names s r → i {
+    : ~ i k 0
+    ~ < k ( vec_len [String] slot_names ) {
+        ? ( eq_string ( string_data ( vec_at [String] slot_names k ) ) r ) { ^ k } {}
+        = k + k 1
+    }
+    ^ -1
+}
+
+// Does a register's name end just before byte `a` of `t`?
+@ __tv_after_reg ( Slice u ) t i a → b {
+    : ~ i k - a 1
+    ~ & > k 0 ( __tv_name_byte ( slice_byte t k ) ) { = k - k 1 }
+    ^ & & >= k 0 < k - a 1 == ( slice_byte t k ) 37
+}
+
+@ __tv_name_byte i c → b { ^ | | | & >= c 48 <= c 57 & >= c 65 <= c 90 & >= c 97 <= c 122 | == c 95 == c 46 }
+
+// The registers named in `t` from byte `a` on, onto `out`.
+@ __tv_regs_from ( Slice u ) t i a ( Vec String ) out → v {
+    : i n ( slice_len [u] t )
+    : ~ i k a
+    ~ < k n {
+        ? == ( slice_byte t k ) 37 {
+            : ~ i e + k 1
+            ~ & < e n ( __tv_name_byte ( slice_byte t e ) ) { = e + e 1 }
+            : String r ( string_new )
+            ( string_push_window r t k - e k )
+            ( vec_push [String] out r )
+            = k e
+        } { = k + k 1 }
+    }
+}
+
+// (AGORA-1840) Is every value `abs` still owns one that a call through a value
+// was handed? Another live value is a leak.
+@ __tv_only_value_args TvAbs abs → b {
+    ? > ( vec_len [i] . abs jr ) 0 { ^ F } {}
+    : i n ( vec_len [i] . abs sk )
+    : ~ i k 0
+    ~ < k n {
+        : i g ( tv_ss_grp abs k )
+        ? & >= g 0 ! ( vec_at [b] . abs hv k ) {
+            : ~ b in F
+            : ~ i q 0
+            ~ < q n { ? & == ( tv_ss_grp abs q ) g ( vec_at [b] . abs hv q ) { = in T } {} = q + q 1 }
+            ? ! in { ^ F } {}
+        } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// (AGORA-1840) `__tv_soft_last` for a flag cleared on a slot that owned its
+// value: where that value was handed to a call through a value the walk has no
+// answer (`lax_val`), which is no finding, and hides none.
+@ __tv_soft_off inout TvAbs abs ( Vec TvOp ) ops inout String lax_mis inout String lax_val → v {
+    : i n ( vec_len [TvOp] ops )
+    : i s ? > n 0 . ( vec_at [TvOp] ops - n 1 ) a -1
+    ? & & >= s 0 < s ( vec_len [b] . abs hv ) ( vec_at [b] . abs hv s ) {
+        ( __tv_soft_last abs ops lax_val `a value given away in a call through a value, which no summary names` )
+        ^
+    } {}
+    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+}
+
 @ __tv_raw_param LlFn f s reg → b {
     : i n ( vec_len [String] . f params )
     : ~ i k 0
@@ -3969,6 +4175,9 @@ $ `tv_core.nu`
 }
 
 @ __tv_check_fn_lax LlFn f LlMod m TvCtx ctx b journal ( HashMap String i ) clo_own inout String lax_mis → TvFnRes {
+    // (AGORA-1840: the first value given away in a call through a value, whose
+    // callee no summary names: no answer, unless there is a finding)
+    : ~ String lax_val ( string_new )
     : s fname ( string_data . f name )
     // (what the core IR says of it is keyed by the function this is a
     // definition of: a `.ctl` body's or a simd tier's is the function's)
@@ -5021,6 +5230,9 @@ $ `tv_core.nu`
     : ( Vec ( Vec TvOp ) ) blk_ops ( vec_new [( Vec TvOp )] )
     : ( Vec ( Vec i ) ) blk_succs ( vec_new [( Vec i )] )
     : ( Vec b ) blk_is_ret ( vec_new [b] )
+    // (AGORA-1840) what each block hands to calls through a value: pairs of the
+    // ops before the call and a slot
+    : ( Vec ( Vec i ) ) blk_hand ( vec_new [( Vec i )] )
     : b has_raw_slots > ( map_len [String i] raw_slots ) 0
     = bi 0
     ~ < bi nb {
@@ -5031,6 +5243,7 @@ $ `tv_core.nu`
         ( vec_push [( Vec TvOp )] blk_ops ( vec_new [TvOp] ) )
         ( vec_push [( Vec i )] blk_succs ( vec_new [i] ) )
         ( vec_push [b] blk_is_ret F )
+        ( vec_push [( Vec i )] blk_hand ( vec_new [i] ) )
         = bi + bi 1
     }
 
@@ -5311,6 +5524,7 @@ $ `tv_core.nu`
         } {}
         : i mv_before ( map_len [String i] . pinfo mv_slot )
         : ( Vec TvOp ) ops ( vec_new [TvOp] )
+        : ( Vec i ) hands ( vec_new [i] )
         : ( Vec i ) out_succs ( vec_new [i] )
         : ~ b is_ret F
 
@@ -5532,6 +5746,8 @@ $ `tv_core.nu`
                 } {}
                 ( ll_map_del . meta reg_null ( string_data dr ) )
             } {}
+            // 0c. what a slot whose value moved out still holds (AGORA-1867)
+            ? & | == lk 2 == lk 3 > ( map_len [String i] . meta moved_to ) 0 { ( __tv_moved_touched pinfo meta slot_idx ls ) } {}
             // 1. Journal push / forget / panic check (D1)
             : ~ b handled F
             // (AGORA-1209) Tie `nurl_ret_owned_get()` to the immediately
@@ -5725,79 +5941,87 @@ $ `tv_core.nu`
                             ( ll_map_del . meta reg_slot r )
                             ( ll_map_set . meta reg_null r 1 )
                             = handled T
-                        } { ? & == ld_sk SS_REL ( __tv_only_compared pinfo ls ) {
-                                // (AGORA-1637) what the slot held was released, and
-                                // only its address is asked for
-                                ( ll_map_del . meta reg_slot r )
+                        } { ? & == ld_sk SS_CLEARED == -2 ( __tv_moved_slot_of meta si ) {
+                                ^ ( __tv_res_unsup fname `a slot read after its value moved out and its memory was written to` )
+                            } {}
+                            ? & == ld_sk SS_CLEARED ( __tv_reload abs ops meta vslot_map total_slots si r ) {
                                 = handled T
-                            } {
-                                // D0c: read-after-release check (for non-jonly, non-uncond slots)
-                                ? ! ( vec_at [b] slot_jonly si ) {
-                                    : TvOp rop @ TvOp { OP_READ si 0 }
-                                    ? ! ( tv_step_abs abs rop ) {
-                                        // A callee kept the value (`keeps=`): it may still be
-                                        // there, held by the keeper; the model cannot tell.
-                                        ? ( __tv_is_kept meta si ) {
-                                            ^ ( __tv_res_unsup fname `a slot read after a callee kept its value` )
+                            } { ? & == ld_sk SS_REL ( __tv_only_compared pinfo ls ) {
+                                    // (AGORA-1637) what the slot held was released, and
+                                    // only its address is asked for
+                                    ( ll_map_del . meta reg_slot r )
+                                    = handled T
+                                } {
+                                    // D0c: read-after-release check (for non-jonly, non-uncond slots)
+                                    ? ! ( vec_at [b] slot_jonly si ) {
+                                        : TvOp rop @ TvOp { OP_READ si 0 }
+                                        ? ! ( tv_step_abs abs rop ) {
+                                            // A callee kept the value (`keeps=`): it may still be
+                                            // there, held by the keeper; the model cannot tell.
+                                            ? ( __tv_is_kept meta si ) {
+                                                ^ ( __tv_res_unsup fname `a slot read after a callee kept its value` )
+                                            } {}
+                                            ? == ( vec_at [i] . abs sk si ) SS_REL {
+                                                // the read is in the graph: the run that fails on it is the kernel's
+                                                ( vec_push [TvOp] ops rop )
+                                                ^ ( __tv_res_mis_at fname `slot read after its value was released` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                            } {}
+                                            // a slot cleared with its block still live (handed nowhere) reads
+                                            // that block: the fault is the leak, seen at the return
+                                            ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot read while not readable` ) } {}
                                         } {}
-                                        ? == ( vec_at [i] . abs sk si ) SS_REL {
-                                            // the read is in the graph: the run that fails on it is the kernel's
-                                            ( vec_push [TvOp] ops rop )
-                                            ^ ( __tv_res_mis_at fname `slot read after its value was released` cur ops blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
+                                        ( vec_push [TvOp] ops rop )
+                                    } {}
+                                    ( vec_set [b] . meta fresh_put si F )
+                                    ? is_raw_sl {
+                                        ~ <= ( vec_len [String] raw_ld ) si { ( vec_push [String] raw_ld ( string_new ) ) }
+                                        ( vec_set [String] raw_ld si ( string_from r ) )
+                                        ( ll_map_del . meta reg_null r )
+                                    } {}
+                                    // Allocate virtual slot for `r` and copy `si` into `vr`
+                                    : i vr ( __tv_get_vslot vslot_map total_slots r abs )
+                                    // (kept only for a slot of untracked source: the one case read)
+                                    ? | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) {
+                                        : String vrk ( string_new )
+                                        ( string_push_int vrk vr )
+                                        ( ll_map_set vload_src ( string_data vrk ) si )
+                                    } {}
+                                    : TvOp cop @ TvOp { OP_COPY vr si }
+                                    ( vec_push [TvOp] ops cop )
+                                    ? ! ( tv_step_abs abs cop ) {
+                                        ^ ( __tv_res_unsup fname `load copy failed` )
+                                    } {}
+                                    ( ll_map_set . meta reg_slot r vr )
+                                    // (AGORA-1259) the move-load of the value an owning
+                                    // `ret` hands back: its virtual slot is A2's result
+                                    // variable (`res`), and a slot with no drop flag gives
+                                    // the value up here, as the term's `copy res v; off v`
+                                    // (a flagged one's deferred clear below does)
+                                    ? & > ( string_len ret_reg ) 0 != 0 ( nurl_str_eq r ( string_data ret_reg ) ) {
+                                        ( vec_push [i] res_ld vr )
+                                        ? == 0 ( vec_len [i] res_slot ) { ( vec_push [i] res_slot vr ) } {
+                                            ? != ( vec_at [i] res_slot 0 ) vr { ( vec_set [i] res_slot 0 -2 ) } {}
+                                        }
+                                        ? & g_tv_flagless ( ll_map_has fl_slots ptr ) {
+                                            : TvOp roop @ TvOp { OP_OFF si 0 }
+                                            ( vec_push [TvOp] ops roop )
+                                            : b _ro ( tv_step_abs abs roop )
                                         } {}
-                                        // a slot cleared with its block still live (handed nowhere) reads
-                                        // that block: the fault is the leak, seen at the return
-                                        ? == 0 ( string_len lax_mis ) { = lax_mis ( string_from `slot read while not readable` ) } {}
                                     } {}
-                                    ( vec_push [TvOp] ops rop )
-                                } {}
-                                ( vec_set [b] . meta fresh_put si F )
-                                ? is_raw_sl {
-                                    ~ <= ( vec_len [String] raw_ld ) si { ( vec_push [String] raw_ld ( string_new ) ) }
-                                    ( vec_set [String] raw_ld si ( string_from r ) )
-                                    ( ll_map_del . meta reg_null r )
-                                } {}
-                                // Allocate virtual slot for `r` and copy `si` into `vr`
-                                : i vr ( __tv_get_vslot vslot_map total_slots r abs )
-                                // (kept only for a slot of untracked source: the one case read)
-                                ? | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) {
-                                    : String vrk ( string_new )
-                                    ( string_push_int vrk vr )
-                                    ( ll_map_set vload_src ( string_data vrk ) si )
-                                } {}
-                                : TvOp cop @ TvOp { OP_COPY vr si }
-                                ( vec_push [TvOp] ops cop )
-                                ? ! ( tv_step_abs abs cop ) {
-                                    ^ ( __tv_res_unsup fname `load copy failed` )
-                                } {}
-                                ( ll_map_set . meta reg_slot r vr )
-                                // (AGORA-1259) the move-load of the value an owning
-                                // `ret` hands back: its virtual slot is A2's result
-                                // variable (`res`), and a slot with no drop flag gives
-                                // the value up here, as the term's `copy res v; off v`
-                                // (a flagged one's deferred clear below does)
-                                ? & > ( string_len ret_reg ) 0 != 0 ( nurl_str_eq r ( string_data ret_reg ) ) {
-                                    ( vec_push [i] res_ld vr )
-                                    ? == 0 ( vec_len [i] res_slot ) { ( vec_push [i] res_slot vr ) } {
-                                        ? != ( vec_at [i] res_slot 0 ) vr { ( vec_set [i] res_slot 0 -2 ) } {}
-                                    }
-                                    ? & g_tv_flagless ( ll_map_has fl_slots ptr ) {
-                                        : TvOp roop @ TvOp { OP_OFF si 0 }
-                                        ( vec_push [TvOp] ops roop )
-                                        : b _ro ( tv_step_abs abs roop )
+                                    // Complete deferred `store i1 0, %flag` that preceded this move-load
+                                    ? ( vec_at [b] def_off si ) {
+                                        ( vec_set [b] def_off si F )
+                                        : TvOp doop @ TvOp { OP_OFF si 0 }
+                                        ( vec_push [TvOp] ops doop )
+                                        ? ! ( tv_step_abs abs doop ) {
+                                            ( __tv_soft_off abs ops lax_mis lax_val )
+                                        } {}
+                                        // (what the slot's memory still holds is
+                                        // this register's value now: __tv_reload)
+                                        ? >= ( tv_ss_grp abs vr ) 0 { ( __tv_moved_to meta si vr ) } {}
                                     } {}
-                                } {}
-                                // Complete deferred `store i1 0, %flag` that preceded this move-load
-                                ? ( vec_at [b] def_off si ) {
-                                    ( vec_set [b] def_off si F )
-                                    : TvOp doop @ TvOp { OP_OFF si 0 }
-                                    ( vec_push [TvOp] ops doop )
-                                    ? ! ( tv_step_abs abs doop ) {
-                                        ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
-                                    } {}
-                                } {}
-                                = handled T
-                            } }
+                                    = handled T
+                                } } }
                     } {
                         ? ( ll_map_has borrowed ptr ) {
                             : i bv ( ll_map_get . meta bor_val ptr )
@@ -5874,7 +6098,7 @@ $ `tv_core.nu`
                                     ? | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
                                         ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere (untracked source / possible clone / mem_forget)` )
                                     } {}
-                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+                                    ( __tv_soft_off abs ops lax_mis lax_val )
                                 } {}
                             }
                         }
@@ -5984,7 +6208,7 @@ $ `tv_core.nu`
                                     : TvOp oop_s @ TvOp { OP_OFF si 0 }
                                     ( vec_push [TvOp] ops oop_s )
                                     ? ! ( tv_step_abs abs oop_s ) {
-                                        ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+                                        ( __tv_soft_off abs ops lax_mis lax_val )
                                     } {}
                                 } {}
                                 ( vec_set [i] . meta flag_v si 1 )
@@ -6314,7 +6538,7 @@ $ `tv_core.nu`
                                                 ? | | ( vec_at [b] . meta slot_unk si ) ( vec_at [b] . meta slot_mearly si ) has_forget {
                                                     ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere` )
                                                 } {}
-                                                ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+                                                ( __tv_soft_off abs ops lax_mis lax_val )
                                             } {}
                                         } {}
                                     }
@@ -6730,7 +6954,7 @@ $ `tv_core.nu`
                                 : TvOp oop_dv @ TvOp { OP_OFF si 0 }
                                 ( vec_push [TvOp] ops oop_dv )
                                 ? ! ( tv_step_abs abs oop_dv ) {
-                                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+                                    ( __tv_soft_off abs ops lax_mis lax_val )
                                 } {}
                             } {}
                             : b same_val & & >= vs 0 >= ( tv_ss_grp abs vs ) 0 == ( tv_ss_grp abs vs ) ( tv_ss_grp abs si )
@@ -6949,7 +7173,7 @@ $ `tv_core.nu`
                                         : TvOp oop_st @ TvOp { OP_OFF si 0 }
                                         ( vec_push [TvOp] ops oop_st )
                                         ? ! ( tv_step_abs abs oop_st ) {
-                                            ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+                                            ( __tv_soft_off abs ops lax_mis lax_val )
                                         } {}
                                     } {}
                                     ( vec_set [i] pend_tk si -1 )
@@ -7454,6 +7678,7 @@ $ `tv_core.nu`
                                 }
                             }
                         } {
+                            ( __tv_hand_to_value abs . meta reg_slot slot_names . blk lines k ( vec_len [TvOp] ops ) hands )
                             // An indirect call (a closure's, a `dyn` method's) or one
                             // whose arguments were not read: what its callee takes is
                             // not known here, so an owed value passed to it is not
@@ -8102,10 +8327,6 @@ $ `tv_core.nu`
                                 // possible clone: what the register holds, whatever
                                 // its source slot was given since)
                                 ? >= vfrom 0 {
-                                    // (AGORA-1637: a capture given away in a call through a
-                                    // value, below: what was recorded of it on the way is the
-                                    // same hand-over)
-                                    ? & ( __tv_has_line pinfo `@__nurl_taken_check(` ) ( __tv_calls_value pinfo ) { = lax_mis ( string_new ) } {}
                                     ^ ( __tv_res_unsup fname `value leaks at return (untracked source / possible clone, held by a register)` )
                                 } {}
                             } {}
@@ -8114,13 +8335,15 @@ $ `tv_core.nu`
                         ? has_forget {
                             ^ ( __tv_res_unsup fname `value leaks at return in a function that calls mem_forget` )
                         } {}
-                        // (AGORA-1637) a raw text its slot was emptied of
-                        // (`__nurl_argxfen`) for a call through a value, a method
-                        // of a `dyn`: no summary says the callee takes it over
-                        ? & ( __tv_has_line pinfo `@__nurl_argxfen(` ) ( __tv_calls_value pinfo ) {
-                            ^ ( __tv_res_unsup fname `a text handed over in a call through a value, which no summary names` )
-                        } {}
-                        ^ ( __tv_res_mis_at fname `value leaks or remains journaled at return` cur ops blk_ops blk_succs blk_is_ret T prot_s prot_b . ctx want_ref )
+                        // (AGORA-1637, AGORA-1840) what is left is handed to a call
+                        // through a value (a method of a `dyn`, a closure): no
+                        // summary says the callee takes it over
+                        ? ( __tv_only_value_args abs ) {
+                            // (…known once every path has been read: one that
+                            // hands over nothing leaks)
+                            ? == 0 ( string_len lax_val ) { = lax_val ( string_from `a value given away in a call through a value, which no summary names` ) } {}
+                        } {
+                            ^ ( __tv_res_mis_at fname `value leaks or remains journaled at return` cur ops blk_ops blk_succs blk_is_ret T prot_s prot_b . ctx want_ref ) }
                     } {}
                     = is_ret T
                     = term_hit T
@@ -8299,7 +8522,7 @@ $ `tv_core.nu`
                     ? | | ( vec_at [b] . meta slot_unk di_e ) ( vec_at [b] . meta slot_mearly di_e ) has_forget {
                         ^ ( __tv_res_unsup fname `flag cleared with value handed nowhere` )
                     } {}
-                    ( __tv_soft_last abs ops lax_mis `flag cleared while slot owned its value, handed nowhere` )
+                    ( __tv_soft_off abs ops lax_mis lax_val )
                 } {}
             } {}
             = di_e + di_e 1
@@ -8380,7 +8603,9 @@ $ `tv_core.nu`
                                 ? has_forget {
                                     ^ ( __tv_res_unsup fname `cleared value goes dead without hand-on in mem_forget fn` )
                                 } {}
-                                ( __tv_soft_last abs ops lax_mis `value leaks when its register goes dead` )
+                                ? ( vec_at [b] . abs hv vs ) {
+                                    ( __tv_soft_last abs ops lax_val `a value given away in a call through a value, which no summary names` )
+                                } { ( __tv_soft_last abs ops lax_mis `value leaks when its register goes dead` ) }
                             } {}
                         } {}
                         // dead from here on (SSA: not live out, so never read
@@ -8421,6 +8646,7 @@ $ `tv_core.nu`
         // Save block lowering
         ( vec_set [( Vec TvOp )] blk_ops cur ops )
         ( vec_set [b] blk_is_ret cur is_ret )
+        ( vec_set [( Vec i )] blk_hand cur hands )
 
         // (AGORA-1126) a block that gave a register a slot it may be a view
         // of has every block lowered before lowered again: one that reads
@@ -8475,7 +8701,7 @@ $ `tv_core.nu`
                 } {
                     // (AGORA-1269) a changed parameter's mark the
                     // successor's state lacks: kept, and the block walked again
-                    : b cadd ( tv_abs_mark_chg old_inv post_c )
+                    : b cadd | ( tv_abs_mark_chg old_inv post_c ) ( tv_abs_hand_join old_inv post_c )
                     ? cadd { ( vec_set [TvAbs] invs tgt old_inv ) } {}
                     ? | mchg cadd { ( vec_push [i] work tgt ) } {}
                 }
@@ -8504,19 +8730,22 @@ $ `tv_core.nu`
                 : i pcur ?? ( vec_pop [i] pb ) { T x → x F → -1 }
                 : ~ TvAbs pabs ?? ( vec_pop [TvAbs] pa ) { T x → x F → ( tv_abs_init total_slots ) }
                 ( tv_abs_pad pabs total_slots )
+                : ( Vec i ) phs ( vec_at [( Vec i )] blk_hand pcur )
                 : ( Vec TvOp ) pops ( vec_at [( Vec TvOp )] blk_ops pcur )
                 : i npo ( vec_len [TvOp] pops )
                 : ~ i poi 0
                 ~ < poi npo {
+                    ( __tv_hand_noted pabs phs poi )
                     ? ! ( tv_step_abs pabs ( vec_at [TvOp] pops poi ) ) {
                         ^ ( __tv_res_mis_at fname `double-free, use-after-free, or leak along branch into join` -1 ( vec_new [TvOp] ) blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                     } {}
                     = poi + poi 1
                 }
+                ( __tv_hand_noted pabs phs npo )
                 : ( Vec i ) psc ( vec_at [( Vec i )] blk_succs pcur )
                 : i nps ( vec_len [i] psc )
                 ? == nps 0 {
-                    ? & ( vec_at [b] blk_is_ret pcur ) ! ( tv_ret_ok pabs ) {
+                    ? & & ( vec_at [b] blk_is_ret pcur ) ! ( tv_ret_ok pabs ) ! ( __tv_only_value_args pabs ) {
                         ^ ( __tv_res_mis_at fname `value leaks or remains journaled at return along branch` -1 ( vec_new [TvOp] ) blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                     } {}
                 } {
@@ -8538,16 +8767,10 @@ $ `tv_core.nu`
         ( __tv_soft_prot lax_mis `` prot_s prot_b ( ll_map_get vslot_map ( string_data treg ) ) ( vec_new [i] ) )
     } {}
     // A soft refusal: the graph is read whole; it is the mismatch's.
-    // (AGORA-1637: not of a run-once closure's body that hands what it took out
-    // of its environment to a call through a value: `__nurl_taken_check`, the
-    // flag cleared, then the call, whose callee no summary names)
-    ? & & > ( string_len lax_mis ) 0 ( __tv_has_line pinfo `@__nurl_taken_check(` ) ( __tv_calls_value pinfo ) {
-        = lax_mis ( string_new )
-        ^ ( __tv_res_unsup fname `a capture given away in a call through a value, which no summary names` )
-    } {}
     ? > ( string_len lax_mis ) 0 {
         ^ ( __tv_res_mis_at fname ( string_data lax_mis ) -1 ( vec_new [TvOp] ) blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
     } {}
+    ? > ( string_len lax_val ) 0 { ^ ( __tv_res_unsup fname ( string_data lax_val ) ) } {}
 
     // Compact reachable blocks into `0 .. n_reach - 1` and pad all `invs` to `total_slots`
     : ( Vec i ) remap ( vec_new [i] )
