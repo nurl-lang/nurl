@@ -622,7 +622,6 @@ class FnCheck:
         self.join_bound = set()  # the `:` bindings of a join: what an arm selected of an owner by name is theirs
         self.join_lent = set()   # …and the `: ~` ones, which borrow it
         self.called = set()  # the bindings and temporaries that hold a call's result
-        self.call_text = {}      # a call's temporary -> was the call given a local that holds text by name (text_owner)?
         self.call_mixed = set()  # the temporaries of calls whose result is the caller's own on some calls
         self.ret_fresh = False   # some return hands back a value of the function's own that holds something
         self.temp_none = {}      # a literal temporary -> it is an option's `None`
@@ -1847,15 +1846,6 @@ class FnCheck:
         caller's own on some runs?"""
         return rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and rv[1][1] in self.call_mixed
 
-    def text_owner(self, st, op):
-        """Is the argument `op` a local of this function, read by name, that
-        holds text, and no raw string that is only a view?  Codegen copies
-        what a call may lend out of one where it is handed back
-        (`__call_lends_local_str`), and nothing it reads through a view."""
-        if op[0] != "v" or self.fn.vars[op[1]].kind != "local":
-            return op[0] == "v" and self.sink_text(op[1])
-        return self.ty_of_place((op[1], op[2])) != ("s",) or (st.vals.get(op[1]) is not None and st.vals[op[1]].own == "O")
-
     def raw_told(self, st, av, dest):
         """A raw string under a second name, handed back (`dest` None) or
         given by `=` to the raw string binding `dest`: codegen tells by the
@@ -2889,11 +2879,10 @@ class FnCheck:
                     self.moved_from = None
         if (is_ret and av.own == "L" and av.call and dest_ty == ("s",) and op[0] == "v" and not op[2]
                 and self.fn.vars[op[1]].kind == "temp" and av.loans
-                and self.call_text.get(op[1]) and self.text_of_local(st, av)):
+                and self.text_of_local(st, av)):
             # the text of a local String (or of an owned raw string) - a
             # local's field too, whatever the local borrows -, as a call
-            # handed it back that was given that local by name: the caller is
-            # given a copy of it, its own
+            # handed it back: the caller is given a copy of it, its own
             # (MEMORY.md §7.6)
             return AV("O")
         if av.held and is_ret:
@@ -4560,7 +4549,6 @@ class FnCheck:
             loans, alias = set(), set()
             if dest_vid is not None:
                 self.call_by_fn[dest_vid] = name in self.prog.fns and name not in getattr(self.prog, "trusted", ())
-                self.call_text[dest_vid] = any(self.text_owner(st, ops[k]) for (k, _, _) in sm["lends"] if k < len(ops))
                 # (the arguments this call may hand back whole, as written)
                 self.call_lent[dest_vid] = [ops[k] for (k, path, kind) in sm["lends"]
                                             if not path and kind == "handle" and k < len(ops)]
@@ -6920,9 +6908,6 @@ class FnCheck:
             self.call_lent[vid] = list(self.call_lent[src])
         if src in self.call_mixed:
             self.call_mixed.add(vid)
-        # (…a block's tail alone: codegen copies the text such a call lent out
-        # of a local at the block's end, and none of a join's arm)
-        self.call_text[vid] = vid in self.block_temps and self.call_text.get(src, False)
 
     def hands_back(self, st, op, vid):
         """Is `op` the result of a call that hands the binding `vid` back
