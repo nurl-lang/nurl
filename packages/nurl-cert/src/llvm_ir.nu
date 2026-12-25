@@ -1559,7 +1559,7 @@ $ `util.nu`
         ? == ( vec_at [i] . st cur_vc_st j ) LL_VC_READ {
             : String f ( string_from ( nurl_str_cat3 `i8* ` ( string_data ( vec_at [String] . st cur_vc_from j ) ) `.s` ) )
             ? ( string_contains line ( string_data f ) ) {
-                = line ( _ll_replace_tok line ( string_data f ) ( string_data ( vec_at [String] . st cur_vc_to j ) ) )
+                = line ( __ll_replace_tok line ( string_data f ) ( string_data ( vec_at [String] . st cur_vc_to j ) ) )
             } {}
         } {}
         = j + j 1
@@ -1638,7 +1638,7 @@ $ `util.nu`
 }
 
 // `s` with each `f` followed by `,`, `)` or the end replaced by `t`.
-@ _ll_replace_tok String s s f s t → String {
+@ __ll_replace_tok String s s f s t → String {
     : ( Slice u ) v ( slice_of_str ( string_data s ) )
     : i n ( slice_len [u] v )
     : i fn ( nurl_str_len f )
