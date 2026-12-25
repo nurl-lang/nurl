@@ -23,6 +23,8 @@
 // disk are loaded again within a second (at once on SIGHUP) and served
 // from the next handshake on, over TCP and QUIC alike.
 
+$ `deps/otel/src/otel.nu`
+$ `stdlib/ext/prometheus.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
@@ -137,6 +139,23 @@ $ `stdlib/std/udp.nu`
 
 // ── the request loop ───────────────────────────────────────────────
 
+@ __sv_metrics inout Cx cx b openmetrics b close b head_only → b {
+    : String text ( prometheus_text openmetrics )
+    ( sv_head_start cx 200 )
+    : ( Vec u ) o . cx out
+    ( bytes_extend_str o `Content-Type: ` )
+    ( bytes_extend_str o ? openmetrics `application/openmetrics-text; version=1.0.0; charset=utf-8` `text/plain; version=0.0.4; charset=utf-8` )
+    ( bytes_extend_str o `\r\nContent-Length: ` )
+    ( bytes_push_int o ( string_len text ) )
+    ( bytes_extend_str o ? close `\r\nConnection: close\r\n\r\n` `\r\n\r\n` )
+    ? ! head_only { ( bytes_extend_slice o ( string_bytes text ) ) } {}
+    = . cx status 200
+    = . cx sent 0
+    ? ! ( cx_write cx o ) { ^ F } {}
+    ? ! head_only { = . cx sent ( string_len text ) } {}
+    ^ T
+}
+
 // One request whose head ends at `end` in `rb`, answered. T: the
 // connection closes after it.
 @ __sv_one Rt rt inout Cx cx ( Vec u ) rb i end → b {
@@ -150,6 +169,8 @@ $ `stdlib/std/udp.nu`
         }
     }
     ( sv_log_begin rt cx b h )
+    : b told ( tel_on )
+    ? told { ( tel_begin . cx tel b . cx hs h . cx ip . cx proto . cx tls . ( arc_get [Telemetry] . . rt cfg telemetry ) trust_callers ) } {}
     : b head_only == . h method ( hd_method_head )
     // a body over the limit is refused before any location answers
     ? ( px_too_big rt h ) {
@@ -191,6 +212,7 @@ $ `stdlib/std/udp.nu`
         ^ ! ( __sv_skip_body cx rb h )
     } {}
     : Location loc ( vec_at [Location] . vs locs lk )
+    ? told { ( tel_located . cx tel vs . loc path ) } {}
     ? . hh upgrade { ? ( __sv_no_tunnel rt cx loc head_only started ) { ^ T } {} } {}
     ? == . loc action ( act_proxy ) {
         : b close ( px_handle rt cx rb hh . loc upstream . loc cache . loc websocket )
@@ -207,6 +229,10 @@ $ `stdlib/std/udp.nu`
     ? == . loc action ( act_purge ) {
         : b pc ( pc_purge rt cx b hh loc head_only )
         = close | close pc
+    } {}
+    ? == . loc action ( act_metrics ) {
+        : b ok ( __sv_metrics cx ( hd_accepts_openmetrics b . cx hs . h nhdr ) close head_only )
+        = close | close ! ok
     } {}
     ? == . loc action ( act_return ) {
         : b ok ( sv_simple cx . loc code ( string_data . loc body ) ( string_data . loc redirect ) close head_only )
@@ -469,6 +495,7 @@ $ `stdlib/std/udp.nu`
     ( tcp_set_timeout c0 . . rt cfg header_ms )
     : TcpConn c ?? ( tcp_conn_complete_tls l c0 ) { T x → x F _ → { ^ v } }
     ( tcp_set_timeout c . . rt cfg idle_ms )
+    : ?TelConnection _open ? ( metric_collecting ) @ ?TelConnection { T ( tel_connection ) } @ ?TelConnection { F }
     : ~ Cx cx ( cx_new c . ( vec_at [Listen] . . rt cfg listens li ) tls li )
     ( bytes_extend_slice . cx altsvc ( string_bytes ( vec_at [String] . rt altsvc li ) ) )
     // HTTP/2 by ALPN (the listener offers it when the configuration says)
@@ -618,8 +645,21 @@ $ `stdlib/std/udp.nu`
     ^ @ !( Vec TcpListener ) String { T out }
 }
 
+// Where to, and everything else, the OTEL_* variables say (packages/otel).
+@ __sv_otel Telemetry t → Otel {
+    : ~ OtelConfig c ( otel_config ( string_data . t service ) )
+    ? ! . t traces { = . c traces @ OtelExporter { OtelExporterNone } } {}
+    ? ! . t metrics { = . c metrics @ OtelExporter { OtelExporterNone } } {}
+    ^ ( otel_start_with c )
+}
+
 // Serve `cfg` until stopped. `workers` 0 = one per core.
 @ sv_run Config cfg i workers i drain_ms → !v String {
+    // (Before anything is told: what is not sent when the process ends, by
+    // exit or a signal, is sent then.)
+    : Telemetry told ( arc_get [Telemetry] . cfg telemetry )
+    : ?Otel _otel ? . told on @ ?Otel { T ( __sv_otel told ) } @ ?Otel { F }
+    ? . told scraped { ( prometheus_start ) } {}
     // every connection is a descriptor (two when proxied): as many as the
     // host lets this process hold
     : ?i _fds ( sys_fd_limit_raise )

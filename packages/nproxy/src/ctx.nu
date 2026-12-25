@@ -28,6 +28,7 @@ $ `config.nu`
 $ `upstream.nu`
 $ `log.nu`
 $ `cache.nu`
+$ `telemetry.nu`
 $ `stdlib/std/thread.nu`
 $ `stdlib/std/waker.nu`
 $ `stdlib/std/atomic.nu`
@@ -101,6 +102,7 @@ $ `stdlib/std/atomic.nu`
     b h2rq_done  // …and its last chunk was handed out
     ( Vec u ) altsvc  // an Alt-Svc field line every answer carries (HTTP/3 offered), or empty
     ( Vec u ) logdate  // the access log's `[dd/Mon/yyyy:hh:mm:ss +0000]` for date_sec
+    Tel tel  // what is told of the request at hand (telemetry.nu)
 }
 
 @ cx_ub_cap → i { ^ 65536 }
@@ -123,7 +125,7 @@ $ `stdlib/std/atomic.nu`
         c ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ip
         ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
-        1 @ ?ServerStream { F } F 0 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) F F ( vec_new [u] ) ( vec_new [u] )
+        1 @ ?ServerStream { F } F 0 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) F F ( vec_new [u] ) ( vec_new [u] ) ( tel_none )
     }
 }
 
@@ -153,7 +155,7 @@ $ `stdlib/std/atomic.nu`
         ( tcp_conn_none ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [u] ) ( vec_new [u] ) ( vec_new [u] ) ( vec_clone [u] ip )
         ( vec_with_cap [u] 32 ) ( vec_new [u] ) ( vec_new [ByteRange] ) 0 tls li 0 0
-        proto @ ?ServerStream { T st } head_req wait 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) body_chunked F ( vec_clone [u] altsvc ) ( vec_new [u] )
+        proto @ ?ServerStream { T st } head_req wait 0 0 ( ck_new ) ( vec_new [i] ) ( vec_new [u] ) body_chunked F ( vec_clone [u] altsvc ) ( vec_new [u] ) ( tel_none )
     }
 }
 
@@ -691,6 +693,7 @@ $ `stdlib/std/atomic.nu`
 }
 
 @ sv_log_end Rt rt inout Cx cx i started_ms → v {
+    ? ( tel_on ) { ( tel_end . cx tel . cx status ) } {}
     ? ! ( log_on . rt log ) { ^ v } {}
     : ( Vec u ) o . cx line
     ( bytes_push_int o . cx status )

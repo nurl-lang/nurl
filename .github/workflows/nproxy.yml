@@ -1,0 +1,75 @@
+name: nproxy
+
+# packages/nproxy's own CI: what it tells an OpenTelemetry backend and
+# Prometheus of the requests it serves, and its end-to-end test.
+#
+# It runs for the package's own changes, and every night. With `release` the
+# package is tested as its users have it, with the latest NURL release; as
+# long as no release is new enough for it, with this tree's compiler. The
+# nightly `main` leg says early when a change of the compiler or the standard
+# library breaks the package, and holds nobody up.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'packages/nproxy/**'
+      - '.github/workflows/nproxy.yml'
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: end to end, telemetry (${{ matrix.nurl }})
+    strategy:
+      fail-fast: false
+      matrix:
+        nurl: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["release", "main"]' || '["release"]') }}
+    continue-on-error: ${{ matrix.nurl == 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build deps (FFI libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config python3-pip \
+            libcurl4-openssl-dev libssl-dev libsqlite3-dev \
+            libpq-dev zlib1g-dev libzstd-dev
+      - name: Install clang (LLVM release, pinned)
+        run: |
+          sudo ./tools/install-llvm.sh --link /usr/local/bin
+          clang --version
+      - name: The NURL to test with
+        run: |
+          need="$(sed -n 's/^nurl-version = "\(.*\)"/\1/p' packages/nproxy/nurl.toml)"
+          have="$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)"
+          have="${have#v}"
+          oldest="$(printf '%s\n%s\n' "$need" "$have" | sort -V | head -n 1)"
+          if [ "${{ matrix.nurl }}" = release ] && [ "$oldest" = "$need" ]; then
+            echo "NURL $have, the latest release"
+            curl -fsSL https://nurl-lang.org/install.sh | sh
+            echo "NURL=$HOME/.nurl/bin/nurl" >> "$GITHUB_ENV"
+          else
+            echo "this tree's compiler (the package needs $need, the latest release is $have)"
+            ./build.sh --no-tests
+          fi
+      - name: End to end
+        run: packages/nproxy/tests/nproxy_test.sh
+      - name: Install OpenTelemetry's and Prometheus' Python bindings
+        run: python3 -m pip install --target /tmp/oracle -r packages/nproxy/tests/requirements.txt
+      - name: What it tells of the requests it serves
+        env:
+          PYTHONPATH: /tmp/oracle
+        run: python3 packages/nproxy/tests/telemetry_test.py
