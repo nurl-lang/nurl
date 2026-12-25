@@ -1154,12 +1154,17 @@ ed1 a_slot_emptied_in_place_its_value_read_on_from_its_register "$EMP" __nurl_fn
 ed1 a_slot_emptied_in_place_its_value_handed_on_twice_is_caught "$EMP" __nurl_fn.keep "$MIS" '/@__nurl_fn.vec_push__G/p'
 ed1 a_slot_not_emptied_its_value_handed_on_is_caught "$EMP" __nurl_fn.keep "$MIS" '/zeroinitializer/d;/store i1 false/d'
 ed1 a_slot_emptied_only_where_no_path_goes_is_caught "$EMP" __nurl_fn.keep "$MIS" '/zeroinitializer/d;/store i1 false/d;s/^}/dead:\n  store %G zeroinitializer, ptr %r0\n  ret i64 0\n}/'
+ed1 a_slot_emptied_then_read_for_the_value_is_caught "$EMP" __nurl_fn.keep "$MIS" 's/@__nurl_fn.vec_push__G(%Vec__G %r\([0-9]*\), %G %x)/@__nurl_fn.vec_push__G(%Vec__G %r\1, %G %zz)/;s/^  store %G zeroinitializer, ptr %r0/&\n  %zz = load %G, ptr %r0/'
 GIV="$D/capture_given_away_in_a_call_through_a_value.nu"
 ed1 a_capture_given_away_in_a_call_through_a_value_has_no_answer "$GIV" __closure_1 "validated 0, unsupported 1, mismatch 0" ""
 OWN='s/^entry:/&\n  %zo = alloca %String\n  %zf = alloca i1\n  store i1 0, i1* %zf/;s/^  ret void/  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* %zo\n  store i1 1, i1* %zf\n  GOTO\nzd:\n  %zg = load i1, i1* %zf\n  call void @__dropif_String(i1 %zg, ptr %zo)\n  br label %zx\nzx:\n&/'
 ed1 beside_it_a_value_released_on_every_path "$GIV" __closure_1 "validated 0, unsupported 1, mismatch 0" "${OWN/GOTO/br label %zd}"
 ed1 beside_it_a_value_released_on_one_path_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/br i1 %r0, label %zd, label %zx}"
 ed1 beside_it_a_value_released_where_no_path_goes_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/ret void}"
+# (…nor does the slot's name stand for the value: given another one after the
+# call, or named by a call that no path reaches)
+ed1 its_slot_given_another_value_never_released_is_caught "$GIV" __closure_1 "$MIS" 's/^  ret void/  call void @__nurl_fn.drop__String(%String %r24)\n  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* %r17\n  store i1 1, i1* %r18\n&/'
+ed1 a_value_given_away_only_where_no_path_goes_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/ret void\\nzc:\\n  %zq = load %String, %String* %zo\\n  %zr = call i1 %zo(i8* null, %String %zq)\\n  ret void}"
 case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in
   *"mismatch 0"*) echo "ok: p256_ct_field: no mismatch" ;;
   *) echo "FAIL: p256_ct_field: a mismatch, or no answer"; fail=1 ;;

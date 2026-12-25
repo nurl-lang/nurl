@@ -2108,6 +2108,10 @@ $ `shape.nu`
     ( Vec i ) sg
     ( Vec i ) jr
     i nextG
+    // (AGORA-1840) per slot: was the value it holds handed to a call through a
+    // value, whose callee no summary names? No part of the model's state: it
+    // says what a leak or a clear of the slot is evidence of.
+    ( Vec b ) hv
 }
 
 : TvBlock {
@@ -2134,6 +2138,13 @@ $ `shape.nu`
     ( Vec String ) slot_keys
 }
 
+@ _tv_falses i n → ( Vec b ) {
+    : ( Vec b ) v ( vec_new [b] )
+    : ~ i k 0
+    ~ < k n { ( vec_push [b] v F ) = k + k 1 }
+    ^ v
+}
+
 @ tv_abs_init i n → TvAbs {
     : ( Vec i ) sk ( vec_new [i] )
     : ( Vec i ) sg ( vec_new [i] )
@@ -2143,7 +2154,7 @@ $ `shape.nu`
         ( vec_push [i] sg -1 )
         = k + k 1
     }
-    ^ @ TvAbs { sk sg ( vec_new [i] ) 0 }
+    ^ @ TvAbs { sk sg ( vec_new [i] ) 0 ( _tv_falses n ) }
 }
 
 @ tv_abs_clone TvAbs a → TvAbs {
@@ -2163,14 +2174,41 @@ $ `shape.nu`
         ( vec_push [i] jr ( vec_at [i] . a jr k ) )
         = k + k 1
     }
-    ^ @ TvAbs { sk sg jr . a nextG }
+    ^ @ TvAbs { sk sg jr . a nextG ( vec_clone [b] . a hv ) }
 }
 
 @ tv_abs_pad TvAbs a i target_n → v {
     ~ < ( vec_len [i] . a sk ) target_n {
         ( vec_push [i] . a sk SS_EMPTY )
         ( vec_push [i] . a sg -1 )
+        ( vec_push [b] . a hv F )
     }
+}
+
+// (AGORA-1840) The value of slot `s` goes to a call through a value.
+@ tv_abs_hand TvAbs a i s → v {
+    : i g ( tv_ss_grp a s )
+    ? < g 0 { ^ } {}
+    : ~ i t 0
+    ~ < t ( vec_len [i] . a sk ) {
+        ? == ( tv_ss_grp a t ) g { ( vec_set [b] . a hv t T ) } {}
+        = t + t 1
+    }
+}
+
+// (AGORA-1840) At a join, a slot is handed over (`hv`) where it is on every
+// path it holds a value on: `from`'s say, into `into`. T when a mark went.
+@ tv_abs_hand_join TvAbs into TvAbs from → b {
+    : ~ b gone F
+    : ~ i s 0
+    ~ < s ( vec_len [i] . from sk ) {
+        ? & & < s ( vec_len [i] . into sk ) ( vec_at [b] . into hv s ) & >= ( tv_ss_grp from s ) 0 ! ( vec_at [b] . from hv s ) {
+            ( vec_set [b] . into hv s F )
+            = gone T
+        } {}
+        = s + s 1
+    }
+    ^ gone
 }
 
 // (AGORA-1269) Does inactive slot `s` hold a parameter changed through
@@ -2298,6 +2336,7 @@ $ `shape.nu`
         ? ! ( tv_can_overwrite a s ) { ^ F } {}
         ( vec_set [i] . a sk s SS_LIVE )
         ( vec_set [i] . a sg s . a nextG )
+        ( vec_set [b] . a hv s F )
         = . a nextG + . a nextG 1
         ^ T
     } {}
@@ -2337,6 +2376,7 @@ $ `shape.nu`
         ? | ! ( tv_can_overwrite a s ) | < src 0 >= src n { ^ F } {}
         ( vec_set [i] . a sk s ( vec_at [i] . a sk src ) )
         ( vec_set [i] . a sg s ( vec_at [i] . a sg src ) )
+        ( vec_set [b] . a hv s ( vec_at [b] . a hv src ) )
         ^ T
     } {}
     ? == k OP_OFF {
@@ -2641,7 +2681,14 @@ $ `shape.nu`
     : ( Vec i ) jjr ( vec_new [i] )
     = ji 0
     ~ < ji nj { ( vec_push [i] jjr ( vec_at [i] . a jr ji ) ) = ji + ji 1 }
-    : TvAbs res @ TvAbs { jsk jsg jjr next_g }
+    : ( Vec b ) jhv ( vec_new [b] )
+    = s 0
+    ~ < s ( vec_len [i] jsk ) {
+        // (AGORA-1840: handed over on each side it holds a value on)
+        ( vec_push [b] jhv & | < ( tv_ss_grp a s ) 0 ( vec_at [b] . a hv s ) | < ( tv_ss_grp b s ) 0 ( vec_at [b] . b hv s ) )
+        = s + s 1
+    }
+    : TvAbs res @ TvAbs { jsk jsg jjr next_g jhv }
     ? & ( tv_sub_abs a res ) ( tv_sub_abs b res ) {
         ^ @ ?TvAbs { T res }
     } {}
