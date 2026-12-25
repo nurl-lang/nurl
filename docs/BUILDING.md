@@ -11,7 +11,8 @@ Optional stdlib features (`sqlite3`, `X11`, `asound`, `opus`, `cuda`, `nvrtc`,
 `sdl2`) pull in their own system libraries at link time only when a program
 imports them; each degrades with a clear diagnostic when absent (TLS, QUIC,
 HTTP/1–3, Postgres, deflate, and Zstandard are pure NURL with no C library
-dependency).
+dependency). On Windows `sqlite3` is the system's own `winsqlite3.dll`: it is
+always there.
 
 ## Prerequisites
 
@@ -539,6 +540,7 @@ body, one entry per undone commit.
 | the change undoes no commit already on main | `tools/check_pr_reverts.py`, on a pull request — no commit among `main`'s last 200 is undone with nothing of it kept (a file it added gone again, a file it changed byte-identical to an older `main` version) unless the pull request body says `reverts:`; part of the required check above |
 | soundness hole probes | `tools/fuzz/holes/check.sh` — every soundness probe is rejected or run clean under sanitizers |
 | lends taken on | `tools/fuzz/lend_forms.py` — every way a value comes to be borrowed, given to every way one is taken on, runs clean under the sanitizers or is refused and listed in `lend_forms.refused`. That list also holds the known faults: such a form passes with those faults and no other |
+| who owns a value, against the base commit | `tools/fuzz/ownmatrix.py --base`, when the compiler or the library changes — 16,000 small safe functions over how a value is reached, handed on and left behind, another sample each run: none that the base's compiler has right may leak, use freed memory or read a wrong number with the change |
 | formal soundness proof (Lean 4) | [`formal.yml`](../.github/workflows/formal.yml), for a change that touches `formal/`: `formal/check.sh` builds the proofs of A1, A2, A3, B, C, D and F (`A1.memory_safe`, `A2.memory_safe`, `A2.no_leak_end`, `A3.claim`, `A3.claim_made`, and the claim in full, `A3.claim_full`, `A3.claim_made_full`, among them), replays every declaration through the kernel, and fails unless every constant of the seven libraries rests on Lean's three standard axioms only (`#formal_gate`: a `sorry`, a `native_decide` and an axiom of the proof's own all fail it). The job `formal gate` reports for every change |
 | diagnostic coverage, anchor & type-spelling gates | `tools/check_diag_coverage.sh`, `tools/check_diag_anchor.sh` and `tools/check_diag_nurl_types.sh` — every compiler diagnostic is exercised by a test, points at the right token, and names types as NURL spells them (no lowered LLVM types in a golden) |
 | self-compile peak-RSS gate | `tools/memgate.sh` — compiling the compiler must stay under the memory budget |

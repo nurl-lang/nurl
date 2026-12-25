@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.4.6] — 2026-12-25
+
+Requires NURL 0.106.0.
+
+### Fixed
+
+- The test page and the voice-activity weights that nurlpkg installs are found on every platform, not only where there is a `/proc` (AGORA-1825).
+
 ## [3.4.5] — 2026-12-23
 
 ### Changed

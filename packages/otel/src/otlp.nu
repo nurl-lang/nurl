@@ -120,6 +120,9 @@ $ `queue.nu`
 // { message = 2 } for a refusal: field 2 is the text in both.
 : OtlpAnswer { i rejected String message }
 
+// (A backend that says it lost more than it got, or less than nothing, lies.)
+@ otlp_lost OtlpAnswer a i records → i { ^ ? > . a rejected records records ? < . a rejected 0 0 . a rejected }
+
 // The answer in a message whose first field is a count or whose second is a
 // text. What cannot be read ends it, with what was read so far.
 @ __answer inout ProtoReader r → OtlpAnswer {

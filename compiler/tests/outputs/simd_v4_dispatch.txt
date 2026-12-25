@@ -4,4 +4,5 @@ EXIT 0
 OUTPUT
 1396608133
 42
+5
 probes agree

@@ -11,12 +11,18 @@
 //
 //   : TraceScope _t ( trace_enter ( http_trace_context . req headers ) )
 //
+// …and of W3C Baggage (stdlib/std/baggage.nu):
+//
+//   ( http_baggage headers )         → Baggage       the caller's
+//   ( http_baggage_inject headers )  → v             the current one, into a call's
+//
 // Names are matched in any case. More than one traceparent names no trace.
 // Several tracestate headers are one list, in the order they came.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/http.nu`
+$ `stdlib/std/baggage.nu`
 $ `stdlib/std/trace_context.nu`
 
 // Is `name` the header `want` (lower case, `n` bytes)? Eight bytes at a time,
@@ -107,4 +113,31 @@ $ `stdlib/std/trace_context.nu`
     ? ! ( tracestate_is_empty . c state ) {
         ( vec_push [Header] headers ( header_new `tracestate` ( tracestate_text . c state ) ) )
     } {}
+}
+
+// ── baggage ────────────────────────────────────────────────────────
+
+@ http_baggage ( Vec Header ) headers → Baggage {
+    : String all ( string_new )
+    ~ h headers {
+        ? ( _header_is . h name `baggage` 7 ) {
+            ? > ( string_len all ) 0 { ( string_push_char all 44 ) } {}
+            ( string_append all . h value )
+        } {}
+    }
+    ^ ( baggage_parse ( string_bytes all ) )
+}
+
+// What a call takes along, empty for none: where baggage stays at home, too.
+@ _http_baggage_leaving → String {
+    ? ! ( baggage_crosses ) { ^ ( string_new ) } {}
+    ^ ( baggage_text ( baggage_current ) )
+}
+
+// The current baggage in the headers of a call, instead of any that is there.
+@ http_baggage_inject ( Vec Header ) headers → v {
+    : String text ( _http_baggage_leaving )
+    ? == 0 ( string_len text ) { ^ } {}
+    ( vec_retain [Header] headers \ Header h → b { ^ ! ( _header_is . h name `baggage` 7 ) } )
+    ( vec_push [Header] headers ( header_new `baggage` ( string_data text ) ) )
 }

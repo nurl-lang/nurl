@@ -32,7 +32,7 @@ class Cost(unittest.TestCase):
         source, cc = str(TESTS / "icount.c"), os.environ.get("CC", "cc")
         subprocess.run([cc, "-O2", "-o", cls.icount, source], check=True)
         subprocess.run([cc, "-O2", "-shared", "-fPIC", "-DICOUNT_MALLOC", "-o", cls.icount_malloc, source], check=True)
-        toolchain.dependencies(Path(tmp.name), ("otel", "http-client"))
+        toolchain.dependencies(Path(tmp.name), ("otel", "grpc", "http-client"))
         toolchain.build(TESTS / "fixtures/cost.nu", cls.exe, tmp.name, os.environ)
         cls.none = cls.count("instructions", "none")
 
@@ -66,6 +66,10 @@ class Cost(unittest.TestCase):
 
     def test_recorded(self):
         self.check("recorded", 3800, 0.01)
+
+    def test_logs(self):
+        self.check("log", 2800, 0.05)
+        self.check("log-off", 900, 0)
 
     def test_measuring(self):
         for mode, instructions in (("count", 50), ("count-bound", 60), ("count-with", 1100),

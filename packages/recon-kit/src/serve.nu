@@ -1737,7 +1737,7 @@ footer { color: var(--dim); font-size: 12px; margin-top: 28px; }
         = data ( path_join ( string_data home ) ( string_data . app home_dir ) )
     } {}
     // absolute, because each job's child runs in its own job directory
-    ? != ( string_get data 0 ) 47 {
+    ? ! ( path_is_absolute ( string_data data ) ) {
         ?? ( env_cwd ) {
             T cwd → { = data ( path_join ( string_data cwd ) ( string_data data ) ) }
             F _e → {}
@@ -1748,7 +1748,7 @@ footer { color: var(--dim); font-size: 12px; margin-top: 28px; }
     : ?i q ( string_index_of data `'` )
     ?? q { T _ → { ( __rk_tag ) ( nurl_eprintln `the data directory may not contain a single quote` ) ^ 1 } F _ → {} }
     : ~ String bin ( string_new )
-    ?? ( fs_readlink `/proc/self/exe` ) {
+    ?? ( env_exe_path ) {
         T p → { = bin p }
         F _e → { = bin ( string_from ( nurl_argv 0 ) ) }
     }
