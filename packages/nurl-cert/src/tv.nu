@@ -2014,7 +2014,8 @@ $ `tv_core.nu`
     ~ >= k 0 {
         : s l ( string_data ( vec_at [String] lines k ) )
         ? != 0 ( nurl_str_starts l ( string_data def ) ) {
-            ? < ( nurl_str_find l ` = load ` ) 0 { ^ -1 } {}
+            // (raw text, whole: of nothing else would the call hold the slot's value)
+            ? < ( nurl_str_find l ` = load i8*, ` ) 0 { ^ -1 } {}
             : String p ( ll_last_word l )
             : ~ i q + k 1
             ~ < q li {
@@ -5384,6 +5385,8 @@ $ `tv_core.nu`
     : ( Vec ( Vec TvOp ) ) blk_ops ( vec_new [( Vec TvOp )] )
     : ( Vec ( Vec i ) ) blk_succs ( vec_new [( Vec i )] )
     : ( Vec b ) blk_is_ret ( vec_new [b] )
+    // (AGORA-1840) the blocks with a call through a value
+    : ( Vec b ) blk_hand ( vec_new [b] )
     : b has_raw_slots > ( map_len [String i] raw_slots ) 0
     = bi 0
     ~ < bi nb {
@@ -5394,6 +5397,7 @@ $ `tv_core.nu`
         ( vec_push [( Vec TvOp )] blk_ops ( vec_new [TvOp] ) )
         ( vec_push [( Vec i )] blk_succs ( vec_new [i] ) )
         ( vec_push [b] blk_is_ret F )
+        ( vec_push [b] blk_hand F )
         = bi + bi 1
     }
 
@@ -7823,6 +7827,7 @@ $ `tv_core.nu`
                             }
                         } {
                             ( __tv_hand_to_value abs . meta reg_slot slot_names . blk lines k )
+                            ? < ( nurl_str_find ls ` @` ) 0 { ( vec_set [b] blk_hand cur T ) } {}
                             // An indirect call (a closure's, a `dyn` method's) or one
                             // whose arguments were not read: what its callee takes is
                             // not known here, so an owed value passed to it is not
@@ -8867,12 +8872,17 @@ $ `tv_core.nu`
             : ( Vec TvAbs ) pa ( vec_new [TvAbs] )
             ( vec_push [i] pb ( vec_at [i] fail_tgt fi0 ) )
             ( vec_push [TvAbs] pa ( tv_abs_clone ( vec_at [TvAbs] fail_abs fi0 ) ) )
+            // (did the path probed come to a call through a value? The ops do not
+            // say what such a call was handed)
+            : ( Vec b ) ph ( vec_new [b] )
+            ( vec_push [b] ph F )
             : ~ i steps 0
             ~ & > ( vec_len [i] pb ) 0 < steps 64 {
                 = steps + steps 1
                 : i pcur ?? ( vec_pop [i] pb ) { T x → x F → -1 }
                 : ~ TvAbs pabs ?? ( vec_pop [TvAbs] pa ) { T x → x F → ( tv_abs_init total_slots ) }
                 ( tv_abs_pad pabs total_slots )
+                : b phand | ?? ( vec_pop [b] ph ) { T x → x F → F } ( vec_at [b] blk_hand pcur )
                 : ( Vec TvOp ) pops ( vec_at [( Vec TvOp )] blk_ops pcur )
                 : i npo ( vec_len [TvOp] pops )
                 : ~ i poi 0
@@ -8885,7 +8895,7 @@ $ `tv_core.nu`
                 : ( Vec i ) psc ( vec_at [( Vec i )] blk_succs pcur )
                 : i nps ( vec_len [i] psc )
                 ? == nps 0 {
-                    ? & & ( vec_at [b] blk_is_ret pcur ) ! ( tv_ret_ok pabs ) == 0 ( string_len lax_val ) {
+                    ? & & ( vec_at [b] blk_is_ret pcur ) ! ( tv_ret_ok pabs ) ! | phand ( __tv_only_value_args pabs ) {
                         ^ ( __tv_res_mis_at fname `value leaks or remains journaled at return along branch` -1 ( vec_new [TvOp] ) blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                     } {}
                 } {
@@ -8893,6 +8903,7 @@ $ `tv_core.nu`
                     ~ < psi nps {
                         ( vec_push [i] pb ( vec_at [i] psc psi ) )
                         ( vec_push [TvAbs] pa ( tv_abs_clone pabs ) )
+                        ( vec_push [b] ph phand )
                         = psi + psi 1
                     }
                 }
