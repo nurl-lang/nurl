@@ -52,8 +52,19 @@ $ `stdlib/core/vec.nu`
     ^ + r ( string_len a )
 }
 
+// …and a closure that gives such a name away has a copy, too
+@ captured b c String p → i {
+    : String a ( mk 1 )
+    : String v ( id a )
+    : ( @ i ) g \ → i { ^ ( eat v ) }
+    : ~ String w p
+    = w ( pick c p )
+    : ( @ i ) h \ → i { ^ ( eat w ) }
+    ^ + + ( g ) ( h ) ( string_len p )
+}
+
 @ main → i {
-    : i n + + ( local ) ( kept ( mk 1 ) ) + + ( turned T ( mk 1 ) ) ( turned F ( mk 1 ) ) + ( on_a_path T ( mk 1 ) ) ( on_a_path F ( mk 1 ) )
-    ? != n 320 { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` ( nurl_str_int n ) ) ) } {}
+    : i n + + ( local ) ( kept ( mk 1 ) ) + + ( turned T ( mk 1 ) ) ( turned F ( mk 1 ) ) + + ( on_a_path T ( mk 1 ) ) ( on_a_path F ( mk 1 ) ) + ( captured T ( mk 1 ) ) ( captured F ( mk 1 ) )
+    ? != n 512 { ( nurl_eprintln ( nurl_str_cat `probe check failed: ` ( nurl_str_int n ) ) ) } {}
     ^ 0
 }
