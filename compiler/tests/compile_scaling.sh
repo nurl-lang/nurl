@@ -8,7 +8,8 @@
 #  Generated programs, each at n and 4n: n functions, n instances of a
 #  generic, n element types of a Vec, n structs lent out of, n impls of one
 #  trait, n destructors, n traits called through an object, a match over an
-#  enum of n variants, structs nested n deep, and the same through a Vec, all
+#  enum of n variants, a loop over such a match whose arms leave by `break`
+#  and `continue`, structs nested n deep, and the same through a Vec, all
 #  declared first, with a function for each level.
 #
 #  Three counts, taken by a preloaded malloc, strcmp and strlen, so the gate
@@ -23,7 +24,8 @@
 #
 #  Linux with a C compiler; elsewhere, and where the counts do not reach
 #  the compiler (a sanitizer's own malloc), it says so and passes.
-#  Exit 0 iff every count of every shape stays under 4.4x.
+#  Exit 0 iff every count of every shape stays under 4.4x (the loop with n
+#  exits: under 10x).
 # ============================================================
 set -u
 
@@ -90,6 +92,7 @@ gen() {
         functions) echo '@ f0 i x → i { ^ x }' ;;
         generics) echo '@ id [T] T x → T { ^ x }' ;;
         vecs) echo '$ `stdlib/core/vec.nu`' ;;
+        exits) echo '$ `stdlib/core/vec.nu`'; echo ': | Value { Nil Int i Str String }'; echo '@ slow inout i vm Value a → i { ^ 0 }' ;;
         levels) echo '$ `stdlib/core/vec.nu`'; echo ': S0 { String a }' ;;
         impls) echo '% Tr [T] { @ m T self i x → i }' ;;
         drops) echo '% Drop [T] { @ drop sink T x → v }' ;;
@@ -111,6 +114,16 @@ gen() {
             objects) echo "% Tr$k [T] { @ m$k T self i x → i } : D$k { String a i b } % Tr$k D$k { @ m$k D$k d i x → i { ^ + . d b x } } @ f$k %Tr$k o → i { ^ ( m$k o 1 ) }" ;;
         esac
     done
+    # (an interpreter's loop: every exit carries on what it knows of where
+    # each loan ended, AGORA-1781)
+    if [ "$kind" = exits ]; then
+        printf ': | Op {'; for ((k = 1; k <= n; k++)); do printf ' O%d' "$k"; done; echo ' }'
+        echo '@ run inout i vm ( Vec Value ) st Op op → i { ~ T { ?? op {'
+        for ((k = 1; k <= n; k++)); do
+            echo "O$k → { ?? ( vec_at [Value] st 0 ) { Int x → { ( vec_put [Value] st 1 @ Value { Int + x $k } ) continue } _ → {} } : Value y ( mem_dup ( vec_at [Value] st 1 ) ) ? != 0 ( slow vm y ) { break } {} }"
+        done
+        echo '} } ^ 0 }'
+    fi
     # (the functions after the types: a declaration between them makes the
     # compiler forget what it answered about types, AGORA-1539)
     [ "$kind" != levels ] || for ((k = 1; k <= n; k++)); do echo "@ f$k S$k v → i { ^ . v b }"; done
@@ -130,8 +143,12 @@ counts() {
 }
 
 N=250
-LIMIT=440   # ratio × 100
-for kind in functions generics vecs lends impls drops objects arms nested levels; do
+LINEAR=440   # ratio × 100
+# (Of n exits, each carries the state of the path that leaves, which knows of
+# up to n loans: n^2, a small constant. 4n: up to 16x.)
+SQUARE=1000
+for kind in functions generics vecs lends impls drops objects arms exits nested levels; do
+    LIMIT=$LINEAR; [ "$kind" != exits ] || LIMIT=$SQUARE
     read -r b1 c1 m1 <<< "$(counts "$kind" "$N")"
     read -r b4 c4 m4 <<< "$(counts "$kind" $((4 * N)))"
     if ! [[ "${b1:-} ${c1:-} ${m1:-} ${b4:-} ${c4:-} ${m4:-}" =~ ^[0-9]+(\ [0-9]+){5}$ ]]; then
@@ -161,4 +178,4 @@ if [ "$fails" -ne 0 ]; then
     echo "compile_scaling: $fails check(s) failed"
     exit 1
 fi
-echo "compile_scaling: all shapes linear"
+echo "compile_scaling: every shape within its limit"

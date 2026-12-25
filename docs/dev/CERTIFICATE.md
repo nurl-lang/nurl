@@ -521,8 +521,8 @@ instance that would change what the claims say.
 ### Claims.lean
 
 Claims.lean is a pure function of the profile, the program's slot count,
-whether it spawns, whether it assumes functions, and the length of
-Program.lean (`packages/nurl-cert/src/claims.nu`). `verify` writes it again and compares
+whether it spawns, whether it assumes functions, and how long each function
+is in Program.lean (`packages/nurl-cert/src/claims.nu`). `verify` writes it again and compares
 the bundle's copy byte for byte, so a statement weakened, a proof replaced
 by `sorry`, or an axiom added is a difference. It imports `Program` and,
 for a threaded program, `C.Cert3`; for a conditional one, `C.Complete` or

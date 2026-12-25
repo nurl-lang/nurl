@@ -2,6 +2,16 @@
 
 All notable changes to the `nurllama` package.
 
+## [0.47.2] — 2026-12-25
+
+Requires NURL 0.106.0.
+
+### Changed
+
+- Requires image 0.8.1, which decodes a JPEG about eight times as fast as 0.7
+  did, to the very pixels Pillow and libjpeg-turbo give. No code changed in
+  this package.
+
 ## [0.47.1] — 2026-12-24
 
 ### Changed

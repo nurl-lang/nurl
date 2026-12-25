@@ -23,6 +23,19 @@ class Unsupported(Exception):
     """A construct the checker does not model: the probe is skipped and named."""
 
 
+def payload_ty(vs, step):
+    """The type of payload step `step` (`#V0`: the variant and the payload's
+    number) of an enum with the variants `vs`; None for one it has not. The
+    number may have two digits (a variant of more than ten payloads)."""
+    for k in range(1, len(step) - 1):
+        num, var = step[-k:], step[1:-k]
+        if not num.isdigit():
+            break
+        if var in vs and int(num) < len(vs[var]) and num == str(int(num)):
+            return vs[var][int(num)]
+    return None
+
+
 class ParseError(Exception):
     """nurlc's core IR not in the form fromnurlc.py reads."""
 
@@ -30,6 +43,8 @@ class ParseError(Exception):
 # The buffers of a raw function's parameter are told apart up to this many
 # (Types.buffers; nurlc's BUFS_MAX).
 BUFS_MAX = 256
+# …and looked for in this many of its parts (nurlc's BUFS_SEEN_MAX).
+BUFS_SEEN_MAX = 4096
 
 SCALARS = {"i", "u", "f", "b", "i8", "i16", "i32", "u16", "u32", "u64", "f32",
            "u8", "v"}
@@ -432,9 +447,7 @@ class Types:
                 vs = self.variants(ty)
                 if not vs:
                     return None
-                var, idx = p[1:-1], int(p[-1])
-                d = dict(vs)
-                ty = d[var][idx] if var in d and idx < len(d[var]) else None
+                ty = payload_ty(dict(vs), p)
             elif ty[0] in ("slice", "String", "vec"):
                 # (a container's own field is its length: a number)
                 ty = ("i",)
@@ -450,12 +463,15 @@ class Types:
         once, which nothing changes under a borrow (an Arc's payload, a
         Locked's). Of those, the ones `named(path)`. An enum that holds itself
         has no end, and enums of enums have a buffer for each way through
-        them: where a type comes again, and from the BUFS_MAX'th buffer on,
-        the place itself stands for all it holds. nurlc's eng_buffers."""
+        them: where a type comes again, from the BUFS_MAX'th buffer on, and
+        from the BUFS_SEEN_MAX'th part looked at, the place itself stands for
+        all it holds. nurlc's eng_buffers."""
         out = []
+        looked = 0
         fixed = set(getattr(self.prog, "arcs", ())) | set(getattr(self.prog, "thread_share", ()))
 
         def walk(ty, path, seen):
+            nonlocal looked
             if ty is None or self.is_scalar(ty) or (path and not named(path)):
                 return
             if ty[0] == "named" and ty[1] in fixed:
@@ -463,7 +479,8 @@ class Types:
             if self.owns_block(ty):
                 out.append(path)
                 return
-            if len(out) >= BUFS_MAX:
+            looked += 1
+            if len(out) >= BUFS_MAX or looked > BUFS_SEEN_MAX:
                 out.append(path)
                 return
             if ty[0] not in ("opt", "res", "named"):
