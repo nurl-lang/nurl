@@ -12,3 +12,12 @@
     : Point p @ Point { x : 3 y : 4 }
     ^ . p x
 }
+
+// (Over several lines, the names are met one by one.)
+@ over_lines → i {
+    : Point p @ Point {
+        x : 3
+        y : 4
+    }
+    ^ . p x
+}

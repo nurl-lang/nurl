@@ -472,14 +472,16 @@ def run_program(kind, source, targets, out, nth):
             said = m.group(1) or m.group(2) or m.group(3)
             found[now].add(FAULT.get(said, said))
     if now != "all":
-        # (No verdict for the rest but a finding: LSan reports at the end.)
+        # (No verdict for the rest: LSan reports at the end.)
         last = ([l for l in run.split("\n") if l.strip()] or [""])[-1]
         # (The form it stopped in: the sanitizer's fault where that ended it, as
         # a double free does, and `aborted`: the rest of its checks did not run.
         # Whatever else did, a finding on the way there does not stand for them.)
         if now and now in found and re.fullmatch(r"==\d+==ABORTING", last):
             found[now].add("aborted")
-        verdict.update((t, faults(found[t]) if t in found else AGAIN) for t in todo)
+        # (Each of the others runs again, one with a finding too: what it leaks
+        # has not been looked for.)
+        verdict.update((t, faults(found[t]) if t == now and t in found else AGAIN) for t in todo)
         if now and "aborted" not in found.get(now, ()):
             verdict[now] = "stopped before its end, exit status %d: %s" % (r.returncode, " ".join(sorted(found.get(now, ()))) or last[:120])
         return verdict

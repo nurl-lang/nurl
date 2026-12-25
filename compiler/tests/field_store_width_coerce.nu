@@ -26,7 +26,8 @@ $ `stdlib/core/string.nu`
     ( nurl_print ( nurl_str_int # i . p c ) ) ( nurl_print `\n` )
     // element store through a slice of u16 from an i64 value
     : [u16 xs [u16 | 1 2 3]
-    = . xs 1 70000
+    : i wide 70000
+    = . xs 1 wide
     : ~ i sum 0
     ~ x xs { = sum + sum # i x }
     ( nurl_print ( nurl_str_int sum ) ) ( nurl_print `\n` )

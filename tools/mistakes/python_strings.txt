@@ -1,0 +1,10 @@
+@ main → i {
+    name = "nurl"
+    greeting = "hello " + name + "!"
+    print(greeting)
+    print(len(greeting))
+    if len(name) == 4 and name != "" {
+        print("four")
+    }
+    ^ 0
+}

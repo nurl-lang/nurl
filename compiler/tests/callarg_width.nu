@@ -23,8 +23,10 @@ $ `stdlib/core/vec.nu`
 @ main → i {
     // non-generic: literals + a runtime i64
     ( nurl_print ( nurl_str_int ( take8 7 ) ) ) ( nurl_print `\n` )
-    ( nurl_print ( nurl_str_int ( take8 300 ) ) ) ( nurl_print `\n` )  // trunc: 300 → 44
-    ( nurl_print ( nurl_str_int ( take16 70000 ) ) ) ( nurl_print `\n` )  // trunc: 70000 → 4464
+    : i n8 300
+    : i n16 70000
+    ( nurl_print ( nurl_str_int ( take8 n8 ) ) ) ( nurl_print `\n` )  // trunc: 300 → 44
+    ( nurl_print ( nurl_str_int ( take16 n16 ) ) ) ( nurl_print `\n` )  // trunc: 70000 → 4464
     ( nurl_print ( nurl_str_int ( take32 7 ) ) ) ( nurl_print `\n` )
     : i big 200
     ( nurl_print ( nurl_str_int ( take8 big ) ) ) ( nurl_print `\n` )

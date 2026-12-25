@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_foreign_keyword_return.nu:4:5: error: 'return' is not a NURL keyword — a return is '^ expr' ('^ 0'); a function also returns the value of its last expression.
+compiler/tests/diag_foreign_keyword_return.nu:4:5: error: a return is '^ value'. Write '^ 0' for 'return 0'.
     return 0
     ^
 error: aborting due to 1 previous error

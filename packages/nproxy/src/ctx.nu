@@ -181,7 +181,7 @@ $ `stdlib/std/atomic.nu`
 }
 
 // The body's next bytes from the client into `buf` (at most `want`): the
-// count, or NetClosed at its end / a reset, NetTimeout.
+// count, or NetClosed at its end, NetReset, NetTimeout.
 @ cx_read_into inout Cx cx ( Vec u ) buf i want → !i NetErr {
     ? == . cx proto 1 { ^ ( tcp_read_into . cx c buf want ) } {}
     : ServerStream st ?? . cx st { T x → x F → { ^ @ !i NetErr { F NetClosed } } }
@@ -189,7 +189,7 @@ $ `stdlib/std/atomic.nu`
     ? ! . cx h2rq_chunked {
         : i r ( sstream_read st buf want . cx h2wait )
         ? > r 0 { ^ @ !i NetErr { T r } } {}
-        ^ @ !i NetErr { F ? == r -2 NetTimeout NetClosed }
+        ^ @ !i NetErr { F ? == r -2 NetTimeout ? == r 0 NetClosed NetReset }
     } {}
     // no length was given: the body goes to the handlers chunked, a chunk
     // per read, then the last chunk
@@ -207,7 +207,7 @@ $ `stdlib/std/atomic.nu`
         ( bytes_extend_str buf `0\r\n\r\n` )
         ^ @ !i NetErr { T 5 }
     } {}
-    ^ @ !i NetErr { F ? == r -2 NetTimeout NetClosed }
+    ^ @ !i NetErr { F ? == r -2 NetTimeout NetReset }
 }
 
 // cx_read_into into the connection's pump buffer `ub` (the proxy's

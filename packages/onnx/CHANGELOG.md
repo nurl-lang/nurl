@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.3] — 2026-12-25
+
+### Changed
+
+- The message readers' chains of `?` start each test on the line of the `}`
+  before it, which the next compiler asks (AGORA-1380). The compiled code is
+  the same.
+
 ## [0.13.2] — 2026-12-23
 
 ### Performance

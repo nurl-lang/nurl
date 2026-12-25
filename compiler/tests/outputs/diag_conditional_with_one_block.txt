@@ -1,0 +1,19 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_conditional_with_one_block.nu:7:38: error: this '?' has no second block, so the statement on line 8 is its else branch and runs only where the condition is false. Write '{}' behind this '}'.
+    ? > x 3 { ( nurl_println_int 1 ) }
+                                     ^
+compiler/tests/diag_conditional_with_one_block.nu:15:5: error: this '?' has no second block, and a '?' takes two: '? cond { … } { … }'. Write '{}' behind this '}'.
+    }
+    ^
+compiler/tests/diag_conditional_with_one_block.nu:19:38: error: this '?' has no second block, and a '?' takes two: '? cond { … } { … }'. Write '{}' behind this '}'.
+    ? > x 3 { ( nurl_println_int 1 ) }
+                                     ^
+compiler/tests/diag_conditional_with_one_block.nu:25:23: error: this '?' gives a value and has no second block. Write '{ … }' behind this '}', with the value for a condition that is false.
+    : i y ? > x 3 { 1 }
+                      ^
+compiler/tests/diag_conditional_with_one_block.nu:32:7: error: there is one '}' too many: the first block of the '?' is closed already. Leave this '}' out.
+    } } {}
+      ^
+error: aborting due to 5 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

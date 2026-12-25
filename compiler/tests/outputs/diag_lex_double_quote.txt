@@ -1,5 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_lex_double_quote.nu:4:20: error: a double quote (") does not open a string — NURL strings are written between backticks: `hello`. There is no other quote syntax, and a backtick inside a string ends it.
+compiler/tests/diag_lex_double_quote.nu:4:20: error: a double quote (") does not open a string. Write '`hello`' for '"hello"'. There is no other quote syntax, and a backtick inside a string ends it.
     ( nurl_println "hello" )
                    ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

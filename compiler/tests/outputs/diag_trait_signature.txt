@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_trait_signature.nu:5:12: error: a parameter is its type and then its name, and this 'T' has no name. Write 'T a', or a better name, for it.
+    @ show T → s
+           ^

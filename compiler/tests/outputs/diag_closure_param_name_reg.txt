@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_closure_param_name_reg.nu:4:25: error: parameter name 'r2' is reserved: a closure parameter keeps its name as its LLVM SSA register, and the code generator's temporaries are %r0, %r1, … in that same namespace — an 'r' followed by digits collides with one of them. Rename the parameter.
+compiler/tests/diag_closure_param_name_reg.nu:4:25: error: a parameter cannot be named 'r2': 'r' and a number are the names of the compiler's own values. Name it for what it holds, or 'r_2'.
     : ( @ i i ) inc \ i r2 → i { ^ + r2 1 }
                         ^
 error: aborting due to 1 previous error

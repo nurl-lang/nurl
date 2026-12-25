@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_trait_signature_name_first.nu:5:12: error: a type stands before the name it is for. Write 'T self' for 'self T'.
+    @ size self T → i
+           ^

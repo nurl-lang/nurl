@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/arity_strict_nary.nu:20:5: error: '?' consumed bare then/else values, but a '{ ... }' block follows. Likely too few '&'/'|' operators in the condition (each is BINARY — write '& & a b c d' for n-ary). If this shape is intentional, --no-strict-arity demotes it to a warning.
+compiler/tests/arity_strict_nary.nu:21:22: error: the condition is '& >= a 0 < a b', and '>= c 0 < c d' behind it is no part of it. '&' takes two operands. Write '? & & & >= a 0 < a b >= c 0 < c d' for '? & >= a 0 < a b >= c 0 < c d', or leave '>= c 0 < c d' out.
     ? & >= a 0 < a b >= c 0 < c d {
-    ^
+                     ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

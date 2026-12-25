@@ -95,7 +95,7 @@ $ `stdlib/core/string.nu`
 
 ### Globals
 
-At the top level of a file, `:` declares a global. Its value is a literal; an integer global may also be a prefix expression over integer literals, folded at compile time.
+At the top level of a file, `:` declares a global. Its value is a literal; an integer global may also be a prefix expression over integer literals and constants above it, folded at compile time.
 
 ```nurl
 : i MAX_CONN 100
@@ -125,7 +125,7 @@ A program has one `main`. It returns `i`, the process's exit code, or `v`, which
 
 A call is always parenthesized, function name first: `( add 1 2 )`. A function name without parentheses is not a call:
 
-```nurl expect-error="as a statement has no effect"
+```nurl expect-error="a call has its name inside the parentheses"
 @ add i a i b → i { ^ + a b }
 
 @ main → i {

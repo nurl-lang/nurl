@@ -1,0 +1,10 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_call_of_a_literal.nu:4:21: error: a call has its function's name first, '( f a b )', and this one starts with '5'. No parentheses group a value: where it is one, leave them out.
+@ f i x → i { ^ ( 5 ) }
+                  ^
+compiler/tests/diag_call_of_a_literal.nu:6:15: error: a call has its function's name first, '( f a b )', and this one starts with 'x'. No parentheses group a value: where it is one, leave them out.
+@ g → i { ( `x` ) ^ ( f ( 5 ) ) }
+            ^
+error: aborting due to 2 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

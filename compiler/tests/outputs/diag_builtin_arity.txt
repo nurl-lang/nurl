@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_builtin_arity.nu:13:18: error: call to 'nurl_print' has the wrong number of arguments: expected 1, got 0 — every NURL operator has fixed arity, so a missing or extra argument shifts every token after it; check this call.
+compiler/tests/diag_builtin_arity.nu:13:18: error: 'nurl_print' takes 1 argument, and this call has 0. Where they look right, an operator among them took one too many or one too few: each takes a fixed number of operands.
     ( nurl_print )
                  ^
 error: aborting due to 1 previous error

@@ -1,0 +1,10 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_one_name_two_things.nu:5:13: error: 'circle' is already a function, declared at compiler/tests/diag_one_name_two_things.nu:7. A name at file scope is one thing: rename one of the two.
+: | Shape { circle i square i }
+            ^
+compiler/tests/diag_one_name_two_things.nu:9:5: error: 'limit' is already a function, declared at compiler/tests/diag_one_name_two_things.nu:11. A name at file scope is one thing: rename one of the two.
+: i limit 5
+    ^
+error: aborting due to 2 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

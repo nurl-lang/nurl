@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+before the reset: the last word
+reset: NetReset
+http: a body to the close: half
+http: …that was cut: an error

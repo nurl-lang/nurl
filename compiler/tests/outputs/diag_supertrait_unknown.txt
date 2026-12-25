@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_supertrait_unknown.nu:3:1: error: no trait 'Nowhere' is declared in this program, and '% Other : Nowhere' requires it. Declare it, '% Nowhere [T] { @ method T x → … }', or import the file that does.
+% Other [T] : Nowhere { @ other T t → i }
+^

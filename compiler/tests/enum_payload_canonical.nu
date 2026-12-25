@@ -18,8 +18,9 @@
 }
 
 @ main → i {
-    // bare i64 initializer for an i8 payload → canonical -105
-    : E a @ E { ByteV 151 77 }
+    // i64 initializer for an i8 payload → canonical -105
+    : i wide 151
+    : E a @ E { ByteV wide 77 }
     : i ra ?? a {
         ByteV -105 x → x
         ByteV bx x → 0

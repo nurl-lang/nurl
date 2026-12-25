@@ -1,5 +1,5 @@
 COMPILE FAIL
 ERRORS
-<trait_method_signature>:1:10: error: expected a type, found '42'. Types are the single-letter keywords 'i u f b s v', a fixed width like 'i32' / 'u64', a declared struct or enum name, or a parenthesised form: '( Vec i )', '( @ i i )' for a closure, '*T' for a pointer, '?T' for an option, '!T E' for a result. [in the declared signature of method 'sound' of trait 'Speaker' (Self = 'Dog') — fix it at the trait declaration]
-Dog self 42 x → s
-         ^
+compiler/tests/diag_dynsig_context.nu:17:20: error: expected a type, found '42'. Types are the single-letter keywords 'i u f b s v', a fixed width like 'i32' / 'u64', a declared struct or enum name, or a parenthesised form: '( Vec i )', '( @ i i )' for a closure, '*T' for a pointer, '?T' for an option, '!T E' for a result.
+    @ sound T self 42 x → s
+                   ^

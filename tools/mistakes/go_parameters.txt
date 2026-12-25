@@ -1,0 +1,11 @@
+@ area w i h i → i { ^ * w h }
+
+@ apply ( @ i i ) f x i → i { ^ ( f x ) }
+
+@ main → i {
+    : i 5
+    : ( @ i i ) twice \ x i → i { ^ * x 2 }
+    ( nurl_println_int ( area 2 3 ) )
+    ( nurl_println_int ( apply twice 4 ) )
+    ^ 0
+}

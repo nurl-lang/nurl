@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_ax_cures_2.nu:16:18: error: bare function name 'f' used as a value. If you meant to CALL it, calls need parentheses: '( f args )', never 'f args'. If you really wanted the function AS a value, a bare name does not auto-coerce to a closure — wrap it: '\ args → R { ( f args ) }' — but that is the rarer reading.
+compiler/tests/diag_ax_cures_2.nu:16:18: error: a call has its name inside the parentheses, and blanks between its arguments. Write '( f 1 )' for 'f 1'.
 @ main → i { ^ f 1 }
                ^
 error: aborting due to 1 previous error

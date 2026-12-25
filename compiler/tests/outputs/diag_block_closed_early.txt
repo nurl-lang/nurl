@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_block_closed_early.nu:6:1: error: this '}' closes the declaration, and code of its body follows. There is one '}' too many, this one or one before it: leave it out.
+}
+^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
