@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.32.3] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/dist/job.nu`'s `job_forget`, and a `job_await` that hands the result over).
+
+### Fixed
+
+- **The coordinator no longer keeps every chunk's result for as long as it runs** (AGORA-1733). A task's results are taken from the job node when they are combined. An attempt that is given up is forgotten, so an answer that comes late is dropped.
+- **A chunk whose answer is cut short counts as failed.** An answer of less than eight bytes that verified was combined as a zero when nothing retried the chunk.
+
+### Changed
+
+- A kernel that does not build says why with a build service that names its log `build_log` (AGORA-1399) as with one that names it `stderr`.
+
 ## [0.32.2] — 2026-12-17
 
 Requires NURL 0.104.0.
