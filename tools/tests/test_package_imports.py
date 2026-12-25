@@ -28,12 +28,13 @@ class PackageImportsTest(unittest.TestCase):
         # Keep Git from finding an enclosing checkout of the temp directory.
         self.env['GIT_CEILING_DIRECTORIES'] = str(self.root.parent)
 
-    def package(self, name, deps=(), files=None):
+    def package(self, name, deps=(), files=None, version='0.1.0'):
         base = self.root / 'packages' / name
         base.mkdir(parents=True)
         if deps is not None:
-            lines = ['[package]', f'name = "{name}"', 'version = "0.1.0"', '', '[dependencies]']
-            lines += [f'{d} = {{ path = "../{d}", version = "^0" }}' for d in deps]
+            wanted = deps if isinstance(deps, dict) else dict.fromkeys(deps, '^0')
+            lines = ['[package]', f'name = "{name}"', f'version = "{version}"', '', '[dependencies]']
+            lines += [f'{d} = {{ path = "../{d}", version = "{want}" }}' for d, want in wanted.items()]
             (base / 'nurl.toml').write_text('\n'.join(lines) + '\n')
         for rel, text in (files or {}).items():
             path = base / rel
@@ -126,6 +127,30 @@ class PackageImportsTest(unittest.TestCase):
     def test_unresolvable_import_in_tests_is_not_checked(self):
         self.package('app', deps=[], files={'tests/t.nu': '$ `src/a.nu`\n', 'src/a.nu': ''})
         self.assert_passes()
+
+    def test_requirement_the_tree_no_longer_meets_is_refused(self):
+        # nurllama 0.47.1 after image 0.8.0; the source need not import it.
+        self.package('image', version='0.8.1')
+        self.package('nurllama', deps={'image': '^0.7.9'})
+        self.assert_refuses("packages/nurllama/nurl.toml: requires image '^0.7.9', which is 0.8.1")
+
+    def test_caret_requirements(self):
+        cases = [('^0', '0.8.1', True), ('^0.8', '0.8.1', True), ('^0.8.1', '0.8.1', True),
+                 ('^0.8.2', '0.8.1', False), ('^0.9', '0.8.1', False), ('^0', '1.0.0', False),
+                 ('^1', '1.4.0', True), ('^1.2.3', '1.4.0', True), ('^1.5', '1.4.0', False),
+                 ('^1', '2.0.0', False), ('^0.0.3', '0.0.3', True), ('^0.0.3', '0.0.4', False),
+                 ('^0.0', '0.0.4', True), ('^0.0', '0.1.0', False)]
+        for want, have, met in cases:
+            with self.subTest(want=want, have=have):
+                shutil.rmtree(self.root / 'packages', ignore_errors=True)
+                self.package('lib', version=have)
+                self.package('app', deps={'lib': want})
+                self.assert_passes() if met else self.assert_refuses(f"requires lib '{want}'")
+
+    def test_requirement_that_cannot_be_compared_fails_loudly(self):
+        self.package('lib')
+        self.package('app', deps={'lib': '>=0.1'})
+        self.assert_refuses("cannot compare lib's requirement '>=0.1'")
 
     def test_unreadable_manifest_fails_loudly(self):
         base = self.package('app', deps=None, files={'src/main.nu': '$ `deps/gpu/src/gpu.nu`\n'})
