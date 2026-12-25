@@ -143103,6 +143103,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? == 0 ( nurl_str_len moved ) { ^ v } {}
     = g_jpb_any 1
     ( nurl_sym_def syms ( nurl_str_cat ptr `__jpb` ) moved )
+    // (Whose the value is, the flag says from here on, also where every arm
+    // handed one over for certain: __jpb_leave_owner. AGORA-1835)
+    ? == 0 ( nurl_sym_len2 syms ptr `__sborrow` ) { ( __sb syms ptr `dyn` ) } {}
     // (…and its variable in the core form: __jpb_ask.)
     ? && && == 1 g_core_live == 0 ( nurl_sym_len2 syms ptr `__mutsl` ) == 0 ( nurl_sym_len2 syms ptr `__jpbcv` ) {
         ( nurl_sym_def syms ( nurl_str_cat ptr `__jpbcv` ) ( nurl_sym_get2 syms ( nurl_sym_get2 syms ptr `__bname` ) `__cv` ) )
