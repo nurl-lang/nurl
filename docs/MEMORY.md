@@ -320,7 +320,7 @@ $ `stdlib/core/vec.nu`
 **Inferred `sink`.** A parameter does not have to be spelled `sink` to be
 one. If the body consumes it (releases it, stores it in an owner, passes
 it — or one of its fields, or its payload — to another `sink` position,
-directly or through a cursor over it)
+directly, through a cursor over it or in a closure made over it)
 or returns it as the owner of a value of its own (beside a fresh value
 in one literal, say, or taken over on another path),
 the parameter is a `sink` for every caller (a function that takes a
@@ -1709,7 +1709,10 @@ The rules that carry it:
   stays a lend (§7.6). A binding that holds part of a local
   (`: String s ( gets w )`) is a cursor over that part, never the local's
   whole value. A `sink` parameter is a binding of the function's own
-  frame: a view of it handed back is refused as a view of a local is.
+  frame: a view of it handed back is refused as a view of a local is,
+  in a struct or a bound closure (`: f \ → i { … x … }  ^ f`) as well. A
+  closure returned where it is written, `^ \ → i { … x … }`, takes the
+  parameter into its environment.
 - **A value that cannot be copied is never copied.** `mem_dup`, and every
   generic that copies its `T` (`box_clone` among them), is refused for
   it. An option or a result of one owns its payload as an option of a
@@ -2746,7 +2749,9 @@ are dropped, moved and copied by the same rules:
   value does. Read the copy first, or make it a value of its own
   (`( string_from nm )`). A field given a value through the cursor (`= .
   cur name …`) is the cursor's own in the same way: reassigning the cursor
-  releases it, so a view of it taken before ends there.
+  releases it, so a view of it taken before ends there. What takes such a
+  cursor over is given a copy of the whole value, and each of the two goes
+  on owning its own; a value that cannot be copied is refused there.
 - **Handovers by name move.** `= b a` and an immutable `: T b a` out of a
   binding that owns its value — a String, a Vec, a struct, an option, an
   owned slice — move it where they run (§2.2): `b` takes `a`'s drop flag
@@ -2761,7 +2766,8 @@ are dropped, moved and copied by the same rules:
   from then on, as the generated code hands it the old value by its
   buffer's identity; several such bindings all go on reading it. With an
   `= k ( id s )` (which links nothing) or an `inout` parameter `s` (§2.2),
-  the new value ends `k`.
+  the new value ends `k`. A second name that is not read again takes
+  nothing: the old value is released where `s` is given the new one.
 - **Stores move.** A value stored into a literal, a field or a container
   element leaves its binding. A parameter stored that way makes the
   function keep its argument, which the caller hands over like a `sink`.

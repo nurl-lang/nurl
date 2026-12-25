@@ -326,7 +326,7 @@ other ones each time. `KNOWN` names, by its task, what is known to go wrong.
 functions that hand a value back and runs each under ASan and LSan. The value is
 a part of a parameter (a field, an element, a payload …), of one the function
 takes over, or one it made, reached directly or through a second name, an inner
-block, an arm or a call; it goes back in 53 ways: `^`, a call, a block, a join, a
+block, an arm or a call; it goes back in 56 ways: `^`, a call, a block, a join, a
 name `=` pointed elsewhere, falling off the end. The way must not matter. The
 caller pushes into the result and then looks at the original, so a lend that
 became a copy is found too: the sanitizers see nothing wrong with one. A second
