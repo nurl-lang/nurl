@@ -43,11 +43,13 @@ unsafe @ all i how → i {
     ^ + + ( num ( text how ) ) ( num ( data how ) ) + ( ret how ) ( brk how )
 }
 
+@ failed s what i r → i { ( nurl_eprint `probe check failed: ` ) ( nurl_eprintln what ) ^ r }
+
 unsafe @ main → i {
-    ? != ( all 0 ) + + 32 42 + 42 42 { ^ 1 } {}
+    ? != ( all 0 ) + + 32 42 + 42 42 { ^ ( failed `every argument made` 1 ) } {}
     : ~ i r 0
-    ?? ( recover \ → v { = r ( all 1 ) = r + r ( over 3 ) ( nurl_panic `after` ) } ) { T u → { ^ 2 } F e → {} }
-    ? != r + + + -1 -1 + -1 9 128 { ^ 3 } {}
-    ?? ( recover \ → v { = r ( all 2 ) } ) { T u → { ^ 4 } F e → {} }
+    ?? ( recover \ → v { = r ( all 1 ) = r + r ( over 3 ) ( nurl_panic `after` ) } ) { T u → { ^ ( failed `no panic after the ways out` 2 ) } F e → {} }
+    ? != r + + + -1 -1 + -1 9 128 { ^ ( failed `a way out taken` 3 ) } {}
+    ?? ( recover \ → v { = r ( all 2 ) } ) { T u → { ^ ( failed `no panic in an argument` 4 ) } F e → {} }
     ^ 0
 }

@@ -1551,25 +1551,52 @@ $ `tv_core.nu`
     }
 }
 
+// Does an instruction hand on an address that one of its operands holds:
+// anything but what reads memory, calls, or compares.
+@ __tv_passes_address s rhs → b {
+    ^ && && && && < ( nurl_str_find rhs `load ` ) 0 < ( nurl_str_find rhs `call ` ) 0 < ( nurl_str_find rhs `icmp ` ) 0 < ( nurl_str_find rhs `fcmp ` ) 0 < ( nurl_str_find rhs `alloca ` ) 0
+}
+
 // A store into a part of a slot (`store i8* null, ptr %field`, `%field` a
 // `getelementptr` into it), or a call handed its address, may change what the
 // memory holds: it is no longer the value of the register that the slot's own
 // value moved into (__tv_reload), nor any that is known: the link is -2, and a
-// read of the slot has no answer. The journal's calls only register an address.
+// read of the slot has no answer. The address may come by any way that keeps it
+// in registers, a `select` or a `phi` of two too: every slot that an operand can
+// be derived from counts. The journal's calls only register an address.
 @ __tv_moved_touched TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx s ls → v {
     ? >= ( nurl_str_find ls `@nurl_journal_` ) 0 { ^ } {}
-    : ( Vec String ) ow ( __tv_operands ls )
-    : ~ i k 1
-    ~ < k ( vec_len [String] ow ) {
-        : s w ( string_data ( vec_at [String] ow k ) )
-        ? & ( ll_is_reg w ) | != 0 ( nurl_str_eq ( string_data ( vec_at [String] ow - k 1 ) ) `ptr` ) == 42 ( nurl_str_get ( string_data ( vec_at [String] ow - k 1 ) ) - ( string_len ( vec_at [String] ow - k 1 ) ) 1 ) {
-            : String root ( __tv_mem_root pi w )
-            : i si ? == 0 ( string_len root ) -1 ( ll_map_get slot_idx ( string_data root ) )
-            ? >= si 0 {
-                : String sk ( string_new )
-                ( string_push_int sk si )
-                ? >= ( ll_map_get . meta moved_to ( string_data sk ) ) 0 { ( ll_map_set . meta moved_to ( string_data sk ) -2 ) } {}
+    : ( Vec String ) work ( vec_new [String] )
+    : ( HashMap String i ) seen ( map_new [String i] )
+    ( __tv_regs_into ls seen work )
+    : ~ i k 0
+    ~ < k ( vec_len [String] work ) {
+        : String w ( string_clone ( vec_at [String] work k ) )
+        : i si ( ll_map_get slot_idx ( string_data w ) )
+        ? >= si 0 {
+            : String sk ( string_new )
+            ( string_push_int sk si )
+            ? >= ( ll_map_get . meta moved_to ( string_data sk ) ) 0 { ( ll_map_set . meta moved_to ( string_data sk ) -2 ) } {}
+        } {
+            : i di ( ll_map_get . pi def_idx ( string_data w ) )
+            ? >= di 0 {
+                : String rhs ( string_clone ( vec_at [String] . pi def_rhs di ) )
+                ? ( __tv_passes_address ( string_data rhs ) ) { ( __tv_regs_into ( string_data rhs ) seen work ) } {}
             } {}
+        }
+        = k + k 1
+    }
+}
+
+// The registers a line names, each once, after those already in `work`.
+@ __tv_regs_into s ls ( HashMap String i ) seen ( Vec String ) work → v {
+    : ( Vec String ) ow ( __tv_operands ls )
+    : ~ i k 0
+    ~ < k ( vec_len [String] ow ) {
+        : String w ( string_clone ( vec_at [String] ow k ) )
+        ? && ( ll_is_reg ( string_data w ) ) ! ( ll_map_has seen ( string_data w ) ) {
+            ( ll_map_set seen ( string_data w ) 1 )
+            ( vec_push [String] work w )
         } {}
         = k + k 1
     }
