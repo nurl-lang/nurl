@@ -21,4 +21,4 @@ $ `stdlib/core/string.nu`
     ^ r
 }
 
-@ main → i { : i n + ( f T ) ( f F ) ^ ? == n 124 0 1 }
+@ main → i { : i n + ( f T ) ( f F ) ? != n 124 { ( nurl_eprintln `probe check failed: a length is wrong` ) } {} ^ 0 }

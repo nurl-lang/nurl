@@ -114131,9 +114131,10 @@ unsafe @ __bck_made_from s name → s {
                 // binding, a match's payload — by the option, whose
                 // ownership the move takes along (agora #140).
                 : s givers ( __cursor_givers syms up )
-                // (What a call lends on every run is copied in: __lent_for_sure.)
+                // (What a call lends on every run is copied in, unless the
+                // binding was left it since: __lent_owns.)
                 : b lent ( __lent_for_sure syms up )
-                : ~ s f ? lent ( nurl_str_cat `false` `` ) ? == 0 ( nurl_str_len givers ) ( mem_udrop_flag_get syms cg up ) ( __givers_own syms cg up givers )
+                : ~ s f ? lent ( __lent_owns syms cg up ) ? == 0 ( nurl_str_len givers ) ( mem_udrop_flag_get syms cg up ) ( __givers_own syms cg up givers )
                 // (A parameter is this function's where it takes it over, by the
                 // module-end answer: moved in then, a copy otherwise.)
                 : s psf ? >= ( __param_index syms var ) 0 ( nurl_sym_get2 syms up `__sinkflag` ) ``
@@ -138064,10 +138065,19 @@ unsafe @ __die_at_fn s fname s what s msg → v {
 
 // Is the slot `up` bound to what a call lends on every run out of what it is a
 // cursor over, `: String v ( id a )`, of a type with a copy? A `sink` that keeps
-// it is handed a copy, and `a` keeps its value: it may be read on.
+// it is handed a copy, and `a` keeps its value: it may be read on. (Until `a` is
+// given another value, which leaves v the old one: __lent_owns.)
 @ __lent_for_sure i syms s up → b {
     ? || == 0 ( nurl_sym_len2 syms up `__alias` ) ! ( seq ( nurl_sym_get2 syms up `__sborrow` ) `1` ) { ^ F } {}
     ^ ( __clone_supported ( nurl_sym_get2 syms up `__udty` ) syms )
+}
+
+// An i1: does such a binding own what it holds? An `=` that gave its owner
+// another value left it the old one, by its flag (mem_udrop_hand_over): that
+// value moves on, and only what is still the owner's is copied.
+@ __lent_owns i syms i cg s up → s {
+    ? == 0 ( nurl_sym_len2 syms up `__live` ) { ^ ( nurl_str_cat `false` `` ) } {}
+    ^ ( mem_udrop_flag_get syms cg up )
 }
 
 // Where a `sink` handed identifier `val` - lent where `lent` says
@@ -138102,7 +138112,7 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     ? != 0 ( nurl_sym_len2 syms up `__jlent` ) { ^ ( nurl_str_cat lent `` ) } {}
     : s givers ( __cursor_givers syms up )
     ? != 0 ( nurl_str_len givers ) { ^ ( __not_i1 cg ( __givers_own syms cg up givers ) ) } {}
-    ? ( __lent_for_sure syms up ) { ^ ( nurl_str_cat `1` `` ) } {}
+    ? ( __lent_for_sure syms up ) { ^ ( __not_i1 cg ( __lent_owns syms cg up ) ) } {}
     : ~ s al ( nurl_sym_get2 syms up `__alias` )
     // (…and one an `=` gave a borrow, a field say, has nothing to give up on
     // those runs either; nor has one whose field an `=` took over.)
