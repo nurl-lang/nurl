@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_try_error_position.nu:8:5: error: the try operator propagates the error type unchanged, so the enclosing function must return a Result whose error type matches. It returns ! v SecondError but \ received ! v FirstError
+compiler/tests/diag_try_error_position.nu:8:5: error: the try operator hands the error on as it is: this one is 'FirstError', and the function returns '!v SecondError', whose error is 'SecondError'. Turn it into the function's error: '?? ( first ) { T v → … F e → { ^ @ !v SecondError { F <SecondError> } } }'. 'SecondError' is written 'Second'.
     \
     ^
 error: aborting due to 1 previous error

@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.4] — 2026-12-24
+
+Requires NURL 0.106.0 (ext/regex's `RegexScan`).
+
+### Performance
+
+- **`grep`, `grep -o` and `sed s///g` cost what the line is long, not its square** (AGORA-1427). Each match copied the rest of the line, so a line of 1 MB with a match at every other byte took hours; it takes a tenth of a second. A pattern's table is kept from line to line, and several `-e` patterns are looked for in one pass.
+
+### Fixed
+
+- **`grep -o` prints every match of a line**; it printed the first.
+- **`grep -w` and `-x` find any match with the boundaries**, not only the leftmost and longest one: `grep -Ex 'a|ab'` takes the line `a`, and `grep -w 'a.*b'` the line `a b bx`.
+- `grep ''` takes every line; it was an invalid regular expression.
+- **`sed s///g`: `^` is the line's start alone**: `s/^a/x/g` turned `aaa` into `xxx`. An empty match where the last one ended is none: `s/b*/-/g` makes `-a-c-` of `abc`.
+
 ## [0.5.3] — 2026-12-23
 
 ### Fixed

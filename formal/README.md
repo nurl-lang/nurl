@@ -225,7 +225,8 @@ A2's modules add to A1's, by subject:
 | `Region`, `RegionMem`, `ThruPre`, `ThruLiftKinds`, `SubDcKill` | a parameter's region of views; calls into code that changes what its parameters' views point into (`CallThruOK`) |
 | `CapClause`, `CapsEval`, `CapsLive`, `CapsStore`, `StepCaps`, `FrameClause`, `FrameCall`, `KillVarsStep` | captures by name through every step |
 | `DynCell` | a result owned on one path and lent on another, as an owner cell and a borrow, typed for a direct call (`pick_ok`) |
-| `HandOver` | an owner's old value handed over to the binding that reads it by name, as an owner cell and a `take` |
+| `Join` | the two arms of a condition have a join: `joinCtx`, to which both arms' contexts weaken (`joinCtx_weaker`), so a condition whose arms are typed is typed (`ite_join`, `A2/CondOver.lean`); what is live after both arms is live after it, if it holds no closure by name (`joinCtx_live`) |
+| `HandOver`, `HandOverAny`, `PartOver`, `CondOver` | an owner's old value handed over to the bindings that read it by name, as an owner cell and a `take`: two whole programs, and the hand-over of an owner's or a field's value as a typing rule, in any context (`handOverGive_typed`; a part at any depth, `partOver_typed`; on some runs only, `condOver_typed`) |
 | `Count` | the count of a block's shares (`Mem.count`), above zero for a block reached through counted shares from an owned slot (`MInv.count_pos`) |
 | `Layout` | a tree's addresses are its nodes' control blocks and buffers (`ctls_datas_perm`), and no control block of an owned tree is a buffer of one (`ctl_ne_data`): the fact nurlc's `Vec` TBAA tags assert |
 | `Reach`, `ReachDefs` | a run reads the program only at the functions of a set closed under the program's names (`A2.fns_step`, `A2.step_agree`): N.cap's base |
@@ -411,7 +412,8 @@ the value is fresh) and a borrow of its payload or of the argument.
 takes the cell as one more `inout` argument. An owner's old value handed
 over to the binding that reads it by name (`= o other`, then `= other …`)
 is the same encoding: the reader is an owner cell and a borrow, and the
-hand-over is a `take` into the cell (`A2/HandOver.lean`). What of these
+hand-over moves the value into the cell, typed in any context that allows it
+(`A2/HandOverAny.lean`). What of these
 forms is outside A2 is in [`CLAIM.md`](CLAIM.md), "Outside A2".
 
 ## Certificate coverage

@@ -1,0 +1,32 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+  drop 3
+  drop 2
+joined 1
+  drop 1
+  drop 6
+  drop 7
+  drop 8
+params 7
+  drop 1
+closed 1
+  drop 3
+  drop 1
+joined 2
+  drop 2
+  drop 6
+  drop 8
+  drop 7
+params 8
+  drop 2
+  drop 1
+closed 2
+again 4
+  drop 4
+  drop 5
+  drop 9
+regiven 9
+  drop 10
+lit 10

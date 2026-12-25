@@ -29,7 +29,7 @@ runs:
       run: |
         mkdir -p "$HOME/zig" "$HOME/bin" /tmp/dl
         get() { # url sha256 file
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "/tmp/dl/$3" "$1"
+          curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o "/tmp/dl/$3" "$1"
           echo "$2  /tmp/dl/$3" | sha256sum -c -
         }
         get https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz \
@@ -49,7 +49,7 @@ runs:
       shell: bash
       run: |
         # pinned as wasm-raw-bench.yml pins it
-        curl --proto '=https' --tlsv1.2 -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/rustup-init \
+        curl --proto '=https' --tlsv1.2 -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o /tmp/rustup-init \
           https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init
         echo "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71  /tmp/rustup-init" | sha256sum -c -
         chmod +x /tmp/rustup-init

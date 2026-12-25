@@ -86,10 +86,12 @@ parameter, a field) or after `@`; `: i 5` reads `i` as the type.
 | `TT_BREAK` | `break` | leave the innermost loop (§5.4.1) |
 | `TT_CONTINUE` | `continue` | next iteration of the innermost loop (§5.4.1) |
 
-A parameter may not be named `entry` (it collides with the `entry:`
-basic-block label of the generated code) or `inout` (§7.2), or `r`
-followed only by digits (`r0`, `r12`: the names of the compiler's
-temporaries).
+A parameter may not be named `inout` (§7.2). A function whose name is that
+of a method nurlc writes (`say__B`, for `% Say B`), of an instance the
+program makes (`same__i64`, for `( same [i] … )`) or begins with `drop__` is
+an error, and one named after a function of the runtime or after a C function
+a `&` line declares takes its place for the whole program, the standard
+library included, so its signature has to be that function's.
 
 #### 2.4.2 Contextual keywords
 
@@ -1266,6 +1268,10 @@ the tag is 1).
 
 Construction: `@ ?T { T payload }` for Some, `@ ?T { F }` for None.
 
+The tag is written `T` or `F`. A tag that is worked out (`@ ?i { c 5 }`)
+is accepted where the payload owns nothing; where it owns something, the
+literal is chosen instead: `? c { @ ?String { T s } } { @ ?String { F } }`.
+
 Destructure with `??` match (§6.1) or `\` propagate (§6.4).
 
 ### 4.4 Slice `[T`
@@ -1291,7 +1297,8 @@ payload). A payload read by its number is there, or the program panics, as
 an index past a slice's end does: `. r 1` of an Err, `. r 2` of an Ok, `. o 1`
 of a None. Only where zeros are a value of the payload's type (a number, an
 option, a slice, a struct of those) is the read unchecked, and yields them.
-`??` handles both sides. The source-level NURL types of T and E are also preserved
+`??` handles both sides. The tag of a literal is written `T` or `F`: it says
+which of the two the value beside it is. The source-level NURL types of T and E are also preserved
 separately for compile-time `\` try-propagation checking.
 
 ### 4.6 Function / closure types `(@ R P*)`
@@ -2384,9 +2391,12 @@ single byte.
 [ type | expr* ]            // slice literal
 ```
 
-`@ Name { f0 f1 ... }` builds a struct, enum value, or `?T` / `[T` /
-`!T E` field by field. Enum-variant constructors prefix the payload
-with the variant name: `@ Json { JNum 42 }`.
+`@ Name { f0 f1 ... }` builds a struct, enum value, `?T` or `!T E` field
+by field. An enum constructor names its variant, in front of the payload:
+`@ Json { JNum 42 }`. `@ [T { }` is the empty slice; `@ [T { p n }`, an
+address and a length, is raw memory and stands in `unsafe` code only
+([MEMORY.md §6.2](MEMORY.md)), and so does `@ ( @ R P ) { … }`, a closure from
+its code and its environment.
 
 `[ T | v0 v1 v2 ]` allocates a heap array of 3 T values and returns a
 slice owning the buffer: `{ T*, i64 }`, the data pointer (`. s ptr`) and

@@ -158,11 +158,20 @@ The claim says nothing about a program that uses one of these forms
   changes only inside its elements (`CallThruOK`);
 - a function that changes what its parameter's views point into, called
   with an argument that holds views (`A2/HeldViewThruWitness.lean`);
-- an owner given a new value while a binding still reads its old one:
-  the by-name hand-over of a whole `String` or `Vec` owner is covered only
-  in the shape of the two programs of `A2/HandOver.lean`; a field's reader
-  when the field is replaced, and an owner kept where a call may give it
-  its own value back (`= o ( f … o … )`), are outside;
+- an owner given a new value while a binding still reads its old one, where the
+  value views one of the bindings the hand-over names, or its type has a
+  destructor. Otherwise the hand-over is typed in every context that allows it,
+  with any number of readers, once the program is written with the first
+  reader's owner cell: of an owner of any type that owns something, whether or
+  not it holds views (`A2.HandOver.handOverGive_typed`), and of a field, or a
+  field of a field at any depth (`A2.HandOver.partOver_typed`). On some runs
+  only, `? c { = o n }`, it is typed in a function with no borrowed parameter,
+  no `inout` parameter of a narrower bound and no binding a destructor runs for,
+  where neither the values nor the readers hold a closure by name
+  (`A2.HandOver.condOver_typed`). Of `= o ( f … o … )`, where the call may give
+  the owner its own value back, that is the hand-over alone: that the call's
+  result, a borrow of `o` on some runs, becomes the new value `n` on the others
+  is not typed;
 - a hand-over out of an `inout` parameter of a `Vec` of views or of a
   library handle;
 - a run-once closure that gives none of its captures away in its body's

@@ -60,16 +60,16 @@ hasntre() { if grep -qE -- "$2" "$1"; then bad "$3" "a match for \`$2\`"; else n
 
 D='i8\* nonnull dereferenceable\(24\) align 8'
 Z='bitcast ([3 x i64]* @.nurl.peek.zero to i8*)'
-hasre "$WORK/a.ll" "^define i64 @__nurl_fn\.dot\.ctl\($D %a\.ctl, $D %b\.ctl\) \{" "a looping body takes a borrowed Vec as its block"
-hasre "$WORK/a.ll" "^define i64 @__nurl_fn\.count_byte\.ctl\($D %s\.ctl, i64 %c\) \{" "and so a String"
-has   "$WORK/a.ll" 'define linkonce_odr i64 @__nurl_fn.dot(%Vec__i64 %a, %Vec__i64 %b) alwaysinline {' "what calls name keeps the handle, inlined"
+hasre "$WORK/a.ll" "^define i64 @__nurl_fn\.dot\.ctl\($D %\.a\.ctl, $D %\.b\.ctl\) \{" "a looping body takes a borrowed Vec as its block"
+hasre "$WORK/a.ll" "^define i64 @__nurl_fn\.count_byte\.ctl\($D %\.s\.ctl, i64 %\.c\) \{" "and so a String"
+has   "$WORK/a.ll" 'define linkonce_odr i64 @__nurl_fn.dot(%Vec__i64 %.a, %Vec__i64 %.b) alwaysinline {' "what calls name keeps the handle, inlined"
 hasnt "$WORK/a.ll" 'call void @llvm.assume(i1 %vc'                         "it states no assumption about the block"
 has   "$WORK/a.ll" "%vc0.s = select i1 %vc0.z, i8* $Z, i8* %vc0.e"           "maps a null block to the zero block"
 has   "$WORK/a.ll" '%ret.vc = call i64 @__nurl_fn.dot.ctl(i8* %vc0.s, i8* %vc1.s)' "and hands the blocks to the body"
-has   "$WORK/a.ll" "%a.vz = icmp eq i8* %a.ctl, $Z"                          "the body maps the zero block back"
-has   "$WORK/a.ll" '%a.vh = select i1 %a.vz, i8* null, i8* %a.ctl'          "to null"
-has   "$WORK/a.ll" '%a = insertvalue %Vec__i64 undef, i8* %a.vh, 0'          "and rebuilds the handle"
-A="call void @llvm.assume(i1 true) [ \"dereferenceable\"(i8* %x.ctl, i64 24), \"dereferenceable\"(i8* %y.ctl, i64 24), \"dereferenceable\"(i8* %out.ctl, i64 24) ]"
+has   "$WORK/a.ll" "%.a.vz = icmp eq i8* %.a.ctl, $Z"                          "the body maps the zero block back"
+has   "$WORK/a.ll" '%.a.vh = select i1 %.a.vz, i8* null, i8* %.a.ctl'          "to null"
+has   "$WORK/a.ll" '%.a = insertvalue %Vec__i64 undef, i8* %.a.vh, 0'          "and rebuilds the handle"
+A="call void @llvm.assume(i1 true) [ \"dereferenceable\"(i8* %.x.ctl, i64 24), \"dereferenceable\"(i8* %.y.ctl, i64 24), \"dereferenceable\"(i8* %.out.ctl, i64 24) ]"
 # (how many of blend.ctl's loop entries the statement precedes, and how
 # many times it is made; under --g a line carries `, !dbg !N`, read without;
 # a loop versioned by its range checks is entered at its guard,
@@ -86,8 +86,8 @@ if [ "$nall" = 3 ]; then note "and nowhere else (no back edge)" ok
 else bad "and nowhere else (no back edge)" "${nall:-no function} assumptions"; fi
 # an iteration (`~ x a`), not a `~ <` loop: split the same, its blocks
 # stated where it is entered (`foreach_check_N`)
-hasre "$WORK/a.ll" "^define i64 @__nurl_fn\.weigh\.ctl\($D %a\.ctl, $D %w\.ctl\) \{" "a body whose only loop is an iteration takes its blocks"
-AB="$A"; A="call void @llvm.assume(i1 true) [ \"dereferenceable\"(i8* %a.ctl, i64 24), \"dereferenceable\"(i8* %w.ctl, i64 24) ]"
+hasre "$WORK/a.ll" "^define i64 @__nurl_fn\.weigh\.ctl\($D %\.a\.ctl, $D %\.w\.ctl\) \{" "a body whose only loop is an iteration takes its blocks"
+AB="$A"; A="call void @llvm.assume(i1 true) [ \"dereferenceable\"(i8* %.a.ctl, i64 24), \"dereferenceable\"(i8* %.w.ctl, i64 24) ]"
 nw=$(entries "$WORK/a.ll" weigh); nwa=$(made "$WORK/a.ll" weigh)
 if [ "$nw" = 1 ] && [ "$nwa" = 1 ]; then note "and states them where the iteration is entered" ok
 else bad "and states them where the iteration is entered" "${nw:-no function} entries, ${nwa:-no} assumptions"; fi
@@ -101,20 +101,20 @@ ng=$(entries "$WORK/g.ll"); nga=$(made "$WORK/g.ll")
 if [ "$ng" = 2 ] && [ "$nga" = 2 ]; then note "and under --g its blocks are stated where its loops are entered" ok
 else bad "and under --g its blocks are stated where its loops are entered" "${ng:-no function} entries, ${nga:-no} assumptions"; fi
 hasre "$WORK/a.ll" 'call i64 @__nurl_fn\.dot\(%Vec__i64 %r[0-9]+, %Vec__i64 %r[0-9]+\)' "a call is as it was"
-has   "$WORK/a.ll" 'define i64 @__nurl_fn.name_len(%String %s) {'           "a function with no loop keeps the handle"
-has   "$WORK/a.ll" 'define i64 @__nurl_fn.consume(%Vec__i64 %v) {'          "and so does one that takes the Vec over"
+has   "$WORK/a.ll" 'define i64 @__nurl_fn.name_len(%String %.s) {'           "a function with no loop keeps the handle"
+has   "$WORK/a.ll" 'define i64 @__nurl_fn.consume(%Vec__i64 %.v) {'          "and so does one that takes the Vec over"
 hasnt "$WORK/a.ll" '@__nurl_fn.consume.ctl('                                 "(no body of it takes the block)"
-has   "$WORK/a.ll" 'define void @__nurl_fn.fill(%Vec__i64 %v, i64 %n) {'   "and so does one that may grow it"
+has   "$WORK/a.ll" 'define void @__nurl_fn.fill(%Vec__i64 %.v, i64 %.n) {'   "and so does one that may grow it"
 hasnt "$WORK/a.ll" '@__nurl_fn.fill.ctl('                                    "(its loop writes the header)"
 has   "$WORK/a.ll" 'define void @__nurl_fn.grow(%Vec__i64* '                 "an inout Vec keeps its pointer"
 has   "$WORK/a.ll" 'define i64 @__nurl_fn.inout_sum(%Vec__i64* '            "and so does one read in a loop"
 hasnt "$WORK/a.ll" '@__nurl_fn.inout_sum.ctl('                               "(no body of it takes a block)"
 has   "$WORK/a.ll" 'define i64 @kept_len(%Vec__i64 '                         "a --keep function keeps the handle"
 hasre "$WORK/a.ll" 'call i64 @kept_len\(%Vec__i64 %r[0-9]+\)'                "and so does its call"
-has   "$WORK/a.ll" 'define i64 @kept_sum(%Vec__i64 %v) {'                    "and a --keep function with a loop"
+has   "$WORK/a.ll" 'define i64 @kept_sum(%Vec__i64 %.v) {'                    "and a --keep function with a loop"
 hasnt "$WORK/a.ll" '@kept_sum.ctl('                                          "(no body of it takes a block)"
-hasre "$WORK/a.ll" '^define i64 @__closure_[0-9]+\(i8\* %__env, %Vec__i64 %x\)' "a closure body (its address taken) keeps the handle"
-hasre "$WORK/a.ll" '^define i64 @__closure_[0-9]+\(i8\* %__env, %Vec__i64 %q\)' "and so does one with a loop"
+hasre "$WORK/a.ll" '^define i64 @__closure_[0-9]+\(i8\* %__env, %Vec__i64 %\.x\)' "a closure body (its address taken) keeps the handle"
+hasre "$WORK/a.ll" '^define i64 @__closure_[0-9]+\(i8\* %__env, %Vec__i64 %\.q\)' "and so does one with a loop"
 hasntre "$WORK/a.ll" '@__closure_[0-9]+\.ctl\('                            "(no closure body takes a block)"
 hasre "$WORK/a.ll" 'call i64 %r[0-9]+\(i8\* %r[0-9]+, %Vec__i64 %r[0-9]+\)' "and so does the call through the closure"
 
@@ -122,7 +122,7 @@ hasre "$WORK/a.ll" 'call i64 %r[0-9]+\(i8\* %r[0-9]+, %Vec__i64 %r[0-9]+\)' "and
 sed '/^@ main/,$d' "$SRC" > "$WORK/lib.nu"
 (cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/lib.nu") > "$WORK/lib.ll" 2> "$WORK/lib.err" \
     || { echo "vec_ctl_param_ir: compiling the library failed:"; cat "$WORK/lib.err"; exit 1; }
-has   "$WORK/lib.ll" '@dot(%Vec__i64 %a, %Vec__i64 %b)'                     "a module with no main keeps the handle"
+has   "$WORK/lib.ll" '@dot(%Vec__i64 %.a, %Vec__i64 %.b)'                     "a module with no main keeps the handle"
 hasnt "$WORK/lib.ll" '.ctl('                                                 "and has no body that takes a block"
 
 # a program's own `String` of the same layout, a pointer to anything (here
@@ -146,7 +146,7 @@ cat > "$WORK/own.nu" <<'NU'
 NU
 (cd "$ROOT" && NURL_STDLIB="$ROOT" "$NURLC" "$WORK/own.nu") > "$WORK/own.ll" 2> "$WORK/own.err" \
     || { echo "vec_ctl_param_ir: compiling own.nu failed:"; cat "$WORK/own.err"; exit 1; }
-has   "$WORK/own.ll" 'define i64 @__nurl_fn.count(%String %t, i64 %n) {'    "a program's own one-pointer String keeps the aggregate"
+has   "$WORK/own.ll" 'define i64 @__nurl_fn.count(%String %.t, i64 %.n) {'    "a program's own one-pointer String keeps the aggregate"
 hasnt "$WORK/own.ll" '.ctl('                                                 "(no body of it takes a block)"
 
 # the program runs, and every crossing carried the value — built from the

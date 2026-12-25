@@ -101,7 +101,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/h264/AVCv1" "$RUNNER_TEMP/h264/FRExt"
           cd "$RUNNER_TEMP/h264"
           while read -r _ file; do
-            curl -fsSL --retry 5 --retry-delay 5 -o "$file" \
+            curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o "$file" \
               "https://www.itu.int/wftp3/av-arch/jvt-site/draft_conformance/$file"
           done < "$sums"
           sha256sum -c --quiet "$sums"

@@ -79,9 +79,11 @@ Every scope drops what it owns on every exit:
 
 A value that becomes the result of its construct is not dropped there: an
 arm whose value is the match's value hands it to the join, and a body
-whose final expression is an owned binding returns it. When the
-construct's value is discarded (a statement-level match), what its arms
-produced is dropped.
+whose final expression is an owned binding returns it, also out of a block
+nested in its arms. Where nothing takes a construct's value, what produced
+it is dropped there: a call, a join or a bare block written as a statement,
+an arm whose sibling has no value (`? c { ( mk ) } { = k 1 }`), the last
+call of a `→ v` closure.
 
 A closure body is its own scope. It drops the values it creates and never
 the enclosing frame's.
@@ -372,6 +374,25 @@ over an `A`, and an `s` is a view, as a `( Vec s )` holds views. So
 `( pair_new [s i] `key` 1 )` gives a `( Pair s i )` that borrows its
 string, and the caller hands it no copy.
 
+A binding of what a call may hand over (`: s t ( f x )`, f handing back
+`x` itself on some runs and a new string on others) owns its string on the
+runs it is new, and views `x` on the rest. It is an owner by every rule:
+giving it another value ends what views it, whichever run it is.
+
+A second name of a raw string (`: s u t`, or what a block, a `?`, a field or
+a call hands on of `t`) is a view of it. Where a function hands such a name
+back, `t`'s string leaves with it: the exit tells the string handed back by
+its buffer, and releases every other. A binding of an outer block that is
+given `t`'s string, by whatever name, holds a copy, since `t` releases its
+own at the end of its block. A view that raw code made of a part of the
+string (`# s + # i t n` in an `unsafe` function) is no name of it, and ends
+with `t`.
+
+What a call may lend out of a local whose text it was given (`^ ( f l )`, `l`
+a `String` or an owned raw string named there) is copied for the caller.
+Given a view of `l` instead (`: s v ( string_data l )  ^ ( f v )`), the call
+hands that view on, which ends with `l`: an error.
+
 ## 2. The ownership rules
 
 The rules below are checked on every compile. A violation is an `error:`
@@ -562,7 +583,8 @@ the same way: an owner moves, a borrow is copied.
 - `: ( Vec i ) b a` moves `a` into `b` when `a` owns its value; `a` is
   then dead.
 - `: ~ ( Vec i ) cur a` is a *cursor*: a mutable working binding that
-  borrows `a` (§7.6).
+  borrows `a` (§7.6). So is a `: ~` name of a value of any type that cannot be
+  copied: `: ~ Conn c a  = c ( open )` releases nothing of `a`.
 - `= b a` moves an owner and copies a borrow, like `:`. The move is made
   where the line runs — `b` takes the value and `a` holds nothing until
   it is given a new one — so it holds on every path and in every round
@@ -580,6 +602,8 @@ the same way: an owner moves, a borrow is copied.
   own value back (`= x ? c x ( f )`) copies the value in where the join
   lends, and ends the views of `x` as any other new value does (§2.10):
   only what hands `x` back whole on every run, `= x ( id x )`, keeps them.
+  A part of `x` given to `x` (`= x ( vec_at [T] . x kids 0 )`) is copied
+  out before the old value goes.
 - What a second name stands for goes along with it. `= z k`, `k` a cursor
   over `y` (`: ~ T k y`), gives `z` the value of `y` where `z` outlives `y`,
   and `y` is moved, as by `= z y`; so does `= z { y }`, an arm that names `y`
@@ -587,7 +611,14 @@ the same way: an owner moves, a borrow is copied.
   through the cursor, and a binding of a call that hands `y` back whole
   (`: T k ( id y )  = z k`). Where `z` ends no later than `y`, it is one
   more second name of `y` instead, except that a block and a field store
-  move `y` there too.
+  move `y` there too. A value with no copy moves by `= z k` in either case.
+- Of a type with no copy, a name that holds another's value on some paths
+  (`: ~ H a o  ? c { = a ( mk ) } {}`) hands that value on where it holds it,
+  and so does a second name of it (`: H z a`): `( eat z )` moves `o` on those
+  paths, and `o` is not read after. `o` may be a parameter: the function takes
+  it over then, as where it hands `o` on by name. A closure that gives such a
+  name away, or that is handed back with it, is refused: it cannot take the
+  value out of `o`.
 - A `?` / `??` that selects one of several bindings
   (`: ( Vec i ) chosen ? flag a ( make )`) moves the selected owner on the
   paths that select it. The other paths keep their own owners. It does so
@@ -597,6 +628,19 @@ the same way: an owner moves, a borrow is copied.
   nothing: it borrows the field on that path and `a` on the other. A
   `sink` that takes the binding takes the field or `a` with it, so both
   are then moved on some paths.
+- What takes a value over - a literal's field, a field store, a push, a
+  `sink` - takes one with no copy out of a `?` / `??` or a value block as it
+  takes the name written there: `( eat ? c a ( make ) )` moves `a` on the
+  paths where its arm runs, and `@ Box { { : T l ( make ) l } 1 }` moves
+  `l`. An arm that only lends (a field, a parameter the function reads, what
+  a call hands back of its argument) is refused there: nothing can be
+  copied, and the owner keeps the value. One with a copy is copied where an
+  arm names it. An element of a slice literal is given so, too. A block that
+  ends in a name is that name: `( eat { a } )` is refused where `( eat a )` is.
+- A `:` binding of a join whose arms name payloads or cursors,
+  `: T z ? c w x`, is lent the one its arm names, and handing `z` on hands
+  that one on: the option it was matched out of is moved, and the other
+  keeps its value.
 - A binding of a join with a fresh arm, `: String e ? c m ( mk )`, in a
   block inside that of `m` is `m` under another name where `c` holds: `m`
   may be read, changed or given another value while `e` lives, and the
@@ -697,10 +741,12 @@ read and drop it again. The check follows every path: a
 binding that borrows on one of them is refused. `: ~ T c ( mem_dup p )` is
 a value of its own, and so is one given a fresh value (`= cur ( vec_new )`)
 before the call, or a match's payload bound out of the match (`: ~ T x ??
-r { T v → v … }`). A copy of a value with a `% Drop` of its own, taken from
-a local that owns it outright (a `let`, a `sink` parameter), holds that
-local's drop: such a call makes it the owner, and the local is moved there
-— reading it afterwards is a use of a moved value. Such a call in
+r { T v → v … }`). A `: ~` name of a value that cannot be copied, taken from
+a local that owns it outright (a `let`, a `sink` parameter), may be passed
+so: such a call makes it the owner, and the local is moved there
+— reading it afterwards is a use of a moved value. So does a call that is
+handed a field of it (`: ~ Job j a  ( mem_replace [T] . j w x )`): what the
+field owned may leave, and another value stays. Such a call in
 a loop, or in an arm met by a path where the copy took over already,
 takes over again: on every path it is then the owner and the local is
 moved. That holds only while no other move of the local has ended the
@@ -1719,6 +1765,13 @@ The rules that carry it:
   out a `Vec`, a library handle or a closure, an option or result literal
   that gives only its tag, `vec_zeroed` / `rc_zero` of such a type, or a
   number where one is expected (spec §4.1).
+- **Nothing is put together from its parts.** Outside `unsafe` code a
+  slice is made by `[T | …]`, a closure by `\ … { … }`, and an enum value
+  by naming its variant. A literal that gives a slice an address and a
+  length, or a closure its code and its captures, is raw memory: every
+  index is checked against that length, and a call goes where that code
+  says. For a part of a sequence there is `slice_prefix` or `slice_window`
+  over a `Slice` of its `Vec`.
 - **Raw entry points are `unsafe`.** A library function that takes a
   runtime handle, an address or a C stream as a plain value is raw:
   `tcp_conn_view`, `nurl_tcp_close`, `nurl_udp_close`, the `nurl_sym_*`
@@ -2157,7 +2210,7 @@ return it (spec §5.3).
 A defer body's names are its own, as an arm's are. It reads the bindings
 in scope at its `;`, and a name it binds is visible inside the body only.
 What it binds is released after the whole defer chain has run, with the
-values registered before the defer: a defer registered inside the body,
+values registered before the defer and ahead of them (newest first, §1): a defer registered inside the body,
 or an older defer reading a holder the body pointed at one of its
 locals, still finds it. A path that leaves the function without having
 run a binding (an early `^` above it, an arm that was not taken, a defer
@@ -2844,13 +2897,21 @@ are dropped, moved and copied by the same rules:
   option or a result that a call lends on some runs and makes on others
   (`: ?H o ( pick v c )`) is lent on the runs its option is: it can be read,
   bound (`: H y ?? o { T x → x … }`) and handed back, which answers per call,
-  and an error is what any other taker of it gets. A returned
+  and an error is what any other taker of it gets. So it is where the call's
+  result has no name (`?? ( pick v c ) { T x → ( eat x ) … }`). A returned
   literal hands one back only lent by a parameter, as `^ . p f` does, and
   a binding may not borrow one past the block its struct is dropped
   in. An option or a result of one stays in its field as a plain field of
   such a type does: handing it to a `sink`, returning it or storing it is
   refused. To take any of them out, bind the field and give it a new value
   (`: ?Conn x . h c  = . h c @ ?Conn { F }`): `x` owns the old one.
+  Given back by a call to the binding it came from (`= c ( id c )`), such a
+  value stays that binding's on the runs it is the same one, told by the
+  first buffer it owns; `= c ( kid c )`, which gives the binding a part of
+  its own value, is an error, since the old value goes and the part with it.
+  A `?` or a `??` may be stored or handed to a `sink` where every arm hands
+  over a value of its own, whatever makes it (`= . w c ? k ( mk ) { : H a (
+  mk ) a }`), and is an error where one arm only lends.
 - **Views.** A `~` loop's element, a binding of a field read
   (`: D e . h inner`), a binding of a binding that owns nothing
   (`: D e p`) and a `??` payload of any of them are views: the value
@@ -2875,7 +2936,10 @@ are dropped, moved and copied by the same rules:
   what a call lends are borrowed fields. Two fields that name one value,
   `@ Q { p r ( mk ) }`, do not share it: the later one gets a copy. A
   borrowed field that cannot be copied beside a field of the literal's own
-  is an error.
+  is an error. The payloads of an enum's variant are such fields too, and
+  the block a variant keeps a struct, an enum or an option in is a value of
+  the literal's own: a borrowed payload is copied into it, and one that
+  cannot be copied is an error there (`^ @ U { One . x k }`).
 - **An `in` parameter handed back in a literal** (`^ @ K { p }`, `^ @ E {
   V p }`, a literal nested in one, or in an option or a result literal:
   `^ @ ?K { T @ K { p } }`) is lent, as `^ p` is: the caller keeps its
@@ -2883,7 +2947,10 @@ are dropped, moved and copied by the same rules:
   be copied as well, since nothing is copied. Beside a value of the
   literal's own (`^ @ P { p ( vec_new ) }`) the literal takes the
   parameter over instead, because a struct is dropped whole: the caller
-  hands its argument in. So with several parameters named whole of which
+  hands its argument in. So it does where a variant keeps the parameter in a
+  block and it cannot be copied (`@ q K h → U { ^ @ U { One h } }`, K with a
+  `% Drop`), out of a value block, a join's arm or a call that hands its
+  argument back as well (`( same @ U { One h } )`). So with several parameters named whole of which
   the function takes one over (a `sink`, or one it consumes on another
   path, through a callee compiled later too, by that callee's verdict):
   the literal takes them all over. A function lending on one path and
@@ -2924,9 +2991,8 @@ are dropped, moved and copied by the same rules:
   arm ends. A value that reads one of those bindings leaves first: a
   field of a struct the arm made moves out of it, and anything else that
   is only lent (a call's lend, a cursor) is copied. An arm that yields a
-  raw string releases nothing it bound, since the text may be a view of
-  it: what the arm made leaks there, a hole known open
-  ([`LIMITATIONS.md`](LIMITATIONS.md)). A join
+  raw string which may view what the arm bound (`{ : String t ( mk )
+  ( string_data t ) }`) keeps it to the end of the function. A join
   at the end of an arm is judged with the arm: `? c { : String z ( mk )
   ? d z x } y` yields a value of its own where `d` holds, and `x` itself
   where it does not.
@@ -2943,6 +3009,8 @@ are dropped, moved and copied by the same rules:
     a `sink` on another path, and a part of one. A copy of a borrowed
     struct that was given a part of its own (`: ~ Rec r p  = . r name ( mk
     )`) goes out as a copy of the whole;
+  - a view of a `String` or a raw string of the function's own (`^ ? c {
+    ( string_data s ) } { t }`) is copied: the caller owns the text;
   - where the paths differ, the function answers per call. A result that is
     on some path such a part, or such a lend, is the caller's own on every
     path that does not hand it over as it is.

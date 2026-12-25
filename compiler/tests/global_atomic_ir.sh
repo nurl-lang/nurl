@@ -47,16 +47,16 @@ none() {
     if [ "$n" -eq 0 ]; then note "$1" "ok"; else bad "$1" "$n line(s) match /$2/"; fi
 }
 
-want "i64 counter: atomic load"   'load atomic i64, i64\* @g_count monotonic, align 8'
-want "i64 counter: atomic store"  'store atomic i64 [^,]+, i64\* @g_count monotonic, align 8'
-want "double: atomic store"       'store atomic double [^,]+, double\* @g_level monotonic, align 8'
-want "u8: atomic store"           'store atomic i8 [^,]+, i8\* @g_byte monotonic, align 1'
-want "string view: atomic store"  'store atomic i8\* [^,]+, i8\*\* @g_name monotonic, align 8'
-want "bool: read as a byte"       'bitcast i1\* @g_done to i8\*'
+want "i64 counter: atomic load"   'load atomic i64, i64\* @__nurl_gl\.g_count monotonic, align 8'
+want "i64 counter: atomic store"  'store atomic i64 [^,]+, i64\* @__nurl_gl\.g_count monotonic, align 8'
+want "double: atomic store"       'store atomic double [^,]+, double\* @__nurl_gl\.g_level monotonic, align 8'
+want "u8: atomic store"           'store atomic i8 [^,]+, i8\* @__nurl_gl\.g_byte monotonic, align 1'
+want "string view: atomic store"  'store atomic i8\* [^,]+, i8\*\* @__nurl_gl\.g_name monotonic, align 8'
+want "bool: read as a byte"       'bitcast i1\* @__nurl_gl\.g_done to i8\*'
 want "bool: atomic byte load"     'load atomic i8, i8\* %[a-z0-9_]+ monotonic, align 1'
 want "bool: atomic byte store"    'store atomic i8 %[a-z0-9_]+, i8\* %[a-z0-9_]+ monotonic, align 1'
-none "no plain load of a mutable scalar"  '= load (i64|double|i8|i1|i8\*), [^ ]+ @g_(count|level|byte|done|name)$'
-none "no plain store to a mutable scalar" '^  store (i64|double|i8|i1|i8\*) [^,]+, [^ ]+ @g_(count|level|byte|done|name)$'
+none "no plain load of a mutable scalar"  '= load (i64|double|i8|i1|i8\*), [^ ]+ @__nurl_gl\.g_(count|level|byte|done|name)$'
+none "no plain store to a mutable scalar" '^  store (i64|double|i8|i1|i8\*) [^,]+, [^ ]+ @__nurl_gl\.g_(count|level|byte|done|name)$'
 
 # An immutable constant of each scalar kind is read as its value: no load
 # of it at all, and the value used where it was named.

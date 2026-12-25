@@ -39,7 +39,7 @@ IR_VERSION = 4  # what the rules here are read off: the IR of an older nurlc say
 
 
 class TypeInfo:
-    __slots__ = ("name", "cls", "drops", "clone", "udrop", "share", "tshare", "zmove", "base", "targs", "fields", "variants")
+    __slots__ = ("name", "cls", "drops", "clone", "udrop", "share", "tshare", "zmove", "hooked", "base", "targs", "fields", "variants")
 
 
 def nurlc_binary():
@@ -145,6 +145,7 @@ class Reader:
         self.prog.clonable = set()     # named types nurlc can copy a value of
         self.prog.unclonable = set()   # …and the ones it cannot
         self.prog.nodrop = set()       # named types with nothing to release
+        self.prog.slots = set()        # types an enum keeps in its slot: a handle that is one pointer (AGORA-1707)
         self.prog.zmove = set()        # named types a returned literal takes whole out of a local's field, zeroing it (h264)
         self.prog.udrop = set()        # named types whose drop is a use of the views they hold (§2.14)
         self.prog.handle_elem = {}     # a one-payload handle type -> its payload's type
@@ -205,6 +206,7 @@ class Reader:
         t.udrop = "d" in f[3]              # its drop runs the program's code, which may read its views
         t.share = "h" in f[3]              # its copy is a share of one object
         t.tshare = "t" in f[3]             # …that two threads may use at once
+        t.hooked = "k" in f[3]             # a handle of the program's own with a hook
         t.zmove = "z" in f[3]              # a field of it moves whole out of a local into a returned literal, zeroed
         i = 5
         assert f[i] == "A"
@@ -246,7 +248,23 @@ class Reader:
             # nurlc's own answer to "can a copy of it be made" (a Vec of
             # views is copied view by view)
             self.prog.copy_answer[r] = info.clone
+        if self.one_pointer(t):
+            self.prog.slots.add(r)
         return r
+
+    def one_pointer(self, t):
+        """Is a type a handle that consists of one pointer (nurlc's __one_ptr_path)?
+        An enum keeps such a payload in its slot, any other struct in a box. Not
+        one with a destructor of the program's own on the way."""
+        info = self.types.get(t)
+        if info is None or not t.startswith("%") or t.endswith("*"):
+            return False
+        while not t.endswith("*"):
+            info = self.types.get(t)
+            if info is None or not t.startswith("%") or info.variants or len(info.fields) != 1 or info.udrop or info.hooked:
+                return False
+            t = info.fields[0][1]
+        return True
 
     @staticmethod
     def librarys(info):
@@ -453,7 +471,7 @@ class Reader:
                 v.aggpcopy = bool(flags & 2048)  # …and the parameters it names whole
                 v.aggdyn = bool(flags & 8192)    # a returned literal over a parameter named whole and other lends, copied where the function takes that one over
             v.unlinked = bool(flags & 4096)  # a binding of a call's result codegen linked to no owner: no store hands it an old value (AGORA-1005)
-            v.kept = bool(flags & 16384)   # a call's temporary codegen keeps to the end of the scope: a field with no copy read out of it is a lend of it (AGORA-1475)
+            v.kept = bool(flags & 16384)   # a call's temporary codegen keeps to the end of the scope: a field with no copy read out of it is a lend of it (AGORA-1475); a raw string binding whose string codegen owns on every run (AGORA-1757)
             v.cpcopy = bool(flags & 512)   # a value codegen copied into a by-pointer capture where its call lent (agora #872, #884); a raw string binding codegen gave a copy of its own (AGORA-953)
             v.slot = bool(flags & 256)     # a call's option temporary whose payload codegen takes out of the slot it read (vec_get)
             v.owned_slice = isinstance(ty, str) and ty.startswith("{") and v.ty is not None and v.ty[0] == "slice"  # `[T`, not a `( Slice T )` view (AGORA-877)

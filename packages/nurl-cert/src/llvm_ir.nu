@@ -1240,7 +1240,7 @@ $ `util.nu`
     ( Vec String ) cur_vc_ent
     ( Vec i ) cur_vc_es
     // each parameter as the `define` line writes it, attributes and all
-    // (`ptr byval(%T) align 8 %m.bv`): what a wrapper hands its `.ctl`
+    // (`ptr byval(%T) align 8 %.m.bv`): what a wrapper hands its `.ctl`
     // body (__ll_vctl_call_bad)
     ( Vec String ) cur_praw
     // (AGORA-1218) declared external function names (`declare ... @name(...)`)
@@ -1264,7 +1264,7 @@ $ `util.nu`
 // entry and rebuilds the handle there. The two maps are each other's
 // inverse (no handle's block is the zero block), so `F.ctl` is the
 // function written with the handle itself, and that is how it is read:
-// the parameter `i8* … %x.ctl` as `%T %x`, its three entry lines dropped;
+// the parameter `i8* … %.x.ctl` as `%T %.x`, its three entry lines dropped;
 // each argument's three lines dropped and the argument `i8* %vcN.s` read as
 // `%T V`. `F.ctl` is a definition of `F` (tv_own_defs), checked and called
 // with `F`'s summary. Only the exact lines nurlc writes, in the order it
@@ -1432,7 +1432,7 @@ $ `util.nu`
 // hands it each of F's parameters exactly as F's header writes it: a
 // handle a crossing was read back to (after __ll_vctl_subst) or a
 // parameter passed on as is, attributes and all (a large struct's
-// `ptr byval(%T) align A %m.bv`). An argument that is anything else (a
+// `ptr byval(%T) align A %.m.bv`). An argument that is anything else (a
 // block the reader did not trace to a handle, a value made in the
 // wrapper) or a call from another function leaves the caller unread: the
 // walk would take the block for an untracked pointer.
@@ -1518,7 +1518,7 @@ $ `util.nu`
 
 // Is `tl` the line `F.ctl` writes where a loop is entered: every rebuilt
 // parameter's block, in order, stated 24 dereferenceable bytes —
-// `call void @llvm.assume(i1 true) [ "dereferenceable"(i8* %x.ctl, i64 24), … ]`?
+// `call void @llvm.assume(i1 true) [ "dereferenceable"(i8* %.x.ctl, i64 24), … ]`?
 // That is what each parameter's `dereferenceable(24)` states, said again
 // where LLVM 21 on can use it (it reads the parameter's at entry alone);
 // the handle form has no block to state it of, so it is dropped. Any other
@@ -1566,11 +1566,16 @@ $ `util.nu`
     }
 }
 
+// Is a parameter still a block, `%.x.ctl`? nurlc writes the parameter `x` as
+// `%.x`, so `%.ctl` is one the program named `ctl`.
+@ __ll_is_block_param String pn → b { ^ & ( string_ends_with pn `.ctl` ) ! ( nc_is pn `%.ctl` ) }
+
 // Does `line`, read as it stands, still name what only the handle form
 // explains: a `%vcN.` register, a parameter still its block (`….ctl`, its
 // entry lines not read yet), or a rebuilt parameter's `….ctl` / `.vz` /
-// `.vh` (a dot is in no NURL name, so nothing else nurlc writes is named
-// so)? Then the function is not read as nurlc wrote it.
+// `.vh` (a dot is in no NURL name, and a parameter's stands in front of it,
+// so nothing else nurlc writes is named so)? Then the function is not read as
+// nurlc wrote it.
 @ __ll_vctl_left LlParse st String line → b {
     // a block parameter named before its entry lines rebuilt it (they
     // return before this is asked): read as it stands, it would be kept,
@@ -1579,7 +1584,7 @@ $ `util.nu`
     : ~ i p 0
     ~ < p np {
         : String pn ( vec_at [String] . st cur_params p )
-        ? & ( string_ends_with pn `.ctl` ) ( string_contains line ( string_data pn ) ) { ^ T } {}
+        ? & ( __ll_is_block_param pn ) ( string_contains line ( string_data pn ) ) { ^ T } {}
         = p + p 1
     }
     ? ( string_contains line `%vc` ) {} { ^ ( __ll_vctl_left_ent st line ) }
@@ -1620,7 +1625,7 @@ $ `util.nu`
     : i np ( vec_len [String] . st cur_params )
     : ~ i j 0
     ~ < j np {
-        ? ( string_ends_with ( vec_at [String] . st cur_params j ) `.ctl` ) { ^ T } {}
+        ? ( __ll_is_block_param ( vec_at [String] . st cur_params j ) ) { ^ T } {}
         = j + j 1
     }
     : i nc ( vec_len [i] . st cur_vc_st )
