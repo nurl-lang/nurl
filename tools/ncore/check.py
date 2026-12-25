@@ -2463,8 +2463,12 @@ class FnCheck:
 
     def nc_name(self, vid):
         """Is `vid` a `: ~` local of a type with no copy?"""
+        return self.fn.vars[vid].mut and self.nc_local(vid)
+
+    def nc_local(self, vid):
+        """…or any local of one: `: H z a` of such an `a` holds what `a` did."""
         v = self.fn.vars[vid]
-        return (v.kind == "local" and v.mut and v.ty is not None and v.ty[0] not in VIEW_TYPES
+        return (v.kind == "local" and v.ty is not None and v.ty[0] not in VIEW_TYPES
                 and self.T.owning(v.ty) and not self.T.copyable(v.ty))
 
     def owners_given(self, st, vid, line):
@@ -2479,7 +2483,7 @@ class FnCheck:
         copy, given another on some runs: on the others it goes on with the
         one it is a name of.)"""
         av = st.vals.get(vid)
-        bound = vid in self.join_bound or self.nc_name(vid)
+        bound = vid in self.join_bound or self.nc_local(vid)
         if av is None or av.own != "O" or not bound and vid not in self.join_lent:
             return set()
         gone = set()
@@ -5426,6 +5430,12 @@ class FnCheck:
                 # a part a holder keeps, `: H x . r o` or a match's payload:
                 # the holder releases it too - AGORA-1492)
                 self.err(line, "a closure takes over a borrowed value that cannot be copied")
+            elif (taken and op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "local" and av.own == "O"
+                  and op[1] not in self.join_bound and op[1] not in self.join_lent
+                  and self.maybe_lent(st, op[1], always=True)):
+                # (…nor a second name that on some runs is another's value,
+                # given by `=`: the env would own it by the name's flag alone)
+                self.err(line, "a closure takes over a borrowed value that cannot be copied")
             elif not taken and body is not None and op[0] == "v" and i in sm.get("consumes", ()):
                 # (…nor what the body hands on where the env does not take the
                 # capture: such a part, or an option or a result with no copy,
@@ -5437,7 +5447,12 @@ class FnCheck:
                         and (part or cty[0] in ("opt", "res")
                              or av.own == "L" and av.alias and (
                                  not getattr(body.vars[body.params[i]], "flagcap", False)
-                                 or any(self.fn.vars[a[0]].kind == "local" for a in av.alias)))):
+                                 or any(self.fn.vars[a[0]].kind == "local" for a in av.alias))
+                             # (…nor one that names another's value on some runs,
+                             # a second name of a `: ~` one an `=` gave its own
+                             # on the others)
+                             or av.own == "O" and self.fn.vars[op[1]].kind == "local"
+                             and self.maybe_lent(st, op[1], always=True))):
                     self.err(line, "a closure takes over a borrowed value that cannot be copied")
             # (…and a handle the body gives away: codegen moves it into the env
             # where the closure is made, whatever the closure's use, and a
