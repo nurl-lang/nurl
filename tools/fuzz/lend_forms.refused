@@ -4,10 +4,6 @@
 #
 # `open FORM KINDS : TASK FAULTS`: a form that is neither refused nor clean yet,
 # and what it does. Any other fault of it fails the run.
-open hbase.mflp str enu stc vec opt : AGORA-1473 leak
-open hbase.mlit str enu stc vec opt : AGORA-1473 leak
-open hbor.mflp str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
-open hbor.mlit str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.molit str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hid.elit enu stc opt : AGORA-1473 leak
 at.arm noc
