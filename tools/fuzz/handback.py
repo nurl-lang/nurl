@@ -154,8 +154,7 @@ KNOWN = {r"\.made\.in_block(_\w+)?\.assigned_call$": "AGORA-1641", r"\.(inout_)?
          r"\.(inout_)?(element|option)\.second\.(falls_)?(block|defer)_join$": "AGORA-1646",
          r"^(?!nocopy)\w+\.inout_field\.second\.(falls_)?(block|defer)_join$": "AGORA-1646",
          r"^maybe\.(inout_)?element\.at\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1646",
-         r"^closure\..*\.arm_join_local$": "AGORA-1727", r"^closure\.made\.in_block_part\.defer_join(_local)?$": "AGORA-1727",
-         r"^closure\.made\.in_block_(part|lent)\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1727"}
+         r"^closure\.made\.in_block_lent\.(join|falls_arm|falls_arm_block)_call$": "AGORA-1822"}
 FRESH = {"join_fresh", "early_fresh", "assigned_fresh", "join_local", "join_local_bound", "made_through", "made", "early_literal", "early_named",
          "block_join_local", "block_join_match", "defer_join_local", "falls_block_join_local", "falls_join_local"}
 
