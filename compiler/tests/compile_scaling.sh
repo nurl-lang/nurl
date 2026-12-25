@@ -10,11 +10,16 @@
 #  trait, n destructors, n traits called through an object, a match over an
 #  enum of n variants, a loop over such a match whose arms leave by `break`
 #  and `continue`, structs nested n deep, and the same through a Vec, all
-#  declared first, with a function for each level.
+#  declared first, with a function for each level; a match over n numbers, whose
+#  arms are numbers or calls, a function with n early returns, and one of n
+#  bindings of a `?`.
 #
-#  Three counts, taken by a preloaded malloc, strcmp and strlen, so the gate
-#  depends on no clock and no machine: the bytes the compile asks malloc for,
-#  the strings it compares, and the bytes it reads to measure a string. A list
+#  Four counts, so the gate depends on no clock and no machine. Three are taken
+#  by a preloaded malloc, strcmp and strlen: the bytes the compile asks malloc
+#  for, the strings it compares, and the bytes it reads to measure a string. The
+#  fourth is the compiler's own: the state words its ownership engine walks
+#  (NURL_ENGOPS), which grow with the square where each way out of a function
+#  visits every value before it (AGORA-1431). A list
 #  walked by copying what is left of it, or rebuilt at every item, shows in the
 #  first (AGORA-1444), and so does a type walked to its bottom at each of its
 #  levels (AGORA-1432); a symbol table whose keys share a hash in the second
@@ -24,8 +29,8 @@
 #
 #  Linux with a C compiler; elsewhere, and where the counts do not reach
 #  the compiler (a sanitizer's own malloc), it says so and passes.
-#  Exit 0 iff every count of every shape stays under 4.4x (the loop with n
-#  exits: under 10x).
+#  Exit 0 iff every count of every shape stays under 4.4x, the engine's under 5x
+#  (the loop with n exits: under 10x, the engine's under 16x).
 # ============================================================
 set -u
 
@@ -85,7 +90,7 @@ EOF
 gen() {
     local kind=$1 n=$2 k
     case "$kind" in
-        functions|generics) ;;
+        functions|generics|numbers|returns|picks) ;;
         *) echo '$ `stdlib/core/string.nu`' ;;
     esac
     case "$kind" in
@@ -100,6 +105,16 @@ gen() {
         arms)
             printf ': | E {'; for ((k = 1; k <= n; k++)); do printf ' V%d i' "$k"; done; echo ' }'
             printf '@ ev E e → i { ?? e {'; for ((k = 1; k <= n; k++)); do printf ' V%d x → { ^ + x %d }' "$k" "$k"; done; echo ' } }' ;;
+    esac
+    case "$kind" in
+        numbers|calls)
+            if [ "$kind" = numbers ]; then printf '@ f i x → i { ^ ?? x {'; else printf '@ f i x → String { ^ ?? x {'; fi
+            for ((k = 1; k <= n; k++)); do
+                if [ "$kind" = numbers ]; then printf ' %d → %d' "$k" $((k + 1)); else printf ' %d → ( string_from `a%d` )' "$k" "$k"; fi
+            done
+            if [ "$kind" = numbers ]; then echo ' _ → 0 } }'; else echo ' _ → ( string_new ) } }'; fi ;;
+        returns) echo '@ f i x → i {'; for ((k = 1; k <= n; k++)); do echo "    ? == x $k { ^ $((k + 1)) } {}"; done; echo '    ^ 0 }' ;;
+        picks) echo '@ f i x → i { : ~ i t 0'; for ((k = 1; k <= n; k++)); do echo "    : i v$k ? == x $k 1 0 = t + t v$k"; done; echo '    ^ t }' ;;
     esac
     for ((k = 1; k <= n; k++)); do
         case "$kind" in
@@ -131,27 +146,31 @@ gen() {
     echo '@ main → i { ^ 0 }'
 }
 
-# counts KIND N: "<bytes> <strings compared> <bytes measured>", nothing when it
-# does not compile.
+# counts KIND N: "<bytes> <strings compared> <bytes measured> <state words>",
+# nothing when it does not compile.
 counts() {
     gen "$1" "$2" > "$WORK/$1_$2.nu"
     rm -f "$WORK/count"
-    (cd "$ROOT" && NURL_STDLIB="$ROOT" COUNT_TO="$WORK/count" LD_PRELOAD="$WORK/count.so" "$NURLC" "$WORK/$1_$2.nu") > /dev/null 2> "$WORK/err" || {
+    (cd "$ROOT" && NURL_ENGOPS=1 NURL_STDLIB="$ROOT" COUNT_TO="$WORK/count" LD_PRELOAD="$WORK/count.so" "$NURLC" "$WORK/$1_$2.nu") > /dev/null 2> "$WORK/err" || {
         echo "compile failed:" >&2; head -5 "$WORK/err" >&2; return
     }
-    cat "$WORK/count"
+    echo "$(cat "$WORK/count") $(sed -n 's/^engops: state words \([0-9]*\)$/\1/p' "$WORK/err")"
 }
 
 N=250
 LINEAR=440   # ratio × 100
+LINEAR_STATE=500  # …of the state words: a state is a tree, n statements walk n log n
 # (Of n exits, each carries the state of the path that leaves, which knows of
-# up to n loans: n^2, a small constant. 4n: up to 16x.)
+# up to n loans: n^2, a small constant. 4n: up to 16x, and that is what the
+# engine's own count, the state words, comes near.)
 SQUARE=1000
-for kind in functions generics vecs lends impls drops objects arms exits nested levels; do
-    LIMIT=$LINEAR; [ "$kind" != exits ] || LIMIT=$SQUARE
-    read -r b1 c1 m1 <<< "$(counts "$kind" "$N")"
-    read -r b4 c4 m4 <<< "$(counts "$kind" $((4 * N)))"
-    if ! [[ "${b1:-} ${c1:-} ${m1:-} ${b4:-} ${c4:-} ${m4:-}" =~ ^[0-9]+(\ [0-9]+){5}$ ]]; then
+SQUARE_STATE=1600
+for kind in functions generics vecs lends impls drops objects arms exits nested levels numbers calls returns picks; do
+    LIMIT=$LINEAR; LIMIT_STATE=$LINEAR_STATE
+    [ "$kind" != exits ] || { LIMIT=$SQUARE; LIMIT_STATE=$SQUARE_STATE; }
+    read -r b1 c1 m1 e1 <<< "$(counts "$kind" "$N")"
+    read -r b4 c4 m4 e4 <<< "$(counts "$kind" $((4 * N)))"
+    if ! [[ "${b1:-} ${c1:-} ${m1:-} ${e1:-} ${b4:-} ${c4:-} ${m4:-} ${e4:-}" =~ ^[0-9]+(\ [0-9]+){7}$ ]]; then
         bad "$kind: n=$N and 4n" "no count"
         continue
     fi
@@ -162,11 +181,12 @@ for kind in functions generics vecs lends impls drops objects arms exits nested 
         [ "$fails" -eq 0 ] || break
         echo "compile_scaling: skipped"; exit 0
     fi
-    for what in "bytes allocated:$b1:$b4" "strings compared:$c1:$c4" "bytes measured:$m1:$m4"; do
+    for what in "bytes allocated:$b1:$b4" "strings compared:$c1:$c4" "bytes measured:$m1:$m4" "state words:$((e1 + 1000)):$((e4 + 1000))"; do
         IFS=: read -r name a b <<< "$what"
         r=$(( b * 100 / a ))
         x="×$((r / 100)).$(printf '%02d' $((r % 100)))"
-        if [ "$r" -lt "$LIMIT" ]; then
+        lim=$LIMIT; [ "$name" != "state words" ] || lim=$LIMIT_STATE
+        if [ "$r" -lt "$lim" ]; then
             note "$kind: $name at 4n / at n" "ok ($a → $b, $x)"
         else
             bad "$kind: $name at 4n / at n" "$x ($a → $b): superlinear"
