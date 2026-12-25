@@ -382,5 +382,75 @@ class Spans(HttpTest):
         self.assertEqual([s.trace_state for s in spans], [""] * 6)
 
 
+class Measured(HttpTest):
+    """How long requests took, by what may be known of them beforehand."""
+
+    def durations(self, b, name, service="nurl service"):
+        """{(attributes): (how many, sum)} of the last time each was told."""
+        out = {}
+        for m in b.metrics():
+            for r in m.resource_metrics:
+                if attrs(r.resource.attributes)["service.name"] == service:
+                    for metric in (metric for ss in r.scope_metrics for metric in ss.metrics if metric.name == name):
+                        self.assertEqual(metric.unit, "s")
+                        for p in metric.histogram.data_points:
+                            self.assertEqual(list(p.explicit_bounds),
+                                             [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10])
+                            out[tuple(sorted(attrs(p.attributes).items()))] = (p.count, p.sum)
+        return out
+
+    @staticmethod
+    def key(method, status, protocol="1.1", **more):
+        named = {k.replace("_", "."): v for k, v in more.items()}
+        status = {"http.response.status_code": status} if status else {}
+        return tuple(sorted(({"http.request.method": method, "network.protocol.version": protocol} | status | named).items()))
+
+    def test_server_and_client(self):
+        for traces in ("otlp", "none"):
+            with self.subTest(traces=traces), Backend() as b, PythonService(Backend()) as last:
+                with self.service(b, OTEL_TRACES_EXPORTER=traces) as nurl:
+                    began = time.monotonic()
+                    for path, status in ("/items/7?a=secret", 200), ("/items/8", 200), ("/items/0", 404), ("/fail", 503), \
+                            ("/panic", 500), ("/nowhere/9", 404), (f"/relay?{last.url}", 200), (f"/stdlib?{last.url}", 200), \
+                            ("/stdlib?http://127.0.0.1:9/", 502):
+                        self.get(nurl + path, status)
+                    c = HTTPConnection(nurl.removeprefix("http://"), timeout=30)
+                    c.request("FROB", "/hello")
+                    c.getresponse().read()
+                    took = time.monotonic() - began
+                self.assertEqual(bool(b.spans()), traces == "otlp")
+                server = self.durations(b, "http.server.request.duration")
+                http = {"url.scheme": "http"}
+                self.assertEqual({k: n for k, (n, _) in server.items()}, {
+                    self.key("GET", 200, http_route="/items/:id", **http): 2, self.key("GET", 404, http_route="/items/:id", **http): 1,
+                    self.key("GET", 503, http_route="/fail", **{"error.type": "503"}, **http): 1,
+                    self.key("GET", 500, http_route="/panic", **{"error.type": "500"}, **http): 1,
+                    self.key("GET", 404, **http): 1, self.key("GET", 200, http_route="/relay", **http): 1,
+                    self.key("GET", 200, http_route="/stdlib", **http): 1,
+                    self.key("GET", 502, http_route="/stdlib", **{"error.type": "502"}, **http): 1,
+                    self.key("_OTHER", 404, **http): 1})
+                self.assertTrue(0 < sum(s for _, s in server.values()) < took)
+                client = self.durations(b, "http.client.request.duration")
+                there = {"server.address": "127.0.0.1", "server.port": last.server.server_port}
+                nobody = tuple(sorted({"http.request.method": "GET", "server.address": "127.0.0.1", "server.port": 9,
+                                       "error.type": "connect"}.items()))
+                self.assertEqual({k: n for k, (n, _) in client.items()}, {self.key("GET", 200, **there): 2, nobody: 1})
+
+    def test_http2_and_http3(self):
+        tls = test_otel.certificate(self.dir / "tls")
+        for name in ("server.pem", "server.key"):
+            shutil.copy(tls / name, self.dir / name)
+        with Backend() as b:
+            with self.service(b, "tls", name="back") as back, \
+                    self.service(b, "keep", name="front", SSL_CERT_FILE=str(tls / "ca.pem")) as front:
+                for _ in range(3):
+                    self.get(f"{front}/keep?{back}/hello")
+            found = {k: n for k, (n, _) in self.durations(b, "http.server.request.duration", "back").items()}
+            https = {"url.scheme": "https", "http.route": "/hello"}
+            self.assertEqual(found, {self.key("GET", 200, "2", **https): 1, self.key("GET", 200, "3", **https): 2})
+            client = self.durations(b, "http.client.request.duration", "front")
+            self.assertEqual(sorted((dict(k)["network.protocol.version"], n) for k, (n, _) in client.items()), [("2", 1), ("3", 2)])
+
+
 if __name__ == "__main__":
     unittest.main()

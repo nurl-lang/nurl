@@ -124,7 +124,8 @@ the pieces `nurlpkg` is built from. See
 
 `bench.nu`, `log.nu`, `panic.nu` (see [Error handling](./error-handling)),
 `trace.nu` (the current trace and its spans, OpenTelemetry's tracing API;
-`packages/otel` sends them to a backend), `at_end.nu` (something to run at the
+`packages/otel` sends them to a backend), `metric.nu` (counters, gauges and
+histograms; `ext/prometheus.nu` shows them to Prometheus), `at_end.nu` (something to run at the
 program's end, however it ends), `sort.nu`, `cmp.nu`, `random.nu`,
 `rng.nu`, `lifeguard.nu` (false-positive suppression for failure
 detectors), `dos.nu` (abuse-resistance limits), `nurldoc.nu`.

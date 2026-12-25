@@ -122713,7 +122713,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
         // and a Channel's value Send, an Arc's payload Sync. Asked here, at
         // the module's end, where every marker and every struct is known.
         ? ( __init_global_ty_std ll ) {} {
-            ( die_file_rec ( nurl_sym_get2 g_root_syms g `__initglobal_at` ) ( nurl_str_cat4 `the global '` g `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond or Semaphore, the standard library's — and '` ( nurl_str_cat ( __zty_show ll ) `' is this program's own type of that name. Keep changing state in a Locked.` ) ) )
+            ( die_file_rec ( nurl_sym_get2 g_root_syms g `__initglobal_at` ) ( nurl_str_cat4 `the global '` g `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond, Semaphore or Metric, the standard library's — and '` ( nurl_str_cat ( __zty_show ll ) `' is this program's own type of that name. Keep changing state in a Locked.` ) ) )
         } {}
         : s nosync ( __thr_check g_root_syms ll 1 )
         ? != 0 ( nurl_str_len nosync ) {
@@ -122733,7 +122733,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
 // (emit_global_inits).
 @ __init_global_ty_ok s lt → b {
     ? | | | != 0 ( nurl_str_starts lt `%Locked__` ) != 0 ( nurl_str_starts lt `%Arc__` ) != 0 ( nurl_str_starts lt `%Channel__` ) != 0 ( nurl_str_starts lt `%FiberLocal__` ) { ^ T } {}
-    ^ ( str_contains_word `%Mutex %Cond %Semaphore` lt )
+    ^ ( str_contains_word `%Mutex %Cond %Semaphore %Metric` lt )
 }
 
 @ emit_main_wrapper s ret_ty → v {
@@ -123547,7 +123547,7 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
             : s __gi_call ? ( priv_is_private __gi_fn ) ( priv_mangle_for __gi_fn ( priv_file_id ) ) __gi_fn
             : s __gi_ll ( nurl_llty lt )
             ? ( __init_global_ty_ok __gi_ll ) {} {
-                ( die lex ( nurl_str_cat3 `the global '` cname ( nurl_str_cat3 `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond or Semaphore — not '` ( __zty_show __gi_ll ) `'. Keep changing state in a Locked.` ) ) )
+                ( die lex ( nurl_str_cat3 `the global '` cname ( nurl_str_cat3 `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond, Semaphore or Metric — not '` ( __zty_show __gi_ll ) `'. Keep changing state in a Locked.` ) ) )
             }
             ( nurl_print `@` ) ( nurl_print cname ) ( nurl_print ` = global ` ) ( nurl_print __gi_ll ) ( nurl_print ` zeroinitializer\n\n` )
             ( nurl_sym_def syms cname lt )

@@ -30,12 +30,14 @@ $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/http.nu`
+$ `stdlib/ext/http_measure.nu`
 $ `stdlib/ext/http_request.nu`
 $ `stdlib/ext/http_response.nu`
 $ `stdlib/ext/http_span.nu`
 $ `stdlib/ext/http_trace.nu`
 $ `stdlib/ext/http_watch.nu`
 $ `stdlib/ext/http_watch_server.nu`
+$ `stdlib/std/metric_data.nu`
 $ `stdlib/std/net.nu`
 $ `stdlib/std/otel_scope.nu`
 $ `stdlib/std/semconv.nu`
@@ -284,8 +286,9 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
 }
 
 // The route a router found for the request, `/users/:id`: what makes the
-// spans of a thousand paths one kind of request.
+// spans and the numbers of a thousand paths those of one kind of request.
 @ __routed ( Slice u ) route → v {
+    ( http_route_measured route )
     : *TraceSpanData d ( _span_nearest_fill TRACE_SERVER )
     ? == 0 # i d { ^ } {}
     ( otel_attr_text . d attrs ATTR_HTTP_ROUTE route )
@@ -305,6 +308,7 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
 }
 
 @ __answers i status → v {
+    ( http_answer_begins status )
     : *TraceSpanData d ( _span_nearest_fill TRACE_SERVER )
     ? == 0 # i d { ^ } {}
     ( otel_attr_int . d attrs ATTR_HTTP_RESPONSE_STATUS_CODE status )
@@ -318,6 +322,7 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
     : TraceSpan s . # *HttpSeen at served
     : HttpServed h ( __peer . # *HttpSeen at peer )
     : *HttpServedImpl c ( __served h )
+    ( __measured # *HttpSeen at c . r status )
     : *TraceSpanData d ( trace_fill s )
     ? == 0 # i d { ^ } {}
     ( otel_attr_int . d attrs ATTR_HTTP_RESPONSE_STATUS_CODE . r status )
@@ -328,12 +333,28 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
     ? >= . r status 500 { ( trace_error s ( nurl_str_int . r status ) `` ) } {}
 }
 
+// How long it took. `status` 0: a handler of its own took the connection over,
+// and is done with it.
+@ __measured * HttpSeen seen * HttpServedImpl c i status → v {
+    : i began . seen began
+    ? == began 0 { ^ } {}
+    = . seen began 0
+    : b tls ( nurl_str_eq . c scheme `https` )
+    ? == status 0 {
+        ( http_server_taken_over began # s . seen method tls . c protocol )
+    } {
+        ( http_server_measured began # s . seen method tls . c protocol status )
+    }
+}
+
 // ── listening ──────────────────────────────────────────────────────
 
 // What is kept of a request while it is under way: a server's span or a
-// client's, and the number of the server's connection. Its block goes to the
-// next one of its thread (core/vec.nu's stash).
-: HttpSeen { TraceSpan served TraceAsyncSpan sent i peer }
+// client's, the number of the server's connection, and what it takes to
+// measure the one or the other. Its block goes to the next one of its thread
+// (core/vec.nu's stash). `began` 0: a server's that is not measured, or has
+// been. `method`: a word of the library's.
+: HttpSeen { TraceSpan served TraceAsyncSpan sent i peer i began i method HttpTimed timed }
 
 : i __SEEN_STASH 7
 
@@ -344,6 +365,10 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
 
 @ __seen_over i at → v {
     : *HttpSeen r # *HttpSeen at
+    ? != . r began 0 {
+        : HttpServed h ( __peer . r peer )
+        ( __measured r ( __served h ) 0 )
+    } {}
     {
         : HttpSeen whole . r 0
         ( mem_take whole )
@@ -352,14 +377,20 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
 }
 
 @ __asked i peer HttpRequest req → i {
-    ? ! ( trace_on ) { ^ 0 } {}
-    : HttpServed h ( __peer peer )
-    : TraceSpan s ( http_server_span_of h req )
-    ? == 0 . s does { ^ 0 } {}
+    : i began ( http_server_clock )
+    : TraceSpan s ? ( trace_on ) ( __span_of_peer peer req ) ( trace_span_none )
+    ? && == began 0 == 0 . s does { ^ 0 } {}
     : *HttpSeen r ( __seen_new )
     = . r served s
     = . r peer peer
+    = . r began began
+    = . r method # i ( http_method_known ( string_data . req method ) )
     ^ # i r
+}
+
+@ __span_of_peer i peer HttpRequest req → TraceSpan {
+    : HttpServed h ( __peer peer )
+    ^ ( http_server_span_of h req )
 }
 
 // A connection's number is its HttpServed's word: it owns one share.
@@ -378,11 +409,12 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
 }
 
 @ __call_begins s method s scheme s host i port s target i resend → i {
-    ? ! ( trace_on ) { ^ 0 } {}
     : TraceAsyncSpan a ( http_client_span method scheme host port target resend )
-    ? ! ( span_context_valid . a ctx ) { ^ 0 } {}
+    : HttpTimed timed ( http_client_timed method host port )
+    ? && == . timed began 0 ! ( span_context_valid . a ctx ) { ^ 0 } {}
     : *HttpSeen r ( __seen_new )
     = . r sent a
+    = . r timed timed
     ^ # i r
 }
 
@@ -437,8 +469,15 @@ inline @ http_served_is_none HttpServed h → b { ^ == 0 ( shared_addr [HttpServ
     ? == what HTTP_OVER { ( __seen_over at ) ^ } {}
     ? == what HTTP_ROUTED { ( __routed ( slice_of_str word ) ) ^ } {}
     ? == what HTTP_ANSWERS { ( __answers n ) ^ } {}
-    ? == what HTTP_CAME { ( http_client_span_done . . # *HttpSeen at sent span n word ) ^ } {}
-    ? == what HTTP_FAILED { ( http_client_span_failed . . # *HttpSeen at sent span ( __error_word n ) ) } {}
+    : *HttpSeen r # *HttpSeen at
+    ? == what HTTP_CAME {
+        ( http_client_span_done . . r sent span n word )
+        ( http_client_timed_done . r timed n word )
+    } {}
+    ? == what HTTP_FAILED {
+        ( http_client_span_failed . . r sent span ( __error_word n ) )
+        ( http_client_timed_failed . r timed ( __error_word n ) )
+    } {}
 }
 
 // 1: this module listens. 2: another one does.

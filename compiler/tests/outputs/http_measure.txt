@@ -1,0 +1,31 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+-- nobody keeps numbers
+-- once
+http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/a",network_protocol_version="1.1",url_scheme="http",otel_scope_name="nurl.http.server"} 1
+http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/b",network_protocol_version="1.1",url_scheme="http",otel_scope_name="nurl.http.server"} 1
+http_server_request_duration_seconds_count{http_request_method="_OTHER",http_response_status_code="404",network_protocol_version="1.1",url_scheme="http",otel_scope_name="nurl.http.server"} 1
+http_server_request_duration_seconds_count{error_type="503",http_request_method="GET",http_response_status_code="503",http_route="/a",network_protocol_version="1.1",url_scheme="http",otel_scope_name="nurl.http.server"} 1
+http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="206",network_protocol_version="1.1",url_scheme="http",otel_scope_name="nurl.http.server"} 1
+http_server_request_duration_seconds_count{http_request_method="POST",http_response_status_code="200",http_route="/a",network_protocol_version="2",server_address="one.example",url_scheme="https",otel_scope_name="nurl.http.server"} 1
+http_server_request_duration_seconds_count{http_request_method="POST",http_response_status_code="200",http_route="/a",network_protocol_version="2",server_address="two.example",url_scheme="https",otel_scope_name="nurl.http.server"} 1
+http_client_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",network_protocol_version="1.1",server_address="example.com",server_port="80",otel_scope_name="nurl.http.client"} 1
+http_client_request_duration_seconds_count{error_type="404",http_request_method="GET",http_response_status_code="404",network_protocol_version="2",server_address="example.com",server_port="80",otel_scope_name="nurl.http.client"} 1
+http_client_request_duration_seconds_count{error_type="timeout",http_request_method="GET",server_address="example.com",server_port="80",otel_scope_name="nurl.http.client"} 1
+http_client_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",network_protocol_version="1.1",server_address="example.net",server_port="77",otel_scope_name="nurl.http.client"} 1
+http_client_request_duration_seconds_count{error_type="connection",http_request_method="GET",http_response_status_code="200",network_protocol_version="1.1",server_address="exomple.com",server_port="80",otel_scope_name="nurl.http.client"} 1
+-- and 16000 times
+http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/a",network_protocol_version="1.1",url_scheme="http",otel_scope_name="nurl.http.server"} 16001
+http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",http_route="/b",network_protocol_version="1.1",url_scheme="http",otel_scope_name="nurl.http.server"} 16001
+http_server_request_duration_seconds_count{http_request_method="_OTHER",http_response_status_code="404",network_protocol_version="1.1",url_scheme="http",otel_scope_name="nurl.http.server"} 16001
+http_server_request_duration_seconds_count{error_type="503",http_request_method="GET",http_response_status_code="503",http_route="/a",network_protocol_version="1.1",url_scheme="http",otel_scope_name="nurl.http.server"} 16001
+http_server_request_duration_seconds_count{http_request_method="GET",http_response_status_code="206",network_protocol_version="1.1",url_scheme="http",otel_scope_name="nurl.http.server"} 16001
+http_server_request_duration_seconds_count{http_request_method="POST",http_response_status_code="200",http_route="/a",network_protocol_version="2",server_address="one.example",url_scheme="https",otel_scope_name="nurl.http.server"} 16001
+http_server_request_duration_seconds_count{http_request_method="POST",http_response_status_code="200",http_route="/a",network_protocol_version="2",server_address="two.example",url_scheme="https",otel_scope_name="nurl.http.server"} 16001
+http_client_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",network_protocol_version="1.1",server_address="example.com",server_port="80",otel_scope_name="nurl.http.client"} 16001
+http_client_request_duration_seconds_count{error_type="404",http_request_method="GET",http_response_status_code="404",network_protocol_version="2",server_address="example.com",server_port="80",otel_scope_name="nurl.http.client"} 16001
+http_client_request_duration_seconds_count{error_type="timeout",http_request_method="GET",server_address="example.com",server_port="80",otel_scope_name="nurl.http.client"} 16001
+http_client_request_duration_seconds_count{http_request_method="GET",http_response_status_code="200",network_protocol_version="1.1",server_address="example.net",server_port="77",otel_scope_name="nurl.http.client"} 16001
+http_client_request_duration_seconds_count{error_type="connection",http_request_method="GET",http_response_status_code="200",network_protocol_version="1.1",server_address="exomple.com",server_port="80",otel_scope_name="nurl.http.client"} 16001
