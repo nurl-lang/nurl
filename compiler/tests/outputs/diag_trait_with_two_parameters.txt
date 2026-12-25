@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_trait_with_two_parameters.nu:2:11: error: a trait has one type parameter, a name between '[' and ']': '% Join [T] { … }'. Found 'B'.
+% Join [A B] { @ join A self B other → i }
+          ^

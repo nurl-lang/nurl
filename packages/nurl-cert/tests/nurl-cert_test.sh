@@ -4093,7 +4093,7 @@ EOF
     lnt() { "$C" tv "$LN/$1.ll" --core "$LN/p.core" --journal --fn __nurl_fn.pick --verbose 2>&1; }
     [[ "$(lnt with)" == *"validated 1, unsupported 0, mismatch 0"* ]] || lnok=0
     [[ "$(lnt without)" == *"panic journal invariant violated at a call that may panic, to @$ln"* ]] || lnok=0
-    sed "s/call i64 @$ln(i64 %n)/call i64 @nurl_block_free(i64 %n)/" "$LN/without.ll" > "$LN/release.ll"
+    sed "s/call i64 @$ln(i64 %\.n)/call i64 @nurl_block_free(i64 %.n)/" "$LN/without.ll" > "$LN/release.ll"
     [[ "$(lnt release)" == *"validated 1, unsupported 0, mismatch 0"* ]] || lnok=0
     # Handed what the caller owns, such a function reads it; a real release
     # there is one the model does not follow.
@@ -5811,13 +5811,13 @@ src = open(d + "/p.ll").read()
 i = src.index("define void @__nurl_fn.halve_all.ctl("); j = src.index("\n}\n", i)
 body = src[i:j]
 assert body.count("  ret void") == 1
-open(d + "/m_sink.ll", "w").write(src[:i] + body.replace("  ret void", "  %xsink = call i64 @__nurl_fn.eat(%Vec__i64 %fb)\n  ret void") + src[j:])
+open(d + "/m_sink.ll", "w").write(src[:i] + body.replace("  ret void", "  %xsink = call i64 @__nurl_fn.eat(%Vec__i64 %.fb)\n  ret void") + src[j:])
 src = open(d + "/q.ll").read()
 i = src.index("define %Vec__i64 @__nurl_fn.touch("); j = src.index("\n}\n", i)
 body = src[i:j]
 import re
 r = re.search(r"  ret %Vec__i64 (%r\d+)", body)
-slot = re.search(r"store %Vec__i64 %v, %Vec__i64\* (%r\d+)", body).group(1)
+slot = re.search(r"store %Vec__i64 %\.v, %Vec__i64\* (%r\d+)", body).group(1)
 open(d + "/m_back.ll", "w").write(src[:i] + body.replace(r.group(0), "  %rpar = load %Vec__i64, %Vec__i64* " + slot + "\n  ret %Vec__i64 %rpar") + src[j:])
 # (review of github#2844) the parameter's value stored into the local's
 # flagged slot in its place, the flag set, the slot loaded and returned
