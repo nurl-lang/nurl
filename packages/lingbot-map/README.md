@@ -125,13 +125,13 @@ lingbot-map --view walk.mp4          # 10 frames a second, reconstruct, view
 lingbot-map --fps 5 walk.avi         # sample it sparser
 ```
 
-**Motion JPEG** in MP4, MOV, Matroska or AVI is decoded by lingbot-map
-itself, in pure NURL: one frame at a time, upright, straight from memory,
-with nothing written to disk. `--max-frames`, `--stride` and the rest apply
-to it as to a folder's frames. Any other codec (H.264, HEVC, VP9, ...), and a
-video of which nothing can be decoded here, uses `ffmpeg` when it is on PATH,
-which leaves the frames in `walk_frames/` next to the file; the error tells
-you so when it is not.
+**H.264** and **Motion JPEG** in MP4, MOV, Matroska or AVI are decoded by
+lingbot-map itself, in pure NURL: one frame at a time, upright, straight
+from memory, with nothing written to disk. `--max-frames`, `--stride` and
+the rest apply to them as to a folder's frames. Any other codec (HEVC,
+VP9, ...), and a video of which nothing can be decoded here, uses `ffmpeg`
+when it is on PATH, which leaves the frames in `walk_frames/` next to the
+file; the error tells you so when it is not.
 
 Shooting for reconstruction: move steadily, keep sharp fixed features in
 view (corners, signs, textured walls — the model tracks what it can
@@ -234,7 +234,7 @@ The model is the same and the numbers agree; the packaging does not.
   in a viser viewer with camera frusta, per-frame playback and a sky mask;
   `lingbot-map view` orbits the cloud and lets you trim and thin it. Both
   run in a browser on localhost.
-* **Motion JPEG is decoded here, ffmpeg does the rest.** `demo.py`
+* **H.264 and Motion JPEG are decoded here, ffmpeg does the rest.** `demo.py`
   shells out to OpenCV for every codec and writes the frames to files.
 * **No scale-frame block.** `demo.py` runs the first `--num_scale_frames`
   (8 by default) frames as **one block with bidirectional attention among

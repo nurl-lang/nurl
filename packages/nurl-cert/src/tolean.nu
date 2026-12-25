@@ -466,6 +466,13 @@ $ `marks.nu`
     // its stub could not be built, two by two: a call of it names the
     // reason, not only that it is not in the program
     ( Vec String ) exclwhy
+    // (AGORA-1676) does a function of the program's own store into a field
+    // of a struct (`__field_stored`)? Then A2 tracks no number a struct's
+    // field holds, as it tracks none a buffer holds: every read of one is a
+    // number the model does not know (`.any`), so a store of one changes
+    // nothing A2 sees, and ends no view of the struct's other fields.
+    // (C.Elab's CloTab.nst.)
+    b nst
 }
 
 // What the translation changes as it goes: the closure interfaces and the
@@ -1391,6 +1398,9 @@ $ `marks.nu`
 // it only binds, hands on, lends or drops is A2's (`.fn` inside a struct,
 // an enum or a Vec, `Ty.ok`), each closure the one package it is.
 : ~ b g_tl_cloval F
+// (AGORA-1676) The signature made is a stub's: no body answers for what it
+// says, the summary alone.
+: ~ b g_tl_stub F
 // (AGORA-1187) T once __fn_sig_init has made the function's result a view
 // of the parameters its raw text points into (__rptr_lends): a stub's, which
 // __fn_stub takes
@@ -2557,10 +2567,16 @@ $ `marks.nu`
     ^ @ !b String { T & bn == 0 & ( __vflags m q k ) 2048 }
 }
 
-// changes: does closure code `q` change capture `k` in place (a call of
-// a buffer changer handed it)?
+// changes: does closure code `q` change capture `k` in place: a call of a
+// buffer changer handed it, or (AGORA-1656) of any function whose summary
+// says it changes the buffer it is handed there (`__summary_change`:
+// box_set, a function of the program's that pushes)?
 @ __changes TlMod m i q i k → b {
     : i nl ( __nl m q )
+    // (a String, a Vec or a Box: a handle of another kind is changed under
+    // its own lock or count, and raw text is a view)
+    : s kt ( __vtyd m q k `` )
+    : b buf | | ( __eq kt `%String` ) ( __sw kt `%Vec__` ) ( __sw kt `%Box__` )
     : ~ i l 0
     ~ < l nl {
         : i nw ( __nw m q l )
@@ -2575,6 +2591,15 @@ $ `marks.nu`
                     ? ( __is_v ( __wd m q l + i 3 ) k ) { ^ T } {}
                 } {}
             }
+            ? buf {
+                : ~ i j + i 3
+                ~ < j nw {
+                    ? ( __is_v ( __wd m q l j ) k ) {
+                        ? > ( string_len ( __summary_change m f - j + i 3 ) ) 0 { ^ T } {}
+                    } {}
+                    = j + j 1
+                }
+            } {}
         } {}
         = l + l 1
     }
@@ -2710,6 +2735,28 @@ $ `marks.nu`
     ? r { ^ ( string_from `.realloc` ) } {}
     ? ir { ^ ( string_from `.dropIn` ) } {}
     ^ ( string_new )
+}
+
+// (AGORA-1676) Does `f`'s summary, which names its parameter `i` changed
+// (`inout`), say no more: none of its buffers dropped, moved, written or
+// replaced, the value given no other, and no view left in a parameter? Then
+// numbers in fields are all that changes. (C.Elab's numsChangedB.)
+@ __nums_changed TlMod m s f i i → b {
+    ? | > ( string_len ( __summary_change m f i ) ) 0 ( __sum_has_word m f `replaces` i ) { ^ F } {}
+    ^ ( __eq ( __sval m f `vkeeps` `` ) `:` )
+}
+
+// (AGORA-1669) Is variable `k`, handed back, copied by nurlc there: raw text
+// the term has as a view, where the function's answer is the caller's own on
+// every call (its summary's `ret_owned=str`)? A buffer handed over that
+// someone else owns would be released twice. (C.Elab's retCopyB.)
+@ __ret_copied TlMod m inout TlSt t i k → b {
+    ? | ! . t res_own ! ( __eq ( __vtyd m . t p k `` ) `i8*` ) { ^ F } {}
+    ? ! ( __eq ( __sval m ( __name m . t p ) `ret_owned` `` ) `str` ) { ^ F } {}
+    ^ ?? ( __vlean m t k ) {
+        T ty → ( __eq ( string_data ty ) `(.slice .int)` )
+        F _ → F
+    }
 }
 
 // ── A function (the prototype's `Fn`) ────────────────────────────────────
@@ -3195,6 +3242,9 @@ $ `marks.nu`
 // freeHolds.)
 @ __free_holds s own s rt String hs → String {
     ? | | == 0 ( string_len hs ) ( __eq own `true` ) ( __eq rt `.int` ) { ^ hs } {}
+    // (AGORA-1676) nor does a slice of numbers, or raw text: it is a view, and
+    // what it points into its lends say; its elements hold nothing
+    ? ( __eq rt `(.slice .int)` ) { ^ ( string_new ) } {}
     : ( Slice u ) t ( slice_of_str rt )
     ? ( cert_ty_holds_view t ) { ^ hs } {}
     ^ ( string_new )
@@ -3409,6 +3459,15 @@ $ `marks.nu`
             ? < i nf { = bt ( string_from ( __fty m fs i ) ) } {}
         }
     }
+    // (AGORA-1676: a number a field holds, in a program that stores into
+    // one, is any number; `cur` is read all the same, so the struct is live)
+    ? & . m nst != cur ( __var t b ) {
+        ? ( __eq ( string_data ( __lean_ty_try m t ( string_data bt ) ) ) `.int` ) {
+            : i x ( __fresh t )
+            ( __pre_add pre x `.expr .any` )
+            = cur x
+        } {}
+    } {}
     ^ @ !i String { T cur }
 }
 
@@ -3732,6 +3791,18 @@ $ `marks.nu`
         F _e → { ^ -1 }
     }
     ^ fk
+}
+
+// (AGORA-1676) The statement that stores a number into the place `op`, field
+// `k` of `n` of variable `y`: where the program's numbers in fields are not
+// tracked (`nst`), the field reached as a read of it is, so the struct is
+// live, and nothing changed that A2 sees; else the field replaced in place.
+// (C.Elab's fstoreS.)
+@ __fstore TlMod m inout TlSt t s op i y i k i n → !String String {
+    ? ! . m nst { ^ ( __ok ( __fstore_chain t ( __var t y ) k n ) ) } {}
+    : Pre pre ( __pre_new )
+    : i _x \ ( __field_temp m t op pre )
+    ^ ( __ok ( __wrap pre `.skip` ) )
 }
 
 // (AGORA-1323) The statement that stores a number into field `k` of the
@@ -8868,46 +8939,59 @@ $ `marks.nu`
                 : String lb ( __vbytes m p ? < r0 0 - -1 r0 r0 F )
                 = asg ( __f2 `(.assign % (.slit %))` ( string_data rs ) ? == 0 ( string_len lb ) `[]` ( string_data lb ) )
             } {
-                ? & & ! ( __eq h1 `-` ) ! ( __eq h1 `c` ) ! int_ {
-                    : i v \ ( __pvar m t h1 )
-                    = asg ( __f2 `(.assign % (.var %))` ( string_data rs ) ( string_data ( __ns v ) ) )
-                    // (AGORA-1286) a fresh answer goes into the owner cell, and
-                    // the result lends its payload; a parameter's is lent as it is
-                    ? & . t dcell ! ( __dc_lent m p . t np ( __pint_from h1 1 ) ) {
-                        ? ! ( __dc_fresh m p ( __pint_from h1 1 ) ) {
-                            ^ @ !b String { F ( __u m p `an answer per call neither fresh nor a parameter's` ) }
+                : ~ b cp F
+                ? & ( __vref h1 ) ( __ret_copied m t ( __pint_from h1 1 ) ) {
+                    // (AGORA-1669) a view of text, where the function hands
+                    // back text of its own: nurlc's copy, a fresh buffer
+                    ? g_tl_vals { ^ @ !b String { F ( __u m p `a text copied where it is handed back (values)` ) } } {}
+                    : i x ( __fresh t )
+                    : i tt ( __fresh t )
+                    : Pre cpre ( __pre_new )
+                    : String e \ ( __read m t `ret` h1 cpre )
+                    = asg ( __new_s m t x `.new .int` ( string_data ( __f2 `(.assign % (.var %))` ( string_data rs ) ( string_data ( __ns x ) ) ) ) )
+                    = asg ( __wrap cpre ( string_data ( __f3 `(.letv % (.expr %) %)` ( string_data ( __ns tt ) ) ( string_data e ) ( string_data asg ) ) ) )
+                    = cp T
+                } {}
+                ? cp {} { ? & & ! ( __eq h1 `-` ) ! ( __eq h1 `c` ) ! int_ {
+                        : i v \ ( __pvar m t h1 )
+                        = asg ( __f2 `(.assign % (.var %))` ( string_data rs ) ( string_data ( __ns v ) ) )
+                        // (AGORA-1286) a fresh answer goes into the owner cell, and
+                        // the result lends its payload; a parameter's is lent as it is
+                        ? & . t dcell ! ( __dc_lent m p . t np ( __pint_from h1 1 ) ) {
+                            ? ! ( __dc_fresh m p ( __pint_from h1 1 ) ) {
+                                ^ @ !b String { F ( __u m p `an answer per call neither fresh nor a parameter's` ) }
+                            } {}
+                            : String cs ( __ns . t np )
+                            = asg ( __f5 `(.seq (.assign % (.inr .int %)) (.assign % (.getr %)))` ( string_data cs ) ( string_data ( __ns v ) ) ( string_data rs ) ( string_data cs ) `` )
                         } {}
-                        : String cs ( __ns . t np )
-                        = asg ( __f5 `(.seq (.assign % (.inr .int %)) (.assign % (.getr %)))` ( string_data cs ) ( string_data ( __ns v ) ) ( string_data rs ) ( string_data cs ) `` )
-                    } {}
-                } {
-                    // (AGORA-1187) a closure code's constant answer where its
-                    // result is a nested type (`{ i1, T, E }`): nurlc's zeroed
-                    // value, no number; not translated (C.Elab takes no such
-                    // closure type, `nestedOrPtrB`)
-                    ? & & . t closure ( __eq h1 `c` ) ( __sw ( __ret m p ) `{` ) {
-                        // (AGORA-1319) …but an option of a number's zeroed value
-                        // is `none` (its tag 0): `.inl 0`
-                        ? ! ( __eq ( string_data . t res_ty ) `(.sum .int .int)` ) {
-                            ^ @ !b String { F ( __u m p ( string_data ( __f1 `a constant handed back as a value of type %` ( __ret m p ) ) ) ) }
-                        } {}
-                        : i z0 ( __fresh t )
-                        : i o0 ( __fresh t )
-                        = asg ( __f5 `(.letv % (.expr (.lit 0)) (.letv % (.inl % .int) (.assign % (.var %))))` ( string_data ( __ns z0 ) ) ( string_data ( __ns o0 ) ) ( string_data ( __ns z0 ) ) ( string_data rs ) ( string_data ( __ns o0 ) ) )
                     } {
-                        : ~ String v ( string_from `(.lit 0)` )
-                        // (AGORA-1677: a number a struct's field holds, read
-                        // out through the pairs)
-                        : Pre rpre ( __pre_new )
-                        ? ( __num_place m t h1 ) {
-                            : i nx \ ( __num_field m t h1 rpre )
-                            = v ( __f1 `(.var %)` ( string_data ( __ns nx ) ) )
+                        // (AGORA-1187) a closure code's constant answer where its
+                        // result is a nested type (`{ i1, T, E }`): nurlc's zeroed
+                        // value, no number; not translated (C.Elab takes no such
+                        // closure type, `nestedOrPtrB`)
+                        ? & & . t closure ( __eq h1 `c` ) ( __sw ( __ret m p ) `{` ) {
+                            // (AGORA-1319) …but an option of a number's zeroed value
+                            // is `none` (its tag 0): `.inl 0`
+                            ? ! ( __eq ( string_data . t res_ty ) `(.sum .int .int)` ) {
+                                ^ @ !b String { F ( __u m p ( string_data ( __f1 `a constant handed back as a value of type %` ( __ret m p ) ) ) ) }
+                            } {}
+                            : i z0 ( __fresh t )
+                            : i o0 ( __fresh t )
+                            = asg ( __f5 `(.letv % (.expr (.lit 0)) (.letv % (.inl % .int) (.assign % (.var %))))` ( string_data ( __ns z0 ) ) ( string_data ( __ns o0 ) ) ( string_data ( __ns z0 ) ) ( string_data rs ) ( string_data ( __ns o0 ) ) )
                         } {
-                            ? ! ( __eq h1 `-` ) { = v \ ( __operand0 m t h1 ) } {}
+                            : ~ String v ( string_from `(.lit 0)` )
+                            // (AGORA-1677: a number a struct's field holds, read
+                            // out through the pairs)
+                            : Pre rpre ( __pre_new )
+                            ? ( __num_place m t h1 ) {
+                                : i nx \ ( __num_field m t h1 rpre )
+                                = v ( __f1 `(.var %)` ( string_data ( __ns nx ) ) )
+                            } {
+                                ? ! ( __eq h1 `-` ) { = v \ ( __operand0 m t h1 ) } {}
+                            }
+                            = asg ( __wrap rpre ( string_data ( __f2 `(.assign % (.expr %))` ( string_data rs ) ( string_data v ) ) ) )
                         }
-                        = asg ( __wrap rpre ( string_data ( __f2 `(.assign % (.expr %))` ( string_data rs ) ( string_data v ) ) ) )
-                    }
-                }
+                    } }
             }
         }
         : ~ String ex ( string_new )
@@ -8927,7 +9011,7 @@ $ `marks.nu`
         ? < q b {
             : i rq ( vec_at [i] ls q )
             : String want ( __f1 `v%` h1 )
-            ? & & & == ( __lnw m p rq ) 2 ( __eq ( __lw m p rq 0 ) `ret` ) & ( __eq ( __lw m p rq 1 ) ( string_data want ) ) ! ( __is_dtor m ( __vtyd m p ( __pint h1 ) `` ) ) ! . t dcell {
+            ? & & & & == ( __lnw m p rq ) 2 ( __eq ( __lw m p rq 0 ) `ret` ) & ( __eq ( __lw m p rq 1 ) ( string_data want ) ) ! ( __is_dtor m ( __vtyd m p ( __pint h1 ) `` ) ) ! . t dcell ! ( __ret_copied m t ( __pint h1 ) ) {
                 : Pre pre ( __pre_new )
                 : String rv \ ( __rhs m t r0 2 ( __pint h1 ) T pre F )
                 : String inner ( __f2 `(.seq % (.exit %))` ( string_data ( __guarded ( string_data ( __f2 `(.assign % (%))` ( string_data ( __ns . t rslot ) ) ( string_data rv ) ) ) ) ) ( string_data ( __ns . t depth ) ) )
@@ -8999,7 +9083,7 @@ $ `marks.nu`
             : Pre pre ( __pre_new )
             : String rv \ ( __rhs m t r0 2 ( __nil ) T pre F )
             : String ev ( __wrap pre ( string_data ( __guarded ( string_data ( __f2 `(.letv % (%) .skip)` ( string_data ( __ns xe ) ) ( string_data rv ) ) ) ) ) )
-            : String ch ( __fstore_chain t ( __var t y ) fk nfs )
+            : String ch \ ( __fstore m t h1 y fk nfs )
             ( vec_push [String] . r sv ( __f2 `(.seq % %)` ( string_data ev ) ( string_data ch ) ) )
             ( vec_push [i] . r fr 2 )
             ( __rcall r li + a 1 b ti )
@@ -9825,6 +9909,7 @@ $ `marks.nu`
     // (AGORA-1293) a value holding closures, where the function copies none
     // (a stub's signature: its body, not read, is the premise's)
     = g_tl_cloval | ! check_locals ! ( __clo_copy_site m p )
+    = g_tl_stub ! check_locals
     = g_tl_rptr F
     = . t vmap_ids ( __ids_sorted m p )
     = . t vmap ( vec_new [i] )
@@ -10140,6 +10225,9 @@ $ `marks.nu`
                 ? & >= c 49 <= c 57 { = lent T } {}
             } {}
             ? & sres ( __sum_has_word m name `retptr` j ) { = lent T } {}
+            // (AGORA-1676: a number is no storage: nothing is lent from it,
+            // whatever digit nurlc gives a window's length)
+            ? & lent ( __int_ty ( __vtyd m p j `` ) ) { = lent F } {}
             ? lent {
                 ( vec_push [String] . t lends ( __f1 `(%, .view)` ( string_data ( __ns j ) ) ) )
                 ( vec_push [String] . t lends ( __f1 `(%, .self)` ( string_data ( __ns j ) ) ) )
@@ -10339,6 +10427,12 @@ $ `marks.nu`
         // (__nums_after). (C.Elab's modeOf.)
         : String vn \ ( __vlean m t i )
         ? ( __nums_only ( string_data vn ) ) { ^ ( __ok ( string_from `.inp` ) ) } {}
+        // (AGORA-1676) a struct in which only numbers change, none of them
+        // tracked: nothing A2 sees changes, so it is read. The checker proves
+        // that of the body; a stub has none, and the summary leaves out some
+        // values given whole (`= m …` at the end of a value block), so an
+        // assumed function keeps `inout`
+        ? & & . m nst ! g_tl_stub ( __nums_changed m ( __name m . t p ) i ) { ^ ( __ok ( string_from `.inp` ) ) } {}
         ^ ( __ok ( string_from `(.inout .replace)` ) )
     } {}
     : String ch ( __summary_change m ( __name m . t p ) i )
@@ -10944,7 +11038,7 @@ $ `marks.nu`
     : i k ( __fstore_field m t op )
     ? < k 0 { ^ @ !String String { F ( __u m . t p ( string_data ( __f1 `the place % handed over inout` op ) ) ) } } {}
     : i y ( __root_id op )
-    ^ ( __ok ( __fstore_chain t ( __var t y ) k ( __nf m ( __sfields m ( __vty m . t p y ) ) ) ) )
+    ^ ( __fstore m t op y k ( __nf m ( __sfields m ( __vty m . t p y ) ) ) )
 }
 
 // Fn.lean: the function as A2's `Fn`.
@@ -13485,6 +13579,54 @@ $ `marks.nu`
     ^ out
 }
 
+// (AGORA-1676) Does a function of the program's own store into a field of a
+// struct: an assignment to other than a whole variable, or a number a field
+// holds handed to a call that takes it `inout`? (Read before the module is
+// made: a literal bound to a name would copy the whole IR into it.)
+// (C.Elab's fieldStoredB.)
+@ __field_stored CoreIR ir ( Vec i ) prog ( HashMap String i ) names ( Vec ( Vec i ) ) flg → b {
+    : i np ( vec_len [i] prog )
+    : ~ i p 0
+    ~ < p np {
+        : i cf ( vec_at [i] prog p )
+        : CoreFn fn ( vec_at [CoreFn] . ir fns cf )
+        ? ! ( __sw ( string_data . fn file ) `stdlib/` ) {
+            : ( Vec String ) ws . fn words
+            : i nl - ( vec_len [i] . fn wstart ) 1
+            : ~ i l 0
+            ~ < l nl {
+                : i a ( vec_at [i] . fn wstart l )
+                : i z ( vec_at [i] . fn wstart + l 1 )
+                : s w ? > - z a 1 ( string_data ( vec_at [String] ws a ) ) ``
+                ? & ( __eq w `assign` ) ! ( __vref ( string_data ( vec_at [String] ws + a 1 ) ) ) { ^ T } {}
+                : i at ? ( __eq w `eval` ) + a 1 ? | ( __eq w `let` ) ( __eq w `assign` ) + a 2 z
+                ? & < + at 2 z ( __eq ( string_data ( vec_at [String] ws at ) ) `call` ) {
+                    : ~ i j + at 3
+                    ~ < j z {
+                        : s o ( string_data ( vec_at [String] ws j ) )
+                        ? & ! ( __vref o ) ( __has o `/` ) {
+                            : i q ( __mget names ( string_data ( vec_at [String] ws + at 1 ) ) )
+                            ? & >= q 0 ( __num_taken_inout ( vec_at [CoreFn] . ir fns ( vec_at [i] prog q ) ) ( vec_at [( Vec i )] flg q ) - j + at 3 ) { ^ T } {}
+                        } {}
+                        = j + j 1
+                    }
+                } {}
+                = l + l 1
+            }
+        } {}
+        = p + p 1
+    }
+    ^ F
+}
+
+// Does `fn` (its variables' flags `fl`) take its parameter `k`, a number,
+// `inout`?
+@ __num_taken_inout CoreFn fn ( Vec i ) fl i k → b {
+    : i v ( core_var_pos fn k )
+    ? < v 0 { ^ F } {}
+    ^ & != 0 & ( vec_at [i] fl v ) 2 ( __int_ty ( string_data . ( vec_at [CoreVar] . fn vars ( core_var fn k ) ) ty ) )
+}
+
 @ __mod_base_x CoreIR ir ( HashMap String i ) excl b lib → TlMod {
     // (AGORA-1187) each function's top-level deferred blocks in place
     // (__defer_expand), but in the values mode
@@ -13558,7 +13700,9 @@ $ `marks.nu`
     }
     : ( Vec ( Vec i ) ) sinkp ( vec_new [( Vec i )] )
     : ( Vec ( Vec i ) ) flg ( __flags ir prog sinkp )
-    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) }
+    // (not in the values mode, whose term carries the numbers)
+    : b nst & ! g_tl_vals ( __field_stored ir prog names flg )
+    ^ @ TlMod { ir prog names dtor flg sinkp ( vec_new [( Vec i )] ) F ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [String] ) ( vec_new [b] ) ( vec_new [( Vec i )] ) ( vec_new [String] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [i] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) ( vec_new [( Vec i )] ) libclo ( vec_new [String] ) ( vec_new [String] ) nst }
 }
 
 // The fields of module `mm` made from its program functions: the captures

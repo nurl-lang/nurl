@@ -14,8 +14,8 @@
 // Output is a PLY, which every viewer reads — written streaming through
 // the `ply` package, whose header is patched with the real vertex count
 // at the end rather than holding the whole cloud in memory. Video input
-// comes through the `video` package (MJPEG in pure NURL, the rest via
-// ffmpeg), and `--view` / `lingbot-map view` serve `ply`'s WebGL
+// comes through the `video` package (H.264 and MJPEG in pure NURL, the
+// rest via ffmpeg), and `--view` / `lingbot-map view` serve `ply`'s WebGL
 // viewer.
 
 $ `stdlib/core/string.nu`
@@ -108,7 +108,7 @@ $ `stdlib/core/slice.nu`
     ( nurl_print `  # on the first run, and cached under ~/.nurl/models.\n` )
     ( nurl_print `  lingbot-map ~/dev/lingbot-map/example/courthouse\n` )
     ( nurl_print `\n` )
-    ( nurl_print `  # a video you shot, sampled at 10 fps (MJPEG needs nothing;\n` )
+    ( nurl_print `  # a video you shot, sampled at 10 fps (H.264 and MJPEG need nothing;\n` )
     ( nurl_print `  # other codecs use ffmpeg when it is installed)\n` )
     ( nurl_print `  lingbot-map --view walk.mp4\n` )
     ( nurl_print `\n` )
