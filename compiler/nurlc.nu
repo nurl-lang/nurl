@@ -45966,6 +45966,7 @@ unsafe @ __suggest_ident i syms s name → s {
 //   5-10:  cur token            — always valid after _new primes it
 //   11-16: peek token  + valid  — lookahead 1
 //   17-22: peek2 token + valid  — lookahead 2
+//   23-28: peek3 token + valid  — lookahead 3
 //
 // Token field offsets (relative to token base):
 //   0: type  1: val (i8*)  2: inum  3: line  4: start
@@ -46000,14 +46001,15 @@ unsafe @ __suggest_ident i syms s name → s {
 : i LX_CUR 5
 : i LX_PEEK 11
 : i LX_PEEK2 17
+: i LX_PEEK3 23
 // Line index: `*i` of every '\n' offset in src (ascending) + its count.
 // Built once in nurl_lex_new so nurl_lex_set_pos can binary-search the
 // line number instead of rescanning the source from byte 0.
-: i LX_LINETAB 23
-: i LX_NLINES 24
+: i LX_LINETAB 29
+: i LX_NLINES 30
 // The lexers of one compilation, a list: the one before, the one after.
-: i LX_PREV 25
-: i LX_NEXT 26
+: i LX_PREV 31
+: i LX_NEXT 32
 
 : i TF_TYPE 0
 : i TF_VAL 1
@@ -46016,23 +46018,23 @@ unsafe @ __suggest_ident i syms s name → s {
 : i TF_START 4
 : i TF_VALID 5
 
-: i LX_SIZE 256  // 32 slots × 8 bytes
+: i LX_SIZE 304  // 38 slots × 8 bytes
 // The identity of this lexer's text for g_body_ends — "path len hash" (an
 // interned text: "path len @address"),
 // owned — or 0 when brace ends are not shared (see skip_balanced).
-: i LX_MEMOKEY 27
+: i LX_MEMOKEY 33
 // 1: LX_SRC is an interned text the lexer reads in place (it outlives
 // every lexer, see nurl_lex_new), so nurl_lex_free leaves it; 0: its own copy.
-: i LX_SRC_BORROWED 28
+: i LX_SRC_BORROWED 34
 // The line the text's first line is, less one: 0 for a file, the template's
 // own line less one for a stored body re-lexed where it was written
 // (nurl_lex_new_at). Every line the lexer reports is counted from it.
-: i LX_LINE_OFF 29
+: i LX_LINE_OFF 35
 // nurl_lex_col's cache: a position it was asked about, and the start of
 // that position's line (both 0 in a new lexer: position 0 starts a line).
 // The source never changes, so the pair stays true whatever the lexer does.
-: i LX_COLPOS 30
-: i LX_COLLS 31
+: i LX_COLPOS 36
+: i LX_COLLS 37
 // The aliased imports' table (see __import_eff_src): the lexer reads a
 // module's second spelling from it. 0 until the first aliased import.
 : ~ i g_alias_tab 0
@@ -47003,7 +47005,7 @@ unsafe @ nurl_lex_free sink i h → v {
     { = g_live_lexers following }
     ? != following 0 { ( nurl_poke # s following LX_PREV previous ) } {}
     : ~ i b LX_CUR
-    ~ <= b LX_PEEK2 {
+    ~ <= b LX_PEEK3 {
         ? == 1 ( nurl_peek p + b TF_VALID ) {
             : i tv ( nurl_peek p + b TF_VAL )
             ? != 0 tv { ( nurl_free # s tv ) } {}
@@ -47281,7 +47283,7 @@ unsafe @ nurl_lex_set_pos i h i new_pos → v {
     // parser backtrack (closure probe, `??` guard arm) leaks the
     // lookahead tokens' text.
     : ~ i __ib LX_PEEK
-    ~ <= __ib LX_PEEK2 {
+    ~ <= __ib LX_PEEK3 {
         ? == 1 ( nurl_peek p + __ib TF_VALID ) {
             : i __iv ( nurl_peek p + __ib TF_VAL )
             ? != 0 __iv { ( nurl_free # s __iv ) } {}
@@ -47332,7 +47334,7 @@ unsafe @ nurl_lex_set_pos i h i new_pos → v {
     ( __lex_one # i p LX_CUR )
 }
 
-// Shift cur ← peek ← peek2; reload tail. Drops the
+// Shift cur ← peek ← peek2 ← peek3; reload tail. Drops the
 // old cur (leaks its val string — same as the C version).
 unsafe @ nurl_lex_advance i h → v {
     : s p # s h
@@ -47340,7 +47342,12 @@ unsafe @ nurl_lex_advance i h → v {
         ( __tok_shift # i p LX_PEEK LX_CUR )
         ? != 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) {
             ( __tok_shift # i p LX_PEEK2 LX_PEEK )
-            ( nurl_poke p + LX_PEEK2 TF_VALID 0 )
+            ? != 0 ( nurl_peek p + LX_PEEK3 TF_VALID ) {
+                ( __tok_shift # i p LX_PEEK3 LX_PEEK2 )
+                ( nurl_poke p + LX_PEEK3 TF_VALID 0 )
+            } {
+                ( nurl_poke p + LX_PEEK2 TF_VALID 0 )
+            }
         } {
             ( nurl_poke p + LX_PEEK TF_VALID 0 )
         }
@@ -47389,6 +47396,14 @@ unsafe @ nurl_lex_peek2_val i h → s {
     ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one # i p LX_PEEK ) } {}
     ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one # i p LX_PEEK2 ) } {}
     ^ ( __tok_text p LX_PEEK2 )
+}
+
+unsafe @ nurl_lex_peek3_type i h → i {
+    : s p # s h
+    ? == 0 ( nurl_peek p + LX_PEEK TF_VALID ) { ( __lex_one # i p LX_PEEK ) } {}
+    ? == 0 ( nurl_peek p + LX_PEEK2 TF_VALID ) { ( __lex_one # i p LX_PEEK2 ) } {}
+    ? == 0 ( nurl_peek p + LX_PEEK3 TF_VALID ) { ( __lex_one # i p LX_PEEK3 ) } {}
+    ^ ( nurl_peek p + LX_PEEK3 TF_TYPE )
 }
 
 @ __is_operator_callee i tt → b {
