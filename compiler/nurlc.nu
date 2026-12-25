@@ -56609,11 +56609,11 @@ unsafe @ __ty_no_address s ty0 i depth → b {
             // field of it takes that over first: __scope_slice_handover.)
             ? & drop != 0 ( nurl_sym_len syms `__owned_slices__` ) {
                 : s hc ( mem_drop_cond_of cg sfl lv )
-                ( __scope_struct_slices_handover syms cg ptr vt ? == 0 ( nurl_str_len hc ) `1` hc )
+                ( __scope_struct_slices_handover syms cg ptr vt ? == 0 ( nurl_str_len hc ) `1` hc `` )
             } {}
             ? none {} { ( mem_emit_gated_drop_when cg ptr vt sfl lv cond ) }
         } {}
-        ? & == kd 2 ! none { ? drop { ( __rel_field syms cg rec T ) } { ( __rel_field_when syms cg rec cond ) } } {}
+        ? & == kd 2 ! none { ? drop { ( __rel_field syms cg rec T `` ) } { ( __rel_field_when syms cg rec cond ) } } {}
         ? & == kd 0 ! none { ( __slice_free_when syms cg rec cond ) } {}
         = k + k 1
     }
@@ -61678,12 +61678,11 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
 
 // Leaves on the list `key` what the loop began with (`old`) and what the
 // condition's bindings joined to it, and returns the rest: `-` where the condition
-// bound nothing on it, and the list stays as it is.
+// put nothing on it.
 @ __lc_split i syms s key s old i recsz → s {
     : s cur ( nurl_sym_get syms key )
     ? ( seq old cur ) { ^ ( nurl_str_cat `-` `` ) } {}
     : s nb ( __lc_new syms cur old recsz T )
-    ? == 0 ( nurl_str_len nb ) { ^ ( nurl_str_cat `-` `` ) } {}
     : s nt ( __lc_new syms cur old recsz F )
     ( nurl_sym_set_deep syms key ( __lc_join old nb ) )
     ^ nt
@@ -64349,7 +64348,7 @@ unsafe @ __slice_len_comma s t → b {
 }
 
 // …and a struct's owned field, `rec` its six words.
-@ __rel_field i syms i cg s rec b hand → v {
+@ __rel_field i syms i cg s rec b hand s gone → v {
     : ~ s g ( nurl_str_cat rec `` )
     : s ptr ( str_first_word g ) = g ( str_skip_word g )
     : s sname ( str_first_word g ) = g ( str_skip_word g )
@@ -64359,7 +64358,7 @@ unsafe @ __slice_len_comma s t → b {
     : s leaf_idx ( str_first_word g )
     // (A `: ~` slice binding that outlives the struct and holds this very
     // buffer takes it over first: __scope_slice_handover.)
-    ? & hand ( seq kind `slice` ) { ( __scope_slice_handover syms cg ptr ( nurl_str_cat `%` sname ) ( bck_swap_char path 46 44 ) ( nurl_llty ( nurl_sym_get syms ( nurl_str_cat3 leaf_sname `__idx_` ( nurl_str_cat leaf_idx `__type` ) ) ) ) `1` ) } {}
+    ? & hand ( seq kind `slice` ) { ( __scope_slice_handover syms cg ptr ( nurl_str_cat `%` sname ) ( bck_swap_char path 46 44 ) ( nurl_llty ( nurl_sym_get syms ( nurl_str_cat3 leaf_sname `__idx_` ( nurl_str_cat leaf_idx `__type` ) ) ) ) `1` gone ) } {}
     ( mem_emit_struct_field_drop syms cg ptr sname path kind leaf_sname leaf_idx )
 }
 
@@ -64367,7 +64366,7 @@ unsafe @ __slice_len_comma s t → b {
 // empty struct in a scratch slot on the others.
 @ __rel_field_when i syms i cg s rec s cond → v {
     ? | ( seq cond `false` ) ( seq cond `0` ) { ^ v } {}
-    ? | ( seq cond `true` ) ( seq cond `1` ) { ( __rel_field syms cg rec F ) ^ v } {}
+    ? | ( seq cond `true` ) ( seq cond `1` ) { ( __rel_field syms cg rec F `` ) ^ v } {}
     : s rest ( str_skip_word rec )
     : s ll ( nurl_llty ( nurl_str_cat `%` ( str_first_word rest ) ) )
     : s z ( nurl_cg_reg cg )
@@ -64375,7 +64374,7 @@ unsafe @ __slice_len_comma s t → b {
     ( nurl_print `  store ` ) ( nurl_print ll ) ( nurl_print ` zeroinitializer, ptr ` ) ( nurl_print z ) ( nurl_print `\n` )
     : s pp ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print pp ) ( nurl_print ` = select i1 ` ) ( nurl_print cond ) ( nurl_print `, ptr ` ) ( nurl_print ( str_first_word rec ) ) ( nurl_print `, ptr ` ) ( nurl_print z ) ( nurl_print `\n` )
-    ( __rel_field syms cg ( nurl_str_cat3 pp ` ` rest ) F )
+    ( __rel_field syms cg ( nurl_str_cat3 pp ` ` rest ) F `` )
 }
 
 // The function's exit: everything it owns but what it hands back (`skip…`, a
@@ -64415,7 +64414,7 @@ unsafe @ __slice_len_comma s t → b {
                 // (One of the slices a returned join may hand back: released
                 // where its buffer is not the one handed back, by identity.)
                 ? & != 0 ( nurl_str_len g_ret_sl_ids ) ( str_contains_word g_ret_sl_ids rec ) { ( mem_emit_slice_free_unless syms cg rec g_ret_sl_val ) } { ( mem_emit_slice_free_key syms cg rec ) }
-            } { ? == kd 2 { ( __rel_field syms cg rec F ) } { ? == kd 3 {
+            } { ? == kd 2 { ( __rel_field syms cg rec F `` ) } { ? == kd 3 {
                         : s ptr ( str_first_word rec )
                         : s vt ( str_skip_word rec )
                         // (Forgotten BEFORE the drop runs: a destructor that
@@ -64484,14 +64483,19 @@ unsafe @ __slice_len_comma s t → b {
     : i n / ( vec_len [i] en ) 4
     ( vec_push [i] at n )
     : ( Vec i ) ord ( __rel_order en at )
+    // (The slices released so far, for __scope_slice_handover.)
+    : ~ s gone ``
     : ~ i k 0
     ~ < k n {
         : i x * ( vec_at [i] ord k ) 4
         : i kd ( vec_at [i] en + x 1 )
         : s rec ( __span_dup ? == kd 0 l0 ? == kd 1 l1 ? == kd 2 l2 ? == kd 3 l3 l4 ( vec_at [i] en + x 2 ) ( vec_at [i] en + x 3 ) )
-        ? == kd 0 { ( mem_emit_slice_free_key syms cg rec ) } {
-            ? == kd 2 { ( __rel_field syms cg rec T ) } {
-                ? == kd 3 { ( __rel_scope_udrop syms cg ( str_first_word rec ) ( str_skip_word rec ) user ) } { ( __rel_plain syms cg kd rec ) }
+        ? == kd 0 {
+            ( mem_emit_slice_free_key syms cg rec )
+            = gone ( nurl_str_cat3 gone ` ` rec )
+        } {
+            ? == kd 2 { ( __rel_field syms cg rec T gone ) } {
+                ? == kd 3 { ( __rel_scope_udrop syms cg ( str_first_word rec ) ( str_skip_word rec ) user gone ) } { ( __rel_plain syms cg kd rec ) }
             }
         }
         = k + k 1
@@ -64513,7 +64517,7 @@ unsafe @ __slice_len_comma s t → b {
 
 // A scope's value with a destructor, at `ptr` of type `vt` (`user`: the list
 // the scope began with).
-@ __rel_scope_udrop i syms i cg s ptr s vt s user → v {
+@ __rel_scope_udrop i syms i cg s ptr s vt s user s gone → v {
     ? == 0 ( nurl_sym_len2 g_impl_name_syms `drop##` vt ) { ^ v } {}
     // Forget the value's journal entry before its destructor runs, so neither
     // a later panic in this function nor one inside the destructor itself
@@ -64524,7 +64528,7 @@ unsafe @ __slice_len_comma s t → b {
     // that binding's first, where the drop runs: __scope_slice_handover.)
     ? & == 0 ( nurl_sym_len2 syms ptr `__dsel` ) != 0 ( nurl_sym_len syms `__owned_slices__` ) {
         : s hc ( mem_drop_cond_of cg ( nurl_sym_get2 syms ptr `__sinkflag` ) ( nurl_sym_get2 syms ptr `__live` ) )
-        ( __scope_struct_slices_handover syms cg ptr vt ? == 0 ( nurl_str_len hc ) `1` hc )
+        ( __scope_struct_slices_handover syms cg ptr vt ? == 0 ( nurl_str_len hc ) `1` hc gone )
     } {}
     ( mem_emit_gated_drop syms cg ptr vt )
 }
@@ -136164,8 +136168,9 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 // hold it — `= z . h xs`, a join, a binding of the field, a loop round —
 // it is the buffer that decides. Left a view, the binding was read and
 // released after the struct's release freed it (agora #664's shape
-// through an inner block). One binding at most takes it.
-@ __scope_slice_handover i syms i cg s ptr s sty s path s llt s cond → v {
+// through an inner block). One binding at most takes it, and none that this
+// scope's end released before the struct (`gone`).
+@ __scope_slice_handover i syms i cg s ptr s sty s path s llt s cond s gone → v {
     : ~ s rest ( nurl_sym_get syms `__owned_slices__` )
     : ~ s g ``
     : ~ s cp ``
@@ -136175,7 +136180,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ~ != 0 ( nurl_str_len rest ) {
         : s key ( str_first_word rest ) = rest ( str_skip_word rest )
         : s fl ( nurl_sym_get2 syms key `__live` )
-        ? & & & == 37 ( nurl_str_get key 0 ) != 0 ( nurl_str_len fl ) ! ( seq key ptr ) ( seq ( nurl_llty ( nurl_sym_get2 g_fn_escapes key `__slt` ) ) llt ) {
+        ? & & & & ! ( str_contains_word gone key ) == 37 ( nurl_str_get key 0 ) != 0 ( nurl_str_len fl ) ! ( seq key ptr ) ( seq ( nurl_llty ( nurl_sym_get2 g_fn_escapes key `__slt` ) ) llt ) {
             ? == 0 ( nurl_str_len g ) {
                 = g ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print g ) ( nurl_print ` = getelementptr ` ) ( nurl_print sty ) ( nurl_print `, ptr ` )
@@ -136224,7 +136229,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
 
 // …every owned slice field of the struct `vt` at `ptr`, dropped whole by
 // its glue under `cond`.
-@ __scope_struct_slices_handover i syms i cg s ptr s vt s cond → v {
+@ __scope_struct_slices_handover i syms i cg s ptr s vt s cond s gone → v {
     : i vn ( nurl_str_len vt )
     ? | | < vn 2 != 37 ( nurl_str_get vt 0 ) == 42 ( nurl_str_get vt - vn 1 ) { ^ v } {}
     ? == 0 ( nurl_sym_len syms `__owned_slices__` ) { ^ v } {}
@@ -136233,7 +136238,7 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     : ~ i fi 0
     ~ < fi fc {
         : s fty ( nurl_llty ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int fi ) `__type` ) ) ) )
-        ? ( __owned_slice_ty fty ) { ( __scope_slice_handover syms cg ptr vt ( nurl_str_int fi ) fty cond ) } {}
+        ? ( __owned_slice_ty fty ) { ( __scope_slice_handover syms cg ptr vt ( nurl_str_int fi ) fty cond gone ) } {}
         = fi + fi 1
     }
 }
@@ -138285,10 +138290,6 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? & == 0 ( nurl_sym_len syms `__user_drops__` ) == 0 ( nurl_sym_len syms `__owned_strings__` ) { ^ F } {}
     ? | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE { ^ ( __frame_owns_any syms ) } {}
     ? != tt TT_LPAREN { ^ F } {}
-    // (A callee whose body is known to lend nothing hands back a text of its own,
-    // or one that is nobody's.)
-    : s cn ( str_first_word ( nurl_sym_get syms `__last_call_lend_key__` ) )
-    ? && && != 0 ( nurl_sym_len2 syms cn `__body_done` ) == 0 ( nurl_sym_len2 syms cn `__ret_borrow` ) == 0 ( nurl_sym_len2 syms cn `__ret_borrow_x` ) { ^ F } {}
     : s args ( nurl_sym_get syms `__last_call_args__` )
     : i n ( nurl_str_len args )
     : ~ i p 0
