@@ -67,7 +67,7 @@ declare -A KNOWN_BUG=(
 
 # ── build and start ───────────────────────────────────────────────────
 for t in nproxy:src/main.nu conformance_origin:tests/support/conformance_origin.nu; do
-    "$ROOT/nurl.sh" "$PKG/${t#*:}" "$W/${t%%:*}" > "$W/build.log" 2>&1 || { cat "$W/build.log"; echo "FAIL build ${t%%:*}"; exit 1; }
+    "$PKG/tests/build.sh" "$W" "${t#*:}" "$W/${t%%:*}" > "$W/build.log" 2>&1 || { cat "$W/build.log"; echo "FAIL build ${t%%:*}"; exit 1; }
 done
 
 cat > "$W/np.toml" <<EOF

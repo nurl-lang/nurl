@@ -214,14 +214,14 @@ theorem exitToEntriesTree_sound : ∀ {TΓ TΔ : CtxT Entry}, exitToEntriesTree 
     ∀ v, exitToOpt (TΓ.get v) (TΔ.get v) = true
   | .empty, TΔ, h, v => by
     have h2 := allNoneTree_sound h v
-    simp [CtxT.get, h2, exitToOpt]
+    simp [CtxT.get_empty, h2, exitToOpt]
   | .node val l r, .empty, h, v => by
-    have h1 := allNoneTree_sound (T := .node val l r) h v
+    have h1 := allNoneTree_sound (T := .node val l r) (by rw [allNoneTree_node]; exact h) v
     rw [h1]; rfl
   | .node v1 l1 r1, .node v2 l2 r2, h, v => by
     simp only [exitToEntriesTree, Bool.and_eq_true] at h
     obtain ⟨⟨hv, hl⟩, hr⟩ := h
-    unfold CtxT.get
+    simp only [CtxT.get_node]
     split
     · exact hv
     · split
@@ -552,13 +552,13 @@ def noFixHitT (x : Var) : CtxT Entry → Bool
 
 theorem noFixHitT_get {x : Var} : ∀ {T : CtxT Entry}, noFixHitT x T = true →
     ∀ v E, T.get v = some E → E.fixed → E.live = true → hits .replace false x E = false
-  | .empty, _, v, E, hE => by simp [CtxT.get] at hE
+  | .empty, _, v, E, hE => by simp [CtxT.get_empty] at hE
   | .node val l r, h, v, E, hE => by
     simp only [noFixHitT, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at h
     rcases h with hsk | ⟨⟨hv, hl⟩, hr⟩
     · intro _ _
       exact hits_of_rootIn (rootsT_rootIn hsk v E hE)
-    unfold CtxT.get at hE
+    simp only [CtxT.get_node] at hE
     split at hE
     · subst hE
       intro hf hlv

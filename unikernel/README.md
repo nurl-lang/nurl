@@ -374,7 +374,8 @@ with one layer holding the kernel at `unikraft/bin/kernel`, pushed to the
 platform's registry and started through its API; no Docker is involved.
 
 ```sh
-unikernel/build_unikernel.sh packages/nproxy/src/main.nu --fs ./root -o nproxy.elf
+cd packages/nproxy && nurlpkg install         # its dependencies, into ./deps
+../../unikernel/build_unikernel.sh src/main.nu --fs ./root -o nproxy.elf
 UKC_TOKEN=… ukcloud deploy nproxy.elf web --port 443:8080 --env NPROXY_CONFIG=/nproxy.toml
 ```
 

@@ -44,7 +44,7 @@ lacks() {
 }
 
 for t in nproxy:src/main.nu upstream:tests/support/upstream.nu tls_probe:tests/support/tls_probe.nu h3_probe:tests/support/h3_probe.nu ws_probe:tests/support/ws_probe.nu; do
-    "$ROOT/nurl.sh" "$PKG/${t#*:}" "$W/${t%%:*}" > "$W/build.log" 2>&1 || { cat "$W/build.log"; fail "build ${t%%:*}"; }
+    "$PKG/tests/build.sh" "$W" "${t#*:}" "$W/${t%%:*}" > "$W/build.log" 2>&1 || { cat "$W/build.log"; fail "build ${t%%:*}"; }
 done
 ok "built"
 

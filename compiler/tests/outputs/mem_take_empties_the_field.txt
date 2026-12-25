@@ -1,0 +1,13 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+option
+drop 1
+drop 2
+result
+drop 3
+another
+drop 5
+drop 4
+28

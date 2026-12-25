@@ -7,13 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.3.1] — 2026-12-25
+## [0.4.1] — 2026-12-25
 
 Requires NURL 0.106.0 (std/net's `NetReset`).
 
 ### Fixed
 
 - **A response that an upstream's reset cut short is not passed off as whole** (AGORA-1737). A body without a length ends with the upstream's connection. After a reset, too, an HTTP/1.1 client got the last chunk, an HTTP/2 client the end of the stream, and the cache an object. The client's connection or stream is now ended without them, and nothing is stored.
+
+## [0.4.0] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/std/metric.nu`, `stdlib/std/trace.nu`'s
+spans), and the package `otel`.
+
+### Added
+
+- **Metrics for Prometheus** (AGORA-1589, for AGORA-1232): `[global] metrics`
+  or a location with `metrics = true`. Requests by server, location, method,
+  status and protocol with their duration, attempts at each upstream server,
+  open connections.
+- **Traces** (AGORA-1589, for AGORA-1232): `[telemetry]` sends a span for each
+  request and one for each attempt at an upstream to an OpenTelemetry
+  backend, and the upstream is told the trace. A client's own trace is linked
+  to, or goes on with `trust_callers = true`.
+
+### Fixed
+
+- `nproxy --version` prints the package's version. It said 0.2.0.
 - The task that renews certificates changed the ACME session through a second
   name of it, so a field that an order replaced was released twice when the
   task ended (AGORA-1772).
