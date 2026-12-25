@@ -8201,7 +8201,10 @@ class FnCheck:
                         ov is not None and ov.own == "L" and self.read_of.get(ow) == (vid, tuple(path)) and ov.alias in rd
                         for ow, ov in st.vals.items() if ow != vid):
                     st.pb = st.pb | {(vid, ln, tuple(path))}
-                if fty0 is not None and self.T.owning(fty0) and fty0[0] not in VIEW_TYPES:
+                if fty0 is not None and (fty0[0] in ("closure", "slice")
+                                         or self.T.owning(fty0) and fty0[0] not in VIEW_TYPES):
+                    # (a closure's environment and a slice's buffer are the
+                    # struct's own as a String's is)
                     if new.own == "O":
                         # (the value stored is the copy's own: released with it)
                         st.cop = st.cop | {(vid, tuple(path)[:PATH_MAX])}
