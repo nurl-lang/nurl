@@ -22719,6 +22719,27 @@ unsafe @ eng_byte s w i k → i {
     ^ && && != ty ET_NONE ! ( et_is_view ty ) && ( et_owning ty ) ! ( et_copyable ty )
 }
 
+// `av`, the value of such a name that is handed on, is a parameter's on some runs:
+// the function takes that parameter over, and its caller's argument moves into the
+// call (AGORA-1804). Which places went.
+@ __eng_params_go i st i av i line → i {
+    : ~ i out 0
+    : i al ( av_alias av )
+    : ~ i k 0
+    ~ < k ( sq_len al ) {
+        : i a ( sq_at al k )
+        : i pv ( pl_var a )
+        ? && && == ( pl_path a ) 0 == ( fv_kind pv ) VK_PARAM && && >= ( fv_pidx pv ) g_f_ncap == ( st_own st pv ) OW_P == ( fp_mode ( fv_pidx pv ) ) PM_IN {
+            ( __eng_param_given st pv )
+            ( eng_effect st a EF_REPLACE line 0 )
+            ( st_put st pv ( av_make OW_X 0 0 0 F ) )
+            = out ( sq_add out a )
+        } {}
+        = k + k 1
+    }
+    ^ out
+}
+
 // Binding `vid`, about to be handed on, is one of a join: on the runs it holds
 // what an arm selected of an owner by name, that value goes with it, as it
 // does where the join is handed on itself - the owner is moved on some paths.
@@ -22740,7 +22761,7 @@ unsafe @ eng_byte s w i k → i {
         ? && && bound != ov vid && == ( fv_kind ov ) VK_LOCAL == ( st_own st ov ) OW_O { = gone ( sq_add gone ( sq_at sel k ) ) } {}
         = k + k 1
     }
-    : i sinks ( eng_sinks_go st av ( eng_takes_pay vid ) line )
+    : i sinks ( sq_union ( eng_sinks_go st av ( eng_takes_pay vid ) line ) ? ( __eng_nc_name vid ) ( __eng_params_go st av line ) 0 )
     ? && == gone 0 == sinks 0 { ^ 0 } {}
     : ~ i all ( sq_union gone sinks )
     = k 0
@@ -32494,6 +32515,9 @@ unsafe @ eng_byte s w i k → i {
             ( eng_err_named ln EG_NOCOPY ( nurl_str_cat ( eng_pname target ) `: a borrowed value would have to be copied here, and it cannot be copied` ) ( eng_pname target ) `` )
             ^
         } {}
+        // (…and a `: ~` name given another value on some runs takes the owner it
+        // names on the others with it)
+        ? && != fty ET_NONE ( __eng_nc_name src ) { ( eng_owners_given st src ln ) } {}
     } {}
     ? && >= src 0 ( eng_maybe_lent st src ) { ( eng_maybe_lent_err ln src `this store` F ) } {}
     = g_fc_moved_vid -1
@@ -68613,7 +68637,7 @@ unsafe @ __src_has_raw_ptr s text → b {
     ? ! ( __nc_drop_ty ty ) { ^ F } {}
     ? != 0 ( nurl_sym_len2 syms src `__capval` ) { ^ T } {}
     ? == 0 ( nurl_sym_len2 syms ptr `__mutsl` ) { ^ F } {}
-    ^ | == 0 ( nurl_sym_len2 syms src `__pname` ) ( __param_owned_slot syms src )
+    ^ || | == 0 ( nurl_sym_len2 syms src `__pname` ) ( __param_owned_slot syms src ) != 0 ( nurl_sym_len syms `__assign_name__` )
 }
 
 // The owner slot of `nm` where it is such a name: of a value with no copy that
