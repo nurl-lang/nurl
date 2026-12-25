@@ -43,6 +43,8 @@ $ `stdlib/core/vec.nu`
     : i e ( monotonic_ns )
     ( line where `the timeout after that` ( in_time e 60 ?? ( udp_recv_into u buf from ) { T _ → F F x → ( timed_out x ) } ) )
     ( udp_set_timeout u 5000 )
+    : i f ( monotonic_ns )
+    ( line where `a deadline long before the timeout` ( in_time f 20 ?? ( udp_recv_into_deadline u buf from 20 ) { T _ → F F x → ( timed_out x ) } ) )
     ?? ( udp_send_str_to peer `hello` `127.0.0.1` ( udp_local_port u ) ) { T _ → {} F _ → {} }
     ( line where `a datagram in time` ?? ( udp_recv_from u 100 ) { T p → == ( vec_len [u] . p data ) 5 F _ → F } )
 }

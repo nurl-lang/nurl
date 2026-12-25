@@ -332,7 +332,8 @@ $ `certs.nu`
 // anew at the next wake, whose time may be sooner — not before `calm`.
 @ __au_tend_all Rt rt sink Acme a0 → v {
     : Config cfg . rt cfg
-    : ~ Acme a a0
+    // (A value of its own: an order gives its fields new values.)
+    : ~ Acme a ( mem_dup a0 )
     : i ns ( vec_len [VServer] . cfg servers )
     : ( Vec i ) at ( vec_new [i] )
     : ( Vec i ) back ( vec_new [i] )

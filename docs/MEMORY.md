@@ -269,8 +269,10 @@ shared as a handle a thread's closure captured is (§6.5): what a
 `Locked` or a `Channel` holds must be Send, an `Arc`'s payload Sync.
 `: ( Locked ( Rc i ) ) g ( make )` is refused — two threads copying the
 `Rc` out would race on its count. A read borrows the
-handle; `: ( Locked T ) h g`, a struct field or a `^ g` clone it, so the
-global is never moved or dropped.
+handle, and so does a name, `: ( Locked T ) h g`. Whoever takes a value
+over gets a share of its own: a struct field, a container, a `sink`, and
+the caller of a function that hands `g` back. So the global is never
+moved or dropped.
 
 ### Parameter passing conventions
 
@@ -995,6 +997,11 @@ vec_at p 0 )`, then `( vec_push [u] e 1 )`) ends, at the call, the
 caller's views into that element's buffer, as the same push written in
 place does; its handles of the elements stay.
 
+How deep the buffer lies does not matter: a call that grows `. . . . r b a z
+s`, or `. ( vec_at . . r in rows 0 ) name`, ends the views of that String.
+A view of a String beside it stays, down to five steps into the argument.
+Further down the two are not told apart, and both end.
+
 A function whose body uses raw memory is not followed statement by
 statement. What it does to a parameter is taken for all of the buffers in
 the fields it names: `unsafe @ grow Res r → v { … ( string_push_str . r name
@@ -1003,7 +1010,8 @@ field the body does not name. A body that names `r` whole ends them all.
 
 A borrow of a place shares what is stored there later through another name.
 After `: ~ P k . o p` and `: ~ P y . o p`, a view put into `. k v` is one `y`
-holds too, and it must outlive every read of `y`.
+holds too, and it must outlive every read of `y`, until `. y v` is given a
+`Vec` of its own.
 
 The same holds wherever the element comes from. A value lent out of a
 binding and handed straight to a callee that grows or clears it — an
@@ -2782,6 +2790,12 @@ are dropped, moved and copied by the same rules:
   still holds it. A field returned out of a
   struct this function owns is copied (or moved, into a returned
   literal).
+- **A field given to a copy.** A binding that only borrows its struct
+  (`: ~ R c ( vec_at [R] xs 0 )`) owns what it is given itself: `= . c r
+  ( mk )` is released with `c`, or when the field is given another value,
+  whatever the field's type, in a function's body and in a closure's, and by
+  a panic. What it replaced stays with the struct's owner, unless `c` is
+  written back to where it was read: then the old value is released there.
 - **Call results.** Whether a call returns an owned value or a borrow of
   an argument is taken from the callee's summary. A function that lends
   on some paths and returns a fresh value on others answers per call, at

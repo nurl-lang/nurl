@@ -489,7 +489,7 @@ raw @ tcp_listener_over_tls sink %NetTransport t sink String local ( Arc TlsIden
         ^ ?? ( nt_read_into ( __nt . self w ) buf max wait ) {
             // (Nothing there yet, when not waiting: not the end of stream.)
             T n → ? & ! wait == n 0 -3 n
-            F e → ?? e { NetClosed → 0 NetTimeout → -2 _ → -1 }
+            F e → ?? e { NetClosed → 0 NetTimeout → -2 NetReset → -4 _ → -1 }
         }
     }
     @ tt_write NtTlsStream self ( Vec u ) bytes → b { ^ ?? ( nt_write ( __nt . self w ) bytes ) { T _ → T F _ → F } }
@@ -1796,6 +1796,7 @@ unsafe & `c` @ nurl_tcp_finish i handle → i
             // on time (a timeout, a record's bound, a deadline), not on
             // the connection
             ? ( _tls_read_timed_out # TlsConn ( __conn_tlsptr c ) ) { ^ # NetErr NetTimeout } {}
+            ? ( _tls_read_reset # TlsConn ( __conn_tlsptr c ) ) { ^ # NetErr NetReset } {}
             : i ek ( nurl_tcp_err_kind ( __conn_fd c ) )
             ? | == ek 7 == ek 14 { ^ ( _net_err_of ek ) } {}
         }
@@ -2060,7 +2061,7 @@ unsafe & `c` @ nurl_tcp_finish i handle → i
             F error → {
                 ^ @ !i NetErr { F ?? error {
                         TlsClosed → # NetErr NetClosed
-                        _ → ? == ( nurl_tcp_err_kind raw ) 14 # NetErr NetReset # NetErr NetRead
+                        _ → ? | ( _tls_read_reset # TlsConn tls ) == ( nurl_tcp_err_kind raw ) 14 # NetErr NetReset # NetErr NetRead
                     } }
             }
         }

@@ -80,13 +80,14 @@ $ `stdlib/ext/http3_server.nu`
             : ( Locked ( Vec QuicServer ) ) self ( locked_new [( Vec QuicServer )] ( vec_new [QuicServer] ) )
             : QuicServer srv ( quic_server_new sock cr ( tls_alpn_pack `echo` ) tp \ QuicConn c i ev → v {
                 ? == ev 3 {
-                    ( atomic_add gone 1 )
                     ( locked_with [( Vec QuicServer )] self \ ( Vec QuicServer ) me → v {
                         ~ s me {
                             ( atomic_add checked 1 )
                             ? ! ( _quic_server_heap_ok s ) { ( atomic_add wrong 1 ) } {}
                         }
                     } )
+                    // (last: who waits for it finds the check done)
+                    ( atomic_add gone 1 )
                 } {}
             } )
             : QuicServer known ( QuicServer_share srv )

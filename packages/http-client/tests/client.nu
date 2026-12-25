@@ -168,6 +168,8 @@ $ `../src/http_client.nu`
         ( sleep_ms 100 )
     }
     ( http_client_free c )
+    // (A server that waits for a connection which never comes stops here.)
+    ( tcp_close_listener l )
     ?? th { T h → { : i _j ( thread_join h ) } F _ → {} }
     ( string_push_int got ( atomic_load seen ) )
     ? ( string_eq got ( string_from want ) ) { ( ok name ) } { ( bad name ( string_data got ) ) }

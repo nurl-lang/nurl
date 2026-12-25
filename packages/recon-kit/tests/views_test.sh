@@ -21,14 +21,14 @@ if ! $NURL tests/views.nu "$WORK/views" >/dev/null 2>"$WORK/build.err"; then
 fi
 
 CLIPS=""
-for c in mjpeg_turned.mp4; do
+for c in h264_main.mkv h264_high.mp4 mjpeg_turned.mp4; do
     [ -f "deps/video/tests/data/$c" ] && CLIPS="$CLIPS deps/video/tests/data/$c"
 done
 if command -v ffmpeg >/dev/null 2>&1; then
     # shaken, so that frames differ in sharpness; and turned like a phone's
     ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=s=400x240:r=25:d=6,gblur=sigma='1+mod(n\,3)':steps=1" \
-        -pix_fmt yuvj420p -c:v mjpeg -q:v 3 "$WORK/upright.mp4" 2>/dev/null \
-        || ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=s=400x240:r=25:d=6" -pix_fmt yuvj420p -c:v mjpeg -q:v 3 "$WORK/upright.mp4"
+        -pix_fmt yuv420p -c:v libx264 -bf 3 -g 60 "$WORK/upright.mp4" 2>/dev/null \
+        || ffmpeg -nostdin -loglevel error -y -f lavfi -i "testsrc2=s=400x240:r=25:d=6" -pix_fmt yuv420p -c:v libx264 -bf 3 -g 60 "$WORK/upright.mp4"
     ffmpeg -nostdin -loglevel error -y -display_rotation 90 -i "$WORK/upright.mp4" -c copy "$WORK/walk.mp4" \
         && CLIPS="$CLIPS $WORK/walk.mp4"
 fi

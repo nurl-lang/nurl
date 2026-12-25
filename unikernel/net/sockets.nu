@@ -740,7 +740,7 @@ unsafe @ __wait_k i fd i for_write i timeout_ms i admit → i {
                             // deadline takes that long all the same, or a
                             // loop around it spins.
                             ? > timeout_ms 0 {
-                                : i _s ( nurl_sleep_blocking_ms ( __park_ms now timeout_ms start ) )
+                                : i _s ( nurl_sleep_blocking_ms ( __park_ms ( __ms ) timeout_ms start ) )
                             } {
                                 = rc -1
                                 = again F

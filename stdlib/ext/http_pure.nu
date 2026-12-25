@@ -1491,10 +1491,11 @@ i follow i maxredir i verify s ua i timeout_ms → HpResult {
 // Did the connection fail before a byte of the answer came? A request on a
 // connection that was used before meets this when the server closed it at the
 // same moment (RFC 9112 §9.3.1); one that may be sent twice is sent again on
-// a new connection.
+// a new connection. (`raw` alone does not say it: a long body's bytes leave
+// it as they are decoded. Until the headers are done they all stay.)
 @ hp_stream_unanswered HttpStreamState st__h → b {
     : *HttpStreamStateImpl st ( __HttpStreamState_ptr st__h )
-    ^ & == . st err_kind 6 == ( vec_len [u] . st raw ) 0
+    ^ & & == . st err_kind 6 == . st headers_done 0 == ( vec_len [u] . st raw ) 0
 }
 
 @ hp_stream_finished HttpStreamState st__h → i {

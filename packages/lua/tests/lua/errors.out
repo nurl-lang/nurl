@@ -1,0 +1,48 @@
+errors.lua:4: attempt to index a nil value (field 'y')
+errors.lua:5: attempt to index a nil value (field 'y')
+errors.lua:6: attempt to call a nil value (method 'nothing')
+errors.lua:7: attempt to call a nil value (upvalue 'up')
+errors.lua:8: attempt to call a nil value (global 'undefined')
+errors.lua:9: attempt to perform arithmetic on a table value (local 'a')
+errors.lua:10: attempt to concatenate a table value (field 'x')
+errors.lua:11: attempt to compare number with string
+errors.lua:12: attempt to compare two table values
+errors.lua:13: number has no integer representation
+errors.lua:14: attempt to perform bitwise operation on a string value (constant 'a')
+errors.lua:15: attempt to divide by zero
+errors.lua:16: attempt to perform 'n%0'
+errors.lua:17: attempt to get length of a nil value
+errors.lua:18: attempt to perform arithmetic on a table value
+errors.lua:19: table index is nil
+errors.lua:20: table index is NaN
+errors.lua:21: 'for' step is zero
+errors.lua:22: bad 'for' initial value (number expected, got string)
+errors.lua:23: attempt to call a number value (for iterator 'for iterator')
+bad argument #1 to 'string.rep' (string expected, got no value)
+
+resulting string too large
+bad argument #1 to 'setmetatable' (table expected, got number)
+bad argument #1 to 'ipairs' (value expected)
+invalid value (table) at index 1 in table for 'concat'
+bad argument #2 to 'table.insert' (position out of bounds)
+bad argument #2 to 'string.format' (number has no integer representation)
+invalid conversion '%y' to 'format'
+bad argument #1 to 'string.char' (value out of range)
+bad argument #1 to 'utf8.char' (value out of range)
+bad argument #1 to 'math.random' (interval is empty)
+bad argument #2 to 'tonumber' (base out of range)
+bad argument #1 to 'select' (index out of range)
+nil	[string "5"]:1: unexpected symbol near '5'
+bad argument #1 to 'coroutine.resume' (thread expected, got number)
+integral size (17) out of limits [1,16]
+bad argument #2 to 'string.unpack' (data string too short)
+attempt to call a nil value
+nil
+nil
+errors.lua:3: text
+7
+true	xaxbxcx	4
+false	malformed pattern (ends with '%')
+false	malformed pattern (missing ']')
+false	invalid capture index %2
+false	resulting string too large

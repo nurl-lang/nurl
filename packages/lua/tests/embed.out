@@ -1,0 +1,7 @@
+1 4 9 16
+4
+bad:1: no
+stack traceback:
+	[C]: in function 'error'
+	bad:1: in main chunk
+	[C]: in ?

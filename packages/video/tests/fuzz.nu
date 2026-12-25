@@ -14,7 +14,9 @@
 // The damage knows the formats. Most rounds find a field — a chunk's or a
 // box's size or name, a count, an entry of a table, by walking the file as
 // its format nests — and give it a value that has broken parsers before;
-// the others flip bits, cut, repeat or swap stretches.
+// the others flip bits, cut, repeat or swap stretches. In H.264 the damage
+// goes into the NAL units: their first bytes, where the headers are, their
+// kind, a stretch in the middle, or one unit put where another was.
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
@@ -141,6 +143,85 @@ $ `../src/video.nu`
     }
 }
 
+// Where the video's NAL units are and how long, by turns; none when it is
+// not H.264.
+@ units ( Vec u ) file → ( Vec i ) {
+    : ( Vec i ) at ( vec_new [i] )
+    ?? ( vid_demux_open ( vid_source_bytes ( vec_clone [u] file ) ) ) {
+        F _ → {}
+        T from → {
+            : ~ % VidDemuxer d from
+            : i k ( vid_demux_video d )
+            ? < k 0 { ^ at } {}
+            : VidStream f ( vid_demux_info d k )
+            ? == 0 ( nurl_str_eq ( string_data . f codec ) `h264` ) { ^ at } {}
+            : i wide ? == ( vec_len [u] . f setup ) 0 0 4
+            : ~ b more T
+            ~ more {
+                ?? ( vid_demux_next d k ) {
+                    F _ → { = more F }
+                    T got → { ?? got { F → { = more F } T p → { ( units_of ( slice_from_vec [u] file ) . p off . p size wide at ) } } }
+                }
+            }
+        }
+    }
+    ^ at
+}
+
+@ units_of ( Slice u ) d i from i size i wide ( Vec i ) at → v {
+    : i end + from size
+    : ~ i p from
+    ~ < + p 4 end {
+        ? == wide 4 {
+            : i n ( _vd_be32 d p )
+            ? | < n 1 > n - - end p 4 { ^ } {}
+            ( vec_push [i] at + p 4 )
+            ( vec_push [i] at n )
+            = p + + p 4 n
+        } {
+            ? & == 0 ( _vd_be16 d p ) == 1 ( slice_byte d + p 2 ) {
+                : ~ i q + p 3
+                ~ & < q end ! & == 0 ( _vd_be16 d q ) == 1 ( slice_byte d + q 2 ) { = q + q 1 }
+                ( vec_push [i] at + p 3 )
+                ( vec_push [i] at - ? < q end q end + p 3 )
+                = p q
+            } { = p + p 1 }
+        }
+    }
+}
+
+@ flip ( Vec u ) out Rng r i p → v {
+    ? < p ( vec_len [u] out ) { ( vec_put [u] out p # u ^^ # i ( vec_at [u] out p ) << 1 ( rng_below r 8 ) ) } {}
+}
+
+// Break one NAL unit.
+@ damage_unit Rng r ( Vec u ) out ( Vec i ) nals → v {
+    : i k * 2 ( rng_below r / ( vec_len [i] nals ) 2 )
+    : i at ( vec_at [i] nals k )
+    : i n ( vec_at [i] nals + k 1 )
+    ? > + at n ( vec_len [u] out ) { ^ } {}
+    : i how ( rng_below r 10 )
+    ? < how 4 {
+        : ~ i j + 1 ( rng_below r 3 )
+        ~ > j 0 { ( flip out r + + at 1 ( rng_below r ? < n 13 n 12 ) ) = j - j 1 }
+        ^
+    } {}
+    ? < how 6 { ( flip out r + at ( rng_below r n ) ) ^ } {}
+    // its kind and whether others refer to it
+    ? == how 6 { ( vec_put [u] out at # u ( rng_below r 128 ) ) ^ } {}
+    ? == how 7 {
+        // the rest is lost
+        : ~ i j ( rng_below r n )
+        ~ < j n { ( vec_put [u] out + at j # u 0 ) = j + j 1 }
+        ^
+    } {}
+    // another unit in its place
+    : i other * 2 ( rng_below r / ( vec_len [i] nals ) 2 )
+    : i len ( vec_at [i] nals + other 1 )
+    ? > + ( vec_at [i] nals other ) len ( vec_len [u] out ) { ^ } {}
+    ( slice_move [u] ( slice_from_vec [u] out ) ( vec_at [i] nals other ) at ? < len n len n )
+}
+
 // Numbers that have broken parsers before.
 @ nasty Rng r → i {
     : i k ( rng_below r 14 )
@@ -166,13 +247,18 @@ $ `../src/video.nu`
     } {}
 }
 
-@ damage Rng r ( Vec u ) from ( Vec i ) at → ( Vec u ) {
+@ damage Rng r ( Vec u ) from ( Vec i ) at ( Vec i ) nals → ( Vec u ) {
     : ~ ( Vec u ) out ( vec_clone [u] from )
     : i times + 1 ( rng_below r 4 )
     : ~ i t 0
     ~ < t times {
         : i n ( vec_len [u] out )
         ? < n 16 { ^ out } {}
+        ? & > ( vec_len [i] nals ) 0 > ( rng_below r 4 ) 0 {
+            ( damage_unit r out nals )
+            = t + t 1
+            continue
+        } {}
         : i kind ( rng_below r 10 )
         ? & < kind 6 > ( vec_len [i] at ) 0 {
             : i p ( vec_at [i] at ( rng_below r ( vec_len [i] at ) ) )
@@ -287,12 +373,14 @@ $ `../src/video.nu`
     : s dir ( nurl_argv 3 )
     : ( Vec ( Vec u ) ) files ( vec_new [( Vec u )] )
     : ( Vec ( Vec i ) ) places ( vec_new [( Vec i )] )
+    : ( Vec ( Vec i ) ) nals ( vec_new [( Vec i )] )
     : ~ i a 4
     ~ < a ( nurl_argc ) {
         ?? ( read_file_bytes ( nurl_argv a ) ) {
             F _ → { ( nurl_print `cannot read ` ) ( nurl_print ( nurl_argv a ) ) ( nurl_print `\n` ) ^ 2 }
             T b → {
                 ( vec_push [( Vec i )] places ( fields ( slice_from_vec [u] b ) ) )
+                ( vec_push [( Vec i )] nals ( units b ) )
                 ( vec_push [( Vec u )] files b )
             }
         }
@@ -305,7 +393,7 @@ $ `../src/video.nu`
     : ~ i k 0
     ~ & < k rounds < bad 10 {
         : i which ( rng_below r ( vec_len [( Vec u )] files ) )
-        : ( Vec u ) bytes ( damage r ( vec_at [( Vec u )] files which ) ( vec_at [( Vec i )] places which ) )
+        : ( Vec u ) bytes ( damage r ( vec_at [( Vec u )] files which ) ( vec_at [( Vec i )] places which ) ( vec_at [( Vec i )] nals which ) )
         // A sanitizer or a signal ends the program at once: what did it is
         // on disk before it is tried.
         ( save ( string_data running ) bytes )

@@ -208,7 +208,7 @@ raw : UdpSocketImpl {
 }
 
 // On a fiber, wait until the socket is ready (`events` 1 to read, 2 to write):
-// 1 it is, else the call is out of time. It has `ms` milliseconds (__udp_most)
+// 1 it is, else see __udp_unready. The call has `ms` milliseconds (__udp_most)
 // from its first wait on; `end`, 0 before that, keeps the moment they are over.
 @ __udp_await UdpSocket sk i events i ms inout i end → i {
     : i fd ( nurl_udp_get_fd ( __udp_raw sk ) )
@@ -219,6 +219,10 @@ raw : UdpSocketImpl {
     ? >= now end { ^ 0 } {}
     ^ ( nurl_reactor_wait_io fd events / + - end now 999999 1000000 )
 }
+
+// Why a call gives up whose wait did not end in 1: 0, its time is over; below,
+// the reactor could not take the wait on.
+@ __udp_unready i ready → NetErr { ^ ? == ready 0 # NetErr NetTimeout # NetErr NetOther }
 
 // A socket that is none, for a place a bind fills later: every operation
 // on it reports an error.
@@ -559,8 +563,9 @@ raw : UdpSocketImpl {
         } {}
         : i ek ( nurl_udp_err_kind raw )
         ? == ek 7 {
-            ? != ( __udp_await sk 1 -1 end ) 1 {
-                ^ @ !UdpPacket NetErr { F # NetErr NetTimeout }
+            : i ready ( __udp_await sk 1 -1 end )
+            ? != ready 1 {
+                ^ @ !UdpPacket NetErr { F ( __udp_unready ready ) }
             } {}
         } {
             ^ @ !UdpPacket NetErr { F ( _net_err_of ek ) }
@@ -588,8 +593,9 @@ raw : UdpSocketImpl {
         } {}
         : i ek ( nurl_udp_err_kind raw )
         ? == ek 7 {
-            ? != ( __udp_await sk 1 -1 end ) 1 {
-                ^ @ !( Vec u ) NetErr { F # NetErr NetTimeout }
+            : i ready ( __udp_await sk 1 -1 end )
+            ? != ready 1 {
+                ^ @ !( Vec u ) NetErr { F ( __udp_unready ready ) }
             } {}
         } {
             ^ @ !( Vec u ) NetErr { F ( _net_err_of ek ) }
@@ -612,7 +618,8 @@ raw : UdpSocketImpl {
         ? >= sent 0 { ^ @ !i NetErr { T sent } } {}
         : i ek ( nurl_udp_err_kind raw )
         ? == ek 7 {
-            ? != ( __udp_await sk 2 -1 end ) 1 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+            : i ready ( __udp_await sk 2 -1 end )
+            ? != ready 1 { ^ @ !i NetErr { F ( __udp_unready ready ) } } {}
         } {
             ^ @ !i NetErr { F ( _net_err_of ek ) }
         }
@@ -634,7 +641,8 @@ raw : UdpSocketImpl {
         ? >= sent 0 { ^ @ !i NetErr { T sent } } {}
         : i ek ( nurl_udp_err_kind raw )
         ? == ek 7 {
-            ? != ( __udp_await sk 2 -1 end ) 1 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+            : i ready ( __udp_await sk 2 -1 end )
+            ? != ready 1 { ^ @ !i NetErr { F ( __udp_unready ready ) } } {}
         } {
             ^ @ !i NetErr { F ( _net_err_of ek ) }
         }
@@ -752,7 +760,8 @@ raw : UdpSocketImpl {
         ? >= n 0 { ^ @ !i NetErr { T n } } {}
         : i ek ( nurl_udp_err_kind raw )
         ? != ek 7 { ^ @ !i NetErr { F ( _net_err_of ek ) } } {}
-        ? != ( __udp_await sk 1 deadline_ms end ) 1 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+        : i ready ( __udp_await sk 1 deadline_ms end )
+        ? != ready 1 { ^ @ !i NetErr { F ( __udp_unready ready ) } } {}
     }
     ^ @ !i NetErr { F # NetErr NetOther }
 }
@@ -817,7 +826,8 @@ raw : UdpSocketImpl {
         ? >= sent 0 { ^ @ !i NetErr { T sent } } {}
         : i ek ( nurl_udp_err_kind raw )
         ? != ek 7 { ^ @ !i NetErr { F ( _net_err_of ek ) } } {}
-        ? != ( __udp_await sk 2 -1 end ) 1 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+        : i ready ( __udp_await sk 2 -1 end )
+        ? != ready 1 { ^ @ !i NetErr { F ( __udp_unready ready ) } } {}
     }
     ^ @ !i NetErr { F # NetErr NetOther }
 }
@@ -863,7 +873,8 @@ raw : UdpSocketImpl {
                 : i ek ( nurl_udp_err_kind raw )
                 ? != ek 7 { ^ @ !i NetErr { F ( _net_err_of ek ) } } {}
             } {}
-            ? != ( __udp_await sk 2 -1 end ) 1 { ^ ? > done 0 @ !i NetErr { T done } @ !i NetErr { F # NetErr NetTimeout } } {}
+            : i ready ( __udp_await sk 2 -1 end )
+            ? != ready 1 { ^ ? > done 0 @ !i NetErr { T done } @ !i NetErr { F ( __udp_unready ready ) } } {}
         }
     }
     ^ @ !i NetErr { T done }
