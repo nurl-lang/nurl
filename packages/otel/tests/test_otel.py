@@ -43,6 +43,13 @@ CLEAN = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
 STILL_BUSY = {"LSAN_OPTIONS": "use_stacks=1", "ASAN_OPTIONS": "detect_leaks=1:quarantine_size_mb=1"}
 
 
+class Server(ThreadingHTTPServer):
+    """Python's own queue has room for five connections. One that finds it full
+    is dropped, and its client's system tries again after 1, 2, 4… seconds."""
+    request_queue_size = 1024
+    daemon_threads = True
+
+
 class Backend:
     """An OTLP/HTTP receiver. `answers` gives each request's reply in turn, the
     last one again and again: a status, or (status, headers, body). `tls`: the
@@ -71,8 +78,7 @@ class Backend:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
+        self.server = Server(("127.0.0.1", 0), Handler)
         self.server.handle_error = lambda *_: None
         self.scheme = "http"
         if tls:

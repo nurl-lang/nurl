@@ -77,12 +77,12 @@ BY` takes a select-list alias or position.
 | pages | `page.nu` | 8 KiB pages: LSN, number, type, CRC-32, chain links |
 | buffer pool | `bufpool.nu` | frames under reader-writer latches; pins, dirty and clock bits are atomics; a page table under its own latch; clock eviction that never waits on a latched frame; a dirty victim is written after the log up to its LSN (the WAL rule), its checksum computed on a copy |
 | log | `wal.nu` | records `[len][crc][payload]`, LSN = log position; appenders copy into a shared buffer, one flusher thread writes and `fdatasync`s it and wakes every committer it covered: **group commit** |
-| heap | `heap.nu` | slotted pages of tuple versions (xmin, xmax, cmin, cmax); every change logged first, the same code redoing it |
+| heap | `heap.nu` | slotted pages of tuple versions (xmin, xmax, cmin, cmax); every change logged first, the same code redoing it; a freed slot is given to the next tuple |
 | overflow | `ovf.nu` | a row whose tuple would pass 2 KiB keeps its longest TEXT values on chains of overflow pages, written before the tuple and never changed after; a value may be up to 2^31 - 1 bytes |
-| transactions | `txn.nu` | ids, the commit log, snapshots, visibility; a lock manager with shared/exclusive locks, FIFO waiting and a waits-for graph checked at every wait (**deadlock detection**) |
-| tables | `table.nu` | MVCC insert/update/delete/scan; a writer meeting a version another running transaction claimed waits for it, one claimed by a transaction that committed after its snapshot gets a **serialization failure** |
+| transactions | `txn.nu` | ids, the commit log, snapshots, visibility; a lock manager with shared/exclusive locks, FIFO waiting in a queue per resource and a waits-for graph checked at every wait (**deadlock detection**); the horizon below which no snapshot sees a deleted version |
+| tables | `table.nu` | MVCC insert/update/delete/scan; a writer meeting a version another running transaction claimed waits for it, one claimed by a transaction that committed after its snapshot gets a **serialization failure**; pages that dead versions left with room take the next inserts |
 | keys, B+tree | `keys.nu`, `btree.nu` | memcmp-ordered keys; **latch crabbing** — readers hand over hand under read latches, inserts optimistic under the leaf's write latch, pessimistic top-down with ancestors let go above every node with room; root splits through an anchor page |
-| database | `db.nu` | the catalog as tables of its own; unique keys under key locks; open with **recovery** (torn tail cut, redo from the checkpoint, unfinished transactions aborted); sharp checkpoints; **full-page images** after each checkpoint |
+| database | `db.nu` | the catalog as tables of its own; unique keys under key locks; open with **recovery** (torn tail cut, redo from the checkpoint, unfinished transactions aborted); sharp checkpoints; **full-page images** after each checkpoint; **dead versions taken out**, entries first, by the statements that meet them and in rounds as the table grows |
 | SQL | `sql.nu`, `exec.nu` | a parser into an expression arena; Volcano operators (`% Op`, `next inout self`): seq/index scans, filter, hash and nested-loop joins, hash aggregation, sort, distinct, limit; an aggregate over a table scan runs on **four threads**, each over a share of the pages |
 | server | `server.nu`, `main.nu` | TCP, a thread per connection, a line protocol; the CLI |
 
@@ -112,6 +112,8 @@ done
 | `sql_test` | the SQL above, statement by statement |
 | `conc_test` | 8 SQL sessions moving money while 2 total it; a 200 000-row GROUP BY on 4 threads and on 1 |
 | `ovf_test` | TEXT of every size edge up to 300 KB, by key, by scan and LIKE, through UPDATEs, a rollback, four threads, a clean close and a crash; the directory lock against this process and another |
+| `dead_test` | the size of a table through 5 000 updates of a row, a queue, rollbacks and with an old snapshot open; 8 threads moving rows between unique keys while TIDs are given out again; the log of such a run cut off at 60 places: heap and indexes name each other exactly |
+| `server_test` | lines out of a TCP stream in pieces of any length |
 | `crash_test` | a child with 4 threads is killed with SIGKILL mid-flight, twice; every acknowledged commit survives and the money adds up; a transaction running at the crash stays undone once new ones commit |
 
 Every test runs clean under AddressSanitizer and LeakSanitizer
@@ -125,8 +127,11 @@ one-thread plan (scan, filter, hash aggregate).
 
 ## Limits
 
-- No VACUUM yet: dead row versions, their index entries and their
-  overflow pages stay, and the file only grows. Pages are never reused.
+- A dead row version is taken out by an `INSERT`, `UPDATE` or `DELETE` on
+  its table, not by a `SELECT`, and there is no `VACUUM` statement. Its room
+  goes to other rows of the table; the file never shrinks. The overflow pages
+  of a dead version stay unused, and so does an index page all of whose
+  entries were taken out until keys of its range come again.
 - Snapshot isolation, not serializable (write skew is possible).
 - No subqueries, outer joins, `DROP`, or `ALTER`; DDL runs outside a
   transaction. One join per query.

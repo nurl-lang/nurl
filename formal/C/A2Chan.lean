@@ -59,7 +59,28 @@ theorem chanOf_some {τ s : Ty} (h : chanOf τ = some s) : τ.ChanOf s := by
     · cases h
   | _ => simp [chanOf] at h
 
-/-- A2's `RhsT` for A3.2's lock and A3.4's channel forms, computed. -/
+/-- An `Arc` share's payload type. -/
+def arcOf : Ty → Option Ty
+  | .arc t => some t
+  | _ => none
+
+theorem arcOf_some {a t : Ty} (h : arcOf a = some t) : a = .arc t := by
+  cases a <;> simp [arcOf] at h
+  subst h; rfl
+
+/-- `Ty.Lends`, computed: the type `arc_get` lends of a share. -/
+def lendsOf : Ty → Option Ty
+  | .arc t => some t
+  | .rguard u => some (.prod (.lk u) u)
+  | _ => none
+
+theorem lendsOf_some {a t : Ty} (h : lendsOf a = some t) : a.Lends t := by
+  cases a <;> simp [lendsOf] at h
+  · subst h; exact Or.inl rfl
+  · subst h; exact Or.inr ⟨_, rfl, rfl⟩
+
+/-- A2's `RhsT` for A3.1's `Arc`, A3.2's lock and A3.4's channel forms,
+    computed. -/
 def chanRhs (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry × Ctx)
   | .lockNew t y => match liveE2 Γ y with
     | some Ey =>
@@ -68,6 +89,26 @@ def chanRhs (D : List Var) (Γ : Ctx) (F : List Var) : Rhs → Option (Entry × 
         | some (_, Γ1) => some (⟨.lk t, .own, true, [], [], false, false, false, false⟩, Γ1)
         | none => none
       else none
+    | none => none
+  -- (AGORA-1738) A3.1: `arc_new` of an owner that views nothing, a new share,
+  -- and the payload lent
+  | .arcNew t y => match liveE2 Γ y with
+    | some Ey =>
+      if decide (Ey.ty = t) && (t.dtorFree || t.dnest) && !t.holdsView && !t.hasFn && !t.hasCell && !t.hasGuard then
+        match pushArg2 D Γ F y Ey t with
+        | some (_, Γ1) => some (⟨.arc t, .own, true, [], [], false, false, false, false⟩, Γ1)
+        | none => none
+      else none
+    | none => none
+  | .arcClone a => match liveE2 Γ a with
+    | some E => match arcOf E.ty with
+      | some t => some (⟨.arc t, .own, true, [], [], false, false, false, false⟩, Γ)
+      | none => none
+    | none => none
+  | .arcGet a => match liveE2 Γ a with
+    | some E => match lendsOf E.ty with
+      | some t => if !t.holdsView && !t.hasFn then some (getE a E t, Γ) else none
+      | none => none
     | none => none
   | .lockClone a => match liveE2 Γ a with
     | some E => match lkOf E.ty with
@@ -130,6 +171,49 @@ theorem chanRhs_ok {D : List Var} {Γ : Ctx} {F : List Var} {r : Rhs} {E : Entry
           obtain ⟨pa, sa⟩ := pushArg2_sound hs hpa
           simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
           exact ⟨.lockNew hy hyl hty hlk ⟨hv, hfn⟩ hg pa, sa (hD y (by simp [Rhs.vars]))⟩
+        · cases h
+      · cases h
+    · cases h
+  | arcNew t y =>
+    simp only [chanRhs] at h
+    split at h
+    · rename_i Ey hEy
+      obtain ⟨hy, hyl⟩ := liveE2_some hEy
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hc
+        obtain ⟨⟨⟨⟨⟨hty, hd⟩, hv⟩, hfn⟩, hcl⟩, hg⟩ := hc
+        split at h
+        · rename_i Ds Γa hpa
+          obtain ⟨pa, sa⟩ := pushArg2_sound hs hpa
+          simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+          exact ⟨.arcNew hy hyl hty (by simpa using hd) ⟨hv, hfn⟩ hcl hg pa, sa (hD y (by simp [Rhs.vars]))⟩
+        · cases h
+      · cases h
+    · cases h
+  | arcClone a =>
+    simp only [chanRhs] at h
+    split at h
+    · rename_i E0 hE0
+      obtain ⟨ha, hal⟩ := liveE2_some hE0
+      split at h
+      · rename_i t ht
+        simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+        exact ⟨.arcClone ha hal (arcOf_some ht), hs⟩
+      · cases h
+    · cases h
+  | arcGet a =>
+    simp only [chanRhs] at h
+    split at h
+    · rename_i E0 hE0
+      obtain ⟨ha, hal⟩ := liveE2_some hE0
+      split at h
+      · rename_i t ht
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+          simp only [Option.some.injEq, Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
+          exact ⟨.arcGet ha hal (lendsOf_some ht) hc.1 hc.2, hs⟩
         · cases h
       · cases h
     · cases h

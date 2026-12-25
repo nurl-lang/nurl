@@ -49,21 +49,46 @@ $ `stdlib/core/slice.nu`
 }
 
 // Helper: get byte from a string buffer at idx (0 if past end).
-@ __md_byte s buf i n i idx → i {
+@ __md_byte ( Slice u ) buf i n i idx → i {
     ? | < idx 0 >= idx n { ^ 0 } {}
-    ^ ( nurl_str_get buf idx )
+    ^ ( slice_byte buf idx )
 }
 
-// Render inline elements from `buf[from..to)` into `out`. Inline grammar
+// The first byte `c` in buf[from .. to), or `to` when there is none. `next` is
+// what the search before this one answered, from a place no later (-1 at the
+// start): until it is passed it is the answer still, so a line of openings with
+// one closing far behind, or none, is gone over once.
+@ __md_next ( Slice u ) buf i from i to i c inout i next → i {
+    ? < next from {
+        = next from
+        ~ & < next to != ( slice_byte buf next ) c { = next + next 1 }
+    } {}
+    ^ next
+}
+
+// The `](` and the `)` of a link whose text begins at `from`: F when there is
+// none (the first `]` is followed by something else, or nothing closes it).
+@ __md_link ( Slice u ) buf i from i to inout i next_text inout i next_url inout i mid inout i close → b {
+    = mid ( __md_next buf from to 93 next_text )
+    ? != ( __md_byte buf to + mid 1 ) 40 { ^ F } {}
+    = close ( __md_next buf + mid 2 to 41 next_url )
+    ^ < close to
+}
+
+// Render inline elements from `buf_v[from..to)` into `out`. Inline grammar
 // is recursion-free: walks left→right, handles `` ` `` (code spans),
 // `**` (bold), `*` (em), `[txt](url)`, `<url>` autolinks. `to` is the
-// exclusive upper bound; `buf` is the underlying NUL-terminated buffer.
-@ __md_inline s buf i from i to String out → v {
-    : ( Slice u ) buf_v ( slice_of_str buf )
+// exclusive upper bound; `buf_v` views the whole line, measured once.
+@ __md_inline ( Slice u ) buf_v i from i to String out → v {
+    : ~ i next_text -1
+    : ~ i next_url -1
+    : ~ i next_angle -1
+    : ~ i mid 0
+    : ~ i close 0
     : ~ i i from
     ~ < i to {
         : i c ( slice_byte buf_v i )
-        : i c1 ( __md_byte buf to + i 1 )
+        : i c1 ( __md_byte buf_v to + i 1 )
 
         // Backslash-escape: consume next char verbatim.
         ? == c 92 {
@@ -109,7 +134,7 @@ $ `stdlib/core/slice.nu`
                     }
                     ? >= end 0 {
                         ( string_push_str out `<strong>` )
-                        ( __md_inline buf + i 2 end out )
+                        ( __md_inline buf_v + i 2 end out )
                         ( string_push_str out `</strong>` )
                         = i + end 2
                     } {
@@ -142,21 +167,7 @@ $ `stdlib/core/slice.nu`
 
                         // Image: ![alt](url)
                         ? & == c 33 == c1 91 {
-                            : ~ i mid - 0 1
-                            : ~ i close - 0 1
-                            : ~ i j + i 2
-                            ~ < j to {
-                                ? == ( slice_byte buf_v j ) 93 {
-                                    ? == ( __md_byte buf to + j 1 ) 40 { = mid j = close mid = j to } { = j to }
-                                } { = j + j 1 }
-                            }
-                            ? >= mid 0 {
-                                : ~ i k + mid 2
-                                ~ < k to {
-                                    ? == ( slice_byte buf_v k ) 41 { = close k = k to } { = k + k 1 }
-                                }
-                            } {}
-                            ? & >= mid 0 > close mid {
+                            ? ( __md_link buf_v + i 2 to next_text next_url mid close ) {
                                 ( string_push_str out `<img alt="` )
                                 : ~ i a + i 2
                                 ~ < a mid {
@@ -179,21 +190,7 @@ $ `stdlib/core/slice.nu`
 
                             // Link: [text](url)
                             ? == c 91 {
-                                : ~ i mid - 0 1
-                                : ~ i close - 0 1
-                                : ~ i j + i 1
-                                ~ < j to {
-                                    ? == ( slice_byte buf_v j ) 93 {
-                                        ? == ( __md_byte buf to + j 1 ) 40 { = mid j = close mid = j to } { = j to }
-                                    } { = j + j 1 }
-                                }
-                                ? >= mid 0 {
-                                    : ~ i k + mid 2
-                                    ~ < k to {
-                                        ? == ( slice_byte buf_v k ) 41 { = close k = k to } { = k + k 1 }
-                                    }
-                                } {}
-                                ? & >= mid 0 > close mid {
+                                ? ( __md_link buf_v + i 1 to next_text next_url mid close ) {
                                     ( string_push_str out `<a href="` )
                                     : ~ i b + mid 2
                                     ~ < b close {
@@ -201,7 +198,7 @@ $ `stdlib/core/slice.nu`
                                         = b + b 1
                                     }
                                     ( string_push_str out `">` )
-                                    ( __md_inline buf + i 1 mid out )
+                                    ( __md_inline buf_v + i 1 mid out )
                                     ( string_push_str out `</a>` )
                                     = i + close 1
                                 } {
@@ -212,19 +209,15 @@ $ `stdlib/core/slice.nu`
 
                                 // Autolink: <http://…> / <https://…>
                                 ? == c 60 {
-                                    : i p2 ( __md_byte buf to + i 1 )
-                                    : i p3 ( __md_byte buf to + i 2 )
-                                    : i p4 ( __md_byte buf to + i 3 )
-                                    : i p5 ( __md_byte buf to + i 4 )
-                                    : i p6 ( __md_byte buf to + i 5 )
+                                    : i p2 ( __md_byte buf_v to + i 1 )
+                                    : i p3 ( __md_byte buf_v to + i 2 )
+                                    : i p4 ( __md_byte buf_v to + i 3 )
+                                    : i p5 ( __md_byte buf_v to + i 4 )
+                                    : i p6 ( __md_byte buf_v to + i 5 )
                                     : b is_url & & == p2 104 & == p3 116 & == p4 116 == p5 112 | == p6 58 == p6 115
                                     ? is_url {
-                                        : ~ i end - 0 1
-                                        : ~ i j + i 1
-                                        ~ < j to {
-                                            ? == ( slice_byte buf_v j ) 62 { = end j = j to } { = j + j 1 }
-                                        }
-                                        ? >= end 0 {
+                                        : i end ( __md_next buf_v + i 1 to 62 next_angle )
+                                        ? < end to {
                                             ( string_push_str out `<a href="` )
                                             : ~ i k + i 1
                                             ~ < k end {
@@ -363,7 +356,7 @@ $ `stdlib/core/slice.nu`
             : ~ i ce i
             ~ & > ce cs | == ( slice_byte line_v - ce 1 ) 32 == ( slice_byte line_v - ce 1 ) 9 { = ce - ce 1 }
             ( string_push_char out 60 ) ( string_push_str out celltag ) ( string_push_char out 62 )
-            ( __md_inline line cs ce out )
+            ( __md_inline line_v cs ce out )
             ( string_push_str out `</` ) ( string_push_str out celltag ) ( string_push_char out 62 )
             = cell_start + i 1
         } {}
@@ -401,11 +394,12 @@ $ `stdlib/core/slice.nu`
         ( _string_seal line )
 
         : s lp ( string_data line )
+        : ( Slice u ) lv ( string_bytes line )
 
         : b is_fence & & & >= line_len 3
         == ( nurl_str_get lp 0 ) 96
-        == ( __md_byte lp line_len 1 ) 96
-        == ( __md_byte lp line_len 2 ) 96
+        == ( __md_byte lv line_len 1 ) 96
+        == ( __md_byte lv line_len 2 ) 96
         ? in_code {
             ? is_fence {
                 ( string_push_str out `</code></pre>\n` )
@@ -429,16 +423,16 @@ $ `stdlib/core/slice.nu`
                     : ~ i hcount 0
                     : ~ i hi 0
                     ~ < hi line_len {
-                        ? & == ( __md_byte lp line_len hi ) 35 < hi 6 { = hcount + hcount 1 = hi + hi 1 } { = hi line_len }
+                        ? & == ( __md_byte lv line_len hi ) 35 < hi 6 { = hcount + hcount 1 = hi + hi 1 } { = hi line_len }
                     }
-                    ? & > hcount 0 == ( __md_byte lp line_len hcount ) 32 {
+                    ? & > hcount 0 == ( __md_byte lv line_len hcount ) 32 {
                         ( __md_close_block state out )
                         ( string_push_str out `<h` )
                         : String hn ( string_with_cap 2 ) ( string_push_char hn + 48 hcount ) ( _string_seal hn )
                         ( string_push_str out ( string_data hn ) )
                         ( string_push_char out 62 )
                         : i htxt_start + hcount 1
-                        ( __md_inline lp htxt_start line_len out )
+                        ( __md_inline lv htxt_start line_len out )
                         ( string_push_str out `</h` )
                         ( string_push_str out ( string_data hn ) )
                         ( string_push_str out `>\n` )
@@ -449,16 +443,16 @@ $ `stdlib/core/slice.nu`
                             ( string_push_str out `<hr />\n` )
                         } {
                             // Blockquote?
-                            ? & == ( nurl_str_get lp 0 ) 62 == ( __md_byte lp line_len 1 ) 32 {
+                            ? & == ( nurl_str_get lp 0 ) 62 == ( __md_byte lv line_len 1 ) 32 {
                                 ( __md_open_block state 4 out `blockquote` )
-                                ( __md_inline lp 2 line_len out )
+                                ( __md_inline lv 2 line_len out )
                                 ( string_push_char out 10 )
                             } {
                                 // Unordered list item?
-                                ? & | == ( nurl_str_get lp 0 ) 45 == ( nurl_str_get lp 0 ) 42 == ( __md_byte lp line_len 1 ) 32 {
+                                ? & | == ( nurl_str_get lp 0 ) 45 == ( nurl_str_get lp 0 ) 42 == ( __md_byte lv line_len 1 ) 32 {
                                     ( __md_open_block state 2 out `ul` )
                                     ( string_push_str out `<li>` )
-                                    ( __md_inline lp 2 line_len out )
+                                    ( __md_inline lv 2 line_len out )
                                     ( string_push_str out `</li>\n` )
                                 } {
                                     // Ordered list item?
@@ -467,7 +461,7 @@ $ `stdlib/core/slice.nu`
                                         : i dot_idx ( __md_find_dot lp line_len )
                                         : i text_idx + dot_idx 2
                                         ( string_push_str out `<li>` )
-                                        ( __md_inline lp text_idx line_len out )
+                                        ( __md_inline lv text_idx line_len out )
                                         ( string_push_str out `</li>\n` )
                                     } {
                                         // GFM table? Current line has a `|` and
@@ -503,7 +497,7 @@ $ `stdlib/core/slice.nu`
                                         } {
                                             // Paragraph
                                             ( __md_open_block state 1 out `p` )
-                                            ( __md_inline lp 0 line_len out )
+                                            ( __md_inline lv 0 line_len out )
                                             ( string_push_char out 32 )
                                         }
                                     } } } } }
