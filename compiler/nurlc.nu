@@ -44281,9 +44281,12 @@ unsafe @ __exit_ahead i lex i syms → b {
     ? | | ( nurl_sym_has_word g_fn_sink fname arg )
     ( nurl_sym_has_word g_fn_keeps fname arg )
     ( nurl_sym_has_word g_fn_escapes fname arg ) { ^ F } {}
-    // (A number read out of the argument and handed back, `F e → e`, is no part of it.)
-    ? & | ( nurl_sym_has_word g_fn_ret_param fname arg ) ( nurl_sym_has_word g_fn_ret_alias fname arg )
-    ! ( __ret_holds_no_address ( nurl_sym_get g_root_syms fname ) ) { ^ F } {}
+    // (A number narrower than an address is no part of the argument. An `i` may be
+    // its address, `^ # i value`.)
+    ? | ( nurl_sym_has_word g_fn_ret_param fname arg ) ( nurl_sym_has_word g_fn_ret_alias fname arg ) {
+        : s rt ( nurl_sym_get g_root_syms fname )
+        ? ! | | | | ( seq rt `i1` ) ( seq rt `i32` ) ( seq rt `i8` ) ( seq rt `double` ) ( seq rt `float` ) { ^ F } {}
+    } {}
     ? ( mem_ffi_arg_local syms fname index ) { ^ T } {}
     ? ( nurl_sym_has_word g_fn_unverified fname arg ) { ^ F } {}
     : b fresh ( seq ( __ret_owned_of syms fname ) `str` )
