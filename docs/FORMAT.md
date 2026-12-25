@@ -25,11 +25,13 @@ token stream and needs no parse tree.
     ~ <= i n {
         : b div3 == 0 % i 3
         : b div5 == 0 % i 5
-        ? & div3 div5
-        { ( nurl_print `FizzBuzz\n` ) }
-        ? div3
-        { ( nurl_print `Fizz\n` ) }
-        { ( nurl_print `\n` ) }
+        ? & div3 div5 {
+            ( nurl_print `FizzBuzz\n` )
+        } ? div3 {
+            ( nurl_print `Fizz\n` )
+        } {
+            ( nurl_print `\n` )
+        }
         = i + i 1
     }
 }
@@ -111,8 +113,8 @@ depth alone (§1).
 ```nurl
 // Before
 ? & div3 div5
-        { ( a ) }
-    ? div3
+        { ( a )
+    } ? div3
         { ( b ) }
         { ( c ) }
 ```
@@ -127,8 +129,8 @@ depth alone (§1).
 ```nurl
 // After
 ? & div3 div5
-{ ( a ) }
-? div3
+{ ( a )
+} ? div3
 { ( b ) }
 { ( c ) }
 ```

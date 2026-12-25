@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_foreign_keyword_if.nu:4:5: error: 'if' is not a NURL keyword — a conditional is '? cond { … } { … }' as a statement, or '? cond a b' as a value. The condition is a 'b' in prefix form: '? < n 2 { … } { … }'.
+compiler/tests/diag_foreign_keyword_if.nu:4:5: error: a conditional is '? cond { … } { … }': the second block is the else branch, '{}' where there is none. Write '? 1 {' for 'if 1 {'.
     if 1 { ^ 0 } { ^ 1 }
     ^
 error: aborting due to 1 previous error

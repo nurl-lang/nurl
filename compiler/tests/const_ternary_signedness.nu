@@ -18,7 +18,7 @@
 : u GU 200
 : u16 GW 50000
 : u32 GD 2147483649
-: i8 GS 200  // signed const, must stay sext
+: i8 GS -56  // signed const, must stay sext
 
 @ chk i got i want s tag → i {
     ? == got want {
@@ -34,7 +34,7 @@
     = f + f ( chk # i64 # i GU 200 `const_u8_zext` )
     = f + f ( chk # i64 # i GW 50000 `const_u16_zext` )
     = f + f ( chk # i64 # i GD 2147483649 `const_u32_zext` )
-    // Signed global const → sext (200 as i8 = −56).
+    // Signed global const → sext (−56).
     = f + f ( chk # i64 # i64 GS - 0 56 `const_i8_sext` )
     // Ternary whose arms are unsigned → zext the selected value.
     = f + f ( chk # i64 # i ? > 1 0 # u 200 # u 100 200 `tern_u8_zext` )

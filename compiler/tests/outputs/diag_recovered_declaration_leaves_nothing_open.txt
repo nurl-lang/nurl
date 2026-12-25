@@ -1,11 +1,11 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_recovered_declaration_leaves_nothing_open.nu:7:1: error: unexpected '}' (the enclosing block ends here) where a value expression is required — the statement starting at line 6 is still being parsed, so operator '+' at 6:7 is short an operand: every NURL operator has fixed arity and no closing bracket, so a missing operand consumes whatever follows. See docs/LIMITATIONS.md -> Grammar.
-}
-^
-compiler/tests/diag_recovered_declaration_leaves_nothing_open.nu:11:1: error: unexpected '}' (the enclosing block ends here) where a value expression is required — the statement starting at line 10 is still being parsed, so a prefix operator is short an argument: every NURL operator has fixed arity and no closing bracket, so a missing operand consumes whatever follows. See docs/LIMITATIONS.md -> Grammar.
-}
-^
+compiler/tests/diag_recovered_declaration_leaves_nothing_open.nu:6:7: error: operator '+' lacks an operand: '}' (the enclosing block ends here) stands where a value is expected. Write the missing operand, or leave the operator out.
+    ^ + x
+      ^
+compiler/tests/diag_recovered_declaration_leaves_nothing_open.nu:10:5: error: 'z' has no value, and a binding has one from the start. Write ': i z 0' for ': i z'.
+    : i z
+    ^
 compiler/tests/diag_recovered_declaration_leaves_nothing_open.nu:14:26: error: call to unknown function 'no_such_fn' — it is not defined in this file, not in any '$'-imported file processed so far, and not a known FFI/builtin. Add the missing '$' import (or move it above this file's import in the program), or check the spelling.
     : i w ( no_such_fn 1 )
                          ^

@@ -1,0 +1,13 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_closure_assigns_a_fixed_name.nu:9:29: error: the parameter 'p' does not change in its function. Where the caller is to see the change, declare it 'inout P p'; else bind a name of the function's own that does, ': ~ P x p', and assign that.
+    : ( @ i ) g \ → i { = p @ P { 1 2 } ^ 1 }
+                          ^
+compiler/tests/diag_closure_assigns_a_fixed_name.nu:14:29: error: the parameter 'p' does not change in its function. Where the caller is to see the change, declare it 'inout String p'; else bind a name of the function's own that does, ': ~ String x p', and assign that.
+    : ( @ i ) g \ → i { = p ( string_new ) ^ 1 }
+                          ^
+compiler/tests/diag_closure_assigns_a_fixed_name.nu:20:29: error: 'k' is bound without a '~', so it does not change. Write ': ~ i k' for ': i k' on line 19.
+    : ( @ i ) g \ → i { = k 5 ^ k }
+                          ^
+error: aborting due to 3 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

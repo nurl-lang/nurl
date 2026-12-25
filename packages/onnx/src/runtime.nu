@@ -614,14 +614,14 @@ $ `stdlib/std/floatbits.nu`
     : i inner ( rt_last X )
     : ~ i bmode 2
     : ~ i per 0
-    ? == . B nelem 1 { = bmode 0 }
-    ? == . B nelem . X nelem { = bmode 2 }
-    ? == . B nelem inner { = bmode 3 = per inner }
-    ? == . B nelem C { = bmode 1 = per / . X nelem C }
-    // B is a trailing sub-block tiled over the leading dims (e.g. a [.,1,S,S]
-    // attention mask added to [.,H,S,S] scores): out[i] = X[i] op B[i % |B|].
-    ? & > . B nelem 0 == 0 % . X nelem . B nelem { = bmode 3 = per . B nelem }
-    { = bmode 2 }
+    ? == . B nelem 1 { = bmode 0
+    } ? == . B nelem . X nelem { = bmode 2
+    } ? == . B nelem inner { = bmode 3 = per inner
+    } ? == . B nelem C { = bmode 1 = per / . X nelem C
+        // B is a trailing sub-block tiled over the leading dims (e.g. a [.,1,S,S]
+        // attention mask added to [.,H,S,S] scores): out[i] = X[i] op B[i % |B|].
+    } ? & > . B nelem 0 == 0 % . X nelem . B nelem { = bmode 3 = per . B nelem
+    } { = bmode 2 }
     // bmode → a stride table for the broadcast-elementwise kernel:
     //   0 scalar       view [n]        X stride 1      B stride 0
     //   2 full         view [n]        X stride 1      B stride 1
@@ -1220,40 +1220,41 @@ $ `stdlib/std/floatbits.nu`
                 // chain op whose data is host-side never touch the device.
                 ? ( __rt_host_step e g nd ) {} {
                     ? ! ready {} {
-                        ? ( streq2 op `Gemm` ) { ( rt_gemm e nd ) }
-                        ? ( streq2 op `Relu` ) { ( rt_relu e nd ) }
-                        ? ( streq2 op `Conv` ) { ( rt_conv e nd ) }
-                        ? ( streq2 op `ConvTranspose` ) { ( rt_convtranspose e nd ) }
-                        ? ( streq2 op `MaxPool` ) { ( rt_maxpool e nd ) }
-                        ? ( streq2 op `BatchNormalization` ) { ( rt_batchnorm e nd ) }
-                        ? ( streq2 op `LeakyRelu` ) { ( rt_leakyrelu e nd ) }
-                        ? ( streq2 op `Mul` ) { ( rt_binop e nd 0 ) }
-                        ? ( streq2 op `Add` ) { ( rt_binop e nd 1 ) }
-                        ? ( streq2 op `Sub` ) { ( rt_binop e nd 2 ) }
-                        ? ( streq2 op `Div` ) { ( rt_binop e nd 3 ) }
-                        ? ( streq2 op `Sigmoid` ) { ( rt_sigmoid e nd ) }
-                        ? ( streq2 op `Concat` ) { ( rt_concat e nd ) }
-                        ? ( streq2 op `Split` ) { ( rt_split e g nd ) }
-                        ? ( streq2 op `Slice` ) { ( rt_slice e g nd ) }
-                        ? ( streq2 op `Reshape` ) { ( rt_reshape e g nd ) }
-                        ? ( streq2 op `Resize` ) { ( rt_resize e g nd ) }
-                        ? ( streq2 op `Transpose` ) { ( rt_transpose e nd ) }
-                        ? ( streq2 op `Softmax` ) { ( rt_softmax e nd ) }
-                        ? ( streq2 op `MatMul` ) { ( rt_matmul e nd ) }
-                        ? ( streq2 op `Einsum` ) { ( rt_einsum e nd ) }
-                        ? ( streq2 op `ReduceL2` ) { ( rt_reducel2 e nd ) }
-                        ? ( streq2 op `Clip` ) { ( rt_clip e g nd ) }
-                        ? ( streq2 op `Expand` ) { ( rt_expand e g nd ) }
-                        ? ( streq2 op `Unsqueeze` ) { ( rt_unsqueeze e g nd ) }
-                        ? ( streq2 op `LayerNormalization` ) { ( rt_layernorm e nd ) }
-                        ? ( streq2 op `Erf` ) { ( rt_erf e nd ) }
-                        ? ( streq2 op `Gather` ) { ( rt_gather e g nd ) }
-                        ? ( streq2 op `GatherND` ) { ( rt_gathernd e nd ) }
-                        ? ( streq2 op `ArgMax` ) { ( rt_argmax e nd ) }
-                        ? ( streq2 op `Shape` ) {}
-                        ? ( streq2 op `Range` ) {}
-                        ? ( streq2 op `Squeeze` ) {}
-                        { ( nurl_eprint `[onnx] unsupported op: ` ) ( nurl_eprint op ) ( nurl_eprint `\n` ) }
+                        ? ( streq2 op `Gemm` ) { ( rt_gemm e nd )
+                        } ? ( streq2 op `Relu` ) { ( rt_relu e nd )
+                        } ? ( streq2 op `Conv` ) { ( rt_conv e nd )
+                        } ? ( streq2 op `ConvTranspose` ) { ( rt_convtranspose e nd )
+                        } ? ( streq2 op `MaxPool` ) { ( rt_maxpool e nd )
+                        } ? ( streq2 op `BatchNormalization` ) { ( rt_batchnorm e nd )
+                        } ? ( streq2 op `LeakyRelu` ) { ( rt_leakyrelu e nd )
+                        } ? ( streq2 op `Mul` ) { ( rt_binop e nd 0 )
+                        } ? ( streq2 op `Add` ) { ( rt_binop e nd 1 )
+                        } ? ( streq2 op `Sub` ) { ( rt_binop e nd 2 )
+                        } ? ( streq2 op `Div` ) { ( rt_binop e nd 3 )
+                        } ? ( streq2 op `Sigmoid` ) { ( rt_sigmoid e nd )
+                        } ? ( streq2 op `Concat` ) { ( rt_concat e nd )
+                        } ? ( streq2 op `Split` ) { ( rt_split e g nd )
+                        } ? ( streq2 op `Slice` ) { ( rt_slice e g nd )
+                        } ? ( streq2 op `Reshape` ) { ( rt_reshape e g nd )
+                        } ? ( streq2 op `Resize` ) { ( rt_resize e g nd )
+                        } ? ( streq2 op `Transpose` ) { ( rt_transpose e nd )
+                        } ? ( streq2 op `Softmax` ) { ( rt_softmax e nd )
+                        } ? ( streq2 op `MatMul` ) { ( rt_matmul e nd )
+                        } ? ( streq2 op `Einsum` ) { ( rt_einsum e nd )
+                        } ? ( streq2 op `ReduceL2` ) { ( rt_reducel2 e nd )
+                        } ? ( streq2 op `Clip` ) { ( rt_clip e g nd )
+                        } ? ( streq2 op `Expand` ) { ( rt_expand e g nd )
+                        } ? ( streq2 op `Unsqueeze` ) { ( rt_unsqueeze e g nd )
+                        } ? ( streq2 op `LayerNormalization` ) { ( rt_layernorm e nd )
+                        } ? ( streq2 op `Erf` ) { ( rt_erf e nd )
+                        } ? ( streq2 op `Gather` ) { ( rt_gather e g nd )
+                        } ? ( streq2 op `GatherND` ) { ( rt_gathernd e nd )
+                        } ? ( streq2 op `ArgMax` ) { ( rt_argmax e nd )
+                        } ? ( streq2 op `Shape` ) {
+                        } ? ( streq2 op `Range` ) {
+                        } ? ( streq2 op `Squeeze` ) {
+                        } { ( nurl_eprint `[onnx] unsupported op: ` ) ( nurl_eprint op ) ( nurl_eprint `\n` )
+                        }
                     }
                 }
             } F _ → {}

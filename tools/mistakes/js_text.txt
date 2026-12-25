@@ -1,0 +1,9 @@
+function greet(name: string): void {
+    const line = "hello, " + name;
+    nurl_println(line);
+}
+
+@ main → i {
+    greet("you");
+    ^ 0
+}

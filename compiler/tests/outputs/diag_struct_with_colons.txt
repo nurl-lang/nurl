@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_struct_with_colons.nu:4:1: error: the fields of a struct stand side by side, 'type name type name', with nothing between them. Write ': P { i x i y }' for ': P { x : i , y : i }'.
+: P { x : i , y : i }
+^

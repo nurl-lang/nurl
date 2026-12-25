@@ -109,6 +109,10 @@ if [[ -d "$ROOT_DIR/compiler/tests/diagprobes" ]]; then
         >/dev/null 2>"$ERRDIR/probe_fixed_nesting_fixed.err"
 fi
 
+# Programs written with another language's habits: every message on the way
+# to a program that compiles (tools/mistakes/check.py).
+python3 "$SCRIPT_DIR/mistakes/check.py" --nurlc "$NURLC" --errors "$ERRDIR" >/dev/null || true
+
 # ── analyse ─────────────────────────────────────────────────────
 if [[ "$MODE" == "update" ]]; then
     python3 "$ANALYZE" "$SRC" "$ERRDIR" fingerprints > "$BASELINE" || exit 2

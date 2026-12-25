@@ -1,0 +1,22 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_value_that_never_comes.nu:5:25: error: this block does not come to its end: it returns, leaves the loop or stops the program, so 'y' gets no value. A block's value is its last expression, '{ … x }', without a '^'.
+@ block → i { : i y { ^ 5 } ^ y }
+                      ^
+compiler/tests/diag_value_that_never_comes.nu:7:20: error: '^' returns from the function here, and 'y' gets no value. Leave the '^' out, or return without the binding.
+@ returned → i { : i y ^ 5 }
+                 ^
+compiler/tests/diag_value_that_never_comes.nu:10:5: error: 'a' has no value: the next line's '^' was read as it, and returns. A binding has one from the start: ': i n 0'.
+    : i a
+    ^
+compiler/tests/diag_value_that_never_comes.nu:16:21: error: this block does not come to its end: it returns, leaves the loop or stops the program, so 'y' gets no value. A block's value is its last expression, '{ … x }', without a '^'.
+    ~ < y n { = y { break } }
+                    ^
+compiler/tests/diag_value_that_never_comes.nu:20:36: error: this block does not come to its end: it returns, leaves the loop or stops the program, so 'y' gets no value. A block's value is its last expression, '{ … x }', without a '^'.
+@ assigned → i { : ~ i y 0 = y { ^ 5 } ^ y }
+                                 ^
+compiler/tests/diag_value_that_never_comes.nu:22:34: error: this block does not come to its end, so it gives no value. A function that is a value is written '\ → i { … }'.
+@ function → i { : ( @ i ) f { ^ 5 } ^ ( f ) }
+                               ^
+error: aborting due to 6 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

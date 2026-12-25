@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_supertrait_on_an_impl.nu:16:1: error: an impl names the trait and the type; which traits 'Show' needs is said where it is declared. Write '% Show i' for '% Show : Base i'.
+% Show : Base i {
+^

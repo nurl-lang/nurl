@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_import_not_a_string.nu:4:1: error: an import is '$' and the file's path between backticks, '$ `stdlib/core/vec.nu`'. Found 'stdlib'.
+$ stdlib / core / vec.nu
+^

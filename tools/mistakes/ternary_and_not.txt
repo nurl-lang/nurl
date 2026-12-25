@@ -1,0 +1,9 @@
+@ sign int n → int {
+    ^ n < 0 ? -1 : n > 0 ? 1 : 0
+}
+
+@ main → i {
+    : bool done false
+    ? not done { ( nurl_println_int sign(-4) ) } {}
+    ^ 0
+}

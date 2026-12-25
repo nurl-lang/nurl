@@ -57,6 +57,11 @@ FAMILY_DESC = {
         "accept; what it refuses has a position, the source line and a "
         "caret, and the program compiles once the code its message says to "
         "write stands in the value's place",
+    "altered-programs":
+        "`alter.py` — programs of the tree with one word replaced, put in, "
+        "left out, doubled or swapped, or the file cut there: what nurlc "
+        "accepts, `llvm-as` and clang accept; what it refuses has a "
+        "position, the source line and a caret",
     "parser-mutational":
         "`fuzz_parsers.py` — mutated seeds, real captures and generated "
         "message streams for the untrusted-input parsers against an "

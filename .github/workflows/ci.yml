@@ -1177,6 +1177,8 @@ jobs:
           python3 tools/check_may_panic.py build/nurlc
           python3 tools/tests/test_check_may_panic.py
 
+      - name: programs with another language's habits are mended by the messages alone
+        run: python3 tools/mistakes/check.py
       - name: diagnostic-coverage gate (does anything print this?)
         # Every `die` / `warn` site in the compiler against the corpus:
         # which messages does some test actually make it print? A message
@@ -1285,6 +1287,12 @@ jobs:
         # accepted module goes through llvm-as; a refusal must point into
         # the source, and the code it says to write must compile.
         run: python3 tools/fuzz/typematrix.py --cures --shard 1/23
+
+      - name: Altered programs (one slip each, and LLVM or a message answers)
+        # tools/fuzz/alter.py: programs of the tree with one word changed.
+        # The same 4 000 each time, under a minute; fuzz.yml takes 60 000
+        # others every week.
+        run: python3 tools/fuzz/alter.py --n 4000
 
       - name: trait declaration-order and method ABI gate
         run: ./tools/metamorph/trait_order.py

@@ -1,0 +1,37 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_type_called.nu:11:22: error: 'P' is a type, not a function. Write '@ P { 1 2 }' for '( P 1 2 )'.
+@ made → i { : P p ( P 1 2 ) ^ . p x }
+                   ^
+compiler/tests/diag_type_called.nu:13:22: error: 'P' is a type, not a value. 'P' is written '@ P { <x: i> <y: i> }'.
+@ bare → i { : P p P ^ . p x }
+                   ^
+compiler/tests/diag_type_called.nu:15:21: error: 'A' is a variant of the enum 'E', and a value of it is made with '@'. Write '@ E { A 1 }' for '( A 1 )'.
+@ variant → E { ^ ( A 1 ) }
+                  ^
+compiler/tests/diag_type_called.nu:17:27: error: 'String' is a type, not a function. Write '( string_from x )' for '( String x )'.
+@ text s x → String { ^ ( String x ) }
+                        ^
+compiler/tests/diag_type_called.nu:19:24: error: 'i' is a type, and a conversion to it is written with '#'. Write '# i x' for '( i x )'.
+@ number i x → i { ^ ( i x ) }
+                     ^
+compiler/tests/diag_type_called.nu:21:25: error: 'Some' is no function: a value is wrapped by the type of the option or the result. Write '@ ?i { T x }' for '( Some x )'.
+@ option i x → ?i { ^ ( Some x ) }
+                      ^
+compiler/tests/diag_type_called.nu:23:27: error: 'Ok' is no function: a value is wrapped by the type of the option or the result. Write '@ !i s { T x }' for '( Ok x )'.
+@ result i x → !i s { ^ ( Ok x ) }
+                        ^
+compiler/tests/diag_type_called.nu:25:27: error: 'Err' is no function: an error is a value of the result's type. Write '@ !i s { F e }' for '( Err e )'.
+@ failed s e → !i s { ^ ( Err e ) }
+                        ^
+compiler/tests/diag_type_called.nu:27:28: error: 'Some' is no function: a value is wrapped by the type of the option or the result: '@ ?i { T x }' for an '?i', '@ !i s { T x }' for an '!i s'. An option with no value is '@ ?i { F }'.
+@ bound i x → i { : ?i o ( Some x ) ^ x }
+                         ^
+compiler/tests/diag_type_called.nu:29:32: error: 'Err' is no function: an error is a value of the result's type: '@ !i s { F x }', where the function returns '!i s'.
+@ bound_error → i { : !i s r ( Err ) ^ 0 }
+                             ^
+compiler/tests/diag_type_called.nu:31:33: error: '@ s { … }' makes nothing: '@' makes a struct, an enum, an option or a result. 's' is written `text`.
+@ string_made s x → s { ^ @ s { x } }
+                              ^
+error: aborting due to 11 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.
