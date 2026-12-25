@@ -6,7 +6,7 @@ Requires NURL 0.106.0.
 
 ### Fixed
 
-- `serve` finds its own program for a job's process on every platform, not only where there is a `/proc` (AGORA-1825).
+- `serve` finds its own program for a job's process on every platform, not only where there is a `/proc` (AGORA-1825), and an absolute data directory is taken for one on Windows.
 
 ## [0.2.0] — 2026-12-24
 

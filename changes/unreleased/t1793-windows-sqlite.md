@@ -12,3 +12,9 @@
   of generated code is writable again and not executable. Where there are no
   such pages it says so, as the other `nurl_code_*` functions do. `nwasm`
   links on Windows with it.
+
+### Fixed
+
+- **`nurlpkg build --out C:\dir\name` writes there.** On Windows only a path
+  with a leading `/` counted as absolute, and any other was put behind the
+  package's directory, which failed.
