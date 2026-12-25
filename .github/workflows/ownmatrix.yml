@@ -1,0 +1,71 @@
+name: ownmatrix
+
+# Who owns a value (tools/fuzz/ownmatrix.py), nightly and on demand: 60,000
+# small safe functions of a range no run has drawn, compiled by main and by
+# the last release. What the release has right and main has wrong is a
+# regression that no single pull request showed (AGORA-1829). ci.yml runs a
+# sample of 16,000 against the base commit on every change of the compiler or
+# the library.
+#
+# Red means: the listed programs were right in the last release. Each is
+# printed whole by `ownmatrix.py --show NAME`, and the run repeats with the
+# seed it prints. Mend it, or file it, before the next release.
+
+on:
+  schedule:
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+    inputs:
+      count:
+        description: 'number of programs'
+        default: '60000'
+      seed:
+        description: 'seed (empty: a new one)'
+        default: ''
+      base:
+        description: 'compare with this commit or tag (empty: the last release)'
+        default: ''
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ownmatrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ownmatrix:
+    name: ownership matrix against the last release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/nurl-lang/ci:ubuntu24-20261109
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the toolchain
+        run: ./build.sh --no-tests --quick
+      - name: 60,000 programs with this compiler and the last release's
+        env:
+          COUNT: ${{ github.event.inputs.count || '60000' }}
+          SEED: ${{ github.event.inputs.seed || github.run_id }}
+          BASE: ${{ github.event.inputs.base }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ -z "$BASE" ]; then
+            BASE="$(git ls-remote --tags --refs origin 'v*' | sed 's,.*refs/tags/,,' | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | sort -V | tail -1)"
+          fi
+          git fetch -q --no-tags --depth=1 origin "$BASE"
+          echo "seed $SEED, against $BASE"
+          python3 tools/fuzz/ownmatrix.py --count "$COUNT" --seed "$SEED" --base "$(git rev-parse FETCH_HEAD)" --tsv ownmatrix.tsv
+      - name: Upload every program's verdict
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ownmatrix-verdicts
+          path: ownmatrix.tsv
+          if-no-files-found: ignore
+          retention-days: 30
