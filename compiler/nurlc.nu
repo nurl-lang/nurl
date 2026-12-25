@@ -28188,7 +28188,16 @@ unsafe @ eng_byte s w i k → i {
             ? & & & & & ! done lent ! ( av_call av ) whole ( fx_has ( pl_var op ) FX_BLOCK_TEMP ) != ( av_alias av ) 0 {
                 // a value block whose tail names a binding of an outer scope
                 // or a field of one only lends it: a consumer is given a
-                // copy, and the binding keeps its value
+                // copy, and the binding keeps its value. (An `inout` parameter
+                // named so is handed over, as by its name.)
+                ? && && == ( smb_mode sb ck ) PM_SINK == ( sq_len ( av_alias av ) ) 1 == ( pl_path ( sq_at ( av_alias av ) 0 ) ) 0 {
+                    : i pv ( pl_var ( sq_at ( av_alias av ) 0 ) )
+                    ? && && >= ( fv_pidx pv ) 0 == ( fp_mode ( fv_pidx pv ) ) PM_INOUT && == ( st_own st pv ) OW_P ( __eng_inout_empties pv ) {
+                        = g_s_effects ( sq_add g_s_effects ( tp3 ( fv_pidx pv ) 0 EF_REPLACE ) )
+                        ( eng_effect st ( pl_make pv 0 ) EF_REPLACE line 0 )
+                        ( st_gone_add st ( pl_make pv 0 ) )
+                    } {}
+                } {}
                 : i ty ( fv_ty ( pl_var op ) )
                 ? & & & != ty ET_NONE ! ( et_is_view ty ) ( et_owning ty ) ! ( et_copyable ty ) {
                     ( eng_nocopy line ( wv_at avs ck ) ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) )
@@ -54499,7 +54508,13 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 = arg_fread ( nurl_sym_get syms `__last_field_read__` )
                 = arg_ofcall ( nurl_sym_get syms `__last_member_of_call__` )
                 = arg_tfown ( nurl_sym_get syms `__last_tmp_field_own__` )
-            } {}
+            } {
+                // (…a block's that ends in one, `{ . ( f w ) s }`: lent by it.)
+                ? && == bck_arg_tt TT_LBRACE == g_blk_tail_eff TT_DOT {
+                    = arg_ofcall ( nurl_sym_get syms `__last_member_of_call__` )
+                    = arg_tfown ( nurl_sym_get syms `__last_tmp_field_own__` )
+                } {}
+            }
             // A field read through a pointer (`. . data k name`): where it lives.
             = arg_faddr ? == bck_arg_tt TT_DOT ( nurl_sym_get syms `__last_field_addr__` ) ``
             // An element of a slice, `. xs k` or a binding of one: the slice
@@ -56298,7 +56313,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // is still its owner's, so the callee is handed a copy — and one
             // that cannot be copied is rejected.
             // (…taken out of its owner above already, or copied: arg_tmp_taken)
-            ? & & == bck_arg_tt TT_DOT != 0 ( nurl_str_len arg_ofcall ) ! arg_tmp_taken {
+            ? && != 0 ( nurl_str_len arg_ofcall ) ! arg_tmp_taken {
                 ? ( __clone_supported at syms ) {
                     : ~ s __fcl ( nurl_str_cat `1` `` )
                     ? != 0 ( nurl_str_len arg_tfown ) {
@@ -56414,7 +56429,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // An element of a slice is lent on every path, a binding of one
         // where its lending says so.)
         : i __apm ? != 0 arg_selem ? == bck_arg_tt TT_DOT 3 1
-        ? == bck_arg_tt TT_DOT ? != 0 ( nurl_str_len arg_ofcall ) 4 0
+        ? || == bck_arg_tt TT_DOT != 0 ( nurl_str_len arg_ofcall ) ? != 0 ( nurl_str_len arg_ofcall ) 4 0
         ? == arg_eff_tt TT_LPAREN ? & & != 0 ( nurl_str_len arg_lent ) ! ( seq arg_lent `0` ) ! ( seq arg_lent `false` ) 1 0
         ? & | == arg_eff_tt TT_QUEST == arg_eff_tt TT_QUESTQUEST ! arg_join_io
         ? & != 0 ( nurl_str_len arg_join_own ) ! ( seq arg_join_own `true` ) 2

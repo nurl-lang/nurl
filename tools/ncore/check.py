@@ -3789,6 +3789,15 @@ class FnCheck:
                 ty = self.fn.vars[op[1]].ty
                 if ty is not None and ty[0] not in VIEW_TYPES and self.T.owning(ty) and not self.T.copyable(ty):
                     self.err(line, f"{name} takes a borrowed value that cannot be copied")
+                if sm["modes"][k] == "sink" and len(avs[k].alias) == 1:
+                    # (an `inout` parameter named so is handed over, as by
+                    # its name)
+                    ((pv, pp),) = avs[k].alias
+                    if (not pp and pv in self.pidx and self.fn.modes[self.pidx[pv]] == "inout"
+                            and st.vals.get(pv) is not None and st.vals[pv].own == "P" and self.inout_empties(pv)):
+                        self.s_effects.add((self.pidx[pv], (), "replace"))
+                        self.effect(st, (pv, ()), "replace", line)
+                        st.gone = st.gone | {(pv, ())}
                 copied.add(k)
                 continue
             if (avs[k].own == "L" and not avs[k].call and op[0] == "v"
