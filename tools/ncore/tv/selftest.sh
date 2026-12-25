@@ -1133,6 +1133,33 @@ mv1 a_binding_moved_into_a_call_released_by_its_frame_is_caught 's/@__dropif_C(i
 mv1 a_binding_moved_into_a_call_its_flag_left_up_is_caught '/store i1 0/d'
 # (the callee keeps it, so it may still be there: no answer, never `validated`)
 mv1 a_binding_moved_into_a_call_read_after_it_is_not_validated 's/^  ret %M .*/  %zq = load %C, %C* %r3\n  %zr = call i64 @__nurl_fn.full(%C %zq)\n&/' "validated 0,"
+# (AGORA-1826) An enum parameter's slot emptied in place, its value read on from
+# the register it came in: validated where a keeper takes it over (keep). The
+# value handed on twice, or never emptied, is caught, and so is it beside an
+# emptying that no path reaches.
+# (AGORA-1840) A capture given away in a call through a value: no answer.
+# Another value of the body's that a path does not release: caught.
+ed1() {  # ed1 <what> <program> <function> <the last line's start> <sed on it>
+  "$NURLC" "$2" > "$TMP/lw.ll" && "$NURLC" --emit-core "$2" > "$TMP/lw.core" || { echo "FAIL: $1: not compiled"; fail=1; return; }
+  sed "/^define .*@$3(/,/^}/{ $5 }" "$TMP/lw.ll" > "$TMP/lw_e.ll"
+  if [ -n "$5" ] && cmp -s "$TMP/lw.ll" "$TMP/lw_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  case "$("$NURL_CERT" tv "$TMP/lw_e.ll" --sums "$TMP/lw.core" --fn "$3" | tail -1)" in
+    "$4"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+MIS="validated 0, unsupported 0, mismatch 1"
+EMP="$ROOT/tools/fuzz/holes/enum_with_no_copy_given_away_by_a_closure_runs_clean.nu"
+ed1 a_slot_emptied_in_place_its_value_read_on_from_its_register "$EMP" __nurl_fn.keep "validated 1, unsupported 0, mismatch 0" ""
+ed1 a_slot_emptied_in_place_its_value_handed_on_twice_is_caught "$EMP" __nurl_fn.keep "$MIS" '/@__nurl_fn.vec_push__G/p'
+ed1 a_slot_not_emptied_its_value_handed_on_is_caught "$EMP" __nurl_fn.keep "$MIS" '/zeroinitializer/d;/store i1 false/d'
+ed1 a_slot_emptied_only_where_no_path_goes_is_caught "$EMP" __nurl_fn.keep "$MIS" '/zeroinitializer/d;/store i1 false/d;s/^}/dead:\n  store %G zeroinitializer, ptr %r0\n  ret i64 0\n}/'
+GIV="$D/capture_given_away_in_a_call_through_a_value.nu"
+ed1 a_capture_given_away_in_a_call_through_a_value_has_no_answer "$GIV" __closure_1 "validated 0, unsupported 1, mismatch 0" ""
+OWN='s/^entry:/&\n  %zo = alloca %String\n  %zf = alloca i1\n  store i1 0, i1* %zf/;s/^  ret void/  %zs = call %String @__nurl_fn.string_new()\n  store %String %zs, %String* %zo\n  store i1 1, i1* %zf\n  GOTO\nzd:\n  %zg = load i1, i1* %zf\n  call void @__dropif_String(i1 %zg, ptr %zo)\n  br label %zx\nzx:\n&/'
+ed1 beside_it_a_value_released_on_every_path "$GIV" __closure_1 "validated 0, unsupported 1, mismatch 0" "${OWN/GOTO/br label %zd}"
+ed1 beside_it_a_value_released_on_one_path_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/br i1 %r0, label %zd, label %zx}"
+ed1 beside_it_a_value_released_where_no_path_goes_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/ret void}"
 case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in
   *"mismatch 0"*) echo "ok: p256_ct_field: no mismatch" ;;
   *) echo "FAIL: p256_ct_field: a mismatch, or no answer"; fail=1 ;;

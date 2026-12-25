@@ -10612,8 +10612,8 @@ def takeValsOf (tk : List W) (body : List (List W)) : List Nat :=
 
 /-- The closure types of the program, as the translator meets them
     (`cloScan`, `cloScan3`): each function's own, then the interface of
-    class `send` of its spawned closure values (step 10), then the run-once
-    one of its run-once closure values (AGORA-1054). -/
+    class `send` of each of its spawned closure values (step 10), then the
+    run-once one of each of its run-once closure values (AGORA-1054). -/
 def cloScanT (tyls : List (List W)) (dts : List (W × Option Nat)) (lt : List W) :
     List (CoreFn × List (Nat × W) × List Nat) → List (List Nat) → List (List Nat)
   | [], acc => acc
@@ -10625,17 +10625,10 @@ def cloScanT (tyls : List (List W)) (dts : List (W × Option Nat)) (lt : List W)
         let cs := wordOf t
         if cloShaped cs && !a.containsK (pfx ++ cs) && (cloTysB tyls dts cs).isSome then a ++ [pfx ++ cs] else a
       | none => a
-    let a1 := match sv.head? with
-      | some (k, _) =>
-        -- (AGORA-1368: a value both spawned and run-once meets the one
-        -- interface that says both, `send:take:`)
-        if tv.containsK k then add stakeB a k else add sendB a k
-      | none => a
-    let a2 := match tv.head? with
-      | some k =>
-        if (match sv.head? with | some (k0, _) => k0 == k | none => false) then a1
-        else if sv.anyK (fun e => e.1 == k) then add stakeB a1 k else add takeB a1 k
-      | none => a1
+    -- (AGORA-1368: a value both spawned and run-once meets the one interface
+    -- that says both, `send:take:`; AGORA-1840: each value meets its own)
+    let a1 := sv.foldlK (fun a e => add (if tv.containsK e.1 then stakeB else sendB) a e.1) a
+    let a2 := tv.foldlK (fun a k => if sv.anyK (fun e => e.1 == k) then a else add takeB a k) a1
     cloScanT tyls dts lt r a2
 
 /-- The spawned codes, in the order first met (`spawned`). -/

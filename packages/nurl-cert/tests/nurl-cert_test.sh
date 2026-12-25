@@ -181,7 +181,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
     closure_reads_a_borrowed_parameter numbers_taken_inout fields_pushed_into_and_read_out elements_of_a_fields_vec_read arc_payload_read cursor_over_a_vec_handed_back scalar_instructions number_stored_beside_a_field_view text_of_a_local_handed_back clo_changes_its_capture_through_a_function \
-    clo_gives_one_of_its_captures_away clo_hands_its_captures_copy_to_a_taker thread_gives_two_of_its_captures_away \
+    clo_gives_one_of_its_captures_away clo_hands_its_captures_copy_to_a_taker thread_gives_two_of_its_captures_away thread_gives_a_capture_away_and_so_does_a_closure_run_here \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -3932,9 +3932,9 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # payload_handed_back_or_up_by_its_arm's three functions, the same: the 17th;
 # (AGORA-1644) closure_reads_a_borrowed_parameter's two closures, whose slot
 # for a capture the environment lends has no drop flag: the 19th
-# (AGORA-1840) …and the closures of three programs that give captures away,
-# the same, and the two mains that move them into an environment: the 24th
-assert own_unsup <= 24, f"expected <= 24 unsupported own functions, got {own_unsup}"
+# (AGORA-1840) …and the closures of four programs that give captures away,
+# the same, and the three mains that move them into an environment: the 25th
+assert own_unsup <= 25, f"expected <= 25 unsupported own functions, got {own_unsup}"
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
 u1573 = [(f["name"], f["binary_reason"]) for f in s1573["coverage"]["functions"] if f["binary"] != "proved-path-model"]
 assert u1573 == [("pick", "__nurl_fn.pick: a drop decided at run time")], f"slice_handed_back_joined_and_taken_over: {u1573}"
@@ -3950,7 +3950,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=24 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=25 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean

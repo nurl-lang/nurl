@@ -1280,9 +1280,8 @@ $ `marks.nu`
 
 // (AGORA-1187) The closure types a function's translation meets, in its
 // order (C.Elab's cloScanT): its variables' and its result's (as
-// `__fn_sig_init` reads them before the body), then the `send` interface
-// of its spawned closure values and the run-once one of its run-once
-// values (as `__vlean` meets them in the body). A function given a stub
+// `__fn_sig_init` reads them before the body), then those of its closure
+// values (`__clo_meet_vals`, as `__fn_init` does). A function given a stub
 // meets them too, so the program's interfaces, and the index of each,
 // are the program's, whichever of its functions are translated.
 @ __clo_meet TlMod m inout TlSt t i p → v {
@@ -1293,35 +1292,39 @@ $ `marks.nu`
         = j + j 1
     }
     ( __clo_meet_ty m t ( __ret m p ) 0 )
-    : ( Vec i ) sv ( vec_at [( Vec i )] . m sendv p )
-    : ( Vec i ) tv ( vec_at [( Vec i )] . m takev p )
-    // (AGORA-1368) a value both spawned and run-once meets the one
-    // interface that says both (`send:take:`, class `send` with the
-    // receiver `inout .replace`), not the two one-prefix ones
-    ? & . m threaded > ( vec_len [i] sv ) 0 {
-        ? ( __in tv ( vec_at [i] sv 0 ) ) {
-            ( __clo_meet_ty m t ( __vty m p ( vec_at [i] sv 0 ) ) 3 )
-        } {
-            ( __clo_meet_ty m t ( __vty m p ( vec_at [i] sv 0 ) ) 1 )
-        }
-    } {}
-    ? > ( vec_len [i] tv ) 0 {
-        : i tv0 ( vec_at [i] tv 0 )
-        ? & > ( vec_len [i] sv ) 0 == tv0 ( vec_at [i] sv 0 ) {
-            // (met through the spawned branch above)
-        } {
-            ? ( __in sv tv0 ) {
-                ( __clo_meet_ty m t ( __vty m p tv0 ) 3 )
-            } {
-                ( __clo_meet_ty m t ( __vty m p tv0 ) 2 )
-            }
-        }
-    } {}
+    ( __clo_meet_vals m t p )
     // (AGORA-1293) the `send` interface of the closure values a library
     // function keeps (`__cell_scan`)
     : ( Vec i ) cv ( vec_at [( Vec i )] . m cellv p )
     : ~ i cj 0
     ~ < cj ( vec_len [i] cv ) { ( __clo_meet_ty m t ( __vty m p ( vec_at [i] cv cj ) ) 1 ) = cj + cj 1 }
+}
+
+// The interfaces of function `p`'s closure values: the `send` one of each it
+// spawns, then the run-once one of each of its run-once values. Met before the
+// body, whatever order the body is translated in.
+@ __clo_meet_vals TlMod m inout TlSt t i p → v {
+    : ( Vec i ) sv ( vec_at [( Vec i )] . m sendv p )
+    : ( Vec i ) tv ( vec_at [( Vec i )] . m takev p )
+    // (AGORA-1368) a value both spawned and run-once meets the one
+    // interface that says both (`send:take:`, class `send` with the
+    // receiver `inout .replace`), not the two one-prefix ones
+    // (AGORA-1840: each value meets its own; a function may spawn one
+    // run-once closure and call another)
+    ? . m threaded {
+        : ~ i sj 0
+        ~ < sj ( vec_len [i] sv ) {
+            : i s0 ( vec_at [i] sv sj )
+            ( __clo_meet_ty m t ( __vty m p s0 ) ? ( __in tv s0 ) 3 1 )
+            = sj + sj 1
+        }
+    } {}
+    : ~ i tj 0
+    ~ < tj ( vec_len [i] tv ) {
+        : i t0 ( vec_at [i] tv tj )
+        ? ! & . m threaded ( __in sv t0 ) { ( __clo_meet_ty m t ( __vty m p t0 ) 2 ) } {}
+        = tj + tj 1
+    }
 }
 
 // One type of `__clo_meet`: a closure type whose arguments and result
@@ -10548,6 +10551,7 @@ $ `marks.nu`
 // result and what it lends.
 @ __fn_init TlMod m inout TlSt t i p → !v String {
     \ ( __fn_sig_init m t p T )
+    ( __clo_meet_vals m t p )
     ^ ( __payload_fresh m p )
 }
 
