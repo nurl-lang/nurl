@@ -5,12 +5,17 @@
 #  compiler/tests/library_scaling.sh — what a call of the library does grows
 #  linearly with its input, not with its square.
 #
-#  One program runs each operation below on an input of n and of 4n parts:
-#  XML with many children, attributes, comments and references, and deep in
+#  One program runs each operation below on an input of n and of 4n parts: XML
+#  with many children, attributes, comments and references, and deep in
 #  elements; a path of many segments; a zip entry looked up by name for every
 #  entry; a JSON object built, read and looked into by every member's name; big
-#  integers and decimals of n digits multiplied, divided, read and written; n TCP
-#  connections opened, one of them written to n times while the others idle.
+#  integers and decimals of n digits multiplied, divided, read and written; n
+#  TCP connections opened, one of them written to n times while the others
+#  idle; two replicated sets of n elements merged, and one element that comes
+#  and goes n times; a hash ring of n members; n peers, identities, leases, job
+#  results and peers of a secure node; n files whose names begin alike, made
+#  and listed in one directory of a FAT disk; n UDP sockets, each sent to,
+#  closed and opened again.
 #
 #  Four counts, so the gate depends on no clock and no machine: the steps the
 #  library's own code takes (the edges of its control flow, counted by the
@@ -22,7 +27,10 @@
 #  (AGORA-1424, 1423, 1416, 1478, 1426).
 #
 #  At 4n a linear operation does 4x the work and a quadratic one 16x. The limit
-#  is 4.4x, and 10x for the products of long numbers, which take n^1.58.
+#  is 4.4x, 5.6x for what sorts or keeps an order, and 10x for the products of
+#  long numbers, which take n^1.58. A FAT directory has no index, so each new
+#  file reads the names there are: 17x for those, where a name tried after
+#  another against all of them made it 100x and more.
 #
 #  Linux with clang; elsewhere it says so and passes.
 #  Exit 0 iff every count of every operation stays under its limit.
@@ -98,6 +106,20 @@ $ `stdlib/net/stack.nu`
 $ `stdlib/net/tcpseg.nu`
 $ `stdlib/net/tcp.nu`
 $ `stdlib/net/tcpstack.nu`
+$ `stdlib/net/transport.nu`
+$ `stdlib/net/securedgram.nu`
+$ `stdlib/dist/crdt.nu`
+$ `stdlib/dist/replicator.nu`
+$ `stdlib/dist/ring.nu`
+$ `stdlib/dist/identity.nu`
+$ `stdlib/dist/lease.nu`
+$ `stdlib/dist/job.nu`
+$ `stdlib/ext/env.nu`
+$ `stdlib/fs/blkdev_file.nu`
+$ `stdlib/fs/fat.nu`
+$ `stdlib/fs/fatfs.nu`
+$ `stdlib/fs/fatfmt.nu`
+$ `stdlib/net/socket.nu`
 
 // `head`, `n` times `unit`, `tail`.
 @ many s head s unit i n s tail → String {
@@ -250,6 +272,110 @@ $ `stdlib/net/tcpstack.nu`
     ^ ? == ( tstack_read b last got * 5 n now ( pktbuf_new ) ) * 5 n 1 0
 }
 
+// Two sets of n elements merged into one, over the wire as well.
+@ sets_merged i n → i {
+    : OrSet a ( orset_new )
+    : OrSet b ( orset_new )
+    : ~ i k 0
+    ~ < k n { ( orset_add a 1 * 2 k ) ( orset_add b 2 + 1 * 2 k ) = k + k 1 }
+    ( orset_merge a b )
+    ? ( orset_merge_bytes b ( orset_encode a ) ) {} { ^ 0 }
+    ^ ? && == ( vec_len [i] ( orset_elems a ) ) * 2 n ( crdt_in_sync ( orset_encode a ) ( orset_encode b ) ) 1 0
+}
+
+@ set_history i n → i {
+    : OrSet s ( orset_new )
+    : ~ i k 0
+    ~ < k n { ( orset_add s 1 5 ) ( orset_remove s 5 ) = k + k 1 }
+    ^ ? ( orset_contains s 5 ) 0 1
+}
+
+@ key i k → ( Vec u ) { : ( Vec u ) v ( vec_new [u] ) ( bytes_push_u64_be v # u64 k ) ^ v }
+
+@ ring_members i n → i {
+    : Ring r ( ring_new )
+    : ~ i k 0
+    ~ < k n { ( ring_add_member r ( key k ) 8 ) = k + k 1 }
+    ^ ?? ( ring_owner_pk r ( key 7 ) ) { T _ → ? == ( ring_point_count r ) * 8 n 1 0 F → 0 }
+}
+
+// n of each: replica identities, leases on resources and on one, a counter's
+// replicas, a transport's peers, and jobs done.
+@ cluster i n → i {
+    : IdRegistry ids ( identity_new )
+    : LeaseTable leases ( lease_new )
+    : PNCounter c ( pncounter_new )
+    : Transport t ( transport_none )
+    : Ring r ( ring_new )
+    ( ring_add_member r ( key 0 ) 4 )
+    : JobNode node ( job_node_new t r ( key 0 ) 0 )
+    ( job_register node 1 \ ( Vec u ) p → ( Vec u ) { ^ ( vec_clone [u] p ) } )
+    : SecureNode sealed ?? ( securedgram_open `127.0.0.1` 0 @ CryptoKeypair { ( key 1 ) ( key 1 ) } ( key 1 ) ) { T s → s F _ → { ^ 0 } }
+    : ~ i k 0
+    ~ < k n {
+        ? && == ( identity_of ids ( key k ) ) k ( identity_is_live ids k ) {} { ^ 0 }
+        ? && ( lease_admit leases ( key k ) 1 k ) ( lease_admit leases ( key 0 ) 1 + n k ) {} { ^ 0 }
+        ( pncounter_inc c k 1 )
+        ( transport_add_peer t ( key k ) )
+        ( securedgram_add_peer sealed ( key k ) `127.0.0.1` 9 )
+        // (looked up, and refused: there is no session)
+        ?? ( securedgram_send sealed ( key k ) ( key k ) ) { T _ → { ^ 0 } F _ → {} }
+        ? ( job_has node ( job_submit node 1 ( key k ) ( key k ) ) ) {} { ^ 0 }
+        = k + k 1
+    }
+    ^ ? == ( pncounter_value c ) n 1 0
+}
+
+@ fat_files i n → i {
+    : ?String img ( env_get `FAT_IMG` )
+    : i dev ?? img { T path → ( blkfile_create ( string_data path ) 32768 ) F → -1 }
+    ? || || < dev 0 ! ( fat_format dev `SCALING` ) ! ( fat_mount dev T ) { ^ 0 } {}
+    ? < ( fatfs_mkdir `/d` ) 0 { ^ 0 } {}
+    : ~ i k 0
+    ~ < k n {
+        : String path ( string_from `/d/a long name ` )
+        ( string_push_int path + 1000000 k )
+        : i h ( fatfs_open ( string_data path ) | ( fo_rdwr ) ( fo_creat ) )
+        ? || < h 0 != ( fatfs_close h ) 0 { ^ 0 } {}
+        = k + k 1
+    }
+    : i dir ( fatfs_open `/d` 0 )
+    : ~ i seen 0
+    : ~ b more T
+    ~ more { : String name ( string_new ) ? ( fatfs_readdir dir name ) { = seen + seen 1 } { = more F } }
+    ( fat_unmount )
+    ( blkfile_close dev )
+    ^ ? == seen + n 2 1 0
+}
+
+// n sockets open: a datagram for each, and each closed and opened again.
+@ sockets i n → i {
+    : i lo ( ipv4_make 127 0 0 1 )
+    : SockTab st ( sock_new ( tstack_new ( stack_new 2199023255553 lo ( ipv4_make 255 0 0 0 ) 0 ) 1 ) lo )
+    ( sock_seed_self st 0 )
+    ( sock_set_max_fds st 0 )
+    : ~ i k 0
+    ~ < k n { ? != ( sock_udp_bind st lo + 1000 k ) + 3 k { ^ 0 } {} = k + k 1 }
+    : ( Vec u ) data ( bytes_from_str `hello` )
+    : ~ i right 0
+    = k 0
+    ~ < k n {
+        : i _s ( sock_udp_send_to st 3 lo + 1000 k data 0 5 0 )
+        : i _l ( sock_loopback st 0 )
+        = right + right ( sock_udp_recv_from st + 3 k ( vec_new [u] ) 100 )
+        ? != ( sock_next_stirred st ) + 3 k { ^ 0 } {}
+        ? != ( sock_next_stirred st ) -1 { ^ 0 } {}
+        = k + k 1
+    }
+    = k 1
+    ~ < k n {
+        ( sock_close st + 3 k 0 )
+        ? != ( sock_udp_bind st lo + 1000 k ) + 3 k { ^ 0 } {}
+        = k + k 1
+    }
+    ^ ? && == right * 5 n == ( sock_open_count st ) n 1 0
+}
+
 @ main → i {
     : s op ( nurl_argv 1 )
     : i n ( nurl_str_to_int ( nurl_argv 2 ) )
@@ -266,6 +392,12 @@ $ `stdlib/net/tcpstack.nu`
     ? != 0 ( nurl_str_eq op `bigint_texts` ) { = ok ( texts n ) } {}
     ? != 0 ( nurl_str_eq op `decimal_zeros` ) { = ok ( zeros n ) } {}
     ? != 0 ( nurl_str_eq op `tcp_connections` ) { = ok ( connections n ) } {}
+    ? != 0 ( nurl_str_eq op `sets_merged` ) { = ok ( sets_merged n ) } {}
+    ? != 0 ( nurl_str_eq op `set_history` ) { = ok ( set_history n ) } {}
+    ? != 0 ( nurl_str_eq op `ring_members` ) { = ok ( ring_members n ) } {}
+    ? != 0 ( nurl_str_eq op `cluster` ) { = ok ( cluster n ) } {}
+    ? != 0 ( nurl_str_eq op `fat_files` ) { = ok ( fat_files n ) } {}
+    ? != 0 ( nurl_str_eq op `open_sockets` ) { = ok ( sockets n ) } {}
     ^ ? == ok 1 0 1
 }
 EOF
@@ -290,14 +422,15 @@ cc "$WORK/ops.o" "$WORK/count.o" "$WORK/rt.o" -o "$WORK/ops" "${libs[@]}"
 # however long the row.)
 counts() {
     rm -f "$WORK/count"
-    COUNT_TO="$WORK/count" NURL_CPU_ADX=0 "$WORK/ops" "$1" "$2" || return
+    COUNT_TO="$WORK/count" FAT_IMG="$WORK/fat.img" NURL_CPU_ADX=0 "$WORK/ops" "$1" "$2" || return
     cat "$WORK/count"
 }
 
 for spec in xml_children:1000:440 xml_attributes:1000:440 xml_comments:1000:440 xml_references:1000:440 \
             xml_levels:50:440 path_segments:1000:440 zip_names:500:440 json_names:500:440 \
             bigint_products:5000:1000 bigint_texts:5000:1000 decimal_zeros:5000:1000 \
-            tcp_connections:400:440; do
+            tcp_connections:400:440 sets_merged:500:560 set_history:500:440 ring_members:300:560 \
+            cluster:500:440 fat_files:50:1700 open_sockets:500:440; do
     IFS=: read -r op n limit <<< "$spec"
     read -r s1 b1 c1 m1 <<< "$(counts "$op" "$n")"
     read -r s4 b4 c4 m4 <<< "$(counts "$op" $((4 * n)))"

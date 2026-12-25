@@ -1,8 +1,8 @@
 // packages/map-anything/src/main.nu — the CLI.
 //
 //   map-anything photos/                 images → cloud.ply
-//   map-anything walk.mp4                video (MJPEG in pure NURL, other
-//                                        codecs via ffmpeg)
+//   map-anything walk.mp4                video (H.264, MJPEG in pure NURL,
+//                                        other codecs via ffmpeg)
 //   map-anything photos/ --view          open the browser viewer after
 //   map-anything view cloud.ply          just view an existing cloud
 //   map-anything serve --host 0.0.0.0 --password "$PW"

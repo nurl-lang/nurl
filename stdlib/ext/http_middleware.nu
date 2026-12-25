@@ -31,6 +31,9 @@
 //     HttpRequest yet (the listener layer doesn't propagate the peer),
 //     no User-Agent column, no timestamp. When `tcp_peer_addr` flows
 //     through to the request, this becomes a single-line edit.
+//   * stdlib/ext/prometheus.nu measures each request once it is started: its
+//     duration by method, route, status, scheme and protocol
+//     (stdlib/ext/http_measure.nu). `Metrics` is one number for all routes.
 //   * `Metrics` is a fixed-shape counter bag — total requests, in-
 //     flight, status-class buckets (1xx/2xx/3xx/4xx/5xx). Each counter
 //     is an `Atomic`, so the workers of a pool or an async server count

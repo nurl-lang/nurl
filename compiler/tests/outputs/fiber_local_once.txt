@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+100
+0
+fiber_local_new: a program can make 64 kinds of FiberLocal; make them once, at start
+63

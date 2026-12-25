@@ -38,7 +38,7 @@ Host requirements use a separate leading comment, for example
 through `NURL_HTTP_TESTS=1` or `NURL_NET_TESTS=1`. Other tokens name required
 commands on PATH. Optional native libraries and platform APIs also affect
 availability; see `test_skips.sh`. `run_tests.ps1` runs `fibers` by default
-too: Windows x64 has its own context switch (Windows arm64 has none yet). Filename network prefixes do not gate
+too: Windows x64 has its own context switch. A file name does not gate
 execution.
 
 Compiler invocations are bounded by `NURL_COMPILE_TIMEOUT` (seconds, default
@@ -47,60 +47,42 @@ process-tree watchdog. Only compiler exit 1 counts as a rejection. A crash,
 timeout, missing executable or unexpected acceptance fails even in update mode.
 Every selected test must return exactly one recognized verdict; missing,
 duplicate and malformed records or failed workers fail the run. Worker stderr
-is retained in `build/tests/.workers.stderr` (`tests-san` for sanitizer runs).
+is retained in `.workers.stderr` in the run's directory.
 Run `python3 tools/tests/test_compiler_runners.py` to exercise the runners with
 injected compiler and worker failures in a temporary checkout.
 
 ### `should_fail_*` vs `diag_*`
 
 `should_fail_*` records one word: `COMPILE FAIL`. It proves the compiler
-*rejects* the program and nothing about what it says while doing it, so a
-message can be gutted down to "expected ')'" without a single golden
-moving. `diag_*` keeps the whole diagnostic.
-
-The `ax` goal — a model handed a compile error learns the rule and the
-fix from the message alone — lives entirely in text `should_fail_*`
-throws away. **New negative tests should be `diag_*` unless the wording
+*rejects* the program and nothing about what it says. `diag_*` keeps the
+whole diagnostic, from which a reader learns the rule and the fix. **New negative tests should be `diag_*` unless the wording
 genuinely does not matter.**
 
 ## Diagnostic coverage
 
 `./tools/check_diag_coverage.sh` compiles the corpus, matches every
 emitted diagnostic back to its site in `compiler/nurlc.nu`, and lists
-the sites nothing made speak. An unfired message is unverified in every
-way that matters: its wording has never been read next to the program
-that caused it, its caret placement has never been checked, and it may
-be dead outright — preempted by a looser check upstream, so the good
-message exists and the user still gets the generic one.
+the sites nothing made speak. A message no test fires is unverified: its
+wording, its caret, and whether a check before it takes its place.
 
 The check ratchets against `tools/diag_coverage_baseline.txt`: existing
 gaps do not fail, a **new** die site with no test that fires it does.
 Adding a diagnostic and adding the program that triggers it are one
 change, not two.
 
-It also reports an **ambiguous** count, and that number is the tool
-being honest about its own method. Matching is by message text, so two
-sites emitting the *same sentence* are indistinguishable: one test makes
-both read as exercised. Six sites print `cannot store a value of type …
-into an element of type …` for six different container shapes, and there
-were eleven such groups in all. Those sites are counted separately
-rather than folded into "exercised" — a number that flatters the
-instrument is worse than a smaller one that is true.
-
-Two sites sharing a sentence is also a finding in its own right: a
-reader cannot tell which check rejected their program either.
+It also reports an **ambiguous** count. Matching is by message text, so two
+sites that emit the *same sentence* are indistinguishable, and one test makes
+both read as exercised. Such sites are counted separately. Two sites that
+share a sentence are a finding too: a reader cannot tell which check rejected
+the program.
 
 ## Diagnostic anchors
 
-Coverage answers "has anything ever printed this?". It cannot answer
-"did it point at the right thing?", and the two are not equally bad: a
-precise message against the wrong line is worse than a vague one against
-the right line, because it sends the reader somewhere real to look for a
-problem that is not there.
+A message that points at the wrong line sends the reader to look for a problem
+that is not there.
 
 `./tools/check_diag_anchor.sh` reads the goldens — they already carry
-the location, the echoed line and the caret — and rejects two shapes
-that are wrong whatever the message says:
+the location, the echoed line and the caret — and rejects two shapes:
 
 * the anchor line holds nothing but closing delimiters (a caret under a
   bare `}`), and
@@ -147,12 +129,12 @@ alongside the code change that caused it.
 
 Drop `my_feature.nu` in this directory, then
 `./compiler/tests/run_tests.sh --update my_feature` to mint its golden.
-Commit both files. That's it.
+Commit both files.
 
 ## Determinism
 
 Tests run in parallel (`NURL_TEST_JOBS`, default = `nproc`). Each test
-binary executes in its own scratch directory under `build/tests/run/`,
+binary executes in its own scratch directory under `build/tests/run.*/`,
 so relative-path file side effects can't collide between concurrent
 tests. Keep tests free of wall-clock, randomness, network, and
 absolute shared paths (`/tmp/fixed_name`) so their output is stable —
@@ -172,4 +154,4 @@ The runner requests `--sanitize-address` from the compiler. Run
 `python3 tools/sanitizer_controls.py` to check deliberate faults and clean
 counterparts through the driver and split emitter before relying on a campaign.
 See [coverage boundaries](../../docs/BUILDING.md#sanitizer-coverage), including
-NURL stack-use-after-scope and source-level UBSan gaps.
+what the instrumentation does not check.

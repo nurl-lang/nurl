@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.3] — 2026-12-23
+
+### Performance
+
+- **Writing a file takes time in proportion to its header** (AGORA-1426). Every
+  byte of the JSON header was read by measuring the header up to it: 12 000
+  tensors took 7.7 seconds to write out, and take under a millisecond.
+
 ## [0.6.2] — 2026-11-11
 
 ### Performance

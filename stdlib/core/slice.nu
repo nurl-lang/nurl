@@ -436,6 +436,127 @@ inline @ slice_put_u64_le ( Slice u ) s i off i x → v {
     }
 }
 
+// ── Vector registers from and to a view ──────────────────────────────
+// Sixteen bytes at once, or the low eight or four of a register with the
+// rest zero (docs/spec.md §4.1b): one bounds check for all of them, then one
+// load or store. `slice_v128_i16` and `slice_v128_i32` count in elements:
+// eight or four of them from element `idx` on.
+
+// Bring the cache line that byte `off` is in near, for a load to come. Only a
+// hint: nothing is read, and an offset outside the view does no harm.
+inline @ slice_prefetch ( Slice u ) s i off → v { ( nurl_prefetch # *u + # i . s data off ) }
+
+inline @ slice_v128 ( Slice u ) s i off → v128 {
+    ? | < off 0 > off - . s len 16 { ( __slice_word_panic off 16 . s len ) } {}
+    ^ ( nurl_v128_ld # *u + # i . s data off )
+}
+
+inline @ slice_v128_low8 ( Slice u ) s i off → v128 {
+    ? | < off 0 > off - . s len 8 { ( __slice_word_panic off 8 . s len ) } {}
+    ^ ( nurl_v128_ldn # *u + # i . s data off 8 )
+}
+
+inline @ slice_v128_low4 ( Slice u ) s i off → v128 {
+    ? | < off 0 > off - . s len 4 { ( __slice_word_panic off 4 . s len ) } {}
+    ^ ( nurl_v128_ldn # *u + # i . s data off 4 )
+}
+
+inline @ slice_v128_i16 ( Slice i16 ) s i idx → v128 {
+    ? | < idx 0 > idx - . s len 8 { ( __slice_word_panic idx 8 . s len ) } {}
+    ^ ( nurl_v128_ld # *u + # i . s data * 2 idx )
+}
+
+inline @ slice_v128_i32 ( Slice i32 ) s i idx → v128 {
+    ? | < idx 0 > idx - . s len 4 { ( __slice_word_panic idx 4 . s len ) } {}
+    ^ ( nurl_v128_ld # *u + # i . s data * 4 idx )
+}
+
+inline @ slice_put_v128 ( Slice u ) s i off v128 x → v {
+    ? | < off 0 > off - . s len 16 { ( __slice_word_panic off 16 . s len ) } {}
+    ( nurl_v128_st # *u + # i . s data off x )
+}
+
+inline @ slice_put_v128_low8 ( Slice u ) s i off v128 x → v {
+    ? | < off 0 > off - . s len 8 { ( __slice_word_panic off 8 . s len ) } {}
+    ( nurl_v128_stn # *u + # i . s data off 8 x )
+}
+
+inline @ slice_put_v128_low4 ( Slice u ) s i off v128 x → v {
+    ? | < off 0 > off - . s len 4 { ( __slice_word_panic off 4 . s len ) } {}
+    ( nurl_v128_stn # *u + # i . s data off 4 x )
+}
+
+inline @ slice_put_v128_i16 ( Slice i16 ) s i idx v128 x → v {
+    ? | < idx 0 > idx - . s len 8 { ( __slice_word_panic idx 8 . s len ) } {}
+    ( nurl_v128_st # *u + # i . s data * 2 idx x )
+}
+
+inline @ slice_put_v128_i32 ( Slice i32 ) s i idx v128 x → v {
+    ? | < idx 0 > idx - . s len 4 { ( __slice_word_panic idx 4 . s len ) } {}
+    ( nurl_v128_st # *u + # i . s data * 4 idx x )
+}
+
+// Four rows of a picture, a matrix or a batch at once: the registers at
+// `off`, `off + stride`, `off + 2 · stride` and `off + 3 · stride`, for one
+// bounds check. A stride below 0 does not fit, so the rows lie in order.
+: V128x4 { v128 a v128 b v128 c v128 d }
+
+@ __slice_rows_panic i off i stride i w i len → v {
+    ? < off 0 { ( __slice_index_panic off len ) } {}
+    ? < stride 0 { ( __slice_index_panic + off * 3 stride len ) } {}
+    ( __slice_index_panic - + + off * 3 stride w 1 len )
+}
+
+inline @ __slice_rows_fit i off i stride i w i len → b {
+    // stride ≤ len first, so that three of them are no overflow
+    ^ & & & >= off 0 >= stride 0 <= stride len <= off - - len w * 3 stride
+}
+
+inline @ slice_v128x4 ( Slice u ) s i off i stride → V128x4 {
+    ? ! ( __slice_rows_fit off stride 16 . s len ) { ( __slice_rows_panic off stride 16 . s len ) } {}
+    : i p + # i . s data off
+    ^ @ V128x4 { ( nurl_v128_ld # *u p ) ( nurl_v128_ld # *u + p stride ) ( nurl_v128_ld # *u + p * 2 stride ) ( nurl_v128_ld # *u + p * 3 stride ) }
+}
+
+inline @ slice_v128x4_low8 ( Slice u ) s i off i stride → V128x4 {
+    ? ! ( __slice_rows_fit off stride 8 . s len ) { ( __slice_rows_panic off stride 8 . s len ) } {}
+    : i p + # i . s data off
+    ^ @ V128x4 { ( nurl_v128_ldn # *u p 8 ) ( nurl_v128_ldn # *u + p stride 8 ) ( nurl_v128_ldn # *u + p * 2 stride 8 ) ( nurl_v128_ldn # *u + p * 3 stride 8 ) }
+}
+
+inline @ slice_v128x4_low4 ( Slice u ) s i off i stride → V128x4 {
+    ? ! ( __slice_rows_fit off stride 4 . s len ) { ( __slice_rows_panic off stride 4 . s len ) } {}
+    : i p + # i . s data off
+    ^ @ V128x4 { ( nurl_v128_ldn # *u p 4 ) ( nurl_v128_ldn # *u + p stride 4 ) ( nurl_v128_ldn # *u + p * 2 stride 4 ) ( nurl_v128_ldn # *u + p * 3 stride 4 ) }
+}
+
+inline @ slice_put_v128x4 ( Slice u ) s i off i stride V128x4 x → v {
+    ? ! ( __slice_rows_fit off stride 16 . s len ) { ( __slice_rows_panic off stride 16 . s len ) } {}
+    : i p + # i . s data off
+    ( nurl_v128_st # *u p . x a )
+    ( nurl_v128_st # *u + p stride . x b )
+    ( nurl_v128_st # *u + p * 2 stride . x c )
+    ( nurl_v128_st # *u + p * 3 stride . x d )
+}
+
+inline @ slice_put_v128x4_low8 ( Slice u ) s i off i stride V128x4 x → v {
+    ? ! ( __slice_rows_fit off stride 8 . s len ) { ( __slice_rows_panic off stride 8 . s len ) } {}
+    : i p + # i . s data off
+    ( nurl_v128_stn # *u p 8 . x a )
+    ( nurl_v128_stn # *u + p stride 8 . x b )
+    ( nurl_v128_stn # *u + p * 2 stride 8 . x c )
+    ( nurl_v128_stn # *u + p * 3 stride 8 . x d )
+}
+
+inline @ slice_put_v128x4_low4 ( Slice u ) s i off i stride V128x4 x → v {
+    ? ! ( __slice_rows_fit off stride 4 . s len ) { ( __slice_rows_panic off stride 4 . s len ) } {}
+    : i p + # i . s data off
+    ( nurl_v128_stn # *u p 4 . x a )
+    ( nurl_v128_stn # *u + p stride 4 . x b )
+    ( nurl_v128_stn # *u + p * 2 stride 4 . x c )
+    ( nurl_v128_stn # *u + p * 3 stride 4 . x d )
+}
+
 // First / last element — convenience wrappers, same None-on-empty
 // semantics as `slice_get`.
 @ slice_first [A] ( Slice A ) s → ?A {

@@ -1,20 +1,15 @@
 # Commodore 64 emulator — in pure NURL
 
 A MOS 6510 (Commodore 64) emulator written in NURL, built the same way as
-the [Game Boy emulator](../gameboy) next door: a single engine in
-`core.nu` shared by a native CLI and (later) a WebAssembly browser
-front-end, with state held as module globals and every value kept masked
-to its width. The CPU core is validated against [Klaus Dormann's 6502
-functional test][klaus] — the canonical correctness oracle for 6502
-emulation, the C64 analogue of Blargg's `cpu_instrs`.
+the [Game Boy emulator](../gameboy): one engine in
+`core.nu`, shared by a native CLI and a WebAssembly browser front-end.
 
-## Status
+## What it does
 
-**CPU: passes Klaus Dormann's `6502_functional_test`.** The full
-documented 6510/6502 instruction set — every addressing mode, exact
+**CPU: passes [Klaus Dormann's `6502_functional_test`][klaus].** It has the
+full documented 6510/6502 instruction set: every addressing mode, exact
 N/V/Z/C flag semantics, the NMOS **decimal-mode** ADC/SBC, the JMP
-(`$nnnn`) page-wrap bug, BRK/RTI, and all branches — is implemented and
-externally verified:
+(`$nnnn`) page-wrap bug, BRK/RTI, and all branches:
 
 ```
 PASS — reached success trap at $3469 after 30646177 instructions
@@ -22,8 +17,7 @@ PASS — reached success trap at $3469 after 30646177 instructions
 
 The functional test is a 64 KiB memory image whose entry is `$0400`; each
 pass/fail point is a `JMP *` self-loop ("trap"). The runner single-steps
-until the PC stops advancing and reports the trap address — so the CPU is
-validated **headlessly**. `$3469` is the success trap for the standard build.
+until the PC stops advancing and reports the trap address. `$3469` is the success trap for the standard build.
 
 **Machine: boots to the BASIC `READY.` prompt.** With the stock KERNAL /
 BASIC / CHARGEN ROMs loaded, the emulator does the full power-on sequence
@@ -39,8 +33,7 @@ READY.
 This exercises the **PLA banking** (`$0001` CPU port → KERNAL/BASIC/CHARGEN
 + I/O), **CIA1** (the Timer-A jiffy IRQ that drives the cursor + keyboard
 scan, and the keyboard matrix itself), the CPU **IRQ dispatch**, and a
-**VIC-II** standard-text-mode renderer. In the browser build you can type
-BASIC straight away (`PRINT 3` ⏎ → `3`).
+**VIC-II** text renderer.
 
 ## Build & run
 
@@ -102,7 +95,7 @@ prompts for them if they aren't served.
   enables it the CPU vectors through `$FFFE` (→ the program's `$0314`
   handler). Because a program can change `$D020`/`$D021` mid-frame, the
   renderer snapshots the border + background colour **per scanline**, so
-  raster splits and colour bars actually appear. Sprites and character
+  raster splits and colour bars appear. Sprites and character
   cells are still rasterised once per frame from the final VRAM state.
 * **Hardware sprites.** All 8 sprites: 9-bit X, hi-res and multicolour
   data, per-sprite colour, X/Y expansion, drawn 7→0 so sprite 0 wins.
@@ -133,8 +126,7 @@ prompts for them if they aren't served.
   and `LOAD"$",8` synthesises the classic directory BASIC program. Dropping
   a `.d64` auto-runs its first program.
 * **Exact integer semantics.** Every value is masked to its width
-  (`& 0xFF` / `& 0xFFFF`) and every flag is computed explicitly — the
-  discipline Klaus's test checks. `op_adc` / `op_sbc` implement the full
+  (`& 0xFF` / `& 0xFFFF`) and every flag is computed explicitly `op_adc` / `op_sbc` implement the full
   NMOS decimal-mode algorithm (the decimal correction sets A and C while
   N and V come from the signed intermediate and Z from the binary sum).
 * **The JMP indirect bug.** `($nnnn)` fetches its high byte from the same
@@ -144,8 +136,7 @@ prompts for them if they aren't served.
 ## WebAssembly browser demo
 
 The emulator also runs in the browser, wired into the playground at
-**`/c64demo`** (link in the playground header). The engine lives in
-`core.nu`; two front-ends share it:
+**`/c64demo`**. Two front-ends share `core.nu`:
 
 * **`c64.nu`** — the native CLI above.
 * **`c64_wasm.nu`** — a `wasm32-wasi` build that renders the 384×272
@@ -157,8 +148,7 @@ The emulator also runs in the browser, wired into the playground at
 
 `c64_wasm_full.nu` is `core.nu` + `c64_wasm.nu` concatenated into one file
 (the API's `/build_wasm` compiles a single source). Run `./genwasm.sh`
-after editing either part, then build **at -O2** (same shadow-stack reason
-as the Game Boy demo):
+after editing either part, then build **at -O2**:
 
 ```sh
 ./examples/c64/genwasm.sh
@@ -167,22 +157,10 @@ curl -s localhost:8000/build_wasm -H 'content-type: application/json' \
   | python3 -c 'import sys,json,base64;open("nurlapi/static/c64.wasm","wb").write(base64.b64decode(json.load(sys.stdin)["wasm_base64"]))'
 ```
 
-## Roadmap
+## What it does not emulate
 
-- [x] 6510 CPU + flags + decimal mode + indirect-JMP bug → `6502_functional_test` PASS
-- [x] PLA banking (`$0001` port) + KERNAL/BASIC/CHARGEN mapping + CIA1 timer IRQ + keyboard + VIC-II text → **boots to `READY.`**, type BASIC
-- [x] WebAssembly build + `/c64demo` browser page (canvas + keyboard)
-- [x] `.prg` load + autostart (RUN for `$0801`, else SYS) — drag a `.prg` onto the screen
-- [x] VIC-II hardware sprites (hi-res + multicolour + X/Y expand) + raster-compare IRQ + per-scanline border/background → raster splits & colour bars (try the built-in demo)
-- [x] VIC-II bitmap mode (hi-res 320×200 + multicolour 160×200), multicolour text, and sprite-to-background priority
-- [x] SID (6581): 3 voices, tri/saw/pulse/noise, ADSR envelopes → 48 kHz Web Audio (the built-in demo plays an arpeggio)
-- [x] SID multimode filter (LP / BP / HP + resonance, per-voice routing) — the demo runs its saw lead through a resonant low-pass
-- [x] `.d64` virtual drive 8 — `LOAD"*",8,1` / `LOAD"NAME",8` / `LOAD"$",8` via a KERNAL trap; drag a `.d64` onto the screen to auto-run its first program
-- [x] Sprite collision detection — sprite-to-sprite ($D01E) and sprite-to-background ($D01F) latches + their raster IRQ sources
-- [x] CIA2 (timers A/B + interrupt control) wired to the /NMI line, plus the RESTORE key → RUN/STOP+RESTORE warm-resets the machine
-- [x] SID oscillator interaction — hard sync ($D404 bit1) and ring modulation ($D404 bit2), wired voice→voice as the chip does
-- [ ] The 6581 cutoff-curve table, ADSR delay bug
-- [ ] Badlines / cycle-exact VIC timing
-- [ ] `.d64` writing / SAVE, REU / cartridge support
+- the 6581 cutoff-curve table and the ADSR delay bug;
+- badlines and cycle-exact VIC timing;
+- writing to a `.d64` (SAVE), the REU and cartridges.
 
 [klaus]: https://github.com/Klaus2m5/6502_65C02_functional_tests

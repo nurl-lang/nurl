@@ -118,6 +118,19 @@ WEBDOCS_PAGES = [
     "webdocs/content/docs/cheat-sheet.mdx",
     "webdocs/content/docs/formatting.mdx",
     "webdocs/content/docs/next-steps.mdx",
+    "webdocs/content/docs/formal-verification.mdx",
+    "webdocs/content/docs/standard-library.mdx",
+    "webdocs/content/docs/networking.mdx",
+    "webdocs/content/docs/cryptography.mdx",
+    "webdocs/content/docs/distributed-computing.mdx",
+    "webdocs/content/docs/editor-and-tooling.mdx",
+    "webdocs/content/docs/testing-and-benchmarking.mdx",
+    "webdocs/content/docs/platforms.mdx",
+    "webdocs/content/docs/embedded-targets.mdx",
+    "webdocs/content/docs/playground-ai.mdx",
+    "webdocs/content/docs/graphics.mdx",
+    "webdocs/content/docs/contribute.mdx",
+    "webdocs/content/docs/changelog-and-roadmap.mdx",
 ]
 
 FENCE_OPEN = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")

@@ -1,46 +1,90 @@
 ---
 title: Testing and benchmarking
-description: nurlpkg test/bench for your own package, and how the compiler's own suite works.
+description: Test and benchmark your own package, and how NURL itself is tested.
 icon: TestTube
 ---
 
 ## Testing your own package
 
-`nurlpkg test` compiles and runs every `.nu` file under `tests/` in your
-package:
+`nurlpkg test` compiles and runs every `.nu` file under `tests/`. A test is an ordinary program: exit status 0 passes, anything else fails. There is no test framework to import.
 
-```
-your-package/
+```text
+words/
 ├── nurl.toml
 ├── src/
+│   └── words.nu
 └── tests/
-    └── basic.nu
+    └── words_test.nu
 ```
 
-A test file is an ordinary NURL program. The pass/fail signal is the
-process exit code. Exit code 0 means pass. A non-zero exit code means
-fail. This is the same convention `main` already uses. There is no
-separate assertion framework to import for a simple check. Use `panic` on
-a failed condition. Or use `opt_expect` / `res_expect` from
-[Error handling](./error-handling) on the value you check.
+`src/words.nu`, the code under test:
 
-```bash
-nurlpkg test
+```nurl title="src/words.nu"
+$ `stdlib/core/slice.nu`
+
+@ word_count s text → i {
+    : ( Slice u ) bytes ( slice_of_str text )
+    : ~ i words 0
+    : ~ b in_word F
+    : ~ i k 0
+    ~ < k ( slice_len [u] bytes ) {
+        : b space == ( slice_byte bytes k ) 32
+        ? & ! space ! in_word { = words + words 1 } {}
+        = in_word ! space
+        = k + k 1
+    }
+    ^ words
+}
 ```
+
+`tests/words_test.nu`, a complete test. It imports the module by its path from the package root, and `main` returns the number of failed checks:
+
+```nurl title="tests/words_test.nu" ignore="imports src/words.nu, which exists only in the reader's package"
+$ `src/words.nu`
+
+// 0 when `text` has `want` words, else 1 and a message.
+@ check s text i want → i {
+    ? == ( word_count text ) want { ^ 0 } {}
+    ( nurl_eprint `wrong word count: ` )
+    ( nurl_eprintln text )
+    ^ 1
+}
+
+@ main → i {
+    ^ + ( check `` 0 ) ( check `two  words` 2 )
+}
+```
+
+`nurlpkg test` first installs the package's dependencies, then prints a line for each test:
+
+```text
+installing 0 direct dependencies into deps/
+words 0.1.0: dependencies installed
+  PASS words_test
+
+PASS 1 · FAIL 0
+```
+
+When a test fails, what it wrote to standard error follows, and `nurlpkg test` exits with status 1. With the second check changed to expect 3:
+
+```text
+  FAIL words_test (nonzero exit)
+wrong word count: two  words
+
+PASS 0 · FAIL 1
+```
+
+- A panic fails a test too: `panic`, `opt_expect` and `res_expect` ([Error handling](./error-handling.mdx#panics)) print their message and a stack trace.
+- When a file `tests/outputs/<name>.txt` exists, what the test `<name>` prints must equal it; a difference is reported as `output mismatch`.
+- `nurlpkg test tests/words_test.nu` runs one test.
+- `nurlpkg test --sim` runs each test under many thread schedules and seeds, and prints the seed that repeats a failure ([`docs/TOOLING.md`](https://github.com/nurl-lang/nurl/blob/main/docs/TOOLING.md#nurlpkg-test---sim-the-same-tests-under-many-schedules); Linux x86_64).
 
 ## Benchmarking your own package
 
-`nurlpkg bench` compiles and runs every `.nu` file under `benches/`. It
-streams each program's own output. Unlike `test`, there is no pass/fail
-golden. Wall time is machine-dependent. A bench only "fails" if it does
-not compile. It also fails if it exits non-zero.
+`nurlpkg bench` compiles and runs every `.nu` file under `benches/` and shows what each prints. A benchmark fails only when it does not compile or exits with a non-zero status. [`stdlib/std/bench.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/bench.nu) measures a closure:
 
-Write a benchmark with
-[`stdlib/std/bench.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/bench.nu),
-a micro-benchmark harness that reports nanoseconds per operation and
-allocations per operation:
-
-```nu
+```nurl title="benches/push.nu"
+$ `stdlib/core/vec.nu`
 $ `stdlib/std/bench.nu`
 
 @ main → i {
@@ -53,68 +97,48 @@ $ `stdlib/std/bench.nu`
 }
 ```
 
-`bench_auto` auto-scales the iteration count. It runs until a timed run
-clears about 50ms. This gives a stable reading on cheap operations.
-`bench_run` takes an explicit iteration count instead. Each run does a
-short untimed warmup first. Then it measures wall time from the monotonic
-clock. It also measures allocations from the runtime's allocation counter.
-Both measurements exclude the warmup.
+```text
+── push
+vec_push: 31 ns/op  (1679805 iters, 2 allocs/op)
 
-```bash
-nurlpkg bench
+ran 1 · failed 0
 ```
+
+`bench_auto` raises the number of iterations until a run takes about 50 ms. `bench_run name iterations body` takes the number instead. Each run starts with a short warm-up that is not counted.
 
 ## How the compiler's own test suite works
 
-The compiler's regression suite
-([`compiler/tests/`](https://github.com/nurl-lang/nurl/tree/main/compiler/tests))
-follows the same "a test is a `.nu` program" idea, but at a larger scale.
-Know this if you contribute to NURL itself.
+This matters when you work on NURL itself. Every `.nu` file in [`compiler/tests/`](https://github.com/nurl-lang/nurl/tree/main/compiler/tests) is a test. The runner compiles, links and runs it and compares the outcome with a golden file, `outputs/<name>.txt`. The run passes when every test matches, no golden is missing and none is left over.
 
-Every `.nu` file in that directory is a test. The runner compiles it. It
-links it. It runs it. It compares the outcome against a **golden file**
-in `outputs/<name>.txt`. The golden file holds the exit code and captured
-stdout/stderr. A run is green only when every test matches its golden. No
-goldens can be missing. No goldens can be orphaned.
+The start of a test's name says what is expected:
 
-The test's expected outcome is read from its filename:
-
-| Prefix | Expected outcome |
+| Name | Expected outcome |
 |---|---|
-| *(none)* | compiles, links, runs — golden records exit code and output |
-| `should_fail_*` | compilation fails |
-| `borrow_*` | the borrow checker rejects it; the diagnostic is baselined |
-| `should_warn_*` | compiles, but the warning text is baselined |
-| `*_mod` / `*_helper` / `*_lib` | not a test — a module imported by another test |
-| `http_*` / `net_*` | network-dependent, skipped unless explicitly enabled |
+| `diag_*`, `borrow_*` | the compiler rejects it; the golden holds the diagnostics |
+| `should_fail_*` | the compiler rejects it; the golden does not hold the message |
+| `should_warn_*` | it compiles; the golden also holds the warnings |
+| `lint_*` | it is compiled, not run |
+| anything else | it compiles and runs; the golden holds the exit code and the output |
+
+A file that begins with a `// fixture: module` comment is not a test; other tests import it. A `// requires:` comment names what a test needs from the machine, such as a tool, and the test is skipped without it.
 
 ```bash
-./build.sh                      # builds nurlc, then runs the suite
-./compiler/tests/run_tests.sh   # just the suite
-
-./compiler/tests/run_tests.sh --update              # rewrite all goldens
-./compiler/tests/run_tests.sh --update vec_basic     # just one
+./build.sh                                          # build the compiler, then run the suite
+./compiler/tests/run_tests.sh                       # the suite alone
+./compiler/tests/run_tests.sh vec_basic             # one test
+./compiler/tests/run_tests.sh --update my_feature   # write the golden of a new test
 ```
 
-Add a test: put `my_feature.nu` into the directory. Run `--update
-my_feature` to mint its golden. Commit both files together. Tests run in
-parallel. Each runs in its own scratch directory. Keep tests free of
-wall-clock, randomness, and network dependence. Exceptions must be
-explicitly gated.
-
-`compiler/tests/run_san_tests.sh` re-runs the corpus under
-AddressSanitizer, UBSan and LeakSanitizer: every test must be free of
-memory errors, undefined behavior and leaks. It
-has its own pass/fail logic. This logic is separate from the goldens.
+Commit a test and its golden together. Tests run in parallel, so a test must not depend on the clock, on random numbers or on the network. `compiler/tests/run_san_tests.sh` runs the corpus under AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer.
 
 ## Soundness hole probes and mechanized Lean 4 proof
 
-Two additional gates guard memory safety:
+Two more checks guard memory safety:
 
-- **Soundness hole regression suite (`tools/fuzz/holes/check.sh`)** — runs every adversarial probe in `tools/fuzz/holes/`, covering historical ownership, borrow-checking, view-lifetime, closure-capture, and concurrency edge cases. Negative probes must be rejected at compile time; positive probes must compile and run clean under ASan + LSan.
-- **Mechanized Lean 4 soundness proof (`formal/`)** — `cd formal && ./check.sh` checks the machine-verified proof (`A1.memory_safe`, `A2.memory_safe`, `A2.no_leak_end`, `A3.claim_full`, `A3.claim_made_full`; no `sorry`, only Lean's standard axioms) that well-typed, borrow-checked NURL programs — structs, enums, closures, trait objects, panics, and concurrent threads (`Send` / `Sync`, `Arc`, `Locked`, `RwLocked`, `Atomic`, channels) included — neither use-after-free, double-free, leak owned allocations, nor data-race.
+- `tools/fuzz/holes/check.sh` compiles the probes in [`tools/fuzz/holes/`](https://github.com/nurl-lang/nurl/tree/main/tools/fuzz/holes): programs that would be unsafe if the compiler accepted them, which it must refuse, and safe neighbours, which must run clean under the sanitizers.
+- `formal/check.sh` checks the Lean 4 proof of the ownership rules; see [Formal verification](./formal-verification.mdx).
 
 ## Next
 
-- [Common pitfalls](./common-pitfalls)
-- [Editor and tooling](./editor-and-tooling) — the rest of `nurlpkg`'s subcommands.
+- [Common pitfalls](./common-pitfalls.mdx)
+- [Editor and tooling](./editor-and-tooling.mdx) — the rest of `nurlpkg`.

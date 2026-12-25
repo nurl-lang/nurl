@@ -125,7 +125,7 @@ $ `mcp.nu`
         ? ( file_exists ( string_data v ) ) { ^ v } {}
     } {
     }
-    : !String IoErr exe ( fs_readlink `/proc/self/exe` )
+    : !String IoErr exe ( env_exe_path )
     ?? exe {
         T ep → {
             : String bindir ( path_dirname ( string_data ep ) )

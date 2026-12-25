@@ -5,7 +5,7 @@ import { Bot, Code2, Cpu, GitBranch, Rocket, ShieldCheck } from 'lucide-react';
 import { registryUrl, repoUrl, siteUrl } from './shared';
 
 export const tagline =
-  'A compiled language without a virtual machine, garbage collector, or interpreter — designed as a target for LLM code generation, with deterministic builds, native LLVM performance, and an optional Lean 4 certificate for the program you build.';
+  'A compiled language without a virtual machine, garbage collector, or interpreter — designed as a target for LLM code generation, with a deterministic compiler, native code through LLVM, and an optional Lean 4 certificate of a program’s memory safety.';
 
 export const addExample = `@ add i a i b → i { ^ + a b }
 
@@ -34,7 +34,7 @@ export const features = [
   {
     icon: ShieldCheck,
     title: 'Single-owner memory',
-    description: 'Values auto-drop at scope exit. Borrow checking, an explicit unsafe/raw boundary, and a mechanized Lean 4 proof (formal/) guarantee memory safety.',
+    description: 'Values are released at scope exit. The compiler rejects use after move, dangling views and data races; raw memory needs an unsafe function. The ownership rules are proven sound in Lean 4 (formal/).',
   },
   {
     icon: GitBranch,
@@ -44,7 +44,7 @@ export const features = [
   {
     icon: Cpu,
     title: 'LLVM-backed',
-    description: 'One LLVM pipeline targets desktops, servers, WebAssembly, RISC-V, and embedded systems.',
+    description: 'One code generator serves desktops, servers, WebAssembly, RISC-V, and embedded systems.',
   },
   {
     icon: Rocket,
@@ -61,12 +61,12 @@ export const projects = [
   },
   {
     title: 'A Game Boy emulator',
-    description: 'A complete DMG emulator compiled to WebAssembly for the browser.',
+    description: 'A Game Boy (DMG) emulator, compiled to WebAssembly for the browser.',
     href: 'https://play.nurl-lang.org/gameboydemo',
   },
   {
     title: 'The playground backend',
-    description: 'NURL serves the playground, build service, MCP endpoint, and package registry.',
+    description: 'The server of the playground, the build service, and the MCP endpoint.',
     href: `${repoUrl}/tree/main/nurlapi`,
   },
   {
@@ -123,7 +123,7 @@ nurl --certify prog.nu prog
 nurl verify prog.cert --binary prog`;
 
 export const certifyLead =
-  'NURL’s compiler can hand you a proof along with the binary. `nurl --certify` builds the program as usual, then writes a certificate: Lean 4 theorems about this one program, checked by the Lean kernel against the mechanized memory model in formal/. It does not ask to be trusted — `nurl verify` checks it again, and every assumption it rests on is a row of its trust ledger.';
+  'NURL’s compiler can hand you a proof along with the binary. `nurl --certify` builds the program as usual, then writes a certificate: Lean 4 theorems about this one program’s term in the memory model of formal/, checked by the Lean kernel. `nurl verify` checks it again, and every assumption it rests on — such as the translation of the program, LLVM and the linker — is a row of its trust ledger.';
 
 export const certifyClaims = [
   {
@@ -134,7 +134,7 @@ export const certifyClaims = [
   {
     id: 'M.leak',
     title: 'No leaks',
-    description: 'A run that finishes has released every allocation, and every counted block: Arcs, locks, atomics, channels.',
+    description: 'A run that finishes has released every allocation and every counted block (Arcs, locks, atomics, channels), except what the program’s globals hold.',
   },
   {
     id: 'M.race',

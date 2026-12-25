@@ -98,13 +98,14 @@ The calculus has owned `Vec` trees (a `String` is a `Vec` of bytes),
 moves and drop flags, `sink`, `inout` with a bound on what the callee may
 do, borrows and views, reallocation, element drop, reassignment and
 release, and calls checked against function summaries. It leaves out
-structs, enums, closures, panics and threads, which A2 and A3 add.
+structs, enums, closures, the unwinding of a panic, `recover` and threads,
+which A2 and A3 add.
 
 ## Phase A2: the single-threaded language
 
 | Theorem | File | Says |
 |---|---|---|
-| `A2.soundness` | `A2/Soundness.lean` | from a typed configuration that satisfies the invariant, no reachable configuration is stuck |
+| `A2.soundness` | `A2/Soundness.lean` | from a typed configuration that satisfies the invariant (`Inv`, and `MemCodes`, `Closed` and `HZ`), no reachable configuration is stuck |
 | `A2.memory_safe` | `A2/Soundness.lean` | from the empty store, no reachable configuration is stuck |
 | `A2.no_leak_end` | `A2/Soundness.lean` | a run that ends normally leaves no address allocated and no counted block: `(∀ i, m'.alloc i = false) ∧ ∀ k, m'.blk k = none` |
 | `A2.no_leak_panic` | `A2/Soundness.lean` | the same for a run that ends in a panic no frame catches |
@@ -207,11 +208,11 @@ A2 refuses these programs, which nurlc accepts and runs:
 | Theorem | File | Says |
 |---|---|---|
 | `A3.claim_full` | `A3/ClaimFull.lean` | `A3.ClaimFull`, below |
-| `A3.claim_made_full` | `A3/ClaimFull.lean` | the same from the program's global declarations: each global's `make` runs before `main` and is safe, race-free and adequate for cells, and what the makes leave satisfies `GlobsOK`; no read of a global panics |
+| `A3.claim_made_full` | `A3/ClaimFull.lean` | the same from the program's global declarations: each global's `make`, run before `main`, is safe, race-free and adequate for cells; from every start the makes can leave, the conclusions of `ClaimFull` hold and no read of a global panics |
 | `A3.claim`, `A3.claim_made` | `A3/Claim.lean`, `A3/Make.lean` | the two without `CellAdequate` |
 | `A3.reach_progress` | `A3/Reap.lean` | every thread of a reachable configuration is finished, waits, panics with no frame of its own to catch it, or takes a step of the configuration |
 | `A3.reach_lock_excl` | `A3/LockExcl.lean` | at most one check-out frame of a lock block is out at a time |
-| `A3.Step.adequate`, `A3.Step.writes`, `A3.Step.node_writes`, `A3.Step.rep` | `A3/Adequacy.lean`, `A3/NodeWrite.lean`, `A3/PayRead.lean` | the footprint a race is defined by is the step's: a step reads and writes the store only where its footprint (`A3.Touch`, `A3.BTouch`) says, at fresh addresses, or in a lock block's payload under the runtime's mutex |
+| `A3.Step.adequate`, `A3.Step.writes`, `A3.Step.node_writes`, `A3.Step.rep` | `A3/Adequacy.lean`, `A3/NodeWrite.lean`, `A3/PayRead.lean` | the footprint a race is defined by is the step's: a step reads and writes the store only where its footprint (`A3.Touch`, `A3.BTouch`) says, at fresh addresses, or in a lock block's payload under the runtime's mutex; premise: the thread's borrows hold no address (`BorFree`) |
 
 ```lean
 def ClaimFull : Prop :=
@@ -227,9 +228,10 @@ integer and takes only `sink` parameters of types that hold no views and
 no destructor values (`A3.SpawnOK`); the start's globals have
 self-synchronising types, satisfy A2's invariant, reach every block, and
 keep lock and cell shares apart (`A3.GlobsOK`). `A3.claim_made_full`
-derives `GlobsOK` from the declarations (`A3.DeclsOK`: each `make` takes no
-parameter and returns an owned value of a self-synchronising type) and
-asks that every function read each global at its declared type.
+derives `GlobsOK` (`A3.make_ok`) from the declarations (`A3.DeclsOK`: each
+`make` takes no parameter and returns an owned value of a
+self-synchronising type) and asks that every function and the entry
+statement read each global at its declared type.
 
 Conclusions: no thread of a reachable configuration is stuck
 (`A3.MemorySafe`); no reachable configuration has a race (`A3.RaceFree`),
@@ -248,8 +250,9 @@ channels (A3.4); library handles whose copies are one state, under the
 crossing check (`SendCheck`, as `mem_send_check`), and closures and trait
 objects that cross threads by class (A3.5); module globals set by their
 `make` before `main` (A3.6). The thread that drops the last share of an
-`Arc`, `Locked` or channel of destructor values runs the destructors
-(`A3.TStep.last_drop_reaps`). A fiber is a thread of the model; which
+`Arc`, `Locked` or channel of destructor values takes the payload over into
+a fresh binding of its own (`A3.TStep.last_drop_reaps`), whose destructor
+frame runs the destructors. A fiber is a thread of the model; which
 thread steps is not modelled.
 
 **Scalar globals and relaxed atomics.** The runtime reads and writes a
@@ -263,7 +266,7 @@ words.
 
 ### Outside A3
 
-- `Cond`, `Semaphore` (other than as globals), `ArcWeak`'s downgrade and
+- `Cond`, `Semaphore`, `ArcWeak`'s downgrade and
   upgrade, `PFile`, and fibers' `yield` / `fiber_join` have no rule;
   `nurl --certify` answers `unsupported` for a program that uses one;
 - deadlock freedom, and that a waiting `chan_recv` is woken;
@@ -334,12 +337,12 @@ a certificate that uses it.
 
 | Theorem | File | Hypothesis | Gives |
 |---|---|---|---|
-| `C.checked_program_safe` | `C/Prog.lean` | the checker accepts an A1 program's certificates | `A1.memory_safe` for it |
-| `C.checked_program_safe2` | `C/A2Prog.lean` | the checker accepts an A2 program | `A2.memory_safe` for it |
-| `C.checked_claim_made_full` | `C/A3Prog.lean` | the checker accepts the program, its spawned functions and its globals | `A3.claim_made_full` for it |
+| `C.checked_program_safe` | `C/Prog.lean` | the checker accepts an A1 program's certificates; the entry is source syntax over variables below `nv` | `A1.memory_safe` for it |
+| `C.checked_program_safe2` | `C/A2Prog.lean` | the checker accepts an A2 program and the code it names; the entry as above | `A2.memory_safe` for it |
+| `C.checked_claim_made_full` | `C/A3Prog.lean` | the checker accepts the program, its spawned functions and its globals; the entry as above | `A3.claim_made_full` for it |
 | `C.cert_safe`, `C.cert_leak_end`, `C.cert_leak_panic` | `C/Cert.lean` | `C.certOK2B P s nv = true` | `M.safe`, `M.leak`: no run from `emptyMem nv` gets stuck; a run that ends, normally or by an uncaught panic, leaves nothing allocated |
 | `C.cert3_safe`, `C.cert3_race`, `C.cert3_leak` | `C/Cert3.lean` | `C.certOK3B P sp s nv = true` (spawned functions listed in `sp`, no module global) | `M.safe`, `M.race`, `M.leak` on every interleaving |
-| `C.cert_safe_cond`, `C.cert3_safe_cond` and their leak and race forms | `C/Complete.lean`, `C/Complete3.lean` | `C.certOK2BA` / `C.certOK3BA` on a program with assumed functions | the claims for every completion (`C.Completes`) whose assumed functions are well-typed (`C.AssumedOK`) |
+| `C.cert_safe_cond`, `C.cert3_safe_cond` and their leak and race forms | `C/Complete.lean`, `C/Complete3.lean` | `C.certOK2BA` / `C.certOK3BA` on a program with assumed functions | the claims for every completion (`C.Completes`) whose assumed functions are well-typed (`C.AssumedOK`; with threads `C.AssumedOK3`, which also has them read no module global) |
 
 The checker decides A2's typing (`checkA2`), function checks and program
 checks, each decider proven sound. A certificate bundle states the claims
@@ -355,7 +358,7 @@ Hypotheses and limits:
 - The claims are about the runs of a call of `main` from the empty store,
   or, for a program with module globals set at start by a function, about
   the run of each such function in the binary's order (`A3.Made`) and the
-  runs of `main` from every start they can leave (`C.ClaimG`, AGORA-1639).
+  runs of `main` from every start they can leave (`C.ClaimG`).
   Its leak claim leaves what the globals reach (`A3.NoLeak`), which the
   binary never releases either. A function that makes a global runs on one
   thread: the verdict asks it of the term (`C.makesOKB`), and nurl-cert of
@@ -395,8 +398,10 @@ time (`D.Tie.tie_dropSlot`, `D.Tie.tie_exit_scopes`,
 records per function which link holds (`proved-path-model`, `validated`,
 `unsupported`; `docs/dev/CERTIFICATE.md`).
 
-Hypotheses of `D.Tie.FnEmb.Holds.sim`: the program's typing (`ProgOK`), an
-A2 invariant of the run, and the relation at the call's entry.
+Hypotheses of `D.Tie.FnEmb.Holds.sim`: the record's check and the checks of
+its graphs and slot maps, which the certificate holds; and, which it does
+not, the program's typing (`ProgOK`), an invariant of the run that every
+step keeps, and the relation at the call's entry.
 
 Leaves out:
 
@@ -422,8 +427,8 @@ Leaves out:
 
 | Name | File | Says |
 |---|---|---|
-| `F.run_ok_steps`, `F.run_panic_steps` | `F/Eval.lean` | a run the evaluator `F.run` computes to a store or a panic is a run of `A2.Steps` of the erased statement to the same store or panic |
-| `F.run_no_leak`, `F.run_panic_no_leak` | `F/Safe.lean` | so A2's leak theorems hold of it |
+| `F.run_ok_steps`, `F.run_panic_steps` | `F/Eval.lean` | a run the evaluator `F.run` computes from a store of this phase (`F.Good`) to a store or a panic is a run of `A2.Steps` of the erased statement to the same store, or to the panic with that store after A2's last sweep |
+| `F.run_no_leak`, `F.run_panic_no_leak` | `F/Safe.lean` | so A2's leak theorems hold of it, for a program A2 types, from the empty store |
 | `F.VExpr.eval_sound`, `F.VRhs.eval_sound` | `F/Expr.lean`, `F/Rhs.lean` | every value the evaluator computes is one A2 allows |
 | `F.BinOp.run`, `F.UnOp.run` | `F/Ops.lean` | the integer operators of `docs/spec.md` §6.1 over `BitVec`: wrapping `+ - *`; division, remainder and shifts that panic where §6.1 says |
 

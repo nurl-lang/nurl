@@ -585,7 +585,7 @@ Usage: nurlpkg login   (paste the token from the registry; kept in ~/.nurl/crede
     // absolute-ish output path from the build cwd (the package dir): the
     // caller's name/--out is relative to WHERE THEY RAN nurlpkg
     : ~ String absout ( string_new )
-    ? == ( nurl_str_get ( string_data binout ) 0 ) 47 { ( string_push_str absout ( string_data binout ) ) } {
+    ? ( path_is_absolute ( string_data binout ) ) { ( string_push_str absout ( string_data binout ) ) } {
         ?? ( env_cwd ) {
             T c → {
                 ( string_push_str absout ( string_data c ) )

@@ -29,7 +29,8 @@ def dependencies(where, names):
     from beside it or as `nurlpkg install` left them."""
     (where / "deps").mkdir()
     for name in names:
-        beside, own = PACKAGE.parent / name, PACKAGE / "deps" / name
+        # (The one package whose directory is not called as it is.)
+        beside, own = PACKAGE.parent / {"grpc": "gRPC"}.get(name, name), PACKAGE / "deps" / name
         (where / "deps" / name).symlink_to(PACKAGE if name == "otel" else beside if beside.exists() else own)
 
 

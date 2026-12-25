@@ -38,8 +38,7 @@ separated by whitespace.
 Whitespace is one or more of space, tab, CR, LF. Whitespace is not
 significant except as a token separator. A `-` followed *immediately*
 by a digit (no whitespace in between) lexes as the start of a negative
-numeric literal; `-` with surrounding whitespace lexes as the binary
-minus operator (§6.1).
+numeric literal; any other `-` is the binary minus operator (§6.1).
 
 Comments start with `//` and run to end of line. There are no block
 comments.
@@ -57,21 +56,23 @@ outer::inner::leaf   →   single IDENT `outer__inner__leaf`
 ```
 
 `::` is purely a lexer glue for identifier chains and produces no token
-on its own. The merge applies only to identifiers — type keywords,
-boolean literals, and the `Z` sizeof keyword do not participate.
+on its own. The merge is by spelling: a part may be a type keyword or a
+reserved word (`i::x` is the identifier `i__x`).
 
 ### 2.4 Keywords
 
 #### 2.4.1 Reserved identifiers
 
-The following identifiers are classified by the lexer and MUST NOT be
-used as variable, parameter, field, or function names:
+The following identifiers are classified by the lexer. None may be a
+variable, parameter, field, or function name except the type keywords,
+which may be one where a type stands before the name (`: i i 3`, a
+parameter, a field) or after `@`; `: i 5` reads `i` as the type.
 
 | Token | Identifiers | Use |
 |---|---|---|
 | `TT_TYPE_KW` | `i u f b s v` | single-char type keywords |
 | `TT_TYPE_KW` | `i8 i16 i32 i64` | signed fixed-width integers |
-| `TT_TYPE_KW` | `u16 u32 u64` | unsigned fixed-width integers |
+| `TT_TYPE_KW` | `u8 u16 u32 u64` | unsigned fixed-width integers (`u8` is `u`) |
 | `TT_TYPE_KW` | `f32` | 32-bit float |
 | `TT_TYPE_KW` | `v128` | 128-bit SIMD vector (§4.1b) |
 | `TT_TYPE_KW` | `v256` | 256-bit SIMD vector (§4.1c) |
@@ -113,8 +114,8 @@ and remain valid identifier characters elsewhere:
 followed by one or more of `0-9 a-f A-F`, or binary `0b` / `0B` followed
 by one or more of `0 1`. The leading `-` is part of a decimal literal only
 when no whitespace separates it from the first digit; a hexadecimal or
-binary literal takes no sign (`- 0 0x10`). A hexadecimal or binary value
-wraps modulo 2⁶⁴ (`0xFFFFFFFFFFFFFFFF` is `-1`). There is no underscore
+binary literal takes no sign (`- 0 0x10`). A value wraps modulo 2⁶⁴ in
+every base (`0xFFFFFFFFFFFFFFFF` is `-1`). There is no underscore
 separator and no octal prefix.
 
 **Float literal:** `-?DIGIT+ '.' DIGIT+ ([eE] [+-]? DIGIT+)?` — a decimal
@@ -129,9 +130,9 @@ A double quote (`"`) or single quote (`'`) is not a string delimiter
 and has no meaning of its own: the compiler refuses it at the quote.
 
 **Boolean literal:** `T` for true, `F` for false. `T` also serves as the
-conventional type-variable name in generics; disambiguation is
-contextual (in a `[…]` type-parameter list and in parameter type
-position it names a type variable; elsewhere it is the boolean true).
+conventional type-variable name in generics: in a function or struct
+declared with `[T]`, every `T` is the type variable (§4.8); elsewhere it
+is the boolean true.
 
 ### 2.6 Operators and punctuation
 
@@ -168,7 +169,7 @@ declaration is one of:
 
 | Form | Decl kind |
 |---|---|
-| `$ "path" IDENT?` | import |
+| ``$ `path` IDENT?`` | import |
 | `('pub')? ('unsafe')? & "lib" @ name params → ('sink')? type` | FFI (`unsafe` = only `unsafe` code may call it, §3.3d) |
 | `(prefix)* @ name [T]? params → type { body }` | function (prefixes `pub`, `simd`, `inline`, `unsafe`, `raw`, in any order; §3.3–§3.3e) |
 | `('pub')? ('raw')? : Name [T]? { fields }` | struct (`raw` seals it, §3.3e) |
@@ -185,7 +186,7 @@ which case the process exits `0`.
 
 ### 3.2 `$`-imports
 
-A `$ "path"` declaration inline-compiles the `.nu` file at `path` into
+A ``$ `path` `` declaration inline-compiles the `.nu` file at `path` into
 the current module.
 
 A path that names the standard library, `stdlib/…`, resolves in the
@@ -194,8 +195,10 @@ A path that names the standard library, `stdlib/…`, resolves in the
 set. The drivers (`nurl.sh`, `nurl.bat`, the installed shims) set it to
 their own toolchain. Only files of that tree are the library: they may use
 raw memory, and `--unsafe-report` leaves them out. A `stdlib/` directory a
-package keeps at its root or beside a file is the package's own code. A
-library import never reaches it, and it is held to every rule.
+package keeps beside a file is the package's own code. A
+library import never reaches it, and it is held to every rule. One in the
+working directory that is not the selected library may not be used: a file
+read from it stops the compile, since its name would read as the library's.
 
 Any other path is tried relative to the **importing file's** directory
 first, then the compiler's current working directory, then
@@ -246,7 +249,9 @@ unsafe @ scratch → v {
 FFI declarations (`& "lib" @ name …`) and trait/impl methods are
 intentionally **not** renamed — FFI symbols resolve at the linker by
 literal C-ABI name, and trait dispatch is mangled by impl-target type.
-Neither are struct **field** names: a field is part of its struct's
+A global whose type is not a base type (a struct, `?i`, `( Vec T )`)
+keeps its bare name too.
+Neither are struct **field** names renamed: a field is part of its struct's
 layout, not a name of the module, so the importer reads it with its own
 spelling (`. p x`) even where the module also declares a function `x`.
 
@@ -376,6 +381,15 @@ into its callers. Mark coarse entry points, not their helpers. An
 unmarked callee inlined into `@f.x86v3` is compiled with the wide feature
 set there (LLVM inlines a baseline callee into a feature-richer caller).
 
+A clone calls the clones of its own level: inside `@f.x86v3` a call to
+another marked function, or to `f` itself, is a call to that function's
+`.x86v3`, and inside `@f.base` to its `.base`. So the steps of a hot path
+can be marked one by one, and the CPU is asked once, at its top. Two
+kinds of callee keep their dispatcher: one that uses a hardware crypto
+tier or has a `v256` or `v512` in its signature, and, in the `.x86v3` of
+a function without a third clone (which a v4 CPU runs too), one that has
+one (`simd v4`, below).
+
 Further rules:
 
 - **A marked function is kept whole in one part.** `--split` keeps the
@@ -490,7 +504,7 @@ A function or method declaration may carry a leading `unsafe` prefix
 
 - read or write through a raw pointer `*T` (`. p field`, `= . p field x`,
   `. p k`);
-- cast to a pointer type (`# *T x`, `# i8* x`) — the null pointer
+- cast to a pointer type (`# *T x`, `# s x`) — the null pointer
   `# *T 0` stays safe;
 - call a function that takes or hands back a raw pointer (`*T` in a
   parameter or in the result, outside a closure type: `vec_data`,
@@ -539,10 +553,10 @@ A function or method declaration may carry a leading `unsafe` prefix
 - pass a C stream as a string: `file_raw` hands a `File`'s `FILE*` out as
   an `s`, and `file_from_raw` takes any `s` as one and closes it when the
   `File` goes (a program opens a `File` and asks `file_is_open`);
-- touch a device by physical address: the unikernel HAL's `mmio_*` and
-  `virtio_*` / `virtq_*` functions take a device or ring address as an
-  `i`, and any number reaches any memory through them; a driver marks the
-  functions that do it `unsafe`;
+- touch a device by physical address: call a function of the unikernel
+  HAL (`mmio_*`, `virtio_*`, `virtq_desc_set`, …) that takes a device or
+  buffer address as an `i`, since any number reaches any memory through
+  it; a driver marks the functions that do it `unsafe`;
 - read or write a mutable global that owns something, or one of a struct
   or an option, which no atomic covers (§3.4); hand a mutable `s` global a
   string to own (in safe code it holds literals, and text that changes at
@@ -588,7 +602,7 @@ that only add checks (`% NotSend`, `% NotSync`, `% Frozen`) and
 `% Resource` are ordinary safe code (docs/MEMORY.md §3).
 
 `nurlc --unsafe-report` lists what a program asks to be trusted outside
-the standard library — its `unsafe` functions, its `unsafe % Send` /
+the standard library — its `unsafe` and `raw` functions, its `unsafe % Send` /
 `unsafe % Sync` assertions and the `in` / `sync` / `nocapture` claims of
 its foreign declarations (§7.2), one `file:line` each — the whole
 surface a reviewer has to trust.
@@ -642,8 +656,10 @@ const, an enum and a generic struct.
 
 A `: type IDENT value` declaration at top level binds a constant (or, with
 `: ~`, a mutable global). The `value` is a single literal, a constant
-integer expression, `0` for an owning mutable global, or `( f )` for a
-global set at start (all below).
+integer expression, `0` for the zero value of a struct, an option or an
+owning type, `( f )` for a global set at start (all below), or
+`( pkg_version )` (§6.5). The type of a global cannot be a `*T`, a `[T`
+or a `!T E`.
 
 An **integer-typed** const (`i` / `u` / a sized integer, not `b`) may
 instead take a **compile-time-foldable prefix expression** over integer
@@ -661,8 +677,7 @@ A mutable global (`: ~ type Name value`) may be reassigned at runtime
 with `= Name expr` (§5.2). Every thread can reach it, so how it is read
 and written depends on its type:
 
-- A **scalar** global — an integer, a bool, a float, a `s` or another
-  pointer — is read and written with relaxed (monotonic) atomic
+- A **scalar** global — an integer, a bool, a float or a `s` — is read and written with relaxed (monotonic) atomic
   accesses. Threads that race on it see whole values, never torn ones;
   nothing else is ordered by it (use a `Mutex`, a `Channel` or a
   `( Locked T )` for that). On x86-64 and AArch64 these are the same load
@@ -702,8 +717,8 @@ A global **set at start** holds program-wide state that safe code reads
 from any thread. Its initialiser is a function of no arguments in
 parentheses, run once before `main` (and before any thread exists); its
 type must synchronise itself — the standard library's `( Locked T )`,
-`( Arc T )`, `( Channel T )`, `( FiberLocal T )`, `Mutex`, `Cond` or `Semaphore` — and nothing
-assigns it afterwards. Every thread reads the one value, so what it holds
+`( Arc T )`, `( Channel T )`, `( FiberLocal T )`, `Mutex`, `Cond`, `Semaphore` or
+`Metric` — and nothing assigns it afterwards. Every thread reads the one value, so what it holds
 is held to what a thread may share: the value of a `Locked` or a `Channel`
 is Send, the payload of an `Arc` is Sync (`( Locked ( Rc i ) )` is
 refused, with what the type reaches). A read borrows the handle; binding
@@ -745,8 +760,11 @@ of 8, 16 or 24 bytes rounded up to the payload's alignment.
 ## 4. Types
 
 NURL is statically and strongly typed with inference at let-bindings.
-There are no implicit conversions: a width or sign change requires an
-explicit cast (`#`).
+An integer's or a float's width converts implicitly at a binding, an
+assignment, an argument and a field or element of a literal; at a return
+and between the two operands of an operator it takes an explicit cast
+(`#`). An integer's sign converts implicitly at all of them. An integer
+and a float never convert into each other without a cast.
 
 ### 4.1 Base types
 
@@ -784,7 +802,7 @@ wild-pointer UB — so the compiler **rejects it at the call site**
 or `string_from` (`s → String`).
 
 More generally, the call-site argument check rejects the silent-coercion
-classes for calls to non-generic functions: a pointer-vs-value mismatch
+classes: a pointer-vs-value mismatch
 (`*T` where a `T` value is declared, or vice versa), the `String`/`s`
 confusion above, **passing one named struct value where a different
 named struct is declared** (`%A` vs `%B` by value — clang would otherwise
@@ -888,20 +906,26 @@ primitive bitcasts to the lanes it operates on (a bitcast between
 same-width vector types generates no code).
 
 The primitives, all defined in the compiler's preamble as
-`linkonce_odr alwaysinline` so each is one machine instruction at the
-call site:
+`linkonce_odr alwaysinline` so none is a call (most are one machine
+instruction; a rotate or a byte reversal is several on baseline SSE2):
 
 | Group | Primitives |
 |---|---|
 | load / store | `nurl_v128_ld(*u) → v128`, `nurl_v128_st(*u, v128)` — unaligned |
 | partial load / store | `nurl_v128_ldn(*u, n) → v128` — the first `n` bytes (0–16), zero-padded; `nurl_v128_stn(*u, n, v128)` — the first `n` bytes of the vector. Neither touches a byte past `n` (two overlapping 8-, 4- or 1-byte accesses, no loop, no `memcpy` call) — a message's short last block |
-| construct | `nurl_v128_zero`, `_set32(a b c d)`, `_set64(a b)`, `_bcast32(x)`, `_bcast8(x)` |
+| prefetch | `nurl_prefetch(*u)` — bring the cache line at an address near, for a load to come. A hint: it reads nothing and traps on no address |
+| construct | `nurl_v128_zero`, `_set32(a b c d)`, `_set64(a b)`, `_bcast32(x)`, `_bcast16(x)`, `_bcast8(x)` |
 | extract | `nurl_v128_get32(v, i) → u64`, `_get64(v, i) → u64` |
-| bitwise | `nurl_v128_xor`, `_and`, `_or`, `_andnot` |
-| lane arithmetic | `nurl_v128_add8`, `_add32`, `_sub32`, `_add64`, `_mul32u` |
-| shift / rotate | `nurl_v128_rotl32(v, n)`, `_shl64(v, n)`, `_shr64(v, n)` |
+| bitwise | `nurl_v128_xor`, `_and`, `_or`, `_andnot(a, b)` (the bits of b that a lacks) |
+| lane arithmetic | `nurl_v128_add8`, `_sub8`, `_add16`, `_sub16`, `_mul16` (the low half), `_add32`, `_sub32`, `_add64`, `_mul32u` |
+| saturating bytes | `nurl_v128_adds8u`, `_subs8u` — unsigned, held to 0 and 255; `_avg8u` = (a + b + 1) >> 1 |
+| least and most | `nurl_v128_min8u`, `_max8u` (unsigned), `_min16`, `_max16` (signed) |
+| multiply and add | `nurl_v128_madd16(a, b)` — the products of the signed 16-bit lanes, each two neighbours added: four 32-bit lanes |
+| lane compare | `nurl_v128_eq8`, `_eq16`, `_eq32`, `_gt16`, `_gt32` (signed) — lanes of all ones or all zeros |
+| narrowing | `nurl_v128_packus16(a, b)` — sixteen signed 16-bit lanes held to a byte's 0 to 255; `_packs32(a, b)` — eight signed 32-bit lanes held to 16 signed bits. `a` is the low half |
+| shift / rotate | `nurl_v128_rotl32(v, n)`, `_shl64(v, n)`, `_shr64(v, n)`; `_shl16`, `_shr16`, `_sra16`, `_shl32`, `_shr32`, `_sra32` — one count for all lanes, `sra` keeps the sign |
 | lane permute | `nurl_v128_rotlanes1/2/3(v)`; `nurl_v128_alignr4(hi, lo)` = (lo₁, lo₂, lo₃, hi₀) — the pair shifted down one lane (`palignr` by 4) |
-| lane interleave | `nurl_v128_unpacklo32(a, b)`, `_unpackhi32`, `_unpacklo64`, `_unpackhi64` — zip the low or high halves of two vectors at 32- or 64-bit granularity; four of them transpose a 4×4 block of 32-bit words |
+| lane interleave | `nurl_v128_unpacklo8(a, b)`, `_unpackhi8`, `_unpacklo16`, `_unpackhi16`, `_unpacklo32`, `_unpackhi32`, `_unpacklo64`, `_unpackhi64` — zip the low or high halves of two vectors at 8-, 16-, 32- or 64-bit granularity; with a zero vector they widen, and four of the 32-bit ones transpose a 4×4 block of words |
 | byte compare | `nurl_v128_eqmask8(a, b) → u64`, `_ltmask8(a, b) → u64` (unsigned), `_sltmask8(a, b) → u64` (signed: bytes 0x80 and up are negative) — 16-bit bitmask |
 | case folding | `nurl_v128_lower8(v)` — ASCII `A`–`Z` only |
 | byte order | `nurl_v128_bswap128(v)` — reverse the sixteen bytes (GHASH's and every big-endian counter's block order); `nurl_v128_bswap32(v)` — reverse each lane's four (SHA-2's big-endian words) |
@@ -913,6 +937,22 @@ language cannot reject at compile time.
 `_eqmask8` returns sixteen byte comparisons as a 16-bit integer whose
 bit *k* answers for byte *k*; with `nurl_ctz` it finds the first match.
 `stdlib/std/simd.nu` builds the standard library's byte scanners on it.
+
+Safe code reaches memory through views (`stdlib/core/slice.nu`), one
+bounds check for each call however much it loads:
+
+| | |
+|---|---|
+| `( slice_v128 s off )`, `_low8`, `_low4` | sixteen bytes from byte `off` on, or eight or four in the low lanes and zeros above |
+| `( slice_v128_i16 s i )`, `( slice_v128_i32 s i )` | eight or four elements from element `i` on |
+| `( slice_v128x4 s off stride )`, `_low8`, `_low4` → `V128x4` | the same at `off`, `off + stride`, `off + 2 · stride` and `off + 3 · stride`: four rows of a picture or a matrix |
+| `( slice_put_v128 s off x )` and so on | the stores |
+| `( slice_prefetch s off )` | the hint; no check, for an offset outside the view does no harm |
+
+What does not lie in the view as a whole panics before any of it is
+read or written. Several loads near each other cost one check when they
+go through a `slice_window` of constant length: the offsets inside it are
+compared at compile time.
 
 **The hardware crypto tier** — AES rounds and carry-less
 multiplication:
@@ -933,11 +973,10 @@ nurlc enforces this contract:
   x86-64-v2 plus AES-NI and PCLMULQDQ — and its entry is **gated** on
   the runtime's CPUID answer: on a CPU without the tier the call panics
   (recoverably, like any panic) before the first AES instruction could
-  raise SIGILL. The gate is a `readnone` call and a branch; in a helper
-  inlined into a loop the optimiser merges every copy and hoists it.
+  raise SIGILL. The gate is a `readnone` call and a branch.
 - A tier function is never `alwaysinline` — LLVM would inline it into a
-  caller compiled without the tier. A v128 signature or `inline @`
-  becomes `inlinehint`, and such a function also gets an ungated
+  caller compiled without the tier. It is emitted `noinline`; one with a
+  v128 signature or declared `inline @` also gets an ungated
   `alwaysinline` copy (`@f.tier`, `linkonce_odr`) that every tier
   function's own calls are pointed at: inside the tier helpers inline
   unconditionally, outside it a call stays a gated call.
@@ -1225,7 +1264,11 @@ the other is left zero. A struct payload is held in its slot by value. A
 `void` payload (`!v E`) lowers its slot
 to a one-byte `i1` placeholder that is never read. Direct field access
 is `. r 0` (tag, via `??`), `. r 1` (Ok payload), `. r 2` (Err
-payload). The source-level NURL types of T and E are also preserved
+payload). A payload read by its number is there, or the program panics, as
+an index past a slice's end does: `. r 1` of an Err, `. r 2` of an Ok, `. o 1`
+of a None. Only where zeros are a value of the payload's type (a number, an
+option, a slice, a struct of those) is the read unchecked, and yields them.
+`??` handles both sides. The source-level NURL types of T and E are also preserved
 separately for compile-time `\` try-propagation checking.
 
 ### 4.6 Function / closure types `(@ R P*)`
@@ -1236,7 +1279,7 @@ pointer. The function pointer takes an implicit leading `i8*` env
 argument.
 
 A bare `@`-fn name is **not** a value. Using one in expression position
-(e.g. `: c x my_fn`) is a compile error; wrap it in a closure literal:
+(e.g. `: c my_fn`) is a compile error; wrap it in a closure literal:
 
 <!-- doctest-prelude
 @ my_fn i x → i { ^ * x x }
@@ -1248,8 +1291,9 @@ A bare `@`-fn name is **not** a value. Using one in expression position
 ### 4.7 Structs and enums
 
 A struct is `:` `Name` `{` field* `}`; a field is `type IDENT?` (the
-name is optional when only the type matters). Fields are accessed via
-`. obj field` (§6.6).
+name is optional when only the type matters). A word right after a field's
+type is its name, so `{ i P }` is one field `P` of type `i`. Fields are
+accessed via `. obj field` (§6.6); a field without a name cannot be read.
 
 A struct or an enum may be used anywhere in the program — by value as a
 binding, a parameter, a return or a field, read field by field, made from
@@ -1314,7 +1358,8 @@ declared as `Holder_`, whose last `_` would run into the separator
 (`( Holder_ i )` would be spelled `Holder___i64`, a `Holder` of `_i64`).
 `_private`
 and `__internal` are names of a program's own — the leading underscores
-are part of the name — and a module's declarations imported under an
+are part of the name, though a generic struct's name may not start with
+`__` — and a module's declarations imported under an
 alias (`geo__Point`, §3.2) are judged by the part after the alias.
 
 **A declared type's name is not `r` followed by digits only.** `r24` is how
@@ -1494,18 +1539,19 @@ fields, enum variant payloads, generic arguments, aggregate members, closure
 captures — from four built-in cases: `Rc` is neither Send nor Sync (its
 refcount is not atomic), and neither is its `Weak`, which upgrades to an `Rc`
 on the same count; `Cell` is Send but not Sync (a raw byte buffer
-with unsynchronised writes); a library handle is Send, and Sync only where
-asserted (its copies are one state, changed in place); and a trait object
+with unsynchronised writes); a library handle whose copies are one state,
+changed in place (a `PNCounter`, a `TcpConn`), is Send, and Sync only where
+asserted; and a trait object
 `%Trait` is Send only when its trait declares `: Send`, and Sync only with
 `: Send Sync` (its box holds any type implementing the trait).
 Everything else inherits from what it contains.
 
 The derivation is enforced where a value crosses a thread boundary —
-`thread_spawn`, `spawn`, `chan_send`, and `Arc T` (whose payload must be Send
+`thread_spawn`, `spawn` and `chan_send` — and it answers `[T: Send]`
+and `[T: Sync]` bounds. An `Arc T` crosses only when its payload is Send
 **and** Sync, because an Arc exists to be shared; an `ArcWeak T` is held to the
-same, since it upgrades to that Arc) — and it answers `[T: Send]`
-and `[T: Sync]` bounds, which therefore need no impl block for `i`, `s`, or any
-struct of them.
+same, since it upgrades to that Arc. The bounds need no impl block for `i`,
+`s`, or any struct of them.
 
 Writing a marker impl **overrides** the derivation for that type and stops the
 walk there. `% Send T { }` / `% Sync T { }` assert safety the compiler cannot
@@ -1642,7 +1688,8 @@ assignment can be used as a statement. To use the stored value, read the
 target after the assignment; the ordinary rules for that read apply.
 
 Reassigning an *immutable* binding, a parameter (without `inout`
-convention), or an immutable global is a compile error.
+convention), or an immutable global is a compile error. A field or an
+element of an immutable local binding can be written.
 
 The index form is chosen by the LHS LLVM type:
 
@@ -1662,8 +1709,8 @@ as a value, which is how `= . . d op + . d olen k # u byte` — a `*u` field
 indexed by an expression — keeps its meaning. Writing through a nested path
 requires a base binding that owns its storage: a `:`-bound struct, or an
 `inout` parameter (whose `__ptr` is the caller's address). A by-value
-parameter has nothing to write through and is rejected, as it is for a
-single-hop store.
+parameter has nothing to write through and is rejected (a single-hop store
+to one is §7.2).
 
 ### 5.3 Defer `;`
 
@@ -1738,9 +1785,10 @@ order:
 ```
 
 In a foreach, the element binding is a *borrow* from the iterated
-slice or `Vec`. Iterating a value of any other type is a compile error. It is not owned and is not dropped at iteration end. It is bound
-for the body only: after the loop the name is the outer binding it
-shadowed, if any. Mutating
+slice or `Vec`: it is not owned and is not dropped at iteration end. It is
+bound for the body only: after the loop the name is the outer binding it
+shadowed, if any. Iterating a value of any other type is a compile error,
+and a call's result is bound to a name before the loop. Mutating
 the iterated container from inside the loop body is rejected by the
 borrow checker (§9.5).
 
@@ -1794,7 +1842,7 @@ error: bare identifier 'name' as a statement has no effect — calls in
        forget the parens?
 ```
 
-This catches the missing-parentheses call `nurl_print "hello"`.
+This catches the missing-parentheses call ``nurl_print `hello` ``.
 
 ## 6. Expressions
 
@@ -1802,8 +1850,9 @@ Every expression is in **prefix notation**: operator first, operands
 after. Every operator has fixed, known *arity*, and there is no grouping
 or closing delimiter: an expression's shape is fixed by the arities, so
 the grammar has no precedence table. Parentheses appear only in function
-calls `( f a b )`, function-type literals `(@ R P)`, and generic-type
-instantiation `( Name A )`.
+calls `( f a b )`, function-type literals `(@ R P)`, generic-type
+instantiation `( Name A )`, and the making of a trait object
+`( dyn Trait value )`.
 
 An operator short an operand consumes whatever follows; the compiler's
 dead-value and arity diagnostics report the common shapes of that mistake
@@ -1821,6 +1870,9 @@ dead-value and arity diagnostics report the common shapes of that mistake
 ^^              XOR (integer or b; float is an error)
 && ||           strict logical (b only) — alternate spelling of & / |
 ```
+
+On `b` operands `&`, `|`, `&&` and `||` short-circuit: the right operand is
+evaluated only when the left one does not decide the result.
 
 `<<` lowers to LLVM `shl`; `>>` uses `ashr` for signed operands and `lshr`
 for unsigned operands. Counts must be nonnegative and smaller than the
@@ -1842,8 +1894,8 @@ registers of different integer or float widths, or a bool register with
 an integer register is a compile error naming the cast to write. An
 integer **literal** combined with a typed operand evaluates at the typed
 operand's width and must fit it (`+ 300 u8val` is rejected, not
-wrapped); a bool operand combined with an integer literal **widens**
-(`+ 10 flag` is 10 or 11 — `zext`, the binding law); an `f32` operand
+wrapped; an 8-bit operand, signed or not, takes -128..255); a bool
+operand combined with an integer literal **widens** (`+ 10 flag` is 10 or 11 — `zext`, the binding law); an `f32` operand
 combined with a float literal widens to `f` (`fpext`, lossless).
 
 Arithmetic, shift and bitwise operators take numbers, never addresses:
@@ -1961,7 +2013,8 @@ A payload slot is one of:
 }
 ```
 
-A pattern arm binds one variable per payload slot (no fixed cap).
+A pattern arm binds one variable per payload slot (no fixed cap); it may
+leave out trailing slots it does not read, but not name more than there are.
 
 An arm may carry a **guard** — `? cond` after the payload, before the
 `→` — evaluated *after* the payload bindings are in scope. A false guard
@@ -2049,6 +2102,10 @@ $ `stdlib/std/int.nu`
 }
 ```
 
+`\ e` is the match `?? e { T v → v  F x → ^ @ !T E { F x } }`, or for an
+option `?? e { T v → v  F → ^ @ ?T { F } }`: whose the payload is, and the
+error, is what it is in that match (docs/MEMORY.md §2.2).
+
 `\` propagation requires the **enclosing function** to return a
 compatible `?` / `!` shape (same error type for results). At a site
 that cannot propagate — a `→ i` `main`, a callback with a fixed
@@ -2077,7 +2134,7 @@ without the parens.
 
 #### Keyword arguments
 
-A trailing parameter may carry a **default value** — `= atom`, where
+A parameter may carry a **default value** — `= atom`, where
 `atom` is a single token (a literal, a const name, or `T` / `F`):
 
 ```nurl
@@ -2106,16 +2163,18 @@ the first omitted parameter with no default, so a default is usable
 positionally only when every parameter after it also has one; a named
 call can omit any defaulted parameter wherever it sits.
 
-A default is an **argument**, and is type-checked as one at every call
-that omits it, positional or named (`@ show f x = 1 → v` called as
-`( show )` is rejected: `1` is an integer).
+A default is an **argument**, and is type-checked as one, at the
+declaration (`@ show f x = 1 → v` is rejected: `1` is an integer).
 
-Defaults and named arguments are **not** available on generic functions,
-FFI / variadic declarations, or parameters carrying the `inout` / `sink`
-convention; all four are rejected at the declaration. An `inout`
-argument is the address of a mutable binding, which a default value does
-not have; a `sink` parameter consumes its argument, which one value
-spliced into every call cannot give more than once.
+Defaults are **not** available on generic functions, FFI / variadic
+declarations, or parameters carrying the `inout` / `sink` convention; all
+four are rejected at the declaration. An `inout` argument is the address
+of a mutable binding, which a default value does not have; a `sink`
+parameter consumes its argument, which one value spliced into every call
+cannot give more than once. Arguments cannot be named in a call of a
+generic or foreign function, or of one with an `inout` or `sink` parameter
+(declared or inferred), and a binding that owns heap storage can be named
+only in declaration order.
 
 #### Parameter conventions
 
@@ -2125,9 +2184,12 @@ A parameter may carry a leading convention marker — `in` (the default),
 #### Auto-inferred `sink`
 
 A function whose body passes one of its own parameters — or a field or
-the payload of one — to another function's `sink` slot, or hands it
-back, has that parameter **auto-inferred** as `sink` (a function that
-takes a field of its parameter owns the rest of it, and drops it). Call
+the payload of one — to another function's `sink` slot has that parameter
+**auto-inferred** as `sink` (a function that takes a field of its
+parameter owns the rest of it, and drops it). A function that only hands
+its parameter back (`^ p`) lends it: the caller keeps its binding, and the
+result borrows from it. A raw string `s` is a `sink` only where it is
+declared one ([docs/MEMORY.md §1](MEMORY.md)). Call
 sites of such a wrapper see the same contract: the argument is moved, and
 a later read is a use-after-move error. The inference runs to a fixed
 point over ordinary bodies and generic instances, forward calls and every
@@ -2328,7 +2390,8 @@ conventions:
 
 - **`in`** (default) — immutable borrow by value. Struct-typed
   parameters are copied into a fresh `alloca` at function entry;
-  `= . p field val` inside the callee writes that local copy.
+  `= . p field val` inside the callee writes that local copy, with a
+  warning. For a struct of one field it is a compile error.
 - **`inout`** — exclusive mutable borrow. Lowers to a `<T>*` parameter;
   the argument is passed by address, so the callee's writes land on
   the caller's storage. The argument MUST be a mutable (`: ~`) binding,
@@ -2348,9 +2411,7 @@ conventions:
   another `sink`, adopted as a `String` with `string_adopt`), and the
   caller hands over its own string — which leaves the binding — or a
   copy of anything else ([`docs/MEMORY.md`](MEMORY.md) §1); in `unsafe`
-  code and the standard library a raw `sink s` is managed by hand. A
-  struct holding an owned slice from its literal cannot be passed to a
-  `sink` ([docs/LIMITATIONS.md](LIMITATIONS.md), Functions and calls).
+  code and the standard library a raw `sink s` is managed by hand.
 
 `in` / `inout` / `sink` are contextual keywords — recognised only as a
 parameter's leading token. `inout` is additionally banned as a
@@ -2502,10 +2563,8 @@ right-hand side is a *fresh allocation produced on the spot*:
   it after is fresh or its own copy,
 - a `String`, a `Vec T`, or a struct whose fields own one (§8.5).
 
-The compiler only registers a drop for a resource it saw allocated
-*directly*. Copying an already-owned binding into another binding does
-**not** register a second drop — the model is conservative by
-construction.
+Binding an owner to another name moves its value or borrows it (§9.2), so
+no resource ever has two owners.
 
 ### 8.2 Auto-drop
 
@@ -2514,8 +2573,8 @@ matching `nurl_free` / typed-`*_free` / `drop__T`. A scope drops its
 values newest first — the reverse of the order they were bound in, as in
 Rust and C++ — so a value made from a view of another, bound after it,
 is dropped before it. Reassigning an owned
-binding (`= x <owned-call>`) frees the previous value first. Branch-
-local allocations (in a `?` / `??` / `~` arm) that the arm does not
+binding (`= x <owned-call>`) frees the previous value once the new one is
+made. Branch-local allocations (in a `?` / `??` / `~` arm) that the arm does not
 yield are dropped when control flows out of that arm.
 
 ### 8.3 Drop trait
@@ -2527,9 +2586,10 @@ before freeing any owned fields of `T`. The signature is fixed: one
 parameter of the type itself, by value or `sink`, and no result; any
 other is a compile error. So is a `% Drop` for a type that is no struct
 or enum: a number, a pointer, a string, a slice, an option, a result or a
-closure has no release of its own to define. User `drop` methods MUST NOT
-panic and SHOULD NOT free the self pointer themselves — that
-responsibility belongs to the auto-drop machinery. Because the method
+closure has no release of its own to define. A `drop` need not release the
+fields the compiler manages (`String`, `Vec`, library handles); one it
+releases by hand is skipped afterwards. A `drop` that panics does not keep
+the other values from being released (docs/MEMORY.md §7.2). Because the method
 runs at the drop, the drop is a use of the views the value holds (§9.14).
 
 ### 8.4 Closure environments
@@ -2573,8 +2633,9 @@ binding carries a drop flag, so a value is released exactly once
 whichever way it leaves:
 
 - storing it into a struct or enum literal, a field, or a container
-  element moves it; a parameter stored that way is taken over from the
-  caller;
+  element moves it; a parameter stored into a container, or into an
+  `inout` argument, is taken over from the caller, and one put into a
+  literal is copied;
 - `: ~ cur root` makes a cursor that borrows `root`'s value (an
   immutable `: cur root` moves it);
 - a borrowed value stored into an owner is copied;
@@ -2743,10 +2804,13 @@ again through the original name is rejected.
 
 A read that does not take ownership is a *borrow* of its source; a
 `string_data` pointer, a `Slice` of a `Vec` or a string, or a `vec_data`
-pointer is a *view*. Neither may be released, stored as an owner or sent,
-and each ends when its source is moved, released or reassigned (a view
-also at any mutation that may reallocate the buffer); a use after that is
-rejected, wherever the borrow or view was stored.
+pointer is a *view*. A borrow stored in an owner, sent, or handed to a
+`sink` hands on a copy, and is refused where its type has none. A `: ~`
+cursor over a binding is refused at a `sink`; stored in an owner, it takes
+the binding's value along. A view stays a view wherever it is stored, and
+may not be sent. Each ends when its source is moved, released or
+reassigned (a view also at any mutation that may reallocate the buffer); a
+use after that is rejected, wherever the borrow or view was stored.
 ([docs/MEMORY.md §2.10](MEMORY.md))
 
 ### 9.12 A raw string in a value is a view
@@ -2838,8 +2902,9 @@ main.nu:8:26: note: in 'outer [A = ( Rc i )]', instantiated here — the error m
 An instance no call asked for (a library handle's drop, copy or trace)
 says what made it instead: `note: in 'Rc_drop [A = Node]', made for the
 drop of '( Rc Node )', needed here`.
-Trait-method signature and default-body re-parses carry the analogous
-suffix naming the method, the trait, and the Self/impl type.
+An error in a trait's default method is anchored at `<trait_default>`, the
+re-parsed method, and ends in a suffix naming the method, the trait and
+the impl type.
 
 **Multi-error reporting.** One `nurlc` run reports the errors of *every*
 failing top-level declaration, not just the first: a diagnostic aborts
@@ -2889,5 +2954,5 @@ regression. The procedure is in
   programmer's guide.
 - [`docs/FORMAT.md`](FORMAT.md) — `nurlfmt` rules.
 - [`docs/ASYNC.md`](ASYNC.md) — async runtime design.
-- [`README.md`](../README.md) — project overview and tutorials.
+- [`README.md`](../README.md) — project overview.
 - [`CHANGELOG.md`](../CHANGELOG.md) — release notes.

@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0] — 2026-12-25
+
+Requires NURL 0.106.0 (vectors of 8- and 16-bit lanes in `stdlib/core/slice.nu`).
+
+### Added
+
+- H.264, in pure NURL: Constrained Baseline, Main and High profile, progressive, 8 bits a sample, 4:2:0 or grey, bit-exact with the ITU's conformance streams. Anything else in H.264 is refused by name. The decoder is a module of its own (`src/h264.nu`, `vid_h264_codec`); a program that lists its codecs can leave it out.
+- Pictures are decoded by several threads, as many as `vid_reader` is told, with the same frames at any number.
+
+### Changed
+
+- `vid_extract`, `vid_extract_count` and `video frames` read H.264 in AVI, MP4, MOV and Matroska themselves; ffmpeg is asked only for what the package cannot decode.
+
 ## [0.6.1] — 2026-12-24
 
 ### Fixed

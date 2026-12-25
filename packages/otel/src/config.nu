@@ -13,30 +13,41 @@ $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/env.nu`
 $ `stdlib/ext/http.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/otel_attrs.nu`
 $ `stdlib/std/log.nu`
 $ `stdlib/std/semconv.nu`
 $ `stdlib/std/span_data.nu`
 $ `stdlib/std/url.nu`
+$ `view.nu`
 
 : | OtelSampler {
     OtelAlwaysOn OtelAlwaysOff OtelRatio
-    OtelOwnSampler ( @ TraceSampleAnswer TraceSampleAsk )  // the program's, asked for every span
+    OtelOwnSampler ( Arc ( @ TraceSampleAnswer TraceSampleAsk ) )  // otel_own_sampler's
 }
 
 : | OtelExporter { OtelExporterOtlp OtelExporterNone }
 
+: | OtlpProtocol { OtlpHttpProtobuf OtlpHttpJson OtlpGrpcProtobuf }
+
 // Where one signal goes, and how.
 : OtlpTarget {
-    String endpoint  // the whole URL
+    String endpoint  // the whole URL; for gRPC what is after the host does not count
     ( Vec Header ) headers
     i timeout_ms  // one batch, every retry included
     b gzip
+    OtlpProtocol protocol
 }
 
 // How ended spans or log records are gathered.
 // `delay_ms`: how long a record may wait for others; 0: each is sent at once.
 : OtelBatchConfig { i queue i batch i delay_ms i timeout_ms }
+
+// Sums since the start, or since the last time: OtelDelta for counters and
+// histograms, OtelLowMemory for those of them that no callback is asked for.
+: | OtelTemporality { OtelCumulative OtelDelta OtelLowMemory }
+
+: OtelLogLimits { i attrs i chars }  // chars -1: any number
 
 : OtelConfig {
     b disabled
@@ -48,6 +59,21 @@ $ `stdlib/std/url.nu`
     OtelExporter traces
     OtelBatchConfig spans
     OtlpTarget traces_to
+    OtelExporter metrics
+    OtlpTarget metrics_to
+    i metric_interval_ms
+    i metric_timeout_ms
+    i metric_batch  // most data points in one request; 0: as many as fit
+    OtelTemporality temporality
+    b exponential_histograms
+    i series_max  // most series of one instrument
+    ( Vec OtelView ) views
+    OtelExporter logs_exporter
+    OtelBatchConfig logs
+    OtlpTarget logs_to
+    OtelLogLimits log_limits
+    b trace_crosses  // traces go from service to service
+    b baggage_crosses  // …and baggage (stdlib/std/baggage.nu)
     i shutdown_ms  // the longest an ending program waits for the last export
 }
 
@@ -118,8 +144,16 @@ $ `stdlib/std/url.nu`
 // ── the parts ──────────────────────────────────────────────────────
 
 // `path` is added to the address for all signals; one signal's own is used
-// as it is.
-@ __endpoint s signal s path → String {
+// as it is. For gRPC there is no path, and an address without a scheme is
+// allowed: OTEL_EXPORTER_OTLP_INSECURE says which one it has.
+@ __endpoint s signal s path b grpc → String {
+    ? grpc {
+        : String to ( __env_signal signal `ENDPOINT` )
+        ? == 0 ( string_len to ) { ^ ( string_from `http://localhost:4317` ) } {}
+        ? ( string_contains to `://` ) { ^ to } {}
+        : b clear != 0 ( nurl_str_eq ( string_data ( string_to_lower ( __env_signal signal `INSECURE` ) ) ) `true` )
+        ^ ( string_concat ( string_from ? clear `http://` `https://` ) to )
+    } {}
     : String own ( __env ( string_data ( string_concat ( string_from `OTEL_EXPORTER_OTLP_` ) ( string_concat ( string_from signal ) ( string_from `ENDPOINT` ) ) ) ) )
     ? > ( string_len own ) 0 { ^ own } {}
     : ~ String base ( __env `OTEL_EXPORTER_OTLP_ENDPOINT` )
@@ -142,12 +176,19 @@ $ `stdlib/std/url.nu`
     } {}
 }
 
+@ __protocol s signal → OtlpProtocol {
+    : String v ( __env_signal signal `PROTOCOL` )
+    ? != 0 ( nurl_str_eq ( string_data v ) `http/json` ) { ^ @ OtlpProtocol { OtlpHttpJson } } {}
+    ? != 0 ( nurl_str_eq ( string_data v ) `grpc` ) { ^ @ OtlpProtocol { OtlpGrpcProtobuf } } {}
+    ? & > ( string_len v ) 0 == 0 ( nurl_str_eq ( string_data v ) `http/protobuf` ) {
+        ( log_warnf1 `otel: the OTLP protocol {} is not one this package speaks; http/protobuf is used` ( string_data v ) )
+    } {}
+    ^ @ OtlpProtocol { OtlpHttpProtobuf }
+}
+
 // `signal`: TRACES_, METRICS_ or LOGS_.
 @ otlp_target s signal s path → OtlpTarget {
-    : String protocol ( __env_signal signal `PROTOCOL` )
-    ? & > ( string_len protocol ) 0 == 0 ( nurl_str_eq ( string_data protocol ) `http/protobuf` ) {
-        ( log_warnf1 `otel: the OTLP protocol {} is not one this package speaks; http/protobuf is used` ( string_data protocol ) )
-    } {}
+    : OtlpProtocol protocol ( __protocol signal )
     ( __unsupported signal `CERTIFICATE` )
     ( __unsupported signal `CLIENT_KEY` )
     ( __unsupported signal `CLIENT_CERTIFICATE` )
@@ -155,7 +196,7 @@ $ `stdlib/std/url.nu`
     : String compression ( __env_signal signal `COMPRESSION` )
     : String timeout ( __env_signal signal `TIMEOUT` )
     ^ @ OtlpTarget {
-        ( __endpoint signal path )
+        ( __endpoint signal path ?? protocol { OtlpGrpcProtobuf → T _ → F } )
         ?? ( otel_env_pairs ( string_data headers ) ) {
             T pairs → pairs
             // The value may be a secret: only its name is said.
@@ -163,6 +204,7 @@ $ `stdlib/std/url.nu`
         }
         ( __timeout_ms timeout )
         ( __gzip compression )
+        protocol
     }
 }
 
@@ -206,11 +248,48 @@ $ `stdlib/std/url.nu`
     }
 }
 
+@ __log_limits → OtelLogLimits {
+    ^ @ OtelLogLimits {
+        ( otel_env_whole `OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT` 0 ( otel_env_whole `OTEL_ATTRIBUTE_COUNT_LIMIT` 0 128 ) )
+        ( otel_env_whole `OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT` 0 ( otel_env_whole `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT` 0 -1 ) )
+    }
+}
+
+// Is `what` among OTEL_PROPAGATORS? Those of other projects are not known here.
+@ __propagates s what → b {
+    : String v ( string_to_lower ( __env `OTEL_PROPAGATORS` ) )
+    ? == 0 ( string_len v ) { ^ T } {}
+    : ( Vec String ) names ( string_split v `,` )
+    ~ n names {
+        : String name ( string_trim n )
+        ? != 0 ( nurl_str_eq ( string_data name ) what ) { ^ T } {}
+        : b known | | != 0 ( nurl_str_eq ( string_data name ) `none` ) != 0 ( nurl_str_eq ( string_data name ) `tracecontext` ) != 0 ( nurl_str_eq ( string_data name ) `baggage` )
+        // (Asked for each of two, and said once.)
+        ? & ! known != 0 ( nurl_str_eq what `tracecontext` ) { ( log_warnf1 `otel: the propagator {} is not one this package has; ignored` ( string_data name ) ) } {}
+    }
+    ^ F
+}
+
 @ __exporter s name → OtelExporter {
     : String v ( string_to_lower ( __env name ) )
     ? | == 0 ( string_len v ) != 0 ( nurl_str_eq ( string_data v ) `otlp` ) { ^ @ OtelExporter { OtelExporterOtlp } } {}
     ? == 0 ( nurl_str_eq ( string_data v ) `none` ) { ( __env_bad name v ) ^ @ OtelExporter { OtelExporterOtlp } } {}
     ^ @ OtelExporter { OtelExporterNone }
+}
+
+@ __temporality → OtelTemporality {
+    : String v ( string_to_lower ( __env `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` ) )
+    ? != 0 ( nurl_str_eq ( string_data v ) `delta` ) { ^ @ OtelTemporality { OtelDelta } } {}
+    ? != 0 ( nurl_str_eq ( string_data v ) `lowmemory` ) { ^ @ OtelTemporality { OtelLowMemory } } {}
+    ? & > ( string_len v ) 0 == 0 ( nurl_str_eq ( string_data v ) `cumulative` ) { ( __env_bad `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` v ) } {}
+    ^ @ OtelTemporality { OtelCumulative }
+}
+
+@ __exponential → b {
+    : String v ( string_to_lower ( __env `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` ) )
+    ? != 0 ( nurl_str_eq ( string_data v ) `base2_exponential_bucket_histogram` ) { ^ T } {}
+    ? & > ( string_len v ) 0 == 0 ( nurl_str_eq ( string_data v ) `explicit_bucket_histogram` ) { ( __env_bad `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION` v ) } {}
+    ^ F
 }
 
 @ __sampler inout OtelConfig c → v {
@@ -243,6 +322,18 @@ $ `stdlib/std/url.nu`
         ( __exporter `OTEL_TRACES_EXPORTER` )
         ( __batch_config `OTEL_BSP_` 5000 )
         ( otlp_target `TRACES_` `v1/traces` )
+        ( __exporter `OTEL_METRICS_EXPORTER` )
+        ( otlp_target `METRICS_` `v1/metrics` )
+        ( otel_env_whole `OTEL_METRIC_EXPORT_INTERVAL` 1 60000 )
+        ( otel_env_whole `OTEL_METRIC_EXPORT_TIMEOUT` 1 30000 )
+        ( otel_env_whole `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE` 1 0 )
+        ( __temporality ) ( __exponential )
+        METRIC_SERIES_MAX ( vec_new [OtelView] )
+        ( __exporter `OTEL_LOGS_EXPORTER` )
+        ( __batch_config `OTEL_BLRP_` 1000 )
+        ( otlp_target `LOGS_` `v1/logs` )
+        ( __log_limits )
+        ( __propagates `tracecontext` ) ( __propagates `baggage` )
         5000
     }
     ( __sampler c )

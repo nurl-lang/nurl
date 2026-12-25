@@ -28,7 +28,7 @@ import subprocess
 import sys
 
 PACKAGE_WORKFLOWS = {".github/workflows/%s.yml" % w
-                     for w in ("dnsd", "nwasm", "otel", "psql", "riscv-emulator", "video")}
+                     for w in ("dnsd", "lua", "nwasm", "otel", "psql", "riscv-emulator", "video")}
 # This script and its controls name packages as examples, and use none.
 OWN = {"tools/ci_package_only.py", "tools/tests/test_ci_package_only.py"}
 IMPORT = re.compile(r"^\s*\$\s*`packages/([A-Za-z0-9_-]+)/", re.M)

@@ -5,6 +5,7 @@
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/async.nu`
 $ `stdlib/std/atomic.nu`
 $ `stdlib/std/otel_attrs.nu`
@@ -56,32 +57,34 @@ $ `stdlib/std/trace.nu`
 
 // `started`: 1 for each span that begins a trace, 1000 for each other one.
 @ install i share b ask Atomic started → i {
-    ^ ( trace_install @ TraceSdk {
-        share TRACE_SAMPLE_ALL TRACE_SAMPLE_NONE TRACE_SAMPLE_ALL TRACE_SAMPLE_NONE
-        ? ask @ ?( @ TraceSampleAnswer TraceSampleAsk ) {
-            T \ TraceSampleAsk a → TraceSampleAnswer {
+    : ~ TraceSdk sdk ( trace_sdk
+    \ inout TraceSpanData d → v {
+        : String said ( string_new )
+        ( contents said ( slice_from_vec [u] . . d attrs bytes ) . d name_at )
+        ( string_push_str said `; kind ` ) ( string_push_int said . d kind )
+        ( string_push_str said `, status ` ) ( string_push_int said . d status )
+        ?? . d message { T m → { ( string_push_char said 32 ) ( string_append said m ) } F → {} }
+        ? > + + . . d attrs dropped . d events_dropped . d links_dropped 0 { ( string_push_str said `; some dropped` ) } {}
+        ? < . d end_ns . d start_ns { ( string_push_str said `; it ended before it began` ) } {}
+        ? == . d start_ns 5 { ( string_push_str said `; from 5 to ` ) ( string_push_int said . d end_ns ) } {}
+        ( locked_update [( Vec Ended )] g_ended \ inout ( Vec Ended ) all → v {
+            ( vec_push [Ended] all @ Ended { . . d ctx span . d parent said } )
+        } )
+    } )
+    = . sdk root share
+    = . sdk remote_unsampled TRACE_SAMPLE_NONE
+    = . sdk local_unsampled TRACE_SAMPLE_NONE
+    ? ask {
+        = . sdk sampler @ ?( Arc ( @ TraceSampleAnswer TraceSampleAsk ) ) { T ( arc_new [( @ TraceSampleAnswer TraceSampleAsk )] \ TraceSampleAsk a → TraceSampleAnswer {
                 : ~ OtelAttrs more ( otel_attrs )
                 ( otel_attr_int more `asked` . a kind )
                 : b yes == 0 ( nurl_str_eq . a name `never` )
                 ^ @ TraceSampleAnswer { yes yes ( tracestate_parse ( slice_of_str `by=sampler` ) ) more }
-            }
-        } @ ?( @ TraceSampleAnswer TraceSampleAsk ) { F }
-        @ TraceLimits { 6 12 2 1 1 1 }
-        @ ?( @ v TraceSpanRef SpanContext ) { T \ TraceSpanRef r SpanContext parent → v { : i _n ( atomic_add started ? ( span_context_valid parent ) 1000 1 ) } }
-        \ inout TraceSpanData d → v {
-            : String said ( string_new )
-            ( contents said ( slice_from_vec [u] . . d attrs bytes ) . d name_at )
-            ( string_push_str said `; kind ` ) ( string_push_int said . d kind )
-            ( string_push_str said `, status ` ) ( string_push_int said . d status )
-            ?? . d message { T m → { ( string_push_char said 32 ) ( string_append said m ) } F → {} }
-            ? > + + . . d attrs dropped . d events_dropped . d links_dropped 0 { ( string_push_str said `; some dropped` ) } {}
-            ? < . d end_ns . d start_ns { ( string_push_str said `; it ended before it began` ) } {}
-            ? == . d start_ns 5 { ( string_push_str said `; from 5 to ` ) ( string_push_int said . d end_ns ) } {}
-            ( locked_update [( Vec Ended )] g_ended \ inout ( Vec Ended ) all → v {
-                ( vec_push [Ended] all @ Ended { . . d ctx span . d parent said } )
-            } )
-        }
-    } )
+            } ) }
+    } {}
+    = . sdk limits @ TraceLimits { 6 12 2 1 1 1 }
+    = . sdk started @ ?( Arc ( @ v TraceSpanRef SpanContext ) ) { T ( arc_new [( @ v TraceSpanRef SpanContext )] \ TraceSpanRef r SpanContext parent → v { : i _n ( atomic_add started ? ( span_context_valid parent ) 1000 1 ) } ) }
+    ^ ( trace_install sdk )
 }
 
 // Every span that has ended, under its parent's name.

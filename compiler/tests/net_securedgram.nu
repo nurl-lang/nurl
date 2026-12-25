@@ -81,6 +81,34 @@ unsafe @ mk_peer → PeerState {
     ^ v
 }
 
+// Each of 300 peers is found by its key and by its index, none by another;
+// one added twice is the first of the two.
+unsafe @ many_peers ( Vec u ) psk → b {
+    : CryptoKeypair kp ?? ( x25519_keygen ) { T k → k F _ → { ^ F } }
+    : SecureNode node ?? ( securedgram_open `127.0.0.1` 0 kp psk ) { T n → n F _ → { ^ F } }
+    : *SecureNodeImpl n ( __SecureNode_ptr node )
+    : ~ b right == # i ( __find_idx n 1 ) 0
+    : ~ i k 0
+    ~ < k 300 {
+        : ( Vec u ) pk ( k32 7 )
+        ( vec_put [u] pk 3 # u % k 251 )
+        ( vec_put [u] pk 9 # u / k 251 )
+        ( securedgram_add_peer node pk `10.0.0.1` k )
+        ? == k 5 { ( securedgram_add_peer node pk `10.0.0.1` 9999 ) } {}
+        = k + k 1
+    }
+    = k 0
+    ~ < k 300 {
+        : ( Vec u ) pk ( k32 7 )
+        ( vec_put [u] pk 3 # u % k 251 )
+        ( vec_put [u] pk 9 # u / k 251 )
+        : *PeerStateImpl p # *PeerStateImpl ( __find_pk n pk )
+        = right && && && right != 0 # i p == . p eport k == # i ( __find_idx n . p local_index ) # i p
+        = k + k 1
+    }
+    ^ && && && right == # i ( __find_pk n ( k32 8 ) ) 0 == # i ( __find_idx n 0 ) 0 == # i ( __find_idx n 302 ) 0
+}
+
 unsafe @ main → i {
     : i cb ( securedgram_chunk_bytes )
 
@@ -184,6 +212,7 @@ unsafe @ main → i {
         }
         F e → { ( nurl_print `FAIL: node A did not open\n` ) }
     }
+    ( pb `each of many peers found: ` ( many_peers psk ) )
     ( vec_free [u] psk )
     ( nurl_print `net_securedgram done\n` )
     ^ 0

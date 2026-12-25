@@ -15,6 +15,7 @@
 $ `stdlib/core/vec.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/std/floatbits.nu`
+$ `stdlib/std/hashmap.nu`
 $ `pb.nu`
 $ `stdlib/std/thread.nu`
 
@@ -48,6 +49,7 @@ $ `stdlib/std/thread.nu`
 : OGraph {
     ( Vec ONode ) nodes
     ( Vec OTensor ) inits
+    ( HashMap String i ) init_at  // name → the first of `inits` with it (graph_find_init)
     String input_name
     String output_name
     String output1_name
@@ -283,9 +285,17 @@ $ `stdlib/std/thread.nu`
 }
 
 // ── GraphProto ────────────────────────────────────────────────────
+@ __init_place ( HashMap String i ) init_at s name → i {
+    ^ ?? ( map_get_with [String i s] init_at name \ s x → i { ^ ( hash_string x ) } \ String a s x → b { ^ ( eq_string ( string_data a ) x ) } ) {
+        T k → k
+        F _ → -1
+    }
+}
+
 @ __parse_graph inout PReader r → OGraph {
     : ( Vec ONode ) nodes ( vec_new [ONode] )
     : ( Vec OTensor ) inits ( vec_new [OTensor] )
+    : ( HashMap String i ) init_at ( map_new [String i] )
     : ~ String inp ( string_new )
     : ~ String outp ( string_new )
     : ~ String outp1 ( string_new )
@@ -299,7 +309,12 @@ $ `stdlib/std/thread.nu`
         }
         ? == fld 5 {
             : ~ PReader s ( pb_submsg r )
-            ( vec_push [OTensor] inits ( __parse_tensor s ) )
+            : OTensor t ( __parse_tensor s )
+            ? < ( __init_place init_at ( string_data . t name ) ) 0 {
+                : ?i _old ( map_set [String i] init_at ( string_clone . t name ) ( vec_len [OTensor] inits )
+                \ String x → i { ^ ( hash_string ( string_data x ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+            } {}
+            ( vec_push [OTensor] inits t )
             ( pb_absorb r s )
         }
         ? == fld 11 {
@@ -322,7 +337,7 @@ $ `stdlib/std/thread.nu`
         }
         { ( pb_skip r tag ) }
     }
-    ^ @ OGraph { nodes inits inp outp outp1 ( __graph_id_new ) }
+    ^ @ OGraph { nodes inits init_at inp outp outp1 ( __graph_id_new ) }
 }
 
 // ── ModelProto (top level) ────────────────────────────────────────
@@ -330,7 +345,7 @@ $ `stdlib/std/thread.nu`
 // An empty graph — what a failed parse returns, and the value every
 // caller initialises its own `~ OGraph` binding with.
 @ onnx_empty_graph → OGraph {
-    ^ @ OGraph { ( vec_new [ONode] ) ( vec_new [OTensor] ) ( string_new ) ( string_new ) ( string_new ) ( __graph_id_new ) }
+    ^ @ OGraph { ( vec_new [ONode] ) ( vec_new [OTensor] ) ( map_new [String i] ) ( string_new ) ( string_new ) ( string_new ) ( __graph_id_new ) }
 }
 
 // Parse a ModelProto, reporting the first wire-format error instead of
@@ -366,17 +381,7 @@ $ `stdlib/std/thread.nu`
 }
 
 // ── lookups ───────────────────────────────────────────────────────
-@ graph_find_init OGraph g s name → i {  // index into inits, -1 if none
-    : ( Vec OTensor ) inits . g inits
-    : ~ i k 0
-    ~ < k ( vec_len [OTensor] inits ) {
-        ?? ( vec_get [OTensor] inits k ) {
-            T t → ? ( streq ( string_data . t name ) name ) { ^ k } {} F _ → {}
-        }
-        = k + k 1
-    }
-    ^ - 0 1
-}
+@ graph_find_init OGraph g s name → i { ^ ( __init_place . g init_at name ) }  // index into inits, -1 if none
 
 // ── Teardown ──────────────────────────────────────────────────────────
 

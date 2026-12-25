@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+lent 48
+given 24
+named 48
+pushed 2
+dropped 3
+picked 48
+drop 7
+logged 7
+drop 8
+closed 8
+closed error 1
