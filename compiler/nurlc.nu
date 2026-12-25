@@ -44921,6 +44921,25 @@ unsafe @ __exit_ahead i lex i syms → b {
     ^ out
 }
 
+// The lines that release the temporaries `words` (`h|cond|type|value`,
+// mem_drop_arg_temps): those that an argument of a call views, `__hand_viewed__`,
+// which are the call's once the argument is made.
+@ __hand_viewed i syms s words → s {
+    : ~ s rest ( nurl_str_cat words `` )
+    : ~ s out ``
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? != 0 ( nurl_str_starts w `h|` ) {
+            : s tail ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
+            : i b1 ( nurl_str_find tail `|` )
+            : s tv ( nurl_str_slice tail + b1 1 - - ( nurl_str_len tail ) b1 1 )
+            : i b2 ( nurl_str_find tv `|` )
+            = out ( nurl_str_cat out ( __hand_value syms ( __unpark_ty ( nurl_str_slice tv 0 b2 ) ) ( nurl_str_slice tv + b2 1 - - ( nurl_str_len tv ) b2 1 ) ( nurl_str_slice tail 0 b1 ) ) )
+        } {}
+    }
+    ^ out
+}
+
 // The way out taken here releases what is in hand from `from` on, newest first.
 @ __hand_release i from → v {
     : ~ i k - g_hand_n 1
@@ -58656,6 +58675,16 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ( nurl_str_cat rest_argstr ( nurl_str_cat4 `, ` __atl ` ` __dl_val ) )
         }
         ? & < arg_idx 62 ( __mx_scalar_ty at ) { = __mx_sc | __mx_sc << 1 arg_idx } {}
+        // (A view is no owner, and what it looks into is in hand all the same:
+        // left behind by a later argument's `\` or `^`, it stood in the journal
+        // by a slot of a frame that was gone, and was released by nobody.)
+        : s __hv ( nurl_str_cat ( nurl_sym_get syms `__hand_viewed__` ) `` )
+        ( nurl_sym_def syms `__hand_viewed__` `` )
+        ? && && && ! __xa != 0 g_auto_drop_strings != 0 ( nurl_str_len __hv ) != ( nurl_lex_type lex ) TT_RPAREN {
+            ? ( __exit_ahead lex syms ) {
+                ( __hand_push ( nurl_str_cat ( __hand_forgets ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) ) ( __hand_viewed syms __hv ) ) )
+            } {}
+        } {}
         ? && __xa ! is_inout_arg {
             : ~ s hand ( __hand_forgets ( nurl_str_slice owned_arg_temps __xa_t0 - ( nurl_str_len owned_arg_temps ) __xa_t0 ) )
             ? ( seq ( nurl_llty at ) `i8*` ) {
@@ -58680,7 +58709,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                     ? != 0 ( nurl_str_len cond ) { = hand ( nurl_str_cat hand ( __hand_value syms at av cond ) ) } {}
                 }
             }
-            ( __hand_push hand )
+            ( __hand_push ( nurl_str_cat hand ( __hand_viewed syms __hv ) ) )
         } {}
         = arg_idx + arg_idx 1
     }
@@ -72157,6 +72186,8 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         ( __ret_borrows_no_arg syms call_name arg_idx )
         ? | ( __ret_holds_no_address __crt ) __dt_fresh {
             : s __dtw ( nurl_str_cat __dtmp `` )
+            // (A later argument may leave the function: nobody has them then.)
+            ( nurl_sym_def syms `__hand_viewed__` ( nurl_str_cat __dtw `` ) )
             : s __dti ( nurl_sym_get syms `__deferred_ids__` )
             : ~ s __dtl ``
             // (A closure's parameters are always borrowed, gen_closure_expr.)

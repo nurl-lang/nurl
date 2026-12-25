@@ -13,7 +13,9 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT" || exit 1
 export NURLC="${NURLC:-$ROOT/build/nurlc}" NURL_CERT="${NURL_CERT:-$ROOT/build/nurl-cert}" NURL_STDLIB="${NURL_STDLIB:-$ROOT}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 one() {
-  "$NURLC" --check "$1" > /dev/null 2>&1 || exit 0   # refused, or no program: nothing to validate
+  # refused, or no program: nothing to validate. (A package that imports
+  # `deps/…` does not compile from here: said, not passed over, AGORA-1902.)
+  "$NURLC" --check "$1" > /dev/null 2>&1 || { case "$1" in packages/*) echo "LEFT OUT $1" ;; esac; exit 0; }
   out="$(timeout 300 bash tools/ncore/tv.sh "$1" --journal 2>&1)"
   last="$(printf '%s\n' "$out" | grep -a '^validated ' | tail -1)"
   case "$last" in
@@ -27,5 +29,6 @@ if [ $# -gt 0 ]; then printf '%s\n' "$@"; else ls tools/fuzz/holes/*.nu compiler
   | xargs -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} > "$TMP/out"
 grep -v '^ok$' "$TMP/out" | sort
 n=$(grep -c '^ok$' "$TMP/out"); bad=$(grep -c '^BAD ' "$TMP/out"); none=$(grep -c '^NONE ' "$TMP/out")
-echo "tv_tree: $n programs with no mismatch, $bad mismatches, $none with no answer"
+out=$(grep -c '^LEFT OUT ' "$TMP/out")
+echo "tv_tree: $n programs with no mismatch, $bad mismatches, $none with no answer, $out packages left out"
 [ "$bad" = 0 ] && [ "$none" = 0 ] && [ "$n" -gt 0 ]

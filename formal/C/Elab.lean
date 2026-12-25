@@ -5417,8 +5417,9 @@ def sinkParamB (c : Ctx) (callee : CoreFn) (j : Nat) : Bool :=
   bitB fl 2 || (decide (j < callee.np) && sinkP (sumOf c.tops callee.name) j && !bitB fl 1)
 
 /-- (AGORA-1840) Is variable `k`, argument `j` of a call of `callee` in a
-    closure's code, one of `handedCopy`'s? -/
+    closure's code, one of `handedCopy`'s? (A number is handed as it is.) -/
 def handedCopyB (c : Ctx) (callee : CoreFn) (j k : Nat) : Bool :=
+  (match c.ty k with | some .int => false | _ => true) &&
   c.vmap.isSome && c.kind k == some 3 && !bitB ((lastVar c.rvars k).mapK (·.2.2.1) |>.getD 0) 6 &&
     !bitB ((lastVar callee.rvars j).mapK (·.2.2.1) |>.getD 0) 2 && sinkParamB c callee j
 

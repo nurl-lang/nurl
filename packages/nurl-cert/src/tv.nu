@@ -1551,6 +1551,30 @@ $ `tv_core.nu`
     }
 }
 
+// A store into a part of a slot (`store i8* null, ptr %field`, `%field` a
+// `getelementptr` into it), or a call handed its address, may change what the
+// memory holds: it is no longer the value of the register that the slot's own
+// value moved into (__tv_reload), nor any that is known: the link is -2, and a
+// read of the slot has no answer. The journal's calls only register an address.
+@ __tv_moved_touched TvPtrInfo pi TvMeta meta ( HashMap String i ) slot_idx s ls → v {
+    ? >= ( nurl_str_find ls `@nurl_journal_` ) 0 { ^ } {}
+    : ( Vec String ) ow ( __tv_operands ls )
+    : ~ i k 1
+    ~ < k ( vec_len [String] ow ) {
+        : s w ( string_data ( vec_at [String] ow k ) )
+        ? & ( ll_is_reg w ) | != 0 ( nurl_str_eq ( string_data ( vec_at [String] ow - k 1 ) ) `ptr` ) == 42 ( nurl_str_get ( string_data ( vec_at [String] ow - k 1 ) ) - ( string_len ( vec_at [String] ow - k 1 ) ) 1 ) {
+            : String root ( __tv_mem_root pi w )
+            : i si ? == 0 ( string_len root ) -1 ( ll_map_get slot_idx ( string_data root ) )
+            ? >= si 0 {
+                : String sk ( string_new )
+                ( string_push_int sk si )
+                ? >= ( ll_map_get . meta moved_to ( string_data sk ) ) 0 { ( ll_map_set . meta moved_to ( string_data sk ) -2 ) } {}
+            } {}
+        } {}
+        = k + k 1
+    }
+}
+
 // The slot holding the value of virtual slot `vs`: `vs` itself, or, when
 // its value moved into a slot (cleared, `moved_to`), that slot.
 @ __tv_moved_slot TvAbs abs TvMeta meta i vs → i {
@@ -5681,6 +5705,8 @@ $ `tv_core.nu`
                 } {}
                 ( ll_map_del . meta reg_null ( string_data dr ) )
             } {}
+            // 0c. what a slot whose value moved out still holds (AGORA-1867)
+            ? & | == lk 2 == lk 3 > ( map_len [String i] . meta moved_to ) 0 { ( __tv_moved_touched pinfo meta slot_idx ls ) } {}
             // 1. Journal push / forget / panic check (D1)
             : ~ b handled F
             // (AGORA-1209) Tie `nurl_ret_owned_get()` to the immediately
@@ -5874,7 +5900,10 @@ $ `tv_core.nu`
                             ( ll_map_del . meta reg_slot r )
                             ( ll_map_set . meta reg_null r 1 )
                             = handled T
-                        } { ? & == ld_sk SS_CLEARED ( __tv_reload abs ops meta vslot_map total_slots si r ) {
+                        } { ? & == ld_sk SS_CLEARED == -2 ( __tv_moved_slot_of meta si ) {
+                                ^ ( __tv_res_unsup fname `a slot read after its value moved out and its memory was written to` )
+                            } {}
+                            ? & == ld_sk SS_CLEARED ( __tv_reload abs ops meta vslot_map total_slots si r ) {
                                 = handled T
                             } { ? & == ld_sk SS_REL ( __tv_only_compared pinfo ls ) {
                                     // (AGORA-1637) what the slot held was released, and

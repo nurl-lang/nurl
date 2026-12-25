@@ -6890,13 +6890,15 @@ $ `marks.nu`
     : s yty ( __vtyd m p ya `` )
     : String cty \ ( __lean_ty m t yty )
     : s ct ( string_data cty )
+    // (a number is handed as it is, and owns nothing)
+    ? ( __eq ct `.int` ) { ^ @ !i String { T a } } {}
     : s op ? ( __sw ct `(.cell ` ) `.cellClone %` ? ( __sw ct `(.lk ` ) `.lockClone %` ? ( __sw ct `(.arc ` ) `.arcClone %` ``
     ? != 0 ( nurl_str_len op ) {
         : i dv ( __fresh t )
         ( __pre_add pre dv ( string_data ( __f1 op ( string_data ( __ns a ) ) ) ) )
         ^ @ !i String { T dv }
     } {}
-    ? | ( __eq ct `.int` ) ! | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) {
+    ? ! | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) {
         ^ @ !i String { F ( __u m p ( string_data ( __f1 `a capture of type % handed to a function that takes it over, copied` yty ) ) ) }
     } {}
     ? ! ( __sw ct `(.vec ` ) { ^ @ !i String { F ( __u m p ( string_data ( __f1 `a capture of type % handed to a function that takes it over, copied` yty ) ) ) } } {}
