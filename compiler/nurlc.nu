@@ -70928,8 +70928,9 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             ( nurl_print `  ` ) ( nurl_print c0 ) ( nurl_print ` = and i1 ` ) ( nurl_print c1 ) ( nurl_print `, ` ) ( nurl_print xf ) ( nurl_print `\n` )
             : s bf ( mem_udrop_flag_get syms cg b )
             // (A borrower that owns its value holds another one, though each is
-            // the same number: two handles of a `% Drop` type that counts.)
-            : s c ? keyed c0 ( __and_not cg c0 bf )
+            // the same number: two handles of a `% Drop` type that counts,
+            // or of one that shares, an `Rc`.)
+            : s c ? && keyed ! ( __holds_share vt ) c0 ( __and_not cg c0 bf )
             : s nbf ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print nbf ) ( nurl_print ` = or i1 ` ) ( nurl_print bf ) ( nurl_print `, ` ) ( nurl_print c ) ( nurl_print `\n` )
             ( mem_udrop_flag_set syms cg b nbf )
@@ -75490,9 +75491,9 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // binding took every result for a borrow, and a fresh one was never
 // dropped (agora #613). The runs it did lend one of the block's bindings
 // are mem_blk_tail_copy_slot's, next.
-@ mem_blk_tail_call_own i syms i cg s up → v {
+@ mem_blk_tail_call_own i syms i cg s up s val → v {
     ? == 0 ( nurl_str_len up ) { ^ v } {}
-    : s ro ( mem_call_retown syms cg )
+    : s ro ( __value_retown syms cg val )
     ? == 0 ( nurl_str_len ro ) { ^ v } {}
     : s f ( mem_udrop_flag_get syms cg up )
     : s nf ( nurl_cg_reg cg )
@@ -102528,7 +102529,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                 ( __cursor_op_takes syms cg ptr __lbt g_core_let_op )
                 ( mem_lent_state syms ptr )
                 ? & == 1 g_core_live || == bck_rhs_tt TT_LPAREN && == bck_rhs_tt TT_LBRACE == g_blk_tail_eff TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
-                ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr ) ( mem_blk_tail_copy_slot syms cg ptr rvt ptr __rhs_r0 val ) } {}
+                ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr val ) ( mem_blk_tail_copy_slot syms cg ptr rvt ptr __rhs_r0 val ) } {}
                 ( __most_init syms name ptr val __blk_lend )
                 ( mem_journal_push_userdrop syms cg ptr rvt )
                 ? is_mutable { ? != 0 ( nurl_str_len __jpb_mine ) { ( __jpb_attach_cur syms ptr __jpb_mine ) } {} } { ( __jpb_attach syms cg ptr __jpb_mine ) } }
@@ -102959,7 +102960,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                     ( __cursor_op_takes syms cg ptr __lbt g_core_let_op )
                     ( mem_lent_state syms ptr )
                     ? & == 1 g_core_live || == bck_rhs_tt TT_LPAREN && == bck_rhs_tt TT_LBRACE == g_blk_tail_eff TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
-                    ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr ) ( mem_blk_tail_copy_slot syms cg ptr rpt ptr __rhs_r0 val ) } {}
+                    ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr val ) ( mem_blk_tail_copy_slot syms cg ptr rpt ptr __rhs_r0 val ) } {}
                     ( __most_init syms name ptr val __blk_lend )
                     ( mem_journal_push_userdrop syms cg ptr rpt )
                     ? is_mutable { ? != 0 ( nurl_str_len __jpb_mine ) { ( __jpb_attach_cur syms ptr __jpb_mine ) } {} } { ( __jpb_attach syms cg ptr __jpb_mine ) } }
@@ -104813,7 +104814,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
                     ( __cursor_asn_takes syms cg __ud_ptr bck_rhs_tt bck_rhs_val )
                     ( nurl_sym_def syms `__assign_name__` `` )
                     ? ! | __cp_call __cp_clo { ( mem_assign_settle syms cg __ud_ptr vt __ud_kept __cc_lend ) } {}
-                    ? __as_blk { ( mem_blk_tail_call_own syms cg __ud_ptr ) } {}
+                    ? __as_blk { ( mem_blk_tail_call_own syms cg __ud_ptr val ) } {}
                     ( __asg_lend_note syms __ud_ptr vt __ud_sb0 __ud_fs0 ( __asg_for_good syms name ) ) } {} }
         }
         // (…a value with no copy that this `=` does not give it for certain:
