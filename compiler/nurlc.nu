@@ -354,6 +354,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_agg_lit_last 0  // does the literal just built keep a field as a lend (g_agg_lit_lends, for the literal it is nested in)
 : ~ i g_agg_lit_copied 0  // the literal being built copied every field it was given lent, beside one of its own (CORE_VF_AGGCOPY, AGORA-1577)
 : ~ i g_alias_lends 0  // how many times a name handed on was a second name of a parameter, lent with it (mem_udrop_alias_lend)
+: ~ b g_nparam_any F  // has a binding been noted a second name of a parameter with no copy (`__nparam`)?
 : ~ i g_agg_lit_lends 0  // the literal being built keeps a field as the lend it is - no copy, the return answers per run (CORE_VF_AGGLEND, agora #907)
 : ~ i g_core_vb -1  // the temporary of the innermost value block open, -1 none: what is bound inside is that block's
 : ~ i g_core_vb_tail -1  // the operand a value block just ended stands for when it is a binding of its own (core_vblock_end), -1 none
@@ -21875,6 +21876,20 @@ unsafe @ eng_byte s w i k → i {
     ^ F
 }
 
+// The operand `op`, or the parameter it is a second name of, `: H b a`, for a
+// type with no copy: named in a literal, the name is that parameter.
+@ eng_named_param i st i op i ty → i {
+    ? || ! ( op_is_place op ) != ( pl_path op ) 0 { ^ op } {}
+    : i v ( pl_var op )
+    ? || || == ty ET_NONE ( fv_mut v ) != ( fv_kind v ) VK_LOCAL { ^ op } {}
+    : i av ( st_av st v )
+    ? || || == av 0 ( av_call av ) || != ( av_own av ) OW_L != ( sq_len ( av_alias av ) ) 1 { ^ op } {}
+    : i al ( sq_at ( av_alias av ) 0 )
+    : i p ( pl_var al )
+    ? && && == ( pl_path al ) 0 == ( st_own st p ) OW_P && && >= ( fv_pidx p ) 0 == ( fp_mode ( fv_pidx p ) ) PM_IN && ( et_owning ty ) ! ( et_copyable ty ) { ^ al } {}
+    ^ op
+}
+
 // Is one of `loans` a handle loan?
 @ eng_has_handle_loan i loans → b {
     : ~ i k 0
@@ -31181,8 +31196,8 @@ unsafe @ eng_byte s w i k → i {
         : b boxed && have_dest && ( fx_has dest FX_RET_AGG ) && ! agglend && != ty ET_NONE && == ( et_kind ty ) EK_NAMED ( et_flag ty ETF_ENUM )
         : ~ i i 0
         ~ < i n {
-            : i op ( eng_op ( ec + + at 4 i ) )
             : i fty ( agg_field_ty ty variant i )
+            : i op ( eng_named_param st ( eng_op ( ec + + at 4 i ) ) fty )
             : i el ( agg_elem ty variant i )
             : i fp ( ep_child 0 el )
             : b whole & ( op_is_place op ) == ( pl_path op ) 0
@@ -100022,6 +100037,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
         // …and back, for the borrow checker (bck_note_payload_taken).
         ( nurl_sym_def syms ( nurl_str_cat ptr `__bname` ) name )
         ( __nc_bind_lend_note syms name bck_rhs_tt F )
+        ( __nc_name_note syms name vt bck_rhs_tt is_mutable )
         ( __note_view_lend syms name vt bck_rhs_tt __let_src )
         // (A payload of an enum this frame owns bound under another name,
         // `: String t s`: `t` is that payload, and handed back it leaves the
@@ -100458,6 +100474,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
             ( nurl_sym_def syms ( nurl_str_cat name `__ptr` ) ptr )
             ( nurl_sym_def syms ( nurl_str_cat ptr `__bname` ) name )
             ( __nc_bind_lend_note syms name bck_rhs_tt F )
+            ( __nc_name_note syms name vt bck_rhs_tt is_mutable )
             ( __note_view_lend syms name ( nurl_llty ptype ) bck_rhs_tt __let_src )
             // (A payload bound under another name: as above, agora #783.)
             ? | != 0 g_etake_n != 0 g_epl_n { ( nurl_sym_def syms ( nurl_str_cat name ? is_mutable `__etake_ofm` `__etake_of` ) ? & & ( is_ident_tok bck_rhs_tt ) == 0 ( nurl_sym_len2 syms __let_src `__lview` ) | != 0 ( nurl_str_len ( __etake_rec syms __let_src ) ) ( seq ( nurl_sym_get2 syms ( __pl_alias_of syms __let_src ) `__enum_pl` ) `1` ) ( __pl_alias_of syms __let_src ) `` ) ( nurl_sym_def syms ( nurl_str_cat name ? is_mutable `__etake_of` `__etake_ofm` ) `` ) } {}
@@ -100592,10 +100609,16 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
 // o ) { T x → { = o x } … }`: by its key, its own value handed back stays, and
 // nothing is released. (`oty`: a type the slot may not hold a value of yet; its
 // drop slot `ud` says so.) → the value to store
-@ __io_replace i syms i cg s name s vt s ptr s ud b oty s rhs s val s lent → s {
+// (`lent`, a register: where the source's flag says it does not own its value.
+// A type with no copy moves over, and is copied on no run: the engine refuses a
+// source that is lent on some, eng_join_lends. But for one that may be this very
+// binding's own value where nothing tells the two apart, an enum's.)
+@ __io_replace i syms i cg s name s vt s ptr s ud b oty s rhs s val s lent0 → s {
     : b self ( __roots_reach ( __str_lines_words ( __recd syms rhs `__pljr` ) ) name )
     : s old ? | self ! oty ( __ud_load cg vt ptr ) ``
     : s new ? self ( __io_other_value cg vt val old ) ( nurl_str_cat `true` `` )
+    : b moves && && == ( nurl_str_get lent0 0 ) 37 != 0 g_eng_ans && ! ( bck_unsafe_ctx ) && ! ( __clone_supported vt syms ) ! && self ( seq new `true` )
+    : s lent ? moves ( nurl_str_cat `0` `` ) ( nurl_str_cat lent0 `` )
     // (A copy of a part of the old value is made before that one goes.)
     : s cp ? ( seq lent `0` ) ( nurl_str_cat val `` ) ( mem_emit_cloneif cg vt val ? ( seq new `true` ) lent ? ( seq lent `1` ) new ( __and_i1 cg lent new ) )
     ? oty { ( __fs_rawdrop_old cg ( __io_live_and syms cg ud new ) vt ptr ) } { ( __fs_dropifv_old new vt old ) }
@@ -101601,7 +101624,11 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // c … = c cur`) may hold the caller's own value and is left as is.
         // (A `sink` parameter is this function's own, as a local is: `@ put
         // inout T slot sink T v { = slot v }` dropped `v` under the caller.)
-        : s __io_src ? ( is_ident_tok bck_rhs_tt ) ( mem_udrop_ptr_of syms bck_rhs_val ) ``
+        // (…an enum parameter's in its owner slot, where a `sink` one's value
+        // is released from: `= z x` stored the value and released it here too.)
+        : s __io_src0 ? ( is_ident_tok bck_rhs_tt ) ( mem_udrop_ptr_of syms bck_rhs_val ) ``
+        : s __io_eo ? || != 0 ( nurl_str_len __io_src0 ) ! ( is_ident_tok bck_rhs_tt ) `` ( nurl_sym_get2 syms bck_rhs_val `__enum_owner` )
+        : s __io_src ? && != 0 ( nurl_str_len __io_eo ) == 0 ( nurl_sym_len2 syms __io_eo `__sinkflag` ) ( nurl_str_cat __io_eo `` ) ( nurl_str_cat __io_src0 `` )
         // (An option or a result moves over the same way: h200, `= o l`
         // with `l` a local `?String`, left `l` dropping the string the
         // caller's binding now held.)
@@ -106633,7 +106660,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // a direct parameter embed (`{ cb }`) from a derived value.
         : i fld_first_tt ( __value_tt lex syms )
         : i fld_at ( nurl_lex_cur_start lex )
-        : s fld_first_val ( nurl_lex_val lex )
+        : s fld_first_val ? ( is_ident_tok fld_first_tt ) ( __nc_param_named syms ( nurl_lex_val lex ) ) ( nurl_lex_val lex )
         // (Whether a literal may be written in this field's expression at
         // all — not in a name or a constant: where it goes, agora #799.)
         : b agg_fsub ! | | | | ( is_ident_tok fld_first_tt ) == fld_first_tt TT_INT == fld_first_tt TT_STR == fld_first_tt TT_BOOL == fld_first_tt TT_FLOAT
@@ -107406,6 +107433,13 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // caller told the value is lent would release neither.)
         // (So is a second name of a parameter, on the runs it does not own its
         // value, and a literal that keeps a field as a lend. AGORA-1577.)
+        // (One with no copy cannot stand in that box: the parameter is its
+        // caller's, the box would be released by no one.)
+        ? && && agg_moves_fields != enum_paycount -1 && && ( seq fld_lent `1` ) ( is_ident_tok fld_first_tt ) && ! ( __clone_supported fty syms ) == ( enum_payload_storage fty syms ) 3 {
+            ? && ( bck_sound ) ( __borrowed_param_name syms fld_first_val ) {
+                ( own_die_pos lex agg_line agg_col ( nurl_str_cat4 `this enum would hold '` fld_first_val `', which the caller of this function keeps, in storage of its own: a '` ( nurl_str_cat ( llvm_to_nurl fty ) `' cannot be copied into it, and that storage would be released by no one. Take the value over: declare the parameter 'sink'.` ) ) )
+            } {}
+        } {}
         ? & & & agg_moves_fields != enum_paycount -1 == ( enum_payload_storage fty syms ) 3 ( __clone_supported fty syms ) {
             : b __bx_lit & == fld_first_tt TT_AT != 0 g_agg_lit_last
             ? | ( seq fld_lent `1` ) __bx_lit {
@@ -135806,6 +135840,24 @@ unsafe @ __sx_names_capture i syms s sx → b {
 // `^` of it as `^ ( g x )` is (agora #187). Moved on as its own, the value
 // was released twice (agora #200). `deep`: an assignment, which replaces
 // what the binding held before.
+// Is `name`, given a parameter this function only borrows - or a name of one -
+// of a type with no copy, `: H b a`, `: H b { a }`, a second name of it for
+// good? `<name>__nparam` says of which: a literal that names it names that
+// parameter (__nc_param_named, the engine's eng_named_param).
+@ __nc_name_note i syms s name s ty i tt b mut → v {
+    ? || || mut != 0 g_bck_closure_depth || ! ( __type_needs_drop ty syms ) ( __clone_supported ty syms ) { ^ v } {}
+    : s src ? ( is_ident_tok tt ) ( nurl_sym_get syms `__last_ident_name__` ) ? && == tt TT_LBRACE ( is_ident_tok ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) ) ( nurl_sym_get syms `__tail_first_val__` ) ``
+    ? == 0 ( nurl_str_len src ) { ^ v } {}
+    : s p ( __nc_param_named syms src )
+    ? ( __borrowed_param_name syms p ) { ( nurl_sym_def syms ( nurl_str_cat name `__nparam` ) p ) = g_nparam_any T } {}
+}
+
+@ __nc_param_named i syms s name → s {
+    ? ! g_nparam_any { ^ ( nurl_str_cat name `` ) } {}
+    : s p ( nurl_sym_get2 syms name `__nparam` )
+    ^ ? == 0 ( nurl_str_len p ) ( nurl_str_cat name `` ) ( nurl_str_cat p `` )
+}
+
 @ __nc_bind_lend_note i syms s name i tt b deep → v {
     : s ty ( nurl_get_last_type )
     // (…or a field taken out of a call's result: the call's lend where the

@@ -4599,6 +4599,21 @@ class FnCheck:
             return AV("L", loans, alias, held, call=True)
         return NONE
 
+    def named_param(self, st, op, ty):
+        """The operand `op`, or the parameter it is a second name of, `: H b a`,
+        for a type with no copy: named in a literal, the name is that parameter
+        (nurlc's eng_named_param)."""
+        if op[0] != "v" or op[2] or ty is None:
+            return op
+        v, av = self.fn.vars[op[1]], st.vals.get(op[1])
+        if v.mut or v.kind != "local" or av is None or av.call or av.own != "L" or len(av.alias) != 1:
+            return op
+        ((p, path),) = av.alias
+        if (not path and p in self.pidx and self.fn.modes[self.pidx[p]] == "in" and st.vals.get(p) is not None
+                and st.vals[p].own == "P" and self.T.owning(ty) and not self.T.copyable(ty)):
+            return ("v", p, path)
+        return op
+
     def is_call_mixed(self, vid):
         """Is `vid` the result of a call that is the caller's own on some runs:
         by that call's own answer, or by that of a call it hands back whole,
@@ -6941,6 +6956,7 @@ class FnCheck:
             uncopy_lent = owned_fresh = False
             for i, op in enumerate(ops):
                 fty = self.ty_of_field(ty, variant, i)
+                op = self.named_param(st, op, fty)
                 fp = (names[i],)
                 cur = st.vals.get(op[1]) if op[0] == "v" and not op[2] else None
                 if (cur is not None and cur.own == "O" and self.fn.vars[op[1]].kind == "temp"
