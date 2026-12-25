@@ -5,7 +5,6 @@
 # `open FORM KINDS : TASK FAULTS`: a form that is neither refused nor clean yet,
 # and what it does. Any other fault of it fails the run.
 open hbase.elit noc : AGORA-1805 leak
-open hbase.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbase.mflp str enu stc vec opt : AGORA-1473 leak
 open hbase.mflp noc : AGORA-1804 aborted heap-use-after-free
 open hbase.mfs noc : AGORA-1804 SEGV aborted heap-use-after-free
@@ -14,8 +13,6 @@ open hbase.mlit noc : AGORA-1804 aborted heap-use-after-free
 open hbase.molit noc : AGORA-1804 aborted heap-use-after-free
 open hbase.mpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbase.mpush noc : AGORA-1804 SEGV aborted heap-use-after-free
-open hbase.push str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
-open hbor.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.mflp str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.mflp noc : AGORA-1804 aborted heap-use-after-free
 open hbor.mfs noc : AGORA-1804 SEGV aborted heap-use-after-free
@@ -25,7 +22,6 @@ open hbor.molit str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-fre
 open hbor.molit noc : AGORA-1804 aborted heap-use-after-free
 open hbor.mpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.mpush noc : AGORA-1804 SEGV aborted heap-use-after-free
-open hbor.push str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hid.elit enu stc opt : AGORA-1473 leak
 open hid.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open letid.eatflat noc : AGORA-1547 aborted heap-use-after-free
@@ -389,7 +385,7 @@ hbase.fset noc
 hbase.inout noc
 hbase.leat str enu stc vec opt noc
 hbase.lleat str enu stc vec opt noc
-hbase.lpush noc
+hbase.lpush str enu stc vec opt noc
 hbase.mcap noc
 hbase.meat str enu stc vec opt noc
 hbase.mfle str enu stc vec opt noc
@@ -398,7 +394,7 @@ hbase.mleat str enu stc vec opt noc
 hbase.mloop str enu stc vec opt noc
 hbase.mqe str enu stc vec opt noc
 hbase.olit noc
-hbase.push noc
+hbase.push str enu stc vec opt noc
 hbor.cap noc
 hbor.deat str enu stc vec opt noc
 hbor.eat str enu stc vec opt noc
@@ -409,7 +405,7 @@ hbor.inout noc
 hbor.leat str enu stc vec opt noc
 hbor.lit noc
 hbor.lleat str enu stc vec opt noc
-hbor.lpush noc
+hbor.lpush str enu stc vec opt noc
 hbor.mcap noc
 hbor.meat str enu stc vec opt noc
 hbor.mfle str enu stc vec opt noc
@@ -418,7 +414,7 @@ hbor.mleat str enu stc vec opt noc
 hbor.mloop str enu stc vec opt noc
 hbor.mqe str enu stc vec opt noc
 hbor.olit noc
-hbor.push noc
+hbor.push str enu stc vec opt noc
 hcall.arm noc
 hcall.cap noc
 hcall.deat noc

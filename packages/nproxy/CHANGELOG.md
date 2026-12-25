@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The task that renews certificates changed the ACME session through a second
+  name of it, so a field that an order replaced was released twice when the
+  task ended (AGORA-1772).
+
 ## [0.3.0] — 2026-12-15
 
 ### Changed
