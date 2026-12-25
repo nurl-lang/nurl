@@ -187,7 +187,7 @@ $ `stdlib/std/time.nu`
 // and Elab.lean against its olean):
 //   import C.Cert                  (Program.lean's first line)
 //   import C.Cert3                 (a threaded Claims.lean's own import)
-//   import C.Elab                  (Elab.lean's own import)
+//   import C.Elab                  (Elab.lean's own import; C.ElabParts, in parts)
 //   section
 //   open A2 C                      (Program.lean's second line)
 //   <the rest of Program.lean>
@@ -259,6 +259,9 @@ $ `stdlib/std/time.nu`
     }
     : ~ String ebody ( string_new )
     : ~ b has_elab F
+    // (a large program's Elab.lean, in parts, imports C.ElabParts, another's
+    // C.Elab)
+    : ~ b eparts F
     ?? elab {
         T e → {
             ?? ( __lt_unimport e ( __lt_v2 `import Program` `import C.Elab` ) ) {
@@ -267,8 +270,17 @@ $ `stdlib/std/time.nu`
                     = has_elab T
                 }
                 F → {
-                    = why ( string_from `Elab.lean's imports are not the template's` )
-                    ^ @ ?String { F }
+                    ?? ( __lt_unimport e ( __lt_v2 `import Program` `import C.ElabParts` ) ) {
+                        T x → {
+                            = ebody x
+                            = has_elab T
+                            = eparts T
+                        }
+                        F → {
+                            = why ( string_from `Elab.lean's imports are not the template's` )
+                            ^ @ ?String { F }
+                        }
+                    }
                 }
             }
         }
@@ -352,7 +364,7 @@ $ `stdlib/std/time.nu`
     ? threads { ( __lt_imp o `C.Cert3` fast ) } {}
     ? globs { ( __lt_imp o `C.CertG` fast ) } {}
     ? cond { ( __lt_imp o ? cond3 `C.Complete3` `C.Complete` fast ) } {}
-    ? has_elab { ( __lt_imp o `C.Elab` F ) } {}
+    ? has_elab { ( __lt_imp o ? eparts `C.ElabParts` `C.Elab` F ) } {}
     ? has_caps { ( __lt_imp o ? capsg `C.CapsG` ? caps3 `C.Caps3` `C.Caps` fast ) } {}
     ? has_drops { ( __lt_imp o ? drops_emb `D.EmbCert` `D.Rename` fast ) } {}
     ( string_push_str o `section\nopen A2 C\n` )
@@ -634,6 +646,7 @@ $ `stdlib/std/time.nu`
     ( vec_push [String] v ( string_from `C.Complete` ) )
     ( vec_push [String] v ( string_from `C.Complete3` ) )
     ( vec_push [String] v ( string_from `C.Elab` ) )
+    ( vec_push [String] v ( string_from `C.ElabParts` ) )
     ( vec_push [String] v ( string_from `C.Caps` ) )
     ( vec_push [String] v ( string_from `C.Caps3` ) )
     ( vec_push [String] v ( string_from `C.CertG` ) )

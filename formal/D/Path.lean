@@ -489,23 +489,23 @@ theorem grpBit_testBit (x : SState) (g : Nat) : (grpBit x).testBit g = decide (x
   | some g' => simp [Nat.one_shiftLeft, Nat.testBit_two_pow]
 
 theorem CtxT_get_zero {β : Type} (val : Option β) (l r : CtxT β) : (CtxT.node val l r).get 0 = val := by
-  simp [CtxT.get]
+  simp [CtxT.get_node]
 
 theorem CtxT_get_left {β : Type} (val : Option β) (l r : CtxT β) (k : Nat) :
     (CtxT.node val l r).get (2 * k + 1) = l.get k := by
   have h2 : (2 * k + 1) % 2 = 1 := by omega
-  simp [CtxT.get, h2]
+  simp [CtxT.get_node, h2]
 
 theorem CtxT_get_right {β : Type} (val : Option β) (l r : CtxT β) (k : Nat) :
     (CtxT.node val l r).get (2 * k + 2) = r.get k := by
   have h2 : (2 * k + 2) % 2 = 0 := by omega
   have h3 : (2 * k + 1) / 2 = k := by omega
-  simp [CtxT.get, h2, h3]
+  simp [CtxT.get_node, h2, h3]
 
 /-- A group's bit is set exactly when a slot of the tree carries it. -/
 theorem grpsT_testBit (g : Nat) : ∀ T : CtxT SState,
     (grpsT T).testBit g = true ↔ ∃ k x, T.get k = some x ∧ x.grp? = some g
-  | .empty => by simp [grpsT, CtxT.get]
+  | .empty => by simp [grpsT, CtxT.get_empty]
   | .node val l r => by
     simp only [grpsT, Nat.testBit_or, Bool.or_eq_true]
     rw [grpsT_testBit g l, grpsT_testBit g r]
@@ -519,7 +519,7 @@ theorem grpsT_testBit (g : Nat) : ∀ T : CtxT SState,
       · exact ⟨2 * k + 1, x, by rw [CtxT_get_left]; exact hk, hx⟩
       · exact ⟨2 * k + 2, x, by rw [CtxT_get_right]; exact hk, hx⟩
     · rintro ⟨k, x, hk, hx⟩
-      unfold CtxT.get at hk
+      simp only [CtxT.get_node] at hk
       split at hk
       · subst hk
         exact Or.inl (Or.inl (by rw [grpBit_testBit]; exact decide_eq_true hx))
@@ -542,11 +542,11 @@ def killGrpT (g : Nat) : CtxT SState → CtxT SState
 
 theorem killGrpT_get (g : Nat) : ∀ (T : CtxT SState) (k : Nat),
     (killGrpT g T).get k = (T.get k).map fun x => if x.grp? == some g then .rel else x
-  | .empty, k => by simp [killGrpT, CtxT.get]
+  | .empty, k => by simp [killGrpT, CtxT.get_empty]
   | .node val l r, k => by
     unfold killGrpT
     split
-    · unfold CtxT.get
+    · simp only [CtxT.get_node]
       split
       · rfl
       · split
@@ -682,7 +682,7 @@ def stOfList : List SState → Nat → CtxT SState
 
 theorem stOfList_get : ∀ (xs : List SState) (i k : Nat),
     (stOfList xs i).get k = if k < i then none else xs[k - i]?
-  | [], i, k => by simp [stOfList, CtxT.get]
+  | [], i, k => by simp [stOfList, CtxT.get_empty]
   | x :: xs, i, k => by
     simp only [stOfList, CtxT.get_set, stOfList_get xs (i + 1) k]
     by_cases h1 : k = i

@@ -32,13 +32,6 @@ jobs:
             formal-lake-linux-x64-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml', 'formal/lake-manifest.json') }}-
       - name: Clang, Lean, the checker's proofs, the toolchain, nurl-cert (tests/ci_setup.sh)
         run: packages/dnsd/tests/ci_setup.sh
-      - name: Swap, since the server's certificate takes 14 of the machine's 16 GB
-        run: |
-          sudo fallocate -l 8G /swap.dnsd
-          sudo chmod 600 /swap.dnsd
-          sudo mkswap -q /swap.dnsd
-          sudo swapon /swap.dnsd
-          free -m
       - name: The certificates (tests/certify_test.sh)
         shell: bash
         env:
@@ -121,12 +114,6 @@ jobs:
         with:
           name: dnsd-certificate
           path: shipped
-      - name: Swap, as above
-        run: |
-          sudo fallocate -l 8G /swap.dnsd
-          sudo chmod 600 /swap.dnsd
-          sudo mkswap -q /swap.dnsd
-          sudo swapon /swap.dnsd
       - name: nurl verify
         env:
           NURL_STDLIB: ${{ github.workspace }}
