@@ -8,7 +8,8 @@
 - **Listing a FAT directory goes on where the last call stopped** (AGORA-1426),
   where each name was looked for from the start, and a byte of the sector read
   last is found at once.
-- **An ext4 directory gets an index when its first block is full** (AGORA-1426), as
-  Linux gives it one on a volume with `dir_index`. A name was looked for, and room
-  for it, in every block. The two-thousandth file of a directory is made in
-  270 000 instructions instead of 1 150 000, however many come after it.
+- **An ext4 directory gets an index when its first block is full** (AGORA-1426),
+  as Linux gives it one on a volume with `dir_index`, if the volume has a
+  journal. A name was looked for, and room for it, in every block. The
+  two-thousandth file of a directory is made in 270 000 instructions instead of
+  1 150 000, however many come after it.

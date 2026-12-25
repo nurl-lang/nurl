@@ -205,6 +205,10 @@ index_case() {  # name mkfs-args...
     if grep -q '^ERR' "$d/run.log" || ! e2fsck -fn "$d/img" > "$d/fsck.log" 2>&1 || ! diff -q "$d/ref.txt" "$d/got.txt" > /dev/null; then
         fail "new index $name: errors, e2fsck or a differing tree"; grep '^ERR' "$d/run.log" | head -3; head -8 "$d/fsck.log"; return
     fi
+    if [ "$name" = no_journal ]; then
+        debugfs -R "htree_dump /new" "$d/img" 2> /dev/null | grep -q 'Root node dump' && fail "new index $name: an index made without a journal" || echo "  ok new index $name: none is made, 450 names, e2fsck clean, tree equal"
+        return
+    fi
     debugfs -R "htree_dump /new" "$d/img" 2> /dev/null | grep -q 'Root node dump' || { fail "new index $name: the directory has no index"; return; }
     wn=$(grep '^WRITES' "$d/run.log" | cut -d' ' -f2); case "$wn" in ''|*[!0-9]*) wn=0 ;; esac
     [ "$wn" -gt 10 ] || { fail "new index $name: the run reported no write count"; return; }
@@ -220,6 +224,7 @@ index_case default
 index_case bs1024 -b 1024
 if [ "${E4_QUICK:-0}" != 1 ]; then
     index_case no_csum -O ^metadata_csum
+    index_case no_journal -O ^has_journal
     CONF="$W/mke2fs_tea.conf" index_case hash_tea
     CONF="$W/mke2fs_legacy.conf" index_case hash_legacy
 fi

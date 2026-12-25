@@ -497,7 +497,9 @@ $ `stdlib/fs/ext4alloc.nu`
         ? != r 0 { ^ ? < r 0 r 0 } {}
         = lb + lb 1
     }
-    ? && == nb 1 != 0 & . v fcompat ( e4_compat_dir_index ) {
+    // (Only under a journal. The names move to other blocks, and a power loss
+    // half way would leave a volume that cannot replay the rest without them.)
+    ? && && == nb 1 . v jrnl != 0 & . v fcompat ( e4_compat_dir_index ) {
         : i made ( __e4_dx_make v d iseed )
         ? < made 0 { ^ made } {}
         ? > made 0 { ^ ( __e4_dx_add v d name noff len ino ft iseed ) } {}
