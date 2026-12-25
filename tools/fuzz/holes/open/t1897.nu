@@ -1,9 +1,15 @@
 $ `stdlib/core/string.nu`
+$ `stdlib/core/vec.nu`
 
-: W { String f String g i n }
+: H { i n String t }
 
-@ mw i n → W { ^ @ W { ( string_from `a text long enough for the heap` ) ( string_from `another text long enough for it` ) n } }
+% Drop H { @ drop H h → v { ( nurl_println_int . h n ) } }
 
-@ f sink W w → ?String { ^ @ ?String { T . w f } }
+@ mk i n → H { ^ @ H { n ( string_from `a text long enough for the heap` ) } }
 
-@ main → i { : ?String x ( f ( mw 1 ) ) ^ ?? x { T s → - ( string_len s ) 31 F → 1 } }
+@ main → i {
+    : ~ ? H q @ ?H { T ( mk 1 ) }
+    : ( Vec H ) y ( vec_new [H] )
+    ( vec_push [H] y { . q 1 } )
+    ^ - ( string_len . ( vec_at [H] y 0 ) t ) 31
+}
