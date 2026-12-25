@@ -107,6 +107,12 @@ $ `stdlib/std/quic_conn.nu`
     = bad + bad ( say `a datagram that does not decrypt moves nothing` ( bytes_eq ( quic_conn_peer s ) old_addr ) )
     ( quic_conn_recv s moved new_addr now )
     = bad + bad ( say `an authenticated packet in the same millisecond moves the connection` ( bytes_eq ( quic_conn_peer s ) new_addr ) )
+    // A server whose Retry proved the first address: an Initial opens for whoever
+    // has read the connection ID, so one from elsewhere moves nothing (§8.1).
+    : QuicConn r ( quic_conn_new_server_retried scid odcid odcid old_addr creds ( tls_alpn_pack `h3` ) tp now )
+    ( quic_conn_recv r first spoof_addr now )
+    = bad + bad ( say `the Initial opened, and is answered` > ( vec_len [u] ( quic_conn_send r now ) ) 0 )
+    = bad + bad ( say `an Initial from another address does not move the connection` ( bytes_eq ( quic_conn_peer r ) old_addr ) )
     ? == bad 0 { ( nurl_println `quic_migrate_same_ms: all checks passed` ) } { ( nurl_println `quic_migrate_same_ms: FAILURES` ) }
     ^ bad
 }

@@ -64,6 +64,12 @@ $ `stdlib/std/float.nu`
     }
 }
 
+// How deep values may nest in each other (arrays, inline tables), and how many
+// keys a header's path may have. The parser goes down once a level, and so does
+// every walk of the value: without a limit 100 KB of `[` overflow the stack.
+// Deeper is TomlSyntax.
+: i TOML_MAX_DEPTH 80
+
 // ── Memory (cascading free) ──────────────────────────────────────
 
 // Early release: a TomlValue owns its strings, arrays and tables and is
@@ -170,6 +176,7 @@ $ `stdlib/std/float.nu`
 : __TIndex {
     ( Dict __TSlot ) slots
     i tables  // how many inline tables have a number
+    i depth  // of the tables and arrays open here, a header's too
 }
 
 @ __t_slot_key i table String key → String {
@@ -211,6 +218,14 @@ $ `stdlib/std/float.nu`
     : i at ( vec_len [TomlEntry] . ( vec_at [__TNode] nodes up ) entries )
     ( vec_push [TomlEntry] . ( vec_at [__TNode] nodes up ) entries @ TomlEntry { ( string_clone key ) @ TomlValue { TBool F } } )
     ^ ( __t_node nodes is_array up at )
+}
+
+// How deep a node lies: the tables and arrays around it.
+@ __t_depth ( Vec __TNode ) nodes i node → i {
+    : ~ i d 0
+    : ~ i at . ( vec_at [__TNode] nodes node ) up
+    ~ >= at 0 { = d + d 1 = at . ( vec_at [__TNode] nodes at ) up }
+    ^ d
 }
 
 // The nodes as one value. A node's number is above the one it is in, so from
@@ -452,13 +467,13 @@ $ `stdlib/std/float.nu`
     ? | | == c 45 == c 43 ( __t_is_digit c ) {
         ^ ( __t_parse_number src n p )
     } {}
-    // Array.
-    ? == c 91 {
-        ^ ( __t_parse_array idx src n p )
-    } {}
-    // Inline table.
-    ? == c 123 {
-        ^ ( __t_parse_inline_table idx src n p )
+    // Array, inline table.
+    ? | == c 91 == c 123 {
+        ? >= . idx depth TOML_MAX_DEPTH { ^ ( __valresult_err # TomlErr TomlSyntax p ) } {}
+        = . idx depth + . idx depth 1
+        : ValueResult r ? == c 91 ( __t_parse_array idx src n p ) ( __t_parse_inline_table idx src n p )
+        = . idx depth - . idx depth 1
+        ^ r
     } {}
     ^ ( __valresult_err # TomlErr TomlSyntax p )
 }
@@ -596,16 +611,6 @@ $ `stdlib/std/float.nu`
         }
     }
     ? err {
-        : i nfree ( vec_len [TomlValue] items )
-        : ~ i fk 0
-        ~ < fk nfree {
-            : ?TomlValue iv ( vec_get [TomlValue] items fk )
-            ?? iv {
-                T v → {}
-                F _ → {}
-            }
-            = fk + fk 1
-        }
         ^ ( __valresult_err ek cur )
     } {}
     ^ ( __valresult_ok @ TomlValue { TArr items } cur )
@@ -655,17 +660,6 @@ $ `stdlib/std/float.nu`
         }
     }
     ? err {
-        : i nfree ( vec_len [TomlEntry] entries )
-        : ~ i fk 0
-        ~ < fk nfree {
-            : ?TomlEntry ek0 ( vec_get [TomlEntry] entries fk )
-            ?? ek0 {
-                T e → {
-                }
-                F _ → {}
-            }
-            = fk + fk 1
-        }
         ^ ( __valresult_err ek cur )
     } {}
     ^ ( __valresult_ok @ TomlValue { TTable entries } cur )
@@ -730,6 +724,7 @@ $ `stdlib/std/float.nu`
     : ~ b err F
     : ~ i cur p
     ~ ! done {
+        ? >= ( vec_len [String] path ) TOML_MAX_DEPTH { = err T break } {}
         = cur ( __t_skip_inline src n cur )
         : KeyResult kr ( __t_parse_key src n cur )
         ? . kr ok {
@@ -752,16 +747,6 @@ $ `stdlib/std/float.nu`
         }
     }
     ? err {
-        : i nfree ( vec_len [String] path )
-        : ~ i fk 0
-        ~ < fk nfree {
-            : ?String sk ( vec_get [String] path fk )
-            ?? sk {
-                T sv → {}
-                F _ → {}
-            }
-            = fk + fk 1
-        }
         ^ @ HeaderResult { F as_array ( vec_new [String] ) cur }
     } {}
     ^ @ HeaderResult { T as_array path cur }
@@ -773,7 +758,7 @@ $ `stdlib/std/float.nu`
     : i n ( nurl_str_len src )
     : ( Vec __TNode ) nodes ( vec_new [__TNode] )
     : ~ i table ( __t_node nodes F -1 0 )
-    : ~ __TIndex idx @ __TIndex { ( dict_new [__TSlot] ) 0 }
+    : ~ __TIndex idx @ __TIndex { ( dict_new [__TSlot] ) 0 0 }
     : ~ i pos 0
     : ~ b err F
     : ~ TomlErr ek # TomlErr TomlOther
@@ -786,7 +771,13 @@ $ `stdlib/std/float.nu`
                 : HeaderResult hr ( __t_parse_header src n pos )
                 ? . hr ok {
                     ?? ( __t_open idx nodes . hr path . hr as_array ) {
-                        T opened → { = table opened }
+                        T opened → {
+                            = table opened
+                            // (What stands under the header is that deep already,
+                            // as toml_stringify writes it: one limit for both.)
+                            = . idx depth ( __t_depth nodes opened )
+                            ? > . idx depth TOML_MAX_DEPTH { = err T = ek # TomlErr TomlSyntax } {}
+                        }
                         F error → { ^ @ !TomlValue TomlErr { F error } }
                     }
                 } { = err T = ek # TomlErr TomlSyntax }

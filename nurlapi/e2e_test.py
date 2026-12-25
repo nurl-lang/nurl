@@ -424,31 +424,40 @@ def t_build_native_run_optin(c: Client) -> None:
     print("\n[MCP] nurl_build_native run= (opt-in, off by default)")
 
     src = "@ main \u2192 i { ( nurl_print `run opt-in\\n` ) ^ 4 }"
+    enabled = os.environ.get("E2E_EXPECT_RUN_ENABLED") == "1"
+
+    # The tool offers `run` exactly where the server runs programs.
+    _, _, env = c.rpc({"jsonrpc": "2.0", "id": 60, "method": "tools/list"})
+    tool = next((t for t in env.get("result", {}).get("tools", [])
+                 if t.get("name") == "nurl_build_native"), {})
+    props = (tool.get("inputSchema") or {}).get("properties") or {}
+    assert_eq("schema offers run only where it works", "run" in props, enabled)
+    assert_eq("description offers run only where it works",
+              "run=true" in (tool.get("description") or ""), enabled)
+
     env = _tool_call(c, "nurl_build_native", {"source": src, "run": True})
-    try:
-        payload = json.loads(_tool_text(env))
-    except json.JSONDecodeError:
-        bad("build_native run returns JSON", "reply was not JSON")
-        return
-
-    run = payload.get("run")
-    assert_true("run= is answered, never ignored", run is not None,
-                "no 'run' key: a caller that asked to run must not get silence")
-
-    if os.environ.get("E2E_EXPECT_RUN_ENABLED") == "1":
+    text = _tool_text(env)
+    status, _, raw = c.post("/build", {"source": src, "run": True}, timeout=60.0)
+    if enabled:
         # Operator turned it on: the program's own output comes back.
+        try:
+            run = json.loads(text).get("run") or {}
+        except json.JSONDecodeError:
+            bad("build_native run returns JSON", "reply was not JSON")
+            return
         assert_eq("exit code round-trips", run.get("exit_code"), 4)
         assert_true("stdout round-trips", "run opt-in" in (run.get("stdout") or ""))
+        assert_eq("POST /build runs too", status, 200)
     else:
-        # Default posture. The refusal has to say what to do about it —
-        # both the switch and the sandboxed alternative — or the caller
-        # is left guessing why an artifact appeared and no output did.
-        err = run.get("error") or ""
-        assert_true("run refused by default", bool(err))
-        assert_true("refusal names the switch", "NURL_ALLOW_RUN" in err)
-        assert_true("refusal names the sandboxed path", "unikernel" in err)
-        assert_true("build itself still succeeded",
-                    payload.get("binary_artifact") is not None)
+        # Default posture: an error, not a build with the refusal inside. It
+        # says what to do about it, the switch and the sandboxed way both.
+        assert_eq("MCP: run refused as an error",
+                  (env.get("result") or {}).get("isError"), True)
+        assert_true("refusal names the switch", "NURL_ALLOW_RUN" in text)
+        assert_true("refusal names the sandboxed path", "unikernel" in text)
+        assert_true("nothing was built", "binary_artifact" not in text)
+        assert_eq("POST /build: run refused with 403", status, 403)
+        assert_true("POST /build: refusal names the switch", "NURL_ALLOW_RUN" in raw.decode("utf-8", "replace"))
 
 
 def t_tools_call_docs(c: Client) -> None:
@@ -828,8 +837,8 @@ def t_tools_call_build(c: Client) -> None:
     # Some implementations call it 'success', some 'status'. Accept either.
     succeeded = j.get("status") == "ok" or j.get("success") is True or j.get("ok") is True
     if not succeeded:
-        # surface stderr for debuggability before failing
-        print("    build stderr:", str(j.get("stderr") or j.get("logs") or "")[:400])
+        # surface the build log for debuggability before failing
+        print("    build log:", str(j.get("build_log") or j.get("logs") or "")[:400])
     assert_true("build succeeded", succeeded, f"j keys={list(j)}")
     # Try downloading the artifact if we got a token.
     artifact = j.get("binary_artifact") or j.get("binary") or {}
@@ -897,7 +906,7 @@ def t_diagnostics_contract(c: Client) -> None:
     # Every class of nurlc diagnostic lands in nurlc_errors — front-end,
     # borrow checker (anchored at its statement), lint warnings —
     # named by the caller's filename, never the server's build directory,
-    # and the log is sent once (no per-stage copies beside `stderr`).
+    # and the log is sent once (no per-stage copies beside `build_log`).
     print("\n[MCP] diagnostics contract (nurlc_errors, logical filename)")
     cases = [
         ("front-end", "fe.nu", "@ main → i {\n    : ( Vec i ) v ( vec_new [i] )\n    ^ 0\n}\n", "", 2, True),
@@ -918,7 +927,7 @@ def t_diagnostics_contract(c: Client) -> None:
             bad(f"{label}: result is JSON", text[:200])
             continue
         errs = j.get("nurlc_errors") or []
-        assert_true(f"{label}: ≥1 nurlc_errors entry", len(errs) >= 1, (j.get("stderr") or "")[:300])
+        assert_true(f"{label}: ≥1 nurlc_errors entry", len(errs) >= 1, (j.get("build_log") or "")[:300])
         if not errs:
             continue
         e = errs[0]
@@ -927,10 +936,10 @@ def t_diagnostics_contract(c: Client) -> None:
         assert_true(f"{label}: col {'set' if has_col else 'null'}",
                     (isinstance(e.get("col"), int)) if has_col else e.get("col") is None, repr(e.get("col")))
         assert_true(f"{label}: severity", e.get("severity") in ("error", "warning"), repr(e.get("severity")))
-        log = j.get("stderr") or ""
+        log = j.get("build_log") or ""
         assert_true(f"{label}: log names no server path", log.startswith(fname + ":"), log[:120])
-        for dup in ("nurlc_stderr", "clang_stderr", "clang_stdout"):
-            assert_true(f"{label}: no duplicate '{dup}'", dup not in j, f"keys={list(j)}")
+        for dup in ("nurlc_stderr", "clang_stderr", "clang_stdout", "stdout", "stderr"):
+            assert_true(f"{label}: no '{dup}' beside the build log", dup not in j, f"keys={list(j)}")
 
     # A missing import names its exact line, and nurlc_errors hands it over
     # as an edit.
@@ -1468,9 +1477,9 @@ def t_build_unikernel_rest(c: Client) -> None:
         j = json.loads(raw)
         assert_eq("broken source status=error", j.get("status"), "error")
         assert_true(
-            "stderr carries the compiler's diagnosis",
-            "undefined identifier" in (j.get("stderr") or ""),
-            (j.get("stderr") or "")[:200],
+            "build_log carries the compiler's diagnosis",
+            "undefined identifier" in (j.get("build_log") or ""),
+            (j.get("build_log") or "")[:200],
         )
     except json.JSONDecodeError:
         bad("broken-source result is JSON", f"got {raw[:200]!r}")

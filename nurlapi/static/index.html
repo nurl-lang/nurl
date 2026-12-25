@@ -534,11 +534,11 @@ async function build() {
       if (typeof d.returncode === "number") logLine(`exit: ${d.returncode}`, "dim");
       if (typeof d.nurlc_returncode === "number") logLine(`nurlc exit: ${d.nurlc_returncode}`, "dim");
       if (typeof d.clang_returncode === "number") logLine(`clang exit: ${d.clang_returncode}`, "dim");
-      // `stderr` is the whole build log, every stage in order — the
+      // `build_log` is the whole build log, every stage in order — the
       // server sends no per-stage copies beside it.
-      if (d.stderr) {
-        section("stderr");
-        log(d.stderr, "stderr");
+      if (d.build_log) {
+        section("build log");
+        log(d.build_log, "stderr");
       } else if (d.error) {
         logLine(String(d.error), "stderr");
       } else if (d.message) {
@@ -561,7 +561,7 @@ async function build() {
   logLine(`wasm: ${body.wasm_bytes.toLocaleString()} bytes · compiled in ${ms} ms` +
           (currentUsesCanvas ? " · canvas" : "") +
           (currentUsesAudio  ? " · audio"  : ""), "ok");
-  if (body.stderr) { section("stderr"); log(body.stderr, "warn"); }
+  if (body.build_log) { section("build log"); log(body.build_log, "warn"); }
   buildInfo.textContent = `wasm ${body.wasm_bytes} B · ${ms} ms`;
   runBtn.disabled  = false;
   dlBtn.disabled   = false;
@@ -1063,7 +1063,7 @@ async function loadTargets() {
 }
 
 // Surface the selected target's constraints in the build-info slot so
-// "no HTTP/canvas" is visible without hovering the dropdown.
+// "no canvas/audio" is visible without hovering the dropdown.
 function isUnikernelTarget() {
   const meta = targetMeta.get(targetSel.value);
   return !!meta && meta.endpoint === "/build_unikernel";
@@ -1177,8 +1177,8 @@ async function buildBinary(meta) {
     log("\n");
   }
 
-  if (body.stdout) { section("stdout"); log(body.stdout); log("\n"); }
-  if (body.stderr) { section("stderr"); log(body.stderr, ok ? "warn" : "stderr"); log("\n"); }
+  if (body.build_stdout) { section("build stdout"); log(body.build_stdout); log("\n"); }
+  if (body.build_log) { section("build log"); log(body.build_log, ok ? "warn" : "stderr"); log("\n"); }
 
   // macOS binaries from zig cc are unsigned — Gatekeeper will quarantine.
   if (ok && body.binary_artifact && meta.group === "macOS") {
@@ -1290,9 +1290,9 @@ async function buildUnikernel(meta) {
       log(body.boot.qemu_net + "\n");
       if (body.boot.notes) logLine(body.boot.notes, "info");
     }
-  } else if (body.stderr) {
-    section("stderr");
-    log(body.stderr, "stderr");
+  } else if (body.build_log) {
+    section("build log");
+    log(body.build_log, "stderr");
   }
 
   buildInfo.textContent = ok

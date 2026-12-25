@@ -146,7 +146,7 @@ raw : __CProcResult { i res }
 // 1 when that run was killed at its timeout.
 & `c` @ nurl_proc_timed_out i handle → i
 
-%Drop __CProcResult { @ drop __CProcResult c → v { ( nurl_proc_free . c res ) } }
+% Drop __CProcResult { @ drop __CProcResult c → v { ( nurl_proc_free . c res ) } }
 
 @ __proc_result_from_c i raw → ProcResult {
     ? == raw 0 { ^ ( __proc_result_err 4 ) } {}
