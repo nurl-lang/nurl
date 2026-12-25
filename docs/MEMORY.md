@@ -79,9 +79,11 @@ Every scope drops what it owns on every exit:
 
 A value that becomes the result of its construct is not dropped there: an
 arm whose value is the match's value hands it to the join, and a body
-whose final expression is an owned binding returns it. When the
-construct's value is discarded (a statement-level match), what its arms
-produced is dropped.
+whose final expression is an owned binding returns it, also out of a block
+nested in its arms. Where nothing takes a construct's value, what produced
+it is dropped there: a call, a join or a bare block written as a statement,
+an arm whose sibling has no value (`? c { ( mk ) } { = k 1 }`), the last
+call of a `→ v` closure.
 
 A closure body is its own scope. It drops the values it creates and never
 the enclosing frame's.
@@ -320,7 +322,7 @@ $ `stdlib/core/vec.nu`
 **Inferred `sink`.** A parameter does not have to be spelled `sink` to be
 one. If the body consumes it (releases it, stores it in an owner, passes
 it — or one of its fields, or its payload — to another `sink` position,
-directly or through a cursor over it)
+directly, through a cursor over it or in a closure made over it)
 or returns it as the owner of a value of its own (beside a fresh value
 in one literal, say, or taken over on another path),
 the parameter is a `sink` for every caller (a function that takes a
@@ -371,6 +373,25 @@ hand, and their consuming parameters are still inferred.) A generic's
 over an `A`, and an `s` is a view, as a `( Vec s )` holds views. So
 `( pair_new [s i] `key` 1 )` gives a `( Pair s i )` that borrows its
 string, and the caller hands it no copy.
+
+A binding of what a call may hand over (`: s t ( f x )`, f handing back
+`x` itself on some runs and a new string on others) owns its string on the
+runs it is new, and views `x` on the rest. It is an owner by every rule:
+giving it another value ends what views it, whichever run it is.
+
+A second name of a raw string (`: s u t`, or what a block, a `?`, a field or
+a call hands on of `t`) is a view of it. Where a function hands such a name
+back, `t`'s string leaves with it: the exit tells the string handed back by
+its buffer, and releases every other. A binding of an outer block that is
+given `t`'s string, by whatever name, holds a copy, since `t` releases its
+own at the end of its block. A view that raw code made of a part of the
+string (`# s + # i t n` in an `unsafe` function) is no name of it, and ends
+with `t`.
+
+What a call may lend out of a local whose text it was given (`^ ( f l )`, `l`
+a `String` or an owned raw string named there) is copied for the caller.
+Given a view of `l` instead (`: s v ( string_data l )  ^ ( f v )`), the call
+hands that view on, which ends with `l`: an error.
 
 ## 2. The ownership rules
 
@@ -580,6 +601,8 @@ the same way: an owner moves, a borrow is copied.
   own value back (`= x ? c x ( f )`) copies the value in where the join
   lends, and ends the views of `x` as any other new value does (§2.10):
   only what hands `x` back whole on every run, `= x ( id x )`, keeps them.
+  A part of `x` given to `x` (`= x ( vec_at [T] . x kids 0 )`) is copied
+  out before the old value goes.
 - What a second name stands for goes along with it. `= z k`, `k` a cursor
   over `y` (`: ~ T k y`), gives `z` the value of `y` where `z` outlives `y`,
   and `y` is moved, as by `= z y`; so does `= z { y }`, an arm that names `y`
@@ -1684,7 +1707,10 @@ The rules that carry it:
   stays a lend (§7.6). A binding that holds part of a local
   (`: String s ( gets w )`) is a cursor over that part, never the local's
   whole value. A `sink` parameter is a binding of the function's own
-  frame: a view of it handed back is refused as a view of a local is.
+  frame: a view of it handed back is refused as a view of a local is,
+  in a struct or a bound closure (`: f \ → i { … x … }  ^ f`) as well. A
+  closure returned where it is written, `^ \ → i { … x … }`, takes the
+  parameter into its environment.
 - **A value that cannot be copied is never copied.** `mem_dup`, and every
   generic that copies its `T` (`box_clone` among them), is refused for
   it. An option or a result of one owns its payload as an option of a
@@ -2728,7 +2754,9 @@ are dropped, moved and copied by the same rules:
   value does. Read the copy first, or make it a value of its own
   (`( string_from nm )`). A field given a value through the cursor (`= .
   cur name …`) is the cursor's own in the same way: reassigning the cursor
-  releases it, so a view of it taken before ends there.
+  releases it, so a view of it taken before ends there. What takes such a
+  cursor over is given a copy of the whole value, and each of the two goes
+  on owning its own; a value that cannot be copied is refused there.
 - **Handovers by name move.** `= b a` and an immutable `: T b a` out of a
   binding that owns its value — a String, a Vec, a struct, an option, an
   owned slice — move it where they run (§2.2): `b` takes `a`'s drop flag
@@ -2743,7 +2771,8 @@ are dropped, moved and copied by the same rules:
   from then on, as the generated code hands it the old value by its
   buffer's identity; several such bindings all go on reading it. With an
   `= k ( id s )` (which links nothing) or an `inout` parameter `s` (§2.2),
-  the new value ends `k`.
+  the new value ends `k`. A second name that is not read again takes
+  nothing: the old value is released where `s` is given the new one.
 - **Stores move.** A value stored into a literal, a field or a container
   element leaves its binding. A parameter stored that way makes the
   function keep its argument, which the caller hands over like a `sink`.
@@ -2852,6 +2881,13 @@ are dropped, moved and copied by the same rules:
   such a type does: handing it to a `sink`, returning it or storing it is
   refused. To take any of them out, bind the field and give it a new value
   (`: ?Conn x . h c  = . h c @ ?Conn { F }`): `x` owns the old one.
+  Given back by a call to the binding it came from (`= c ( id c )`), such a
+  value stays that binding's on the runs it is the same one, told by the
+  first buffer it owns; `= c ( kid c )`, which gives the binding a part of
+  its own value, is an error, since the old value goes and the part with it.
+  A `?` or a `??` may be stored or handed to a `sink` where every arm hands
+  over a value of its own, whatever makes it (`= . w c ? k ( mk ) { : H a (
+  mk ) a }`), and is an error where one arm only lends.
 - **Views.** A `~` loop's element, a binding of a field read
   (`: D e . h inner`), a binding of a binding that owns nothing
   (`: D e p`) and a `??` payload of any of them are views: the value
@@ -2925,9 +2961,8 @@ are dropped, moved and copied by the same rules:
   arm ends. A value that reads one of those bindings leaves first: a
   field of a struct the arm made moves out of it, and anything else that
   is only lent (a call's lend, a cursor) is copied. An arm that yields a
-  raw string releases nothing it bound, since the text may be a view of
-  it: what the arm made leaks there, a hole known open
-  ([`LIMITATIONS.md`](LIMITATIONS.md)). A join
+  raw string which may view what the arm bound (`{ : String t ( mk )
+  ( string_data t ) }`) keeps it to the end of the function. A join
   at the end of an arm is judged with the arm: `? c { : String z ( mk )
   ? d z x } y` yields a value of its own where `d` holds, and `x` itself
   where it does not.
