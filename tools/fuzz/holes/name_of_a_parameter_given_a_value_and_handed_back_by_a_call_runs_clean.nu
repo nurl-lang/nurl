@@ -10,10 +10,13 @@ $ `stdlib/core/vec.nu`
 % Drop H { @ drop sink H h → v { ( nurl_print `drop ` ) ( nurl_println_int . h n ) } }
 
 @ mkh i n → H { ^ @ H { n ( string_from `some text on the heap, long` ) } }
+
 @ ush H h → i { ^ + . h n ( string_len . h t ) }
+
 @ eath sink H h → i { ^ ( ush h ) }
 
 @ id H h → H { ^ h }
+
 @ f H y b c → H { : ~ H r y ? c { = r ( mkh 2 ) } {} ^ ( id r ) }
 
 @ each b c → v {
