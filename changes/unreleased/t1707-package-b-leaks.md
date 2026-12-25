@@ -1,0 +1,29 @@
+### Fixed
+
+- **A returned enum variant owns all of its payloads, or lends all of them**
+  (AGORA-1707). `^ @ E { Two ( id p ) ( mk ) }`, with one payload lent and one its own,
+  leaked its own: the lent one is copied now, as a struct's field is.
+- **A returned variant around a parameter with no copy frees its box** (AGORA-1805).
+  `@ q K h → U { ^ @ U { One h } }`, K with a `% Drop`, takes `h` over: a variant keeps
+  a struct in a block of its own, and a lend of it left that block to nobody. A part of
+  a parameter (`^ @ U { One . x k }`) is refused.
+- **A copy a call makes of what it lends is released where the result has no name**
+  (AGORA-1708): `( show ( f x ( mk ) ) )`, `f` handing back a part of `x` beside its
+  other argument.
+- **A literal argument over a local struct, handed back by the callee, is released**
+  (AGORA-1809): `: S s ( keep @ S { c 1 } )`. So is an option or a result literal that
+  the call did not hand back, and a literal inside a block in such an argument is not
+  released twice any more.
+- **A temporary that a call may hand back is released on the runs it does not, also
+  where the result's error is an `s`** (AGORA-1695): `!String s`, `!Held s`.
+- **A field of a call's result goes once to a function declared further down**
+  (AGORA-1531): `( late . ( mkb ) f )`. An option, and any field of a struct with a
+  `% Drop`, was taken out of the result and copied besides. A function that keeps such
+  a field was given a copy too, wherever it is declared.
+- **A container keeps what a call lent out of it on some runs** (AGORA-1807,
+  AGORA-1510). `: ?K o ( pick v c )  : K y ?? o { T e → e F → ( mk ) }`, K with a
+  `% Drop`, made `v` forget its elements; where the call lends out of an option, or two
+  options' payloads meet in one join, the wrong one was released, or none.
+- **What a call lends through several names of its own is copied out of a temporary**:
+  with `@ part S m → String { : S q m : String z . q c ^ z }`, `( part @ S { ( mk ) 1 } )`
+  read freed memory.

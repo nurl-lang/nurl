@@ -7028,7 +7028,7 @@ class FnCheck:
                                                   or (op[0] == "v" and not op[2] and (
                                                       op[1] in self.lit_params.get(dest_vid, ())
                                                       or self.lit_params_up(op[1], ty is not None and ty[0] in ("opt", "res")))))):
-                            if (variant is not None and dest_vid in self.ret_aggs and not self.in_slot(fty)
+                            if (variant is not None and ty[0] == "named" and dest_vid in self.ret_aggs and not self.in_slot(fty)
                                     and (getattr(dv, "agglend", False) or all(a[0] in self.pidx and a[1] for a in av.alias))
                                     and not (op[0] == "v" and not op[2]
                                              and (op[1] in self.lit_params.get(dest_vid, ()) or self.lit_params_up(op[1], False)))):

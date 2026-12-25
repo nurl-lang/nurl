@@ -2835,7 +2835,10 @@ are dropped, moved and copied by the same rules:
   what a call lends are borrowed fields. Two fields that name one value,
   `@ Q { p r ( mk ) }`, do not share it: the later one gets a copy. A
   borrowed field that cannot be copied beside a field of the literal's own
-  is an error.
+  is an error. The payloads of an enum's variant are such fields too, and
+  the block a variant keeps a struct, an enum or an option in is a value of
+  the literal's own: a borrowed payload is copied into it, and one that
+  cannot be copied is an error there (`^ @ U { One . x k }`).
 - **An `in` parameter handed back in a literal** (`^ @ K { p }`, `^ @ E {
   V p }`, a literal nested in one, or in an option or a result literal:
   `^ @ ?K { T @ K { p } }`) is lent, as `^ p` is: the caller keeps its
@@ -2843,7 +2846,9 @@ are dropped, moved and copied by the same rules:
   be copied as well, since nothing is copied. Beside a value of the
   literal's own (`^ @ P { p ( vec_new ) }`) the literal takes the
   parameter over instead, because a struct is dropped whole: the caller
-  hands its argument in. So with several parameters named whole of which
+  hands its argument in. So it does where a variant keeps the parameter in a
+  block and it cannot be copied (`@ q K h → U { ^ @ U { One h } }`, K with a
+  `% Drop`). So with several parameters named whole of which
   the function takes one over (a `sink`, or one it consumes on another
   path, through a callee compiled later too, by that callee's verdict):
   the literal takes them all over. A function lending on one path and
