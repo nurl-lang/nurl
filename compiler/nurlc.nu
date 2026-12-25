@@ -65644,7 +65644,8 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         // mem_alias_src_leaves, so the payload is this frame's own. A payload
         // with no copy moves, or its use is refused: there is no other answer
         // for it to have on some run.)
-        ? | | == 0 ( nurl_str_len pt ) ! ( __clone_supported ( __udty_val pt ) syms ) == 0 ( nurl_str_starts st `%__opt.` ) { ^ ( nurl_str_cat `` `` ) } {}
+        // (…but the one a call may have lent out of another option.)
+        ? || || == 0 ( nurl_str_len pt ) == 0 ( nurl_str_starts st `%__opt.` ) && ! ( __clone_supported ( __udty_val pt ) syms ) ! ( __pay_of_lent_opt syms ptr ) { ^ ( nurl_str_cat `` `` ) } {}
         : s ne ( __wrap_differs cg w st ptr pt )
         ? == 0 ( nurl_str_len ne ) { ^ ( nurl_str_cat `` `` ) } {}
         ^ ( __and_not cg ( mem_udrop_flag_get syms cg w ) ne )
@@ -65660,6 +65661,25 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : s pk ( mem_ud_ident_key cg vt pv )
     : s same ( __same_value cg vt wv wk pv pk )
     ^ ( __and_i1 cg ( mem_udrop_flag_get syms cg w ) same )
+}
+
+// Is the cursor `ptr` the payload of an option that a call may have lent out of
+// another option of this frame's (`: ?K o ( pick w c )  ?? o { T e → … }`)? It holds
+// the value of the one or of the other, and either is left with its own. Asked for a
+// value with no copy: one that has a copy is copied where it is lent.
+@ __pay_of_lent_opt i syms s ptr → b {
+    ? ( __clone_supported ( __udty_val ( nurl_sym_get2 syms ptr `__udty` ) ) syms ) { ^ F } {}
+    : ~ s al ( nurl_sym_get2 syms ptr `__alias` )
+    : ~ i opts 0
+    : ~ b lent F
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        ? != 0 ( nurl_str_starts ( nurl_sym_get2 syms w `__udty` ) `%__opt.` ) {
+            = opts + opts 1
+            ? != 0 ( nurl_str_starts ( nurl_sym_get2 syms w `__sborrow` ) `@` ) { = lent T } {}
+        } {}
+    }
+    ^ && lent > opts 1
 }
 
 // Whether `ptr`'s value is this frame's own, as an i1, when its flag is a
@@ -65708,7 +65728,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
         // (An option whose payload a `: ~` cursor may hold leaves only where
         // the cursor does: __wrap_differs.)
         : ~ s stays ( nurl_str_cat copied `` )
-        ? && != 0 ( nurl_str_starts st `%__opt.` ) || != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) != 0 ( nurl_sym_len2 syms ptr `__repsl` ) {
+        ? && != 0 ( nurl_str_starts st `%__opt.` ) || || != 0 ( nurl_sym_len2 syms ptr `__mutsl` ) != 0 ( nurl_sym_len2 syms ptr `__repsl` ) ( __pay_of_lent_opt syms ptr ) {
             : s ne ( __wrap_differs cg src st ptr pt )
             ? != 0 ( nurl_str_len ne ) { = stays ( __or_i1 cg stays ne ) } {}
         } {}
@@ -136708,7 +136728,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
             : s __srcs ? __bind ( __jpb_srcs_before syms cg up ) ``
             // (…and one that `=` may have re-pointed: which source it holds, if
             // any, is told the same way.)
-            : s __aid ? | != 0 ( nurl_sym_len2 syms retid `__mutable` ) != 0 ( nurl_str_len ( __call_owned_by syms up ) ) ( __own_by_identity syms cg up T keep ) ``
+            // (…and the payload of an option a call may have lent out of another: it
+            // is the one's or the other's, AGORA-1807.)
+            : s __aid ? || | != 0 ( nurl_sym_len2 syms retid `__mutable` ) != 0 ( nurl_str_len ( __call_owned_by syms up ) ) ( __pay_of_lent_opt syms up ) ( __own_by_identity syms cg up T keep ) ``
             ? != 0 ( nurl_str_len __aid ) {
                 : s __iown ? ( __mlent_ever syms up ) ( mem_cursor_own0 syms cg up ) ``
                 ( mem_udrop_flag_set syms cg up `0` )
