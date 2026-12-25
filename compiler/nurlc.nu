@@ -114236,12 +114236,14 @@ unsafe @ __bck_made_from s name → s {
                 // binding, a match's payload — by the option, whose
                 // ownership the move takes along (agora #140).
                 : s givers ( __cursor_givers syms up )
-                : ~ s f ? == 0 ( nurl_str_len givers ) ( mem_udrop_flag_get syms cg up ) ( __givers_own syms cg up givers )
+                // (What a call lends on every run is copied in: __lent_for_sure.)
+                : b lent ( __lent_for_sure syms up )
+                : ~ s f ? lent ( nurl_str_cat `false` `` ) ? == 0 ( nurl_str_len givers ) ( mem_udrop_flag_get syms cg up ) ( __givers_own syms cg up givers )
                 // (A parameter is this function's where it takes it over, by the
                 // module-end answer: moved in then, a copy otherwise.)
                 : s psf ? >= ( __param_index syms var ) 0 ( nurl_sym_get2 syms up `__sinkflag` ) ``
                 ? != 0 ( nurl_str_len psf ) { : s pk ( nurl_cg_reg cg ) ( emit_sink_flag_load psf pk ) = f ( __and_i1 cg f pk ) } {}
-                : ~ s al ? == 0 ( nurl_str_len givers ) ( nurl_sym_get2 syms up `__alias` ) ``
+                : ~ s al ? && ! lent == 0 ( nurl_str_len givers ) ( nurl_sym_get2 syms up `__alias` ) ``
                 ~ != 0 ( nurl_str_len al ) {
                     : s w ( str_first_word al ) = al ( str_skip_word al )
                     // (Not the whole the cursor's value is part of: __part_src.)
