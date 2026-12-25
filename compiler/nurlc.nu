@@ -12077,6 +12077,12 @@ unsafe @ __gen_ret i lex i syms i cg → s {
             }
         } {}
     } {}
+    // (…and the fields that a binding it copied from owned on its own go here:
+    // a returned binding is not dropped on the way out.)
+    ? & & != 0 g_bck_closure_depth != 0 g_ff_any ( is_ident_tok ret_first_tt ) {
+        : s __cfp ( mem_udrop_ptr_of syms ret_first_val )
+        ? & != 0 ( nurl_str_len __cfp ) ! ( __is_clo_capture syms ret_first_val ) { ( mem_emit_ff_drops cg __cfp ( mem_udrop_flag_get syms cg __cfp ) `` ) } {}
+    } {}
     // Address-preserving expressions can return a parameter even when their
     // lowered type is an integer. Record the expression's own provenance,
     // not the last identifier visited while parsing it.
@@ -15350,6 +15356,15 @@ unsafe @ eng_keep_fn → v {
     ? < t 0 { ^ F } {}
     : i kind ( et_kind t )
     ^ | | == kind EK_S == kind EK_SLICE & == kind EK_PTR != 0 g_eng_rawwalk
+}
+
+// Is a field of type `t` its struct's own, released with it: a value that owns
+// something, a closure (its environment), a slice (its buffer)? A raw string or
+// a pointer there is a view.
+@ et_field_owned i t → b {
+    ? < t 0 { ^ F } {}
+    : i kind ( et_kind t )
+    ^ || || == kind EK_CLOSURE == kind EK_SLICE && ( et_owning t ) ! ( et_is_view t )
 }
 
 // The named types the question being answered is inside of: a type that
@@ -32745,13 +32760,13 @@ unsafe @ eng_byte s w i k → i {
     // (A struct this frame borrows, on some path at least, given a part that is
     // its copy's own, `: ~ Rec r … = . r name ( mk )`: handed back, by whatever
     // way, the caller gets all of it - a copy.)
-    ? && == kind VK_LOCAL && != cur 0 && != ( av_loans cur ) 0 && != fty ET_NONE && ( et_owning fty ) ! ( et_is_view fty ) { ( fx_set vid FX_TEMP_COPY ) } {}
+    ? && == kind VK_LOCAL && != cur 0 && != ( av_loans cur ) 0 ( et_field_owned fty ) { ( fx_set vid FX_TEMP_COPY ) } {}
     ? & & & == cown OW_L != vty ET_NONE == ( et_kind vty ) EK_NAMED != ( ep_at path 0 ) EE_STAR {
         // a struct cursor is a copy of the struct: its field store writes
         // the copy; the value it replaced stays the owner's - unless a
         // binding read out of the field takes it over
         ( eng_cursor_handover st vid path cur ( av_alias cur ) )
-        ? & & != fty ET_NONE ( et_owning fty ) ! ( et_is_view fty ) {
+        ? ( et_field_owned fty ) {
             : i cpl ( pl_make vid ( ep_take path PATH_MAX ) )
             // (the value stored is the copy's own: released with it)
             ? == ( av_own new ) OW_O { ( wv_put st ST_COP ( sq_add ( wv_at st ST_COP ) cpl ) ) } {}
@@ -39496,6 +39511,74 @@ unsafe @ gen_ident i lex i syms i cg → s {
     ( emit ( nurl_str_cat ok `:` ) )
     ( nurl_sym_def syms `__cur_lbl__` ok )
     ^ ix
+}
+
+// A payload read by its number, `. o 1`, `. r 2`, is there, or the program
+// panics, as at an index past the end: the side the tag does not name is
+// zeros, and of most types those are no value - a String with no buffer, a
+// closure with no code, a `% Drop` value whose destructor would run
+// (AGORA-1501; __zeros_are_a_value says of which they are, and those are read
+// unchecked). `ov` is the option or the result (type `ot`), `idx` 1 or 2, at
+// `line`:`col`. `own`: where a call made it, its ownership bit, else ``: the
+// failing branch journals it, and the panic's unwind releases the side that is
+// there.
+@ emit_payload_guard i lex i syms i cg s ot s ov i idx i line i col s own → v {
+    : s tag ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print tag ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ot ) ) ( nurl_print ` ` ) ( nurl_print ov ) ( nurl_print `, 0\n` )
+    : s fail ( nurl_cg_lbl cg `payload_absent` )
+    : s ok ( nurl_cg_lbl cg `payload_there` )
+    ( core_note_panic_point )
+    ( nurl_print ( nurl_str_cat4 `  br i1 ` tag `, label %` ( nurl_str_cat4 ? == idx 1 ok fail `, label %` ? == idx 1 fail ok `\n` ) ) )
+    ( emit ( nurl_str_cat fail `:` ) )
+    ? & != 0 ( nurl_str_len own ) ( __opt_owns ot ) {
+        : s th ( __jthunk_of ot )
+        ? != 0 ( nurl_str_len th ) { : s _w ( mem_journal_push_temp_fn cg ot ov own th ) } {}
+    } {}
+    : s at ( nurl_str_cat4 ( nurl_lex_filename lex ) `:` ( nurl_str_int line ) ( nurl_str_cat `:` ( nurl_str_int col ) ) )
+    : s what ? == idx 2 `an error read out of a result that holds none` ? == 0 ( nurl_str_len ( __wrap_part ot 1 ) ) `a value read out of an option that holds none` `a value read out of a result that holds an error`
+    : s msg ( emit_deferred_cstr cg ( nurl_str_cat4 what ` at ` at ` (a '??' match handles both sides)` ) )
+    ( nurl_print `  call void @nurl_panic(i8* ` ) ( nurl_print msg ) ( nurl_print `)\n` )
+    ( emit `  unreachable` )
+    ( emit ( nurl_str_cat ok `:` ) )
+    ( nurl_sym_def syms `__cur_lbl__` ok )
+}
+
+// Are zeros a value of type `ty`, one that every use of the type is right
+// with: a number, an option (`F`), a slice of no elements, a raw pointer
+// (`unsafe` code's to ask about), a struct of those, an enum whose first
+// variant holds nothing or those?
+@ __zeros_are_a_value s ty i syms → b {
+    : s ll ( nurl_llty ty )
+    ? | == 0 ( nurl_str_len ll ) ( seq ll `i8*` ) { ^ F } {}
+    ? == ( nurl_str_get ll - ( nurl_str_len ll ) 1 ) 42 { ^ T } {}
+    ? != 0 ( nurl_str_starts ll `{ i1, ` ) {
+        : s e ( __wrap_part ll 1 )
+        ^ | == 0 ( nurl_str_len e ) ( __zeros_are_a_value e syms )
+    } {}
+    ? ( mem_is_slice_ty ll ) { ^ T } {}
+    ? != ( nurl_str_get ll 0 ) 37 { ^ != ( nurl_str_get ll 0 ) 123 } {}
+    ? | | | ( seq ll `%String` ) != 0 ( __vec_sp ll ) != 0 ( nurl_str_starts ll `%dyn.` ) ( __is_libh ll ) { ^ F } {}
+    ? ( __has_user_drop ll ) { ^ F } {}
+    : s mk ( nurl_str_cat `zeroval##` ll )
+    : s was ( nurl_sym_get g_impl_name_syms mk )
+    ? != 0 ( nurl_str_len was ) { ^ ( seq was `1` ) } {}
+    // (one that holds itself, through a box or a pointer: no while it is asked)
+    ( nurl_sym_def g_impl_name_syms mk `0` )
+    : s sn ( nurl_str_slice ll 1 - ( nurl_str_len ll ) 1 )
+    : s vl ( nurl_sym_get2 syms sn `__variants` )
+    : b en != 0 ( nurl_str_len vl )
+    : s v0 ( str_first_word vl )
+    : s cnt ? en ( nurl_sym_get2 syms v0 `__paycount` ) ( nurl_sym_get2 syms sn `__field_count` )
+    : i n ( nurl_str_to_int cnt )
+    : ~ b r | en != 0 ( nurl_str_len cnt )
+    : ~ i i 0
+    ~ & r < i n {
+        : s ft ( nurl_sym_get syms ? en ( nurl_str_cat3 v0 `__payload__` ( nurl_str_int i ) ) ( nurl_str_cat3 sn `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) )
+        ? ! ( __zeros_are_a_value ft syms ) { = r F } {}
+        = i + i 1
+    }
+    ( nurl_sym_def g_impl_name_syms mk ? r `1` `0` )
+    ^ r
 }
 
 // Scalar and aggregate-field casts share signedness, bool rejection and range
@@ -53282,7 +53365,11 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                         : s nso ( nurl_cg_reg cg )
                         ( nurl_print `  ` ) ( nurl_print nso ) ( nurl_print ` = xor i1 ` ) ( nurl_print so ) ( nurl_print `, 1\n` )
                         = zc ( nurl_cg_reg cg )
-                        ( nurl_print `  ` ) ( nurl_print zc ) ( nurl_print ` = and i1 ` ) ( nurl_print sk ) ( nurl_print `, ` ) ( nurl_print nso ) ( nurl_print `\n` )
+                        // (One that stores it is handed a copy, below, and the
+                        // field stays; a value with no copy leaves its field
+                        // for either: `( vec_push [?B] v . o 1 )` left it in
+                        // both, and it was released twice. AGORA-1501.)
+                        ? ( __clone_supported ( nurl_llty fr_fty ) syms ) { ( nurl_print ( nurl_str_cat4 `  ` zc ` = and i1 ` ( nurl_str_cat4 sk `, ` nso `\n` ) ) ) } { ( nurl_print ( nurl_str_cat4 `  ` zc ` = or i1 ` ( nurl_str_cat4 sk `, ` so `\n` ) ) ) }
                     } {}
                     ? != 0 ( nurl_str_len fr_bl ) {
                         : s cp ? == 0 ( nurl_str_len fr_still ) ( nurl_str_cat fr_bl `` ) ( __and_i1 cg fr_bl fr_still )
@@ -67992,7 +68079,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     // a value of its own, h266.)
     // (…an owned slice's too: agora #895; and an option's payload that
     // cannot be copied, __mb_opt_tmp_read.)
-    : b __tfo && && == arg_tt TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) || || ( __is_handle_ty at ) ( __owned_slice_ty ( nurl_llty at ) ) ( __nc_held_ty at )
+    : b __tfo && && == arg_tt TT_DOT != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) || || || ( __is_handle_ty at ) ( __owned_slice_ty ( nurl_llty at ) ) ( __nc_held_ty at ) ( __opt_owns at )
     // (…or a `?` / `??` join of owning values, by the phi of its arms'
     // ownership bits — a literal's, a call's (mem_arm_hown,
     // mem_arm_struct_hown): a value of its own, which nothing dropped when
@@ -70521,6 +70608,11 @@ unsafe @ __jt_reg i cg → s {
     // when the binding is written back (null when the program took it out).
     : s o ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print o ) ( nurl_print ` = alloca ` ) ( nurl_print ( nurl_llty fty ) ) ( nurl_print `\n` )
+    // …and what a panic releases it by (__ff_journal): where the binding's
+    // own flag is, and the field.
+    : s rec ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print rec ) ( nurl_print ` = alloca [2 x ptr]\n` )
+    ( nurl_sym_def g_fn_escapes ( nurl_str_cat3 f `__ffrec` ( nurl_str_int g_ff_gen ) ) rec )
     = g_ff_any 1
     : s cur ( nurl_sym_get g_fn_escapes key )
     : s e ( nurl_str_cat4 want ` ` f ( nurl_str_cat4 ` ` ( __park_ty fty ) ` ` ( nurl_str_cat3 sty ` ` o ) ) )
@@ -71687,10 +71779,11 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // A value that a field of a binding's own replaced, in its slot `o`
 // (mem_ff_slot), dropped where `c` holds.
 @ __ff_old_drop i cg s c s fty s o → v {
-    ? != 0 ( nurl_str_starts fty `{ i1, ` ) {
-        // An option or a result field: no __dropifv_ helper exists for
-        // its anonymous type — the rawdrop thunk loads from the pointer
-        // and drops the payload under the tag (AGORA-1219).
+    ? ! ( __is_handle_ty fty ) {
+        // An option or a result field, a closure, a slice or a value with
+        // no copy: no __dropifv_ helper exists for such a type — the
+        // rawdrop thunk loads from the pointer and does what a struct's
+        // drop does with the field (AGORA-1219).
         : s __frid ( __rawdrop_request fty )
         ( nurl_print `  call void @__nurl_rawdrop.` ) ( nurl_print __frid ) ( nurl_print `(i1 ` ) ( nurl_print c ) ( nurl_print `, ptr ` ) ( nurl_print o ) ( nurl_print `)\n` )
     } {
@@ -71738,7 +71831,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
 // unconditional): the fields it owns on its own go too when the struct
 // does not (`extra`: and only then — `` for always).
 @ mem_emit_ff_drops i cg s ptr s cond s extra → v {
-    ? | == 0 g_ff_any != 0 g_bck_closure_depth { ^ v } {}
+    ? == 0 g_ff_any { ^ v } {}
     : ~ s rest ( nurl_sym_get g_fn_escapes ( nurl_str_cat3 ptr `__ff` ( nurl_str_int g_ff_gen ) ) )
     ? == 0 ( nurl_str_len rest ) { ^ v } {}
     ? == 0 ( nurl_str_len cond ) { ^ v } {}
@@ -71763,10 +71856,8 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
         ( nurl_print `  ` ) ( nurl_print gp ) ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty sty ) )
         ( nurl_print `, ` ) ( nurl_print ( nurl_llty sty ) ) ( nurl_print `* ` ) ( nurl_print ptr )
         ( nurl_print `, i32 0` ) ( nurl_print ( __ff_gep_path idx ) ) ( nurl_print `\n` )
-        ? != 0 ( nurl_str_starts fty `{ i1, ` ) {
-            // An option or a result field: no __dropifv_ helper exists for
-            // its anonymous type — the rawdrop thunk loads from the pointer
-            // and drops the payload under the tag (AGORA-1219).
+        ? ! ( __is_handle_ty fty ) {
+            // (By the rawdrop thunk, as __ff_old_drop.)
             : s __frid ( __rawdrop_request fty )
             ( nurl_print `  call void @__nurl_rawdrop.` ) ( nurl_print __frid ) ( nurl_print `(i1 ` ) ( nurl_print c ) ( nurl_print `, ptr ` ) ( nurl_print gp ) ( nurl_print `)\n` )
         } {
@@ -71874,7 +71965,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     // Inside a loop a drop point can come before the store that makes a
     // field-owner flag (`^` early in the body, the store later): leave a
     // marker the function's end fills in (emit_hoisted, __ffx_expand).
-    ? & == 0 g_bck_closure_depth != 0 g_loop_nest {
+    ? != 0 g_loop_nest {
         = g_ff_mark ? | != 0 ( nurl_sym_len2 syms ptr `__sborrow` ) != 0 ( nurl_sym_len2 syms ptr `__alias` ) 1 0
     } {}
     : s dsel ( nurl_sym_get2 syms ptr `__dsel` )
@@ -72249,6 +72340,11 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     ( nurl_print `  call void @nurl_journal_forget_slot(ptr ` ) ( nurl_print ptr ) ( nurl_print `)\n` )
 }
 
+// May the binding at `ptr` borrow its value on some run?
+@ __may_borrow i syms s ptr → b {
+    ^ | != 0 ( nurl_sym_len2 syms ptr `__sborrow` ) != 0 ( nurl_sym_len2 syms ptr `__alias` )
+}
+
 // Is binding slot `ptr`'s journal entry one the drain reads its drop flag
 // for (mem_journal_push_handle, mem_journal_push_userdrop's `__ujs`, a
 // temporary owner's `__tmpj`) — so it drops what the flag says is owned
@@ -72321,7 +72417,7 @@ unsafe @ __blk_froot_set s root → v { = g_blk_froot ( nurl_str_cat root `` ) }
     : s mangle ( nurl_sym_get g_impl_name_syms ( nurl_str_cat `drop##` vt ) )
     ? == 0 ( nurl_str_len mangle ) { ^ ( nurl_str_cat `` `` ) } {}
     ? ! ( __drop_runs_code vt ) { ^ ( nurl_str_cat `` `` ) } {}
-    ? & == 0 g_bck_closure_depth != 0 g_loop_nest {
+    ? != 0 g_loop_nest {
         = g_ff_mark ? | != 0 ( nurl_sym_len2 syms ptr `__sborrow` ) != 0 ( nurl_sym_len2 syms ptr `__alias` ) 1 0
     } {}
     : s cond ( mem_drop_cond_of cg ( nurl_sym_get2 syms ptr `__sinkflag` ) ( nurl_sym_get2 syms ptr `__live` ) )
@@ -99586,13 +99682,15 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // one x's scope end drops by, so the entry says what x owns wherever
         // a panic meets it — nothing once it has moved on, its new value
         // once it is given one. Forgotten here, nothing registered it again:
-        // under recover that new value leaked, agora #667. A `:` binding is
-        // given no value again, and its entry still goes: a pair no panic
-        // can meet is then left out, __jrnl_slot_elide.)
+        // under recover that new value leaked, agora #667. So is one that
+        // borrows, `: T x ( id a )`: it takes a's old value over where a is
+        // given a new one, AGORA-1730. Any other `:` binding is given no
+        // value again, and its entry still goes: a pair no panic can meet
+        // is then left out, __jrnl_slot_elide.)
         ? & & & != 0 g_auto_drop_strings ( is_ident_tok bck_rhs_tt )
         ( nurl_sym_has_word syms `__user_drops__`
         ( nurl_sym_get2 syms bck_rhs_val `__ptr` ) )
-        ! & != 0 ( nurl_sym_len2 syms bck_rhs_val `__mutable` ) ( __jrnl_by_flag syms ( nurl_sym_get2 syms bck_rhs_val `__ptr` ) ( nurl_sym_get syms bck_rhs_val ) )
+        ! & | != 0 ( nurl_sym_len2 syms bck_rhs_val `__mutable` ) ( __may_borrow syms ( nurl_sym_get2 syms bck_rhs_val `__ptr` ) ) ( __jrnl_by_flag syms ( nurl_sym_get2 syms bck_rhs_val `__ptr` ) ( nurl_sym_get syms bck_rhs_val ) )
         { ( mem_journal_forget_userdrop cg
             ( nurl_sym_get2 syms bck_rhs_val `__ptr` )
             ( nurl_sym_get syms bck_rhs_val ) ) }
@@ -101444,7 +101542,16 @@ unsafe @ gen_assign i lex i syms i cg → v {
         ( nurl_print `  ` ) ( nurl_print ce ) ( nurl_print ` = extractvalue ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print v ) ( nurl_print `, 1\n` )
         ( nurl_print `  call void @nurl_closure_drop(i8* ` ) ( nurl_print ce ) ( nurl_print `)\n` )
     } {}
+    ? & ! nd ( __owned_slice_ty ll ) { ( emit_drop_slice_value ll v ctr ) } {}
     ( nurl_print `  br label %out\nout:\n  ret void\n}\n` )
+    // …and for a panic (__ff_journal): the binding's own flag, `null` where it
+    // has none, and the field.
+    ? != 0 ( nurl_sym_len2 g_impl_name_syms `ffjdrop#` id ) {
+        ( nurl_print `define linkonce_odr void @__nurl_ffjdrop.` ) ( nurl_print id )
+        ( nurl_print `(ptr %r) {\nentry:\n  %o = load ptr, ptr %r\n  %z = icmp eq ptr %o, null\n  br i1 %z, label %go, label %ask\nask:\n  %w = load i1, ptr %o\n  br i1 %w, label %out, label %go\n` )
+        ( nurl_print `go:\n  %a = getelementptr [2 x ptr], ptr %r, i32 0, i32 1\n  %f = load ptr, ptr %a\n  call void @__nurl_rawdrop.` ) ( nurl_print id )
+        ( nurl_print `(i1 true, ptr %f)\n  br label %out\nout:\n  ret void\n}\n` )
+    } {}
 }
 
 // This function hands its `inout` handle parameter `name` to a `sink` that
@@ -102071,7 +102178,7 @@ inline @ gen_field_store i lex i syms i cg → v {
                             ( nurl_print ` ` ) ( nurl_print rhsc )
                             ( nurl_print `, ` ) ( nurl_print ( nurl_llty ftype ) )
                             ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
-                            ( __fs_store_done syms cg __nl_alloca __nl_ffv )
+                            ( __fs_store_done syms cg __nl_alloca __nl_ffv gep ftype )
                             ( __fs_late_emit cg )
                             ^ v
                         }
@@ -102282,7 +102389,7 @@ inline @ gen_field_store i lex i syms i cg → v {
                 // closure fields with the rest: the field has no release of
                 // its own to do it any more, Agora #642.)
                 ? & & ( __is_closure_ty ftype ) | ( __is_owned_struct_ty pt ) ( __agg_drop_takes_fields pt ) | __fs_inout ( nurl_sym_has_word syms `__user_drops__` alloca_ptr )
-                { : s __cf ? __fs_inout ( nurl_str_cat `true` `` ) ( mem_udrop_flag_get syms cg alloca_ptr )
+                { : s __cf ( __fs_ff_replaced cg alloca_ptr ( nurl_str_int fidx ) ftype gep __ffv ? __fs_inout ( nurl_str_cat `true` `` ) ( mem_udrop_flag_get syms cg alloca_ptr ) )
                     : s __cv ( nurl_cg_reg cg )
                     : s __ce ( nurl_cg_reg cg )
                     : s __cs ( nurl_cg_reg cg )
@@ -102368,13 +102475,13 @@ inline @ gen_field_store i lex i syms i cg → v {
                 ? & & __fs_slown ! | __fs_slfresh __fs_slmv ! ( bck_unsafe_ctx ) { = __fs_sval ( mem_emit_slice_copy lex syms cg ftype __fs_sval __fs_l1 ) } {}
                 ? & __fs_slbt ! | __fs_slfresh __fs_slmv { = __fs_sval ( mem_emit_clone_on cg ( nurl_llty ftype ) __fs_sval `1` ) } {}
                 ? __fs_slown { ( mem_emit_slice_free_at cg ( nurl_llty ftype ) gep ) } {}
-                ? __fs_slbto { ( mem_emit_slice_free_flagged cg ( nurl_llty ftype ) gep ? __fs_inout ( nurl_str_cat `true` `` ) ( mem_udrop_flag_get syms cg alloca_ptr ) ) } {}
+                ? __fs_slbto { ( mem_emit_slice_free_flagged cg ( nurl_llty ftype ) gep ( __fs_ff_replaced cg alloca_ptr ( nurl_str_int fidx ) ftype gep __ffv ? __fs_inout ( nurl_str_cat `true` `` ) ( mem_udrop_flag_get syms cg alloca_ptr ) ) ) } {}
                 ( nurl_print `  store ` ) ( nurl_print ( nurl_llty ftype ) )
                 ( nurl_print ` ` ) ( nurl_print __fs_sval )
                 ( nurl_print `, ` ) ( nurl_print ( nurl_llty ftype ) )
                 ( nurl_print `* ` ) ( nurl_print gep ) ( emit_dbg_line_eol bck_line )
                 ? __fs_slmv { ( __slice_slot_empty syms __fs_v1 ftype ) ( bck_stash_move __fs_v1 __fs_l1 ( nurl_str_cat3 `the field store that moved its buffer to '` ( nurl_str_cat3 obj_name `.` fname ) `'` ) ) } {}
-                ( __fs_store_done syms cg alloca_ptr __ffv )
+                ( __fs_store_done syms cg alloca_ptr __ffv gep ftype )
                 ( __fs_late_emit cg )
                 ^ v
             }
@@ -102399,12 +102506,39 @@ inline @ gen_field_store i lex i syms i cg → v {
 // the caller to set once the new value is stored.
 // …and once the new value is stored, the field's own flag (__ffv, `` for
 // none) says the binding owns it unless the binding owns all of itself.
-@ __fs_store_done i syms i cg s alloca_ptr s ffv → v {
+@ __fs_store_done i syms i cg s alloca_ptr s ffv s gep s ftype → v {
     ? == 0 ( nurl_str_len ffv ) { ^ v } {}
     : s __ffh ( mem_udrop_flag_get syms cg alloca_ptr )
     : s __ffn ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print __ffn ) ( nurl_print ` = xor i1 ` ) ( nurl_print __ffh ) ( nurl_print `, 1\n` )
     ( nurl_print `  store i1 ` ) ( nurl_print __ffn ) ( nurl_print `, ptr ` ) ( nurl_print ffv ) ( nurl_print `\n` )
+    ( __ff_journal syms cg alloca_ptr ffv gep ftype )
+}
+
+// The field at `gep` holds a value of the binding's own (flag `ffv`): a panic
+// releases it, where the binding does not own all of itself then. Registered
+// at the store - what it was made from is released after it - and again at the
+// next one, in place of the entry before; every return ends it (`;ffj`,
+// __emit_hoisted_body).
+@ __ff_journal i syms i cg s alloca_ptr s ffv s gep s ftype → v {
+    : s rec ( nurl_sym_get g_fn_escapes ( nurl_str_cat3 ffv `__ffrec` ( nurl_str_int g_ff_gen ) ) )
+    ? | == 0 g_auto_drop_strings == 0 ( nurl_str_len rec ) { ^ v } {}
+    : s live ( nurl_sym_get2 syms alloca_ptr `__live` )
+    : s id ( __rawdrop_request ftype )
+    ( nurl_sym_def g_impl_name_syms ( nurl_str_cat `ffjdrop#` id ) `1` )
+    : s at ( nurl_cg_reg cg )
+    ( nurl_print ( nurl_str_cat3 `  ;ffj ` rec `\n` ) )
+    ( nurl_print ( nurl_str_cat3 `  call void @nurl_journal_forget_slot(ptr ` rec `)\n` ) )
+    ( nurl_print ( nurl_str_cat4 `  store ptr ` ? == 0 ( nurl_str_len live ) `null` live `, ptr ` ( nurl_str_cat rec `\n` ) ) )
+    ( nurl_print ( nurl_str_cat4 `  ` at ` = getelementptr [2 x ptr], ptr ` ( nurl_str_cat rec `, i32 0, i32 1\n` ) ) )
+    ( nurl_print ( nurl_str_cat4 `  store ptr ` gep `, ptr ` ( nurl_str_cat at `\n` ) ) )
+    ( nurl_print ( nurl_str_cat4 `  call void @nurl_journal_push_drop2(ptr ` rec `, ptr ` ( nurl_str_cat4 ffv `, ptr @__nurl_ffjdrop.` id `)\n` ) ) )
+}
+
+// Does a field of type `ftype` (as the struct declares it) own something its
+// struct's drop releases?
+@ __fs_owns s ftype i syms → b {
+    ^ || || ( __type_needs_drop ftype syms ) ( __is_closure_llty ftype ) ( __owned_slice_ty ( nurl_llty ftype ) )
 }
 
 // The field-owner flag block of a store into a field of a binding that may
@@ -102468,9 +102602,15 @@ inline @ gen_field_store i lex i syms i cg → v {
     // replaced value still goes through __fs_rawdrop_old, which late-parks
     // a payload whose drop runs code of the program's own; the flag's
     // consumers drop directly, exactly as they do for a handle field.
-    : b __fs_optown & != 0 ( nurl_str_starts ftype `{ i1, ` ) ( __type_needs_drop ftype syms )
+    // (…and so does any other that owns something: a struct or an enum
+    // with no copy, whose drop is no handle's, a closure, an owned slice.
+    // Asked of an option alone, `: ~ R c ( vec_at [R] a 0 )  = . c r ( mk )`
+    // left the new value to nobody. AGORA-1749.)
+    : b __fs_optown & ! __fs_hty ( __fs_owns ftype syms )
     : b __fs_udf | __fs_ud __fs_optown
-    ? & & __fs_udf ! __fs_inout == 0 g_bck_closure_depth {
+    // (…in a closure's body as in a function's: not of what it captured, whose
+    // owner and flags are the maker's.)
+    ? & & __fs_udf ! __fs_inout ! ( __is_clo_capture syms obj_name ) {
         // (A borrow on some run: what the last `=` compiled left is not what
         // the last one run gave. Its flag tells.)
         ? && | != 0 g_mlent_n != 0 g_loop_nest || ( __lentf_of syms alloca_ptr ) ( __lent_by_flag syms obj_name alloca_ptr ) { = __ffv ( mem_ff_slot cg alloca_ptr idx ftype sty ) } {}
@@ -104179,6 +104319,7 @@ unsafe @ __gen_member_body i lex i syms i cg → s {
                     ( nurl_str_cat3 `': its parts are numbered 0 to ` ( nurl_str_int - fcount 1 ) `.` ) ) ) ) }
                 {}
                 : s ft ( compound_field_type ot idx )
+                ? & > idx 0 ! ( __zeros_are_a_value ft syms ) { ( emit_payload_guard lex syms cg ot ov idx __sn_l __sn_c ? __mb_tobj ( __mb_tmp_flag syms cg __mb_tt __mb_inner_tfo ) `` ) } {}
                 : ~ s res ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print res )
                 ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ot ) )
@@ -105341,6 +105482,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         == enum_paycount -1 & ( __is_closure_ty fty )
         == 0 ( nurl_sym_len2 syms cur_sname `__variants` )
         & & & & != 0 g_auto_drop_strings >= enum_paycount 0 > idx 0 ! fld_rlent ( __is_closure_ty fty )
+        // (Its environment is what the literal owns: a closure literal that
+        // captures nothing has none, `__last_closure_env__` is empty.)
+        : b fld_clo_env & fld_is_clo ! & == fld_first_tt TT_BACKSLASH == 0 ( nurl_sym_len syms `__last_closure_env__` )
         ? fld_is_clo { = fval ( mem_clo_into_store syms cg fty fval fld_first_tt ) } {}
         // …and the handles it captured live on in the aggregate (a
         // returned literal moved them into the env already).
@@ -106837,11 +106981,12 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             ? && == fld_first_tt TT_AT != 0 g_agg_lit_last { = g_agg_lit_lends 1 } {}
             // (…and a literal field that lends whole — `@ P1 { . h name }`,
             // its own fields all lent, so its own rule copied none — beside
-            // a field of this one's own: copied whole as a lent field is,
-            // where it holds no view (a copy of a view still views its
-            // source). Left lent, the outer literal was lent whole and its
-            // own field leaked: agora #783 item 5.)
-            : b __mx_inner & & & & == fld_first_tt TT_AT > ( nurl_sym_len syms `__agg_lends__` ) __mx_f0 ( __type_needs_drop actual_fty syms ) ! ( __ty_holds_view_p actual_fty ) ( __clone_supported actual_fty syms )
+            // a field of this one's own: copied whole as a lent field is. Left
+            // lent, the outer literal was lent whole and its own field
+            // leaked: agora #783 item 5; and so it was where the type may hold
+            // a view, a library handle or a closure in it, AGORA-1221. (The
+            // copy views what the lent one views: __mx_view, below.)
+            : b __mx_inner & & & == fld_first_tt TT_AT > ( nurl_sym_len syms `__agg_lends__` ) __mx_f0 ( __type_needs_drop actual_fty syms ) ( __clone_supported actual_fty syms )
             ? && != g_alias_lends __mx_ln0 != 0 ( nurl_str_len __mx_idown ) {
                 // (…with the bit that says its value is the literal's own)
                 = __mx_others T
@@ -106860,7 +107005,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
                     = __mx_lent ( nurl_str_cat4 __mx_lent ( nurl_str_int ins_idx ) `\t` ( nurl_str_cat4 actual_fty `\t` actual_fval ( nurl_str_cat3 `\t` __mx_pn `\n` ) ) )
                 } {
                     // (A literal that holds nothing, `@ ?S { F }`, is no value of its own.)
-                    ? & & ( __type_needs_drop actual_fty syms ) ! ( seq actual_fval `zeroinitializer` ) ! & == fld_first_tt TT_AT != 0 g_lit_inert {
+                    // (Neither a closure's type nor a slice's names an owner:
+                    // the environment is one, and the buffer.)
+                    ? & & | | fld_clo_env ( __owned_slice_ty ( nurl_llty actual_fty ) ) ( __type_needs_drop actual_fty syms ) ! ( seq actual_fval `zeroinitializer` ) ! & == fld_first_tt TT_AT != 0 g_lit_inert {
                         = __mx_n + __mx_n 1
                         // (…nor surely one, a name copied in on the runs it is a
                         // parameter's: `: V j ? c p q  ^ @ P { p j }`.)
@@ -111052,6 +111199,21 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     ( nurl_sym_def body_syms `__fn_ret_param__` `` )
     ( nurl_sym_def body_syms `__fn_ret_alias__` `` )
     ( nurl_sym_def body_syms `__fn_builds_view__` `` )
+    // (…and what a return of the body lends: `^` clears these where it starts,
+    // and a literal around this closure, `^ @ R { p \ → i { ^ 1 } }`, has said by
+    // now that it lends p.)
+    ( nurl_sym_def body_syms `__agg_lends__` `` )
+    ( nurl_sym_def body_syms `__agg_lends_call__` `` )
+    ( nurl_sym_def body_syms `__agg_lends_part__` `` )
+    ( nurl_sym_def body_syms `__agg_whole__` `` )
+    ( nurl_sym_def body_syms `__agg_direct__` `` )
+    ( nurl_sym_def body_syms `__agg_kept__` `` )
+    ( nurl_sym_def body_syms `__agg_copied__` `` )
+    ( nurl_sym_def body_syms `__agg_pcopy__` `` )
+    ( nurl_sym_def body_syms `__agg_take_own__` `` )
+    ( nurl_sym_def body_syms `__agg_dyn_own__` `` )
+    ( nurl_sym_def body_syms `__ret_path_lends__` `` )
+    ( nurl_sym_def body_syms `__ret_path_sink__` `` )
     ( nurl_sym_def body_syms `__fn_self_name__` closure_fn_name )
     // Closure-env reclamation: shadow the enclosing function's owned-
     // closure set to empty so the closure body's own exit drain frees
@@ -114262,7 +114424,7 @@ unsafe @ str_has_index s list i k → b {
 // gen_ret hands such a binding back (agora #781). Kept with their flags, the
 // fields were released by the binding and again by the literal (agora #840).
 @ mem_ff_kept_moved i syms i cg s ptr s copied → v {
-    ? | == 0 g_ff_any != 0 g_bck_closure_depth { ^ v } {}
+    ? == 0 g_ff_any { ^ v } {}
     ? | == 0 ( nurl_str_len copied ) == ( nurl_str_get copied 0 ) 37 { ( __ffof_moved syms cg ptr copied ) } {}
     : ~ s rest ( nurl_sym_get g_fn_escapes ( nurl_str_cat3 ptr `__ff` ( nurl_str_int g_ff_gen ) ) )
     ? == 0 ( nurl_str_len rest ) { ^ v } {}
@@ -118997,6 +119159,7 @@ unsafe @ __ha_is_ffx s line → b {
 // `  ;ffx <ptr> <cond>`: the field-owner drops of `ptr` at a drop point
 // that came before their flags existed — nothing when it never got one.
 @ __ffx_expand s line → v {
+    ? == ( nurl_str_get line 5 ) 106 { ^ v } {}  // `;ffj`
     : s body ( nurl_str_slice line 7 - ( strlen line ) 7 )
     : s ptr ( str_first_word body )
     : s cond ( str_first_word ( str_skip_word body ) )
@@ -119015,10 +119178,8 @@ unsafe @ __ha_is_ffx s line → b {
         ( nurl_print `  %ffxd` ) ( nurl_print n ) ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty sty ) )
         ( nurl_print `, ` ) ( nurl_print ( nurl_llty sty ) ) ( nurl_print `* ` ) ( nurl_print ptr )
         ( nurl_print `, i32 0` ) ( nurl_print ( __ff_gep_path idx ) ) ( nurl_print `\n` )
-        ? != 0 ( nurl_str_starts fty `{ i1, ` ) {
-            // An option or a result field: no __dropifv_ helper exists for
-            // its anonymous type — the rawdrop thunk loads from the pointer
-            // and drops the payload under the tag (AGORA-1219).
+        ? ! ( __is_handle_ty fty ) {
+            // (By the rawdrop thunk, as __ff_old_drop.)
             : s __frid ( __rawdrop_request fty )
             ( nurl_print `  call void @__nurl_rawdrop.` ) ( nurl_print __frid ) ( nurl_print `(i1 %ffxc` ) ( nurl_print n ) ( nurl_print `, ptr %ffxd` ) ( nurl_print n ) ( nurl_print `)\n` )
         } {
@@ -119229,6 +119390,7 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
     // 1 leaves the lines whole.)
     : ~ i jc_n 0
     : ~ i jc_from -1
+    : ~ s ffj_slots ``
     : ~ b by_line F
     : ~ b jcs_seen F
     : ~ i sq ( nurl_str_find funcdef `;` )
@@ -119254,7 +119416,15 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
                 = jc_n + jc_n 1
             } {}
         } {}
-        ? & != 0 g_ff_any != 0 ( nurl_str_starts tail `ff` ) { = by_line T } {}
+        ? & != 0 g_ff_any != 0 ( nurl_str_starts tail `ff` ) {
+            = by_line T
+            // (`;ffj <rec>`: what __ff_journal registered, once each)
+            ? & mark != 0 ( nurl_str_starts tail `ffj ` ) {
+                : i fs + sq 5
+                : s fw ( __span_dup funcdef fs ( __ha_line_end funcdef fs flen ) )
+                ? ! ( str_contains_word ffj_slots fw ) { = ffj_slots ( __words_join ffj_slots fw ) } {}
+            } {}
+        } {}
         ? & != 0 g_dkr_any != 0 ( nurl_str_starts tail `dkr ` ) { = by_line T } {}
         : i nr ( nurl_str_find tail `;` )
         = sq ? < nr 0 -1 + + sq 1 nr
@@ -119373,6 +119543,7 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
             ? & plain > jc_n 0 { ? ( __ha_is_ret line ) { = plain F } {} } {}
             ? & plain != 0 g_dkr_any { ? ( __ha_is_dkr line ) { = plain F } {} } {}
             ? & plain != 0 g_ff_any { ? ( __ha_is_ffx line ) { = plain F } {} } {}
+            ? & plain != 0 ( nurl_str_len ffj_slots ) { ? ( __ha_is_ret line ) { = plain F } {} } {}
             ? & plain wide { ? >= ( __wide_align_at line ) 0 { = plain F } {} } {}
             ? plain { ? < rs 0 { = rs p } {} } {
                 // The run so far, [rs, p), then this line as before.
@@ -119398,6 +119569,13 @@ unsafe @ __emit_hoisted_body s funcdef b wide → v {
                         } {}
                         ? & > jc_n 0 ( __ha_is_ret line ) {
                             ( nurl_print `  call void @nurl_journal_forget_slot(ptr %__jc)\n` )
+                        } {}
+                        ? & != 0 ( nurl_str_len ffj_slots ) ( __ha_is_ret line ) {
+                            : ~ s fj ( nurl_str_cat ffj_slots `` )
+                            ~ != 0 ( nurl_str_len fj ) {
+                                ( nurl_print ( nurl_str_cat3 `  call void @nurl_journal_forget_slot(ptr ` ( str_first_word fj ) `)\n` ) )
+                                = fj ( str_skip_word fj )
+                            }
                         } {}
                         ? & != 0 g_dkr_any ( __ha_is_dkr line ) { ( __dkr_expand line ) } {
                             ? & != 0 g_ff_any ( __ha_is_ffx line ) { ( __ffx_expand line ) } {
