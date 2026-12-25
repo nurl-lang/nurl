@@ -1176,6 +1176,7 @@ ed1 a_value_given_away_on_one_path_and_leaked_on_the_other_is_caught "$GIV" __cl
 # call on one path for the leak of another that a join cannot take in)
 ed1 a_bit_of_a_value_given_away_is_caught "$GIV" __closure_1 "$MIS" "${OWN/GOTO/%zb = load i1, ptr %zo\\n  %zc = call i1 %r26(i8* %r27, i1 %zb)\\n  ret void}"
 ed1 a_leak_a_join_cannot_take_in_beside_a_value_given_away_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* %r18/d;/%r2[34] = load/d;s/^  %r28 = call i1 .*/  %r28 = icmp eq i64 0, 0\n  br i1 %r22, label %zleak, label %zchoose\nzchoose:\n  br i1 %r19, label %zhand, label %zdrop\nzhand:\n  %zq = load %String, %String* %r17\n  %zr = call i1 %r26(i8* %r27, %String %zq)\n  store i1 0, i1* %r18\n  br label %zend\nzend:\n  ret void\nzleak:\n  br label %zjoin\nzdrop:/;s/^  ret void/  br label %zjoin\nzjoin:\n&/'
+ed1 a_leak_a_join_cannot_take_in_past_a_call_handed_nothing_is_caught "$GIV" __closure_1 "$MIS" '/^  store i1 0, i1\* %r18/d;/%r2[34] = load/d;s/^  %r28 = call i1 .*/  %r28 = icmp eq i64 0, 0\n  br i1 %r22, label %zleak, label %zdrop\nzleak:\n  br label %zjoin\nzdrop:/;s/^  ret void/  br label %zjoin\nzjoin:\n  %zr = call i1 %r26(i8* %r27)\n&/'
 case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in
   *"mismatch 0"*) echo "ok: p256_ct_field: no mismatch" ;;
   *) echo "FAIL: p256_ct_field: a mismatch, or no answer"; fail=1 ;;
