@@ -71374,8 +71374,9 @@ unsafe @ __jt_reg i cg → s {
 // was in is freed, its value already loaded into the payload binding. An
 // enum binding that owns its value only where its flag says (`dyn`), or a
 // match's temporary whose call may have lent the enum (`__tmpdyn`), gives
-// it up there alone: elsewhere it is lent, and so is the payload. Answers
-// whether the payload is now owned: `true`, or that flag.
+// it up there alone: elsewhere it is lent, and so is the payload. So does a
+// second name of a parameter, `: E b p`, which has p's value where the function
+// takes p over. Answers whether the payload is now owned: `true`, or that flag.
 @ mem_enum_take i syms i cg s rec → s {
     : s slot ( str_first_word rec )
     : s r1 ( str_skip_word rec )
@@ -71383,7 +71384,7 @@ unsafe @ __jt_reg i cg → s {
     : s r2 ( str_skip_word r1 )
     : s storage ( str_first_word r2 )
     : s ety ( str_skip_word r2 )
-    : ~ s c ? | ( seq ( nurl_sym_get2 syms slot `__sborrow` ) `dyn` ) != 0 ( nurl_sym_len2 syms slot `__tmpdyn` ) ( mem_udrop_flag_get syms cg slot ) ( nurl_str_cat `true` `` )
+    : ~ s c ? || || || ( seq ( nurl_sym_get2 syms slot `__sborrow` ) `dyn` ) != 0 ( nurl_sym_len2 syms slot `__tmpdyn` ) != 0 ( nurl_sym_len2 syms slot `__pmove` ) != 0 ( nurl_sym_len2 syms slot `__flagvar` ) ( mem_udrop_flag_get syms cg slot ) ( nurl_str_cat `true` `` )
     : s gp ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print gp ) ( nurl_print ` = getelementptr ` ) ( nurl_print ( nurl_llty ety ) )
     ( nurl_print `, ptr ` ) ( nurl_print slot ) ( nurl_print `, i32 0, i32 ` ) ( nurl_print fidx ) ( nurl_print `\n` )
