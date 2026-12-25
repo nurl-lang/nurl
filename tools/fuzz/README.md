@@ -322,7 +322,7 @@ other ones each time. `KNOWN` names, by its task, what is known to go wrong.
 
 ## Whose is what a function hands back (`handback.py`)
 
-`python3 tools/fuzz/handback.py [--only TEXT] [--show NAME]` compiles 30502
+`python3 tools/fuzz/handback.py [--only TEXT] [--show NAME]` compiles 32122
 functions that hand a value back and runs each under ASan and LSan. The value is
 a part of a parameter (a field, an element, a payload …), of one the function
 takes over, or one it made, reached directly or through a second name, an inner
@@ -365,14 +365,14 @@ Some of these programs are wrong on main: the holes behind them are in
 [`holes/open`](holes/open/README.md). So a plain run's exit status is no gate.
 With `--base REF` the same programs run with REF's compiler as well, built from
 REF's own snapshot, and only one that REF has right and this compiler has wrong
-counts. CI does that with 19,000 programs for every change of the compiler or the
+counts. CI does that with 20,000 programs for every change of the compiler or the
 library, against its base commit; the nightly run with 60,000 against the last
 release. Each draws a new range and prints its seed. Programs newly refused are
 listed and do not fail the run: whether a refusal is right is for the author to
 say.
 
 It says nothing of two values in one expression, of a value that goes through
-several functions, or of threads. A sample of 19,000 holds each
+several functions, or of threads. A sample of 20,000 holds each
 pair of a source and a consumer once, with one type in one context, so a fault
 that needs more can pass a pull request's run and turn up on a later night: three
 samples were drawn against github#3731, which had brought three such faults, and

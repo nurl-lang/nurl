@@ -190,11 +190,20 @@ def opt_of(t):
 
 
 @functools.lru_cache(None)
+def literal(t):
+    return re.fullmatch(r'(\( made n \) )?\^ @ .*', t.mk) is not None
+
+
 def sources(t):
     k, ty, o = t.key, t.ty, opt_of(t)
     mk = f'( mk_{k} 1 )'
     mk2 = f'( mk_{k} 2 )'
     F0 = 'F → { ^ -9 }'
+
+    def lit(n):
+        # the type's own literal, as its maker writes it, in place
+        return re.sub(r'\bn\b', str(n), t.mk[t.mk.index('^ ') + 2:]) if literal(t) else mk
+    made = (lambda n: f'( made {n} ) ') if t.drops else (lambda n: '')
     vec = f': ( Vec {ty} ) v ( vec_new [{ty}] ) ( vec_push [{ty}] v {mk} )'
     d = {
         'fresh': S(expr=mk),
@@ -275,6 +284,13 @@ def sources(t):
         'join_name': S(pre=f': ~ {ty} a {mk} : {ty} b ? c a {mk2}', expr='b', idt=1, idf=2, place='a', asg=True),
         'join_field': S(pre=f': ~ B_{k} w ( mkb_{k} 1 )', expr=f'? c . w f {mk2}', idt=1, idf=2, place='. w f', asg=True),
         'join_same': S(pre=f': ~ {ty} a {mk}', expr='? c a a', place='a', asg=True),
+        # (the name of a join that makes no value of its own, in a block that
+        # its owners outlive)
+        # (…and made in place: a literal under a name owns for certain, where
+        # what a call hands back is asked)
+        'join_lits': S(pre=f'{made(1)}: {ty} a {lit(1)} {made(2)}: {ty} d {lit(2)} : {ty} b ? c a d', expr='b', idt=1, idf=2, place='a', need='lit'),
+        'join_lits_inner': S(pre=f'{made(1)}: {ty} a {lit(1)} {made(2)}: {ty} d {lit(2)}', open=f'{{ : {ty} b ? c a d', close='}', expr='b', idt=1, idf=2, place='a', need='lit'),
+        'join_inner': S(pre=f': ~ {ty} a {mk} : {ty} d {mk2}', open=f'{{ : {ty} b ? c a d', close='}', expr='b', idt=1, idf=2, place='a', asg=True),
         'block': S(pre=f': ~ {ty} a {mk}', expr='{ a }', place='a', asg=True),
         'block_new': S(expr=f'{{ : {ty} a {mk} a }}'),
         'block_field': S(pre=f': ~ B_{k} w ( mkb_{k} 1 )', expr='{ . w f }', place='. w f', asg=True),
@@ -421,6 +437,8 @@ def build(cell, name):
     if via:
         s = through(s, via, t)
     cstm, live = consumers(t)[ck]
+    if s.need == 'lit' and not literal(t):
+        raise Skip
     if s.need == 'copy' and (not t.copy or k in ('s', 'slI', 'slS', 'clo', 'C')):
         raise Skip
     ret = live in ('RET', 'RETB', 'RETO')
@@ -472,6 +490,9 @@ def build(cell, name):
               'join_name': (1, 1), 'join_field': (1, 1), 'some_at': (1, 1), 'some_at_name': (1, 1), 'some': (1, 1),
               'some_name': (1, 1), 'some_join': (1, 1), 'params_join': (1, 1), 'params_join2': (1, 1),
               'params_join3': (1, 1), 'params_match': (1, 1),
+              'join_inner': (1, 1),
+              'join_lits': (1, 1), 'join_lits_inner': (1, 1),
+              
               'param_pick': (1, 1)}.get(sk, from_)
     order = []
     if ak == 'read':

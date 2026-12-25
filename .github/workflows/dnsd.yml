@@ -55,7 +55,7 @@ jobs:
           python3 packages/dnsd/tests/differential.py --engine build/dnsd/engine --zones 60 --seed "$GITHUB_RUN_NUMBER"
       - name: The same answers as NSD and Knot about the root zone
         run: |
-          curl -fsS --retry 5 --retry-delay 10 -o root.zone https://www.internic.net/domain/root.zone
+          curl -fsS --retry 8 --retry-max-time 300 --retry-all-errors -o root.zone https://www.internic.net/domain/root.zone
           python3 packages/dnsd/tests/differential.py --engine build/dnsd/engine --zone . root.zone
       - name: The server's sockets (tests/server_test.py), as root for --user and port 0
         run: sudo python3 packages/dnsd/tests/server_test.py build/dnsd/server

@@ -8,12 +8,17 @@ public import A2.HandOverAny
 /-!
   A2 — a value handed over on some runs only (AGORA-1670).
 
-  `? c { = x n }` while names read `x`, and `= x ( f … x … )`, where the call
-  may hand `x`'s own value back: nurlc asks which value it is, and only where it
-  is another one is the old one handed over. Both are a condition with a
-  hand-over in one arm and nothing in the other (`condOver`). After it each
-  reader is live still, and reads the owner or the cell; the owner is live, with
-  its old value or the new one (`condOver_typed`).
+  `? c { = x n }` while names read `x`: a condition with a hand-over in one arm
+  and nothing in the other (`condOver`). After it each reader is live still, and
+  reads the owner or the cell; the owner is live, with its old value or the new
+  one (`condOver_typed`). Neither the values nor the readers may hold a closure
+  by name.
+
+  `= x ( f … x … )`, where the call may hand `x`'s own value back, is such a
+  condition in nurlc: it asks which value it is, and only where it is another
+  one is the old one handed over. The new value `n` is a binding of its own
+  here; how the call's result, a borrow of `x` on some runs, becomes it is not
+  typed.
 
   It rests on `Join.ite_join`: a condition whose two arms are typed is typed.
 -/
@@ -77,8 +82,9 @@ structure PlainOK (Γ : Ctx) : Prop where
   nm : NameWF Γ
   sd : NoSelfDep Γ
 
-/-- **`? e { = x n }`, and `= x ( f … x … )`, with any number of names reading
-    `x`**: typed, and each reader and `x` are live after it. -/
+/-- **`? e { = x n }` with any number of names reading `x`**, where neither the
+    values nor the readers hold a closure by name: typed, and each reader and
+    `x` are live after it. -/
 theorem condOver_typed {e : Expr} (hP : ProgOK P) (hΓ : PlainOK Γ) (he : ExprT Γ e)
     (h : HandOK Γ F x c bs a τ Ex Ec) (hn : NewOK Γ F n τ En) (hA : ApartOK x c bs n Ex En)
     (hx : ∀ d ∈ Ex.held ++ En.held, d.kind.isName = false)

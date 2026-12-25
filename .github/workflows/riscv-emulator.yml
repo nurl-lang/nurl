@@ -57,7 +57,7 @@ jobs:
         run: |
           ZIG_VER=0.17.1
           ZIG_SHA=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://ziglang.org/download/${ZIG_VER}/zig-x86_64-linux-${ZIG_VER}.tar.xz" -o /tmp/zig.tar.xz
+          curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors "https://ziglang.org/download/${ZIG_VER}/zig-x86_64-linux-${ZIG_VER}.tar.xz" -o /tmp/zig.tar.xz
           echo "$ZIG_SHA  /tmp/zig.tar.xz" | sha256sum -c -
           mkdir -p "$HOME/zig"
           tar -xf /tmp/zig.tar.xz -C "$HOME/zig" --strip-components=1
@@ -91,7 +91,7 @@ jobs:
           DYNAMORIO: https://github.com/DynamoRIO/dynamorio/releases/download/release_11.3.0-1/DynamoRIO-Linux-11.3.0.tar.gz
           DYNAMORIO_SHA: ae02049df5c4daeb82d4087aaa0d38bf58cdd26b38fb6042dccf27cbc32ceed9
         run: |
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "$DYNAMORIO" -o /tmp/dynamorio.tar.gz
+          curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors "$DYNAMORIO" -o /tmp/dynamorio.tar.gz
           echo "$DYNAMORIO_SHA  /tmp/dynamorio.tar.gz" | sha256sum -c -
           mkdir -p "$HOME/dynamorio"
           tar -xzf /tmp/dynamorio.tar.gz -C "$HOME/dynamorio" --strip-components=1
@@ -125,7 +125,7 @@ jobs:
           git init -q /tmp/arch-tests
           git -C /tmp/arch-tests fetch -q --depth 1 https://github.com/riscv/riscv-arch-test "$ARCH_TESTS"
           git -C /tmp/arch-tests checkout -q FETCH_HEAD
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "$SAIL" -o /tmp/sail.tar.gz
+          curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors "$SAIL" -o /tmp/sail.tar.gz
           echo "$SAIL_SHA  /tmp/sail.tar.gz" | sha256sum -c -
           mkdir -p "$HOME/sail"
           tar -xzf /tmp/sail.tar.gz -C "$HOME/sail" --strip-components=1
