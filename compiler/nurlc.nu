@@ -2019,6 +2019,11 @@ unsafe @ __strip_spaces s t → s {
 // The lexer of the arms of the `\` being compiled, and the type its function
 // returns.
 : ~ i g_try_lex 0
+// …and the lexer that the `\` stands in, with its statement's line and column: an
+// error found in those arms is one of that statement.
+: ~ i g_try_out 0
+: ~ i g_try_line 0
+: ~ i g_try_col 0
 : ~ s g_try_rt ``
 
 @ parse_type i lex → s {
@@ -12868,7 +12873,10 @@ unsafe @ __gen_ret i lex i syms i cg → s {
 // The line is re-read from the lexer's source, so the echo and caret have
 // the same shape as every other diagnostic (and __diag_echo prints the
 // instantiation notes). `lex` supplies the file.
-@ die_stmt i lex s msg → v {
+@ die_stmt i lex0 s msg → v {
+    : b arms && != 0 g_try_out == lex0 g_try_lex
+    : i lex ? arms g_try_out lex0
+    ? arms { = g_stmt_line g_try_line = g_stmt_col g_try_col } {}
     ? > g_stmt_line 0
     { ? ( __die_foreign lex g_stmt_line ) {} { ( __diag_pos_emit `error` ( nurl_lex_filename lex ) g_stmt_line g_stmt_col ( nurl_lex_line_text_at lex g_stmt_line ) msg ) } }
     {
@@ -115737,6 +115745,7 @@ unsafe @ simple_capture_analysis i lex i outer_syms s closure_params s closure_p
 // owns and views nothing is handed on by __try_fail.)
 unsafe @ __try_arms i lex i syms s vt b plain i line → i {
     = g_try_rt ( nurl_str_cat ( nurl_sym_get syms `__fn_ret_ty__` ) `` )
+    = g_try_out lex = g_try_line g_stmt_line = g_try_col g_stmt_col
     = g_try_lex ( nurl_lex_new_at ? plain `{ T __tv → __tv }` ? == ( agg_field_count syms vt ) 3 `{ T __tv → __tv F __te → ^ @ ^ { F __te } }` `{ T __tv → __tv F → ^ @ ^ { F } }`
     ( nurl_lex_filename lex ) line )
     ^ g_try_lex
