@@ -241,6 +241,17 @@ dt  grep nomatch four.txt
 dt  grep -e alpha -e bravo four.txt
 dt  grep -r alpha sub
 dt  --stdin four.txt grep alpha
+# every match of a line, and boundaries that another match than the leftmost
+# and longest has (GNU's grep: busybox looks at one match of a line)
+dtg grep -o a four.txt
+dtg grep -on 'e\?' words.txt
+dtg grep -ow '[a-z]*' words.txt
+dtg grep -w 't.*e' words.txt
+dtg grep -E -x 'al|alpha' four.txt
+dtg grep -F -e alpha -e avo -o four.txt
+dtg grep -F -w one words.txt
+dtg grep '' words.txt
+dtg grep -E 'a)|(b' four.txt
 
 echo "[test]"
 dt  test 1 -eq 1
@@ -314,6 +325,26 @@ dtb sed '2a\APPENDED' four.txt
 dtb sed '2c\CHANGED' four.txt
 dtb --stdin four.txt sed 's/a/A/'
 dtb sed 's/x/y/' nonl.txt
+# the anchors are the line's ends, not the last match's, and an empty match
+# beside a match is none
+dtg sed 's/^./X/g' four.txt
+dtg sed 's/a*/-/g' four.txt
+dtg sed -E 's/(l?)(a|$)/<\2\1>/g' four.txt
+dtg sed 's/[a-z]*/[&]/2g' words.txt
+# A line of 1 MB with a match at every other byte: each is found from where
+# the last one ended, in one pass (a pass per match would take hours).
+printf 'ab%.0s' $(seq 500000) > "$FX/long.txt"; echo >> "$FX/long.txt"
+long() { # what want command...
+    local what="$1" want="$2"; shift 2
+    local got; got="$(cd "$FX" && timeout 60 "$NB" "$@" | md5sum)"
+    if [ "$got" = "$want" ]; then ok; else bad "a line of 1 MB: $what"; fi
+}
+long 's/a/x/g' "$(sed 's/a/x/g' "$FX/long.txt" | md5sum)" sed 's/a/x/g' long.txt
+long 's with a group' "$(sed 's/ab/ba/g' "$FX/long.txt" | md5sum)" sed -E 's/(a)(b)/\2\1/g' long.txt
+long 'grep -o' "$(yes a | head -500000 | md5sum)" grep -o a long.txt
+long 'grep -w' "$(printf '' | md5sum)" grep -w a long.txt
+long 'grep -x' "$(printf '' | md5sum)" grep -x a long.txt
+rm -f "$FX/long.txt"
 
 echo "[textmisc]"
 # `paste` over ragged inputs: busybox drops the delimiter for an

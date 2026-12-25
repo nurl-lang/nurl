@@ -430,16 +430,17 @@ $ `stdlib/core/slice.nu`
     i attempts  // dispatches made (1 = initial)
     i submit_ms  // wall-clock ms of the current dispatch (deadline base)
     i state  // 0 pending · 1 ok · 2 exhausted (failed after max attempts)
+    ( Vec u ) result  // what the last attempt answered, untagged (empty: nothing)
 }
 
 // A ChunkJob is one chunk's retry plan, held in its task's list; a refresh
 // takes it out of the list to advance it (re-dispatch included) and puts it
 // back.
-@ __cj_blank → ChunkJob { ^ @ ChunkJob { 0 ( vec_new [u] ) 0 0 0 ( vec_new [u] ) 0 0 0 } }
+@ __cj_blank → ChunkJob { ^ @ ChunkJob { 0 ( vec_new [u] ) 0 0 0 ( vec_new [u] ) 0 0 0 ( vec_new [u] ) } }
 
 // A plan for chunk `idx`, just dispatched as task `tid` to `owner`.
 @ __cj_new i kind ( Vec u ) payload i idx i tid ( Vec u ) owner i now → ChunkJob {
-    ^ @ ChunkJob { kind payload idx 0 tid owner 1 now 0 }
+    ^ @ ChunkJob { kind payload idx 0 tid owner 1 now 0 ( vec_new [u] ) }
 }
 
 // Ring key for chunk `idx` under retry `salt`. Both idx and salt are folded
@@ -480,6 +481,13 @@ $ `stdlib/core/slice.nu`
         = k + k 1
     }
     ^ t
+}
+
+// What each chunk of a settled plan answered, in chunk order.
+@ cj_results ( Vec ChunkJob ) jobs → ( Vec ( Vec u ) ) {
+    : ( Vec ( Vec u ) ) out ( vec_new [( Vec u )] )
+    ~ cj jobs { ( vec_push [( Vec u )] out . cj result ) }
+    ^ out
 }
 
 // The plans release themselves with their Vec; this lets go of them now
@@ -568,6 +576,8 @@ $ `stdlib/core/slice.nu`
         = newowner ( __cj_owner sw . cj kind newkey )
         = probes + probes 1
     }
+    // (an answer to the attempt given up may still come: it is not waited for)
+    ( job_forget jn . cj tid )
     : i tid ( job_submit jn . cj kind newkey . cj payload )
     // (storing the new owner key drops the one it replaces)
     = . cj owner newowner
@@ -610,7 +620,23 @@ $ `stdlib/core/slice.nu`
     ^ all
 }
 
-// Combine all chunk results with the reduce op (assumes ready). For a float
+// What each chunk answered, untagged, in chunk order; an empty body where one
+// has not answered or its answer does not verify. The node hands a result over
+// once: the caller keeps these for as long as it reads them.
+@ tids_results inout Swarm sw ( Vec i ) tids → ( Vec ( Vec u ) ) {
+    : ( Vec ( Vec u ) ) out ( vec_new [( Vec u )] )
+    ~ tid tids {
+        : ~ ( Vec u ) body ( vec_new [u] )
+        ?? ( job_await . sw job tid ) {
+            T r → { ?? ( token_untag . sw key r ) { T b → { = body b } F → {} } }
+            F → { ( job_forget . sw job tid ) }
+        }
+        ( vec_push [( Vec u )] out body )
+    }
+    ^ out
+}
+
+// Combine the chunks' results with the reduce op. For a float
 // task each partial is an f64 bit pattern: decode→f64, combine in f64, and
 // return the combined f64 re-encoded as its bit pattern (the Task stores it
 // that way; task_to_json reinterprets it for the model).
@@ -621,43 +647,30 @@ $ `stdlib/core/slice.nu`
 // failed instead of silently reducing zeros into the answer.
 : Combined { i value i nfail }
 
-@ tids_combine inout Swarm sw i dtype i op ( Vec i ) tids → Combined {
-    : i n ( vec_len [i] tids )
+@ results_combine i dtype i op ( Vec ( Vec u ) ) results → Combined {
     : ~ i acc ? == dtype 1 ( f64_to_bits ( red_id_f op ) ) ( red_id op )
     : ~ i nfail 0
-    : ~ i k 0
-    ~ < k n {
-        ?? ( job_await . sw job ?? ( vec_get [i] tids k ) { T x → x F → 0 } ) {
-            T r → {
-                ?? ( token_untag . sw key r ) {
-                    T body → {
-                        : ~ i ok 1
-                        : ~ i off 0
-                        ? >= ( vec_len [u] body ) 9 {
-                            = ok ?? ( vec_get [u] body 0 ) { T x → # i x F → 0 }
-                            = off 1
-                        } {}
-                        ? == ok 0 { = nfail + nfail 1 } {
-                            : i raw ?? ( bytes_read_u64_be body off ) { T x → # i x F → 0 }
-                            ? == dtype 1 {
-                                = acc ( f64_to_bits ( red_combine_f op ( bits_to_f64 acc ) ( bits_to_f64 raw ) ) )
-                            } {
-                                = acc ( red_combine op acc raw )
-                            }
-                        }
-                    }
-                    F → { = nfail + nfail 1 }
-                }
+    ~ body results {
+        : ~ i ok ? < ( vec_len [u] body ) 8 0 1
+        : ~ i off 0
+        ? >= ( vec_len [u] body ) 9 {
+            = ok ?? ( vec_get [u] body 0 ) { T x → # i x F → 0 }
+            = off 1
+        } {}
+        ? == ok 0 { = nfail + nfail 1 } {
+            : i raw ?? ( bytes_read_u64_be body off ) { T x → # i x F → 0 }
+            ? == dtype 1 {
+                = acc ( f64_to_bits ( red_combine_f op ( bits_to_f64 acc ) ( bits_to_f64 raw ) ) )
+            } {
+                = acc ( red_combine op acc raw )
             }
-            F → { = nfail + nfail 1 }
         }
-        = k + k 1
     }
     ^ @ Combined { acc nfail }
 }
 
 // Combine VECTOR results (sample / hist). Frame: [ok:1][count:4 BE][f64 LE ×
-// count]. Sample chunks CONCATENATE in shard order (tids order = chunk order);
+// count]. Sample chunks CONCATENATE in shard order;
 // hist chunks add ELEMENTWISE into K bins. A failed or malformed chunk counts
 // toward nfail and contributes nothing.
 : CombinedV { ( Vec u ) bytes i nfail }
@@ -670,7 +683,7 @@ $ `stdlib/core/slice.nu`
     ~ < k 8 { ( vec_set [u] v + off k # u & >> bits * k 8 255 ) = k + k 1 }
 }
 
-@ tids_combine_vec inout Swarm sw i mode i kbins ( Vec i ) tids → CombinedV {
+@ results_combine_vec i mode i kbins ( Vec ( Vec u ) ) results → CombinedV {
     : b ksum | == mode ( gpu_mode_hist ) == mode ( gpu_mode_vecreduce )
     : ( Vec u ) acc ( vec_new [u] )
     ? ksum {
@@ -678,39 +691,26 @@ $ `stdlib/core/slice.nu`
         ~ < z * kbins 8 { ( vec_push [u] acc 0 ) = z + z 1 }
     } {}
     : ~ i nfail 0
-    : i n ( vec_len [i] tids )
-    : ~ i k 0
-    ~ < k n {
-        ?? ( job_await . sw job ?? ( vec_get [i] tids k ) { T x → x F → 0 } ) {
-            T r → {
-                ?? ( token_untag . sw key r ) {
-                    T body → {
-                        : i ok ?? ( vec_get [u] body 0 ) { T x → # i x F → 0 }
-                        : i cnt ?? ( bytes_read_u32_be body 1 ) { T x → # i x F → 0 }
-                        : b sane == ( vec_len [u] body ) + 5 * cnt 8
-                        ? & == ok 1 sane {
-                            ? ksum {
-                                ? == cnt kbins {
-                                    : ~ i b 0
-                                    ~ < b kbins {
-                                        : f cur ( bits_to_f64 ( __f64le_get acc * b 8 ) )
-                                        : f add ( bits_to_f64 ( __f64le_get body + 5 * b 8 ) )
-                                        ( __f64le_put acc * b 8 ( f64_to_bits + cur add ) )
-                                        = b + b 1
-                                    }
-                                } { = nfail + nfail 1 }
-                            } {
-                                : ( Vec u ) part ( bytes_slice body 5 ( vec_len [u] body ) )
-                                ( vec_extend [u] acc part )
-                            }
-                        } { = nfail + nfail 1 }
+    ~ body results {
+        : i ok ?? ( vec_get [u] body 0 ) { T x → # i x F → 0 }
+        : i cnt ?? ( bytes_read_u32_be body 1 ) { T x → # i x F → 0 }
+        : b sane == ( vec_len [u] body ) + 5 * cnt 8
+        ? & == ok 1 sane {
+            ? ksum {
+                ? == cnt kbins {
+                    : ~ i b 0
+                    ~ < b kbins {
+                        : f cur ( bits_to_f64 ( __f64le_get acc * b 8 ) )
+                        : f add ( bits_to_f64 ( __f64le_get body + 5 * b 8 ) )
+                        ( __f64le_put acc * b 8 ( f64_to_bits + cur add ) )
+                        = b + b 1
                     }
-                    F → { = nfail + nfail 1 }
-                }
+                } { = nfail + nfail 1 }
+            } {
+                : ( Vec u ) part ( bytes_slice body 5 ( vec_len [u] body ) )
+                ( vec_extend [u] acc part )
             }
-            F → { = nfail + nfail 1 }
-        }
-        = k + k 1
+        } { = nfail + nfail 1 }
     }
     ^ @ CombinedV { acc nfail }
 }
@@ -739,7 +739,7 @@ $ `stdlib/core/slice.nu`
             : ( Vec i ) tids ( cluster_submit sw op 0 lo hi eb nchunks )
             : ~ i rnd 0
             ~ & ! ( tids_ready sw tids ) < rnd 400 { ( swarm_pump sw 200 ) = rnd + rnd 1 }
-            : Combined cb ( tids_combine sw 0 op tids )
+            : Combined cb ( results_combine 0 op ( tids_results sw tids ) )
             : i total . cb value
             // nurl_println_int appends a newline (it is puts-shaped), so building
             // a one-line summary out of it printed the range across four lines.
@@ -785,11 +785,12 @@ $ `stdlib/core/slice.nu`
                         : ( Vec i ) tids ( cluster_submit_wasm sw lo hi wasm nchunks ( kind_wasm ) )
                         : ~ i rnd 0
                         ~ & ! ( tids_ready sw tids ) < rnd 600 { ( swarm_pump sw 200 ) = rnd + rnd 1 }
-                        : Combined cb ( tids_combine sw 0 op tids )
+                        : ( Vec ( Vec u ) ) results ( tids_results sw tids )
+                        : Combined cb ( results_combine 0 op results )
                         : i total . cb value
                         ? > . cb nfail 0 {
                             ( nurl_print `swarm-mcp: WARNING ` ) ( nurl_print ( nurl_str_int . cb nfail ) ) ( nurl_print ` chunk(s) failed` )
-                            : String we ( __tids_first_error sw tids )
+                            : String we ( results_first_error results )
                             ? > ( string_len we ) 0 { ( nurl_print `: ` ) ( nurl_print ( string_data we ) ) } {}
                             ( nurl_print `\n` )
                         } {}
@@ -1235,35 +1236,21 @@ $ `stdlib/core/slice.nu`
 // The reason the first failed chunk gave, or "" when none did. Workers append
 // it to a failed result frame (wasmkernel chunk_err_push), so a task can say
 // WHY it failed instead of only how many chunks did.
-@ __tids_first_error inout Swarm sw ( Vec i ) tids → String {
-    : i n ( vec_len [i] tids )
-    : ~ String out ( string_new )
-    : ~ i k 0
-    ~ & == ( string_len out ) 0 < k n {
-        ?? ( job_await . sw job ?? ( vec_get [i] tids k ) { T x → x F → 0 } ) {
-            T r → {
-                ?? ( token_untag . sw key r ) {
-                    T body → {
-                        : String e ( chunk_err_read body )
-                        ? > ( string_len e ) 0 { = out e } {}
-                    }
-                    F → {}
-                }
-            }
-            F → {}
-        }
-        = k + k 1
+@ results_first_error ( Vec ( Vec u ) ) results → String {
+    ~ body results {
+        : String e ( chunk_err_read body )
+        ? > ( string_len e ) 0 { ^ e } {}
     }
-    ^ out
+    ^ ( string_new )
 }
 
-@ __task_finalize inout Swarm sw inout Task t → v {
+@ __task_finalize inout Task t ( Vec ( Vec u ) ) results → v {
     ? == . t mode ( gpu_mode_scalar ) {
-        : Combined cb ( tids_combine sw . t dtype . t op . t tids )
+        : Combined cb ( results_combine . t dtype . t op results )
         = . t result . cb value
         = . t failed . cb nfail
     } {
-        : CombinedV cv ( tids_combine_vec sw . t mode . t kbins . t tids )
+        : CombinedV cv ( results_combine_vec . t mode . t kbins results )
         = . t vres . cv bytes
         = . t failed . cv nfail
         ? & == . t failed 0 > ( string_len . t out_file ) 0 {
@@ -1274,7 +1261,7 @@ $ `stdlib/core/slice.nu`
         } {}
     }
     ? & > . t failed 0 == ( string_len . t errmsg ) 0 {
-        = . t errmsg ( __tids_first_error sw . t tids )
+        = . t errmsg ( results_first_error results )
     } {}
     = . t done 1
 }
@@ -1328,6 +1315,7 @@ $ `stdlib/core/slice.nu`
                                         : i okb ?? ( vec_get [u] body 0 ) { T x → # i x F → 0 }
                                         = out ? == okb 1 1 2
                                     }
+                                    = . cj result body
                                 }
                                 F → { = out 2 }
                             }
@@ -1341,12 +1329,12 @@ $ `stdlib/core/slice.nu`
                 ? == out 2 {
                     // Nobody left to route to: stop burning attempts and let
                     // the task finish as an honest error.
-                    ? ( __cj_ring_empty sw . cj kind ) { = . cj state 2 } {
+                    ? ( __cj_ring_empty sw . cj kind ) { = . cj state 2 ( job_forget jn . cj tid ) } {
                         ? < . cj attempts ( __ft_max_attempts ) {
                             ( __cj_redispatch sw cj )
                             = . t retries + . t retries 1
                             = pending + pending 1
-                        } { = . cj state 2 }
+                        } { = . cj state 2 ( job_forget jn . cj tid ) }
                     }
                 } {}
                 ? == out 0 { = pending + pending 1 } {}
@@ -1356,8 +1344,7 @@ $ `stdlib/core/slice.nu`
         = k + k 1
     }
     ? == pending 0 {
-        = . t tids ( cj_tids . t chunkjobs )
-        ( __task_finalize sw t )
+        ( __task_finalize t ( cj_results . t chunkjobs ) )
         // the retry plan (retained payloads) is no longer needed
         ( vec_clear [ChunkJob] . t chunkjobs )
     } {}
@@ -1366,7 +1353,7 @@ $ `stdlib/core/slice.nu`
 @ task_refresh inout Swarm sw inout Task t → v {
     ? == . t done 1 { ^ v } {}
     ? > ( vec_len [ChunkJob] . t chunkjobs ) 0 { ( __task_ft_refresh sw t ) ^ v } {}
-    ? ( tids_ready sw . t tids ) { ( __task_finalize sw t ) } {}
+    ? ( tids_ready sw . t tids ) { ( __task_finalize t ( tids_results sw . t tids ) ) } {}
 }
 
 // The index of task `id` in the registry, -1 if none.
@@ -1834,7 +1821,7 @@ $ `stdlib/core/slice.nu`
     // drive to completion
     : ~ i r 0
     ~ & < r 4000 ! ( tids_ready . st swarm tids ) { ( swarm_pump . st swarm 100 ) = r + r 1 }
-    : CombinedV cv ( tids_combine_vec . st swarm ( gpu_mode_vecreduce ) A tids )
+    : CombinedV cv ( results_combine_vec ( gpu_mode_vecreduce ) A ( tids_results . st swarm tids ) )
     ( vec_clear [f] grad )
     : ~ i b 0
     ~ < b A { ( vec_push [f] grad ( bits_to_f64 ( __f64le_get . cv bytes * b 8 ) ) ) = b + b 1 }
@@ -1858,7 +1845,7 @@ $ `stdlib/core/slice.nu`
     : ( Vec i ) tids ( cluster_submit_wasm_gpu sw ( gpu_mode_sample ) 0 S 0 up nodata uwasm 1 )
     : ~ i r 0
     ~ & < r 4000 ! ( tids_ready sw tids ) { ( swarm_pump sw 100 ) = r + r 1 }
-    : CombinedV cv ( tids_combine_vec sw ( gpu_mode_sample ) 0 tids )
+    : CombinedV cv ( results_combine_vec ( gpu_mode_sample ) 0 ( tids_results sw tids ) )
     ? == . cv nfail 0 {
         ? == ( vec_len [u] . cv bytes ) * S 8 {
             : ~ i b 0
@@ -2323,7 +2310,7 @@ $ `stdlib/core/slice.nu`
     // drive to completion, collect the concatenated per-chunk partial tables
     : ~ i r 0
     ~ & < r 6000 ! ( tids_ready . st swarm tids ) { ( swarm_pump . st swarm 100 ) = r + r 1 }
-    : CombinedV cv ( tids_combine_vec . st swarm ( gpu_mode_shuffle_reduce ) ktab tids )
+    : CombinedV cv ( results_combine_vec ( gpu_mode_shuffle_reduce ) ktab ( tids_results . st swarm tids ) )
     ? > . cv nfail 0 {
         ^ ( mcp_tool_result_error `a shuffle chunk failed on a worker (bad kernel, missing GPU, or a lost block)` )
     } {}

@@ -1,0 +1,20 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+one b2, three: [0,3)(0,1)(1,3) [4,6)(4,5)(5,6) [8,13)(8,9)(9,13)
+:
+x: [0,1)(0,1)(1,1)
+one b2, three: [0,3) [4,6) [8,13)
+aaabb: [0,1) [4,5)
+axxb: [0,0) [1,3) [3,3) [4,4)
+0
+2
+no more
+still none
+a on ab: 1000 4000 linear
+(a)(b?) with groups on ab: 1000 4000 linear
+a|a+b on a: 2000 8000 linear
+(a)|a+b with groups on a: 2000 8000 linear
+[a-z]+ on lorem ipsum : 334 1334 linear
+500

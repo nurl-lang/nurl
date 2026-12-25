@@ -12,10 +12,12 @@
 //   * job_submit(key, kind, payload) → task_id  — routes to ring_owner(key);
 //     if this node owns the key it runs the handler locally.
 //   * the owner decodes → runs the kind's handler → replies a RESULT to the
-//     submitter; results are recorded by task_id (idempotent → at-least-once
-//     + retry stays safe).
-//   * job_pump drains inbound SUBMIT/RESULT; job_await(task_id) returns the
-//     recorded result.
+//     submitter; the first result of a task the node waits for is recorded by
+//     task_id, every other one is dropped (idempotent → at-least-once + retry
+//     stays safe).
+//   * job_pump drains inbound SUBMIT/RESULT; job_await(task_id) hands over the
+//     recorded result. The node keeps nothing of a task whose result was taken;
+//     job_forget(task_id) ends one nobody will ask for.
 //   * CAPABILITY DOMAINS: job_set_ring(kind, ring) scopes a task kind to its
 //     own routing ring (e.g. only GPU-capable workers) — submit, ownership and
 //     forwarding for that kind all resolve against the scoped ring, so a task
@@ -40,8 +42,6 @@
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/std/bytes.nu`
-$ `stdlib/std/hashmap.nu`
-$ `stdlib/std/hash_keyed.nu`
 $ `stdlib/dist/ring.nu`
 $ `stdlib/net/transport.nu`
 $ `stdlib/core/rcbox.nu`
@@ -164,6 +164,14 @@ $ `stdlib/core/box.nu`
     i kind
     Ring ring  // shared with the caller
 }
+// A task this node submitted: its result, F until that is here. `over`: the
+// result was taken, or nobody wants it.
+: JobTask {
+    i id
+    b over
+    ? ( Vec u ) result
+}
+
 : JobNodeImpl {
     Transport transport  // shared with the caller
     Ring ring  // the main ring, shared with the caller
@@ -171,7 +179,11 @@ $ `stdlib/core/box.nu`
     i replica  // this node's stable replica id → unique task ids
     i next_task
     ( Vec ( Box JobHandler ) ) handlers
-    ( HashMap i ( Vec u ) ) results  // by task id
+    // The tasks submitted, in the order of their ids. Those that are over stay
+    // until they are half of the list, so one is found and ended in a few steps
+    // however many wait.
+    ( Vec JobTask ) tasks
+    i over  // how many of `tasks` are
     ( Vec JobKindRing ) kind_rings  // per-kind routing domains
 }
 
@@ -194,7 +206,8 @@ $ `stdlib/core/box.nu`
     = . n replica replica
     = . n next_task 0
     = . n handlers ( vec_new [( Box JobHandler )] )
-    = . n results ( map_new [i ( Vec u )] )
+    = . n tasks ( vec_new [JobTask] )
+    = . n over 0
     = . n kind_rings ( vec_new [JobKindRing] )
     ^ @ JobNode { n__box }
 }
@@ -281,25 +294,75 @@ $ `stdlib/core/box.nu`
     ^ ( h payload )
 }
 
-// Record a result by task_id, idempotently (a re-delivered RESULT is a no-op).
-@ __job_record * JobNodeImpl n i task_id ( Vec u ) result → v {
-    ? ( map_contains [i ( Vec u )] . n results task_id \ i k → i { ^ ( hash_untrusted_int k ) } \ i a i b → b { ^ == a b } ) { ^ } {}
-    : ?( Vec u ) _none ( map_set [i ( Vec u )] . n results task_id ( vec_clone [u] result ) \ i k → i { ^ ( hash_untrusted_int k ) } \ i a i b → b { ^ == a b } )
+// The place of a task the node still has in its list, else -1.
+@ __job_at * JobNodeImpl n i task_id → i {
+    : ~ i lo 0
+    : ~ i hi ( vec_len [JobTask] . n tasks )
+    ~ < lo hi {
+        : i mid / + lo hi 2
+        ? < . ( vec_at [JobTask] . n tasks mid ) id task_id { = lo + mid 1 } { = hi mid }
+    }
+    ^ ?? ( vec_get [JobTask] . n tasks lo ) {
+        T task → ? && == . task id task_id ! . task over lo -1
+        F → -1
+    }
 }
 
-// Has a result for this task_id been recorded?
+@ __job_put * JobNodeImpl n i at sink JobTask task → ?( Vec u ) {
+    ^ ?? ( vec_replace [JobTask] . n tasks at task ) {
+        T was → . was result
+        F → @ ?( Vec u ) { F # ( Vec u ) 0 }
+    }
+}
+
+// End the task at `at`: its result, if that is here.
+@ __job_end * JobNodeImpl n i at → ?( Vec u ) {
+    : i id . ( vec_at [JobTask] . n tasks at ) id
+    : ?( Vec u ) result ( __job_put n at @ JobTask { id T @ ?( Vec u ) { F # ( Vec u ) 0 } } )
+    = . n over + . n over 1
+    ? > * 2 . n over ( vec_len [JobTask] . n tasks ) {
+        ( vec_retain [JobTask] . n tasks \ JobTask t → b { ^ ! . t over } )
+        = . n over 0
+    } {}
+    ^ result
+}
+
+// Is the task at `at` one whose result is here?
+@ __job_done * JobNodeImpl n i at → b {
+    ? < at 0 { ^ F } {}
+    ^ ?? . ( vec_at [JobTask] . n tasks at ) result { T _ → T F → F }
+}
+
+// Record the result of a task this node waits for. A second delivery, and a
+// result nobody here asked for, change nothing.
+@ __job_record * JobNodeImpl n i task_id sink ( Vec u ) result → v {
+    : i at ( __job_at n task_id )
+    ? && >= at 0 ! ( __job_done n at ) {
+        : ?( Vec u ) _none ( __job_put n at @ JobTask { task_id F @ ?( Vec u ) { T result } } )
+    } {}
+}
+
+// Is the task's result here, and not yet taken?
 @ job_has JobNode n__h i task_id → b {
     : *JobNodeImpl n ( __JobNode_ptr n__h )
-    ^ ( map_contains [i ( Vec u )] . n results task_id \ i k → i { ^ ( hash_untrusted_int k ) } \ i a i b → b { ^ == a b } )
+    ^ ( __job_done n ( __job_at n task_id ) )
 }
 
-// The recorded result for a task_id (copied), or None.
+// The task's result, handed over: the node keeps nothing of the task. None
+// while the result is not here, and for a task whose result was taken.
 @ job_await JobNode n__h i task_id → ?( Vec u ) {
     : *JobNodeImpl n ( __JobNode_ptr n__h )
-    ^ ?? ( map_get [i ( Vec u )] . n results task_id \ i k → i { ^ ( hash_untrusted_int k ) } \ i a i b → b { ^ == a b } ) {
-        T result → @ ?( Vec u ) { T ( vec_clone [u] result ) }
-        F → @ ?( Vec u ) { F }
-    }
+    : i at ( __job_at n task_id )
+    ? ! ( __job_done n at ) { ^ @ ?( Vec u ) { F # ( Vec u ) 0 } } {}
+    ^ ( __job_end n at )
+}
+
+// The caller will not ask for this task's result: whether it is here or still
+// to come, the node drops it.
+@ job_forget JobNode n__h i task_id → v {
+    : *JobNodeImpl n ( __JobNode_ptr n__h )
+    : i at ( __job_at n task_id )
+    ? >= at 0 { : ?( Vec u ) _dropped ( __job_end n at ) } {}
 }
 
 // The current owner pubkey for a key (from the live ring), copied or None.
@@ -320,10 +383,12 @@ $ `stdlib/core/box.nu`
     ^ ( __job_owns_ring n . n ring key )
 }
 
+// The id of a new task, whose result the node waits for from here on.
 @ _job_unique JobNode n__h → i {
     : *JobNodeImpl n ( __JobNode_ptr n__h )
     : i id + * . n replica 1000000000 . n next_task
     = . n next_task + . n next_task 1
+    ( vec_push [JobTask] . n tasks @ JobTask { id F @ ?( Vec u ) { F # ( Vec u ) 0 } } )
     ^ id
 }
 
@@ -331,14 +396,13 @@ $ `stdlib/core/box.nu`
 
 // Submit a task keyed by `key`. If this node owns the key it runs the handler
 // immediately and records the result locally; otherwise it routes a SUBMIT to
-// the current owner. Returns the task_id to await.
+// the current owner. Returns the task_id to await, or to forget.
 @ job_submit JobNode n__h i kind ( Vec u ) key ( Vec u ) payload → i {
     : *JobNodeImpl n ( __JobNode_ptr n__h )
     : i tid ( _job_unique n__h )
     : Ring ring ( __job_ring_for n kind )
     ? ( __job_owns_ring n ring key ) {
-        : ( Vec u ) res ( _job_execute n__h kind payload )
-        ( __job_record n tid res )
+        ( __job_record n tid ( _job_execute n__h kind payload ) )
     } {
         : ?( Vec u ) o ( ring_owner_pk ring key )
         ?? o {
@@ -378,7 +442,7 @@ $ `stdlib/core/box.nu`
 // Submitter side: a RESULT arrived → record it (idempotent).
 @ job_on_result JobNode n__h JobMsg m → v {
     : *JobNodeImpl n ( __JobNode_ptr n__h )
-    ( __job_record n . m task_id . m payload )
+    ( __job_record n . m task_id ( __job_cpy . m payload ) )
 }
 
 // Drain inbound transport messages, dispatching SUBMIT / RESULT.
