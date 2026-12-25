@@ -55565,13 +55565,14 @@ unsafe @ gen_call_body i lex i syms i cg → s {
 }
 
 // May an arm's bindings end with it, for all that the type `ty` of its value
-// says? Of a type that holds no address, yes; in safe code of a struct, a
-// closure or a slice that may hold one too: the ownership engine ends the
+// says? Of a type that holds no address, yes; in safe code of a struct or
+// a closure that may hold one too: the ownership engine ends the
 // arm's bindings with the arm, and refuses a value that views one of them or
-// captured it by pointer (AGORA-1727).
+// captured it by pointer (AGORA-1727). Not a slice that owns its buffer: whose
+// that is, is told by the bindings of it, not by the arm's bit.
 @ __arm_ends_its_own s ty → b {
     ? ( __ty_no_address ty 0 ) { ^ T } {}
-    ^ && ! ( bck_unsafe_ctx ) == 0 ( nurl_str_ends ( nurl_llty ty ) `*` )
+    ^ && && ! ( bck_unsafe_ctx ) ! ( __owned_slice_ty ty ) == 0 ( nurl_str_ends ( nurl_llty ty ) `*` )
 }
 
 // Whether an arm's value of type `ty` is copied where it is lent and may be
