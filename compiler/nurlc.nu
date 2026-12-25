@@ -3399,6 +3399,10 @@ unsafe @ agg_field_count i syms s ot → i {
 // right here (`__ret_clo__`): `^ ? c \ … \ …` as `^ \ …` (agora #463).
 : ~ i g_ret_vpos -1
 : ~ i g_ret_vlex 0
+// The block that ends the one a `^` hands back starts here (__ret_blk_tail),
+// and whether the block ended in a literal.
+: ~ i g_ret_tail_at -1
+: ~ b g_ret_tail_lit F
 // The call at the start of a `^`'s value whose argument is being read
 // (`^ ( id \ … )`), where it may hand a closure back: a literal written
 // there is returned right here too, through the call, so its environment
@@ -5570,6 +5574,15 @@ unsafe @ note_unsafe_item s pos s what → v {
 // `one` constant (agora #172). A global, not a symbol-table entry: it is
 // set for every argument of every call.
 : ~ i g_agg_arg_lend 0
+// The argument being compiled is a block, and starts here: the literal it ends
+// in, `( f { … @ T { p } } )`, is told what the callee does with it, as the
+// argument `@ T { p }` is (`__agg_blk_sink__`, `__agg_blk_call__` and the third
+// go to `__agg_arg_sink__`, `__agg_arg_call__` and g_agg_arg_lend for it,
+// __arg_blk_tail). The fourth: it did end in one.
+: ~ i g_ab_at -1
+: ~ i g_ab_lex 0
+: ~ i g_ab_lend 0
+: ~ b g_ab_lit F
 // 1: the literal about to be made, a field of one that is an argument, goes into a
 // variant's box.
 : ~ i g_arg_boxed 0
@@ -10667,6 +10680,58 @@ unsafe @ gen_ret i lex i syms i cg → s {
     ^ r
 }
 
+// What the literal a `^` hands back tells of its fields: nothing yet.
+@ __ret_agg_clear i syms → v {
+    ( nurl_sym_set_deep syms `__agg_lends__` `` )
+    ( nurl_sym_set_deep syms `__agg_lends_call__` `` )
+    ( nurl_sym_set_deep syms `__agg_lends_part__` `` )
+    ( nurl_sym_set_deep syms `__agg_whole__` `` )
+    ( nurl_sym_set_deep syms `__agg_direct__` `` )
+    ( nurl_sym_set_deep syms `__agg_kept__` `` )
+    ( nurl_sym_set_deep syms `__agg_copied__` `` )
+    ( nurl_sym_set_deep syms `__agg_pcopy__` `` )
+    ( nurl_sym_set_deep syms `__agg_take_own__` `` )
+    ( nurl_sym_set_deep syms `__agg_dyn_own__` `` )
+}
+
+// The statement at `lex` ends the block a `^` hands back: a literal there,
+// `^ { … @ T { p } }`, is handed back as `^ @ T { p }` is, a parameter in it
+// lent or copied by the same rules (what the block's other statements told of
+// their own literals is not of this one). A block there ends in that value
+// too. Taken for a literal the function kept, it took the parameter over
+// while the function answered that it lends it: the caller handed its value
+// in, and nobody released it (AGORA-1861). Only of a type with no copy: where
+// there is one, the literal holds a copy of what it is lent, and the caller
+// keeps its value.
+@ __ret_blk_tail i lex i syms i tt → v {
+    ? || ! ( __nc_held_ty ( nurl_llty ( nurl_sym_get syms `__fn_ret_ty__` ) ) ) ! ( __is_fall_value_stmt lex syms tt ) { ^ v } {}
+    ? == tt TT_LBRACE { = g_ret_tail_at ( nurl_lex_cur_start lex ) ^ v } {}
+    ( __ret_agg_clear syms )
+    ( nurl_sym_def syms `__last_agg_owned_fields__` `` )
+    ( nurl_sym_def syms `__last_agg_param_idents__` `` )
+    ( nurl_sym_def syms `__last_closure_param_idents__` `` )
+    ( nurl_sym_set_deep syms `__ret_agg__` `1` )
+    = g_ret_lit_pos ( nurl_lex_cur_start lex )
+    = g_ret_lit_lex lex
+    = g_ret_tail_lit T
+}
+
+// …and the statement at `lex` that ends a block an argument is (g_ab_at): a
+// literal there is the argument. Taken for a literal the function kept, a
+// parameter in it was released with it after the call, and by its owner
+// (AGORA-1861).
+@ __arg_blk_tail i lex i syms i tt → v {
+    ? ! ( __is_fall_value_stmt lex syms tt ) { ^ v } {}
+    ? == tt TT_LBRACE { = g_ab_at ( nurl_lex_cur_start lex ) ^ v } {}
+    ( nurl_sym_def syms `__agg_arg_sink__` ( nurl_sym_get syms `__agg_blk_sink__` ) )
+    ( nurl_sym_def syms `__agg_arg_call__` ( nurl_sym_get syms `__agg_blk_call__` ) )
+    ( nurl_sym_def syms `__agg_arg_own__` `` )
+    ( nurl_sym_def syms `__in_call_arg__` `1` )
+    = g_agg_arg_lend g_ab_lend
+    = g_agg_wrap_named 0
+    = g_ab_lit T
+}
+
 unsafe @ __gen_ret i lex i syms i cg → s {
     ( __rp_exit syms )
     : b __ret_arm != 0 g_ret_bare_arm
@@ -10680,16 +10745,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     = g_ret_top F
     // Noreturn inference input: this body does return somewhere.
     = g_fn_ret_count + g_fn_ret_count 1
-    ( nurl_sym_set_deep syms `__agg_lends__` `` )
-    ( nurl_sym_set_deep syms `__agg_lends_call__` `` )
-    ( nurl_sym_set_deep syms `__agg_lends_part__` `` )
-    ( nurl_sym_set_deep syms `__agg_whole__` `` )
-    ( nurl_sym_set_deep syms `__agg_direct__` `` )
-    ( nurl_sym_set_deep syms `__agg_kept__` `` )
-    ( nurl_sym_set_deep syms `__agg_copied__` `` )
-    ( nurl_sym_set_deep syms `__agg_pcopy__` `` )
-    ( nurl_sym_set_deep syms `__agg_take_own__` `` )
-    ( nurl_sym_set_deep syms `__agg_dyn_own__` `` )
+    ( __ret_agg_clear syms )
     ( nurl_sym_set_deep syms `__ret_path_lends__` `` )
     ( nurl_sym_set_deep syms `__ret_path_sink__` `` )
     // Cascade guard: a `^` reached here while parsing a value operand
@@ -10836,7 +10892,11 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     : i __rvp0 g_ret_vpos
     : i __rvl0 g_ret_vlex
     : i __rca0 g_ret_call_at
+    : i __rta0 g_ret_tail_at
+    : b __rtl0 g_ret_tail_lit
     = g_ret_call_at -1
+    = g_ret_tail_at -1
+    = g_ret_tail_lit F
     = g_ret_lit_pos ? == ret_first_tt TT_AT ( nurl_lex_cur_start lex ) -1
     = g_ret_lit_lex lex
     // `^ . p field` hands back a handle stored INSIDE a parameter — an
@@ -10916,6 +10976,8 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     = g_ret_vpos __rvp0 = g_ret_vlex __rvl0
     = g_ret_call_at __rca0
     = g_ret_lit_pos __rlp0 = g_ret_lit_lex __rll0
+    : b __ret_blk_lit && == ret_first_tt TT_LBRACE g_ret_tail_lit
+    = g_ret_tail_at __rta0 = g_ret_tail_lit __rtl0
     = g_member_path_on __rsxmp
     // (`^ . h buf` hands back what the field holds: a read of the path,
     // refused while a callee has taken it — agora #351.)
@@ -10943,6 +11005,8 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         = ret_first_val ( nurl_sym_get syms `__tail_first_val__` )
         ? & != 0 g_ret_blk_exit == 0 ( nurl_sym_len syms `__tail_first_deep__` ) { = ret_src_tt ret_first_tt = ret_src_val ( nurl_str_cat ret_first_val `` ) } {}
     } {}
+    // (…and one whose tail is a literal, as `^` of that literal: __ret_blk_tail.)
+    ? __ret_blk_lit { = ret_first_tt TT_AT = ret_first_val ( nurl_sym_get syms `__tail_first_val__` ) } {}
     // A block whose tail is a field read hands back that field as `^ . x f`
     // does: its own locals are this frame's, dropped on the way out
     // (agora #180). …and one whose tail is a call hands back its result as
@@ -38845,18 +38909,19 @@ unsafe @ eng_print_types → v {
 // would take it by name - `: e { : String s … s }` is `: e s`, `= b { … s
 // }` is `= b s`, a call handed `{ … s }` is lent s. (Through the temporary,
 // the block's value owned s, and a call that lent it back handed its
-// result an owner: agora #839.)
-@ core_vblock_end i t i prev i h0 → v {
+// result an owner: agora #839.) A literal a `^` hands back out of the block
+// (`whole`, __ret_blk_tail) is the return's own as it stands, too.
+@ core_vblock_end i t i prev i h0 b whole → v {
     : ~ i val ( core_op_var t )
     ? > g_core_os_n h0 {
         : i op ( core_pop )
         = g_core_os_n h0
-        ? ( __core_own_binding op t ) {
-            = val op
-            = g_core_vb_tail op = g_core_vb_tail_t t = g_core_vb_tail_at g_core_code_n = g_core_vb_tail_fs g_core_serial
-        } {
-            ? != op 0 { ( core_w CO_ASSIGN ) ( core_w ( core_op_var t ) ) ( core_w RV_USE ) ( core_w op ) } {}
-        }
+        ? && whole != op 0 { = val op } { ? ( __core_own_binding op t ) {
+                = val op
+                = g_core_vb_tail op = g_core_vb_tail_t t = g_core_vb_tail_at g_core_code_n = g_core_vb_tail_fs g_core_serial
+            } {
+                ? != op 0 { ( core_w CO_ASSIGN ) ( core_w ( core_op_var t ) ) ( core_w RV_USE ) ( core_w op ) } {}
+            } }
     } {}
     ( core_push val )
     = g_core_vb prev
@@ -53010,7 +53075,7 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         }
         ( nurl_sym_def syms `__last_call_ret_owned__` `` )
         ( nurl_sym_def syms `__last_call_guard__` `` )
-        : i origin_tt ( __value_tt lex syms )
+        : ~ i origin_tt ( __value_tt lex syms )
         : s origin_value ( nurl_lex_val lex )
         : i __core_cp g_core_code_n
         : i __ka_ln ( nurl_lex_line lex )
@@ -53020,14 +53085,39 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         // a positional one is: over a binding it lends the binding, or moves it.)
         : i __awn_saved g_agg_wrap_named
         = g_agg_wrap_named 0
-        : b __kw_lit == origin_tt TT_AT
+        : b __kw_at == origin_tt TT_AT
         : s __kws_saved ( nurl_sym_get syms `__agg_arg_sink__` )
         : s __kwc_saved ( nurl_sym_get syms `__agg_arg_call__` )
         : s __kwo_saved ( nurl_sym_get syms `__agg_arg_own__` )
-        ( nurl_sym_def syms `__agg_arg_sink__` ? __kw_lit ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag fname fname slot ) ) ) `` )
-        ( nurl_sym_def syms `__agg_arg_call__` ? __kw_lit ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) `` )
+        ( nurl_sym_def syms `__agg_arg_sink__` ? __kw_at ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag fname fname slot ) ) ) `` )
+        ( nurl_sym_def syms `__agg_arg_call__` ? __kw_at ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) `` )
         ( nurl_sym_def syms `__agg_arg_own__` `` )
+        : b __kw_blk == origin_tt TT_LBRACE
+        : i __ab_at0 g_ab_at
+        : i __ab_lex0 g_ab_lex
+        : i __ab_lend0 g_ab_lend
+        : b __ab_lit0 g_ab_lit
+        = g_ab_at ? __kw_blk __ka_off -1
+        = g_ab_lex lex
+        = g_ab_lend 0
+        = g_ab_lit F
+        : s __ab_sink0 ? __kw_blk ( nurl_sym_get syms `__agg_blk_sink__` ) ``
+        : s __ab_call0 ? __kw_blk ( nurl_sym_get syms `__agg_blk_call__` ) ``
+        ? __kw_blk {
+            ( nurl_sym_def syms `__agg_blk_sink__` ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag fname fname slot ) ) ) )
+            ( nurl_sym_def syms `__agg_blk_call__` ( nurl_str_cat3 fname ` ` ( nurl_str_cat3 ( nurl_str_int slot ) ` ` fname ) ) )
+        } {}
         : ~ s av ( gen_operand lex syms cg )
+        ? g_ab_lit { = origin_tt TT_AT } {}
+        : b __kw_lit == origin_tt TT_AT
+        = g_ab_at __ab_at0
+        = g_ab_lex __ab_lex0
+        = g_ab_lend __ab_lend0
+        = g_ab_lit __ab_lit0
+        ? __kw_blk {
+            ( nurl_sym_def syms `__agg_blk_sink__` __ab_sink0 )
+            ( nurl_sym_def syms `__agg_blk_call__` __ab_call0 )
+        } {}
         : s __kw_own ? __kw_lit ( nurl_sym_get syms `__agg_arg_own__` ) ``
         ( nurl_sym_def syms `__agg_arg_sink__` __kws_saved )
         ( nurl_sym_def syms `__agg_arg_call__` __kwc_saved )
@@ -55702,9 +55792,24 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             = g_agg_arg_lend 0
             : i __awn_saved g_agg_wrap_named
             = g_agg_wrap_named 0
-            ? & == bck_arg_tt TT_AT ! __callee_shadowed {
+            : b __ab_blk == bck_arg_tt TT_LBRACE
+            : i __ab_at0 g_ab_at
+            : i __ab_lex0 g_ab_lex
+            : i __ab_lend0 g_ab_lend
+            : b __ab_lit0 g_ab_lit
+            = g_ab_at ? __ab_blk ( nurl_lex_cur_start lex ) -1
+            = g_ab_lex lex
+            = g_ab_lend 0
+            = g_ab_lit F
+            ? & | == bck_arg_tt TT_AT __ab_blk ! __callee_shadowed {
                 ? & ( __is_hown_ty ( nurl_sym_get syms call_name ) ) | != 0 ( nurl_sym_len2 syms call_name `__nurlfn` ) != 0 ( nurl_sym_len2 syms fname `__garity` )
-                { = g_agg_arg_lend 1 } {}
+                { ? __ab_blk { = g_ab_lend 1 } { = g_agg_arg_lend 1 } } {}
+            } {}
+            : s __ab_sink0 ? __ab_blk ( nurl_sym_get syms `__agg_blk_sink__` ) ``
+            : s __ab_call0 ? __ab_blk ( nurl_sym_get syms `__agg_blk_call__` ) ``
+            ? __ab_blk {
+                ( nurl_sym_def syms `__agg_blk_sink__` ( nurl_str_cat `@.__nurl_sink.` ( nurl_str_int ( sink_flag call_name fname arg_idx ) ) ) )
+                ( nurl_sym_def syms `__agg_blk_call__` ( nurl_str_cat3 call_name ` ` ( nurl_str_cat3 arg_ix ` ` fname ) ) )
             } {}
             ( nurl_sym_def syms `__deferred_temps__` `` )
             ( nurl_sym_def syms `__deferred_ids__` `` )
@@ -55733,6 +55838,16 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             ? | | == bck_arg_tt TT_QUEST == bck_arg_tt TT_QUESTQUEST == bck_arg_tt TT_LBRACE { = g_join_rdepth -3 } {}
             = av ( gen_operand lex syms cg )
             = g_join_rdepth -1
+            // (A block that ended in a literal is that literal from here on.)
+            ? g_ab_lit { = bck_arg_tt TT_AT } {}
+            = g_ab_at __ab_at0
+            = g_ab_lex __ab_lex0
+            = g_ab_lend __ab_lend0
+            = g_ab_lit __ab_lit0
+            ? __ab_blk {
+                ( nurl_sym_def syms `__agg_blk_sink__` __ab_sink0 )
+                ( nurl_sym_def syms `__agg_blk_call__` __ab_call0 )
+            } {}
             ? && && != 0 g_auto_drop_strings != ( nurl_lex_type lex ) TT_RPAREN ( __hand_type ( nurl_get_last_type ) syms ) {
                 = __xa ( __exit_ahead lex syms )
                 ? && __xa ! ( is_ident_tok bck_arg_tt ) { = __xa_own ( __hand_own syms cg bck_arg_tt av ) } {}
@@ -55869,8 +55984,6 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             // f }`, is that read: the field is taken out, the rest released.)
             ? & & == bck_arg_tt TT_LBRACE == g_blk_tail_eff TT_DOT & == 0 ( nurl_str_len g_blk_froot ) | != 0 ( nurl_sym_len syms `__last_tmp_field_own__` ) != 0 ( nurl_sym_len syms `__last_member_of_call__` ) { = bck_arg_tt TT_DOT = arg_eff_tt TT_DOT } {}
             = arg_join_own ? | == arg_eff_tt TT_QUEST == arg_eff_tt TT_QUESTQUEST ( nurl_sym_get syms `__last_join_own__` ) ``
-            // (…and a block's that ends in a literal, which nothing else owns.)
-            ? && == bck_arg_tt TT_LBRACE == ( nurl_str_to_int ( nurl_sym_get syms `__tail_first_tt__` ) ) TT_AT { = arg_join_own ( nurl_str_cat `true` `` ) } {}
             = arg_join_ids ? & == 0 ( nurl_str_len arg_join_own ) | == arg_eff_tt TT_QUEST == arg_eff_tt TT_QUESTQUEST ( nurl_sym_get syms `__last_phi_idents__` ) ``
             // (The bindings the join may select are all whole `inout`
             // parameters: what it hands a `sink` on those paths is taken
@@ -66771,6 +66884,9 @@ unsafe @ __blk_leave b val → v {
     // handed up to the construct; any other block decides below.
     : s __blk_mark ( nurl_sym_get g_fn_escapes `__arm_body__` )
     : b blk_is_arm ( seq __blk_mark `1` )
+    // (It ends the value a `^` hands back - an arm's block is the join's.)
+    : b __blk_rtail && ! blk_is_arm | __blk_retv && == g_ret_tail_at ( nurl_lex_cur_start lex ) == g_ret_vlex lex
+    : b __blk_atail && && ! blk_is_arm == g_ab_at ( nurl_lex_cur_start lex ) == g_ab_lex lex
     ( nurl_sym_set g_fn_escapes `__arm_body__` `` )
     // (A block that ends another block whose value is taken is that value: what
     // it binds is not released at its `}`, under whoever reads it.)
@@ -66934,6 +67050,8 @@ unsafe @ __blk_leave b val → v {
         // of `h` — as a join's arm is: agora #360.)
         : i __tail_mp0 g_member_path_on
         = g_member_path_on ? & != 0 __sx_bme == __tail_tt TT_DOT 1 g_member_path_on
+        ? && __blk_rtail | == __tail_tt TT_AT == __tail_tt TT_LBRACE { ( __ret_blk_tail lex syms __tail_tt ) } {}
+        ? && __blk_atail | == __tail_tt TT_AT == __tail_tt TT_LBRACE { ( __arg_blk_tail lex syms __tail_tt ) } {}
         // (A value block reads its tail's at its `}`, __vb_tail_takes.)
         ? __vb_mine { ( nurl_sym_def syms `__last_join_vbsel__` `` ) } {}
         ? == 1 g_core_live { ( core_discard __cb_h __cb_t ) } {}
@@ -67001,7 +67119,7 @@ unsafe @ __blk_leave b val → v {
         ? != 0 __cvop { ( core_w CO_ASSIGN ) ( core_w ( core_op_var __cvu ) ) ( core_w RV_USE ) ( core_w __cvop ) } {}
         ( core_discard __cb_h __cb_t ) ( core_scope_end ) ( core_push ? != 0 __cvop ( core_op_var __cvu ) 0 )
     } {}
-    ? & == 1 g_core_live >= __cvb 0 { ( core_vblock_end __cvb __cvb0 __cb_h ) } {}
+    ? & == 1 g_core_live >= __cvb 0 { ( core_vblock_end __cvb __cvb0 __cb_h | && __blk_rtail g_ret_tail_lit && __blk_atail g_ab_lit ) } {}
     = g_blk_tail_eff ? == __tail_tt TT_LBRACE g_blk_tail_eff __tail_tt
     ? & | blk_val blk_fsx != 0 __sx_bme { ( __sx_publish __sx_bme ( __blk_tail_sx syms any __nstmt __tail_tt __tail_tv __tail_froot __tail_sxn0 ) ) } {}
     ? & & __blk_ret_sx any == 0 g_did_ret { ( __bck_fall_ret_record lex syms __tail_tt __tail_tv __tail_sxn0 __tail_line __tail_col ) } {}

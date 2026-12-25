@@ -8,6 +8,6 @@ $ `stdlib/core/string.nu`
 
 @ mk i n → K { ^ @ K { n ( string_from `a text long enough for the heap` ) } }
 
-@ f K p → B { ^ { @ B { p 1 } } }
+@ f b c K p K q → B { ^ ? c @ B { p 1 } @ B { q 1 } }
 
-@ main → i { : B b ( f ( mk 1 ) ) ^ - . . b k n 1 }
+@ main → i { : B b ( f T ( mk 1 ) ( mk 2 ) ) ^ - . . b k n 1 }
