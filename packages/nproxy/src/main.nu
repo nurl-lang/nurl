@@ -25,7 +25,7 @@ $ `stdlib/ext/env.nu`
 $ `config.nu`
 $ `serve.nu`
 
-@ nproxy_version → s { ^ `0.2.0` }
+@ nproxy_version → s { ^ ( pkg_version ) }
 
 // One file, the key ones readable by the owner only.
 @ __gen_write String path String body b private → b {
