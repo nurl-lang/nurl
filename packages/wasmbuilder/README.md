@@ -67,6 +67,7 @@ wasmbuilder <file.nu> [options]
       --cflags FLAGS       extra compile/link flags, space-separated
                            (e.g. "-msimd128" for wasm SIMD)
       --no-gc-sections     keep unreachable code at link time — see below
+      --no-lto             compile the program apart from the runtime — see below
   -g, --debug              keep the DWARF debug sections — see below
       --no-host-imports    don't pass --ffi-host-imports to nurlc
   -q, --quiet              suppress progress output
@@ -77,6 +78,22 @@ wasmbuilder <file.nu> [options]
 `--doctor` is the first thing to run when something is off — it prints
 each resolution step (nurlc, stdlib C sources, wasm compiler, cache dir)
 and what would happen next.
+
+### Program and runtime are optimised as one module
+
+The program and the NURL runtime are compiled to bitcode and optimised
+together at link time, as `nurl.sh` does for a native build. LLVM then knows
+that nothing outside the module calls a NURL function: one with a single
+caller is inlined into it, and what is left without a caller is gone. Over
+the 25 programs of `bench/manifest.tsv` the modules are 7 % smaller and run
+9 % fewer instructions (geometric mean; `payload_state_machine` 73 % fewer,
+`sort_window` 42 %, none measurably more). A small program builds in 0.24 s
+instead of 0.16 s.
+
+A build with target features of its own (`--threads`, `-m…` in `--cflags`),
+with `--debug` or `--opt 0`, and a program of more than 32 MiB of LLVM IR,
+compiles the two apart, as every build does with `--no-lto` (library:
+`WbOpts.no_lto`).
 
 ### `--gc-sections` is the default (and `--no-gc-sections` the escape hatch)
 
