@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_generic_fn_no_body_before_a_struct.nu:4:1: error: expected '{' to open the body of generic function 'ship', found '^' (return). A generic is declared '@ name [T] params → ret { body }' — the brace follows the return type. A template with no body cannot be instantiated.
+^ 0
+^
