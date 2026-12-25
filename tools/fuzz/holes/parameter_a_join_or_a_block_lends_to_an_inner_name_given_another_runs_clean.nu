@@ -50,6 +50,12 @@ $ `stdlib/core/vec.nu`
     ^ r
 }
 
+@ handed_on_by_the_name sink H a b c → H { : ~ H z ? c a ( mk 2 ) ^ z }
+
+@ given_away_by_the_name sink H a b c → i { : ~ H z ? c a ( mk 2 ) ^ ( eat z ) }
+
+@ handed_back_by_a_block sink H a b c → H { ^ { ? c a ( mk 2 ) } }
+
 @ out_of_a_blocks_call G a b c → i {
     : ~ i r 0
     ? > ( nurl_argc ) 0 {
@@ -67,6 +73,12 @@ $ `stdlib/core/vec.nu`
     ( check == ( out_of_a_join ( mk 1 ) F ) 271 `a join, the other` )
     ( check == ( in_every_round ( mk 1 ) T ) 22 `a loop, the parameter` )
     ( check == ( in_every_round ( mk 1 ) F ) 33 `a loop, the other` )
+    ( check == ( see ( handed_on_by_the_name ( mk 1 ) T ) ) 1 `handed on, the parameter` )
+    ( check == ( see ( handed_on_by_the_name ( mk 1 ) F ) ) 2 `handed on, the other` )
+    ( check == ( given_away_by_the_name ( mk 1 ) T ) 1 `given away, the parameter` )
+    ( check == ( given_away_by_the_name ( mk 1 ) F ) 2 `given away, the other` )
+    ( check == ( see ( handed_back_by_a_block ( mk 1 ) T ) ) 1 `a block, the parameter` )
+    ( check == ( see ( handed_back_by_a_block ( mk 1 ) F ) ) 2 `a block, the other` )
     {
         : G p ( mkg 1 )
         ( check == ( out_of_a_blocks_call p T ) 181 `a block's call, the parameter` )

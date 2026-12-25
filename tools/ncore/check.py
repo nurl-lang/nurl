@@ -620,6 +620,7 @@ class FnCheck:
         self.read_of = {}        # a `:` binding that names a part of another -> that binding, and the part
         self.slot_vars = set()   # payload bindings of a library getter's option: a container's slot
         self.block_tail = {}     # a value block's temporary: the variable its tail names
+        self.join_direct = set() # the bindings of a join, or of a block that ends in one (not in a name): make_closure
         self.join_bound = set()  # the `:` bindings of a join: what an arm selected of an owner by name is theirs
         self.join_lent = set()   # …and the `: ~` ones, which borrow it
         self.called = set()  # the bindings and temporaries that hold a call's result
@@ -5436,7 +5437,7 @@ class FnCheck:
                 # the holder releases it too - AGORA-1492)
                 self.err(line, "a closure takes over a borrowed value that cannot be copied")
             elif (taken and op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "local" and av.own == "O"
-                  and op[1] not in self.join_bound and op[1] not in self.join_lent
+                  and op[1] not in self.join_direct
                   and self.maybe_lent(st, op[1], always=True)):
                 # (…nor a second name that on some runs is another's value,
                 # given by `=`: the env would own it by the name's flag alone)
@@ -5457,7 +5458,7 @@ class FnCheck:
                              # a second name of a `: ~` one an `=` gave its own
                              # on the others)
                              or av.own == "O" and self.fn.vars[op[1]].kind == "local"
-                             and op[1] not in self.join_bound and op[1] not in self.join_lent
+                             and op[1] not in self.join_direct
                              and self.maybe_lent(st, op[1], always=True))):
                     self.err(line, "a closure takes over a borrowed value that cannot be copied")
             # (…and a handle the body gives away: codegen moves it into the env
@@ -8101,6 +8102,11 @@ class FnCheck:
                     # any other: no longer "what a call lent")
                     new = AV("L", new.loans, new.alias, new.held)
                 new = self.part_lent(st, vid, rv, new)
+                jt = rv[1][1] if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] else None
+                if v.kind == "local" and jt in self.join_temps and self.fn.vars[jt].kind == "temp":
+                    tail = self.block_tail.get(jt)
+                    if tail is None or self.fn.vars[tail].kind == "temp":
+                        self.join_direct.add(vid)
                 st.vals[vid] = self.part_move_reroot(st, self.reroot(st, new, vid), rv, vid)
                 self.note_fresh(vid, rv, new)
                 self.closure_moved_into(st, rv, vid)

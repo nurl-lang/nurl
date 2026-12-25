@@ -686,7 +686,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_fx_litp -1  // …a literal temporary: the parameters it names whole (a set)
 : ~ i g_fx_blkp -1  // …a value block's temporary: the parts of the block's own locals it was given a copy of (a set of places), for a call it is an argument of, which is lent the part itself
 : ~ i g_fx_lent -1  // …a call's temporary: the arguments the call may hand back whole (a sequence of operands)
-: ~ i g_fx_tail -1  // …a value block's temporary: the variable its tail names + 1
+: ~ i g_fx_tail -1  // …a value block's temporary: the variable its tail names + 1; a binding of a join: -1
 : ~ i g_fx_vsrc -1  // …a binding read out of a field of another: that binding + 1
 : ~ i g_fx_vpath -1  // …and the path of that field
 : ~ i g_fx_fetaken -1  // per `~` loop element: the place its loop took over + 1, 0 none (check.py's fe_taken, AGORA-1073)
@@ -5272,6 +5272,9 @@ unsafe @ note_unsafe_item s pos s what → v {
 // when that binding is assigned (`= t ? …`, gen_assign): what the join's
 // arms bound below it dies before it does (agora #179). -1: none.
 : ~ i g_join_rdepth -1
+// (-2: the value of a `: ~` binding, a cursor, which its arms only lend a `sink`
+// parameter: __join_sunk_link. For the arm asked about now, `g_arm_curs`.)
+: ~ i g_arm_curs 0
 // The arm of a join the next `?` / `??` — or the block it ends — is the
 // value of: `g_join_adepth` the depth that join judges its arms by,
 // `g_join_ascope` the depth of the arm's own scope, `g_join_auser` how long
@@ -5310,6 +5313,9 @@ unsafe @ note_unsafe_item s pos s what → v {
 : ~ s g_ff_same ``
 // …or that its join lends its value on some path (__jlent_attach).
 : ~ i g_jlent_any 0
+// …and that the `: ~` one being bound may be lent a `sink` parameter
+// (__join_sunk_link).
+: ~ i g_join_sunk 0
 // …and an argument of a type with a copy hands that one over, save on the runs
 // this i1 says the callee is given a copy (`` for an argument that moves nothing).
 : ~ s g_jsel_unless ``
@@ -29737,7 +29743,7 @@ unsafe @ eng_byte s w i k → i {
             } {
                 // (…nor a second name that on some runs is another's value,
                 // given by `=`: the env would own it by the name's flag alone.)
-                ? && && taken == okind VK_LOCAL && && == ( av_own av ) OW_O ! || ( fx_has ( pl_var op ) FX_JOIN_BOUND ) ( fx_has ( pl_var op ) FX_JOIN_LENT ) ( __eng_lent_part st ( pl_var op ) T ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
+                ? && && taken == okind VK_LOCAL && && == ( av_own av ) OW_O != ( wv_at g_fx_tail ( pl_var op ) ) -1 ( __eng_lent_part st ( pl_var op ) T ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
             }
             // (…nor what the body hands on where the env does not take the
             // capture: a part a holder keeps, or an option or a result with no
@@ -29753,9 +29759,9 @@ unsafe @ eng_byte s w i k → i {
                     } {
                         // (…nor one that names another's value on some runs, a
                         // second name of a `: ~` one an `=` gave its own on the
-                        // others: the flag the closure reaches is the name's. One a
-                        // join chose for has its own rule, eng_join_lends.)
-                        ? && && == okind VK_LOCAL && == ( av_own av ) OW_O ! || ( fx_has ( pl_var op ) FX_JOIN_BOUND ) ( fx_has ( pl_var op ) FX_JOIN_LENT ) ( __eng_lent_part st ( pl_var op ) T ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
+                        // others: the flag the closure reaches is the name's. One
+                        // bound to a join has its own rule, eng_join_lends.)
+                        ? && && == okind VK_LOCAL && == ( av_own av ) OW_O != ( wv_at g_fx_tail ( pl_var op ) ) -1 ( __eng_lent_part st ( pl_var op ) T ) { ( eng_maybe_lent_err line ( pl_var op ) `this closure` F ) } {}
                     }
                 } {}
             } {}
@@ -32288,6 +32294,12 @@ unsafe @ eng_byte s w i k → i {
     // value on the others: what it selects is read before the move takes
     // it, for the rule below - MEMORY.md §2.2)
     : i jsrc ( rv_use_var rv )
+    // (A binding of a join, or of a block that ends in one - not of one that ends
+    // in a name, which is that name: make_closure.)
+    ? && >= jsrc 0 && == kind VK_LOCAL && == ( fv_kind jsrc ) VK_TEMP ( fx_has jsrc FX_JOIN_TEMP ) {
+        : i jt - ( wv_at g_fx_tail jsrc ) 1
+        ? || < jt 0 == ( fv_kind jt ) VK_TEMP { ( wv_put g_fx_tail vid -1 ) } {}
+    } {}
     : ~ i jalias ? & & & >= jsrc 0 == kind VK_LOCAL == ( fv_kind jsrc ) VK_TEMP ( fx_has jsrc FX_JOIN_TEMP ) ? == ( st_own st jsrc ) OW_O ( av_alias ( st_av st jsrc ) ) 0 0
     // (A `: ~` binding: the fields alone. A store to a field hands its readers
     // the old value; a whole value given another ends what reads it.)
@@ -57139,6 +57151,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // assigned to, when that is shallower (g_join_rdepth; agora #179).
     : i c_jdepth0 ( nurl_peek # s syms 1 )
     : i c_rdepth ? & >= g_join_rdepth 0 < g_join_rdepth c_jdepth0 g_join_rdepth c_jdepth0
+    : i c_curs ? == g_join_rdepth -2 1 0
     = g_join_rdepth -1
     // (…or the value of an outer join's arm: what that one judges by,
     // g_join_adepth.)
@@ -57332,7 +57345,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_join_flends 0
     = g_join_deep 0
     = g_join_ldepth -1
-    = g_join_rdepth ? & < c_jdepth c_jdepth0 | == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST c_jdepth -1
+    = g_join_rdepth ? != 0 c_curs -2 ? & < c_jdepth c_jdepth0 | == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST c_jdepth -1
     ? | | c_valu c_armq c_fall { ( __join_arm_enter t_tt0 c_inarm c_jdepth c_ascope ( nurl_str_len ? c_inarm c_auser old_user_t ) c_at ) } {}
     ? c_retv { = g_ret_vpos ( nurl_lex_cur_start lex ) } {}
     ? & c_rval == t_tt0 TT_LBRACE { = g_rpg_want 1 } {}
@@ -57479,7 +57492,9 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s t_owner ( mem_arm_string_owner syms cg tt2 t_tt0 tv t_dup )
     : ~ s t_hown `false`
     = g_arm_valu ? | c_valu c_armq 1 0
+    = g_arm_curs c_curs
     ? == 0 g_did_ret { = t_hown ( mem_arm_hown syms cg tt2 t_tt0 t_v0 t_retid c_jdepth ) } {}
+    = g_arm_curs 0
     = g_arm_valu 0
     : s t_vbnm ? == 0 g_did_ret ( __arm_vb_owner syms tt2 t_tt0 t_v0 t_retid t_hown ) ``
     // (What that answer hands over, for the join's: agora #594.)
@@ -57688,7 +57703,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_join_flends 0
     = g_join_deep 0
     = g_join_ldepth -1
-    = g_join_rdepth ? & < c_jdepth c_jdepth0 | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST c_jdepth -1
+    = g_join_rdepth ? != 0 c_curs -2 ? & < c_jdepth c_jdepth0 | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST c_jdepth -1
     ? | | c_valu c_armq c_fall { ( __join_arm_enter e_tt0 c_inarm c_jdepth c_ascope ( nurl_str_len ? c_inarm c_auser old_user_e ) c_at ) } {}
     ? c_retv { = g_ret_vpos ( nurl_lex_cur_start lex ) } {}
     ? & c_rval == e_tt0 TT_LBRACE { = g_rpg_want 1 } {}
@@ -57789,7 +57804,9 @@ unsafe @ gen_cond i lex i syms i cg → s {
     : s e_owner ( mem_arm_string_owner syms cg et2 e_tt0 ev e_dup )
     : ~ s e_hown `false`
     = g_arm_valu ? | c_valu c_armq 1 0
+    = g_arm_curs c_curs
     ? == 0 g_did_ret { = e_hown ( mem_arm_hown syms cg et2 e_tt0 e_v0 e_retid c_jdepth ) } {}
+    = g_arm_curs 0
     = g_arm_valu 0
     : s e_vbnm ? == 0 g_did_ret ( __arm_vb_owner syms et2 e_tt0 e_v0 e_retid e_hown ) ``
     // (What that answer hands over, for the join's: agora #594.)
@@ -58801,6 +58818,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     // that is shallower than the match: g_join_rdepth, taken before the
     // scrutinee can.)
     : i m_rdepth g_join_rdepth
+    : i m_curs ? == g_join_rdepth -2 1 0
     = g_join_rdepth -1
     // (…and the arm of an outer join it is the value of, g_join_adepth.)
     : b m_inarm >= g_join_adepth 0
@@ -60514,7 +60532,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             = g_join_flends 0
             = g_join_deep 0
             = g_join_ldepth -1
-            = g_join_rdepth ? & < m_jdepth m_jdepth0 | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST m_jdepth -1
+            = g_join_rdepth ? != 0 m_curs -2 ? & < m_jdepth m_jdepth0 | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST m_jdepth -1
             // (A payload is the arm's own: a bare inner join may select it.)
             ? | | m_val m_armq m_fall { ( __join_arm_enter arm_tt0 T m_jdepth m_ascope ( nurl_str_len ? m_inarm m_auser old_user_m ) m_at ) } {}
             // An arm's body is conditional, braced or not: a brace-less one
@@ -60655,7 +60673,9 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             = g_arm_valu ? | m_val m_armq 1 0
             = g_arm_call ``
             = g_arm_try ? try 1 0
+            = g_arm_curs m_curs
             ? == 0 g_did_ret { = arm_hown ( mem_arm_hown syms cg arm_type arm_tt0 arm_v0 arm_retid m_jdepth ) } {}
+            = g_arm_curs 0
             = g_arm_try 0
             : s arm_vbnm ? == 0 g_did_ret ( __arm_vb_owner syms arm_type arm_tt0 arm_v0 arm_retid arm_hown ) ``
             = g_arm_valu 0
@@ -62915,7 +62935,7 @@ unsafe @ __blk_leave b val → v {
                 ? ( __fall_join_is_tail lex syms ) { ( __join_arm_enter __tail_tt T __blk_adepth __blk_ascope __blk_auser __blk_aat ) } {}
             } {}
         } {}
-        ? & >= __blk_rdepth 0 | | == __tail_tt TT_QUEST == __tail_tt TT_QUESTQUEST == __tail_tt TT_LBRACE {
+        ? & != __blk_rdepth -1 | | == __tail_tt TT_QUEST == __tail_tt TT_QUESTQUEST == __tail_tt TT_LBRACE {
             ? ( __fall_join_is_tail lex syms ) { = g_join_rdepth __blk_rdepth } {}
         } {}
         = g_join_fall & & __blk_ret_val ! g_ret_implicit | == __tail_tt TT_QUEST == __tail_tt TT_QUESTQUEST
@@ -99053,6 +99073,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                 ( mem_own_add_user_drop syms cg ptr rvt )
                 ( mem_udrop_bind_flag syms cg ptr rvt ( __blk_bind_tt __own_tt __blk_lend ) __own_val rhs_borrow val )
                 ( __cursor_op_takes syms cg ptr __lbt g_core_let_op )
+                ? != 0 g_join_sunk { ( __join_sunk_link syms ptr ) } {}
                 ( mem_lent_state syms ptr )
                 ? & == 1 g_core_live == bck_rhs_tt TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
                 ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr ) ( mem_blk_tail_copy_slot syms cg ptr rvt ptr __rhs_r0 val ) } {}
@@ -99500,6 +99521,7 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                     ( mem_own_add_user_drop syms cg ptr rpt )
                     ( mem_udrop_bind_flag syms cg ptr rpt ( __blk_bind_tt __own_tt __blk_lend ) __own_val rhs_borrow val )
                     ( __cursor_op_takes syms cg ptr __lbt g_core_let_op )
+                    ? != 0 g_join_sunk { ( __join_sunk_link syms ptr ) } {}
                     ( mem_lent_state syms ptr )
                     ? & == 1 g_core_live == bck_rhs_tt TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
                     ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr ) ( mem_blk_tail_copy_slot syms cg ptr rpt ptr __rhs_r0 val ) } {}
@@ -113323,6 +113345,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     ? > captured_count 0
     {
         ( __cursor_caps_take syms cg __cl_curs __cl_asks )
+        ? != 0 g_jsel_any { ( __jsel_caps_settle syms cg clo_released ) } {}
         = g_env_owns_handles ? clo_returned 1 ? != 0 ( nurl_str_len clo_released ) 2 0
         = g_env_released clo_released
         = g_env_moved clo_moved
@@ -134771,8 +134794,8 @@ unsafe @ __sx_names_capture i syms s sx → b {
             ( nurl_sym_set_deep syms ( nurl_str_cat name `__ncla` ) ( __desig syms ( nurl_sym_get syms `__last_call_args__` ) ) )
             = g_ncl_n + g_ncl_n 1
         } {}
-        // (…and one given such a binding, `= v b`: for a callee that takes it
-        // over. A literal's field and a store have the engine's answer.)
+        // (…and one given such a binding, `= v b`: for what takes it over. An
+        // option or a result goes into a literal or a field by its own flag.)
         : s from ? & & ( is_ident_tok tt ) != 0 g_ncl_n ( __nc_held_ty ty ) ( nurl_sym_get syms `__last_ident_name__` ) ``
         : s fk ? | == 0 ( nurl_str_len from ) ( seq from name ) `` ( nurl_sym_get2 syms from `__nclk` )
         ? | != 0 ( nurl_str_len fk ) != 0 ( nurl_sym_len2 syms name `__nclv` ) { ( nurl_sym_set_deep syms ( nurl_str_cat name `__nclv` ) fk ) } {}
@@ -134788,7 +134811,7 @@ unsafe @ __sx_names_capture i syms s sx → b {
 // or `@`: a literal's field, a field or an element).
 @ __nc_bind_store_park i syms i lex i line s name s ty s target i idx s show → v {
     : s k0 ( nurl_sym_get2 syms name `__nclk` )
-    : s k ? | | != 0 ( nurl_str_len k0 ) ( seq target `=` ) ( seq target `@` ) k0 ( nurl_sym_get2 syms name `__nclv` )
+    : s k ? | != 0 ( nurl_str_len k0 ) & != 0 ( nurl_str_starts ty `{ i1, ` ) | ( seq target `=` ) ( seq target `@` ) k0 ( nurl_sym_get2 syms name `__nclv` )
     ? == 0 ( nurl_str_len k ) { ^ v } {}
     ( __park_nc_lent_store_k lex line ty ( str_first_word k ) ( str_first_word ( str_skip_word k ) ) target idx show )
 }
@@ -137612,7 +137635,8 @@ unsafe @ __jpb_begin i syms b mutable i tt → v {
     = g_jpb_on 0
     // (…or of a value block, whose tail may be one: gen_block_expr hands the
     // depth on to it.)
-    ? | mutable ! | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE { ^ v } {}
+    ? ! | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE { ^ v } {}
+    ? mutable { = g_join_rdepth -2 ^ v } {}
     = g_join_rdepth 0
     = g_jpb_on 1
     // (The depth the binding is made at: an owner with cursors over it
@@ -138272,7 +138296,9 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // nothing over: a `sink` is given a copy on the runs a slot says, __jsel_lent.)
 @ __jsel_attach i syms i cg s name s ty b mutable i tt s val → v {
     ( __jlent_attach syms name ty tt val )
-    : b join & ! mutable | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE
+    : b joined | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE
+    ? & & mutable joined ( __nc_held_ty ty ) { ( __sels_sunk syms ( nurl_sym_get syms `__last_join_vbsel__` ) ) } {}
+    : b join & ! mutable joined
     : ~ s sels ? join ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` ) ``
     ? & == 0 ( nurl_str_len sels ) == 0 g_jsel_any { ^ } {}
     : s key ( nurl_str_cat name `__jsel` )
@@ -138296,6 +138322,43 @@ unsafe @ __jpb_note i cg s up s bit → v {
         = out ( __words_join out ( nurl_str_cat4 nm ` ` ? == 0 ( nurl_str_len ptr ) `-` ptr ( nurl_str_cat ` ` slot ) ) )
     }
     ( nurl_sym_def syms key out )
+}
+
+// The slots of the `sink` parameters among `sels`, `name bit` words: a join that a
+// `: ~` name of a type with no copy is bound to only lends it one, which may be
+// read after it.
+@ __sels_sunk i syms s sels → v {
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat sels `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s up ( mem_udrop_ptr_of syms ( str_first_word rest ) )
+        = rest ( str_skip_word ( str_skip_word rest ) )
+        ? && != 0 ( nurl_str_len up ) ( __param_owned_slot syms up ) { = out ( __words_join out up ) } {}
+    }
+    ? == 0 ( nurl_str_len out ) { ^ } {}
+    ( nurl_sym_def syms `__join_sunk__` out )
+    = g_join_sunk 1
+}
+
+// …which goes with what the name `ptr` holds of it: handed on, `^ z` or `( eat z
+// )`, `z` takes the parameter with it where it holds that value.
+@ __join_sunk_link i syms s ptr → v {
+    : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__join_sunk__` ) `` )
+    = g_join_sunk 0
+    ~ != 0 ( nurl_str_len rest ) {
+        ( mem_udrop_link_alias syms ptr ( str_first_word rest ) )
+        = rest ( str_skip_word rest )
+    }
+}
+
+// A closure made here gives `names` away, captures of its: what a join selected
+// for one is that name's from here on, by the flag the closure reaches.
+@ __jsel_caps_settle i syms i cg s names → v {
+    : ~ s rest ( nurl_str_cat names `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        ( __jsel_settle syms cg TT_IDENT ( str_first_word rest ) )
+        = rest ( str_skip_word rest )
+    }
 }
 
 // The runs `j` is lent what it holds, an i1.
@@ -138665,7 +138728,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
             ( __jpb_note cg up `-` )
             ^ ( __and_i1 cg ( mem_udrop_flag_get syms cg up ) ( nurl_str_cat `false` `` ) )
         } {}
-        ? & != 0 ( nurl_str_len up ) | > ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) hjd && == jdepth 0 ( __param_owned_slot syms up ) {
+        ? & != 0 ( nurl_str_len up ) | > ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) hjd && == 0 g_arm_curs ( __param_owned_slot syms up ) {
             // (A binding whose flag is a call's own answer hands over what
             // it holds by identity, __own_by_identity: a source of its own
             // — a local, or a parameter this function owns, that the call
