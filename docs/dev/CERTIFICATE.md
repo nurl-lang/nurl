@@ -521,18 +521,36 @@ instance that would change what the claims say.
 ### Claims.lean
 
 Claims.lean is a pure function of the profile, the program's slot count,
-whether it spawns and whether it assumes functions
-(`packages/nurl-cert/src/claims.nu`). `verify` writes it again and compares
+whether it spawns, whether it assumes functions, and the length of
+Program.lean (`packages/nurl-cert/src/claims.nu`). `verify` writes it again and compares
 the bundle's copy byte for byte, so a statement weakened, a proof replaced
 by `sorry`, or an axiom added is a difference. It imports `Program` and,
 for a threaded program, `C.Cert3`; for a conditional one, `C.Complete` or
 `C.Complete3`. It ends with `#print axioms` of each claim.
 
+The kernel keeps what it has reduced until a declaration is done, so one
+theorem about a large program takes the memory of all its functions. The
+verdict of a program whose functions take more than 48 KB of Program.lean
+is therefore stated a range of functions at a time, about 32 KB each
+(`cert_parts`, `packages/nurl-cert/src/parts.nu`), and joined
+(`formal/C/Parts.lean`). The theorem `verdict`, and the claims, say the
+same:
+
+```lean
+theorem fns1 : C.AllTo (C.fnAtB P) 36 := C.AllTo.zero.step 36 (by decide +kernel)
+theorem fns2 : C.AllTo (C.fnAtB P) 56 := fns1.step 20 (by decide +kernel)
+theorem verdict : C.certOK2B P entry 1 = true := by
+  rw [C.certOK2B, C.progOK2B_of fns2 (by decide +kernel)]
+  decide +kernel
+```
+
+Under the `fast` profile it is one theorem: compiled code keeps nothing.
+
 ### Elab.lean
 
 Elab.lean takes the translator out of the trusted path for the programs
-`C.Elab.elabIR` covers. It is a pure function of Program.core
-(`cert_elab_lean`, `packages/nurl-cert/src/claims.nu`):
+`C.Elab.elabIR` covers. It is a pure function of Program.core and
+Program.lean (`cert_elab_lean`, `packages/nurl-cert/src/claims.nu`):
 
 ```lean
 import Program
@@ -550,7 +568,12 @@ spawns, entry)`, a conditional one's about `C.Elab.elabIRCond ir assumed`
 (`C.Elab.elabIR3Cond` with threads). Where the term marks lent parameters
 changed in place (`thru`) it is about `C.Elab.elabIRMarked ir
 assumed cond (C.Elab.marksOf P) = some (threaded, P, spawns, entry)`, in
-all four cases. (`elab` is a keyword of Lean, hence
+all four cases. A program whose functions take more than 192 KB of
+Program.lean has the theorem in parts of about 128 KB
+(`formal/C/ElabParts.lean`): `pieces1`, `pieces2`, … say that the words give
+P's functions up to an index, and `elab` makes the rest from the last of
+them. A part reads the whole program's words again, so it is larger than a
+verdict's; a term with marked parameters is checked whole. (`elab` is a keyword of Lean, hence
 `«elab»`; Lean prints the name `Cert.elab`.) With it, the M claims are
 about the term the kernel built from Program.core's words, and the ledger's
 `translation` row is replaced by `core-ir-words` and one `enc-…` row per

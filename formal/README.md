@@ -316,6 +316,9 @@ run of the proof in CI has it in its summary.
 | `C/A2Call.lean`, `C/A2Panic.lean`, `C/A2Prog.lean` | A2's calls (`C.callThruOKB_sound`, `C.checkA2_sound`), well-formedness and `panic` (`C.panicToB_sound`), whole programs (`C.checked_program_safe2`) |
 | `C/Dedup.lean` | dependency lists kept free of duplicates |
 | `C/Look.lean` | a program's functions looked up by blocks (`C.fnOf`) and sets of functions as numbers (`C.maskOf`), so that neither takes the kernel steps in proportion to the program |
+| `C/Names.lean` | a program's lines looked up by name, in a tree the kernel makes once (`C.lastOfName_eq`) |
+| `C/Fast.lean` | `List.any`, `List.foldl` and the like on `List.rec`, a third of the kernel's work an element, each proved equal to Lean's own (`List.anyK_eq`) |
+| `C/Parts.lean`, `C/ElabParts.lean` | a large program's verdict, and its term from the words, as several theorems, each about a range of its functions (`C.AllTo.step`, `C.progOK2B_of`, `C.Elab.elabLTG_of`) |
 | `C/A3Prog.lean` | A3's conditions decided: spawned functions, globals (`C.checked_claim_made_full`) |
 | `C/Elab.lean` | the core IR as words, and the term built from them in the kernel (`C.Elab.elabIR`, `C.Elab.elabIR3`, `C.Elab.elabIRCond`) |
 | `C/Cert.lean`, `C/Cert3.lean` | a program's certificate: one boolean verdict (`C.certOK2B`, `C.certOK3B`) and the claims it gives (`C.cert_safe`, `C.cert_leak_end`, `C.cert_leak_panic`, `C.cert3_safe`, `C.cert3_race`, `C.cert3_leak`) |

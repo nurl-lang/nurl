@@ -18,6 +18,7 @@ $ `stdlib/core/slice.nu`
 $ `util.nu`
 $ `words.nu`
 $ `marks.nu`
+$ `parts.nu`
 
 // The two profiles. `kernel`: the verdict is decided by the Lean kernel
 // (`decide +kernel`), the three standard axioms only. `fast`: decided by
@@ -29,6 +30,61 @@ $ `marks.nu`
 @ __cl_tactic s prof → s {
     ? != 0 ( nurl_str_eq prof `fast` ) { ^ `native_decide` } {}
     ^ `decide +kernel`
+}
+
+// Where the verdict's parts end (`cert_parts`): one part under `fast`,
+// whose compiled code keeps nothing.
+@ __cl_parts s prof String text i part → ( Vec i ) {
+    ? != 0 ( nurl_str_eq prof `fast` ) { ^ ( vec_new [i] ) } {}
+    ^ ( cert_parts text part )
+}
+
+// The verdict of a large program, a range of its functions at a time: one
+// theorem a part, each from the one before (formal/C/Parts.lean). Nothing
+// for a program of one part.
+@ __cl_fns String o ( Vec i ) ends b cond → v {
+    : i n ( vec_len [i] ends )
+    ? < n 2 { ^ } {}
+    ( string_push_str o `/-! The checker accepts the program's functions, a range of them at a time: the\n` )
+    ( string_push_str o `    kernel lets go of one theorem's work before the next (formal/C/Parts.lean). -/\n\n` )
+    : ~ i done 0
+    : ~ i k 0
+    ~ < k n {
+        : i end ( vec_at [i] ends k )
+        ( string_push_str o `theorem fns` )
+        ( string_push_int o + k 1 )
+        ( string_push_str o ? cond ` : C.AllTo (C.fnAtBA P assumed) ` ` : C.AllTo (C.fnAtB P) ` )
+        ( string_push_int o end )
+        ( string_push_str o ` := ` )
+        ? == k 0 { ( string_push_str o `C.AllTo.zero` ) } {
+            ( string_push_str o `fns` )
+            ( string_push_int o k )
+        }
+        ( string_push_str o `.step ` )
+        ( string_push_int o - end done )
+        ( string_push_str o ` (by decide +kernel)\n` )
+        = done end
+        = k + k 1
+    }
+    ( string_push_str o `\n` )
+}
+
+// The verdict's proof: the kernel's decision, of the whole (`prof`'s
+// tactic) or, where `__cl_fns` stated the functions apart, of what is left:
+// the entry statement and what a checker asks besides. `unfold`: the
+// checker's names down to the one that asks after the functions.
+@ __cl_verdict String o s prof ( Vec i ) ends s unfold b cond → v {
+    : i n ( vec_len [i] ends )
+    ? < n 2 {
+        ( string_push_char o 32 )
+        ( string_push_str o ( __cl_tactic prof ) )
+        ^
+    } {}
+    ( string_push_str o `\n  rw [` )
+    ( string_push_str o unfold )
+    ( string_push_str o ? cond `, C.progOK2BA_of fns` `, C.progOK2B_of fns` )
+    ( string_push_int o n )
+    ( string_push_str o ? cond ` (by decide +kernel) (by decide +kernel)]\n  decide +kernel` ` (by decide +kernel)]\n  decide +kernel` )
 }
 
 // The memory-safety claims: id, Lean name, sentence. A single-threaded
@@ -198,12 +254,15 @@ $ `marks.nu`
 }
 
 // Claims.lean for a program over `nv` slots, under profile `prof`;
-// `threads`: the A3 template; `cond`: the conditional template (C.Complete).
-@ cert_claims_lean s prof i nv b threads b cond b globs → String {
-    ? globs { ^ ( __cl_claims_globs prof nv threads cond ) } {}
-    ? & threads cond { ^ ( __cl_claims3_cond prof nv ) } {}
-    ? threads { ^ ( __cl_claims3 prof nv ) } {}
-    ? cond { ^ ( __cl_claims_cond prof nv ) } {}
+// `threads`: the A3 template; `cond`: the conditional template (C.Complete);
+// `text`: Program.lean, of which the verdict takes `part` bytes at a time
+// (`cert_verdict_part`).
+@ cert_claims_lean s prof i nv b threads b cond b globs String text i part → String {
+    : ( Vec i ) ends ( __cl_parts prof text part )
+    ? globs { ^ ( __cl_claims_globs prof nv threads cond ends ) } {}
+    ? & threads cond { ^ ( __cl_claims3_cond prof nv ends ) } {}
+    ? threads { ^ ( __cl_claims3 prof nv ends ) } {}
+    ? cond { ^ ( __cl_claims_cond prof nv ends ) } {}
     : String n ( __cl_slots nv )
     : s ns ( string_data n )
     : String o ( string_with_cap 2048 )
@@ -212,11 +271,12 @@ $ `marks.nu`
     ( string_push_str o `-- Program.lean is the program as a term of formal/A2 (P, entry).\n` )
     ( string_push_str o `import Program\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
+    ( __cl_fns o ends F )
     ( string_push_str o `/-- The verified checker accepts the program (formal/C/Cert.lean). -/\n` )
     ( string_push_str o `theorem verdict : C.certOK2B P entry ` )
     ( string_push_str o ns )
-    ( string_push_str o ` = true := by ` )
-    ( string_push_str o ( __cl_tactic prof ) )
+    ( string_push_str o ` = true := by` )
+    ( __cl_verdict o prof ends `C.certOK2B` F )
     ( string_push_str o `\n\n` )
     ( string_push_str o `/-- M.safe: ` )
     ( string_push_str o ( cert_claim_sentence F F F 0 ) )
@@ -249,7 +309,7 @@ $ `marks.nu`
 // The conditional template (formal/C/Complete.lean, AGORA-1033): the verdict
 // over `assumed`, and M.safe / M.leak for every completion `P'` where the
 // assumed functions satisfy `AssumedOK`.
-@ __cl_claims_cond s prof i nv → String {
+@ __cl_claims_cond s prof i nv ( Vec i ) ends → String {
     : String n ( __cl_slots nv )
     : s ns ( string_data n )
     : String o ( string_with_cap 2048 )
@@ -260,11 +320,12 @@ $ `marks.nu`
     ( string_push_str o `-- over every completion of P at assumed (formal/C/Complete.lean).\n` )
     ( string_push_str o `import C.Complete\nimport Program\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
+    ( __cl_fns o ends T )
     ( string_push_str o `/-- The verified checker accepts the program outside its assumed functions (formal/C/Complete.lean). -/\n` )
     ( string_push_str o `theorem verdict : C.certOK2BA P assumed entry ` )
     ( string_push_str o ns )
-    ( string_push_str o ` = true := by ` )
-    ( string_push_str o ( __cl_tactic prof ) )
+    ( string_push_str o ` = true := by` )
+    ( __cl_verdict o prof ends `C.certOK2BA` T )
     ( string_push_str o `\n\n` )
     ( string_push_str o `/-- M.safe: ` )
     ( string_push_str o ( cert_claim_sentence F T F 0 ) )
@@ -298,7 +359,7 @@ $ `marks.nu`
 
 // The A3 template: the verdict over the spawned functions `spawns`, and
 // the three claims on every interleaving from the entry's start.
-@ __cl_claims3 s prof i nv → String {
+@ __cl_claims3 s prof i nv ( Vec i ) ends → String {
     : String n ( __cl_slots nv )
     : s ns ( string_data n )
     : String reach ( string_from `∀ C, A3.Reach P (fun f => decide (f ∈ spawns)) (A3.Cfg.init entry ` )
@@ -312,11 +373,12 @@ $ `marks.nu`
     ( string_push_str o `-- functions it spawns (spawns); the claims are A3's, over its threads.\n` )
     ( string_push_str o `import C.Cert3\nimport Program\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
+    ( __cl_fns o ends F )
     ( string_push_str o `/-- The verified checker accepts the program and its spawns (formal/C/Cert3.lean). -/\n` )
     ( string_push_str o `theorem verdict : C.certOK3B P spawns entry ` )
     ( string_push_str o ns )
-    ( string_push_str o ` = true := by ` )
-    ( string_push_str o ( __cl_tactic prof ) )
+    ( string_push_str o ` = true := by` )
+    ( __cl_verdict o prof ends `C.certOK3B, C.certOK2B` F )
     ( string_push_str o `\n\n` )
     ( string_push_str o `/-- M.safe: ` )
     ( string_push_str o ( cert_claim_sentence T F F 0 ) )
@@ -350,7 +412,7 @@ $ `marks.nu`
 // The A3 conditional template (formal/C/Complete3.lean, AGORA-1035, AGORA-1040): the
 // verdict over `spawns` and `assumed`, and M.safe / M.leak / M.race over
 // every completion `P'` where the assumed functions satisfy `AssumedOK3`.
-@ __cl_claims3_cond s prof i nv → String {
+@ __cl_claims3_cond s prof i nv ( Vec i ) ends → String {
     : String n ( __cl_slots nv )
     : s ns ( string_data n )
     : String reach ( string_from `∀ P', C.Completes assumed P P' → C.AssumedOK3 assumed P' →\n      ∀ C, A3.Reach P' (fun f => decide (f ∈ spawns)) (A3.Cfg.init entry ` )
@@ -365,11 +427,12 @@ $ `marks.nu`
     ( string_push_str o `-- claims are A3's, conditional over every completion (formal/C/Complete3.lean).\n` )
     ( string_push_str o `import C.Complete3\nimport Program\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
+    ( __cl_fns o ends T )
     ( string_push_str o `/-- The verified checker accepts the threaded program outside its assumed functions (formal/C/Complete3.lean). -/\n` )
     ( string_push_str o `theorem verdict : C.certOK3BA P spawns assumed entry ` )
     ( string_push_str o ns )
-    ( string_push_str o ` = true := by ` )
-    ( string_push_str o ( __cl_tactic prof ) )
+    ( string_push_str o ` = true := by` )
+    ( __cl_verdict o prof ends `C.certOK3BA, C.certOK2BA` T )
     ( string_push_str o `\n\n` )
     ( string_push_str o `/-- M.safe: ` )
     ( string_push_str o ( cert_claim_sentence T T F 0 ) )
@@ -404,7 +467,7 @@ $ `marks.nu`
 // (formal/C/CertG.lean, AGORA-1639), conditional where `cond`: each claim
 // says it of every global's `make`, on every store the earlier ones can
 // leave, and of the entry from every start the make phase can end in.
-@ __cl_claims_globs s prof i nv b threads b cond → String {
+@ __cl_claims_globs s prof i nv b threads b cond ( Vec i ) ends → String {
     : String n ( __cl_slots nv )
     : s ns ( string_data n )
     : s pn ? cond `P'` `P`
@@ -420,11 +483,12 @@ $ `marks.nu`
     ( string_push_str o `-- claims are A3's, over the runs of each make and then of the entry (A3.6).\n` )
     ( string_push_str o `import C.CertG\nimport Program\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
+    ( __cl_fns o ends cond )
     ( string_push_str o `/-- The verified checker accepts the program and its globals (formal/C/CertG.lean). -/\n` )
     ( string_push_str o ? cond `theorem verdict : C.certOKGBA P spawns assumed (C.decls globals) entry ` `theorem verdict : C.certOKGB P spawns (C.decls globals) entry ` )
     ( string_push_str o ns )
-    ( string_push_str o ` = true := by ` )
-    ( string_push_str o ( __cl_tactic prof ) )
+    ( string_push_str o ` = true := by` )
+    ( __cl_verdict o prof ends ? cond `C.certOKGBA, C.certOK2BA` `C.certOKGB, C.certOK2B` cond )
     ( string_push_str o `\n\n` )
     : ~ i k 0
     ~ < k ( cert_claim_count threads ) {
@@ -505,23 +569,68 @@ $ `marks.nu`
     } {}
 }
 
+// The terms of a large program's functions, a range of them at a time
+// (formal/C/ElabParts.lean): one theorem a part but the last, which the
+// theorem `elab` itself makes, with what follows the functions. `gl`: of a
+// program with globals set at start.
+@ __el_pieces String o ( Vec i ) ends b gl b keep s aname i depth → v {
+    ( string_push_str o `/-! P's functions are the ones the words give, a range of them at a time: the kernel\n` )
+    ( string_push_str o `    lets go of one theorem's work before the next (formal/C/ElabParts.lean). -/\n` )
+    : ~ i done 0
+    : ~ i k 0
+    ~ < + k 1 ( vec_len [i] ends ) {
+        : i end ( vec_at [i] ends k )
+        ( __el_bound o depth )
+        ( string_push_str o `theorem pieces` )
+        ( string_push_int o + k 1 )
+        ( string_push_str o ? gl ` : C.Elab.PiecesTo true ir ` ` : C.Elab.PiecesTo false ir ` )
+        ( string_push_str o aname )
+        ( string_push_str o ? keep ` true P ` ` false P ` )
+        ( string_push_int o end )
+        ( string_push_str o ` := ` )
+        ? == k 0 { ( string_push_str o `C.Elab.PiecesTo.zero` ) } {
+            ( string_push_str o `pieces` )
+            ( string_push_int o k )
+        }
+        ( string_push_str o `.step ` )
+        ( string_push_int o - end done )
+        ( string_push_str o ` (by decide +kernel)\n` )
+        = done end
+        = k + k 1
+    }
+}
+
+@ __el_joined String o s of i last → v {
+    ( string_push_str o `  C.Elab.` )
+    ( string_push_str o of )
+    ( string_push_str o ` pieces` )
+    ( string_push_int o last )
+    ( string_push_str o ` (by decide +kernel)\n\n` )
+}
+
 // `libs`: the translation's stubs (`cert_lib_names`), the only library
 // functions a conditional term's words keep (`cert_words`'s `take`).
 // AGORA-1316: a term with marked parameters (`marked`, `cert_marked` of
 // Program.lean) is about `C.Elab.elabIRMarked`, which puts the term's own
 // marks (`C.Elab.marksOf P`) on the one the words build.
-@ cert_elab_lean String core b threads b cond b globs b marked i depth ( Vec String ) libs → ?String {
+// `text`: Program.lean. A large program's theorem is put together from parts
+// (`__el_pieces`) of `part` bytes of it (`cert_elab_part`), but of one with
+// marked parameters: a mark changes the terms of the functions that call it,
+// so that one is checked whole.
+@ cert_elab_lean String core b threads b cond b globs b marked i depth ( Vec String ) libs String text i part → ?String {
     ? ! ( cert_words_ok core ) { ^ @ ?String { F } } {}
     // (AGORA-1305: a term with no stub may take library functions in too,
     // each translated: their records are the term's)
     : b keep | cond > ( vec_len [String] libs ) 0
     : String w ( cert_words ( string_data core ) keep keep libs ! cond )
+    : ( Vec i ) ends ? marked ( vec_new [i] ) ( cert_parts text part )
+    : b parts > ( vec_len [i] ends ) 1
     : String o ( string_with_cap + ( string_len w ) 1024 )
     ( string_push_str o `-- Generated by nurl-cert: Program.lean's term is the one C.Elab.elabIR builds\n` )
     ( string_push_str o `-- from the words of Program.core, checked by the kernel. nurl-cert verify\n` )
     ( string_push_str o `-- writes this file again from Program.core and compares it byte for byte;\n` )
     ( string_push_str o `-- do not edit it.\n` )
-    ( string_push_str o `import Program\nimport C.Elab\n\n` )
+    ( string_push_str o ? parts `import Program\nimport C.ElabParts\n\n` `import Program\nimport C.Elab\n\n` )
     ( string_push_str o `namespace Cert\n\n` )
     ( string_push_str o `/-- Program.core as words (nurl-cert words). -/\n` )
     ( string_push_str o `noncomputable ` )
@@ -532,12 +641,15 @@ $ `marks.nu`
     ? globs {
         // (AGORA-1639: with its globals' declarations; marks, if any, as
         // elabIRMarked)
+        ? parts { ( __el_pieces o ends T keep aname depth ) } {}
         ( __el_bound o depth )
         ( string_push_str o `/-- The term is C.Elab.elabIRG's of those words (formal/C/Elab.lean): the globals set at start, whether\n` )
         ( string_push_str o `    it spawns, P, its spawn wrappers and entry, with the lent parameters P says it changes in place marked. -/\n` )
         ( string_push_str o `theorem «elab» : C.Elab.elabIRG ir ` ) ( string_push_str o aname )
         ( string_push_str o ? keep ` true` ` false` ) ( string_push_str o ` (C.Elab.marksOf P) = some (globals, !spawns.isEmpty, P, spawns, entry) :=\n` )
-        ( string_push_str o `  C.Elab.elabIsG_sound _ _ _ _ _ _ _ _ (by decide +kernel)\n\n` )
+        ? parts { ( __el_joined o `elabIRG_of` - ( vec_len [i] ends ) 1 ) } {
+            ( string_push_str o `  C.Elab.elabIsG_sound _ _ _ _ _ _ _ _ (by decide +kernel)\n\n` )
+        }
         ( string_push_str o `end Cert\n\n` )
         ( string_push_str o `#print axioms Cert.«elab»\n` )
         ^ @ ?String { T o }
@@ -551,28 +663,37 @@ $ `marks.nu`
         ( string_push_str o ? threads `true, P, spawns, entry) :=\n` `false, P, [], entry) :=\n` )
         ( string_push_str o `  C.Elab.elabIsMarked_sound _ _ _ _ _ _ _ (by decide +kernel)\n\n` )
     } {
+        ? parts { ( __el_pieces o ends F keep aname depth ) } {}
         ? & threads keep {
             ( __el_bound o depth )
             ( string_push_str o `/-- The term (P, spawns, entry) with stubs at assumed is C.Elab.elabIR3Cond's of those words (formal/C/Elab.lean). -/\n` )
             ( string_push_str o `theorem «elab» : C.Elab.elabIR3Cond ir ` ) ( string_push_str o aname ) ( string_push_str o ` = some (P, spawns, entry) :=\n` )
-            ( string_push_str o `  C.Elab.elabIs3Cond_sound _ _ _ _ _ (by decide +kernel)\n\n` )
+            ? parts { ( __el_joined o `elabIR3Cond_of` - ( vec_len [i] ends ) 1 ) } {
+                ( string_push_str o `  C.Elab.elabIs3Cond_sound _ _ _ _ _ (by decide +kernel)\n\n` )
+            }
         } {
             ? threads {
                 ( __el_bound o depth )
                 ( string_push_str o `/-- The term (P, spawns, entry) is C.Elab.elabIR3's of those words (formal/C/Elab.lean). -/\n` )
                 ( string_push_str o `theorem «elab» : C.Elab.elabIR3 ir = some (P, spawns, entry) :=\n` )
-                ( string_push_str o `  C.Elab.elabIs3_sound _ _ _ _ (by decide +kernel)\n\n` )
+                ? parts { ( __el_joined o `elabIR3_of` - ( vec_len [i] ends ) 1 ) } {
+                    ( string_push_str o `  C.Elab.elabIs3_sound _ _ _ _ (by decide +kernel)\n\n` )
+                }
             } {
                 ? keep {
                     ( __el_bound o depth )
                     ( string_push_str o `/-- The term (P, entry) with stubs at assumed is C.Elab.elabIRCond's of those words (formal/C/Elab.lean). -/\n` )
                     ( string_push_str o `theorem «elab» : C.Elab.elabIRCond ir ` ) ( string_push_str o aname ) ( string_push_str o ` = some (P, entry) :=\n` )
-                    ( string_push_str o `  C.Elab.elabIsCond_sound _ _ _ _ (by decide +kernel)\n\n` )
+                    ? parts { ( __el_joined o `elabIRCond_of` - ( vec_len [i] ends ) 1 ) } {
+                        ( string_push_str o `  C.Elab.elabIsCond_sound _ _ _ _ (by decide +kernel)\n\n` )
+                    }
                 } {
                     ( __el_bound o depth )
                     ( string_push_str o `/-- The term (P, entry) is C.Elab.elabIR's of those words (formal/C/Elab.lean). -/\n` )
                     ( string_push_str o `theorem «elab» : C.Elab.elabIR ir = some (P, entry) :=\n` )
-                    ( string_push_str o `  C.Elab.elabIs_sound _ _ _ (by decide +kernel)\n\n` )
+                    ? parts { ( __el_joined o `elabIR_of` - ( vec_len [i] ends ) 1 ) } {
+                        ( string_push_str o `  C.Elab.elabIs_sound _ _ _ (by decide +kernel)\n\n` )
+                    }
                 }
             }
         }
