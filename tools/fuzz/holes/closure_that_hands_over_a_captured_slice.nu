@@ -1,7 +1,6 @@
-// closure_that_hands_over_a_captured_slice: `: ~ [String z …  : g \ → i { ^ ( eat z ) }  ( g )`: the environment holds a view of the slice, and the binding owns it
-// Closed (AGORA-1526): refused in the closure's body, a slice of a local's and of an `inout` parameter's, handed over by its own name or by a second one.
-// main 949df9abd: accepted; the callee released the elements and the buffer, and the binding again.
-// map: §7.5 | A1 | rejected | - | AGORA-1526: a closure hands a slice it captured to a `sink`
+// closure_that_hands_over_a_captured_slice: `: ~ [String z …  : g \ → i { ^ ( eat z ) }  ( g )`: the closure takes the slice over, as it does a Vec or a String, and hands it on once
+// The environment held a view of the slice and the binding released what the callee had released (AGORA-1526); then it was refused.
+// map: §7.5 | A1 | runs-clean | - | AGORA-1526, AGORA-1512: a closure hands a slice it captured to a `sink`
 $ `stdlib/core/string.nu`
 
 @ eat sink [String a → i { ^ ( string_len . a 0 ) }

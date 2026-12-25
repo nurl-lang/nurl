@@ -19,7 +19,7 @@ import os
 import subprocess
 import tempfile
 
-from ir import Unsupported, FnIR, Program, Var
+from ir import Unsupported, FnIR, Program, Var, is_slc
 
 # (NCORE_ROOT=<repository>: for a copy of this directory run from elsewhere)
 # (absolute, a relative NCORE_ROOT too: it is both where the default
@@ -292,7 +292,10 @@ class Reader:
             if len(fs) == 3 and fs[0] == "i1":
                 return ("res", self.conv(fs[1]), self.conv(fs[2]))
             if len(fs) == 2 and fs[0].endswith("*") and fs[1] == "i64":
-                return ("slice", self.conv(fs[0][:-1]))
+                # (`[T` owns its buffer and its elements, as a `( Vec T )` does:
+                # one, of a spelling of its own; ("slice", T) is the view
+                # `( Slice T )`)
+                return ("vec", self.conv(fs[0][:-1]), "[")
             return ("closure", t)
         if t.startswith("%"):
             name = t[1:]
@@ -407,7 +410,7 @@ class Reader:
                     # a slice's length, a handle's size: a number, and a
                     # read of it (AGORA-1587)
                     nty = ("i",)
-                if nty is None and ty is not None and ty[0] == "slice" and p == "ptr":
+                if nty is None and ty is not None and (ty[0] == "slice" or is_slc(ty)) and p == "ptr":
                     # (a slice's `ptr` is the view the slice is)
                     continue
                 if nty is None and ty is not None and ty[0] not in ("named",):
@@ -455,7 +458,6 @@ class Reader:
         fn.ncap = 0
         fn.is_closure = raw["name"].startswith("__closure_")
         fn.ret = self.conv(raw["ret"])
-        fn.ret_owned_slice = isinstance(raw["ret"], str) and raw["ret"].startswith("{") and fn.ret is not None and fn.ret[0] == "slice"
         for vid, kind, depth, flags, line, blk, name, ty in raw["vars"]:
             self.prog.unknown_flags |= flags & ~VF_KNOWN  # (check_program judges no such program)
             v = Var(vid, name or f"%t{vid}", self.conv(ty) if ty else None, KINDS.get(kind, "local"),
@@ -474,7 +476,6 @@ class Reader:
             v.kept = bool(flags & 16384)   # a call's temporary codegen keeps to the end of the scope: a field with no copy read out of it is a lend of it (AGORA-1475); a raw string binding whose string codegen owns on every run (AGORA-1757)
             v.cpcopy = bool(flags & 512)   # a value codegen copied into a by-pointer capture where its call lent (agora #872, #884); a raw string binding codegen gave a copy of its own (AGORA-953)
             v.slot = bool(flags & 256)     # a call's option temporary whose payload codegen takes out of the slot it read (vec_get)
-            v.owned_slice = isinstance(ty, str) and ty.startswith("{") and v.ty is not None and v.ty[0] == "slice"  # `[T`, not a `( Slice T )` view (AGORA-877)
             v.envown = kind != 2 and bool(flags & 2048)  # a handle capture of a closure returned where it is made: its env owns the value (moved in, or a copy where the binding borrows); the engine does not ask it (AGORA-978)
             fn.vars[vid] = v
             if kind == 3:
