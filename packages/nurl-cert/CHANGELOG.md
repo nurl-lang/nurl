@@ -27,6 +27,7 @@
 
 ### Fixed
 
+- **A copy made on a condition may stop the program** (AGORA-1485). An owner that no journal entry covers was not reported where `@__nurl_cloneif_T` copies under it with an element cloner that runs code; a plain `@__nurl_clone_T` was.
 - **Where Lean is not installed, the message says so and names what to install** (AGORA-1388). It was `could not start lake: ProcessNotFound`.
 - **The built-in table of runtime functions that may stop knows four more** (AGORA-1589): `nurl_rand_id`, `nurl_local_key`, `nurl_pthread_create_owned`, which runs the copy hooks of what a thread begins with, and `nurl_runtime_shutdown`, which may run destructors.
 - **Soundness: a function that takes a parameter over without the word `sink` says so in its stub** (AGORA-1830). `serve` hands its `Vec` to a thread in a closure, and releases it; the core IR did not say so, `serve` was assumed to only read it, and a program that read the `Vec` after the call got a certificate, conditional on a premise that `serve` does not meet. `nurlc` refuses such a program. The same held of a function that changes, through what it is lent, something the compiler's older analysis does not follow, and of one whose result views a parameter in a way it does not name (a closure over an option's payload, handed back): such a function is not assumed. A core IR of a format before 5, an older `nurlc`'s, is refused. **Certificates made before this that name an assumed function should be made again.**
