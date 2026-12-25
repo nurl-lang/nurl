@@ -30,24 +30,24 @@ $ `stdlib/core/vec.nu`
 
 @ out_of_a_join sink H a b c → i {
     : ~ i r 0
-    {
+    ? > ( nurl_argc ) 0 {
         : ~ H z ? c a ( mk 2 )
         = r ( see z )
         = z ( mk 7 )
         = r + * 10 r ( see z )
-    }
+    } {}
     ^ + * 10 r ( see a )
 }
 
 @ out_of_a_blocks_call G a b c → i {
     : ~ i r 0
-    {
+    ? > ( nurl_argc ) 0 {
         : ~ G z ( mkg 7 )
         = z { ( pick c a ) }
         = r ( seeg z )
         = z ( mkg 8 )
         = r + * 10 r ( seeg z )
-    }
+    } {}
     ^ + * 10 r ( seeg a )
 }
 

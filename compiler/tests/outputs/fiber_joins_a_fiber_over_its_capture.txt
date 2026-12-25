@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+finish 21
+-21
+finish 21
+-21
+21
