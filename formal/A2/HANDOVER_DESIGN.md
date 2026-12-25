@@ -36,6 +36,22 @@ pairs in the calculus: `= . o f n`, `= . . o f g n`.
   names is as it was;
 - `part_read_on`: a field of a field, in a struct that holds a view.
 
+`A2/CondOver.lean` does it on some runs only: `? e { = x n }`, and
+`= x ( f … x … )`, where nurlc asks whether the call handed `x`'s own value back
+and hands the old one over only where it did not. In the calculus `e` is that
+question and `n` the call's value, a binding of its own.
+
+- `condOver_typed`: the condition is typed, `x` and each reader are live after
+  it, and a binding that depends on none of the names is as it was. A reader
+  reads the owner or the cell, and depends on both;
+- it rests on `A2/Join.lean`: any two arms' contexts have a join both weaken to
+  (`joinCtx_weaker`), if they agree on what no arm may change (`Arms`). A
+  binding that is live after both arms is live in it (`joinCtx_live`); only one
+  that names a closure's binding may end there;
+- it asks a context with no borrowed parameter, no `inout` parameter of a
+  narrower bound and no destructor's binding (`PlainOK`): there `Arms` holds of
+  what any typed arms leave (`arms_of`). `cond_read_on` is a program.
+
 So `A2.memory_safe` and `A2.no_leak_end` hold of every program the rules type
 with such hand-overs in it, wherever they stand.
 
@@ -98,8 +114,9 @@ value again.
 
 ## What stays out
 
-- **`= o ( f … o … )`**, where a call may give the owner its own value back:
-  an identity test on the owner itself, not a hand-over to a borrower.
+- **A hand-over on some runs only beside a borrowed parameter** or a
+  destructor's binding: `Arms` is then to be shown of the two arms, as
+  `arms_of` shows it without.
 - **A value that views one of the names of the hand-over**, itself among them
   (a struct that views its own `String`): its views would have to move with it,
   as `letk` moves them.
