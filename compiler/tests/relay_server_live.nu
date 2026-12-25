@@ -174,6 +174,51 @@ $ `stdlib/net/relay.nu`
     ( say `gone with its groups` & ( until_clients rs 0 ) ( until_groups rs 0 ) )
 }
 
+// Six clients in two groups each; one after another leaves the first, not in
+// the order they came. Who is still in it hears the next frame, and who has
+// left does not.
+@ leavers RelayServer rs → v {
+    : i port ( relay_server_port rs )
+    : ( Vec u ) g ( bytes_from_str `first` )
+    : ( Vec u ) h ( bytes_from_str `second` )
+    : ( Vec RelayClient ) all ( vec_new [RelayClient] )
+    : ~ i i 0
+    ~ < i 6 {
+        : RelayClient c ( join_as port ( key + 1 * 30 i ) )
+        ? == 0 & i 1 { ( sent ( relay_group_join c h ) ) } {}
+        ( sent ( relay_group_join c g ) )
+        ? != 0 & i 1 { ( sent ( relay_group_join c h ) ) } {}
+        // (a frame to itself after the joins: they are done)
+        ( sent ( relay_send c ( key + 1 * 30 i ) ( bytes_from_str `in` ) ) )
+        ( show `joined` ( next c ) )
+        ( vec_push [RelayClient] all c )
+        = i + i 1
+    }
+    : ( Vec i ) order ( vec_new [i] )
+    ( vec_push [i] order 2 ) ( vec_push [i] order 0 ) ( vec_push [i] order 5 ) ( vec_push [i] order 3 )
+    ~ who order {
+        : RelayClient c ( vec_at [RelayClient] all who )
+        ( sent ( relay_group_leave c g ) )
+        // The one that left sends to both groups, then to everybody alone.
+        ( sent ( relay_broadcast c g ( bytes_from_str `g` ) ) )
+        ( sent ( relay_broadcast c h ( bytes_from_str `h` ) ) )
+        ( number `left` who )
+        = i 0
+        ~ < i 6 {
+            ( sent ( relay_send c ( key + 1 * 30 i ) ( bytes_from_str `.` ) ) )
+            : String heard ( string_new )
+            : ~ b more T
+            ~ more { : String one ( next ( vec_at [RelayClient] all i ) ) ( string_append heard one ) = more ! ( string_eq one ( string_from `.` ) ) }
+            ( nurl_print `  ` )
+            ( nurl_print ( string_data heard ) )
+            = i + i 1
+        }
+        ( nurl_print `\n` )
+    }
+    ~ c all { ( relay_close c ) }
+    ( say `all gone, groups too` & ( until_clients rs 0 ) ( until_groups rs 0 ) )
+}
+
 // 40 frames of 4 MiB to a peer that reads none: more than its queue takes.
 // What it reads afterwards is whole frames, and fewer.
 @ flood RelayServer rs → v {
@@ -212,6 +257,7 @@ $ `stdlib/net/relay.nu`
                 T th → {
                     ( clients rs )
                     ( limits rs )
+                    ( leavers rs )
                     ( flood rs )
                     ( relay_server_stop rs )
                     ( thread_join th )

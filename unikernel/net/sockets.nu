@@ -566,16 +566,27 @@ unsafe @ __waiter_del i slot → v {
 // a shutdown — and asks only the waiters of the sockets that it touched
 // (sock_next_stirred). Unparking a coroutine that is not parked is banked
 // as a permit by the runtime, so waking one that is mid-check is harmless.
+// Of the coroutines that wait to accept on one listener, as many as there
+// are connections for (AGORA-1733), the driving one among them; all of them
+// when it is shut.
 unsafe @ __wake_ready → v {
     : *Shim sh ( __shim )
     : i me ( nurl_fiber_current )
     : ~ i fd ( sock_next_stirred . sh st )
     ~ >= fd 0 {
         : ~ i k ? < fd ( vec_len [i] . sh w_first ) ( vec_at [i] . sh w_first fd ) -1
+        // (0 connections and yet ready: shut, and nobody is counted)
+        : i waiting ? < k 0 0 ( sock_accepts_waiting . sh st fd )
+        : ~ i left ? > waiting 0 waiting -1
         ~ >= k 0 {
             : Waiter w ( vec_at [Waiter] . sh waiters k )
-            ? && != . w coro me ( __ready fd . w wr ) {
-                ? != . w adm 0 { ( nurl_bare_unpark_admit . w coro ) } { : i _w ( nurl_fiber_unpark . w coro ) }
+            ? ( __ready fd . w wr ) {
+                ? == . w adm 0 { ? != . w coro me { : i _w ( nurl_fiber_unpark . w coro ) } {} } {
+                    ? != left 0 {
+                        = left - left 1
+                        ? != . w coro me { ( nurl_bare_unpark_admit . w coro ) } {}
+                    } {}
+                }
             } {}
             = k . w next
         }

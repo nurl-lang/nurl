@@ -1,0 +1,8 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+searches: 48000
+with a match: 32233
+told apart: 0
+a table that fills up: ok

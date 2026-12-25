@@ -83,6 +83,8 @@ $ `vec.nu`
     ( Vec i ) whint  // per web: a web whose register it would like
     ( Vec i ) wsens  // per web: 1 when some consumer reads bits 32..63 (an i32 def must sign-extend)
     ( Vec i ) cxb  // per record: 1 when a web in rcx is live across it (a borrower parks rcx)
+    ( Vec i ) ctxd  // per record: 1 for a call in front of which rdi may hold something else than the context (ra_ctx)
+    ( Vec i ) ctxe  // per successor-list entry: 1 when the context goes back into rdi on that edge
     ( Vec i ) wzx  // per web: 1 when every value it holds has bits 32..63 clear (an address can index as it stands)
     ( Vec i ) cs_off  // direct call sites: the rel32's buffer offset …
     ( Vec i ) cs_fx  // … the callee …
@@ -267,6 +269,9 @@ $ `vec.nu`
 @ rjl_mem → i { ^ 32 }
 
 @ rjl_imm → i { ^ 33 }
+
+// the saved context, [rsp]: the source of an edge's copy into rdi (ra_ctx)
+@ rjl_ctx → i { ^ 34 }
 
 @ rj_isg i l → b { ^ & >= l 0 < l 16 }
 
@@ -1635,7 +1640,7 @@ $ `vec.nu`
     ? == k 8 { ^ 14 } {}
     ? == k 9 { ^ 15 } {}
     ? == k 10 { ^ 5 } {}  // rbp
-    ^ 7  // rdi (the context: saved at entry, reloaded before calls)
+    ^ 7  // rdi (the context: saved at entry, reloaded before calls: ra_ctx)
 }
 
 @ rj_calleesaved i l → b { ^ | | == l 5 == l 12 | | == l 13 == l 14 == l 15 }
@@ -1990,6 +1995,7 @@ $ `vec.nu`
 // a whole-value copy between two operand places (dl/ds ← sl/ss); under
 // rjs_keep the flags survive it
 @ rj_move inout Rj c i dl i ds i sl i ss → v {
+    ? == sl ( rjl_ctx ) { ( rj_restore_ctx c ) ^ v } {}
     ? == dl sl { ? | ( rj_isg dl ) ( rj_isx dl ) { ^ v } {} ? & == dl ( rjl_mem ) == ds ss { ^ v } {} } {}
     ? ( rj_isg dl ) { ( rj_ldg c dl sl ss ( rj_get c ( rjs_keep ) ) ) ^ v } {}
     ? ( rj_isx dl ) { ( rj_ldx c - dl 16 sl ss ) ^ v } {}
@@ -3421,6 +3427,9 @@ $ `vec.nu`
     ? ( rj_uses c 7 ) { ( rj_b c 72 ) ( rj_b c 139 ) ( rj_b c 60 ) ( rj_b c 36 ) } {}  // mov rdi,[rsp]
 }
 
+// … in front of call record r, when it may hold something else (ra_ctx)
+@ rj_ctx_for inout Rj c i r → v { ? != 0 ( vec_at [i] . c ctxd r ) { ( rj_restore_ctx c ) } {} }
+
 // r9 back to the globals base after something may have clobbered it
 @ rj_reglob inout Rj c → v {
     ? == 1 ( rj_get c ( rjs_glob ) ) { ( rj_b c 76 ) ( rj_b c 139 ) ( rj_b c 79 ) ( rj_b c 24 ) } {}  // mov r9,[rdi+24]
@@ -3523,7 +3532,7 @@ $ `vec.nu`
     }
     ? >= oi 0 { ( vec_push [i] dl 1 ) ( vec_push [i] ds -3 ) ( vec_push [i] sl ( rj_uloc c oi ) ) ( vec_push [i] ss ( rj_us c oi ) ) } {}
     ( rj_pmove c dl ds sl ss )
-    ( rj_restore_ctx c )
+    ( rj_ctx_for c r )
 }
 
 @ rj_e_call inout Rj c i r → v {
@@ -4875,7 +4884,8 @@ $ `vec.nu`
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
-        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vx_new 0 1 14 15 )
+        ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] ) ( vec_new [i] )
+        ( vec_new [i] ) ( vec_new [i] ) ( vx_new 0 1 14 15 )
     }
 }
 
@@ -4892,6 +4902,7 @@ $ `vec.nu`
     ( vec_clear [i] . c uf ) ( vec_clear [i] . c nslot ) ( vec_clear [i] . c entw ) ( vec_clear [i] . c wslot )
     ( vec_clear [i] . c wcls ) ( vec_clear [i] . c wwt ) ( vec_clear [i] . c wuse ) ( vec_clear [i] . c wloc )
     ( vec_clear [i] . c whint ) ( vec_clear [i] . c wsens ) ( vec_clear [i] . c cxb ) ( vec_clear [i] . c wzx )
+    ( vec_clear [i] . c ctxd ) ( vec_clear [i] . c ctxe )
     ( vec_clear [i] . c cs_off ) ( vec_clear [i] . c cs_fx ) ( vec_clear [i] . c cs_ab ) ( vec_clear [i] . c cs_nr )
     ( vec_clear [i] . c cs_kind ) ( vec_clear [i] . c cs_np ) ( vec_clear [i] . c ci_j ) ( vec_clear [i] . c ci_b )
     ( vec_clear [i] . c ci_r ) ( vec_clear [i] . c depth ) ( vec_clear [i] . c callr ) ( vec_clear [i] . c tgt )
@@ -5590,7 +5601,7 @@ $ `vec.nu`
         ( rj_args_home c r np ab )
         ( rj_ldg c 1 ( rj_uloc c oi ) ( rj_us c oi ) 0 )
         ( rj_mov32 c 1 1 )
-        ( rj_restore_ctx c )
+        ( rj_ctx_for c r )
         ( rj_e_viatable c r )
     }
     = k 0

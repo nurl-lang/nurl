@@ -465,7 +465,8 @@ unsafe @ _Module_ptr Module h → *ModuleImpl { ^ ( arc_ptr [ModuleImpl] . h a )
         ? | < flag 0 > flag 2 { ( __mod_err m `malformed data segment kind` ) } {}
         ? == flag 2 { ? != 0 ( wc_u32 c ) { ( __mod_err m `unknown memory` ) } {} } {}  // explicit memidx
         ? & != flag 1 == 0 . m has_mem { ( __mod_err m `unknown memory` ) } {}
-        : i offset ? != flag 1 ( __const_expr c m 127 ) 0
+        // An address is unsigned: past 2 GiB the i32 that spells it is negative.
+        : i offset ? != flag 1 & ( __const_expr c m 127 ) 4294967295 0
         : i blen ( __chk_count c m ( wc_u32 c ) `bad data segment length` )
         ? ! . m ok { ^ v } {}
         // One memcpy for the payload. `__chk_count` has already bounded

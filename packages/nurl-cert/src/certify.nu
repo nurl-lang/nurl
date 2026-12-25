@@ -328,10 +328,12 @@ open A2 C
     ^ out
 }
 
-// Does the core IR say it is of format 2 or later (`version <n>`)? Format
+// Does the core IR say it is of format 5 or later (`version <n>`)? Format
 // 2 has the `init` and `unsafe` records and seven flags on a `ty` line
 // (AGORA-1068): without the version line, an IR without them cannot be
-// told from one whose program has none.
+// told from one whose program has none. Format 5 has the ownership engine's
+// answers in its `sum` lines (AGORA-1830): in an older one a function that
+// takes a parameter over may read as one that only reads it.
 @ cert_core_version_ok s core → b {
     : ( Vec String ) ls ( nc_lines core )
     : i n ( vec_len [String] ls )
@@ -341,7 +343,7 @@ open A2 C
             T l → {
                 ? ( string_starts_with l `version	` ) {
                     ?? ( string_to_int ( string_substr l 8 - ( string_len l ) 8 ) ) {
-                        T v → { ^ >= v 2 }
+                        T v → { ^ >= v 5 }
                         F _ → { ^ F }
                     }
                 } {}
@@ -1583,11 +1585,11 @@ open A2 C
     } {}
     : String core_path ( nc_join out `Program.core` )
     ? ! ( nc_write ( string_data core_path ) ( string_data . r1 out ) ) { ^ ( __ct_fail `cannot write Program.core` ) } {}
-    // (the core IR's format: 2 says it has every `init` and `unsafe` record
-    // and seven flags on a `ty` line; a nurlc from before, given by --nurlc,
-    // prints none of them, and a program would read as having none)
+    // (the core IR's format: 5 says that its summaries name every parameter
+    // a function takes over or changes; a nurlc from before, given by
+    // --nurlc, leaves some out, and the function would read as a reader)
     ? ! ( cert_core_version_ok ( string_data . r1 out ) ) {
-        ^ ( __ct_fail `nurlc's core IR is of a format older than 2 (no init or unsafe records, AGORA-1068): use the nurlc this nurl-cert is built with; nothing is certified` )
+        ^ ( __ct_fail `nurlc's core IR is of a format older than 5 (it leaves out parameters a function takes over, AGORA-1830): use the nurlc this nurl-cert is built with; nothing is certified` )
     } {}
     // The hashes are of the bytes the core IR was made from: nurlc prints
     // each snapshot it compiled, and certify hashes those bytes. Each file

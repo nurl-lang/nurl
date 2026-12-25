@@ -202,6 +202,11 @@ def derive(prog, fn, ws):
         for k in ks:
             if k not in syncd:
                 regions |= {(T.at(pty[k], p)[1], (), eff) for p in held[k] if p and is_shared(k, p)}
+                # (…also of one in a place that stands for all it holds)
+                fixed = set(arcs) | set(getattr(prog, "thread_share", ()))
+                regions |= {(ty, (), "drop" if eff == "realloc" else eff)
+                            for p in held[k] if p and not is_shared(k, p) and not T.owns_block(T.at(pty[k], p))
+                            for ty in T.shared_in(T.at(pty[k], p)) if ty not in fixed}
     for k in _idx(ws, "syncd", n):
         effects = {e for e in effects if e[0] != k}
         for ty in T.shared_in(pty[k]):
