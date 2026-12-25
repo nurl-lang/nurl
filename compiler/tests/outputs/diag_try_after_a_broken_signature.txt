@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_try_after_a_broken_signature.nu:5:22: error: expected '{' but found 'E'. The construct being parsed needs that token here; a missing operand earlier in the line is the usual cause, because every NURL operator has fixed arity and no closing bracket.
+compiler/tests/diag_try_after_a_broken_signature.nu:7:22: error: expected '{' but found 'E'. The construct being parsed needs that token here; a missing operand earlier in the line is the usual cause, because every NURL operator has fixed arity and no closing bracket.
 @ parse i k → !i i E {
                    ^
 error: aborting due to 1 previous error

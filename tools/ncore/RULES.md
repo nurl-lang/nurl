@@ -344,6 +344,8 @@ summarised by the same analysis, to a fixpoint over the program.
 | A by-value parameter captured by a closure that stays in the frame and hands it on (capture flag 8192) is the function's own: where the closure did not run, the function releases it at its exit, and its destructor's effects are in the summary, as a `sink` parameter's are | §2.14, §7.5 | `frame_drops`, `exit_drops` (`FX_FRAME_DROPS`, `sink_param_drops`) |
 | An element, or a part of one, is not taken out of its slot through a name of it where the zeros left there would run a destructor of the program's own: a type with a `% Drop`, a struct with a field of one, a result whose error has one. It stays a lend, as a `~` loop's element | §7.6 | `slot_no_empty`, `take_payload` (`et_slot_no_empty`) |
 | (engine only) A library function that drops or replaces elements of a container whose element type has a `% Drop` of the program's own runs that destructor on them (`vec_clear` over a `( Vec H )`) | §2.14 | `apply_call` (effects), `eng_dtor_release` |
+| A returned value may not view a `sink` parameter this function still has where it is left, in a field or an element as little as whole; nor hold its handle in the environment of a closure that was not made where it is returned, which holds the parameter as the function does | §2.1, §2.7, §7.6 | `sink_viewed` (`eng_sink_viewed`, `eng_cap_envown`) |
+| (engine only) Whether a second name may be read after its owner is given a new value is answered to code generation for each such store (`CO_HELD`): the old value goes to a name that may, and is released where none may | §7.6 | `eng_held_answer`, `__eng_answer_held` |
 
 ## Not rules of the engine
 

@@ -6752,6 +6752,45 @@ class FnCheck:
             self.store_into(st, places[a], add)
         self.inout_taken(st, takes)
 
+    def sink_viewed(self, st, av, keep):
+        """Does `av`, the returned value, hold a view of a `sink` parameter
+        this function still has where it is left, and so releases: a view into
+        it, or its handle in the environment of a closure that was not handed
+        back where it is made, which holds it as the function does?"""
+        for hp, l in av.held:
+            if l not in self.loans:
+                continue
+            (vid, path), kind = self.loans[l][0], self.loans[l][1]
+            k = self.pidx.get(vid)
+            if (k is None or k < getattr(self.fn, "ncap", 0) or k >= len(self.fn.modes) or self.fn.modes[k] != "sink"
+                    or vid == keep or st.vals.get(vid) is None or st.vals[vid].own not in ("P", "X")):
+                continue
+            # (a slice named whole hands its buffer on)
+            if kind == "view" and (path or self.fn.vars[vid].ty is None or self.fn.vars[vid].ty[0] != "slice"):
+                return True
+            ty = self.ty_of_place((vid, path))
+            if (kind == "handle" and hp and str(hp[-1]).startswith("^") and hp[-1] != "^f" and ty is not None
+                    and ty[0] not in VIEW_TYPES and ty[0] != "closure" and self.T.owning(ty)
+                    and not self.cap_envown(av, hp, vid)):
+                return True
+        return False
+
+    def cap_envown(self, av, hp, vid):
+        """Is the capture at `hp` the environment's own value, by every
+        closure of a join that captured `vid` there?"""
+        owned = False
+        for b, f in self.closures_in(av):
+            fn = self.prog.fns.get(f)
+            i = int(hp[-1][1:])
+            if b != hp[:-1] or fn is None or i >= len(fn.params):
+                continue
+            v = fn.vars[fn.params[i]]
+            if v.name == self.fn.vars[vid].name:
+                if not getattr(v, "envown", False):
+                    return False
+                owned = True
+        return owned
+
     def exit_drops(self, st, line, keep=None):
         """A function's exit releases what its frame still owns, newest
         first: the drop of a value whose destructor may read its views is a
@@ -8273,16 +8312,6 @@ class FnCheck:
                     self.asg_part.add(vid)
                 new = self.part_lent(st, vid, rv, new)
                 self.join_given(vid, rv)
-                if (new.own in ("L", "O") and v.kind != "temp" and psrc in self.join_temps - self.block_temps
-                        and v.ty is not None and self.T.owning(v.ty) and not self.T.copyable(v.ty)):
-                    # (…and the `sink` parameters that the arms name go with
-                    # it, as `= v a` moves one.  What an arm lends of another
-                    # owner is still lent: the binding owns its value on some
-                    # runs, join_lends.)
-                    went = self.sinks_go(st, new, ln)
-                    if went:
-                        left = self.without(new, went)
-                        new = AV("O", left.loans, left.alias, left.held, left.call)
                 if ijalias and new.own == "O" and not new.alias:
                     new = AV("O", new.loans, ijalias, new.held, new.call)
                 if (cur is not None and cur.own == "P" and vid in self.pidx and self.pidx[vid] < self.ncap
@@ -8867,6 +8896,8 @@ class FnCheck:
                 dk = self.exit_drops(st, ln, keep=rk)
                 if dk and (av.loans | hloans(av.held)) & dk:
                     self.err(ln, "the returned value views what a destructor run at the function's exit changes")
+                if self.sink_viewed(st, av, rk):
+                    self.err(ln, "the returned value: holds a view of a value released before it")
                 self.params_hold_dead(st, ln, dk)
             else:
                 st = self.run_defers(st, ln)
