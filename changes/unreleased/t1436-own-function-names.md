@@ -1,3 +1,0 @@
-### Security
-
-- **A program's function may have the name of one of the compiler's own** (AGORA-1436). The compiler keeps a list of its functions that hand back a fresh string, and applied it by name to every program. A safe program's own `parse_type`, `load_var`, `encode_str`, `mangle_type`, `llvm_type`, … (99 names, a file-private `__word_union` or `__kw_trim` too) that returned a literal or a borrowed string had its result freed by the caller: an invalid free, or a double free of a string another binding owned. The list now holds only for the compiler's own source file, and a program that defines a function under the name of a runtime string function (`nurl_str_cat`, `nurl_read_line`, …) gets what its own body hands back.

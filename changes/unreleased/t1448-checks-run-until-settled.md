@@ -1,3 +1,0 @@
-### Security
-
-- **The ownership check of a loop and of a recursion runs until it settles** (AGORA-1448). A round of a loop's check carries a fact one binding on, and the check stopped after 12 rounds without asking whether it had finished. A safe program whose loop hands a view along 13 bindings (`= v12 v11 … = v1 v0 = v0 @ V { ( string_data x ) }`) could read the view after `x` had grown: a use after free. The functions' summaries stopped after 64 rounds in the same way, which a recursion of 65 functions could exceed. Both now go on until a round changes nothing. The reference checker `tools/ncore/check.py` had the same bounds and changes with the compiler. No program in the tree needed more rounds than the old bounds allowed.
