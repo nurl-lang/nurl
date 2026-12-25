@@ -158,7 +158,7 @@ expect_unsupported "a program without main" "$TMP/f.core" "no main"
 # A raw string held in a struct field: in a struct the standard library
 # defines (`l` on its ty line), a pointer the library manages - refused; in
 # one of the program's own, a view of the text it was made from (AGORA-1101).
-printf 'ty\t%%S\t0\t1c-----l\tS\tA\t0\tF\t2\ta\ti64\tb\ti8*\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t%%S\nret c\nendfn\nversion\t3\n' > "$TMP/g.core"
+printf 'ty\t%%S\t0\t1c-----l\tS\tA\t0\tF\t2\ta\ti64\tb\ti8*\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t%%S\nret c\nendfn\nversion\t5\n' > "$TMP/g.core"
 expect_unsupported "a raw string in a field of a library struct" "$TMP/g.core" "a raw string held in a field of the standard library's type"
 sed 's/1c-----l/1c------/' "$TMP/g.core" > "$TMP/g2.core"
 if [ "$(tl "$TMP/g2.core")" = 0 ]; then ok "a raw string in a field of the program's own struct is a view"; else bad "a raw string in a field of the program's own struct is a view"; fi
@@ -166,7 +166,7 @@ if [ "$(tl "$TMP/g2.core")" = 0 ]; then ok "a raw string in a field of the progr
 # A struct holding a view of a temporary String, copied, read after the
 # temporary's drop (AGORA-1101; CodeRabbit on github#2572): the literal and
 # its copy view the String, and the read is refused.
-printf 'ty\t%%Tok\t2\t0-------\tTok\tA\t0\tF\t2\ttext\ti8*\tn\ti64\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t2\t1\t0\t1\t-1\t\t%%String\nv\t1\t2\t1\t0\t1\t-1\t\ti8*\nv\t2\t2\t1\t0\t1\t-1\t\t%%Tok\nv\t3\t1\t1\t0\t1\t-1\tt\t%%Tok\nscope\nlet 0 call string_from 1 c\nlet 1 call string_data 1 v0\nlet 2 agg - 2 v1 c\t%%Tok\nlet 3 use v2\ndrop 2\ndrop 1\ndrop 0\neval call nurl_println 1 v3/text\nret c\nend\nendfn\nversion\t3\n' > "$TMP/tv.core"
+printf 'ty\t%%Tok\t2\t0-------\tTok\tA\t0\tF\t2\ttext\ti8*\tn\ti64\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t2\t1\t0\t1\t-1\t\t%%String\nv\t1\t2\t1\t0\t1\t-1\t\ti8*\nv\t2\t2\t1\t0\t1\t-1\t\t%%Tok\nv\t3\t1\t1\t0\t1\t-1\tt\t%%Tok\nscope\nlet 0 call string_from 1 c\nlet 1 call string_data 1 v0\nlet 2 agg - 2 v1 c\t%%Tok\nlet 3 use v2\ndrop 2\ndrop 1\ndrop 0\neval call nurl_println 1 v3/text\nret c\nend\nendfn\nversion\t5\n' > "$TMP/tv.core"
 expect_unsupported "a struct's view of a temporary, copied, read after its drop" "$TMP/tv.core" "read after its drop"
 
 # (AGORA-1187) A closure type that hands back a raw string: its interface's
@@ -203,13 +203,13 @@ else bad "a print's bound result (exit $rc)"; grep -A2 '^def fn0' "$TMP/out" | s
   for k in 0 1 2 3 4; do printf 'let %s none\n' "$k"; done
   printf 'assign v4 use c\n'
   for k in 3 2 1 0; do for _ in $(seq 64); do printf 'assign v%s use v%s\n' "$k" "$((k + 1))"; done; done
-  printf 'eval call puts 1 v0\nret c\nend\nendfn\nversion\t2\n'; } > "$TMP/lj.core"
+  printf 'eval call puts 1 v0\nret c\nend\nendfn\nversion\t5\n'; } > "$TMP/lj.core"
 rc=$(timeout 60 "$CERT" translate "$TMP/lj.core" > "$TMP/out" 2> "$TMP/err"; echo $?)
 if [ "$rc" = 0 ] && grep -qF '(.letv 1 (.slit []) (.letv 2 (.slit []) (.letv 3 (.slit []) (.letv 4 (.slit []) (.letv 5 (.slit [])' "$TMP/out"; then ok "joins of literals nested five deep, 64 arms each: static text, in one pass a depth"
 else bad "joins of literals nested five deep (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
 
 # A core IR the reader cannot read: exit 1, no term, no `unsupported`.
-printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nlet x use c\nret c\nendfn\nversion\t2\n' > "$TMP/i.core"
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nlet x use c\nret c\nendfn\nversion\t5\n' > "$TMP/i.core"
 rc=$(tl "$TMP/i.core")
 if [ "$rc" = 1 ] && [ ! -s "$TMP/out" ] && grep -q '^nurl-cert: internal: ' "$TMP/err"; then ok "an unreadable core IR stops the translation (exit 1)"
 else bad "an unreadable core IR stops the translation (exit $rc)"; sed 's/^/        /' "$TMP/err" | head -3; fi
@@ -223,7 +223,7 @@ expect_internal() {
 }
 
 # A small program of two functions, edited below.
-printf 'fn\thelper\ti64\t1\t1\tp.nu\t0\t\nv\t0\t0\t0\t0\t1\t-1\tx\ti64\nscope\nret c\nend\nendfn\nfn\tmain\ti64\t0\t2\tp.nu\t0\t\nscope\neval call helper 1 c\nret c\nend\nendfn\nversion\t2\n' > "$TMP/s.core"
+printf 'fn\thelper\ti64\t1\t1\tp.nu\t0\t\nv\t0\t0\t0\t0\t1\t-1\tx\ti64\nscope\nret c\nend\nendfn\nfn\tmain\ti64\t0\t2\tp.nu\t0\t\nscope\neval call helper 1 c\nret c\nend\nendfn\nversion\t5\n' > "$TMP/s.core"
 rc=$(tl "$TMP/s.core"); [ "$rc" = 0 ] && ok "the small program translates" || bad "the small program translates (exit $rc)"
 sed 's/^fn\thelper\ti64\t1/fn\thelper\ti64\toops/' "$TMP/s.core" > "$TMP/n1.core"
 expect_internal "a parameter count that is not an integer" "$TMP/n1.core" "parameter count is not an integer: oops"
@@ -249,7 +249,7 @@ rc=$(tl "$TMP/n5.core")
 if [ "$rc" = 0 ] && grep -q 'params := \[(.inp, .int)\]' "$TMP/out" && ! grep -q '\.sink' "$TMP/out"; then ok "sink=2^64 marks no parameter"
 else bad "sink=2^64 marks no parameter (exit $rc)"; fi
 # Many variables: their first-seen order is found in n log n.
-{ printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\n'; seq 200000 -1 1 | awk '{print "v\t" $1 "\t2\t1\t0\t1\t-1\t\ti64"}'; printf 'scope\nret c\nend\nendfn\nversion\t2\n'; } > "$TMP/n6.core"
+{ printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\n'; seq 200000 -1 1 | awk '{print "v\t" $1 "\t2\t1\t0\t1\t-1\t\ti64"}'; printf 'scope\nret c\nend\nendfn\nversion\t5\n'; } > "$TMP/n6.core"
 rc=$(timeout 20 "$CERT" translate "$TMP/n6.core" > "$TMP/out" 2> "$TMP/err"; echo $?)
 [ "$rc" = 0 ] && ok "200000 variables in reverse order translate in time" || bad "200000 variables in reverse order translate in time (exit $rc)"
 # Intentional deviations from the retired prototype (fail closed on malformed IR):
@@ -285,7 +285,7 @@ expect_internal "a parameter count -1" "$TMP/q2.core" "malformed: an fn line's p
 sed -n 6p "$TMP/s.core" | grep -qx endfn || bad "the small program's first endfn is line 6"
 awk 'NR==6 && /^endfn$/ {next} {print}' "$TMP/s.core" > "$TMP/q3.core"
 expect_internal "an fn line while a function is open" "$TMP/q3.core" "malformed: an fn line while function helper is open"
-{ printf 'version\t2\n'; head -n -2 "$TMP/s.core"; } > "$TMP/q4.core"
+{ printf 'version\t5\n'; head -n -2 "$TMP/s.core"; } > "$TMP/q4.core"
 expect_internal "the input ending inside a function" "$TMP/q4.core" "malformed: the input ends inside function main"
 sed 's/^eval call helper 1 c$/eval call helper -1/' "$TMP/s.core" > "$TMP/q5.core"
 expect_internal "a call that counts -1 operands" "$TMP/q5.core" "malformed operands: main, statement 2: a call that counts -1 operands"
@@ -354,7 +354,7 @@ awk '/^fn\tmain\t/{m=1} m && /^eval call nurl_print 1 / && !d {print "eval call 
     "$TMP/rt.core" > "$TMP/rt2.core"
 expect_unsupported "nurl_print of two operands" "$TMP/rt2.core" "call of nurl_print, not in the program"
 # A comparison handed a number where it reads text: refused, not read as a number.
-printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nscope\nlet 0 use c\neval call nurl_str_eq 2 v0 c\nret c\nend\nendfn\nversion\t2\n' > "$TMP/rt3.core"
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nscope\nlet 0 use c\neval call nurl_str_eq 2 v0 c\nret c\nend\nendfn\nversion\t5\n' > "$TMP/rt3.core"
 expect_unsupported "nurl_str_eq of a number" "$TMP/rt3.core" "nurl_str_eq of a .int"
 # A function of the program's own named like a library call (a program that
 # does not import the library's module may define one): the translation
@@ -850,7 +850,7 @@ fi
 # 2000 unmatched closing braces, then 2000 nested pairs: the unmatched ones
 # hide no nesting after them, the depth past 32 names `%*`, and every `ty`
 # line is printed, the one no line names too (CodeRabbit on github#2741).
-python3 -c "print('ty\\t%\\t1\\t0-----\\t' + '}' * 2000 + '{' * 2000 + 'i64' + '}' * 2000 + '\\tF\\t1\\tx\\ti64\\nty\\t%Unused\\t1\\t0-----\\t\\tF\\t1\\tx\\ti64\\nfn\\tmain\\ti64\\t0\\t1\\tp.nu\\t0\\t\\nv\\t0\\t1\\t1\\t0\\t1\\t-1\\tx\\t%\\nret c\\nendfn\\nversion\\t3', end='')" > "$TMP/br.core" 2> /dev/null
+python3 -c "print('ty\\t%\\t1\\t0-----\\t' + '}' * 2000 + '{' * 2000 + 'i64' + '}' * 2000 + '\\tF\\t1\\tx\\ti64\\nty\\t%Unused\\t1\\t0-----\\t\\tF\\t1\\tx\\ti64\\nfn\\tmain\\ti64\\t0\\t1\\tp.nu\\t0\\t\\nv\\t0\\t1\\t1\\t0\\t1\\t-1\\tx\\t%\\nret c\\nendfn\\nversion\\t5', end='')" > "$TMP/br.core" 2> /dev/null
 if [ -s "$TMP/br.core" ]; then
     timeout 30 "$CERT" words "$TMP/br.core" > "$TMP/br.words" 2> "$TMP/br.err"; rc=$?
     nr=$(grep -c '^  \[' "$TMP/br.words")
@@ -863,7 +863,7 @@ else echo "  SKIP  words: deep braces (no python3 to write the line)"; fi
 # `}` closing it, so it could not recover that name from the line naming
 # it, and leaving the line out would change what the kernel reads of the
 # variable's type (CodeRabbit on github#2741).
-printf 'ty\t%%%%X{\t1\t0-----\t\tF\t1\tx\ti64\nty\t{ i1, %%%%X{ }\t1\t0-----\t\tF\t0\tV\t2\tA\t1\t%%%%Vec__i64\tB\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t{ i1, %%%%X{ }\nlet 0 agg T 1 c\nret c\nendfn\nversion\t3\n' > "$TMP/bn.core"
+printf 'ty\t%%%%X{\t1\t0-----\t\tF\t1\tx\ti64\nty\t{ i1, %%%%X{ }\t1\t0-----\t\tF\t0\tV\t2\tA\t1\t%%%%Vec__i64\tB\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\t{ i1, %%%%X{ }\nlet 0 agg T 1 c\nret c\nendfn\nversion\t5\n' > "$TMP/bn.core"
 "$CERT" words "$TMP/bn.core" > "$TMP/bn.words" 2> "$TMP/bn.err"; rc=$?
 nr=$(grep -c '^  \[' "$TMP/bn.words")
 if [ "$rc" = 0 ] && [ "$nr" = 8 ]; then ok "words: a ty line of a brace name the scan cannot read back is kept"
@@ -873,7 +873,7 @@ else bad "words: a ty line of a brace name the scan cannot read back is kept (ex
 # its name: the kernel reads a type off the last line of its name, so
 # leaving it out would read the earlier one's variants (CodeRabbit on
 # github#2741).
-printf 'ty\ti64\t1\t0-----\t\tF\t0\tV\t2\tT\t1\t%%%%Vec__i64\tF\t0\nty\ti64\t1\t0-----\t\tA\t0\tF\t0\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nlet 0 agg - 1 c\nret v0\nendfn\nversion\t3\n' > "$TMP/sd.core"
+printf 'ty\ti64\t1\t0-----\t\tF\t0\tV\t2\tT\t1\t%%%%Vec__i64\tF\t0\nty\ti64\t1\t0-----\t\tA\t0\tF\t0\tV\t0\nfn\tmain\ti64\t0\t1\tp.nu\t0\t\nv\t0\t1\t1\t0\t1\t-1\tx\ti64\nlet 0 agg - 1 c\nret v0\nendfn\nversion\t5\n' > "$TMP/sd.core"
 "$CERT" words "$TMP/sd.core" > "$TMP/sd.words" 2> "$TMP/sd.err"; rc=$?
 nr=$(grep -c '^  \[' "$TMP/sd.words")
 if [ "$rc" = 0 ] && [ "$nr" = 8 ]; then ok "words: a plain scalar's ty line after another ty line of its name is kept"
@@ -885,8 +885,8 @@ else bad "words: a plain scalar's ty line after another ty line of its name is k
 # leaves out a library function that calls the program), and a
 # `sum\tcall\tL` of the program's own function makes `L` called, so its
 # records and `call` statements are printed (CodeRabbit on github#2741).
-printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\neval call L 0\nret c\nendfn\nfn\tL\ti64\t0\t1\tstdlib/x.nu\t0\t\nsum\tcall\tmain\nret c\nendfn\nversion\t3\n' > "$TMP/hc1.core"
-printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nsum\tcall\tL\nret c\nendfn\nfn\tL\ti64\t0\t1\tstdlib/x.nu\t0\t\neval call foo 0\nret c\nendfn\nversion\t3\n' > "$TMP/hc2.core"
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\neval call L 0\nret c\nendfn\nfn\tL\ti64\t0\t1\tstdlib/x.nu\t0\t\nsum\tcall\tmain\nret c\nendfn\nversion\t5\n' > "$TMP/hc1.core"
+printf 'fn\tmain\ti64\t0\t1\tp.nu\t0\t\nsum\tcall\tL\nret c\nendfn\nfn\tL\ti64\t0\t1\tstdlib/x.nu\t0\t\neval call foo 0\nret c\nendfn\nversion\t5\n' > "$TMP/hc2.core"
 for k in hc1 hc2; do
     "$CERT" words "$TMP/$k.core" > "$TMP/$k.words" 2> "$TMP/$k.err"; rc=$?
     nr=$(grep -c '^  \[' "$TMP/$k.words")
