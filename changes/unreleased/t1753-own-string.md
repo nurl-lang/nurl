@@ -5,7 +5,7 @@
   option, an enum, a Vec or a closure it was released as the library's handle,
   which read the program's memory as a control block, or did not compile.
 
-### Breaking
+### Changed
 
 - **A number becomes no struct in safe code** (AGORA-1796). `: Foo x 12345` for
   a `Foo` of one pointer field was accepted, and the number became the pointer.
