@@ -6,6 +6,7 @@
 // packages/otel/tests/test_otel.py.
 
 $ `stdlib/core/string.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/async.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/trace.nu`
@@ -70,13 +71,12 @@ $ `stdlib/std/trace.nu`
 }
 
 @ install i root → i {
-    ^ ( trace_install @ TraceSdk {
-        root TRACE_SAMPLE_ALL TRACE_SAMPLE_NONE TRACE_SAMPLE_ALL TRACE_SAMPLE_NONE
-        @ ?( @ TraceSampleAnswer TraceSampleAsk ) { F }
-        @ TraceLimits { 4 8 2 1 1 1 }
-        @ ?( @ v TraceSpanRef SpanContext ) { F }
-        \ inout TraceSpanData d → v { ( note d ) }
-    } )
+    : ~ TraceSdk sdk ( trace_sdk \ inout TraceSpanData d → v { ( note d ) } )
+    = . sdk root root
+    = . sdk remote_unsampled TRACE_SAMPLE_NONE
+    = . sdk local_unsampled TRACE_SAMPLE_NONE
+    = . sdk limits @ TraceLimits { 4 8 2 1 1 1 }
+    ^ ( trace_install sdk )
 }
 
 @ told s what → v {
@@ -197,18 +197,14 @@ $ `stdlib/std/trace.nu`
     }
     ( told `callers` )
     // A sampler of the program's is asked about each span, and may add to it.
-    : i _asks ( trace_install @ TraceSdk {
-        TRACE_SAMPLE_NONE TRACE_SAMPLE_NONE TRACE_SAMPLE_NONE TRACE_SAMPLE_NONE TRACE_SAMPLE_NONE
-        @ ?( @ TraceSampleAnswer TraceSampleAsk ) { T \ TraceSampleAsk a → TraceSampleAnswer {
-                : b keep != 0 ( nurl_str_starts . a name `keep` )
-                : ~ OtelAttrs add ( otel_attrs )
-                ( otel_attr_str add `sampler.rule` `by name` )
-                ^ @ TraceSampleAnswer { keep keep ( tracestate_put ( tracestate_none ) `rule` `1` ) add }
-            } }
-        ( trace_default_limits )
-        @ ?( @ v TraceSpanRef SpanContext ) { F }
-        \ inout TraceSpanData d → v { ( note d ) }
-    } )
+    : ~ TraceSdk asks ( trace_sdk \ inout TraceSpanData d → v { ( note d ) } )
+    = . asks sampler @ ?( Arc ( @ TraceSampleAnswer TraceSampleAsk ) ) { T ( arc_new [( @ TraceSampleAnswer TraceSampleAsk )] \ TraceSampleAsk a → TraceSampleAnswer {
+            : b keep != 0 ( nurl_str_starts . a name `keep` )
+            : ~ OtelAttrs add ( otel_attrs )
+            ( otel_attr_str add `sampler.rule` `by name` )
+            ^ @ TraceSampleAnswer { keep keep ( tracestate_put ( tracestate_none ) `rule` `1` ) add }
+        } ) }
+    : i _asks ( trace_install asks )
     {
         : TraceSpan _a ( trace_span `keep this` )
         ( yes `its tracestate:` != 0 ( nurl_str_eq ( tracestate_text . ( trace_current ) state ) `rule=1` ) )

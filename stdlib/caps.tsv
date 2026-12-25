@@ -138,6 +138,9 @@ nurl_atomic_i64_inc_if_live	thread	starts, joins, schedules or synchronises thre
 nurl_atomic_i64_load	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_atomic_i64_store	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_atomic_i64_store_release	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_atomic_f64_add	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_atomic_f64_max	thread	starts, joins, schedules or synchronises threads and fibers
+nurl_atomic_f64_min	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_thread_ordinal	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_atomic_i64_swap	thread	starts, joins, schedules or synchronises threads and fibers
 nurl_available_parallelism	sys.info	reads facts about the host, the user or other processes

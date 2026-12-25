@@ -2526,7 +2526,7 @@ class FnCheck:
                     # (a literal has no flag for one field: it would own on
                     # every run what a call lent it on some, AGORA-1774)
                     if self.join_lends(st, b) or (not getattr(self.fn.vars[vid], "agglend", False)
-                                                  and self.own_on_some_runs(cur, self.fn.vars[b].ty)):
+                                                  and self.own_on_some_runs(cur, self.fn.vars[b].ty, into_literal=True)):
                         self.err(line, f"{self.vname(b)} borrows its value on some paths, and it cannot be copied")
                     self.owners_given(st, b, line)
                     cur = st.vals[b]
@@ -4781,12 +4781,16 @@ class FnCheck:
             return False
         return any(self.slot_no_empty(p, seen | {ty}) for _, p in self.dtor_parts(ty))
 
-    def own_on_some_runs(self, av, ty):
+    def own_on_some_runs(self, av, ty, into_literal=False):
         """Is `av`, of a type `ty` with no copy, what a call lends on some runs
-        and makes on the others?"""
+        and makes on the others?  (`into_literal`: a literal takes it.  An option
+        or a result that is lent out of a local whole brings the local's value
+        along then, told apart by its buffer.)"""
+        wrap = into_literal and ty is not None and ty[0] in ("opt", "res")
         return (av.own == "O" and bool(av.loans) and ty is not None and ty[0] not in VIEW_TYPES
                 and self.T.owns_handle(ty) and not self.T.copyable(ty)
-                and any(l in self.loans and self.loans[l][1] == "handle" and (
+                and any(l in self.loans and self.loans[l][1] == "handle"
+                        and not (wrap and not self.loans[l][0][1] and self.fn.vars[self.loans[l][0][0]].kind == "local") and (
                     av.call or (isinstance(l[0], tuple) and len(l[0]) == 3 and l[0][1] == "l")) for l in av.loans))
 
     def runs_lent(self, st, places):

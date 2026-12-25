@@ -24079,11 +24079,27 @@ unsafe @ eng_byte s w i k → i {
     ^ out
 }
 
-// …of a type that has no copy to stand in for it on the runs it is lent.
+// …of a type that has no copy to stand in for it on the runs it is lent, and put
+// into a literal.
 @ eng_own_on_some_runs i st i vid → b {
     : i ty ( fv_ty vid )
     ? || || || == ty ET_NONE ( et_is_view ty ) ! ( et_owns_handle ty ) ( et_copyable ty ) { ^ F } {}
-    ^ != 0 ( eng_call_runs ( st_av st vid ) vid )
+    ^ != 0 ( eng_runs_kept ( eng_call_runs ( st_av st vid ) vid ) ty )
+}
+
+// Those of `runs` whose lender keeps the value where a literal takes it. An option
+// or a result (`ty`) that is lent out of a local whole brings the local's value
+// along on those runs, told apart by its buffer.
+@ eng_runs_kept i runs i ty → i {
+    ? && != ( et_kind ty ) EK_OPT != ( et_kind ty ) EK_RES { ^ runs } {}
+    : ~ i out 0
+    : ~ i k 0
+    ~ < k ( sq_len runs ) {
+        : i pl ( el_place ( sq_at runs k ) )
+        ? ! && == ( pl_path pl ) 0 == ( fv_kind ( pl_var pl ) ) VK_LOCAL { = out ( sq_add out ( sq_at runs k ) ) } {}
+        = k + k 1
+    }
+    ^ out
 }
 
 // What the parts `al` (places) of owners are lent on some runs: a part of a
@@ -50035,7 +50051,11 @@ unsafe @ bck_check_lit_moves i lex i line i col s what s tab i scmask s moved s 
                     // drops its own value - handed over too, the original
                     // was released by no one, as #824 found for a literal;
                     // agora #840.)
-                    ? | | __byid & positional ( __src_keeps syms uptr asrc ) & ( seq __usb `1` ) ( __clone_supported at syms ) {} { ( mem_cursor_src_goes syms cg uptr asrc __own0 ? positional __givers `` sflag ) } } }
+                    // (…but one that `__givers` names gives up what the cursor
+                    // holds of it, though the cursor may be a part of it by what
+                    // the call says: no copy is made where it does,
+                    // mem_lent_cond. Not where that goes by a call's own bit.)
+                    ? | | __byid & positional | ( __lent_by_bit syms uptr ) & ! ( str_contains_word __givers asrc ) ( __part_src syms uptr asrc ) & ( seq __usb `1` ) ( __clone_supported at syms ) {} { ( mem_cursor_src_goes syms cg uptr asrc __own0 ? positional __givers `` sflag ) } } }
         } {}
     } {}
 }
@@ -55652,13 +55672,14 @@ unsafe @ gen_call_body i lex i syms i cg → s {
 }
 
 // May an arm's bindings end with it, for all that the type `ty` of its value
-// says? Of a type that holds no address, yes; in safe code of a struct, a
-// closure or a slice that may hold one too: the ownership engine ends the
+// says? Of a type that holds no address, yes; in safe code of a struct or
+// a closure that may hold one too: the ownership engine ends the
 // arm's bindings with the arm, and refuses a value that views one of them or
-// captured it by pointer (AGORA-1727).
+// captured it by pointer (AGORA-1727). Not a slice that owns its buffer: whose
+// that is, is told by the bindings of it, not by the arm's bit.
 @ __arm_ends_its_own s ty → b {
     ? ( __ty_no_address ty 0 ) { ^ T } {}
-    ^ && ! ( bck_unsafe_ctx ) == 0 ( nurl_str_ends ( nurl_llty ty ) `*` )
+    ^ && && ! ( bck_unsafe_ctx ) ! ( __owned_slice_ty ty ) == 0 ( nurl_str_ends ( nurl_llty ty ) `*` )
 }
 
 // Whether an arm's value of type `ty` is copied where it is lent and may be
@@ -124444,7 +124465,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
         // and a Channel's value Send, an Arc's payload Sync. Asked here, at
         // the module's end, where every marker and every struct is known.
         ? ( __init_global_ty_std ll ) {} {
-            ( die_file_rec ( nurl_sym_get2 g_root_syms g `__initglobal_at` ) ( nurl_str_cat4 `the global '` g `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond or Semaphore, the standard library's — and '` ( nurl_str_cat ( __zty_show ll ) `' is this program's own type of that name. Keep changing state in a Locked.` ) ) )
+            ( die_file_rec ( nurl_sym_get2 g_root_syms g `__initglobal_at` ) ( nurl_str_cat4 `the global '` g `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond, Semaphore or Metric, the standard library's — and '` ( nurl_str_cat ( __zty_show ll ) `' is this program's own type of that name. Keep changing state in a Locked.` ) ) )
         } {}
         : s nosync ( __thr_check g_root_syms ll 1 )
         ? != 0 ( nurl_str_len nosync ) {
@@ -124464,7 +124485,7 @@ unsafe @ __note_ioh_params i syms s fname → v {
 // (emit_global_inits).
 @ __init_global_ty_ok s lt → b {
     ? | | | != 0 ( nurl_str_starts lt `%Locked__` ) != 0 ( nurl_str_starts lt `%Arc__` ) != 0 ( nurl_str_starts lt `%Channel__` ) != 0 ( nurl_str_starts lt `%FiberLocal__` ) { ^ T } {}
-    ^ ( str_contains_word `%Mutex %Cond %Semaphore` lt )
+    ^ ( str_contains_word `%Mutex %Cond %Semaphore %Metric` lt )
 }
 
 @ emit_main_wrapper s ret_ty → v {
@@ -125278,7 +125299,7 @@ unsafe @ gen_const_decl s ty_tok b is_mutable i lex i syms i ty_line i ty_col �
             : s __gi_call ? ( priv_is_private __gi_fn ) ( priv_mangle_for __gi_fn ( priv_file_id ) ) __gi_fn
             : s __gi_ll ( nurl_llty lt )
             ? ( __init_global_ty_ok __gi_ll ) {} {
-                ( die lex ( nurl_str_cat3 `the global '` cname ( nurl_str_cat3 `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond or Semaphore — not '` ( __zty_show __gi_ll ) `'. Keep changing state in a Locked.` ) ) )
+                ( die lex ( nurl_str_cat3 `the global '` cname ( nurl_str_cat3 `' is set at start, so every thread reads it: its type must synchronise itself — ( Locked T ), ( Arc T ), ( Channel T ), ( FiberLocal T ), Mutex, Cond, Semaphore or Metric — not '` ( __zty_show __gi_ll ) `'. Keep changing state in a Locked.` ) ) )
             }
             ( nurl_print `@` ) ( nurl_print cname ) ( nurl_print ` = global ` ) ( nurl_print __gi_ll ) ( nurl_print ` zeroinitializer\n\n` )
             ( nurl_sym_def syms cname lt )
@@ -137141,8 +137162,10 @@ unsafe @ __jpb_note i cg s up s bit → v {
         // own.)
         ? & & & & != 0 ( nurl_str_len up ) == jdepth 0 == 0 g_bck_closure_depth != 0 ( nurl_sym_len2 syms up `__alias` ) ( __alias_borrowed_params_only syms up ) {
             // (…and one it takes over on another path moves out, where the
-            // cursor holds it: `? z { ( eat p ) … } {} : T b p  ^ ? c b y`.)
-            : s aid ? ( __alias_param_reg syms up ) ( __own_by_identity syms cg up T -1 ) ``
+            // cursor holds it: `? z { ( eat p ) … } {} : T b p  ^ ? c b y`.
+            // Handed back, that is: bound, `: T r ? c b y`, it is lent, and
+            // what takes `r` over is given a copy.)
+            : s aid ? && == 0 g_jpb_on ( __alias_param_reg syms up ) ( __own_by_identity syms cg up T -1 ) ``
             : s pr ? != 0 ( nurl_str_len aid ) aid ( mem_udrop_flag_get syms cg up )
             ? != 0 ( nurl_str_len aid ) {
                 : ~ s pal ( nurl_sym_get2 syms up `__alias` )
@@ -137154,6 +137177,12 @@ unsafe @ __jpb_note i cg s up s bit → v {
             ( mem_udrop_flag_set syms cg up `0` )
             ^ pr
         } {}
+        // (…and so is a parameter by its own name, `: T r ? c p y`, unless it is
+        // a `sink`: it may be read after `r` is given away. The answer is a
+        // register, as any arm's that depends on the run: by a plain `false`, `r`
+        // would be a borrow for certain, and copied into a literal handed back,
+        // which lends it.)
+        ? && && != 0 g_jpb_on == jdepth 0 && && != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__pname` ) ! ( __param_owned_slot syms up ) { ^ ( __and_i1 cg ( mem_udrop_flag_get syms cg up ) ( nurl_str_cat `false` `` ) ) } {}
         ? & != 0 ( nurl_str_len up ) | > ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) hjd ( __param_owned_slot syms up ) {
             // (A binding whose flag is a call's own answer hands over what
             // it holds by identity, __own_by_identity: a source of its own
