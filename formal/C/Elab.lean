@@ -1,6 +1,8 @@
 module
 
 public import C.A2Prog
+public import C.Names
+public import C.Fast
 
 @[expose] public section
 
@@ -64,7 +66,7 @@ instance : @LawfulBEq Nat natBeq where
     proposition's `decide`): the kernel takes it in one step where `ite`
     asks the condition's `Decidable` instance first. -/
 scoped macro_rules
-  | `(if $c then $t else $e) => `(bif $c then $t else $e)
+  | `(if $c then $t else $e) => `(Bool.casesOn (motive := fun _ => _) $c $e $t)
 
 /-- The bytes of a word number, first to last: the remainders by 256 until
     the leading 1 is left (fuel: the number itself, more than its bytes).
@@ -82,15 +84,15 @@ def wordOf (n : Nat) : List Nat := wordGo n n
 /-- A text's UTF-8 bytes, as numbers: for the texts written here (each
     keyword is written as its bytes and checked against its text), and the
     witnesses' IRs, which are written as text (`encIR`, `strs`). -/
-def bytesOf (w : String) : List Nat := w.toByteArray.data.toList.map UInt8.toNat
+def bytesOf (w : String) : List Nat := w.toByteArray.data.toList.mapK UInt8.toNat
 
 /-- A word's number, as `nurl-cert words` prints it (`0x1`, then the bytes
     last to first). -/
-def encB (bs : List Nat) : Nat := bs.foldr (fun b acc => acc * 256 + b) 1
+def encB (bs : List Nat) : Nat := bs.foldrK (fun b acc => acc * 256 + b) 1
 
 /-- Witnesses' IRs, written as text, as numbers (`encIR`, `strs`). -/
 def enc (w : String) : Nat := encB (bytesOf w)
-def encIR (l : List (List String)) : IR := l.map (·.map enc)
+def encIR (l : List (List String)) : IR := l.mapK (·.mapK enc)
 def strs (l : List (List String)) : Lines := encIR l
 
 /-- Reading a word back gives its bytes: `wordOf` inverts the printer's
@@ -101,7 +103,7 @@ theorem wordGo_encB (bs : List Nat) (f : Nat) (hb : ∀ b ∈ bs, b < 256) (hf :
   | nil =>
     cases f with
     | zero => simp at hf
-    | succ f => simp [wordGo, encB]
+    | succ f => simp [wordGo, encB, List.foldrK_eq]
   | cons b bs ih =>
     cases f with
     | zero => simp at hf
@@ -111,8 +113,8 @@ theorem wordGo_encB (bs : List Nat) (f : Nat) (hb : ∀ b ∈ bs, b < 256) (hf :
       have hge : 1 ≤ encB bs := by
         clear ih hr hb hf
         induction bs with
-        | nil => simp [encB]
-        | cons c cs ihc => simp only [encB, List.foldr] at ihc ⊢; omega
+        | nil => simp [encB, List.foldrK_eq]
+        | cons c cs ihc => simp only [encB, List.foldrK_eq, List.foldr] at ihc ⊢; omega
       have he : encB (b :: bs) = encB bs * 256 + b := rfl
       have hn : ¬ encB (b :: bs) < 256 := by rw [he]; omega
       simp only [wordGo, hn, decide_false, cond_false]
@@ -124,8 +126,8 @@ theorem wordOf_encB (bs : List Nat) (hb : ∀ b ∈ bs, b < 256) : wordOf (encB 
   have hlen : bs.length < encB bs := by
     clear hb
     induction bs with
-    | nil => simp [encB]
-    | cons c cs ih => simp only [encB, List.foldr, List.length_cons] at ih ⊢; omega
+    | nil => simp [encB, List.foldrK_eq]
+    | cons c cs ih => simp only [encB, List.foldrK_eq, List.foldr, List.length_cons] at ih ⊢; omega
   simpa [wordOf] using wordGo_encB bs (encB bs) hb hlen
 
 example : wordOf 0x16e66 = bytesOf "fn" ∧ wordOf 0x1 = [] ∧ encB (bytesOf "fn") = 0x16e66 ∧
@@ -304,7 +306,7 @@ deriving DecidableEq, Repr
 /-- The table of variables gathered last to first: the first of an id's
     records is set last, so it is the one kept. -/
 def VTab.of (vs : List VRec) : VTab :=
-  ⟨vs, vs.foldr (fun x t => VTrie.set 64 t x.1 x) .nil⟩
+  ⟨vs, vs.foldrK (fun x t => VTrie.set 64 t x.1 x) .nil⟩
 
 /-- No variables. -/
 def VTab.nil : VTab := ⟨[], .nil⟩
@@ -412,7 +414,7 @@ example : (0x130 : W) = enc "0" := by decide +kernel
 def fnUnsafe (flags : W) : Option Bool :=
   match Nat.beq flags 0x130 with
   | true => some false      -- the flags `0`, nearly every function's: one comparison
-  | false => (natOf flags).map (· % 2 == 1)
+  | false => (natOf flags).mapK (· % 2 == 1)
 
 /-- No function of the program's own from index `i` on is `unsafe`, but the
     assumed ones (`A`); and each one's flags are a number. -/
@@ -421,7 +423,7 @@ def unsafeOk : Nat → List CoreFn → List Nat → Bool
   | i, f :: fs, A =>
     match fnUnsafe f.flags with
     | some false => unsafeOk (i + 1) fs A
-    | some true => A.contains i && unsafeOk (i + 1) fs A
+    | some true => A.containsK i && unsafeOk (i + 1) fs A
     | none => false
 
 /-- What `readFns` hands a line: itself, for the lines after it. -/
@@ -452,7 +454,7 @@ def readIn (r : RF) (l : List W) (h : CoreFn) (vs : List (Nat × Nat × Nat × W
   match l with
   | w :: _ =>
     if w == kEndfn then
-      r none [] [] ({ h with vars := vs.reverse, body := body.reverse, rvars := VTab.of vs } :: acc)
+      r none [] [] ({ h with vars := vs.reverseK, body := body.reverseK, rvars := VTab.of vs } :: acc)
     else if w == kFn then none
     else if w == kV then
       match readVar l with
@@ -474,7 +476,7 @@ def readIn (r : RF) (l : List W) (h : CoreFn) (vs : List (Nat × Nat × Nat × W
     line (AGORA-1068). -/
 def readFns : Lines → Option CoreFn → List (Nat × Nat × Nat × W) → List (List W) → List CoreFn →
     Option (List CoreFn)
-  | [], none, _, _, acc => some acc.reverse
+  | [], none, _, _, acc => some acc.reverseK
   | [], some _, _, _, _ => none
   | l :: ls, none, _, _, acc => readOut (readFns ls) l acc
   | l :: ls, some h, vs, body, acc => readIn (readFns ls) l h vs body acc
@@ -657,14 +659,14 @@ def intNamesB : List (List Nat) := [
   [117, 54, 52], [117, 51, 50], [117, 49, 54], [117, 56], [102, 54, 52], [102, 51, 50],
   [100, 111, 117, 98, 108, 101], [102, 108, 111, 97, 116]]
 
-def intTyB (cs : List Nat) : Bool := intNamesB.any (· == cs)
+def intTyB (cs : List Nat) : Bool := intNamesB.anyK (· == cs)
 
 /-- The number types as words, compared at once. -/
 def intCodes : List W := [0x1343669, 0x13169, 0x1323369, 0x1363169, 0x13869, 0x164696f76, 0x1343675, 0x1323375, 0x1363175, 0x13875, 0x1343666, 0x1323366, 0x1656c62756f64, 0x174616f6c66]
 example : intCodes = intNamesB.map encB := by decide +kernel
 
 /-- The IR's number types (`__int_ty`): each is A2's `int`. -/
-def intTy (t : W) : Bool := intCodes.contains t
+def intTy (t : W) : Bool := intCodes.containsK t
 
 example : intNamesB = ["i64", "i1", "i32", "i16", "i8", "void", "u64", "u32", "u16", "u8",
     "f64", "f32", "double", "float"].map bytesOf := by decide +kernel
@@ -691,7 +693,7 @@ example : i8pB = bytesOf "i8*" ∧ stringTyB = bytesOf "%String" := by decide +k
 def tyOfB (cs : List Nat) : Option Ty :=
   if intTyB cs then some .int
   else if cs == i8pB || cs == stringTyB then some (.vec .int)
-  else if prefixN vecTyB cs then (elemTy (cs.drop 6)).map .vec
+  else if prefixN vecTyB cs then (elemTy (cs.drop 6)).mapK .vec
   else if prefixN sliceTyB cs && intTyB (cs.drop 8) then some (.slice .int)
   else none
 
@@ -717,8 +719,8 @@ def findB (p : List Nat) : List Nat → Nat → Option Nat
 
 /-- The pieces of a text between its bytes `sep`. -/
 def piecesAt (sep : Nat) : List Nat → List Nat → List (List Nat)
-  | [], cur => [cur.reverse]
-  | ch :: r, cur => if ch == sep then cur.reverse :: piecesAt sep r [] else piecesAt sep r (ch :: cur)
+  | [], cur => [cur.reverseK]
+  | ch :: r, cur => if ch == sep then cur.reverseK :: piecesAt sep r [] else piecesAt sep r (ch :: cur)
 
 /-- ASCII whitespace, as the reader splits a summary's words. -/
 def isWs (c : Nat) : Bool :=
@@ -732,13 +734,13 @@ example : addrSpaceB = bytesOf " addrspace(0)*" := by decide +kernel
     with no whitespace. -/
 def cloArgB : List Nat → Option (List Nat)
   | 32 :: a@(_ :: _) =>
-    if !a.any isWs then some a
+    if !a.anyK isWs then some a
     -- (AGORA-1319, the translator's same) an argument the closure takes
     -- `inout`, passed by its address (`%P addrspace(0)*`): a value of `%P`
     else
       let n := a.length - 14
       if 14 < a.length && a.drop n == addrSpaceB && a.head? == some 37 &&
-        !((a.take n).any fun b => isWs b || b == 42 || b == 123 || b == 40) then some (a.take n)
+        !((a.take n).anyK fun b => isWs b || b == 42 || b == 123 || b == 40) then some (a.take n)
       else none
   | _ => none
 
@@ -749,16 +751,16 @@ def cloArgB : List Nat → Option (List Nat)
     and skips an empty one; here each argument must be written `, A` (one
     space, a word with no whitespace), as nurlc prints it (stricter). -/
 def cloSigB (cs : List Nat) : Option (List (List Nat)) :=
-  if !(prefixN cloHeadB cs && prefixN cloTailRevB cs.reverse) then none
+  if !(prefixN cloHeadB cs && prefixN cloTailRevB cs.reverseK) then none
   else
     let head := (cs.drop 2).take (cs.length - 9)
     match findB cloRecvB head 0 with
     | none => none
     | some k =>
       let rest := head.drop (k + 5)
-      if !prefixN [42, 41] rest.reverse then none        -- ends ")*"
+      if !prefixN [42, 41] rest.reverseK then none        -- ends ")*"
       else match piecesAt 44 (rest.take (rest.length - 2)) [] with
-        | [] :: ps => (ps.mapM cloArgB).map (head.take k :: ·)
+        | [] :: ps => (ps.mapM cloArgB).mapK (head.take k :: ·)
         | _ => none
 
 /-- (AGORA-1319, the translator's `__clo_sig2`) Which of a closure type's
@@ -766,7 +768,7 @@ def cloSigB (cs : List Nat) : Option (List (List Nat)) :=
     its address (`%P addrspace(0)*`: one the closure takes `inout`); none
     where `cloSigB` takes no argument that way. -/
 def cloAddrsB (cs : List Nat) : List Bool :=
-  if !(prefixN cloHeadB cs && prefixN cloTailRevB cs.reverse) then []
+  if !(prefixN cloHeadB cs && prefixN cloTailRevB cs.reverseK) then []
   else
     let head := (cs.drop 2).take (cs.length - 9)
     match findB cloRecvB head 0 with
@@ -774,9 +776,9 @@ def cloAddrsB (cs : List Nat) : List Bool :=
     | some k =>
       let rest := head.drop (k + 5)
       match piecesAt 44 (rest.take (rest.length - 2)) [] with
-      | [] :: ps => false :: ps.map fun p =>
+      | [] :: ps => false :: ps.mapK fun p =>
           match p with
-          | 32 :: a => (cloArgB p).isSome && a.any isWs
+          | 32 :: a => (cloArgB p).isSome && a.anyK isWs
           | _ => false
       | _ => []
 
@@ -827,7 +829,7 @@ structure CloTab where
 def indexOfB (xs : List (List Nat)) (x : List Nat) : Option Nat :=
   match xs with
   | [] => none
-  | y :: ys => if y == x then some 0 else (indexOfB ys x).map (· + 1)
+  | y :: ys => if y == x then some 0 else (indexOfB ys x).mapK (· + 1)
 
 /-- (AGORA-1319) `lent:`: a closure type's interface at class `lent`. -/
 def lentB : List Nat := [108, 101, 110, 116, 58]
@@ -853,12 +855,12 @@ example : optHeadB = bytesOf "{ i1, " ∧ optTailRevB = (bytesOf " }").reverse �
 /-- A type the translator reads as a closure type, well formed or not
     (`__clo_sig`: it starts `{ `, ends `, i8* }` and holds ` (i8*`). -/
 def cloShaped (cs : List Nat) : Bool :=
-  prefixN cloHeadB cs && prefixN cloTailRevB cs.reverse && (findB cloRecvB cs 0).isSome
+  prefixN cloHeadB cs && prefixN cloTailRevB cs.reverseK && (findB cloRecvB cs 0).isSome
 
 /-- An option type: `{ i1, ` … ` }`, and not closure-shaped (the translator
     asks `__clo_sig` first). -/
 def optB (cs : List Nat) : Bool :=
-  prefixN optHeadB cs && prefixN optTailRevB cs.reverse && !cloShaped cs
+  prefixN optHeadB cs && prefixN optTailRevB cs.reverseK && !cloShaped cs
 
 /-- An option's payload type, the text between `{ i1, ` and ` }`. -/
 def optInner (cs : List Nat) : List Nat := (cs.drop 6).take (cs.length - 8)
@@ -895,12 +897,31 @@ def tyFieldsW (rest : List W) : List (W × W) :=
   | kF :: nf :: r => pairsN ((natOf nf).getD 0) r
   | _ => []
 
+/-- The type a `ty` line is of, and the line. -/
+def tyLine : List W → Option (W × List W)
+  | kTy :: name :: rest => some (name, kTy :: name :: rest)
+  | _ => none
+
+/-- The last `ty` line of type `t`. -/
+def lastTyLine (tyls : List (List W)) (t : W) : Option (List W) := lastOfName tyLine tyls t
+
+/-- The type a `ty` line is of, and its drops. -/
+def tyDropsLine : List W → Option (W × W)
+  | kTy :: name :: _ :: drops :: _ => some (name, drops)
+  | _ => none
+
+/-- The drops of type `t`'s last `ty` line. -/
+def dropsOf (tyls : List (List W)) (t : W) : Option W := lastOfName tyDropsLine tyls t
+
+/-- The type a `ty` line is of, and its fields. -/
+def tyFieldLine : List W → Option (W × List (W × W))
+  | kTy :: name :: _ :: _ :: _ :: rest => some (name, tyFieldsW rest)
+  | _ => none
+
 /-- The fields of type `t` (name, type): its last `ty` line's (the reader's
     `ty_of`, `core_ty_index`), none without one. -/
 def fieldsOf (tyls : List (List W)) (t : W) : Option (List (W × W)) :=
-  tyls.foldl (fun acc l => match l with
-    | kTy :: name :: _ :: _ :: _ :: rest => if name == t then some (tyFieldsW rest) else acc
-    | _ => acc) none
+  lastOfName tyFieldLine tyls t
 
 /-- Does byte `c` occur in `cs`? (`Nat.beq` a byte, as `dkB`.) -/
 def byteInB (c : Nat) : List Nat → Bool
@@ -919,9 +940,7 @@ def libStateDropsB (cs : List Nat) : Bool :=
     not know whether it does). -/
 def libStateD (tyls : List (List W)) (t : W) : Option (List Nat) :=
   if t == 0x164616572685425 then none
-  else match tyls.foldl (fun acc l => match l with
-    | kTy :: name :: _ :: drops :: _ => if name == t then some drops else acc
-    | _ => acc) none with
+  else match dropsOf tyls t with
   | some d => let b := wordOf d; if libStateDropsB b then some b else none
   | none => none
 
@@ -949,9 +968,7 @@ example : sharedTyB = bytesOf "%Shared__" := by decide +kernel
     `HashMap`), an owned buffer of such shares. -/
 def libShareTy (tyls : List (List W)) (t : W) : Option Ty :=
   if t == 0x164616572685425 then none
-  else match tyls.foldl (fun acc l => match l with
-    | kTy :: name :: _ :: drops :: _ => if name == t then some drops else acc
-    | _ => acc) none with
+  else match dropsOf tyls t with
   | some d =>
     let b := wordOf d
     if libStateDropsB b || (opaqueDropsB b && !prefixN sharedTyB (wordOf t)) then
@@ -981,13 +998,10 @@ example : kSharedW = enc "Shared" := by decide +kernel
     (`l`); none for any other. -/
 def sharedPay (tyls : List (List W)) (t : W) : Option W :=
   if !prefixN sharedPfxB (wordOf t) then none else
-  tyls.foldl (fun acc l => match l with
-    | kTy :: name :: _ :: drops :: base :: kA :: na :: targ :: _ =>
-        if name == t then
-          (if base == kSharedW && natOf na == some 1 && (wordOf drops).contains 108 then some targ else none)
-        else acc
-    | kTy :: name :: _ => if name == t then none else acc
-    | _ => acc) none
+  match lastTyLine tyls t with
+  | some (_ :: _ :: _ :: drops :: base :: kA :: na :: targ :: _) =>
+    if base == kSharedW && natOf na == some 1 && (wordOf drops).containsK 108 then some targ else none
+  | _ => none
 
 /-- (AGORA-1738) `Arc`, `%Arc__`, and the word `[arc` that marks, in the types
     being expanded, that an `Arc`'s payload is written out. -/
@@ -996,36 +1010,48 @@ def arcPfxB : List Nat := [37, 65, 114, 99, 95, 95]
 def kArcM : W := 0x16372615b
 example : arcPfxB = bytesOf "%Arc__" ∧ kArcM = enc "[arc" := by decide +kernel
 
+/-- (AGORA-1738) The type a `ty` line is of, and whether that is a standard
+    library's `Arc T`: base `Arc`, one type argument, drops with `l`, `h` and
+    `t` and without `k`. -/
+def arcLine0 : List W → Option (W × Bool)
+  | kTy :: name :: _ :: drops :: base :: kA :: na :: _ =>
+      let d := wordOf drops
+      some (name, base == kArcW && natOf na == some 1 && byteInB 108 d && byteInB 104 d && byteInB 116 d && !byteInB 107 d)
+  | kTy :: name :: _ => some (name, false)
+  | _ => none
+
+/-- …and the word of that `T`. -/
+def arcLine : List W → Option (W × Option W)
+  | kTy :: name :: _ :: drops :: base :: kA :: na :: targ :: _ =>
+      let d := wordOf drops
+      some (name, if base == kArcW && natOf na == some 1 && byteInB 108 d && byteInB 104 d && byteInB 116 d && !byteInB 107 d then
+        some targ else none)
+  | kTy :: name :: _ => some (name, none)
+  | _ => none
+
 /-- (AGORA-1738) The payload of the standard library's `Arc T` (`__arc_pay`):
     a type named `%Arc__…` whose last `ty` line has base `Arc`, one type
     argument, drops with `l`, `h` and `t` and without `k`; none for any
     other, nor for raw text. -/
 def arcPay (tyls : List (List W)) (t : W) : Option W :=
   if !prefixN arcPfxB (wordOf t) then none else
-  match tyls.foldl (fun acc l => match l with
-    | kTy :: name :: _ :: drops :: base :: kA :: na :: targ :: _ =>
-        if name == t then
-          (let d := wordOf drops
-           if base == kArcW && natOf na == some 1 && byteInB 108 d && byteInB 104 d && byteInB 116 d && !byteInB 107 d then
-             some targ else none)
-        else acc
-    | kTy :: name :: _ => if name == t then none else acc
-    | _ => acc) none with
-  | some pay =>
+  match lastOfName arcLine tyls t with
+  | some (some pay) =>
     if (findB i8pB (wordOf pay) 0).isSome || pay == kStrW || pay == kPctStrW || pay == kSW then none else some pay
-  | none => none
+  | _ => none
 
 /-- Is `t` such an `Arc` (`arcPay`), its payload raw text or not? -/
 def arcPay0 (tyls : List (List W)) (t : W) : Bool :=
-  prefixN arcPfxB (wordOf t) &&
-  (tyls.foldl (fun acc l => match l with
-    | kTy :: name :: _ :: drops :: base :: kA :: na :: _ =>
-        if name == t then
-          (let d := wordOf drops
-           base == kArcW && natOf na == some 1 && byteInB 108 d && byteInB 104 d && byteInB 116 d && !byteInB 107 d)
-        else acc
-    | kTy :: name :: _ => if name == t then false else acc
-    | _ => acc) false)
+  prefixN arcPfxB (wordOf t) && (match lastOfName arcLine0 tyls t with | some b => b | none => false)
+
+-- (a line that is no `ty` line says nothing of a type, whatever its name; and
+-- a field's count is no type argument's)
+example :
+    let arc := ["ty", "%Arc__i64", "0", "1c-ht--l--", "Arc", "A", "1", "i64", "F", "1", "ctl", "i8*", "V", "0"].map enc
+    let sum := ["sum", "%Arc__i64", "0"].map enc
+    let plain := ["ty", "%Arc__i64", "0", "1c-ht--l--", "Arc", "F", "1", "x", "i64", "V", "0"].map enc
+    arcPay [arc, sum] (enc "%Arc__i64") = some (enc "i64") ∧ arcPay0 [arc, sum] (enc "%Arc__i64") = true ∧
+    arcPay [plain] (enc "%Arc__i64") = none ∧ arcPay0 [plain] (enc "%Arc__i64") = false := by decide +kernel
 
 /-- (AGORA-1738, `__arc_pay_ok`) Is the type one an `Arc`'s payload may be:
     built of numbers, buffers, pairs, sums, lock and `Arc` shares (no cell
@@ -1048,15 +1074,15 @@ def boxPfxB : List Nat := bytesOf "%Box__"
     type argument, and a library drop (`l`)? -/
 def boxStdB (tyls : List (List W)) (t : W) : Bool :=
   prefixN boxPfxB (wordOf t) &&
-  (tyls.foldl (fun acc l => match l with
-    | kTy :: name :: _ :: drops :: base :: kA :: na :: _ =>
-        if name == t then base == kBoxW && natOf na == some 1 && (wordOf drops).contains 108 else acc
-    | kTy :: name :: _ => if name == t then false else acc
-    | _ => acc) false)
+  match lastTyLine tyls t with
+  | some (_ :: _ :: _ :: drops :: base :: kA :: na :: _) =>
+    base == kBoxW && natOf na == some 1 && (wordOf drops).containsK 108
+  | _ => false
 
 example : boxStdB [["ty", "%Box__E", "0", "1c-----l", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%Box__E") = true ∧
     boxStdB [["ty", "%Box__E", "0", "1c------", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%Box__E") = false ∧
-    boxStdB [["ty", "%Box__E", "0", "1c-----l", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%E") = false := by decide +kernel
+    boxStdB [["ty", "%Box__E", "0", "1c-----l", "Box", "A", "1", "%E", "F", "1", "ptr", "i8*", "V", "0"].map enc] (enc "%E") = false ∧
+    boxStdB [["ty", "%Box__E", "0", "1c-----l", "Box", "F", "1", "x", "i64", "V", "0"].map enc] (enc "%Box__E") = false := by decide +kernel
 
 /-- (AGORA-1187) A payload a cell may hold, as `__cell_pay_ok` reads its
     text: built of numbers, buffers, pairs, sums, lock and cell shares
@@ -1081,10 +1107,8 @@ example : sharedPay [["ty", "%Shared__R", "0", "1c-h---l", "Shared", "A", "1", "
     `ty` line (fail closed)? (`__lib_ty`; its last line, as `fieldsOf` and
     the reader's `core_ty_index`.) -/
 def libTyB (tyls : List (List W)) (t : W) : Bool :=
-  match tyls.foldl (fun acc l => match l with
-    | kTy :: name :: _ :: drops :: _ => if name == t then some drops else acc
-    | _ => acc) none with
-  | some d => (wordOf d).contains 108
+  match dropsOf tyls t with
+  | some d => (wordOf d).containsK 108
   | none => true
 
 example : libTyB [["ty", "%S", "2", "0-------", "S", "A", "0", "F", "1", "x", "i8*", "V", "0"].map enc] (enc "%S") = false ∧
@@ -1102,7 +1126,7 @@ def envTy : List Ty → Ty
 /-- No word twice. -/
 def nodupB : List W → Bool
   | [] => true
-  | x :: xs => !xs.contains x && nodupB xs
+  | x :: xs => !xs.containsK x && nodupB xs
 
 /-- A result's members (`__result_split`): the place of the comma between
     them at the top level, followed by a space; none for an option's one
@@ -1119,13 +1143,7 @@ def resultSplitGo : List Nat → Nat → Nat → Nat → Option Nat
 
 /-- A result type (`__is_result`): `{ i1, T, E }`. -/
 def isResultB (cs : List Nat) : Bool :=
-  prefixN optHeadB cs && prefixN optTailRevB cs.reverse && (resultSplitGo (optInner cs) 0 0 0).isSome
-
-/-- The last `ty` line of type `t`. -/
-def lastTyLine (tyls : List (List W)) (t : W) : Option (List W) :=
-  tyls.foldl (fun acc l => match l with
-    | kTy :: name :: _ => if name == t then some l else acc
-    | _ => acc) none
+  prefixN optHeadB cs && prefixN optTailRevB cs.reverseK && (resultSplitGo (optInner cs) 0 0 0).isSome
 
 /-- `n` variants' payload types (each a name, a count and that many types). -/
 def varTysGo : Nat → List W → Option (List W)
@@ -1153,7 +1171,7 @@ def scalarEnumB (tyls : List (List W)) (t : W) : Bool :=
       else match r with
         | kVV :: nv :: vs => match natOf nv with
           | some (k + 1) => match varTysGo (k + 1) vs with
-            | some ts => ts.all intTy
+            | some ts => ts.allK intTy
             | none => false
           | _ => false
         | _ => false
@@ -1204,7 +1222,7 @@ def plainVars (tyls : List (List W)) (t : W) : Option (List W) :=
       if natOf nf != some 0 then none
       else match natOf nv with
         | some (k + 2) => (enumVarsGo (k + 2) vs).bind fun v =>
-          if v.all (·.2.all intTy) then some (v.map (·.1)) else none
+          if v.allK (·.2.allK intTy) then some (v.mapK (·.1)) else none
         | _ => none
     | _ => none
   | _ => none
@@ -1233,13 +1251,13 @@ def sumR : List Ty → Ty
     `sumR` on `n + 1` members). -/
 def sumParts : Nat → Ty → Option (List Ty)
   | 0, t => some [t]
-  | n + 1, .sum a b => (sumParts n b).map (a :: ·)
+  | n + 1, .sum a b => (sumParts n b).mapK (a :: ·)
   | _ + 1, _ => none
 
 /-- The place of word `x` in `xs`, its first. -/
 def indexOfW : List W → W → Option Nat
   | [], _ => none
-  | y :: ys, x => if y == x then some 0 else (indexOfW ys x).map (· + 1)
+  | y :: ys, x => if y == x then some 0 else (indexOfW ys x).mapK (· + 1)
 
 /-- How deep `tyR` follows types inside types (an option's payload, a
     struct's field): deeper is refused (stricter than the translator, which
@@ -1260,7 +1278,7 @@ def numSliceFldB (tyls : List (List W)) (dts : List (W × Option Nat)) (cs : Lis
     r.length ≥ sfx.length && r.drop (r.length - sfx.length) == sfx &&
       (let el := r.take (r.length - sfx.length)
        intTyB el || match el with
-         | 37 :: _ => structNameB el && scalarEnumB tyls (encB el) && !(dts.any (·.1 == encB el))
+         | 37 :: _ => structNameB el && scalarEnumB tyls (encB el) && !(dts.anyK (·.1 == encB el))
          | _ => false)
   | _ => false
 
@@ -1299,7 +1317,7 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
           -- before it (`__lean_ty` of the type argument: `%Vec__String`'s
           -- `.vec (.vec .int)`, a `Vec` of structs)
           if (cs.drop 6).isEmpty then none
-          else (tyR tyls dts f exp (encB (37 :: cs.drop 6))).map .vec
+          else (tyR tyls dts f exp (encB (37 :: cs.drop 6))).mapK .vec
       -- (AGORA-1299) the standard library's `Box T`: a block of one `T`,
       -- A2's `Vec` of one element (`B.box_new_refines`), its element read
       -- as a `Vec`'s
@@ -1308,7 +1326,7 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
         | some e => some (.vec e)
         | none =>
           if (cs.drop 6).isEmpty then none
-          else (tyR tyls dts f exp (encB (37 :: cs.drop 6))).map .vec
+          else (tyR tyls dts f exp (encB (37 :: cs.drop 6))).mapK .vec
       else if prefixN sliceTyB cs && intTyB (cs.drop 8) then some (.slice .int)
       else match cs with
         | 123 :: _ =>
@@ -1330,18 +1348,18 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
           -- (an option of raw text is refused, as the translator refuses it:
           -- raw text held in a value is a view, AGORA-1045)
           else if optB cs && encB (optInner cs) != kI8p then
-            (tyR tyls dts f exp (encB (optInner cs))).map (.sum .int)
+            (tyR tyls dts f exp (encB (optInner cs))).mapK (.sum .int)
           else none
         | 37 :: _ =>
-          if !structNameB cs || exp.contains t || dts.any (·.1 == t) then none
+          if !structNameB cs || exp.containsK t || dts.anyK (·.1 == t) then none
           -- (AGORA-1738) the standard library's `Arc T` where all of T is
           -- written out: A3.1's share of a frozen payload, a question of T
           -- only (`__arc_pay`); one inside another's payload that is not is
           -- refused, which makes the outer one no such type either
           else if let some x := (arcPay tyls t).bind fun pay =>
-              (tyR tyls dts f (kArcM :: t :: exp.filter fun e => prefixN arcPfxB (wordOf e)) pay).bind fun x =>
+              (tyR tyls dts f (kArcM :: t :: exp.filterK fun e => prefixN arcPfxB (wordOf e)) pay).bind fun x =>
                 if arcPayB x then some (Ty.arc x) else none then some x
-          else if exp.contains kArcM && (arcPay0 tyls t) then none
+          else if exp.containsK kArcM && (arcPay0 tyls t) then none
           -- (AGORA-1304) a share of a standard library handle's state that
           -- holds and runs nothing of the program's own (`libStateB`): a cell
           -- share whose payload the program does not see, `.cell .int`, or
@@ -1364,8 +1382,8 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
           -- enum met again inside itself is `exp`'s, refused above)
           else match enumVars tyls t with
           | some vs =>
-            (vs.mapM fun (v : W × List W) => if v.2.any (fun ft => (findB i8pB (wordOf ft) 0).isSome) then none
-              else (v.2.mapM (tyR tyls dts f (t :: exp))).map envTy).map sumR
+            (vs.mapM fun (v : W × List W) => if v.2.anyK (fun ft => (findB i8pB (wordOf ft) 0).isSome) then none
+              else (v.2.mapM (tyR tyls dts f (t :: exp))).mapK envTy).mapK sumR
           | none =>
           match fieldsOf tyls t with
             -- (AGORA-1101: a raw text field is a view of the text it was made
@@ -1377,10 +1395,10 @@ def tyR (tyls : List (List W)) (dts : List (W × Option Nat)) : Nat → List W �
             -- (AGORA-1187: a slice of numbers in a struct of the program's
             -- own is the struct's own buffer, `.vec .int`, `numSliceFldB`)
             | some fs@(_ :: _ :: _) =>
-              if (fs.any (·.2 == kI8p) && libTyB tyls t) || !nodupB (fs.map (·.1)) then none
+              if (fs.anyK (·.2 == kI8p) && libTyB tyls t) || !nodupB (fs.mapK (·.1)) then none
               else (fs.mapM fun p => if p.2 == kI8p then some (.slice .int)
                 else if !libTyB tyls t && numSliceFldB tyls dts (wordOf p.2) then some (.vec .int)
-                else tyR tyls dts f (t :: exp) p.2).map envTy
+                else tyR tyls dts f (t :: exp) p.2).mapK envTy
             | _ => none
         | _ => none
 
@@ -1398,7 +1416,7 @@ whose scope's end runs `f` on them (the IR's `drop` lines are that end). -/
 /-- The index of type `t`'s destructor, if it is one of the program's
     destructor types (`__is_dtor`; exactly the translator's answer on every
     type `tyOf` takes, `dtorsOf`). -/
-def CloTab.dtorF (cl : CloTab) (t : W) : Option Nat := (cl.dts.find? (·.1 == t)).bind (·.2)
+def CloTab.dtorF (cl : CloTab) (t : W) : Option Nat := (cl.dts.findK? (·.1 == t)).bind (·.2)
 
 /-- A destructor type's struct (`__dtor_of`'s `u`): its fields as a
     struct's (`tyR`, the type itself being expanded), a field of raw text a
@@ -1410,9 +1428,9 @@ def dtorU (tyls : List (List W)) (dts : List (W × Option Nat)) (t : W) : Option
   let fld (ft : W) : Option Ty := if ft == kI8p then some (.slice .int)
     else if numSliceFldB tyls dts (wordOf ft) then some (.vec .int) else tyR tyls dts tyFuel [t] ft
   match fieldsOf tyls t with
-  | some [(_, ft)] => (fld ft).map (.prod · .int)
+  | some [(_, ft)] => (fld ft).mapK (.prod · .int)
   | some fs@(_ :: _ :: _) =>
-    if !nodupB (fs.map (·.1)) then none else (fs.mapM fun p => fld p.2).map envTy
+    if !nodupB (fs.mapK (·.1)) then none else (fs.mapM fun p => fld p.2).mapK envTy
   | _ => none
 
 def stringB : List Nat := [83, 116, 114, 105, 110, 103]
@@ -1499,14 +1517,14 @@ def tyOf (cl : CloTab) (t : W) : Option Ty :=
         | none => none
       else if optB cs then tyR cl.tyls cl.dts tyFuel [] t
       -- (AGORA-1319: a type of class `lent`, its own interface)
-      else if (indexOfB cl.tys (lentB ++ cs)).isSome then (indexOfB cl.tys (lentB ++ cs)).map fun k => .fn [cl.base + k] .lent
-      else (indexOfB cl.tys cs).map fun k => .fn [cl.base + k] .any
+      else if (indexOfB cl.tys (lentB ++ cs)).isSome then (indexOfB cl.tys (lentB ++ cs)).mapK fun k => .fn [cl.base + k] .lent
+      else (indexOfB cl.tys cs).mapK fun k => .fn [cl.base + k] .any
     | cs =>
       if cl.thr && t == kThreadW then some .int
       else if cl.thr && t == kThreadErrW then (if scalarEnumB cl.tyls t then some .int else none)
-      else if prefixN chanTyB cs then (chanElemTy cl.tyls cl.dts (cs.drop 10)).map fun el => .lk (.prod (.vec el) .int)
+      else if prefixN chanTyB cs then (chanElemTy cl.tyls cl.dts (cs.drop 10)).mapK fun el => .lk (.prod (.vec el) .int)
       else match cl.dtorF t with
-      | some f => (dtorU cl.tyls cl.dts t).map (.dtor f)
+      | some f => (dtorU cl.tyls cl.dts t).mapK (.dtor f)
       | none => tyR cl.tyls cl.dts tyFuel [] t
 
 example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
@@ -1526,7 +1544,7 @@ example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%
     from the bytes, no string literal for the kernel to build). -/
 def nestOpt : Nat → List Nat
   | 0 => [105, 54, 52]
-  | n + 1 => optHeadB ++ nestOpt n ++ optTailRevB.reverse
+  | n + 1 => optHeadB ++ nestOpt n ++ optTailRevB.reverseK
 
 /-- `tyFuel`'s bound: a number inside 31 options is read, inside 32 it is
     refused (fail closed; the translator follows any depth). -/
@@ -1551,7 +1569,7 @@ def cloArgTy (tyls : List (List W)) (dts : List (W × Option Nat)) (b : List Nat
 /-- A nested or pointer type in a closure type (`__clo_sig`): one that
     holds a `{` or a `(`, or a `*` and is not `i8*`. -/
 def nestedOrPtrB (x : List Nat) : Bool :=
-  x.contains 123 || x.contains 40 || (x.contains 42 && x != i8pB)
+  x.containsK 123 || x.containsK 40 || (x.containsK 42 && x != i8pB)
 
 /-- A closure type's result and arguments as A2's types: no raw string
     result (the translator refuses one: owned text or a view by its use,
@@ -1569,7 +1587,7 @@ def cloTysB (tyls : List (List W)) (dts : List (W × Option Nat)) (cs : List Nat
     -- first ` (i8*`, may be a nested type with no closure in it (an
     -- option, `{ i1, i64 }`); an argument may not. Neither may be a pointer
     -- but `i8*`.
-    if args.any nestedOrPtrB || r.contains 40 || (r.contains 42 && r != i8pB) then none
+    if args.anyK nestedOrPtrB || r.containsK 40 || (r.containsK 42 && r != i8pB) then none
     -- (AGORA-1187) a result that is a `Vec` of another element (`%Vec__String`,
     -- a `Vec` of enums: `structNameB` refuses a `Vec`'s name) is `tyR`'s, as
     -- the translator's `__lean_ty` reads it; (AGORA-1338) so is a nested one
@@ -1593,7 +1611,7 @@ def cloAdd (tyls : List (List W)) (dts : List (W × Option Nat)) (acc : List (Li
   else
     let cs := wordOf t
     match cs with
-    | 123 :: _ => if acc.contains cs || (cloTysB tyls dts cs).isNone then acc else acc ++ [cs]
+    | 123 :: _ => if acc.containsK cs || (cloTysB tyls dts cs).isNone then acc else acc ++ [cs]
     | _ => acc
 
 /-- (AGORA-1319) `cloAdd`, a type of class `lent` (`lt`) met at its
@@ -1605,8 +1623,8 @@ def cloAddL (tyls : List (List W)) (dts : List (W × Option Nat)) (lt : List W) 
     let cs := wordOf t
     match cs with
     | 123 :: _ =>
-      let k := if lt.contains t then lentB ++ cs else cs
-      if acc.contains k || (cloTysB tyls dts cs).isNone then acc else acc ++ [k]
+      let k := if lt.containsK t then lentB ++ cs else cs
+      if acc.containsK k || (cloTysB tyls dts cs).isNone then acc else acc ++ [k]
     | _ => acc
 
 /-- The program's closure types, in the order the translator meets them:
@@ -1616,7 +1634,7 @@ def cloAddL (tyls : List (List W)) (dts : List (W × Option Nat)) (lt : List W) 
     order of the `v` lines, where the translator reads them by id, in the
     order an id first appears: `elabIR` requires the ids increasing.) -/
 def cloScan (tyls : List (List W)) (dts : List (W × Option Nat)) (prog : List CoreFn) : List (List Nat) :=
-  prog.foldl (fun acc f => cloAdd tyls dts (f.vars.foldl (fun a v => cloAdd tyls dts a v.2.2.2) acc) f.ret) []
+  prog.foldlK (fun acc f => cloAdd tyls dts (f.vars.foldlK (fun a v => cloAdd tyls dts a v.2.2.2) acc) f.ret) []
 
 /-- (step 10) The closure types with the interfaces of class `send` of a
     program that spawns: after each function's own (`cloScan`'s), the one
@@ -1626,12 +1644,12 @@ def cloScan3 (tyls : List (List W)) (dts : List (W × Option Nat)) :
     List (CoreFn × List (Nat × W)) → List (List Nat) → List (List Nat)
   | [], acc => acc
   | (f, sv) :: r, acc =>
-    let a := cloAdd tyls dts (f.vars.foldl (fun a v => cloAdd tyls dts a v.2.2.2) acc) f.ret
+    let a := cloAdd tyls dts (f.vars.foldlK (fun a v => cloAdd tyls dts a v.2.2.2) acc) f.ret
     let a' := match sv.head? with
       | some (k, _) => match lastVar f.rvars k with
         | some (_, _, _, t) =>
           let cs := wordOf t
-          if cloShaped cs && !a.contains (sendB ++ cs) && (cloTysB tyls dts cs).isSome then a ++ [sendB ++ cs] else a
+          if cloShaped cs && !a.containsK (sendB ++ cs) && (cloTysB tyls dts cs).isSome then a ++ [sendB ++ cs] else a
         | none => a
       | none => a
     cloScan3 tyls dts r a'
@@ -1878,7 +1896,7 @@ example : hostCallB.map (·.1) = ["host_udp_open", "host_tcp_open", "host_port",
 
 /-- Does the host write over a `Vec` of the call's (`__host_fills`)? -/
 def hostFillsB (f : List Nat) : Bool :=
-  hostCallB.any fun e => e.1 == f && e.2.contains .fill
+  hostCallB.anyK fun e => e.1 == f && e.2.containsK .fill
 
 /-! #### Channels (step 9)
 
@@ -1982,7 +2000,7 @@ example : intrinsicPrefix = [
     name's bytes against every name (`intrinsicName_eq`: this is the test
     `intrinsicName` makes)? -/
 def intrinsicNameL0 (f : W) : Bool :=
-  intrinsicExact.any (· == wordOf f) || intrinsicPrefix.any (prefixN · (wordOf f))
+  intrinsicExact.anyK (· == wordOf f) || intrinsicPrefix.anyK (prefixN · (wordOf f))
 
 /-- The family of key `k`: its exact names and its prefixes. -/
 def famOf (k : Nat) : List (Nat × List (List Nat) × List (List Nat)) →
@@ -1995,7 +2013,7 @@ def famOf (k : Nat) : List (Nat × List (List Nat) × List (List Nat)) →
 def intrinsicName0 (f : W) : Bool :=
   match famOf (f % 4294967296) intrinsicFam with
   | none => false
-  | some x => x.1.any (· == wordOf f) || x.2.any (prefixN · (wordOf f))
+  | some x => x.1.anyK (· == wordOf f) || x.2.anyK (prefixN · (wordOf f))
 
 /-- A word whose bytes start `p :: ps`, read with fuel `f`: its last byte
     is `p`, and the rest start `ps`. -/
@@ -2099,9 +2117,9 @@ theorem intrinsicName0_eq (f : W) : intrinsicName0 f = intrinsicNameL0 f := by
     exact h.1
   cases hL : intrinsicNameL0 f with
   | true =>
-    simp only [intrinsicNameL0, intrinsicExact, intrinsicPrefix, Bool.or_eq_true, List.any_eq_true,
+    simp only [intrinsicNameL0, List.anyK_eq, intrinsicExact, intrinsicPrefix, Bool.or_eq_true, List.any_eq_true,
       List.mem_flatMap] at hL
-    unfold intrinsicName0
+    simp only [intrinsicName0, List.anyK_eq]
     rcases hL with ⟨p, ⟨e, he, hp⟩, hb⟩ | ⟨p, ⟨e, he, hp⟩, hb⟩
     · rw [key e he p (List.mem_append_left _ hp) (prefixN_of_beq p _ hb)]
       simp only [Bool.or_eq_true, List.any_eq_true]
@@ -2110,7 +2128,7 @@ theorem intrinsicName0_eq (f : W) : intrinsicName0 f = intrinsicNameL0 f := by
       simp only [Bool.or_eq_true, List.any_eq_true]
       exact Or.inr ⟨p, hp, hb⟩
   | false =>
-    unfold intrinsicName0
+    simp only [intrinsicName0, List.anyK_eq]
     cases hf : famOf (f % 4294967296) intrinsicFam with
     | none => rfl
     | some x =>
@@ -2122,7 +2140,7 @@ theorem intrinsicName0_eq (f : W) : intrinsicName0 f = intrinsicNameL0 f := by
         exfalso
         have : intrinsicNameL0 f = true := by
           simp only [Bool.or_eq_true, List.any_eq_true] at hc
-          simp only [intrinsicNameL0, intrinsicExact, intrinsicPrefix, Bool.or_eq_true,
+          simp only [intrinsicNameL0, List.anyK_eq, intrinsicExact, intrinsicPrefix, Bool.or_eq_true,
             List.any_eq_true, List.mem_flatMap]
           rcases hc with ⟨p, hp, hb⟩ | ⟨p, hp, hb⟩
           · exact Or.inl ⟨p, ⟨e, he, hp⟩, hb⟩
@@ -2180,13 +2198,13 @@ example : viewCallB = ["string_data", "slice_from_vec__", "vec_at__", "slice_at_
 /-- Of those, the ones `letCallOk` refuses a `let` of: all but `vec_at__…`
     (an element lent out of the Vec, `.at`), and of these all but
     `slice_from_vec__…` and `string_data` itself (`.view`). -/
-def viewOutB : List (List Nat) := viewCallB.filter (· != [118, 101, 99, 95, 97, 116, 95, 95])
+def viewOutB : List (List Nat) := viewCallB.filterK (· != [118, 101, 99, 95, 97, 116, 95, 95])
 example : viewOutB = ["string_data", "slice_from_vec__", "slice_at__"].map bytesOf := by decide +kernel
 
 def indexOf (xs : List W) (x : W) : Option Nat :=
   match xs with
   | [] => none
-  | y :: ys => if y == x then some 0 else (indexOf ys x).map (· + 1)
+  | y :: ys => if y == x then some 0 else (indexOf ys x).mapK (· + 1)
 
 def nth? {α : Type} : List α → Nat → Option α
   | [], _ => none
@@ -2198,7 +2216,7 @@ def nth? {α : Type} : List α → Nat → Option α
 /-- `key=value`: the text before the first `=`, and after it. -/
 def splitKV : List Nat → List Nat → Option (List Nat × List Nat)
   | [], _ => none
-  | ch :: r, acc => if ch == 61 then some (acc.reverse, r) else splitKV r (ch :: acc)
+  | ch :: r, acc => if ch == 61 then some (acc.reverseK, r) else splitKV r (ch :: acc)
 
 /-- Each top-level line of the IR (outside every function), as the reader
     takes it: lines inside a function are its own. -/
@@ -2212,21 +2230,22 @@ def topLines : Lines → Bool → List (List W)
       else if inFn then topLines ls inFn else l :: topLines ls inFn
     | [] => if inFn then topLines ls inFn else l :: topLines ls inFn
 
-/-- The pairs of function `f`'s summary: its last `sum` line's. -/
-def sumKVs (tops : List (List W)) (f : W) : List W :=
-  tops.foldl (fun acc l => match l with
-    | kSum :: name :: rest => if name == f then rest.drop 1 else acc
-    | _ => acc) []
-
 /-- A function's summary: the `key=value` words of its last `sum` line,
     as their numbers, looked up by key (`Summary.val`). -/
 abbrev Summary := List W
 
-def sumOf (tops : List (List W)) (f : W) : Summary := sumKVs tops f
+/-- The function a `sum` line is of, and its pairs. -/
+def sumLine : List W → Option (W × Summary)
+  | kSum :: name :: rest => some (name, rest.drop 1)
+  | _ => none
+
+/-- The summary of function `f`: its last `sum` line's (`lastOfName_eq`),
+    no pair where it has no line. -/
+def sumOf (tops : List (List W)) (f : W) : Summary := (lastOfName sumLine tops f).getD []
 
 /-- The bytes `bs` as the digits of a number, the first the lowest (a
     word's number without its leading 1: `encB bs = 256 ^ bs.length + loB bs`). -/
-def loB (bs : List Nat) : Nat := bs.foldr (fun b acc => acc * 256 + b) 0
+def loB (bs : List Nat) : Nat := bs.foldrK (fun b acc => acc * 256 + b) 0
 
 /-- The value of `key` in a summary: the text after the `=` of its last
     word that starts `key=` (`key` holds no `=`). The word's number tells
@@ -2239,7 +2258,7 @@ def loB (bs : List Nat) : Nat := bs.foldr (fun b acc => acc * 256 + b) 0
 def Summary.val (sm : Summary) (key : List Nat) : Option (List Nat) :=
   let m := 256 ^ (key.length + 1)
   let c := loB (key ++ [61])
-  sm.foldl (fun acc w => if w % m == c && 0 < w / m then some (wordOf (w / m)) else acc) none
+  sm.foldlK (fun acc w => if w % m == c && 0 < w / m then some (wordOf (w / m)) else acc) none
 
 example : Summary.val [enc "sink=1 2", enc "sinks=3", enc "sink", enc "keeps=0", enc "sink=4"]
     (bytesOf "sink") = some (bytesOf "4") := by decide +kernel
@@ -2251,16 +2270,16 @@ def sumVal (tops : List (List W)) (f : W) (key : List Nat) : Option (List Nat) :
 
 /-- The words of a text. -/
 def wordsOf : List Nat → List Nat → List (List Nat)
-  | [], cur => if cur.isEmpty then [] else [cur.reverse]
+  | [], cur => if cur.isEmpty then [] else [cur.reverseK]
   | ch :: r, cur =>
-    if isWs ch then (if cur.isEmpty then wordsOf r [] else cur.reverse :: wordsOf r [])
+    if isWs ch then (if cur.isEmpty then wordsOf r [] else cur.reverseK :: wordsOf r [])
     else wordsOf r (ch :: cur)
 
 /-- Is `j` one of the numbers among the words of a summary value? -/
 def numIn (v : Option (List Nat)) (j : Nat) : Bool :=
   match v with
   | none => false
-  | some cs => (wordsOf cs []).any fun w =>
+  | some cs => (wordsOf cs []).anyK fun w =>
       match w with
       | [] => false
       | _ => digitsN w 0 == some j
@@ -2281,7 +2300,7 @@ def staticDepKeys : List (List Nat) :=
     `retdyn`)? A per-call result whose owned answer may hand over storage
     (`retost`) is then the owned one it is: each other answer holds nothing. -/
 def dynOwnedB (sm : Summary) : Bool :=
-  (staticDepKeys.filter (· != kRetdyn)).all fun k => (sm.val k).isNone
+  (staticDepKeys.filterK (· != kRetdyn)).allK fun k => (sm.val k).isNone
 
 /-- (AGORA-1270, the translator's `__static_view`) Does the result view
     nothing the function was handed: `ret_unowned=1`, no `ret_owned`, the
@@ -2291,7 +2310,7 @@ def dynOwnedB (sm : Summary) : Bool :=
     a literal: such a result is static text.) -/
 def staticViewB (sm : Summary) : Bool :=
   (sm.val kRetOwned).isNone && sm.val kRetUnowned == some [49] && sm.val kRviews == some [58]
-    && staticDepKeys.all fun k => (sm.val k).isNone
+    && staticDepKeys.allK fun k => (sm.val k).isNone
 
 -- a literal handed back (`parse_err_msg`) is static text; a raw text
 -- handed back as given (`@ ident s x → s { ^ x }`) or lent from a
@@ -2327,7 +2346,7 @@ def decIs (w : List Nat) (j : Nat) : Bool :=
 def sumHasWord (sm : Summary) (key : List Nat) (j : Nat) : Bool :=
   match sm.val key with
   | none => false
-  | some cs => (wordsOf cs []).any (decIs · j)
+  | some cs => (wordsOf cs []).anyK (decIs · j)
 
 /-- (the translator's `__sum_drops`) Does the summary say that the function
     releases what its parameter `j` holds, or a part of it (AGORA-1716: a
@@ -2335,7 +2354,7 @@ def sumHasWord (sm : Summary) (key : List Nat) (j : Nat) : Bool :=
 def dropsB (sm : Summary) (j : Nat) : Bool :=
   match sm.val kDrops with
   | none => false
-  | some cs => (wordsOf cs []).any fun w => decIs w j || (w.contains 46 && decIs (w.takeWhile (· != 46)) j)
+  | some cs => (wordsOf cs []).anyK fun w => decIs w j || (w.containsK 46 && decIs (w.takeWhile (· != 46)) j)
 
 /-- (AGORA-1187, the translator's `__cs_rv_named`) The parameters a
     summary's `rviews` names (after the `:`, between commas or blanks, one
@@ -2346,12 +2365,12 @@ def rvNamed (sm : Summary) : List Nat :=
   match sm.val kRviews with
   | none => []
   | some v =>
-    let ps := ((piecesAt 44 (v.dropWhile (· == 58)) []).flatMap (piecesAt 32 · [])).filter (!·.isEmpty)
-    let ds := ps.map fun tk => match tk with
+    let ps := ((piecesAt 44 (v.dropWhile (· == 58)) []).flatMap (piecesAt 32 · [])).filterK (!·.isEmpty)
+    let ds := ps.mapK fun tk => match tk with
       | 37 :: r => r
       | _ => tk
-    if ds.all (fun tk => !tk.isEmpty && tk.length ≤ 18 && (digitsN tk 0).isSome) then
-      (ds.filterMap (digitsN · 0)).foldl (fun a k => if a.contains k then a else a ++ [k]) []
+    if ds.allK (fun tk => !tk.isEmpty && tk.length ≤ 18 && (digitsN tk 0).isSome) then
+      (ds.filterMap (digitsN · 0)).foldlK (fun a k => if a.containsK k then a else a ++ [k]) []
     else []
 
 /-- (AGORA-1187, the translator's `__svr_keep`) Does a function keep its
@@ -2365,7 +2384,7 @@ def rvNamed (sm : Summary) : List Nat :=
 def svrKeepB (sm : Summary) (j : Nat) : Bool :=
   sumHasWord sm kKeeps j && !sumHasWord sm kSink j && !sumHasWord sm kEscapes j &&
     (sm.val kRetAlias).isNone && (sm.val kRetOwned).isNone && (sm.val kRetclo).isNone &&
-    sm.val kRetdyn != some [49] && sm.val kRetUnowned != some [49] && (rvNamed sm).contains j
+    sm.val kRetdyn != some [49] && sm.val kRetUnowned != some [49] && (rvNamed sm).containsK j
 
 /-- The parameters the walk inferred consumed (`sink=`) or kept (`keeps=`):
     the callee owns them (`__flags`). (AGORA-1187) Not one kept only in the
@@ -2427,11 +2446,11 @@ def insertKey (x : Nat) : List Nat → List Nat
 def holdPairsOf (sm : Summary) (np : Nat) : List Nat :=
   match sm.val kVholds with
   | some (58 :: rest) =>
-    (wordsOf rest []).foldl (fun acc w =>
+    (wordsOf rest []).foldlK (fun acc w =>
       match holdPair w with
       | some (h, q) =>
         let k := h * 65536 + q
-        if h != q && h < np && q < np && !acc.contains k then acc ++ [k] else acc
+        if h != q && h < np && q < np && !acc.containsK k then acc ++ [k] else acc
       | none => acc) []
   | _ => []
 
@@ -2440,7 +2459,7 @@ def holdPairsOf (sm : Summary) (np : Nat) : List Nat :=
     `(h + shift, k + shift, .view)`, ascending, each once. The checker
     verifies a body against it (`FnOK`). -/
 def holdsOf (ps : List Nat) (modes : List PMode) (shift : Nat) : List (Nat × Nat × Kind) :=
-  let keys := ps.foldl (fun acc k =>
+  let keys := ps.foldlK (fun acc k =>
     let okH := match modes[k / 65536]? with
       | some (.inout _) => true
       | _ => false
@@ -2448,12 +2467,12 @@ def holdsOf (ps : List Nat) (modes : List PMode) (shift : Nat) : List (Nat × Na
       | some .inp => true
       | some (.inout _) => true
       | _ => false
-    if okH && okQ && !acc.contains k then acc ++ [k] else acc) []
-  (keys.foldl (fun a x => insertKey x a) []).map fun k => (k / 65536 + shift, k % 65536 + shift, .view)
+    if okH && okQ && !acc.containsK k then acc ++ [k] else acc) []
+  (keys.foldlK (fun a x => insertKey x a) []).mapK fun k => (k / 65536 + shift, k % 65536 + shift, .view)
 
 /-- A function's own `outHolds` (`__out_holds`). -/
 def outHoldsOf (sm : Summary) (ps : List (PMode × Ty)) (shift : Nat) : List (Nat × Nat × Kind) :=
-  holdsOf (holdPairsOf sm ps.length) (ps.map (·.1)) shift
+  holdsOf (holdPairsOf sm ps.length) (ps.mapK (·.1)) shift
 
 /-- (AGORA-1644, the translator's `__keeps_said`) Does `oh`, a function's
     `outHolds`, name every view its summary says it leaves in a parameter
@@ -2465,10 +2484,10 @@ def outHoldsOf (sm : Summary) (ps : List (PMode × Ty)) (shift : Nat) : List (Na
 def keepsSaid (sm : Summary) (ps : List (PMode × Ty)) (oh : List (Nat × Nat × Kind)) : Bool :=
   match sm.val kVkeeps with
   | some (58 :: rest) =>
-    (wordsOf rest []).all fun w =>
+    (wordsOf rest []).allK fun w =>
       let (h, d, r) := digitsSplit w 0 0
       d != 0 && match r with
-        | [] => oh.any fun e => e.2.1 == h
+        | [] => oh.anyK fun e => e.2.1 == h
         | 62 :: r1 =>
           -- (…of a type that holds no view: what it is given is a copy; or
           -- taken over: nothing of it is left with the caller)
@@ -2479,7 +2498,7 @@ def keepsSaid (sm : Summary) (ps : List (PMode × Ty)) (oh : List (Nat × Nat ×
             | 37 :: r3 => r3
             | _ => r1
           let (k, d2, r4) := digitsSplit r2 0 0
-          d2 != 0 && r4.isEmpty && oh.any fun e => e.1 == h && e.2.1 == k
+          d2 != 0 && r4.isEmpty && oh.anyK fun e => e.1 == h && e.2.1 == k
         | _ => false
   | _ => true
 
@@ -2603,16 +2622,16 @@ def parseOpen (pb : PB) (pa : PA) (w : W) (ws : List W) (ls : List (List W)) (ac
     `defer` is outside the subset. -/
 def parseLine (pb : PB) (pa : PA) (w : W) (ws : List W) (l : List W) (ls : List (List W))
     (acc : List Item) : Option (List Item × Close × List (List W)) :=
-  if w == kEnd then some (acc.reverse, .fin, ls)
-  else if w == kElse then some (acc.reverse, .els, ls)
+  if w == kEnd then some (acc.reverseK, .fin, ls)
+  else if w == kElse then some (acc.reverseK, .els, ls)
   else if w == kLoopcond then
     match ws with
-    | c :: _ => some (acc.reverse, .lc c, ls)
+    | c :: _ => some (acc.reverseK, .lc c, ls)
     | [] => none
   else if w == kArm then
     match ws with
     | [] => none
-    | a => some (acc.reverse, .arm a, ls)
+    | a => some (acc.reverseK, .arm a, ls)
   else if w == kDrop then pb ls (.dropAt l ls :: acc)
   else if w == kScope || w == kIf || w == kLoop || w == kForeach || w == kMatch then
     parseOpen pb pa w ws ls acc
@@ -2628,7 +2647,7 @@ mutual
     `end`. -/
 def parseB : Nat → List (List W) → List Item → Option (List Item × Close × List (List W))
   | 0, _, _ => none
-  | _ + 1, [], acc => some (acc.reverse, .eof, [])
+  | _ + 1, [], acc => some (acc.reverseK, .eof, [])
   | f + 1, l :: ls, acc =>
     match l with
     | w :: ws => parseLine (parseB f) (parseArms f) w ws l ls acc
@@ -2642,7 +2661,7 @@ def parseArms : Nat → List W → List (List W) → List (List W × List Item) 
   | f + 1, a, ls, acc =>
     match parseB f ls [] with
     | some (b, .arm a2, ls2) => parseArms f a2 ls2 ((a, b) :: acc)
-    | some (b, .fin, ls2) => some (((a, b) :: acc).reverse, ls2)
+    | some (b, .fin, ls2) => some (((a, b) :: acc).reverseK, ls2)
     | _ => none
 end
 
@@ -2657,7 +2676,7 @@ def isLD : Item → Bool
     `line`s and `drop`s after it are dropped, as the translator drops them). -/
 def retSplit (items : List Item) : Option (List Item) :=
   match items.reverse.dropWhile isLD with
-  | .st (kRet :: ws) :: before => some (before.reverse ++ [.retnx (kRet :: ws)])
+  | .st (kRet :: ws) :: before => some (before.reverseK ++ [.retnx (kRet :: ws)])
   | _ => none
 
 /-- `let x r` followed (past `line`s and `drop`s) by `ret vx`: the
@@ -2695,13 +2714,18 @@ instance : Monad M where
 
 def M.fail {α : Type} : M α := fun _ => none
 
-def M.lift {α : Type} (o : Option α) : M α := fun s => o.map (·, s)
+def M.lift {α : Type} (o : Option α) : M α := fun s => o.mapK (·, s)
 
-def M.fresh : M Nat := fun s => some (s.next, { s with next := s.next + 1 })
+/-! Each step takes the state apart with one match: a field it does not
+change is then the same term in the state it hands on, which the kernel has
+reduced already. (`{ s with … }` keeps such a field as a projection of the
+state before: a chain as long as the function, for every field.) -/
+
+def M.fresh : M Nat := fun ⟨n, ls, d, w, b⟩ => some (n, ⟨n + 1, ls, d, w, b⟩)
 
 /-- A temporary for an untracked number, bound around the statement that
     consumes it. -/
-def M.temp (r : Rhs) : M Nat := fun s => some (s.next, { s with next := s.next + 1, lits := (s.next, r) :: s.lits })
+def M.temp (r : Rhs) : M Nat := fun ⟨n, ls, d, w, b⟩ => some (n, ⟨n + 1, (n, r) :: ls, d, w, b⟩)
 
 def M.litTemp : M Nat := M.temp (.expr .any)
 
@@ -2709,7 +2733,7 @@ def M.depth : M Nat := fun s => some (s.depth, s)
 
 def M.ld : M Nat := fun s => some (s.ld, s)
 
-def M.setLd (n : Nat) : M Unit := fun s => some ((), { s with ld := n })
+def M.setLd (l : Nat) : M Unit := fun ⟨n, ls, d, w, _⟩ => some ((), ⟨n, ls, d, w, l⟩)
 
 /-- (AGORA-1346) The exit of a `continue` (`brk` false) or a `break`: the
     blocks open inside the innermost loop's body, then the body's own (and
@@ -2720,15 +2744,16 @@ def M.loopExit (brk : Bool) : M Stmt := do
   if l == 0 || d < l then M.fail
   pure (.exit (d - l + (if brk then 1 else 0)))
 
-def M.spawnAt (j σ : Nat) : M Unit := fun s => some ((), { s with wsig := (j, σ) :: s.wsig })
+def M.spawnAt (j σ : Nat) : M Unit := fun ⟨n, ls, d, w, b⟩ => some ((), ⟨n, ls, d, (j, σ) :: w, b⟩)
 
-def M.addDepth (n : Nat) : M Unit := fun s => some ((), { s with depth := s.depth + n })
+def M.addDepth (k : Nat) : M Unit := fun ⟨n, ls, d, w, b⟩ => some ((), ⟨n, ls, d + k, w, b⟩)
 
-def M.subDepth (n : Nat) : M Unit := fun s => some ((), { s with depth := s.depth - n })
+def M.subDepth (k : Nat) : M Unit := fun ⟨n, ls, d, w, b⟩ => some ((), ⟨n, ls, d - k, w, b⟩)
 
 /-- The temporaries not yet bound, set aside while a statement runs: it
     starts with none (`M.wrapLits` gives them back). -/
-def M.saveLits : M (List (Nat × Rhs)) := fun s => some (s.lits, { s with lits := [] })
+def M.saveLits : M (List (Nat × Rhs)) := fun ⟨n, ls, d, w, b⟩ =>
+  some (ls, ⟨n, [], d, w, b⟩)
 
 /-- The temporaries the statement made (all there are, since `M.saveLits`),
     each `(.letv q r …)` around `st` (the first made outermost; `r` is
@@ -2738,8 +2763,8 @@ def M.saveLits : M (List (Nat × Rhs)) := fun s => some (s.lits, { s with lits :
     one more step every later read of the list took again, quadratic in a
     function's statements; 65 000 steps of `List.drop` for
     `joins_each_freeing_a_different_vec`.) -/
-def M.wrapLits (saved : List (Nat × Rhs)) (st : Stmt) : M Stmt := fun s =>
-  some (s.lits.foldl (fun acc q => .letv q.1 q.2 acc) st, { s with lits := saved })
+def M.wrapLits (saved : List (Nat × Rhs)) (st : Stmt) : M Stmt := fun ⟨n, ls, d, w, b⟩ =>
+  some (ls.foldlK (fun acc q => .letv q.1 q.2 acc) st, ⟨n, saved, d, w, b⟩)
 
 /-- `(.seq a b)`, or `a` when `b` is `.skip` (`__seq`). -/
 def seqS (a b : Stmt) : Stmt :=
@@ -2751,8 +2776,8 @@ def seqS (a b : Stmt) : Stmt :=
 
 /-- The pieces of a word between its `/`s (a place `v3/a`: `v3`, `a`). -/
 def slashPieces : List Nat → List Nat → List (List Nat)
-  | [], cur => [cur.reverse]
-  | ch :: r, cur => if ch == 47 then cur.reverse :: slashPieces r [] else slashPieces r (ch :: cur)
+  | [], cur => [cur.reverseK]
+  | ch :: r, cur => if ch == 47 then cur.reverseK :: slashPieces r [] else slashPieces r (ch :: cur)
 
 /-- A piece that is the text `v<k>` (`__is_v`: `k`'s decimal, no leading
     zero): `k`. -/
@@ -2767,7 +2792,7 @@ def vIdOf : List Nat → Option Nat
 /-- The variables a line names: every piece of every word (the
     translator's token scan after a `drop`). -/
 def lineIds (l : List W) : List Nat :=
-  l.foldr (fun w acc => (slashPieces (wordOf w) []).filterMap vIdOf ++ acc) []
+  l.foldrK (fun w acc => (slashPieces (wordOf w) []).filterMap vIdOf ++ acc) []
 
 /-- A drop's check (`go`) reads the variables up to `maskB` as bits of one
     number: bit `i` of `maskAfter ls` is 1 exactly when a line of `ls` names
@@ -2784,7 +2809,7 @@ def maskB : Nat := 4096
 def idBit (i : Nat) : Nat := if i ≤ maskB then 2 ^ i else 0
 
 /-- A line's variables up to `maskB`, as bits. -/
-def lineMask (l : List W) : Nat := (lineIds l).foldl (fun m i => m ||| idBit i) 0
+def lineMask (l : List W) : Nat := (lineIds l).foldlK (fun m i => m ||| idBit i) 0
 
 /-- The variables up to `maskB` the lines name, as bits. -/
 def maskAfter : List (List W) → Nat
@@ -2814,7 +2839,7 @@ def aliasEdges (body : List (List W)) : List (Nat × Nat) :=
 /-- One pass of `__lit_aliases` over the body's steps (`aliasEdges`): a
     `let j use vM` of an `M` of `s` adds `j`. -/
 def litAliasStep (es : List (Nat × Nat)) (s : List Nat) : List Nat :=
-  es.foldl (fun acc e => if acc.contains e.1 && !acc.contains e.2 then e.2 :: acc else acc) s
+  es.foldlK (fun acc e => if acc.containsK e.1 && !acc.containsK e.2 then e.2 :: acc else acc) s
 
 /-- The pass is the translator's, which reads the body's lines one by one. -/
 theorem litAliasStep_lines (body : List (List W)) (s : List Nat) :
@@ -2826,6 +2851,7 @@ theorem litAliasStep_lines (body : List (List W)) (s : List Nat) :
           | _, _ => acc
         else acc
       | _ => acc) s := by
+  simp only [litAliasStep, List.foldlK_eq, List.containsK_eq]
   induction body generalizing s with
   | nil => rfl
   | cons l ls ih =>
@@ -2856,7 +2882,7 @@ def cloLits (body : List (List W)) : List (W × List W) :=
     `viewVarStep`)? -/
 def litCapturedB (body : List (List W)) (k : Nat) : Bool :=
   let al := litAliases (aliasEdges body) (body.length + 1) [k]
-  (cloLits body).any fun e => e.2.any (fun w => match varOf w with | some v => al.contains v | none => false)
+  (cloLits body).anyK fun e => e.2.anyK (fun w => match varOf w with | some v => al.containsK v | none => false)
 
 /-- …which is the translator's question of the body's lines one by one. -/
 theorem cloLits_any (body : List (List W)) (p : List W → Bool) :
@@ -2875,13 +2901,13 @@ theorem cloLits_any (body : List (List W)) (p : List W → Bool) :
 
 /-- Code `name`'s lending captures (`__lends_cap`). -/
 def lendCapsOf (lc : List (W × List Nat)) (name : W) : List Nat :=
-  match lc.find? (·.1 == name) with
+  match lc.findK? (·.1 == name) with
   | some e => e.2
   | none => []
 
 /-- Code `name`'s static captures (`__stat_cap`). -/
 def statCapsOf (sc : List (W × List Nat)) (name : W) : List Nat :=
-  match sc.find? (·.1 == name) with
+  match sc.findK? (·.1 == name) with
   | some e => e.2
   | none => []
 
@@ -2891,8 +2917,8 @@ def statCapsOf (sc : List (W × List Nat)) (name : W) : List Nat :=
     (`scAt code a`: the code's capture at position `a` is static)? -/
 def litCaptStaticB (body : List (List W)) (k : Nat) (scAt : W → Nat → Bool) : Bool :=
   let al := litAliases (aliasEdges body) (body.length + 1) [k]
-  (cloLits body).all fun e => e.2.zipIdx.all (fun c => match varOf c.1 with
-    | some v => !al.contains v || (v == k && scAt e.1 c.2)
+  (cloLits body).allK fun e => e.2.zipIdx.allK (fun c => match varOf c.1 with
+    | some v => !al.containsK v || (v == k && scAt e.1 c.2)
     | none => true)
 
 /-- …which is the translator's question of the body's lines one by one. -/
@@ -2959,19 +2985,19 @@ def litJoinWith (ok : W → Bool) (rvs : VTab) (body : List (List W)) (k : Nat) 
         | _ => none
       else some (decl, n)
     | _ => some (decl, n)
-  (lastVar rvs k).map (·.2.2.2) == some kI8p &&
-    match body.foldl step (some (false, 0)) with
+  (lastVar rvs k).mapK (·.2.2.2) == some kI8p &&
+    match body.foldlK step (some (false, 0)) with
     | some (true, n) => n > 0 && !litCapturedB body k
     | _ => false
 
 /-- (AGORA-1187, the translator's `__lit_join_cands`) The variables a
     join of literals may be: named raw text a `let k none` declares. -/
 def litJoinCands (rvs : VTab) (body : List (List W)) : List Nat :=
-  body.foldl (fun acc l => match l with
+  body.foldlK (fun acc l => match l with
     | w0 :: j :: w2 :: _ =>
       if w0 == kLet && w2 == kNone then
         match idOf j with
-        | some k => if acc.contains k || (lastVar rvs k).map (·.2.2.2) != some kI8p then acc else acc ++ [k]
+        | some k => if acc.containsK k || (lastVar rvs k).mapK (·.2.2.2) != some kI8p then acc else acc ++ [k]
         | none => acc
       else acc
     | _ => acc) []
@@ -2982,18 +3008,18 @@ def litJoinCands (rvs : VTab) (body : List (List W)) : List Nat :=
     again for every path that reached it). -/
 def litJoinLevel (rvs : VTab) (body : List (List W)) (cands : List Nat) :
     Nat → List Nat
-  | 0 => cands.filter (litJoinWith (· == kC) rvs body)
+  | 0 => cands.filterK (litJoinWith (· == kC) rvs body)
   | e + 1 =>
     let prev := litJoinLevel rvs body cands e
-    cands.filter fun k => litJoinWith (fun w => w == kC || match varOf w with
-      | some j => j != k && prev.contains j
+    cands.filterK fun k => litJoinWith (fun w => w == kC || match varOf w with
+      | some j => j != k && prev.containsK j
       | none => false) rvs body k
 
 /-- (AGORA-1187) …whose arms may give it, besides a literal, another join of
     literals (a nested `?` of literals), to a depth of `d` (the translator's
     `__lit_join_d`). -/
 def litJoinD (d : Nat) (rvs : VTab) (body : List (List W)) (k : Nat) : Bool :=
-  (litJoinLevel rvs body (litJoinCands rvs body) d).contains k
+  (litJoinLevel rvs body (litJoinCands rvs body) d).containsK k
 
 /-- (AGORA-1187, the translator's `__view_join`) A join of views: raw text
     a `let k none` declares once, whose every arm gives it a literal or a
@@ -3001,7 +3027,7 @@ def litJoinD (d : Nat) (rvs : VTab) (body : List (List W)) (k : Nat) : Bool :=
     text, as a join of literals is (`litJoinB`). -/
 def viewJoinB (rvs : VTab) (body : List (List W)) (views : List Nat) (k : Nat) : Bool :=
   litJoinWith (fun w => w == kC || match varOf w with
-    | some j => j != k && views.contains j
+    | some j => j != k && views.containsK j
     | none => false) rvs body k
 
 def litJoinB (rvs : VTab) (body : List (List W)) (k : Nat) : Bool :=
@@ -3013,7 +3039,7 @@ def litJoinB (rvs : VTab) (body : List (List W)) (k : Nat) : Bool :=
     followed at most once a line, as the translator follows it: at each
     binding, the last `let k use vY` line of the body gives its source. -/
 def staticJoinRefB (rvs : VTab) (body : List (List W)) (w : W) : Bool :=
-  let src := fun (k : Nat) => body.foldl (fun (acc : Option Nat) l => match l with
+  let src := fun (k : Nat) => body.foldlK (fun (acc : Option Nat) l => match l with
     | w0 :: j :: w2 :: op :: _ =>
       if w0 == kLet && w2 == kUse && idOf j == some k then
         match vref op with
@@ -3042,10 +3068,10 @@ def staticJoinRefB (rvs : VTab) (body : List (List W)) (w : W) : Bool :=
     back only static text: a `ret` or `retnx` at least, each of a literal
     (`c`) or of a join of literals (`staticJoinRefB`)? -/
 def litOnlyB (rvs : VTab) (body : List (List W)) : Bool :=
-  let rets := body.filter fun l => match l with
+  let rets := body.filterK fun l => match l with
     | w0 :: _ => w0 == kRet || w0 == kRetnx
     | [] => false
-  !rets.isEmpty && rets.all fun l => match l with
+  !rets.isEmpty && rets.allK fun l => match l with
     | _ :: w1 :: _ => w1 == kC || staticJoinRefB rvs body w1
     | _ => false
 
@@ -3058,16 +3084,16 @@ def isLet (l : List W) : Bool :=
 /-- The body's `let` lines, in order (AGORA-1400): the passes over the
     bindings (`viewVarStep`, `lentHolds`) read no other line, and each pass
     of a fixpoint read them all again. -/
-def letLines (body : List (List W)) : List (List W) := body.filter isLet
+def letLines (body : List (List W)) : List (List W) := body.filterK isLet
 
 /-- A fold whose step passes over every line but a `let` folds the
     `letLines` alone to the same answer. -/
 theorem foldl_letLines {α : Type} (f : α → List W → α) (hf : ∀ a l, isLet l = false → f a l = a)
     (body : List (List W)) (a : α) : (letLines body).foldl f a = body.foldl f a := by
+  simp only [letLines, List.filterK_eq]
   induction body generalizing a with
   | nil => rfl
   | cons l ls ih =>
-    unfold letLines at ih ⊢
     cases h : isLet l
     · rw [List.filter_cons_of_neg (by simp [h]), List.foldl_cons, hf a l h, ih]
     · rw [List.filter_cons_of_pos h, List.foldl_cons, List.foldl_cons, ih]
@@ -3088,25 +3114,25 @@ def vvStep (rvs : VTab) (body : List (List W)) (stat : W → Bool) (scAt : W →
     | w0 :: j :: w2 :: [] =>
       if w0 == kLet && w2 == kNone then
         match idOf j with
-        | some jj => if !acc.contains jj && (litJoinB rvs body jj || viewJoinB rvs body acc jj) then jj :: acc else acc
+        | some jj => if !acc.containsK jj && (litJoinB rvs body jj || viewJoinB rvs body acc jj) then jj :: acc else acc
         | none => acc
       else acc
     | w0 :: j :: w2 :: op :: _ =>
       if w0 != kLet then acc
       else if w2 == kNone then
         match idOf j with
-        | some jj => if !acc.contains jj && (litJoinB rvs body jj || viewJoinB rvs body acc jj) then jj :: acc else acc
+        | some jj => if !acc.containsK jj && (litJoinB rvs body jj || viewJoinB rvs body acc jj) then jj :: acc else acc
         | none => acc
       else if w2 == kCall then
         match idOf j with
         | some jj =>
           let fb := wordOf op
-          if !acc.contains jj && (fb == stringDataB || fb == vecAtStrB || stat op) then jj :: acc else acc
+          if !acc.containsK jj && (fb == stringDataB || fb == vecAtStrB || stat op) then jj :: acc else acc
         | none => acc
       else if w2 == kUse then
         match idOf j, varOf op with
-        | some jj, some q => if !acc.contains jj && (acc.contains q || rawAliasB rvs body jj q) then jj :: acc else acc
-        | some jj, none => if op == kC && !acc.contains jj && litViewB rvs body jj scAt then jj :: acc else acc
+        | some jj, some q => if !acc.containsK jj && (acc.containsK q || rawAliasB rvs body jj q) then jj :: acc else acc
+        | some jj, none => if op == kC && !acc.containsK jj && litViewB rvs body jj scAt then jj :: acc else acc
         | _, _ => acc
       else acc
     | _ => acc
@@ -3122,13 +3148,13 @@ theorem vvStep_skip (rvs : VTab) (body : List (List W)) (stat : W → Bool) (scA
     `letLines` of the body, the only ones a pass reads; `viewVarStep_lines`). -/
 def viewVarStep (rvs : VTab) (body lets : List (List W)) (stat : W → Bool)
     (out : List Nat) (scAt : W → Nat → Bool := fun _ _ => false) : List Nat :=
-  lets.foldl (vvStep rvs body stat scAt) out
+  lets.foldlK (vvStep rvs body stat scAt) out
 
 /-- …which is the translator's pass over all the body's lines. -/
 theorem viewVarStep_lines (rvs : VTab) (body : List (List W)) (stat : W → Bool) (out : List Nat)
     (scAt : W → Nat → Bool) :
-    viewVarStep rvs body (letLines body) stat out scAt = body.foldl (vvStep rvs body stat scAt) out :=
-  foldl_letLines _ (vvStep_skip rvs body stat scAt) body out
+    viewVarStep rvs body (letLines body) stat out scAt = body.foldl (vvStep rvs body stat scAt) out := by
+  rw [viewVarStep, List.foldlK_eq]; exact foldl_letLines _ (vvStep_skip rvs body stat scAt) body out
 
 /-- `__view_vars`: passes over the `let` lines `lets` until one adds nothing. -/
 def viewVarsL (rvs : VTab) (body lets : List (List W)) (stat : W → Bool) :
@@ -3174,23 +3200,23 @@ def viewEdges (body : List (List W)) (vs : VTab) (views : List Nat)
       -- (AGORA-1187: or a callee whose borrowed result the subset takes,
       -- `lent`: `vcopyCalleeB`, a view of the arguments it is handed, as the
       -- translator's `__views_of` adds a borrowed callee's)
-      | some jj => if viewCallB.any (prefixN · (wordOf f)) || lent f then some (jj, roots (f :: more), false) else none
+      | some jj => if viewCallB.anyK (prefixN · (wordOf f)) || lent f then some (jj, roots (f :: more), false) else none
       | none => none
     | kLet :: j :: kUse :: more =>
       match idOf j with
       | some jj =>
         -- (`views` first: it is short, mostly empty)
-        if views.contains jj && (lastVar vs jj).map (·.2.1) == some 2 then some (jj, roots more, false)
+        if views.containsK jj && (lastVar vs jj).mapK (·.2.1) == some 2 then some (jj, roots more, false)
         else
-          let cursor := (lastVar vs jj).map (·.2.1) == some 1 &&
-            ((lastVar vs jj).map (·.2.2.1) |>.getD 0) / 4096 % 2 == 0 &&
+          let cursor := (lastVar vs jj).mapK (·.2.1) == some 1 &&
+            ((lastVar vs jj).mapK (·.2.2.1) |>.getD 0) / 4096 % 2 == 0 &&
             (match more.head?.bind vref with
-              | some y => (lastVar vs y).map (·.2.1) != some 2 && !lh.contains y
+              | some y => (lastVar vs y).mapK (·.2.1) != some 2 && !lh.containsK y
               | none => false)
           if cursor then some (jj, roots more, false)
           -- (AGORA-1101: any other copy is an edge through a member other
           -- than the root, below; a number copied holds no view)
-          else if intTy (((lastVar vs jj).map (·.2.2.2)).getD kEmpty) then none
+          else if intTy (((lastVar vs jj).mapK (·.2.2.2)).getD kEmpty) then none
           else some (jj, roots more, true)
       | none => none
     -- (AGORA-1187: a join of views given a value, `assign vJ use …` of a
@@ -3198,20 +3224,20 @@ def viewEdges (body : List (List W)) (vs : VTab) (views : List Nat)
     -- other than the root, as the translator's `__views_of` reads it)
     | kAssign :: jw :: kUse :: more =>
       match vref jw with
-      | some jj => if views.contains jj then some (jj, roots more, true) else none
+      | some jj => if views.containsK jj then some (jj, roots more, true) else none
       | none => none
     -- (AGORA-1187: an enum's or an option's payload, lent where its arm
     -- matched, unless a number, which is copied out: a view of the matched
     -- variable, as the translator's `__views_of` reads it)
     | kLet :: j :: kPayload :: w :: _ =>
       match idOf j with
-      | some jj => if intTy (((lastVar vs jj).map (·.2.2.2)).getD kEmpty) then none else some (jj, roots [w], false)
+      | some jj => if intTy (((lastVar vs jj).mapK (·.2.2.2)).getD kEmpty) then none else some (jj, roots [w], false)
       | none => none
     -- (AGORA-1101: a literal holding a view of the root, or of a value
     -- holding one: a struct with a raw-text field; CodeRabbit on #2572)
     | kLet :: j :: kAgg :: more =>
       match idOf j with
-      | some jj => if intTy (((lastVar vs jj).map (·.2.2.2)).getD kEmpty) then none else some (jj, roots more, true)
+      | some jj => if intTy (((lastVar vs jj).mapK (·.2.2.2)).getD kEmpty) then none else some (jj, roots more, true)
       | none => none
     | _ => none
 
@@ -3221,11 +3247,11 @@ def viewEdges (body : List (List W)) (vs : VTab) (views : List Nat)
     `ret_alias`), and each `retptr` names. None where `jj` is no such
     `Slice`. -/
 def sliceLent (vs : VTab) (jj : Nat) (sm : Summary) (n : Nat) : List Nat :=
-  let cs := wordOf (((lastVar vs jj).map (·.2.2.2)).getD kEmpty)
+  let cs := wordOf (((lastVar vs jj).mapK (·.2.2.2)).getD kEmpty)
   if !(prefixN sliceTyB cs && intTyB (cs.drop 8)) then [] else
   let viaLk := (sm.val kRetlend).isSome || (sm.val kRetAlias).isSome
   let lk := (sm.val kLkind).getD []
-  (List.range n).filter fun i => numIn (sm.val kRetptr) i || (viaLk && lk.getD i 48 != 48)
+  (List.range n).filterK fun i => numIn (sm.val kRetptr) i || (viaLk && lk.getD i 48 != 48)
 
 /-- One line of a pass of `lentHolds` (below). -/
 def lhStep (tops : List (List W)) (vs : VTab) (acc : List Nat) (l : List W) : List Nat :=
@@ -3234,10 +3260,10 @@ def lhStep (tops : List (List W)) (vs : VTab) (acc : List Nat) (l : List W) : Li
     if w0 != kLet then acc else
     match idOf j with
     | some jj =>
-      if acc.contains jj then acc
+      if acc.containsK jj then acc
       else if h2 == kCall && (lendsWholeB (sumOf tops op) ||
           !(sliceLent vs jj (sumOf tops op) (l.drop 5).length).isEmpty) then acc ++ [jj]
-      else if h2 == kUse && (match vref op with | some y => acc.contains y | none => false) then acc ++ [jj]
+      else if h2 == kUse && (match vref op with | some y => acc.containsK y | none => false) then acc ++ [jj]
       else acc
     | none => acc
   | _ => acc
@@ -3258,7 +3284,7 @@ def lentHoldsL (tops : List (List W)) (vs : VTab) (ls : List (List W)) :
     Nat → List Nat → List Nat
   | 0, out => out
   | n + 1, out =>
-    let o' := ls.foldl (lhStep tops vs) out
+    let o' := ls.foldlK (lhStep tops vs) out
     if o'.length == out.length then out else lentHoldsL tops vs ls n o'
 
 /-- …over the body's `let` lines alone (`letLines`, AGORA-1400), which is
@@ -3273,7 +3299,7 @@ theorem lentHolds_lines (tops : List (List W)) (vs : VTab) (body : List (List W)
   induction n generalizing out with
   | zero => rfl
   | succ n ih =>
-    simp only [lentHoldsL, foldl_letLines _ (lhStep_skip tops vs), ih]
+    simp only [lentHoldsL, List.foldlK_eq, foldl_letLines _ (lhStep_skip tops vs), ih]
 
 /-- (AGORA-1129) The lines that make a lent result, as `viewEdges`' lines:
     a `let j call f n a₀ …` whose `f` lends an argument whole
@@ -3294,14 +3320,14 @@ def lentEdges (tops : List (List W)) (vs : VTab) (lh : List Nat)
         -- the arguments lent whole (`lkind`), and (AGORA-1193) those a
         -- `Slice` handed back borrows as the signature reads them
         -- (`sliceLent`: `retptr` too): every lender, both ways at once
-        let wh := if lendsWholeB sm then (List.range args.length).filter (fun i => lk.getD i 48 != 48) else []
+        let wh := if lendsWholeB sm then (List.range args.length).filterK (fun i => lk.getD i 48 != 48) else []
         let ix := wh ++ sliceLent vs jj sm args.length
         if ix.isEmpty then none
-        else some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if ix.contains i then some a else none), false)
+        else some (jj, roots (((List.range args.length).zip args).filterMap fun (i, a) => if ix.containsK i then some a else none), false)
       | none => none
     | kLet :: j :: kUse :: more =>
       match idOf j with
-      | some jj => if lh.contains jj then some (jj, roots more, false) else none
+      | some jj => if lh.containsK jj then some (jj, roots more, false) else none
       | none => none
     | _ => none
 
@@ -3310,7 +3336,7 @@ def lentEdges (tops : List (List W)) (vs : VTab) (lh : List Nat)
     literal, a copy: AGORA-1101) only through a variable other than the
     root `k` - a `use` of `k` itself is a move, not a view. -/
 def viewsStep (k : Nat) (es : List (Nat × List Nat × Bool)) (out : List Nat) : List Nat :=
-  es.foldl (fun acc e => if !acc.contains e.1 && e.2.1.any (fun v => acc.contains v && (!e.2.2 || v != k))
+  es.foldlK (fun acc e => if !acc.containsK e.1 && e.2.1.anyK (fun v => acc.containsK v && (!e.2.2 || v != k))
     then e.1 :: acc else acc) out
 
 /-- `out` and every variable that may view one of it (`__views_of`): passes
@@ -3424,7 +3450,7 @@ def Ctx.var (c : Ctx) (k : Nat) : Nat :=
 def bitB (n k : Nat) : Bool := n / 2 ^ k % 2 == 1
 
 /-- Variable `k`'s kind (`__vkind`; none without a `v` line). -/
-def Ctx.kind (c : Ctx) (k : Nat) : Option Nat := (lastVar c.rvars k).map (·.2.1)
+def Ctx.kind (c : Ctx) (k : Nat) : Option Nat := (lastVar c.rvars k).mapK (·.2.1)
 
 /-- (AGORA-1190) The temporaries a call's fresh value only passes through,
     as A2 numbers: `let t call …`, then `let x use vt`, then `drop t`, with
@@ -3448,7 +3474,7 @@ def mvOf (c : Ctx) : List (List W) → List Nat
     move into a binding `y`, bound at `y` (`.letv y r s`). -/
 def letvS (c : Ctx) (x : Nat) (r : Rhs) (rest : Stmt) : Stmt :=
   match rest with
-  | .letv y (.var z) s => if z == x && c.mv.contains x then .letv y r s else .letv x r rest
+  | .letv y (.var z) s => if z == x && c.mv.containsK x then .letv y r s else .letv x r rest
   | _ => .letv x r rest
 
 /-- A fresh `Vec` bound at `x` around `rest` (`.letv x (.new el) rest`), or
@@ -3464,7 +3490,7 @@ def newS (c : Ctx) (x : Nat) (el : Ty) (rest : Stmt) : Stmt :=
     just made, so fresh (`edit false`). -/
 def withCapS (c : Ctx) (x b k cc : Nat) (el : Ty) (rest : Stmt) : Stmt :=
   let (y, s) : Nat × Stmt := match rest with
-    | .letv y (.var z) s => if z == x && c.mv.contains x then (y, s) else (x, rest)
+    | .letv y (.var z) s => if z == x && c.mv.containsK x then (y, s) else (x, rest)
     | _ => (x, rest)
   .ite .any (.letv y (.new el) (seqS (.letv b (.borrow y) (.letv k (.expr (.len b))
     (.seq (.edit false b (.push cc)) (.edit false b (.trunc (.var k)))))) s)) .panic
@@ -3517,8 +3543,8 @@ def sliceElTy (cl : CloTab) (t : W) : Option Ty :=
 /-- Variable `k`'s type as A2's (`__lean_ty` of its `v` line's; none
     without one). -/
 def Ctx.ty (c : Ctx) (k : Nat) : Option Ty :=
-  if c.slo.contains k then (sliceElTy c.cl (tyD c.rvars k kEmpty)).map .vec else
-  if c.slp.contains k then some (.slice .int) else
+  if c.slo.containsK k then (sliceElTy c.cl (tyD c.rvars k kEmpty)).mapK .vec else
+  if c.slp.containsK k then some (.slice .int) else
   match lastVar c.rvars k with
   | some (_, _, _, t) => tyOf c.cl t
   | none => none
@@ -3529,27 +3555,27 @@ def vlOf (cl : CloTab) (vs : VTab) (views : List Nat) (sv : List Nat) (k : Nat)
     (tv : List Nat := []) : Option Ty :=
   match lastVar vs k with
   | some (_, _, _, t) =>
-    if t == kI8p && views.contains k then some (.slice .int)
+    if t == kI8p && views.containsK k then some (.slice .int)
     -- (AGORA-1054) a run-once closure's value: its own interface
     -- (`__vlean`, `__clo_index_take`)
-    else if tv.contains k && cloShaped (wordOf t) then
+    else if tv.containsK k && cloShaped (wordOf t) then
       -- (AGORA-1368: run-once and spawned: the one interface that says
       -- both, at class `send` — `send:take:`, `__clo_index_stake`)
-      if sv.contains k then
-        (indexOfB cl.tys (stakeB ++ wordOf t)).map fun j => .fn [cl.base + j] .send
+      if sv.containsK k then
+        (indexOfB cl.tys (stakeB ++ wordOf t)).mapK fun j => .fn [cl.base + j] .send
       else
-        (indexOfB cl.tys (takeB ++ wordOf t)).map fun j => .fn [cl.base + j] .any
+        (indexOfB cl.tys (takeB ++ wordOf t)).mapK fun j => .fn [cl.base + j] .any
     -- (step 10) a closure value a spawn takes: of class `send`, its own
     -- interface (`__vlean`, `__clo_index_send`)
-    else if cl.thr && sv.contains k && cloShaped (wordOf t) then
-      (indexOfB cl.tys (sendB ++ wordOf t)).map fun j => .fn [cl.base + j] .send
+    else if cl.thr && sv.containsK k && cloShaped (wordOf t) then
+      (indexOfB cl.tys (sendB ++ wordOf t)).mapK fun j => .fn [cl.base + j] .send
     else tyOf cl t
   | none => none
 
 def Ctx.vl (c : Ctx) (k : Nat) : Option Ty :=
-  if c.slo.contains k then (sliceElTy c.cl (tyD c.rvars k kEmpty)).map .vec else
-  if c.slp.contains k then some (.slice .int) else
-  if c.lv.contains k then some (.slice .int) else vlOf c.cl c.rvars c.views (c.sv.map (·.1)) k c.tv
+  if c.slo.containsK k then (sliceElTy c.cl (tyD c.rvars k kEmpty)).mapK .vec else
+  if c.slp.containsK k then some (.slice .int) else
+  if c.lv.containsK k then some (.slice .int) else vlOf c.cl c.rvars c.views (c.sv.mapK (·.1)) k c.tv
 
 /-- Is variable `k` a number (`__int_ty` of its type, `i64` without a `v`
     line)? -/
@@ -3570,9 +3596,9 @@ def Ctx.obj (c : Ctx) (k : Nat) : Bool := (c.ty k).isSome && !c.int k
     translation. -/
 def freshTextB (c : Ctx) (o : W) : Bool :=
   match vref o with
-  | some id => (lastVar c.rvars id).map (·.2.1) == some 2 && tyD c.rvars id kEmpty == kI8p &&
+  | some id => (lastVar c.rvars id).mapK (·.2.1) == some 2 && tyD c.rvars id kEmpty == kI8p &&
       c.vl id == some (.vec .int) &&
-      c.body.any fun l => match l with
+      c.body.anyK fun l => match l with
         | k0 :: x :: k2 :: _ => k0 == kLet && k2 == kCall && idOf x == some id
         | _ => false
   | none => false
@@ -3581,7 +3607,7 @@ def freshTextB (c : Ctx) (o : W) : Bool :=
     x use c`, `__lit_text`): static text, of which a view stays good? -/
 def litTextB (c : Ctx) (o : W) : Bool :=
   match vref o with
-  | some id => c.body.any fun l => match l with
+  | some id => c.body.anyK fun l => match l with
       | [k0, x, k2, k3] => k0 == kLet && k2 == kUse && k3 == kC && idOf x == some id
       | _ => false
   | none => false
@@ -3645,7 +3671,7 @@ def fieldRef (w : W) : Option (Nat × List Nat) :=
   let cs := wordOf w
   let b := cs.takeWhile (· != 47)
   let fb := cs.drop (b.length + 1)
-  if b.length == cs.length || fb.contains 47 then none
+  if b.length == cs.length || fb.containsK 47 then none
   else match b with
     | 118 :: ds@(_ :: _) => match digitsN ds 0 with
       | some k => if k ≤ idMax then some (k, fb) else none
@@ -3665,10 +3691,10 @@ def fieldRef (w : W) : Option (Nat × List Nat) :=
 def fieldAt (c : CloTab) (vs : VTab) (w : W) :
     Option (Nat × Nat × Nat × Ty × W) := do
   let (b, fb) ← fieldRef w
-  let bt ← (lastVar vs b).map (·.2.2.2)
+  let bt ← (lastVar vs b).mapK (·.2.2.2)
   if !structNameB (wordOf bt) then none
   let fs ← fieldsOf c.tyls bt
-  let i ← indexOf (fs.map (·.1)) (encB fb)
+  let i ← indexOf (fs.mapK (·.1)) (encB fb)
   let t ← tyOf c bt
   let ft ← nth? fs i
   match t with
@@ -3703,8 +3729,8 @@ def sndChain : Nat → Nat → M (List (Nat × Rhs) × Nat)
 
 /-- A word's bytes cut at each `/`. -/
 def splitSlGo : List Nat → List Nat → List (List Nat)
-  | [], acc => [acc.reverse]
-  | b :: r, acc => if b == 47 then acc.reverse :: splitSlGo r [] else splitSlGo r (b :: acc)
+  | [], acc => [acc.reverseK]
+  | b :: r, acc => if b == 47 then acc.reverseK :: splitSlGo r [] else splitSlGo r (b :: acc)
 
 def splitSl (cs : List Nat) : List (List Nat) := splitSlGo cs []
 
@@ -3719,10 +3745,10 @@ example : splitSl [118, 48, 47, 97, 47, 98] = [[118, 48], [97], [98]] := by deci
 def fieldWalk (c : Ctx) : Nat → W → List (List Nat) → M (List (Nat × Rhs) × Nat)
   | cur, _, [] => pure ([], cur)
   | cur, bt, f :: rest => do
-    if !structNameB (wordOf bt) || c.cl.dts.any (·.1 == bt) then M.fail
+    if !structNameB (wordOf bt) || c.cl.dts.anyK (·.1 == bt) then M.fail
     let fs ← M.lift (fieldsOf c.cl.tyls bt)
     if fs.length < 2 then M.fail
-    let i ← M.lift (indexOf (fs.map (·.1)) (encB f))
+    let i ← M.lift (indexOf (fs.mapK (·.1)) (encB f))
     let ft ← M.lift (nth? fs i)
     let (pre, y) ← sndChain i cur
     let (pre, y) ← (if i + 1 < fs.length then do
@@ -3739,7 +3765,7 @@ def fieldPathTemp (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) :=
   | (118 :: ds@(_ :: _)) :: fs@(_ :: _ :: _) => do
     let k ← M.lift (digitsN ds 0)
     if idMax < k then M.fail
-    let bt ← M.lift ((lastVar c.rvars k).map (·.2.2.2))
+    let bt ← M.lift ((lastVar c.rvars k).mapK (·.2.2.2))
     fieldWalk c (c.var k) bt fs
   | _ => M.fail
 
@@ -3750,11 +3776,11 @@ def placeTy (c : Ctx) (w : W) : Option W :=
   | (118 :: ds@(_ :: _)) :: fs => do
     let k ← digitsN ds 0
     if idMax < k then none
-    let bt ← (lastVar c.rvars k).map (·.2.2.2)
+    let bt ← (lastVar c.rvars k).mapK (·.2.2.2)
     fs.foldlM (fun t f => do
       let flds ← fieldsOf c.cl.tyls t
-      let i ← indexOf (flds.map (·.1)) (encB f)
-      (nth? flds i).map (·.2)) bt
+      let i ← indexOf (flds.mapK (·.1)) (encB f)
+      (nth? flds i).mapK (·.2)) bt
   | _ => none
 
 /-- (AGORA-1676) A number a field holds, where none is tracked
@@ -3768,7 +3794,7 @@ def anyAfter (pre : List (Nat × Rhs)) : M (List (Nat × Rhs) × Nat) := do
     struct of one field is its field: its variable). (AGORA-1187) A nested
     place: `fieldPathTemp`. -/
 def fieldTemp (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) := do
-  if ((wordOf w).filter (· == 47)).length ≥ 2 then do
+  if ((wordOf w).filterK (· == 47)).length ≥ 2 then do
     let (pre, x) ← fieldPathTemp c w
     if c.cl.nst && ((placeTy c w).bind (tyOf c.cl)) == some .int then anyAfter pre else pure (pre, x) else
   let (b, i, n, t, _) ← M.lift (fieldAt c.cl c.rvars w)
@@ -3784,7 +3810,7 @@ def fieldTemp (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) := do
 /-- Does a word hold a `/` (a place with a field, `__has op "/"`)? A whole
     variable, as most operands are, holds none; its reading (`vref`) is
     needed anyway, so the kernel has it, and scans no such word. -/
-def hasSlash (w : W) : Bool := (vref w).isNone && (wordOf w).contains 47
+def hasSlash (w : W) : Bool := (vref w).isNone && (wordOf w).containsK 47
 
 /-- (AGORA-1573) Is the path `f` past a slice's `/` an element's: `*`, or a
     literal index `#k`, digits to its end (`__slice_elt`)? -/
@@ -3817,8 +3843,8 @@ def sliceNumR (c : Ctx) (w : W) : Option Rhs :=
   match cs.dropWhile (· != 47), cs with
   | _ :: f, 118 :: ds => match canonId (ds.takeWhile (· != 47)) with
     | some k =>
-      let own := c.slo.contains k
-      if !(own || c.slp.contains k) then none
+      let own := c.slo.containsK k
+      if !(own || c.slp.containsK k) then none
       else if f == [108, 101, 110, 103, 116, 104] then some (.expr (if own then .len (c.var k) else .slen (c.var k)))
       else if eltPathB f then some (if own then .at (c.var k) .any else .sat (c.var k) .any)
       else none
@@ -3838,7 +3864,7 @@ def operandP (c : Ctx) (w : W) : M (List (Nat × Rhs) × Expr) :=
     | none => do
       let (pre, x) ← fieldTemp c w
       pure (pre, .var x)
-  else M.lift ((vref w).bind fun k => (varOperand c k).map fun e => ([], e))
+  else M.lift ((vref w).bind fun k => (varOperand c k).mapK fun e => ([], e))
 
 /-- The operands of a `scalar`, each where a field may be read, in order. -/
 def operandsP (c : Ctx) : List W → M (List (Nat × Rhs) × List Expr)
@@ -3851,7 +3877,7 @@ def operandsP (c : Ctx) : List W → M (List (Nat × Rhs) × List Expr)
 /-- `.letv` of each binding of `pre` around `st`, the first outermost
     (`__wrap`). -/
 def wrapPre (pre : List (Nat × Rhs)) (st : Stmt) : Stmt :=
-  pre.foldr (fun b acc => .letv b.1 b.2 acc) st
+  pre.foldrK (fun b acc => .letv b.1 b.2 acc) st
 
 /-- (AGORA-1639) A read of a module global set at start (`g:<name>` of an
     `init` line, the lines numbered in order): a temporary of its own,
@@ -3862,7 +3888,7 @@ def wrapPre (pre : List (Nat × Rhs)) (st : Stmt) : Stmt :=
 def globAt (cl : CloTab) (op : W) : Nat → List (List W) → Option Rhs
   | _, [] => none
   | i, l :: ls => match l with
-    | [kInit, name, _, ty] => if name * 65536 + 0x3a67 == op then (tyOf cl ty).map (.glob i) else globAt cl op (i + 1) ls
+    | [kInit, name, _, ty] => if name * 65536 + 0x3a67 == op then (tyOf cl ty).mapK (.glob i) else globAt cl op (i + 1) ls
     | _ => globAt cl op i ls
 
 def globTemp (c : Ctx) (op : W) : M Nat := M.lift (globAt c.cl op 0 c.tops) >>= M.temp
@@ -4016,11 +4042,11 @@ def aggRet (body : List (List W)) : Nat → Nat → Bool
   | 0, _ => true
   | f + 1, tv =>
     let vt := varW tv
-    body.any fun l =>
+    body.anyK fun l =>
       match l with
       | [w0, w1] => w0 == kRet && w1 == vt
       | w0 :: w1 :: w2 :: rest =>
-        w0 == kLet && w2 == kAgg && (rest.drop 2).any (· == vt) &&
+        w0 == kLet && w2 == kAgg && (rest.drop 2).anyK (· == vt) &&
           (match natOf w1 with
            | some k => aggRet body f k
            | none => false)
@@ -4036,8 +4062,8 @@ def takesNext (vt : W) : List (List W) → Bool
     | w0 :: _ =>
       if w0 == kLine then takesNext vt ls
       else match l with
-        | kEval :: kCall :: _ :: _ :: ops => ops.any (· == vt)
-        | kLet :: _ :: kCall :: _ :: _ :: ops => ops.any (· == vt)
+        | kEval :: kCall :: _ :: _ :: ops => ops.anyK (· == vt)
+        | kLet :: _ :: kCall :: _ :: _ :: ops => ops.anyK (· == vt)
         | _ => false
 
 def aggTakenGo (it vt : W) : List (List W) → Bool
@@ -4096,7 +4122,7 @@ def splitScan (src : Nat → Bool) (iw vw : W) (pw : List Nat) :
         | none => splitScan src iw vw pw ls (i + 1) lk (some i)
       else if w0 == kAssign && startsW w1 pw then none
       else if (match rest with
-          | w2 :: ops => w2 == kClosure && ops.any (· == vw)
+          | w2 :: ops => w2 == kClosure && ops.anyK (· == vw)
           | [] => false) then none
       else splitScan src iw vw pw ls (i + 1) lk la
     | _ => splitScan src iw vw pw ls (i + 1) lk la
@@ -4291,14 +4317,14 @@ def mvSites (vt : W) : List (List W) → Nat → List Nat
   | [], _ => []
   | l :: ls, i =>
     let here := match l with
-      | kLet :: _ :: kAgg :: _ :: _ :: ops => ops.any (· == vt)
+      | kLet :: _ :: kAgg :: _ :: _ :: ops => ops.anyK (· == vt)
       | [kEval, kCall, f, _, _, w5] => startsB f vecPushB && w5 == vt
       | _ => false
     if here then i :: mvSites vt ls (i + 1) else mvSites vt ls (i + 1)
 
 /-- No line of `ls` names variable `h` (`vw`, a place under it: `pw`). -/
 def notNamed (vw : W) (pw : List Nat) (ls : List (List W)) : Bool :=
-  ls.all fun l => l.all fun w => !(w == vw || startsW w pw)
+  ls.allK fun l => l.allK fun w => !(w == vw || startsW w pw)
 
 /-- The lines strictly between `a` and `b`. -/
 def between (body : List (List W)) (a b : Nat) : List (List W) := (body.drop (a + 1)).take (b - a - 1)
@@ -4364,7 +4390,7 @@ def mvOperandS (c : Ctx) (dest y : Nat) : M (Nat × List (Nat × Rhs × Stmt)) :
                       else pure (pre, cur0))
                     let cv ← M.fresh
                     let lp ← copyLoop cv src el
-                    pure (cv, rd.map (fun b => (b.1, b.2, Stmt.skip)) ++ [(cv, .new el, lp)])
+                    pure (cv, rd.mapK (fun b => (b.1, b.2, Stmt.skip)) ++ [(cv, .new el, lp)])
                   | none => pure (x, [])
               | none => pure (x, [])
             | _, _ => pure (x, [])
@@ -4398,7 +4424,7 @@ def fieldVarS (c : Ctx) (dest : Nat) (op : W) : M (Nat × List (Nat × Rhs × St
   -- (AGORA-1187) a slice literal's binding given to a struct literal's
   -- field of a slice of numbers: copied in (`__field_var`, nurlc's
   -- __nurl_clone_sl); the binding keeps its own buffer
-  if c.slo.contains y && numSliceB c.cl (wordOf (tyD c.rvars y kEmpty)) then do
+  if c.slo.containsK y && numSliceB c.cl (wordOf (tyD c.rvars y kEmpty)) then do
     let cv ← M.fresh
     let lp ← copyLoop cv (c.var y) .int
     return (cv, [(cv, .new .int, lp)])
@@ -4442,10 +4468,10 @@ def rhsNone (c : Ctx) (dest : Option Nat) : M (List (Nat × Rhs) × Rhs) :=
     -- (AGORA-1187) a join of raw text whose every arm is a literal
     -- (`litJoinB`): a view of static text, an empty static block until an
     -- arm gives it its own (no reader sees it before)
-    if c.views.contains d && (litJoinB c.rvars c.body d || viewJoinB c.rvars c.body c.views d) then
+    if c.views.containsK d && (litJoinB c.rvars c.body d || viewJoinB c.rvars c.body c.views d) then
       pure ([], .slit []) else
     -- (raw text joined before its value otherwise: not an owner's)
-    if (lastVar c.rvars d).map (·.2.2.2) == some kI8p then M.fail else
+    if (lastVar c.rvars d).mapK (·.2.2.2) == some kI8p then M.fail else
     match c.ty d with
     | some t => if undefTy t then pure ([], .undef t) else M.fail
     | none => M.fail
@@ -4458,9 +4484,9 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
     | some d =>
       -- a literal into raw text: its own copy of the text; (AGORA-1243)
       -- the `let` of an immutable binding, the literal's static text, lent
-      if (lastVar c.rvars d).map (·.2.2.2) == some kI8p then
+      if (lastVar c.rvars d).mapK (·.2.2.2) == some kI8p then
         -- (AGORA-1187: and an arm's literal given to a join of literals)
-        (if (!asg || litJoinB c.rvars c.body d || viewJoinB c.rvars c.body c.views d) && c.views.contains d then
+        (if (!asg || litJoinB c.rvars c.body d || viewJoinB c.rvars c.body c.views d) && c.views.containsK d then
            pure ([], .slit [])
          else pure ([], .new .int))
       else pure ([], .expr .any)
@@ -4508,12 +4534,12 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
       if intTy ty0 then pure ([], .expr (.var (c.var y)))
       -- (AGORA-1187: a slice literal's temporary is an owned buffer,
       -- `sliceLits`)
-      else if !c.slo.contains y && (tyOf c.cl ty0).isNone then M.fail
+      else if !c.slo.containsK y && (tyOf c.cl ty0).isNone then M.fail
       else
         let ky := some ky0
         let fy := flagsOf c y fl0
         let dr := dest.bind (lastVar c.rvars)
-        let kd := dr.map (·.2.1)
+        let kd := dr.mapK (·.2.1)
         let fd := match dest with
           | some d => flagsOf c d (match dr with
             | some (_, _, fl, _) => fl
@@ -4526,12 +4552,12 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
         -- (AGORA-1253: a cursor over a binding that holds a view is a copy
         -- of the view: there is no buffer of the binding's own to borrow)
         if !asg && dest.isSome && kd == some 1 && bitB fd 0 && (ky == some 0 || ky == some 1) &&
-            !c.views.contains y then
+            !c.views.containsK y then
           pure ([], .borrow (c.var y))
         -- (AGORA-1644) raw text a parameter lends, copied to a temporary or a
         -- binding: a borrow of it (a view already: a copy of the view)
-        else if !asg && ys && ky == some 0 && fy6 && !c.views.contains y &&
-            (match dest with | some d => !c.views.contains d | none => false) then
+        else if !asg && ys && ky == some 0 && fy6 && !c.views.containsK y &&
+            (match dest with | some d => !c.views.containsK d | none => false) then
           pure ([], .borrow (c.var y))
         -- (bound by `:`, a borrow of the parameter, as codegen builds it)
         else if !asg && dest.isSome && kd == some 1 && yio then
@@ -4557,13 +4583,13 @@ def rhsUse (c : Ctx) (w : W) (dest : Option Nat) (asg : Bool) : M (List (Nat × 
             | none => false) then pure ([], .var (c.var y))
         -- (AGORA-1187) a join of views given a view's value: a copy of the
         -- view (`viewJoinB`)
-        else if asg && ys && c.views.contains y && (match dest with
+        else if asg && ys && c.views.containsK y && (match dest with
             | some d => viewJoinB c.rvars c.body c.views d
             | none => false) then pure ([], .var (c.var y))
         else if asg && ys then M.fail
         -- (AGORA-1253) a view binding of an owner's raw text: a view of it
-        else if !asg && ys && (match dest with | some d => c.views.contains d | none => false) &&
-            !c.views.contains y then pure ([], .view (c.var y))
+        else if !asg && ys && (match dest with | some d => c.views.containsK d | none => false) &&
+            !c.views.containsK y then pure ([], .view (c.var y))
         else pure ([], .var (c.var y))
 
 /-- `scalar n ops…` (`rhsS`). -/
@@ -4574,7 +4600,7 @@ def rhsScalar (c : Ctx) (n : W) (ops : List W) : M (List (Nat × Rhs) × Rhs) :=
     let (pre, es) ← operandsP c ops
     match es with
     | [] => pure (pre, .expr .any)
-    | _ => pure (pre, .expr (.add .any (.lt (es.foldl .add (.lit 0)) (.lit 0))))
+    | _ => pure (pre, .expr (.add .any (.lt (es.foldlK .add (.lit 0)) (.lit 0))))
 
 /-- The variable a word `v<k>` or `v<k>/…` names: its root's number as it
     parses (the translator's `__root_id`); none for any other word. -/
@@ -4604,14 +4630,14 @@ def sliceNumLine (cl : CloTab) (rvs : VTab) (b : Nat) (l : List W) : Bool :=
   match l with
   | [w0, w] => (w0 == kRet || w0 == kRetnx) && slicePlaceB b w
   | w0 :: w1 :: r =>
-    if w0 == kEval && w1 == kScalar then r.all ok
+    if w0 == kEval && w1 == kScalar then r.allK ok
     else if w0 == kEval && w1 == kCall then
       match r with
-      | _ :: _ :: ops => ops.all ok
+      | _ :: _ :: ops => ops.allK ok
       | _ => false
     else if w0 != kLet && w0 != kAssign then false
     else (w0 == kLet || numDstB cl rvs w1) && match r with
-      | k2 :: _ :: o :: os => (k2 == kScalar && (o :: os).all ok) || (w0 == kLet && k2 == kCall && os.all ok)
+      | k2 :: _ :: o :: os => (k2 == kScalar && (o :: os).allK ok) || (w0 == kLet && k2 == kCall && os.allK ok)
       | [k2, w] => k2 == kUse && ok w && (w0 == kAssign || match idOf w1 with
           | some x => (lastVar rvs x).isSome && numElB cl (wordOf (tyD rvs x kEmpty))
           | none => false)
@@ -4621,9 +4647,7 @@ def sliceNumLine (cl : CloTab) (rvs : VTab) (b : Nat) (l : List W) : Bool :=
 /-- (AGORA-1304) Do type `t`'s drops start `1` (it has something to
     release; its last `ty` line's, none without one)? -/
 def releasesB (tyls : List (List W)) (t : W) : Bool :=
-  match tyls.foldl (fun acc l => match l with
-    | kTy :: name :: _ :: drops :: _ => if name == t then some drops else acc
-    | _ => acc) none with
+  match dropsOf tyls t with
   | some d => (wordOf d).head? == some 49
   | none => false
 
@@ -4642,7 +4666,7 @@ def callOpsOf : List W → Option (W × List W)
     summary says what it takes over (a `sink`, a value it keeps) and by its
     silence, or where it has none, what it only reads or changes in place. -/
 def argTakenB (prog : List CoreFn) (tops : List (List W)) (f : W) (j : Nat) : Option Bool :=
-  match prog.find? (·.name == f) with
+  match prog.findK? (·.name == f) with
   | some cf =>
     if j < cf.np then
       let fl := match lastVar cf.rvars j with
@@ -4694,8 +4718,8 @@ def movesWholeB (rvars : VTab) (k : Nat) (l : List W) : Bool :=
   | w0 :: _ :: w2 :: _ :: n :: ops =>
     w0 == kLet && w2 == kAgg && match natOf n with
       | some m =>
-        let os := (ops.take m).filter fun w => rootOf w == some k
-        os.length == 1 && os.all fun w => vref w == some k
+        let os := (ops.take m).filterK fun w => rootOf w == some k
+        os.length == 1 && os.allK fun w => vref w == some k
       | none => false
   | _ => false
 
@@ -4710,13 +4734,13 @@ def movesWholeB (rvars : VTab) (k : Nat) (l : List W) : Bool :=
 def payloadTakenB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List W))
     (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
   releasesB tyls (tyD rvars k kEmpty) &&
-  let named := body.filter fun l =>
+  let named := body.filterK fun l =>
     (match l with
      | w0 :: w1 :: _ => w0 == kDrop && idOf w1 == some k
-     | _ => false) || l.any fun w => rootOf w == some k
-  match named.reverse with
+     | _ => false) || l.anyK fun w => rootOf w == some k
+  match named.reverseK with
   | l :: before => (movesWholeB rvars k l || argsOfN prog tops k true l == some 1) &&
-      before.all fun b => match argsOfN prog tops k false b with
+      before.allK fun b => match argsOfN prog tops k false b with
         | some n => n ≥ 1
         | none => false
   | [] => false
@@ -4728,7 +4752,7 @@ def payloadTakenB (prog : List CoreFn) (tops : List (List W)) (tyls : List (List
     them)? -/
 def payloadLentB (np : Nat) (prog : List CoreFn) (tops : List (List W)) (tyls : List (List W))
     (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
-  match body.find? (fun l => match l with
+  match body.findK? (fun l => match l with
       | [w0, w1, w2, _, _, _] => w0 == kLet && idOf w1 == some k && w2 == kPayload
       | _ => false) with
   | some [_, _, _, w3, w4, w5] =>
@@ -4742,7 +4766,7 @@ def payloadLentB (np : Nat) (prog : List CoreFn) (tops : List (List W)) (tyls : 
     no `drop k`? (Each by the number its word parses to: `v01` names
     variable 1.) -/
 def payloadNoneB (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
-  body.all fun l =>
+  body.allK fun l =>
     (match l with
      | w0 :: w1 :: _ => !(w0 == kDrop && idOf w1 == some k)
      | _ => true) &&
@@ -4756,11 +4780,11 @@ def payloadNoneB (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
            (match idOf w1 with
             | some y =>
               let cs := wordOf (tyD rvars y kEmpty)
-              prefixN optHeadB cs && prefixN optTailRevB cs.reverse && !isResultB cs
+              prefixN optHeadB cs && prefixN optTailRevB cs.reverseK && !isResultB cs
             | none => false) then
-         rest.all fun w => rootOf w != some k
-       else l.all fun w => rootOf w != some k
-     | _ => l.all fun w => rootOf w != some k)
+         rest.allK fun w => rootOf w != some k
+       else l.allK fun w => rootOf w != some k
+     | _ => l.allK fun w => rootOf w != some k)
 
 /-- (AGORA-1299, the translator's `__none_pay`) Is variable `k`, of no
     type (`""`), the `F` side's payload of what `\` hands back early: bound
@@ -4776,13 +4800,13 @@ def nonePayB (rvars : VTab) (body : List (List W)) (k : Nat) : Bool :=
         | some y =>
           let cs := wordOf (tyD rvars y kEmpty)
           if isResultB cs then some true
-          else if prefixN optHeadB cs && prefixN optTailRevB cs.reverse then some false
+          else if prefixN optHeadB cs && prefixN optTailRevB cs.reverseK then some false
           else none
         | none => none
       else none
     | _ => none
-  (body.any fun l => side l == some true) ||
-    ((body.any fun l => side l == some false) && payloadNoneB rvars body k)
+  (body.anyK fun l => side l == some true) ||
+    ((body.anyK fun l => side l == some false) && payloadNoneB rvars body k)
 
 /-- `payload w vn z …` (`rhsS`): an option's payload where its `T` arm
     matched (`vn` is `T`), a result's error (`F`), or a data enum's
@@ -4792,7 +4816,7 @@ def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs)
   -- (`plainVars`), a variant's own: a number the model does not track
   match (vref w).bind (fun y => enumVarsOfPlain c.cl.tyls (tyD c.rvars y kEmpty)) with
   | some vs =>
-    match indexOfW (vs.map (·.1)) vn, natOf z with
+    match indexOfW (vs.mapK (·.1)) vn, natOf z with
     | some v, some fj => if fj < ((vs.getD v (0, [])).2).length then pure ([], .expr .any) else M.fail
     | _, _ => M.fail
   | none =>
@@ -4808,9 +4832,9 @@ def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs)
     match vref w with
     | none => M.fail
     | some y =>
-      match enumVars c.cl.tyls (tyD c.rvars y kEmpty), natOf z, (c.mch.find? (·.1 == y)).map (·.2) with
+      match enumVars c.cl.tyls (tyD c.rvars y kEmpty), natOf z, (c.mch.findK? (·.1 == y)).mapK (·.2) with
       | some vs, some fj, some (ch, arm) =>
-        match indexOfW (vs.map (·.1)) vn with
+        match indexOfW (vs.mapK (·.1)) vn with
         | none => M.fail
         | some v =>
           -- (the arm being walked is variant v's: a payload of another
@@ -4835,7 +4859,7 @@ def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs)
     -- (AGORA-1304) a buffer the arm moves out whole, of an enum a local
     -- binding holds, taken (`payloadTakenB`, the translator's
     -- `__payload_taken`): A2's match by value
-    if z == kZero then M.lift ((vref w).map fun y =>
+    if z == kZero then M.lift ((vref w).mapK fun y =>
       if c.np ≤ y && (match dest with | some d => payloadTakenB c.prog c.tops c.cl.tyls c.rvars c.body d | none => false)
       then ([], .taker (c.var y)) else ([], .getr (c.var y))) else M.fail
   else if vn == kF then
@@ -4852,7 +4876,7 @@ def rhsPayload (c : Ctx) (w vn z : W) (dest : Option Nat) : M (List (Nat × Rhs)
         -- (AGORA-1187) an option's `None` arm: no value, but nurlc binds
         -- its `_` to the payload's slot, named nowhere else (`payloadNoneB`):
         -- the `None` side, a number, lent (the translator's same rule)
-        else if prefixN optHeadB cs && prefixN optTailRevB cs.reverse &&
+        else if prefixN optHeadB cs && prefixN optTailRevB cs.reverseK &&
             (match dest with | some d => payloadNoneB c.rvars c.body d | none => false) then
           pure ([], .getl (c.var y))
         else M.fail
@@ -4933,7 +4957,7 @@ def rawFieldAt (c : Ctx) (d : Nat) (j : Nat) : Bool :=
     or a variable of a number type, read by no path? -/
 def scalarPayloadB (rvars : VTab) (n : W) (more : List W) : Bool :=
   match natOf n with
-  | some k => k ≤ more.length && (more.take k).all fun o =>
+  | some k => k ≤ more.length && (more.take k).allK fun o =>
       o == kC || (match vref o with
         | some y => intTy (tyD rvars y kEmpty)
         | none => false)
@@ -4952,20 +4976,20 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
     -- (AGORA-1187) a slice literal of numbers (`sliceLits`): a fresh
     -- buffer, each element pushed in order, moved into the literal's
     -- temporary; one literal temporary for its constants
-    if c.slo.contains d then
+    if c.slo.containsK d then
       match rest with
       | n :: ops =>
         match natOf n with
         | some k => if ops.length < k then M.fail else do
           let cv ← M.fresh
           let ops := ops.take k
-          let lt ← if ops.any (· == kC) then M.litTemp else pure 0
+          let lt ← if ops.anyK (· == kC) then M.litTemp else pure 0
           let ys ← ops.mapM fun o => if o == kC then pure lt else
             match vref o with
             | some v => pure (c.var v)
             | none => M.fail
           let el ← M.lift (sliceElTy c.cl (tyD c.rvars d kEmpty))
-          pure ([], .var cv, [(cv, .new el, ys.foldr (fun y acc => seqS (.push cv y) acc) .skip)])
+          pure ([], .var cv, [(cv, .new el, ys.foldrK (fun y acc => seqS (.push cv y) acc) .skip)])
         | none => M.fail
       | [] => M.fail
     else
@@ -4981,7 +5005,7 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
       -- it (`__rhs`'s); a recursive enum's (`fold`) is refused, stricter
       match enumVars c.cl.tyls (tyD c.rvars d kEmpty), c.ty d with
       | some vs, some whole =>
-        match indexOfW (vs.map (·.1)) w1, sumParts (vs.length - 1) whole, rest with
+        match indexOfW (vs.mapK (·.1)) w1, sumParts (vs.length - 1) whole, rest with
         | some v, some ps, n :: ops =>
           let nv := vs.length
           let nf := ((vs.getD v (0, [])).2).length
@@ -4990,8 +5014,8 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
               let lt ← M.litTemp
               pure (lt, [])
             else fieldVarS c d op)
-          let vals := vcs.map (·.1)
-          let (pre0, pv) ← (match vals.reverse with
+          let vals := vcs.mapK (·.1)
+          let (pre0, pv) ← (match vals.reverseK with
             | [] => do
               let lt ← M.litTemp
               pure ([], lt)
@@ -5004,7 +5028,7 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
           let (pre1, rhs) ← (List.range lo).reverse.foldlM (fun (acc : List (Nat × Rhs) × Rhs) q => do
               let y ← M.fresh
               pure (acc.1 ++ [(y, acc.2)], Rhs.inr (ps.getD q .int) y)) ([], rhs0)
-          pure (pre0 ++ pre1, rhs, (vcs.map (·.2)).flatten)
+          pure (pre0 ++ pre1, rhs, (vcs.mapK (·.2)).flatten)
         | _, _, _ => M.fail
       | _, _ => M.fail
     else
@@ -5105,13 +5129,13 @@ def aggS (c : Ctx) (w1 : W) (rest : List W) (dest : Option Nat) :
             let miss := match fieldsOf c.cl.tyls (tyD c.rvars d kEmpty) with
               | some fs => fs.drop k
               | none => []
-            if !miss.all (fun f => intTy f.2) then M.fail else do
+            if !miss.allK (fun f => intTy f.2) then M.fail else do
             let pad ← miss.mapM fun _ => M.litTemp
-            let vs := vcs.map (·.1) ++ pad
-            match vs, vs.reverse with
+            let vs := vcs.mapK (·.1) ++ pad
+            match vs, vs.reverseK with
             | v0 :: _, last :: init => do
               let (pre, acc) ← pairUp init.dropLast last
-              pure ((vcs.map (·.2.2)).flatten ++ pre, .pair v0 acc, (vcs.map (·.2.1)).flatten)
+              pure ((vcs.mapK (·.2.2)).flatten ++ pre, .pair v0 acc, (vcs.mapK (·.2.1)).flatten)
             | _, _ => M.fail
           | none => M.fail
         | [] => M.fail
@@ -5138,7 +5162,7 @@ def rhsC (c : Ctx) (ws : List W) (dest : Option Nat) (asg : Bool) :
 /-- The copies around `st`, each `(.letv x r (.seq loop …))`, the first
     made outermost (`__stmts`'s `t.cpv`). -/
 def wrapCopies (cps : List (Nat × Rhs × Stmt)) (st : Stmt) : Stmt :=
-  cps.foldr (fun q acc => match q.2.2 with
+  cps.foldrK (fun q acc => match q.2.2 with
     | .skip => .letv q.1 q.2.1 acc
     | lp => .letv q.1 q.2.1 (.seq lp acc)) st
 
@@ -5248,15 +5272,15 @@ def argVar (c : Ctx) (callee : CoreFn) (j k : Nat) : Nat :=
     nurlc hands it a copy, and the environment keeps it (`__call`). -/
 def envOwnSink (c : Ctx) (callee : CoreFn) (j k : Nat) : Bool :=
   c.vmap.isSome && c.kind k == some 3 &&
-    bitB ((lastVar c.rvars k).map (·.2.2.1) |>.getD 0) 11 &&
-    bitB ((lastVar callee.rvars j).map (·.2.2.1) |>.getD 0) 2
+    bitB ((lastVar c.rvars k).mapK (·.2.2.1) |>.getD 0) 11 &&
+    bitB ((lastVar callee.rvars j).mapK (·.2.2.1) |>.getD 0) 2
 
 /-- (AGORA-1054) An owned capture `k` a returned closure's code hands to
     a declared `sink` (`envOwnSink`'s capture test; the caller asks the
     sink): its copy, a fresh `Vec` a loop fills (`__envown_copy`), and the
     copy's binding; `k` itself, with none, where the rule does not apply. -/
 def envOwnCopy (c : Ctx) (k : Nat) : M (Nat × List (Nat × Rhs × Stmt)) :=
-  if c.vmap.isSome && c.kind k == some 3 && bitB ((lastVar c.rvars k).map (·.2.2.1) |>.getD 0) 11 then
+  if c.vmap.isSome && c.kind k == some 3 && bitB ((lastVar c.rvars k).mapK (·.2.2.1) |>.getD 0) 11 then
     match c.ty k with
     | some (.vec el) => do
       let cc ← M.fresh
@@ -5274,7 +5298,7 @@ def sliceParamOkB (cl : CloTab) (sm : Summary) (fn : CoreFn) (j : Nat) : Bool :=
   (match lastVar fn.rvars j with
    | some (_, kd, fl, t) => kd == 0 && numSliceW cl t && !bitB fl 1 && !bitB fl 2 && !sinkP sm j
    | none => false) &&
-  fn.body.all fun l => !(lineIds l).contains j || sliceNumLine cl fn.rvars j l || match l with
+  fn.body.allK fun l => !(lineIds l).containsK j || sliceNumLine cl fn.rvars j l || match l with
     | [kForeach, _, w] => vref w == some j
     | _ => false
 
@@ -5291,7 +5315,7 @@ def viewParamB (cl : CloTab) (sm : Summary) (fn : CoreFn) (j : Nat) (na : Option
   let clo := startsB fn.name closureB
   -- (AGORA-1260) the variable's type and flags by its id, the summary by its
   -- argument position (a closure's code numbers its captures first)
-  (if clo then (lastVar fn.rvars j).map (·.2.1) == some 0 else decide (j < fn.np)) &&
+  (if clo then (lastVar fn.rvars j).mapK (·.2.1) == some 0 else decide (j < fn.np)) &&
     -- (AGORA-1187: or a slice parameter of numbers it only reads,
     -- `sliceParamOkB`)
     (tyD fn.rvars j kEmpty == kI8p || (!clo && sliceParamOkB cl sm fn j)) &&
@@ -5311,7 +5335,7 @@ def viewParamB (cl : CloTab) (sm : Summary) (fn : CoreFn) (j : Nat) (na : Option
     or a closure's code's `kind 0` variables (its captures are numbered
     first). -/
 def paramIds (fn : CoreFn) : List Nat :=
-  if startsB fn.name closureB then (fn.vars.filter (·.2.1 == 0)).map (·.1) else List.range fn.np
+  if startsB fn.name closureB then (fn.vars.filterK (·.2.1 == 0)).mapK (·.1) else List.range fn.np
 
 /-- (AGORA-1260) The parameters `viewParamB` takes as views. -/
 def viewParamsOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (na : Option Nat) : List Nat :=
@@ -5320,7 +5344,7 @@ def viewParamsOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (na : Option Nat) : 
 /-- (AGORA-1260) The arguments of closure code `name`'s type (its type the
     first literal's binding's, `cl.cc`), or none. -/
 def cloArgsN (cl : CloTab) (name : W) : Option Nat := do
-  let (_, ty) ← cl.cc.find? (·.1 == name)
+  let (_, ty) ← cl.cc.findK? (·.1 == name)
   let sig ← cloSigB (wordOf ty)
   pure (sig.length - 1)
 
@@ -5388,7 +5412,7 @@ def argsS (c : Ctx) (callee : CoreFn) :
                -- no destructor, as `__int_ty` / `__scalar_enum` read it)
                (if (match fieldAt c.cl c.rvars op with
                     | some (_, _, _, _, ft) => intTy ft ||
-                        (scalarEnumB c.cl.tyls ft && !(c.cl.dts.any (·.1 == ft)))
+                        (scalarEnumB c.cl.tyls ft && !(c.cl.dts.anyK (·.1 == ft)))
                     | none => false) then do
                   let (fp, y) ← fieldTemp c op
                   pure (⟨y, none, none, false, none, none⟩, [], fp)
@@ -5437,14 +5461,14 @@ def argsS (c : Ctx) (callee : CoreFn) :
                  if vp && c.vl k == some (.vec .int) then do
                    let tv ← M.fresh
                    pure (⟨tv, none, some a, false, none, none⟩, [], [])
-                 else if c.views.contains k && tyD callee.rvars j kEmpty == kI8p && sinkParamB c callee j then do
+                 else if c.views.containsK k && tyD callee.rvars j kEmpty == kI8p && sinkParamB c callee j then do
                    let rd ← M.fresh
                    let cp ← M.fresh
                    pure (⟨cp, some cp, none, false, some (rd, a), none⟩, [], [])
                  -- (AGORA-1644) a view handed to a raw-text parameter that is
                  -- neither a view nor a `sink`, one the callee keeps or lets
                  -- escape: its type is an owner's, which a view is not
-                 else if !vp && c.views.contains k && tyD callee.rvars j kEmpty == kI8p then M.fail
+                 else if !vp && c.views.containsK k && tyD callee.rvars j kEmpty == kI8p then M.fail
                  else pure (⟨a, none, none, false, none, none⟩, [], []))
     let (as, cps, fps) ← argsS c callee (j + 1) ops
     pure (a :: as, cp ++ cps, fp ++ fps)
@@ -5462,15 +5486,15 @@ def idxFrom {α : Type} : Nat → List α → List (Nat × α)
 def sliceReadLine (cl : CloTab) (argOk : W → Nat → Bool) (rvs : VTab) (b : Nat) (num : Bool) (l : List W) : Bool :=
   (num && sliceNumLine cl rvs b l) || match l with
   | [kForeach, _, w'] => vref w' == some b
-  | kEval :: kCall :: f :: _ :: ops => (idxFrom 0 ops).all fun (i, o) =>
+  | kEval :: kCall :: f :: _ :: ops => (idxFrom 0 ops).allK fun (i, o) =>
       rootOf o != some b || (o == varW b && argOk f i) || (num && slicePlaceB b o)
-  | kLet :: _ :: kCall :: f :: _ :: ops => (idxFrom 0 ops).all fun (i, o) =>
+  | kLet :: _ :: kCall :: f :: _ :: ops => (idxFrom 0 ops).allK fun (i, o) =>
       rootOf o != some b || (o == varW b && argOk f i) || (num && slicePlaceB b o)
   | kLet :: wx :: kAgg :: kDash :: _ :: ops => match idOf wx with
     | some x =>
       let xt := tyD rvs x kEmpty
       (lastVar rvs x).isSome && !libTyB cl.tyls xt && match fieldsOf cl.tyls xt with
-      | some fs => fs.length ≥ 2 && (idxFrom 0 ops).all fun (i, o) =>
+      | some fs => fs.length ≥ 2 && (idxFrom 0 ops).allK fun (i, o) =>
           rootOf o != some b || (o == varW b && match nth? fs i with
             | some f => numSliceB cl (wordOf f.2)
             | none => false)
@@ -5486,19 +5510,19 @@ def sliceReadLine (cl : CloTab) (argOk : W → Nat → Bool) (rvs : VTab) (b : N
     into numbers, `let x use vb/*`. -/
 def sliceBind (cl : CloTab) (argOk : W → Nat → Bool) (rvs : VTab) (body : List (List W))
     (a : Nat) (num : Bool) : Option Nat :=
-  let lets (k : Nat) := body.filter fun l => match l with
+  let lets (k : Nat) := body.filterK fun l => match l with
     | kLet :: w :: _ => idOf w == some k
     | _ => false
   let aggOnce := match lets a with
     | [kLet :: _ :: kAgg :: _] => true
     | _ => false
-  match aggOnce, body.filter fun l => (lineIds l).contains a with
+  match aggOnce, body.filterK fun l => (lineIds l).containsK a with
   | true, [[kLet, wb, kUse, w]] =>
     match idOf wb, vref w with
     | some b, some a' =>
-      if a' == a && (lastVar rvs b).map (·.2.1) == some 1 && tyD rvs b kEmpty == tyD rvs a kEmpty &&
+      if a' == a && (lastVar rvs b).mapK (·.2.1) == some 1 && tyD rvs b kEmpty == tyD rvs a kEmpty &&
           (lets b).length == 1 &&
-          (body.filter fun l => (lineIds l).contains b).all (sliceReadLine cl argOk rvs b num)
+          (body.filterK fun l => (lineIds l).containsK b).allK (sliceReadLine cl argOk rvs b num)
       then some b else none
     | _, _ => none
   | _, _ => none
@@ -5510,7 +5534,7 @@ def sliceBind (cl : CloTab) (argOk : W → Nat → Bool) (rvs : VTab) (body : Li
     struct's elements are variables, each a literal's. -/
 def sliceLits (argOk : W → Nat → Bool) (cl : CloTab) (rvs : VTab)
     (body : List (List W)) (aggs : List (List W) := body) : List Nat :=
-  aggs.foldr (fun l acc => match l with
+  aggs.foldrK (fun l acc => match l with
     | kLet :: w :: kAgg :: kDash :: n :: ops =>
       match idOf w with
       | some a =>
@@ -5519,7 +5543,7 @@ def sliceLits (argOk : W → Nat → Bool) (cl : CloTab) (rvs : VTab)
         | some el =>
           let num := el == .int
           let opsOk := num || match natOf n with
-            | some k => ops.length ≥ k && (ops.take k).all fun o => (vref o).isSome
+            | some k => ops.length ≥ k && (ops.take k).allK fun o => (vref o).isSome
             | none => false
           if !opsOk then acc else
           match sliceBind cl argOk rvs body a num with
@@ -5533,7 +5557,7 @@ def sliceLits (argOk : W → Nat → Bool) (cl : CloTab) (rvs : VTab)
     numbers a function of the program's own only reads (`__view_param`,
     `sliceParamOkB`): a slice literal's binding may be handed to it, viewed. -/
 def sliceArgOk (cl : CloTab) (prog : List CoreFn) (tops : List (List W)) (f : W) (i : Nat) : Bool :=
-  match prog.find? (·.name == f) with
+  match prog.findK? (·.name == f) with
   | some fn => !startsB fn.file stdlibB && numSliceB cl (wordOf (tyD fn.rvars i kEmpty)) &&
       viewParamB cl (sumOf tops f) fn i
   | none => false
@@ -5542,7 +5566,7 @@ def sliceArgOk (cl : CloTab) (prog : List CoreFn) (tops : List (List W)) (f : W)
     numbers it takes over: a `sink`, declared or the walk's, in no closure's
     code (`__sink_slice`)? -/
 def sinkSliceP (cl : CloTab) (prog : List CoreFn) (tops : List (List W)) (f : W) (i : Nat) : Bool :=
-  match prog.find? (·.name == f) with
+  match prog.findK? (·.name == f) with
   | some q => match lastVar q.rvars i with
     | some (_, _, fl, t) => decide (i < q.np) && !bitB fl 1 && (bitB fl 2 || sinkP (sumOf tops f) i) &&
         numSliceW cl t && !startsB q.name closureB
@@ -5553,7 +5577,7 @@ def sinkSliceP (cl : CloTab) (prog : List CoreFn) (tops : List (List W)) (f : W)
     a function of the program's, its result such a slice, which nurlc marks
     owned (`__own_slice_call`)? -/
 def ownSliceCall (cl : CloTab) (prog : List CoreFn) (tops : List (List W)) (f : W) : Bool :=
-  match prog.find? (·.name == f) with
+  match prog.findK? (·.name == f) with
   | some q => numSliceW cl q.ret && !startsB q.file stdlibB &&
       (let sm := sumOf tops f; (sm.val kRetOwned).isSome && !borrowedB sm)
   | none => false
@@ -5569,32 +5593,32 @@ def sliceOwnedLines (cl : CloTab) (argOk sinkOk : W → Nat → Bool) (ownCall :
     (fname : W) (c : List Nat) (k kd : Nat) : List (List W) → Bool
   | [] => true
   | l :: ls =>
-    let tmp (y : Nat) : Bool := (lastVar rvs y).map (·.2.1) == some 2
+    let tmp (y : Nat) : Bool := (lastVar rvs y).mapK (·.2.1) == some 2
     let origin := match l with
       | kLet :: w :: more => idOf w != some k || (match more with
         | [k2] => k2 == kNone && kd == 2
         | k2 :: w3 :: _ =>
           if k2 == kAgg then w3 == kDash
           else if k2 == kCall then ownCall w3
-          else k2 == kUse && (match vref w3 with | some y => c.contains y && tmp y | none => false)
+          else k2 == kUse && (match vref w3 with | some y => c.containsK y && tmp y | none => false)
         | [] => false)
       | _ => true
-    origin && (!(lineIds l).contains k || sliceReadLine cl argOk rvs k true l || (match l with
+    origin && (!(lineIds l).containsK k || sliceReadLine cl argOk rvs k true l || (match l with
       | [w0, w] => (w0 == kRet || w0 == kRetnx) && w == varW k && ownCall fname
       | [w0, w1, k2, w] =>
         if k2 != kUse then false
         else if w0 == kLet then
-          w == varW k && kd == 2 && (match idOf w1 with | some b => c.contains b | none => false)
+          w == varW k && kd == 2 && (match idOf w1 with | some b => c.containsK b | none => false)
         else if w0 != kAssign then false
         else if w1 == varW k then
-          kd != 0 && (match vref w with | some y => c.contains y && (tmp y || kd == 2) | none => false)
+          kd != 0 && (match vref w with | some y => c.containsK y && (tmp y || kd == 2) | none => false)
         else w == varW k && (match vref w1 with
-          | some x => c.contains x && (kd == 2 || (tmp x &&
-              ls.all fun q => !(lineIds q).contains k || q == [kAssign, w1, kUse, varW k]))
+          | some x => c.containsK x && (kd == 2 || (tmp x &&
+              ls.allK fun q => !(lineIds q).containsK k || q == [kAssign, w1, kUse, varW k]))
           | none => false)
-      | kEval :: kCall :: f :: _ :: ops => (idxFrom 0 ops).all fun (i, o) =>
+      | kEval :: kCall :: f :: _ :: ops => (idxFrom 0 ops).allK fun (i, o) =>
           rootOf o != some k || slicePlaceB k o || (o == varW k && (argOk f i || sinkOk f i))
-      | kLet :: _ :: kCall :: f :: _ :: ops => (idxFrom 0 ops).all fun (i, o) =>
+      | kLet :: _ :: kCall :: f :: _ :: ops => (idxFrom 0 ops).allK fun (i, o) =>
           rootOf o != some k || slicePlaceB k o || (o == varW k && (argOk f i || sinkOk f i))
       | _ => false)) && sliceOwnedLines cl argOk sinkOk ownCall rvs fname c k kd ls
 
@@ -5605,7 +5629,7 @@ def sliceOwnedLines (cl : CloTab) (argOk sinkOk : W → Nat → Bool) (ownCall :
 def sliceOwned (cl : CloTab) (prog : List CoreFn) (tops : List (List W)) (fn : CoreFn)
     (vs : List (Nat × Nat × Nat × W)) : List Nat :=
   if startsB fn.name closureB then [] else
-  let c0 := vs.foldr (fun v acc => bif numSliceW cl v.2.2.2 then
+  let c0 := vs.foldrK (fun v acc => bif numSliceW cl v.2.2.2 then
       (if v.2.1 != 3 && (v.2.1 != 0 || sinkSliceP cl prog tops fn.name v.1) then
         (v.1, v.2.1) :: acc else acc) else acc) []
   narrow (c0.length + 1) c0
@@ -5613,8 +5637,8 @@ where
   narrow : Nat → List (Nat × Nat) → List Nat
     | 0, _ => []
     | f + 1, c =>
-      let ids := c.map (·.1)
-      let d := c.filter fun e =>
+      let ids := c.mapK (·.1)
+      let d := c.filterK fun e =>
         (fn.body.countP fun l => match l with | kLet :: w :: _ => idOf w == some e.1 | _ => false) ==
             (if e.2 == 0 then 0 else 1) &&
           sliceOwnedLines cl (sliceArgOk cl prog tops) (sinkSliceP cl prog tops) (ownSliceCall cl prog tops)
@@ -5623,12 +5647,12 @@ where
 
 /-- (AGORA-1573) The parameters of `fn` that are slices of numbers. -/
 def sliceParams (cl : CloTab) (fn : CoreFn) : List Nat :=
-  headNF ((List.range fn.np).filter fun j => numSliceW cl (tyD fn.rvars j kEmpty))
+  headNF ((List.range fn.np).filterK fun j => numSliceW cl (tyD fn.rvars j kEmpty))
 
 /-- (AGORA-1573) Does a function of the program hand back a slice of
     numbers? One question for the whole program, which the kernel answers
     once. -/
-def someSliceRet (cl : CloTab) (prog : List CoreFn) : Bool := prog.any fun q => numSliceW cl q.ret
+def someSliceRet (cl : CloTab) (prog : List CoreFn) : Bool := prog.anyK fun q => numSliceW cl q.ret
 
 /-- The slices function `fn` owns, each the buffer it is (`t.slo`): its
     literals' (`sliceLits`), and the slices of numbers it owns otherwise
@@ -5637,19 +5661,19 @@ def someSliceRet (cl : CloTab) (prog : List CoreFn) : Bool := prog.any fun q => 
     searched. -/
 def slicesOf (cl : CloTab) (prog : List CoreFn) (tops : List (List W)) (fn : CoreFn) : List Nat :=
   -- (the literals of a type that starts `{`, as a slice's does)
-  let aggs := headNF (fn.body.filter fun l => match l with
+  let aggs := headNF (fn.body.filterK fun l => match l with
     | kLet :: w :: kAgg :: kDash :: _ => match idOf w with
       | some a => Nat.beq (Nat.mod (tyD fn.rvars a kEmpty) 256) 123
       | none => false
     | _ => false)
   let lits := headNF (sliceLits (sliceArgOk cl prog tops) cl fn.rvars fn.body aggs)
   if someSliceRet cl prog || !(sliceParams cl fn).isEmpty ||
-      (aggs.any fun l => match l with
+      (aggs.anyK fun l => match l with
         | _ :: w :: _ => match idOf w with
-          | some a => numSliceW cl (tyD fn.rvars a kEmpty) && !lits.contains a
+          | some a => numSliceW cl (tyD fn.rvars a kEmpty) && !lits.containsK a
           | none => false
         | _ => false) then
-    sliceOwned cl prog tops fn (fn.vars.filter fun v => !lits.contains v.1) ++ lits
+    sliceOwned cl prog tops fn (fn.vars.filterK fun v => !lits.containsK v.1) ++ lits
   else lits
 
 /-- Does the closure value `op` go to a `sink` or `inout` parameter `j` of
@@ -5670,9 +5694,9 @@ def callS (c : Ctx) : List W → M (Nat × List ArgS × List (Nat × Rhs × Stmt
   | fname :: n :: args => do
     if natOf n != some args.length then M.fail
     if intrinsicName fname then M.fail
-    let fi ← M.lift (indexOf (c.prog.map (·.name)) fname)
+    let fi ← M.lift (indexOf (c.prog.mapK (·.name)) fname)
     let callee ← M.lift (nth? c.prog fi)
-    if (idxFrom 0 args).any fun e => cloToSink c callee e.1 e.2 then M.fail
+    if (idxFrom 0 args).anyK fun e => cloToSink c callee e.1 e.2 then M.fail
     let (as, cps, fps) ← argsS c callee 0 args
     pure (fi, as, cps, fps)
   | _ => M.fail
@@ -5683,12 +5707,12 @@ def callS (c : Ctx) : List W → M (Nat × List ArgS × List (Nat × Rhs × Stmt
     to view parameters (AGORA-1243), then the views handed to view
     parameters (AGORA-1074), each the first outermost. -/
 def letcallS (x fi : Nat) (as : List ArgS) (body : Stmt) : Stmt :=
-  as.foldr (fun a acc => match a.buf with | some b => .letv b (.new .int) acc | none => acc)
-    (as.foldr (fun a acc => match a.rd with | some (r, y) => .letv r (.expr (.slen y)) acc | none => acc)
-      (as.foldr (fun a acc => if a.slit then .letv a.v (.slit []) acc else acc)
-        (as.foldr (fun a acc => match a.dp with | some y => .letv a.v (.dup y) acc | none => acc)
-          (as.foldr (fun a acc => match a.vw with | some y => .letv a.v (.view y) acc | none => acc)
-            (.letcall x fi (as.map (·.v)) body)))))
+  as.foldrK (fun a acc => match a.buf with | some b => .letv b (.new .int) acc | none => acc)
+    (as.foldrK (fun a acc => match a.rd with | some (r, y) => .letv r (.expr (.slen y)) acc | none => acc)
+      (as.foldrK (fun a acc => if a.slit then .letv a.v (.slit []) acc else acc)
+        (as.foldrK (fun a acc => match a.dp with | some y => .letv a.v (.dup y) acc | none => acc)
+          (as.foldrK (fun a acc => match a.vw with | some y => .letv a.v (.view y) acc | none => acc)
+            (.letcall x fi (as.mapK (·.v)) body)))))
 
 /-- The call's own variable (`__xf`): `x`, or a fresh one. -/
 def xfS : Option Nat → M Nat
@@ -5697,7 +5721,7 @@ def xfS : Option Nat → M Nat
 
 /-- A whole variable (`__pvar`; an argument the call reads may also be a
     field, `rdF`). -/
-def rdS (c : Ctx) (op : W) : M Nat := M.lift ((vref op).map c.var)
+def rdS (c : Ctx) (op : W) : M Nat := M.lift ((vref op).mapK c.var)
 
 /-- An argument the call reads (`__rd`): a field (`v3/name`) read through
     the pairs into a temporary (its bindings, `fpre`, bound around the
@@ -5756,10 +5780,10 @@ example : stringNewB = bytesOf "string_new" ∧ stringWithCapB = bytesOf "string
     is a String or a Vec, lent from no parameter (`borrowedB` false, no key
     of `staticDepKeys`, `retdyn` among them)? -/
 def ownedCallB (prog : List CoreFn) (tops : List (List W)) (f : W) : Bool :=
-  match prog.find? (·.name == f) with
+  match prog.findK? (·.name == f) with
   | some cf =>
     let sm := sumOf tops f
-    (cf.ret == kString || startsW cf.ret vecTyB) && !borrowedB sm && staticDepKeys.all fun k => (sm.val k).isNone
+    (cf.ret == kString || startsW cf.ret vecTyB) && !borrowedB sm && staticDepKeys.allK fun k => (sm.val k).isNone
   | none => false
 
 /-- (AGORA-1298, the translator's `__own_fresh_d`) Is variable `k` the
@@ -5799,15 +5823,15 @@ def ownFreshCore (prog : List CoreFn) (tops : List (List W)) (clo : Bool) (np : 
                    | _ => false)
                 else true
               | _ => true
-            let lets := body.filter isLet
-            lets.length == 1 && body.all assignOk && lets.any fun l => match l with
+            let lets := body.filterK isLet
+            lets.length == 1 && body.allK assignOk && lets.anyK fun l => match l with
               | _ :: _ :: w2 :: f :: _ =>
                 (w2 == kCall && (wordOf f == stringFromB || wordOf f == stringNewB || wordOf f == stringWithCapB ||
                   wordOf f == stringSubstrB || wordOf f == stringFromSliceB || wordOf f == stringToLowerB ||
                   wordOf f == stringToUpperB ||
                   prefixN vecNewB (wordOf f) || prefixN vecWithCapB (wordOf f) || ownedCallB prog tops f)) ||
                 (w2 == kUse && match vref f with
-                  | some j => (lastVar rvars j).map (·.2.1) == some 2 && ownFreshCore prog tops clo np sum rvars body d' j
+                  | some j => (lastVar rvars j).mapK (·.2.1) == some 2 && ownFreshCore prog tops clo np sum rvars body d' j
                   | none => false)
               | _ => false
 
@@ -5827,7 +5851,7 @@ def ownFreshB (c : Ctx) (op : W) : Bool :=
     local, and mutable? -/
 def cursorLetB (c : Ctx) (k : Nat) : Bool :=
   c.kind k == some 1 && bitB (baseFlags c.rvars k) 0 &&
-    match c.body.find? (fun l => match l with
+    match c.body.findK? (fun l => match l with
         | [w0, w1, w2, _] => w0 == kLet && idOf w1 == some k && w2 == kUse
         | _ => false) with
     | some [_, _, _, w3] => match (vref w3).bind c.kind with
@@ -5851,7 +5875,7 @@ def pushAt (fld : Bool) (v y : Nat) : M Stmt :=
     subset refuses a change of one instead (a field is none: its temporary
     is fresh). -/
 def editS (c : Ctx) (op : W) (y : Nat) (e : Edit) : M Stmt :=
-  if (match vref op with | some k => c.elems.contains k | none => false) then M.fail
+  if (match vref op with | some k => c.elems.containsK k | none => false) then M.fail
   else do
     let b ← M.fresh
     -- (AGORA-1298) through a fresh borrow of the frame's own (`ownFreshB`):
@@ -5939,7 +5963,7 @@ def lenP (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
       let (fp, y) ← rdF c o0
       -- (AGORA-1054) a buffer held as a view, a lending capture: `slen`
       let sl := match vref o0 with
-        | some k => c.lv.contains k
+        | some k => c.lv.containsK k
         | none => false
       pure (fp, .letv x (.expr (if sl then .slen y else .len y)) rest)
   | _ => M.fail
@@ -6038,7 +6062,7 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
         | none => false
       -- (A2 ends a cursor over the struct with such a push, and has none of
       -- a value with a destructor)
-      if fld && (((rootOf o0).map (cursorLetB c)).getD true || (el.map (·.holdsDtor)).getD false) then M.fail
+      if fld && (((rootOf o0).mapK (cursorLetB c)).getD true || (el.mapK (·.holdsDtor)).getD false) then M.fail
       match el with
       | some .int => do pure (fp0, seqS (← pushAt fld v y) rest)
       | some (.slice _) =>
@@ -6048,10 +6072,10 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
         else match (vref o1).bind c.vl with
           | some (.vec .int) => if freshTextB c o1 then M.fail else do
             let tt ← M.fresh
-            if fld && ((rootOf o0).map (fun r => decide (r < c.np))).getD true then M.fail
+            if fld && ((rootOf o0).mapK (fun r => decide (r < c.np))).getD true then M.fail
             pure (fp0, .letv tt (.view y) (seqS (← pushAt fld v tt) rest))
           | some _ => do
-            if fld && ((rootOf o0).map (fun r => decide (r < c.np))).getD true then M.fail
+            if fld && ((rootOf o0).mapK (fun r => decide (r < c.np))).getD true then M.fail
             pure (fp0, seqS (← pushAt fld v y) rest)
           | none => M.fail
       -- (AGORA-1187) a library handle's share a match lends (`payloadLentB`),
@@ -6097,7 +6121,7 @@ def intrVecP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : 
         -- (AGORA-1644: a lending capture is a view, `lendCaps`: its element
         -- is read as a slice's)
         let lent := match vref o0 with
-          | some k => c.lv.contains k
+          | some k => c.lv.containsK k
           | none => false
         match x0 with
         | none => do
@@ -6209,7 +6233,7 @@ def intrNurlP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest :
   else if fb == printlnB then textOutP c ops x0 rest
   else if fb == printlnIntB then numOutP c ops x0 rest
   else if fb == printB || fb == eprintB || fb == eprintlnB then textOutP c ops x0 rest
-  else if textCmpB.contains fb || fb == strToIntB then
+  else if textCmpB.containsK fb || fb == strToIntB then
     -- it reads its text arguments, each read checked live, and answers a
     -- number the model does not track
     if ops.length != (if fb == strToIntB then 1 else 2) then M.fail
@@ -6489,7 +6513,7 @@ def intrThreadP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt)
     match ops with
     | [op] => do
       let id ← M.lift (vref op)
-      let (_, code) ← M.lift (c.sv.find? (·.1 == id))
+      let (_, code) ← M.lift (c.sv.findK? (·.1 == id))
       let wj ← M.lift (indexOf c.cl.spawned code)
       let σ ← M.lift (match c.vl id with | some (.fn [σ] .send) => some σ | _ => none)
       M.spawnAt wj σ
@@ -6506,7 +6530,7 @@ def intrThreadP (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt)
     -- a join reads the handle (a number) and answers a number
     match ops with
     | [op] => do
-      let y ← M.lift ((vref op).map c.var)
+      let y ← M.lift ((vref op).mapK c.var)
       let u ← M.fresh
       match x0 with
       | none => pure ([], .letv u (.expr (.var y)) rest)
@@ -6527,7 +6551,7 @@ def numReadsS (c : Ctx) : List W → Stmt → M Stmt
 /-- The host's canvas and audio calls (`intrP`; AGORA-1187). -/
 def intrHostP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
-  if hostNumB.contains (fb, ops.length) then do
+  if hostNumB.containsK (fb, ops.length) then do
     let st ← numReadsS c ops (anyS x0 rest)
     pure ([], st)
   else if fb == canvasOpenB then
@@ -6572,7 +6596,7 @@ def hostArgsS (c : Ctx) : List (HostArg × W) → Stmt → M (List (Nat × Rhs) 
     each operand, then a number the model does not track. -/
 def intrHostioP (c : Ctx) (fb : List Nat) (ops : List W) (x0 : Option Nat) (rest : Stmt) :
     M (List (Nat × Rhs) × Stmt) :=
-  match hostCallB.find? (·.1 == fb) with
+  match hostCallB.findK? (·.1 == fb) with
   | some e => if e.2.length == ops.length then hostArgsS c (e.2.zip ops) (anyS x0 rest) else M.fail
   | none => M.fail
 
@@ -6614,7 +6638,7 @@ def ffiNumB : List (List Nat × Nat) :=
     ("cbrt", 1), ("log2", 1), ("log10", 1), ("erf", 1), ("erfc", 1), ("nurl_det_exp", 1),
     ("nurl_det_log", 1), ("nurl_sleep_blocking_ms", 1), ("nurl_fiber_sleep_ms", 1), ("pow", 2), ("atan2", 2), ("hypot", 2),
     ("nurl_monotonic_ns", 0), ("nurl_realtime_ns", 0), ("nurl_fiber_current", 0),
-    ("nurl_runtime_is_cooperative", 0), ("nurl_float_scanned", 0)] : List (String × Nat)).map
+    ("nurl_runtime_is_cooperative", 0), ("nurl_float_scanned", 0)] : List (String × Nat)).mapK
     fun p => (bytesOf p.1, p.2)
 
 /-- (AGORA-1644) The compiler's own scalar instructions, of numbers alone,
@@ -6625,32 +6649,32 @@ def scalarPrimB : List (List Nat × Nat) :=
     ("nurl_bswap64", 1), ("nurl_rotl32", 2), ("nurl_rotr32", 2), ("nurl_rotl64", 2),
     ("nurl_rotr64", 2), ("nurl_umulhi", 2), ("nurl_smulhi", 2), ("nurl_addc_lo", 3),
     ("nurl_addc_hi", 3), ("nurl_subb_lo", 3), ("nurl_subb_hi", 3), ("nurl_mac_lo", 4),
-    ("nurl_mac_hi", 4)] : List (String × Nat)).map fun p => (bytesOf p.1, p.2)
+    ("nurl_mac_hi", 4)] : List (String × Nat)).mapK fun p => (bytesOf p.1, p.2)
 
 /-- Is `f` one of them in this module: its `sum` line has no arity and
     nothing to say (`__scalar_prim`)? A function of the program of that name
     has a body, and one it declares an `ffi`. -/
 def scalarPrimOfB (tops : List (List W)) (f : W) : Bool :=
-  (scalarPrimB.any fun p => p.1 == wordOf f) &&
-    tops.any fun l => match l with | [k, g, z] => k == kSum && g == f && z == kZero | _ => false
+  (scalarPrimB.anyK fun p => p.1 == wordOf f) &&
+    tops.anyK fun l => match l with | [k, g, z] => k == kSum && g == f && z == kZero | _ => false
 
 /-- (AGORA-1310) The foreign functions of a text and numbers alone and their
     operand counts, the text first (`__ffi_text_ar`): each reads its text up
     to its NUL and answers a number. -/
 def ffiTextB : List (List Nat × Nat) :=
   ([("nurl_float_parse_strict", 1), ("nurl_path_type", 1), ("nurl_path_type_follow", 1)] :
-    List (String × Nat)).map fun p => (bytesOf p.1, p.2)
+    List (String × Nat)).mapK fun p => (bytesOf p.1, p.2)
 
 /-- Is a call of `f` with `n` operands one of a foreign function of numbers
     alone (`__ffi_leaf`)? -/
 def ffiLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
-  (ffiOfB tops f && ffiNumB.contains (wordOf f, n)) ||
+  (ffiOfB tops f && ffiNumB.containsK (wordOf f, n)) ||
     -- (AGORA-1644: or a scalar instruction of the compiler's)
-    (scalarPrimOfB tops f && scalarPrimB.contains (wordOf f, n))
+    (scalarPrimOfB tops f && scalarPrimB.containsK (wordOf f, n))
 
 /-- …of one of a text and numbers alone (`__ffi_text_leaf`)? -/
 def ffiTextLeafB (tops : List (List W)) (f : W) (n : Nat) : Bool :=
-  ffiOfB tops f && ffiTextB.contains (wordOf f, n)
+  ffiOfB tops f && ffiTextB.containsK (wordOf f, n)
 
 /-- A number the call is handed (`__ffi_leaf`'s branch of `__intrinsic_`): a
     literal, or a variable of one of the IR's number types. -/
@@ -6664,7 +6688,7 @@ def ffiNumOpB (c : Ctx) (o : W) : Bool :=
     bound (`xc`, the core variable) to other than a number. -/
 def ffiLeafS (c : Ctx) (ops : List W) (x0 : Option Nat) (rest : Stmt) (xc : Option Nat) :
     M Stmt :=
-  if !ops.all (ffiNumOpB c) then M.fail
+  if !ops.allK (ffiNumOpB c) then M.fail
   else if !(match xc with | some k => intTy (tyD c.rvars k 0) | none => true) then M.fail
   else numReadsS c ops (anyS x0 rest)
 
@@ -6676,7 +6700,7 @@ def ffiCallsOkB (tops : List (List W)) : List W → Bool
   | w :: r =>
     (w != kCall || match r with
       | g :: n :: _ => !ffiOfB tops g || match natOf n with
-        | some k => ffiNumB.contains (wordOf g, k) || ffiTextB.contains (wordOf g, k)
+        | some k => ffiNumB.containsK (wordOf g, k) || ffiTextB.containsK (wordOf g, k)
         | none => false
       | _ => true) && ffiCallsOkB tops r
 
@@ -6819,10 +6843,10 @@ def intrS (c : Ctx) (f : W) (ops : List W) (x0 : Option Nat) (rest : Stmt) : M S
     `sink` (its flag 4)? -/
 def keptFresh (c : Ctx) (fname : W) (args : List W) : Bool :=
   let sm := sumOf c.tops fname
-  let dsink (j : Nat) : Bool := match c.prog.find? (·.name == fname) with
+  let dsink (j : Nat) : Bool := match c.prog.findK? (·.name == fname) with
     | some fn => bitB (baseFlags fn.rvars j) 2
     | none => false
-  (idxFrom 0 args).any fun (j, o) => freshTextB c o && keptB sm j && !dsink j
+  (idxFrom 0 args).anyK fun (j, o) => freshTextB c o && keptB sm j && !dsink j
 
 
 /-! ### A result that lends a parameter whole (AGORA-1116) -/
@@ -6838,7 +6862,7 @@ def holdsUnowned (c : Ctx) : Nat → Nat → Bool
     else match d with
       | 0 => true
       | d + 1 =>
-        match c.body.find? (fun l => match l with
+        match c.body.findK? (fun l => match l with
             | w0 :: x :: _ :: _ :: _ => w0 == kLet && idOf x == some z
             | _ => false) with
         | some (_ :: _ :: h2 :: w3 :: _) =>
@@ -6870,7 +6894,7 @@ def ownerGivenUnowned (c : Ctx) (y : Nat) (more : List W) : Bool :=
     caller: its `v` line's, with `sink` for one the walk inferred taken over
     (none for a library function: 0). -/
 def calleeFlags (c : Ctx) (f : W) (j : Nat) : Option Nat :=
-  (c.prog.find? (·.name == f)).map fun fn =>
+  (c.prog.findK? (·.name == f)).mapK fun fn =>
     let base := baseFlags fn.rvars j
     if j < fn.np && sinkP (sumOf c.tops f) j && !bitB base 1 && !bitB base 2 then base + 4 else base
 
@@ -6881,7 +6905,7 @@ def withinB (a b : List Nat) : Bool := a == b || prefixN (b ++ [47]) a
 /-- (AGORA-1716, the translator's `__elem_temp`) Is temporary `k` an element
     that `vec_at` lends? -/
 def elemTempB (body : List (List W)) (k : Nat) : Bool :=
-  match body.find? (fun l => match l with
+  match body.findK? (fun l => match l with
       | w0 :: w1 :: _ :: _ :: _ => w0 == kLet && idOf w1 == some k
       | _ => false) with
   | some (_ :: _ :: h :: f :: _) => h == kCall && (prefixN vecAtB (wordOf f) || prefixN arcGetB (wordOf f))
@@ -6901,7 +6925,7 @@ def elemTempB (body : List (List W)) (k : Nat) : Bool :=
     or of an element lent so. -/
 def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool := false) : Bool :=
   let lk := ((sumOf c.tops f).val kLkind).getD []
-  let argsOk := (idxFrom 0 args).all fun (j, op) =>
+  let argsOk := (idxFrom 0 args).allK fun (j, op) =>
     match lk[j]? with
     | some ch =>
       if ch == 48 then true
@@ -6910,7 +6934,7 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
         | some src =>
           (c.kind src != some 2 || (unl && elemTempB c.body src)) && c.kind src != some 3 &&
             (unl || (vref op).isSome) &&
-            !(c.body.any fun l => match l with
+            !(c.body.anyK fun l => match l with
               | w0 :: w1 :: _ => w0 == kAssign && withinB (wordOf op) (wordOf w1)
               | _ => false)
     | none => true
@@ -6927,9 +6951,9 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
           if w0 == kLet && h2 == kUse then
             match vref op, idOf yw with
             | some src, some y =>
-              if h.contains src then
+              if h.containsK src then
                 if !unl && bitB (baseFlags c.rvars y) 12 then none
-                else if h.contains y then some h else some (h ++ [y])
+                else if h.containsK y then some h else some (h ++ [y])
               else some h
             | _, _ => some h
           else some h
@@ -6943,9 +6967,9 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
     | none => false
     | some hold =>
       -- every other word naming one of them, line by line
-      argsOk && c.body.all fun l =>
+      argsOk && c.body.allK fun l =>
         let lw := l.length
-        (idxFrom 0 l).all fun (k, wk) =>
+        (idxFrom 0 l).allK fun (k, wk) =>
           if k == 0 then true
           else
             let slash := hasSlash wk
@@ -6954,7 +6978,7 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
               | [] => none
             match base with
             | some b =>
-              if !hold.contains b then true
+              if !hold.containsK b then true
               else
                 let w0 := l.headD 0
                 let w1 := l.getD 1 0
@@ -6962,7 +6986,7 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
                 if k == 1 && w0 == kLet then true
                 -- (AGORA-1716: a field of an element, bound: a number only)
                 else if k == 3 && w0 == kLet && lw ≥ 4 && w2 == kUse then
-                  !unl || !slash || ((idOf w1).map fun y => intTy (tyD c.rvars y kEmpty)).getD false
+                  !unl || !slash || ((idOf w1).mapK fun y => intTy (tyD c.rvars y kEmpty)).getD false
                 -- (…or read by an operator)
                 else if unl && slash && ((w0 == kEval && w1 == kScalar) || (w0 == kLet && lw ≥ 4 && w2 == kScalar)) then true
                 else if k == 1 && w0 == kDrop then true
@@ -7020,8 +7044,8 @@ def fstoreChain (y k n : Nat) : M Stmt := do
     let a ← M.fresh
     let r ← M.fresh
     pure (a, r)
-  let av := ar.map (·.1)
-  let rv := y :: ar.map (·.2)
+  let av := ar.mapK (·.1)
+  let rv := y :: ar.mapK (·.2)
   let v ← M.fresh
   let q0 ← M.fresh
   let inner : Rhs := if last then .pair v (rv.getD (k + 1) 0) else .pair (av.getD (n - 2) 0) v
@@ -7029,8 +7053,8 @@ def fstoreChain (y k n : Nat) : M Stmt := do
   let (qs, ql) ← (List.range cnt).reverse.foldlM (fun (acc : List (Nat × Rhs) × Nat) jj => do
       let qn ← M.fresh
       pure (acc.1 ++ [(qn, .pair (av.getD jj 0) acc.2)], qn)) ([(q0, inner)], q0)
-  let body := qs.foldr (fun (q, r) b => .letv q r b) (.assign y (.var ql))
-  pure ((List.range m).foldr (fun jj b => .unpair (rv.getD jj 0) (av.getD jj 0) (rv.getD (jj + 1) 0) b)
+  let body := qs.foldrK (fun (q, r) b => .letv q r b) (.assign y (.var ql))
+  pure ((List.range m).foldrK (fun jj b => .unpair (rv.getD jj 0) (av.getD jj 0) (rv.getD (jj + 1) 0) b)
     (.letv v (.expr .any) body))
 
 /-- (AGORA-1676, the translator's `__fstore`) The store of a number into the
@@ -7123,14 +7147,14 @@ def callAny (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) (xc : Option
     else if ffiLeafB c.tops fname args.length then ffiLeafS c args x0 rest xc
     else if keptFresh c fname args then M.fail
     -- (AGORA-1716: a number handed back lends nothing)
-    else if lendsWholeB (sumOf c.tops fname) && !((c.prog.find? (·.name == fname)).map fun fn => intTy fn.ret).getD false &&
+    else if lendsWholeB (sumOf c.tops fname) && !((c.prog.findK? (·.name == fname)).mapK fun fn => intTy fn.ret).getD false &&
         !lentTakenOk c fname args xc then M.fail
     else do
       let (fi, as, cps, fps) ← callS c ws
       let x ← xfS x0
       let callee ← M.lift (nth? c.prog fi)
       let afs ← numsAfterS c callee 0 args
-      pure (wrapCopies cps (wrapPre fps (letcallS x fi as (afs.foldr seqS rest))))
+      pure (wrapCopies cps (wrapPre fps (letcallS x fi as (afs.foldrK seqS rest))))
   | _ => M.fail
 
 /-! ### Closures (step 6) -/
@@ -7164,7 +7188,7 @@ def capTyS (sp : Bool) (t : Option Ty) : Option Ty :=
   | none => if sp then (match t with | some (.lk u) => some (.lk u) | _ => none) else none
 
 /-- Is closure code `q` one a spawn runs? -/
-def CloTab.sp (cl : CloTab) (q : CoreFn) : Bool := cl.thr && cl.spawned.contains q.name
+def CloTab.sp (cl : CloTab) (q : CoreFn) : Bool := cl.thr && cl.spawned.containsK q.name
 
 /-- The calls that change the buffer they are handed first (`__changes`):
     `vec_push__…`, `vec_clear__…`, `vec_truncate__…`, `vec_reserve__…`,
@@ -7184,10 +7208,10 @@ def bufTyB (t : List Nat) : Bool := t == stringTyB || prefixN vecTyB t || prefix
     whose summary says it changes the buffer it is handed there (`box_set`,
     a function of the program's that pushes; `buf`: k is a buffer)? -/
 def changesIn (tops : List (List W)) (buf : Bool) (body : List (List W)) (k : Nat) : Bool :=
-  body.any fun l => match l.dropWhile (· != kCall) with
+  body.anyK fun l => match l.dropWhile (· != kCall) with
     | kCall :: f :: _ :: ops =>
-      (changerB.any (prefixN · (wordOf f)) && (ops.head?.bind fun a => vIdOf (wordOf a)) == some k) ||
-        (buf && (idxFrom 0 ops).any fun e => vIdOf (wordOf e.2) == some k && (changeOf (sumOf tops f) e.1).isSome)
+      (changerB.anyK (prefixN · (wordOf f)) && (ops.head?.bind fun a => vIdOf (wordOf a)) == some k) ||
+        (buf && (idxFrom 0 ops).anyK fun e => vIdOf (wordOf e.2) == some k && (changeOf (sumOf tops f) e.1).isSome)
     | _ => false
 
 @[inherit_doc changesIn]
@@ -7197,7 +7221,7 @@ def changesB (tops : List (List W)) (q : CoreFn) (k : Nat) : Bool :=
 /-- Does closure code `q`'s body give its capture `k` a new value
     (`__replaces`): a line `assign v<k> …`? AGORA-1095. -/
 def replacesB (body : List (List W)) (k : Nat) : Bool :=
-  body.any fun l => match l with
+  body.anyK fun l => match l with
     | w0 :: a0 :: _ => w0 == kAssign && vIdOf (wordOf a0) == some k
     | _ => false
 
@@ -7216,9 +7240,9 @@ def capModeOf (cl : CloTab) (q : CoreFn) (k : Nat) : Option PMode :=
     (`CORE_VF_ENVOWN`, flag 2048). -/
 def namedCapOf (cl : CloTab) (q : CoreFn) (k : Nat) : Option Bool := do
   -- (AGORA-1187: a static capture is held by value, `statCaps`)
-  if ((cl.sc.find? (·.1 == q.name)).map (·.2.contains k)).getD false then return false
+  if ((cl.sc.findK? (·.1 == q.name)).mapK (·.2.containsK k)).getD false then return false
   -- (AGORA-1644: a lending capture is held by value, a view, `lendCaps`)
-  if (lendCapsOf cl.lc q.name).contains k then return false
+  if (lendCapsOf cl.lc q.name).containsK k then return false
   -- (AGORA-1319: a closure of class `lent` is held by value, its copy)
   if cl.lentTy (tyD q.rvars k kEmpty) then return false
   let t ← capTyS (cl.sp q) (varTy cl q.rvars k)
@@ -7247,12 +7271,12 @@ def movedAt (p : CoreFn) (l : List W) (after : List (List W)) (j : Nat) : Bool :
       match vref op with
       | some id =>
         let ob := wordOf op
-        ((lastVar p.rvars id).map (·.2.1) == some 1 || (lastVar p.rvars id).map (·.2.1) == some 2) &&
-        (lastVar p.rvars id).map (·.2.2.2) != some kI8p &&
-        !(p.body.any fun d => match d with
+        ((lastVar p.rvars id).mapK (·.2.1) == some 1 || (lastVar p.rvars id).mapK (·.2.1) == some 2) &&
+        (lastVar p.rvars id).mapK (·.2.2.2) != some kI8p &&
+        !(p.body.anyK fun d => match d with
           | kDrop :: w :: _ => wordOf w == ob.drop 1
           | _ => false) &&
-        !(after.any fun d => d.any fun w => (slashPieces (wordOf w) []).contains ob)
+        !(after.anyK fun d => d.anyK fun w => (slashPieces (wordOf w) []).containsK ob)
       | none => false
     | _, _ => false
   | _ => false
@@ -7262,7 +7286,7 @@ def movedAt (p : CoreFn) (l : List W) (after : List (List W)) (j : Nat) : Bool :
     digit of `lkind`; one not finished says nothing: it may)? -/
 def handsBackB (sm : Summary) : Bool :=
   sm.val kBodyDone != some [49] || (sm.val kRetclo).isSome || (sm.val kRetcap).isSome ||
-    (sm.val kRetAlias).isSome || ((sm.val kLkind).getD []).any (· != 48)
+    (sm.val kRetAlias).isSome || ((sm.val kLkind).getD []).anyK (· != 48)
 
 /-- (AGORA-1678, the translator's `__clo_leaves`) May a value made from the
     variables `ts` be handed back by the statements: into another variable
@@ -7273,12 +7297,12 @@ def leavesB (tops : List (List W)) (p : CoreFn) : List (List W) → List Nat →
   | [], _ => false
   | l :: ls, ts =>
     let hit := fun (w : W) => match rootOf w with
-      | some r => ts.contains r
+      | some r => ts.containsK r
       | none => false
     match l with
     | w0 :: x :: rest =>
       if w0 == kRet || w0 == kRetnx then hit x || leavesB tops p ls ts
-      else if (w0 == kLet || w0 == kAssign) && rest.any hit &&
+      else if (w0 == kLet || w0 == kAssign) && rest.anyK hit &&
           !(match rest with
             | k :: f :: _ => k == kCall && !handsBackB (sumOf tops f)
             | _ => false) then
@@ -7292,8 +7316,8 @@ def leavesB (tops : List (List W)) (p : CoreFn) : List (List W) → List Nat →
     `code` owns its capture `j`: taken over (bit 2), given away by the body
     (6), or returned where it is made (11)? -/
 def capOwnedB (prog : List CoreFn) (code : W) (j : Nat) : Bool :=
-  match prog.find? (·.name == code) with
-  | some q => match ((q.vars.filter (·.2.1 == 3)).map (·.1))[j]? with
+  match prog.findK? (·.name == code) with
+  | some q => match ((q.vars.filterK (·.2.1 == 3)).mapK (·.1))[j]? with
     | some k => let f := baseFlags q.rvars k; bitB f 2 || bitB f 6 || bitB f 11
     | none => false
   | none => false
@@ -7305,16 +7329,16 @@ def capOwnedB (prog : List CoreFn) (code : W) (j : Nat) : Bool :=
     environment owns the capture: nurlc's holds the handle there, and the
     frame releases the value. -/
 def isMovedQ (tops : List (List W)) (prog : List CoreFn) (code : W) (j : Nat) : Bool :=
-  let ls := prog.foldr (fun p acc => (litsOf code p.body).map (p, ·) ++ acc) []
-  !ls.isEmpty && (ls.all fun e => movedAt e.1 e.2.1 e.2.2 j) &&
-    (capOwnedB prog code j || ls.all fun e =>
+  let ls := prog.foldrK (fun p acc => (litsOf code p.body).mapK (p, ·) ++ acc) []
+  !ls.isEmpty && (ls.allK fun e => movedAt e.1 e.2.1 e.2.2 j) &&
+    (capOwnedB prog code j || ls.allK fun e =>
       !leavesB tops e.1 (e.2.2 ++ e.2.2) ((e.2.1[1]?.bind idOf).toList))
 
 /-- (AGORA-1644, the translator's `__borrowed_param`) Is variable `y` of the
     function, no closure's code, a parameter it borrows and changes in no way
     (its A2 mode `.inp`)? -/
 def borrowedParam (c : Ctx) (y : Nat) : Bool :=
-  !c.clo && (lastVar c.rvars y).map (·.2.1) == some 0 && !bitB (c.flags y) 1 && !bitB (c.flags y) 2 &&
+  !c.clo && (lastVar c.rvars y).mapK (·.2.1) == some 0 && !bitB (c.flags y) 1 && !bitB (c.flags y) 2 &&
     (changeOf c.sum y).isNone
 
 /-- A capture split by the literal (`__closure_lit`): its variable, by
@@ -7334,7 +7358,7 @@ def capSplit (c : Ctx) (q : CoreFn) : Nat → List (Nat × Nat) →
       pure (vals, (c.var y, md, vl) :: cs)
     else
       -- (AGORA-1187: a static capture, a view of static text)
-      let st := (statCapsOf c.cl.sc q.name).contains k
+      let st := (statCapsOf c.cl.sc q.name).containsK k
       let ct ← if st then some (.slice .int) else capTyS (c.cl.sp q) (c.ty y)
       -- (AGORA-1644) an option or a result the environment owns a copy of:
       -- the copy is not translated
@@ -7342,8 +7366,8 @@ def capSplit (c : Ctx) (q : CoreFn) : Nat → List (Nat × Nat) →
       -- (AGORA-1187) a capture its environment owns (bit 11) taken from a
       -- parameter the function does not take as `sink`: nurlc lends it; only
       -- a String's or a Vec of numbers' lend is translated (`lendCaps`)
-      if bitB (baseFlags q.rvars k) 11 && (lastVar c.rvars y).map (·.2.1) == some 0 && !bitB (c.flags y) 2 &&
-          (match ct with | .int => false | _ => true) && !(lendCapsOf c.cl.lc q.name).contains k && !st then none
+      if bitB (baseFlags q.rvars k) 11 && (lastVar c.rvars y).mapK (·.2.1) == some 0 && !bitB (c.flags y) 2 &&
+          (match ct with | .int => false | _ => true) && !(lendCapsOf c.cl.lc q.name).containsK k && !st then none
       pure ((c.var y, ct) :: vals, cs)
 
 /-- The interface a closure value is of (`__fn_sigma`). -/
@@ -7370,38 +7394,38 @@ def capOfLent (tops : List (List W)) (f : CoreFn) (sid : Nat) (q : CoreFn) (k : 
     (`capOfLent`): a borrowed parameter stays as it is for the whole scope,
     and a capture by name is of a binding that owns its slot (`A2.CapsOK`). -/
 def lendCaps (tops : List (List W)) (prog : List CoreFn) : List (W × List Nat) :=
-  let obs : List (W × Nat × Bool) := prog.foldl (fun acc f => f.body.foldl (fun acc l =>
+  let obs : List (W × Nat × Bool) := prog.foldlK (fun acc f => f.body.foldlK (fun acc l =>
     match l with
     | kLet :: _ :: kClosure :: c :: rest =>
-      match prog.find? (·.name == c) with
+      match prog.findK? (·.name == c) with
       | none => acc
       | some q =>
-        let ck := (q.vars.filter (·.2.1 == 3)).map (·.1)
+        let ck := (q.vars.filterK (·.2.1 == 3)).mapK (·.1)
         let caps := rest.drop 1
         acc ++ ((idxFrom 0 ck).filterMap fun e =>
           let k := e.2
           let kty := tyD q.rvars k kEmpty
-          let own := bitB ((lastVar q.rvars k).map (·.2.2.1) |>.getD 0) 11
+          let own := bitB ((lastVar q.rvars k).mapK (·.2.2.1) |>.getD 0) 11
           if kty == kString || kty == enc "%Vec__i64" then
             let lend := match caps[e.1]? with
               | some w => match vref w with
                 | some sid =>
                   -- (its effective flags, `Ctx.flags` / `__vflags`: a `sink`
                   -- the summary infers counts, review)
-                  let base := (lastVar f.rvars sid).map (·.2.2.1) |>.getD 0
+                  let base := (lastVar f.rvars sid).mapK (·.2.2.1) |>.getD 0
                   let eff := if sid < f.np && sinkP (sumOf tops f.name) sid && !bitB base 1 && !bitB base 2
                     then base + 4 else base
-                  (lastVar f.rvars sid).map (·.2.1) == some 0 && !bitB eff 2 && (own || capOfLent tops f sid q k)
+                  (lastVar f.rvars sid).mapK (·.2.1) == some 0 && !bitB eff 2 && (own || capOfLent tops f sid q k)
                 | none => false
               | none => false
             some (c, k, lend)
           else none)
     | _ => acc) acc) []
-  let codes := obs.foldl (fun a o => if a.contains o.1 then a else a ++ [o.1]) []
-  codes.map fun c =>
-    let yes := (obs.filter fun o => o.1 == c && o.2.2).map (·.2.1)
-    let no := (obs.filter fun o => o.1 == c && !o.2.2).map (·.2.1)
-    (c, yes.filter (!no.contains ·))
+  let codes := obs.foldlK (fun a o => if a.containsK o.1 then a else a ++ [o.1]) []
+  codes.mapK fun c =>
+    let yes := (obs.filterK fun o => o.1 == c && o.2.2).mapK (·.2.1)
+    let no := (obs.filterK fun o => o.1 == c && !o.2.2).mapK (·.2.1)
+    (c, yes.filterK (!no.containsK ·))
 
 /-- (AGORA-1187, the translator's `__lit_bound`) Is `k` a binding nurlc binds
     to a literal's constant: named (kind 1), immutable raw text with no copy
@@ -7420,8 +7444,8 @@ def litBoundB (rvs : VTab) (body : List (List W)) (k : Nat) : Bool :=
   let assigns : List W → Bool := fun l => match l with
     | w0 :: w1 :: _ => w0 == kAssign && varOf w1 == some k
     | _ => false
-  let lets := body.filter isLet
-  flagsOk && lets.length == 1 && lets.all litLet && !body.any assigns
+  let lets := body.filterK isLet
+  flagsOk && lets.length == 1 && lets.allK litLet && !body.anyK assigns
 
 /-- (AGORA-1187, the translator's `__stat_caps`) Each closure code's static
     captures: a capture of raw text that every literal of the code takes
@@ -7434,15 +7458,15 @@ def litBoundB (rvs : VTab) (body : List (List W)) (k : Nat) : Bool :=
     parameter's: a view, by value, of static text or of what the parameter
     views. -/
 def statCaps (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) : List (W × List Nat) :=
-  let obs : List (W × Nat × Bool) := prog.foldl (fun acc f => f.body.foldl (fun acc l =>
+  let obs : List (W × Nat × Bool) := prog.foldlK (fun acc f => f.body.foldlK (fun acc l =>
     match l with
     | kLet :: _ :: kClosure :: c :: rest =>
-      match prog.find? (·.name == c) with
+      match prog.findK? (·.name == c) with
       | none => acc
       | some q =>
-        let ck := (q.vars.filter (·.2.1 == 3)).map (·.1)
+        let ck := (q.vars.filterK (·.2.1 == 3)).mapK (·.1)
         let caps := rest.drop 1
-        let codeOk := !cl.sp q && !cl.tk.contains q.name
+        let codeOk := !cl.sp q && !cl.tk.containsK q.name
         acc ++ ((idxFrom 0 ck).filterMap fun e =>
           let k := e.2
           if tyD q.rvars k kEmpty == kI8p then
@@ -7451,27 +7475,27 @@ def statCaps (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) : List (W
                 | some sid => litBoundB f.rvars f.body sid ||
                     -- (or a raw string parameter its function, no closure's
                     -- code, only reads: a view the environment holds a copy of)
-                    (!startsB f.name closureB && (lastVar f.rvars sid).map (·.2.1) == some 0 &&
+                    (!startsB f.name closureB && (lastVar f.rvars sid).mapK (·.2.1) == some 0 &&
                       tyD f.rvars sid kEmpty == kI8p && viewParamB cl (sumOf tops f.name) f sid)
                 | none => false
               | none => false) &&
               !bitB (baseFlags q.rvars k) 3 && !changesB cl.tyls q k && !replacesB q.body k &&
-              !(lendCapsOf cl.lc q.name).contains k
+              !(lendCapsOf cl.lc q.name).containsK k
             some (c, k, st)
           else none)
     | _ => acc) acc) []
-  let codes := obs.foldl (fun a o => if a.contains o.1 then a else a ++ [o.1]) []
-  codes.map fun c =>
-    let yes := (obs.filter fun o => o.1 == c && o.2.2).map (·.2.1)
-    let no := (obs.filter fun o => o.1 == c && !o.2.2).map (·.2.1)
-    (c, yes.filter (!no.contains ·))
+  let codes := obs.foldlK (fun a o => if a.containsK o.1 then a else a ++ [o.1]) []
+  codes.mapK fun c =>
+    let yes := (obs.filterK fun o => o.1 == c && o.2.2).mapK (·.2.1)
+    let no := (obs.filterK fun o => o.1 == c && !o.2.2).mapK (·.2.1)
+    (c, yes.filterK (!no.containsK ·))
 
 /-- (AGORA-1187) Is the capture at position `a` of closure code `code` a
     static one (`litCaptStaticB`'s question)? -/
 def statAt (prog : List CoreFn) (cl : CloTab) (code : W) (a : Nat) : Bool :=
-  match prog.find? (·.name == code) with
-  | some q => match ((q.vars.filter (·.2.1 == 3)).map (·.1))[a]? with
-    | some k => (statCapsOf cl.sc code).contains k
+  match prog.findK? (·.name == code) with
+  | some q => match ((q.vars.filterK (·.2.1 == 3)).mapK (·.1))[a]? with
+    | some k => (statCapsOf cl.sc code).containsK k
     | none => false
   | none => false
 
@@ -7493,7 +7517,7 @@ def retHolds (sm : Summary) (ps : List (PMode × Ty)) (rt : Ty) : List (Nat × K
 def litViews (lq : List Nat) : List ((Nat × Ty) × Nat) → M (List (Nat × Ty) × List (Nat × Rhs))
   | [] => pure ([], [])
   | ((v, ct), k) :: r => do
-    let (v', b) ← (if lq.contains k then do
+    let (v', b) ← (if lq.containsK k then do
         let x ← M.fresh
         pure ((x, Ty.slice .int), [(x, Rhs.view v)])
       else match ct with
@@ -7517,33 +7541,33 @@ def cloLitS (c : Ctx) (ws : List W) (dest : Nat) : M (List (Nat × Rhs) × Rhs) 
   | fname :: n :: caps0 =>
     if natOf n != some caps0.length || !startsB fname closureB then M.fail
     else do
-      let qi ← M.lift (indexOf (c.prog.map (·.name)) fname)
+      let qi ← M.lift (indexOf (c.prog.mapK (·.name)) fname)
       let q ← M.lift (nth? c.prog qi)
       let ys ← M.lift (caps0.mapM vref)
-      let ck := (q.vars.filter (·.2.1 == 3)).map (·.1)
+      let ck := (q.vars.filterK (·.2.1 == 3)).mapK (·.1)
       if ck.length != ys.length then M.fail
       let (vals0, cs) ← M.lift (capSplit c q 0 (ys.zip ck))
       -- (AGORA-1054) a lending capture: a view of the parameter is packed
-      let byv := ((idxFrom 0 (ys.zip ck)).filter fun e =>
-        !((namedCapOf c.cl q e.2.2).getD false && !isMovedQ c.tops c.prog q.name e.1)).map (·.2.2)
+      let byv := ((idxFrom 0 (ys.zip ck)).filterK fun e =>
+        !((namedCapOf c.cl q e.2.2).getD false && !isMovedQ c.tops c.prog q.name e.1)).mapK (·.2.2)
       if byv.length != vals0.length then M.fail
       let lq := lendCapsOf c.cl.lc q.name
       let (vals, vpre) ← litViews lq (vals0.zip byv)
       -- (step 10) a spawned closure (class `send`) holds nothing by name
       if c.cl.sp q && !cs.isEmpty then M.fail
       let σ ← M.lift (sigmaOf (c.vl dest))
-      let (pre, y) ← (match vals.reverse with
+      let (pre, y) ← (match vals.reverseK with
         | [] => do
           let y ← M.fresh
           pure ([(y, .expr (.lit 0))], y)
-        | last :: init => pairUp (init.map (·.1)) last.1)
+        | last :: init => pairUp (init.mapK (·.1)) last.1)
       -- (AGORA-1054) a run-once closure's environment: `some` of its capture
-      if c.cl.tk.contains fname then
+      if c.cl.tk.containsK fname then
         if vals.length != 1 || !cs.isEmpty then M.fail
         let yo ← M.fresh
-        pure (vpre ++ pre ++ [(yo, .inr .int y)], .pack [qi] (.sum .int (envTy (vals.map (·.2)))) [σ] yo cs)
+        pure (vpre ++ pre ++ [(yo, .inr .int y)], .pack [qi] (.sum .int (envTy (vals.mapK (·.2)))) [σ] yo cs)
       else
-        pure (vpre ++ pre, .pack [qi] (envTy (vals.map (·.2))) [σ] y cs)
+        pure (vpre ++ pre, .pack [qi] (envTy (vals.mapK (·.2))) [σ] y cs)
   | _ => M.fail
 
 /-- `callind n c args…` (`__callind`): method 0 of the closure value `c`,
@@ -7569,7 +7593,7 @@ def callindS (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt :=
             let a ← argvarS c e.2
             match vref e.2 with
             | some y =>
-              if raw && !c.views.contains y then do
+              if raw && !c.views.containsK y then do
                 let tv ← M.fresh
                 pure (acc.1 ++ [(tv, Rhs.view a)], acc.2 ++ [tv])
               else pure (acc.1, acc.2 ++ [a])
@@ -7584,9 +7608,9 @@ def callindS (c : Ctx) (ws : List W) (x0 : Option Nat) (rest : Stmt) : M Stmt :=
           pure (xr, Stmt.letv rd (.expr (.slen xr)) (.letv x (.new .int) rest))
         else pure (x, rest)
       -- (AGORA-1054) through a run-once closure: its environment handed over
-      let st : Stmt := if c.tv.contains k then .callcE xr (c.var k) 0 zs body
+      let st : Stmt := if c.tv.containsK k then .callcE xr (c.var k) 0 zs body
         else .callc xr (c.var k) 0 σ zs body
-      pure (pre.foldr (fun (b : Nat × Rhs) acc => .letv b.1 b.2 acc) st)
+      pure (pre.foldrK (fun (b : Nat × Rhs) acc => .letv b.1 b.2 acc) st)
   | _ => M.fail
 
 /-- A `let`/`assign … use vY` of a closure the translator refuses: a closure
@@ -7690,10 +7714,10 @@ def goDrop (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) (after :
   let k ← M.lift (idOf h)
   if c.int k || c.ty k == some .int then g c false rest tail
   else if c.obj k then
-    let es := if c.lh.contains k then c.edges else c.edges ++ c.ledges
+    let es := if c.lh.containsK k then c.edges else c.edges ++ c.ledges
     let dead := viewsOf k es (es.length + 1) [k]
-    if (if dead.all (· ≤ maskB) then maskAfter after &&& dead.foldl (fun m d => m ||| 2 ^ d) 0 != 0
-        else after.any fun l => (lineIds l).any dead.contains) then M.fail
+    if (if dead.allK (· ≤ maskB) then maskAfter after &&& dead.foldlK (fun m d => m ||| 2 ^ d) 0 != 0
+        else after.anyK fun l => (lineIds l).anyK dead.containsK) then M.fail
     else g c false rest tail
   else M.fail
 
@@ -7825,7 +7849,7 @@ def goAssign (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more
     match vref h1 with
     | none => goSliceStore c g rest tail h1 more
     | some y =>
-    if (lastVar c.rvars y).map (·.2.2.2) == some kVoid then g c false rest tail
+    if (lastVar c.rvars y).mapK (·.2.2.2) == some kVoid then g c false rest tail
     -- (step 8) a destructor binding is given no other value
     else if (c.cl.dtorF (tyD c.rvars y kEmpty)).isSome then M.fail
     -- (AGORA-1116) nor is an owner a value a binding holds without owning it
@@ -7910,11 +7934,11 @@ def armPats (a : List W) : List W × Nat :=
     has a pattern; `_` alone, unmarked, and only in the last; every other
     pattern a variant's name. -/
 def armsOK (names : List W) (arms : List (List W × List Item)) : Bool :=
-  arms.all (fun a => !(armPats a.1).1.isEmpty) &&
-  arms.dropLast.all (fun a => !(armPats a.1).1.contains kUnder) &&
-  arms.all fun a =>
+  arms.allK (fun a => !(armPats a.1).1.isEmpty) &&
+  arms.dropLast.allK (fun a => !(armPats a.1).1.containsK kUnder) &&
+  arms.allK fun a =>
     let (ps, mk) := armPats a.1
-    if ps.contains kUnder then ps == [kUnder] && mk == 0 else ps.all names.contains
+    if ps.containsK kUnder then ps == [kUnder] && mk == 0 else ps.allK names.containsK
 
 /-- The default arm's block: the last arm's, where it is `_`. -/
 def dfltOf (arms : List (List W × List Item)) : Option (List Item) :=
@@ -7937,7 +7961,7 @@ def guardPure (c : Ctx) : Item → Bool
     match ws with
     | w :: h :: h2 :: _ =>
       w == kLine || (w == kEval && h == kScalar) ||
-        (w == kLet && h2 == kPayload && ((idOf h).map fun k => intTy (tyD c.rvars k kEmpty)).getD false)
+        (w == kLet && h2 == kPayload && ((idOf h).mapK fun k => intTy (tyD c.rvars k kEmpty)).getD false)
     | w :: _ => w == kLine
     | [] => false
   | _ => false
@@ -7951,11 +7975,11 @@ def guardPure (c : Ctx) : Item → Bool
 def guardBody (c : Ctx) (b : List Item) : Option (List Item) :=
   match b with
   | [.scope xs] =>
-    match xs.reverse with
+    match xs.reverseK with
     | .ite cw a [] :: prs =>
       -- (its condition a computed number or a binding, not a field, whose
       -- read, checked live, the arm would leave out: the translator's same)
-      if prs.all (guardPure c) && !hasSlash cw then some [.scope (prs.reverse ++ [.scope a])] else none
+      if prs.allK (guardPure c) && !hasSlash cw then some [.scope (prs.reverseK ++ [.scope a])] else none
     | _ => none
   | _ => none
 
@@ -7969,7 +7993,7 @@ def candsOf (c : Ctx) (arms : List (List W × List Item)) (nm : W) : Option (Lis
   | [] => some ([], false)
   | (a, b) :: r =>
     let (ps, mk) := armPats a
-    if !ps.contains nm then candsOf c r nm
+    if !ps.containsK nm then candsOf c r nm
     else if mk == 0 then some ([b], true)
     else do
       let b' ← (if mk == 2 then guardBody c b else some b)
@@ -7983,16 +8007,16 @@ def candIdx (arms : List (List W × List Item)) (nm : W) (i : Nat := 0) : List N
   | [] => []
   | (a, _) :: r =>
     let (ps, mk) := armPats a
-    if !ps.contains nm then candIdx r nm (i + 1)
+    if !ps.containsK nm then candIdx r nm (i + 1)
     else if mk == 0 then [i]
     else i :: candIdx r nm (i + 1)
 
 /-- (AGORA-1339) The arms some variant may run (`candIdx`), each once, in
     arm order, with the first variant that runs it. -/
 def reachArms (names : List W) (arms : List (List W × List Item)) : List (Nat × Nat) :=
-  let per := names.map (candIdx arms)
+  let per := names.mapK (candIdx arms)
   (List.range arms.length).filterMap fun x =>
-    (per.zipIdx.find? (fun e => e.1.contains x)).map fun e => (x, e.2)
+    (per.zipIdx.findK? (fun e => e.1.containsK x)).mapK fun e => (x, e.2)
 
 mutual
 /-- (AGORA-1339) Does an item hold a match, at any depth? -/
@@ -8018,15 +8042,15 @@ end
     there it runs once, after the chain, which every variant whose arms
     may all fail leaves to it (the translator's `inpl`, `goDmatch`). -/
 def dfltInPlace (cs : List (List (List Item) × Bool)) (dflt : Option (List Item)) : Bool :=
-  (cs.filter (!·.2)).length ≤ 1 || !itemsHasMat (dflt.getD [])
+  (cs.filterK (!·.2)).length ≤ 1 || !itemsHasMat (dflt.getD [])
 
 /-- (AGORA-1339) A variant's arms' terms as one: where more decides an
     arm, a choice between it and the arms after it (`.ite .any`), the last
     the arm nothing more decides, or, where every arm may fail, the
     default's. -/
 def candChain (ts : List Stmt) : Stmt :=
-  match ts.reverse with
-  | last :: init => init.foldl (fun acc t => .ite .any t acc) last
+  match ts.reverseK with
+  | last :: init => init.foldlK (fun acc t => .ite .any t acc) last
   | [] => .skip
 
 /-- (AGORA-1187) A data enum's match (`__dmatch`, frame 18): the tag
@@ -8044,15 +8068,15 @@ def candChain (ts : List Stmt) : Stmt :=
 def goDmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (List W × List Item))
     (y : Nat) (vs : List (W × List W)) : M Stmt := do
   let nv := vs.length
-  let names := vs.map (·.1)
+  let names := vs.mapK (·.1)
   if !armsOK names arms then M.fail
   -- (AGORA-1339) an or-pattern's body is walked for each variant it names,
   -- under that variant's test: one holding a match would walk the arms
   -- inside it as many times over, level by level (the translator's rule)
-  if arms.any (fun a => (armPats a.1).1.length > 1 && itemsHasMat a.2) then M.fail
+  if arms.anyK (fun a => (armPats a.1).1.length > 1 && itemsHasMat a.2) then M.fail
   let cs ← M.lift (names.mapM (candsOf c arms))
   let dflt := dfltOf arms
-  let missing := cs.any (!·.2)
+  let missing := cs.anyK (!·.2)
   if missing && dflt.isNone then M.fail
   -- (the variable is the place a variable is needed: its type a sum)
   let inPlace := dfltInPlace cs dflt
@@ -8078,7 +8102,7 @@ def goDmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
   let leaf : Nat → Stmt := fun q => lv.getD q .skip
   let vat : Nat → Nat := fun q => vq.getD q 0
   let tm0 : Stmt := .ite (.isl (vat (nv - 2))) (leaf (nv - 2)) (leaf (nv - 1))
-  let tm := (List.range (nv - 2)).foldr (fun q acc =>
+  let tm := (List.range (nv - 2)).foldrK (fun q acc =>
     .ite (.isl (vat q)) (leaf q) (.letv (vat (q + 1)) (.getr (vat q)) acc)) tm0
   if shared then M.subDepth 1
   let dt ← (if shared then g c' true (dflt.getD []) .skip else pure .skip)
@@ -8098,7 +8122,7 @@ def goOmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W)
       if a1 == kT && (a2 == kF || a2 == kUnder) then some (b1, b2)
       else if a1 == kF && (a2 == kT || a2 == kUnder) then some (b2, b1) else none
     | _ => none)
-  let mv ← M.lift ((vref cw).map c.var)
+  let mv ← M.lift ((vref cw).mapK c.var)
   let sf ← g c true bf .skip
   let st ← g c true bt .skip
   let r ← g c false rest tail
@@ -8113,10 +8137,10 @@ def intArmsB (arms : List W) : Bool :=
     let ds := match cs with
       | 45 :: r => r
       | _ => cs
-    !ds.isEmpty && ds.all fun b => 48 ≤ b && b ≤ 57
+    !ds.isEmpty && ds.allK fun b => 48 ≤ b && b ≤ 57
   arms.length ≥ 2 && nodupB arms &&
-    ((arms.dropLast.all fun a => a == kT || a == kF) && (arms.getLast?.any fun a => a == kUnder || a == kT || a == kF) ||
-      arms.getLast? == some kUnder && arms.dropLast.all fun a => lit (wordOf a))
+    ((arms.dropLast.allK fun a => a == kT || a == kF) && (arms.getLast?.any fun a => a == kUnder || a == kT || a == kF) ||
+      arms.getLast? == some kUnder && arms.dropLast.allK fun a => lit (wordOf a))
 
 example : intArmsB ([enc "0", enc "-7", enc "12", kUnder]) = true ∧ intArmsB ([enc "0", kUnder, enc "1"]) = false ∧
     intArmsB ([enc "0", enc "0", kUnder]) = false ∧ intArmsB ([enc "-", kUnder]) = false ∧
@@ -8132,8 +8156,8 @@ example : intArmsB ([enc "0", enc "-7", enc "12", kUnder]) = true ∧ intArmsB (
 def goImatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (W × List Item)) : M Stmt := do
   let _ ← (List.range (arms.length - 2)).mapM fun _ => M.fresh
   let got ← arms.mapM fun a => g c true a.2 .skip
-  let tm : Stmt := match got.reverse with
-    | last :: init => init.foldl (fun acc t => .ite .any t acc) last
+  let tm : Stmt := match got.reverseK with
+    | last :: init => init.foldlK (fun acc t => .ite .any t acc) last
     | [] => .skip
   let r ← g c false rest tail
   pure (seqS tm r)
@@ -8150,7 +8174,7 @@ def goPmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
   if !armsOK names arms then M.fail
   let cs ← M.lift (names.mapM (candsOf c arms))
   let dflt := dfltOf arms
-  let missing := cs.any (!·.2)
+  let missing := cs.anyK (!·.2)
   if missing && dflt.isNone then M.fail
   let mv := c.var y
   let chain ← (List.range (nv - 2)).mapM fun _ => M.fresh
@@ -8176,10 +8200,10 @@ def goPmatch (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (arms : List (
     enum's (`goPmatch`), a number's (`goImatch`), else an option's. -/
 def goMat0 (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W)
     (arms : List (List W × List Item)) : M Stmt :=
-  match (vref cw).bind (fun y => (enumVars c.cl.tyls (tyD c.rvars y kEmpty)).map (y, ·)) with
+  match (vref cw).bind (fun y => (enumVars c.cl.tyls (tyD c.rvars y kEmpty)).mapK (y, ·)) with
   | some (y, vs) => goDmatch c g rest tail arms y vs
   | none =>
-  match (vref cw).bind (fun y => (plainVars c.cl.tyls (tyD c.rvars y kEmpty)).map (y, ·)) with
+  match (vref cw).bind (fun y => (plainVars c.cl.tyls (tyD c.rvars y kEmpty)).mapK (y, ·)) with
   | some (y, ns) => goPmatch c g rest tail arms y ns
   | none => do
     -- (AGORA-1339: a number's or an option's arms are one pattern each,
@@ -8187,10 +8211,10 @@ def goMat0 (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (cw : W)
     let arms ← M.lift (simpleArms arms)
     match vref cw with
     | some y =>
-      if intTy (tyD c.rvars y kEmpty) && intArmsB (arms.map (·.1)) then goImatch c g rest tail arms
+      if intTy (tyD c.rvars y kEmpty) && intArmsB (arms.mapK (·.1)) then goImatch c g rest tail arms
         else goOmatch c g rest tail cw arms
     | none =>
-      if cw == kC && intArmsB (arms.map (·.1)) then goImatch c g rest tail arms
+      if cw == kC && intArmsB (arms.mapK (·.1)) then goImatch c g rest tail arms
         else goOmatch c g rest tail cw arms
 
 /-- `match cw arms`: one whose one arm is `_` that arm's block (AGORA-1187),
@@ -8217,10 +8241,10 @@ def goEach (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (xw vw : W) (b :
   let xv ← M.lift (vref vw)
   -- (AGORA-1187: or a slice literal's buffer, `sliceLits`)
   -- (AGORA-1573: or a slice parameter, the view it is)
-  if !(c.slo.contains xv || c.slp.contains xv || let cs := wordOf (tyD c.rvars xv kEmpty)
+  if !(c.slo.containsK xv || c.slp.containsK xv || let cs := wordOf (tyD c.rvars xv kEmpty)
        prefixN vecTyB cs && intTyB (cs.drop 6)) then M.fail
   let v := c.var xv
-  let x ← M.lift ((idOf xw).map c.var)
+  let x ← M.lift ((idOf xw).mapK c.var)
   let i ← M.fresh
   let wv ← M.fresh
   let l0 ← M.ld
@@ -8233,7 +8257,7 @@ def goEach (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (xw vw : W) (b :
   let each : Stmt := .letv x (.sat wv (.var i)) (.seq step inner)
   let lp : Stmt := .loop (.ite (.lt (.var i) (.slen wv)) (.block each) (.exit 0))
   let r ← g c false rest tail
-  pure (seqS (.block (.letv i (.expr (.lit 0)) (.letv wv (if c.slp.contains xv then .var v else .view v) lp))) r)
+  pure (seqS (.block (.letv i (.expr (.lit 0)) (.letv wv (if c.slp.containsK xv then .var v else .view v) lp))) r)
 
 /-- One item, then the rest (`go`'s step for a list that does not end in
     a `ret` of its own). -/
@@ -8321,7 +8345,7 @@ def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Na
 
 /-- The largest variable id, plus 2; 0 for none. -/
 def topNext (vs : List (Nat × Nat × Nat × W)) : Nat :=
-  vs.foldl (fun acc v => max acc (v.1 + 2)) 0
+  vs.foldlK (fun acc v => max acc (v.1 + 2)) 0
 
 /-- A statement's operand count where its right-hand side counts its
     operands (`__wellformed`): a `let`/`assign` right-hand side (word 2) or
@@ -8377,7 +8401,7 @@ def svrKs (sm : Summary) (fn : CoreFn) : List Nat :=
   -- (AGORA-1758: a struct or an enum of its own name)
   let rt := wordOf fn.ret
   let wide := rt.head? == some 37 && !(prefixN sliceTyB rt || prefixN vecTyB rt || fn.ret == kString) && plainResB sm
-  if ks.all (fun k => decide (k < fn.np) &&
+  if ks.allK (fun k => decide (k < fn.np) &&
       (if tyD fn.rvars k kEmpty == kI8p then svrKeepB sm k
        else wide && !intTy (tyD fn.rvars k kEmpty) && (svrKeepB sm k ||
          !(sumHasWord sm kKeeps k || sumHasWord sm kSink k || sumHasWord sm kEscapes k)))) then ks
@@ -8392,7 +8416,7 @@ def lentSliceB (sm : Summary) (fn : CoreFn) : Bool :=
   let ks := rvNamed sm
   let lk := (sm.val kLkind).getD []
   prefixN sliceTyB rt && intTyB (rt.drop 8) && !startsB fn.name closureB && plainResB sm && !ks.isEmpty &&
-    ks.all fun k => decide (k < fn.np) && (numIn (sm.val kRetptr) k ||
+    ks.allK fun k => decide (k < fn.np) && (numIn (sm.val kRetptr) k ||
       match lk[k]? with
       | some ch => 49 ≤ ch && ch ≤ 57
       | none => false)
@@ -8402,7 +8426,7 @@ def lentSliceB (sm : Summary) (fn : CoreFn) : Bool :=
     arguments it is handed (`viewEdges`), as the translator's `__views_of`
     takes a borrowed callee's, but is no view itself (`letCallOk`). -/
 def svrCalleeB (tops : List (List W)) (prog : List CoreFn) (f : W) : Bool :=
-  match prog.find? (·.name == f) with
+  match prog.findK? (·.name == f) with
   | some cf => !(svrKs (sumOf tops f) cf).isEmpty
   | none => false
 
@@ -8412,13 +8436,13 @@ def svrCalleeB (tops : List (List W)) (prog : List CoreFn) (f : W) : Bool :=
     stops when it numbers it (`__var`); `elabIR` refuses the code whether
     or not the translation reaches the word (stricter). -/
 def namesDeclared (ids : List Nat) (body : List (List W)) : Bool :=
-  body.all fun l =>
-    l.all (fun w => match varOf w with
-      | some k => ids.contains k
+  body.allK fun l =>
+    l.allK (fun w => match varOf w with
+      | some k => ids.containsK k
       | none => true) &&
     match l with
     | kLet :: x :: _ | kForeach :: x :: _ => match idOf x with
-      | some k => ids.contains k
+      | some k => ids.containsK k
       | none => true
     | _ => true
 
@@ -8454,11 +8478,11 @@ def capBinds (c : Ctx) : Nat → List Nat → M (List (Nat × Rhs))
     (`let X closure CODE`, in the program's order), for a code of the
     program (`__clo_unions`). -/
 def litTys (prog : List CoreFn) : List (W × W) :=
-  let names := prog.map (·.name)
-  prog.foldl (fun acc f => f.body.foldl (fun acc l =>
+  let names := prog.mapK (·.name)
+  prog.foldlK (fun acc f => f.body.foldlK (fun acc l =>
     match l with
     | kLet :: x :: kClosure :: c :: _ =>
-      if !names.contains c || acc.any (·.1 == c) then acc
+      if !names.containsK c || acc.anyK (·.1 == c) then acc
       else match digitsN (wordOf x) 0 with
         | some id => acc ++ [(c, tyD f.rvars id kEmpty)]
         | none => acc
@@ -8477,15 +8501,15 @@ def cloLitCaps : List W → Option (W × List W)
     types a function's result keeps (`retclo`) that it was handed, and those
     a closure literal captures, in the order the translator meets them. -/
 def lentCandsOf (tops : List (List W)) (prog : List CoreFn) : List W :=
-  prog.foldl (fun acc f =>
+  prog.foldlK (fun acc f =>
     let sm := sumOf tops f.name
-    let a1 := (List.range f.np).foldl (fun a j =>
+    let a1 := (List.range f.np).foldlK (fun a j =>
       let t := tyD f.rvars j kEmpty
-      if isCloTyW t && sumHasWord sm kRetclo j && !a.contains t then a ++ [t] else a) acc
-    f.body.foldl (fun a l => match cloLitCaps l with
-      | some (_, caps) => caps.foldl (fun a w => match vref w with
+      if isCloTyW t && sumHasWord sm kRetclo j && !a.containsK t then a ++ [t] else a) acc
+    f.body.foldlK (fun a l => match cloLitCaps l with
+      | some (_, caps) => caps.foldlK (fun a w => match vref w with
           | some c => match lastVar f.rvars c with
-            | some (_, _, _, ct) => if isCloTyW ct && !a.contains ct then a ++ [ct] else a
+            | some (_, _, _, ct) => if isCloTyW ct && !a.containsK ct then a ++ [ct] else a
             | none => a
           | none => a) a
       | none => a) a1) []
@@ -8493,12 +8517,12 @@ def lentCandsOf (tops : List (List W)) (prog : List CoreFn) : List W :=
 /-- (AGORA-1319) One pass of `__lent_scan`'s fixed point: the kept types
     every literal of which captures only numbers or kept closures. -/
 def lentPass (prog : List CoreFn) (lt : List W) : List W :=
-  lt.filter fun ty => prog.all fun f => f.body.all fun l => match cloLitCaps l with
+  lt.filterK fun ty => prog.allK fun f => f.body.allK fun l => match cloLitCaps l with
     | some (vw, caps) => match idOf vw with
       | some v => match lastVar f.rvars v with
-        | some (_, _, _, t) => t != ty || caps.all fun w => match vref w with
+        | some (_, _, _, t) => t != ty || caps.allK fun w => match vref w with
           | some c => match lastVar f.rvars c with
-            | some (_, _, _, ct) => intTy ct || lt.contains ct
+            | some (_, _, _, ct) => intTy ct || lt.containsK ct
             | none => false
           | none => false
         | none => true
@@ -8523,16 +8547,16 @@ def lentTysOf (tops : List (List W)) (prog : List CoreFn) : List W :=
     (distinct; `paramIds`: a closure code's captures are numbered first),
     as `h' * 65536 + k'`, in order, each once. -/
 def codeCallPairs (tops : List (List W)) (prog : List CoreFn) (q : CoreFn) : List Nat :=
-  q.body.foldl (fun acc l =>
+  q.body.foldlK (fun acc l =>
     let cp : Option (W × W × List W) := match l with
       | kLet :: _ :: kCall :: f :: n :: args => some (f, n, args)
       | kEval :: kCall :: f :: n :: args => some (f, n, args)
       | _ => none
     match cp with
-    | some (f, n, args) => match prog.find? (·.name == f) with
+    | some (f, n, args) => match prog.findK? (·.name == f) with
       | some cf =>
         let na := (natOf n).getD 0
-        (holdPairsOf (sumOf tops f) cf.np).foldl (fun acc key =>
+        (holdPairsOf (sumOf tops f) cf.np).foldlK (fun acc key =>
           let h := key / 65536
           let k := key % 65536
           if h < na && k < na then
@@ -8545,7 +8569,7 @@ def codeCallPairs (tops : List (List W)) (prog : List CoreFn) (q : CoreFn) : Lis
                 match (paramIds q).findIdx? (· == ph), (paramIds q).findIdx? (· == pk) with
                 | some xh, some xk =>
                   let kk := xh * 65536 + xk
-                  if xh != xk && !acc.contains kk then acc ++ [kk] else acc
+                  if xh != xk && !acc.containsK kk then acc ++ [kk] else acc
                 | _, _ => acc
               | _, _ => acc
             | _, _ => acc
@@ -8556,24 +8580,24 @@ def codeCallPairs (tops : List (List W)) (prog : List CoreFn) (q : CoreFn) : Lis
 /-- Per closure type, the union over its codes (`litTys`) of their
     summaries' changes per parameter and of their `vholds` pairs. -/
 def cuTab (tops : List (List W)) (prog : List CoreFn) (cc : List (W × W)) : List (W × List Nat × List Nat) :=
-  cc.foldl (fun acc e =>
-    match prog.find? (·.name == e.1) with
+  cc.foldlK (fun acc e =>
+    match prog.findK? (·.name == e.1) with
     | none => acc
     | some q =>
       let sm := sumOf tops q.name
-      let bits := (List.range q.np).map (codeBits sm)
+      let bits := (List.range q.np).mapK (codeBits sm)
       -- (AGORA-1319) …and the pairs of the program functions the code
       -- calls on its own parameters (`codeCallPairs`)
       let p0 := holdPairsOf sm q.np
-      let prs := p0 ++ (codeCallPairs tops prog q).filter (!p0.contains ·)
-      if acc.any (·.1 == e.2) then
-        acc.map fun x => if x.1 == e.2 then (x.1, orMasks x.2.1 bits, x.2.2 ++ prs.filter (!x.2.2.contains ·)) else x
+      let prs := p0 ++ (codeCallPairs tops prog q).filterK (!p0.containsK ·)
+      if acc.anyK (·.1 == e.2) then
+        acc.mapK fun x => if x.1 == e.2 then (x.1, orMasks x.2.1 bits, x.2.2 ++ prs.filterK (!x.2.2.containsK ·)) else x
       else acc ++ [(e.2, bits, prs)]) []
 
 /-- A closure type's entry in `cu`, by the type's bytes (`__cu_of_ty`;
     the `send:` / `take:` key taken off by the caller). -/
 def cuOfB (cu : List (W × List Nat × List Nat)) (cs : List Nat) : List Nat × List Nat :=
-  match cu.find? (wordOf ·.1 == cs) with
+  match cu.findK? (wordOf ·.1 == cs) with
   | some x => x.2
   | none => ([], [])
 
@@ -8595,34 +8619,34 @@ structure CloSig where
     result slot; its other variables after that, in id order, one number
     left out (the translator's numbering). -/
 def cloSigElab (c0 : Ctx) (fn : CoreFn) : Option CloSig := do
-  let caps := (fn.vars.filter (·.2.1 == 3)).map (·.1)
-  let prms := (fn.vars.filter (·.2.1 == 0)).map (·.1)
+  let caps := (fn.vars.filterK (·.2.1 == 3)).mapK (·.1)
+  let prms := (fn.vars.filterK (·.2.1 == 0)).mapK (·.1)
   if prms.length != fn.np then none
   -- every capture's type and mode as the translator reads them, the
   -- parameters neither `sink` nor `inout`
-  if !(caps.all fun k => (capTyS (c0.cl.sp fn) (c0.ty k)).isSome && (capModeOf c0.cl fn k).isSome) then none
+  if !(caps.allK fun k => (capTyS (c0.cl.sp fn) (c0.ty k)).isSome && (capModeOf c0.cl fn k).isSome) then none
   -- (AGORA-1319) …but for an `inout` one its type passes by its address
-  let ads := match c0.cl.cc.find? (·.1 == fn.name) with
+  let ads := match c0.cl.cc.findK? (·.1 == fn.name) with
     | some e => cloAddrsB (wordOf e.2)
     | none => []
-  if (idxFrom 0 prms).any fun e => bitB (c0.flags e.2) 2 || (bitB (c0.flags e.2) 1 && !ads.getD (e.1 + 1) false) then none
-  let ids := fn.vars.map (·.1)
+  if (idxFrom 0 prms).anyK fun e => bitB (c0.flags e.2) 2 || (bitB (c0.flags e.2) 1 && !ads.getD (e.1 + 1) false) then none
+  let ids := fn.vars.mapK (·.1)
   let named ← namedOf c0.tops c0.cl c0.prog fn 0 caps
-  let caps2 := caps.filter (!named.contains ·)
+  let caps2 := caps.filterK (!named.containsK ·)
   let rslot := fn.np + 1 + named.length
-  let others := ids.filter fun k => !prms.contains k && !named.contains k
-  let vm := (idxFrom 1 prms).map (fun e => (e.2, e.1)) ++
-    (idxFrom (fn.np + 1) named).map (fun e => (e.2, e.1)) ++
-    (idxFrom (rslot + 1) others).map (fun e => (e.2, e.1))
+  let others := ids.filterK fun k => !prms.containsK k && !named.containsK k
+  let vm := (idxFrom 1 prms).mapK (fun e => (e.2, e.1)) ++
+    (idxFrom (fn.np + 1) named).mapK (fun e => (e.2, e.1)) ++
+    (idxFrom (rslot + 1) others).mapK (fun e => (e.2, e.1))
   let c : Ctx := { c0 with rslot := rslot, vmap := some vm, lv := lendCapsOf c0.cl.lc fn.name, clo := true }
   let c := { c with mv := mvOf c fn.body, slo := sliceLits (sliceArgOk c.cl c.prog c.tops) c.cl fn.rvars fn.body }
   -- (step 10) a spawned closure code holds nothing by name
   if c.cl.sp fn && !named.isEmpty then none
   let envT := envTy (← caps2.mapM fun k =>
-    if c.lv.contains k || (statCapsOf c.cl.sc fn.name).contains k then some (.slice .int)
+    if c.lv.containsK k || (statCapsOf c.cl.sc fn.name).containsK k then some (.slice .int)
     else capTyS (c.cl.sp fn) (c.ty k))
   -- (AGORA-1054) each parameter's mode as its type's codes' union says
-  let (mk, prs) := match c.cl.cc.find? (·.1 == fn.name) with
+  let (mk, prs) := match c.cl.cc.findK? (·.1 == fn.name) with
     | some e => cuOfB c.cl.cu (wordOf e.2)
     | none => ([], [])
   let ps ← (idxFrom 0 prms).mapM fun e => (c.vl e.2).bind fun vl =>
@@ -8634,29 +8658,29 @@ def cloSigElab (c0 : Ctx) (fn : CoreFn) : Option CloSig := do
     pure (md, vl)
   -- (AGORA-1054) a run-once closure's code: its environment an option of
   -- its one capture, taken out of it (`take`)
-  let tk := c.cl.tk.contains fn.name
+  let tk := c.cl.tk.containsK fn.name
   if tk && (caps2.length != 1 || !named.isEmpty) then none
   let env0 : PMode × Ty := if tk then (.inout .replace, .sum .int envT) else (.inp, envT)
-  pure ⟨c, caps2, rslot, others.length, tk, env0 :: ps ++ ns, holdsOf prs (ps.map (·.1)) 1⟩
+  pure ⟨c, caps2, rslot, others.length, tk, env0 :: ps ++ ns, holdsOf prs (ps.mapK (·.1)) 1⟩
 
 /-- A closure's code as A2's `Fn` (`__fn_init`, `__lean`, step 6): its
     signature (`cloSigElab`), then its body, the captures by value read
     out of the environment at its top. -/
 def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool) (lends : List (Nat × Kind) := []) :
     Option (Fn × List (Nat × Nat)) := do
-  if !(namesDeclared (fn.vars.map (·.1)) fn.body) then none
+  if !(namesDeclared (fn.vars.mapK (·.1)) fn.body) then none
   let g ← cloSigElab c0 fn
   -- (AGORA-1187) the environment is lent (`Implements`: `.inp`): a code
   -- that changes a capture it holds in place, or gives it a new value, is
   -- not translated (`__read_caps`; it is assumed by a stub instead). A
   -- run-once closure's capture is its own.
-  if !g.tk && g.caps2.any (fun k => changesB g.c.tops fn k || replacesB fn.body k) then none
+  if !g.tk && g.caps2.anyK (fun k => changesB g.c.tops fn k || replacesB fn.body k) then none
   let tail : Stmt := if fn.ret == kVoid then .assign g.rslot (.expr (.lit 0)) else .skip
   let s0 : St := ⟨g.rslot + 1 + g.nothers + 1, [], 0, [], 0⟩
   -- (AGORA-1319) a result that is an option of a number: `ret c` is `none`
   let (inner, s) ← go { g.c with resOpt := rt == .sum .int .int } (4 * fn.body.length + 4) true items tail s0
   if !s.lits.isEmpty then none
-  let (binds, s') ← if g.tk then pure (g.caps2.map (fun k => (g.c.var k, Rhs.take 0)), s) else capBinds g.c 0 g.caps2 s
+  let (binds, s') ← if g.tk then pure (g.caps2.mapK (fun k => (g.c.var k, Rhs.take 0)), s) else capBinds g.c 0 g.caps2 s
   pure ({ params := g.params, resTy := rt, resOwn := own, lends := lends, rholds := freeHolds own rt lends,
           outHolds := g.outHolds, body := .block (wrapPre binds inner), nvars := s'.next + 1 }, s'.wsig)
 
@@ -8664,7 +8688,7 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
 def wordsBelow (v : Option (List Nat)) (n : Nat) : Bool :=
   match v with
   | none => true
-  | some cs => (wordsOf cs []).all fun w =>
+  | some cs => (wordsOf cs []).allK fun w =>
       match w with
       | [] => true
       -- (a number written as nurlc writes one: no leading zero, so a word
@@ -8696,7 +8720,7 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
   -- past them is refused, whatever the other words name, as the translator
   -- refuses it)
   if slice && rp.isSome && !wordsBelow rp fn.np then none
-  let rpAny := slice && (List.range fn.np).any (numIn rp)
+  let rpAny := slice && (List.range fn.np).anyK (numIn rp)
   -- (AGORA-1664: `ret_borrow=1`, a borrow on every call, whatever else the
   -- summary names: `rc_get`'s, a part of what a handle holds)
   -- (of a parameter: `lkind` says which. One of a global's value has none:
@@ -8709,10 +8733,10 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
   if lentRes && viaLk && (((sm.val kRetlend).isNone && !rdyn && !rbor) || lk.isEmpty) then none
   let lends : List (Nat × Kind) :=
     if lentRes then
-      ((List.range fn.np).filter fun j =>
+      ((List.range fn.np).filterK fun j =>
         (viaLk && match lk[j]? with
           | some ch => 49 ≤ ch && ch ≤ 57
-          | none => false) || (slice && numIn rp j)).filter (fun j => !intTy (tyD fn.rvars j kEmpty))
+          | none => false) || (slice && numIn rp j)).filterK (fun j => !intTy (tyD fn.rvars j kEmpty))
         -- (AGORA-1676: a number is no storage, nothing is lent from it)
         |>.flatMap fun j => [(j, .view), (j, .self)]
     else []
@@ -8734,8 +8758,8 @@ def cloRetLentB (cl : CloTab) (sm : Summary) (fn : CoreFn) : Bool :=
   match sm.val kRviews with
   | some v =>
     let body := v.dropWhile (· == 58)
-    match pctWords ((piecesAt 32 body []).filter (!·.isEmpty)) with
-    | some js => !js.isEmpty && js.all (lentParamB cl sm fn)
+    match pctWords ((piecesAt 32 body []).filterK (!·.isEmpty)) with
+    | some js => !js.isEmpty && js.allK (lentParamB cl sm fn)
     | none => false
   | none => false
 
@@ -8747,7 +8771,7 @@ def cloRetViewsB (sm : Summary) (np : Nat) : Bool :=
   match sm.val kRviews with
   | some v =>
     let body := v.dropWhile (· == 58)
-    !body.isEmpty && (piecesAt 44 body []).all fun tk =>
+    !body.isEmpty && (piecesAt 44 body []).allK fun tk =>
       !tk.isEmpty && match digitsN tk 0 with
         | some j => decide (j < np) && sumHasWord sm kRetclo j
         | none => false
@@ -8758,13 +8782,13 @@ def cloRetViewsB (sm : Summary) (np : Nat) : Bool :=
     it (`sck`) or a raw string argument it only reads (a view parameter,
     kind 0, in `views`)? -/
 def rawResOkB (fn : CoreFn) (views sck : List Nat) : Bool :=
-  fn.body.all fun l => match l with
+  fn.body.allK fun l => match l with
     | w0 :: rest =>
       if w0 == kRet || w0 == kRetnx then
         match rest with
         | [] => false
         | w1 :: _ => w1 == kC || (match vref w1 with
-          | some v => sck.contains v || ((lastVar fn.rvars v).map (·.2.1) == some 0 && views.contains v &&
+          | some v => sck.containsK v || ((lastVar fn.rvars v).mapK (·.2.1) == some 0 && views.containsK v &&
               tyD fn.rvars v kEmpty == kI8p)
           | none => false)
       else true
@@ -8782,7 +8806,7 @@ def vcopyLends (sm : Summary) (fn : CoreFn) (views : List Nat) : List Nat :=
   else
     let js := (idxFrom 0 ((sm.val kLkind).getD [])).filterMap fun e =>
       if 49 ≤ e.2 && e.2 ≤ 57 then some e.1 else none
-    if js.all (fun j => decide (j < fn.np) && views.contains j && tyD fn.rvars j kEmpty == kI8p) then js
+    if js.allK (fun j => decide (j < fn.np) && views.containsK j && tyD fn.rvars j kEmpty == kI8p) then js
     else []
 
 /-- (AGORA-1187) Is `f` a function of the program whose borrowed result
@@ -8792,7 +8816,7 @@ def vcopyLends (sm : Summary) (fn : CoreFn) (views : List Nat) : List Nat :=
     A `let` of its result is a view (`viewVars`' `stat`), as the
     translator's `__view_vars` takes a borrowed callee's. -/
 def vcopyCalleeB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (f : W) : Bool :=
-  match prog.find? (·.name == f) with
+  match prog.findK? (·.name == f) with
   | some cf => let sm := sumOf tops f
     !(vcopyLends sm cf (viewParamsOf cl sm cf none)).isEmpty ||
       (borrowedB sm && (cloSigB (wordOf cf.ret)).isSome && cloRetViewsB sm cf.np)
@@ -8802,7 +8826,7 @@ def vcopyCalleeB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (f : 
     the program whose result keeps only copies of `lent` closures it is
     handed (`cloRetLentB`)? -/
 def lentRetCalleeB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (f : W) : Bool :=
-  match prog.find? (·.name == f) with
+  match prog.findK? (·.name == f) with
   | some cf => cloRetLentB cl (sumOf tops f) cf
   | none => false
 
@@ -8837,7 +8861,7 @@ def letCallOk (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (l : Lis
   | kLet :: _ :: kCall :: f :: _ =>
     let fb := wordOf f
     fb == stringDataB || fb == vecAtStrB ||
-      (!(viewOutB.any (prefixN · fb) && !prefixN sliceFromVecB fb) &&
+      (!(viewOutB.anyK (prefixN · fb) && !prefixN sliceFromVecB fb) &&
         (!borrowedB (sumOf tops f) || staticViewB (sumOf tops f) ||
           -- (AGORA-1187) a copy of view parameters handed back
           -- (`vcopyCalleeB`): a view of what they view, as `__view_vars`
@@ -8888,9 +8912,9 @@ def pfStep (acc : Option (List (Nat × Bool))) (l : List W) : Option (List (Nat 
         | some y =>
           -- (the innermost match of `vY`: a read there after its arm named
           -- it, or under a loop of the arm, is refused)
-          if (st.find? (·.1 == y + 2)).isSome &&
-              ((st.takeWhile (·.1 != y + 2)).any (·.1 == 1) ||
-               ((st.find? (·.1 == y + 2)).map (·.2)).getD false) then none
+          if (st.findK? (·.1 == y + 2)).isSome &&
+              ((st.takeWhile (·.1 != y + 2)).anyK (·.1 == 1) ||
+               ((st.findK? (·.1 == y + 2)).mapK (·.2)).getD false) then none
           else some st
         | none =>
           -- (a variable named by its number, as `vref` reads it: `v00` is
@@ -8899,7 +8923,7 @@ def pfStep (acc : Option (List (Nat × Bool))) (l : List W) : Option (List (Nat 
             match (wordOf x).takeWhile (· != 47) with
             | 118 :: cs@(_ :: _) => digitsN cs 0
             | _ => none
-          some (st.map fun e => if e.1 ≥ 2 && named.contains (e.1 - 2) then (e.1, true) else e)
+          some (st.mapK fun e => if e.1 ≥ 2 && named.containsK (e.1 - 2) then (e.1, true) else e)
       else some st
 
 /-- (AGORA-1187) Is every payload read (`let k payload vY …`) one its arm
@@ -8909,21 +8933,21 @@ def pfStep (acc : Option (List (Nat × Bool))) (l : List W) : Option (List (Nat 
     leave the projection reading another variant (`getl` of an `inr`, a
     panic in A2). Such a read is refused, as the translator refuses it. -/
 def payloadFresh (body : List (List W)) : Bool :=
-  (body.foldl pfStep (some [])).isSome
+  (body.foldlK pfStep (some [])).isSome
 
 /-- (AGORA-1187) What a struct handed back holds of `svrKs`: a view of each
     (the translator's `__rholds`); none for a closure's result. -/
 def svrHolds (sm : Summary) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) :=
   match rt with
   | .fn _ _ => []
-  | _ => (svrKs sm fn).map fun k => (k, Kind.view)
+  | _ => (svrKs sm fn).mapK fun k => (k, Kind.view)
 
 /-- (AGORA-1664, the translator's `__may_lend`) The parameters, no numbers,
     that a function's result may lend, its summary says (`lkind`, a digit
     each, 0 never). -/
 def mayLend (sm : Summary) (fn : CoreFn) : List Nat :=
-  (((sm.val kLkind).getD []).zipIdx.filter fun e =>
-    e.1 != 48 && decide (e.2 < fn.np) && !intTy (tyD fn.rvars e.2 kEmpty)).map (·.2)
+  (((sm.val kLkind).getD []).zipIdx.filterK fun e =>
+    e.1 != 48 && decide (e.2 < fn.np) && !intTy (tyD fn.rvars e.2 kEmpty)).mapK (·.2)
 
 /-- (AGORA-1664, the translator's `__lk_holds`) What an owned result of a
     stub holds where its type holds a view and its summary names nothing it
@@ -8932,7 +8956,7 @@ def mayLend (sm : Summary) (fn : CoreFn) : List Nat :=
 def lkHolds (sm : Summary) (fn : CoreFn) (rt : Ty) : List (Nat × Kind) :=
   match rt with
   | .fn _ _ => []
-  | _ => if !rt.holdsView then [] else (mayLend sm fn).map fun j => (j, Kind.view)
+  | _ => if !rt.holdsView then [] else (mayLend sm fn).mapK fun j => (j, Kind.view)
 
 /-- A function of the subset as A2's `Fn` (`__fn_init`, `__lean`): its
     variables, parameters and result numbers, buffers, views or closures
@@ -8942,9 +8966,9 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   let fn := fn.nf
   -- (AGORA-1187: a slice literal's temporary and binding, an owned buffer)
   let slo := headNF (slicesOf cl prog tops fn)
-  let slp := (sliceParams cl fn).filter (sliceParamOkB cl (sumOf tops fn.name) fn)
+  let slp := (sliceParams cl fn).filterK (sliceParamOkB cl (sumOf tops fn.name) fn)
   -- (AGORA-1299: an option's `None` payload of no type, a number: `nonePayB`)
-  if !(fn.vars.all fun v => (slo.contains v.1 || slp.contains v.1 || (tyOf cl v.2.2.2).isSome ||
+  if !(fn.vars.allK fun v => (slo.containsK v.1 || slp.containsK v.1 || (tyOf cl v.2.2.2).isSome ||
       (v.2.2.2 == kEmpty && nonePayB fn.rvars fn.body v.1)) && v.1 ≤ idMax) then none
   -- (AGORA-1573: a slice of numbers of its own handed back, which has no
   -- A2 type but that)
@@ -8997,17 +9021,17 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   let svr := svrKs sm fn
   if borrowedB sm && !lit && vcl.isEmpty && !rawc && !clov && !clol && svr.isEmpty && !lentSliceB sm fn then none
   let (rt, slice) := if lit || !vcl.isEmpty || rawc then (Ty.slice .int, true) else (rt, slice)
-  let prmIds := (fn.vars.filter (·.2.1 == 0)).map (·.1)
+  let prmIds := (fn.vars.filterK (·.2.1 == 0)).mapK (·.1)
   let (own, lends) ← if lit then pure (false, [])
     else if rawc then
       (if (sm.val kRetOwned).isSome || !rawResOkB fn views (statCapsOf cl.sc fn.name) then none
-       else pure (false, (0, Kind.view) :: ((prmIds.zipIdx.filter fun e => tyD fn.rvars e.1 kEmpty == kI8p).map
+       else pure (false, (0, Kind.view) :: ((prmIds.zipIdx.filterK fun e => tyD fn.rvars e.1 kEmpty == kI8p).mapK
          fun e => (e.2 + 1, Kind.view))))
-    else if !vcl.isEmpty then pure (false, vcl.map fun j => (j, Kind.view))
+    else if !vcl.isEmpty then pure (false, vcl.mapK fun j => (j, Kind.view))
     else lentSig sm fn own slice
   if slice && own then none
-  if !(fn.body.all opsOk) then none
-  if !(fn.body.all (letCallOk tops prog cl)) then none
+  if !(fn.body.allK opsOk) then none
+  if !(fn.body.allK (letCallOk tops prog cl)) then none
   if !payloadFresh fn.body then none
   let items ← match parseB (fn.body.length + 1) fn.body [] with
     | some (its, .eof, _) => some its
@@ -9019,16 +9043,16 @@ def fnElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreF
   -- (step 8) a closure's code with a variable of a destructor type is
   -- refused (stricter: the translator checks its parameters' modes only)
   if startsB fn.name closureB then
-    if fn.vars.any (fun v => (cl.dtorF v.2.2.2).isSome) then none
+    if fn.vars.anyK (fun v => (cl.dtorF v.2.2.2).isSome) then none
     cloFnElab c fn items rt own lends
   else
     -- (step 8) a destructor parameter `sink` or `inout` (by its flags or
     -- the walk's summary), as the translator refuses it
-    if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
+    if (List.range fn.np).anyK (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
         (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
     let params ← (List.range fn.np).mapM fun j =>
-      (if slp.contains j then some (.slice .int) else if slo.contains j then some (.vec .int)
-        else vlOf cl fn.rvars views [] j).map (modeOf cl sm fn views j, ·)
+      (if slp.containsK j then some (.slice .int) else if slo.containsK j then some (.vec .int)
+        else vlOf cl fn.rvars views [] j).mapK (modeOf cl sm fn views j, ·)
     let tail : Stmt := if fn.ret == kVoid then .assign fn.np (.expr (.lit 0)) else .skip
     let s0 : St := ⟨max (fn.np + 1) (topNext fn.vars), [], 0, [], 0⟩
     let ((npre, nio), s0) ← numsEntryS cl fn (List.range fn.np) s0
@@ -9075,14 +9099,14 @@ def stubNonThruB (f : W) : Bool :=
   else intrinsicName f || f == kJoinW
 
 def stubAdd (cs : List Nat) (g : Nat) : List Nat :=
-  if cs.contains g then cs else cs ++ [g]
+  if cs.containsK g then cs else cs ++ [g]
 
 /-- The operands a library call of a stub changes through a borrow
     (`__stub_changed`): of a host call the `Vec`s it writes over, of another
     its first. -/
 def stubChanged (f : W) (ops : List W) : List W :=
-  match hostCallB.find? (·.1 == wordOf f) with
-  | some e => ((e.2.zip ops).filter (·.1 == .fill)).map (·.2)
+  match hostCallB.findK? (·.1 == wordOf f) with
+  | some e => ((e.2.zip ops).filterK (·.1 == .fill)).mapK (·.2)
   | none => ops.take 1
 
 /-- A call through a closure value `c0` (`callind _ c0 ...`), in a stub's
@@ -9121,9 +9145,9 @@ def tyHoldsClo : Ty → Bool
 /-- The parts of a name around each `__`, the first excluded (an instance's
     type arguments, as `__plain_callee` splits them). -/
 def instParts : List Nat → List Nat → List (List Nat)
-  | 95 :: 95 :: cs, cur => cur.reverse :: instParts cs []
+  | 95 :: 95 :: cs, cur => cur.reverseK :: instParts cs []
   | c :: cs, cur => instParts cs (c :: cur)
-  | [], cur => [cur.reverse]
+  | [], cur => [cur.reverseK]
 
 example : instParts (bytesOf "sort_by__String__i64") [] = ["sort_by", "String", "i64"].map bytesOf ∧
     instParts (bytesOf "fork") [] = [bytesOf "fork"] := by decide +kernel
@@ -9137,7 +9161,7 @@ example : runtimeReaders = ["nurl_argc", "nurl_argv", "nurl_panic", "mem_dup", "
 
 /-- One of them, or a scalar instruction of the compiler's (`scalarPrimB`,
     `__runtime_reader`). -/
-def runtimeReader (f : W) : Bool := runtimeReaders.contains f || scalarPrimB.any fun p => p.1 == wordOf f
+def runtimeReader (f : W) : Bool := runtimeReaders.containsK f || scalarPrimB.anyK fun p => p.1 == wordOf f
 
 /-- (AGORA-1644, the translator's `__plain_callee`) Is `f`, no function of
     the program's (`sm`: its summary), one that calls the program back only
@@ -9147,7 +9171,7 @@ def runtimeReader (f : W) : Bool := runtimeReaders.contains f || scalarPrimB.any
 def plainCalleeB (sm : Summary) (f : W) : Bool :=
   sm.val kFfi == some [49] || runtimeReader f ||
     (sm.val kBodyDone == some [49] &&
-      ((instParts (wordOf f) []).drop 1).all fun w => intTyB w || w == [83, 116, 114, 105, 110, 103])
+      ((instParts (wordOf f) []).drop 1).allK fun w => intTyB w || w == [83, 116, 114, 105, 110, 103])
 
 example : [83, 116, 114, 105, 110, 103] = bytesOf "String" := by decide +kernel
 
@@ -9161,9 +9185,9 @@ def leftOutNoThruB (sm : Summary) (f : W) (own : W → Bool) (ops : List W) : Bo
   if runtimeReader f then true
   else if sm.val kFfi == some [49] then (sm.val kFfiWrites).isNone
   else (sm.val kIreallocs).isNone &&
-    [kMutates, kReallocs, kDrops, kInout].all fun key =>
+    [kMutates, kReallocs, kDrops, kInout].allK fun key =>
       wordsBelow (sm.val key) ops.length &&
-        (ops.zipIdx).all fun e => !sumHasWord sm key e.2 || own e.1
+        (ops.zipIdx).allK fun e => !sumHasWord sm key e.2 || own e.1
 
 /-- The interfaces of the closures among the operands `ops` of a call of one
     of `plainCalleeB`: the callees it may have through them. None where an
@@ -9213,12 +9237,12 @@ def libNoThruB (sm : Summary) (fn : CoreFn) : Bool :=
     -- (AGORA-1187: an inner buffer moved only of raw text is no change)
     (match sm.val kIreallocs with
      | none => true
-     | some cs => (wordsOf cs []).all fun w => match digitsN w 0 with
+     | some cs => (wordsOf cs []).allK fun w => match digitsN w 0 with
        | some j => decide (j < fn.np) && tyD fn.rvars j kEmpty == kI8p
        | none => false) &&
-    [kMutates, kReallocs, kDrops, kInout].all fun key => match sm.val key with
+    [kMutates, kReallocs, kDrops, kInout].allK fun key => match sm.val key with
       | none => true
-      | some cs => (wordsOf cs []).all fun w => match digitsN w 0 with
+      | some cs => (wordsOf cs []).allK fun w => match digitsN w 0 with
         | some j => decide (j < fn.np) &&
             (let t := tyD fn.rvars j kEmpty
              -- (AGORA-1187: or raw text, which no code changes through: what
@@ -9228,7 +9252,7 @@ def libNoThruB (sm : Summary) (fn : CoreFn) : Bool :=
 
 /-- (AGORA-1351) Is the variable `o` given a value by an `assign`? -/
 def assignedB (body : List (List W)) (o : W) : Bool :=
-  body.any fun l => match l with
+  body.anyK fun l => match l with
     | w0 :: w1 :: _ => w1 == o && w0 == kAssign
     | _ => false
 
@@ -9246,7 +9270,7 @@ def stubPushB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : Co
     | none => false
     | some k =>
       if k < fn.np then false else
-      match fn.body.find? (fun l => match l with | w0 :: w1 :: _ :: _ :: _ => w0 == kLet && w1 == o / 256 | _ => false) with
+      match fn.body.findK? (fun l => match l with | w0 :: w1 :: _ :: _ :: _ => w0 == kLet && w1 == o / 256 | _ => false) with
       | some (_ :: _ :: w2 :: w3 :: rest) =>
         if w2 == kCall then
           -- (a struct holding views of raw text it was handed is owned)
@@ -9274,7 +9298,7 @@ where
   /-- A cursor over `y`: a borrow of it. -/
   cur (y ky fl0 : Nat) (ty0 : W) (kd fld : Nat) : Bool :=
     let fy := if y < fn.np && sinkP (sumOf tops fn.name) y && !bitB fl0 1 && !bitB fl0 2 then fl0 + 4 else fl0
-    kd == 1 && !intTy ty0 && ((bitB fld 0 && (ky == 0 || ky == 1) && !views.contains y) ||
+    kd == 1 && !intTy ty0 && ((bitB fld 0 && (ky == 0 || ky == 1) && !views.containsK y) ||
       (ky == 0 && bitB fy 1 && !bitB fy 2))
 
 def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : CloTab) (fn : CoreFn)
@@ -9293,7 +9317,7 @@ def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : Cl
       | f :: rest' =>
         let own := match stubChanged f (rest'.drop 1) with
           | [] => false
-          | ch => ch.all fun o => match vref o with
+          | ch => ch.allK fun o => match vref o with
             | some v => ownFreshCore prog tops (startsB fn.name closureB) fn.np (sumOf tops fn.name) fn.rvars fn.body 3 v
             | none => false
         let r := match stubCall tops names f callees thru own with
@@ -9309,7 +9333,7 @@ def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : Cl
               let ownB := fun (o : W) => match vref o with
                 | some v => ownFreshCore prog tops (startsB fn.name closureB) fn.np (sumOf tops fn.name) fn.rvars fn.body 3 v
                 | none => false
-              (leftOutSigmas cl fn views tv (sm.val kFfi == some [49]) ops callees).map fun cs =>
+              (leftOutSigmas cl fn views tv (sm.val kFfi == some [49]) ops callees).mapK fun cs =>
                 (cs, thru || !leftOutNoThruB sm f ownB ops)
         -- (AGORA-1351) a push into a borrow is a change through it
         if prefixN vecPushB (wordOf f) && (indexOf names f).isNone then
@@ -9318,7 +9342,7 @@ def stubRv (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : Cl
             -- (into a borrow's variable given a value of its own somewhere,
             -- it depends on where: no guess)
             if stubPushB tops prog cl fn views 1 o then
-              (if (vref o).isSome && assignedB fn.body o then none else r.map fun q => (q.1, true))
+              (if (vref o).isSome && assignedB fn.body o then none else r.mapK fun q => (q.1, true))
             else r
           | _ => r
         else r
@@ -9340,7 +9364,7 @@ def stubLet (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : C
   match rest with
   | vidW :: rv => do
     let vid ← natOf vidW
-    let callees' ← match cl.dts.find? (·.1 == tyD fn.rvars vid kEmpty) with
+    let callees' ← match cl.dts.findK? (·.1 == tyD fn.rvars vid kEmpty) with
       | some (_, some df) => some (stubAdd callees df)
       | some (_, none) => none
       | none => some callees
@@ -9387,9 +9411,9 @@ def stubScan (tops : List (List W)) (prog : List CoreFn) (names : List W) (cl : 
     nothing around it, which the function keeps nowhere (`kept`), each once,
     in parameter order. -/
 def stubSigmas (cl : CloTab) (rvars : VTab) (kept : Nat → Bool) (np : Nat) : List Nat :=
-  (List.range np).foldl (fun acc j =>
+  (List.range np).foldlK (fun acc j =>
     match tyOf cl (tyD rvars j kEmpty) with
-    | some (.fn [σ] .any) => if kept j || acc.contains σ then acc else acc ++ [σ]
+    | some (.fn [σ] .any) => if kept j || acc.containsK σ then acc else acc ++ [σ]
     | _ => acc) []
 
 /-- The standard library's `Vec` module (`stdlib/core/vec.nu`). -/
@@ -9442,8 +9466,8 @@ def rptrLends (cl : CloTab) (sm : Summary) (fn : CoreFn) : List Nat :=
   if fn.ret != kI8p || (sm.val kRetAlias).isSome || sm.val kRetdyn == some [49] ||
       (sm.val kRetptr).isNone || !wordsBelow (sm.val kRetptr) fn.np then []
   else
-    let js := (List.range fn.np).filter (numIn (sm.val kRetptr))
-    if js.all (fun j => match tyOf cl (tyD fn.rvars j kEmpty) with
+    let js := (List.range fn.np).filterK (numIn (sm.val kRetptr))
+    if js.allK (fun j => match tyOf cl (tyD fn.rvars j kEmpty) with
         | some t => ptrLendTyB t
         | none => false) then js else []
 
@@ -9495,17 +9519,17 @@ def shareLentB (tops : List (List W)) (cl : CloTab) (fn : CoreFn) : Nat → W �
   | d + 1, op => match rootOf op with
     | none => false
     -- (what a closure captured, its maker knows)
-    | some k => (lastVar fn.rvars k).map (·.2.1) == some 3 || fn.body.any fun l => match l with
+    | some k => (lastVar fn.rvars k).mapK (·.2.1) == some 3 || fn.body.anyK fun l => match l with
       -- (an element a loop goes over)
       | [w0, w1, x] => w0 == kForeach && idOf w1 == some k && shareLentB tops cl fn d x
       -- (bound, or given a value later: a join's arms, a `=`)
       | w0 :: w1 :: h :: x :: more =>
           ((w0 == kLet && idOf w1 == some k) || (w0 == kAssign && rootOf w1 == some k)) &&
-          ((h == kAgg && (more.drop 1).any fun a => shareLentB tops cl fn d a) ||
+          ((h == kAgg && (more.drop 1).anyK fun a => shareLentB tops cl fn d a) ||
            ((h == kUse || h == kPayload) && shareLentB tops cl fn d x) ||
-           (h == kCall && callLendsB (sumOf tops x) && (more.drop 1).any fun a =>
+           (h == kCall && callLendsB (sumOf tops x) && (more.drop 1).anyK fun a =>
               match rootOf a with
-              | some r => ((tyOf cl (tyD fn.rvars r kEmpty)).map tyHoldsLk).getD false ||
+              | some r => ((tyOf cl (tyD fn.rvars r kEmpty)).mapK tyHoldsLk).getD false ||
                   shareLentB tops cl fn d a
               | none => false))
       | _ => false
@@ -9522,10 +9546,10 @@ def cloKeyB (cs : List Nat) : List Nat :=
 def cloLitOf (fn : CoreFn) : Nat → Nat → Option W
   | 0, _ => none
   | d + 1, k =>
-    if fn.body.any (fun l => match l with
+    if fn.body.anyK (fun l => match l with
         | w0 :: w1 :: _ => w0 == kAssign && rootOf w1 == some k
         | _ => false) then none
-    else match fn.body.find? (fun l => match l with
+    else match fn.body.findK? (fun l => match l with
         | w0 :: w1 :: _ :: _ :: _ => w0 == kLet && idOf w1 == some k
         | _ => false) with
       | some (_ :: _ :: h :: x :: _) =>
@@ -9539,18 +9563,18 @@ def cloLitOf (fn : CoreFn) : Nat → Nat → Option W
     that locks for itself (a send on a channel the parameter holds)? With
     `code`, only that code is asked. -/
 def cloChangesB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (cs : List Nat) (j : Nat) (code : Option W) : Bool :=
-  cl.cc.any fun e => wordOf e.2 == cs && (code.map (· == e.1)).getD true &&
+  cl.cc.anyK fun e => wordOf e.2 == cs && (code.mapK (· == e.1)).getD true &&
     (let sm := sumOf tops e.1
      -- (`syncd` in safe code only: an `unsafe` one's `arc_set` says it too)
      codeBits sm j != 0 && !(sumHasWord sm kSyncd j &&
-       prog.any fun f => f.name == e.1 && (natOf f.flags).any (· % 2 == 0)))
+       prog.anyK fun f => f.name == e.1 && (natOf f.flags).any (· % 2 == 0)))
 
 /-- (AGORA-1674, the translator's `__stub_share_changed`) Does a function of
     the program's own call a closure whose type's codes change their
     parameter with what a shared handle lends? A2 changes a share's contents
     under its lock only, so no body that meets the signature does this. -/
 def shareChangedB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : CoreFn) : Bool :=
-  !startsB fn.file stdlibB && fn.body.any fun l =>
+  !startsB fn.file stdlibB && fn.body.anyK fun l =>
     let rest := match l with
       | _ :: h1 :: r1 => if h1 == kCallind then r1 else match r1 with
         | h2 :: r2 => if h2 == kCallind then r2 else []
@@ -9561,7 +9585,7 @@ def shareChangedB (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn 
       | some k =>
         let cs := cloKeyB (wordOf (tyD fn.rvars k kEmpty))
         let ads := cloAddrsB cs
-        (idxFrom 0 args).any fun e => (cloChangesB tops prog cl cs e.1 (cloLitOf fn 8 k) || ads.getD (e.1 + 1) false) &&
+        (idxFrom 0 args).anyK fun e => (cloChangesB tops prog cl cs e.1 (cloLitOf fn 8 k) || ads.getD (e.1 + 1) false) &&
           shareLentB tops cl fn 8 e.2
       | none => false
     | _ => false
@@ -9578,13 +9602,13 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- (AGORA-1091) a raw-text parameter the function keeps (`keeps`, not a
   -- `sink`): a stub's signature cannot say what it keeps (`__fn_stub`)
   let sk := sumOf tops fn.name
-  if (List.range fn.np).any (fun j => tyD fn.rvars j kEmpty == kI8p && sumHasWord sk kKeeps j &&
+  if (List.range fn.np).anyK (fun j => tyD fn.rvars j kEmpty == kI8p && sumHasWord sk kKeeps j &&
       !sumHasWord sk kSink j && !svrKeepB sk j) then none
   -- (AGORA-1738) what an `Arc` shares, changed in place: A2's payload is
   -- frozen (`__fn_stub`); not, in safe code, through a handle in it that
   -- locks for itself (an `unsafe` function's `arc_set` says `syncd` too), nor
   -- where the Arc module's own release takes a share over
-  if (List.range fn.np).any (fun j => (changeOf sk j).isSome && !(sumHasWord sk kSyncd j && (natOf fn.flags).any (· % 2 == 0)) &&
+  if (List.range fn.np).anyK (fun j => (changeOf sk j).isSome && !(sumHasWord sk kSyncd j && (natOf fn.flags).any (· % 2 == 0)) &&
       !(fn.file == kArcFile && (sinkP sk j || bitB (baseFlags fn.rvars j) 2)) &&
       match tyOf cl (tyD fn.rvars j kEmpty) with | some (.arc _) => true | _ => false) then none
   -- (AGORA-1573: the slices of numbers it owns, `sliceOwned`)
@@ -9631,7 +9655,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let c : Ctx := ⟨fn.np, fn.rvars, prog, sm, fn.body, views, headNF (eachIds fn.body), headNF (viewEdges fn.body fn.rvars views lh (fun f => vcopyCalleeB tops prog cl f || svrCalleeB tops prog f)), cl,
     fn.np, none, tops, [], [], [], !own, lh, headNF (lentEdges tops fn.rvars lh fn.body), [], [], false, [], [], false, false, []⟩
   let c := { c with mv := headNF (mvOf c fn.body), slo := slo }
-  if (List.range fn.np).any (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
+  if (List.range fn.np).anyK (fun j => (cl.dtorF (tyD fn.rvars j kEmpty)).isSome &&
       (bitB (c.flags j) 1 || bitB (c.flags j) 2)) then none
   -- (AGORA-1187) a closure's code: the signature its body would have
   -- (`cloSigElab`), what its `inout` parameters are left holding its
@@ -9642,10 +9666,10 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     else do
       -- (AGORA-1187) a slice parameter of numbers it only reads, a view
       -- (`sliceParamOkB`), as the translator's stub takes it (`t.slp`)
-      let slp := (sliceParams cl fn).filter (sliceParamOkB cl sm fn)
+      let slp := (sliceParams cl fn).filterK (sliceParamOkB cl sm fn)
       let params ← (List.range fn.np).mapM fun j =>
-        (if slp.contains j then some (.slice .int) else if slo.contains j then some (.vec .int)
-        else vlOf cl fn.rvars views [] j).map (modeOf cl sm fn views j true, ·)
+        (if slp.containsK j then some (.slice .int) else if slo.containsK j then some (.vec .int)
+        else vlOf cl fn.rvars views [] j).mapK (modeOf cl sm fn views j true, ·)
       -- (AGORA-1644) a stub says all its summary says of what the caller is
       -- left with: a view left in a parameter that the signature does not
       -- name, or a closure handed back that changes what the function was
@@ -9654,7 +9678,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
       -- (AGORA-1678) `ireallocs` alone: a buffer reached from the parameter,
       -- its own through another name of it, may move. A checked body shows
       -- which; a stub says the most, `.drop`
-      let params := params.map fun p => match p.1 with
+      let params := params.mapK fun p => match p.1 with
         | .inout .dropIn => (.inout .drop, p.2)
         | _ => p
       pure (params, outHoldsOf sm params 0)
@@ -9674,12 +9698,12 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   let keptB : Nat → Bool := fun j => !sumHasWord sm kInvokeOnly j || sumHasWord sm kKeeps j ||
     sumHasWord sm kStores j || sumHasWord sm kEscapes j || sumHasWord sm kSink j
   let sigmas := if startsB fn.file stdlibB then stubSigmas cl fn.rvars keptB fn.np else []
-  if startsB fn.file stdlibB && (List.range fn.np).any (fun j =>
+  if startsB fn.file stdlibB && (List.range fn.np).anyK (fun j =>
       match tyOf cl (tyD fn.rvars j kEmpty) with
       | some (.fn [_] .any) => keptB j
       | some t => tyHoldsClo t
       | none => false) then none
-  if startsB fn.file stdlibB && params.any (fun p => tyHoldsClo p.2 &&
+  if startsB fn.file stdlibB && params.anyK (fun p => tyHoldsClo p.2 &&
       !(match p.2 with | .fn [_] .any => true | _ => false)) then none
   -- (AGORA-1304) a result lent from a parameter that holds a cell share: a
   -- view of the state the library changes in place through any share, or
@@ -9693,9 +9717,9 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
     (match tyOf cl (tyD fn.rvars 0 kEmpty) with
       | some (.vec (.cell .int)) | some (.vec (.lk .int)) => true
       | _ => false)
-  if lends.any (fun l => !(l.1 == 0 && shareElem) &&
-      ((tyOf cl (tyD fn.rvars l.1 kEmpty)).map tyHoldsCell).getD false) then none
-  let names := prog.map (·.name)
+  if lends.anyK (fun l => !(l.1 == 0 && shareElem) &&
+      ((tyOf cl (tyD fn.rvars l.1 kEmpty)).mapK tyHoldsCell).getD false) then none
+  let names := prog.mapK (·.name)
   let (callees, thru0) ← stubScan tops prog names cl fn views tv fn.body [] false
   -- (AGORA-1187) a library function taken in as a stub (`progOfS`): its
   -- statements are left out, so what it changes is read off its summary,
@@ -9704,10 +9728,10 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- `Vec`s of numbers (`libNoThruB`, AGORA-1298; `__fn_stub`)
   -- (AGORA-1303) the interfaces of the closures it is handed, after the
   -- calls its statements make
-  let callees := sigmas.foldl (fun acc g => if acc.contains g then acc else acc ++ [g]) callees
+  let callees := sigmas.foldlK (fun acc g => if acc.containsK g then acc else acc ++ [g]) callees
   let thru := if startsB fn.file stdlibB then !libNoThruB sm fn else thru0
   let s0 : Stmt := if thru then .edit true 0 (.trunc (.lit 0)) else .skip
-  let s := callees.foldr (fun g acc =>
+  let s := callees.foldrK (fun g acc =>
     match acc with
     | .skip => .letcall 0 g [] .skip
     | _ => .seq (.letcall 0 g [] .skip) acc) s0
@@ -9763,11 +9787,11 @@ def fieldsOk : List W → Bool
     (A `d` in the drops makes the type a destructor type: `dOnlyOf`.) -/
 def tyOk : List W → Bool
   | kTy :: name :: cls :: drops :: base :: rest =>
-    ![name, cls, drops, base].contains kF &&
+    ![name, cls, drops, base].containsK kF &&
     match rest with
     | kA :: na :: more => match natOf na with
       | some k => match dropN k more with
-        | some r => !(more.take k).contains kF && fieldsOk r
+        | some r => !(more.take k).containsK kF && fieldsOk r
         | none => false
       | none => false
     | _ => fieldsOk rest
@@ -9786,7 +9810,7 @@ def topLineOk (gl : Bool) (l : List W) : Bool :=
   | kInit :: _ => false
   | _ => true
 
-def topOk (gl : Bool) (tops : List (List W)) : Bool := tops.all (topLineOk gl)
+def topOk (gl : Bool) (tops : List (List W)) : Bool := tops.allK (topLineOk gl)
 
 /-- A byte of a name (`[A-Za-z0-9_]`). -/
 def identB (c : Nat) : Bool :=
@@ -9803,7 +9827,7 @@ def identB (c : Nat) : Bool :=
 def dtorKeyB (name : W) : Option (List Nat) :=
   let x := (wordOf name).drop 6
   let k := 37 :: x
-  if !x.isEmpty && x.all identB && structNameB k && k != stringTyB then some k else none
+  if !x.isEmpty && x.allK identB && structNameB k && k != stringTyB then some k else none
 
 /-- The program's destructor types (`__emit`'s `dtor`), each with its
     destructor's index among the program's functions (`__dtor_f`): one for
@@ -9871,7 +9895,7 @@ def dNameB (c : Nat) : Bool := identB c || c == 46
 def dNameOk (name : W) : Bool :=
   let cs := wordOf name
   let x := cs.drop 1
-  !x.isEmpty && x.all dNameB && structNameB cs && cs != stringTyB
+  !x.isEmpty && x.allK dNameB && structNameB cs && cs != stringTyB
 
 example : dNameOk (enc "%dyn.NetTransport") = true ∧ dNameOk (enc "%RawBlock") = true ∧
     dNameOk (enc "%String") = false ∧ dNameOk (enc "%i64") = false ∧
@@ -9900,7 +9924,7 @@ def dOnlyOf (gl : Bool) : List (List W) → Option (List (W × Option Nat))
     -- (`topOk`'s check of the line, in the same pass)
     if !topLineOk gl l then none
     else match dName l with
-      | some name => if dNameOk name then (dOnlyOf gl ls).map ((name, none) :: ·) else none
+      | some name => if dNameOk name then (dOnlyOf gl ls).mapK ((name, none) :: ·) else none
       | none => dOnlyOf gl ls
 
 /-- The one pass refuses every program `topOk` refuses: `elabLT` reads no
@@ -9909,15 +9933,17 @@ theorem dOnlyOf_topOk (gl : Bool) : ∀ tops : List (List W), (dOnlyOf gl tops).
   | [], _ => rfl
   | l :: ls, h => by
     unfold dOnlyOf at h
-    simp only [topOk, List.all_cons, Bool.and_eq_true]
+    simp only [topOk, List.allK_eq, List.all_cons, Bool.and_eq_true]
     by_cases hl : topLineOk gl l = true
     · simp only [hl, Bool.not_true, cond_false] at h
-      refine ⟨hl, dOnlyOf_topOk gl ls ?_⟩
+      have ih := dOnlyOf_topOk gl ls
+      rw [topOk, List.allK_eq] at ih
+      refine ⟨hl, ih ?_⟩
       split at h
       · rename_i name _
         cases hn : dNameOk name <;> simp only [hn, cond_true, cond_false] at h
         · simp at h
-        · cases hd : dOnlyOf gl ls <;> simp_all
+        · cases hd : dOnlyOf gl ls <;> simp_all [Option.mapK]
       · exact h
     · simp [hl] at h
 
@@ -10008,9 +10034,9 @@ def madeN : Ty → Option Nat
   | .int => some 1
   | .vec el => if plainTy el then some 1 else none
   -- (an enum: its first variant, of a fresh first payload)
-  | .sum a _ => (madeN a).map (· + 1)
+  | .sum a _ => (madeN a).mapK (· + 1)
   -- (AGORA-1324) a recursive enum: its unfolding's, folded
-  | .mus a b => if rvIn a || muIn b then none else (madeN a).map (· + 2)
+  | .mus a b => if rvIn a || muIn b then none else (madeN a).mapK (· + 2)
   | .prod a b => do
     let na ← madeN a
     let nb ← madeN b
@@ -10039,7 +10065,7 @@ def madeLet (k : Nat) (s : Stmt) : Ty → Stmt
     at 0, and each raw string argument, at its place in the closure type's
     signature `sig` (its result first), views. -/
 def rawResLends (sig : List (List Nat)) : List (Nat × Kind) :=
-  (0, .view) :: ((sig.zipIdx.drop 1).filter (·.1 == i8pB)).map fun e => (e.2, .view)
+  (0, .view) :: ((sig.zipIdx.drop 1).filterK (·.1 == i8pB)).mapK fun e => (e.2, .view)
 
 /-- The interface of closure type `cs`, the program's function `σ`
     (`__emit`): the closure (lent), then the type's arguments; its body is
@@ -10075,10 +10101,10 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
     let (fin, nv) ← if rawr then some (Stmt.assign ns (.slit []), ns + 1) else (match rt with
       | .int => some (Stmt.assign ns (.expr (.lit 0)), ns + 1)
       | .vec .int => some (Stmt.assign ns (.new .int), ns + 1)
-      | .prod _ _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
-      | .vec _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
-      | .sum _ _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
-      | .mus _ _ => (madeN rt).map fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
+      | .prod _ _ => (madeN rt).mapK fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
+      | .vec _ => (madeN rt).mapK fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
+      | .sum _ _ => (madeN rt).mapK fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
+      | .mus _ _ => (madeN rt).mapK fun n => (madeLet (ns + 1) (.assign ns (.var (ns + 1))) rt, ns + 1 + n)
       | _ => none)
     -- (AGORA-1054) its parameters' modes and what they are left holding,
     -- its codes' (the type's union)
@@ -10087,13 +10113,13 @@ def ifaceFn (tyls : List (List W)) (dts : List (W × Option Nat)) (σ : Nat) (cs
     -- `inout`: as a function's `inout` parameter, `.inout .replace`
     let ads := cloAddrsB cs
     -- (…of a type A2 owns: a number or a view taken `inout` is left out)
-    if (idxFrom 0 args).any fun e => ads.getD (e.1 + 1) false && !e.2.owning then none
-    let ms := (idxFrom 0 args).map fun e => if ads.getD (e.1 + 1) false then .inout .replace else cuMode mk e.1 e.2
+    if (idxFrom 0 args).anyK fun e => ads.getD (e.1 + 1) false && !e.2.owning then none
+    let ms := (idxFrom 0 args).mapK fun e => if ads.getD (e.1 + 1) false then .inout .replace else cuMode mk e.1 e.2
     -- (AGORA-1260) a raw string argument is lent: no code takes it over or
     -- changes it (its codes' union read as for owned text, the type it is
     -- lent from: a view's mode is `.inp` whatever the union says)
     let sig ← cloSigB cs
-    if ((idxFrom 0 (sig.drop 1)).any fun e => e.2 == i8pB &&
+    if ((idxFrom 0 (sig.drop 1)).anyK fun e => e.2 == i8pB &&
         match cuMode mk e.1 (.vec .int) with | .inp => false | _ => true) then none
     -- (the two results apart, so that an interface of no raw text has its
     -- `lends` and `rholds` as written, `[]`, which the kernel reads at every
@@ -10132,10 +10158,10 @@ def stmtPacks : Stmt → List (Nat × Nat)
     the spawned closure's interface); an interface may where a code packed
     with it (`pk`) may. -/
 def thruRound (fs : List Fn) (pk : List (Nat × Nat)) (nf ni : Nat) (S : List Bool) : List Bool :=
-  (idxFrom 0 S).map fun e => e.2 ||
-    if nf ≤ e.1 && e.1 < nf + ni then pk.any fun q => q.2 == e.1 && S.getD q.1 false
+  (idxFrom 0 S).mapK fun e => e.2 ||
+    if nf ≤ e.1 && e.1 < nf + ni then pk.anyK fun q => q.2 == e.1 && S.getD q.1 false
     else match fs[e.1]? with
-      | some fn => fn.body.calls.any fun g => S.getD g false
+      | some fn => fn.body.calls.anyK fun g => S.getD g false
       | none => false
 
 /-! #### Lent parameters changed in place (AGORA-1316, A2/THRU_PARAM_DESIGN.md stage 5b)
@@ -10158,9 +10184,9 @@ def marksOf (P : Prog) : List (Nat × List Nat) :=
     through it, or a `push`, is an edit through the parameter itself. -/
 def markS (ps : List Nat) : Stmt → Stmt
   | .letv b r k => match r, k with
-    | .borrow p, .edit t b' op => if ps.contains p && b == b' then .edit true p op else .letv b r (.edit t b' op)
+    | .borrow p, .edit t b' op => if ps.containsK p && b == b' then .edit true p op else .letv b r (.edit t b' op)
     | r, k => .letv b r (markS ps k)
-  | .push p y => if ps.contains p then .edit true p (.push y) else .push p y
+  | .push p y => if ps.containsK p then .edit true p (.push y) else .push p y
   | .seq a b => .seq (markS ps a) (markS ps b)
   | .letcall x f as k => .letcall x f as (markS ps k)
   | .ite c a b => .ite c (markS ps a) (markS ps b)
@@ -10189,18 +10215,18 @@ def markBody (ps : List Nat) (b : Stmt) : Stmt :=
 /-- Function `fn` with its parameters `ps` marked, or none of them. -/
 def markFn (ps : List Nat) (fn : Fn) : Option Fn :=
   if ps.isEmpty then some fn
-  else if ps.all fun p => match fn.params[p]? with
+  else if ps.allK fun p => match fn.params[p]? with
     | some (.inout e, _) => decide (e ≠ .replace)
     | _ => false then
     some { fn with
-      params := (idxFrom 0 fn.params).map fun q => if ps.contains q.1 then (.inp, q.2.2) else q.2
+      params := (idxFrom 0 fn.params).mapK fun q => if ps.containsK q.1 then (.inp, q.2.2) else q.2
       body := markBody ps fn.body, thru := ps, thruPart := ps }
   else none
 
 /-- Is what `r` binds a borrow, `B` those bound around it? (Any other
     binding is an owner, or no value a marked parameter takes.) -/
 def rhsLent (B : List Var) : Rhs → Bool
-  | .var y => B.contains y
+  | .var y => B.containsK y
   | .getl _ | .getr _ | .fst _ | .snd _ | .at _ _ | .sat _ _ | .borrow _ => true
   | _ => false
 
@@ -10210,7 +10236,7 @@ def rhsLent (B : List Var) : Rhs → Bool
 def lendArgs (ms : List Nat) (B : List Var) : Nat → List Var → Nat → List Var × List (Var × Var) × Nat
   | _, [], n => ([], [], n)
   | i, a :: as, n =>
-    if ms.contains i && !B.contains a then
+    if ms.containsK i && !B.containsK a then
       let q := lendArgs ms B (i + 1) as (n + 1)
       (n :: q.1, (n, a) :: q.2.1, q.2.2)
     else
@@ -10225,7 +10251,7 @@ def lendS (T : List (Nat × List Nat)) (own : Nat → Bool) : List Var → Nat �
   | B, n, .letcall x f as k =>
     let l := lendArgs ((T.lookup f).getD []) B 0 as n
     let q := lendS T own (if own f then B else x :: B) l.2.2 k
-    (l.2.1.foldr (fun b s => .letv b.1 (.borrow b.2) s) (.letcall x f l.1 q.1), q.2)
+    (l.2.1.foldrK (fun b s => .letv b.1 (.borrow b.2) s) (.letcall x f l.1 q.1), q.2)
   | B, n, .letv x r k => let q := lendS T own (if rhsLent B r then x :: B else B) n k; (.letv x r q.1, q.2)
   | B, n, .letd x f r k => let q := lendS T own B n k; (.letd x f r q.1, q.2)
   | B, n, .seq a b => let p := lendS T own B n a; let q := lendS T own B p.2 b; (.seq p.1 q.1, q.2)
@@ -10254,7 +10280,7 @@ def markP (T : List (Nat × List Nat)) (fs : List Fn) : Option (List Fn) :=
   else do
     let ms ← (idxFrom 0 fs).mapM fun e => markFn ((T.lookup e.1).getD []) e.2
     -- (a call of a function the program has not is left as it is)
-    pure (ms.map (lendFn T fun f => match fs[f]? with | some g => g.resOwn | none => true))
+    pure (ms.mapK (lendFn T fun f => match fs[f]? with | some g => g.resOwn | none => true))
 
 /-- (AGORA-1187) `thruRound`, round by round until a round adds nothing
     (`__emit`'s, which grows it in place: the same least set). -/
@@ -10271,9 +10297,9 @@ def thruFix (fs : List Fn) (pk : List (Nat × Nat)) (nf ni : Nat) : Nat → List
 def thruIfaces (fs I W : List Fn) : List Fn :=
   let nf := fs.length
   let all := fs ++ I ++ W
-  let pk := (fs.map fun fn => stmtPacks fn.body).flatten
-  let S := thruFix all pk nf I.length (all.length + 1) (all.map (·.body.hasThru))
-  (idxFrom nf I).map fun e =>
+  let pk := (fs.mapK fun fn => stmtPacks fn.body).flatten
+  let S := thruFix all pk nf I.length (all.length + 1) (all.mapK (·.body.hasThru))
+  (idxFrom nf I).mapK fun e =>
     if S.getD e.1 false then
       match e.2.body with
       | .block s =>
@@ -10311,7 +10337,7 @@ def spawnOp (l : List W) : Option W :=
 
 /-- The first line that binds `id` (`let <id> …`, three words or more). -/
 def bindLine (body : List (List W)) (id : Nat) : Option (Nat × List W) :=
-  (idxFrom 0 body).find? fun e => match e.2 with
+  (idxFrom 0 body).findK? fun e => match e.2 with
     | kLet :: x :: _ :: _ => decIs (wordOf x) id
     | _ => false
 
@@ -10334,8 +10360,8 @@ def chainOf (body : List (List W)) : Nat → Nat → List (Nat × Nat) × Option
 
 /-- Is a binding of the chain given another value (`assign v<k> …`)? -/
 def chainAssigned (body : List (List W)) (chain : List Nat) : Bool :=
-  body.any fun l => match l with
-    | kAssign :: pl :: _ => chain.any fun k => vIdOf (wordOf pl) == some k
+  body.anyK fun l => match l with
+    | kAssign :: pl :: _ => chain.anyK fun k => vIdOf (wordOf pl) == some k
     | _ => false
 
 /-- The blocks open at the end of `lines` (`__opener`'s words pushed, `end`
@@ -10344,7 +10370,7 @@ def openStack : List (List W) → List W → List W
   | [], st => st
   | l :: ls, st => match l with
     | w :: _ =>
-      if [kScope, kIf, kLoop, kMatch, kForeach, kDefer].contains w then openStack ls (w :: st)
+      if [kScope, kIf, kLoop, kMatch, kForeach, kDefer].containsK w then openStack ls (w :: st)
       else if w == kEnd then openStack ls st.tail
       else openStack ls st
     | [] => openStack ls st
@@ -10360,9 +10386,9 @@ def namesV (w : W) (k : Nat) : Bool := vIdOf ((wordOf w).takeWhile (· != 47)) =
 def spawnUsesOk (body : List (List W)) (chain dl : List Nat) (sl : Nat) : Bool :=
   let lit := (lastOf dl).getD 0
   let st := openStack ((body.drop (lit + 1)).take (sl - (lit + 1))) []
-  !(st.contains kLoop || st.contains kForeach) &&
-  (idxFrom 0 body).all fun e =>
-    e.2.all fun w => (idxFrom 0 chain).all fun ck =>
+  !(st.containsK kLoop || st.containsK kForeach) &&
+  (idxFrom 0 body).allK fun e =>
+    e.2.allK fun w => (idxFrom 0 chain).allK fun ck =>
       !namesV w ck.2 || (e.1 == sl && ck.1 == 0) || (ck.1 > 0 && dl[ck.1 - 1]? == some e.1)
 
 /-- A function's spawns (`__spawn_scan`): the closure values they take
@@ -10384,9 +10410,9 @@ def spawnsGo (names : List W) (body : List (List W)) : List (Nat × List W) → 
         let ch := chainOf body body.length id
         match ch.2 with
         | some cw =>
-          let ids := ch.1.map (·.1)
-          if !names.contains cw || chainAssigned body ids then pure r
-          else if spawnUsesOk body ids (ch.1.map (·.2)) sl then pure (ids.map (·, cw) ++ r)
+          let ids := ch.1.mapK (·.1)
+          if !names.containsK cw || chainAssigned body ids then pure r
+          else if spawnUsesOk body ids (ch.1.mapK (·.2)) sl then pure (ids.mapK (·, cw) ++ r)
           else none
         | none => pure r
 
@@ -10404,20 +10430,20 @@ def markLine (l : List W) : Bool :=
     first statement past the marks. -/
 def takeCodeB (fn : CoreFn) : Bool :=
   startsB fn.name closureB &&
-  match fn.vars.filter (·.2.1 == 3) with
+  match fn.vars.filterK (·.2.1 == 3) with
   | [(k, _, fl, _)] =>
     let vw := varW k
     let first := fn.body.findIdx? (!markLine ·)
-    bitB fl 6 && (fn.body.foldl (fun a l => a + l.tail.count vw) 0) == 1 &&
-      (idxFrom 0 fn.body).all fun e => e.2.tail.count vw == 0 || some e.1 == first
+    bitB fl 6 && (fn.body.foldlK (fun a l => a + l.tail.count vw) 0) == 1 &&
+      (idxFrom 0 fn.body).allK fun e => e.2.tail.count vw == 0 || some e.1 == first
   | _ => false
 
 /-- One pass of the `use` copies of `tv` (`__take_vals`): a line
     `let d use v<s>` with `s` in it adds `d`. -/
 def takeUseStep (body : List (List W)) (tv : List Nat) : List Nat :=
-  body.foldl (fun acc l => match l with
+  body.foldlK (fun acc l => match l with
     | [kLet, j, kUse, w] => match idOf j, vIdOf (wordOf w) with
-      | some d, some y => if acc.contains y && !acc.contains d then acc ++ [d] else acc
+      | some d, some y => if acc.containsK y && !acc.containsK d then acc ++ [d] else acc
       | _, _ => acc
     | _ => acc) tv
 
@@ -10430,7 +10456,7 @@ def takeUses (body : List (List W)) : Nat → List Nat → List Nat
     where one of them is given another value. -/
 def takeValsOf (tk : List W) (body : List (List W)) : List Nat :=
   let roots := body.filterMap fun l => match l with
-    | kLet :: j :: kClosure :: f :: _ => if tk.contains f then idOf j else none
+    | kLet :: j :: kClosure :: f :: _ => if tk.containsK f then idOf j else none
     | _ => none
   let tv := takeUses body (body.length + 1) roots
   if chainAssigned body tv then [] else tv
@@ -10443,30 +10469,30 @@ def cloScanT (tyls : List (List W)) (dts : List (W × Option Nat)) (lt : List W)
     List (CoreFn × List (Nat × W) × List Nat) → List (List Nat) → List (List Nat)
   | [], acc => acc
   | (f, sv, tv) :: r, acc =>
-    let a := cloAddL tyls dts lt (f.vars.foldl (fun a v => cloAddL tyls dts lt a v.2.2.2) acc) f.ret
+    let a := cloAddL tyls dts lt (f.vars.foldlK (fun a v => cloAddL tyls dts lt a v.2.2.2) acc) f.ret
     let add (pfx : List Nat) (a : List (List Nat)) (k : Nat) : List (List Nat) :=
       match lastVar f.rvars k with
       | some (_, _, _, t) =>
         let cs := wordOf t
-        if cloShaped cs && !a.contains (pfx ++ cs) && (cloTysB tyls dts cs).isSome then a ++ [pfx ++ cs] else a
+        if cloShaped cs && !a.containsK (pfx ++ cs) && (cloTysB tyls dts cs).isSome then a ++ [pfx ++ cs] else a
       | none => a
     let a1 := match sv.head? with
       | some (k, _) =>
         -- (AGORA-1368: a value both spawned and run-once meets the one
         -- interface that says both, `send:take:`)
-        if tv.contains k then add stakeB a k else add sendB a k
+        if tv.containsK k then add stakeB a k else add sendB a k
       | none => a
     let a2 := match tv.head? with
       | some k =>
         if (match sv.head? with | some (k0, _) => k0 == k | none => false) then a1
-        else if sv.any (fun e => e.1 == k) then add stakeB a1 k else add takeB a1 k
+        else if sv.anyK (fun e => e.1 == k) then add stakeB a1 k else add takeB a1 k
       | none => a1
     cloScanT tyls dts lt r a2
 
 /-- The spawned codes, in the order first met (`spawned`). -/
 def spawnedOf : List (List (Nat × W)) → List W → List W
   | [], acc => acc
-  | sv :: r, acc => spawnedOf r (sv.foldl (fun a e => if a.contains e.2 then a else a ++ [e.2]) acc)
+  | sv :: r, acc => spawnedOf r (sv.foldlK (fun a e => if a.containsK e.2 then a else a ++ [e.2]) acc)
 
 /-- A spawn wrapper (`__emit`): it takes the closure over (`sink`, of
     class `send`) and calls it, with no arguments. (AGORA-1368: one whose
@@ -10483,9 +10509,9 @@ def wrapperFn (σ : Nat) (wtake : Bool := false) : Fn :=
     one, the same at every spawn (the translator refuses a code spawned at
     two closure types, or one no translated spawn names). -/
 def wsigOf (recs : List (Nat × Nat)) : Nat → Option Nat
-  | j => match recs.filter (·.1 == j) with
+  | j => match recs.filterK (·.1 == j) with
     | [] => none
-    | (_, σ) :: r => if r.all (·.2 == σ) then some σ else none
+    | (_, σ) :: r => if r.allK (·.2 == σ) then some σ else none
 
 /-- (AGORA-1305, the translator's `__lib_body_whole`) Does the IR hold a
     function's body whole: its flags a number with neither bit 1 (raw
@@ -10493,7 +10519,7 @@ def wsigOf (recs : List (Nat × Nat)) : Nat → Option Nat
     the body calls? -/
 def bodyWholeB (tops : List (List W)) (f : CoreFn) : Bool :=
   match natOf f.flags with
-  | some n => (n / 2) % 2 == 0 && ((n / 4) % 2 == 0 || f.body.all (ffiCallsOkB tops))
+  | some n => (n / 2) % 2 == 0 && ((n / 4) % 2 == 0 || f.body.allK (ffiCallsOkB tops))
   | none => false
 
 /-- (AGORA-1187) A library function the program may take in as an assumed
@@ -10515,9 +10541,9 @@ def callNames : List W → List W
     function of the program (`pnames`) its body calls, in the order the
     body first names it; the rest is left out. -/
 def libCallsBody (pnames : List W) (body : List (List W)) : List (List W) :=
-  let cs := body.foldl (fun a l => a ++ callNames l) []
-  let sel := cs.foldl (fun a g => if pnames.contains g && !a.contains g then a ++ [g] else a) []
-  sel.map fun g => [kEval, kCall, g, kZero]
+  let cs := body.foldlK (fun a l => a ++ callNames l) []
+  let sel := cs.foldlK (fun a g => if pnames.containsK g && !a.containsK g then a ++ [g] else a) []
+  sel.mapK fun g => [kEval, kCall, g, kZero]
 
 /-- (AGORA-1187) A library function the first record of its name, as the
     translator takes it (`__lib_take`) and `cert_prog_functions` numbers it:
@@ -10527,7 +10553,7 @@ def firstLibs (own : CoreFn → Bool) : List CoreFn → List W → List CoreFn
   | [], _ => []
   | f :: fs, seen =>
     if own f then f :: firstLibs own fs seen
-    else if seen.contains f.name then firstLibs own fs seen
+    else if seen.containsK f.name then firstLibs own fs seen
     else f :: firstLibs own fs (f.name :: seen)
 
 /-- (AGORA-1305) The names the library functions `libs` (each name's first
@@ -10537,10 +10563,10 @@ def firstLibs (own : CoreFn → Bool) : List CoreFn → List W → List CoreFn
 def libClosure (tops : List (List W)) (libs : List CoreFn) : Nat → List W → List W
   | 0, called => called
   | n + 1, called =>
-    let more := libs.foldl (fun acc f =>
-      if called.contains f.name && bodyWholeB tops f then
-        f.body.foldl (fun a l => (callNames l).foldl (fun a2 g =>
-          if called.contains g || a2.contains g then a2 else a2 ++ [g]) a) acc
+    let more := libs.foldlK (fun acc f =>
+      if called.containsK f.name && bodyWholeB tops f then
+        f.body.foldlK (fun a l => (callNames l).foldlK (fun a2 g =>
+          if called.containsK g || a2.containsK g then a2 else a2 ++ [g]) a) acc
       else acc) []
     if more.isEmpty then called else libClosure tops libs n (called ++ more)
 
@@ -10561,15 +10587,15 @@ def initsOf (tops : List (List W)) : List W :=
     own do not call), its own alone, and no body is read for a call. -/
 def progOfS (gl bw : Bool) (tops : List (List W)) (fns : List CoreFn) (excl : List W) : List CoreFn :=
   let own := fun (f : CoreFn) => !startsB f.file stdlibB
-  if fns.all own then fns
+  if fns.allK own then fns
   else
-    let cand := fun (f : CoreFn) => libStubCand f && !excl.contains f.name
-    let called0 := (fns.filter own).foldr (fun f a => f.body.foldr (fun l b => callNames l ++ b) a) (if gl then initsOf tops else [])
+    let cand := fun (f : CoreFn) => libStubCand f && !excl.containsK f.name
+    let called0 := (fns.filterK own).foldrK (fun f a => f.body.foldrK (fun l b => callNames l ++ b) a) (if gl then initsOf tops else [])
     -- (AGORA-1305) …and, reading library bodies (`bw`), in turn what a
     -- taken one whose body the IR holds whole calls (`bodyWholeB`; each
     -- name's first record, as the translator's `__lib_stubs` reads it)
-    let called := if bw then libClosure tops (firstLibs (fun _ => false) (fns.filter cand) []) (fns.length + 1) called0 else called0
-    let sel := fun (f : CoreFn) => cand f && called.contains f.name
+    let called := if bw then libClosure tops (firstLibs (fun _ => false) (fns.filterK cand) []) (fns.length + 1) called0 else called0
+    let sel := fun (f : CoreFn) => cand f && called.containsK f.name
     -- (AGORA-1187) a library function whose own body calls a function of the
     -- program (its own, or one selected here, itself included) keeps those
     -- calls (`libCallsBody`): its stub names them, so a real body completes
@@ -10577,8 +10603,8 @@ def progOfS (gl bw : Bool) (tops : List (List W)) (fns : List CoreFn) (excl : Li
     -- (AGORA-1305) One whose body the IR holds whole keeps it, for the
     -- elaboration to read where it is not assumed (`libHdr` stands in for
     -- its stub)
-    let pnames := (fns.filter fun f => own f || sel f).map (·.name)
-    (firstLibs own (fns.filter fun f => own f || sel f) []).map
+    let pnames := (fns.filterK fun f => own f || sel f).mapK (·.name)
+    (firstLibs own (fns.filterK fun f => own f || sel f) []).mapK
       fun f => if own f || (bw && bodyWholeB tops f) then f else { f with body := libCallsBody pnames f.body }
 
 /-- (AGORA-1305, the translator's `__lib_hdr`) Reading library bodies
@@ -10593,8 +10619,8 @@ def libHdr (bw : Bool) (tops : List (List W)) (pnames : List W) (f : CoreFn) : C
     operands) hand a number a field holds to a parameter that takes it
     `inout`? -/
 def fieldHandedB (prog : List CoreFn) : List W → Bool
-  | f :: _ :: ops => (idxFrom 0 ops).any fun e => hasSlash e.2 &&
-      match prog.find? (·.name == f) with
+  | f :: _ :: ops => (idxFrom 0 ops).anyK fun e => hasSlash e.2 &&
+      match prog.findK? (·.name == f) with
       | some q => bitB (baseFlags q.rvars e.1) 1 && intTy (tyD q.rvars e.1 kEmpty)
       | none => false
   | _ => false
@@ -10604,7 +10630,7 @@ def fieldHandedB (prog : List CoreFn) : List W → Bool
     a whole variable, or a number a field holds handed to a call that takes
     it `inout`? -/
 def fieldStoredB (prog : List CoreFn) : Bool :=
-  prog.any fun f => !startsB f.file stdlibB && f.body.any fun
+  prog.anyK fun f => !startsB f.file stdlibB && f.body.anyK fun
     | w :: h :: r =>
       (w == kAssign && (vref h).isNone) || (w == kEval && h == kCall && fieldHandedB prog r) ||
         ((w == kLet || w == kAssign) && match r with
@@ -10625,31 +10651,31 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   -- `% Drop` of the program's own makes the type no handle), and one that
   -- had both would be read as modelled (`dtorF` reads the first). Asked
   -- only where the program has a destructor.
-  if !dts0.isEmpty && tops.any (fun l => match kName l with
-      | some n => dts0.any (·.1 == n)
+  if !dts0.isEmpty && tops.anyK (fun l => match kName l with
+      | some n => dts0.anyK (·.1 == n)
       | none => false) then none
   let dts := dts0 ++ (← dOnlyOf gl tops)
-  let names := prog.map (·.name)
+  let names := prog.mapK (·.name)
   if !(nodupB names) then none
   -- a function of the program named like a library call the translator
   -- lowers to an A2 construct, called or not
-  if names.any intrinsicName then none
+  if names.anyK intrinsicName then none
   -- (step 10) a program that spawns: its spawned closure values and codes
-  let thr := prog.any fun f => f.body.any fun l => (spawnOp l).isSome
+  let thr := prog.anyK fun f => f.body.anyK fun l => (spawnOp l).isSome
   let svs ← prog.mapM fun f => if thr then spawnsGo names f.body (idxFrom 0 f.body) else some []
   -- (a function's spawned closures of one closure type, stricter)
-  if !(prog.zip svs).all (fun e => match e.2 with
+  if !(prog.zip svs).allK (fun e => match e.2 with
       | [] => true
-      | (k, _) :: r => r.all fun x => (lastVar e.1.rvars x.1).map (·.2.2.2) == (lastVar e.1.rvars k).map (·.2.2.2)) then none
+      | (k, _) :: r => r.allK fun x => (lastVar e.1.rvars x.1).mapK (·.2.2.2) == (lastVar e.1.rvars k).mapK (·.2.2.2)) then none
   let spawned := spawnedOf svs []
   -- (AGORA-1054) the run-once closures' codes, and each function's values
   -- of one (of one closure type, and none where it spawns: stricter)
-  let tk := (prog.filter takeCodeB).map (·.name)
+  let tk := (prog.filterK takeCodeB).mapK (·.name)
   -- (no run-once code, the common case: no function's lines are read for it)
-  let tvs := if tk.isEmpty then prog.map (fun _ => []) else prog.map fun f => takeValsOf tk f.body
-  if !(prog.zip (svs.zip tvs)).all (fun e => match e.2.2 with
+  let tvs := if tk.isEmpty then prog.mapK (fun _ => []) else prog.mapK fun f => takeValsOf tk f.body
+  if !(prog.zip (svs.zip tvs)).allK (fun e => match e.2.2 with
       | [] => true
-      | k :: r => e.2.1.isEmpty && r.all fun x => (lastVar e.1.rvars x).map (·.2.2.2) == (lastVar e.1.rvars k).map (·.2.2.2)) then none
+      | k :: r => e.2.1.isEmpty && r.allK fun x => (lastVar e.1.rvars x).mapK (·.2.2.2) == (lastVar e.1.rvars k).mapK (·.2.2.2)) then none
   let cc := litTys prog
   let lt := lentTysOf tops prog
   -- (AGORA-1319: a type of class `lent` is met at its `lent:` interface,
@@ -10661,10 +10687,10 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   -- (step 6: where the program has closures, the translator reads each
   -- function's variables in id order; `elabIR` reads them in the order of
   -- their `v` lines, and requires the two the same)
-  if (!cl.tys.isEmpty || names.any (startsB · closureB)) && !(prog.all fun f => idsInc f.vars) then none
+  if (!cl.tys.isEmpty || names.anyK (startsB · closureB)) && !(prog.allK fun f => idsInc f.vars) then none
   -- a closure's code where the program has no closure type, which no
   -- literal can pack (stricter: the translator translates it)
-  if cl.tys.isEmpty && names.any (startsB · closureB) then none
+  if cl.tys.isEmpty && names.anyK (startsB · closureB) then none
   pure (thr, headNF svs, headNF tvs, cl)
 
 /-- (AGORA-1187, the translator's `__mod_settle` loop) The library functions
@@ -10680,10 +10706,10 @@ def settleExcl (gl bw : Bool) (tops : List (List W)) (fns : List CoreFn) : Nat �
   | n + 1, ex => do
     let prog := progOfS gl bw tops fns ex
     let s ← setupOf gl tops prog
-    let pn := prog.map (·.name)
-    let st := (prog.zip s.2.2.1).map fun e =>
+    let pn := prog.mapK (·.name)
+    let st := (prog.zip s.2.2.1).mapK fun e =>
       if startsB e.1.file stdlibB then fnStubElab tops prog s.2.2.2 (libHdr bw tops pn e.1) e.2 else none
-    let new := ((prog.zip st).filter fun e => startsB e.1.file stdlibB && e.2.isNone).map (·.1.name)
+    let new := ((prog.zip st).filterK fun e => startsB e.1.file stdlibB && e.2.isNone).mapK (·.1.name)
     if new.isEmpty then pure ex else settleExcl gl bw tops fns n (ex ++ new)
 
 /-! ### `defer` (AGORA-1187)
@@ -10706,7 +10732,7 @@ def blockSplit : List (List W) → Nat → List (List W) → Option (List (List 
   | l :: r, d, acc =>
     match l with
     | w :: _ =>
-      if w == kEnd then (if d == 1 then some (acc.reverse, r) else blockSplit r (d - 1) (l :: acc))
+      if w == kEnd then (if d == 1 then some (acc.reverseK, r) else blockSplit r (d - 1) (l :: acc))
       else if openerW w then blockSplit r (d + 1) (l :: acc)
       else blockSplit r d (l :: acc)
     | [] => blockSplit r d (l :: acc)
@@ -10714,15 +10740,15 @@ def blockSplit : List (List W) → Nat → List (List W) → Option (List (List 
 /-- A deferred block the expansion takes: `scope`, `end`, `line` and
     `eval` lines, naming no variable. -/
 def deferOk (blk : List (List W)) : Bool :=
-  blk.all fun l => (match l with
+  blk.allK fun l => (match l with
     | w :: _ => w == kScope || w == kEnd || w == kLine || w == kEval
-    | [] => false) && l.all fun w => rootOf w == none
+    | [] => false) && l.allK fun w => rootOf w == none
 
 /-- The walk: the depth `d`, the blocks deferred so far (the newest first),
     the lines made (last first). -/
 def deferGo : Nat → List (List W) → Nat → List (List (List W)) → List (List W) → List (List W)
-  | 0, _, _, _, acc => acc.reverse
-  | _, [], _, _, acc => acc.reverse
+  | 0, _, _, _, acc => acc.reverseK
+  | _, [], _, _, acc => acc.reverseK
   | f + 1, l :: r, d, act, acc =>
     match l with
     | [] => deferGo f r d act (l :: acc)
@@ -10735,14 +10761,14 @@ def deferGo : Nat → List (List W) → Nat → List (List (List W)) → List (L
         | none => deferGo f r (d + 1) act (l :: acc)
       else
         let acc := if w == kRet || w == kRetnx || (w == kEnd && d == 1) then
-            act.foldl (fun a b => b.reverse ++ a) acc else acc
+            act.foldlK (fun a b => b.reverseK ++ a) acc else acc
         let d' := if openerW w then d + 1 else if w == kEnd then d - 1 else d
         deferGo f r d' act (l :: acc)
 
 /-- A function's body with its top-level deferred blocks in place
     (`__defer_expand`); the same body where it defers nothing. -/
 def deferExpand (fn : CoreFn) : CoreFn :=
-  if fn.body.any (fun l => l.head? == some kDefer) then
+  if fn.body.anyK (fun l => l.head? == some kDefer) then
     let b := deferGo (fn.body.length + 1) fn.body 0 [] []
     { fn with body := b }
   else fn
@@ -10781,7 +10807,7 @@ def copyifDead (tops : List (List W)) (rvs : VTab) (prev l : List W) : Bool :=
   | kLet :: x :: kCall :: g :: _, [kLet, _, kCall, c, n, o] =>
     (c == kCopyif || c == kStrdup || c == kCopyv) && n == kOne && (idOf x).isSome && vref o == idOf x &&
       let sm := sumOf tops g
-      sm.val kBodyDone == some [49] && ((sm.val kLkind).getD []).all (· == 48) &&
+      sm.val kBodyDone == some [49] && ((sm.val kLkind).getD []).allK (· == 48) &&
       (c == kCopyif ||
         ((idOf x).any (fun k => (lastVar rvs k).isSome && tyD rvs k kI8p != kI8p) &&
           ((sm.val kRetlend).getD []).isEmpty && ((sm.val kRetdyn).getD []).isEmpty))
@@ -10801,7 +10827,7 @@ def copyifGo (tops : List (List W)) (rvs : VTab) : List W → List (List W) → 
 /-- A function's body with every copy nurlc never makes a `use`
     (`__copyif_use`); the same body where it has none. -/
 def copyifUse (tops : List (List W)) (fn : CoreFn) : CoreFn :=
-  if fn.body.any (fun l => l[3]? == some kCopyif || l[3]? == some kStrdup || l[3]? == some kCopyv) then
+  if fn.body.anyK (fun l => l[3]? == some kCopyif || l[3]? == some kStrdup || l[3]? == some kCopyv) then
     { fn with body := copyifGo tops fn.rvars [] fn.body } else fn
 
 -- g lends no argument: the copy is never made, a use of g's answer
@@ -10863,12 +10889,27 @@ example : copyifGo [[kSum, enc "g", kOne, enc "body_done=1", enc "retlend=0"]] (
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] =
     [[kLet, enc "16", kCall, enc "g", kOne, enc "v3"], [kLet, enc "17", kCall, kStrdup, kOne, enc "v16"]] := by decide +kernel
 
-def elabLTG (gl : Bool) (ls : Lines) (A : List Nat) (cond : Bool) (T : List (Nat × List Nat)) :
-    Option (List (Nat × Ty) × Bool × Prog × List Nat × Stmt) := do
+/-- What the program as a whole says, before any function's body is read
+    (`elabPlan`). -/
+structure Plan where
+  tops : List (List W)
+  /-- The functions, in order, each with its place, its spawned closure
+      values and its run-once closure values (`setupOf`). -/
+  items : List (Nat × CoreFn × List (Nat × W) × List Nat)
+  prog : List CoreFn
+  thr : Bool
+  cl : CloTab
+  /-- Each library function's stub, by its place, where the first pass's
+      are the program's own (`none`: made for the program as it is). -/
+  stubs : Option (List (Option (Fn × List (Nat × Nat))))
+
+/-- The program's functions (`__emit`'s first pass) and what they make of
+    each other. -/
+def elabPlan (gl : Bool) (ls : Lines) (A : List Nat) (cond : Bool) : Option Plan := do
   -- (AGORA-1187) each function's top-level deferred blocks in place
   -- (AGORA-1315) …and each copy nurlc never makes a `use` (`copyifUse`)
   let tops := headNF (topLines ls false)
-  let fns := (← fnsOfL ls).map fun f => (deferExpand (copyifUse tops f)).nf
+  let fns := (← fnsOfL ls).mapK fun f => (deferExpand (copyifUse tops f)).nf
   -- (AGORA-1187) the library functions the program's own call, each
   -- assumed; one whose stub cannot be built over that program (its
   -- signature is outside the translation) is left out, and the program
@@ -10880,14 +10921,14 @@ def elabLTG (gl : Bool) (ls : Lines) (A : List Nat) (cond : Bool) (T : List (Nat
   -- translator reads library bodies only for a term with nothing assumed,
   -- `__translate`)
   let bw := cond && A.isEmpty
-  let prog0 := headNF <| progOfS gl bw tops fns (if !cond then (fns.filter (startsB ·.file stdlibB)).map (·.name) else [])
+  let prog0 := headNF <| progOfS gl bw tops fns (if !cond then (fns.filterK (startsB ·.file stdlibB)).mapK (·.name) else [])
   let s0 ← setupOf gl tops prog0
   -- (each library function's stub over `prog0`, none for the rest)
   -- (AGORA-1305: from its header, `libHdr`)
-  let pn0 := prog0.map (·.name)
-  let st0 := (prog0.zip s0.2.2.1).map fun e =>
+  let pn0 := prog0.mapK (·.name)
+  let st0 := (prog0.zip s0.2.2.1).mapK fun e =>
     if startsB e.1.file stdlibB then fnStubElab tops prog0 s0.2.2.2 (libHdr bw tops pn0 e.1) e.2 else none
-  let excl0 := ((prog0.zip st0).filter fun e => startsB e.1.file stdlibB && e.2.isNone).map (·.1.name)
+  let excl0 := ((prog0.zip st0).filterK fun e => startsB e.1.file stdlibB && e.2.isNone).mapK (·.1.name)
   -- (the program made again without them is probed in turn, until none
   -- more is left out: `settleExcl`)
   let excl ← if excl0.isEmpty then pure [] else settleExcl gl bw tops fns (fns.length + 1) excl0
@@ -10898,7 +10939,7 @@ def elabLTG (gl : Bool) (ls : Lines) (A : List Nat) (cond : Bool) (T : List (Nat
   -- made once. (Made again, they cost the kernel a sixth of a networked
   -- example's check.)
   let prog := if excl.isEmpty then prog0 else headNF (progOfS gl bw tops fns excl)
-  if !A.isEmpty && !(A.all (· < prog.length) && nodupB A) then none
+  if !A.isEmpty && !(A.allK (· < prog.length) && nodupB A) then none
   -- every library function taken in is assumed, its statements left out,
   -- or (AGORA-1305), reading library bodies, its body the IR holds whole,
   -- elaborated
@@ -10906,33 +10947,47 @@ def elabLTG (gl : Bool) (ls : Lines) (A : List Nat) (cond : Bool) (T : List (Nat
   -- `fns`, as `progOfS` took it), not as `progOfS` left it: the calls it
   -- keeps of a library function it does not read leave out the foreign
   -- calls `bodyWholeB` asks about
-  let wholeB := fun (n : W) => match fns.find? (·.name == n) with
+  let wholeB := fun (n : W) => match fns.findK? (·.name == n) with
     | some f => bodyWholeB tops f
     | none => false
-  if !(idxFrom 0 prog).all (fun e => !startsB e.2.file stdlibB || A.contains e.1 || (bw && wholeB e.2.name)) then none
+  if !(idxFrom 0 prog).allK (fun e => !startsB e.2.file stdlibB || A.containsK e.1 || (bw && wholeB e.2.name)) then none
   -- (AGORA-1068) an `unsafe` function of the program's own is never
   -- translated: its body is vouched for, not proved. It is assumed (a
   -- stub, `A`), or the program is refused. (AGORA-1305: bit 0 of a
   -- library function's flags is the library's, not an `unsafe` the program
   -- vouches for: one whose body the IR holds whole may be elaborated.)
-  let wl := ((idxFrom 0 prog).filter fun e => startsB e.2.file stdlibB && bw && wholeB e.2.name).map (·.1)
+  let wl := ((idxFrom 0 prog).filterK fun e => startsB e.2.file stdlibB && bw && wholeB e.2.name).mapK (·.1)
   if !unsafeOk 0 prog (A ++ wl) then none
   let (thr, svs, tvs, cl) ← if excl.isEmpty then pure s0 else setupOf gl tops prog
-  let names := prog.map (·.name)
+  pure ⟨tops, idxFrom 0 (prog.zip (svs.zip tvs)), prog, thr, cl, if excl.isEmpty then some st0 else none⟩
+
+/-- One function of the plan: its term, or its stub where it is assumed,
+    and the spawns in it. -/
+def elabPiece (p : Plan) (A : List Nat) (e : Nat × CoreFn × List (Nat × W) × List Nat) :
+    Option (Fn × List (Nat × Nat)) :=
+  match p with
+  | ⟨tops, _, prog, _, cl, stubs⟩ =>
+    if A.containsK e.1 then
+      match startsB e.2.1.file stdlibB, stubs with
+      | true, some st0 => st0.getD e.1 none
+      | _, _ => fnStubElab tops prog cl e.2.1 e.2.2.2
+    else fnElab tops prog cl e.2.1 e.2.2.1 e.2.2.2
+
+/-- The rest, from the functions' terms `PW`: the interfaces and the spawn
+    wrappers, which follow the functions, and the entry. -/
+def elabEnd (gl : Bool) (p : Plan) (T : List (Nat × List Nat)) (PW : List (Fn × List (Nat × Nat))) :
+    Option (List (Nat × Ty) × Bool × Prog × Prog × List Nat × Stmt) := do
+  let ⟨tops, _, prog, thr, cl, _⟩ := p
+  let names := prog.mapK (·.name)
   let mi ← indexOf names kMain
   let spawned := cl.spawned
-  let PW ← (idxFrom 0 (prog.zip (svs.zip tvs))).mapM fun e =>
-    if A.contains e.1 then
-      (if excl.isEmpty && startsB e.2.1.file stdlibB then st0.getD e.1 none
-       else fnStubElab tops prog cl e.2.1 e.2.2.2)
-    else fnElab tops prog cl e.2.1 e.2.2.1 e.2.2.2
   let I0 ← (idxFrom cl.base cl.tys).mapM fun e =>
     -- (AGORA-1338: an interface of class `lent`, `lent:` + the type, too:
     -- its codes are the type's, so the union of what they change is)
-    ifaceFn cl.tyls cl.dts e.1 e.2 (cl.cu.filter fun x => wordOf x.1 == (if prefixN stakeB e.2 then e.2.drop 10 else if prefixN sendB e.2 || prefixN takeB e.2 || prefixN lentB e.2 then e.2.drop 5 else e.2))
+    ifaceFn cl.tyls cl.dts e.1 e.2 (cl.cu.filterK fun x => wordOf x.1 == (if prefixN stakeB e.2 then e.2.drop 10 else if prefixN sendB e.2 || prefixN takeB e.2 || prefixN lentB e.2 then e.2.drop 5 else e.2))
   -- (step 10) one spawn wrapper per spawned code, after the interfaces
-  let recs := (PW.map (·.2)).flatten
-  let W ← (List.range spawned.length).mapM fun j => (wsigOf recs j).map fun σ =>
+  let recs := (PW.mapK (·.2)).flatten
+  let W ← (List.range spawned.length).mapM fun j => (wsigOf recs j).mapK fun σ =>
     -- (AGORA-1368: the wrapper's interface takes the receiver
     -- `inout .replace` — `take:` or `send:take:` — so it calls `callcE`)
     let wtake :=
@@ -10946,12 +11001,24 @@ def elabLTG (gl : Bool) (ls : Lines) (A : List Nat) (cond : Bool) (T : List (Nat
   -- (AGORA-1187) an interface a through-changing code is packed with says so
   -- (a code that spawns one that does is one: its spawn calls the wrapper)
   -- (AGORA-1316) with the parameters `T` marks (`markP`)
-  let Fs ← markP T (PW.map (·.1))
+  let Fs ← markP T (PW.mapK (·.1))
   let I := thruIfaces Fs I0 W
   let wb := cl.base + cl.tys.length
   -- (AGORA-1639) the globals set at start: what makes each, and its type
   let D ← if gl then declsOf names cl tops else some []
-  pure (D, thr, Fs ++ I ++ W, (List.range spawned.length).map (wb + ·), .letcall 0 mi [] .skip)
+  pure (D, thr, Fs, I ++ W, (List.range spawned.length).mapK (wb + ·), .letcall 0 mi [] .skip)
+
+/-- The program's globals set at start, whether it spawns, the program, its
+    spawn wrappers and its entry statement. -/
+def elabLTG (gl : Bool) (ls : Lines) (A : List Nat) (cond : Bool) (T : List (Nat × List Nat)) :
+    Option (List (Nat × Ty) × Bool × Prog × List Nat × Stmt) :=
+  match elabPlan gl ls A cond with
+  | none => none
+  | some p => match p.items.mapM (elabPiece p A) with
+    | none => none
+    | some PW => match elabEnd gl p T PW with
+      | none => none
+      | some (D, thr, Fs, R, sp, e) => some (D, thr, Fs ++ R, sp, e)
 
 /-- The same of a program with no global set at start (an `init` line is
     refused). -/

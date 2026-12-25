@@ -210,29 +210,54 @@ theorem hitsMem_of_rootIn {e : Eff} {hv : Bool} {x : Var} {E : Entry} (h : rootI
     subtree and reuses it while that subtree is part of the context, and a
     statement's walk costs the part of the context it changed or that names
     `x`, not the whole context. -/
-def rootsL : List Dep → Nat
-  | [] => 0
-  | d :: ds => (1 <<< d.root) ||| rootsL ds
+noncomputable def rootsL (ds : List Dep) : Nat :=
+  List.rec (motive := fun _ => Nat) 0 (fun d _ m => Nat.lor (Nat.shiftLeft 1 d.root) m) ds
 
-def rootsT : CtxT Entry → Nat
+theorem rootsL_cons (d : Dep) (ds : List Dep) : rootsL (d :: ds) = (1 <<< d.root) ||| rootsL ds := rfl
+
+def rootsLC : List Dep → Nat
+  | [] => 0
+  | d :: ds => (1 <<< d.root) ||| rootsLC ds
+
+@[csimp] theorem rootsL_eq : @rootsL = @rootsLC := by
+  funext ds
+  induction ds with
+  | nil => rfl
+  | cons d ds ih => rw [rootsL_cons, rootsLC, ih]
+
+noncomputable def rootsT (T : CtxT Entry) : Nat :=
+  CtxT.rec (motive := fun _ => Nat) 0
+    (fun val _ _ ml mr => Nat.lor (Nat.lor
+      (Option.rec (motive := fun _ => Nat) 0 (fun E => rootsL E.vdeps) val) ml) mr) T
+
+theorem rootsT_node (val : Option Entry) (l r : CtxT Entry) : rootsT (.node val l r) =
+    (match val with | some E => rootsL E.vdeps | none => 0) ||| rootsT l ||| rootsT r := by cases val <;> rfl
+
+def rootsTC : CtxT Entry → Nat
   | .empty => 0
-  | .node val l r => (match val with | some E => rootsL E.vdeps | none => 0) ||| rootsT l ||| rootsT r
+  | .node val l r => (match val with | some E => rootsL E.vdeps | none => 0) ||| rootsTC l ||| rootsTC r
+
+@[csimp] theorem rootsT_eq : @rootsT = @rootsTC := by
+  funext T
+  induction T with
+  | empty => rfl
+  | node val l r hl hr => rw [rootsT_node, hl, hr]; rfl
 
 theorem rootsL_bit {x : Var} : ∀ {ds : List Dep}, ds.any (fun d => d.root == x) = true → (rootsL ds).testBit x = true
   | [], h => by simp at h
   | d :: ds, h => by
     simp only [List.any_cons, Bool.or_eq_true, beq_iff_eq] at h
-    simp only [rootsL, Nat.testBit_or, Bool.or_eq_true]
+    simp only [rootsL_cons, Nat.testBit_or, Bool.or_eq_true]
     rcases h with h | h
     · left; subst h; simp [Nat.one_shiftLeft]
     · right; exact rootsL_bit h
 
 theorem rootsT_bit {x : Var} : ∀ {T : CtxT Entry} {v : Nat} {E : Entry}, T.get v = some E → rootIn x E = true →
     (rootsT T).testBit x = true
-  | .empty, _, _, hE, _ => by simp [CtxT.get] at hE
+  | .empty, _, _, hE, _ => by simp [CtxT.get_empty] at hE
   | .node val l r, v, E, hE, hx => by
-    simp only [rootsT, Nat.testBit_or, Bool.or_eq_true]
-    unfold CtxT.get at hE
+    simp only [rootsT_node, Nat.testBit_or, Bool.or_eq_true]
+    simp only [CtxT.get_node] at hE
     split at hE
     · subst hE; left; left; exact rootsL_bit hx
     · split at hE
@@ -271,13 +296,13 @@ def noPinT (x : Var) : CtxT Entry → Bool
 
 theorem noPinT_get {x : Var} : ∀ {T : CtxT Entry}, noPinT x T = true →
     ∀ p E, T.get p = some E → E.mode = .rootb → ∀ d ∈ E.vdeps, d.kind.bound ≠ .none → d.root ≠ x
-  | .empty, _, p, E, hE => by simp [CtxT.get] at hE
+  | .empty, _, p, E, hE => by simp [CtxT.get_empty] at hE
   | .node val l r, h, p, E, hE => by
     simp only [noPinT, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at h
     rcases h with hsk | ⟨⟨hv, hl⟩, hr⟩
     · intro _ d hd _
       exact rootIn_false (rootsT_rootIn hsk p E hE) d hd
-    unfold CtxT.get at hE
+    simp only [CtxT.get_node] at hE
     split at hE
     · subst hE
       intro hm d hd hb
@@ -309,12 +334,12 @@ def allNaming (x : Var) (p : Entry → Bool) : CtxT Entry → Bool
 
 theorem allNaming_sound {x : Var} {p : Entry → Bool} (hp : ∀ E, rootIn x E = false → p E = true) :
     ∀ {T : CtxT Entry}, allNaming x p T = true → ∀ v E, T.get v = some E → p E = true
-  | .empty, _, v, E, hE => by simp [CtxT.get] at hE
+  | .empty, _, v, E, hE => by simp [CtxT.get_empty] at hE
   | .node val l r, h, v, E, hE => by
     simp only [allNaming, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true] at h
     rcases h with hsk | ⟨⟨hv, hl⟩, hr⟩
     · exact hp E (rootsT_rootIn hsk v E hE)
-    unfold CtxT.get at hE
+    simp only [CtxT.get_node] at hE
     split at hE
     · subst hE
       simp only [Bool.or_eq_true, Bool.not_eq_true'] at hv
@@ -514,7 +539,7 @@ theorem endOK2TreeGo_sound {x : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
           obtain ⟨hokL, hnhL⟩ := endOK2TreeGo_sound hl
           obtain ⟨hokR, hnhR⟩ := endOK2TreeGo_sound h
           refine ⟨fun v E hE => ?_, fun hr => ?_⟩
-          · unfold CtxT.get at hE
+          · simp only [CtxT.get_node] at hE
             split at hE
             · cases hE
             · split at hE
@@ -523,7 +548,7 @@ theorem endOK2TreeGo_sound {x : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
           · obtain ⟨h1, hallR⟩ := hnhR hr
             obtain ⟨ha, hallL⟩ := hnhL h1
             refine ⟨ha, fun v E hE => ?_⟩
-            unfold CtxT.get at hE
+            simp only [CtxT.get_node] at hE
             split at hE
             · cases hE
             · split at hE
@@ -540,7 +565,7 @@ theorem endOK2TreeGo_sound {x : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
             obtain ⟨hokL, hnhL⟩ := endOK2TreeGo_sound hl
             obtain ⟨hokR, hnhR⟩ := endOK2TreeGo_sound h
             refine ⟨fun v E hE => ?_, fun hr' => ?_⟩
-            · unfold CtxT.get at hE
+            · simp only [CtxT.get_node] at hE
               split at hE
               · cases hE; exact endOKEntry_of_rootIn hr
               · split at hE
@@ -549,7 +574,7 @@ theorem endOK2TreeGo_sound {x : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
             · obtain ⟨h1, hallR⟩ := hnhR hr'
               obtain ⟨ha, hallL⟩ := hnhL h1
               refine ⟨ha, fun v E hE => ?_⟩
-              unfold CtxT.get at hE
+              simp only [CtxT.get_node] at hE
               split at hE
               · cases hE; exact hits_of_rootIn hr
               · split at hE
@@ -563,7 +588,7 @@ theorem endOK2TreeGo_sound {x : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
               obtain ⟨hokL, hnhL⟩ := endOK2TreeGo_sound hl
               obtain ⟨hokR, hnhR⟩ := endOK2TreeGo_sound h
               refine ⟨fun v E hE => ?_, fun hr => ?_⟩
-              · unfold CtxT.get at hE
+              · simp only [CtxT.get_node] at hE
                 split at hE
                 · cases hE; exact he0
                 · split at hE
@@ -573,7 +598,7 @@ theorem endOK2TreeGo_sound {x : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
                 obtain ⟨ha, hallL⟩ := hnhL h1
                 simp only [Bool.and_eq_true, Bool.not_eq_true'] at ha
                 refine ⟨ha.1, fun v E hE => ?_⟩
-                unfold CtxT.get at hE
+                simp only [CtxT.get_node] at hE
                 split at hE
                 · cases hE; exact ha.2
                 · split at hE
@@ -698,7 +723,7 @@ theorem moveOKTreeGo_sound {y : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
           obtain ⟨hokL, hnhL⟩ := moveOKTreeGo_sound hl
           obtain ⟨hokR, hnhR⟩ := moveOKTreeGo_sound h
           refine ⟨fun v E hE => ?_, fun hr => ?_⟩
-          · unfold CtxT.get at hE
+          · simp only [CtxT.get_node] at hE
             split at hE
             · cases hE
             · split at hE
@@ -707,7 +732,7 @@ theorem moveOKTreeGo_sound {y : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
           · obtain ⟨h1, hallR⟩ := hnhR hr
             obtain ⟨ha, hallL⟩ := hnhL h1
             refine ⟨ha, fun v E hE => ?_⟩
-            unfold CtxT.get at hE
+            simp only [CtxT.get_node] at hE
             split at hE
             · cases hE
             · split at hE
@@ -724,7 +749,7 @@ theorem moveOKTreeGo_sound {y : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
             obtain ⟨hokL, hnhL⟩ := moveOKTreeGo_sound hl
             obtain ⟨hokR, hnhR⟩ := moveOKTreeGo_sound h
             refine ⟨fun v E hE => ?_, fun hr' => ?_⟩
-            · unfold CtxT.get at hE
+            · simp only [CtxT.get_node] at hE
               split at hE
               · cases hE; exact moveOKEntry_of_rootIn hr
               · split at hE
@@ -733,7 +758,7 @@ theorem moveOKTreeGo_sound {y : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
             · obtain ⟨h1, hallR⟩ := hnhR hr'
               obtain ⟨ha, hallL⟩ := hnhL h1
               refine ⟨ha, fun v E hE => ?_⟩
-              unfold CtxT.get at hE
+              simp only [CtxT.get_node] at hE
               split at hE
               · cases hE; exact hits_of_rootIn hr
               · split at hE
@@ -747,7 +772,7 @@ theorem moveOKTreeGo_sound {y : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
               obtain ⟨hokL, hnhL⟩ := moveOKTreeGo_sound hl
               obtain ⟨hokR, hnhR⟩ := moveOKTreeGo_sound h
               refine ⟨fun v E hE => ?_, fun hr => ?_⟩
-              · unfold CtxT.get at hE
+              · simp only [CtxT.get_node] at hE
                 split at hE
                 · cases hE; exact he0
                 · split at hE
@@ -757,7 +782,7 @@ theorem moveOKTreeGo_sound {y : Var} : ∀ {T : CtxT Entry} {acc res : Bool},
                 obtain ⟨ha, hallL⟩ := hnhL h1
                 simp only [Bool.and_eq_true, Bool.not_eq_true'] at ha
                 refine ⟨ha.1, fun v E hE => ?_⟩
-                unfold CtxT.get at hE
+                simp only [CtxT.get_node] at hE
                 split at hE
                 · cases hE; exact ha.2
                 · split at hE
@@ -1497,9 +1522,7 @@ that is needed whole. -/
 
 /-- `k b`, with `b` reduced first. -/
 def forceB {α : Type} (b : Bool) (k : Bool → α) : α :=
-  match b with
-  | true => k true
-  | false => k false
+  Bool.casesOn b (k false) (k true)
 
 def forceKind {α : Type} (x : Kind) (k : Kind → α) : α :=
   match x with

@@ -183,11 +183,11 @@ def allKeyGo (p : Nat → Option Entry → Bool) (f : Nat → Nat) : CtxT Entry 
 
 theorem allKeyGo_sound {p : Nat → Option Entry → Bool} (hn : ∀ k, p k none = true) :
     ∀ {T : CtxT Entry} {f : Nat → Nat}, allKeyGo p f T = true → ∀ n, p (f n) (T.get n) = true
-  | .empty, _, _, _ => by simp [CtxT.get, hn]
+  | .empty, _, _, _ => by simp [CtxT.get_empty, hn]
   | .node val l r, f, h, n => by
     simp only [allKeyGo, Bool.and_eq_true] at h
     obtain ⟨⟨h0, hl⟩, hr⟩ := h
-    unfold CtxT.get
+    simp only [CtxT.get_node]
     by_cases hn0 : n = 0
     · subst hn0; simpa using h0
     · simp only [beq_iff_eq, hn0, ↓reduceIte]
@@ -419,11 +419,11 @@ def wfSimpleT : CtxT Entry → Bool
 
 theorem wfSimpleT_entry {Γ : Ctx} : ∀ {T : CtxT Entry}, wfSimpleT T = true →
     ∀ v E, T.get v = some E → wfEntry Γ E = true
-  | .empty, _, _, _, hE => by simp [CtxT.get] at hE
+  | .empty, _, _, _, hE => by simp [CtxT.get_empty] at hE
   | .node val l r, h, v, E, hE => by
     simp only [wfSimpleT, Bool.and_eq_true] at h
     obtain ⟨⟨hv, hl⟩, hr⟩ := h
-    unfold CtxT.get at hE
+    simp only [CtxT.get_node] at hE
     split at hE
     · subst hE
       simp only [Bool.and_eq_true, Bool.not_eq_true'] at hv
@@ -445,12 +445,12 @@ def wfTreeGo (Γ : Ctx) : CtxT Entry → Bool
 
 theorem wfTreeGo_sound {Γ : Ctx} : ∀ {T : CtxT Entry}, wfTreeGo Γ T = true →
     ∀ v E, T.get v = some E → wfEntry Γ E = true
-  | .empty, _, _, _, hE => by simp [CtxT.get] at hE
+  | .empty, _, _, _, hE => by simp [CtxT.get_empty] at hE
   | .node val l r, h, v, E, hE => by
     simp only [wfTreeGo, Bool.or_eq_true, Bool.and_eq_true] at h
     rcases h with hsim | ⟨⟨hv, hl⟩, hr⟩
     · exact wfSimpleT_entry hsim v E hE
-    · unfold CtxT.get at hE
+    · simp only [CtxT.get_node] at hE
       split at hE
       · subst hE; exact hv
       · split at hE
@@ -504,11 +504,11 @@ def freshSimpleT : CtxT Entry → Bool
 
 theorem freshSimpleT_entry {Γ : Ctx} : ∀ {T : CtxT Entry}, freshSimpleT T = true →
     ∀ v E, T.get v = some E → freshEB Γ E = true
-  | .empty, _, _, _, hE => by simp [CtxT.get] at hE
+  | .empty, _, _, _, hE => by simp [CtxT.get_empty] at hE
   | .node val l r, h, v, E, hE => by
     simp only [freshSimpleT, Bool.and_eq_true] at h
     obtain ⟨⟨hv, hl⟩, hr⟩ := h
-    unfold CtxT.get at hE
+    simp only [CtxT.get_node] at hE
     split at hE
     · subst hE
       simp only [Bool.not_eq_true'] at hv
@@ -525,12 +525,12 @@ def freshOKTreeGo (Γ : Ctx) : CtxT Entry → Bool
 
 theorem freshOKTreeGo_sound {Γ : Ctx} : ∀ {T : CtxT Entry}, freshOKTreeGo Γ T = true →
     ∀ v E, T.get v = some E → freshEB Γ E = true
-  | .empty, _, _, _, hE => by simp [CtxT.get] at hE
+  | .empty, _, _, _, hE => by simp [CtxT.get_empty] at hE
   | .node val l r, h, v, E, hE => by
     simp only [freshOKTreeGo, Bool.or_eq_true, Bool.and_eq_true] at h
     rcases h with hsim | ⟨⟨hv, hl⟩, hr⟩
     · exact freshSimpleT_entry hsim v E hE
-    · unfold CtxT.get at hE
+    · simp only [CtxT.get_node] at hE
       split at hE
       · subst hE; exact hv
       · split at hE
@@ -561,17 +561,18 @@ theorem weakerOpt_sound {o1 o2 : Option Entry} (h : weakerOpt o1 o2 = true) :
     · exact entryWeaker2B_sound hw
 
 /-- Every slot in `T` is `none` (structurally recursive on `T`). -/
-def allNoneTree : CtxT Entry → Bool
-  | .empty => true
-  | .node v l r => v.isNone && allNoneTree l && allNoneTree r
+def allNoneTree (T : CtxT Entry) : Bool := T.allNone
+
+theorem allNoneTree_node (v : Option Entry) (l r : CtxT Entry) :
+    allNoneTree (.node v l r) = (v.isNone && allNoneTree l && allNoneTree r) := CtxT.allNone_node v l r
 
 theorem allNoneTree_sound : ∀ {T : CtxT Entry}, allNoneTree T = true → ∀ v, T.get v = none
   | .empty, _, _ => rfl
   | .node val l r, h, v => by
-    simp only [allNoneTree, Bool.and_eq_true] at h
+    simp only [allNoneTree_node, Bool.and_eq_true] at h
     obtain ⟨⟨hv, hl⟩, hr⟩ := h
     have hvn : val = none := by cases val <;> simp at hv ⊢
-    unfold CtxT.get
+    simp only [CtxT.get_node]
     split
     · exact hvn
     · split
@@ -591,15 +592,15 @@ theorem weakerEntriesTree_sound : ∀ {T1 T2 : CtxT Entry}, weakerEntriesTree T1
       ∀ E1 E2, T1.get v = some E1 → T2.get v = some E2 → EntryWeaker E1 E2
   | .empty, T2, h, v => by
     have h2 := allNoneTree_sound h v
-    exact ⟨by simp [CtxT.get, h2], fun _ _ h1 _ => by simp [CtxT.get] at h1⟩
+    exact ⟨by simp [CtxT.get_empty, h2], fun _ _ h1 _ => by simp [CtxT.get_empty] at h1⟩
   | .node val l r, .empty, h, v => by
-    have h1 := allNoneTree_sound (T := .node val l r) h v
+    have h1 := allNoneTree_sound (T := .node val l r) (by rw [allNoneTree_node]; exact h) v
     rw [h1]
-    exact ⟨by simp [CtxT.get], fun _ _ _ h2 => by simp [CtxT.get] at h2⟩
+    exact ⟨by simp [CtxT.get_empty], fun _ _ _ h2 => by simp [CtxT.get_empty] at h2⟩
   | .node v1 l1 r1, .node v2 l2 r2, h, v => by
     simp only [weakerEntriesTree, Bool.and_eq_true] at h
     obtain ⟨⟨hv, hl⟩, hr⟩ := h
-    unfold CtxT.get
+    simp only [CtxT.get_node]
     split
     · exact weakerOpt_sound hv
     · split
@@ -632,7 +633,7 @@ theorem joinCandTree_none_of_left : ∀ {Ta Tb : CtxT Entry} {v : Nat},
   | .node v1 l1 r1, .node v2 l2 r2, v, h0 => by
     unfold joinCandTree
     rw [CtxT.get_mkNode]
-    unfold CtxT.get at h0 ⊢
+    simp only [CtxT.get_node] at h0 ⊢
     split at h0
     · rename_i h1; subst h0; simp [h1]
     · rename_i h1
@@ -734,14 +735,14 @@ theorem joinAndCheckTree_sound : ∀ {Ta Tb TJ : CtxT Entry},
         obtain ⟨hra, hrb⟩ := joinAndCheckTree_sound hr
         refine ⟨fun v => ?_, fun v => ?_⟩
         · rw [CtxT.get_mkNode]
-          unfold CtxT.get
+          simp only [CtxT.get_node]
           split
           · exact hva
           · split
             · exact hla _
             · exact hra _
         · rw [CtxT.get_mkNode]
-          unfold CtxT.get
+          simp only [CtxT.get_node]
           split
           · exact hvb
           · split

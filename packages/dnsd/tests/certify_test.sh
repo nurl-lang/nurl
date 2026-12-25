@@ -7,7 +7,7 @@
 # bundle and the binary, and asks `nurl-cert panics` for the points where the
 # program can stop with an error. Needs the repository's toolchain
 # (./build.sh), build/nurl-cert, Lean, formal/ built, and python3. The
-# server's certificate takes about 14 GB of memory. OUT keeps the files.
+# server's certificate takes about 5 GB of memory. OUT keeps the files.
 set -euo pipefail
 PKG="$(CDPATH= cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(CDPATH= cd "$PKG/../.." && pwd)"
