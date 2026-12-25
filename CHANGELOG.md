@@ -10,6 +10,3088 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Unreleased changes are fragments in [`changes/unreleased/`](changes/unreleased/) until a release folds them in here (`tools/changelog.py`).
 
+## [0.106.0] — 2026-12-26
+
+### Added
+
+- **`nurl-cert` certifies a program that changes a part of a value through a function** (AGORA-1316 stage 5b). `( json_arr_push arr s )` on an `arr` looked up in a `Json` hands the function a borrow, not an owner. The term now says that such a parameter is lent and changed in place (A2's `Fn.thru`), where some call of the program needs it.
+  - `examples/jira_manager.nu` is accepted; it was refused. A program with no such call keeps its term and its bundle, byte for byte.
+  - Where the kernel builds such a term from the core IR (`Cert.elab`), it does so by `C.Elab.elabIRMarked`. A bundle without that proof keeps the translator's ledger row, as before.
+
+- **`tools/fuzz/typematrix.py`** (AGORA-1379) compiles every construct
+  with a value of every type in every one of its places, and requires a
+  verdict LLVM agrees with, an error with a position and no compiler
+  internals in it, and with `--cures` that the code the error says to
+  write mends the program. With `--run` it builds the programs with
+  AddressSanitizer and runs them. CI compiles a part of it for every
+  change, and the fuzz workflow all of it.
+
+- **`nurl_block_free`, a second release for `unsafe` code** (AGORA-1385): it
+  frees a block as `nurl_free` does and tells the optimiser that the block's
+  contents end with it. What was written last and never read may then be left
+  out, so memory that held a secret is still released with `nurl_free`, after
+  its wipe. `RawBlock` releases its memory this way.
+
+- **The toolchain comes with `nurl-cert`** (AGORA-1388). The release archives carry it and the proof's sources (`<prefix>/formal`), so `install.sh`, `install.ps1` and `nurl upgrade` deliver it, and `nurl --certify prog.nu` and `nurl verify prog.cert` work right after an install. Lean itself is not in the archive; where it is missing, `nurl-cert` says how to get it. On Windows, a `nurl-cert` that `nurlpkg install` once put in place is found before the toolchain's, and the installer of v0.105.0 and older leaves it there: delete `%USERPROFILE%\.nurl\bin\nurl-cert.exe` after upgrading from one of them.
+- **`nurl --certify` and `nurl verify` on Windows** (AGORA-1388). `nurl.bat` knew neither. A certificate of a program built with clang is bound to its binary there, too: the object no longer carries the time it was made.
+- **The Windows archive has `nurlfmt`** (AGORA-1388), as the others do.
+
+- **`slice_find_bytes`** (stdlib/core/slice.nu, AGORA-1413): the first
+  occurrence of one byte view in another at or past an offset.
+
+- **`stdlib/std/dict.nu`: `Dict[V]`, values under text keys in insertion
+  order** (AGORA-1416). The entries lie in one buffer. A lookup among fewer than
+  thirty-two compares the keys, one among more goes through hash chains kept in
+  the entries themselves, with no buckets beside them, under the process's
+  random key (`stdlib/std/hash_keyed.nu`). Where the operating system has no
+  randomness for a key, every lookup compares.
+- **`rand_try_bytes n`** (`stdlib/std/random.nu`) gives none where `rand_bytes`
+  panics, and **`hash_untrusted_ready`** (`stdlib/std/hash_keyed.nu`) says
+  whether the process has a hash key.
+
+- **`stdlib/std/hash_keyed.nu`**: `hash_untrusted`, `hash_untrusted_int`, `hash_untrusted_bytes` for map keys that somebody else chose: SipHash-1-3 under a key of the process, so nobody can pick keys that collide.
+
+- **`bigint_divrem`, `bigint_pow10` and `bigint_trailing_zero_bits`** in
+  `stdlib/std/bigint.nu`: quotient and remainder in one division, a power of ten,
+  and how often two divides a number (AGORA-1423).
+
+- **`btree_key_from`** (`stdlib/std/btree.nu`): the smallest key not below a given
+  one, where a walk over a range of keys starts (AGORA-1426).
+
+- **`nurl_rand_try`**, a runtime function that draws random bytes or answers 0
+  (AGORA-1426). `nurl_rand_fill` halts a unikernel that has no source of
+  randomness, a RISC-V guest with no virtio-rng for one; `rand_try_bytes` gives
+  none there now. A `Dict`, a zip archive and the TCP stack search on such a
+  machine instead of hashing.
+
+- `RegexScan` in ext/regex.nu (AGORA-1427): `regex_scan` / `regex_scan_caps`, `regex_first`, `regex_next`, `regex_next_from`, `regex_groups`. The matches of a text one after another, with groups if asked for, in time linear in the text, and text after text on one table. `regex_expand_into` appends an expanded template to a String.
+
+- **`pfile_open` reads past the page cache with `PFILE_READ_DIRECT`**
+  (AGORA-1429): O_DIRECT where the platform and the file system have it, an
+  ordinary read-only handle where not. Offset, length and address are
+  multiples of `PFILE_DIRECT_ALIGN`. Reading 12 GB in 1.1 MB ranges scattered
+  over a file larger than memory: 2.2 GB/s and 5.5 s of CPU through a
+  mapping with read-ahead hints, 2.5 GB/s and 1.6 s directly.
+- **`file_map_stat path` maps a file and says what it was** (std/mmap,
+  AGORA-1429): the `FileStat` is asked of the handle the bytes are mapped
+  from, so it is about them, whatever the path names a moment later.
+  `file_map` no longer waits for a writer when the path is a pipe.
+
+- **`NURL_SAN=thread ./nurl.sh prog.nu`** builds a program with ThreadSanitizer (AGORA-1449): generated code (`nurlc --sanitize-thread`), the C runtime, and fibers, each known to TSan as a thread of its own. CI runs the scheduler, channel, lock, netpoller and TLS tests under it (`tools/tsan_gate.sh`), the weekly fuzz run every test with threads.
+
+- An `inout` slice parameter can be given a slice it does not own whose elements own values (`= p q` with `[String`): it gets a copy, as an `inout` `Vec` does. It was refused.
+- A closure hands on a slice it captured to a `sink`, once, as it does a `String`. It was refused.
+
+- **`uc_is_upper` and `uc_is_lower`** (stdlib/std/unicat.nu, AGORA-1480): is a
+  codepoint an upper-case or title-case letter (general categories Lu, Lt), a
+  lower-case one (Ll)? Mistral's pre-tokenizer splits words by them.
+
+- **A result is a type argument** (AGORA-1517): `( Vec !String i )`,
+  `( HashMap i ?!i String )`, `( vec_new [!i i] )`. Its words were counted as
+  so many arguments, and the program was refused. A result whose value has no
+  copy (a type with a `% Drop` of its own) is no type argument yet: put it into
+  a struct, as the message says.
+
+- **`cuMemHostGetDevicePointer` in the CUDA stubs** (stdlib/cuda_stubs.c,
+  AGORA-1523): a program that uses the `gpu` package's page-locked buffers links
+  on a machine without CUDA.
+
+- **An arm over an integer may name a constant, and several values**
+  (AGORA-1540): `?? op { PING → … 1 | 2 | PONG → … _ → … }` with
+  `: i PING 9` at the top of a file.
+- **A constant may be computed from constants above it** (AGORA-1540):
+  `: i MB * KB KB`.
+
+- **`tools/fuzz/faults.sh`** runs the tests that use files, pipes and processes while the kernel gives its rare answers: a part of a read, a call a signal interrupted (AGORA-1555). CI runs it, the weekly run with every network test too. `tools/tests/test_signals_io.py` sends real signals, and `tools/check_restarted_calls.sh` keeps raw calls out of the library.
+
+- **`./build.sh --quick`** (AGORA-1558) links the compiler from parallel parts:
+  147 s for a build that takes 273 s on four cores. The compiler retires about
+  1 % more instructions, so one that is shipped or measured is built without it.
+
+- **`tools/fuzz/libdiff.py`** compares the library with other implementations, about 20,000 cases in CI and 700,000 a week (AGORA-1569).
+
+- **`tools/fuzz/handback.py`**: 30502 functions that hand a value back, in 53
+  ways, in a literal or under a name given others, of eight types, one of which
+  cannot be copied, each pushed into by its caller. Before this change more than
+  4,500 of the first 20,963 used freed memory, leaked, copied what they should
+  lend, or were refused.
+
+- **Baggage** (AGORA-1589): `stdlib/std/baggage.nu`, names and values that
+  belong to the running fiber like the current trace, and go along with a
+  request in W3C's `baggage` header. The HTTP servers let a caller's in and
+  `stdlib/ext/http_pure.nu` sends the current one, in a program that turned
+  that on (`baggage_propagate`; `packages/otel` does, as `OTEL_PROPAGATORS`
+  says). A stranger's header is read up to W3C's limits, 64 members and 8192
+  bytes, and what is malformed in it is left out.
+- **RPC calls are reported the same way as HTTP requests** (AGORA-1589):
+  `stdlib/ext/rpc_watch.nu` tells one listener or nobody, and
+  `stdlib/ext/rpc_telemetry.nu` makes spans and durations of it.
+  `packages/gRPC` tells.
+- `trace_propagate` (`stdlib/std/trace.nu`): whether traces go from service to
+  service at all.
+
+- **A value per fiber: `stdlib/std/fiber_local.nu`** (AGORA-1589). A
+  `( FiberLocal T )` is one name with a value of its own in every fiber, and in
+  every thread outside fibers. What a fiber or thread starts begins with a copy
+  of its value; `fiber_local_with` and `fiber_local_enter` put the old value
+  back on every way out, a panic included. It may be a global set at start, or
+  be made as it is first wanted (`fiber_local_once`). A
+  program that makes none runs the same instructions as before.
+- **W3C Trace Context: `stdlib/std/trace_context.nu`** (AGORA-1589). A
+  `SpanContext` holds the 128-bit trace id, the span id, the sampled and
+  random flags and the vendors' tracestate. `stdlib/ext/http_trace.nu` reads
+  it from HTTP headers and writes it to them. The W3C's own test suite passes
+  (`tools/w3c_trace_gate.sh`, 41 of 41, level 2 and strict).
+- **`rand_id64`** (`stdlib/std/random.nu`): a random 64-bit identifier from a
+  pool each thread draws from the operating system 1 KB at a time, so it costs
+  a few nanoseconds instead of a system call.
+
+- **HTTP requests have spans** (AGORA-1589), by OpenTelemetry's conventions:
+  every request a server answers (`stdlib/ext/http_server.nu`,
+  `http2_conn.nu`, `http3_conn.nu`) and every request
+  `stdlib/ext/http_pure.nu` sends. A caller's trace goes on, and goes along to
+  whoever is called. The router names the span after its route. The span of a
+  streamed response and of a WebSocket lasts as long as they do.
+  `packages/otel` turns it on; `( http_telemetry_on )` does for a program that
+  only hands traces on.
+- **A program without telemetry holds none of it** (AGORA-1761). The servers and
+  clients tell of their requests by `stdlib/ext/http_watch.nu` and
+  `http_watch_server.nu`, to one listener or to nobody: then a request pays a
+  few tests, and nothing more is compiled. `tools/check_plain_http.py` keeps it so.
+- **What runs at the end is held to what a thread's code is** (AGORA-1761):
+  `at_end` refuses a closure that captures what two threads may not have, for
+  after a signal it runs beside the others.
+- `stdlib/ext/http_telemetry.nu`: which headers are recorded, by name, and
+  whether a caller's trace is followed or only linked to. A query string, a
+  body and the values of `Authorization`, `Proxy-Authorization`, `Cookie` and
+  `Set-Cookie` are never recorded.
+- `trace_span_from`, `trace_span_nearest`, `trace_fill` and `trace_panicked`
+  (`stdlib/std/trace.nu`), for who writes such an instrumentation;
+  `tcp_is_tls` (`stdlib/std/net.nu`).
+
+- **Log records** (AGORA-1589): `stdlib/std/log_record.nu`, OpenTelemetry's
+  logs API: a severity, a text, typed attributes, an event's name, a time of
+  its own. In a program that exports its logs (`packages/otel`) each line of
+  `stdlib/std/log.nu` goes to the backend too, with the trace and the span it
+  was said in; what is written to standard error does not change.
+
+- **Metrics** (AGORA-1589): `stdlib/std/metric.nu`, OpenTelemetry's metrics
+  API. Counters, up-down counters, gauges, histograms, and instruments that ask
+  a callback. A library measures; the program decides where the numbers go. A
+  measurement takes no lock and allocates nothing: 28 instructions for a
+  counter, some 700 with two attributes to look up, 30 when they are bound
+  beforehand, and 9 while nobody collects.
+- `stdlib/std/metric_read.nu` and `metric_data.nu`, for who exports them
+  (`packages/otel`): cumulative or since the last time, explicit or exponential
+  buckets, a limit on series.
+- **`stdlib/ext/prometheus.nu`**: the same numbers for Prometheus to scrape, in
+  its text format or as OpenMetrics.
+- **HTTP servers and clients measure their requests**
+  (`stdlib/ext/http_measure.nu`): `http.server.request.duration` by method,
+  route, status, scheme and protocol, `http.client.request.duration` by method,
+  server, status, protocol and error, once `packages/otel` or `prometheus_start`
+  asks for it.
+- A global set at start may hold a `Metric`.
+
+- **Spans: OpenTelemetry's tracing API in the standard library** (AGORA-1589,
+  `stdlib/std/trace.nu`). `: TraceSpan s ( trace_span `load user` )` is a child of the
+  current span and ends with its scope, a `^`, a `\` and a panic included;
+  `trace_str`, `trace_int`, `trace_event`, `trace_link`, `trace_error` and
+  `trace_span_with` say more about it, and `trace_async_span` outlives the code that
+  started it. A library writes spans without choosing where they go. Without an
+  SDK (`packages/otel`) a span is one test: nothing is built, nothing is
+  allocated.
+- **`at_end`** (`stdlib/std/at_end.nu`): code that runs once, at the end of its
+  scope or of the program, whichever comes first: also when the program calls
+  exit, is ended by SIGTERM, SIGINT or SIGHUP, or by a panic nobody caught.
+  Several run one at a time, the newest first, and the program waits for them.
+- **`locked_try_take`** (`stdlib/std/thread.nu`): `locked_take` where nobody has
+  the value, and an answer at once where somebody does.
+- **`stdlib/std/otel_attrs.nu`**: attributes, a collection of named values kept as
+  the bytes OTLP sends, with limits on number, length and size.
+- **`stdlib/std/semconv.nu`**: names of OpenTelemetry's semantic conventions
+  1.46.0, generated from the conventions' own model.
+- `sys_pid` (`stdlib/std/sysinfo.nu`); `thread_ordinal`
+  (`stdlib/std/thread.nu`), a small number for the running thread;
+  `hp_conn_from_tcp`; `hp_conn_set_deadline` and `tls_set_deadline`, a time
+  after which no operation on a connection goes on; and `hp_stream_open_on_pieces`, a request whose
+  body lies in several places (`stdlib/ext/http_pure.nu`).
+
+- **`stdlib/std/front.nu`: a buffer one thread fills from the front while others read the finished part** (AGORA-1590). A pipeline's next stage can start on the first rows of a picture, or the first kilobytes of a block, while the rest is still being made; `Locked` and `RwLocked` give a value to one side at a time, and an `Arc` is frozen from the start.
+  - `front_new` takes a `Vec` and splits it into lanes that advance together. The one `FrontWriter` writes through `front_rest` and moves the mark on with `front_publish`. Any number of `Front` handles wait for units with `front_wait` and read them through a `FrontView`.
+  - No element is ever written while a reader can see it, and the compiler holds a program to that: a view the writer took ends at the next `front_publish`, and a `FrontView` is `% Frozen`.
+  - `front_new_in` gives the buffer back to a `FrontPool` with the last handle, so a loop that makes buffers of one size allocates only the first few.
+
+- **`stdlib/net/dnswire.nu`**: the DNS wire format (RFC 1035 §4) for clients and servers: bounds-checked reads and writes of the header and its fields, names with and without compression, and the numbers of the protocol. A read past the message is -1, never a panic; a compression pointer is followed only backwards. Its bodies use no raw memory, so a certificate reads them whole. `packages/dnsd` is built on it.
+
+- **`packages/RISC-V-emulator`: a RISC-V emulator in pure NURL**, published
+  as `riscv-emulator` (AGORA-1594). It runs static RV64I Linux programs and
+  is a library of machines with exact traps and instruction limits. Its
+  decoder, disassembler and interpreter are generated from one instruction
+  table.
+- Runtime: `nurl_vmem_discard(base, off, len)` gives the memory behind part
+  of a reservation back to the host; the range stays reserved and reads as
+  zeros.
+
+- **`packages/x64`: x86-64 machine code from pure NURL** (AGORA-1596), an
+  encoder for whoever generates code: each function appends one instruction
+  to a byte vector. `src/arena.nu` keeps executable pages that are never
+  writable where they run.
+
+- **`packages/RISC-V-emulator` 0.4.0 is a whole machine** (AGORA-1597):
+  `riscv-emulator -M virt -kernel FILE` takes QEMU's options and boots what
+  is built for its board, NURL's RV64 unikernel images among it. Machine,
+  supervisor and user mode, Sv39, interrupts, a serial port, virtio entropy
+  and network, a device tree and SBI 2.0, interpreted or as generated code.
+
+- **`stdlib/std/hostio.nu`: sockets and files by number** (AGORA-1615), for a server that is to have a certificate. UDP in batches with replies only, a TCP listener and its connections, files to read, poll, signals, running as another user, a random number. Every call is safe for every argument: a socket is a number the runtime checks. `nurl --certify` covers a program over it whole and names each call it uses as one assumption; nothing in the module opens a connection.
+- **Capability class `proc.user`** (AGORA-1615): a program that can change the user it runs as says so in its certificate.
+
+- **`nurl-cert` certifies a program with a module global set at start** (AGORA-1639). `: Mutex g ( mutex_new )` or `: ( Channel i ) g ( make )` alone made a whole program `unsupported`. The certificate covers the functions that make the globals, in the order they run, and `main` after them; two threads that share a global are covered by the race claim. What a global holds is never released, and the leak claim says so.
+
+- **`nurl-cert` certifies programs whose structs and closures hold library handles** (AGORA-1644): an `( Arc State )` or a `( HashMap String Entry )` over the program's own types, a handle whose `X_share` only shares what it holds, a closure that reads a `String` or a `Vec` of numbers its function borrows, and any view-free value captured or sent on a channel. 143 more programs of the repository's tests are certified, 6 lose a certificate that rested on a false premise (AGORA-1678), and `packages/template` and `packages/video` have a conditional certificate now. `nurlc --emit-core` marks such a library handle `o` on its `ty` line.
+
+- **`nurl-cert` covers code that calls the scalar instructions** (AGORA-1644): `nurl_ctz`, `nurl_bswap32`, the rotates, the wide products and the carries.
+
+- **`tcp_finish`** (`stdlib/std/net.nu`): says that no more bytes follow on a
+  connection and goes on reading, so a proxy can pass on the end of one
+  direction. `tcb_finish`, `tstack_finish` and `sock_finish`
+  (`stdlib/net/`) do the same in NURL's own TCP stack, where a close ends
+  both directions and answers later data with a reset; in the unikernel
+  `tcp_finish` is theirs (AGORA-1649).
+- **Runtime primitives for programs that make code or lay out an address
+  space** (x86-64 Linux; elsewhere they answer that they are not there):
+  `nurl_code_arena`, one memory mapped writable and executable at two
+  addresses; `nurl_vmem_shared`, `nurl_vmem_map` and `nurl_vmem_protect`,
+  memory shown at several addresses of a reservation; and
+  `nurl_guard_code_add_ctx`, a fault that tells its stub the instruction, the
+  address and whether it was a write (AGORA-1649).
+- **`tools/link_deps.sh`** links a package's path dependencies, theirs
+  included, into its `deps/`, for scripts that build it from the checkout
+  (AGORA-1649).
+
+- **`v128` lanes of 8 and 16 bits** (AGORA-1651): saturating and averaging bytes, 16-bit arithmetic, multiply-and-add, compares, packing with saturation, interleaving and shifts (`docs/spec.md` §4.1b) — what pictures, sound and quantised numbers are made of. Each is one instruction on SSE2.
+- **Vector registers from and to a view**: `slice_v128` and its kin in `stdlib/core/slice.nu` load and store sixteen, eight or four bytes for one bounds check, and `slice_v128x4…` four rows a stride apart for one.
+- `nurl_prefetch` and `slice_prefetch`: a hint to bring a cache line near. It reads nothing and is safe at any offset.
+
+- **`nurl_stack_left`, a runtime function: the bytes left on the stack the caller runs on** (AGORA-1654). It answers for the main thread, any other thread and a fiber, and 0 where the host cannot say. A program that runs generated code on its own stack (`packages/nwasm`) measures recursion against it.
+
+- **A TLS client on terms of its own** (AGORA-1679, AGORA-1655). `tcp_starttls_with` takes a `TlsClient`: roots from a PEM bundle in place of the system's (`tls_roots_pem`), the chain checked without the host name, a certificate and key for a server that asks for one (EC P-256, RSA, ML-DSA; TLS 1.3 and 1.2), the ALPN protocols to offer. `tcp_tls_peer_cert` gives the server's certificate, for channel binding. The identity type and its signing moved from `std/tls_server.nu` to the new `std/tls_ident.nu`.
+
+- **Unicode normalization: `std/uninorm.nu`** (AGORA-1691). `utf8_nfc`, `utf8_nfd`, `utf8_nfkc` and `utf8_nfkd` give a text in one of the four forms, or nothing when its bytes are not UTF-8; `uninorm_cps` does it over code points. Unicode 15.0.0. The tables are read in place, so a program that imports the module does nothing for them at its start.
+
+- **A pool that looks after what lies in it** (AGORA-1693). `pool_new_tended` takes a probe, run on a resource that was idle for longer than `PoolCare.probe_ms` before it is lent again, and a greatest age, `PoolCare.age_ms`. `pool_drain` closes a pool and waits for the lent resources to come back. Pools made with `pool_new` are as before.
+
+- **`nurl-cert` covers more ordinary code** (AGORA-1674, AGORA-1677, AGORA-1716): a number taken `inout` (`@ step inout i k → v { = k + k 1 }`), a push into a `Vec` that a struct's field holds and a number field handed back (`( vec_push [i] . s items x )`, `^ . s n`), and an element read out of such a `Vec` (`( vec_at [String] . t names k )`). A program with an `inout` number was refused; the other functions were assumed. 385 more functions of the repository's examples and packages are translated instead of assumed.
+
+- `hp_conn_reusable` and `hp_stream_unanswered` in ext/http_pure.nu, for a pool of HTTP/1.1 connections: whether a kept connection can carry another request, and whether one failed before a byte of its answer (AGORA-1643). `tls_try_read_into` in std/tls.nu reads what has come without waiting.
+
+- **`nurl-cert` proves code that reads an `Arc`'s payload** (AGORA-1738): `arc_new`, `arc_clone` and `arc_get` are part of the certificate's term, each with its refinement proved in `formal/B`. They were assumed, and so was every function that read a payload.
+
+- **`nurl-cert` covers a function that hands back a struct with a slice of its argument, or the slice itself** (AGORA-1758): a cursor over a `Vec`, a window of a buffer.
+
+- **`env_exe_path`, the file of the running program** (AGORA-1825), on Linux,
+  Windows, macOS and FreeBSD. `agora`, `anomaly`, `recon-kit` and `whisper`
+  read `/proc/self/exe`, which only Linux has: elsewhere the pages and weights
+  installed with them were not found.
+- **A program that uses SQLite builds on Windows** (AGORA-1793), and with it
+  the packages `agora`, `anomaly` and `registry` install. `stdlib/ext/sqlite.nu`
+  is linked against the SQLite that is part of Windows (`winsqlite3.dll`), by
+  the bundled zig and by clang; there is nothing to install.
+- **`nurl_code_open`, the way back from `nurl_code_seal`** (AGORA-1788): a page
+  of generated code is writable again and not executable. Where there are no
+  such pages it says so, as the other `nurl_code_*` functions do. `nwasm`
+  links on Windows with it.
+
+- **`path_name_within root p`** (`stdlib/std/path.nu`): the name of `p` from
+  `root` on, or none when `p` is not inside it.
+
+- **`tools/fuzz/ownmatrix.py`: who owns a value, against another compiler**
+  (AGORA-1829). Twelve million small safe functions over a value's type, how it is
+  reached, what it passes through, what takes it, what happens to its place
+  afterwards, the block it is in and the way out. CI runs 19,000 others of them for
+  each change of the compiler or the library, and fails when one is right with the
+  base commit's compiler and wrong with the change; `ownmatrix.yml` compares 60,000
+  with the last release each night.
+
+### Changed
+
+- **Formal: a `thru` parameter may take a borrow of the whole of an owner** (AGORA-1316 stage 4a, `formal/A2/THRU_PARAM_DESIGN.md`, "Stage 4").
+  - `ThruArgsOK` speaks of each argument's root (`argRootOf`): the argument itself, or the owner a borrow reaches by `.self`.
+  - The call substitutes the root for the parameter's region. The callee's slot holds the borrow, valid through the root.
+  - Two conditions are added: a `thru` parameter's type holds no closure (`thruOK`), and a `thru` callee changes something through a borrow (`ThruCallOK`).
+  - `A2/ThruAddWitness.lean`'s `call_ok2` types `( add b )`, `b` a borrow of `v`.
+- **Formal: a `thru` callee may pass its `thru` parameter on to a `thru` function** (AGORA-1316 stage 4a).
+  - Inside the callee, the argument's root is the parameter's region. The lift places it at the caller's owner (`callT_ren`, `T_held`).
+  - A `thru` callee calls through-changing code only in `thru` functions, and a `thru` call passes no views (`ThruCallOK`, `ThruOrReady`).
+  - `A2/ThruFwdWitness.lean`: `fwd` hands its `thru` parameter on to `add` (`fwd_ok`, `prog_ok`, `call_fwd`).
+- No program changes: the checker still refuses `thru` functions. The proof is complete, with no axiom added.
+
+- **Formal: a call may hand an owner to a `thru` parameter, and preservation holds for it** (AGORA-1316, `formal/A2/THRU_PARAM_DESIGN.md` stage 3b).
+  - `CallT` asks `ThruCallOK` in place of `fn.thruOn = []`. For a callee with `thru` parameters it asks `thruOK`, no call into through-changing code, no kept view (`keeps = []`), and `ThruArgsOK` for each argument.
+  - `ThruArgsOK` now says what the call ends of the argument: a `.drop` of it ends no live binding, no argument depends on it, and the call's kills of the other arguments and by name end it not. These conditions survive a closure call's cleaning (`ThruArgsOK.clean`) and lift where a call is placed (`callT_ren`).
+  - The call's proof: the body is typed in `sigCtxT` where the call places it (`CallH.typedT`). The invariant, `Keep` and `HeldZ` hold there (`CallH.invT`, `CallH.minvT`, `CallH.keepT`, `CallH.heldZT`).
+  - The call scopes a `thru` parameter's slot as a plain scope: `callIn` and D's `fnRun` wrap `Fn.wps`, the parameters with a `thru` one's `.rbind` made a `.scope`. The slot holds a borrow, so the run is the same.
+  - `thruOK` adds that a result lends no `thru` parameter. `FnOK`'s result and `inout` ends keep no view of a `thru` region (`isOutRegion`); for a function with no `thru` parameter this is `isRegionIdx`, as before. The checker (`C.A2Prog`) checks it.
+  - `RSetup.OK.T_ent` states its last clause as "a `.drop` of the root ends no live binding" (`canon_kill_T` reads it through `hits_of_drop`).
+  - `A2/CallThru.lean` is merged into `A2/Call.lean`.
+- No program changes: the checker's deciders still refuse a `thru` function, and the translator puts no parameter in `thru`. The proof is complete, with no axiom added.
+
+- **Formal: a call's setting substitutes each `thru` region by its argument** (AGORA-1316, `formal/A2/THRU_PARAM_DESIGN.md` stage 3b, second part).
+  - `callS`, the setting in which a call places its callee's body, is now the setting for a callee with `thru` parameters. Each `thru` region stands for its argument (`σ`), and the arguments are the roots the call changes (`T`). A `thru` parameter gets no borrowed-parameter view (`thruPe`).
+  - `callST` is `callS`.
+  - While no call reaches a `thru` parameter, `CallH.pe_eq`, `CallH.T_eq` and `CallH.σ_param` give the old form. `CallMem.callS_pe` takes `fn.thruOn = []`.
+  - `ThruCallOK` is what a call will ask of a callee with `thru` parameters: `thruOK`, no route-U call in its body, and `ThruArgsOK` for each argument.
+- Calls are unchanged: `CallT` still asks `fn.thruOn = []`. Nothing changes for any program. The proof is complete, with no axiom added.
+
+- **Formal: the callee's view with `thru` parameters, and a `thru` argument in the caller's frame** (AGORA-1316, `formal/A2/THRU_PARAM_DESIGN.md` stage 3b, first part).
+  - The callee's view `sigCtxT` is proved well formed (`sigCtxT_wf`, `sigCtxT_names`, `sigCtxT_freshOK`, `sigCtxT_noSelfDep`).
+  - It is the callee context that `callST` sets up, with each `thru` region standing for its argument (`CallH.sigT_abs`).
+  - A `thru` argument, in the frame the call places the body in, is live, allows `.drop`, and is reached by no live binding (`CallH.thru_ent`).
+- Two definitions no call reads yet gain a clause:
+  - **`ThruArgsOK`**, what the call rule will ask of a `thru` argument: the argument outlives what the call does to the other arguments and what the closures handed to it change.
+  - **`thruOK`**: the callee stores no view of a `thru` parameter into an `inout` one.
+- Calls are unchanged: `CallT` still asks `fn.thruOn = []`. Nothing changes for any program. The proof is complete, with no axiom added.
+
+- **Formal: the verified checker decides functions with `thru` parameters** (AGORA-1316 stage 5a, `formal/A2/THRU_PARAM_DESIGN.md`).
+  - `callB2` decides `ThruCallOK` (`thruCallB`, `thruArgsB`), with soundness proofs.
+  - `thruOKRB` decides a change through a `thru` region.
+  - `fnOK2B` checks a `thru` function's body in its view `sigCtxT`.
+  - `C/ThruWitness.lean`: the kernel accepts the stage-3/4 witnesses' programs and calls, and refuses a part handed over beside a second live view.
+  - The kernel's check of a program with no `thru` function costs what it did (`find`'s certificate verdict: −0.009% instructions).
+- No program changes yet: the translator puts no parameter in `thru` (stage 5b).
+
+- **Formal: the lift of a callee that changes a caller's owner through a `thru` parameter** (AGORA-1316, `formal/A2/THRU_PARAM_DESIGN.md` stage 3a). A call is proved by placing the callee's body where the call is (`RSetup.StmtT.ren`). That placing now covers a body that changes, through the region of a `thru` parameter, the owner the caller handed it. The region stands for that owner (`callST`), and the caller's change of it ends no more than the callee's change through the region (`canon_kill_T`). Three definitions changed:
+  - **`Entry.rvec`.** It counts a region as a `Vec` only when it is of `.int`, as every ordinary region is. A `thru` region of a struct or enum type counted as a `Vec`, so a change through its `.inner` counted as a change inside elements and spared views that the change ends. No program reached it: no function has a `thru` parameter yet.
+  - **`ThruCanDo`'s `thru` case.** It leaves out a change inside one element that spares the others (`.dropInAt`), which the caller cannot tell apart from a change inside every element.
+  - **`RSetup.liftE`.** It takes no fresh-borrow shortcut for a region binding.
+- Calls are unchanged: `CallT` still asks `fn.thruOn = []`, and the checker still refuses a `thru` function. Nothing changes for any program.
+- The proof is complete, with no axiom added. The crown theorems are unchanged. `RSetup.StmtT.ren` no longer asks that no root be changed. `callT_ren` takes `S.R = [] ∧ S.T = []` for an inner call of a through-changing function, as `ThruOrReady` now gives.
+
+- **Formal groundwork for a lent parameter its callee changes in place** (AGORA-1316, `formal/A2/THRU_PARAM_DESIGN.md` stages 1 and 2). NURL's plain handle parameter may be changed by its callee: a push into a `Vec` parameter, or into a struct parameter's `Vec` field. A2 has no parameter form for it, so a caller that hands such a parameter a part lent out of an owner is refused (jira_manager, and since AGORA-1434 smtp_send and ws_deflate_echo). A function now records the lent parameters it changes through (`Fn.thru`). The callee sees each one as a borrow of its region, an entry of the parameter's own type (`sigCtxT`), and a change through a borrow may land on such a region up to `.drop` (`ThruCanDo`). `RegionSpared` now states what its users need: a change at a region ends none of its handles. No call reaches a `thru` parameter yet: `CallT`, `DtorOK`, `Implements` and A3's library signatures ask `thruOn = []`, and the checker refuses a function with one. Nothing changes for any program. The proof is complete, with no axiom added. The crown theorems (`memory_safe`, `no_leak_end`, `no_leak_panic`, the certificates' claims) are unchanged; helper lemmas that build a call's typing gained the premise `thruOn = []` (for example `callT_recv`, `StmtT.callc_recv`, `open_pkg`), as no call may reach a `thru` parameter yet.
+
+- **Formal: a part lent out of a root may be handed to a part parameter** (AGORA-1316 stage 4b, `formal/A2/THRU_PARAM_DESIGN.md`, "Stage 4").
+  - New `Fn.thruPart ⊆ thruOn`: the `thru` parameters that may take a part-lend (`argKindOf ≠ .self`), as jira's `json_arr_push` takes the result of `json_obj_get`.
+  - At a part parameter, the call ends what the change at the argument's root ends. That is the part-lend itself, or a `thru` parameter handed on; an owner handed whole stays live.
+  - The frame condition takes the change at a `thru` region at its coarsest (`thruEff`). A part callee calls through-changing code only in all-part functions.
+  - A change through a `thru` parameter ends every other dependency on its region (`thruEff`, restored from step 1 of github#3266).
+  - `A2/ThruPartWitness.lean` types `put` and `( put arr )`, with `arr` a part of `t`: `arr` is dead after the call, and a second live view of `t`'s elements is refused.
+- **Formal: a call's setting substitutes a dependency of any kind for a `thru` region** (`σ q = [⟨root, kind.coarse⟩]`). The lift's lemmas take the caller's effect at the composed kind.
+- **Breaking (formal only):**
+  - The checker's `fnBeq` also compares `thruPart`.
+  - `ThruArgsOK` has two more components. An owner root holds no view and is no integer (`ThruRootDo`).
+  - `CallA` carries `thruRb`.
+  - Migrated in-repo: every `CallA`/`CallH` construction, every witness, `C/Complete.lean` (`SameSig.thruPart`).
+- No program changes: the checker still refuses `thru` functions, and the translator sets no `thruPart`. The proof is complete, with no axiom added.
+
+- **Formal: a part looked up by a text borrows only the value it is part of** (AGORA-1316 stage 4c, `formal/A2/THRU_PARAM_DESIGN.md`).
+  - `( json_obj_get t name )` borrows `t`. The `String` behind `name` may change while the result lives, as nurlc allows.
+  - A callee whose borrowed, view-free result does reach a text parameter must say so in its summary (`lends`, `rholds`). `FnOK` and the checker (`resEndB`) refuse it otherwise.
+- **Formal: a call that changes a value through a borrow ends the stale borrows of it** (`C.A2Call`, `preThruT`). The checker refused the call while any such borrow lived. It now refuses the use of one after the call, as nurlc does.
+- The checker looks a call's callee up once, not twice (`callB2At`), so the verdict costs no more than before (`csv_demo`: −0.2% instructions).
+- `C/ThruWitness.lean`: `put_old`, `put_old_used`, `get_put`, `get_text_free` and `get_t_held`, each checked by the kernel.
+- No program changes yet: the translator puts no parameter in `thru` (stage 5b). The proof is complete, with no axiom added.
+
+- **Formal: a call that changes a value through a borrow may pass a text beside it** (AGORA-1316 stage 4c, `formal/A2/THRU_PARAM_DESIGN.md`).
+  - `( add_unique arr name )` passes the text `name` beside the value `arr` it changes. `ThruCallOK` asked that such a call passes no views. It now asks that views go to parameters whose types hold them (`argMemF`). As before, no other argument may reach the value the call changes (`ThruArgsOK`).
+  - The callee changes nothing through those views: in a function with a `thru` parameter, every ordinary region (of a parameter that is no `thru` one) is sealed (`regionS`), and a body that changes elements through one is refused.
+  - A closure's interface that changes elements through a borrow has no `thru` parameter (`Implements`).
+- `C/ThruWitness.lean`: `name_prog`, `name_views`, `name_self`, `sealed` and `sealed_read`, each checked by the kernel.
+- With its parameters marked by hand, as the translator will mark them (stage 5b), every function of `jira_manager`'s term is accepted. No program changes yet: the translator puts no parameter in `thru`. The proof is complete, with no axiom added.
+
+- **Formal: a witness that a call may hand an owner to a `thru` parameter** (AGORA-1316, `formal/A2/THRU_PARAM_DESIGN.md` stage 3b, the last part).
+  - `A2/ThruAddWitness.lean`: `@ add ( Vec i ) a → i { ( vec_push [i] a 7 ) ^ 0 }`, its parameter `thru`, is well typed (`add_ok`, `prog_ok`). The push through `a` lands at `a`'s region, of `a`'s owning type (`StmtT.editB`, `ThruCanDo`'s `thru` case).
+  - `( add v )`, `v` a live owned `Vec`, meets `CallT` (`call_ok`, with `ThruCallOK`: `add_thruOK`, `thruArgs_ok`).
+- The design doc records the plan for stage 4, a borrowed argument at a `thru` parameter: a borrow of a whole owner is substituted exactly, and a part-lend gets a precise lift.
+- No program changes. The proof is complete, with no axiom added.
+
+- **The documentation is corrected against the compiler** (AGORA-1373,
+  AGORA-1375). The claims of `docs/spec.md`, `docs/MEMORY.md` and
+  `docs/LIMITATIONS.md` were tried with some 2,200 programs. The README shows a first package, with a dependency and a
+  test. `packages/README.md` lists every package. CI compiles the examples of
+  every page of the site.
+
+- **Breaking: `. xs 0` and `. xs 1` on a slice read the element**
+  (AGORA-1379), checked against the length, as `. xs k` and the store
+  `= . xs 1 v` do. They read the data pointer and the length.
+  Migration: `. xs 0` becomes `. xs ptr`, `. xs 1` becomes `. xs length`.
+  **On a slice of integers no message points to it**: `: i n . xs 1` on a
+  `[i` compiles as before, and `n` is the second element now, not the
+  length. Search for `. xs 1`.
+- **Breaking: a member read by number is for tuples of the language**
+  (AGORA-1379): `. o 0` and `. o 1` of an option or a result stay. On a
+  struct, a closure, an enum or a trait object it is refused.
+  Migration: name the field, `. p x`; read an element of a `( Slice T )`
+  with `( slice_at [T] xs 0 )`; match the enum, `?? e { … }`, or
+  read its tag with `# i e`; call the closure and the trait's methods.
+- **Breaking: a pointer is compared with a pointer or with the literal
+  `0`** (AGORA-1379). `== p n` with any other number is refused.
+  Migration: `== # i p n`.
+- **A default value is checked where it is written** (AGORA-1379):
+  `@ g f x = 1` is refused at the declaration, with the literal to write
+  (`f x = 1.0`), also when no call leaves the argument out.
+- **Every type error says what to write** (AGORA-1379), in one form, at
+  the value: "argument 2 ('b') to 'take' is 'f', and the parameter is
+  'i'. Write '# i x' (it truncates toward zero)." The code uses the
+  value's own text, names the import it needs, and compiles where the
+  value stands. Bindings, assignments, stores, arguments, literals,
+  payloads, returns, casts and globals say it the same way.
+
+- **A `?` statement whose block runs on needs its second block**
+  (AGORA-1380). Without one, the statement on the next line was its else
+  branch, and ran only where the condition was false:
+
+  ```nurl
+  ? > x 3 { ( nurl_println_int 1 ) }
+  ( nurl_println_int 2 )      // ran only for x <= 3
+  ```
+
+  Migration: write `{}` behind the block. A chain of tests starts each one
+  on the line of the `}` before it, `} ? cond { … } { … }`. The error says
+  which of the two a place needs. A block that returns, breaks or continues
+  needs no second one, and an else branch on the line of the `}` is taken as
+  before.
+- **A value that nothing takes is an error** (AGORA-1380): a name, an
+  operator's result, a cast or a field read as a statement of its own, and
+  whatever stands behind the value that a `^` returns, on its line. It was
+  a warning, and the program did without it.
+  Migration: bind the value, return it, or take it out. The exclusive or is
+  `^^ a b`; `^ a b` returned `a`.
+- **A binding whose value never comes is an error** (AGORA-1380):
+  `: i y { ^ 5 }` returns from the function, and so did `: i a` with no value
+  and a `^ 0` on the next line. A block that breaks, continues or stops the
+  program is the same.
+  Migration: a block's value is its last expression, without a `^`.
+- **Every field has a name** (AGORA-1380). `: P { i x i }` took the second
+  `i` for a field that nothing could read. Migration: name it.
+- **`v` is no type of a value** (AGORA-1380): not of a binding, a field, a
+  parameter, a payload or an element. LLVM refused the module. A function
+  that returns nothing is `→ v` as before, and a generic one may be asked for
+  it, `( fail [v] … )`, where the type is of its result only.
+- **A `_` arm binds nothing** (AGORA-1380): `_ x → …` read `x` out of a
+  variant nobody had named. Migration: `_ → …`, or name the variant.
+- **A name at file scope is one thing** (AGORA-1380): a function, a global or
+  an enum's variant. Two of them with one name were one symbol for LLVM.
+  Migration: rename one.
+- **A line written as another language writes it is answered in NURL**
+  (AGORA-1380). Where an error stops the compile, nurlc reads the line once
+  more as C, Rust, Go, Python and JavaScript write one, and says what the
+  same code is in NURL, with the reader's own names: `Write '== a 3' for
+  'a == 3'`, `Write '@ add i a i b → i {' for 'fn add(a: i64, b: i64) ->
+  i64 {'`. It knows operators between their operands, calls, indexes,
+  fields and methods, bindings and assignments with `=`, `+=` and `++`,
+  `if`, `else if`, `while`, `for`, `match`, `return`, lambdas, slice
+  literals, functions, structs, enums, comments, type names and printing.
+  The parser's own message named what it met further on. A compile without
+  an error does none of this.
+- **An error about brackets is at the bracket** (AGORA-1380): the `{` that
+  is never closed, the `(` still open where the next statement starts, the
+  `}` that closes a function too early. They were reported where the parser
+  gave up, often in the next function.
+- **A name that does not change** is reported with the binding to write:
+  `Write ': ~ i n' for ': i n' on line 2.`
+- **A call with the wrong number of arguments** shows how the function is
+  called: `'add' takes 2 arguments, '( add i i )', and this call has 1.`
+- **An operator too few is answered with the whole line** (AGORA-1380).
+  `^ | == n 0 == n 1 == n 6` returns after two tests. The error names the
+  value, what is left over behind it, and the line to write: `Write '^ | |
+  == n 0 == n 1 == n 6' for '^ | == n 0 == n 1 == n 6'`. The same for a binding, an assignment, a condition, an
+  argument and the last value of a block. It pointed at the statement
+  after, or asked whether an exclusive or was meant.
+- **A type called as a function, and a name before its type** (AGORA-1380):
+  `Write '@ P { 1 2 }' for '( P 1 2 )'`, `Write '@ !i s { T x }' for
+  '( Ok x )'`, `Write 'i x' for 'x i'`, `Write ': s x `text`' …` for the
+  binding `: s `text``, which has no name. A struct, an enum, a trait's
+  method and a parameter list with commas or colons get the whole line.
+- **A closure's parameter and result types are looked up** (AGORA-1380): an
+  unknown one reached LLVM.
+- **Every declaration reports its own quote.** A `"` stopped the compile at
+  the first one of the file.
+
+- **Playground: a build's log is `build_log`, and what the toolchain printed is `build_stdout`** (AGORA-1399, breaking). Every build answer (`/build`, `/build_wasm`, `/build_windows`, `/build_macos`, `/build_target`, `/build_unikernel` and the MCP tools over them) named them `stderr` and `stdout`, and a client took `stdout: null` for a program that printed nothing. The program's own output is under `run` or `boot_result`, as before. *Migration:* read `build_log` where you read a build answer's top-level `stderr`, and `build_stdout` for its `stdout`.
+- **Playground: `run: true` on a server that runs no programs is an error** (AGORA-1399, breaking): 403 from `POST /build`, `isError` over MCP, and nothing is built. It built the program and answered `status: ok`, the refusal inside. `nurl_build_native` offers `run` only where it works. *Migration:* leave `run` out for a build alone, or set `NURL_ALLOW_RUN=1` on a server of your own.
+
+- **`<`, `>`, `<=` and `>=` of two texts (`s`) are errors** (AGORA-1402):
+  they compared where the texts lie in memory. The error gives the line,
+  `Write '< ( nurl_str_cmp a b ) 0'`. Two typed pointers are ordered as
+  before. Migration: compare with `nurl_str_cmp`; for the addresses,
+  `< # i a # i b`.
+
+- **The formal proof covers a slice whose elements hold views, one level deep** (AGORA-1408; `formal/A2/`). A slice of raw strings, or of structs or enums holding raw text, or of `lent` closures, is now an A2 type. Before, A2 typed only slices of element types that hold no views, so a view of a `Vec` of strings, and an element read from such a slice, were outside the calculus.
+  - What a slice's elements view is held through what the slice holds. `ValOK.view` carries `ElemViews`: where the element type holds views, a dependency of the slice's path lands the buffer it views, and the views that buffer stores are valid through what the slice holds. `HKeep` keeps such a buffer landed, its elements reordered perhaps (`vec_sort`); a change of the elements ends the slices first, as before.
+  - One level: a slice of slices of strings is still refused. `Ty.viewsFlat` says a type stores only views of elements that hold none. `Ty.ok` asks it of a slice's element type and of every part of a container (`Vec`, struct, enum, `Arc`), so a slice whose elements hold views is a binding's own type, never part of another value. Every type A2 typed before is flat, so no program is refused that was accepted before. A closure's environment is flat (`Cross.Fits`), and a slice's element type holds no closure that captures by name.
+  - `RhsT.view` (a view of a `Vec`) now asks only that the elements hold no closure that captures by name, where it asked that they hold no views. A struct or enum literal asks that a field is no slice of view-holding elements (`Ty.sliceFlat`), and so does `KeepZ.slice`'s kept view and `letki`'s other variant. The executable checker decides each (`C/A2Data.lean`, `C/A2Pack.lean`, `C/A2Rhs.lean`).
+  - `MInv.pkgFree` names the views a slice's buffer stores (`PkgNames`, AGORA-901), and `PkgKeep.of_edit` keeps them through an owner's change: a rewritten node keeps its buffer, or its buffer is fresh, or the change ends every view of the owner (`MInv.viewer`, `MInv.root_viewer`).
+  - The certificate pipeline (`C.Elab`, `nurl-cert`'s translator) still translates only slices of numbers; translating slices of raw text is a follow-up.
+
+- **Breaking: a JSON object is a `( Dict Json )`** (AGORA-1416), where it was a
+  `( Vec Json )` of keys and values in turn. Code that matches `JObj v`
+  walks it with `dict_len [Json] v`, `dict_key_at [Json] v k` (a `String`) and
+  `dict_val_at [Json] v k`; `json_obj` takes a Dict
+  (`dict_new`, `dict_set`, or `dict_from_entries` for a Vec of entries).
+  Migration, with `stdlib/std/dict.nu` imported: where a program pushed a key
+  and a value into a Vec, `( dict_set [Json] d key val )`; where it read
+  `( vec_at [Json] v * k 2 )` and the one after it, `dict_key_at` and
+  `dict_val_at` with `k`.
+  The functions that take a `Json` are the same.
+- **The name of a JSON object's member is all of its bytes** (AGORA-1416,
+  AGORA-1569). `json_obj_get`, `json_obj_has` and `json_obj_set` took a member
+  `a\u0000b` for `a`, so `{"a\u0000b":1,"a":2}` answered 1 for `a` and a set
+  changed the wrong pair, and a copy had the name cut. `dict_get_bytes` finds a
+  name that no `s` can spell. `json_eq` compares strings whole, where it stopped
+  at a zero byte.
+
+- **ext/csv: a row under its columns' names is a `( Dict String )`** (AGORA-1420, breaking). `csv_dict_reader_next` gave a `( HashMap s String )`, hashed without a key, so a file could be written whose columns all share one hash, and its keys were views of the reader's header, good only as long as the reader. The row owns its names now, keeps the header's order, and `csv_dict_writer_writerow` takes one. *Migration:* `( dict_get [String] row name )` in place of `map_get` with its two closures; `dict_new` and `dict_set` to make a row; import `stdlib/std/dict.nu`.
+
+- **Breaking: `pkmsg_decode` and `rz_record_decode` give an option** (AGORA-1421): `?PkMsg` and `?PeerRecord`, none for bytes that are no whole message or record. Unwrap with `?? … { T m → … F → … }`.
+- **Breaking: `ResolveErr` has a new variant, `ResolveTooHard`** (AGORA-1421). A `??` that names every variant is refused without it. Migration: add the variant, or a `_ → …`.
+
+- **An `OrSet` keeps no tombstones** (AGORA-1426). It holds the tags of the
+  elements it has and the highest one it has seen of each replica, so its state is
+  as large as the set and not as its history. `orset_adds` and `orset_tombs` are
+  gone: `orset_tags` with `orset_seen` is the state, and `orset_elems` lists the
+  elements. A replica that lost its state must take a new id.
+- **The bytes that `dist/replicator.nu` sends have changed** (AGORA-1426): counts
+  are 32 bits, and a set travels without tombstones. Nodes of an older version
+  and of this one do not read each other's counters and sets. Counts were 16 bits,
+  and a state with more than 65 535 entries was cut without a word.
+- **`pncounter_decode`, `lww_decode` and `orset_decode` answer an option**
+  (AGORA-1426), none for bytes that are cut short, overlong or out of order, which
+  were read as zeros. `pncounter_merge_bytes` and `orset_merge_bytes` answer
+  whether they merged. `pncounter_inc_ids` and its three siblings are
+  `pncounter_incs` and `pncounter_decs`.
+- **`ring_owners` gives the pubkeys of the owners** (AGORA-1426), where it gave raw
+  pointers into the ring; `ring_owner`, which gave one, is gone. Use
+  `ring_owner_pk`, `ring_is_owner` or `ring_owner_count`. A member added
+  twice is placed anew, where it had its points twice.
+
+- **A payload with no copy, picked by name, is not taken through the pick**
+  (AGORA-1439). `?? ? c a b { T v → ( eat v ) F _ → {} }`, with `a` and `b`
+  results of a type that has a `% Drop` and no copy, compiled and released the
+  payload twice; it is an error now.
+  Migration: name what is picked and match the name,
+  `: !Res i p ? c a b  ?? p { T v → ( eat v ) F _ → {} }`.
+- **An error about a borrowed value that has no copy names who keeps it**:
+  "It stays with 'h.o', which still owns it: read it there, …".
+
+- **An option field whose payload cannot be copied is refused where a plain
+  field of that type is** (AGORA-1446): read into a literal or stored into
+  another field, and `^ . ( mk ) 1` of a call's result. Both sides held the
+  value, or no one did. Bind it first: `: H x . ( mk ) 1  ^ x`.
+
+- **A binding selected by a join at the end of an arm is moved, as by the
+  join alone** (AGORA-1451). After `: String keep ? c { : String z ( mk )
+  ? d z x } y`, a use of `x` is refused: `keep` holds its value where `d`
+  does not hold, and `x` handed on or changed there was a use after free.
+  Migration: read `x` before the binding, or give the arm a copy,
+  `( mem_dup x )`.
+
+- **What has no copy is refused inside an option or a result too**
+  (AGORA-1465). A result field whose payload or error has a `% Drop`, handed
+  to a `sink`, is refused as an option field is, and so is `( eat ? c a b )`
+  over two such options: both sides released the value. Match the value and
+  hand the payload over, or move the whole struct.
+- **A result field follows the rules of an option field** (AGORA-1465). A
+  result counted as owning nothing, so a store into a copy of a struct
+  (`: ~ Q b c  : !String E v . b o  = . b o new`) was accepted where the same
+  store into a `String` or an option field is refused: `c` goes on to release
+  the value `v` took over.
+- **A borrowed value that has no copy is not stored or captured away**
+  (AGORA-1465, AGORA-1492). `@ f H a → i { … = . y f a … }` stored the
+  caller's value into a local, and `: H x . r h  : ( @ i ) g \ → i { ^ ( eat
+  x ) }` handed on what `r` still held: both released one value twice, and
+  both are refused now, as `@ B { a 1 }` and `( eat x )` were. Take the
+  parameter as a `sink`, or hand over the owner itself.
+- **A payload read by position under a `: ~` name is lent** (AGORA-1496).
+  `: ~ H x . o 1`, H with no copy, can be read and given fields, but not
+  handed on: `o` still owns the payload, and both released it. Read it under
+  a plain name (`: H x . o 1`), or match `o`. Given a value of its own on
+  every path, `x` hands that one on.
+- **A name that may be either of two payloads given a field can be read, not
+  kept** (AGORA-1496). `: ~ H u y  ? c { = u z } {}`, `y` and `z` each given a
+  field: a callee that keeps `u` is refused, as which field goes along is known
+  only at run time; it was released twice. Hand `y` and `z` over in the arms of
+  the condition instead.
+
+- **Of several bindings of one field, the first that may hold its value takes
+  it over** (AGORA-1472). `: ~ String a ? p ( mk ) . b h  : ~ String z . b h
+  = . b h new`: `z` reads `a` from there on, so a use of `z` after `a` is
+  given another value, or `z` handed to a `sink`, is refused. Migration: give
+  `z` a copy, `( mem_dup . b h )`.
+
+- **An owner whose value went along with another name is moved** (AGORA-1488,
+  AGORA-1580). After `: String e ? c m ( mk )  ( eat e )`, after
+  `= z ? c m ( mk )` with `z` of an outer block, and after `= z k` with `k` a
+  cursor over `m`, a use of `m` is refused until it is given another value; so
+  is a use of `e` or `k`. Migration: read `m` before, or hand on a copy,
+  `( eat ( mem_dup e ) )`. No program in this repository needed it.
+- A binding of a join that borrows, on some runs, a value with no copy (a type
+  with a `% Drop`) is not handed on: `: ~ H e ? c m ( mk )  ( eat e )`, or
+  `: H e ? c ( id m ) ( mk )  ( eat e )`, or `: H e ? c . s a . s b  = . s a
+  new  ( eat e )`. Migration: bind it with `:` where the arm names the owner,
+  or let both arms make a value. Nor is `: H e ? c p ( mk )`, `p` a parameter
+  the function only reads, stored or kept: declare `p` a `sink`.
+
+- **The error for a view of a value made in the argument shows the code
+  that mends it** (AGORA-1498): "argument 1 to 'slice_of_str' is made in
+  the call and released with it, and the result, which views it, is used
+  after that. Bind the argument first: ': s t ( mk )', then pass 't'."
+  It points at the argument, not at the start of the statement.
+
+- **BREAKING: a payload read by its number panics where it is not there** (AGORA-1501). `. o 1` of an option that is `F`, `. r 1` of a result that holds an error and `. r 2` of one that holds none gave zeros. Of most types those are no value: safe code called a closure at address 0, pushed into a `Vec` with no buffer, or ran a `% Drop` destructor on a value nobody made. The read is checked now, as a slice index is: `a value read out of an option that holds none at f.nu:7:14 (a '??' match handles both sides)`. Numbers, options, slices and structs of those are read as before, unchecked. Migration: match with `??`, or ask the tag (`? . o 0 { … . o 1 … } {}`) before the read.
+
+- **"is used after it was moved" no longer advises a copy of a type that
+  has none** (AGORA-1507): for a type with a `% Drop` and no clone it says
+  so, and names what works.
+
+- **BREAKING: a slice `[T` is an owner, as a `( Vec T )` is** (AGORA-1512, AGORA-1204, AGORA-1509, AGORA-1428, AGORA-1818, AGORA-1557, AGORA-1659, AGORA-1724). It was tracked in lists of its own beside every other owner, and what a rule said of a `Vec` held for a slice in some places only. There is one rule now: it moves, is lent, is copied and is released as a `Vec` is, in a binding, a field, an option, a slice of slices or a closure. What changes for a program that was right:
+  - A `?` or `??` over a slice's name, bound with `:`, moves it, as it does any owner: `: [i x ? c a ( mk )` and then `a` is refused. Migration: `? c ( mem_dup a ) ( mk )`, or read `a` first.
+  - In `unsafe` code a slice made of an address and a length, `@ [T { p n }`, owns the buffer. Migration: delete the `( nurl_free # s . xs ptr )` that released it by hand; the compiler names the line.
+
+- **`docs/LIMITATIONS.md` lists every soundness hole known open** (AGORA-1514). It named one. Each entry says how to stay clear of the hole. A program stands beside each note (`tools/fuzz/holes/open/t<N>.nu`), and CI runs them (`tools/fuzz/holes/open_check.sh`): a change that closes a hole and leaves it listed fails.
+
+- **A `sink` takes a join or a block directly** (AGORA-1518).
+  `( eat ? c a ( mk ) )`, `( eat { : H l ( mk ) l } )` and `@ G { ? c a b 1 }`
+  were refused for a value with no copy; they compile, and the owner an arm names
+  is moved on that path. An element of a slice literal, `[H | ? c a b ]`, takes
+  them as well.
+
+- **A caller may go on with a binding an `inout` callee handed on and gave
+  a new value** (AGORA-1525), also where its type is an option, a result
+  or a slice: it was refused as moved. Where the callee gave it none, the
+  message names the callee.
+
+- **`nurl-cert` certifies a program that hands one part of a value to several functions that change it** (AGORA-1528). A match's payload, a field or an element may be handed on again after the call, as the language allows; before, the model ended it at the first call.
+  - `examples/smtp_send.nu` is accepted; it was refused.
+  - A view into the part that is read after such a call is still refused.
+  - The term of a program with such functions lends an owner before it hands it to one, in a binding of its own. Any other program keeps its term and its bundle, byte for byte.
+
+- **A number that an earlier arm takes is an error in a later one**
+  (AGORA-1540): that arm was never taken. Migration: remove it.
+- **A constant that has no value in its type is an error** (AGORA-1540).
+  `/ 4 0` was 0, `* 99999999999 99999999999` wrapped, `<< 1 64` was whatever
+  the machine gives, and `: u C * 100 100` was 16. Migration: write a value
+  the type holds, or declare a wider type.
+
+- **A number that its type does not hold is an error** (AGORA-1546).
+  `: u x 300` was 44, `: i8 x 200` was -56 and `: i x 99999999999999999999`
+  was 7766279631452241919, without a word. A literal in a binding, an
+  assignment, a field, an element, a payload, an argument or a global has
+  to be a value of the type it goes into, and the message gives the range
+  and a cure. A decimal number past the largest `i` is a `u64`.
+  Migration: write a number in the range, give the binding a wider type, or
+  cut it on purpose, `# u 300`. The bits of a signed type may be written in
+  hexadecimal: `: i8 x 0xFF`.
+- **An integer kept in a `b` is whether it is not 0** (AGORA-1546), as a
+  condition reads it. It was the low bit: `: b found n` with `n` 2 was `F`,
+  and so was `# b n`. The literals 0 and 1 are flags; any other is an error.
+- **Numbers written as in another language are errors that name the
+  number** (AGORA-1546): `1_000`, `10u8`, `1.5f`, `1e3`, `1.`, `.5`,
+  `-0x10`, `0o17`, `0644`. `1e3` was read as 1 and a name `e3`.
+- **`p.x`, `xs.0` and `t.len()` are answered with the NURL form**
+  (AGORA-1546): `. p x`, `. xs 0`, and how a function is called.
+- **`nurlfmt` leaves such a word whole** (AGORA-1546): `1_000` and `p.x`
+  came out as `1 _000` and `p . x`, which is another mistake.
+- **A number after `^` is one of the declared type where that type holds
+  it** (AGORA-1546): `@ f → u { ^ 5 }` compiles; it asked for `# u 5`.
+
+- **A function named like a method or an instance nurlc writes is an error**
+  (AGORA-1552), and so is one whose name begins with `drop__`. `% Say B` is
+  written as `say__B` and `( same [i] x )` as `same__i64`: a function of the
+  program with such a name was called in its place, without a word, and with
+  `drop__B` the `B` was never dropped. Migration: rename the function, as the
+  message says (`drop_B`).
+- **A function named after one of the runtime's or of the C library's that
+  every program has must have its signature** (AGORA-1552), as one named
+  after a C function the library declares already did: it takes that
+  function's place for the library too. `@ access i x → i` was reported as a
+  wrong argument inside the standard library. Migration: rename it
+  (`my_access`).
+
+- **A signal no longer ends a read that waits** (AGORA-1555). A program with a handler for SIGINT that sat in `nurl_read_line` came back at Ctrl-C and could dispatch the signal; it waits on now until input comes. Migration: poll `signal_pipe_fd` beside standard input, or watch `signal_pending` from another thread (`stdlib/std/signal.nu`).
+- **A program whose output did not all reach standard output says so and ends with 1** (AGORA-1567), as Python, the shell and coreutils do; it ended with 0. A closed standard output, or a pipe whose reader has left (`prog | head`), is no error.
+- **Breaking: `file_close` returns `!v IoErr`** (AGORA-1567): F when not all that was written reached the file. What `file_write_chunk` had left in the buffer was lost without a word on a full disk. A call that ignores the answer compiles as before; `^ ( file_close f )` in a function that returns nothing does not. Migration: `( file_close f )  ^`.
+- **Breaking, as `file_close`: `csv_writer_close` and `csv_dict_writer_close` return `b`**, T when every row reached the file, and `csv_writer_ok` says it at any time (AGORA-1567). A path that could not be opened was silent.
+
+- **`mem_take` refuses a field it cannot leave empty** (AGORA-1561). In
+  `unsafe` code, `: T x . p f  ( mem_take x )` leaves `p f` a value that drops
+  as nothing. A type with a `% Drop`, and a `!A B` with one on both sides, has
+  no such value: the struct ran the destructor again, on zeros or on the value
+  just taken. Take the whole struct out of its container (`vec_pop`,
+  `vec_remove`) and use its field, or keep the field as an option. A whole
+  element (`: T x . p k`) is taken as before.
+
+- **A slice, a closure and an enum value are made only by their own forms**
+  (AGORA-1566). Outside `unsafe` code these are refused:
+  - `@ [T { p n }`, a slice from an address and a length. Write the elements,
+    `[T | a b c]`; for a part of a sequence take `slice_prefix` or
+    `slice_window` over a `Slice` of its `Vec`, or copy the part into a `Vec`.
+    `@ [T { }`, the empty slice, stays.
+  - `@ ( @ R P ) { … }`, a closure from its parts. Write the closure.
+
+  Everywhere, `unsafe` code included:
+  - `@ E { }` names no variant; write `@ E { Variant … }`.
+  - The tag of a result literal, and of an option literal whose value owns
+    something, is written `T` or `F`. For `@ ?String { c s }` write
+    `? c { @ ?String { T s } } { @ ?String { F } }`.
+
+  The first two let safe code read and write any memory or call any address;
+  the others made a `String` nobody made, or leaked one.
+
+- **A key given twice in a YAML mapping or a TOML table is an error, and so is a TOML table opened twice** (AGORA-1569), as both languages have it. TOML kept both values and gave the first, YAML the last. Migration: leave the pair that counted.
+- **TOML refuses** two pairs on one line, a line break inside `"…"` (a forgotten quote took the next line) and `022`.
+- **YAML refuses** text after a closing quote or bracket (`"a": 1` written `"a":1` was the string `a`) and escapes it does not have (`"\d+"`).
+- **`regex_compile` refuses syntax it does not have** (AGORA-1569): counted repeats (`a{2}`) and unknown escapes (`\b`, `\1`). It took them for text, and the pattern matched itself. Migration: `aa` for `a{2}`, `aaa*` for `a{2,}`, `a\{2}` where the text is meant; there is no word boundary and no back-reference.
+
+- **`nurl-cert` accepts a slice of numbers that a function returns, chooses or takes over** (AGORA-1573). `@ up_to i n → [i { ^ [i | 1 2 n] }` gives its caller a buffer; `= r ( up_to 4 )` frees the old one; `^ ? wide a b` hands over one of two; and a `sink [i` parameter owns what it is given. All of these were `unsupported: type %{ i64*, i64 }`, except for a literal that stayed where it was bound. They are now proved to free each buffer exactly once and never to read one after its owner gave it up. A slice that is still only lent, such as a parameter handed back, is `unsupported` as before. Numbers may also be stored through a slice (`= . xs i v`), in the function that owns it or through a parameter that lends it.
+
+- **More of what is only lent can be handed back of a type that has no copy**
+  (AGORA-1577): `: H b . p h  ^ ? c b y`, `: H y ( id a )  ^ y`, `^ ( pick c y z )`
+  with `y` a second name, and a payload through a call or a join. They were
+  refused as if a copy were needed.
+- **What a call lends out of a parameter that the function takes over on another
+  path is handed back as a copy** (AGORA-1577), as any other part of such a
+  parameter is: `? z { ( eat p ) … } {}  ^ ( vec_at [String] p 0 )`. It was
+  refused ("hands back what a call lends out of a parameter it takes over on
+  another path"), in some spellings only. A value with no copy is refused still.
+- **Less code for what is settled when the module is written** (AGORA-1577). A copy
+  whose condition is false on every path, because each arm of a join owns its value or
+  because a rule before it made the copy, is not in the module any more; the same for
+  an option and a result, whose copy is one call now.
+
+- **Breaking: `stdlib/std/trace.nu`** (AGORA-1589) holds the current
+  `SpanContext` of the running fiber or thread: `trace_current`,
+  `trace_enter`, `trace_with`. `trace_start`, `trace_set`, `trace_clear`,
+  `trace_current_trace`, `trace_current_span`, `trace_new_span`,
+  `trace_hex16`, `traceparent_format` and the 64-bit `TraceParsed` are gone.
+  `traceparent_parse` is in `stdlib/std/trace_context.nu`: it takes a
+  `( Slice u )` instead of a text and answers a `?SpanContext`. Migration:
+
+  | before | now |
+  |---|---|
+  | `( trace_start )` | `: TraceScope t ( trace_enter ( span_context_root ) )` |
+  | `( trace_set tid sid )` | `trace_enter` or `trace_with` with the `SpanContext` |
+  | `( trace_clear )` | the end of that scope |
+  | `( trace_current_trace )` | `( trace_id_hex ( trace_current ) )`, a String |
+  | `( trace_current_span )` | `( span_id_hex ( trace_current ) )`, a String |
+  | `( trace_new_span )` | `( span_context_child ctx )` |
+  | `( traceparent_format tid sid )` | `( traceparent_push out ctx )`, `out` a String |
+  | `( traceparent_parse text )` | `( traceparent_parse ( slice_of_str text ) )` |
+
+- **What a tracing SDK is told with is held to what a thread's code is**
+  (AGORA-1589): `( trace_sdk \ inout TraceSpanData d → v { … } )` makes the
+  `TraceSdk` that `trace_install` takes, and its closures stand in `Arc`s.
+  Before, a closure over an `Rc` was accepted and called by every thread.
+
+- `stdlib/ext/http_pure.nu` sends a request's body from where it lies. It was
+  copied behind the head first.
+
+- **`net/dnsclient.nu` reads messages through `net/dnswire.nu`**, one codec instead of two.
+
+- **`packages/RISC-V-emulator` 0.2.0 runs RV64GC** (AGORA-1595): the M, A,
+  F, D, C, Zicsr and Zifencei extensions, floating point exact in every
+  rounding mode, and the Linux system calls of programs linked against glibc
+  or musl. `--dir` lets a program read files, `--deterministic` makes every
+  run the same.
+
+- **`packages/RISC-V-emulator` 0.3.0 translates to x86-64** (AGORA-1596).
+  Programs run as generated code with exact traps, exact instruction limits
+  and code that may modify itself; elsewhere, and with `--interpret`, the
+  interpreter runs them with the same results.
+
+- **`packages/RISC-V-emulator` runs programs in fewer host instructions**
+  (AGORA-1598): 1.84 for one of the guest's in the mean of its 25 benchmark
+  programs after 1.97. They take 1.41 times as long as native ones,
+  translation included, where QEMU's translator takes 2.64.
+
+- **certify: the kernel's check of a function with many arms grows with the arms** (AGORA-1599). An arm that
+  changes something through a borrow, a store to a field of an `inout` struct, and a struct or enum literal each
+  handed the next statement a context the kernel had to work out again for every read of it, so a reader with one
+  loop and eight arms ended in `(kernel) deterministic timeout` after 288 s. It is certified in 5.3 s.
+  `examples/calculator.nu`'s term is checked in 6 s and 1.5 GB, where it took 13 s and 2.7 GB. What is
+  accepted is the same: no theorem's statement changes.
+
+- **The certificate of a large program takes half the memory and less time** (AGORA-1632). `nurl-cert certify` of
+  packages/dnsd's answering engine takes 158 s and 4.6 GB, where it took 203 s and 10.3 GB; its server's certificate
+  takes 228 s and 4.9 GB, and did not fit in a machine of 16 GB.
+  A large program's verdict and `Cert.elab` are several theorems, each about a range of its functions, and the
+  kernel takes fewer steps for every program. No claim changes.
+
+- **A second run of a closure that gives its capture away is an error**
+  (AGORA-1650), where the function shows it: `: g \ → i { ^ ( eat z ) }`,
+  then `( g )` twice, in a loop, or once more through a function that runs
+  it. The program compiled and stopped at the second run. The error names
+  the first run. A run the checker cannot see still stops the program.
+  Migration: give a copy away, `( eat ( mem_dup z ) )`, or make the closure
+  where it runs.
+
+- **certify: the kernel's check of a program with many functions takes less time and memory** (AGORA-1657). The
+  checker walked the program from its start for every function it looked up, and searched a list as long as the
+  program for every call, to tell whether the callee changes something through a borrow and whether N.cap's list
+  names it. Generated programs of 600 functions with six calls each: `Cert.verdict` took 58 s and 8.8 GB and takes
+  37 s and 5.2 GB, `Cert.runs_closed` took 17 s and takes 1.3 s. Where 300 functions change something through a
+  borrow, telling which do took 40 s and takes 1 s. What is accepted is the same: no theorem's statement changes.
+
+- **A closure that gives a parameter away makes its function take it over**
+  (AGORA-1826). `@ go String x → i { : ( @ i ) k \ → i { ^ ( eat x ) }  ^ ( k ) }`
+  takes `x` as the same call in its own body does. The caller's binding is moved,
+  and `x` may not be read after the closure is made. Where the caller still needs
+  the value, hand it a copy: `( go ( string_from ( string_data x ) ) )`.
+- **A result may not view a `sink` parameter in a field either** (AGORA-1826).
+  `@ go sink String x → V { ^ @ V { ( string_data x ) 1 } }` is refused, as
+  `^ ( string_data x )` was: the function releases `x` on its way out. Return a
+  `String`, or take `x` without `sink` and the result borrows from it. A closure
+  over such a parameter is returned where it is written, `^ \ → i { … x … }`, and
+  not through a name.
+- **A `: ~` name for one lent parameter or another, of a type with no copy, is not
+  put into a literal that is handed back** (AGORA-1783): `: ~ E y ? c x z  ^ @ H { y }`
+  is refused, as it is with `: E y` and with the join in the literal. Write the literal
+  in each arm: `^ ? c @ H { x } @ H { z }`.
+
+- **TLS: a certificate's issuer and the subject of the one that signed it are compared as names, not as bytes** (AGORA-1700). RFC 5280 §7.1 calls `PrintableString "Example"` and `UTF8String "example "` the same name; a chain that wrote one name in two encodings was refused (codes 14, 13, 5). `x509_name_eq` in std/x509.nu decides it in every place of std/tls_verify.nu. White space, ASCII case and the string type do not count, as in OpenSSL. A malformed name is equal to none, so a chain with one is refused.
+
+- **Breaking: a `TlsTransport` has four more methods** (AGORA-1703):
+  `tt_try_write`, `tt_wait_io`, `tt_write_deadline` and `tt_shutdown`. An impl of
+  a program's own is refused without them. Migration: add them; `NtTlsStream` in
+  `stdlib/std/net.nu` is an example.
+
+- **dist/job: `job_await` hands a task's result over, and the node keeps nothing of the task** (AGORA-1733, breaking). It copied the result and kept it, so a node grew with every job it had ever submitted, and each `job_has`, `job_await` and arriving result walked them all. A second `job_await` of the same task answers None. *Migration:* a program that reads a result more than once keeps what the first `job_await` gives it; one that will not read a result calls the new `job_forget` with the task's id. A result the node did not ask for is dropped.
+
+- **Break: a connection that was reset is `NetReset`, not `NetClosed`** (AGORA-1737). `NetClosed` is the clean end alone, on the system's sockets, under TLS, on the simulated network and in the unikernel (`sock_err_reset` in net/socket.nu). A body that ends with its connection was taken for whole after a reset; the HTTP client now answers an error for it. Migration: a `??` over every `NetErr` gets a `NetReset` arm; code that treats the peer's end and a lost connection alike matches both.
+
+- **A closure gives no field of a borrowed copy a new value** (AGORA-1748).
+  `: ~ P b p  : ( @ v ) set \ → v { = . b a ( mk ) }` leaked the value it
+  stored. Nor a field of a binding whose value was moved. Migration: make `b` a
+  value of its own, `( mem_dup p )`, or store through the owner.
+
+- **A number becomes no struct in safe code** (AGORA-1796). `: Foo x 12345` for
+  a `Foo` of one pointer field was accepted, and the number became the pointer.
+  Write the literal, `@ Foo { … }`; a String, a Vec and the library's handles
+  were refused already.
+
+- **A second name of an owned raw string can be returned**: `: s r o  ^ r` hands
+  `o`'s string over. It was refused, though `^ ? c r x` was not.
+
+- **The weekly fuzz run starts at new seeds each week** (AGORA-1829). It ran the same
+  programs, from seed 1, every time.
+
+- **An `inout` value that a join picked for a `sink` is taken from the caller**
+  (AGORA-1857). `( eat ? c a ( mk ) )`, a an `inout` option: the caller's binding
+  is empty after the call, as after `( eat a )`, and reading it is refused until
+  it is given a value again.
+- **A `sink` parameter with no copy may be stored into an `inout` one**
+  (AGORA-1860). `@ set inout H z sink H p → v { = z p }` was refused for a struct
+  and taken for an enum.
+- **More programs with a second name of a value with no copy compile**
+  (AGORA-1844): a parameter handed back whole under a name of its own,
+  `: ~ H v a  = v a  ^ @ ?H { T v }`.
+
+- **A payload with no copy, matched out of a temporary, goes with a join that
+  names it** (AGORA-1871). In `?? ( mk ) { V a → ( us ? c a ( mk2 ) ) … }` the
+  name `a` may not be read after the call: the join's value took it out of the
+  temporary and ended there. A program that did read freed memory. Bind what is
+  matched first, `: E e ( mk )  ?? e { V a → … }`, and `a` is only lent.
+
+- **What stands behind a trait's type parameter is an error** (AGORA-1872):
+  `% Join [A B]` and `% Join [A : Show]` were read as `% Join [A]`, the rest
+  without a word. Migration: one name between the brackets; what a trait needs
+  of its type stands behind them, `% Join [A] : Show`.
+
+- **Large functions compile in time linear in their size in five more places**
+  (AGORA-1877). A function of 2 000 tries (`= r \ ( g 1 )`) takes 45 % fewer
+  instructions to compile, one of 2 000 blocks that each move what they bind
+  27 %, a `??` over 4 000 numbers whose value is an `i32` 76 %. A `? c { … }` with
+  its next value on a line of its own no longer reads the file from its start.
+  The compiler compiles itself with 4 % fewer instructions; the code it writes
+  is the same.
+
+- **More names go on past a store over their owner** (AGORA-1879).
+  `: ~ H v a  : H y ( id a )  = a ( mk )`: v takes the old value on every run, and
+  y reads it there. It was refused.
+
+### Removed
+
+- The runtime function `nurl_oom` (AGORA-1385). It was `RawBlock`'s own; the
+  allocator reports that it is out of memory and stops the program itself.
+
+- `buildwasm.sh` and `wasmnurl.sh` (AGORA-1797). They could not work: the server answers JSON, not the binary they asked for, and the compiler's source is larger than the body it takes. *Migration:* packages/wasmbuilder compiles a program, the compiler too, to WebAssembly on your machine, and packages/nwasm runs it. Whoever had a `nurlc.wasm` and used it for native programs runs it on nwasm the same way (it writes LLVM IR) and links that IR with `clang -O2 out.ll stdlib/runtime.o -o prog -lm -lpthread -ldl`, which is what the script did.
+
+### Performance
+
+- **n loops in one function compile in linear memory** (AGORA-1357). The
+  ownership engine's loop memo interned the whole engine state as a key,
+  and the states the loop left and settled on as values, at every loop
+  it met — also at a loop outside every other loop's rounds, which is met
+  once and can never hit. With each loop after a new variable the store
+  kept O(n · variables) words for the rest of the function. Such a loop
+  now gets no key the first time it is met; it keys as before if a way
+  out runs it again. Output is byte-identical. One function with n
+  top-level loops, each after a new variable: peak RSS 91 / 307 / 1 140 MB
+  → 24 / 42 / 77 MB and 0.28 / 0.83 / 2.77 s → 0.17 / 0.39 / 1.02 s at
+  n = 4 000 / 8 000 / 16 000 — the same as n `if` statements.
+
+- **Small maps and sets are made, filled and dropped in less than half the
+  time, a channel in 86 % of it** (AGORA-1385). A container's buffers come
+  from the runtime's cache of small blocks, as a String's and a Vec's do, a
+  buffer grown from nothing too, and an empty HashMap or Set allocates its
+  control record only, not two or three placeholder blocks beside it. The
+  cleanup after a panic therefore keeps these buffers until it ends, as it
+  does every other: what a destructor allocates meanwhile comes on top of
+  them.
+- **Every small allocation and release costs a few instructions less**
+  (AGORA-1385): the compiler itself runs 1 % fewer. The compiler also tells
+  LLVM what `nurl_alloc`, `nurl_zalloc` and `nurl_realloc` return, fresh memory
+  of the size asked for, and a block that is cleared right away is asked for
+  cleared.
+- **Programs are smaller** (AGORA-1385). On Linux and the BSDs the linker
+  leaves out the runtime functions a program never reaches
+  (`--gc-sections`): a program that prints a number is 8 kB, not 12.
+
+- **The kernel's elab check reduces each stored value once** (AGORA-1400).
+  The Lean kernel caches a reduction only under the term it was asked
+  about. A value `C.Elab` stored in a structure and read through a
+  projection (a function's record, the setup's tables, the context a match
+  arm rebuilds) was therefore reduced again from its definition on every
+  path that reached it that way. Such values are now stored as their first
+  cell (`headNF`, `CoreFn.nf`, `VTab.nf`), so every path reaches the value
+  through a case split whose reduction the kernel caches. The passes over
+  a function's bindings (`viewVars`, `lentHolds`) read only the body's
+  `let` lines (`letLines`), and a body's `let … use` alias steps and closure
+  literals are read once (`aliasEdges`, `cloLits`). Each rewrite is proved
+  to give the same answer (`litAliasStep_lines`, `cloLits_any`,
+  `cloLits_all`, `viewVarStep_lines`, `lentHolds_lines`, `headNF_eq`,
+  `CoreFn.nf_eq`), and the term built is the same: the elab parity run
+  matches 577 programs and differs on none. Instructions of the check
+  (callgrind, Lean 4.35, Linux x86_64): `examples/find.nu` 77.4 G → 73.6 G
+  (−5.0 %), `examples/chaotic-showcase.nu` 71.0 G → 66.4 G (−6.4 %),
+  `examples/csv_demo.nu` 32.9 G → 32.3 G (−1.9 %). Peak memory falls by
+  up to 2 %.
+
+- **A function's branches, loops and ways out no longer cost the
+  ownership engine a word per variable each** (AGORA-1404, AGORA-1401).
+  The engine kept a state as one word per variable up to the highest one
+  given a value: every `if`, `??` arm and loop round copied it, every
+  join compared it word by word, and every way out of the function
+  walked it to find what to drop. n
+  variables and n branches cost O(n²). A state's values are now a
+  persistent tree (64 words a node, shared between the states copied from
+  it until one of them changes it): a copy costs no word per variable, a
+  join walks only the nodes the two paths do not share, and a walk over
+  the values passes a node of empty ones in one step. (A way out still
+  keeps a word per parameter, which the function's summary reads.)
+  Output is byte-identical over the whole tree. nurlc instructions at n = 4 000 /
+  16 000: n variables each followed by an `if` 1.09 / 6.27 G → 0.97 /
+  3.90 G; the same with loops 1.43 / 11.51 G → 1.00 / 4.03 G; an n-arm
+  match whose arms each bind and return 0.99 / 8.13 G → 0.68 / 2.95 G —
+  each of these shapes now grows linearly. Self-compile: 26.414 → 26.393 G instructions,
+  allocations and peak RSS unchanged.
+
+- **Deeply nested types and wide enums compile in linear time** (AGORA-1432,
+  AGORA-1409). What the compiler asks about a type (does dropping it run code,
+  does it hold a view, an `Rc`, a closure) was answered by walking everything it
+  holds, again at each level, and a `??` over a large enum read the whole
+  variant list at every arm. 1,000 structs nested around a `String` took 7.1
+  billion instructions to compile and take 0.26 billion; 800 nested through
+  `Vec`s, each with a function, took 41 billion and take 0.6. A match of 16,000
+  arms takes 9 % fewer, a large program 1.5 % fewer. Programs compile to the
+  same code.
+
+- **A regex search is linear in the text** (AGORA-1413). `regex_test`,
+  `regex_find` and the rest restarted the NFA at every position, O(n²·m)
+  for a pattern that reads far before it fails. One simulation now finds
+  the leftmost-longest match, and `regex_find_all`, `regex_replace` and
+  `regex_split` remember what a search read past its match, so all their
+  searches together are O(n·m) too. Matches, spans and captures are the
+  same. `a*b` over 8 000 × `a`: 1 037 ms → 0.3 ms; `regex_find_all` of
+  `a|a+b` over 4 000 × `a`: 236 ms → 0.3 ms. Text no match can begin in
+  is skipped, by a literal search or a byte table: a plain word is found
+  about 50 times as fast, `[a-z]+` over words about twice as fast.
+
+- **HashMap and Set find a key in a few steps, whatever the keys have in
+  common** (AGORA-1414). Both now take their slots from one module,
+  stdlib/std/slots.nu: the key's home slot first, then groups of eight slots
+  whose state bytes are compared at once, a step apart that comes from the
+  whole hash. Integer keys that share their low bits (ids shifted left,
+  addresses, multiples of 4096) no longer pile up behind one another, and
+  filling a table from another table's order takes linear time. Lookups of
+  20 000 scattered integer keys take about a third less time. Entries are
+  walked in another order than before; the order was never specified. Where a
+  program's output depends on it, use an `OrdMap` or a `Dict`, or sort the keys.
+
+- **Receiving from a channel costs the same however long its queue is**
+  (AGORA-1415). A receive moved every message behind the one it took. The
+  queue is now a Deque, a ring buffer: draining 160 000 queued messages takes
+  2 ms instead of 2 s, and closing a channel no longer costs more for each
+  fiber parked on it.
+- **A Deque is two to five times faster** (AGORA-1415). It finds a slot
+  without a division, grows where it stands and allocates no buffer before its
+  first element.
+- **Threads and channels cost a program that does not use them less to
+  compile** (AGORA-1415). A marker impl (`% Sync Channel {}`) no longer counts
+  as a use of the type it marks, and the functions behind a `select` compile
+  only for a program that has one. An unused `std/channel` costs half of what
+  it did.
+
+- **Reading, writing and building a JSON object with many members takes
+  linear time** (AGORA-1416). `json_obj_get`, `json_obj_set` and `json_obj_has`
+  compared every key, so an object of n members took n² comparisons to build,
+  and so did one read from CBOR, MessagePack or YAML. At 2 000 members a member
+  is found in 350 instructions instead of 49 100 and set in 1 100 instead of
+  55 200; decoding CBOR falls from 57 600 per member to 2 400, YAML from 57 100
+  to 4 200. Objects of a few members gain as well: finding one of fourteen or
+  copying a small document takes a quarter less, setting a member a fifth less,
+  and parsing a document of small objects 5 percent less. Parsing an object of
+  32 members or more takes some 180 instructions more per member, for the table
+  that finds them. nurlc spends 30 to 90 million instructions more on a program
+  that uses JSON objects, for the code of the table: 11 percent on
+  `compiler/tests/json_basic.nu`, 1.8 percent on `packages/hub`.
+- **The XML and YAML parsers hand a finished value up instead of copying it at
+  every level** (AGORA-1478). A value nested d deep was copied d times. At 200
+  levels an XML document parses in 0.62 M instructions instead of 33.2 M, YAML
+  flow lists in 0.31 M instead of 13.1 M.
+- **`hash_untrusted` and its relatives read a key a word at a time**
+  (AGORA-1416), the last bytes of it too: a key of fifteen bytes hashes in a
+  third fewer instructions. The hashes are the same.
+- **What a call lent to a `: ~` binding in an arm is handed back lent**
+  (AGORA-1593): `: ~ ?T found … ?? j { Arr v → { = found ( get v k ) } … }  ^
+  found` made a deep copy of what it had found.
+
+- **A program with n types compiles in time linear in n** (AGORA-1417,
+  AGORA-1418, AGORA-1361). Five tables of the compiler cost each new type,
+  parameter or impl a pass over everything before it:
+  - a struct's or enum's source column, kept for a layout diagnostic, was
+    found by reading the source again from its first byte for every type;
+    the lexer's own column is stored instead;
+  - "does this type hold a vector aligned above 16 bytes" walked the type's
+    fields again per question, and kept for each type a string of every
+    type that names it; a mark is now carried to those types once, when the
+    vector field is declared;
+  - the type of a call's k-th parameter was cut from a copy of the list's
+    tail per step;
+  - the supertrait checks still to be made, and a trait's impl list, were
+    strings built again for each impl;
+  - the coherence check searched the trait's impl list for each new impl.
+
+  Output is byte-identical. CPU time before → now at n = 8 000: structs
+  with a `String` field 0.85 → 0.12 s (peak RSS 228 → 23 MB), structs that
+  each hold the one before 0.83 → 0.13 s, impls of one trait 3.3 → 0.8 s
+  (278 → 60 MB), functions over a struct with a `v256` field 18.8 → 0.58 s,
+  a chain of structs down to one 6.9 → 0.09 s, a call with n arguments
+  27.9 → 1.6 s.
+
+- **Big integers and decimals of many digits multiply, divide, parse and print
+  far faster, and short ones faster too** (AGORA-1423). A `BigInt` keeps 64-bit
+  limbs instead of 16-bit ones, in a quarter of the memory, multiplies long
+  numbers by Karatsuba's method, and divides, reads and writes them by halves. In instructions, for numbers of so many digits:
+
+  | digits | 9 | 38 | 300 | 2 500 | 20 000 |
+  |---|---:|---:|---:|---:|---:|
+  | `bigint_mul` before | 950 | 2 030 | 55 600 | 3 540 000 | 224 000 000 |
+  | now | 890 | 940 | 3 800 | 115 000 | 3 230 000 |
+  | `bigint_div`, twice the digits by these, before | 3 800 | 12 100 | 243 000 | 12 100 000 | 738 000 000 |
+  | now | 1 660 | 2 020 | 6 600 | 183 000 | 6 020 000 |
+  | `bigint_from_string` before | 1 440 | 4 580 | 92 400 | 5 040 000 | 313 000 000 |
+  | now | 1 120 | 1 530 | 6 400 | 141 000 | 4 020 000 |
+  | `bigint_to_string` before | 2 100 | 5 150 | 48 200 | 2 230 000 | 136 000 000 |
+  | now | 1 480 | 2 220 | 12 500 | 181 000 | 4 920 000 |
+  | `dec_add` before | 3 020 | 3 680 | 9 900 | 59 900 | 452 000 |
+  | now | 780 | 800 | 960 | 2 700 | 20 000 |
+  | `dec_div` before | 27 200 | 119 000 | 3 590 000 | 218 000 000 | – |
+  | now | 2 660 | 4 240 | 12 200 | 286 000 | 9 230 000 |
+
+  `dec_normalize` finds how many zeros to drop by dividing by powers of ten that
+  halve, not by ten once a zero: 1 with 2 500 zeros behind the point takes 73 000
+  instructions instead of 48 million.
+
+- **Reading XML, normalizing a path, finding bytes and finding a zip entry take
+  time in proportion to their input** (AGORA-1424). Each measured or searched
+  the whole of it again for every part. In instructions, for each part of an
+  input of so many:
+
+  | | parts | before | now |
+  |---|---:|---:|---:|
+  | `xml_parse`, attributes | 6 000 | 7 500 | 830 |
+  | `xml_parse`, comments | 10 000 | 12 300 | 1 300 |
+  | `path_normalize`, segments | 10 000 | 3 300 | 690 |
+  | `bytes_index_of`, a needle that almost matches everywhere | 10 000 | 45 000 | 38 |
+  | `zip_find`, every name once | 4 000 | 63 600 | 1 000 |
+
+  Small inputs gain as well: `path_normalize` of five segments and an XML
+  document of ten children a tenth or less, `bytes_index_of` of a word in a
+  sentence two thirds. Opening a zip archive of 32 entries or more takes some 200
+  instructions more an entry, for the table that finds them.
+
+- **A search for bytes is linear on every target** (AGORA-1424). Windows and a
+  unikernel compared the whole needle at each place where its first byte fits,
+  and so did `nurl_byte_substr`, the CSV reader's filter, everywhere. They share
+  one search now (`stdlib/nurl_find.h`), which goes over to the Two-Way
+  algorithm once the plain one compares too much. A word in a sentence is found
+  in half the time.
+
+- **A cookie jar keeps its cookies in the order it sends them** (AGORA-1424), so a
+  request no longer sorts them, which took the square of their number when their
+  paths grew longer, and matches them without copying the host for each.
+
+- **Files whose names begin alike are made on a FAT disk in time that grows with
+  the directory, not with its cube** (AGORA-1426). The short name `NAME~1.EXT` was
+  looked for in the whole directory for every number tried, so two hundred such
+  files took 474 times as long as fifty. One walk finds the first free number
+  now: fifteen times. Making forty files took 32 000 M instructions and takes 9 M.
+- **Listing a FAT directory goes on where the last call stopped** (AGORA-1426),
+  where each name was looked for from the start, and a byte of the sector read
+  last is found at once.
+- **An ext4 directory gets an index when its first block is full** (AGORA-1426),
+  as Linux gives it one on a volume with `dir_index`, if the volume has a
+  journal. A name was looked for, and room for it, in every block. The
+  two-thousandth file of a directory is made in 270 000 instructions instead of
+  1 150 000, however many come after it.
+
+- **Distributed state costs what it holds, not its square** (AGORA-1426). An
+  element added to an `OrSet` and removed 2 000 times took 18 741 M instructions
+  and takes 1.7 M; two sets of 2 000 merge in 1.5 M, where it was 84 M. Counters, the
+  hash ring, replica identities, leases, job results and a transport's peers are
+  looked up by hash or in order: at 2 000 entries each is built 6 to 22 times faster
+  than it was, and in proportion to their number.
+- **A secure datagram costs the same however many peers its node knows**
+  (AGORA-1426). Each one sent and each one received looked through all of them:
+  with 4 000 peers 232 000 instructions a message, 24 000 now, and 24 000
+  instead of 28 000 with one.
+
+- **A router with many routes finds the right one faster** (AGORA-1426). Each
+  request matched its path against every route a byte at a time. A route whose
+  fixed start is not the path's is passed over now with one comparison: a request
+  to the last of 100 routes takes 9 200 instructions to dispatch instead of
+  91 500. The order still decides, the first route that matches serves.
+- **A fiber waiting for a resource of a `Pool` leaves its line without a look at
+  the others** (AGORA-1426): it finds its place by halving. With 20 000
+  waiting for two resources the user time of a run falls from 0.16 to 0.05 s.
+- **A distributed channel hands out a message in constant time** (AGORA-1426),
+  where each one taken moved all that waited behind it. 160 000 messages queued
+  and taken: 5.5 s before, 0.03 s now. The server finds a channel by hash.
+
+- **What a frame costs the NURL TCP stack does not grow with its connections**
+  (AGORA-1426), in a unikernel as in `net_sim`. A segment looked for its connection in the
+  whole table, and every turn of the event loop asked each connection for its
+  timers, some 450 instructions for each that was idle. Now hash chains find the
+  connection and a heap holds the deadlines, in 32 to 48 bytes a connection. A request and its answer with 1 600
+  connections open take 17 800 instructions instead of 1.49 million, 17 800
+  instead of 18 000 with one.
+
+- **Regex: a search without groups goes over to a table** (AGORA-1427), a lazy DFA. After 200 positions of simulation each state of the search is worked out once, and is one load a byte from then on. Instructions for 40 000 bytes: `.*z` 8 %, `[a-z]+ [0-9]+x` 20 %, `\w+@\w+\.com` 23 %, every `[a-z]+` 42 % of what they were. Shorter texts take 2 to 6 % fewer than before, and the crossover is at about 250 bytes. The table is the call's own, at most 128 KB, and is given up where it does not pay.
+
+- **A `??` with many arms, and a function with many early returns, compile in
+  linear time** (AGORA-1431). The list of what each arm hands on was built anew for
+  every arm, and each `^` walked every number the function had read before it. A
+  match of 4 000 numbers takes 219 M instructions to compile, not 1 316 M; one
+  whose arms are calls 1 144 M, not 4 278 M; 4 000 early returns 791 M, not 1 810 M.
+  The code they compile to is the same. So is a source file that is one long line:
+  its end was looked for again after every string.
+
+- **Looking a type's facts up no longer takes longer the more types a program has** (AGORA-1433). The symbol tables' hash read three windows of 8 bytes of a key, the first, the middle and the last. The names the compiler makes for a list of types are longer than that and differ only between the windows, so thousands of them had one hash, and each lookup walked them all. The hash now covers every byte of a key. Self-compile takes 0.6 % fewer instructions.
+
+- **A library type's drop and clone hooks compile only where the type is
+  reached** (AGORA-1435). Every function of an imported module named
+  `X_drop`, `X_clone`, `X_share` or `X_trace` was compiled, with everything
+  it calls, in every program, and the dead-function pass threw the result
+  away. The reference graph now hangs a hook on its type, and a type is
+  reached where a reached body, signature, type declaration or global names
+  it. nurlc instructions for an empty `main` beside one import fall by 26 %
+  (`core/vec`) to 42 % (`ext/json`). The code a program runs is the same; its
+  module no longer carries the unused constants of those functions.
+
+- **Compile time no longer grows with the square of the number of traits called through an object, or with that of functions, element types or destructors** (AGORA-1444). A program with 4 000 traits, each called through a `% Trait` value, did not compile in 60 s; it compiles in 2.1 s. The pass that joins what a trait's impls do with their arguments made one change per round, so n methods took n rounds over all n of them; a round now makes all of its changes. 47 loops at the end of a module also copied the rest of a list (of every function, type or trait) at each item they read; they now read it in place. `compiler/tests/compile_scaling.sh`, part of `build.sh`, compiles seven kinds of program at n and 4n and fails when the bytes allocated or the strings compared grow faster than the program.
+
+- **A `HashMap`, a `Set`, a `Deque` or any other value that is one pointer
+  inside structs lies in an enum itself** (AGORA-1459), as a `String` and a
+  `Vec` do. It was put into a heap block of its own: one allocation, one
+  release and one more read each time. A struct with a `% Drop` of its own, a
+  handle whose `S_drop` the program wrote with a body that is not empty, and a
+  struct that wraps either keep their block; the library's own handles do not.
+
+- **Declaring an enum that holds a library handle no longer compiles the
+  handle's copy** (AGORA-1459). The handle's `S_clone` or `S_share`, and
+  everything it calls, is compiled where a value is copied and nowhere else.
+  A program with `: | Val { Num i Map ( HashMap String Val ) }` that never
+  copies a `Val` compiles with 8 to 16 percent fewer instructions.
+
+- **`mapped_willneed` asks for the pages of its range, not for the 64 KiB
+  around them** (std/mmap, AGORA-1467): the start is rounded down to the
+  machine's page (`posix_const `PAGESIZE``), where it was rounded to a
+  granule that is a page everywhere. Rows of 136 bytes scattered over a
+  21 GB table cost the disk a page each (4 KiB; two where a row crosses
+  into the next) instead of up to 64 KiB, and the page cache as much less. `mapped_dontneed` lets go of whole pages likewise.
+
+- **A program that imports stdlib/std/unicat.nu links in under a second, not in
+  minutes** (AGORA-1513). Its tables were thousands of `vec_push` calls in one
+  function, which the linker's optimiser took over three minutes for. They are
+  text now, read once at start. Every program with a tokenizer gains.
+
+- **`./build.sh --san` builds the instrumented compiler in a fraction of the time**
+  (AGORA-1558): 207 s on four cores, where the first four of its six long steps
+  alone took 753 s.
+
+- **A `simd` clone calls the clones of its own level** (AGORA-1651), not their dispatchers. The steps of a hot path can be marked one by one; the CPU is asked once, at its top.
+
+- **nurlc compiles large programs with up to 1.5 % fewer instructions and, compiling
+  itself, 2.5 % less heap**: a line's end, its call and its names are found in the
+  finished IR by one-byte searches, an argument's type is spelled once, and a value's
+  node in the escape graph is two thirds of its size.
+
+- **TLS: checking a server's certificate against the system's roots takes a third of the instructions** (AGORA-1700): 12.1 to 3.7 million over a bundle of 172 KB. The PEM markers are found by `memmem`, the base64 between them is decoded where it lies, and an OID is compared without an allocation.
+
+- **An open connection that waits costs a unikernel's event loop nothing**
+  (AGORA-1714). Every turn asked each waiting fiber whether its socket was
+  ready, some 500 instructions for each. The socket layer names the sockets that
+  a frame, a timer or a close touched (`sock_next_stirred`), and only their
+  fibers are asked. A message and its answer over loopback with 500 connections
+  open: 32 000 instructions instead of 286 000, and instead of 39 000 with ten.
+- Opening, binding and closing a socket takes the same time however many are
+  open, and so does the delivery of a datagram: 28 800 instructions instead of
+  113 000 for a connection beside 500 others.
+- **The NURL TCP stack moves bulk data nine times as fast** (AGORA-1714):
+  100 MB from one stack to another take 0.09 s instead of 0.82, and over a
+  unikernel's loopback twice as fast. It copied each byte by itself, four times
+  on its way, added checksums up two bytes at a time, and moved the whole send
+  buffer for every acknowledgement.
+- **A QUIC stream that is read slower than it comes in is not copied over and
+  over** (AGORA-1714). Every 16 KB read moved all that waited: 200 MB
+  through a buffer with 1 MB waiting take 0.05 s instead of 1.07.
+- A connection gives a large send or receive buffer back once it is empty.
+  Idle connections and those in TIME_WAIT kept up to 64 KB each.
+
+- **Byte scans take eight bytes a step where there is no 16-byte vector**
+  (AGORA-1723). `slice_index_unquoted` is written with 128-bit vectors; a wasm
+  module built without simd128 has none, and LLVM took them apart lane by
+  lane, 245 instructions for sixteen bytes. It reads a word at a time there
+  now. `nurl_scan_byte3` does the same on every target without SSE2 (it read
+  one byte at a time, on AArch64 as well), and so does `nurl_count_byte` on
+  wasm. Results, and which bytes are read, stay as they were. Instructions of
+  the wasm modules: `csv_table_pipeline` 0.70, `json_parse` 0.76.
+
+- **The runtime's allocation cache on wasm** (AGORA-1729). A free reads the
+  block's size from the word in front of it, as it does with glibc, instead
+  of asking the library through the general path (a probe at start checks
+  that the word says what the library says). And the cache's classes follow
+  the blocks zig's libc really hands out: a miss asks for the whole block, so
+  any block of a class fits any request of it. No more memory is used.
+  `json_parse`'s wasm module runs 0.92 of the instructions, and
+  `payload_state_machine`'s 0.96; native programs are unchanged.
+
+- **FAT: a directory that is looked into again and again has an index in memory** (AGORA-1731). A lookup, a create, a rename and a remove read the directory from its start, and a create did so once more for every short name that was taken. 40 files made in one directory cost 101 million instructions and take 2 million; 2000 are made in 20 ms. The index is made when the walks over a directory have read twice what it holds, points at places that are read and compared before they are used, and goes with the volume. What is on the disk is written as before.
+
+- **A connection wakes one of the fibers that wait to accept on its listener** (AGORA-1733). It woke them all, and all but one found nothing. The woken fiber wakes the next one when another connection waits already. With 8 fibers and connections that come one after another, the accepts that find nothing go from eight a connection to one. The unikernel's socket layer does the same.
+- **ext/mcp_tasks finds a task in one step** (AGORA-1733). It compared the id with that of every task it held, up to 2048, and looked at each one's TTL as well. It looks in the bucket a keyed hash of the id names, compares the one or two ids there in constant time as before, and walks the tasks for their TTLs only when one has run out.
+
+- **Searches in long strings on wasm** (AGORA-1747). zig's libc, which every
+  wasm module links, measures the whole string before `strstr` or `strchr`
+  look at it, so a loop of searches with early hits was quadratic there. The
+  runtime brings its own of both, as it does with `strlen`, and they stop at
+  the first hit. The compiler built as a wasm module compiles
+  `net_sim_clients.nu` in 7.0 s where it took 99, and itself in 12 s and
+  430 MB, to the same bytes as the native one.
+
+- **net/relay.nu costs less to compile** (AGORA-1763). The limits of AGORA-1421 made a program that uses the cluster library 9 % dearer: packages/swarm 4.39 to 4.80 billion instructions. It is 4.51 now. The clients and the groups are in one kind of table, whose rooms have numbers, in place of three hash maps; a connection keeps the numbers of its groups and its place in each, so leaving one is a step however many are in it. The limits are what they were.
+
+- **A loop whose match arms leave by `break` and `continue` compiles in memory
+  that does not grow with the number of exits** (AGORA-1781). An interpreter's
+  loop over an instruction of 80 variants took 3.1 GB and 6.5 s, and one of 160
+  ran out of memory; they take 13 MB and 0.08 s, 14 MB and 0.2 s. Each exit
+  carried on every record of where a loan ended that the round had made, those
+  the last round's exits carried among them.
+
+- **A growing graph of `Rc` values is no longer walked again and again by
+  the cycle collector** (AGORA-1787). A collection started every 4 096 roots
+  walked everything that those roots reached, however much that was, so
+  building a graph took time that grew with the square of its size. The next
+  collection now waits for at least as many roots as the last one walked
+  handles to values that live on. A list of 800 000 small nodes under one
+  root is built in 0.6 s instead of 11 s, and the peak memory of a program
+  that makes only cyclic garbage is as before.
+
+### Fixed
+
+- **An error in the body of a closure no longer makes a later function's
+  `; { … }` one too.** The block was refused as a defer inside a closure. A
+  declaration the compiler gives up on now leaves none of the nesting it was in
+  behind.
+
+- **`examples/find_clone.nu` ends at the end of standard input**
+  (AGORA-1168). With no PATH it looped forever: it waited for a null line,
+  and `nurl_read_line` answers an empty one.
+
+- **`nurl-cert` accepts a function that pushes into a match's payload** (AGORA-1351). `?? o { T v → { ( vec_push [i] v 1 ) } … }` changes the option `v` is a part of, through the borrow `v` is. The term wrote it as a change of an owner, which the checker refuses, so every function with such a push was refused. So was a push through a cursor (`: ~ ( Vec i ) cur v`).
+- **`nurl-cert`: a lent result of a type that holds no view holds none**, in every program (AGORA-1351). It was so only where a function changes a parameter in place, and a part looked up and handed on to such code was refused elsewhere.
+- **`nurl-cert`: the stand-in for a function the translation leaves out says that a push into a field, a payload or an element is a change through a borrow** (AGORA-1351), as the function's own term would. It said there was none, so the assumption a conditional certificate rests on did not fit such a function. A program with a destructor that makes such a push is refused now: the model has no such destructor.
+
+- **nurlapi offers an import fix only when the import line ends the
+  message** (AGORA-1378). It took the first ``$ `…` `` line after the cue
+  anywhere in a diagnostic, so source text a diagnostic echoes (a quoted
+  string the lexer refuses) could pose as a fix. `tools/check_import_fixes.py`
+  writes its probe to a file of its own (`mkstemp`) instead of a fixed
+  sibling name.
+- **A diagnostic raised after its statement was read shows the line and a
+  caret** (AGORA-1378). Diagnostics anchored at the statement's start
+  printed only `file:line:col` and the message: an initialiser of the wrong
+  type, a function body that ends without a value, an operand that returns.
+  They now echo the source line and a caret like every other diagnostic.
+
+- **An import path with a line break is refused at the `$`** (AGORA-1378)
+  with a message of one line. It went on to "cannot open import" with the
+  broken path quoted across lines, which a reader of nurlc's output (the
+  nurlapi diagnostics parser) could take for other lines.
+- **wasmbuilder 0.3.11 reads an old toolchain's refusal of
+  `--ffi-host-imports` from stderr's first line only** (AGORA-1378). Any
+  mention of the flag or of `usage: nurlc` in stderr counted, including
+  source a diagnostic echoes. A build then retried without the flag and
+  reported the retry's diagnostic instead of its own.
+
+- **A program built in parts no longer stops in clang** (AGORA-1379). A
+  helper that every part holds a copy of could read a constant that only
+  one part held: `use of undefined value '@.__nurl_retdyn.57'`. Each part
+  that has the copy has the constant now. `nurl.sh` builds larger programs
+  in parts by default; `NURL_SPLIT=0` was the way round it.
+
+- **nurlc refuses type mistakes that LLVM refused** (AGORA-1379). Of the
+  140 556 programs that put a value of each type into each construct,
+  more than 13 000 passed nurlc and failed in LLVM with "internal
+  compiler error"; none does now. Among them: a struct bound to a number
+  or to another type, an option given to a parameter that takes its
+  payload, a shift of a float, a match on a number with a name that is no
+  variant, a literal of a type that is no aggregate, a global whose value
+  is of another type.
+- **A vector register is held by an enum's payload** (AGORA-1379): the
+  variant's slot is 8 bytes wide, and the module was refused.
+- **A mutable slice of options, results or slices compiles**
+  (AGORA-1379): `: ~ [?String xs [ ?String | … ]` was refused by LLVM.
+- **A slice as the value of a result can be matched** (AGORA-1379):
+  `?? ( f ) { T xs → … F e → … }` with `f → ![i E` was refused by LLVM.
+- **A message spells a nested type as the source does** (AGORA-1379):
+  `( Vec ( Pair2 ( Vec i ) s ) )` and `( Vec ?i )`, where it said
+  `( Vec Pair2 Vec i s )` and `( Vec opt_i64 )`. The code a message says
+  to write repeated the same names.
+- **An option of a library handle no longer makes a module LLVM refuses**
+  (AGORA-1379). `@ f → ?( Rc i ) { : r \ …  ^ @ ?( Rc i ) { F } }` in a
+  program that drops no other `( Rc i )` called `Rc_drop` and never wrote
+  it (`use of undefined value`), and so did a nested option, a result or a
+  slice of an `Rc`, a `Box`, a `Deque` or an `Arc`.
+- **The caret stands under the value it is about** (AGORA-1379): after a
+  `→` or another character of several bytes on the line it stood too far
+  to the right. The column in `file:line:column` still counts bytes, as
+  editors and the language server read it.
+- **A global `f32` keeps the sign of a zero** (AGORA-1379): `-0.0`, and a
+  negative value too small for the type, was `0.0`.
+- **Another name of an enum's payload can be handed to a `sink` and the
+  payload read afterwards** (AGORA-1506), and an element of an `inout`
+  slice can be handed to one that may panic: both are copied for the
+  callee, and the checker no longer takes them for moved.
+
+- **A new `Cell` holds zeros** (AGORA-1385). `cell_new` handed out memory as
+  the allocator returned it, and safe code could read what an earlier owner
+  had left there. `unsafe` code that writes every byte first can still take a
+  `raw_block`.
+
+- **`nurl-cert tv` checks a call of a function named like a runtime function**
+  (AGORA-1385). One that keeps a literal name (`--keep`) beginning like
+  `nurl_free`, `nurl_vctl_` or `nurl_journal_` was taken to start no panic,
+  and its caller validated without the preparation for one.
+
+- **A function named `nurl_free__count` is the program's own** (AGORA-1385).
+  The compiler cut a callee's name at `__` before it looked it up among the
+  functions that handle raw memory, so safe code could not call a function
+  whose name went on from one of theirs, and a call from `unsafe` code ended
+  the views of what it was handed. The name is cut only where it is an
+  instance of a generic.
+
+- **`install.ps1` and `nurl upgrade` on Windows take seconds, not minutes** (AGORA-1388). Unpacking the 20 000 files went through `Expand-Archive`, and the download redrew a progress bar for every buffer: 10 min 44 s on a busy laptop, 31 s now. The archive is unpacked beside the installed toolchain and checked before anything is replaced, so a full disk or a closed window leaves the old one working. `$env:NURL_INSTALL_BASE` names a mirror, as in `install.sh`.
+
+- **A write-back through a pointer stores before it drops** (AGORA-1393). In
+  `unsafe` code, `: ~ T c . p i  = . c f x  = . p i c` (and `vec_put_back`)
+  dropped the value `. c f` had replaced before the new one was stored. A
+  panic in its destructor left the slot holding the released value, and the
+  slot's owner released it again. A drop that runs no code of the program's
+  own stays where it was.
+  Where one store drops several old values, a panic in one's destructor
+  leaves the rest to the unwind; they leaked.
+
+- **The caret of two more errors stands under its name** where a character
+  of several bytes, `→` say, comes before it (AGORA-1403).
+
+- **A class escape inside brackets means what it says** (AGORA-1413).
+  `[a\d]` did not match `5` and matched `!`: the escape's ranges were
+  stored in the middle of the class being read, and a negated one (`\D`,
+  `\W`, `\S`) was added without its negation. `[\w.-]`, `[^\s"]` and
+  `[\D]` now accept exactly the bytes they name. A pattern that spelled
+  the class out to avoid this keeps working.
+
+- **A Set whose elements come and go keeps its capacity** (AGORA-1414).
+  `set_add` doubled the table whenever removed elements' slots had used it
+  up, so a set of ten live elements reached a capacity of 1 048 576 after a
+  million add and remove pairs. It now rebuilds at the same size when the live
+  elements fit, as HashMap does.
+
+- **A `BTree`, an `OrdMap`, an `LruCache` and a `Heap` are known to hold what
+  a value put into them views** (AGORA-1490). `( btree_set d 1 @ V { o (
+  string_data t ) } cmp )` with `t` released before `d` was read compiled, and
+  read freed memory; it is refused now, as it was for a `Vec` or a `HashMap`.
+- **An enum holding a map or a set, given as the value of a `?` or `??` arm,
+  releases what the arm's own locals hold** (AGORA-1416). The compiler took
+  such an enum for one that may lend from them, and leaked them.
+- **A parameter stored in a field of a local struct is the field's own copy to
+  the checker, as it is in the code** (AGORA-1490). `= . a router r  ( vec_push
+  v a )`, `r` a parameter, was taken to keep a view of the caller's argument in
+  `v`, and a caller that passed a temporary was refused.
+
+- **A type declared on the line where a multi-line string ends is accepted**
+  (AGORA-1417). The compiler lexed the declaration's line from its first
+  byte, met the string's closing backtick as an opening one, and refused the
+  program with `unterminated string`.
+
+- **A QUIC peer that rotates its connection IDs keeps its connection** (AGORA-1421). Asked to retire the ID it sent to, an endpoint went on using it.
+- **A long HTTP/3 download does not slow down as it goes** (AGORA-1421). The client logged each packet that only acknowledges, for as long as the download took, and looked through the log at every turn.
+- **A form field's quoted parameter may hold a `;`** (AGORA-1420): `filename="report;final.pdf"` was read as `report`.
+
+- **A cookie jar sends its cookies in the order RFC 6265 gives** (AGORA-1424): of
+  two with paths of one length the one it had first, and a cookie given again
+  keeps its place, unless the first had run out. A cookie given again or deleted moved
+  others about.
+
+- **Two replicas with the same `OrSet` send the same bytes** (AGORA-1426). The tags
+  went out in the order they were learned, so `crdt_in_sync` told replicas apart
+  that agreed, and they sent each other their sets for ever.
+- **`lww_merge` gives both sides the same winner** where one replica wrote twice at
+  one time (AGORA-1426): the larger value wins. Each side kept its own.
+
+- **The NURL TCP stack does not open two connections with one four-tuple**
+  (AGORA-1426). Its local ports start over after 16 384 connections, and one
+  still in use was given out again: both connections then got the first one's
+  segments. `tstack_connect` takes the next port that is free for that peer, and
+  answers -1 when the caller names one that is not.
+- **`tstack_accept` does not offer a connection that has ended**
+  (AGORA-1426). One that was reset before anybody accepted it stayed in its
+  listener's line by its slot number, held a place there, and once the slot was
+  taken again `accept` gave out that other connection, a different peer's or
+  another listener's.
+
+- **`sys_mem_available` counts the control group's limit on Linux**
+  (AGORA-1429): in a container or a `systemd-run -p MemoryMax=` scope it
+  answered with the whole machine's free memory, and a program that sized a
+  buffer by it was killed. It is now the least of MemAvailable and what
+  every group the process is in (cgroup v1 or v2, up to the root, wherever
+  mountinfo says it is mounted) has left, file cache counted as free.
+- **Windows: `fs_stat`, `fs_lstat`, `fs_fstat` and `pfile_stat` give the
+  size of a file of 2 GB and more** (AGORA-1429). The C runtime's plain
+  `struct stat` holds 32 bits of it: a 5 GB file was 1 GB, or an error.
+  Every field now comes from one open handle: `ino` and `dev` are the file's
+  index and its volume, no longer 0 and a drive number, `nlink` counts its
+  links, the times have their fraction of a second, and `rdev` is 0. A path
+  that cannot be opened is an error, not a record with fields missing.
+
+- **certify: a struct or enum parameter a function changes in place is taken `inout`** (AGORA-1434). The translator (`__mode`) and C.Elab (`modeOf`) gave `inout` only to a changed `Vec` or recursive value, and left a changed struct or enum `.inp`. A2 freezes an `.inp` parameter, so no well-typed body changes one. A library function's stub summarised that way (`smtp_ehlo SmtpClient c`, which pushes into `c`'s `rxbuf`) therefore stood for code other than the real function, and a conditional certificate resting on it said nothing of the real program. Such a parameter is now `inout` at the summary's bound. Certify verdicts: examples/smtp_send and examples/ws_deflate_echo hand a match's payload, a part lent out of an owner, to such a parameter, so they are now refused instead of conditional (typing that hand-over is AGORA-1316's A2 work); no other example changes. nurl-cert 0.18.2.
+
+- **A program's function may be named `drop`, `sealed`, `handle`, …** (AGORA-1437). The compiler keeps what it knows of a type under keys such as `drop##String` in the table that a method call is looked up in, so a call of a program's own `@ drop String a` was taken for a method call. `nurlc` accepted the program and wrote a call without a result type, which clang refused. 16 names were affected. A call is now a method call only when an `%` impl declares the method. Calling `( drop x )` where the type has no `% Drop` and the program has no `drop` of its own is refused by `nurlc` with a message.
+
+- **`\ q` over a binding, a field, a block or what a `?` picks no longer
+  leaves its payload with two owners** (AGORA-1439). `\ e` is compiled as the
+  match it stands for, `?? e { T v → v  F x → ^ @ !T E { F x } }`, so whose the
+  payload is, and the error, is what it is there. `( eat \ q )`,
+  `@ H { \ . w r }`, `( vec_push v \ q )` and, for a value with no copy, even
+  `: %Say x \ q` were a use after free in safe code.
+- **The payload that a `\` hands to a call is released after it**
+  (AGORA-1660): `( size \ ( conf h ) )` leaked it, and so did `\ ( mk )` as a
+  statement and as the value of a block or an arm.
+- **A match over what a `?` or a `??` picks owns what the arms of the pick
+  hand over** (AGORA-1439). `?? ? c { ( mk ) } { ( mk ) } { T v → … }` leaked the
+  payload, and `^` of a payload picked out of two names handed back what those
+  names release. An enum picked so is released as well.
+- **An error of type `s` is handed on out of a match over a call** (AGORA-1439):
+  `?? ( parse x ) { T v → … F e → { ^ @ !i s { F e } } }` was refused as a view of
+  a value released before it, where the call lent nothing.
+- **`?? ? c a b { … }` compiles**: the `{` behind the two values opens the arms
+  of the match, and was taken for a branch of the `?` that lacked an operator.
+
+- **A view of a loop body's binding no longer outlives a `break` or a
+  `continue`** (AGORA-1440). A slice of a `Vec` bound in the body, a
+  closure that captured it or a struct viewing it, kept in a binding of
+  an outer block and read after the loop, compiled and read freed memory
+  when a `break` or a `continue` left the body. nurlc refuses it, as it
+  does where the body runs to its end; the message names the `break` or
+  the `continue`. A program that is refused read freed memory on that
+  path: read the value before the exit, copy it, or give the outer
+  binding a new value first. A binding a `;` defer reads lives until the
+  defer runs, so a view of it is still accepted.
+
+- **A `% Drop`'s `drop` is checked against the signature it is called
+  with** (AGORA-1442). The compiler calls `drop` with the value that is
+  being released and takes no result, but accepted any signature: an
+  `inout` receiver read the value as an address (a heap overflow in safe
+  code), a receiver of another type got the value's words, a second
+  parameter read a register no one set, and a result leaked. Each is
+  refused now, and the message gives the signature to write:
+  `@ drop T self → v { … }`, by value or `sink`.
+- **A `% Drop` belongs to a struct or an enum** (AGORA-1442). One declared
+  for a number, a pointer, a string, a slice, an option, a result or a
+  closure ran for some bindings and not for others, and a program that
+  held such a value in a field or in a trait object compiled to invalid
+  LLVM IR. It is refused at the impl. Migration: put the value in a struct
+  of its own and give that struct the `% Drop`.
+
+- **A result whose sides both have a `% Drop` and no copy stays in its
+  struct** (AGORA-1446). `( eat . h f )` with `f` a `!Conn Fault` and `eat`
+  taking a `sink` left zeros behind, and the struct ran the error's
+  destructor on an error nobody made. It is refused, as a plain field of
+  such a type is, and so are the other ways out: assigned to a binding that
+  outlives the struct, and returned out of a `sink` parameter. Migration:
+  hand over the whole struct, or lend the field.
+- **A name for an option or a result in a parameter's field is lent back in
+  a returned literal** (AGORA-1446). `: ?Res x . h f  ^ @ Held { x 1 }` told
+  the caller that the result owned the value, and the caller's struct and
+  the result both released it: a use after free in safe code. The field
+  named directly was lent already.
+
+- **`locked_await` hands out an answer that owns memory** (AGORA-1446): a
+  `Vec`, a `String` or a struct with one in it was freed as the wait ended,
+  and the caller read freed memory. Answers that are plain numbers were
+  never affected.
+
+- **An option or a result field moves as a `String` field does**
+  (AGORA-1446). Handed to a `sink`, taken by a match's payload, read by
+  position (`^ . r 1`), returned, bound across a store, or put in a literal,
+  it stayed in its struct, whose own drop freed it again: a read after free
+  and a double free in safe code. The value now leaves the field empty.
+- **The payload of a call's option result is dropped once** (AGORA-1446).
+  `. ( mk ) 0` left the whole result behind and `: H x . ( mk ) 1` left `x`
+  with no owner: a leak, and the `% Drop` of the payload never ran. So did
+  an option field of a literal passed as an argument.
+- **A field with no copy handed back out of an `inout` parameter is lent**
+  (AGORA-1446). `^ . l o` was answered as the caller's own, so the
+  caller's variable and the result both ran the field's destructor.
+- **A result whose error has a `% Drop` leaves an empty place when it moves
+  out** (AGORA-1392). The place was left as zeros, which read as the error
+  arm, so the destructor ran on an error nobody made. Reached by taking a
+  field over with `mem_take` through a pointer. Not where both sides have a
+  destructor of their own (`!Db Db`): no value of that type drops nothing.
+
+- **Threads that spawn their first fiber at the same time start one runtime** (AGORA-1515). Each could start its own over the other's: 3 in 100 runs of such a program hung, crashed or lost a fiber.
+- **A thread that spawns while another stops the runtime gets one that runs** (AGORA-1515). The fiber could be queued just after the stop, in a run that was over: its join never returned, on one core at full load. On Windows, a connection shut down from a thread during the stop could close the poller's completion port that had just been opened.
+- **A fiber runtime started again after `runtime_shutdown` sleeps and waits** (AGORA-1515). Every `sleep_ms` and socket wait in it returned at once. On Windows it could also hang: a wake still queued at the stop kept every later one from being sent.
+- **A fiber that `runtime_shutdown` abandoned stays ended** (AGORA-1515). A channel send, a signal or a closed channel put it back to run in the next runtime, which had not counted it, so `runtime_run` returned with fibers still running; one that waited with a deadline was reached through freed memory. Such a wake goes to the next waiter now, and joining the fiber returns instead of waiting for good. A stop on the unikernel no longer ends detached threads, nor cuts a sleeping thread's sleep short.
+- **`fiber_join` inside a fiber parks it** (AGORA-1515). It blocked the worker, so a fiber that joined another on the only worker waited for good.
+- **`runtime_run` inside a fiber is a panic that says so**, and `runtime_shutdown` inside a fiber asks for the stop that `runtime_run` then finishes (AGORA-1515). The first hung; the second took the runtime down under the fiber that called it.
+- **The library's shared tables (SHA-2, SHA-3, X25519, P-256, ML-KEM, CRC, base64) and the TLS session cache are read in order on ARM64** (AGORA-1515). Each kept its address in a global, whose accesses are relaxed, so a thread could see a table before what was written into it.
+- **Output captured on two threads at once stays whole** (AGORA-1449). `nurl_print_buf_start` and `nurl_print_buf_stop` changed the capture buffer beside the print lock: text was lost, or written to stdout, or the program ended up "out of" capture frames.
+
+- **A `?` / `??` that selects a binding hands it over once** (AGORA-1451).
+  `= keep ? c x y` of an option or a result, and a binding of a join with
+  a field or a call's lend on one arm of a join inside it
+  (`: String keep ? c ? d . b f x y`), were taken for owned throughout:
+  the selected value was released twice in safe code. The owner an arm
+  selects now moves into the binding wherever the join stands: alone, as
+  an arm of another join, or at the end of an arm or of a value block.
+- **An owner and the binding a `?` / `??` gave its value to release it
+  once, whichever is handed on** (AGORA-1451, AGORA-1504). After `: String
+  e ? c m ( mk )`, `m` given to a `sink`, stored, passed `inout`, returned
+  or captured released its value twice, and any new value for `m` leaked
+  the old one or released a Vec's element twice (`= m ( vec_at v 0 )`).
+- **A part taken out of a value is not read through a second name of it**
+  (AGORA-1504). `: W q ( id m )  ( eat . m a )  ( show q )` compiled and
+  read freed memory. Refused now, as `( show m )` there is. Migration:
+  read `q` before the take, or give the taker a copy, `( mem_dup . m a )`.
+- **A field handed to a `sink` through a second name of a parameter is
+  released once** (AGORA-1504). `: ~ W c p  ( string_free . c a )  = . c a v`
+  emptied the field in `c` and left it in `p`, whose release freed it again.
+
+- **An arm of a `?` / `??` releases what it bound** (AGORA-1452, AGORA-1479). An arm that yielded a value it did not own (`{ : String t
+  ( mk ) x }`, a field, a join, a cursor) never released its own
+  bindings: a leak on every run. They end with the arm, and a value that
+  reads one of them leaves first: a field of a struct the arm made moves out
+  of it, any other lent value is copied. The same where the arm gives the
+  part a name first (`{ : P p ( mk ) : String s . p f s }`, AGORA-1495). An arm
+  that yields an `s` releases them too where that string is a literal, a
+  buffer of its own or a binding's from outside; one that may view what the
+  arm bound keeps it to the end of the function.
+
+- **The payload of an option of a result keeps its type** (AGORA-1453).
+  `?? o { T h → h F → r }` of a `?!String i` was refused ("the expression
+  produces no value"), or compiled to invalid IR where `h` was handed to
+  a function: the payload was named after what the result holds. So was
+  what a `??` binds of any option or result inside another.
+- **A literal handed over by name, out of the declared order, is released once**
+  (AGORA-1519). `( look k: 1 o: @ ?Conn { T a } )` leaked what a `String` in the
+  literal owned, or ran the destructor of `a` for each such call.
+
+- **A struct of one pointer with a `% Drop` of its own is dropped as an enum's
+  payload** (AGORA-1459). Its destructor never ran there, and what it released
+  leaked. A handle whose `S_drop` the program wrote was dropped there except
+  when its pointer was null; now its hook runs then too, as it does anywhere
+  else.
+
+- **`nurl-cert tv` no longer reports a false mismatch when it cannot start `nurlc`** (AGORA-1461). With no compiler to ask which runtime functions may stop, it took every one to, and refused right code that grows a `Set` under a `recover`. It now uses the built-in table that `certify` and `verify` use, and says so.
+- **`nurl-cert`'s built-in table of runtime functions that may stop agrees with the compiler's** (AGORA-1461). It took `nurl_closure_drop_nonnull`, whose drop may run a destructor that panics, for one that cannot. Only `unsafe` code can call it directly. A test now compares the two over every runtime function's name.
+
+- **A view a standard library function hands back keeps its temporary**
+  (AGORA-1464). `( nurl_println ( json_str_data ( json_str_lit … ) ) )`
+  released the `Json` when `json_str_data` returned, and the text was read
+  after that: a use after free in safe code. It was so for every library
+  function that uses no raw memory and hands back a view of an argument.
+
+- **A type of plain numbers with a destructor is a resource** (AGORA-1465).
+  A `% Drop` type whose fields are only numbers, such as a file descriptor or
+  a handle number, counted as a number: read out of a field, bound to a second
+  name or pushed to a `Vec`, one value had two owners in safe code, and its
+  destructor ran twice. Such a value now has one owner, as one that holds a
+  `String` has: after `: N z a`, `z` is the value and `a` is not read again.
+  A read of `a` there compiled before and is refused. Migration: read `a` first,
+  or read `z`.
+- **The payload of an option read by position drops once** (AGORA-1465).
+  `: H x . o 1  ( eat x )`, H a `% Drop` type, left `o` with the payload it
+  had handed over: the destructor ran twice, a read after free where H holds
+  heap memory. `x` now takes `o` along, as a match's payload does.
+- **A payload given a new field is released once** (AGORA-1496). A match's
+  payload of a type with no copy, under a `: ~` name, given a new field or
+  another value and then handed to a `sink` or a `Vec`, or returned, released
+  that field twice, or leaked a value. The fields now go with the value.
+
+- **A field read straight out of a call's result has one owner** (AGORA-1475).
+  `: H x . ( mk ) o  ( eat x )`, H with a `% Drop` and no copy, ran the
+  destructor twice, a read after free where H holds heap memory. The field now
+  leaves the result, so it can be handed on, stored or returned directly too,
+  also inside an option or a result. Not out of a struct with a `% Drop` of its
+  own, which keeps its fields, or of a result the call only lends, and not a
+  field that may view another one: it can be read, and handing it on is an
+  error. The result's other fields are dropped at the read, not where the scope
+  ends. A `String` field stored so (`= . z s . ( mk ) s`) no longer leaks.
+- **A field of a call's result read in a loop** (AGORA-1486), an option or a
+  field of a struct with a `% Drop`, no longer frees the round before twice.
+
+- **A borrowed value given to what outlives its owner is copied where its type
+  can be copied, however it was borrowed** (AGORA-1471), but for the forms listed
+  in `docs/LIMITATIONS.md`; one that cannot is refused, as before. These compiled in safe
+  code and read or released freed memory, or leaked:
+  - a payload of an element, `?? ( vec_at v 0 ) { Node t → { ^ t } … }`, and a
+    field of a loop's element or of what a call lends, `^ . ( vec_at v 0 ) f`,
+    handed back out of the function whose value the Vec is;
+  - `= out s` in a block, a loop or an arm, where `s` is an element, a payload,
+    a field or what a call lends out of one, and its owner ends before `out`;
+  - an `inout` parameter given what a call makes of it, `?? ( step c ) { T n →
+    { = c n } … }`: its value was released before `n`, which may be that very
+    value, was read;
+  - any of those under a name that hides its owner's, another binding's or a
+    parameter's, `: String s ( vec_at [String] s 0 )`;
+  - a binding that holds a borrowed value on one path and one of its own on
+    another, given to a `sink`, stored or returned;
+  - in a closure's body, a field of a capture, or one of two captures, under a
+    name and given to a `sink`: `: String s . b s ( eat s )`,
+    `: String s ? c x z ( eat s )`;
+  - an option parameter handed back inside an option, `^ @ ??T { T o }`;
+  - a `vec_get` payload of a type with padding, `{ b ok String s }`, given to a
+    `sink`: the Vec released it a second time.
+
+  The payload of a captured enum given to a `sink` by a returned closure was
+  copied twice, and one copy leaked.
+
+  A field read straight out of a call's result, `. ( f w ) s`, leaked where it
+  was stored in a field, put in a returned literal, or read out of a struct with
+  a `% Drop` of its own and handed back, assigned or given to a `sink`
+  (AGORA-1456).
+
+  Programs of these forms that were refused for a borrow the compiler could not
+  explain now compile too. `tools/fuzz/lend_forms.py` builds 20,175 ways to
+  borrow a value and take it on, and CI holds each of them clean under the
+  sanitizers or refused, except forms that `docs/LIMITATIONS.md` lists.
+  One form is newly refused: an option lent by a call given a call's lend, `??
+  ( wrap ( vec_at v 0 ) ) { T o → … }`, handed to a `sink` by its name, as a
+  value of any other type was. Hand it `( mem_dup o )`.
+
+- **An option or a result assigned a join of names borrows what it picked**
+  (AGORA-1521). `= a ? c q o` and `= a { ( same o ) }` left `a` and the binding
+  picked both releasing the value. `: ?String a { : ?String z …  ( pick z o ) }`
+  is copied where the call picks the block's own `z`; it was refused.
+
+- **What a function hands back is its own value or a copy in the forms below**
+  (AGORA-1456). These read freed memory in safe code, or leaked, and now hand
+  back the value or a copy:
+  - a returned literal whose field is a block or a join over a local or a field
+    of one: `^ @ B { { a } 1 }`, `^ @ B { ? c a b 1 }`, `^ @ B { ? c . w s . w s
+    1 }`;
+  - an element of an owned slice, straight, by name, in a literal, through a
+    join, or given to a binding that outlives the slice: `: [ String v [ String
+    | ( mk ) ] ^ . v k`;
+  - a binding of a join of fields, and a second name of one: `: String x ? c .
+    w s . u s  ^ x`;
+  - `^ ? c p a`, `p` a parameter and `a` a local: the copy of `p` and the value
+    of `a` both leaked, since the caller was told it was lent `p`;
+  - a `: ~` binding given a field on one path, `: ~ String m ( mk )  ? c { = m .
+    p s } {}  ^ m`: on the other, `m`'s own value was released under the caller.
+
+  `= s { : B w ( mk ) . w f }`, whose block ends before `s`, left `s` reading
+  what `w` released; the field moves out of `w`, as it does in `: String s { … }`.
+
+- **The owner of what a call lent keeps it when a copy is pushed** (AGORA-1521).
+  `: String a ( same o )  ( vec_push v a )` gave the Vec a copy and dropped `o`
+  from its scope: `o`'s value leaked. So did `: String x a` given to a `sink`
+  or pushed, on the runs `a` was not `o`'s; on the others `o`'s value was
+  released under it.
+
+- **What a `: ~` cursor hands on is the value it holds** (AGORA-1521). `: ~ String a o` given another value by `=`, on
+  some path or in some round of a loop, and then passed to a `sink`, pushed,
+  stored in a field, put in a literal or given a second name (`: String w a`): it
+  hands on the value where it owns it, and a copy where it borrows one. `o` keeps its value. The compiler asked
+  whether `o` still owned a value, not whether `a` still held it: `( eat a )`
+  released `o`'s value under it, `= a ( id q )` and `( vec_push v a )` gave away
+  `q`'s, and after `= a ( mk )` the value `o` went on owning leaked. `= x b` of a
+  binding `b` that a call lent an inner owner's value on some runs leaked that
+  owner's value on the others.
+
+- **A struct with a field `? ?String` is an owner** (AGORA-1493), and so is one
+  with a result in place of either option: it is released once, copied by
+  `mem_dup`, and what is read out of it is copied where it outlives it. It was
+  never released, and `mem_dup` refused it. A field that is an option, put in a
+  returned literal or the value of an arm that ends with its struct, moves out of
+  the struct: what else the struct held leaked.
+
+- **A result is an owner to the checker where either side is** (AGORA-1522).
+  `?? . w q { T a → { ^ a } … }` with a field `?!H N q` neither side of which can
+  be copied handed back what `w` released on the way out; it is refused, as the
+  same with `?H` was.
+
+- **An error in one function says nothing of another's** (AGORA-1471). After a
+  declaration with an operand missing, an error further down could name that
+  operator, or say that a binding of a different function had swallowed its
+  statement.
+
+- **A second name of a parameter goes where the parameter does** (AGORA-1473).
+  `: String k p  ( vec_push [String] v k )` put the caller's value into the Vec,
+  and both released it. The function takes `p` over there, as with
+  `( vec_push [String] v p )`: the caller's argument moves into the call, or a
+  copy of it does, `( f ( mem_dup s ) )`.
+- **What a call lends is not given to an owner** (AGORA-1473). For a value with no
+  copy, `= . g f ( same p )`, `same` handing its argument back, and a literal
+  that a `sink` takes, `( eat @ G { k 1 } )` with `: H k ( either a c )`, released
+  what its owner still held. Both are refused, as `@ G { ( same p ) 1 }` is. And
+  `: String k ( same a )  ( eat @ G { k 1 } )` leaked `a`'s value beside the copy.
+
+- A field of a plain copy of a parameter may be given a new value while a
+  binding reads the old one (AGORA-1474): `: ~ P b p  : String r . b a
+  = . b a new` was refused, for `r` was taken to own what `p` still holds.
+
+- **A view ends where its owner may be given another value** (AGORA-1481).
+  `= c ? k ( fresh ) c` was read as "c keeps its value", because one arm is `c`
+  itself, so a view of the old value, `: s v ( string_data . c s )`, could be
+  read after the other arm had released what it points into: a use after free in
+  safe code. The same with a `??` or a block for the join, with the payload of a
+  result that may be `c`'s value or a fresh one, with a call that may hand back
+  another binding's value, and in a caller whose `inout` argument is given such
+  a value.
+
+  A field of the old value, `: String v . c s`, read after such a line is refused
+  as well, with the message a plain `= c ( fresh )` in one arm of a `?` gives;
+  nurlc used to keep the old field alive for its reader. Read the field before
+  the line, or bind a copy, `: String v ( mem_dup . c s )`.
+
+- **A binding can be given a part of its own value** (AGORA-1483). `= c (
+  vec_at [C] . c kids 0 )`, one step down a tree, released the tree and went on
+  with a child that was gone with it. The part is copied first, whether it is
+  read in place, by a call, through a name or by an arm, and into an `inout`
+  parameter as well.
+
+- **`( mem_dup x )` of a value nobody else owns is that value** (AGORA-1485). A
+  call's result, a join of calls, a field out of a call's result was copied, and
+  the original released by no one. It is taken over now, on the runs it is the
+  caller's; that saves the copy too. `= o ( mem_dup x )` releases the old value of
+  an `inout` parameter, and a copy that nobody takes is released. Of 1 980
+  generated programs, 1 113 leaked and none does.
+- **`mem_dup` of an option or a result that may hold a value without a copy is
+  refused** (AGORA-1604), as it is of the value itself. It copied the option bit
+  by bit, and the destructor ran twice. The same goes for a generic that copies
+  its `T`, such as `( vec_clone [?Fd] v )`. Match the option and move the payload.
+
+- **A value that cannot be copied is released once, whatever gives it back**
+  (AGORA-1487). `= c ( id c )` of a struct that holds a `% Drop` value, or of an
+  enum of one, released the value and went on reading it, and an `inout` enum
+  leaked its old value. `= . w c ( id e )` and `= . w c ? k ( mk ) . w c` stored
+  what they were only lent; those are refused now, as a literal's field was, and
+  so is `= c ( kid c )`, a part of c's own value given to c. Of 1 250 generated
+  programs, 261 read freed memory or left a value behind, and none does.
+- **A `?` or a `??` whose every arm hands over a value of its own can be given to a
+  `sink`** (AGORA-1487), when that value cannot be copied: `( eat ? k ( open a ) (
+  open b ) )`. It was refused as a borrow.
+- **An `inout` enum that cannot be copied takes a `sink` parameter over**
+  (AGORA-1860): `@ set inout G z sink G x → v { = z x }`, G an enum whose payload
+  has a `% Drop`. Both released it, and nobody released z's old value.
+
+- **A struct's texts outlive the destructors of the fields that view them**
+  (AGORA-1535). `: L { String buf Tk t }`, `t` viewing `buf` and `Tk` with a
+  `% Drop` that reads the view, freed `buf` first: use after free in safe
+  code. A field that runs no code of the program's own is released after
+  the last field whose destructor may read a view, whatever the order they
+  are declared in, and so are a variant's payloads. The destructors run in the
+  order they always did.
+- **A destructor never reads a part of its own value that is gone**
+  (AGORA-1535, AGORA-1665). Where the viewed field has a destructor too, where
+  a later closure field captured the viewer, where a trait object boxes it,
+  where an element of a `Vec` views another element, or where a `~` loop hands
+  the viewed part of its element on, the view was read after what it points
+  into had been released. It is refused where the value gains the view or
+  loses the part, with the way out in the message. Migration: declare the
+  viewed field after the one that views it, or hold a copy.
+- **An element with a destructor is not taken out of a `Vec` through
+  `vec_get`** (AGORA-1489). `?? ( vec_get [H] v 0 ) { T x → ( eat x ) … }`, `H`
+  with a `% Drop`, left zeros in the slot, and the `Vec` ran the destructor on
+  them: once more than values were made. Such an element is lent, as a `~`
+  loop's is. **Break:** handing it to a `sink`, back to the caller, or into a
+  returned literal is refused. Migration: `vec_remove` or `vec_pop`.
+- **A parameter's destructor is seen when a closure took the parameter over and
+  did not run** (AGORA-1575). The function releases the parameter at its exit,
+  and its summary said nothing of what the destructor changes: a view the
+  caller held into a shared payload was read after it was freed. It is refused,
+  as with a `sink` parameter.
+- **A `% Drop` for a type of the standard library is refused** (AGORA-1463).
+  `% Drop String { … }` ran in place of the library's release, for every
+  `String` of the program, and each one leaked. **Break:** put the value in a
+  struct of your own and give that one the `% Drop`; the library's release of
+  the field runs after it.
+
+- **A value nobody takes is released wherever it is left** (AGORA-1491,
+  AGORA-1536). A raw string a call made leaked as a statement, in an arm, a loop
+  or a closure's body, `( nurl_str_cat a b )` included. A value of any other
+  type, a `% Drop` one with its destructor, leaked where an arm beside it had
+  none (`? c { ( mk ) } { = k 1 }`, `? c {} { ( mk ) }`), in a bare block
+  (`{ ( mk ) }`) and as the last call of a `→ v` closure. Of 420 generated
+  programs, seventeen kinds of value in twenty-seven places, 184 leaked.
+- **The value a body falls off with may come out of a block in an arm**
+  (AGORA-1536). `@ f b c → String { ? c { { : String a ( mk ) a } } { ( mk ) } }`
+  gave its caller a String it had already released: the inner block counted as a
+  statement whose value nothing takes. A slice, a raw string and a type without a
+  copy, bound in such a block two joins deep, are refused now where they were
+  read after their release.
+- **A `??` of slices that calls made is released** as the `?` of them is
+  (AGORA-1536), where only a literal in its arm counted as the caller's own.
+
+- **A returned literal with a closure or a slice of its own beside a value it was lent is released by its caller** (AGORA-1494). `^ @ R { p \ → i { ^ k } }` and `^ @ R { p [i | 1 2] }`, `p` a parameter, were told as a lend of `p`, and the closure's environment or the slice's buffer leaked. The literal takes `p` over now, as it does beside a `String` of its own; one that captures nothing stays a lend.
+- A closure literal written after a lent field in a returned literal made the compiler forget that lend: `^ @ R { p \ → i { ^ 1 } }` leaked a temporary handed in as `p` (AGORA-1494).
+- A lent library handle, or a struct with a closure or a raw string in it, inside a literal of its own (`^ @ Cx { @ ?Waker { T w } ( vec_new [u] ) }`) made the literal around it a lend, and the fields it made leaked (AGORA-1221).
+
+- **Breaking: a parameter pushed into a container under a second name is taken
+  over** (AGORA-1497). `: String z p  ( vec_push [String] v z )`, `p` a by-value
+  parameter, gave the caller's value away without telling the caller, which
+  released it a second time. Such a function takes its argument over now, as one
+  that pushes `p` itself does, and a read of the argument after the call is
+  refused. To keep the argument, push a copy: `( mem_dup z )`.
+- **A name bound in a loop goes by what its source holds on that run**
+  (AGORA-1697). `: String e m`, `m` a `: ~` binding that a later `=` in the body
+  gives a value of its own or a borrow, was read as the text before the loop had
+  left it: a leak one way round, a double free the other.
+- **A `sink` parameter in a literal argument that the callee hands back**
+  (AGORA-1715), `: W r ( same @ W { a } )`, `a` the parameter or a second name
+  of it, leaked, or was released twice where the literal held a fresh value
+  beside it.
+
+- **A temporary handed to a function that stands below its caller**
+  (AGORA-1498) is judged by what that function does with it, also when
+  the function calls a generic: `( sum ( string_bytes ( mk ) ) )` with
+  `sum` further down and a `( slice_len [u] v )` in it was refused as a
+  view that is kept, and compiled when `sum` stood above.
+
+- **A raw string under a second name is released once** (AGORA-1500). ``: s k
+  ( mix x )  ^ ? c `1` k``, where `mix` hands back its argument on some runs and
+  a new string on others, leaked the new string; `: s o ( mk x )  : s r o  ^ ? c
+  `1` r` handed back a string it had released, and so did ``^ { : s t ( mix x )
+  … `lit` }`` for the literal; `{ : s t ( mix x )  = r t }` left an outer `r`
+  with a string that ended with the block. A function now tells the string it
+  hands back by its buffer and releases the others, and an outer binding keeps
+  a copy. Of 7,700 generated programs, 1,700 leaked or read freed memory.
+
+- A payload with no copy taken out of an option by its number and pushed (`( vec_push [?B] v . o 1 )`) was left in the option as well, and released twice. It leaves the option now, as one handed to a `sink` does (AGORA-1501).
+- An option or a result read out of what a call made and handed to a call that only reads it (`( see . ( mk ) 1 )`) leaked (AGORA-1501).
+
+- **A `: ~` name of a value that cannot be copied borrows it** (AGORA-1503,
+  AGORA-1579). `: ~ Conn c a  = c ( open )` ran the destructor of `a`'s value
+  while `a` was still read, in safe code. It releases nothing of `a` now, as a
+  `: ~` name of a String never did. Handed `inout` to a function that gives it
+  another value, the name takes the value over at that call, and only there; a
+  field of it handed so, or to `mem_replace`, does the same.
+- **An enum that cannot be copied may go on under another name out of a `sink`
+  parameter** (AGORA-1503). `@ f sink Msg m → i { : Msg k m  ^ ( send k ) }`
+  released the enum twice, and a push of `k`, a literal with it and `^ k` were
+  refused. All four hand it on, as they do a struct.
+- **A second name of a name that borrows on some paths borrows there, too**
+  (AGORA-1503). After `: ~ H a o  ? c { = a ( mk ) } {}  : H z a  ( eat z )`,
+  `o` could be read though its destructor had run. It is refused now, as after
+  `( eat a )`. So is a closure that gives `z` away, or that is handed back
+  holding it: hand `z` over outside the closure.
+- **`= z p` releases what `z` held where `p` is a parameter of an enum type**
+  (AGORA-1503). It leaked, as did `= z ( f p )` where `f` hands its argument
+  back.
+- **`= z { a }` moves a `sink` parameter `a`, as `= z a` does** (AGORA-1503).
+  `a` could be read after `z` had released its value.
+- **What a call lends on some runs, assigned to a name, goes to no `sink`**
+  (AGORA-1503). `: H b ( pick c a )  = v b  ( eat v )` released what `a` held.
+  Refused, as `( eat b )` is.
+- **A payload that a match takes out of a call's option is released when its arm
+  panics** (AGORA-1503). `?? ( vec_pop v ) { T a → … }`, `a` an enum or a struct
+  that holds a value with no copy, lost it.
+- **`: ~ H v p  = v p` of a parameter that the function takes over** releases
+  nothing (AGORA-1503): the assignment ran the destructor of the value it stored.
+- **A field stored through a second name lets the old value go with its owner**
+  (AGORA-1503). `: ~ Job j from  = . j w x`: `j` borrows, `from` may still be read,
+  and what the field held is released where `from` ends. `j` took the value over
+  before, and the store released it at once.
+- **A closure may give away a name of a name that borrows** (AGORA-1503).
+  `: ~ H v p  : H z v  : ( @ i ) g \ → i { ^ ( eat z ) }`: `z` takes the value from
+  the local or the parameter `p`. With a local it was refused.
+
+- The rows of a slice of slices were released by nobody, and one handed to a `sink` twice was released twice (AGORA-1204, AGORA-1509).
+- An element of a slice replaced while a binding of it lives, and a slice read out of its holder that is given another, were read after they were freed (AGORA-1428).
+- The slice payload of an option or a result given to a `sink` and read again was released twice (AGORA-1818), and so was a slice that a block bound and handed on by its tail's join (AGORA-1659).
+- `( eat . . x sl k )` in a loop `~ x ts` read a null handle (AGORA-1557).
+- A slice given a new value in a closure, one that is the error of a result, a slice literal as an argument, and one whose element was read into a returned literal leaked (AGORA-1512).
+- A field of a parameter given away through a name of it (`: ~ ( Vec i ) z . w f  ( eat z )`) could be read again and was empty; it is refused, as for a local (AGORA-1724).
+- `[*H` and a slice of a type named `HP` had one drop function (AGORA-1512).
+- Use after free, every type: `?? ( mke ) { V a → { : ~ String v a  = v a  : String z v  ^ z } … }`, an enum's payload that a name took over and a second name handed back (AGORA-1512).
+
+- **Use after free in safe code: an enum with no copy given to an `inout` parameter** (AGORA-1516). `@ set inout E z sink E x → v { = z x }` stored x and released it as well.
+- A value with no copy that this function owns may be given to an `inout` parameter: `= z x`, x a `sink` parameter, a local or a call's result. It was refused, "a borrowed 'H' would have to be copied here" (AGORA-1516).
+- A second name of a parameter means the parameter in a returned literal, of a type with no copy too: `: H b a  ^ @ B { b 1 }`. It was refused, where `@ B { a 1 }` was not (AGORA-1720).
+
+- **An option of an option is a type argument** (AGORA-1517): `( Vec ??i )`
+  was refused for a field the program does not name, and `( Box ??i )` made
+  a module that LLVM refused.
+
+- **What an arm names, or a block ends in, goes to whatever takes its value**
+  (AGORA-1518, AGORA-1510). A `?` / `??` or a value block given to a literal's
+  field, a field store, a push or a `sink` left a value with no copy to its owner
+  as well, and both released it. It goes now as the name written there would, on
+  the path where its arm ran. In safe code:
+  - `@ G { ? c a ( mk ) 1 }`, `= . g f ? c a ( mk )`, `( vec_push [H] v ? c a b )`
+    and `@ G { { : H l ( mk ) l } 1 }` were a use after free;
+  - an arm that lends — a field, `? c . w f ( mk )`, a parameter the function only
+    reads, what a call hands back of its argument — is refused there: its owner
+    keeps the value, and there is no copy to give;
+  - the payloads of two matched options joined under one name,
+    `: H z ? c w x  ( eat z )`, released the wrong one, both, or none. The name
+    remembers which arm ran, so a value that no address tells apart, a struct of
+    numbers with a `% Drop`, is right as well. Handed back, `^ z` of a `String`
+    leaked the payload that was not selected;
+  - a literal bound in a block inside an argument's literal,
+    `( f @ O { { : ?H l @ ?H { T ( mk ) }  l } 7 } )`, was released by the call
+    and by its binding.
+- **An enum's payload that is an option or a result of a value with no copy
+  stays the enum's** (AGORA-1518). `( eat a )`, a store and a literal released it
+  a second time. Refused, as any other payload with no copy is; `^ @ B { a 1 }`
+  takes it out of an enum that only the match holds.
+
+- **Whether a struct is dropped no longer depends on what was compiled
+  before it** (AGORA-1537). A struct that holds a struct with an enum that
+  has a boxed payload (`: | E { A Pt B String }`) was released only where the
+  compiler had been asked about the inner struct first. Otherwise it leaked,
+  or LLVM refused the module: `use of undefined value '@__nurl_fn.drop__O'`.
+
+- **A way out in the middle of an expression releases what the expression had
+  made so far** (AGORA-1543). `( two ( mk ) \ ( g ) )` and
+  `@ P { ( mk ) \ ( g ) }` leaked the value of `( mk )` where `g` failed. The
+  same held for a `^`, a `break` and a `continue` in the arm of a `??` or a
+  `?` that stands there, and for a slice literal.
+- **A trait object in a literal that is an argument is released once**
+  (AGORA-1816): `( f @ Held { ( dyn Say @ Dog { ( mk ) } ) 2 } )` was a use
+  after free. A literal that ends a block given to a call or a field,
+  `( f { @ Text { ( mk ) 1 } } )`, was released by nobody.
+
+- **The allocator attribute test holds on macOS** (AGORA-1545). Its wipes were
+  C functions, which clang ties to a CPU on Apple targets and LLVM then does
+  not inline into NURL code, so `macos-tests` failed on every push to main.
+
+- **A part of a value that a join or a block hands on stays its owner's**
+  (AGORA-1547, AGORA-1641). In safe code:
+  - `: String k ? c . w s . u s  ( eat k )` released a field that its struct
+    released again; the `sink` is given a copy;
+  - what an arm lends out of an inner block's local, given to a binding outside
+    it, was read after that local ended: `= m ? c ( same a ) a`, `: String t ? c .
+    w s . u s  = y t`, and `: String t ( same ? c a . w s )  = y t`, where `same`
+    hands its argument back. It is copied there, as `= y a` moves it;
+  - `= r ( same { : W l ( mkw )  . l s } )` in an inner block compiled, and `r`
+    read `l`'s field after `l` ended. It is refused, as `( same . l s )` is;
+  - `( string_len { . ( mkw ) s } )`, a block that ends in a field of a call's
+    result, leaked the result, and one given to a `sink` could release it twice.
+- **A value with no copy that a call lends over a join is given to no owner**
+  (AGORA-1547). `( eat ( same ? c . w f ( mk ) ) )` and `: H j ? c ( same a ) a
+  ( eat j )` released what `w` and `a` still held. Refused, with what to write
+  instead.
+
+- **A loop that copies what its containers hold compiles** (AGORA-1548). The
+  ownership check runs a loop's rounds until nothing changes. Where a value
+  held one loan at more than eight places, the check held it at the place above
+  them instead, and the next round gave the places back: for some small, valid
+  programs the two took turns and the compiler never ended. A loop's head now
+  keeps what it holds at a place for every place below it.
+
+- **Globals and parameters have names of their own in the generated code**
+  (AGORA-1552). A global `: ~ i environ 5` took the place of the C library's
+  `environ`, `: i malloc 4` was no valid module, and a parameter named `arm_2`
+  met a block of that name. They are names like any other now, and so are
+  `entry` and `r1` for a parameter, which were refused.
+- **A function of the program's own is no instance of the library's**
+  (AGORA-1552): `@ vec_get__first ( Vec String ) v → String { … }` was taken
+  by its name for `vec_get`, and what it made leaked.
+- **A binding that holds a closure hides a function of the runtime**
+  (AGORA-1552): with `: ( @ i i ) strlen \ i x → i { … }`, `( strlen 3 )` was
+  checked against the C function's parameters.
+
+- **certify: a struct or an enum a closure's code changes in place is taken `inout`** (AGORA-1553). The translator (`__cu_mode`) and C.Elab (`cuMode`) gave `inout` only to a changed `Vec`, where a function's parameter has taken it for a struct and an enum too since AGORA-1434.
+  - `examples/ws_deflate_echo.nu` is accepted; it was refused.
+  - A program that reads a view of such a struct after the call is refused, as `nurlc` refuses it. It could be accepted conditionally, on an assumption about the closure's code that does not hold.
+
+- **A signal the program handles changes nothing of what it reads and writes** (AGORA-1555). Any call that slept when the signal came failed: `read_line` reported the end of the input, or gave a line typed in two parts as two lines; `nurl_read_int` stopped in the middle of a number; what stdout was writing to a full pipe was lost (12 of 280 KB in the test); `read_file` of a FIFO failed; `process_run_inherit` gave -1 for a child that ended well. The handlers are installed with `SA_RESTART` now, which covers every C library in the process, and the calls on files, pipes and children are made again.
+- **An interrupted or partial read or write of a file is no error** (AGORA-1555), as NFS and FUSE answer now and then: `pfile_open`, `file_sync`, `dir_sync`, `file_map`, `fd_write_all`, the Unix sockets of `std/unixsock.nu`, and the file-backed block device, which took a short read for a broken disk.
+- **`proc_read_line`'s timeout is for the whole line, and it is kept** (AGORA-1555), on Windows too. Each part of a line, and each signal, started it over, so a child that wrote a byte now and then held the caller; and while a child wrote without a pause (`yes`) the call looked neither at the clock nor for the line it had, and went on filling memory. A long line is read in linear time.
+- **nurlc no longer ends with 0 when half its module is written** (AGORA-1567). On a disk that filled up it noticed only a failure of the very last flush.
+- **`csv_table_write` answers F when the disk is full** (AGORA-1567); it looked at the open alone.
+
+- **A raw function that grows a field of its parameter ends the caller's views of it** (AGORA-1559). `unsafe @ grow
+  Res r → v` that uses a raw pointer and pushes to `. r name`: a view of `. r name` held across the call was accepted,
+  and a use after free. The change is taken for the buffers in the fields the body names, so a view of another field
+  stays good.
+- **A call that grows a buffer deep in its argument ends the caller's views of it** (AGORA-1559). `( string_push_str
+  . . . . r b a z s x )`, or `( string_push_str . ( vec_at . . r in rows 0 ) name x )`, in a function of safe code: the
+  caller's view of that String was accepted after the call, and a use after free. A call's effects were followed three
+  steps into an argument only.
+- **A literal over a local can be kept by the function it is passed to** (AGORA-1798). `( set_up a @ ?( Rc N ) { T c } )`,
+  where `set_up` puts its parameter into an Rc's payload, was refused with "goes back holding a view of 'c'" since the
+  last release's work on JSON objects. The function keeps a copy, which borrows nothing from `c`.
+- **A view stored through one name of a buffer is seen by a whole read through another** (AGORA-1560). `: ~ P k . o p
+  : ~ P y . o p`, a view of a local put into `. k v`, the local gone: `( show y )` read freed memory, though `. y v`
+  and `k` were refused.
+- **A slice's length is a read of the slice** (AGORA-1587). `. a length` after a `sink` parameter took `a` is the error
+  `. a 0` is there: `'a' is used after it was moved`.
+
+- **The nightly certificate coverage run fits its machine** (AGORA-1563).
+  Four checks of up to 10 GB each could run at once on 16 GB, and the runner
+  was killed. The tests corpus runs in a job of its own, one program at a
+  time.
+
+- **`nurl-cert` stops at a type too large to write out** (AGORA-1563). It
+  spelled a type of 8^10 parts until the machine ran out of memory, which
+  killed the nightly coverage run. Such a function is `unsupported` now.
+
+- **What a scope owns goes the last bound first, whatever it is and however the
+  scope is left** (AGORA-1813). Only a function's own `^` did so; an arm, a
+  loop's round, `break`, `continue`, a value block, a `;` body and a closure's end
+  released their raw texts first and their slices last, and closures' environments
+  went after everything everywhere. A destructor that reads what its value views
+  read freed memory: `? c { : s a ( nurl_str_cat x y )  : W w @ W { a } } {}`, `W`
+  with a `% Drop`. Beside it, in safe code:
+  - two owned slices, the younger one viewing the elder's elements, went the
+    elder first;
+  - a slice bound in a loop's condition was released again at the function's end;
+  - a loop with a `;` in its body freed a round's raw text under a value it had
+    kept, and lost the slices a struct of that round owned;
+  - an arm that gives a raw text or a closure never released the owners it bound,
+    nor any arm with a value a struct's owned slice;
+  - a `?` over slices as the last statement of a `→ v` closure released its slice
+    twice.
+- **Below a `;` a destructor's reads are judged as anywhere** (AGORA-1814). `; {}`
+  above `: W w ( view x )  ( eats x )` was enough for the program to be
+  accepted, and `w`'s destructor read the freed `x`.
+- **A value a defer loop kept whose destructor panics leaves nothing behind**
+  (AGORA-1815).
+- **A view of the function's own text is copied for the caller however the return
+  is written** (AGORA-1824). `^ ( string_data a )` was; `^ ? c { ( string_data a ) }
+  { nm }`, the same in a `??`, as the value a body falls off with, through a call
+  that may lend its argument, or in a closure's body handed back freed memory.
+- **A bare block that ends an arm a body falls off with is judged**
+  (AGORA-1846). `? c { { : String a ( mk ) ( view a ) } } { … }` handed back a view
+  of `a`; a raw text bound in such a block was freed under the caller.
+- **A view of an arm's own value may stand beside a fresh text in a call**
+  (AGORA-1824). `( join ( nurl_str_int d ) ( string_data w ) )` at the end of an
+  arm, `w` bound in it, was refused though nothing of `w` left the arm.
+
+- **A loop that moves a value into itself compiles** (AGORA-1568). A value that
+  views its own parts, or a `sink` parameter's value, given its own old value
+  round after round - wrapped in a new one, or swapped with another
+  (`: T t a  = a b  = b t`) - was given a new loan each round by the ownership
+  check, and the compiler ran until memory ran out. The loan is now the same one
+  each round.
+- **A view that an earlier round of a loop ended is refused** (AGORA-1568). A
+  binding that kept a view of a String pushed into a Vec, read after the next
+  round had cleared the Vec, was accepted: a use after free in safe code. Refused
+  as it is outside a loop. Migration: take the view again in each round.
+- **A loop that replaces a value viewing its own parts is accepted**
+  (AGORA-1568): `~ c { ( use . a view ) … = a next }`, and an option's payload of
+  such a type pushed into a Vec, were refused in a loop and accepted outside it.
+
+- **YAML: a quote inside plain text is a character** (AGORA-1569). `don't: 1` was read as one string, `it's: x` with a line after it was refused, and `msg: it's fine # note` kept its comment. `[1, 2,]` had a third element, null; `key : 1` had a blank in its key.
+- **YAML: every escape of a double-quoted text is read** (`\xNN`, `\uNNNN`, `\UNNNNNNNN`, `\e`, `\_` …), where the letters were kept.
+- **YAML: what `yaml_stringify` writes, other readers read as text** (AGORA-1569): `no`, `0x1f`, `.inf`, `12:30`, `=` are quoted, and control characters are written as escapes.
+- **TOML: `toml_stringify` writes control characters as escapes**; they went out as they were, which no TOML reader takes.
+- **`toml_expand_env` keeps its promise that a value cannot add a key** (AGORA-1569). A backslash in the value was not escaped: one at the end took the closing quote with it. A line break was written as one.
+- **TOML, YAML, CBOR: a text with a zero byte is carried whole**, as in JSON; it was cut there, and two keys alike up to it became one.
+- **A text with a zero byte is copied whole** (AGORA-1569). `json_clone`, `toml_as_str`, the serde copies, `xml_tag`, `xml_text_value`, `xml_attr` and the CSV reader copied it up to that byte. `manifest_parse` and `lock_parse` refuse a document with a zero byte in any key or text (`toml_has_zero_byte`). `nurlpkg verify` reads both files as `nurlpkg lock` does, and one it cannot read is no match (it passed over an unreadable manifest).
+- **CSV: empty cells are not lost** (AGORA-1569). A row that is one empty quoted cell was skipped, and the writer wrote it as a blank line; a delimiter at the end of the text lost the cell after it. `csv_table` skips blank lines as the reader does, where one at the top was the header; `csv_write`, `csv_table_write` and `csv_table_select_cols` keep a lone empty cell too, and `csv_write` a zero byte. `csv_table_select_cols` answers no table where none of its columns exists; it was one of empty rows. `csv_table_write` leaves the file alone for such a table, or one that did not load; it wrote one empty line and answered T. With `csv_dialect_unquoted`, `csv_writer_ok`, `csv_writer_close` and `csv_table_write` answer F after a cell that needs a quote; it was written so that it read back as something else. 100,000 blank lines no longer overflow the stack.
+- **`time_parse_iso` refuses a date that does not exist** (AGORA-1569): `2023-02-29` was 1 March, `2024-00-10` December of the year before; hour 24, minute 60 and an offset of 25 hours passed too.
+- **`tz_parse` reads a rule with a time before midnight** (`M3.5.0/-1`, Greenland's); the sign was skipped with the time, and the change came at 02:00. A rule whose change falls in the year before or after is followed there. `tz_parse` refuses times of more than a week and 60 minutes.
+- **XML: the white space a text begins with is kept** (`one <b>two</b> three`).
+- **`-0.0` is written `-0`** (`-0.0` in JSON), and `float_parse` takes the numbers below 2.2e-308 that `float_to_string` writes (AGORA-1569).
+
+- **`nurl-cert` accepts a match on a bool** (AGORA-1573). `?? ready { T → … F → … }` was read as a match on an option, and the checker refused every function with one.
+- **`nurl-cert certify` no longer stops with "by-value release of already-released" on a temporary handed to a call that may panic inside a `recover`** (AGORA-1573). `( recover \ → v { : i n ( f ( make ) ) } )` got no certificate at all, though the compiled program was right. The same goes for a struct literal whose later field may panic. A temporary the compiled code registers for a panic and then never releases is now reported; it was missed.
+
+- **What a function hands back does not depend on how the return is written**
+  (AGORA-1577, AGORA-1455, AGORA-1494, AGORA-1502, AGORA-1505, AGORA-1603, AGORA-1611, AGORA-1692). Whether a result
+  is lent or the caller's own was decided by the ownership check and again by code
+  generation, which disagreed. In safe code:
+  - a part of a parameter handed back through another call was released by the
+    caller, and its owner read it after: `: Bx b p  ^ ( id . b v )`; so was a
+    field with no copy through a block, `^ { . h f }`;
+  - a value out of a nested block that a function falls off with was released
+    first: `@ f b c → String { ? c { { : String a ( mk ) a } } { ( mk ) } }`;
+  - a `: ~` name pointed elsewhere handed over what it had held first, or leaked
+    it: `= w . z ff  ^ w`, and `: ~ String r l  ? c { = r a } {}  ^ r`;
+  - a part of a parameter that the function hands to a `sink` on another path was
+    released on the way out: `? z { ( eat r ) ^ ( mk ) } {}  ^ ? c . r s ( mk )`;
+  - a copy of a borrowed struct, given a part of its own, was freed twice or
+    leaked: `: ~ Rec r p  = . r name ( mk )  : Rec q r  ^ q`;
+  - a literal with a value of its own beside a second name of a parameter
+    leaked, `: V r p  ^ @ P { r ( mk ) }`, and one whose fields named one value
+    twice released it twice, `^ @ Q { p r ( mk ) }`: the later field is a copy;
+  - a function that hands back a literal, or a named value of its own, on one path
+    and what a call lends on another leaked the first:
+    `? c { ^ @ R { ( mk ) } } {}  ^ ( id a )`;
+  - a value with no copy, handed back under a name that `=` had pointed at a
+    parameter, was released by the caller and by its owner:
+    `: ~ N w ( mk )  ? c { = w p } {}  ^ w`;
+  - a `: ~` name that held a local's value or a part of one on some runs and a
+    parameter on others was whatever the last `=` in the text made it
+    (AGORA-1603): `: ~ String m . w s  ? c { = m t } {}  ^ m`.
+- **What an `inout` parameter holds stays its caller's** (AGORA-1530). For a type
+  that has no copy, a second name of the parameter, `: H y a` or `= z a`, took the
+  caller's value over, and `^ ( id a )`, `^ ? c y ( mk )` or `= a ( mk )  ^ a` said
+  that the result was the caller's own: the value was released twice.
+- **A value taken out of an `inout` field is its taker's, once** (AGORA-1767).
+  `@ get inout W w → ?H { : ?H o . w o  = . w o @ ?H { F }  ^ o }`, for a type
+  with a destructor: what `get` handed back was never released, or released twice,
+  by how the caller used it.
+- **A name of a parameter that a closure gave a new value** and that is handed back
+  is told per call (AGORA-1777): `: ~ String r x  : ( @ v ) q \ → v { = r ( mk ) }
+  ( q )  ^ r` leaked the new value.
+- **A program with a type of its own called `String` or `Box` is checked**
+  (AGORA-1740), and so is one that reads a slice's `ptr`. The ownership check took
+  such a type for the library's, could not read its fields, gave the whole module
+  up, and what it had not judged was compiled: a use after a move or after a
+  release anywhere in it was not found. A module that the check cannot read is an
+  error now.
+- **A lend is not silently a copy** (AGORA-1577). `: Bx b p  ^ . b v`,
+  `^ ? c ( id b ) y`, `: String s ( vec_at [String] v 0 )  ^ s` and their like
+  handed back a copy where `^ . p v` lends, so what the caller changed through
+  the result was lost, and a lookup cost the size of what it found.
+- **A value nobody takes is released** (AGORA-1577): the last value of an arm of
+  a `?` that has none, `? c { ( mk ) } { ( log ) }`, and of a bare block,
+  `{ ( mk ) }`, leaked.
+- **A local that has no copy, handed back through a `?` and a call, is refused**
+  (AGORA-1577), as it is without the `?`: `^ ( id ? c a ( mk ) )` ran `a`'s
+  destructor and gave it to the caller.
+
+- **What a program imports no longer decides how a library function is checked**
+  (AGORA-1582). A library function is safe code unless it uses raw memory, and a
+  field read counted as raw where any library struct in the program had a field
+  of that name: 26 functions were checked in one program and trusted in another.
+  Only the structs of files the function's own file imports count now.
+
+- **The QUIC deadline test holds on a slow machine** (AGORA-1584). It sent
+  some clients' datagrams again after all 400 were made. Where that took
+  longer than the idle timeout, the server had let them go and took them for
+  new ones, so `macos-tests` failed on main.
+
+- **Two requests at once no longer share one trace** (AGORA-1589). The
+  current trace was one pair of numbers for the whole process, so a request
+  served beside another read and overwrote its ids. An incoming trace id also
+  lost its upper 64 bits, its flags were always written as sampled, and
+  tracestate was dropped, which cut the trace for every service after a NURL
+  one. `stdlib/ext/cluster.nu` keeps the caller's trace id and tracestate and
+  sends a child span's id with them.
+- **A panic in the copy of what a thread or a fiber starts with** (AGORA-1589).
+  `thread_spawn` copies what the closure holds; where a copy hook of the
+  program's panicked, the new thread's handle was left behind. And the
+  compiler took a spawn for a call that cannot unwind, so a field taken out of
+  an `inout` parameter could be spawned across before it was given a new value:
+  a panic there left the caller an emptied field. That is refused now.
+  Migration: give the field its new value before the spawn.
+- **A program's own generic called `Box` is a type of its own** (AGORA-1589).
+  The compiler took it for `stdlib/core/box.nu`'s where it asks what dropping
+  a value runs: a `Vec` of them left the elements after a destructor that
+  panicked undropped.
+- **On a unikernel, a fiber or a thread that ends collects its refcount
+  cycles** (AGORA-1589, `unikernel/runtime_bare.c`), as on a hosted system. They
+  stayed until the guest stopped.
+- **`fiber_join` gives its handle up before it joins** (AGORA-1589). On a
+  unikernel the join of a fiber that `runtime_shutdown` stopped before it ran
+  releases what the fiber was to begin with; where a destructor there panicked,
+  the fiber's memory was given back twice.
+
+- **A fiber that asks twice whether a socket can be read gets the same answer
+  twice** (AGORA-1589). `tcp_read_ready`, a wait of 0 ms, took the reactor's
+  event with it, and the read after it waited for one that had come. An HTTP/2
+  client inside a program with more than four fibers hung.
+- **A handler that panics over HTTP/3 answers 500** (AGORA-1589), as over
+  HTTP/1.1 and HTTP/2. The panic ended the program.
+
+- **On a unikernel a `cond_wait_ms` in a thread or a fiber gives up in its time**
+  (AGORA-1589, `unikernel/runtime_bare.c`). It waited until it was signalled,
+  and ended the program as a deadlock where nothing else could run.
+
+- **`dns_parse_a` takes a record only for the name it was asked for.** A label that held a dot or a NUL byte was compared as if the byte were a label's end, so a record for one label `www.abc` under `io`, or for `www.abc.io` followed by a NUL and more, was taken as an answer for `www.abc.io`. Such bytes are escaped now (RFC 4343 §2.1).
+
+- **A result over an option is dropped as what it is, whatever a struct is called** (AGORA-1601). `!?i E` and `!S E` with a struct named `Li1_i64R` were dropped through one function, made for whichever came first, which read the other by the wrong layout. The internal names now belong to one type each.
+
+- **`nurl-cert`'s check of the compiled code sees a temporary that is never released** (AGORA-1608). In `( count ( mk 7 ) )` the result of `mk` has no name, and the check met it only at its release: compiled code without that release was reported as validated. It is now a mismatch. `nurlc` releases these values, and no program in the tree changes its verdict.
+
+- **A `sink` parameter handed on under a second name is moved** (AGORA-1609).
+  `: ~ String a e  ( vec_push [String] d a )`, `e` a `sink` parameter, gave the
+  String to the Vec and left `e` usable: a later read of `e` was a use after
+  free in safe code. It is refused, as it was for a local. Migration: read `e`
+  first, or hand on a copy, `( vec_push [String] d ( mem_dup a ) )`.
+- **A literal looks at the name it takes a value through** (AGORA-1609). `: ~ P a e  ( eat . e t )  @ X { a }`: the
+  literal took the struct with the field the callee had released, and a read of it was a use after free in safe
+  code. The same after `= . e t ( mk )`, and for an option, a variant or a returned literal. It is refused, as a
+  read of `a` was.
+- A binding given away through another name of it is reported as that, `its value
+  was given away through another name of it`, where the message spoke of a match
+  the program does not have.
+
+- **A match right on a tried call, `?? \ ( f ) { … }`, releases what the call handed over** (AGORA-1610). The option's payload, or the enum, had no owner and leaked; bound to a name first it did not.
+- **An error handed on by `\` out of a function returning `!?i E` belongs to its caller** (AGORA-1610). `^ @ !?i E { T n }` with `n` a name, or an option of a struct of numbers in its place, made the function's whole result count as borrowed, and its errors leaked.
+
+- **A call through a local closure asks nothing of a function that has its
+  name** (AGORA-1612). A binding, a parameter or a payload that holds a closure
+  hid a function of its name for the call itself, while the checks of the
+  arguments, and what the call is taken to keep, change, take over or lend,
+  were read from the function: a program's own `@ told s x → v` made a library
+  that binds a closure as `told` refuse to compile, and a function that never
+  returns, `@ stop i x → i { ( nurl_panic … ) }`, ended the code behind a call
+  of a closure parameter `stop`. A private function `__f` was called in place
+  of a closure parameter of that name.
+- **A plain function and a generic one that share a name are two functions**
+  (AGORA-1612). `@ size String x → i` beside `@ size [A] A x → i`, or beside a
+  library's, was checked and compiled partly by the other's signature: right
+  programs were refused, and an argument the other one takes over leaked.
+- **A function named `vec_get_…` is not `vec_get`** (AGORA-1612). What
+  `@ vec_get_name i k → String` hands back was taken for a lent element, and
+  never released.
+- **A parameter named as its function is the parameter** (AGORA-1549). It was
+  read with the function's result type: `@ c u32 c → i32 { ^ ? > c 5 … }`
+  compared signed, and a `??` over an option or a result parameter of that name
+  was refused.
+- **A generic function with a trait bound, or with more than three type
+  parameters, is one wherever it is called** (AGORA-1662). `( twice c )` of
+  `@ twice [C : Run] C c → i` without its type arguments compiled to a call of
+  a function that does not exist, and is an error now that says how to write
+  it; a call above the declaration was refused; and it may have a plain
+  function of its name beside it, as other generics may.
+- **`v` holds no value** (AGORA-1766). A binding, a parameter, a field, an
+  option or a slice of type `v`, written out or made by a type argument
+  (`( locked_apply [T v] … )`), is refused where it stands, with the call that
+  made the instance; before, clang stopped on the module. A generic function
+  that only hands on what a `v` call gives back compiles as before.
+- **`mem_take` empties the field a value was taken out of, whatever its type**
+  (AGORA-1391, `unsafe` only). An option or a result whose value has a
+  destructor and no pointer, `?E` of `: E { i n }`, stayed in its struct and was
+  destroyed again, and a closure's environment was released twice.
+
+- **A slice literal handed straight to a call is released after it**
+  (AGORA-1616). `( sum 0 [i | 1 2 3] )` leaked the literal's buffer, and what a
+  literal of Strings held, each time; bound to a name first, or handed to a `sink`
+  parameter, it did not.
+
+- **`nurl-cert` accepts a match's payload handed to a call that takes it over** (AGORA-1618). `?? r { T _ → {} F e → { ( string_free e ) } }`, `( panic_info_free i )` after a `recover`, `( vec_free [i] v )` and `( vec_push [String] all s )` were refused, though they free each value once. A payload used after such a call, or freed twice, is refused as before.
+
+- **The TLS client connects to a server that asks for a client certificate** (AGORA-1630). A CertificateRequest was ignored, so the server ended the handshake with `unexpected_message`: no TLS connection to a PostgreSQL with `ssl_ca_file` set, or to a PgBouncer with client TLS on. The client now answers with an empty Certificate message, in TLS 1.3 and TLS 1.2, and the server decides whether to go on without one. A second CertificateRequest, or one whose context runs past its message, ends the handshake with the alert RFC 8446 names.
+
+- **`nurl-cert` follows a match's payload to its last use** (AGORA-1644). `?? r { T s → { ^ s } F e → { ^ @ !A E { F e } } }` and a payload read before it goes into a result were refused, though each value is released once. A function that calls a foreign or a library function the certificate has no model of is assumed, where it left the whole program `unsupported`. 55 more programs of the repository's tests are certified, and none loses its certificate.
+
+- **`url_parse` refuses an authority with anything but a port after the
+  host** (AGORA-1647). `http://h:+80/` and `http://h:abc/` parsed as a URL
+  with no port and `http://h:60x/` as port 60, so a client connected to a
+  port nobody wrote. They are not URLs now; nor is one whose `[` has no
+  `]`, or with bytes between `]` and the port. `http://h:/` keeps its empty
+  port.
+
+- **`tcp_starttls` keeps the TLS state in the connection it upgrades**
+  (AGORA-1648). It was kept in one table for the whole process, which
+  threads changed without a lock: programs that upgraded connections on
+  several threads at the same time (a psql pool over TLS, SMTP STARTTLS)
+  could crash, hang, or use another connection's TLS state. The table is
+  gone.
+
+- **`path_within`** (`stdlib/std/path.nu`) took a file whose name goes on with
+  a backslash where the root's name ends, `www\x` beside `www`, for one below
+  that root on systems where `\` is a character like any other. `serve_static`
+  asks it about links (AGORA-1649).
+
+- **`nurl-cert` takes a library function's lent result as lent** (AGORA-1664): `rc_get`, `arc_get`, `slice_at`, `slice_sub`. It assumed that the caller owns it, so a certificate could not have caught a use of the value after its source was changed or released, had the compiler missed it. `nurlc --emit-core` prints `ret_borrow=1` for every function whose result its callers borrow, also where it hands back what another function lends.
+
+- **A result over an option of a struct can be a function's argument** (AGORA-1667). With an error type that owns memory, passing a `!?A E` to a function made LLVM IR that clang refused (`expected '=' after name`): the type's name kept the `%` of `A`.
+
+- **`nurlc` no longer ends with `cannot open 'E file.nu'` in place of an error** (AGORA-1671). When a closure handed back a lent value that cannot be copied, or gave one to a capture, and its type was a result such as `!Res Err`, the second word of the type was read as a part of the file's name. The error is now shown, with its line.
+
+- **A closure whose body falls off with a `?` or `??` hands back a value of its
+  own** (AGORA-1673). `\ b k → String { : String a ( mk ) ? k a ( mk ) }` released
+  `a` and gave its caller the released String; the same went for a Vec, an option
+  and a struct, and for a function that ends so with a slice. With `^` before the
+  join it was right. Of 4 648 generated bodies 709 read freed memory; 42 do now,
+  all of them slices named at the end of a block in an arm (AGORA-1659).
+
+- **`nurl-cert` accepts safe programs it refused** (AGORA-1676, AGORA-1669, AGORA-1656): a number stored into a struct's field while a view of another field is held, a `Vec` written through a `slice_window`, the text of a local handed back (`^ ( string_data x )`), and a closure that changes what it captured through a function (`box_set`, or one of your own).
+
+- **`nurl-cert` assumes nothing of a function that its summary contradicts** (AGORA-1678): a closure it hands back that will change its argument, a view it stores beside the value viewed, a buffer that moves through another name. Such a function was assumed as if it did none of these, so a certificate could not have caught a use after the change, had the compiler missed it. `nurlc --emit-core` prints `retclomut`, the parameters that a run of the returned closure may change.
+
+- **A closure returned through a call no longer reads freed memory** (AGORA-1680). `^ ( id \ → i { ^ ( string_len s ) } )`, where `s` is a local and `id` hands its argument back, was accepted: the closure held only a handle of `s`, which the function released on its way out. Such a literal now owns what it captured, as one written directly in the `^` does. A closure bound to a name first (`: ( @ i ) g \ …` then `^ ( id g )`) is rejected, as `^ g` is. Migration: write the closure where it is returned.
+
+- **A literal over a second name of a `sink` parameter, lent to a call, leaks no more** (AGORA-1681).
+  `: String a e  ( show @ W { a } )`, `e` a `sink` parameter and `show` a function that only reads its argument:
+  the parameter gave its value up to a literal that nothing releases.
+
+- **A second name and its owner released one value twice, or one read what the
+  other had released, in safe code**:
+  - a cursor over a struct given a part of its own and then handed on,
+    `: ~ K k . h k  = . k a new  ( eat k )` (AGORA-1692);
+  - a `: ~` name of a join over a parameter, `: ~ E y ? c x z  ( eat y )`, and one
+    handed back or given another value where a different path had given the
+    parameter away (AGORA-1783, AGORA-1784);
+  - a `: ~` name given back the value it has, through a join or a name of one:
+    `: ~ E v a  : E e ? c a b  = v e` released the value and then kept it, for a
+    type with no copy (AGORA-1783);
+  - a borrow that had ended, when a later value was given the same address: it
+    became that value's owner (AGORA-1670);
+  - a parameter a closure gives to a `sink` (AGORA-1826);
+  - an enum whose payload has a destructor and no copy, given away by a closure
+    that captured it (AGORA-1826). A struct was right, an enum was released by the
+    closure and by its binding.
+- **What an `unsafe` function does to its parameter through a closure is known to
+  its callers** (AGORA-1810). A view held across a call that grew the value was
+  accepted, and read freed memory.
+
+- **A child process has SIGPIPE at its default** (AGORA-1696). `process_run*`
+  and `process_spawn*` handed the child the parent's setting, and an ignored
+  signal stays ignored over `exec`. Under a server, or a runner that ignores
+  SIGPIPE, a child whose reader had gone wrote an error to the terminal in
+  place of ending: `cat: stdout: Broken pipe`.
+
+- **`fs_tempdir` makes a private directory on Windows too** (AGORA-1750). It took the access list of its parent, so in a shared directory another user could write into it. It now admits the current user and SYSTEM, inherits nothing, and so does what is made in it, as mode 0700 does on POSIX.
+- `float_to_string`'s comment said that an integral value keeps its `.0`; it prints without one (AGORA-1653).
+
+- **A TLS connection over another transport can be written and read by turns** (AGORA-1703).
+  `tcp_try_write_wire`, `tcp_try_read_into`, `tcp_wait_io` and
+  `tcp_wait_io_wake` on a connection of `std/net_sim.nu` after `tcp_starttls`
+  asked a socket it does not have, and failed. They go to the transport now, as
+  do its write deadline and `tcp_conn_shutdown`.
+- A connection of `std/net_sim.nu` sends nothing once its write deadline has
+  passed, as one over a socket does. It went on while its peer had room.
+
+- **A panic after a call that changes a field of an `inout` parameter runs
+  the caller's destructor** (AGORA-1706). A function that gives a struct
+  field of its `inout` parameter a new value ended the caller's registration
+  of that binding, so a panic later in the caller, caught by `recover`,
+  dropped nothing: the value leaked, and what its `% Drop` gives back (a
+  connection, a transaction, a file) stayed taken.
+
+- **A returned enum variant owns all of its payloads, or lends all of them**
+  (AGORA-1707). `^ @ E { Two ( id p ) ( mk ) }`, with one payload lent and one its own,
+  leaked its own: the lent one is copied now, as a struct's field is.
+- **A returned variant around a parameter with no copy frees its box** (AGORA-1805).
+  `@ q K h → U { ^ @ U { One h } }`, K with a `% Drop`, takes `h` over: a variant keeps
+  a struct in a block of its own, and a lend of it left that block to nobody. A part of
+  a parameter (`^ @ U { One . x k }`) is refused.
+- **A copy a call makes of what it lends is released where the result has no name**
+  (AGORA-1708): `( show ( f x ( mk ) ) )`, `f` handing back a part of `x` beside its
+  other argument.
+- **A literal argument over a local struct, handed back by the callee, is released**
+  (AGORA-1809): `: S s ( keep @ S { c 1 } )`. So is an option or a result literal that
+  the call did not hand back, and a literal inside a block in such an argument is not
+  released twice any more.
+- **A temporary that a call may hand back is released on the runs it does not, also
+  where the result's error is an `s`** (AGORA-1695): `!String s`, `!Held s`.
+- **A field of a call's result goes once to a function declared further down**
+  (AGORA-1531): `( late . ( mkb ) f )`. An option, and any field of a struct with a
+  `% Drop`, was taken out of the result and copied besides. A function that keeps such
+  a field was given a copy too, wherever it is declared.
+- **A container keeps what a call lent out of it on some runs** (AGORA-1807,
+  AGORA-1510). `: ?K o ( pick v c )  : K y ?? o { T e → e F → ( mk ) }`, K with a
+  `% Drop`, made `v` forget its elements; where the call lends out of an option, or two
+  options' payloads meet in one join, the wrong one was released, or none.
+- **What a call lends through several names of its own is copied out of a temporary**:
+  with `@ part S m → String { : S q m : String z . q c ^ z }`, `( part @ S { ( mk ) 1 } )`
+  read freed memory.
+- **A temporary that a call's result views is released wherever that result goes**
+  (AGORA-1833): `?? ( f ( mk ) ) { … }`, `( f ( mk ) )` as a statement, at the end of a
+  block or of an arm, or handed on out of one.
+- **A parameter with no copy in a literal argument is released once** (AGORA-1831):
+  `( look @ W { p 1 } )`, p with a `% Drop`. Where `look` only reads the literal, p stays
+  the caller's; its temporary leaked. A variant's literal that the callee hands back,
+  `( same @ U { One p } )`, takes p over, and `( look @ V { Bk @ B { l 1 } } )` releases
+  the variant's box only: both were released twice.
+- **A returned variant out of a block or a join's arm** (AGORA-1805), `^ { @ U { One p } }`
+  and `^ ?? o { T x → @ U { One p } … }`, takes its parameter over as one without the
+  block does: it leaked its box, or was released twice.
+- **The payload of an option that a call lends on some runs is refused by a taker also
+  where the option has no name** (AGORA-1832): `?? ( pick w c ) { T e → ( eat e ) … }`,
+  or a name for a join of it pushed, stored or put in a literal, released `w`'s value twice.
+
+- **A UDP socket nobody reads does not grow without bound** (AGORA-1714),
+  in a unikernel and in `net_sim`. It holds what Linux's does by default,
+  212 992 bytes with 256 counted for each datagram; the next ones are lost. One
+  whose reader was always a little behind kept every datagram it ever got.
+
+- **A binding of an arm ends with the arm beside a closure too** (AGORA-1727).
+  Where an arm or a block handed on another value of a type that holds a
+  closure, a view or a slice, `? c { : C m ( mk )  ? d a m } { b }`, what it had
+  bound itself was never released.
+
+- **FAT: the number in a `NAME~N` short name is the number** (AGORA-1731). Its digits went to the wrong places, always as `0`: `REP~ 000TXT`. The names ran out after 465 files that begin alike, and a create then answered ENOSPC on an empty volume. Files made so keep their names, long and short.
+
+- **The compiler built as a wasm module checks ownership as the native one
+  does** (AGORA-1736). It read a function's rows with the step of a 32-bit
+  pointer where they are written 8 bytes apart, judged statements by other
+  statements' rows and refused correct programs: everything that imports
+  `stdlib/std/tls.nu`, `arc_basic.nu`, `btree_basic.nu` and others of the
+  compiler's own tests.
+
+- **`tcp_conn_shutdown c T` tells the peer** on the simulated network and in the unikernel (AGORA-1704): what was written goes out, then the end, as on a kernel socket. The peer's read waited until the connection was closed.
+
+- **A struct that borrows, given a field of its own, may stand beside a binding
+  that a call's result goes back to** (AGORA-1748). `: ~ P b q  = . b c v  = out
+  ( joined b out )`, `out` a String, compiled to invalid IR ("invalid
+  getelementptr indices").
+
+- **A field given to a copy that borrows its struct is released whatever its type** (AGORA-1749). `: ~ R c ( vec_at [R] xs 0 )  = . c r ( mk )` leaked the new value where `r` was a struct or an enum with no copy, a closure or a slice; in a closure's body it leaked for every type, a `String` too; and written back through a pointer, the old value leaked.
+- A panic releases such a field, which leaked for every type (AGORA-1749), and a value that a binding of a lending call took over after it had been assigned on: `: String b ( id a )  = v b  = a ( mk )` (AGORA-1730).
+
+- **A program's own type named `String`** (AGORA-1753), where core/string.nu is
+  not imported, is a type of the program's in every place: held by a struct, an
+  option, an enum, a Vec or a closure it was released as the library's handle,
+  which read the program's memory as a control block, or did not compile.
+
+- **A raw string that a call may hand over has an owner on every run**
+  (AGORA-1757, AGORA-1756). `: ~ s t ( mix x )  : s u t  = t ( mk )  ( look u )`,
+  where `mix` hands back its argument on some runs and a new string on others,
+  read a freed string; it is an error now, as it was for a `t` that owns its
+  string on every run. Held by a field, an option, a slice or a closure, such a
+  string leaked, and a closure that handed it back did not build.
+- **`^ ( f v )`, `v` a view of a local `String`, is an error** (AGORA-1757). It
+  handed back freed memory. `^ ( f l )`, with the `String` itself, gives the
+  caller a copy, now also where `f` is defined further down and where it hands
+  back a string of its own on some runs.
+
+- **What views a `: ~ s` binding born from a literal, or a `sink s` parameter, ends
+  with it** (AGORA-1771). ``: ~ s x `a`  : s y x  = x `b`  ( use y )`` and `@ f
+  sink s x → ( Slice u ) { ^ ( slice_of_str x ) }` read freed memory, and are
+  errors now. `: s y x  ^ y` hands `x`'s string over.
+
+- **Breaking: a view ends where a closure whose body is not known is handed
+  what it views** (AGORA-1768). `: ( Slice i ) q ( slice_from_vec [i] z )  ( f
+  z )`, `f` a parameter, a field or an element, read freed memory where `f`
+  grew `z`. The view, or an element lent out of `z`, is read before the call
+  or taken after it. The same holds for a function that runs its closure
+  parameter on `z`: where the caller's closure is known, by what its body does.
+
+- **Breaking: a `??` over an integer or a `b` that gives a value must cover
+  every value** (AGORA-1769). The uncovered path gave an undefined value: a
+  crash, or a wrong number. Add a `_ → value` arm, or for a `b` both `T` and
+  `F`. Where nothing uses its value such a `??` is a statement and may leave
+  arms out, as before.
+- **Breaking: `main` takes no parameters and hands back `i` or `v`**
+  (AGORA-1770). Parameters were accepted and held garbage; any other result
+  was released by nobody. Read the command line with `nurl_argv_count` and
+  `nurl_argv_get`, or `stdlib/std/args.nu`.
+- **A toolchain or a program in a directory with a blank in its name
+  compiles** (AGORA-1786). The compiler kept file names among words parted by
+  blanks: `C:\Users\First Last\.nurl` made it refuse right programs
+  (`nurlc: cannot open '167'`). A file name holding the control character 0x1F
+  is refused: nurlc keeps it for itself.
+
+- **A second name of a raw string ends with the text** (AGORA-1771). After
+  ``: ~ s x `a` `` a name `: s y x`, a struct, a `Vec` or a closure that holds
+  `x` could be read after `` = x `b` ``, and freed memory was read. Each is
+  refused, as it was where the text came from a call. Read the view before the
+  change, or make the name a copy: `: ~ s y x`. A function that hands back a
+  second name of its `sink s` parameter, or a join of one (`: s y x
+  ^ ? c y `z``), a local's too, gave its caller a freed text: the text leaves
+  with that name now, as it does with its own.
+
+- **Breaking: a `: ~` second name of a plain struct is no owner to give a new
+  value through** (AGORA-1772). `: ~ Mm h m  ( set h )`, `set` replacing a
+  field of its `inout` parameter, released the old field, which `m` released
+  again. It is refused, as it was for a copy of a parameter or of a field.
+  Give `h` a value of its own, `: ~ Mm h ( mem_dup m )`, or hand `m` itself
+  over. A value with a `% Drop` of its own still moves to the second name.
+
+- **A global set at start keeps its share when it is handed back or given to a
+  `sink`** (AGORA-1773). `^ g`, `( eat g )` and the same through a second name,
+  a block, a join or a call that lends it gave the global's only share of an
+  `Arc`, `Locked`, `Channel`, `Mutex` away, and the next use read freed memory.
+  Each hands over a share of its own now, as a struct field did. No program has
+  to change.
+
+- **The payload of an option that a call lends on some runs only is lent on those
+  runs** (AGORA-1774). For a type with a destructor and no copy, `: ?H o ( pick v c )
+  ?? o { T x → { ( eat x ) } … }`, where `pick` hands back an element of `v` or a
+  value it made, released the element twice; so did a push, a store or a literal in
+  the arm, and `^ y` of `: H y ?? o { T x → x … }`. The return is right now, and
+  answers per call; the takers are refused, as they are for the value itself: hand
+  the option on as it is, or take the value out of its owner (`vec_remove`).
+
+- **What `;` defers keep is released the last bound first** (AGORA-1775), as
+  docs/spec.md §5.3 says, however many defers there are, in a defer's own body,
+  in a nested one and in a loop, and whatever the kind of the value. The values
+  a later defer kept went after an earlier one's, and raw strings before
+  everything: a `% Drop` that reads a view read freed memory.
+- **A result is not lost when the way out panics** (AGORA-1776). Set before a
+  `;` defer or a local's destructor panicked, a String, a Vec, a slice, a
+  closure or a value with a `% Drop` was released by nobody; also one a body
+  falls off its end with, and the error a failing `\` hands on. A slice bound to
+  a call that answers per run whether it lends is released by a panic too.
+  `vec_with_cap` and `vec_zeroed` check their size before they allocate.
+- **A value a defer kept and a `^` handed back is not destroyed again by a later
+  panic** (AGORA-1799) under the same `recover`: its registration outlived the
+  function, and named a slot of a frame that was gone. So did a defer loop's,
+  made again in every round.
+- **A closure literal below a `;` in an arm** no longer makes the function's end
+  release a value of that arm that was handed to a `sink` (AGORA-1800).
+
+- **A thread's or a fiber's closure takes a `sink` parameter over** (AGORA-1778).
+  `@ g sink Cell c → v { … ( thread_spawn \ → v { … c … } ) … }`, the form the
+  compiler advises, always panicked: the function was counted as another owner.
+- **A capture may be named like a type** (AGORA-1794). After a spawn that captures
+  a Cell `s`, `: s last …` counted as a use of it, and so did a field `. p s`; the
+  spawn shared the Cell and panicked.
+- **In a closure, what a call makes out of a capture is the body's own**
+  (AGORA-1542). `: Fiber a ( spawn_joinable \ → v { … n … } )  ( fiber_join a )`,
+  `n` captured, was refused as giving away a part of `n`. What a call lends out
+  of a capture still is.
+
+- **`nurlpkg build --out C:\dir\name` writes there.** On Windows only a path
+  with a leading `/` counted as absolute, and any other was put behind the
+  package's directory, which failed.
+
+- **`udp_set_timeout` holds on a fiber** (AGORA-1795). `udp_recv_from`, `udp_recv` and `udp_recv_into` waited there until a datagram came, so a resolver or a STUN client hung on a lost packet; they end with `NetTimeout`, as they do on a thread. A send that waits for room ends so too. `udp_recv_into_deadline` on a thread leaves the socket's timeout as it was; it set it to none.
+- **Unikernel: a wait on a socket with a deadline takes that long on the main context too** (AGORA-1795). With nothing else to run it answered `NetTimeout` at once, so a loop around such a read used the whole CPU.
+
+- **nurlfmt: a trait or an impl after a declaration that ends in a word keeps its form** (AGORA-1797). After ``& `c` @ getpid → i`` a `% Sub { … }` was taken for a `%Trait` type and became `%Sub { … }`, without its empty line.
+- **`nurlpkg build` and `nurlpkg install` use `$NURL_CC`** (AGORA-1797), as `test` and `bench` do.
+- **Playground: a native build links only what a NURL program can call** (AGORA-1797). It asked for libcurl, OpenSSL, libpq and zlib, which nothing uses, so on a machine without their development packages every build failed. The image no longer builds a static libcurl for Windows.
+- The Kubernetes example `unikernel/k8s/server.nu` compiles, and says at once that it serves; the QEMU gates build and ask it (AGORA-1797).
+
+- **An option of an element, bound whole and handed back, leaves its Vec**
+  (AGORA-1803). `: ( Vec String ) v ( names )  : ?String e ( vec_get [String] v 0 )  ^ e`
+  handed back a String that `v` released on the way out: use after free.
+- **An element handed back out of a name that only borrows its Vec stays in it**
+  (AGORA-1803). With `: ~ ( Vec String ) v p  = v p`, or `v` bound to `? c p ( mk )`,
+  `?? ( vec_get [String] v 0 ) { T x → { ^ x } … }` emptied the caller's Vec at
+  that place and called the element the caller's own as well.
+- **`^ @ ?T { T ( vec_at [T] v k ) }` lends the element under every name of the
+  Vec** (AGORA-1803), as it does when the Vec is read out of a parameter's field
+  directly. Under a name it was a silent copy, and a push into it was lost.
+
+- **A payload with a destructor, out of an enum matched on the spot, is moved into a
+  returned literal** (AGORA-1806). `?? ( mk ) { One a → { ^ @ E { a 1 } } … }` ran a's
+  destructor before the caller read it, and so did `= o a` with `o` an `inout`
+  parameter. Where the call lends the enum on some runs, both are refused.
+
+- **Breaking: a value that owns nothing but a closure is owned like any other**
+  (AGORA-1823). `: Ch { ( @ i ) f }`, a struct with a callback, or an option of a
+  closure, was taken for a value with nothing to release by the ownership check,
+  and released by the code all the same: `: Cx a ( around q )  : Cx b ( around q
+  )`, `around` putting its parameter into the struct it returns, freed the
+  callback twice. A value given away so is gone now, and a later use refused; to
+  keep it, hand on `( mem_dup q )`.
+- **A `: ~` closure given a new one in an arm keeps it** (AGORA-1823): `: ~ ( @ i
+  ) r c  ? k { = r ( mk ) } {}  ( r )`, `c` a parameter, called a closure the arm
+  had released.
+- **A struct that a call lent on some runs only, handed to a `sink`, is copied
+  there** (AGORA-1823), as a Vec is; what it was lent from was released twice.
+- **A call's result that owns something and holds a view**, given at once to a
+  call that may hand it back, is released where it is not (AGORA-1695).
+- **An option's `F` beside a parameter in a returned literal gives nothing away**
+  (AGORA-1823): `^ @ W { t @ ?String { F } }` lends `t`, as the code always did;
+  the ownership check took the argument for given away and refused its next use.
+
+- **The names in a tar archive and a package's assets are judged by
+  `path_rel_ok`** like every other path a program is sent, with both
+  separators and drive letters, on every platform. On Windows `tar_unpack`
+  also refuses a name the system would change (`TarUnsafePath`).
+- **A file on Windows goes by its own name** (AGORA-1827). `path_canonical`
+  and `path_within` follow links there and write short names out,
+  `fs_lstat` knows a link, and `dir_remove_all` removes the link itself.
+  `symlink` looks at a relative target from the directory the link lies in, so a
+  link to a directory is made as one whatever the working directory is.
+
+- **A parameter that a `?` or `??` binds to a name stays the function's to read**
+  (AGORA-1828). `@ f b c String a → … { : String z ? c a ( mk )  ( eat z )  … a … }`,
+  `eat` a `sink`: the name took the parameter's value over, `eat` released it, and `a`
+  was read after. The `sink` is handed a copy where `z` is `a`, as it is of any
+  borrow; declare the parameter `sink` to give its own value away.
+
+- **`nurl-cert`, soundness: `nurlc --emit-core` says which parameters a function takes over or changes as the compiler itself checks it** (AGORA-1830). A function that handed its parameter to a thread in a closure read as one that only reads it, and `nurl-cert` could certify, conditionally, a program that used the value afterwards, which `nurlc` refuses; so did one whose result views a parameter in a way the older analysis did not name. Make conditional certificates again. The core IR is of format 5, and `nurl-cert` refuses an older one.
+
+- **A name given the result of a call that lends on some calls owns it on the
+  others** (AGORA-1834). `: ~ ( Vec String ) v p  = v ( pick c p )  ^ ( vec_at [String] v 0 )`,
+  `pick` handing back `p` or a Vec of its own: on the calls that made a Vec the
+  function released it and handed its element back uncopied, a use after free.
+  An assignment leaves in the name what a binding of the same call leaves.
+
+- **A name of a `?` or `??` that only borrows gives nothing away when it is
+  stored** (AGORA-1835). `: String e …`, and in a block of its own
+  `: String a ? c e f  : W r @ W { a }`: the name `a` took the value of `e`,
+  which outlives it, and the literal took it from `a`; `e` read afterwards was
+  freed memory. The same with every store of `a`: a field, `vec_push`, an option
+  or enum literal, an `inout` parameter, and with a second name of it,
+  `: String r a`. `e` keeps its value, and what is stored is a copy. Handing `a`
+  itself to a `sink`, back with `^`, or by `=` to a binding that outlives it
+  (`= o a`), takes the value, as before.
+- **`: ~ String a ? c e ( mk )`, `e` a `sink` parameter, lends `e`** (AGORA-1835),
+  as it lends a local; it was taken for good, and `e` used after `a` had ended
+  was freed memory.
+- **A field handed on out of such a name is released once** (AGORA-1835):
+  `: W a ? c e f  ( eat . a s )`.
+- **What a second name hands to a field, a literal or `vec_push` is known to be
+  a copy where it is one** (AGORA-1842). `= m ( same a )` or `= m b`, `b` a name
+  of `a`, and then `= . y f m`: that was counted as a move of `a`. `a` keeps its
+  value and can be read. For a struct that views its own text the copy's view
+  looks into the text of `a`, so giving `a` another value ends it, and reading it
+  is refused; it read freed memory.
+- **What a result views of itself is known when the function makes it on some
+  calls only** (AGORA-1842). `@ either V x b c → V { ? c { ^ x } {} ^ ( mk 5 ) }`:
+  a view read out of the result, and used after the result was given another
+  value or, for a temporary, after its statement, is refused; it read freed
+  memory.
+- **A binding moved on some paths only and then given another value ends what
+  viewed it on the others** (AGORA-1842).
+
+- **A value nothing takes is released where it stands** (AGORA-1837). A call that copied a part of its temporary, a `mem_dup`, and a literal or a field read out of a call that an arm ended in, each in a statement by itself, leaked, and so did the operand of `( mem_dup ( mk ) )`, what `? c ( pick d ( mk ) a ) b` copied, and the fresh value of `^ . ( f x ) s` where f answers per run.
+- The payload of an option that a call lent on some runs, stored in a literal or a field, and a local that a call lent back, returned in an option literal, leaked on the runs the call had made a new value (AGORA-1837).
+- A `sink` parameter assigned to a name, `= v a`, leaked when a panic followed (AGORA-1837).
+- `^ ( id ( pick c a ) )`, a call that hands back what another call made on some runs, told its caller that it lends on every run: the value leaked. It answers per run (AGORA-1837).
+
+- **Use after free in safe code: a name read after the owner it borrows from was given a new value** (AGORA-1838). `= v ( id a )  : String z v  = a ( mk )` and then z was accepted, as if z had been handed the old value; so was a lend through a call inside a call, the payload of an option a call lent, and a lend out of an owner that moved on another path. They are refused, with the line that ended the borrow.
+- `= x ? c a b` goes on reading what it picked after `a` is given a new value, as `: String x ? c a b` does; it was refused (AGORA-1838).
+- Use after free: an enum's payload that a join selected, `?? ( mke ) { V a → ( f @ B { ? c a ( mk ) } ) … }`, was taken out of the enum and released with what the join was given to, though the arm read it after. The join lends it, as it does any name bound outside it (AGORA-1838).
+- Use after free: a function that returned `@ ?String { T ( pick c ? c b u ) }`, b and u second names of its parameters, told no caller that it lends them, and a temporary handed in was released under the result (AGORA-1838).
+
+- **Two parameters joined under a name, each by a second name, and given away**
+  (AGORA-1839). `@ f b c String a String o → … { : String p a  : String q o
+  : String v ? c p q  ( set z v ) }`, `set` storing its `sink` in an `inout`: the
+  function released the value that `z` held from then on. `set` is handed a copy.
+
+- **`nurl-cert` accepts a closure that gives one of its captures away and keeps the others** (AGORA-1840), the shape of a server that spawns a handler for each connection: `( spawn \ → v { ( serve conn id ) } )`. The program was refused, though it is safe.
+
+- **What a call lends of a parameter stays the parameter's, by every name**
+  (AGORA-1843). `: String z ( id a )  ( vec_push [String] l z )`, `a` a parameter and
+  `id` a call that hands its argument back, leaked a temporary given for `a`; through a
+  second name, `: String y z`, the vector took the caller's own value and both released
+  it. The vector is handed a copy, and the caller keeps `a`.
+- **An option around what a call lends of a `sink` parameter does not leak**
+  (AGORA-1843): `: String b ( id a )  ^ @ ?String { T b }` hands `a`'s value back.
+- **A name that `=` gave a parameter's value, stored in a literal or a field**
+  (AGORA-1843): `: ~ !String i v ( mk )  = v a  : B y @ B { v 1 }` stored a copy, and
+  a temporary given for `a` leaked. The same of an option.
+
+- **A name that `=` gave another binding's value hands that value on right**
+  (AGORA-1844, AGORA-1857). In safe code, for a value with no copy unless said
+  otherwise:
+  - `= v ? c a o  ^ @ B { v 1 }`: the struct took the value of a or o, and the
+    owner released it as well. Whichever of the two holds it gives it up now, in
+    a struct, a nested one and an enum, as in an option;
+  - `: ~ ?H v a  = v a  ^ @ ??H { T v }`, a a parameter, leaked, and so did a
+    `?String`;
+  - `: ~ H v a  = v ( mk )  ( us a )`: the name took the parameter's value over
+    and released it while the parameter went on reading it. It borrows it;
+  - `= v ? c a o : H z v  ( eat z )`, a and o parameters, released both, one of
+    them under the callee;
+  - `? c { = v a } {}  ( eat v )  ( us a )`, a a parameter, read a freed value on
+    the path of the `=`. Refused: the value was a's there. The same with
+    `@ B { v 1 }`, a push and `= . e f v` in place of the `sink`, for a and for
+    the caller's argument (AGORA-1804);
+  - `~ s v { ? c { = r s } {} }  ^ @ B { r 1 }`, v a parameter: the literal owned
+    an element that v keeps. Refused, in an option as well (AGORA-1804);
+  - `: ~ H z ( id ? c a ( mk ) )  ( eat z )`, or z given it by `=`: a, which z is
+    where c holds, was released twice. Refused, as an immutable z was;
+  - `: ~ G v ( mk )  = v a`, G an enum and a a payload of a parameter's: the
+    old value of v leaked;
+  - a struct whose only owned field is an enum, or a struct around one, leaked
+    where a second name of it was handed back, or was released under the option
+    that held it. It has a copy; nothing told its value from another's;
+  - a struct that views its own text, `: SV { String t s v }`, was copied by
+    `= v a  ^ @ B { v 1 }`, and the copy viewed the text of the original.
+- **A closure that gives away what a join picked owns it** (AGORA-1857).
+  `: ~ H a o  : H z ? c a ( mk )` with z given away by a closure stopped the
+  program: "a closure that gave away a value it captured was run again". One of
+  two parameters given away so is refused: no flag says which it was.
+  `: ~ H v a : H z v`, z given away by a closure, stopped the program the same
+  way.
+- **A closure given back to its name is not released** (AGORA-1844).
+  `: ~ ( @ i ) v a  = v a`, or `= v { a }`: v had the environment of a already,
+  and the store released it as the old one. Calling either read freed memory.
+- **A parameter in a literal goes only where the literal goes** (AGORA-1844).
+  `( rd @ B { a 1 } )`, a a parameter with no copy and `rd` a function that only
+  reads: a temporary that the caller passed for a was released by nobody.
+
+- **A literal that ends a block is what the literal alone is, handed back and as
+  an argument** (AGORA-1861). `@ f K p → B { ^ { @ B { p 1 } } }`, `K` with a
+  `% Drop` and no copy, dropped an argument its caller keeps under a name twice in
+  v0.105.0, and `( use { @ B { p 1 } } )` leaked a temporary one. Both are now
+  `^ @ B { p 1 }` and `( use @ B { p 1 } )`, in every block, and are refused where
+  those are.
+
+- **An `inout` parameter came back empty without a word** (AGORA-1865): `( set z . w f )`, w `inout` and set a function that stores its `sink` parameter, `( set z ? c a ( mk ) )` and `( set z { a } )`, a `inout`. The caller read an empty text, or an index into an empty `Vec` panicked. They are refused, where the parameter goes back or where the caller reads it; hand on a copy, `( mem_dup . w f )`, or give the field a value again. `( vec_push xs . w f )` and the other containers of the library take a copy, as before.
+- Use after free: a field of what a call lent, given to a `sink` through a block, `( eat { . ( lendb w ) f } )`, is given as a copy (AGORA-1865).
+
+- **A temporary that an argument views is released when the call panics** (AGORA-1867): in `( serve ( string_data ( mk ) ) )` the text `mk` made was lost when `serve` panicked and `recover` caught it. A server that recovers from each failed request lost one such value per failure.
+- **…and when a later argument leaves the function** (AGORA-1867):
+  `( rd ( string_data ( txt ) ) \ ( maybe ) )` lost the text of `txt` where `maybe`
+  had nothing, as did a `^` or a `break` in a block there.
+- **An argument by name, out of its place, is released when a later one leaves the
+  function** (AGORA-1867): `( ks b: ( txt ) a: \ ( maybe ) )` lost the text, and
+  a panic after it read a frame that was gone. A closure made there leaked on
+  every call.
+
+- **An enum's payload is only lent by a join that names it** (AGORA-1871).
+  `?? e { V a → { ( us ? c a ( mk ) ) ( us a ) } … }` was a use after free in safe
+  code: the arm took `a` out of `e`, and the call's temporary released it. Where
+  `e` was read afterwards, the payload was silently empty. What takes the join's
+  value over is handed a copy now, as with a local.
+
+- **`\` hands on an error of the type its function returns, whatever stands
+  behind it** (AGORA-1872). The type was asked of a direct call alone: `\ r` of
+  a name, a field or an element, or a call through a closure or of a generic
+  function put the error as it was into the function's result, and LLVM
+  refused the module. Now the error is at the `\`, and it writes the match
+  that makes one type of the other.
+- **An error in what nurlc writes for a `\` is shown at the `\`**
+  (AGORA-1872), not in a text nobody wrote.
+- **An argument of a generic type is a type** (AGORA-1872): `( Wrap 3 )`,
+  `( Wrap → )` and `( Wrap )` of the program's own `Wrap [A]` were modules LLVM
+  refuses.
+- **A bare `T` or `F` on the left of a number is a number of its type**
+  (AGORA-1872), as it is on the right: `< F n` was a module LLVM refuses.
+
+- **A wait on Windows has timed out only when its time has passed** (AGORA-1878). Windows counts a wait in ticks of up to 15.6 ms and can end it early by most of one. A TLS handshake under a deadline (`tcp_connect_tls_timeout`) then now and then failed with `NetTlsHandshake` where `NetTimeout` was right, and `cond_wait_ms` could give up up to 8 ms too soon. Both wait for what is left now.
+
+- **A name of a block that ends in a call's lend ends with the value it reads**
+  (AGORA-1879). `: H z { ( id a ) }  = a ( mk )`, H a type with no copy: z read
+  what the store had released. It is refused, as `: H z ( id a )` is.
+
+- **A closure uses the option or the result an arm took out of a temporary**
+  (AGORA-1881). `?? ( make ) { V a → { : ( @ i ) g \ → i { ^ ( len a ) } … } … }`,
+  with `a` an `?T` or a `!T E`, gave a module LLVM refused ("use of undefined
+  value"), under every other name of `a` too. v0.105.0 compiled it.
+- **What takes a call's lend is given a copy, and its owner keeps the value**
+  (AGORA-1881). `: String v ( id a )  ( set z v )`, where `set` stores its `sink`
+  parameter, and `: ~ String v a  = v ( pick c a )  ( eat v )`, `a` a parameter, gave
+  `a`'s own value away; a read of `a` after it was a use after free, in v0.105.0 too. A name that was left
+  the old value, `: String k ( id s )  ? c { = s ( mk ) } {}  ( eat k )`, hands on that
+  value where it has it and a copy where it has not, to a closure as well.
+
+- **A closure that gives away a payload with no copy is refused also where the
+  enum is a temporary** (AGORA-1883). `?? ( make ) { V a → { : ( @ i ) g \ → i {
+  ^ ( eat a ) } … }`, H a type with no copy: the enum releases a, so the program
+  read freed memory, or stopped on the closure's first run. The same for another
+  name of a, for a block that ends in it, for a `: ~` name the closure holds by
+  pointer, and for `: ~ H z a  ( bump z )`, where `bump` gives its `inout`
+  parameter a new value. Where the enum had a name of its own all of them were
+  refused already.
+
+- **A second handle of an `Rc` made with `mem_dup` or `rc_clone` keeps its own
+  count** (AGORA-1885). Given to a `: ~` name of the first, `: ~ ( Rc String ) v a
+  = v ( mem_dup a )`, it was taken for the first one: `= a ( mk )` and `^ v`
+  leaked the block.
+- **`= z { ( mem_dup a ) }` no longer leaks the copy** (AGORA-1885), for any
+  type.
+
+- **`= z { { a } }` moves a's value to z, as `= z { a }` does** (AGORA-1886).
+  Code generation moved it and the check did not say so: a read of a after z's
+  next value read freed memory. It is refused.
+
+- **An option or a result with no copy out of an enum in a temporary is not
+  released twice** (AGORA-1887). `?? ( make ) { V a → ( vec_push [?H] y a ) … }`:
+  the Vec and the enum both released it. It is refused, as an H is.
+
+- **`: H z { a }` borrows a's value for a type with no copy too** (AGORA-1889).
+  z released it where its scope ended: a read of a after that read freed memory,
+  and where a was an `inout` parameter the caller's value was gone. Every other
+  type borrowed already.
+
+- **A closure's second name may be given another closure** (AGORA-1891).
+  `: ~ ( @ i ) z a  = z ( mk )  ( a )` released `a`'s environment at the `=`, and
+  `a` was called after it: a use after free, in v0.105.0 too.
+
+- **A field of a `sink` parameter handed back in a literal leaves the rest to be
+  released** (AGORA-1897). `@ f sink W w → ?String { ^ @ ?String { T . w f } }`
+  leaked `w`'s other fields, as every returned literal did whose last value was such
+  a field.
+
+- **A value that a call lends on some runs, with no copy, is refused by a function
+  that releases it** (AGORA-1901). `: K y ( id ? c a ( mk ) )  ( keep y )`, where
+  `keep` pushes `y` to a Vec of its own, released `a`'s value twice.
+
+### Security
+
+- **YAML and TOML nest only so deep** (AGORA-1420). 100 KB of `- ` in a YAML document, or of `[` in a TOML one, overflowed the stack and ended the process; on a fiber's stack 10 KB were enough. YAML's limit of 256 levels holds for its block style too, block and flow together, as in ext/json.nu; deeper is `YamlSyntax`. TOML takes 80 levels of arrays and inline tables and 80 keys in a header (`TOML_MAX_DEPTH`); deeper is `TomlSyntax`. YAML's parser copied the rest of a line once for each dash; it reads it in place.
+
+- **A peer cannot make the network code do more work than it sent, or fill its memory** (AGORA-1421, AGORA-1420). What a stranger can put in a table is limited, and found by a keyed hash instead of a scan:
+  - QUIC server: a turn of the loop costs what the connections it touches cost, not what the open ones do (a heap by deadline); a loop has at most 65,536 connections; a flood of datagrams no longer holds up the timers.
+  - QUIC: received ranges, acknowledged ranges and the peer's connection IDs are each handled in one pass over what is there; queued answers to a peer that acknowledges nothing are limited.
+  - HTTP/3 and MQTT: frames and packets are read by position, not taken off the buffer's front one by one.
+  - SWIM (`std/swim.nu`, `net/membership.nu`): a datagram that ends early is refused, where it added up to 65,535 members with an empty name; a table holds 8,192 members; gossip tells of every member, where it told of the first few only.
+  - Relay and rendezvous servers: limits on connections, groups, records and waiting frames; a relay forgets a peer when its connection ends, where it kept every one it had seen.
+  - `http_multipart`: a boundary over 70 bytes is refused (RFC 2046), and the search for it is linear.
+  - `resolver`: `resolve_registry` stops after 1,000,000 tries (`ResolveTooHard`); an index could make it run for ever.
+  - `mcp_session`: at most 1,024 subscriptions and 4,096 waiting messages a session; a refused subscription is answered with an error.
+
+- **A program's function may have the name of one of the compiler's own** (AGORA-1436). The compiler keeps a list of its functions that hand back a fresh string, and applied it by name to every program. A safe program's own `parse_type`, `load_var`, `encode_str`, `mangle_type`, `llvm_type`, … (99 names, a file-private `__word_union` or `__kw_trim` too) that returned a literal or a borrowed string had its result freed by the caller: an invalid free, or a double free of a string another binding owned. The list now holds only for the compiler's own source file, and a program that defines a function under the name of a runtime string function (`nurl_str_cat`, `nurl_read_line`, …) gets what its own body hands back.
+
+- **The ownership check of a loop and of a recursion runs until it settles** (AGORA-1448). A round of a loop's check carries a fact one binding on, and the check stopped after 12 rounds without asking whether it had finished. A safe program whose loop hands a view along 13 bindings (`= v12 v11 … = v1 v0 = v0 @ V { ( string_data x ) }`) could read the view after `x` had grown: a use after free. The functions' summaries stopped after 64 rounds in the same way, which a recursion of 65 functions could exceed. Both now go on until a round changes nothing. The reference checker `tools/ncore/check.py` had the same bounds and changes with the compiler. No program in the tree needed more rounds than the old bounds allowed.
+
+- **An option or a result written in a call's argument over a name with no
+  copy releases it once** (AGORA-1519). `( show @ ?Conn { T a } )`, `Conn` a
+  type with a `% Drop`, released `a` after the call and again at the end of
+  its scope.
+- **A closure bound to a function's name takes over what its own body does**
+  (AGORA-1519). `( eat @ ?Conn { T a } )`, `eat` a closure that only reads,
+  released `a` twice where a function `eat` with a `sink` was in the program.
+
+- **Replacing a field no longer frees the value under a binding that
+  holds it** (AGORA-1472). `: ?String old . b f` followed by `= . b f new`
+  left `old` pointing at freed memory, for options, results and enums of
+  closures; so did `: String old ? c . b f y` and a binding of a call that
+  lends the field, for every type that owns something. The binding now
+  takes the old value over, as a String read out of the field by name did.
+- A binding of a call that lends on one path and makes a value on another
+  (`: String w ( pick b c )`), handed back by name, was released twice on
+  the runs that had made the value.
+- Two values that share an `Arc` or another library handle were taken for one:
+  `: Item keep ? c . h a . h b  = . h b new`, `Item` a struct of an `Arc` and
+  a String, ended the wrong one, and `keep` read freed memory.
+- The same for the payload of an option inside an option:
+  `?? o { T q → { = o new … q … } … }` of a `??String o` compared `q` by
+  the outer option's layout, or freed the old value under it.
+
+- **A binding read out of a borrowed copy's field no longer takes what the
+  copy's owner still holds** (AGORA-1474). `: ~ P b p  : ~ String v . b a
+  = . b a new  = v other`, `p` a parameter, released `p`'s own text, and the
+  caller read freed memory.
+
+- **A reader of a field goes with the binding that took the field's old
+  value, whichever that is** (AGORA-1477). After `: ~ String a ? p . h t . o t`,
+  `: ~ String b . h t` and `: ~ String c . h t`, a store to `. h t` hands the
+  old value to `b` where `a` reads the other field, and `= b ( mk )` freed it
+  under `c`. A use of `c` after that is refused. Migration: give `c` a copy,
+  `( mem_dup . h t )`. And a reader that may name
+  another binding (`: ~ String c ? p . h t y`) goes on naming it after the
+  store: a push through `c` that moved `y`'s buffer under a live view of `y`
+  was accepted.
+
+- **A value owned on some runs only goes on reaching what it reads on the
+  others** (AGORA-1477). After `: ~ String k y  ? c { = k ( mk ) } {}
+  : String keep k`, a push through `keep` moves `y`'s buffer where `c`
+  does not hold, and a view of `y` read freed memory. It is refused now,
+  as the same push through `k` was. The same for `keep` bound
+  through a join or a value block, and after a store that hands a join's
+  binding a field's old value. It does so however many names lead there: a
+  push through the ninth name in a row, each of which reads the one before
+  it or owns a value of its own, was accepted. Migration: give `keep` a copy,
+  `( mem_dup k )`.
+
+- **A call is refused when it changes what another argument views, also
+  where the changed argument is owned on some runs only** (AGORA-1484).
+  After `: ~ String k y  ? c { = k ( mk ) } {}`, the call
+  `( grow k ( string_data y ) )` moved `y`'s buffer where `c` does not
+  hold, and `grow` read freed memory. Hand `grow` a copy of the text,
+  `( grow k ( string_data ( mem_dup y ) ) )`, or make `k` a copy of its own,
+  `: ~ String k ( mem_dup y )`.
+
+- **What a second name stands for goes with it, once** (AGORA-1488,
+  AGORA-1580, AGORA-1460). Safe code could release a value twice, or read it
+  after it was freed, where a value had two names and one of them was handed
+  on:
+  - `: String e ? c m ( mk )  ( eat e )` and then a use of `m`, and the same
+    for `e` stored, pushed, put into a literal, taken by a closure or
+    returned;
+  - `= z k`, `k` a cursor over `y` and `z` a binding of an outer block, then a
+    use of `y`; also through `{ k }`, an arm of a `?`, or a field store;
+  - `: String e ? c ( pick x y ) ( mk )  = x ( mk )` and then a read of `e`;
+  - `: ~ ( Vec T ) e ? c m ( mk )  = z e`, `z` of an outer block, then the end
+    of the block of `m`;
+  - a copy of a struct given a field of its own (`: ~ W c m  = . c a v`), read
+    after `m` was given another value;
+  - `: ~ T e ? c q ( mk )  ( eat e )`, `q` a `sink` parameter or a payload of
+    one, and then a use of `q`;
+  - `^ { e }` and `^ ? d e ( mk )`, `e` a binding of a join that borrows a
+    parameter: the caller was told that it owns the value.
+
+- **A slice over a string made in the argument no longer reads freed
+  memory** (AGORA-1498). In `: ( Slice u ) v ( slice_of_str ( mk ) )` the
+  string `mk` made was released right after `slice_of_str` returned, and
+  the slice still pointed at it; the program compiled in safe code. A raw
+  `s` now follows the rule a `String` made in an argument follows: used in
+  the same statement, `( sum ( slice_of_str ( mk ) ) )`, it is released
+  when `sum` returns, and a slice that is kept is refused.
+  Migration: bind the string first, `: s t ( mk )`, then
+  `: ( Slice u ) v ( slice_of_str t )`.
+
+- **An element of a slice handed to a `sink` parameter is no longer
+  released twice** (AGORA-1506). `( eat . xs k )`, a part of an element
+  (`( eat . . xs k s )`), and either through a binding (`: String z . xs
+  k`, then `( eat z )`; `: P z . xs k`, then `( eat . z s )`), gave the
+  callee what the slice still owned, and the slice released it again; the
+  program compiled in safe code. The callee now gets a copy, as it does of
+  `( vec_at v k )`, and a value that cannot be copied (its type has a
+  `% Drop`) is refused. Migration: declare the parameter without `sink`,
+  or keep the elements in a Vec and take this one out with `vec_remove` or
+  `vec_pop`.
+- **Another name of a loop's element handed to a `sink` parameter is a
+  copy** (AGORA-1506). `~ x xs { : String y x  ( eat y ) }`, over a Vec or
+  a slice, gave the callee the element its container released again, and
+  so did another name of an arm's payload of a `vec_get`, of an enum or of
+  an option field, and a part read out of the element (`: String y . x s`).
+  The callee now gets a copy and the container keeps its element; a value
+  that cannot be copied is refused. `( eat x )`, the loop's own name, takes
+  the element out of its container as before.
+
+- **A closure that gives away a struct it holds by pointer takes it from
+  the binding** (AGORA-1507). `: ~ P z ( mk )  : g \ → i { ^ ( eat z ) }`,
+  `P` a struct of two fields or more: running `g` twice, running it after
+  `z` was handed on, or reading `z` in another closure afterwards used
+  the released value, and where `z` only borrowed (`vec_at`, a field, a
+  parameter) its owner released it as well. Of what the binding only borrows the
+  closure hands on a copy now. A second run, and a read of what is gone,
+  is an error that names the binding and where it went; where the checker
+  cannot see how often the closure runs, the second run stops the
+  program.
+  A struct, an option or an enum the closure builds over the binding,
+  `: W w @ W { z 1 }`, holds a copy: it took the value, and a read of `z`
+  after the closure had run used the released one.
+  Migration: give the binding a new value after the call (`= z …`), or
+  hand over a copy, `( eat ( mem_dup z ) )`.
+
+- **A binding that `=` gave what another value keeps no longer releases
+  it** (AGORA-1508). `: ~ String w ( mk )  ? c { = w . h s } {}  ( eat w )`
+  gave the callee the field `h` released again; the same held for an
+  element, a payload, a `vec_at` lend and a second name, for a struct and
+  an option as for a String, in a loop, and for `vec_push`, a literal's
+  field and a field store in the place of the `sink`. The callee now gets
+  a copy on the runs the value is another's, by `w`'s drop flag, and `w`'s
+  own value on the others. A value that cannot be copied (its type has a
+  `% Drop` and no clone, or is an option, a result or a struct that holds
+  one) is refused there: give `w` only values of its own, taken out of a
+  container with `vec_remove` or `vec_pop`.
+  `^ w` after `= w` gave it a field of the function's own struct on one path
+  and a field of a parameter on another handed back the struct's, which the
+  return released: it is copied now on the runs it is lent.
+
+- **A closure can give a captured string binding a new value**
+  (AGORA-1511). `` : ~ s a `x`  : r \ → v { = a `y` }  ( r ) `` ended in
+  "free(): invalid pointer": the closure stored the literal's address, and
+  the binding freed it. The closure now copies the value in and releases
+  the old text, as an assignment outside a closure does.
+
+- **A server that runs out of file descriptors goes on when there are some again** (AGORA-1520). `tcp_accept` failed when the process had no descriptor left for the next connection, and every accept loop took the failure for its listener's stop: `server_run`, `server_run_async` and `server_run_pool` returned `Ok`. An accept fails now only when its listener is stopped or broken. Out of descriptors or memory, it waits until some are released, and a connection that broke while it was queued is passed over. A server that is full can still be stopped.
+
+- **A value a closure hands over leaves its binding where the closure is
+  made** (AGORA-1524). `: g \ → i { ^ ( eat z ) }` moves the String `z`
+  into `g`'s environment, and the checker let `z` be used until `g` ran:
+  `( eat z )` after `( run g )`, a read after the block of `g`, and a
+  struct given `g` released `z` twice. Using `z` after `g` was made is an
+  error now. (A `: ~` binding the body also assigns is captured by
+  pointer, and keeps its value until `g` runs.)
+  Migration: hand over a copy, `( eat ( mem_dup z ) )`, or give `z` a new
+  value first: `g` runs on the value it took, and `z` keeps the new one.
+- **An `inout` option, result or slice handed on whole is emptied in the
+  caller** (AGORA-1525), as a String is. `( eat z )  = z …` released the
+  old value again; a value handed over on one path only leaked on the
+  other; `( vec_push v z )` pushed an empty value and lost the real one;
+  a slice's callee got an empty slice. A result both of whose arms have a
+  `% Drop` and no copy, `!D D`, cannot be emptied: the function that hands
+  it on takes it over, as it does a `D`, and the caller gives its binding a
+  new value before it reads it. (The caller's `D` was released twice.)
+- **A closure that changes a binding reads it where it is made**
+  (AGORA-1581). `: String q m  : g \ → v { ( renew m ) }`, `renew` giving
+  its `inout` parameter a new value: `m` was moved into `q`, and running `g`
+  released what `q` holds. It is an error now. So is an argument that views
+  what the closure it is handed to replaces, also in a struct or an option,
+  or through a slice (AGORA-1524).
+  Migration: hand over a copy where the closure is made, or run it first.
+- **A closure hands over a copy of an `inout` parameter** (AGORA-1526) of
+  the function that made it: the value is the caller's. It was released
+  twice, or never. One that cannot be copied is refused, unless it has a
+  `% Drop` and the function takes it over; so is a captured slice handed to
+  a `sink`: hand it over outside the closure.
+
+- **The QUIC server makes a client prove its address when many have not** (AGORA-1538). Each Initial opened a connection, with a handshake, kept for the idle timeout, and its source address may be forged: a stranger could hold all 65,536 of them, and real clients were turned away. While 1,024 connections of a loop wait for that proof (`QUIC_RETRY_AT`, `quic_server_set_retry_at`), an Initial is answered by a Retry and nothing is kept (RFC 9000 §8.1.2). Real clients, HTTP/3's too, connect one round trip later; below the limit nothing changes. `quic_server_retried` counts the Retries, `quic_conn_validated` says whether a peer has proved its address, and `quic_conn_new_server_retried` is `quic_conn_new_server` after a Retry.
+
+- **A panic in an HTTP/2 handler no longer damages memory** (AGORA-1589,
+  `__serve_h2` in `stdlib/ext/http_server.nu`). The connection released the
+  fallback response of a request whose handler panicked a second time when it
+  ended. Whoever serves HTTP/2 with handlers that can panic should upgrade.
+
+- **A redirect to another origin takes no credentials along** (AGORA-1589,
+  `hp_stream_open` in `stdlib/ext/http_pure.nu`, and what is built on it). The
+  caller's `Authorization`, `Proxy-Authorization` and `Cookie` headers went to
+  whatever host a server pointed at. A program whose other host needs them
+  follows that redirect itself, with a request that carries the header. A
+  redirect that turns the request into a
+  GET leaves the headers behind that described its body.
+
+- **A closure that gives an owner another value no longer frees what a
+  binding took from it** (AGORA-1668). `: String e ? c m ( mk )`, then a call
+  that runs `\ → v { = m ( mk ) }`, then a read of `e`: freed memory. The
+  change of AGORA-1504 had brought it.
+- **A borrow that a closure ended stays ended** (AGORA-1668). `: ~ String e
+  ? c m n`, a call that runs `\ → v { = m ( mk ) }`, then `= m ( mk )` made
+  `e` usable again, over freed memory. A use of `e` after that is refused.
+  Migration: read `e` before the closure runs, or bind it anew.
+
+- **What a trusted root may sign is read off the root itself.** `std/tls_verify.nu` did not look at the key usage or the path length of a root that signed the chain, and took those of the certificate the server presented in its name. A root that may not sign certificates, or that allows no CA below it, now anchors nothing that it may not sign, in the system's store as well.
+
+- **A field stored into a copy that borrows on some runs only is released
+  once** (AGORA-1748). `: ~ P b ( id q )  ? c { = b ( mk ) } {}  = . b a v`:
+  where no arm ran, `v` was released by nobody, and what had read `. b a`
+  released the value `q` still held. A binding that read the field of a lent
+  copy through a call or a `?` did so as well.
+- **A payload given away is not handed back by an arm** (AGORA-1748).
+  `?? l { T a → { ( eat a )  ^ ? c a y } … }`, of a type with no copy, returned
+  a value that `eat` had released.
+- **A value with no copy that a call lends on some runs only is not stored in a
+  field** (AGORA-1748). `: ~ N b ( id q )  ? c { = b ( mk ) } {}  = . h v b` ran
+  the destructor of `q`'s value twice.
+
+### Known issues
+
+- **Fourteen soundness holes are open**: agora #1845 (an option of a
+  value with no copy, bound to a join that lends on some runs, whose
+  payload is pushed), #1861 (a struct literal over a parameter with no
+  copy, handed back or handed to a call out of a join's arm), #1862 (a
+  raw function that grows what an Rc in a container shares), #1868 (an
+  `inout` option or result with no copy, given a second name that is
+  handed on, on some runs only), #1890 (a struct that holds a String and
+  a view of it, handed back by a call that was given a temporary), #1892
+  (a name of what a call lent, after its owner was given another value),
+  #1895 (a closure in a struct in a struct that is given another value,
+  and a closure read from a field or out of a block into a literal that
+  a call is given on the spot), #1896 (an option given a parameter by
+  `=`, and handed on under a second name), #1897 (the payload of an
+  option with no copy read by its number, through a block), #1898 (a
+  binding whose value is a block that ends in a struct literal), #1903
+  (an element with no copy that `vec_get` lent, bound in a literal),
+  #1904 (an option that an enum's arm took out of a temporary, handed on
+  under a second name), #1905 (a call's result where a destructor of its
+  temporary panics) and #1906 (a value with no copy that a call may
+  lend, put into a literal). `docs/LIMITATIONS.md` gives each one's
+  shape and how to stay clear of it.
+  Closed in this release: AGORA-1204, and the holes found since v0.105.0
+  that the entries above name.
+- **A right program is refused** (AGORA-1894): in an arm of a match on a
+  temporary, a payload counts as used up after an inner scope in which a
+  `: ~` name of a join only borrowed it (`: ~ H z ? c a ( mk )`).
+  v0.105.0 compiled it. Until the fix ships, give the temporary a name before
+  the match (`: E e ( mk )  ?? e { … }`).
+
 ## [0.105.0] — 2026-12-21
 
 ### Added

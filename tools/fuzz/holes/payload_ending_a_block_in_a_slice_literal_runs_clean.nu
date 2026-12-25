@@ -24,7 +24,10 @@ $ `stdlib/core/string.nu`
 // Out of an option that no name has.
 @ made → i { ?? ( opt 6 ) { T a → { : [G y [G | { a }] ^ . y length } F → { ^ 0 } } }
 
+@ failed s what i r → i { ( nurl_eprint `probe check failed: ` ) ( nurl_eprintln what ) ^ r }
+
 @ main → i {
     : i n + + + ( one ) ( last ) ( first ) ( made )
-    ^ ? == n 6 0 1
+    ? != n 6 { ^ ( failed `the elements read` 1 ) } {}
+    ^ 0
 }

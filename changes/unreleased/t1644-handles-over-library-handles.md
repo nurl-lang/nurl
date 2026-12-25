@@ -1,3 +1,0 @@
-### Added
-
-- **`nurl-cert` certifies programs whose structs and closures hold library handles** (AGORA-1644): an `( Arc State )` or a `( HashMap String Entry )` over the program's own types, a handle whose `X_share` only shares what it holds, a closure that reads a `String` or a `Vec` of numbers its function borrows, and any view-free value captured or sent on a channel. 143 more programs of the repository's tests are certified, 6 lose a certificate that rested on a false premise (AGORA-1678), and `packages/template` and `packages/video` have a conditional certificate now. `nurlc --emit-core` marks such a library handle `o` on its `ty` line.

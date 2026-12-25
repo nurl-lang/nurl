@@ -67,10 +67,12 @@ $ `stdlib/core/vec.nu`
     ^ r
 }
 
+@ failed s what i r → i { ( nurl_eprint `probe check failed: ` ) ( nurl_eprintln what ) ^ r }
+
 @ main → i {
-    ? != ( reads ) 8 { ^ 1 } {}
-    ? != + ( back T ) ( back F ) 52 { ^ 2 } {}
-    ? != ( kept ) 1 { ^ 3 } {}
-    ? != ( closed ) 2 { ^ 4 } {}
+    ? != ( reads ) 8 { ^ ( failed `reads` 1 ) } {}
+    ? != + ( back T ) ( back F ) 52 { ^ ( failed `back` 2 ) } {}
+    ? != ( kept ) 1 { ^ ( failed `kept` 3 ) } {}
+    ? != ( closed ) 2 { ^ ( failed `closed` 4 ) } {}
     ^ 0
 }

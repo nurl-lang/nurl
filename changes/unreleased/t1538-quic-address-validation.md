@@ -1,3 +1,0 @@
-### Security
-
-- **The QUIC server makes a client prove its address when many have not** (AGORA-1538). Each Initial opened a connection, with a handshake, kept for the idle timeout, and its source address may be forged: a stranger could hold all 65,536 of them, and real clients were turned away. While 1,024 connections of a loop wait for that proof (`QUIC_RETRY_AT`, `quic_server_set_retry_at`), an Initial is answered by a Retry and nothing is kept (RFC 9000 §8.1.2). Real clients, HTTP/3's too, connect one round trip later; below the limit nothing changes. `quic_server_retried` counts the Retries, `quic_conn_validated` says whether a peer has proved its address, and `quic_conn_new_server_retried` is `quic_conn_new_server` after a Retry.
