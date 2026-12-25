@@ -625,6 +625,7 @@ class FnCheck:
         self.call_mixed = set()  # the temporaries of calls whose result is the caller's own on some calls
         self.ret_fresh = False   # some return hands back a value of the function's own that holds something
         self.temp_none = {}      # a literal temporary -> it is an option's `None`
+        self.call_given = set()  # the variables given, under any name, the result of a call that may lend it
         self.var_fresh = set()   # the variables given a value of their own that is no `None`
         self.join_ty = {}        # a join's untyped temporary -> the type of a `% Drop` value an arm gave it
         self.ret_watch = None    # the binding a return handed back, while its `;` blocks run
@@ -671,6 +672,9 @@ class FnCheck:
         self.fe_reading = []
         self.cursor_slots = set()  # the `: ~ s` bindings born from a view
         self.own_slots = set()     # the `: ~ s` bindings born owning: a literal, a fresh value
+        # the temporaries of a join or a block given, on some path, a second name
+        # of a raw string: a view, which selects no owner (FX_VIA_NAME, AGORA-1771)
+        self.via_name = set()
         self.payload_bound = set()  # the bindings a `??` arm binds to a payload
         # the `: T x` bindings of a part of a value read in place, `. o 1`, and
         # their second names (FX_PART_NAME, AGORA-1496)
@@ -801,6 +805,7 @@ class FnCheck:
         self.s_cloargs = set()
         self.s_retparams = set()
         self.s_regions = set()
+        self.opaque = False   # the effect applied is of a closure whose body nothing here knows
         self.s_deep = set()      # (parameter, path, handle type, path below its `*`): the summary's `deep`
         self.s_selfholds = set()
         # (per return, where the result holds each `sink` parameter's value
@@ -1623,6 +1628,11 @@ class FnCheck:
                     if hty is not None and hty[0] in ("String", "vec") and q[0] >= 0 and q[0] != vid and q[0] in st.vals:
                         self.effect(st, (q[0], (q[1] + path[len(hp):])[:PATH_MAX]), eff, line, depth + 1, weak)
                         self.effect_deep(st, self.deep.get(l), path[len(hp):], eff, line, q)
+        if self.opaque and eff != "end" and any(ty in getattr(self.prog, "arcs", ()) for ty, _ in self.shared_tails(place)):
+            # (what a closure nobody knows may do it may not do to what an
+            # Arc shares: nothing changes that, and what is lent out of it
+            # stays, AGORA-1768)
+            return
         if vid in self.pidx and eff != "end":
             # (cut at three steps - and one more where that one is an
             # element and the effect gives a part a new value or takes it:
@@ -1785,7 +1795,7 @@ class FnCheck:
             mine = [l for l in av.loans if l in self.loans]
             if len(mine) != len(av.loans):
                 return False
-        return all(self.fn.vars[self.loans[l][0][0]].kind == "local"
+        return all((self.fn.vars[self.loans[l][0][0]].kind == "local" or self.sink_text(self.loans[l][0][0]))
                    and self.loans[l][0][0] not in self.payload_bound
                    and st.vals.get(self.loans[l][0][0]) is not None
                    and st.vals[self.loans[l][0][0]].own == "O" and "*" not in self.loans[l][0][1]
@@ -2130,14 +2140,26 @@ class FnCheck:
                 # parameter's stand-in, which is never a finding)
                 continue
             place = self.loans[lid][0]
-            v = self.fn.vars[place[0]]
-            if v.kind != "param":
-                d = max(d, v.depth)
+            d = max(d, self.end_depth(place[0]))
         for a in av.alias:
-            v = self.fn.vars[a[0]]
-            if v.kind != "param":
-                d = max(d, v.depth)
+            d = max(d, self.end_depth(a[0]))
         return d
+
+    def sink_text(self, vid):
+        """Is `vid` a raw string this function takes over, `sink s x`? It is
+        the frame's own then, as a local's is: released on the way out unless
+        it is handed on, so another name of it is a view that ends with the
+        frame (AGORA-1771)."""
+        return (vid in self.pidx and self.pidx[vid] >= self.ncap and self.fn.modes[self.pidx[vid]] == "sink"
+                and self.fn.vars[vid].ty == ("s",))
+
+    def end_depth(self, vid):
+        """The depth `vid` ends at: a local's, or the body's for a raw string
+        taken over; 0 for what outlives the frame."""
+        v = self.fn.vars[vid]
+        if v.kind != "param":
+            return v.depth
+        return max(v.depth, 1) if self.sink_text(vid) else 0
 
     def captured_slice(self, st, vid):
         """The slice capture a closure body names by `vid`, itself or a second
@@ -2605,6 +2627,9 @@ class FnCheck:
         elif op[0] == "v" and not op[2] and op[1] in self.lit_nocopy and not is_ret:
             self.err(line, f"field {self.lit_nocopy[op[1]]}: a borrowed value would have to be copied here, "
                            f"and it cannot be copied")
+        if (to_temp and op[0] == "v" and not op[2] and av.own == "L" and self.fn.vars[op[1]].ty == ("s",)
+                and (self.fn.vars[op[1]].kind == "local" or op[1] in self.via_name)):
+            self.via_name.add(dest_vid)
         if op[0] == "v" and op[2] and av.own == "L" and "*" not in op[2]:
             root = st.vals.get(op[1])
             pty = self.ty_of_place((op[1], op[2]))
@@ -2651,7 +2676,7 @@ class FnCheck:
                 # given a copy of the text (MEMORY.md §7.6, owned string slots)
                 av = AV("O", (), (), frozenset())
             elif (src.own == "O" and not src.loans and vty is not None and vty[0] == "s"
-                  and self.fn.vars[vid].kind == "local" and dv is not None and dv.kind == "temp"
+                  and (self.fn.vars[vid].kind == "local" or self.sink_text(vid)) and dv is not None and dv.kind == "temp"
                   and dest_vid not in self.block_temps and not is_ret and not stored
                   and self.fn.vars[vid].depth <= dv.depth):
                 # a join whose arm is an owned raw string of a binding that
@@ -2758,8 +2783,8 @@ class FnCheck:
             copied = dest_ty is not None and not viewish and self.T.copyable(dest_ty)
             mine = [a for a in av.alias if (st.vals.get(a[0]) is not None and st.vals[a[0]].own == "O"
                                             and not (a[1] and copied)
-                                            and op[1] not in self.vcopy_temps
-                                            and self.fn.vars[a[0]].kind != "param" and "*" not in a[1]
+                                            and op[1] not in self.vcopy_temps and op[1] not in self.via_name
+                                            and (self.fn.vars[a[0]].kind != "param" or self.sink_text(a[0])) and "*" not in a[1]
                                             and (not viewish or ((self.ty_of_place(a) or ("?",))[0] == dest_ty[0]
                                                                  and self.named_directly(av, a)))
                                             # (with a call's lend on another arm: only an owner
@@ -3116,7 +3141,10 @@ class FnCheck:
             v, av = self.fn.vars[op[1]], st.vals.get(op[1])
             if (av is None or av.own != "L" or av.call or len(av.alias) != 1 or len(av.loans) != 1
                     or v.kind != "local" or not v.mut or v.ty is None or v.ty[0] != "named"
-                    or v.ty[1] in self.prog.handle_elem or not self.T.owning(v.ty)):
+                    or v.ty[1] in self.prog.handle_elem or not self.T.owning(v.ty)
+                    # (…nor a plain struct, which has a copy: its drop stays
+                    # with the local, AGORA-1772)
+                    or self.T.copyable(v.ty)):
                 continue
             (src, spath), = av.alias
             cur = st.vals.get(src)
@@ -4119,8 +4147,11 @@ class FnCheck:
             # (every argument the callee hands that closure, together: what
             # the closure leaves one holding of another is between them)
             pl = [at.get(i) for i in range(max(at) + 1)]
-            for _, fname in self.closures_in(avs[k]):
+            bodies = self.closures_in(avs[k])
+            for _, fname in bodies:
                 self.closure_arg_effects(st, fname, pl, line)
+            if not bodies:
+                self.opaque_handed(st, ops[k], avs[k], pl, line)
         # stores into arguments
         for (j, dpath, k, path, kind) in sm["stores"]:
             if j >= len(ops) or k >= len(ops) or ops[j][0] != "v":
@@ -4191,10 +4222,19 @@ class FnCheck:
                         st.vals[op[1]] = AV("L", {self.loan(st, (site, "cm", j, k), went, "handle")}, {went}, own)
                     elif (ty is not None and self.T.owns_handle(ty) and ty[0] not in VIEW_TYPES and not src.call
                           and src.alias
-                          and all(a[1] and "*" not in a[1] and st.vals.get(a[0]) is not None
+                          and all("*" not in a[1] and st.vals.get(a[0]) is not None
                                   and ((a[0] in self.pidx and self.fn.modes[self.pidx[a[0]]] == "in"
-                                        and st.vals[a[0]].own == "P")
-                                       or (st.vals[a[0]].own == "O" and a[1][-1].startswith("#")))
+                                        and st.vals[a[0]].own == "P"
+                                        # (…or the whole of one, by its second name,
+                                        # `: String z p`: it goes as it does by its
+                                        # own, AGORA-1497)
+                                        and (a[1] or (op[0] == "v" and not op[2] and self.fn.vars[op[1]].kind == "local"
+                                                      # (not one given what a call lent: it is
+                                                      # copied in by the call's answer)
+                                                      and op[1] not in self.call_given
+                                                      and self.pidx[a[0]] >= self.ncap
+                                                      and not getattr(self.fn, "is_closure", False))))
+                                       or (a[1] and st.vals[a[0]].own == "O" and a[1][-1].startswith("#")))
                                   for a in src.alias)
                           and self.take_payload(st, src, line, direct=bool(op[2]))):
                         # a field or a payload of an `in` parameter kept by
@@ -5439,6 +5479,10 @@ class FnCheck:
 
     def note_fresh(self, vid, rv, new):
         """`vid` was given `new`: a value of its own that is no `None`?"""
+        if (rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
+                and (rv[1][1] in self.call_temps and (new.own == "L" or rv[1][1] in self.call_mixed)
+                     or rv[1][1] in self.call_given)):
+            self.call_given.add(vid)
         if new.own not in ("O", "P"):
             return
         if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]:
@@ -5927,6 +5971,52 @@ class FnCheck:
                 self.err(line, f"{self.vname(vid)} is the caller's and views a value of this frame "
                                f"while {name} runs, which may unwind")
 
+    def opaque_changes(self, st, place, line, depth=3):
+        """What a closure whose body nothing here knows - its caller chose
+        it - may do to the argument at `place`: grow it or give its elements
+        new values. A view of its buffer, or an element lent out of it, ends
+        at the call, as a container a `~` loop walks is refused there. Its
+        fields are the body's to change alike. What a shared handle reaches
+        is left out: the handle's own rules say what may change under it. A
+        parameter's place is said to this function's callers by `cloargs`,
+        not as an effect: they know what they hand it (AGORA-1768)."""
+        ty = self.ty_of_place(place)
+        if ty is None or depth < 0:
+            return
+        handle = (ty[0] == "named" and ty[1] in getattr(self.prog, "handle_elem", {})
+                  and ty[1] not in getattr(self.prog, "shared", ()))
+        if ty[0] in ("String", "vec") or handle:
+            effects, regions = set(self.s_effects), set(self.s_regions)
+            self.opaque = True
+            if ty[0] != "String":
+                self.effect(st, (place[0], tuple(place[1]) + ("*",)), "replace", line)
+            self.effect(st, place, "realloc", line)
+            self.opaque = False
+            self.s_effects, self.s_regions = effects, regions
+            return
+        if ty[0] == "named":
+            for _, fname in self.prog.structs.get(ty[1]) or ():
+                if fname:
+                    self.opaque_changes(st, (place[0], tuple(place[1]) + (fname,)), line, depth - 1)
+
+    def opaque_handed(self, st, op, cav, pl, line):
+        """A callee runs the closure `op` (its value `cav`), whose body
+        nothing here knows, on the places `pl` (None: none): they are changed
+        as by a call of it here, and where the closure is a parameter's this
+        function's summary says what it is run on."""
+        roots = {self.pidx[a[0]] for a in cav.alias if a[0] in self.pidx}
+        if op[0] == "v" and op[1] in self.pidx:
+            roots.add(self.pidx[op[1]])
+        for i, p in enumerate(pl):
+            if p is None:
+                continue
+            cur = st.vals.get(p[0])
+            places = {(p[0], tuple(p[1]))} | (set(cur.alias) if cur is not None and not p[1] else set())
+            for q in places:
+                if q[0] in self.pidx:
+                    self.s_cloargs |= {(r, i, self.pidx[q[0]], tuple(q[1])[:3]) for r in roots}
+            self.opaque_changes(st, (p[0], tuple(p[1])), line)
+
     def call_closure(self, st, rv, line, dest_ty=None):
         """A call through a closure value: its arguments are lent, its result
         is its caller's own (§7.5)."""
@@ -6088,6 +6178,9 @@ class FnCheck:
                     for a in places:
                         if a[0] in self.pidx:
                             self.s_cloargs.add((k, i, self.pidx[a[0]], a[1][:3]))
+            for op in ops[1:]:
+                if op[0] == "v":
+                    self.opaque_changes(st, (op[1], tuple(op[2])), line)
             # what a closure the caller chose hands back is its caller's
             # own, and may hold what the closure holds: the views its
             # captures hold (an iterator's elements) - and views of what it
@@ -6789,7 +6882,9 @@ class FnCheck:
                 if (cur is not None and cur.own == "O" and self.fn.vars[op[1]].kind == "temp"
                         and fty is not None and fty[0] not in VIEW_TYPES and self.T.owning(fty)
                         # (a literal nested in this one that lends the
-                        # parameters it names whole is no value of its own)
+                        # parameters it names whole is no value of its own;
+                        # nor is an option's `F`, which holds nothing)
+                        and not self.temp_none.get(op[1])
                         and not (op[1] in self.lit_params and not self.lit_mixed.get(op[1]))):
                     owned_fresh = True
                 if (ty is not None and ty[0] == "slice" and cur is not None and cur.own in ("O", "P")
@@ -7465,6 +7560,17 @@ class FnCheck:
             st.gone = frozenset(g for g in st.gone if g[0] not in declared)
         return st
 
+    @staticmethod
+    def own_text(v, new):
+        """A `: ~ s` born from a literal holds a copy of its text, which its
+        next value or the scope's end releases, and so does such a one given
+        a text that is nobody's in the frame: it owns that, and another name
+        of it is a view (AGORA-1771). A slot born from a view points at what
+        it is given."""
+        if new.own == "N" and v.mut and v.kind == "local" and v.ty == ("s",):
+            return AV("O", (), (), new.held)
+        return new
+
     def stmt(self, st, s):
         # (a move's note of what had ended before it holds within the
         # statement that moved: only a later statement can give the moved
@@ -7618,6 +7724,8 @@ class FnCheck:
                     # gen_let_or_struct; AGORA-953) - it owns the copy, `:` or
                     # `: ~` alike, as the engine's stmt_let has it
                     new = AV("O")
+                if rv[0] == "use" and rv[1][0] == "c":
+                    new = self.own_text(v, new)
                 if v.mut and v.kind == "local" and v.ty == ("s",) and new.own == "L":
                     self.cursor_slots.add(vid)
                 if v.mut and v.kind == "local" and v.ty == ("s",) and not new.loans and (
@@ -7893,6 +8001,8 @@ class FnCheck:
                     # a lend out of its parameter - gen_assign's part copy,
                     # agora #906, #907. The binding owns it.)
                     new = AV("O", (), (), new.held)
+                if vid in self.own_slots:
+                    new = self.own_text(v, new)
                 # (…through a join too: `= x ? c x ( f )` - where the join may
                 # select the target, its value is copied in, h373)
                 own_parts = cur is not None and cur.own in ("O", "P") and new.own in ("L", "O") and any(
@@ -8658,7 +8768,7 @@ class FnCheck:
                         held |= {((fname,), sl) for _, fname in fields if fname}
                     else:
                         held.add(((), sl))
-                st.vals[vid] = AV("P", (), (), held)
+                st.vals[vid] = AV("O" if self.sink_text(vid) else "P", (), (), held)
         end = self.run(st, self.fn.body)
         if not end.bottom:
             end = self.run_defers(end, self.fn.line)

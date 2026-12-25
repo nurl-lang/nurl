@@ -648,9 +648,12 @@ example : (elabS ([["fn", "f1", "i64", "0", "1", "a.nu", "0", ""], ["scope"], ["
 
 /-- A closure's code reading `changes` (`__changes`): its first `call` of a
     changer whose first argument is the capture's text. -/
-example : changesB (strs [["eval", "call", "vec_push__i64", "2", "v0", "v1"]]) 0 = true ∧
-    changesB (strs [["eval", "call", "vec_len__i64", "1", "v0"]]) 0 = false ∧
-    changesB (strs [["eval", "call", "vec_push__i64", "2", "v00", "v1"]]) 0 = false := by decide +kernel
+example : changesIn [] true (strs [["eval", "call", "vec_push__i64", "2", "v0", "v1"]]) 0 = true ∧
+    changesIn [] true (strs [["eval", "call", "vec_len__i64", "1", "v0"]]) 0 = false ∧
+    -- (AGORA-1656) by a function whose summary says it changes its second parameter
+    changesIn (strs [["sum", "g", "2", "mutates=1"]]) true (strs [["eval", "call", "g", "2", "c", "v0"]]) 0 = true ∧
+    changesIn (strs [["sum", "g", "2", "mutates=0"]]) true (strs [["eval", "call", "g", "2", "c", "v0"]]) 0 = false ∧
+    changesIn [] true (strs [["eval", "call", "vec_push__i64", "2", "v00", "v1"]]) 0 = false := by decide +kernel
 
 /-! ### Witnesses (step 7: structs and options) -/
 

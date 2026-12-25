@@ -26,6 +26,9 @@ spans), and the package `otel`.
 ### Fixed
 
 - `nproxy --version` prints the package's version. It said 0.2.0.
+- The task that renews certificates changed the ACME session through a second
+  name of it, so a field that an order replaced was released twice when the
+  task ended (AGORA-1772).
 
 ## [0.3.0] — 2026-12-15
 
