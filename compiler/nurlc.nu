@@ -338,6 +338,7 @@ $ `stdlib/std/source.nu`
 : ~ i g_core_int_lit 0  // the value of the integer literal gen_int_lit read last
 : ~ i g_core_last_agg -1  // the temporary core_agg made last
 : ~ i g_core_strlit 0  // the expression that exited last is a string literal (core_arm_end)
+: ~ i g_argtmp_set 0  // which of `__argtmp_one__` (1), `__argtmp_part__` (2) and `__argtmp_owned__` (4) mem_arg_temps wrote for the argument it just read: for most, no temporary, none
 : ~ i g_argtmp_inert 0  // the argument mem_arg_temps just read is an inert literal (AGORA-995)
 : ~ i g_lend_glob 0  // mem_local_lend_of counts a global set at start too: asked for a return (mem_ret_local_lend)
 : ~ i g_llh_set 0  // `__last_local_hand__` holds a record (mem_local_lend_of)
@@ -48778,14 +48779,14 @@ inline @ gen_call_kwargs i lex i syms i cg s fname → s {
         // argument's.
         ? != 0 ( nurl_str_len __kw_own ) { ( nurl_sym_def syms `__argtmp_litown__` __kw_own ) = g_arg_litown_set 1 } {}
         ( mem_arg_temps lex syms cg fname fname slot origin_tt at av F __kwn )
-        : s __at_o ( nurl_sym_get syms `__argtmp_owned__` )
+        : s __at_o ? != 0 & g_argtmp_set 4 ( nurl_sym_get syms `__argtmp_owned__` ) ``
         ? != 0 ( nurl_str_len __at_o ) { = owned_temps ? == 0 ( nurl_str_len owned_temps ) ( nurl_str_cat __at_o `` ) ( nurl_str_cat3 owned_temps ` ` __at_o ) } {}
-        : s __at_1 ( nurl_sym_get syms `__argtmp_one__` )
+        : s __at_1 ? != 0 & g_argtmp_set 1 ( nurl_sym_get syms `__argtmp_one__` ) ``
         ? != 0 ( nurl_str_len __at_1 ) {
             = lend_one ( nurl_str_cat3 lend_one ` ` __at_1 )
             = lend_idx ( nurl_str_cat3 lend_idx ` ` ( nurl_str_int slot ) )
         } {}
-        : s __at_p ( nurl_sym_get syms `__argtmp_part__` )
+        : s __at_p ? != 0 & g_argtmp_set 2 ( nurl_sym_get syms `__argtmp_part__` ) ``
         ? != 0 ( nurl_str_len __at_p ) { = lend_part ( nurl_str_cat3 lend_part ` ` __at_p ) } {}
 
     }
@@ -54073,7 +54074,7 @@ unsafe @ gen_call_body i lex i syms i cg → s {
         // agora #628. What the block bound lives on to the end of the
         // enclosing scope, so a lend out of it is good for the call.)
         ( mem_arg_temps lex syms cg call_name fname arg_idx ? & == bck_arg_tt TT_LBRACE == arg_eff_tt TT_LPAREN TT_LPAREN bck_arg_tt at av __callee_shadowed == arg_wrap_named 1 )
-        : s __at_o ( nurl_sym_get syms `__argtmp_owned__` )
+        : s __at_o ? != 0 & g_argtmp_set 4 ( nurl_sym_get syms `__argtmp_owned__` ) ``
         // …and an owner made right in the argument, released after the call
         // (a temporary: `__argtmp_owned__`), handed beside a container to a
         // callee that may leave the container viewing it (g_fn_vkeeps): a
@@ -54093,12 +54094,12 @@ unsafe @ gen_call_body i lex i syms i cg → s {
             } {}
         } {}
         ? != 0 ( nurl_str_len __at_o ) { = owned_arg_temps ? == 0 ( nurl_str_len owned_arg_temps ) ( nurl_str_cat __at_o `` ) ( nurl_str_cat3 owned_arg_temps ` ` __at_o ) } {}
-        : s __at_1 ( nurl_sym_get syms `__argtmp_one__` )
+        : s __at_1 ? != 0 & g_argtmp_set 1 ( nurl_sym_get syms `__argtmp_one__` ) ``
         ? != 0 ( nurl_str_len __at_1 ) {
             = lendback_bits ? == 0 ( nurl_str_len lendback_bits ) ( nurl_str_cat __at_1 `` ) ( nurl_str_cat3 lendback_bits ` ` __at_1 )
             = lendback_idx ( nurl_str_cat3 lendback_idx ` ` arg_ix )
         } { ? != 0 g_argtmp_inert { = lendback_idx ( nurl_str_cat3 lendback_idx ` ` arg_ix ) } {} }
-        : s __at_p ( nurl_sym_get syms `__argtmp_part__` )
+        : s __at_p ? != 0 & g_argtmp_set 2 ( nurl_sym_get syms `__argtmp_part__` ) ``
         ? != 0 ( nurl_str_len __at_p ) { = lendpart_bits ? == 0 ( nurl_str_len lendpart_bits ) ( nurl_str_cat __at_p `` ) ( nurl_str_cat3 lendpart_bits ` ` __at_p ) } {}
         // A raw string the callee may take over: its own, or a copy
         // (mem_sink_str_arg). Only a call of a function of the program's
@@ -67541,8 +67542,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // argument is an option or a result literal over a binding (g_agg_wrap_named).
 @ mem_arg_temps i lex i syms i cg s call_name s fname i arg_idx i arg_tt s at s av b shadowed b wrap_named → v {
     : ~ s owned ``
-    ( nurl_sym_def syms `__argtmp_one__` `` )
-    ( nurl_sym_def syms `__argtmp_part__` `` )
+    = g_argtmp_set 0
     // (A literal argument that holds nothing a drop releases — `@ Val { VI
     // 3 }` — lends nothing anyone could release: among the temporaries a
     // lend out of which is no borrow of the caller's, mem_own_lendback.)
@@ -67618,7 +67618,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             } {}
             : s __llb ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print __llb ) ( nurl_print ` = and i1 ` ) ( nurl_print __lnk0 ) ( nurl_print `, ` ) ( nurl_print __llo ) ( nurl_print `\n` )
-            ( nurl_sym_def syms `__argtmp_one__` __llb )
+            ( nurl_sym_def syms `__argtmp_one__` __llb ) = g_argtmp_set | g_argtmp_set 1
             // (…handed back whole on some runs only — the callee answers per
             // call, `^ p` beside `^ ( mk )`: on the runs its answer says the
             // result is its own, the literal was not handed back and goes
@@ -67637,7 +67637,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                 ( emit_sink_flag_load ( mem_lend_const syms `part` call_name fname arg_idx ) __llq )
                 : s __llp ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print __llp ) ( nurl_print ` = and i1 ` ) ( nurl_print __lnk0 ) ( nurl_print `, ` ) ( nurl_print __llq ) ( nurl_print `\n` )
-                ( nurl_sym_def syms `__argtmp_part__` __llp )
+                ( nurl_sym_def syms `__argtmp_part__` __llp ) = g_argtmp_set | g_argtmp_set 2
             } {}
             : s __lln ( nurl_cg_reg cg )
             ( nurl_print `  ` ) ( nurl_print __lln ) ( nurl_print ` = xor i1 ` ) ( nurl_print __llo ) ( nurl_print `, 1\n` )
@@ -67854,7 +67854,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                 ( emit_sink_flag_load ( mem_lend_const syms `one` call_name fname arg_idx ) __tlo )
                 : s __tlb ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print __tlb ) ( nurl_print ` = and i1 ` ) ( nurl_print __tc ) ( nurl_print `, ` ) ( nurl_print __tlo ) ( nurl_print `\n` )
-                ( nurl_sym_def syms `__argtmp_one__` __tlb )
+                ( nurl_sym_def syms `__argtmp_one__` __tlb ) = g_argtmp_set | g_argtmp_set 1
                 = __tlb_one __tlb
                 : ~ s __tlany ( nurl_str_cat __tlo `` )
                 ? || ( __clone_supported __crt syms ) && __tsl ( __slice_result_copies __crt syms ) {
@@ -67862,7 +67862,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                     ( emit_sink_flag_load ( mem_lend_const syms `part` call_name fname arg_idx ) __tlq )
                     = __tlp ( nurl_cg_reg cg )
                     ( nurl_print `  ` ) ( nurl_print __tlp ) ( nurl_print ` = and i1 ` ) ( nurl_print __tc ) ( nurl_print `, ` ) ( nurl_print __tlq ) ( nurl_print `\n` )
-                    ( nurl_sym_def syms `__argtmp_part__` __tlp )
+                    ( nurl_sym_def syms `__argtmp_part__` __tlp ) = g_argtmp_set | g_argtmp_set 2
                     = __tlany ( nurl_cg_reg cg )
                     ( nurl_print `  ` ) ( nurl_print __tlany ) ( nurl_print ` = or i1 ` ) ( nurl_print __tlo ) ( nurl_print `, ` ) ( nurl_print __tlq ) ( nurl_print `\n` )
                 } {
@@ -68008,7 +68008,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                     ( nurl_sym_def syms ( nurl_str_cat `__argtmp_udk__` av ) ( nurl_str_cat3 call_name `/` ( nurl_str_int arg_idx ) ) )
                 } {} } {}
         } {} } {}
-    ( nurl_sym_def syms `__argtmp_owned__` owned )
+    ? != 0 ( nurl_str_len owned ) { ( nurl_sym_def syms `__argtmp_owned__` owned ) = g_argtmp_set | g_argtmp_set 4 } {}
 }
 
 // Does a call's temporaries list `owned` (mem_arg_temps) release value `av`
