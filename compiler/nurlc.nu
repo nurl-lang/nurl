@@ -105155,6 +105155,10 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         } {}
         ? & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned != 0 ( nurl_str_len __argk )
         { ( mem_note_kept_arg syms cg fld_first_val __argk ) } {}
+        // (A parameter with no copy is this function's from here, whatever the callee
+        // does with the literal: a field of the literal's own. AGORA-1831.)
+        : b __ao_ncp & & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned & != 0 ( nurl_str_len __argk ) >= __fpc_i 0
+        & ( __nc_held_ty ( nurl_sym_get syms fld_first_val ) ) ! ( str_contains_word ( nurl_sym_get g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) ) ( nurl_str_int __fpc_i ) )
         // (…and when the callee hands the literal back whole: the result is
         // the literal, and owns what the binding held — a local's, agora
         // #172.)
@@ -105832,10 +105836,11 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         : b __ao_ty & & | | | ( __is_handle_ty ( __udrop_regty fty ) ) ( __is_autodrop_enum fty syms ) ( __nc_drop_ty fty ) __ao_clo | __ao_clo ! ( __is_closure_ty fty ) ! ( seq fval `zeroinitializer` )
         // (…and whether an option or a result literal holds a binding's value,
         // which has no copy to stand in for it: the call releases none of it.)
-        ? && agg_is_wrap && ( is_ident_tok fld_first_tt ) && ( __type_needs_drop fty syms ) ! ( __clone_supported fty syms ) { = g_agg_wrap_named 1 } {}
+        // (…its own payload, or a field of a literal in it.)
+        ? && ( is_ident_tok fld_first_tt ) && ( __type_needs_drop fty syms ) ! ( __clone_supported fty syms ) { = g_agg_wrap_named 1 } {}
         : b __ao_tag & == idx 0 | agg_is_wrap != 0 ( nurl_sym_len2 syms ( nurl_str_slice agg_ty 1 - ( nurl_str_len agg_ty ) 1 ) `__variants` )
         ? & & & __ao_ctx __ao_ty != fld_first_tt TT_AT ! __ao_tag {
-            : s __aoc ? __ao_cloid ( nurl_str_cat `1` `` ) ? | ( is_ident_tok fld_first_tt ) == fld_first_tt TT_HASH ( nurl_str_cat fld_lent `` ) ( nurl_str_cat `1` `` )
+            : s __aoc ? | __ao_cloid __ao_ncp ( nurl_str_cat `1` `` ) ? | ( is_ident_tok fld_first_tt ) == fld_first_tt TT_HASH ( nurl_str_cat fld_lent `` ) ( nurl_str_cat `1` `` )
             ? != 0 ( nurl_str_len __aoc ) {
                 : s __aoe ( nurl_str_cat4 fty `|` __aoc ( nurl_str_cat `|` fval ) )
                 ? >= enum_paycount 0 {
