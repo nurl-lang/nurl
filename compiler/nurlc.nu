@@ -15465,9 +15465,9 @@ unsafe @ eng_keep_fn → v {
     ? ( et_scalar t ) { ^ F } {}
     : i kind ( et_kind t )
     ? | | | | == kind EK_STRING == kind EK_VEC == kind EK_BOX == kind EK_SLICE == kind EK_S { ^ T } {}
-    ? == kind EK_OPT { ^ ( __et_owning ( et_at t ET_E1 ) ) } {}
+    ? == kind EK_OPT { ^ ( __et_owning_part ( et_at t ET_E1 ) ) } {}
     // (a result whose success or error payload owns: __et_owns_handle's rule)
-    ? == kind EK_RES { ^ | ( __et_owning ( et_at t ET_E1 ) ) ( __et_owning ( et_at t ET_E2 ) ) } {}
+    ? == kind EK_RES { ^ || ( __et_owning_part ( et_at t ET_E1 ) ) ( __et_owning_part ( et_at t ET_E2 ) ) } {}
     ? != kind EK_NAMED { ^ F } {}
     ? ! ( et_flag t ETF_DROPS ) { ^ F } {}
     ? ( et_flag t ETF_HANDLE ) { ^ T } {}
@@ -15481,13 +15481,23 @@ unsafe @ eng_keep_fn → v {
     ^ r
 }
 
+// …as a part of another value: a closure too, whose environment is released
+// with the value that holds it. (One by itself is a copy wherever a call or a
+// name hands it on.) A struct of nothing but a closure was taken for a value
+// that owns nothing: moved into a literal by codegen, it stayed its caller's
+// here, and was released twice.
+@ __et_owning_part i t → b {
+    ? < t 0 { ^ F } {}
+    ^ || == ( et_kind t ) EK_CLOSURE ( __et_owning t )
+}
+
 @ __et_owning_named i t → b {
     ? ( et_flag t ETF_STRUCT ) {
         ( wv_push g_et_seen t )
         : i n ( et_at t ET_F_N )
         : ~ b any F
         : ~ i k 0
-        ~ & ! any < k n { ? ( __et_owning ( et_field_ty t k ) ) { = any T } {} = k + k 1 }
+        ~ & ! any < k n { ? ( __et_owning_part ( et_field_ty t k ) ) { = any T } {} = k + k 1 }
         ( wv_pop g_et_seen )
         ^ any
     } {}
@@ -15500,7 +15510,7 @@ unsafe @ eng_keep_fn → v {
             : i at ( __et_variant_at t v )
             : i pn ( wv_at g_et_w + at 1 )
             : ~ i k 0
-            ~ & ! any < k pn { ? ( __et_owning ( et_of ( wv_at g_et_w + + at 2 k ) ) ) { = any T } {} = k + k 1 }
+            ~ & ! any < k pn { ? ( __et_owning_part ( et_of ( wv_at g_et_w + + at 2 k ) ) ) { = any T } {} = k + k 1 }
             = v + v 1
         }
         ( wv_pop g_et_seen )
@@ -15544,8 +15554,8 @@ unsafe @ eng_keep_fn → v {
     ? | < t 0 ( et_scalar t ) { ^ F } {}
     : i kind ( et_kind t )
     ? | == kind EK_S == kind EK_SLICE { ^ F } {}
-    ? == kind EK_OPT { ^ ( __et_owns_handle ( et_at t ET_E1 ) ) } {}
-    ? == kind EK_RES { ^ | ( __et_owns_handle ( et_at t ET_E1 ) ) ( __et_owns_handle ( et_at t ET_E2 ) ) } {}
+    ? == kind EK_OPT { ^ ( __et_handle_part ( et_at t ET_E1 ) ) } {}
+    ? == kind EK_RES { ^ || ( __et_handle_part ( et_at t ET_E1 ) ) ( __et_handle_part ( et_at t ET_E2 ) ) } {}
     ? & & == kind EK_NAMED ! ( et_flag t ETF_HANDLE ) ! ( __et_in_seen t ) {
         : i have ( __et_memo_get t ETM_OWNS_HANDLE )
         ? >= have 0 { ^ == have 1 } {}
@@ -15558,13 +15568,19 @@ unsafe @ eng_keep_fn → v {
     ^ ( et_owning t )
 }
 
+// …as a part of another value: a closure's environment too (__et_owning_part).
+@ __et_handle_part i t → b {
+    ? < t 0 { ^ F } {}
+    ^ || == ( et_kind t ) EK_CLOSURE ( __et_owns_handle t )
+}
+
 @ __et_owns_handle_named i t → b {
     ? ( et_flag t ETF_STRUCT ) {
         ( wv_push g_et_seen t )
         : i n ( et_at t ET_F_N )
         : ~ b any F
         : ~ i k 0
-        ~ & ! any < k n { ? ( __et_owns_handle ( et_field_ty t k ) ) { = any T } {} = k + k 1 }
+        ~ & ! any < k n { ? ( __et_handle_part ( et_field_ty t k ) ) { = any T } {} = k + k 1 }
         ( wv_pop g_et_seen )
         ^ any
     } {}
@@ -15577,7 +15593,7 @@ unsafe @ eng_keep_fn → v {
             : i at ( __et_variant_at t v )
             : i pn ( wv_at g_et_w + at 1 )
             : ~ i k 0
-            ~ & ! any < k pn { ? ( __et_owns_handle ( et_of ( wv_at g_et_w + + at 2 k ) ) ) { = any T } {} = k + k 1 }
+            ~ & ! any < k pn { ? ( __et_handle_part ( et_of ( wv_at g_et_w + + at 2 k ) ) ) { = any T } {} = k + k 1 }
             = v + v 1
         }
         ( wv_pop g_et_seen )
@@ -36326,6 +36342,26 @@ unsafe @ eng_print_types → v {
                 = e + e 1
             }
             ? v { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#` number ) `1` ) } {}
+            // (…and a result that the callee's answer calls its caller's own:
+            // may that one view the argument? The runs that hand the argument
+            // back whole are not those: AGORA-1695.)
+            ? != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat `vownask##` number ) ) {
+                : ~ b w F
+                = e 0
+                ~ < e ( sm_n sm SM_LENDS ) {
+                    : i t ( sm_at sm SM_LENDS e )
+                    ? && == ( tp_at t 3 0 ) k || != ( tp_at t 3 1 ) 0 != ( tp_at t 3 2 ) LK_HANDLE { = w T } {}
+                    = e + e 1
+                }
+                = e 0
+                ~ < e ( sm_n sm SM_RHOLDS ) {
+                    : i t ( sm_at sm SM_RHOLDS e )
+                    : i kd ( tp_at t 4 3 )
+                    ? && == ( tp_at t 4 1 ) k || || == kd LK_VIEW == kd LK_HANDLE == kd LK_REF { = w T } {}
+                    = e + e 1
+                }
+                ? ! w { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#w` number ) `1` ) } {}
+            } {}
         } {}
     }
 }
@@ -41145,6 +41181,16 @@ unsafe @ extract_fn_ptr_return_type s fn_ptr_type → s {
     ^ ( nurl_str_cat `@.__nurl_view.` ( nurl_str_int number ) )
 }
 
+// `@.__nurl_vown.N`: may a result that the callee's answer calls its caller's
+// own view that argument?
+@ mem_view_own_flag s callee s generic i index → s {
+    : s key ( nurl_str_cat4 `viewflag##` callee `##` ( nurl_str_int index ) )
+    ? == 0 ( nurl_sym_len g_pending_impl key ) { : s _k ( mem_view_flag callee generic index F ) } {}
+    : s number ( nurl_sym_get g_pending_impl key )
+    ( nurl_sym_def g_pending_impl ( nurl_str_cat `vownask##` number ) `1` )
+    ^ ( nurl_str_cat `@.__nurl_vown.` number )
+}
+
 // …the value: __result_may_view, and for a result that may hold a closure
 // of a callee whose returns were not read for their source expressions
 // (code outside the safe subset: g_fn_safe), yes — what a closure it
@@ -43060,6 +43106,11 @@ unsafe @ __hown_dyn_walk i syms s fname → b {
         : b __vw ( __view_flag_value syms callee generic ( nurl_str_to_int index ) ( seq clo `1` ) )
         ( nurl_print ? & != 0 g_eng_ans ! __vw ( nurl_str_cat3 `#EA#V` number `#01#` ) ? __vw `true` `false` )
         ( nurl_print `\n` )
+        ? != 0 ( nurl_sym_len g_pending_impl ( nurl_str_cat `vownask##` number ) ) {
+            ( nurl_print `@.__nurl_vown.` ) ( nurl_print number )
+            ( nurl_print ` = private constant i1 ` )
+            ( nurl_print ? != 0 g_eng_ans ( nurl_str_cat3 `#EA#Vw` number `#10#` ) `true` ) ( nurl_print `\n` )
+        } {}
     }
     : s hdrops ( nurl_sym_get g_pending_impl `hdrops` )
     : i hdrops_n ( nurl_str_len hdrops )
@@ -66751,6 +66802,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
 // compares a value with a copy of its own handle, asks mem_handle_key
 // (agora #431).
 @ mem_identity_key i cg s ty s val → s {
+    ? ( __is_closure_ty ty ) { ^ ( __closures_key cg ty val ) } {}
     ? | ( seq ty `%String` ) != 0 ( __vec_sp ty ) { ^ ( mem_handle_key cg ty val ) } {}
     // (An enum by its active variant's key: agora #450.)
     ? ( __is_handle_enum ty ) { ^ ( mem_enum_variant_key cg ty val ) } {}
@@ -66862,8 +66914,8 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     ^ ( __closures_key cg ty val )
 }
 
-// Are closures all that a struct of type `ty` has to release, each in a field
-// of its own?
+// Are closures all that a value of type `ty` has to release: a struct of them,
+// or of options, results and such structs of them?
 @ __owns_closures_only s ty → b {
     ? ! ( __is_owned_struct_ty ty ) { ^ F } {}
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
@@ -66872,25 +66924,44 @@ unsafe @ __pfo_bind_lends i syms s name → v {
     : ~ i i 0
     ~ < i fc {
         : s ft ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) )
-        ? ( __is_closure_ty ft ) { = any T } { ? ( __type_needs_drop ft g_root_syms ) { ^ F } {} }
+        ? ( __closures_part ft ) { = any T } { ? ( __type_needs_drop ft g_root_syms ) { ^ F } {} }
         = i + i 1
     }
     ^ any
 }
 
+// …asked of a part: a closure, or one of those.
+@ __closures_part s ty → b {
+    ? ( __is_closure_ty ty ) { ^ T } {}
+    : s ll ( nurl_llty ty )
+    ? == 0 ( nurl_str_starts ll `{ i1, ` ) { ^ ( __owns_closures_only ty ) } {}
+    : s a ( __wrap_part_key ll 0 )
+    : s b ( __wrap_part_key ll 1 )
+    : b ca ( __closures_part a )
+    : b cb && != 0 ( nurl_str_len b ) ( __closures_part b )
+    ^ && || ca cb && || ca ! ( __type_needs_drop a g_root_syms ) || cb || == 0 ( nurl_str_len b ) ! ( __type_needs_drop b g_root_syms )
+}
+
 // The key of such a value: the first environment it holds. No other value holds
 // that one, and one that holds none owns nothing. `` for any other type.
 @ __closures_key i cg s ty s val → s {
+    ? ( __is_closure_ty ty ) {
+        : s e ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print e ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `, 1\n` )
+        ^ e
+    } {}
     ? ! ( __owns_closures_only ty ) { ^ ( nurl_str_cat `` `` ) } {}
     : s sname ( nurl_str_slice ty 1 - ( nurl_str_len ty ) 1 )
     : i fc ( nurl_str_to_int ( nurl_sym_get2 g_root_syms sname `__field_count` ) )
     : ~ s key ``
     : ~ i i - fc 1
     ~ >= i 0 {
-        ? ( __is_closure_ty ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) ) ) {
-            : s e ( nurl_cg_reg cg )
-            ( nurl_print `  ` ) ( nurl_print e ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` ` ) ( nurl_print val )
-            ( nurl_print `, ` ) ( nurl_print ( nurl_str_int i ) ) ( nurl_print `, 1\n` )
+        : s ft ( nurl_sym_get g_root_syms ( nurl_str_cat3 sname `__idx_` ( nurl_str_cat ( nurl_str_int i ) `__type` ) ) )
+        ? ( __closures_part ft ) {
+            : s f ( nurl_cg_reg cg )
+            ( nurl_print `  ` ) ( nurl_print f ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` ` ) ( nurl_print val )
+            ( nurl_print `, ` ) ( nurl_print ( nurl_str_int i ) ) ( nurl_print `\n` )
+            : s e ( mem_ud_ident_key cg ft f )
             ? == 0 ( nurl_str_len key ) { = key ( nurl_str_cat e `` ) } {
                 : s has ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print has ) ( nurl_print ` = icmp ne i8* ` ) ( nurl_print e ) ( nurl_print `, null\n` )
@@ -67421,11 +67492,21 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             // F )` leaked the literal on the run f made a new one, agora
             // #760. The literal owns every field it holds: a binding's
             // value went in with it.)
-            ? & | | ( __is_handle_ty at ) ( __nc_drop_ty at ) __lw_whole ! ( __ty_holds_view_p __crt ) {
+            // (A result that may hold a view: where the callee's own one views
+            // nothing of the argument, by its summary; AGORA-1823.)
+            : b __lhv ( __ty_holds_view_p __crt )
+            ? && || || ( __is_handle_ty at ) ( __nc_drop_ty at ) || __lw_whole != 0 ( nurl_str_len ( __wrap_twin at ) ) || ! __lhv ! shadowed {
+                : ~ s __lfb ( nurl_str_cat __llb `` )
+                ? __lhv {
+                    : s __lvc ( mem_view_own_flag call_name fname arg_idx )
+                    : s __lvl ( nurl_cg_reg cg )
+                    ( emit_sink_flag_load __lvc __lvl )
+                    = __lfb ( __and_not cg __llb __lvl )
+                } {}
                 : s __lfr ( nurl_cg_reg cg )
-                ? __lw_opt { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
+                ? || __lw_opt != 0 ( nurl_str_len ( __wrap_twin at ) ) { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
                 ( __dropifv_request at )
-                : s __lfw ( nurl_str_cat4 ( nurl_str_cat4 `f|` __lfr `|` __llb ) ` ` ( nurl_str_cat4 `h|` __lfr ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
+                : s __lfw ( nurl_str_cat4 ( nurl_str_cat4 `f|` __lfr `|` __lfb ) ` ` ( nurl_str_cat4 `h|` __lfr ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
                 = owned ? == 0 ( nurl_str_len owned ) __lfw ( nurl_str_cat3 owned ` ` __lfw )
             } {}
             ? ( __clone_supported __crt syms ) {
@@ -67768,6 +67849,21 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                         ( emit_sink_flag_load ( mem_argdrop_const syms call_name fname arg_idx ) __thd )
                         : s __tvh ( nurl_cg_reg cg )
                         ( nurl_print `  ` ) ( nurl_print __tvh ) ( nurl_print ` = and i1 ` ) ( nurl_print __tvn ) ( nurl_print `, ` ) ( nurl_print __thd ) ( nurl_print `\n` )
+                        // (…and one the callee may hand back whole, on the runs
+                        // its answer says the result is its own: as for a
+                        // result that holds no view, where the callee's walk
+                        // says that it views nothing of this one. AGORA-1695)
+                        ? && != 0 ( nurl_str_len __tlb_one ) || || ( __is_handle_ty at ) __tfopt ( __nc_drop_ty at ) {
+                            : s __tfc ( mem_view_own_flag call_name fname arg_idx )
+                            : s __tfl ( nurl_cg_reg cg )
+                            ( emit_sink_flag_load __tfc __tfl )
+                            : s __tfv ( __and_not cg __tlb_one __tfl )
+                            : s __tfr ( nurl_cg_reg cg )
+                            ? __tfopt { ( gen_drop_for_type at syms ) } { ( __handle_drop_ensure at ) }
+                            ( __dropifv_request at )
+                            : s __tfw ( nurl_str_cat4 ( nurl_str_cat4 `f|` __tfr `|` __tfv ) ` ` ( nurl_str_cat4 `h|` __tfr ( nurl_str_cat3 `|` ( __park_ty at ) `|` ) av ) `` )
+                            = owned ? == 0 ( nurl_str_len owned ) __tfw ( nurl_str_cat3 owned ` ` __tfw )
+                        } {}
                         = __tvn __tvh
                     } {}
                     : s __twi ( mem_gate_drop_words cg __tw __tvn )
@@ -69739,7 +69835,17 @@ unsafe @ __jt_reg i cg → s {
             { ? & src_owned == 1 g_core_live { ( core_second_name syms name ) } {} } } }
     ( __clo_tmp_set `` )
     ( mem_clo_slot_new syms cg name owner )
-    ? owns { ( mem_own_closure_add syms name ) } {}
+    ? owns { ( mem_own_closure_add syms name ) } {
+        // (A `: ~` one is listed all the same, as one that owns nothing: an
+        // `=` in an arm or a loop's body may give it an environment of its
+        // own, which is its to release at the end of its own scope. Listed by
+        // that `=`, it was taken for the arm's and released there: `: ~ ( @ i )
+        // r c  ? k { = r ( mk ) } {}  ( r )` ran freed memory, AGORA-1823.)
+        ? != 0 ( nurl_sym_len2 syms name `__mutable` ) {
+            ( mem_own_closure_add syms name )
+            ( mem_clo_mark_lent syms name T )
+        } {}
+    }
 }
 
 // A `:` binding's value block (`tt` a `{`, just generated, of closure type
@@ -132532,7 +132638,9 @@ unsafe @ __die_at_fn s fname s what s msg → v {
                 ? | == wc 64 == wc 33 { ^ T } {}
             } {}
         }
-        ^ F
+        // (…and a binding of such a call that is a cursor over its argument
+        // too: `: Ch r ( g q k )`, Ch a struct, goes by the same bit.)
+        ^ != 0 ( nurl_str_starts ( nurl_sym_get2 syms up `__sborrow` ) `@` )
     } {}
     : s sb ( nurl_sym_get2 syms up `__sborrow` )
     ? == 0 ( nurl_str_len sb ) { ^ F } {}

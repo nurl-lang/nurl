@@ -257,11 +257,11 @@ class Types:
         if k == "s":
             return True   # an owned raw string (nurl_str_cat) owns; a view does not
         if k == "opt":
-            return self.owning(ty[1], seen)
+            return self.owning_part(ty[1], seen)
         if k == "res":
             # (a result whose success or error payload owns memory: as
             # `owns_handle` already reads it)
-            return any(t is not None and self.owning(t, seen) for t in ty[1:3])
+            return any(self.owning_part(t, seen) for t in ty[1:3])
         if k == "named" and ty[1] in getattr(self.prog, "nodrop", ()):
             return False      # nurlc's own answer: it has nothing to release
         if k == "named" and ty[1] in getattr(self.prog, "handle_elem", ()):
@@ -270,13 +270,22 @@ class Types:
             return True
         if k == "named" and ty[1] in self.prog.structs:
             return self._named("owning", ty[1], seen, False, lambda ns: any(
-                self.owning(t, ns) for t, _ in self.prog.structs[ty[1]]))
+                self.owning_part(t, ns) for t, _ in self.prog.structs[ty[1]]))
         if k == "named" and ty[1] in self.prog.enums:
             return self._named("owning", ty[1], seen, False, lambda ns: any(
-                any(self.owning(t, ns) for t in tys) for _, tys in self.prog.enums[ty[1]]))
+                any(self.owning_part(t, ns) for t in tys) for _, tys in self.prog.enums[ty[1]]))
         if k == "named" and str(ty[1]).startswith("dyn."):
             return True       # a trait object: its box is its own (AGORA-877)
         return False
+
+    def owning_part(self, ty, seen=()):
+        """...as a part of another value: a closure too, whose environment is
+        released with the value that holds it (one by itself is a copy
+        wherever a call or a name hands it on). AGORA-1823"""
+        return ty is not None and (ty[0] == "closure" or self.owning(ty, seen))
+
+    def owns_handle_part(self, ty, seen=()):
+        return ty is not None and (ty[0] == "closure" or self.owns_handle(ty, seen))
 
     def has_empty(self, ty):
         """Is there a value of this type that drops nothing (nurlc's
@@ -297,9 +306,9 @@ class Types:
         if k in ("s", "slice"):
             return False
         if k == "opt":
-            return self.owns_handle(ty[1], seen)
+            return self.owns_handle_part(ty[1], seen)
         if k == "res":
-            return self.owns_handle(ty[1], seen) or self.owns_handle(ty[2], seen)
+            return self.owns_handle_part(ty[1], seen) or self.owns_handle_part(ty[2], seen)
         if k == "named" and ty[1] not in getattr(self.prog, "handle_elem", ()) and self.owns_itself(ty[1]):
             return True
         # (a type met again answers as an owner does)
@@ -307,10 +316,10 @@ class Types:
             cyc = self.owning(ty) if ty[1] in seen else False
             if ty[1] in self.prog.structs:
                 return self._named("owns_handle", ty[1], seen, cyc, lambda ns: any(
-                    self.owns_handle(t, ns) for t, _ in self.prog.structs[ty[1]]))
+                    self.owns_handle_part(t, ns) for t, _ in self.prog.structs[ty[1]]))
             if ty[1] in self.prog.enums:
                 return self._named("owns_handle", ty[1], seen, cyc, lambda ns: any(
-                    any(self.owns_handle(t, ns) for t in tys) for _, tys in self.prog.enums[ty[1]]))
+                    any(self.owns_handle_part(t, ns) for t in tys) for _, tys in self.prog.enums[ty[1]]))
         return self.owning(ty)
 
     def has_udrop(self, ty):
