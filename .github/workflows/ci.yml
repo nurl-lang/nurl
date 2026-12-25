@@ -689,6 +689,14 @@ jobs:
         # 19 s for the 129 probes of the pre-production hardening.
         run: ./tools/fuzz/holes/check.sh
 
+      - name: Whose is what a function hands back (handback, sanitized)
+        # 30502 functions that hand back a part of a parameter or a value of
+        # their own, however a return can be written (AGORA-1577). The hole
+        # probes above cannot see a lend that became a copy: this one pushes
+        # through the result and looks at the original. Two minutes on
+        # four cores.
+        run: python3 tools/fuzz/handback.py
+
       - name: Every way to borrow a value, given to every way to take one on
         # tools/fuzz/lend_forms.py: sources by targets by kinds of value, each
         # combination clean under ASan/LSan/UBSan with its owner still whole,
