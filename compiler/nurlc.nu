@@ -11554,6 +11554,12 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         : s __ert ( __etake_rec syms ret_first_val )
         ? != 0 ( nurl_str_len __ert ) {
             = hbit ( mem_enum_take syms cg __ert )
+            // (…and a name that took it over before, `= v a  : String z v  ^ z`, has
+            // its own flag for it: the value leaves that name as well.)
+            : s __eup ( mem_udrop_ptr_of syms ret_first_val )
+            ? && != 0 ( nurl_str_len __eup ) != 0 ( nurl_sym_len2 syms __eup `__live` ) {
+                ( mem_udrop_flag_set syms cg __eup ? ( seq hbit `true` ) ( nurl_str_cat `0` `` ) ( __and_not cg ( mem_udrop_flag_get syms cg __eup ) hbit ) )
+            } {}
             // (Taken on some paths only — an enum lent where it owns
             // nothing: the lend below answers the others.)
             ? ( seq hbit `true` ) { = ret_field_copy T } { = ret_pl_taken ( nurl_str_cat hbit `` ) }

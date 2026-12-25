@@ -18,3 +18,4 @@
 - A slice given a new value in a closure, one that is the error of a result, a slice literal as an argument, and one whose element was read into a returned literal leaked (AGORA-1512).
 - A field of a parameter given away through a name of it (`: ~ ( Vec i ) z . w f  ( eat z )`) could be read again and was empty; it is refused, as for a local (AGORA-1724).
 - `[*H` and a slice of a type named `HP` had one drop function (AGORA-1512).
+- Use after free, every type: `?? ( mke ) { V a → { : ~ String v a  = v a  : String z v  ^ z } … }`, an enum's payload that a name took over and a second name handed back (AGORA-1512).
