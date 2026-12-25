@@ -112,7 +112,7 @@ trap 'rm -f "$HITS"' EXIT
 if (( ${#CHECK[@]} > 0 )); then
     printf '%s\n' "${CHECK[@]}" | NURLC_BIN="$NURLC" xargs -P "$JOBS" -I{} bash -c '
         out="$("$NURLC_BIN" --strict-arity "$1" 2>&1 >/dev/null \
-              | grep -F "consumed bare then/else values")"
+              | grep -E ": error: the condition (is .* is no part of it|of this .\?. ends before)")"
         [[ -n "$out" ]] && printf "%s\n" "$out"
         exit 0
     ' _ {} > "$HITS"

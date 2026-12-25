@@ -1,0 +1,13 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_text_order.nu:6:28: error: '<' of two texts compares where they lie in memory, which is no order of theirs. Write '< ( nurl_str_cmp a b ) 0', the order of their bytes.
+@ before s a s b → b { ^ < a b }
+                         ^
+compiler/tests/diag_text_order.nu:8:37: error: '>=' of two texts compares where they lie in memory, which is no order of theirs. Write '>= ( nurl_str_cmp ( string_data a ) b ) 0', the order of their bytes.
+@ not_before String a s b → b { ? >= ( string_data a ) b { ^ T } {} ^ F }
+                                  ^
+compiler/tests/diag_text_order.nu:10:37: error: '<=' of two texts compares where they lie in memory, which is no order of theirs. Write '<= ( nurl_str_cmp lo x ) 0', the order of their bytes.
+@ between s lo s x s hi → b { ^ & <= lo x > hi x }
+                                  ^
+error: aborting due to 3 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

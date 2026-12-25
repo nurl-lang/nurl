@@ -12,9 +12,10 @@
 // point. The trap can only be DETECTED once the `{` after the
 // conditional is reached, and reporting the lexer's position at that
 // moment put the caret on the closing `} {}` — below the mistake,
-// pointing at the consequence. It must name the `?` on line 20.
+// pointing at the consequence. It must name the first operand that is
+// left over, on the line of the `?`.
 //
-// Expected: COMPILE FAIL (strict arity is the default), caret at 20:5.
+// Expected: COMPILE FAIL (strict arity is the default).
 
 @ f i a i b i c i d → i {
     ? & >= a 0 < a b >= c 0 < c d {

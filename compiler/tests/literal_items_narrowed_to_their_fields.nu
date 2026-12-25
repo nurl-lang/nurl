@@ -11,11 +11,14 @@
 : | E { A u B }
 
 @ main → i {
-    : S s @ S { 257 200 -3 }
+    : i a 257
+    : i b8 200
+    : i c 300
+    : S s @ S { a b8 -3 }
     ( nurl_println_int # i . s x )
     ( nurl_println_int # i . s y )
     ( nurl_println_int . s z )
-    : E e @ E { A 300 }
+    : E e @ E { A c }
     ?? e { A v → ( nurl_println_int # i v ) B → {} }
     ^ 0
 }

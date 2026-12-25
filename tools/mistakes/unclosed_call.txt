@@ -1,0 +1,5 @@
+// stops: this '(' has no ')' before the statement on line 4
+@ main → i {
+    : i b ( nurl_abs -3
+    ^ b
+}

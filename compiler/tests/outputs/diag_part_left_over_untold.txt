@@ -1,0 +1,13 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_part_left_over_untold.nu:5:58: error: this never runs: the '^' before it on the line has returned. Leave it out, or write in front of the value the operator that takes it in as well: each takes a fixed number of operands.
+@ behind_a_closure → ( @ i i ) { ^ \ i x → i { ^ x } 7 }
+                                                     ^
+compiler/tests/diag_part_left_over_untold.nu:10:5: error: the condition of this '?' ends before the '{', and what follows it was taken for the two branches. An operator of the condition is one short: each takes two operands ('? & & a b c { … } { … }'). Where the branches are meant as values, bind the result or put the block on a line of its own.
+    ? \ ( ok x ) 1 2 {
+    ^
+compiler/tests/diag_part_left_over_untold.nu:18:9: error: this literal has no effect: the conditional or match it is an arm of is a statement here, and nothing takes the value of its arms. Leave it out, or take the value (': T name ? …', '^ ? …'). Where it was meant as an operand, the operator before it is one short: each takes a fixed number of operands.
+        5
+        ^
+error: aborting due to 3 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

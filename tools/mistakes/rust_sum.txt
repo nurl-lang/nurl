@@ -1,0 +1,15 @@
+fn sum(xs: [i64], n: i64) -> i64 {
+    let mut total = 0;
+    let mut i = 0;
+    while i < n {
+        total += xs[i];
+        i += 1;
+    }
+    return total;
+}
+
+fn main() -> i64 {
+    let xs = [i | 1 2 3]
+    nurl_println_int(sum(xs, 3));
+    return 0;
+}

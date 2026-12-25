@@ -90,7 +90,8 @@
 // Error codes reuse the NetErr enum from `stdlib/std/net.nu` (NetBind,
 // NetRead, NetWrite, NetClosed, NetTimeout, NetOther, …). NetClosed
 // here means the FD has been freed (use-after-close), NOT a TCP-style
-// peer EOF — UDP has no connection.
+// peer EOF — UDP has no connection. NetReset is Windows saying that nobody
+// listened where an earlier datagram of this socket went.
 
 $ `stdlib/std/waker.nu`
 $ `stdlib/core/marker.nu`
@@ -165,6 +166,7 @@ unsafe & `c` @ nurl_udp_setsockopt_int i handle i level i opt i val → i
 // Sealed (`raw`): `raw` is the runtime socket record its drop frees.
 raw : UdpSocketImpl {
     i raw
+    i wait_ms  // udp_set_timeout's, 0: none
     i nb  // the mode the socket is in (udp_set_nonblock, the async paths): 1 non-blocking
 }
 
@@ -188,7 +190,7 @@ raw : UdpSocketImpl {
 // The runtime handle behind a socket (0: none).
 @ __udp_raw UdpSocket sk → i { ^ . ( shared_ptr [UdpSocketImpl] . sk ctl ) raw }
 
-@ __udp_make i raw → UdpSocket { ^ @ UdpSocket { ( shared_new [UdpSocketImpl] @ UdpSocketImpl { raw 0 } ) } }
+@ __udp_make i raw → UdpSocket { ^ @ UdpSocket { ( shared_new [UdpSocketImpl] @ UdpSocketImpl { raw 0 0 } ) } }
 
 // The socket's mode, set and remembered (a call that flips it for itself
 // puts back what was there).
@@ -197,6 +199,30 @@ raw : UdpSocketImpl {
     ( nurl_udp_set_nonblock . p raw on )
     = . p nb on
 }
+
+// How long a call may wait that was given `ms` milliseconds: below 0, as long as
+// the socket's own timeout says; -1 for as long as it takes.
+@ __udp_most UdpSocket sk i ms → i {
+    : i own . ( shared_ptr [UdpSocketImpl] . sk ctl ) wait_ms
+    ^ ? >= ms 0 ms ? > own 0 own -1
+}
+
+// On a fiber, wait until the socket is ready (`events` 1 to read, 2 to write):
+// 1 it is, else see __udp_unready. The call has `ms` milliseconds (__udp_most)
+// from its first wait on; `end`, 0 before that, keeps the moment they are over.
+@ __udp_await UdpSocket sk i events i ms inout i end → i {
+    : i fd ( nurl_udp_get_fd ( __udp_raw sk ) )
+    : i most ( __udp_most sk ms )
+    ? < most 0 { ^ ( nurl_reactor_wait_io fd events -1 ) } {}
+    : i now ( nurl_monotonic_ns )
+    ? == end 0 { = end + now * most 1000000 } {}
+    ? >= now end { ^ 0 } {}
+    ^ ( nurl_reactor_wait_io fd events / + - end now 999999 1000000 )
+}
+
+// Why a call gives up whose wait did not end in 1: 0, its time is over; below,
+// the reactor could not take the wait on.
+@ __udp_unready i ready → NetErr { ^ ? == ready 0 # NetErr NetTimeout # NetErr NetOther }
 
 // A socket that is none, for a place a bind fills later: every operation
 // on it reports an error.
@@ -316,9 +342,13 @@ raw : UdpSocketImpl {
 
 // ── Socket options ─────────────────────────────────────────────────
 
+// How long one receive, or one send that finds no room, may wait, on a thread
+// and on a fiber: NetTimeout after `ms` milliseconds. 0: as long as it takes,
+// as a new socket does. A call with a deadline of its own keeps to that one.
 @ udp_set_timeout UdpSocket sk i ms → v {
-    : i raw ( __udp_raw sk )
-    ( nurl_udp_set_timeout raw ms )
+    : *UdpSocketImpl p ( shared_ptr [UdpSocketImpl] . sk ctl )
+    = . p wait_ms ? > ms 0 ms 0
+    ( nurl_udp_set_timeout . p raw ms )
 }
 
 @ udp_set_nonblock UdpSocket sk i on → v {
@@ -514,7 +544,7 @@ raw : UdpSocketImpl {
 @ udp_recv_from_async UdpSocket sk i max → !UdpPacket NetErr {
     : i raw ( __udp_raw sk )
     ( __udp_nb sk 1 )
-    : i fd ( nurl_udp_get_fd raw )
+    : ~ i end 0
     ? <= max 0 {
         : ( Vec u ) v0 ( vec_new [u] )
         : String p0 ( string_new )
@@ -533,9 +563,9 @@ raw : UdpSocketImpl {
         } {}
         : i ek ( nurl_udp_err_kind raw )
         ? == ek 7 {
-            : i rc ( nurl_reactor_wait_read fd - 0 1 )
-            ? < rc 0 {
-                ^ @ !UdpPacket NetErr { F # NetErr NetTimeout }
+            : i ready ( __udp_await sk 1 -1 end )
+            ? != ready 1 {
+                ^ @ !UdpPacket NetErr { F ( __udp_unready ready ) }
             } {}
         } {
             ^ @ !UdpPacket NetErr { F ( _net_err_of ek ) }
@@ -547,7 +577,7 @@ raw : UdpSocketImpl {
 @ udp_recv_async UdpSocket sk i max → !( Vec u ) NetErr {
     : i raw ( __udp_raw sk )
     ( __udp_nb sk 1 )
-    : i fd ( nurl_udp_get_fd raw )
+    : ~ i end 0
     ? <= max 0 {
         : ( Vec u ) v0 ( vec_new [u] )
         ^ @ !( Vec u ) NetErr { T v0 }
@@ -563,9 +593,9 @@ raw : UdpSocketImpl {
         } {}
         : i ek ( nurl_udp_err_kind raw )
         ? == ek 7 {
-            : i rc ( nurl_reactor_wait_read fd - 0 1 )
-            ? < rc 0 {
-                ^ @ !( Vec u ) NetErr { F # NetErr NetTimeout }
+            : i ready ( __udp_await sk 1 -1 end )
+            ? != ready 1 {
+                ^ @ !( Vec u ) NetErr { F ( __udp_unready ready ) }
             } {}
         } {
             ^ @ !( Vec u ) NetErr { F ( _net_err_of ek ) }
@@ -577,7 +607,7 @@ raw : UdpSocketImpl {
 @ udp_send_to_async UdpSocket sk ( Vec u ) bytes s host i port → !i NetErr {
     : i raw ( __udp_raw sk )
     ( __udp_nb sk 1 )
-    : i fd ( nurl_udp_get_fd raw )
+    : ~ i end 0
     : i n ( vec_len [u] bytes )
     : *u p ( vec_data [u] bytes )
     : s pbuf # s p
@@ -588,8 +618,8 @@ raw : UdpSocketImpl {
         ? >= sent 0 { ^ @ !i NetErr { T sent } } {}
         : i ek ( nurl_udp_err_kind raw )
         ? == ek 7 {
-            : i rc ( nurl_reactor_wait_write fd - 0 1 )
-            ? < rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+            : i ready ( __udp_await sk 2 -1 end )
+            ? != ready 1 { ^ @ !i NetErr { F ( __udp_unready ready ) } } {}
         } {
             ^ @ !i NetErr { F ( _net_err_of ek ) }
         }
@@ -600,7 +630,7 @@ raw : UdpSocketImpl {
 @ udp_send_async UdpSocket sk ( Vec u ) bytes → !i NetErr {
     : i raw ( __udp_raw sk )
     ( __udp_nb sk 1 )
-    : i fd ( nurl_udp_get_fd raw )
+    : ~ i end 0
     : i n ( vec_len [u] bytes )
     : *u p ( vec_data [u] bytes )
     : s pbuf # s p
@@ -611,8 +641,8 @@ raw : UdpSocketImpl {
         ? >= sent 0 { ^ @ !i NetErr { T sent } } {}
         : i ek ( nurl_udp_err_kind raw )
         ? == ek 7 {
-            : i rc ( nurl_reactor_wait_write fd - 0 1 )
-            ? < rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+            : i ready ( __udp_await sk 2 -1 end )
+            ? != ready 1 { ^ @ !i NetErr { F ( __udp_unready ready ) } } {}
         } {
             ^ @ !i NetErr { F ( _net_err_of ek ) }
         }
@@ -689,7 +719,8 @@ raw : UdpSocketImpl {
 
 // Receive one datagram into `buf` (its capacity is the maximum; its
 // length becomes the datagram size) and the sender into `from`.
-// `deadline_ms` < 0 waits forever; otherwise Err(NetTimeout) when
+// `deadline_ms` < 0 waits as long as the socket's timeout says
+// (udp_set_timeout), for ever without one; otherwise Err(NetTimeout) when
 // nothing arrived in time. Outside a fiber the deadline is applied as
 // the socket's receive timeout (SO_RCVTIMEO) for the duration of the
 // call, so the same contract holds on a plain OS thread.
@@ -715,7 +746,7 @@ raw : UdpSocketImpl {
         } {}
         ? > deadline_ms 0 { ( nurl_udp_set_timeout raw deadline_ms ) } {}
         : i n ( __udp_recv_into_raw raw buf from )
-        ? > deadline_ms 0 { ( nurl_udp_set_timeout raw 0 ) } {}
+        ? > deadline_ms 0 { ( nurl_udp_set_timeout raw . ( shared_ptr [UdpSocketImpl] . sk ctl ) wait_ms ) } {}
         ? < n 0 {
             : i ek ( nurl_udp_err_kind raw )
             ^ @ !i NetErr { F ( _net_err_of ek ) }
@@ -723,22 +754,14 @@ raw : UdpSocketImpl {
         ^ @ !i NetErr { T n }
     } {}
     ( __udp_nb sk 1 )
-    : i fd ( nurl_udp_get_fd raw )
-    : i t0 ( nurl_monotonic_ns )
+    : ~ i end 0
     ~ T {
         : i n ( __udp_recv_into_raw raw buf from )
         ? >= n 0 { ^ @ !i NetErr { T n } } {}
         : i ek ( nurl_udp_err_kind raw )
         ? != ek 7 { ^ @ !i NetErr { F ( _net_err_of ek ) } } {}
-        : ~ i wait deadline_ms
-        ? >= deadline_ms 0 {
-            : i spent / - ( nurl_monotonic_ns ) t0 1000000
-            = wait - deadline_ms spent
-            ? <= wait 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
-        } {}
-        : i rc ( nurl_reactor_wait_read fd wait )
-        ? == rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
-        ? < rc 0 { ^ @ !i NetErr { F # NetErr NetOther } } {}
+        : i ready ( __udp_await sk 1 deadline_ms end )
+        ? != ready 1 { ^ @ !i NetErr { F ( __udp_unready ready ) } } {}
     }
     ^ @ !i NetErr { F # NetErr NetOther }
 }
@@ -754,16 +777,17 @@ raw : UdpSocketImpl {
     ? <= ( vec_cap [u] buf ) 0 { ^ @ !i NetErr { F # NetErr NetRead } } {}
     ( __udp_nb sk 1 )
     : i fd ( nurl_udp_get_fd raw )
+    : i most ( __udp_most sk deadline_ms )
     : i t0 ( nurl_monotonic_ns )
     ~ T {
         : i n ( __udp_recv_into_raw raw buf from )
         ? >= n 0 { ^ @ !i NetErr { T n } } {}
         : i ek ( nurl_udp_err_kind raw )
         ? != ek 7 { ^ @ !i NetErr { F ( _net_err_of ek ) } } {}
-        : ~ i wait deadline_ms
-        ? >= deadline_ms 0 {
+        : ~ i wait most
+        ? >= most 0 {
             : i spent / - ( nurl_monotonic_ns ) t0 1000000
-            = wait - deadline_ms spent
+            = wait - most spent
             ? <= wait 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
         } {}
         : i rc ( waker_wait_fd w fd 1 wait )
@@ -796,14 +820,14 @@ raw : UdpSocketImpl {
         ^ @ !i NetErr { T sent }
     } {}
     ( __udp_nb sk 1 )
-    : i fd ( nurl_udp_get_fd raw )
+    : ~ i end 0
     ~ T {
         : i sent ( nurl_udp_send_addr raw pbuf n pa )
         ? >= sent 0 { ^ @ !i NetErr { T sent } } {}
         : i ek ( nurl_udp_err_kind raw )
         ? != ek 7 { ^ @ !i NetErr { F ( _net_err_of ek ) } } {}
-        : i rc ( nurl_reactor_wait_write fd - 0 1 )
-        ? < rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+        : i ready ( __udp_await sk 2 -1 end )
+        ? != ready 1 { ^ @ !i NetErr { F ( __udp_unready ready ) } } {}
     }
     ^ @ !i NetErr { F # NetErr NetOther }
 }
@@ -829,9 +853,10 @@ raw : UdpSocketImpl {
         ^ @ !i NetErr { T sent }
     } {}
     ( __udp_nb sk 1 )
-    : i fd ( nurl_udp_get_fd raw )
+    : ~ i end 0
     // on a fiber all of them go: a full buffer is waited out, and the
-    // datagrams after those sent go next (as udp_send_addr's one does)
+    // datagrams after those sent go next (as udp_send_addr's one does), as
+    // long as the socket's timeout allows
     : ~ i done 0
     : ~ i off 0
     ~ < done count {
@@ -848,8 +873,8 @@ raw : UdpSocketImpl {
                 : i ek ( nurl_udp_err_kind raw )
                 ? != ek 7 { ^ @ !i NetErr { F ( _net_err_of ek ) } } {}
             } {}
-            : i rc ( nurl_reactor_wait_write fd - 0 1 )
-            ? < rc 0 { ^ @ !i NetErr { F # NetErr NetTimeout } } {}
+            : i ready ( __udp_await sk 2 -1 end )
+            ? != ready 1 { ^ ? > done 0 @ !i NetErr { T done } @ !i NetErr { F ( __udp_unready ready ) } } {}
         }
     }
     ^ @ !i NetErr { T done }

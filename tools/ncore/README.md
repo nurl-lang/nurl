@@ -47,6 +47,7 @@ unless marked "on demand".
 | `subset.txt` | the probes with no closures, traits, threads, `Rc` or generic definitions |
 | `show.py` | one program: its verdict, errors and summaries; `--trace FN` the state after each statement |
 | `engcmp.py` | the engine in nurlc against this checker: verdicts over the probes, and how each reads every type |
+| `sumcmp.py` | the core IR's `sum` lines, which nurl-cert reads, against what the engine in nurlc says of the same functions: 0 words missing (AGORA-1830; nightly) |
 | `diagcmp.py` | the engine's diagnostics against the walk's goldens (compiler/tests): the same line, another, none |
 
 `check.py` is on the build's test path: `compiler/tests/engine_end_line.sh`

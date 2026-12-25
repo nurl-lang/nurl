@@ -1,0 +1,28 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_no_value_is_a_v.nu:7:7: error: 'v' cannot be a struct field type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
+: P { v x i y }
+      ^
+compiler/tests/diag_no_value_is_a_v.nu:9:11: error: 'v' cannot be an enum variant's payload type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
+: | E { A v B }
+          ^
+compiler/tests/diag_no_value_is_a_v.nu:11:5: error: 'v' cannot be a global declaration's type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
+: v g 0
+    ^
+compiler/tests/diag_no_value_is_a_v.nu:13:19: error: 'v' cannot be a binding type: 'v' has no value, so nothing holds one. Run the call as a statement of its own, '( f )'.
+@ local → i { : v x 1 ^ 0 }
+                ^
+compiler/tests/diag_no_value_is_a_v.nu:15:13: error: 'v' cannot be a parameter type: 'v' has no value, so nothing holds one. A function that takes nothing has no parameters: '@ f → i'.
+@ parameter v x → i { ^ 0 }
+            ^
+compiler/tests/diag_no_value_is_a_v.nu:17:11: error: '[v' cannot be a parameter type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
+@ element [v x → i { ^ 0 }
+          ^
+compiler/tests/diag_no_value_is_a_v.nu:19:10: error: '?v' cannot be a parameter type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
+@ option ? v x → i { ^ 0 }
+         ^
+compiler/tests/diag_no_value_is_a_v.nu:21:17: error: '( @ i v )' cannot be a parameter type: 'v' has no value, so nothing holds one. It only says that a function gives nothing back ('→ v', '( @ v i )') or that a result carries nothing when it went well ('!v E').
+@ closure_takes ( @ i v ) f → i { ^ 0 }
+                ^
+error: aborting due to 8 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

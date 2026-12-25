@@ -50,7 +50,7 @@ WALK_RULES = ("gives its tag only", "that spelling is the compiler's own", "and 
               "expects type", "undefined identifier", "internal to the standard library",
               "takes a raw pointer", "hands back a raw pointer", "the standard library's address",
               "is left out of this literal", "carries a payload, and a bare variant",
-              "was bound inside the value block", "fills its value with zero bytes", "cannot assign to immutable",
+              "was bound inside the value block", "fills its value with zero bytes", "is bound without a '~', so it does not change", "does not change in its function",
               "and every thread can", "a number cannot become", "passes a C stream", "would copy a '",
               "where several threads may run", "asserts that '")
 

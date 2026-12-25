@@ -114,12 +114,20 @@ and remain valid identifier characters elsewhere:
 followed by one or more of `0-9 a-f A-F`, or binary `0b` / `0B` followed
 by one or more of `0 1`. The leading `-` is part of a decimal literal only
 when no whitespace separates it from the first digit; a hexadecimal or
-binary literal takes no sign (`- 0 0x10`). A value wraps modulo 2⁶⁴ in
-every base (`0xFFFFFFFFFFFFFFFF` is `-1`). There is no underscore
-separator and no octal prefix.
+binary literal takes no sign (`- 0 0x10`). A decimal literal is an `i`, or
+a `u64` where it is past the largest `i`; one past the largest `u64`, or
+below the smallest `i`, is a compile error. A hexadecimal or binary literal
+writes the bits of a 64-bit integer (`0xFFFFFFFFFFFFFFFF` is `-1`); more
+than 64 of them are an error. A decimal literal of more than one digit does
+not start with `0`.
 
 **Float literal:** `-?DIGIT+ '.' DIGIT+ ([eE] [+-]? DIGIT+)?` — a decimal
-point is mandatory; an exponent is optional.
+point is mandatory, with a digit on either side; an exponent is optional.
+
+A number ends at a byte that is no letter, digit, `_` or `.`: the digit
+separators (`1_000`), type suffixes (`10u8`), octal numbers (`0o17`) and
+bare exponents (`1e3`) of other languages are errors that name the number to
+write.
 
 **String literal:** backtick-delimited, `` `...` ``. Four escape
 sequences are recognised: `\n` (LF), `\t` (HT), `\r` (CR), `\\`
@@ -667,13 +675,16 @@ or a `!T E`.
 
 An **integer-typed** const (`i` / `u` / a sized integer, not `b`) may
 instead take a **compile-time-foldable prefix expression** over integer
-literals, using the operators `+ - * / << >> & | ^^` (not `%`, which is
-the trait/impl sigil at top level). The expression is folded to a single
-value at compile time:
+literals and integer constants declared above it, using the operators
+`+ - * / << >> & | ^^` (not `%`, which is the trait/impl sigil at top
+level). The expression is folded to a single value at compile time. It is
+computed in `i`: a result past what an `i` holds, a division by 0, a shift
+outside 0..63 and a value the declared type does not hold are errors.
 
 ```nurl
 : i SECS_PER_DAY * * 60 60 24            // 86400
 : i PAGE        << 1 12                  // 4096
+: i CHUNK       * PAGE 16                // 65536
 : i INT_MIN     - -9223372036854775807 1 // two's-complement min
 ```
 
@@ -823,12 +834,20 @@ FFI, and generic instantiations (checked after tparam substitution):
   parameter accepts `( f 3 )`; `trunc`/`sext`/`zext` are emitted so the
   call signature matches the callee — an `i1` always zero-extends,
   `T` is `1`, never `-1`);
+- a **literal has to fit**: a number written where a type goes that does
+  not hold it (`( f 300 )` for a `u8`, `: u x -1`, `: i8 x 200`) is
+  rejected, at every boundary of this section. A hexadecimal or binary
+  literal may write the bits of a signed type (`: i8 x 0xFF` is -1). A cast
+  (`# u 300`) keeps the low bits. After `^` a literal the declared
+  result type holds is one of that type;
 - **float widths coerce** (`f32` ↔ `f` via `fpext`/`fptrunc`);
 - **float ↔ integer never coerces** — rejected in both directions;
 - a **bool widens** into an integer parameter (lossless), but a wider
-  integer into a `b` parameter is **rejected** — the truncation would
-  keep only the low bit (`2` becomes `F`), and a parameter is a
-  contract, like a return type;
+  integer into a `b` parameter is **rejected** (write `!= n 0`): a
+  parameter is a contract, like a return type. Kept in a `b` anywhere else —
+  a binding, an assignment, a field, an element, a payload, a cast `# b n`
+  — an integer is `!= n 0`, as a condition reads it; of the literals, only
+  `0` and `1` are flags;
 - an **`inout` argument must match the declared parameter type
   exactly** — it is passed by address, so no register coercion is
   possible and a width/float clash would make the callee write its own
@@ -1294,8 +1313,8 @@ A bare `@`-fn name is **not** a value. Using one in expression position
 
 ### 4.7 Structs and enums
 
-A struct is `:` `Name` `{` field* `}`; a field is `type IDENT?` (the
-name is optional when only the type matters). A word right after a field's
+A struct is `:` `Name` `{` field* `}`; a field is `type IDENT`,
+its type and its name. A word right after a field's
 type is its name, so `{ i P }` is one field `P` of type `i`. Fields are
 accessed via `. obj field` (§6.6); a field without a name cannot be read.
 
@@ -1387,19 +1406,19 @@ collision.
 
 Type arguments at call sites and in type applications may be *compound
 types*, not just base identifiers: a base IDENT (type keyword or named
-type), a pointer / option (`*T`, `?T`, `??T`), a nested generic or closure
-type (`( Pair K V )`, `( @ R P* )`), or a trait object (`%Trait`). For
+type), a pointer, an option or a result (`*T`, `?T`, `??T`, `!T E`), a nested
+generic or closure type (`( Pair K V )`, `( @ R P* )`), or a trait object (`%Trait`). For
 example `( id [*Point] p )`, `( box [( Pair i s )] x )`,
 `( vec_new [( @ i i )] )`, `( Vec %Show )` and `( Rc ?( @ v ) )` are all
 accepted; each argument's lowered type is mangled into the call name. A
 type with no one-word spelling of its own is mangled — and substituted
 into the template — as its *slug*: a closure as `fn<N>` followed by
 `_<len>_<slug>` for its return type and each parameter in turn
-(`( @ i i )` → `fn1_3_i64_3_i64`, `( @ v )` → `fn0_4_void`), a trait
-object as `dyn_<Trait>`. The lengths make the slug a prefix code, so it
-reads back to exactly the type it was made from. The one shape not
-accepted as a type argument is a bare anonymous slice (`[T`) — wrap it in
-a named struct.
+(`( @ i i )` → `fn1_3_i64_3_i64`, `( @ v )` → `fn0_4_void`), a result as
+`rs_<len>_<T>_<E>`, a trait object as `dyn_<Trait>`. The lengths make the slug a prefix code, so it
+reads back to exactly the type it was made from. Two shapes are not
+accepted as a type argument: a bare anonymous slice (`[T`), and a result
+whose value has no copy. Wrap either in a named struct.
 
 A type parameter may carry one or more **trait bounds** via `: Trait`,
 written `[A: Ord]`, `[K: Hash V]`, or `[A: Ord: Show]`. A bound is
@@ -1474,6 +1493,9 @@ trait via `[A: Ord]` (§4.8).
 
 **Supertraits.** A trait may require other traits with a `:` clause:
 
+<!-- doctest-prelude
+% Eq [T] { @ eq T a T b → b }
+-->
 ```nurl
 % Ord [T] : Eq { @ cmp T a T b → i }
 ```
@@ -1907,8 +1929,9 @@ two pointer or string operands are a compile error (join text with
 `nurl_str_cat` for `s` or `string_concat` for `String`). Two bools
 combine only with `&`, `|`, `&&`, `||`, `^^` and equality; arithmetic,
 shifts and ordering on two bools are a compile error. Ordering two
-pointers compares their addresses; compare the text of two strings with
-`nurl_str_cmp`. `==` and `!=` compare a pointer with another pointer or
+typed pointers (`*T`, `*u`) compares their addresses. Ordering two texts
+(`s`) is a compile error: where they lie in memory is no order of theirs,
+`< ( nurl_str_cmp a b ) 0` is. `==` and `!=` compare a pointer with another pointer or
 with the literal `0`; beside any other number the address is converted
 first, `== # i p n`. A shift takes integers.
 
@@ -1964,6 +1987,28 @@ Both `then` and `else` are full expressions. A block expression `{ ... }`
 is a common form. Branch types must match; mismatched branches degrade
 to `void`, which the enclosing return/let then flags.
 
+A `?` statement whose `then` block runs on to its end has a second block,
+`{}` where there is nothing to do. The statement on the next line is
+never its else branch: that is an error at the `}`. An else branch that
+is itself a `?` starts on the line of the `}` before it:
+
+<!-- doctest-prelude
+: i n 2
+-->
+```nurl
+? == n 0 {
+    ( nurl_println `none` )
+} ? == n 1 {
+    ( nurl_println `one` )
+} {
+    ( nurl_println `many` )
+}
+```
+
+A block that leaves (`^`, `break`, `continue`) needs no second one:
+`? < n 0 { ^ 0 }` and the next statement on a line of its own. Nor does
+a `?` that is the value of the block around it, where both sides give one.
+
 #### Match
 
 ```text
@@ -1991,11 +2036,15 @@ A pattern is one of:
 
 - `IDENT` — a variant name (or the boolean pattern `T`/`F` when
   matching `?T`, `!T E` or a `b`).
-- `INT` — an integer literal, when matching an integer.
 - `_` — wildcard, covers all otherwise-unmatched variants.
 - `IDENT | IDENT ...` — an **or-pattern**: one arm covering several
   tag-only variants (`Spring | Summer → ...`). Or-patterns take no
   payload binding, no literal constraint, and no guard.
+- over an integer, `INT` or the name of an integer constant declared at
+  the top of a file (`: i RED 1`), and several of them (`1 | 2 | RED → …`):
+  the arm is taken where the value is one of these. A value outside the
+  matched type is an error, and so is a name whose value is only known when
+  the program runs.
 
 A payload slot is one of:
 
@@ -2069,14 +2118,18 @@ is strictly binary: `^^ a b`. On integer operands it is bitwise XOR; on
 `b` (i1) operands it is logical XOR (no short-circuit — `xor` cannot).
 Float operands are a compile error.
 
-`^ a b` parses as `^ a` followed by a separate `b` expression statement.
-When `b` is on the same line as `^` and is value-producing, the compiler
-emits the warning:
+`^ a b` returns `a`, and `b` never runs: a value behind the one that `^`
+returns, on its line, is an error. The message gives the line with the
+operator that is missing:
 
 ```text
-warning: '^' is the return operator; did you mean '^^' for XOR? (Two
-         adjacent carets, no space between them)
+error: '^' returns '+ a b', and 'c' behind it never runs. '+' takes two
+       operands. Write '^ + + a b c' for '^ + a b c', or leave 'c' out.
 ```
+
+The same holds of what is left over behind the value of a binding, an
+assignment or a condition (`: i y + x 1 7`). (Behind an arm of a `?` or
+`??` that starts with `^` stands the next arm.)
 
 ### 6.4 Closures and try-propagate (the `\` disambiguation)
 

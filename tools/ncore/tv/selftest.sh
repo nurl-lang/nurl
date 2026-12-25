@@ -1077,7 +1077,48 @@ rvbad() {  # rvbad <name> <fn> <sed on its sum line>
 }
 rvbad a_borrowed_parameter_handed_back_by_a_function_that_lends_nothing fwd 's/\tlkind=1/\tlkind=0/'
 rvbad a_borrowed_parameter_handed_back_by_a_function_that_lends_another pick 's/\tlkind=[0-9]*/\tlkind=200/'
-rvbad a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call fwd 's/$/\tretdyn=1/'
+# (AGORA-1637) …one that answers per call is not validated, and is no mismatch
+# either: its callers ask at run time whose the result is, a word the graph
+# does not have (`pick` of a parameter or a lent element is such a function)
+sed "/^sum\tfwd\t/ { s/\$/\tretdyn=1/ }" "$TMP/rv.core" > "$TMP/rv_dyn.core"
+case "$("$NURL_CERT" tv "$TMP/rv.ll" --sums "$TMP/rv_dyn.core" --fn __nurl_fn.fwd | tail -1)" in
+  "validated 0, unsupported 1, mismatch 0"*) echo "ok: a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call is not validated" ;;
+  *) echo "FAIL: a_borrowed_parameter_handed_back_by_a_function_owned_or_lent_per_call: not unsupported"; fail=1 ;;
+esac
+# (AGORA-1637) the programs whose drops are right and were mismatches: none is
+# one. (A parameter a thread's closure takes; a lent parameter a closure hands
+# back, told at run time; a text given to a `dyn` method; a released slot whose
+# address alone is compared; a text a callee keeps a view of; a capture given
+# to a call through a value; a literal that copies what a call lends.)
+for q in thread_over_a_closure_capturing_a_vec_param_joined_runs_clean slice_temporary_handed_back_by_a_closure_runs_clean \
+         string_consume_method_and_trait_object returned_literal_call_field_param \
+         view_of_a_result_lent_by_either_argument_pushed_into_the_callers_vec_runs_clean; do
+  case "$(NURLC="$NURLC" NURL_CERT="$NURL_CERT" bash "$ROOT/tools/ncore/tv.sh" "$ROOT/tools/fuzz/holes/$q.nu" --journal | tail -1)" in
+    *"mismatch 0"*) echo "ok: $q: no mismatch" ;;
+    *) echo "FAIL: $q: a mismatch, or no answer"; fail=1 ;;
+  esac
+done
+# …and a literal made for a call that lends it back whole: its result is that
+# literal, released once. Released twice, or its field not cloned out of the
+# parameter: caught; not released: never validated
+"$NURLC" "$ROOT/compiler/tests/sink_parameter_in_a_literal_handed_back.nu" > "$TMP/lw.ll" || exit 1
+"$NURLC" --emit-core "$ROOT/compiler/tests/sink_parameter_in_a_literal_handed_back.nu" > "$TMP/lw.core" || exit 1
+lw() {  # lw <what> <the last line's start> <sed on own_name>
+  sed "/^define i64 @__nurl_fn.own_name(/,/^}/{ $3 }" "$TMP/lw.ll" > "$TMP/lw_e.ll"
+  if [ -n "$3" ] && cmp -s "$TMP/lw.ll" "$TMP/lw_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  case "$("$NURL_CERT" tv "$TMP/lw_e.ll" --sums "$TMP/lw.core" --fn __nurl_fn.own_name | tail -1)" in
+    "$2"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+lw a_literal_lent_back_whole_by_a_call_is_the_result "validated 1, unsupported 0, mismatch 0" ""
+lw a_literal_lent_back_whole_released_twice_is_caught "validated 0, unsupported 0, mismatch 1" "/@__dropif_W/p"
+lw a_literal_lent_back_whole_its_field_not_cloned_is_caught "validated 0, unsupported 0, mismatch 1" "s/@__nurl_cloneif_String(i1 true/@__nurl_cloneif_String(i1 false/"
+lw a_literal_lent_back_whole_never_released_is_not_validated "validated 0," "/@__dropif_W/d"
+case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in
+  *"mismatch 0"*) echo "ok: p256_ct_field: no mismatch" ;;
+  *) echo "FAIL: p256_ct_field: a mismatch, or no answer"; fail=1 ;;
+esac
 # 2b'. (AGORA-1126) a caller binds the result of a function that lends its
 # one argument back whole (fwd) as a view of it: main validates, and so
 # does a read through the view after a branch (across), and a read of a

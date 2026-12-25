@@ -1,7 +1,7 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_fn_no_params_type_word.nu:4:10: error: expected a parameter name after its type in this declaration's parameter list, found '→'. Parameters are written 'type name', repeated, with no commas: '@ f i a i b → i'. A parenthesised type keeps the pair shape: '( Vec i ) v'. If the function takes no parameters, nothing goes between its name and the '→': '@ main → v'.
+compiler/tests/diag_fn_no_params_type_word.nu:4:8: error: 'v' cannot be a parameter type: 'v' has no value, so nothing holds one. A function that takes nothing has no parameters: '@ f → i'.
 @ main v → v {
-         ^
+       ^
 error: aborting due to 1 previous error
 note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

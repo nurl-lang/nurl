@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_constant_operand_missing.nu:4:1: error: an operand of a constant is missing: '@' stands where one is expected. A constant is computed from integers and constants above it with + - * / << >> & | ^^, two operands each.
+@ main → i { ^ SUM }
+^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

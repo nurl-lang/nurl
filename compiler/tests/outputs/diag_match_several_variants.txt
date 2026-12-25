@@ -1,0 +1,16 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_match_several_variants.nu:7:42: error: an arm of several variants binds no payload: each variant's is another value. Write an arm for each: 'A x → …  B y → …'.
+@ binds_the_first E e → i { ?? e { A x | B x → 1 C → 2 } }
+                                       ^
+compiler/tests/diag_match_several_variants.nu:9:45: error: an arm of several variants binds no payload: each variant's is another value. Write an arm for each: 'A x → …  B y → …'.
+@ binds_the_last E e → i { ?? e { A | B x → 1 C → 2 } }
+                                          ^
+compiler/tests/diag_match_several_variants.nu:11:42: error: an arm of several variants tests no payload. Give the one with the number an arm of its own: 'A 1 → …  B → …'.
+@ tests_the_first E e → i { ?? e { A 1 | C → 1 _ → 2 } }
+                                       ^
+compiler/tests/diag_match_several_variants.nu:13:45: error: an arm of several variants tests no payload. Give the one with the number an arm of its own: 'C 1 → …  B → …'.
+@ tests_the_last E e → i { ?? e { C | A 1 → 1 _ → 2 } }
+                                          ^
+error: aborting due to 4 previous errors
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

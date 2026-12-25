@@ -1,0 +1,13 @@
+@ area i w i h → i { ^ w * h }
+
+@ both i a i b → b { ^ a > 0 && b > 0 }
+
+@ main → i {
+    : i a 3
+    : i b a + 4 * 2
+    ? ( a == 3 ) { ( nurl_println_int b - 1 ) } {}
+    ? both(a, b) && !( a == b ) {
+        ( nurl_println_int area(a, b) )
+    } {}
+    ^ ( a + b ) % 2
+}

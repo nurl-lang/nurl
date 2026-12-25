@@ -82,6 +82,7 @@ $ `stdlib/std/time.nu`  // smtp_date_now
 @ __smtp_of_net NetErr e → SmtpErr {
     ^ ?? e {
         NetClosed → # SmtpErr SmtpClosed
+        NetReset → # SmtpErr SmtpClosed
         NetRead → # SmtpErr SmtpRead
         NetWrite → # SmtpErr SmtpWrite
         NetTimeout → # SmtpErr SmtpTimeout

@@ -3,7 +3,7 @@ ERRORS
 compiler/tests/diag_ret_struct_and_generic_arity.nu:34:7: error: this function returns 'i', and the value is '( Vec i )'. Write '( vec_len [i] ( vec_new [i] ) )'. If the declaration is what is wrong, it is '→ ( Vec i )'.
     ^ ( vec_new [i] )
       ^
-compiler/tests/diag_ret_struct_and_generic_arity.nu:39:22: error: call to 'vec_push' has the wrong number of arguments: expected 2, got 1 — every NURL operator has fixed arity, so a missing or extra argument shifts every token after it; check this call.
+compiler/tests/diag_ret_struct_and_generic_arity.nu:39:22: error: 'vec_push' takes 2 arguments, '( vec_push [A] ( Vec A ) A )', and this call has 1. Where they look right, an operator among them took one too many or one too few: each takes a fixed number of operands.
     ( vec_push [i] v )
                      ^
 error: aborting due to 2 previous errors

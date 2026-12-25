@@ -6,7 +6,8 @@
 #  AGORA-1021) reads as the plain IR does for ownership: over every program
 #  of tools/ncore/certify/, nurl-cert's translation has the same outcome
 #  and the checker (`progOK2B`, `checkA2`, run by Lean on the term) the
-#  same verdict from both IRs. docs/dev/CORE_IR.md §8.1.
+#  same verdict from both IRs, and the `sum` lines are the same.
+#  docs/dev/CORE_IR.md §8.1.
 #
 #  Needs build/nurlc, a built nurl-cert (NURL_CERT, default build/nurl-cert)
 #  and the built formal/ library (lake build C.A2Prog).
@@ -55,6 +56,9 @@ for f in tools/ncore/certify/*.nu; do
         esac
         if [ "$m" = plain ]; then p="$o"; else v="$o"; fi
     done
+    if [ "$ok" = 1 ] && ! cmp -s <(grep -a '^sum' "$TMP/$b.plain.core") <(grep -a '^sum' "$TMP/$b.values.core"); then
+        v="$v, other sum lines"
+    fi
     if [ "$ok" = 0 ]; then bad=$((bad + 1)); continue; fi
     if [ "$p" = "$v" ]; then same=$((same + 1)); else diff=$((diff + 1)); echo "  DIFFER  $b: plain [$p], values [$v]"; fi
 done

@@ -138,18 +138,21 @@ $ `stdlib/std/thread.nu`
         : ProtoTag tag ( pb_tag r )
         : i fld . tag number
         : i wt . tag wire
-        ? == fld 1 { = name ( pb_string r ) }  // name
-        ? == fld 2 { = fv # f ( bits_to_f32 ( pb_i32 r ) ) }  // f (float, wire 5)
-        ? == fld 3 { = iv ( pb_varint r ) }  // i (int, varint)
-        ? == fld 4 { = sv ( pb_string r ) }  // s (string/bytes)
-        ? == fld 8 {  // ints: packed or single
+        ? == fld 1 {  // name
+            = name ( pb_string r )
+        } ? == fld 2 {  // f (float, wire 5)
+            = fv # f ( bits_to_f32 ( pb_i32 r ) )
+        } ? == fld 3 {  // i (int, varint)
+            = iv ( pb_varint r )
+        } ? == fld 4 {  // s (string/bytes)
+            = sv ( pb_string r )
+        } ? == fld 8 {  // ints: packed or single
             ? == wt 2 {
                 : ~ PReader is ( pb_packed r )
                 ~ ( pb_more is ) { ( vec_push [i] ints ( pb_varint is ) ) }
                 ( pb_absorb r is )
             } { ( vec_push [i] ints ( pb_varint r ) ) }
-        }
-        ? == fld 5 {  // t: an embedded TensorProto — a Constant node's payload.
+        } ? == fld 5 {  // t: an embedded TensorProto — a Constant node's payload.
             // INT64 values land in `ints` (that is what the host-side
             // shape-arithmetic pass consumes — Gather indices, Slice
             // starts/ends/axes, Resize size parts). Float constants keep
@@ -168,8 +171,9 @@ $ `stdlib/std/thread.nu`
                 }
             } {}
             = iv . t nelem
+        } {
+            ( pb_skip r tag )
         }
-        { ( pb_skip r tag ) }
     }
     ^ @ OAttr { name 0 fv iv sv ints }
 }
@@ -183,15 +187,19 @@ $ `stdlib/std/thread.nu`
     ~ ( pb_more r ) {
         : ProtoTag tag ( pb_tag r )
         : i fld . tag number
-        ? == fld 1 { ( vec_push [String] ins ( pb_string r ) ) }  // input
-        ? == fld 2 { ( vec_push [String] outs ( pb_string r ) ) }  // output
-        ? == fld 4 { = op ( pb_string r ) }  // op_type
-        ? == fld 5 {
+        ? == fld 1 {  // input
+            ( vec_push [String] ins ( pb_string r ) )
+        } ? == fld 2 {  // output
+            ( vec_push [String] outs ( pb_string r ) )
+        } ? == fld 4 {  // op_type
+            = op ( pb_string r )
+        } ? == fld 5 {
             : ~ PReader sub ( pb_submsg r )
             ( vec_push [OAttr] attrs ( __parse_attr sub ) )
             ( pb_absorb r sub )
+        } {
+            ( pb_skip r tag )
         }
-        { ( pb_skip r tag ) }
     }
     ^ @ ONode { op ins outs attrs }
 }
@@ -217,23 +225,23 @@ $ `stdlib/std/thread.nu`
                 ~ ( pb_more ds ) { ( vec_push [i] dims ( pb_varint ds ) ) }
                 ( pb_absorb r ds )
             } { ( vec_push [i] dims ( pb_varint r ) ) }
-        }
-        ? == fld 2 { = dtype ( pb_varint r ) }  // data_type
-        ? == fld 8 { = name ( pb_string r ) }  // name
-        ? == fld 4 {  // float_data (packed f32)
+        } ? == fld 2 {  // data_type
+            = dtype ( pb_varint r )
+        } ? == fld 8 {  // name
+            = name ( pb_string r )
+        } ? == fld 4 {  // float_data (packed f32)
             ? == wt 2 { = raw ( pb_bytes r ) = have_raw T } { ( pb_skip r tag ) }
-        }
-        ? == fld 7 {  // int64_data (packed varints — onnxsim writes these)
+        } ? == fld 7 {  // int64_data (packed varints — onnxsim writes these)
             ? == wt 2 {
                 : ~ PReader ds ( pb_packed r )
                 ~ ( pb_more ds ) { ( vec_push [i] i64vals ( pb_varint ds ) ) }
                 ( pb_absorb r ds )
             } { ( vec_push [i] i64vals ( pb_varint r ) ) }
-        }
-        ? == fld 9 {  // raw_data (LE f32 / int64 bytes)
+        } ? == fld 9 {  // raw_data (LE f32 / int64 bytes)
             ? == wt 2 { = raw ( pb_bytes r ) = have_raw T } { ( pb_skip r tag ) }
+        } {
+            ( pb_skip r tag )
         }
-        { ( pb_skip r tag ) }
     }
     : i nelem ( __nelem dims )
     : ~ ( Vec u ) host ( vec_new [u] )
@@ -306,8 +314,7 @@ $ `stdlib/std/thread.nu`
             : ~ PReader s ( pb_submsg r )
             ( vec_push [ONode] nodes ( __parse_node s ) )
             ( pb_absorb r s )
-        }
-        ? == fld 5 {
+        } ? == fld 5 {
             : ~ PReader s ( pb_submsg r )
             : OTensor t ( __parse_tensor s )
             ? < ( __init_place init_at ( string_data . t name ) ) 0 {
@@ -316,16 +323,14 @@ $ `stdlib/std/thread.nu`
             } {}
             ( vec_push [OTensor] inits t )
             ( pb_absorb r s )
-        }
-        ? == fld 11 {
+        } ? == fld 11 {
             // graph.input often also lists every initializer (older exporters).
             // The real model input is the FIRST entry; keep it, ignore the rest.
             : ~ PReader s ( pb_submsg r )
             : String nm ( __parse_valueinfo_name s )
             ? == ( string_len inp ) 0 { = inp nm } {}
             ( pb_absorb r s )
-        }
-        ? == fld 12 {
+        } ? == fld 12 {
             // first graph.output is the primary head (detection output0); the
             // second is the segmentation proto (output1) — both are kept so a
             // seg model can return its mask prototypes.
@@ -334,8 +339,9 @@ $ `stdlib/std/thread.nu`
             ? == ( string_len outp ) 0 { = outp onm }
             { ? == ( string_len outp1 ) 0 { = outp1 onm } {} }
             ( pb_absorb r s )
+        } {
+            ( pb_skip r tag )
         }
-        { ( pb_skip r tag ) }
     }
     ^ @ OGraph { nodes inits init_at inp outp outp1 ( __graph_id_new ) }
 }

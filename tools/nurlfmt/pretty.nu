@@ -325,6 +325,14 @@ unsafe @ __pp_next_is_decl FmtToks ts i k i n → b {
                         = tight_with_prev T
                     } {}
 
+                    // (4) What stood together as no NURL word does stays
+                    //     together, for nurlc to say what it is: `( f ).x`,
+                    //     `t.len()`.
+                    : b behind & == ( nurl_str_get text 0 ) 46 ( fmt_is_ident_start ( nurl_str_get text 1 ) )
+                    ? & == pre_newlines 0 | == prev_kind TT_FMT_CALLED & behind | ( __pp_text_eq prev_text `)` ) ( __pp_text_eq prev_text `]` ) {
+                        = tight_with_prev T
+                    } {}
+
                     // Emit the inter-token separator.
                     ? > pre_newlines 0 {
                         : ~ i nl_emit pre_newlines

@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_enum_with_commas.nu:4:1: error: the variants of an enum stand side by side, with nothing between them. Write ': | E { A B }' for ': | E { A , B }'.
+: | E { A , B }
+^

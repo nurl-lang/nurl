@@ -1,0 +1,12 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+106
+100
+7
+0
+-1
+text 22
+8
+11

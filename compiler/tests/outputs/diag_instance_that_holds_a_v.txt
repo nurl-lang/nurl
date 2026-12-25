@@ -1,0 +1,6 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_instance_that_holds_a_v.nu:3:8: error: 'v' cannot be a parameter type: 'v' has no value, so nothing holds one. A function that takes nothing has no parameters: '@ f → i'.
+@ kept [A] A x → A { ^ x }
+       ^
+compiler/tests/diag_instance_that_holds_a_v.nu:6:5: note: in 'kept [A = v]', instantiated here — the error may depend on these type arguments

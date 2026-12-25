@@ -1,0 +1,11 @@
+func max(a int, b int) int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+func main() {
+    r := max(3, 7)
+    nurl_println_int(r)
+}

@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_global_of_a_vec_cut.nu:6:3: error: ': ( Vec i ) …' is incomplete — found end of input after the type. A struct declaration continues with its body (': ( Vec i ) { <fields> }'), a global constant with a name and a value (': ( Vec i ) <name> <value>').
+: ( Vec i )
+  ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_parameters_with_commas.nu:4:1: error: the parameters of a function stand side by side, 'type name type name', with nothing between them. Write '@ f i a i b → i' for '@ f i a , i b → i'.
+@ f i a , i b → i { ^ + a b }
+^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

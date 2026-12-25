@@ -16,17 +16,28 @@ Control flow uses prefix form like every other expression: the operator comes fi
 ? == x 0 { ( nurl_print `zero\n` ) } {}       // {} is an empty else
 ```
 
-A chain puts the next `?` in the `else` slot:
+A chain puts the next `?` in the `else` slot, on the line of the `}` before it:
 
 ```nurl params="i n"
-? == % n 15 0
-{ ( nurl_print `FizzBuzz\n` ) }
-? == % n 3 0
-{ ( nurl_print `Fizz\n` ) }
-? == % n 5 0
-{ ( nurl_print `Buzz\n` ) }
-{ ( nurl_println_int n ) }
+? == % n 15 0 {
+    ( nurl_print `FizzBuzz\n` )
+} ? == % n 3 0 {
+    ( nurl_print `Fizz\n` )
+} ? == % n 5 0 {
+    ( nurl_print `Buzz\n` )
+} {
+    ( nurl_println_int n )
+}
 ```
+
+A statement on the next line is never the else branch. Without its second block the compiler asks for one:
+
+```nurl params="i x" expect-error="has no second block"
+? > x 3 { ( nurl_print `big\n` ) }
+( nurl_print `done\n` )
+```
+
+A block that leaves with `^`, `break` or `continue` needs no second one.
 
 ### Binary operators take two operands
 
@@ -39,7 +50,7 @@ Arithmetic, comparison, shift and logical operators take exactly two operands. A
 
 On booleans, `&` and `|` short-circuit. A condition with too few operators would hand its surplus operands to the `?` as `then` and `else`; the compiler rejects that shape:
 
-```nurl params="b a b b2 b c" expect-error="consumed bare then/else values"
+```nurl params="b a b b2 b c" expect-error="behind it is no part of it"
 ? & a b2 c { ( nurl_print `all\n` ) } { ( nurl_print `not all\n` ) }
 ```
 
@@ -131,6 +142,15 @@ $ `stdlib/core/vec.nu`
 ```
 
 A pattern is a variant name followed by one slot per payload: a name binds the payload, an integer literal requires that value. `A | B` covers several variants that carry no payload. A guard, `? cond` before the arrow, is checked after the payload is bound; a false guard moves on to the next arm. An arm with a guard or a literal does not count as covering its variant, so another arm or `_` must.
+
+An integer is matched by its values, written as literals or as constants, and `_` takes the rest:
+
+```nurl
+: i GET 1
+: i PUT 2
+
+@ method i code → s { ^ ?? code { GET → `get`  PUT | 3 → `put`  _ → `other` } }
+```
 
 `?T` and `!T E` are matched with the patterns `T` and `F`:
 

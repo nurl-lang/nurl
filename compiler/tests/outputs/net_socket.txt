@@ -44,7 +44,7 @@ the connection is still alive for writing: ok
 an operation on a closed fd is refused: ok
 the second connection is established: ok
 and was accepted: ok
-the reset peer reads as closed: ok
+the reset peer reads as reset: ok
 the error is on the fd too: ok
 a reset connection is readable — the waiter must wake: ok
 writing to it fails, and not with "again": ok

@@ -483,7 +483,7 @@ ERR = re.compile(r"^(?P<file>[^\s:][^:]*):(?P<line>\d+):(?P<col>\d+): (?P<sev>er
 # What only the compiler's own IR says. A diagnostic quoting the program's
 # text may hold a `*`, so the pointer spelling asks for an LLVM word first.
 LEAK = re.compile(
-    r"\bi(?:1|8|16|32|64)\*|\{ i(?:1|8|64)[,* ]|\{ %|%r\d+|%[A-Z]\w*__|\bdouble\b|"
+    r"\bi(?:1|8|16|32|64)\*|\{ i(?:1|8|64)[,* ]|\{ %|%r\d+|%[A-Z]\w*__|\bdouble\b(?! free| quote)|"
     r"\?\d\d\b|<\d+ x i\d+>|\bundef\b|\bzeroinitializer\b|%dyn\.|\b\w+__i64\b")
 
 
@@ -499,8 +499,10 @@ def judge_diag(stderr, path, src):
         msg = m.group("msg")
         if "internal error" in msg or "compiler bug" in msg:
             return "crash: " + msg[:200]
-        leak = LEAK.search(msg)
-        if leak:
+        # (…or what says why a program's own type cannot be named so)
+        leak = None if "that spelling is the compiler's own" in msg or "the compiler writes '__'" in msg else LEAK.search(msg)
+        # (…nor what the program itself says)
+        if leak and leak.group(0) not in src:
             return f"diag: shows '{leak.group(0)}': " + msg[:260]
         ln, col = int(m.group("line")), int(m.group("col"))
         if m.group("file") != path:

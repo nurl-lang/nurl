@@ -1,0 +1,7 @@
+@ twice ( @ i i ) f i x → i { ^ ( f ( f x ) ) }
+
+@ main → i {
+    : add3 (x) => x + 3
+    ( nurl_println_int ( twice add3 1 ) )
+    ^ 0
+}

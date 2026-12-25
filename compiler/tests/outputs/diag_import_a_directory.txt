@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_import_a_directory.nu:3:1: error: 'stdlib' is a directory, and an import reads one file. Write the file's path, 'stdlib/core/vec.nu'.
+$ `stdlib`
+^
