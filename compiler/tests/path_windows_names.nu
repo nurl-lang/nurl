@@ -71,6 +71,12 @@ $ `stdlib/ext/http_static.nu`
                 T n → { ( nurl_println ( string_data n ) ) }
                 F → { ( nurl_println `not inside` ) }
             }
+            // A link's target is seen from where the link lies. (Windows lets
+            // not everybody make one.)
+            : String rel ( path_join ( string_data top ) `rel` )
+            ? == 0 ( symlink `outside` ( string_data rel ) ) {
+                ( say `a relative link leads to its directory` ( file_exists ( string_data ( path_join ( string_data rel ) `secret.txt` ) ) ) )
+            } { ( say `a relative link leads to its directory` win ) }
             // The tree goes, what a link in it leads to stays.
             ?? ( dir_remove_all w ) { T _ → {} F _ → { ( nurl_println `cannot remove` ) } }
             ( say `the directory is left` ( file_exists w ) )

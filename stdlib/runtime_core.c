@@ -12947,11 +12947,24 @@ void nurl_dir_list_close(long long handle) {
  * importing stdlib/std/fs.nu would fail to link on Windows without
  * this. CreateSymbolicLinkA needs Developer Mode (the 0x2 flag) or
  * SeCreateSymbolicLinkPrivilege; unprivileged failure maps back to a
- * POSIX-shaped -1/errno return. */
+ * POSIX-shaped -1/errno return. A link is made for a file or for a
+ * directory here, and a relative target is relative to the directory the
+ * link lies in, not to the process's own: it is looked at from there. */
 int symlink(const char *target, const char *linkpath) {
     if (!target || !linkpath) { errno = EINVAL; return -1; }
     DWORD flags = 0x2;  /* SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE */
-    DWORD attrs = GetFileAttributesA(target);
+    size_t dir = 0;
+    if (target[0] != '/' && target[0] != '\\' && !(target[0] && target[1] == ':'))
+        for (size_t k = 0; linkpath[k]; k++)
+            if (linkpath[k] == '/' || linkpath[k] == '\\' || (k == 1 && linkpath[k] == ':'))
+                dir = k + 1;
+    size_t tlen = strlen(target);
+    char *at = (char *)malloc(dir + tlen + 1);
+    if (!at) { errno = ENOMEM; return -1; }
+    memcpy(at, linkpath, dir);
+    memcpy(at + dir, target, tlen + 1);
+    DWORD attrs = GetFileAttributesA(at);
+    free(at);
     if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY))
         flags |= 0x1;
     if (CreateSymbolicLinkA(linkpath, target, flags)) return 0;
