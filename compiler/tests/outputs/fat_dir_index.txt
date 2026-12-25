@@ -1,0 +1,10 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+REPORT~1TEX|
+REPOR~10TEX|
+REPO~101TEX|
+f16: 100 files left
+f32: 100 files left
+wrong: 0

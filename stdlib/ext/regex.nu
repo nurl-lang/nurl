@@ -41,9 +41,17 @@
 //   ( regex_find_caps r text slots ) → ? Match       …with capture groups
 //   ( regex_ngroups r )             → i              capture groups in it
 //   ( regex_expand  text slots tmpl ) → String       expand `&` / `\1`
+//   ( regex_expand_into out text slots tmpl ) → v    …onto the end of `out`
 //   ( regex_find_all r text )       → ( Vec Match )  non-overlapping
 //   ( regex_replace  r text repl )  → String         non-overlapping replace
 //   ( regex_split    r text )       → ( Vec String ) split on matches
+//   ( regex_scan     r )            → RegexScan      searches that share their
+//   ( regex_scan_caps r )           → RegexScan      work, with groups or not:
+//   ( regex_first  scan text )      → ? Match        the first match of a text
+//   ( regex_next   scan text )      → ? Match        …and the one after it
+//   ( regex_next_from scan text i ) → ? Match        …and the one from `i` on
+//   ( regex_groups scan slots )     → v              the last match's groups
+//                                        (`text` is a slice, `string_bytes`)
 //   ( regex_free     r )            → v   early release (optional: the last
 //                                        owner of a Regex releases it)
 //
@@ -657,8 +665,21 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
 // further past its match than the match is long; short of that the match
 // itself pays for the reading, and most patterns never make a table.
 
-// The state of one call's searches. A Regex holds none of it, so any
-// number of searches run over one Regex at once.
+// A search that keeps no groups goes over to a table after a while (a lazy
+// DFA). What the thread list becomes at the next position depends on the
+// list and on the byte read, not on where the matches began: so the list,
+// with a number for each beginning in place of the position, is a state of
+// the table, and the positions are kept beside it, one per number. A step is
+// worked out by the simulation the first time and is one load after that,
+// about a twentieth of the time. The simulation has the text's first and
+// last position (where an anchor can hold), the start (building states takes
+// longer than running a short text through), and what a scan reads far past
+// a match (the bit table). The states are the run's own, up to a fixed
+// memory; a text that makes new ones faster than it uses them goes back to
+// the simulation for good.
+
+// The state of one call's searches, or of a RegexScan. A Regex holds none
+// of it, so any number of searches run over one Regex at once.
 //
 // `buf` is one block, in this order: per state, the round it was last
 // entered in; the slots of the thread being advanced; the slots of the
@@ -675,10 +696,40 @@ inline @ __rx_set_has ( Slice i ) sets i at i c → b {
     i settled  // rows below this position are out of date
     i start  // the match found, [start, end)
     i end
+    ? RxDfa dfa
+    i dfa_at  // go over to the table from this round on
 }
 
+// The table. A state is a row of `next`, one entry per byte class and one
+// more, and is named by the row's offset. An entry is 0 while unknown; else
+// `1 + hit + 2 * row` of the state it leads to, where the beginnings keep
+// their numbers, or `-1 - at` of a move in `moves`: that value, how many
+// beginnings there are after it, then the old number of each (`__RX_NEW` for
+// the position itself). A state with `hit` was entered by reaching Match, by
+// its last beginning. The row at 0 is the empty list of a search that goes on
+// seeding, whose last entry leads to a fresh start; the row value -1 is the
+// end of a search, and -2 one with nothing but a fresh start on its list: the
+// text is skipped to where a match can begin.
+: RxDfa {
+    ( Vec u ) class  // per byte
+    ( Vec i ) next
+    ( Vec i ) states  // per state: where its key is in `keys`
+    ( Vec i ) keys  // `seeding + 2 * hit`, beginnings, threads, then an NFA state and a number each
+    ( Vec i ) index  // open hash table of the keys: 1 + a state's number
+    ( Vec i ) moves
+    ( Vec i ) begin  // where the match with each number began
+    i width  // of a row
+}
+
+: i __RX_NEW -1
+
+// The searches of a run go over to the table when they have entered this
+// many positions, and its memory is this many words.
+: i __RX_DFA_AFTER 200
+: i __RX_DFA_WORDS 16384
+
 @ _rx_run_new i nslots → RxRun {
-    ^ @ RxRun { ( vec_new [i] ) nslots 0 ( vec_new [i] ) 0 0 0 0 0 }
+    ^ @ RxRun { ( vec_new [i] ) nslots 0 ( vec_new [i] ) 0 0 0 0 0 @ ?RxDfa { F } ? == nslots 1 __RX_DFA_AFTER 9223372036854775807 }
 }
 
 // Which anchors hold at `at`: 1 for the text's start, 2 for its end.
@@ -753,7 +804,8 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
                 // Bytes: a thread. Match: the best so far.
                 : i to ? == kind 1 + end 1 best
                 ? == kind 1 { ( slice_put [i] buf end q ) = end + + end 1 nslots } { = hit 1 }
-                : ~ i k 0
+                ( slice_put [i] buf to ( slice_at [i] buf nstates ) )
+                : ~ i k 1
                 ~ < k nslots {
                     ( slice_put [i] buf + to k ( slice_at [i] buf + nstates k ) )
                     = k + k 1
@@ -787,6 +839,408 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
         = q ( slice_at [i] buf top )
     }
     ^ + * 2 end hit
+}
+
+// ── The table (lazy DFA) ──
+
+// The bytes no set of the pattern tells apart are one class. How many there
+// are comes back; `class` gets each byte's. Bytes in a row that no set begins
+// or ends between stand or fall together, so one of each such run is asked for.
+@ __rx_classes ( Slice i ) sets ( Vec u ) class → i {
+    // Bit c: some set has just one of the bytes c - 1 and c.
+    : ( Vec i ) edges ( vec_zeroed [i] 4 )
+    // (The first two sets are unions of the others.)
+    : ~ i at 8
+    ~ < at . sets len {
+        : ~ i carry 0
+        : ~ i w 0
+        ~ < w 4 {
+            : i x ( slice_at [i] sets + at w )
+            ( vec_put [i] edges w | ( vec_at [i] edges w ) ^^ x | << x 1 carry )
+            = carry ? < x 0 1 0
+            = w + w 1
+        }
+        = at + at 4
+    }
+    : ( Vec i ) runs ( vec_with_cap [i] 32 )  // where each begins
+    : ~ i c 0
+    ~ < c 256 {
+        ? | == c 0 != 0 & 1 >> ( vec_at [i] edges >> c 6 ) & c 63 { ( vec_push [i] runs c ) } {}
+        = c + c 1
+    }
+    : i nruns ( vec_len [i] runs )
+    : ( Vec i ) ofs ( vec_zeroed [i] nruns )
+    : ( Slice i ) of ( slice_from_vec [i] ofs )
+    : ( Vec i ) name ( vec_new [i] )
+    : ~ i n 1
+    = at 8
+    ~ < at . sets len {
+        ( vec_clear [i] name )
+        : b _r ( vec_resize_zeroed [i] name * 2 n )
+        = n 0
+        : ~ i k 0
+        ~ < k nruns {
+            : i part + * 2 ( slice_at [i] of k ) ? ( __rx_set_has sets at ( vec_at [i] runs k ) ) 1 0
+            ? == 0 ( vec_at [i] name part ) {
+                = n + n 1
+                ( vec_put [i] name part n )
+            } {}
+            ( slice_put [i] of k - ( vec_at [i] name part ) 1 )
+            = k + k 1
+        }
+        = at + at 4
+    }
+    : ~ i k 0
+    ~ < k nruns {
+        : i end ? < + k 1 nruns ( vec_at [i] runs + k 1 ) 256
+        : u byte # u ( slice_at [i] of k )
+        ~ < ( vec_len [u] class ) end { ( vec_push [u] class byte ) }
+        = k + k 1
+    }
+    ^ n
+}
+
+@ __rx_dfa_new * RegexImpl re → RxDfa {
+    : ( Vec u ) class ( vec_with_cap [u] 256 )
+    : i width + ( __rx_classes ( slice_from_vec [i] . re sets ) class ) 1
+    : RxDfa d @ RxDfa {
+        class ( vec_new [i] ) ( vec_new [i] ) ( vec_with_cap [i] 64 ) ( vec_zeroed [i] 64 ) ( vec_with_cap [i] 64 )
+        ( vec_zeroed [i] + . re nlive 2 ) width
+    }
+    // The empty list of a search that seeds: row 0.
+    ( vec_push [i] . d keys 1 )
+    ( vec_push [i] . d keys 0 )
+    ( vec_push [i] . d keys 0 )
+    : i _row ( __rx_dfa_state d 0 )
+    ^ d
+}
+
+@ __rx_key_hash ( Slice i ) keys i at → i {
+    : ~ i h 0
+    : ~ i k at
+    ~ < k + + at 3 * 2 ( slice_at [i] keys + at 2 ) {
+        = h * ^^ h ( slice_at [i] keys k ) 1099511628211
+        = h ^^ h >> h 29
+        = k + k 1
+    }
+    ^ h
+}
+
+// The row of the state whose key begins at `at`, the last in `keys`: a new
+// one, or the one there was, and the key is taken away again.
+@ __rx_dfa_state RxDfa d i at → i {
+    : i n ( vec_len [i] . d states )
+    ? >= * 2 + n 1 ( vec_len [i] . d index ) {
+        // Twice the room, and everything in it anew.
+        : i room * 2 ( vec_len [i] . d index )
+        ( vec_clear [i] . d index )
+        : b _z ( vec_resize_zeroed [i] . d index room )
+        : ~ i k 0
+        ~ < k n {
+            ( vec_put [i] . d index ( __rx_dfa_slot d ( vec_at [i] . d states k ) ) + k 1 )
+            = k + k 1
+        }
+    } {}
+    : i slot ( __rx_dfa_slot d at )
+    : i there ( vec_at [i] . d index slot )
+    ? > there 0 {
+        : b _t ( vec_truncate [i] . d keys at )
+        ^ * - there 1 . d width
+    } {}
+    ( vec_put [i] . d index slot + n 1 )
+    ( vec_push [i] . d states at )
+    : b _r ( vec_resize_zeroed [i] . d next * + n 1 . d width )
+    ^ * n . d width
+}
+
+// Where in `index` the key at `at` is, or belongs.
+@ __rx_dfa_slot RxDfa d i at → i {
+    : ( Slice i ) keys ( slice_from_vec [i] . d keys )
+    : ( Slice i ) index ( slice_from_vec [i] . d index )
+    : i mask - . index len 1
+    : ~ i slot & ( __rx_key_hash keys at ) mask
+    ~ T {
+        : i there ( slice_at [i] index slot )
+        ? == there 0 { ^ slot } {}
+        ? ( __rx_same_key keys at ( vec_at [i] . d states - there 1 ) ) { ^ slot } {}
+        = slot & + slot 1 mask
+    }
+    ^ slot
+}
+
+@ __rx_same_key ( Slice i ) keys i a i b2 → b {
+    : i n + 3 * 2 ( slice_at [i] keys + a 2 )
+    ? != ( slice_at [i] keys + a 2 ) ( slice_at [i] keys + b2 2 ) { ^ F } {}
+    : ~ i k 0
+    ~ < k n {
+        ? != ( slice_at [i] keys + a k ) ( slice_at [i] keys + b2 k ) { ^ F } {}
+        = k + k 1
+    }
+    ^ T
+}
+
+// __rx_follow without slots, between the text's ends, where no anchor holds:
+// the thread's one number is at `nstates` in `buf`.
+@ __rx_dfa_follow ( Slice i ) states ( Slice i ) buf i nstates i round i from i list → i {
+    : i stack + nstates 2
+    : i begun ( slice_at [i] buf nstates )
+    : ~ i top stack
+    : ~ i end list
+    : ~ i hit 0
+    : ~ i q from
+    ~ T {
+        ? != round ( slice_at [i] buf q ) {
+            ( slice_put [i] buf q round )
+            : i kind ( slice_at [i] states * q 4 )
+            ? >= kind 5 {
+                ? == kind 5 { ( slice_put [i] buf top ( slice_at [i] states + * q 4 3 ) ) = top + top 1 } {}
+                = q ( slice_at [i] states + * q 4 2 )
+                continue
+            } {}
+            ? == kind 0 { = hit 1 } {}
+            ? == kind 1 {
+                ( slice_put [i] buf end q )
+                ( slice_put [i] buf + end 1 begun )
+                = end + end 2
+            } {}
+        } {}
+        ? == top stack { ^ + * 2 end hit } {}
+        = top - top 1
+        = q ( slice_at [i] buf top )
+    }
+    ^ 0
+}
+
+// Work out the entry of `row` for the bytes of class `col`, of which `c` is
+// one (the last column: a fresh start), by one step of the simulation with
+// the numbers of the beginnings in place of their positions.
+@ __rx_dfa_step * RegexImpl re RxDfa d ( Slice i ) buf i lists i round i row i col i c → i {
+    : ( Slice i ) states ( slice_from_vec [i] . re states )
+    : ( Slice i ) sets ( slice_from_vec [i] . re sets )
+    : i nstates . re nstates
+    : i from ( vec_at [i] . d states / row . d width )
+    : b seeding != 0 & 1 ( vec_at [i] . d keys from )
+    : i old ( vec_at [i] . d keys + from 1 )  // the number of a match that begins here, too
+    : i threads ( vec_at [i] . d keys + from 2 )
+    : ~ i end lists
+    : ~ i hit -1
+    : ~ i t 0
+    ~ <= t threads {
+        : ~ i q -1
+        ? < t threads {
+            : i s * 4 ( vec_at [i] . d keys + + from 3 * 2 t )
+            : i begun ( vec_at [i] . d keys + + from 4 * 2 t )
+            ? ( __rx_set_has sets ( slice_at [i] states + s 1 ) c ) {
+                ? & >= hit 0 > begun hit { break } {}
+                = q ( slice_at [i] states + s 2 )
+                ( slice_put [i] buf nstates begun )
+            } {}
+        } {
+            ? & seeding < hit 0 { = q . re start ( slice_put [i] buf nstates old ) } {}
+        }
+        ? >= q 0 {
+            : i res ( __rx_dfa_follow states buf nstates round q end )
+            = end >> res 1
+            ? != 0 & res 1 { = hit ( slice_at [i] buf nstates ) } {}
+        } {}
+        = t + t 1
+    }
+    // The new key and the move, the beginnings numbered anew in their order;
+    // that of a match is the last one.
+    : i key ( vec_len [i] . d keys )
+    : i move ( vec_len [i] . d moves )
+    : b seeds & seeding < hit 0
+    ( vec_push [i] . d keys + ? seeds 1 0 ? >= hit 0 2 0 )
+    ( vec_push [i] . d keys 0 )
+    ( vec_push [i] . d keys >> - end lists 1 )
+    ( vec_push [i] . d moves 0 )
+    ( vec_push [i] . d moves 0 )
+    : ~ i count 0
+    : ~ i last -1
+    : ~ b moved F
+    : ~ i at lists
+    ~ <= at end {
+        : i begun ? < at end ( slice_at [i] buf + at 1 ) hit
+        ? & >= begun 0 != begun last {
+            ( vec_push [i] . d moves ? == begun old __RX_NEW begun )
+            ? | != begun count == begun old { = moved T } {}
+            = count + count 1
+            = last begun
+        } {}
+        ? < at end {
+            ( vec_push [i] . d keys ( slice_at [i] buf at ) )
+            ( vec_push [i] . d keys - count 1 )
+        } {}
+        = at + at 2
+    }
+    ( vec_put [i] . d keys + key 1 count )
+    ( vec_put [i] . d moves + move 1 count )
+    : i hits ? >= hit 0 1 0
+    : ~ i target ? == end lists ? seeds -2 -1 0
+    ? & & seeds < + col 1 . d width & == count 1 == last old { = target -2 } {}
+    ? < target 0 { : b _t ( vec_truncate [i] . d keys key ) } { = target ( __rx_dfa_state d key ) }
+    : ~ i entry - -1 move
+    ? | moved < target 0 { ( vec_put [i] . d moves move + * 2 target hits ) } {
+        : b _t ( vec_truncate [i] . d moves move )
+        = entry + + 1 hits * 2 target
+    }
+    ( vec_put [i] . d next + row col entry )
+    ^ entry
+}
+
+// A search on the table, from the list [cur, cur_end) in `buf` at `at` - 1
+// (or the empty one) to the text's last position, the end of the search, the
+// place where a scan needs its bit table, or a full table (`full`). What is
+// left of the list is put back; its new end is the result, the rest comes
+// back in `at` … `round`.
+@ __rx_dfa_run * RegexImpl re RxDfa d ( Slice u ) text ( Slice i ) buf i lists i cur i cur_end i from i mode inout i at__o inout b seeding inout i start__o inout i end__o inout i round__o inout b full → i {
+    : i width . d width
+    : i fresh - width 1
+    : ( Slice u ) class ( slice_from_vec [u] . d class )
+    : ~ ( Slice i ) next ( slice_from_vec [i] . d next )
+    : ( Slice i ) begin ( slice_from_vec [i] . d begin )
+    : ~ i at at__o
+    : i at0 at
+    : ~ i start start__o
+    : ~ i end end__o
+    : ~ i round round__o
+    // The list as a state.
+    : ~ i row 0
+    : ~ i col fresh
+    ? != cur cur_end {
+        : i key ( vec_len [i] . d keys )
+        ( vec_push [i] . d keys ? seeding 1 0 )
+        ( vec_push [i] . d keys 0 )
+        ( vec_push [i] . d keys >> - cur_end cur 1 )
+        : ~ i count 0
+        : ~ i t cur
+        ~ < t cur_end {
+            : i begun ( slice_at [i] buf + t 1 )
+            ? | == count 0 != begun ( slice_at [i] begin ? == count 0 0 - count 1 ) {
+                ( slice_put [i] begin count begun )
+                = count + count 1
+            } {}
+            ( vec_push [i] . d keys ( slice_at [i] buf t ) )
+            ( vec_push [i] . d keys - count 1 )
+            = t + t 2
+        }
+        ( vec_put [i] . d keys + key 1 count )
+        = row ( __rx_dfa_state d key )
+        = next ( slice_from_vec [i] . d next )
+        = col -1
+    } {}
+    : ~ i stop ? & == mode 3 >= end 0 ( __rx_dfa_stop from end . text len ) . text len
+    : ~ i hit -1  // the row `end` was reached at, while `start` is not looked up
+    ~ T {
+        : ~ i entry 0
+        ? >= col 0 { = entry ( slice_at [i] next + row col ) } {
+            ~ < at stop {
+                = entry ( slice_at [i] next + row ( slice_byte class ( slice_byte text - at 1 ) ) )
+                ? <= entry 0 { break } {}
+                = row >> - entry 1 1
+                ? == 0 & entry 1 {
+                    = end at
+                    = hit row
+                    ? == mode 1 { break } {}
+                    ? == mode 3 { = stop ( __rx_dfa_stop from end . text len ) } {}
+                } {}
+                = at + at 1
+            }
+            ? | >= at stop & == mode 1 >= hit 0 { break } {}
+        }
+        ? == entry 0 {
+            ? > + . next len + ( vec_len [i] . d keys ) ( vec_len [i] . d moves ) __RX_DFA_WORDS { = full T break } {}
+            : i c ( slice_byte text - at 1 )
+            = round + round 1
+            = entry ( __rx_dfa_step re d buf lists round row ? >= col 0 col ( slice_byte class c ) c )
+            = next ( slice_from_vec [i] . d next )
+            ? > entry 0 { continue } {}
+        } {}
+        // A move.
+        ? >= hit 0 { = start ( __rx_dfa_begin d hit ) = hit -1 } {}
+        : i move - -1 entry
+        : i to ( vec_at [i] . d moves move )
+        : i count ( vec_at [i] . d moves + move 1 )
+        : ~ i k 0
+        ~ < k count {
+            : i old ( vec_at [i] . d moves + + move 2 k )
+            ( slice_put [i] begin k ? == old __RX_NEW at ( slice_at [i] begin old ) )
+            = k + k 1
+        }
+        = row >> to 1
+        = col -1
+        ? != 0 & to 1 {
+            = end at
+            = start ( slice_at [i] begin - count 1 )
+            ? == mode 1 { break } {}
+            ? == mode 3 { = stop ( __rx_dfa_stop from end . text len ) } {}
+        } {}
+        ? == row -1 { break } {}
+        ? == row -2 {
+            : i skip ( __rx_next_start re text at )
+            ? >= skip 0 { = at skip } {}
+            ? | < skip 0 >= at stop { break } {}
+            = row 0
+            = col fresh
+        } { = at + at 1 }
+    }
+    ? >= hit 0 { = start ( __rx_dfa_begin d hit ) } {}
+    : ~ i put cur
+    ? >= row 0 {
+        : i key ( vec_at [i] . d states / row width )
+        : i threads ( vec_at [i] . d keys + key 2 )
+        = seeding != 0 & 1 ( vec_at [i] . d keys key )
+        : ~ i t 0
+        ~ < t threads {
+            ( slice_put [i] buf put ( vec_at [i] . d keys + + key 3 * 2 t ) )
+            ( slice_put [i] buf + put 1 ( slice_at [i] begin ( vec_at [i] . d keys + + key 4 * 2 t ) ) )
+            = put + put 2
+            = t + t 1
+        }
+    } { = seeding == row -2 }
+    = at__o at
+    = start__o start
+    = end__o end
+    = round__o + round - at at0
+    ^ put
+}
+
+// Where the match began that the state at `row` was entered by.
+@ __rx_dfa_begin RxDfa d i row → i {
+    ^ ( vec_at [i] . d begin - ( vec_at [i] . d keys + ( vec_at [i] . d states / row . d width ) 1 ) 1 )
+}
+
+// A search's turn on the run's table (__rx_dfa_run), which is made here and
+// given up when full. No turn where a scan has its bit table.
+@ __rx_dfa_turn * RegexImpl re ( Slice u ) text ( Slice i ) buf i lists i cur i cur_end i from i mode inout i at inout b seeding inout i start inout i end inout i round inout RxRun run → i {
+    ? == mode 3 {
+        ? < at + . run dead_from . run dead_rows { ^ cur_end } {}
+        ? >= end 0 { ? >= at ( __rx_dfa_stop from end . text len ) { ^ cur_end } {} } {}
+    } {}
+    ?? . run dfa { T _ → {} F → { = . run dfa @ ?RxDfa { T ( __rx_dfa_new re ) } = . run dfa_at round } }
+    : ~ b full F
+    : ~ i made 0
+    : ~ i left cur_end
+    ?? . run dfa {
+        T d → {
+            = left ( __rx_dfa_run re d text buf lists cur cur_end from mode at seeding start end round full )
+            = made ( vec_len [i] . d states )
+        }
+        F → {}
+    }
+    ? full {
+        // It pays when a state is used ten times over.
+        = . run dfa_at ? < - round . run dfa_at * 10 made 9223372036854775807 round
+        = . run dfa @ ?RxDfa { F }
+    } {}
+    ^ left
+}
+
+// The first position a scan reads with its bit table (__rx_dead_row).
+@ __rx_dfa_stop i from i end i len → i {
+    : i stop + - * 2 end from 2
+    ? < stop len { ^ stop } {}
+    ^ len
 }
 
 // The table's row for `at` as an offset into `dead`, or -1 for none. A row
@@ -832,6 +1286,7 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
     : ( Slice i ) sets ( slice_from_vec [i] . re sets )
     : ( Slice i ) buf ( slice_from_vec [i] . run buf )
     : ~ i round . run round
+    : ~ i table_at . run dfa_at
     : ~ i cur lists  // the threads at `at` - 1: [cur, cur_end)
     : ~ i cur_end cur
     : ~ i nxt + lists * . re nlive stride  // the threads at `at`
@@ -839,10 +1294,33 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
     : ~ i start 9223372036854775807
     : ~ i end -1
     ~ T {
-        ? == cur cur_end {
-            ? ! seeding { break } {}
-            = at ( __rx_next_start re text at )
-            ? < at 0 { break } {}
+        // Over to the table: from a list, or from none where a match may begin
+        // further on.
+        ? >= round table_at {
+            ? && && < at len > at 0 || != cur cur_end != mode 2 {
+                // (Copies, so that the loop's own stay in registers.)
+                : i here at
+                : ~ i at2 at
+                : ~ b seeding2 seeding
+                : ~ i start2 start
+                : ~ i end2 end
+                : ~ i round2 round
+                = cur_end ( __rx_dfa_turn re text buf lists cur cur_end from mode at2 seeding2 start2 end2 round2 run )
+                = at at2
+                = seeding seeding2
+                = start start2
+                = end end2
+                = round round2
+                ? & == mode 1 >= end 0 { ^ T } {}
+                = table_at . run dfa_at
+                ? == cur cur_end {
+                    ? ! seeding { break } {}
+                    = at ( __rx_next_start re text at )
+                    ? < at 0 { break } {}
+                    // (No turn was had: this position is the simulation's.)
+                    ? != at here { continue } {}
+                } {}
+            } {}
         } {}
         = round + round 1
         : i c ( slice_byte text - at 1 )
@@ -858,7 +1336,8 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
                 ? ( __rx_set_has sets ( slice_at [i] states + s 1 ) c ) {
                     ? > ( slice_at [i] buf + t 1 ) start { break } {}
                     = q ( slice_at [i] states + s 2 )
-                    : ~ i k 0
+                    ( slice_put [i] buf nstates ( slice_at [i] buf + t 1 ) )
+                    : ~ i k 1
                     ~ < k nslots {
                         ( slice_put [i] buf + nstates k ( slice_at [i] buf + + t 1 k ) )
                         = k + k 1
@@ -892,6 +1371,11 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
         = cur nxt
         = cur_end nxt_end
         = nxt old
+        ? == cur cur_end {
+            ? ! seeding { break } {}
+            = at ( __rx_next_start re text at )
+            ? < at 0 { break } {}
+        } {}
     }
     = . run round round
     ? < end 0 { ^ F } {}
@@ -948,15 +1432,87 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
     : i nslots * 2 + . re ngroups 1
     : ~ RxRun run ( _rx_run_new nslots )
     : b hit ( _rx_search r ( slice_of_str text ) 0 0 run )
+    ( __rx_slots . re nstates run hit slots )
+    ? ! hit { ^ @ ?Match { F @ Match { 0 0 } } } {}
+    ^ @ ?Match { T @ Match { . run start - . run end . run start } }
+}
+
+// The slots of the match in `run`, all of them -1 when there is none.
+@ __rx_slots i nstates RxRun run b hit ( Vec i ) slots → v {
     ( vec_clear [i] slots )
     : ~ i k 0
-    ~ < k nslots {
-        ( vec_push [i] slots ? hit ( vec_at [i] . run buf + + . re nstates nslots k ) -1 )
+    ~ < k . run nslots {
+        ( vec_push [i] slots ? hit ( vec_at [i] . run buf + + nstates . run nslots k ) -1 )
         = k + k 1
     }
-    ? ! hit { ^ @ ?Match { F @ Match { 0 0 } } } {}
-    ( vec_put [i] slots 1 . run end )
-    ^ @ ?Match { T @ Match { . run start - . run end . run start } }
+    ? & hit > . run nslots 1 { ( vec_put [i] slots 1 . run end ) } {}
+}
+
+// Many searches with one pattern: the matches of a text one after another,
+// at a cost linear in the text however many there are, and text after text,
+// each search finding what the ones before it worked out.
+//
+//     : ~ RegexScan scan ( regex_scan r )
+//     ~ line lines { ?? ( regex_first scan ( string_bytes line ) ) { T m → … F → {} } }
+//
+// `regex_next` goes on in the text `regex_first` was given: the same bytes.
+// Every offset is one of that text, and `^` and `$` are its ends alone. One
+// thread uses a scan at a time; the Regex may have any number of them.
+: RegexScan {
+    Regex re
+    RxRun run
+    i from  // where the next search begins; past the text: none is left
+    b hit
+}
+
+@ __rx_scan Regex r i nslots → RegexScan { ^ @ RegexScan { ( Regex_share r ) ( _rx_run_new nslots ) 0 F } }
+
+@ regex_scan Regex r → RegexScan { ^ ( __rx_scan r 1 ) }
+
+// The same with the groups of each match, for regex_groups. (It costs more:
+// ask for the groups only where they are read.)
+@ regex_scan_caps Regex r → RegexScan { ^ ( __rx_scan r * 2 + ( regex_ngroups r ) 1 ) }
+
+@ regex_first inout RegexScan scan ( Slice u ) text → ?Match {
+    // What is dead in one text is not in another.
+    ( vec_clear [i] . . scan run dead )
+    = . . scan run dead_from 0
+    = . . scan run dead_rows 0
+    = . . scan run settled 0
+    = . scan from 0
+    ^ ( regex_next scan text )
+}
+
+// …from `from` on in place of the last match's end: for a caller that wants
+// matches that overlap, or none that it has turned down.
+@ regex_next_from inout RegexScan scan ( Slice u ) text i from → ?Match {
+    = . scan from ? < from 0 0 from
+    ^ ( regex_next scan text )
+}
+
+@ regex_next inout RegexScan scan ( Slice u ) text → ?Match {
+    : Regex r ( Regex_share . scan re )
+    = . scan hit ( _rx_search r text . scan from 3 . scan run )
+    ? ! . scan hit {
+        = . scan from + . text len 1
+        ^ @ ?Match { F @ Match { 0 0 } }
+    } {}
+    = . scan from ( _rx_after . scan run )
+    : i start . . scan run start
+    ^ @ ?Match { T @ Match { start - . . scan run end start } }
+}
+
+// The groups of the match a regex_scan_caps found last, as regex_find_caps
+// gives them; of a regex_scan's, group 0 alone: the whole match.
+@ regex_groups RegexScan scan ( Vec i ) slots → v {
+    ? == . . scan run nslots 1 {
+        ( vec_clear [i] slots )
+        ( vec_push [i] slots ? . scan hit . . scan run start -1 )
+        ( vec_push [i] slots ? . scan hit . . scan run end -1 )
+        ^
+    } {}
+    : *RegexImpl re ( shared_ptr [RegexImpl] . . scan re ctl )
+    ( __rx_slots . re nstates . scan run . scan hit slots )
 }
 
 // Expand a replacement template against a match's capture slots — the
@@ -975,8 +1531,14 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
 // user text needs. Use this when the template is a pattern language.
 @ regex_expand s text ( Vec i ) slots s tmpl → String {
     : String out ( string_new )
+    ( regex_expand_into out ( slice_of_str text ) slots tmpl )
+    ^ out
+}
+
+// The same onto the end of `out`, from a text whose length is known: for a
+// scan's every match, at the cost of what is written.
+@ regex_expand_into String out ( Slice u ) t ( Vec i ) slots s tmpl → v {
     : i tn ( nurl_str_len tmpl )
-    : ( Slice u ) t ( slice_of_str text )
     : ~ i i 0
     ~ < i tn {
         : i c ( nurl_str_at tmpl tn i )
@@ -1002,7 +1564,6 @@ inline @ __rx_follow ( Slice i ) states ( Slice i ) buf ( Slice i ) row i nstate
             }
         }
     }
-    ^ out
 }
 
 @ __rx_push_slot String out ( Slice u ) text ( Vec i ) slots i group → v {

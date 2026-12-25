@@ -1423,6 +1423,7 @@ $ `stdlib/core/vec.nu`
             : i e ( ra_eblock c q )
             // the one way into a block: it starts as this one ends
             ? | >= e 0 | == t 0 > - ( vec_at [i] . a po + t 1 ) ( vec_at [i] . a po t ) 1 { ( ra_edge c a p q t e ) } {}
+            ? != 0 ( vec_at [i] . c ctxe q ) { ( ra_fix c a 7 -1 ( rjl_ctx ) -1 -1 ) } {}
             ( vec_push [i] . c fearly ? ( ra_early c a p q t ) 1 0 )
             = q + q 1
         }
@@ -1552,6 +1553,119 @@ $ `stdlib/core/vec.nu`
     }
 }
 
+// ── the context ─────────────────────────────────────────────────
+// Every callee wants the context in rdi. A function that puts webs there
+// saves the context at [rsp] and loads it back in front of its calls — of
+// those a web's value may still be in rdi at, for a callee returns rdi as it
+// got it: `ctxd`. And where a loop calls and has no web in rdi itself, the
+// ways into it bring the context along (`ctxe`), so that no turn loads it for
+// what the code in front of the loop had there.
+
+// what record r leaves in rdi: 0 what was there, 1 the context, 2 something else
+@ ra_ctxout inout Rj c inout Ra a i r → i {
+    : i op ( rj_rw c r 0 )
+    : ~ i out 0
+    ? != 0 & ( vec_at [i] . a cls r ) ( rac_call ) { = out ? | | == op 50 == op 210 == op 170 1 2 } {}
+    : ~ i o ( vec_at [i] . c doff r )
+    ~ < o ( vec_at [i] . c doff + r 1 ) { ? == 7 ( rj_dloc c o ) { = out 2 } {} = o + o 1 }
+    ^ out
+}
+
+// do the instructions in front of record r put something into rdi?
+@ ra_ctxfront inout Rj c i r → b {
+    : ~ i k ( vec_at [i] . c opo r )
+    ~ < k ( vec_at [i] . c opo + r 1 ) {
+        ? & == 7 ( vec_at [i] . c opx k ) != 1 ( vec_at [i] . c opk k ) { ^ T } {}
+        = k + k 1
+    }
+    ^ F
+}
+
+@ ra_ctx inout Rj c inout Ra a → v {
+    : i n ( rj_get c ( rjs_n ) )
+    : i nreal ( rj_get c ( rjs_nreal ) )
+    ( ra_fill . c ctxd n 0 )
+    ( ra_fill . c ctxe ( vec_at [i] . c soff nreal ) 0 )
+    // (every call counts, those on cold paths too: `callr`, not `wcall`)
+    ? | ! ( ra_has ( ra_get a ( ras_used ) ) 7 ) == 0 ( vec_len [i] . c callr ) { ^ v } {}
+    : ( Vec i ) out ( vec_new [i] )  // per block, as ra_ctxout
+    : ( Vec i ) din ( vec_new [i] )  // per block: 1 when it may start with something else in rdi
+    : ( Vec i ) webs ( vec_new [i] )  // blocks in front of this one that touch rdi themselves
+    : ~ i nweb 0
+    : ~ i k 0
+    ~ < k nreal {
+        : b held ( ra_has ( vec_at [i] . a inm k ) 7 )
+        : ~ i x ? held 2 0
+        : ~ b any held
+        : ~ i r ( vec_at [i] . c bfirst k )
+        ~ < r ( vec_at [i] . c blast k ) {
+            ? ( ra_ctxfront c r ) { = x 2 = any T } {}
+            : i y ( ra_ctxout c a r )
+            ? != y 0 { = x y ? == y 2 { = any T } {} } {}
+            = r + r 1
+        }
+        ( vec_push [i] out x ) ( vec_push [i] din ? held 1 0 ) ( vec_push [i] webs nweb )
+        ? any { = nweb + nweb 1 } {}
+        = k + k 1
+    }
+    ( vec_push [i] webs nweb )
+    : ~ b more T
+    ~ more {
+        = more F
+        = k 0
+        ~ < k nreal {
+            : ~ i x ( vec_at [i] out k )
+            ? == x 0 { = x ? == 1 ( vec_at [i] din k ) 2 1 } {}
+            : ~ i q ( vec_at [i] . c soff k )
+            : i qe ( vec_at [i] . c soff + k 1 )
+            // (a back edge's copy may run in front of the branch, on both its ways: ra_early)
+            : ~ i t 0
+            = t q
+            ~ < t qe { : i b0 ( ra_target c t ) ? & <= b0 k ( ra_has ( vec_at [i] . a inm b0 ) 7 ) { = x 2 } {} = t + t 1 }
+            ~ < q qe {
+                : i to ( ra_target c q )
+                ? == x 2 {
+                    ? & > to k ( ra_ctxfree c a webs to q ) { ( vec_put [i] . c ctxe q 1 ) } {
+                        ? == 0 ( vec_at [i] din to ) { ( vec_put [i] din to 1 ) = more T } {}
+                    }
+                } {}
+                = q + q 1
+            }
+            = k + k 1
+        }
+    }
+    = k 0
+    ~ < k nreal {
+        : ~ i x ? == 1 ( vec_at [i] din k ) 2 1
+        : ~ i r ( vec_at [i] . c bfirst k )
+        ~ < r ( vec_at [i] . c blast k ) {
+            ? ( ra_ctxfront c r ) { = x 2 } {}
+            : i y ( ra_ctxout c a r )
+            ? & == x 2 != 0 & ( vec_at [i] . a cls r ) ( rac_call ) { ( vec_put [i] . c ctxd r 1 ) } {}
+            ? != y 0 { = x y } {}
+            = r + r 1
+        }
+        = k + k 1
+    }
+}
+
+// is block k the head of a loop that leaves rdi alone, and calls more often
+// than edge q brings it in?
+@ ra_ctxfree inout Rj c inout Ra a ( Vec i ) webs i k i q → b {
+    : i h ( vec_at [i] . c bfirst k )
+    ? | >= h ( rj_get c ( rjs_n ) ) != h ( vec_at [i] . c lhead h ) { ^ F } {}
+    : i e ( vec_at [i] . c lend h )
+    ? != ( vec_at [i] webs k ) ( vec_at [i] webs + ( vec_at [i] . c rblk e ) 1 ) { ^ F } {}
+    : ~ i calls 0
+    : ~ i x ( ra_lower . a wcall 0 ( vec_len [i] . a wcall ) h )
+    ~ < x ( vec_len [i] . a wcall ) {
+        ? > ( vec_at [i] . a wcall x ) e { ^ > calls ( vec_at [i] . a ef q ) } {}
+        = calls + calls ( vec_at [i] . a wt ( vec_at [i] . a wcall x ) )
+        = x + x 1
+    }
+    ^ > calls ( vec_at [i] . a ef q )
+}
+
 // ── entry ───────────────────────────────────────────────────────
 @ ra_new → Ra {
     ^ @ Ra {
@@ -1594,6 +1708,7 @@ $ `stdlib/core/vec.nu`
     = w 0
     ~ < w nw { : i m ( vec_at [i] . c whint w ) ? >= m 0 { ( vec_put [i] . c wback m w ) } {} = w + w 1 }
     ( ra_walk c a )
+    ( ra_ctx c a )
     ( ra_edges c a )
     : i ne ( vec_len [i] . c entw )
     : ~ i q 0

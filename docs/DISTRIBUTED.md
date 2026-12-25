@@ -414,9 +414,17 @@ retry of the same task sends `job_build_submit` with the first id again.
 
 `job_node_new` · `job_register(node, kind, handler)` ·
 `job_submit(node, kind, key, payload)` → task id · `job_pump(node, max)`
-handles what has arrived · `job_await(node, task_id)` → `?( Vec u )`, the result
-if it is there; it does not wait. A handler is a `( @ ( Vec u ) ( Vec u ) )`
-closure, bytes to bytes.
+handles what has arrived · `job_has(node, task_id)` → is the result there ·
+`job_await(node, task_id)` → `?( Vec u )`, the result if it is there; it does
+not wait. A handler is a `( @ ( Vec u ) ( Vec u ) )` closure, bytes to bytes.
+
+`job_await` hands the result over, and the node keeps nothing of the task
+after that: a program that reads a result more than once keeps it. A result
+does not go with time. A program that will not ask for one says so
+(`job_forget(node, task_id)`), whether the result is there or still to come.
+A result for a task the node did not submit, or no longer waits for, is
+dropped.
+
 [`examples/distributed_map.nu`](../examples/distributed_map.nu) shards a
 word-count across workers by key and aggregates the result.
 
