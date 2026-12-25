@@ -19,4 +19,16 @@
     ^ w
 }
 
+// Given up on in a closure's body: the block of the function after it is one
+// that runs at that function's return, not one in a closure.
+@ in_a_closure → i {
+    : ( @ i ) g \ → i { ^ ( no_such_fn 2 ) }
+    ^ ( g )
+}
+
+@ block_at_the_return → i {
+    ; { ( nurl_println `bye` ) }
+    ^ 1
+}
+
 @ main → i { ^ 0 }

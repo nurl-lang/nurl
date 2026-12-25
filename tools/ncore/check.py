@@ -2331,10 +2331,11 @@ class FnCheck:
             return False
         # (a parameter keeps the value a binding holds whole, unless it is a
         # `sink`; what names one local was given its value where it was
-        # bound - codegen moves the drop flag -, what a join chose was not)
+        # bound - codegen moves the drop flag -, what a join chose was not,
+        # and nothing moves it out of a payload an arm borrows)
         lent = lambda p: (p[1] and (always or not self.arm_payload(st, vid, p))) or (always and (
             self.fn.modes[self.pidx[p[0]]] != "sink" if p[0] in self.pidx
-            else av.own == "O" or len(av.alias) > 1))
+            else av.own == "O" or len(av.alias) > 1 or p[0] in self.enum_lent))
         return (any(lent(a) for a in av.alias)
                 or any(l in self.loans and self.loans[l][1] == "handle" and lent(self.loans[l][0]) for l in av.loans))
 
@@ -3500,7 +3501,9 @@ class FnCheck:
                                      and self.pidx[src] >= self.ncap)
         if (spath or cur is None or cur.loans or cur.own != ("X" if again else "P" if sink else "O")
                 or again and (self.io_took[vid] != src or not av.loans.isdisjoint(st.dead))
-                or not (sink or (src not in self.pidx and self.fn.vars[src].kind == "local"))
+                # (…nor a payload an arm borrows: the enum it came out of
+                # releases it)
+                or not (sink or (src not in self.pidx and self.fn.vars[src].kind == "local" and src not in self.enum_lent))
                 # (one loan for each place that gave it the value: `? c { = v a } {}`)
                 or any(self.loans.get(l) != ((src, ()), "handle") for l in av.loans)):
             return None
@@ -5092,7 +5095,9 @@ class FnCheck:
             # ( id other )`, however often it is given back to itself after:
             # `= other` frees the old value under it. Its loan ends there
             # instead - agora #881, #886)
-            if not self.linked(vid, place[0]):
+            # (But where a binding before it takes the old value on every run,
+            # that one keeps it alive, and this one reads it there: AGORA-1879)
+            if not (sure and takers) and not self.linked(vid, place[0]):
                 continue
             # (…nor a copy of a struct whose part was taken, or given a value of
             # its own: it is not the old value any more, and codegen tells by
@@ -5719,6 +5724,10 @@ class FnCheck:
                                  not getattr(body.vars[body.params[i]], "flagcap", False)
                                  or any(self.fn.vars[a[0]].kind == "local" for a in av.alias)
                                  or len(av.alias) > 1 and op[1] not in self.join_bound)
+                             # (…nor one whose flag it is not given at all: a
+                             # match's payload, or a name of one)
+                             or av.own == "O" and self.fn.vars[op[1]].kind == "local"
+                             and not getattr(body.vars[body.params[i]], "flagcap", False)
                              # (…nor one that names another's value on some runs,
                              # a second name of a `: ~` one an `=` gave its own
                              # on the others)
@@ -8514,7 +8523,8 @@ class FnCheck:
             v = self.fn.vars[vid]
             cur = st.vals.get(vid)
             if vid in self.block_temps and not path and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]:
-                self.block_tail[vid] = rv[1][1]
+                # (…of a block that ends in one, `{ { a } }`, too)
+                self.block_tail[vid] = self.block_tail.get(rv[1][1], rv[1][1])
             src = self.stands_for(st, rv, vid, path)
             if src is not None:
                 st.vals[rv[1][1]] = self.reroot(st, self.give(st, src, ln), rv[1][1])
