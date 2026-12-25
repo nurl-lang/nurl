@@ -46,7 +46,7 @@ $ `stdlib/std/net_sim.nu`
 }
 
 // What the server's end does to a client that waits in a read.
-@ check s where Pair closed Pair shut → v {
+@ check s where Ends closed Ends shut → v {
     ( send . closed server `all of it` )
     ( tcp_close_conn . closed server )
     ( say where `closed, what was sent` ( hear . closed client ) `all of it` )
