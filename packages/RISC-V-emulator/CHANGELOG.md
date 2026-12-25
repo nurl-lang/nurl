@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.1] — 2026-12-25
+
+### Fixed
+
+- The program generator's `access` is `load_or_store`: the C library has an
+  `access` that every program holds, and the next compiler refuses a second one
+  with another signature (AGORA-1552). No behaviour changed.
+
 ## [0.4.0] — 2026-12-24
 
 Requires NURL 0.106.0.

@@ -1,0 +1,5 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_function_named_like_a_method.nu:9:17: error: 'say__B' is the name nurlc writes the method 'say' of '% Say B' under, and the function 'say__B' at compiler/tests/diag_function_named_like_a_method.nu:7 would be called for it. Rename the function: 'say_B'.
+% Say B { @ say B b → i { ^ . b n } }
+                ^

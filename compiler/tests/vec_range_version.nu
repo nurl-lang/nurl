@@ -332,8 +332,8 @@ $ `stdlib/core/vec.nu`
     ^ t
 }
 
-// a parameter spelled like a type (`%Vec__i64`): renaming it by spelling
-// would rename the type too, so the leaf stays a call (CodeRabbit)
+// a parameter spelled like a type (`%Vec__i64`): its register is not, so the
+// leaf is one like any other
 @ cell_named ( Vec i ) g i Vec__i64 → i { ^ ( vec_at [i] g Vec__i64 ) }
 
 @ sum_named ( Vec i ) g i n → i {
@@ -349,11 +349,15 @@ $ `stdlib/core/vec.nu`
 // a call the leaf cannot be inlined into stays, and the search goes on:
 // the call of cell after it is inlined (CodeRabbit); the loop reads g
 // itself, so it is versioned
+@ half i v → i { ^ / v 2 }
+
+@ halved ( Vec i ) g i x → i { ^ ( half ( vec_at [i] g x ) ) }
+
 @ sum_mixed ( Vec i ) g i n → i {
     : ~ i t 0
     : ~ i k 0
     ~ < k n {
-        = t + + + t ( cell_named g k ) ( cell g k ) ( vec_at [i] g k )
+        = t + + + t ( halved g k ) ( cell g k ) ( vec_at [i] g k )
         = k + k 1
     }
     ^ t
