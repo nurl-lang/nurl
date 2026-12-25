@@ -4,16 +4,12 @@
 #
 # `open FORM KINDS : TASK FAULTS`: a form that is neither refused nor clean yet,
 # and what it does. Any other fault of it fails the run.
-open hbase.elit noc : AGORA-1805 leak
 open hbase.mflp str enu stc vec opt : AGORA-1473 leak
 open hbase.mlit str enu stc vec opt : AGORA-1473 leak
 open hbor.mflp str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.mlit str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.molit str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hid.elit enu stc opt : AGORA-1473 leak
-open par.elit noc : AGORA-1805 leak
-open parloop.elit noc : AGORA-1805 leak
-open somebj.flat noc : AGORA-1807 leak
 at.arm noc
 at.cap noc
 at.deat noc
@@ -360,6 +356,7 @@ hbase.cap noc
 hbase.deat str enu stc vec opt noc
 hbase.eat str enu stc vec opt noc
 hbase.eatflat str enu stc vec opt noc
+hbase.elit noc
 hbase.fset noc
 hbase.inout noc
 hbase.leat str enu stc vec opt noc
@@ -2128,6 +2125,7 @@ par.cap noc
 par.deat str enu stc vec opt noc
 par.eat noc
 par.eatflat noc
+par.elit noc
 par.fset noc
 par.inout noc
 par.leat noc
@@ -2201,6 +2199,7 @@ parloop.cap noc
 parloop.deat str enu stc vec opt noc
 parloop.eat noc
 parloop.eatflat noc
+parloop.elit noc
 parloop.fset noc
 parloop.inout noc
 parloop.leat noc
