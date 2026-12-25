@@ -1,3 +1,5 @@
+// struct_literal_out_of_a_match_arm_lends_its_parameter_runs_clean: `^ ?? o { T x → @ B { p 1 } F → @ B { q 1 } }`, p and q parameters with a `% Drop` that the caller keeps: the result lends the one its arm names, and was released with it.
+// map: §7.6 | A2 | runs-clean | - | AGORA-1861
 $ `stdlib/core/string.nu`
 
 : K { i n String t }
