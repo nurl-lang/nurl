@@ -16,6 +16,8 @@
     the path of the `=`. Refused: the value was a's there. The same with
     `@ B { v 1 }`, a push and `= . e f v` in place of the `sink`, for a and for
     the caller's argument (AGORA-1804);
+  - `~ s v { ? c { = r s } {} }  ^ @ B { r 1 }`, v a parameter: the literal owned
+    an element that v keeps. Refused, in an option as well (AGORA-1804);
   - a struct whose only owned field is an enum, or a struct around one, leaked
     where a second name of it was handed back, or was released under the option
     that held it. It has a copy; nothing told its value from another's;

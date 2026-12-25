@@ -2699,7 +2699,9 @@ class FnCheck:
             ext = set()
             for fname, b in named.items():
                 cur = st.vals.get(b)
-                if vid not in self.ret_aggs and self.maybe_lent(st, b):
+                # (…handed back too, where it is its own on other runs,
+                # AGORA-1804)
+                if (vid not in self.ret_aggs or cur is not None and cur.own == "O") and self.maybe_lent(st, b):
                     self.err(line, f"field {fname}: a borrowed value would have to be copied here, "
                                    f"and it cannot be copied")
                 if cur is not None and (cur.own == "O" or (cur.own == "P" and b in self.pidx)):

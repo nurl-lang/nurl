@@ -8137,14 +8137,16 @@ unsafe @ __arg_param_lend_root i syms → s {
     // Not asked, the element went to the caller as its own and h's drop
     // freed it under them — agora #749.)
     ? ! | ( __roots_have_lend_chain syms roots ) ( __roots_have_field roots ) { ^ l0 } {}
-    // (A chain is no local handed back whole: __ret_local_hand stands down.)
-    ( nurl_sym_def syms `__last_local_hand__` `- -` ) = g_llh_set 1
+    // (A chain is no local handed back whole: __ret_local_hand stands down,
+    // where one lends out of a local.)
+    : s h0 ? == 0 g_llh_set `` ( nurl_str_cat ( nurl_sym_get syms `__last_local_hand__` ) `` )
     // (…on top of what the arguments by name answer: the chain adds, it
     // takes nothing away.)
     : s t0 ( nurl_sym_get syms `__last_local_lend__` )
     = g_pfo_via 0
     = g_lend_glob 1
     : s l1 ( __mem_payload_local_lend1 syms cg key roots )
+    ( nurl_sym_def syms `__last_local_hand__` ? == 0 ( nurl_str_len l1 ) h0 `- -` ) = g_llh_set 1
     = g_lend_glob 0
     = g_pfo_via 1
     : s t1 ( nurl_sym_get syms `__last_local_lend__` )
@@ -8508,9 +8510,10 @@ unsafe @ __arg_lend_root i syms → s {
                     // call hands it back whole: `lo slot`, __ret_local_hand.
                     // A binding of a call that answers per call — `__sborrow`
                     // `@slot`, its provenance — owns its value by its flag
-                    // all the same, __mem_bind_bit.)
+                    // all the same, __mem_bind_bit. So does a `: ~` name of the
+                    // caller's values of a type with no copy, given one of its own.)
                     : s __hsb ( nurl_sym_get2 syms up `__sborrow` )
-                    ? & & & != 0 ( nurl_str_len up ) == 0 ( nurl_sym_len2 syms up `__pname` ) | == 0 ( nurl_str_len __hsb ) == ( nurl_str_get __hsb 0 ) 64 == 0 ( nurl_sym_len2 syms up `__alias` ) {
+                    ? & & & != 0 ( nurl_str_len up ) == 0 ( nurl_sym_len2 syms up `__pname` ) | == 0 ( nurl_str_len __hsb ) == ( nurl_str_get __hsb 0 ) 64 || == 0 ( nurl_sym_len2 syms up `__alias` ) ( __nc_over_params syms up ) {
                         : s __hcur ? == 0 g_llh_set `` ( nurl_sym_get syms `__last_local_hand__` )
                         = g_llh_set 1
                         ( nurl_sym_def syms `__last_local_hand__` ? == 0 ( nurl_str_len __hcur ) ( nurl_str_cat4 lo ` ` up ( nurl_str_cat ` ` ( nurl_str_int idx ) ) ) ( nurl_str_cat3 __hcur ` - ` up ) )
@@ -22906,7 +22909,8 @@ unsafe @ eng_byte s w i k → i {
             : i b % w 4294967296
             // (…but not one that may be another value's, with no copy to
             // stand in for it: the literal owns its fields)
-            ? & ! ( fx_has vid FX_RET_AGG ) ( eng_maybe_lent st b ) { ( eng_maybe_lent_err line b `this literal` F ) } {}
+            // (…handed back too, where it is its own on other runs. AGORA-1804)
+            ? && || ! ( fx_has vid FX_RET_AGG ) == ( st_own st b ) OW_O ( eng_maybe_lent st b ) { ( eng_maybe_lent_err line b `this literal` F ) } {}
             ? | == ( st_own st b ) OW_O & == ( st_own st b ) OW_P >= ( fv_pidx b ) 0 {
                 ? == ( st_own st b ) OW_O { ( eng_ho_goes st b line ) } {}
                 ? != 0 g_f_np { ( part_lent_gone st b line ) } {}
@@ -137730,6 +137734,18 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     : s up ( mem_udrop_ptr_of syms name )
     ? || == 0 ( nurl_str_len up ) ! ( __nc_slot_ty ( nurl_sym_get2 syms up `__udty` ) ) { ^ F } {}
     ^ ( __over_own syms up )
+}
+
+// …or over whole values of parameters that its caller keeps, and nothing else?
+@ __nc_over_params i syms s up → b {
+    : s ty ( nurl_sym_get2 syms up `__udty` )
+    ? ! ( __nc_slot_ty ty ) { ^ F } {}
+    : ~ s al ( nurl_sym_get2 syms up `__alias` )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        ? || || ! ( __cursor_word_param syms w `` ) ( __param_owned_slot syms w ) ! ( seq ( nurl_sym_get2 syms w `__udty` ) ty ) { ^ F } {}
+    }
+    ^ T
 }
 
 // Is the slot `up` a cursor over whole values that bindings of this frame own,
