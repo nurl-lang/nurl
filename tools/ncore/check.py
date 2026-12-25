@@ -6694,15 +6694,17 @@ class FnCheck:
                 if (vid in seen or av.own not in ("O", "X") or v.kind != "local" or vid == self.ret_watch
                         or vid in self.defer_reads_of(d) or vid in self.chain_kept):
                     continue
-                if av.own == "X":
-                    # (moved on some paths only: released on the others,
-                    # before the block runs)
-                    self.run_dtor_at(st, (vid, ()), v.ty, v.line, xl)
-                    continue
+                if (av.held and v.ty is not None and v.ty[0] == "named"
+                        and v.ty[1] in getattr(self.prog, "udrop", ())):
+                    # (its destructor may read the views it holds, as at a
+                    # scope end - MEMORY.md §2.14)
+                    self.check_live(st, AV("N", held=av.held), v.line, f"the drop of {self.vname(vid)}", held=True)
                 # (released here: its `% Drop` runs, as at a scope end -
-                # what it and the release end ended at the exit)
+                # what it and the release end ended at the exit. One moved on
+                # some paths only is released on the others)
                 self.run_dtor_at(st, (vid, ()), v.ty, v.line, xl)
-                self.effect_at(st, (vid, ()), "replace", v.line, xl)
+                if av.own == "O":
+                    self.effect_at(st, (vid, ()), "replace", v.line, xl)
                 self.effect_at(st, (vid, ()), "end", v.line, xl)
                 st.vals[vid] = AV("D")
             # (a loop's element read there is read outside every round:

@@ -1716,6 +1716,13 @@ The rules that carry it:
   out a `Vec`, a library handle or a closure, an option or result literal
   that gives only its tag, `vec_zeroed` / `rc_zero` of such a type, or a
   number where one is expected (spec §4.1).
+- **Nothing is put together from its parts.** Outside `unsafe` code a
+  slice is made by `[T | …]`, a closure by `\ … { … }`, and an enum value
+  by naming its variant. A literal that gives a slice an address and a
+  length, or a closure its code and its captures, is raw memory: every
+  index is checked against that length, and a call goes where that code
+  says. For a part of a sequence there is `slice_prefix` or `slice_window`
+  over a `Slice` of its `Vec`.
 - **Raw entry points are `unsafe`.** A library function that takes a
   runtime handle, an address or a C stream as a plain value is raw:
   `tcp_conn_view`, `nurl_tcp_close`, `nurl_udp_close`, the `nurl_sym_*`
@@ -2931,6 +2938,8 @@ are dropped, moved and copied by the same rules:
     a `sink` on another path, and a part of one. A copy of a borrowed
     struct that was given a part of its own (`: ~ Rec r p  = . r name ( mk
     )`) goes out as a copy of the whole;
+  - a view of a `String` or a raw string of the function's own (`^ ? c {
+    ( string_data s ) } { t }`) is copied: the caller owns the text;
   - where the paths differ, the function answers per call. A result that is
     on some path such a part, or such a lend, is the caller's own on every
     path that does not hand it over as it is.

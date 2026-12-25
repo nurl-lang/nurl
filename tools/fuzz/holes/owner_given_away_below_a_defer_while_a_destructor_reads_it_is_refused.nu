@@ -1,3 +1,5 @@
+// owner_given_away_below_a_defer_while_a_destructor_reads_it_is_refused: what is bound after a `;` is released before the chain runs, and that release asked nothing.
+// map: §2.14 | A2 | rejected | - | AGORA-1814
 $ `stdlib/core/string.nu`
 
 : W { s v }

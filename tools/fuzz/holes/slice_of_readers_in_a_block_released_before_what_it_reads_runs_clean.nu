@@ -1,3 +1,5 @@
+// slice_of_readers_in_a_block_released_before_what_it_reads_runs_clean: a block released its slices last of all, and their elements' destructors read a freed String.
+// map: §1 | A2 | runs-clean | - | AGORA-1813
 $ `stdlib/core/string.nu`
 
 : W { s v }
