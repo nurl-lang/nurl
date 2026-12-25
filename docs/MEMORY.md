@@ -2902,10 +2902,11 @@ are dropped, moved and copied by the same rules:
   may view another field of the result. Handed on or stored, a lent field is
   copied, and one that cannot be copied is an error; so is one of a result the
   call only lent.
-- **A value nothing takes is released where it stands**: a call's result, a
-  literal, a join or a field read out of a call that is a statement of its
-  own, and the operand of `mem_dup` where it is a value of its own (it is
-  the copy then). A literal takes over what it is given by name, there too.
+- **A value nothing takes is released where it stands**: the result of a
+  call or a join that is a statement of its own (`( pick c a )`, `? c { @ B {
+  ( mk ) 1 } } {}`), and the operand of `mem_dup` where it is a value of its
+  own (it is the copy then). A literal in an arm takes over what it is given
+  by name, there too.
 - **A slice a call made, read for a field** (`. ( mk ) 1`, `. ( mk )
   length`, `. ( mk ) k`), is released after the read where the call's own
   answer says the slice is the caller's. A read of a String or Vec

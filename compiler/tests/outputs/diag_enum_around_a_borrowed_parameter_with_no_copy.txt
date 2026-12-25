@@ -1,0 +1,7 @@
+COMPILE FAIL
+ERRORS
+compiler/tests/diag_enum_around_a_borrowed_parameter_with_no_copy.nu:11:19: error: this enum would hold 'a', which the caller of this function keeps, in storage of its own: a 'H' cannot be copied into it, and that storage would be released by no one. Take the value over: declare the parameter 'sink'.
+@ f H a → E { ^ @ E { V a } }
+                ^
+error: aborting due to 1 previous error
+note: each error stopped its declaration — later statements in the same '@'/'%' were not checked, so this count is a lower bound. Fix these, then re-run.

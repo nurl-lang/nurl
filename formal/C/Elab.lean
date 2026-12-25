@@ -2409,6 +2409,21 @@ def changeOf (sm : Summary) (j : Nat) : Option Eff :=
   else if ir then some .dropIn
   else none
 
+/-- (AGORA-1830) `thru`: the summary key of a parameter that is not `inout`
+    and whose function changes something the caller lends through it. -/
+def kThruP : List Nat := [116, 104, 114, 117]
+example : kThruP = bytesOf "thru" := by decide +kernel
+
+/-- Does the summary say the function changes what parameter `j` is handed,
+    its own buffer or, through what the caller lends, something in it
+    (`__changed_by`)? -/
+def changedB (sm : Summary) (j : Nat) : Bool := (changeOf sm j).isSome || sumHasWord sm kThruP j
+
+/-- (AGORA-1830) `rlend`: the summary key of the parameters the result views,
+    or holds a view of, that nothing else in the summary names. -/
+def kRlend : List Nat := [114, 108, 101, 110, 100]
+example : kRlend = bytesOf "rlend" := by decide +kernel
+
 /-- `replaces`: the summary key of a parameter given another value. -/
 def kReplaces : List Nat := [114, 101, 112, 108, 97, 99, 101, 115]
 example : kReplaces = bytesOf "replaces" := by decide +kernel
@@ -5322,7 +5337,7 @@ def viewParamB (cl : CloTab) (sm : Summary) (fn : CoreFn) (j : Nat) (na : Option
     !bitB fl 1 && !bitB fl 2 && !sinkP sm pos &&
     -- (AGORA-1187: raw text no code of the program changes through: a
     -- change the summary names there is of what holds the view, `modeOf`)
-    ((changeOf sm pos).isNone || tyD fn.rvars j kEmpty == kI8p) &&
+    (!changedB sm pos || tyD fn.rvars j kEmpty == kI8p) &&
     -- (AGORA-1187: kept or stored only in the value it hands back, a view
     -- the result holds, `svrKeepB`)
     !sumHasWord sm kEscapes pos &&
@@ -7008,7 +7023,7 @@ def lentTakenOk (c : Ctx) (f : W) (args : List W) (x : Option Nat) (unl : Bool :
                         | some fl => !bitB fl 1 && !bitB fl 2
                         | none => true) &&
                         !sumHasWord sm kSink aj && !sumHasWord sm kKeeps aj &&
-                        !sumHasWord sm kStores aj && !sumHasWord sm kEscapes aj && (changeOf sm aj).isNone
+                        !sumHasWord sm kStores aj && !sumHasWord sm kEscapes aj && !changedB sm aj
                     else false
                   | none => false
             | none => true
@@ -7197,6 +7212,11 @@ def CloTab.sp (cl : CloTab) (q : CoreFn) : Bool := cl.thr && cl.spawned.contains
 def changerB : List (List Nat) := [vecPushB, vecClearB, vecTruncB, vecReserveB, vecShrinkB, stringPushStrB,
   stringPushCharB, vecSetB, vecPutB, stringPushIntB]
 
+/-- (AGORA-1830) `capmut`: the summary key of the captures a closure's body
+    changes or gives away, by variable. -/
+def kCapmut : List Nat := [99, 97, 112, 109, 117, 116]
+example : kCapmut = bytesOf "capmut" := by decide +kernel
+
 /-- (AGORA-1656) Is `t` a `String`, a `Vec` or a `Box`: a buffer a call may
     change through its handle? (A handle of another kind is changed under its
     own lock or count, and raw text is a view.) -/
@@ -7211,12 +7231,17 @@ def changesIn (tops : List (List W)) (buf : Bool) (body : List (List W)) (k : Na
   body.anyK fun l => match l.dropWhile (· != kCall) with
     | kCall :: f :: _ :: ops =>
       (changerB.anyK (prefixN · (wordOf f)) && (ops.head?.bind fun a => vIdOf (wordOf a)) == some k) ||
-        (buf && (idxFrom 0 ops).anyK fun e => vIdOf (wordOf e.2) == some k && (changeOf (sumOf tops f) e.1).isSome)
+        (buf && (idxFrom 0 ops).anyK fun e => vIdOf (wordOf e.2) == some k && changedB (sumOf tops f) e.1)
     | _ => false
 
 @[inherit_doc changesIn]
 def changesB (tops : List (List W)) (q : CoreFn) (k : Nat) : Bool :=
-  changesIn tops (bufTyB (wordOf (tyD q.rvars k kEmpty))) q.body k
+  let ty := tyD q.rvars k kEmpty
+  let buf := bufTyB (wordOf ty)
+  -- (AGORA-1830) nurlc's own answer (`capmut`), for one of those or a value of
+  -- the program's own type: what no call of a line shows
+  ((buf || ((wordOf ty).head? == some 37 && !libTyB tops ty)) && sumHasWord (sumOf tops q.name) kCapmut k) ||
+    changesIn tops buf q.body k
 
 /-- Does closure code `q`'s body give its capture `k` a new value
     (`__replaces`): a line `assign v<k> …`? AGORA-1095. -/
@@ -7233,6 +7258,11 @@ def capModeOf (cl : CloTab) (q : CoreFn) (k : Nat) : Option PMode :=
   if !bitB (baseFlags q.rvars k) 3 && !changesB cl.tyls q k then some .inp
   else match capTyS (cl.sp q) (varTy cl q.rvars k) with
     | some (.vec _) => some (.inout (if replacesB q.body k then .replace else .drop))
+    -- (AGORA-1830: or a struct or an enum that owns something, changed in
+    -- place through a handle in it; not one taken by pointer, whose fields the
+    -- code may give other values)
+    | some (.prod a b) => if numsOnlyB (.prod a b) || bitB (baseFlags q.rvars k) 3 then none else some (.inout .drop)
+    | some (.sum a b) => if numsOnlyB (.sum a b) || bitB (baseFlags q.rvars k) 3 then none else some (.inout .drop)
     | _ => none
 
 /-- Is capture `k` of closure code `q` one by name, unless every literal
@@ -7339,7 +7369,7 @@ def isMovedQ (tops : List (List W)) (prog : List CoreFn) (code : W) (j : Nat) : 
     (its A2 mode `.inp`)? -/
 def borrowedParam (c : Ctx) (y : Nat) : Bool :=
   !c.clo && (lastVar c.rvars y).mapK (·.2.1) == some 0 && !bitB (c.flags y) 1 && !bitB (c.flags y) 2 &&
-    (changeOf c.sum y).isNone
+    !changedB c.sum y
 
 /-- A capture split by the literal (`__closure_lit`): its variable, by
     value (its A2 type), or by name (its mode and type where it is read). -/
@@ -7381,7 +7411,7 @@ def sigmaOf : Option Ty → Option Nat
     function `f` one it only borrows and never changes, and capture `k` of
     code `q` one the code does not change either? -/
 def capOfLent (tops : List (List W)) (f : CoreFn) (sid : Nat) (q : CoreFn) (k : Nat) : Bool :=
-  !startsB f.name closureB && !bitB (baseFlags f.rvars sid) 1 && (changeOf (sumOf tops f.name) sid).isNone &&
+  !startsB f.name closureB && !bitB (baseFlags f.rvars sid) 1 && !changedB (sumOf tops f.name) sid &&
     !bitB (baseFlags q.rvars k) 3 && !changesB tops q k && !replacesB q.body k
 
 /-- (AGORA-1054) Each closure code's lending captures (`__lend_caps`): a
@@ -9184,7 +9214,7 @@ example : [83, 116, 114, 105, 110, 103] = bytesOf "String" := by decide +kernel
 def leftOutNoThruB (sm : Summary) (f : W) (own : W → Bool) (ops : List W) : Bool :=
   if runtimeReader f then true
   else if sm.val kFfi == some [49] then (sm.val kFfiWrites).isNone
-  else (sm.val kIreallocs).isNone &&
+  else (sm.val kIreallocs).isNone && (sm.val kThruP).isNone &&
     [kMutates, kReallocs, kDrops, kInout].allK fun key =>
       wordsBelow (sm.val key) ops.length &&
         (ops.zipIdx).allK fun e => !sumHasWord sm key e.2 || own e.1
@@ -9221,7 +9251,7 @@ def stubCall (tops : List (List W)) (names : List W) (f : W) (callees : List Nat
       let sm := sumOf tops f
       if sm.val kBodyDone == some [49] && (sm.val kMutates).isNone &&
           (sm.val kReallocs).isNone && (sm.val kIreallocs).isNone &&
-          (sm.val kDrops).isNone && (sm.val kInout).isNone then
+          (sm.val kDrops).isNone && (sm.val kInout).isNone && (sm.val kThruP).isNone then
         some (callees, thru)
       else none
 
@@ -9233,7 +9263,7 @@ def stubCall (tops : List (List W)) (names : List W) (f : W) (callees : List Nat
     elements hold none, which a body changes as its own (`edit false` of a
     fresh borrow of it, AGORA-1298), with no change inside an element? -/
 def libNoThruB (sm : Summary) (fn : CoreFn) : Bool :=
-  sm.val kBodyDone == some [49] &&
+  sm.val kBodyDone == some [49] && (sm.val kThruP).isNone &&
     -- (AGORA-1187: an inner buffer moved only of raw text is no change)
     (match sm.val kIreallocs with
      | none => true
@@ -9608,7 +9638,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- frozen (`__fn_stub`); not, in safe code, through a handle in it that
   -- locks for itself (an `unsafe` function's `arc_set` says `syncd` too), nor
   -- where the Arc module's own release takes a share over
-  if (List.range fn.np).anyK (fun j => (changeOf sk j).isSome && !(sumHasWord sk kSyncd j && (natOf fn.flags).any (· % 2 == 0)) &&
+  if (List.range fn.np).anyK (fun j => changedB sk j && !(sumHasWord sk kSyncd j && (natOf fn.flags).any (· % 2 == 0)) &&
       !(fn.file == kArcFile && (sinkP sk j || bitB (baseFlags fn.rvars j) 2)) &&
       match tyOf cl (tyD fn.rvars j kEmpty) with | some (.arc _) => true | _ => false) then none
   -- (AGORA-1573: the slices of numbers it owns, `sliceOwned`)
@@ -9729,7 +9759,12 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
   -- (AGORA-1303) the interfaces of the closures it is handed, after the
   -- calls its statements make
   let callees := sigmas.foldlK (fun acc g => if acc.containsK g then acc else acc ++ [g]) callees
-  let thru := if startsB fn.file stdlibB then !libNoThruB sm fn else thru0
+  -- (AGORA-1830) the result views a parameter, or holds a view of one, and no
+  -- word the signature is made of says so (`rlend`, nurlc's own answer): the
+  -- caller would keep it past the parameter's end
+  if (sm.val kRlend).isSome then none
+  -- (AGORA-1830: or as nurlc says of it, whatever its statements show)
+  let thru := (sm.val kThruP).isSome || (if startsB fn.file stdlibB then !libNoThruB sm fn else thru0)
   let s0 : Stmt := if thru then .edit true 0 (.trunc (.lit 0)) else .skip
   let s := callees.foldrK (fun g acc =>
     match acc with

@@ -6956,7 +6956,9 @@ class FnCheck:
             uncopy_lent = owned_fresh = False
             for i, op in enumerate(ops):
                 fty = self.ty_of_field(ty, variant, i)
-                op = self.named_param(st, op, fty)
+                if variant is None or ty is None or ty[0] != "named":
+                    # (not in an enum's own storage, which cannot lend it)
+                    op = self.named_param(st, op, fty)
                 fp = (names[i],)
                 cur = st.vals.get(op[1]) if op[0] == "v" and not op[2] else None
                 if (cur is not None and cur.own == "O" and self.fn.vars[op[1]].kind == "temp"

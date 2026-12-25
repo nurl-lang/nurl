@@ -839,8 +839,9 @@ or `FAIL` for, each of the following:
   with its ids, theorems, sentences and premises, and the trust ledger
   exactly as certify writes it for this profile and these records (a
   dropped or reworded row does not verify);
-- that Program.core is of the core IR's format 2 (its `init` and `unsafe`
-  records are there), and the `unsafe-<n>` rows, the premises that name
+- that Program.core is of the core IR's format 5 (its `init` and `unsafe`
+  records are there, and its summaries name what a function takes over,
+  AGORA-1830), and the `unsafe-<n>` rows, the premises that name
   them and `M.unsafe`'s sentence made again from those records, not from
   the ledger; an `unsafe` record for every `unsafe` function of the
   program's own;

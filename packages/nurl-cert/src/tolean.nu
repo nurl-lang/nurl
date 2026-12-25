@@ -2440,7 +2440,7 @@ $ `marks.nu`
 @ __borrowed_param TlMod m i p i k → b {
     ? | != ( __vkind m p k ) 0 ( __sw ( __name m p ) `__closure_` ) { ^ F } {}
     ? != 0 & ( __vflags m p k ) 6 { ^ F } {}
-    ^ == 0 ( string_len ( __summary_change m ( __name m p ) k ) )
+    ^ ! ( __changed_by m ( __name m p ) k )
 }
 
 @ __lend_caps TlMod m → ( Vec ( Vec i ) ) {
@@ -2577,6 +2577,11 @@ $ `marks.nu`
     // its own lock or count, and raw text is a view)
     : s kt ( __vtyd m q k `` )
     : b buf | | ( __eq kt `%String` ) ( __sw kt `%Vec__` ) ( __sw kt `%Box__` )
+    // (AGORA-1830) nurlc's own answer (`capmut`), for one of those or a value
+    // of the program's own type: what no call of a line shows
+    ? | buf & ( __sw kt `%` ) ! ( __lib_ty m kt ) {
+        ? ( __sum_has_word m ( __name m q ) `capmut` k ) { ^ T } {}
+    } {}
     : ~ i l 0
     ~ < l nl {
         : i nw ( __nw m q l )
@@ -2595,7 +2600,7 @@ $ `marks.nu`
                 : ~ i j + i 3
                 ~ < j nw {
                     ? ( __is_v ( __wd m q l j ) k ) {
-                        ? > ( string_len ( __summary_change m f - j + i 3 ) ) 0 { ^ T } {}
+                        ? ( __changed_by m f - j + i 3 ) { ^ T } {}
                     } {}
                     = j + j 1
                 }
@@ -2626,7 +2631,11 @@ $ `marks.nu`
 @ __cap_mode TlMod m inout TlSt t i q i k → !String String {
     ? & == 0 & ( __vflags m q k ) 8 ! ( __changes m q k ) { ^ @ !String String { T ( string_from `.inp` ) } } {}
     : String c \ ( __cap_ty m t q ( __vty m q k ) )
-    ? ! ( __sw ( string_data c ) `(.vec ` ) { ^ @ !String String { F ( __u m q `a number capture taken by pointer` ) } } {}
+    // (AGORA-1830: or a struct or an enum that owns something, changed in
+    // place through a handle in it; not one taken by pointer, whose fields
+    // the code may give other values)
+    : b part & & == 0 & ( __vflags m q k ) 8 | ( __sw ( string_data c ) `(.prod ` ) ( __sw ( string_data c ) `(.sum ` ) ! ( __nums_only ( string_data c ) )
+    ? ! | part ( __sw ( string_data c ) `(.vec ` ) { ^ @ !String String { F ( __u m q `a capture the closure changes, of a type that owns no buffer the term shows` ) } } {}
     ? ( __replaces m q k ) { ^ @ !String String { T ( string_from `(.inout .replace)` ) } } {}
     ^ @ !String String { T ( string_from `(.inout .drop)` ) }
 }
@@ -2735,6 +2744,13 @@ $ `marks.nu`
     ? r { ^ ( string_from `.realloc` ) } {}
     ? ir { ^ ( string_from `.dropIn` ) } {}
     ^ ( string_new )
+}
+
+// Does `f`'s summary say it changes what its parameter `i` is handed, its own
+// buffer or, through what the caller lends, something in it (`thru`,
+// AGORA-1830)? (C.Elab's changedB.)
+@ __changed_by TlMod m s f i i → b {
+    ^ | > ( string_len ( __summary_change m f i ) ) 0 ( __sum_has_word m f `thru` i )
 }
 
 // (AGORA-1676) Does `f`'s summary, which names its parameter `i` changed
@@ -6884,7 +6900,7 @@ $ `marks.nu`
     // (AGORA-1187: not raw text, which no code of the program changes
     // through: a change the summary names there is of what holds the view,
     // __mode)
-    ? & > ( string_len ( __summary_change m nm pos ) ) 0 ! ( __eq ( __vtyd m q j `` ) `i8*` ) { ^ F } {}
+    ? & ( __changed_by m nm pos ) ! ( __eq ( __vtyd m q j `` ) `i8*` ) { ^ F } {}
     // (one the callee keeps, stores or lets escape is no borrow: what holds
     // it outlives the call)
     // (AGORA-1187: unless kept only in the value it hands back, a view the
@@ -7623,7 +7639,7 @@ $ `marks.nu`
                     ? | ( __sum_has_word m cf `sink` aj ) ( __sum_has_word m cf `keeps` aj ) { = reads F } {}
                     // (…nor stores it where it outlives the call, AGORA-1116)
                     ? ( __sum_has_word m cf `stores` aj ) { = reads F } {}
-                    ? | ( __sum_has_word m cf `escapes` aj ) > ( string_len ( __summary_change m cf aj ) ) 0 { = reads F } {}
+                    ? | ( __sum_has_word m cf `escapes` aj ) ( __changed_by m cf aj ) { = reads F } {}
                     = ok reads
                 } {}
                 ? ! ok { ^ ( __f1 `a result lent by % used where nurlc copies it or hands it over` f ) } {}
@@ -12455,7 +12471,7 @@ $ `marks.nu`
 @ __left_out_nothru TlMod m i p i l i off s f b ffi → b {
     ? ( __runtime_reader f ) { ^ T } {}
     ? ffi { ^ ! ( __shas m f `ffi_writes` ) } {}
-    ? | ! ( __eq ( __sval m f `body_done` `` ) `1` ) ( __shas m f `ireallocs` ) { ^ F } {}
+    ? | | ! ( __eq ( __sval m f `body_done` `` ) `1` ) ( __shas m f `ireallocs` ) ( __shas m f `thru` ) { ^ F } {}
     : i na ( __pcount ( __wd m p l + off 2 ) )
     : ( Vec String ) keys ( string_split ( string_from `mutates reallocs drops inout` ) ` ` )
     : ~ i q 0
@@ -12536,7 +12552,7 @@ $ `marks.nu`
         : i si ( core_sum_index . m ir f )
         ? & >= si 0 & ( __eq ( __sval m f `body_done` `` ) `1` )
         & ! ( __shas m f `mutates` ) & ! ( __shas m f `reallocs` )
-        & ! ( __shas m f `ireallocs` ) & ! ( __shas m f `drops` ) ! ( __shas m f `inout` ) {
+        & ! ( __shas m f `ireallocs` ) & ! ( __shas m f `drops` ) & ! ( __shas m f `thru` ) ! ( __shas m f `inout` ) {
             ^ @ !v String { T }
         } {}
         // (AGORA-1644) any other callee outside the program: a foreign one, or
@@ -12610,7 +12626,7 @@ $ `marks.nu`
 @ __lib_nothru TlMod m i p → b {
     : s ln ( __name m p )
     : i si ( core_sum_index . m ir ln )
-    ? | < si 0 ! ( __eq ( __sval m ln `body_done` `` ) `1` ) { ^ F } {}
+    ? | | < si 0 ! ( __eq ( __sval m ln `body_done` `` ) `1` ) ( __shas m ln `thru` ) { ^ F } {}
     // (AGORA-1187: an inner buffer moved only of raw text, which no code
     // changes through, is no change: what holds the view moved its own)
     ? ( __shas m ln `ireallocs` ) {
@@ -12827,7 +12843,7 @@ $ `marks.nu`
         // Arc module's own release takes a share over, which changes a
         // count: any other function that takes one over leaves the payload
         // to the other shares.)
-        ? & & > ( string_len ( __summary_change m snm sj ) ) 0 ! & ( __sum_has_word m snm `syncd` sj ) == 0 & . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) flags 1 ! & ( __eq ( __file m p ) `stdlib/std/arc.nu` ) != 0 & ( __vflags m p sj ) 4 {
+        ? & & ( __changed_by m snm sj ) ! & ( __sum_has_word m snm `syncd` sj ) == 0 & . ( vec_at [CoreFn] . . m ir fns ( __cf m p ) ) flags 1 ! & ( __eq ( __file m p ) `stdlib/std/arc.nu` ) != 0 & ( __vflags m p sj ) 4 {
             : String aty ( __lean_ty_try m t ( __vtyd m p sj `` ) )
             ? ( __sw ( string_data aty ) `(.arc ` ) { ^ @ !String String { F ( __u m p `stub: what an Arc shares, changed in place` ) } } {}
         } {}
@@ -13013,6 +13029,12 @@ $ `marks.nu`
         = sq + sq 1
     }
     ? ( __sw ( __file m p ) `stdlib/` ) { = has_thru ! ( __lib_nothru m p ) } {}
+    // (AGORA-1830) the result views a parameter, or holds a view of one, and
+    // no word the signature is made of says so (`rlend`, nurlc's own answer):
+    // the caller would keep it past the parameter's end
+    ? ( __shas m ( __name m p ) `rlend` ) { ^ @ !String String { F ( __u m p `stub: a result that views a parameter, which its signature does not say` ) } } {}
+    // (AGORA-1830: or as nurlc says of it, whatever its statements show)
+    ? ( __shas m ( __name m p ) `thru` ) { = has_thru T } {}
     : ~ String s ? has_thru ( string_from `(.edit true 0 (.trunc (.lit 0)))` ) ( string_from `.skip` )
     : ~ i q - ( vec_len [i] callees ) 1
     ~ >= q 0 {
