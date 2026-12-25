@@ -1,27 +1,23 @@
 # Networking
 
-NURL reaches the network through a pure-POSIX socket layer in the C runtime
-(`nurl_tcp_*` / `nurl_udp_*` / `nurl_dns_*`) — no framework, and no libcurl
-at this layer. (The stdlib HTTP *client* `ext/http.nu` and the reverse proxy
-are separate, optional libcurl bridges.) Four primitives, every one
-dual-stack IPv4/IPv6 and integrated with the fiber scheduler's I/O layer
-for async I/O — the netpoller (`epoll` on Linux, `kqueue` on macOS and
-FreeBSD, an I/O completion port on Windows), a `poll(2)` reactor thread on
-the other POSIX hosts (see [`ASYNC.md`](ASYNC.md)).
+NURL reaches the network through a socket layer in the C runtime
+(`nurl_tcp_*` / `nurl_udp_*` / `nurl_dns_*`), with no framework and no
+libcurl. TCP, UDP and DNS are dual-stack IPv4/IPv6, and their waits park a
+fiber instead of blocking its worker (see [`ASYNC.md`](ASYNC.md)).
 
 - **TCP server** — `tcp_listen` / `tcp_listen_tls` + `tcp_accept`, with a full
-  HTTP server stack on top (`stdlib/ext/http_*` — HTTP/1.1 **and HTTP/2 on
-  every listener, HTTP/3 beside every TLS listener**, routing, static files,
-  middleware, multipart, WebSockets, TLS with ALPN; see
+  HTTP server stack on top (`stdlib/ext/http_*`: HTTP/1.1 and HTTP/2 on
+  every listener, routing, static files, middleware, multipart,
+  WebSockets, TLS with ALPN; see
   [HTTPS / TLS](#https--tls), [HTTP/2](#http2) and [HTTP/3](#http3) below).
   `tcp_listen_with host port @ TcpListenOpts { backlog reuse_port }` sets
   the accept-queue length (default `tcp_listen_default_backlog`, 4096,
   clamped by the kernel to `somaxconn`) and `SO_REUSEPORT` (several
   listeners — or processes, e.g. an old and a new release during a
   restart — on one address, the kernel spreading connections across
-  them). `server_run_async` runs one accept fiber per runtime worker on
-  its listener (`server_set_acceptors`); `server_drain` stops a server
-  gracefully.
+  them; on Windows it is `SO_REUSEADDR`, which shares the port without
+  spreading the connections). [`ASYNC.md` §3](ASYNC.md) describes
+  `server_run_async` and stopping a server.
 - **TCP client** — `tcp_connect` (plain) / `tcp_connect_tls` (TLS client
   handshake with SNI; the `verify` flag turns on peer-certificate chain +
   host-name verification against the system trust store — the primitive
@@ -29,23 +25,18 @@ the other POSIX hosts (see [`ASYNC.md`](ASYNC.md)).
   bounds the whole connect — name lookup and TCP handshake — and reports
   `NetTimeout` once `ms` passes. `tcp_connect_tls_timeout host port sni
   verify alpn sess ms` is the TLS form: one deadline over the lookup, the
-  TCP handshake and the TLS handshake (each handshake read waits for what
-  is left of it rather than a fixed 20 s), `NetTimeout` wherever it runs
+  TCP handshake and the TLS handshake, `NetTimeout` wherever it runs
   out; `tls_attach_full_until` is the same for a socket already open. Every address a name resolves to is tried in order until
-  one connects. **On a fiber neither step holds the worker**: a name is
-  resolved by the system `getaddrinfo` (so `/etc/hosts`, nsswitch and
-  `resolv.conf` apply as ever) on a small runtime resolver pool while the
-  fiber parks on the netpoller, and the handshake is a non-blocking
-  `connect` parked for writability — the other fibers on that worker keep
-  running through a slow DNS answer or a SYN into a black hole. A numeric
-  address never reaches the resolver. Off a fiber a connect blocks the
-  thread as it always has (the timeout then uses `poll`). A failed TCP
-  connect under `tcp_connect_tls*` reports its own error (`NetTimeout`,
-  `NetOther`, …) rather than `NetTlsHandshake`.
-- **UDP** (`stdlib/std/udp.nu`) — `udp_bind` (dual-stack wildcard),
-  `udp_connect`, `udp_send_to` / `udp_recv_from`, connected-mode `udp_send` /
-  `udp_recv`, broadcast and multicast (`udp_join_group` / `_leave_group` /
-  `_set_multicast_ttl` / `_set_multicast_loop`). Sync + fiber-aware async on
+  one connects. The system `getaddrinfo` resolves names, so `/etc/hosts`,
+  nsswitch and `resolv.conf` apply; a numeric address never reaches it.
+  On a fiber neither the lookup nor the handshake holds the worker
+  ([`ASYNC.md` §3](ASYNC.md)); on a thread both block. A refused connect is
+  `NetOther`. A failed TCP connect under `tcp_connect_tls*` reports its own
+  error (`NetTimeout`, `NetOther`, …) rather than `NetTlsHandshake`.
+- **UDP** (`stdlib/std/udp.nu`) — `udp_bind` (an empty host is the
+  dual-stack wildcard), `udp_connect`, `udp_send_to` / `udp_recv_from`, connected-mode `udp_send` /
+  `udp_recv`, broadcast and multicast (`udp_join_group` /
+  `udp_leave_group` / `udp_set_multicast_ttl` / `udp_set_multicast_loop`). Sync + fiber-aware async on
   every send/recv. A `UdpSocket` is a shared handle that closes itself when
   its last owner goes, as a `TcpConn` does; `udp_close` stops it early, and
   every copy then sees it closed. Address-carrying variants for a datagram-per-packet
@@ -78,15 +69,13 @@ the other POSIX hosts (see [`ASYNC.md`](ASYNC.md)).
   ([`docs/dev/CERTIFICATE.md`](dev/CERTIFICATE.md)). POSIX only: on Windows
   and WASI every opening call fails.
 - **DNS** (`stdlib/std/dns.nu`) — system-resolver wrappers over
-  `getaddrinfo` / `getnameinfo`, no c-ares dep. `dns_resolve host → ! (Vec
-  String) NetErr` lists A/AAAA literals in the kernel's preferred order;
-  `dns_resolve_port host port` formats each entry as `"ip:port"` (IPv4) or
-  `"[ip]:port"` (IPv6, RFC 3986) ready for `tcp_connect` / `udp_connect`;
-  `dns_reverse ip → ? String` runs `NI_NAMEREQD`. On a fiber the forward
-  lookups (and the ones inside `udp_connect`, `udp_send_to` and
-  `udp_addr_resolve`) run on the runtime's resolver threads with the
-  fiber parked, as for `tcp_connect`; so does `dns_reverse`'s
-  `getnameinfo`.
+  `getaddrinfo` / `getnameinfo`. `dns_resolve host → !( Vec String ) NetErr`
+  lists the addresses in the resolver's order; `dns_resolve_port host port`
+  formats each entry as `"ip:port"` (IPv4) or `"[ip]:port"` (IPv6, RFC
+  3986); `dns_reverse ip → ?String` is `None` when the address has no name.
+  On a fiber these lookups, and the ones inside `udp_connect`,
+  `udp_send_to` and `udp_addr_resolve`, run on the runtime's resolver
+  threads with the fiber parked, as for `tcp_connect`.
 
 TCP writes can share an absolute operation budget with
 `tcp_set_write_deadline(conn, monotonic_ns)`. Zero clears it, and
@@ -141,7 +130,7 @@ transport the standard library ships: a `NetSim` is a set of nodes, each
 a whole sans-IO TCP/IP stack (`stdlib/net/`: Ethernet, ARP, IPv4, TCP and
 the socket layer), whose frames travel between the nodes over the seeded
 bus of `stdlib/dist/sim.nu` — with its drops, latency, jitter and
-partitions. No socket is opened (`strace` shows none). An HTTP server
+partitions. No socket is opened. An HTTP server
 is served the same way: hand the listener to `http_app_serve`
 (packages/http) or `server_new`, on a thread or a fiber of its own.
 
@@ -184,17 +173,13 @@ Waiting is the runtime's: a fiber parks and a thread blocks, for as long
 as the next thing that can change the answer — the bus's next delivery, a
 node's next TCP timer, or the caller's deadline — and whoever waits moves
 the network (delivers what is due, runs the timers that fired). The clock
-is the runtime's monotonic clock, so today a simulated exchange runs in
-real time (a partition healed after 300 ms costs one 200 ms retransmit);
-under a runtime whose clock and scheduler are themselves simulated (the
-DST work: a seeded scheduler and timers on a virtual clock) the same code
-runs on virtual time, reproducibly by seed.
+is the runtime's monotonic clock, so on a hosted runtime a simulated
+exchange runs in real time. On the simulation runtime
+([SIMULATION.md](SIMULATION.md#seeds)) the same code runs on virtual time,
+reproducibly by seed.
 
-The seam costs a program that never makes a simulated network nothing:
-`std/net` does not import the simulator, the handles keep their layout
-(the transport rides in the word a TLS handle uses), and the plaintext
-path tests the connection kind where it tested the TLS handle. The
-constructors `tcp_conn_over` / `tcp_listener_over` are `raw`: a transport
+`std/net` does not import the simulator, so a program that makes no
+simulated network does not pay for one. The constructors `tcp_conn_over` / `tcp_listener_over` are `raw`: a transport
 must hold nothing that can reach a `TcpConn` or `TcpListener` (a
 connection is stored into thread-shared handles such as the HTTP server's
 drain table, and a cycle through it would never be freed), which the
@@ -250,27 +235,26 @@ $ `packages/psql/src/pg.nu`
 `http_client_set_dialer` (packages/http-client), a `PgConfig`'s `dialer` field
 (packages/psql) and `redis_connect_with`
 (packages/redis) take one; `net_dial d host port timeout_ms` is the call
-underneath. TLS runs over a dialed connection too (agora #250, #289): an
+underneath. TLS runs over a dialed connection too: an
 `https` request through http-client goes over what the dialer connected
-(HTTP/1.1 there; HTTP/3 is not tried through another dialer — never a
-quiet detour over the real network), and psql's SSLRequest and upgrade run
+(HTTP/1.1 there; HTTP/3 is not tried, because it would leave the dialer's
+network), and psql's SSLRequest and upgrade run
 over it as over a socket. `tls_attach_conn conn name alpn sess verify
 deadline` is the client handshake over any connection, returning its
 `TlsConn`; `tcp_starttls_server conn id alpn` is the server's side of an
 in-place upgrade.
 `net_dialer_over` makes a dialer of any `% NetDialer` implementation; like
-`tcp_conn_over` it is `raw` (the dialer is held in a word until agora #248
-lets a thread-shared handle hold the trait object itself).
+`tcp_conn_over` it is `raw`.
 `compiler/tests/net_sim_clients.nu` runs http-client and psql (against a
-minimal PostgreSQL server) over a NetSim with no socket opened.
+minimal PostgreSQL server) over a `NetSim`.
 
 ## MQTT 5.0 client — `stdlib/ext/mqtt.nu`
 
-A production-grade MQTT 5.0 client built on the TCP/TLS layer. The whole
-packet codec is pure NURL over `( Vec u )` — no dependencies beyond the
-pure-NURL TLS stack. The client connects over **TLS** (default broker port
-8883); the `MqttConfig.tls_verify` field (default **on**) controls
-certificate verification.
+An MQTT 5.0 client on the TCP/TLS layer. `mqtt_connect` and
+`mqtt_connect_cfg` connect over **TLS** (brokers listen on 8883 for it), and
+the `MqttConfig.tls_verify` field (default **on**) controls certificate
+verification. `mqtt_connect_ws` and `mqtt_connect_ws_cfg` connect over a
+WebSocket instead: `wss://`, always verified, or plaintext `ws://`.
 
 ```nurl
 $ `stdlib/ext/mqtt.nu`
@@ -295,9 +279,8 @@ $ `stdlib/ext/mqtt.nu`
 What it covers:
 
 - MQTT 5.0 CONNECT via a configurable `MqttConfig` — Last Will, session
-  expiry, clean-start, and `tls_verify` (default on — leave it on over any
-  untrusted network; disable only for a self-signed broker in a trusted
-  environment).
+  expiry, clean-start, keep-alive (default 60 s) and `tls_verify` (turn it
+  off only for a self-signed broker on a trusted network).
 - PUBLISH at **QoS 0 / 1 / 2** (full PUBREC/PUBREL/PUBCOMP exchange), the
   `retain` flag, and MQTT 5 user properties.
 - SUBSCRIBE / UNSUBSCRIBE at a chosen max QoS, including multi-topic
@@ -313,25 +296,19 @@ What it covers:
 - Typed errors (`MqttErr`): transport faults are distinct from broker
   rejections (`MqttBadAuth`, `MqttNotAuthorized`, …).
 
-> **Not yet:** pipelined (multiple-in-flight) publishing — calls are
-> synchronous, one packet in flight.
+Calls are synchronous: one publish is in flight at a time.
 
 ## HTTPS / TLS
 
-The `tcp_connect_tls` / `tcp_listen_tls` family below runs on the
-pure-NURL TLS stack described in the next subsection — no `libssl`. The
-HTTP server stack picks it up transparently — swap `tcp_listen` for
-`tcp_listen_tls`.
-
 | Capability | Notes |
 |---|---|
-| **TLS server-side** — `tcp_listen_tls host port cert_path key_path → !TcpListener NetErr` | HttpServer integrates without code changes. |
-| **TLS client-side** — `tcp_connect_tls host port server_name verify` | Client handshake with SNI; `verify` enables peer-certificate chain + host-name verification against the system trust store — or against `$SSL_CERT_FILE` when that is set, which **replaces** the system bundle (OpenSSL semantics) and fails closed if unreadable, so a private CA or a self-signed lab server no longer means editing `/etc/ssl` or giving up on verification. The primitive behind the MQTT client and any outbound TLS. |
+| **TLS server-side** — `tcp_listen_tls host port cert_path key_path → !TcpListener NetErr` | An `HttpServer` takes this listener in place of `tcp_listen`'s. |
+| **TLS client-side** — `tcp_connect_tls host port server_name verify` | Client handshake with SNI; `verify` enables peer-certificate chain + host-name verification against the system trust store — or against `$SSL_CERT_FILE` when that is set, which **replaces** the system bundle (OpenSSL semantics) and fails closed if unreadable. |
 | **A client's own terms** — `tcp_starttls_with conn server_name how deadline_ns`, `how` a `TlsClient` (`tls_client_new`) | `. how roots @ ?TlsRoots { T \ ( tls_roots_pem pem ) }` trusts a private CA, or one server's own certificate, in place of the system's store; `. how check` is `TlsCheckName` (the default), `TlsCheckChain` (any name the roots vouch for) or `TlsCheckNone`; `tls_client_show how id` gives a certificate and key (`tls_ident_pem`: EC P-256, RSA, ML-DSA) for a server that asks for one, in TLS 1.3 and 1.2, and only after the server has passed the check; `. how alpn` the protocols to offer. On a connection just made it is TLS from the first byte; one that is TLS already is refused (`NetTlsHandshake`), as nobody checked it on these terms. `tcp_tls_peer_cert conn` is the server's certificate, for channel binding. |
 | Protocol versions — TLS 1.3; the client alone falls back to TLS 1.2 | The server is TLS 1.3 only. The client's 1.2 path offers only ECDHE + AEAD suites and aborts on the RFC 8446 §4.1.3 downgrade sentinel. TLS 1.0 / 1.1 / SSL 3.0 are not implemented. |
 | **SNI** (RFC 6066 §3) — `tcp_listen_tls_sites host port backlog sites alpn`, `tcp_tls_add_sni listener hostname cert key` | A listener serves a `TlsSites` (std/tls_server.nu): certificate sets, each a classical identity and an optional ML-DSA twin, and the host names that pick them, exact names first, then the longest `*.suffix` wildcard (any depth). A name that matches nothing, or no SNI, gets set 0; with `strict` on, the handshake fails with `unrecognized_name` (112). `tcp_tls_add_sni` adds a name and its pair to a running listener. Session tickets are bound to the name they were issued under. QUIC takes the same sites: `quic_creds_sites`. |
 | **ALPN** (RFC 7301) — `tcp_listen_tls_with_alpn host port backlog cert key "h2 http/1.1"`; `tcp_alpn_protocol conn` | Server-side selection in the pure TLS 1.3 server: the first protocol in the listener's order that the client also offered, announced in EncryptedExtensions; a client offering ALPN with nothing in common is refused with a fatal `no_application_protocol` alert; no ALPN from the client negotiates nothing (`""`). Required by HTTP/2-over-TLS (RFC 9113 §3.3). |
-| **Mutual TLS (mTLS)** — `tcp_tls_require_client_cert listener ca_bundle strict?`; `tcp_peer_cert_subject conn` | The client's side is above. **Not yet supported** on the pure-NURL TLS server, which never asks for a client certificate. `tcp_tls_require_client_cert` returns `NetOther` — deliberately, so no caller believes mTLS is enforced when it is not — and `tcp_peer_cert_subject` returns an empty String. |
+| **Mutual TLS (mTLS)** — `tcp_tls_require_client_cert listener ca_bundle strict?`; `tcp_peer_cert_subject conn` | The client's side is above. The server never asks for a client certificate: `tcp_tls_require_client_cert` always returns `NetOther`, so no caller believes mTLS is enforced, and `tcp_peer_cert_subject` returns an empty String. |
 | **Live cert reload** — `tcp_listener_set_sites listener sites`, `tcp_tls_reload listener hostname cert key`, `quic_creds_set_sites creds sites` | Replaces what a running listener serves: new connections get the new certificates, and a handshake under way keeps the sites it began with (each holds a count on them). `tcp_tls_reload` swaps one name's pair (`""`: the default set, keeping its ML-DSA twin). A pair whose key is not its certificate's is refused when it is loaded (`NetTlsKeyLoad`), so a renewal caught half written leaves the old pair serving. |
 | **Certificates from an ACME CA** (RFC 8555) — `acme_new dir key opt`, `acme_account a contact`, `acme_issue a names key publish unpublish replaces`, `acme_renewal_at a pem now` (stdlib/ext/acme.nu) | A client of Let's Encrypt and any RFC 8555 CA: the account (ES256 JWS, `jwk` then `kid`), an order for every name, each proved over http-01 (the server publishes the key authorization through the two closures), finalize with a P-256 CSR, and the PEM chain. Renewal follows the CA's suggested window (ARI, RFC 9773), else two thirds of the life; a renewal order names the certificate it replaces. nproxy runs it for `tls_acme = true` servers. |
 
@@ -339,12 +316,9 @@ HTTP server stack picks it up transparently — swap `tcp_listen` for
 
 TLS is a **pure-NURL TLS 1.3 client and server** in the standard library
 ([`std/tls.nu`](../stdlib/std/tls.nu) / `std/tls_server.nu`; full design in
-[`docs/CRYPTO.md`](CRYPTO.md)) — no `libssl`/OpenSSL anywhere. It implements
-the handshake, the record layer and full certificate verification from scratch
-in NURL, with **no FFI beyond the
-libc TCP socket**. It negotiates ChaCha20-Poly1305 / AES-128-GCM over
-X25519 or NIST P-256, verifies the chain against the system trust store by
-default, and runs on a host with nothing installed. `tcp_starttls` upgrades an
+[`docs/CRYPTO.md`](CRYPTO.md)), with no `libssl` or OpenSSL: a program that
+uses it links `libc` only. It negotiates ChaCha20-Poly1305 / AES-128-GCM.
+`tcp_starttls` upgrades an
 already-connected `TcpConn` in safe code and verifies it the same way, which is
 what STARTTLS-style protocols need (`tls_accept_conn` accepts on a `TcpConn`;
 the low-level raw-descriptor `tls_attach*` and `tls_accept*` helpers are `raw`
@@ -363,11 +337,6 @@ The selection is made on the handshake state the QUIC server shares, so
 HTTP/3 gets it as well. `tcp_tls_sig_scheme conn` reports the scheme a
 connection was signed with. The client offers `mldsa44/65/87` first and
 verifies ML-DSA chains (`std/tls_verify.nu`).
-
-`tcp_connect_tls` / `tcp_listen_tls` add no library: a TLS client or
-server links `libc` only, exactly like a plain-TCP program. The
-[`psql`](../packages/psql) package builds on the pure-NURL TLS client to
-reach PostgreSQL securely with no libpq and no OpenSSL.
 
 **The record layer** seals and opens each record where it lies: outgoing
 records are built in a per-connection buffer and sealed in place,
@@ -407,54 +376,16 @@ other socket write passes `MSG_NOSIGNAL`. A kTLS socket can also flush
 queued records later — in `close()`, after the peer has gone — where no
 call can mask the signal, so a process that installs kTLS sets SIGPIPE to
 ignored unless the program has its own handler; write errors then come
-back as EPIPE, as they already do on every socket write.)
+back as EPIPE, as they do on every socket write.)
 
-**Measured — why it is opt-in.** i7-5930K (Haswell), Linux 7.0, the
-kernel's AES-GCM being `gcm-aesni-avx`, server pinned to 6 cores, server
-CPU µs per keep-alive response over TLS (AES-128-GCM):
-
-| body | userspace, from memory | userspace, pread + seal | kTLS + sendfile | kTLS, write() from memory |
-|---|---:|---:|---:|---:|
-| 1 MB, C=1 | 783 | 881 | 808 | 1134 |
-| 1 MB, C=10 | 1202 | 1255 | 1202 | 1720 |
-| 16 KB, C=10 | 36 | 59 | 62 | 66 |
-
-With `write()` the kernel copies the plaintext in and seals it into
-separate pages, which costs more than NURL sealing in place; with
-sendfile it ties the in-memory userspace path and beats reading the file
-into the process.
-
-**A VAES CPU does not change the bulk verdict** (agora #94). i7-11850H
-(Tiger Lake, AVX-512 VAES), Linux 6.18, the kernel's AES-GCM being
-`aes_gcm_enc_update_vaes_avx10_256`; `bench/tls_bench` bulk cell (one
-keep-alive connection downloading 1 MB bodies from memory, AES-128-GCM,
-server on 4 cores, 3 × 5 s):
-
-| server | MB/s | server CPU | server ns/byte | rwnd-limited |
-|---|---:|---:|---:|---:|
-| userspace record layer | 3 100–3 290 | 89 % | 0.27–0.29 | 0 % |
-| kTLS, the body in one `sendmsg` (as shipped) | 2 030–2 200 | 64–72 % | 0.31–0.35 | 36–67 % |
-| kTLS, the body in 64 KB `sendmsg`s (experiment) | 1 950–2 040 | 94–95 % | 0.46–0.49 | 0.1 % |
-
-Why the kernel path idles: the kernel's TLS `sendmsg` holds the socket
-lock for the whole call, and the ACKs and window updates that arrive
-meanwhile wait in the socket's backlog until it returns. With a 1 MB body
-in one call the connection transmits on a window that cannot open
-(`ss -ti`: rwnd-limited 36–67 % of its busy time), the client starves,
-then gets the rest in a burst — server and client take turns instead of
-overlapping, and both sit a third idle. Handing the body over in 64 KB
-calls, as the userspace record layer writes, removes the stall (0.1 %)
-but not the gap: the server then runs out of CPU, because the kernel's
-send path costs more per byte than NURL's. Per byte (perf, inclusive):
-the AEAD 0.098 ns in the kernel against 0.077 for NURL's 512-bit VAES
-GCM; the encrypted-record pages 0.044–0.051; and pushing each 16 KB
-record to TCP on its own 0.08 ns in one call, 0.23 ns in 64 KB calls
-(on loopback the receiver's TCP work runs on the sender's CPU, per
-segment) — against 0.09 for the userspace path's 64 KB TCP writes.
-`MSG_MORE` on the batches moves it by 5 %. Neither layer is NURL's to fix,
-so kTLS stays opt-in: it is for sendfile, which a userspace record layer
-cannot do without reading the file into the process, and for NIC TLS
-offload — measure on the deployment hardware before turning it on.
+**Why it is opt-in.** For a body in memory the kernel path costs more CPU
+than the userspace record layer: the kernel copies the plaintext into
+separate pages and pushes each record to TCP on its own, where NURL seals
+in place and writes 64 KB at a time. A large body in one call also holds
+the socket lock, so the window updates that arrive meanwhile wait and the
+connection stalls. kTLS is for `tcp_sendfile`, which a userspace record
+layer cannot do without reading the file into the process, and for NIC TLS
+offload. Measure on the deployment hardware before turning it on.
 
 ## HTTP/2
 
@@ -505,14 +436,12 @@ SETTINGS, PING, and cancellation without truncating an outstanding response.
 Request and queued response bodies share a 64 MiB connection bound, in
 addition to the configured per-request body limit and 256-stream cap.
 
-Conformance is a CI gate, not a claim: `tools/h2spec_gate.sh` runs h2spec
-2.6.0 against the HttpApp TLS listener and the HTTP/2-only example
-(146/146, strict 147/147) and the shared plaintext port (145/146 with
-§3.5/2 pinned by name), then confirms the negotiated protocol with curl.
-`compiler/tests/http2_in_http_server.nu` proves the same with the in-repo
-client. Performance is measured separately in
-[`bench/HTTP2_RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/HTTP2_RESULTS.md) (`bench/run_http2.sh`),
-next to the HTTP/1.1 report.
+CI runs `tools/h2spec_gate.sh`: h2spec 2.6.0 against the HttpApp TLS
+listener and the HTTP/2-only example (146/146, strict 147/147) and the
+shared plaintext port (145/146 with §3.5/2 pinned by name), then curl to
+confirm the negotiated protocol. `bench/run_http2.sh` measures performance;
+the results are in
+[`bench/HTTP2_RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/HTTP2_RESULTS.md).
 
 Limits: the HttpApp handler runs synchronously inside the connection's
 frame loop, one stream at a time — a slow handler delays the other streams
@@ -583,16 +512,15 @@ request streams → `HttpRequest`), `ext/http3_server.nu`. A program that
 wants HTTP/3 alone calls `http3_server_new` directly (see
 `examples/h3_server.nu`).
 
-Conformance is a CI gate, not a claim: `tools/h3spec_gate.sh` runs h3spec
-0.1.13 — 34 QUIC-transport and 15 HTTP/3 + QPACK error cases — against
-the HttpApp TLS listener (**49/49**) and checks `Alt-Svc` on the TCP
-responses; locally it also drives one `curl --http3-only` request through
-the `ymuski/curl-http3` docker image. Performance is measured separately in
-[`bench/HTTP3_RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/HTTP3_RESULTS.md) (`bench/run_http3.sh`,
-`h2load --h3` from an nghttp2 image built with ngtcp2 + nghttp3), next to
-the HTTP/1.1 and HTTP/2 reports.
+CI runs `tools/h3spec_gate.sh`: h3spec 0.1.13 — 34 QUIC-transport and 15
+HTTP/3 + QPACK error cases — against the HttpApp TLS listener (49/49), and
+a check of `Alt-Svc` on the TCP responses. Where the `ymuski/curl-http3`
+docker image is present it also makes one `curl --http3-only` request.
+`bench/run_http3.sh` (`h2load --h3` from an nghttp2 image built with
+ngtcp2 + nghttp3) measures performance; the results are in
+[`bench/HTTP3_RESULTS.md`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/HTTP3_RESULTS.md).
 
-Limits, stated rather than hidden: no 0-RTT, no Retry / address-validation
+Limits of the server: no 0-RTT, no Retry / address-validation
 tokens, no `preferred_address`, no stateless-reset emission, no ECN
 marking, no path migration beyond following a validated peer address, no
 server push, no extended CONNECT in the ordinary (buffered) server mode —

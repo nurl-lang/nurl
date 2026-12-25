@@ -50,7 +50,7 @@ const TABS: { id: MainTab; icon: typeof Sparkles; label: string }[] = [
   {
     id: 'holes',
     icon: ShieldAlert,
-    label: `4. ${formalData.stats.holesCount} Soundness Holes & Rules`,
+    label: `4. ${formalData.stats.holesCount} Soundness Probes & Rules`,
   },
 ];
 
@@ -110,7 +110,7 @@ const SIM_SCENARIOS: SimScenario[] = [
       '( vec_push [i] v 42 )',
       ': ( Slice i ) s ( slice_from_vec [i] v )',
       '( vec_push [i] v 99 )   // reallocates buffer d=1 → d=2!',
-      ': i x ( slice_get [i] s 0 ) // COMPILE ERROR: s is dead',
+      ': i x ( slice_at [i] s 0 ) // COMPILE ERROR: s is dead',
     ],
     steps: [
       {
@@ -321,7 +321,7 @@ const SIM_SCENARIOS: SimScenario[] = [
         stmtLean: 'Step.scopeSkip (DropSlot.owned b + DropSlot.moved a)',
         ruleName: 'DropSlot',
         status: 'ok',
-        titleEn: 'Step 3: Scope Exit — b Frees Tree, a Is a Safe No-Op (0 Leaks!)',
+        titleEn: 'Step 3: Scope Exit — b Frees the Tree, a Is a No-Op',
         descEn:
           'Inner scope b exits via DropSlot.owned, freeing #0 and #1. Outer scope a exits via DropSlot.moved (val = none), avoiding double-free. At program end, ∀ i, m.alloc i = false (no_leak_end).',
         ctx: [],
@@ -336,12 +336,12 @@ const SIM_SCENARIOS: SimScenario[] = [
   {
     id: 'panic-unwind',
     badge: '§7.2 · no_leak_panic',
-    titleEn: '3. Panic Unwinding (Drop Journal): Why Even Panics Never Leak Memory',
-    subtitleEn: 'Demonstrates how panic_unwind and A2.no_leak_panic unwind active scopes (s.spine) and free every owned tree.',
+    titleEn: '3. Panic Unwinding: Why a Panic Leaks Nothing',
+    subtitleEn: 'Shows how panic_unwind and A2.no_leak_panic unwind the active scopes (s.spine) of the calculus. In a compiled program a recover frame releases the same values through the drop journal; a panic nothing catches ends the process instead.',
     nurlCode: [
       ': ( Vec i ) outer ( vec_new [i] )',
       ': ( Vec i ) inner ( vec_new [i] )',
-      ': i bad ( vec_get [i] inner 99 ) // out-of-bounds → PANIC!',
+      ': i bad ( vec_at [i] inner 99 ) // out-of-bounds → PANIC!',
       '// Unwinds inner scope, then outer scope → all heap nodes freed',
     ],
     steps: [
@@ -397,7 +397,7 @@ const SIM_SCENARIOS: SimScenario[] = [
             ty: 'Ty.vec .int',
             live: true,
             deps: [],
-            noteEn: 'Queued in drop journal',
+            noteEn: 'Still to be unwound',
           },
           {
             name: 'inner',
@@ -464,7 +464,7 @@ const EFF_ROWS = [
     eff: 'drop',
     rank: 2,
     opEn: 'Element removal / drop (vec_pop)',
-    nurlEx: ': i last ( vec_pop [i] v )',
+    nurlEx: ': ?i last ( vec_pop [i] v )',
     killsView: true,
     killsInner: true,
     killsSelfNoView: false,
@@ -772,16 +772,16 @@ export function FormalExplorer() {
           <div className="max-w-3xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span>Lean 4 Mechanized Proof · Phases A1, A2 &amp; A3 Proven (0 sorrys)</span>
+              <span>Lean 4 Proof · Phases A1, A2 &amp; A3</span>
             </div>
             <h2 className="mt-2.5 text-xl font-bold tracking-tight text-fd-foreground sm:text-2xl">
-              Interactive Visual Explorer of NURL’s Mechanized Memory Proof
+              Explorer of the Proof
             </h2>
             <p className="mt-1.5 text-sm text-fd-muted-foreground">
               Explore both visually (step-by-step memory &amp; borrow simulator) and mathematically (Lean Blueprint
-              dependency DAG + {TOTAL_DECLS.toLocaleString('en-US')} Lean 4 declarations) how NURL proves memory safety
-              (A2.memory_safe), leak freedom (A2.no_leak_end, A2.no_leak_panic), and concurrent data-race freedom
-              (A3.claim_full, A3.claim_made_full).
+              dependency DAG + {TOTAL_DECLS.toLocaleString('en-US')} Lean 4 declarations) the proof that NURL’s ownership rules,
+              as a formal calculus, give memory safety (A2.memory_safe), leak freedom (A2.no_leak_end,
+              A2.no_leak_panic), and data-race freedom (A3.claim_full, A3.claim_made_full).
             </p>
           </div>
         </div>
@@ -792,7 +792,7 @@ export function FormalExplorer() {
             <div className="text-lg font-bold text-fd-foreground">
               {TOTAL_LINES.toLocaleString('en-US')}
             </div>
-            <div className="text-xs text-fd-muted-foreground">lines of Lean 4 proof</div>
+            <div className="text-xs text-fd-muted-foreground">lines of Lean 4 (A1 + A2 + A3)</div>
           </div>
           <div className="rounded-lg border bg-fd-background/70 px-3.5 py-2.5">
             <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
@@ -842,14 +842,16 @@ export function FormalExplorer() {
           {/* Section 1A: Plain-Language Visual Overview of What Lean Proves */}
           <div className="rounded-xl border bg-fd-card p-5">
             <h3 className="text-base font-bold text-fd-foreground">
-              What Does the Lean 4 Proof Actually Prove? (Plain-Language Picture)
+              What Does the Lean 4 Proof Prove?
             </h3>
             <p className="mt-1.5 text-sm text-fd-muted-foreground">
               In languages without a garbage collector, there are five classic memory bugs: (1) Use-After-Free,
-              (2) Double-Free, (3) Dangling View / Iterator Invalidation when a buffer grows, (4) Aliased Mutation or
-              Data Races across threads, and (5) Memory Leaks on exit or panic. The Lean proof defines a formal machine
-              where any such bug makes the machine Stuck or triggers a Race — and then proves that no well-typed
-              program can ever get Stuck, race on shared memory, or leave owned memory allocated.
+              (2) Double-Free, (3) Dangling View / Iterator Invalidation when a buffer grows, (4) Data Races
+              across threads, and (5) Memory Leaks on exit or panic. The Lean proof defines a formal machine
+              where the first three make the machine Stuck, a data race is a Race, and a leak is memory left allocated
+              at the end. It then proves that no program the calculus types gets Stuck, races, or leaks. That
+              the compiler accepts only such programs is not a theorem: a certificate (nurl --certify) checks it for one
+              program at a time.
             </p>
 
             {/* 4 Crown Guarantees */}
@@ -862,7 +864,7 @@ export function FormalExplorer() {
                     </span>
                     <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                   </div>
-                  <h4 className="mt-2 font-semibold text-fd-foreground">1. Zero Memory Errors (¬ Stuck)</h4>
+                  <h4 className="mt-2 font-semibold text-fd-foreground">1. No Memory Errors (¬ Stuck)</h4>
                   <p className="mt-1 text-xs leading-relaxed text-fd-muted-foreground">
                     Every memory access requires the heap address to be live (m.alloc c = true). Any Use-After-Free,
                     Double-Free, or dangling view access has no step rule (Stuck). The theorem proves no reachable
@@ -886,7 +888,7 @@ export function FormalExplorer() {
                     </span>
                     <CheckCircle2 className="h-4 w-4 text-sky-600 dark:text-sky-400" />
                   </div>
-                  <h4 className="mt-2 font-semibold text-fd-foreground">2. Zero Leaks on Normal Exit</h4>
+                  <h4 className="mt-2 font-semibold text-fd-foreground">2. No Leaks on Normal Exit</h4>
                   <p className="mt-1 text-xs leading-relaxed text-fd-muted-foreground">
                     The Covers m invariant guarantees at every step that every live heap address belongs to an active
                     owner on the scope spine. When the program reaches .skip, all scopes have exited, forcing ∀ i,
@@ -910,11 +912,11 @@ export function FormalExplorer() {
                     </span>
                     <Lock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                   </div>
-                  <h4 className="mt-2 font-semibold text-fd-foreground">3. Zero Leaks on Uncaught Panic</h4>
+                  <h4 className="mt-2 font-semibold text-fd-foreground">3. No Leaks on an Uncaught Panic</h4>
                   <p className="mt-1 text-xs leading-relaxed text-fd-muted-foreground">
-                    When a bounds check or explicit panic fires, panic_unwind walks the active scope spine from
-                    innermost to outermost (the drop journal), freeing every owned tree via DropSlot so that ∀ i,
-                    m&apos;.alloc i = false.
+                    In the calculus a panic no frame catches unwinds every active scope from innermost to outermost and
+                    frees every owned tree, so that ∀ i, m&apos;.alloc i = false. A compiled program ends the process
+                    there, and the operating system takes its memory back.
                   </p>
                 </div>
                 <button
@@ -2067,7 +2069,7 @@ export function FormalExplorer() {
                     : 'text-fd-muted-foreground'
                 }`}
               >
-                {formalData.stats.holesCount} Soundness Hole Probes
+                {formalData.stats.holesCount} Soundness Probes
               </button>
               <button
                 type="button"

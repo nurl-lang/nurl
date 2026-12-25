@@ -8,13 +8,14 @@ VS Code and Windsurf.
 * Syntax highlighting for `.nu` files
 * Comment toggling (`//`)
 * Bracket matching and auto-closing
-* **Language Server** (`nurl-lsp`, v0.4.4+):
-  * Live compile-error / warning diagnostics on save and on type
+* **Language Server** (`nurl-lsp`):
+  * Live compile-error / warning diagnostics on save and on type, `--lint` warnings included
   * Document tracking via `textDocumentSync` (full sync)
   * **Go-to-definition** — `gf` / `F12` jumps from a call site or
     type reference to the `@`-fn, `:`-struct, `: |`-enum, enum
     variant, or `& \`lib\` @`-FFI decl. Resolves across files
     through `$ \`path\`` import edges (transitively indexed).
+  * **Find all references** and **rename**.
   * **Hover** — function signature, type name, or constant value
     snapshot for any IDENT under the cursor.
   * **Document outline** — `Ctrl-Shift-O` lists every top-level
@@ -102,7 +103,7 @@ replacement range ends at the document's actual UTF-16 EOF position.
    ```
 
 2. In VS Code / Windsurf: `Ctrl+Shift+P` → "Extensions: Install from
-   VSIX..." → pick the newly built `nurl-0.4.4.vsix`.
+   VSIX..." → pick the newly built `nurl-<version>.vsix`.
 
 ### Manual development install
 
@@ -126,29 +127,7 @@ Then run `npm install` inside that folder so the
 * **Compile errors point at the wrong location**: NURL diagnostics
   use 1-based line/column and prefix-notation, which the extension
   translates to LSP's 0-based positions. The caret position is the
-  one the compiler emits — see [`docs/LIMITATIONS.md`] → Grammar for why
-  prefix-arity errors sometimes report the wrong line.
+  one the compiler emits; an error in the number of operands can show at a
+  later line than the mistake ([`docs/LIMITATIONS.md`](../../docs/LIMITATIONS.md)).
 
-## Release Notes
-
-### 0.4.4
-
-* Server feature set documented to match reality: go-to-definition
-  (single + cross-file via `$ `path``), hover, document outline,
-  completion, workspace symbol search, folding ranges, and
-  `nurlfmt`-backed formatting are all live. Version bumped to
-  match the `nurl-lsp` server it pairs with. Recommended install
-  path is now the top-level `./install.sh`.
-
-### 0.3.0
-
-* Language Server client added. Live diagnostics from the NURL
-  compiler stream into the editor as you type.
-
-### 0.2.0
-
-Polished grammar, bug fixes.
-
-### 0.1.0
-
-Initial release with syntax highlighting.
+The extension's changes are in [`CHANGELOG.md`](CHANGELOG.md).

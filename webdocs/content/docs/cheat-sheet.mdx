@@ -10,7 +10,7 @@ Every rule of [`spec/grammar.ebnf`](https://github.com/nurl-lang/nurl/blob/main/
 
 | Rule | Form |
 |---|---|
-| `INT` | `-? DIGIT+` (the `-` glued to the digits) |
+| `INT` | `-? DIGIT+` (the `-` glued to the digits), `0x HEX+`, `0b BIT+` |
 | `FLOAT` | `-? DIGIT+ . DIGIT+` with an optional exponent `e±DIGIT+` |
 | `STR` | text between backticks; escapes `\n` `\t` `\r` `\\` |
 | `BOOL` | `T`, `F` |
@@ -19,6 +19,7 @@ Every rule of [`spec/grammar.ebnf`](https://github.com/nurl-lang/nurl/blob/main/
 ```nurl
 : i a 42
 : i b -7
+: i h 0xFF
 : f c 3.14
 : f d -2.5e10
 : s e `text\n`

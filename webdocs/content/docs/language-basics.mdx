@@ -17,7 +17,7 @@ Every expression is written **operator first, operands after**. Every operator t
 ( nurl_println_int b )
 ```
 
-Parentheses appear in three places only: around a function call, around a closure type, and around a generic type.
+Parentheses appear in four places only: around a function call, a closure type, a generic type, and the making of a trait object, `( dyn Trait value )`.
 
 ```nurl
 $ `stdlib/core/vec.nu`
@@ -39,14 +39,14 @@ There are no block comments.
 
 | Kind | Example |
 |---|---|
-| Integer | `42`, `-7` |
+| Integer | `42`, `-7`, `0xFF` (hexadecimal), `0b101` (binary) |
 | Float | `3.14`, `-2.5e10`, `1.5e-3` |
 | String | `` `hello\n` `` (between backticks) |
 | Boolean | `T`, `F` |
 
 A string literal understands four escapes: `\n`, `\t`, `\r` and `\\`. Any other `\X` stays as the two characters (so `\d` in a regular expression needs no doubling). A string cannot contain a backtick.
 
-A `-` written directly before a digit is part of a negative literal. A `-` followed by a space is binary minus: `- x 5` is `x - 5`, and `- 0 x` negates `x`. There are no hexadecimal literals and no digit separators.
+A `-` written directly before a digit is part of a negative literal. A `-` followed by a space is binary minus: `- x 5` is `x - 5`, and `- 0 x` negates `x`. A hexadecimal or binary literal takes no sign. There are no digit separators. A float literal needs a digit on both sides of its decimal point.
 
 ## Types
 
@@ -73,7 +73,7 @@ There are also sized integers (`i8` `i16` `i32` `i64` `u16` `u32` `u64`), a 32-b
 | `%Trait` | a trait object | [Structs, enums, and traits](./structs-enums-traits.mdx#dynamic-dispatch-trait-objects) |
 | `*T` | a raw pointer, used only in `unsafe` code | [Memory and ownership](./memory-and-ownership.mdx#what-is-released-by-hand) |
 
-There are no implicit conversions between types. A change of width or sign is an explicit cast with `#` (see [Casts and sizeof](#casts-and-sizeof)).
+An integer or a float changes its width without a cast at a binding, an assignment and an argument, and an integer its sign. A return and the two operands of an operator need an explicit cast with `#`, and so does every change between an integer and a float (see [Casts and sizeof](#casts-and-sizeof)).
 
 `s` and the standard library's `String` ([`stdlib/core/string.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/core/string.nu)) are different types. A `String` owns its bytes and knows its length; an `s` is a plain C string. Convert with `string_from` (`s` → `String`) and `string_data` (`String` → `s`).
 
@@ -156,11 +156,11 @@ A function declaration may start with one or more prefixes:
 
 | Prefix | Meaning |
 |---|---|
-| `pub` | public. A file that marks any declaration `pub` makes its unmarked functions and types private to the file ([spec §3.3](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33-pub-visibility-grammar-v20)) |
+| `pub` | public. A file that marks any declaration `pub` makes its unmarked functions and types private to the file ([spec §3.3](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33-pub-visibility)) |
 | `inline` | always inline this function at its call sites |
-| `simd` | compile the function for the baseline CPU and for x86-64-v3, and pick one at run time; `simd v4` adds an AVX-512 version ([spec §3.3b](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33b-simd-cpu-dispatch-grammar-v26)) |
-| `unsafe` | the body may use raw pointers, pointer casts and foreign functions; callers need no marking ([spec §3.3d](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33d-unsafe--the-raw-memory-boundary-grammar-v28)) |
-| `raw` | like `unsafe`, but the function relies on its caller for what makes it sound, so only an `unsafe` or `raw` function may call it ([spec §3.3e](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33e-raw--a-contract-the-caller-keeps-grammar-v29)) |
+| `simd` | compile the function for the baseline CPU and for x86-64-v3, and pick one at run time; `simd v4` adds an AVX-512 version ([spec §3.3b](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33b-simd-cpu-dispatch)) |
+| `unsafe` | the body may use raw pointers, pointer casts and foreign functions; callers need no marking ([spec §3.3d](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33d-unsafe--the-raw-memory-boundary)) |
+| `raw` | like `unsafe`, but the function relies on its caller for what makes it sound, so only an `unsafe` or `raw` function may call it ([spec §3.3e](https://github.com/nurl-lang/nurl/blob/main/docs/spec.md#33e-raw--a-contract-the-caller-keeps)) |
 
 A function whose name starts with `__` is private to its file: two files may each define `__helper` without a clash.
 
