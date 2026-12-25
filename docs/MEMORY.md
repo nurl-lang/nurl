@@ -989,8 +989,9 @@ caller's views into that element's buffer, as the same push written in
 place does; its handles of the elements stay.
 
 How deep the buffer lies does not matter: a call that grows `. . . . r b a z
-s`, or `. ( vec_at . . r in rows 0 ) name`, ends the views of that String, and
-leaves the ones beside it.
+s`, or `. ( vec_at . . r in rows 0 ) name`, ends the views of that String.
+A view of a String beside it stays, down to five steps into the argument.
+Further down the two are not told apart, and both end.
 
 A function whose body uses raw memory is not followed statement by
 statement. What it does to a parameter is taken for all of the buffers in

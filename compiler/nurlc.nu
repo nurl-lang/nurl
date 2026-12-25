@@ -530,6 +530,7 @@ $ `stdlib/std/source.nu`
 : i EE_CAP 2  // `^3`: a closure's capture
 : i EE_FN 4  // `^f`: the closure's body
 : i EE_STAR 0  // element 0 is `*`
+: i BUFS_MAX 256  // the buffers of a raw function's parameter are told apart up to this many (eng_buffers)
 : i PATH_MAX 5  // a loan's place is followed this deep and no further
 : i KP_OF -2  // kills_paths: the loan's type is its place's (kp_ty)
 : i KP_ANY -3  // kills_paths: the loan's type is not known, and may be any (a deep tail's: deep_ty)
@@ -33810,8 +33811,10 @@ unsafe @ eng_byte s w i k → i {
 // The buffers a value of type `t` holds in itself, each by the path of its
 // owner below `p`, onto `out`: a Vec's, a String's, a Box's, a handle's
 // payload, in a field, an option, a variant, however deep. Not one inside an
-// element of another. An enum that holds itself (`Node Tree Tree`) has no end:
-// where a type comes again, the place itself stands for all it holds. `rt`:
+// element of another. An enum that holds itself (`Node Tree Tree`) has no end,
+// and enums of enums have a buffer for each way through them: where a type
+// comes again, and from the BUFS_MAX'th buffer on, the place itself stands for
+// all it holds. `rt`:
 // the type `p` starts at, parameter `k`'s; of its buffers, those the function
 // names (`pf`, __pfield_named).
 @ eng_buffers i rt i t i p s pf i k i out → v {
@@ -33819,6 +33822,7 @@ unsafe @ eng_byte s w i k → i {
     ? && != p 0 ! ( __pfield_named pf k p ) { ^ } {}
     // (…nor an Arc's payload, which nothing changes: it is frozen)
     ? ( et_owns_block t ) { ? ! ( et_flag t ETF_ARC ) { ( wv_push out p ) } {} ^ } {}
+    ? >= ( wv_len out ) BUFS_MAX { ( wv_push out p ) ^ } {}
     : i kind ( et_kind t )
     ? | == kind EK_OPT == kind EK_RES {
         ( eng_buffers rt ( et_at t ET_E1 ) ( ep_child p ( ee_pay g_etn_T 0 ) ) pf k out )

@@ -71,7 +71,8 @@ def derive(prog, fn, ws):
         return not mine or any(all(a == b for a, b in zip(w, p)) for w in mine)
 
     shared = getattr(prog, "shared", ())
-    held = {k: [p for p in T.buffers(pty[k]) if names(k, p)] for k in range(n)}
+    held = {k: T.buffers(pty[k], lambda p, k=k: names(k, p))
+            for k in set(reallocs) | set(mutates) | set(_idx(ws, "ireallocs", n))}
     is_shared = lambda k, p: T.at(pty[k], p)[1:2] and T.at(pty[k], p)[0] == "named" and T.at(pty[k], p)[1] in shared
     owners = lambda k: {()} | {p for p in held[k] if p and not is_shared(k, p) and T.owns_block(T.at(pty[k], p))}
     effects = {(k, p, "realloc") for k in reallocs for p in owners(k)}

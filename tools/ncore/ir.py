@@ -27,6 +27,10 @@ class ParseError(Exception):
     """nurlc's core IR not in the form fromnurlc.py reads."""
 
 
+# The buffers of a raw function's parameter are told apart up to this many
+# (Types.buffers; nurlc's BUFS_MAX).
+BUFS_MAX = 256
+
 SCALARS = {"i", "u", "f", "b", "i8", "i16", "i32", "u16", "u32", "u64", "f32",
            "u8", "v"}
 
@@ -429,33 +433,46 @@ class Types:
                 ty, _ = self.field(ty, p)
         return ty
 
-    def buffers(self, ty, path=(), seen=()):
+    def buffers(self, ty, named):
         """The buffers a value of this type holds in itself, each by the path
         of its owner: a Vec's, a String's, a Box's, a handle's payload, in a
         field, an option, a variant, however deep. Not one inside an element
-        of another. An enum that holds itself has no end: where a type comes
-        again, the place itself stands for all it holds. Nor an Arc's
-        payload, which nothing changes: it is frozen. nurlc's eng_buffers."""
-        if ty is None or self.is_scalar(ty):
-            return []
-        if self.owns_block(ty):
-            return [] if ty[0] == "named" and ty[1] in getattr(self.prog, "arcs", ()) else [path]
-        if ty[0] in ("opt", "res", "named"):
+        of another; nor an Arc's payload, which nothing changes: it is
+        frozen. Of those, the ones `named(path)`. An enum that holds itself
+        has no end, and enums of enums have a buffer for each way through
+        them: where a type comes again, and from the BUFS_MAX'th buffer on,
+        the place itself stands for all it holds. nurlc's eng_buffers."""
+        out = []
+        arcs = getattr(self.prog, "arcs", ())
+
+        def walk(ty, path, seen):
+            if ty is None or self.is_scalar(ty) or (path and not named(path)):
+                return
+            if self.owns_block(ty):
+                if not (ty[0] == "named" and ty[1] in arcs):
+                    out.append(path)
+                return
+            if len(out) >= BUFS_MAX:
+                out.append(path)
+                return
+            if ty[0] not in ("opt", "res", "named"):
+                return
             if ty[0] == "named":
                 if ty in seen:
-                    return [path]
+                    out.append(path)
+                    return
                 seen = seen + (ty,)
-            out = []
-            if ty[0] == "named" and ty[1] in self.prog.structs:
-                for fty, fname in self.prog.structs[ty[1]]:
-                    out += self.buffers(norm(fty), path + (fname,), seen)
-                return out
+                if ty[1] in self.prog.structs:
+                    for fty, fname in self.prog.structs[ty[1]]:
+                        walk(norm(fty), path + (fname,), seen)
+                    return
             # (an option's `F` holds nothing)
             for v, tys in (self.variants(ty) or [])[:1 if ty[0] == "opt" else None]:
                 for i, pt in enumerate(tys):
-                    out += self.buffers(pt, path + (f"#{v}{i}",), seen)
-            return out
-        return []
+                    walk(pt, path + (f"#{v}{i}",), seen)
+
+        walk(ty, (), ())
+        return out
 
     def owns_block(self, ty):
         """Does a value of this type own the block its `*` names? nurlc's
