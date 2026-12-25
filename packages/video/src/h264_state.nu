@@ -20,6 +20,7 @@ $ `stdlib/core/slice.nu`
 : i H4_QUARTERS 128  // none of its quarters moves in parts
 // quarter q follows from others'
 : i H4_DIRECT8 256  // << q
+: i H4_FIELD 4096  // in a frame of pairs: every second row of its pair
 
 // How a macroblock moves, for the pictures that come after it as well: 40
 // words. Its sixteen blocks' vectors for each of the two lists, x in the low
@@ -31,7 +32,8 @@ $ `stdlib/core/slice.nu`
 
 : H4Mbs {
     i w
-    i h
+    i h  // so many rows at most
+    i tall  // rows of macroblocks decoded together, at most: 2 for pairs
     ( Vec i32 ) slice  // the slice it belongs to, -1 before it is decoded
     ( Vec i32 ) kind
     ( Vec u ) qp
@@ -39,8 +41,8 @@ $ `stdlib/core/slice.nu`
     ( Vec i32 ) coded  // a bit for each of its sixteen blocks that has coefficients
     ( Vec u ) chroma_mode
     // Of the row at hand, in the second half, and the one above it, in the
-    // first: nothing asks for them later, and a whole picture of them would
-    // go through the caches for nothing.
+    // first (or rows of pairs): nothing asks for them later, and a whole
+    // picture of them would go through the caches for nothing.
     ( Vec u ) count  // 24 a macroblock: coefficients of each block, Y, then Cb and Cr
     ( Vec u ) mode  // 16 a macroblock: directions of intra prediction
     ( Vec u ) mvd  // 64 a macroblock: sizes of the vector differences, x and y, both lists
@@ -73,17 +75,19 @@ $ `stdlib/core/slice.nu`
     ^ v
 }
 
-@ _h4_mbs i w i h → H4Mbs {
+@ _h4_mbs i w i h i tall → H4Mbs {
     : i n * w h
+    : i side * w tall
     ^ @ H4Mbs {
-        w h ( __hs_minus n ) ( vec_zeroed [i32] n ) ( vec_zeroed [u] n ) ( vec_zeroed [i32] n ) ( vec_zeroed [i32] n )
-        ( vec_zeroed [u] n ) ( vec_zeroed [u] * 48 w ) ( vec_zeroed [u] * 32 w ) ( vec_zeroed [u] * 128 w )
+        w h tall ( __hs_minus n ) ( vec_zeroed [i32] n ) ( vec_zeroed [u] n ) ( vec_zeroed [i32] n ) ( vec_zeroed [i32] n )
+        ( vec_zeroed [u] n ) ( vec_zeroed [u] * 48 side ) ( vec_zeroed [u] * 32 side ) ( vec_zeroed [u] * 128 side )
     }
 }
 
-// The row at hand is done and becomes the one above.
-@ _h4_mbs_next_row H4Mbs m → v {
-    : i w . m w
+// The row at hand is done and becomes the one above; `tall` as above, of this
+// picture.
+@ _h4_mbs_next_row H4Mbs m i tall → v {
+    : i w * . m w tall
     ( slice_move [u] ( slice_from_vec [u] . m count ) * 24 w 0 * 24 w )
     ( slice_move [u] ( slice_from_vec [u] . m mode ) * 16 w 0 * 16 w )
     ( slice_move [u] ( slice_from_vec [u] . m mvd ) * 64 w 0 * 64 w )

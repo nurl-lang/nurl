@@ -75,7 +75,7 @@ $ `decode.nu`
                                 . p pts . p dur . . self info tb
                                 . . self info rotation . . self info mirror
                                 . . self info sar_num . . self info sar_den
-                                ( __mj_colour . . self info colour ) T . p hidden == got 2
+                                ( __mj_colour . . self info colour ) 0 T . p hidden == got 2
                             } }
                         ? == got 2 { ^ @ !v VideoErr { F ( vid_err_damaged `a JPEG picture is cut short` ) } } {}
                         ^ @ !v VideoErr { T 0 }
@@ -84,6 +84,7 @@ $ `decode.nu`
             }
         }
     }
+    @ vid_decode_part VidMjpeg self → i { ^ 0 }
     @ vid_decode_next inout VidMjpeg self → !?VidFrame VideoErr {
         : ?VidFrame f . self ready
         = . self ready @ ?VidFrame { F }
@@ -91,7 +92,7 @@ $ `decode.nu`
     }
     @ vid_decode_drain inout VidMjpeg self → v {}
     @ vid_decode_reset inout VidMjpeg self b keep → v { ? ! keep { = . self ready @ ?VidFrame { F } } {} }
-    @ vid_decode_begins VidMjpeg self ( Slice u ) data → b { ^ T }
+    @ vid_decode_begins VidMjpeg self ( Slice u ) data ( Slice u ) next → i { ^ 1 }
     @ vid_decode_spare VidMjpeg self ( Slice u ) data → b { ^ T }
 }
 

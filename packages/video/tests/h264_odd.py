@@ -87,12 +87,13 @@ def raw(blocks, number, idr, level):
     return b.unit(3, 1 if idr is None else 5)
 
 
-def file(packets, w, h, sets, **more):
+def file(packets, w, h, sets, keys=None, **more):
     """`packets`: lists of units. `sets`: (sequence, picture set, how many
-    packets were coded with them), one after the other."""
+    packets were coded with them), one after the other. `keys`: other key
+    packets than those that clear all before them."""
     size = lambda s: struct.pack(">H", len(s)) + s
     return mp4([b"".join(struct.pack(">I", len(u)) + u for u in p) for p in packets],
-               [k for k, p in enumerate(packets) if any(u[0] & 31 == 5 for u in p)], w, h,
+               keys or [k for k, p in enumerate(packets) if any(u[0] & 31 == 5 for u in p)], w, h,
                [(entry(b"avc1", w, h, box(b"avcC", b"\1" + s[1:4] + b"\xff\xe1" + size(s) + b"\1" + size(p))), many) for s, p, many in sets],
                **more)
 
@@ -163,7 +164,51 @@ def main():
     check("a new picture set in the stream", file(packets, 64, 64, [(s, a, 20)]),
           [(1, "frames"), (1, "seek", 3), (1, "seek", 12, 3)], 5, 60,
           lambda got: "" if [frames(x) for x in got] == [joined, joined[3:], joined[3:]] else "frames differ")
+
+    # Interlaced frames whose two fields share a packet, as the format wants
+    # it, or have one each, as some programs write them. Every frame is found
+    # by its time and by the time of its second field.
+    from h264_fields import Stream
+    for seed in (3, 4, 6, 142, 150):
+        s = Stream(seed)
+        if seed < 100:
+            s.scenes(4, 6)
+        else:
+            s.write(24)  # with B pictures, and one key picture
+        w, h, plain = 16 * s.w, 16 * s.h, {}
+        order = sorted(range(len(s.frames)), key=lambda k: s.shown[k])
+        for name, frame in (("together", [[(f[0][0], sum((u for _, u in f), []))] for f in s.frames]), ("apart", s.frames)):
+            each = [u for f in frame for _, u in f]
+            # Of each packet, when it is shown; and of the frames, in the
+            # order they are shown, when they and their last parts are.
+            wide = 1 + (name == "apart")
+            at = [wide * s.shown[k] + j for k, f in enumerate(frame) for j in range(len(f))]
+            wait = max(k - t for k, t in enumerate(at))
+            times = [wide * s.shown[k] + wait for k in order]
+            last = [t + len(frame[k]) - 1 for t, k in zip(times, order)]
+            keys = [k for k, (kind, u) in enumerate(p for f in frame for p in f) if kind == 2 and (seed < 100 or k == 0)]
+            many = len(times)
+            all_ = range(many)
+            asks = [((1, "frames"), all_), ((4, "frames"), all_), ((1, "at", *times), all_), ((2, "at", *last), all_)]
+            asks += [((1, "at", last[k]), [k]) for k in (5, 6, 7, 12, many - 1)]
+
+            def right(got):
+                tick = lambda lines: [(times.index(int(x[0])), *x[1:]) for x in frames(lines)]
+                plain[name] = tick(got[0])
+                if len(got[0]) != many + 1 or [x[1:] for x in plain[name]] != [x[1:] for x in plain["together"]]:
+                    return "%d frames, or not the same" % len(plain[name])
+                for (ask, these), x in zip(asks, got):
+                    if tick(x) != [plain[name][k] for k in these]:
+                        return "%s: %s" % (" ".join(map(str, ask)), tick(x))
+                return ""
+            if seed < 100:
+                # …and the first one that begins in each of ten parts of the time
+                part = lambda k: (len(each) * k + 9) // 10
+                asks.append(((3, "spread", 10), [next(n for n, t in enumerate(times) if t >= part(k)) for k in range(10) if any(part(k) <= t < part(k + 1) for t in times)]))
+            check("two fields %s %d" % (name, seed), file(each, w, h, [(s.units[0], s.units[1], len(each))], keys, late=[t + wait - k for k, t in enumerate(at)]),
+                  [a for a, _ in asks], 5, 60, right)
     return check.bad != 0
 
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

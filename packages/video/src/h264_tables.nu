@@ -21,29 +21,52 @@ $ `h264_deblock.nu`
     // …of an 8 × 8 block; from 64 on the four parts variable-length codes cut
     // it into
     ( Vec i ) scan8
+    // the three of a field's blocks, whose rows lie twice as far apart
+    ( Vec i ) field_places8
+    ( Vec i ) field_scan4
+    ( Vec i ) field_scan8
     ( Vec i ) edges
     ( Vec i ) chroma_qps
     ( Vec i32 ) plain  // factors that change nothing, for first coefficients
     ( Vec i ) cbps  // coded_block_pattern by code: 48 intra, 48 inter, and the 16 of each without chroma
 }
 
-@ _h4_tables → H4Tables {
-    : ( Vec i ) z4 ( _h4_zigzag4 )
-    : ( Vec i ) z8 ( _h4_zigzag8 )
+// scan4 as said above, for the order `z4` of a block's places, in rows.
+@ __ht_scan4 ( Vec i ) z4 → ( Vec i ) {
     : ( Vec i ) scan4 ( vec_new [i] )
     ~ p z4 { ( vec_push [i] scan4 + * 4 & p 3 >> p 2 ) }
     ( vec_extend [i] scan4 z4 )
     : ~ i k 1
     ~ < k 16 { ( vec_push [i] scan4 ( vec_at [i] scan4 k ) ) = k + k 1 }
     ( vec_push [i] scan4 0 ) ( vec_push [i] scan4 1 ) ( vec_push [i] scan4 2 ) ( vec_push [i] scan4 3 )
+    ^ scan4
+}
+
+@ __ht_scan8 ( Vec i ) z8 → ( Vec i ) {
     : ( Vec i ) scan8 ( vec_new [i] )
     ~ p z8 { ( vec_push [i] scan8 + * 8 & p 7 >> p 3 ) }
-    = k 0
+    : ~ i k 0
     ~ < k 64 { ( vec_push [i] scan8 ( vec_at [i] scan8 + * 4 & k 15 >> k 4 ) ) = k + k 1 }
+    ^ scan8
+}
+
+// The field scans of tables 8-13 and 8-14, in rows.
+@ __ht_field4 → ( Vec i ) { ^ ( _h4_ints 16 [i | 0 4 1 8 12 5 9 13 2 6 10 14 3 7 11 15] ) }
+
+@ __ht_field8 → ( Vec i ) {
+    ^ ( _h4_ints 64 [i |
+    0 8 16 1 9 24 32 17 2 25 40 48 56 33 10 3 18 41 49 57 26 11 4 19 34 42 50 58 27 12 5 20
+    35 43 51 59 28 13 6 21 36 44 52 60 29 14 22 37 45 53 61 30 7 15 38 46 54 62 23 31 39 47 55 63] )
+}
+
+@ _h4_tables → H4Tables {
     : ( Vec i32 ) plain ( vec_with_cap [i32] 64 )
     ~ < ( vec_len [i32] plain ) 64 { ( vec_push [i32] plain # i32 16 ) }
     ^ @ H4Tables {
-        ( _h4_vlc ) ( _h4_cabac_tables ) ( _h4_cabac_starts ) ( _h4_places8 ) scan4 scan8 ( _h4_edge_tables ) ( _h4_chroma_qps ) plain
+        ( _h4_vlc ) ( _h4_cabac_tables ) ( _h4_cabac_starts ) ( _h4_places8 F )
+        ( __ht_scan4 ( _h4_zigzag4 ) ) ( __ht_scan8 ( _h4_zigzag8 ) )
+        ( _h4_places8 T ) ( __ht_scan4 ( __ht_field4 ) ) ( __ht_scan8 ( __ht_field8 ) )
+        ( _h4_edge_tables ) ( _h4_chroma_qps ) plain
         // Table 9-4
         ( _h4_ints 128 [i |
         47 31 15 0 23 27 29 30 7 11 13 14 39 43 45 46 16 3 5 10 12 19 21 26 28 35 37 42 44 1 2 4 8 17 18 20 24 6 9 22 25 32 33 34 36 40 38 41

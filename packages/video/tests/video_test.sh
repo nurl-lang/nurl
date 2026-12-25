@@ -220,6 +220,12 @@ if [ -n "$PY" ] && command -v ffmpeg >/dev/null 2>&1; then
         bad "H.264 streams"; tail -5 "$WORK/matrix.txt" | cut -c1-600
         [ -n "${VIDEO_FUZZ_KEEP:-}" ] && cp "$WORK"/h264_*.264 "$VIDEO_FUZZ_KEEP"/
     fi
+    if (cd "$WORK" && "$PY" "$HERE/tests/h264_fields.py" ./h264_conf "${VIDEO_STREAMS:-40}" "${VIDEO_FUZZ_SEED:-1}") > "$WORK/fields.txt"; then
+        ok "$(tail -1 "$WORK/fields.txt")"
+    else
+        bad "interlaced H.264 streams"; tail -5 "$WORK/fields.txt" | cut -c1-600
+        [ -n "${VIDEO_FUZZ_KEEP:-}" ] && cp "$WORK"/h264_fields_*.264 "$VIDEO_FUZZ_KEEP"/
+    fi
 else skip "needs python and ffmpeg"; fi
 if [ -n "$PY" ]; then
     if "$PY" tests/h264_odd.py "$WORK/dump" "$WORK" > "$WORK/odd.txt" 2>&1; then

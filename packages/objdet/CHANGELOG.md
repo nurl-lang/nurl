@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.2] — 2026-12-25
+
+### Changed
+
+- Requires video 0.8, which also decodes interlaced H.264, as camcorders and television have it.
+
 ## [0.5.1] — 2026-12-25
 
 ### Changed

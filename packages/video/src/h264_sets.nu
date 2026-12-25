@@ -32,6 +32,7 @@ $ `h264_bits.nu`
     i mb_w
     i mb_h
     b frames_only  // frame_mbs_only_flag
+    b pairs  // mb_adaptive_frame_field_flag
     b direct8  // direct_8x8_inference_flag
     i crop_x  // the visible picture inside the coded one, in samples
     i crop_y
@@ -248,7 +249,7 @@ $ `h264_bits.nu`
     : i id ( _h4_ue b )
     ? > id 31 { ^ ( __hs_no `an H.264 sequence header is damaged` ) } {}
     : ~ H4Sps s @ H4Sps {
-        id profile level != 0 & sets 16 1 4 0 4 F 0 0 ( vec_new [i] ) 0 F 0 0 T T 0 0 0 0 1 1
+        id profile level != 0 & sets 16 1 4 0 4 F 0 0 ( vec_new [i] ) 0 F 0 0 T F T 0 0 0 0 1 1
         ( vid_colour_unknown ) -1 -1 ( __hs_flat ) T
     }
     : b high | | == profile 100 == profile 110 | | == profile 122 == profile 244 | | == profile 44 == profile 118 | == profile 128 == profile 83
@@ -295,17 +296,15 @@ $ `h264_bits.nu`
     : i units + 1 ( _h4_ue b )
     ? | > w 4096 > units 4096 { ^ @ !H4Sps VideoErr { F ( vid_err_limit `the H.264 picture is too large` ) } } {}
     = . s frames_only ( _h4_flag b )
-    ? ! . s frames_only {
-        // mb_adaptive_frame_field_flag
-        ? ( _h4_flag b ) { ^ ( __hs_not_here `interlaced H.264 is not decoded here` ) } {}
-    } {}
+    ? ! . s frames_only { = . s pairs ( _h4_flag b ) } {}
     : i h ? . s frames_only units * units 2
     ? | ! ( vid_size_ok * w 16 * h 16 ) > * w h H4_MAX_BLOCKS { ^ @ !H4Sps VideoErr { F ( vid_err_limit `the H.264 picture is too large` ) } } {}
     // so a few bytes cannot ask for more memory than any real video needs
     ? > * * w h . s refs H4_MAX_HELD { ^ @ !H4Sps VideoErr { F ( vid_err_limit `the H.264 stream asks for more pictures than any level allows` ) } } {}
     = . s mb_w w
     = . s mb_h h
-    = . s direct8 ( _h4_flag b )
+    // it has to be set where there are fields
+    = . s direct8 | ( _h4_flag b ) ! . s frames_only
     = . s width * w 16
     = . s height * h 16
     ? ( _h4_flag b ) {

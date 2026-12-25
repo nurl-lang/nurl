@@ -53,6 +53,14 @@ for n in "$@"; do
             # start codes, and a container that knows no times
             make "$n" 98x66 10 1.6 -an -c:v libx264 -profile:v high -qp 33 \
                 -x264-params cabac=0:ref=2:bframes=3:8x8dct=1:partitions=all:keyint=7:deblock=2,-1 ;;
+        h264_pairs.mp4)
+            # interlaced, its macroblocks in pairs
+            ffmpeg -nostdin -loglevel error -y -bitexact -f lavfi -i "testsrc2=s=98x68:r=20:d=2.4" \
+                -vf interlace=lowpass=0:scan=bff -an -c:v libx264 -profile:v high -qp 32 \
+                -x264-params bff=1:ref=3:bframes=3:b-pyramid=normal:direct=temporal:8x8dct=1:partitions=all:subme=8:keyint=10:slices=2:threads=1 "data/$n" ;;
+        h264_fields.mp4)
+            # interlaced in every way there is, written by hand
+            python3 h264_fields.py write "data/$n" 150 ;;
         h264_cost.mp4)
             # larger, and with noise in it, for cost_gate.sh
             ffmpeg -nostdin -loglevel error -y -bitexact \

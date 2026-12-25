@@ -28,10 +28,11 @@ def entry(kind, w, h, *more):
     return box(kind, struct.pack(">6xH16xHHII4xH32xHh", 1, w, h, 72 << 16, 72 << 16, 1, 24, -1), *more)
 
 
-def mp4(data, keys, w, h, entries, tick=1, scale=25):
+def mp4(data, keys, w, h, entries, tick=1, scale=25, late=None):
     """`data`: the packets, `keys` which of them are, counted from 0.
     `entries`: sample descriptions, each with how many packets are coded as it
-    says, one after the other."""
+    says, one after the other. `late`: how long after it is decoded each is
+    shown."""
     n, last = len(data), 4294967295
     runs, starts, k = [], [], 0
     for e, many in entries:
@@ -46,6 +47,7 @@ def mp4(data, keys, w, h, entries, tick=1, scale=25):
             b"stbl",
             full(b"stsd", 0, struct.pack(">I", len(entries)), *(e for e, _ in entries)),
             full(b"stts", 0, struct.pack(">III", 1, n, tick)),
+            *([full(b"ctts", 0, struct.pack(">I", n), *(struct.pack(">II", 1, x) for x in late))] if late else []),
             full(b"stss", 0, struct.pack(">%dI" % (len(keys) + 1), len(keys), *(k + 1 for k in keys))),
             full(b"stsc", 0, struct.pack(">I", len(runs)), *runs),
             full(b"stsz", 0, struct.pack(">%dI" % (n + 2), 0, n, *map(len, data))),

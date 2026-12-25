@@ -317,25 +317,27 @@ simd @ _h4_intra16 i mode ( Slice u ) p i at i stride b left b top b corner → 
     ^ T
 }
 
-// One chroma component, 8 × 8. Its mean is taken for each quarter of it.
-simd @ _h4_intra_chroma i mode ( Slice u ) p i at i stride b left b top b corner → b {
-    ? == mode 1 { ? ! left { ^ F } {} ( __hn_across p at stride 8 ) ^ T } {}
+// One chroma component, 8 × 8. Its mean is taken for each quarter of it. What
+// is to the left may be there for one half only: `left` for the upper one,
+// `low` for the lower one.
+simd @ _h4_intra_chroma i mode ( Slice u ) p i at i stride b left b low b top b corner → b {
+    ? == mode 1 { ? ! & left low { ^ F } {} ( __hn_across p at stride 8 ) ^ T } {}
     ? == mode 2 { ? ! top { ^ F } {} ( __hn_down p at stride 8 ) ^ T } {}
     ? == mode 3 {
-        ? ! & & left top corner { ^ F } {}
+        ? ! & & & left low top corner { ^ F } {}
         ( __hn_plane p at stride 8 )
         ^ T
     } {}
     : i a0 ? top ( __hn_above p at stride 4 ) 0
     : i a1 ? top ( __hn_above p + at 4 stride 4 ) 0
     : i b0 ? left ( __hn_beside p at stride 4 ) 0
-    : i b1 ? left ( __hn_beside p + at * 4 stride stride 4 ) 0
+    : i b1 ? low ( __hn_beside p + at * 4 stride stride 4 ) 0
     : i one ? & left top >> + + a0 b0 4 3 ? top >> + a0 2 2 ? left >> + b0 2 2 128
     // the quarter at the top right prefers what is above it, the one at the
     // bottom left what is beside it
     : i two ? top >> + a1 2 2 ? left >> + b0 2 2 128
-    : i three ? left >> + b1 2 2 ? top >> + a0 2 2 128
-    : i four ? & left top >> + + a1 b1 4 3 ? top >> + a1 2 2 ? left >> + b1 2 2 128
+    : i three ? low >> + b1 2 2 ? top >> + a0 2 2 128
+    : i four ? & low top >> + + a1 b1 4 3 ? top >> + a1 2 2 ? low >> + b1 2 2 128
     ( __hn_same p at stride 8 4 ( nurl_v128_unpacklo32 ( nurl_v128_bcast8 one ) ( nurl_v128_bcast8 two ) ) )
     ( __hn_same p + at * 4 stride stride 8 4 ( nurl_v128_unpacklo32 ( nurl_v128_bcast8 three ) ( nurl_v128_bcast8 four ) ) )
     ^ T

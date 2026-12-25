@@ -15,11 +15,13 @@ $ `h264_sets.nu`
 : i H4_I 2
 
 : H4Slice {
-    i first  // the address of its first macroblock
+    i first  // the address of its first macroblock, in the order they are decoded in
     i kind  // H4_P, H4_B or H4_I
     i pps
     i ref_idc  // 0: nothing refers to this picture
     b idr
+    i field  // 0: of a frame; 1 of a picture that is a top field alone, 2 a bottom one
+    b pairs  // of a frame whose macroblocks come in pairs, each of them two rows or two fields
     i idr_id
     i frame_num
     i poc_lsb
@@ -122,6 +124,9 @@ $ `h264_sets.nu`
     ^ F
 }
 
+// How many macroblocks the picture of slice `h` has.
+@ _h4_slice_room H4Slice h H4Sps s → i { ^ / * . s mb_w . s mb_h ? == . h field 0 1 2 }
+
 // Which picture set a slice uses: its header cannot be read further without
 // it.
 @ _h4_slice_pps H4Bits from → i {
@@ -136,25 +141,27 @@ $ `h264_sets.nu`
     : i first ( _h4_ue b )
     : i said ( _h4_ue b )
     : i pps ( _h4_ue b )
-    ? | >= first * . s mb_w . s mb_h > said 9 { ^ ( __hl_bad ) } {}
+    ? > said 9 { ^ ( __hl_bad ) } {}
     : i kind % said 5
     ? > kind H4_I { ^ @ !H4Slice VideoErr { F ( vid_err_unsupported `H.264 with switching slices (SP, SI) is not decoded here` ) } } {}
     : ~ H4Slice h @ H4Slice {
-        first kind pps ref_idc idr 0 ( _h4_u b . s frame_num_bits ) 0 0 0 0 0 F
+        first kind pps ref_idc idr 0 F 0 ( _h4_u b . s frame_num_bits ) 0 0 0 0 0 F
         . p refs0 . p refs1 ( vec_new [i] ) ( vec_new [i] )
         ( vec_new [i32] ) 0 0 ( vec_new [i] ) T F 0 0 0 0 0 0
     }
     ? ! . s frames_only {
-        ? ( _h4_flag b ) { ^ @ !H4Slice VideoErr { F ( vid_err_unsupported `interlaced H.264 is not decoded here` ) } } {}
+        ? ( _h4_flag b ) { = . h field ? ( _h4_flag b ) 2 1 } { = . h pairs . s pairs }
     } {}
+    ? . h pairs { = . h first * 2 first } {}
+    ? >= . h first ( _h4_slice_room h s ) { ^ ( __hl_bad ) } {}
     ? idr { = . h idr_id ( _h4_ue b ) } {}
     ? == . s poc_type 0 {
         = . h poc_lsb ( _h4_u b . s poc_bits )
-        ? . p bottom_poc { = . h delta_bottom ( _h4_se b ) } {}
+        ? & . p bottom_poc == . h field 0 { = . h delta_bottom ( _h4_se b ) } {}
     } {}
     ? & == . s poc_type 1 ! . s delta_always_zero {
         = . h delta0 ( _h4_se b )
-        ? . p bottom_poc { = . h delta1 ( _h4_se b ) } {}
+        ? & . p bottom_poc == . h field 0 { = . h delta1 ( _h4_se b ) } {}
     } {}
     ? . p redundant { = . h redundant ( _h4_ue b ) } {}
     ? == kind H4_B { = . h spatial ( _h4_flag b ) } {}
@@ -163,8 +170,9 @@ $ `h264_sets.nu`
             = . h refs0 + 1 ( _h4_ue b )
             ? == kind H4_B { = . h refs1 + 1 ( _h4_ue b ) } {}
         } {}
-        // 32 is for fields
-        ? | > . h refs0 16 > . h refs1 16 { ^ ( __hl_bad ) } {}
+        // a field may refer to twice as many
+        : i most ? == . h field 0 16 32
+        ? | > . h refs0 most > . h refs1 most { ^ ( __hl_bad ) } {}
         ? ! ( __hl_order b . h order0 ) { ^ ( __hl_bad ) } {}
         ? == kind H4_B { ? ! ( __hl_order b . h order1 ) { ^ ( __hl_bad ) } {} } {}
     } {}

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.0] — 2026-12-25
+
+Requires NURL 0.106.0.
+
+### Added
+
+- Interlaced H.264: pictures of one field, frames of macroblock pairs (MBAFF), and both in one stream, bit-exact with the 73 interlaced ones of the ITU's conformance streams. A frame holds both fields, woven together.
+- `fields` of a `VidFrame`: whether it is one picture or two fields, and which of them comes first.
+- A file that keeps the two fields of a frame in packets of their own, as some programs copy recordings, gives whole frames, and is sought by either field's time.
+
+### Changed
+
+- For those who write a decoder: `VidDecoder` has `vid_decode_part`, which says of the packet fed last whether it was half a frame, and `vid_decode_begins` may ask for the packet behind the one it is asked about.
+
 ## [0.7.0] — 2026-12-25
 
 Requires NURL 0.106.0 (vectors of 8- and 16-bit lanes in `stdlib/core/slice.nu`).
