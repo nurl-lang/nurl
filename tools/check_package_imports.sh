@@ -10,7 +10,9 @@
 #      declared in that package's [dependencies];
 #   3. every other import of a packaged source (not `stdlib/…`, `deps/…`
 #      or `packages/…`) names a file that exists relative to the
-#      IMPORTING file.
+#      IMPORTING file;
+#   4. what a package requires of another one accepts the version that one
+#      has in this tree.
 #
 #  Inside this repo every build runs from the repo root, so
 #  `$ \`packages/torchpt/src/pickle.nu\`` resolves and every test
@@ -46,6 +48,13 @@
 #  packaged source (src/** and the package root's *.nu), the same import
 #  shape (a `$` that starts the line — a header comment documenting
 #  `$ \`deps/http/src/http.nu\`` is not an import).
+#
+#  Rule 4 is the publish gate's too (`nurlpkg publish` refuses "requires
+#  '^0.7.9' but the local copy is 0.8.1"). Every build here takes the
+#  dependency from the tree, whatever the requirement says, so a new 0.x
+#  of a library leaves the packages behind that still ask for the old one:
+#  they are tested with one version and would install with another. image
+#  0.8.0 left nurllama so, and yoloe 0.9.0 yoloe-demo.
 #
 #  Run from the repo root:  ./tools/check_package_imports.sh
 # ============================================================
@@ -115,17 +124,61 @@ def packaged(path):
     return len(rest) == 1 or (len(rest) > 1 and rest[0] == 'src')
 
 
+def read_manifest(manifest):
+    try:
+        with manifest.open('rb') as source:
+            return tomllib.load(source)
+    except FileNotFoundError:
+        raise
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        fail(f'cannot read {manifest}: {error}')
+
+
 def declared_dependencies(package, cache):
     if package not in cache:
-        manifest = packages / package / 'nurl.toml'
         try:
-            with manifest.open('rb') as source:
-                cache[package] = set(tomllib.load(source).get('dependencies', {}))
+            cache[package] = set(read_manifest(packages / package / 'nurl.toml').get('dependencies', {}))
         except FileNotFoundError:
             cache[package] = None  # not a package: nothing is published from it
-        except (OSError, tomllib.TOMLDecodeError) as error:
-            fail(f'cannot read {manifest}: {error}')
     return cache[package]
+
+
+def numbers(text):
+    if not re.fullmatch(r'\d+(\.\d+){0,2}', text):
+        return None
+    return tuple(int(part) for part in text.split('.'))
+
+
+def accepts(requirement, version):
+    # stdlib/ext/semver.nu's caret: the first number that is not 0 stays, or
+    # the last one written. None: not a caret requirement, or no version.
+    least = numbers(requirement[1:]) if requirement.startswith('^') else None
+    have = numbers(version)
+    if least is None or have is None or len(have) != 3:
+        return None
+    fixed = next((k for k, part in enumerate(least) if part), len(least) - 1)
+    return have[:fixed + 1] == least[:fixed + 1] and have >= least
+
+
+def stale_requirements():
+    found = []
+    for manifest in sorted(packages.glob('*/nurl.toml')):
+        needs = read_manifest(manifest).get('dependencies', {})
+        for name, entry in needs.items():
+            if not isinstance(entry, dict) or 'path' not in entry:
+                continue
+            other = Path(os.path.normpath(manifest.parent / entry['path'])) / 'nurl.toml'
+            if not other.is_file():
+                continue
+            want = entry.get('version', '')
+            have = read_manifest(other).get('package', {}).get('version', '')
+            answer = accepts(want, have)
+            if answer is None:
+                fail(f"{manifest}: cannot compare {name}'s requirement '{want}' with its version '{have}'"
+                     ' (a requirement is written ^x.y or ^x.y.z)')
+            if not answer:
+                found.append(f"{manifest}: requires {name} '{want}', which is {have} in this tree")
+    return found
 
 
 def exported_inventory():
@@ -190,6 +243,7 @@ try:
                         text = text or line.rstrip(b'\r\n').decode('utf-8', errors='replace')
                         undeclared.append(f'{path}:{line_number}: {text}'
                                           f"   ('{name}' is not in packages/{path.parts[1]}/nurl.toml)")
+    stale = stale_requirements()
 except OSError as error:
     fail(f'cannot enumerate or read package sources: {error}')
 
@@ -223,11 +277,21 @@ if cwd_only:
         print('  ' + hit, file=sys.stderr)
     print("\nwrite the path relative to the importing file: a sibling in src/ is `name.nu`,"
           " not `src/name.nu`.", file=sys.stderr)
-if hits or undeclared or cwd_only:
+if stale:
+    if hits or undeclared or cwd_only:
+        print(file=sys.stderr)
+    print('packages require a version of another package that this tree no longer has:', file=sys.stderr)
+    print('(they build against the tree here, and an install would take the older one;', file=sys.stderr)
+    print(' `nurlpkg publish` refuses it)\n', file=sys.stderr)
+    for hit in stale:
+        print('  ' + hit, file=sys.stderr)
+    print("\nraise the requirement and the version of the package that has it.", file=sys.stderr)
+if hits or undeclared or cwd_only or stale:
     raise SystemExit(1)
 
 count = len({path.parts[1] for path in sources if len(path.parts) > 2})
 print(f'package imports OK ({count} packages, {len(sources)} source files, '
       "no 'packages/…' self-imports, every deps/ import declared, "
-      'every sibling import relative to its importer)')
+      'every sibling import relative to its importer, '
+      'every requirement met by the tree)')
 PYTHON
