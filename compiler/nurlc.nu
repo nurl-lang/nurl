@@ -108125,9 +108125,8 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // with none, by identity is by its flag, which fld_lent says.)
             // (…an owner re-pointed at a parameter, `= r a`, included: its
             // own flag says, __call_owned_by - AGORA-1234.)
-            // (…and of any owner of this frame, a `sink` parameter among them, that
-            // the return hands over by its identity. AGORA-1843)
-            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) | != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) ( __alias_of_local syms __iup ) {
+            // (…and of a parameter this function owns, `sink`. AGORA-1843)
+            ? & & != 0 ( nurl_str_len __iup ) != 0 ( nurl_sym_len2 syms __iup `__alias` ) | != 0 ( nurl_str_len ( __call_owned_by syms __iup ) ) ( __alias_owned_param syms __iup ) {
                 = fld_idown ( __own_by_identity syms cg __iup F -1 )
                 // (…and copied nowhere it takes that value over: a second name's
                 // own flag says only whether the first one's call made it one.)
@@ -108340,7 +108339,7 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // tells it by, fld_idown, is copied, below: that owner keeps it.
         // AGORA-1843)
         { = g_cur_lent_local ? __fcl_on 1 0
-            : b goes & & agg_returned agg_is_wrap ! && && == 0 ( nurl_str_len fld_idown ) ( seq fld_lent `1` ) ( __alias_of_local syms ( mem_udrop_ptr_of syms fld_first_val ) )
+            : b goes & & agg_returned agg_is_wrap ! && && == 0 ( nurl_str_len fld_idown ) != 0 ( nurl_str_len fld_lent ) && ( __clone_supported ( nurl_sym_get syms fld_first_val ) syms ) ( __alias_of_local syms ( mem_udrop_ptr_of syms fld_first_val ) )
             ( mem_note_kept syms cg fld_first_val T ? goes `` fld_lent )
             = g_cur_lent_local 0
             // (…which handed its sources over, or kept them where it was
@@ -138449,6 +138448,16 @@ unsafe @ __clo_take_capture i syms i cg s name → v {
     ? | | == 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__pname` ) != 0 ( nurl_sym_len2 syms up `__optparam` ) { ^ F } {}
     ? ( __llocal_of syms up ) { ^ T } {}
     ^ ( __bind_part_of_local syms up )
+}
+
+// Is a parameter this function owns among the sources of the cursor `up`?
+@ __alias_owned_param i syms s up → b {
+    : ~ s al ( nurl_sym_get2 syms up `__alias` )
+    ~ != 0 ( nurl_str_len al ) {
+        : s w ( str_first_word al ) = al ( str_skip_word al )
+        ? ( __param_owned_slot syms w ) { ^ T } {}
+    }
+    ^ F
 }
 
 // Is the binding with drop slot `up` a cursor over an owner of this frame,
