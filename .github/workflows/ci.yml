@@ -692,6 +692,11 @@ jobs:
         # 19 s for the 129 probes of the pre-production hardening.
         run: ./tools/fuzz/holes/check.sh
 
+      - name: Values of every type stored, replaced, read back and handed on (typematrix, sanitized)
+        # tools/fuzz/typematrix.py's `own` contexts: right programs, each
+        # built with AddressSanitizer and run. Two minutes on four cores.
+        run: python3 tools/fuzz/typematrix.py --only '^own ' --forms param,local,expr --run
+
       - name: Whose is what a function hands back (handback, sanitized)
         # 30502 functions that hand back a part of a parameter or a value of
         # their own, however a return can be written (AGORA-1577). The hole

@@ -7,5 +7,5 @@ $ `stdlib/core/slice.nu`
 
 @ mk → [i { ^ [i | 7 8 9] }
 @ ln [i a → i { ^ . a length }
-@ run b c → v { : [i a [i | 1 2] : [i x ? c ( mk ) a ( nurl_println_int ( ln x ) ) ( nurl_println_int ( ln ? c ( mk ) a ) ) }
+@ run b c → v { : [i a [i | 1 2] ( nurl_println_int ( ln ? c ( mk ) a ) ) : [i x ? c ( mk ) a ( nurl_println_int ( ln x ) ) }
 @ main → i { ( run T ) ( run F ) ^ 0 }

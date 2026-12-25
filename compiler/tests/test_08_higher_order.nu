@@ -84,10 +84,12 @@
 
     : i match_count ( filter_in_place [i] mapped_data filtered_data is_large )
 
-    // HUOMAA TÄMÄ TEMPPU: Koska filtered_data on pre-allokoitu 5 paikkaan,
-    // luomme siitä uuden "aliviipaleen" (slice-näkymän), joka on vain match_count pituinen.
-    // NURL-slicen rakenne on { T*, i64 length }. Haetaan alkuperäinen osoitin (. ptr).
-    : [i final_slice @ [i { . filtered_data ptr match_count }
+    // filtered_data on varattu 5 paikalle, joista match_count on käytössä.
+    // Slice omistaa puskurinsa, joten osa siitä on uusi slice, jolla on omat
+    // alkionsa. (Osoittimesta ja pituudesta koottuna se olisi raakamuistia:
+    // vain unsafe-funktiossa.)
+    ? != match_count 3 { ^ match_count } {}
+    : [i final_slice [i | . filtered_data 0 . filtered_data 1 . filtered_data 2]
 
     ( nurl_print `Filtered (x>5):  ` )
     ( print_slice_i final_slice )

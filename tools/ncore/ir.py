@@ -37,7 +37,7 @@ SCALARS = {"i", "u", "f", "b", "i8", "i16", "i32", "u16", "u32", "u64", "f32",
 
 class Var:
     __slots__ = ("id", "name", "ty", "kind", "line", "depth", "mut", "blk", "byref", "carried",
-                 "handon", "slot", "kept", "cpcopy", "taken", "agglend", "aggcopy", "aggpcopy", "aggdyn", "envown", "unlinked", "owned_slice", "given", "iocap", "flagcap")
+                 "handon", "slot", "kept", "cpcopy", "taken", "agglend", "aggcopy", "aggpcopy", "aggdyn", "envown", "unlinked", "given", "iocap", "flagcap")
 
     def __init__(self, vid, name, ty, kind, line, depth):
         self.id, self.name, self.ty, self.kind, self.line, self.depth = vid, name, ty, kind, line, depth
@@ -63,6 +63,11 @@ class Var:
         return f"{self.name}#{self.id}"
 
 
+def is_slc(ty):
+    """An owned slice `[T`: a "vec" written as a literal of its elements."""
+    return ty is not None and ty[0] == "vec" and len(ty) > 2
+
+
 class FnIR:
     def __init__(self, name, line):
         self.name = name
@@ -70,10 +75,6 @@ class FnIR:
         self.params = []      # vids
         self.modes = []
         self.ret = None
-        # (the result is an owned slice `[T`, not a view `( Slice T )`: both
-        # are ("slice", T); a closure's owned one is copied where it lends,
-        # check.clo_slice_copies)
-        self.ret_owned_slice = False
         self.body = []
         self.vars = {}
 
@@ -105,7 +106,7 @@ def norm(ty):
             return ("box", norm(ty[2][0]))
         return ("named", ty[1], tuple(norm(a) for a in ty[2]))
     if k in ("vec", "slice", "box", "opt", "ptr"):
-        return (k, norm(ty[1]))
+        return (k, norm(ty[1])) + ty[2:]
     if k == "res":
         return ("res", norm(ty[1]), norm(ty[2]))
     return ty
@@ -121,7 +122,7 @@ def subst(ty, env):
             return env[ty[1]]
         return ("named", ty[1], tuple(subst(a, env) for a in ty[2]))
     if ty[0] in ("vec", "slice", "box", "opt", "ptr"):
-        return (ty[0], subst(ty[1], env))
+        return (ty[0], subst(ty[1], env)) + ty[2:]
     if ty[0] == "res":
         return ("res", subst(ty[1], env), subst(ty[2], env))
     return ty

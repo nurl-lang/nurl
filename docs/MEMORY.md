@@ -567,8 +567,7 @@ the same way: an owner moves, a borrow is copied.
   where the line runs — `b` takes the value and `a` holds nothing until
   it is given a new one — so it holds on every path and in every round
   of a loop: `= t a  = a b  = b t` rotates three owners however often it
-  runs. An owned slice moves the same way (`= ys zs` leaves `zs` empty).
-  A binding that owns its value on some paths only (a fresh value on
+  runs. A binding that owns its value on some paths only (a fresh value on
   one, a borrow on another) hands on the value where it owns it. Where it
   does not, `= b a` makes `b` a borrow as `a` is, and what keeps the value
   (a `sink`, a push, a field, a literal) is given a copy, for a type that
@@ -2511,9 +2510,7 @@ fixed:
   call right after it;
 - what the body stores or returns is a copy, and every closure result is
   owned by its caller — whether the body returns it with `^` or falls off
-  its end with it; a raw string it lent comes back a copy, and so does
-  an owned slice whose elements hold no view (`[i`, `[String`), so a
-  slice the caller made for the call is released after it;
+  its end with it; a raw string it lent comes back a copy;
 - a result that cannot be copied has to be the body's own: its parameter,
   its capture, a field of either or what a call lent is rejected;
 - a view it hands back (a Slice, a struct of views) may point into its
@@ -2548,8 +2545,6 @@ fixed:
   again, and one with no copy is refused (one that the function takes over
   is the function's own, §7.6, and moves: a value with a `% Drop` and no
   copy, or a result neither of whose arms has an empty state);
-- a captured slice (`[T`) is a view of what made the closure: handing it
-  to a `sink` is refused;
 - releasing a parameter inside the body is a compile error.
 
 Accordingly, every `*_free_with` (`vec_free_with`, `box_free_with`,
@@ -2718,9 +2713,8 @@ are dropped, moved and copied by the same rules:
   releases it, so a view of it taken before ends there.
 - **Handovers by name move.** `= b a` and an immutable `: T b a` out of a
   binding that owns its value — a String, a Vec, a struct, an option, an
-  owned slice — move it where they run (§2.2): `b` takes `a`'s drop flag
-  (a slice's buffer, `a`'s slot left empty), and `a` drops nothing until
-  it is given a new value. Nothing is handed over later, so the order of
+  slice — move it where they run (§2.2): `b` takes `a`'s drop flag, and `a`
+  drops nothing until it is given a new value. Nothing is handed over later, so the order of
   the lines in a loop body does not matter. A handover out of a borrow
   copies the borrow, and a `: ~` binding of a name is a cursor.
 - **A lend of a whole owner takes its old value.** A `: String k ( id s )`
@@ -2728,9 +2722,11 @@ are dropped, moved and copied by the same rules:
   a call that hands that argument back whole) is a borrow of `s` until `s`
   is given a new value. There `k` takes the old value over and owns it
   from then on, as the generated code hands it the old value by its
-  buffer's identity; several such bindings all go on reading it. With an
-  `= k ( id s )` (which links nothing) or an `inout` parameter `s` (§2.2),
-  the new value ends `k`.
+  buffer's identity; several such bindings all go on reading it, and so
+  does a name given one of them. With an `= k ( id s )` (which links
+  nothing), a call inside another (`( id ( id s ) )`) or an `inout`
+  parameter `s` (§2.2), the new value ends `k`, and what `k` was given on
+  to.
 - **Stores move.** A value stored into a literal, a field or a container
   element leaves its binding. A parameter stored that way makes the
   function keep its argument, which the caller hands over like a `sink`.
@@ -2749,10 +2745,11 @@ are dropped, moved and copied by the same rules:
   is a field of a struct that owns it and ends first (one that cannot be
   copied is refused). Where the owner outlives `out`, `out` borrows
   too: a walk, `= cur n`, copies nothing.
-- **A slice owns its elements.** An owned slice (a slice literal, a
-  slice-returning call's result) whose element type owns something owns
-  its elements as a `Vec` does, and as a slice of closures owns their
-  environments (§7.5): freeing its buffer drops them. A slice literal
+- **A slice is an owner, as a `Vec` is.** `[T` owns its buffer and its
+  elements — a row of a `[[T`, the environments of a slice of closures
+  (§7.5) — and everything said here of a `Vec` holds for it: where it moves,
+  where it is lent, what is given a copy. A view of elements something else
+  owns is a `( Slice T )`. A slice literal
   takes a fresh element as it is and copies any other in — a binding
   too, which stays its own owner. What its elements view, it holds: a
   raw string element, or a struct element with a view field, is a copy
@@ -2766,7 +2763,8 @@ are dropped, moved and copied by the same rules:
   callee that takes it, or a part of it, over (a `sink`: `( eat . sl k
   )`, `( eat . . sl k f )`) is handed a copy, also through a binding of
   it (`: P z . sl k`, then `( eat . z f )`), and one that cannot be
-  copied is refused there.
+  copied is refused there. The borrow ends when the element is given a new
+  value, or the slice goes.
 - **A loop element kept by a callee is copied.** `~ x t { ( vec_push
   keep x ) }` hands `keep` a copy and the element stays `t`'s; only a
   callee that takes the element itself (a `sink`) empties its slot, and
@@ -2898,6 +2896,10 @@ are dropped, moved and copied by the same rules:
   may view another field of the result. Handed on or stored, a lent field is
   copied, and one that cannot be copied is an error; so is one of a result the
   call only lent.
+- **A value nothing takes is released where it stands**: a call's result, a
+  literal, a join or a field read out of a call that is a statement of its
+  own, and the operand of `mem_dup` where it is a value of its own (it is
+  the copy then). A literal takes over what it is given by name, there too.
 - **A slice a call made, read for a field** (`. ( mk ) 1`, `. ( mk )
   length`, `. ( mk ) k`), is released after the read where the call's own
   answer says the slice is the caller's. A read of a String or Vec

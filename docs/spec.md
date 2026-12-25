@@ -1247,13 +1247,16 @@ Destructure with `??` match (§6.1) or `\` propagate (§6.4).
 
 ### 4.4 Slice `[T`
 
-`[T` lowers to `{ T*, i64 }` — a borrowed view of a contiguous run of T
-elements. The first field is the data pointer; the second is the
-length.
+`[T` lowers to `{ T*, i64 }` — the data pointer and the length of a run of T
+elements of a fixed length. A slice owns its buffer and its elements, as a
+`( Vec T )` does: it moves, is lent, is copied (`( mem_dup xs )`) and is
+dropped (§8) by the same rules, in a binding, a field, an option, another
+slice or a closure. A view of elements something else owns is a
+`( Slice T )` (`stdlib/core/slice.nu`).
 
-A slice may own its backing buffer (a slice literal `[ T | ... ]`, or
-the return value of an allocating call). Owned slices are subject to
-auto-drop (§8).
+It is written `[ T | ... ]` (§6.9). `@ [T { pointer length }` hands a buffer
+from `nurl_alloc` or `malloc` over to a slice, which releases it: raw memory,
+which only an `unsafe` function may touch.
 
 ### 4.5 Result `!T E`
 
@@ -2327,8 +2330,8 @@ single byte.
 [ type | expr* ]            // slice literal
 ```
 
-`@ Name { f0 f1 ... }` builds a struct, enum value, or `?T` / `[T` /
-`!T E` field by field. Enum-variant constructors prefix the payload
+`@ Name { f0 f1 ... }` builds a struct, enum value, or `?T` / `!T E`
+(in `unsafe` code, a `[T` too, §4.4) field by field. Enum-variant constructors prefix the payload
 with the variant name: `@ Json { JNum 42 }`.
 
 `[ T | v0 v1 v2 ]` allocates a heap array of 3 T values and returns a
