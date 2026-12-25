@@ -122,6 +122,7 @@ $ `stdlib/std/arc.nu`
 //   14  the registered instrumentation scopes (std/otel_scope.nu)
 //   15  what HTTP servers record of a request (ext/http_telemetry.nu)
 //   16  the program's metrics (std/metric_data.nu)
+//   17  who takes the program's log records (std/log_record.nu)
 
 @ _tls_ticket_key_ensure → i {
     : i made ( once_published 1 )

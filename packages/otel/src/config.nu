@@ -44,6 +44,8 @@ $ `view.nu`
 // histograms, OtelLowMemory for those of them that no callback is asked for.
 : | OtelTemporality { OtelCumulative OtelDelta OtelLowMemory }
 
+: OtelLogLimits { i attrs i chars }  // chars -1: any number
+
 : OtelConfig {
     b disabled
     OtelAttrs resource  // service.name among them
@@ -63,6 +65,10 @@ $ `view.nu`
     b exponential_histograms
     i series_max  // most series of one instrument
     ( Vec OtelView ) views
+    OtelExporter logs_exporter
+    OtelBatchConfig logs
+    OtlpTarget logs_to
+    OtelLogLimits log_limits
     i shutdown_ms  // the longest an ending program waits for the last export
 }
 
@@ -221,6 +227,13 @@ $ `view.nu`
     }
 }
 
+@ __log_limits → OtelLogLimits {
+    ^ @ OtelLogLimits {
+        ( otel_env_whole `OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT` 0 ( otel_env_whole `OTEL_ATTRIBUTE_COUNT_LIMIT` 0 128 ) )
+        ( otel_env_whole `OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT` 0 ( otel_env_whole `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT` 0 -1 ) )
+    }
+}
+
 @ __exporter s name → OtelExporter {
     : String v ( string_to_lower ( __env name ) )
     ? | == 0 ( string_len v ) != 0 ( nurl_str_eq ( string_data v ) `otlp` ) { ^ @ OtelExporter { OtelExporterOtlp } } {}
@@ -280,6 +293,10 @@ $ `view.nu`
         ( otel_env_whole `OTEL_METRIC_EXPORT_MAX_BATCH_SIZE` 1 0 )
         ( __temporality ) ( __exponential )
         METRIC_SERIES_MAX ( vec_new [OtelView] )
+        ( __exporter `OTEL_LOGS_EXPORTER` )
+        ( __batch_config `OTEL_BLRP_` 1000 )
+        ( otlp_target `LOGS_` `v1/logs` )
+        ( __log_limits )
         5000
     }
     ( __sampler c )

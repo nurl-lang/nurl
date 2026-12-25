@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/std/log_record.nu`).
+
+### Added
+
+- **Logs to any OpenTelemetry backend** (AGORA-1589): what a program and its libraries write with `stdlib/std/log.nu`, and records of `stdlib/std/log_record.nu`, with the trace and the span they were said in, over OTLP/HTTP protobuf. Standard error stays as it is. What the exporter itself has to say is not sent.
+- `OTEL_LOGS_EXPORTER`, `OTEL_BLRP_*`, `OTEL_LOGRECORD_*_LIMIT`, `OTEL_EXPORTER_OTLP_LOGS_*`.
+
 ## [0.2.0] — 2026-12-24
 
 Requires NURL 0.106.0 (`stdlib/std/metric.nu`).

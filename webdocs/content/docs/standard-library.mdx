@@ -85,7 +85,7 @@ The primitives are in `std/`: hashes (`hash.nu`, `hash_*.nu`), encryption, signa
 
 ## Diagnostics and dev tools
 
-`panic.nu` ([Error handling](./error-handling.mdx#panics)), `log.nu`, `bench.nu` ([Testing and benchmarking](./testing-and-benchmarking.mdx)), `trace.nu` (spans in the style of OpenTelemetry; the package `otel` sends them to a server), `metric.nu` (counters, gauges and histograms; `otel` sends them, `ext/prometheus.nu` shows them to Prometheus), `at_end.nu` (runs code when the program ends) and `ext/nurldoc.nu`.
+`panic.nu` ([Error handling](./error-handling.mdx#panics)), `log.nu`, `log_record.nu` (a log record with typed attributes, for `otel` to send), `bench.nu` ([Testing and benchmarking](./testing-and-benchmarking.mdx)), `trace.nu` (spans in the style of OpenTelemetry; the package `otel` sends them to a server), `metric.nu` (counters, gauges and histograms; `otel` sends them, `ext/prometheus.nu` shows them to Prometheus), `at_end.nu` (runs code when the program ends) and `ext/nurldoc.nu`.
 
 ## AI and MCP
 
