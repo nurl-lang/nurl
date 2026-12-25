@@ -27012,7 +27012,10 @@ unsafe @ eng_byte s w i k → i {
 // Taken over again, both agree. Only while that loan is alive - a src
 // ended by anything else ended it too - and src's moving is that
 // takeover's, g_f_took.)
-@ takeover_source i st i vid → i {
+// (`clo`: a closure's, which takes a parameter's value as well through a `:` name:
+// given away so, the function takes the parameter over, as where it hands the name
+// on itself. Not what the closure holds by pointer, AGORA-1507.)
+@ takeover_source i st i vid b clo → i {
     : i av ( st_av st vid )
     : i vty ( fv_ty vid )
     ? == av 0 { ^ -1 } {}
@@ -27020,7 +27023,8 @@ unsafe @ eng_byte s w i k → i {
     // most arguments are owners, and most functions make none)
     : i own ( av_own av )
     ? | & != own OW_L != own OW_O & == own OW_O < g_f_took 0 { ^ -1 } {}
-    ? | | | | ( av_call av ) != ( sq_len ( av_alias av ) ) 1 != ( sq_len ( av_loans av ) ) 1 != ( fv_kind vid ) VK_LOCAL ! ( fv_mut vid ) { ^ -1 } {}
+    // (…a `:` name of a `: ~` one too, `: ~ H v a  : H z v`: a closure takes it.)
+    ? | | | | ( av_call av ) != ( sq_len ( av_alias av ) ) 1 == ( av_loans av ) 0 != ( fv_kind vid ) VK_LOCAL ! || ( fv_mut vid ) ( __eng_nc_local vid ) { ^ -1 } {}
     // (…and a plain struct, which has a copy: codegen leaves the drop with the
     // local, so the callee would release what that releases again. AGORA-1772)
     ? | | | | == vty ET_NONE != ( et_kind vty ) EK_NAMED ( et_flag vty ETF_HANDLE ) ! ( et_owning vty ) ( et_copyable vty ) { ^ -1 } {}
@@ -27029,13 +27033,21 @@ unsafe @ eng_byte s w i k → i {
     : i src ( pl_var sp )
     : i cur ( st_av st src )
     : i pi ( fv_pidx src )
-    : b sink & >= pi 0 == ( fp_mode pi ) PM_SINK
+    : b sink & >= pi 0 | == ( fp_mode pi ) PM_SINK && && clo ! ( fv_mut vid ) && == ( fp_mode pi ) PM_IN >= pi g_f_ncap
     ? | == cur 0 != ( av_loans cur ) 0 { ^ -1 } {}
     ? ! | sink & < pi 0 == ( fv_kind src ) VK_LOCAL { ^ -1 } {}
-    : i l ( sq_at ( av_loans av ) 0 )
-    ? | | ! ( el_is_loan l ) != ( el_place l ) sp != ( el_kind l ) LK_HANDLE { ^ -1 } {}
+    // (one loan for each place that gave it the value: `? c { = v a } {}`)
+    : i loans ( av_loans av )
+    : ~ b dead F
+    : ~ i k 0
+    ~ < k ( sq_len loans ) {
+        : i l ( sq_at loans k )
+        ? | | ! ( el_is_loan l ) != ( el_place l ) sp != ( el_kind l ) LK_HANDLE { ^ -1 } {}
+        ? ( sq_has ( st_dead st ) l ) { = dead T } {}
+        = k + k 1
+    }
     ? == own OW_L { ^ ? == ( av_own cur ) ? sink OW_P OW_O src -1 } {}
-    ? | | | != ( av_own cur ) OW_X < g_f_took 0 != ( im_get g_f_took vid 0 ) + src 1 ( sq_has ( st_dead st ) l ) { ^ -1 } {}
+    ? | | | != ( av_own cur ) OW_X < g_f_took 0 != ( im_get g_f_took vid 0 ) + src 1 dead { ^ -1 } {}
     ^ src
 }
 
@@ -27055,7 +27067,7 @@ unsafe @ eng_byte s w i k → i {
     ? ( fv_byref vid ) { ( __eng_param_does st vid ? ends 0 2 ) ^ } {}
     // (…and of a parameter handed on, this function's callers are told: SM_GIVES 3.)
     ? && ! ends && >= ( fv_pidx vid ) 0 == ( fp_mode ( fv_pidx vid ) ) PM_INOUT { = g_s_gives ( sq_add g_s_gives ( tp2 ( fv_pidx vid ) 3 ) ) ^ } {}
-    : i src ( takeover_source st vid )
+    : i src ( takeover_source st vid F )
     ? >= src 0 { ( wv_push takes vid ) ( wv_push takes src ) ^ } {}
     ? && ! ends ! ( __eng_nc_local vid ) { ^ } {}
     : i av ( st_av st vid )
@@ -29998,7 +30010,7 @@ unsafe @ eng_byte s w i k → i {
             : i op ( wv_at ops i )
             ? && && ( op_is_place op ) == ( pl_path op ) 0 ? != 0 & ( efp_flags f i ) 8 | ( sm_has f SM_GIVES ( tp2 i 0 ) ) ( sm_has f SM_GIVES ( tp2 i 2 ) ) && != 0 & ( efp_flags f i ) CORE_VF_FLAGCAP ( sm_has f SM_CONSUMES i ) {
                 : i vid ( pl_var op )
-                : i src ( takeover_source st vid )
+                : i src ( takeover_source st vid T )
                 ? >= src 0 { ( wv_push takes vid ) ( wv_push takes src ) } {
                     // (…and one of the payload a match took out of an option or a
                     // result, which goes with it, as where that name is handed on)
