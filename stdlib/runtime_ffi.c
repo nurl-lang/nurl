@@ -2883,6 +2883,7 @@ static void nurl__accept_wait_full(NurlTcp *l) {
 }
 
 static void nurl__tcp_accept_on(NurlTcp *l, NurlTcp *c);
+static void nurl__reactor_accept_done(int err);
 
 long long nurl_tcp_accept(long long listener) {
     NurlTcp *l = (NurlTcp*)(uintptr_t)listener;
@@ -2900,6 +2901,8 @@ long long nurl_tcp_accept(long long listener) {
     else
         nurl__tcp_accept_on(l, c);
     __atomic_sub_fetch(&l->accepting, 1, __ATOMIC_SEQ_CST);
+    /* (Full: it takes the connection later, once a descriptor is free.) */
+    if (c->err_kind != NURL_NET_ERR_ACCEPT_FULL) nurl__reactor_accept_done(c->err_kind);
     return (long long)(uintptr_t)c;
 }
 
@@ -8165,6 +8168,9 @@ typedef struct NurlFiber {
     pthread_mutex_t *pending_unlock;
     /* Reactor wake-up reason: 1 fd-ready, 0 timeout. */
     int              last_park_result;
+    /* Woken to accept on a listener, and has not yet: its descriptor + 1,
+     * else 0 (Admission, under "Service order"). */
+    long long        accept_due;
     /* How long this fiber's I/O waits take, ns (an exponentially
      * weighted average, 0 until the first wait): what nurl__spin_ready
      * sizes its probe window by. */
@@ -8420,10 +8426,18 @@ static void nurl__pending_dec(void) {
  * saturated server a connection waited one pass in the kernel's queue
  * and another in the run queue, by however much work happened to be
  * queued at each, and tls-bench's handshake latency spread over twice
- * the rustls range (agora #113). The poll(2) reactor is a thread of its
- * own, though, so there the wake itself still waits for that thread's
- * time slice, tens of milliseconds on a loaded FreeBSD or Windows host
- * (agora #137). */
+ * the rustls range (agora #113).
+ *
+ * Several fibers may wait to accept on one listener, and readiness there
+ * wakes one of them: the rest would find the connection taken. The woken
+ * one owes the others the next connection (NurlFiber.accept_due): its next
+ * accept, however it ends, wakes one more when another connection waits
+ * already (nurl__reactor_accept_done). A listener that is closed or in
+ * error wakes them all.
+ *
+ * The poll(2) reactor is a thread of its own, though, so there the wake
+ * itself still waits for that thread's time slice, tens of milliseconds
+ * on a loaded FreeBSD or Windows host (agora #137). */
 static unsigned long long nurl__rseq_next(void) {
     return __atomic_add_fetch(&nurl__sched.rseq_clock, 1, __ATOMIC_RELAXED);
 }
@@ -8565,10 +8579,9 @@ static void nurl__rq_push_global_chain(NurlFiber *head, NurlFiber *tail, int n) 
     pthread_mutex_unlock(&nurl__sched.global_lock);
 }
 
-#if !defined(NURL_NETPOLLER)
 /* An admitted fiber at the head of the global queue, stamped as the
  * oldest: the next worker to look runs it before anything it holds.
- * (The poll(2) reactor's path; the netpoller runs it at once.) */
+ * (The netpoller runs the first of a batch at once, without it.) */
 static void nurl__rq_push_global_front(NurlFiber *f) {
     pthread_mutex_lock(&nurl__sched.global_lock);
     if (nurl__fiber_over(f)) { pthread_mutex_unlock(&nurl__sched.global_lock); return; }
@@ -8581,7 +8594,6 @@ static void nurl__rq_push_global_front(NurlFiber *f) {
     nurl__global_head_publish();
     pthread_mutex_unlock(&nurl__sched.global_lock);
 }
-#endif
 
 static NurlFiber *nurl__rq_pop_global(void) {
     pthread_mutex_lock(&nurl__sched.global_lock);
@@ -9217,7 +9229,6 @@ long long nurl_fiber_unpark(long long fiber_h) {
     return 1;
 }
 
-#if !defined(NURL_NETPOLLER)
 /* nurl_fiber_unpark for a fiber parked in an accept: it runs next
  * (Admission, under "Service order"). */
 static void nurl__fiber_unpark_admit(NurlFiber *f) {
@@ -9225,7 +9236,6 @@ static void nurl__fiber_unpark_admit(NurlFiber *f) {
     nurl__rq_push_global_front(f);
     nurl__wake_one();
 }
-#endif
 
 /* The fibers a thread waits for in a join, under pending_lock: a stop that
  * abandons one of them ends its join (nurl__wake_waiting_threads). */
@@ -10136,6 +10146,7 @@ typedef struct NurlReactorWait {
 typedef struct NurlNpFd {
     unsigned         ready;       /* POLLIN|POLLOUT edges not yet consumed */
     int              registered;  /* fd is in the epoll set / registered */
+    int              shared;      /* fibers have waited here to accept, two at once */
     NurlReactorWait *chain;       /* parked waiters */
 #if defined(_WIN32)
     unsigned         gen;         /* advanced by each close (nurl__np_key) */
@@ -10577,14 +10588,18 @@ static int nurl__np_register_fd(NurlNpFd *s, nurl_np_fd_t fd, short events) {
 /* Readiness `pr` (POLLIN/POLLOUT spelling) arrived on slot `s` (lock
  * held). A parked waiter for a direction consumes that edge; a
  * direction nobody waits on is banked in the ready bits for the fast
- * path (the next wait returns without parking). */
-static NurlReactorWait *nurl__np_deliver_locked(NurlNpFd *s, unsigned pr,
+ * path (the next wait returns without parking). Of the fibers that wait to
+ * accept one is woken, all of them when `gone`: the socket is in error or
+ * at its end (Admission, under "Service order"). */
+static NurlReactorWait *nurl__np_deliver_locked(NurlNpFd *s, unsigned pr, int gone,
                                                 NurlReactorWait *batch) {
     unsigned unclaimed = pr;
+    int admitted = 0;
     NurlReactorWait **pp = &s->chain;
     while (*pp) {
         NurlReactorWait *wt = *pp;
-        if (wt->events & pr) {
+        if ((wt->events & pr) && !(wt->admit && admitted && !gone)) {
+            admitted |= wt->admit;
             unclaimed &= (unsigned)~wt->events;
             *pp = wt->fd_next;
             wt->fd_next = NULL;
@@ -10710,9 +10725,8 @@ static NurlFiber *nurl__np_hand_out(NurlWorker *w, NurlReactorWait *batch) {
         batch->free_next = recycle;
         recycle = batch;
         if (f && adm && !admit) {
-            /* An accept runs now, ahead of everything (Admission). One is
-             * enough: it drains the listener's queue, and a second
-             * acceptor of the same listener finds it empty. */
+            /* An accept runs now, ahead of everything (Admission): one,
+             * and those of other listeners behind it. */
             f->last_park_result = r;
             f->state = NF_RUNNABLE;
             admit = f;
@@ -10899,7 +10913,8 @@ static NurlFiber *nurl__np_poll_at(NurlWorker *w, int *held, int block) {
                     parked |= (unsigned)wt->events;
                 pr |= nurl__np_look_blind(s, nurl__np_dirs(parked));
             }
-            if (pr) batch = nurl__np_deliver_locked(s, pr, batch);
+            if (pr) batch = nurl__np_deliver_locked(s, pr,
+                        (got & (NURL_SN_EVENT_ERR | NURL_SN_EVENT_HANGUP)) != 0, batch);
         }
 #elif defined(NURL_NP_KQUEUE)
         for (int i = 0; i < n; i++) {
@@ -10912,7 +10927,7 @@ static NurlFiber *nurl__np_poll_at(NurlWorker *w, int *held, int block) {
                         : evs[i].filter == EVFILT_WRITE ? POLLOUT : 0;
             NurlNpFd *s = nurl__np_slot((int)evs[i].ident, 0);
             if (!s || !pr) continue;
-            batch = nurl__np_deliver_locked(s, pr, batch);
+            batch = nurl__np_deliver_locked(s, pr, (evs[i].flags & (EV_EOF | EV_ERROR)) != 0, batch);
         }
 #else
         for (int i = 0; i < n; i++) {
@@ -10930,7 +10945,7 @@ static NurlFiber *nurl__np_poll_at(NurlWorker *w, int *held, int block) {
             if (!s) continue;
             /* ERR/HUP wake both directions — the waiter's own
              * read/write reports the story. */
-            batch = nurl__np_deliver_locked(s, pr, batch);
+            batch = nurl__np_deliver_locked(s, pr, (got & (EPOLLERR | EPOLLHUP)) != 0, batch);
         }
 #endif
         if (nurl__np.rescan) {
@@ -11001,6 +11016,8 @@ void nurl__reactor_activate(NurlReactorWait *wt) {
             verdict = 1;
 #endif
         } else {
+            for (NurlReactorWait *o = wt->admit && !s->shared ? s->chain : NULL; o; o = o->fd_next)
+                s->shared |= o->admit;
             wt->fd_next = s->chain;
             s->chain = wt;
         }
@@ -11168,7 +11185,50 @@ NURL_TLS_FN long long nurl_reactor_wait_read(long long fd, long long timeout_ms)
 NURL_TLS_FN long long nurl_reactor_wait_accept(long long fd, long long timeout_ms) {
     long long v;
     if (nurl__wait_fd_bad(fd, &v)) return v;
-    return (long long)nurl__reactor_wait_k((nurl_np_fd_t)fd, POLLIN, timeout_ms, 1);
+    NurlWorker *w = nurl__tls_worker;
+    NurlFiber *me = w ? w->current : NULL;
+    int r = nurl__reactor_wait_k((nurl_np_fd_t)fd, POLLIN, timeout_ms, 1);
+    if (r == 1) me->accept_due = fd + 1;
+    return (long long)r;
+}
+
+/* The fiber woken to accept on listener `fd` has done so, or could not: the
+ * next connection, if one waits, is another's (Admission). The kernel is
+ * asked only when somebody waits for the answer. Nobody parked on a listener
+ * that several fibers accept on: one may be about to, its accept a moment too
+ * early for the connection this edge brought as well, so the edge is banked
+ * for it. */
+static void nurl__reactor_pass_accept(long long fd) {
+    NurlReactorWait *next = NULL;
+    pthread_mutex_lock(&nurl__np.lock);
+    NurlNpFd *s = nurl__np_slot((nurl_np_fd_t)fd, 0);
+    if (s && s->shared) {
+        NurlReactorWait **pp = &s->chain;
+        while (*pp && !(*pp)->admit) pp = &(*pp)->fd_next;
+        if (!*pp) {
+            s->ready |= POLLIN;
+        } else {
+            nurl_pollfd_t p;
+            p.fd = (nurl_sockfd_t)fd;
+            p.events = POLLIN;
+            p.revents = 0;
+            if (nurl__poll(&p, 1, 0) != 0) {
+                next = *pp;
+                *pp = next->fd_next;
+                next->fd_next = NULL;
+                nurl__np_heap_remove(next);
+            }
+        }
+    }
+    NurlFiber *f = next ? next->fiber : NULL;
+    if (next) {
+        next->fiber = NULL;
+        next->admit = 0;
+        next->free_next = nurl__np.freelist;
+        nurl__np.freelist = next;
+    }
+    pthread_mutex_unlock(&nurl__np.lock);
+    if (f) { f->last_park_result = 1; nurl__fiber_unpark_admit(f); }
 }
 
 NURL_TLS_FN long long nurl_reactor_wait_write(long long fd, long long timeout_ms) {
@@ -11370,6 +11430,7 @@ int nurl__np_close(nurl_sockfd_t sock) {
         s->chain = NULL;
         s->ready = 0;
         s->registered = 0;
+        s->shared = 0;
 #if defined(_WIN32)
         s->gen++;
         s->shut = 0;
@@ -11401,6 +11462,7 @@ static void nurl__np_wake_batch(NurlReactorWait *batch) {
         NurlFiber *f = batch->fiber;
         batch->fiber = NULL;
         batch->wake_next = NULL;
+        batch->admit = 0;
         pthread_mutex_lock(&nurl__np.lock);
         batch->free_next = nurl__np.freelist;
         nurl__np.freelist = batch;
@@ -11517,8 +11579,10 @@ typedef struct NurlReactorWait {
      * activation. Lock held for all. */
     int                     mutex_park;
     int                     park_state;
-    /* An accept's wait (Admission, under "Service order"). */
+    /* An accept's wait (Admission, under "Service order"). `held`: not
+     * polled, for a fiber woken to accept on this fd has yet to. */
     int                     admit;
+    int                     held;
     /* Its index in the poll round's set (0: not in it). Read only when
      * that index still holds this entry, so a stale one is harmless. */
     int                     pidx;
@@ -11566,6 +11630,17 @@ void nurl__reactor_wake_if_started(void) {
     pthread_mutex_unlock(&nurl__reactor.lock);
 }
 
+/* `w` waits to accept on a listener one of the fibers in `woken` is woken for
+ * already: it is not polled again until that one has accepted
+ * (nurl__reactor_pass_accept). In error or closed, the listener wakes them
+ * all. Lock held. */
+static int nurl__reactor_hold(NurlReactorWait *w, short revents, NurlReactorWait *woken) {
+    if (!w->admit || (revents & (POLLERR | POLLHUP | POLLNVAL))) return 0;
+    while (woken && !(woken->admit && woken->fd == w->fd && woken->result)) woken = woken->next;
+    w->held = woken != NULL;
+    return w->held;
+}
+
 /* Reactor loop: build pollfd[], compute min-deadline, poll, wake
  * ready / timed-out fibers. */
 static void *nurl__reactor_loop(void *arg) {
@@ -11608,7 +11683,7 @@ static void *nurl__reactor_loop(void *arg) {
                 if (min_deadline < 0 || w->deadline_ms < min_deadline)
                     min_deadline = w->deadline_ms;
             }
-            if (w->fd >= 0) {
+            if (w->fd >= 0 && !w->held) {
                 fds[nfds].fd = (nurl_sockfd_t)w->fd;
                 fds[nfds].events = w->events;
                 fds[nfds].revents = 0;
@@ -11674,7 +11749,8 @@ static void *nurl__reactor_loop(void *arg) {
                 /* This entry's place in the poll set, if it was in it. */
                 int i = w->pidx;
                 if (i > 0 && i < nfds && batch[i] == w &&
-                    (fds[i].revents & (w->events | POLLERR | POLLHUP | POLLNVAL))) {
+                    (fds[i].revents & (w->events | POLLERR | POLLHUP | POLLNVAL)) &&
+                    !nurl__reactor_hold(w, fds[i].revents, to_unpark)) {
                     wake = 1; result = 1;
                     /* readiness claims a wakeable I/O park */
                     if (w->mutex_park && w->fiber) w->fiber->timed_park = NULL;
@@ -11827,6 +11903,7 @@ static int nurl__reactor_wait_k(long long fd, short events, long long timeout_ms
     wt->mutex_park = 0;
     wt->park_state = 0;
     wt->admit = admit;
+    wt->held = 0;
     wt->pidx = 0;   /* a recycled entry's old poll index means nothing now */
     wt->next = nurl__reactor.waits;
     nurl__reactor.waits = wt;
@@ -11871,7 +11948,22 @@ NURL_TLS_FN long long nurl_reactor_wait_read(long long fd, long long timeout_ms)
 NURL_TLS_FN long long nurl_reactor_wait_accept(long long fd, long long timeout_ms) {
     long long v;
     if (nurl__wait_fd_bad(fd, &v)) return v;
-    return (long long)nurl__reactor_wait_k(fd, POLLIN, timeout_ms, 1);
+    NurlWorker *w = nurl__tls_worker;
+    NurlFiber *me = w ? w->current : NULL;
+    int r = nurl__reactor_wait_k(fd, POLLIN, timeout_ms, 1);
+    if (r == 1) me->accept_due = fd + 1;
+    return (long long)r;
+}
+
+/* The fiber woken to accept on `fd` has done so, or could not: the others
+ * that wait to accept there are polled again (Admission). */
+static void nurl__reactor_pass_accept(long long fd) {
+    int again = 0;
+    pthread_mutex_lock(&nurl__reactor.lock);
+    for (NurlReactorWait *w = nurl__reactor.waits; w; w = w->next)
+        if (w->fd == fd && w->held) { w->held = 0; again = 1; }
+    pthread_mutex_unlock(&nurl__reactor.lock);
+    if (again) nurl__reactor_wake();
 }
 
 NURL_TLS_FN long long nurl_reactor_wait_write(long long fd, long long timeout_ms) {
@@ -12016,6 +12108,24 @@ void nurl__reactor_rearm(void) {}
 
 #endif /* NURL_NETPOLLER */
 
+/* An accept is over, `err` its error. The fiber that was woken for it passes
+ * the wake-up on (Admission, under "Service order"). With nothing to accept
+ * the netpoller has nothing to pass on, for what comes next is an edge of its
+ * own; the poll(2) reactor polls the others again. */
+NURL_TLS_FN static void nurl__reactor_accept_done(int err) {
+    NurlWorker *w = nurl__tls_worker;
+    NurlFiber *f = w ? w->current : NULL;
+    if (!f || !f->accept_due) return;
+    long long fd = f->accept_due - 1;
+    f->accept_due = 0;
+#if defined(NURL_NETPOLLER)
+    if (err == NURL_NET_ERR_TIMEOUT) return;
+#else
+    (void)err;
+#endif
+    nurl__reactor_pass_accept(fd);
+}
+
 #else  /* WASI — Phase 5 stubs */
 
 void nurl__reactor_shutdown(void) {}
@@ -12029,6 +12139,7 @@ int nurl__np_close(nurl_sockfd_t fd) { return closesocket(fd); }
 int nurl__np_close(int fd) { return close(fd); }
 #endif
 
+static void nurl__reactor_accept_done(int err) { (void)err; }
 NURL_TLS_FN long long nurl_reactor_wait_read(long long fd, long long timeout_ms) {
     (void)fd; (void)timeout_ms; return -1;
 }

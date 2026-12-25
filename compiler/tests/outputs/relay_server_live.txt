@@ -31,6 +31,21 @@ many hears: in every group
 groups: 256
 many hears: nothing
 gone with its groups: yes
+joined: in
+joined: in
+joined: in
+joined: in
+joined: in
+joined: in
+left: 2
+  gh.  gh.  .  gh.  gh.  gh.
+left: 0
+  .  gh.  h.  gh.  gh.  gh.
+left: 5
+  h.  gh.  h.  gh.  gh.  .
+left: 3
+  h.  gh.  h.  .  gh.  h.
+all gone, groups too: yes
 a hears: all sent
 b got some: yes
 and not all: yes

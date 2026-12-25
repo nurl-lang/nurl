@@ -14,7 +14,7 @@ a|[ab]*c[ab]*d on ab: 3 3
 (a|ab|abc)*d|a on a: 4 4
 (ab)*c|a|b on ab: 3 3
 a|(aaa)*b|(aaaaa)*c on a: 7 7
-x* on ab: 3 3
+x* on ab: 2 2
 one scan, plain
 [a-z]+ on hello, : 1 1
 dolor on lorem ipsum dolor : 1 1

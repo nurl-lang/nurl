@@ -302,18 +302,23 @@ $ `stdlib/core/slice.nu`
 
 // ── Execution ─────────────────────────────────────────────────────
 
-@ __sed_re_hit Regex r b icase String line → b {
-    ? icase {
-        : String lo ( _grep_lower ( string_data line ) )
-        : b h ( regex_test r ( string_data lo ) )
-        ^ h
-    } {}
-    ^ ( regex_test r ( string_data line ) )
+// A command's searches, kept from line to line with what they worked out.
+: SedScans {
+    RegexScan a1
+    RegexScan a2
+    RegexScan re
 }
+
+@ __sed_scans SedCmd c → SedScans {
+    : b groups ( __sed_names_group ( string_data . c arg1 ) )
+    ^ @ SedScans { ( regex_scan . c a1re ) ( regex_scan . c a2re ) ? groups ( regex_scan_caps . c re ) ( regex_scan . c re ) }
+}
+
+@ __sed_re_hit inout RegexScan scan String line → b { ^ ?? ( regex_first scan ( string_bytes line ) ) { T _ → T F _ → F } }
 
 // Does this command apply to the current line? `ranges` carries each
 // command's open/closed range state across lines.
-@ __sed_selects SedCmd c ( Vec i ) ranges i idx i lineno b is_last String line → b {
+@ __sed_selects SedCmd c inout SedScans scans ( Vec i ) ranges i idx i lineno b is_last String line → b {
     : ~ b hit F
     ? == . c a1kind SED_ADDR_NONE {
         = hit T
@@ -323,13 +328,13 @@ $ `stdlib/core/slice.nu`
         ? == . c a2kind SED_ADDR_NONE {
             ? == . c a1kind SED_ADDR_LINE { = hit == lineno . c a1line } {}
             ? == . c a1kind SED_ADDR_LAST { = hit is_last } {}
-            ? == . c a1kind SED_ADDR_RE { = hit ( __sed_re_hit . c a1re F line ) } {}
+            ? == . c a1kind SED_ADDR_RE { = hit ( __sed_re_hit . scans a1 line ) } {}
         } {
             ? == state 0 {
                 : ~ b starts F
                 ? == . c a1kind SED_ADDR_LINE { = starts == lineno . c a1line } {}
                 ? == . c a1kind SED_ADDR_LAST { = starts is_last } {}
-                ? == . c a1kind SED_ADDR_RE { = starts ( __sed_re_hit . c a1re F line ) } {}
+                ? == . c a1kind SED_ADDR_RE { = starts ( __sed_re_hit . scans a1 line ) } {}
                 ? starts {
                     = hit T
                     // A numeric end address already passed means the
@@ -343,7 +348,7 @@ $ `stdlib/core/slice.nu`
                 : ~ b ends F
                 ? == . c a2kind SED_ADDR_LINE { = ends >= lineno . c a2line } {}
                 ? == . c a2kind SED_ADDR_LAST { = ends is_last } {}
-                ? == . c a2kind SED_ADDR_RE { = ends ( __sed_re_hit . c a2re F line ) } {}
+                ? == . c a2kind SED_ADDR_RE { = ends ( __sed_re_hit . scans a2 line ) } {}
                 ? ends { : b _s ( vec_set [i] ranges idx 0 ) } {}
             }
         }
@@ -351,69 +356,59 @@ $ `stdlib/core/slice.nu`
     ^ ? . c negate ! hit hit
 }
 
+// Does the replacement name a group, `\1` to `\9`?
+@ __sed_names_group s tmpl → b {
+    : ( Slice u ) t ( slice_of_str tmpl )
+    : ~ i k 0
+    ~ < + k 1 . t len {
+        ? == ( slice_byte t k ) 92 {
+            : i e ( slice_byte t + k 1 )
+            ? & >= e 49 <= e 57 { ^ T } {}
+            = k + k 2
+        } { = k + k 1 }
+    }
+    ^ F
+}
+
 // s/// over the pattern space. Returns T when anything changed.
-@ __sed_subst SedCmd c String space → b {
+@ __sed_subst SedCmd c inout RegexScan scan String space → b {
     : b global != 0 & . c sflags SED_S_GLOBAL
-    : b icase != 0 & . c sflags SED_S_ICASE
-    : String probe ? icase ( _grep_lower ( string_data space ) ) ( string_clone space )
-    : String out ( string_new )
+    : String probe ? != 0 & . c sflags SED_S_ICASE ( _grep_lower ( string_data space ) ) ( string_clone space )
+    : ( Slice u ) looked ( string_bytes probe )
+    : ( Slice u ) text ( string_bytes space )
+    : s tmpl ( string_data . c arg1 )
     : ( Vec i ) slots ( vec_new [i] )
-    : i n ( string_len space )
-    : ~ i pos 0
+    : String out ( string_new )
+    : ~ i copied 0
     : ~ i seen 0
+    : ~ i ended -1  // where the last match did
     : ~ b changed F
     : ~ b more T
-    ~ & more <= pos n {
-        : s tail ( nurl_str_slice ( string_data probe ) pos - n pos )
-        ?? ( regex_find_caps . c re tail slots ) {
-            T m → {
-                : i abs + pos . m start
-                : i len . m len
-                // Copy the untouched run before the match.
-                : ~ i k pos
-                ~ < k abs {
-                    ( string_push_char out ( string_get space k ) )
-                    = k + k 1
-                }
-                : b use | global >= seen . c soccur
-                ? & use | global == seen . c soccur {
-                    // The slots are relative to `tail`; shift them onto
-                    // the pattern space before expanding.
-                    : i ns ( vec_len [i] slots )
-                    : ~ i j 0
-                    ~ < j ns {
-                        ?? ( vec_get [i] slots j ) {
-                            T v → { ? >= v 0 { : b _q ( vec_set [i] slots j + v pos ) } {} }
-                            F _ → {}
-                        }
-                        = j + j 1
-                    }
-                    : String rep ( regex_expand ( string_data space ) slots ( string_data . c arg1 ) )
-                    ( string_append out rep )
-                    = changed T
-                } {
-                    : ~ i k2 abs
-                    ~ < k2 + abs len {
-                        ( string_push_char out ( string_get space k2 ) )
-                        = k2 + k2 1
-                    }
-                }
-                = seen + seen 1
-                ? == len 0 {
-                    ? < + abs 0 n { ( string_push_char out ( string_get space abs ) ) } {}
-                    = pos + abs 1
-                } { = pos + abs len }
-                ? & changed ! global { = more F } {}
-            }
+    : ~ ? Match found ( regex_first scan looked )
+    ~ more {
+        ?? found {
             F _ → { = more F }
+            T m → {
+                : i end + . m start . m len
+                // (An empty match where the last one ended is none.)
+                ? | > . m len 0 != end ended {
+                    ? ? global >= seen . c soccur == seen . c soccur {
+                        ( string_push_window out text copied - . m start copied )
+                        ( regex_groups scan slots )
+                        ( regex_expand_into out text slots tmpl )
+                        = copied end
+                        = changed T
+                        ? ! global { = more F } {}
+                    } {}
+                    = seen + seen 1
+                    = ended end
+                } {}
+                ? more { = found ( regex_next scan looked ) } {}
+            }
         }
     }
-    : ~ i k3 pos
-    ~ < k3 n {
-        ( string_push_char out ( string_get space k3 ) )
-        = k3 + k3 1
-    }
     ? changed {
+        ( string_push_window out text copied - . text len copied )
         ( string_clear space )
         ( string_append space out )
     } {}
@@ -521,6 +516,8 @@ $ `stdlib/core/slice.nu`
             : ~ b have_ahead F
             : ~ i lineno 0
             : i ncmds ( vec_len [SedCmd] cmds )
+            : ~ ( Vec SedScans ) scans ( vec_with_cap [SedScans] ncmds )
+            ~ c cmds { ( vec_push [SedScans] scans ( __sed_scans c ) ) }
             = g_sed_nonl F
             = have_space ( __sed_read br raw space space_nl )
             = have_ahead ( __sed_read br raw ahead ahead_nl )
@@ -537,7 +534,7 @@ $ `stdlib/core/slice.nu`
                         : ~ i next + pc 1
                         ?? ( vec_get [SedCmd] cmds pc ) {
                             T c → {
-                                : b sel ( __sed_selects c ranges pc lineno is_last space )
+                                : b sel ( vec_apply [SedScans b] scans pc F \ inout SedScans x → b { ^ ( __sed_selects c x ranges pc lineno is_last space ) } )
                                 : i k . c cmd
                                 // A flat chain of guarded statements, not
                                 // a nested ternary: the dispatch is two
@@ -546,7 +543,7 @@ $ `stdlib/core/slice.nu`
                                 // bug you find by counting.
                                 ? & == k 123 ! sel { = next . c jump } {}
                                 ? & sel == k 115 {
-                                    ? ( __sed_subst c space ) {
+                                    ? ( vec_apply [SedScans b] scans pc F \ inout SedScans x → b { ^ ( __sed_subst c . x re space ) } ) {
                                         = tflag T
                                         ? != 0 & . c sflags SED_S_PRINT { ( __sed_emit out space space_nl ) } {}
                                     } {}
