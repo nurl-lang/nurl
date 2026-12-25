@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.0] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/std/baggage.nu`).
+
+### Added
+
+- **OTLP over gRPC and as JSON over HTTP** (AGORA-1589): `OTEL_EXPORTER_OTLP_PROTOCOL` is `http/protobuf`, `http/json` or `grpc`, for all signals or for one. gRPC with TLS and gzip, one connection until it breaks, the protocol's retries with `RetryInfo`.
+- **Baggage** goes along with a request, and `OTEL_PROPAGATORS` says what does.
+- README: the spans and durations of gRPC calls, which `grpc` 0.4 reports.
+
 ## [0.3.0] — 2026-12-24
 
 Requires NURL 0.106.0 (`stdlib/std/log_record.nu`).

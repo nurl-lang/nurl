@@ -28,12 +28,15 @@ $ `view.nu`
 
 : | OtelExporter { OtelExporterOtlp OtelExporterNone }
 
+: | OtlpProtocol { OtlpHttpProtobuf OtlpHttpJson OtlpGrpcProtobuf }
+
 // Where one signal goes, and how.
 : OtlpTarget {
-    String endpoint  // the whole URL
+    String endpoint  // the whole URL; for gRPC what is after the host does not count
     ( Vec Header ) headers
     i timeout_ms  // one batch, every retry included
     b gzip
+    OtlpProtocol protocol
 }
 
 // How ended spans or log records are gathered.
@@ -69,6 +72,8 @@ $ `view.nu`
     OtelBatchConfig logs
     OtlpTarget logs_to
     OtelLogLimits log_limits
+    b trace_crosses  // traces go from service to service
+    b baggage_crosses  // …and baggage (stdlib/std/baggage.nu)
     i shutdown_ms  // the longest an ending program waits for the last export
 }
 
@@ -139,8 +144,16 @@ $ `view.nu`
 // ── the parts ──────────────────────────────────────────────────────
 
 // `path` is added to the address for all signals; one signal's own is used
-// as it is.
-@ __endpoint s signal s path → String {
+// as it is. For gRPC there is no path, and an address without a scheme is
+// allowed: OTEL_EXPORTER_OTLP_INSECURE says which one it has.
+@ __endpoint s signal s path b grpc → String {
+    ? grpc {
+        : String to ( __env_signal signal `ENDPOINT` )
+        ? == 0 ( string_len to ) { ^ ( string_from `http://localhost:4317` ) } {}
+        ? ( string_contains to `://` ) { ^ to } {}
+        : b clear != 0 ( nurl_str_eq ( string_data ( string_to_lower ( __env_signal signal `INSECURE` ) ) ) `true` )
+        ^ ( string_concat ( string_from ? clear `http://` `https://` ) to )
+    } {}
     : String own ( __env ( string_data ( string_concat ( string_from `OTEL_EXPORTER_OTLP_` ) ( string_concat ( string_from signal ) ( string_from `ENDPOINT` ) ) ) ) )
     ? > ( string_len own ) 0 { ^ own } {}
     : ~ String base ( __env `OTEL_EXPORTER_OTLP_ENDPOINT` )
@@ -163,12 +176,19 @@ $ `view.nu`
     } {}
 }
 
+@ __protocol s signal → OtlpProtocol {
+    : String v ( __env_signal signal `PROTOCOL` )
+    ? != 0 ( nurl_str_eq ( string_data v ) `http/json` ) { ^ @ OtlpProtocol { OtlpHttpJson } } {}
+    ? != 0 ( nurl_str_eq ( string_data v ) `grpc` ) { ^ @ OtlpProtocol { OtlpGrpcProtobuf } } {}
+    ? & > ( string_len v ) 0 == 0 ( nurl_str_eq ( string_data v ) `http/protobuf` ) {
+        ( log_warnf1 `otel: the OTLP protocol {} is not one this package speaks; http/protobuf is used` ( string_data v ) )
+    } {}
+    ^ @ OtlpProtocol { OtlpHttpProtobuf }
+}
+
 // `signal`: TRACES_, METRICS_ or LOGS_.
 @ otlp_target s signal s path → OtlpTarget {
-    : String protocol ( __env_signal signal `PROTOCOL` )
-    ? & > ( string_len protocol ) 0 == 0 ( nurl_str_eq ( string_data protocol ) `http/protobuf` ) {
-        ( log_warnf1 `otel: the OTLP protocol {} is not one this package speaks; http/protobuf is used` ( string_data protocol ) )
-    } {}
+    : OtlpProtocol protocol ( __protocol signal )
     ( __unsupported signal `CERTIFICATE` )
     ( __unsupported signal `CLIENT_KEY` )
     ( __unsupported signal `CLIENT_CERTIFICATE` )
@@ -176,7 +196,7 @@ $ `view.nu`
     : String compression ( __env_signal signal `COMPRESSION` )
     : String timeout ( __env_signal signal `TIMEOUT` )
     ^ @ OtlpTarget {
-        ( __endpoint signal path )
+        ( __endpoint signal path ?? protocol { OtlpGrpcProtobuf → T _ → F } )
         ?? ( otel_env_pairs ( string_data headers ) ) {
             T pairs → pairs
             // The value may be a secret: only its name is said.
@@ -184,6 +204,7 @@ $ `view.nu`
         }
         ( __timeout_ms timeout )
         ( __gzip compression )
+        protocol
     }
 }
 
@@ -232,6 +253,21 @@ $ `view.nu`
         ( otel_env_whole `OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT` 0 ( otel_env_whole `OTEL_ATTRIBUTE_COUNT_LIMIT` 0 128 ) )
         ( otel_env_whole `OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT` 0 ( otel_env_whole `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT` 0 -1 ) )
     }
+}
+
+// Is `what` among OTEL_PROPAGATORS? Those of other projects are not known here.
+@ __propagates s what → b {
+    : String v ( string_to_lower ( __env `OTEL_PROPAGATORS` ) )
+    ? == 0 ( string_len v ) { ^ T } {}
+    : ( Vec String ) names ( string_split v `,` )
+    ~ n names {
+        : String name ( string_trim n )
+        ? != 0 ( nurl_str_eq ( string_data name ) what ) { ^ T } {}
+        : b known | | != 0 ( nurl_str_eq ( string_data name ) `none` ) != 0 ( nurl_str_eq ( string_data name ) `tracecontext` ) != 0 ( nurl_str_eq ( string_data name ) `baggage` )
+        // (Asked for each of two, and said once.)
+        ? & ! known != 0 ( nurl_str_eq what `tracecontext` ) { ( log_warnf1 `otel: the propagator {} is not one this package has; ignored` ( string_data name ) ) } {}
+    }
+    ^ F
 }
 
 @ __exporter s name → OtelExporter {
@@ -297,6 +333,7 @@ $ `view.nu`
         ( __batch_config `OTEL_BLRP_` 1000 )
         ( otlp_target `LOGS_` `v1/logs` )
         ( __log_limits )
+        ( __propagates `tracecontext` ) ( __propagates `baggage` )
         5000
     }
     ( __sampler c )
