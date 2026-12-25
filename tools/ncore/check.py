@@ -8293,8 +8293,12 @@ class FnCheck:
                 # that owns its value takes the value over, as any name
                 # given an owner does: the cursor's slot owns from here on,
                 # and the binding is moved - nurlc's owner-slot flag)
-                cursor_lends = lambda x: not (self.fn.vars[x].kind == "local" and st.vals.get(x) is not None
-                                              and st.vals[x].own == "O" and not st.vals[x].loans)
+                # (…a `sink` parameter that still has its value too, where the
+                # type has no copy)
+                sunk = lambda x: (x in self.pidx and self.fn.modes[self.pidx[x]] == "sink"
+                                  and not self.T.copyable(self.fn.vars[x].ty))
+                cursor_lends = lambda x: not ((self.fn.vars[x].kind == "local" or sunk(x)) and st.vals.get(x) is not None
+                                              and st.vals[x].own == ("P" if sunk(x) else "O") and not st.vals[x].loans)
                 psrc = rv[1][1] if rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] else None
                 self.carry_call_lent(vid, rv)
                 self.note_called(vid, rv)

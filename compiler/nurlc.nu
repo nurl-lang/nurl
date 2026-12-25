@@ -5302,10 +5302,9 @@ unsafe @ note_unsafe_item s pos s what → v {
 // when that binding is assigned (`= t ? …`, gen_assign): what the join's
 // arms bound below it dies before it does (agora #179). -1: none.
 : ~ i g_join_rdepth -1
-// (-2: the value of a `: ~` binding, a cursor, which its arms only lend a `sink`
-// parameter: __join_sunk_link. -3: a call's argument, which so lends one of a type
-// with no copy; what takes it over has it from the owner, __join_sel_goes. For the
-// arm asked about now, `g_arm_curs`: 1, 2.)
+// (-3: a call's argument, whose arms only lend a `sink` parameter of a type with no
+// copy; what takes it over has it from the owner, __join_sel_goes. For the arm asked
+// about now, `g_arm_curs`: 2.)
 : ~ i g_arm_curs 0
 // The arm of a join the next `?` / `??` — or the block it ends — is the
 // value of: `g_join_adepth` the depth that join judges its arms by,
@@ -5345,9 +5344,6 @@ unsafe @ note_unsafe_item s pos s what → v {
 : ~ s g_ff_same ``
 // …or that its join lends its value on some path (__jlent_attach).
 : ~ i g_jlent_any 0
-// …and that the `: ~` one being bound may be lent a `sink` parameter
-// (__join_sunk_link).
-: ~ i g_join_sunk 0
 // …and an argument of a type with a copy hands that one over, save on the runs
 // this i1 says the callee is given a copy (`` for an argument that moves nothing).
 : ~ s g_jsel_unless ``
@@ -23879,7 +23875,10 @@ unsafe @ eng_byte s w i k → i {
         // over, as any name given an owner does: the cursor's slot owns
         // from here on - nurlc's owner-slot flag)
         : i oav ( st_av st ovid )
-        = lend_owner ! & & & == ( fv_kind ovid ) VK_LOCAL != oav 0 == ( av_own oav ) OW_O == 0 ( sq_len ( av_loans oav ) )
+        // (…a `sink` parameter that still has its value too, where the type has
+        // no copy.)
+        : b sunk && && == ( fv_kind ovid ) VK_PARAM >= ( fv_pidx ovid ) 0 && == ( fp_mode ( fv_pidx ovid ) ) PM_SINK && != ( fv_ty ovid ) ET_NONE ! ( et_copyable ( fv_ty ovid ) )
+        = lend_owner ! & & & | sunk == ( fv_kind ovid ) VK_LOCAL != oav 0 == ( av_own oav ) ? sunk OW_P OW_O == 0 ( sq_len ( av_loans oav ) )
     } {}
     // (a join's temporary given it - `^ ?? o { T s → @ W { s } … }` -
     // carries it on as it is: what takes the join decides)
@@ -73771,7 +73770,10 @@ unsafe @ __src_has_raw_ptr s text → b {
     : s m4 ( nurl_str_cat3 `' cannot be copied out of it, nor moved out (a value with a '% Drop' of its own leaves nothing in its place). Declare '` bn `' inside that block, or move the whole of '` )
     : s m5 ( nurl_str_cat4 root `' out to where '` bn `' is used.` )
     ( own_die_file_pos ( str_first_word rec ) ( nurl_str_to_int ( str_first_word r1 ) ) ( nurl_str_to_int ( str_first_word ( str_skip_word r1 ) ) )
-    ( nurl_str_cat ( nurl_str_cat4 m1 m2 m3 m4 ) m5 ) )
+    // (What a call or a join gives has no name to point at.)
+    ? ( __is_ident_char ( nurl_str_get root 0 ) ) ( nurl_str_cat ( nurl_str_cat4 m1 m2 m3 m4 ) m5 )
+    ( nurl_str_cat ( nurl_str_cat4 `'` bn `' would still borrow what is declared in a block that ends before '` bn )
+    ( nurl_str_cat4 `' does, and a '` tshow `' cannot be copied. Declare '` ( nurl_str_cat bn `' inside that block, or assign the owner itself, by its name, on every path.` ) ) ) )
 }
 
 // A payload cursor about to give up a field takes over the option / result
@@ -102680,7 +102682,6 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                 ( mem_own_add_user_drop syms cg ptr rvt )
                 ( mem_udrop_bind_flag syms cg ptr rvt ( __blk_bind_tt __own_tt __blk_lend ) __own_val rhs_borrow val )
                 ( __cursor_op_takes syms cg ptr __lbt g_core_let_op )
-                ? != 0 g_join_sunk { ( __join_sunk_link syms ptr ) } {}
                 ( mem_lent_state syms ptr )
                 ? & == 1 g_core_live == bck_rhs_tt TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
                 ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr ) ( mem_blk_tail_copy_slot syms cg ptr rvt ptr __rhs_r0 val ) } {}
@@ -103129,7 +103130,6 @@ unsafe @ gen_let_or_struct i lex i syms i cg → s {
                     ( mem_own_add_user_drop syms cg ptr rpt )
                     ( mem_udrop_bind_flag syms cg ptr rpt ( __blk_bind_tt __own_tt __blk_lend ) __own_val rhs_borrow val )
                     ( __cursor_op_takes syms cg ptr __lbt g_core_let_op )
-                    ? != 0 g_join_sunk { ( __join_sunk_link syms ptr ) } {}
                     ( mem_lent_state syms ptr )
                     ? & == 1 g_core_live == bck_rhs_tt TT_LPAREN { ( core_mark_unlinked syms name ptr ) } {}
                     ? __blk_lend { ( mem_blk_tail_call_own syms cg ptr ) ( mem_blk_tail_copy_slot syms cg ptr rpt ptr __rhs_r0 val ) } {}
@@ -138943,6 +138943,9 @@ unsafe @ __sx_names_capture i syms s sx → b {
                 ( nurl_sym_def syms ( nurl_str_cat name `__ncla` ) ( nurl_sym_get2 syms src `__ncla` ) )
                 = g_ncl_n + g_ncl_n 1
             } {}
+            // (…and of one given such a lend by `=`: for what takes it over.)
+            : s sv ( nurl_sym_get2 syms src `__nclv` )
+            ? && != 0 ( nurl_str_len sv ) ! ( seq src name ) { ( nurl_sym_def syms ( nurl_str_cat name `__nclv` ) sv ) } {}
         } {}
         ^ v
     } {}
@@ -138956,7 +138959,8 @@ unsafe @ __sx_names_capture i syms s sx → b {
         // (…and one given such a binding, `= v b`: for what takes it over. An
         // option or a result goes into a literal or a field by its own flag.)
         : s from ? & & ( is_ident_tok tt ) != 0 g_ncl_n ( __nc_held_ty ty ) ( nurl_sym_get syms `__last_ident_name__` ) ``
-        : s fk ? | == 0 ( nurl_str_len from ) ( seq from name ) `` ( nurl_sym_get2 syms from `__nclk` )
+        : s fk0 ? | == 0 ( nurl_str_len from ) ( seq from name ) `` ( nurl_sym_get2 syms from `__nclk` )
+        : s fk ? | != 0 ( nurl_str_len fk0 ) | == 0 ( nurl_str_len from ) ( seq from name ) fk0 ( nurl_sym_get2 syms from `__nclv` )
         ? | != 0 ( nurl_str_len fk ) != 0 ( nurl_sym_len2 syms name `__nclv` ) { ( nurl_sym_set_deep syms ( nurl_str_cat name `__nclv` ) fk ) } {}
         ^ v
     } {}
@@ -142677,7 +142681,6 @@ unsafe @ __jpb_note i cg s up s bit → v {
 @ __jsel_attach i syms i cg s name s ty b mutable i tt s val → v {
     ( __jlent_attach syms name ty tt val )
     : b joined | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE
-    ? & & mutable joined ( __nc_held_ty ty ) { ( __sels_sunk syms ( nurl_sym_get syms `__last_join_vbsel__` ) ) } {}
     : b join & ! mutable joined
     : ~ s sels ? join ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` ) ``
     ? & == 0 ( nurl_str_len sels ) == 0 g_jsel_any { ^ } {}
@@ -142702,33 +142705,6 @@ unsafe @ __jpb_note i cg s up s bit → v {
         = out ( __words_join out ( nurl_str_cat4 nm ` ` ? == 0 ( nurl_str_len ptr ) `-` ptr ( nurl_str_cat ` ` slot ) ) )
     }
     ( nurl_sym_def syms key out )
-}
-
-// The slots of the `sink` parameters among `sels`, `name bit` words: a join that a
-// `: ~` name of a type with no copy is bound to only lends it one, which may be
-// read after it.
-@ __sels_sunk i syms s sels → v {
-    : ~ s out ``
-    : ~ s rest ( nurl_str_cat sels `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s up ( mem_udrop_ptr_of syms ( str_first_word rest ) )
-        = rest ( str_skip_word ( str_skip_word rest ) )
-        ? && != 0 ( nurl_str_len up ) ( __param_owned_slot syms up ) { = out ( __words_join out up ) } {}
-    }
-    ? == 0 ( nurl_str_len out ) { ^ } {}
-    ( nurl_sym_def syms `__join_sunk__` out )
-    = g_join_sunk 1
-}
-
-// …which goes with what the name `ptr` holds of it: handed on, `^ z` or `( eat z
-// )`, `z` takes the parameter with it where it holds that value.
-@ __join_sunk_link i syms s ptr → v {
-    : ~ s rest ( nurl_str_cat ( nurl_sym_get syms `__join_sunk__` ) `` )
-    = g_join_sunk 0
-    ~ != 0 ( nurl_str_len rest ) {
-        ( mem_udrop_link_alias syms ptr ( str_first_word rest ) )
-        = rest ( str_skip_word rest )
-    }
 }
 
 // A closure made here gives `names` away, captures of its: what a join selected
