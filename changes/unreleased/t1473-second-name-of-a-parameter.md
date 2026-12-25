@@ -1,10 +1,10 @@
 ### Fixed
 
-- **A second name of a parameter is copied where a callee keeps it**
-  (AGORA-1473). `: String k p  ( vec_push [String] v k )`, `p` a parameter the
-  function only reads, put the caller's value into the Vec, and both released it.
-  The Vec is given a copy, as a literal's field already was; where the function
-  takes `p` over, the value itself goes.
+- **A second name of a parameter goes where the parameter does** (AGORA-1473).
+  `: String k p  ( vec_push [String] v k )` put the caller's value into the Vec,
+  and both released it. The function takes `p` over there, as with
+  `( vec_push [String] v p )`: the caller's argument moves into the call, or a
+  copy of it does, `( f ( mem_dup s ) )`.
 - **What a call lends is not given to an owner** (AGORA-1473). For a value with no
   copy, `= . g f ( same p )`, `same` handing its argument back, and a literal
   that a `sink` takes, `( eat @ G { k 1 } )` with `: H k ( either a c )`, released

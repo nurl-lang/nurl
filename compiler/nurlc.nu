@@ -23242,7 +23242,8 @@ unsafe @ eng_byte s w i k → i {
 @ eng_stands_for i st i e i vid i path → i {
     ? || == ( fv_kind vid ) VK_TEMP ( fx_has e FX_JOIN_LENT ) { ^ -1 } {}
     : b block ( fx_has e FX_BLOCK_TEMP )
-    ? && ! block || != ( fv_kind e ) VK_LOCAL ! ( fv_mut e ) { ^ -1 } {}
+    // (…or any name of a value with no copy: one that lends it is moved with it.)
+    ? && ! block || != ( fv_kind e ) VK_LOCAL ! ( fv_mut e ) { ? ! ( __eng_nc_local e ) { ^ -1 } {} } {}
     ? && block != path 0 { ^ -1 } {}
     : i av ( st_av st e )
     ? || || || == av 0 != ( av_own av ) OW_L ( av_call av ) != ( sq_len ( av_alias av ) ) 1 { ^ -1 } {}

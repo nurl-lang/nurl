@@ -2520,7 +2520,9 @@ class FnCheck:
         ev, av = self.fn.vars[e], st.vals.get(e)
         block = e in self.block_temps
         if (av is None or av.own != "L" or av.call or len(av.alias) != 1 or e in self.join_lent
-                or not (block or ev.kind == "local" and ev.mut)):
+                # (…or any name of a value with no copy: one that lends it is
+                # moved with it)
+                or not (block or ev.kind == "local" and (ev.mut or self.nc_local(e)))):
             return None
         (x, xp), = av.alias
         xv, xs = self.fn.vars[x], st.vals.get(x)
