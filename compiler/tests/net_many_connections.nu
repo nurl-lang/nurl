@@ -88,6 +88,9 @@ $ `stdlib/net/tcpstack.nu`
     }
 }
 
+// What a connection's send buffer takes.
+unsafe @ room TcpStack ts i c → i { ^ ( vec_cap [u] . ( __Tcb_ptr ( tstack_conn_tcb ts c ) ) sndbuf ) }
+
 @ text i k → ( Vec u ) {
     : String t ( string_from `connection ` )
     ( string_push_int t k )
@@ -215,6 +218,15 @@ $ `stdlib/net/tcpstack.nu`
     : ( Vec u ) got ( vec_new [u] )
     : i _r ( tstack_read d ( tstack_accept d l2 ) got 100 now ( pktbuf_new ) )
     ( nurl_println ? == ( vec_len [u] got ) ( vec_len [u] t ) `after a reset: taken again` `after a reset: not to be had` )
+
+    // A connection that sent much and has nothing under way holds little.
+    : i busy ( vec_at [i] near 7 )
+    : ( Vec u ) much ( vec_zeroed [u] 60000 )
+    : PktBuf wm ( pktbuf_new )
+    : i _m ( tstack_write c busy much 0 60000 now wm )
+    : b was > ( room c busy ) 50000
+    ( settle c d wm ( pktbuf_new ) now 0 x )
+    ( nurl_println ? && was < ( room c busy ) 5000 `after 60000 bytes: the room is given back` `after 60000 bytes: it keeps the room` )
 
     // One that ends before it is accepted leaves the line, and its slot, taken
     // again by a connection to another door, is not offered in its place.

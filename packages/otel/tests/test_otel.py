@@ -192,7 +192,7 @@ def attrs(kvs):
 
 
 class OtelTest(unittest.TestCase):
-    deps = ("otel", "http-client")
+    deps = ("otel", "grpc", "http-client")
 
     @classmethod
     def setUpClass(cls):
@@ -222,16 +222,19 @@ class OtelTest(unittest.TestCase):
     def collector(self, sink):
         """An unmodified Collector that sends what it gets to `sink`: its
         addresses for HTTP and for HTTPS."""
-        with socket.socket() as s, socket.socket() as s2:
+        with socket.socket() as s, socket.socket() as s2, socket.socket() as s3:
             s.bind(("127.0.0.1", 0))
             s2.bind(("127.0.0.1", 0))
+            s3.bind(("127.0.0.1", 0))
+            self.grpc_port = s3.getsockname()[1]
             port, secure = s.getsockname()[1], s2.getsockname()[1]
         tls = certificate(self.dir / "tls")
         (tls / "server.key").chmod(0o644)
         tls.chmod(0o755)
         config = self.dir / "collector.yaml"
         config.write_text(json.dumps({
-            "receivers": {"otlp": {"protocols": {"http": {"endpoint": f"127.0.0.1:{port}"}}},
+            "receivers": {"otlp": {"protocols": {"http": {"endpoint": f"127.0.0.1:{port}"},
+                                                 "grpc": {"endpoint": f"127.0.0.1:{self.grpc_port}"}}},
                           "otlp/tls": {"protocols": {"http": {"endpoint": f"127.0.0.1:{secure}", "tls": {
                               "cert_file": "/tls/server.pem", "key_file": "/tls/server.key"}}}}},
             "exporters": {"otlp_http": {"endpoint": sink.url, "compression": "none",

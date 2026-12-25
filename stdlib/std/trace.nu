@@ -61,6 +61,8 @@
 //   ( trace_active )         → b
 //   ( trace_enter ctx )      → TraceScope   ctx is current until the scope ends
 //   ( trace_with ctx body )  → v            …while body runs
+//   ( trace_propagate on )   → v            F: it stays in this program, and callers'
+//                                           stay out
 //
 // A server enters the context a request came with
 // (stdlib/ext/http_trace.nu). A value that goes to other code by another
@@ -180,6 +182,15 @@ inline @ __stack → *TraceStack {
 @ trace_suppress → TraceScope {
     ^ ( trace_enter @ SpanContext { # u64 0 # u64 0 # u64 0 TRACE_SUPPRESSED ( tracestate_none ) } )
 }
+
+// Does a trace go from service to service: a caller's into this program, the
+// current one along with what it asks others? It does; an SDK may be told
+// otherwise (OTEL_PROPAGATORS).
+: ~ b g_trace_crosses T
+
+@ trace_propagate b on → v { = g_trace_crosses on }
+
+inline @ trace_crosses → b { ^ g_trace_crosses }
 
 @ trace_suppressed → b {
     : *TraceStack t ( __stack )

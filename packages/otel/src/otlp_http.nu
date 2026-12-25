@@ -1,41 +1,34 @@
-// otel/otlp_http.nu — one batch over OTLP/HTTP, with the retries the protocol
-// asks for (opentelemetry.io/docs/specs/otlp/#otlphttp).
-//
-// Everything a send does fits in the batch's time: the connection, every
-// attempt and every wait between two. A backend that refuses connections,
-// hangs, answers slowly, asks for patience or answers nonsense costs the
-// exporting thread that time, and the batch. It never costs the program.
+// otel/otlp_http.nu — a batch over OTLP/HTTP, in protobuf or in JSON
+// (opentelemetry.io/docs/specs/otlp/#otlphttp).
 
 $ `deps/http-client/src/http_client.nu`
 $ `stdlib/core/slice.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/compress.nu`
-$ `stdlib/std/random.nu`
+$ `stdlib/std/otlp_wire.nu`
 $ `stdlib/std/time.nu`
 $ `config.nu`
 $ `otlp.nu`
+$ `otlp_json.nu`
+$ `otlp_send.nu`
 
-: i OTLP_MAX_REQUEST 67108864
-: i OTLP_MAX_RESPONSE 4194304
+// `message`: the request's, in the table of otlp_json.nu. `json`: that table,
+// where JSON is sent.
+: OtlpHttp { HttpClient client OtlpTarget to String message ? OtlpJson json }
 
-: OtlpHttp { HttpClient client OtlpTarget to }
-
-@ otlp_http_new OtlpTarget to → OtlpHttp {
+@ otlp_http_new sink OtlpTarget to s message → OtlpHttp {
     : HttpClient c ( http_client_new )
-    ( http_client_set_user_agent c ( string_data ( string_concat ( string_from `OTel-OTLP-Exporter-NURL/` ) ( string_from ( pkg_version ) ) ) ) )
+    ( http_client_set_user_agent c ( string_data ( otlp_user_agent ) ) )
     ( http_client_set_follow c F )
     ( http_client_set_body_max c OTLP_MAX_RESPONSE )
-    ^ @ OtlpHttp { c to }
+    : b json ?? . to protocol { OtlpHttpJson → T _ → F }
+    ^ @ OtlpHttp { c to ( string_from message ) ? json @ ?OtlpJson { T ( otlp_json ) } @ ?OtlpJson { F } }
 }
 
-// What became of a batch: how many of its records the backend did not keep,
-// and why, where it said or we know.
-: OtelSent { i lost String why }
-
-@ __headers OtlpTarget to → ( Vec Header ) {
+@ __headers OtlpTarget to b json → ( Vec Header ) {
     : ( Vec Header ) hs ( vec_clone [Header] . to headers )
-    ( vec_push [Header] hs @ Header { ( string_from `Content-Type` ) ( string_from `application/x-protobuf` ) } )
+    ( vec_push [Header] hs @ Header { ( string_from `Content-Type` ) ( string_from ? json `application/json` `application/x-protobuf` ) } )
     ? . to gzip { ( vec_push [Header] hs @ Header { ( string_from `Content-Encoding` ) ( string_from `gzip` ) } ) } {}
     ^ hs
 }
@@ -56,65 +49,54 @@ $ `otlp.nu`
     }
 }
 
-// The wait before attempt `n` + 1: 1 s, 2 s, 4 s, at most 5 s, each made
-// longer or shorter by up to a half, so that programs a backend dropped
-// together do not come back together.
-@ otlp_backoff_ms i n → i {
-    : i base ? < n 3 << 1000 n 5000
-    ^ + / base 2 % & ( rand_id64 ) 1073741823 + base 1
+// The bytes that go out where they are not the pieces as they lie.
+@ __packed OtlpHttp h ( Vec ( Slice u ) ) request → ?( Vec u ) {
+    : ~ ( Vec u ) whole ( vec_new [u] )
+    ~ piece request { ( otlp_push whole piece ) }
+    ?? . h json {
+        T j → {
+            : String text ( otlp_json_text j ( string_data . h message ) ( slice_from_vec [u] whole ) )
+            = whole ( slice_to_vec [u] ( string_bytes text ) )
+        }
+        F → {}
+    }
+    ? ! . . h to gzip { ^ @ ?( Vec u ) { T whole } } {}
+    ^ ?? ( gzip_compress whole ) { T z → @ ?( Vec u ) { T z } F _ → @ ?( Vec u ) { F } }
 }
 
-@ __failed i records s why → OtelSent { ^ @ OtelSent { records ( string_from why ) } }
-
-// `until` says how long there is, on the monotonic clock in ms: less than it
-// did once the program is ending. `wait` sleeps so many of them; F when the
-// program will be gone before, and then one more attempt is all there is.
 @ otlp_http_send OtlpHttp h ( Vec ( Slice u ) ) request i records ( @ i ) until ( @ b i ) wait → OtelSent {
-    : ~ ( Vec u ) packed ( vec_new [u] )
-    ? . . h to gzip {
-        ~ piece request { ( otlp_push packed piece ) }
-        = packed ?? ( gzip_compress packed ) { T z → z F _ → { ^ ( __failed records `gzip failed` ) } }
+    : b json ?? . h json { T _ → T F → F }
+    ? | json . . h to gzip {
+        : ( Vec u ) packed ?? ( __packed h request ) { T p → p F → { ^ @ OtelSent { records ( string_from `gzip failed` ) } } }
+        : ( Vec ( Slice u ) ) whole ( vec_new [( Slice u )] )
+        ( vec_push [( Slice u )] whole ( slice_from_vec [u] packed ) )
+        ^ ( otlp_send records \ i left → OtlpTry { ^ ( __once h whole json records left ) } until wait )
     } {}
-    : ( Vec ( Slice u ) ) whole ( vec_new [( Slice u )] )
-    ( vec_push [( Slice u )] whole ( slice_from_vec [u] packed ) )
-    : ~ i attempt 0
-    : ~ b last F
-    : ~ String why ( string_from `no answer in time` )
-    ~ T {
-        : i left - ( until ) ( monotonic_ms )
-        ? <= left 0 { ^ @ OtelSent { records why } } {}
-        ( http_client_set_total_timeout . h client left )
-        : ~ i pause 0
-        ?? ( http_client_request_pieces . h client `POST` ( string_data . . h to endpoint ) ( __headers . h to ) ? . . h to gzip whole request ) {
-            T r → {
-                : i status . r status
-                ? & >= status 200 < status 300 {
-                    : OtlpAnswer a ( otlp_partial_success . r body )
-                    : i lost ? > . a rejected records records ? < . a rejected 0 0 . a rejected
-                    ^ @ OtelSent { lost ( string_clone . a message ) }
-                } {}
-                = why ( string_from `the backend answered ` )
-                ( string_push_int why status )
-                : String said ( otlp_refusal . r body )
-                ? > ( string_len said ) 0 { ( string_push_str why `: ` ) ( string_append why said ) } {}
-                ? | last ! ( __retryable status ) { ^ @ OtelSent { records why } } {}
-                = pause ( otlp_retry_after_ms r )
-            }
-            F e → {
-                = why ( string_from ( http_client_err_name e ) )
-                ?? e {
-                    HcInvalidUrl → { ^ @ OtelSent { records why } }
-                    HcTooLarge → { ^ @ OtelSent { records why } }
-                    _ → {}
-                }
-            }
+    ^ ( otlp_send records \ i left → OtlpTry { ^ ( __once h request F records left ) } until wait )
+}
+
+@ __once OtlpHttp h ( Vec ( Slice u ) ) body b json i records i left → OtlpTry {
+    ( http_client_set_total_timeout . h client left )
+    ^ ?? ( http_client_request_pieces . h client `POST` ( string_data . . h to endpoint ) ( __headers . h to json ) body ) {
+        T r → ( __answered r json records )
+        F e → ?? e {
+            HcInvalidUrl → @ OtlpTry { OtlpRefused ( string_from ( http_client_err_name e ) ) }
+            HcTooLarge → @ OtlpTry { OtlpRefused ( string_from ( http_client_err_name e ) ) }
+            _ → @ OtlpTry { OtlpAgain @ OtlpLater { ( string_from ( http_client_err_name e ) ) 0 } }
         }
-        ? last { ^ @ OtelSent { records why } } {}
-        ? == pause 0 { = pause ( otlp_backoff_ms attempt ) } {}
-        = attempt + attempt 1
-        // Not worth waiting for an attempt that would come too late.
-        ? >= + ( monotonic_ms ) pause ( until ) { ^ @ OtelSent { records why } } {}
-        ? ! ( wait pause ) { = last T } {}
     }
-    ^ @ OtelSent { records why }
+}
+
+@ __answered HttpResponse r b json i records → OtlpTry {
+    : i status . r status
+    ? & >= status 200 < status 300 {
+        : OtlpAnswer a ? json ( otlp_json_partial_success . r body ) ( otlp_partial_success . r body )
+        ^ @ OtlpTry { OtlpAnswered @ OtelSent { ( otlp_lost a records ) ( string_clone . a message ) } }
+    } {}
+    : String why ( string_from `the backend answered ` )
+    ( string_push_int why status )
+    : String said ? json ( otlp_json_refusal . r body ) ( otlp_refusal . r body )
+    ? > ( string_len said ) 0 { ( string_push_str why `: ` ) ( string_append why said ) } {}
+    ? ( __retryable status ) { ^ @ OtlpTry { OtlpAgain @ OtlpLater { why ( otlp_retry_after_ms r ) } } } {}
+    ^ @ OtlpTry { OtlpRefused why }
 }

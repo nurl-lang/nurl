@@ -52,6 +52,8 @@ $ `stdlib/core/posix.nu`  // posix_const + nurl_errno_get
 
 & `c` @ chdir in s path → i32
 
+& `c` @ nurl_exe_path → sink s
+
 @ env_args_count → i {
     ^ ( nurl_argv_count )
 }
@@ -271,6 +273,15 @@ $ `stdlib/core/posix.nu`  // posix_const + nurl_errno_get
         = cap * cap 2
     }
     ^ @ !String IoErr { F @ IoErr { Other } }
+}
+
+// The file of the running program, as an absolute path: what lies beside it
+// or in the prefix it was installed in is found from here. `Other` where
+// there is no such file (wasm, the unikernel).
+@ env_exe_path → !String IoErr {
+    : s p ( nurl_exe_path )
+    ? == 0 ( nurl_str_len p ) { ^ @ !String IoErr { F @ IoErr { Other } } } {}
+    ^ @ !String IoErr { T ( string_from p ) }
 }
 
 @ env_chdir s path → !v IoErr {

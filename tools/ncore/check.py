@@ -8114,6 +8114,12 @@ class FnCheck:
                     # flag - and its next value releases it, so what viewed
                     # it ends then
                     st.vals[vid] = AV("O", new.loans, frozenset(), new.held)
+                elif (new.own == "L" and v.kind == "local" and rv[0] == "use" and rv[1][0] == "v" and not rv[1][2]
+                      and rv[1][1] in self.call_mixed and v.ty is not None and v.ty[0] not in VIEW_TYPES):
+                    # ...and a slot of any other owning type the same: what the
+                    # binding of that call holds, `= x ( f ... )` leaves in it
+                    # (AGORA-1834)
+                    st.vals[vid] = AV("O", new.loans, new.alias, new.held)
                 elif cur is not None and cur.own == "O" and new.own == "L" and new.call:
                     # (an owner given a call's lend holds its own copy of
                     # the handle from here on: no longer "what a call lent")

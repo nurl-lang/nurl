@@ -66,8 +66,8 @@ Traces	[Sampling](specification/trace/sdk.md#sampling)	Fetch InstrumentationScop
 Traces	[Sampling](specification/trace/sdk.md#sampling)	[TraceIdRatioBased sampler implements OpenTelemetry tracestate `th` field](specification/trace/sdk.md#traceidratiobased)	-	it decides as that field's rules ask, and does not write it
 Traces	[Sampling](specification/trace/sdk.md#sampling)	[CompositeSampler and built-in ComposableSamplers](specification/trace/sdk.md#compositesampler)	-
 Traces	[Sampling](specification/trace/sdk.md#sampling)	[Sampler: AlwaysRecord](specification/trace/sdk.md#alwaysrecord)	-
-Baggage		Basic support	-
-Baggage		Use official header name `baggage`	-
+Baggage		Basic support	+	`stdlib/std/baggage.nu`
+Baggage		Use official header name `baggage`	+
 Metrics		The API provides a way to set and get a global default `MeterProvider`.	+	the program has one, by itself
 Metrics		It is possible to create any number of `MeterProvider`s.	-	a program has one
 Metrics		`MeterProvider` provides a way to get a `Meter`.	+	`otel_scope`
@@ -157,24 +157,24 @@ Metrics		Metric SDK supports configuring cardinality limit at MeterReader level	
 Metrics		Metric SDK supports configuring cardinality limit per metric (using Views)	+	`OtelView.series_max`
 Metrics		Metric SDK supports per-timeseries cumulative start timestamps	+
 Metrics		The metric SDK's periodic Reader implementation supports the `maxExportBatchSize` parameter	+
-Logs		LoggerProvider.Get Logger	-
+Logs		LoggerProvider.Get Logger	+	`otel_scope`
 Logs		LoggerProvider.Get Logger accepts attributes	-
-Logs		LoggerProvider.Shutdown	-
-Logs		LoggerProvider.ForceFlush	-
-Logs		Logger.Emit(LogRecord)	-
-Logs		Logger.Emit(LogRecord) with Exception parameter	-
-Logs		LogRecord.Set EventName	-
-Logs		Logger.Enabled	-
-Logs		Ergonomic API	-
+Logs		LoggerProvider.Shutdown	+	`otel_shutdown`, and by itself however the program ends
+Logs		LoggerProvider.ForceFlush	+	`otel_flush`
+Logs		Logger.Emit(LogRecord)	+	`log_emit`
+Logs		Logger.Emit(LogRecord) with Exception parameter	N/A	no exceptions
+Logs		LogRecord.Set EventName	+	`LogRecord.event`
+Logs		Logger.Enabled	+	`log_exported`, one answer for all severities
+Logs		Ergonomic API	+	`stdlib/std/log.nu`
 Logs		SimpleLogRecordProcessor	-
-Logs		BatchLogRecordProcessor	-
+Logs		BatchLogRecordProcessor	+
 Logs		Can plug custom LogRecordProcessor	-
 Logs		LogRecordProcessor.Enabled	-
-Logs		OTLP/gRPC exporter	-
-Logs		OTLP/HTTP exporter	-
+Logs		OTLP/gRPC exporter	+
+Logs		OTLP/HTTP exporter	+
 Logs		OTLP File exporter	-
 Logs		Can plug custom LogRecordExporter	-
-Logs		Trace Context Injection	-
+Logs		Trace Context Injection	+
 Resource		Create from Attributes	+
 Resource		Create empty	+
 Resource		[Merge (v2)](specification/resource/sdk.md#merge)	+
@@ -188,8 +188,8 @@ Context Propagation		Set value for Context	+	`fiber_local_set`
 Context Propagation		Attach Context	+	`fiber_local_enter`, `trace_enter`
 Context Propagation		Detach Context	+	when its scope ends
 Context Propagation		Get current Context	-	each value is a `FiberLocal` of its own; there is no object that holds them all
-Context Propagation		Composite Propagator	-
-Context Propagation		Global Propagator	-
+Context Propagation		Composite Propagator	+	`tracecontext` and `baggage`, together or either
+Context Propagation		Global Propagator	+	`trace_propagate`, `baggage_propagate`
 Context Propagation		TraceContext Propagator	+	`stdlib/ext/http_trace.nu`
 Context Propagation		B3 Propagator	-
 Context Propagation		Jaeger Propagator	-
@@ -205,21 +205,21 @@ Environment Variables		OTEL_SDK_DISABLED	+
 Environment Variables		OTEL_RESOURCE_ATTRIBUTES	+
 Environment Variables		OTEL_SERVICE_NAME	+
 Environment Variables		OTEL_LOG_LEVEL	-
-Environment Variables		OTEL_PROPAGATORS	-
+Environment Variables		OTEL_PROPAGATORS	+	`tracecontext`, `baggage` and `none`
 Environment Variables		OTEL_BSP_*	+
-Environment Variables		OTEL_BLRP_*	-
-Environment Variables		OTEL_EXPORTER_OTLP_*	-	all but `CERTIFICATE`, `CLIENT_KEY` and `CLIENT_CERTIFICATE`; of the protocols, `http/protobuf`
+Environment Variables		OTEL_BLRP_*	+
+Environment Variables		OTEL_EXPORTER_OTLP_*	-	all but `CERTIFICATE`, `CLIENT_KEY` and `CLIENT_CERTIFICATE`
 Environment Variables		OTEL_TRACES_EXPORTER	+	`otlp` and `none`
 Environment Variables		OTEL_METRICS_EXPORTER	+	`otlp` and `none`; for Prometheus see `stdlib/ext/prometheus.nu`
-Environment Variables		OTEL_LOGS_EXPORTER	-
+Environment Variables		OTEL_LOGS_EXPORTER	+	`otlp` and `none`
 Environment Variables		OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT	+
 Environment Variables		OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT	+
 Environment Variables		OTEL_SPAN_EVENT_COUNT_LIMIT	+
 Environment Variables		OTEL_SPAN_LINK_COUNT_LIMIT	+
 Environment Variables		OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT	+
 Environment Variables		OTEL_LINK_ATTRIBUTE_COUNT_LIMIT	+
-Environment Variables		OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT	-
-Environment Variables		OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT	-
+Environment Variables		OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT	+
+Environment Variables		OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT	+
 Environment Variables		OTEL_TRACES_SAMPLER	+
 Environment Variables		OTEL_TRACES_SAMPLER_ARG	+
 Environment Variables		OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT	+
@@ -250,22 +250,22 @@ Exporters		[Exporter interface](specification/trace/sdk.md#span-exporter)	-
 Exporters		[Exporter interface has `ForceFlush`](specification/trace/sdk.md#forceflush-2)	-
 Exporters		Standard output (logging)	-
 Exporters		In-memory (mock exporter)	-
-Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/gRPC Exporter	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/gRPC Exporter	+
 Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP binary Protobuf Exporter	+
-Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP JSON Protobuf Exporter	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP JSON Protobuf Exporter	+
 Exporters	**[OTLP](specification/protocol/otlp.md)**	OTLP/HTTP gzip Content-Encoding support	+
-Exporters	**[OTLP](specification/protocol/otlp.md)**	Enforces request size limit	+	64 MiB
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Enforces request size limit	+	64 MiB, 4 MiB for gRPC
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Enforces response size limit	+	4 MiB
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Concurrent sending	-	one request at a time
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors retryable responses with backoff	+
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors non-retryable responses	+
-Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors throttling response	+	`Retry-After`, in seconds or as a date
+Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors throttling response	+	`Retry-After`, in seconds or as a date; `RetryInfo`
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Multi-destination spec compliance	-
 Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceSpans and ScopeSpans	-	in ResourceSpans
 Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceMetrics and ScopeMetrics	-	in ResourceMetrics
-Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceLogs and ScopeLogs	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	SchemaURL in ResourceLogs and ScopeLogs	-	in ResourceLogs
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Honors the [user agent spec](specification/protocol/exporter.md#user-agent)	+
-Exporters	**[OTLP](specification/protocol/otlp.md)**	[Partial Success](https://github.com/open-telemetry/opentelemetry-proto/blob/main/docs/specification.md#partial-success) messages are handled and logged for OTLP/gRPC	-
+Exporters	**[OTLP](specification/protocol/otlp.md)**	[Partial Success](https://github.com/open-telemetry/opentelemetry-proto/blob/main/docs/specification.md#partial-success) messages are handled and logged for OTLP/gRPC	+
 Exporters	**[OTLP](specification/protocol/otlp.md)**	[Partial Success](https://github.com/open-telemetry/opentelemetry-proto/blob/main/docs/specification.md#partial-success-1) messages are handled and logged for OTLP/HTTP	+
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Metric Exporter configurable temporality preference	+
 Exporters	**[OTLP](specification/protocol/otlp.md)**	Metric Exporter configurable default aggregation	+

@@ -28,6 +28,7 @@
 //   ( btree_val_at    [K V] m i )          → ? V   its value
 //   ( btree_min_key   [K V] m )            → ? K
 //   ( btree_max_key   [K V] m )            → ? K
+//   ( btree_key_from  [K V] m k cmp )      → ? K   the smallest key >= k
 //   ( btree_each      [K V] m f )          → v     f:(@ v K V), in order
 //   ( btree_free      [K V] m )            → v     drops every entry
 //   ( btree_free_with [K V] m dk dv )      → v     dk:(@ v K) dv:(@ v V)
@@ -178,6 +179,23 @@ $ `stdlib/core/box.nu`
 @ btree_contains [K V] ( BTree K V ) m K k ( @ i K K ) cmp → b {
     : ?V r ( btree_get [K V] m k cmp )
     ^ ?? r { T _ → T F → F }
+}
+
+// The smallest key that is not below `k`, whether `k` is there or not: where
+// a walk over a range of keys starts, and the first of several that share a
+// prefix.
+@ btree_key_from [K V] ( BTree K V ) m K k ( @ i K K ) cmp → ?K {
+    : ~ s n # s ( box_ptr [BtNode] . ( box_ptr [BtCtl] . m ctl ) root )
+    : ~ s at # s 0  // the node of the best key so far, and its place there
+    : ~ i best 0
+    ~ != 0 # i n {
+        : i pos ( __bt_lower [K V] n k cmp )
+        ? < pos ( __bt_nkeys n ) { = at n = best pos } {}
+        = n ? ( __bt_leaf n ) # s 0 ( __bt_kid n pos )
+    }
+    ? == 0 # i at { ^ @ ?K { F } } {}
+    : *K kp # *K ( nurl_peek at 0 )
+    ^ @ ?K { T . kp best }
 }
 
 // ── insert ──────────────────────────────────────────────────────────

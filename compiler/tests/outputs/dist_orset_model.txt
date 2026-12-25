@@ -1,0 +1,15 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+the sets answer as their model: YES
+replicas in sync encode the same: YES
+the elements are listed once, in order: YES
+an element added again has one tag: YES
+200 removals later the state is as large: YES
+a cut or overlong payload is refused: YES
+and changed nothing: YES
+a counter encodes alike however it was made: YES
+a merge keeps the larger total of each replica: YES
+an overlong counter is refused: YES
+and its value stays: YES
