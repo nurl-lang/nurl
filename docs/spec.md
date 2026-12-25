@@ -1408,9 +1408,9 @@ into the template — as its *slug*: a closure as `fn<N>` followed by
 `_<len>_<slug>` for its return type and each parameter in turn
 (`( @ i i )` → `fn1_3_i64_3_i64`, `( @ v )` → `fn0_4_void`), a result as
 `rs_<len>_<T>_<E>`, a trait object as `dyn_<Trait>`. The lengths make the slug a prefix code, so it
-reads back to exactly the type it was made from. The one shape not
-accepted as a type argument is a bare anonymous slice (`[T`) — wrap it in
-a named struct.
+reads back to exactly the type it was made from. Two shapes are not
+accepted as a type argument: a bare anonymous slice (`[T`), and a result
+whose value has no copy. Wrap either in a named struct.
 
 A type parameter may carry one or more **trait bounds** via `: Trait`,
 written `[A: Ord]`, `[K: Hash V]`, or `[A: Ord: Show]`. A bound is

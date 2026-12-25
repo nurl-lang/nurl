@@ -49,6 +49,7 @@ $ `avi.nu`
 $ `frame.nu`
 $ `decode.nu`
 $ `mjpeg.nu`
+$ `h264.nu`
 $ `reader.nu`
 $ `convert.nu`
 
@@ -59,6 +60,7 @@ $ `convert.nu`
 @ vid_codecs → VidCodecs {
     : ~ VidCodecs c ( vid_codecs_new )
     ( vid_codecs_add c ( vid_mjpeg_codec ) )
+    ( vid_codecs_add c ( vid_h264_codec ) )
     ^ c
 }
 

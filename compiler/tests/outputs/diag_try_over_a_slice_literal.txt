@@ -1,6 +1,6 @@
 COMPILE FAIL
 ERRORS
-compiler/tests/diag_try_over_a_slice_literal.nu:3:11: error: '\' takes the value out of an option or a result and hands a failure on, and this is a slice literal, which cannot fail. Leave the '\' out: '[i | … ]'.
+compiler/tests/diag_try_over_a_slice_literal.nu:3:11: error: a slice literal cannot fail, and there is no failure to hand on. Leave the '\' before it out: '[i | … ]'.
     : r \ [i | 1 2 3]
           ^
 error: aborting due to 1 previous error

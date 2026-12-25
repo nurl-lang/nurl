@@ -27,6 +27,10 @@ class ParseError(Exception):
     """nurlc's core IR not in the form fromnurlc.py reads."""
 
 
+# The buffers of a raw function's parameter are told apart up to this many
+# (Types.buffers; nurlc's BUFS_MAX).
+BUFS_MAX = 256
+
 SCALARS = {"i", "u", "f", "b", "i8", "i16", "i32", "u16", "u32", "u64", "f32",
            "u8", "v"}
 
@@ -247,6 +251,19 @@ class Types:
             return True
         return False
 
+    def nodrop(self, ty):
+        """Is there nothing to release in a value of this type: a struct or
+        an enum of views and numbers, an option or a result of such?"""
+        if ty is None:
+            return False
+        if ty[0] == "named":
+            return ty[1] in getattr(self.prog, "nodrop", ())
+        if ty[0] in ("opt", "res"):
+            ps = ty[1:2] if ty[0] == "opt" else ty[1:3]
+            return (all(p is not None and (self.is_scalar(p) or self.nodrop(p)) for p in ps)
+                    and not all(self.is_scalar(p) for p in ps))
+        return False
+
     def owning(self, ty, seen=()):
         """Does a value of this type own heap memory when it is an owner?"""
         if self.is_scalar(ty):
@@ -425,30 +442,48 @@ class Types:
                 ty, _ = self.field(ty, p)
         return ty
 
-    def buffers(self, ty, path=()):
+    def buffers(self, ty, named):
         """The buffers a value of this type holds in itself, each by the path
         of its owner: a Vec's, a String's, a Box's, a handle's payload, in a
-        field, an option, a variant. Not one inside an element of another,
-        and three steps deep, as a summary's places are. Nor an Arc's
-        payload, which nothing changes: it is frozen. nurlc's eng_buffers."""
-        if ty is None or self.is_scalar(ty):
-            return []
-        if self.owns_block(ty):
-            return [] if ty[0] == "named" and ty[1] in getattr(self.prog, "arcs", ()) else [path]
-        if len(path) >= 3:
-            return []
-        if ty[0] in ("opt", "res", "named"):
-            out = []
-            if ty[0] == "named" and ty[1] in self.prog.structs:
-                for fty, fname in self.prog.structs[ty[1]]:
-                    out += self.buffers(norm(fty), path + (fname,))
-                return out
+        field, an option, a variant, however deep. Not one inside an element
+        of another; nor what a handle shares that two threads may use at
+        once, which nothing changes under a borrow (an Arc's payload, a
+        Locked's). Of those, the ones `named(path)`. An enum that holds itself
+        has no end, and enums of enums have a buffer for each way through
+        them: where a type comes again, and from the BUFS_MAX'th buffer on,
+        the place itself stands for all it holds. nurlc's eng_buffers."""
+        out = []
+        fixed = set(getattr(self.prog, "arcs", ())) | set(getattr(self.prog, "thread_share", ()))
+
+        def walk(ty, path, seen):
+            if ty is None or self.is_scalar(ty) or (path and not named(path)):
+                return
+            if ty[0] == "named" and ty[1] in fixed:
+                return
+            if self.owns_block(ty):
+                out.append(path)
+                return
+            if len(out) >= BUFS_MAX:
+                out.append(path)
+                return
+            if ty[0] not in ("opt", "res", "named"):
+                return
+            if ty[0] == "named":
+                if ty in seen:
+                    out.append(path)
+                    return
+                seen = seen + (ty,)
+                if ty[1] in self.prog.structs:
+                    for fty, fname in self.prog.structs[ty[1]]:
+                        walk(norm(fty), path + (fname,), seen)
+                    return
             # (an option's `F` holds nothing)
             for v, tys in (self.variants(ty) or [])[:1 if ty[0] == "opt" else None]:
                 for i, pt in enumerate(tys):
-                    out += self.buffers(pt, path + (f"#{v}{i}",))
-            return out
-        return []
+                    walk(pt, path + (f"#{v}{i}",), seen)
+
+        walk(ty, (), ())
+        return out
 
     def owns_block(self, ty):
         """Does a value of this type own the block its `*` names? nurlc's

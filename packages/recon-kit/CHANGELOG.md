@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.2] — 2026-12-25
+
+### Changed
+
+- Requires video 0.7, which decodes H.264: a phone's video is read without ffmpeg.
+
 ## [0.2.1] — 2026-12-25
 
 Requires NURL 0.106.0.

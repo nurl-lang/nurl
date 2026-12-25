@@ -334,11 +334,11 @@ as a field.
 ## Ownership matrix (`ownmatrix.py`)
 
 A program of the matrix is one safe function. It reaches a value of one of 23
-types by one of 60 sources (a parameter, a cursor, an element, what a call lends
+types by one of 66 sources (a parameter, a cursor, an element, what a call lends
 on some runs …), perhaps passes it through a call, a block, a join or a second
 name, hands it to one of 34 consumers (a `sink`, a push, a literal, a capture,
 `^` …), then reads or replaces the place it came from, in one of five contexts,
-and leaves by one of four exits: ten million programs. nurlc may refuse one. One
+and leaves by one of four exits: twelve million programs. nurlc may refuse one. One
 it accepts must run clean under ASan and LSan, read the numbers its values
 carry, and run each destructor once.
 
@@ -353,14 +353,14 @@ Some of these programs are wrong on main: the holes behind them are in
 [`holes/open`](holes/open/README.md). So a plain run's exit status is no gate.
 With `--base REF` the same programs run with REF's compiler as well, built from
 REF's own snapshot, and only one that REF has right and this compiler has wrong
-counts. CI does that with 16,000 programs for every change of the compiler or the
+counts. CI does that with 19,000 programs for every change of the compiler or the
 library, against its base commit; the nightly run with 60,000 against the last
 release. Each draws a new range and prints its seed. Programs newly refused are
 listed and do not fail the run: whether a refusal is right is for the author to
 say.
 
 It says nothing of two values in one expression, of a value that goes through
-several functions, or of threads. A sample of 16,000 holds each
+several functions, or of threads. A sample of 19,000 holds each
 pair of a source and a consumer once, with one type in one context, so a fault
 that needs more can pass a pull request's run and turn up on a later night: three
 samples were drawn against github#3731, which had brought three such faults, and

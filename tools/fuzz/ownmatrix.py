@@ -19,7 +19,7 @@ is run in a process of its own: about 100 programs a second on 4 cores.
 
   ownmatrix.py                          a sample (--count N, --seed S)
   ownmatrix.py --all --via none         every program with no VIA (a million:
-                                        three hours); all of them are ten
+                                        three hours); all of them are twelve
   ownmatrix.py --type H,String --source payload --consumer sink
   ownmatrix.py --show TYPE/SOURCE/CONSUMER/AFTER/CONTEXT/EXIT
                                         print that one program
@@ -36,7 +36,7 @@ badir (LLVM refuses what nurlc accepted), crash (nurlc itself), noinst (the
 library's code does not compile for the type), hang. The exit status is 1 when
 a cell fails.
 
-A sample goes through every pair of a source and a consumer (16,000) before one
+A sample goes through every pair of a source and a consumer (18,976) before one
 comes twice; the type and the rest are drawn.
 
 With --base a program that REF compiles to a clean run and this compiler
@@ -51,6 +51,7 @@ import argparse
 import collections
 import copy
 import concurrent.futures as cf
+import functools
 import itertools
 import os
 import random
@@ -188,6 +189,7 @@ def opt_of(t):
     return f'?{t.ty}' if not t.ty.startswith('(') and not t.ty.startswith('[') else f'? {t.ty}'
 
 
+@functools.lru_cache(None)
 def sources(t):
     k, ty, o = t.key, t.ty, opt_of(t)
     mk = f'( mk_{k} 1 )'
@@ -204,6 +206,16 @@ def sources(t):
         'cursor_maybe': S(pre=f': ~ {ty} o {mk} : ~ {ty} a o ? c {{ = a {mk2} }} {{}}', expr='a', idt=2, idf=1, place='o', asg=True),
         'param': S(expr='a', sig=f'{ty} a', call=mk, place='a', cpre=f': {ty} pa {mk}', cpost='pa'),
         'param_name2': S(pre=f': {ty} b a', expr='b', sig=f'{ty} a', place='a', cpre=f': {ty} pa {mk}', cpost='pa'),
+        # (parameters whose caller gives them up: a type with no copy may be
+        # taken over by its name, by a second one, or by a join of two)
+        'param_over': S(pre=f': {ty} b a', expr='b', sig=f'{ty} a', call=mk, place='a'),
+        'params_join': S(expr='? c a o', idt=1, idf=2, sig=f'{ty} a {ty} o', call=f'{mk} {mk2}', place='a'),
+        'params_join2': S(pre=f': {ty} b a', expr='? c b o', idt=1, idf=2, sig=f'{ty} a {ty} o', call=f'{mk} {mk2}', place='a'),
+        'params_join3': S(pre=f': {ty} b a : {ty} u o', expr='? c b u', idt=1, idf=2, sig=f'{ty} a {ty} o', call=f'{mk} {mk2}',
+                          place='a'),
+        'params_match': S(pre=': ?i q ? c @ ?i { T 1 } @ ?i { F }', expr='?? q { T k → a F → o }', idt=1, idf=2,
+                          sig=f'{ty} a {ty} o', call=f'{mk} {mk2}', place='a'),
+        'param_pick': S(expr=f'( pick_{k} c a )', idt=1, idf=5, sig=f'{ty} a', place='a', cpre=f': {ty} pa {mk}', cpost='pa'),
         'sinkp': S(expr='a', sig=f'sink {ty} a', call=mk, place='a'),
         'inoutp': S(expr='a', sig=f'inout {ty} a', place='a', asg=True, cpre=f': ~ {ty} pa {mk}', cpost='pa'),
         'field': S(pre=f': ~ B_{k} w ( mkb_{k} 1 )', expr='. w f', place='. w f', asg=True),
@@ -277,13 +289,16 @@ def sources(t):
 # ── Vias ────────────────────────────────────────────────────────────────
 # What a source's value goes through on its way to the consumer. Each hands on
 # what it is given; whose the result is follows from whose that was.
-VIAS = ['id', 'id2', 'block', 'name', 'nameid', 'set', 'pick', 'or']
+# (`reset`: a `: ~` name of the source's place, given the value by `=`)
+VIAS = ['id', 'id2', 'block', 'name', 'nameid', 'set', 'reset', 'pick', 'or']
 
 
 def through(s, via, t):
     k, ty, e = t.key, t.ty, s.expr
     r = copy.copy(s)
-    bind = {'name': f' : {ty} vv {e}', 'nameid': f' : {ty} vv ( id_{k} {e} )', 'set': f' : ~ {ty} vv ( mk_{k} 9 ) = vv {e}'}.get(via)
+    if via == 'reset' and s.place is None:
+        raise Skip
+    bind = {'reset': f' : ~ {ty} vv {s.place} = vv {e}', 'name': f' : {ty} vv {e}', 'nameid': f' : {ty} vv ( id_{k} {e} )', 'set': f' : ~ {ty} vv ( mk_{k} 9 ) = vv {e}'}.get(via)
     if bind:
         r.expr = 'vv'
         if s.open:
@@ -303,6 +318,7 @@ def through(s, via, t):
 # number at once (`@R@ e` adds e to the reads), and the text of what holds
 # the value afterwards ('' for none). `ret`: the function hands the value
 # back to its caller, who reads it.
+@functools.lru_cache(None)
 def consumers(t):
     k, ty, o = t.key, t.ty, opt_of(t)
     us = f'( us_{k} %s )'
@@ -455,7 +471,9 @@ def build(cell, name):
     pl = ''
     src_id = {'cursor_set': (1, 1), 'cursor_maybe': (1, 1), 'pick': (1, 1), 'pick_name': (1, 1), 'join': (1, 1), 'join_fresh': (1, 1),
               'join_name': (1, 1), 'join_field': (1, 1), 'some_at': (1, 1), 'some_at_name': (1, 1), 'some': (1, 1),
-              'some_name': (1, 1), 'some_join': (1, 1)}.get(sk, from_)
+              'some_name': (1, 1), 'some_join': (1, 1), 'params_join': (1, 1), 'params_join2': (1, 1),
+              'params_join3': (1, 1), 'params_match': (1, 1),
+              'param_pick': (1, 1)}.get(sk, from_)
     order = []
     if ak == 'read':
         pl = f' = r + * r 100 ( ck ( us_{k} {s.place} ) )'
@@ -680,10 +698,13 @@ def axes_of(a):
         return w
     ts = sel(a.type, [t.key for t in TYPES])
     base = list(sources(TYPES[0]))
+    # (`reset` binds a name to the source's place: not every source has one)
+    no_place = {k for k, x in sources(TYPES[0]).items() if x.place is None}
     vias = [] if a.via is None and a.source else [v for v in sel(a.via, ['none'] + VIAS) if v != 'none']
     plain = a.via is None or 'none' in a.via.split(',')
-    every = base + [f'{s}+{v}' for s in base for v in VIAS]
+    every = base + [f'{s}+{v}' for s in base for v in VIAS if v != 'reset' or s not in no_place]
     ss = [f'{s}+{v}' if v else s for s in (sel(a.source, every) if a.source else base) for v in ([''] if plain or '+' in s else []) + vias if not (v and '+' in s)]
+    ss = [s for s in ss if not (s.endswith('+reset') and s[:-6] in no_place)]
     cs = sel(a.consumer, list(consumers(TYPES[0])))
     return ts, ss, cs, sel(a.after, AFTERS), sel(a.context, CONTEXTS), sel(a.exit, EXITS)
 
@@ -700,8 +721,9 @@ def sample(axes, count, seed):
     """`count` different cells; all of them where there are not many more. Every
     way to reach a value meets every way to hand it on before one of the pairs
     comes twice: what goes wrong is nearly always wrong for such a pair, with
-    most types and in most contexts, and half of the cells keep to the plainest
-    context and exit."""
+    most types and in most contexts. Half of the cells keep to the plainest
+    context and exit, and half have a type with no copy: those have rules of
+    their own, and are seven of the 23 types."""
     size = 1
     for x in axes:
         size *= len(x)
@@ -710,14 +732,17 @@ def sample(axes, count, seed):
         cells = [c for c in itertools.product(*axes) if exists(c)]
         return cells if len(cells) <= count else rng.sample(cells, count)
     ts, ss, cs, afters, xs, es = axes
+    kinds = [k for k in ([t for t in ts if TBY[t].copy], [t for t in ts if not TBY[t].copy]) if k]
     pairs = list(itertools.product(ss, cs))
     got = {}
-    while len(got) < count:
+    before = -1
+    while before < len(got) < count:
+        before = len(got)
         rng.shuffle(pairs)
         for s, c in pairs:
-            for _ in range(12):
+            for _ in range(60):
                 x, e = (xs[0], es[0]) if rng.random() < 0.5 else (rng.choice(xs), rng.choice(es))
-                cell = (rng.choice(ts), s, c, rng.choice(afters), x, e)
+                cell = (rng.choice(rng.choice(kinds)), s, c, rng.choice(afters), x, e)
                 if cell not in got and exists(cell):
                     got[cell] = True
                     break

@@ -4,7 +4,7 @@ name: ownmatrix
 # small safe functions of a range no run has drawn, compiled by main and by
 # the last release. What the release has right and main has wrong is a
 # regression that no single pull request showed (AGORA-1829). ci.yml runs a
-# sample of 16,000 against the base commit on every change of the compiler or
+# sample of 19,000 against the base commit on every change of the compiler or
 # the library.
 #
 # Red means: the listed programs were right in the last release. Each is
