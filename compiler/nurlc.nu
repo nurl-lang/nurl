@@ -143148,9 +143148,6 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // with `by`, a store of it took away what `src` was still read for.
 // (AGORA-1835)
 @ __jpb_leave_owner i syms i cg s by s src s slot → v {
-    // (A join of arms that surely own says `true` for good, and the binding was
-    // made its value's owner: from here on its flag tells.)
-    ( __mlent_note syms by `` T )
     : s good ( __jpb_ask syms cg by src )
     : s held ( __jpb_held_still syms cg by src ( __jpb_held cg ( mem_udrop_flag_get syms cg by ) slot ) )
     ( __jpb_back_held syms cg by src ? == 0 ( nurl_str_len good ) held ( __and_not cg held good ) )
