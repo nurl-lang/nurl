@@ -12276,6 +12276,13 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         : s __ra_w ( str_first_word __ra_rest )
         = __ra_rest ( str_skip_word __ra_rest )
         ( bck_record_ret_alias syms __ra_w )
+        // (…and the parameter it is a second name of, `: String b a  ^ @ ?String {
+        // T ( pick c b ) }`: a caller that gave a temporary for a has to know.)
+        : ~ s __ra_al ( nurl_sym_get2 syms ( mem_udrop_ptr_of syms __ra_w ) `__alias` )
+        ~ != 0 ( nurl_str_len __ra_al ) {
+            : s __ra_pn ( nurl_sym_get2 syms ( str_first_word __ra_al ) `__pname` ) = __ra_al ( str_skip_word __ra_al )
+            ? != 0 ( nurl_str_len __ra_pn ) { ( bck_record_ret_alias syms __ra_pn ) } {}
+        }
     }
     {}
     // §2.8 (aggregate form): `^ @ T { … param … }` embeds parameters as
