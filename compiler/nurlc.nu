@@ -117335,6 +117335,7 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     {
         ( __cursor_caps_take syms cg __cl_curs __cl_asks )
         ? != 0 g_jsel_any { ( __jsel_caps_settle syms cg clo_released ) } {}
+        ( __cursor_caps_settle syms cg clo_released )
         = g_env_owns_handles ? clo_returned 1 ? != 0 ( nurl_str_len clo_released ) 2 0
         = g_env_released clo_released
         = g_env_moved clo_moved
@@ -142915,6 +142916,28 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ~ != 0 ( nurl_str_len rest ) {
         ( __jsel_settle syms cg TT_IDENT ( str_first_word rest ) )
         = rest ( str_skip_word rest )
+    }
+}
+
+// …and what a second name of another binding's value holds, `: ~ H v a : H z v`:
+// the closure asks z's flag, so z has the value from its owner from here on, a
+// parameter as well, which this function then takes over.
+@ __cursor_caps_settle i syms i cg s names → v {
+    : ~ s rest ( nurl_str_cat names `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s z ( str_first_word rest ) = rest ( str_skip_word rest )
+        : s up ( mem_udrop_ptr_of syms z )
+        ? && && && ( str_contains_word g_nc_flag_caps z ) != 0 ( nurl_str_len up ) != 0 ( nurl_sym_len2 syms up `__alias` ) && ! ( __jsel_has syms z ) ( __nc_drop_ty ( nurl_sym_get2 syms up `__udty` ) ) {
+            : s own0 ( nurl_str_cat ( mem_udrop_flag_get syms cg up ) `` )
+            : ~ s own ( nurl_str_cat own0 `` )
+            : ~ s al ( nurl_str_cat ( nurl_sym_get2 syms up `__alias` ) `` )
+            ~ != 0 ( nurl_str_len al ) {
+                : s w ( str_first_word al ) = al ( str_skip_word al )
+                ? ( __part_src syms up w ) {} { = own ( __or_i1 cg own ( __owner_gives syms cg w up ) ) }
+            }
+            ( mem_udrop_alias_move_own syms cg up own0 -1 )
+            ( mem_udrop_flag_set syms cg up own )
+        } {}
     }
 }
 

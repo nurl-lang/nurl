@@ -29,6 +29,8 @@
   `: ~ H a o  : H z ? c a ( mk )` with z given away by a closure stopped the
   program: "a closure that gave away a value it captured was run again". One of
   two parameters given away so is refused: no flag says which it was.
+  `: ~ H v a : H z v`, z given away by a closure, stopped the program the same
+  way.
 - **A parameter in a literal goes only where the literal goes** (AGORA-1844).
   `( rd @ B { a 1 } )`, a a parameter with no copy and `rd` a function that only
   reads: a temporary that the caller passed for a was released by nobody.
