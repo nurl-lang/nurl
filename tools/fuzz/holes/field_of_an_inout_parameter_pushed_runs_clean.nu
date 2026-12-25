@@ -6,5 +6,7 @@ $ `stdlib/core/string.nu`
 : B { String f i k }
 
 @ mk i n → String { ^ ( string_from `a text long enough for the heap` ) }
+
 @ f inout B w → i { : ~ ( Vec String ) xs ( vec_new [String] ) ( vec_push [String] xs . w f ) ^ ( vec_len [String] xs ) }
+
 @ main → i { : ~ B b @ B { ( mk 1 ) 1 } : i n ( f b ) ^ - + n ( string_len . b f ) 32 }

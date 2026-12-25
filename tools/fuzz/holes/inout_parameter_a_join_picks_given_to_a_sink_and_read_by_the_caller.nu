@@ -4,6 +4,9 @@
 $ `stdlib/core/string.nu`
 
 @ mk i n → String { ^ ( string_from `a text long enough for the heap` ) }
+
 @ set inout String z sink String x → v { = z x }
+
 @ f b c inout String a → v { : ~ String z ( mk 7 ) ( set z ? c a ( mk 2 ) ) }
+
 @ main → i { : ~ String p ( mk 1 ) ( f T p ) ^ - ( string_len p ) 31 }

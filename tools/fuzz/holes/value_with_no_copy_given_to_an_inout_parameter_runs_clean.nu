@@ -10,14 +10,21 @@ $ `stdlib/core/string.nu`
 % Drop H { @ drop H h → v { = g_live - g_live 1 } }
 
 @ mk i n → H { = g_live + g_live 1 ^ @ H { n ( string_from `a text long enough for the heap` ) } }
+
 @ mke i n → E { ^ @ E { V ( mk n ) } }
 
 @ h_sink inout H z sink H x → v { = z x }
+
 @ h_local inout H z i n → v { : H x ( mk n ) = z x }
+
 @ h_arm inout H z sink H x b c → v { ? c { = z x } {} }
-@ o_sink inout ?H z sink ?H x → v { = z x }
-@ r_sink inout !H i z sink !H i x → v { = z x }
+
+@ o_sink inout ? H z sink ? H x → v { = z x }
+
+@ r_sink inout ! H i z sink ! H i x → v { = z x }
+
 @ e_sink inout E z sink E x → v { = z x }
+
 @ e_local inout E z i n → v { : E x ( mke n ) = z x }
 
 @ run → i {
@@ -26,9 +33,9 @@ $ `stdlib/core/string.nu`
     ( h_local a 3 )
     ( h_arm a ( mk 4 ) T )
     ( h_arm a ( mk 5 ) F )
-    : ~ ?H o @ ?H { T ( mk 6 ) }
+    : ~ ? H o @ ?H { T ( mk 6 ) }
     ( o_sink o @ ?H { T ( mk 7 ) } )
-    : ~ !H i r @ !H i { T ( mk 8 ) }
+    : ~ ! H i r @ !H i { T ( mk 8 ) }
     ( r_sink r @ !H i { F 9 } )
     : ~ E e ( mke 10 )
     ( e_sink e ( mke 11 ) )
@@ -37,4 +44,5 @@ $ `stdlib/core/string.nu`
     : i en ?? e { V h → . h n W n → n }
     ^ + . a n + oe en
 }
+
 @ main → i { : i r ( run ) ^ + g_live - r 23 }

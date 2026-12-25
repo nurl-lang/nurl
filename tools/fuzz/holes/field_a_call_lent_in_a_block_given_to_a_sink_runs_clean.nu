@@ -6,11 +6,19 @@ $ `stdlib/core/string.nu`
 : B { String f i k }
 
 @ mk i n → String { ^ ( string_from `a text long enough for the heap` ) }
+
 @ lendb B w → B { ^ w }
+
 @ mkb → B { ^ @ B { ( mk 3 ) 1 } }
+
 @ set inout String z sink String x → v { = z x }
+
 @ eat sink String x → i { ^ ( string_len x ) }
+
 @ f → i { : B w ( mkb ) : ~ String z ( mk 7 ) ( set z { . ( lendb w ) f } ) ^ + ( string_len z ) ( string_len . w f ) }
+
 @ g → i { : B w ( mkb ) ^ + ( eat { . ( lendb w ) f } ) ( string_len . w f ) }
+
 @ h → i { ^ ( eat { . ( mkb ) f } ) }
+
 @ main → i { ^ - + ( f ) + ( g ) ( h ) 155 }

@@ -68060,18 +68060,18 @@ unsafe @ __slice_len_comma s t → b {
             : i kd ( vec_at [i] en + x 1 )
             : s rec ( __span_dup ? == kd 1 l1 ? == kd 2 l2 ? == kd 3 l3 l4 ( vec_at [i] en + x 2 ) ( vec_at [i] en + x 3 ) )
             ? == kd 2 { ( __rel_field syms cg rec ) } { ? == kd 3 {
-                        : s ptr ( str_first_word rec )
-                        : s vt ( str_skip_word rec )
-                        // (Forgotten BEFORE the drop runs: a destructor that
-                        // panics is not run a second time by the unwind - it
-                        // reclaims its own receiver's fields, gen_fn.)
-                        ( mem_journal_forget_userdrop cg ptr vt )
-                        ( mem_emit_gated_drop syms cg ptr vt )
-                    } {
-                        // (A raw text: the one handed back may be it, told by
-                        // its buffer.)
-                        ? == kd 1 { ( emit_rawstr_exit_release syms ( mem_guard_drop_slot syms rec ) ) ( emit_dbg_eol ) } { ( __rel_plain syms cg kd rec ) }
-                    } }
+                    : s ptr ( str_first_word rec )
+                    : s vt ( str_skip_word rec )
+                    // (Forgotten BEFORE the drop runs: a destructor that
+                    // panics is not run a second time by the unwind - it
+                    // reclaims its own receiver's fields, gen_fn.)
+                    ( mem_journal_forget_userdrop cg ptr vt )
+                    ( mem_emit_gated_drop syms cg ptr vt )
+                } {
+                    // (A raw text: the one handed back may be it, told by
+                    // its buffer.)
+                    ? == kd 1 { ( emit_rawstr_exit_release syms ( mem_guard_drop_slot syms rec ) ) ( emit_dbg_eol ) } { ( __rel_plain syms cg kd rec ) }
+                } }
             = k + k 1
         }
         ? && != 0 ( nurl_str_len skip_user ) ! ( str_contains_word ( nurl_sym_get g_fn_escapes `__dsnap_udrop__` ) skip_user ) {

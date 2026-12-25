@@ -17,13 +17,16 @@ $ `stdlib/core/string.nu`
     ? c { ^ @ B { b 1 } } {}
     ^ @ B { ( mk 4 ) 1 }
 }
+
 @ g b c H a → ?B {
     : H d a
     : H b d
     ? c { ^ @ ?B { T @ B { b 1 } } } {}
     ^ @ ?B { T @ B { ( mk 4 ) 1 } }
 }
+
 @ h H a → C { : H b { a } ^ @ C { @ B { b 1 } 2 } }
+
 @ run b c → i {
     : H p ( mk 1 )
     : B x ( f c p )
