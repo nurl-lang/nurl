@@ -176,7 +176,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     payload_pushed_into_where_it_is_matched pushed_through_a_cursor \
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
-    closure_reads_a_borrowed_parameter numbers_taken_inout fields_pushed_into_and_read_out elements_of_a_fields_vec_read \
+    closure_reads_a_borrowed_parameter numbers_taken_inout fields_pushed_into_and_read_out elements_of_a_fields_vec_read arc_payload_read cursor_over_a_vec_handed_back scalar_instructions \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -2636,6 +2636,14 @@ if [ "$crc" = 0 ] && head -1 "$NC/cag.out" | grep -q "^accepted" \
     && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); f={x["name"]: x["status"] for x in m["coverage"]["functions"]}; sys.exit(0 if all(f.get(n)=="conditional" for n in ("main","input_str","truncate_for_model")) else 1)' "$NC/claude_agent.cert/manifest.json"
 then ok "claude_agent: accepted, conditionally; Json changed in place inout, input_str's view, truncate_for_model's move (AGORA-1187)"
 else bad "claude_agent accepted (AGORA-1187, certify rc $crc)"; head -3 "$NC/cag.out"; fi
+# (AGORA-1644) A closure that hands back a function's `Json`: nurlc's copy
+# there (`__nurl_ret_copy_v`) is made on no run, and is a use of the answer
+cp packages/nurl-cert/tests/closure_hands_back_json.nu "$NC/"
+"$C" certify "$NC/closure_hands_back_json.nu" "${CA[@]}" > "$NC/chj.out" 2>&1; chjrc=$?
+if [ "$chjrc" = 0 ] && grep -q "^accepted" "$NC/chj.out" \
+    && python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(0 if all(x["status"]=="conditional" for x in m["coverage"]["functions"]) else 1)' "$NC/closure_hands_back_json.cert/manifest.json"; then
+    ok "a closure that hands back a function's Json: every function of the program translated (AGORA-1644)"
+else bad "a closure that hands back a function's Json (AGORA-1644, rc $chjrc)"; head -3 "$NC/chj.out"; fi
 # (AGORA-1324) A closure handing back a recursive enum its callee makes
 # fresh: nurlc's `nurl_strdup` of the answer is a copy it never makes (the
 # callee lends on no run), a use; the closure type's interface makes a
@@ -2895,6 +2903,151 @@ cp "$ROOT/tools/fuzz/holes/struct_read_out_of_a_param_field_and_its_field_handed
 if [ "$eprc" != 0 ] && [ "$edrc" != 0 ] && grep -q "the verified checker refuses" "$NC/ep.out" && grep -q "the verified checker refuses" "$NC/ed.out"; then
     ok "an element read past a change of its Vec, in the function or by an assumed one that releases a part of its argument: refused (AGORA-1716)"
 else bad "an element read past a change of its Vec (AGORA-1716, rc $eprc, $edrc)"; head -2 "$NC/ep.out" "$NC/ed.out"; fi
+# (AGORA-1738) An Arc's payload read after its last share was given away: the
+# checker refuses it, and with a second share alive it does not
+cat > "$NC/arc_gone.nu" <<'EOF3'
+$ `stdlib/std/arc.nu`
+$ `stdlib/core/string.nu`
+
+: App { String name i n }
+
+@ gone sink ( Arc App ) a → v {}
+
+@ main → i {
+    : ( Arc App ) a ( arc_new [App] @ App { ( string_from `a name long enough for the heap` ) 0 } )
+    : ( Arc App ) b ( arc_clone [App] a )
+    : App p ( arc_get [App] a )
+    ( gone b )
+    ^ . p n
+}
+EOF3
+sed 's/( gone b )/( gone a )/' "$NC/arc_gone.nu" > "$NC/arc_gone_bad.nu"
+"$C" certify "$NC/arc_gone.nu" "${CA[@]}" > "$NC/ag.out" 2>&1; agrc=$?
+"$C" certify "$NC/arc_gone_bad.nu" "${CA[@]}" > "$NC/agb.out" 2>&1; agbrc=$?
+if [ "$agrc" = 0 ] && grep -q "M.safe proved" "$NC/ag.out" && [ "$agbrc" != 0 ] && grep -q "the verified checker refuses" "$NC/agb.out"; then
+    ok "an Arc's payload read while a share lives: proved; after its share was given away: refused (AGORA-1738)"
+else bad "an Arc's payload read (AGORA-1738, rc $agrc, $agbrc)"; head -2 "$NC/ag.out" "$NC/agb.out"; fi
+# (AGORA-1758) A cursor over a Vec, handed back by a function: the Vec grown,
+# or given away, before a read through the cursor is refused
+cat > "$NC/cur_ok.nu" <<'EOF3'
+$ `stdlib/core/slice.nu`
+$ `stdlib/core/vec.nu`
+
+: Cur { ( Slice i ) data i pos }
+
+@ over ( Vec i ) xs → Cur { ^ @ Cur { ( slice_from_vec [i] xs ) 0 } }
+
+@ eat sink ( Vec i ) v → v {}
+
+@ main → i {
+    : ( Vec i ) v ( vec_new [i] )
+    ( vec_push [i] v 7 )
+    : Cur c ( over v )
+    : i n ( slice_len [i] . c data )
+    ^ - n 1
+}
+EOF3
+sed 's/^    : i n /    ( vec_push [i] v 8 )\n    : i n /' "$NC/cur_ok.nu" > "$NC/cur_grown.nu"
+sed 's/^    : i n /    ( eat v )\n    : i n /' "$NC/cur_ok.nu" > "$NC/cur_gone.nu"
+curbad=0
+"$C" certify "$NC/cur_ok.nu" "${CA[@]}" > "$NC/cur_ok.out" 2>&1 && grep -q "M.safe proved" "$NC/cur_ok.out" || curbad=1
+for v in grown gone; do
+    "$C" certify "$NC/cur_$v.nu" "${CA[@]}" > "$NC/cur_$v.out" 2>&1 && curbad=1
+    grep -q "the verified checker refuses" "$NC/cur_$v.out" || curbad=1
+done
+if [ "$curbad" = 0 ]; then ok "a cursor over a Vec handed back: proved; read after the Vec grew or was given away: refused (AGORA-1758)"
+else bad "a cursor over a Vec handed back (AGORA-1758)"; head -2 "$NC/cur_ok.out" "$NC/cur_grown.out" "$NC/cur_gone.out"; fi
+# (AGORA-1738, review of github#3705) An `unsafe` function that replaces what
+# an Arc shares, itself (it may take its share over: the other shares still
+# read the payload) or through a closure, has no stub, whatever its summary
+# says of a handle that locks for itself
+cat > "$NC/arc_swap.nu" <<'EOF3'
+$ `stdlib/std/arc.nu`
+$ `stdlib/core/string.nu`
+
+unsafe @ swap sink ( Arc String ) a → v {
+    ( arc_set [String] a ( string_from `another text long enough for the heap` ) )
+}
+
+@ main → i {
+    : ( Arc String ) a ( arc_new [String] ( string_from `a text long enough for the heap` ) )
+    : ( Arc String ) b ( arc_clone [String] a )
+    : String s ( arc_get [String] a )
+    ( swap b )
+    ^ - ( string_len s ) 31
+}
+EOF3
+cat > "$NC/arc_swap_clo.nu" <<'EOF3'
+$ `stdlib/std/arc.nu`
+$ `stdlib/core/string.nu`
+
+: In { ( Arc String ) t i n }
+
+@ run ( @ v In ) g ( Arc In ) a → v { ( g ( arc_get [In] a ) ) }
+
+unsafe @ swapper ( Arc In ) a → v {
+    ( run \ In x → v { ( arc_set [String] . x t ( string_from `another text long enough for the heap` ) ) } a )
+}
+
+@ main → i {
+    : ( Arc In ) a ( arc_new [In] @ In { ( arc_new [String] ( string_from `a text long enough for the heap` ) ) 0 } )
+    : String s ( arc_get [String] . ( arc_get [In] a ) t )
+    ( swapper a )
+    ^ - ( string_len s ) 31
+}
+EOF3
+swbad=0
+for v in arc_swap arc_swap_clo; do
+    "$C" certify "$NC/$v.nu" "${CA[@]}" > "$NC/$v.out" 2>&1 && swbad=1
+    grep -q "can not be assumed either (what a" "$NC/$v.out" || swbad=1
+done
+if [ "$swbad" = 0 ]; then ok "an unsafe function that replaces an Arc's payload, itself or through a closure: no stub (AGORA-1738)"
+else bad "an unsafe function that replaces an Arc's payload (AGORA-1738)"; head -2 "$NC/arc_swap.out" "$NC/arc_swap_clo.out"; fi
+# (AGORA-1644) What a scalar instruction answers has no value in the model of
+# what a program computes: `fmodel` says so, and writes no model that names it
+NURL_STDLIB="$ROOT" "$NURLC" --emit-core=values "$ROOT/tools/ncore/certify/scalar_instructions.nu" > "$NC/si.core" 2> /dev/null
+"$C" fmodel "$NC/si.core" > "$NC/si.lean" 2> "$NC/si.err"; sic=$?
+if [ "$sic" = 2 ] && grep -q "^unsupported: bits: nurl_[a-z]* (values)" "$NC/si.err"; then
+    ok "a scalar instruction: no model of its value, said so (AGORA-1644)"
+else bad "a scalar instruction in the values mode (AGORA-1644, exit $sic)"; head -2 "$NC/si.err"; fi
+# (AGORA-1758) A slice of numbers handed back that `rviews` names a parameter
+# of: a lent slice of it. Read while the parameter stands: a certificate, the
+# library's window assumed; read after what it views changed: refused
+cat > "$NC/key_lent.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Tab { ( Vec i ) buf i n }
+
+@ key Tab t i a i n → ( Slice i ) { ^ ( slice_window [i] ( slice_from_vec [i] . t buf ) a n ) }
+
+@ main → i {
+    : ~ Tab t @ Tab { ( vec_new [i] ) 0 }
+    ( vec_push [i] . t buf 7 )
+    ( vec_push [i] . t buf 8 )
+    : ( Slice i ) s ( key t 1 1 ) ^ - ( slice_len [i] s ) 1
+}
+EOF3
+cat > "$NC/key_stale.nu" <<'EOF3'
+$ `stdlib/core/vec.nu`
+$ `stdlib/core/slice.nu`
+
+: Tab { ( Vec i ) buf i n }
+
+@ key Tab t i a i n → ( Slice i ) { ^ ( slice_window [i] ( slice_from_vec [i] . t buf ) a n ) }
+
+@ main → i {
+    : ~ Tab t @ Tab { ( vec_new [i] ) 0 }
+    ( vec_push [i] . t buf 7 )
+    ( vec_push [i] . t buf 8 )
+    : ( Slice i ) s ( key t 0 1 ) ( vec_clear [i] . t buf ) ^ ( slice_at [i] s 0 )
+}
+EOF3
+"$C" certify "$NC/key_lent.nu" "${CA[@]}" > "$NC/kl.out" 2>&1; kl=$?
+"$C" certify "$NC/key_stale.nu" "${CA[@]}" > "$NC/ks.out" 2>&1; ks=$?
+if [ "$kl" = 0 ] && [ "$ks" != 0 ] && grep -q "^refused: the verified checker" "$NC/ks.out"; then
+    ok "a slice out of a parameter's field, handed back: lent; read after the field changed: refused (AGORA-1758)"
+else bad "a slice handed back out of a parameter's field (AGORA-1758, rc $kl, $ks)"; head -2 "$NC/kl.out" "$NC/ks.out"; fi
 # (AGORA-1304) A payload the arm moves out whole, of a result or an option
 # a local binding holds (a buffer into a binding, a struct into an option's
 # literal): A2's match by value. Every function proved, the term the
@@ -6116,6 +6269,14 @@ if grep -q 'outHolds := \[(' "$MK/oh.cert/Program.lean" \
     && "$C" verify "$MK/oh.cert" --formal "$ROOT/formal" > "$MK/ohv.out" 2>&1; then
     ok "an assumed function's outHolds: the refused program's bundle verifies"
 else bad "an assumed function's outHolds: the refused program's bundle verifies"; grep FAIL "$MK/ohv.out" | sed 's/^/        /'; fi
+
+# A machine with no Lean: certify fails, says what is missing and what to
+# install, and writes no certificate.
+printf '@ main → i { ^ 0 }\n' > "$MK/nolean.nu"
+env -u LEAN LAKE=no-such-lake "$C" certify "$MK/nolean.nu" "${CA[@]}" --lean no-such-lean --out "$MK/nolean.cert" > "$MK/nolean.out" 2>&1; nrc=$?
+if [ "$nrc" = 1 ] && grep -q 'needs Lean 4 .*elan' "$MK/nolean.out" && [ ! -f "$MK/nolean.cert/Claims.lean" ]; then
+    ok "no Lean on the machine: certify says what to install"
+else bad "no Lean on the machine: certify says what to install (rc $nrc)"; head -4 "$MK/nolean.out" | sed 's/^/        /'; fi
 
 echo "== 6. the architecture map and graph.json (AGORA-1012, level 2)"
 G="$TMP/graph"; mkdir -p "$G"

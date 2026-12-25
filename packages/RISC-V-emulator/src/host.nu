@@ -21,6 +21,25 @@ unsafe @ __host_read i n ( Vec u ) out → i {
     ^ done
 }
 
+// A `more` for a serial port: what has been typed since, without waiting.
+@ host_typed → ( @ ( Vec u ) ) {
+    : ( Vec i ) over ( vec_new [i] )
+    ^ \ → ( Vec u ) {
+        ? | > ( vec_len [i] over ) 0 ! ( __stdin_ready ) { ^ ( vec_new [u] ) } {}
+        : ( Vec u ) got ( vec_new [u] )
+        // ready without anything is the end, or as good as that
+        ? <= ( __host_read 256 got ) 0 { ( vec_push [i] over 1 ) } {}
+        ^ got
+    }
+}
+
+unsafe @ __stdin_ready → b {
+    // struct pollfd: the descriptor, POLLIN, and what is so
+    : ( Vec u ) fd ( vec_zeroed [u] 8 )
+    ( vec_put [u] fd 4 # u 1 )
+    ^ > ( poll # s ( vec_data [u] fd ) 1 0 ) 0
+}
+
 // An `output` for proc_new: the host's standard output and standard error.
 @ host_output → ( @ i i ( Vec u ) ) { ^ \ i fd ( Vec u ) bytes → i { ( __host_write fd bytes ) } }
 

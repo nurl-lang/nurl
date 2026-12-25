@@ -1,9 +1,10 @@
 name: riscv-emulator
 
 # packages/RISC-V-emulator: its machine tests, hostile ELF files, guest
-# programs, random programs against qemu-riscv64, riscv-tests — then all but
-# the last again under AddressSanitizer and UBSan. Runs only when started by
-# hand (workflow_dispatch), for now.
+# programs, random programs against QEMU, riscv-tests, the official
+# architecture tests, the unikernel's RISC-V images — then its own ones again
+# under AddressSanitizer and UBSan. Runs only when started by hand
+# (workflow_dispatch), for now.
 #
 # It takes the latest released toolchain when that is new enough for the
 # package (`nurl-version` in its manifest), and builds this tree's otherwise,
@@ -44,10 +45,10 @@ jobs:
           echo "the package wants NURL $need, the latest release is $tag: testing with $use"
           echo "use=$use" >> "$GITHUB_OUTPUT"
 
-      - name: LLVM, QEMU's user mode and what the toolchain links with
+      - name: LLVM, QEMU and what the toolchain links with
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-user pkg-config zstd \
+          sudo apt-get install -y --no-install-recommends qemu-user qemu-system-misc pkg-config zstd \
             libcurl4-openssl-dev libssl-dev libsqlite3-dev libpq-dev zlib1g-dev libzstd-dev
           # its clang builds the RISC-V guest programs too
           sudo ./tools/install-llvm.sh --link /usr/local/bin
@@ -107,6 +108,38 @@ jobs:
           for how in --interpret --eager; do
             packages/RISC-V-emulator/tests/riscv_tests.sh "packages/RISC-V-emulator/build/riscv-emulator $how" /tmp/riscv-tests
           done
+
+      - name: riscv-tests on a whole machine, physical and virtual addresses
+        run: |
+          for how in --interpret --eager; do
+            packages/RISC-V-emulator/tests/riscv_tests_bare.sh "packages/RISC-V-emulator/build/bare $how" /tmp/riscv-tests /tmp/bare
+          done
+
+      - name: The official architecture tests
+        env:
+          # riscv/riscv-arch-test and the Sail model it asks, pinned by content
+          ARCH_TESTS: 90e19f04eaf65d989b43abd2b9ca9727afe3ac2b
+          SAIL: https://github.com/riscv/sail-riscv/releases/download/0.17.1/sail-riscv-Linux-x86_64.tar.gz
+          SAIL_SHA: 840cc6e51834ad9ef2906bb96f948aee6d5e18ddbe6d40fc30310c58b9d8893d
+        run: |
+          git init -q /tmp/arch-tests
+          git -C /tmp/arch-tests fetch -q --depth 1 https://github.com/riscv/riscv-arch-test "$ARCH_TESTS"
+          git -C /tmp/arch-tests checkout -q FETCH_HEAD
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "$SAIL" -o /tmp/sail.tar.gz
+          echo "$SAIL_SHA  /tmp/sail.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/sail"
+          tar -xzf /tmp/sail.tar.gz -C "$HOME/sail" --strip-components=1
+          pip install --user --break-system-packages uv==0.11.32
+          export PATH="$HOME/sail/bin:$HOME/.local/bin:$PATH"
+          for how in --interpret --eager; do
+            packages/RISC-V-emulator/tests/act.sh /tmp/arch-tests "$PWD/packages/RISC-V-emulator/build/bare" $how
+          done
+
+      - name: The unikernel's RISC-V images, with this emulator in QEMU's place
+        run: |
+          [ -x build/nurlc ] || ./build.sh --no-tests
+          env -u NURL -u NURL_STDLIB ZIG="$NURL_ZIG" QEMU_RISCV64="$PWD/packages/RISC-V-emulator/build/riscv-emulator" \
+            unikernel/run_qemu_riscv64_tests.sh
 
       - name: Test under AddressSanitizer and UBSan
         if: always() && steps.which.outputs.use == 'main'

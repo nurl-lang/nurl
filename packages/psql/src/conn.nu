@@ -303,7 +303,7 @@ $ `stdlib/std/arc.nu`
 
 // Send what TLS itself has to say: a peer that changes its key can ask for the
 // same, and nothing more is read before that is answered.
-@ __pg_answer_tls inout PgConnImpl c → b {
+@ _pg_answer_tls inout PgConnImpl c → b {
     ? ! . c tls { ^ T } {}
     : ( Vec u ) wire ( vec_new [u] )
     ? <= ( tcp_prepare_control_to . c conn wire ) 0 { ^ T } {}
@@ -325,7 +325,7 @@ $ `stdlib/std/arc.nu`
             : i n ?? ( tcp_try_read_into . c conn . c rxbuf 65536 ) { T k → k F _ → -1 }
             // (rows that keep coming are no reason to go on)
             ? > n 0 { ? == ( __pg_check c ) -2 { = . c broken T ^ F } {} ^ T } {}
-            ? | | < n 0 ! ( __pg_answer_tls c ) ! ( _pg_await c F ) { = . c broken T ^ F } {}
+            ? | | < n 0 ! ( _pg_answer_tls c ) ! ( _pg_await c F ) { = . c broken T ^ F } {}
         }
     } {}
     ?? ( tcp_read_into . c conn . c rxbuf 65536 ) {

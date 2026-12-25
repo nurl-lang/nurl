@@ -4,141 +4,1494 @@
 #
 # `open FORM KINDS : TASK FAULTS`: a form that is neither refused nor clean yet,
 # and what it does. Any other fault of it fails the run.
+open hbase.elit noc : AGORA-1805 leak
 open hbase.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbase.mflp str enu stc vec opt : AGORA-1473 leak
+open hbase.mflp noc : AGORA-1804 aborted heap-use-after-free
+open hbase.mfs noc : AGORA-1804 SEGV aborted heap-use-after-free
 open hbase.mlit str enu stc vec opt : AGORA-1473 leak
+open hbase.mlit noc : AGORA-1804 aborted heap-use-after-free
+open hbase.molit noc : AGORA-1804 aborted heap-use-after-free
 open hbase.mpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hbase.mpush noc : AGORA-1804 SEGV aborted heap-use-after-free
 open hbase.push str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
-open hbor.elit enu stc opt : AGORA-1473 leak
 open hbor.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hbor.mflp str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hbor.mflp noc : AGORA-1804 aborted heap-use-after-free
+open hbor.mfs noc : AGORA-1804 SEGV aborted heap-use-after-free
 open hbor.mlit str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hbor.mlit noc : AGORA-1804 aborted heap-use-after-free
 open hbor.molit str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hbor.molit noc : AGORA-1804 aborted heap-use-after-free
 open hbor.mpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
+open hbor.mpush noc : AGORA-1804 SEGV aborted heap-use-after-free
 open hbor.push str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
 open hid.elit enu stc opt : AGORA-1473 leak
 open hid.lpush str enu stc vec opt : AGORA-1473 SEGV aborted heap-use-after-free
-open hid.mflp str enu stc vec opt : AGORA-1473 leak
-open hid.mlit str enu stc vec opt : AGORA-1473 leak
-open hid.molit str enu stc vec opt : AGORA-1473 leak
-open selfor.mflp str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selfor.mlit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selfor.molit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selforb.mflp str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selforb.mlit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-open selforb.molit str enu stc vec opt : AGORA-1473 aborted heap-use-after-free
-at.mleat str enu stc vec opt
-atat.mleat str enu stc vec opt
-atpf.deat str enu stc vec opt
-fst.mleat str enu stc vec opt
-hat.mleat str enu stc vec opt
-hbase.deat str enu stc vec opt
-hbase.eat str enu stc vec opt
-hbase.eatflat str enu stc vec opt
-hbase.leat str enu stc vec opt
-hbase.lleat str enu stc vec opt
-hbase.meat str enu stc vec opt
-hbase.mfle str enu stc vec opt
-hbase.mleat str enu stc vec opt
-hbase.mloop str enu stc vec opt
-hbase.mqe str enu stc vec opt
-hbor.deat str enu stc vec opt
-hbor.eat str enu stc vec opt
-hbor.eatflat str enu stc vec opt
-hbor.leat str enu stc vec opt
-hbor.lleat str enu stc vec opt
-hbor.meat str enu stc vec opt
-hbor.mfle str enu stc vec opt
-hbor.mleat str enu stc vec opt
-hbor.mloop str enu stc vec opt
-hbor.mqe str enu stc vec opt
-hid.deat str enu stc vec opt
-hid.eat str enu stc vec opt
-hid.eatflat str enu stc vec opt
-hid.leat str enu stc vec opt
-hid.lleat str enu stc vec opt
-hid.meat str enu stc vec opt
-hid.mfle str enu stc vec opt
-hid.mleat str enu stc vec opt
-hid.mloop str enu stc vec opt
-hid.mqe str enu stc vec opt
-hjoin.mleat str enu stc vec opt
-hown.mleat str enu stc vec opt
-hparat.mleat str enu stc vec opt
-joinl.mleat str enu stc vec opt
-joinn.mleat str enu stc vec opt
-jopt.mleat str enu stc vec opt
-joptn.mleat str enu stc vec opt
-jpat.mleat str enu stc vec opt
-jpatn.mleat str enu stc vec opt
-jpfd.deat str enu stc vec opt
-letat.mleat str enu stc vec opt
-letfst.mleat str enu stc vec opt
-letid.deat str enu stc vec opt
-letid.mleat str enu stc vec opt
-letown.mleat str enu stc vec opt
-loop2.fset str enu stc vec opt
-loopget.fset str enu stc vec opt
-loopgets.deat str enu stc vec opt
-loopid.deat str enu stc vec opt
-loopid.mleat str enu stc vec opt
-looppf.arm str vec
-looppf.cap str vec
-looppf.eat str vec
-looppf.loopa str vec
-looppf.mcap str vec
-looppf.meat str vec
-looppf.mfs str vec
-looppf.mlit str vec
-looppf.mloop str vec
-looppf.mloopr str vec
-looppf.molit str vec
-looppf.mpush str vec
-looppf.mq str vec
-looppf.mqe str vec
-looppf.mread str vec
-looppf.mret str vec
-looppf.retblk str vec
-loops.deat str enu stc vec opt
-looptmp.arm str enu stc vec opt
-looptmp.cap str enu stc vec opt
-looptmp.deat str enu stc vec opt
-looptmp.dret str enu stc vec opt
-looptmp.eat str enu stc vec opt
-looptmp.eatflat str enu stc vec opt
-looptmp.elit str enu stc vec opt
-looptmp.flat str enu stc vec opt
-looptmp.fset str enu stc vec opt
-looptmp.inout str enu stc vec opt
-looptmp.leat str enu stc vec opt
-looptmp.lit str enu stc vec opt
-looptmp.lleat str enu stc vec opt
-looptmp.loopa str enu stc vec opt
-looptmp.lpush str enu stc vec opt
-looptmp.lret str enu stc vec opt
-looptmp.mcap str enu stc vec opt
-looptmp.meat str enu stc vec opt
-looptmp.mfle str enu stc vec opt
-looptmp.mflp str enu stc vec opt
-looptmp.mflr str enu stc vec opt
-looptmp.mfs str enu stc vec opt
-looptmp.mio str enu stc vec opt
-looptmp.mleat str enu stc vec opt
-looptmp.mlit str enu stc vec opt
-looptmp.mloop str enu stc vec opt
-looptmp.mloopr str enu stc vec opt
-looptmp.mlret str enu stc vec opt
-looptmp.molit str enu stc vec opt
-looptmp.mpush str enu stc vec opt
-looptmp.mq str enu stc vec opt
-looptmp.mqe str enu stc vec opt
-looptmp.mre str enu stc vec opt
-looptmp.mread str enu stc vec opt
-looptmp.mret str enu stc vec opt
-looptmp.olit str enu stc vec opt
-looptmp.push str enu stc vec opt
-looptmp.ret str enu stc vec opt
-looptmp.retblk str enu stc vec opt
+open letid.eatflat noc : AGORA-1547 aborted heap-use-after-free
+open letid.mfle noc : AGORA-1547 aborted heap-use-after-free
+open par.elit noc : AGORA-1805 leak
+open par.mflp noc : AGORA-1804 SEGV aborted heap-use-after-free
+open par.mlit noc : AGORA-1804 SEGV aborted heap-use-after-free
+open par.molit noc : AGORA-1804 SEGV aborted heap-use-after-free
+open parloop.elit noc : AGORA-1805 leak
+open parloop.mflp noc : AGORA-1804 SEGV aborted heap-use-after-free
+open parloop.mlit noc : AGORA-1804 SEGV aborted heap-use-after-free
+open parloop.molit noc : AGORA-1804 SEGV aborted heap-use-after-free
+open somebj.flat noc : AGORA-1807 leak
+at.arm noc
+at.cap noc
+at.deat noc
+at.dret noc
+at.eat noc
+at.eatflat noc
+at.elit noc
+at.fset noc
+at.inout noc
+at.leat noc
+at.lit noc
+at.lleat noc
+at.loopa noc
+at.lpush noc
+at.lret noc
+at.mcap noc
+at.meat noc
+at.mfle noc
+at.mflp noc
+at.mflr noc
+at.mfs noc
+at.mio noc
+at.mleat str enu stc vec opt noc
+at.mlit noc
+at.mloop noc
+at.mloopr noc
+at.mlret noc
+at.molit noc
+at.mpush noc
+at.mq noc
+at.mqe noc
+at.mre noc
+at.mread noc
+at.mret noc
+at.olit noc
+at.push noc
+at.ret noc
+at.retblk noc
+atat.arm noc
+atat.cap noc
+atat.deat noc
+atat.dret noc
+atat.eat noc
+atat.eatflat noc
+atat.elit noc
+atat.fset noc
+atat.inout noc
+atat.leat noc
+atat.lit noc
+atat.lleat noc
+atat.loopa noc
+atat.lpush noc
+atat.lret noc
+atat.mcap noc
+atat.meat noc
+atat.mfle noc
+atat.mflp noc
+atat.mflr noc
+atat.mfs noc
+atat.mio noc
+atat.mleat str enu stc vec opt noc
+atat.mlit noc
+atat.mloop noc
+atat.mloopr noc
+atat.mlret noc
+atat.molit noc
+atat.mpush noc
+atat.mq noc
+atat.mqe noc
+atat.mre noc
+atat.mread noc
+atat.mret noc
+atat.olit noc
+atat.push noc
+atat.ret noc
+atat.retblk noc
+atpf.arm noc
+atpf.cap noc
+atpf.deat str enu stc vec opt noc
+atpf.dret noc
+atpf.eat noc
+atpf.eatflat noc
+atpf.elit noc
+atpf.fset noc
+atpf.inout noc
+atpf.leat noc
+atpf.lit noc
+atpf.lleat noc
+atpf.loopa noc
+atpf.lpush noc
+atpf.lret noc
+atpf.mcap noc
+atpf.meat noc
+atpf.mfle noc
+atpf.mflp noc
+atpf.mflr noc
+atpf.mfs noc
+atpf.mio noc
+atpf.mleat noc
+atpf.mlit noc
+atpf.mloop noc
+atpf.mloopr noc
+atpf.mlret noc
+atpf.molit noc
+atpf.mpush noc
+atpf.mq noc
+atpf.mqe noc
+atpf.mre noc
+atpf.mread noc
+atpf.mret noc
+atpf.olit noc
+atpf.push noc
+atpf.ret noc
+atpf.retblk noc
+fld.arm noc
+fld.cap noc
+fld.deat noc
+fld.dret noc
+fld.eat noc
+fld.eatflat noc
+fld.elit noc
+fld.fset noc
+fld.inout noc
+fld.leat noc
+fld.lit noc
+fld.lleat noc
+fld.loopa noc
+fld.lpush noc
+fld.lret noc
+fld.mcap noc
+fld.meat noc
+fld.mfle noc
+fld.mflp noc
+fld.mflr noc
+fld.mfs noc
+fld.mio noc
+fld.mleat noc
+fld.mlit noc
+fld.mloop noc
+fld.mloopr noc
+fld.mlret noc
+fld.molit noc
+fld.mpush noc
+fld.mq noc
+fld.mqe noc
+fld.mre noc
+fld.mread noc
+fld.mret noc
+fld.olit noc
+fld.push noc
+fld.ret noc
+fld.retblk noc
+fldq.arm noc
+fldq.cap noc
+fldq.deat noc
+fldq.dret noc
+fldq.eat noc
+fldq.eatflat noc
+fldq.elit noc
+fldq.fset noc
+fldq.inout noc
+fldq.leat noc
+fldq.lit noc
+fldq.lleat noc
+fldq.loopa noc
+fldq.lpush noc
+fldq.lret noc
+fldq.mcap noc
+fldq.meat noc
+fldq.mfle noc
+fldq.mflp noc
+fldq.mflr noc
+fldq.mfs noc
+fldq.mio noc
+fldq.mleat noc
+fldq.mlit noc
+fldq.mloop noc
+fldq.mloopr noc
+fldq.mlret noc
+fldq.molit noc
+fldq.mpush noc
+fldq.mq noc
+fldq.mqe noc
+fldq.mre noc
+fldq.mread noc
+fldq.mret noc
+fldq.olit noc
+fldq.push noc
+fldq.ret noc
+fldq.retblk noc
+flds.arm noc
+flds.cap noc
+flds.deat noc
+flds.dret noc
+flds.eat noc
+flds.eatflat noc
+flds.elit noc
+flds.fset noc
+flds.inout noc
+flds.leat noc
+flds.lit noc
+flds.lleat noc
+flds.loopa noc
+flds.lpush noc
+flds.lret noc
+flds.mcap noc
+flds.meat noc
+flds.mfle noc
+flds.mflp noc
+flds.mflr noc
+flds.mfs noc
+flds.mio noc
+flds.mleat noc
+flds.mlit noc
+flds.mloop noc
+flds.mloopr noc
+flds.mlret noc
+flds.molit noc
+flds.mpush noc
+flds.mq noc
+flds.mqe noc
+flds.mre noc
+flds.mread noc
+flds.mret noc
+flds.olit noc
+flds.push noc
+flds.ret noc
+flds.retblk noc
+fst.arm noc
+fst.cap noc
+fst.deat noc
+fst.dret noc
+fst.eat noc
+fst.eatflat noc
+fst.elit noc
+fst.fset noc
+fst.inout noc
+fst.leat noc
+fst.lit noc
+fst.lleat noc
+fst.loopa noc
+fst.lpush noc
+fst.lret noc
+fst.mcap noc
+fst.meat noc
+fst.mfle noc
+fst.mflp noc
+fst.mflr noc
+fst.mfs noc
+fst.mio noc
+fst.mleat str enu stc vec opt noc
+fst.mlit noc
+fst.mloop noc
+fst.mloopr noc
+fst.mlret noc
+fst.molit noc
+fst.mpush noc
+fst.mq noc
+fst.mqe noc
+fst.mre noc
+fst.mread noc
+fst.mret noc
+fst.olit noc
+fst.push noc
+fst.ret noc
+fst.retblk noc
+get.arm noc
+get.cap noc
+get.deat noc
+get.dret noc
+get.eat noc
+get.eatflat noc
+get.elit noc
+get.fset noc
+get.inout noc
+get.leat noc
+get.lit noc
+get.lleat noc
+get.loopa noc
+get.lpush noc
+get.lret noc
+get.mcap noc
+get.meat noc
+get.mfle noc
+get.mflp noc
+get.mflr noc
+get.mfs noc
+get.mio noc
+get.mleat noc
+get.mlit noc
+get.mloop noc
+get.mloopr noc
+get.mlret noc
+get.molit noc
+get.mpush noc
+get.mq noc
+get.mqe noc
+get.mre noc
+get.mread noc
+get.mret noc
+get.olit noc
+get.push noc
+get.ret noc
+get.retblk noc
+hat.arm noc
+hat.cap noc
+hat.deat noc
+hat.dret noc
+hat.eat noc
+hat.eatflat noc
+hat.elit noc
+hat.fset noc
+hat.inout noc
+hat.leat noc
+hat.lit noc
+hat.lleat noc
+hat.loopa noc
+hat.lpush noc
+hat.lret noc
+hat.mcap noc
+hat.meat noc
+hat.mfle noc
+hat.mflp noc
+hat.mflr noc
+hat.mfs noc
+hat.mio noc
+hat.mleat str enu stc vec opt noc
+hat.mlit noc
+hat.mloop noc
+hat.mloopr noc
+hat.mlret noc
+hat.molit noc
+hat.mpush noc
+hat.mq noc
+hat.mqe noc
+hat.mre noc
+hat.mread noc
+hat.mret noc
+hat.olit noc
+hat.push noc
+hat.ret noc
+hat.retblk noc
+hbase.cap noc
+hbase.deat str enu stc vec opt noc
+hbase.eat str enu stc vec opt noc
+hbase.eatflat str enu stc vec opt noc
+hbase.fset noc
+hbase.inout noc
+hbase.leat str enu stc vec opt noc
+hbase.lleat str enu stc vec opt noc
+hbase.lpush noc
+hbase.mcap noc
+hbase.meat str enu stc vec opt noc
+hbase.mfle str enu stc vec opt noc
+hbase.mio noc
+hbase.mleat str enu stc vec opt noc
+hbase.mloop str enu stc vec opt noc
+hbase.mqe str enu stc vec opt noc
+hbase.olit noc
+hbase.push noc
+hbor.cap noc
+hbor.deat str enu stc vec opt noc
+hbor.eat str enu stc vec opt noc
+hbor.eatflat str enu stc vec opt noc
+hbor.elit noc
+hbor.fset noc
+hbor.inout noc
+hbor.leat str enu stc vec opt noc
+hbor.lit noc
+hbor.lleat str enu stc vec opt noc
+hbor.lpush noc
+hbor.mcap noc
+hbor.meat str enu stc vec opt noc
+hbor.mfle str enu stc vec opt noc
+hbor.mio noc
+hbor.mleat str enu stc vec opt noc
+hbor.mloop str enu stc vec opt noc
+hbor.mqe str enu stc vec opt noc
+hbor.olit noc
+hbor.push noc
+hcall.arm noc
+hcall.cap noc
+hcall.deat noc
+hcall.dret noc
+hcall.eat noc
+hcall.eatflat noc
+hcall.elit noc
+hcall.fset noc
+hcall.inout noc
+hcall.leat noc
+hcall.lit noc
+hcall.lleat noc
+hcall.loopa noc
+hcall.lpush noc
+hcall.lret noc
+hcall.mcap noc
+hcall.meat noc
+hcall.mfle noc
+hcall.mflp noc
+hcall.mflr noc
+hcall.mfs noc
+hcall.mio noc
+hcall.mleat noc
+hcall.mlit noc
+hcall.mloop noc
+hcall.mloopr noc
+hcall.mlret noc
+hcall.molit noc
+hcall.mpush noc
+hcall.mq noc
+hcall.mqe noc
+hcall.mre noc
+hcall.mread noc
+hcall.mret noc
+hcall.olit noc
+hcall.push noc
+hcall.ret noc
+hcall.retblk noc
+hfld.arm noc
+hfld.cap noc
+hfld.deat noc
+hfld.dret noc
+hfld.eat noc
+hfld.eatflat noc
+hfld.elit noc
+hfld.fset noc
+hfld.inout noc
+hfld.leat noc
+hfld.lit noc
+hfld.lleat noc
+hfld.loopa noc
+hfld.lpush noc
+hfld.lret noc
+hfld.mcap noc
+hfld.meat noc
+hfld.mfle noc
+hfld.mflp noc
+hfld.mflr noc
+hfld.mfs noc
+hfld.mio noc
+hfld.mleat noc
+hfld.mlit noc
+hfld.mloop noc
+hfld.mloopr noc
+hfld.mlret noc
+hfld.molit noc
+hfld.mpush noc
+hfld.mq noc
+hfld.mqe noc
+hfld.mre noc
+hfld.mread noc
+hfld.mret noc
+hfld.olit noc
+hfld.push noc
+hfld.ret noc
+hfld.retblk noc
+hid.cap noc
+hid.deat str enu stc vec opt noc
+hid.eat str enu stc vec opt noc
+hid.eatflat str enu stc vec opt noc
+hid.elit noc
+hid.fset noc
+hid.inout noc
+hid.leat str enu stc vec opt noc
+hid.lit noc
+hid.lleat str enu stc vec opt noc
+hid.lpush noc
+hid.mcap noc
+hid.meat str enu stc vec opt noc
+hid.mfle str enu stc vec opt noc
+hid.mflp noc
+hid.mfs noc
+hid.mio noc
+hid.mleat str enu stc vec opt noc
+hid.mlit noc
+hid.mloop str enu stc vec opt noc
+hid.molit noc
+hid.mpush noc
+hid.mqe str enu stc vec opt noc
+hid.olit noc
+hid.push noc
+hjoin.arm noc
+hjoin.cap noc
+hjoin.deat noc
+hjoin.dret noc
+hjoin.eat noc
+hjoin.eatflat noc
+hjoin.elit noc
+hjoin.fset noc
+hjoin.inout noc
+hjoin.leat noc
+hjoin.lit noc
+hjoin.lleat noc
+hjoin.loopa noc
+hjoin.lpush noc
+hjoin.lret noc
+hjoin.mcap noc
+hjoin.meat noc
+hjoin.mfle noc
+hjoin.mflp noc
+hjoin.mflr noc
+hjoin.mfs noc
+hjoin.mio noc
+hjoin.mleat str enu stc vec opt noc
+hjoin.mlit noc
+hjoin.mloop noc
+hjoin.mloopr noc
+hjoin.mlret noc
+hjoin.molit noc
+hjoin.mpush noc
+hjoin.mq noc
+hjoin.mqe noc
+hjoin.mre noc
+hjoin.mread noc
+hjoin.mret noc
+hjoin.olit noc
+hjoin.push noc
+hjoin.ret noc
+hjoin.retblk noc
+hloop.arm noc
+hloop.cap noc
+hloop.deat noc
+hloop.dret noc
+hloop.eat noc
+hloop.eatflat noc
+hloop.elit noc
+hloop.fset noc
+hloop.inout noc
+hloop.leat noc
+hloop.lit noc
+hloop.lleat noc
+hloop.loopa noc
+hloop.lpush noc
+hloop.lret noc
+hloop.mcap noc
+hloop.meat noc
+hloop.mfle noc
+hloop.mflp noc
+hloop.mflr noc
+hloop.mfs noc
+hloop.mio noc
+hloop.mleat noc
+hloop.mlit noc
+hloop.mloop noc
+hloop.mloopr noc
+hloop.mlret noc
+hloop.molit noc
+hloop.mpush noc
+hloop.mq noc
+hloop.mqe noc
+hloop.mre noc
+hloop.mread noc
+hloop.mret noc
+hloop.olit noc
+hloop.push noc
+hloop.ret noc
+hloop.retblk noc
+hopt.arm noc
+hopt.cap noc
+hopt.dret noc
+hopt.eat noc
+hopt.eatflat noc
+hopt.inout noc
+hopt.loopa noc
+hopt.lret noc
+hopt.mcap noc
+hopt.meat noc
+hopt.mfle noc
+hopt.mflp noc
+hopt.mflr noc
+hopt.mfs noc
+hopt.mio noc
+hopt.mlit noc
+hopt.mloop noc
+hopt.mloopr noc
+hopt.mlret noc
+hopt.molit noc
+hopt.mpush noc
+hopt.mq noc
+hopt.mqe noc
+hopt.mre noc
+hopt.mread noc
+hopt.mret noc
+hopt.push noc
+hopt.ret noc
+hopt.retblk noc
+hown.inout noc
+hown.mio noc
+hown.mleat str enu stc vec opt noc
+hown.mlret noc
+hpar.cap noc
+hpar.deat noc
+hpar.eat noc
+hpar.eatflat noc
+hpar.elit noc
+hpar.fset noc
+hpar.inout noc
+hpar.leat noc
+hpar.lit noc
+hpar.lleat noc
+hpar.lpush noc
+hpar.mcap noc
+hpar.meat noc
+hpar.mfle noc
+hpar.mflp noc
+hpar.mfs noc
+hpar.mio noc
+hpar.mleat noc
+hpar.mlit noc
+hpar.mloop noc
+hpar.molit noc
+hpar.mpush noc
+hpar.mqe noc
+hpar.olit noc
+hpar.push noc
+hparat.cap noc
+hparat.deat noc
+hparat.eat noc
+hparat.eatflat noc
+hparat.elit noc
+hparat.fset noc
+hparat.inout noc
+hparat.leat noc
+hparat.lit noc
+hparat.lleat noc
+hparat.lpush noc
+hparat.mcap noc
+hparat.meat noc
+hparat.mfle noc
+hparat.mflp noc
+hparat.mfs noc
+hparat.mio noc
+hparat.mleat str enu stc vec opt noc
+hparat.mlit noc
+hparat.mloop noc
+hparat.molit noc
+hparat.mpush noc
+hparat.mqe noc
+hparat.olit noc
+hparat.push noc
+hpat.arm noc
+hpat.cap noc
+hpat.deat noc
+hpat.dret noc
+hpat.eat noc
+hpat.eatflat noc
+hpat.elit noc
+hpat.fset noc
+hpat.inout noc
+hpat.leat noc
+hpat.lit noc
+hpat.lleat noc
+hpat.loopa noc
+hpat.lpush noc
+hpat.lret noc
+hpat.mcap noc
+hpat.meat noc
+hpat.mfle noc
+hpat.mflp noc
+hpat.mflr noc
+hpat.mfs noc
+hpat.mio noc
+hpat.mleat noc
+hpat.mlit noc
+hpat.mloop noc
+hpat.mloopr noc
+hpat.mlret noc
+hpat.molit noc
+hpat.mpush noc
+hpat.mq noc
+hpat.mqe noc
+hpat.mre noc
+hpat.mread noc
+hpat.mret noc
+hpat.olit noc
+hpat.push noc
+hpat.ret noc
+hpat.retblk noc
+hpl.arm noc
+hpl.cap noc
+hpl.deat noc
+hpl.dret noc
+hpl.eat noc
+hpl.eatflat noc
+hpl.elit noc
+hpl.fset noc
+hpl.inout noc
+hpl.leat noc
+hpl.lit noc
+hpl.lleat noc
+hpl.loopa noc
+hpl.lpush noc
+hpl.lret noc
+hpl.mcap noc
+hpl.meat noc
+hpl.mfle noc
+hpl.mflp noc
+hpl.mflr noc
+hpl.mfs noc
+hpl.mio noc
+hpl.mleat noc
+hpl.mlit noc
+hpl.mloop noc
+hpl.mloopr noc
+hpl.mlret noc
+hpl.molit noc
+hpl.mpush noc
+hpl.mq noc
+hpl.mqe noc
+hpl.mre noc
+hpl.mread noc
+hpl.mret noc
+hpl.olit noc
+hpl.push noc
+hpl.ret noc
+hpl.retblk noc
+joinl.arm noc
+joinl.cap noc
+joinl.deat noc
+joinl.dret noc
+joinl.eat noc
+joinl.eatflat noc
+joinl.elit noc
+joinl.fset noc
+joinl.inout noc
+joinl.leat noc
+joinl.lit noc
+joinl.lleat noc
+joinl.loopa noc
+joinl.lpush noc
+joinl.lret noc
+joinl.mcap noc
+joinl.meat noc
+joinl.mfle noc
+joinl.mflp noc
+joinl.mflr noc
+joinl.mfs noc
+joinl.mio noc
+joinl.mleat str enu stc vec opt noc
+joinl.mlit noc
+joinl.mloop noc
+joinl.mloopr noc
+joinl.mlret noc
+joinl.molit noc
+joinl.mpush noc
+joinl.mq noc
+joinl.mqe noc
+joinl.mre noc
+joinl.mread noc
+joinl.mret noc
+joinl.olit noc
+joinl.push noc
+joinl.ret noc
+joinl.retblk noc
+joinn.inout noc
+joinn.mio noc
+joinn.mleat str enu stc vec opt noc
+joinn.mlret noc
+jopt.arm noc
+jopt.cap noc
+jopt.eat noc
+jopt.inout noc
+jopt.loopa noc
+jopt.mcap noc
+jopt.meat noc
+jopt.mfs noc
+jopt.mio noc
+jopt.mleat str enu stc vec opt noc
+jopt.mlit noc
+jopt.mloop noc
+jopt.mloopr noc
+jopt.mlret noc
+jopt.molit noc
+jopt.mpush noc
+jopt.mq noc
+jopt.mqe noc
+jopt.mre noc
+jopt.mread noc
+jopt.mret noc
+jopt.push noc
+jopt.retblk noc
+joptn.arm noc
+joptn.cap noc
+joptn.eat noc
+joptn.inout noc
+joptn.loopa noc
+joptn.mcap noc
+joptn.meat noc
+joptn.mfs noc
+joptn.mio noc
+joptn.mleat str enu stc vec opt noc
+joptn.mlit noc
+joptn.mloop noc
+joptn.mloopr noc
+joptn.mlret noc
+joptn.molit noc
+joptn.mpush noc
+joptn.mq noc
+joptn.mqe noc
+joptn.mre noc
+joptn.mread noc
+joptn.mret noc
+joptn.push noc
+joptn.retblk noc
+jpat.arm noc
+jpat.cap noc
+jpat.deat noc
+jpat.dret noc
+jpat.eat noc
+jpat.eatflat noc
+jpat.elit noc
+jpat.fset noc
+jpat.inout noc
+jpat.leat noc
+jpat.lit noc
+jpat.lleat noc
+jpat.loopa noc
+jpat.lpush noc
+jpat.lret noc
+jpat.mcap noc
+jpat.meat noc
+jpat.mfle noc
+jpat.mflp noc
+jpat.mflr noc
+jpat.mfs noc
+jpat.mio noc
+jpat.mleat str enu stc vec opt noc
+jpat.mlit noc
+jpat.mloop noc
+jpat.mloopr noc
+jpat.mlret noc
+jpat.molit noc
+jpat.mpush noc
+jpat.mq noc
+jpat.mqe noc
+jpat.mre noc
+jpat.mread noc
+jpat.mret noc
+jpat.olit noc
+jpat.push noc
+jpat.ret noc
+jpat.retblk noc
+jpatn.arm noc
+jpatn.cap noc
+jpatn.deat noc
+jpatn.dret noc
+jpatn.eat noc
+jpatn.eatflat noc
+jpatn.elit noc
+jpatn.fset noc
+jpatn.inout noc
+jpatn.leat noc
+jpatn.lit noc
+jpatn.lleat noc
+jpatn.loopa noc
+jpatn.lpush noc
+jpatn.lret noc
+jpatn.mcap noc
+jpatn.meat noc
+jpatn.mfle noc
+jpatn.mflp noc
+jpatn.mflr noc
+jpatn.mfs noc
+jpatn.mio noc
+jpatn.mleat str enu stc vec opt noc
+jpatn.mlit noc
+jpatn.mloop noc
+jpatn.mloopr noc
+jpatn.mlret noc
+jpatn.molit noc
+jpatn.mpush noc
+jpatn.mq noc
+jpatn.mqe noc
+jpatn.mre noc
+jpatn.mread noc
+jpatn.mret noc
+jpatn.olit noc
+jpatn.push noc
+jpatn.ret noc
+jpatn.retblk noc
+jpf.arm noc
+jpf.cap noc
+jpf.deat noc
+jpf.dret noc
+jpf.eat noc
+jpf.eatflat noc
+jpf.elit noc
+jpf.fset noc
+jpf.inout noc
+jpf.leat noc
+jpf.lit noc
+jpf.lleat noc
+jpf.loopa noc
+jpf.lpush noc
+jpf.lret noc
+jpf.mcap noc
+jpf.meat noc
+jpf.mfle noc
+jpf.mflp noc
+jpf.mflr noc
+jpf.mfs noc
+jpf.mio noc
+jpf.mleat noc
+jpf.mlit noc
+jpf.mloop noc
+jpf.mloopr noc
+jpf.mlret noc
+jpf.molit noc
+jpf.mpush noc
+jpf.mq noc
+jpf.mqe noc
+jpf.mre noc
+jpf.mread noc
+jpf.mret noc
+jpf.olit noc
+jpf.push noc
+jpf.ret noc
+jpf.retblk noc
+jpfd.arm noc
+jpfd.cap noc
+jpfd.deat str enu stc vec opt noc
+jpfd.dret noc
+jpfd.eat noc
+jpfd.eatflat noc
+jpfd.elit noc
+jpfd.fset noc
+jpfd.inout noc
+jpfd.leat noc
+jpfd.lit noc
+jpfd.lleat noc
+jpfd.loopa noc
+jpfd.lpush noc
+jpfd.lret noc
+jpfd.mcap noc
+jpfd.meat noc
+jpfd.mfle noc
+jpfd.mflp noc
+jpfd.mflr noc
+jpfd.mfs noc
+jpfd.mio noc
+jpfd.mleat noc
+jpfd.mlit noc
+jpfd.mloop noc
+jpfd.mloopr noc
+jpfd.mlret noc
+jpfd.molit noc
+jpfd.mpush noc
+jpfd.mq noc
+jpfd.mqe noc
+jpfd.mre noc
+jpfd.mread noc
+jpfd.mret noc
+jpfd.olit noc
+jpfd.push noc
+jpfd.ret noc
+jpfd.retblk noc
+jpfn.arm noc
+jpfn.cap noc
+jpfn.deat noc
+jpfn.dret noc
+jpfn.eat noc
+jpfn.eatflat noc
+jpfn.elit noc
+jpfn.fset noc
+jpfn.inout noc
+jpfn.leat noc
+jpfn.lit noc
+jpfn.lleat noc
+jpfn.loopa noc
+jpfn.lpush noc
+jpfn.lret noc
+jpfn.mcap noc
+jpfn.meat noc
+jpfn.mfle noc
+jpfn.mflp noc
+jpfn.mflr noc
+jpfn.mfs noc
+jpfn.mio noc
+jpfn.mleat noc
+jpfn.mlit noc
+jpfn.mloop noc
+jpfn.mloopr noc
+jpfn.mlret noc
+jpfn.molit noc
+jpfn.mpush noc
+jpfn.mq noc
+jpfn.mqe noc
+jpfn.mre noc
+jpfn.mread noc
+jpfn.mret noc
+jpfn.olit noc
+jpfn.push noc
+jpfn.ret noc
+jpfn.retblk noc
+letat.arm noc
+letat.cap noc
+letat.deat noc
+letat.dret noc
+letat.eat noc
+letat.eatflat noc
+letat.elit noc
+letat.fset noc
+letat.inout noc
+letat.leat noc
+letat.lit noc
+letat.lleat noc
+letat.loopa noc
+letat.lpush noc
+letat.lret noc
+letat.mcap noc
+letat.meat noc
+letat.mfle noc
+letat.mflp noc
+letat.mflr noc
+letat.mfs noc
+letat.mio noc
+letat.mleat str enu stc vec opt noc
+letat.mlit noc
+letat.mloop noc
+letat.mloopr noc
+letat.mlret noc
+letat.molit noc
+letat.mpush noc
+letat.mq noc
+letat.mqe noc
+letat.mre noc
+letat.mread noc
+letat.mret noc
+letat.olit noc
+letat.push noc
+letat.ret noc
+letat.retblk noc
+letfst.arm noc
+letfst.cap noc
+letfst.deat noc
+letfst.dret noc
+letfst.eat noc
+letfst.eatflat noc
+letfst.elit noc
+letfst.fset noc
+letfst.inout noc
+letfst.leat noc
+letfst.lit noc
+letfst.lleat noc
+letfst.loopa noc
+letfst.lpush noc
+letfst.lret noc
+letfst.mcap noc
+letfst.meat noc
+letfst.mfle noc
+letfst.mflp noc
+letfst.mflr noc
+letfst.mfs noc
+letfst.mio noc
+letfst.mleat str enu stc vec opt noc
+letfst.mlit noc
+letfst.mloop noc
+letfst.mloopr noc
+letfst.mlret noc
+letfst.molit noc
+letfst.mpush noc
+letfst.mq noc
+letfst.mqe noc
+letfst.mre noc
+letfst.mread noc
+letfst.mret noc
+letfst.olit noc
+letfst.push noc
+letfst.ret noc
+letfst.retblk noc
+letid.arm noc
+letid.cap noc
+letid.deat str enu stc vec opt noc
+letid.dret noc
+letid.eat noc
+letid.elit noc
+letid.fset noc
+letid.inout noc
+letid.leat noc
+letid.lit noc
+letid.lleat noc
+letid.loopa noc
+letid.lpush noc
+letid.lret noc
+letid.mcap noc
+letid.meat noc
+letid.mflp noc
+letid.mflr noc
+letid.mfs noc
+letid.mio noc
+letid.mleat str enu stc vec opt noc
+letid.mlit noc
+letid.mloop noc
+letid.mloopr noc
+letid.mlret noc
+letid.molit noc
+letid.mpush noc
+letid.mq noc
+letid.mqe noc
+letid.mre noc
+letid.mread noc
+letid.mret noc
+letid.olit noc
+letid.push noc
+letid.ret noc
+letid.retblk noc
+letown.inout noc
+letown.mio noc
+letown.mleat str enu stc vec opt noc
+letown.mlret noc
+loop.arm noc
+loop.cap noc
+loop.deat noc
+loop.dret noc
+loop.eat noc
+loop.eatflat noc
+loop.elit noc
+loop.fset noc
+loop.inout noc
+loop.leat noc
+loop.lit noc
+loop.lleat noc
+loop.loopa noc
+loop.lpush noc
+loop.lret noc
+loop.mcap noc
+loop.meat noc
+loop.mfle noc
+loop.mflp noc
+loop.mflr noc
+loop.mfs noc
+loop.mio noc
+loop.mleat noc
+loop.mlit noc
+loop.mloop noc
+loop.mloopr noc
+loop.mlret noc
+loop.molit noc
+loop.mpush noc
+loop.mq noc
+loop.mqe noc
+loop.mre noc
+loop.mread noc
+loop.mret noc
+loop.olit noc
+loop.push noc
+loop.ret noc
+loop.retblk noc
+loop2.arm noc
+loop2.cap noc
+loop2.deat noc
+loop2.dret noc
+loop2.eat noc
+loop2.eatflat noc
+loop2.elit noc
+loop2.fset str enu stc vec opt noc
+loop2.inout noc
+loop2.leat noc
+loop2.lit noc
+loop2.lleat noc
+loop2.loopa noc
+loop2.lpush noc
+loop2.lret noc
+loop2.mcap noc
+loop2.meat noc
+loop2.mfle noc
+loop2.mflp noc
+loop2.mflr noc
+loop2.mfs noc
+loop2.mio noc
+loop2.mleat noc
+loop2.mlit noc
+loop2.mloop noc
+loop2.mloopr noc
+loop2.mlret noc
+loop2.molit noc
+loop2.mpush noc
+loop2.mq noc
+loop2.mqe noc
+loop2.mre noc
+loop2.mread noc
+loop2.mret noc
+loop2.olit noc
+loop2.push noc
+loop2.ret noc
+loop2.retblk noc
+loopfld.arm noc
+loopfld.cap noc
+loopfld.deat noc
+loopfld.dret noc
+loopfld.eat noc
+loopfld.eatflat noc
+loopfld.elit noc
+loopfld.fset noc
+loopfld.inout noc
+loopfld.leat noc
+loopfld.lit noc
+loopfld.lleat noc
+loopfld.loopa noc
+loopfld.lpush noc
+loopfld.lret noc
+loopfld.mcap noc
+loopfld.meat noc
+loopfld.mfle noc
+loopfld.mflp noc
+loopfld.mflr noc
+loopfld.mfs noc
+loopfld.mio noc
+loopfld.mleat noc
+loopfld.mlit noc
+loopfld.mloop noc
+loopfld.mloopr noc
+loopfld.mlret noc
+loopfld.molit noc
+loopfld.mpush noc
+loopfld.mq noc
+loopfld.mqe noc
+loopfld.mre noc
+loopfld.mread noc
+loopfld.mret noc
+loopfld.olit noc
+loopfld.push noc
+loopfld.ret noc
+loopfld.retblk noc
+loopget.arm noc
+loopget.cap noc
+loopget.deat noc
+loopget.dret noc
+loopget.eat noc
+loopget.eatflat noc
+loopget.elit noc
+loopget.fset str enu stc vec opt noc
+loopget.inout noc
+loopget.leat noc
+loopget.lit noc
+loopget.lleat noc
+loopget.loopa noc
+loopget.lpush noc
+loopget.lret noc
+loopget.mcap noc
+loopget.meat noc
+loopget.mfle noc
+loopget.mflp noc
+loopget.mflr noc
+loopget.mfs noc
+loopget.mio noc
+loopget.mleat noc
+loopget.mlit noc
+loopget.mloop noc
+loopget.mloopr noc
+loopget.mlret noc
+loopget.molit noc
+loopget.mpush noc
+loopget.mq noc
+loopget.mqe noc
+loopget.mre noc
+loopget.mread noc
+loopget.mret noc
+loopget.olit noc
+loopget.push noc
+loopget.ret noc
+loopget.retblk noc
+loopgets.arm noc
+loopgets.cap noc
+loopgets.deat str enu stc vec opt noc
+loopgets.dret noc
+loopgets.eat noc
+loopgets.eatflat noc
+loopgets.elit noc
+loopgets.fset noc
+loopgets.inout noc
+loopgets.leat noc
+loopgets.lit noc
+loopgets.lleat noc
+loopgets.loopa noc
+loopgets.lpush noc
+loopgets.lret noc
+loopgets.mcap noc
+loopgets.meat noc
+loopgets.mfle noc
+loopgets.mflp noc
+loopgets.mflr noc
+loopgets.mfs noc
+loopgets.mio noc
+loopgets.mleat noc
+loopgets.mlit noc
+loopgets.mloop noc
+loopgets.mloopr noc
+loopgets.mlret noc
+loopgets.molit noc
+loopgets.mpush noc
+loopgets.mq noc
+loopgets.mqe noc
+loopgets.mre noc
+loopgets.mread noc
+loopgets.mret noc
+loopgets.olit noc
+loopgets.push noc
+loopgets.ret noc
+loopgets.retblk noc
+loopid.arm noc
+loopid.cap noc
+loopid.deat str enu stc vec opt noc
+loopid.dret noc
+loopid.eat noc
+loopid.eatflat noc
+loopid.elit noc
+loopid.fset noc
+loopid.inout noc
+loopid.leat noc
+loopid.lit noc
+loopid.lleat noc
+loopid.loopa noc
+loopid.lpush noc
+loopid.lret noc
+loopid.mcap noc
+loopid.meat noc
+loopid.mfle noc
+loopid.mflp noc
+loopid.mflr noc
+loopid.mfs noc
+loopid.mio noc
+loopid.mleat str enu stc vec opt noc
+loopid.mlit noc
+loopid.mloop noc
+loopid.mloopr noc
+loopid.mlret noc
+loopid.molit noc
+loopid.mpush noc
+loopid.mq noc
+loopid.mqe noc
+loopid.mre noc
+loopid.mread noc
+loopid.mret noc
+loopid.olit noc
+loopid.push noc
+loopid.ret noc
+loopid.retblk noc
+looppf.arm str vec noc
+looppf.cap str vec noc
+looppf.deat noc
+looppf.dret noc
+looppf.eat str vec noc
+looppf.eatflat noc
+looppf.elit noc
+looppf.fset noc
+looppf.inout noc
+looppf.leat noc
+looppf.lit noc
+looppf.lleat noc
+looppf.loopa str vec noc
+looppf.lpush noc
+looppf.lret noc
+looppf.mcap str vec noc
+looppf.meat str vec noc
+looppf.mfle noc
+looppf.mflp noc
+looppf.mflr noc
+looppf.mfs str vec noc
+looppf.mio noc
+looppf.mleat noc
+looppf.mlit str vec noc
+looppf.mloop str vec noc
+looppf.mloopr str vec noc
+looppf.mlret noc
+looppf.molit str vec noc
+looppf.mpush str vec noc
+looppf.mq str vec noc
+looppf.mqe str vec noc
+looppf.mre noc
+looppf.mread str vec noc
+looppf.mret str vec noc
+looppf.olit noc
+looppf.push noc
+looppf.ret noc
+looppf.retblk str vec noc
+loops.arm noc
+loops.cap noc
+loops.deat str enu stc vec opt noc
+loops.dret noc
+loops.eat noc
+loops.eatflat noc
+loops.elit noc
+loops.fset noc
+loops.inout noc
+loops.leat noc
+loops.lit noc
+loops.lleat noc
+loops.loopa noc
+loops.lpush noc
+loops.lret noc
+loops.mcap noc
+loops.meat noc
+loops.mfle noc
+loops.mflp noc
+loops.mflr noc
+loops.mfs noc
+loops.mio noc
+loops.mleat noc
+loops.mlit noc
+loops.mloop noc
+loops.mloopr noc
+loops.mlret noc
+loops.molit noc
+loops.mpush noc
+loops.mq noc
+loops.mqe noc
+loops.mre noc
+loops.mread noc
+loops.mret noc
+loops.olit noc
+loops.push noc
+loops.ret noc
+loops.retblk noc
+looptmp.arm str enu stc vec opt noc
+looptmp.cap str enu stc vec opt noc
+looptmp.deat str enu stc vec opt noc
+looptmp.dret str enu stc vec opt noc
+looptmp.eat str enu stc vec opt noc
+looptmp.eatflat str enu stc vec opt noc
+looptmp.elit str enu stc vec opt noc
+looptmp.flat str enu stc vec opt noc
+looptmp.fset str enu stc vec opt noc
+looptmp.inout str enu stc vec opt noc
+looptmp.leat str enu stc vec opt noc
+looptmp.lit str enu stc vec opt noc
+looptmp.lleat str enu stc vec opt noc
+looptmp.loopa str enu stc vec opt noc
+looptmp.lpush str enu stc vec opt noc
+looptmp.lret str enu stc vec opt noc
+looptmp.mcap str enu stc vec opt noc
+looptmp.meat str enu stc vec opt noc
+looptmp.mfle str enu stc vec opt noc
+looptmp.mflp str enu stc vec opt noc
+looptmp.mflr str enu stc vec opt noc
+looptmp.mfs str enu stc vec opt noc
+looptmp.mio str enu stc vec opt noc
+looptmp.mleat str enu stc vec opt noc
+looptmp.mlit str enu stc vec opt noc
+looptmp.mloop str enu stc vec opt noc
+looptmp.mloopr str enu stc vec opt noc
+looptmp.mlret str enu stc vec opt noc
+looptmp.molit str enu stc vec opt noc
+looptmp.mpush str enu stc vec opt noc
+looptmp.mq str enu stc vec opt noc
+looptmp.mqe str enu stc vec opt noc
+looptmp.mre str enu stc vec opt noc
+looptmp.mread str enu stc vec opt noc
+looptmp.mret str enu stc vec opt noc
+looptmp.olit str enu stc vec opt noc
+looptmp.push str enu stc vec opt noc
+looptmp.ret str enu stc vec opt noc
+looptmp.retblk str enu stc vec opt noc
 mix.mleat str enu stc vec opt
 mixj.mleat str enu stc vec opt
 mixn.mleat str enu stc vec opt
@@ -146,79 +1499,1822 @@ nest.deat str enu stc vec opt
 nest.leat str enu stc vec opt
 nest.lleat str enu stc vec opt
 nest.mleat str enu stc vec opt
-nestc.deat str enu stc vec opt
-nestc.mleat str enu stc vec opt
+nestc.arm noc
+nestc.cap noc
+nestc.deat str enu stc vec opt noc
+nestc.dret noc
+nestc.eat noc
+nestc.eatflat noc
+nestc.elit noc
+nestc.fset noc
+nestc.inout noc
+nestc.leat noc
+nestc.lit noc
+nestc.lleat noc
+nestc.loopa noc
+nestc.lpush noc
+nestc.lret noc
+nestc.mcap noc
+nestc.meat noc
+nestc.mfle noc
+nestc.mflp noc
+nestc.mflr noc
+nestc.mfs noc
+nestc.mio noc
+nestc.mleat str enu stc vec opt noc
+nestc.mlit noc
+nestc.mloop noc
+nestc.mloopr noc
+nestc.mlret noc
+nestc.molit noc
+nestc.mpush noc
+nestc.mq noc
+nestc.mqe noc
+nestc.mre noc
+nestc.mread noc
+nestc.mret noc
+nestc.olit noc
+nestc.push noc
+nestc.ret noc
+nestc.retblk noc
 nestj.mleat str enu stc vec opt
 nestn.mleat str enu stc vec opt
-off.arm str vec
-off.cap str vec
-off.eat str vec
-off.loopa str vec
-off.mcap str vec
-off.meat str vec
-off.mfs str vec
-off.mlit str vec
-off.mloop str vec
-off.mloopr str vec
-off.molit str vec
-off.mpush str vec
-off.mq str vec
-off.mqe str vec
-off.mread str vec
-off.mret str vec
-off.retblk str vec
-ofj.mleat str enu stc vec opt
-opatt.mleat str enu stc vec opt
-optt.mleat str enu stc vec opt
-otherarm.mleat str enu stc vec opt
-par.deat str enu stc vec opt
-parlet.mleat str enu stc vec opt
-parloop.deat str enu stc vec opt
-parq.mleat str enu stc vec opt
-patat.deat str enu stc vec opt
-patat.leat str enu stc vec opt
-patat.lleat str enu stc vec opt
-patat.mleat str enu stc vec opt
-pl2tmp.mleat str enu stc vec opt
-plat.deat str enu stc vec opt
-plat.leat str enu stc vec opt
-plat.lleat str enu stc vec opt
-plat.mleat str enu stc vec opt
-rest.mleat str enu stc vec opt
-same.mleat str enu stc vec opt
-tf.arm str vec
-tf.cap str vec
-tf.eat str vec
-tf.loopa str vec
-tf.mcap str vec
-tf.meat str vec
-tf.mfs str vec
-tf.mlit str vec
-tf.mloop str vec
-tf.mloopr str vec
-tf.molit str vec
-tf.mpush str vec
-tf.mq str vec
-tf.mqe str vec
-tf.mread str vec
-tf.mret str vec
-tf.retblk str vec
-tff.arm str vec
-tff.cap str vec
-tff.eat str vec
-tff.loopa str vec
-tff.mcap str vec
-tff.meat str vec
-tff.mfs str vec
-tff.mlit str vec
-tff.mloop str vec
-tff.mloopr str vec
-tff.molit str vec
-tff.mpush str vec
-tff.mq str vec
-tff.mqe str vec
-tff.mread str vec
-tff.mret str vec
-tff.retblk str vec
-tfi.deat str enu stc vec opt
-tfi.mleat str enu stc vec opt
+ofat.arm noc
+ofat.cap noc
+ofat.deat noc
+ofat.dret noc
+ofat.eat noc
+ofat.eatflat noc
+ofat.elit noc
+ofat.fset noc
+ofat.inout noc
+ofat.leat noc
+ofat.lit noc
+ofat.lleat noc
+ofat.loopa noc
+ofat.lpush noc
+ofat.lret noc
+ofat.mcap noc
+ofat.meat noc
+ofat.mfle noc
+ofat.mflp noc
+ofat.mflr noc
+ofat.mfs noc
+ofat.mio noc
+ofat.mleat noc
+ofat.mlit noc
+ofat.mloop noc
+ofat.mloopr noc
+ofat.mlret noc
+ofat.molit noc
+ofat.mpush noc
+ofat.mq noc
+ofat.mqe noc
+ofat.mre noc
+ofat.mread noc
+ofat.mret noc
+ofat.olit noc
+ofat.push noc
+ofat.ret noc
+ofat.retblk noc
+ofb.arm noc
+ofb.cap noc
+ofb.deat noc
+ofb.dret noc
+ofb.eat noc
+ofb.eatflat noc
+ofb.elit noc
+ofb.fset noc
+ofb.inout noc
+ofb.leat noc
+ofb.lit noc
+ofb.lleat noc
+ofb.loopa noc
+ofb.lpush noc
+ofb.lret noc
+ofb.mcap noc
+ofb.meat noc
+ofb.mfle noc
+ofb.mflp noc
+ofb.mflr noc
+ofb.mfs noc
+ofb.mio noc
+ofb.mleat noc
+ofb.mlit noc
+ofb.mloop noc
+ofb.mloopr noc
+ofb.mlret noc
+ofb.molit noc
+ofb.mpush noc
+ofb.mq noc
+ofb.mqe noc
+ofb.mre noc
+ofb.mread noc
+ofb.mret noc
+ofb.olit noc
+ofb.push noc
+ofb.ret noc
+ofb.retblk noc
+ofel.arm noc
+ofel.cap noc
+ofel.deat noc
+ofel.dret noc
+ofel.eat noc
+ofel.eatflat noc
+ofel.elit noc
+ofel.fset noc
+ofel.inout noc
+ofel.leat noc
+ofel.lit noc
+ofel.lleat noc
+ofel.loopa noc
+ofel.lpush noc
+ofel.lret noc
+ofel.mcap noc
+ofel.meat noc
+ofel.mfle noc
+ofel.mflp noc
+ofel.mflr noc
+ofel.mfs noc
+ofel.mio noc
+ofel.mleat noc
+ofel.mlit noc
+ofel.mloop noc
+ofel.mloopr noc
+ofel.mlret noc
+ofel.molit noc
+ofel.mpush noc
+ofel.mq noc
+ofel.mqe noc
+ofel.mre noc
+ofel.mread noc
+ofel.mret noc
+ofel.olit noc
+ofel.push noc
+ofel.ret noc
+ofel.retblk noc
+ofelq.arm noc
+ofelq.cap noc
+ofelq.deat noc
+ofelq.dret noc
+ofelq.eat noc
+ofelq.eatflat noc
+ofelq.elit noc
+ofelq.fset noc
+ofelq.inout noc
+ofelq.leat noc
+ofelq.lit noc
+ofelq.lleat noc
+ofelq.loopa noc
+ofelq.lpush noc
+ofelq.lret noc
+ofelq.mcap noc
+ofelq.meat noc
+ofelq.mfle noc
+ofelq.mflp noc
+ofelq.mflr noc
+ofelq.mfs noc
+ofelq.mio noc
+ofelq.mleat noc
+ofelq.mlit noc
+ofelq.mloop noc
+ofelq.mloopr noc
+ofelq.mlret noc
+ofelq.molit noc
+ofelq.mpush noc
+ofelq.mq noc
+ofelq.mqe noc
+ofelq.mre noc
+ofelq.mread noc
+ofelq.mret noc
+ofelq.olit noc
+ofelq.push noc
+ofelq.ret noc
+ofelq.retblk noc
+off.arm str vec noc
+off.cap str vec noc
+off.deat noc
+off.dret noc
+off.eat str vec noc
+off.eatflat noc
+off.elit noc
+off.fset noc
+off.inout noc
+off.leat noc
+off.lit noc
+off.lleat noc
+off.loopa str vec noc
+off.lpush noc
+off.lret noc
+off.mcap str vec noc
+off.meat str vec noc
+off.mfle noc
+off.mflp noc
+off.mflr noc
+off.mfs str vec noc
+off.mio noc
+off.mleat noc
+off.mlit str vec noc
+off.mloop str vec noc
+off.mloopr str vec noc
+off.mlret noc
+off.molit str vec noc
+off.mpush str vec noc
+off.mq str vec noc
+off.mqe str vec noc
+off.mre noc
+off.mread str vec noc
+off.mret str vec noc
+off.olit noc
+off.push noc
+off.ret noc
+off.retblk str vec noc
+ofj.arm noc
+ofj.cap noc
+ofj.deat noc
+ofj.dret noc
+ofj.eat noc
+ofj.eatflat noc
+ofj.elit noc
+ofj.flat noc
+ofj.fset noc
+ofj.inout noc
+ofj.leat noc
+ofj.lit noc
+ofj.lleat noc
+ofj.loopa noc
+ofj.lpush noc
+ofj.lret noc
+ofj.mcap noc
+ofj.meat noc
+ofj.mfle noc
+ofj.mflp noc
+ofj.mflr noc
+ofj.mfs noc
+ofj.mio noc
+ofj.mleat str enu stc vec opt noc
+ofj.mlit noc
+ofj.mloop noc
+ofj.mloopr noc
+ofj.mlret noc
+ofj.molit noc
+ofj.mpush noc
+ofj.mq noc
+ofj.mqe noc
+ofj.mre noc
+ofj.mread noc
+ofj.mret noc
+ofj.olit noc
+ofj.push noc
+ofj.ret noc
+ofj.retblk noc
+ofl.arm noc
+ofl.cap noc
+ofl.deat noc
+ofl.dret noc
+ofl.eat noc
+ofl.eatflat noc
+ofl.elit noc
+ofl.fset noc
+ofl.inout noc
+ofl.leat noc
+ofl.lit noc
+ofl.lleat noc
+ofl.loopa noc
+ofl.lpush noc
+ofl.lret noc
+ofl.mcap noc
+ofl.meat noc
+ofl.mfle noc
+ofl.mflp noc
+ofl.mflr noc
+ofl.mfs noc
+ofl.mio noc
+ofl.mleat noc
+ofl.mlit noc
+ofl.mloop noc
+ofl.mloopr noc
+ofl.mlret noc
+ofl.molit noc
+ofl.mpush noc
+ofl.mq noc
+ofl.mqe noc
+ofl.mre noc
+ofl.mread noc
+ofl.mret noc
+ofl.olit noc
+ofl.push noc
+ofl.ret noc
+ofl.retblk noc
+oflo.arm noc
+oflo.cap noc
+oflo.deat noc
+oflo.dret noc
+oflo.eat noc
+oflo.eatflat noc
+oflo.elit noc
+oflo.fset noc
+oflo.inout noc
+oflo.leat noc
+oflo.lit noc
+oflo.lleat noc
+oflo.loopa noc
+oflo.lpush noc
+oflo.lret noc
+oflo.mcap noc
+oflo.meat noc
+oflo.mfle noc
+oflo.mflp noc
+oflo.mflr noc
+oflo.mfs noc
+oflo.mio noc
+oflo.mleat noc
+oflo.mlit noc
+oflo.mloop noc
+oflo.mloopr noc
+oflo.mlret noc
+oflo.molit noc
+oflo.mpush noc
+oflo.mq noc
+oflo.mqe noc
+oflo.mre noc
+oflo.mread noc
+oflo.mret noc
+oflo.olit noc
+oflo.push noc
+oflo.ret noc
+oflo.retblk noc
+ofq.arm noc
+ofq.cap noc
+ofq.deat noc
+ofq.dret noc
+ofq.eat noc
+ofq.eatflat noc
+ofq.elit noc
+ofq.fset noc
+ofq.inout noc
+ofq.leat noc
+ofq.lit noc
+ofq.lleat noc
+ofq.loopa noc
+ofq.lpush noc
+ofq.lret noc
+ofq.mcap noc
+ofq.meat noc
+ofq.mfle noc
+ofq.mflp noc
+ofq.mflr noc
+ofq.mfs noc
+ofq.mio noc
+ofq.mleat noc
+ofq.mlit noc
+ofq.mloop noc
+ofq.mloopr noc
+ofq.mlret noc
+ofq.molit noc
+ofq.mpush noc
+ofq.mq noc
+ofq.mqe noc
+ofq.mre noc
+ofq.mread noc
+ofq.mret noc
+ofq.olit noc
+ofq.push noc
+ofq.ret noc
+ofq.retblk noc
+opat.arm noc
+opat.cap noc
+opat.deat noc
+opat.dret noc
+opat.eat noc
+opat.eatflat noc
+opat.elit noc
+opat.fset noc
+opat.inout noc
+opat.lit noc
+opat.loopa noc
+opat.lpush noc
+opat.lret noc
+opat.mcap noc
+opat.meat noc
+opat.mfle noc
+opat.mflp noc
+opat.mflr noc
+opat.mfs noc
+opat.mio noc
+opat.mleat noc
+opat.mlit noc
+opat.mloop noc
+opat.mloopr noc
+opat.mlret noc
+opat.molit noc
+opat.mpush noc
+opat.mq noc
+opat.mqe noc
+opat.mre noc
+opat.mread noc
+opat.mret noc
+opat.olit noc
+opat.push noc
+opat.ret noc
+opat.retblk noc
+opatf.arm noc
+opatf.cap noc
+opatf.deat noc
+opatf.dret noc
+opatf.eat noc
+opatf.eatflat noc
+opatf.elit noc
+opatf.fset noc
+opatf.inout noc
+opatf.leat noc
+opatf.lit noc
+opatf.lleat noc
+opatf.loopa noc
+opatf.lpush noc
+opatf.lret noc
+opatf.mcap noc
+opatf.meat noc
+opatf.mfle noc
+opatf.mflp noc
+opatf.mflr noc
+opatf.mfs noc
+opatf.mio noc
+opatf.mleat noc
+opatf.mlit noc
+opatf.mloop noc
+opatf.mloopr noc
+opatf.mlret noc
+opatf.molit noc
+opatf.mpush noc
+opatf.mq noc
+opatf.mqe noc
+opatf.mre noc
+opatf.mread noc
+opatf.mret noc
+opatf.olit noc
+opatf.push noc
+opatf.ret noc
+opatf.retblk noc
+opatt.inout noc
+opatt.mio noc
+opatt.mleat str enu stc vec opt noc
+opatt.mlret noc
+optb.arm noc
+optb.cap noc
+optb.dret noc
+optb.eat noc
+optb.eatflat noc
+optb.inout noc
+optb.loopa noc
+optb.lret noc
+optb.mcap noc
+optb.meat noc
+optb.mfle noc
+optb.mflp noc
+optb.mflr noc
+optb.mfs noc
+optb.mio noc
+optb.mlit noc
+optb.mloop noc
+optb.mloopr noc
+optb.mlret noc
+optb.molit noc
+optb.mpush noc
+optb.mq noc
+optb.mqe noc
+optb.mre noc
+optb.mread noc
+optb.mret noc
+optb.push noc
+optb.ret noc
+optb.retblk noc
+opts.arm noc
+opts.cap noc
+opts.dret noc
+opts.eat noc
+opts.eatflat noc
+opts.inout noc
+opts.loopa noc
+opts.lret noc
+opts.mcap noc
+opts.meat noc
+opts.mfle noc
+opts.mflp noc
+opts.mflr noc
+opts.mfs noc
+opts.mio noc
+opts.mlit noc
+opts.mloop noc
+opts.mloopr noc
+opts.mlret noc
+opts.molit noc
+opts.mpush noc
+opts.mq noc
+opts.mqe noc
+opts.mre noc
+opts.mread noc
+opts.mret noc
+opts.push noc
+opts.ret noc
+opts.retblk noc
+optt.inout noc
+optt.mio noc
+optt.mleat str enu stc vec opt noc
+optt.mlret noc
+otherarm.arm noc
+otherarm.cap noc
+otherarm.deat noc
+otherarm.dret noc
+otherarm.eat noc
+otherarm.eatflat noc
+otherarm.elit noc
+otherarm.fset noc
+otherarm.inout noc
+otherarm.leat noc
+otherarm.lit noc
+otherarm.lleat noc
+otherarm.loopa noc
+otherarm.lpush noc
+otherarm.lret noc
+otherarm.mcap noc
+otherarm.meat noc
+otherarm.mfle noc
+otherarm.mflp noc
+otherarm.mflr noc
+otherarm.mfs noc
+otherarm.mio noc
+otherarm.mleat str enu stc vec opt noc
+otherarm.mlit noc
+otherarm.mloop noc
+otherarm.mloopr noc
+otherarm.mlret noc
+otherarm.molit noc
+otherarm.mpush noc
+otherarm.mq noc
+otherarm.mqe noc
+otherarm.mre noc
+otherarm.mread noc
+otherarm.mret noc
+otherarm.olit noc
+otherarm.push noc
+otherarm.ret noc
+otherarm.retblk noc
+otherget.arm noc
+otherget.cap noc
+otherget.deat noc
+otherget.dret noc
+otherget.eat noc
+otherget.eatflat noc
+otherget.elit noc
+otherget.fset noc
+otherget.inout noc
+otherget.leat noc
+otherget.lit noc
+otherget.lleat noc
+otherget.loopa noc
+otherget.lpush noc
+otherget.lret noc
+otherget.mcap noc
+otherget.meat noc
+otherget.mfle noc
+otherget.mflp noc
+otherget.mflr noc
+otherget.mfs noc
+otherget.mio noc
+otherget.mleat noc
+otherget.mlit noc
+otherget.mloop noc
+otherget.mloopr noc
+otherget.mlret noc
+otherget.molit noc
+otherget.mpush noc
+otherget.mq noc
+otherget.mqe noc
+otherget.mre noc
+otherget.mread noc
+otherget.mret noc
+otherget.olit noc
+otherget.push noc
+otherget.ret noc
+otherget.retblk noc
+otherout.arm noc
+otherout.cap noc
+otherout.deat noc
+otherout.dret noc
+otherout.eat noc
+otherout.eatflat noc
+otherout.elit noc
+otherout.flat noc
+otherout.fset noc
+otherout.inout noc
+otherout.leat noc
+otherout.lit noc
+otherout.lleat noc
+otherout.loopa noc
+otherout.lpush noc
+otherout.lret noc
+otherout.mcap noc
+otherout.meat noc
+otherout.mfle noc
+otherout.mflp noc
+otherout.mflr noc
+otherout.mfs noc
+otherout.mio noc
+otherout.mleat noc
+otherout.mlit noc
+otherout.mloop noc
+otherout.mloopr noc
+otherout.mlret noc
+otherout.molit noc
+otherout.mpush noc
+otherout.mq noc
+otherout.mqe noc
+otherout.mre noc
+otherout.mread noc
+otherout.mret noc
+otherout.olit noc
+otherout.push noc
+otherout.ret noc
+otherout.retblk noc
+par.cap noc
+par.deat str enu stc vec opt noc
+par.eat noc
+par.eatflat noc
+par.fset noc
+par.inout noc
+par.leat noc
+par.lleat noc
+par.lpush noc
+par.mcap noc
+par.meat noc
+par.mfle noc
+par.mfs noc
+par.mio noc
+par.mleat noc
+par.mloop noc
+par.mpush noc
+par.mq noc
+par.mqe noc
+par.push noc
+parget.cap noc
+parget.deat noc
+parget.eat noc
+parget.eatflat noc
+parget.elit noc
+parget.fset noc
+parget.inout noc
+parget.leat noc
+parget.lit noc
+parget.lleat noc
+parget.lpush noc
+parget.mcap noc
+parget.meat noc
+parget.mfle noc
+parget.mflp noc
+parget.mfs noc
+parget.mio noc
+parget.mleat noc
+parget.mlit noc
+parget.mloop noc
+parget.molit noc
+parget.mpush noc
+parget.mqe noc
+parget.olit noc
+parget.push noc
+parlet.cap noc
+parlet.deat noc
+parlet.eat noc
+parlet.eatflat noc
+parlet.elit noc
+parlet.fset noc
+parlet.inout noc
+parlet.leat noc
+parlet.lit noc
+parlet.lleat noc
+parlet.lpush noc
+parlet.mcap noc
+parlet.meat noc
+parlet.mfle noc
+parlet.mflp noc
+parlet.mfs noc
+parlet.mio noc
+parlet.mleat str enu stc vec opt noc
+parlet.mlit noc
+parlet.mloop noc
+parlet.molit noc
+parlet.mpush noc
+parlet.mqe noc
+parlet.olit noc
+parlet.push noc
+parloop.cap noc
+parloop.deat str enu stc vec opt noc
+parloop.eat noc
+parloop.eatflat noc
+parloop.fset noc
+parloop.inout noc
+parloop.leat noc
+parloop.lleat noc
+parloop.lpush noc
+parloop.mcap noc
+parloop.meat noc
+parloop.mfle noc
+parloop.mfs noc
+parloop.mio noc
+parloop.mleat noc
+parloop.mloop noc
+parloop.mpush noc
+parloop.mq noc
+parloop.mqe noc
+parloop.push noc
+parpat.cap noc
+parpat.deat noc
+parpat.eat noc
+parpat.eatflat noc
+parpat.elit noc
+parpat.fset noc
+parpat.inout noc
+parpat.leat noc
+parpat.lit noc
+parpat.lleat noc
+parpat.lpush noc
+parpat.mcap noc
+parpat.meat noc
+parpat.mfle noc
+parpat.mflp noc
+parpat.mfs noc
+parpat.mio noc
+parpat.mleat noc
+parpat.mlit noc
+parpat.mloop noc
+parpat.molit noc
+parpat.mpush noc
+parpat.mqe noc
+parpat.olit noc
+parpat.push noc
+parq.cap noc
+parq.deat noc
+parq.eat noc
+parq.eatflat noc
+parq.elit noc
+parq.fset noc
+parq.inout noc
+parq.leat noc
+parq.lit noc
+parq.lleat noc
+parq.lpush noc
+parq.mcap noc
+parq.meat noc
+parq.mfle noc
+parq.mflp noc
+parq.mfs noc
+parq.mio noc
+parq.mleat str enu stc vec opt noc
+parq.mlit noc
+parq.mloop noc
+parq.molit noc
+parq.mpush noc
+parq.mqe noc
+parq.olit noc
+parq.push noc
+patat.arm noc
+patat.cap noc
+patat.deat str enu stc vec opt noc
+patat.dret noc
+patat.eat noc
+patat.eatflat noc
+patat.elit noc
+patat.fset noc
+patat.inout noc
+patat.leat str enu stc vec opt noc
+patat.lit noc
+patat.lleat str enu stc vec opt noc
+patat.loopa noc
+patat.lpush noc
+patat.lret noc
+patat.mcap noc
+patat.meat noc
+patat.mfle noc
+patat.mflp noc
+patat.mflr noc
+patat.mfs noc
+patat.mio noc
+patat.mleat str enu stc vec opt noc
+patat.mlit noc
+patat.mloop noc
+patat.mloopr noc
+patat.mlret noc
+patat.molit noc
+patat.mpush noc
+patat.mq noc
+patat.mqe noc
+patat.mre noc
+patat.mread noc
+patat.mret noc
+patat.olit noc
+patat.push noc
+patat.ret noc
+patat.retblk noc
+patget.arm noc
+patget.cap noc
+patget.deat noc
+patget.dret noc
+patget.eat noc
+patget.eatflat noc
+patget.elit noc
+patget.fset noc
+patget.inout noc
+patget.leat noc
+patget.lit noc
+patget.lleat noc
+patget.loopa noc
+patget.lpush noc
+patget.lret noc
+patget.mcap noc
+patget.meat noc
+patget.mfle noc
+patget.mflp noc
+patget.mflr noc
+patget.mfs noc
+patget.mio noc
+patget.mleat noc
+patget.mlit noc
+patget.mloop noc
+patget.mloopr noc
+patget.mlret noc
+patget.molit noc
+patget.mpush noc
+patget.mq noc
+patget.mqe noc
+patget.mre noc
+patget.mread noc
+patget.mret noc
+patget.olit noc
+patget.push noc
+patget.ret noc
+patget.retblk noc
+pl12.arm noc
+pl12.cap noc
+pl12.deat noc
+pl12.eat noc
+pl12.eatflat noc
+pl12.fset noc
+pl12.inout noc
+pl12.leat noc
+pl12.lleat noc
+pl12.loopa noc
+pl12.lpush noc
+pl12.mcap noc
+pl12.meat noc
+pl12.mfle noc
+pl12.mflp noc
+pl12.mflr noc
+pl12.mfs noc
+pl12.mio noc
+pl12.mleat noc
+pl12.mlit noc
+pl12.mloop noc
+pl12.mloopr noc
+pl12.molit noc
+pl12.mpush noc
+pl12.mq noc
+pl12.mqe noc
+pl12.mre noc
+pl12.mread noc
+pl12.mret noc
+pl12.push noc
+pl12.ret noc
+pl12.retblk noc
+pl2.arm noc
+pl2.cap noc
+pl2.deat noc
+pl2.dret noc
+pl2.eat noc
+pl2.eatflat noc
+pl2.elit noc
+pl2.fset noc
+pl2.inout noc
+pl2.leat noc
+pl2.lit noc
+pl2.lleat noc
+pl2.loopa noc
+pl2.lpush noc
+pl2.lret noc
+pl2.mcap noc
+pl2.meat noc
+pl2.mfle noc
+pl2.mflp noc
+pl2.mflr noc
+pl2.mfs noc
+pl2.mio noc
+pl2.mleat noc
+pl2.mlit noc
+pl2.mloop noc
+pl2.mloopr noc
+pl2.mlret noc
+pl2.molit noc
+pl2.mpush noc
+pl2.mq noc
+pl2.mqe noc
+pl2.mre noc
+pl2.mread noc
+pl2.mret noc
+pl2.olit noc
+pl2.push noc
+pl2.ret noc
+pl2.retblk noc
+pl2q.arm noc
+pl2q.cap noc
+pl2q.deat noc
+pl2q.dret noc
+pl2q.eat noc
+pl2q.eatflat noc
+pl2q.elit noc
+pl2q.fset noc
+pl2q.inout noc
+pl2q.leat noc
+pl2q.lit noc
+pl2q.lleat noc
+pl2q.loopa noc
+pl2q.lpush noc
+pl2q.lret noc
+pl2q.mcap noc
+pl2q.meat noc
+pl2q.mfle noc
+pl2q.mflp noc
+pl2q.mflr noc
+pl2q.mfs noc
+pl2q.mio noc
+pl2q.mleat noc
+pl2q.mlit noc
+pl2q.mloop noc
+pl2q.mloopr noc
+pl2q.mlret noc
+pl2q.molit noc
+pl2q.mpush noc
+pl2q.mq noc
+pl2q.mqe noc
+pl2q.mre noc
+pl2q.mread noc
+pl2q.mret noc
+pl2q.olit noc
+pl2q.push noc
+pl2q.ret noc
+pl2q.retblk noc
+pl2tmp.deat noc
+pl2tmp.fset noc
+pl2tmp.leat noc
+pl2tmp.lleat noc
+pl2tmp.lpush noc
+pl2tmp.mfs noc
+pl2tmp.mleat str enu stc vec opt noc
+pl2tmp.mlret noc
+pl2tmp.mpush noc
+pl2tmp.mq noc
+pl2tmp.push noc
+plat.arm noc
+plat.cap noc
+plat.deat str enu stc vec opt noc
+plat.dret noc
+plat.eat noc
+plat.eatflat noc
+plat.elit noc
+plat.fset noc
+plat.inout noc
+plat.leat str enu stc vec opt noc
+plat.lit noc
+plat.lleat str enu stc vec opt noc
+plat.loopa noc
+plat.lpush noc
+plat.lret noc
+plat.mcap noc
+plat.meat noc
+plat.mfle noc
+plat.mflp noc
+plat.mflr noc
+plat.mfs noc
+plat.mio noc
+plat.mleat str enu stc vec opt noc
+plat.mlit noc
+plat.mloop noc
+plat.mloopr noc
+plat.mlret noc
+plat.molit noc
+plat.mpush noc
+plat.mq noc
+plat.mqe noc
+plat.mre noc
+plat.mread noc
+plat.mret noc
+plat.olit noc
+plat.push noc
+plat.ret noc
+plat.retblk noc
+plcall.arm noc
+plcall.cap noc
+plcall.deat noc
+plcall.dret noc
+plcall.eat noc
+plcall.eatflat noc
+plcall.elit noc
+plcall.fset noc
+plcall.inout noc
+plcall.leat noc
+plcall.lit noc
+plcall.lleat noc
+plcall.loopa noc
+plcall.lpush noc
+plcall.lret noc
+plcall.mcap noc
+plcall.meat noc
+plcall.mfle noc
+plcall.mflp noc
+plcall.mflr noc
+plcall.mfs noc
+plcall.mio noc
+plcall.mleat noc
+plcall.mlit noc
+plcall.mloop noc
+plcall.mloopr noc
+plcall.mlret noc
+plcall.molit noc
+plcall.mpush noc
+plcall.mq noc
+plcall.mqe noc
+plcall.mre noc
+plcall.mread noc
+plcall.mret noc
+plcall.olit noc
+plcall.push noc
+plcall.ret noc
+plcall.retblk noc
+pls.arm noc
+pls.cap noc
+pls.deat noc
+pls.dret noc
+pls.eat noc
+pls.eatflat noc
+pls.elit noc
+pls.fset noc
+pls.inout noc
+pls.leat noc
+pls.lit noc
+pls.lleat noc
+pls.loopa noc
+pls.lpush noc
+pls.lret noc
+pls.mcap noc
+pls.meat noc
+pls.mfle noc
+pls.mflp noc
+pls.mflr noc
+pls.mfs noc
+pls.mio noc
+pls.mleat noc
+pls.mlit noc
+pls.mloop noc
+pls.mloopr noc
+pls.mlret noc
+pls.molit noc
+pls.mpush noc
+pls.mq noc
+pls.mqe noc
+pls.mre noc
+pls.mread noc
+pls.mret noc
+pls.olit noc
+pls.push noc
+pls.ret noc
+pls.retblk noc
+plvec.arm noc
+plvec.cap noc
+plvec.deat noc
+plvec.dret noc
+plvec.eat noc
+plvec.eatflat noc
+plvec.elit noc
+plvec.fset noc
+plvec.inout noc
+plvec.leat noc
+plvec.lit noc
+plvec.lleat noc
+plvec.loopa noc
+plvec.lpush noc
+plvec.lret noc
+plvec.mcap noc
+plvec.meat noc
+plvec.mfle noc
+plvec.mflp noc
+plvec.mflr noc
+plvec.mfs noc
+plvec.mio noc
+plvec.mleat noc
+plvec.mlit noc
+plvec.mloop noc
+plvec.mloopr noc
+plvec.mlret noc
+plvec.molit noc
+plvec.mpush noc
+plvec.mq noc
+plvec.mqe noc
+plvec.mre noc
+plvec.mread noc
+plvec.mret noc
+plvec.olit noc
+plvec.push noc
+plvec.ret noc
+plvec.retblk noc
+rest.inout noc
+rest.mio noc
+rest.mleat str enu stc vec opt noc
+rest.mlret noc
+same.arm noc
+same.cap noc
+same.deat noc
+same.dret noc
+same.eat noc
+same.eatflat noc
+same.elit noc
+same.fset noc
+same.inout noc
+same.leat noc
+same.lit noc
+same.lleat noc
+same.loopa noc
+same.lpush noc
+same.lret noc
+same.mcap noc
+same.meat noc
+same.mfle noc
+same.mflp noc
+same.mflr noc
+same.mfs noc
+same.mio noc
+same.mleat str enu stc vec opt noc
+same.mlit noc
+same.mloop noc
+same.mloopr noc
+same.mlret noc
+same.molit noc
+same.mpush noc
+same.mq noc
+same.mqe noc
+same.mre noc
+same.mread noc
+same.mret noc
+same.olit noc
+same.push noc
+same.ret noc
+same.retblk noc
+selfid.inout noc
+selfid.mflr noc
+selfid.mio noc
+selfid.mloopr noc
+selfid.mq noc
+selfid.mret noc
+some.arm noc
+some.cap noc
+some.deat noc
+some.dret noc
+some.eat noc
+some.eatflat noc
+some.elit noc
+some.fset noc
+some.inout noc
+some.leat noc
+some.lit noc
+some.lleat noc
+some.loopa noc
+some.lpush noc
+some.lret noc
+some.mcap noc
+some.meat noc
+some.mfle noc
+some.mflp noc
+some.mflr noc
+some.mfs noc
+some.mio noc
+some.mleat str enu stc vec opt noc
+some.mlit noc
+some.mloop noc
+some.mloopr noc
+some.mlret noc
+some.molit noc
+some.mpush noc
+some.mq noc
+some.mqe noc
+some.mre noc
+some.mread noc
+some.mret noc
+some.olit noc
+some.push noc
+some.ret noc
+some.retblk noc
+someb.arm noc
+someb.cap noc
+someb.deat noc
+someb.dret noc
+someb.eat noc
+someb.eatflat noc
+someb.elit noc
+someb.fset noc
+someb.inout noc
+someb.leat noc
+someb.lit noc
+someb.lleat noc
+someb.loopa noc
+someb.lpush noc
+someb.lret noc
+someb.mcap noc
+someb.meat noc
+someb.mfle noc
+someb.mflp noc
+someb.mflr noc
+someb.mfs noc
+someb.mio noc
+someb.mleat noc
+someb.mlit noc
+someb.mloop noc
+someb.mloopr noc
+someb.mlret noc
+someb.molit noc
+someb.mpush noc
+someb.mq noc
+someb.mqe noc
+someb.mre noc
+someb.mread noc
+someb.mret noc
+someb.olit noc
+someb.push noc
+someb.ret noc
+someb.retblk noc
+somebj.arm noc
+somebj.cap noc
+somebj.deat noc
+somebj.dret noc
+somebj.eat noc
+somebj.eatflat noc
+somebj.elit noc
+somebj.fset noc
+somebj.inout noc
+somebj.leat noc
+somebj.lit noc
+somebj.lleat noc
+somebj.loopa noc
+somebj.lpush noc
+somebj.lret noc
+somebj.mcap noc
+somebj.meat noc
+somebj.mfle noc
+somebj.mflp noc
+somebj.mflr noc
+somebj.mfs noc
+somebj.mio noc
+somebj.mleat str enu stc vec opt noc
+somebj.mlit noc
+somebj.mloop noc
+somebj.mloopr noc
+somebj.mlret noc
+somebj.molit noc
+somebj.mpush noc
+somebj.mq noc
+somebj.mqe noc
+somebj.mre noc
+somebj.mread noc
+somebj.mret noc
+somebj.olit noc
+somebj.push noc
+somebj.ret noc
+somebj.retblk noc
+somebn.arm noc
+somebn.cap noc
+somebn.deat noc
+somebn.dret noc
+somebn.eat noc
+somebn.eatflat noc
+somebn.elit noc
+somebn.fset noc
+somebn.inout noc
+somebn.leat noc
+somebn.lit noc
+somebn.lleat noc
+somebn.loopa noc
+somebn.lpush noc
+somebn.lret noc
+somebn.mcap noc
+somebn.meat noc
+somebn.mfle noc
+somebn.mflp noc
+somebn.mflr noc
+somebn.mfs noc
+somebn.mio noc
+somebn.mleat noc
+somebn.mlit noc
+somebn.mloop noc
+somebn.mloopr noc
+somebn.mlret noc
+somebn.molit noc
+somebn.mpush noc
+somebn.mq noc
+somebn.mqe noc
+somebn.mre noc
+somebn.mread noc
+somebn.mret noc
+somebn.olit noc
+somebn.push noc
+somebn.ret noc
+somebn.retblk noc
+somej.arm noc
+somej.cap noc
+somej.deat noc
+somej.dret noc
+somej.eat noc
+somej.eatflat noc
+somej.elit noc
+somej.fset noc
+somej.inout noc
+somej.leat noc
+somej.lit noc
+somej.lleat noc
+somej.loopa noc
+somej.lpush noc
+somej.lret noc
+somej.mcap noc
+somej.meat noc
+somej.mfle noc
+somej.mflp noc
+somej.mflr noc
+somej.mfs noc
+somej.mio noc
+somej.mleat str enu stc vec opt noc
+somej.mlit noc
+somej.mloop noc
+somej.mloopr noc
+somej.mlret noc
+somej.molit noc
+somej.mpush noc
+somej.mq noc
+somej.mqe noc
+somej.mre noc
+somej.mread noc
+somej.mret noc
+somej.olit noc
+somej.push noc
+somej.ret noc
+somej.retblk noc
+somem.arm noc
+somem.cap noc
+somem.deat noc
+somem.dret noc
+somem.eat noc
+somem.eatflat noc
+somem.elit noc
+somem.fset noc
+somem.inout noc
+somem.leat noc
+somem.lit noc
+somem.lleat noc
+somem.loopa noc
+somem.lpush noc
+somem.lret noc
+somem.mcap noc
+somem.meat noc
+somem.mfle noc
+somem.mflp noc
+somem.mflr noc
+somem.mfs noc
+somem.mio noc
+somem.mleat noc
+somem.mlit noc
+somem.mloop noc
+somem.mloopr noc
+somem.mlret noc
+somem.molit noc
+somem.mpush noc
+somem.mq noc
+somem.mqe noc
+somem.mre noc
+somem.mread noc
+somem.mret noc
+somem.olit noc
+somem.push noc
+somem.ret noc
+somem.retblk noc
+somen.arm noc
+somen.cap noc
+somen.deat noc
+somen.dret noc
+somen.eat noc
+somen.eatflat noc
+somen.elit noc
+somen.fset noc
+somen.inout noc
+somen.leat noc
+somen.lit noc
+somen.lleat noc
+somen.loopa noc
+somen.lpush noc
+somen.lret noc
+somen.mcap noc
+somen.meat noc
+somen.mfle noc
+somen.mflp noc
+somen.mflr noc
+somen.mfs noc
+somen.mio noc
+somen.mleat str enu stc vec opt noc
+somen.mlit noc
+somen.mloop noc
+somen.mloopr noc
+somen.mlret noc
+somen.molit noc
+somen.mpush noc
+somen.mq noc
+somen.mqe noc
+somen.mre noc
+somen.mread noc
+somen.mret noc
+somen.olit noc
+somen.push noc
+somen.ret noc
+somen.retblk noc
+swap.arm noc
+swap.cap noc
+swap.deat noc
+swap.dret noc
+swap.eat noc
+swap.eatflat noc
+swap.elit noc
+swap.fset noc
+swap.inout noc
+swap.leat noc
+swap.lit noc
+swap.lleat noc
+swap.loopa noc
+swap.lpush noc
+swap.lret noc
+swap.mcap noc
+swap.meat noc
+swap.mfle noc
+swap.mflp noc
+swap.mflr noc
+swap.mfs noc
+swap.mio noc
+swap.mleat noc
+swap.mlit noc
+swap.mloop noc
+swap.mloopr noc
+swap.mlret noc
+swap.molit noc
+swap.mpush noc
+swap.mq noc
+swap.mqe noc
+swap.mre noc
+swap.mread noc
+swap.mret noc
+swap.olit noc
+swap.push noc
+swap.ret noc
+swap.retblk noc
+swapint.arm noc
+swapint.cap noc
+swapint.deat noc
+swapint.dret noc
+swapint.eat noc
+swapint.eatflat noc
+swapint.elit noc
+swapint.fset noc
+swapint.inout noc
+swapint.leat noc
+swapint.lit noc
+swapint.lleat noc
+swapint.loopa noc
+swapint.lpush noc
+swapint.lret noc
+swapint.mcap noc
+swapint.meat noc
+swapint.mfle noc
+swapint.mflp noc
+swapint.mflr noc
+swapint.mfs noc
+swapint.mio noc
+swapint.mleat noc
+swapint.mlit noc
+swapint.mloop noc
+swapint.mloopr noc
+swapint.mlret noc
+swapint.molit noc
+swapint.mpush noc
+swapint.mq noc
+swapint.mqe noc
+swapint.mre noc
+swapint.mread noc
+swapint.mret noc
+swapint.olit noc
+swapint.push noc
+swapint.ret noc
+swapint.retblk noc
+tf.arm str vec noc
+tf.cap str vec noc
+tf.deat noc
+tf.dret noc
+tf.eat str vec noc
+tf.eatflat noc
+tf.elit noc
+tf.fset noc
+tf.inout noc
+tf.leat noc
+tf.lit noc
+tf.lleat noc
+tf.loopa str vec noc
+tf.lpush noc
+tf.lret noc
+tf.mcap str vec noc
+tf.meat str vec noc
+tf.mfle noc
+tf.mflp noc
+tf.mflr noc
+tf.mfs str vec noc
+tf.mio noc
+tf.mleat noc
+tf.mlit str vec noc
+tf.mloop str vec noc
+tf.mloopr str vec noc
+tf.mlret noc
+tf.molit str vec noc
+tf.mpush str vec noc
+tf.mq str vec noc
+tf.mqe str vec noc
+tf.mre noc
+tf.mread str vec noc
+tf.mret str vec noc
+tf.olit noc
+tf.push noc
+tf.ret noc
+tf.retblk str vec noc
+tff.arm str vec noc
+tff.cap str vec noc
+tff.deat noc
+tff.dret noc
+tff.eat str vec noc
+tff.eatflat noc
+tff.elit noc
+tff.fset noc
+tff.inout noc
+tff.leat noc
+tff.lit noc
+tff.lleat noc
+tff.loopa str vec noc
+tff.lpush noc
+tff.lret noc
+tff.mcap str vec noc
+tff.meat str vec noc
+tff.mfle noc
+tff.mflp noc
+tff.mflr noc
+tff.mfs str vec noc
+tff.mio noc
+tff.mleat noc
+tff.mlit str vec noc
+tff.mloop str vec noc
+tff.mloopr str vec noc
+tff.mlret noc
+tff.molit str vec noc
+tff.mpush str vec noc
+tff.mq str vec noc
+tff.mqe str vec noc
+tff.mre noc
+tff.mread str vec noc
+tff.mret str vec noc
+tff.olit noc
+tff.push noc
+tff.ret noc
+tff.retblk str vec noc
+tffq.arm noc
+tffq.cap noc
+tffq.deat noc
+tffq.dret noc
+tffq.eat noc
+tffq.eatflat noc
+tffq.elit noc
+tffq.fset noc
+tffq.inout noc
+tffq.leat noc
+tffq.lit noc
+tffq.lleat noc
+tffq.loopa noc
+tffq.lpush noc
+tffq.lret noc
+tffq.mcap noc
+tffq.meat noc
+tffq.mfle noc
+tffq.mflp noc
+tffq.mflr noc
+tffq.mfs noc
+tffq.mio noc
+tffq.mleat noc
+tffq.mlit noc
+tffq.mloop noc
+tffq.mloopr noc
+tffq.mlret noc
+tffq.molit noc
+tffq.mpush noc
+tffq.mq noc
+tffq.mqe noc
+tffq.mre noc
+tffq.mread noc
+tffq.mret noc
+tffq.olit noc
+tffq.push noc
+tffq.ret noc
+tffq.retblk noc
+tfi.arm noc
+tfi.cap noc
+tfi.deat str enu stc vec opt noc
+tfi.dret noc
+tfi.eat noc
+tfi.eatflat noc
+tfi.elit noc
+tfi.fset noc
+tfi.inout noc
+tfi.leat noc
+tfi.lit noc
+tfi.lleat noc
+tfi.loopa noc
+tfi.lpush noc
+tfi.lret noc
+tfi.mcap noc
+tfi.meat noc
+tfi.mfle noc
+tfi.mflp noc
+tfi.mflr noc
+tfi.mfs noc
+tfi.mio noc
+tfi.mleat str enu stc vec opt noc
+tfi.mlit noc
+tfi.mloop noc
+tfi.mloopr noc
+tfi.mlret noc
+tfi.molit noc
+tfi.mpush noc
+tfi.mq noc
+tfi.mqe noc
+tfi.mre noc
+tfi.mread noc
+tfi.mret noc
+tfi.olit noc
+tfi.push noc
+tfi.ret noc
+tfi.retblk noc
+tfm.arm noc
+tfm.cap noc
+tfm.deat noc
+tfm.dret noc
+tfm.eat noc
+tfm.eatflat noc
+tfm.elit noc
+tfm.fset noc
+tfm.inout noc
+tfm.leat noc
+tfm.lit noc
+tfm.lleat noc
+tfm.loopa noc
+tfm.lpush noc
+tfm.lret noc
+tfm.mcap noc
+tfm.meat noc
+tfm.mfle noc
+tfm.mflp noc
+tfm.mflr noc
+tfm.mfs noc
+tfm.mio noc
+tfm.mleat noc
+tfm.mlit noc
+tfm.mloop noc
+tfm.mloopr noc
+tfm.mlret noc
+tfm.molit noc
+tfm.mpush noc
+tfm.mq noc
+tfm.mqe noc
+tfm.mre noc
+tfm.mread noc
+tfm.mret noc
+tfm.olit noc
+tfm.push noc
+tfm.ret noc
+tfm.retblk noc
+tfo.arm noc
+tfo.cap noc
+tfo.deat noc
+tfo.dret noc
+tfo.eat noc
+tfo.eatflat noc
+tfo.elit noc
+tfo.fset noc
+tfo.inout noc
+tfo.leat noc
+tfo.lit noc
+tfo.lleat noc
+tfo.loopa noc
+tfo.lpush noc
+tfo.lret noc
+tfo.mcap noc
+tfo.meat noc
+tfo.mfle noc
+tfo.mflp noc
+tfo.mflr noc
+tfo.mfs noc
+tfo.mio noc
+tfo.mleat noc
+tfo.mlit noc
+tfo.mloop noc
+tfo.mloopr noc
+tfo.mlret noc
+tfo.molit noc
+tfo.mpush noc
+tfo.mq noc
+tfo.mqe noc
+tfo.mre noc
+tfo.mread noc
+tfo.mret noc
+tfo.olit noc
+tfo.push noc
+tfo.ret noc
+tfo.retblk noc
+tfq.arm noc
+tfq.cap noc
+tfq.deat noc
+tfq.dret noc
+tfq.eat noc
+tfq.eatflat noc
+tfq.elit noc
+tfq.fset noc
+tfq.inout noc
+tfq.leat noc
+tfq.lit noc
+tfq.lleat noc
+tfq.loopa noc
+tfq.lpush noc
+tfq.lret noc
+tfq.mcap noc
+tfq.meat noc
+tfq.mfle noc
+tfq.mflp noc
+tfq.mflr noc
+tfq.mfs noc
+tfq.mio noc
+tfq.mleat noc
+tfq.mlit noc
+tfq.mloop noc
+tfq.mloopr noc
+tfq.mlret noc
+tfq.molit noc
+tfq.mpush noc
+tfq.mq noc
+tfq.mqe noc
+tfq.mre noc
+tfq.mread noc
+tfq.mret noc
+tfq.olit noc
+tfq.push noc
+tfq.ret noc
+tfq.retblk noc
+three.arm noc
+three.cap noc
+three.deat noc
+three.dret noc
+three.eat noc
+three.eatflat noc
+three.elit noc
+three.fset noc
+three.inout noc
+three.leat noc
+three.lit noc
+three.lleat noc
+three.loopa noc
+three.lpush noc
+three.lret noc
+three.mcap noc
+three.meat noc
+three.mfle noc
+three.mflp noc
+three.mflr noc
+three.mfs noc
+three.mio noc
+three.mleat noc
+three.mlit noc
+three.mloop noc
+three.mloopr noc
+three.mlret noc
+three.molit noc
+three.mpush noc
+three.mq noc
+three.mqe noc
+three.mre noc
+three.mread noc
+three.mret noc
+three.olit noc
+three.push noc
+three.ret noc
+three.retblk noc

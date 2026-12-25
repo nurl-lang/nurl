@@ -937,9 +937,12 @@ theorem rhsTreeOf_OK {D : List Var} {R : RhsDec} (hR : R.OK D) : RhsTreeDec.OK D
   · cases h
 
 /-- The right-hand sides whose typing leaves the context as it is: a
-    borrow, an element or a part lent, a view (`RhsT.keeps_ctx`). -/
+    borrow, an element or a part lent, a view, an `Arc`'s payload, a share
+    (`RhsT.keeps_ctx`). -/
 def _root_.A2.Rhs.keeps : Rhs → Bool
   | .borrow _ | .at _ _ | .view _ | .sat _ _ | .fst _ | .snd _ | .getl _ | .getr _ => true
+  -- (AGORA-1738: an `Arc`'s payload lent, a new share of one)
+  | .arcGet _ | .arcClone _ => true
   | _ => false
 
 /-- AGORA-1075: such a right-hand side's context after is the context

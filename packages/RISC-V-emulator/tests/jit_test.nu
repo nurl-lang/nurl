@@ -261,7 +261,8 @@ $ `fuzz_flow.nu`
     ~ < seed + first n {
         : Gen g ( gen_new + * seed 7046029254386353131 1 ( placed seed ) )
         ( vec_put [i] . g busy 1 & seed 1 )
-        ( flow g 250 )
+        : b loops == % seed 4 1
+        ? loops { ( tight g ) ( tight g ) ( emit g ( encode OP_ECALL 0 0 0 0 ) ) } { ( flow g 250 ) }
         : i size ( vec_len [u] . g code )
         : Machine a ( quick 38 4096 )
         : Machine c ( machine_new 38 4096 )
@@ -271,7 +272,7 @@ $ `fuzz_flow.nu`
         ~ & < round 300 same {
             : ~ i r 1
             ~ < r 32 {
-                : i x ( value g )
+                : i x ? loops ( plausible g ) ( value g )
                 ( reg_set a r x ) ( reg_set c r x )
                 : i y ? == ( below g 2 ) 0 ( fp_value g ) | BOXED & 4294967295 ( fp_value g )
                 ( freg_set a r y ) ( freg_set c r y )
@@ -286,10 +287,6 @@ $ `fuzz_flow.nu`
         ? ! same { ( check t ( nurl_str_cat4 `program ` ( nurl_str_int seed ) ` entered anywhere, round ` ( nurl_str_int round ) ) F ) } { ( check t `entered anywhere` T ) }
         = seed + seed 1
     }
-}
-
-@ setting s name i usual → i {
-    ^ ?? ( env_get name ) { T x → ?? ( string_to_int x ) { T k → k F _ → usual } F _ → usual }
 }
 
 @ program_in Machine m Gen g → v {
@@ -421,6 +418,103 @@ $ `fuzz_flow.nu`
     : Machine a ( with_code ( quick 24 64 ) p ( RX ) )
     : Machine c ( with_code ( machine_new 24 64 ) p ( RX ) )
     ( both_from p 0 a c t `a base and an index` )
+}
+
+// A loop with more registers to hold than there are gives one of them rcx.
+// Behind the loop, where rcx is nobody's again, each has to be whole still:
+// stored with the sign that a word has and the loop had no use for.
+@ test_left_in_rcx Tally t → v {
+    : ( Vec i ) p ( vec4 ( encode OP_ADDI 31 0 0 3 ) 0 0 0 )
+    ( vec_truncate [i] p 1 )
+    : ~ i r 10
+    ~ < r 30 { ( vec_push [i] p ( encode OP_ADDIW r r 0 r ) ) = r + r 1 }
+    ( vec_push [i] p ( encode OP_ADDI 31 31 0 -1 ) )
+    ( vec_push [i] p ( encode OP_BNE 0 31 0 -84 ) )
+    // a base that is known, or its way in would be through rcx
+    ( vec_push [i] p ( encode OP_LUI 30 0 0 DATA ) )
+    = r 10
+    ~ < r 30 { ( vec_push [i] p ( encode OP_SD 0 30 r * 8 r ) ) = r + r 1 }
+    ( vec_push [i] p ( encode OP_ECALL 0 0 0 0 ) )
+    // the same with a loop of as many registers as fit, and one more, and …
+    : ~ i n 9
+    ~ < n 21 {
+        : ( Vec i ) q ( vec_clone [i] p )
+        : ~ i k n
+        ~ < k 20 { ( vec_put [i] q + 1 k ( encode OP_ADDI 0 0 0 0 ) ) = k + k 1 }
+        : Machine a ( with_code ( quick 24 64 ) q ( RX ) )
+        : Machine c ( with_code ( machine_new 24 64 ) q ( RX ) )
+        = r 1
+        ~ < r 30 { ( reg_set a r 2147483640 ) ( reg_set c r 2147483640 ) = r + r 1 }
+        ( both_from q 0 a c t `behind a loop that held them` )
+        = r 10
+        ~ < r 30 { ( eq t `a word behind a loop` ( load_word a + DATA * 8 r ) ( load_word c + DATA * 8 r ) ) = r + r 1 }
+        = n + n 1
+    }
+}
+
+// Carries and borrows, which the host makes on the way: with values that go over
+// and values that do not, each as a program of its own.
+@ test_carries Tally t → v {
+    : ( Vec ( Vec i ) ) all ( vec_new [( Vec i )] )
+    : i add ( encode OP_ADD 10 10 12 0 )
+    : i less ( encode OP_SLTU 14 10 12 0 )
+    : i up ( encode OP_ADD 11 11 14 0 )
+    : i gone ( encode OP_ADDI 14 0 0 9 )
+    : i far ( encode OP_LD 15 0 0 0 )
+    ( vec_push [( Vec i )] all ( vec4 add less up gone ) )
+    // the carry itself is asked for, by an instruction or by a fault
+    ( vec_push [( Vec i )] all ( vec4 add less up ( encode OP_XOR 15 14 11 0 ) ) )
+    ( vec_push [( Vec i )] all ( vec4 add less up far ) )
+    ( vec_push [( Vec i )] all ( vec4 add less far up ) )
+    // the carry is the sum, or the sum's other part comes first
+    ( vec_push [( Vec i )] all ( vec4 add less ( encode OP_ADD 14 14 11 0 ) far ) )
+    ( vec_push [( Vec i )] all ( vec4 add less ( encode OP_ADD 11 11 13 0 ) up ) )
+    // nobody adds the carry: its register is written anew
+    ( vec_push [( Vec i )] all ( vec4 add less ( encode OP_ADD 14 11 13 0 ) up ) )
+    ( vec_push [( Vec i )] all ( vec4 add less ( encode OP_SUB 11 14 13 0 ) gone ) )
+    // not the sum's carry: other operands, or what was added has changed
+    ( vec_push [( Vec i )] all ( vec4 add ( encode OP_SLTU 14 10 13 0 ) up gone ) )
+    ( vec_push [( Vec i )] all ( vec4 add ( encode OP_ADDI 12 12 0 1 ) less up ) )
+    ( vec_push [( Vec i )] all ( vec4 ( encode OP_ADD 10 10 10 0 ) ( encode OP_SLTU 14 10 10 0 ) up gone ) )
+    ( vec_push [( Vec i )] all ( vec4 ( encode OP_ADDW 10 10 12 0 ) less up gone ) )
+    ( vec_push [( Vec i )] all ( vec4 add ( encode OP_SLT 14 10 12 0 ) up gone ) )
+    // An addition of zero is no code, and the host's flags are those of the
+    // subtraction before it.
+    ( vec_push [( Vec i )] all ( vec5 ( encode OP_SUB 13 13 12 0 ) ( encode OP_ADD 10 11 5 0 ) ( encode OP_SLTU 14 10 11 0 ) ( encode OP_ADD 16 16 14 0 ) gone ) )
+    // a borrow, and the carry of a constant
+    ( vec_push [( Vec i )] all ( vec5 less ( encode OP_SUB 10 10 12 0 ) ( encode OP_SUB 11 11 14 0 ) gone gone ) )
+    ( vec_push [( Vec i )] all ( vec5 ( encode OP_ADDI 10 10 0 -1 ) ( encode OP_SLTU 14 10 13 0 ) ( encode OP_ADDI 13 10 0 7 ) ( encode OP_SLTU 14 13 10 0 ) up ) )
+    : [i values [i | 0 1 -1 -9223372036854775808 9223372036854775807 4294967295]
+    ~ body all {
+        : ( Vec i ) p ( vec_new [i] )
+        ( vec_push [i] p ( encode OP_ADDI 5 0 0 0 ) )
+        ( vec_extend [i] p body )
+        ( vec_push [i] p ( encode OP_ECALL 0 0 0 0 ) )
+        : Machine a ( with_code ( quick 24 64 ) p ( RX ) )
+        : Machine c ( with_code ( machine_new 24 64 ) p ( RX ) )
+        ~ x values {
+            ~ y values {
+                ( operands a x y )
+                ( operands c x y )
+                ( both_from p 0 a c t `a carry` )
+            }
+        }
+    }
+}
+
+@ operands Machine m i x i y → v {
+    ( reg_set m 10 x )
+    ( reg_set m 11 y )
+    ( reg_set m 12 y )
+    ( reg_set m 13 x )
+    ( reg_set m 14 77 )
+    ( reg_set m 16 5 )
+}
+
+@ vec5 i a i b0 i c i d i e → ( Vec i ) {
+    : ( Vec i ) v ( vec4 a b0 c d )
+    ( vec_push [i] v e )
+    ^ v
 }
 
 // A sum's NaN waits for its bits until somebody asks. A loop that has such a
@@ -615,6 +709,8 @@ $ `fuzz_flow.nu`
     ( test_any_entry t )
     ( test_inner_entry t )
     ( test_index_pressure t )
+    ( test_carries t )
+    ( test_left_in_rcx t )
     ( test_foreign_nan t )
     ( test_dead_but_seen t )
     ( test_refused_at_the_end t )

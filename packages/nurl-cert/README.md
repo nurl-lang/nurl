@@ -104,13 +104,15 @@ Today the translation covers integers, `Vec`, strings, options, structs,
 closures, channels and threads in part (every certify program; the kernel
 builds each one's term, `Elab.lean`). Globals are not covered yet.
 
-Needs:
-- `nurlc`;
-- `lean` on `PATH` (elan's: run inside `formal/`, it picks `formal/`'s
-  toolchain), or `--lean PATH` / `$LEAN`;
-- `formal/` built (`cd formal && lake build C.Cert C.Cert3 C.Elab C.Complete C.Complete3 C.Caps C.Caps3`).
+The toolchain's release archives carry `nurl-cert`, with `formal/`'s
+sources: `install.sh`, `install.ps1` and `nurl upgrade` put it beside
+`nurlc`, and `nurl --certify prog.nu` and `nurl verify prog.cert` run it.
 
-`verify` needs only Lean.
+Lean 4 is the one thing to install yourself: [elan](https://github.com/leanprover/elan)
+gets the version `formal/lean-toolchain` names. Without elan, put that
+version's `lean` and `lake` on `PATH`, or give `--lean PATH` / `$LEAN`. The
+first run builds the parts of `formal/` it uses, which takes minutes; later
+runs find them built.
 
-On Windows, both run from any shell (cmd, PowerShell or Git Bash), with
-Lean's Windows release on `PATH` and `formal/` built by it.
+`certify` also needs `nurlc`; `verify` needs only Lean. On Windows, both run
+from any shell (cmd, PowerShell or Git Bash).

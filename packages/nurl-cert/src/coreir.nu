@@ -721,6 +721,8 @@ $ `stdlib/std/hashmap.nu`
 // no run, __callee_lent), the copy is never made, and nurlc's own
 // peephole drops it: a `use` too. (Raw text's `nurl_strdup` at a return
 // is a copy made on every run, __nurl_ownstr: not this.)
+// (AGORA-1644) `__nurl_ret_copy_v` is that same copy, of a type that may
+// hold views (gen_ret, `__ty_holds_view`).
 // (tolean.nu's __copyif_use; C.Elab's copyifDead.)
 @ core_copyif_dead CoreIR ir CoreFn fn i k → b {
     // (most lines are not one: their word count, then the callee's length,
@@ -728,7 +730,7 @@ $ `stdlib/std/hashmap.nu`
     : i a ( vec_at [i] . fn wstart k )
     ? | < k 1 != - ( vec_at [i] . fn wstart + k 1 ) a 6 { ^ F } {}
     : s cw ( string_data ( vec_at [String] . fn words + a 3 ) )
-    : b dup & == ( nurl_str_len cw ) 11 != 0 ( nurl_str_eq cw `nurl_strdup` )
+    : b dup | & == ( nurl_str_len cw ) 11 != 0 ( nurl_str_eq cw `nurl_strdup` ) & == ( nurl_str_len cw ) 17 != 0 ( nurl_str_eq cw `__nurl_ret_copy_v` )
     ? & ! dup | != ( nurl_str_len cw ) 17 == 0 ( nurl_str_eq cw `__nurl_ret_copyif` ) { ^ F } {}
     ? | | == 0 ( nurl_str_eq ( core_word fn k 0 ) `let` ) == 0 ( nurl_str_eq ( core_word fn k 2 ) `call` ) == 0 ( nurl_str_eq ( core_word fn k 4 ) `1` ) { ^ F } {}
     : i q - k 1

@@ -85,7 +85,7 @@ $ `stdlib/std/bytes.nu`
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
 $ `stdlib/ext/http.nu`
-$ `stdlib/ext/http_span.nu`
+$ `stdlib/ext/http_watch.nu`
 $ `stdlib/ext/json.nu`
 $ `stdlib/std/simd.nu`
 
@@ -594,7 +594,7 @@ raw @ _header_name_eq_ci_n String name s raw i lb → b {
     }
 
     ( bytes_extend_str head `Transfer-Encoding: chunked\r\n\r\n` )
-    ( http_server_answers status )
+    ( http_answers status )
     : !v NetErr wr ( tcp_write_all c head )
     ^ wr
 }

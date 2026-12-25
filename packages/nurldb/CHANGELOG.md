@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.4.0] — 2026-12-24
+
+Requires NURL 0.105.0. A database is marked version 3 when it is opened, and
+an earlier nurldb then refuses it: the log may hold records it does not know.
+Nothing needs converting.
+
+### Added
+
+- **Dead row versions are taken out** (AGORA-1425). Every `UPDATE` and
+  `DELETE` left the old version and its index entries behind for good, and each
+  statement that looked up the key read all of them: updating one row n times
+  read n² / 2 versions, and the file only grew. A statement that changes a
+  table now takes out the versions that no snapshot sees any more when it
+  meets them; a full page is cleared of them before the table grows, and the
+  table's other pages are looked at in turn as it does. The room goes to the
+  next rows. 4 000 updates of a row by its key: 32 038 million instructions
+  before, 527 million now, in a data file of 57 KB instead of 442 KB.
+
+- **A table is found by hash, and opening a database reads its catalog once**
+  (AGORA-1426). A statement compared its table's name with every table's, and
+  opening went through all columns for each column of each table. A database of
+  1 600 tables with eight columns: 3 327 million instructions to open before,
+  292 million now.
+
+### Fixed
+
+- **A row written while `CREATE INDEX` ran could be missing from the index.**
+  An `INSERT` or `UPDATE` that waited for the index to be built went on with the
+  table's description from before. It now reads the description once it holds
+  the table's lock, and `CREATE INDEX` puts the index in the catalog before it
+  lets the lock go.
+- **Waiting in line for a lock was taken for a deadlock.** With one transaction
+  holding a row and several more waiting for it, a waiter could be refused
+  though nobody waited for it.
+
+### Changed
+
+- **The lock manager keeps a queue per resource** (AGORA-1425) and, per
+  transaction, the list of what it asked for. It was one list of every lock,
+  read about four times for each new one: a transaction that inserts n rows
+  into a table with a unique index did n² work, with all other sessions
+  waiting.
+- **The server searches a line for its end once**, however many pieces it
+  arrives in.
+- `tbl_insert` and `tbl_update` take a closure that is called with a full page's
+  number.
+
 ## [0.3.2] — 2026-12-02
 
 ### Changed

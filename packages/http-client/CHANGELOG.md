@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.12] — 2026-12-24
+
+Requires NURL 0.106.0 (`stdlib/ext/http_watch.nu`).
+
+### Security
+
+- **A header whose name or value holds a line break is refused** (AGORA-1761), with `HcOther`, over every protocol. Over HTTP/1.1 what stood after the line break was sent as a header of its own, so a value from outside could add headers to a request.
+
+### Changed
+
+- **A program without telemetry compiles none of it** (AGORA-1761). The client tells of its requests by `stdlib/ext/http_watch.nu`; what makes spans of them is there when `packages/otel` starts, or `( http_telemetry_on )` is called. A request takes the current trace along from then on, not before.
+
 ## [0.3.11] — 2026-12-24
 
 Requires NURL 0.106.0 (`stdlib/ext/http_span.nu`).

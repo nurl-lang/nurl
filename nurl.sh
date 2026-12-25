@@ -147,7 +147,7 @@ nurl_cert_bin() {
     done
     command -v nurl-cert 2>/dev/null && return 0
     echo "ERROR: nurl-cert not found (\$NURL_CERT, next to nurl.sh, or on PATH)." >&2
-    echo "       Build it: cd packages/nurl-cert && ../../nurl.sh src/main.nu ../../build/nurl-cert" >&2
+    echo "       In a source checkout, build it: ./tools/nurl-cert/build.sh" >&2
     return 1
 }
 

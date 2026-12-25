@@ -1,8 +1,9 @@
 # riscv-emulator: a RISC-V emulator in pure NURL
 
 A library that makes RV64 machines and runs them, and a command that runs
-static RV64 Linux programs. On x86-64 it translates to machine code; the
-interpreter behind it runs anywhere. No C, no assembler, no external runtime.
+static RV64 Linux programs, and kernels on a whole machine. On x86-64 it
+translates to machine code; the interpreter behind it runs anywhere. No C, no
+assembler, no external runtime.
 
 ```
 nurlpkg install riscv-emulator
@@ -14,6 +15,7 @@ riscv-emulator --dir data ./program data/in.json
 riscv-emulator --deterministic ./program
 riscv-emulator --interpret ./program    # translate nothing
 riscv-emulator --stats ./program        # say what was translated
+riscv-emulator -M virt -nographic -kernel vmlinux   # a whole machine
 ```
 
 The program reads the standard input the command was started with. It sees no
@@ -56,6 +58,10 @@ wrong.
 - One thread. `clone` is missing, and no handler of a signal is ever run. A
   fault ends the program, and so does a signal that it sends itself, unless it
   ignores that signal or Linux would do nothing about it, as with SIGCHLD.
+- A whole machine, laid out as QEMU's "virt" board, for kernels and
+  firmware: machine, supervisor and user mode, Sv39, interrupts, a serial
+  port, virtio entropy and network. [docs/MACHINE.md](docs/MACHINE.md) says
+  exactly what it has. One hart.
 
 An instruction outside this list raises the illegal-instruction exception.
 
@@ -99,35 +105,35 @@ few hundredths of a second natively, where translating counts for something;
 
 | | short | QEMU 8.2.2 | long | QEMU 8.2.2 |
 | --- | ---: | ---: | ---: | ---: |
-| **geometric mean** | **1.61** | 2.86 | **1.49** | 2.66 |
-| lcg | 1.08 | 1.13 | 1.01 | 1.01 |
-| packet_classifier | 1.78 | 2.68 | 1.67 | 2.67 |
-| ring_write | 0.99 | 1.26 | 0.91 | 1.11 |
-| histogram_bins | 1.14 | 1.56 | 1.03 | 1.34 |
-| prefix_scan | 1.22 | 1.34 | 1.08 | 1.03 |
-| binary_search | 1.45 | 2.41 | 1.34 | 2.26 |
-| sort_window | 1.61 | 2.73 | 1.36 | 2.11 |
-| bloom_filter | 1.27 | 1.83 | 1.10 | 1.32 |
-| hash_join | 2.10 | 3.82 | 2.03 | 3.62 |
-| sieve | 1.21 | 1.82 | 1.18 | 1.78 |
-| fib | 2.36 | 12.97 | 2.86 | 15.97 |
-| collatz | 1.64 | 2.86 | 1.36 | 2.47 |
-| matmul | 1.11 | 2.26 | 1.01 | 2.07 |
-| json_parse | 2.86 | 6.48 | 2.26 | 6.72 |
-| nbody | 1.70 | 18.52 | 1.60 | 18.98 |
-| safe_record_array | 1.41 | 1.78 | 1.40 | 1.70 |
-| payload_state_machine | 1.51 | 1.72 | 1.47 | 1.66 |
-| captured_closure_queue | 1.59 | 3.46 | 1.55 | 3.41 |
-| dynamic_method_mix | 1.71 | 4.60 | 1.68 | 4.55 |
-| csv_table_pipeline | 1.98 | 2.47 | 1.68 | 2.31 |
-| chacha20 | 1.84 | 2.10 | 1.71 | 1.90 |
-| poly1305 | 2.20 | 5.96 | 2.06 | 5.88 |
-| blake2b | 1.49 | 2.55 | 1.42 | 2.38 |
-| sha512 | 1.67 | 2.58 | 1.62 | 2.45 |
-| x25519 | 2.84 | 3.81 | 2.39 | 3.60 |
+| **geometric mean** | **1.54** | 2.82 | **1.41** | 2.64 |
+| lcg | 1.05 | 1.14 | 1.03 | 1.04 |
+| packet_classifier | 1.78 | 2.59 | 1.71 | 2.59 |
+| ring_write | 1.03 | 1.29 | 0.91 | 1.07 |
+| histogram_bins | 1.10 | 1.46 | 0.99 | 1.30 |
+| prefix_scan | 1.20 | 1.30 | 1.06 | 1.09 |
+| binary_search | 1.33 | 2.40 | 1.28 | 2.16 |
+| sort_window | 1.41 | 2.51 | 1.21 | 2.14 |
+| bloom_filter | 1.29 | 1.66 | 1.07 | 1.26 |
+| hash_join | 1.91 | 3.70 | 1.79 | 3.60 |
+| sieve | 1.18 | 1.83 | 1.19 | 1.67 |
+| fib | 1.77 | 13.20 | 1.93 | 15.41 |
+| collatz | 1.63 | 2.82 | 1.41 | 2.52 |
+| matmul | 1.10 | 2.16 | 0.90 | 2.12 |
+| json_parse | 3.21 | 7.40 | 2.21 | 7.06 |
+| nbody | 1.61 | 17.78 | 1.44 | 18.17 |
+| safe_record_array | 1.36 | 1.72 | 1.35 | 1.70 |
+| payload_state_machine | 1.57 | 1.69 | 1.41 | 1.62 |
+| captured_closure_queue | 1.52 | 3.31 | 1.57 | 3.55 |
+| dynamic_method_mix | 1.58 | 4.47 | 1.67 | 4.60 |
+| csv_table_pipeline | 1.82 | 2.57 | 1.57 | 2.25 |
+| chacha20 | 1.74 | 2.07 | 1.69 | 1.91 |
+| poly1305 | 2.05 | 6.12 | 1.93 | 5.79 |
+| blake2b | 1.50 | 2.53 | 1.37 | 2.34 |
+| sha512 | 1.55 | 2.58 | 1.40 | 2.47 |
+| x25519 | 2.76 | 3.74 | 2.27 | 3.52 |
 
-QEMU's translator is level with it where all wait for one chain of products
-(prefix_scan) and slower elsewhere. With `--interpret` they take 16.1
+QEMU's translator takes longer for each of them, if little where all wait for
+one chain of products (prefix_scan). With `--interpret` they take 16.1
 times the native time (short runs, at worst 40.9, poly1305), 0.64 times what
 they take Spike and 1.72 times what they take libriscv's interpreter.
 
@@ -169,6 +175,8 @@ tests/run.sh             # all but riscv-tests; skips what zig or QEMU is missin
 NURL_SAN=1 tests/run.sh  # under AddressSanitizer and UBSan, with less to do
 tests/riscv_tests.sh EMULATOR CHECKOUT   # riscv-tests' user-level suites
 tests/calls.sh COMMAND...                # what odd system calls answer
+tests/riscv_tests_bare.sh RUNNER CHECKOUT   # those and the privileged ones, on a machine
+tests/act.sh CHECKOUT RUNNER             # the official architecture tests
 tests/gate/gate.py EMULATOR              # host instructions per guest instruction
 ```
 
@@ -178,13 +186,20 @@ random programs made from the instruction table. Generated code runs beside
 the interpreter in lockstep, over random programs with functions, loops,
 faults and code that rewrites itself, and is entered at any instruction with
 anything in the registers. Every rule by which the translator leaves out the
-check of an address is held against the values that try it hardest. What `qemu-riscv64` prints
-for the programs and for 200 random ones is recorded; where it is installed,
-new random programs are compared as well.
+check of an address is held against the values that try it hardest. What
+`qemu-riscv64` prints for the programs and for 200 random ones is recorded;
+where it is installed, new random programs are compared as well.
 
 What 28000 system calls with right and wrong arguments answer is recorded
 from a Linux kernel on x86-64: the same program, `tests/calls.c`, runs there
 and on the emulator.
+
+The whole machine is tested the same way: random programs change page
+tables, modes, SUM and MXR, trap and rewrite themselves, on both engines in
+lockstep with memory and control registers compared, and against
+`qemu-system-riscv64`. There, too, random programs are entered at any
+instruction with anything in the registers. The devices are driven with broken
+queues, bent frames and any value in any register.
 
 Under the sanitizers there is no generated code, for they and the guard areas
 want the same addresses: the interpreter runs everything, and the translator

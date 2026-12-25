@@ -15,14 +15,10 @@ $ `stdlib/core/vec.nu`
 
 // ── lengths ────────────────────────────────────────────────────────
 
+// Seven bits a byte: `bits` / 7, rounded up, for the 64 that there can be.
 inline @ _wire_varint_len i x → i {
-    : ~ i n 1
-    : ~ u64 r >> # u64 x 7
-    ~ != # i r 0 {
-        = n + n 1
-        = r >> r 7
-    }
-    ^ n
+    : i bits - 64 ( nurl_clz | x 1 )
+    ^ >> + * bits 9 64 6
 }
 
 // A length-delimited field of `n` bytes, tag and length included.

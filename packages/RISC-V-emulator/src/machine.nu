@@ -6,15 +6,18 @@
 $ `raw.nu`
 $ `layout.nu`
 $ `jit/store.nu`
+$ `board.nu`
 
 : Machine {
     Hart hart  // the hart block (layout.nu)
-    Win win  // the guest's memory
+    Bus bus  // the guest's memory
     Cells pages  // one word per page of it (PG_*)
     Cells code  // the decoded code (code.nu)
     Cells ctl  // the words below
     Cells rooms  // what is free among the pages (room.nu)
     ( Vec Jit ) jit  // the generated code; empty without any
+    ( Vec Device ) devices  // a system machine's; none in user mode
+    Cells plic  // its interrupt controller (plic.nu)
 }
 
 // ── the control words ───────────────────────────────────────────
@@ -31,6 +34,13 @@ $ `jit/store.nu`
 : i M_CODE_GEN 5
 // 1 while the host's page permissions follow the guest's
 : i M_HOST_PROT 6
+// 1 for a system machine (system.nu): its memory is the window, at the
+// physical address the bus says
+: i M_SYSTEM 7
+// 1 when the clock is the host's
+: i M_HOST_CLOCK 8
+// 1 when the emulator answers the supervisor's calls to firmware (sbi.nu)
+: i M_SBI 9
 
 : i CTL_LOG2 6
 

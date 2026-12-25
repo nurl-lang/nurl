@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.36.12] — 2026-12-24
+
+### Performance
+
+- **Putting a point into a model's feature order takes time in proportion to its
+  features** (AGORA-1426), where each feature searched the point's names from the
+  start: a column of 500 categories took 125 000 comparisons a row.
+
 ## [0.36.11] — 2026-12-19
 
 Requires NURL 0.91.0, through the `gpu` 0.19 dependency (`nurl-version` said 0.73.0; 0.36.7 already needed 0.86.0).

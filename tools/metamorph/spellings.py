@@ -1566,7 +1566,8 @@ CLASSES = [
                "handed a copy, h228: see the controls.)",
         "expect": REJECT_DEFAULT,
         "expect_msg": ["lends what it hands back", "out of a field", "cannot be copied, so it would be released twice",
-                       "would have to be copied here", "would copy a"],
+                       "would have to be copied here", "would copy a",
+                       "takes a borrowed value that cannot be copied"],
         "spellings": {
             "lent-into-literal": prog(
                 "    : ( Vec Res ) v ( vec_new [Res] )\n"
@@ -1598,8 +1599,9 @@ CLASSES = [
                 extra=RES_TYPE + ": | Shape { Has Res Bare }\n@ eat sink Res r → v { }\n"),
             "enum-payload-out": prog(
                 "    : Shape s @ Shape { Has @ Res { ( vec_new [i] ) } }\n"
-                "    : Res q ?? s { Has r → { r } Bare → { @ Res { ( vec_new [i] ) } } }",
-                extra=RES_TYPE + ": | Shape { Has Res Bare }\n"),
+                "    : Res q ?? s { Has r → { r } Bare → { @ Res { ( vec_new [i] ) } } }\n"
+                "    ( eat q )",
+                extra=RES_TYPE + ": | Shape { Has Res Bare }\n@ eat sink Res r → v { }\n"),
             "generic-copy-uncopyable": prog(
                 "    : ( Box Res ) b ( box_new [Res] @ Res { ( vec_new [i] ) } )\n"
                 "    : ( Box Res ) c ( box_clone [Res] b )",
@@ -1631,6 +1633,13 @@ CLASSES = [
                 "    : ( @ Res ) mk \\ → Res { @ Res { ( vec_new [i] ) } }\n"
                 "    : Res a ( mk )\n"
                 "    : Res b ( mk )", extra=RES_TYPE),
+            # A payload its enum keeps, or a value made here, under one name:
+            # read, it is lent on the first run and its own on the other.
+            "enum-payload-or-own-read": prog(
+                "    : Shape s @ Shape { Has @ Res { ( vec_new [i] ) } }\n"
+                "    : Res q ?? s { Has r → { r } Bare → { @ Res { ( vec_new [i] ) } } }\n"
+                "    : i n ( vec_len [i] . q buf )",
+                extra=RES_TYPE + ": | Shape { Has Res Bare }\n"),
             "closure-view-of-argument": prog(
                 "    : ( Vec i ) w ( vec_new [i] )\n"
                 "    ( vec_push [i] w 7 )\n"

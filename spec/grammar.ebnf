@@ -792,7 +792,7 @@ cast_expr = '#' type expr [ INT ] ;
                  F   → 0                               — BOOL pattern on ?T *)
 match_expr    = '??' expr '{' match_arm* '}' ;
 match_arm     = pattern match_payload* guard? '→' expr ;
-pattern       = ( IDENT | BOOL | '_' )
+pattern       = ( IDENT | BOOL | INT | '_' )   (* INT: an integer scrutinee *)
               | IDENT ( '|' IDENT )+ ;   (* or-pattern: tag-only variants,
                                             no payload / literal / guard *)
 match_payload = IDENT | INT ;
