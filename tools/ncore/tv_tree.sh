@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tv_tree.sh: the drop validation (`nurl-cert tv --journal`, tv.sh) over every
 # program of the tree nurlc accepts - the hole probes, the compiler's tests,
-# the certify corpus, examples/ - each mismatch named (AGORA-1637). There is
+# the certify corpus, examples/, packages/ - each mismatch named (AGORA-1637). There is
 # none: `certify` stops with "LLVM drop validation failed" at one, so a
 # mismatch is either a wrong drop insertion in nurlc or a right one the
 # validator must read, or say it does not (`unsupported`).
@@ -23,7 +23,7 @@ one() {
   esac
 }
 export -f one
-if [ $# -gt 0 ]; then printf '%s\n' "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu; fi \
+if [ $# -gt 0 ]; then printf '%s\n' "$@"; else ls tools/fuzz/holes/*.nu compiler/tests/*.nu tools/ncore/certify/*.nu examples/*.nu packages/*/src/main.nu; fi \
   | xargs -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$1"' _ {} > "$TMP/out"
 grep -v '^ok$' "$TMP/out" | sort
 n=$(grep -c '^ok$' "$TMP/out"); bad=$(grep -c '^BAD ' "$TMP/out"); none=$(grep -c '^NONE ' "$TMP/out")

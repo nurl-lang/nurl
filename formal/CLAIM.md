@@ -165,8 +165,9 @@ The claim says nothing about a program that uses one of these forms
   its own value back (`= o ( f … o … )`), are outside;
 - a hand-over out of an `inout` parameter of a `Vec` of views or of a
   library handle;
-- a run-once closure other than one of one capture read once in its body's
-  first statement;
+- a run-once closure that gives none of its captures away in its body's
+  first statement, one with another capture by name, or one handed to a
+  function;
 - a value that views its own storage, moved into a struct field, a literal
   or a container with its views read at the new place (a self-viewing
   literal moved further than an `Arc`; a popped element's view of its own

@@ -805,8 +805,8 @@ structure CloTab where
       translator first meets them (`spawned`): wrapper `j` runs code `j`. -/
   spawned : List W
   /-- (AGORA-1054) The run-once closures' codes, by name (`takec`,
-      `takeCodeB`): each takes its environment, an option of its one
-      capture, `inout .replace`. -/
+      `takeCodeB`): each takes its environment `inout .replace`, in which a
+      capture it takes over is an option. -/
   tk : List W := []
   /-- (AGORA-1054) Each closure code's type (its first literal's binding's,
       `__clo_unions`), and per type the union over its codes of what they
@@ -5304,6 +5304,25 @@ def envOwnCopy (c : Ctx) (k : Nat) : M (Nat × List (Nat × Rhs × Stmt)) :=
     | _ => M.fail
   else pure (c.var k, [])
 
+/-- (AGORA-1840) In a closure's code, a capture `k` it does not take over
+    (`CORE_VF_TAKEN`) handed to a function that takes its parameter over with
+    no word `sink`, which nurlc knows only at the module's end: handed a copy,
+    and the environment keeps its own (`__handed_copy`). Of a handle a copy is
+    a new share. The copy's variable, and the bindings that make it. -/
+def handedCopy (c : Ctx) (k : Nat) : M (Nat × List (Nat × Rhs × Stmt) × List (Nat × Rhs)) :=
+  match c.ty k with
+  | some (.cell _) => do let dv ← M.fresh; pure (dv, [], [(dv, .cellClone (c.var k))])
+  | some (.lk _) => do let dv ← M.fresh; pure (dv, [], [(dv, .lockClone (c.var k))])
+  | some (.arc _) => do let dv ← M.fresh; pure (dv, [], [(dv, .arcClone (c.var k))])
+  | some (.vec el) =>
+    let w := wordOf (tyD c.rvars k kEmpty)
+    if startsW (tyD c.rvars k kEmpty) vecTyB || w == stringTyB then do
+      let cc ← M.fresh
+      let lp ← copyLoop cc (c.var k) el
+      pure (cc, [(cc, .new el, lp)], [])
+    else M.fail
+  | _ => M.fail
+
 /-- (AGORA-1187) A slice parameter of numbers (`{ T*, i64 }`, `[i src`) that
     `fn` takes lent (no `sink`, no `inout`, by its flags or the walk's
     summary) and only reads: its length or an element (`sliceNumLine`), or a
@@ -5397,6 +5416,12 @@ def sinkParamB (c : Ctx) (callee : CoreFn) (j : Nat) : Bool :=
     | none => 0
   bitB fl 2 || (decide (j < callee.np) && sinkP (sumOf c.tops callee.name) j && !bitB fl 1)
 
+/-- (AGORA-1840) Is variable `k`, argument `j` of a call of `callee` in a
+    closure's code, one of `handedCopy`'s? -/
+def handedCopyB (c : Ctx) (callee : CoreFn) (j k : Nat) : Bool :=
+  c.vmap.isSome && c.kind k == some 3 && !bitB ((lastVar c.rvars k).mapK (·.2.2.1) |>.getD 0) 6 &&
+    !bitB ((lastVar callee.rvars j).mapK (·.2.2.1) |>.getD 0) 2 && sinkParamB c callee j
+
 /-- A call's arguments (`__call`), each an `ArgS`: an untracked number is a
     temporary of its own, bound around the
     call; one handed to a raw-string parameter is text, a buffer of the
@@ -5463,6 +5488,9 @@ def argsS (c : Ctx) (callee : CoreFn) :
                let y ← globTemp c op
                pure (⟨y, none, none, false, none, none⟩, [], [])
              | some k => do
+               -- (AGORA-1840) a run-once closure's value: its interface hands
+               -- its environment over, which a closure parameter's does not
+               if c.tv.containsK k then M.fail
                -- (AGORA-1319) a closure of class `lent` the callee's result
                -- keeps (`lentParamB`, taken `sink`): handed a copy
                if lentParamB c.cl (sumOf c.tops callee.name) callee j then do
@@ -5471,6 +5499,9 @@ def argsS (c : Ctx) (callee : CoreFn) :
                else if envOwnSink c callee j k then do
                  let (cc, cp) ← envOwnCopy c k
                  pure (⟨cc, none, none, false, none, none⟩, cp, [])
+               else if handedCopyB c callee j k then do
+                 let (dv, cp, fp) ← handedCopy c k
+                 pure (⟨dv, none, none, false, none, none⟩, cp, fp)
                else
                  let a := argVar c callee j k
                  if vp && c.vl k == some (.vec .int) then do
@@ -7276,7 +7307,7 @@ def namedCapOf (cl : CloTab) (q : CoreFn) (k : Nat) : Option Bool := do
   -- (AGORA-1319: a closure of class `lent` is held by value, its copy)
   if cl.lentTy (tyD q.rvars k kEmpty) then return false
   let t ← capTyS (cl.sp q) (varTy cl q.rvars k)
-  pure ((match t with | .int => false | _ => true) && !bitB (baseFlags q.rvars k) 11)
+  pure ((match t with | .int => false | _ => true) && !bitB (baseFlags q.rvars k) 11 && !bitB (baseFlags q.rvars k) 6)
 
 /-- The literals of closure code `code` among a body's lines, each with the
     lines after it. -/
@@ -7559,6 +7590,23 @@ def litViews (lq : List Nat) : List ((Nat × Ty) × Nat) → M (List (Nat × Ty)
     let (vs, bs) ← litViews lq r
     pure (v' :: vs, b ++ bs)
 
+/-- Does closure code `q` take its capture `k` over (`__cap_taken`,
+    `CORE_VF_TAKEN`, 64)? -/
+def capTakenB (q : CoreFn) (k : Nat) : Bool :=
+  (lastVar q.rvars k).mapK (·.2.1) == some 3 && bitB (baseFlags q.rvars k) 6
+
+/-- (AGORA-1054) A run-once closure's captures by value, each one its code
+    `q` takes over `some` of it; the bindings that make them, in order. -/
+def litSomes (q : CoreFn) : List ((Nat × Ty) × Nat) → M (List (Nat × Ty) × List (Nat × Rhs))
+  | [] => pure ([], [])
+  | ((v, ct), k) :: r => do
+    let (v', b) ← (if capTakenB q k then do
+        let x ← M.fresh
+        pure ((x, Ty.sum .int ct), [(x, Rhs.inr .int v)])
+      else pure ((v, ct), []))
+    let (vs, bs) ← litSomes q r
+    pure (v' :: vs, b ++ bs)
+
 /-- `closure f n caps…` bound to `dest` (`__closure_lit`): the captures by
     value copied into the environment (none: a number; more: pairs), packed
     with the code `f` and the interface of `dest`'s type, the others by
@@ -7582,7 +7630,14 @@ def cloLitS (c : Ctx) (ws : List W) (dest : Nat) : M (List (Nat × Rhs) × Rhs) 
         !((namedCapOf c.cl q e.2.2).getD false && !isMovedQ c.tops c.prog q.name e.1)).mapK (·.2.2)
       if byv.length != vals0.length then M.fail
       let lq := lendCapsOf c.cl.lc q.name
-      let (vals, vpre) ← litViews lq (vals0.zip byv)
+      let (vals1, vpre0) ← litViews lq (vals0.zip byv)
+      -- (AGORA-1054) in a run-once closure's environment a capture its code
+      -- takes over is `some` of it
+      -- (A2's call that hands the environment over, `callcE`, takes no
+      -- capture by name)
+      if c.cl.tk.containsK fname && !cs.isEmpty then M.fail
+      let (vals, somes) ← if c.cl.tk.containsK fname then litSomes q (vals1.zip byv) else pure (vals1, [])
+      let vpre := vpre0 ++ somes
       -- (step 10) a spawned closure (class `send`) holds nothing by name
       if c.cl.sp q && !cs.isEmpty then M.fail
       let σ ← M.lift (sigmaOf (c.vl dest))
@@ -7591,13 +7646,7 @@ def cloLitS (c : Ctx) (ws : List W) (dest : Nat) : M (List (Nat × Rhs) × Rhs) 
           let y ← M.fresh
           pure ([(y, .expr (.lit 0))], y)
         | last :: init => pairUp (init.mapK (·.1)) last.1)
-      -- (AGORA-1054) a run-once closure's environment: `some` of its capture
-      if c.cl.tk.containsK fname then
-        if vals.length != 1 || !cs.isEmpty then M.fail
-        let yo ← M.fresh
-        pure (vpre ++ pre ++ [(yo, .inr .int y)], .pack [qi] (.sum .int (envTy (vals.mapK (·.2)))) [σ] yo cs)
-      else
-        pure (vpre ++ pre, .pack [qi] (envTy (vals.mapK (·.2))) [σ] y cs)
+      pure (vpre ++ pre, .pack [qi] (envTy (vals.mapK (·.2))) [σ] y cs)
   | _ => M.fail
 
 /-- `callind n c args…` (`__callind`): method 0 of the closure value `c`,
@@ -8504,6 +8553,64 @@ def capBinds (c : Ctx) : Nat → List Nat → M (List (Nat × Rhs))
     let r ← capBinds c x ks
     pure ((c.var k, .fst cur) :: (x, .snd cur) :: r)
 
+/-- (AGORA-1840) The parts a run-once closure's environment is taken apart
+    into (`__read_caps_once`): for all captures but the last, the part and the
+    rest after it. -/
+def envParts : Nat → M (List (Nat × Nat))
+  | 0 => pure []
+  | n + 1 => do
+    let a ← M.fresh
+    let b ← M.fresh
+    let r ← envParts n
+    pure ((a, b) :: r)
+
+/-- The captures that stay in a run-once closure's environment, read out of
+    it (`cur`), to the last one of them (`left` more to come). -/
+def stayBinds (c : Ctx) (q : CoreFn) : Nat → List Nat → M (List (Nat × Rhs))
+  | _, [] => pure []
+  | cur, k :: ks => do
+    if capTakenB q k && ks.allK (capTakenB q) then pure []
+    else match ks with
+      | [] => pure [(c.var k, takeR c k cur)]
+      | _ =>
+        let here := if capTakenB q k then [] else [(c.var k, Rhs.fst cur)]
+        if ks.allK (capTakenB q) then pure here
+        else do
+          let x ← M.fresh
+          let r ← stayBinds c q x ks
+          pure (here ++ (x, Rhs.snd cur) :: r)
+
+/-- The environment's rest put together again out of its parts, the last pair
+    first: the bindings, and the rest's variable. -/
+def restPairs : List Nat → Nat → M (List (Nat × Rhs) × Nat)
+  | [], acc => pure ([], acc)
+  | a :: as, acc => do
+    let q ← M.fresh
+    let (bs, r) ← restPairs as q
+    pure ((q, .pair a acc) :: bs, r)
+
+/-- A run-once closure's body with its captures read, more than one
+    (`__read_caps_once`): the environment taken apart (`unpair`), each capture
+    the code takes over out of its option (`take`), and the environment put
+    together again; then the others read out of it. A capture taken over is
+    declared before that (`.undef`), so the parts' scopes end before the body,
+    which may leave through an exit. -/
+def capBindsOnce (c : Ctx) (q : CoreFn) (ks : List Nat) (inner : Stmt) : M Stmt := do
+  let ps ← envParts (ks.length - 1)
+  match ps, ps.reverseK with
+  | (p0, r0) :: more, (_, lastv) :: _ =>
+    let parts := ps.mapK (·.1) ++ [lastv]
+    let binds ← stayBinds c q 0 ks
+    let (back, acc) ← restPairs (more.mapK (·.1)).reverseK lastv
+    let put := wrapPre back (.assign 0 (.pair p0 acc))
+    let tk := (ks.zip parts).filterK fun e => capTakenB q e.1
+    let takes := tk.foldrK (fun e s => .seq (.assign (c.var e.1) (.take e.2)) s) put
+    let splits := (0, p0, r0) :: ((ps.mapK (·.2)).zip more).mapK fun e => (e.1, e.2.1, e.2.2)
+    let apart := splits.foldrK (fun e s => Stmt.unpair e.1 e.2.1 e.2.2 s) takes
+    let decl ← M.lift (tk.mapM fun e => (capTyS (c.cl.sp q) (c.ty e.1)).map fun t => (c.var e.1, Rhs.undef t))
+    pure (wrapPre decl (.seq apart (wrapPre binds inner)))
+  | _, _ => M.fail
+
 /-- (AGORA-1054) Each closure code's type, its first literal's binding's
     (`let X closure CODE`, in the program's order), for a code of the
     program (`__clo_unions`). -/
@@ -8672,9 +8779,13 @@ def cloSigElab (c0 : Ctx) (fn : CoreFn) : Option CloSig := do
   let c := { c with mv := mvOf c fn.body, slo := sliceLits (sliceArgOk c.cl c.prog c.tops) c.cl fn.rvars fn.body }
   -- (step 10) a spawned closure code holds nothing by name
   if c.cl.sp fn && !named.isEmpty then none
-  let envT := envTy (← caps2.mapM fun k =>
-    if c.lv.containsK k || (statCapsOf c.cl.sc fn.name).containsK k then some (.slice .int)
-    else capTyS (c.cl.sp fn) (c.ty k))
+  -- (AGORA-1054) a run-once closure's code: its environment handed over, a
+  -- capture it takes over an option in it (`take`)
+  let tk := c.cl.tk.containsK fn.name
+  let envT := envTy (← caps2.mapM fun k => do
+    let t ← if c.lv.containsK k || (statCapsOf c.cl.sc fn.name).containsK k then some (.slice .int)
+      else capTyS (c.cl.sp fn) (c.ty k)
+    pure (if tk && capTakenB fn k then .sum .int t else t))
   -- (AGORA-1054) each parameter's mode as its type's codes' union says
   let (mk, prs) := match c.cl.cc.findK? (·.1 == fn.name) with
     | some e => cuOfB c.cl.cu (wordOf e.2)
@@ -8686,11 +8797,7 @@ def cloSigElab (c0 : Ctx) (fn : CoreFn) : Option CloSig := do
     let md ← capModeOf c.cl fn k
     let vl ← c.vl k
     pure (md, vl)
-  -- (AGORA-1054) a run-once closure's code: its environment an option of
-  -- its one capture, taken out of it (`take`)
-  let tk := c.cl.tk.containsK fn.name
-  if tk && (caps2.length != 1 || !named.isEmpty) then none
-  let env0 : PMode × Ty := if tk then (.inout .replace, .sum .int envT) else (.inp, envT)
+  let env0 : PMode × Ty := (if tk then .inout .replace else .inp, envT)
   pure ⟨c, caps2, rslot, others.length, tk, env0 :: ps ++ ns, holdsOf prs (ps.mapK (·.1)) 1⟩
 
 /-- A closure's code as A2's `Fn` (`__fn_init`, `__lean`, step 6): its
@@ -8703,16 +8810,23 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
   -- (AGORA-1187) the environment is lent (`Implements`: `.inp`): a code
   -- that changes a capture it holds in place, or gives it a new value, is
   -- not translated (`__read_caps`; it is assumed by a stub instead). A
-  -- run-once closure's capture is its own.
-  if !g.tk && g.caps2.anyK (fun k => changesB g.c.tops fn k || replacesB fn.body k) then none
+  -- capture a run-once closure takes over is its own. (AGORA-1840) Nor is one
+  -- that gives captures away, but none in its first statement.
+  if g.caps2.anyK (fun k => if capTakenB fn k then
+      !g.tk && (match capTyS (g.c.cl.sp fn) (g.c.ty k) with | some .int => false | _ => true) ||
+        (!g.tk && (changesB g.c.tops fn k || replacesB fn.body k))
+    else changesB g.c.tops fn k || replacesB fn.body k) then none
   let tail : Stmt := if fn.ret == kVoid then .assign g.rslot (.expr (.lit 0)) else .skip
   let s0 : St := ⟨g.rslot + 1 + g.nothers + 1, [], 0, [], 0⟩
   -- (AGORA-1319) a result that is an option of a number: `ret c` is `none`
   let (inner, s) ← go { g.c with resOpt := rt == .sum .int .int } (4 * fn.body.length + 4) true items tail s0
   if !s.lits.isEmpty then none
-  let (binds, s') ← if g.tk then pure (g.caps2.mapK (fun k => (g.c.var k, Rhs.take 0)), s) else capBinds g.c 0 g.caps2 s
+  let (st, s') ← if g.tk then (match g.caps2 with
+      | [k] => pure (wrapPre [(g.c.var k, Rhs.take 0)] inner, s)
+      | ks => capBindsOnce g.c fn ks inner s)
+    else (capBinds g.c 0 g.caps2 s).mapK fun r => (wrapPre r.1 inner, r.2)
   pure ({ params := g.params, resTy := rt, resOwn := own, lends := lends, rholds := freeHolds own rt lends,
-          outHolds := g.outHolds, body := .block (wrapPre binds inner), nvars := s'.next + 1 }, s'.wsig)
+          outHolds := g.outHolds, body := .block st, nvars := s'.next + 1 }, s'.wsig)
 
 /-- Is every word of `v` a parameter index below `n` (`__sum_words_below`)? -/
 def wordsBelow (v : Option (List Nat)) (n : Nat) : Bool :=
@@ -10460,18 +10574,18 @@ def markLine (l : List W) : Bool :=
   | w :: _ => w == kScope || w == kLine || w == kEnd
   | [] => false
 
-/-- A run-once closure's code (`__take_code`): a closure's code with one
-    capture (kind 3), marked taken (`CORE_VF_TAKEN`, 64), read once, in the
-    first statement past the marks. -/
+/-- A run-once closure's code (`__take_code`): a closure's code that takes a
+    capture over (kind 3, `CORE_VF_TAKEN`, 64), one such read once, in the
+    first statement past the marks (`__taken_first`): a later run stops
+    there. -/
 def takeCodeB (fn : CoreFn) : Bool :=
   startsB fn.name closureB &&
-  match fn.vars.filterK (·.2.1 == 3) with
-  | [(k, _, fl, _)] =>
-    let vw := varW k
+  let tk := fn.vars.filterK fun v => v.2.1 == 3 && bitB v.2.2.1 6
+  tk.anyK fun v =>
+    let vw := varW v.1
     let first := fn.body.findIdx? (!markLine ·)
-    bitB fl 6 && (fn.body.foldlK (fun a l => a + l.tail.count vw) 0) == 1 &&
+    (fn.body.foldlK (fun a l => a + l.tail.count vw) 0) == 1 &&
       (idxFrom 0 fn.body).allK fun e => e.2.tail.count vw == 0 || some e.1 == first
-  | _ => false
 
 /-- One pass of the `use` copies of `tv` (`__take_vals`): a line
     `let d use v<s>` with `s` in it adds `d`. -/
@@ -10704,13 +10818,13 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
       | (k, _) :: r => r.allK fun x => (lastVar e.1.rvars x.1).mapK (·.2.2.2) == (lastVar e.1.rvars k).mapK (·.2.2.2)) then none
   let spawned := spawnedOf svs []
   -- (AGORA-1054) the run-once closures' codes, and each function's values
-  -- of one (of one closure type, and none where it spawns: stricter)
+  -- of one (of one closure type: stricter)
   let tk := (prog.filterK takeCodeB).mapK (·.name)
   -- (no run-once code, the common case: no function's lines are read for it)
   let tvs := if tk.isEmpty then prog.mapK (fun _ => []) else prog.mapK fun f => takeValsOf tk f.body
   if !(prog.zip (svs.zip tvs)).allK (fun e => match e.2.2 with
       | [] => true
-      | k :: r => e.2.1.isEmpty && r.allK fun x => (lastVar e.1.rvars x).mapK (·.2.2.2) == (lastVar e.1.rvars k).mapK (·.2.2.2)) then none
+      | k :: r => r.allK fun x => (lastVar e.1.rvars x).mapK (·.2.2.2) == (lastVar e.1.rvars k).mapK (·.2.2.2)) then none
   let cc := litTys prog
   let lt := lentTysOf tops prog
   -- (AGORA-1319: a type of class `lent` is met at its `lent:` interface,

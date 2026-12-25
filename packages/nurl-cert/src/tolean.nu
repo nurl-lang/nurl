@@ -2554,7 +2554,8 @@ $ `marks.nu`
 }
 
 // named_cap: is capture `k` of closure code `q` one by name? A buffer is,
-// unless its env owns it (CORE_VF_ENVOWN, 2048: AGORA-978).
+// unless its env owns it (CORE_VF_ENVOWN, 2048: AGORA-978; or CORE_VF_TAKEN,
+// 64: the literal took it over from its binding, AGORA-1840).
 @ __named_cap TlMod m inout TlSt t i q i k → !b String {
     // (AGORA-1187: a static capture is held by value, __stat_caps)
     ? ( __stat_cap m q k ) { ^ @ !b String { T F } } {}
@@ -2564,7 +2565,7 @@ $ `marks.nu`
     // nurlc's `nurl_closure_clone`, `Rhs.dup`)
     ? ( __lent_ty m ( __vty m q k ) ) { ^ @ !b String { T F } } {}
     : b bn \ ( __by_name m t q ( __vty m q k ) )
-    ^ @ !b String { T & bn == 0 & ( __vflags m q k ) 2048 }
+    ^ @ !b String { T & bn == 0 & ( __vflags m q k ) 2112 }
 }
 
 // changes: does closure code `q` change capture `k` in place: a call of a
@@ -6874,6 +6875,35 @@ $ `marks.nu`
     ^ @ !i String { T cc }
 }
 
+// (AGORA-1840) In a closure's code, a capture it does not take over
+// (CORE_VF_TAKEN) handed to a function that takes its parameter over with no
+// word `sink`, which nurlc knows only at the module's end: handed a copy, and
+// the environment keeps its own (`__nurl_cloneif_T(i1 true, …)`). Of a handle
+// a copy is a new share. The copy's variable, or `a` where the rule does not
+// apply.
+@ __handed_copy TlMod m inout TlSt t i a i ya Pre pre → !i String {
+    : i p . t p
+    ? | | ! . t closure != ( __vkind m p ya ) 3 != 0 & ( __vflags m p ya ) 64 { ^ @ !i String { T a } } {}
+    : s yty ( __vtyd m p ya `` )
+    : String cty \ ( __lean_ty m t yty )
+    : s ct ( string_data cty )
+    : s op ? ( __sw ct `(.cell ` ) `.cellClone %` ? ( __sw ct `(.lk ` ) `.lockClone %` ? ( __sw ct `(.arc ` ) `.arcClone %` ``
+    ? != 0 ( nurl_str_len op ) {
+        : i dv ( __fresh t )
+        ( __pre_add pre dv ( string_data ( __f1 op ( string_data ( __ns a ) ) ) ) )
+        ^ @ !i String { T dv }
+    } {}
+    ? | ( __eq ct `.int` ) ! | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) {
+        ^ @ !i String { F ( __u m p ( string_data ( __f1 `a capture of type % handed to a function that takes it over, copied` yty ) ) ) }
+    } {}
+    ? ! ( __sw ct `(.vec ` ) { ^ @ !i String { F ( __u m p ( string_data ( __f1 `a capture of type % handed to a function that takes it over, copied` yty ) ) ) } } {}
+    : String cel ( __sl ct 6 -1 )
+    : i cc ( __fresh t )
+    : String clp \ ( __copy_loop m t cc a ( string_data cel ) )
+    ( __cp_add t cc ( __f1 `.new %` ( string_data cel ) ) clp )
+    ^ @ !i String { T cc }
+}
+
 // view_param: is parameter `j` of program function `q` raw text the function
 // borrows: `i8*`, neither `sink` nor `inout` (flags 4, 2), not changed
 // through its handle (its summary's drops / reallocs / mutates), not kept,
@@ -7823,6 +7853,12 @@ $ `marks.nu`
                     // of a `Vec` or a `String`; only then the function's tables)
                     : i ya ( __pint_from op 1 )
                     : s yty ( __vtyd m p ya `` )
+                    // (AGORA-1840) a run-once closure's value: its interface
+                    // hands its environment over, which a closure parameter's
+                    // does not
+                    ? ( __in ( vec_at [( Vec i )] . m takev p ) ya ) {
+                        ^ @ !String String { F ( __u m p `a run-once closure handed to a function` ) }
+                    } {}
                     // (AGORA-1319) a closure of class `lent` the callee's
                     // result keeps (`retclo`, taken `sink`): handed a copy,
                     // as nurlc's `nurl_closure_clone` makes; the caller's
@@ -7838,7 +7874,9 @@ $ `marks.nu`
                     // handed to a declared `sink` is handed a copy: the
                     // environment keeps it for the closure's next call (RULES.md
                     // §7.5's returned-closure row)
-                    ? != 0 & ( __vflags_raw m fi j ) 4 { = a \ ( __envown_copy m t a ya ) } {}
+                    ? != 0 & ( __vflags_raw m fi j ) 4 { = a \ ( __envown_copy m t a ya ) } {
+                        ? != 0 & ( __vflags m fi j ) 4 { = a \ ( __handed_copy m t a ya fpre ) } {}
+                    }
                     ? & & & == 0 & ( __vflags m fi j ) 2 == ( __vkind m p ya ) 1 != 0 & ( __vflags m p ya ) 1 | ( __sw yty `%Vec__` ) ( __eq yty `%String` ) {
                         : i root ( __mv_root m t ya )
                         ? >= root 0 { = a ( __var t root ) } {}
@@ -8176,6 +8214,23 @@ $ `marks.nu`
         ( vec_push [i] vals v )
         = j + j 1
     }
+    // AGORA-1054: in a run-once closure's environment a capture its code takes
+    // over is `some` of it
+    ? ( vec_at [b] . m takec q ) {
+        // (A2's call that hands the environment over, `callcE`, takes no
+        // capture by name)
+        ? > nn 0 { ^ @ !String String { F ( __u m p ( string_data ( __f1 `a run-once closure capturing % by name` ( string_data ( vec_at [String] named 0 ) ) ) ) ) } } {}
+        = j 0
+        ~ < j nc {
+            ? ( __cap_taken m q ( vec_at [i] ckv j ) ) {
+                : i yo ( __fresh t )
+                ( __pre_add pre yo ( string_data ( __f1 `.inr .int %` ( string_data ( __ns ( vec_at [i] vals j ) ) ) ) ) )
+                : b _v ( vec_set [i] vals j yo )
+                : b _t ( vec_set [String] tys j ( __f1 `(.sum .int %)` ( string_data ( vec_at [String] tys j ) ) ) )
+            } {}
+            = j + j 1
+        }
+    } {}
     : ~ i y 0
     ? == nc 0 {
         = y ( __fresh t )
@@ -8193,15 +8248,7 @@ $ `marks.nu`
             = y acc
         }
     }
-    : ~ String env ( __env_ty tys )
-    // AGORA-1054: a run-once closure's environment is `some` of its capture
-    ? ( vec_at [b] . m takec q ) {
-        ? | != nc 1 > nn 0 { ^ @ !String String { F ( __u m p `a run-once closure whose capture is not its environment` ) } } {}
-        : i yo ( __fresh t )
-        ( __pre_add pre yo ( string_data ( __f1 `.inr .int %` ( string_data ( __ns y ) ) ) ) )
-        = y yo
-        = env ( __f1 `(.sum .int %)` ( string_data env ) )
-    } {}
+    : String env ( __env_ty tys )
     ^ @ !String String { T ( __f5 `.pack [%] % [%] % [%]` ( string_data ( __ns q ) ) ( string_data env ) ( string_data ( __ns sigma ) )
         ( string_data ( __ns y ) ) ( string_data cs ) ) }
 }
@@ -9633,23 +9680,28 @@ $ `marks.nu`
     // (the environment is lent, `Implements`'s `inp`: a code that changes a
     // capture it holds in place, or gives it a new value, changes what it
     // takes lent, which the checker refuses, so it is not translated. A
-    // run-once closure's capture is taken out of an environment handed
-    // over, and is its own.)
-    ? ! ( vec_at [b] . m takec . t p ) {
+    // capture a run-once closure takes over comes out of an environment
+    // handed over, and is its own. AGORA-1840: nor is one that gives none away in
+    // its first statement.)
+    : b once ( vec_at [b] . m takec . t p )
+    {
         : ~ i j 0
         ~ < j n {
             : i k ( vec_at [i] caps j )
-            ? | ( __changes m . t p k ) ( __replaces m . t p k ) {
+            : b taken ( __cap_taken m . t p k )
+            : b gives & & ! once taken ! ( __eq ( string_data \ ( __cap_ty m t . t p ( __vty m . t p k ) ) ) `.int` )
+            ? | gives & ! & once taken | ( __changes m . t p k ) ( __replaces m . t p k ) {
                 : i k0 ( __vix m . t p k )
                 : s cn ( string_data . ( vec_at [CoreVar] . ( vec_at [CoreFn] . . m ir fns ( __cf m . t p ) ) vars k0 ) name )
-                ^ @ !String String { F ( __u m . t p ( string_data ( __f1 `a closure that changes % (a capture its environment holds)` cn ) ) ) }
+                ^ @ !String String { F ( __u m . t p ( string_data ( __f1 ? gives `a closure that gives away % (a capture its environment holds), none in its first statement` `a closure that changes % (a capture its environment holds)` cn ) ) ) }
             } {}
             = j + j 1
         }
-    } {}
+    }
     // AGORA-1054: a run-once closure's capture is taken out of its
     // environment (`take`, which panics where it was taken already)
-    ? & == n 1 ( vec_at [b] . m takec . t p ) {
+    ? & > n 1 once { ^ ( __read_caps_once m t caps inner ) } {}
+    ? & == n 1 once {
         ^ ( __ok ( __f2 `(.letv % (.take 0) %)` ( string_data ( __ns ( __var t ( vec_at [i] caps 0 ) ) ) ) inner ) )
     } {}
     ? == n 1 {
@@ -9673,6 +9725,86 @@ $ `marks.nu`
         = k + k 1
     }
     ^ ( __ok ( __wrap binds inner ) )
+}
+
+// (AGORA-1840) A run-once closure's captures, more than one: the environment
+// is taken apart (`unpair`), each capture the code takes over comes out of its
+// option (`take`), and the environment is put together again; then the
+// captures that stay in it are read out of it as of any closure's. A capture
+// taken over is declared before that (`.undef`), so the parts' scopes end
+// before the body, which may leave through an exit.
+@ __read_caps_once TlMod m inout TlSt t ( Vec i ) caps s inner → !String String {
+    : i n ( vec_len [i] caps )
+    : i p . t p
+    // (the parts: part j, and the rest after it)
+    : ( Vec i ) parts ( vec_new [i] )
+    : ( Vec i ) rests ( vec_new [i] )
+    : ~ i k 0
+    ~ < k - n 1 {
+        ( vec_push [i] parts ( __fresh t ) )
+        ( vec_push [i] rests ( __fresh t ) )
+        = k + k 1
+    }
+    ( vec_push [i] parts ( vec_at [i] rests - n 2 ) )
+    // (the captures that stay, read out of the environment)
+    : Pre binds ( __pre_new )
+    : ~ i last -1
+    = k 0
+    ~ < k n { ? ! ( __cap_taken m p ( vec_at [i] caps k ) ) { = last k } {} = k + k 1 }
+    : ~ i cur 0
+    = k 0
+    ~ <= k last {
+        : i c ( vec_at [i] caps k )
+        : b stays ! ( __cap_taken m p c )
+        ? == k - n 1 {
+            : String tk \ ( __take m t c cur )
+            ( __pre_add binds ( __var t c ) ( string_data tk ) )
+        } {
+            ? stays { ( __pre_add binds ( __var t c ) ( string_data ( __f1 `.fst %` ( string_data ( __ns cur ) ) ) ) ) } {}
+            ? < k last {
+                : i x ( __fresh t )
+                ( __pre_add binds x ( string_data ( __f1 `.snd %` ( string_data ( __ns cur ) ) ) ) )
+                = cur x
+            } {}
+        }
+        = k + k 1
+    }
+    // (the environment put together again, the last pair first)
+    : ~ i acc ( vec_at [i] parts - n 1 )
+    : Pre back ( __pre_new )
+    = k - n 2
+    ~ > k 0 {
+        : i q ( __fresh t )
+        ( __pre_add back q ( string_data ( __f2 `.pair % %` ( string_data ( __ns ( vec_at [i] parts k ) ) ) ( string_data ( __ns acc ) ) ) ) )
+        = acc q
+        = k - k 1
+    }
+    : ~ String out ( __wrap back ( string_data ( __f2 `(.assign 0 (.pair % %))` ( string_data ( __ns ( vec_at [i] parts 0 ) ) ) ( string_data ( __ns acc ) ) ) ) )
+    = k - n 1
+    ~ >= k 0 {
+        : i c ( vec_at [i] caps k )
+        ? ( __cap_taken m p c ) {
+            = out ( __f3 `(.seq (.assign % (.take %)) %)` ( string_data ( __ns ( __var t c ) ) ) ( string_data ( __ns ( vec_at [i] parts k ) ) ) ( string_data out ) )
+        } {}
+        = k - k 1
+    }
+    = k - n 2
+    ~ >= k 0 {
+        : i y ? == k 0 0 ( vec_at [i] rests - k 1 )
+        = out ( __f4 `(.unpair % % % %)` ( string_data ( __ns y ) ) ( string_data ( __ns ( vec_at [i] parts k ) ) ) ( string_data ( __ns ( vec_at [i] rests k ) ) ) ( string_data out ) )
+        = k - k 1
+    }
+    = out ( __f2 `(.seq % %)` ( string_data out ) ( string_data ( __wrap binds inner ) ) )
+    = k - n 1
+    ~ >= k 0 {
+        : i c ( vec_at [i] caps k )
+        ? ( __cap_taken m p c ) {
+            : String ct \ ( __cap_ty m t p ( __vty m p c ) )
+            = out ( __f3 `(.letv % (.undef %) %)` ( string_data ( __ns ( __var t c ) ) ) ( string_data ct ) ( string_data out ) )
+        } {}
+        = k - k 1
+    }
+    ^ ( __ok out )
 }
 
 // Where statement l's rvalue starts (`let v r`, `assign p r`: 2; `eval
@@ -10489,14 +10621,14 @@ $ `marks.nu`
         ~ < j nc {
             : ~ String ct \ ( __cap_ty m t p ( __vty m p ( vec_at [i] caps j ) ) )
             ? | ( __lends_cap m p ( vec_at [i] caps j ) ) ( __stat_cap m p ( vec_at [i] caps j ) ) { = ct ( string_from `(.slice .int)` ) } {}
+            // (AGORA-1054: in a run-once closure's environment, handed over
+            // `inout .replace`, a capture it takes over is an option)
+            ? & ( vec_at [b] . m takec p ) ( __cap_taken m p ( vec_at [i] caps j ) ) { = ct ( __f1 `(.sum .int %)` ( string_data ct ) ) } {}
             ( vec_push [String] ets ct )
             = j + j 1
         }
-        // (AGORA-1054: a run-once closure's environment is an option of its
-        // capture, handed over `inout .replace`)
         ? ( vec_at [b] . m takec p ) {
-            ? != ( vec_len [String] ets ) 1 { ^ @ !String String { F ( __u m p `a run-once closure whose capture is not its environment` ) } } {}
-            ( string_push_str params ( string_data ( __f1 `((.inout .replace), (.sum .int %))` ( string_data ( vec_at [String] ets 0 ) ) ) ) )
+            ( string_push_str params ( string_data ( __f1 `((.inout .replace), %)` ( string_data ( __env_ty ets ) ) ) ) )
         } {
             ( string_push_str params ( string_data ( __f1 `(.inp, %)` ( string_data ( __env_ty ets ) ) ) ) )
         }
@@ -11896,14 +12028,19 @@ $ `marks.nu`
     ^ threaded
 }
 
-// AGORA-1054: run-once closures. A closure whose code takes its one
-// capture over (CORE_VF_TAKEN, 64: the body gives it away and marks it
+// AGORA-1054: run-once closures. A closure whose code takes a capture
+// over (CORE_VF_TAKEN, 64: the body gives it away and marks it
 // taken in its environment, and a later use panics, `__clo_taken_check`)
 // is A2's package of an option, `inr` of the capture: its code takes the
 // environment `inout .replace` and the capture out of it (`take`, which
 // panics on `none`, as the mark's check does) where nurlc gives it away.
-// The first cut: that one capture, read once, in the body's first
-// statement, so taking it at the top of the body is taking it there.
+// (AGORA-1840) Of several captures, each one taken is an option of its own
+// in the environment, the others stay in it. One of those taken is read
+// once, in the body's first statement: a later run stops there, before
+// anything else of it, so taking them all at the top of the body stops where
+// the binary does. (One given away later, or on some runs only, is the
+// body's from the top on, and released with it: sooner than with the
+// environment, which nothing reads after.)
 @ __take_codes TlMod m → ( Vec b ) {
     : ( Vec b ) out ( vec_new [b] )
     : i nf ( vec_len [i] . m prog )
@@ -11918,15 +12055,21 @@ $ `marks.nu`
 @ __take_code TlMod m i p → b {
     ? ! ( __sw ( __name m p ) `__closure_` ) { ^ F } {}
     : ( Vec i ) ids ( __ids_sorted m p )
-    : ~ i cap -1
-    : ~ i ncap 0
     : ~ i j 0
     ~ < j ( vec_len [i] ids ) {
-        ? == ( __vkind m p ( vec_at [i] ids j ) ) 3 { = cap ( vec_at [i] ids j ) = ncap + ncap 1 } {}
+        : i k ( vec_at [i] ids j )
+        ? ( __cap_taken m p k ) { ? ( __taken_first m p k ) { ^ T } {} } {}
         = j + j 1
     }
-    ? | != ncap 1 == 0 & ( __vflags m p cap ) 64 { ^ F } {}
-    // (read once, in the first statement past the scopes and line marks)
+    ^ F
+}
+
+// Does closure code `p` take its capture `k` over (`CORE_VF_TAKEN`)?
+@ __cap_taken TlMod m i p i k → b { ^ & == ( __vkind m p k ) 3 != 0 & ( __vflags m p k ) 64 }
+
+// …and is `k` read once, in the first statement past the scopes and line
+// marks?
+@ __taken_first TlMod m i p i cap → b {
     : i nl ( __nl m p )
     : ~ i uses 0
     : ~ i first -1

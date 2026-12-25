@@ -1115,6 +1115,24 @@ lw a_literal_lent_back_whole_by_a_call_is_the_result "validated 1, unsupported 0
 lw a_literal_lent_back_whole_released_twice_is_caught "validated 0, unsupported 0, mismatch 1" "/@__dropif_W/p"
 lw a_literal_lent_back_whole_its_field_not_cloned_is_caught "validated 0, unsupported 0, mismatch 1" "s/@__nurl_cloneif_String(i1 true/@__nurl_cloneif_String(i1 false/"
 lw a_literal_lent_back_whole_never_released_is_not_validated "validated 0," "/@__dropif_W/d"
+# (AGORA-1867) …and a binding that moves into a call, its flag down first, and
+# is read out of its slot for a later argument: one value. Released by the
+# frame as well, its flag left up: caught. Read after the call took it: not validated
+"$NURLC" "$D/binding_moved_into_a_call_read_for_its_later_argument.nu" > "$TMP/lw.ll" || exit 1
+"$NURLC" --emit-core "$D/binding_moved_into_a_call_read_for_its_later_argument.nu" > "$TMP/lw.core" || exit 1
+vok __nurl_fn.mk "$TMP/lw.ll" --sums "$TMP/lw.core" --fn __nurl_fn.mk || { echo "FAIL: a binding read for a later argument after its move does not validate"; fail=1; }
+mv1() {  # mv1 <what> <sed on mk> [<the last line's start>]
+  sed "/^define %M @__nurl_fn.mk(/,/^}/{ $2 }" "$TMP/lw.ll" > "$TMP/lw_e.ll"
+  if cmp -s "$TMP/lw.ll" "$TMP/lw_e.ll"; then echo "FAIL: $1: the edit did not apply"; fail=1; return; fi
+  case "$("$NURL_CERT" tv "$TMP/lw_e.ll" --sums "$TMP/lw.core" --fn __nurl_fn.mk | tail -1)" in
+    "${3:-validated 0, unsupported 0, mismatch 1}"*) echo "ok: $1" ;;
+    *) echo "FAIL: $1"; fail=1 ;;
+  esac
+}
+mv1 a_binding_moved_into_a_call_released_by_its_frame_is_caught 's/@__dropif_C(i1 %[a-z0-9]*,/@__dropif_C(i1 true,/'
+mv1 a_binding_moved_into_a_call_its_flag_left_up_is_caught '/store i1 0/d'
+# (the callee keeps it, so it may still be there: no answer, never `validated`)
+mv1 a_binding_moved_into_a_call_read_after_it_is_not_validated 's/^  ret %M .*/  %zq = load %C, %C* %r3\n  %zr = call i64 @__nurl_fn.full(%C %zq)\n&/' "validated 0,"
 case "$(bash "$ROOT/tools/ncore/tv.sh" "$ROOT/compiler/tests/p256_ct_field.nu" --journal | tail -1)" in
   *"mismatch 0"*) echo "ok: p256_ct_field: no mismatch" ;;
   *) echo "FAIL: p256_ct_field: a mismatch, or no answer"; fail=1 ;;

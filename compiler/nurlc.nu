@@ -71449,7 +71449,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
             : s __dti ( nurl_sym_get syms `__deferred_ids__` )
             // (A closure's parameters are always borrowed, gen_closure_expr.)
             ? | shadowed ( mem_consumer_arg_drop_safe syms call_name arg_idx ) {
-                = owned ? == 0 ( nurl_str_len owned ) ( nurl_str_cat __dtw `` ) ( nurl_str_cat3 owned ` ` __dtw )
+                = owned ( __words_join owned ( mem_journal_deferred cg __dtw ) )
                 ( mem_view_temps_eaten __dti `1` )
             } {
                 // A callee not compiled yet, or one that may keep it: its
@@ -71458,7 +71458,7 @@ unsafe @ __pfo_bind_lends i syms s name → v {
                 : s __dtk ( nurl_cg_reg cg )
                 ( emit_sink_flag_load ( mem_argdrop_flag call_name fname arg_idx ) __dtk )
                 : s __dtg ( mem_gate_drop_words cg __dtw __dtk )
-                = owned ? == 0 ( nurl_str_len owned ) ( nurl_str_cat __dtg `` ) ( nurl_str_cat3 owned ` ` __dtg )
+                = owned ( __words_join owned ( mem_journal_deferred cg __dtg ) )
                 ( mem_view_temps_eaten __dti ( nurl_str_cat3 call_name ` ` ( nurl_str_int arg_idx ) ) )
             }
             ( nurl_sym_def syms `__deferred_temps__` `` )
@@ -73438,6 +73438,34 @@ unsafe @ __jt_reg i cg → s {
     ( nurl_print `  call void @nurl_journal_push_drop2(ptr ` ) ( nurl_print js ) ( nurl_print `, ptr ` )
     ( nurl_print jf ) ( nurl_print `, ptr ` ) ( nurl_print fnv ) ( nurl_print `)\n` )
     ^ ( nurl_str_cat `j|` js )
+}
+
+// The temporaries `words` (`h|cond|type|value`, mem_drop_arg_temps) that an
+// inner call left for this one, as its result views them (`( f ( string_data
+// ( mk ) ) )`), are the caller's while the later arguments and this callee
+// run, as an argument of its own is: the inner call's registration of each
+// ended when it returned, and a panic here left it to nobody (AGORA-1867).
+// Each is journaled for this call; the words, each after the one that ends
+// its registration.
+@ mem_journal_deferred i cg s words → s {
+    : ~ s out ``
+    : ~ s rest ( nurl_str_cat words `` )
+    ~ != 0 ( nurl_str_len rest ) {
+        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+        ? ( nurl_str_starts w `h|` ) {
+            : s tail ( nurl_str_slice w 2 - ( nurl_str_len w ) 2 )
+            : i b1 ( nurl_str_find tail `|` )
+            : s c ( nurl_str_slice tail 0 b1 )
+            : s tv ( nurl_str_slice tail + b1 1 - - ( nurl_str_len tail ) b1 1 )
+            : i b2 ( nurl_str_find tv `|` )
+            : s ty ( __unpark_ty ( nurl_str_slice tv 0 b2 ) )
+            : s v ( nurl_str_slice tv + b2 1 - - ( nurl_str_len tv ) b2 1 )
+            : s fnv ? ( __is_handle_ty ty ) ( __hjdrop_fn ty ) ? ( __owned_slice_ty ty ) ( __slice_jthunk_of ty ) ( __jthunk_of ty )
+            ? != 0 ( nurl_str_len fnv ) { = out ( __words_join out ( mem_journal_push_temp_fn cg ty v c fnv ) ) } {}
+        } {}
+        = out ( __words_join out w )
+    }
+    ^ out
 }
 
 // A temporary closure's env (an argument's: the literal, or a call's

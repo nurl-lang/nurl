@@ -41,7 +41,7 @@
 #  3d2. A spawned closure's capture given to a `sink` parameter
 #     (AGORA-1368): accepted conditionally through the run-once environment
 #     (option, `inout .replace`, `takeS`, `callcE`, a `send:take:`
-#     interface); two captures given to sinks in one closure stay refused.
+#     interface), two in one closure too; one used after that is refused.
 #  3e. N.cap (AGORA-1013): every accepted certify program proves which of
 #     its functions a run can enter (Caps.lean, Cert.n_cap), every refused
 #     one leaves it open; seeded programs get exactly the classes their
@@ -181,6 +181,7 @@ want_elab=$(printf '%s\n' cursor_over_a_vec int_recursion_early_return joins_eac
     slice_handed_back_joined_and_taken_over slice_written_through_a_parameter loop_with_an_arm_for_each_kind_changing_a_reader bool_matched_by_its_two_values \
     payload_taken_over_by_the_call_it_is_handed_to payload_handed_back_or_up_by_its_arm \
     closure_reads_a_borrowed_parameter numbers_taken_inout fields_pushed_into_and_read_out elements_of_a_fields_vec_read arc_payload_read cursor_over_a_vec_handed_back scalar_instructions number_stored_beside_a_field_view text_of_a_local_handed_back clo_changes_its_capture_through_a_function \
+    clo_gives_one_of_its_captures_away clo_hands_its_captures_copy_to_a_taker thread_gives_two_of_its_captures_away \
     raw_strings_held_in_a_vec clo_called_in_a_loop clo_changes_a_captured_vec clo_no_captures_two_arguments \
     clo_number_capture_called clo_returned_owning_a_vec_capture clo_returned_with_a_number_capture \
     clo_string_captured_and_read_after clo_two_captures_passed_to_a_function \
@@ -1496,17 +1497,24 @@ EOF3
 then ok "spawned closure's capture given to a sink: accepted conditionally, verifies"
 else bad "spawned closure's capture given to a sink: accepted and verifies (crc=$crc vrc=$vrc)"; cat "$CS/pos.out" "$CS/pos_v.out" | head -40; fi
 
-# Negative control: two captures given to `sink` parameters in one spawned
-# closure stay refused — the run-once modeling covers one capture (the whole
-# environment as an option), so the checker still refuses what it cannot
-# model (nurlc accepts the program; the refusal is the model's boundary).
-cp packages/nurl-cert/tests/thread_captures_given_to_a_sink_refused.nu "$CS/"
-"$C" certify "$CS/thread_captures_given_to_a_sink_refused.nu" "${CA[@]}" --out "$CS/neg.cert" > "$CS/neg.out" 2>&1; crc=$?
+# (AGORA-1840) Two captures given to `sink` parameters in one spawned
+# closure: each an option of its own in the environment.
+cp packages/nurl-cert/tests/thread_two_captures_given_to_sinks.nu "$CS/"
+"$C" certify "$CS/thread_two_captures_given_to_sinks.nu" "${CA[@]}" --out "$CS/two.cert" > "$CS/two.out" 2>&1; crc=$?
+"$C" verify "$CS/two.cert" --formal "$ROOT/formal" > "$CS/two_v.out" 2>&1; vrc=$?
+if [ "$crc" = 0 ] && [ "$vrc" = 0 ] && grep -q "^accepted" "$CS/two.out" \
+    && python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); sys.exit(0 if all(f["status"] == "conditional" for f in m["coverage"]["functions"]) else 1)' "$CS/two.cert/manifest.json"; then
+    ok "two captures given to sinks in one spawned closure: accepted, the closure translated, verifies (AGORA-1840)"
+else bad "two captures given to sinks in one spawned closure (crc=$crc vrc=$vrc)"; cat "$CS/two.out" "$CS/two_v.out" | head -20; fi
+# Negative control: one of them used after the closure was made, whose
+# environment owns it.
+cp packages/nurl-cert/tests/thread_capture_given_to_a_sink_then_used_refused.nu "$CS/"
+"$C" certify "$CS/thread_capture_given_to_a_sink_then_used_refused.nu" "${CA[@]}" --out "$CS/neg.cert" > "$CS/neg.out" 2>&1; crc=$?
 "$C" verify "$CS/neg.cert" --formal "$ROOT/formal" > "$CS/neg_v.out" 2>&1; vrc=$?
 if [ "$crc" = 3 ] && [ "$vrc" = 0 ] && [ ! -e "$CS/neg.cert/Claims.lean" ] \
     && grep -q "C.certOK3BA is false" "$CS/neg.out"; then
-    ok "two captures given to sinks in one spawned closure stay refused"
-else bad "two captures given to sinks should stay refused (crc=$crc vrc=$vrc)"; cat "$CS/neg.out" "$CS/neg_v.out" | head -20; fi
+    ok "a capture given to a sink in a spawned closure, then used where it was made, stays refused"
+else bad "a capture given to a sink, then used, should stay refused (crc=$crc vrc=$vrc)"; cat "$CS/neg.out" "$CS/neg_v.out" | head -20; fi
 
 echo "== 3e. N.cap: which functions a run can enter, and what they reach (AGORA-1013)"
 # Every accepted certify program proves N.cap (Caps.lean, Cert.n_cap on the
@@ -3924,7 +3932,9 @@ assert own_proved >= 58, f"expected >= 58 proved-path-model own functions, got {
 # payload_handed_back_or_up_by_its_arm's three functions, the same: the 17th;
 # (AGORA-1644) closure_reads_a_borrowed_parameter's two closures, whose slot
 # for a capture the environment lends has no drop flag: the 19th
-assert own_unsup <= 19, f"expected <= 19 unsupported own functions, got {own_unsup}"
+# (AGORA-1840) …and the closures of three programs that give captures away,
+# the same, and the two mains that move them into an environment: the 24th
+assert own_unsup <= 24, f"expected <= 24 unsupported own functions, got {own_unsup}"
 s1573 = json.load(open(os.path.join(root, "slice_handed_back_joined_and_taken_over", "slice_handed_back_joined_and_taken_over.cert", "manifest.json"), encoding="utf-8"))
 u1573 = [(f["name"], f["binary_reason"]) for f in s1573["coverage"]["functions"] if f["binary"] != "proved-path-model"]
 assert u1573 == [("pick", "__nurl_fn.pick: a drop decided at run time")], f"slice_handed_back_joined_and_taken_over: {u1573}"
@@ -3940,7 +3950,7 @@ s1209 = json.load(open(os.path.join(root, "raw_strings_held_in_a_vec", "raw_stri
 m1209 = [f for f in s1209["coverage"]["functions"] if f["name"] == "main"]
 assert len(m1209) == 1 and m1209[0]["binary"] == "proved-path-model", f"raw_strings_held_in_a_vec main is not proved-path-model: {m1209}"
 EOF3
-then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=19 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
+then ok "Phase D: all $n_accepted accepted certify programs verified (>=58 own proved-path-model, <=24 unsupported, owner_declared_before_its_value pick, incl. joins_each_freeing_a_different_vec, string_lent_back_by_a_forwarder, and raw_strings_held_in_a_vec main)"
 else bad "Phase D: accepted certify programs manifest/Drops.lean check"; fi
 
 # (b) Standalone module check of Drops.lean via lake env lean
