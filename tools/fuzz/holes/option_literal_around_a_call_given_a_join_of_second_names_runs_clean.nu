@@ -1,6 +1,6 @@
 // option_literal_around_a_call_given_a_join_of_second_names_runs_clean: `: String b a  : String u o  ^ @ ?String { T ( pick c ? c b u ) }`: the function lends `a` and `o` back, and a caller's temporaries given for them live as long as the result
 // main a089adc5d: the function told no caller that it lends them: the temporary was released and the result read after it.
-// map: §2.4 | B1 | runs-clean | - | AGORA-1838: what a returned option literal lends through a call that was given a join of second names of parameters
+// map: §2.4 | B | runs-clean | - | AGORA-1838: what a returned option literal lends through a call that was given a join of second names of parameters
 $ `stdlib/core/string.nu`
 
 @ mk i n → String { ^ ( string_from `a text long enough for the heap` ) }

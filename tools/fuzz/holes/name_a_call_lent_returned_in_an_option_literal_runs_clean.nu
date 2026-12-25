@@ -1,6 +1,6 @@
 // name_a_call_lent_returned_in_an_option_literal_runs_clean: `: String v ( id a )  ^ @ ?String { T v }`: the option takes the value over from the local that owns it
 // main a089adc5d: the local gave it up and the option was given a copy: the value leaked.
-// map: §7.6 | B1 | runs-clean | - | AGORA-1837: a local a call lent back, handed back in an option literal
+// map: §7.6 | B | runs-clean | - | AGORA-1837: a local a call lent back, handed back in an option literal
 $ `stdlib/core/string.nu`
 
 @ mk i n → String { ^ ( string_from `a text long enough for the heap` ) }

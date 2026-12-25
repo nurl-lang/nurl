@@ -868,11 +868,12 @@ $ `shape.nu`
 }
 
 // A callee, as the call names it (`@name`), that never starts a panic:
-// the runtime's own, drop-if and clone-if helpers, intrinsics.
+// the runtime's own, drop-if helpers, intrinsics.  (Not a clone-if
+// helper: it runs the type's clone, whose hook may be the program's own
+// and panic.  It is read by what it calls, tv_ctx_load_may_panic.)
 @ _tv_nopanic_callee s callee → b {
     ? != 0 ( nurl_str_starts callee `@nurl_` ) { ^ ( _tv_nopanic_runtime callee ) } {}
-    ^ | | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@__dropif` )
-    != 0 ( nurl_str_starts callee `@__nurl_cloneif` )
+    ^ | != 0 ( nurl_str_starts callee `@llvm.` ) != 0 ( nurl_str_starts callee `@__dropif` )
 }
 
 // Is `w` one of `words`, which one space parts?

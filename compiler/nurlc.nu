@@ -135812,7 +135812,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ? ( seq cond0 `0` ) {} { ? == 0 ( nurl_str_starts ty `{ i1, ` ) { ? ( __nc_drop_ty ty ) {
                 ( __nc_copy_die_rec ( nurl_str_cat3 ( __stmt_pos_rec ( nurl_sym_get g_root_syms `__fn_self_name__` ) ) ` ` ( __nc_who ) ) ty )
             } {} } {} }
-    : ~ s cond ( mem_lent_reg cg cond0 )
+    : ~ s cond ? ( seq cond0 `true` ) ( nurl_str_cat `1` `` ) ( mem_lent_reg cg cond0 )
     : i gate g_ret_gate
     ? & != 0 gate ! ( seq cond0 `0` ) {
         : s ln ( __ret_site_flag cg `nc` gate )

@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- **A copy on some runs may panic, where the type's own clone does** (AGORA-1512): `nurl-cert tv` took every `__nurl_cloneif_T` for a call that starts no panic, as it takes the drop helpers. It is read by what it calls now, as `__nurl_clone_T` is, so an owner held across it that the panic journal does not know is found.
 - **Where Lean is not installed, the message says so and names what to install** (AGORA-1388). It was `could not start lake: ProcessNotFound`.
 - **The built-in table of runtime functions that may stop knows four more** (AGORA-1589): `nurl_rand_id`, `nurl_local_key`, `nurl_pthread_create_owned`, which runs the copy hooks of what a thread begins with, and `nurl_runtime_shutdown`, which may run destructors.
 - **A number stored into a struct's field leaves the views of its other fields** (AGORA-1676). The store was translated as a new value for the whole struct, so a safe function that held a view of one field was refused. A2 tracks no number a field holds in a program that stores into one: a read of it is any number. A struct handed `inout` to a function that changes only numbers in it is read, too.

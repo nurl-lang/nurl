@@ -1,6 +1,6 @@
 // payload_of_an_option_a_call_lent_on_some_runs_stored_in_a_literal_runs_clean: `: ?String q ( picko c p )`, and the payload of `q` stored in an option literal or a field, by its name or another: on the runs the call made a new option, `p` keeps its own
 // main a089adc5d: `p` gave its value up on every run, and it leaked where the call had made a new one.
-// map: §7.6 | B2 | runs-clean | - | AGORA-1837: the payload of an option a call may have lent, stored: only the owner whose value it is gives it up
+// map: §7.6 | B | runs-clean | - | AGORA-1837: the payload of an option a call may have lent, stored: only the owner whose value it is gives it up
 $ `stdlib/core/string.nu`
 
 : B { String f i k }
