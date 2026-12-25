@@ -3,6 +3,7 @@ LINK OK
 EXIT 0
 OUTPUT
 the link leads to a file: yes
+the link is known for one: yes
 that file is inside: no
 the page is inside: yes
 the page is served: yes

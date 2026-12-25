@@ -57,6 +57,10 @@ $ `stdlib/ext/http_static.nu`
             } { ( symlink ( string_data out ) ( string_data link ) ) }
             : String secret ( path_join ( string_data link ) `secret.txt` )
             ( say `the link leads to a file` ( file_exists ( string_data secret ) ) )
+            ?? ( fs_lstat ( string_data link ) ) {
+                T st → { ( say `the link is known for one` ( stat_is_symlink st ) ) }
+                F _ → { ( nurl_println `no link` ) }
+            }
             ( say `that file is inside` ( path_within w ( string_data secret ) ) )
             ( say `the page is inside` ( path_within w ( string_data ( path_join w `index.html` ) ) ) )
             ( say `the page is served` == 200 ( status w `/index.html` ) )

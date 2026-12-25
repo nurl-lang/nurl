@@ -3218,6 +3218,9 @@ long long nurl_stat_kind(long long mode) {
     if (S_ISDIR(m))  return 2;
 #ifdef S_ISLNK
     if (S_ISLNK(m))  return 3;
+#elif defined(_WIN32)
+    /* No S_IFLNK in the Windows headers: nurl_lstat_into's mode of a link. */
+    if ((m & 0170000) == 0120000) return 3;
 #endif
 #ifdef S_ISCHR
     if (S_ISCHR(m))  return 4;
