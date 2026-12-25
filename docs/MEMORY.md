@@ -2877,7 +2877,8 @@ are dropped, moved and copied by the same rules:
   parameter over instead, because a struct is dropped whole: the caller
   hands its argument in. So it does where a variant keeps the parameter in a
   block and it cannot be copied (`@ q K h → U { ^ @ U { One h } }`, K with a
-  `% Drop`). So with several parameters named whole of which
+  `% Drop`), out of a value block, a join's arm or a call that hands its
+  argument back as well (`( same @ U { One h } )`). So with several parameters named whole of which
   the function takes one over (a `sink`, or one it consumes on another
   path, through a callee compiled later too, by that callee's verdict):
   the literal takes them all over. A function lending on one path and
