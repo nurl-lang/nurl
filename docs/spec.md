@@ -2393,7 +2393,8 @@ single byte.
 by field. An enum constructor names its variant, in front of the payload:
 `@ Json { JNum 42 }`. `@ [T { }` is the empty slice; `@ [T { p n }`, an
 address and a length, is raw memory and stands in `unsafe` code only
-([MEMORY.md §6.2](MEMORY.md)). A closure is never built this way.
+([MEMORY.md §6.2](MEMORY.md)), and so does `@ ( @ R P ) { … }`, a closure from
+its code and its environment.
 
 `[ T | v0 v1 v2 ]` allocates a heap array of 3 T values and returns a
 slice owning the buffer: `{ T*, i64 }`, the data pointer (`. s ptr`) and

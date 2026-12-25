@@ -1079,7 +1079,7 @@ $ `stdlib/std/source.nu`
 : i CO_LINE 17  // line
 : i CO_NOP 18
 : i CO_DEFER 19  // … CO_END
-: i CO_HELD 20  // vid n: may variable `vid` be read from here on? Answer `n` of codegen's (__ho_ask). The text of the core IR leaves it out
+: i CO_HELD 21  // vid n: may variable `vid` be read from here on? Answer `n` of codegen's (__ho_ask). The text of the core IR leaves it out
 : i CO_VAL 20  // interned text: the values of the statement before it (`--emit-core=values`, AGORA-1021)
 // Rvalue words.
 : i RV_NONE 0

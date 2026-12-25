@@ -52,8 +52,13 @@ $ `stdlib/core/string.nu`
     ^ + ( one_of z ( mk 20 ) ( mk 30 ) k ) ( use . w g )
 }
 
+@ want i got i is s what → v {
+    ? != got is { ( nurl_eprint `probe check failed: ` ) ( nurl_eprintln what ) } {}
+}
+
 @ main → i {
-    : i a ( all 1 )
-    : i b ( all 5 )
-    ^ ? & & == a + + 20 9 62 == b + + 30 9 62 == g_open 0 0 1
+    ( want ( all 1 ) + + 20 9 62 `on one path` )
+    ( want ( all 5 ) + + 30 9 62 `on the other` )
+    ( want g_open 0 `values left open` )
+    ^ 0
 }

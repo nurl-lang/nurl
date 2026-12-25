@@ -129,6 +129,10 @@ $ `stdlib/core/vec.nu`
 
 @ inout_d i k → i { : ~ D c ( mk_d ) ( again_d c k ) ^ ( len_d c ) }
 
+@ want i got i is s what → v {
+    ? != got is { ( nurl_eprint `probe check failed: ` ) ( nurl_eprintln what ) } {}
+}
+
 @ main → i {
     : ~ i k 0
     ~ < k 2 {
@@ -139,7 +143,6 @@ $ `stdlib/core/vec.nu`
         ( nurl_println_int ( inout_d k ) )
         = k + k 1
     }
-    ( nurl_print `left open: ` )
-    ( nurl_println_int g_open )
+    ( want g_open 0 `values left open` )
     ^ 0
 }
