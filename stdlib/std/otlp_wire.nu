@@ -15,14 +15,10 @@ $ `stdlib/core/vec.nu`
 
 // ── lengths ────────────────────────────────────────────────────────
 
+// Seven bits a byte: `bits` / 7, rounded up, for the 64 that there can be.
 inline @ _wire_varint_len i x → i {
-    : ~ i n 1
-    : ~ u64 r >> # u64 x 7
-    ~ != # i r 0 {
-        = n + n 1
-        = r >> r 7
-    }
-    ^ n
+    : i bits - 64 ( nurl_clz | x 1 )
+    ^ >> + * bits 9 64 6
 }
 
 // A length-delimited field of `n` bytes, tag and length included.
@@ -104,6 +100,16 @@ inline @ _wire_put_be64 * u p i at u64 x → i {
 @ otlp_push_bytes ( Vec u ) out i tag ( Slice u ) bytes → v {
     ( otlp_push_tag_len out tag . bytes len )
     ( otlp_push out bytes )
+}
+
+@ otlp_push_varint ( Vec u ) out i x → v { ( _wire_wrote out ( _wire_put_varint ( _wire_room out 10 ) 0 x ) ) }
+
+// Eight bytes, the lowest first; and a field of them.
+@ otlp_push_word ( Vec u ) out i x → v { ( _wire_wrote out ( _wire_put_le ( _wire_room out 8 ) 0 x 8 ) ) }
+
+@ otlp_push_fixed ( Vec u ) out i tag i x → v {
+    ( vec_push [u] out # u tag )
+    ( otlp_push_word out x )
 }
 
 // ── reading back what was written here ─────────────────────────────

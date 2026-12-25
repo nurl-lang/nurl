@@ -6,6 +6,7 @@
 // a share decides on the same bits, so a service that keeps a tenth keeps
 // traces that one keeping half has too.
 
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/span_data.nu`
 $ `config.nu`
 
@@ -14,6 +15,12 @@ $ `config.nu`
     ? >= ratio 1.0 { ^ TRACE_SAMPLE_ALL } {}
     ? <= ratio 0.0 { ^ TRACE_SAMPLE_NONE } {}
     ^ - TRACE_SAMPLE_NONE # i * ratio 72057594037927936.0
+}
+
+// A sampler of the program's own, asked for every span, by any thread:
+//   = . c sampler ( otel_own_sampler \ TraceSampleAsk a → TraceSampleAnswer { … } )
+@ otel_own_sampler ( @ TraceSampleAnswer TraceSampleAsk ) ask → OtelSampler {
+    ^ @ OtelSampler { OtelOwnSampler ( arc_new [( @ TraceSampleAnswer TraceSampleAsk )] ask ) }
 }
 
 @ __root_threshold OtelConfig c → i {
@@ -34,9 +41,9 @@ $ `config.nu`
     : i unsampled ? . c parent_based TRACE_SAMPLE_NONE root
     ^ @ TraceSdk {
         root sampled unsampled sampled unsampled
-        ?? . c sampler { OtelOwnSampler ask → @ ?( @ TraceSampleAnswer TraceSampleAsk ) { T ask } _ → @ ?( @ TraceSampleAnswer TraceSampleAsk ) { F } }
+        ?? . c sampler { OtelOwnSampler ask → @ ?( Arc ( @ TraceSampleAnswer TraceSampleAsk ) ) { T ( mem_dup ask ) } _ → @ ?( Arc ( @ TraceSampleAnswer TraceSampleAsk ) ) { F } }
         . c span_limits
-        @ ?( @ v TraceSpanRef SpanContext ) { F }
-        ended
+        @ ?( Arc ( @ v TraceSpanRef SpanContext ) ) { F }
+        ( arc_new [( @ v inout TraceSpanData )] ended )
     }
 }

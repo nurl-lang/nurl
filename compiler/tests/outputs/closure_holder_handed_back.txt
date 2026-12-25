@@ -1,0 +1,18 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+1
+2
+3
+3
+4
+13
+6
+11
+7
+3
+7
+10
+9
+10

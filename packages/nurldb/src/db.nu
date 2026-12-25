@@ -16,10 +16,12 @@
 //   32  u64 magic        "NURLDB01"
 //   40  u32 version      2: a TEXT value may be kept out of line on
 //                        overflow pages (ovf.nu), which version 1 —
-//                        nurldb 0.1 and 0.2 — cannot read. Every open of an
-//                        existing database checkpoints after recovery,
-//                        so a version 1 one is version 2 before it is
-//                        written to
+//                        nurldb 0.1 and 0.2 — cannot read. 3: the log may
+//                        say that dead row versions were taken out of a
+//                        page, which an earlier nurldb does not redo. Every
+//                        open of an existing database checkpoints after
+//                        recovery, so an older one is version 3 before it
+//                        is written to
 //   44  u32 nurldb_tables root      the catalog's own tables (heap
 //   48  u32 nurldb_columns root     tables like any other, made by the
 //   52  u32 nurldb_indexes root     bootstrap transaction)
@@ -49,6 +51,15 @@
 // every one a crashed run could have given away, even to a transaction
 // that left nothing but its tuples.
 //
+// Dead versions. A version that no snapshot sees any more (txn.nu's
+// tuple_dead) is taken out by a statement that changes the table: one it
+// came across on the way to its rows or in a unique key's check, or one on
+// a page the table's inserts have filled, or on the next pages of a round
+// through the table (table.nu's tbl_sweep). Its index entries go first,
+// then the version (db_prune), each logged in that order: after a crash an
+// entry always names a version of its key. A table stays within a small
+// factor of the rows it holds, unless an old snapshot stays open.
+//
 // Locks, in the order they are taken: a table's lock (shared by every
 // statement that changes rows, exclusive for CREATE INDEX), a unique
 // key's lock, a row version's writer (txn_wait_for), then page latches
@@ -64,6 +75,8 @@ $ `stdlib/std/thread.nu`
 $ `stdlib/std/rwlock.nu`
 $ `stdlib/std/panic.nu`
 $ `stdlib/std/pfile.nu`
+$ `stdlib/std/hashmap.nu`
+$ `stdlib/std/sort.nu`
 $ `page.nu`
 $ `wal.nu`
 $ `bufpool.nu`
@@ -76,7 +89,7 @@ $ `keys.nu`
 $ `btree.nu`
 
 : i META_MAGIC 3544395820347757646
-: i META_VERSION 2
+: i META_VERSION 3
 : i M_MAGIC 32
 : i M_VERSION 40
 : i M_TABLES 44
@@ -129,7 +142,18 @@ $ `btree.nu`
 
 @ ti_meta TableInfo t → TableMeta { ^ ( arc_get [TableMeta] . t a ) }
 
-: CatState { ( Vec TableInfo ) tables }
+: CatState {
+    ( Vec TableInfo ) tables
+    ( HashMap String i ) places  // where each is among them, by name
+}
+
+// The place of the table `name`, -1 when there is none.
+@ __cat_place CatState c String name → i {
+    ^ ?? ( map_get [String i] . c places name \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } ) {
+        T at → at
+        F → -1
+    }
+}
 
 // ── the database ───────────────────────────────────────────────────────
 
@@ -304,12 +328,19 @@ $ `btree.nu`
 // key's lock until its transaction ends, so no other running transaction
 // is inserting it; a version another one is deleting is waited for — it
 // is back if that one aborts.
-@ __check_unique Db d Txn x IndexDef idef ( Vec u ) key → v {
+//
+// The scan reads a copy of the index page: by the time the version an entry
+// names is looked at, it may have been taken out and its TID given to another
+// row. So a version that would refuse the key, or be waited for, is asked for
+// its own key first.
+@ __check_unique Db d Txn x TableMeta m IndexDef idef ( Vec u ) key → v {
     : DbImpl dx ( db_impl d )
     : ( Slice u ) pre ( __key_prefix key )
     : i res | RES_KEY & ( __key_hash pre ( index_id . idef ix ) ) RES_KEY_MASK
     ( __lock d x res LK_X )
+    : ( Vec i ) dead ( vec_new [i] )
     ~ T {
+        ( vec_clear [i] dead )
         : ~ i wait_for 0
         : ~ b dup F
         : ( Vec u ) lo ( key_lo pre )
@@ -322,11 +353,12 @@ $ `btree.nu`
             : i xmin ( th_xmin tup )
             : i xmax ( th_xmax tup )
             : i smin ? == xmin . x xid XS_COMMITTED ( clog_get . dx tm xmin )
-            ? == smin XS_ABORTED { ^ T } {}
+            ? == smin XS_ABORTED { ( vec_push [i] dead tid ) ^ T } {}
+            ? & != smin XS_RUNNING == xmax . x xid { ^ T } {}
+            : i smax ? | == smin XS_RUNNING == xmax 0 XS_ABORTED ( clog_get . dx tm xmax )
+            ? == smax XS_COMMITTED { ( vec_push [i] dead tid ) ^ T } {}
+            ? ! ( slice_bytes_eq ( slice_from_vec [u] ( index_key . idef ix ( tuple_row_full . dx st tup . m types ) tid ) ) k ) { ^ T } {}
             ? == smin XS_RUNNING { = wait_for xmin ^ F } {}
-            ? == xmax . x xid { ^ T } {}
-            : i smax ? == xmax 0 XS_ABORTED ( clog_get . dx tm xmax )
-            ? == smax XS_COMMITTED { ^ T } {}
             ? == smax XS_RUNNING { = wait_for xmax ^ F } {}
             = dup T
             ^ F
@@ -334,9 +366,75 @@ $ `btree.nu`
         ? dup {
             ( panic_with ( string_concat ( string_from `nurldb: duplicate key in the unique index ` ) ( string_clone . idef name ) ) )
         } {}
-        ? == wait_for 0 { ^ } {}
+        ? == wait_for 0 { ( db_prune d m dead ) ^ } {}
         ? ! ( txn_wait_for . dx tm . x xid wait_for ) { ( abort_deadlock ) } {}
     }
+}
+
+// Take the versions `tids` that no snapshot sees any more out of the table:
+// their entries out of every index first, then the versions, so that no
+// entry ever names a free TID. The rest of `tids` stay. The caller holds the
+// table's lock (db_writable) and no latch: `m` has every index there is.
+//
+// One thread at a time per table: a TID freed by one could else be given to
+// a new version, of the same key, whose entry another then took out.
+@ db_prune Db d TableMeta m ( Vec i ) tids → v {
+    ? == ( vec_len [i] tids ) 0 { ^ } {}
+    ( tbl_pruning . m t \ → v { ( __prune d m tids ) } )
+}
+
+@ __prune Db d TableMeta m ( Vec i ) tids → v {
+    : DbImpl dx ( db_impl d )
+    : i horizon ( txn_horizon . dx tm )
+    : i n ( vec_len [i] tids )
+    : ~ i k 0
+    ~ < k n {
+        // The ones that follow each other on one page.
+        : i pid ( tid_pid ( vec_at [i] tids k ) )
+        : ( Vec i ) slots ( vec_new [i] )
+        : ( Vec ( Vec u ) ) keys ( vec_new [( Vec u )] )
+        {
+            : PageRead pr ( pool_read . . dx st pool pid )
+            ~ & < k n == ( tid_pid ( vec_at [i] tids k ) ) pid {
+                : i tid ( vec_at [i] tids k )
+                : ( Slice u ) tup ( hp_tuple ( page_bytes pr ) ( tid_slot tid ) )
+                ? > ( slice_len [u] tup ) 0 {
+                    ? ( tuple_dead . dx tm horizon tup ) {
+                        ( vec_push [i] slots ( tid_slot tid ) )
+                        ? > ( vec_len [IndexDef] . m indexes ) 0 {
+                            : ( Vec Value ) row ( tuple_row_full . dx st tup . m types )
+                            ~ idef . m indexes { ( vec_push [( Vec u )] keys ( index_key . idef ix row tid ) ) }
+                        } {}
+                    } {}
+                } {}
+                = k + k 1
+            }
+        }
+        ? > ( vec_len [i] slots ) 0 {
+            : ~ i j 0
+            ~ < j ( vec_len [( Vec u )] keys ) {
+                : IndexDef idef ( vec_at [IndexDef] . m indexes % j ( vec_len [IndexDef] . m indexes ) )
+                : b _was ( bt_delete . dx st . idef ix ( slice_from_vec [u] ( vec_at [( Vec u )] keys j ) ) )
+                = j + j 1
+            }
+            : ~ i room 0
+            {
+                : PageWrite pw ( pool_write . . dx st pool pid )
+                ( heap_free . dx st pw slots )
+                = room ( hp_room ( page_bytes_mut pw ) )
+            }
+            ( tbl_has_room . m t pid room )
+        } {}
+    }
+}
+
+// Page `pid` of the table is full, and inserts need another: take the dead
+// versions out of it, and out of the next pages of the table's round.
+@ __make_room Db d TableMeta m i pid → v {
+    : DbImpl dx ( db_impl d )
+    : i horizon ( txn_horizon . dx tm )
+    ( db_prune d m . ( tbl_look . dx st . dx tm pid horizon ) dead )
+    ( db_prune d m ( tbl_sweep . dx st . dx tm . m t horizon ) )
 }
 
 // Add the entries of the version `row` at `tid` to every index of the
@@ -345,7 +443,7 @@ $ `btree.nu`
     : DbImpl dx ( db_impl d )
     ~ idef . m indexes {
         : ( Vec u ) key ( index_key . idef ix row tid )
-        ? ( index_unique . idef ix ) { ( __check_unique d x idef key ) } {}
+        ? ( index_unique . idef ix ) { ( __check_unique d x m idef key ) } {}
         ( bt_insert . dx st . idef ix ( slice_from_vec [u] key ) )
     }
 }
@@ -356,7 +454,7 @@ $ `btree.nu`
     : TableMeta m ( ti_meta ti )
     ( __lock d x + RES_TABLE . m id LK_S )
     = . x wrote T
-    : i tid ( tbl_insert . dx st . m t ( __ctx x ) row )
+    : i tid ( tbl_insert . dx st . m t ( __ctx x ) row \ i pid → v { ( __make_room d m pid ) } )
     ( __index_row d x m row tid )
     ^ tid
 }
@@ -368,7 +466,7 @@ $ `btree.nu`
     : TableMeta m ( ti_meta ti )
     ( __lock d x + RES_TABLE . m id LK_S )
     = . x wrote T
-    : i nt ( tbl_update . dx st . dx tm ( __ctx x ) . x snap . m t tid row )
+    : i nt ( tbl_update . dx st . dx tm ( __ctx x ) . x snap . m t tid row \ i pid → v { ( __make_room d m pid ) } )
     ? >= nt 0 { ( __index_row d x m row nt ) } {}
     ^ nt
 }
@@ -386,10 +484,21 @@ $ `btree.nu`
 @ db_table Db d String name → ?TableInfo {
     : ( RGuard CatState ) g ( rw_read [CatState] . ( db_impl d ) cat )
     : CatState c ( rguard_get [CatState] g )
-    ~ t . c tables {
-        ? ( string_eq . ( ti_meta t ) name name ) { ^ @ ?TableInfo { T ( TableInfo_share t ) } } {}
+    ^ ?? ( vec_get [TableInfo] . c tables ( __cat_place c name ) ) {
+        T t → @ ?TableInfo { T ( TableInfo_share t ) }
+        F → @ ?TableInfo { F }
     }
-    ^ @ ?TableInfo { F }
+}
+
+// The table a statement of `x` is to change, with its lock held until `x`
+// ends: every index the table has is in what comes back, and none is added
+// before then (one CREATE INDEX made while this waited is there).
+@ db_writable Db d Txn x String name → ?TableInfo {
+    ?? ( db_table d name ) {
+        T t → { ( __lock d x + RES_TABLE . ( ti_meta t ) id LK_S ) }
+        F → { ^ @ ?TableInfo { F } }
+    }
+    ^ ( db_table d name )
 }
 
 @ db_table_names Db d → ( Vec String ) {
@@ -403,16 +512,15 @@ $ `btree.nu`
 @ __cat_put Db d TableInfo ti → v {
     : ( WGuard CatState ) g ( rw_write [CatState] . ( db_impl d ) cat )
     ( wguard_update [CatState] g \ inout CatState c → v {
-        : i n ( vec_len [TableInfo] . c tables )
-        : ~ i k 0
-        ~ < k n {
-            ? == . ( ti_meta ( vec_at [TableInfo] . c tables k ) ) id . ( ti_meta ti ) id {
-                ( vec_put [TableInfo] . c tables k ( TableInfo_share ti ) )
-                ^
-            } {}
-            = k + k 1
+        // (A table keeps its name for life.)
+        : String name . ( ti_meta ti ) name
+        : i at ( __cat_place c name )
+        ? >= at 0 {
+            ( vec_put [TableInfo] . c tables at ( TableInfo_share ti ) )
+        } {
+            : ?i _none ( map_set [String i] . c places ( string_clone name ) ( vec_len [TableInfo] . c tables ) \ String k → i { ^ ( hash_string ( string_data k ) ) } \ String a String b → b { ^ ( string_eq a b ) } )
+            ( vec_push [TableInfo] . c tables ( TableInfo_share ti ) )
         }
-        ( vec_push [TableInfo] . c tables ( TableInfo_share ti ) )
     } )
 }
 
@@ -464,7 +572,7 @@ $ `btree.nu`
     }
     : ( Vec Value ) trow ( vec_new [Value] )
     ( vec_push [Value] trow @ Value { VInt id } ) ( vec_push [Value] trow @ Value { VText ( string_clone name ) } ) ( vec_push [Value] trow @ Value { VInt root } )
-    : i _t ( tbl_insert . dx st . dx sys_tables ( __ctx x ) trow )
+    : i _t ( tbl_insert . dx st . dx sys_tables ( __ctx x ) trow \ i _p → v {} )
     : ( Vec i ) types ( vec_new [i] )
     : ~ i k 0
     ~ < k ( vec_len [ColDef] cols ) {
@@ -473,7 +581,7 @@ $ `btree.nu`
         ( vec_push [Value] crow @ Value { VInt id } ) ( vec_push [Value] crow @ Value { VInt k } )
         ( vec_push [Value] crow @ Value { VText ( string_clone . c name ) } ) ( vec_push [Value] crow @ Value { VInt . c ty } )
         ( vec_push [Value] crow @ Value { VBool . c notnull } )
-        : i _c ( tbl_insert . dx st . dx sys_columns ( __ctx x ) crow )
+        : i _c ( tbl_insert . dx st . dx sys_columns ( __ctx x ) crow \ i _p → v {} )
         ( vec_push [i] types . c ty )
         = k + k 1
     }
@@ -545,7 +653,7 @@ $ `btree.nu`
     ( vec_push [Value] irow @ Value { VText ( string_clone name ) } ) ( vec_push [Value] irow @ Value { VInt anchor } )
     ( vec_push [Value] irow @ Value { VText collist } ) ( vec_push [Value] irow @ Value { VBool unique } )
     ( vec_push [Value] irow @ Value { VBool primary } )
-    : i _i ( tbl_insert . dx st . dx sys_indexes ( __ctx x ) irow )
+    : i _i ( tbl_insert . dx st . dx sys_indexes ( __ctx x ) irow \ i _p → v {} )
     ( __meta_set_oid d )
     // The table with the index added: statements that start from now on
     // maintain it.
@@ -555,8 +663,10 @@ $ `btree.nu`
     : ( Vec ColDef ) cdefs ( vec_new [ColDef] )
     ~ c . m cols { ( vec_push [ColDef] cdefs @ ColDef { ( string_clone . c name ) . c ty . c notnull } ) }
     : TableInfo nti @ TableInfo { ( arc_new [TableMeta] @ TableMeta { . m id ( string_clone . m name ) cdefs ( vec_clone [i] . m types ) ( Table_share . m t ) idx } ) }
-    ( db_commit d x )
+    // Before the commit lets the table's lock go: a writer that waited for it
+    // finds the index in the catalog.
     ( __cat_put d nti )
+    ( db_commit d x )
     ^ @ !i String { T id }
 }
 
@@ -765,7 +875,7 @@ $ `btree.nu`
     : Table st_i ( table_new 0 . m iroot ( __chain_last st . m iroot ) ( sys_indexes_types ) )
     : Db d @ Db { ( arc_new [DbImpl] @ DbImpl {
             ( string_clone dirs ) st tm df
-            ( rw_new [CatState] @ CatState { ( vec_new [TableInfo] ) } )
+            ( rw_new [CatState] @ CatState { ( vec_new [TableInfo] ) ( map_new [String i] ) } )
             ( rw_new [i] 0 ) ( mutex_new )
             ( atomic_new . m next_oid ) ( atomic_new . m next_xid )
             st_t st_c st_i
@@ -787,6 +897,32 @@ $ `btree.nu`
     }
 }
 
+// Which of `rows` name each table's id in column `col`, in their order.
+@ __rows_by_table ( Vec ( Vec Value ) ) rows i col → ( HashMap i ( Vec i ) ) {
+    : ( HashMap i ( Vec i ) ) out ( map_new [i ( Vec i )] )
+    : ~ i k 0
+    ~ < k ( vec_len [( Vec Value )] rows ) {
+        : i id ( __vint ( vec_at [Value] ( vec_at [( Vec Value )] rows k ) col ) )
+        ?? ( map_get [i ( Vec i )] out id \ i x → i { ^ ( hash_int x ) } \ i a i b → b { ^ == a b } ) {
+            T of → { ( vec_push [i] of k ) }
+            F → {
+                : ( Vec i ) of ( vec_new [i] )
+                ( vec_push [i] of k )
+                : ?( Vec i ) _none ( map_set [i ( Vec i )] out id of \ i x → i { ^ ( hash_int x ) } \ i a i b → b { ^ == a b } )
+            }
+        }
+        = k + k 1
+    }
+    ^ out
+}
+
+@ __rows_of ( HashMap i ( Vec i ) ) by i id → ( Vec i ) {
+    ^ ?? ( map_get [i ( Vec i )] by id \ i x → i { ^ ( hash_int x ) } \ i a i b → b { ^ == a b } ) {
+        T of → ( vec_clone [i] of )
+        F → ( vec_new [i] )
+    }
+}
+
 // Rebuild the in-memory catalog from the system tables.
 @ __load_catalog Db d → v {
     : DbImpl dx ( db_impl d )
@@ -798,35 +934,32 @@ $ `btree.nu`
     ( tbl_scan . dx st . dx tm . x snap . dx sys_columns \ i tid ( Vec Value ) row → b { ( vec_push [( Vec Value )] crows ( vec_clone_with [Value] row \ Value v → Value { ^ ( val_clone v ) } ) ) ^ T } )
     ( tbl_scan . dx st . dx tm . x snap . dx sys_indexes \ i tid ( Vec Value ) row → b { ( vec_push [( Vec Value )] irows ( vec_clone_with [Value] row \ Value v → Value { ^ ( val_clone v ) } ) ) ^ T } )
     ( db_commit d x )
+    : ( HashMap i ( Vec i ) ) columns_of ( __rows_by_table crows 0 )
+    : ( HashMap i ( Vec i ) ) indexes_of ( __rows_by_table irows 1 )
     ~ tr trows {
         : i id ( __vint ( vec_at [Value] tr 0 ) )
         : i root ( __vint ( vec_at [Value] tr 2 ) )
         // Its columns, in order.
-        : ~ i ncols 0
-        ~ cr crows { ? == ( __vint ( vec_at [Value] cr 0 ) ) id { = ncols + ncols 1 } {} }
+        : ( Vec i ) mine ( __rows_of columns_of id )
+        ( sort_by [i] mine \ i a i b → i { ^ - ( __vint ( vec_at [Value] ( vec_at [( Vec Value )] crows a ) 1 ) ) ( __vint ( vec_at [Value] ( vec_at [( Vec Value )] crows b ) 1 ) ) } )
         : ( Vec ColDef ) cols ( vec_new [ColDef] )
         : ( Vec i ) types ( vec_new [i] )
-        : ~ i k 0
-        ~ < k ncols {
-            ~ cr crows {
-                ? & == ( __vint ( vec_at [Value] cr 0 ) ) id == ( __vint ( vec_at [Value] cr 1 ) ) k {
-                    ( vec_push [ColDef] cols @ ColDef { ( __vtext ( vec_at [Value] cr 2 ) ) ( __vint ( vec_at [Value] cr 3 ) ) ( __vbool ( vec_at [Value] cr 4 ) ) } )
-                    ( vec_push [i] types ( __vint ( vec_at [Value] cr 3 ) ) )
-                } {}
-            }
-            = k + k 1
+        ~ at mine {
+            : ( Vec Value ) cr ( vec_at [( Vec Value )] crows at )
+            ( vec_push [ColDef] cols @ ColDef { ( __vtext ( vec_at [Value] cr 2 ) ) ( __vint ( vec_at [Value] cr 3 ) ) ( __vbool ( vec_at [Value] cr 4 ) ) } )
+            ( vec_push [i] types ( __vint ( vec_at [Value] cr 3 ) ) )
         }
         : ( Vec IndexDef ) idx ( vec_new [IndexDef] )
-        ~ ir irows {
-            ? == ( __vint ( vec_at [Value] ir 1 ) ) id {
-                : i iid ( __vint ( vec_at [Value] ir 0 ) )
-                : i anchor ( __vint ( vec_at [Value] ir 3 ) )
-                : ( Vec i ) pos ( __parse_cols ( __vtext ( vec_at [Value] ir 4 ) ) )
-                : ( Vec i ) itypes ( vec_new [i] )
-                ~ ps pos { ( vec_push [i] itypes ( vec_at [i] types ps ) ) }
-                : Index ix ( index_new iid id anchor ( bt_anchor_root . dx st anchor ) pos itypes ( __vbool ( vec_at [Value] ir 5 ) ) )
-                ( vec_push [IndexDef] idx @ IndexDef { ( __vtext ( vec_at [Value] ir 2 ) ) ix ( __vbool ( vec_at [Value] ir 6 ) ) } )
-            } {}
+        : ( Vec i ) its_indexes ( __rows_of indexes_of id )
+        ~ at its_indexes {
+            : ( Vec Value ) ir ( vec_at [( Vec Value )] irows at )
+            : i iid ( __vint ( vec_at [Value] ir 0 ) )
+            : i anchor ( __vint ( vec_at [Value] ir 3 ) )
+            : ( Vec i ) pos ( __parse_cols ( __vtext ( vec_at [Value] ir 4 ) ) )
+            : ( Vec i ) itypes ( vec_new [i] )
+            ~ ps pos { ( vec_push [i] itypes ( vec_at [i] types ps ) ) }
+            : Index ix ( index_new iid id anchor ( bt_anchor_root . dx st anchor ) pos itypes ( __vbool ( vec_at [Value] ir 5 ) ) )
+            ( vec_push [IndexDef] idx @ IndexDef { ( __vtext ( vec_at [Value] ir 2 ) ) ix ( __vbool ( vec_at [Value] ir 6 ) ) } )
         }
         : TableInfo ti @ TableInfo { ( arc_new [TableMeta] @ TableMeta {
                 id ( __vtext ( vec_at [Value] tr 1 ) ) cols ( vec_clone [i] types )
@@ -882,8 +1015,7 @@ $ `btree.nu`
         ( slice_put_u64_le mp M_NEXT_XID ? > xid_floor nx xid_floor nx )
         ( slice_put_u64_le mp M_REDO redo )
         ( slice_put_u64_le mp M_NEXT_OID next_oid )
-        // A version 1 database opened here may hold out-of-line values from
-        // now on: it is version 2.
+        // What is written from now on, an earlier nurldb cannot read.
         ( slice_put_u32_le mp M_VERSION META_VERSION )
         ( __bt_image_db st meta )
     }

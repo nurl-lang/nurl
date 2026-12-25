@@ -1,15 +1,10 @@
 // stdlib/ext/http_span.nu — the span of a request an HTTP client sends, by
 // OpenTelemetry's conventions (opentelemetry.io/docs/specs/semconv/http/http-spans).
 //
-// For whoever writes a client; a program that uses one has nothing to do.
+// For stdlib/ext/http_telemetry.nu, which hears of the requests; whoever writes
+// a client tells of them by stdlib/ext/http_watch.nu.
 //
-//   : TraceAsyncSpan a ( http_client_span method scheme host port target resend )
-//   … send the request, with ( http_client_context a given ) in its headers
-//     (stdlib/ext/http_trace.nu), and then one of
-//   ( http_client_span_done . a span status protocol )
-//   ( http_client_span_failed . a span reason )
-//
-// It ends when `a` goes. Nothing runs under a request that waits for its
+// Nothing runs under a request that waits for its
 // answer, so it is never the current span.
 //
 // A redirect or another attempt is a request of its own, and has a span of
@@ -54,7 +49,7 @@ $ `stdlib/std/trace.nu`
 // The registered number of this module's scope, asked for once.
 : ~ i g_http_client_scope 0
 
-@ __scope → i {
+@ _http_client_scope → i {
     ? == g_http_client_scope 0 { = g_http_client_scope ( otel_scope `nurl.http.client` `` ) } {}
     ^ g_http_client_scope
 }
@@ -98,12 +93,12 @@ inline @ http_client_span s method s scheme s host i port s target i resend → 
     : s known ( http_method_known method )
     ? ( trace_sampler_asks ) {
         : ~ TraceSpec spec ( trace_spec ( http_method_word known ) )
-        = . spec scope ( __scope )
+        = . spec scope ( _http_client_scope )
         = . spec kind TRACE_CLIENT
         ( __client_attrs . spec attrs method known scheme host port target resend )
         ^ ( trace_async_span spec )
     } {}
-    : TraceAsyncSpan a ( trace_async_span_kind ( __scope ) ( http_method_word known ) TRACE_CLIENT )
+    : TraceAsyncSpan a ( trace_async_span_kind ( _http_client_scope ) ( http_method_word known ) TRACE_CLIENT )
     : *TraceSpanData d ( trace_fill . a span )
     ? != 0 # i d {
         ( __client_attrs . d attrs method known scheme host port target resend )
@@ -117,6 +112,7 @@ inline @ http_client_span s method s scheme s host i port s target i resend → 
 // itself. That one stays where the request has no span: whoever keeps spans by
 // hand knows which one this request is. None: nothing to add to the headers.
 @ http_client_context TraceAsyncSpan a b given → SpanContext {
+    ? ! ( trace_crosses ) { ^ ( span_context_none ) } {}
     ? ( span_context_valid . a ctx ) { ^ ( mem_dup . a ctx ) } {}
     ^ ? given ( span_context_none ) ( trace_current )
 }
@@ -130,19 +126,6 @@ inline @ http_client_span s method s scheme s host i port s target i resend → 
     ( otel_attr_str . d attrs ATTR_NETWORK_PROTOCOL_VERSION protocol )
     ( trace_filled s )
     ? >= status 400 { ( trace_error s ( nurl_str_int status ) `` ) } {}
-}
-
-// The server's side: whoever writes an answer's head to the connection itself
-// (a chunked response, a WebSocket's handshake) says its status here, for the
-// request this code works for.
-inline @ http_server_answers i status → v { ? ( trace_on ) { ( __server_answers status ) } {} }
-
-@ __server_answers i status → v {
-    : *TraceSpanData d ( _span_nearest_fill TRACE_SERVER )
-    ? == 0 # i d { ^ } {}
-    ( otel_attr_int . d attrs ATTR_HTTP_RESPONSE_STATUS_CODE status )
-    ( _span_nearest_filled d )
-    ? >= status 500 { ( trace_error ( trace_span_nearest TRACE_SERVER ) ( nurl_str_int status ) `` ) } {}
 }
 
 // Not answered: `reason` is a word for the error's kind.

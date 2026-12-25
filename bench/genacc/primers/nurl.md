@@ -80,7 +80,7 @@ a parameter `n`. Copy it into a `: ~` local first and mutate that:
 ```
 
 Nested expressions just chain: `i*N + j` is `+ * i N j`; `(a-b)+c` is
-`+ - a b c`. `a[j] < pivot` is `< . a j pivot` (see pointers below).
+`+ - a b c`. `a[j] < pivot` is `< . a j pivot` (see arrays below).
 
 ## Control flow
 
@@ -111,9 +111,20 @@ The rule: `print` = no newline, `println` = newline; `_int` is the integer form.
 - `( nurl_print s )` / `( nurl_println s )` — print a raw string.
 - `( nurl_print_int n )` / `( nurl_println_int n )` — print an i64.
 
-## Pointers / flat arrays
+## Arrays
 
-Allocate raw memory with the libc FFI and index it with `.`:
+A growable array is a `Vec`. It needs an import, and it releases itself:
+```
+$ `stdlib/core/vec.nu`              // imports go at the top
+
+: ( Vec i ) a ( vec_new [i] )
+( vec_push [i] a 5 )                // append
+( vec_set [i] a 0 7 )               // STORE at an index that exists
+: i v ( vec_at [i] a 0 )            // LOAD (an index out of range panics)
+: i n ( vec_len [i] a )
+```
+
+Raw memory needs a function declared `unsafe @ name …` (`main` included):
 ```
 : *i a # *i ( malloc * N 8 )   // N i64 slots; # *i casts the void* to *i
 = . a idx val                  // STORE: = . ptr index value

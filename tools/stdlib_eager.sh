@@ -21,6 +21,12 @@
 #  so nothing unchecked is run; this check just does not report those
 #  bodies ahead of the first program that uses them.
 #
+#  Whether a library function is safe code or raw follows from the function
+#  and the files it can name, not from what else the program imports
+#  (AGORA-1582): the class each file's functions get (--lib-classes) when it
+#  is compiled alone is compared with the one they get in a program that
+#  imports the whole library.
+#
 #  Usage: tools/stdlib_eager.sh [-j N]     (NURLC overrides build/nurlc)
 #  Exit 0 iff every file compiles.
 # ============================================================
@@ -38,7 +44,10 @@ cd "$ROOT" || exit 2
 export NURLC NURL_STDLIB="$ROOT" WORK
 find stdlib -name '*.nu' | sort | xargs -P "$JOBS" -I{} sh -c '
     out="$WORK/$(echo "{}" | tr / _).err"
-    if ! "$NURLC" --no-dce "{}" > /dev/null 2> "$out"; then echo "{}" >> "$WORK/failed.$$"; else rm -f "$out"; fi
+    if ! "$NURLC" --no-dce --lib-classes "{}" > /dev/null 2> "$out.all"; then
+        echo "{}" >> "$WORK/failed.$$"; grep -v "^lib-class " "$out.all" > "$out"
+    fi
+    grep "^lib-class " "$out.all" > "${out%.err}.cls"; rm -f "$out.all"
 '
 # (A refusal is a failed.* marker; anything else that stops the pipeline —
 # xargs given a bad -j, a worker that could not start — fails it too.)
@@ -50,4 +59,17 @@ if ls "$WORK"/failed.* > /dev/null 2>&1; then
     cat "$WORK"/*.err
     exit 1
 fi
-echo "stdlib_eager: every library file compiles with every function ($(find stdlib -name '*.nu' | wc -l) files)"
+# One program with all of it. (Its exit code is not asked: a file over a
+# library that is not installed here is refused at its imports, and the
+# functions are classed all the same.)
+{ find stdlib -name '*.nu' | sort | sed 's/.*/$ `&`/'; echo '@ main → i { ^ 0 }'; } > "$WORK/whole.nu"
+"$NURLC" --no-dce --lib-classes "$WORK/whole.nu" 2>&1 > /dev/null | grep "^lib-class " > "$WORK/whole.cls"
+[ "$(wc -l < "$WORK/whole.cls")" -gt 1000 ] || { echo "stdlib_eager: the whole library in one program was not classed" >&2; exit 2; }
+# (A private name carries its file's number in the program: `__f__fp12`.)
+two="$(cat "$WORK"/*.cls | sed -E 's/__fp[0-9a-f]+//' | sort -u | awk '{ k = $2 " " $3; if (k in c) print "  " k; c[k] = 1 }')"
+if [ -n "$two" ]; then
+    echo "stdlib_eager: safe code in one program and raw in another, by what else is imported:"
+    echo "$two"
+    exit 1
+fi
+echo "stdlib_eager: every library file compiles with every function, of one class in every program ($(find stdlib -name '*.nu' | wc -l) files)"

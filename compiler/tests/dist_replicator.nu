@@ -15,7 +15,7 @@ $ `stdlib/dist/replicator.nu`
     : PNCounter a ( pncounter_new )
     ( pncounter_inc a 0 5 ) ( pncounter_dec a 0 2 )  // value 3
     : ( Vec u ) ab ( pncounter_encode a )
-    : PNCounter a2 ( pncounter_decode ab )
+    : PNCounter a2 ?? ( pncounter_decode ab ) { T c → c F → ( pncounter_new ) }
     ( pb `pncounter round-trips (3): ` == ( pncounter_value a2 ) 3 )
     ( pncounter_free a2 ) ( vec_free [u] ab )
 
@@ -34,7 +34,7 @@ $ `stdlib/dist/replicator.nu`
     // ── LwwReg codec + merge-from-bytes ──────────────────────────
     : LwwReg r ( lww_set ( lww_new ) 42 1000 0 )
     : ( Vec u ) rb ( lww_encode r )
-    : LwwReg r2 ( lww_decode rb )
+    : LwwReg r2 ?? ( lww_decode rb ) { T x → x F → ( lww_new ) }
     ( pb `lww round-trips (val 42, ts 1000): ` & == ( lww_value r2 ) 42 == ( lww_ts r2 ) 1000 )
     ( vec_free [u] rb )
     : LwwReg newer ( lww_set ( lww_new ) 99 2000 1 )
@@ -47,7 +47,7 @@ $ `stdlib/dist/replicator.nu`
     : OrSet sa ( orset_new )
     ( orset_add sa 0 7 ) ( orset_add sa 0 8 )
     : ( Vec u ) sab ( orset_encode sa )
-    : OrSet sa2 ( orset_decode sab )
+    : OrSet sa2 ?? ( orset_decode sab ) { T x → x F → ( orset_new ) }
     ( pb `orset round-trips (has 7): ` ( orset_contains sa2 7 ) )
     ( pb `orset round-trips (has 8): ` ( orset_contains sa2 8 ) )
     ( pb `orset round-trips (no 9): ` ! ( orset_contains sa2 9 ) )

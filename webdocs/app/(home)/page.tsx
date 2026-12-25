@@ -96,7 +96,7 @@ export default function HomePage() {
         <div className="mx-auto flex max-w-4xl flex-col items-center">
           <a href="#certify" className="group mb-8 inline-flex max-w-full items-center gap-2 rounded-full border bg-fd-card/70 px-3 py-1 text-xs font-medium text-fd-muted-foreground backdrop-blur transition-colors hover:border-fd-primary/50 hover:text-fd-foreground sm:text-sm">
             <FileCheck2 className="size-3.5 shrink-0 text-fd-primary" />
-            <span className="truncate">Every build can carry a Lean 4 proof of what it does</span>
+            <span className="truncate">A build can carry a Lean 4 certificate of its memory safety</span>
             <ArrowRight className="size-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
           </a>
           <h1 className="w-full">
@@ -160,7 +160,7 @@ export default function HomePage() {
       {/* ── Why ──────────────────────────────────────────────────────────── */}
       <section id="why" className="nurl-section">
         <SectionHeading eyebrow="Why NURL" title="Built for generated code">
-          NURL keeps generated code easy to parse. Fixed arity removes precedence ambiguity, short dependency windows limit context, and the grammar fits on one page.
+          Every operator has a fixed number of operands, so there is no precedence to get wrong, and the compiler’s messages say what to write instead.
         </SectionHeading>
         <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {features.map(({ icon: Icon, title, description }) => (
@@ -177,14 +177,14 @@ export default function HomePage() {
       <section id="certify" className="nurl-band">
         <div className="mx-auto grid max-w-6xl grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-start">
           <div>
-            <SectionHeading eyebrow="Proof-carrying programs" title="A binary, and a Lean proof of what it does">
-              The compiler can hand you a proof along with the program. <code>nurl --certify</code> builds it as usual, then writes a certificate: Lean 4 theorems about <em>this</em> program, checked by the Lean kernel against NURL’s mechanized memory model.
+            <SectionHeading eyebrow="Proof-carrying programs" title="A binary, and its Lean 4 certificate">
+              The compiler can hand you a proof along with the program. <code>nurl --certify</code> builds it as usual, then writes a certificate: Lean 4 theorems about <em>this</em> program’s term in NURL’s memory model, checked by the Lean kernel.
             </SectionHeading>
             <div className="mt-8">
               <CommandBlock title="Certify and verify" copy={'nurl --certify prog.nu prog\nnurl verify prog.cert --binary prog'}>{certifyCommands}</CommandBlock>
             </div>
             <p className="mt-5 text-sm leading-relaxed text-fd-muted-foreground">
-              A certificate does not ask to be trusted. <code>nurl verify</code> checks it again without the compiler, and every assumption a claim rests on — the translation from the compiler’s core IR, LLVM and the linker, the capability table — is a row of its trust ledger. A program the translation does not cover yet is reported as unsupported, never as proved.
+              <code>nurl verify</code> checks a certificate again without the compiler, and every assumption a claim rests on — the translation from the compiler’s core IR, LLVM and the linker, the capability table — is a row of its trust ledger. A program the translation does not cover is reported as unsupported, never as proved.
             </p>
             <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm">
               <InternalLink href="/docs/formal-verification">Formal verification →</InternalLink>
@@ -219,7 +219,7 @@ export default function HomePage() {
             <pre className="p-4 text-sm leading-relaxed"><code>{fizzBuzzExample}</code></pre>
           </article>
         </div>
-        <p className="mt-6 text-sm text-fd-muted-foreground">See the <InternalLink href="/docs/cheat-sheet">language reference</InternalLink> for generics, traits, pattern matching, errors, channels, compile-time evaluation, and async runtime support.</p>
+        <p className="mt-6 text-sm text-fd-muted-foreground">See the <InternalLink href="/docs/cheat-sheet">cheat sheet</InternalLink> for the whole syntax: generics, traits, pattern matching, errors, and channels.</p>
       </section>
 
       {/* ── Get started ──────────────────────────────────────────────────── */}
@@ -237,7 +237,7 @@ export default function HomePage() {
             ))}
           </div>
           <p className="mt-4 text-sm text-fd-muted-foreground">
-            macOS has no prebuilt archive yet: build from source. Versions, paths, and uninstalling are in the <InternalLink href="/docs/install">install guide</InternalLink>.
+            macOS has no prebuilt archive: build from source. Versions, paths, and uninstalling are in the <InternalLink href="/docs/install">install guide</InternalLink>.
           </p>
           <div className="mt-10 grid gap-4 md:grid-cols-3">
             <article className="nurl-card">
@@ -317,8 +317,8 @@ export default function HomePage() {
             ))}
           </div>
           <div className="mt-10 grid gap-6 text-sm leading-relaxed text-fd-muted-foreground md:grid-cols-3">
-            <p><strong className="block text-fd-foreground">Embedded hardware</strong> NURL runs an HTTP file server on the Milk-V Duo and drives ESP32 GPIO through memory-mapped registers.</p>
-            <p><strong className="block text-fd-foreground">Browser builds</strong> The playground compiles to wasm32-wasi in your tab and can cross-compile downloadable native binaries.</p>
+            <p><strong className="block text-fd-foreground">Embedded hardware</strong> A static RISC-V Linux binary runs on boards such as the Milk-V Duo, and the ESP32 library drives GPIO and the serial port through memory-mapped registers.</p>
+            <p><strong className="block text-fd-foreground">Browser builds</strong> The playground compiles to wasm32-wasi, runs the program in your tab, and cross-compiles native binaries for download.</p>
             <p><strong className="block text-fd-foreground">Bootable programs</strong> The unikernel path links NURL programs without a host OS for x64, ARM64, and RISC-V targets.</p>
           </div>
         </div>
@@ -327,16 +327,16 @@ export default function HomePage() {
       {/* ── Standard library ─────────────────────────────────────────────── */}
       <section id="stdlib" className="nurl-section">
         <SectionHeading eyebrow="Standard library" title={<>{releaseFacts[2][0]} modules, included with the toolchain</>}>
-          The standard library is plain NURL source: core types, general-purpose modules, and optional higher-level integrations.
+          The standard library is plain NURL source: core types, general-purpose modules, and higher-level ones such as HTTP and data formats.
         </SectionHeading>
         <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {[
             ['Network', 'TCP, UDP, Post-Quantum TLS 1.3, QUIC, HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, SMTP, and peer-to-peer networking.'],
-            ['Data', 'JSON, Protobuf, Zstandard, TOML, YAML, XML, MessagePack, CBOR, CSV, PostgreSQL, and SQLite.'],
+            ['Data', 'JSON, Protobuf, Zstandard, TOML, YAML, XML, MessagePack, CBOR, CSV, and SQLite.'],
             ['Concurrency', 'Threads, mutexes, channels, atomics, and a stackful M:N async runtime.'],
             ['Core', 'Collections, arbitrary-precision numbers, regex, crypto, compression, UUIDs, paths, and processes.'],
-            ['AI and MCP', 'Anthropic API support plus MCP clients, servers, sessions, and registries.'],
-            ['Tooling', 'LSP, formatter, documentation tools, test and benchmark runners, and a differential fuzzer.'],
+            ['AI and MCP', 'An Anthropic API client, and MCP clients and servers.'],
+            ['Tooling', 'A benchmark harness, structured logging, tracing, a documentation generator, and a simulated network for tests.'],
           ].map(([title, description]) => (
             <article key={title} className="nurl-card">
               <h3 className="font-semibold">{title}</h3>
@@ -350,7 +350,7 @@ export default function HomePage() {
       {/* ── Packages ─────────────────────────────────────────────────────── */}
       <section id="packages" className="nurl-band">
         <div className="mx-auto max-w-6xl">
-          <SectionHeading eyebrow="Packages" title="Packages, one command away">
+          <SectionHeading eyebrow="Packages" title="Packages from the registry">
             The registry supports semver ranges, reproducible lockfiles, and signed tarballs verified by <code>nurlpkg</code> before unpacking.
           </SectionHeading>
           <div className="mt-10 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
@@ -409,12 +409,12 @@ nurlpkg publish`}</CommandBlock>
       <section id="resources" className="nurl-section">
         <SectionHeading eyebrow="References" title="Source, specification, and release history" />
         <div className="mt-10 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <article className="nurl-card"><h3 className="font-semibold">Documentation</h3><p className="mt-2 text-sm text-fd-muted-foreground">Guides and language reference for installing, writing, and running NURL.</p><p className="mt-3 text-sm"><InternalLink href="/docs">Read the docs →</InternalLink></p></article>
+          <article className="nurl-card"><h3 className="font-semibold">Documentation</h3><p className="mt-2 text-sm text-fd-muted-foreground">Guides for installing, writing, and running NURL.</p><p className="mt-3 text-sm"><InternalLink href="/docs">Read the docs →</InternalLink></p></article>
           <article className="nurl-card"><h3 className="font-semibold">README</h3><p className="mt-2 text-sm text-fd-muted-foreground">A repository overview of the language, runtime, and build pipeline.</p><p className="mt-3 text-sm"><ExternalLink href={`${repoUrl}#readme`}>Open README →</ExternalLink></p></article>
-          <article className="nurl-card"><h3 className="font-semibold">Formal grammar</h3><p className="mt-2 text-sm text-fd-muted-foreground">The versioned EBNF grammar and historical snapshots.</p><p className="mt-3 text-sm"><ExternalLink href={`${repoUrl}/tree/main/spec`}>Open grammar →</ExternalLink></p></article>
-          <article className="nurl-card"><h3 className="font-semibold">Formal proof (Lean 4)</h3><p className="mt-2 text-sm text-fd-muted-foreground">Lean 4 mechanizing NURL’s memory model (A1, A2 &amp; A3): structs, enums, closures, panics, concurrency, data-race freedom, and leak freedom — and the verified checker behind program certificates.</p><p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm"><InternalLink href="/docs/formal-verification">Interactive explorer →</InternalLink><ExternalLink href={`${repoUrl}/tree/main/formal`}>GitHub source →</ExternalLink></p></article>
+          <article className="nurl-card"><h3 className="font-semibold">Formal grammar</h3><p className="mt-2 text-sm text-fd-muted-foreground">The grammar in EBNF.</p><p className="mt-3 text-sm"><ExternalLink href={`${repoUrl}/tree/main/spec`}>Open grammar →</ExternalLink></p></article>
+          <article className="nurl-card"><h3 className="font-semibold">Formal proof (Lean 4)</h3><p className="mt-2 text-sm text-fd-muted-foreground">A Lean 4 proof that NURL’s ownership rules are sound: no memory error, no leak, no data race in a program the rules accept. It also holds the verified checker behind program certificates.</p><p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm"><InternalLink href="/docs/formal-verification">Interactive explorer →</InternalLink><ExternalLink href={`${repoUrl}/tree/main/formal`}>GitHub source →</ExternalLink></p></article>
           <article className="nurl-card"><h3 className="font-semibold">Changelog</h3><p className="mt-2 text-sm text-fd-muted-foreground">A release-by-release record of changes.</p><p className="mt-3 text-sm"><ExternalLink href={`${repoUrl}/blob/main/CHANGELOG.md`}>Read changelog →</ExternalLink></p></article>
-          <article className="nurl-card"><h3 className="font-semibold">Roadmap</h3><p className="mt-2 text-sm text-fd-muted-foreground">Current work and plans toward 1.0.</p><p className="mt-3 text-sm"><ExternalLink href={`${repoUrl}/blob/main/ROADMAP.md`}>Read roadmap →</ExternalLink></p></article>
+          <article className="nurl-card"><h3 className="font-semibold">Roadmap</h3><p className="mt-2 text-sm text-fd-muted-foreground">The open work.</p><p className="mt-3 text-sm"><ExternalLink href={`${repoUrl}/blob/main/ROADMAP.md`}>Read roadmap →</ExternalLink></p></article>
         </div>
       </section>
 

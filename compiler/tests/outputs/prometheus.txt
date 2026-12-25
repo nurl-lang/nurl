@@ -1,0 +1,59 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+-- the same, measured
+[WARN]  prometheus: two metrics of different kinds are both called speed_bytes_per_second there; the second is left out
+# HELP target_info Target metadata
+# TYPE target_info gauge
+target_info{service_name="shop"} 1
+# HELP shop_orders_total Orders taken\nby "all"
+# TYPE shop_orders_total counter
+shop_orders_total{_9x="true",list="[1,2]",order_colour="5;r\"e\\d\n",share="0.5",otel_scope_name="lib \"x\"",otel_scope_version="1.0"} 3
+# TYPE already_total counter
+already_total 2
+# TYPE in_bytes_total counter
+in_bytes_total 7
+# HELP request_duration_seconds How long
+# TYPE request_duration_seconds histogram
+request_duration_seconds_bucket{le="0.5"} 1
+request_duration_seconds_bucket{le="1.0"} 2
+request_duration_seconds_bucket{le="2.5"} 2
+request_duration_seconds_bucket{le="+Inf"} 3
+request_duration_seconds_sum 10.25
+request_duration_seconds_count 3
+# TYPE pool_used_ratio gauge
+pool_used_ratio 0.25
+pool_used_ratio{otel_scope_name="lib \"x\"",otel_scope_version="1.0"} 1.0
+# TYPE speed_bytes_per_second gauge
+speed_bytes_per_second -4
+-- as OpenMetrics
+# HELP target Target metadata
+# TYPE target info
+target_info{service_name="shop"} 1
+# HELP shop_orders Orders taken\nby \"all\"
+# TYPE shop_orders counter
+shop_orders_total{_9x="true",list="[1,2]",order_colour="5;r\"e\\d\n",share="0.5",otel_scope_name="lib \"x\"",otel_scope_version="1.0"} 3
+# TYPE already counter
+already_total 2
+# TYPE in_bytes counter
+# UNIT in_bytes bytes
+in_bytes_total 7
+# HELP request_duration_seconds How long
+# TYPE request_duration_seconds histogram
+# UNIT request_duration_seconds seconds
+request_duration_seconds_bucket{le="0.5"} 1
+request_duration_seconds_bucket{le="1.0"} 2
+request_duration_seconds_bucket{le="2.5"} 2
+request_duration_seconds_bucket{le="+Inf"} 3
+request_duration_seconds_sum 10.25
+request_duration_seconds_count 3
+# TYPE pool_used_ratio gauge
+pool_used_ratio 0.25
+pool_used_ratio{otel_scope_name="lib \"x\"",otel_scope_version="1.0"} 1.0
+# TYPE speed_bytes_per_second gauge
+# UNIT speed_bytes_per_second bytes_per_second
+speed_bytes_per_second -4
+# EOF
+text/plain; version=0.0.4; charset=utf-8
+application/openmetrics-text; version=1.0.0; charset=utf-8

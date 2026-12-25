@@ -9,6 +9,8 @@
 //   GET /stdlib?URL      the same with the standard library's client
 //   GET /keep?URL        …with one client, kept from request to request
 //   GET /fan?URL         three calls at once, from fibers
+//   GET /baggage?URL     says what baggage came, and GETs URL with one member
+//                        more, from a fiber
 //   GET /panic           falls over
 //   GET /fail            answers 503
 //
@@ -24,6 +26,7 @@ $ `stdlib/ext/http_router.nu`
 $ `stdlib/ext/http_server.nu`
 $ `stdlib/ext/http_telemetry.nu`
 $ `stdlib/std/async.nu`
+$ `stdlib/std/baggage.nu`
 
 @ relay HttpRequest req → HttpResponse { ^ ( relay_with ( http_client_new ) req ) }
 
@@ -59,6 +62,20 @@ $ `stdlib/std/async.nu`
     ^ ( response_text 200 `three calls` )
 }
 
+@ with_baggage HttpRequest req → HttpResponse {
+    : String came ( string_new )
+    ( baggage_each ( baggage_current ) \ s key s value s meta → v {
+        ( string_push_str came key ) ( string_push_char came 61 ) ( string_push_str came value ) ( string_push_char came 10 )
+    } )
+    ? > ( string_len . req query ) 0 {
+        : BaggageScope _b ( baggage_enter ( baggage_set ( baggage_current ) `nurl` `was, here` ) )
+        : String url ( string_clone . req query )
+        ( fiber_join ( spawn_joinable \ → v { ?? ( http_get ( string_data url ) ) { T _ → {} F _ → {} } } ) )
+        ?? ( http_client_get ( http_client_new ) ( string_data . req query ) ) { T _ → {} F _ → {} }
+    } {}
+    ^ ( response_text 200 ( string_data came ) )
+}
+
 @ routes HttpClient kept → Router {
     : Router r ( router_new )
     ( router_get r `/hello` \ HttpRequest req Params p → HttpResponse { ^ ( response_text 200 `hello` ) } )
@@ -73,6 +90,7 @@ $ `stdlib/std/async.nu`
     ( router_get r `/relay` \ HttpRequest req Params p → HttpResponse { ^ ( relay req ) } )
     ( router_get r `/keep` \ HttpRequest req Params p → HttpResponse { ^ ( relay_with kept req ) } )
     ( router_get r `/stdlib` \ HttpRequest req Params p → HttpResponse { ^ ( with_stdlib req ) } )
+    ( router_get r `/baggage` \ HttpRequest req Params p → HttpResponse { ^ ( with_baggage req ) } )
     ( router_get r `/fan` \ HttpRequest req Params p → HttpResponse { ^ ( fan req ) } )
     ( router_get r `/panic` \ HttpRequest req Params p → HttpResponse { ( panic `the handler fell over` ) ^ ( response_text 200 `never` ) } )
     ( router_get r `/fail` \ HttpRequest req Params p → HttpResponse { ^ ( response_text 503 `not now` ) } )

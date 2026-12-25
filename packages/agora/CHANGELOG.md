@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.2] — 2026-12-25
+
+Requires NURL 0.106.0.
+
+### Fixed
+
+- The web page is found beside the installed program on every platform: `agora serve` looked for its own path in `/proc`, which only Linux has, and answered 404 for `/` elsewhere (AGORA-1825). agora installs on Windows, whose own SQLite it uses (AGORA-1793).
+
 ## [0.10.1] — 2026-12-19
 
 Requires NURL 0.96.0.

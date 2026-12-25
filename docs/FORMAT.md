@@ -1,42 +1,23 @@
 # NURL — Canonical Source Format (`nurlfmt`)
 
-This page specifies the **deterministic source-level formatting**
-that `nurlfmt` produces. The rules are opinionated and
-non-configurable: there is one canonical shape per source, full stop.
-Same ethos as `gofmt` / `zig fmt` / `rustfmt --edition=...`.
+This page specifies the layout that `nurlfmt` produces. The rules are
+fixed: there is no configuration.
 
-This is the dual of the byte-identical-IR bootstrap acceptance
-criterion: `nurlc(x) == nurlc(nurlc-roundtrip(x))` checks that the
-compiler is deterministic; `nurlfmt(nurlfmt(x)) == nurlfmt(x)`
-checks that the formatter is. The two together pin the project's
-output stack from source through IR.
-
-The rules are designed to:
-
-* **be cheap to derive from a token stream** — NURL's regular prefix
-  grammar has no precedence and no implicit grouping, so a
-  brace-/paren-/bracket-aware token walker can produce the canonical
-  form without building a CST,
-* **minimise gratuitous diffs** — preserve user line structure where
-  the line break carries information (block bodies, top-level
-  declarations, multi-arm matches) and collapse it where it does not
-  (intra-expression alignment whitespace, blank-run collapsing),
-* **be friendly to LLM generation** — one canonical output shape per
-  semantically-equivalent program means models can target a single
-  layout, and reviewers can run `nurlfmt --check` to gate diff noise.
+`nurlfmt` normalises indentation, the spaces between tokens and the blank
+lines between declarations. It keeps the line breaks the author wrote. NURL
+has no precedence and no implicit grouping, so the formatter works on the
+token stream and needs no parse tree.
 
 ---
 
 ## 1. Indentation
 
-* **4 spaces per nesting level.** No tabs. No exceptions.
+* **4 spaces per nesting level.** No tabs.
 * A nesting level is opened by `{` and closed by `}`. Parentheses
-  `(...)` and brackets `[...]` do **not** add indent levels (call
-  arguments and slice/type-list bodies stay on one line by default,
-  see §6 for the multi-line rule).
+  `(...)` and brackets `[...]` do **not** add indent levels.
 * Top-level declarations sit at indent 0.
-* The closing `}` aligns with the column of the construct that
-  opened the matching `{`.
+* A `}` that starts a line stands at the indent of the block that holds
+  its `{`.
 
 ```nurl
 @ fizzbuzz i n → v {
@@ -45,10 +26,10 @@ The rules are designed to:
         : b div3 == 0 % i 3
         : b div5 == 0 % i 5
         ? & div3 div5
-            { ( nurl_print `FizzBuzz\n` ) }
-            ? div3
-                { ( nurl_print `Fizz\n` ) }
-                { ( nurl_print `\n` ) }
+        { ( nurl_print `FizzBuzz\n` ) }
+        ? div3
+        { ( nurl_print `Fizz\n` ) }
+        { ( nurl_print `\n` ) }
         = i + i 1
     }
 }
@@ -56,95 +37,69 @@ The rules are designed to:
 
 ## 2. Inter-token spacing
 
-* **Exactly one ASCII space between adjacent tokens.** No tabs, no
-  multi-space alignment, no zero-width separation.
-* The lexer's `::` glue inside a single IDENT (`json::parse` →
-  `json__parse`) is preserved verbatim — `::` is part of the token,
-  not a separator.
-* No space between a unary sigil and its single operand only when the
-  sigil is part of the token itself (e.g. negative literals `-7`,
-  `-3.14` lex as one INT/FLOAT token; the `-` carries no space). All
-  prefix operators that are their own token (`!`, `^`, `~`, `\`, `.`,
-  `#`, `?`, `??`, `=`, `:`, `;`, `Z`) take one space before their
-  next token.
+* **One ASCII space between adjacent tokens on a line**, except where §3
+  joins them and before a trailing comment (§8).
+* `::` inside an identifier (`json::parse`) is part of the token and is
+  kept as written.
+* Operators and sigils that are tokens of their own (`!`, `^`, `~`, `\`,
+  `.`, `#`, `?`, `??`, `=`, `:`, `;`, `Z`) take one space before the next
+  token.
+* A type sigil (`*`, `?`, `!`) joins the type after it where the formatter
+  knows the position is a type: after `:`, `#`, `Z`, `@`, a return arrow
+  `→` or another joined sigil, and among the parameters of an `&`
+  declaration (`: *u p`, `→ !i s`, `: **u q`). Among the parameters of an
+  ordinary function it is spaced: `@ f * u p ? T x → v`. `??` is one token
+  and is always spaced: `: ?? i y`. The `%` of a trait
+  object joins its trait in every type position: `@ f %Pet p → v`.
 
 ## 3. Spaces inside delimiters
 
 | Form                | Canonical shape         |
 |---------------------|-------------------------|
 | Call                | `( fn arg arg )`        |
-| Empty call          | `( fn )`                |
-| Slice literal       | `[ T \| 1 2 3 ]`        |
-| Empty slice         | `[ T \| ]`              |
-| Generic instantiation (type pos) | `( Vec i )` |
-| Type-arg list (call site) | `( id [ i ] 42 )` |
-| Type-param list (decl)    | `[ T ]` / `[ A B ]` |
+| Slice literal       | `[T \| 1 2 3]`          |
+| Empty slice         | `[T \|]`                |
+| Generic instantiation (type position) | `( Vec i )` |
+| Type-argument list (call site) | `( id [i] 42 )` |
+| Type-parameter list (declaration) | `[T]` / `[A B]` |
 | Aggregate / enum constructor | `@ Rect { 3 7 }` |
-| Block as expression | `{ stmt stmt }` (single-line OK if short) |
+| Function type       | `( @ R P )`             |
+| Block on one line   | `{ stmt stmt }`         |
+| Empty pair          | `{}` `()` `[]`          |
 
-The rule is mechanical: the **opening delimiter** is followed by
-one space, the **closing delimiter** is preceded by one space, **but
-both sides collapse to nothing when the inside is empty**: `( fn )`
-keeps the spaces because the inside is non-empty (the `fn` name);
-`{}` keeps no spaces because the inside is empty (legal as a no-op
-arm in a ternary, see fizzbuzz).
-
-The `(@ R P*)` function-type form: the lexer accepts both the `(@`
-digraph and the spaced `( @ …` form; nurlfmt canonicalises to the
-spaced form `( @ R P* )`, like every other parenthesised form.
+Parentheses and braces take one space inside each delimiter. Brackets take
+none. An empty pair on one line closes up.
 
 ## 4. Newlines and statements
 
-* Inside a `{ ... }` block, **each statement starts on its own
-  line.** A statement is a `:` let, `=` set, `;` defer, `~` loop,
-  `~ IDENT ...` foreach, or a side-effecting expression.
-* Match arms (`?? expr { ... }`) follow the same rule: each arm on
-  its own line.
-* The opening `{` stays on the same line as the construct that owns
-  it.
-* The closing `}` is on its own line, aligned with the opener.
-* Expressions never wrap automatically — long expressions stay on
-  one line. The user is free to break a long expression across lines
-  with their own newlines + indent, and nurlfmt **preserves
-  user-introduced newlines inside a single expression** (see §7).
+* The formatter adds no line break inside a declaration and removes none.
+  Two statements on one line stay on one line, and so do match arms.
+* An opening `{` and a closing `}` stay on the line where they stand.
+* The two breaks it changes: a line break between `&` with its library tag
+  and the `@` that follows, and one before the `:` of a supertrait clause,
+  are removed.
 
 ## 5. Blank lines
 
-* **Top-level declarations** (`$`, `&`, `%`, `@`, `:` decl) are
-  separated by **exactly one blank line**. Multiple consecutive
-  user-introduced blank lines collapse to one.
-* **Inside a block**, blank lines between statements are preserved
-  if the user wrote one, but multiple consecutive blank lines
-  collapse to one.
-* No blank line immediately after `{` or immediately before `}`.
-* No trailing whitespace on any line.
-* The file ends with **exactly one** `\n` (one final newline, no
-  trailing blank line).
+* A **top-level declaration** (`$`, `&`, `%`, `@`, `:`, with its `pub`,
+  `simd`, `inline`, `unsafe` or `raw` prefix) has one blank line above it.
+* Consecutive declarations of the same kind `$` or `:` keep what the
+  author wrote: packed lines stay packed. A declaration under a comment
+  stays under it.
+* Anywhere, several consecutive blank lines collapse to one.
+* No line has trailing whitespace, except inside a comment (§8).
+* The file ends with one `\n`.
 
-## 6. Long lines and forced wrapping
+## 6. Long lines
 
-`nurlfmt` v1 does **not** automatically wrap long lines. Rationale:
+`nurlfmt` does not wrap long lines. A call `( fn arg arg )` can be broken
+between any two arguments by hand, and the break is kept.
 
-1. Prefix-notation expressions have no precedence cliffs that make
-   one wrap "more right" than another.
-2. NURL's call form `( fn arg arg )` already gives the user a
-   natural wrap point (each arg on its own indented line) when they
-   want it; preserving that decision avoids fighting the user.
-3. Statement-level wrapping is rarely needed — even long-looking
-   forms fit comfortably on 100 columns once stripped of decorative
-   whitespace.
+## 7. Line breaks inside expressions
 
-A future v2 may add a soft column budget (probably 100), but v1's
-contract is "preserve the user's expression-internal newlines if
-present, otherwise keep the expression on one line."
-
-## 7. User-introduced newlines inside expressions
-
-If the user breaks an expression across lines (commonly inside a
-ternary cascade or a multi-arg call), `nurlfmt` preserves those
-line breaks but **re-indents the continuation to the surrounding
-block's indent level** — it does not bump them by an extra level
-for cascading-construct alignment.
+A line break inside an expression is kept, and the continuation is indented
+to the level of the surrounding block. Indentation is a function of brace
+depth alone (§1).
 
 <!-- doctest-prelude
 @ a → v {}
@@ -154,7 +109,7 @@ for cascading-construct alignment.
 : b div5 F
 -->
 ```nurl
-// Before (a cascade the user broke across lines and indented by hand)
+// Before
 ? & div3 div5
         { ( a ) }
     ? div3
@@ -170,8 +125,7 @@ for cascading-construct alignment.
 : b div5 F
 -->
 ```nurl
-// After (formatter keeps the user's line breaks but indents every
-// line at the surrounding block's level — no cascading bump):
+// After
 ? & div3 div5
 { ( a ) }
 ? div3
@@ -179,34 +133,16 @@ for cascading-construct alignment.
 { ( c ) }
 ```
 
-This is intentionally simple: indent is purely a function of brace
-depth (§1). A cascading-construct heuristic (bumping continuation
-lines of a multi-line construct by one extra level) is a possible
-future extension. It is the single biggest visible diff between
-nurlfmt output and conventionally hand-formatted source. The diff is
-**layout-only**: the formatted source still compiles to the same
-LLVM IR as the original, which
-`compiler/tests/nurlfmt_idempotent.sh` enforces (idempotence + IR
-equivalence over `stdlib/`, `examples/`, `compiler/tests/` and the
-compiler itself).
-
 ## 8. Comments
 
-Two recognised forms (grammar §LEXICAL):
+`//` runs to the end of the line. There are no block comments.
 
-* `// ... \n` — line comment, runs to end of line.
-* No block comments (deliberate — one comment shape, less mental
-  load).
-
-Comment placement is **preserved exactly** in two flavours:
-
-* **Trailing comment** (token + comment on same line): kept on the
-  same line, separated from the preceding token by **two spaces**.
+* A **trailing comment** stays on its line, two spaces after the token
+  before it:
   ```nurl
   : i n 0  // counter
   ```
-* **Leading comment** (comment alone on a line): kept on its own
-  line at the same indent as the next non-comment token.
+* A **comment on its own line** stays there, at the indent of its block:
   ```nurl
   // Boot-time setup. Plants index.html on first run.
   @ setup_public_dir → v {
@@ -214,42 +150,29 @@ Comment placement is **preserved exactly** in two flavours:
   }
   ```
 
-A comment that the user placed *between* statements on its own line
-stays on its own line. A comment whose original position is on a
-line by itself is never collapsed onto an adjacent statement.
-
-`//` and the comment text are preserved verbatim — internal whitespace
-and any trailing spaces in the comment body are kept as written.
+The text of a comment is kept byte for byte, trailing spaces included.
 
 ## 9. String literals
 
-Backtick-delimited strings are emitted verbatim, including their
-escape sequences (`\n`, `\t`, `\r`, `\\`, and any pass-through
-`\X`). The `STR` token is opaque to the formatter — it is never
-re-tokenised.
+A backtick-delimited string is one token and is emitted as written, its
+escapes included.
 
 ## 10. Negative numeric literals
 
-A `-` immediately followed by a digit (no intervening whitespace)
-is a single INT/FLOAT token in the grammar. `nurlfmt` emits it the
-same way: `-7`, `-3.14`. Binary minus stays separated: `- a b` for
-`a - b`.
+A `-` directly before a digit belongs to the literal: `-7`, `-3.14`.
+Binary minus stands alone: `- a b`.
 
 ## 11. Idempotence
 
-`nurlfmt(nurlfmt(x)) == nurlfmt(x)` byte-for-byte for every legal
-NURL source `x`. This is enforced by
-`compiler/tests/nurlfmt_idempotent.sh`, which runs the formatter
-twice over the entire `stdlib/`, `examples/`, `compiler/tests/`, and
-`compiler/nurlc.nu` source tree and diffs the second pass against
-the first.
+Formatting is idempotent, and it does not change the program:
 
-A second test confirms semantic equivalence: every formatted file
-must compile to the **same LLVM IR** as its original via `nurlc`.
-This catches any case where the formatter changes a token's
-context (e.g. by losing or inserting a space that affects lexing
-rules — the `< <` vs `<<` boundary, the negative-literal-vs-binary-
-minus boundary).
+* `nurlfmt(nurlfmt(x)) == nurlfmt(x)`, byte for byte;
+* the formatted file compiles to the same LLVM IR as the original.
+
+`compiler/tests/nurlfmt_idempotent.sh` checks both over `stdlib/`,
+`examples/`, `compiler/tests/` and `compiler/nurlc.nu`; run it after a
+change to the formatter. CI runs `compiler/tests/nurlfmt_check.sh`, which
+requires every tracked `.nu` file outside `bench/` to be canonical.
 
 ---
 
@@ -297,12 +220,6 @@ minus boundary).
 }
 ```
 
-Concretely: indent normalised to 4 spaces, decorative inner spacing
-collapsed, `( inc_counter c )` re-spaced canonically (`( fn ... )`
-keeps one space inside), top-level declarations separated by exactly
-one blank line, and the duplicate blank line between the two `= c`
-statements inside `main` collapsed to one.
-
 ---
 
 ## CLI
@@ -311,20 +228,19 @@ statements inside `main` collapsed to one.
 nurlfmt [OPTIONS] [FILE...]
 
 Options:
-    --check         Exit 0 if the input is already canonical, exit 1
-                    otherwise. Print the names of files that need
-                    reformatting to stderr. Emits no source, including
-                    with stdin. Suitable for CI.
-    --write         Reformat each FILE in place. Without this flag the
-                    formatted source is written to stdout.
-    --stdin         Read a single source from stdin and write the
-                    formatted result to stdout. Cannot be combined
-                    with FILE arguments or --write.
-    --              End options; remaining arguments are file paths.
-
-With no FILE and no --stdin, reads stdin → writes stdout (same as
---stdin).
+    --check         Exit 0 if the input is canonical, 1 otherwise. Names
+                    each file that needs reformatting on stderr and prints
+                    no source.
+    --write         Reformat each FILE in place. Without it the formatted
+                    source goes to stdout.
+    --stdin         Read one source from stdin; combines with --check.
+                    Takes no FILE and no --write.
+    --              End of options; the rest are file paths.
+    --help          Print the usage.
+    --version       Print the toolchain version (-v too).
 ```
+
+With no FILE and no `--stdin`, `nurlfmt` reads stdin and writes stdout.
 
 Exit codes:
 
@@ -333,21 +249,9 @@ Exit codes:
 * `2` — usage error, I/O error or a NUL byte in the source.
 
 `--check` and `--write` are mutually exclusive; `--write` requires file
-paths. Unknown options are errors. Read failures preserve the file, and NUL
-bytes are rejected before formatting to prevent writing only a source prefix.
-Writing an already canonical file leaves its modification time unchanged.
+paths. Unknown options are errors. A file that cannot be read or that holds
+a NUL byte is left as it is. Writing a file that is already canonical leaves
+its modification time unchanged.
 
-`tools/nurlfmt/format.nu` exposes `format_source String → String` for repeated
-use. It borrows the source and returns an owned result, dropped with the
-caller's binding. Each call's token stream is two allocations — the token
-vector and one byte buffer holding every token's NUL-terminated text, the EOF
-sentinel's included — released when the call returns.
-
-## Non-goals (v1)
-
-* No configuration. Layout is fixed.
-* No automatic line wrapping (§6).
-* No comment reflowing.
-* No alignment of `:`-typed columns or `=`-targets across lines.
-* No support for editor-driven partial-file formatting (LSP-grade
-  range formatting is a v2 concern).
+`tools/nurlfmt/format.nu` exposes `format_source String → String`. It
+borrows the source and returns an owned result.

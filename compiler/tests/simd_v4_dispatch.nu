@@ -30,12 +30,22 @@ simd v4 @ level → i { ^ + # i ( nurl_cpu_x86_v3 ) * 2 # i ( nurl_cpu_x86_v4 ) 
 
 simd @ level3 → i { ^ + # i ( nurl_cpu_x86_v3 ) * 2 # i ( nurl_cpu_x86_v4 ) }
 
+// Marked functions calling marked ones: each clone calls the clone of its
+// level. `plain.x86v3` may run on a v4 CPU, so it leaves `twice` to the
+// dispatcher, which has a better clone to offer.
+simd @ thrice i x → i { ^ * x 3 }
+
+simd v4 @ nested i x → i { ^ + ( twice x ) ( thrice x ) }
+
+simd @ plain i x → i { ^ + ( twice x ) ( thrice x ) }
+
 @ main → i {
     : ( Vec u32 ) v ( vec_with_cap [u32] 1000 )
     : ~ i k 0
     ~ < k 1000 { ( vec_push [u32] v # u32 + * k 2654435761 12345 ) = k + k 1 }
     ( nurl_println_int # i ( mix v ) )
     ( nurl_println_int ( twice 21 ) )
+    ( nurl_println_int - ( nested 100 ) ( plain 99 ) )
     : i want + # i ( nurl_cpu_x86_v3 ) * 2 # i ( nurl_cpu_x86_v4 )
     ( nurl_println ? & == ( level ) want == ( level3 ) want `probes agree` `probes DISAGREE` )
     ^ 0

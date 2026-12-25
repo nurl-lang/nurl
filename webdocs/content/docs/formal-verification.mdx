@@ -1,40 +1,42 @@
 ---
 title: Formal Verification (Lean 4)
-description: Interactive visual explorer, step-by-step memory & borrow simulator, Lean Blueprint dependency graph, and full Lean 4 proof browser for NURL's ownership model.
+description: What the Lean 4 proof says about NURL's memory model, what it leaves out, and an explorer of its theorems.
 ---
 
-NURL's single-owner memory model ([Memory and Ownership](./memory-and-ownership), [`docs/MEMORY.md`](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md)) is backed by a mechanized **Lean 4** soundness, leak-freedom, and data-race-freedom proof in [`formal/`](https://github.com/nurl-lang/nurl/tree/main/formal) — over **150,000 lines of Lean 4** (live counts in the explorer below and in [`formal/BLUEPRINT.md`](https://github.com/nurl-lang/nurl/blob/main/formal/BLUEPRINT.md)), with **zero `sorry`s** and only Lean's three standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
+The folder [`formal/`](https://github.com/nurl-lang/nurl/tree/main/formal) of the repository holds a Lean 4 proof about NURL's memory model ([Memory and ownership](./memory-and-ownership.mdx), [`docs/MEMORY.md`](https://github.com/nurl-lang/nurl/blob/main/docs/MEMORY.md)). It uses no `sorry` and rests on Lean's three standard axioms only (`propext`, `Classical.choice`, `Quot.sound`).
 
-Use the interactive explorer below to inspect the proof at two levels:
-1. **For Everyone (Tab 1 — Visual Story & Simulator):** Step through concrete NURL programs to see how the compile-time context $\Gamma$ (`Typing.lean`) and runtime memory store `Mem` (`Semantics.lean`) interact, why `vec_push` kills `Slice` views while preserving element borrows (`Eff.kills`), and how panic unwinding (`panic_unwind`) frees every owned allocation via the drop journal.
-2. **For Mathematicians & PL Researchers (Tabs 2–4 — Lean Blueprint DAG, Code Browser & Hole Corpus):** Explore the interactive **Lean Blueprint** theorem/module dependency graphs, browse every **Lean 4 declaration** of A1, A2 and A3 with cross-referenced dependencies, and inspect every soundness hole probe in the corpus.
+The exact claim, its hypotheses and everything it leaves out are in [`formal/CLAIM.md`](https://github.com/nurl-lang/nurl/blob/main/formal/CLAIM.md). In short:
+
+- **The rules are sound.** Every program that a formal calculus of NURL's ownership rules types is memory-safe and leak-free, and, with threads, race-free.
+- **The compiler is tied to the rules one program at a time.** `nurl --certify prog.nu` builds the program's term in the calculus and has Lean's kernel check it. There is no theorem that every program `nurlc` accepts is typed by the rules; apart from certified programs, tests tie the two together.
+- **Some things are trusted, not proven**: Lean's kernel, `unsafe` functions, the runtime's C, LLVM and the linker among others.
+- **Exceptions are listed.** Accepted programs known to break the guarantee are in [`docs/LIMITATIONS.md`](https://github.com/nurl-lang/nurl/blob/main/docs/LIMITATIONS.md#soundness).
+
+The explorer below covers the calculus, phases A1, A2 and A3. Its first tab steps through small NURL programs and shows the typing context Γ beside the memory store. The other tabs hold the graph of the main theorems, every Lean declaration of the three phases, and the soundness probes with the rule each one tests.
 
 <FormalExplorer />
 
----
-
 ## Proof Roadmap & Scope (`formal/CLAIM.md`)
 
-The mechanization is organized into phases:
+| Phase | What it covers | Main theorems |
+|---|---|---|
+| **A1** | The core calculus: owned `Vec` trees (a `String` is a `Vec` of bytes), moves and drop flags, `sink`, `inout`, borrows and views, reallocation, element drop, calls checked against function summaries | `A1.soundness`, `A1.memory_safe` |
+| **A2** | The single-threaded language: structs and enums, closures and trait objects, panics with unwinding and `recover`, destructors, leak freedom | `A2.memory_safe`, `A2.no_leak_end`, `A2.no_leak_panic` |
+| **A3** | Threads: values that move between threads, `Arc`, `Locked`, `Mutex`, `RwLocked`, `Atomic`, channels, library handles, module globals. Data-race freedom is part of the claim; deadlock freedom is not | `A3.claim_full`, `A3.claim_made_full` |
+| **B** | Models of the standard library's raw code (`Vec`, `String`, `HashMap`, `Rc`, `Arc`, channels and others), proven to refine the calculus one call at a time. That the models are the library's code is by inspection | the `proved` rows of [`B/SUMMARIES.md`](https://github.com/nurl-lang/nurl/blob/main/formal/B/SUMMARIES.md) |
+| **C** | A checker, proven sound, that decides whether a program's term is typed; the certificates of `nurl --certify` rest on it | `C.cert_safe`, `C.cert3_safe`, `C.cert3_race` |
+| **D** | A checker, proven sound, of the release paths in a function's LLVM IR: no path frees twice, uses a released block or leaks. The extractor that reads the IR is trusted, and nothing is said about values | `D.checkCFGs_sound` |
+| **F** | For a program in its subset, a Lean model of what the program computes; the run of `main` ends as the model says | `F.run_ok_steps` |
 
-| Phase | Scope | Key Theorems | Status |
-|---|---|---|---|
-| **A1** | Core single-threaded calculus: owned `Vec` trees (a `String` is a `Vec` of bytes), moves and drop flags, `in` / `inout` / `sink`, borrows and `Slice` views, buffer reallocation (`Eff.realloc`), element drop (`Eff.drop`), function summaries (`CallT`, `FnOK`). | `A1.soundness`, `A1.memory_safe` | **Proven** |
-| **A2** | Full single-threaded calculus: A1 + inline structs (`Ty.prod`) and enums/options (`Ty.sum`) with field-precise paths, closures and trait objects as packages (`Val.pkg`, `Rhs.pack`, `Stmt.callc`) with captures by handle and by name (`Kind.name`), panics with unwinding and `recover` (`Stmt.catchR`), the drop journal, and **complete leak freedom**. | `A2.soundness`, `A2.memory_safe`, `A2.no_leak_end`, `A2.no_leak_panic` | **Proven** |
-| **A3** | Concurrency & data-race freedom: threads that move values (`spawn`, `join`; an M:N fiber is a thread of the model), `Send` / `Sync`, `Arc`, `Locked [T]` / `Mutex`, `RwLocked [T]` with its `% Frozen` read guards (`% NotSend`), `Atomic`, channels, library handles whose copies are one state under the crossing check (`SendCheck`), closures and trait objects across threads, and module globals set by their `make` before `main`. Deadlock freedom is not claimed. The stated claim also says race freedom sees every cell access (`CellAdequate`). | `A3.claim_full`, `A3.claim_made_full` (with `A3.claim`, `A3.claim_made`) | **Proven** |
-| **B** | Semantic soundness of the standard library's `unsafe` foundation (`Vec`, `String`, `HashMap`, `Rc` + cycle collector, `Arc`, channels). | `B.push_refines`, `B.rcRelease_ok`, `B.arcDrop_ok`, `B.collect_safe`, … | **B1–B9, B11, B12 proven** for the pieces each models (the models follow the library code by inspection). On a model of the mutator and its root buffer, with no release in progress, every garbage block is reached from a filed root and a collection of the whole buffer leaves none (B7, `B.garbage_filed`, `B.collect_leaves_none`). Not checked: the runtime's C, including the collector's walks, `nurl_vec_drop`, and the atomics and locks across threads, which is phase D's |
-| **C** | Compiler verification: `nurlc` emits proof certificates for accepted programs, checked by a small verified validator. | `C.checked_program_safe2`, `C.checked_claim_made_full`, `cert_safe`, `cert3_safe` | **Verified checker decides A1–A3**; `nurl --certify` certifies one program at a time; for a program in `C.Elab`'s subset the kernel builds the term from nurlc's core IR (`Cert.elab`), so the core IR and how it is read as the calculus are what stay trusted |
-| **D** | Codegen translation validation: drop insertion, drop flags, and the panic drop journal preserve the formal operational semantics. | `D.checkCFGs_sound` | **Drop-path checker proven** for the LLVM IR (D2–D3); D4 relates its operations to A2's semantics one operation at a time, not yet composed with a function's graph. Values are not yet modelled, and the IR-to-CFG extractor is trusted |
-
----
+A program can be outside the calculus and still be accepted by `nurlc`; [`formal/CLAIM.md`](https://github.com/nurl-lang/nurl/blob/main/formal/CLAIM.md#outside-a2) lists the forms. The certificate format is in [`docs/dev/CERTIFICATE.md`](https://github.com/nurl-lang/nurl/blob/main/docs/dev/CERTIFICATE.md).
 
 ## Verifying the Proof Locally
 
-The Lean 4 proof uses toolchain `leanprover/lean4:v4.35.0` with **zero external library dependencies** (Lean 4 core library only). To build every module and verify that the crown theorems depend only on standard axioms:
+The proof uses the toolchain `leanprover/lean4:v4.35.0` and no Lean library beyond the core one:
 
 ```bash
 cd formal
 ./check.sh
 ```
 
-`check.sh` runs `lake build`, rejects any occurrence of `sorry`, `admit`, custom `axiom`, or `native_decide` across `A1/`, `A2/`, `A3/`, `B/`, `C/`, and `D/`, replays every module through the kernel (`leanchecker`), and runs the gate `Check.lean` (`#formal_gate`): every constant of the six libraries, crown theorems included (`A1.memory_safe`, `A2.memory_safe`, `A2.no_leak_end`, `A2.no_leak_panic`, `A3.claim_full`, `A3.claim_made_full`), and everything it reaches rests on Lean's three standard axioms only.
+`check.sh` builds every module, refuses `sorry`, `admit`, added axioms and `native_decide` in the sources, replays every module through Lean's kernel (`leanchecker`), and runs a gate that requires every constant of the seven libraries (`A1`, `A2`, `A3`, `B`, `C`, `D`, `F`), and everything it reaches, to rest on the three standard axioms.

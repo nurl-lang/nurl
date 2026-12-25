@@ -2,8 +2,8 @@ name: otel
 
 # packages/otel, OpenTelemetry for NURL: what it sends, decoded by
 # OpenTelemetry's own bindings and sent through its Collector; a trace that
-# runs through services of two languages; backends that misbehave; what a span
-# costs.
+# runs through services of two languages; backends that misbehave; what a span,
+# a measurement and a log record cost.
 #
 # It runs for the package's own changes, and every night. With `release` the
 # package is tested as its users have it, with the latest NURL release; as
@@ -35,14 +35,14 @@ permissions:
 
 jobs:
   tests:
-    name: spans, HTTP, exporter, cost (${{ matrix.nurl }})
+    name: traces, metrics, logs, HTTP, exporter, cost (${{ matrix.nurl }})
     strategy:
       fail-fast: false
       matrix:
         nurl: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["release", "main"]' || '["release"]') }}
     continue-on-error: ${{ matrix.nurl == 'main' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -101,7 +101,65 @@ jobs:
           PYTHONPATH: /tmp/otel-oracle
           NURL_SAN: 1
         run: python3 packages/otel/tests/test_http.py
-      - name: What a span costs, in instructions and allocations
+      - name: Metrics against OpenTelemetry's SDK for Python, through the Collector, and as Prometheus reads them
+        env:
+          OTEL_COLLECTOR: /tmp/otelcol/otelcol
+          PYTHONPATH: /tmp/otel-oracle
+        run: python3 packages/otel/tests/test_metrics.py
+      - name: The same under the sanitizers
+        env:
+          OTEL_COLLECTOR: /tmp/otelcol/otelcol
+          PYTHONPATH: /tmp/otel-oracle
+          NURL_SAN: 1
+        run: python3 packages/otel/tests/test_metrics.py
+      - name: Log records, decoded by OpenTelemetry's own bindings and through the Collector
+        env:
+          OTEL_COLLECTOR: /tmp/otelcol/otelcol
+          PYTHONPATH: /tmp/otel-oracle
+        run: python3 packages/otel/tests/test_logs.py
+      - name: The same under the sanitizers
+        env:
+          OTEL_COLLECTOR: /tmp/otelcol/otelcol
+          PYTHONPATH: /tmp/otel-oracle
+          NURL_SAN: 1
+        run: python3 packages/otel/tests/test_logs.py
+      - name: OTLP as JSON, read back by the official bindings and by the Collector
+        env:
+          OTEL_COLLECTOR: /tmp/otelcol/otelcol
+          PYTHONPATH: /tmp/otel-oracle
+        run: python3 packages/otel/tests/test_json.py
+      - name: The same under the sanitizers
+        env:
+          OTEL_COLLECTOR: /tmp/otelcol/otelcol
+          PYTHONPATH: /tmp/otel-oracle
+          NURL_SAN: 1
+        run: python3 packages/otel/tests/test_json.py
+      - name: OTLP over gRPC, to the official runtime for Python and to the Collector
+        env:
+          OTEL_COLLECTOR: /tmp/otelcol/otelcol
+          PYTHONPATH: /tmp/otel-oracle
+        run: python3 packages/otel/tests/test_grpc.py
+      - name: The same under the sanitizers
+        env:
+          OTEL_COLLECTOR: /tmp/otelcol/otelcol
+          PYTHONPATH: /tmp/otel-oracle
+          NURL_SAN: 1
+        run: python3 packages/otel/tests/test_grpc.py
+      - name: One trace through NURL and Python services over gRPC
+        env:
+          PYTHONPATH: /tmp/otel-oracle
+        run: python3 packages/otel/tests/test_rpc.py
+      - name: The same under the sanitizers
+        env:
+          PYTHONPATH: /tmp/otel-oracle
+          NURL_SAN: 1
+        run: python3 packages/otel/tests/test_rpc.py
+      - name: Memory, while a backend comes and goes
+        env:
+          PYTHONPATH: /tmp/otel-oracle
+          SOAK_SECONDS: ${{ github.event_name == 'pull_request' && '45' || '600' }}
+        run: python3 packages/otel/tests/test_soak.py
+      - name: What a span, a measurement and a log record cost, in instructions and allocations
         run: python3 packages/otel/tests/test_cost.py
       - name: The generated names and the compliance table are what their sources say
         run: |

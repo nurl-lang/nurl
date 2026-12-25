@@ -26,6 +26,7 @@
 // device transmitting frames, the IP layer wrapping segments) walk the
 // packets in order exactly once and then clear.
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/bytes.nu`
 $ `stdlib/core/rcbox.nu`
 
 : PktBufImpl {
@@ -58,6 +59,19 @@ $ `stdlib/core/rcbox.nu`
     : *PktBufImpl p ( __PktBuf_ptr p__h )
     ( vec_clear [u] . p bytes )
     ( vec_clear [i] . p ends )
+}
+
+// Drop the first `n` packets. It moves what stays: drop as many as that.
+@ pktbuf_drop_front PktBuf p__h i n → v {
+    : *PktBufImpl p ( __PktBuf_ptr p__h )
+    : i have ( vec_len [i] . p ends )
+    ? >= n have { ( pktbuf_clear p__h ) ^ } {}
+    ? <= n 0 { ^ } {}
+    : i gone ( vec_at [i] . p ends - n 1 )
+    ( bytes_drop_front . p bytes gone )
+    : ~ i k n
+    ~ < k have { ( vec_put [i] . p ends - k n - ( vec_at [i] . p ends k ) gone ) = k + k 1 }
+    ( vec_truncate [i] . p ends - have n )
 }
 
 // The packet bytes, back to back — what an emitter appends to (then marks)
