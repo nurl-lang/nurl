@@ -817,6 +817,12 @@ structure CloTab where
   /-- (AGORA-1187) Each closure code's static captures (`statCaps`): raw
       text held by its environment as a view of a literal's static text. -/
   sc : List (W × List Nat) := []
+  /-- (AGORA-1676) Does a function of the program's own store into a field of
+      a struct (`fieldStoredB`)? Then A2 tracks no number a struct's field
+      holds, as it tracks none a buffer holds: every read of one is a number
+      the model does not know (`.any`, `fieldTemp`), so a store of one
+      changes nothing A2 sees (`fstoreS`). -/
+  nst : Bool := false
 
 def indexOfB (xs : List (List Nat)) (x : List Nat) : Option Nat :=
   match xs with
@@ -1503,18 +1509,18 @@ def tyOf (cl : CloTab) (t : W) : Option Ty :=
       | some f => (dtorU cl.tyls cl.dts t).map (.dtor f)
       | none => tyR cl.tyls cl.dts tyFuel [] t
 
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Slice__u8") = some (.slice .int) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Vec__str") = some (.vec (.slice .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Slice__u8") = some (.slice .int) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Slice__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Vec__String") = some (.vec (.vec .int)) := by decide +kernel
 
 /-- (step 9) A channel of numbers, of `String`s, of `Vec`s of numbers; none
     of raw text, of a struct, of a channel; none inside an option. -/
-example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__W") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "%Channel__Channel__i64") = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
+example : tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__i64") = some (.lk (.prod (.vec .int) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__String") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__Vec__i64") = some (.lk (.prod (.vec (.vec .int)) .int)) ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__str") = none ∧ tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__W") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "%Channel__Channel__i64") = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (enc "{ i1, %Channel__i64 }") = none := by decide +kernel
 
 /-- `i64` inside `n` options, as its bytes (`{ i1, ` … ` }` `n` times; built
     from the bytes, no string literal for the kernel to build). -/
@@ -1524,14 +1530,14 @@ def nestOpt : Nat → List Nat
 
 /-- `tyFuel`'s bound: a number inside 31 options is read, inside 32 it is
     refused (fail closed; the translator follows any depth). -/
-example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (encB (nestOpt 31))).isSome = true ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (encB (nestOpt 32)) = none ∧
-    tyOf ⟨0, [], [], [], false, [], [], [], [], [], []⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
+example : (tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (encB (nestOpt 31))).isSome = true ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (encB (nestOpt 32)) = none ∧
+    tyOf ⟨0, [], [], [], false, [], [], [], [], [], [], false⟩ (encB (nestOpt 2)) = some (.sum .int (.sum .int .int)) := by decide +kernel
 
 /-- `%String` is no struct (a place `v/ctl` of a String is refused), though
     a struct may hold one. -/
 example : structNameB stringTyB = false ∧ structNameB (bytesOf "%P") = true ∧
-    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], []⟩
+    tyOf ⟨0, [], strs [["ty", "%P", "1", "0-----", "P", "A", "0", "F", "2", "x", "i64", "s", "%String", "V", "0"]], [], false, [], [], [], [], [], [], false⟩
       (enc "%P") = some (.prod .int (.vec .int)) := by decide +kernel
 
 /-- A closure type's result or argument as A2's type: `tyOfB`'s, or a
@@ -2384,6 +2390,18 @@ def changeOf (sm : Summary) (j : Nat) : Option Eff :=
   else if ir then some .dropIn
   else none
 
+/-- `replaces`: the summary key of a parameter given another value. -/
+def kReplaces : List Nat := [114, 101, 112, 108, 97, 99, 101, 115]
+example : kReplaces = bytesOf "replaces" := by decide +kernel
+
+/-- (AGORA-1676, the translator's `__nums_changed`) Does the summary of a
+    function that takes parameter `j` `inout` say no more of it: none of its
+    buffers dropped, moved, written or replaced, the value given no other,
+    and no view left in a parameter? Then numbers in fields are all that
+    changes. -/
+def numsChangedB (sm : Summary) (j : Nat) : Bool :=
+  (changeOf sm j).isNone && !sumHasWord sm kReplaces j && sm.val kVkeeps == some [58]
+
 /-- A word's leading decimal digits: their number, how many, and the rest. -/
 def digitsSplit : List Nat → Nat → Nat → Nat × Nat × List Nat
   | c :: cs, v, n => if 48 ≤ c && c ≤ 57 then digitsSplit cs (v * 10 + (c - 48)) (n + 1) else (v, n, c :: cs)
@@ -2471,7 +2489,9 @@ def keepsSaid (sm : Summary) (ps : List (PMode × Ty)) (oh : List (Nat × Nat ×
 def freeHolds (own : Bool) (rt : Ty) (hs : List (Nat × Kind)) : List (Nat × Kind) :=
   match hs with
   | [] => []
-  | hs => if !own && (match rt with | .int => false | t => !t.holdsView) then [] else hs
+  -- (AGORA-1676) nor does a slice of numbers, or raw text: it is a view, and
+  -- what it points into its lends say; its elements hold nothing
+  | hs => if !own && (match rt with | .int => false | .slice .int => true | t => !t.holdsView) then [] else hs
 
 /-- What a code's summary says it does to its parameter `j`
     (`__clo_unions`): 1 drops, 2 reallocs, 4 ireallocs, 8 mutates. -/
@@ -3658,9 +3678,9 @@ def fieldAt (c : CloTab) (vs : VTab) (w : W) :
 /-- A place of a String (`v0/ctl`, its handle: the IR's `ty %String` line
     has one field) is refused; the same place of a struct of one number
     field is read. -/
-example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], []⟩
+example : fieldAt ⟨0, [], strs [["ty", "%String", "1", "0-----", "String", "A", "0", "F", "1", "ctl", "i8*", "V", "0"]], [], false, [], [], [], [], [], [], false⟩
       (VTab.of [(0, 0, 0, enc "%String")]) (enc "v0/ctl") = none ∧
-    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], []⟩
+    (fieldAt ⟨0, [], strs [["ty", "%S", "1", "0-----", "S", "A", "0", "F", "1", "ctl", "i64", "V", "0"]], [], false, [], [], [], [], [], [], false⟩
       (VTab.of [(0, 0, 0, enc "%S")]) (enc "v0/ctl")).isSome = true := by decide +kernel
 
 /-- Field `i` of a struct of `n` fields, of A2 type `t` (its fields nested
@@ -3737,20 +3757,29 @@ def placeTy (c : Ctx) (w : W) : Option W :=
       (nth? flds i).map (·.2)) bt
   | _ => none
 
+/-- (AGORA-1676) A number a field holds, where none is tracked
+    (`CloTab.nst`): the field read all the same, then any number. -/
+def anyAfter (pre : List (Nat × Rhs)) : M (List (Nat × Rhs) × Nat) := do
+  let x ← M.fresh
+  pure (pre ++ [(x, .expr .any)], x)
+
 /-- A field read into a temporary through the pairs (`__field_temp`): the
     bindings it needs (each fresh), and the variable holding the field (a
     struct of one field is its field: its variable). (AGORA-1187) A nested
     place: `fieldPathTemp`. -/
 def fieldTemp (c : Ctx) (w : W) : M (List (Nat × Rhs) × Nat) := do
-  if ((wordOf w).filter (· == 47)).length ≥ 2 then fieldPathTemp c w else
-  let (b, i, n, _, _) ← M.lift (fieldAt c.cl c.rvars w)
+  if ((wordOf w).filter (· == 47)).length ≥ 2 then do
+    let (pre, x) ← fieldPathTemp c w
+    if c.cl.nst && ((placeTy c w).bind (tyOf c.cl)) == some .int then anyAfter pre else pure (pre, x) else
+  let (b, i, n, t, _) ← M.lift (fieldAt c.cl c.rvars w)
   if n == 1 then pure ([], c.var b)
   else do
     let (pre, cur) ← sndChain i (c.var b)
-    if i + 1 < n then do
-      let x ← M.fresh
-      pure (pre ++ [(x, .fst cur)], x)
-    else pure (pre, cur)
+    let (pre, x) ← (if i + 1 < n then do
+        let x ← M.fresh
+        pure (pre ++ [(x, .fst cur)], x)
+      else pure (pre, cur))
+    if c.cl.nst && fieldTy t i n == some .int then anyAfter pre else pure (pre, x)
 
 /-- Does a word hold a `/` (a place with a field, `__has op "/"`)? A whole
     variable, as most operands are, holds none; its reading (`vref`) is
@@ -7004,6 +7033,17 @@ def fstoreChain (y k n : Nat) : M Stmt := do
   pure ((List.range m).foldr (fun jj b => .unpair (rv.getD jj 0) (av.getD jj 0) (rv.getD (jj + 1) 0) b)
     (.letv v (.expr .any) body))
 
+/-- (AGORA-1676, the translator's `__fstore`) The store of a number into the
+    place `w`, field `k` of `n` of variable `y`: where the program's numbers
+    in fields are not tracked (`CloTab.nst`), the field reached as a read of
+    it is, so the struct is live, and nothing changed that A2 sees; else the
+    field replaced in place. -/
+def fstoreS (c : Ctx) (w : W) (y k n : Nat) : M Stmt :=
+  if c.cl.nst then do
+    let (pre, _) ← fieldTemp c w
+    pure (wrapPre pre .skip)
+  else fstoreChain (c.var y) k n
+
 /-- (AGORA-1674, the translator's `__any_nums`) A value of type `t`, of numbers
     alone and no sum, whose numbers are any numbers: the bindings that make it
     and its variable. -/
@@ -7057,7 +7097,7 @@ def numsAfterS (c : Ctx) (callee : CoreFn) : Nat → List W → M (List Stmt)
             let (pre, v) ← anyNumsS t
             pure (wrapPre pre (.assign (c.var k) (.var v))))
         | none => (match fstoreAt c op [kUse, kC] with
-          | some (b, i, n, _, _) => fstoreChain (c.var b) i n
+          | some (b, i, n, _, _) => fstoreS c op b i n
           | none => M.fail))
       let r ← numsAfterS c callee (j + 1) ops
       pure (st :: r)
@@ -7133,13 +7173,26 @@ def CloTab.sp (cl : CloTab) (q : CoreFn) : Bool := cl.thr && cl.spawned.contains
 def changerB : List (List Nat) := [vecPushB, vecClearB, vecTruncB, vecReserveB, vecShrinkB, stringPushStrB,
   stringPushCharB, vecSetB, vecPutB, stringPushIntB]
 
+/-- (AGORA-1656) Is `t` a `String`, a `Vec` or a `Box`: a buffer a call may
+    change through its handle? (A handle of another kind is changed under its
+    own lock or count, and raw text is a view.) -/
+def bufTyB (t : List Nat) : Bool := t == stringTyB || prefixN vecTyB t || prefixN boxPfxB t
+
 /-- Does closure code `q`'s body change its capture `k` in place
     (`__changes`): a line whose first word `call` is followed by a changer
-    and, past its count, the text `v<k>`? -/
-def changesB (body : List (List W)) (k : Nat) : Bool :=
+    and, past its count, the text `v<k>`, or (AGORA-1656) by any function
+    whose summary says it changes the buffer it is handed there (`box_set`,
+    a function of the program's that pushes; `buf`: k is a buffer)? -/
+def changesIn (tops : List (List W)) (buf : Bool) (body : List (List W)) (k : Nat) : Bool :=
   body.any fun l => match l.dropWhile (· != kCall) with
-    | kCall :: f :: _ :: a0 :: _ => changerB.any (prefixN · (wordOf f)) && vIdOf (wordOf a0) == some k
+    | kCall :: f :: _ :: ops =>
+      (changerB.any (prefixN · (wordOf f)) && (ops.head?.bind fun a => vIdOf (wordOf a)) == some k) ||
+        (buf && (idxFrom 0 ops).any fun e => vIdOf (wordOf e.2) == some k && (changeOf (sumOf tops f) e.1).isSome)
     | _ => false
+
+@[inherit_doc changesIn]
+def changesB (tops : List (List W)) (q : CoreFn) (k : Nat) : Bool :=
+  changesIn tops (bufTyB (wordOf (tyD q.rvars k kEmpty))) q.body k
 
 /-- Does closure code `q`'s body give its capture `k` a new value
     (`__replaces`): a line `assign v<k> …`? AGORA-1095. -/
@@ -7153,7 +7206,7 @@ def replacesB (body : List (List W)) (k : Nat) : Bool :=
     `drop`, of a buffer only; one the code gives a new value, `inout` at
     `replace` (AGORA-1095). -/
 def capModeOf (cl : CloTab) (q : CoreFn) (k : Nat) : Option PMode :=
-  if !bitB (baseFlags q.rvars k) 3 && !changesB q.body k then some .inp
+  if !bitB (baseFlags q.rvars k) 3 && !changesB cl.tyls q k then some .inp
   else match capTyS (cl.sp q) (varTy cl q.rvars k) with
     | some (.vec _) => some (.inout (if replacesB q.body k then .replace else .drop))
     | _ => none
@@ -7305,7 +7358,7 @@ def sigmaOf : Option Ty → Option Nat
     code `q` one the code does not change either? -/
 def capOfLent (tops : List (List W)) (f : CoreFn) (sid : Nat) (q : CoreFn) (k : Nat) : Bool :=
   !startsB f.name closureB && !bitB (baseFlags f.rvars sid) 1 && (changeOf (sumOf tops f.name) sid).isNone &&
-    !bitB (baseFlags q.rvars k) 3 && !changesB q.body k && !replacesB q.body k
+    !bitB (baseFlags q.rvars k) 3 && !changesB tops q k && !replacesB q.body k
 
 /-- (AGORA-1054) Each closure code's lending captures (`__lend_caps`): a
     capture `CORE_VF_ENVOWN` (bit 11) of type `%String` or `%Vec__i64`
@@ -7402,7 +7455,7 @@ def statCaps (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) : List (W
                       tyD f.rvars sid kEmpty == kI8p && viewParamB cl (sumOf tops f.name) f sid)
                 | none => false
               | none => false) &&
-              !bitB (baseFlags q.rvars k) 3 && !changesB q.body k && !replacesB q.body k &&
+              !bitB (baseFlags q.rvars k) 3 && !changesB cl.tyls q k && !replacesB q.body k &&
               !(lendCapsOf cl.lc q.name).contains k
             some (c, k, st)
           else none)
@@ -7563,6 +7616,24 @@ def retR (c : Ctx) (h : W) : Option Rhs :=
       | some r => some r
       | none => globAt c.cl h 0 c.tops
 
+/-- (AGORA-1669, the translator's `__ret_copied`) Is `h`, handed back, copied
+    by nurlc there: raw text the term has as a view, where the function's
+    answer is the caller's own on every call (`ret_owned=str`)? A buffer
+    handed over that someone else owns would be released twice. -/
+def retCopyB (c : Ctx) (h : W) : Bool :=
+  match vref h with
+  | some k => !c.resLent && tyD c.rvars k kEmpty == kI8p && c.sum.val kRetOwned == some [115, 116, 114] &&
+      c.vl k == some (.slice .int)
+  | none => false
+
+example : [115, 116, 114] = bytesOf "str" := by decide +kernel
+
+/-- (AGORA-1669) That copy: a fresh buffer after a read of the view. -/
+def retCopyS (c : Ctx) (h : W) : M Stmt := do
+  let x ← M.fresh
+  let (pre, st) ← readWrap c h (newS c x .int (.assign c.rslot (.var x)))
+  pure (wrapPre pre st)
+
 /-- A `let`'s head (out of `go`, which the kernel unfolds once a
     statement: its size costs every statement): the variable, its type's
     destructor (a `letd`: step 8), and the lines after it where its value
@@ -7576,7 +7647,7 @@ def letHead (c : Ctx) (h1 h2 : W) (more : List W) (rest : List Item) :
   -- (a binding of a destructor type is a `letd`, and its value is never
   -- returned at once: the translator's rule)
   let dt := c.cl.dtorF (tyD c.rvars k kEmpty)
-  let atOnce := !(h2 == kCall || h2 == kClosure || h2 == kCallind) && dt.isNone
+  let atOnce := !(h2 == kCall || h2 == kClosure || h2 == kCallind) && dt.isNone && !retCopyB c (varW k)
   pure (k, dt, if atOnce then retAt h1 (rest.dropWhile isLD) else none)
 
 /-- `let x r` returned at once, over the rest `r`: the result takes `rv`. -/
@@ -7649,6 +7720,11 @@ def goRet (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) : M Stmt 
     let d ← M.depth
     let r ← g c false rest tail
     return seqS (.seq (wrapPre fp (.assign c.rslot (.expr (.var x)))) (.exit d)) r
+  if retCopyB c h then
+    let st ← retCopyS c h
+    let d ← M.depth
+    let r ← g c false rest tail
+    return seqS (.seq st (.exit d)) r
   let e ← M.lift (retR c h)
   let d ← M.depth
   let r ← g c false rest tail
@@ -7664,6 +7740,10 @@ def goRetnx (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h : W) : M Stm
     let (fp, x) ← numFieldS c h
     let r ← g c false rest tail
     return seqS (wrapPre fp (.assign c.rslot (.expr (.var x)))) r
+  if retCopyB c h then
+    let st ← retCopyS c h
+    let r ← g c false rest tail
+    return seqS st r
   let e ← M.lift (retR c h)
   let r ← g c false rest tail
   pure (seqS (.assign c.rslot e) r)
@@ -7677,7 +7757,7 @@ def goLet (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 h2 : W) (more
   -- (step 8) a binding of a destructor type is a `letd`, and its
   -- value is never returned at once (the translator's rule)
   let dt := c.cl.dtorF (tyD c.rvars k kEmpty)
-  let atOnce := !(h2 == kCall || h2 == kClosure || h2 == kCallind) && dt.isNone
+  let atOnce := !(h2 == kCall || h2 == kClosure || h2 == kCallind) && dt.isNone && !retCopyB c (varW k)
   match (if atOnce then retAt h1 (rest.dropWhile isLD) else none) with
   | some after => do
     -- `let x r` whose value is returned at once: the result takes `r`
@@ -7725,7 +7805,7 @@ def goAssign (c : Ctx) (g : GoR) (rest : List Item) (tail : Stmt) (h1 : W) (more
   match fstoreAt c h1 more with
   | some (y, k, n, h2, more2) => do
     let ev ← evalRest c h2 more2 .skip
-    let ch ← fstoreChain (c.var y) k n
+    let ch ← fstoreS c h1 y k n
     let r ← g c false rest tail
     pure (seqS (.seq ev ch) r)
   | none => do
@@ -8207,7 +8287,7 @@ def go (c : Ctx) : Nat → Bool → List Item → Stmt → M Stmt
     (AGORA-1293) it is a number, which owns nothing and is read; `inout`, a
     buffer the function changes through as its summary says (AGORA-994),
     else read only. -/
-def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Nat) : PMode :=
+def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Nat) (stub : Bool := false) : PMode :=
   let base := match lastVar fn.rvars j with
     | some (_, _, fl, _) => fl
     | none => 0
@@ -8220,7 +8300,12 @@ def modeOf (cl : CloTab) (sm : Summary) (fn : CoreFn) (views : List Nat) (j : Na
   -- and the caller's is any number after the call (`numsAfterS`)
   else if bitB base 1 then
     (match vlOf cl fn.rvars views [] j with
-      | some t => if numsOnlyB t then .inp else .inout .replace
+      | some t => if numsOnlyB t then .inp
+        -- (AGORA-1676) a struct in which only numbers change, none of them
+        -- tracked: nothing A2 sees changes, so it is read. The checker proves
+        -- that of the body; a stub (`stub`) has none, and the summary leaves
+        -- out some values given whole, so an assumed function keeps `inout`
+        else if cl.nst && !stub && numsChangedB sm j then .inp else .inout .replace
       | none => .inout .replace)
   -- (AGORA-1187) raw text is a view no code of the program changes
   -- through: a change the summary names there is read only (`__mode`)
@@ -8565,7 +8650,7 @@ def cloFnElab (c0 : Ctx) (fn : CoreFn) (items : List Item) (rt : Ty) (own : Bool
   -- that changes a capture it holds in place, or gives it a new value, is
   -- not translated (`__read_caps`; it is assumed by a stub instead). A
   -- run-once closure's capture is its own.
-  if !g.tk && g.caps2.any (fun k => changesB fn.body k || replacesB fn.body k) then none
+  if !g.tk && g.caps2.any (fun k => changesB g.c.tops fn k || replacesB fn.body k) then none
   let tail : Stmt := if fn.ret == kVoid then .assign g.rslot (.expr (.lit 0)) else .skip
   let s0 : St := ⟨g.rslot + 1 + g.nothers + 1, [], 0, [], 0⟩
   -- (AGORA-1319) a result that is an option of a number: `ret c` is `none`
@@ -8627,7 +8712,9 @@ def lentSig (sm : Summary) (fn : CoreFn) (own : Bool) (slice : Bool := false) :
       ((List.range fn.np).filter fun j =>
         (viaLk && match lk[j]? with
           | some ch => 49 ≤ ch && ch ≤ 57
-          | none => false) || (slice && numIn rp j)).flatMap fun j => [(j, .view), (j, .self)]
+          | none => false) || (slice && numIn rp j)).filter (fun j => !intTy (tyD fn.rvars j kEmpty))
+        -- (AGORA-1676: a number is no storage, nothing is lent from it)
+        |>.flatMap fun j => [(j, .view), (j, .self)]
     else []
   pure (own && !lentRes, lends)
 
@@ -9558,7 +9645,7 @@ def fnStubElab (tops : List (List W)) (prog : List CoreFn) (cl : CloTab) (fn : C
       let slp := (sliceParams cl fn).filter (sliceParamOkB cl sm fn)
       let params ← (List.range fn.np).mapM fun j =>
         (if slp.contains j then some (.slice .int) else if slo.contains j then some (.vec .int)
-        else vlOf cl fn.rvars views [] j).map (modeOf cl sm fn views j, ·)
+        else vlOf cl fn.rvars views [] j).map (modeOf cl sm fn views j true, ·)
       -- (AGORA-1644) a stub says all its summary says of what the caller is
       -- left with: a view left in a parameter that the signature does not
       -- name, or a closure handed back that changes what the function was
@@ -10502,6 +10589,29 @@ def progOfS (gl bw : Bool) (tops : List (List W)) (fns : List CoreFn) (excl : Li
 def libHdr (bw : Bool) (tops : List (List W)) (pnames : List W) (f : CoreFn) : CoreFn :=
   if startsB f.file stdlibB && bw && bodyWholeB tops f then { f with body := libCallsBody pnames f.body } else f
 
+/-- (AGORA-1676) Does the call `ws` (its callee, its operand count, its
+    operands) hand a number a field holds to a parameter that takes it
+    `inout`? -/
+def fieldHandedB (prog : List CoreFn) : List W → Bool
+  | f :: _ :: ops => (idxFrom 0 ops).any fun e => hasSlash e.2 &&
+      match prog.find? (·.name == f) with
+      | some q => bitB (baseFlags q.rvars e.1) 1 && intTy (tyD q.rvars e.1 kEmpty)
+      | none => false
+  | _ => false
+
+/-- (AGORA-1676, the translator's `__field_stored`) Does a function of the
+    program's own store into a field of a struct: an assignment to other than
+    a whole variable, or a number a field holds handed to a call that takes
+    it `inout`? -/
+def fieldStoredB (prog : List CoreFn) : Bool :=
+  prog.any fun f => !startsB f.file stdlibB && f.body.any fun
+    | w :: h :: r =>
+      (w == kAssign && (vref h).isNone) || (w == kEval && h == kCall && fieldHandedB prog r) ||
+        ((w == kLet || w == kAssign) && match r with
+          | c :: r' => c == kCall && fieldHandedB prog r'
+          | [] => false)
+    | _ => false
+
 /-- What the program's functions `prog` make of the closures and threads
     (`__mod_fill`), each step as `elabLTA` asks it: whether it spawns, each
     function's spawned closure values and run-once closure values, and the
@@ -10545,9 +10655,9 @@ def setupOf (gl : Bool) (tops : List (List W)) (prog : List CoreFn) :
   -- (AGORA-1319: a type of class `lent` is met at its `lent:` interface,
   -- so `tys` says which are: `CloTab.lentTy`)
   let cl0 : CloTab := ⟨prog.length, headNF (cloScanT tops dts lt (prog.zip (svs.zip tvs)) []), tops, headNF dts, thr,
-    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), []⟩
+    spawned, tk, cc, headNF (cuTab tops prog cc), headNF (lendCaps tops prog), [], false⟩
   -- (AGORA-1187) the static captures, read with the table the rest makes
-  let cl : CloTab := { cl0 with sc := headNF (statCaps tops prog cl0) }
+  let cl : CloTab := { cl0 with sc := headNF (statCaps tops prog cl0), nst := fieldStoredB prog }
   -- (step 6: where the program has closures, the translator reads each
   -- function's variables in id order; `elabIR` reads them in the order of
   -- their `v` lines, and requires the two the same)
