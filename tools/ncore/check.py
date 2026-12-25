@@ -622,6 +622,7 @@ class FnCheck:
         self.join_bound = set()  # the `:` bindings of a join: what an arm selected of an owner by name is theirs
         self.join_lent = set()   # …and the `: ~` ones, which borrow it
         self.called = set()  # the bindings and temporaries that hold a call's result
+        self.call_text = {}      # a call's temporary -> was the call given a local that holds text by name (text_owner)?
         self.call_mixed = set()  # the temporaries of calls whose result is the caller's own on some calls
         self.ret_fresh = False   # some return hands back a value of the function's own that holds something
         self.temp_none = {}      # a literal temporary -> it is an option's `None`
@@ -1783,6 +1784,48 @@ class FnCheck:
             return e is not None and e == self.elem_norm(pty)
         return False
 
+    def rawown(self, vid):
+        """Is `vid` a raw string binding whose string codegen owns on every
+        run (CORE_VF_RAWOWN), not as a call says per run?"""
+        v = self.fn.vars[vid]
+        return v.kind == "local" and getattr(v, "kept", False)
+
+    def raw_mixed(self, rv):
+        """Is `rv` the value of a temporary a call may hand over as its
+        caller's own on some runs?"""
+        return rv[0] == "use" and rv[1][0] == "v" and not rv[1][2] and rv[1][1] in self.call_mixed
+
+    def text_owner(self, st, op):
+        """Is the argument `op` a local of this function, read by name, that
+        holds text, and no raw string that is only a view?  Codegen copies
+        what a call may lend out of one where it is handed back
+        (`__call_lends_local_str`), and nothing it reads through a view."""
+        if op[0] != "v" or self.fn.vars[op[1]].kind != "local":
+            return op[0] == "v" and self.sink_text(op[1])
+        return self.ty_of_place((op[1], op[2])) != ("s",) or (st.vals.get(op[1]) is not None and st.vals[op[1]].own == "O")
+
+    def raw_told(self, st, av, dest):
+        """A raw string under a second name, handed back (`dest` None) or
+        given by `=` to the raw string binding `dest`: codegen tells by the
+        buffer which owner's it is. The caller takes it from that owner, and
+        a binding of an outer block a copy (MEMORY.md §1, AGORA-1500). Of a
+        value block's own bindings, the string its value may be outlives the
+        block (`dest`: the block's temporary)."""
+        block = dest is not None and dest in self.block_temps
+        if dest is not None and not block and dest not in self.cursor_slots:
+            return av
+        parts = {self.loans[l][0][0] for l in av.loans if l in self.loans and self.loans[l][0][1]}
+        mine = {l for l in av.loans if l in self.loans and self.loans[l][0][0] not in parts
+                and (self.fn.vars[self.loans[l][0][0]].kind == "local" or dest is None and self.sink_text(self.loans[l][0][0]))
+                and self.fn.vars[self.loans[l][0][0]].ty == ("s",)
+                and (dest is None or self.fn.vars[self.loans[l][0][0]].blk == dest if block or dest is None
+                     else self.fn.vars[self.loans[l][0][0]].depth > self.fn.vars[dest].depth)}
+        if not mine:
+            return av
+        roots = {self.loans[l][0][0] for l in mine}
+        rest = av.loans - mine
+        return AV(av.own if block and rest else "O", rest, {a for a in av.alias if a[0] not in roots}, av.held, av.call)
+
     def text_of_local(self, st, av):
         """Is `av` - what a call lent - the text of a String (or of a raw
         string) a local of this function holds: every place the call itself
@@ -2218,6 +2261,19 @@ class FnCheck:
         return (any(lent(a) for a in av.alias)
                 or any(l in self.loans and self.loans[l][1] == "handle" and lent(self.loans[l][0]) for l in av.loans))
 
+    def temp_lent(self, st, vid):
+        """Does the temporary `vid`, a call's result or a join's value of a
+        type with no copy, hold on some runs what a binding still owns? (A
+        payload a `??` arm took out of an option goes on with the option, and a
+        `sink` parameter that an arm names is this function's to give.)"""
+        av = st.vals.get(vid)
+        if av is None or av.own not in "OL" or (av.own == "O" and vid not in self.join_temps):
+            return False
+        lent = lambda p: (self.fn.vars[p[0]].kind != "temp" and not self.sink_pay(st, p)
+                          and not (p[1] and self.arm_payload(st, vid, p)))
+        return (any(lent(a) for a in av.alias)
+                or any(l in self.loans and self.loans[l][1] == "handle" and lent(self.loans[l][0]) for l in av.loans))
+
     def arm_payload(self, st, vid, place):
         """Is `place` the payload of an option or a result this function has,
         which the binding `vid` was bound to where a `??` arm took it out? It
@@ -2431,12 +2487,14 @@ class FnCheck:
             return x if not path and (self.block_tail.get(e) == x or outlives) else None
         return x if path or outlives else None
 
-    def selected_go(self, st, av, vid, depth, line):
+    def selected_go(self, st, av, vid, depth, line, dty=None):
         """What `av`, a value of `vid`, is on some runs goes to a holder that
         lives in a scope at `depth`: an owner it is a second name of there -
         one an arm selected, or a call handed back whole - that ends before
         is moved.  (Not what a `: ~` binding of a join borrows: a value that
-        copies is copied there.)"""
+        copies is copied there.  `dty`: the holder's type, if known.  A raw
+        string or a slice is a second name of an owner of its own kind only:
+        of any other, a String, it is a view.)"""
         if vid in self.join_lent:
             return av
         own = not av.call or vid is None or self.T.copyable(self.fn.vars[vid].ty)
@@ -2445,6 +2503,8 @@ class FnCheck:
             # (a call's lend of a value with no copy is not taken over)
             if l in self.loans and self.loans[l][1] == "handle" and not self.loans[l][0][1]
             and self.T.copyable(self.fn.vars[self.loans[l][0][0]].ty)}
+        if dty is not None and dty[0] in VIEW_TYPES:
+            sel = {a for a in sel if (self.ty_of_place(a) or ("?",))[0] == dty[0]}
         sel = sorted(a for a in sel if a[0] != vid)
         whole = av.own == "L" and len(sel) == 1 and not av.call
         gone = set()
@@ -2671,18 +2731,23 @@ class FnCheck:
                   # that owns its value on some paths only, it is pointed
                   # at it. A slot born owning takes a copy of whatever it
                   # is given, and any slot one of an owned binding.)
-                  and (not src.loans or dest_vid not in self.cursor_slots)):
+                  and (self.rawown(vid) or not src.loans or dest_vid not in self.cursor_slots)):
                 # `: ~ s y x`, x an owned raw string: a slot of its own is
-                # given a copy of the text (MEMORY.md §7.6, owned string slots)
-                av = AV("O", (), (), frozenset())
+                # given a copy of the text where x owns it on every run
+                # (MEMORY.md §7.6, owned string slots), and views it where a
+                # call says per run whose it is: an owner that borrows x
+                own_slot = self.rawown(vid) or dest_vid in self.own_slots
+                av = AV("O", () if own_slot else {self.loan(st, site, (vid, ()), "view")} | set(src.loans), (),
+                        frozenset() if own_slot else src.held)
             elif (src.own == "O" and not src.loans and vty is not None and vty[0] == "s"
                   and (self.fn.vars[vid].kind == "local" or self.sink_text(vid)) and dv is not None and dv.kind == "temp"
                   and dest_vid not in self.block_temps and not is_ret and not stored
                   and self.fn.vars[vid].depth <= dv.depth):
                 # a join whose arm is an owned raw string of a binding that
-                # lives on hands the join a copy of its text (MEMORY.md
-                # §7.6, owned string slots)
-                av = AV("O", (), (), frozenset())
+                # lives on hands the join a copy of its text where that owns
+                # it on every run (MEMORY.md §7.6, owned string slots), and a
+                # view of it otherwise
+                av = AV("O", () if self.rawown(vid) else {self.loan(st, site, (vid, ()), "view")}, (), frozenset())
             elif (stored and vty is not None and vty[0] == "closure" and self.fn.vars[vid].kind != "temp"
                   and not is_ret):
                 # a closure binding (or parameter) stored into a literal:
@@ -2747,10 +2812,11 @@ class FnCheck:
                     self.moved_from = None
         if (is_ret and av.own == "L" and av.call and dest_ty == ("s",) and op[0] == "v" and not op[2]
                 and self.fn.vars[op[1]].kind == "temp" and av.loans
-                and self.text_of_local(st, av)):
+                and self.call_text.get(op[1]) and self.text_of_local(st, av)):
             # the text of a local String (or of an owned raw string) - a
             # local's field too, whatever the local borrows -, as a call
-            # handed it back: the caller is given a copy of it, its own
+            # handed it back that was given that local by name: the caller is
+            # given a copy of it, its own
             # (MEMORY.md §7.6)
             return AV("O")
         if av.held and is_ret:
@@ -2762,13 +2828,16 @@ class FnCheck:
             # assigned to a binding that outlives its captures - holds only
             # copies of their handles (MEMORY.md §2.11, h310)
             av = AV(av.own, av.loans, av.alias, self.closure_owned(av.held, ret=True), av.call)
-        if (dest_vid in self.own_slots and av.loans and av.own in ("L", "O") and not is_ret and not stored
-                and dest_ty == ("s",) and op[0] == "v"):
+        if (dest_vid in self.own_slots and (av.loans and av.own in ("L", "O") or av.own == "N") and not is_ret
+                and not stored and dest_ty == ("s",)):
             # a string binding that owns its value from birth takes its own
             # copy of any value that is not fresh: it holds no view of where
             # the value came from (MEMORY.md §7.6, owned string slots)
             return AV("O")
         own_block = dest_vid is not None and self.refers_to_block(av, dest_vid)
+        if dest_ty == ("s",) and av.loans and not stored and (is_ret or dest_vid is not None):
+            av = self.raw_told(st, av, None if is_ret else dest_vid)
+            own_block = dest_vid is not None and self.refers_to_block(av, dest_vid)
         if is_ret and av.own == "L" and av.alias and op[0] == "v" and not op[2]:
             # what a `?` / `??` or a value block selected among this
             # frame's owners goes to the caller with the return: the one
@@ -2836,7 +2905,7 @@ class FnCheck:
                 and self.local_depth(AV("L", av.loans, av.alias)) > dest_depth):
             # (no copy is made of what an owner here gives up: one an arm
             # selected ends before the new holder does, and hands its value on)
-            av = self.selected_go(st, av, op[1] if op[0] == "v" else None, dest_depth, line)
+            av = self.selected_go(st, av, op[1] if op[0] == "v" else None, dest_depth, line, dest_ty)
             mixed = av.own == "O" and av.loans
         if (av.own == "L" or mixed) and (own_block or self.local_depth(AV("L", av.loans, av.alias)) > dest_depth):
             # (a value nurlc hands over as it is - with its owner flag, no
@@ -4414,6 +4483,7 @@ class FnCheck:
             loans, alias = set(), set()
             if dest_vid is not None:
                 self.call_by_fn[dest_vid] = name in self.prog.fns and name not in getattr(self.prog, "trusted", ())
+                self.call_text[dest_vid] = any(self.text_owner(st, ops[k]) for (k, _, _) in sm["lends"] if k < len(ops))
                 # (the arguments this call may hand back whole, as written)
                 self.call_lent[dest_vid] = [ops[k] for (k, path, kind) in sm["lends"]
                                             if not path and kind == "handle" and k < len(ops)]
@@ -4530,9 +4600,24 @@ class FnCheck:
                     loans |= kept.loans
                     alias |= kept.alias
                     held = {(hp, l) for hp, l in held if hp}
+            mixed = sm.get("mixed") or dty == ("s",) and any(
+                k < len(ops) and ops[k][0] == "v" and not ops[k][2] and ops[k][1] in self.call_mixed
+                for (k, path, _) in sm["lends"] if not path)
             if not loans and not alias:
+                if mixed and dty == ("s",):
+                    # (a string of the callee's own on some runs, a literal
+                    # it was given on the rest)
+                    self.call_mixed.add(dest_vid)
                 return AV("N", (), (), held)
-            if sm.get("mixed") and dest_vid is not None:
+            if dty == ("s",) and (name not in self.prog.fns or name in getattr(self.prog, "trusted", ())):
+                # (raw code may hand back a place inside the string it was
+                # given: a view of a part of it, which is not told by the
+                # buffer - raw_told)
+                for l in [l for l in loans if l in self.loans and not self.loans[l][0][1]]:
+                    root = self.loans[l][0][0]
+                    if self.fn.vars[root].kind == "local" and self.fn.vars[root].ty == ("s",):
+                        loans.add(self.loan(st, (site, "in", root), (root, ("*",)), "view"))
+            if mixed and dest_vid is not None:
                 self.call_mixed.add(dest_vid)
             return AV("L", loans, alias, held, call=True)
         return NONE
@@ -6714,6 +6799,9 @@ class FnCheck:
             self.call_lent[vid] = list(self.call_lent[src])
         if src in self.call_mixed:
             self.call_mixed.add(vid)
+        # (…a block's tail alone: codegen copies the text such a call lent out
+        # of a local at the block's end, and none of a join's arm)
+        self.call_text[vid] = vid in self.block_temps and self.call_text.get(src, False)
 
     def hands_back(self, st, op, vid):
         """Is `op` the result of a call that hands the binding `vid` back
@@ -7726,11 +7814,20 @@ class FnCheck:
                     new = AV("O")
                 if rv[0] == "use" and rv[1][0] == "c":
                     new = self.own_text(v, new)
-                if v.mut and v.kind == "local" and v.ty == ("s",) and new.own == "L":
+                if v.mut and v.kind == "local" and v.ty == ("s",) and not self.rawown(vid):
                     self.cursor_slots.add(vid)
-                if v.mut and v.kind == "local" and v.ty == ("s",) and not new.loans and (
-                        new.own == "O" or (rv[0] == "use" and rv[1][0] == "c")):
-                    self.own_slots.add(vid)
+                if v.kind == "local" and v.ty == ("s",) and new.own != "O" and self.raw_mixed(rv):
+                    # (what a call hands back as its caller's own on some
+                    # calls: the binding owns it on those, as a slot given it
+                    # by `=` does, and what views it ends with it, AGORA-1757)
+                    new = AV("O", new.loans, frozenset(), new.held)
+                if v.ty == ("s",) and self.rawown(vid):
+                    # (codegen owns its string on every run: a fresh one, a
+                    # copy it was given, of a literal's text too)
+                    if v.mut:
+                        self.own_slots.add(vid)
+                    if new.own != "O":
+                        new = AV("O", new.loans, new.alias, new.held, new.call)
                 # (…what it selects there is a part of a value - a field, a
                 # payload: the rules for a part below decide)
                 jparts = any(a[1] for a in jalias)
@@ -7912,6 +8009,11 @@ class FnCheck:
                         and ((v.kind == "local" and v.mut) or v.byref)
                         and v.ty is not None and v.ty[0] == "closure"):
                     repoint = True
+                # (…and a `: ~ s` binding born from a view, whatever it is
+                # given: codegen copies the text only where a raw string
+                # binding owns it - raw_told -, and never a view of a String)
+                if v.ty == ("s",) and vid in self.cursor_slots:
+                    repoint = True
                 # (a lend of something that ends before the target - an inner
                 # block's local, an arm's - is copied in: MEMORY.md §7.6,
                 # "hands it a value of its own")
@@ -8021,10 +8123,12 @@ class FnCheck:
                     mine = [self.loans[l][0] for l in new.loans if self.loans.get(l, ((None,),))[0][0] == vid]
                     # (…the binding alone too, whole on one run and a part on
                     # another: refused below for a value with no copy)
-                    whole_part = any(not pl[1] for pl in mine) and any(pl[1] for pl in mine)
-                    # (…whole_part on an owned result too: a fresh temporary
-                    # the call may hand back beside the binding and its part)
-                    if (rest or whole_part) and (new.call or whole_part) and v.ty is not None and v.ty[0] not in VIEW_TYPES and (
+                    # (…and a part of it alone, `= o ( kid o )`, where the value has
+                    # no copy: the old value goes, the part with it. AGORA-1487)
+                    part = any(pl[1] for pl in mine)
+                    # (…a part on an owned result too: a fresh temporary the
+                    # call may hand back beside the binding and its part)
+                    if (rest or part) and (new.call or part) and v.ty is not None and v.ty[0] not in VIEW_TYPES and (
                             (v.ty[0] in ("opt", "res") and direct) or not self.T.copyable(v.ty)):
                         # which of them a run hands back is not known, so
                         # neither is whether the binding still owns its value.
@@ -8180,6 +8284,14 @@ class FnCheck:
             fcopy = (fty is not None and fty[0] not in VIEW_TYPES and fty[0] != "closure"
                      and self.T.copyable(fty) and not self.T.is_scalar(fty))
             if src is not None and self.maybe_lent(st, src):
+                self.err(ln, f"{self.pname((vid, path))}: a borrowed value would have to be copied here, "
+                             f"and it cannot be copied")
+            if (src is not None and self.fn.vars[src].kind == "temp" and fty is not None and fty[0] not in VIEW_TYPES
+                    and fty[0] != "closure" and self.T.owning(fty) and not self.T.copyable(fty)
+                    and self.temp_lent(st, src)):
+                # what a call lends, or a join on the runs an arm lends,
+                # stored into a field: the holder drops what it holds, and
+                # so does the value's owner (AGORA-1487)
                 self.err(ln, f"{self.pname((vid, path))}: a borrowed value would have to be copied here, "
                              f"and it cannot be copied")
             self.moved_from = None
@@ -8430,7 +8542,8 @@ class FnCheck:
                 self.err(ln, "a closure hands its result to its caller as the caller's own, but on some path "
                              "it hands back a value the body only borrows, which cannot be copied")
             if (op is not None and op[0] == "v" and not op[2] and st.defers and op[1] in self.join_temps
-                    and self.fn.ret is not None and self.T.owning(self.fn.ret) and not self.T.copyable(self.fn.ret)):
+                    and self.fn.ret is not None and self.fn.ret != ("s",) and self.T.owning(self.fn.ret)
+                    and not self.T.copyable(self.fn.ret)):
                 # (a join handed back under a `;` block that selects a local:
                 # the block may still read it, so it is not moved out - its
                 # arm is a lend, copied, and this value has no copy: #186)
@@ -8440,6 +8553,8 @@ class FnCheck:
                 # the join is a lend, copied for the caller - so a value with
                 # no copy would be released twice;
                 # fall_off_join_selecting_a_local_under_a_defer)
+                # (…not a raw string: the exit tells its owner by the buffer,
+                # once the blocks have run - raw_told)
                 if jav is not None and any(not a[1] and self.fn.vars[a[0]].kind == "local"
                                            and st.vals.get(a[0]) is not None and st.vals[a[0]].own == "O"
                                            for a in jav.alias):
