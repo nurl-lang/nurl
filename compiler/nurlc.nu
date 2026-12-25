@@ -104738,14 +104738,15 @@ unsafe @ gen_assign i lex i syms i cg → v {
         // the new share was never released — agora #475.)
         ? & __ud_unk_lend == 0 ( nurl_str_len __ud_kcond ) { = __ud_kcond ( nurl_str_cat `1` `` ) } {}
         ? && __ud_kgo == 0 ( nurl_str_len __ud_kcond ) { = __ud_kcond ( mem_ud_join_lend_cond syms cg bck_rhs_tt bck_rhs_val ) } {}
-        // (…a value with no copy and no key, an enum's, by all it owns: a join
-        // may name the binding whose value this one took. AGORA-1783.)
-        ? && && && __aj ! __ud_kgo != 0 ( nurl_str_len __ud_ptr ) ( __nc_drop_ty vt ) { = __ud_kcond ( mem_ud_join_lend_cond syms cg bck_rhs_tt bck_rhs_val ) } {}
+        // (…a value with no copy whose key does not tell all it owns, an enum's: a
+        // join may name the binding whose value this one took. AGORA-1783.)
+        : b __ud_noky || ! __ud_kgo ( __nc_enum vt )
+        ? && && && __aj __ud_noky != 0 ( nurl_str_len __ud_ptr ) ( __nc_drop_ty vt ) { = __ud_kcond ( mem_ud_join_lend_cond syms cg bck_rhs_tt bck_rhs_val ) } {}
         // (…or the name of such a join, or of the binding itself: where that name
         // owns nothing and holds this very value, it is this one's.)
         ? && && && && ( is_ident_tok bck_rhs_tt ) ! ( seq bck_rhs_val name ) != 0 ( nurl_str_len __ud_ptr ) == 0 ( nurl_str_len __ud_kcond ) ( __nc_drop_ty vt ) {
             : s __ud_from ( mem_udrop_ptr_of syms bck_rhs_val )
-            ? && != 0 ( nurl_sym_len2 syms __ud_from `__live` ) || ! __ud_kgo != 0 ( nurl_sym_len2 syms __ud_from `__jpb` ) { = __ud_kcond ( __not_i1 cg ( mem_udrop_flag_get syms cg __ud_from ) ) } {}
+            ? && != 0 ( nurl_sym_len2 syms __ud_from `__live` ) || __ud_noky != 0 ( nurl_sym_len2 syms __ud_from `__jpb` ) { = __ud_kcond ( __not_i1 cg ( mem_udrop_flag_get syms cg __ud_from ) ) } {}
         } {}
         : s __ud_lco ( nurl_sym_get syms `__last_call_own__` )
         ? & & & != 0 ( nurl_str_len __ud_kcond ) == __ud_tt TT_LPAREN != 0 ( nurl_str_len __ud_lco ) ! ( seq __ud_lco `false` ) {
