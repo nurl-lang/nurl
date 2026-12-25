@@ -74636,8 +74636,8 @@ unsafe @ __jt_reg i cg → s {
 // …for `= name <a closure binding that owns nothing>` (slot `slot`): the
 // env `name` owns is released unless the new value `val` (type `ty`) holds
 // that very env — a second name of it handed back — where the slot keeps
-// it (AGORA-953).
-@ mem_emit_closure_env_drop_unless i syms i cg s name s slot s ty s val → v {
+// it (AGORA-953). Returns what the slot keeps, null where it kept none.
+@ mem_emit_closure_env_drop_unless i syms i cg s name s slot s ty s val → s {
     : s ev ( mem_clo_slot_env syms cg name slot )
     : s ne ( nurl_cg_reg cg )
     ( nurl_print `  ` ) ( nurl_print ne ) ( nurl_print ` = extractvalue ` ) ( nurl_print ( nurl_llty ty ) ) ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `, 1\n` )
@@ -74650,6 +74650,7 @@ unsafe @ __jt_reg i cg → s {
     ( nurl_print `  store i8* ` ) ( nurl_print keep ) ( nurl_print `, i8** ` ) ( nurl_print slot ) ( nurl_print `\n` )
     ( nurl_print `  call void @nurl_closure_drop(i8* ` ) ( nurl_print gone ) ( nurl_print `)` )
     ( emit_dbg_eol )
+    ^ keep
 }
 
 @ mem_emit_closure_env_drop i syms i cg s name → v {
@@ -103582,12 +103583,23 @@ unsafe @ gen_assign i lex i syms i cg → v {
         } {}
         ? __asn_place {} {
             ? | | != 0 ( nurl_str_len __asn_env ) __asn_move_env __asn_call_env
-            { : s __asn_owner ? != 0 ( nurl_str_len __asn_env ) __asn_env
+            { : ~ s __asn_owner ? != 0 ( nurl_str_len __asn_env ) __asn_env
                 ? __asn_call_env __asn_tmp
                 ? != 0 ( nurl_str_len __asn_slot ) ( mem_clo_owner_of syms cg bck_rhs_val ) ``
-                ? ( mem_clo_in_list syms name )
-                { ( mem_emit_closure_env_drop syms cg name ) }
-                {}
+                ? ( mem_clo_in_list syms name ) {
+                    // (…and one that had given this binding its env before,
+                    // `: ~ ( @ i ) v a  = v a`, owns none to give: the
+                    // binding keeps the env it has. Released, it was called
+                    // through both names afterwards, AGORA-1844.)
+                    ? && && __asn_move_env == 0 ( nurl_str_len __asn_env ) && ! __asn_call_env != 0 ( nurl_str_len __asn_slot ) {
+                        : s kept ( mem_emit_closure_env_drop_unless syms cg name __asn_slot vt val )
+                        : s had ( nurl_cg_reg cg )
+                        ( nurl_print `  ` ) ( nurl_print had ) ( nurl_print ` = icmp ne i8* ` ) ( nurl_print __asn_owner ) ( nurl_print `, null\n` )
+                        : s now ( nurl_cg_reg cg )
+                        ( nurl_print `  ` ) ( nurl_print now ) ( nurl_print ` = select i1 ` ) ( nurl_print had ) ( nurl_print `, i8* ` ) ( nurl_print __asn_owner ) ( nurl_print `, i8* ` ) ( nurl_print kept ) ( nurl_print `\n` )
+                        = __asn_owner now
+                    } { ( mem_emit_closure_env_drop syms cg name ) }
+                } {}
                 ? __asn_move_env {
                     ( mem_clo_release_source syms bck_rhs_val )
                     // (f still names the env it gave: lent from the target now,
@@ -103618,7 +103630,7 @@ unsafe @ gen_assign i lex i syms i cg → v {
                 // AGORA-953, one of AGORA-242's twins.)
                 ? & & != 0 ( nurl_str_len __asn_slot ) ( __is_closure_ty vt ) ! & ( is_ident_tok bck_rhs_tt ) ( seq bck_rhs_val name )
                 { ? ( mem_clo_in_list syms name )
-                    { ? ( is_ident_tok bck_rhs_tt ) { ( mem_emit_closure_env_drop_unless syms cg name __asn_slot vt val ) } { ( mem_emit_closure_env_drop syms cg name ) } }
+                    { ? ( is_ident_tok bck_rhs_tt ) { : s __kept ( mem_emit_closure_env_drop_unless syms cg name __asn_slot vt val ) } { ( mem_emit_closure_env_drop syms cg name ) } }
                     {}
                     ( mem_clo_mark_lent syms name T ) }
                 {} }
