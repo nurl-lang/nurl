@@ -152,8 +152,8 @@ line 10
 drop 3
 end
 endfn
-ty	%Point	1	0--------	Point	A	0	F	2	x	i64	y	i64	V	0
-ty	i64	1	0--------		A	0	F	0	V	0
+ty	%Point	1	0---------	Point	A	0	F	2	x	i64	y	i64	V	0
+ty	i64	1	0---------		A	0	F	0	V	0
 sum	shift	2	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
 sum	main	0	safe=1	vkeeps=:	vholds=:	rviews=:	body_done=1
 version	4
@@ -193,14 +193,14 @@ temporary of the value block it was bound in, -1 for none. `<flags>`
 | 8 | a capture taken by pointer: a `: ~` binding the closure assigns ([MEMORY.md §2.3](../MEMORY.md)) |
 | 16 | a temporary made in an arm of a `?` join that the arm's value may view (`? c ( first ( text 1 ) ) …`). The walk hands it on past the join for the call that consumes the join to release, so in the IR it belongs to the enclosing statement: of the join's depth, not ended where the arm's scope ends, dropped where that statement drops its own |
 | 32 | a closure binding given an owner's closure that the walk does not move: a second name of it (`core_second_name`) |
-| 64 | a capture the body marks taken in its env when it gives it away; a later run panics (`core_capture_taken`) |
+| 64 | a capture the body marks taken in its env when it gives it away; a later run panics (`core_capture_taken`); on a temporary, a literal codegen copied every field into that it was given lent: a returned one with a value of its own beside them, or one that moves nothing out of its names. It lends nothing |
 | 128 | the literal a `\` try hands its failure on in (`let x agg F 1 e` in the try's `F` arm). Codegen hands a failure that cannot be copied on in it whole: a lend as the call lent it, the caller told per call whether it owns it (`mem_store_hown`), as `^` of the call's result would. A literal written `@ !T E { F e }` copies its field |
 | 256 | a call's temporary (an option) whose payload codegen reads from a slot it can name (`vec_get`: `mem_note_vec_get`), and takes out of that slot where a consumer takes the payload whole (`mem_vget_consume`): the element leaves its container rather than going over as a copy |
 | 512 | the value a `=` gave a by-pointer capture, which codegen copied in on the runs the call lent: the capture owns it; on a `:` raw string binding, codegen gave it a copy of its own |
 | 1024 | a returned literal codegen made without copying a field it was given lent: the literal is a lend of what that field borrows, on the runs the function answers lent |
-| 2048 | a capture of a closure returned where it is made (`^ \ …`, an arm of the join a `^` hands back, or an argument of the call it hands back), owned by the env: a handle, moved in from its binding, or a copy where the binding borrows or another argument names it; an option or a result owning one, always a copy (`core_capture_envown`). The engine reads it at a return whose value is the closure itself: only such a capture is taken over there (`__closure_owned_at`) |
+| 2048 | a capture of a closure returned where it is made (`^ \ …`, an arm of the join a `^` hands back, or an argument of the call it hands back), owned by the env: a handle, moved in from its binding, or a copy where the binding borrows or another argument names it; an option or a result owning one, always a copy (`core_capture_envown`). The engine reads it at a return whose value is the closure itself: only such a capture is taken over there (`__closure_owned_at`); on a temporary, with 64: a parameter the literal names whole was copied too, not taken over, because the value beside it only may be the literal's own |
 | 4096 | a `:` binding of a call's result that codegen linked to no owner, because the callee is not compiled yet (defined below, a generic instance) |
-| 8192 | a capture of a value its binding owns that cannot be copied, by a closure that stays in the frame: the env carries the binding's drop flag, so the body takes the value over only where it moves it out, the frame releases it otherwise, and releasing the closure releases nothing of it |
+| 8192 | a capture of a value its binding owns that cannot be copied, by a closure that stays in the frame: the env carries the binding's drop flag, so the body takes the value over only where it moves it out, the frame releases it otherwise, and releasing the closure releases nothing of it; on a temporary, a returned literal over a parameter named whole and other lends (it has 1024 as well): where the function takes that parameter over, codegen copied the others |
 | 16384 | a call's temporary codegen gives an owner to the end of the scope, so no `drop` ends it: its type has a destructor of its own, or the field read out of it has no copy and may view another field. A field with no copy read out of it is a lend of it |
 | 32768 | a capture of an `inout` parameter of the function that makes the closure, or of a capture of one, whose type has a copy: what the body hands on of it is a copy, so the value stays the caller's and the closure may run again |
 
@@ -269,21 +269,19 @@ does: a division, a comparison or a widening of a `u64` field is unsigned.
   it: an `unsafe` function, an `unsafe % Send` / `% Sync` assertion, a
   foreign function's `in` / `sync` / `nocapture` claim, each at its file
   and line (`core_print_unsafe`). The standard library's are not listed.
-- `version` is the format's version. Version 2 added the `init` and
-  `unsafe` records and seven flags on a `ty` line; version 3 added the
-  `c<n>` operand, which a reader of version 2 takes for no operand it
-  knows, and the eighth flag `l`. Version 4 has the lines of version 3
-  and means more by one: a call leaves nothing in an `inout` argument
-  that the callee hands on whole, for an option, a slice and a result one
-  of whose arms has an empty value as for a handle; the callee takes any
-  other result over (docs/MEMORY.md §7.6). Without the line an IR that
-  has no such records cannot be told from one of a program that needs
-  none, so a reader refuses an IR older than what it relies on:
-  nurl-cert's certify one below version 2 (`cert_core_version_ok`),
-  tools/ncore one below version 4 (`IR_VERSION`). A new flag of a `v`
-  line leaves the version as it is: a program with a flag that
-  tools/ncore does not know is one it does not check (`VF_KNOWN`); its
-  types are compared all the same.
+- `version` is the format's version. It says what a reader may rely on:
+  from version 2 the `init` and `unsafe` records and seven letters of a `ty`
+  line; from version 3 the `c<n>` operand and the letter `l`; from version 4
+  that a call leaves nothing in an `inout` argument that the callee hands on
+  whole, for an option, a slice and a result one of whose arms has an empty
+  value as for a handle, and that the callee takes any other result over
+  (docs/MEMORY.md §7.6). Without the line, an IR that lacks such records
+  cannot be told from one of a program that needs none, so a reader refuses
+  an IR older than what it relies on: nurl-cert's certify one below version
+  2 (`cert_core_version_ok`), tools/ncore one below version 4
+  (`IR_VERSION`). A new flag of a `v` line leaves the version as it is: a
+  program with a flag that tools/ncore does not know is one it does not
+  check (`VF_KNOWN`); its types are compared all the same.
 
 ### Statements
 

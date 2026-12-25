@@ -1,33 +1,36 @@
 # webdocs
 
-NURL's web documentation site, built with [Fumadocs](https://fumadocs.dev)
-(Next.js App Router). Generated with
-[Create Fumadocs](https://github.com/fuma-nama/fumadocs).
-
-Run development server:
+The site https://nurl-lang.org: the homepage and the documentation pages, built
+with [Fumadocs](https://fumadocs.dev) on Next.js as a static export, and served
+by a Cloudflare Worker.
 
 ```bash
-npm run dev
-# or
-pnpm dev
-# or
-yarn dev
+pnpm install
+pnpm dev             # http://localhost:3000
+pnpm build           # the static site, in out/
+pnpm types:check
 ```
 
-Open http://localhost:3000 with your browser to see the result.
+`pnpm build` needs a git checkout with the `origin` remote: it reads the version
+and the commit from git, and the benchmark results from the `bench-data` branch.
 
-## Explore
+## Layout
 
-In the project, you can see:
+| Path | What |
+| --- | --- |
+| `content/docs/*.mdx` | The documentation pages; `meta.json` is their order in the sidebar |
+| `app/(home)`, `lib/home-content.ts` | The homepage and its text |
+| `app/docs` | The layout of a documentation page |
+| `components/formal-explorer.tsx`, `scripts/gen-formal-data.mjs` | The proof explorer, and the script that reads its data from `formal/` and `tools/fuzz/holes/` |
+| `app/api/search/route.ts` | The search index |
+| `lib/source.ts` | Where Fumadocs finds the pages |
+| `source.config.ts` | Fumadocs MDX options, such as the front matter schema |
+| `worker/index.ts`, `wrangler.jsonc` | The Cloudflare Worker |
 
-- `lib/source.ts`: Code for content source adapter, [`loader()`](https://fumadocs.dev/docs/headless/source-api) provides the interface to access your content.
-- `lib/layout.shared.tsx`: Shared options for layouts, optional but preferred to keep.
-
-| Route                     | Description                                            |
-| ------------------------- | ------------------------------------------------------ |
-| `app/(home)`              | The route group for your landing page and other pages. |
-| `app/docs`                | The documentation layout and pages.                    |
-| `app/api/search/route.ts` | The Route Handler for search.                          |
+Every `nurl` code block of the pages in `WEBDOCS_PAGES`
+(`tools/check_doc_examples.py`) is compiled in CI:
+[`docs/TOOLING.md`](../docs/TOOLING.md#documentation-examples). A new page is
+added to that list.
 
 ## Diagrams
 
@@ -75,19 +78,3 @@ The Worker (`worker/index.ts`) runs only for the paths in `wrangler.jsonc`'s
 `assets.run_worker_first`; everything else is served straight from the
 static export. To try it locally: `pnpm build && npx wrangler dev`, then
 `curl -H 'Accept: text/markdown' localhost:8787/`.
-
-### Fumadocs MDX
-
-A `source.config.ts` config file has been included, you can customise different options like frontmatter schema.
-
-Read the [Introduction](https://fumadocs.dev/docs/mdx) for further details.
-
-## Learn More
-
-To learn more about Next.js and Fumadocs, take a look at the following
-resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js
-  features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-- [Fumadocs](https://fumadocs.dev) - learn about Fumadocs

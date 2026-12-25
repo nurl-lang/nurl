@@ -95,7 +95,7 @@ Prefer `_expect` with a message that says what was expected; the message is what
 
 ## Panics
 
-`( panic msg )` from [`stdlib/std/panic.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/panic.nu) stops the current operation. With nothing to catch it, the process prints `msg` to standard error and exits. `( recover closure )` runs a closure and returns `!v PanicInfo`: a success if the closure finished, the panic's message if it panicked.
+`( panic msg )` from [`stdlib/std/panic.nu`](https://github.com/nurl-lang/nurl/blob/main/stdlib/std/panic.nu) stops the current operation. With nothing to catch it, the process prints `nurl panic: ` and `msg` to standard error and aborts. `( recover closure )` runs a closure and returns `!v PanicInfo`: a success if the closure finished, the panic's message if it panicked.
 
 ```nurl
 $ `stdlib/core/string.nu`

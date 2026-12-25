@@ -200,7 +200,7 @@ theorem Cert.m_race : ∀ C, A3.Reach … C → ¬ A3.Race P C
   has finished, nothing is allocated. It says nothing of a run a panic
   ends.
 - A module global set at start by a function (`: ( Channel i ) g ( make )`)
-  is one of the term's `globals` (A3.6, AGORA-1639): the function that makes
+  is one of the term's `globals` (A3.6): the function that makes
   it and its type. Program.lean names `spawns` too then, empty where the
   program spawns nothing, and the claims come from `C.certOKGB`
   (`formal/C/CertG.lean`): each `make`, run in order before `main`, and
@@ -235,7 +235,7 @@ conditional on those functions. A program gets a conditional certificate
 when every function the translation leaves out can be stubbed and at least
 one of its own functions is translated; otherwise it is `unsupported`, and
 the reason names the first of its own functions that is neither translated
-nor assumed, with why (AGORA-1644). Let `A` be the indices of the assumed
+nor assumed, with why. Let `A` be the indices of the assumed
 functions: the program's own functions the translation does not cover
 (every `unsafe` one among them), and each library function a function of
 the program calls that the translation can stub. `Program.lean` holds, at
@@ -245,7 +245,7 @@ changes elements through a borrow (`Stmt.hasThru`) exactly when the real
 body does. Signature, callees and `hasThru` come from the core IR's `fn`,
 `v` and `sum` lines, without translating the body. A call of a function the
 program does not hold (a foreign one, or the library's with no stub of its
-own) is one a completion runs in place (AGORA-1644): the closures it is
+own) is one a completion runs in place: the closures it is
 handed are among the callees, and it counts as a change through a borrow
 unless its summary shows that it changes nothing but what the body itself
 made. One that may call the program back in another way (a method through a
@@ -548,7 +548,7 @@ end Cert
 A threaded program's theorem is about `C.Elab.elabIR3 ir = some (P,
 spawns, entry)`, a conditional one's about `C.Elab.elabIRCond ir assumed`
 (`C.Elab.elabIR3Cond` with threads). Where the term marks lent parameters
-changed in place (`thru`, AGORA-1316) it is about `C.Elab.elabIRMarked ir
+changed in place (`thru`) it is about `C.Elab.elabIRMarked ir
 assumed cond (C.Elab.marksOf P) = some (threaded, P, spawns, entry)`, in
 all four cases. (`elab` is a keyword of Lean, hence
 `«elab»`; Lean prints the name `Cert.elab`.) With it, the M claims are
