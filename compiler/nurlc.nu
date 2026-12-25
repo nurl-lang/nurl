@@ -74463,7 +74463,9 @@ unsafe @ __jt_reg i cg → s {
         // ends first: `{ : g f … }` released f's env at its `}` — every
         // round, in a loop body — and f was called after it. The new
         // binding is a second name of a closure f still owns. Agora #614.)
-        { ? & & src_owned ! ( mem_clo_deferred syms rhs_val ) >= ( nurl_sym_depth_of syms rhs_val ) ( nurl_sym_depth syms )
+        // (…nor into a `: ~` name, which an `=` may give another closure: it
+        // released this one, and f was called after it.)
+        { ? && && src_owned == 0 ( nurl_sym_len2 syms name `__mutable` ) && ! ( mem_clo_deferred syms rhs_val ) >= ( nurl_sym_depth_of syms rhs_val ) ( nurl_sym_depth syms )
             { = owner ( mem_clo_owner_of syms cg rhs_val ) = owns T
                 ( mem_clo_release_source syms rhs_val ) }
             { ? & src_owned == 1 g_core_live { ( core_second_name syms name ) } {} } } }
@@ -137929,6 +137931,8 @@ unsafe @ __die_at_fn s fname s what s msg → v {
     : s ty ( nurl_sym_get2 syms up `__udty` )
     : ~ s al ( nurl_sym_get2 syms up `__alias` )
     ? | | == 0 ( nurl_str_len al ) == 0 ( nurl_sym_len2 syms up `__live` ) ! ( __clone_supported ty syms ) { ^ ( nurl_str_cat `` `` ) } {}
+    // (What a call lent it for certain is nobody's to give: __lent_for_sure.)
+    ? ( __lent_for_sure syms up ) { ^ ( nurl_str_cat `` `` ) } {}
     : ~ s own ( nurl_str_cat up `` )
     : ~ b turned ( __cursor_turned syms up )
     ~ != 0 ( nurl_str_len al ) {
