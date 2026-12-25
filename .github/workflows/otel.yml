@@ -2,8 +2,8 @@ name: otel
 
 # packages/otel, OpenTelemetry for NURL: what it sends, decoded by
 # OpenTelemetry's own bindings and sent through its Collector; a trace that
-# runs through services of two languages; backends that misbehave; what a span
-# and a measurement cost.
+# runs through services of two languages; backends that misbehave; what a span,
+# a measurement and a log record cost.
 #
 # It runs for the package's own changes, and every night. With `release` the
 # package is tested as its users have it, with the latest NURL release; as
@@ -35,7 +35,7 @@ permissions:
 
 jobs:
   tests:
-    name: traces, metrics, HTTP, exporter, cost (${{ matrix.nurl }})
+    name: traces, metrics, logs, HTTP, exporter, cost (${{ matrix.nurl }})
     strategy:
       fail-fast: false
       matrix:
@@ -112,7 +112,18 @@ jobs:
           PYTHONPATH: /tmp/otel-oracle
           NURL_SAN: 1
         run: python3 packages/otel/tests/test_metrics.py
-      - name: What a span and a measurement cost, in instructions and allocations
+      - name: Log records, decoded by OpenTelemetry's own bindings and through the Collector
+        env:
+          OTEL_COLLECTOR: /tmp/otelcol/otelcol
+          PYTHONPATH: /tmp/otel-oracle
+        run: python3 packages/otel/tests/test_logs.py
+      - name: The same under the sanitizers
+        env:
+          OTEL_COLLECTOR: /tmp/otelcol/otelcol
+          PYTHONPATH: /tmp/otel-oracle
+          NURL_SAN: 1
+        run: python3 packages/otel/tests/test_logs.py
+      - name: What a span, a measurement and a log record cost, in instructions and allocations
         run: python3 packages/otel/tests/test_cost.py
       - name: The generated names and the compliance table are what their sources say
         run: |

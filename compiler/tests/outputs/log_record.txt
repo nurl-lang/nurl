@@ -1,0 +1,26 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+-- nobody takes them
+[INFO]  a line
+[WARN]  with pairs one=1 two=2
+[ERROR] made of parts
+-- taken
+[INFO]  a line
+INFO [a line]  attrs 0
+[WARN]  with pairs one=1 two=2
+WARN [with pairs]  attrs 2
+[ERROR] made of parts
+ERROR [made of parts]  attrs 0
+TRACE [a record]  attrs 0
+FATAL [it is over] app.end attrs 2, in a trace
+ 18 d<time> 16  21  26  5  70  65  84  65  76  42  12  10  10 it 32 is 32 over 50  13  10  3 why 18  6  10  4 beca 56  1  69  1  0  0  0  74  16 abcdefghabcdefgh 82  8 abcdefgh<time>b 7 app 46 end
+[ERROR] once
+another took: once
+the other goes on
+-- nobody again
+[INFO]  a line
+[WARN]  with pairs one=1 two=2
+[ERROR] made of parts
+not exported
