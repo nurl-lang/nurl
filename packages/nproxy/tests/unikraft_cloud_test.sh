@@ -57,7 +57,7 @@ ok() { echo "ok $*"; }
 
 cd "$ROOT" || exit 1
 ./nurl.sh packages/ukcloud/src/main.nu "$UKC" > "$W/build.log" 2>&1 || { tail -5 "$W/build.log"; fail "ukcloud builds"; }
-./nurl.sh packages/nproxy/src/main.nu "$W/nproxy" > "$W/build.log" 2>&1 || { tail -5 "$W/build.log"; fail "nproxy builds"; }
+packages/nproxy/tests/build.sh "$W" src/main.nu "$W/nproxy" > "$W/build.log" 2>&1 || { tail -5 "$W/build.log"; fail "nproxy builds"; }
 
 mkdir -p "$W/fs" "$W/site/docs"
 (cd "$W/fs" && "$W/nproxy" --gen-cert localhost > /dev/null) || fail "a certificate"
@@ -102,7 +102,7 @@ location = [
   { path = "/", return = 200, body = "upstream ok\n" },
 ]
 EOF
-unikernel/build_unikernel.sh --disk packages/nproxy/src/main.nu --fs "$W/fs" -o "$W/nproxy.elf" --out-dir "$W/uk" > "$W/build.log" 2>&1 \
+(cd "$W" && "$ROOT/unikernel/build_unikernel.sh" --disk "$ROOT/packages/nproxy/src/main.nu" --fs "$W/fs" -o "$W/nproxy.elf" --out-dir "$W/uk") > "$W/build.log" 2>&1 \
     || { tail -8 "$W/build.log"; fail "the nproxy image builds"; }
 unikernel/build_unikernel.sh packages/pqc/src/main.nu -o "$W/pqc.elf" --out-dir "$W/uk" > "$W/build.log" 2>&1 \
     || { tail -8 "$W/build.log"; fail "the pqc image builds"; }

@@ -72,6 +72,10 @@
 #     reads it, and proves nothing on a build lake cannot make; that
 #     bundle's reasons name no machine's path; the source put back, a fresh
 #     bundle verifies.
+#  5y. The verdict and Cert.elab in parts (AGORA-1632, tests/parts_unit.nu):
+#     small bundles of every form, stated as a large program's are, prove
+#     what they prove whole; a term that differs from the words' in one
+#     function is not proved, whichever function it is.
 # ============================================================
 set -u
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -6260,6 +6264,56 @@ else bad "a refused bundle's report claims nothing above open"; sed 's/^/       
 if "$C" report "$FM/fm.cert" > "$R/fm.md" 2> /dev/null && grep -qF -- '- **F.model** (proved' "$R/fm.md"; then
     ok "a bundle with --model reports F.model proved"
 else bad "a bundle with --model reports F.model proved"; fi
+
+echo "== 5y. the verdict and Cert.elab in parts (AGORA-1632)"
+# A large program's checks are several theorems, each about a range of its
+# functions. tests/parts_unit.nu states small bundles so, a part every 200
+# bytes: one thread, functions assumed, threads, both, globals set at start.
+# Lean proves the same claims, and the same term. And a term that is not the
+# words' is not proved, whichever of its functions it differs in: in a part,
+# in a function that spawns (left to the last theorem), in an interface.
+PT="$TMP/parts"; mkdir -p "$PT"
+if ( cd packages/nurl-cert && build_prog tests/parts_unit.nu "$PT/parts_unit" -O0 ) > "$PT/build" 2>&1; then
+    bad5=""; npt=0
+    for b in "$TMP/progs/struct_fields_read/struct_fields_read.cert" \
+             "$TMP/progs/thread_spawned_with_a_number_capture/thread_spawned_with_a_number_capture.cert" \
+             "$TMP/progs/thread_sends_on_a_channel_main_receives/thread_sends_on_a_channel_main_receives.cert" \
+             "$TMP/progs/thread_sends_on_a_global_channel/thread_sends_on_a_global_channel.cert" \
+             "$CC/cond.cert" "$CC/tcond.cert" "$RB/init.cert"; do
+        n="$(basename "$b" .cert)"; rm -rf "$PT/$n"; cp -r "$b" "$PT/$n"
+        "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/$n" 200 > "$PT/$n.out" 2>&1
+        if grep -Eq '^verdict [2-9][0-9]* parts, M.safe proved, M.leak proved; Cert.elab [2-9][0-9]* parts, proved$' "$PT/$n.out"; then npt=$((npt + 1))
+        else bad5="$bad5 $n: $(tail -1 "$PT/$n.out")"; fi
+    done
+    if [ -z "$bad5" ]; then ok "in parts, $npt bundles prove what they prove whole (one thread, assumed functions, threads, both, globals)"
+    else bad "in parts, a bundle proves what it proves whole:$bad5"; fi
+    bad5=""; npt=0
+    for n in struct_fields_read thread_spawned_with_a_number_capture; do
+        nf="$(grep -c '^def fn' "$TMP/progs/$n/$n.cert/Program.lean")"
+        k=0
+        while [ "$k" -lt "$nf" ]; do
+            rm -rf "$PT/x"; cp -r "$TMP/progs/$n/$n.cert" "$PT/x"
+            # (one variable slot more than the words give function k: the
+            # checker takes it, the elaboration must not)
+            python3 - "$PT/x/Program.lean" "$k" <<'EOFP' || bad5="$bad5 $n fn$k: no nvars"
+import re, sys
+p, k = sys.argv[1], int(sys.argv[2])
+t = open(p).read()
+i = t.index("def fn%d : Fn :=" % k)
+j = t.find("\ndef ", i + 1)
+s, c = re.subn(r"nvars := (\d+)", lambda m: "nvars := %d" % (int(m[1]) + 1), t[i:j], count=1)
+open(p, "w").write(t[:i] + s + t[j:])
+sys.exit(0 if c == 1 else 1)
+EOFP
+            "$PT/parts_unit$EXE" lean "$ROOT/formal" "$PT/x" 200 > "$PT/x.out" 2>&1
+            if grep -Eq '; Cert.elab [2-9][0-9]* parts, open$' "$PT/x.out"; then npt=$((npt + 1))
+            else bad5="$bad5 $n fn$k: $(tail -1 "$PT/x.out")"; fi
+            k=$((k + 1))
+        done
+    done
+    if [ -z "$bad5" ] && [ "$npt" -gt 5 ]; then ok "in parts, a term one function of which is not the words' is not proved, whichever function ($npt terms)"
+    else bad "in parts, a term one function of which is not the words' is not proved:$bad5"; fi
+else bad "parts_unit.nu does not build"; tail -3 "$PT/build"; fi
 
 echo "== 5z. a lent parameter changed in place (AGORA-1316)"
 MK="$TMP/marks"; mkdir -p "$MK"

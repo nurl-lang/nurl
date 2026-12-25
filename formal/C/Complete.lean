@@ -521,14 +521,21 @@ theorem Stmt.isStubB_sound {s : Stmt} (h : s.isStubB = true) : ∃ s', s = .seq 
   | seq a b => cases b <;> simp [Stmt.isStubB] at h ⊢
   | _ => simp [Stmt.isStubB] at h
 
+/-- `fnAtB`, and at an assumed index that `P` holds a stub. -/
+def fnAtBA (P : Prog) (A : List Nat) (f : Nat) : Bool := match fnOf P f with
+  | some fn => if f ∈ A then fn.body.isStubB else fnOK2B P f fn && stmtCodesB P fn.body
+  | none => true
+
 /-- `progOK2B` but at the assumed indices, where `P` holds a stub. -/
 def progOK2BA (P : Prog) (A : List Nat) : Bool :=
   -- (every assumed index names a function: one past the end could never
   -- be completed)
-  A.all (fun i => decide (i < P.length)) &&
-  (List.range P.length).all fun f => match fnOf P f with
-    | some fn => if f ∈ A then fn.body.isStubB else fnOK2B P f fn && stmtCodesB P fn.body
-    | none => true
+  A.all (fun i => decide (i < P.length)) && (List.range P.length).all (fnAtBA P A)
+
+/-- `progOK2BA` from its parts (`AllTo.step`). -/
+theorem progOK2BA_of {P : Prog} {A : List Nat} {n : Nat} (h : AllTo (fnAtBA P A) n) (hn : P.length = n)
+    (hA : A.all (fun i => decide (i < n)) = true) : progOK2BA P A = true := by
+  rw [progOK2BA, hn, hA, h.all]; rfl
 
 theorem progOK2BA_sound {P : Prog} {A : List Nat} (h : progOK2BA P A = true) :
     (∀ i, i ∉ A → ∀ fn, P[i]? = some fn → FnOK P fn ∧ fn.body.codesOK P) ∧
@@ -543,7 +550,7 @@ theorem progOK2BA_sound {P : Prog} {A : List Nat} (h : progOK2BA P A = true) :
       · exact h'
       · rw [List.getElem?_eq_none h'] at hf; cases hf
     have := h i (List.mem_range.mpr hlt)
-    rw [fnOf_eq, hf] at this; exact this
+    rw [fnAtBA, fnOf_eq, hf] at this; exact this
   refine ⟨fun i hA fn hf => ?_, fun i hA fn hf => ?_, hA⟩
   · have := hat i fn hf
     split at this

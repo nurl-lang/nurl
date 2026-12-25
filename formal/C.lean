@@ -19,6 +19,9 @@ public import C.A3Prog
 public import C.A2Weaker
 public import C.Dedup
 public import C.Look
+public import C.Names
+public import C.Fast
+public import C.Parts
 public import C.A2Exit
 public import C.A2Glue
 public import C.DedupWitness
@@ -26,6 +29,8 @@ public import C.Cert
 public import C.Cert3
 public import C.Elab
 public import C.ElabWitness
+public import C.ElabParts
+public import C.ElabReaders
 public import C.Complete
 public import C.Complete3
 public import C.CertG
@@ -98,4 +103,14 @@ widened by steps 4 to 9 to buffers, views, closures (`elab_clo`), structs
 a type with a `% Drop` of the program's own is A2's `.dtor f u`, its
 values bound by `.letd`) and channels (`elab_chan`: a `Channel T` is A2's
 lock share of its queue and closed flag, its calls `.lockNew`,
-`.lockClone`, `.chanSend`, `.chanRecv`, `.chanClose`). -/
+`.lockClone`, `.chanSend`, `.chanRecv`, `.chanClose`).
+
+What the kernel is spared (AGORA-1632). The reader looks a function's
+summary and a type's line up in a tree by name (`C/Names.lean`), and walks
+lists with functions written on `List.rec` (`C/Fast.lean`); the checkers'
+context tree is read and changed on its own recursor (`C/Dedup.lean`:
+`CtxT.get`, `CtxT.set`). Each is proved equal to the plain definition,
+which compiled code runs (the reader's lookups: `C/ElabReaders.lean`). A
+large program's verdict (`C/Parts.lean`) and term (`C/ElabParts.lean`) are
+several theorems, each about a range of its functions, so that the memory
+is the largest part's. -/

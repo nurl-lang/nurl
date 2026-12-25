@@ -268,7 +268,11 @@ import it under that alias there too, or put the plain import first.
 
 Functions and types share one namespace at file scope: a function and a
 struct, generic struct or enum of the same name are refused at the later
-of the two declarations (a call `( Pt 4 )` would read as the type).
+of the two declarations (a call `( Pt 4 )` would read as the type). A plain
+function and a generic one may share a name: `( f [T] … )` calls the generic,
+`( f … )` the plain one. Inside a function, the name of a parameter or of a
+binding means that value: one that holds a closure is what `( f … )` calls,
+whatever function has the name.
 
 The alias stands before each of the module's names with `__` between, and
 ends where that `__` starts, so it is held to what keeps the spelling
@@ -770,7 +774,7 @@ and a float never convert into each other without a cast.
 
 | NURL | LLVM | Meaning |
 |---|---|---|
-| `v` | `void` | unit (no value) |
+| `v` | `void` | unit (no value): what a function gives back that gives nothing, or the good side of `!v E`; no binding, parameter, field, option or slice holds a `v` |
 | `i` | `i64` | signed 64-bit integer |
 | `u` | `i8` | unsigned 8-bit byte |
 | `f` | `double` | 64-bit IEEE 754 float |

@@ -1,0 +1,94 @@
+name: lua
+
+# packages/lua, the Lua 5.4 interpreter: its own programs, the official Lua
+# test suite and random programs against the reference implementation, then
+# the first two again under the sanitizers (tests/lua_test.sh).
+#
+# These checks are the package's own. They run when it changes, and hold no
+# other pull request back. They use the newest NURL release; when the package
+# needs a newer one than there is (`nurl-version` in its nurl.toml), the
+# toolchain is built from the checkout instead. Every night they run against
+# main's toolchain, with other random programs each time.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/lua/**'
+      - '!packages/**.md'
+      - '.github/workflows/lua.yml'
+  pull_request:
+    branches: [main]
+    # (the push's paths above)
+    paths:
+      - 'packages/lua/**'
+      - '!packages/**.md'
+      - '.github/workflows/lua.yml'
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      toolchain:
+        description: 'which NURL: release or main'
+        default: 'release'
+      rounds:
+        description: 'random programs of 200 calls to compare'
+        default: '1000'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: packages/lua
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TOOLCHAIN: ${{ inputs.toolchain || (github.event_name == 'schedule' && 'main') || 'release' }}
+      LUA_ROUNDS: ${{ inputs.rounds || (github.event_name == 'schedule' && '2000') || '200' }}
+      LUA_SEED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_number || '1' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang and the build's libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config zstd libcurl4-openssl-dev libssl-dev libsqlite3-dev \
+            libpq-dev zlib1g-dev libzstd-dev
+          # clang with the sanitizers' runtime, pinned
+          sudo ./tools/install-llvm.sh --link /usr/local/bin
+          clang --version
+
+      - name: The newest NURL release
+        if: env.TOOLCHAIN == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          need="$(sed -n 's/^nurl-version = "\(.*\)"/\1/p' packages/lua/nurl.toml)"
+          if [ "$(printf '%s\n' "$need" "${tag#v}" | sort -V | tail -1)" != "${tag#v}" ]; then
+            echo "::notice::the package needs NURL $need, the newest release is ${tag#v}: testing with the toolchain of this checkout"
+            echo "TOOLCHAIN=main" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          name="nurl-$tag-linux-x86_64-glibc.tar.gz"
+          gh release download "$tag" --pattern "$name" --pattern "$name.sha256" --dir "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP" && sha256sum -c "$name.sha256" && tar xzf "$name")
+          echo "NURL=$RUNNER_TEMP/nurl/bin/nurl" >> "$GITHUB_ENV"
+
+      - name: The toolchain of this checkout
+        if: env.TOOLCHAIN == 'main'
+        run: ./build.sh --no-tests
+
+      - name: The tests
+        run: packages/lua/tests/lua_test.sh
+
+      - name: The same under the sanitizers
+        env:
+          LUA_ROUNDS: '100'
+        run: packages/lua/tests/lua_test.sh --san

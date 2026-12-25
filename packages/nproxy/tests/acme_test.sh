@@ -38,7 +38,7 @@ fail() { echo "FAIL $*"; for f in np.log pebble.log; do [ -f "$W/$f" ] && { echo
 ok() { echo "ok $*"; }
 contains() { case "$2" in *"$3"*) ok "$1" ;; *) fail "$1: [$3] not in [$2]" ;; esac; }
 
-"$ROOT/nurl.sh" "$PKG/src/main.nu" "$W/nproxy" > "$W/build.log" 2>&1 || { cat "$W/build.log"; fail "build nproxy"; }
+"$PKG/tests/build.sh" "$W" src/main.nu "$W/nproxy" > "$W/build.log" 2>&1 || { cat "$W/build.log"; fail "build nproxy"; }
 ok "built"
 
 # pebble: its API on P_ACME (TLS, its test CA), http-01 asked of P_HTTP,
