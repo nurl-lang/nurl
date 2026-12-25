@@ -34,9 +34,9 @@ diagnostics, policy and release engineering, not new language surface.
 ### Soundness
 
 - **Close the open soundness holes** — safe programs the compiler
-  accepts that use freed memory or leak: a slice of slices, whose inner
-  slices are never dropped (AGORA-1204). It is listed, with how to stay
-  clear of it, in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
+  accepts that use freed memory, leak or run a destructor wrongly. Each is
+  listed with its task and how to stay clear of it in
+  [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md#soundness).
 - **Reported leak without a minimal reproduction** — a struct built
   around a borrowed handle parameter, taken for lent by its caller, whose
   fresh buffers leak (AGORA-1221): find a minimal reproduction, then fix
@@ -55,10 +55,9 @@ diagnostics, policy and release engineering, not new language surface.
 
 - **No accepted program fails in clang** — type-aware fuzzing and a CI
   gate for the invariant that nothing nurlc accepts is rejected by
-  clang or LLVM (AGORA-1379); the bugs found by probing the hosted MCP
-  server with a weaker model (AGORA-1378).
+  clang or LLVM (AGORA-1379).
 - **Diagnostics** — every diagnostic audited so that a weaker model can
-  fix the program from the message alone (AGORA-1380); the 18
+  fix the program from the message alone (AGORA-1380); the
   diagnostics in `tools/diag_coverage_baseline.txt` that no test reaches
   are reached by one or removed.
 - **`Z` on wasm32** — `Z s` and `Z *T` are 8 on every target, while a
@@ -81,16 +80,16 @@ diagnostics, policy and release engineering, not new language surface.
   above `I64_MAX` wraps negative as an integer or a length
   (`stdlib/ext/cbor.nu`): decode it as `u64` or report an overflow.
 - **X.509** — name constraints and revocation are not checked
-  ([`docs/CRYPTO.md`](docs/CRYPTO.md)); trust anchors come from the Unix
-  bundle paths or `$SSL_CERT_FILE` only, with no Windows or macOS trust
+  ([`docs/CRYPTO.md`](docs/CRYPTO.md)); without roots of the program's own, trust anchors come from the Unix
+  bundle paths or `$SSL_CERT_FILE`, not from the Windows or macOS trust
   store.
 
 ### Packages, registry and releases
 
 - **Packages current with the release** — every package under
   `packages/` builds with the release's compiler and standard library,
-  with its version bumped (AGORA-1377); the registry carries the
-  versions `main` depends on (AGORA-1214).
+  with its version bumped (AGORA-1377), and the registry carries those
+  versions.
 - **Secure defaults** — the `psql` package defaults to
   `sslmode=prefer`, which allows a plaintext downgrade.
 - **Package installs** — no frozen-lock install, no atomic install of
@@ -153,9 +152,7 @@ diagnostics, policy and release engineering, not new language surface.
   known case is an open task tagged `precision`.
 - **Compile time and memory** — interned binding ids and statement IR
   without per-token concatenation (AGORA-365); strings that carry their
-  length (AGORA-1262); engine state per loop
-  (AGORA-1357); wide-vector struct interning (AGORA-1361);
-  the cost of checking the JSON parser as safe code (AGORA-1370).
+  length (AGORA-1262); the cost of checking the JSON parser as safe code (AGORA-1370).
 
 ---
 
