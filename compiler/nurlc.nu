@@ -29536,8 +29536,9 @@ unsafe @ eng_byte s w i k → i {
                             // (…one that is this function's own on some calls goes on in the
                             // result, and its views of its own parts with it. AGORA-1842)
                             ? && && have_dest == lpath 0 && ( op_is_place ok ) && && == ( pl_path ok ) 0 == ( fv_kind ( pl_var ok ) ) VK_TEMP ( fx_has ( pl_var ok ) FX_CALL_MIXED ) {
+                                // (One with no copy stays a lend for what takes it.)
                                 = held ( eng_held_of_own st ( av_make OW_L 0 ( sq_add 0 ( pl_make ( pl_var ok ) 0 ) ) held F ) ( pl_make dest 0 ) ( st_dead st ) )
-                                ( fx_set dest FX_CALL_MIXED )
+                                ? ( et_copyable ( fv_ty dest ) ) { ( fx_set dest FX_CALL_MIXED ) } {}
                             } {}
                         }
                     }

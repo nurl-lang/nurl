@@ -4625,7 +4625,9 @@ class FnCheck:
                     # (…one that is this function's own on some calls goes on
                     # in the result, and its views of its own parts with it)
                     held = set(self.held_of_own(st, AV("L", (), {(ops[k][1], ())}, held), dest_vid))
-                    self.call_mixed.add(dest_vid)
+                    if self.fn.vars[dest_vid].ty is not None and self.T.copyable(self.fn.vars[dest_vid].ty):
+                        # (one with no copy stays a lend for what takes it)
+                        self.call_mixed.add(dest_vid)
             if whole or part:
                 # (its own on the calls that handed a temporary back, a lend
                 # of the other arguments on the rest: owned per call)
