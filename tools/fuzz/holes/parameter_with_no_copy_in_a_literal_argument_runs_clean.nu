@@ -1,5 +1,5 @@
-// parameter_with_no_copy_in_a_literal_argument_runs_clean: `( look @ W { p 1 } )`, p an `in` parameter with a `% Drop`: the literal takes p over, and so does its function, but a callee that only read the literal left p to nobody.
-// The value is released once, whether the callee reads the literal, takes it, hands it back or keeps it, and in an enum and a nested literal.
+// parameter_with_no_copy_in_a_literal_argument_runs_clean: `( look @ W { p 1 } )`, p an `in` parameter with a `% Drop`: p goes where the callee's argument goes, and where the callee only reads that, its caller keeps it. It was released by nobody.
+// The value is released once, whether the callee reads the literal, takes it, hands it back or keeps it, in an enum and a nested literal, and whether the caller gives a temporary or a name.
 // map: §7.6 | A2 | runs-clean | - | AGORA-1831
 $ `stdlib/core/string.nu`
 
@@ -39,7 +39,17 @@ $ `stdlib/core/string.nu`
 
 @ a6 D p → i { ^ ( nest @ N { @ W { p 1 } 2 } ) }
 
+@ kept → i {
+    : D d ( mk )
+    ( nurl_println_int ( a1 d ) )
+    ( nurl_println_int ( a3 d ) )
+    ( nurl_println_int ( a5 d ) )
+    ( nurl_println_int ( a6 d ) )
+    ^ . d t
+}
+
 @ main → i {
+    ( nurl_println_int ( kept ) )
     ( nurl_println_int ( a1 ( mk ) ) )
     ( nurl_println_int ( a2 ( mk ) ) )
     ( nurl_println_int ( a3 ( mk ) ) )

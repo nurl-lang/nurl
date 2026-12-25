@@ -611,6 +611,7 @@ class FnCheck:
         self.frame_drops = set()  # by-value parameters a closure that stays in the frame may take over: released at the exit where it did not run (nurlc's FX_FRAME_DROPS, AGORA-1575)
         self.rh_now = set()      # the views a move made in this statement, of a moved value's buffer where that went (rehome_views; nurlc's g_rh_now)
         self.dep_loans = set()   # what a taken-over capture borrows: the closure depends on it, a part taken ends it (agora #887)
+        self.lit_boxed = set()   # …of those, the ones a variant's box holds it in
         self.lit_nocopy = {}     # a literal temporary -> its field that borrows a value with no copy
         self.lit_lendcopy = set()  # literal temporaries around a part of a parameter that can be copied
         self.call_by_fn = {}     # a call's temporary -> the callee is a function of the program
@@ -794,6 +795,7 @@ class FnCheck:
                         else:
                             rets(part)
         rets(fn.body)
+        self.ret_temps = set(self.ret_aggs)
         work = [v for v in self.ret_aggs if v in aggs]
         self.ret_aggs = set(work)
         while work:
@@ -2682,6 +2684,20 @@ class FnCheck:
                 return True
         return any(self.fn.vars[a[0]].blk == blk for a in av.alias)
 
+    def boxed_over_params(self, av):
+        """Is `av`, a literal with a variant's box, a lend of nothing but
+        parameters named whole?"""
+        return av.own == "L" and bool(av.alias) and all(not a[1] and a[0] in self.pidx for a in av.alias)
+
+    def boxed_goes(self, st, vid, av, line):
+        """The literal `vid`, `av`, leaves the function: the parameters in
+        its box are taken over with it, and it owns them."""
+        mine = {l for l in av.loans | hloans(av.held)
+                if self.loans.get(l, (None,))[0] in av.alias and self.loans[l][1] == "handle"}
+        self.take_payload(st, av, line)
+        st.vals[vid] = AV("O", (), (), {(hp, l) for hp, l in av.held if l not in mine})
+        return st.vals[vid]
+
     def transfer(self, st, op, line, site, dest_depth, dest_ty, what, copy_ok=False, is_ret=False,
                  lend_owner=lambda vid: False, dest_vid=None, named=False, stored=False, keep_lend=False,
                  cursor=False):
@@ -2700,8 +2716,16 @@ class FnCheck:
             # (taken by something other than a return: the copy is made)
             av = AV("O", (), (), av.held)
             st.vals[op[1]] = av
-        if op[0] == "v" and not op[2] and op[1] in self.lit_nocopy and not is_ret and to_temp:
+        if (to_temp and op[0] == "v" and not op[2] and op[1] in self.lit_boxed and dest_vid in self.ret_temps
+                and self.boxed_over_params(av)):
+            # (…handed back out of a value block or a join's arm, `^ { @ U {
+            # One p } }`: a variant's box is the result's own, and p goes in
+            # it there, as it does in `^ @ U { One p }`, AGORA-1805)
+            av = self.boxed_goes(st, op[1], av, line)
+        elif op[0] == "v" and not op[2] and op[1] in self.lit_nocopy and not is_ret and to_temp:
             self.lit_nocopy[dest_vid] = self.lit_nocopy[op[1]]
+            if op[1] in self.lit_boxed:
+                self.lit_boxed.add(dest_vid)
         elif op[0] == "v" and not op[2] and op[1] in self.lit_nocopy and not is_ret:
             self.err(line, f"field {self.lit_nocopy[op[1]]}: a borrowed value would have to be copied here, "
                            f"and it cannot be copied")
@@ -3973,6 +3997,14 @@ class FnCheck:
                     # the callee does to its own copy is not done to the
                     # caller's (MEMORY.md §7.5)
                     copied.add(k)
+        # a variant's literal over an `in` parameter with no copy,
+        # `( keep @ U { One p } )`, which the callee hands back: the box is
+        # the literal's own and goes with the result, so p goes in it, as in
+        # `^ @ U { One p }` (AGORA-1805, AGORA-1831)
+        for k in sorted({x[0] for x in sm["lends"]}):
+            if (k < len(ops) and k not in sm["consumes"] and ops[k][0] == "v" and not ops[k][2]
+                    and ops[k][1] in self.lit_boxed and self.boxed_over_params(avs[k])):
+                avs[k] = self.boxed_goes(st, ops[k][1], avs[k], line)
         # a field a `sink` takes out of a struct whose `% Drop` reads it: the
         # destructor runs at the struct's end and reads the emptied field
         # (agora #929) - any struct along the path, `o.inner.buf` read by
@@ -6951,6 +6983,7 @@ class FnCheck:
                 # which would read as named twice - review of github#2280)
                 for tbl in (self.lit_params, self.lit_twice, self.lit_mixed, self.lit_nocopy):
                     tbl.pop(dest_vid, None)
+                self.lit_boxed.discard(dest_vid)
             names = self.agg_paths(ty, variant, len(ops))
             held = set()
             lent = {}
@@ -7099,6 +7132,8 @@ class FnCheck:
                                    dest_vid=dest_vid if nested else None)
                 if carried is not None:
                     self.lit_nocopy[dest_vid] = carried
+                    if op[1] in self.lit_boxed:
+                        self.lit_boxed.add(dest_vid)
                 if dest_vid is not None:
                     av = self.reroot(st, av, dest_vid, (names[i],))
                     if op[0] == "v" and op[2] and dest_vid in self.ret_aggs and self.ret_part_moves(st, op):
@@ -7162,6 +7197,9 @@ class FnCheck:
                             nc_loans |= av.loans
                             nc_alias |= av.alias
                             self.lit_nocopy[dest_vid] = i + 1
+                            if (variant is not None and ty[0] == "named" and not self.in_slot(fty)
+                                    and not all(a[0] in self.pidx and a[1] for a in av.alias)):
+                                self.lit_boxed.add(dest_vid)
                             # (a PART of a parameter: one named whole is the
                             # caller's argument, moved into the result, h207)
                             uncopy_lent = uncopy_lent or all(a[0] in self.pidx and a[1] for a in av.alias)
