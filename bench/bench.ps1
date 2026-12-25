@@ -729,11 +729,11 @@ function Emit-Md {
     & $a "Generated ``$Now`` by ``bench/bench.ps1``, the Windows port of"
     & $a '`bench/bench.sh`. **Do not edit by hand** — the next run overwrites it.'
     & $a 'The machine-readable form of this same run is'
-    & $a '[`results/latest-windows.json`](results/latest-windows.json).'
+    & $a '`results/latest-windows.json`, which stays on the machine that made it.'
     & $a ''
     & $a 'These are **not** the numbers the landing page publishes: that table comes'
     & $a 'from the Linux CI run in [`RESULTS.md`](RESULTS.md) /'
-    & $a '[`results/latest.json`](results/latest.json). Two things differ beyond the'
+    & $a '[`results/latest.json`](https://github.com/nurl-lang/nurl/blob/bench-data/bench/results/latest.json). Two things differ beyond the'
     & $a 'host — NURL links without `-flto` here, because `build.bat` does not compile'
     & $a '`stdlib/runtime.o` to bitcode, and the link names `-lwinhttp` instead of'
     & $a '`-lm -lpthread`. Both match what a real `nurl.bat` build does on this'

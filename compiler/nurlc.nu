@@ -662,6 +662,8 @@ $ `stdlib/std/source.nu`
 : ~ i g_stn_sq 0  // per leaf: the sequence of its words (st_seq), while g_stn_sqg says it is this function's
 : ~ i g_stn_sqg 0  // per leaf: the g_stn_gen its g_stn_sq was made in; -1 none
 : ~ i g_stn_gen 0  // counts the forgettings of the sequences (eng_sq_reset)
+: ~ i g_stn_lm 0  // per node, a bit a word, while g_stn_lmg says it is so: a leaf's values that are followed (__av_followed), an inner node's children that may have one below
+: ~ i g_stn_lmg 0  // per node: the g_stn_gen its g_stn_lm was made in; -1 none
 : ~ i g_stn_zero -1  // a node of zeros, for the tests of a node's words against none
 : ~ i g_st_ep 0  // counts the changes to which node holds what, in any state: a leaf found (g_sc_*) before the last is looked for again
 : ~ i g_sc_st -1  // the state the leaf found last is of
@@ -1292,7 +1294,7 @@ $ `stdlib/std/source.nu`
     ? & & & == 0 ( nurl_str_len g_diag_notes ) ! rewritten ! g_layout_reading ! g_inst_fields { ^ ( nurl_str_cat `` `` ) } {}
     : s src ( compiler_read_source ( bck_core_file_src file ) )
     ? == 0 ( nurl_str_len src ) { ^ ( nurl_str_cat `` `` ) } {}
-    ^ ( __src_line_text src ( nurl_str_len src ) line )
+    ^ ( __src_line_text src ( nurl_str_len src ) 0 1 line )
 }
 
 // Column `col` of the re-parsed line `text` as a column of the template's
@@ -1344,7 +1346,7 @@ $ `stdlib/std/source.nu`
     ? < pn 3 { ^ g_layout_col } {}
     // (`geo__` of the alias `geo`)
     : s src ( __import_src file ( nurl_str_slice prefix 0 - pn 2 ) )
-    ^ ( __unalias_col orig ( __src_line_text src ( nurl_str_len src ) line ) prefix g_layout_col )
+    ^ ( __unalias_col orig ( __src_line_text src ( nurl_str_len src ) 0 1 line ) prefix g_layout_col )
 }
 
 // Column `col` of `read`, a line alias_rewrite_source made of `orig`, as a
@@ -1616,7 +1618,7 @@ unsafe @ __import_hint s name b is_type → s {
 unsafe @ die_file_pos s file0 i line i col s msg → v {
     : s file ( __rec_file_back file0 )
     : s src ( compiler_read_source file )
-    : s lt ? != 0 ( nurl_str_len src ) ( __src_line_text src ( nurl_str_len src ) line ) ``
+    : s lt ? != 0 ( nurl_str_len src ) ( __src_line_text src ( nurl_str_len src ) 0 1 line ) ``
     : ~ i c col
     ? <= c 0 {
         : i ln ( nurl_str_len lt )
@@ -16790,6 +16792,7 @@ unsafe @ eng_keep_fn → v {
     ? < g_stn_pool 0 {
         = g_stn_pool ( wv_new ) = g_stn_rc ( wv_new ) = g_st_flat ( wv_new )
         = g_stn_sq ( wv_new ) = g_stn_sqg ( wv_new )
+        = g_stn_lm ( wv_new ) = g_stn_lmg ( wv_new )
         = g_stn_zero ( wv_new )
         ( wv_fill g_stn_zero STN_W 0 )
     } {}
@@ -16826,10 +16829,86 @@ unsafe @ eng_keep_fn → v {
     }
     ? >= h ( wv_len g_stn_rc ) {
         ( wv_pad g_stn_rc + h 1 0 ) ( wv_pad g_stn_sq + h 1 0 ) ( wv_pad g_stn_sqg + h 1 -1 )
+        ( wv_pad g_stn_lm + h 1 0 ) ( wv_pad g_stn_lmg + h 1 -1 )
     } {}
     ( wv_put g_stn_rc h 1 )
     ( wv_put g_stn_sqg h -1 )
+    // (the bits of a node of zeros, or of what it is a copy of)
+    ( wv_put g_stn_lm h ? < src 0 0 ( wv_at g_stn_lm src ) )
+    ( wv_put g_stn_lmg h ? < src 0 g_stn_gen ( wv_at g_stn_lmg src ) )
     ^ h
+}
+
+// Has the value `av` anything a walk over a state's values follows: a loan, a
+// place it names, a value it holds, or something of its own to release? One
+// that was released or moved, a number and one never given have not: nothing a
+// walk asks concerns them, but what names the variable is told by them that it
+// is gone, so they stay in the state.
+@ __av_followed i av → b {
+    ? == av 0 { ^ F } {}
+    ? || || != 0 ( av_loans av ) != 0 ( av_alias av ) != 0 ( av_held av ) { ^ T } {}
+    : i own ( av_own av )
+    ^ || == own OW_O == own OW_X
+}
+
+// The followed values of leaf `h` (`lvl` 0), a bit each; of an inner node the
+// children that may have one below: a walk that finds none below a child takes
+// its bit away, one put there sets it again (__stn_live_path). A
+// function of n variables visited every one it had left behind at each scope's
+// end and at each way out, O(n²): a node of them is passed by its bit
+// (AGORA-1877).
+@ stn_live i h i lvl → i {
+    ? == ( wv_at g_stn_lmg h ) g_stn_gen { ^ ( wv_at g_stn_lm h ) } {}
+    = g_st_ops + g_st_ops STN_W
+    : ~ i m 0
+    : ~ i k ( stn_nz h 0 )
+    ~ >= k 0 {
+        ? || > lvl 0 ( __av_followed ( wv_at h k ) ) { = m | m << 1 k } {}
+        = k ( stn_nzn h + k 1 )
+    }
+    ( wv_put g_stn_lm h m )
+    ( wv_put g_stn_lmg h g_stn_gen )
+    ^ m
+}
+
+// Bit `k` of node `h` is `on`, where its bits are known.
+@ __stn_live_set i h i k b on → v {
+    ? != ( wv_at g_stn_lmg h ) g_stn_gen { ^ } {}
+    : i m ( wv_at g_stn_lm h )
+    : i bit << 1 k
+    ( wv_put g_stn_lm h ? on | m bit - m & m bit )
+}
+
+// Leaf `h` of `st`, which alone reaches it, is given `av` as `vid`'s value:
+// where it had none that is followed, the nodes above it are told.
+@ __stn_live_put i st i vid i h i av → v {
+    : b on ( __av_followed av )
+    ? && && on == ( wv_at g_stn_lmg h ) g_stn_gen == ( wv_at g_stn_lm h ) 0 { ( __stn_live_path st vid ) } {}
+    ( __stn_live_set h & vid - STN_W 1 on )
+}
+
+@ __stn_live_path i st i vid → v {
+    : ~ i lvl - ( wv_at st ST_DEPTH ) 1
+    : ~ i n ( wv_at st ST_ROOT )
+    ~ && > lvl 0 != n 0 {
+        : i j & >> vid * STN_LOG lvl - STN_W 1
+        ( __stn_live_set - n 1 j T )
+        = n ( wv_at - n 1 j )
+        = lvl - lvl 1
+    }
+}
+
+// The lowest bit of `m` at or after `k` (`m` a leaf's, `k` below STN_W): -1 if
+// none is set.
+@ __bit_from i m i k → i {
+    : u64 w >> # u64 m # u64 k
+    ^ ? == w # u64 0 -1 + k # i ( nurl_ctz w )
+}
+
+// …the highest at or before `k`.
+@ __bit_upto i m i k → i {
+    : u64 w << # u64 m # u64 - 63 k
+    ^ ? == w # u64 0 -1 - k # i ( nurl_clz w )
 }
 
 @ stn_hold i h → v { ( wv_put g_stn_rc h + ( wv_at g_stn_rc h ) 1 ) }
@@ -16876,6 +16955,7 @@ unsafe @ eng_keep_fn → v {
         ? != r 0 {
             : i n ( stn_new -1 F )
             ( wv_put n 0 r )
+            ( __stn_live_set n 0 T )
             ( wv_put st ST_ROOT + n 1 )
         } {}
         = cd + cd 1
@@ -17126,6 +17206,7 @@ unsafe @ eng_keep_fn → v {
     : i h ( stn_new -1 F )
     ( wv_trunc h 0 )
     ( sq_to_wv s h )
+    ( wv_put g_stn_lmg h -1 )
     ? == lvl 0 {
         ( wv_put g_stn_sq h s )
         ( wv_put g_stn_sqg h g_stn_gen )
@@ -17171,9 +17252,9 @@ unsafe @ eng_keep_fn → v {
     : i gv ( pl_var pl )
     : i gp ( pl_path pl )
     ? | | == gp 0 ( ep_has_star gp ) ! ( av_var_aliased gv ) { ^ } {}
-    : ~ i r ( st_next st 0 )
-    ~ >= r 0 {
-        : i al ? == r gv 0 ( av_alias ( st_av st r ) )
+    : ~ i r ( st_nextv st 0 )
+    ~ < r ( st_nv st ) {
+        : i al ? == r gv 0 ( av_alias ( st_nav st r ) )
         : ~ i k 0
         ~ < k ( sq_len al ) {
             : i a ( sq_at al k )
@@ -17184,7 +17265,7 @@ unsafe @ eng_keep_fn → v {
             } {}
             = k + k 1
         }
-        = r ( st_next st + r 1 )
+        = r ( st_nextv st + r 1 )
     }
 }
 
@@ -17316,9 +17397,9 @@ unsafe @ eng_keep_fn → v {
 
 // How many variables a walk over state `st` visits: the function's, as
 // far as the state's tree reaches (past that every one holds none). A walk
-// goes from one variable that holds a value to the next (st_nextv,
-// st_prev): a variable that holds none it passes in a step a node of
-// zeros, not a step a variable.
+// goes from one variable whose value is followed (__av_followed) to the next
+// (st_nextv, st_prev): the others it passes in a step a leaf of them, not a
+// step a variable.
 @ st_nv i st → i {
     : i n << 1 * STN_LOG ( wv_at st ST_DEPTH )
     ^ ? < n g_f_nv n g_f_nv
@@ -17332,35 +17413,15 @@ unsafe @ eng_keep_fn → v {
     ^ ( wv_at h & vid - STN_W 1 )
 }
 
-// The first variable at or after `v` that holds a value in `st`: -1 if
-// none does.
-@ st_next i st i v → i {
-    : ~ i from ? < v 0 0 v
-    : i h ( __st_leaf st from )
-    ? >= h 0 {
-        : i j & from - STN_W 1
-        ? != 0 ( wv_at h j ) { ^ from } {}
-        : i k ( stn_nz h + j 1 )
-        ? >= k 0 { ^ + & from - 0 STN_W k } {}
-        = from + & from - 0 STN_W STN_W
-    } {}
-    : i r ( wv_at st ST_ROOT )
-    ? == r 0 { ^ -1 } {}
-    : i d ( wv_at st ST_DEPTH )
-    ? != 0 >> from * STN_LOG d { ^ -1 } {}
-    ^ ( __stn_next r - d 1 0 from )
-}
-
-// …the first at or after `v`, below st_nv: st_nv if none, `v` itself
-// past it (a walk that visits one more, after the variables, ends there).
-// The value of the variable it hands back is kept (st_nav), so the walk
-// reads it without looking for it again.
+// The first variable at or after `v`, below st_nv, whose value is followed
+// (__av_followed): st_nv if none is, `v` itself past it (a walk that visits one
+// more, after the variables, ends there). The value of the variable it hands
+// back is kept (st_nav), so the walk reads it without looking for it again.
 inline @ st_nextv i st i v → i {
-    // (the next variable is in the leaf found last, and holds a value: a
-    // walk over a state whose variables nearly all hold one)
+    // (the next one is in the leaf found last)
     ? & & & & >= v 0 < v g_f_nv == st g_sc_st == g_st_ep g_sc_ep == & v - 0 STN_W g_sc_base {
         : i w ( wv_at g_sc_leaf & v - STN_W 1 )
-        ? != w 0 { = g_snv_st st = g_snv_v v = g_snv_av w = g_snv_ep g_st_ep ^ v } {}
+        ? && != w 0 ( __av_followed w ) { = g_snv_st st = g_snv_v v = g_snv_av w = g_snv_ep g_st_ep ^ v } {}
     } {}
     ^ ( __st_nextv st v )
 }
@@ -17368,10 +17429,46 @@ inline @ st_nextv i st i v → i {
 @ __st_nextv i st i v → i {
     : i nv ( st_nv st )
     ? >= v nv { ^ v } {}
-    : i u ( st_next st v )
+    : i u ( __st_next_live st v )
     ? | < u 0 >= u nv { ^ nv } {}
     = g_snv_st st = g_snv_v u = g_snv_av ( st_av st u ) = g_snv_ep g_st_ep
     ^ u
+}
+
+@ __st_next_live i st i v → i {
+    : ~ i from ? < v 0 0 v
+    : i h ( __st_leaf st from )
+    ? >= h 0 {
+        : i k ( __bit_from ( stn_live h 0 ) & from - STN_W 1 )
+        ? >= k 0 { ^ + & from - 0 STN_W k } {}
+        = from + & from - 0 STN_W STN_W
+    } {}
+    : i r ( wv_at st ST_ROOT )
+    ? == r 0 { ^ -1 } {}
+    : i d ( wv_at st ST_DEPTH )
+    ? != 0 >> from * STN_LOG d { ^ -1 } {}
+    ^ ( __stn_next_live r - d 1 0 from )
+}
+
+// …in node `n1` (a word naming it) at level `lvl`, whose first variable is
+// `base` (`base` ≤ `v`).
+@ __stn_next_live i n1 i lvl i base i v → i {
+    : i h - n1 1
+    = g_st_ops + g_st_ops 1
+    ? == lvl 0 {
+        : i k ( __bit_from ( stn_live h 0 ) - v base )
+        ^ ? < k 0 -1 + base k
+    } {}
+    : i span << 1 * STN_LOG lvl
+    : ~ i k ( __bit_from ( stn_live h lvl ) / - v base span )
+    ~ >= k 0 {
+        : i cb + base * k span
+        : i r ( __stn_next_live ( wv_at h k ) - lvl 1 cb ? > v cb v cb )
+        ? >= r 0 { ^ r } {}
+        ? <= v cb { ( __stn_live_set h k F ) } {}
+        = k ? >= k - STN_W 1 -1 ( __bit_from ( stn_live h lvl ) + k 1 )
+    }
+    ^ -1
 }
 
 // `vid`'s value in `st`, as st_av: the one st_nextv kept if it is still
@@ -17379,27 +17476,6 @@ inline @ st_nextv i st i v → i {
 @ st_nav i st i vid → i {
     ? & & == st g_snv_st == vid g_snv_v == g_st_ep g_snv_ep { ^ g_snv_av } {}
     ^ ( st_av st vid )
-}
-
-// …in node `n1` (a word naming it) at level `lvl`, whose first variable is
-// `base` (`base` ≤ `v`).
-@ __stn_next i n1 i lvl i base i v → i {
-    : i h - n1 1
-    = g_st_ops + g_st_ops STN_W
-    ? == lvl 0 {
-        : i k ( stn_nz h - v base )
-        ^ ? < k 0 -1 + base k
-    } {}
-    : i span << 1 * STN_LOG lvl
-    : ~ i k / - v base span
-    ? == 0 ( wv_at h k ) { = k ( stn_nz h + k 1 ) } {}
-    ~ >= k 0 {
-        : i cb + base * k span
-        : i r ( __stn_next ( wv_at h k ) - lvl 1 cb ? > v cb v cb )
-        ? >= r 0 { ^ r } {}
-        = k ( stn_nz h + k 1 )
-    }
-    ^ -1
 }
 
 // Every variable below st_nv that holds a value in `st`, pushed onto
@@ -17429,25 +17505,20 @@ inline @ st_nextv i st i v → i {
     }
 }
 
-// The last variable at or before `v` that holds a value in `st`: -1 if
-// none does.
+// The last variable at or before `v` whose value is followed (__av_followed)
+// in `st`: -1 if none is.
 @ st_prev i st i v → i {
     ? < v 0 { ^ -1 } {}
-    // (in the leaf found last: a walk down a state whose variables nearly
-    // all hold a value; the leaf below is found as any other)
+    // (in the leaf found last; the leaf below is found as any other)
     : i base & v - 0 STN_W
+    : ~ i at v
     ? & & == st g_sc_st == g_st_ep g_sc_ep == base g_sc_base {
-        : ~ i k & v - STN_W 1
-        ~ >= k 0 {
-            ? != 0 ( wv_at g_sc_leaf k ) { ^ + base k } {}
-            = k - k 1
-        }
+        : i k ( __bit_upto ( stn_live g_sc_leaf 0 ) & v - STN_W 1 )
+        ? >= k 0 { ^ + base k } {}
         ? == base 0 { ^ -1 } {}
-        : i u ( __st_prev st - base 1 )
-        ? >= u 0 { ( __st_leaf st u ) } {}
-        ^ u
+        = at - base 1
     } {}
-    : i u ( __st_prev st v )
+    : i u ( __st_prev st at )
     ? >= u 0 { ( __st_leaf st u ) } {}
     ^ u
 }
@@ -17464,34 +17535,20 @@ inline @ st_nextv i st i v → i {
 // `v` in its reach).
 @ __stn_prev i n1 i lvl i base i v → i {
     : i h - n1 1
-    = g_st_ops + g_st_ops STN_W
+    = g_st_ops + g_st_ops 1
     ? == lvl 0 {
-        : ~ i k - v base
-        ~ >= k 0 {
-            ? != 0 ( wv_at h k ) { ^ + base k } {}
-            = k - k 1
-        }
-        ^ -1
+        : i k ( __bit_upto ( stn_live h 0 ) - v base )
+        ^ ? < k 0 -1 + base k
     } {}
     : i span << 1 * STN_LOG lvl
-    : ~ i k / - v base span
+    : ~ i k ( __bit_upto ( stn_live h lvl ) / - v base span )
     ~ >= k 0 {
-        : i c ( wv_at h k )
-        ? != c 0 {
-            : i cb + base * k span
-            : i ce - + cb span 1
-            : i r ( __stn_prev c - lvl 1 cb ? < v ce v ce )
-            ? >= r 0 { ^ r } {}
-            // (none below it holds one, and a node of zeros says what no node
-            // says: it goes, so a walk passes it once and not at every exit.
-            // Every state that shares this node reads the same after.)
-            ? >= v ce {
-                ( wv_put h k 0 )
-                ( stn_release - c 1 - lvl 1 )
-                = g_st_ep + g_st_ep 1
-            } {}
-        } {}
-        = k - k 1
+        : i cb + base * k span
+        : i ce - + cb span 1
+        : i r ( __stn_prev ( wv_at h k ) - lvl 1 cb ? < v ce v ce )
+        ? >= r 0 { ^ r } {}
+        ? >= v ce { ( __stn_live_set h k F ) } {}
+        = k ? == k 0 -1 ( __bit_upto ( stn_live h lvl ) - k 1 )
     }
     ^ -1
 }
@@ -17510,6 +17567,7 @@ inline @ st_nextv i st i v → i {
         ? != 0 g_sc_own {
             ( wv_put h k av )
             ( stn_dirty h )
+            ( __stn_live_put st vid h av )
             ^
         } {}
     } { ? == av 0 { ^ } {} }
@@ -17530,6 +17588,7 @@ inline @ st_nextv i st i v → i {
     }
     ( wv_put - n 1 k av )
     ( stn_dirty - n 1 )
+    ( __stn_live_put st vid - n 1 av )
     // (every node on the way is `st`'s alone now)
     = g_st_ep + g_st_ep 1
     = g_sc_st st = g_sc_ep g_st_ep = g_sc_base & vid - 0 STN_W = g_sc_leaf - n 1 = g_sc_own 1
@@ -17818,7 +17877,7 @@ inline @ st_nextv i st i v → i {
         ~ >= k 0 {
             : i x ( wv_at h k )
             : i z ( __st_join_word x ( wv_at yh k ) onlya onlyb )
-            ? != z x { ( wv_put h k z ) } {}
+            ? != z x { ( wv_put h k z ) ( __stn_live_set h k ( __av_followed z ) ) } {}
             = k ( wv_diff h yh + k 1 )
         }
         ( stn_dirty h )
@@ -17828,6 +17887,7 @@ inline @ st_nextv i st i v → i {
         : i xc ( wv_at h k )
         : i zc ( __stn_join xc ( wv_at yh k ) - lvl 1 onlya onlyb )
         ? != zc xc { ( wv_put h k zc ) } {}
+        ? != zc 0 { ( __stn_live_set h k T ) } {}
         = k ( wv_diff h yh + k 1 )
     }
     ^ n
@@ -38227,7 +38287,7 @@ unsafe @ eng_print_types → v {
     : i grp ? >= grp0 EG_ADVISED - grp0 EG_ADVISED grp0
     : s file ( eng_str ( ef_at f EF_FILE ) )
     : s src ( compiler_read_source ( bck_core_file_src file ) )
-    : s text ? & > line 0 != 0 ( nurl_str_len src ) ( __src_line_text src ( nurl_str_len src ) line ) ``
+    : s text ? & > line 0 != 0 ( nurl_str_len src ) ( __src_line_text src ( nurl_str_len src ) 0 1 line ) ``
     : s body ( __trim_sp text )
     : i at ( nurl_str_find text body )
     : i col ? < at 0 1 + at 1
@@ -42234,7 +42294,7 @@ unsafe @ core_flush i syms → v {
 // Line `line` of `file` as the file has it.
 @ __own_line s file i line → s {
     : s src ( compiler_read_source ( bck_core_file_src file ) )
-    ^ ? == 0 ( nurl_str_len src ) ( nurl_str_cat `` `` ) ( __src_line_text src ( nurl_str_len src ) line )
+    ^ ? == 0 ( nurl_str_len src ) ( nurl_str_cat `` `` ) ( __src_line_text src ( nurl_str_len src ) 0 1 line )
 }
 
 // An error at a line and column of the file itself.
@@ -51640,11 +51700,13 @@ unsafe @ nurl_diag_caret i col → s {
 // Text of 1-based line `line` in the raw buffer src[0..len), tabs
 // rendered as spaces (mirrors nurl_lex_line_text) — for diagnostics
 // anchored somewhere other than the lexer's current token. OWNED
-// return; empty string when the line is out of range.
-unsafe @ __src_line_text s src i len i line → s {
+// return; empty string when the line is out of range. (`at` is a byte of line
+// `l0`, one before `line` or `line`'s first: where to look from. 0 1 from the
+// text's start.)
+unsafe @ __src_line_text s src i len i at i l0 i line → s {
     : *u sp # *u src
-    : ~ i k 0
-    : ~ i ln 1
+    : ~ i k at
+    : ~ i ln l0
     ~ & < k len < ln line {
         ? == & # i . sp k 255 10 { = ln + ln 1 } {}
         = k + k 1
@@ -51674,7 +51736,17 @@ unsafe @ nurl_lex_line_text_at i h i line → s {
     : s p # s h
     : i l - line ( nurl_peek p LX_LINE_OFF )
     ? < l 1 { ^ ( nurl_strdup `` ) } {}
-    ^ ( __src_line_text # s ( nurl_peek p LX_SRC ) ( nurl_peek p LX_LEN ) l )
+    // (from the last block, of those the line index counts the breaks before,
+    // that starts in a line above `l`. Looked for from the text's start, a line
+    // cost what is above it: 4 % of nurlc's compile of itself, AGORA-1877.)
+    : *i32 tab # *i32 # s ( nurl_peek p LX_LINETAB )
+    : ~ i lo 0
+    : ~ i hi ( nurl_peek p LX_NLINES )
+    ~ < + lo 1 hi {
+        : i mid / + lo hi 2
+        ? < # i . tab mid - l 1 { = lo mid } { = hi mid }
+    }
+    ^ ( __src_line_text # s ( nurl_peek p LX_SRC ) ( nurl_peek p LX_LEN ) << lo 9 + # i . tab lo 1 l )
 }
 
 unsafe @ nurl_lex_src_slice i h i start i n → s {
@@ -64505,7 +64577,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             ? == g_did_ret 0 {
                 ( bck_save_expr_carriers syms `__last_match_params__` arm_tt0 arm_v0 )
                 : s arm_params ( nurl_sym_get syms `__last_match_params__` )
-                = m_params ( nurl_str_cat3 m_params ` ` arm_params )
+                = m_params ( __word_union m_params arm_params )
                 = m_origin ( origin_union m_origin ( origin_get syms `__last_match_params__` ) )
             } {}
             ( nurl_sym_set g_fn_escapes `__arm_body__` `` )
@@ -85236,7 +85308,7 @@ unsafe @ bck_emit_error_at s file0 i line i at s msg → v {
     : ~ s lt ``
     : ~ i col 0
     ? != 0 ( nurl_str_len src ) {
-        = lt ( __src_line_text src ( nurl_str_len src ) line )
+        = lt ( __src_line_text src ( nurl_str_len src ) 0 1 line )
         : i ln ( nurl_str_len lt )
         : *u lp # *u lt
         : ~ i k 0
@@ -112997,12 +113069,16 @@ unsafe @ __l2n_list s lst → s {
 // there is none.
 @ __num_join_off i lex s val s from s to → s {
     ? || != g_jlit_at ( nurl_lex_cur_start lex ) != ( __reg_no val ) g_jlit_reg { ^ `` } {}
-    : ~ s rest ( nurl_str_cat ( nurl_sym_get g_pending_impl `jlit##` ) `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest ) = rest ( str_skip_word rest )
+    : s vals ( nurl_str_cat ( nurl_sym_get g_pending_impl `jlit##` ) `` )
+    : i len ( nurl_str_len vals )
+    : ~ i at 0
+    ~ < at len {
+        : i end ( __word_end vals len at )
         // (`[ 300, %l ], …` as the IR has them)
-        : s n ? != 0 ( nurl_str_ends w `,` ) ( nurl_str_slice w 0 - ( nurl_str_len w ) 1 ) ( nurl_str_cat w `` )
+        : s w ( __span_dup vals at end )
+        : s n ? != 0 ( nurl_str_ends w `,` ) ( nurl_str_slice w 0 - - end at 1 ) ( nurl_str_cat w `` )
         ? && != 0 ( __num_shape n ) ( __num_off n from to ) { ^ n } {}
+        = at + end 1
     }
     ^ ``
 }
@@ -119830,26 +119906,22 @@ unsafe @ origin_free → v {
 // they carry (bck_param_carriers, deduplicated).
 @ bck_carriers_of_list i syms s names → s {
     : ~ s out ``
-    : ~ s rest ( nurl_str_cat names `` )
-    ~ != 0 ( nurl_str_len rest ) {
-        : s w ( str_first_word rest )
-        = rest ( str_skip_word rest )
-        // Bound, then WALKED AS A COPY. A NURL function's fresh result
-        // is released at the end of the binding's scope, but only for
-        // the value the binding still names — reassigning the cursor
-        // (`= got ( str_skip_word got )`) drops that name on the floor
-        // and the original allocation has no owner left. Every cursor
-        // over an owned result therefore walks a copy.
-        : s got ( bck_param_carriers syms w )
-        : ~ s g_rest ( nurl_str_cat got `` )
-        ~ != 0 ( nurl_str_len g_rest ) {
-            : s g1 ( str_first_word g_rest )
-            = g_rest ( str_skip_word g_rest )
-            ? ! ( str_contains_word out g1 )
-            { = out ? == 0 ( nurl_str_len out ) ( nurl_str_cat g1 `` )
-                ( nurl_str_cat3 out ` ` g1 ) }
-            {}
+    // (by places in the list: a match gives a name for each of its arms, and a
+    // copy of what is left of the list at each was O(n²), AGORA-1877)
+    : i n ( nurl_str_len names )
+    : ~ i at 0
+    ~ < at n {
+        : i end ( __word_end names n at )
+        : s got ( bck_param_carriers syms ( __span_dup names at end ) )
+        : i gn ( nurl_str_len got )
+        : ~ i ga 0
+        ~ < ga gn {
+            : i ge ( __word_end got gn ga )
+            : s g1 ( __span_dup got ga ge )
+            ? || == ga ge ( str_contains_word out g1 ) {} { = out ( __words_join out g1 ) }
+            = ga + ge 1
         }
+        = at + end 1
     }
     out
 }
@@ -136366,7 +136438,7 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
     : s file ( __rec_file_back file0 )
     : s src ( compiler_read_source file )
     ? | == 0 ( nurl_str_len src ) <= col 0 { ^ ( nurl_str_cat `` `` ) } {}
-    : s lt ( __src_line_text src ( nurl_str_len src ) line )
+    : s lt ( __src_line_text src ( nurl_str_len src ) 0 1 line )
     : ( Slice u ) tv ( slice_of_str lt )
     : i n ( nurl_str_len lt )
     : i at - col 1

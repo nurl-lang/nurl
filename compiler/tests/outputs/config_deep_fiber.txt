@@ -1,0 +1,27 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+dashes parsed, written and read back
+mappings parsed, written and read back
+brackets parsed, written and read back
+braces parsed, written and read back
+brackets in dashes parsed, written and read back
+dashes, one more YamlSyntax
+mappings, one more YamlSyntax
+brackets, one more YamlSyntax
+brackets in dashes, one more YamlSyntax
+50,000 dashes YamlSyntax
+100,000 brackets YamlSyntax
+arrays parsed, written and read back
+tables parsed, written and read back
+header keys parsed, written and read back
+arrays under a header parsed, written and read back
+arrays under a table of an array parsed, written and read back
+arrays, one more TomlSyntax
+tables, one more TomlSyntax
+header keys, one more TomlSyntax
+arrays under a header, one more TomlSyntax
+arrays under a table of an array, one more TomlSyntax
+100,000 arrays TomlSyntax
+100,000 header keys TomlSyntax
