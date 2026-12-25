@@ -4,7 +4,7 @@
   API. Counters, up-down counters, gauges, histograms, and instruments that ask
   a callback. A library measures; the program decides where the numbers go. A
   measurement takes no lock and allocates nothing: 28 instructions for a
-  counter, some 1000 with two attributes to look up, 30 when they are bound
+  counter, some 700 with two attributes to look up, 30 when they are bound
   beforehand, and 9 while nobody collects.
 - `stdlib/std/metric_read.nu` and `metric_data.nu`, for who exports them
   (`packages/otel`): cumulative or since the last time, explicit or exponential

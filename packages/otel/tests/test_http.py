@@ -443,6 +443,7 @@ class Measured(HttpTest):
         with Backend() as b:
             with self.service(b, "tls", name="back") as back, \
                     self.service(b, "keep", name="front", SSL_CERT_FILE=str(tls / "ca.pem")) as front:
+                back = back.replace("localhost", "127.0.0.1")   # (as above)
                 for _ in range(3):
                     self.get(f"{front}/keep?{back}/hello")
             found = {k: n for k, (n, _) in self.durations(b, "http.server.request.duration", "back").items()}
