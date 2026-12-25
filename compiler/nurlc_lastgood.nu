@@ -23995,11 +23995,12 @@ unsafe @ eng_byte s w i k → i {
         }
     } {}
     ? & & & & & is_ret == ( av_own av ) OW_L ( av_call av ) & != dest_ty ET_NONE == ( et_kind dest_ty ) EK_S & whole == ( fv_kind ovid ) VK_TEMP != ( av_loans av ) 0 {
-        ? && ( fx_has ovid FX_CALL_TEXT ) ( eng_text_of_local st ( av_loans av ) ) {
+        ? && || != 0 ( ec + ka 2 ) ( fx_has ovid FX_CALL_TEXT ) ( eng_text_of_local st ( av_loans av ) ) {
             // the text of a local String (or of an owned raw string) - a
             // local's field too, whatever the local borrows -, as a call
-            // handed it back that was given that local by name: the caller is
-            // given a copy of it, its own
+            // handed it back: the caller is given a copy of it, its own, where
+            // codegen asks (mem_ret_text_settle), and where the call was given
+            // that local by name
             = g_tr_copied RS_COPY
             ^ ( av_make OW_O 0 0 0 F )
         } {}
