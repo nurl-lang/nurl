@@ -5273,7 +5273,9 @@ unsafe @ note_unsafe_item s pos s what → v {
 // arms bound below it dies before it does (agora #179). -1: none.
 : ~ i g_join_rdepth -1
 // (-2: the value of a `: ~` binding, a cursor, which its arms only lend a `sink`
-// parameter: __join_sunk_link. For the arm asked about now, `g_arm_curs`.)
+// parameter: __join_sunk_link. -3: a call's argument, which so lends one of a type
+// with no copy; what takes it over has it from the owner, __join_sel_goes. For the
+// arm asked about now, `g_arm_curs`: 1, 2.)
 : ~ i g_arm_curs 0
 // The arm of a join the next `?` / `??` — or the block it ends — is the
 // value of: `g_join_adepth` the depth that join judges its arms by,
@@ -51975,7 +51977,9 @@ unsafe @ gen_call_body i lex i syms i cg → s {
                 = g_ret_vpos ( nurl_lex_cur_start lex )
                 ? < g_ret_call_at 0 { = g_ret_call_at __gc_at } {}
             } {}
+            ? | | == bck_arg_tt TT_QUEST == bck_arg_tt TT_QUESTQUEST == bck_arg_tt TT_LBRACE { = g_join_rdepth -3 } {}
             = av ( gen_operand lex syms cg )
+            = g_join_rdepth -1
             = g_ret_call_at __rca_saved
             // AGORA-1359 rule 2: an inline literal handed straight to this
             // argument position lifts the hard mark each of its candidate
@@ -57151,7 +57155,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     // assigned to, when that is shallower (g_join_rdepth; agora #179).
     : i c_jdepth0 ( nurl_peek # s syms 1 )
     : i c_rdepth ? & >= g_join_rdepth 0 < g_join_rdepth c_jdepth0 g_join_rdepth c_jdepth0
-    : i c_curs ? == g_join_rdepth -2 1 0
+    : i c_curs ? < g_join_rdepth -1 - -1 g_join_rdepth 0
     = g_join_rdepth -1
     // (…or the value of an outer join's arm: what that one judges by,
     // g_join_adepth.)
@@ -57345,7 +57349,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_join_flends 0
     = g_join_deep 0
     = g_join_ldepth -1
-    = g_join_rdepth ? != 0 c_curs -2 ? & < c_jdepth c_jdepth0 | == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST c_jdepth -1
+    = g_join_rdepth ? && != 0 c_curs || == t_tt0 TT_LBRACE || == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST - -1 c_curs ? & < c_jdepth c_jdepth0 | == t_tt0 TT_QUEST == t_tt0 TT_QUESTQUEST c_jdepth -1
     ? | | c_valu c_armq c_fall { ( __join_arm_enter t_tt0 c_inarm c_jdepth c_ascope ( nurl_str_len ? c_inarm c_auser old_user_t ) c_at ) } {}
     ? c_retv { = g_ret_vpos ( nurl_lex_cur_start lex ) } {}
     ? & c_rval == t_tt0 TT_LBRACE { = g_rpg_want 1 } {}
@@ -57703,7 +57707,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_join_flends 0
     = g_join_deep 0
     = g_join_ldepth -1
-    = g_join_rdepth ? != 0 c_curs -2 ? & < c_jdepth c_jdepth0 | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST c_jdepth -1
+    = g_join_rdepth ? && != 0 c_curs || == e_tt0 TT_LBRACE || == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST - -1 c_curs ? & < c_jdepth c_jdepth0 | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST c_jdepth -1
     ? | | c_valu c_armq c_fall { ( __join_arm_enter e_tt0 c_inarm c_jdepth c_ascope ( nurl_str_len ? c_inarm c_auser old_user_e ) c_at ) } {}
     ? c_retv { = g_ret_vpos ( nurl_lex_cur_start lex ) } {}
     ? & c_rval == e_tt0 TT_LBRACE { = g_rpg_want 1 } {}
@@ -58818,7 +58822,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
     // that is shallower than the match: g_join_rdepth, taken before the
     // scrutinee can.)
     : i m_rdepth g_join_rdepth
-    : i m_curs ? == g_join_rdepth -2 1 0
+    : i m_curs ? < g_join_rdepth -1 - -1 g_join_rdepth 0
     = g_join_rdepth -1
     // (…and the arm of an outer join it is the value of, g_join_adepth.)
     : b m_inarm >= g_join_adepth 0
@@ -60532,7 +60536,7 @@ unsafe @ __gen_match i lex0 i syms i cg b try i tline i tcol → s {
             = g_join_flends 0
             = g_join_deep 0
             = g_join_ldepth -1
-            = g_join_rdepth ? != 0 m_curs -2 ? & < m_jdepth m_jdepth0 | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST m_jdepth -1
+            = g_join_rdepth ? && != 0 m_curs || == arm_tt0 TT_LBRACE || == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST - -1 m_curs ? & < m_jdepth m_jdepth0 | == arm_tt0 TT_QUEST == arm_tt0 TT_QUESTQUEST m_jdepth -1
             // (A payload is the arm's own: a bare inner join may select it.)
             ? | | m_val m_armq m_fall { ( __join_arm_enter arm_tt0 T m_jdepth m_ascope ( nurl_str_len ? m_inarm m_auser old_user_m ) m_at ) } {}
             // An arm's body is conditional, braced or not: a brace-less one
@@ -138728,7 +138732,7 @@ unsafe @ __jpb_note i cg s up s bit → v {
             ( __jpb_note cg up `-` )
             ^ ( __and_i1 cg ( mem_udrop_flag_get syms cg up ) ( nurl_str_cat `false` `` ) )
         } {}
-        ? & != 0 ( nurl_str_len up ) | > ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) hjd && == 0 g_arm_curs ( __param_owned_slot syms up ) {
+        ? & != 0 ( nurl_str_len up ) | > ( nurl_str_to_int ( nurl_sym_get2 syms up `__depth` ) ) hjd && || == 0 g_arm_curs && == 2 g_arm_curs ! ( __nc_held_ty ty ) ( __param_owned_slot syms up ) {
             // (A binding whose flag is a call's own answer hands over what
             // it holds by identity, __own_by_identity: a source of its own
             // — a local, or a parameter this function owns, that the call
