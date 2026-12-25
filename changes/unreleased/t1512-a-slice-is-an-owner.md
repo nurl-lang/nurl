@@ -2,8 +2,7 @@
 
 - **BREAKING: a slice `[T` is an owner, as a `( Vec T )` is** (AGORA-1512, AGORA-1204, AGORA-1509, AGORA-1428, AGORA-1818, AGORA-1557, AGORA-1659, AGORA-1724). It was tracked in lists of its own beside every other owner, and what a rule said of a `Vec` held for a slice in some places only. There is one rule now: it moves, is lent, is copied and is released as a `Vec` is, in a binding, a field, an option, a slice of slices or a closure. What changes for a program that was right:
   - A `?` or `??` over a slice's name, bound with `:`, moves it, as it does any owner: `: [i x ? c a ( mk )` and then `a` is refused. Migration: `? c ( mem_dup a ) ( mk )`, or read `a` first.
-  - `@ [T { pointer length }` is refused outside `unsafe`, where it made a second owner of a buffer and any length went over any pointer. Migration: write the elements, `[T | … ]`; for a part of a `Vec`, `slice_window`.
-  - In `unsafe` code a slice so made owns the buffer. Migration: delete the `( nurl_free # s . xs ptr )` that released it by hand; the compiler names the line.
+  - In `unsafe` code a slice made of an address and a length, `@ [T { p n }`, owns the buffer. Migration: delete the `( nurl_free # s . xs ptr )` that released it by hand; the compiler names the line.
 
 ### Added
 
