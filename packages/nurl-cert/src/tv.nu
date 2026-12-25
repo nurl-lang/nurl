@@ -1981,40 +1981,52 @@ $ `tv_core.nu`
 }
 
 // (AGORA-1637, AGORA-1840) A call through a value (`call i64 %r19(…)`, no
-// function named), line `l`: each owned value it is handed is marked so in
-// `abs` (`hv`): an argument the walk follows, or, past one it does not, the slot
-// it was read out of or made of by a load, a part taken or put in, a join, a
-// copy or `__nurl_argxfen`. No summary says what such a callee does with them.
-@ __tv_hand_to_value inout TvAbs abs TvPtrInfo pi ( HashMap String i ) reg_slot ( Vec String ) slot_names s l → v {
+// function named), line `li` of `lines`: each owned value it is handed is marked
+// so in `abs` (`hv`). An argument the walk follows is its own value, there or
+// released. One it does not (raw text) is what the slot it was loaded out of
+// still holds, where the block loads it and gives the slot nothing after that.
+// No summary says what such a callee does with them.
+@ __tv_hand_to_value inout TvAbs abs ( HashMap String i ) reg_slot ( Vec String ) slot_names ( Vec String ) lines i li → v {
+    : s l ( string_data ( vec_at [String] lines li ) )
     : i c ( nurl_str_find l `call ` )
     ? | < c 0 >= ( nurl_str_find l ` @` ) 0 { ^ } {}
     // (its arguments: past the callee's own register and its `(`)
     : ( Slice u ) t ( slice_of_str l )
     : ~ i a c
     ~ & < a ( slice_len [u] t ) ! & == ( slice_byte t a ) 40 ( __tv_after_reg t a ) { = a + a 1 }
-    : ( Vec String ) todo ( vec_new [String] )
-    ( __tv_regs_from t a todo )
-    : ( HashMap String i ) seen ( map_new [String i] )
-    ~ > ( vec_len [String] todo ) 0 {
-        : String r ?? ( vec_pop [String] todo ) { T x → x F → ( string_new ) }
-        ? ! ( ll_map_has seen ( string_data r ) ) {
-            ( ll_map_set seen ( string_data r ) 1 )
-            : ~ i sl ( ll_map_get reg_slot ( string_data r ) )
-            ? < sl 0 { = sl ( __tv_slot_named slot_names ( string_data r ) ) } {}
-            : b held & & >= sl 0 < sl ( vec_len [i] . abs sk ) >= ( tv_ss_grp abs sl ) 0
-            ? held { ( tv_abs_hand abs sl ) } {
-                : i di ( ll_map_get . pi def_idx ( string_data r ) )
-                ? & >= di 0 < di ( vec_len [String] . pi def_rhs ) {
-                    : s d ( string_data ( vec_at [String] . pi def_rhs di ) )
-                    ? | | | | | | != 0 ( nurl_str_starts d `load ` ) != 0 ( nurl_str_starts d `extractvalue ` ) != 0 ( nurl_str_starts d `insertvalue ` )
-                    != 0 ( nurl_str_starts d `phi ` ) != 0 ( nurl_str_starts d `select ` )
-                    >= ( nurl_str_find d `@__nurl_cloneif_` ) 0 >= ( nurl_str_find d `@__nurl_argxfen(` ) 0 {
-                        ( __tv_regs_from ( slice_of_str d ) 0 todo )
-                    } {}
-                } {}
-            }
-        } {}
+    : ( Vec String ) args ( vec_new [String] )
+    ( __tv_regs_from t a args )
+    : ~ i k 0
+    ~ < k ( vec_len [String] args ) {
+        : s r ( string_data ( vec_at [String] args k ) )
+        : ~ i sl ( ll_map_get reg_slot r )
+        ? < sl 0 { = sl ( __tv_loaded_from slot_names lines li r ) } {}
+        ? & >= sl 0 < sl ( vec_len [i] . abs sk ) { ( tv_abs_hand abs sl ) } {}
+        = k + k 1
     }
+}
+
+// The slot that register `r` was loaded out of above line `li` of its block, if
+// nothing was stored there since; -1 where that is not so.
+@ __tv_loaded_from ( Vec String ) slot_names ( Vec String ) lines i li s r → i {
+    : String def ( __tv_cn_cat3 `  ` r ` = ` )
+    : ~ i k - li 1
+    ~ >= k 0 {
+        : s l ( string_data ( vec_at [String] lines k ) )
+        ? != 0 ( nurl_str_starts l ( string_data def ) ) {
+            ? < ( nurl_str_find l ` = load ` ) 0 { ^ -1 } {}
+            : String p ( ll_last_word l )
+            : ~ i q + k 1
+            ~ < q li {
+                : s m ( string_data ( vec_at [String] lines q ) )
+                ? & != 0 ( nurl_str_starts m `  store ` ) ( eq_string ( string_data ( ll_last_word m ) ) ( string_data p ) ) { ^ -1 } {}
+                = q + q 1
+            }
+            ^ ( __tv_slot_named slot_names ( string_data p ) )
+        } {}
+        = k - k 1
+    }
+    ^ -1
 }
 
 @ __tv_slot_named ( Vec String ) slot_names s r → i {
@@ -7810,7 +7822,7 @@ $ `tv_core.nu`
                                 }
                             }
                         } {
-                            ( __tv_hand_to_value abs pinfo . meta reg_slot slot_names ls )
+                            ( __tv_hand_to_value abs . meta reg_slot slot_names . blk lines k )
                             // An indirect call (a closure's, a `dyn` method's) or one
                             // whose arguments were not read: what its callee takes is
                             // not known here, so an owed value passed to it is not
@@ -8471,9 +8483,11 @@ $ `tv_core.nu`
                         // through a value (a method of a `dyn`, a closure): no
                         // summary says the callee takes it over
                         ? ( __tv_only_value_args abs ) {
-                            ^ ( __tv_res_unsup fname `a value given away in a call through a value, which no summary names` )
-                        } {}
-                        ^ ( __tv_res_mis_at fname `value leaks or remains journaled at return` cur ops blk_ops blk_succs blk_is_ret T prot_s prot_b . ctx want_ref )
+                            // (…known once every path has been read: one that
+                            // hands over nothing leaks)
+                            ? == 0 ( string_len lax_val ) { = lax_val ( string_from `a value given away in a call through a value, which no summary names` ) } {}
+                        } {
+                            ^ ( __tv_res_mis_at fname `value leaks or remains journaled at return` cur ops blk_ops blk_succs blk_is_ret T prot_s prot_b . ctx want_ref ) }
                     } {}
                     = is_ret T
                     = term_hit T
@@ -8871,7 +8885,7 @@ $ `tv_core.nu`
                 : ( Vec i ) psc ( vec_at [( Vec i )] blk_succs pcur )
                 : i nps ( vec_len [i] psc )
                 ? == nps 0 {
-                    ? & ( vec_at [b] blk_is_ret pcur ) ! ( tv_ret_ok pabs ) {
+                    ? & & ( vec_at [b] blk_is_ret pcur ) ! ( tv_ret_ok pabs ) == 0 ( string_len lax_val ) {
                         ^ ( __tv_res_mis_at fname `value leaks or remains journaled at return along branch` -1 ( vec_new [TvOp] ) blk_ops blk_succs blk_is_ret F prot_s prot_b . ctx want_ref )
                     } {}
                 } {
