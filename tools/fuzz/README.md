@@ -322,7 +322,7 @@ other ones each time. `KNOWN` names, by its task, what is known to go wrong.
 
 ## Whose is what a function hands back (`handback.py`)
 
-`python3 tools/fuzz/handback.py [--only TEXT] [--show NAME]` compiles 30502
+`python3 tools/fuzz/handback.py [--only TEXT] [--show NAME]` compiles 32122
 functions that hand a value back and runs each under ASan and LSan. The value is
 a part of a parameter (a field, an element, a payload …), of one the function
 takes over, or one it made, reached directly or through a second name, an inner
