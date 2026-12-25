@@ -9319,6 +9319,8 @@ unsafe @ __arg_lend_root i syms → s {
 // and is copied. `cm`: …on the runs it is not owned.
 : ~ i g_ret_site 0
 : ~ i g_ret_sites 0
+: ~ b g_fall_made F  // that copy was made at a closure body's end already
+: ~ i g_fall_text 0  // the site of the raw text a body falls off with, from its `ret` to its way out (__fall_text_site)
 : ~ i g_rs_bits -1  // per site (an im_ map): RS_* of the last walk of its function
 : ~ i g_rs_stamp 0  // …that walk's number, in the bits above RS_ALL
 : ~ i g_rs_fn -1  // per site: its function
@@ -11062,7 +11064,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
             ? __rv_raw { = vsp ( __call_lent_local syms ) } {}
         }
         ? & != 0 ( nurl_str_len vsp ) ( nurl_sym_has_word syms `__user_drops__` vsp ) {
-            ? & & & == g_bck_closure_depth 0 __rv_raw == 0 ( nurl_sym_len2 syms vsp `__pname` )
+            ? & & __rv_raw == 0 ( nurl_sym_len2 syms vsp `__pname` )
             == 0 ( nurl_sym_len2 syms vsp `__optparam` ) {
                 : s cp ( nurl_cg_reg cg )
                 ( nurl_print `  ` ) ( nurl_print cp ) ( nurl_print ` = call i8* @nurl_strdup(i8* ` ) ( nurl_print val ) ( nurl_print `)\n` )
@@ -12695,7 +12697,9 @@ unsafe @ __gen_ret i lex i syms i cg → s {
         = hbit ( nurl_str_cat __rs_bit `` )
     } {}
     ( mem_store_hown syms hbit __rs_told )
-    ( mem_save_return_proof syms cg lt skip_str_ptr | ret_is_direct_call ret_is_det_join )
+    : i __ret_text_n ? && __rv_raw ( __ret_text_asks syms ret_eff_tt ) ( __ret_site_new ) 0
+    ? != 0 __ret_text_n { = val ( mem_ret_text_settle syms cg val __ret_text_n ) } {}
+    ( mem_save_return_proof syms cg lt skip_str_ptr | | ret_is_direct_call ret_is_det_join != 0 __ret_text_n )
     // The result's guard (mem_ret_guard_push) is for a value this function
     // made: a literal, a call's value, a join. A NAME handed back is either
     // a binding of the function, whose own registration stands (skip_user_ptr,
@@ -12735,7 +12739,7 @@ unsafe @ __gen_ret i lex i syms i cg → s {
     // (The body's last statement: its `}` is what follows.)
     = g_ret_final & __ret_top == ( nurl_lex_type lex ) TT_RBRACE
     ? __core_ret_due {
-        = g_ret_site __ret_site_n
+        = g_ret_site ? != 0 __ret_text_n __ret_text_n __ret_site_n
         ? & __ir_dup > g_core_os_n 0 {
             = g_core_callee ( __core_in __ir_dupc )
             ( core_call - g_core_os_n 1 lt F )
@@ -23238,6 +23242,7 @@ unsafe @ eng_byte s w i k → i {
             // the text of a local String (or of an owned raw string) - a
             // local's field too, whatever the local borrows -, as a call
             // handed it back: the caller is given a copy of it, its own
+            = g_tr_copied RS_COPY
             ^ ( av_make OW_O 0 0 0 F )
         } {}
     } {}
@@ -32419,6 +32424,8 @@ unsafe @ eng_byte s w i k → i {
 // (nurlc's __ret_local_hand; check.py's `ret`, D4c AGORA-995). The call's
 // temporary `ov` is rewritten in `st`: what it borrowed of x it owns.
 @ ret_local_hand i st i ov i ln → v {
+    // (A raw text is no owner handed over: a view of x, which goes as usual.)
+    ? && != g_f_ret ET_NONE == ( et_kind g_f_ret ) EK_S { ^ } {}
     : i lent ( wv_at g_fx_lent ov )
     ? != ( sq_len lent ) 1 { ^ } {}
     : i a ( sq_at lent 0 )
@@ -32600,6 +32607,14 @@ unsafe @ eng_byte s w i k → i {
     ? & & | g_tr_sink_part & whole ( fx_has ov FX_SINK_NAME ) == 0 g_tr_copied & != g_f_ret ET_NONE ( et_copyable g_f_ret ) {
         = g_tr_copied RS_COPYIF
         = av ( av_make OW_O 0 0 ( av_held av ) F )
+    } {}
+    // (…and a raw text that views one of the frame's, however it came to: a
+    // second name of a local's text an arm hands on, a cursor pointed at it.
+    // The local goes on the way out, by codegen's rules for its own type, and
+    // the caller is given a copy; AGORA-1824.)
+    ? && && && && == 0 g_tr_copied != 0 ( ec + at 2 ) != g_f_ret ET_NONE == ( et_kind g_f_ret ) EK_S && != before 0 && == ( av_own before ) OW_L ( __loans_of_frame ( av_loans before ) ) {
+        = g_tr_copied RS_COPY
+        = av ( av_make OW_O 0 0 0 F )
     } {}
     : i copied ? & & == 0 g_tr_copied whole ( fx_has ov FX_TEMP_COPY ) RS_COPYIF g_tr_copied
     : b selected g_tr_selected
@@ -32786,7 +32801,7 @@ unsafe @ eng_byte s w i k → i {
     : ~ i k 0
     ~ < k ( sq_len ls ) {
         : i l ( sq_at ls k )
-        ? ( el_is_loan l ) {
+        ? && ( el_is_loan l ) ! ( el_pself l ) {
             : i pi ( fv_pidx ( pl_var ( el_place l ) ) )
             ? | < pi 0 ( eng_param_taken pi ) { ^ T } {}
         } {}
@@ -36352,7 +36367,12 @@ unsafe @ eng_print_types → v {
             : i f ( im_get g_rs_fn n 0 )
             // (the answers; RS_FRAME tells of what is lent)
             : i bits % w RS_FRAME
-            ? != 0 ( eng_ret_whose f ( eng_summary_of ( ef_at f EF_NAME ) ) ) {
+            // (A raw text's site, a closure's too, was asked for its copy alone:
+            // __ret_text_asks.)
+            : i rt ( ef_at f EF_RET )
+            : b text && != rt 0 == ( et_kind ( et_of rt ) ) EK_S
+            ? && text != 0 & bits RS_COPY { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#ca` ( nurl_str_int n ) ) `1` ) } {}
+            ? && ! text != 0 ( eng_ret_whose f ( eng_summary_of ( ef_at f EF_NAME ) ) ) {
                 : s num ( nurl_str_int n )
                 ? != 0 & bits RS_COPY { ( nurl_sym_def g_pending_impl ( nurl_str_cat `eans#vw#ca` num ) `1` ) } {}
                 // (…and where it is this function's own on every run, but codegen
@@ -41766,6 +41786,10 @@ unsafe @ __clo_copied_set s v → v { = g_clo_copied_val ( nurl_str_cat v `` ) }
     // literal of a slice, and pay int tests only.)
     ? && && && && || || || __dcall __dsj __dsl != 0 ( nurl_str_len __dcp ) != 0 g_auto_drop_strings != 0 ( nurl_str_len val ) && != 0 ( nurl_str_len dty ) == 123 ( nurl_str_get dty 0 ) ( __owned_slice_ty dty ) {
         : s sro ? __dsl ( nurl_str_cat `true` `` ) ? __dsj ( nurl_str_cat g_slice_join_own `` ) ? != 0 ( nurl_str_len __dcp ) __dcp ( __slice_call_own_bit syms cg )
+        // (Released once: the tail of a closure's body is asked twice, as the
+        // body block's last statement and as the body's value.)
+        = g_slice_join_own ``
+        ? __dsl { ( nurl_sym_def syms `__last_slice_owned__` `` ) } {}
         ? != 0 ( nurl_str_len sro ) {
             // (…released here, which runs its elements' `% Drop` where they
             // have one: agora #931, as #766 for a value of its own.)
@@ -55770,6 +55794,12 @@ unsafe @ __ty_no_address s ty0 i depth → b {
 // Release `val`, a value of type `ty` nobody took, on the runs `bit` holds.
 @ mem_release_value i syms i cg s ty s val s bit → v {
     ? ( seq bit `false` ) { ^ v } {}
+    ? ( seq ( nurl_llty ty ) `i8*` ) {
+        : s own ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print own ) ( nurl_print ` = select i1 ` ) ( nurl_print bit ) ( nurl_print `, i8* ` ) ( nurl_print val ) ( nurl_print `, i8* null\n` )
+        ( nurl_print `  call void @nurl_free(i8* ` ) ( nurl_print own ) ( nurl_print `)` ) ( emit_dbg_eol )
+        ^ v
+    } {}
     : s rt ( __udrop_regty ty )
     ( __udrop_release_tmp syms rt )
     ( __handle_drop_ensure rt )
@@ -61747,6 +61777,14 @@ unsafe @ __blk_leave b val → v {
     // agora #846.)
     ? __vb_mine { ( __bck_vblock_kind ) } {}
     ( bck_block_enter bck_line )
+    // (Its value may go up, where it ends the block it stands in: to an arm's
+    // join, or to the `ret` of a body that falls off with it. It is given a
+    // temporary of the scope around it then, as an arm's value is, so that what is
+    // handed up is judged as this scope ends - AGORA-1846.)
+    : i __cvu0 g_core_vb
+    : b __blk_goes && && && && == 1 g_core_live __blk_scope ! __blk_ret_val ! __blk_scalar_val ( __blk_ends_its_block lex syms )
+    : i __cvu ? __blk_goes ( core_vblock_begin ) -1
+    ? __blk_goes { = g_core_vb __cvu0 } {}
     ? & == 1 g_core_live __blk_scope { ( core_scope_begin ) } {}
     : i __cvb0 g_core_vb
     : i __cvb ? & == 1 g_core_live __vb_mine ( core_vblock_begin ) -1
@@ -61843,11 +61881,20 @@ unsafe @ __blk_leave b val → v {
     // (A closure body that falls off with its last statement's value — a
     // tail `?` / `??` whose arms did not return themselves — returns it,
     // as gen_block_ret has it for a function's body.)
-    ? & & & & == 1 g_core_live __blk_scope __blk_ret_val == 0 g_did_ret > g_core_os_n __cb_h { ( core_ret T ) } {}
+    ? & & & & == 1 g_core_live __blk_scope __blk_ret_val == 0 g_did_ret > g_core_os_n __cb_h {
+        ( __fall_text_site syms __tail_tt )
+        ( core_ret T )
+        // (…and its copy is made here: this block releases what the body bound.)
+        ? != 0 g_fall_text { = last ( mem_ret_text_settle syms cg last g_fall_text ) = g_fall_text 0 = g_fall_made T } {}
+    } {}
     // (the scope ends at its closing brace: what it releases there ends on
     // that line, as the walk says it - not on its last statement's)
     ? & & == 1 g_core_live __blk_scope == ( nurl_lex_type lex ) TT_RBRACE { ( core_line ( nurl_lex_line lex ) ) } {}
-    ? & == 1 g_core_live __blk_scope { ( core_discard __cb_h __cb_t ) ( core_scope_end ) ( core_push 0 ) } {}
+    ? & == 1 g_core_live __blk_scope {
+        : i __cvop ? & >= __cvu 0 > g_core_os_n __cb_h ( core_pop ) 0
+        ? != 0 __cvop { ( core_w CO_ASSIGN ) ( core_w ( core_op_var __cvu ) ) ( core_w RV_USE ) ( core_w __cvop ) } {}
+        ( core_discard __cb_h __cb_t ) ( core_scope_end ) ( core_push ? != 0 __cvop ( core_op_var __cvu ) 0 )
+    } {}
     ? & == 1 g_core_live >= __cvb 0 { ( core_vblock_end __cvb __cvb0 __cb_h ) } {}
     = g_blk_tail_eff ? == __tail_tt TT_LBRACE g_blk_tail_eff ? & == __tail_tt TT_BACKSLASH == g_blk_tail_eff TT_LPAREN TT_LPAREN __tail_tt
     ? & | blk_val blk_fsx != 0 __sx_bme { ( __sx_publish __sx_bme ( __blk_tail_sx syms any __nstmt __tail_tt __tail_tv __tail_froot __tail_sxn0 ) ) } {}
@@ -61870,7 +61917,12 @@ unsafe @ __blk_leave b val → v {
             : s __blk_jo ? __blk_ret_val ( nurl_sym_get syms `__last_join_own__` ) ``
             : s __blk_jal ? __blk_ret_val ( nurl_sym_get syms `__last_join_arm_lends__` ) ``
             : s __blk_jsl ? __blk_ret_val ( nurl_sym_get syms `__last_join_scr_lend__` ) ``
+            // (…and whose a raw text it ends in is.)
+            : b __blk_raw && any ( seq ( nurl_llty ( nurl_get_last_type ) ) `i8*` )
+            : s __blk_ro ? __blk_raw ( nurl_sym_get syms `__last_call_ret_owned__` ) ``
+            : s __blk_rg ? __blk_raw ( nurl_sym_get syms `__last_call_guard__` ) ``
             ( nurl_sym_pop syms )
+            ? __blk_raw { ( nurl_sym_def syms `__last_call_ret_owned__` __blk_ro ) ( nurl_sym_def syms `__last_call_guard__` __blk_rg ) } {}
             ( nurl_sym_def syms `__cur_lbl__` __blk_lbl )
             ? __blk_ret_val {
                 ( nurl_sym_def syms `__last_join_own__` __blk_jo )
@@ -62094,6 +62146,17 @@ unsafe @ __is_fall_value_stmt i lex i syms i tt → b {
     ? < e 0 { ^ F } {}
     : i w ( __src_skip_ws src len e )
     ^ & < w len == & # i . src w 255 125
+}
+
+// Does the block at `lex` (`{`) end the one it stands in, in a function or a
+// closure with a result to fall off with?
+@ __blk_ends_its_block i lex i syms → b {
+    ? ( seq ( nurl_sym_get syms `__fn_ret_ty__` ) `void` ) { ^ F } {}
+    : i at ( nurl_lex_cur_start lex )
+    ( skip_balanced lex )
+    : b ends == ( nurl_lex_type lex ) TT_RBRACE
+    ( nurl_lex_set_pos lex at )
+    ^ ends
 }
 
 // Is the `?` / `??` statement starting here the value its block falls off
@@ -62494,7 +62557,7 @@ unsafe @ __bck_fall_ret_record i lex i syms i first_tt s first_val i sxn0 i line
         // (A body that falls off with its last statement's value — a tail
         // `?` / `??`, whose arms did not return themselves — returns it:
         // gen_fn_decl_concrete's `__fall_used`.)
-        ? & & & __blk_ret_val __tail_any == 0 g_did_ret > g_core_os_n __cb_h { ( core_ret T ) } {}
+        ? & & & __blk_ret_val __tail_any == 0 g_did_ret > g_core_os_n __cb_h { ( __fall_text_site syms __tail_tt ) ( core_ret T ) } {}
         ( core_line __rb_line )
         ( core_discard __cb_h __cb_t ) ( core_scope_end ) ( core_push 0 )
     } {}
@@ -110986,7 +111049,11 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
     = g_unc_n __cl_uncn
     = g_io_curlit __io_cl_saved
     = g_io_curlit_caps __io_cc_saved
-    ? != 0 g_core_live { ( core_closure_end __cc_h & == 0 g_did_ret ! ( seq ret_type `void` ) ) } {}
+    ? != 0 g_core_live {
+        : b __cl_falls & == 0 g_did_ret ! ( seq ret_type `void` )
+        ? && __cl_falls ! g_fall_made { ( __fall_text_site body_syms ( nurl_str_to_int ( nurl_sym_get body_syms `__tail_first_tt__` ) ) ) } {}
+        ( core_closure_end __cc_h __cl_falls )
+    } {}
     = g_clo_body_ret F
     : s __cl_tail_lt ( nurl_get_last_type )
     // Exits the body's tail `?`/`??` handed up: its value is the
@@ -111249,9 +111316,13 @@ unsafe @ __gen_closure_expr i lex i syms i cg → s {
         ( nurl_sym_get2 body_syms __cl_skip `__guardslot` )
         ( nurl_sym_get2 body_syms __cl_skip `__ptr` )
         ( nurl_str_cat `` `` )
+        : b __cl_text | g_fall_made != 0 g_fall_text
+        = g_fall_made F
+        ? != 0 g_fall_text { = body_val ( mem_ret_text_settle body_syms cg body_val g_fall_text ) } {}
+        = g_fall_text 0
         ( mem_save_return_proof body_syms cg ret_type
         ? ( nurl_sym_has_word body_syms `__owned_strings__` __cl_skip_ptr ) __cl_skip_ptr ``
-        | | == ( nurl_str_to_int ( nurl_sym_get body_syms `__tail_first_tt__` ) ) TT_LPAREN
+        | | | __cl_text == ( nurl_str_to_int ( nurl_sym_get body_syms `__tail_first_tt__` ) ) TT_LPAREN
         == ( nurl_str_to_int ( nurl_sym_get body_syms `__tail_first_tt__` ) ) TT_QUEST
         == ( nurl_str_to_int ( nurl_sym_get body_syms `__tail_first_tt__` ) ) TT_QUESTQUEST )
         ( mem_own_closure_remove body_syms __cl_skip )
@@ -122880,8 +122951,12 @@ unsafe @ gen_fn_decl_concrete s fname i lex i syms i cg → v {
         ``
     }
     {}
-    ? __has_fall { ( mem_save_return_proof syms cg ret_ty skip_str_ptr
-        tail_direct ) } {}
+    ? __has_fall {
+        : b __fall_text != 0 g_fall_text
+        ? __fall_text { = last ( mem_ret_text_settle syms cg last g_fall_text ) } {}
+        ( mem_save_return_proof syms cg ret_ty skip_str_ptr | tail_direct __fall_text )
+    } {}
+    = g_fall_text 0
     // A4c: owned-struct-field transfer for the implicit (fall-off) return.
     : ~ s skip_struct_ptr ``
     ? != 0 g_auto_drop_strings
@@ -136448,9 +136523,56 @@ unsafe @ __jpb_note i cg s up s bit → v {
 // it is, asked in the block: `value bit`. As an arm's is: a binding of the
 // block's own moves out, what is lent out of one is copied. `value` alone: a
 // binding of the code around the block, which that code answers for.
+// …a raw text the block bound itself, `{ : s a ( mk ) a }`: it leaves the block with
+// its value - its slot is emptied, so the block's end releases nothing - and the
+// value is a text of its own, by the binding's guard where it owns per run. One
+// a `;` defer keeps stays where it is, and a copy leaves.
+@ __blk_own_text i syms i cg s val s tv i depth → s {
+    : s gd ( nurl_sym_get2 syms tv `__guardslot` )
+    : s p ? == 0 ( nurl_str_len gd ) ( nurl_sym_get2 syms tv `__ptr` ) ( nurl_str_cat gd `` )
+    ? | | <= ( nurl_sym_depth_of syms tv ) depth == 0 ( nurl_str_len p ) ! ( nurl_sym_has_word syms `__owned_strings__` p ) { ^ ( nurl_str_cat val `` ) } {}
+    ( nurl_sym_def syms `__last_call_ret_owned__` `` )
+    ( nurl_sym_def syms `__last_call_guard__` `` )
+    ? ( nurl_sym_has_word g_fn_escapes `__dsnap_str__` p ) {
+        : s cp ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print cp ) ( nurl_print ` = call i8* @nurl_strdup(i8* ` ) ( nurl_print val ) ( nurl_print `)` ) ( emit_dbg_eol )
+        ( nurl_sym_def syms `__last_call_ret_owned__` `str` )
+        ^ ( nurl_str_cat cp ` true` )
+    } {}
+    : s slot ( mem_guard_drop_slot syms p )
+    ? ( seq slot p ) {
+        ( nurl_print `  store i8* null, i8** ` ) ( nurl_print slot ) ( nurl_print `\n` )
+        ( nurl_sym_def syms `__last_call_ret_owned__` `str` )
+        ^ ( nurl_str_cat val ` true` )
+    } {}
+    // (The slot may hold a value the binding was given another over: that one
+    // is the block's to release, as at its end.)
+    : s own ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print own ) ( nurl_print ` = load i8*, i8** ` ) ( nurl_print slot ) ( nurl_print `\n` )
+    : s same ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print same ) ( nurl_print ` = icmp eq i8* ` ) ( nurl_print own ) ( nurl_print `, ` ) ( nurl_print val ) ( nurl_print `\n` )
+    : s goes ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print goes ) ( nurl_print ` = select i1 ` ) ( nurl_print same ) ( nurl_print `, i8* ` ) ( nurl_print own ) ( nurl_print `, i8* null\n` )
+    : s stays ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print stays ) ( nurl_print ` = select i1 ` ) ( nurl_print same ) ( nurl_print `, i8* null, i8* ` ) ( nurl_print own ) ( nurl_print `\n` )
+    ( nurl_print `  store i8* ` ) ( nurl_print stays ) ( nurl_print `, i8** ` ) ( nurl_print slot ) ( nurl_print `\n` )
+    : s gs ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print gs ) ( nurl_print ` = alloca i8*\n` )
+    ( nurl_print `  store i8* ` ) ( nurl_print goes ) ( nurl_print `, i8** ` ) ( nurl_print gs ) ( nurl_print `\n` )
+    ( nurl_sym_def syms `__last_call_guard__` gs )
+    : s c ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print c ) ( nurl_print ` = icmp ne i8* ` ) ( nurl_print goes ) ( nurl_print `, null\n` )
+    ^ ( nurl_str_cat3 val ` ` c )
+}
+
 @ mem_blk_value_own i syms i cg s val i tt s tv i depth s old_user s old_structs s old_slices → s {
     : s ty ( nurl_get_last_type )
     ? | == 0 g_auto_drop_strings ( mem_arm_drop_safe ty ) { ^ ( nurl_str_cat val `` ) } {}
+    // (`{ { a } }` ends in `a`.)
+    ? && ( seq ( nurl_llty ty ) `i8*` ) | ( is_ident_tok tt ) && == tt TT_LBRACE != 0 ( nurl_sym_len syms `__tail_name__` ) {
+        : s nm ? ( is_ident_tok tt ) ( nurl_str_cat tv `` ) ( nurl_sym_get syms `__tail_name__` )
+        ^ ( __blk_own_text syms cg val nm depth )
+    } {}
     ? ( mem_is_slice_ty ty ) {
         ? != 0 ( nurl_sym_len syms `__last_slice_owned__` ) { ^ ( nurl_str_cat val ` true` ) } {}
         : s sb ( __arm_slice_bit syms cg tt ty )
@@ -136865,6 +136987,70 @@ unsafe @ __jpb_note i cg s up s bit → v {
     ( nurl_print `  ` ) ( nurl_print r ) ( nurl_print ` = call ` ) ( nurl_print ll ) ( nurl_print ` @__nurl_cloneif_` ) ( nurl_print ( __drop_mangle ty ) )
     ( nurl_print `(i1 ` ) ( nurl_print c ) ( nurl_print `, ` ) ( nurl_print ll ) ( nurl_print ` ` ) ( nurl_print val ) ( nurl_print `)\n` )
     ^ r
+}
+
+// A new `^` site for the engine to answer for.
+@ __ret_site_new → i {
+    = g_ret_sites + g_ret_sites 1
+    ^ g_ret_sites
+}
+
+// The site of the value a body falls off with, where it is a raw text the engine
+// is asked about (__ret_text_asks), written with the `ret` in the core IR; its
+// copy is made where the way out is (mem_ret_text_settle).
+@ __fall_text_site i syms i tt → v {
+    = g_fall_text 0
+    ? && ( seq ( nurl_llty ( nurl_get_last_type ) ) `i8*` ) ( __ret_text_asks syms tt ) {
+        = g_fall_text ( __ret_site_new )
+        = g_ret_site g_fall_text
+    } {}
+}
+
+// Could the raw text a `^` hands back (`tt`: what gives it) view one this frame
+// releases on the way out? Asked of the engine then. Not one that is this run's
+// own already (`str`), and in a call one of the frame's owners has to be among
+// what the call was handed, by name or inside another value.
+@ __ret_text_asks i syms i tt → b {
+    ? | | == 0 g_auto_drop_strings == 0 g_eng_ans ( bck_unsafe_ctx ) { ^ F } {}
+    ? ( seq ( nurl_sym_get syms `__last_call_ret_owned__` ) `str` ) { ^ F } {}
+    ? & == 0 ( nurl_sym_len syms `__user_drops__` ) == 0 ( nurl_sym_len syms `__owned_strings__` ) { ^ F } {}
+    ? | | == tt TT_QUEST == tt TT_QUESTQUEST == tt TT_LBRACE { ^ T } {}
+    ? != tt TT_LPAREN { ^ F } {}
+    : s args ( nurl_sym_get syms `__last_call_args__` )
+    : i n ( nurl_str_len args )
+    : ~ i p 0
+    ~ < p n {
+        : i e ( __word_end args n p ) : s a ( __span_dup args p e ) = p + e 1
+        ? | ( seq a `-` ) ( __raw_local_str syms a ) { ^ T } {}
+        : s up ( mem_udrop_ptr_of syms a )
+        ? & != 0 ( nurl_str_len up ) | == 0 ( nurl_sym_len2 syms up `__pname` ) ( __param_owned_slot syms up ) { ^ T } {}
+    }
+    ^ F
+}
+
+// …and where it does, by the engine's word for `site`, the caller gets a copy:
+// `val` where it is a text this run made, else one of it, its owner in the
+// guard the return's proof reads (mem_save_return_proof). AGORA-1824.
+@ mem_ret_text_settle i syms i cg s val i site → s {
+    : s need ( __ret_site_flag cg `ca` site )
+    : s og ( nurl_sym_get syms `__last_call_guard__` )
+    : ~ s own ( nurl_str_cat `null` `` )
+    ? != 0 ( nurl_str_len og ) {
+        = own ( nurl_cg_reg cg )
+        ( nurl_print `  ` ) ( nurl_print own ) ( nurl_print ` = load i8*, i8** ` ) ( nurl_print og ) ( nurl_print `\n` )
+    } {}
+    = g_use_ownstr_if 1
+    : s out ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print out ) ( nurl_print ` = call i8* @__nurl_ownstr_if(i1 ` ) ( nurl_print need )
+    ( nurl_print `, i8* ` ) ( nurl_print own ) ( nurl_print `, i8* ` ) ( nurl_print val ) ( nurl_print `)\n` )
+    : s ow ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print ow ) ( nurl_print ` = select i1 ` ) ( nurl_print need ) ( nurl_print `, i8* ` ) ( nurl_print out ) ( nurl_print `, i8* ` ) ( nurl_print own ) ( nurl_print `\n` )
+    : s gs ( nurl_cg_reg cg )
+    ( nurl_print `  ` ) ( nurl_print gs ) ( nurl_print ` = alloca i8*\n` )
+    ( nurl_print `  store i8* ` ) ( nurl_print ow ) ( nurl_print `, i8** ` ) ( nurl_print gs ) ( nurl_print `\n` )
+    ( nurl_sym_def syms `__last_call_ret_owned__` `` )
+    ( nurl_sym_def syms `__last_call_guard__` gs )
+    ^ out
 }
 
 // The last step of a `^` in safe code (AGORA-1577): what the engine says of
