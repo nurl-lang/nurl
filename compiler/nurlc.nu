@@ -59924,7 +59924,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_unc_bare 0
     ? & != 0 g_unc_n == 0 g_did_ret { = c_unc ? == 0 ( nurl_str_len c_unc ) ( __unc_at tv ) c_unc } {}
     = g_am_cond - g_am_cond 1
-    ? == 1 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) = __cjt g_core_tmp_n } {}
+    ? == 1 g_core_live { ( core_arm_end __cj __cjt & == 0 g_did_ret != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) = __cjt g_core_tmp_n } {}
     = g_vb_arm_pub 0
     // (…what a bare `?` / `??` arm published of what its own arms lent:
     // agora #836.)
@@ -60282,7 +60282,7 @@ unsafe @ gen_cond i lex i syms i cg → s {
     = g_unc_bare 0
     ? & != 0 g_unc_n == 0 g_did_ret { = c_unc ? == 0 ( nurl_str_len c_unc ) ( __unc_at ev ) c_unc } {}
     = g_am_cond - g_am_cond 1
-    ? == 1 g_core_live { ( core_arm_end __cj __cjt != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) ( core_join_end __cj ) } {}
+    ? == 1 g_core_live { ( core_arm_end __cj __cjt & == 0 g_did_ret != 0 ( nurl_sym_len syms `__deferred_temps__` ) ) ( core_join_end __cj ) } {}
     = g_vb_arm_pub 0
     : s e_vbin ? & != 0 g_vb_on | == e_tt0 TT_QUEST == e_tt0 TT_QUESTQUEST ( nurl_str_cat ( nurl_sym_get syms `__last_join_vbsel__` ) `` ) ``
     ? != 0 ( nurl_str_len e_vbin ) { ( nurl_sym_def syms `__last_join_vbsel__` `` ) } {}
@@ -71697,12 +71697,16 @@ unsafe @ __src_has_raw_ptr s text → b {
 
 // Those temporaries consumed by a call that drops them after it returns:
 // for certain (`1`), or as `callee index` when that callee's final summary
-// decides whether it keeps the argument (mem_consumer_arg_drop_safe).
+// decides whether it keeps the argument (mem_consumer_arg_drop_safe). One that
+// hands it back leaves it to the call further out: both are named, and either
+// may be the one (AGORA-1833).
 @ mem_view_temps_eaten s ids s how → v {
     : ~ s rest ( nurl_str_cat ids `` )
     ~ != 0 ( nurl_str_len rest ) {
         : s k ( str_first_word rest ) = rest ( str_skip_word rest )
-        ( nurl_sym_def g_pending_impl ( nurl_str_cat `viewtmpeat#` k ) how )
+        : s key ( nurl_str_cat `viewtmpeat#` k )
+        : s was ( nurl_sym_get g_pending_impl key )
+        ? ( seq was `1` ) {} { ( nurl_sym_def g_pending_impl key ? | ( seq how `1` ) == 0 ( nurl_str_len was ) ( nurl_str_cat how `` ) ( nurl_str_cat3 was ` ` how ) ) }
     }
 }
 
@@ -135391,9 +135395,12 @@ unsafe @ __cc_store_ref i syms s call_name s fname s arg_cs s arg_tys s arg_ids 
         : s eat ( nurl_sym_get g_pending_impl ( nurl_str_cat `viewtmpeat#` k ) )
         : ~ b eaten F
         ? ( seq eat `1` ) { = eaten T } {
-            ? != 0 ( nurl_str_len eat ) {
-                = eaten ( mem_consumer_arg_drop_safe syms ( str_first_word eat ) ( nurl_str_to_int ( str_first_word ( str_skip_word eat ) ) ) )
-            } {}
+            : ~ s by ( nurl_str_cat eat `` )
+            ~ & ! eaten != 0 ( nurl_str_len by ) {
+                : s who ( str_first_word by ) = by ( str_skip_word by )
+                : s at ( str_first_word by ) = by ( str_skip_word by )
+                = eaten ( mem_consumer_arg_drop_safe syms who ( nurl_str_to_int at ) )
+            }
         }
         : s rec ( nurl_sym_get g_pending_impl ( nurl_str_cat `viewtmp#` k ) )
         // (…or dropped right after its call: the result holds nothing of it.)
