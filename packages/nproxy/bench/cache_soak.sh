@@ -31,7 +31,7 @@ SLACK_MB=${SOAK_SLACK_MB:-48}
 P_UP=18701
 P_NP=18702
 
-"$ROOT/nurl.sh" "$PKG/src/main.nu" "$W/nproxy" > /dev/null
+"$PKG/tests/build.sh" "$W" src/main.nu "$W/nproxy" > /dev/null
 "$ROOT/nurl.sh" "$PKG/tests/support/cache_upstream.nu" "$W/up" > /dev/null
 mkdir -p "$W/disk"
 cat > "$W/np.toml" <<EOF

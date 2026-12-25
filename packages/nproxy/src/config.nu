@@ -22,6 +22,9 @@
 //                                   # turns range requests off
 //   websocket_idle_timeout_ms = 3600000  # (at most 30 days) a WebSocket tunnel with no byte
 //                                   # either way this long is closed
+//   metrics = "127.0.0.1:9113"      # an address of its own that answers
+//                                   # /metrics for Prometheus (none by
+//                                   # default; keep it off the open net)
 //   strict_sni = false              # a TLS client asking for a name (SNI)
 //                                   # no server on its address has, or for
 //                                   # none, is refused (unrecognized_name)
@@ -47,6 +50,16 @@
 //   # shown. Renewal follows the CA's renewal window (RFC 9773, ARI) when it
 //   # has one, else two thirds into the certificate's life; a renewed pair
 //   # is served from the next connection on.
+//
+//   [telemetry]                     # traces and metrics to an OpenTelemetry
+//                                   # backend (packages/otel); where to is
+//                                   # said by the standard OTEL_* variables
+//   service = "nproxy"              # its name there
+//   traces = true
+//   metrics = true
+//   trust_callers = false           # T: a client's trace goes on here, and is
+//                                   # sampled as it says; F: each request
+//                                   # starts a trace, linked to the client's
 //
 //   [[upstream]]
 //   name = "app"
@@ -83,11 +96,13 @@
 //     { path = "/static/", alias = "/srv/www" },  # /static/a → /srv/www/a
 //     { path = "/img/", root = "/srv" },          # /img/a → /srv/img/a
 //     { exact = "/health", return = 200, body = "ok\n" },
+//     { exact = "/metrics", metrics = true },    # the same text as [global] metrics
 //     { path = "/old/", return = 301, location = "https://example.com/" },
 //   ]
 
 $ `stdlib/core/string.nu`
 $ `stdlib/core/vec.nu`
+$ `stdlib/std/arc.nu`
 $ `stdlib/std/fs.nu`
 $ `stdlib/ext/toml.nu`
 $ `stdlib/ext/toml_env.nu`
@@ -101,6 +116,9 @@ $ `stdlib/ext/env.nu`
 
 // A cache zone's purge endpoint (proxy_cache.nu pc_purge).
 @ act_purge → i { ^ 3 }
+
+// The proxy's numbers for Prometheus (telemetry.nu).
+@ act_metrics → i { ^ 4 }
 
 : Location {
     // (the flags side by side: one word for the three, where each took
@@ -170,6 +188,9 @@ $ `stdlib/ext/env.nu`
     ( Vec i ) servers
 }
 
+// `scraped`: some location answers with the metrics.
+: Telemetry { b on String service b traces b metrics b trust_callers b scraped }
+
 : Config {
     String access_log
     i idle_ms
@@ -189,6 +210,8 @@ $ `stdlib/ext/env.nu`
     ( Vec CacheZone ) caches
     ( Vec VServer ) servers
     ( Vec Listen ) listens
+    // (One word: what a request is served with goes by value.)
+    ( Arc Telemetry ) telemetry
 }
 
 @ cf_eq s a s b → b { ^ != 0 ( nurl_str_eq a b ) }
@@ -423,13 +446,15 @@ $ `stdlib/ext/env.nu`
     }
 }
 
-@ __cf_spec_root → s { ^ `global:T acme:T upstream:A cache:A server:A ` }
+@ __cf_spec_root → s { ^ `global:T acme:T telemetry:T upstream:A cache:A server:A ` }
 
 @ __cf_spec_acme → s { ^ `directory:s email:s state:s ` }
 
+@ __cf_spec_telemetry → s { ^ `service:s traces:b metrics:b trust_callers:b ` }
+
 @ __cf_spec_cache → s { ^ `name:s max_mem:p max_entries:p max_object:p heuristic_max_s:i lock_timeout_ms:p path:s max_disk:p ignore_cache_control:b default_ttl_s:i min_uses:p ` }
 
-@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b http3:b websocket_idle_timeout_ms:p strict_sni:b ` }
+@ __cf_spec_global → s { ^ `access_log:s client_idle_timeout_ms:p client_header_timeout_ms:p max_head_bytes:p max_body_bytes:i max_ranges:i http2:b http3:b websocket_idle_timeout_ms:p strict_sni:b metrics:s ` }
 
 @ __cf_spec_upstream → s {
     ^ `name:s servers:S balance:s keepalive:i keepalive_timeout_ms:p connect_timeout_ms:p read_timeout_ms:p max_fails:i fail_timeout_ms:p `
@@ -437,7 +462,7 @@ $ `stdlib/ext/env.nu`
 
 @ __cf_spec_server → s { ^ `listen:S server_name:S tls_cert:s tls_key:s tls_pq_cert:s tls_pq_key:s tls_acme:b location:A ` }
 
-@ __cf_spec_location → s { ^ `path:s exact:s proxy_pass:s root:s alias:s index:s return:i body:s location:s websocket:b cache:s purge:s ` }
+@ __cf_spec_location → s { ^ `path:s exact:s proxy_pass:s root:s alias:s index:s return:i body:s location:s websocket:b cache:s purge:s metrics:b ` }
 
 // ── errors ─────────────────────────────────────────────────────────
 
@@ -487,17 +512,19 @@ $ `stdlib/ext/env.nu`
     : b has_purge ( __cf_has t `purge` )
     // one thing to do with a request: proxy it, serve a file, answer, or
     // purge a cache zone
-    : i acts + + + ? >= action 0 1 0 ? | alias has_root 1 0 ? has_ret 1 0 ? has_purge 1 0
+    : b has_metrics ( __cf_bool t `metrics` F )
+    : i acts + + + + ? >= action 0 1 0 ? | alias has_root 1 0 ? has_ret 1 0 ? has_purge 1 0 ? has_metrics 1 0
     ? | > acts 1 & alias has_root {
-        : String m ( string_from `a location has one of proxy_pass, root, alias, return or purge: ` )
+        : String m ( string_from `a location has one of proxy_pass, root, alias, return, purge or metrics: ` )
         ( string_append m path )
         ^ @ !Location String { F m }
     } {}
     ? | alias has_root { = action ( act_static ) } {}
     ? has_ret { = action ( act_return ) } {}
     ? has_purge { = action ( act_purge ) } {}
+    ? has_metrics { = action ( act_metrics ) } {}
     ? < action 0 {
-        : String m ( string_from `a location needs proxy_pass, root, alias, return or purge: ` )
+        : String m ( string_from `a location needs proxy_pass, root, alias, return, purge or metrics: ` )
         ( string_append m path )
         ^ @ !Location String { F m }
     } {}
@@ -794,6 +821,18 @@ $ `stdlib/ext/env.nu`
     ^ T
 }
 
+@ __cf_metrics_location → Location {
+    ^ @ Location { T F F ( string_from `/metrics` ) ( act_metrics ) -1 -1 ( string_new ) ( string_new ) 0 ( string_new ) ( string_new ) }
+}
+
+@ __cf_scraped ( Vec VServer ) servers → b {
+    ~ vs servers {
+        : ( Vec Location ) locs . vs locs
+        ~ loc locs { ? == . loc action ( act_metrics ) { ^ T } {} }
+    }
+    ^ F
+}
+
 @ config_parse s text → !Config String {
     : TomlValue root ?? ( toml_parse text ) {
         T v → v
@@ -923,6 +962,21 @@ $ `stdlib/ext/env.nu`
         }
         = k + k 1
     }
+    // the metrics' own address: a server with one location
+    ? ( __cf_has g `metrics` ) {
+        : String addr ( __cf_str g `metrics` `` )
+        : HostPort hp ( cf_split_hostport ( string_data addr ) )
+        ? | < . hp port 1 == ( string_len . hp host ) 0 { ^ ( __cf_err `metrics needs host:port: ` ( string_data addr ) ) } {}
+        ? >= ( __cf_listen_index listens . hp host . hp port ) 0 { ^ ( __cf_err `metrics has an address of its own, not one a server listens on: ` ( string_data addr ) ) } {}
+        : ( Vec Location ) locs ( vec_new [Location] )
+        ( vec_push [Location] locs ( __cf_metrics_location ) )
+        : ( Vec i ) sv ( vec_new [i] )
+        ( vec_push [i] sv ( vec_len [VServer] servers ) )
+        ( vec_push [VServer] servers @ VServer { ( vec_new [String] ) locs ( string_new ) ( string_new ) ( string_new ) ( string_new ) F } )
+        ( vec_push [Listen] listens @ Listen { ( string_clone . hp host ) . hp port F sv } )
+    } {}
+    : TomlValue tm ?? ( toml_get root `telemetry` ) { T v → v F _ → @ TomlValue { TTable ( vec_new [TomlEntry] ) } }
+    ?? ( __cf_check tm ( __cf_spec_telemetry ) `telemetry` ) { T _ → {} F m → { ^ @ !Config String { F m } } }
     // tls_acme servers whose first names match share their files: only
     // with the same names, or one would show the other's certificate,
     // which does not name all of its own
@@ -958,6 +1012,9 @@ $ `stdlib/ext/env.nu`
             ( __cf_bool g `strict_sni` F )
             acme_dir ( __cf_str am `email` `` ) acme_state any_acme
             ups caches servers listens
+            ( arc_new [Telemetry] @ Telemetry {
+                ( __cf_has root `telemetry` ) ( __cf_str tm `service` `nproxy` ) ( __cf_bool tm `traces` T ) ( __cf_bool tm `metrics` T ) ( __cf_bool tm `trust_callers` F ) ( __cf_scraped servers )
+            } )
         } }
 }
 
