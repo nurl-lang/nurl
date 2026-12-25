@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+name=Ada | age=36 | city=London | 
+name=B, C | age=41 | 
+name=D | age=1 | city=Oslo | 
+x=3 | y=2 | 
+London
+written
+city,name,none
+London,Ada,
+,"B, C",
+Oslo,D,

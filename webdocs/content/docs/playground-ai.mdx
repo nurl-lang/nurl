@@ -43,7 +43,7 @@ curl -s https://play.nurl-lang.org/build \
 
 `GET /targets` lists the platforms. The answer links the binaries for download (`GET /download/{build_id}/{filename}`). Programs that use the canvas or audio modules build for the browser only, and the canvas also for Linux x86_64. Before you run a macOS binary, clear its quarantine attribute: `xattr -d com.apple.quarantine <file>`.
 
-**Diagnostics.** The answer holds the whole log in `stderr`, and the compiler's messages in `nurlc_errors`, one `{file, line, col, severity, message}` each. A message that one import line would cure also has a `fix` with `insert_line` and `text`.
+**Diagnostics.** The answer holds the whole log in `build_log`, and the compiler's messages in `nurlc_errors`, one `{file, line, col, severity, message}` each. A message that one import line would cure also has a `fix` with `insert_line` and `text`.
 
 ### Resources & Examples
 
@@ -136,7 +136,6 @@ The paths below are the container's. A binary run on its own needs them set to y
 The compiler compiles to WebAssembly too. The result, `nurlc.wasm`, runs in any WASI host and produces the same LLVM IR as the native compiler:
 
 ```bash
-./startdev.sh                          # start the API container (in another terminal)
-./buildwasm.sh                         # writes ./nurlc.wasm
-./wasmnurl.sh examples/showcase.nu     # compile with it, under wasmtime
+nurlpkg install wasmbuilder
+wasmbuilder compiler/nurlc.nu -o nurlc.wasm     # in a checkout of the repository
 ```

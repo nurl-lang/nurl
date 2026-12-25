@@ -8,7 +8,9 @@
   // source of truth for what is installed — the Dockerfile is.
   "build": {
     "dockerfile": "../containers/dev/Dockerfile",
-    "context": "../containers/dev"
+    "context": "../containers/dev",
+    // (The Dockerfile takes two scripts from here, as in run.sh.)
+    "options": ["--build-context", "tools=${localWorkspaceFolder}/tools"]
   },
 
   "workspaceFolder": "/work",
