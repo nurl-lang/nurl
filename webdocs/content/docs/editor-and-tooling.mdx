@@ -1,20 +1,14 @@
 ---
 title: Editor and tooling
-description: The language server, package manager, and MCP server.
+description: The editor extension, the language server, the package manager and the MCP server.
 icon: Wrench
 ---
 
-Beyond the compiler, NURL ships a formatter, a language server, a package
-manager, and a local MCP server. You can build each one separately from
-the repo.
+`nurl`, `nurlc`, `nurlpkg` and `nurlfmt` come with the prebuilt toolchain ([Installation](./install.mdx)). The language server and the editor extension are built from a source checkout. [`docs/TOOLING.md`](https://github.com/nurl-lang/nurl/blob/main/docs/TOOLING.md) is the reference for all of them.
 
 ## Editor support
 
-[`tooling/vscode-nurl/`](https://github.com/nurl-lang/nurl/tree/main/tooling/vscode-nurl)
-is a VS Code extension. It also works in Cursor and Windsurf. It has
-syntax highlighting and a full language server. The language server gives:
-go-to-definition, hover, document outline, completion, workspace symbol
-search, folding, and `nurlfmt`-backed formatting on save.
+[`tooling/vscode-nurl/`](https://github.com/nurl-lang/nurl/tree/main/tooling/vscode-nurl) is an extension for VS Code, Cursor and Windsurf: syntax highlighting, diagnostics, go to definition, hover, outline, completion, symbol search, folding and formatting.
 
 ```bash
 git clone https://github.com/nurl-lang/nurl.git
@@ -22,95 +16,76 @@ cd nurl
 ./install.sh
 ```
 
-`install.sh` is idempotent. It is safe to re-run. It bootstraps the
-compiler. It builds `nurl-lsp`. It symlinks it onto your `PATH`. It
-installs the VS Code extension if `code` / `cursor` / `windsurf` is
-available. Flags: `--no-vscode`, `--no-path`, `--force`, `--uninstall`.
-
-The browser [playground](./playground-ai) ships the same tokenizer. The
-playground ports it to Monaco. Syntax highlighting works there with no
-install.
+`install.sh` builds the compiler if needed, builds `nurl-lsp`, links it into `~/.local/bin`, and installs the extension when `code`, `cursor` or `windsurf` is on the `PATH`. It is safe to run again. Its flags are `--no-vscode`, `--no-path`, `--force` and `--uninstall`.
 
 ## Language server (`nurl-lsp`)
 
-`./tools/nurl-lsp/build.sh` builds a stdio JSON-RPC server. It has
-diagnostics, go-to-definition, hover, document symbols, completion,
-formatting, workspace symbol search, and folding ranges. This is the
-engine behind the editor extension above.
+`./tools/nurl-lsp/build.sh` builds `build/nurl-lsp`, which speaks the Language Server Protocol on standard input and output, so any editor with an LSP client can use it. It looks for `nurlc` and `nurlfmt` in the environment variables `NURLC` and `NURLFMT`, then beside itself, then on the `PATH`.
 
 ## Package manager (`nurlpkg`)
 
-`./tools/nurlpkg/build.sh` builds a Cargo-shaped package manager. It
-handles path dependencies and registry dependencies. The registry is at
-[reg.nurl-lang.org](https://reg.nurl-lang.org). Manifests work in a repo
-checkout and from a published tarball.
+A package is a directory with a `nurl.toml`. Libraries and programs are published at [reg.nurl-lang.org](https://reg.nurl-lang.org).
 
 ```bash
-mkdir demo-app && cd demo-app
-nurlpkg init demo-app                  # write nurl.toml
-nurlpkg add http-router --path ../router --version 0.2.0
-nurlpkg install                        # symlink deps/, write nurl.lock
-nurlpkg verify                         # CI gate: exit 1 on lockfile drift
-
-nurlpkg install nq                     # fetch + build a registry program
-nurlpkg publish                        # pack + upload
+mkdir trend && cd trend
+nurlpkg init trend                   # write nurl.toml
+nurlpkg add chart --version "^0"     # a dependency from the registry
+nurlpkg build                        # fetch the dependencies, compile src/main.nu to ./trend
+nurlpkg test                         # build and run every tests/*.nu
+nurlpkg verify                       # exit 1 when deps/ and nurl.lock differ
 ```
 
-Other subcommands: `info`, `deps`, `remove`, `update`, `lock`, `login`,
-`logout`, `search`, `yank` / `unyank`, `test`, `bench`, `version`,
-`self-update`.
+`nurlpkg build` needs a `src/main.nu`. The README's [First package](https://github.com/nurl-lang/nurl/blob/main/README.md#first-package) has the source files of this example. Dependencies are placed under `deps/`, and a file of one is imported as `` $ `deps/chart/src/chart.nu` ``. The versions chosen are in `nurl.lock`; commit that file.
 
-`self-update` upgrades the **toolchain** rather than a package — normally
-you spell it `nurl upgrade` (see [Install](/docs/install#keeping-it-up-to-date)).
-`nurlpkg update` is a different thing entirely: it moves your project's
-dependency requirements.
+To install a program from the registry, or publish a package of your own:
+
+```bash
+nurlpkg install nq                   # fetch, build, and put nq in ~/.nurl/bin
+nurlpkg login                        # store a publish token
+nurlpkg publish --dry-run            # check the package, upload nothing
+nurlpkg publish                      # upload it
+```
+
+`nurlpkg help` lists every command, and `nurlpkg help test` explains one. `nurlpkg update` moves a project's dependencies to newer versions; the toolchain itself is upgraded with [`nurl upgrade`](./install.mdx#keeping-it-up-to-date).
 
 ## MCP server (`nurl-mcp`)
 
-`nurlpkg install nurl-mcp` gives an LLM agent a local MCP server. The
-server uses the installed toolchain. It can build, run, type-check,
-format, and compile to WebAssembly. It also gives read access to the
-installed standard library.
+`nurlpkg install nurl-mcp` installs a local MCP server through which an AI agent uses the installed toolchain: it builds, runs, checks and formats programs, compiles to WebAssembly, and reads the installed standard library.
 
 ```bash
 claude mcp add nurl -- nurl-mcp
 ```
 
-Stdio is the default. The flag `--http` adds a token-authenticated
-network transport. Code execution is gated behind `--allow-run`. The flag
-`--read-only` strips everything but the analysis tools. This is the local
-counterpart to the hosted MCP endpoint. That endpoint is covered in
-[Playground and APIs](./playground-ai).
+It talks over standard input and output. With `--http` it serves HTTP instead, where running programs needs `--allow-run`. `--read-only` leaves only the tools that check, format, read and search. The hosted server, which needs no installation, is described in [Playground and APIs](./playground-ai.mdx#mcp-server-integration).
 
 ## WebAssembly toolchain
 
 ```bash
-nurlpkg install wasmbuilder     # NURL → wasm32-wasi, fully local
-nurlpkg install nwasm           # pure-NURL wasm runtime
+nurlpkg install wasmbuilder     # compiles NURL to wasm32-wasi
+nurlpkg install nwasm           # a WebAssembly runtime
 
-wasmbuilder program.nu          # → program.wasm
+wasmbuilder program.nu          # writes program.wasm
 nwasm run program.wasm
 ```
 
-`wasmbuilder` drives `nurlc`. It retargets the emitted IR for wasm32-wasi.
-It links with a bundled `zig cc`. `wasmbuilder --doctor` diagnoses a local
-setup.
+`wasmbuilder` uses the toolchain's `nurlc` and bundled `zig cc`; `wasmbuilder --doctor` shows what it found.
 
 ## Compiler analysis, debugging, and coverage
 
-The compiler and wrapper ship built-in static analysis, source-level debugging, sanitizers, coverage, and doc generation:
+| Command | What it does |
+|---|---|
+| `nurlc --check file.nu` | type checks and borrow checks, writes no LLVM IR |
+| `nurlc --lint file.nu` | also reports unused names and imports, and release calls that are not needed (`[redundant-free]`) |
+| `nurlc --unsafe-report file.nu` | lists what the program asks to be trusted: `unsafe` functions, `unsafe` `Send` / `Sync` assertions, and the claims of foreign declarations |
+| `nurl -g -O0 file.nu` | adds DWARF debug information, so `gdb` and `lldb` show `.nu` files and lines |
+| `NURL_SAN=1 nurl file.nu` | builds with AddressSanitizer and UndefinedBehaviorSanitizer; needs a system `clang` |
+| `nurl-cov run` | runs a package's tests and reports line and branch coverage; install it with `nurlpkg install nurl-cov` |
+| `nurl --certify file.nu` | also writes a memory-safety certificate ([Formal verification](./formal-verification.mdx)); needs `nurl-cert` |
 
-- **Fast check (`--check`)** — `nurlc --check file.nu` runs parsing, type checking, and borrow checking without emitting LLVM IR.
-- **Linter (`--lint`)** — `nurlc --lint file.nu` warns on unused bindings and functions, shadowed locals, and redundant explicit frees (`[redundant-free]`).
-- **Unsafe audit (`--unsafe-report`)** — `nurlc --unsafe-report file.nu` lists, outside the standard library, everything the program asks to be trusted: `unsafe` functions, `unsafe` `Send`/`Sync` assertions, and the `in`/`sync`/`nocapture` claims of FFI declarations.
-- **Source-level debugging (`-g` / `--debug`)** — `nurl -g -O0 file.nu` emits `#line` directives mapping back to `.nu` files and lines so `gdb` and `lldb` can set breakpoints and inspect stack frames by `.nu` line number.
-- **Sanitizers (`NURL_SAN=1`)** — `NURL_SAN=1 nurl file.nu` compiles and links with AddressSanitizer and UndefinedBehaviorSanitizer (`./build.sh --san` sets it for the whole test suite).
-- **Coverage (`--coverage` & `nurl-cov`)** — `nurl --coverage file.nu` instruments line and branch counters; `nurl-cov` (`packages/nurl-cov/`) aggregates runs into human-readable or LCOV reports.
-- **Documentation (`nurldoc`)** — `stdlib/ext/nurldoc.nu` extracts `///` doc comments and public signatures into Markdown or HTML API docs.
+`tools/nurldoc/build.sh` builds `nurldoc`, which turns `///` comments and signatures into API documentation.
 
 ## Next
 
-- [Formatting](./formatting) — the rules `nurlfmt` enforces.
-- [Testing and benchmarking](./testing-and-benchmarking) — `nurlpkg test` / `nurlpkg bench` in full.
-- [Platforms](./platforms) — where the toolchain runs and what it can target.
-- [Playground and APIs](./playground-ai) — the hosted equivalent of the MCP server.
+- [Formatting](./formatting.mdx) — `nurlfmt`.
+- [Testing and benchmarking](./testing-and-benchmarking.mdx) — `nurlpkg test` and `nurlpkg bench`.
+- [Playground and APIs](./playground-ai.mdx)

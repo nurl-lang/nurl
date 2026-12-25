@@ -12,9 +12,9 @@ itself is [CORE_IR.md](CORE_IR.md). Open compiler work is in
 
 ## 1. Shape
 
-`compiler/nurlc.nu` is the whole compiler in one file. It imports three
+`compiler/nurlc.nu` is the whole compiler in one file. It imports four
 modules of the standard library (`stdlib/core/vec.nu`,
-`stdlib/core/slice.nu`, `stdlib/core/mem.nu`) and defines everything else
+`stdlib/core/slice.nu`, `stdlib/core/mem.nu`, `stdlib/std/source.nu`) and defines everything else
 itself: its strings, symbol tables, interning and lexer. The bootstrap
 links the committed snapshot `compiler/nurlc_lastgood.ll` with clang
 (stage 0), compiles `nurlc.nu` with it (stage 1) and with the result
@@ -316,8 +316,8 @@ the caller releases nothing.
 | string literals | `g_str_syms`, `g_str_idx` | interned literal metadata, flushed as module constants |
 | generics | `g_generic_syms`, `g_generic_struct_syms`, `g_struct_inst_syms` | stored templates (token streams) and the emitted-instance dedupe; whole run |
 | traits/impls | `g_trait_syms`, `g_impl_ret_syms`, `g_impl_name_syms`, `g_impl_trait_syms`, `g_impl_pos_syms` | method dispatch keys `method##llvm_type` → return type / mangled name / owning trait / declaration site (coherence) |
-| pending trait contracts | `g_trait_pending` | one record per source impl, with source snapshots and per-file diagnostic cursors; resolved by `resolve_trait_impls`, released before body emission |
-| dyn traits | `g_dyn_needed`, `g_dyn_set`, `g_dyn_flat_out`, `g_dyn_flat_seen`, `g_super_obligations` | the traits used as objects (their names in order, and as a set), and accumulator strings: vtables to emit and supertrait proof obligations |
+| pending trait contracts | `g_trait_pending` | one record per source impl, with source snapshots and per-file diagnostic cursors, and the supertrait obligations `verify_super_obligations` proves; resolved by `resolve_trait_impls`, released before body emission |
+| dyn traits | `g_dyn_needed`, `g_dyn_set`, `g_dyn_flat_out`, `g_dyn_flat_seen` | the traits used as objects (their names in order, and as a set), and the scratch strings in which a trait's methods, its supertraits' included, are listed |
 | closures | `g_closure_defs`, `g_closure_types`, `g_func_count`, `g_type_count`, `g_closure_emit_base`, `g_type_emit_base` | deferred closure bodies and types; the `emit_base` watermarks make the between-items flush idempotent |
 | result types | `g_res_type_syms` | `! T E` lowering metadata for try-propagation checking |
 | borrow walk | `g_bck` (per-function rows), `g_bck_depth`, `g_bck_closure_depth`, `g_bck_errors`, `g_walk_raw_only` | rows recorded during the walk and analysed at the function's end (§2, "The fused walk") |

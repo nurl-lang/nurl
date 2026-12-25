@@ -196,7 +196,7 @@ sequence of fallible writes needs no per-failure cleanup.
 The caller must enforce application limits on accumulated decoded values too;
 a wire byte limit does not prescribe how much a schema parser may allocate.
 
-## Verification and ONNX migration
+## Verification
 
 `compiler/tests/protobuf.nu` pins literal wire vectors, all scalar boundaries,
 UTF-8, group/depth validation, aliasing, rollback and nested reader isolation.
@@ -207,13 +207,7 @@ iterative parser. Both run under sanitizers; the latter requires Python
 `protobuf==7.36.1`, a test dependency only. CI runs both normal and sanitized
 differential checks, with leak detection enabled.
 
-Since 0.9.0, `packages/onnx` reads models through this module; its own
-decoder is gone. `src/pb.nu` is a thin adapter: a `PReader` wraps
-`proto_reader`, checked tag/scalar reads, bounded message and packed children
-and `proto_skip` (groups included), and latches the first ProtoError, so
-`model.nu` keeps its flat field loops. `onnx_parse_checked` returns that
-error with its offset; `onnx_parse` keeps its old contract and yields an
-empty graph for a malformed model. Packed and expanded `dims`/`int64_data`
-are both accepted, and `raw_data` is a checked slice borrowed from the model
-buffer. The package's `tests/infer_test.nu` checks that a malformed model the
-old decoder looped on forever is rejected.
+`packages/onnx` reads models through this module. Its `src/pb.nu` shows how to
+keep a parser's field loops flat: a `PReader` wraps a `ProtoReader` and holds
+the first `ProtoError`, after which every read returns a zero value and every
+loop ends.
