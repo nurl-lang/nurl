@@ -1,0 +1,9 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+workers=one acceptors=8 at once=8 taken=800 late=0 ended=8
+workers=more acceptors=8 at once=8 taken=800 late=0 ended=8
+workers=one acceptors=8 at once=1 taken=200 late=0 ended=8
+workers=more acceptors=8 at once=1 taken=200 late=0 ended=8
+workers=more acceptors=32 at once=8 taken=400 late=0 ended=32
