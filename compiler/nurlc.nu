@@ -10716,6 +10716,14 @@ unsafe @ gen_ret i lex i syms i cg → s {
     = g_ret_tail_lit T
 }
 
+// The module-end constant that says whether the callee of the argument being made
+// hands it back whole (`__agg_arg_call__`): the result is that literal then.
+@ __agg_arg_goes i syms → s {
+    : s call ( nurl_sym_get syms `__agg_arg_call__` )
+    : s at ( str_skip_word call )
+    ^ ( mem_lend_const syms `goes` ( str_first_word call ) ( str_first_word ( str_skip_word at ) ) ( nurl_str_to_int ( str_first_word at ) ) )
+}
+
 // …and the statement at `lex` that ends a block an argument is (g_ab_at): a
 // literal there is the argument. Taken for a literal the function kept, a
 // parameter in it was released with it after the call, and by its owner
@@ -28993,7 +29001,10 @@ unsafe @ eng_byte s w i k → i {
                     // there (the binding's lent bit): a `sink` releases the
                     // copy and the owner its value, so it is handed to a
                     // `sink` as a value it owns is (AGORA-869)
-                    ? & & & & != cty ET_NONE ! ( et_is_view cty ) ( et_owns_handle cty ) ! ( et_copyable cty ) | | ( eng_join_lends st ov 0 ) == ( smb_mode sb ck ) PM_SINK ( smb_keeps_arg sb ck ) {
+                    // (…and to one that releases it, with something of its own that it
+                    // puts it in, `( vec_push [T] v x )`: no `sink`, and it keeps it
+                    // no longer than the call, but the owner's value is gone too.)
+                    ? & & & != cty ET_NONE ! ( et_is_view cty ) ( et_owns_handle cty ) ! ( et_copyable cty ) {
                         ( eng_nocopy line ( wv_at avs ck ) ( nurl_str_cat ( eng_fname name ) ` takes a borrowed value that cannot be copied` ) `` ( eng_fname name ) )
                     } {}
                 } {}
@@ -109779,7 +109790,14 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
         // literal (agora #204). (One that can be copied is copied.)
         ? & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ( __vget_live syms fld_first_val )
         ( __nc_held_ty ( nurl_sym_get syms fld_first_val ) ) {
-            ( mem_vget_consume syms cg fld_first_val `1` )
+            // (…where the literal keeps it: one that is an argument has it as far as
+            // the callee keeps the argument, or hands it back whole, as
+            // mem_note_kept_arg below says of a binding. Taken for good,
+            // `( use @ B { a 1 } )` emptied the slot, and what a callee that only
+            // reads was lent was released by nobody. AGORA-1900)
+            : s __vgk ? agg_moves_fields `` ( nurl_sym_get syms `__agg_arg_sink__` )
+            ( mem_vget_consume syms cg fld_first_val ? == 0 ( nurl_str_len __vgk ) `1` __vgk )
+            ? && != 0 ( nurl_str_len __vgk ) != 0 g_agg_arg_lend { ( mem_vget_consume syms cg fld_first_val ( __agg_arg_goes syms ) ) } {}
             = fld_lent ``
         } {}
         : s __lm_w ? & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ( __type_needs_drop ( nurl_sym_get syms fld_first_val ) syms ) fld_first_val `-`
@@ -109902,10 +109920,11 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // one is the literal's own, and goes with the result. AGORA-1831)
             : b __box_param & & & >= __fpc_i 0 ( __nc_held_ty ( nurl_sym_get syms fld_first_val ) ) ! ( str_contains_word ( nurl_sym_get g_fn_sink ( nurl_sym_get syms `__fn_self_name__` ) ) ( nurl_str_int __fpc_i ) )
             | __arg_box & & != enum_paycount -1 ! agg_is_wrap == ( enum_payload_storage ( nurl_sym_get syms fld_first_val ) syms ) 3
-            ? & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned | __box_param & < ( __param_index syms fld_first_val ) 0 ! ( __names_param syms fld_first_val ) {
-                : s __lac ( nurl_sym_get syms `__agg_arg_call__` )
-                : s __lai ( str_skip_word __lac )
-                ( mem_note_kept_arg syms cg fld_first_val ( mem_lend_const syms `goes` ( str_first_word __lac ) ( str_first_word ( str_skip_word __lai ) ) ( nurl_str_to_int ( str_first_word __lai ) ) ) )
+            // (…nor an element its Vec keeps, one a closure captures: lent, whoever it
+            // is handed back to.)
+            : b __vg_kept && != 0 ( nurl_sym_len2 syms fld_first_val `__vget` ) ! ( __vget_live syms fld_first_val )
+            ? & & & & ( is_ident_tok fld_first_tt ) ! fld_param_copy ! agg_returned ! __vg_kept | __box_param & < ( __param_index syms fld_first_val ) 0 ! ( __names_param syms fld_first_val ) {
+                ( mem_note_kept_arg syms cg fld_first_val ( __agg_arg_goes syms ) )
                 // (It is no field the literal made, so the literal lists none to drop:
                 // that there is a value in it to hand back is said by itself, AGORA-1809.)
                 ? ( __type_needs_drop ( nurl_sym_get syms fld_first_val ) syms ) {
@@ -110060,7 +110079,9 @@ unsafe @ __gen_agg_lit_body i lex i syms i cg → s {
             // (The type is the rest of the record: an option's has blanks.)
             : s __adt ( str_skip_word ( str_skip_word ( str_skip_word __adf ) ) )
             = __ad_field_moves & & != 0 ( nurl_str_len __adp ) ( nurl_sym_has_word syms `__user_drops__` __adp )
-            & == 0 ( nurl_sym_len2 syms __adp `__pname` ) | | ( __is_handle_ty ( __udrop_regty __adt ) ) ( __is_closure_llty fty ) ( __lit_moves_whole __adt )
+            // (A parameter's too, one that this function takes over, `sink`: only
+            // the field is taken out of it, and the rest is dropped here.)
+            & || == 0 ( nurl_sym_len2 syms __adp `__pname` ) ! ( __borrowed_param_name syms ( nurl_sym_get2 syms __adp `__pname` ) ) | | ( __is_handle_ty ( __udrop_regty __adt ) ) ( __is_closure_llty fty ) ( __lit_moves_whole __adt )
         } {}
         // (Nor a number read out of one — `^ @ Ser { y . kd kind }`: a copy,
         // and `kd` is dropped with all it holds; skipping it leaked its Vec.)
@@ -112121,6 +112142,10 @@ inline @ gen_slice_literal i lex i syms i cg → s {
     // leaks at function exit. gen_cond forwards the flag when both live arms
     // carry it; every other reader resets it before its own gen_expr.
     ? != 0 __sx_me { ( __sx_publish __sx_me ? == 0 ( nurl_str_len lit_sx ) `-` lit_sx ) } {}
+    // (Its value is its own, whatever its last element was read out of, as a
+    // struct literal's is: `: [T y [T | { a } ]`, `a` the payload of an option,
+    // was read as a borrow of `a`, and nobody released it. AGORA-1899)
+    ( nurl_sym_def syms `__last_value_borrow__` `` )
     r1
 }
 
