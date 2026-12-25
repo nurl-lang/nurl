@@ -384,7 +384,6 @@ hbor.elit noc
 hbor.fset noc
 hbor.inout noc
 hbor.leat str enu stc vec opt noc
-hbor.lit noc
 hbor.lleat str enu stc vec opt noc
 hbor.lpush str enu stc vec opt noc
 hbor.mcap noc
@@ -607,8 +606,6 @@ hopt.mret noc
 hopt.push noc
 hopt.ret noc
 hopt.retblk noc
-hown.inout noc
-hown.mio noc
 hown.mleat str enu stc vec opt noc
 hown.mlret noc
 hpar.cap noc
@@ -775,19 +772,15 @@ joinl.olit noc
 joinl.push noc
 joinl.ret noc
 joinl.retblk noc
-joinn.inout noc
-joinn.mio noc
 joinn.mleat str enu stc vec opt noc
 joinn.mlret noc
 jopt.arm noc
 jopt.cap noc
 jopt.eat noc
-jopt.inout noc
 jopt.loopa noc
 jopt.mcap noc
 jopt.meat noc
 jopt.mfs noc
-jopt.mio noc
 jopt.mleat str enu stc vec opt noc
 jopt.mlit noc
 jopt.mloop noc
@@ -805,12 +798,10 @@ jopt.retblk noc
 joptn.arm noc
 joptn.cap noc
 joptn.eat noc
-joptn.inout noc
 joptn.loopa noc
 joptn.mcap noc
 joptn.meat noc
 joptn.mfs noc
-joptn.mio noc
 joptn.mleat str enu stc vec opt noc
 joptn.mlit noc
 joptn.mloop noc
@@ -1129,8 +1120,6 @@ letid.olit noc
 letid.push noc
 letid.ret noc
 letid.retblk noc
-letown.inout noc
-letown.mio noc
 letown.mleat str enu stc vec opt noc
 letown.mlret noc
 loop.arm noc
@@ -1940,8 +1929,6 @@ opatf.olit noc
 opatf.push noc
 opatf.ret noc
 opatf.retblk noc
-opatt.inout noc
-opatt.mio noc
 opatt.mleat str enu stc vec opt noc
 opatt.mlret noc
 optb.arm noc
@@ -2002,8 +1989,6 @@ opts.mret noc
 opts.push noc
 opts.ret noc
 opts.retblk noc
-optt.inout noc
-optt.mio noc
 optt.mleat str enu stc vec opt noc
 optt.mlret noc
 otherarm.arm noc
@@ -2616,8 +2601,6 @@ plvec.olit noc
 plvec.push noc
 plvec.ret noc
 plvec.retblk noc
-rest.inout noc
-rest.mio noc
 rest.mleat str enu stc vec opt noc
 rest.mlret noc
 same.arm noc

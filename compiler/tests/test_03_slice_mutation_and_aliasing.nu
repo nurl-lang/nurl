@@ -149,7 +149,6 @@ unsafe @ main → i {
     ( puts `doubled: ` )
     ( print_slice dbl )  // 0 2 4 6 8 10 12 14 16 18
 
-    // Built over raw malloc buffers: released by hand.
-    ( nurl_free # s . built ptr ) ( nurl_free # s . dbl ptr )
+    // Built over raw malloc buffers, which the slices own: released with them.
     ^ 0
 }
