@@ -78568,7 +78568,7 @@ unsafe @ __fwd_slashes s p → s {
 // `p` read as text, `\` as `/` and `.` and `..` resolved, as a string the
 // caller owns like any other. __lex_normalize's buffer is raw memory the
 // caller must free, so it is copied and freed here, as
-// __canon_import_key does with realpath's.
+// __canon_key_ask does with realpath's.
 unsafe @ __text_norm s p → s {
     : s raw ( __lex_normalize ( __fwd_slashes p ) )
     : s out ( nurl_str_cat raw `` )
@@ -78608,8 +78608,8 @@ unsafe @ __text_norm s p → s {
 : ~ s g_trust_roots ``  // the canonical stdlib root, ending in `/` and `\n` (none when it holds no core/vec.nu)
 
 // The key a path is trusted by: its canonical form, with Windows'
-// separator read as `/`. realpath there is _fullpath (runtime_core.c),
-// which answers `D:\a\stdlib\core\vec.nu`, and a Windows name cannot hold
+// separator read as `/`. realpath there (runtime_core.c)
+// answers `D:\a\stdlib\core\vec.nu`, and a Windows name cannot hold
 // a `\`, so the two separators are one. A POSIX canonical path starts with
 // `/` and is compared byte for byte: there `\` is an ordinary byte of a
 // name, and `stdlib\x.nu` is a file beside the tree, not inside it.
@@ -78627,7 +78627,7 @@ unsafe @ __trust_key s path → s {
         ^ lk
     } {}
     : s k ( nurl_str_cat r `` )
-    // (realpath's own buffer: __canon_import_key has why it is freed here)
+    // (realpath's own buffer: __canon_key_ask has why it is freed here)
     ( nurl_free # s r )
     : i n ( nurl_str_len k )
     : *u p # *u k
@@ -148969,7 +148969,18 @@ unsafe @ __lex_normalize s path → s {
     ^ out
 }
 
-unsafe @ __canon_import_key s path → s {
+// The file system is asked once for each spelling: a library file is
+// imported by many files, and every pass meets each import again.
+: ~ i g_canon_memo 0  // path as written → its key
+@ __canon_import_key s path → s {
+    ? == g_canon_memo 0 { = g_canon_memo ( nurl_sym_new ) } {}
+    ? != 0 ( nurl_sym_len g_canon_memo path ) { ^ ( nurl_str_cat ( nurl_sym_get g_canon_memo path ) `` ) } {}
+    : s key ( __canon_key_ask path )
+    ( nurl_sym_def g_canon_memo path key )
+    ^ key
+}
+
+unsafe @ __canon_key_ask s path → s {
     : s r ( realpath path # *u 0 )
     // realpath(3) mallocs its result ONLY when the second argument is
     // NULL; given a caller-supplied buffer it returns that buffer

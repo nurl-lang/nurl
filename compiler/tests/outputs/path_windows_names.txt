@@ -1,0 +1,14 @@
+COMPILE OK
+LINK OK
+EXIT 0
+OUTPUT
+the link leads to a file: yes
+that file is inside: no
+the page is inside: yes
+the page is served: yes
+the file behind the link is served: no
+a hidden file is served: no
+a hidden file is served by its short name: no
+index.html
+the directory is left: no
+the file outside is left: yes
