@@ -145212,7 +145212,9 @@ unsafe @ priv_resolve i lex i syms s fname → s {
     ? ! ( is_ident_tok ( nurl_lex_type lex ) ) { ^ v } {}
     : ~ s name ( nurl_lex_val lex )
     ( nurl_lex_advance lex )
-    ? ( priv_is_private name ) { = name ( priv_mangle_for name ( priv_file_id ) ) } {}
+    // (A file's own `__f` is another function than the next file's.)
+    : b private ( priv_is_private name )
+    ? private { = name ( nurl_str_cat3 name `@` ( vis_current_src_file ) ) } {}
     // (`G` / `F` in a file of the library's.)
     : b generic ( __at_type_params lex )
     ? == 0 ( nurl_sym_len g_fn_kinds name ) { ( nurl_sym_def g_fn_kinds name ? generic ? g_fn_kinds_lib `G` `g` ? g_fn_kinds_lib `F` `f` ) ^ v } {}
@@ -145222,6 +145224,7 @@ unsafe @ priv_resolve i lex i syms s fname → s {
     ? == 0 g_fn_twins { = g_fn_twins ( nurl_sym_new ) } {}
     // (Both of one side: the plain one.)
     : b generic_goes ? generic && first_lib ! g_fn_kinds_lib && g_fn_kinds_lib ! first_lib
+    ? private { = name ( priv_mangle_for ( nurl_str_slice name 0 ( nurl_str_find name `@` ) ) ( priv_file_id ) ) } {}
     ( nurl_sym_def g_fn_twins name ? generic_goes `g` `f` )
 }
 
